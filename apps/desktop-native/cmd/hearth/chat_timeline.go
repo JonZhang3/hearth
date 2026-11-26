@@ -182,6 +182,49 @@ func scrollChatOffset(list *n.ListState, end int, target float64) {
 	list.RestoreScrollAnchor(row, target-list.RowsHeight(0, row))
 }
 
+// chatTimelineScrollTo scrolls the timeline so target DIPs of its count rows
+// lie above the viewport, clamped to the range a viewport of height shows,
+// and reports whether that reached the end.
+// Unlike scrollChatOffset, which restores a reading position once rows are
+// measured, it moves the timeline this frame, as the reader scrolls it.
+func chatTimelineScrollTo(list *n.ListState, count int, height float32, target float64) bool {
+	top := func(row int) float64 { return list.RowsHeight(0, row) }
+	end := top(count) - float64(height)
+	target = max(0, min(end, target))
+	next := min(count-1, sort.Search(count, func(i int) bool { return top(i+1) > target }))
+	list.PreserveRowTop(next, top(next)-target)
+	return target >= end-.5
+}
+
+// chatComposerFade is the band above the Composer where the timeline fades
+// out; the Composer lane reserves it as top padding.
+const chatComposerFade = 40
+
+// chatTimelineFadeTop is the most the timeline fades at its top edge.
+const chatTimelineFadeTop = 32
+
+// chatTimelineFade masks the timeline so the conversation fades out at the
+// top edge and above the Composer and is hidden under it. The top fade
+// grows with the scroll offset, so a conversation at its start is not faded.
+func chatTimelineFade(list n.Element, timeline *n.ListState, composerHeight float32) {
+	h := list.LayoutBounds().H
+	if h <= composerHeight || h <= 0 {
+		return
+	}
+	top := float32(0)
+	if row, inset, ready := timeline.ScrollAnchor(); ready {
+		top = float32(min(chatTimelineFadeTop, max(0, timeline.RowsHeight(0, row)+inset)))
+	}
+	content := (h - composerHeight) / h
+	hidden := min(1, (h-composerHeight+chatComposerFade)/h)
+	start := min(top/h, content)
+	white := n.RGB(255, 255, 255)
+	list.MaskLinearGradient(n.LinearGradient{Angle: 180, Stops: []n.GradientStop{
+		{At: 0, Color: white.Alpha(0)}, {At: start, Color: white}, {At: content, Color: white},
+		{At: hidden, Color: white.Alpha(0)}, {At: 1, Color: white.Alpha(0)},
+	}})
+}
+
 func (d *desktop) chatTimeline(ctx *n.Context, view *chatView, detailsWidth, composerHeight float32) {
 	t, tr := d.theme, d.tr
 	projection := view.timelineProjection()
@@ -213,6 +256,7 @@ func (d *desktop) chatTimeline(ctx *n.Context, view *chatView, detailsWidth, com
 			return rows[i-historyRows].id
 		})
 		height := max(0, list.LayoutBounds().H-composerHeight)
+		chatTimelineFade(list, &view.timeline, composerHeight)
 		anchorIndex := -1
 		if anchored {
 			// MyGo handles scrollbar presses before dispatching list input.
@@ -248,10 +292,24 @@ func (d *desktop) chatTimeline(ctx *n.Context, view *chatView, detailsWidth, com
 				}
 			}
 			padding = max(0, height-float32(below))
-			if pending && padding > 0 && !view.sendScroll.interrupted {
-				ctx.AnimationFrame()
+			if padding > 0 && !view.sendScroll.interrupted {
+				if pending {
+					ctx.AnimationFrame()
+				}
+				// The spacer is sized from the last layout's heights, so a row
+				// that grows this frame makes the content a little taller than
+				// the view until the next build. Following the end then would
+				// push the submitted row up between this frame's layout passes
+				// and the next build would pull it back: the Chat shakes. The
+				// spacer holds the place instead; positionSend hands off to
+				// end-following once the rows fill the view.
+				view.timeline.FollowEnd = false
 			}
 			view.positionSend(ctx, anchorIndex, rowCount, height, padding)
+		} else if anchorIndex >= 0 && !view.sendScroll.interrupted {
+			// Not laid out yet: nothing to follow before the anchor is placed.
+			view.timeline.FollowEnd = false
+			ctx.AnimationFrame()
 		} else if anchorIndex >= 0 || anchored && view.sending {
 			ctx.AnimationFrame()
 		} else if anchored {
@@ -259,18 +317,7 @@ func (d *desktop) chatTimeline(ctx *n.Context, view *chatView, detailsWidth, com
 			ctx.AnimationFrame()
 		}
 		list.HandleInput(func(event n.InputEvent) bool {
-			wheel := event.Kind == n.InputScroll && event.Mods&n.Shift == 0
-			key := event.Kind == n.InputKeyDown
-			navigation := key && (event.Key == n.KeyUp || event.Key == n.KeyDown || event.Key == n.KeyPageUp || event.Key == n.KeyPageDown || event.Key == n.KeyHome || event.Key == n.KeyEnd || event.Key == n.KeySpace)
-			if wheel || navigation || event.Kind == n.InputPointerDown {
-				view.sendScroll.interrupted = true
-				view.minimap.jumpID = ""
-			}
-			down := wheel && event.DY > 0 && !event.Momentum ||
-				key && (event.Key == n.KeyDown || event.Key == n.KeyPageDown || event.Key == n.KeyEnd)
-			if down {
-				view.timeline.ResumeEndFollowing()
-			}
+			view.noteTimelineInput(event)
 			return false
 		})
 		list.Rows(func(row n.ListRow) {
@@ -324,10 +371,46 @@ func (d *desktop) chatTimeline(ctx *n.Context, view *chatView, detailsWidth, com
 			return
 		}
 		n.Box(ctx).Absolute().Bottom(composerHeight + 12).Left(0).Right(detailsWidth).Center().PassThrough().Children(func() {
-			button := t.Button(ctx, u.ButtonOptions{Label: tr.ChatScrollToBottom(), Variant: u.ButtonSecondary, Size: "icon-sm", Children: func() {
-				n.Icon(ctx, icons.Get("ArrowDown01Icon", false)).Size(16, 16)
-			}}).Radius(u.RadiusFull)
-			t.Tokens.Elevate(button, "raised")
+			// While the agent responds, the button shows the Sidebar's working
+			// motion, telling a reader scrolled away that more is coming below.
+			responding := view.sending || view.snapshot != nil && view.snapshot.Thread.Status == "running"
+			button := t.ButtonBase(ctx.Key("scroll-to-bottom"), false).Size(32, 32).Center().Radius(u.RadiusFull).
+				BorderWidth(1).BorderColor(t.Tokens.Color("edge")).Label(tr.ChatScrollToBottom()).
+				TextColor(t.Tokens.Color("foreground"))
+			t.Tokens.Elevate(button, "overlay")
+			// The button sits over the timeline but outside the List, so the
+			// wheel would stop at it; hand the List what is scrolled over it.
+			button.HandleInput(func(event n.InputEvent) bool {
+				if event.Kind != n.InputScroll || event.Mods&n.Shift != 0 || event.DY == 0 {
+					return false
+				}
+				row, inset, ready := view.timeline.ScrollAnchor()
+				if !ready {
+					return false
+				}
+				view.noteTimelineInput(event)
+				if chatTimelineScrollTo(&view.timeline, rowCount+1, height, view.timeline.RowsHeight(0, row)+inset+float64(event.DY)) && event.DY > 0 {
+					// Reaching the end follows it again, as wheeling the
+					// List itself there does.
+					view.timeline.ScrollToEnd()
+				}
+				return true
+			})
+			opaque := ctx.Preferences().ReduceTransparency
+			button.Draw(func(p *n.Painter, r n.Rect) {
+				round := r.H / 2
+				paintGlass(p, r, round, [4]float32{round, round, round, round}, 12, t.Tokens.Color("popover").Alpha(.72), t.Tokens.Color("popover"), opaque)
+				if button.Hovered() {
+					p.Fill(r, t.Tokens.Color("state-hover"), round)
+				}
+			})
+			button.Children(func() {
+				if responding {
+					sidebarRoutineActivity(ctx, "working", d.agentActivityColor("working"))
+					return
+				}
+				n.Icon(ctx, icons.Get("ArrowDown01Icon", false)).Size(16, 16).AccessHidden(true)
+			})
 			if button.Clicked() {
 				view.sendAnchor = ""
 				view.minimap.jumpID = ""
@@ -492,7 +575,7 @@ func (d *desktop) chatActivity(ctx *n.Context, view *chatView, activity c.ChatAc
 				}
 			})
 			if running {
-				t.ThinkingShimmer(ctx, label).FontWeight(400)
+				t.ThinkingShimmer(ctx, label)
 			} else {
 				n.Text(ctx, label).FontSize(t.UIFontSize).TextColor(tone).Shrink(0)
 			}
@@ -562,4 +645,22 @@ func (d *desktop) chatActivity(ctx *n.Context, view *chatView, activity c.ChatAc
 
 func archivedChatFailure(detail string) bool {
 	return strings.Contains(strings.ToLower(detail), " is archived")
+}
+
+// noteTimelineInput records the reader taking over the timeline: scrolling,
+// navigating or pressing it stops send positioning and minimap jumps, and
+// going down rearms end-following once the end shows.
+func (view *chatView) noteTimelineInput(event n.InputEvent) {
+	wheel := event.Kind == n.InputScroll && event.Mods&n.Shift == 0
+	key := event.Kind == n.InputKeyDown
+	navigation := key && (event.Key == n.KeyUp || event.Key == n.KeyDown || event.Key == n.KeyPageUp || event.Key == n.KeyPageDown || event.Key == n.KeyHome || event.Key == n.KeyEnd || event.Key == n.KeySpace)
+	if wheel || navigation || event.Kind == n.InputPointerDown {
+		view.sendScroll.interrupted = true
+		view.minimap.jumpID = ""
+	}
+	down := wheel && event.DY > 0 && !event.Momentum ||
+		key && (event.Key == n.KeyDown || event.Key == n.KeyPageDown || event.Key == n.KeyEnd)
+	if down {
+		view.timeline.ResumeEndFollowing()
+	}
 }

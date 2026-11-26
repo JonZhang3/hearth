@@ -22,7 +22,7 @@ import (
 
 const chatInitPrompt = "Analyze this codebase and create or update an AGENTS.md file at its root. Document the commands to install dependencies, run the dev server, run tests, and typecheck; the project structure and where key modules live; and any architectural conventions a new contributor or coding agent should follow. Keep it concise and accurate to what the code actually does."
 
-var composerDrawerBackdrop = func() *shader.Shader {
+var glassBackdrop = func() *shader.Shader {
 	s, err := shader.Compile(`package main
 func Fragment(dst vec4, pos vec2) vec4 {
  return backdropSample(pos)
@@ -32,6 +32,20 @@ func Fragment(dst vec4, pos vec2) vec4 {
 	}
 	return s
 }()
+
+// paintGlass fills r with fill over a blur of what is behind it, clipped to
+// a rounded rectangle of clip, or with opaque where the desktop asks for
+// less transparency.
+func paintGlass(p *n.Painter, r n.Rect, clip float32, radii [4]float32, blur float32, fill, opaque n.Color, reduced bool) {
+	p.Clip(r, clip, func() {
+		if reduced {
+			p.FillRadii(r, radii, opaque)
+			return
+		}
+		glassBackdrop.Draw(p, r, shader.Options{BackdropBlur: blur})
+		p.FillRadii(r, radii, fill)
+	})
+}
 
 type chatComposerMenuState struct {
 	opened              bool
@@ -523,16 +537,7 @@ func (d *desktop) chatComposerActionDrawer(ctx *n.Context, view *chatView, compo
 	state.pointerX, state.pointerY, state.pointerSeen = x, y, open
 	opaque := ctx.Preferences().ReduceTransparency
 	panel.Draw(func(p *n.Painter, r n.Rect) {
-		p.Clip(r, 17, func() {
-			if !opaque {
-				composerDrawerBackdrop.Draw(p, r, shader.Options{BackdropBlur: 16})
-			}
-			color := t.Tokens.Color("popover")
-			if !opaque {
-				color = color.Alpha(.66)
-			}
-			p.FillRadii(r, [4]float32{17, 17, 0, 0}, color)
-		})
+		paintGlass(p, r, 17, [4]float32{17, 17, 0, 0}, 16, t.Tokens.Color("popover").Alpha(.66), t.Tokens.Color("popover"), opaque)
 	})
 	available := max(0, min(288, composer.Bounds().Y-8+overlap))
 	if available <= overlap {

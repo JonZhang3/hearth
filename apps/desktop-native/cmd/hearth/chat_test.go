@@ -655,6 +655,89 @@ func TestChatTurnGroupingPreservesInteractionAndAnswer(t *testing.T) {
 	}
 }
 
+// While the thread is still "running", the agent shows as thinking after a
+// tool or commentary, but not once the Turn's final response has settled:
+// that would misrepresent a finished Turn as still working. Agents it still
+// waits for keep showing, and a new Turn shows as thinking while the latest
+// Turn the thread reports is still the one before it.
+func TestChatThinkingEndsWithFinalResponse(t *testing.T) {
+	start := "2026-11-26T09:00:00Z"
+	snapshot := &c.ChatThreadSnapshot{
+		Thread: c.ChatThread{Status: "running", LatestTurn: &c.ChatLatestTurn{TurnID: "one", State: "running", RequestedAt: start, StartedAt: &start}},
+		Messages: []c.ChatMessage{
+			{ID: "user", LogicalTurnID: "one", Role: "user", Ordinal: 1},
+			{ID: "commentary", LogicalTurnID: "one", Role: "assistant", Stream: "assistant", Phase: "commentary", Status: "done", Content: "Looking", Ordinal: 2},
+		},
+		Activities: []c.ChatActivity{{ID: "read", LogicalTurnID: "one", Kind: "tool", Status: "done", Ordinal: 3}},
+	}
+	shows := func(kind string) bool {
+		return slices.ContainsFunc(projectChatTurnRows(snapshot, chatTimelineEntries(snapshot), false), func(row chatTurnRow) bool { return row.kind == kind })
+	}
+	thinking := func() bool { return shows("thinking") }
+	if !thinking() {
+		t.Fatal("a running Turn between tools stopped showing that the agent is thinking")
+	}
+	snapshot.Messages = append(snapshot.Messages, c.ChatMessage{ID: "answer", LogicalTurnID: "one", Role: "assistant", Stream: "assistant", Status: "done", Content: "Done", Ordinal: 4})
+	if thinking() {
+		t.Fatal("the settled final response was followed by a thinking row before the thread left running")
+	}
+	snapshot.Thread.AgentTurn = []byte(`{"phase":"waiting-agents"}`)
+	if !shows("waiting") {
+		t.Fatal("agents the Turn still waits for stopped showing once its final response settled")
+	}
+	snapshot.Thread.AgentTurn = nil
+	next := "two"
+	snapshot.Thread.ActiveTurnID = &next
+	snapshot.Messages = append(snapshot.Messages, c.ChatMessage{ID: "follow-up", LogicalTurnID: "two", Role: "user", Ordinal: 5})
+	if !thinking() {
+		t.Fatal("a new Turn showed nothing while the thread still reported the answered Turn before it as latest")
+	}
+}
+
+// A streaming reply must never get shorter as text arrives: each time it did,
+// everything below it moved up and the next text pushed it back down, so the
+// Chat shook while the agent responded. Unfinished fences, headings, list
+// markers and links are where the rendered markdown used to give a line back.
+// Nor may it show syntax that then vanishes, as a link's brackets that show
+// as text until its target arrives.
+func TestStreamingReplyNeverShrinks(t *testing.T) {
+	reply := "I read these files:\n\n- [package.json](/Users/someone/projects/hearth/apps/desktop/package.json)\n\n" +
+		"## Overview\n\nThe flow is:\n\n```text\nUser asks\n  ↓\nAgent answers\n```\n\n### Steps\n\n1. Open a Chat\n2. Send\n\n" +
+		"Setext heading\n---\n\nDone.\n"
+	d := &desktop{theme: u.NewTheme(false, nil), tr: i18n.Translator{Locale: "en"}}
+	view := &chatView{snapshot: &c.ChatThreadSnapshot{Thread: c.ChatThread{ID: "thread", Status: "running"}}}
+	message := c.ChatMessage{ID: "reply", Role: "assistant", Stream: "assistant", Status: "streaming"}
+	var height float32
+	tester := n.NewTester(func(ctx *n.Context) {
+		d.theme.Apply(ctx)
+		column := n.Column(ctx).Width(360)
+		column.Children(func() { d.chatMarkdown(ctx, view, message) })
+		height = column.LayoutBounds().H
+	}, 400, 4000)
+	previous := float32(0)
+	runes := []rune(reply)
+	for end := 1; end <= len(runes); end++ {
+		message.Content = string(runes[:end])
+		// Parse as the Runtime's background parser would, without its main-thread hop.
+		state := view.chatMarkdownState(message.ID, time.Now())
+		shown := chatStreamingMarkdown(message.Content)
+		content, err := parseChatMarkdownContent(&d.chat.parser, shown, state.content, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		state.parsed, state.content, state.busy = shown, content, false
+		tester.Frame()
+		tester.Frame()
+		if height < previous-.5 {
+			t.Fatalf("reply shrank from %.0f to %.0f after %q", previous, height, message.Content[max(0, len(message.Content)-30):])
+		}
+		previous = height
+		if slices.ContainsFunc(tester.Texts(), func(text string) bool { return strings.Contains(text, "[package.json") }) {
+			t.Fatalf("a link's syntax showed as text after %q", message.Content[max(0, len(message.Content)-30):])
+		}
+	}
+}
+
 // Recovering a rejected send must not attach its error or elapsed time to the
 // preceding answer. If newer input prevents recovery, the rejection stays visible.
 func TestRejectedChatSubmissionPreservesPreviousTurn(t *testing.T) {

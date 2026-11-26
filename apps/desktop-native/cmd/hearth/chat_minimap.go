@@ -166,11 +166,7 @@ func (d *desktop) chatTimelineMinimap(ctx *n.Context, view *chatView, projection
 		return
 	}
 	scrollTop := max(0, top(row)+inset)
-	scrollToOffset := func(target float64) {
-		target = max(0, min(total-float64(height), target))
-		next := min(count-1, sort.Search(count, func(i int) bool { return top(i+1) > target }))
-		list.PreserveRowTop(next, top(next)-target)
-	}
+	scrollToOffset := func(target float64) { chatTimelineScrollTo(list, count, height, target) }
 	if m.jumpID != "" {
 		index := -1
 		for i, anchor := range anchors {

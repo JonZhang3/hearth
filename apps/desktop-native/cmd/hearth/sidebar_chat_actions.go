@@ -220,6 +220,7 @@ func (d *desktop) sidebarChatDepartureLayer(ctx *n.Context) {
 				continue
 			}
 			failed := !fx.settled.IsZero() && !fx.success
+			landed := fx.landed()
 			if failed && fx.kind == "remove" && !fx.reduced {
 				front := min(1, float32(fx.settled.Sub(fx.began).Seconds())/duration)
 				phase = max(0, front-float32(now.Sub(fx.settled).Seconds())/duration*1.6)
@@ -229,7 +230,7 @@ func (d *desktop) sidebarChatDepartureLayer(ctx *n.Context) {
 					continue
 				}
 			}
-			if !fx.settled.IsZero() && phase >= 1 && (fx.success || elapsed >= duration+fx.returnDuration() && now.Sub(fx.settled) >= time.Duration(fx.returnDuration()*float32(time.Second))) {
+			if !fx.settled.IsZero() && (fx.success && phase >= 1 || failed && elapsed >= landed+fx.returnDuration() && now.Sub(fx.settled) >= time.Duration(fx.returnDuration()*float32(time.Second))) {
 				delete(s.pending, key)
 				ctx.AnimationFrame()
 				continue
@@ -239,13 +240,13 @@ func (d *desktop) sidebarChatDepartureLayer(ctx *n.Context) {
 				continue
 			}
 			r := fx.rect
-			if failed && phase >= 1 {
-				returning := min(1, min((elapsed-duration)/fx.returnDuration(), float32(now.Sub(fx.settled).Seconds())/fx.returnDuration()))
+			binX, binY := s.root.X+14, s.root.Y+s.root.H-40-8-archiveBinHeight
+			if failed && elapsed >= landed {
+				returning := min(1, min((elapsed-landed)/fx.returnDuration(), float32(now.Sub(fx.settled).Seconds())/fx.returnDuration()))
 				if fx.kind == "archive" && !fx.reduced {
-					bx, by := s.root.X+14, s.root.Y+s.root.H-106
 					e := n.CubicBezier(.22, 1, .36, 1)(returning)
-					d.sidebarArchiveBin(ctx.Key(key+"-bin"), bx, by, 1-returning, 1-returning, func() {
-						x, y := bx+36+(r.X-bx-36)*e, by+26+(r.Y-by-26)*e
+					d.sidebarArchiveBin(ctx.Key(key+"-bin"), binX, binY, restingBin(1-returning, 1-returning), func() {
+						x, y := binX+archiveBinMouthX+(r.X-binX-archiveBinMouthX)*e, binY+archiveBinMouthY+(r.Y-binY-archiveBinMouthY)*e
 						d.sidebarChatGhost(ctx.Key(key), fx, x, y, r.W, 1, .26+.74*e, -10*(1-e), true)
 					})
 				}
@@ -259,20 +260,18 @@ func (d *desktop) sidebarChatDepartureLayer(ctx *n.Context) {
 				ghost.Effect(sidebarDissolveEffect{progress: phase, seed: uint32(fx.began.UnixNano()), ash: t.Tokens.Color("muted-foreground")})
 				continue
 			}
-			binX, binY := s.root.X+14, s.root.Y+s.root.H-40-8-58
 			if fx.reduced {
 				d.sidebarChatGhost(ctx.Key(key), fx, r.X, r.Y, r.W, 1-phase, 1, 0, false)
 				if fx.kind == "archive" {
-					d.sidebarArchiveBin(ctx.Key(key+"-bin"), binX, binY, 1-phase, 0, nil)
+					d.sidebarArchiveBin(ctx.Key(key+"-bin"), binX, binY, restingBin(1-phase, 0), nil)
 				}
 				continue
 			}
 			standard := n.CubicBezier(.22, 1, .36, 1)
-			flight := min(1, max(0, (elapsed-.14)/.72))
-			lid := standard(min(1, elapsed/.20)) * (1 - standard(max(0, (flight-.94)/.06)))
-			width := r.W + (min(150, r.W)-r.W)*standard(min(1, elapsed/.14))
-			dx := binX + 36 - (r.X + width/2)
-			dy := binY + 26 - 16 - (r.Y + r.H/2)
+			flight := min(1, max(0, (elapsed-archiveShrinks)/(archiveThrowEnds-archiveShrinks)))
+			width := r.W + (min(150, r.W)-r.W)*standard(min(1, elapsed/archiveShrinks))
+			dx := binX + archiveBinMouthX - (r.X + width/2)
+			dy := binY + archiveBinMouthY - 16 - (r.Y + r.H/2)
 			peak, bottom := min(0, dy)-30, dy+34
 			x := r.X + dx*n.CubicBezier(.42, 0, .58, 1)(min(1, flight/.78))
 			y, scale, angle := r.Y, float32(1), float32(0)
@@ -283,7 +282,7 @@ func (d *desktop) sidebarChatDepartureLayer(ctx *n.Context) {
 				p := n.CubicBezier(.5, 0, .9, .6)((flight - .38) / .62)
 				y, scale, angle = y+peak+(bottom-peak)*p, .6-.34*p, -6-4*p
 			}
-			d.sidebarArchiveBin(ctx.Key(key+"-bin"), binX, binY, min(1, min(elapsed*10, (1-phase)*8)), lid, func() {
+			d.sidebarArchiveBin(ctx.Key(key+"-bin"), binX, binY, archiveBinAt(elapsed), func() {
 				if flight < 1 {
 					d.sidebarChatGhost(ctx.Key(key), fx, x, y, width, 1, scale, angle, true)
 				}
@@ -306,35 +305,34 @@ func (d *desktop) sidebarChatGhost(ctx *n.Context, fx *sidebarChatDeparture, x, 
 	return row
 }
 
-// sidebarArchiveBin paints separate back and front walls, so the capsule falls
-// behind the rim. Geometry follows the workbench's archive bin.
-func (d *desktop) sidebarArchiveBin(ctx *n.Context, x, y, opacity, lid float32, inside func()) {
-	t := d.theme
-	color, edge := t.Tokens.Color("secondary"), t.Tokens.Color("edge")
-	piece := func(left, top, width, height float32) n.Element {
-		return n.Box(ctx).Absolute().Left(x + left).Top(y + top).Width(width).Height(height).
-			IgnoreInput(true).AccessHidden(true).Opacity(opacity)
-	}
-	piece(14, 55, 36, 4).Radius(3).Background(t.Tokens.Color("foreground").Alpha(.12))
-	piece(6, 20, 52, 36).Radius(7).Background(color)
-	piece(8, 22, 48, 10).Radius(3).Background(t.Tokens.Color("foreground").Alpha(.33 * lid))
-	piece(6, 20, 52, 12).Radius(u.RadiusXS).Background(color).Border(1, edge).TransformOrigin(0, .5).
-		Rotate(-42*lid).Scale(1-.45*lid, 1).Translate(0, -7*lid)
-	if inside != nil {
-		inside()
-	}
-	piece(6, 31, 52, 25).Radius(7).Background(color).Border(1, edge)
-	piece(21, 38, 22, 5).Radius(3).Background(t.Tokens.Color("foreground").Alpha(.25))
-}
-
 func (fx *sidebarChatDeparture) duration() float32 {
 	if fx.reduced {
 		return .15
 	}
 	if fx.kind == "archive" {
-		return 1.04
+		return archiveEnds
 	}
 	return .9
+}
+
+// departing reports whether the Chat with key is still leaving the Sidebar:
+// an archived one has left once its capsule is in the bin and the archive
+// succeeded, while the bin finishes on its own.
+func (s *sidebarChatActions) departing(key string) bool {
+	fx := s.pending[key]
+	if fx == nil {
+		return false
+	}
+	return !fx.success || fx.settled.IsZero() || float32(time.Since(fx.began).Seconds()) < fx.landed()
+}
+
+// landed returns when the row has gone, as a failed action brings it back
+// from there: an archive's capsule is in the bin before the bin goes.
+func (fx *sidebarChatDeparture) landed() float32 {
+	if fx.kind == "archive" && !fx.reduced {
+		return archiveThrowEnds
+	}
+	return fx.duration()
 }
 func (fx *sidebarChatDeparture) returnDuration() float32 {
 	if fx.kind == "archive" && !fx.reduced {

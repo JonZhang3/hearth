@@ -723,7 +723,7 @@ func (d *desktop) chatCloseConfirmationPending(id string) bool {
 func (d *desktop) inspectChatClose(tab *c.ChatTab) {
 	target := worktreeTabTarget{tab.WorktreeID, tab.ID}
 	if _, closing := d.closingChats[target]; closing || d.worktreeBusy(tab.WorktreeID) || d.chatCloseConfirmationPending(tab.ID) ||
-		d.sidebarChatActions.changing["chat:"+tab.ThreadID] || d.sidebarChatActions.pending["chat:"+tab.ThreadID] != nil {
+		d.sidebarChatActions.changing["chat:"+tab.ThreadID] || d.sidebarChatActions.departing("chat:"+tab.ThreadID) {
 		return
 	}
 	// Closing a settled Chat whose Provider session is gone mirrors that state
@@ -1225,17 +1225,15 @@ func (d *desktop) chatContent(ctx *n.Context, tab *c.ChatTab) {
 		} else {
 			d.chatTimeline(ctx, view, detailsWidth, *composerHeight)
 		}
-		background := t.Tokens.Color("background")
 		// A narrow lane gives the Composer its side margins back.
 		gutter := float32(20)
 		if laneWidth := frame.LayoutBounds().W - detailsWidth; laneWidth > 0 && laneWidth < 560 {
 			gutter = 12
 		}
+		// The timeline masks itself out under the lane; the top padding is
+		// where its bottom edge fades.
 		lane := n.Column(ctx).Key("composer-lane").Absolute().Left(0).Right(detailsWidth).Bottom(0).
-			Padding(40, gutter, 2, gutter).AlignItems(n.Center).PassThrough().
-			LinearGradient(n.LinearGradient{Angle: 180, Stops: []n.GradientStop{
-				{At: 0, Color: background.Alpha(0)}, {At: .35, Color: background.Alpha(.95)}, {At: 1, Color: background},
-			}})
+			Padding(chatComposerFade, gutter, 2, gutter).AlignItems(n.Center).PassThrough()
 		lane.Draw(func(_ *n.Painter, bounds n.Rect) {
 			// Reserve the laid-out overlay height inside the scroll content,
 			// including when an approval, banner or draft changes that height.

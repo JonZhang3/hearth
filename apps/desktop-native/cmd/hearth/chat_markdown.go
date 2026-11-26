@@ -42,13 +42,18 @@ type chatMarkdownState struct {
 	mediaKeys                map[chatMarkdownMediaKey]struct{}
 	copied                   map[int]time.Time
 	wrap                     map[int]bool
+	fade                     chatStreamFade
 }
 
 func (d *desktop) chatMarkdown(ctx *n.Context, view *chatView, message c.ChatMessage) {
 	cacheID := message.ID
 	frame := ctx.Now()
+	source := message.Content
+	if message.Status == "streaming" {
+		source = chatStreamingMarkdown(source)
+	}
 	// History can replace a message while its old presentation is offscreen.
-	if cached, ok := view.markdownNearby[cacheID]; ok && (cached.content.source != message.Content || !bytes.Equal(cached.document, message.Document)) {
+	if cached, ok := view.markdownNearby[cacheID]; ok && (cached.content.source != source || !bytes.Equal(cached.document, message.Document)) {
 		delete(view.markdownNearby, cacheID)
 	}
 	state := view.chatMarkdownState(cacheID, frame)
@@ -61,7 +66,7 @@ func (d *desktop) chatMarkdown(ctx *n.Context, view *chatView, message c.ChatMes
 	state.streaming = message.Status == "streaming"
 	state.worktree = view.snapshot.Thread.WorktreeID
 	state.worktreePath = d.chatWorktreePath(state.worktree)
-	state.wanted = message.Content
+	state.wanted = source
 	state.document = message.Document
 	if (state.parsed != state.wanted || !bytes.Equal(state.parsedDocument, state.document)) && !state.busy {
 		d.parseChatMarkdown(state)
@@ -69,6 +74,11 @@ func (d *desktop) chatMarkdown(ctx *n.Context, view *chatView, message c.ChatMes
 	surface := n.Column(ctx).FillWidth().Gap(14).Selectable().OnUnmount(func() { view.unmountChatMarkdown(cacheID, state, frame) })
 	state.width = surface.LayoutBounds().W
 	isReview := message.Role == "assistant" && strings.Contains(message.Content, reviewPrefix) && (view.snapshot.Thread.ProviderInstanceID != nil && *view.snapshot.Thread.ProviderInstanceID == "codex" || d.notificationProviderKind(view.snapshot.Thread) == "codex")
+	if ctx.Preferences().ReduceMotion {
+		state.fade = chatStreamFade{}
+	} else {
+		state.fade.observe(source, frame, state.streaming)
+	}
 	surface.CopyData(state.copyMarkdownSelection).Children(func() {
 		state.resetFormulaCopy()
 		state.mediaFrame++
@@ -103,6 +113,56 @@ func (d *desktop) chatMarkdown(ctx *n.Context, view *chatView, message c.ChatMes
 			state.media.dropInterest(state, false)
 		}
 	})
+}
+
+// chatStreamingMarkdown holds back the end of a streaming reply while it is
+// still markdown syntax without its content, as a partial closing fence, a bare
+// heading or list marker, or a link whose target has not arrived. Rendered as
+// is, each takes a line that the completed syntax gives back, so the reply
+// would shrink and grow as it streams and move everything below it.
+func chatStreamingMarkdown(source string) string {
+	start := strings.LastIndexByte(source, '\n') + 1
+	line := source[start:]
+	if chatMarkdownSyntaxOnly(line) {
+		return source[:start]
+	}
+	if open := strings.LastIndexByte(line, '['); open >= 0 {
+		rest := line[open:]
+		closeText := strings.IndexByte(rest, ']')
+		// "[text]" with nothing after it yet may still become a link, and
+		// "[text](" one whose target has not arrived: shown as they are,
+		// the brackets would show and then vanish into the link.
+		after := ""
+		if closeText >= 0 {
+			after = rest[closeText+1:]
+		}
+		if closeText < 0 || after == "" || strings.HasPrefix(after, "(") && !strings.Contains(after, ")") {
+			held := source[:start+open]
+			if chatMarkdownSyntaxOnly(held[start:]) {
+				// A list item holding only the link waits with it, rather
+				// than showing an empty bullet first.
+				return source[:start]
+			}
+			return held
+		}
+	}
+	return source
+}
+
+// chatMarkdownSyntaxOnly reports whether line is only block syntax that its
+// content has yet to follow: heading, list, quote, setext or fence markers.
+func chatMarkdownSyntaxOnly(line string) bool {
+	line = strings.TrimLeft(line, " \t>")
+	if line == "" {
+		return false
+	}
+	trimmed := strings.TrimRight(line, " \t")
+	if strings.Trim(trimmed, "#") == "" || strings.Trim(trimmed, "`") == "" || strings.Trim(trimmed, "~") == "" ||
+		strings.Trim(trimmed, "-") == "" || strings.Trim(trimmed, "=") == "" || trimmed == "*" || trimmed == "+" {
+		return true
+	}
+	digits := strings.TrimRight(trimmed, ".)")
+	return len(digits) <= 9 && len(digits) > 0 && strings.Trim(digits, "0123456789") == "" && len(trimmed)-len(digits) <= 1
 }
 
 // MyGo merges inline children into one selectable paragraph. Give each
@@ -361,7 +421,7 @@ func (d *desktop) markdownInlineRange(ctx *n.Context, state *chatMarkdownState, 
 			}
 			if linked {
 				n.Text(ctx, strings.ReplaceAll(first.Value.Value(part.doc.Bytes), "\x00", "\ufffd"))
-			} else {
+			} else if !d.markdownFadeText(ctx, state, part, first) {
 				d.markdownText(ctx, state, part, first)
 			}
 			if last.SoftLineBreak() || last.HardLineBreak() {

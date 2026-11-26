@@ -34,6 +34,15 @@ func loadCatalog() *native.Catalog {
 // Translator uses the same locale selected for MyGo controls and native menus.
 type Translator struct{ Locale string }
 
+// LiveTurnElapsed is TurnElapsed for a Turn still running, whose timer shows
+// from its start: zero seconds before the first.
+func (t Translator) LiveTurnElapsed(d time.Duration) string {
+	if d < time.Second {
+		return t.ChatElapsedLabel(t.ChatElapsedSeconds(0))
+	}
+	return t.TurnElapsed(d)
+}
+
 // TurnElapsed reports completed units, omitting subsecond durations and seconds after an hour.
 func (t Translator) TurnElapsed(d time.Duration) string {
 	if d < time.Second {

@@ -30,6 +30,11 @@ func ColorEffect(pos vec2, color vec4) vec4 {
 // Zero duration uses its 2.5-second default. The caller can style the returned
 // text normally; the effect changes only painted glyph colors.
 func (t *Theme) TextShimmer(ctx *n.Context, label string, duration time.Duration) n.Element {
+	return t.textShimmer(ctx, label, duration, t.Tokens.Color("muted-foreground"), t.Tokens.Color("foreground"))
+}
+
+// textShimmer sweeps a highlight across label from base to highlight.
+func (t *Theme) textShimmer(ctx *n.Context, label string, duration time.Duration, base, highlight n.Color) n.Element {
 	if duration <= 0 {
 		duration = 2500 * time.Millisecond
 	}
@@ -41,12 +46,14 @@ func (t *Theme) TextShimmer(ctx *n.Context, label string, duration time.Duration
 		ctx.AnimationFrame()
 	}
 	e.Effect(textShimmerEffect.Effect(shader.Options{Uniforms: map[string]any{
-		"Phase": phase, "Muted": t.Tokens.Color("muted-foreground"), "Foreground": t.Tokens.Color("foreground"),
+		"Phase": phase, "Muted": base, "Foreground": highlight,
 	}}))
 	return e
 }
 
-// ThinkingShimmer preserves the agent loading component's faster sweep and weight.
+// ThinkingShimmer preserves the agent loading component's faster sweep. It
+// rests on the faint tier the Chat's elapsed and tool rows use, so live and
+// settled process rows read as one tone, and its highlight is one tier up.
 func (t *Theme) ThinkingShimmer(ctx *n.Context, label string) n.Element {
-	return t.TextShimmer(ctx, label, 1800*time.Millisecond).FontWeight(500)
+	return t.textShimmer(ctx, label, 1800*time.Millisecond, t.Tokens.Color("faint-foreground"), t.Tokens.Color("muted-foreground")).FontWeight(400)
 }

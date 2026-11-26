@@ -149,7 +149,7 @@ func projectChatTurnRows(snapshot *c.ChatThreadSnapshot, entries []chatTimelineE
 		}
 		if message.Role == "user" {
 			users[row.entry.turnID()] = message.CreatedAt
-		} else if message.Role == "assistant" && (message.Stream == "assistant" || message.Stream == "") && message.Phase != "commentary" && !message.ProposedPlan && row.entry.turnID() != "" {
+		} else if chatFinalAnswer(message) && row.entry.turnID() != "" {
 			terminals[row.entry.turnID()] = i
 		}
 	}
@@ -311,7 +311,22 @@ func projectChatTurnRows(snapshot *c.ChatThreadSnapshot, entries []chatTimelineE
 		})
 		stopping = stopping || agent.Phase == "stopping"
 		waiting := agent.Phase == "waiting-agents"
-		if stopping || !pending && !compacting && (waiting || !streaming) {
+		// The final response ends the Turn: between it settling and the
+		// thread leaving "running", the agent is not thinking any more. A
+		// LatestTurn other than the running one is the Turn before it, still
+		// shown as the latest while the new one starts: its answer ends
+		// nothing. Waiting for agents goes on after the answer.
+		current := latest != nil && (thread.ActiveTurnID == nil || *thread.ActiveTurnID == latest.TurnID)
+		answered := current && latest.CompletedAt != nil
+		for i := len(grouped) - 1; i >= 0 && current && !answered; i-- {
+			if grouped[i].entry.turnID() != active {
+				continue
+			}
+			message := grouped[i].entry.message
+			answered = grouped[i].kind == "" && message != nil && message.Status != "streaming" && chatFinalAnswer(message)
+			break
+		}
+		if stopping || !pending && !compacting && (waiting || !answered && !streaming) {
 			kind := "thinking"
 			if stopping {
 				kind = "stopping"
@@ -384,6 +399,13 @@ func placeChatTurnProgress(rows []chatTurnRow, active string, revisions map[stri
 		}
 	}
 	return result
+}
+
+// chatFinalAnswer reports whether message is a reply that can end its Turn:
+// the assistant's own text, not commentary on its way or a proposed plan.
+func chatFinalAnswer(message *c.ChatMessage) bool {
+	return message.Role == "assistant" && (message.Stream == "assistant" || message.Stream == "") &&
+		message.Phase != "commentary" && !message.ProposedPlan
 }
 
 func chatStoppedDuration(activity c.ChatActivity) time.Duration {
@@ -486,6 +508,11 @@ func (d *desktop) renderChatTurnRow(ctx *n.Context, view *chatView, row chatTurn
 		}
 		if row.kind == "working" || row.timed {
 			label = tr.TurnElapsed(elapsed)
+			if row.kind == "working" && !row.start.IsZero() {
+				// A live Turn shows its timer from the start, alongside the
+				// thinking row, rather than appearing a second later.
+				label = tr.LiveTurnElapsed(elapsed)
+			}
 			if label == "" {
 				if len(row.members) == 0 {
 					changes()

@@ -655,8 +655,8 @@ func (d *desktop) sidebarChatRow(ctx *n.Context, item c.WorktreeAgentSummary, co
 	if fx := d.sidebarChatActions.pending[item.Key()]; fx != nil {
 		elapsed := float32(time.Since(fx.began).Seconds())
 		failed := !fx.settled.IsZero() && !fx.success
-		if failed && elapsed >= fx.duration() && (fx.reduced) {
-			p := min(1, min((elapsed-fx.duration())/fx.returnDuration(), float32(time.Since(fx.settled).Seconds())/fx.returnDuration()))
+		if failed && elapsed >= fx.landed() && (fx.reduced) {
+			p := min(1, min((elapsed-fx.landed())/fx.returnDuration(), float32(time.Since(fx.settled).Seconds())/fx.returnDuration()))
 			row.Height(row.AnimateTo("departure", 28, t.Tokens.Animation("motion-base", "easing-standard"))).Opacity(p)
 		} else {
 			height := float32(0)

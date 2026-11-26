@@ -147,7 +147,7 @@ func (d *desktop) chatToolRows(ctx *n.Context, view *chatView, activity c.ChatAc
 		if status == "failed" {
 			label = tr.ChatResponseFailed()
 		}
-		n.Row(ctx).Height(28).Gap(6).Padding(0, 2).AlignItems(n.Center).TextColor(t.Tokens.Color("muted-foreground")).Children(func() {
+		n.Row(ctx).Height(28).Gap(6).Padding(0, 2).AlignItems(n.Center).TextColor(t.Tokens.Color("faint-foreground")).Children(func() {
 			n.Icon(ctx, icons.Get("ComputerTerminal01Icon", false)).Size(16, 16)
 			n.Text(ctx, tr.ToolDetailsCommand()).FontSize(t.UIFontSize).FontWeight(400)
 			n.Text(ctx, label).Grow(1).FontSize(t.UIFontSize)
@@ -291,7 +291,7 @@ func nonemptyToolParts(a, b string) []string {
 
 func (d *desktop) chatToolActionRow(ctx *n.Context, view *chatView, id, activityID string, actions int, label, target, command, detail, count, exitLabel, action, status string, hasExitCode, tree, last bool, after float32, filePath string, extra func(*n.Context)) {
 	t, tr := d.theme, d.tr
-	muted := t.Tokens.Color("muted-foreground")
+	muted := t.Tokens.Color("faint-foreground")
 	open := view.expanded[id]
 	root := n.Column(ctx.Key(id)).FillWidth().MinWidth(0)
 	if tree {
@@ -322,7 +322,7 @@ func (d *desktop) chatToolActionRow(ctx *n.Context, view *chatView, id, activity
 				n.Icon(ctx, icons.Get(chatToolIcon(action), false)).Size(16, 16).TextColor(muted)
 			})
 			if status == "running" {
-				t.ThinkingShimmer(ctx, label).FontWeight(400).Shrink(0)
+				t.ThinkingShimmer(ctx, label).Shrink(0)
 			} else {
 				n.Text(ctx, label).FontSize(t.UIFontSize).FontWeight(400).Shrink(0)
 			}
@@ -486,7 +486,7 @@ func (d *desktop) chatToolGroup(ctx *n.Context, view *chatView, row chatTurnRow,
 				n.Icon(ctx, icons.Get(icon, false)).Size(16, 16)
 			})
 			if len(preview) > 0 {
-				t.ThinkingShimmer(ctx, label).Grow(1).MinWidth(0).SingleLine().FontWeight(400)
+				t.ThinkingShimmer(ctx, label).Grow(1).MinWidth(0).SingleLine()
 			} else {
 				n.Text(ctx, label).Grow(1).MinWidth(0).SingleLine().FontWeight(400)
 			}
@@ -494,7 +494,7 @@ func (d *desktop) chatToolGroup(ctx *n.Context, view *chatView, row chatTurnRow,
 				n.Icon(ctx, icons.Get("CancelCircleIcon", false)).Size(14, 14).Shrink(0).TextColor(t.Tokens.Color("destructive"))
 			}
 			d.chatToolChevron(ctx, open)
-		}}).Height(28).FillWidth().MinWidth(0).Justify(n.Start).Padding(2, 4, 2, 2).Radius(u.RadiusMD).Gap(6).FontSize(t.UIFontSize).TextColor(t.Tokens.Color("muted-foreground")).Expanded(open)
+		}}).Height(28).FillWidth().MinWidth(0).Justify(n.Start).Padding(2, 4, 2, 2).Radius(u.RadiusMD).Gap(6).FontSize(t.UIFontSize).TextColor(t.Tokens.Color("faint-foreground")).Expanded(open)
 		if visible {
 			trigger.Draw(func(p *n.Painter, r n.Rect) {
 				p.Line(r.X+14, r.Y+24, r.X+14, r.Y+r.H, 1, t.Tokens.Color("foreground").Alpha(.16))
