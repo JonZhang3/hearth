@@ -40,6 +40,7 @@ type desktop struct {
 	worktreeWriting             bool
 	worktreeToolsWidth          map[string]*int
 	worktreeTabSelection        map[string]*string
+	focusedSidebarTool          focusedSidebarTool
 	worktreeInFlight            map[string]bool
 	otherWorktreeWritesInFlight int
 	runtimeRecoveryPending      bool
@@ -294,6 +295,13 @@ func main() {
 			}
 		})
 		d.window.OnClose(d.handleApplicationClose)
+		// Close Tab hides the window when nothing is left to close; the Dock
+		// icon brings it back.
+		mygo.App.OnActivate(func(hasVisibleWindows bool) {
+			if !hasVisibleWindows && d.quitRequest == nil {
+				d.window.Show()
+			}
+		})
 	})
 	if err := mygo.App.Run(); err != nil {
 		log.Print(err)
@@ -308,6 +316,13 @@ func main() {
 }
 
 func (d *desktop) handleApplicationClose(e *mygo.CloseEvent) {
+	// A quit that has to wait, for work to settle or for the user to resolve
+	// dirty drafts, shows the window Close Tab may have hidden.
+	defer func() {
+		if e.DefaultPrevented() && d.window != nil && !d.window.IsVisible() {
+			d.window.Show()
+		}
+	}()
 	if d.quitRequest == nil {
 		d.quitRequest = &desktopQuitRequest{}
 		if d.window != nil {

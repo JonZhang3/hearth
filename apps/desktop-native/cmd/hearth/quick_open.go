@@ -38,9 +38,9 @@ type quickOpenChat struct {
 }
 
 type quickOpenItem struct {
-	id, label, detail, keywords, icon, context string
-	run                                        func()
-	drawIcon                                   func()
+	id, label, detail, keywords, icon string
+	run                               func()
+	drawIcon                          func()
 }
 
 func (d *desktop) openQuickOpen() {
@@ -149,7 +149,7 @@ func (d *desktop) quickOpenItems(ctx *n.Context, worktree *c.Worktree, project *
 	appendGroup := func(group string, candidates []quickOpenItem, limit int, rank bool) {
 		if query != "" && rank {
 			candidates = core.RankQuickSearch(candidates, query, limit, func(item quickOpenItem) (string, string) {
-				return item.label, strings.Join([]string{item.detail, item.keywords, item.context}, " ")
+				return item.label, item.detail + " " + item.keywords
 			})
 		}
 		for _, candidate := range candidates[:min(limit, len(candidates))] {
@@ -165,10 +165,6 @@ func (d *desktop) quickOpenItems(ctx *n.Context, worktree *c.Worktree, project *
 						n.Text(ctx, candidate.detail).SingleLine().FontSize(t.CaptionFontSize()).TextColor(t.Tokens.Color("muted-foreground"))
 					}
 				})
-				width, _ := ctx.Size()
-				if candidate.context != "" && width >= 640 {
-					n.Text(ctx, candidate.context).SingleLine().MaxWidth(224).Shrink(0).FontSize(t.CaptionFontSize()).TextColor(t.Tokens.Color("muted-foreground"))
-				}
 			}})
 			actions[candidate.id] = candidate.run
 		}
@@ -217,7 +213,8 @@ func (d *desktop) quickOpenItems(ctx *n.Context, worktree *c.Worktree, project *
 	}
 	var commands []quickOpenItem
 	if worktree != nil && project != nil && worktree.Availability == "available" && session != nil && session.WorktreeID == worktree.ID {
-		where := project.Project.Name + " / " + worktreeName(*worktree)
+		// Commands act on the presented Chat's view, so its Project and
+		// Worktree need no label.
 		for _, resource := range []struct {
 			id, label, icon string
 			create          func()
@@ -227,15 +224,15 @@ func (d *desktop) quickOpenItems(ctx *n.Context, worktree *c.Worktree, project *
 			{"terminal", tr.QuickSearchCommandsNewTerminal(), "ComputerTerminal01Icon", d.createTerminal, d.canCreateTerminal()},
 			{"browser", tr.QuickSearchCommandsNewBrowser(), "Globe02Icon", d.createBrowser, d.browser.available},
 		} {
-			item := quickOpenItem{id: "command:new-" + resource.id, label: resource.label, context: where, icon: resource.icon, keywords: "new create " + resource.id}
+			item := quickOpenItem{id: "command:new-" + resource.id, label: resource.label, icon: resource.icon, keywords: "new create " + resource.id}
 			if resource.available {
 				item.run = func() { d.closeQuickOpenSettings(ctx); resource.create() }
 			}
 			commands = append(commands, item)
 		}
-		commands = append(commands, quickOpenItem{id: "command:files", label: tr.QuickSearchCommandsFileExplorer(), icon: "Files01Icon", context: where, keywords: "files explorer sidebar", run: func() { d.quickOpenTool(ctx, "file-explorer") }})
+		commands = append(commands, quickOpenItem{id: "command:files", label: tr.WorktreeFiles(), icon: "Files01Icon", keywords: "files explorer sidebar", run: func() { d.quickOpenTool(ctx, "file-explorer") }})
 		if project.Project.VCS == "git" {
-			commands = append(commands, quickOpenItem{id: "command:git", label: tr.QuickSearchCommandsSourceControl(), icon: "GitMergeIcon", context: where, keywords: "git source control sidebar", run: func() { d.quickOpenTool(ctx, "source-control") }})
+			commands = append(commands, quickOpenItem{id: "command:git", label: tr.WorktreeSourceControl(), icon: "GitMergeIcon", keywords: "git source control sidebar", run: func() { d.quickOpenTool(ctx, "source-control") }})
 		}
 	}
 	commands = append(commands,

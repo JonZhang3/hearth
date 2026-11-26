@@ -624,8 +624,54 @@ func (d *desktop) closeActiveTab() {
 	if d.settings.open || d.theme.ModalPresent() {
 		return
 	}
-	if session := d.presentedWorktreeSession(); session != nil && session.ActiveTabID != nil {
+	session := d.presentedWorktreeSession()
+	if session == nil || !hasClosableTarget(session, d.focusedSidebarTool) {
+		d.hideMainWindow()
+		return
+	}
+	if tool := activeSidebarTool(session, d.focusedSidebarTool); tool != "" {
+		if !d.worktreeBusy(session.WorktreeID) {
+			// The tool shown in its place takes over, so repeated Close Tab
+			// keeps closing the Sidebar as it does for Sidebar Tabs.
+			d.focusedSidebarTool = focusedSidebarTool{}
+			if next, err := closeWorktreeTool(session, tool); err == nil && next.Sidebar.ActiveTabID == nil && next.Sidebar.ActiveTool != nil {
+				d.focusedSidebarTool = focusedSidebarTool{view: session.ViewID, tool: *next.Sidebar.ActiveTool, activeTab: optionalID(session.ActiveTabID)}
+			}
+			d.changeWorktreeSession(session.WorktreeID, func(current *c.WorktreeSession) (*c.WorktreeSession, error) {
+				return closeWorktreeTool(current, tool)
+			})
+		}
+		return
+	}
+	if session.ActiveTabID != nil {
 		d.closeChatTab(*session.ActiveTabID)
+	}
+}
+
+// hasClosableTarget reports whether tab.close has a Tab or tool to close. A
+// Chat is what its view presents and never closes there.
+func hasClosableTarget(session *c.WorktreeSession, focused focusedSidebarTool) bool {
+	if activeSidebarTool(session, focused) != "" {
+		return true
+	}
+	if session.ActiveTabID == nil {
+		return false
+	}
+	for _, tab := range session.Tabs {
+		if tab.TabIdentity().ID == *session.ActiveTabID {
+			_, chat := tab.(*c.ChatTab)
+			return !chat
+		}
+	}
+	return false
+}
+
+// hideMainWindow closes the main window the way the platform close key does
+// in a document-less macOS app: the app keeps running, and its Dock icon
+// shows the window again. Closing the window instead would quit the app.
+func (d *desktop) hideMainWindow() {
+	if d.window != nil {
+		d.window.Hide()
 	}
 }
 

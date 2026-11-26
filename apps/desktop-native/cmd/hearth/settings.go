@@ -168,7 +168,16 @@ func (d *desktop) settingsPage(ctx *n.Context) {
 			n.Box(ctx).Height(52).Shrink(0).FillWidth().DragWindow()
 			n.Box(ctx).Height(8).FillWidth()
 			n.Box(ctx).FillWidth().PaddingX(8).Children(func() {
-				if t.SidebarMenuButton(ctx, tr.CommonBack(), false, false, func() { n.Icon(ctx, icons.Get("ArrowLeft01Icon", false)).Size(16, 16); n.Text(ctx, tr.CommonBack()) }).FontWeight(400).Gap(10).TextColor(t.Tokens.Color("muted-foreground")).Clicked() {
+				if t.SidebarMenuButton(ctx, tr.CommonBack(), false, false, func() {
+					n.Icon(ctx, icons.Get("ArrowLeft01Icon", false)).Size(16, 16)
+					n.Text(ctx, tr.CommonBack()).Grow(1)
+					// Escape also leaves Settings; the hint names that key.
+					t.Kbd(ctx, "Esc", false).AccessHidden(true)
+				}).FontWeight(400).Gap(10).TextColor(t.Tokens.Color("muted-foreground")).Clicked() ||
+					// Escape anywhere on the page goes Back. A focused control
+					// that handles Escape, such as a field reverting its edit,
+					// takes it first, and a dialog keeps it from the page.
+					state.open && !t.ModalPresent() && ctx.Shortcut(0, n.KeyEscape) {
 					d.closeSettings(ctx)
 				}
 			})

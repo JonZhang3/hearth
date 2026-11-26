@@ -3235,9 +3235,6 @@ func (t Translator) ProviderUsageWindowDays(count int) string {
 func (t Translator) ProviderUsageWindowHours(count int) string {
 	return catalog.Format(t.Locale, "providerUsage.windowHours", map[string]any{"count": count})
 }
-func (t Translator) QuickSearchCommandsFileExplorer() string {
-	return catalog.Format(t.Locale, "quickSearch.commands.fileExplorer", map[string]any{})
-}
 func (t Translator) QuickSearchCommandsNewBrowser() string {
 	return catalog.Format(t.Locale, "quickSearch.commands.newBrowser", map[string]any{})
 }
@@ -3249,9 +3246,6 @@ func (t Translator) QuickSearchCommandsNewTerminal() string {
 }
 func (t Translator) QuickSearchCommandsSettings() string {
 	return catalog.Format(t.Locale, "quickSearch.commands.settings", map[string]any{})
-}
-func (t Translator) QuickSearchCommandsSourceControl() string {
-	return catalog.Format(t.Locale, "quickSearch.commands.sourceControl", map[string]any{})
 }
 func (t Translator) QuickSearchCommandsToggleSidebar() string {
 	return catalog.Format(t.Locale, "quickSearch.commands.toggleSidebar", map[string]any{})

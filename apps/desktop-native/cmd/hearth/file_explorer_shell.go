@@ -95,8 +95,48 @@ func (d *desktop) explorerWidth() float32 {
 	}
 	return float32(d.data.Session.Sidebar.Width)
 }
+
+// focusedSidebarTool remembers which Tab was active when the tool was
+// selected; any later Tab activation, such as opening a file from the tool,
+// moves tab.close back to Tabs.
+type focusedSidebarTool struct{ view, tool, activeTab string }
+
+// focusSidebarTool records the tool as the target of tab.close until another
+// Tab is activated in the presented view.
+func (d *desktop) focusSidebarTool(worktree, tool string) {
+	if session := d.presentedWorktreeSession(); session != nil && session.WorktreeID == worktree {
+		d.focusedSidebarTool = focusedSidebarTool{view: session.ViewID, tool: tool, activeTab: optionalID(session.ActiveTabID)}
+	}
+}
+
+func optionalID(id *string) string {
+	if id == nil {
+		return ""
+	}
+	return *id
+}
+
+// activeSidebarTool returns the tool tab.close should close in the presented
+// view: one the user selected after the last Tab activation, or one shown in
+// place of the Sidebar Tab that is still recorded as active.
+func activeSidebarTool(session *c.WorktreeSession, focused focusedSidebarTool) string {
+	sidebar := session.Sidebar
+	if !sidebar.Visible || sidebar.ActiveTabID != nil || sidebar.ActiveTool == nil {
+		return ""
+	}
+	tool := *sidebar.ActiveTool
+	if focused.view == session.ViewID && focused.tool == tool && focused.activeTab == optionalID(session.ActiveTabID) {
+		return tool
+	}
+	if session.ActiveTabID != nil && containsTool(sidebar.TabIDs, *session.ActiveTabID) {
+		return tool
+	}
+	return ""
+}
+
 func (d *desktop) openWorktreeTool(worktree, tool string) {
 	if !d.worktreeBusy(worktree) && d.worktreeAvailable(worktree) {
+		d.focusSidebarTool(worktree, tool)
 		d.changeWorktreeSession(worktree, func(session *c.WorktreeSession) (*c.WorktreeSession, error) {
 			return core.OpenWorktreeSidebarTool(session, tool)
 		})
@@ -131,6 +171,9 @@ func (d *desktop) toggleWorktreeTool(tool string) {
 		}
 		return core.OpenWorktreeSidebarTool(current, tool)
 	})
+	if !closing {
+		d.focusSidebarTool(session.WorktreeID, tool)
+	}
 }
 
 func (d *desktop) setWorktreeSidebarVisibility(worktree string, visible bool) {

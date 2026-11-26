@@ -1407,6 +1407,79 @@ func TestRepeatedSidebarClicksKeepTheActionShownToTheUser(t *testing.T) {
 	}
 }
 
+// Close Tab acts on what the right Sidebar shows: a tool selected over a
+// Terminal closes, and the hidden Terminal keeps its process. A file opened
+// afterwards takes Close Tab back to the Tabs. Only with nothing left to close
+// does it hide the window.
+func TestCloseTabClosesTheSidebarToolTheUserSelected(t *testing.T) {
+	now := "2026-11-26T00:00:00Z"
+	terminal := &c.TerminalTab{
+		WorktreeTabBase: c.WorktreeTabBase{ID: "shell", Kind: "terminal", Title: "Terminal", Status: "ready", CreatedAt: now},
+		ActivePaneID:    "pane",
+		Layout:          c.TerminalLayoutNode{Kind: "leaf", PaneID: "pane"},
+		Panes:           []c.TerminalPaneConfig{{ID: "pane", Target: c.TerminalExecutionTarget{Kind: "local"}, Cwd: c.TerminalCwd{Kind: "worktree"}, CreatedAt: now}},
+	}
+	session, err := core.CreateWorktreeSession("worktree")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if session, err = core.InsertWorktreeSidebarTab(session, terminal); err != nil {
+		t.Fatal(err)
+	}
+	if session, err = core.ActivateWorktreeTab(session, terminal.ID); err != nil {
+		t.Fatal(err)
+	}
+	d := &desktop{
+		theme:            u.NewTheme(false, nil),
+		data:             &app.ActivatedProjects{Session: session},
+		worktreeInFlight: map[string]bool{session.WorktreeID: true},
+	}
+	commit := func() {
+		t.Helper()
+		for _, write := range d.worktreeWrites {
+			if d.data.Session, err = write.transform(d.data.Session); err != nil {
+				t.Fatal(err)
+			}
+		}
+		d.worktreeWrites = nil
+	}
+	d.toggleWorktreeTool("file-explorer")
+	commit()
+	d.closeActiveTab()
+	commit()
+	if sidebar := d.data.Session.Sidebar; containsTool(sidebar.OpenTools, "file-explorer") {
+		t.Fatal("Close Tab left the selected Files tool open")
+	}
+	if !worktreeHasTab(d.data.Session, terminal.ID) {
+		t.Fatal("Close Tab ended the Terminal hidden behind Files")
+	}
+	d.toggleWorktreeTool("source-control")
+	d.toggleWorktreeTool("file-explorer")
+	commit()
+	d.closeActiveTab()
+	commit()
+	d.closeActiveTab()
+	commit()
+	if sidebar := d.data.Session.Sidebar; containsTool(sidebar.OpenTools, "file-explorer") || containsTool(sidebar.OpenTools, "source-control") {
+		t.Fatal("repeated Close Tab stopped at the tool shown in place of the closed one")
+	}
+	d.toggleWorktreeTool("file-explorer")
+	commit()
+	file := &c.FileTab{WorktreeTabBase: c.WorktreeTabBase{ID: "file", Kind: "file", Title: "main.go", Status: "ready", CreatedAt: now}, WorktreeID: "worktree", RelativePath: "main.go", ViewMode: "preview"}
+	if d.data.Session, err = core.InsertWorktreeTab(d.data.Session, file, d.data.Session.FocusedGroupID); err != nil {
+		t.Fatal(err)
+	}
+	if tool := activeSidebarTool(d.data.Session, d.focusedSidebarTool); tool != "" {
+		t.Fatalf("Close Tab targets %s instead of the file opened after it", tool)
+	}
+	if !hasClosableTarget(d.data.Session, d.focusedSidebarTool) {
+		t.Fatal("Close Tab would hide the window over a file it can close")
+	}
+	if blank, _ := core.CreateWorktreeSession("worktree"); hasClosableTarget(blank, focusedSidebarTool{}) {
+		t.Fatal("Close Tab found something to close on an empty new-chat page instead of hiding the window")
+	}
+}
+
 func TestProjectSubmissionSupersedesInFlightWorktreeNavigation(t *testing.T) {
 	session, err := core.CreateWorktreeSession("created")
 	if err != nil {
