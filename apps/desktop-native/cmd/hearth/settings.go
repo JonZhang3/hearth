@@ -127,7 +127,7 @@ func (d *desktop) closeSettings(ctx *n.Context) {
 	if d.settings.section == "git" {
 		d.commitSourcePrompt()
 	}
-	d.settings.source.modelOpen = false
+	d.settings.source.picker.open = false
 	d.settings.skills.detailOpen = false
 	d.settings.skills.detailVersion++
 	d.settings.open = false
@@ -523,7 +523,7 @@ func (d *desktop) selectSettingsSection(section, reveal string) {
 	}
 	if state.section == "git" && section != "git" {
 		d.commitSourcePrompt()
-		state.source.modelOpen = false
+		state.source.picker.open = false
 	}
 	if section == "ssh" && state.section != section {
 		state.ssh.loaded = false
@@ -651,11 +651,18 @@ const settingsControlWidth float32 = 224
 // settingSelect is the select of a setting row: settingsControlWidth wide,
 // filling the row on a narrow window, with a panel as wide as its trigger.
 // It reports whether the user chose another value.
-func (d *desktop) settingSelect(ctx *n.Context, value *string, options []u.SelectOption, o u.SelectChoiceOptions) bool {
+// settingControl returns the box a settings row's dropdown fills, so every
+// dropdown control shares one width and narrow-window rule.
+func settingControl(ctx *n.Context) n.Element {
 	owner := n.Box(ctx).Width(settingsControlWidth).MaxWidthPercent(100)
 	if viewport, _ := ctx.Size(); viewport < 640 {
 		owner.FillWidth()
 	}
+	return owner
+}
+
+func (d *desktop) settingSelect(ctx *n.Context, value *string, options []u.SelectOption, o u.SelectChoiceOptions) bool {
+	owner := settingControl(ctx)
 	before := *value
 	o.MatchTriggerWidth = true
 	owner.Children(func() { d.theme.SelectChoiceWithOptions(ctx, value, options, o) })

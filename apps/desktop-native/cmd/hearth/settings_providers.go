@@ -3,9 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"maps"
 	"regexp"
-	"slices"
 	"strings"
 	"time"
 	"unicode/utf16"
@@ -21,9 +19,12 @@ import (
 )
 
 type providerSettingsView struct {
-	accounts          providerAccountsView
-	settings          *c.ProviderApplicationSettings
-	loading, saving   bool
+	accounts        providerAccountsView
+	settings        *c.ProviderApplicationSettings
+	loading, saving bool
+	// pending holds changes made while settings load or save; the latest
+	// value per key is sent once that request finishes.
+	pending           c.ProviderApplicationSettingsPatch
 	refreshing        *string
 	err, refreshError error
 	cards             map[string]*providerSettingsCard
@@ -57,14 +58,17 @@ func (d *desktop) loadProviderSettings() {
 			if err == nil {
 				s.settings = settings
 			}
+			d.flushProviderSettings()
 			d.window.Invalidate()
 		})
 	}()
 }
 
+// saveProviderSetting queues a setting change and sends it, merging changes
+// made during an in-flight load or save into the next request so none are lost.
 func (d *desktop) saveProviderSetting(key string, value any) {
 	s := &d.settings.providers
-	if s.settings == nil || s.saving || s.loading {
+	if s.settings == nil {
 		return
 	}
 	payload, err := json.Marshal(value)
@@ -72,14 +76,29 @@ func (d *desktop) saveProviderSetting(key string, value any) {
 		s.err = err
 		return
 	}
+	if s.pending == nil {
+		s.pending = c.ProviderApplicationSettingsPatch{}
+	}
+	s.pending[key] = payload
+	d.flushProviderSettings()
+}
+
+func (d *desktop) flushProviderSettings() {
+	s := &d.settings.providers
+	if s.settings == nil || s.saving || s.loading || len(s.pending) == 0 {
+		return
+	}
+	patch := s.pending
+	s.pending = nil
 	s.saving, s.err = true, nil
 	d.runCloseWork(func() {
-		saved, err := d.client.UpdateProviderApplicationSettings(context.Background(), c.ProviderApplicationSettingsPatch{key: payload})
+		saved, err := d.client.UpdateProviderApplicationSettings(context.Background(), patch)
 		mygo.RunOnMain(func() {
 			s.saving, s.err = false, err
 			if err == nil {
 				s.settings = saved
 			}
+			d.flushProviderSettings()
 			d.window.Invalidate()
 		})
 	})
@@ -234,129 +253,48 @@ func (d *desktop) providerGeneralRows() []settingRow {
 }
 
 func (d *desktop) providerDefaultModel(ctx *n.Context, title bool) {
-	s, t, tr := &d.settings.providers, d.theme, d.tr
+	s, tr := &d.settings.providers, d.tr
 	if s.settings == nil {
 		return
 	}
-	var choices []u.SelectOption
 	key, label, current := "defaultChatModel", tr.SettingsProvidersDefaultChatModel(), s.settings.DefaultChatModel
+	var fallback *modelPickerDefault
 	if title {
 		key, label, current = "chatTitleModel", tr.SettingsProvidersChatTitleModel(), s.settings.ChatTitleModel
-		choices = append(choices, u.SelectOption{Value: "", Label: tr.SettingsProvidersChatTitleModelDefault()})
+		fallback = &modelPickerDefault{
+			Label: tr.SettingsProvidersChatTitleModelDefault(), OtherLabel: tr.SettingsProvidersChooseOtherTitleModel(),
+			Unavailable: tr.SettingsProvidersTitleModelUnavailable, Select: func() { d.saveProviderSetting(key, nil) },
+		}
 	}
-	models := map[string]c.ProviderModel{}
-	selections := map[string]c.ModelSelection{}
+	entries := []c.ChatConfigurationProvider{}
 	for _, entry := range d.sidebarProviders.entries {
-		if !entry.Config.Enabled || entry.Snapshot == nil {
-			continue
-		}
-		for _, model := range orderedProviderModels(entry.Snapshot.Models, d.preferences.Current.ProviderModels[entry.Config.InstanceID], true) {
-			id := entry.Config.InstanceID + "\x00" + model.ID
-			models[id] = model
-			if hidden := d.preferences.Current.ProviderModels[entry.Config.InstanceID].Hidden; slices.Contains(hidden, model.ID) && (current == nil || current.InstanceID != entry.Config.InstanceID || current.Model != model.ID) {
-				continue
-			}
-			selections[id] = core.NormalizeModelSelection(c.ModelSelection{InstanceID: entry.Config.InstanceID, Model: model.ID}, model)
-			choices = append(choices, u.SelectOption{Value: id, Label: entry.Config.DisplayName + " · " + model.Name})
+		if entry.Config.Enabled && entry.Snapshot != nil {
+			entries = append(entries, chatConfigurationProvider(entry))
 		}
 	}
-	value := ""
+	if payload, ok := s.pending[key]; ok {
+		// A queued choice wins over the last saved one.
+		current = nil
+		_ = json.Unmarshal(payload, &current)
+	}
+	var selection c.ModelSelection
 	if current != nil {
-		value = current.InstanceID + "\x00" + current.Model
+		selection = *current
 	}
-	owner := n.Box(ctx).Width(240)
-	open := n.Local(owner, "open", func() bool { return false })
-	popover := n.Local(owner, "popover", func() u.MorphPopoverState { return u.MorphPopoverState{} })
-	fastState := n.Local(owner, "fast", func() u.FastModeState { return u.FastModeState{} })
+	owner := settingControl(ctx)
+	state := n.Local(owner, "model-picker", func() modelPickerState { return modelPickerState{} })
 	owner.Children(func() {
-		model, available := models[value]
-		display := tr.ChatComposerSelectModel()
-		if title && current == nil {
-			display = tr.SettingsProvidersChatTitleModelDefault()
-		} else if current != nil && !available {
-			display = current.Model
-		} else if available {
-			display = model.Name
-		}
-		trigger := d.settingButton(ctx, u.ButtonOptions{Label: label, Variant: u.ButtonOutline, Expanded: *open, Popup: n.PopupDialog, Disabled: len(choices) == 0, Children: func() {
-			if available {
-				assets.ProviderLogo(ctx, "codex", t.Tokens.Dark).Size(16, 16).Shrink(0)
-			}
-			n.Text(ctx, display).SingleLine().MinWidth(0).FontWeight(500)
-			if available {
-				if effort := core.GetReasoningEffort(current); effort != "" {
-					n.Text(ctx, tr.ReasoningEffortLabel(effort)).SingleLine().TextColor(t.Tokens.Color("muted-foreground"))
-				}
-				if core.GetFastMode(current) != "" {
-					n.Icon(ctx, icons.Filled("ZapIcon")).Size(12, 12).TextColor(t.Tokens.Color("fast")).AccessHidden(true)
-				}
-			}
-			n.Box(ctx).Grow(1)
-			n.Icon(ctx, icons.Get("ArrowDown01Icon", false)).Size(14, 14).Shrink(0).AccessHidden(true)
-		}}).FillWidth()
-		if trigger.Clicked() {
-			*open = !*open
-		}
-		t.MorphPopover(ctx, popover, trigger, open, 320, label, func() {
-			disabled := s.saving || s.loading || !*open
-			n.Column(ctx).FillWidth().Padding(8).Gap(8).Children(func() {
-				next := value
-				t.SelectChoiceWithOptions(ctx.Key(key), &next, choices, u.SelectChoiceOptions{Label: label, Disabled: disabled, MatchTriggerWidth: true})
-				if next != value {
-					if next == "" {
-						d.saveProviderSetting(key, nil)
-					} else {
-						d.saveProviderSetting(key, selections[next])
-					}
-				}
-				if !available {
-					return
-				}
-				saveOption := func(option string, value any) {
-					selection := *current
-					selection.Options = maps.Clone(selection.Options)
-					if selection.Options == nil {
-						selection.Options = map[string]any{}
-					}
-					selection.Options[option] = value
-					d.saveProviderSetting(key, core.NormalizeModelSelection(selection, model))
-				}
-				if len(model.ReasoningEfforts) > 0 {
-					n.Text(ctx, tr.SettingsReasoningEffort()).Role(n.RoleHeading).Level(2)
-					before := core.ResolveReasoningEffort(model, core.GetReasoningEffort(current))
-					n.Row(ctx).FillWidth().Gap(4).Children(func() {
-						for _, effort := range model.ReasoningEfforts {
-							if d.settingButton(ctx.Key(effort), u.ButtonOptions{Label: tr.ReasoningEffortLabel(effort), Variant: u.ButtonToggle, Size: "xs", Selected: effort == before, Disabled: disabled || core.GetReasoningAuto(current)}).Clicked() && effort != before {
-								saveOption(core.ReasoningEffortOptionID, effort)
-							}
-						}
-					})
-				}
-				if model.SupportsAutoReasoning {
-					auto := core.GetReasoningAuto(current)
-					if t.Switch(ctx.Key("auto"), &auto, u.SwitchOptions{Label: tr.ChatComposerAutoReasoning(), Disabled: disabled}).Changed() {
-						saveOption(core.ReasoningAutoOptionID, auto)
-					}
-				}
-				if core.ModelHasFastMode(&model) {
-					fast := core.GetFastMode(current) != ""
-					if t.FastModeToggle(ctx, fastState, fast, tr.ChatComposerFastMode(), tr.ChatComposerFastModeShort(), tr.ChatComposerFastModeHint()).Disabled(disabled).Cursor(t.ActionCursor(disabled)).Clicked() {
-						d.saveProviderSetting(key, core.ToggleFastModeSelection(*current, model))
-					}
-				}
-				if len(model.VariantOptions) > 0 {
-					options := []u.SelectOption{{Value: "", Label: tr.ChatComposerDefaultVariant()}}
-					for _, variant := range model.VariantOptions {
-						options = append(options, u.SelectOption{Value: variant, Label: variant})
-					}
-					before := core.GetModelVariant(current)
-					after := before
-					t.SelectChoiceWithOptions(ctx.Key("variant"), &after, options, u.SelectChoiceOptions{Label: tr.SettingsReasoningEffort(), Disabled: disabled, MatchTriggerWidth: true})
-					if after != before {
-						saveOption(core.ModelVariantOptionID, after)
-					}
-				}
-			})
+		d.modelPicker(ctx, state, modelPickerOptions{
+			Entries:   entries,
+			Selection: selection,
+			Loading:   d.sidebarProviders.loading,
+			Outline:   true,
+			Label:     label,
+			Default:   fallback,
+			Choose: func(entry c.ChatConfigurationProvider, model c.ProviderModel) {
+				d.saveProviderSetting(key, core.NormalizeModelSelection(c.ModelSelection{InstanceID: entry.InstanceID, Model: model.ID}, model))
+			},
+			Change: func(next c.ModelSelection) { d.saveProviderSetting(key, next) },
 		})
 	})
 }

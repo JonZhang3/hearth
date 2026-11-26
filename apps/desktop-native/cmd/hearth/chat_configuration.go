@@ -20,34 +20,25 @@ import (
 )
 
 type chatConfigurationState struct {
-	planBurst               u.BubbleBurstState
-	planBurstDone           bool
-	motion                  chatPickerMotion
-	permissionOpen          bool
-	permissionPopover       u.MorphPopoverState
-	cursor                  int
-	open                    bool
-	popover                 u.MorphPopoverState
-	screen, instance, query string
-	busy                    bool
-	inFlight                *c.ChatThreadConfigurationInput
-	saved                   chan error
-	selectionSequence       uint64
-	desired                 *c.ChatThreadConfigurationInput
-	fast                    u.FastModeState
-	effort                  u.SegmentedSliderState
-	variant                 u.SegmentedSliderState
-	focusList               bool
-	revealModelCursor       bool
-	remoteCatalogRequest    uint64
-	remoteCatalogHost       string
-	remoteCatalog           []c.ChatConfigurationProvider
-	remoteCatalogLoading    bool
-	remoteCatalogError      error
-	accountHost             string
-	accountLoaded           time.Time
-	accountLoading          bool
-	accounts                []c.ProviderAccountState
+	planBurst     u.BubbleBurstState
+	planBurstDone bool
+	modelPickerState
+	permissionOpen       bool
+	permissionPopover    u.MorphPopoverState
+	busy                 bool
+	inFlight             *c.ChatThreadConfigurationInput
+	saved                chan error
+	selectionSequence    uint64
+	desired              *c.ChatThreadConfigurationInput
+	remoteCatalogRequest uint64
+	remoteCatalogHost    string
+	remoteCatalog        []c.ChatConfigurationProvider
+	remoteCatalogLoading bool
+	remoteCatalogError   error
+	accountHost          string
+	accountLoaded        time.Time
+	accountLoading       bool
+	accounts             []c.ProviderAccountState
 }
 
 func (d *desktop) loadChatCatalog() {
@@ -289,8 +280,7 @@ func (d *desktop) loadWorktreeChatCatalog(view *chatView, host c.ExecutionHost) 
 		entries, err := d.client.ListHostProviders(ctx, host)
 		catalog := make([]c.ChatConfigurationProvider, 0, len(entries))
 		for _, entry := range entries {
-			cfg := entry.Config
-			catalog = append(catalog, c.ChatConfigurationProvider{InstanceID: cfg.InstanceID, Kind: cfg.Kind, DisplayName: cfg.DisplayName, Enabled: cfg.Enabled, Snapshot: entry.Snapshot})
+			catalog = append(catalog, chatConfigurationProvider(entry))
 		}
 		mygo.RunOnMain(func() {
 			if state.remoteCatalogRequest != request {
@@ -303,6 +293,11 @@ func (d *desktop) loadWorktreeChatCatalog(view *chatView, host c.ExecutionHost) 
 			d.window.Invalidate()
 		})
 	}()
+}
+
+func chatConfigurationProvider(entry c.ProviderSettingsEntry) c.ChatConfigurationProvider {
+	cfg := entry.Config
+	return c.ChatConfigurationProvider{InstanceID: cfg.InstanceID, Kind: cfg.Kind, DisplayName: cfg.DisplayName, Enabled: cfg.Enabled, Snapshot: entry.Snapshot}
 }
 
 func (d *desktop) chatCatalogEntries(view *chatView) []c.ChatConfigurationProvider {
@@ -363,21 +358,6 @@ func (d *desktop) chooseChatModel(view *chatView, entry c.ChatConfigurationProvi
 	}
 	input.ProviderInstanceID, input.ModelID, input.ModelOptions = selection.InstanceID, selection.Model, selection.Options
 	d.configureChat(view, input)
-	view.configuration.screen = "main"
-}
-func (d *desktop) changeChatModelOption(view *chatView, entry c.ChatConfigurationProvider, model c.ProviderModel, key string, value any) {
-	input := chatConfigurationInput(view)
-	if input.ModelOptions == nil {
-		input.ModelOptions = map[string]any{}
-	}
-	if value == nil {
-		delete(input.ModelOptions, key)
-	} else {
-		input.ModelOptions[key] = value
-	}
-	selected := core.NormalizeModelSelection(c.ModelSelection{InstanceID: input.ProviderInstanceID, Model: input.ModelID, Options: input.ModelOptions}, model)
-	input.ModelOptions = selected.Options
-	d.configureChat(view, input)
 }
 
 // chatConfigurationLoading reports a Chat whose model cannot be named yet:
@@ -406,22 +386,57 @@ func (d *desktop) chatConfigurationLoading(view *chatView) bool {
 	return false
 }
 
+// modelPickerState holds one model picker's popover, screen navigation, and
+// option controls. Each picker owner keeps its own instance.
+type modelPickerState struct {
+	open                    bool
+	popover                 u.MorphPopoverState
+	motion                  chatPickerMotion
+	cursor                  int
+	screen, instance, query string
+	fast                    u.FastModeState
+	effort                  u.SegmentedSliderState
+	variant                 u.SegmentedSliderState
+	focusList               bool
+	revealModelCursor       bool
+}
+
+// modelPickerOptions describes what a model picker presents and where its
+// choices go. Choose receives a new provider/model; Change receives the
+// current model with updated, normalized options.
+type modelPickerOptions struct {
+	Entries   []c.ChatConfigurationProvider
+	Selection c.ModelSelection
+	Disabled  bool
+	Loading   bool
+	Error     error
+	// Outline renders the settings Select trigger, filling its owner, instead
+	// of the Composer footer's ghost trigger.
+	Outline bool
+	// Label names the trigger for assistive technology; it defaults to
+	// "Chat model".
+	Label string
+	// Default, when set, offers "no explicit model" above the model controls,
+	// as the Chat title model does. An empty Selection means it is chosen.
+	Default *modelPickerDefault
+	Load    func()
+	Choose  func(c.ChatConfigurationProvider, c.ProviderModel)
+	Change  func(c.ModelSelection)
+}
+
+// modelPickerDefault describes a picker's "no explicit model" choice and the
+// wording around it, which belongs to the setting that offers it.
+type modelPickerDefault struct {
+	Label, OtherLabel string
+	// Unavailable, when set, names a saved model missing from the catalog;
+	// otherwise the raw model ID is shown.
+	Unavailable func(model string) string
+	Select      func()
+}
+
 func (d *desktop) chatModelPicker(ctx *n.Context, view *chatView) {
-	t, tr := d.theme, d.tr
 	state := &view.configuration
 	input := chatConfigurationInput(view)
-	entries := d.chatCatalogEntries(view)
-	selected, model := selectedChatModel(entries, input)
-	label := tr.ChatComposerSelectModel()
-	if input.ModelID != "" {
-		label = input.ModelID
-	}
-	if model != nil {
-		label = model.Name
-		if effort := core.GetReasoningEffort(&c.ModelSelection{Options: input.ModelOptions}); effort != "" {
-			label += " " + tr.ReasoningEffortLabel(effort)
-		}
-	}
 	// A selection still saving stays enabled: newer choices queue behind it,
 	// and disabling it for the round trip would flash the trigger.
 	host, resolved := d.chatViewHost(view)
@@ -429,41 +444,149 @@ func (d *desktop) chatModelPicker(ctx *n.Context, view *chatView) {
 	if host.Kind == "ssh" {
 		catalogError, catalogLoading = state.remoteCatalogError, state.remoteCatalogLoading
 	}
-	trigger := t.Button(ctx, u.ButtonOptions{Label: tr.ChatModel(), Variant: u.ButtonGhost, Size: "sm", MutedForeground: true, Disabled: !resolved, Expanded: state.open, Popup: n.PopupDialog, Children: func() {
-		if selected != nil {
-			assets.ProviderLogo(ctx, selected.Kind, t.Tokens.Dark).Size(14, 14)
+	d.modelPicker(ctx, &state.modelPickerState, modelPickerOptions{
+		Entries:   d.chatCatalogEntries(view),
+		Selection: c.ModelSelection{InstanceID: input.ProviderInstanceID, Model: input.ModelID, Options: input.ModelOptions},
+		Disabled:  !resolved,
+		Loading:   catalogLoading,
+		Error:     catalogError,
+		Load:      func() { d.loadWorktreeChatCatalog(view, host) },
+		Choose:    func(entry c.ChatConfigurationProvider, model c.ProviderModel) { d.chooseChatModel(view, entry, model) },
+		Change: func(next c.ModelSelection) {
+			input := chatConfigurationInput(view)
+			input.ModelOptions = next.Options
+			d.configureChat(view, input)
+		},
+	})
+}
+
+func selectedPickerModel(entries []c.ChatConfigurationProvider, selection c.ModelSelection) (*c.ChatConfigurationProvider, *c.ProviderModel) {
+	return selectedChatModel(entries, c.ChatThreadConfigurationInput{ProviderInstanceID: selection.InstanceID, ModelID: selection.Model})
+}
+
+// modelPicker is the shared provider/model/reasoning picker used by the
+// Composer and by settings that choose a model.
+func (d *desktop) modelPicker(ctx *n.Context, state *modelPickerState, opts modelPickerOptions) {
+	t, tr := d.theme, d.tr
+	entries, current := opts.Entries, opts.Selection
+	selected, model := selectedPickerModel(entries, current)
+	label := opts.Label
+	if label == "" {
+		label = tr.ChatModel()
+	}
+	// The trigger shows the model name and, muted, its effort or variant.
+	name, effort := tr.ChatComposerSelectModel(), ""
+	switch {
+	case model != nil:
+		name = model.Name
+		if value := core.GetReasoningEffort(&current); value != "" {
+			effort = tr.ReasoningEffortLabel(value)
+		} else if value := core.GetModelVariant(&current); value != "" {
+			effort = tr.ReasoningEffortLabel(value)
 		}
-		n.Text(ctx, label).MinWidth(0).SingleLine().FontSize(composerFooterFontSize(t)).FontWeight(400)
-		if core.GetFastMode(&c.ModelSelection{Options: input.ModelOptions}) != "" {
-			n.Icon(ctx, icons.Filled("ZapIcon")).Size(12, 12).TextColor(t.Tokens.Color("fast"))
+	case current.Model != "" && opts.Default != nil && opts.Default.Unavailable != nil:
+		name = opts.Default.Unavailable(current.Model)
+	case current.Model != "":
+		name = current.Model
+	case opts.Default != nil:
+		name = opts.Default.Label
+	}
+	fastOn := core.GetFastMode(&current) != ""
+	change := func(key string, value any) {
+		next := current
+		next.Options = maps.Clone(current.Options)
+		if next.Options == nil {
+			next.Options = map[string]any{}
 		}
-		n.Icon(ctx, icons.Get("ArrowDown01Icon", false)).Size(14, 14)
-	}}).MinWidth(0).Shrink(1).FontWeight(400) // A narrow Composer shortens the model name.
+		if value == nil {
+			delete(next.Options, key)
+		} else {
+			next.Options[key] = value
+		}
+		opts.Change(core.NormalizeModelSelection(next, *model))
+	}
+	var trigger n.Element
+	if opts.Outline {
+		// Settings rows share the Select trigger skin, so this picker hovers,
+		// opens, and turns its chevron exactly like the neighboring Selects.
+		trigger = t.ButtonBase(ctx, opts.Disabled).Role(n.RolePopUpButton).HasPopup(n.PopupDialog).Expanded(state.open)
+		t.SelectTrigger(ctx, trigger, u.SelectChoiceOptions{Label: label, Disabled: opts.Disabled}, state.open)
+		trigger.Children(func() {
+			n.Row(ctx).Grow(1).MinWidth(0).Gap(6).AlignItems(n.Center).Children(func() {
+				if selected != nil {
+					assets.ProviderLogo(ctx, selected.Kind, t.Tokens.Dark).Size(14, 14).Shrink(0)
+				}
+				text := n.Text(ctx, name).MinWidth(0).SingleLine()
+				if selected == nil {
+					text.TextColor(t.Tokens.Color("muted-foreground"))
+				}
+				if effort != "" {
+					n.Text(ctx, effort).Shrink(0).SingleLine().TextColor(t.Tokens.Color("muted-foreground"))
+				}
+				if fastOn {
+					n.Icon(ctx, icons.Filled("ZapIcon")).Size(12, 12).Shrink(0).TextColor(t.Tokens.Color("fast"))
+				}
+			})
+			t.SelectChevron(ctx, trigger, state.open, 0)
+		})
+	} else {
+		if effort != "" {
+			name += " " + effort
+		}
+		trigger = t.Button(ctx, u.ButtonOptions{Label: label, Variant: u.ButtonGhost, Size: "sm", MutedForeground: true, Disabled: opts.Disabled, Expanded: state.open, Popup: n.PopupDialog, Children: func() {
+			if selected != nil {
+				assets.ProviderLogo(ctx, selected.Kind, t.Tokens.Dark).Size(14, 14)
+			}
+			n.Text(ctx, name).MinWidth(0).SingleLine().FontSize(composerFooterFontSize(t)).FontWeight(400)
+			if fastOn {
+				n.Icon(ctx, icons.Filled("ZapIcon")).Size(12, 12).TextColor(t.Tokens.Color("fast"))
+			}
+			n.Icon(ctx, icons.Get("ArrowDown01Icon", false)).Size(14, 14)
+		}}).MinWidth(0).Shrink(1).FontWeight(400) // A narrow Composer shortens the model name.
+	}
 	if trigger.Clicked() {
 		state.open = !state.open
 		state.screen = "main"
 		state.motion = chatPickerMotion{}
 		state.query = ""
-		d.loadWorktreeChatCatalog(view, host)
+		if opts.Load != nil {
+			opts.Load()
+		}
 	}
-	t.MorphPopover(ctx, &state.popover, trigger, &state.open, 340, tr.ChatModel(), func() {
-		if catalogError != nil {
-			t.FieldError(ctx, tr.UserError(catalogError, "userErrors.chat"))
-			if t.Button(ctx, u.ButtonOptions{Label: tr.ChatComposerRetrySearch(), Variant: u.ButtonGhost}).FontSize(t.UIFontSize).FontWeight(400).Clicked() {
-				d.loadWorktreeChatCatalog(view, host)
+	openModels := func() {
+		state.query = ""
+		state.focusList = true
+		if len(entries) == 1 {
+			state.screen = "models"
+			state.instance = entries[0].InstanceID
+		} else {
+			state.screen = "providers"
+		}
+	}
+	t.MorphPopover(ctx, &state.popover, trigger, &state.open, 340, label, func() {
+		if opts.Error != nil {
+			t.FieldError(ctx, tr.UserError(opts.Error, "userErrors.chat"))
+			if t.Button(ctx, u.ButtonOptions{Label: tr.ChatComposerRetrySearch(), Variant: u.ButtonGhost}).FontSize(t.UIFontSize).FontWeight(400).Clicked() && opts.Load != nil {
+				opts.Load()
 			}
 			return
 		}
 		draw := func(screen string, inert bool) {
 			if screen == "models" {
-				d.chatModelList(ctx, view, entries, input, inert)
+				d.modelPickerList(ctx, state, opts, inert)
 				return
 			}
 			if screen == "providers" {
-				d.chatProviderList(ctx, view, entries, input)
+				d.modelPickerProviders(ctx, state, opts)
 				return
 			}
 			lineHeight := t.UIFontSize * 1.5
+			if opts.Default != nil {
+				d.modelPickerDefault(ctx, state, opts, model != nil, openModels)
+				if model == nil {
+					return
+				}
+			}
 			hasFastMode := model != nil && core.ModelHasFastMode(model)
 			hasModels := false
 			for _, entry := range entries {
@@ -475,7 +598,7 @@ func (d *desktop) chatModelPicker(ctx *n.Context, view *chatView) {
 			if model == nil && !hasModels {
 				// Without any model there is nothing to navigate to, so show a single status line.
 				text := tr.SettingsProvidersNoModels()
-				if catalogLoading {
+				if opts.Loading {
 					text = tr.ChatLoading()
 				}
 				n.Column(ctx).Key("model-main-screen").FillWidth().Padding(20, 16).AlignItems(n.Center).Children(func() {
@@ -487,11 +610,8 @@ func (d *desktop) chatModelPicker(ctx *n.Context, view *chatView) {
 				modelRow := n.Row(ctx).FillWidth().AlignItems(n.Center)
 				modelRow.Children(func() {
 					if hasFastMode {
-						on := core.GetFastMode(&c.ModelSelection{Options: input.ModelOptions}) != ""
-						if t.FastModeToggle(ctx, &state.fast, on, tr.ChatComposerFastMode(), tr.ChatComposerFastModeShort(), tr.ChatComposerFastModeHint()).Absolute().Left(0).Top(0).Clicked() {
-							next := core.ToggleFastModeSelection(c.ModelSelection{InstanceID: input.ProviderInstanceID, Model: input.ModelID, Options: input.ModelOptions}, *model)
-							input.ModelOptions = next.Options
-							d.configureChat(view, input)
+						if t.FastModeToggle(ctx, &state.fast, fastOn, tr.ChatComposerFastMode(), tr.ChatComposerFastModeShort(), tr.ChatComposerFastModeHint()).Absolute().Left(0).Top(0).Clicked() {
+							opts.Change(core.ToggleFastModeSelection(current, *model))
 						}
 					}
 					n.Box(ctx).Grow(1)
@@ -533,14 +653,7 @@ func (d *desktop) chatModelPicker(ctx *n.Context, view *chatView) {
 					}
 					arrow.TextColor(arrowColor).Translate(modelButton.AnimateTo("chevron", arrowOffset, t.Tokens.Animation("motion-base", "easing-standard")), 0)
 					if modelButton.Clicked() {
-						state.query = ""
-						state.focusList = true
-						if len(entries) == 1 {
-							state.screen = "models"
-							state.instance = entries[0].InstanceID
-						} else {
-							state.screen = "providers"
-						}
+						openModels()
 					}
 					n.Box(ctx).Grow(1)
 				})
@@ -549,11 +662,11 @@ func (d *desktop) chatModelPicker(ctx *n.Context, view *chatView) {
 						n.Row(ctx).FillWidth().AlignItems(n.Center).Children(func() {
 							n.Text(ctx, tr.SettingsReasoningEffort()).Grow(1).FixedLineHeight(lineHeight).FontSize(t.UIFontSize).FontWeight(500)
 							if model.SupportsAutoReasoning {
-								auto := core.GetReasoningAuto(&c.ModelSelection{Options: input.ModelOptions})
+								auto := core.GetReasoningAuto(&current)
 								n.Row(ctx).Gap(6).AlignItems(n.Center).Children(func() {
 									n.Text(ctx, tr.ChatComposerAutoReasoning()).FontSize(t.UIFontSize).FontWeight(400).TextColor(t.Tokens.Color("muted-foreground"))
 									if t.Switch(ctx, &auto, u.SwitchOptions{Label: tr.SettingsReasoningEffort() + " " + tr.ChatComposerAutoReasoning(), Small: true}).Changed() {
-										d.changeChatModelOption(view, *selected, *model, core.ReasoningAutoOptionID, auto)
+										change(core.ReasoningAutoOptionID, auto)
 									}
 								})
 							}
@@ -562,9 +675,9 @@ func (d *desktop) chatModelPicker(ctx *n.Context, view *chatView) {
 						for i, value := range model.ReasoningEfforts {
 							choices[i] = u.SegmentedSliderStep{Value: value, Label: tr.ReasoningEffortLabel(value)}
 						}
-						value := core.ResolveReasoningEffort(*model, core.GetReasoningEffort(&c.ModelSelection{Options: input.ModelOptions}))
-						if next, changed := t.SegmentedSlider(ctx, &state.effort, choices, value, tr.SettingsReasoningEffort(), core.GetReasoningAuto(&c.ModelSelection{Options: input.ModelOptions}), core.GetFastMode(&c.ModelSelection{Options: input.ModelOptions}) != "", core.ReasoningEffortOff, tr.ChatComposerAutoReasoning()); changed {
-							d.changeChatModelOption(view, *selected, *model, core.ReasoningEffortOptionID, next)
+						value := core.ResolveReasoningEffort(*model, core.GetReasoningEffort(&current))
+						if next, changed := t.SegmentedSlider(ctx, &state.effort, choices, value, tr.SettingsReasoningEffort(), core.GetReasoningAuto(&current), fastOn, core.ReasoningEffortOff, tr.ChatComposerAutoReasoning()); changed {
+							change(core.ReasoningEffortOptionID, next)
 						}
 					})
 				}
@@ -575,8 +688,8 @@ func (d *desktop) chatModelPicker(ctx *n.Context, view *chatView) {
 						for _, value := range model.VariantOptions {
 							choices = append(choices, u.SegmentedSliderStep{Value: value, Label: tr.ReasoningEffortLabel(value)})
 						}
-						if next, changed := t.SegmentedSlider(ctx, &state.variant, choices, core.GetModelVariant(&c.ModelSelection{Options: input.ModelOptions}), tr.SettingsReasoningEffort(), false, core.GetFastMode(&c.ModelSelection{Options: input.ModelOptions}) != "", "", ""); changed {
-							d.changeChatModelOption(view, *selected, *model, core.ModelVariantOptionID, next)
+						if next, changed := t.SegmentedSlider(ctx, &state.variant, choices, core.GetModelVariant(&current), tr.SettingsReasoningEffort(), false, fastOn, "", ""); changed {
+							change(core.ModelVariantOptionID, next)
 						}
 					})
 				}
@@ -585,6 +698,41 @@ func (d *desktop) chatModelPicker(ctx *n.Context, view *chatView) {
 		d.chatPickerTransition(ctx, state, draw)
 
 	}, u.MorphPopoverOptions{Radius: u.Radius2XL, CollisionPadding: 12, TrapFocus: true, Unpadded: true})
+}
+
+// modelPickerDefault draws the default choice row and, while no model is
+// chosen, a row that opens the model list.
+func (d *desktop) modelPickerDefault(ctx *n.Context, state *modelPickerState, opts modelPickerOptions, hasModel bool, openModels func()) {
+	t := d.theme
+	isDefault := opts.Selection.Model == ""
+	n.Column(ctx).Key("model-default-screen").FillWidth().Padding(8).Gap(4).Children(func() {
+		row := t.Button(ctx.Key("default"), u.ButtonOptions{Label: opts.Default.Label, Variant: u.ButtonGhost, Children: func() {
+			n.Text(ctx, opts.Default.Label).Grow(1).MinWidth(0).SingleLine()
+			if isDefault {
+				n.Icon(ctx, icons.Get("Tick02Icon", false)).Size(16, 16).Shrink(0)
+			}
+		}}).Role(n.RoleToggleButton).Checked(isDefault).FillWidth().Height(36).PaddingX(12).Radius(u.RadiusFull).FontSize(t.UIFontSize).FontWeight(400).LetterSpacing(0)
+		if isDefault {
+			row.Background(t.Tokens.Color("state-selected"))
+			t.Tokens.Elevate(row, "whisper")
+		}
+		if row.Clicked() {
+			if !isDefault {
+				opts.Default.Select()
+			}
+			state.open = false
+		}
+		if hasModel {
+			return
+		}
+		other := t.Button(ctx.Key("other"), u.ButtonOptions{Label: opts.Default.OtherLabel, Variant: u.ButtonGhost, Children: func() {
+			n.Text(ctx, opts.Default.OtherLabel).Grow(1).MinWidth(0).SingleLine()
+			n.Icon(ctx, icons.Get("ArrowRight01Icon", false)).Size(16, 16).Shrink(0).TextColor(t.Tokens.Color("muted-foreground"))
+		}}).FillWidth().Height(36).PaddingX(12).Radius(u.RadiusFull).FontSize(t.UIFontSize).FontWeight(400).LetterSpacing(0)
+		if other.Clicked() {
+			openModels()
+		}
+	})
 }
 
 func (d *desktop) chatPickerHeader(ctx *n.Context, title string, back func()) {
@@ -596,8 +744,8 @@ func (d *desktop) chatPickerHeader(ctx *n.Context, title string, back func()) {
 		n.Text(ctx, title).FontSize(t.UIFontSize).FontWeight(500)
 	})
 }
-func (d *desktop) chatProviderList(ctx *n.Context, view *chatView, entries []c.ChatConfigurationProvider, input c.ChatThreadConfigurationInput) {
-	state := &view.configuration
+func (d *desktop) modelPickerProviders(ctx *n.Context, state *modelPickerState, opts modelPickerOptions) {
+	entries := opts.Entries
 	t, tr := d.theme, d.tr
 	lineHeight := t.UIFontSize * 1.5
 	n.Column(ctx).Key("model-provider-screen").FillWidth().Children(func() {
@@ -612,7 +760,7 @@ func (d *desktop) chatProviderList(ctx *n.Context, view *chatView, entries []c.C
 						n.Text(ctx, tr.ChatComposerModelCount(count)).Shrink(0).FixedLineHeight(lineHeight).FontFeatures("tnum").TextColor(t.Tokens.Color("muted-foreground"))
 						n.Icon(ctx, icons.Get("ArrowRight01Icon", false)).Size(14, 14).Shrink(0).TextColor(t.Tokens.Color("muted-foreground"))
 					}}).FillWidth().Height(lineHeight+20).Padding(10, 12).Border(0, n.Transparent).Gap(8).Radius(u.RadiusLG).FontWeight(400).LetterSpacing(0)
-					if entry.InstanceID == input.ProviderInstanceID {
+					if entry.InstanceID == opts.Selection.InstanceID {
 						row.Background(t.Tokens.Color("state-selected"))
 					}
 					if row.Clicked() {
@@ -629,8 +777,12 @@ func (d *desktop) chatProviderList(ctx *n.Context, view *chatView, entries []c.C
 		})
 	})
 }
-func (d *desktop) chatModelList(ctx *n.Context, view *chatView, entries []c.ChatConfigurationProvider, input c.ChatThreadConfigurationInput, inert bool) {
-	state := &view.configuration
+func (d *desktop) modelPickerList(ctx *n.Context, state *modelPickerState, opts modelPickerOptions, inert bool) {
+	entries, current := opts.Entries, opts.Selection
+	choose := func(entry c.ChatConfigurationProvider, model c.ProviderModel) {
+		opts.Choose(entry, model)
+		state.screen = "main"
+	}
 	t, tr := d.theme, d.tr
 	var entry *c.ChatConfigurationProvider
 	for i := range entries {
@@ -670,7 +822,7 @@ func (d *desktop) chatModelList(ctx *n.Context, view *chatView, entries []c.Chat
 			state.revealModelCursor = true
 			cursor = 0
 			for i, m := range visible {
-				if entry.InstanceID == input.ProviderInstanceID && m.ID == input.ModelID {
+				if entry.InstanceID == current.InstanceID && m.ID == current.Model {
 					cursor = i
 					break
 				}
@@ -696,7 +848,7 @@ func (d *desktop) chatModelList(ctx *n.Context, view *chatView, entries []c.Chat
 			case n.KeyEnd:
 				state.cursor = len(visible) - 1
 			case n.KeyEnter:
-				d.chooseChatModel(view, *entry, visible[state.cursor])
+				choose(*entry, visible[state.cursor])
 				return true
 			default:
 				return false
@@ -726,7 +878,7 @@ func (d *desktop) chatModelList(ctx *n.Context, view *chatView, entries []c.Chat
 			n.Column(ctx).FillWidth().Padding(8).Gap(2).Children(func() {
 				lineHeight := t.UIFontSize * 1.5
 				for i, model := range visible {
-					selected := entry.InstanceID == input.ProviderInstanceID && model.ID == input.ModelID
+					selected := entry.InstanceID == current.InstanceID && model.ID == current.Model
 					row := t.Button(ctx.Key(model.ID), u.ButtonOptions{Label: model.Name, Variant: u.ButtonGhost, Children: func() {
 						n.Text(ctx, model.Name).Grow(1).MinWidth(0).SingleLine().FixedLineHeight(lineHeight)
 						if selected {
@@ -760,7 +912,7 @@ func (d *desktop) chatModelList(ctx *n.Context, view *chatView, entries []c.Chat
 						row.ScrollIntoView()
 					}
 					if row.Clicked() {
-						d.chooseChatModel(view, *entry, model)
+						choose(*entry, model)
 					}
 				}
 				if len(visible) == 0 {
@@ -942,7 +1094,7 @@ type chatPickerMotion struct {
 	height            float32
 }
 
-func (d *desktop) chatPickerTransition(ctx *n.Context, state *chatConfigurationState, draw func(string, bool)) {
+func (d *desktop) chatPickerTransition(ctx *n.Context, state *modelPickerState, draw func(string, bool)) {
 	motion := &state.motion
 	key := state.screen
 	if key == "" {

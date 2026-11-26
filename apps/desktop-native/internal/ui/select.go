@@ -131,50 +131,13 @@ func (t *Theme) selectChoice(c *n.Context, values []string, options []SelectOpti
 			}
 			state.query, state.pendingText = "", ""
 		}
-		trigger = trigger.Label(o.Label).DimDisabled(false).Height(32).FillWidth().MinWidth(0).Padding(0, 10, 0, 14).Radius(RadiusFull).Border(1, n.Transparent).TextColor(t.Tokens.Color("foreground")).FontSize(t.UIFontSize).Gap(8)
-		if o.Inline {
-			trigger.NaturalWidth().MaxWidth(192).Shrink(0)
-		}
-		if o.Small {
-			trigger.Height(28).Padding(0, 8, 0, 12).Radius(RadiusXL)
-		}
 		if trigger.Clicked() {
 			trigger.Focus()
 		}
-		t.Tokens.Elevate(trigger, "whisper")
-		t.focus(trigger, false)
-		if o.Ghost {
-			trigger.NoShadow()
-		}
-		radius := float32(16)
-		if o.Small {
-			radius = 14
-		}
-		rest := selectColors{fill: t.Tokens.Color("raised"), edge: t.Tokens.Color("edge")}
-		hover := selectColors{fill: t.Tokens.Color("raised-hover"), edge: t.Tokens.Color("edge-strong")}
-		if state.open {
-			rest.edge = hover.edge
-		}
-		if o.Ghost {
-			rest, hover = selectColors{}, selectColors{fill: t.Tokens.Color("state-hover")}
-			if state.open {
-				rest.fill = t.Tokens.Color("state-selected")
-				hover.fill = rest.fill
-			}
-		}
-		if o.HoverFill != n.Transparent {
-			hover.fill = o.HoverFill
-		}
-		t.selectHover(c, trigger, rest, hover, false, func(p *n.Painter, r n.Rect, colors selectColors) {
-			p.Fill(r, colors.fill, radius)
-			if colors.edge.A != 0 {
-				p.Stroke(r, colors.edge, radius, 1)
-			}
-		})
 		if o.Disabled {
 			state.open = false
-			trigger.Opacity(.5).NoShadow()
 		}
+		t.SelectTrigger(c, trigger, o, state.open)
 		labels := make([]string, 0, len(values))
 		for _, value := range values {
 			label := value
@@ -211,16 +174,7 @@ func (t *Theme) selectChoice(c *n.Context, values []string, options []SelectOpti
 					label.TextColor(t.Tokens.Color("muted-foreground"))
 				}
 			}
-			chevronSize := o.ChevronSize
-			if chevronSize <= 0 {
-				chevronSize = 16
-			}
-			icon := n.Icon(c, icons.Get("ArrowDown01Icon", false)).Size(chevronSize, chevronSize).TextColor(t.Tokens.Color("muted-foreground"))
-			angle := float32(0)
-			if state.open {
-				angle = 180
-			}
-			icon.Rotate(trigger.AnimateTo("chevron", angle, n.Animation{Spring: n.SpringOptions{Duration: 400 * time.Millisecond, Bounce: .3}}))
+			t.SelectChevron(c, trigger, state.open, o.ChevronSize)
 		})
 		if state.open && !state.present {
 			state.start(c, false)
@@ -466,6 +420,67 @@ func (t *Theme) selectOption(c *n.Context, item n.Element, option SelectOption, 
 // selectSeparator is the same hairline that divides a popover's footer.
 func (t *Theme) selectSeparator(c *n.Context) n.Element {
 	return n.Box(c).FillWidth().Height(1).MarginX(-4).Shrink(0).Background(t.Tokens.Color("edge")).AccessHidden(true)
+}
+
+// SelectTrigger gives a ButtonBase the shared Select trigger skin: size,
+// fill, edge, hover motion, focus ring, and disabled treatment. Pickers that
+// open their own popover use it so every dropdown trigger looks and responds
+// alike. Children should end with SelectChevron.
+func (t *Theme) SelectTrigger(c *n.Context, trigger n.Element, o SelectChoiceOptions, open bool) {
+	trigger.Label(o.Label).DimDisabled(false).Height(32).FillWidth().MinWidth(0).Padding(0, 10, 0, 14).Radius(RadiusFull).Border(1, n.Transparent).TextColor(t.Tokens.Color("foreground")).FontSize(t.UIFontSize).Gap(8)
+	if o.Inline {
+		trigger.NaturalWidth().MaxWidth(192).Shrink(0)
+	}
+	if o.Small {
+		trigger.Height(28).Padding(0, 8, 0, 12).Radius(RadiusXL)
+	}
+	t.Tokens.Elevate(trigger, "whisper")
+	t.focus(trigger, false)
+	if o.Ghost {
+		trigger.NoShadow()
+	}
+	radius := float32(16)
+	if o.Small {
+		radius = 14
+	}
+	rest := selectColors{fill: t.Tokens.Color("raised"), edge: t.Tokens.Color("edge")}
+	hover := selectColors{fill: t.Tokens.Color("raised-hover"), edge: t.Tokens.Color("edge-strong")}
+	if open {
+		rest.edge = hover.edge
+	}
+	if o.Ghost {
+		rest, hover = selectColors{}, selectColors{fill: t.Tokens.Color("state-hover")}
+		if open {
+			rest.fill = t.Tokens.Color("state-selected")
+			hover.fill = rest.fill
+		}
+	}
+	if o.HoverFill != n.Transparent {
+		hover.fill = o.HoverFill
+	}
+	t.selectHover(c, trigger, rest, hover, false, func(p *n.Painter, r n.Rect, colors selectColors) {
+		p.Fill(r, colors.fill, radius)
+		if colors.edge.A != 0 {
+			p.Stroke(r, colors.edge, radius, 1)
+		}
+	})
+	if o.Disabled {
+		trigger.Opacity(.5).NoShadow()
+	}
+}
+
+// SelectChevron draws the Select trigger's chevron, which turns over while
+// the trigger's popup is open.
+func (t *Theme) SelectChevron(c *n.Context, trigger n.Element, open bool, size float32) {
+	if size <= 0 {
+		size = 16
+	}
+	icon := n.Icon(c, icons.Get("ArrowDown01Icon", false)).Size(size, size).TextColor(t.Tokens.Color("muted-foreground"))
+	angle := float32(0)
+	if open {
+		angle = 180
+	}
+	icon.Rotate(trigger.AnimateTo("chevron", angle, n.Animation{Spring: n.SpringOptions{Duration: 400 * time.Millisecond, Bounce: .3}}))
 }
 
 type selectColors struct{ fill, edge n.Color }
