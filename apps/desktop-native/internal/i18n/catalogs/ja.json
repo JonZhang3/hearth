@@ -2061,7 +2061,6 @@
   "sourceControl.trackingBranchNameExists": "同じ名前のローカルブランチが既にあります。別の名前を入力してください。",
   "sourceControl.treeView": "ツリー形式で表示",
   "sourceControl.unavailable": "このワークツリーではソース管理を利用できません。",
-  "sourceControl.uncommittedChanges": "未コミットの変更 {count} 件",
   "sourceControl.unsetUpstream": "上流ブランチの設定を解除",
   "sourceControl.unstageChanges": "ステージを解除",
   "sourceControl.useFetchUrl": "プッシュにリモートリポジトリの URL を使用",

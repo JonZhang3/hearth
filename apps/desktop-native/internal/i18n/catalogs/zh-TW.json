@@ -2061,7 +2061,6 @@
   "sourceControl.trackingBranchNameExists": "此名稱已被其他本機分支使用。請換一個名稱。",
   "sourceControl.treeView": "以樹狀方式檢視",
   "sourceControl.unavailable": "目前工作樹無法使用原始碼控制。",
-  "sourceControl.uncommittedChanges": "{count} 個未提交變更",
   "sourceControl.unsetUpstream": "取消上游分支",
   "sourceControl.unstageChanges": "取消暫存",
   "sourceControl.useFetchUrl": "推送使用遠端儲存庫網址",

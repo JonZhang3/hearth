@@ -618,6 +618,7 @@ func (d *desktop) render(ctx *n.Context) {
 			d.chatTerminalsDialog(ctx)
 			d.sidebarChatDepartureLayer(ctx)
 			d.chatDialogs(ctx)
+			d.sourceCommitDialog(ctx.Key("source-commit"))
 			d.renderProviderHistoryDialog(ctx.Key("provider-history"))
 			d.chatContextDialog(ctx.Key("chat-context"))
 		})

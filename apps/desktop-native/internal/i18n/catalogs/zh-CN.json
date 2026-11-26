@@ -2062,7 +2062,6 @@
   "sourceControl.trackingBranchNameExists": "该名称已被其他本地分支使用。请换一个名称。",
   "sourceControl.treeView": "以树形式查看",
   "sourceControl.unavailable": "当前工作树无法使用源代码管理。",
-  "sourceControl.uncommittedChanges": "{count} 个未提交更改",
   "sourceControl.unsetUpstream": "取消上游分支",
   "sourceControl.unstageChanges": "取消暂存",
   "sourceControl.useFetchUrl": "推送使用抓取地址",

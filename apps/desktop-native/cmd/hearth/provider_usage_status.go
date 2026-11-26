@@ -155,25 +155,16 @@ func (d *desktop) requestProviderUsage(input c.ProviderUsageRefresh, list bool) 
 }
 
 func (d *desktop) workbenchStatus(ctx *n.Context) {
-	row := n.Row(ctx).FillWidth().MinWidth(0).AlignItems(n.Center)
-	available := workbenchStatusWidth(ctx, row)
-	resourceWidth := n.Local(row, "resource-width", func() float32 { return 0 })
-	row.Children(func() {
+	n.Row(ctx).FillWidth().MinWidth(0).AlignItems(n.Center).Children(func() {
 		entries := slices.DeleteFunc(slices.Clone(d.sidebarProviders.entries), func(entry c.ProviderSettingsEntry) bool {
 			return !entry.Config.Enabled || (entry.Config.Kind != "codex" && entry.Config.Kind != "claude")
 		})
 		left := n.Row(ctx.Key("provider-lane")).Grow(1).MinWidth(0).AlignItems(n.Center)
 		leftWidth := workbenchStatusWidth(ctx, left)
-		shown := 0
 		left.Children(func() {
-			shown = d.providerUsageStatus(ctx.Key("provider-usage"), entries, leftWidth)
+			d.providerUsageStatus(ctx.Key("provider-usage"), entries, leftWidth)
 		})
-		var quotaMinimum float32
-		if shown > 0 {
-			quotaMinimum = 26 + float32(shown)*24 + float32(shown-1)*12
-		}
-		d.sourceStatusBar(ctx.Key("source-status"), max(0, available-*resourceWidth-quotaMinimum))
-		*resourceWidth = workbenchStatusWidth(ctx, d.resourceUsageSummary(ctx.Key("resources")))
+		d.resourceUsageSummary(ctx.Key("resources"))
 	})
 }
 
@@ -189,12 +180,12 @@ func workbenchStatusWidth(ctx *n.Context, element n.Element) float32 {
 	return width
 }
 
-// providerUsageStatus draws the quota summary and returns how many providers
-// it shows: only those whose active account reports a quota window.
-func (d *desktop) providerUsageStatus(ctx *n.Context, entries []c.ProviderSettingsEntry, available float32) int {
+// providerUsageStatus draws the quota summary for the providers whose active
+// account reports a quota window.
+func (d *desktop) providerUsageStatus(ctx *n.Context, entries []c.ProviderSettingsEntry, available float32) {
 	t, tr, view := d.theme, d.tr, &d.providerUsage
 	if len(entries) == 0 {
-		return 0
+		return
 	}
 	accounts := &d.settings.providers.accounts
 	if accounts.values == nil && accounts.err == nil {
@@ -260,7 +251,7 @@ func (d *desktop) providerUsageStatus(ctx *n.Context, entries []c.ProviderSettin
 			view.offer = nil
 		}
 		d.providerResetConfirm(ctx.Key("reset-confirm"))
-		return 0
+		return
 	}
 	// Trigger padding and the gaps between the providers it shows.
 	shortWidth += float32(26 + (shown-1)*12)
@@ -328,7 +319,6 @@ func (d *desktop) providerUsageStatus(ctx *n.Context, entries []c.ProviderSettin
 		})
 	}, u.MorphPopoverOptions{Radius: u.RadiusXL, CollisionPadding: 8, Unpadded: true, Above: true})
 	d.providerResetConfirm(ctx.Key("reset-confirm"))
-	return shown
 }
 
 func (d *desktop) providerQuotaGroup(ctx *n.Context, entry c.ProviderSettingsEntry) {

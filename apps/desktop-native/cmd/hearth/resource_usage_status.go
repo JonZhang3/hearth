@@ -356,7 +356,7 @@ func (d *desktop) resourceMetricValue(ctx *n.Context, value *float64, format fun
 	return n.Text(ctx, format(value)).SingleLine()
 }
 
-func (d *desktop) resourceUsageSummary(ctx *n.Context) n.Element {
+func (d *desktop) resourceUsageSummary(ctx *n.Context) {
 	v := &d.resourceUsage
 	snapshot := v.snapshot
 	t, tr := d.theme, d.tr
@@ -392,7 +392,6 @@ func (d *desktop) resourceUsageSummary(ctx *n.Context) n.Element {
 		d.refreshResourceUsage()
 	}
 	d.resourceActionDialog(ctx.Key("resource-action"))
-	return summary
 }
 
 func (d *desktop) resourceUsageStatus() string {

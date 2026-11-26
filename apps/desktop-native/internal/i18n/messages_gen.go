@@ -6184,9 +6184,6 @@ func (t Translator) SourceControlTreeView() string {
 func (t Translator) SourceControlUnavailable() string {
 	return catalog.Format(t.Locale, "sourceControl.unavailable", map[string]any{})
 }
-func (t Translator) SourceControlUncommittedChanges(count int) string {
-	return catalog.Format(t.Locale, "sourceControl.uncommittedChanges", map[string]any{"count": count})
-}
 func (t Translator) SourceControlUnsetUpstream() string {
 	return catalog.Format(t.Locale, "sourceControl.unsetUpstream", map[string]any{})
 }

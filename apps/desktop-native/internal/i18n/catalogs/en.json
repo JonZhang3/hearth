@@ -2062,7 +2062,6 @@
   "sourceControl.trackingBranchNameExists": "A local branch with this name already exists. Choose another name.",
   "sourceControl.treeView": "View as Tree",
   "sourceControl.unavailable": "Source Control is unavailable for this Worktree.",
-  "sourceControl.uncommittedChanges": "{count} uncommitted change(s)",
   "sourceControl.unsetUpstream": "Unset upstream",
   "sourceControl.unstageChanges": "Unstage changes",
   "sourceControl.useFetchUrl": "Use fetch URL for pushes",

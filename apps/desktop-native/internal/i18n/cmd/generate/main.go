@@ -429,7 +429,7 @@ var unusedReferenceKeys = map[string]bool{
 	"quickSearch.commands.fileExplorer": true, "quickSearch.commands.sourceControl": true,
 	"quickSearch.groups.worktrees": true, "quickSearch.unavailable": true, "ssh.executionHost": true,
 	"worktree.createResource": true, "worktree.emptyActionPrompt": true, "worktree.noActiveActionPrompt": true,
-	"worktree.standaloneDescription": true,
+	"worktree.standaloneDescription": true, "sourceControl.uncommittedChanges": true,
 }
 
 func main() {

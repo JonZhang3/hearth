@@ -148,7 +148,7 @@ func (d *desktop) sourceChatDetails(ctx *n.Context, worktree string, popover *bo
 	d.chatDetailsProjectMenu(ctx, *project, selected, s, remote)
 	if tab, view := d.mainChatDetails(); !remote && tab != nil && view != nil && view.snapshot != nil {
 		if thread := view.snapshot.Thread; thread.CreatedBy == "agent" && thread.ParentThreadID != nil {
-			if t.Button(ctx, u.ButtonOptions{Label: tr.ChatAgentsBackToParent(), Variant: u.ButtonGhost}).Clicked() {
+			if t.Button(ctx, u.ButtonOptions{Label: tr.ChatAgentsBackToParent(), Variant: u.ButtonGhost}).FontWeight(400).Clicked() {
 				d.openExistingChat(*thread.ParentThreadID, "", "pinned")
 			}
 		}
@@ -156,7 +156,7 @@ func (d *desktop) sourceChatDetails(ctx *n.Context, worktree string, popover *bo
 		if len(agents) > 0 {
 			n.Text(ctx, tr.ChatAgentsTitle()).PaddingX(14).TextColor(t.Tokens.Color("muted-foreground"))
 			row := func(ctx *n.Context, a c.ChatAgent) {
-				if t.Button(ctx.Key(a.ID), u.ButtonOptions{Label: a.Title, Variant: u.ButtonGhost}).FillWidth().Justify(n.Start).Clicked() {
+				if t.Button(ctx.Key(a.ID), u.ButtonOptions{Label: a.Title, Variant: u.ButtonGhost}).FillWidth().Justify(n.Start).FontWeight(400).Clicked() {
 					d.openChatAgent(tab.WorktreeID, a)
 				}
 			}
@@ -226,7 +226,11 @@ func (d *desktop) sourceChatDetails(ctx *n.Context, worktree string, popover *bo
 	}, open)
 	count, added, deleted := sourceChangeTotals(s.status)
 	push, disabled := s.statusPrimary(count)
+	// The commit dialog offers Commit and Push only with an upstream.
 	label, icon := tr.SourceControlCommit(), "GitCommitHorizontalIcon"
+	if s.status.Upstream != nil {
+		label = tr.SourceControlCommitOrPush()
+	}
 	if push {
 		label, icon = tr.SourceControlPush(), "CloudUploadIcon"
 	}
@@ -280,14 +284,14 @@ func (d *desktop) chatDetailsProjectMenu(ctx *n.Context, project c.ProjectWithWo
 	// "~/.codex/wor…/hearth" rather than "…cod… hearth".
 	split := max(0, strings.LastIndexAny(displayPath, `/\`))
 	trigger := t.Button(ctx, u.ButtonOptions{Label: project.Project.Name + " · " + w.Path, Variant: u.ButtonGhost, Children: func() {
-		n.Icon(ctx, icons.Get("FolderOpenIcon", false)).Size(16, 16).Shrink(0)
+		n.Icon(ctx, icons.Get("Folder01Icon", false)).Size(16, 16).Shrink(0)
 		n.Text(ctx, project.Project.Name).MaxWidthPercent(40).Shrink(0).SingleLine()
 		n.Row(ctx).Grow(1).MinWidth(0).Justify(n.End).AlignItems(n.Center).Children(func() {
 			tone := t.Tokens.Color("faint-foreground")
 			n.Text(ctx, displayPath[:split]).MinWidth(0).SingleLine().TextColor(tone)
 			n.Text(ctx, displayPath[split:]).MaxWidthPercent(100).Shrink(0).SingleLine().TextColor(tone)
 		})
-	}}).FillWidth().Justify(n.Start)
+	}}).FillWidth().Justify(n.Start).FontWeight(400)
 	state := n.Local(trigger, "chat-project-menu", func() u.ContextMenuState { return u.ContextMenuState{FitContent: true} })
 	actions := []u.ContextMenuAction{}
 	if w.Availability != "available" {
@@ -331,7 +335,7 @@ func (d *desktop) chatDetailsProjectMenu(ctx *n.Context, project c.ProjectWithWo
 		if t.Button(ctx, u.ButtonOptions{Label: tr.GithubCreatePR(), Variant: u.ButtonGhost, Children: func() {
 			n.Icon(ctx, icons.Get("GithubIcon", false)).Size(16, 16)
 			n.Text(ctx, tr.GithubCreatePR())
-		}}).FillWidth().Justify(n.Start).Clicked() {
+		}}).FillWidth().Justify(n.Start).FontWeight(400).Clicked() {
 			d.openChatDetailURL(repository + "/compare/" + url.PathEscape(*source.status.Branch) + "?expand=1")
 		}
 	}

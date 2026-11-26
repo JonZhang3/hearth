@@ -335,7 +335,7 @@ func (d *desktop) sourceGenerationSettingsRows() []settingRow {
 	}
 }
 
-// Both status surfaces choose the same action from the last validated Git state.
+// statusPrimary picks Commit or Push for Chat details from the last validated Git state.
 func (s *sourceWorktree) statusPrimary(count int) (push, disabled bool) {
 	status := s.status
 	push = count == 0 && status.Upstream != nil
@@ -353,7 +353,9 @@ func (s *sourceWorktree) openCommitDialog() {
 	s.commitOpen = true
 }
 
-func (d *desktop) sourceStatusBar(ctx *n.Context, available float32) {
+// sourceCommitDialog mounts the active Worktree's commit dialog, which Chat
+// details opens through openCommitDialog.
+func (d *desktop) sourceCommitDialog(ctx *n.Context) {
 	if d.data == nil || d.data.Session == nil || !d.explorerGitEnabled(d.data.Session.WorktreeID) {
 		return
 	}
@@ -362,63 +364,6 @@ func (d *desktop) sourceStatusBar(ctx *n.Context, available float32) {
 		return
 	}
 	t, tr := d.theme, d.tr
-	paths := map[string]bool{}
-	for _, entry := range s.status.Entries {
-		paths[entry.Path] = true
-	}
-	push, disabled := s.statusPrimary(len(paths))
-	label, icon := tr.SourceControlCommitOrPush(), "GitCommitHorizontalIcon"
-	if push {
-		icon = "CloudUploadIcon"
-	}
-	measure := func(label string) float32 {
-		width, _ := ctx.MeasureText(0, n.Span{Text: label, Font: t.UIFont, Size: t.UIFontSize - 2, Weight: 500})
-		return width
-	}
-	fullWidth := 16 + 22 + 14 + 4 + measure(label)
-	changes := tr.SourceControlUncommittedChanges(len(paths))
-	if len(paths) > 0 {
-		fullWidth += 4 + 22 + measure(changes)
-	}
-	compact := available < fullWidth
-	size := "xs"
-	if compact {
-		size = "icon-xs"
-	}
-	n.Row(ctx).Shrink(0).PaddingX(8).Gap(4).AlignItems(n.Center).Children(func() {
-		if len(paths) > 0 {
-			options := u.ButtonOptions{Label: changes, Size: size, Variant: u.ButtonGhost}
-			if compact {
-				options.Children = func() { n.Icon(ctx, icons.Get("GitBranchIcon", false)).Size(14, 14).AccessHidden(true) }
-			}
-			changed := t.Button(ctx.Key("changes"), options)
-			if compact {
-				t.Tooltip(ctx, changed, changes)
-			}
-			if changed.Clicked() {
-				d.openWorktreeTool(s.id, "source-control")
-			}
-		}
-		tooltip := label
-		if s.status.Operation != "none" {
-			tooltip = tr.SourceControlOperationActive(s.status.Operation)
-		}
-		var labelText n.Element
-		button := t.Button(ctx.Key("primary"), u.ButtonOptions{Label: label, Size: size, Variant: u.ButtonOutline, Disabled: disabled, Children: func() {
-			n.Icon(ctx, icons.Get(icon, false)).Size(14, 14).AccessHidden(true)
-			if !compact {
-				labelText = n.Text(ctx, label).MaxLines(1)
-			}
-		}})
-		t.ShowsLabel(button, labelText, label)
-		if t.Tooltip(ctx, button, tooltip).Clicked() {
-			if push {
-				d.sourceAction(s, "git.remote", c.SourceControlRequest{Action: "push"})
-			} else {
-				s.openCommitDialog()
-			}
-		}
-	})
 	t.DialogContent(ctx, &s.commitDialog, &s.commitOpen, u.DialogOptions{
 		Title: tr.SourceControlCommitDialogTitle(), Description: tr.SourceControlCommitDialogDescription(),
 		CloseLabel: tr.CommonClose(), Width: 448,
