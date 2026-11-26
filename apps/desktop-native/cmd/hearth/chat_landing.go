@@ -296,7 +296,7 @@ func (d *desktop) chatLandingPlaceholder(ctx *n.Context, hint string) {
 			d.logo.Render(ctx, 72)
 			n.Text(ctx, tr.ChatLandingTitle()).FontSize(t.UIFontSize * 30 / 14).FontWeight(400).Role(n.RoleHeading).Level(1)
 		})
-		n.Column(ctx).FillWidth().AlignItems(n.Center).Padding(40, gutter, 8, gutter).Children(func() {
+		n.Column(ctx).FillWidth().AlignItems(n.Center).Padding(40, gutter, 2, gutter).Children(func() {
 			n.Column(ctx).FillWidth().MaxWidth(768).Children(func() {
 				d.chatComposerShell(ctx, hint)
 			})
@@ -313,7 +313,7 @@ func (d *desktop) chatComposerShell(ctx *n.Context, hint string) {
 	inset := (button - line) / 2
 	composer := n.Column(ctx).Key("composer").FillWidth().MinWidth(0).Radius(u.Radius3XL).
 		Border(1, t.Tokens.Color("edge")).Background(t.Tokens.Color("raised"))
-	t.Tokens.Elevate(composer, "raised")
+	t.Tokens.Elevate(composer, "floating")
 	composer.Children(func() {
 		n.Row(ctx.Key("composer-row")).FillWidth().MinWidth(0).Padding(pad).Gap(pad).AlignItems(n.Center).Children(func() {
 			t.Button(ctx, u.ButtonOptions{Label: tr.ChatComposerOpenActions(), Variant: u.ButtonGhost, Size: "icon-sm", Disabled: true, Children: func() {
@@ -328,7 +328,7 @@ func (d *desktop) chatComposerShell(ctx *n.Context, hint string) {
 	})
 	view := d.unboundChatView()
 	width := composer.LayoutBounds().W
-	n.Row(ctx.Key("composer-footer")).FillWidth().MinWidth(0).Padding(6, 4, 0, 4).Gap(4).AlignItems(n.Center).Children(func() {
+	n.Row(ctx.Key("composer-footer")).FillWidth().MinWidth(0).Padding(2, 4, 0, 4).Gap(4).AlignItems(n.Center).Children(func() {
 		label := tr.NavigationAddProject()
 		add := d.composerChip(ctx, "add-project", label, true, false)
 		add.Children(func() {

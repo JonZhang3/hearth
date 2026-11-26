@@ -49,13 +49,14 @@ func New(dark bool, overrides map[string]string) *Tokens {
 			t.shadows[name[7:]] = parseShadows(t.resolve(values[name], 0))
 		}
 	}
-	// ContextMenu's Electron positioner uses drop-shadow-md. CSS drop-shadow
-	// specifies sigma directly, while MyGo's box shadow uses half its blur radius.
-	menuShadow := parseShadows(t.Value("drop-shadow-md"))
-	for i := range menuShadow {
-		menuShadow[i].Blur *= 2
+	// Floating surfaces (Composer, menus, popovers, hover cards) share one
+	// soft elevation: a tight contact layer under two short, low-alpha layers
+	// with negative spread, so the edge fades instead of reading as an outline.
+	floating := "0 1px 2px rgb(0 0 0 / 0.025), 0 2px 6px -1px rgb(0 0 0 / 0.025), 0 6px 16px -6px rgb(0 0 0 / 0.05)"
+	if dark {
+		floating = "0 1px 2px rgb(0 0 0 / 0.14), 0 2px 6px -1px rgb(0 0 0 / 0.16), 0 6px 16px -6px rgb(0 0 0 / 0.24)"
 	}
-	t.shadows["context-menu"] = menuShadow
+	t.shadows["floating"] = parseShadows(floating)
 	return t
 }
 

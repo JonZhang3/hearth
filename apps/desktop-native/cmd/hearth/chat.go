@@ -1231,7 +1231,7 @@ func (d *desktop) chatContent(ctx *n.Context, tab *c.ChatTab) {
 			gutter = 12
 		}
 		lane := n.Column(ctx).Key("composer-lane").Absolute().Left(0).Right(detailsWidth).Bottom(0).
-			Padding(40, gutter, 8, gutter).AlignItems(n.Center).PassThrough().
+			Padding(40, gutter, 2, gutter).AlignItems(n.Center).PassThrough().
 			LinearGradient(n.LinearGradient{Angle: 180, Stops: []n.GradientStop{
 				{At: 0, Color: background.Alpha(0)}, {At: .35, Color: background.Alpha(.95)}, {At: 1, Color: background},
 			}})

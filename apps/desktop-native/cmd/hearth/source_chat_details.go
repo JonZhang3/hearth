@@ -75,9 +75,12 @@ func (d *desktop) chatDetailsInline(ctx *n.Context, view *chatView, worktree str
 		return
 	}
 	t := d.theme
-	n.Box(ctx).Key("chat-details").Absolute().Top(0).Right(0).Bottom(0).Width(chatDetailsCardWidth + chatDetailsInset).Clip().PassThrough().Children(func() {
-		panel := n.Column(ctx).Width(chatDetailsCardWidth).Margin(chatDetailsInset, chatDetailsInset, 0, 0).Padding(4).Gap(2).Opacity(presence).Translate(chatDetailsInset*(1-presence), 0).Radius(u.RadiusXL).Border(1, t.Tokens.Color("edge")).Background(t.Tokens.Color("popover")).IgnoreInput(view.detailsHidden).AccessHidden(view.detailsHidden).Role(n.RoleGroup).Label(d.tr.ChatDetailsTitle())
-		t.Tokens.Elevate(panel, "panel")
+	// The clip hides the slide-in at the right edge; the extra width on the
+	// left leaves room for the floating shadow's blur.
+	const shadowRoom = 40
+	n.Box(ctx).Key("chat-details").Absolute().Top(0).Right(0).Bottom(0).Width(chatDetailsCardWidth + chatDetailsInset + shadowRoom).Clip().PassThrough().Children(func() {
+		panel := n.Column(ctx).Width(chatDetailsCardWidth).Margin(chatDetailsInset, chatDetailsInset, 0, shadowRoom).Padding(4).Gap(2).Opacity(presence).Translate(chatDetailsInset*(1-presence), 0).Radius(u.RadiusXL).Border(1, t.Tokens.Color("edge")).Background(t.Tokens.Color("popover")).IgnoreInput(view.detailsHidden).AccessHidden(view.detailsHidden).Role(n.RoleGroup).Label(d.tr.ChatDetailsTitle())
+		t.Tokens.Elevate(panel, "floating")
 		panel.Children(func() { d.sourceChatDetails(ctx, worktree, nil) })
 	})
 }

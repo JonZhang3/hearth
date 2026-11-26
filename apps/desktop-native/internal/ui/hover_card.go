@@ -101,7 +101,7 @@ func (t *Theme) HoverCard(ctx *n.Context, state *HoverCardState, anchor n.Elemen
 			trigger := anchor.Bounds()
 			motion.measure(ctx, panel.Bounds(), trigger.X+trigger.W/2, trigger.Y+trigger.H/2)
 		}
-		t.paintPopupMotion(ctx, panel, shadow, motion, o.radius(), "context-menu")
+		t.paintPopupMotion(ctx, panel, shadow, motion, o.radius(), "floating")
 		panelInside := *open && (ctx.Preferences().Hover() && panel.Hovered() || panel.FocusWithin() || panel.Pressed())
 		if panelInside != state.panelInside {
 			state.panelInside = panelInside

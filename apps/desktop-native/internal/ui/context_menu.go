@@ -363,7 +363,7 @@ func (t *Theme) contextMenu(c *n.Context, s *ContextMenuState, trigger n.Element
 				item.Children(func() { n.Icon(c, icons.Get("ArrowRight01Icon", false)).Size(14, 14) })
 				m.Submenu(item, func(panel n.Element) {
 					panel.Width(224).Padding(6).Radius(RadiusXL).Border(1, t.Tokens.Color("edge")).Background(t.Tokens.Color("popover")).TextColor(t.Tokens.Color("popover-foreground"))
-					t.Tokens.Elevate(panel, "context-menu")
+					t.Tokens.Elevate(panel, "floating")
 					for _, child := range action.Children {
 						entry := m.Item()
 						t.contextItem(c, entry, child)
@@ -389,7 +389,7 @@ func (t *Theme) contextMenu(c *n.Context, s *ContextMenuState, trigger n.Element
 	}
 	t.advancePopupMotion(c, &s.popupMotion, s.Open)
 	if popup.Valid() {
-		t.paintPopupMotion(c, popup, shadow, &s.popupMotion, 14, "context-menu")
+		t.paintPopupMotion(c, popup, shadow, &s.popupMotion, 14, "floating")
 	}
 	return chosen
 }
@@ -415,7 +415,7 @@ func (t *Theme) ContextMenuExit(c *n.Context, s *ContextMenuState) {
 		panel := n.Column(c).Key(s).Absolute().ZIndex(-1).Left(s.bounds.X).Top(s.bounds.Y).IgnoreInput(true).AccessHidden(true)
 		t.contextSurface(panel, s)
 		panel.Size(s.bounds.W, s.bounds.H)
-		t.paintPopupMotion(c, panel, shadow, &s.popupMotion, 14, "context-menu")
+		t.paintPopupMotion(c, panel, shadow, &s.popupMotion, 14, "floating")
 		panel.Children(func() {
 			for _, action := range s.actions {
 				if len(action.IconActions) > 0 {

@@ -515,7 +515,7 @@ func (d *desktop) chatComposerActionDrawer(ctx *n.Context, view *chatView, compo
 		BorderColor(t.Tokens.Color("edge")).Clip().
 		Transition(n.ElementTransition{Height: true, Position: true, Duration: 200 * time.Millisecond, Ease: n.EaseOut}).
 		IgnoreInput(!open).AccessHidden(!open).Opacity(pose).Translate(0, 8*(1-pose))
-	t.Tokens.Elevate(panel, "overlay")
+	t.Tokens.Elevate(panel, "floating")
 	// Keyboard navigation keeps ownership until the pointer actually moves again.
 	x, y, _ := panel.PointerPosition()
 	x, y = panel.LocalToWindow(x, y)

@@ -429,16 +429,16 @@ func (d *desktop) chatModelPicker(ctx *n.Context, view *chatView) {
 	if host.Kind == "ssh" {
 		catalogError, catalogLoading = state.remoteCatalogError, state.remoteCatalogLoading
 	}
-	trigger := t.Button(ctx, u.ButtonOptions{Label: tr.ChatModel(), Variant: u.ButtonGhost, Size: "sm", Disabled: !resolved, Expanded: state.open, Popup: n.PopupDialog, Children: func() {
+	trigger := t.Button(ctx, u.ButtonOptions{Label: tr.ChatModel(), Variant: u.ButtonGhost, Size: "sm", MutedForeground: true, Disabled: !resolved, Expanded: state.open, Popup: n.PopupDialog, Children: func() {
 		if selected != nil {
 			assets.ProviderLogo(ctx, selected.Kind, t.Tokens.Dark).Size(14, 14)
 		}
-		n.Text(ctx, label).MinWidth(0).SingleLine().FontSize(t.UIFontSize).FontWeight(400)
+		n.Text(ctx, label).MinWidth(0).SingleLine().FontSize(composerFooterFontSize(t)).FontWeight(400)
 		if core.GetFastMode(&c.ModelSelection{Options: input.ModelOptions}) != "" {
 			n.Icon(ctx, icons.Filled("ZapIcon")).Size(12, 12).TextColor(t.Tokens.Color("fast"))
 		}
-		n.Icon(ctx, icons.Get("ArrowDown01Icon", false)).Size(14, 14).TextColor(t.Tokens.Color("muted-foreground"))
-	}}).MinWidth(0).Shrink(1) // A narrow Composer shortens the model name.
+		n.Icon(ctx, icons.Get("ArrowDown01Icon", false)).Size(14, 14)
+	}}).MinWidth(0).Shrink(1).FontWeight(400) // A narrow Composer shortens the model name.
 	if trigger.Clicked() {
 		state.open = !state.open
 		state.screen = "main"
@@ -881,13 +881,14 @@ func (d *desktop) chatModePicker(ctx *n.Context, view *chatView, compact bool) {
 		trigger := t.SelectChoiceWithOptions(ctx, &mode, options, u.SelectChoiceOptions{Label: tr.ChatRuntimeMode(), Ghost: true, HoverFill: hoverFill, Inline: true, PanelWidth: 360, ChevronSize: 14, RenderValue: func(ctx *n.Context, text string) {
 			n.Row(ctx).Grow(1).MinWidth(0).Gap(6).AlignItems(n.Center).Children(func() {
 				n.Icon(ctx, icons.Get(chatPermissionIcon(mode), false)).Size(14, 14)
-				label := n.Text(ctx, text).Grow(1).MinWidth(0).SingleLine().FontSize(t.UIFontSize).FontWeight(400)
+				label := n.Text(ctx, text).Grow(1).MinWidth(0).SingleLine().FontSize(composerFooterFontSize(t)).FontWeight(400)
 				if chatUnrestrictedPermission(mode) {
 					label.TextColor(n.Oklch(.705, .213, 47.604))
 				}
 			})
 		}})
-		trigger.PaddingX(10)
+		trigger.PaddingX(10).FontSize(composerFooterFontSize(t)).FontWeight(400).
+			TextColor(composerFooterForeground(t, trigger.Hovered() || trigger.FocusVisible()))
 		if chatUnrestrictedPermission(before) {
 			orange := n.Oklch(.705, .213, 47.604)
 			trigger.TextColor(orange)
@@ -1190,7 +1191,7 @@ func (d *desktop) chatAccountPicker(ctx *n.Context, view *chatView, interactive 
 	}
 	render := func(c *n.Context) {
 		n.Icon(c, icons.Get("UserCircleIcon", false)).Size(16, 16).Shrink(0)
-		providerAccountNameText(c, label).TextColor(t.Tokens.Color("muted-foreground"))
+		providerAccountNameText(c, label).FontSize(composerFooterFontSize(t)).FontWeight(400).TextColor(composerFooterForeground(t, false))
 	}
 	if locked && !missing {
 		button := t.Button(ctx, u.ButtonOptions{Label: tr.ChatComposerAccount(), Disabled: true, Size: "sm", Variant: u.ButtonGhost, Children: func() { render(ctx) }}).MaxWidth(150)

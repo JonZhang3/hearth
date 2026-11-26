@@ -45,7 +45,7 @@ func (d *desktop) chatComposer(ctx *n.Context, view *chatView, interactive, focu
 		surface := n.Box(ctx).Key("composer-face").Absolute().Top(-1).Right(-1).Bottom(-1).Left(-1).
 			ZIndex(-1).PassThrough().AccessHidden(true).Radius(u.Radius3XL).Border(1, border).
 			Background(t.Tokens.Color("raised"))
-		t.Tokens.Elevate(surface, "raised")
+		t.Tokens.Elevate(surface, "floating")
 		readOnly := !interactive || view.sending || view.queueBusy || view.movingWorktree
 		presentation := view.presentedDraft()
 		if view.sending {
@@ -246,7 +246,7 @@ func (d *desktop) chatComposer(ctx *n.Context, view *chatView, interactive, focu
 	})
 	// Where the Chat runs sits under the Composer's left edge; its
 	// configuration under the right edge.
-	n.Row(ctx.Key("composer-footer")).FillWidth().MinWidth(0).Padding(6, 4, 0, 4).Gap(4).AlignItems(n.Center).Children(func() {
+	n.Row(ctx.Key("composer-footer")).FillWidth().MinWidth(0).Padding(2, 4, 0, 4).Gap(4).AlignItems(n.Center).Children(func() {
 		d.chatComposerContextPickers(ctx, view, width)
 		n.Box(ctx).Grow(1).MinWidth(8)
 		if d.chatConfigurationLoading(view) {

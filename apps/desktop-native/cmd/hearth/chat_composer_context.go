@@ -86,6 +86,19 @@ func (d *desktop) chatContextChip(ctx *n.Context, key, label string, editable, o
 	return chip
 }
 
+// composerFooterFontSize is the one text size of every control under the
+// Composer, so its pickers read as a single quiet row.
+func composerFooterFontSize(t *u.Theme) float32 { return t.SmallFontSize() }
+
+// composerFooterForeground is the shared text color of the controls under the
+// Composer: muted at rest, full strength while hovered, focused or open.
+func composerFooterForeground(t *u.Theme, active bool) n.Color {
+	if active {
+		return t.Tokens.Color("foreground")
+	}
+	return t.Tokens.Color("muted-foreground")
+}
+
 // composerChip is the borderless control under the Composer's left edge.
 // An enabled one fills on hover, keyboard focus or while its popup is open; a
 // disabled one reads as plain text.
@@ -93,9 +106,9 @@ func (d *desktop) composerChip(ctx *n.Context, key, label string, enabled, open 
 	t := d.theme
 	chip := t.ButtonBase(ctx, !enabled).Key(key).Label(label).DimDisabled(false).
 		MinWidth(0).Height(28).PaddingX(8).Gap(6).Radius(u.RadiusFull).Background(n.Transparent).
-		TextColor(t.Tokens.Color("muted-foreground")).FontSize(t.UIFontSize)
+		TextColor(composerFooterForeground(t, false)).FontSize(composerFooterFontSize(t)).FontWeight(400)
 	if enabled && (chip.Hovered() || chip.FocusVisible() || open) {
-		chip.Background(t.Tokens.Color("state-hover")).TextColor(t.Tokens.Color("foreground"))
+		chip.Background(t.Tokens.Color("state-hover")).TextColor(composerFooterForeground(t, true))
 	}
 	return chip
 }

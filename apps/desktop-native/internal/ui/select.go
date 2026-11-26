@@ -276,7 +276,7 @@ func (t *Theme) selectChoice(c *n.Context, values []string, options []SelectOpti
 						}
 					})
 				})
-				t.paintPopupMotion(c, panel, shadow, &state.popupMotion, 14, "context-menu")
+				t.paintPopupMotion(c, panel, shadow, &state.popupMotion, 14, "floating")
 			})
 			return
 		}
@@ -411,7 +411,7 @@ func (t *Theme) selectChoice(c *n.Context, values []string, options []SelectOpti
 			state.options = append(state.options[:0], options...)
 			state.selected = slices.Clone(values)
 		})
-		t.paintPopupMotion(c, panel, shadow, &state.popupMotion, 14, "context-menu")
+		t.paintPopupMotion(c, panel, shadow, &state.popupMotion, 14, "floating")
 		if !state.open {
 			c.AnimationFrame()
 		}
