@@ -459,6 +459,10 @@ func (d *desktop) refreshWatchedFiles(v *explorerView, changes []app.ExplorerWat
 	if d.data.Session == nil || d.data.Session.WorktreeID != v.worktree {
 		return
 	}
+	changed := make(app.ExplorerSubtrees, len(changes))
+	for _, change := range changes {
+		changed[change.Path] = true
+	}
 	for _, tab := range d.data.Session.Tabs {
 		file, ok := tab.(*c.FileTab)
 		if !ok || file.ExternalPath != nil {
@@ -468,16 +472,13 @@ func (d *desktop) refreshWatchedFiles(v *explorerView, changes []app.ExplorerWat
 		if view == nil || view.loading || view.notebook.dirty || file.DirtyDraftContent != nil && !view.saving {
 			continue
 		}
-		for _, change := range changes {
-			if change.Path != file.RelativePath {
-				continue
-			}
-			if view.saving {
-				view.diskRefreshPending = true
-				break
-			}
+		if !changed.Contains(file.RelativePath) {
+			continue
+		}
+		if view.saving {
+			view.diskRefreshPending = true
+		} else {
 			d.refreshFileFromDisk(file, view)
-			break
 		}
 	}
 }

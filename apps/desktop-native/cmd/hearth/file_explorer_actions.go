@@ -174,7 +174,7 @@ func (d *desktop) explorerAction(v *explorerView, entry *c.DirectoryEntry, actio
 	}()
 }
 func (d *desktop) reconcileExplorerRename(v *explorerView, old, next string, finished func()) {
-	d.purgeExplorerSubtree(v, old)
+	d.purgeExplorerSubtrees(v, app.ExplorerSubtrees{old: true})
 	if copied := v.copied; copied != nil && copied.worktree == v.worktree {
 		copied.path = app.RenameExplorerPath(copied.path, old, next)
 	}
@@ -276,7 +276,7 @@ func (d *desktop) explorerTrashDialog(ctx *n.Context, v *explorerView) {
 							if v.copied != nil && (v.copied.path == entry.RelativePath || strings.HasPrefix(v.copied.path, entry.RelativePath+"/")) {
 								v.copied = nil
 							}
-							d.purgeExplorerSubtree(v, entry.RelativePath)
+							d.purgeExplorerSubtrees(v, app.ExplorerSubtrees{entry.RelativePath: true})
 							d.toasts.Show(u.ToastSuccess, d.tr.FileExplorerMovedToTrash(), u.ToastOptions{})
 							d.removeExplorerTabs(v, entry.RelativePath, unlock)
 							d.refreshExplorer(v)

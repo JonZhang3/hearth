@@ -643,19 +643,23 @@ func (d *desktop) startExplorerWatch(v *explorerView) {
 				d.sourceChanged(v.worktree)
 				changes := []app.ExplorerWatchChange{}
 				for _, change := range event.Changes {
-					changes = append(changes, app.ExplorerWatchChange{Path: change.RelativePath, Change: change.Change, Directory: change.IsDirectory != nil && *change.IsDirectory})
+					changes = append(changes, app.ExplorerWatchChange{Path: change.RelativePath, Change: change.Change, EntryKind: change.EntryKind, Directory: change.IsDirectory != nil && *change.IsDirectory})
 				}
-				action := app.ReconcileExplorerChanges(v.directories, changes, event.Overflow)
-				for _, p := range action.Purge {
-					d.purgeExplorerSubtree(v, p)
-				}
+				action := app.ReconcileExplorerChanges(v.directories, changes, event.Overflow, func(p string) bool {
+					return v.expanded[p] || v.loading[p] != 0 || v.loader.Tracks(p)
+				})
+				d.purgeExplorerSubtrees(v, action.Purge)
 				if action.FullRefresh {
 					d.refreshExplorer(v)
 				} else {
 					for _, p := range action.Refresh {
 						d.loadExplorerDirectory(v, p, true)
 					}
-					d.refreshExplorerGit(v)
+					if len(action.Subtrees) > 0 {
+						d.refreshExplorer(v, action.Subtrees...)
+					} else {
+						d.refreshExplorerGit(v)
+					}
 				}
 				if event.Overflow && d.data.Session != nil && d.data.Session.WorktreeID == v.worktree {
 					for _, tab := range d.data.Session.Tabs {
@@ -670,7 +674,6 @@ func (d *desktop) startExplorerWatch(v *explorerView) {
 		})
 	})
 	v.cancel = unsubscribe
-	d.refreshExplorer(v)
 	go func() {
 		err := d.client.Request(context.Background(), "files.watch", c.FileRequest{WorktreeID: v.worktree}, nil)
 		filesStarted := err == nil
@@ -696,6 +699,9 @@ func (d *desktop) startExplorerWatch(v *explorerView) {
 				return
 			}
 			v.cancel = release
+			// Reconcile after subscription so a change between the initial
+			// directory read and stream startup cannot leave the tree stale.
+			d.refreshExplorer(v)
 			if err != nil {
 				d.explorerError(v, err)
 			}
@@ -736,7 +742,9 @@ func (d *desktop) stopExplorerView(v *explorerView) {
 	v.revealKey = ""
 	if v.cancelRefresh != nil {
 		v.cancelRefresh()
+		v.cancelRefresh = nil
 	}
+	v.pendingRefresh = nil
 	d.cancelExplorerExpansion(v)
 	if v.cancel != nil {
 		v.cancel()

@@ -587,10 +587,48 @@ func TestExplorerReadsCannotResurrectSupersededOrRemovedEntries(t *testing.T) {
 		older <- result{e, err}
 	}()
 	<-started
-	loader.InvalidateSubtree("parent")
+	loader.InvalidateSubtrees(ExplorerSubtrees{"parent": true})
 	close(release)
 	if got := <-older; !errors.Is(got.err, context.Canceled) || len(got.entries) != 0 {
 		t.Fatalf("removed subtree reappeared: %+v", got)
+	}
+}
+
+// A watcher refresh must preserve a pending navigation, but an actual
+// removal must never let that navigation repopulate the deleted directory.
+func TestExplorerNavigationAcrossRefreshAndRemoval(t *testing.T) {
+	for _, remove := range []bool{false, true} {
+		loader := NewExplorerDirectoryLoader(nil)
+		started, release := make(chan struct{}), make(chan struct{})
+		done := make(chan error, 1)
+		go func() {
+			first := true
+			entries, _, err := loader.LoadForNavigation(context.Background(), "parent/nested", false, func(context.Context) ([]c.DirectoryEntry, error) {
+				if first {
+					first = false
+					close(started)
+					<-release
+					return []c.DirectoryEntry{{Name: "old"}}, nil
+				}
+				return []c.DirectoryEntry{{Name: "new"}}, nil
+			})
+			if err == nil && (len(entries) != 1 || entries[0].Name != "new") {
+				t.Errorf("navigation returned stale listing: %v", entries)
+			}
+			done <- err
+		}()
+		<-started
+		roots := ExplorerSubtrees{"parent": true}
+		loader.RefreshSubtrees(roots)
+		if remove {
+			loader.InvalidateSubtrees(roots)
+		}
+		close(release)
+		err := <-done
+		loader.Close()
+		if remove && !errors.Is(err, context.Canceled) || !remove && err != nil {
+			t.Fatalf("removed=%t: navigation returned %v", remove, err)
+		}
 	}
 }
 

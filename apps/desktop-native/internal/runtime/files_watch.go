@@ -3,9 +3,12 @@ package runtime
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"log"
+	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -80,6 +83,11 @@ func (f *FileService) Watch(ctx context.Context, id string, git bool) error {
 	state := &fileWatchState{references: 1, worktree: id, git: git, cancel: cancel}
 	for _, p := range paths {
 		options := mygo.FileWatchOptions{Recursive: true, Debounce: 100 * time.Millisecond, MaxDelay: 500 * time.Millisecond, MaxEntries: 100000, Ignore: func(p string, _ bool) bool { return fileWatchExcluded(p) }}
+		// FSEvents names changed entries throughout the tree without an initial scan.
+		options.PathHints = runtime.GOOS == "darwin" && !git
+		if options.PathHints {
+			options.MaxEntries = 5000 // Pending paths per batch, independent of checkout size.
+		}
 		if git {
 			options.HintsOnly = true
 			options.Ignore = func(p string, _ bool) bool {
@@ -173,40 +181,7 @@ func (f *FileService) readWatch(ctx context.Context, state *fileWatchState, watc
 		if state.git {
 			_, err = f.fileEvents.Publish(c.RuntimeEvent{Type: "git.changed", GitChanged: &c.GitChangedEvent{Type: "git.changed", EventID: uuid.NewString(), CreatedAt: now, WorktreeID: state.worktree, Origin: "watch"}})
 		} else {
-			changes := []c.FileChange{}
-			overflow := false
-			appendChange := func(p, change string, directory bool) {
-				if p == "." {
-					p = ""
-				}
-				if fileWatchExcluded(p) {
-					return
-				}
-				copy := directory
-				changes = append(changes, c.FileChange{RelativePath: p, Change: change, IsDirectory: &copy})
-			}
-			for _, change := range batch {
-				switch change.Op {
-				case mygo.FileHint:
-					overflow = true
-				case mygo.FileRename:
-					appendChange(change.OldPath, "deleted", change.IsDir)
-					appendChange(change.Path, "created", change.IsDir)
-				case mygo.FileCreate:
-					appendChange(change.Path, "created", change.IsDir)
-				case mygo.FileRemove:
-					appendChange(change.Path, "deleted", change.IsDir)
-				default:
-					appendChange(change.Path, "changed", change.IsDir)
-				}
-				if len(changes) > 5000 {
-					overflow = true
-					break
-				}
-			}
-			if overflow {
-				changes = []c.FileChange{}
-			}
+			changes, overflow := worktreeWatchChanges(watcher.Root(), batch)
 			if !overflow && len(changes) == 0 {
 				continue
 			}
@@ -218,4 +193,62 @@ func (f *FileService) readWatch(ctx context.Context, state *fileWatchState, watc
 			return
 		}
 	}
+}
+
+func worktreeWatchChanges(rootPath string, batch []mygo.FileEvent) ([]c.FileChange, bool) {
+	changes := []c.FileChange{}
+	appendChange := func(p, change string, directory bool) {
+		if p == "." {
+			p = ""
+		}
+		if fileWatchExcluded(p) {
+			return
+		}
+		copy := directory
+		changes = append(changes, c.FileChange{RelativePath: p, Change: change, IsDirectory: &copy})
+	}
+	var root *os.Root
+	for _, change := range batch {
+		switch change.Op {
+		case mygo.FilePathHint:
+			if fileWatchExcluded(change.Path) {
+				continue
+			}
+			// FSEvents can coalesce an atomic replacement or both sides of
+			// a rename. Resolve the final state only for paths in this batch.
+			if root == nil {
+				var err error
+				root, err = os.OpenRoot(rootPath)
+				if err != nil {
+					return []c.FileChange{}, true
+				}
+				defer func() { _ = root.Close() }()
+			}
+			info, err := root.Lstat(filepath.FromSlash(change.Path))
+			switch {
+			case err == nil:
+				directory := info.IsDir()
+				changes = append(changes, c.FileChange{RelativePath: change.Path, Change: "changed", IsDirectory: &directory, EntryKind: explorerEntryKind(info.Mode())})
+			case errors.Is(err, fs.ErrNotExist):
+				changes = append(changes, c.FileChange{RelativePath: change.Path, Change: "deleted"})
+			default:
+				return []c.FileChange{}, true
+			}
+		case mygo.FileHint:
+			return []c.FileChange{}, true
+		case mygo.FileRename:
+			appendChange(change.OldPath, "deleted", change.IsDir)
+			appendChange(change.Path, "created", change.IsDir)
+		case mygo.FileCreate:
+			appendChange(change.Path, "created", change.IsDir)
+		case mygo.FileRemove:
+			appendChange(change.Path, "deleted", change.IsDir)
+		default:
+			appendChange(change.Path, "changed", change.IsDir)
+		}
+		if len(changes) > 5000 {
+			return []c.FileChange{}, true
+		}
+	}
+	return changes, false
 }

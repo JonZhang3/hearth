@@ -69,6 +69,7 @@ type explorerView struct {
 	expansion       uint64
 	cancelExpansion context.CancelFunc
 	cancelRefresh   context.CancelFunc
+	pendingRefresh  app.ExplorerSubtrees
 	revealKey       string
 	cancelReveal    context.CancelFunc
 	visibility      app.ExplorerVisibility
@@ -176,6 +177,9 @@ func (d *desktop) loadExplorerDirectory(v *explorerView, p string, force bool) {
 				return
 			}
 			delete(v.loading, p)
+			if errors.Is(err, context.Canceled) {
+				return
+			}
 			if err != nil {
 				d.explorerError(v, err)
 			} else if v.loader.Current(p, revision) {
@@ -186,16 +190,39 @@ func (d *desktop) loadExplorerDirectory(v *explorerView, p string, force bool) {
 		})
 	}()
 }
-func (d *desktop) refreshExplorer(v *explorerView) {
-	if v.cancelRefresh != nil {
-		v.cancelRefresh()
+func (d *desktop) refreshExplorer(v *explorerView, subtrees ...string) {
+	if v.pendingRefresh == nil {
+		v.pendingRefresh = app.ExplorerSubtrees{}
 	}
+	if len(subtrees) == 0 {
+		v.pendingRefresh = app.ExplorerSubtrees{"": true}
+	} else {
+		// Reject stale first reads immediately, even when the traversal that
+		// will replace them is queued behind another batch.
+		changed := app.ExplorerSubtrees{}
+		for _, p := range subtrees {
+			changed[p] = true
+			if !v.pendingRefresh.Contains(p) {
+				v.pendingRefresh[p] = true
+			}
+		}
+		v.loader.RefreshSubtrees(changed)
+	}
+	if v.cancelRefresh == nil {
+		d.startExplorerRefresh(v)
+	}
+}
+
+// startExplorerRefresh drains one batch. New hints accumulate separately until
+// this traversal has reached its deepest requested directories.
+func (d *desktop) startExplorerRefresh(v *explorerView) {
+	roots := v.pendingRefresh
+	v.pendingRefresh = nil
 	ctx, cancel := context.WithCancel(context.Background())
 	v.cancelRefresh = cancel
-	snapshot := map[string][]c.DirectoryEntry{}
+
 	wanted := map[string]bool{"": true}
-	for p, entries := range v.directories {
-		snapshot[p] = entries
+	for p := range v.directories {
 		wanted[p] = true
 	}
 	for p, open := range v.expanded {
@@ -206,8 +233,36 @@ func (d *desktop) refreshExplorer(v *explorerView) {
 	for _, p := range v.loader.LoadingPaths() {
 		wanted[p] = true
 	}
+	for p := range v.loading {
+		wanted[p] = true
+	}
+	for p := range roots {
+		wanted[p] = true
+	}
 	d.refreshExplorerGit(v)
 	go func() {
+		defer cancel()
+		// Only paths owned at refresh start are candidates for removal. Ancestors
+		// used to reach a selected root do not widen the cleanup scope.
+		children := map[string][]string{}
+		for p := range wanted {
+			if p == "" {
+				continue
+			}
+			if !roots.Contains(p) {
+				delete(wanted, p)
+				continue
+			}
+			parent := app.ExplorerParent(p)
+			children[parent] = append(children[parent], p)
+		}
+		for root := range roots {
+			for p := app.ExplorerParent(root); p != ""; p = app.ExplorerParent(p) {
+				wanted[p] = true
+			}
+		}
+		missing := map[string]uint64{}
+
 		// Revalidate parents before descendants. Removed directories must not
 		// be recursively re-read or restored by a stale refresh snapshot.
 		pending := []string{""}
@@ -220,16 +275,21 @@ func (d *desktop) refreshExplorer(v *explorerView) {
 			for worker := 0; worker < min(6, len(pending)); worker++ {
 				wg.Go(func() {
 					for p := range jobs {
-						entries, _, err := v.loader.Load(ctx, p, true, func(readContext context.Context) ([]c.DirectoryEntry, error) {
+						entries, revision, err := v.loader.Load(ctx, p, true, func(readContext context.Context) ([]c.DirectoryEntry, error) {
 							return d.client.ListDirectory(readContext, v.worktree, p)
 						})
 						mu.Lock()
 						if err != nil {
-							failure = errors.Join(failure, err)
+							if !errors.Is(err, context.Canceled) {
+								failure = errors.Join(failure, err)
+							}
 						} else {
-							snapshot[p] = entries
+							for _, child := range children[p] {
+								missing[child] = revision
+							}
 							for _, entry := range entries {
 								if entry.Kind == "directory" && wanted[entry.RelativePath] {
+									delete(missing, entry.RelativePath)
 									next = append(next, entry.RelativePath)
 								}
 							}
@@ -252,26 +312,19 @@ func (d *desktop) refreshExplorer(v *explorerView) {
 			if ctx.Err() != nil || d.explorer.views[v.worktree] != v {
 				return
 			}
-			for p := range v.directories {
-				if p == "" {
-					continue
-				}
-				parent := app.ExplorerParent(p)
-				if entries, refreshed := snapshot[parent]; refreshed {
-					found := false
-					for _, entry := range entries {
-						if entry.RelativePath == p && entry.Kind == "directory" {
-							found = true
-							break
-						}
-					}
-					if !found {
-						d.purgeExplorerSubtree(v, p)
-					}
+			v.cancelRefresh = nil
+			purge := app.ExplorerSubtrees{}
+			for p, revision := range missing {
+				if !v.pendingRefresh.Contains(p) && v.loader.Current(app.ExplorerParent(p), revision) {
+					purge[p] = true
 				}
 			}
+			d.purgeExplorerSubtrees(v, purge)
 			if failure != nil {
 				d.explorerError(v, failure)
+			}
+			if len(v.pendingRefresh) != 0 {
+				d.startExplorerRefresh(v)
 			}
 			d.window.Invalidate()
 		})
@@ -481,12 +534,12 @@ func (d *desktop) expandExplorer(v *explorerView, p string) {
 			for worker := 0; worker < min(6, len(pending)); worker++ {
 				wg.Go(func() {
 					for dir := range jobs {
-						entries, _, err := v.loader.Load(ctx, dir, true, func(readContext context.Context) ([]c.DirectoryEntry, error) {
+						entries, _, err := v.loader.LoadForNavigation(ctx, dir, true, func(readContext context.Context) ([]c.DirectoryEntry, error) {
 							return d.client.ListDirectory(readContext, v.worktree, dir)
 						})
 						mu.Lock()
 						if err != nil {
-							failed = true
+							failed = failed || !errors.Is(err, context.Canceled)
 						} else {
 							batch[dir] = entries
 							for _, e := range entries {
@@ -1006,19 +1059,26 @@ func (d *desktop) rebuildExplorerGit(v *explorerView) {
 	}
 }
 
-func (d *desktop) purgeExplorerSubtree(v *explorerView, p string) {
-	v.loader.InvalidateSubtree(p)
+func (d *desktop) purgeExplorerSubtrees(v *explorerView, roots app.ExplorerSubtrees) {
+	if len(roots) == 0 {
+		return
+	}
+	v.loader.InvalidateSubtrees(roots)
 	for candidate := range v.directories {
-		if p == "" || candidate == p || strings.HasPrefix(candidate, p+"/") {
+		if roots.Contains(candidate) {
 			delete(v.directories, candidate)
 		}
 	}
 	for candidate := range v.loading {
-		if p == "" || candidate == p || strings.HasPrefix(candidate, p+"/") {
+		if roots.Contains(candidate) {
 			delete(v.loading, candidate)
 		}
 	}
-	app.CollapseExplorerSubtree(v.expanded, p)
+	for candidate := range v.expanded {
+		if roots.Contains(candidate) {
+			delete(v.expanded, candidate)
+		}
+	}
 	v.dirty = true
 }
 
@@ -1054,7 +1114,7 @@ func (d *desktop) revealActiveExplorerFile(v *explorerView) {
 		for i := range parts {
 			parent := strings.Join(parts[:i], "/")
 			target := strings.Join(parts[:i+1], "/")
-			entries, _, err := v.loader.Load(ctx, parent, false, func(readContext context.Context) ([]c.DirectoryEntry, error) {
+			entries, _, err := v.loader.LoadForNavigation(ctx, parent, false, func(readContext context.Context) ([]c.DirectoryEntry, error) {
 				return d.client.ListDirectory(readContext, v.worktree, parent)
 			})
 			if err != nil {

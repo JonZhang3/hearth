@@ -69,63 +69,98 @@ func ExplorerParent(p string) string {
 // ExplorerWatchChange is the source create/change/delete contract, independent
 // of the operating system's watcher or the component that currently displays it.
 type ExplorerWatchChange struct {
-	Path, Change string
-	Directory    bool
+	Path, Change, EntryKind string
+	Directory               bool
 }
 type ExplorerWatchAction struct {
-	FullRefresh    bool
-	Purge, Refresh []string
+	FullRefresh       bool
+	Purge             ExplorerSubtrees
+	Refresh, Subtrees []string
 }
 
-func ReconcileExplorerChanges(directories map[string][]c.DirectoryEntry, changes []ExplorerWatchChange, overflow bool) ExplorerWatchAction {
+func ReconcileExplorerChanges(directories map[string][]c.DirectoryEntry, changes []ExplorerWatchChange, overflow bool, requested func(string) bool) ExplorerWatchAction {
 	result := ExplorerWatchAction{}
 	if overflow {
 		return ExplorerWatchAction{FullRefresh: true}
 	}
-	refresh, purge := map[string]bool{}, map[string]bool{}
+	// Index only the changed paths. Even when thousands of siblings change,
+	// their shared parent listing is scanned once on the UI thread.
+	knownKinds := make(map[string]string, len(changes))
+	parents := map[string]int{}
 	for _, change := range changes {
-		if overflow || change.Path == ".gitignore" || strings.HasSuffix(change.Path, "/.gitignore") {
+		if change.Path == ".gitignore" || strings.HasSuffix(change.Path, "/.gitignore") {
 			return ExplorerWatchAction{FullRefresh: true}
 		}
-		parent := ExplorerParent(change.Path)
-		entries, loaded := directories[parent]
-		var known *c.DirectoryEntry
-		for _, e := range entries {
-			if e.RelativePath == change.Path {
-				copy := e
-				known = &copy
-				break
+		if _, seen := knownKinds[change.Path]; !seen {
+			knownKinds[change.Path] = ""
+			parents[ExplorerParent(change.Path)]++
+		}
+	}
+	for p, remaining := range parents {
+		for _, entry := range directories[p] {
+			if _, changed := knownKinds[entry.RelativePath]; changed {
+				knownKinds[entry.RelativePath] = entry.Kind
+				remaining--
+				if remaining == 0 {
+					break
+				}
 			}
 		}
+	}
+	refresh, purge := map[string]bool{}, ExplorerSubtrees{}
+	subtrees := map[string]bool{}
+	for _, change := range changes {
+		parent := ExplorerParent(change.Path)
+		_, loaded := directories[parent]
+		known := knownKinds[change.Path]
 		switch change.Change {
 		case "created":
 			if loaded {
 				refresh[parent] = true
 			}
 		case "deleted":
-			if change.Directory || known != nil && known.Kind == "directory" {
-				purge[change.Path] = true
-			}
+			// A native deletion may arrive after its parent listing has
+			// dropped the entry and its type can no longer be recovered.
+			purge[change.Path] = true
 			if loaded {
 				refresh[parent] = true
 			}
 		default:
-			if change.Directory || known != nil && known.Kind == "directory" {
-				if _, ok := directories[change.Path]; ok {
-					refresh[change.Path] = true
-				} else if known == nil && loaded {
+			if known != "" && ((known == "directory") != change.Directory || change.EntryKind != "" && known != change.EntryKind) {
+				// A coalesced native event may replace a directory with a file
+				// or vice versa without a separate deletion notification.
+				refresh[parent] = true
+				if known == "directory" {
+					purge[change.Path] = true
+				}
+				continue
+			}
+			if change.Directory || known == "directory" {
+				if _, ok := directories[change.Path]; ok || requested(change.Path) {
+					if change.EntryKind == "directory" {
+						// A single native hint can cover replacement of every descendant.
+						subtrees[change.Path] = true
+					} else {
+						refresh[change.Path] = true
+					}
+				} else if known == "" && loaded {
 					refresh[parent] = true
 				}
-			} else if known == nil && loaded {
+			} else if known == "" && loaded {
 				refresh[parent] = true
 			}
 		}
 	}
-	for p := range purge {
-		result.Purge = append(result.Purge, p)
+	for p := range subtrees {
+		result.Subtrees = append(result.Subtrees, p)
 	}
+	result.Purge = purge
 	for p := range refresh {
-		result.Refresh = append(result.Refresh, p)
+		// Deleting a directory and its children in one batch can request
+		// a listing of a parent that this same batch removes.
+		if !purge.Contains(p) {
+			result.Refresh = append(result.Refresh, p)
+		}
 	}
 	return result
 }

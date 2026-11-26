@@ -109,6 +109,19 @@ func fileKind(info os.FileInfo) string {
 	}
 	return ""
 }
+
+// explorerEntryKind groups special nodes with files for display. Operations
+// that require a regular file use fileKind to check the actual type.
+func explorerEntryKind(mode os.FileMode) string {
+	switch {
+	case mode&os.ModeSymlink != 0:
+		return "symlink"
+	case mode.IsDir():
+		return "directory"
+	default:
+		return "file"
+	}
+}
 func rootName(p string) string {
 	if p == "" {
 		return "."
@@ -151,12 +164,7 @@ func (f *FileService) List(ctx context.Context, id, p string) ([]c.DirectoryEntr
 		if retained > 12*1024*1024 {
 			return nil, errors.New("This folder is too large to list safely.")
 		}
-		kind := "file"
-		if e.Type()&os.ModeSymlink != 0 {
-			kind = "symlink"
-		} else if e.IsDir() {
-			kind = "directory"
-		}
+		kind := explorerEntryKind(e.Type())
 		rel := path.Join(p, e.Name())
 		entryIgnored := parentIgnored
 		if !entryIgnored {

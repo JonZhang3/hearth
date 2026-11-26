@@ -7,6 +7,7 @@ import (
 type FileChange struct {
 	RelativePath string `json:"relativePath"`
 	Change       string `json:"change"`
+	EntryKind    string `json:"entryKind,omitempty"`
 	IsDirectory  *bool  `json:"isDirectory,omitempty"`
 }
 type FileChangedEvent struct {
@@ -36,6 +37,9 @@ func ParseFileChangedEvent(raw []byte) (*FileChangedEvent, error) {
 			child.fail("relativePath", "File path must stay relative to its Worktree")
 		}
 		change := FileChange{RelativePath: p, Change: child.oneOf("change", "created", "changed", "deleted")}
+		if _, ok := child.fields["entryKind"]; ok {
+			change.EntryKind = child.oneOf("entryKind", "file", "directory", "symlink")
+		}
 		if _, ok := child.fields["isDirectory"]; ok {
 			v := child.boolean("isDirectory")
 			change.IsDirectory = &v
