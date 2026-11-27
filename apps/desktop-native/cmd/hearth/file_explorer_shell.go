@@ -233,7 +233,7 @@ type worktreeToolbarLayout struct {
 func (d *desktop) explorerToggle(ctx *n.Context, budget float32, session *c.WorktreeSession) {
 	sidebar, t, tr := session.Sidebar, d.theme, d.tr
 	tip := u.TooltipOptions{Side: n.AnchorBottom}
-	detailsTab, detailsView := d.mainChatDetails()
+	_, detailsView := d.mainChatDetails()
 	type toolbarAction struct {
 		u.ContextMenuAction
 		run func()
@@ -268,20 +268,18 @@ func (d *desktop) explorerToggle(ctx *n.Context, budget float32, session *c.Work
 		}}, actions...)
 	}
 	if detailsView != nil {
-		selected := detailsView.detailsOpen
-		if detailsView.detailsWide {
-			selected = !detailsView.detailsHidden
-		}
+		selected := detailsView.detailsLayoutReady && detailsView.detailsVisible()
 		actions = append([]toolbarAction{{
 			ContextMenuAction: u.ContextMenuAction{ID: "details", Label: tr.ChatDetailsTitle(), Icon: "InformationCircleIcon", Checked: &selected},
 			run: func() {
-				if detailsView.detailsWide {
-					detailsView.detailsHidden = !detailsView.detailsHidden
-					// An explicit choice outranks restoring the card hidden for a gone session.
-					detailsView.detailsGoneHid = false
-				} else {
-					detailsView.detailsOpen = !detailsView.detailsOpen
+				detailsView.detailsTriggerFrame = ctx.Now()
+				if !detailsView.detailsWide {
+					detailsView.detailsCompactOpen = !selected
+					return
 				}
+				detailsView.detailsHidden = selected
+				// An explicit choice outranks restoring the card hidden for a gone session.
+				detailsView.detailsGoneHid = false
 			},
 		}}, actions...)
 	}
@@ -339,6 +337,10 @@ func (d *desktop) explorerToggle(ctx *n.Context, budget float32, session *c.Work
 			}
 			if action.ID == "details" {
 				button.Expanded(selected)
+				// The toggle owns the whole click, including the press before its release.
+				if button.PressedInside() {
+					detailsView.detailsTriggerFrame = ctx.Now()
+				}
 			}
 			if action.ID == "sidebar-visibility" {
 				button.Expanded(sidebar.Visible)
@@ -371,13 +373,10 @@ func (d *desktop) explorerToggle(ctx *n.Context, budget float32, session *c.Work
 				continue
 			}
 			if t.TooltipWithOptions(control, button, action.Label, tip).Clicked() {
-				if action.ID == "details" && detailsView.detailsWide {
+				if action.ID == "details" {
 					button.Focus()
 				}
 				action.run()
-			}
-			if action.ID == "details" {
-				d.chatDetailsPopup(control, detailsTab, detailsView, button)
 			}
 		}
 		if visible < len(actions) {
@@ -408,9 +407,6 @@ func (d *desktop) explorerToggle(ctx *n.Context, budget float32, session *c.Work
 						break
 					}
 				}
-			}
-			if visible == 0 && detailsView != nil {
-				d.chatDetailsPopup(control, detailsTab, detailsView, button)
 			}
 		}
 

@@ -38,37 +38,35 @@ func (d *desktop) mainChatDetails() (*c.ChatTab, *chatView) {
 	return nil, nil
 }
 
-func (d *desktop) chatDetailsPopup(ctx *n.Context, tab *c.ChatTab, view *chatView, anchor n.Element) {
-	if !view.detailsWide {
-		d.theme.MorphPopover(ctx, &view.detailsPopover, anchor, &view.detailsOpen, 280, d.tr.ChatDetailsTitle(), func() { d.sourceChatDetails(ctx, tab.WorktreeID, &view.detailsOpen) }, u.MorphPopoverOptions{Radius: u.RadiusXL, CollisionPadding: 12})
-	}
-}
-
 const chatDetailsCardWidth float32 = 280
 const chatDetailsInset float32 = 12
 const chatDetailsRowHeight = 32
 
-func (d *desktop) chatDetailsPresence(ctx *n.Context, frame n.Element, view *chatView, worktree string) float32 {
-	// Presenting a Chat shows the card as it already is; only a toggle or the
-	// window crossing the wide breakpoint animates it. The layout never waits
-	// for the session check: a Chat whose session turns out to be gone hides
-	// the card afterwards, which is rare.
+func (view *chatView) detailsVisible() bool {
+	if view.detailsWide {
+		return !view.detailsHidden
+	}
+	return view.detailsCompactOpen
+}
+
+// The compact card overlays the Chat. Its visibility and the inline space
+// it reserves must transition independently when the viewport changes width.
+func (d *desktop) chatDetailsLayout(ctx *n.Context, frame n.Element, view *chatView, worktree string) (presence, inset float32) {
 	mounted := n.Local(frame, "chat-details-mounted", func() bool { return false })
-	first := !*mounted
+	immediate := !*mounted || ctx.Preferences().ReduceMotion
 	*mounted = true
-	if !view.detailsWide || d.projectForWorktree(worktree) == nil {
-		return 0
+	transition := func(key string, visible bool) float32 {
+		target, duration := float32(0), "motion-base"
+		if visible {
+			target, duration = 1, "motion-slow"
+		}
+		if immediate {
+			return frame.Jump(key, target)
+		}
+		return frame.AnimateTo(key, target, n.Animation{Duration: d.theme.Tokens.Duration(duration), Ease: n.Linear})
 	}
-	target := float32(1)
-	duration, easing := "motion-slow", "easing-emphasized"
-	if view.detailsHidden {
-		target, duration, easing = 0, "motion-base", "easing-exit"
-	}
-	if first || ctx.Preferences().ReduceMotion {
-		frame.Jump("chat-details", target)
-		return target
-	}
-	return frame.AnimateTo("chat-details", target, d.theme.Tokens.Animation(duration, easing))
+	visible := view.detailsLayoutReady && view.detailsVisible() && d.projectForWorktree(worktree) != nil
+	return transition("chat-details", visible), (chatDetailsCardWidth + chatDetailsInset) * transition("chat-details-inset", visible && view.detailsWide)
 }
 
 func (d *desktop) chatDetailsInline(ctx *n.Context, view *chatView, worktree string, presence float32) {
@@ -76,17 +74,24 @@ func (d *desktop) chatDetailsInline(ctx *n.Context, view *chatView, worktree str
 		return
 	}
 	t := d.theme
-	// The clip hides the slide-in at the right edge; the extra width on the
-	// left leaves room for the floating shadow's blur.
-	const shadowRoom = 40
-	n.Box(ctx).Key("chat-details").Absolute().Top(0).Right(0).Bottom(0).Width(chatDetailsCardWidth + chatDetailsInset + shadowRoom).Clip().PassThrough().Children(func() {
-		panel := n.Column(ctx).Width(chatDetailsCardWidth).Margin(chatDetailsInset, chatDetailsInset, 0, shadowRoom).Padding(4).Gap(2).Opacity(presence).Translate(chatDetailsInset*(1-presence), 0).Radius(u.RadiusXL).Border(1, t.Tokens.Color("edge")).Background(t.Tokens.Color("popover")).IgnoreInput(view.detailsHidden).AccessHidden(view.detailsHidden).Role(n.RoleGroup).Label(d.tr.ChatDetailsTitle())
+	// Clip at the Chat's own right edge even when a Terminal is beside it.
+	n.Column(ctx).Key("chat-details").Absolute().Top(0).Right(0).Left(0).Bottom(0).
+		Padding(chatDetailsInset).AlignItems(n.End).Clip().PassThrough().Children(func() {
+		exiting := !view.detailsVisible()
+		panel := n.Column(ctx).Width(chatDetailsCardWidth).MaxWidthPercent(100).
+			Padding(4).Gap(2).Translate((1-presence)*(chatDetailsCardWidth+chatDetailsInset), 0).Radius(u.RadiusXL).
+			Border(1, t.Tokens.Color("edge")).Background(t.Tokens.Color("popover")).IgnoreInput(exiting).AccessHidden(exiting).
+			Role(n.RoleGroup).Label(d.tr.ChatDetailsTitle())
+		if !view.detailsWide && !exiting && !view.detailsTriggerFrame.Equal(ctx.Now()) && panel.PressedOutside() {
+			view.detailsCompactOpen = false
+			ctx.Invalidate()
+		}
 		t.Tokens.Elevate(panel, "floating")
-		panel.Children(func() { d.sourceChatDetails(ctx, worktree, nil) })
+		panel.Children(func() { d.sourceChatDetails(ctx, worktree, view) })
 	})
 }
 
-func (d *desktop) sourceChatDetails(ctx *n.Context, worktree string, popover *bool) {
+func (d *desktop) sourceChatDetails(ctx *n.Context, worktree string, view *chatView) {
 	t, tr := d.theme, d.tr
 	project := d.projectForWorktree(worktree)
 	if project == nil {
@@ -259,8 +264,8 @@ func (d *desktop) sourceChatDetails(ctx *n.Context, worktree string, popover *bo
 		label, icon = tr.SourceControlPush(), "CloudUploadIcon"
 	}
 	button := func() {
-		if popover != nil {
-			*popover = false
+		if !view.detailsWide {
+			view.detailsCompactOpen = false
 		}
 		if push {
 			d.sourceAction(s, "git.remote", c.SourceControlRequest{Action: "push"})

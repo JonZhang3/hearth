@@ -115,13 +115,14 @@ type chatView struct {
 	saveTimer                  *time.Timer
 	reloadTimer                *time.Timer // Throttles full reloads while a Turn streams.
 	prewarmedAt                time.Time   // Last Provider warm-up request for this draft.
-	detailsHidden, detailsOpen bool
-	detailsWide                bool
+	detailsHidden, detailsWide bool
+	detailsLayoutReady         bool
+	detailsCompactOpen         bool
+	detailsTriggerFrame        time.Time
 	// detailsGone records that the Provider session was archived or deleted;
 	// detailsGoneHid records whether that hid an inline details card the user
 	// had showing, so restoring the session brings it back.
 	detailsGone, detailsGoneHid bool
-	detailsPopover              u.MorphPopoverState
 	wantedSequence              int64
 	recovering                  bool
 	stopping                    bool
@@ -1144,13 +1145,15 @@ func (d *desktop) chatContent(ctx *n.Context, tab *c.ChatTab) {
 	width := frame.LayoutBounds().W
 	if width > 0 {
 		d.chat.frameWidth = width
-	} else {
+	} else if !view.detailsLayoutReady {
 		width = d.chat.frameWidth
 	}
 	wide := width >= 800
-	if width > 0 && wide != view.detailsWide {
+	if width > 0 && (!view.detailsLayoutReady || wide != view.detailsWide) {
+		// The floating card starts closed each time; the inline card keeps its own choice.
+		view.detailsCompactOpen = false
+		view.detailsLayoutReady = true
 		view.detailsWide = wide
-		view.detailsOpen = false
 		ctx.AnimationFrame()
 	}
 	// A Chat whose Provider session is gone has nothing to act on in the
@@ -1158,6 +1161,7 @@ func (d *desktop) chatContent(ctx *n.Context, tab *c.ChatTab) {
 	if gone := view.providerSessionGone(); gone != view.detailsGone {
 		view.detailsGone = gone
 		if gone {
+			view.detailsCompactOpen = false
 			view.detailsGoneHid = !view.detailsHidden
 			view.detailsHidden = true
 		} else if view.detailsGoneHid {
@@ -1165,12 +1169,7 @@ func (d *desktop) chatContent(ctx *n.Context, tab *c.ChatTab) {
 		}
 	}
 	frame.Children(func() {
-		detailsPresence := d.chatDetailsPresence(ctx, frame, view, tab.WorktreeID)
-		// Keep the conversation track stable while the details card exits.
-		var detailsWidth float32
-		if detailsPresence > 0 || (view.detailsWide && !view.detailsHidden && d.projectForWorktree(tab.WorktreeID) != nil) {
-			detailsWidth = chatDetailsCardWidth + chatDetailsInset
-		}
+		detailsPresence, detailsWidth := d.chatDetailsLayout(ctx, frame, view, tab.WorktreeID)
 		// Like the width, a newly presented Chat starts from the Composer
 		// height last measured, so its transcript does not jump once measured.
 		composerHeight := n.Local(frame, "composer-height", func() float32 { return d.chat.composerHeight })
