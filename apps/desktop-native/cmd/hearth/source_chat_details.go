@@ -46,6 +46,7 @@ func (d *desktop) chatDetailsPopup(ctx *n.Context, tab *c.ChatTab, view *chatVie
 
 const chatDetailsCardWidth float32 = 280
 const chatDetailsInset float32 = 12
+const chatDetailsRowHeight = 32
 
 func (d *desktop) chatDetailsPresence(ctx *n.Context, frame n.Element, view *chatView, worktree string) float32 {
 	// Presenting a Chat shows the card as it already is; only a toggle or the
@@ -123,7 +124,7 @@ func (d *desktop) sourceChatDetails(ctx *n.Context, worktree string, popover *bo
 	if selected.Availability != "available" || remote && connection.Status != "connected" {
 		// Keep the rows of a live Worktree so the card reads the same; only the
 		// path stays actionable, and the last row says why nothing else is.
-		d.chatDetailsProjectMenu(ctx, *project, selected, nil, remote)
+		d.chatDetailsProjectMenu(ctx, *project, selected, "", remote)
 		muted := t.Tokens.Color("muted-foreground")
 		if selected.Branch != nil && *selected.Branch != "" {
 			n.Row(ctx).FillWidth().Height(32).PaddingX(14).Gap(6).AlignItems(n.Center).TextColor(muted).Children(func() {
@@ -142,10 +143,31 @@ func (d *desktop) sourceChatDetails(ctx *n.Context, worktree string, popover *bo
 		return
 	}
 	var s *sourceWorktree
+	var repository string
+	var loadingGit bool
 	if d.explorerGitEnabled(worktree) {
 		s = d.sourceWorktreeFor(worktree)
+		d.loadSourceRemotes(s)
+		repository = sourceGitHubRepositoryURL(s.refs.remotes)
+		// Reveal Git rows together while the PR action is still being resolved.
+		// Refreshes keep showing the last results for this worktree.
+		if s.status == nil {
+			loadingGit = s.statusFailure == ""
+		} else {
+			loadingGit = s.status.Branch != nil && !s.refs.remotesReady
+		}
 	}
-	d.chatDetailsProjectMenu(ctx, *project, selected, s, remote)
+	d.chatDetailsProjectMenu(ctx, *project, selected, repository, remote)
+	if loadingGit {
+		d.chatDetailsSkeletonRow(ctx.Key("pr-loading"), 98, "")
+	} else if repository != "" && s != nil && s.status != nil && s.status.Branch != nil {
+		if t.Button(ctx, u.ButtonOptions{Label: tr.GithubCreatePR(), Variant: u.ButtonGhost, Children: func() {
+			n.Icon(ctx, icons.Get("GithubIcon", false)).Size(16, 16)
+			n.Text(ctx, tr.GithubCreatePR())
+		}}).FillWidth().Height(chatDetailsRowHeight).Radius(u.RadiusLG).Justify(n.Start).FontWeight(400).Clicked() {
+			d.openChatDetailURL(repository + "/compare/" + url.PathEscape(*s.status.Branch) + "?expand=1")
+		}
+	}
 	if tab, view := d.mainChatDetails(); !remote && tab != nil && view != nil && view.snapshot != nil {
 		if thread := view.snapshot.Thread; thread.CreatedBy == "agent" && thread.ParentThreadID != nil {
 			if t.Button(ctx, u.ButtonOptions{Label: tr.ChatAgentsBackToParent(), Variant: u.ButtonGhost}).Radius(u.RadiusLG).FontWeight(400).Clicked() {
@@ -172,12 +194,14 @@ func (d *desktop) sourceChatDetails(ctx *n.Context, worktree string, popover *bo
 	if s == nil {
 		return
 	}
+	if loadingGit {
+		d.chatDetailsSkeletonRow(ctx.Key("branch-loading"), 70, tr.DiffViewerLoading())
+		d.chatDetailsSkeletonRow(ctx.Key("commit-loading"), 104, "")
+		d.chatDetailsSkeletonRow(ctx.Key("changes-loading"), 82, "")
+		return
+	}
 	if s.status == nil {
-		message := tr.ChatLoading()
-		if s.statusFailure != "" {
-			message = s.statusFailure
-		}
-		n.Text(ctx, message).Padding(8).Role(n.RoleStatus)
+		n.Text(ctx, s.statusFailure).Padding(8).Role(n.RoleStatus)
 		return
 	}
 	open := func() {
@@ -203,7 +227,7 @@ func (d *desktop) sourceChatDetails(ctx *n.Context, worktree string, popover *bo
 			if children != nil {
 				children()
 			}
-		}}).FillWidth().Radius(u.RadiusLG).Justify(n.Start).FontWeight(400)
+		}}).FillWidth().Height(chatDetailsRowHeight).Radius(u.RadiusLG).Justify(n.Start).FontWeight(400)
 		if help != "" {
 			t.Tooltip(ctx, button, help)
 		}
@@ -265,13 +289,22 @@ func (d *desktop) sourceChatDetails(ctx *n.Context, worktree string, popover *bo
 	}, open)
 }
 
-func (d *desktop) chatDetailsProjectMenu(ctx *n.Context, project c.ProjectWithWorktrees, w c.Worktree, source *sourceWorktree, remote bool) {
-	t, tr := d.theme, d.tr
-	var repository string
-	if source != nil {
-		d.loadSourceRemotes(source)
-		repository = sourceGitHubRepositoryURL(source.refs.remotes)
+func (d *desktop) chatDetailsSkeletonRow(ctx *n.Context, width float32, status string) {
+	t := d.theme
+	row := n.Row(ctx).FillWidth().Height(chatDetailsRowHeight).PaddingX(14).Gap(6).AlignItems(n.Center)
+	if status != "" {
+		row.Role(n.RoleStatus).Label(status)
+	} else {
+		row.AccessHidden(true)
 	}
+	row.Children(func() {
+		t.Skeleton(ctx.Key("icon")).Size(16, 16).Radius(u.RadiusXS)
+		t.Skeleton(ctx.Key("text")).Size(width, 12).Radius(u.RadiusXS)
+	})
+}
+
+func (d *desktop) chatDetailsProjectMenu(ctx *n.Context, project c.ProjectWithWorktrees, w c.Worktree, repository string, remote bool) {
+	t, tr := d.theme, d.tr
 	displayPath := strings.TrimRight(w.Path, `/\`)
 	if displayPath == "" {
 		displayPath = w.Path
@@ -330,14 +363,6 @@ func (d *desktop) chatDetailsProjectMenu(ctx *n.Context, project c.ProjectWithWo
 				}
 			})
 		}()
-	}
-	if repository != "" && source != nil && source.status != nil && source.status.Branch != nil {
-		if t.Button(ctx, u.ButtonOptions{Label: tr.GithubCreatePR(), Variant: u.ButtonGhost, Children: func() {
-			n.Icon(ctx, icons.Get("GithubIcon", false)).Size(16, 16)
-			n.Text(ctx, tr.GithubCreatePR())
-		}}).FillWidth().Radius(u.RadiusLG).Justify(n.Start).FontWeight(400).Clicked() {
-			d.openChatDetailURL(repository + "/compare/" + url.PathEscape(*source.status.Branch) + "?expand=1")
-		}
 	}
 }
 

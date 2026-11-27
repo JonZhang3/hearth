@@ -45,6 +45,7 @@ type sourceRefs struct {
 	branches                             []c.SourceControlBranch
 	branchQuery                          string
 	remotes                              []c.SourceControlRemote
+	remotesLoading, remotesReady         bool
 	comparison                           *c.SourceControlComparison
 	comparisonTarget                     string
 	dialog                               sourceRefDialog
@@ -669,17 +670,19 @@ func (d *desktop) loadSourceComparison(s *sourceWorktree, target string) {
 
 func (d *desktop) loadSourceRemotes(s *sourceWorktree) {
 	r := &s.refs
-	if !r.loaded["remotes"] {
-		r.loaded["remotes"] = true
-		sourceRead(d, s, "git.remotes", c.SourceControlRequest{}, func(rows []c.SourceControlRemote, err error) {
-			if err != nil {
-				r.remotes = nil
-				s.failure = d.tr.UserError(err, "sourceControl.notifications.refreshFailed")
-			} else {
-				r.remotes = rows
-			}
-		})
+	if r.loaded["remotes"] || r.remotesLoading {
+		return
 	}
+	r.loaded["remotes"], r.remotesLoading = true, true
+	sourceRead(d, s, "git.remotes", c.SourceControlRequest{}, func(rows []c.SourceControlRemote, err error) {
+		r.remotesLoading, r.remotesReady = false, true
+		if err != nil {
+			r.remotes = nil
+			s.failure = d.tr.UserError(err, "sourceControl.notifications.refreshFailed")
+		} else {
+			r.remotes = rows
+		}
+	})
 }
 
 func (d *desktop) sourceRemotesPanel(ctx *n.Context, s *sourceWorktree) {
