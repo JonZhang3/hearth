@@ -158,11 +158,11 @@ var chatFailureCopy = map[string]struct{ interrupted, archived string }{
 // Another client of the same Provider can archive or delete a Chat's native
 // session. The Chat view replaces its transcript with this notice.
 var providerSessionCopy = map[string]struct{ archivedTitle, archivedDescription, restore, restoreFailed, missingTitle, missingDescription string }{
-	"en":    {"This conversation was archived", "Restore it from the archive to continue here.", "Restore from archive", "Could not restore this conversation. Please try again.", "This conversation was deleted", "Its history is no longer available, so it can't be continued here."},
-	"zh-CN": {"此对话已归档", "从归档中恢复后即可在这里继续。", "从归档中恢复", "无法恢复此对话，请重试。", "此对话已删除", "其历史记录已不可用，无法在这里继续。"},
-	"zh-TW": {"此對話已封存", "從封存中還原後即可在這裡繼續。", "從封存中還原", "無法還原此對話，請重試。", "此對話已刪除", "其歷史記錄已無法使用，無法在這裡繼續。"},
-	"zh-HK": {"此對話已封存", "從封存中還原後即可在這裡繼續。", "從封存中還原", "無法還原此對話，請重試。", "此對話已刪除", "其歷史記錄已無法使用，無法在這裡繼續。"},
-	"ja":    {"この会話はアーカイブされました", "アーカイブから復元すると、ここで続けられます。", "アーカイブから復元", "この会話を復元できませんでした。もう一度お試しください。", "この会話は削除されました", "履歴が利用できないため、ここでは続けられません。"},
+	"en":    {"This chat is archived", "Unarchive this chat to open it.", "Unarchive and open", "Could not restore this conversation. Please try again.", "This conversation was deleted", "Its history is no longer available, so it can't be continued here."},
+	"zh-CN": {"当前聊天已归档", "取消归档此聊天后即可打开", "取消归档并打开", "无法恢复此对话，请重试。", "此对话已删除", "其历史记录已不可用，无法在这里继续。"},
+	"zh-TW": {"此對話已封存", "取消封存後即可開啟此對話", "取消封存並開啟", "無法還原此對話，請重試。", "此對話已刪除", "其歷史記錄已無法使用，無法在這裡繼續。"},
+	"zh-HK": {"此對話已封存", "取消封存後即可開啟此對話", "取消封存並開啟", "無法還原此對話，請重試。", "此對話已刪除", "其歷史記錄已無法使用，無法在這裡繼續。"},
+	"ja":    {"このチャットはアーカイブされています", "アーカイブを解除すると、このチャットを開けます。", "アーカイブを解除して開く", "この会話を復元できませんでした。もう一度お試しください。", "この会話は削除されました", "履歴が利用できないため、ここでは続けられません。"},
 }
 
 // Resource restart copy describes the native service and the effect on open work.
