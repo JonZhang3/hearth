@@ -77,7 +77,8 @@ func (view *chatView) emptyTimeline() bool {
 			return false
 		}
 	}
-	return len(view.history.messages) == 0 && len(view.history.activities) == 0
+	return len(view.history.messages) == 0 && len(view.history.activities) == 0 &&
+		!slices.ContainsFunc(s.Activities, func(a c.ChatActivity) bool { return a.EventType == c.ChatModelChanged })
 }
 
 // Snapshots and completed pages are replaced on the main thread. Scrolling only
@@ -267,6 +268,12 @@ func (d *desktop) chatTimeline(ctx *n.Context, view *chatView, detailsWidth, com
 				projection.anchorID = view.sendAnchor
 				key := "message:" + view.sendAnchor
 				projection.anchorIndex = slices.IndexFunc(rows, func(row chatTurnRow) bool { return row.id == key })
+				if i := projection.anchorIndex; i > 0 {
+					previous := rows[i-1].entry
+					if previous != nil && previous.activity != nil && previous.activity.EventType == c.ChatModelChanged && previous.ordinal == rows[i].entry.ordinal {
+						projection.anchorIndex--
+					}
+				}
 			}
 			if projection.anchorIndex >= 0 {
 				anchorIndex = projection.anchorIndex + historyRows
@@ -522,6 +529,29 @@ func (d *desktop) chatActivity(ctx *n.Context, view *chatView, activity c.ChatAc
 				render(e.Agent, e.Continued)
 			}
 		}
+		return
+	}
+	if activity.EventType == c.ChatModelChanged {
+		entries := d.chatCatalogEntries(view)
+		provider, _ := activity.Payload["provider"].(string)
+		name := func(key string) string {
+			id, _ := activity.Payload[key].(string)
+			if _, model := selectedChatModel(entries, c.ChatThreadConfigurationInput{ProviderInstanceID: provider, ModelID: id}); model != nil && model.Name != "" {
+				return model.Name
+			}
+			return id
+		}
+		label := tr.ChatModelChanged(name("previous"), name("current"))
+		muted := t.Tokens.Color("muted-foreground")
+		divider := func() {
+			n.Box(ctx).Width(0).Grow(1).Height(1).Background(t.Tokens.Color("border")).AccessHidden(true)
+		}
+		n.Row(ctx).FillWidth().MinHeight(32).Gap(8).AlignItems(n.Center).Role(n.RoleStatus).Label(label).Children(func() {
+			divider()
+			n.Icon(ctx, icons.Get("PackageIcon", false)).Size(14, 14).Shrink(0).TextColor(muted).AccessHidden(true)
+			n.Text(ctx, label).FontSize(t.UIFontSize).MinWidth(0).TextColor(muted)
+			divider()
+		})
 		return
 	}
 	if activity.EventType == "chat.turn.stopped" {

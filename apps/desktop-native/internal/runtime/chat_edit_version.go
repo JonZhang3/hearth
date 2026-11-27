@@ -459,6 +459,10 @@ func (service *ChatService) commitEditedVersion(ctx context.Context, source c.Ch
 		if e != nil {
 			return e
 		}
+		child.LastAcceptedModelID, e = s.forkModelBaseline(ctx, current, prior)
+		if e != nil {
+			return e
+		}
 		child.MessageCount = len(prior)
 		raw, _ := json.Marshal(child)
 		if _, e = s.conn.ExecContext(ctx, `INSERT INTO chat_threads(thread_id,worktree_id,snapshot_json,updated_at) VALUES(?,?,?,?)`, child.ID, child.WorktreeID, raw, now); e != nil {
@@ -572,6 +576,38 @@ func (service *ChatService) commitEditedVersion(ctx context.Context, source c.Ch
 		return service.openReplyFork(child, input)
 	}
 	return service.resumeEditedVersion(ctx, child, input.TabID)
+}
+
+// Use the last accepted user message inside the copied prefix. Older transcripts
+// may only identify that model in a switch notice or the last Turn's settings.
+func (s *SQLiteStorage) forkModelBaseline(ctx context.Context, source *c.ChatThread, prior []c.ChatMessage) (*string, error) {
+	for i := len(prior) - 1; i >= 0; i-- {
+		user := prior[i]
+		if user.Role != "user" || user.Status != "done" {
+			continue
+		}
+		if user.AcceptedModelID != "" {
+			return &user.AcceptedModelID, nil
+		}
+		if latest := source.LatestTurn; latest != nil && latest.TurnID != "" && latest.TurnID == user.TurnID {
+			var frozen struct{ ModelID string }
+			if json.Unmarshal(source.TurnConfiguration, &frozen) == nil && frozen.ModelID != "" {
+				return &frozen.ModelID, nil
+			}
+		}
+		var model string
+		// A switch is persisted at the accepted user's ordinal. Notices in
+		// other turns cannot establish the model of an older, unmarked turn.
+		err := s.conn.QueryRowContext(ctx, `SELECT json_extract(snapshot_json,'$.payload.current')
+			FROM chat_activities WHERE thread_id=? AND json_extract(snapshot_json,'$.eventType')=?
+			AND json_extract(snapshot_json,'$.ordinal')=? AND json_type(snapshot_json,'$.payload.current')='text' LIMIT 1`,
+			source.ID, c.ChatModelChanged, user.Ordinal).Scan(&model)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, nil
+		}
+		return &model, err
+	}
+	return nil, nil
 }
 
 func (service *ChatService) copyVersionAttachments(from, to string, documents []json.RawMessage) error {

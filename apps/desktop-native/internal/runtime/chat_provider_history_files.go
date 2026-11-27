@@ -104,6 +104,19 @@ func fileProviderHistory(config c.ProviderInstanceConfig, env map[string]string,
 	}
 }
 
+// Claude emits <synthetic> on locally generated errors. Keep the message
+// content but exclude this sentinel from both the catalog and the transcript.
+func historyReplyModel(kind string, message map[string]any) string {
+	model := chatProviderString(message, "model")
+	if model == "" || kind == "claude" && model == "<synthetic>" {
+		return ""
+	}
+	if provider := chatProviderString(message, "provider"); kind == "pi" && provider != "" {
+		return provider + "/" + model
+	}
+	return model
+}
+
 func scanHistoryFile(ctx context.Context, path, cwd string, config c.ProviderInstanceConfig, metadataOnly bool) (historyTranscript, error) {
 	var result historyTranscript
 	info, err := os.Lstat(path)
@@ -193,13 +206,8 @@ func scanHistoryFile(ctx context.Context, path, cwd string, config c.ProviderIns
 			visible = historyText(message)
 		}
 		if role == "assistant" {
-			if value := chatProviderString(message, "model"); value != "" {
+			if value := historyReplyModel(config.Kind, message); value != "" {
 				model = value
-				if config.Kind == "pi" {
-					if provider := chatProviderString(message, "provider"); provider != "" {
-						model = provider + "/" + model
-					}
-				}
 			}
 		}
 		if !metadataOnly {
@@ -257,6 +265,7 @@ func scanHistoryFile(ctx context.Context, path, cwd string, config c.ProviderIns
 			}
 		}
 	}
+	models := historyTurnModels{}
 	assistantIDs := map[string]bool{}
 	turn := ""
 	for i, row := range records {
@@ -285,16 +294,19 @@ func scanHistoryFile(ctx context.Context, path, cwd string, config c.ProviderIns
 			continue
 		}
 		role := chatProviderString(message, "role")
-		if role == "assistant" {
-			if model := chatProviderString(message, "model"); model != "" {
-				if provider := chatProviderString(message, "provider"); config.Kind == "pi" && provider != "" {
-					model = provider + "/" + model
-				}
-				result.session.ModelID = model
-			}
-		}
 		if turn == "" || role == "user" && !claudeToolResultOnly(message["content"]) {
 			turn = item
+		}
+		if role == "assistant" {
+			if model := historyReplyModel(config.Kind, message); model != "" {
+				models.record(turn, model)
+				result.session.ModelID = model
+				result.lastUsedModelID = model
+			} else if config.Kind == "pi" {
+				// A reply confirms the session selection, but it does not name
+				// its own model. Leave this turn's user messages unlabelled.
+				result.lastUsedModelID = result.session.ModelID
+			}
 		}
 		if role == "toolResult" {
 			result.historyTool(message, item, turn, stamp)
@@ -327,6 +339,7 @@ func scanHistoryFile(ctx context.Context, path, cwd string, config c.ProviderIns
 			}
 		}
 	}
+	models.apply(result.messages)
 	return result, nil
 }
 

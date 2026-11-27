@@ -542,6 +542,9 @@ func (t Translator) ChatMode() string { return catalog.Format(t.Locale, "chat.mo
 func (t Translator) ChatModel() string {
 	return catalog.Format(t.Locale, "chat.model", map[string]any{})
 }
+func (t Translator) ChatModelChanged(previous string, current string) string {
+	return catalog.Format(t.Locale, "chat.modelChanged", map[string]any{"previous": previous, "current": current})
+}
 func (t Translator) ChatMoreControls() string {
 	return catalog.Format(t.Locale, "chat.moreControls", map[string]any{})
 }

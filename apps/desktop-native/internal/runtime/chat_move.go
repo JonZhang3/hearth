@@ -25,7 +25,7 @@ func (service *ChatService) MoveEmptyTab(input c.ChatEmptyTabMoveInput) (*c.Chat
 		if thread.WorktreeID == input.TargetWorktreeID {
 			return nil, sshPromptError("CHAT_MOVE_TARGET_UNCHANGED", "The Chat already belongs to the selected Worktree.")
 		}
-		if thread.MessageCount != 0 || thread.ConfigurationLocked || thread.Status != "idle" || thread.ActiveTurnID != nil || thread.LatestTurn != nil || len(snapshot.Messages) > 0 || len(snapshot.Activities) > 0 || thread.ArchivedAt != nil || len(thread.ArchiveOperation) > 0 && string(thread.ArchiveOperation) != "null" || len(thread.ComposerSubmissions) > 0 || thread.MessageQueue != nil && len(thread.MessageQueue.Items) > 0 {
+		if thread.MessageCount != 0 || thread.ConfigurationLocked || thread.Status != "idle" || thread.ActiveTurnID != nil || thread.LatestTurn != nil || len(snapshot.Messages) > 0 || snapshot.HasConversationActivity() || thread.ArchivedAt != nil || len(thread.ArchiveOperation) > 0 && string(thread.ArchiveOperation) != "null" || len(thread.ComposerSubmissions) > 0 || thread.MessageQueue != nil && len(thread.MessageQueue.Items) > 0 {
 			return nil, sshPromptError("CHAT_MOVE_NOT_EMPTY", "Only an unsent local Chat can move to another Worktree.")
 		}
 		if core.ChatDraftWorktreeBound(thread.DraftDocument) {

@@ -180,6 +180,7 @@
   "chat.loadingEarlier": "以前のメッセージを読み込み中…",
   "chat.mode": "モード",
   "chat.model": "エージェントとモデル",
+  "chat.modelChanged": "モデルを {previous} から {current} に変更しました。",
   "chat.moreControls": "その他のコントロール",
   "chat.noWorktrees": "一致するワークツリーがありません。",
   "chat.permission.claude.acceptEdits": "編集を受け入れる",

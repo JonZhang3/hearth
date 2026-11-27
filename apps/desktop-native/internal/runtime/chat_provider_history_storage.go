@@ -154,6 +154,9 @@ func (s *ChatService) importProviderHistory(ctx context.Context, input c.Provide
 		NativeTitle: true, ProviderInstanceID: &config.InstanceID, ProviderAccountID: account, ModelID: &model.Model, ModelOptions: model.Options,
 		RuntimeMode: mode, InteractionMode: "default", ConfigurationLocked: true, Status: "idle", CreatedAt: history.session.CreatedAt, UpdatedAt: now,
 		MessageCount: len(history.messages), NextOrdinal: history.nextOrdinal}
+	if history.lastUsedModelID != "" {
+		thread.LastAcceptedModelID = &history.lastUsedModelID
+	}
 	tab := &c.ChatTab{WorktreeTabBase: c.WorktreeTabBase{ID: input.TabID, Kind: "chat", Status: "ready", Title: thread.Title, CreatedAt: now}, WorktreeID: worktree.ID, ThreadID: thread.ID}
 	// The imported conversation opens in its own view, like any Chat.
 	next, err := s.sessions.newViewLocked(worktree.ID, thread.ID)
@@ -351,6 +354,12 @@ func (s *SQLiteStorage) refreshDormantHistory(id string, history historyTranscri
 		}
 		if !thread.ManualTitle {
 			thread.Title = history.session.Title
+		}
+		// A cursor-only refresh can omit model metadata seen during import.
+		if history.lastUsedModelID != "" {
+			thread.LastAcceptedModelID = &history.lastUsedModelID
+		} else if history.session.ProviderKind == "claude" && thread.LastAcceptedModelID != nil && *thread.LastAcceptedModelID == "<synthetic>" {
+			thread.LastAcceptedModelID = nil
 		}
 		thread.MessageCount, thread.NextOrdinal = len(history.messages), history.nextOrdinal
 		thread.UpdatedAt = chatNow()

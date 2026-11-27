@@ -244,7 +244,7 @@ func (service *ChatService) StartTurn(input c.ChatSendInput) (*c.ChatTurnStartRe
 					return err
 				}
 			}
-			freezeChatTurnConfiguration(thread)
+			beginChatTurnConfiguration(thread)
 			thread.Status = "running"
 			thread.ActiveTurnID = &logical
 			thread.LatestTurn = &c.ChatLatestTurn{TurnID: logical, State: "running", RequestedAt: input.CreatedAt}
@@ -616,6 +616,7 @@ func (service *ChatService) runTurn(ctx context.Context, execution *chatExecutio
 			return err
 		}
 		if message != nil && message.ThreadID == thread.ID {
+			recordAcceptedChatModel(current, write, message, thread.ModelID)
 			message.Status = "done"
 			if result.Turn.ID != "" && message.Source != "agent-notification" {
 				boundary := chatEditBoundary{Provider: "codex", SourceThreadID: thread.ID, SessionID: opened.Thread.ID, Kind: "before-turn", NativeID: result.Turn.ID}

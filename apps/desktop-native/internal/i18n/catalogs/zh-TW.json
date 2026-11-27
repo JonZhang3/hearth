@@ -180,6 +180,7 @@
   "chat.loadingEarlier": "正在載入較早訊息…",
   "chat.mode": "模式",
   "chat.model": "智能體和模型",
+  "chat.modelChanged": "模型已從 {previous} 變更為 {current}。",
   "chat.moreControls": "更多控制",
   "chat.noWorktrees": "沒有符合的工作樹。",
   "chat.permission.claude.acceptEdits": "接受編輯",

@@ -3559,13 +3559,20 @@ func TestChatConfigurationPreservesTurnAndDraftOwnership(t *testing.T) {
 	if frozen.ModelID != "first" || frozen.Options["reasoningEffort"] != "low" || *snapshot.Thread.ModelID != "next" || snapshot.Thread.ModelOptions["reasoningEffort"] != "high" || snapshot.Thread.Draft != "next unsent text" || snapshot.Thread.Status != "running" || snapshot.Thread.ActiveTurnID == nil || *snapshot.Thread.ActiveTurnID != "active-turn" {
 		t.Fatal("next-Turn choice changed active execution or draft ownership", snapshot.Thread, frozen)
 	}
-	denied := c.ChatThreadConfigurationInput{ThreadID: id, ProviderInstanceID: "codex", ModelID: "next", ProviderAccountID: json.RawMessage(`"different-account"`)}
+	// Saving effort alone or rejecting a configuration must not claim a model switch.
+	if _, err = service.UpdateConfiguration(c.ChatThreadConfigurationInput{ThreadID: id, ProviderInstanceID: "codex", ModelID: "next", ModelOptions: map[string]any{"reasoningEffort": "low"}}); err != nil {
+		t.Fatal(err)
+	}
+	denied := c.ChatThreadConfigurationInput{ThreadID: id, ProviderInstanceID: "codex", ModelID: "plain", ProviderAccountID: json.RawMessage(`"different-account"`)}
 	if _, err = service.UpdateConfiguration(denied); err == nil {
 		t.Fatal("conversed Thread changed its account owner")
 	}
 	snapshot, err = service.UpdateConfiguration(c.ChatThreadConfigurationInput{ThreadID: id, ProviderInstanceID: "codex", ModelID: "plain", ModelOptions: map[string]any{}})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if len(snapshot.Activities) != 0 {
+		t.Fatal("changing the next model added a notice to the running Turn")
 	}
 	if len(snapshot.Thread.ModelOptions) != 0 || snapshot.Thread.Draft != "next unsent text" {
 		t.Fatal("optionless model retained earlier model choices or lost the draft")
@@ -3603,6 +3610,42 @@ func TestChatConfigurationPreservesTurnAndDraftOwnership(t *testing.T) {
 	}
 	if view.OperationalSelection(c.ModelSelection{InstanceID: "codex", Model: "first"}) {
 		t.Fatal("metadata-only probe granted Chat execution")
+	}
+	if err := storage.mutateChat(id, func(thread *c.ChatThread, _ *chatWrite) error {
+		thread.Status, thread.ActiveTurnID = "idle", nil
+		thread.LatestTurn = &c.ChatLatestTurn{TurnID: "active-turn", State: "done"}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	input := c.ChatSendInput{ThreadID: id, CommandID: "send-next", MessageID: "next-message", Content: "Continue", CreatedAt: chatNow()}
+	if err := json.Unmarshal([]byte(`{"text":"Continue"}`), &input.ComposerDraft); err != nil {
+		t.Fatal(err)
+	}
+	result, err := service.StartTurn(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Snapshot.Activities) != 0 {
+		t.Fatal("preparing a send claimed the provider accepted a model switch")
+	}
+	service.mu.Lock()
+	execution := service.live[id]
+	service.mu.Unlock()
+	if execution != nil {
+		select {
+		case <-execution.done:
+		case <-time.After(5 * time.Second):
+			t.Fatal("metadata-only provider never rejected the submission")
+		}
+	}
+	restored, err := service.RestoreSubmission(id, input.CommandID, result.Snapshot.Thread.DraftRevision, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if restored.Thread.Draft != "Continue" || restored.Thread.LastAcceptedModelID == nil || *restored.Thread.LastAcceptedModelID != "first" ||
+		slices.ContainsFunc(restored.Activities, func(a c.ChatActivity) bool { return a.EventType == c.ChatModelChanged }) {
+		t.Fatal("restoring a rejected send changed the model history for a retry")
 	}
 }
 

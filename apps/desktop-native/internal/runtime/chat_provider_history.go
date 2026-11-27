@@ -27,8 +27,32 @@ type historyTranscript struct {
 	activities          []c.ChatActivity
 	nextOrdinal         int
 	lastClaudeAssistant string
+	lastUsedModelID     string
 	images              map[int][]historyImage
 	toolCalls           map[[2]string]int
+}
+
+// Keep per-turn evidence separate from the session's current model. A turn
+// with conflicting reply models cannot supply a single baseline for a fork.
+type historyTurnModels map[string]string
+
+func (models historyTurnModels) record(turn, model string) {
+	if turn == "" || model == "" {
+		return
+	}
+	if previous, exists := models[turn]; exists && previous != model {
+		models[turn] = ""
+		return
+	}
+	models[turn] = model
+}
+
+func (models historyTurnModels) apply(messages []c.ChatMessage) {
+	for i := range messages {
+		if messages[i].Role == "user" {
+			messages[i].AcceptedModelID = models[messages[i].TurnID]
+		}
+	}
 }
 
 type historyAdapter struct {

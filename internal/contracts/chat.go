@@ -32,6 +32,7 @@ type ChatThread struct {
 	Status                      string                   `json:"status"`
 	ActiveTurnID                *string                  `json:"activeTurnId"`
 	LatestTurn                  *ChatLatestTurn          `json:"latestTurn"`
+	LastAcceptedModelID         *string                  `json:"lastAcceptedModelId,omitempty"`
 	TurnConfiguration           json.RawMessage          `json:"turnConfiguration,omitempty"`
 	AgentTurn                   json.RawMessage          `json:"agentTurn"`
 	ContextAttachmentReferences json.RawMessage          `json:"contextAttachmentReferences,omitempty"`
@@ -70,6 +71,8 @@ type ChatLatestTurn struct {
 	AssistantMessageID *string `json:"assistantMessageId"`
 }
 type ChatMessage struct {
+	// AcceptedModelID identifies the model at this position when forking history.
+	AcceptedModelID string          `json:"acceptedModelId,omitempty"`
 	ID              string          `json:"id"`
 	ThreadID        string          `json:"threadId"`
 	TurnID          string          `json:"turnId,omitempty"`
@@ -95,6 +98,20 @@ type ChatMessage struct {
 	UpdatedAt       string          `json:"updatedAt"`
 	LastContentAt   string          `json:"lastContentAt,omitempty"`
 }
+
+const ChatModelChanged = "chat.model.changed"
+
+// HasConversationActivity excludes configuration history when checking whether
+// an unsent Chat has started work with a Provider.
+func (s *ChatThreadSnapshot) HasConversationActivity() bool {
+	for _, activity := range s.Activities {
+		if activity.EventType != ChatModelChanged {
+			return true
+		}
+	}
+	return false
+}
+
 type ChatActivity struct {
 	ID            string          `json:"id"`
 	ThreadID      string          `json:"threadId"`

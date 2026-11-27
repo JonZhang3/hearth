@@ -84,6 +84,11 @@ func chatTimelineEntries(snapshot *c.ChatThreadSnapshot) []chatTimelineEntry {
 		if entries[i].ordinal != entries[j].ordinal {
 			return entries[i].ordinal < entries[j].ordinal
 		}
+		iNotice := entries[i].activity != nil && entries[i].activity.EventType == c.ChatModelChanged
+		jNotice := entries[j].activity != nil && entries[j].activity.EventType == c.ChatModelChanged
+		if iNotice != jNotice {
+			return iNotice
+		}
 		created := func(e chatTimelineEntry) string {
 			if e.message != nil {
 				return e.message.CreatedAt
@@ -146,7 +151,7 @@ func chatResponseFooters(snapshot *c.ChatThreadSnapshot, entries []chatTimelineE
 			host = m.ID
 		} else {
 			a := e.activity
-			if a.EventType == "chat.turn.stopped" {
+			if a.EventType == "chat.turn.stopped" || a.EventType == c.ChatModelChanged {
 				continue
 			}
 			key = turnKey(a.LogicalTurnID, a.TurnID, segment)

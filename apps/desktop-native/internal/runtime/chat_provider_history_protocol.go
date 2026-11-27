@@ -156,11 +156,17 @@ func openCodexHistory(ctx context.Context, config c.ProviderInstanceConfig, env 
 			if title := limitHistoryText(chatProviderString(thread, "name", "title", "preview"), 160); title != "" {
 				value.session.Title = title
 			}
+			if model := chatProviderString(thread, "model"); model != "" {
+				value.session.ModelID = model
+			}
+			value.lastUsedModelID = value.session.ModelID
 			value.session.CreatedAt = historyTime(thread["createdAt"], session.CreatedAt)
 			value.session.UpdatedAt = historyTime(thread["updatedAt"], session.UpdatedAt)
+			models := historyTurnModels{}
 			for i, rawTurn := range turns {
 				turn := accountObject(rawTurn)
 				turnID := historyItemID(turn, i)
+				models.record(turnID, chatProviderString(turn, "model"))
 				stamp := historyTime(turn["startedAt"], value.session.CreatedAt)
 				// Item timestamps can all fall back to the same turn start on import.
 				// Retain the provider's independent completion time and elapsed duration.
@@ -188,6 +194,7 @@ func openCodexHistory(ctx context.Context, config c.ProviderInstanceConfig, env 
 						value.message("user", "assistant", historyText(item), key, turnID, at, false)
 						value.collectImages("user", historyBlocks(item["content"]), before, key, turnID, at)
 					case "agentMessage", "plan":
+						models.record(turnID, chatProviderString(item, "model"))
 						before := len(value.messages)
 						value.message("assistant", "assistant", historyText(item), key, turnID, at, kind == "plan")
 						if len(value.messages) > before {
@@ -214,6 +221,12 @@ func openCodexHistory(ctx context.Context, config c.ProviderInstanceConfig, env 
 					}
 				}
 			}
+			// Cursor refreshes can omit the session model. Only the final turn
+			// can establish the current baseline from per-turn evidence.
+			if last := len(turns) - 1; value.lastUsedModelID == "" && last >= 0 {
+				value.lastUsedModelID = models[historyItemID(accountObject(turns[last]), last)]
+			}
+			models.apply(value.messages)
 			return value, nil
 		},
 	}, nil
@@ -335,6 +348,7 @@ func openOpenCodeHistory(ctx context.Context, config c.ProviderInstanceConfig, e
 				}
 				seen[before] = true
 			}
+			models := historyTurnModels{}
 			turn := ""
 			for i, row := range rows {
 				role := chatProviderString(row.Info, "role")
@@ -346,6 +360,12 @@ func openOpenCodeHistory(ctx context.Context, config c.ProviderInstanceConfig, e
 					p, m := chatProviderString(row.Info, "providerID"), chatProviderString(row.Info, "modelID")
 					if p != "" && m != "" {
 						result.session.ModelID = p + "/" + m
+						result.lastUsedModelID = result.session.ModelID
+						owner := chatProviderString(row.Info, "parentID")
+						if owner == "" {
+							owner = turn
+						}
+						models.record(owner, result.lastUsedModelID)
 					}
 				}
 				stamp := historyTime(accountObject(row.Info["time"])["created"], owned.CreatedAt)
@@ -358,6 +378,7 @@ func openOpenCodeHistory(ctx context.Context, config c.ProviderInstanceConfig, e
 					return result, errors.New("Provider transcript exceeds the supported import size.")
 				}
 			}
+			models.apply(result.messages)
 			result.appendOpenCodeSessionActivities(ctx, request, path, turn)
 			return result, nil
 		},

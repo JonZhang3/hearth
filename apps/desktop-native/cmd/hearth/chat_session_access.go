@@ -47,7 +47,7 @@ func (view *chatView) sessionAccessInspectable() bool {
 // still outstanding, so whether it was archived or deleted is not known yet.
 func (view *chatView) sessionAccessResolving() bool {
 	return view.sessionAccess == "" && view.sessionAccessInspectable() &&
-		(view.snapshot.Thread.MessageCount > 0 || len(view.snapshot.Activities) > 0)
+		(view.snapshot.Thread.MessageCount > 0 || view.snapshot.HasConversationActivity())
 }
 
 // refreshChatSessionAccess re-checks a Chat that was already inspected, since

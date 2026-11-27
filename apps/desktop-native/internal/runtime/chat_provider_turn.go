@@ -132,6 +132,7 @@ func (p *chatProviderTurn) started() error {
 			return err
 		}
 		if message != nil && message.ThreadID == thread.ID {
+			recordAcceptedChatModel(thread, write, message, p.thread.ModelID)
 			message.Status, message.TurnID, message.UpdatedAt = "done", p.execution.logicalTurn, chatNow()
 			write.Messages = append(write.Messages, *message)
 		}

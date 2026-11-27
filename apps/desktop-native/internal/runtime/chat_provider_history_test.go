@@ -45,10 +45,14 @@ func TestProviderHistoryUsesClaudeHomeAndImportsReadOnlyPlan(t *testing.T) {
 			{"assistant", "abandoned", "An abandoned branch must not become Chat history"},
 			{"assistant", "plan", []any{map[string]any{"type": "tool_use", "name": "ExitPlanMode", "id": "plan-tool", "input": map[string]any{"plan": "# Historical plan"}}}},
 			{"user", "ack", []any{map[string]any{"type": "tool_result", "tool_use_id": "plan-tool", "content": "Plan accepted"}}},
+			{"user", "second", "Next question"},
+			{"assistant", "answer", "Next answer"},
+			{"user", "third", "Try again"},
+			{"assistant", "error", "API error"},
 		} {
-			parent := map[string]string{"abandoned": "prompt", "plan": "prompt", "ack": "plan"}[row.uuid]
+			parent := map[string]string{"abandoned": "prompt", "plan": "prompt", "ack": "plan", "second": "ack", "answer": "second", "third": "answer", "error": "third"}[row.uuid]
 			raw, _ := json.Marshal(map[string]any{"type": row.role, "uuid": row.uuid, "parentUuid": parent, "sessionId": id, "cwd": cwd,
-				"message": map[string]any{"role": row.role, "content": row.content}})
+				"message": map[string]any{"role": row.role, "content": row.content, "model": map[string]string{"abandoned": "other", "plan": "A", "answer": "B", "error": "<synthetic>"}[row.uuid]}})
 			transcript += string(raw) + "\n"
 		}
 		return transcript
@@ -67,9 +71,39 @@ func TestProviderHistoryUsesClaudeHomeAndImportsReadOnlyPlan(t *testing.T) {
 		t.Fatalf("Claude history crossed homes: %+v, %v", rows, err)
 	}
 	history, err := adapter.read(context.Background(), rows[0])
-	if err != nil || len(history.messages) != 2 || !history.messages[1].ProposedPlan ||
+	if err != nil || len(history.messages) != 6 || !history.messages[1].ProposedPlan ||
 		history.messages[1].Content != "# Historical plan" || len(history.activities) != 0 {
 		t.Fatalf("Claude history lost the Plan or retained its raw tool blocks: %+v, %v", history, err)
+	}
+	if rows[0].ModelID != "B" || history.lastUsedModelID != "B" || history.session.ModelID != "B" || history.messages[5].Content != "API error" {
+		t.Fatal("synthetic error lost its content or replaced the last real model")
+	}
+	if history.messages[0].AcceptedModelID != "A" || history.messages[2].AcceptedModelID != "B" || history.messages[4].AcceptedModelID != "" {
+		t.Fatal("imported prompts did not retain the model evidence for their own turn")
+	}
+
+}
+
+// A Pi model picker change alone does not establish which model answered a prompt.
+func TestPiHistoryForkUsesOnlyReportedReplyModels(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "history.jsonl")
+	data := fmt.Sprintf(`{"type":"session","id":"session","cwd":%q}
+{"type":"message","id":"u1","message":{"role":"user","content":"first"}}
+{"type":"message","id":"a1","parentId":"u1","message":{"role":"assistant","provider":"provider","model":"one","content":"first answer"}}
+{"type":"model_change","id":"pick","parentId":"a1","provider":"provider","modelId":"two"}
+{"type":"message","id":"u2","parentId":"pick","message":{"role":"user","content":"second"}}
+{"type":"message","id":"a2","parentId":"u2","message":{"role":"assistant","content":"unknown model"}}
+`, root)
+	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+	history, err := scanHistoryFile(t.Context(), path, root, c.ProviderInstanceConfig{Kind: "pi"}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(history.messages) != 4 || history.messages[0].AcceptedModelID != "provider/one" || history.messages[2].AcceptedModelID != "" {
+		t.Fatalf("import attributed a prompt to the wrong model: %+v", history.messages)
 	}
 }
 
@@ -90,7 +124,7 @@ func TestProviderHistoryOpenCodeKeepsOptionalSessionActivities(t *testing.T) {
 				case "/session/owned":
 					_ = json.NewEncoder(w).Encode(map[string]any{"id": "owned", "directory": root, "title": "Imported"})
 				case "/session/owned/message":
-					_, _ = w.Write([]byte(`[{"info":{"id":"first","role":"user"},"parts":[{"type":"text","text":"Owned prompt"}]},{"info":{"id":"answer","role":"assistant"},"parts":[{"type":"tool","callID":"read1","tool":"Read","state":{"input":{"filePath":"missing.txt"},"status":"error","error":"File missing"}}]}]`))
+					_, _ = w.Write([]byte(`[{"info":{"id":"first","role":"user"},"parts":[{"type":"text","text":"Owned prompt"}]},{"info":{"id":"answer","role":"assistant","parentID":"first","providerID":"test","modelID":"fast"},"parts":[{"type":"tool","callID":"read1","tool":"Read","state":{"input":{"filePath":"missing.txt"},"status":"error","error":"File missing"}}]}]`))
 				case "/session/owned/diff":
 					if failed == "diff" {
 						http.Error(w, "unavailable", http.StatusServiceUnavailable)
@@ -114,7 +148,7 @@ func TestProviderHistoryOpenCodeKeepsOptionalSessionActivities(t *testing.T) {
 			}
 			defer adapter.close()
 			history, err := adapter.read(context.Background(), historySession{id: "owned", cursor: "owned"})
-			if err != nil || len(history.messages) != 1 || history.messages[0].Content != "Owned prompt" {
+			if err != nil || len(history.messages) != 1 || history.messages[0].Content != "Owned prompt" || history.messages[0].AcceptedModelID != "test/fast" {
 				t.Fatalf("optional activity request lost the transcript: %+v, %v", history, err)
 			}
 			var hasDiff, hasSteps, hasFailedRead bool
@@ -198,19 +232,19 @@ done
 	if err := os.WriteFile(imagePath, imageBytes, 0600); err != nil {
 		t.Fatal(err)
 	}
-	writeTranscript := func(extra bool) {
-		turns := []map[string]any{{"id": "turn-one", "startedAt": ts, "durationMs": 88819, "items": []any{
+	writeTranscript := func(extra bool, turnModel, replyModel string) {
+		turns := []map[string]any{{"id": "turn-one", "model": "earlier-model", "startedAt": ts, "durationMs": 88819, "items": []any{
 			map[string]any{"id": "prompt", "type": "userMessage", "content": []any{map[string]string{"type": "text", "text": "Historical prompt"}, map[string]string{"type": "localImage", "path": imagePath}, map[string]string{"type": "input_image", "filename": "embedded.png", "data": base64.StdEncoding.EncodeToString(imageBytes)}}},
 			map[string]any{"id": "outline", "type": "plan", "text": "Historical plan"},
 			map[string]any{"id": "terminal", "type": "commandExecution", "command": "fixture", "aggregatedOutput": "archived output"},
 		}}}
 		if extra {
-			turns = append(turns, map[string]any{"id": "turn-external", "items": []any{map[string]string{"id": "external", "type": "agentMessage", "text": "Written before first send"}}})
+			turns = append(turns, map[string]any{"id": "turn-external", "model": turnModel, "items": []any{map[string]string{"id": "external", "type": "agentMessage", "model": replyModel, "text": "Written before first send"}}})
 		}
 		thread := map[string]any{"id": "native-owned", "cwd": cwd, "updatedAt": ts, "turns": turns}
 		write("thread.json", map[string]any{"thread": thread})
 	}
-	writeTranscript(false)
+	writeTranscript(false, "", "")
 	t.Setenv("HEARTH_FIXTURE_CODEX_HOME", root)
 	unresolvedHome := filepath.Join(root, "unused-home")
 	config := c.ProviderInstanceConfig{InstanceID: "codex", Kind: "codex", DisplayName: "Codex", Enabled: true, BinaryPath: filename, HomePath: &unresolvedHome,
@@ -304,8 +338,14 @@ done
 		t.Fatal(err)
 	}
 	id := imported.Snapshot.Thread.ID
+	if model := imported.Snapshot.Thread.LastAcceptedModelID; model == nil || *model != "fixture" {
+		t.Fatal("import lost the provider's last model")
+	}
 	if len(imported.Snapshot.Messages) != 2 || len(imported.Snapshot.Activities) != 1 || imported.Snapshot.ActivePlan != nil {
 		t.Fatal("import lost transcript content or created a live plan")
+	}
+	if imported.Snapshot.Messages[0].AcceptedModelID != "earlier-model" {
+		t.Fatal("imported prompt lost its own model at the fork boundary")
 	}
 	// Imported items share a timestamp, but the provider measured the whole turn.
 	var timing struct{ DurationMs int64 }
@@ -344,7 +384,9 @@ done
 	}
 	shutdown()
 	closed = true
-	writeTranscript(true)
+	writeTranscript(true, "", "last-reply-model")
+	row["model"] = "external-model"
+	write("list.json", map[string]any{"data": []any{row, foreign}})
 	service, db, shutdown = start(false)
 	closed = false
 	input.TabID = "import-two"
@@ -354,6 +396,9 @@ done
 	}
 	if repeated.Snapshot.Thread.ID != id || repeated.Snapshot.Thread.Draft != "Retained draft" || len(repeated.Snapshot.Messages) != 3 || len(repeated.WorktreeSession.Tabs) != 1 {
 		t.Fatal("repeat import lost the original Chat or draft")
+	}
+	if model := repeated.Snapshot.Thread.LastAcceptedModelID; model == nil || *model != "external-model" || *repeated.Snapshot.Thread.ModelID != "fixture" {
+		t.Fatal("refresh lost the external model switch or overrode the composer choice")
 	}
 	var restoredDocument nativeChatAttachments
 	if err := json.Unmarshal(repeated.Snapshot.Messages[0].Document, &restoredDocument); err != nil || len(restoredDocument.Images) != 1 || restoredDocument.Images[0] != document.Images[0] {
@@ -365,6 +410,20 @@ done
 	}
 	// The browse window can advance independently of the saved resume cursor.
 	write("list.json", map[string]any{"data": []any{foreign}})
+	for _, evidence := range [][2]string{{"", ""}, {"model-A", "model-B"}} {
+		writeTranscript(true, evidence[0], evidence[1])
+		if err := service.synchronizeHistoryBeforeSend(id); err != nil {
+			t.Fatal(err)
+		}
+		snapshot, err := db.ReadChatSnapshot(id, 25, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if model := snapshot.Thread.LastAcceptedModelID; model == nil || *model != "external-model" {
+			t.Fatalf("uncertain final turn %v overwrote the known baseline", evidence)
+		}
+	}
+	writeTranscript(true, "", "last-reply-model")
 	if _, err = service.StartTurn(c.ChatSendInput{ThreadID: id, CommandID: "first-send", MessageID: "first-native-message", CreatedAt: ts, Content: "Continue from the imported transcript."}); err != nil {
 		t.Fatal(err)
 	}
@@ -396,6 +455,11 @@ done
 			t.Fatal(err)
 		}
 		if snapshot.Thread.Status != "running" {
+			if !slices.ContainsFunc(snapshot.Activities, func(a c.ChatActivity) bool {
+				return a.EventType == c.ChatModelChanged && a.Payload["previous"] == "last-reply-model" && a.Payload["current"] == "fixture"
+			}) {
+				t.Fatal("first continuation omitted the switch from the refreshed history model")
+			}
 			if !slices.ContainsFunc(snapshot.Messages, func(message c.ChatMessage) bool { return message.Content == "Resumed answer" }) ||
 				!slices.ContainsFunc(snapshot.Messages, func(message c.ChatMessage) bool { return message.Content == "Written before first send" }) {
 				t.Fatalf("continuation did not retain the imported transcript and new reply: %+v", snapshot.Thread.LatestTurn)
@@ -892,7 +956,7 @@ for line in sys.stdin:
     elif event['type'] == 'user':
         open(os.environ['MODELS'], 'a').write(model + '\n')
         print(json.dumps({'type':'system','subtype':'init','session_id':'session'}),flush=True)
-        print(json.dumps({'type':'assistant','uuid':'reply','message':{'id':'reply','content':[]}}),flush=True)
+        print(json.dumps({'type':'assistant','uuid':'reply','message':{'id':'reply','content':[{'type':'text','text':'answer'}]}}),flush=True)
         print(json.dumps({'type':'result','subtype':'success'}),flush=True)
 `
 	if err := os.WriteFile(fixture, []byte(script), 0700); err != nil {
@@ -910,9 +974,13 @@ for line in sys.stdin:
 	bus, _ := NewRuntimeEventBus("fixture")
 	service := &ChatService{storage: db, events: bus, resources: NewWorktreeResources()}
 	t.Cleanup(service.providerProcesses.closeAll)
-	seedSQLiteThread(t, db, "ws", "chat", map[string]any{"status": "idle"})
-	turn := func(id, resume, model, command string) {
-		if err := db.mutateChat("chat", func(thread *c.ChatThread, _ *chatWrite) error {
+	seedSQLiteThread(t, db, "ws", "chat", map[string]any{"status": "idle", "providerInstanceId": "claude", "placedElsewhere": true})
+	turn := func(chatID, id, resume, model, command string) {
+		if err := db.mutateChat(chatID, func(thread *c.ChatThread, write *chatWrite) error {
+			thread.ModelID = &model
+			beginChatTurnConfiguration(thread)
+			write.Messages = append(write.Messages, c.ChatMessage{ID: "user-" + id, ThreadID: thread.ID, Ordinal: thread.NextOrdinal, Role: "user", Status: "pending", LogicalTurnID: id})
+			thread.NextOrdinal++
 			thread.Status, thread.ActiveTurnID = "running", &id
 			thread.LatestTurn = &c.ChatLatestTurn{TurnID: id, State: "running"}
 			return nil
@@ -920,13 +988,13 @@ for line in sys.stdin:
 			t.Fatal(err)
 		}
 		env := map[string]string{"PATH": os.Getenv("PATH"), "CLAUDE_CONFIG_DIR": claudeDir, "LAUNCHES": launches, "MODELS": models, "COMMANDS": commands}
-		p := chatProviderTurn{command: command, service: service, execution: &chatExecution{logicalTurn: id, input: c.ChatSendInput{ThreadID: "chat", MessageID: "user-" + id, Content: "hello"}}, thread: c.ChatThread{ID: "chat", RuntimeMode: "claude-default"}, nativeID: "chat", config: c.ProviderInstanceConfig{Kind: "claude", InstanceID: "claude", BinaryPath: fixture}, worktree: root, env: env, selection: &c.ModelSelection{Model: model}, input: []codex.TurnInput{{Type: "text", Text: "hello"}}, resume: resume, replies: map[string]chatProviderReply{}, requestIDs: map[string]string{}}
+		p := chatProviderTurn{command: command, service: service, execution: &chatExecution{logicalTurn: id, input: c.ChatSendInput{ThreadID: chatID, MessageID: "user-" + id, Content: "hello"}}, thread: c.ChatThread{ID: chatID, ModelID: &model, RuntimeMode: "claude-default"}, nativeID: "chat", config: c.ProviderInstanceConfig{Kind: "claude", InstanceID: "claude", BinaryPath: fixture}, worktree: root, env: env, selection: &c.ModelSelection{Model: model}, input: []codex.TurnInput{{Type: "text", Text: "hello"}}, resume: resume, replies: map[string]chatProviderReply{}, requestIDs: map[string]string{}}
 		if err := p.runClaude(t.Context()); err != nil && !errors.Is(err, errChatTurnComplete) {
 			t.Fatal(err)
 		}
 	}
-	turn("first", "", "fixture-1", "")
-	turn("second", "session", "fixture-2", "")
+	turn("chat", "first", "", "fixture-1", "")
+	turn("chat", "second", "session", "fixture-2", "")
 	started, _ := os.ReadFile(launches)
 	used, _ := os.ReadFile(models)
 	if got := strings.Count(string(started), "launch"); got != 1 {
@@ -935,14 +1003,62 @@ for line in sys.stdin:
 	if string(used) != "fixture-1\nfixture-2\n" {
 		t.Fatalf("turns ran on models %q", used)
 	}
+	snapshot, err := db.ReadChatSnapshot("chat", 25, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var firstReply c.ChatMessage
+	for _, message := range snapshot.Messages {
+		if message.Role == "assistant" && message.TurnID == "first" {
+			firstReply = message
+		}
+	}
+	var notices []c.ChatActivity
+	for _, activity := range snapshot.Activities {
+		if activity.EventType == c.ChatModelChanged {
+			notices = append(notices, activity)
+		}
+	}
+	if len(notices) != 1 || notices[0].Payload["previous"] != "fixture-1" || notices[0].Payload["current"] != "fixture-2" {
+		t.Fatalf("transcript disagrees with the models used by the provider: %+v", notices)
+	}
+	// Forking the first reply after a later switch must retain the first model.
+	fork, err := service.commitEditedVersion(t.Context(), snapshot.Thread, firstReply, nil, "", chatEditVersionInput{OperationID: "earlier-fork"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if model := fork.Snapshot.Thread.LastAcceptedModelID; model == nil || *model != "fixture-1" {
+		t.Fatalf("fork lost the selected reply's model: %+v", fork.Snapshot.Thread)
+	}
+	// Older transcripts can lack per-message model IDs. A later switch
+	// belongs to its own turn and must not label this earlier reply.
+	sqliteExec(t, db, `UPDATE chat_messages SET snapshot_json=json_remove(snapshot_json,'$.acceptedModelId') WHERE message_id='user-first'`)
+	legacyFork, err := service.commitEditedVersion(t.Context(), snapshot.Thread, firstReply, nil, "", chatEditVersionInput{OperationID: "legacy-fork"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if model := legacyFork.Snapshot.Thread.LastAcceptedModelID; model != nil && *model != "" {
+		t.Fatal("fork inferred a historical model from a later turn")
+	}
 	// A command the kept process has not seen: a fresh launch reads it.
 	if err := os.WriteFile(commands, []byte("fix"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	turn("third", "session", "fixture-2", "fix")
+	turn("chat", "third", "session", "fixture-2", "fix")
 	if started, _ := os.ReadFile(launches); strings.Count(string(started), "launch") != 2 {
 		t.Fatal("a command added after launch did not relaunch Claude")
 	}
+	turn("earlier-fork", "continued", "", "fixture-2", "")
+	continued, err := db.ReadChatSnapshot("earlier-fork", 25, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(continued.Activities, func(a c.ChatActivity) bool {
+		return a.EventType == c.ChatModelChanged && a.Payload["previous"] == "fixture-1" && a.Payload["current"] == "fixture-2"
+	}) {
+		t.Fatal("the first continuation failed to show the model change from the forked reply")
+	}
+
 }
 
 // An unrelated session's compaction event must not settle this Chat's activity.

@@ -185,6 +185,37 @@ func (service *ChatService) updateConfiguration(ctx context.Context, input c.Cha
 	return service.publish(input.ThreadID)
 }
 
+// Seed older Chats from their frozen configuration before preparing another Turn.
+func beginChatTurnConfiguration(thread *c.ChatThread) {
+	if thread.LastAcceptedModelID == nil {
+		var previous struct{ ModelID string }
+		if latest := thread.LatestTurn; latest != nil && (latest.StartedAt != nil || latest.State == "done") {
+			_ = json.Unmarshal(thread.TurnConfiguration, &previous)
+		}
+		thread.LastAcceptedModelID = &previous.ModelID
+	}
+	freezeChatTurnConfiguration(thread)
+}
+
+// Record the switch with the accepted message, using the launch model even if
+// the user has already selected a different model for the following Turn.
+func recordAcceptedChatModel(thread *c.ChatThread, write *chatWrite, message *c.ChatMessage, model *string) {
+	if model == nil || message.AcceptedModelID != "" {
+		return
+	}
+	message.AcceptedModelID = *model
+	if previous := thread.LastAcceptedModelID; previous != nil && *previous != "" && *previous != *model {
+		now := chatNow()
+		write.Activities = append(write.Activities, c.ChatActivity{
+			ID: uuid.NewString(), ThreadID: thread.ID, Ordinal: message.Ordinal,
+			Kind: "status", EventType: c.ChatModelChanged, Status: "done", Title: "Model changed",
+			Payload:   map[string]any{"previous": *previous, "current": *model, "provider": *thread.ProviderInstanceID},
+			CreatedAt: now, UpdatedAt: now,
+		})
+	}
+	thread.LastAcceptedModelID = model
+}
+
 func freezeChatTurnConfiguration(thread *c.ChatThread) {
 	thread.TurnConfiguration, _ = json.Marshal(map[string]any{"providerInstanceId": thread.ProviderInstanceID, "providerAccountId": thread.ProviderAccountID, "modelId": thread.ModelID, "modelOptions": thread.ModelOptions, "runtimeMode": thread.RuntimeMode, "interactionMode": thread.InteractionMode, "autoAcceptPermissions": thread.AutoAcceptPermissions})
 }

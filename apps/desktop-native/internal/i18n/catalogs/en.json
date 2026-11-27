@@ -180,6 +180,7 @@
   "chat.loadingEarlier": "Loading earlier messages…",
   "chat.mode": "Mode",
   "chat.model": "Agent and model",
+  "chat.modelChanged": "Model changed from {previous} to {current}.",
   "chat.moreControls": "More controls",
   "chat.noWorktrees": "No matching worktrees.",
   "chat.permission.claude.acceptEdits": "Accept edits",

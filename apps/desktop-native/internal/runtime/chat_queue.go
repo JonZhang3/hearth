@@ -106,7 +106,7 @@ func (service *ChatService) dispatchQueuedLocked(id string, stopped bool) {
 			}
 		}
 		thread.ConfigurationLocked = true
-		freezeChatTurnConfiguration(thread)
+		beginChatTurnConfiguration(thread)
 		thread.Status = "running"
 		thread.ActiveTurnID = &logical
 		thread.LatestTurn = &c.ChatLatestTurn{TurnID: logical, State: "running", RequestedAt: chatNow()}

@@ -514,7 +514,7 @@ func canMoveEmptyChat(view *chatView) bool {
 	t := s.Thread
 	return t.MessageCount == 0 && !t.ConfigurationLocked && t.Status == "idle" && t.ActiveTurnID == nil && t.LatestTurn == nil &&
 		t.ArchivedAt == nil && (len(t.ArchiveOperation) == 0 || string(t.ArchiveOperation) == "null") &&
-		len(s.Messages) == 0 && len(s.Activities) == 0 && len(t.ComposerSubmissions) == 0 &&
+		len(s.Messages) == 0 && !s.HasConversationActivity() && len(t.ComposerSubmissions) == 0 &&
 		(t.MessageQueue == nil || len(t.MessageQueue.Items) == 0)
 }
 
