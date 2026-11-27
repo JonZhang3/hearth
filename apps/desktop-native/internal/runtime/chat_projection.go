@@ -507,7 +507,7 @@ func (service *ChatService) finishExecution(execution *chatExecution, id string,
 				}
 				submission.Status = "failed"
 				submission.Recovery = "pending"
-				if execution.input.ComposerDraft == nil || submission.Dispatched {
+				if stopped || execution.input.ComposerDraft == nil || submission.Dispatched {
 					submission.Recovery = "retained"
 				}
 				if stopped {

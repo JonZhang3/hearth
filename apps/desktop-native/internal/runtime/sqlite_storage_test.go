@@ -4670,8 +4670,8 @@ func TestUserStopPersistsInterruptedTurn(t *testing.T) {
 			if got.Thread.Status != "interrupted" || got.Thread.ActiveTurnID != nil || stop.EventType != "chat.turn.stopped" || stop.CreatedAt != at || stop.Payload["durationMs"] != float64(2000) || got.Thread.MessageQueue.Reason != "stopped" {
 				t.Fatalf("user Stop was not settled: %+v %+v", got.Thread.LatestTurn, stop)
 			}
-			if scenario == "starting" && (len(got.Messages) != 1 || got.Messages[0].Status != "done" || len(got.Thread.ComposerSubmissions) != 1 || got.Thread.ComposerSubmissions[0].Status != "cancelled") {
-				t.Fatal("startup cancellation was reported as a failed send")
+			if scenario == "starting" && (len(got.Messages) != 1 || got.Messages[0].Status != "done" || got.Messages[0].Content != "request" || len(got.Thread.ComposerSubmissions) != 0 || slices.Contains(got.Thread.FailedComposerMessageIDs, "user")) {
+				t.Fatal("stopping before dispatch must keep the user message in the timeline without requesting draft recovery")
 			}
 			if scenario == "streaming" && !slices.ContainsFunc(got.Messages, func(m c.ChatMessage) bool {
 				return m.ID == "partial" && m.Content == assistant.Content && m.Status == "done" && m.Interrupted
