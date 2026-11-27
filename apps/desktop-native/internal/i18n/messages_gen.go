@@ -647,6 +647,9 @@ func (t Translator) ChatPlaceholder() string {
 func (t Translator) ChatPlanMode() string {
 	return catalog.Format(t.Locale, "chat.planMode", map[string]any{})
 }
+func (t Translator) ChatPlayLogoAnimation() string {
+	return catalog.Format(t.Locale, "chat.playLogoAnimation", map[string]any{})
+}
 func (t Translator) ChatProcessing() string {
 	return catalog.Format(t.Locale, "chat.processing", map[string]any{})
 }
@@ -684,6 +687,9 @@ func (t Translator) ChatShowLess() string {
 func (t Translator) ChatStop() string { return catalog.Format(t.Locale, "chat.stop", map[string]any{}) }
 func (t Translator) ChatStopAndClose() string {
 	return catalog.Format(t.Locale, "chat.stopAndClose", map[string]any{})
+}
+func (t Translator) ChatStopLogoAnimation() string {
+	return catalog.Format(t.Locale, "chat.stopLogoAnimation", map[string]any{})
 }
 func (t Translator) ChatStoppedAfter(duration string) string {
 	return catalog.Format(t.Locale, "chat.stoppedAfter", map[string]any{"duration": duration})

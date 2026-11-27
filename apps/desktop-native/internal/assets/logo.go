@@ -156,10 +156,8 @@ func sampleNode(n svgNode, seconds float64, reduced bool) svgNode {
 	return n
 }
 
-// LogoState owns the SVG document timeline. Both flames retain their original
-// independent path, gradient, sway durations and additive transform order.
+// LogoState caches the raster frames and texture used to draw the flame.
 type LogoState struct {
-	started   time.Time
 	lastFrame int64
 	reduced   bool
 	pixels    [2]int
@@ -167,34 +165,32 @@ type LogoState struct {
 	loop      [logoLoopFrames]*image.RGBA
 }
 
-// The flames move slowly. Sample only their drawing at this cadence so it
-// never drives workbench layout or limits input and other animations.
 const (
-	logoFramesPerSecond = 12
+	logoFramesPerSecond = 60
 	logoFrameInterval   = time.Second / logoFramesPerSecond
 	// Both flames return to the same phase every six seconds (three and two).
-	logoLoopFrames = 6 * logoFramesPerSecond
-	logoCacheLimit = 8 << 20
+	logoLoopSeconds = 6
+	logoLoopFrames  = logoLoopSeconds * logoFramesPerSecond
+	logoCacheLimit  = 8 << 20
 )
 
-func (s *LogoState) Render(c *native.Context, width float32) {
-	reduced := c.Preferences().ReduceMotion
+// Render draws the static artwork when started is zero or motion is reduced.
+func (s *LogoState) Render(c *native.Context, width float32, started time.Time) {
+	static := started.IsZero() || c.Preferences().ReduceMotion
 	native.Box(c).Size(width, width*774/615).AccessHidden(true).Draw(func(p *native.Painter, bounds native.Rect) {
-		if s.started.IsZero() {
-			s.started = p.Now()
+		var elapsed time.Duration
+		if !static {
+			elapsed = max(0, p.Now().Sub(started))
 		}
-		elapsed := max(0, p.Now().Sub(s.started))
-		frame := int64(elapsed/logoFrameInterval) % logoLoopFrames
-		if reduced {
-			frame = 0
-		}
+		// Round to the nearest sample so a slightly early display tick does not repeat a frame.
+		frame := int64((elapsed%(logoLoopSeconds*time.Second)+logoFrameInterval/2)/logoFrameInterval) % logoLoopFrames
 		pixels := [2]int{max(1, int(math.Round(float64(bounds.W*p.Scale())))), max(1, int(math.Round(float64(bounds.H*p.Scale()))))}
-		if s.frame == nil || s.lastFrame != frame || s.reduced != reduced || s.pixels != pixels {
-			s.updateFrame(frame, reduced, pixels)
+		if s.frame == nil || s.lastFrame != frame || s.reduced != static || s.pixels != pixels {
+			s.updateFrame(frame, static, pixels)
 		}
 		p.Image(s.frame, bounds, native.Contain)
-		if !reduced {
-			p.After(logoFrameInterval - elapsed%logoFrameInterval)
+		if !static {
+			p.AnimationFrameRate(logoFramesPerSecond)
 		}
 	})
 }

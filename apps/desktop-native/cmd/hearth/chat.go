@@ -1238,7 +1238,7 @@ func (d *desktop) chatContent(ctx *n.Context, tab *c.ChatTab) {
 		if !readOnly && view.sessionAccess != "occupied" && view.emptyTimeline() {
 			n.Column(ctx).Absolute().Top(0).Left(0).Right(detailsWidth).Bottom(*composerHeight).
 				MinHeight(0).Center().Gap(24).Children(func() {
-				d.logo.Render(ctx, 72)
+				d.chatLandingLogo(ctx.Key(tab.ThreadID))
 				d.worktreeTitlePicker(ctx, &view.worktreeTitle, nil, false, "")
 			})
 		} else {

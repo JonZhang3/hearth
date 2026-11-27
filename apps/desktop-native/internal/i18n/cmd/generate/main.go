@@ -101,6 +101,8 @@ var nativeCopy = map[string]map[string]string{
 	"chat.searchWorktrees":                {"en": "Search worktrees and branches", "zh-CN": "搜索工作树和分支", "zh-TW": "搜尋工作樹和分支", "zh-HK": "搜尋工作樹和分支", "ja": "ワークツリーとブランチを検索"},
 	"chat.noWorktrees":                    {"en": "No matching worktrees.", "zh-CN": "没有匹配的工作树。", "zh-TW": "沒有符合的工作樹。", "zh-HK": "沒有符合的工作樹。", "ja": "一致するワークツリーがありません。"},
 	"chat.createOrCheckoutBranch":         {"en": "Create or check out a branch…", "zh-CN": "创建或检出新分支…", "zh-TW": "建立或檢出新分支…", "zh-HK": "建立或檢出新分支…", "ja": "ブランチを作成またはチェックアウト…"},
+	"chat.playLogoAnimation":              {"en": "Play flame animation", "zh-CN": "播放火焰动画", "zh-TW": "播放火焰動畫", "zh-HK": "播放火焰動畫", "ja": "炎のアニメーションを再生"},
+	"chat.stopLogoAnimation":              {"en": "Stop flame animation", "zh-CN": "停止火焰动画", "zh-TW": "停止火焰動畫", "zh-HK": "停止火焰動畫", "ja": "炎のアニメーションを停止"},
 	"chat.landingTitle":                   {"en": "What do you want to build?", "zh-CN": "你想构建什么？", "zh-TW": "你想打造什麼？", "zh-HK": "你想構建甚麼？", "ja": "何を作りましょうか？"},
 	"chat.landingNoProject":               {"en": "Add a project to start your first Chat.", "zh-CN": "添加一个项目，开始你的第一个聊天。", "zh-TW": "新增一個專案，開始你的第一個聊天。", "zh-HK": "新增一個專案，開始你的第一個聊天。", "ja": "プロジェクトを追加して、最初のチャットを始めましょう。"},
 	"chat.landingChooseProject":           {"en": "Choose a project in the sidebar to start a Chat, or add a new one.", "zh-CN": "从左侧选择一个项目开始聊天，或添加新项目。", "zh-TW": "從左側選擇一個專案開始聊天，或新增專案。", "zh-HK": "從左側選擇一個專案開始聊天，或新增專案。", "ja": "サイドバーでプロジェクトを選んでチャットを始めるか、新しく追加してください。"},

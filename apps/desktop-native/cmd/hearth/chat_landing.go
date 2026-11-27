@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"time"
 
 	"github.com/JonZhang3/hearth/apps/desktop-native/internal/app"
 	"github.com/JonZhang3/hearth/apps/desktop-native/internal/icons"
@@ -280,6 +281,28 @@ func (d *desktop) promoteChatLanding(thread string) {
 	})
 }
 
+func (d *desktop) chatLandingLogo(ctx *n.Context) {
+	if ctx.Preferences().ReduceMotion {
+		d.logo.Render(ctx, 72, time.Time{})
+		return
+	}
+	button := d.theme.ButtonBase(ctx.Key("landing-logo"), false).FocusRing(true).FocusRingColor(d.theme.Tokens.Color("ring"))
+	started := n.Local(button, "started", ctx.Now)
+	if button.Clicked() {
+		if started.IsZero() {
+			*started = ctx.Now()
+		} else {
+			*started = time.Time{}
+		}
+	}
+	if started.IsZero() {
+		button.Label(d.tr.ChatPlayLogoAnimation())
+	} else {
+		button.Label(d.tr.ChatStopLogoAnimation())
+	}
+	button.Children(func() { d.logo.Render(ctx, 72, *started) })
+}
+
 // chatLandingPlaceholder is the new-chat page where no Chat can start yet:
 // no Project, or a Worktree whose checkout is unavailable. It keeps the
 // Composer where it always is, inert, and offers adding a Project where the
@@ -293,7 +316,7 @@ func (d *desktop) chatLandingPlaceholder(ctx *n.Context, hint string) {
 	}
 	n.Column(ctx).Key("chat-landing-placeholder").Fill().MinHeight(0).Children(func() {
 		n.Column(ctx).Grow(1).MinHeight(0).Center().Gap(24).Padding(24).Children(func() {
-			d.logo.Render(ctx, 72)
+			d.chatLandingLogo(ctx)
 			n.Text(ctx, tr.ChatLandingTitle()).FontSize(t.UIFontSize * 30 / 14).FontWeight(400).Role(n.RoleHeading).Level(1)
 		})
 		n.Column(ctx).FillWidth().AlignItems(n.Center).Padding(40, gutter, 2, gutter).Children(func() {
