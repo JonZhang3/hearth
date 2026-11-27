@@ -197,6 +197,8 @@ func chatTimelineScrollTo(list *n.ListState, count int, height float32, target f
 	return target >= end-.5
 }
 
+const chatColumnMaxWidth = 768
+
 // chatComposerFade is the band above the Composer where the timeline fades
 // out; the Composer lane reserves it as top padding.
 const chatComposerFade = 40
@@ -204,29 +206,36 @@ const chatComposerFade = 40
 // chatTimelineFadeTop is the most the timeline fades at its top edge.
 const chatTimelineFadeTop = 32
 
-// chatTimelineFade masks the timeline so the conversation fades out at the
-// top edge and above the Composer and is hidden under it. The top fade
-// grows with the scroll offset, so a conversation at its start is not faded.
-func chatTimelineFade(list n.Element, timeline *n.ListState, composerHeight float32) {
-	h := list.LayoutBounds().H
-	if h <= composerHeight || h <= 0 {
+// Limit the fades to the Composer column. The list owns the full viewport,
+// including the scrollbar and the scrollable margins beside the Composer.
+func chatTimelineFade(ctx *n.Context, timeline *n.ListState, height, composerHeight, detailsWidth, gutter float32, background n.Color) {
+	if height <= 0 {
 		return
 	}
-	top := float32(0)
+	var top float32
 	if row, inset, ready := timeline.ScrollAnchor(); ready {
-		top = float32(min(chatTimelineFadeTop, max(0, timeline.RowsHeight(0, row)+inset)))
+		top = float32(min(float64(height), chatTimelineFadeTop, max(0, timeline.RowsHeight(0, row)+inset)))
 	}
-	content := (h - composerHeight) / h
-	hidden := min(1, (h-composerHeight+chatComposerFade)/h)
-	start := min(top/h, content)
-	white := n.RGB(255, 255, 255)
-	list.MaskLinearGradient(n.LinearGradient{Angle: 180, Stops: []n.GradientStop{
-		{At: 0, Color: white.Alpha(0)}, {At: start, Color: white}, {At: content, Color: white},
-		{At: hidden, Color: white.Alpha(0)}, {At: 1, Color: white.Alpha(0)},
-	}})
+	n.Column(ctx.Key("timeline-fades")).Absolute().Top(0).Bottom(0).Left(gutter).Right(detailsWidth + gutter).
+		AlignItems(n.Center).PassThrough().AccessHidden(true).Children(func() {
+		n.Box(ctx).FillWidth().MaxWidth(chatColumnMaxWidth).FillHeight().PassThrough().Draw(func(p *n.Painter, r n.Rect) {
+			clear := background.Alpha(0)
+			if top > 0 {
+				p.FillGradient(n.Rect{X: r.X, Y: r.Y, W: r.W, H: top}, n.LinearGradient{Angle: 180, From: background, To: clear}, 0)
+			}
+			fade := min(chatComposerFade, composerHeight)
+			y := r.Y + r.H - composerHeight
+			if fade > 0 {
+				p.FillGradient(n.Rect{X: r.X, Y: y, W: r.W, H: fade}, n.LinearGradient{Angle: 180, From: clear, To: background}, 0)
+			}
+			if composerHeight > fade {
+				p.Fill(n.Rect{X: r.X, Y: y + fade, W: r.W, H: composerHeight - fade}, background, 0)
+			}
+		})
+	})
 }
 
-func (d *desktop) chatTimeline(ctx *n.Context, view *chatView, detailsWidth, composerHeight float32) {
+func (d *desktop) chatTimeline(ctx *n.Context, view *chatView, detailsWidth, composerHeight, gutter float32) {
 	t, tr := d.theme, d.tr
 	projection := view.timelineProjection()
 	rows, footers, historyRows := projection.rows, projection.footers, projection.historyRows
@@ -257,7 +266,6 @@ func (d *desktop) chatTimeline(ctx *n.Context, view *chatView, detailsWidth, com
 			return rows[i-historyRows].id
 		})
 		height := max(0, list.LayoutBounds().H-composerHeight)
-		chatTimelineFade(list, &view.timeline, composerHeight)
 		anchorIndex := -1
 		if anchored {
 			// MyGo handles scrollbar presses before dispatching list input.
@@ -347,7 +355,7 @@ func (d *desktop) chatTimeline(ctx *n.Context, view *chatView, detailsWidth, com
 			if index == len(rows)-1 {
 				bottom = 24
 			}
-			surface := n.Column(ctx).FillWidth().MaxWidth(768).AlignSelf(n.Center).Padding(top, 20, bottom, 20)
+			surface := n.Column(ctx).FillWidth().MaxWidth(chatColumnMaxWidth).AlignSelf(n.Center).Padding(top, 20, bottom, 20)
 			view.minimap.highlight(ctx, surface, item.id, row.Index, &view.timeline, t.Tokens.Color("accent"))
 			surface.Children(func() {
 				view.markdownRow = row.Index + 1
@@ -373,6 +381,7 @@ func (d *desktop) chatTimeline(ctx *n.Context, view *chatView, detailsWidth, com
 		} else if (!anchored || view.sendScroll.interrupted) && historyRows > 0 && first <= 1 && last >= first && !view.history.failed && !view.timeline.AtEnd() {
 			d.loadEarlierChat(view)
 		}
+		chatTimelineFade(ctx, &view.timeline, height, composerHeight, detailsWidth, gutter, t.Tokens.Color("background"))
 		d.chatTimelineMinimap(ctx, view, projection, list.LayoutBounds().W, height, detailsWidth)
 		if first > last || view.timeline.AtEnd() || anchored && !view.sendScroll.positioned && !view.sendScroll.interrupted {
 			return

@@ -1235,6 +1235,11 @@ func (d *desktop) chatContent(ctx *n.Context, tab *c.ChatTab) {
 		} else {
 			view.context.reason = d.tr.ChatContextLocked()
 		}
+		// A narrow lane gives the Composer its side margins back.
+		gutter := float32(20)
+		if laneWidth := frame.LayoutBounds().W - detailsWidth; laneWidth > 0 && laneWidth < 560 {
+			gutter = 12
+		}
 		if !readOnly && view.sessionAccess != "occupied" && view.emptyTimeline() {
 			n.Column(ctx).Absolute().Top(0).Left(0).Right(detailsWidth).Bottom(*composerHeight).
 				MinHeight(0).Center().Gap(24).Children(func() {
@@ -1242,15 +1247,9 @@ func (d *desktop) chatContent(ctx *n.Context, tab *c.ChatTab) {
 				d.worktreeTitlePicker(ctx, &view.worktreeTitle, nil, false, "")
 			})
 		} else {
-			d.chatTimeline(ctx, view, detailsWidth, *composerHeight)
+			d.chatTimeline(ctx, view, detailsWidth, *composerHeight, gutter)
 		}
-		// A narrow lane gives the Composer its side margins back.
-		gutter := float32(20)
-		if laneWidth := frame.LayoutBounds().W - detailsWidth; laneWidth > 0 && laneWidth < 560 {
-			gutter = 12
-		}
-		// The timeline masks itself out under the lane; the top padding is
-		// where its bottom edge fades.
+		// The timeline fades through the top padding and is hidden below it.
 		lane := n.Column(ctx).Key("composer-lane").Absolute().Left(0).Right(detailsWidth).Bottom(0).
 			Padding(chatComposerFade, gutter, 2, gutter).AlignItems(n.Center).PassThrough()
 		lane.Draw(func(_ *n.Painter, bounds n.Rect) {
@@ -1265,7 +1264,7 @@ func (d *desktop) chatContent(ctx *n.Context, tab *c.ChatTab) {
 			}
 		})
 		lane.Children(func() {
-			n.Column(ctx).FillWidth().MaxWidth(768).Children(func() {
+			n.Column(ctx).FillWidth().MaxWidth(chatColumnMaxWidth).PassThrough().Children(func() {
 				if view.draft != nil {
 					draft := view.draft.ViewSnapshot()
 					if chatDraftConflict(draft.Error) && view.snapshot.Thread.DraftRevision > draft.Revision &&
