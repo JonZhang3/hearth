@@ -100,6 +100,10 @@ func (d *desktop) runSidebarChatActionThen(item c.WorktreeAgentSummary, action, 
 	if s.pending == nil {
 		s.pending = map[string]*sidebarChatDeparture{}
 	}
+	requestAction := action
+	if action == c.ChatMirrorArchive {
+		action = "archive"
+	}
 	var fx *sidebarChatDeparture
 	if action == "archive" || action == "remove" {
 		fx = &sidebarChatDeparture{item: item, kind: action, title: item.Title, rect: bounds, began: time.Now(), reduced: reduced}
@@ -115,6 +119,7 @@ func (d *desktop) runSidebarChatActionThen(item c.WorktreeAgentSummary, action, 
 	if action == "rename" {
 		s.saving = true
 	}
+	var keptActive bool
 	var draft *app.ChatDraftOwner
 	if view := d.chat.views[item.ThreadID]; view != nil {
 		draft = view.draft
@@ -125,17 +130,23 @@ func (d *desktop) runSidebarChatActionThen(item c.WorktreeAgentSummary, action, 
 				return nil, err
 			}
 		}
-		result, err := d.client.ManageChat(ctx, c.ChatManageInput{Action: action, ThreadID: item.ThreadID, Title: title})
+		result, err := d.client.ManageChat(ctx, c.ChatManageInput{Action: requestAction, ThreadID: item.ThreadID, Title: title})
 		if err != nil {
 			return nil, err
 		}
+		keptActive = requestAction == c.ChatMirrorArchive && result.Thread.ArchivedAt == nil
 		return result.WorktreeSession, nil
 	}, func(err error) {
 		delete(s.changing, item.Key())
 		if action == "rename" {
 			s.saving = false
 		}
-		if fx != nil {
+		if keptActive {
+			delete(s.pending, item.Key())
+			if v := d.chat.views[item.ThreadID]; v != nil {
+				v.invalidateSessionAccess()
+			}
+		} else if fx != nil {
 			fx.settled, fx.success = time.Now(), err == nil
 		}
 		if err != nil {
@@ -144,7 +155,7 @@ func (d *desktop) runSidebarChatActionThen(item c.WorktreeAgentSummary, action, 
 			} else {
 				d.toasts.Show(u.ToastError, d.tr.UserError(err, "userErrors.chat"), u.ToastOptions{})
 			}
-		} else {
+		} else if !keptActive {
 			switch action {
 			case "rename":
 				s.renameOpen = false

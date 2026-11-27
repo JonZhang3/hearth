@@ -347,10 +347,15 @@ func (d *desktop) projectChatWorktree(p c.ProjectWithWorktrees) *c.Worktree {
 // createChatInWorktree opens worktree and creates a Chat there once its
 // session is presented.
 func (d *desktop) createChatInWorktree(worktree string) {
-	if d.data != nil && d.data.Session != nil && d.data.Session.WorktreeID == worktree && !d.sidebarNavigating {
-		d.createChat()
-		return
+	open := func() {
+		if d.data != nil && d.data.Session != nil && d.data.Session.WorktreeID == worktree && !d.sidebarNavigating {
+			d.showChatLandingIn(worktree)
+			return
+		}
+		d.pendingNewChat = worktree
+		d.selectWorktree(worktree)
 	}
-	d.pendingNewChat = worktree
-	d.selectWorktree(worktree)
+	if !d.archiveBeforeChatNavigation("", open) {
+		open()
+	}
 }

@@ -26,6 +26,10 @@ func (s *ChatService) Manage(ctx context.Context, input c.ChatManageInput) (*c.C
 
 // Archived deletion checks the current state under the same lock as restore.
 func (s *ChatService) manage(ctx context.Context, input c.ChatManageInput, archivedOnly bool) (*c.ChatManageResult, error) {
+	mirror := input.Action == c.ChatMirrorArchive
+	if mirror {
+		input.Action = "archive"
+	}
 	if input.ThreadID == "" || !slices.Contains([]string{"rename", "archive", "restore", "remove"}, input.Action) {
 		return nil, errors.New("invalid Chat management input")
 	}
@@ -37,7 +41,7 @@ func (s *ChatService) manage(ctx context.Context, input c.ChatManageInput, archi
 		s.releaseIdleProvider(input.ThreadID)
 	}
 	s.mu.Lock()
-	if input.Action == "archive" || input.Action == "restore" {
+	if !mirror && (input.Action == "archive" || input.Action == "restore") {
 		if err := s.syncChatArchive(ctx, input.ThreadID, input.Action == "archive"); err != nil {
 			s.mu.Unlock()
 			return nil, err
@@ -45,6 +49,21 @@ func (s *ChatService) manage(ctx context.Context, input c.ChatManageInput, archi
 	}
 	var removed []string
 	result, err := func() (*c.ChatManageResult, error) {
+		// A navigation mirrors the current Provider state. It must never send
+		// thread/archive to a session restored by another client.
+		if mirror {
+			access, err := s.inspectChatSessionAccess(ctx, input.ThreadID)
+			if err != nil {
+				return nil, err
+			}
+			if access.Status != "archived" {
+				snapshot, err := s.storage.ReadChatSnapshot(input.ThreadID, 1, nil)
+				if err != nil {
+					return nil, err
+				}
+				return &c.ChatManageResult{Thread: snapshot.Thread}, nil
+			}
+		}
 		s.sessions.mu.Lock()
 		defer s.sessions.mu.Unlock()
 		snapshot, err := s.storage.ReadChatSnapshot(input.ThreadID, 1, nil)
@@ -52,6 +71,9 @@ func (s *ChatService) manage(ctx context.Context, input c.ChatManageInput, archi
 			return nil, err
 		}
 		thread := snapshot.Thread
+		if mirror && len(thread.ArchiveOperation) != 0 && string(thread.ArchiveOperation) != "null" {
+			return nil, sshPromptError("CHAT_ARCHIVE_PENDING", "Retry the pending archive operation first.")
+		}
 		if archivedOnly && (thread.ArchivedAt == nil || (len(thread.ArchiveOperation) != 0 && string(thread.ArchiveOperation) != "null")) {
 			return nil, sshPromptError("CHAT_DELETE_NOT_ARCHIVED", "Only settled archived conversations can be deleted.")
 		}
@@ -227,6 +249,9 @@ func (s *ChatService) manage(ctx context.Context, input c.ChatManageInput, archi
 	s.sessions.drainNotifications()
 	if err != nil {
 		return nil, err
+	}
+	if mirror && result.Thread.ArchivedAt == nil {
+		return result, nil
 	}
 	if input.Action == "remove" {
 		for _, id := range removed {

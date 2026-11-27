@@ -13,6 +13,7 @@ import (
 
 func (view *chatView) invalidateSessionAccess() {
 	view.sessionAccessGeneration++
+	view.afterSessionAccess = nil
 	view.sessionAccessPending = false
 	view.sessionAccess = ""
 }
@@ -57,6 +58,15 @@ func (d *desktop) refreshChatSessionAccess(view *chatView) {
 	if view.sessionAccess != "" && view.sessionAccess != "occupied" && view.sessionAccessInspectable() &&
 		time.Since(view.sessionAccessCheckedAt) >= 5*time.Second {
 		d.inspectChatSessionAccess(view)
+	}
+}
+
+// resumeSessionNavigation runs the latest requested departure after a pending
+// inspection or restore has established whether this Chat is still archived.
+func (view *chatView) resumeSessionNavigation() {
+	if next := view.afterSessionAccess; next != nil {
+		view.afterSessionAccess = nil
+		next()
 	}
 }
 
@@ -107,6 +117,7 @@ func (d *desktop) inspectChatSessionAccess(view *chatView) {
 					view.sessionAccess = "unknown"
 				}
 			}
+			view.resumeSessionNavigation()
 			d.window.Invalidate()
 		})
 	}()
@@ -184,6 +195,7 @@ func (d *desktop) restoreProviderSession(view *chatView) {
 			if err != nil || access.Status == "archived" {
 				d.toasts.Show(u.ToastError, d.tr.ChatResponseProviderRestoreFailed(), u.ToastOptions{})
 			}
+			view.resumeSessionNavigation()
 			d.window.Invalidate()
 		})
 	}()
@@ -252,6 +264,52 @@ func (d *desktop) providerSessionAgent(view *chatView, tab *c.ChatTab) c.Worktre
 	return item
 }
 
+// archiveBeforeChatNavigation lets the archive release the outgoing view before
+// opening the destination. Terminal confirmation and draft flushing belong to
+// the same archive flow used by the notice's Cancel button.
+func (d *desktop) archiveBeforeChatNavigation(targetThread string, navigate func()) bool {
+	tab, view := d.mainChatDetails()
+	if tab == nil || !view.providerSessionGone() || view.sessionAccess != "archived" {
+		return false
+	}
+	view.afterSessionAccess = nil
+	generation := d.navigationID.Load()
+	latest := func() {
+		if generation == d.navigationID.Load() {
+			navigate()
+		}
+	}
+	if view.afterArchive != nil {
+		view.afterArchive = latest
+		return true
+	}
+	if tab.ThreadID == targetThread {
+		return false
+	}
+	if view.sessionAccessPending {
+		view.afterSessionAccess = func() {
+			if _, active := d.mainChatDetails(); active == view && !d.archiveBeforeChatNavigation(targetThread, navigate) {
+				navigate()
+			}
+		}
+		return true
+	}
+	if d.chatTerminals.checking[tab.ThreadID] || d.chatTerminals.open || d.sidebarAgentActionPending(d.providerSessionAgent(view, tab)) {
+		return false
+	}
+	view.afterArchive = latest
+	d.mirrorProviderSession(view, tab, false, view.finishArchiveNavigation)
+	return true
+}
+
+func (view *chatView) finishArchiveNavigation(err error) {
+	next := view.afterArchive
+	view.afterArchive = nil
+	if err == nil && next != nil {
+		next()
+	}
+}
+
 // mirrorProviderSession applies the Provider's state to the Hearth Chat when
 // the user declines to continue it: an archived session is archived in Hearth
 // and a deleted one is removed. Both also close the Chat's tabs.
@@ -261,8 +319,17 @@ func (d *desktop) mirrorProviderSession(view *chatView, tab *c.ChatTab, reduced 
 	}
 	action := "remove"
 	if view.sessionAccess == "archived" {
-		action = "archive"
+		action = c.ChatMirrorArchive
 	}
 	item := d.providerSessionAgent(view, tab)
-	d.endingChatTerminals(item.WorktreeID, item.ThreadID, func() { d.runSidebarChatActionThen(item, action, "", n.Rect{}, reduced, done) })
+	status := view.sessionAccess
+	d.checkChatTerminals(item.WorktreeID, item.ThreadID, func(confirmed bool) {
+		// A restore or a new inspection may have superseded the notice while
+		// the terminal check or its confirmation was pending.
+		if !confirmed || view.sessionAccess != status || view.sessionAccessPending || d.sidebarAgentActionPending(item) {
+			view.afterArchive = nil
+			return
+		}
+		d.runSidebarChatActionThen(item, action, "", n.Rect{}, reduced, done)
+	})
 }

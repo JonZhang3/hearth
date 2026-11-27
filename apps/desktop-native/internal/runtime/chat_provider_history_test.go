@@ -506,16 +506,42 @@ done
 		t.Fatalf("stale import did not reuse the original Chat: %+v, %v", reopened, err)
 	}
 
+	// Navigation must not undo an external restore just because the desktop
+	// still shows the archived notice. Keep both the rollout and the Chat view.
+	rolloutName := "rollout-2026-11-18T12-00-00-native-owned.jsonl"
+	activePath := filepath.Join(root, "sessions", rolloutName)
+	archivePath := filepath.Join(root, "archived_sessions", rolloutName)
+	if err := os.Rename(archivePath, activePath); err != nil {
+		t.Fatal(err)
+	}
+	kept, err := service.Manage(ctx, c.ChatManageInput{ThreadID: id, Action: c.ChatMirrorArchive})
+	if err != nil || kept.Thread.ArchivedAt != nil || kept.WorktreeSession != nil {
+		t.Fatalf("navigation archived a restored session: %+v, %v", kept, err)
+	}
+	if view, err := db.GetWorktreeSession(id); err != nil || view == nil {
+		t.Fatalf("navigation removed the restored Chat's view: %v", err)
+	}
 	// Another Codex client then deleted the conversation. Codex rejects
 	// thread/archive for a missing rollout (and the fixture never answers it),
 	// so Hearth must still archive it locally instead of leaving it stuck.
-	if err := os.Remove(filepath.Join(root, "archived_sessions", "rollout-2026-11-18T12-00-00-native-owned.jsonl")); err != nil {
+	if err := os.Remove(activePath); err != nil {
 		t.Fatal(err)
 	}
 	archived, err := service.Manage(ctx, c.ChatManageInput{ThreadID: id, Action: "archive"})
 	if err != nil || archived.Thread.ArchivedAt == nil {
 		t.Fatalf("a Chat deleted in Codex could not be archived in Hearth: %+v, %v", archived, err)
 	}
+	if _, err := service.Manage(ctx, c.ChatManageInput{ThreadID: id, Action: "restore"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(archivePath, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	mirrored, err := service.Manage(ctx, c.ChatManageInput{ThreadID: id, Action: c.ChatMirrorArchive})
+	if err != nil || mirrored.Thread.ArchivedAt == nil {
+		t.Fatalf("navigation did not mirror a still-archived session: %+v, %v", mirrored, err)
+	}
+
 }
 
 // The same Codex cursor in a different account must remain available. Pi

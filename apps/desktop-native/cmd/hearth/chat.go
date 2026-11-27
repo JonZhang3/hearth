@@ -73,6 +73,8 @@ type chatView struct {
 	agentsList                 n.ListState
 	sessionAccess              string
 	sessionAccessPending       bool
+	afterSessionAccess         func()
+	afterArchive               func()
 	sessionAccessGeneration    uint64
 	sessionAccessCheckedAt     time.Time // Last completed inspection, to skip repeated tab activations.
 	sessionAccessActive        bool      // The Chat was the focused tab at the last build.
@@ -427,7 +429,9 @@ func (d *desktop) reloadChat(id string, view *chatView) {
 // createChat shows the presented Worktree's new-chat page. Its Chat gets a
 // Tab, and a Sidebar row, only once its first message is sent.
 func (d *desktop) createChat() {
-	d.showChatLanding()
+	if session := d.presentedWorktreeSession(); session != nil {
+		d.createChatInWorktree(session.WorktreeID)
+	}
 }
 
 func (d *desktop) createChatInGroupWithResult(group string, created func(*c.ChatTabCreateResult, error)) {
@@ -597,6 +601,21 @@ func (d *desktop) activateChatTab(id string) {
 	if d.data.Session == nil || d.worktreeBusy(d.data.Session.WorktreeID) {
 		return
 	}
+	session := d.presentedWorktreeSession()
+	for _, raw := range session.Tabs {
+		if target, ok := raw.(*c.ChatTab); ok && target.ID == id {
+			if d.archiveBeforeChatNavigation(target.ThreadID, func() {
+				mode := "preview"
+				if sidebarChatIsPinned(session, c.WorktreeAgentSummary{TabID: &target.ID, ThreadID: target.ThreadID}) {
+					mode = "pinned"
+				}
+				d.startExistingChatNavigation(target.ThreadID, target.WorktreeID, mode)
+			}) {
+				return
+			}
+			break
+		}
+	}
 	d.dismissChatLanding(d.data.Session.WorktreeID)
 	previous := d.data.Session.ActiveTabID
 	if d.preferences != nil && d.preferences.Current.AutoSaveMode == "on-focus-change" && previous != nil && *previous != id {
@@ -732,9 +751,9 @@ func (d *desktop) inspectChatClose(tab *c.ChatTab) {
 	// flow, which confirms the stop and waits for the edit.
 	if view := d.chat.views[tab.ThreadID]; view.providerSessionGone() && !view.sessionAccessPending &&
 		view.snapshot.Thread.Status != "running" && !view.messageEdit.busy && view.messageEdit.writeDone == nil {
-		d.mirrorProviderSession(view, tab, false, func(err error) {
-			// The Runtime rejected the mirror; still honor the close request.
-			if err != nil && d.data.Session != nil && d.data.Session.WorktreeID == tab.WorktreeID && worktreeHasTab(d.data.Session, tab.ID) {
+		d.mirrorProviderSession(view, tab, false, func(error) {
+			// A restored session or a failed mirror can leave the tab open.
+			if d.data.Session != nil && d.data.Session.WorktreeID == tab.WorktreeID && worktreeHasTab(d.data.Session, tab.ID) {
 				d.beginChatClose(tab)
 			}
 		})

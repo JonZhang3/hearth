@@ -309,7 +309,8 @@ func (e *RemoteChatExecution) manage(ctx context.Context, request c.Request, own
 		return nil, sshPromptError("WORKTREE_HOST_MISMATCH", "The SSH host returned a different Chat.")
 	}
 	result.WorktreeSession = nil
-	if input.Action != "archive" && input.Action != "remove" {
+	mirroredArchive := input.Action == c.ChatMirrorArchive && result.Thread.ArchivedAt != nil
+	if input.Action != "archive" && input.Action != "remove" && !mirroredArchive {
 		return result, nil
 	}
 	sessions := e.local.sessions

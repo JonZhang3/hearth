@@ -517,7 +517,7 @@ func (d *desktop) completeWorktreeSelection(id string) {
 			d.activateSidebarTerminal(terminal.TabID)
 		}
 		if newChat && d.data.Session.WorktreeID == id {
-			d.createChat()
+			d.showChatLanding()
 		}
 	})
 }

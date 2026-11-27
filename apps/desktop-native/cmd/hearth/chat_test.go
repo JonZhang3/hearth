@@ -110,6 +110,49 @@ func TestMainTabOrderSurvivesSessionReloadAndNewTab(t *testing.T) {
 	check("b", "a", "c")
 }
 
+// A departure requested during a restore must not archive the restored Chat
+// again or navigate to an earlier destination after the user picked another.
+func TestChatNavigationPreservesRestoredSession(t *testing.T) {
+	session, err := core.CreateWorktreeSession("source")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tab := &c.ChatTab{WorktreeTabBase: c.WorktreeTabBase{ID: "tab", Kind: "chat", Title: "Chat", Status: "ready", CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)}, ThreadID: "old", WorktreeID: "source"}
+	session, err = core.InsertWorktreeTab(session, tab, session.FocusedGroupID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := &desktop{data: &app.ActivatedProjects{Session: session, Projects: []c.ProjectWithWorktrees{{Worktrees: []c.Worktree{{ID: "source"}}}}}, worktreeInFlight: map[string]bool{"destination": true}}
+	view := &chatView{snapshot: &c.ChatThreadSnapshot{}, sessionAccess: "archived", sessionAccessPending: true}
+	d.chat.views = map[string]*chatView{"old": view}
+	d.createChat()
+	d.openSidebarChat(c.WorktreeAgentSummary{Kind: "chat", ThreadID: "other", WorktreeID: "destination"})
+	if view.afterSessionAccess == nil || len(d.worktreeWrites) != 0 {
+		t.Fatal("navigation did not wait for the pending restore")
+	}
+	view.sessionAccess, view.sessionAccessPending = "available", false
+	view.resumeSessionNavigation()
+	if len(d.worktreeWrites) != 1 || d.worktreeWrites[0].worktreeID != "destination" || d.sidebarChatActions.changing["chat:old"] {
+		t.Fatal("the restored Chat was archived or the latest destination was lost")
+	}
+	// While the terminal check or archive is outstanding, later clicks must
+	// replace the destination without starting a second archive.
+	view.sessionAccess = "archived"
+	d.worktreeWrites = nil
+	view.afterArchive = func() { t.Error("opened the first destination") }
+	d.createChat()
+	d.newWorktreeNavigationIntent()
+	d.openSidebarChat(c.WorktreeAgentSummary{Kind: "chat", ThreadID: "last", WorktreeID: "destination"})
+	if len(d.worktreeWrites) != 0 {
+		t.Fatal("navigation ran before the archive completed")
+	}
+	view.finishArchiveNavigation(nil)
+	if len(d.worktreeWrites) != 1 || d.worktreeWrites[0].worktreeID != "destination" || view.afterArchive != nil {
+		t.Fatal("archive completion lost the last navigation")
+	}
+
+}
+
 func TestNotificationClickQueuesBehindChatRename(t *testing.T) {
 	d := &desktop{worktreeInFlight: map[string]bool{"owner": true}}
 	d.sidebarChatActions.changing = map[string]bool{"chat:thread": true}

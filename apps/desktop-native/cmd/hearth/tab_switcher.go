@@ -308,6 +308,11 @@ func (d *desktop) commitTabSwitch(index int) {
 	s.pending = ""
 	if session := d.presentedWorktreeSession(); session == nil || session.WorktreeID != target.worktreeID {
 		s.pending, s.pendingUntil = target.key(), time.Now().Add(10*time.Second)
+		if chat, ok := target.tab.(*c.ChatTab); ok && d.archiveBeforeChatNavigation(chat.ThreadID, func() {
+			d.selectWorktreeTab(target.worktreeID, chat.ID)
+		}) {
+			return
+		}
 	}
 	d.selectWorktreeTab(target.worktreeID, target.tab.TabIdentity().ID)
 }

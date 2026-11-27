@@ -18,13 +18,21 @@ type chatTerminalsConfirm struct {
 	open     bool
 	dialog   u.DialogState
 	busy     []c.NativeTerminalBusyTab
-	proceed  func()
+	finish   func(bool)
 	checking map[string]bool
 }
 
 // endingChatTerminals runs proceed once the person agrees to end the Chat's
 // running Terminals, or at once when none runs. A failed check stops there.
 func (d *desktop) endingChatTerminals(worktree, thread string, proceed func()) {
+	d.checkChatTerminals(worktree, thread, func(confirmed bool) {
+		if confirmed {
+			proceed()
+		}
+	})
+}
+
+func (d *desktop) checkChatTerminals(worktree, thread string, finish func(bool)) {
 	s := &d.chatTerminals
 	if s.checking[thread] || s.open {
 		return
@@ -41,11 +49,12 @@ func (d *desktop) endingChatTerminals(worktree, thread string, proceed func()) {
 			delete(s.checking, thread)
 			switch {
 			case err != nil:
+				finish(false)
 				d.toasts.Show(u.ToastError, d.tr.UserError(err, "userErrors.chat"), u.ToastOptions{})
 			case len(busy) == 0:
-				proceed()
+				finish(true)
 			default:
-				s.busy, s.proceed, s.open = busy, proceed, true
+				s.busy, s.finish, s.open = busy, finish, true
 			}
 			d.window.Invalidate()
 		})
@@ -54,7 +63,7 @@ func (d *desktop) endingChatTerminals(worktree, thread string, proceed func()) {
 
 func (d *desktop) chatTerminalsDialog(ctx *n.Context) {
 	s, t, tr := &d.chatTerminals, d.theme, d.tr
-	if s.proceed == nil {
+	if s.finish == nil {
 		return
 	}
 	names := make([]string, 0, len(s.busy))
@@ -68,13 +77,15 @@ func (d *desktop) chatTerminalsDialog(ctx *n.Context) {
 		t.AlertDialogFooter(ctx, options).Children(func() {
 			t.AlertDialogCancel(ctx, &s.open, options, u.ButtonOptions{Label: tr.CommonCancel()})
 			if t.AlertDialogAction(ctx, &s.open, options, u.ButtonOptions{Label: tr.ChatTerminalsEndConfirm(), Variant: u.ButtonDestructive}, true).Clicked() {
-				proceed := s.proceed
-				s.proceed, s.busy = nil, nil
-				proceed()
+				finish := s.finish
+				s.finish, s.busy = nil, nil
+				finish(true)
 			}
 		})
 	})
-	if !s.open {
-		s.proceed, s.busy = nil, nil
+	if !s.open && s.finish != nil {
+		finish := s.finish
+		s.finish, s.busy = nil, nil
+		finish(false)
 	}
 }

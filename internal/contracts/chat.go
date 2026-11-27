@@ -326,6 +326,9 @@ type ChatTabOpenInput struct {
 	OpenMode      string `json:"openMode"`
 }
 
+// ChatMirrorArchive records an existing Provider archive locally without changing the Provider.
+const ChatMirrorArchive = "mirror-archive"
+
 // ChatManageInput names a durable conversation rather than its tab.
 type ChatManageInput struct {
 	Action   string `json:"action"`
@@ -342,7 +345,7 @@ type ChatManageResult struct {
 // the Chats it runs or archives.
 func ParseChatManageInput(raw []byte) (ChatManageInput, error) {
 	o := readSchemaObject(raw)
-	input := ChatManageInput{ThreadID: o.text("threadId", 1, -1), Action: o.oneOf("action", "rename", "archive", "restore", "remove")}
+	input := ChatManageInput{ThreadID: o.text("threadId", 1, -1), Action: o.oneOf("action", "rename", "archive", ChatMirrorArchive, "restore", "remove")}
 	if input.Action == "rename" {
 		input.Title = o.text("title", 1, -1)
 	}

@@ -346,7 +346,12 @@ func (d *desktop) openNotificationChat(target chatNotificationTarget) {
 		d.openExistingChat(target.threadID, "", "preview")
 		return
 	}
-	d.openChatInWorktree(target.threadID, target.worktreeID, "preview", d.beginWorktreeNavigation(), true)
+	open := func() {
+		d.openChatInWorktree(target.threadID, target.worktreeID, "preview", d.beginWorktreeNavigation(), true)
+	}
+	if !d.archiveBeforeChatNavigation(target.threadID, open) {
+		open()
+	}
 }
 
 // Recheck ownership when the target Worktree is unavailable or unknown.
@@ -355,6 +360,15 @@ func (d *desktop) openExistingChat(threadID, worktreeID, openMode string) {
 		d.applyNavigation(nil)
 		return
 	}
+	open := func() {
+		d.startExistingChatNavigation(threadID, worktreeID, openMode)
+	}
+	if !d.archiveBeforeChatNavigation(threadID, open) {
+		open()
+	}
+}
+
+func (d *desktop) startExistingChatNavigation(threadID, worktreeID, openMode string) {
 	current := d.beginWorktreeNavigation()
 	if worktreeID != "" {
 		d.openChatInWorktree(threadID, worktreeID, openMode, current, false)
