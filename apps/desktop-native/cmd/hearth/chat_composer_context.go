@@ -90,6 +90,16 @@ func (d *desktop) chatContextChip(ctx *n.Context, key, label string, editable, o
 // Composer, so its pickers read as a single quiet row.
 func composerFooterFontSize(t *u.Theme) float32 { return t.SmallFontSize() }
 
+const composerFooterControlHeight = 28
+
+// chatConfigurationSkeletons reserve the same height as the small footer controls.
+func (d *desktop) chatConfigurationSkeletons(ctx *n.Context) {
+	const height = 16
+	const inset = (composerFooterControlHeight - height) / 2
+	d.theme.Skeleton(ctx.Key("model-skeleton")).Size(112, height).Margin(inset, 6)
+	d.theme.Skeleton(ctx.Key("mode-skeleton")).Size(88, height).Margin(inset, 6)
+}
+
 // composerFooterForeground is the shared text color of the controls under the
 // Composer: muted at rest, full strength while hovered, focused or open.
 func composerFooterForeground(t *u.Theme, active bool) n.Color {
@@ -105,7 +115,7 @@ func composerFooterForeground(t *u.Theme, active bool) n.Color {
 func (d *desktop) composerChip(ctx *n.Context, key, label string, enabled, open bool) n.Element {
 	t := d.theme
 	chip := t.ButtonBase(ctx, !enabled).Key(key).Label(label).DimDisabled(false).
-		MinWidth(0).Height(28).PaddingX(8).Gap(6).Radius(u.RadiusFull).Background(n.Transparent).
+		MinWidth(0).Height(composerFooterControlHeight).PaddingX(8).Gap(6).Radius(u.RadiusFull).Background(n.Transparent).
 		TextColor(composerFooterForeground(t, false)).FontSize(composerFooterFontSize(t)).FontWeight(400)
 	if enabled && (chip.Hovered() || chip.FocusVisible() || open) {
 		chip.Background(t.Tokens.Color("state-hover")).TextColor(composerFooterForeground(t, true))

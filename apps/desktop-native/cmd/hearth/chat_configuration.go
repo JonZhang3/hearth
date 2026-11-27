@@ -1030,7 +1030,7 @@ func (d *desktop) chatModePicker(ctx *n.Context, view *chatView, compact bool) {
 		if chatUnrestrictedPermission(mode) {
 			hoverFill = n.Oklch(.705, .213, 47.604).Alpha(.15)
 		}
-		trigger := t.SelectChoiceWithOptions(ctx, &mode, options, u.SelectChoiceOptions{Label: tr.ChatRuntimeMode(), Ghost: true, HoverFill: hoverFill, Inline: true, PanelWidth: 360, ChevronSize: 14, RenderValue: func(ctx *n.Context, text string) {
+		trigger := t.SelectChoiceWithOptions(ctx, &mode, options, u.SelectChoiceOptions{Label: tr.ChatRuntimeMode(), Ghost: true, Small: true, HoverFill: hoverFill, Inline: true, PanelWidth: 360, ChevronSize: 14, RenderValue: func(ctx *n.Context, text string) {
 			n.Row(ctx).Grow(1).MinWidth(0).Gap(6).AlignItems(n.Center).Children(func() {
 				n.Icon(ctx, icons.Get(chatPermissionIcon(mode), false)).Size(14, 14)
 				label := n.Text(ctx, text).Grow(1).MinWidth(0).SingleLine().FontSize(composerFooterFontSize(t)).FontWeight(400)

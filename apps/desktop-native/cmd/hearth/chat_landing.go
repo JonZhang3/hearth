@@ -342,8 +342,7 @@ func (d *desktop) chatComposerShell(ctx *n.Context, hint string) {
 		// The model and permissions chosen here are what the first Chat
 		// starts with once a Project is added.
 		if d.chatConfigurationLoading(view) {
-			t.Skeleton(ctx.Key("model-skeleton")).Width(112).Height(16).Margin(6)
-			t.Skeleton(ctx.Key("mode-skeleton")).Width(88).Height(16).Margin(6)
+			d.chatConfigurationSkeletons(ctx)
 		} else {
 			d.chatModelPicker(ctx, view)
 			d.chatModePicker(ctx, view, composerNarrow(width))

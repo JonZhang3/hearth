@@ -250,9 +250,7 @@ func (d *desktop) chatComposer(ctx *n.Context, view *chatView, interactive, focu
 		d.chatComposerContextPickers(ctx, view, width)
 		n.Box(ctx).Grow(1).MinWidth(8)
 		if d.chatConfigurationLoading(view) {
-			// Hold the model and permission slots until the catalog can name them.
-			t.Skeleton(ctx.Key("model-skeleton")).Width(112).Height(16).Margin(6)
-			t.Skeleton(ctx.Key("mode-skeleton")).Width(88).Height(16).Margin(6)
+			d.chatConfigurationSkeletons(ctx)
 		} else {
 			d.chatPlanBadge(ctx, view)
 			d.chatModelPicker(ctx, view)
