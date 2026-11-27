@@ -45,7 +45,7 @@ func (d *desktop) chatComposer(ctx *n.Context, view *chatView, interactive, focu
 		surface := n.Box(ctx).Key("composer-face").Absolute().Top(-1).Right(-1).Bottom(-1).Left(-1).
 			ZIndex(-1).PassThrough().AccessHidden(true).Radius(u.Radius3XL).Border(1, border).
 			Background(t.Tokens.Color("raised"))
-		t.Tokens.Elevate(surface, "floating")
+		t.Tokens.Elevate(surface, "composer")
 		readOnly := !interactive || view.sending || view.queueBusy || view.movingWorktree
 		presentation := view.presentedDraft()
 		if view.sending {

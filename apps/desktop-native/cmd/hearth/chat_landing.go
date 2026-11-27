@@ -313,7 +313,7 @@ func (d *desktop) chatComposerShell(ctx *n.Context, hint string) {
 	inset := (button - line) / 2
 	composer := n.Column(ctx).Key("composer").FillWidth().MinWidth(0).Radius(u.Radius3XL).
 		Border(1, t.Tokens.Color("edge")).Background(t.Tokens.Color("raised"))
-	t.Tokens.Elevate(composer, "floating")
+	t.Tokens.Elevate(composer, "composer")
 	composer.Children(func() {
 		n.Row(ctx.Key("composer-row")).FillWidth().MinWidth(0).Padding(pad).Gap(pad).AlignItems(n.Center).Children(func() {
 			t.Button(ctx, u.ButtonOptions{Label: tr.ChatComposerOpenActions(), Variant: u.ButtonGhost, Size: "icon-sm", Disabled: true, Children: func() {
