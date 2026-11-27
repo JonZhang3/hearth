@@ -329,8 +329,6 @@ func TestTimelineKeepsPendingMessageAndHistoryOwnership(t *testing.T) {
 	}
 }
 
-// A notification or older page must not supply the message that a user may
-// send again after recalling it into the Composer.
 // Sending while the selected attachments are staging would split one user message in two.
 func TestComposerImportRetainsWholeDraft(t *testing.T) {
 	provider, model := "fixture", "model"
@@ -351,16 +349,120 @@ func TestComposerImportRetainsWholeDraft(t *testing.T) {
 	}
 }
 
+// Recalling a prompt must never substitute another Chat's text or overwrite a
+// draft edited while the Runtime was fetching earlier turns.
 func TestChatComposerRecallKeepsUserMessageOwnership(t *testing.T) {
-	messages := []c.ChatMessage{
-		{Role: "user", Source: "user", Ordinal: 4, Content: "最新正文\n\r\n"},
-		{Role: "user", Source: "agent-notification", Ordinal: 5, Content: "notification"},
-		{Role: "user", Source: "user", Ordinal: 1, Content: "older history"},
-		{Role: "assistant", Source: "user", Ordinal: 6, Content: "reply"},
+	d := &desktop{theme: u.NewTheme(false, nil), tr: i18n.Translator{Locale: "en"}}
+	makeView := func(id string) *chatView {
+		thread := c.ChatThread{ID: id, FailedComposerMessageIDs: []string{"restored"}}
+		v := &chatView{snapshot: &c.ChatThreadSnapshot{Thread: thread}, draft: app.NewChatDraftOwner(nil, thread), focusComposer: true, saving: true}
+		t.Cleanup(func() {
+			if v.saveTimer != nil {
+				v.saveTimer.Stop()
+			}
+		})
+		return v
 	}
-	if got := latestChatComposerText(messages); got != "最新正文" {
-		t.Fatalf("recalled the wrong message: %q", got)
+	current := makeView("current")
+	active := current
+	cursor := "earlier"
+	current.snapshot.Page = &c.ChatPage{HasMore: true, BeforeCursor: &cursor}
+	current.snapshot.Messages = []c.ChatMessage{
+		{ID: "duplicate", Role: "user", Source: "user", Ordinal: 2, Content: "hello"},
+		{ID: "notification", Role: "user", Source: "agent-notification", Ordinal: 7, Content: "notification"},
+		{ID: "assistant", Role: "assistant", Source: "user", Ordinal: 8, Content: "answer"},
+		{ID: "restored", Role: "user", Source: "user", Ordinal: 6, Content: "discarded"},
+		{ID: "attachment", Role: "user", Source: "user", Ordinal: 5, Content: "", Document: json.RawMessage(`{"files":[{"name":"readme"}]}`)},
+		{ID: "latest", Role: "user", Source: "user", Ordinal: 4, Content: "hello\n"},
 	}
+	w := n.NewTester(func(ctx *n.Context) {
+		d.theme.Apply(ctx)
+		d.chatComposer(ctx.Key(active.snapshot.Thread.ID), active, true, false)
+	}, 800, 320)
+	key := func(k n.Key, want string) {
+		t.Helper()
+		w.Key(0, k)
+		if got := active.draft.ViewSnapshot().Text; got != want {
+			t.Fatalf("key %v recalled %q, want %q", k, got, want)
+		}
+	}
+	key(n.KeyUp, "hello")
+	key(n.KeyUp, "hello")
+	if current.history.recall.id != "duplicate" {
+		t.Fatal("identical prompts lost their identities")
+	}
+	current.history.loading = true
+	key(n.KeyUp, "hello")
+	key(n.KeyUp, "hello")
+	if !current.history.recall.pending {
+		t.Fatal("earlier prompt not requested")
+	}
+	current.history.loading = false
+	current.history.page = &c.ChatPage{}
+	current.history.messages = []c.ChatMessage{{ID: "old", Role: "user", Source: "user", Ordinal: 1, Content: "older\nmessage"}}
+	w.Frame()
+	if current.draft.ViewSnapshot().Text != "older\nmessage" {
+		t.Fatal("the original Up key did not complete when its page arrived")
+	}
+	key(n.KeyUp, "older\nmessage")
+	key(n.KeyDown, "hello")
+	key(n.KeyDown, "hello")
+	key(n.KeyDown, "")
+
+	// Moving forward cancels a pending backward step.
+	current.history.page = current.snapshot.Page
+	current.history.messages = nil
+	current.history.loading = true
+	key(n.KeyUp, "hello")
+	key(n.KeyUp, "hello")
+	key(n.KeyUp, "hello")
+	key(n.KeyDown, "hello")
+	if current.history.recall.pending {
+		t.Fatal("reversing kept a pending backward step")
+	}
+	key(n.KeyUp, "hello")
+	key(n.KeyUp, "hello")
+	current.composerRich.editor.doc.InsertText("\nsecond line")
+	d.captureRichComposerDraft(current)
+	current.history.loading = false
+	current.history.page = &c.ChatPage{}
+	w.Frame()
+	key(n.KeyDown, "hello\nsecond line")
+	key(n.KeyUp, "hello\nsecond line")
+
+	// Switching Chats while paging must not complete a recall on return.
+	current.composerRich.editor.doc.SetText(rt.NewText(""))
+	d.captureRichComposerDraft(current)
+	current.history.page = current.snapshot.Page
+	current.history.loading = true
+	key(n.KeyUp, "hello")
+	key(n.KeyUp, "hello")
+	key(n.KeyUp, "hello")
+	active = makeView("other")
+	w.Frame()
+	key(n.KeyUp, "")
+	current.history.messages = []c.ChatMessage{{ID: "old", Role: "user", Source: "user", Ordinal: 1, Content: "wrong delayed text"}}
+	current.history.loading = false
+	current.history.page = &c.ChatPage{}
+	active = current
+	w.Frame()
+	if current.draft.ViewSnapshot().Text != "hello" {
+		t.Fatalf("late page overwrote an inactive draft: %q", current.draft.ViewSnapshot().Text)
+	}
+	// Returning to the blank draft must not persist Markdown from the recalled paragraph.
+	for _, prompt := range []string{"# heading", "- list item", "```go\nexample\n```"} {
+		active = makeView(prompt)
+		active.snapshot.Messages = []c.ChatMessage{{ID: "formatted", Role: "user", Source: "user", Content: prompt}}
+		w.Frame()
+		key(n.KeyUp, prompt)
+		key(n.KeyDown, "")
+		active.composerRich.editor.doc.InsertText("plain")
+		d.captureRichComposerDraft(active)
+		if got := active.draft.ViewSnapshot().Text; got != "plain" {
+			t.Fatalf("typing after recalling %q saved %q", prompt, got)
+		}
+	}
+
 }
 
 // A request outside the loaded transcript still owns interaction. Resolving it

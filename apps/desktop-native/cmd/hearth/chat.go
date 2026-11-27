@@ -976,6 +976,7 @@ func (d *desktop) sendChat(view *chatView) {
 	if strings.TrimSpace(body) == "" && !hasComposerContext(view) && !hasComposerAttachments(document) {
 		return
 	}
+	view.history.recall = composerRecall{}
 	view.draft.Set(view.input, draft.Document)
 	view.sending = true
 	messageID := uuid.NewString()

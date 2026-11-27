@@ -2,31 +2,124 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"slices"
 	"strings"
 
 	c "github.com/JonZhang3/hearth/internal/contracts"
+	"github.com/JonZhang3/hearth/internal/core"
 	"github.com/egoist/mygo"
+	rt "github.com/egoist/mygo/ui/richtext"
 )
 
-// Recall the latest message sent by the user, even when the transcript also
-// contains newer notifications or older pages appended out of ordinal order.
-func latestChatComposerText(messages []c.ChatMessage) string {
-	var latest *c.ChatMessage
-	for i := range messages {
-		message := &messages[i]
-		if message.Role == "user" && message.Source == "user" && (latest == nil || message.Ordinal >= latest.Ordinal) {
-			latest = message
+type composerHistoryEntry struct {
+	id, body string
+	ordinal  int
+}
+
+// Keep the cursor tied to a message even when snapshots roll or older pages arrive.
+type composerRecall struct {
+	id                       string
+	pending                  bool
+	doc                      *rt.Document
+	version, draftGeneration uint64
+	snapshot                 *c.ChatThreadSnapshot
+	page                     *c.ChatPage
+	entries                  []composerHistoryEntry
+	index                    int
+}
+
+func (r *composerRecall) refresh(view *chatView) {
+	if r.snapshot == view.snapshot && r.page == view.history.page {
+		return
+	}
+	r.snapshot, r.page = view.snapshot, view.history.page
+	r.entries = nil
+	for _, m := range view.history.transcript(view.snapshot).Messages {
+		if m.Role != "user" || m.Source != "user" || slices.Contains(view.snapshot.Thread.FailedComposerMessageIDs, m.ID) {
+			continue
+		}
+		body, _, _ := core.ChatUserContent(m.Content)
+		if strings.TrimSpace(body) != "" {
+			r.entries = append(r.entries, composerHistoryEntry{m.ID, strings.TrimRight(body, "\r\n"), m.Ordinal})
 		}
 	}
-	if latest == nil || strings.TrimSpace(latest.Content) == "" {
-		return ""
+	slices.SortStableFunc(r.entries, func(a, b composerHistoryEntry) int { return cmp.Compare(a.ordinal, b.ordinal) })
+	r.index = len(r.entries)
+	if r.id != "" {
+		r.index = slices.IndexFunc(r.entries, func(e composerHistoryEntry) bool { return e.id == r.id })
 	}
-	return strings.TrimRight(latest.Content, "\r\n")
+}
+
+func (r *composerRecall) matches(view *chatView) bool {
+	return r.doc == view.composerRich.editor.doc && r.doc.Version() == r.version &&
+		view.draft.ViewSnapshot().Generation == r.draftGeneration
+}
+
+func (d *desktop) browseComposerHistory(view *chatView, older bool) bool {
+	r := &view.history.recall
+	doc := view.composerRich.editor.doc
+	if r.doc != nil && !r.matches(view) {
+		*r = composerRecall{}
+	}
+	if r.doc == nil {
+		if !older || doc.Text().Len() != 0 || view.composerMenu.importing || hasComposerAttachments(view.draft.ViewSnapshot().Document) || hasComposerContext(view) {
+			return false
+		}
+		r.doc, r.version, r.draftGeneration = doc, doc.Version(), view.draft.ViewSnapshot().Generation
+	}
+	r.refresh(view)
+	if r.index < 0 {
+		*r = composerRecall{}
+		return false
+	}
+	next := r.index + 1
+	if older {
+		next = r.index - 1
+	}
+	if next < 0 {
+		before, activity := view.history.nextPage(view.snapshot)
+		r.pending = before != nil || activity != nil
+		if r.pending {
+			d.loadEarlierChat(view)
+		} else if r.id == "" {
+			*r = composerRecall{}
+		}
+		return true
+	}
+	r.pending = false
+	if next >= len(r.entries) && r.id == "" {
+		*r = composerRecall{}
+		return true
+	}
+	if next < len(r.entries) {
+		entry := r.entries[next]
+		r.id, r.index = entry.id, next
+		doc.SetSelection(0, doc.Text().Len())
+		doc.Insert(composerEditorText(entry.body, nil))
+	} else {
+		// Deleting the last character keeps its paragraph style. Reset the
+		// empty paragraph in the same undo step before saving the blank draft.
+		doc.Edit(func(e *rt.Edit) {
+			e.Replace(0, e.Text().Len(), rt.NewText(""))
+			e.FormatParagraphs(0, 0, func(style *rt.ParagraphStyle) { *style = rt.ParagraphStyle{} })
+			e.Select(0, 0)
+		})
+	}
+	// A recalled slash command or mention is history, not a new menu query.
+	view.composerMenu.dismissed = doc.Text().String()
+	d.captureRichComposerDraft(view)
+	if next >= len(r.entries) {
+		*r = composerRecall{}
+	} else {
+		r.version, r.draftGeneration = doc.Version(), view.draft.ViewSnapshot().Generation
+	}
+	return true
 }
 
 type chatHistoryState struct {
+	recall          composerRecall
 	messages        []c.ChatMessage
 	activities      []c.ChatActivity
 	page            *c.ChatPage

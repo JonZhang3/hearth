@@ -23,7 +23,8 @@ var (
 
 func (d *desktop) chatComposer(ctx *n.Context, view *chatView, interactive, focus bool) {
 	t, tr := d.theme, d.tr
-	composer := n.Column(ctx).Key("composer").FillWidth().MinWidth(0).Radius(u.Radius3XL)
+	composer := n.Column(ctx.Key("composer:" + view.snapshot.Thread.ID)).FillWidth().MinWidth(0).Radius(u.Radius3XL)
+	composer.OnUnmount(func() { view.history.recall.pending = false })
 	// Keep the editor footprint while its submitted draft may still return.
 	if view.beforeSend != nil {
 		composer.MinHeight(composer.LayoutBounds().H)
@@ -64,6 +65,9 @@ func (d *desktop) chatComposer(ctx *n.Context, view *chatView, interactive, focu
 		editor := &view.composerRich.editor
 		editor.load(draft.Text, presentation.editorDocument)
 		doc := editor.doc
+		if r := &view.history.recall; r.doc != nil && !r.matches(view) {
+			*r = composerRecall{}
+		}
 		d.renderChatAttachments(ctx.Key("draft-attachments"), view, view.snapshot.Thread.ID, presentation.strip, true, !readOnly)
 		if menu := &view.composerMenu; menu.importing && menu.importTotal > 0 {
 			n.Row(ctx.Key("attachment-progress")).FillWidth().Padding(8, 12, 0, 12).Gap(8).AlignItems(n.Center).Children(func() {
@@ -134,11 +138,8 @@ func (d *desktop) chatComposer(ctx *n.Context, view *chatView, interactive, focu
 					}
 				}
 			}
-			if key == n.KeyUp && mods == 0 && !readOnly && doc.Text().Len() == 0 {
-				if body := latestChatComposerText(view.history.transcript(view.snapshot).Messages); body != "" {
-					doc.Insert(composerEditorText(body, nil))
-					return true
-				}
+			if mods == 0 && !readOnly && (key == n.KeyUp || key == n.KeyDown) && d.browseComposerHistory(view, key == n.KeyUp) {
+				return true
 			}
 			if d.matchesShortcut(shortcuts.ChatMode, mods, key) {
 				return d.toggleChatPlan(view)
@@ -206,6 +207,16 @@ func (d *desktop) chatComposer(ctx *n.Context, view *chatView, interactive, focu
 				if interactive && (focus || view.focusComposer) {
 					view.focusComposer = false
 					input.Focus()
+				}
+				// Deliver a pending Up only to the editor that requested it.
+				if r := &view.history.recall; r.pending {
+					switch {
+					case readOnly || !input.Focused() || view.composerMenu.opened || view.history.failed:
+						r.pending = false
+					case !view.history.loading:
+						d.browseComposerHistory(view, true)
+						ctx.Invalidate()
+					}
 				}
 				if interactive && !readOnly && input.Focused() {
 					d.loadComposerSkills(view)
