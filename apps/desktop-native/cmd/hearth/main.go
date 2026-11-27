@@ -733,6 +733,7 @@ func (d *desktop) worktreeContent(ctx *n.Context) {
 			// A Chat's own view always shows the Chat; it leaves by archiving.
 			item.Unclosable = true
 			item.KeepPreviousPanel = true
+			item.ContentIdentity = chat.ThreadID
 			// A Chat's title is its first message, often far too long to repeat.
 			item.NoTooltip = true
 			item.Content = func(ctx *n.Context) { d.chatContent(ctx, chat) }
@@ -753,9 +754,13 @@ func (d *desktop) worktreeContent(ctx *n.Context) {
 		}
 	}
 	activeTab := mainWorktreeActiveTab(session)
+	var emptyContentIdentity string
 	if d.chatLandingVisible(session) {
 		// No Tab is selected while the new-chat page covers the main area.
 		activeTab = nil
+		if landing := d.chat.landing[session.WorktreeID]; landing != nil && landing.ready() {
+			emptyContentIdentity = landing.tab.ThreadID
+		}
 	}
 	d.theme.MorphingTabs(ctx, rail, u.MorphingTabsOptions{Items: items, Value: activeTab, AriaLabel: d.tr.WorktreeTabs(), StartContent: startContent, EndContent: func(ctx *n.Context, budget float32) {
 		d.explorerToggle(ctx, budget, session)
@@ -781,6 +786,7 @@ func (d *desktop) worktreeContent(ctx *n.Context) {
 		},
 		// The worktree panel already clips its corners. A radius here would
 		// cut a notch where the rail meets the tools sidebar.
+		EmptyContentIdentity: emptyContentIdentity,
 		EmptyContent: func(ctx *n.Context) {
 			d.chatLandingContent(ctx, session.WorktreeID)
 		},

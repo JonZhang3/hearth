@@ -1006,6 +1006,50 @@ func TestMorphingTabsChatDraftSubmissionOwnership(t *testing.T) {
 	}
 }
 
+// The first send opens a tab for the same Chat. It must not interrupt input
+// for a follow-up draft or render another welcome page behind that Chat.
+func TestMorphingTabsPromotionPreservesChatInput(t *testing.T) {
+	theme := NewTheme(false, nil)
+	var rail MorphingTabsView
+	var selected *string
+	var items []MorphingTabsItem
+	draft := ""
+	drawChat := func(c *native.Context) {
+		theme.Input(c.Key("composer"), &draft, FieldOptions{Label: "Composer"})
+	}
+	view := native.NewTester(func(c *native.Context) {
+		theme.Apply(c)
+		theme.MorphingTabs(c, &rail, MorphingTabsOptions{
+			Items: items, Value: selected, EmptyContentIdentity: "thread",
+			EmptyContent: func(c *native.Context) {
+				if selected != nil {
+					native.Text(c, "New welcome page")
+					return
+				}
+				drawChat(c)
+			},
+		})
+	}, 700, 350)
+	if err := view.Click("Composer"); err != nil {
+		t.Fatal(err)
+	}
+	view.Type("Follow-up draft")
+	tabID := "chat-tab"
+	selected = &tabID
+	items = []MorphingTabsItem{{
+		MorphingTab: MorphingTab{ID: tabID, Label: "Chat"},
+		Content:     drawChat, ContentIdentity: "thread", KeepPreviousPanel: true,
+	}}
+	view.Frame()
+	if !view.Focused("Composer") || view.HasText("New welcome page") || draft != "Follow-up draft" {
+		t.Fatalf("promotion interrupted the follow-up draft: %q, %v", draft, view.Texts())
+	}
+	view.Command("undo")
+	if draft != "" {
+		t.Fatalf("promotion lost the Composer's undo history: %q", draft)
+	}
+}
+
 // A dismissed model menu cannot keep modal input ownership and prevent editing
 // the next unsent draft while its visual exit is still present.
 func TestDismissedPopoverReleasesDraftInputOwnership(t *testing.T) {

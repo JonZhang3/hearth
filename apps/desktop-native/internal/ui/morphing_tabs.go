@@ -14,6 +14,7 @@ import (
 type MorphingTabsItem struct {
 	MorphingTab
 	Icon, Content                   func(*native.Context)
+	ContentIdentity                 string // Matches EmptyContentIdentity when a new tab takes over the same content.
 	UnsavedDescription              string // Localized state shown in the close slot and announced on the tab.
 	Lightweight                     bool
 	KeepPreviousPanel               bool // Keep the outgoing surface under this item while it fades in.
@@ -28,6 +29,7 @@ type MorphingTabsOptions struct {
 	Value, DefaultValue                                                           *string
 	Callbacks                                                                     MorphingTabsCallbacks
 	AriaLabel                                                                     string
+	EmptyContentIdentity                                                          string
 	StartContent, TabEndContent, EmptyContent, PanelOverlay                       func(*native.Context)
 	EndContent                                                                    func(*native.Context, float32)
 	RenderTab                                                                     func(MorphingTabsItem, func())
@@ -43,6 +45,7 @@ type MorphingTabsInsertionRect struct {
 
 type morphingPanel struct {
 	item                 MorphingTabsItem
+	key                  any
 	exitAt               time.Time
 	instant, initialized bool
 }
@@ -383,7 +386,7 @@ func (t *Theme) MorphingTabs(c *native.Context, v *MorphingTabsView, o MorphingT
 				// would trap retained editors behind the transient content surface.
 				o.PanelOverlay(c)
 			}
-			v.renderPanels(c, items, active, o.EmptyContent)
+			v.renderPanels(c, items, active, o.EmptyContent, o.EmptyContentIdentity)
 		})
 	})
 	return root
@@ -420,13 +423,23 @@ func (v *MorphingTabsView) Unmount(onInsertionRect func(*MorphingTabsInsertionRe
 	v.insertion = nil
 }
 
-func (v *MorphingTabsView) renderPanels(c *native.Context, items map[string]MorphingTabsItem, active string, empty func(*native.Context)) {
+func (v *MorphingTabsView) renderPanels(c *native.Context, items map[string]MorphingTabsItem, active string, empty func(*native.Context), emptyIdentity string) {
 	if v.panels == nil {
 		v.panels = make(map[string]*morphingPanel)
 	}
+	item, exists := items[active]
+	if exists && v.previousActive == "" && item.Content != nil && item.ContentIdentity != "" {
+		if panel := v.panels[""]; panel != nil && panel.item.ContentIdentity == item.ContentIdentity && v.panels[active] == nil {
+			// Move the active panel to the tab without changing the mounted
+			// subtree's key or allowing the empty content to render again.
+			delete(v.panels, "")
+			v.panels[active] = panel
+			v.panelOrder[indexOf(v.panelOrder, "")] = active
+			v.previousActive = active
+		}
+	}
 	_, previousExists := items[v.previousActive]
 	removed := v.previousActive != "" && !previousExists
-	item, exists := items[active]
 	if !v.initialized || active != v.previousActive {
 		if v.underlay != nil && *v.underlay != active && *v.underlay != v.previousActive {
 			delete(v.panels, *v.underlay)
@@ -447,7 +460,7 @@ func (v *MorphingTabsView) renderPanels(c *native.Context, items map[string]Morp
 		}
 	}
 	if !exists {
-		item = MorphingTabsItem{Content: empty}
+		item = MorphingTabsItem{Content: empty, ContentIdentity: emptyIdentity}
 	}
 	if item.Content == nil {
 		delete(v.panels, active)
@@ -455,7 +468,12 @@ func (v *MorphingTabsView) renderPanels(c *native.Context, items map[string]Morp
 		panel.exitAt = time.Time{}
 		panel.item = item
 	} else {
-		v.panels[active] = &morphingPanel{item: item, instant: !v.initialized || removed}
+		panel := &morphingPanel{item: item, key: "content:" + active, instant: !v.initialized || removed}
+		if active == "" {
+			// A later blank page can open while a promoted panel is still mounted.
+			panel.key = panel
+		}
+		v.panels[active] = panel
 		v.panelOrder = append(v.panelOrder, active)
 	}
 	v.previousActive, v.initialized = active, true
@@ -475,7 +493,7 @@ func (v *MorphingTabsView) renderPanels(c *native.Context, items map[string]Morp
 			continue
 		}
 		kept = append(kept, id)
-		e := native.Box(c.Key("content:" + id)).Absolute().Fill().MinWidth(0).MinHeight(0)
+		e := native.Box(c.Key(p.key)).Absolute().Fill().MinWidth(0).MinHeight(0)
 		if id == active {
 			e.ZIndex(1)
 		} else {
