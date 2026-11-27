@@ -64,16 +64,11 @@ func (d *desktop) projectRows(ctx *n.Context) {
 	}
 	// A just-added project can precede the independent Sidebar refresh.
 	projects := app.OrderByIDs(d.data.Projects, d.sidebarState.ProjectOrder, func(p c.ProjectWithWorktrees) string { return p.Project.ID })
-	previousProject := false
 	for _, p := range projects {
 		if pinned[p.Project.ID] {
 			continue
 		}
-		if previousProject {
-			d.projectDivider(ctx.Key("tree-divider:" + p.Project.ID))
-		}
 		d.projectRow(ctx, p, "tree", selection)
-		previousProject = true
 	}
 	if d.sidebarChats.snapshotLoading || d.sidebarChats.snapshotErr != nil {
 		n.Row(ctx.Key("agent-navigation-status")).Gap(8).Padding(4, 8).AlignItems(n.Center).FillWidth().TextColor(d.theme.Tokens.Color("muted-foreground")).FontSize(d.theme.CaptionFontSize()).Children(func() {

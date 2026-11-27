@@ -529,7 +529,7 @@ func (d *desktop) projectChatRows(ctx *n.Context, project c.ProjectWithWorktrees
 			if loading {
 				label = tr.NavigationLoadingAgents()
 			}
-			n.Row(ctx.Key("empty-history")).Role(n.RoleStatus).FillWidth().MinHeight(32).MarginX(16).Padding(8, 12).
+			n.Row(ctx.Key("empty-history")).Role(n.RoleStatus).FillWidth().MinHeight(32).Padding(8, 12).
 				Gap(8).Justify(n.Center).AlignItems(n.Center).FontSize(t.CaptionFontSize()).
 				TextColor(t.Tokens.Color("muted-foreground")).Children(func() {
 				if loading {
