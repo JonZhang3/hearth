@@ -117,7 +117,10 @@ func (d *desktop) sourceChatDetails(ctx *n.Context, worktree string, view *chatV
 	}
 	// Match the ghost-button rows below (14 padding, 6 gap) so icons share one column.
 	n.Row(ctx).FillWidth().Height(32).PaddingX(14).Gap(6).AlignItems(n.Center).Children(func() {
-		n.Icon(ctx, icons.Get(icon, false)).Size(16, 16).Shrink(0).TextColor(t.Tokens.Color("muted-foreground")).AccessHidden(true)
+		hostIcon := n.Icon(ctx, icons.Get(icon, false)).Size(16, 16).Shrink(0).AccessHidden(true)
+		if remote {
+			hostIcon.TextColor(t.Tokens.Color("muted-foreground"))
+		}
 		n.Text(ctx, host).Grow(1).MinWidth(0).SingleLine()
 		if remote {
 			n.Text(ctx, d.worktreeSSHStatusLabel(connection.Status)).Shrink(0).Role(n.RoleStatus).TextColor(t.Tokens.Color("muted-foreground"))
