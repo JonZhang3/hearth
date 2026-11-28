@@ -156,8 +156,8 @@ func forkSideSession(ctx context.Context, config c.ProviderInstanceConfig, cwd s
 // a leftover fork is an orphan Provider session, never a lost conversation.
 func discardSideSession(config c.ProviderInstanceConfig, cwd string, env map[string]string, provider, cursor string) {
 	if cursor == "" || provider == "claude" || provider == "codex" {
-		// A Claude fork that never launched left nothing behind; a temporary
-		// Codex fork lives only in its app-server process.
+		// A Claude fork that never launched left nothing behind; a Codex
+		// fork is deleted through the app-server that may hold it.
 		return
 	}
 	if provider == "pi" {
@@ -378,6 +378,13 @@ func (service *ChatService) discardSideChatSessions(sessions []chatNativeSession
 		}
 		config, env, _, err := service.nativeSessionEnvironment(&native)
 		if err != nil || config == nil {
+			continue
+		}
+		if native.Provider == "codex" {
+			// Codex keeps the fork attached to its parent until it is deleted.
+			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			_ = service.codexThreadCall(ctx, *config, &native, env, "thread/delete")
+			cancel()
 			continue
 		}
 		discardSideSession(*config, native.CWD, env, native.Provider, native.ResumeCursor.ThreadID)

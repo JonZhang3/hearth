@@ -437,15 +437,6 @@ done
 		case <-time.After(10 * time.Millisecond):
 		}
 	}
-	roots := service.resources.processRoots()
-	if len(roots) != 1 {
-		t.Fatalf("the running Chat App Server had no unambiguous resource owner: %+v", roots)
-	}
-	for _, owner := range roots {
-		if owner.worktree != input.WorktreeID {
-			t.Fatalf("the Chat App Server was attributed to %q, want %q", owner.worktree, input.WorktreeID)
-		}
-	}
 	if err := os.WriteFile(filepath.Join(root, "finish-turn"), nil, 0600); err != nil {
 		t.Fatal(err)
 	}

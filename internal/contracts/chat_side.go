@@ -13,12 +13,6 @@ const (
 	// without tools, after its own session could not start. Only Claude Code
 	// offers it, through its side_question request.
 	ChatSideModeQuestion = "question"
-	// ChatSideModeTemporary lives only in the app-server process that forked
-	// it, like Codex's temporary side chats; it expires with that process.
-	ChatSideModeTemporary = "temporary"
-	// ChatSideModeExpired is a temporary side chat whose process has gone. Its
-	// transcript stays readable; a new side chat continues the question.
-	ChatSideModeExpired = "expired"
 )
 
 // ChatSideCreateMethod forks a side chat from a parent Chat.

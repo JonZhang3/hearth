@@ -45,6 +45,29 @@ func agentTools() []agentTool {
 	return tools
 }
 
+// errAgentToolFailed marks a tool error the model should read as the result.
+var errAgentToolFailed = errors.New("agent tool failed")
+
+// callAgentTool runs one agent tool for the parent Chat and returns its text
+// output. The parent comes from the Chat that offered the tool, never from
+// the Provider's arguments.
+func (s *ChatService) callAgentTool(ctx context.Context, parent string, t agentTool, arguments json.RawMessage) (string, error) {
+	var fields struct {
+		Title, Prompt, Action string
+		AgentID               string `json:"agent_id"`
+	}
+	if err := json.Unmarshal(arguments, &fields); err != nil {
+		return "", err
+	}
+	q, _ := json.Marshal(chatAgentRequest{ParentThreadID: parent, Title: fields.Title, Prompt: fields.Prompt, ThreadID: fields.AgentID, Action: fields.Action})
+	result, err := s.handleAgent(ctx, c.Request{ID: uuid.NewString(), Method: "chat.agents." + t.method, Params: q})
+	if err != nil {
+		return err.Error(), errAgentToolFailed
+	}
+	data, err := json.Marshal(result)
+	return string(data), err
+}
+
 // Each listener belongs to one Chat execution. The provider cannot select the
 // parent, worktree, account or permissions by supplying tool arguments.
 func (s *ChatService) prepareAgentLaunch(ctx context.Context, cfg c.ProviderInstanceConfig, cwd string, env map[string]string, args []string, parent string) (mcpLaunch, error) {
@@ -71,20 +94,14 @@ func (s *ChatService) prepareAgentLaunch(ctx context.Context, cfg c.ProviderInst
 					return nil, err
 				}
 			}
-			var fields struct {
-				Title, Prompt, Action string
-				AgentID               string `json:"agent_id"`
+			text, err := s.callAgentTool(callCtx, parent, t, req.Params.Arguments)
+			if errors.Is(err, errAgentToolFailed) {
+				return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: text}}}, nil
 			}
-			if err := json.Unmarshal(req.Params.Arguments, &fields); err != nil {
+			if err != nil {
 				return nil, err
 			}
-			q, _ := json.Marshal(chatAgentRequest{ParentThreadID: parent, Title: fields.Title, Prompt: fields.Prompt, ThreadID: fields.AgentID, Action: fields.Action})
-			result, err := s.handleAgent(callCtx, c.Request{ID: uuid.NewString(), Method: "chat.agents." + t.method, Params: q})
-			if err != nil {
-				return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: err.Error()}}}, nil
-			}
-			data, err := json.Marshal(result)
-			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: string(data)}}}, err
+			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}}, nil
 		})
 	}
 	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
@@ -118,8 +135,6 @@ func (s *ChatService) prepareAgentLaunch(ctx context.Context, cfg c.ProviderInst
 	auth := map[string]string{"Authorization": "Bearer " + secret}
 	name := "hearth_agents_" + uuid.NewString()[:8]
 	switch cfg.Kind {
-	case "codex":
-		launch.codex = append(launch.codex, "mcp_servers."+name+"={url="+mcpJSON(url)+",http_headers={Authorization="+mcpJSON(auth["Authorization"])+"}}")
 	case "claude":
 		launch.arguments = append(launch.arguments, "--mcp-config", mcpJSON(map[string]any{"mcpServers": map[string]any{name: map[string]any{"type": "http", "url": url, "headers": auth}}}))
 	case "opencode":

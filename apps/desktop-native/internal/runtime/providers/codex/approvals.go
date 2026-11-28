@@ -39,6 +39,9 @@ type pendingApproval struct {
 }
 
 func (s *Session) observeApproval(message Message) error {
+	if message.Method == "mcpServer/elicitation/request" {
+		return s.observeElicitation(message)
+	}
 	kind := ""
 	switch message.Method {
 	case "item/commandExecution/requestApproval":
@@ -122,6 +125,12 @@ func (s *Session) PendingApprovals() []Approval {
 func (s *Session) DecideApproval(ctx context.Context, id, turnID, decision string) (ApprovalDecision, error) {
 	s.mu.Lock()
 	pending := s.approvals[id]
+	if pending != nil && pending.request.Kind == elicitationKind && pending.request.TurnID == "" && s.active != nil {
+		pending.request.TurnID = s.active.id
+	}
+	if pending != nil && pending.request.Kind == elicitationKind && turnID == "" {
+		turnID = pending.request.TurnID
+	}
 	if pending == nil || pending.request.TurnID != turnID {
 		s.mu.Unlock()
 		return ApprovalDecision{}, errors.New("approval request belongs to another turn or session")
@@ -141,8 +150,15 @@ func (s *Session) DecideApproval(ctx context.Context, id, turnID, decision strin
 	result := ApprovalDecision{ID: id, TurnID: turnID, Decision: decision, Status: "sending"}
 	pending.response = &result
 	s.mu.Unlock()
-	var wire any = decision
-	if strings.HasPrefix(decision, "option:") {
+	var wire any = map[string]any{"decision": decision}
+	if pending.request.Kind == elicitationKind {
+		// MCP answers with an action; an approval form has no fields to fill.
+		var content any
+		if decision == "accept" {
+			content = map[string]any{}
+		}
+		wire = map[string]any{"action": decision, "content": content, "_meta": nil}
+	} else if strings.HasPrefix(decision, "option:") {
 		index, err := strconv.Atoi(strings.TrimPrefix(decision, "option:"))
 		var details struct {
 			Available []json.RawMessage `json:"availableDecisions"`
@@ -150,9 +166,9 @@ func (s *Session) DecideApproval(ctx context.Context, id, turnID, decision strin
 		if err != nil || json.Unmarshal(pending.request.Details, &details) != nil || index < 0 || index >= len(details.Available) {
 			return result, errors.New("approval option is unavailable")
 		}
-		wire = details.Available[index]
+		wire = map[string]any{"decision": details.Available[index]}
 	}
-	err := s.client.Respond(ctx, json.RawMessage(id), map[string]any{"decision": wire}, nil)
+	err := s.client.Respond(ctx, json.RawMessage(id), wire, nil)
 	s.mu.Lock()
 	if err == nil {
 		pending.response.Status = "sent"
@@ -162,4 +178,56 @@ func (s *Session) DecideApproval(ctx context.Context, id, turnID, decision strin
 	result = *pending.response
 	s.mu.Unlock()
 	return result, err
+}
+
+const elicitationKind = "mcp-elicitation"
+
+// observeElicitation records an MCP server's request for consent, such as
+// approving a tool call. Only a request without form fields can be accepted:
+// Hearth has no form to collect values, so it may only decline the others.
+func (s *Session) observeElicitation(message Message) error {
+	if !validID(message.ID) {
+		return errors.New("elicitation request identity missing")
+	}
+	var params struct {
+		ThreadID string  `json:"threadId"`
+		TurnID   *string `json:"turnId"`
+		Message  string  `json:"message"`
+	}
+	if err := json.Unmarshal(message.Params, &params); err != nil {
+		return err
+	}
+	if params.ThreadID != s.threadID {
+		return nil
+	}
+	// MCP elicitations may not name their Turn; they belong to the running one.
+	turn := ""
+	if params.TurnID != nil {
+		turn = *params.TurnID
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	request := Approval{ID: string(message.ID), Kind: elicitationKind, ThreadID: params.ThreadID, TurnID: turn, Reason: params.Message, Choices: ElicitationChoices(message.Params), Details: slices.Clone(message.Params)}
+	if s.approvals == nil {
+		s.approvals = make(map[string]*pendingApproval)
+	}
+	if _, exists := s.approvals[request.ID]; exists {
+		return errors.New("approval request identity reused")
+	}
+	s.approvals[request.ID] = &pendingApproval{request: request}
+	return nil
+}
+
+// ElicitationChoices are the answers Hearth can give an MCP elicitation.
+func ElicitationChoices(params json.RawMessage) []string {
+	var request struct {
+		Mode   string `json:"mode"`
+		Schema struct {
+			Properties map[string]json.RawMessage `json:"properties"`
+		} `json:"requestedSchema"`
+	}
+	if json.Unmarshal(params, &request) == nil && request.Mode == "form" && len(request.Schema.Properties) == 0 {
+		return []string{"accept", "decline", "cancel"}
+	}
+	return []string{"decline", "cancel"}
 }

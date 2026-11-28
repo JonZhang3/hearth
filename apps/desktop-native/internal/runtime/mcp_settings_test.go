@@ -358,7 +358,9 @@ url = "http://127.0.0.1:9/no-native-connection"
 		t.Fatal(err)
 	}
 	defer launch.cleanup()
-	client, err := codex.Start(binary, home, probeEnvironmentEntries(env), launch.codex)
+	// Chats share an account's app-server, so the alias reaches Codex through
+	// the Chat's own thread rather than the process launch.
+	client, err := codex.Start(binary, home, probeEnvironmentEntries(env), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -370,39 +372,25 @@ url = "http://127.0.0.1:9/no-native-connection"
 	if err = client.Initialize(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err = launch.verifyCodex(ctx, client, home); err != nil {
-		t.Fatal(err)
-	}
-	var status struct {
-		Data []struct {
-			Name  string
-			Tools map[string]json.RawMessage
-		}
-	}
-	if err = client.Request(ctx, "mcpServerStatus/list", map[string]string{"serverName": managedMcpAlias(name), "detail": "toolsAndAuthOnly"}, &status); err != nil {
-		t.Fatalf("Codex MCP status: %v (%d upstream requests)", err, attempted.Load())
-	}
-	found := false
-	for _, row := range status.Data {
-		if row.Name == managedMcpAlias(name) && row.Tools["hello"] != nil {
-			found = true
-		}
-	}
-	opened, err := client.OpenThread(ctx, codex.ThreadOptions{CWD: home, RuntimeMode: "codex-default", Ephemeral: true})
+	opened, err := client.OpenThread(ctx, codex.ThreadOptions{CWD: home, RuntimeMode: "codex-default", Ephemeral: true, Config: launch.codexConfig})
 	if err != nil {
 		t.Fatal(err)
+	}
+	// This also requires the retained native entry to be disabled.
+	if err = launch.verifyCodexThread(ctx, client, opened.Thread.ID); err != nil {
+		t.Fatalf("thread did not load the scoped alias: %v (%d upstream requests)", err, attempted.Load())
 	}
 	servers, err := listCodexComposerMCP(ctx, client, opened.Thread.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	connected := false
+	found := false
 	for _, server := range servers {
 		if server.Name == managedMcpAlias(name) && server.Status == "connected" {
-			connected = true
+			found = true
 		}
 	}
-	if !connected {
+	if !found {
 		t.Fatalf("Composer lost the running MCP connection: %+v", servers)
 	}
 	saved, err := os.ReadFile(path)

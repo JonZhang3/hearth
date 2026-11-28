@@ -142,10 +142,6 @@ func (s *ChatService) checkChatSessionAccess(ctx context.Context, id string, ret
 		return result, err
 	}
 	thread := snapshot.Thread
-	if isTemporarySideChat(thread) {
-		// Its fork has no rollout to inspect; expiry is its own state.
-		return result, nil
-	}
 	if thread.ProviderInstanceID == nil || *thread.ProviderInstanceID != native.ProviderInstanceID || !equalChatAccounts(thread.ProviderAccountID, native.ProviderAccountID) {
 		result.Status = "unknown"
 		return result, nil
@@ -526,11 +522,12 @@ func inspectNativeCodexRollout(ctx context.Context, path string) string {
 	}
 	output, err := exec.CommandContext(ctx, command, args...).Output()
 	if err != nil {
+		// lsof also exits 1 when a listed process ended before it looked;
+		// what it printed for the others still holds.
 		var exit *exec.ExitError
-		if errors.As(err, &exit) && exit.ExitCode() == 1 && len(output) == 0 {
-			return "available"
+		if !errors.As(err, &exit) || exit.ExitCode() != 1 {
+			return "unknown"
 		}
-		return "unknown"
 	}
 	// lsof prints each process as a p<pid> line followed by its c<command> line.
 	own := false

@@ -267,3 +267,9 @@ func (s *Session) Close() {
 	s.client.Close()
 	<-s.done
 }
+
+// AnswerToolCall replies to an item/tool/call request for a DynamicTool.
+// A failed tool reports its error to the model as unsuccessful output.
+func (s *Session) AnswerToolCall(ctx context.Context, id json.RawMessage, text string, success bool) error {
+	return s.client.Respond(ctx, id, map[string]any{"contentItems": []map[string]string{{"type": "inputText", "text": text}}, "success": success}, nil)
+}

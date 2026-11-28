@@ -333,8 +333,7 @@ func (service *ChatService) prewarmChat(threadID string) {
 		return
 	}
 	thread := snapshot.Thread
-	if thread.Status == "running" || thread.ArchivedAt != nil || thread.ComposerBlock != "" || isTemporarySideChat(thread) {
-		// A temporary side chat runs only in the process that forked it.
+	if thread.Status == "running" || thread.ArchivedAt != nil || thread.ComposerBlock != "" {
 		return
 	}
 	target, err := service.resolveChatLaunch(thread)

@@ -1218,9 +1218,6 @@
       "listTitle": "侧聊",
       "recentlyClosed": "最近关闭",
       "questionOnly": "无法启动侧聊会话，此侧聊只能问答，不能改文件。",
-      "temporary": "临时侧聊，Hearth 重启或闲置一小时后失效。",
-      "expired": "这个临时侧聊已失效，新建一个侧聊继续。",
-      "startNew": "新建侧聊",
       "askInSide": "在侧聊中提问",
       "unread": "新回复"
     }

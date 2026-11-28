@@ -132,9 +132,6 @@ func (service *ChatService) StartTurn(input c.ChatSendInput) (*c.ChatTurnStartRe
 	logical := uuid.NewString()
 	err = service.storage.mutateChat(input.ThreadID, func(thread *c.ChatThread, write *chatWrite) error {
 		worktreeID = thread.WorktreeID
-		if thread.IsSideChat() && thread.SideMode == c.ChatSideModeExpired {
-			return errSideChatExpired
-		}
 		for _, submission := range thread.ComposerSubmissions {
 			if submission.CommandID == input.CommandID {
 				if submission.MessageID != input.MessageID || (sourcePlan == nil && submission.Content != input.Content) {
@@ -452,11 +449,7 @@ func (service *ChatService) runTurn(ctx context.Context, execution *chatExecutio
 		if lease != nil {
 			defer func() { _ = lease.Close() }()
 		}
-		access := "available"
-		if !isTemporarySideChat(thread) {
-			// A temporary side chat's fork has no rollout; its process holds it.
-			access = providerSessionAccess(ctx, *native, *config, env, home)
-		}
+		access := providerSessionAccess(ctx, *native, *config, env, home)
 		if access == "occupied" {
 			finish(sshPromptError("PROVIDER_SESSION_OCCUPIED", "The Provider session has another writer."))
 			return
@@ -487,62 +480,23 @@ func (service *ChatService) runTurn(ctx context.Context, execution *chatExecutio
 		finish(failure)
 		return
 	}
-	fingerprint := service.codexLaunchFingerprint(*config, worktree.Path, env, home)
 	resume := ""
 	if native != nil && native.ResumeCursor != nil {
 		resume = native.ResumeCursor.ThreadID
 	}
-	temporary := isTemporarySideChat(thread)
-	var process *codexProcess
-	if temporary {
-		// Only the process that forked a temporary side chat holds it.
-		if process, err = service.takeTemporarySide(ctx, thread, fingerprint, resume); err != nil {
-			finish(err)
-			return
-		}
-	} else {
-		process, _ = service.providerProcesses.checkout(ctx, thread.ID, fingerprint).(*codexProcess)
+	// Every Chat of an account runs in that account's shared app-server; the
+	// thread loaded there carries the Chat's Worktree and settings.
+	launch := codexHostLaunch{config: *config, usageConfig: usageConfig, usageAccount: usageAccount, env: env, home: home}
+	host, err := service.acquireCodexHost(ctx, launch)
+	if err != nil {
+		finish(err)
+		return
 	}
-	// A kept process serves only the session it loaded; another cursor
-	// launches fresh, as one client cannot hold two session pumps.
-	if !temporary && process != nil && process.session != nil && process.session.ThreadID() != resume {
-		go process.close()
-		process = nil
-	}
-	if process == nil {
-		if process, err = service.startCodexProcess(ctx, thread, *config, worktree.Path, env, usageConfig, usageAccount); err != nil {
-			finish(err)
-			return
-		}
-		execution.timing.mark("launch")
-	} else {
-		execution.timing.mark("reuse")
-	}
-	client = process.client
-	// Only a turn that completes cleanly hands the process back for reuse.
-	retained := false
-	defer func() {
-		if retained {
-			return
-		}
-		if temporary && ctx.Err() == nil && process.alive() {
-			// A failed or stopped Turn leaves the temporary side chat usable.
-			service.keepTemporarySide(thread, *config, fingerprint, process)
-			return
-		}
-		go process.close()
-	}()
-	execution.mu.Lock()
-	execution.client = client
-	execution.mu.Unlock()
-	abort := context.AfterFunc(ctx, client.Close)
-	defer abort()
-
-	var opened codex.ThreadResult
-	if temporary {
-		// An ephemeral fork cannot be resumed; its turns start on it directly.
-		opened.Thread.ID = resume
-	} else if opened, err = client.OpenThread(ctx, codex.ThreadOptions{CWD: worktree.Path, ResumeID: resume, RuntimeMode: thread.RuntimeMode, Selection: selection}); err != nil {
+	defer host.release()
+	execution.timing.mark("launch")
+	client = host.host.Client()
+	opened, err := service.openCodexThread(ctx, host, launch, codex.ThreadOptions{CWD: worktree.Path, ResumeID: resume, RuntimeMode: thread.RuntimeMode, Selection: selection})
+	if err != nil {
 		finish(err)
 		return
 	}
@@ -561,19 +515,20 @@ func (service *ChatService) runTurn(ctx context.Context, execution *chatExecutio
 		finish(err)
 		return
 	}
-	if process.session == nil || process.session.ThreadID() != opened.Thread.ID {
-		if process.session != nil {
-			// A resumed cursor names a different thread; the old session's
-			// event pump cannot share this client with a new one.
-			finish(errors.New("Codex resumed a different Chat session"))
-			return
-		}
-		if process.session, err = codex.NewSession(client, opened.Thread.ID); err != nil {
-			finish(err)
-			return
-		}
+	// The Chat owns its thread's events for this Turn only. Closing its
+	// session never stops the app-server other Chats share.
+	subscription, err := host.host.Subscribe(opened.Thread.ID)
+	if err != nil {
+		finish(err)
+		return
 	}
-	session := process.session
+	session := codex.NewHostSession(subscription)
+	defer session.Close()
+	execution.mu.Lock()
+	execution.client = client
+	execution.mu.Unlock()
+	abort := context.AfterFunc(ctx, session.Close)
+	defer abort()
 	service.mu.Lock()
 	execution.turnCaptureActive.Store(true)
 	for _, other := range service.live {
@@ -592,13 +547,19 @@ func (service *ChatService) runTurn(ctx context.Context, execution *chatExecutio
 	go func() {
 		defer close(projected)
 		for event := range session.Events() {
+			// Rate limits may arrive on the thread as well as account-wide.
 			if event.Method == "account/rateLimits/updated" {
 				service.usage.ingestCodexLimits(usageConfig, usageAccount, event.Params)
+			}
+			if event.Method == "item/tool/call" {
+				// A tool may wait on other Chats; keep this Turn's events moving.
+				go service.answerCodexToolCall(ctx, session, thread.ID, event)
+				continue
 			}
 			if err := service.projectCodex(execution, opened.Thread.ID, event); err != nil {
 				projected <- err
 				if !errors.Is(err, errChatTurnComplete) {
-					client.Close()
+					session.Close()
 				}
 				return
 			}
@@ -606,7 +567,7 @@ func (service *ChatService) runTurn(ctx context.Context, execution *chatExecutio
 		projected <- session.Err()
 	}()
 	stopProjection := func() {
-		client.Close()
+		session.Close()
 		// Drain the projection worker while retaining the caller's error.
 		for range projected {
 		}
@@ -692,17 +653,6 @@ func (service *ChatService) runTurn(ctx context.Context, execution *chatExecutio
 		if completed, ok := service.navigationCompletions.Load(thread.ID); ok && completed == execution.logicalTurn {
 			service.scheduleNativeChatTitle(*native, execution.logicalTurn, false)
 		}
-		// Hand the process back before finishing, so a queued follow-up that
-		// finishing dispatches can already reuse it.
-		if errors.Is(err, errChatTurnComplete) && !execution.stopped() && ctx.Err() == nil {
-			if temporary {
-				retained = true
-				service.keepTemporarySide(thread, *config, fingerprint, process)
-			} else if rollout := process.rolloutFor(ctx, env, home, opened.Thread.ID); rollout != "" {
-				retained = true
-				service.providerProcesses.checkin(&pooledProcess{threadID: thread.ID, instanceID: config.InstanceID, accountID: execution.providerAccountID, fingerprint: fingerprint, sessionFile: rollout, process: process}, providerKeepTTL)
-			}
-		}
 		finish(err)
 	case <-ctx.Done():
 		stopProjection()
@@ -771,6 +721,7 @@ func (service *ChatService) Close() {
 		<-execution.done
 	}
 	service.providerProcesses.closeAll()
+	service.shutdownCodexHosts()
 	service.titleWork.Wait()
 	service.piTranscriptWork.Wait()
 }
@@ -785,6 +736,7 @@ func (service *ChatService) cancelProviderExecutions(instanceID string) {
 		}
 	}
 	go service.providerProcesses.discard(func(p *pooledProcess) bool { return p.instanceID == instanceID })
+	go service.closeCodexHosts(func(key codexHostKey) bool { return key.instance == instanceID })
 	for e, cancel := range service.piTranscriptReaders {
 		if e.providerInstanceID == instanceID {
 			cancel()
@@ -815,6 +767,8 @@ func (service *ChatService) CloseAccountExecutions(instanceID, accountID string)
 	}
 	service.mu.Unlock()
 	service.providerProcesses.discard(func(p *pooledProcess) bool { return p.instanceID == instanceID && p.accountID == accountID })
+	// Removing an account's credentials ends the app-server signed in with them.
+	service.closeCodexHosts(func(key codexHostKey) bool { return key.instance == instanceID && key.account == accountID })
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	for _, done := range owned {

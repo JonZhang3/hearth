@@ -481,3 +481,38 @@ func TestSessionScopedApprovalRetainsExactProposal(t *testing.T) {
 		t.Fatal("decision changed after delivery")
 	}
 }
+
+// An MCP server asking for consent must receive an MCP action, and Hearth must
+// never accept a form it did not fill in on the user's behalf.
+func TestSessionMcpConsentAnswersOnlyWhatWasAsked(t *testing.T) {
+	client, session := sessionFixture(t, "root")
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, err := session.Start(ctx, turnOptions()); err != nil {
+		t.Fatal(err)
+	}
+	ask := func(id, schema string) {
+		params := json.RawMessage(`{"threadId":"root","turnId":null,"serverName":"docs","mode":"form","message":"Allow?","requestedSchema":` + schema + `}`)
+		if err := client.Request(ctx, "fixture/approval", Message{ID: json.RawMessage(id), Method: "mcpServer/elicitation/request", Params: params}, nil); err != nil {
+			t.Fatal(err)
+		}
+		sessionEvent(t, session, "mcpServer/elicitation/request")
+	}
+	ask(`"form"`, `{"type":"object","properties":{"token":{"type":"string"}}}`)
+	if _, err := session.DecideApproval(ctx, `"form"`, "", "accept"); err == nil {
+		t.Fatal("accepted a form with fields no one filled in")
+	}
+	ask(`"consent"`, `{"type":"object","properties":{}}`)
+	if _, err := session.DecideApproval(ctx, `"consent"`, "", "accept"); err != nil {
+		t.Fatal(err)
+	}
+	received := sessionEvent(t, session, "approval/received")
+	var actual struct {
+		Action   string          `json:"action"`
+		Content  json.RawMessage `json:"content"`
+		Decision json.RawMessage `json:"decision"`
+	}
+	if err := json.Unmarshal(received.Params, &actual); err != nil || actual.Action != "accept" || string(actual.Content) != "{}" || actual.Decision != nil {
+		t.Fatalf("MCP consent sent as %s %v", received.Params, err)
+	}
+}

@@ -1,0 +1,337 @@
+package codex
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"sync"
+	"time"
+)
+
+// hostTransport is the one app-server a Host serves Chats from. *Client
+// implements it; tests substitute an in-memory transport.
+type hostTransport interface {
+	Events() <-chan Message
+	Done() <-chan struct{}
+	StartTurn(context.Context, TurnOptions) (TurnResult, error)
+	InterruptTurn(context.Context, string, string) error
+	Respond(context.Context, json.RawMessage, any, *RPCError) error
+	Close()
+}
+
+// Limits for events that arrive before any Chat owns their thread, such as a
+// Codex sub-agent's first events racing the parent's announcement of it.
+const (
+	hostPendingPerThread = 512
+	hostPendingThreads   = 64
+	hostPendingTTL       = 30 * time.Second
+	hostSubscriptionSize = 1024
+	hostGlobalSize       = 256
+)
+
+// Host shares one Codex app-server among many Chats. A single reader routes
+// each event and server request by its threadId to the Subscription that owns
+// the thread, so one Chat never observes another Chat's turns, approvals or
+// tool calls. A Codex sub-agent thread belongs to the Chat whose thread
+// announced it. Events without a thread, such as rate limits, go to Global.
+type Host struct {
+	client     *Client
+	transport  hostTransport
+	pendingTTL time.Duration
+
+	mu      sync.Mutex
+	owners  map[string]*Subscription
+	pending map[string]*pendingThread
+	// released threads had an owner that left. What they send until the
+	// next owner arrives finishes the last owner's work, such as the end of
+	// a compaction, and must not reach the next one as its own.
+	released map[string]bool
+	global   chan Message
+	done     chan struct{}
+	closed   bool
+}
+
+type pendingThread struct {
+	messages []Message
+	since    time.Time
+}
+
+// NewHost takes exclusive consumption of client's events.
+func NewHost(client *Client) *Host {
+	h := newHost(client, hostPendingTTL)
+	h.client = client
+	return h
+}
+
+func newHost(transport hostTransport, pendingTTL time.Duration) *Host {
+	h := &Host{transport: transport, pendingTTL: pendingTTL, owners: map[string]*Subscription{}, pending: map[string]*pendingThread{}, released: map[string]bool{},
+		global: make(chan Message, hostGlobalSize), done: make(chan struct{})}
+	go h.route()
+	return h
+}
+
+// Client is the app-server for requests that are not a Chat's turn, such as
+// starting, resuming or forking threads.
+func (h *Host) Client() *Client { return h.client }
+
+// Global delivers events that belong to no thread. A slow reader loses them
+// rather than delaying any Chat.
+func (h *Host) Global() <-chan Message { return h.global }
+
+// Done closes when the app-server is gone; every Subscription has ended.
+func (h *Host) Done() <-chan struct{} { return h.done }
+
+// Close stops the app-server and with it every Chat it serves.
+func (h *Host) Close() { h.transport.Close() }
+
+// Subscribe makes thread, and the sub-agent threads it announces, owned by
+// the returned Subscription. Events that arrived before are delivered first.
+func (h *Host) Subscribe(thread string) (*Subscription, error) {
+	if thread == "" {
+		return nil, errors.New("Provider thread identity required")
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.closed {
+		return nil, errors.New("Codex app-server is closed")
+	}
+	if h.owners[thread] != nil {
+		return nil, errors.New("Codex thread already belongs to a Chat")
+	}
+	s := &Subscription{host: h, root: thread, events: make(chan Message, hostSubscriptionSize), done: make(chan struct{})}
+	h.owners[thread] = s
+	delete(h.released, thread)
+	h.flushLocked(thread, s)
+	return s, nil
+}
+
+func (h *Host) route() {
+	sweep := time.NewTicker(max(h.pendingTTL/4, 10*time.Millisecond))
+	defer sweep.Stop()
+	events := h.transport.Events()
+	for {
+		select {
+		case message, ok := <-events:
+			if !ok {
+				h.shutdown()
+				return
+			}
+			h.dispatch(message)
+		case <-sweep.C:
+			h.expire(time.Now())
+		}
+	}
+}
+
+func (h *Host) dispatch(message Message) {
+	thread := messageThread(message)
+	if thread == "" {
+		select {
+		case h.global <- message:
+		default:
+		}
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	owner := h.owners[thread]
+	if owner == nil && h.released[thread] {
+		h.refuse(message)
+		return
+	}
+	if owner == nil {
+		h.holdLocked(thread, message)
+		return
+	}
+	h.deliverLocked(owner, message)
+	// A sub-agent is announced on its parent's thread before its own events;
+	// it joins the parent's Chat, with whatever it already sent.
+	for _, child := range announcedThreads(message) {
+		if child != thread && h.owners[child] == nil {
+			h.owners[child] = owner
+			h.flushLocked(child, owner)
+		}
+	}
+}
+
+func (h *Host) holdLocked(thread string, message Message) {
+	pending := h.pending[thread]
+	if pending == nil {
+		if len(h.pending) >= hostPendingThreads {
+			h.refuse(message)
+			return
+		}
+		pending = &pendingThread{since: time.Now()}
+		h.pending[thread] = pending
+	}
+	if len(pending.messages) >= hostPendingPerThread {
+		h.refuse(message)
+		return
+	}
+	pending.messages = append(pending.messages, message)
+}
+
+func (h *Host) flushLocked(thread string, owner *Subscription) {
+	pending := h.pending[thread]
+	delete(h.pending, thread)
+	if pending == nil {
+		return
+	}
+	for _, message := range pending.messages {
+		h.deliverLocked(owner, message)
+	}
+}
+
+// deliverLocked never blocks the shared reader: a Chat that stops consuming
+// loses its own Subscription, not the app-server or other Chats.
+func (h *Host) deliverLocked(owner *Subscription, message Message) {
+	if owner.ended {
+		h.refuse(message)
+		return
+	}
+	select {
+	case owner.events <- message:
+	default:
+		h.endLocked(owner, errors.New("Codex session event consumer is not keeping up"))
+		h.refuse(message)
+	}
+}
+
+// expire drops events no Chat claimed in time. A server request among them is
+// answered, so the app-server does not wait on it forever.
+func (h *Host) expire(now time.Time) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for thread, pending := range h.pending {
+		if now.Sub(pending.since) < h.pendingTTL {
+			continue
+		}
+		delete(h.pending, thread)
+		for _, message := range pending.messages {
+			h.refuse(message)
+		}
+	}
+}
+
+func (h *Host) refuse(message Message) {
+	if len(message.ID) == 0 || message.Method == "" {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = h.transport.Respond(ctx, message.ID, nil, &RPCError{Code: -32000, Message: "No Hearth Chat owns this Codex thread"})
+	}()
+}
+
+func (h *Host) unsubscribe(s *Subscription) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.endLocked(s, errors.New("Codex session closed"))
+}
+
+func (h *Host) endLocked(s *Subscription, err error) {
+	if s.ended {
+		return
+	}
+	s.ended, s.err = true, err
+	for thread, owner := range h.owners {
+		if owner == s {
+			delete(h.owners, thread)
+			h.released[thread] = true
+		}
+	}
+	close(s.events)
+	close(s.done)
+}
+
+func (h *Host) shutdown() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.closed = true
+	for _, owner := range h.owners {
+		h.endLocked(owner, errors.New("Codex session transport closed"))
+	}
+	clear(h.pending)
+	clear(h.released)
+	close(h.global)
+	close(h.done)
+}
+
+// Subscription is one Chat's view of a shared app-server. It carries the
+// Chat's thread and its sub-agents, and implements a Session's transport.
+type Subscription struct {
+	host   *Host
+	root   string
+	events chan Message
+	done   chan struct{}
+	ended  bool // Protected by host.mu.
+	err    error
+}
+
+func (s *Subscription) ThreadID() string       { return s.root }
+func (s *Subscription) Events() <-chan Message { return s.events }
+func (s *Subscription) Done() <-chan struct{}  { return s.done }
+func (s *Subscription) StartTurn(ctx context.Context, options TurnOptions) (TurnResult, error) {
+	if options.ThreadID != s.root {
+		return TurnResult{}, errors.New("turn belongs to another Chat")
+	}
+	return s.host.transport.StartTurn(ctx, options)
+}
+func (s *Subscription) InterruptTurn(ctx context.Context, thread, turn string) error {
+	if thread != s.root {
+		return errors.New("turn belongs to another Chat")
+	}
+	return s.host.transport.InterruptTurn(ctx, thread, turn)
+}
+func (s *Subscription) Respond(ctx context.Context, id json.RawMessage, result any, rpcError *RPCError) error {
+	return s.host.transport.Respond(ctx, id, result, rpcError)
+}
+
+// Close ends this Chat's Subscription; the app-server keeps serving others.
+func (s *Subscription) Close() { s.host.unsubscribe(s) }
+
+// NewHostSession runs a Chat's turns on a shared app-server.
+func NewHostSession(s *Subscription) *Session { return newSession(s, s.root) }
+
+// messageThread is the thread an event or server request belongs to.
+func messageThread(message Message) string {
+	var params struct {
+		ThreadID string `json:"threadId"`
+		Thread   struct {
+			ID string `json:"id"`
+		} `json:"thread"`
+	}
+	if len(message.Params) == 0 || json.Unmarshal(message.Params, &params) != nil {
+		return ""
+	}
+	if params.ThreadID != "" {
+		return params.ThreadID
+	}
+	if message.Method == "thread/started" {
+		return params.Thread.ID
+	}
+	return ""
+}
+
+// announcedThreads lists the sub-agent threads an item introduces.
+func announcedThreads(message Message) []string {
+	var params struct {
+		Item struct {
+			Type              string   `json:"type"`
+			AgentThreadID     string   `json:"agentThreadId"`
+			ReceiverThreadIDs []string `json:"receiverThreadIds"`
+		} `json:"item"`
+	}
+	if len(message.Params) == 0 || json.Unmarshal(message.Params, &params) != nil {
+		return nil
+	}
+	if params.Item.Type != "subAgentActivity" && params.Item.Type != "collabAgentToolCall" {
+		return nil
+	}
+	threads := params.Item.ReceiverThreadIDs
+	if params.Item.AgentThreadID != "" {
+		threads = append(threads, params.Item.AgentThreadID)
+	}
+	return threads
+}

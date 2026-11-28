@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -620,18 +621,46 @@ func TestIdleCodexAppServerIsNotAnotherWriter(t *testing.T) {
 	if status := inspectNativeCodexRollout(context.Background(), rollout); status != "occupied" {
 		t.Fatalf("another Codex process holding the rollout reported %s, want occupied", status)
 	}
-	process := newCodexProcess(client, mcpLaunch{})
+	process := newHolderProcess(client)
 	t.Cleanup(process.close)
 	if status := inspectNativeCodexRollout(context.Background(), rollout); status != "available" {
-		t.Fatalf("this Runtime's idle app-server reported %s, want available", status)
+		t.Fatalf("this Runtime's shared app-server reported %s, want available", status)
 	}
 }
 
-// A kept app-server holds the thread as it last loaded it. Once another client
-// writes the rollout, or the launch inputs change, reusing it would continue
-// from stale history or with stale credentials and MCP servers, so the next
-// turn must launch fresh. An unchanged process is reused.
-func TestIdleCodexProcessIsReusedOnlyWhileUnchanged(t *testing.T) {
+// holderProcess stands in for a process the Runtime owns: a pooled Provider
+// process or the shared Codex app-server, which register themselves the same way.
+type holderProcess struct {
+	client    *codex.Client
+	closeOnce sync.Once
+}
+
+func newHolderProcess(client *codex.Client) *holderProcess {
+	ownProviderPIDs.Store(client.PID(), struct{}{})
+	return &holderProcess{client: client}
+}
+func (p *holderProcess) PID() int { return p.client.PID() }
+func (p *holderProcess) alive() bool {
+	select {
+	case <-p.client.Done():
+		return false
+	default:
+		return true
+	}
+}
+func (p *holderProcess) close() {
+	p.closeOnce.Do(func() {
+		p.client.Close()
+		ownProviderPIDs.Delete(p.client.PID())
+	})
+}
+func (p *holderProcess) idle(stop <-chan struct{}, _ func()) { <-stop }
+
+// A kept Provider process holds the session as it last loaded it. Once another
+// client writes the session file, or the launch inputs change, reusing it would
+// continue from stale history or with stale credentials and MCP servers, so the
+// next turn must launch fresh. An unchanged process is reused.
+func TestIdleProviderProcessIsReusedOnlyWhileUnchanged(t *testing.T) {
 	if runtime.GOOS != "darwin" {
 		t.Skip("the stand-in Codex process uses the macOS cat binary")
 	}
@@ -641,13 +670,11 @@ func TestIdleCodexProcessIsReusedOnlyWhileUnchanged(t *testing.T) {
 	}
 	pool := &providerProcessPool{}
 	t.Cleanup(pool.closeAll)
-	entry := func(process *codexProcess) *pooledProcess {
+	entry := func(process *holderProcess) *pooledProcess {
 		return &pooledProcess{threadID: "chat", fingerprint: "launch", sessionFile: rollout, process: process}
 	}
-	keep := func() *codexProcess {
-		client := startIdleCodexHolder(t, rollout)
-		process := newCodexProcess(client, mcpLaunch{})
-		process.session, _ = codex.NewSession(client, "native")
+	keep := func() *holderProcess {
+		process := newHolderProcess(startIdleCodexHolder(t, rollout))
 		pool.checkin(entry(process), providerKeepTTL)
 		return process
 	}
@@ -706,7 +733,7 @@ func TestWarmUpServesTheSendAndYieldsToMemoryPressure(t *testing.T) {
 	if _, again := pool.reserveWarm("chat"); again {
 		t.Fatal("a second warm-up started for the same Chat")
 	}
-	warmed := newCodexProcess(startIdleCodexHolder(t, rollout), mcpLaunch{})
+	warmed := newHolderProcess(startIdleCodexHolder(t, rollout))
 	go func() {
 		time.Sleep(200 * time.Millisecond)
 		pool.checkin(&pooledProcess{threadID: "chat", fingerprint: "launch", sessionFile: rollout, process: warmed}, providerWarmTTL)
@@ -753,7 +780,7 @@ func TestWarmUpWaitYieldsToStopAndDraftKeepsItWarm(t *testing.T) {
 	if err := os.WriteFile(rollout, []byte("{}\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	warm := newCodexProcess(startIdleCodexHolder(t, rollout), mcpLaunch{})
+	warm := newHolderProcess(startIdleCodexHolder(t, rollout))
 	pool.checkin(&pooledProcess{threadID: "draft", fingerprint: "launch", process: warm}, 200*time.Millisecond)
 	pool.touch("draft", 5*time.Second)
 	time.Sleep(500 * time.Millisecond)
@@ -849,4 +876,86 @@ func TestClaudeSessionAccessFindsOtherWriters(t *testing.T) {
 	if status := fileSessionAccess(context.Background(), "claude", session, 0); status != "available" {
 		t.Fatalf("the Claude process this Runtime keeps read as %s, want available", status)
 	}
+}
+
+// Changed Codex settings (credentials, config, MCP) must reach new Turns, but
+// must not cut off a Turn still running on the app-server they retire: new
+// work waits for it, then gets a fresh app-server. Unchanged settings keep
+// sharing the running one.
+func TestCodexHostRestartsOnlyAfterRunningWorkEnds(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the stand-in app-server uses a POSIX shell")
+	}
+	root := t.TempDir()
+	binary := filepath.Join(root, "codex")
+	fixture := `#!/bin/sh
+while IFS= read -r line; do
+	case "$line" in
+		*'"method":"initialize"'*)
+			id=${line#*'"id":'}
+			id=${id%%,*}
+			printf '{"id":%s,"result":{}}\n' "$id";;
+	esac
+done
+`
+	if err := os.WriteFile(binary, []byte(fixture), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	codexHome := filepath.Join(root, "codex-home")
+	if err := os.Mkdir(codexHome, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	settings := filepath.Join(codexHome, "config.toml")
+	if err := os.WriteFile(settings, []byte("model = \"a\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	service := &ChatService{resources: NewWorktreeResources()}
+	t.Cleanup(service.shutdownCodexHosts)
+	config := c.ProviderInstanceConfig{InstanceID: "codex", Kind: "codex", Enabled: true, BinaryPath: binary}
+	launch := codexHostLaunch{config: config, usageConfig: config, env: map[string]string{"CODEX_HOME": codexHome, "PATH": os.Getenv("PATH")}, home: root}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	running, err := service.acquireCodexHost(ctx, launch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	shared, err := service.acquireCodexHost(ctx, launch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if shared != running {
+		t.Fatal("unchanged settings started a second app-server for the account")
+	}
+	shared.release()
+
+	if err := os.WriteFile(settings, []byte("model = \"changed\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	next := make(chan *codexHost, 1)
+	go func() {
+		h, err := service.acquireCodexHost(ctx, launch)
+		if err != nil {
+			t.Error(err)
+		}
+		next <- h
+	}()
+	select {
+	case <-next:
+		t.Fatal("new work did not wait for the Turn running on the retiring app-server")
+	case <-running.host.Done():
+		t.Fatal("changed settings cut off a running Turn")
+	case <-time.After(300 * time.Millisecond):
+	}
+	running.release()
+	fresh := <-next
+	if fresh == nil || fresh == running {
+		t.Fatal("new work ran on the app-server with stale settings")
+	}
+	select {
+	case <-running.host.Done():
+	case <-time.After(5 * time.Second):
+		t.Fatal("the retired app-server kept running")
+	}
+	fresh.release()
 }

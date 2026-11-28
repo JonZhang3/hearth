@@ -480,7 +480,7 @@ func (s *ChatService) syncChatArchive(ctx context.Context, id string, archived b
 		// Another Codex client already reached the requested state or deleted the
 		// thread; Codex would reject the request because no matching rollout exists.
 	} else {
-		err = codexThreadRequest(call, *cfg, native.CWD, env, method, native.ResumeCursor.ThreadID)
+		err = s.codexThreadCall(call, *cfg, native, env, method)
 	}
 	if err != nil {
 		return errors.Join(err, write(nil))
@@ -599,7 +599,7 @@ func (s *ChatService) unarchiveProviderSession(ctx context.Context, id string) (
 	call, cancel := context.WithTimeout(ctx, 25*time.Second)
 	defer cancel()
 	if _, status := locateCodexRollout(call, codexHome(env, home), native.ResumeCursor.ThreadID); status == "archived" {
-		if err := codexThreadRequest(call, *cfg, native.CWD, env, "thread/unarchive", native.ResumeCursor.ThreadID); err != nil {
+		if err := s.codexThreadCall(call, *cfg, native, env, "thread/unarchive"); err != nil {
 			return c.ChatSessionAccess{}, err
 		}
 	}

@@ -690,9 +690,6 @@ func (t Translator) ChatSideAskInSide() string {
 func (t Translator) ChatSideEmpty() string {
 	return catalog.Format(t.Locale, "chat.side.empty", map[string]any{})
 }
-func (t Translator) ChatSideExpired() string {
-	return catalog.Format(t.Locale, "chat.side.expired", map[string]any{})
-}
 func (t Translator) ChatSideListTitle() string {
 	return catalog.Format(t.Locale, "chat.side.listTitle", map[string]any{})
 }
@@ -714,14 +711,8 @@ func (t Translator) ChatSideQuestionOnly() string {
 func (t Translator) ChatSideRecentlyClosed() string {
 	return catalog.Format(t.Locale, "chat.side.recentlyClosed", map[string]any{})
 }
-func (t Translator) ChatSideStartNew() string {
-	return catalog.Format(t.Locale, "chat.side.startNew", map[string]any{})
-}
 func (t Translator) ChatSideStarting() string {
 	return catalog.Format(t.Locale, "chat.side.starting", map[string]any{})
-}
-func (t Translator) ChatSideTemporary() string {
-	return catalog.Format(t.Locale, "chat.side.temporary", map[string]any{})
 }
 func (t Translator) ChatSideTitle() string {
 	return catalog.Format(t.Locale, "chat.side.title", map[string]any{})

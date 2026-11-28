@@ -10,10 +10,6 @@ import (
 // RecoverStartup pauses queued work without authorizing execution. Only local
 // projections are reconciled here; SSH Hosts own their own recovery boundary.
 func (service *ChatService) RecoverStartup() error {
-	// The app-server processes that held temporary side chats did not survive.
-	if err := service.storage.expireTemporarySideChats(); err != nil {
-		return err
-	}
 	projects, err := service.storage.ListProjects()
 	if err != nil {
 		return err

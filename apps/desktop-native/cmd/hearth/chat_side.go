@@ -226,7 +226,6 @@ func (d *desktop) sideChatContent(ctx *n.Context, tab *c.SideChatTab) {
 		})
 		return
 	}
-	parent := d.chat.views[tab.ParentThreadID]
 	frame := n.Column(ctx).Key(tab.ThreadID).Fill().MinWidth(0).MinHeight(0).Background(t.Tokens.Color("background"))
 	if d.elementShortcut(frame, shortcuts.ChatFocus) && !ctx.ShortcutRepeated() {
 		view.focusComposer = true
@@ -269,22 +268,9 @@ func (d *desktop) sideChatContent(ctx *n.Context, tab *c.SideChatTab) {
 						d.chatWriterNotice(ctx.Key("writer-notice"), view)
 						return
 					}
-					notice := func(key, text string) {
-						n.Text(ctx.Key(key), text).Wrap().PaddingX(4).PaddingY(6).TextColor(t.Tokens.Color("muted-foreground")).Role(n.RoleStatus)
-					}
-					switch view.snapshot.Thread.SideMode {
-					case c.ChatSideModeQuestion:
-						notice("question-only", tr.ChatSideQuestionOnly())
-					case c.ChatSideModeTemporary:
-						notice("temporary", tr.ChatSideTemporary())
-					case c.ChatSideModeExpired:
-						// Like Codex, an expired temporary side chat stays readable and
-						// the question continues in a new one.
-						notice("expired", tr.ChatSideExpired())
-						if t.Button(ctx.Key("start-new"), u.ButtonOptions{Label: tr.ChatSideStartNew(), Variant: u.ButtonSecondary, Disabled: !d.canOpenSideChat(parent)}).Clicked() {
-							d.openNewSideChat(parent, "")
-						}
-						return
+					if view.snapshot.Thread.SideMode == c.ChatSideModeQuestion {
+						n.Text(ctx.Key("question-only"), tr.ChatSideQuestionOnly()).Wrap().PaddingX(4).PaddingY(6).
+							TextColor(t.Tokens.Color("muted-foreground")).Role(n.RoleStatus)
 					}
 					d.chatComposerSurface(ctx.Key("chat-composer"), view, focused || view.focusComposer)
 				})

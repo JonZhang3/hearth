@@ -1218,9 +1218,6 @@
       "listTitle": "側聊",
       "recentlyClosed": "最近關閉",
       "questionOnly": "無法啟動側聊工作階段，此側聊只能問答，不能修改檔案。",
-      "temporary": "臨時側聊，Hearth 重新啟動或閒置一小時後失效。",
-      "expired": "這個臨時側聊已失效，新建一個側聊繼續。",
-      "startNew": "新建側聊",
       "askInSide": "在側聊中提問",
       "unread": "新回覆"
     }

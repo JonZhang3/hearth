@@ -51,6 +51,8 @@ type ChatService struct {
 	// sideSummaries holds the last side chat summary each parent presented,
 	// keyed by side chat Thread ID, so streaming does not republish parents.
 	sideSummaries sync.Map
+	// codexHosts are the shared Codex app-servers, one per account.
+	codexHosts codexHosts
 }
 
 func NewChatService(storage *SQLiteStorage, sessions *SessionSnapshotStore, events *RuntimeEventBus, registry *ProviderRegistryState, resources *WorktreeResources) *ChatService {

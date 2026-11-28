@@ -3,6 +3,7 @@ package codex
 import (
 	"context"
 	"errors"
+	"maps"
 	"path/filepath"
 
 	"github.com/JonZhang3/hearth/internal/contracts"
@@ -17,6 +18,39 @@ type ThreadOptions struct {
 	Ephemeral                        bool
 	RuntimeMode                      string
 	Selection                        *contracts.ModelSelection
+	// Config adds this thread's own settings, such as its MCP servers, as
+	// dotted override keys. A shared app-server gives each thread its own.
+	Config map[string]any
+	// Tools are client-implemented tools a new thread offers, grouped so
+	// their names cannot collide with Codex's own. Codex stores them with
+	// the thread, so resumed and forked threads keep them.
+	Tools []DynamicToolNamespace
+}
+
+// DynamicToolNamespace groups function tools the client answers through
+// item/tool/call, which names the namespace and the tool.
+type DynamicToolNamespace struct {
+	Name, Description string
+	Tools             []DynamicTool
+}
+
+// DynamicTool is one function tool of a DynamicToolNamespace.
+type DynamicTool struct {
+	Name        string
+	Description string
+	InputSchema map[string]any
+}
+
+func dynamicToolSpecs(namespaces []DynamicToolNamespace) []map[string]any {
+	specs := make([]map[string]any, 0, len(namespaces))
+	for _, namespace := range namespaces {
+		tools := make([]map[string]any, 0, len(namespace.Tools))
+		for _, tool := range namespace.Tools {
+			tools = append(tools, map[string]any{"type": "function", "name": tool.Name, "description": tool.Description, "inputSchema": tool.InputSchema})
+		}
+		specs = append(specs, map[string]any{"type": "namespace", "name": namespace.Name, "description": namespace.Description, "tools": tools})
+	}
+	return specs
 }
 
 type ThreadResult struct {
@@ -126,6 +160,7 @@ func (c *Client) OpenThread(ctx context.Context, options ThreadOptions) (ThreadR
 		config["model_reasoning_effort"] = effort
 		delete(params, "effort")
 	}
+	maps.Copy(config, options.Config)
 	params["config"] = config
 	method := "thread/start"
 	if options.ForkID != "" {
@@ -141,6 +176,8 @@ func (c *Client) OpenThread(ctx context.Context, options ThreadOptions) (ThreadR
 		method = "thread/resume"
 		params["threadId"] = options.ResumeID
 		params["excludeTurns"] = true
+	} else if len(options.Tools) > 0 {
+		params["dynamicTools"] = dynamicToolSpecs(options.Tools)
 	}
 	if err := c.Request(ctx, method, params, &result); err != nil {
 		return result, err
@@ -155,14 +192,16 @@ func (c *Client) OpenThread(ctx context.Context, options ThreadOptions) (ThreadR
 type SideForkOptions struct {
 	ThreadID, CWD, RuntimeMode string
 	Selection                  *contracts.ModelSelection
+	// Config adds the fork's own settings, as ThreadOptions.Config does.
+	Config map[string]any
 	// Policy is the side conversation's developer instructions; Boundary
 	// marks where inherited history ends, as Codex's own /side does.
 	Policy, Boundary string
 }
 
-// ForkSide forks an ephemeral side conversation, as Codex's /side does when a
-// side chat cannot be kept. The fork lives only in this app-server: it has no
-// rollout to resume, so later turns start on it directly.
+// ForkSide forks a persistent side conversation attached to its source, as
+// Codex's own side chats are. It must run in the app-server that loaded the
+// source thread, which then also holds the fork.
 func (c *Client) ForkSide(ctx context.Context, options SideForkOptions) (ThreadResult, error) {
 	var result ThreadResult
 	if !filepath.IsAbs(options.CWD) || options.ThreadID == "" {
@@ -180,8 +219,9 @@ func (c *Client) ForkSide(ctx context.Context, options SideForkOptions) (ThreadR
 		config["model_reasoning_effort"] = effort
 		delete(params, "effort")
 	}
+	maps.Copy(config, options.Config)
 	params["config"] = config
-	params["cwd"], params["threadId"], params["ephemeral"], params["excludeTurns"] = options.CWD, options.ThreadID, true, true
+	params["cwd"], params["threadId"], params["attachToSource"], params["excludeTurns"] = options.CWD, options.ThreadID, true, true
 	params["developerInstructions"] = options.Policy
 	if err := c.Request(ctx, "thread/fork", params, &result); err != nil {
 		return result, err

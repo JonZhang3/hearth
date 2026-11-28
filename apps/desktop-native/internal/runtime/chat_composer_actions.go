@@ -16,112 +16,75 @@ import (
 	"github.com/google/uuid"
 )
 
+// composerCodexSession is one composer action's use of the account's shared
+// app-server, which also runs the Chat's Turns. A thread it loaded stays
+// loaded there for the Chat's next Turn.
 type composerCodexSession struct {
 	*codex.Client
-	release func()
+	host *codexHost
+	// ephemeral is a thread opened only for this action, dropped on Close.
+	ephemeral string
 }
 
 func (session *composerCodexSession) Close() {
-	session.Client.Close()
-	session.release()
+	if session.ephemeral != "" {
+		session.host.unload(session.ephemeral)
+	}
+	session.host.release()
 }
 
-// Only the same local Codex execution context used for Chat can run these actions.
+// Subscribe receives the events of a thread this action works on. It fails
+// while a Turn of the Chat owns them.
+func (session *composerCodexSession) Subscribe(thread string) (*codex.Subscription, error) {
+	return session.host.host.Subscribe(thread)
+}
+
+// composerCodexClient acquires the Chat's account app-server for a composer
+// action. With resume it loads the Chat's own thread there and returns its
+// ID; with managed and no resume it opens a throwaway thread carrying the
+// Chat's MCP servers, whose ID it returns.
 func (service *ChatService) composerCodexClient(ctx context.Context, thread c.ChatThread, resume, managed bool) (*composerCodexSession, string, error) {
-	if resume {
-		// Another app-server is about to load this thread.
-		service.releaseIdleProvider(thread.ID)
-	}
 	notReady := func() (*composerCodexSession, string, error) {
 		return nil, "", sshPromptError("PROVIDER_NOT_READY", "The selected Chat provider is unavailable for this action.")
 	}
-	if service.registry == nil || thread.ProviderInstanceID == nil || thread.ModelID == nil {
-		return notReady()
-	}
-	config, err := service.registry.Config(*thread.ProviderInstanceID)
+	target, err := service.resolveChatLaunch(thread)
 	if err != nil {
+		var runtimeErr *c.RuntimeError
+		if errors.As(err, &runtimeErr) {
+			return notReady()
+		}
 		return nil, "", err
 	}
-	if config == nil || !config.Enabled || config.Kind != "codex" {
-		return notReady()
-	}
-	worktree, err := service.storage.GetWorktree(thread.WorktreeID)
-	if err != nil {
-		return nil, "", err
-	}
-	binding, err := service.storage.ResolveWorktreeBinding(thread.WorktreeID)
-	if err != nil {
-		return nil, "", err
-	}
-	if worktree == nil || worktree.Availability != "available" || binding == nil || binding.Host.Kind != "local" {
+	if target.config.Kind != "codex" {
 		return notReady()
 	}
 	var cursor string
 	if resume {
-		session, err := service.storage.readChatNativeSession(thread.ID)
-		if err != nil {
-			return nil, "", err
-		}
-		if session == nil || session.ProviderInstanceID != config.InstanceID || session.Provider != "codex" ||
-			!equalChatAccounts(session.ProviderAccountID, thread.ProviderAccountID) || session.CWD != worktree.Path || session.ResumeCursor == nil || session.ResumeCursor.ThreadID == "" {
+		native := target.native
+		if native == nil || native.ResumeCursor == nil || native.ResumeCursor.ThreadID == "" {
 			return notReady()
 		}
-		cursor = session.ResumeCursor.ThreadID
+		cursor = native.ResumeCursor.ThreadID
 	}
-	owned, env, _, err := service.chatLaunchEnvironment(thread, *config, worktree.Path)
+	launch := codexHostLaunch{config: target.config, usageConfig: target.usageConfig, usageAccount: target.usageAccount, env: target.env, home: target.home}
+	host, err := service.acquireCodexHost(ctx, launch)
 	if err != nil {
 		return nil, "", err
 	}
-	config = &owned
-
-	launch := mcpLaunch{cleanup: func() {}}
-	if managed {
-		launch, err = service.mcp.prepareLaunch(ctx, *config, worktree.Path, env, nil)
-		if err != nil {
-			return nil, "", err
-		}
+	session := &composerCodexSession{Client: host.host.Client(), host: host}
+	if !resume && !managed {
+		return session, "", nil
 	}
-	entries := probeEnvironmentEntries(env)
-	var client *codex.Client
-	err = providers.LaunchProviderProcess(config.BinaryPath, worktree.Path, entries, func(binary string) error {
-		client, err = codex.Start(binary, worktree.Path, entries, launch.codex)
-		return err
-	})
+	options := codex.ThreadOptions{CWD: target.worktree.Path, ResumeID: cursor, RuntimeMode: thread.RuntimeMode, Selection: target.selection, Ephemeral: !resume}
+	opened, err := service.openCodexThread(ctx, host, launch, options)
 	if err != nil {
-		launch.cleanup()
-		return nil, "", err
-	}
-	session := &composerCodexSession{client, launch.cleanup}
-	stop := context.AfterFunc(ctx, session.Close)
-	defer stop()
-	if err := client.Initialize(ctx); err != nil {
 		session.Close()
 		return nil, "", err
 	}
-	if err := launch.verifyCodex(ctx, client, worktree.Path); err != nil {
-		session.Close()
-		return nil, "", err
+	if !resume {
+		session.ephemeral = opened.Thread.ID
 	}
-
-	if resume {
-		registry, err := service.registry.Capture()
-		if err != nil {
-			session.Close()
-			return nil, "", err
-		}
-		selection := registry.ResolveOperationalSelection(c.ModelSelection{InstanceID: config.InstanceID, Model: *thread.ModelID, Options: thread.ModelOptions})
-		if selection == nil {
-			session.Close()
-			return notReady()
-		}
-		opened, err := client.OpenThread(ctx, codex.ThreadOptions{CWD: worktree.Path, ResumeID: cursor, RuntimeMode: thread.RuntimeMode, Selection: selection})
-		if err != nil {
-			session.Close()
-			return nil, "", err
-		}
-		cursor = opened.Thread.ID
-	}
-	return session, cursor, nil
+	return session, opened.Thread.ID, nil
 }
 
 func composerMCPState(status string) string {
@@ -231,12 +194,18 @@ func (service *ChatService) composerMCPStatus(ctx context.Context, id string) ([
 			return listCodexComposerMCP(ctx, client, session.ThreadID())
 		}
 	}
-	client, _, err := service.composerCodexClient(ctx, snapshot.Thread, false, true)
+	// The Chat's own thread carries its MCP servers once it has one.
+	native, err := service.storage.readChatNativeSession(id)
+	if err != nil {
+		return nil, err
+	}
+	resume := native != nil && native.ResumeCursor != nil && native.ResumeCursor.ThreadID != ""
+	client, loaded, err := service.composerCodexClient(ctx, snapshot.Thread, resume, true)
 	if err != nil {
 		return nil, err
 	}
 	defer client.Close()
-	return listCodexComposerMCP(ctx, client.Client, "")
+	return listCodexComposerMCP(ctx, client.Client, loaded)
 }
 
 func listCodexComposerMCP(ctx context.Context, client *codex.Client, threadID string) ([]c.ChatComposerMCPServer, error) {
@@ -399,14 +368,20 @@ func (service *ChatService) runComposerCompaction(ctx context.Context, thread c.
 		return err
 	}
 	defer client.Close()
+	events, err := client.Subscribe(id)
+	if err != nil {
+		return err
+	}
+	defer events.Close()
 	if err := client.Request(ctx, "thread/compact/start", map[string]string{"threadId": id}, nil); err != nil {
 		return err
 	}
+	compacted := false
 	for {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case event, ok := <-client.Events():
+		case event, ok := <-events.Events():
 			if !ok {
 				return errors.New("Codex disconnected during compaction")
 			}
@@ -421,11 +396,13 @@ func (service *ChatService) runComposerCompaction(ctx context.Context, thread c.
 			if json.Unmarshal(event.Params, &body) != nil || body.ThreadID != id {
 				continue
 			}
+			// Compaction runs as a turn of its own. Settle when it ends, so the
+			// Chat's next Turn does not start while it still runs.
 			if event.Method == "item/completed" && body.Item.Type == "contextCompaction" {
-				return nil
+				compacted = true
 			}
 			if event.Method == "turn/completed" {
-				if body.Turn.Status == "completed" {
+				if compacted || body.Turn.Status == "completed" {
 					return nil
 				}
 				return errors.New("Codex context compaction " + body.Turn.Status)

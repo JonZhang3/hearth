@@ -28,8 +28,11 @@ type mcpLaunch struct {
 	openCodeAgent *openCodeAgentBinding
 	arguments     []string
 	codex         []string
-	cleanup       func()
-	expected      map[string]mcpLaunchEndpoint
+	// codexConfig holds the same overrides as codex, keyed for a thread's
+	// config in a shared app-server.
+	codexConfig map[string]any
+	cleanup     func()
+	expected    map[string]mcpLaunchEndpoint
 }
 
 type mcpLaunchEndpoint struct {
@@ -37,19 +40,44 @@ type mcpLaunchEndpoint struct {
 	enabled bool
 }
 
-func (launch mcpLaunch) verifyCodex(ctx context.Context, client *codex.Client, cwd string) error {
-	if len(launch.expected) == 0 {
-		return nil
-	}
-	var result struct {
-		Config struct {
-			Servers mcpEntries `json:"mcp_servers"`
+// verifyCodexThread checks that a thread in a shared app-server sees the MCP
+// servers this launch configured for it: each enabled or disabled as
+// expected, and each managed one at its Hearth proxy endpoint.
+func (launch mcpLaunch) verifyCodexThread(ctx context.Context, client *codex.Client, thread string) error {
+	for _, alias := range slices.Sorted(maps.Keys(launch.expected)) {
+		expected := launch.expected[alias]
+		var page struct {
+			Data []struct {
+				Name          string
+				HTTPOrigin    *string `json:"httpOrigin"`
+				RuntimeStatus *string `json:"runtimeStatus"`
+			}
+		}
+		if err := client.Request(ctx, "mcpServerStatus/list", map[string]string{"threadId": thread, "serverName": alias, "detail": "toolsAndAuthOnly"}, &page); err != nil {
+			return mcpError("MCP_INTERFACE_UNAVAILABLE")
+		}
+		found := false
+		for _, row := range page.Data {
+			if row.Name != alias {
+				continue
+			}
+			found = true
+			disabled := row.RuntimeStatus != nil && *row.RuntimeStatus == "disabled"
+			if disabled == expected.enabled {
+				return mcpError("MCP_INTERFACE_UNAVAILABLE")
+			}
+			if expected.address != "" {
+				address, err := url.Parse(expected.address)
+				if err != nil || row.HTTPOrigin == nil || *row.HTTPOrigin != address.Scheme+"://"+address.Host {
+					return mcpError("MCP_INTERFACE_UNAVAILABLE")
+				}
+			}
+		}
+		if !found {
+			return mcpError("MCP_INTERFACE_UNAVAILABLE")
 		}
 	}
-	if err := client.Request(ctx, "config/read", map[string]string{"cwd": cwd}, &result); err != nil {
-		return mcpError("MCP_INTERFACE_UNAVAILABLE")
-	}
-	return launch.verifyEndpoints(result.Config.Servers)
+	return nil
 }
 
 func (launch mcpLaunch) verifyEndpoints(servers mcpEntries) error {
@@ -152,13 +180,19 @@ func (s *McpSettings) prepareLaunch(parent context.Context, cfg c.ProviderInstan
 	case "codex":
 		for _, record := range records {
 			item := bindings[record.Name]
+			if launch.codexConfig == nil {
+				launch.codexConfig = map[string]any{}
+			}
 			if names[item.name] {
 				launch.codex = append(launch.codex, "mcp_servers."+item.name+".enabled=false")
+				launch.codexConfig["mcp_servers."+item.name+".enabled"] = false
 				launch.expected[item.name] = mcpLaunchEndpoint{}
 			}
-			launch.expected[item.alias] = mcpLaunchEndpoint{item.address, record.Providers[cfg.InstanceID]}
+			enabled := record.Providers[cfg.InstanceID]
+			launch.expected[item.alias] = mcpLaunchEndpoint{item.address, enabled}
 			launch.codex = append(launch.codex, fmt.Sprintf("mcp_servers.%s={enabled=%t,url=%s,http_headers={Authorization=%s}}",
-				item.alias, record.Providers[cfg.InstanceID], mcpJSON(item.address), mcpJSON("Bearer "+item.secret)))
+				item.alias, enabled, mcpJSON(item.address), mcpJSON("Bearer "+item.secret)))
+			launch.codexConfig["mcp_servers."+item.alias] = map[string]any{"enabled": enabled, "url": item.address, "http_headers": map[string]string{"Authorization": "Bearer " + item.secret}}
 		}
 	case "claude":
 		servers := map[string]any{}

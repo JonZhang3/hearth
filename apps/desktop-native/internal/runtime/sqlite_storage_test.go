@@ -4654,39 +4654,6 @@ func TestDetachedSideChatOutlivesItsParent(t *testing.T) {
 	}
 }
 
-// A temporary Codex side chat lives only in the process that forked it. After
-// a restart it must refuse new messages instead of starting a session that
-// has none of its parent's context.
-func TestTemporarySideChatExpiresWithItsProcess(t *testing.T) {
-	storage, _ := sqliteFixture(t)
-	seedSQLiteWorktrees(t, storage, "owner")
-	sessions, err := NewSessionSnapshotStore(storage, func(err error) { t.Error(err) })
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = sessions.Close() }()
-	bus, _ := NewRuntimeEventBus("side-expiry")
-	service := NewChatService(storage, sessions, bus, nil, NewWorktreeResources())
-	provider, model := "codex", "gpt"
-	seedSQLiteThread(t, storage, "owner", "parent", map[string]any{"messageCount": 2, "createdBy": "user"})
-	seedSQLiteThread(t, storage, "owner", "side", map[string]any{"createdBy": c.ChatCreatedBySide, "parentThreadId": "parent", "sideMode": c.ChatSideModeTemporary, "providerInstanceId": provider, "modelId": model, "nextOrdinal": 1})
-	if err := service.RecoverStartup(); err != nil {
-		t.Fatal(err)
-	}
-	side, err := storage.ReadChatSnapshot("side", 1, nil)
-	if err != nil || side.Thread.SideMode != c.ChatSideModeExpired {
-		t.Fatalf("a restart left the temporary side chat usable: %+v, %v", side.Thread.SideMode, err)
-	}
-	_, err = service.StartTurn(c.ChatSendInput{CommandID: "command", ThreadID: "side", MessageID: "message", Content: "still there?", CreatedAt: chatNow()})
-	var failure *c.RuntimeError
-	if !errors.As(err, &failure) || failure.Code != "CHAT_SIDE_EXPIRED" {
-		t.Fatalf("an expired side chat accepted a message: %v", err)
-	}
-	if sqliteCount(t, storage, `SELECT COUNT(*) FROM chat_messages WHERE thread_id='side'`) != 0 {
-		t.Fatal("the refused message was recorded")
-	}
-}
-
 // A delayed editor save or cancellation must not erase another writer's newer edit or the ordinary Composer draft.
 func TestChatEditDraftStaleWriterPreservesBothDrafts(t *testing.T) {
 	storage, _ := sqliteFixture(t)

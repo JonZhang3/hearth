@@ -303,15 +303,22 @@ func (service *ChatService) branchEditedMessage(ctx context.Context, input chatE
 		}
 		return service.commitEditedVersion(ctx, thread, *message, session, child.ID, input)
 	}
-	client, _, err := service.composerCodexClient(ctx, thread, false, false)
+	selection := session.ModelSelection
+	if selection == nil {
+		return nil, errors.New("Chat edit model is unavailable")
+	}
+	target, err := service.resolveChatLaunch(thread)
 	if err != nil {
 		return nil, err
 	}
-	selection := session.ModelSelection
-	if selection == nil {
-		client.Close()
-		return nil, errors.New("Chat edit model is unavailable")
+	// Fork in the account's shared app-server, which may have the source
+	// loaded, and keep the version loaded there with its own MCP servers.
+	launch := codexHostLaunch{config: target.config, usageConfig: target.usageConfig, usageAccount: target.usageAccount, env: target.env, home: target.home}
+	host, err := service.acquireCodexHost(ctx, launch)
+	if err != nil {
+		return nil, err
 	}
+	defer host.release()
 	options := codex.ThreadOptions{CWD: worktree.Path, RuntimeMode: thread.RuntimeMode, Selection: selection}
 	if boundary.Kind == "before-turn" {
 		options.ForkID, options.BeforeTurnID = boundary.SessionID, boundary.NativeID
@@ -319,10 +326,7 @@ func (service *ChatService) branchEditedMessage(ctx context.Context, input chatE
 	if boundary.Kind == "through-turn" {
 		options.ForkID, options.LastTurnID = boundary.SessionID, boundary.NativeID
 	}
-	requestAbort := context.AfterFunc(ctx, client.Close)
-	opened, err := client.OpenThread(ctx, options)
-	requestAbort()
-	client.Close()
+	opened, err := service.openCodexThread(ctx, host, launch, options)
 	if err != nil {
 		return nil, err
 	}

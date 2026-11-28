@@ -355,12 +355,20 @@ func (service *ChatService) projectProviderTurn(execution *chatExecution, provid
 					thread.Usage, _ = json.Marshal(value)
 				}
 			}
-		case "item/commandExecution/requestApproval", "item/fileChange/requestApproval", "item/tool/requestUserInput", "provider.question", "provider.approval":
+		case "item/commandExecution/requestApproval", "item/fileChange/requestApproval", "item/tool/requestUserInput", "provider.question", "provider.approval", "mcpServer/elicitation/request":
 			// Retain the full request scope. The UI must interpret all advertised
 			// choices rather than replace this with a generic allow button.
 			payload := map[string]any{}
 			if err := json.Unmarshal(event.Params, &payload); err != nil {
 				return err
+			}
+			if event.Method == "mcpServer/elicitation/request" {
+				// An MCP server asks for consent, such as running one of its tools.
+				var choices []any
+				for _, choice := range codex.ElicitationChoices(event.Params) {
+					choices = append(choices, choice)
+				}
+				payload["availableDecisions"] = choices
 			}
 			kind := "approval"
 			if event.Method == "item/tool/requestUserInput" || event.Method == "provider.question" {
