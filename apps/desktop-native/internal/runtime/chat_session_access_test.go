@@ -969,3 +969,71 @@ done
 	}
 	fresh.release()
 }
+
+// An app-server serving many Chats unloads the threads they stopped using.
+// Unloading one while its Turn runs would cut that Turn off, and keeping its
+// MCP bindings after it is gone would leave Hearth's proxy open to nobody's
+// thread. The next use must load the thread again rather than assume it.
+func TestIdleCodexThreadUnloadsOnlyOutsideItsTurns(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the stand-in app-server uses a POSIX shell")
+	}
+	t.Parallel()
+	root := t.TempDir()
+	binary := filepath.Join(root, "codex")
+	requests := filepath.Join(root, "requests")
+	fixture := `#!/bin/sh
+while IFS= read -r line; do
+	case "$line" in
+		*'"id":'*)
+			printf '%s\n' "$line" >> "` + requests + `"
+			id=${line#*'"id":'}
+			id=${id%%,*}
+			printf '{"id":%s,"result":{}}\n' "$id";;
+	esac
+done
+`
+	if err := os.WriteFile(binary, []byte(fixture), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	service := &ChatService{resources: NewWorktreeResources()}
+	t.Cleanup(service.shutdownCodexHosts)
+	config := c.ProviderInstanceConfig{InstanceID: "codex", Kind: "codex", Enabled: true, BinaryPath: binary}
+	launch := codexHostLaunch{config: config, usageConfig: config, env: map[string]string{"CODEX_HOME": filepath.Join(root, "codex-home"), "PATH": os.Getenv("PATH")}, home: root}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	host, err := service.acquireCodexHost(ctx, launch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer host.release()
+	host.mu.Lock()
+	host.threadTTL = 50 * time.Millisecond
+	host.mu.Unlock()
+	var released atomic.Bool
+	host.markLoaded("thread", func() { released.Store(true) })
+	turn, err := host.host.Subscribe("thread")
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(300 * time.Millisecond)
+	if loaded, _ := host.use(ctx, "thread"); !loaded || released.Load() {
+		t.Fatal("a thread was unloaded while its Turn ran")
+	}
+	turn.Close()
+	host.touch("thread")
+	deadline := time.Now().Add(5 * time.Second)
+	for !released.Load() && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if !released.Load() {
+		t.Fatal("an idle thread kept its MCP bindings")
+	}
+	if loaded, _ := host.use(ctx, "thread"); loaded {
+		t.Fatal("the next use assumed an unloaded thread was still loaded")
+	}
+	sent, _ := os.ReadFile(requests)
+	if !strings.Contains(string(sent), `"method":"thread/unsubscribe"`) || !strings.Contains(string(sent), `"threadId":"thread"`) {
+		t.Fatalf("the app-server was not told to drop the thread: %s", sent)
+	}
+}

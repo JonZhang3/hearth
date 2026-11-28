@@ -10,10 +10,7 @@ import (
 func sessionFixture(t *testing.T, thread string) (*Client, *Session) {
 	t.Helper()
 	client := fixture(t)
-	session, err := NewSession(client, thread)
-	if err != nil {
-		t.Fatal(err)
-	}
+	session := newSession(client, thread)
 	t.Cleanup(session.Close)
 	return client, session
 }

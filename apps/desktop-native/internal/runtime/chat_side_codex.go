@@ -35,7 +35,7 @@ func (service *ChatService) createCodexSideChat(ctx context.Context, parent c.Ch
 		return nil, err
 	}
 	client := host.host.Client()
-	forked, err := client.ForkSide(ctx, codex.SideForkOptions{ThreadID: source.Thread.ID, CWD: cwd, RuntimeMode: parent.RuntimeMode, Selection: native.ModelSelection, Config: mcp.codexConfig, Policy: sideChatPolicy, Boundary: sideChatBoundary})
+	forked, err := client.ForkSide(ctx, codex.SideForkOptions{ThreadID: source.Thread.ID, CWD: cwd, RuntimeMode: parent.RuntimeMode, Selection: native.ModelSelection, Config: codexThreadConfig(mcp), Policy: sideChatPolicy, Boundary: sideChatBoundary})
 	if err != nil {
 		mcp.cleanup()
 		return nil, err

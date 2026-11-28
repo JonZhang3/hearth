@@ -35,9 +35,11 @@ type worktreeProcess struct {
 }
 
 // observeProcess records a local process until its owner releases it. PTYs can
-// provide their PID once the underlying process starts after attach.
+// provide their PID once the underlying process starts after attach. A process
+// without a Worktree, such as an app-server Chats of several Worktrees share,
+// is counted in Hearth's own usage as a group of its own.
 func (r *WorktreeResources) observeProcess(worktree, kind, label string, pid func() int) func() {
-	if r == nil || worktree == "" {
+	if r == nil {
 		return func() {}
 	}
 	r.mu.Lock()

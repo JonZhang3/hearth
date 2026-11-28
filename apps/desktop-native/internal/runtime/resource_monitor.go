@@ -3,6 +3,7 @@ package runtime
 import (
 	"cmp"
 	"context"
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
@@ -292,7 +293,12 @@ func (m *ResourceMonitor) summarize(at time.Time, rows []processes.Sample, proje
 	}
 	pinned := make(map[*worktreeProcess]resourceProcessIdentity, len(after))
 	for pid, owner := range after {
-		sum, active := worktrees[owner.worktree], local[owner.worktree]
+		// A shared registration counts toward Hearth's own usage.
+		sharedSource := owner.worktree == ""
+		sum, active := worktrees[owner.worktree], sharedSource || local[owner.worktree]
+		if sum == nil {
+			sum = &resourceSum{}
+		}
 		row, exists := byPID[pid]
 		identity := resourceProcessIdentity{pid, row.StartedAt}
 		previous, known := m.pinned[owner]
@@ -333,6 +339,7 @@ func (m *ResourceMonitor) summarize(at time.Time, rows []processes.Sample, proje
 	var sharedSum resourceSum
 	var mainUsage, otherUsage resourceSum
 	sources := make(map[*worktreeProcess]*resourceSum)
+	sharedSources := make(map[*worktreeProcess]*resourceSum)
 	type pendingProcess struct {
 		pid   int
 		owner resourceProcessOwner
@@ -354,7 +361,7 @@ func (m *ResourceMonitor) summarize(at time.Time, rows []processes.Sample, proje
 			claimed[current.pid] = true
 			identity := resourceProcessIdentity{row.PID, row.StartedAt}
 			effective := current.owner
-			if _, root := explicit[row.PID]; !root && effective.count && effective.worktree == "" {
+			if _, root := explicit[row.PID]; !root && effective.count && effective.worktree == "" && effective.source == nil {
 				if previous, retained := m.assigned[identity]; retained && previous.retainsDetachedProcess() {
 					effective = resourceProcessOwner{}
 					if local[previous.worktree] {
@@ -373,9 +380,17 @@ func (m *ResourceMonitor) summarize(at time.Time, rows []processes.Sample, proje
 				}
 				if effective.worktree == "" {
 					sharedSum.add(usage)
-					if row.PID == m.desktopPID {
+					switch {
+					case effective.source != nil:
+						group := sharedSources[effective.source]
+						if group == nil {
+							group = &resourceSum{}
+							sharedSources[effective.source] = group
+						}
+						group.add(usage)
+					case row.PID == m.desktopPID:
 						mainUsage.add(usage)
-					} else {
+					default:
 						otherUsage.add(usage)
 					}
 				} else {
@@ -412,6 +427,12 @@ func (m *ResourceMonitor) summarize(at time.Time, rows []processes.Sample, proje
 		c.ResourceUsageGroup{ID: "main", Kind: "main", ResourceUsage: mainUsage.usage()},
 		c.ResourceUsageGroup{ID: "other", Kind: "other", ResourceUsage: otherUsage.usage()},
 	)
+	orderedShared := slices.SortedFunc(maps.Keys(sharedSources), func(a, b *worktreeProcess) int { return cmp.Compare(a.sequence, b.sequence) })
+	for _, source := range orderedShared {
+		snapshot.SharedGroups = append(snapshot.SharedGroups, c.ResourceUsageGroup{
+			ID: strconv.FormatUint(source.sequence, 10), Kind: source.kind, Label: source.label, ResourceUsage: sharedSources[source].usage(),
+		})
+	}
 	orderedSources := make([]*worktreeProcess, 0, len(sources))
 	for source := range sources {
 		orderedSources = append(orderedSources, source)

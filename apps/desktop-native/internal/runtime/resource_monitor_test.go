@@ -94,6 +94,44 @@ func TestResourceMonitorKeepsWorktreeProcessesOutOfSharedTotals(t *testing.T) {
 	requireResourceMetric(t, "shared memory after PTY exit", final.Shared.Memory, 45)
 }
 
+// Chats of several Worktrees share one Codex app-server. Its usage, with the
+// commands and MCP servers it starts, belongs to Hearth as a whole: counting it
+// in one Worktree would charge that Worktree for the others' work, and leaving
+// it out would understate Hearth's total.
+func TestResourceMonitorCountsASharedAppServerOnceOutsideWorktrees(t *testing.T) {
+	t.Parallel()
+	projects := []c.ProjectWithWorktrees{{Worktrees: []c.Worktree{{ID: "first"}, {ID: "second"}}}}
+	owners := NewWorktreeResources()
+	defer owners.observeProcess("", "chat", "Codex", func() int { return 50 })()
+	m := &ResourceMonitor{instance: "isolated", platform: "darwin", desktopPID: 10, runtimePID: 20}
+	rows := []processes.Sample{
+		resourceSample(10, 1, "desktop", 0, 10),
+		resourceSample(20, 10, "runtime", 0, 20),
+		resourceSample(50, 20, "app-server", 0, 50),
+		resourceSample(51, 50, "shell-command", 0, 51),
+	}
+	roots := owners.processRoots()
+	at := time.Now()
+	for round := range 2 {
+		snapshot := m.summarize(at.Add(time.Duration(round)*5*time.Second), rows, projects, roots, roots, nil, nil)
+		requireResourceMetric(t, "first Worktree memory", snapshot.Worktrees[0].Memory, 0)
+		requireResourceMetric(t, "second Worktree memory", snapshot.Worktrees[1].Memory, 0)
+		requireResourceMetric(t, "Hearth memory", snapshot.Shared.Memory, 131)
+		requireResourceMetric(t, "total memory", snapshot.Total.Memory, 131)
+		var group *c.ResourceUsageGroup
+		for i := range snapshot.SharedGroups {
+			if snapshot.SharedGroups[i].Label == "Codex" {
+				group = &snapshot.SharedGroups[i]
+			}
+		}
+		if group == nil {
+			t.Fatalf("round %d: the shared app-server has no group: %+v", round, snapshot.SharedGroups)
+		}
+		requireResourceMetric(t, "app-server group memory", group.Memory, 101)
+		requireResourceMetric(t, "other Hearth memory", snapshot.SharedGroups[1].Memory, 20)
+	}
+}
+
 func TestResourceMonitorKeepsLastGoodValuesAndRebuildsCPUBaseline(t *testing.T) {
 	t.Parallel()
 	m := &ResourceMonitor{instance: "isolated", platform: "linux", runtimePID: 20, ctx: t.Context()}

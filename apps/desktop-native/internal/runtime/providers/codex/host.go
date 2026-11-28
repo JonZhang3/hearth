@@ -105,6 +105,14 @@ func (h *Host) Subscribe(thread string) (*Subscription, error) {
 	return s, nil
 }
 
+// Owned reports whether a Chat's operation currently receives the thread's
+// events, as a running Turn does.
+func (h *Host) Owned(thread string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.owners[thread] != nil
+}
+
 func (h *Host) route() {
 	sweep := time.NewTicker(max(h.pendingTTL/4, 10*time.Millisecond))
 	defer sweep.Stop()

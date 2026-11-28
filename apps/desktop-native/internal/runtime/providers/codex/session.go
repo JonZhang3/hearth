@@ -46,14 +46,6 @@ type submission struct {
 	stop           *stopOperation
 }
 
-// NewSession transfers exclusive consumption of Client.Events to this owner.
-func NewSession(client *Client, threadID string) (*Session, error) {
-	if client == nil || threadID == "" {
-		return nil, errors.New("client and Provider thread identity required")
-	}
-	return newSession(client, threadID), nil
-}
-
 func newSession(client sessionTransport, threadID string) *Session {
 	s := &Session{client: client, threadID: threadID, events: make(chan Message, 256), done: make(chan struct{})}
 	go s.pump()
