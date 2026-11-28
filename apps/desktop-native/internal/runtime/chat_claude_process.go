@@ -36,7 +36,9 @@ func claudePermissionMode(thread c.ChatThread) (string, error) {
 	return mode, nil
 }
 
-// claudeLaunchEnvironment adds what every Hearth Claude session relies on.
+// claudeLaunchEnvironment adds what every Hearth Claude process relies on,
+// including compaction and control-only probes, so all of them report the
+// same entrypoint.
 func claudeLaunchEnvironment(env map[string]string) {
 	env["CLAUDE_CODE_ENTRYPOINT"] = "hearth"
 	env["CLAUDE_CODE_ENABLE_TODO_TOOLS"] = "1"

@@ -158,6 +158,7 @@ func composerProviderMCPStatus(ctx context.Context, cfg c.ProviderInstanceConfig
 		}
 	case "claude":
 		var status struct{ MCPServers []server }
+		claudeLaunchEnvironment(env)
 		err := readClaudeControl(ctx, cfg, providers.ProbeCommandOptions{Cwd: cwd, Kind: cfg.Kind, Env: probeEnvironmentEntries(env)}, "mcp_status", &status)
 		if err != nil {
 			return nil, err
@@ -508,6 +509,7 @@ func compactProviderSession(ctx context.Context, cfg c.ProviderInstanceConfig, e
 	args := append([]string{}, cfg.LaunchArgs...)
 	switch cfg.Kind {
 	case "claude":
+		claudeLaunchEnvironment(env)
 		args = append(args, "--resume", cursor, "--print", "--verbose", "--input-format", "stream-json", "--output-format", "stream-json", "--allowedTools", "")
 	case "pi":
 		args = append(args, "--mode", "rpc", "--session", cursor)

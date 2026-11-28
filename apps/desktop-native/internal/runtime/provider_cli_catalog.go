@@ -74,6 +74,9 @@ func NewNativeCatalogProbe(config c.ProviderInstanceConfig, home, cwd string, en
 				env["PI_CODING_AGENT_DIR"] = ExpandProviderHome(agentDir, home, cwd)
 				env["PI_SKIP_VERSION_CHECK"] = "1"
 			}
+			if config.Kind == "claude" {
+				claudeLaunchEnvironment(env)
+			}
 			options := providers.ProbeCommandOptions{Cwd: cwd, Env: probeEnvironmentEntries(env), Kind: config.Kind}
 			if config.Kind == "opencode" && config.ServerURL != nil && *config.ServerURL != "" {
 				snapshot.Installed = true

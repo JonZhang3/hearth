@@ -171,6 +171,7 @@ func (s *SkillCatalog) nativeComposerResources(parent context.Context, cfg c.Pro
 	defer cancel()
 	var resources []c.ChatResource
 	if cfg.Kind == "claude" {
+		claudeLaunchEnvironment(env)
 		init, err := readClaudeInitialization(ctx, cfg, providers.ProbeCommandOptions{Cwd: cwd, Kind: cfg.Kind, Env: probeEnvironmentEntries(env)})
 		if err != nil {
 			return nil, err
