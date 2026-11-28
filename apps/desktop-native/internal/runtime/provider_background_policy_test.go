@@ -13,6 +13,7 @@ import (
 // Periodic CLI probes may run only while fresh UI demand and host constraints
 // permit them. Client clocks cannot extend a lease and hidden UI revokes demand.
 func TestProviderBackgroundLeaseAndHostConstraints(t *testing.T) {
+	t.Parallel()
 	now := time.Unix(1000, 0)
 	policy := NewProviderBackgroundPolicy(func() time.Time { return now })
 	if policy.ShouldRefresh() {
@@ -68,6 +69,7 @@ func TestProviderBackgroundLeaseAndHostConstraints(t *testing.T) {
 // Startup must not launch all CLIs at once or probe an adapter replaced while a
 // previous CLI is pending. Stop must revoke admitted work before it can commit.
 func TestProviderBackgroundStartupSerialAndStop(t *testing.T) {
+	t.Parallel()
 	var stopped atomic.Bool
 	entered := make(chan string, 4)
 	release := make(chan struct{})
@@ -137,6 +139,7 @@ func TestProviderBackgroundStartupSerialAndStop(t *testing.T) {
 // Periodic work must not start OpenCode's service for inventory. Lack of UI
 // demand suppresses readiness probes but does not disable opted-in release checks.
 func TestProviderBackgroundPeriodicKeepsIndependentReleaseChecks(t *testing.T) {
+	t.Parallel()
 	policy := NewProviderBackgroundPolicy(nil)
 	begun := make(chan string, 8)
 	maintenance := make(chan struct{}, 8)
@@ -209,6 +212,7 @@ func TestProviderBackgroundPeriodicKeepsIndependentReleaseChecks(t *testing.T) {
 // usage observes the same validated lease after readiness policy has applied it;
 // a usage failure does not roll back that already-applied readiness lease.
 func TestProviderBackgroundRoutingPreservesUsageOwnership(t *testing.T) {
+	t.Parallel()
 	policy := NewProviderBackgroundPolicy(nil)
 	started := false
 	received := make(chan c.ProviderBackgroundActivity, 2)

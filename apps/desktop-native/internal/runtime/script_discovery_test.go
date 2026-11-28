@@ -15,6 +15,7 @@ import (
 // Discovery must return launchers with the correct Worktree-relative ownership,
 // without evaluating project scripts or shell expressions during inspection.
 func TestScriptDiscoveryKeepsCommandsAsData(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	files := map[string]string{
 		"package.json":              `{"packageManager":"bun@1.3.0","workspaces":["packages/*"],"scripts":{"build":"touch MUST_NOT_RUN"}}`,
@@ -51,6 +52,7 @@ func TestScriptDiscoveryKeepsCommandsAsData(t *testing.T) {
 // A project cannot use configuration discovery to read outside its Worktree or
 // expand XML entities; overlarge documents must be reported rather than parsed.
 func TestScriptDiscoveryPreservesReadBoundaries(t *testing.T) {
+	t.Parallel()
 	root, outside := t.TempDir(), t.TempDir()
 	if err := os.WriteFile(filepath.Join(outside, "package.json"), []byte(`{"scripts":{"outside":"echo secret"}}`), 0600); err != nil {
 		t.Fatal(err)
@@ -78,6 +80,7 @@ func TestScriptDiscoveryPreservesReadBoundaries(t *testing.T) {
 }
 
 func TestScriptDiscoveryPreservesDirectoryGlobstarRules(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	for _, dir := range []string{"generated", "generated/nested", "other"} {
 		folder := filepath.Join(root, dir)
@@ -117,6 +120,7 @@ func TestScriptDiscoveryPreservesDirectoryGlobstarRules(t *testing.T) {
 // Tool-specific launchers must keep their working directory and required input
 // when users select and save a command in the Add Command dialog.
 func TestScriptDiscoveryPreservesEcosystemLaunchers(t *testing.T) {
+	t.Parallel()
 	root := scriptDiscoveryEcosystemFixture(t)
 	for _, platform := range []string{"darwin", "windows"} {
 		t.Run(platform, func(t *testing.T) {
@@ -244,6 +248,7 @@ func scriptDiscoveryEcosystemFixture(t testing.TB) string {
 
 // An abandoned scan must not publish candidates for a Worktree the user left.
 func TestScriptDiscoveryCancellationReturnsNoResult(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	result, err := DiscoverScriptCommands(ctx, t.TempDir())

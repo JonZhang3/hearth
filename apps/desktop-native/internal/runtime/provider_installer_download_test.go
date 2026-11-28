@@ -18,6 +18,7 @@ import (
 // No partial, oversized, failed or stalled download may become executable script
 // bytes. A compressed response must be limited after decoding as well as by header.
 func TestInstallerDownloadRejectsIncompleteAndOversizedPayloads(t *testing.T) {
+	t.Parallel()
 	var compressed bytes.Buffer
 	writer := gzip.NewWriter(&compressed)
 	_, _ = writer.Write(bytes.Repeat([]byte("x"), providerInstallerDownloadLimit+1))
@@ -60,6 +61,7 @@ func TestInstallerDownloadRejectsIncompleteAndOversizedPayloads(t *testing.T) {
 // A complete redirect/gzip response must preserve its bytes. Fetch's null-body
 // responses are distinct from an ordinary 200 response containing an empty script.
 func TestInstallerDownloadPreservesCompleteResponseSemantics(t *testing.T) {
+	t.Parallel()
 	payload := []byte("#!/bin/sh\nprintf 'fixture only'\n")
 	var compressed bytes.Buffer
 	writer := gzip.NewWriter(&compressed)
@@ -102,6 +104,7 @@ func TestInstallerDownloadPreservesCompleteResponseSemantics(t *testing.T) {
 // Failed downloads cannot start even a correctly resolved interpreter. Complete
 // downloads reach stdin unchanged through the real owned native execution path.
 func TestNativeInstallerStartsOnlyAfterCompleteDownload(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows installer process adapter remains pending")
 	}

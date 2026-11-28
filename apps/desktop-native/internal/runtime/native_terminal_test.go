@@ -30,6 +30,7 @@ func (f *terminalLaunchFixture) ProcessID() int        { return int(f.pid.Load()
 func (f *terminalLaunchFixture) Done() <-chan struct{} { return f.done }
 
 func TestNativeTerminalRetirementWaitsForLaunchOutcome(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		term := &terminalLaunchFixture{done: make(chan struct{})}
 		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
@@ -54,6 +55,7 @@ func TestNativeTerminalRetirementWaitsForLaunchOutcome(t *testing.T) {
 }
 
 func TestNativeTerminalLinkDoesNotOpenUnsafeTargets(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main"), 0600); err != nil {
 		t.Fatal(err)
@@ -77,6 +79,7 @@ func TestNativeTerminalLinkDoesNotOpenUnsafeTargets(t *testing.T) {
 }
 
 func TestNativeTerminalExternalFileGrantStaysWithTheExactFileAndTab(t *testing.T) {
+	t.Parallel()
 	dir, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -128,6 +131,7 @@ func TestNativeTerminalExternalFileGrantStaysWithTheExactFileAndTab(t *testing.T
 }
 
 func TestNativeTerminalFrameDeliversFinalBytesBeforeExit(t *testing.T) {
+	t.Parallel()
 	data := bytes.Repeat([]byte("0123456789\x1b[31m"), 55000)
 	state := NativeTerminalFrameState{pending: c.NativeTerminalFrame{Data: data, Rows: 31, Cols: 90, Exited: true, ExitCode: 7}}
 	var received []byte
@@ -536,6 +540,7 @@ exec /bin/sleep 60
 }
 
 func TestNativeTerminalResumeUsesExactProviderSession(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ kind, flag string }{
 		{"codex", "resume"}, {"claude", "--resume"}, {"opencode", "--session"},
 	} {
@@ -573,6 +578,7 @@ func TestNativeTerminalResumeUsesExactProviderSession(t *testing.T) {
 }
 
 func TestNativeTerminalBatchPersistsOnlyConfirmedRetirements(t *testing.T) {
+	t.Parallel()
 	store, _ := sqliteFixture(t)
 	seedSQLiteWorktrees(t, store, "batch-worktree")
 	const created = "2026-01-01T00:00:00.000Z"
@@ -684,6 +690,7 @@ func TestNativeTerminalBatchPersistsOnlyConfirmedRetirements(t *testing.T) {
 // A confirmed Chat link authorizes the inspected file, never a replacement
 // installed under the same name while the user is deciding.
 func TestChatExternalFileGrantRequiresUnchangedFile(t *testing.T) {
+	t.Parallel()
 	store, _ := sqliteFixture(t)
 	seedSQLiteWorktrees(t, store)
 	sqliteExec(t, store, "DELETE FROM project_host_bindings WHERE id='binding'")

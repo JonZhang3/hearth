@@ -20,6 +20,7 @@ func bundledCatalogFixture() []BundledPluginFile {
 // Stable component identity must remain unambiguous; malformed bundles must not
 // redirect component lookup outside their own root or omit the invoked resource.
 func TestBundledPluginCatalogRejectsUnsafeOrAmbiguousOwnership(t *testing.T) {
+	t.Parallel()
 	for _, path := range []string{"/plugin/plugin.json", "C:/plugin/plugin.json", "plugin/../outside", "plugin\\outside", "plugin//skills/a", "plugin/skills/./a", "plugin/unsupported"} {
 		files := append(bundledCatalogFixture(), BundledPluginFile{Path: path, Content: "invalid"})
 		if _, err := NewBundledPluginCatalog(files); err == nil {
@@ -43,6 +44,7 @@ func TestBundledPluginCatalogRejectsUnsafeOrAmbiguousOwnership(t *testing.T) {
 // Catalog reads must resolve current per-owner policy and never expose mutable
 // shared manifest data to a caller changing UI/resource metadata.
 func TestBundledPluginCatalogUsesLivePolicyAndStableMetadata(t *testing.T) {
+	t.Parallel()
 	files := bundledCatalogFixture()
 	catalog, err := NewBundledPluginCatalog(files)
 	if err != nil {
@@ -81,6 +83,7 @@ func TestBundledPluginCatalogUsesLivePolicyAndStableMetadata(t *testing.T) {
 // Quoted examples, code and generated resource text are not user authorization
 // to run a plugin. Only an explicit invocation in the original prompt can expand it.
 func TestPluginExpansionRequiresOriginalUserInvocation(t *testing.T) {
+	t.Parallel()
 	catalog, err := NewBundledPluginCatalog(bundledCatalogFixture())
 	if err != nil {
 		t.Fatal(err)
@@ -113,6 +116,7 @@ func TestPluginExpansionRequiresOriginalUserInvocation(t *testing.T) {
 // A queued selection must obey current policy; stable component identities must
 // be validated even after the same plugin has already appeared in the call list.
 func TestPluginExpansionRechecksPolicyAndComponentOwnership(t *testing.T) {
+	t.Parallel()
 	catalog, err := NewBundledPluginCatalog(bundledCatalogFixture())
 	if err != nil {
 		t.Fatal(err)
@@ -143,6 +147,7 @@ func TestPluginExpansionRechecksPolicyAndComponentOwnership(t *testing.T) {
 // Existing CLI sessions own their snapshot paths. Upgrades must create a new
 // snapshot without rewriting old instructions; tampering must fail closed.
 func TestPluginSnapshotsPreserveSessionsAndRejectModifiedResources(t *testing.T) {
+	t.Parallel()
 	files := bundledCatalogFixture()
 	files = append(files, BundledPluginFile{Path: "plugin/icon.png", Content: "AAEC/w=="})
 	catalog, err := NewBundledPluginCatalog(files)
@@ -189,6 +194,7 @@ func TestPluginSnapshotsPreserveSessionsAndRejectModifiedResources(t *testing.T)
 
 // Providers must receive the same Skill resource the catalog advertises.
 func TestPluginCatalogMaterializesAdvertisedSkills(t *testing.T) {
+	t.Parallel()
 	catalog, err := NewBundledPluginCatalog(bundledCatalogFixture())
 	if err != nil {
 		t.Fatal(err)
@@ -224,6 +230,7 @@ func TestPluginCatalogMaterializesAdvertisedSkills(t *testing.T) {
 // Resource discovery must respect the requesting desktop's live policy, so the
 // Composer cannot offer another desktop's disabled skill or lose stable ownership.
 func TestPluginResourcesRespectDesktopPolicyAndOwnership(t *testing.T) {
+	t.Parallel()
 	catalog, err := NewBundledPluginCatalog(bundledCatalogFixture())
 	if err != nil {
 		t.Fatal(err)
@@ -264,6 +271,7 @@ func TestPluginResourcesRespectDesktopPolicyAndOwnership(t *testing.T) {
 // Local preference updates must persist before publishing a new desktop policy;
 // failures and unknown IDs must not advertise completion or overwrite relay state.
 func TestPluginSettingsPreserveLocalAndRemotePolicyOwnership(t *testing.T) {
+	t.Parallel()
 	catalog, err := NewBundledPluginCatalog(bundledCatalogFixture())
 	if err != nil {
 		t.Fatal(err)
@@ -323,6 +331,7 @@ func TestPluginSettingsPreserveLocalAndRemotePolicyOwnership(t *testing.T) {
 // Concurrent settings requests must not lose another plugin's disabled choice or
 // publish duplicate revisions when a policy snapshot is read during a save.
 func TestPluginSettingsSerializeConcurrentChoices(t *testing.T) {
+	t.Parallel()
 	files := bundledCatalogFixture()
 	for _, file := range bundledCatalogFixture() {
 		files = append(files, BundledPluginFile{Path: strings.ReplaceAll(file.Path, "plugin/", "other/"), Content: strings.ReplaceAll(file.Content, "plugin", "other")})

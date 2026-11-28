@@ -33,6 +33,7 @@ func targetServiceRequest(t *testing.T, method string, input any) c.Request {
 }
 
 func TestSSHTargetRemovalRestoresProfileWhenAuthorizationCleanupFails(t *testing.T) {
+	t.Parallel()
 	storage, _ := sqliteFixture(t)
 	manager := NewSSHTargetManager(storage)
 	identity := "/original/key"
@@ -92,6 +93,7 @@ func TestSSHTargetRemovalRestoresProfileWhenAuthorizationCleanupFails(t *testing
 }
 
 func TestSSHTargetMutationGuardsPreventWritesAndConfigImports(t *testing.T) {
+	t.Parallel()
 	storage, _ := sqliteFixture(t)
 	manager := NewSSHTargetManager(storage)
 	target, err := manager.Add(c.SSHTargetFields{Label: "Original", Source: "manual", Host: "host.invalid", Port: 22, Username: "user"})
@@ -140,6 +142,7 @@ func TestSSHTargetMutationGuardsPreventWritesAndConfigImports(t *testing.T) {
 }
 
 func TestSSHTargetRPCRejectsMalformedSelectionBeforeLifecycleEffects(t *testing.T) {
+	t.Parallel()
 	storage, _ := sqliteFixture(t)
 	manager := NewSSHTargetManager(storage)
 	lifecycle := &targetLifecycleFixture{idle: func(string) error { t.Fatal("invalid request reached lifecycle"); return nil }, connection: func(string) error { t.Fatal("invalid request reached connection"); return nil }, forget: func(string) error { t.Fatal("invalid request reached cleanup"); return nil }}
@@ -163,6 +166,7 @@ func TestSSHTargetRPCRejectsMalformedSelectionBeforeLifecycleEffects(t *testing.
 // A restart after remote installation must preserve enough information to revoke
 // exactly the interrupted key, without enabling it or accepting another profile's ID.
 func TestSSHPasswordlessInterruptedAuthorizationRecovery(t *testing.T) {
+	t.Parallel()
 	storage, _ := sqliteFixture(t)
 	targets := NewSSHTargetManager(storage)
 	target, err := targets.Add(c.SSHTargetFields{Label: "Host", Host: "isolated.invalid", Username: "owner", Port: 22, Source: "manual"})
@@ -197,6 +201,7 @@ func TestSSHPasswordlessInterruptedAuthorizationRecovery(t *testing.T) {
 // A damaged public-key sidecar must not change the key that gets installed, and
 // replacing a private key must not transfer an existing remote authorization.
 func TestSSHPasswordlessKeyOwnershipSurvivesRetry(t *testing.T) {
+	t.Parallel()
 	if FindSystemSSH() == "" {
 		t.Skip("system OpenSSH unavailable")
 	}

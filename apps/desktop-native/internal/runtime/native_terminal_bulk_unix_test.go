@@ -15,6 +15,7 @@ import (
 )
 
 func TestTerminalRetirementKeepsASurvivingJobInAnotherProcessGroup(t *testing.T) {
+	t.Parallel()
 	switch os.Args[len(os.Args)-1] {
 	case "pty-session-leader":
 		job := exec.Command(os.Args[0], "-test.run=^TestTerminalRetirementKeepsASurvivingJobInAnotherProcessGroup$", "--", "pty-session-job")

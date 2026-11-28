@@ -13,6 +13,7 @@ import (
 )
 
 func TestRuntimeCancelsAbandonedMarkdownDownloadWithoutStoppingOtherWork(t *testing.T) {
+	t.Parallel()
 	requests := strings.NewReader(
 		"{\"kind\":\"request\",\"id\":\"save\",\"method\":\"chat.draft.update\"}\n" +
 			"{\"kind\":\"request\",\"id\":\"image\",\"method\":\"" + contracts.MarkdownImageOpenMethod + "\"}\n" +
@@ -61,6 +62,7 @@ func TestRuntimeCancelsAbandonedMarkdownDownloadWithoutStoppingOtherWork(t *test
 // A slow operation in one Worktree must not prevent another Chat's save, and
 // EOF must drain both accepted operations before Runtime shutdown completes.
 func TestRuntimeIndependentRequestsAndDrain(t *testing.T) {
+	t.Parallel()
 	input, send := io.Pipe()
 	output, receive := io.Pipe()
 	defer func() { _ = input.Close() }()
@@ -140,6 +142,7 @@ func TestRuntimeIndependentRequestsAndDrain(t *testing.T) {
 // Main-owned termination must cancel active operations even when stdin remains
 // open; waiting for another request cannot strand the supervised child.
 func TestRuntimeTerminationCancelsActiveWork(t *testing.T) {
+	t.Parallel()
 	input, send := io.Pipe()
 	defer func() { _ = send.Close() }()
 	ctx, cancel := context.WithCancel(context.Background())
@@ -186,6 +189,7 @@ func (w *stalledOutput) Write(p []byte) (int, error) {
 // A desktop that stops reading stdout cannot prevent Main from terminating its
 // Runtime. The worker must release ownership even if Write cannot be interrupted.
 func TestRuntimeTerminationWithStalledOutput(t *testing.T) {
+	t.Parallel()
 	input, send := io.Pipe()
 	defer func() { _ = send.Close() }()
 	output := &stalledOutput{started: make(chan struct{}), release: make(chan struct{})}
@@ -218,6 +222,7 @@ func TestRuntimeTerminationWithStalledOutput(t *testing.T) {
 // EOF cannot discard invalidations produced by an accepted persistence request;
 // the transport must drain events and responses without closing the shared bus.
 func TestRuntimeEventTransportDrainsAcceptedInvalidations(t *testing.T) {
+	t.Parallel()
 	bus, _ := NewRuntimeEventBus("drain-runtime")
 	defer bus.Close()
 	otherConsumer := bus.Subscribe()

@@ -59,6 +59,7 @@ func mcpFixtureCall(t *testing.T, s *McpSettings, method string, input map[strin
 // A stale editor must not replace another tool's newer configuration or erase
 // user fields belonging to unrelated MCPs in the same file.
 func TestMcpSettingsRejectsStaleEditorWithoutChangingProviderConfig(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	s := mcpFixture(t, home, c.ProviderInstanceConfig{Kind: "pi", InstanceID: "pi", DisplayName: "Pi", Enabled: true, BinaryPath: "pi"})
 	target := filepath.Join(home, ".pi", "agent", "mcp.json")
@@ -96,6 +97,7 @@ func TestMcpSettingsRejectsStaleEditorWithoutChangingProviderConfig(t *testing.T
 // Another local agent cannot use a leaked route, reuse an upstream session ID,
 // or replay a tool request after the server asks for authentication.
 func TestManagedMcpProxyEnforcesBindingAndDoesNotReplayTools(t *testing.T) {
+	t.Parallel()
 	var calls atomic.Int32
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method {
@@ -165,6 +167,7 @@ func TestManagedMcpProxyEnforcesBindingAndDoesNotReplayTools(t *testing.T) {
 }
 
 func TestNativeMcpInstalledProviderMutations(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"codex", "claude", "opencode", "pi"} {
 		t.Run(kind, func(t *testing.T) {
 			binary := os.Getenv("HEARTH_TEST_MCP_" + strings.ToUpper(kind))
@@ -212,6 +215,7 @@ func TestNativeMcpInstalledProviderMutations(t *testing.T) {
 // The callback state rejects a forged browser callback without consuming the
 // pending authorization. Only its first valid callback can exchange a code.
 func TestManagedMcpCallbackRejectsInvalidStateWithoutConsumingFlow(t *testing.T) {
+	t.Parallel()
 	s := mcpFixture(t, t.TempDir())
 	server := newMcpOAuthFixture(t)
 	defer server.Close()
@@ -234,6 +238,7 @@ func TestManagedMcpCallbackRejectsInvalidStateWithoutConsumingFlow(t *testing.T)
 // Recover a grouped edit after a process restart. The saved Provider must not
 // be written again, and the conflicting member only resumes at its owned revision.
 func TestMcpPartialEditRetriesOnlyOutstandingProvidersAfterRestart(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	firstDir, secondDir := filepath.Join(home, "first"), filepath.Join(home, "second")
 	for _, dir := range []string{firstDir, secondDir} {
@@ -290,6 +295,7 @@ func TestMcpPartialEditRetriesOnlyOutstandingProvidersAfterRestart(t *testing.T)
 // Codex must load the process-scoped alias and must not use the retained native
 // entry. Query its actual MCP tool list through the installed App Server.
 func TestManagedMcpInstalledCodexUsesScopedAlias(t *testing.T) {
+	t.Parallel()
 	binary := os.Getenv("HEARTH_TEST_MCP_CODEX")
 	if binary == "" {
 		t.Skip("installed CLI check is opt-in")

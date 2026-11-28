@@ -28,6 +28,7 @@ func awaitSSH(t *testing.T, future <-chan SSHAnswerResult) SSHAnswerResult {
 }
 
 func TestSSHPromptGenerationAndScopeOwnership(t *testing.T) {
+	t.Parallel()
 	bus, _ := NewRuntimeEventBus("ssh-test")
 	defer bus.Close()
 	manager := NewSSHPromptManager(bus)
@@ -65,6 +66,7 @@ func TestSSHPromptGenerationAndScopeOwnership(t *testing.T) {
 }
 
 func TestSSHPromptReentrantAnswerClosesBeforeResult(t *testing.T) {
+	t.Parallel()
 	bus, _ := NewRuntimeEventBus("ssh-test")
 	defer bus.Close()
 	manager := NewSSHPromptManager(bus)
@@ -98,6 +100,7 @@ func TestSSHPromptReentrantAnswerClosesBeforeResult(t *testing.T) {
 }
 
 func TestSSHPromptLimitTimeoutAndShutdownReleaseAllWaiters(t *testing.T) {
+	t.Parallel()
 	bus, _ := NewRuntimeEventBus("ssh-test")
 	defer bus.Close()
 	manager := NewSSHPromptManager(bus)
@@ -132,6 +135,7 @@ func TestSSHPromptLimitTimeoutAndShutdownReleaseAllWaiters(t *testing.T) {
 }
 
 func TestSSHPromptConcurrentAnswerAndDetachSettleExactlyOnce(t *testing.T) {
+	t.Parallel()
 	bus, _ := NewRuntimeEventBus("ssh-test")
 	defer bus.Close()
 	manager := NewSSHPromptManager(bus)

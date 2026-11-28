@@ -20,6 +20,7 @@ import (
 )
 
 func TestSSHAskpassChild(t *testing.T) {
+	t.Parallel()
 	if os.Args[len(os.Args)-1] != "ssh-askpass-child" {
 		return
 	}
@@ -33,6 +34,7 @@ func TestSSHAskpassChild(t *testing.T) {
 // Credentials belong to one live transport; failed commands must not cause a
 // later channel to silently reuse rejected credentials.
 func TestOpenSSHSecretOwnership(t *testing.T) {
+	t.Parallel()
 	var cache openSSHSecrets
 	ctx := context.Background()
 	password := SSHQuestion{Kind: "password", Message: "Password:"}
@@ -81,6 +83,7 @@ func TestOpenSSHSecretOwnership(t *testing.T) {
 // A local caller without this child's token must never display authentication or
 // receive credentials; the real helper process must preserve the accepted value.
 func TestSSHAskpassAuthenticatesLoopbackRequestsAndNativeChild(t *testing.T) {
+	t.Parallel()
 	var calls atomic.Int32
 	server, err := StartSSHAskpassServer(func(ctx context.Context, question SSHQuestion) (string, error) {
 		calls.Add(1)
@@ -116,6 +119,7 @@ func TestSSHAskpassAuthenticatesLoopbackRequestsAndNativeChild(t *testing.T) {
 }
 
 func TestSSHAskpassRequiresFingerprintAndPreservesPromptKind(t *testing.T) {
+	t.Parallel()
 	request := func(hint, prompt string) []byte { return []byte("token\n" + hint + "\n" + prompt + "\x00") }
 	if _, err := ParseSSHAskpassRequest(request("confirm", "Trust host?"), "token", ""); err == nil {
 		t.Fatal("host trust prompt accepted without server fingerprint")
@@ -136,6 +140,7 @@ func TestSSHAskpassRequiresFingerprintAndPreservesPromptKind(t *testing.T) {
 }
 
 func TestSSHAskpassShutdownClosesPendingSocketsAndCancelsOwner(t *testing.T) {
+	t.Parallel()
 	entered := make(chan struct{})
 	finished := make(chan struct{})
 	server, err := StartSSHAskpassServer(func(ctx context.Context, _ SSHQuestion) (string, error) {
@@ -179,6 +184,7 @@ func TestSSHAskpassShutdownClosesPendingSocketsAndCancelsOwner(t *testing.T) {
 // EOF is not evidence of success: a remote process can close stdout and then
 // fail. Consumers must receive the eventual failure, not commit a successful job.
 func TestOpenSSHChannelEOFAwaitsExit(t *testing.T) {
+	t.Parallel()
 	reader, writer, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)
@@ -204,6 +210,7 @@ func TestOpenSSHChannelEOFAwaitsExit(t *testing.T) {
 // Exercise real process start, pipe draining, exit, and transport ownership
 // without DNS, a remote host, or a Provider request.
 func TestOpenSSHTransportLocalProcessLifecycle(t *testing.T) {
+	t.Parallel()
 	if FindSystemSSH() == "" {
 		t.Skip("system OpenSSH unavailable")
 	}
@@ -255,6 +262,7 @@ func TestOpenSSHTransportLocalProcessLifecycle(t *testing.T) {
 }
 
 func TestOpenSSHTrustIdentifiesPromptedHost(t *testing.T) {
+	t.Parallel()
 	message := "The authenticity of host '[jump.example]:2222' can't be established.\nED25519 key fingerprint is SHA256:Abc123.\nContinue connecting (yes/no)?"
 	prompt, err := ParseSSHAskpassRequest([]byte("token\nconfirm\n"+message+"\x00"), "token", "")
 	if err != nil || prompt.Message != message || prompt.Algorithm == nil || *prompt.Algorithm != "ED25519" || prompt.Fingerprint == nil || *prompt.Fingerprint != "SHA256:Abc123" {
@@ -263,6 +271,7 @@ func TestOpenSSHTrustIdentifiesPromptedHost(t *testing.T) {
 }
 
 func TestOpenSSHRetryReplacesRejectedAnswer(t *testing.T) {
+	t.Parallel()
 	var cache openSSHSecrets
 	q := SSHQuestion{Kind: "password", Message: "Password:"}
 	next := "wrong"
@@ -280,6 +289,7 @@ func TestOpenSSHRetryReplacesRejectedAnswer(t *testing.T) {
 // a one-time code asks once. Losing that sign-in must end the connection rather
 // than let a later channel sign in again on its own.
 func TestOpenSSHChannelsShareOneSignIn(t *testing.T) {
+	t.Parallel()
 	if os.Getenv("HEARTH_RUN_NATIVE_RUNTIME_TESTS") != "1" || runtime.GOOS == "windows" {
 		t.Skip("set HEARTH_RUN_NATIVE_RUNTIME_TESTS=1 to run against a loopback sshd")
 	}

@@ -12,6 +12,7 @@ import (
 // A queued invocation belongs to the desktop that created it, not the desktop
 // that later drains the queue; use that owner's newest policy at dispatch time.
 func TestPluginPoliciesKeepQueuedInvocationOwnership(t *testing.T) {
+	t.Parallel()
 	state := NewPluginPolicyState([]string{"plugin"}, func() []string { return []string{} }, true)
 	a, err := state.WithPolicy(context.Background(), c.PluginPolicy{Owner: "a", Revision: 1, Disabled: []string{}})
 	if err != nil {
@@ -54,6 +55,7 @@ func TestPluginPoliciesKeepQueuedInvocationOwnership(t *testing.T) {
 // Policy context must remain isolated across asynchronous work. Sync cannot
 // overwrite shared local preferences, and a restarted relay starts fail-closed.
 func TestPluginPolicyAsyncIsolationAndRestart(t *testing.T) {
+	t.Parallel()
 	local := []string{"local-disabled"}
 	state := NewPluginPolicyState([]string{"plugin"}, func() []string { return local }, false)
 	a, _ := state.WithPolicy(context.Background(), c.PluginPolicy{Owner: "a", Revision: 0, Disabled: []string{}})
@@ -100,6 +102,7 @@ func TestPluginPolicyAsyncIsolationAndRestart(t *testing.T) {
 // Incoming policy affects only its dispatched operation. Explicit sync updates
 // that owner's queued work without enabling policy-free requests on the relay.
 func TestPluginPolicyRequestScopeAndSync(t *testing.T) {
+	t.Parallel()
 	state := NewPluginPolicyState([]string{"plugin"}, func() []string { return nil }, true)
 	request := c.Request{Method: "fixture.bind", PluginPolicy: json.RawMessage(`{"owner":"desktop","revision":1,"disabled":[]}`)}
 	result, err := state.Handle(context.Background(), request, func(ctx context.Context, _ c.Request) (any, error) {

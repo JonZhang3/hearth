@@ -16,6 +16,7 @@ func sshTrustWire(algorithm string) []byte {
 	return wire
 }
 func TestSSHHostTrustCannotDowngradeChangedOrRevokedKeys(t *testing.T) {
+	t.Parallel()
 	wire := sshTrustWire("ssh-ed25519")
 	key, err := DescribeSSHHostKey(&c.SSHResolvedConfig{Hostname: "host", Port: 22}, wire)
 	if err != nil {
@@ -48,6 +49,7 @@ func TestSSHHostTrustCannotDowngradeChangedOrRevokedKeys(t *testing.T) {
 	}
 }
 func TestSSHConfirmationIsPrivateHashedAndSeparateFromUserTrust(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	userPath := filepath.Join(root, "user_known_hosts")
 	original := "# user's unchanged trust file\n"
@@ -94,6 +96,7 @@ func TestSSHConfirmationIsPrivateHashedAndSeparateFromUserTrust(t *testing.T) {
 	}
 }
 func TestSSHKnownHostsReadFailuresDoNotBecomeUnknownTrust(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	path := filepath.Join(root, "large")
 	file, err := os.Create(path)

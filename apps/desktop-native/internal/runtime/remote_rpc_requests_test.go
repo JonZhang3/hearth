@@ -53,6 +53,7 @@ func assertRemoteReceipt(t *testing.T, err error, id string) {
 // A canceled request may have committed remotely. Send cancellation once, retain
 // its receipt and ignore a late response; never silently retry the operation.
 func TestRemoteRPCCancellationPreservesUnknownOutcome(t *testing.T) {
+	t.Parallel()
 	owner, _, peer := remoteTestOwner(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
@@ -85,6 +86,7 @@ func TestRemoteRPCCancellationPreservesUnknownOutcome(t *testing.T) {
 }
 
 func TestCanceledWorktreePreviewClosesLateRelayGrant(t *testing.T) {
+	t.Parallel()
 	local, peer := net.Pipe()
 	defer func() { _ = peer.Close() }()
 	client := NewRemoteRPCClient(local, NativeRemoteRPCCodec{}, time.Second)
@@ -124,6 +126,7 @@ func TestCanceledWorktreePreviewClosesLateRelayGrant(t *testing.T) {
 // Channel loss must reject every admitted operation with its own receipt,
 // independent of the socket error; an unsubmitted canceled call is distinguishable.
 func TestRemoteRPCDisconnectAndPreCanceledRequests(t *testing.T) {
+	t.Parallel()
 	owner, link, peer := remoteTestOwner(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -147,6 +150,7 @@ func TestRemoteRPCDisconnectAndPreCanceledRequests(t *testing.T) {
 // Host failures carry recovery details; malformed responses must not settle the
 // wrong operation, and a result must still pass the method-specific decoder.
 func TestRemoteRPCResponseContractAndTimeout(t *testing.T) {
+	t.Parallel()
 	owner, _, peer := remoteTestOwner(t)
 	done := make(chan error, 1)
 	go func() {
@@ -183,6 +187,7 @@ func TestRemoteRPCResponseContractAndTimeout(t *testing.T) {
 // A slow host must not allow unbounded pending operations. Reject new work
 // before sending it, then release every admitted caller on channel loss.
 func TestRemoteRPCPendingLimitAndInvalidOptions(t *testing.T) {
+	t.Parallel()
 	sent := make(chan c.Request, 128)
 	owner := NewRemoteRPCRequests(remoteTestCodec{}, func(context.Context) error { return nil }, func(value any) error {
 		if request, ok := value.(c.Request); ok {
@@ -235,6 +240,7 @@ func TestRemoteRPCPendingLimitAndInvalidOptions(t *testing.T) {
 // when local Providers share the same instance IDs. Compatibility failures must
 // stop routing before any remote request or local fallback can execute.
 func TestRemoteProviderReadsPreserveHostAndReceipt(t *testing.T) {
+	t.Parallel()
 	local, peer := net.Pipe()
 	defer func() { _ = peer.Close() }()
 	client := NewRemoteRPCClient(local, NativeRemoteRPCCodec{}, time.Second)
@@ -394,6 +400,7 @@ func TestRemoteProviderReadsPreserveHostAndReceipt(t *testing.T) {
 // Untrusted clone URLs must not admit Git helper/option/password injection or
 // derive a checkout name that can escape its explicitly selected parent.
 func TestRemoteProjectCloneAdmission(t *testing.T) {
+	t.Parallel()
 	for _, remote := range []string{"?", "#", "--upload-pack=evil", "ext::sh -c evil", "https://user:password@example.test/repo.git", "https://example.test/%2e%2e.git", "git@example.test:../CON.git", "https://example.test/repo%2foutside.git"} {
 		if _, err := c.ProjectCloneDirectory(remote); err == nil {
 			t.Fatalf("unsafe remote accepted: %q", remote)
@@ -418,6 +425,7 @@ func TestRemoteProjectCloneAdmission(t *testing.T) {
 // Reconnecting after a crash must not repeat a side effect whose result was not
 // recorded; completed operations must return their original response unchanged.
 func TestRemoteOperationReceiptsSurviveRestart(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "receipts.sqlite")
 	store, err := OpenRemoteOperationStore(path)
 	if err != nil {

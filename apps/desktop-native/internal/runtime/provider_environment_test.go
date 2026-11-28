@@ -12,6 +12,7 @@ import (
 // Ambient credentials/flags cannot select another account. Only explicit source
 // bindings may introduce them, and missing bindings must remove inherited values.
 func TestProviderEnvironmentPreservesAccountBoundary(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	config, err := c.ParseProviderInstanceConfig([]byte(`{"instanceId":"p","kind":"claude","displayName":"P","enabled":true,"binaryPath":"claude","homePath":"~/account","environmentVariables":{"API_KEY":"SELECTED_KEY","PATH":"MISSING_PATH","EMPTY":"EMPTY_SOURCE"}}`))
 	if err != nil {
@@ -80,6 +81,7 @@ func TestProviderEnvironmentPreservesAccountBoundary(t *testing.T) {
 // Codex account homes share session resources but retain account-local auth.
 // A conflicting user directory must be rejected without overwriting its contents.
 func TestProviderCodexShadowHomePreservesAccountFiles(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows junction implementation remains pending")
 	}

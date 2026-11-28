@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -825,7 +826,9 @@ func TestClaudeSessionAccessFindsOtherWriters(t *testing.T) {
 	cli := filepath.Join(dir, "claude")
 	// The shell keeps running with the CLI's arguments, as a script launcher
 	// does, until the test closes its input; it starts no other process.
-	if err := os.WriteFile(cli, []byte("#!/bin/sh\nread _\n"), 0o755); err != nil {
+	// It reports ready once running, since macOS /bin/sh re-executes itself
+	// and its arguments are briefly unreadable before then.
+	if err := os.WriteFile(cli, []byte("#!/bin/sh\necho ready\nread _\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	session := uuid.NewString()
@@ -834,10 +837,17 @@ func TestClaudeSessionAccessFindsOtherWriters(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	output, err := other.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := other.Start(); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = input.Close(); _ = other.Process.Kill(); _ = other.Wait() })
+	if line, err := bufio.NewReader(output).ReadString('\n'); err != nil || line != "ready\n" {
+		t.Fatalf("the other Claude did not start: %q %v", line, err)
+	}
 	if status := fileSessionAccess(context.Background(), "claude", session, 0); status != "occupied" {
 		t.Fatalf("another client's Claude on the session read as %s, want occupied", status)
 	}

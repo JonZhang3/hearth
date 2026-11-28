@@ -20,6 +20,7 @@ import (
 // Ancillary discovery failures cannot erase working update information or leave
 // Settings stuck checking. A changed install must never inherit the old release.
 func TestMaintenanceRefreshPreservesMatchingFailureFallback(t *testing.T) {
+	t.Parallel()
 	config, err := c.ParseProviderInstanceConfig([]byte(`{"instanceId":"p","kind":"codex","displayName":"P","enabled":true,"binaryPath":"codex"}`))
 	if err != nil {
 		t.Fatal(err)
@@ -105,6 +106,7 @@ func TestMaintenanceRefreshPreservesMatchingFailureFallback(t *testing.T) {
 // Previewing maintenance must not accept arbitrary commands or bypass disabled
 // instances/manual-only installation ownership; previews retain resolved argv.
 func TestMaintenancePrepareRetainsAllowlistedCommand(t *testing.T) {
+	t.Parallel()
 	config, err := c.ParseProviderInstanceConfig([]byte(`{"instanceId":"p","kind":"codex","displayName":"P","enabled":true,"binaryPath":"codex"}`))
 	if err != nil {
 		t.Fatal(err)
@@ -150,6 +152,7 @@ func TestMaintenancePrepareRetainsAllowlistedCommand(t *testing.T) {
 // One confirmation can start at most one operation, even under concurrent RPCs.
 // Changed configuration/install ownership must fail before any process runs.
 func TestMaintenanceExecuteConsumesConfirmationAndRevalidates(t *testing.T) {
+	t.Parallel()
 	config, err := c.ParseProviderInstanceConfig([]byte(`{"instanceId":"p","kind":"codex","displayName":"P","enabled":true,"binaryPath":"codex"}`))
 	if err != nil {
 		t.Fatal(err)
@@ -241,6 +244,7 @@ func TestMaintenanceExecuteConsumesConfirmationAndRevalidates(t *testing.T) {
 // An old readiness result cannot become authoritative after maintenance starts
 // replacing CLI files; final reconciliation must own the next committed snapshot.
 func TestMaintenanceServiceRevokesOldProbe(t *testing.T) {
+	t.Parallel()
 	config, err := c.ParseProviderInstanceConfig([]byte(`{"instanceId":"p","kind":"codex","displayName":"P","enabled":true,"binaryPath":"codex"}`))
 	if err != nil {
 		t.Fatal(err)
@@ -425,6 +429,7 @@ func TestNativeUpdateDiscoveryPreservesInstallationOwner(t *testing.T) {
 // A release must come from its installation's channel. Failed or malformed
 // discovery must not manufacture an executable installer candidate.
 func TestNativeMaintenanceReleaseOwnership(t *testing.T) {
+	t.Parallel()
 	address, body, status := "", `{"version":"v2.3.4"}`, http.StatusOK
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		address = r.URL.EscapedPath()
@@ -507,6 +512,7 @@ func (transport maintenanceTestTransport) RoundTrip(request *http.Request) (*htt
 // A stalled response body must release the checking operation, not retain it
 // indefinitely after receiving successful HTTP headers.
 func TestNativeMaintenanceVersionBodyTimeout(t *testing.T) {
+	t.Parallel()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(200)
 		w.(http.Flusher).Flush()
@@ -544,6 +550,7 @@ func TestNativeMaintenanceVersionBodyTimeout(t *testing.T) {
 // The composed native path must not run a preview, replay confirmation, leave
 // stale readiness after failure, or publish discovery after background shutdown.
 func TestNativeMaintenanceCompositionExecutesOnlyConfirmedOwnedCLI(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows launch adapter remains pending")
 	}
@@ -693,6 +700,7 @@ func TestNativeMaintenanceCompositionExecutesOnlyConfirmedOwnedCLI(t *testing.T)
 // Manual refresh must honor the preference at completion, not the value before
 // a slow probe. Failure cannot present an old settings list as refreshed data.
 func TestProviderSettingsRefreshHonorsCurrentPreferenceAndFailures(t *testing.T) {
+	t.Parallel()
 	enabled := true
 	committed := false
 	releaseChecked := false

@@ -11,6 +11,7 @@ import (
 // SSH may split a frame anywhere or coalesce several frames. Binary preview
 // bytes and message boundaries must survive both without JSON marker confusion.
 func TestRemoteFramesPreserveMessagesAndBinaryResults(t *testing.T) {
+	t.Parallel()
 	data := RemoteBytes{0, 255, 128, 10, 34}
 	first, err := EncodeRemoteFrame(data)
 	if err != nil {
@@ -52,6 +53,7 @@ func TestRemoteFramesPreserveMessagesAndBinaryResults(t *testing.T) {
 // Malformed framing cannot be skipped: treating a later valid frame as a new
 // response could attribute shell output or truncated messages to an operation.
 func TestRemoteFrameFailurePoisonsChannel(t *testing.T) {
+	t.Parallel()
 	oversized := make([]byte, 4)
 	binary.BigEndian.PutUint32(oversized, MaxRemoteFrameBytes+1)
 	cases := [][]byte{{0, 0, 0, 0}, oversized, []byte("welcome"), {0, 0, 0, 1, 0xff}, {0, 0, 0, 1, 'x'}}

@@ -75,6 +75,7 @@ var _ io.ReadWriteCloser = (*connectionProbeChannel)(nil)
 // Concurrent callers share a generation; an RPC caller abandoning its wait must
 // not abort another caller's connection or allow target removal while connecting.
 func TestSSHConnectionSharedAttemptAndOwnership(t *testing.T) {
+	t.Parallel()
 	events, _ := NewRuntimeEventBus("connections")
 	targets := &connectionTestTargets{entered: make(chan struct{}), release: make(chan struct{})}
 	var calls atomic.Int32
@@ -128,6 +129,7 @@ func TestSSHConnectionSharedAttemptAndOwnership(t *testing.T) {
 // A connector may complete after disconnect. Its returned transport must close
 // and must never publish a connected state for the detached generation.
 func TestSSHConnectionLateTransportCannotRevive(t *testing.T) {
+	t.Parallel()
 	events, _ := NewRuntimeEventBus("connections")
 	entered, release := make(chan struct{}), make(chan struct{})
 	transport := &connectionTestTransport{kind: "ssh2"}
@@ -157,6 +159,7 @@ func TestSSHConnectionLateTransportCannotRevive(t *testing.T) {
 // OpenSSH is lazy. Merely constructing a transport must not claim that the
 // target authenticated: require a complete sentinel line and successful EOF.
 func TestSSHConnectionProbeBeforeConnected(t *testing.T) {
+	t.Parallel()
 	for _, valid := range []bool{true, false} {
 		events, _ := NewRuntimeEventBus("connections")
 		transport := &connectionTestTransport{kind: "openssh", exec: func(command string) (SSHChannel, error) {
@@ -186,6 +189,7 @@ func TestSSHConnectionProbeBeforeConnected(t *testing.T) {
 // Shutdown owns explicit-operation prompts as well as worktree connections;
 // credentials must never be accepted into a closed Runtime generation.
 func TestSSHConnectionShutdownCancelsOperationPrompts(t *testing.T) {
+	t.Parallel()
 	events, _ := NewRuntimeEventBus("connections")
 	manager := NewSSHConnectionManager(&connectionTestTargets{}, events, "unused", func(context.Context, SSHExecutionTarget, c.SSHResolvedConfig, string, func(context.Context, SSHQuestion) (string, error)) (SSHTransport, error) {
 		return nil, errors.New("unused")
@@ -216,6 +220,7 @@ func (f remoteHostTestConnector) ConnectHost(ctx context.Context, id string) err
 // Authentication alone cannot fulfill connect RPC: worktree attachment must
 // finish first, and its failure must propagate without falsifying transport state.
 func TestSSHConnectionRPCWaitsForWorktreeAttachment(t *testing.T) {
+	t.Parallel()
 	events, _ := NewRuntimeEventBus("connections")
 	manager := NewSSHConnectionManager(&connectionTestTargets{}, events, "unused", func(context.Context, SSHExecutionTarget, c.SSHResolvedConfig, string, func(context.Context, SSHQuestion) (string, error)) (SSHTransport, error) {
 		return &connectionTestTransport{kind: "ssh2"}, nil
