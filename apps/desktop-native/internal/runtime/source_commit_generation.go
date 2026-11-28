@@ -299,7 +299,14 @@ func runProviderTextCommand(ctx context.Context, executable, cwd string, env map
 		cmd.Dir, cmd.Env = cwd, entries
 		cmd.Stdin, cmd.Stdout = strings.NewReader(prompt), out
 		cmd.WaitDelay = 2 * time.Second
-		return cmd.Run()
+		if err := cmd.Start(); err != nil {
+			return err
+		}
+		// A title or commit message request is Hearth's own process; it must
+		// not read as another writer of the Chat's Provider session.
+		ownProviderPIDs.Store(cmd.Process.Pid, struct{}{})
+		defer ownProviderPIDs.Delete(cmd.Process.Pid)
+		return cmd.Wait()
 	})
 	if err != nil {
 		return "", err

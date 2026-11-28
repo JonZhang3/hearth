@@ -169,6 +169,11 @@ func startCatalogCommand(ctx context.Context, binary string, args []string, opti
 	if err != nil {
 		return nil, nil, nil, err
 	}
+	// Hearth's own probes and forks must not read as another writer of a
+	// Provider session. Callers end the process by cancelling ctx.
+	pid := cmd.Process.Pid
+	ownProviderPIDs.Store(pid, struct{}{})
+	context.AfterFunc(ctx, func() { ownProviderPIDs.Delete(pid) })
 	reader := bufio.NewScanner(output)
 	reader.Buffer(make([]byte, 4096), 16<<20)
 	return cmd, input, reader, nil
