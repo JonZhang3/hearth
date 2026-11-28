@@ -2,10 +2,14 @@ package runtime
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"maps"
+	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -494,10 +498,43 @@ func (service *ChatService) codexThreadCall(ctx context.Context, cfg c.ProviderI
 	return err
 }
 
-// codexLaunchFingerprint covers what a Codex app-server reads at launch.
+// codexLaunchFingerprint covers what a running Codex app-server keeps from
+// its launch. It leaves out config.toml, which the app-server reads again for
+// each thread it loads and itself writes, as when it trusts a new Worktree.
+// Of auth.json it covers only who is signed in, since the app-server also
+// rewrites the file when it refreshes its tokens.
 func (service *ChatService) codexLaunchFingerprint(config c.ProviderInstanceConfig, cwd string, env map[string]string, home string) string {
-	dir := codexHome(env, home)
-	return service.providerLaunchFingerprint(config, cwd, env, filepath.Join(dir, "config.toml"), filepath.Join(dir, "auth.json"))
+	launch := service.providerLaunchFingerprint(config, cwd, env)
+	return launch + ":" + codexAuthIdentity(filepath.Join(codexHome(env, home), "auth.json"))
+}
+
+// codexAuthIdentity digests the sign-in that auth.json holds, without the
+// tokens that change when they are refreshed.
+func codexAuthIdentity(path string) string {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return "none"
+	}
+	var auth struct {
+		Mode   string  `json:"auth_mode"`
+		APIKey *string `json:"OPENAI_API_KEY"`
+		Tokens *struct {
+			AccountID string `json:"account_id"`
+		} `json:"tokens"`
+	}
+	if json.Unmarshal(raw, &auth) != nil {
+		sum := sha256.Sum256(raw)
+		return hex.EncodeToString(sum[:])
+	}
+	identity := []string{auth.Mode}
+	if auth.APIKey != nil {
+		identity = append(identity, *auth.APIKey)
+	}
+	if auth.Tokens != nil {
+		identity = append(identity, auth.Tokens.AccountID)
+	}
+	sum := sha256.Sum256([]byte(strings.Join(identity, "\x00")))
+	return hex.EncodeToString(sum[:])
 }
 
 // prewarmCodex starts the account's app-server and loads the Chat's thread

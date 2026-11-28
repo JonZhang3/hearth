@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -888,10 +889,11 @@ func TestClaudeSessionAccessFindsOtherWriters(t *testing.T) {
 	}
 }
 
-// Changed Codex settings (credentials, config, MCP) must reach new Turns, but
-// must not cut off a Turn still running on the app-server they retire: new
-// work waits for it, then gets a fresh app-server. Unchanged settings keep
-// sharing the running one.
+// A changed sign-in must reach new Turns, but must not cut off a Turn still
+// running on the app-server it retires: new work waits for it, then gets a
+// fresh app-server. What Codex writes itself, such as trusting a new Worktree
+// in config.toml or refreshing its tokens, must not retire it: every Chat of
+// the account would then wait for the others' running Turns.
 func TestCodexHostRestartsOnlyAfterRunningWorkEnds(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the stand-in app-server uses a POSIX shell")
@@ -919,6 +921,15 @@ done
 	if err := os.WriteFile(settings, []byte("model = \"a\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	credentials := filepath.Join(codexHome, "auth.json")
+	signIn := func(account, token string) {
+		t.Helper()
+		raw := fmt.Sprintf(`{"auth_mode":"chatgpt","tokens":{"account_id":%q,"access_token":%q}}`, account, token)
+		if err := os.WriteFile(credentials, []byte(raw), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	signIn("first", "token-1")
 	service := &ChatService{resources: NewWorktreeResources()}
 	t.Cleanup(service.shutdownCodexHosts)
 	config := c.ProviderInstanceConfig{InstanceID: "codex", Kind: "codex", Enabled: true, BinaryPath: binary}
@@ -939,9 +950,21 @@ done
 	}
 	shared.release()
 
-	if err := os.WriteFile(settings, []byte("model = \"changed\"\n"), 0o600); err != nil {
+	// Codex trusts a new Worktree and refreshes its tokens on its own.
+	if err := os.WriteFile(settings, []byte("model = \"a\"\n[projects.\"/new\"]\ntrust_level = \"trusted\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	signIn("first", "token-2")
+	unaffected, err := service.acquireCodexHost(ctx, launch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if unaffected != running {
+		t.Fatal("Codex's own config or token writes retired the shared app-server")
+	}
+	unaffected.release()
+
+	signIn("second", "token-3")
 	next := make(chan *codexHost, 1)
 	go func() {
 		h, err := service.acquireCodexHost(ctx, launch)
