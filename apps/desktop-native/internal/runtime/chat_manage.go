@@ -48,6 +48,7 @@ func (s *ChatService) manage(ctx context.Context, input c.ChatManageInput, archi
 		}
 	}
 	var removed []string
+	var discardedSides []chatNativeSession
 	result, err := func() (*c.ChatManageResult, error) {
 		// A navigation mirrors the current Provider state. It must never send
 		// thread/archive to a session restored by another client.
@@ -102,6 +103,22 @@ func (s *ChatService) manage(ctx context.Context, input c.ChatManageInput, archi
 		if err != nil {
 			return nil, err
 		}
+		// Side chats live and go with their parent. An archived parent keeps
+		// them for its restore; a removed parent removes them.
+		var sides []c.ChatThread
+		if input.Action == "archive" || input.Action == "remove" {
+			s.storage.mu.Lock()
+			sides, err = s.storage.sideChatsOfLocked(members)
+			s.storage.mu.Unlock()
+			if err != nil {
+				return nil, err
+			}
+			for _, side := range sides {
+				if s.live[side.ID] != nil || side.ActiveTurnID != nil || side.Status == "running" {
+					return nil, sshPromptError("CHAT_ARCHIVE_BUSY", "Finish the side chat's active task before changing this conversation.")
+				}
+			}
+		}
 		for _, candidate := range members[1:] {
 			if input.Action != "rename" && (s.live[candidate.ID] != nil || candidate.ActiveTurnID != nil || candidate.Status == "running" || candidate.BranchOperationID != "") {
 				return nil, sshPromptError("CHAT_ARCHIVE_BUSY", "Finish the active task before removing this conversation.")
@@ -143,6 +160,8 @@ func (s *ChatService) manage(ctx context.Context, input c.ChatManageInput, archi
 					match = owners[tab.ThreadID]
 				case *c.SubagentTab:
 					match = owners[tab.ParentThreadID]
+				case *c.SideChatTab:
+					match = owners[tab.ThreadID] || owners[tab.ParentThreadID]
 				}
 				if match {
 					if next == nil {
@@ -168,6 +187,25 @@ func (s *ChatService) manage(ctx context.Context, input c.ChatManageInput, archi
 					if current.ArchivedAt == nil || (len(current.ArchiveOperation) > 0 && string(current.ArchiveOperation) != "null") {
 						return sshPromptError("CHAT_DELETE_NOT_ARCHIVED", "Only settled archived conversations can be deleted.")
 					}
+				}
+			}
+			if input.Action == "remove" {
+				// A removed side chat's forked session belongs to no other Chat.
+				doomedSides := append(slices.Clone(sides), slices.DeleteFunc(slices.Clone(members), func(t c.ChatThread) bool { return !t.IsSideChat() })...)
+				for _, side := range doomedSides {
+					native, err := store.readChatNativeSessionLocked(side.ID)
+					if err != nil {
+						return err
+					}
+					if native != nil {
+						discardedSides = append(discardedSides, *native)
+					}
+				}
+				for _, side := range sides {
+					if _, err := store.conn.ExecContext(ctx, `DELETE FROM chat_threads WHERE thread_id=?`, side.ID); err != nil {
+						return err
+					}
+					removed = append(removed, side.ID)
 				}
 			}
 			for _, member := range members {
@@ -260,9 +298,17 @@ func (s *ChatService) manage(ctx context.Context, input c.ChatManageInput, archi
 				_ = data.Close()
 			}
 			s.navigationCompletions.Delete(id)
+			s.sideSummaries.Delete(id)
 			if s.navigationRemove != nil {
 				s.navigationRemove(result.Thread.WorktreeID, id)
 			}
+		}
+		if len(discardedSides) > 0 {
+			go s.discardSideChatSessions(discardedSides)
+		}
+		if parent := result.Thread.ParentThreadID; result.Thread.IsSideChat() {
+			// The parent lists its side chats; one of them is gone.
+			_, _ = s.publish(*parent)
 		}
 	} else {
 		if input.Action == "archive" {

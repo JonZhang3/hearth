@@ -151,6 +151,54 @@ func (c *Client) OpenThread(ctx context.Context, options ThreadOptions) (ThreadR
 	return result, nil
 }
 
+// SideForkOptions forks a side conversation from a thread's latest position.
+type SideForkOptions struct {
+	ThreadID, CWD, RuntimeMode string
+	Selection                  *contracts.ModelSelection
+	// Policy is the side conversation's developer instructions; Boundary
+	// marks where inherited history ends, as Codex's own /side does.
+	Policy, Boundary string
+}
+
+// ForkSide forks an ephemeral side conversation, as Codex's /side does when a
+// side chat cannot be kept. The fork lives only in this app-server: it has no
+// rollout to resume, so later turns start on it directly.
+func (c *Client) ForkSide(ctx context.Context, options SideForkOptions) (ThreadResult, error) {
+	var result ThreadResult
+	if !filepath.IsAbs(options.CWD) || options.ThreadID == "" {
+		return result, errors.New("invalid Codex side fork")
+	}
+	params, err := permissionParams(options.RuntimeMode, false)
+	if err != nil {
+		return result, err
+	}
+	if err := selectionParams(params, options.Selection); err != nil {
+		return result, err
+	}
+	config := map[string]any{"tools.update_plan.enabled": true}
+	if effort, ok := params["effort"]; ok {
+		config["model_reasoning_effort"] = effort
+		delete(params, "effort")
+	}
+	params["config"] = config
+	params["cwd"], params["threadId"], params["ephemeral"], params["excludeTurns"] = options.CWD, options.ThreadID, true, true
+	params["developerInstructions"] = options.Policy
+	if err := c.Request(ctx, "thread/fork", params, &result); err != nil {
+		return result, err
+	}
+	if result.Thread.ID == "" || result.Thread.ID == options.ThreadID {
+		return ThreadResult{}, errors.New("Codex returned an invalid side fork")
+	}
+	items := []map[string]any{
+		{"type": "message", "role": "developer", "content": []map[string]string{{"type": "input_text", "text": options.Policy}}},
+		{"type": "message", "role": "user", "content": []map[string]string{{"type": "input_text", "text": options.Boundary}}},
+	}
+	if err := c.Request(ctx, "thread/inject_items", map[string]any{"threadId": result.Thread.ID, "items": items}, nil); err != nil {
+		return ThreadResult{}, err
+	}
+	return result, nil
+}
+
 // StartTurn submits one already-authorized turn. Persistence, queue ownership,
 // notification correlation, and cancellation during submission belong to Runtime.
 func (c *Client) StartTurn(ctx context.Context, options TurnOptions) (TurnResult, error) {

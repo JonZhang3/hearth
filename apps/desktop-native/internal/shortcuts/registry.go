@@ -72,6 +72,7 @@ const (
 	EditorCopy               CommandID = "editor.copy"
 	EditorPaste              CommandID = "editor.paste"
 	ChatFocus                CommandID = "chat.focus"
+	ChatSide                 CommandID = "chat.side"
 	ChatStop                 CommandID = "chat.stop"
 	TerminalFind             CommandID = "terminal.find"
 	TerminalCopy             CommandID = "terminal.copy"
@@ -183,6 +184,7 @@ var commands = []Command{
 	{ID: EditorCopy, Scope: Editor, defaults: primary(ui.KeyC)},
 	{ID: EditorPaste, Scope: Editor, defaults: primary(ui.KeyV)},
 	{ID: ChatFocus, Scope: Chat, Editable: true, defaults: primary(ui.KeyL)},
+	{ID: ChatSide, Scope: Chat, Editable: true, defaults: primary(ui.KeySemicolon)},
 	{ID: ChatStop, Scope: Chat, Editable: true, defaults: same(key(ui.KeyEscape))},
 	{ID: ChatMode, Scope: Chat, Editable: true, defaults: same(key(ui.KeyTab, ModShift))},
 	{ID: ChatArchive, Scope: Chat, Editable: true, defaults: primary(ui.KeyBackspace, ModShift)},

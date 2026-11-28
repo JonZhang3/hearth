@@ -684,6 +684,51 @@ func (t Translator) ChatShowFullMessage() string {
 func (t Translator) ChatShowLess() string {
 	return catalog.Format(t.Locale, "chat.showLess", map[string]any{})
 }
+func (t Translator) ChatSideAskInSide() string {
+	return catalog.Format(t.Locale, "chat.side.askInSide", map[string]any{})
+}
+func (t Translator) ChatSideEmpty() string {
+	return catalog.Format(t.Locale, "chat.side.empty", map[string]any{})
+}
+func (t Translator) ChatSideExpired() string {
+	return catalog.Format(t.Locale, "chat.side.expired", map[string]any{})
+}
+func (t Translator) ChatSideListTitle() string {
+	return catalog.Format(t.Locale, "chat.side.listTitle", map[string]any{})
+}
+func (t Translator) ChatSideMenuDescription() string {
+	return catalog.Format(t.Locale, "chat.side.menuDescription", map[string]any{})
+}
+func (t Translator) ChatSideMenuLabel() string {
+	return catalog.Format(t.Locale, "chat.side.menuLabel", map[string]any{})
+}
+func (t Translator) ChatSideNumberedTitle(index string) string {
+	return catalog.Format(t.Locale, "chat.side.numberedTitle", map[string]any{"index": index})
+}
+func (t Translator) ChatSideParentRunning() string {
+	return catalog.Format(t.Locale, "chat.side.parentRunning", map[string]any{})
+}
+func (t Translator) ChatSideQuestionOnly() string {
+	return catalog.Format(t.Locale, "chat.side.questionOnly", map[string]any{})
+}
+func (t Translator) ChatSideRecentlyClosed() string {
+	return catalog.Format(t.Locale, "chat.side.recentlyClosed", map[string]any{})
+}
+func (t Translator) ChatSideStartNew() string {
+	return catalog.Format(t.Locale, "chat.side.startNew", map[string]any{})
+}
+func (t Translator) ChatSideStarting() string {
+	return catalog.Format(t.Locale, "chat.side.starting", map[string]any{})
+}
+func (t Translator) ChatSideTemporary() string {
+	return catalog.Format(t.Locale, "chat.side.temporary", map[string]any{})
+}
+func (t Translator) ChatSideTitle() string {
+	return catalog.Format(t.Locale, "chat.side.title", map[string]any{})
+}
+func (t Translator) ChatSideUnread() string {
+	return catalog.Format(t.Locale, "chat.side.unread", map[string]any{})
+}
 func (t Translator) ChatStop() string { return catalog.Format(t.Locale, "chat.stop", map[string]any{}) }
 func (t Translator) ChatStopAndClose() string {
 	return catalog.Format(t.Locale, "chat.stopAndClose", map[string]any{})
@@ -5136,6 +5181,9 @@ func (t Translator) ShortcutsCommandsChatNext() string {
 }
 func (t Translator) ShortcutsCommandsChatPrevious() string {
 	return catalog.Format(t.Locale, "shortcuts.commands.chat_previous", map[string]any{})
+}
+func (t Translator) ShortcutsCommandsChatSide() string {
+	return catalog.Format(t.Locale, "shortcuts.commands.chat_side", map[string]any{})
 }
 func (t Translator) ShortcutsCommandsChatStop() string {
 	return catalog.Format(t.Locale, "shortcuts.commands.chat_stop", map[string]any{})

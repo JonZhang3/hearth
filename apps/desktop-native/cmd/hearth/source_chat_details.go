@@ -199,6 +199,9 @@ func (d *desktop) sourceChatDetails(ctx *n.Context, worktree string, view *chatV
 			}
 		}
 	}
+	if tab, view := d.mainChatDetails(); !remote && tab != nil {
+		d.sideChatDetails(ctx, worktree, view)
+	}
 	if s == nil {
 		return
 	}

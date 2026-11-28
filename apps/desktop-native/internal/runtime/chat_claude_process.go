@@ -61,6 +61,9 @@ func claudeSessionFile(env map[string]string, home, cwd, sessionID string) strin
 // fork's branch point, the Chat's session, or none for a new session.
 func claudeResumeArgs(fork *chatEditBoundary, resume string) []string {
 	switch {
+	case fork != nil && fork.NativeID == "":
+		// A side chat forks from the source's latest position.
+		return []string{"--resume", fork.SessionID, "--fork-session", "--session-id", resume}
 	case fork != nil:
 		return []string{"--resume", fork.SessionID, "--resume-session-at", fork.NativeID, "--fork-session", "--session-id", resume}
 	case resume != "":
@@ -81,7 +84,8 @@ func (service *ChatService) claudeLaunchFingerprint(config c.ProviderInstanceCon
 
 func (service *ChatService) prewarmClaude(thread c.ChatThread, target *chatLaunchTarget) {
 	mode, err := claudePermissionMode(thread)
-	if err != nil {
+	if err != nil || thread.IsSideChat() && thread.SideMode == c.ChatSideModeQuestion {
+		// A question-only side chat starts a throwaway process per question.
 		return
 	}
 	cwd := target.worktree.Path
@@ -115,6 +119,9 @@ func (service *ChatService) startClaudeProcess(ctx context.Context, thread c.Cha
 		return nil, err
 	}
 	args := append(append([]string{}, launch.arguments...), "--print", "--verbose", "--input-format", "stream-json", "--output-format", "stream-json", "--include-partial-messages", "--permission-prompt-tool", "stdio", "--permission-mode", mode, "--model", model)
+	if thread.IsSideChat() {
+		args = append(args, "--append-system-prompt", sideChatPolicy)
+	}
 	args = append(args, resumeArgs...)
 	base, err := service.startLineProcess(thread, config, cwd, env, args, launch)
 	if err != nil {

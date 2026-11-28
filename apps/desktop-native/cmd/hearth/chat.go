@@ -32,10 +32,14 @@ type chatWorktreeState struct {
 	unboundDefaultsRequested, unboundDefaultsLoaded bool
 	contextPicker                                   *chatContextPicker
 	agentPanes                                      map[string]*agentPane
-	selectionSequence, lastSelectionSequence        uint64
-	providerSelectionSequence                       map[string]uint64
-	pendingConfigurations                           int
-	createAfterConfiguration                        []func()
+	// sideOpening holds the parents whose side chat is being forked, so a
+	// repeated request does not fork twice.
+	sideOpening                              map[string]bool
+	side                                     sideChatUI
+	selectionSequence, lastSelectionSequence uint64
+	providerSelectionSequence                map[string]uint64
+	pendingConfigurations                    int
+	createAfterConfiguration                 []func()
 
 	catalog         []c.ChatConfigurationProvider
 	catalogLoading  bool
@@ -175,7 +179,9 @@ func (d *desktop) mountChat() {
 			return
 		}
 		mygo.RunOnMain(func() {
-			if parent := event.Thread.ParentThreadID; event.Thread.CreatedBy == "agent" && parent != nil {
+			// A child's change can change what its parent lists. The parent's
+			// own republish keeps its event sequence, so read it again.
+			if parent := event.Thread.ParentThreadID; (event.Thread.CreatedBy == "agent" || event.Thread.IsSideChat()) && parent != nil {
 				if view := d.chat.views[*parent]; view != nil {
 					d.reloadChat(*parent, view)
 				}
@@ -213,6 +219,8 @@ func (d *desktop) acceptChatUpdate(view *chatView, event *c.ChatUpdatedEvent) bo
 	if event.Agents != nil {
 		next.Agents = event.Agents
 	}
+	// Every update carries the parent's complete side chat list.
+	next.SideChats = event.SideChats
 	next.Thread = event.Thread
 	next.Messages = event.Messages
 	next.Activities = event.Activities
@@ -977,6 +985,12 @@ func (d *desktop) sendChat(view *chatView) {
 	if strings.TrimSpace(body) == "" && !hasComposerContext(view) && !hasComposerAttachments(document) {
 		return
 	}
+	if question, ok := sideChatCommand(body); ok && !hasComposerAttachments(document) && d.canOpenSideChat(view) {
+		// The Provider's own side chat command opens Hearth's side chat.
+		d.clearComposer(view)
+		d.openNewSideChat(view, question)
+		return
+	}
 	view.history.recall = composerRecall{}
 	view.draft.Set(view.input, draft.Document)
 	view.sending = true
@@ -1152,6 +1166,9 @@ func (d *desktop) chatContent(ctx *n.Context, tab *c.ChatTab) {
 	frame := n.Box(ctx).Key(tab.ThreadID).Fill().MinWidth(0).MinHeight(0).Background(t.Tokens.Color("background"))
 	if d.elementShortcut(frame, shortcuts.ChatFocus) && !ctx.ShortcutRepeated() {
 		view.focusComposer = true
+	}
+	if d.elementShortcut(frame, shortcuts.ChatSide) && !ctx.ShortcutRepeated() && !d.isChatLanding(tab) {
+		d.toggleSideChat(view)
 	}
 	if d.elementShortcut(frame, shortcuts.ChatArchive) && !ctx.ShortcutRepeated() {
 		// Archive only a ready Chat that navigation reports as archivable.

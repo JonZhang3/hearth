@@ -44,6 +44,8 @@ func ParseWorktreeTab(data []byte) (WorktreeTab, error) {
 		tab = &PastedTextTab{WorktreeTabBase: o.tabBase("pasted-text", true), WorktreeID: o.text("worktreeId", 1, -1), ThreadID: o.text("threadId", 1, -1), PasteID: o.text("pasteId", 1, -1)}
 	case "subagent":
 		tab = &SubagentTab{WorktreeTabBase: o.tabBase("subagent", true), WorktreeID: o.text("worktreeId", 1, -1), ParentThreadID: o.text("parentThreadId", 1, -1), AgentID: o.text("agentId", 1, -1)}
+	case "side-chat":
+		tab = &SideChatTab{WorktreeTabBase: o.tabBase("side-chat", true), WorktreeID: o.text("worktreeId", 1, -1), ParentThreadID: o.text("parentThreadId", 1, -1), ThreadID: o.text("threadId", 1, -1)}
 	case "simulator":
 		tab = &SimulatorTab{WorktreeTabBase: o.tabBase("simulator", true), WorktreeID: o.text("worktreeId", 1, -1), ThreadID: o.nullableText("threadId", 1, -1)}
 	case "browser":

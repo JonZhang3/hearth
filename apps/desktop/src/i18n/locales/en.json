@@ -1217,6 +1217,23 @@
       "cancel": "Cancel",
       "run": "Send",
       "starting": "Starting…"
+    },
+    "side": {
+      "menuLabel": "Side chat",
+      "menuDescription": "Ask a quick question without interrupting this Chat",
+      "title": "Side chat",
+      "numberedTitle": "Side chat {{index}}",
+      "empty": "Ask a follow-up here without interrupting the main Chat",
+      "starting": "Starting side chat…",
+      "parentRunning": "main Chat running",
+      "listTitle": "Side chats",
+      "recentlyClosed": "Recently closed",
+      "questionOnly": "Couldn’t start this side chat’s own session, so it answers questions only and can’t edit files.",
+      "temporary": "Temporary side chat. It ends when Hearth restarts or after an hour unused.",
+      "expired": "This temporary side chat is no longer available. Start a new side chat to continue.",
+      "startNew": "Start new side chat",
+      "askInSide": "Ask in side chat",
+      "unread": "Unread response"
     }
   },
   "chatTimeline": {
@@ -2072,7 +2089,8 @@
       "terminal_protocolLineStart": "Terminal line start",
       "terminal_protocolLineEnd": "Terminal line end",
       "terminal_protocolWordLeft": "Previous terminal word",
-      "terminal_protocolWordRight": "Next terminal word"
+      "terminal_protocolWordRight": "Next terminal word",
+      "chat_side": "Open side chat"
     },
     "scopes": {
       "app": "General",

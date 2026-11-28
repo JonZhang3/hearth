@@ -173,6 +173,10 @@ func (service *ChatService) branchEditedMessage(ctx context.Context, input chatE
 		return service.resumeEditedVersion(ctx, existing.Thread, input.TabID)
 	}
 	thread := source.Thread
+	if thread.IsSideChat() {
+		// A version of a side chat would become a top-level Chat.
+		return nil, sshPromptError("CHAT_SIDE_UNSUPPORTED", "Messages in a side chat can't be edited or forked.")
+	}
 	if !thread.PlacedElsewhere {
 		worktreeSession, err := service.sessions.GetWorktree(thread.WorktreeID)
 		if err != nil {

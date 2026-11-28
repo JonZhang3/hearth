@@ -4486,6 +4486,207 @@ func TestSidebarChatArchiveKeepsDraftAndRemovalDoesNotLeaveTabs(t *testing.T) {
 	}
 }
 
+// A side chat belongs to its parent: it keeps a cursor of its own, never
+// becomes a top-level Chat, survives empty-Chat pruning, can be closed and
+// reopened, and goes away with its parent instead of being orphaned.
+func TestSideChatsStayWithTheirParent(t *testing.T) {
+	storage, _ := sqliteFixture(t)
+	seedSQLiteWorktrees(t, storage, "owner")
+	sessions, err := NewSessionSnapshotStore(storage, func(err error) { t.Error(err) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = sessions.Close() }()
+	bus, _ := NewRuntimeEventBus("side-chat")
+	service := NewChatService(storage, sessions, bus, nil, NewWorktreeResources())
+	worktree, err := sessions.GetWorktree("owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	created, err := service.CreateTab(c.ChatTabCreateInput{WorktreeID: "owner", TabID: "parent-tab", TargetGroupID: worktree.FocusedGroupID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	parentID := created.Snapshot.Thread.ID
+	provider := "pi-instance"
+	if err := storage.mutateChat(parentID, func(thread *c.ChatThread, _ *chatWrite) error {
+		thread.MessageCount, thread.ProviderInstanceID = 1, &provider
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	native := chatNativeSession{ThreadID: parentID, NativeSessionID: "ses_parent", ProviderInstanceID: provider, Provider: "pi", Status: "ready", CWD: "/project"}
+	native.ResumeCursor = &struct {
+		Provider string `json:"provider"`
+		ThreadID string `json:"threadId"`
+	}{"pi", "ses_parent"}
+	raw, _ := json.Marshal(native)
+	sqliteExec(t, storage, `INSERT INTO provider_sessions(thread_id,snapshot_json,updated_at) VALUES(?,?,?)`, parentID, string(raw), chatNow())
+	parent, err := storage.ReadChatSnapshot(parentID, 1, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, id := range []string{"side-1", "side-2"} {
+		if _, err := service.commitSideChat(parent.Thread, native, id, "ses_"+id, "ses_"+id, c.ChatSideModeFull); err != nil {
+			t.Fatal(err)
+		}
+		side, err := storage.readChatNativeSession(id)
+		if err != nil || side == nil || side.ResumeCursor.ThreadID != "ses_"+id {
+			t.Fatalf("side chat %d does not continue on its own fork: %+v, %v", i+1, side, err)
+		}
+	}
+	if owner, err := storage.readChatNativeSession(parentID); err != nil || owner.ResumeCursor.ThreadID != "ses_parent" {
+		t.Fatalf("opening a side chat moved the parent's cursor: %+v, %v", owner, err)
+	}
+	listed, err := storage.ReadChatSnapshot(parentID, 1, nil)
+	if err != nil || len(listed.SideChats) != 2 || listed.SideChats[0].ThreadID != "side-1" || listed.SideChats[0].SideIndex != 1 || listed.SideChats[1].SideIndex != 2 {
+		t.Fatalf("the parent does not list its side chats in order: %+v, %v", listed.SideChats, err)
+	}
+	if err := storage.pruneClosedEmptyChatThreads("owner"); err != nil {
+		t.Fatal(err)
+	}
+	if sqliteCount(t, storage, `SELECT COUNT(*) FROM chat_threads WHERE thread_id IN ('side-1','side-2')`) != 2 {
+		t.Fatal("an unsent side chat was pruned as an abandoned Chat")
+	}
+	if err := storage.mutateChat("side-1", func(thread *c.ChatThread, _ *chatWrite) error {
+		thread.Status, thread.MessageCount = "running", 1
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, active, err := service.projectAgentSummary("side-1"); err != nil || active {
+		t.Fatalf("a working side chat appeared as a top-level Chat: active=%v, %v", active, err)
+	}
+	ctx := context.Background()
+	if _, err := service.Manage(ctx, c.ChatManageInput{ThreadID: parentID, Action: "remove"}); err == nil {
+		t.Fatal("the parent was removed while its side chat was running")
+	}
+	if err := storage.mutateChat("side-1", func(thread *c.ChatThread, _ *chatWrite) error {
+		thread.Status = "idle"
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.Manage(ctx, c.ChatManageInput{ThreadID: "side-1", Action: "archive"}); err != nil {
+		t.Fatal(err)
+	}
+	closed, err := storage.ReadChatSnapshot(parentID, 1, nil)
+	if err != nil || len(closed.SideChats) != 2 || closed.SideChats[0].ArchivedAt == nil {
+		t.Fatalf("a closed side chat is not reopenable from its parent: %+v, %v", closed.SideChats, err)
+	}
+	if _, err := service.Manage(ctx, c.ChatManageInput{ThreadID: "side-1", Action: "restore"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.Manage(ctx, c.ChatManageInput{ThreadID: parentID, Action: "remove"}); err != nil {
+		t.Fatal(err)
+	}
+	if left := sqliteCount(t, storage, `SELECT COUNT(*) FROM chat_threads WHERE thread_id IN ('side-1','side-2')`); left != 0 {
+		t.Fatalf("removing the parent left %d side chats behind", left)
+	}
+}
+
+// A Claude side chat launches as a fork of its parent's latest position on a
+// session of its own; resuming the parent itself would write into its transcript.
+func TestClaudeSideChatNeverResumesItsParentSession(t *testing.T) {
+	storage, _ := sqliteFixture(t)
+	seedSQLiteWorktrees(t, storage, "owner")
+	provider := "claude-instance"
+	seedSQLiteThread(t, storage, "owner", "parent", map[string]any{"messageCount": 2, "providerInstanceId": provider, "createdBy": "user"})
+	parent, err := storage.ReadChatSnapshot("parent", 1, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	native := chatNativeSession{ThreadID: "parent", NativeSessionID: "parent-session", ProviderInstanceID: provider, Provider: "claude", Status: "ready"}
+	native.ResumeCursor = &struct {
+		Provider string `json:"provider"`
+		ThreadID string `json:"threadId"`
+	}{"claude", "parent-session"}
+	cursor, id, err := forkSideSession(context.Background(), c.ProviderInstanceConfig{}, "", nil, native)
+	if err != nil {
+		t.Fatal(err)
+	}
+	service := &ChatService{storage: storage}
+	if _, err := service.commitSideChat(parent.Thread, native, "side", cursor, id, c.ChatSideModeFull); err != nil {
+		t.Fatal(err)
+	}
+	side, err := storage.readChatNativeSession("side")
+	if err != nil || side == nil || side.ResumeCursor.ThreadID == "parent-session" || side.ClaudeFork == nil || side.ClaudeFork.SessionID != "parent-session" {
+		t.Fatalf("the side chat does not fork its parent: %+v, %v", side, err)
+	}
+	args := claudeResumeArgs(side.ClaudeFork, side.ResumeCursor.ThreadID)
+	if !slices.Contains(args, "--fork-session") || slices.Contains(args, "--resume-session-at") || args[slices.Index(args, "--session-id")+1] != side.ResumeCursor.ThreadID {
+		t.Fatalf("the side chat's first launch does not fork the parent's latest position: %v", args)
+	}
+}
+
+// A detached side chat is a Chat of its own: it leaves its parent's list and
+// outlives the parent. One without a session of its own cannot detach, as it
+// would continue without any of the context it answered from.
+func TestDetachedSideChatOutlivesItsParent(t *testing.T) {
+	storage, _ := sqliteFixture(t)
+	seedSQLiteWorktrees(t, storage, "owner")
+	sessions, err := NewSessionSnapshotStore(storage, func(err error) { t.Error(err) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = sessions.Close() }()
+	bus, _ := NewRuntimeEventBus("side-detach")
+	service := NewChatService(storage, sessions, bus, nil, NewWorktreeResources())
+	seedSQLiteThread(t, storage, "owner", "parent", map[string]any{"messageCount": 2, "createdBy": "user"})
+	seedSQLiteThread(t, storage, "owner", "full", map[string]any{"messageCount": 2, "createdBy": c.ChatCreatedBySide, "parentThreadId": "parent", "sideMode": c.ChatSideModeFull, "sideIndex": 1})
+	seedSQLiteThread(t, storage, "owner", "question", map[string]any{"messageCount": 2, "createdBy": c.ChatCreatedBySide, "parentThreadId": "parent", "sideMode": c.ChatSideModeQuestion, "sideIndex": 2})
+	if _, err := service.DetachSideChat("question"); err == nil {
+		t.Fatal("a question-only side chat detached without a session of its own")
+	}
+	detached, err := service.DetachSideChat("full")
+	if err != nil || detached.Thread.IsSideChat() || detached.Thread.ParentThreadID != nil {
+		t.Fatalf("the side chat did not become a top-level Chat: %+v, %v", detached, err)
+	}
+	parent, err := storage.ReadChatSnapshot("parent", 1, nil)
+	if err != nil || len(parent.SideChats) != 1 || parent.SideChats[0].ThreadID != "question" {
+		t.Fatalf("the parent still lists the detached Chat: %+v, %v", parent.SideChats, err)
+	}
+	if _, err := service.Manage(context.Background(), c.ChatManageInput{ThreadID: "parent", Action: "remove"}); err != nil {
+		t.Fatal(err)
+	}
+	if sqliteCount(t, storage, `SELECT COUNT(*) FROM chat_threads WHERE thread_id='full'`) != 1 || sqliteCount(t, storage, `SELECT COUNT(*) FROM chat_threads WHERE thread_id='question'`) != 0 {
+		t.Fatal("removing the former parent took the detached Chat or kept its side chat")
+	}
+}
+
+// A temporary Codex side chat lives only in the process that forked it. After
+// a restart it must refuse new messages instead of starting a session that
+// has none of its parent's context.
+func TestTemporarySideChatExpiresWithItsProcess(t *testing.T) {
+	storage, _ := sqliteFixture(t)
+	seedSQLiteWorktrees(t, storage, "owner")
+	sessions, err := NewSessionSnapshotStore(storage, func(err error) { t.Error(err) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = sessions.Close() }()
+	bus, _ := NewRuntimeEventBus("side-expiry")
+	service := NewChatService(storage, sessions, bus, nil, NewWorktreeResources())
+	provider, model := "codex", "gpt"
+	seedSQLiteThread(t, storage, "owner", "parent", map[string]any{"messageCount": 2, "createdBy": "user"})
+	seedSQLiteThread(t, storage, "owner", "side", map[string]any{"createdBy": c.ChatCreatedBySide, "parentThreadId": "parent", "sideMode": c.ChatSideModeTemporary, "providerInstanceId": provider, "modelId": model, "nextOrdinal": 1})
+	if err := service.RecoverStartup(); err != nil {
+		t.Fatal(err)
+	}
+	side, err := storage.ReadChatSnapshot("side", 1, nil)
+	if err != nil || side.Thread.SideMode != c.ChatSideModeExpired {
+		t.Fatalf("a restart left the temporary side chat usable: %+v, %v", side.Thread.SideMode, err)
+	}
+	_, err = service.StartTurn(c.ChatSendInput{CommandID: "command", ThreadID: "side", MessageID: "message", Content: "still there?", CreatedAt: chatNow()})
+	var failure *c.RuntimeError
+	if !errors.As(err, &failure) || failure.Code != "CHAT_SIDE_EXPIRED" {
+		t.Fatalf("an expired side chat accepted a message: %v", err)
+	}
+	if sqliteCount(t, storage, `SELECT COUNT(*) FROM chat_messages WHERE thread_id='side'`) != 0 {
+		t.Fatal("the refused message was recorded")
+	}
+}
+
 // A delayed editor save or cancellation must not erase another writer's newer edit or the ordinary Composer draft.
 func TestChatEditDraftStaleWriterPreservesBothDrafts(t *testing.T) {
 	storage, _ := sqliteFixture(t)

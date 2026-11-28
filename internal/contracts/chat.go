@@ -57,9 +57,13 @@ type ChatThread struct {
 	// PlacedElsewhere marks a Chat whose Tab placement belongs to another
 	// Runtime: the desktop that handed it to this SSH host. Version operations
 	// change only the Threads; that desktop places their Tabs.
-	PlacedElsewhere bool   `json:"placedElsewhere,omitempty"`
-	CreatedAt       string `json:"createdAt"`
-	UpdatedAt       string `json:"updatedAt"`
+	PlacedElsewhere bool `json:"placedElsewhere,omitempty"`
+	// SideIndex numbers a side chat among its parent's side chats, from 1.
+	SideIndex int `json:"sideIndex,omitempty"`
+	// SideMode is the ChatSideMode* capability of a side chat's session.
+	SideMode  string `json:"sideMode,omitempty"`
+	CreatedAt string `json:"createdAt"`
+	UpdatedAt string `json:"updatedAt"`
 }
 
 type ChatLatestTurn struct {
@@ -166,6 +170,7 @@ type ChatThreadSnapshot struct {
 	Messages            []ChatMessage   `json:"messages"`
 	Activities          []ChatActivity  `json:"activities"`
 	Agents              []ChatAgent     `json:"agents"`
+	SideChats           []ChatSideChat  `json:"sideChats,omitempty"`
 	Versions            json.RawMessage `json:"versions,omitempty"`
 	ActivePlan          *ChatMessage    `json:"activePlan,omitempty"`
 	PendingInteractions []ChatActivity  `json:"pendingInteractions,omitempty"`
@@ -258,6 +263,7 @@ type ChatDraftUpdateInput struct {
 // optimization is deliberately unnecessary for correct sequence reconciliation.
 type ChatUpdatedEvent struct {
 	Agents              []ChatAgent    `json:"agents,omitempty"`
+	SideChats           []ChatSideChat `json:"sideChats,omitempty"`
 	Type                string         `json:"type"`
 	EventID             string         `json:"eventId"`
 	CreatedAt           string         `json:"createdAt"`

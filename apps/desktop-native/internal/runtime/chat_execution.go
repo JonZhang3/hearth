@@ -132,6 +132,9 @@ func (service *ChatService) StartTurn(input c.ChatSendInput) (*c.ChatTurnStartRe
 	logical := uuid.NewString()
 	err = service.storage.mutateChat(input.ThreadID, func(thread *c.ChatThread, write *chatWrite) error {
 		worktreeID = thread.WorktreeID
+		if thread.IsSideChat() && thread.SideMode == c.ChatSideModeExpired {
+			return errSideChatExpired
+		}
 		for _, submission := range thread.ComposerSubmissions {
 			if submission.CommandID == input.CommandID {
 				if submission.MessageID != input.MessageID || (sourcePlan == nil && submission.Content != input.Content) {
@@ -230,13 +233,20 @@ func (service *ChatService) StartTurn(input c.ChatSendInput) (*c.ChatTurnStartRe
 				thread.MessageQueue = nil
 			}
 			if thread.MessageCount == 0 && !thread.ManualTitle && thread.Title == c.DefaultChatTitle {
-				thread.TitleRead, _ = json.Marshal(nativeChatTitleState{MessageID: input.MessageID, TurnID: logical, Status: "pending"})
-				title := []rune(strings.Join(strings.FieldsFunc(input.Content, func(r rune) bool { return unicode.IsSpace(r) || r == '\ufeff' }), " "))
+				content := input.Content
+				if thread.IsSideChat() {
+					// A side chat keeps its first message's first line as its name.
+					content = firstChatLine(content)
+				} else {
+					thread.TitleRead, _ = json.Marshal(nativeChatTitleState{MessageID: input.MessageID, TurnID: logical, Status: "pending"})
+				}
+				title := []rune(strings.Join(strings.FieldsFunc(content, func(r rune) bool { return unicode.IsSpace(r) || r == '\ufeff' }), " "))
 				if len(title) > 80 {
 					title = title[:80]
 				}
-				if len(title) > 0 {
-					thread.Title = string(title)
+				// The cut can end on the space between two words.
+				if trimmed := strings.TrimSpace(string(title)); trimmed != "" {
+					thread.Title = trimmed
 				}
 			}
 			if service.accounts != nil && thread.MessageCount == 0 && !thread.ConfigurationLocked && len(thread.ProviderAccountID) == 0 {
@@ -442,7 +452,11 @@ func (service *ChatService) runTurn(ctx context.Context, execution *chatExecutio
 		if lease != nil {
 			defer func() { _ = lease.Close() }()
 		}
-		access := providerSessionAccess(ctx, *native, *config, env, home)
+		access := "available"
+		if !isTemporarySideChat(thread) {
+			// A temporary side chat's fork has no rollout; its process holds it.
+			access = providerSessionAccess(ctx, *native, *config, env, home)
+		}
 		if access == "occupied" {
 			finish(sshPromptError("PROVIDER_SESSION_OCCUPIED", "The Provider session has another writer."))
 			return
@@ -478,10 +492,20 @@ func (service *ChatService) runTurn(ctx context.Context, execution *chatExecutio
 	if native != nil && native.ResumeCursor != nil {
 		resume = native.ResumeCursor.ThreadID
 	}
-	process, _ := service.providerProcesses.checkout(ctx, thread.ID, fingerprint).(*codexProcess)
+	temporary := isTemporarySideChat(thread)
+	var process *codexProcess
+	if temporary {
+		// Only the process that forked a temporary side chat holds it.
+		if process, err = service.takeTemporarySide(ctx, thread, fingerprint, resume); err != nil {
+			finish(err)
+			return
+		}
+	} else {
+		process, _ = service.providerProcesses.checkout(ctx, thread.ID, fingerprint).(*codexProcess)
+	}
 	// A kept process serves only the session it loaded; another cursor
 	// launches fresh, as one client cannot hold two session pumps.
-	if process != nil && process.session != nil && process.session.ThreadID() != resume {
+	if !temporary && process != nil && process.session != nil && process.session.ThreadID() != resume {
 		go process.close()
 		process = nil
 	}
@@ -498,9 +522,15 @@ func (service *ChatService) runTurn(ctx context.Context, execution *chatExecutio
 	// Only a turn that completes cleanly hands the process back for reuse.
 	retained := false
 	defer func() {
-		if !retained {
-			go process.close()
+		if retained {
+			return
 		}
+		if temporary && ctx.Err() == nil && process.alive() {
+			// A failed or stopped Turn leaves the temporary side chat usable.
+			service.keepTemporarySide(thread, *config, fingerprint, process)
+			return
+		}
+		go process.close()
 	}()
 	execution.mu.Lock()
 	execution.client = client
@@ -508,8 +538,11 @@ func (service *ChatService) runTurn(ctx context.Context, execution *chatExecutio
 	abort := context.AfterFunc(ctx, client.Close)
 	defer abort()
 
-	opened, err := client.OpenThread(ctx, codex.ThreadOptions{CWD: worktree.Path, ResumeID: resume, RuntimeMode: thread.RuntimeMode, Selection: selection})
-	if err != nil {
+	var opened codex.ThreadResult
+	if temporary {
+		// An ephemeral fork cannot be resumed; its turns start on it directly.
+		opened.Thread.ID = resume
+	} else if opened, err = client.OpenThread(ctx, codex.ThreadOptions{CWD: worktree.Path, ResumeID: resume, RuntimeMode: thread.RuntimeMode, Selection: selection}); err != nil {
 		finish(err)
 		return
 	}
@@ -662,7 +695,10 @@ func (service *ChatService) runTurn(ctx context.Context, execution *chatExecutio
 		// Hand the process back before finishing, so a queued follow-up that
 		// finishing dispatches can already reuse it.
 		if errors.Is(err, errChatTurnComplete) && !execution.stopped() && ctx.Err() == nil {
-			if rollout := process.rolloutFor(ctx, env, home, opened.Thread.ID); rollout != "" {
+			if temporary {
+				retained = true
+				service.keepTemporarySide(thread, *config, fingerprint, process)
+			} else if rollout := process.rolloutFor(ctx, env, home, opened.Thread.ID); rollout != "" {
 				retained = true
 				service.providerProcesses.checkin(&pooledProcess{threadID: thread.ID, instanceID: config.InstanceID, accountID: execution.providerAccountID, fingerprint: fingerprint, sessionFile: rollout, process: process}, providerKeepTTL)
 			}

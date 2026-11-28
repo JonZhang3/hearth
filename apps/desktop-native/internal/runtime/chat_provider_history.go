@@ -214,12 +214,20 @@ func (s *ChatService) listProviderHistoryInstance(ctx context.Context, config c.
 	if err != nil {
 		return nil, err
 	}
+	sides, err := s.storage.sideChatThreadIDs()
+	if err != nil {
+		return nil, err
+	}
 	rows := make([]c.ProviderHistorySession, 0, len(native))
 	for _, row := range native {
 		row.SessionKey = historyKey{row.id, account}.encode()
 		row.ProviderInstanceID, row.ProviderAccountID = config.InstanceID, account
 		row.ProviderKind, row.ProviderName = config.Kind, config.DisplayName
 		row.ImportedThreadID = historyOwner(owners, config.Kind, row)
+		if row.ImportedThreadID != "" && sides[row.ImportedThreadID] {
+			// A side chat's forked session is not a conversation of its own.
+			continue
+		}
 		rows = append(rows, row.ProviderHistorySession)
 	}
 	return rows, nil

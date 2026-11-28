@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	c "github.com/JonZhang3/hearth/internal/contracts"
 )
 
 func (p *chatProviderTurn) runClaude(parent context.Context) error {
@@ -16,6 +18,9 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 		return err
 	}
 	claudeLaunchEnvironment(p.env)
+	if p.thread.IsSideChat() && p.thread.SideMode == c.ChatSideModeQuestion {
+		return p.answerSideQuestion(ctx)
+	}
 	fingerprint := p.service.claudeLaunchFingerprint(p.config, p.worktree, p.env, p.home)
 	// A fork starts from its own launch arguments; otherwise a kept process of
 	// this session serves the turn after switching model and permission mode.
@@ -31,6 +36,15 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 	}
 	if process != nil {
 		p.execution.timing.mark("reuse")
+	} else if p.thread.IsSideChat() && p.claudeFork != nil {
+		// Like Claude Desktop, a side chat whose own session cannot start
+		// still answers questions, without tools.
+		if process, err = p.startClaudeSideFork(ctx, mode); errors.Is(err, errSideForkUnavailable) {
+			return p.fallBackToSideQuestions(ctx, err)
+		} else if err != nil {
+			return err
+		}
+		p.execution.timing.mark("launch")
 	} else {
 		if process, err = p.service.startClaudeProcess(ctx, p.thread, p.config, p.worktree, p.env, p.selection.Model, mode, claudeResumeArgs(p.claudeFork, p.resume)); err != nil {
 			return err

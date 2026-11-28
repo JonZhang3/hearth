@@ -142,6 +142,10 @@ func (s *ChatService) checkChatSessionAccess(ctx context.Context, id string, ret
 		return result, err
 	}
 	thread := snapshot.Thread
+	if isTemporarySideChat(thread) {
+		// Its fork has no rollout to inspect; expiry is its own state.
+		return result, nil
+	}
 	if thread.ProviderInstanceID == nil || *thread.ProviderInstanceID != native.ProviderInstanceID || !equalChatAccounts(thread.ProviderAccountID, native.ProviderAccountID) {
 		result.Status = "unknown"
 		return result, nil

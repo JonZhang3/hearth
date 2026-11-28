@@ -291,6 +291,9 @@ func (s *SQLiteStorage) readChatSnapshotPage(id string, turnLimit int, before *i
 		if err != nil {
 			return nil, err
 		}
+		if result.SideChats, err = s.chatSideChatsLocked(id); err != nil {
+			return nil, err
+		}
 	}
 	var planRequest c.ChatPlanRequest
 	if json.Unmarshal(thread.PendingPlanRequest, &planRequest) == nil && planRequest.MessageID != "" {

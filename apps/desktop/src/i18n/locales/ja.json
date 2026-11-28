@@ -1206,6 +1206,23 @@
       "cancel": "キャンセル",
       "run": "送信",
       "starting": "開始中…"
+    },
+    "side": {
+      "menuLabel": "サイドチャット",
+      "menuDescription": "この Chat を中断せずに質問する",
+      "title": "サイドチャット",
+      "numberedTitle": "サイドチャット {{index}}",
+      "empty": "メイン Chat を中断せずにここで質問できます",
+      "starting": "サイドチャットを開始しています…",
+      "parentRunning": "メイン Chat 実行中",
+      "listTitle": "サイドチャット",
+      "recentlyClosed": "最近閉じたもの",
+      "questionOnly": "このサイドチャットのセッションを開始できなかったため、質問への回答のみ行い、ファイルは編集できません。",
+      "temporary": "一時的なサイドチャットです。Hearth の再起動後、または 1 時間使用しないと終了します。",
+      "expired": "この一時的なサイドチャットは利用できなくなりました。新しいサイドチャットで続けてください。",
+      "startNew": "新しいサイドチャット",
+      "askInSide": "サイドチャットで質問",
+      "unread": "未読の回答"
     }
   },
   "chatTimeline": {
@@ -2060,7 +2077,8 @@
       "terminal_protocolLineStart": "ターミナルの行頭",
       "terminal_protocolLineEnd": "ターミナルの行末",
       "terminal_protocolWordLeft": "ターミナルの前の単語",
-      "terminal_protocolWordRight": "ターミナルの次の単語"
+      "terminal_protocolWordRight": "ターミナルの次の単語",
+      "chat_side": "サイドチャットを開く"
     },
     "scopes": {
       "app": "全般",

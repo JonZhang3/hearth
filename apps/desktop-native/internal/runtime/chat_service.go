@@ -48,6 +48,9 @@ type ChatService struct {
 	providerProcesses     providerProcessPool
 	versionOperations     map[string]chan struct{} // Protected by mu, keyed by version family.
 	uploads               remoteAttachmentUploads
+	// sideSummaries holds the last side chat summary each parent presented,
+	// keyed by side chat Thread ID, so streaming does not republish parents.
+	sideSummaries sync.Map
 }
 
 func NewChatService(storage *SQLiteStorage, sessions *SessionSnapshotStore, events *RuntimeEventBus, registry *ProviderRegistryState, resources *WorktreeResources) *ChatService {
@@ -76,9 +79,10 @@ func (service *ChatService) publish(id string) (*c.ChatThreadSnapshot, error) {
 	if err != nil {
 		return nil, err
 	}
-	_, err = service.events.Publish(c.RuntimeEvent{Type: "chat.updated", ChatUpdated: &c.ChatUpdatedEvent{Type: "chat.updated", EventID: uuid.NewString(), CreatedAt: chatNow(), WorktreeID: snapshot.Thread.WorktreeID, ThreadID: id, Sequence: snapshot.SnapshotSequence, Thread: snapshot.Thread, Messages: snapshot.Messages, Activities: snapshot.Activities, Agents: snapshot.Agents, PendingInteractions: snapshot.PendingInteractions, ActivePlan: snapshot.ActivePlan, Invalidate: true}})
+	_, err = service.events.Publish(c.RuntimeEvent{Type: "chat.updated", ChatUpdated: &c.ChatUpdatedEvent{Type: "chat.updated", EventID: uuid.NewString(), CreatedAt: chatNow(), WorktreeID: snapshot.Thread.WorktreeID, ThreadID: id, Sequence: snapshot.SnapshotSequence, Thread: snapshot.Thread, Messages: snapshot.Messages, Activities: snapshot.Activities, Agents: snapshot.Agents, SideChats: snapshot.SideChats, PendingInteractions: snapshot.PendingInteractions, ActivePlan: snapshot.ActivePlan, Invalidate: true}})
 	if err == nil {
 		service.publishAgentWatches(snapshot)
+		service.publishSideChatParent(snapshot.Thread)
 	}
 	return snapshot, err
 }
@@ -596,6 +600,17 @@ func (service *ChatService) Handle(ctx context.Context, request c.Request) (any,
 			return nil, err
 		}
 		return service.branchEditedMessage(ctx, input)
+	case c.ChatSideCreateMethod:
+		var input c.ChatSideCreateInput
+		if err := json.Unmarshal(request.Params, &input); err != nil {
+			return nil, err
+		}
+		return service.CreateSideChat(ctx, input)
+	case c.ChatSideDetachMethod:
+		if identity.ThreadID == "" {
+			return nil, errors.New("side chat identity required")
+		}
+		return service.DetachSideChat(identity.ThreadID)
 	case "chat.version.select":
 		var input struct{ ThreadID, MessageKey, VariantThreadID string }
 		if err := json.Unmarshal(request.Params, &input); err != nil {

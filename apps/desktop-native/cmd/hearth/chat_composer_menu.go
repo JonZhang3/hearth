@@ -394,6 +394,12 @@ func (d *desktop) composerActions(view *chatView) []chatComposerAction {
 	if model != nil && len(model.ReasoningEfforts) > 0 {
 		add(chatComposerAction{id: "reasoning", label: tr.SettingsReasoningEffort(), detail: tr.ChatComposerReasoningEffortDescription(), icon: "Brain01Icon", selectItem: modelMenu}, "reasoning effort")
 	}
+	if d.canOpenSideChat(view) {
+		add(chatComposerAction{id: "side", label: tr.ChatSideMenuLabel(), detail: tr.ChatSideMenuDescription(), icon: "BubbleChatQuestionIcon", selectItem: func() {
+			finish("")
+			d.openNewSideChat(view, "")
+		}}, "side btw fork")
+	}
 	if d.composerCanShowMCP(view, entry) {
 		add(chatComposerAction{id: "mcp", label: tr.ChatComposerMcp(), detail: tr.ChatComposerMcpDescription(), icon: "PlugIcon", selectItem: func() { finish(""); view.focusComposer = false; d.openComposerMCP(view) }}, "mcp")
 	}

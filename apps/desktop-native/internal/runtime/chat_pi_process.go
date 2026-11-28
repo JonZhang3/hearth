@@ -28,6 +28,9 @@ func (service *ChatService) startPiProcess(ctx context.Context, thread c.ChatThr
 		return nil, err
 	}
 	args := append(append([]string{}, launch.arguments...), "--mode", "rpc")
+	if thread.IsSideChat() {
+		args = append(args, "--append-system-prompt", sideChatPolicy)
+	}
 	if session != "" {
 		args = append(args, "--session", session)
 	}

@@ -1206,6 +1206,23 @@
       "cancel": "取消",
       "run": "傳送",
       "starting": "正在開始…"
+    },
+    "side": {
+      "menuLabel": "側邊聊天",
+      "menuDescription": "提個問題，不打斷目前的 Chat",
+      "title": "側聊",
+      "numberedTitle": "側聊 {{index}}",
+      "empty": "在這裡追問，不打斷主 Chat",
+      "starting": "正在啟動側聊…",
+      "parentRunning": "主 Chat 執行中",
+      "listTitle": "側聊",
+      "recentlyClosed": "最近關閉",
+      "questionOnly": "無法啟動側聊工作階段，此側聊只能問答，不能修改檔案。",
+      "temporary": "臨時側聊，Hearth 重新啟動或閒置一小時後失效。",
+      "expired": "這個臨時側聊已失效，新建一個側聊繼續。",
+      "startNew": "新建側聊",
+      "askInSide": "在側聊中提問",
+      "unread": "新回覆"
     }
   },
   "chatTimeline": {
@@ -2060,7 +2077,8 @@
       "terminal_protocolLineStart": "Terminal 行首",
       "terminal_protocolLineEnd": "Terminal 行尾",
       "terminal_protocolWordLeft": "Terminal 前一個詞",
-      "terminal_protocolWordRight": "Terminal 後一個詞"
+      "terminal_protocolWordRight": "Terminal 後一個詞",
+      "chat_side": "開啟側聊"
     },
     "scopes": {
       "app": "通用",

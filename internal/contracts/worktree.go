@@ -43,6 +43,15 @@ type SubagentTab struct {
 	ParentThreadID string `json:"parentThreadId"`
 	AgentID        string `json:"agentId"`
 }
+
+// SideChatTab presents one side chat of ParentThreadID in the right Sidebar
+// of the parent's view. Closing the Tab keeps the side chat.
+type SideChatTab struct {
+	WorktreeTabBase
+	WorktreeID     string `json:"worktreeId"`
+	ParentThreadID string `json:"parentThreadId"`
+	ThreadID       string `json:"threadId"`
+}
 type SimulatorTab struct {
 	WorktreeTabBase
 	WorktreeID string  `json:"worktreeId"`

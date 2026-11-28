@@ -382,6 +382,9 @@ func (p *chatProviderTurn) handlePiQuestion(event map[string]any, send func(map[
 }
 
 // Ask Pi to fork before the exact user entry, then confirm the new session file before binding the Chat.
+// An empty operation publishes the copy `--fork` makes of the whole source,
+// which is the source's latest position even while another process appends to it.
+// An empty sessionID accepts the source's own session ID.
 func forkPiChat(ctx context.Context, cfg c.ProviderInstanceConfig, worktree string, env map[string]string, source, sessionID, entry, operation string, questions *chatProviderTurn) (string, string, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -392,7 +395,10 @@ func forkPiChat(ctx context.Context, cfg c.ProviderInstanceConfig, worktree stri
 	var header struct{ Type, ID, CWD string }
 	line, readErr := bufio.NewReader(io.LimitReader(f, 65536)).ReadBytes('\n')
 	_ = f.Close()
-	if readErr != nil || json.Unmarshal(line, &header) != nil || header.Type != "session" || header.ID != sessionID || !sameHistoryPath(header.CWD, worktree) {
+	if readErr == nil && sessionID == "" && json.Unmarshal(line, &header) == nil {
+		sessionID = header.ID
+	}
+	if readErr != nil || json.Unmarshal(line, &header) != nil || header.Type != "session" || header.ID == "" || header.ID != sessionID || !sameHistoryPath(header.CWD, worktree) {
 		return "", "", errors.New("Pi fork source changed")
 	}
 	// Opening the original with --session allows startup events to append to it.
@@ -461,19 +467,25 @@ func forkPiChat(ctx context.Context, cfg c.ProviderInstanceConfig, worktree stri
 	if cloneID == "" || cloneID == sessionID || clone == "" || sameHistoryPath(clone, source) || !sameHistoryPath(filepath.Dir(clone), stage) {
 		return "", "", errors.New("Pi fork source changed")
 	}
-	result, err := call(operation)
-	if err != nil {
-		return "", "", err
+	child, id := clone, cloneID
+	if operation != "" {
+		result, err := call(operation)
+		if err != nil {
+			return "", "", err
+		}
+		if result["cancelled"] != false {
+			return "", "", errors.New("Pi cancelled the fork")
+		}
+		state, err = call("get_state")
+		if err != nil {
+			return "", "", err
+		}
+		child, id = chatProviderString(state, "sessionFile"), chatProviderString(state, "sessionId")
+		if id == cloneID || sameHistoryPath(child, clone) {
+			return "", "", errors.New("Pi returned an unrelated session file")
+		}
 	}
-	if result["cancelled"] != false {
-		return "", "", errors.New("Pi cancelled the fork")
-	}
-	state, err = call("get_state")
-	if err != nil {
-		return "", "", err
-	}
-	child, id := chatProviderString(state, "sessionFile"), chatProviderString(state, "sessionId")
-	if id == "" || id == cloneID || id == sessionID || sameHistoryPath(child, clone) || !filepath.IsAbs(child) || filepath.Ext(child) != ".jsonl" || sameHistoryPath(child, source) || !sameHistoryPath(filepath.Dir(child), stage) {
+	if id == "" || id == sessionID || !filepath.IsAbs(child) || filepath.Ext(child) != ".jsonl" || sameHistoryPath(child, source) || !sameHistoryPath(filepath.Dir(child), stage) {
 		return "", "", errors.New("Pi returned an unrelated session file")
 	}
 	// Publish only the confirmed child, with its durable parent in the header.

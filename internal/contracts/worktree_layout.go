@@ -113,5 +113,5 @@ func ValidateWorktreeLayout(s *WorktreeSession) error {
 
 // SupportsWorktreeSidebar identifies resources the right pane can render and restore.
 func SupportsWorktreeSidebar(tab WorktreeTab) bool {
-	return slices.Contains([]string{"terminal", "browser", "file", "pasted-text", "git-diff", "subagent", "simulator"}, tab.TabIdentity().Kind)
+	return slices.Contains([]string{"terminal", "browser", "file", "pasted-text", "git-diff", "subagent", "side-chat", "simulator"}, tab.TabIdentity().Kind)
 }

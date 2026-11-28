@@ -236,6 +236,10 @@ func (service *ChatService) runOtherChatProvider(ctx context.Context, execution 
 	if err != nil {
 		return err
 	}
+	if thread.IsSideChat() && command == "" && service.storage.sideChatFirstTurn(thread.ID) {
+		// Mark where inherited history ends, as Codex does for its side chats.
+		prompt = sideChatBoundary + "\n\n" + prompt
+	}
 	input, err := service.resolveNativeChatAttachments(execution.input, prompt)
 	if err != nil {
 		return err

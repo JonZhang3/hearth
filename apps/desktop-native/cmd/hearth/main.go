@@ -833,6 +833,15 @@ func (d *desktop) worktreeResourceTab(worktree string, tab c.WorktreeTab) u.Morp
 		item.Disabled, item.Unclosable = false, false
 		item.Content = func(ctx *n.Context) { d.agentContent(ctx, agent) }
 	}
+	if side, ok := tab.(*c.SideChatTab); ok {
+		item.Disabled, item.Unclosable = false, false
+		item.Label = d.sideChatTabName(side)
+		if d.sideChatTabUnread(side) {
+			item.UnsavedDescription = d.tr.ChatSideUnread()
+		}
+		item.Content = func(ctx *n.Context) { d.sideChatContent(ctx, side) }
+		item.Icon = func(ctx *n.Context) { n.Icon(ctx, icons.Get("BubbleChatQuestionIcon", false)).Size(16, 16) }
+	}
 	if paste, ok := tab.(*c.PastedTextTab); ok {
 		item.Disabled, item.Unclosable = false, false
 		item.Content = func(ctx *n.Context) { d.pastedTextEditor(ctx, paste) }

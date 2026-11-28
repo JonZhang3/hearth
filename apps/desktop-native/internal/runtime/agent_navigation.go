@@ -272,7 +272,8 @@ func (service *ChatService) projectAgentSummary(id string) (c.WorktreeAgentSumma
 	canArchive := t.MessageCount > 0 && t.ActiveTurnID == nil && t.Status != "running" && activity != "connecting" && !permission && !input
 	summary := c.WorktreeAgentSummary{Kind: "chat", ExecutionLive: &live, WorktreeID: t.WorktreeID, Title: t.Title, ProviderKind: kind, ModelID: t.ModelID, ProviderInstanceID: t.ProviderInstanceID, Activity: activity, CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt, LastResponseAt: lastResponse, CompletionID: completion, CanArchive: &canArchive, SortAt: sortAt, TabID: tabID, ThreadID: id, Sequence: &snapshot.SnapshotSequence}
 	// An unsent Chat joins navigation with its first message, like Codex.
-	active := t.ArchivedAt == nil && (t.MessageCount > 0 || activity != "idle") && (tabID != nil || slices.Contains([]string{"connecting", "working", "waiting-input", "waiting-permission", "plan-ready"}, activity))
+	// A side chat is presented beside its parent, never as a top-level Chat.
+	active := !t.IsSideChat() && t.ArchivedAt == nil && (t.MessageCount > 0 || activity != "idle") && (tabID != nil || slices.Contains([]string{"connecting", "working", "waiting-input", "waiting-permission", "plan-ready"}, activity))
 	return summary, active, nil
 }
 func (s *SQLiteStorage) readAgentNavigationMetadata(thread c.ChatThread) (sortAt string, response, kind *string, err error) {

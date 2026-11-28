@@ -353,6 +353,9 @@ func (p *chatProviderTurn) runOpenCode(parent context.Context) error {
 	// millisecond/counter prefix so our messages sort alongside Provider entries.
 	outboundID := fmt.Sprintf("msg_%012x%s", (time.Now().UnixMilli()<<12|1)&0xffffffffffff, strings.ReplaceAll(uuid.NewString(), "-", "")[:14])
 	payload := map[string]any{"messageID": outboundID, "parts": parts, "model": map[string]string{"providerID": owner, "modelID": model}}
+	if p.thread.IsSideChat() {
+		payload["system"] = sideChatPolicy
+	}
 	if binding := p.sharedAgent; binding != nil {
 		defer func() {
 			binding.revoke()

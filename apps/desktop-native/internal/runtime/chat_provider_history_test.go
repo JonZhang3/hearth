@@ -813,6 +813,18 @@ func TestPiComposerForkKeepsSourceTranscript(t *testing.T) {
 	if err != nil || !bytes.Contains(replyBytes, []byte("answer")) || bytes.Contains(replyBytes, []byte("replace this")) {
 		t.Fatalf("assistant reply fork includes the wrong history: %v", err)
 	}
+	// A side chat copies the whole session, up to its latest entry.
+	sideChild, sideID, err := forkPiChat(ctx, c.ProviderInstanceConfig{BinaryPath: binary, LaunchArgs: []string{"--no-extensions", "--no-skills", "--no-prompt-templates"}}, cwd, env, path, "", "", "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sideBytes, err := os.ReadFile(sideChild)
+	if err != nil || sideID == id || !bytes.Contains(sideBytes, []byte("replace this")) {
+		t.Fatalf("side chat fork does not continue from the latest entry: %v", err)
+	}
+	if err := os.Remove(sideChild); err != nil {
+		t.Fatal(err)
+	}
 	// Extensions can require an explicit decision before committing the child.
 	extension := filepath.Join(root, "fork-confirm.ts")
 	if err := os.WriteFile(extension, []byte(`export default function(pi) { pi.on("session_before_fork", async (_,ctx) => ({cancel: !await ctx.ui.confirm("Fork", "Continue?")})); }`), 0600); err != nil {
