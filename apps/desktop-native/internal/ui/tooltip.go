@@ -35,9 +35,9 @@ func (t *Theme) TooltipIfTruncated(ctx *n.Context, anchor, measured n.Element, t
 // catalog messages with `command` text show it.
 func (t *Theme) InlineCodeSpan(text string) n.Span {
 	return n.Span{
-		Text: text, Font: t.UIMonospaceFont, Size: t.UIFontSize, Weight: 500,
-		Background: t.Tokens.Color("muted"), Radius: t.UIFontSize * .375,
-		PaddingX: t.UIFontSize * .375, PaddingY: t.UIFontSize * .125,
+		Text: text, Font: t.UIMonospaceFont, Size: t.UIFontSize, Weight: 400,
+		Background: t.Tokens.Color("muted"), Radius: t.UIFontSize * .32,
+		PaddingX: t.UIFontSize * .30, PaddingY: t.UIFontSize * .06,
 	}
 }
 

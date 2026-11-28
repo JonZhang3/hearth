@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	c "github.com/JonZhang3/hearth/internal/contracts"
+	"slices"
 	"strings"
 	"sync"
 )
@@ -37,15 +38,21 @@ func NewExplorerDirectoryLoader(commit func(string, []c.DirectoryEntry, uint64))
 	return &ExplorerDirectoryLoader{ctx: ctx, cancel: cancel, current: map[string]uint64{}, active: map[string]*explorerDirectoryLoad{}, cache: map[string]explorerDirectoryCache{}, commit: commit}
 }
 func (l *ExplorerDirectoryLoader) Load(ctx context.Context, p string, force bool, read func(context.Context) ([]c.DirectoryEntry, error)) ([]c.DirectoryEntry, uint64, error) {
-	return l.load(ctx, p, force, false, read)
+	return l.load(ctx, p, force, false, "", read)
 }
 
 // LoadForNavigation preserves an active expand or reveal across watcher refreshes.
 func (l *ExplorerDirectoryLoader) LoadForNavigation(ctx context.Context, p string, force bool, read func(context.Context) ([]c.DirectoryEntry, error)) ([]c.DirectoryEntry, uint64, error) {
-	return l.load(ctx, p, force, true, read)
+	return l.load(ctx, p, force, true, "", read)
 }
 
-func (l *ExplorerDirectoryLoader) load(ctx context.Context, p string, force, retryRefresh bool, read func(context.Context) ([]c.DirectoryEntry, error)) ([]c.DirectoryEntry, uint64, error) {
+// LoadForDirectoryReveal refreshes a cached parent if it does not contain the
+// requested child directory. Worktree changes can occur while watches are idle.
+func (l *ExplorerDirectoryLoader) LoadForDirectoryReveal(ctx context.Context, parent, child string, read func(context.Context) ([]c.DirectoryEntry, error)) ([]c.DirectoryEntry, uint64, error) {
+	return l.load(ctx, parent, false, true, child, read)
+}
+
+func (l *ExplorerDirectoryLoader) load(ctx context.Context, p string, force, retryRefresh bool, requiredDirectory string, read func(context.Context) ([]c.DirectoryEntry, error)) ([]c.DirectoryEntry, uint64, error) {
 	l.mu.Lock()
 	if l.closed {
 		l.mu.Unlock()
@@ -78,7 +85,9 @@ func (l *ExplorerDirectoryLoader) load(ctx context.Context, p string, force, ret
 		}
 		return flight
 	}
-	if cached, ok := l.cache[p]; !force && ok && cached.revision == l.current[p] {
+	if cached, ok := l.cache[p]; !force && ok && cached.revision == l.current[p] && (requiredDirectory == "" || slices.ContainsFunc(cached.entries, func(entry c.DirectoryEntry) bool {
+		return entry.RelativePath == requiredDirectory && entry.Kind == "directory"
+	})) {
 		l.mu.Unlock()
 		return cached.entries, cached.revision, nil
 	}

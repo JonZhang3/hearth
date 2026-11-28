@@ -34,7 +34,7 @@ func (s *NativeTerminalService) grantTerminalLinkFile(worktree, tab, path string
 		return errors.New("Terminal file tab already owns a different file")
 	}
 	info, err := os.Lstat(path)
-	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0111 != 0 || terminalLinkNeedsReveal(path) {
+	if err != nil || !info.Mode().IsRegular() || systemTargetNeedsReveal(path, info) {
 		return errors.New("The Terminal file is unavailable")
 	}
 	if resolved, err := filepath.EvalSymlinks(path); err != nil || resolved != path {
@@ -76,7 +76,7 @@ func (s *NativeTerminalService) handleTerminalLinkFile(method string, in c.Nativ
 		return nil, errors.New("The Terminal file has changed")
 	}
 	if method == "nativeTerminal.link.system" {
-		if grant.chat && (info.Mode().Perm()&0111 != 0 || terminalLinkNeedsReveal(grant.path)) {
+		if grant.chat && systemTargetNeedsReveal(grant.path, info) {
 			return nil, errors.New("This file can only be previewed")
 		}
 		return grant.path, nil

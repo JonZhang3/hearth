@@ -17,6 +17,7 @@ import (
 	"github.com/egoist/mygo/ui/editor"
 	rt "github.com/egoist/mygo/ui/richtext"
 	"github.com/yuin/goldmark/v2/ast"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -2003,5 +2004,127 @@ func TestAssistantImageOnlyReplyExposesAttachment(t *testing.T) {
 	tester.Frame()
 	if _, ok := tester.AccessByRole(n.RoleButton, "plot.png"); !ok {
 		t.Fatal("image-only assistant reply has no attachment preview control")
+	}
+}
+
+func TestSearchPathChipOpensSearchedFileWhenWorktreeHasSameName(t *testing.T) {
+	root := t.TempDir()
+	external := filepath.Join(t.TempDir(), "memory notes", "MEMORY.md")
+	query := "Tourvia|tour|旅"
+	for _, scenario := range []struct{ command, want string }{
+		{"rg -r MEMORY.md '" + query + "' '" + external + "'", external},
+		{"rg -nrMEMORY.md -E utf-8 '" + query + "' '" + external + "'", external},
+		{"grep -rET '" + query + "' '" + external + "'", external},
+		{"rg -m20 '" + query + "' '" + external + "'", external},
+		{"rg -nm20 -e'" + query + "' -C2 -g'*.md' '" + external + "'", external},
+		{"rg -n -m 20 '" + query + "' '" + external + "'", external},
+		{"rg -n '" + query + "' -i '" + external + "'", external},
+		{"rg -e '" + query + "' --glob MEMORY.md -- '" + external + "'", external},
+		{"rg -n '" + query + "' MEMORY.md", filepath.Join(root, "tools", "MEMORY.md")},
+		{"rg -n '" + query + "' " + filepath.Join("docs", "MEMORY.md"), filepath.Join(root, "tools", "docs", "MEMORY.md")},
+	} {
+		action := chatCommandAction{Type: "search", Query: query, Path: "MEMORY.md", Command: scenario.command}
+		target, ok := resolveChatPath(chatSearchPath(action, filepath.Join(root, "tools")), root, false)
+		if !ok || target.full != scenario.want {
+			t.Fatalf("%s resolved to %q, want %q", scenario.command, target.full, scenario.want)
+		}
+	}
+}
+
+func TestDirectoryListingTargetsCommandWorkingDirectory(t *testing.T) {
+	root := t.TempDir()
+	cwd := filepath.Join(root, "apps", "web")
+	for _, operand := range []string{"", ".", "src", filepath.Join(root, "docs")} {
+		want := operand
+		if !filepath.IsAbs(want) {
+			want = filepath.Join(cwd, want)
+		}
+		target, ok := resolveChatPath(chatListingPath(operand, cwd), root, false)
+		if !ok || target.full != want {
+			t.Errorf("listing %q in %q opens %q, want %q", operand, cwd, target.full, want)
+		}
+	}
+}
+
+func TestSearchDirectoryOpensFindRootInsteadOfNameFilter(t *testing.T) {
+	cwd := t.TempDir()
+	action := chatCommandAction{Type: "search", Command: "find apps packages -name AGENTS.md -o -name package.json", Query: "AGENTS.md", Path: "apps"}
+	if got := chatSearchPath(action, cwd); got != filepath.Join(cwd, "apps") {
+		t.Fatalf("search root: %q", got)
+	}
+	action.Path = "AGENTS.md"
+	if got := chatSearchPath(action, cwd); got != "" {
+		t.Fatalf("name filter offered as a path: %q", got)
+	}
+}
+
+func TestAmbiguousSearchDoesNotOfferAnUnrelatedFile(t *testing.T) {
+	for _, command := range []string{
+		"", "rg needle alias/../MEMORY.md", "rg needle /docs/alias/../MEMORY.md",
+		"rg needle -g MEMORY.md /tmp/other", "rg needle /first/MEMORY.md /second/MEMORY.md",
+		`rg needle "$HOME/MEMORY.md"`, "rg needle -i /other/MEMORY.md | head",
+	} {
+		if path := chatSearchPath(chatCommandAction{Path: "MEMORY.md", Query: "needle", Command: command}, t.TempDir()); path != "" {
+			t.Errorf("%q offered %q", command, path)
+		}
+	}
+}
+
+func TestChatPathClickBelongsToPresentedTabDuringSelectionWrite(t *testing.T) {
+	session, err := core.CreateWorktreeSession("worktree")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"first", "second"} {
+		tab := &c.ChatTab{WorktreeTabBase: c.WorktreeTabBase{ID: id, Kind: "chat", Title: id, Status: "ready", CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)}, ThreadID: id, WorktreeID: session.WorktreeID}
+		session, err = core.InsertWorktreeTab(session, tab, session.FocusedGroupID)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	first, second := "first", "second"
+	session, err = core.ActivateWorktreeTab(session, first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := &desktop{data: &app.ActivatedProjects{Session: session}, worktreeTabSelection: map[string]*string{session.WorktreeID: &second}}
+	visible := d.beginChatPathOpen(session.WorktreeID, true)
+	if visible == nil || !visible() {
+		t.Fatal("newly visible Chat lost its click before selection was saved")
+	}
+	d.data.Session, err = core.ActivateWorktreeTab(session, second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	delete(d.worktreeTabSelection, session.WorktreeID)
+	if !visible() {
+		t.Fatal("persisting the selection discarded the pending click")
+	}
+	latest := d.beginChatPathOpen(session.WorktreeID, true)
+	if visible() || latest == nil || !latest() {
+		t.Fatal("an earlier directory lookup can overwrite the latest selection")
+	}
+	visible = latest
+	d.worktreeTabSelection[session.WorktreeID] = &first
+	if visible() {
+		t.Fatal("a pending click could navigate a different Chat")
+	}
+}
+
+func TestSearchResultRemainsAvailableAfterCachedDirectoryMiss(t *testing.T) {
+	root := t.TempDir()
+	d := &desktop{theme: u.NewTheme(false, nil), tr: i18n.Translator{Locale: "en"}, data: &app.ActivatedProjects{Projects: []c.ProjectWithWorktrees{{Worktrees: []c.Worktree{{ID: "work", Path: root}}}}}}
+	d.chat.linkDirectories = map[[2]string]*chatDirectoryInfo{{"work", ""}: {kinds: map[string]string{}, expires: time.Now().Add(time.Minute)}}
+	name := "created.md"
+	target := filepath.Join(root, name)
+	if err := os.WriteFile(target, []byte("search result"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	view := n.NewTester(func(ctx *n.Context) { d.chatPathChip(ctx, "work", name, "search") }, 480, 160)
+	view.Frame()
+	view.Frame()
+	link, ok := view.AccessByRole(n.RoleLink, d.tr.ChatResponseOpenFilePath(target))
+	if !ok || link.Disabled {
+		t.Fatal("cached listing prevented opening a newly created search result")
 	}
 }

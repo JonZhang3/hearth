@@ -68,7 +68,7 @@ func chatToolChanges(a c.ChatActivity) []chatToolChange {
 func (d *desktop) chatNonCommandDetails(ctx *n.Context, view *chatView, a c.ChatActivity, changes []chatToolChange, output string) {
 	for i, change := range changes {
 		key := ctx.Key(i)
-		d.chatPathChip(key, view.snapshot.Thread.WorktreeID, change.path, false)
+		d.chatPathChip(key, view.snapshot.Thread.WorktreeID, change.path, "")
 		if change.patch == "" {
 			continue
 		}

@@ -3,10 +3,12 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"strings"
 
+	"mvdan.cc/sh/v3/syntax"
+
 	"github.com/JonZhang3/hearth/apps/desktop-native/internal/editorappearance"
-	"github.com/JonZhang3/hearth/apps/desktop-native/internal/fileicons"
 	"github.com/JonZhang3/hearth/apps/desktop-native/internal/i18n"
 	"github.com/JonZhang3/hearth/apps/desktop-native/internal/icons"
 	u "github.com/JonZhang3/hearth/apps/desktop-native/internal/ui"
@@ -233,14 +235,32 @@ func (d *desktop) chatToolRows(ctx *n.Context, view *chatView, activity c.ChatAc
 		if len(changes) > 0 || action != "run" || p["itemType"] != "command" && kind != "commandExecution" {
 			extra = func(ctx *n.Context) { d.chatNonCommandDetails(ctx, view, activity, changes, detail) }
 		}
-		d.chatToolActionRow(ctx, view, activity.ID, activity.ID, 0, label, target, command, detail, count, exitLabel, action, status, hasExitCode, tree, last, after, filePath, extra)
+		d.chatToolActionRow(ctx, n.Column(ctx.Key(activity.ID)), view, activity.ID, activity.ID, 0, label, target, command, detail, count, exitLabel, action, status, hasExitCode, tree, last, after, filePath, extra)
 		return
 	}
+	cwd, _ := item["cwd"].(string)
 	for i, action := range actions {
+		id := fmt.Sprintf("%s:command-action:%d", activity.ID, i)
+		root := n.Column(ctx.Key(id))
+		actionPath := action.Path
+		switch action.Type {
+		case "search":
+			cache := n.Local(root, "search-path", func() chatSearchPathCache { return chatSearchPathCache{} })
+			actionPath = cache.resolve(action, cwd)
+		case "listFiles":
+			actionPath = chatListingPath(actionPath, cwd)
+		case "read":
+		default:
+			actionPath = ""
+		}
 		target := action.Name
 		switch action.Type {
 		case "search":
-			target = strings.Join(nonemptyToolParts(action.Query, action.Path), " · ")
+			labelPath := actionPath
+			if labelPath == "" {
+				labelPath = action.Path
+			}
+			target = strings.Join(nonemptyToolParts(action.Query, labelPath), " · ")
 		case "read", "listFiles":
 			if target == "" {
 				target = action.Path
@@ -255,25 +275,210 @@ func (d *desktop) chatToolRows(ctx *n.Context, view *chatView, activity c.ChatAc
 		if target == "" {
 			target = command
 		}
-		id := fmt.Sprintf("%s:command-action:%d", activity.ID, i)
 		final := i == len(actions)-1
 		var spacing float32
 		if final {
 			spacing = after
 		}
-		d.chatToolActionRow(ctx, view, id, activity.ID, len(actions), chatToolActionLabel(tr, action.Type, status), target, command, detail, count, exitLabel, action.Type, status, hasExitCode, tree, last && final, spacing, chatActionPath(action), nil)
+		d.chatToolActionRow(ctx, root, view, id, activity.ID, len(actions), chatToolActionLabel(tr, action.Type, status), target, command, detail, count, exitLabel, action.Type, status, hasExitCode, tree, last && final, spacing, actionPath, nil)
 	}
 }
 
-func chatActionPath(action chatCommandAction) string {
-	switch action.Type {
-	case "read", "search":
-		return action.Path
-	case "listFiles":
-		if action.Path == "" {
-			return "."
+type chatSearchPathCache struct {
+	action    chatCommandAction
+	cwd, path string
+}
+
+func (cache *chatSearchPathCache) resolve(action chatCommandAction, cwd string) string {
+	if cache.action != action || cache.cwd != cwd {
+		cache.action, cache.cwd, cache.path = action, cwd, chatSearchPath(action, cwd)
+	}
+	return cache.path
+}
+
+// Providers may abbreviate the path to a basename. Only link a basename
+// recovered from a literal search operand; ambiguous records stay plain text.
+func chatSearchPath(action chatCommandAction, cwd string) string {
+	operand := action.Path
+	if operand == "" {
+		return ""
+	}
+	if filepath.Base(operand) == operand {
+		operand = chatSearchOperand(action)
+	}
+	return chatCommandOperandPath(operand, cwd)
+}
+
+func chatListingPath(operand, cwd string) string {
+	if operand == "" {
+		operand = "."
+	}
+	return chatCommandOperandPath(operand, cwd)
+}
+
+func chatCommandOperandPath(operand, cwd string) string {
+	if operand == "" {
+		return ""
+	}
+	// Joining or cleaning ".." can cross a symlink differently from the
+	// command's host. Keep such operands as text without offering path actions.
+	hasParent := func(value string) bool {
+		for component := range strings.SplitSeq(filepath.ToSlash(value), "/") {
+			if component == ".." {
+				return true
+			}
 		}
-		return action.Path
+		return false
+	}
+	if hasParent(operand) {
+		return ""
+	}
+	if filepath.IsAbs(operand) || cwd == "" {
+		return operand
+	}
+	if !filepath.IsAbs(cwd) || hasParent(cwd) {
+		return ""
+	}
+	return filepath.Join(cwd, operand)
+}
+
+func chatSearchOperand(action chatCommandAction) string {
+	script, err := syntax.NewParser().Parse(strings.NewReader(action.Command), "")
+	if err != nil || len(script.Stmts) != 1 {
+		return ""
+	}
+	call, ok := script.Stmts[0].Cmd.(*syntax.CallExpr)
+	if !ok || len(call.Args) < 2 {
+		return ""
+	}
+	args := call.Args[1:]
+	command := strings.TrimSuffix(filepath.Base(call.Args[0].Lit()), ".exe")
+	var paths []string
+	switch command {
+	case "find":
+		for _, arg := range args {
+			word := literalSearchWord(arg)
+			if word == "" {
+				return ""
+			}
+			if strings.HasPrefix(word, "-") || word == "(" || word == "!" {
+				break
+			}
+			paths = append(paths, word)
+		}
+	case "rg", "grep":
+		paths = grepSearchPaths(command, args, action.Query)
+	default:
+		return ""
+	}
+	match := ""
+	for _, p := range paths {
+		if filepath.Base(p) == action.Path {
+			if match != "" && match != p {
+				return ""
+			}
+			match = p
+		}
+	}
+	return match
+}
+
+// Only consume options with known arity. In particular, glob arguments and
+// patterns must never be mistaken for files with the same name.
+func grepSearchPaths(command string, args []*syntax.Word, query string) []string {
+	shortFlags, shortValues := "inHIRrslwEFvxuohT", "mABCe"
+	if command == "rg" {
+		shortFlags, shortValues = "inHIslwFvSxuo", "rgmtTABCeE"
+	}
+	var paths []string
+	pattern, options := false, true
+	for i := 0; i < len(args); i++ {
+		word := literalSearchWord(args[i])
+		if word == "" {
+			return nil
+		}
+		if options && strings.HasPrefix(word, "-") {
+			flag, _, inline := strings.Cut(word, "=")
+			if !strings.HasPrefix(word, "--") {
+				// A short option taking a value consumes the rest of the cluster
+				// (for example -nm20), or the next word when nothing follows.
+				short := strings.TrimLeft(word[1:], shortFlags)
+				if short == "" && len(word) > 1 {
+					continue
+				}
+				if short == "" || !strings.ContainsRune(shortValues, rune(short[0])) {
+					return nil
+				}
+				flag, inline = "-"+short[:1], len(short) > 1
+			}
+			switch flag {
+			case "--":
+				options = false
+			case "--files":
+				pattern = true
+			case "-r", "--replace", "-E", "--encoding", "-g", "--glob", "--iglob", "-m", "--max-count", "-t", "--type", "-T", "--type-not", "-A", "-B", "-C", "--context", "--before-context", "--after-context", "-e", "--regexp":
+				if !inline {
+					i++
+					if i >= len(args) {
+						return nil
+					}
+				}
+				if flag == "-e" || flag == "--regexp" {
+					pattern = true
+				}
+			case "--hidden", "--line-number", "--ignore-case", "--fixed-strings", "--no-ignore", "--smart-case", "--no-heading", "--with-filename", "--files-with-matches", "--word-regexp":
+			default:
+				return nil
+			}
+			continue
+		}
+		if !pattern {
+			if word != query {
+				return nil
+			}
+			pattern = true
+		} else {
+			paths = append(paths, word)
+		}
+	}
+	return paths
+}
+
+func literalSearchWord(word *syntax.Word) string {
+	if len(word.Parts) == 1 {
+		return literalSearchPart(word.Parts[0])
+	}
+	// Adjacent quoted literals, such as -g'*.go', form one argument.
+	var value strings.Builder
+	for _, part := range word.Parts {
+		literal := literalSearchPart(part)
+		if literal == "" {
+			return ""
+		}
+		value.WriteString(literal)
+	}
+	return value.String()
+}
+
+func literalSearchPart(part syntax.WordPart) string {
+	switch part := part.(type) {
+	case *syntax.Lit:
+		if strings.ContainsAny(part.Value, "*?[]{}~") {
+			return ""
+		}
+		if filepath.Separator == '\\' || !strings.Contains(part.Value, `\`) {
+			return part.Value
+		}
+	case *syntax.SglQuoted:
+		if !part.Dollar {
+			return part.Value
+		}
+	case *syntax.DblQuoted:
+		if !part.Dollar && len(part.Parts) == 1 {
+			if lit, ok := part.Parts[0].(*syntax.Lit); ok && !strings.ContainsAny(lit.Value, "\n\r") && !strings.Contains(lit.Value, `\$`) {
+				return lit.Value
+			}
+		}
 	}
 	return ""
 }
@@ -289,11 +494,11 @@ func nonemptyToolParts(a, b string) []string {
 	return parts
 }
 
-func (d *desktop) chatToolActionRow(ctx *n.Context, view *chatView, id, activityID string, actions int, label, target, command, detail, count, exitLabel, action, status string, hasExitCode, tree, last bool, after float32, filePath string, extra func(*n.Context)) {
+func (d *desktop) chatToolActionRow(ctx *n.Context, root n.Element, view *chatView, id, activityID string, actions int, label, target, command, detail, count, exitLabel, action, status string, hasExitCode, tree, last bool, after float32, filePath string, extra func(*n.Context)) {
 	t, tr := d.theme, d.tr
 	muted := t.Tokens.Color("faint-foreground")
 	open := view.expanded[id]
-	root := n.Column(ctx.Key(id)).FillWidth().MinWidth(0)
+	root.FillWidth().MinWidth(0)
 	if tree {
 		root.Padding(0, 0, after, 24).Draw(func(p *n.Painter, r n.Rect) {
 			rail := t.Tokens.Color("foreground").Alpha(.16)
@@ -368,7 +573,7 @@ func (d *desktop) chatToolActionRow(ctx *n.Context, view *chatView, id, activity
 						n.Text(ctx, query+" ·").SingleLine().MinWidth(0)
 					}
 				}
-				d.chatPathChip(ctx, view.snapshot.Thread.WorktreeID, filePath, chatToolPathKind(action, filePath))
+				d.chatPathChip(ctx, view.snapshot.Thread.WorktreeID, filePath, action)
 				n.Box(ctx).Grow(1)
 				tail()
 			})
@@ -536,32 +741,34 @@ func (d *desktop) chatToolGroup(ctx *n.Context, view *chatView, row chatTurnRow,
 }
 
 // A path chip owns its clicks independently of the surrounding disclosure.
-func (d *desktop) chatPathChip(ctx *n.Context, worktree, value string, directory bool) {
+func (d *desktop) chatPathChip(ctx *n.Context, worktree, value, action string) {
 	t, tr := d.theme, d.tr
 	target, ok := resolveChatPath(value, d.chatWorktreePath(worktree), false)
 	if !ok {
 		n.Text(ctx, value).SingleLine().MinWidth(0)
 		return
 	}
-	display := chatPathDisplay(target)
-	group := n.Row(ctx).MinWidth(0).Gap(2).AlignItems(n.Center)
-	group.Children(func() {
-		var displayText n.Element
-		chip := t.Button(ctx, u.ButtonOptions{Label: tr.ChatResponseOpenFilePath(display), Disabled: directory, Variant: u.ButtonGhost, Children: func() {
-			n.Box(ctx).Size(16, 16).Shrink(0).Children(func() {
-				if directory {
-					n.Icon(ctx, icons.Get("Folder01Icon", false)).Size(16, 16)
-				} else {
-					fileicons.Draw(ctx, value, t.Tokens.Dark)
-				}
-			})
-			displayText = n.Text(ctx, display).SingleLine().MinWidth(0).Font(t.CodeFont).FontSize(t.UIFontSize)
-		}}).Height(24).MinWidth(0).Gap(4).Padding(2, 6).Radius(u.RadiusSM).Justify(n.Start).Background(t.Tokens.Color("sunken"))
-		// The full path adds information only when the chip shows less of it.
-		t.TooltipWithOptions(ctx, chip, target.full, u.TooltipOptions{Hidden: target.full == display && !displayText.Truncated()})
-		if !directory && chip.Clicked() {
-			d.openChatPath(worktree, target)
+	display := filepath.Base(chatPathDisplay(target))
+	group := n.Row(ctx).ZIndex(1).MinWidth(0).Gap(2).AlignItems(n.Center)
+	directory := chatToolPathKind(action, value)
+	if action == "search" {
+		// Listings only inform the icon. The search may reference a file
+		// created since the listing; validate it when the user opens it.
+		switch d.chatPathKind(ctx, group, worktree, target) {
+		case "directory":
+			directory = true
+		case "file", "symlink":
+			directory = false
 		}
+	}
+	group.Children(func() {
+		// Keep the link inline, as in Markdown. MyGo preserves dotted decoration
+		// on inline spans but resolves a paragraph-level underline as solid.
+		n.Text(ctx, "").SingleLine().MinWidth(0).Children(func() {
+			link := n.Text(ctx, "")
+			d.chatInlineFileLabel(ctx, link, worktree, display, target, true, directory, "")
+			link.Label(tr.ChatResponseOpenFilePath(target.full))
+		})
 		copy := t.Button(ctx, u.ButtonOptions{Label: tr.ChatResponseCopyFilePath(target.full), Variant: u.ButtonGhost, Size: "icon-xs", Children: func() {
 			n.Icon(ctx, icons.Get("Copy01Icon", false)).Size(14, 14)
 		}}).Shrink(0)

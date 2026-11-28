@@ -141,16 +141,20 @@ func parseNativeTerminalLink(value, cwd string) (c.NativeTerminalLink, error) {
 		target.Kind = "directory"
 	}
 	for _, path := range []string{value, resolved} {
-		if terminalLinkNeedsReveal(path) || info.Mode().IsRegular() && info.Mode().Perm()&0111 != 0 {
+		if systemTargetNeedsReveal(path, info) {
 			target.Kind = "reveal"
 		}
 	}
 	return target, nil
 }
 
-func terminalLinkNeedsReveal(path string) bool {
+// Reveal launchable items in the file manager so opening a path cannot run them.
+func systemTargetNeedsReveal(path string, info os.FileInfo) bool {
+	if info.Mode().IsRegular() && info.Mode().Perm()&0111 != 0 {
+		return true
+	}
 	switch strings.ToLower(filepath.Ext(path)) {
-	case ".app", ".appimage", ".bat", ".cmd", ".command", ".com", ".desktop", ".exe", ".fish", ".hta", ".jar", ".js", ".jse", ".lnk", ".msi", ".pkg", ".pl", ".ps1", ".py", ".rb", ".reg", ".scpt", ".sh", ".url", ".vbs", ".webloc", ".workflow", ".wsf", ".zsh":
+	case ".app", ".appimage", ".bat", ".cmd", ".command", ".com", ".desktop", ".exe", ".fish", ".hta", ".jar", ".js", ".jse", ".lnk", ".msi", ".pkg", ".pl", ".ps1", ".py", ".rb", ".reg", ".scpt", ".scr", ".sh", ".url", ".vbs", ".webloc", ".workflow", ".wsf", ".zsh":
 		return true
 	default:
 		return false

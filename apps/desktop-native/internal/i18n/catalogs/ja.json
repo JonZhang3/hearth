@@ -633,6 +633,7 @@
   "fileExplorer.rename": "名前を変更",
   "fileExplorer.renamed": "名前を変更しました",
   "fileExplorer.revealFileExplorer": "エクスプローラーに表示",
+  "fileExplorer.revealFiltered": "このフォルダーを表示するには、ファイルエクスプローラーで「{setting}」を有効にしてください。",
   "fileExplorer.revealFinder": "Finder に表示",
   "fileExplorer.showDotfiles": "ドットファイルを表示",
   "fileExplorer.showGitIgnoredFiles": "Git で無視されたファイルを表示",

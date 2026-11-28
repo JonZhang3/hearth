@@ -219,7 +219,7 @@ func (f *FileService) Target(id, p, purpose string) (*c.NativeFileTarget, error)
 	if p == "" {
 		absolute = root.Name()
 	}
-	if purpose == "open" || kind != "symlink" {
+	if purpose == "open" || purpose == "system" || kind != "symlink" {
 		absolute, err = filepath.EvalSymlinks(absolute)
 		if err != nil {
 			return nil, err
@@ -229,12 +229,21 @@ func (f *FileService) Target(id, p, purpose string) (*c.NativeFileTarget, error)
 			return nil, err
 		}
 		kind = fileKind(info)
+		if kind == "" {
+			return nil, errors.New("Only files and folders are supported")
+		}
 	}
 	rel, err := filepath.Rel(root.Name(), absolute)
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		return nil, errors.New("File target escapes its Worktree")
 	}
-	return &c.NativeFileTarget{AbsolutePath: absolute, Kind: kind}, nil
+	if purpose == "system" && (systemTargetNeedsReveal(p, info) || systemTargetNeedsReveal(absolute, info)) {
+		kind = "reveal"
+	}
+	if rel == "." {
+		rel = ""
+	}
+	return &c.NativeFileTarget{AbsolutePath: absolute, RelativePath: filepath.ToSlash(rel), Kind: kind}, nil
 }
 func (f *FileService) Create(id, parent, name, kind string) (*c.FileMutationResult, error) {
 	if !safeFileRelative(parent) || !fileNameValid(name) || kind != "file" && kind != "directory" {

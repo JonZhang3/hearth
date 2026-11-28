@@ -44,6 +44,7 @@ type chatWorktreeState struct {
 	parser          md.Parser
 	websites        map[string]*chatWebsiteResource
 	externalFolders map[string][]string
+	pathNavigation  uint64
 	linkDirectories map[[2]string]*chatDirectoryInfo
 	views           map[string]*chatView
 	// landing holds each Worktree's new-chat page; landingShown records the

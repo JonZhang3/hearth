@@ -694,7 +694,7 @@ func (d *desktop) submitExplorerEdit(v *explorerView) {
 func (d *desktop) renderFileExplorer(ctx *n.Context, v *explorerView) {
 	t, tr := d.theme, d.tr
 	if d.explorerVisible() {
-		d.revealActiveExplorerFile(v)
+		d.revealExplorerPath(v, "", nil)
 	}
 	d.projectExplorer(v)
 	if v.edit != nil && v.edit.focus {
@@ -1082,20 +1082,22 @@ func (d *desktop) purgeExplorerSubtrees(v *explorerView, roots app.ExplorerSubtr
 	v.dirty = true
 }
 
-// revealActiveExplorerFile validates every parent under the current visibility
-// policy. A stale reveal cannot reopen a tree the user has since collapsed.
-func (d *desktop) revealActiveExplorerFile(v *explorerView) {
+// Reveal an explicitly opened directory, or follow the active file when directory
+// is empty. Automatic rebuilds must not supersede an explicit directory reveal.
+func (d *desktop) revealExplorerPath(v *explorerView, directory string, originVisible func() bool) {
 	relative := ""
-	if d.data.Session != nil && d.data.Session.ActiveTabID != nil {
-		for _, tab := range d.data.Session.Tabs {
-			if file, ok := tab.(*c.FileTab); ok && file.ID == *d.data.Session.ActiveTabID && file.ExternalPath == nil {
+	if session := d.presentedWorktreeSession(); session != nil && session.ActiveTabID != nil {
+		for _, tab := range session.Tabs {
+			if file, ok := tab.(*c.FileTab); ok && file.ID == *session.ActiveTabID && file.ExternalPath == nil {
 				relative = file.RelativePath
 				break
 			}
 		}
 	}
 	key := fmt.Sprintf("%s:%t:%t", relative, v.visibility.ShowDotfiles, v.visibility.ShowIgnoredFiles)
-	if v.revealKey == key {
+	if directory != "" {
+		relative = directory
+	} else if v.revealKey == key {
 		return
 	}
 	v.revealKey = key
@@ -1107,28 +1109,61 @@ func (d *desktop) revealActiveExplorerFile(v *explorerView) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	v.cancelReveal = cancel
-	visibility := v.visibility
+	visibility, viewID := v.visibility, v.viewID
+	current := func() bool {
+		s := d.presentedWorktreeSession()
+		return ctx.Err() == nil && (originVisible == nil || originVisible()) && s != nil && s.WorktreeID == v.worktree && s.ViewID == viewID && d.explorer.views[v.worktree] == v && v.revealKey == key && v.viewID == viewID
+	}
+	tr := d.tr
+	report := func(message string) {
+		if directory != "" {
+			mygo.RunOnMain(func() {
+				if current() {
+					d.toasts.Show(u.ToastInfo, message, u.ToastOptions{})
+					d.window.Invalidate()
+				}
+			})
+		}
+	}
 	go func() {
 		parts := strings.Split(relative, "/")
 		parents := []string{}
 		for i := range parts {
 			parent := strings.Join(parts[:i], "/")
 			target := strings.Join(parts[:i+1], "/")
-			entries, _, err := v.loader.LoadForNavigation(ctx, parent, false, func(readContext context.Context) ([]c.DirectoryEntry, error) {
+			read := func(readContext context.Context) ([]c.DirectoryEntry, error) {
 				return d.client.ListDirectory(readContext, v.worktree, parent)
-			})
+			}
+			var entries []c.DirectoryEntry
+			var err error
+			if directory != "" {
+				entries, _, err = v.loader.LoadForDirectoryReveal(ctx, parent, target, read)
+			} else {
+				entries, _, err = v.loader.LoadForNavigation(ctx, parent, false, read)
+			}
 			if err != nil {
+				report(tr.UserError(err, "userErrors.files"))
 				return
 			}
 			found := false
 			for _, entry := range entries {
-				if entry.RelativePath != target || !visibility.ShowDotfiles && strings.HasPrefix(entry.Name, ".") || !visibility.ShowIgnoredFiles && entry.Ignored {
+				if entry.RelativePath != target {
 					continue
 				}
-				found = i == len(parts)-1 && entry.Kind != "directory" || i != len(parts)-1 && entry.Kind == "directory"
+				if !visibility.ShowDotfiles && strings.HasPrefix(entry.Name, ".") {
+					report(tr.FileExplorerRevealFiltered(tr.FileExplorerShowDotfiles()))
+					return
+				}
+				if !visibility.ShowIgnoredFiles && entry.Ignored {
+					report(tr.FileExplorerRevealFiltered(tr.FileExplorerShowGitIgnoredFiles()))
+					return
+				}
+				wantDirectory := i < len(parts)-1 || directory != ""
+				found = (entry.Kind == "directory") == wantDirectory
 				break
 			}
 			if !found {
+				report(tr.ChatFileLinkNotFound())
 				return
 			}
 			if parent != "" {
@@ -1136,11 +1171,15 @@ func (d *desktop) revealActiveExplorerFile(v *explorerView) {
 			}
 		}
 		mygo.RunOnMain(func() {
-			if ctx.Err() != nil || d.explorer.views[v.worktree] != v || v.revealKey != key {
+			if !current() {
 				return
 			}
 			for _, parent := range parents {
 				v.expanded[parent] = true
+			}
+			if directory != "" {
+				v.expanded[directory] = true
+				d.loadExplorerDirectory(v, directory, false)
 			}
 			v.dirty = true
 			d.focusExplorerPath(v, relative)

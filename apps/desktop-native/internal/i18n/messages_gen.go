@@ -1897,6 +1897,9 @@ func (t Translator) FileExplorerRenamed() string {
 func (t Translator) FileExplorerRevealFileExplorer() string {
 	return catalog.Format(t.Locale, "fileExplorer.revealFileExplorer", map[string]any{})
 }
+func (t Translator) FileExplorerRevealFiltered(setting string) string {
+	return catalog.Format(t.Locale, "fileExplorer.revealFiltered", map[string]any{"setting": setting})
+}
 func (t Translator) FileExplorerRevealFinder() string {
 	return catalog.Format(t.Locale, "fileExplorer.revealFinder", map[string]any{})
 }

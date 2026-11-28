@@ -594,6 +594,24 @@ func TestExplorerReadsCannotResurrectSupersededOrRemovedEntries(t *testing.T) {
 	}
 }
 
+// A directory created while the Worktree watcher is stopped must still open
+// when the user follows its Chat link after returning to the Worktree.
+func TestExplorerRevealFindsDirectoryCreatedWhileAway(t *testing.T) {
+	loader := NewExplorerDirectoryLoader(nil)
+	defer loader.Close()
+	ctx := context.Background()
+	var listing []c.DirectoryEntry
+	read := func(context.Context) ([]c.DirectoryEntry, error) { return listing, nil }
+	if _, _, err := loader.Load(ctx, "docs", false, read); err != nil {
+		t.Fatal(err)
+	}
+	listing = []c.DirectoryEntry{{RelativePath: "docs/new", Kind: "directory"}}
+	entries, _, err := loader.LoadForDirectoryReveal(ctx, "docs", "docs/new", read)
+	if err != nil || len(entries) != 1 || entries[0].RelativePath != "docs/new" {
+		t.Fatalf("new directory unavailable after returning: %+v, %v", entries, err)
+	}
+}
+
 // A watcher refresh must preserve a pending navigation, but an actual
 // removal must never let that navigation repopulate the deleted directory.
 func TestExplorerNavigationAcrossRefreshAndRemoval(t *testing.T) {

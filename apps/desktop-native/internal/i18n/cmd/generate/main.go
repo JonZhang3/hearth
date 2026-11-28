@@ -69,6 +69,7 @@ var providerUsageNotStartedCopy = map[string]struct{ full, short string }{
 // Search and commands. A removed Worktree keeps its Chats as read-only
 // transcripts.
 var nativeCopy = map[string]map[string]string{
+	"fileExplorer.revealFiltered":         {"en": "Enable “{setting}” in File Explorer to see this folder.", "zh-CN": "请在文件浏览器中启用「{setting}」以查看此目录。", "zh-TW": "請在檔案總管中啟用「{setting}」以查看此資料夾。", "zh-HK": "請在檔案總管中啟用「{setting}」以查看此資料夾。", "ja": "このフォルダーを表示するには、ファイルエクスプローラーで「{setting}」を有効にしてください。"},
 	"chat.modelChanged":                   {"en": "Model changed from {previous} to {current}.", "zh-CN": "模型已从 {previous} 更改为 {current}。", "zh-TW": "模型已從 {previous} 變更為 {current}。", "zh-HK": "模型已由 {previous} 更改為 {current}。", "ja": "モデルを {previous} から {current} に変更しました。"},
 	"projectSettings.worktrees":           {"en": "Worktrees", "zh-CN": "工作树", "zh-TW": "工作樹", "zh-HK": "工作樹", "ja": "ワークツリー"},
 	"projectSettings.mainWorktree":        {"en": "Main", "zh-CN": "主工作树", "zh-TW": "主工作樹", "zh-HK": "主工作樹", "ja": "メイン"},

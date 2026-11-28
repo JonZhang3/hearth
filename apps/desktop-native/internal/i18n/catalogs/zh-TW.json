@@ -633,6 +633,7 @@
   "fileExplorer.rename": "重新命名",
   "fileExplorer.renamed": "已重新命名",
   "fileExplorer.revealFileExplorer": "在檔案總管中顯示",
+  "fileExplorer.revealFiltered": "請在檔案總管中啟用「{setting}」以查看此資料夾。",
   "fileExplorer.revealFinder": "在 Finder 中顯示",
   "fileExplorer.showDotfiles": "顯示點檔案",
   "fileExplorer.showGitIgnoredFiles": "顯示 Git 忽略檔案",

@@ -73,7 +73,12 @@ type FileMutationResult struct {
 	PreviousRelativePath string `json:"previousRelativePath,omitempty"`
 	Kind                 string `json:"kind"`
 }
+
+// NativeFileTarget identifies a validated Worktree path. For open and system
+// requests both paths resolve symlinks; a system kind of "reveal" permits only
+// selecting the item in the file manager.
 type NativeFileTarget struct {
+	RelativePath string `json:"relativePath,omitempty"`
 	AbsolutePath string `json:"absolutePath"`
 	Kind         string `json:"kind"`
 }
@@ -162,7 +167,7 @@ func ParseFileRequest(method string, raw []byte) (*FileRequest, error) {
 			}
 		}
 		if method == "files.resolveNativeTarget" {
-			p.Purpose = o.oneOf("purpose", "open", "clipboard", "trash", "reveal")
+			p.Purpose = o.oneOf("purpose", "open", "clipboard", "trash", "reveal", "system")
 		}
 	case "files.createEntry":
 		p.ParentRelativePath = rel("parentRelativePath")

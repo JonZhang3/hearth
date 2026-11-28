@@ -14,6 +14,7 @@ import (
 	"github.com/JonZhang3/hearth/apps/desktop-native/internal/fileicons"
 	"github.com/JonZhang3/hearth/apps/desktop-native/internal/icons"
 	"github.com/JonZhang3/hearth/apps/desktop-native/internal/platform"
+	"github.com/JonZhang3/hearth/apps/desktop-native/internal/shortcuts"
 	u "github.com/JonZhang3/hearth/apps/desktop-native/internal/ui"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/egoist/mygo"
@@ -168,17 +169,43 @@ func (d *desktop) chatLinkError(err error) {
 }
 
 func (d *desktop) openChatPath(worktree string, target chatPathTarget) {
-	if d.data == nil || d.data.Session == nil || d.data.Session.WorktreeID != worktree {
+	d.openChatPathWithAction(worktree, target, "openLink")
+}
+
+// Capture the visible tab before the Runtime lookup. Tab selection may still
+// be waiting for persistence when the user clicks, or change before it returns.
+func (d *desktop) beginChatPathOpen(worktree string, navigate bool) func() bool {
+	origin := d.presentedWorktreeSession()
+	if origin == nil || origin.WorktreeID != worktree || origin.ActiveTabID == nil {
+		return nil
+	}
+	viewID, tabID := origin.ViewID, *origin.ActiveTabID
+	if navigate {
+		d.chat.pathNavigation++
+	}
+	sequence := d.chat.pathNavigation
+	return func() bool {
+		current := d.presentedWorktreeSession()
+		return (!navigate || sequence == d.chat.pathNavigation) && current != nil && current.WorktreeID == worktree && current.ViewID == viewID && optionalID(current.ActiveTabID) == tabID
+	}
+}
+
+func (d *desktop) openChatPathWithAction(worktree string, target chatPathTarget, action string) {
+	local := d.chatWorktreeIsLocal(worktree)
+	if action == "openSystem" && !local {
 		return
 	}
-	local := d.chatWorktreeIsLocal(worktree)
 	if !target.inside {
 		if !local {
 			d.toasts.Show(u.ToastError, d.tr.ChatFileLinkNotFound(), u.ToastOptions{})
 			d.window.Invalidate()
 			return
 		}
-		d.openExternalChatFile(worktree, target, "")
+		d.openExternalChatFile(worktree, target, action)
+		return
+	}
+	visible := d.beginChatPathOpen(worktree, action == "openLink")
+	if visible == nil {
 		return
 	}
 	go func() {
@@ -186,10 +213,14 @@ func (d *desktop) openChatPath(worktree string, target chatPathTarget) {
 		var err error
 		ctx := context.Background()
 		if local {
-			file, err = d.client.FileTarget(ctx, worktree, target.relative, "open")
+			purpose := "open"
+			if action == "openSystem" {
+				purpose = "system"
+			}
+			file, err = d.client.FileTarget(ctx, worktree, target.relative, purpose)
 		} else {
 			// Resolve through the relay without treating the remote path as local.
-			file = &c.NativeFileTarget{Kind: "directory"}
+			file = &c.NativeFileTarget{Kind: "directory", RelativePath: target.relative}
 			if target.relative != "" {
 				parent := path.Dir(target.relative)
 				if parent == "." {
@@ -209,17 +240,33 @@ func (d *desktop) openChatPath(worktree string, target chatPathTarget) {
 			}
 		}
 		mygo.RunOnMain(func() {
-			if d.data == nil || d.data.Session == nil || d.data.Session.WorktreeID != worktree {
+			if !visible() {
 				return
 			}
 			if err != nil {
 				d.chatLinkError(err)
 				return
 			}
+			if action == "openSystem" {
+				switch file.Kind {
+				case "reveal":
+					mygo.Shell.ShowItemInFolder(file.AbsolutePath)
+				case "file", "directory":
+					if err := mygo.Shell.OpenPath(file.AbsolutePath); err != nil {
+						d.chatLinkError(err)
+					}
+				default:
+					d.toasts.Show(u.ToastError, d.tr.ChatFileLinkNotFound(), u.ToastOptions{})
+					d.window.Invalidate()
+				}
+				return
+			}
 			switch file.Kind {
 			case "directory":
-				// Directory tags identify a location without opening a file or the system shell.
-				return
+				d.openWorktreeTool(worktree, "file-explorer")
+				if file.RelativePath != "" {
+					d.revealExplorerPath(d.explorerView(), file.RelativePath, visible)
+				}
 			case "file", "symlink":
 				d.openExplorerFileAt(d.explorerView(), target.relative, target.line, target.column)
 			default:
@@ -389,24 +436,41 @@ func (d *desktop) chatInlineFile(ctx *n.Context, worktree, label string, target 
 }
 
 func (d *desktop) chatInlineFileLabel(ctx *n.Context, e n.Element, worktree, label string, target chatPathTarget, mono, directory bool, kind string) {
-	if mono {
-		e.Font(d.theme.CodeFont).FontWeight(500)
-	}
-	icon, tint := fileicons.Artwork(target.full, d.theme.Tokens.Dark)
 	directory = directory || kind == "directory"
-	unavailable := directory || kind == "missing"
-	if directory {
-		icon, tint = icons.Get("Folder01Icon", false), d.theme.Tokens.Color("muted-foreground")
-	}
-	d.chatInlineLinkContent(ctx, e, label, nil, icon, tint)
+	unavailable := kind == "missing" || directory && !target.inside
 	d.styleChatInlineLink(ctx, e, chatLinkLocation(target))
+	if mono && unavailable {
+		e.Label(label).TextColor(d.theme.Tokens.Color("foreground")).Children(func() {
+			n.RichText(ctx, d.theme.InlineCodeSpan(label))
+		})
+	} else {
+		if mono {
+			e.Font(d.theme.UIMonospaceFont).FontWeight(500)
+		}
+		icon, tint := fileicons.Artwork(target.full, d.theme.Tokens.Dark)
+		if directory {
+			icon, tint = icons.Get("Folder01Icon", false), d.theme.Tokens.Color("muted-foreground")
+		}
+		d.chatInlineLinkContent(ctx, e, label, nil, icon, tint)
+	}
 	if unavailable {
 		e.AccessDisabled(true).Cursor(n.CursorDefault)
 	}
-	menu := n.Local(e, "file-actions", func() u.ContextMenuState { return u.ContextMenuState{} })
+	d.chatPathInteraction(ctx, e, worktree, target, directory, unavailable)
+}
+
+func (d *desktop) chatPathInteraction(ctx *n.Context, e n.Element, worktree string, target chatPathTarget, directory, unavailable bool) {
+	menu := n.Local(e, "file-actions", func() u.ContextMenuState { return u.ContextMenuState{FitContent: true} })
 	action := d.theme.SecondaryContextMenuDynamic(ctx, menu, e, func(bool) []u.ContextMenuAction {
-		items := []u.ContextMenuAction{{ID: "open", Label: d.tr.ChatFileLinkOpen(), Disabled: unavailable, Icon: "File01Icon"}}
-		if !unavailable && d.data != nil && d.chatWorktreeIsLocal(worktree) {
+		kind := "file"
+		if directory {
+			kind = "directory"
+		}
+		items := d.terminalLinkActions(c.NativeTerminalLink{Kind: kind, WorktreeID: worktree})
+		local := d.chatWorktreeIsLocal(worktree)
+		items[0].Disabled = unavailable || !target.inside && !local
+		items[1].Disabled = unavailable || !local
+		if !directory && !unavailable && local {
 			items = append(items, d.explorerOpenInActions()...)
 		}
 		if items[len(items)-1].ID != "" {
@@ -417,24 +481,27 @@ func (d *desktop) chatInlineFileLabel(ctx *n.Context, e n.Element, worktree, lab
 		}
 		return append(items, u.ContextMenuAction{ID: "absolute", Label: d.tr.ChatFileLinkCopyFullPath(), Icon: "CopyLinkIcon"})
 	})
+	if action == "" && e.Clicked() && !unavailable {
+		action = "openLink"
+		if shortcuts.MatchPointer(shortcuts.TerminalLink, 0, e.ClickModifiers()) == shortcuts.OpenTerminalLinkInSystem {
+			action = "openSystem"
+		}
+	}
 	switch action {
-	case "open":
-		d.openChatPath(worktree, target)
+	case "openLink", "openSystem":
+		d.openChatPathWithAction(worktree, target, action)
 	case "relative":
-		mygo.Clipboard.WriteText(target.relative)
+		mygo.Clipboard.WriteText(chatPathDisplay(target))
 	case "absolute":
 		mygo.Clipboard.WriteText(target.full)
 	default:
 		if strings.HasPrefix(action, "open:") && d.data != nil && d.data.Session != nil && d.data.Session.WorktreeID == worktree && d.chatWorktreeIsLocal(worktree) {
 			if target.inside {
-				d.explorerAction(d.explorerView(), &c.DirectoryEntry{RelativePath: target.relative, Kind: kind}, action)
+				d.explorerAction(d.explorerView(), &c.DirectoryEntry{RelativePath: target.relative, Kind: "file"}, action)
 			} else {
-				d.openExternalChatFile(worktree, target, strings.TrimPrefix(action, "open:"))
+				d.openExternalChatFile(worktree, target, action)
 			}
 		}
-	}
-	if e.Clicked() && !unavailable {
-		d.openChatPath(worktree, target)
 	}
 }
 
@@ -469,15 +536,12 @@ func (d *desktop) chatInlineLinkContent(ctx *n.Context, link n.Element, label st
 	})
 }
 
-func (d *desktop) openExternalChatFile(worktree string, target chatPathTarget, application string) {
-	tab := d.data.Session.ActiveTabID
-	visible := func() bool {
-		if d.data == nil || d.data.Session == nil || tab == nil || d.worktreeBusy(worktree) {
-			return false
-		}
-		session := d.data.Session
-		return session.WorktreeID == worktree && session.ActiveTabID != nil && *session.ActiveTabID == *tab
+func (d *desktop) openExternalChatFile(worktree string, target chatPathTarget, action string) {
+	originVisible := d.beginChatPathOpen(worktree, action == "" || action == "openLink")
+	if originVisible == nil {
+		return
 	}
+	visible := func() bool { return originVisible() && !d.worktreeBusy(worktree) }
 	tr := d.tr
 	go func() {
 		ctx := context.Background()
@@ -543,7 +607,7 @@ func (d *desktop) openExternalChatFile(worktree string, target chatPathTarget, a
 				}
 				return err
 			}
-			if application == "" {
+			if action == "" || action == "openLink" {
 				d.openLinkedFile(worktree, c.NativeTerminalLink{Kind: "file", Path: candidate.Path, Line: target.line, Column: target.column}, visible, confirm)
 				return
 			}
@@ -557,9 +621,14 @@ func (d *desktop) openExternalChatFile(worktree string, target chatPathTarget, a
 					var path string
 					err = d.client.Request(ctx, "nativeTerminal.link.system", grant, &path)
 					if err == nil {
-						mygo.RunOnMain(func() { active = visible() })
-						if active {
-							err = platform.OpenFileWith(ctx, path, application)
+						mygo.RunOnMain(func() {
+							active = visible()
+							if active && action == "openSystem" {
+								err = mygo.Shell.OpenPath(path)
+							}
+						})
+						if active && strings.HasPrefix(action, "open:") {
+							err = platform.OpenFileWith(ctx, path, strings.TrimPrefix(action, "open:"))
 						}
 					}
 				}

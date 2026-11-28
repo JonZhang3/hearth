@@ -633,6 +633,7 @@
   "fileExplorer.rename": "Rename",
   "fileExplorer.renamed": "Renamed",
   "fileExplorer.revealFileExplorer": "Reveal in File Explorer",
+  "fileExplorer.revealFiltered": "Enable “{setting}” in File Explorer to see this folder.",
   "fileExplorer.revealFinder": "Reveal in Finder",
   "fileExplorer.showDotfiles": "Show Dotfiles",
   "fileExplorer.showGitIgnoredFiles": "Show Git Ignored Files",

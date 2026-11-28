@@ -4198,6 +4198,49 @@ func TestExplorerFileOperationsPreserveWorktreeOwnershipAndExistingData(t *testi
 	if string(raw) != "preserve" {
 		t.Fatal("failed rename damaged original")
 	}
+	// Launchers and executable files may be revealed but never launched by a Chat system-open action.
+	for _, scenario := range []struct {
+		name string
+		mode os.FileMode
+		kind string
+	}{
+		{"notes.txt", 0644, "file"}, {"install.command", 0644, "reveal"}, {"screensaver.SCR", 0644, "reveal"},
+	} {
+		if err := os.WriteFile(filepath.Join(root, scenario.name), nil, scenario.mode); err != nil {
+			t.Fatal(err)
+		}
+		target, err := files.Target(id, scenario.name, "system")
+		if err != nil || target.Kind != scenario.kind {
+			t.Fatalf("system open %s: %+v, %v", scenario.name, target, err)
+		}
+	}
+	if runtime.GOOS != "windows" {
+		fifo := filepath.Join(root, "events")
+		if err := exec.Command("mkfifo", fifo).Run(); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink("events", filepath.Join(root, "linked-events")); err != nil {
+			t.Fatal(err)
+		}
+		for _, p := range []string{"events", "linked-events"} {
+			if _, err := files.Target(id, p, "system"); err == nil {
+				t.Fatalf("system open accepted FIFO %s", p)
+			}
+		}
+		if err := os.WriteFile(filepath.Join(root, "script"), nil, 0755); err != nil {
+			t.Fatal(err)
+		}
+		target, err := files.Target(id, "script", "system")
+		if err != nil || target.Kind != "reveal" {
+			t.Fatalf("system open executable: %+v, %v", target, err)
+		}
+	}
+	if err := os.Symlink("folder", filepath.Join(root, "linked-folder")); err == nil {
+		target, err := files.Target(id, "linked-folder", "open")
+		if err != nil || target.Kind != "directory" || target.RelativePath != "folder" {
+			t.Fatalf("directory link navigates to wrong row: %+v, %v", target, err)
+		}
+	}
 	outside := t.TempDir()
 	if err = os.WriteFile(filepath.Join(outside, "secret"), []byte("private"), 0600); err != nil {
 		t.Fatal(err)
@@ -4215,6 +4258,9 @@ func TestExplorerFileOperationsPreserveWorktreeOwnershipAndExistingData(t *testi
 		}
 		if _, err = files.Create(id, "escape", "injected", "file"); err == nil {
 			t.Fatal("symlink write escaped root")
+		}
+		if _, err = files.Target(id, "escape", "system"); err == nil {
+			t.Fatal("system open escaped worktree")
 		}
 		if _, err = files.Target(id, "escape", "open"); err == nil {
 			t.Fatal("native target escaped root")
