@@ -36,6 +36,7 @@ import (
 // A newer application's database must not be rewritten by an older native
 // schema owner; unsupported versions preserve both metadata and recovery text.
 func TestSQLiteRejectsFutureSchemaWithoutRewritingRecovery(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "future.sqlite")
 	storage, err := OpenSQLiteStorage(path)
 	if err != nil {
@@ -89,6 +90,7 @@ func sqliteCount(t *testing.T, s *SQLiteStorage, query string, args ...any) int 
 // An interrupted first launch must never leave an empty database at the
 // application path or prevent the next process from publishing a complete one.
 func TestSQLiteInitializationCanRetryAfterProcessExit(t *testing.T) {
+	t.Parallel()
 	const fixture = "HEARTH_SQLITE_INIT_FIXTURE"
 	if path := os.Getenv(fixture); path != "" {
 		if err := sqlite.RegisterScalarFunction("hold_sqlite_init", 0, func(*sqlite.FunctionContext, []driver.Value) (driver.Value, error) {
@@ -146,6 +148,7 @@ func TestSQLiteInitializationCanRetryAfterProcessExit(t *testing.T) {
 
 // A creator racing another opener must not overwrite its acknowledged data.
 func TestSQLitePublishKeepsAnExistingDatabase(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "hearth.sqlite3")
 	storage, err := OpenSQLiteStorage(path)
 	if err != nil {
@@ -204,6 +207,7 @@ func seedSQLiteWorktrees(t *testing.T, s *SQLiteStorage, ids ...string) {
 // Composer references must stay in the Chat's Worktree and never suggest ignored
 // content from dependencies or neighboring projects.
 func TestChatReferenceSearchUsesOwningGitWorktree(t *testing.T) {
+	t.Parallel()
 	storage, _ := sqliteFixture(t)
 	seedSQLiteWorktrees(t, storage, "references", "other")
 	seedSQLiteThread(t, storage, "references", "reference-chat", nil)
@@ -266,6 +270,7 @@ func TestChatReferenceSearchUsesOwningGitWorktree(t *testing.T) {
 // A permission choice applies only to this turn's session. Failed automatic
 // replies must leave the request available for an explicit user decision.
 func TestOpenCodeComposerPermissionOwnership(t *testing.T) {
+	t.Parallel()
 	if os.Getenv("HEARTH_RUN_NATIVE_RUNTIME_TESTS") != "1" {
 		t.Skip("opt-in loopback Provider protocol check")
 	}
@@ -403,6 +408,7 @@ func TestOpenCodeComposerPermissionOwnership(t *testing.T) {
 // not overwrite a newer draft, and a failed duplicate Tab create leaves neither
 // an orphan Thread nor an additional navigation entry after reopening SQLite.
 func TestChatCreationAndDraftOwnershipSurviveRestart(t *testing.T) {
+	t.Parallel()
 	storage, path := sqliteFixture(t)
 	seedSQLiteWorktrees(t, storage, "chat-worktree")
 	sessions, err := NewSessionSnapshotStore(storage, func(err error) { t.Error(err) })
@@ -462,6 +468,7 @@ func TestChatCreationAndDraftOwnershipSurviveRestart(t *testing.T) {
 
 // An attachment copied for one Chat must never be read or forwarded by another Chat.
 func TestChatAttachmentRemainsOwnedByImportingThread(t *testing.T) {
+	t.Parallel()
 	storage, _ := sqliteFixture(t)
 	seedSQLiteWorktrees(t, storage, "attachment-worktree")
 	sessions, err := NewSessionSnapshotStore(storage, func(err error) { t.Error(err) })
@@ -627,6 +634,7 @@ func TestChatAttachmentRemainsOwnedByImportingThread(t *testing.T) {
 
 // A failed import must not leave a published copy that the caller cannot reference.
 func TestChatAttachmentSyncFailureRemovesUnclaimedCopy(t *testing.T) {
+	t.Parallel()
 	root, err := os.OpenRoot(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -657,6 +665,7 @@ func TestChatAttachmentSyncFailureRemovesUnclaimedCopy(t *testing.T) {
 // An implicit default is bound exactly once at the first submission. Explicit
 // system selection and legacy conversations keep their original account.
 func TestFirstChatTurnFreezesDefaultAccount(t *testing.T) {
+	t.Parallel()
 	storage, _ := sqliteFixture(t)
 	seedSQLiteWorktrees(t, storage, "account-binding")
 	home := t.TempDir()
@@ -731,6 +740,7 @@ func TestFirstChatTurnFreezesDefaultAccount(t *testing.T) {
 }
 
 func TestChatStartupFailureRetainsIdempotentDraftRecovery(t *testing.T) {
+	t.Parallel()
 	for _, queued := range []bool{false, true} {
 		t.Run(fmt.Sprintf("queued=%t", queued), func(t *testing.T) { verifyChatStartupFailureRecovery(t, queued) })
 	}
@@ -854,6 +864,7 @@ func verifyChatStartupFailureRecovery(t *testing.T, queued bool) {
 // The Runtime must not treat a Provider child completion as root completion,
 // nor automatically dispatch durable queued work when recovering after a crash.
 func TestChatProjectionAndRestartPreserveExecutionOwnership(t *testing.T) {
+	t.Parallel()
 	storage, _ := sqliteFixture(t)
 	seedSQLiteWorktrees(t, storage, "projection")
 	sessions, err := NewSessionSnapshotStore(storage, func(err error) { t.Error(err) })
@@ -934,6 +945,7 @@ func TestChatProjectionAndRestartPreserveExecutionOwnership(t *testing.T) {
 // Killing the writer on either side of COMMIT must retain only complete Chat
 // mutations. The child uses the production Chat write transaction and driver.
 func TestChatEvidenceSurvivesProcessExitAtCommitBoundary(t *testing.T) {
+	t.Parallel()
 	const fixture = "HEARTH_CHAT_STORAGE_CRASH_FIXTURE"
 	if mode := os.Getenv(fixture); mode != "" {
 		hold := func() {
@@ -1040,6 +1052,7 @@ func writeCrashEvidence(store *SQLiteStorage) error {
 
 // SQLite reporting a full disk must not confirm or partially save a Chat write.
 func TestChatStorageFullLeavesPreviousDraftAndDiffIntact(t *testing.T) {
+	t.Parallel()
 	store, _ := sqliteFixture(t)
 	seedSQLiteWorktrees(t, store, "crash-worktree")
 	seedSQLiteThread(t, store, "crash-worktree", "crash-thread", nil)
@@ -1081,6 +1094,7 @@ func TestChatStorageFullLeavesPreviousDraftAndDiffIntact(t *testing.T) {
 // Tool output must survive a reopen in full, while structured credentials and
 // duplicate output must not reach the main database or its journal.
 func TestChatToolStoragePreservesOutputWithoutPersistingCredentials(t *testing.T) {
+	t.Parallel()
 	storage, path := sqliteFixture(t)
 	seedSQLiteWorktrees(t, storage, "tool-storage")
 	seedSQLiteThread(t, storage, "tool-storage", "thread", nil)
@@ -1155,6 +1169,7 @@ func TestChatToolStoragePreservesOutputWithoutPersistingCredentials(t *testing.T
 // A restart must release an abandoned plan implementation without implementing
 // it again or overwriting the user's independent feedback draft.
 func TestChatPlanReservationCannotOutliveRuntime(t *testing.T) {
+	t.Parallel()
 	storage, _ := sqliteFixture(t)
 	seedSQLiteWorktrees(t, storage, "plan-worktree")
 	binding := c.ProjectHostBinding{ID: "binding", ProjectID: "project", Host: c.ExecutionHost{Kind: "local"}, RootPath: "/project", VCS: "git", State: "ready", PathFlavor: "posix", CreatedAt: chatNow(), UpdatedAt: chatNow()}
@@ -1204,6 +1219,7 @@ func TestChatPlanReservationCannotOutliveRuntime(t *testing.T) {
 // Queue editing transfers a submission only into an empty revision-owned draft;
 // a stale editor cannot consume the queued item or overwrite newer user input.
 func TestChatQueueEditPreservesNewerDraft(t *testing.T) {
+	t.Parallel()
 	storage, _ := sqliteFixture(t)
 	seedSQLiteWorktrees(t, storage, "queue-worktree")
 	sessions, err := NewSessionSnapshotStore(storage, func(err error) { t.Error(err) })
@@ -1256,6 +1272,7 @@ func TestChatQueueEditPreservesNewerDraft(t *testing.T) {
 
 // A new submission must stay behind a paused queue, even with no active turn.
 func TestChatComposerSendRespectsPausedQueue(t *testing.T) {
+	t.Parallel()
 	storage, _ := sqliteFixture(t)
 	seedSQLiteWorktrees(t, storage, "queue-worktree")
 	first := c.ChatQueuedMessage{CommandID: "first", MessageID: "first-message", Content: "first", CreatedAt: chatNow()}
@@ -1294,6 +1311,7 @@ func TestChatComposerSendRespectsPausedQueue(t *testing.T) {
 
 // A successful Provider terminal event racing Stop cannot authorize the next queued command.
 func TestChatStopRacingCompletionPreservesQueue(t *testing.T) {
+	t.Parallel()
 	storage, _ := sqliteFixture(t)
 	seedSQLiteWorktrees(t, storage, "worktree")
 	seedSQLiteThread(t, storage, "worktree", "thread", map[string]any{
@@ -1345,6 +1363,7 @@ func TestChatStopRacingCompletionPreservesQueue(t *testing.T) {
 // A storage failure cannot commit a child completion without its parent result.
 // Restart must also recover an older terminal turn exactly once.
 func TestChatAgentCompletionSurvivesRestart(t *testing.T) {
+	t.Parallel()
 	db, _ := sqliteFixture(t)
 	seedSQLiteWorktrees(t, db, "ws")
 	seedSQLiteThread(t, db, "ws", "parent", nil)
@@ -1402,6 +1421,7 @@ func TestChatAgentCompletionSurvivesRestart(t *testing.T) {
 
 // A detached child's historical card grants access only to the parent's saved summary.
 func TestChatHistoricalAgentStopsWatch(t *testing.T) {
+	t.Parallel()
 	db, _ := sqliteFixture(t)
 	seedSQLiteWorktrees(t, db, "ws")
 	seedSQLiteThread(t, db, "ws", "parent", nil)
@@ -1470,6 +1490,7 @@ func seedSQLiteThread(t *testing.T, s *SQLiteStorage, worktree, id string, field
 // A successful store close must survive a real database reopen with the exact
 // draft owner/content, including paths that require SQLite URI escaping.
 func TestSQLiteSessionRecoverySurvivesReopen(t *testing.T) {
+	t.Parallel()
 	storage, path := sqliteFixture(t)
 	seedSQLiteWorktrees(t, storage, "worktree")
 	store, err := NewSessionSnapshotStore(storage, func(err error) { t.Error(err) })
@@ -1516,6 +1537,7 @@ func TestSQLiteSessionRecoverySurvivesReopen(t *testing.T) {
 // Neither a later batch failure nor pruning failure may leave an earlier draft
 // write committed; cleanup and recovery snapshots belong to one transaction.
 func TestSQLiteSessionBatchAndPruningAreAtomic(t *testing.T) {
+	t.Parallel()
 	storage, _ := sqliteFixture(t)
 	seedSQLiteWorktrees(t, storage, "first", "second")
 	original := sessionDraft(t, "first", "original")
@@ -1556,6 +1578,7 @@ func TestSQLiteSessionBatchAndPruningAreAtomic(t *testing.T) {
 // not delete it, so a draft typed there survives; it stays out of Sidebar
 // navigation and is reused until its first message makes it an ordinary Chat.
 func TestLandingChatIsReusedUntilItsFirstMessage(t *testing.T) {
+	t.Parallel()
 	storage, _ := sqliteFixture(t)
 	seedSQLiteWorktrees(t, storage, "worktree")
 	sessions, err := NewSessionSnapshotStore(storage, func(err error) { t.Error(err) })
@@ -1615,6 +1638,7 @@ func TestLandingChatIsReusedUntilItsFirstMessage(t *testing.T) {
 // Pruning must preserve messages, child executions, archive/active ownership and
 // open Chat/Simulator views even if a stale messageCount says the thread is empty.
 func TestSQLitePruningPreservesEveryLiveOrDurableOwner(t *testing.T) {
+	t.Parallel()
 	storage, _ := sqliteFixture(t)
 	seedSQLiteWorktrees(t, storage, "worktree", "other")
 	for _, id := range []string{"empty", "open", "simulator", "messages", "child-agent"} {
@@ -1657,6 +1681,7 @@ func TestSQLitePruningPreservesEveryLiveOrDurableOwner(t *testing.T) {
 // Corrupt recovery must be reported for explicit reads, not replaced with an
 // empty editable worktree; optional navigation follows the original fallback.
 func TestSQLiteInvalidRecoveryRemainsVisibleAndUnmodified(t *testing.T) {
+	t.Parallel()
 	storage, _ := sqliteFixture(t)
 	seedSQLiteWorktrees(t, storage, "bad", "good")
 	if err := storage.SaveWorktreeSessions([]*c.WorktreeSession{sessionDraft(t, "bad", "recover"), sessionDraft(t, "good", "keep")}); err != nil {
@@ -1683,6 +1708,7 @@ func TestSQLiteInvalidRecoveryRemainsVisibleAndUnmodified(t *testing.T) {
 // Repeated pin requests must not shuffle shortcuts, pins must not reorder the
 // Project list, and a removed Project cannot be pinned again.
 func TestSQLiteSidebarPinsPreserveIndependentOrder(t *testing.T) {
+	t.Parallel()
 	storage, path := sqliteFixture(t)
 	seedSQLiteWorktrees(t, storage, "worktree")
 	sqliteExec(t, storage, `INSERT INTO projects(id,name,root_path,vcs,created_at,updated_at) VALUES ('another','Another','/another','git','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')`)
@@ -1740,6 +1766,7 @@ func TestSQLiteSidebarPinsPreserveIndependentOrder(t *testing.T) {
 // Sidebar notifications must describe committed, readable preferences. A failed
 // write cannot wake other windows as though the requested pin had succeeded.
 func TestSQLiteSidebarServicePublishesOnlyReadableCommits(t *testing.T) {
+	t.Parallel()
 	storage, _ := sqliteFixture(t)
 	seedSQLiteWorktrees(t, storage, "worktree")
 	bus, _ := NewRuntimeEventBus("sidebar-runtime")
@@ -1779,6 +1806,7 @@ func TestSQLiteSidebarServicePublishesOnlyReadableCommits(t *testing.T) {
 // Project navigation must preserve insertion order and host/worktree identity;
 // a secondary worktree on branch main must not become the primary worktree.
 func TestSQLiteProjectListPreservesHostAndWorktreeOwnership(t *testing.T) {
+	t.Parallel()
 	storage, _ := sqliteFixture(t)
 	seedSQLiteWorktrees(t, storage, "primary", "secondary")
 	binding := c.ProjectHostBinding{ID: "binding", ProjectID: "project", Host: c.ExecutionHost{Kind: "local"}, RootPath: "/project", VCS: "git", State: "ready", PathFlavor: "posix", CreatedAt: "2026-01-01T00:00:00Z", UpdatedAt: "2026-01-01T00:00:00Z"}
@@ -1833,6 +1861,7 @@ func TestSQLiteProjectListPreservesHostAndWorktreeOwnership(t *testing.T) {
 // Failed profile edits and removal must never corrupt an existing remote
 // worktree's connection identity or silently discard its authentication config.
 func TestSQLiteSSHTargetUpdateAndRemovalPreserveWorktreeOwnership(t *testing.T) {
+	t.Parallel()
 	storage, _ := sqliteFixture(t)
 	seedSQLiteWorktrees(t, storage, "main")
 	manager := NewSSHTargetManager(storage)
@@ -1879,6 +1908,7 @@ func TestSQLiteSSHTargetUpdateAndRemovalPreserveWorktreeOwnership(t *testing.T) 
 }
 
 func TestSQLiteSSHTargetMalformedSnapshotDoesNotRewriteStoredData(t *testing.T) {
+	t.Parallel()
 	storage, _ := sqliteFixture(t)
 	sqliteExec(t, storage, `INSERT INTO ssh_targets(id,source,config_json,updated_at) VALUES ('broken','manual','{"host":"keep"}','2026-01-01T00:00:00Z')`)
 	if _, err := storage.ListSSHTargets(); err == nil {
@@ -1896,6 +1926,7 @@ func TestSQLiteSSHTargetMalformedSnapshotDoesNotRewriteStoredData(t *testing.T) 
 // Replay state belongs to a durable SSH profile. Restarted services can reset
 // their sequence, while deleting a profile must remove its obsolete cursor.
 func TestSQLiteRemoteCursorRecoveryOwnership(t *testing.T) {
+	t.Parallel()
 	storage, path := sqliteFixture(t)
 	manager := NewSSHTargetManager(storage)
 	target, err := manager.Add(c.SSHTargetFields{Label: "Remote", Source: "manual", Host: "test.invalid", Username: "tester", Port: 22})
@@ -1937,6 +1968,7 @@ func TestSQLiteRemoteCursorRecoveryOwnership(t *testing.T) {
 // A user-hidden remote directory stays hidden across reopen and resync. Its
 // path is scoped to a binding; another host's identical path remains visible.
 func TestSQLiteRemoteDetachRecoveryOwnership(t *testing.T) {
+	t.Parallel()
 	storage, path := sqliteFixture(t)
 	seedSQLiteWorktrees(t, storage)
 	sqliteExec(t, storage, `INSERT INTO project_host_bindings(id,project_id,host_key,root_path,snapshot_json) VALUES ('other-binding','project','ssh:other','/remote','{}')`)
@@ -1978,6 +2010,7 @@ func TestSQLiteRemoteDetachRecoveryOwnership(t *testing.T) {
 // Remote ownership remains authoritative while a host is unavailable. Neither
 // metadata edits nor an orphaned/cross-Project binding may redirect work locally.
 func TestSQLiteWorktreeExecutionOwnership(t *testing.T) {
+	t.Parallel()
 	storage, _ := sqliteFixture(t)
 	seedSQLiteWorktrees(t, storage)
 	sqliteExec(t, storage, `DELETE FROM project_host_bindings WHERE id='binding'`)
@@ -2064,6 +2097,7 @@ func TestSQLiteWorktreeExecutionOwnership(t *testing.T) {
 // Discovery may return a new ID for an existing checkout. Its durable identity,
 // display name, sessions and other hosts' availability must survive reconciliation.
 func TestSQLiteWorktreeSyncPreservesOwnersAndDrafts(t *testing.T) {
+	t.Parallel()
 	storage, _ := sqliteFixture(t)
 	seedSQLiteWorktrees(t, storage, "original", "missing")
 	local := c.ProjectHostBinding{ID: "binding", ProjectID: "project", Host: c.ExecutionHost{Kind: "local"}, RootPath: "/project", VCS: "git", State: "ready", PathFlavor: "posix", CreatedAt: "2026-01-01T00:00:00Z", UpdatedAt: "2026-01-01T00:00:00Z"}
@@ -2137,6 +2171,7 @@ func TestSQLiteWorktreeSyncPreservesOwnersAndDrafts(t *testing.T) {
 // paths, and updates repository facts only from the first host of a remote-only
 // Project. Metadata and Worktree writes must roll back together on failure.
 func TestSQLiteRemoteProjectProjectionOwnership(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"first-remote", "secondary-remote", "with-local"} {
 		t.Run(mode, func(t *testing.T) {
 			storage, _ := sqliteFixture(t)
@@ -2238,6 +2273,7 @@ func TestSQLiteRemoteProjectProjectionOwnership(t *testing.T) {
 // Provider choices and custom instructions survive reopening; invalid writes
 // cannot erase them.
 func TestSQLiteProviderSettingsPreserveChoices(t *testing.T) {
+	t.Parallel()
 	s, path := sqliteFixture(t)
 	value, err := s.GetProviderApplicationSettings()
 	if err != nil {
@@ -2288,6 +2324,7 @@ func TestSQLiteProviderSettingsPreserveChoices(t *testing.T) {
 // Partial settings edits must not reset unrelated model/plugin choices. Explicit
 // null clears only the requested model, and plugin toggles use their own owner.
 func TestProviderSettingsPatchPreservesOmittedChoices(t *testing.T) {
+	t.Parallel()
 	s, _ := sqliteFixture(t)
 	current, err := s.GetProviderApplicationSettings()
 	if err != nil {
@@ -2328,6 +2365,7 @@ func TestProviderSettingsPatchPreservesOmittedChoices(t *testing.T) {
 // Unavailable model choices cannot overwrite preferences. Agent hook failure
 // after persistence must not falsely report success or suspend Terminal tracking.
 func TestProviderSettingsServicePreservesOriginalMutationBoundary(t *testing.T) {
+	t.Parallel()
 	storage, _ := sqliteFixture(t)
 	var order []string
 	hookFailure := true
@@ -2391,6 +2429,7 @@ func TestProviderSettingsServicePreservesOriginalMutationBoundary(t *testing.T) 
 // Cache entries belong to one configured Provider and must survive restart;
 // malformed updates cannot erase a last-known catalog or leak across instances.
 func TestSQLiteProviderCachesPreserveOwnershipAndRejectInvalidWrites(t *testing.T) {
+	t.Parallel()
 	s, path := sqliteFixture(t)
 	for _, id := range []string{"one", "two"} {
 		sqliteExec(t, s, `INSERT INTO provider_instances VALUES (?, 'codex', ?, 1, '{}', '2026-11-07T00:00:00Z')`, id, id)
@@ -2476,6 +2515,7 @@ func TestSQLiteProviderCachesPreserveOwnershipAndRejectInvalidWrites(t *testing.
 // Real probe completion must persist caches before returning publishable state,
 // choose initial defaults in configured order, and retain explicit user choices.
 func TestProviderProbeTasksCommitSQLiteAndPreservePreferences(t *testing.T) {
+	t.Parallel()
 	storage, _ := sqliteFixture(t)
 	for _, id := range []string{"earlier", "later"} {
 		sqliteExec(t, storage, `INSERT INTO provider_instances VALUES (?, 'codex', ?, 1, '{}', '2026-11-07T00:00:00Z')`, id, id)
@@ -2538,6 +2578,7 @@ func TestProviderProbeTasksCommitSQLiteAndPreservePreferences(t *testing.T) {
 // Original runProbe commits memory after the model catalog but before full-cache
 // persistence. A later write failure must report failure without inventing rollback.
 func TestProviderProbeCommitPreservesSnapshotWriteFailureBoundary(t *testing.T) {
+	t.Parallel()
 	storage, _ := sqliteFixture(t)
 	sqliteExec(t, storage, `INSERT INTO provider_instances VALUES ('p', 'codex', 'P', 1, '{}', '2026-11-07T00:00:00Z')`)
 	sqliteExec(t, storage, `CREATE TRIGGER reject_snapshot BEFORE INSERT ON provider_snapshot_cache BEGIN SELECT RAISE(FAIL, 'snapshot write failed'); END`)
@@ -2564,6 +2605,7 @@ func TestProviderProbeCommitPreservesSnapshotWriteFailureBoundary(t *testing.T) 
 // Startup defaults must never replace user configuration; explicit edits must
 // invalidate old cache reuse by fingerprint without deleting recoverable data.
 func TestSQLiteProviderConfigDefaultsAndCacheIdentity(t *testing.T) {
+	t.Parallel()
 	storage, path := sqliteFixture(t)
 	config, err := c.ParseProviderInstanceConfig([]byte(`{"instanceId":"p","kind":"codex","displayName":"Custom","enabled":false,"binaryPath":"custom-provider","terminalLaunchArgs":[],"environmentVariables":{"TOKEN":"MY_TOKEN"}}`))
 	if err != nil {
@@ -2643,6 +2685,7 @@ func TestSQLiteProviderConfigDefaultsAndCacheIdentity(t *testing.T) {
 // Corrupt authoritative Provider configuration must be visible as a read error;
 // silently skipping it could make a user's account/Provider choice disappear.
 func TestSQLiteProviderConfigCorruptionRemainsVisible(t *testing.T) {
+	t.Parallel()
 	storage, _ := sqliteFixture(t)
 	sqliteExec(t, storage, `INSERT INTO provider_instances VALUES ('broken', 'codex', 'Broken', 1, '{}', '2026-11-07T00:00:00Z')`)
 	if _, err := storage.ListProviders(); err == nil {
@@ -2658,6 +2701,7 @@ func TestSQLiteProviderConfigCorruptionRemainsVisible(t *testing.T) {
 // independently for same-kind Provider instances. Corrupt list rows must not
 // hide healthy accounts, while explicitly opening a corrupt identity must fail.
 func TestSQLiteProviderAccountRecoveryAndIsolation(t *testing.T) {
+	t.Parallel()
 	storage, path := sqliteFixture(t)
 	for _, id := range []string{"account-provider-a", "account-provider-b"} {
 		raw, _ := json.Marshal(map[string]any{"instanceId": id, "kind": "codex", "displayName": id, "enabled": true, "binaryPath": "codex"})
@@ -2745,6 +2789,7 @@ func TestSQLiteProviderAccountRecoveryAndIsolation(t *testing.T) {
 // Confirmation must not register a directory, and reopening a project must not
 // orphan its worktree sessions or replace user-assigned presentation metadata.
 func TestProjectAddConfirmationAndDurableWorktreeOwnership(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	directory := filepath.Join(root, "project")
 	if err := os.Mkdir(directory, 0700); err != nil {
@@ -2824,6 +2869,7 @@ func TestProjectAddConfirmationAndDurableWorktreeOwnership(t *testing.T) {
 // Initializing Git must create a real repository and retain the same durable
 // worktree when subsequently opened from a child directory.
 func TestProjectInitializeAndGitSubdirectoryRetainIdentity(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	directory := filepath.Join(root, "repository")
 	if err := os.Mkdir(directory, 0700); err != nil {
@@ -2861,6 +2907,7 @@ func TestProjectInitializeAndGitSubdirectoryRetainIdentity(t *testing.T) {
 // Discovery retries must not duplicate saved commands, and an invalid selection
 // must not partially persist a command that could later run in the wrong cwd.
 func TestSQLiteScriptSelectionIsAtomicAndIdempotent(t *testing.T) {
+	t.Parallel()
 	storage, path := sqliteFixture(t)
 	seedSQLiteWorktrees(t, storage, "worktree")
 	input := c.ScriptCreateManyInput{ProjectID: "project", Items: []c.ScriptCreateInput{
@@ -2901,6 +2948,7 @@ func TestSQLiteScriptSelectionIsAtomicAndIdempotent(t *testing.T) {
 
 // Removing Hearth metadata must never delete the user's checkout or another Project.
 func TestSQLiteProjectRemovalPreservesCheckout(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	marker := filepath.Join(root, "unsaved-user-file.txt")
 	if err := os.WriteFile(marker, []byte("keep user content"), 0600); err != nil {
@@ -2939,6 +2987,7 @@ func TestSQLiteProjectRemovalPreservesCheckout(t *testing.T) {
 // Removing a Project hides it without deleting its Chats; adding the same
 // directory again must bring back the same Project, Worktree and Chat.
 func TestProjectRemovalKeepsChatsUntilReadded(t *testing.T) {
+	t.Parallel()
 	storage, _ := sqliteFixture(t)
 	root := t.TempDir()
 	adder := NewProjectAdder(storage, root, t.TempDir(), nil)
@@ -3003,6 +3052,7 @@ func (o *removalScenarioOwners) ForgetNavigation(ids []string) {
 // A previous successful inspection never authorizes deletion past newer live
 // blockers or recoverable drafts; completed removal must retire queued snapshots.
 func TestProjectRemovalRechecksOwnershipAndRetiresSnapshots(t *testing.T) {
+	t.Parallel()
 	storage, _ := sqliteFixture(t)
 	root := t.TempDir()
 	added, err := NewProjectAdder(storage, root, t.TempDir(), nil).Add(context.Background(), c.ProjectAddInput{Path: root, Mode: "folder"})
@@ -3063,6 +3113,7 @@ func TestProjectRemovalRechecksOwnershipAndRetiresSnapshots(t *testing.T) {
 // Runtime's real ledger must retain execution and file ownership until the
 // confirmed exit/close path; a failed close must remain retryable.
 func TestWorktreeResourcesRetainsLiveOwnership(t *testing.T) {
+	t.Parallel()
 	resources := NewWorktreeResources()
 	release := resources.RegisterExecution("worktree", "pty", "terminal")
 	resources.SetAgentActivity("worktree", "thread", "waiting-input")
@@ -3102,6 +3153,7 @@ func TestWorktreeResourcesRetainsLiveOwnership(t *testing.T) {
 // A failed SSH bind must not leave a binding or partial Worktree projection;
 // remote IDs must never steal a locally owned Worktree.
 func TestSQLiteRemoteBindingCommitsOwnershipAtomically(t *testing.T) {
+	t.Parallel()
 	storage, _ := sqliteFixture(t)
 	root := t.TempDir()
 	added, err := NewProjectAdder(storage, root, t.TempDir(), nil).Add(context.Background(), c.ProjectAddInput{Path: root, Mode: "folder"})
@@ -3171,6 +3223,7 @@ func TestSQLiteRemoteBindingCommitsOwnershipAtomically(t *testing.T) {
 // Remote clone must use the selected parent without overwriting user files;
 // later synchronization must preserve Project/Worktree identity and user labels.
 func TestProjectCloneAndSyncPreserveCheckoutOwnership(t *testing.T) {
+	t.Parallel()
 	storage, _ := sqliteFixture(t)
 	origin := filepath.Join(t.TempDir(), "origin.git")
 	if _, err := projectGit(context.Background(), 1024*1024, true, "init", "--bare", origin); err != nil {
@@ -3237,6 +3290,7 @@ func TestProjectCloneAndSyncPreserveCheckoutOwnership(t *testing.T) {
 // Hearth can retire, so Git elsewhere must not delete it, while Hearth's own
 // removal still can.
 func TestHearthWorktreeLockGuardsItsCheckout(t *testing.T) {
+	t.Parallel()
 	storage, _ := sqliteFixture(t)
 	root := t.TempDir()
 	git := func(args ...string) (string, error) {
@@ -3292,6 +3346,7 @@ func TestHearthWorktreeLockGuardsItsCheckout(t *testing.T) {
 }
 
 func TestWorktreeRemovalInspectionPreservesHostSafety(t *testing.T) {
+	t.Parallel()
 	storage, _ := sqliteFixture(t)
 	root := t.TempDir()
 	git := func(args ...string) {
@@ -3485,6 +3540,7 @@ func TestWorktreeRemovalInspectionPreservesHostSafety(t *testing.T) {
 // Composer changes affect only the next Turn. They cannot replace an active
 // Turn's execution choices, change its Provider/account owner or erase a draft.
 func TestChatConfigurationPreservesTurnAndDraftOwnership(t *testing.T) {
+	t.Parallel()
 	storage, _ := sqliteFixture(t)
 	seedSQLiteWorktrees(t, storage, "configuration-worktree")
 	config := c.ProviderInstanceConfig{InstanceID: "codex", Kind: "codex", DisplayName: "Codex", Enabled: true, BinaryPath: "codex", LaunchArgs: []string{}, EnvironmentVariables: json.RawMessage(`{}`)}
@@ -3652,6 +3708,7 @@ func TestChatConfigurationPreservesTurnAndDraftOwnership(t *testing.T) {
 // Notification and history navigation must reuse the durable conversation and
 // reject stale/cross-Worktree targets without fabricating a replacement Thread.
 func TestChatOpenKeepsThreadAndWorktreeOwnership(t *testing.T) {
+	t.Parallel()
 	storage, _ := sqliteFixture(t)
 	seedSQLiteWorktrees(t, storage, "owner", "other")
 	sessions, err := NewSessionSnapshotStore(storage, func(err error) { t.Error(err) })
@@ -3712,6 +3769,7 @@ func TestChatOpenKeepsThreadAndWorktreeOwnership(t *testing.T) {
 // Chats opened from history each get their own view, even when one was first
 // opened as a preview. Revisiting a Chat must keep its existing tab identity.
 func TestChatOpenKeepsSeparateHistoryTabs(t *testing.T) {
+	t.Parallel()
 	storage, _ := sqliteFixture(t)
 	seedSQLiteWorktrees(t, storage, "owner")
 	sessions, err := NewSessionSnapshotStore(storage, func(err error) { t.Error(err) })
@@ -3756,6 +3814,7 @@ func TestChatOpenKeepsSeparateHistoryTabs(t *testing.T) {
 }
 
 func TestEmptyChatMoveKeepsItsViewAndThreadOwner(t *testing.T) {
+	t.Parallel()
 	storage, _ := sqliteFixture(t)
 	seedSQLiteWorktrees(t, storage, "source", "target")
 	binding := c.ProjectHostBinding{ID: "binding", ProjectID: "project", Host: c.ExecutionHost{Kind: "local"}, RootPath: "/project", VCS: "git", State: "ready", PathFlavor: "posix", CreatedAt: "2026-01-01T00:00:00Z", UpdatedAt: "2026-01-01T00:00:00Z"}
@@ -3873,6 +3932,7 @@ func TestEmptyChatMoveKeepsItsViewAndThreadOwner(t *testing.T) {
 // Transcript pagination cannot hide actionable Provider requests: responding to
 // the wrong page or losing a live approval would break execution ownership.
 func TestChatPendingInteractionsRemainAvailableOutsideTranscriptPage(t *testing.T) {
+	t.Parallel()
 	storage, _ := sqliteFixture(t)
 	seedSQLiteWorktrees(t, storage, "pending-page")
 	sessions, err := NewSessionSnapshotStore(storage, func(err error) { t.Error(err) })
@@ -3953,6 +4013,7 @@ func TestChatPendingInteractionsRemainAvailableOutsideTranscriptPage(t *testing.
 // power/notification owners. Pending attention supersedes work; a restart must
 // not replay historical completion as a newly finished Agent.
 func TestAgentNavigationUsesResidentOwnershipAndPendingAttention(t *testing.T) {
+	t.Parallel()
 	storage, _ := sqliteFixture(t)
 	seedSQLiteWorktrees(t, storage, "navigation")
 	config := c.ProviderInstanceConfig{InstanceID: "custom-codex", Kind: "codex", DisplayName: "Work Codex", Enabled: true, BinaryPath: "codex", LaunchArgs: []string{}, EnvironmentVariables: json.RawMessage(`{}`)}
@@ -4170,6 +4231,7 @@ func TestProjectCloneCancellationReleasesTransportAndRegistration(t *testing.T) 
 // File Explorer may never escape its Worktree, overwrite duplicate entries, or
 // lose nested link identity while copying a directory.
 func TestExplorerFileOperationsPreserveWorktreeOwnershipAndExistingData(t *testing.T) {
+	t.Parallel()
 	storage, _ := sqliteFixture(t)
 	root := t.TempDir()
 	ctx := context.Background()
@@ -4346,6 +4408,7 @@ func TestExplorerFileOperationsPreserveWorktreeOwnershipAndExistingData(t *testi
 }
 
 func TestSidebarChatArchiveKeepsDraftAndRemovalDoesNotLeaveTabs(t *testing.T) {
+	t.Parallel()
 	storage, _ := sqliteFixture(t)
 	seedSQLiteWorktrees(t, storage, "owner", "other")
 	binding := c.ProjectHostBinding{ID: "binding", ProjectID: "project", Host: c.ExecutionHost{Kind: "local"}, RootPath: "/project", VCS: "git", State: "ready", PathFlavor: "posix", CreatedAt: chatNow(), UpdatedAt: chatNow()}
@@ -4490,6 +4553,7 @@ func TestSidebarChatArchiveKeepsDraftAndRemovalDoesNotLeaveTabs(t *testing.T) {
 // becomes a top-level Chat, survives empty-Chat pruning, can be closed and
 // reopened, and goes away with its parent instead of being orphaned.
 func TestSideChatsStayWithTheirParent(t *testing.T) {
+	t.Parallel()
 	storage, _ := sqliteFixture(t)
 	seedSQLiteWorktrees(t, storage, "owner")
 	sessions, err := NewSessionSnapshotStore(storage, func(err error) { t.Error(err) })
@@ -4588,6 +4652,7 @@ func TestSideChatsStayWithTheirParent(t *testing.T) {
 // A Claude side chat launches as a fork of its parent's latest position on a
 // session of its own; resuming the parent itself would write into its transcript.
 func TestClaudeSideChatNeverResumesItsParentSession(t *testing.T) {
+	t.Parallel()
 	storage, _ := sqliteFixture(t)
 	seedSQLiteWorktrees(t, storage, "owner")
 	provider := "claude-instance"
@@ -4623,6 +4688,7 @@ func TestClaudeSideChatNeverResumesItsParentSession(t *testing.T) {
 // outlives the parent. One without a session of its own cannot detach, as it
 // would continue without any of the context it answered from.
 func TestDetachedSideChatOutlivesItsParent(t *testing.T) {
+	t.Parallel()
 	storage, _ := sqliteFixture(t)
 	seedSQLiteWorktrees(t, storage, "owner")
 	sessions, err := NewSessionSnapshotStore(storage, func(err error) { t.Error(err) })
@@ -4656,6 +4722,7 @@ func TestDetachedSideChatOutlivesItsParent(t *testing.T) {
 
 // A delayed editor save or cancellation must not erase another writer's newer edit or the ordinary Composer draft.
 func TestChatEditDraftStaleWriterPreservesBothDrafts(t *testing.T) {
+	t.Parallel()
 	storage, _ := sqliteFixture(t)
 	seedSQLiteWorktrees(t, storage, "worktree")
 	latest := json.RawMessage(`{"messageId":"message","content":"newer edit"}`)
@@ -4684,6 +4751,7 @@ func TestChatEditDraftStaleWriterPreservesBothDrafts(t *testing.T) {
 // Replaying an edit after losing the response must respect the Provider's
 // durable acknowledgement and must not send again or clear an unrelated draft.
 func TestChatEditReplayUsesProviderAcknowledgement(t *testing.T) {
+	t.Parallel()
 	storage, _ := sqliteFixture(t)
 	seedSQLiteWorktrees(t, storage, "versions")
 	sessions, err := NewSessionSnapshotStore(storage, func(err error) { t.Error(err) })
@@ -4752,6 +4820,7 @@ func TestChatEditReplayUsesProviderAcknowledgement(t *testing.T) {
 // Switching a user-message version rebinds the same tab and must never replace
 // either version's unsent Composer draft or allow selecting an unrelated Chat.
 func TestChatVersionSwitchPreservesIndependentDrafts(t *testing.T) {
+	t.Parallel()
 	storage, _ := sqliteFixture(t)
 	seedSQLiteWorktrees(t, storage, "versions")
 	sessions, err := NewSessionSnapshotStore(storage, func(err error) { t.Error(err) })
@@ -4812,6 +4881,7 @@ func TestChatVersionSwitchPreservesIndependentDrafts(t *testing.T) {
 // Stopping a response must preserve partial content and queued work without
 // claiming that the submission failed or letting a queue run on its own.
 func TestUserStopPersistsInterruptedTurn(t *testing.T) {
+	t.Parallel()
 	for _, scenario := range []string{"starting", "streaming", "provider failure"} {
 		t.Run(scenario, func(t *testing.T) {
 			storage, _ := sqliteFixture(t)
@@ -4899,6 +4969,7 @@ func TestUserStopPersistsInterruptedTurn(t *testing.T) {
 // Submitting an annotated page must retain the intended screenshot reference
 // and feedback without sending credentials or URL query parameters.
 func TestChatBrowserAnnotationPromptKeepsFeedbackAndRedactsPageURL(t *testing.T) {
+	t.Parallel()
 	const imageID = "screenshot"
 	doc := struct {
 		Contexts []c.ChatFileContext
@@ -4940,6 +5011,7 @@ func TestChatBrowserAnnotationPromptKeepsFeedbackAndRedactsPageURL(t *testing.T)
 // Repository branding must recover after a missing icon without changing the
 // user's Project identity or leaving a removed icon visible.
 func TestProjectAutomaticIconFollowsRepositoryChanges(t *testing.T) {
+	t.Parallel()
 	storage, _ := sqliteFixture(t)
 	root := t.TempDir()
 	adder := NewProjectAdder(storage, t.TempDir(), filepath.Join(t.TempDir(), "work"), nil)
@@ -4973,6 +5045,7 @@ func TestProjectAutomaticIconFollowsRepositoryChanges(t *testing.T) {
 // A Pi session file must be removed on rollback and retained for retry once
 // SQLite owns it, even if navigating to the new version subsequently fails.
 func TestPiEditSessionOwnershipAtCommit(t *testing.T) {
+	t.Parallel()
 	db, _ := sqliteFixture(t)
 	seedSQLiteWorktrees(t, db, "worktree")
 	seedSQLiteThread(t, db, "worktree", "source", nil)
@@ -5031,6 +5104,7 @@ func TestPiEditSessionOwnershipAtCommit(t *testing.T) {
 
 // A reply in another client closes local authority and never copies private answers to history.
 func TestExternalQuestionReplyRetiresLocalAnswer(t *testing.T) {
+	t.Parallel()
 	db, _ := sqliteFixture(t)
 	seedSQLiteWorktrees(t, db, "ws")
 	seedSQLiteThread(t, db, "ws", "thread", map[string]any{"status": "running", "activeTurnId": "turn", "latestTurn": map[string]string{"turnId": "turn", "state": "running"}})
@@ -5065,6 +5139,7 @@ func TestExternalQuestionReplyRetiresLocalAnswer(t *testing.T) {
 
 // Reused Provider child IDs cannot disclose or modify another Chat's transcript.
 func TestProviderAgentIdentityIsScopedToAnnouncingParent(t *testing.T) {
+	t.Parallel()
 	storage, _ := sqliteFixture(t)
 	seedSQLiteWorktrees(t, storage, "ws")
 	sessions, err := NewSessionSnapshotStore(storage, func(err error) { t.Error(err) })
@@ -5115,6 +5190,7 @@ func TestProviderAgentIdentityIsScopedToAnnouncingParent(t *testing.T) {
 // A reported Pi output may contain records for another child or be replaced
 // with a link. Neither may put unrelated text into the visible transcript.
 func TestPiAgentTranscriptRequiresMatchingOwner(t *testing.T) {
+	t.Parallel()
 	storage, _ := sqliteFixture(t)
 	seedSQLiteWorktrees(t, storage, "ws")
 	seedSQLiteThread(t, storage, "ws", "root", map[string]any{"status": "running", "latestTurn": map[string]any{"turnId": "turn", "state": "running", "requestedAt": chatNow()}})
@@ -5190,6 +5266,7 @@ func TestPiAgentTranscriptRequiresMatchingOwner(t *testing.T) {
 // A registered child can have its own worktree. Its journal must still
 // belong to the announced parent, even when two parents use the same cwd.
 func TestPiChildWorktreeJournalRequiresParent(t *testing.T) {
+	t.Parallel()
 	storage, _ := sqliteFixture(t)
 	seedSQLiteWorktrees(t, storage, "ws")
 	seedSQLiteThread(t, storage, "ws", "root", map[string]any{"status": "running", "latestTurn": map[string]any{"turnId": "turn", "state": "running", "requestedAt": chatNow()}})
@@ -5242,6 +5319,7 @@ func TestPiChildWorktreeJournalRequiresParent(t *testing.T) {
 // A running group must preserve each step's independent outcome. A different
 // run's status file cannot complete it, even after the parent starts a new turn.
 func TestPiAsyncGroupSettlesOnlyFromOwnedRun(t *testing.T) {
+	t.Parallel()
 	storage, _ := sqliteFixture(t)
 	seedSQLiteWorktrees(t, storage, "ws")
 	seedSQLiteThread(t, storage, "ws", "root", map[string]any{"status": "running", "latestTurn": map[string]any{"turnId": "turn", "state": "running", "requestedAt": chatNow()}})
@@ -5296,6 +5374,7 @@ func TestPiAsyncGroupSettlesOnlyFromOwnedRun(t *testing.T) {
 // Mixed completion receipts and detached status files belong to individual
 // runs; a shared headline cannot settle siblings or keep finished runs alive.
 func TestPiBackgroundRunOutcomes(t *testing.T) {
+	t.Parallel()
 	storage, _ := sqliteFixture(t)
 	seedSQLiteWorktrees(t, storage, "ws")
 	seedSQLiteThread(t, storage, "ws", "root", map[string]any{"status": "running", "latestTurn": map[string]any{"turnId": "turn", "state": "running", "requestedAt": chatNow()}})
@@ -5337,6 +5416,7 @@ func TestPiBackgroundRunOutcomes(t *testing.T) {
 }
 
 func TestReopenRestoresUserOwnershipOnlyForForks(t *testing.T) {
+	t.Parallel()
 	store, path := sqliteFixture(t)
 	seedSQLiteWorktrees(t, store, "worktree")
 	seedSQLiteThread(t, store, "worktree", "agent", map[string]any{"createdBy": "agent", "parentThreadId": "parent"})
@@ -5361,6 +5441,7 @@ func TestReopenRestoresUserOwnershipOnlyForForks(t *testing.T) {
 }
 
 func TestOpenCodeChildDetailAccumulatesAndCorrectsStream(t *testing.T) {
+	t.Parallel()
 	db, _ := sqliteFixture(t)
 	seedSQLiteWorktrees(t, db, "ws")
 	seedSQLiteThread(t, db, "ws", "root", map[string]any{"status": "running", "latestTurn": c.ChatLatestTurn{TurnID: "turn", State: "running"}})
@@ -5399,6 +5480,7 @@ func TestOpenCodeChildDetailAccumulatesAndCorrectsStream(t *testing.T) {
 }
 
 func TestCodexNetworkRuleChoicesRetainActionHostAndDecisionIndex(t *testing.T) {
+	t.Parallel()
 	rule := func(action, host string) any {
 		return map[string]any{"applyNetworkPolicyAmendment": map[string]any{"network_policy_amendment": map[string]any{"action": action, "host": host}}}
 	}
@@ -5415,6 +5497,7 @@ func TestCodexNetworkRuleChoicesRetainActionHostAndDecisionIndex(t *testing.T) {
 }
 
 func TestCodexContinuedAgentRetainsBothTurnAnchors(t *testing.T) {
+	t.Parallel()
 	db, _ := sqliteFixture(t)
 	seedSQLiteWorktrees(t, db, "ws")
 	seedSQLiteThread(t, db, "ws", "root", map[string]any{"status": "running", "latestTurn": c.ChatLatestTurn{TurnID: "first", State: "running"}})
@@ -5458,6 +5541,7 @@ func TestCodexContinuedAgentRetainsBothTurnAnchors(t *testing.T) {
 // A user confirms a specific saved cell. Replacing its source before launch must
 // never execute the replacement under the earlier confirmation.
 func TestNotebookChangedAfterConfirmationCannotRun(t *testing.T) {
+	t.Parallel()
 	storage, _ := sqliteFixture(t)
 	root := t.TempDir()
 	ctx := context.Background()
@@ -5495,6 +5579,7 @@ func TestNotebookChangedAfterConfirmationCannotRun(t *testing.T) {
 
 // Reopening an SVG draft needs the disk text for comparison and must still protect external edits.
 func TestRestoredSVGProtectsExternalEdits(t *testing.T) {
+	t.Parallel()
 	storage, _ := sqliteFixture(t)
 	root := t.TempDir()
 	ctx := context.Background()
@@ -5533,6 +5618,7 @@ func TestRestoredSVGProtectsExternalEdits(t *testing.T) {
 
 // Output that exactly fills the capture limit is complete until another byte arrives.
 func TestNotebookOutputReportsLostBytes(t *testing.T) {
+	t.Parallel()
 	var out notebookOutput
 	full := strings.Repeat("x", 1<<20)
 	_, _ = io.WriteString(&out, full)
@@ -5548,14 +5634,15 @@ func TestNotebookOutputReportsLostBytes(t *testing.T) {
 
 // Cancelling a cell must also stop a child that would otherwise write after cancellation.
 func TestNotebookCancellationStopsChildWrites(t *testing.T) {
-	python, err := exec.LookPath("python3")
+	t.Parallel()
+	// Notebook execution falls back to python3, then python, on PATH.
+	_, err := exec.LookPath("python3")
 	if err != nil {
-		python, err = exec.LookPath("python")
+		_, err = exec.LookPath("python")
 	}
 	if err != nil {
 		t.Skip("Python is required for notebook execution")
 	}
-	t.Setenv("HEARTH_NOTEBOOK_PYTHON", python)
 	storage, _ := sqliteFixture(t)
 	root := t.TempDir()
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -5606,14 +5693,15 @@ func TestNotebookCancellationStopsChildWrites(t *testing.T) {
 
 // A timed-out cell must replace its previous output with the data captured from this run.
 func TestNotebookTimeoutRetainsBothStreamsAndTruncation(t *testing.T) {
-	python, err := exec.LookPath("python3")
+	t.Parallel()
+	// Notebook execution falls back to python3, then python, on PATH.
+	_, err := exec.LookPath("python3")
 	if err != nil {
-		python, err = exec.LookPath("python")
+		_, err = exec.LookPath("python")
 	}
 	if err != nil {
 		t.Skip("Python is required for notebook execution")
 	}
-	t.Setenv("HEARTH_NOTEBOOK_PYTHON", python)
 	storage, _ := sqliteFixture(t)
 	root := t.TempDir()
 	project, err := NewProjectAdder(storage, root, t.TempDir(), nil).Add(t.Context(), c.ProjectAddInput{Path: root, Mode: "folder"})

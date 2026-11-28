@@ -16,6 +16,7 @@ import (
 // Shared installations must not create separate preferences. A disabled
 // Skill stays disabled after restart, and its old ID must not read a new file.
 func TestSkillCatalogSharedOwnershipAndPersistence(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	write := func(dir, name string, body string) string {
 		t.Helper()
@@ -140,6 +141,7 @@ func TestSkillCatalogSharedOwnershipAndPersistence(t *testing.T) {
 
 // The selected Pi installation must own both discovery and every invoked Skill.
 func TestPiComposerUsesSelectedWorktreeSkills(t *testing.T) {
+	t.Parallel()
 	if os.Getenv("HEARTH_RUN_NATIVE_RUNTIME_TESTS") != "1" {
 		t.Skip("opt-in isolated Pi CLI check")
 	}

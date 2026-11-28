@@ -35,6 +35,7 @@ func awaitProbeSignal[T any](t *testing.T, ch <-chan T) T {
 // Replacing an account/adapter must revoke an old in-flight result before it
 // can overwrite current durable state, even when the old probe ignores abort.
 func TestProbeTasksRejectReplacedAdapterResults(t *testing.T) {
+	t.Parallel()
 	commits := make(chan string, 4)
 	owner := NewProviderProbeTasks(time.Second, func(string) *c.ProviderSnapshot { return nil }, func(adapter *ProviderProbeAdapter, _ uint64, snapshot c.ProviderSnapshot) (c.ProviderSnapshot, error) {
 		commits <- snapshot.DisplayName
@@ -73,6 +74,7 @@ func TestProbeTasksRejectReplacedAdapterResults(t *testing.T) {
 // A canceled UI waiter must not abort a shared probe or prevent other consumers
 // from receiving its committed status. Maintenance must not start another probe.
 func TestProbeTasksPreserveSharedWorkAndMaintenance(t *testing.T) {
+	t.Parallel()
 	entered, release := make(chan struct{}), make(chan struct{})
 	committed := make(chan c.ProviderSnapshot, 1)
 	var calls atomic.Int32
@@ -125,6 +127,7 @@ func TestProbeTasksPreserveSharedWorkAndMaintenance(t *testing.T) {
 // A bounded probe must settle and retain verified installation facts even when
 // an adapter ignores cancellation; its eventual ready result cannot commit later.
 func TestProbeDeadlineRejectsLateReadyResult(t *testing.T) {
+	t.Parallel()
 	version := "1.0"
 	previous := c.ProviderSnapshot{Installed: true, Version: &version}
 	committed := make(chan c.ProviderSnapshot, 2)

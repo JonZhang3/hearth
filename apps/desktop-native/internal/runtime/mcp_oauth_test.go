@@ -83,6 +83,7 @@ func (s *mcpOAuthFixture) openBrowser(authorization string) error {
 // A browser returning after Cancel must not install credentials or keep a
 // pending authorization in the settings inventory.
 func TestManagedMcpCancellationDiscardsLateBrowserCallback(t *testing.T) {
+	t.Parallel()
 	s := mcpFixture(t, t.TempDir())
 	fixture := newMcpOAuthFixture(t)
 	t.Cleanup(fixture.Close)

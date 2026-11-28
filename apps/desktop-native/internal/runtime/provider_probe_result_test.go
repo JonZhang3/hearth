@@ -19,6 +19,7 @@ import (
 // The instance's resolved backend must not select Claude Auto on a backend
 // that rejects it, even when the local CLI cannot complete discovery.
 func TestClaudeCatalogPermissionDefaultsFollowConfiguredBackend(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name, bindings, flag, defaultMode string
 	}{
@@ -57,6 +58,7 @@ func TestClaudeCatalogPermissionDefaultsFollowConfiguredBackend(t *testing.T) {
 // A transient discovery failure keeps last-known models, but OpenCode ready
 // with no models is authoritative and must not resurrect removed selections.
 func TestProbeCatalogFallbackPreservesProviderSemantics(t *testing.T) {
+	t.Parallel()
 	old, err := c.ParseProviderModel([]byte(`{"id":"old","name":"Old"}`))
 	if err != nil {
 		t.Fatal(err)
@@ -93,6 +95,7 @@ func TestProbeCatalogFallbackPreservesProviderSemantics(t *testing.T) {
 // A timeout cannot prove uninstallation or clear the previously observed CLI
 // version. Failure status must still revoke ready execution semantics.
 func TestProbeFailureRetainsInstallationFacts(t *testing.T) {
+	t.Parallel()
 	version := "1.0"
 	previous := &c.ProviderSnapshot{Installed: true, Version: &version, Status: "ready"}
 	checking := c.ProviderSnapshot{Installed: false, Status: "checking"}
@@ -114,6 +117,7 @@ func TestProbeFailureRetainsInstallationFacts(t *testing.T) {
 // delayed result from overwriting the replacement's durable catalog. Readers
 // cannot mutate Runtime-owned model data or proof through returned snapshots.
 func TestProviderRegistryStateOwnsProbeGenerationAndSnapshots(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS != "darwin" {
 		t.Skip("Registry locale collation is currently macOS-only")
 	}
@@ -306,6 +310,7 @@ func TestProviderRegistryStateOwnsProbeGenerationAndSnapshots(t *testing.T) {
 // Renaming a custom Provider can change which instance owns initial automatic
 // selection. Stale construction-time order must not block or choose another CLI.
 func TestRegistryRenameUpdatesInitialSelectionOrder(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS != "darwin" {
 		t.Skip("Registry locale collation is currently macOS-only")
 	}
@@ -446,6 +451,7 @@ func TestRegistrySettingsListUsesOwnedCapturedState(t *testing.T) {
 // allow deletion to orphan a still-live session. The recreated instance starts
 // without proof even if it uses the same executable and model names.
 func TestRegistryDeleteRecreateRevokesOldInstanceAuthority(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS != "darwin" {
 		t.Skip("Registry locale collation is currently macOS-only")
 	}
@@ -558,6 +564,7 @@ func TestRegistryDeleteRecreateRevokesOldInstanceAuthority(t *testing.T) {
 // Stopping background work must prevent a late probe from changing durable
 // models/preferences or publishing into shutdown, without erasing prior proof.
 func TestRegistryStopBackgroundRejectsLateProbeCommit(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS != "darwin" {
 		t.Skip("Registry locale collation is currently macOS-only")
 	}
@@ -640,6 +647,7 @@ func TestRegistryStopBackgroundRejectsLateProbeCommit(t *testing.T) {
 // event subscription can establish execution proof. Cache failure retains the
 // installed adapter for subsequent recovery rather than silently replacing it.
 func TestRegistryInstallerKeepsCachePresentationAndLiveProofSeparate(t *testing.T) {
+	t.Parallel()
 	storage, _ := sqliteFixture(t)
 	config, err := c.ParseProviderInstanceConfig([]byte(`{"instanceId":"install","kind":"codex","displayName":"Current","enabled":true,"binaryPath":"codex"}`))
 	if err != nil {
@@ -815,6 +823,7 @@ func TestMain(m *testing.M) {
 // Actual version/app-server processes must produce the original readiness
 // distinctions and login fallback; Registry may only execute verified models.
 func TestNativeCodexProbeComposesRealCommandAndRPC(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows native Codex resolver remains pending")
 	}

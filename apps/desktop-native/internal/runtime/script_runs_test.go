@@ -15,6 +15,7 @@ import (
 // show its output. Deleting the saved command leaves that run going until it
 // is stopped, and a finished run keeps its exit code.
 func TestScriptRunIsSharedPerWorktreeAndStops(t *testing.T) {
+	t.Parallel()
 	storage, _ := sqliteFixture(t)
 	seedSQLiteWorktrees(t, storage, "commands")
 	root := t.TempDir()

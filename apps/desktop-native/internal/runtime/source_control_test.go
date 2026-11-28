@@ -15,6 +15,7 @@ import (
 )
 
 func TestSourceControlChangesMoreThanAThousandSelectedPaths(t *testing.T) {
+	t.Parallel()
 	ctx, root, git, write := sourceTestRepo(t)
 	paths := make([]string, 0, 1_201)
 	for i := range 1_201 {
@@ -67,6 +68,7 @@ func TestSourceControlChangesMoreThanAThousandSelectedPaths(t *testing.T) {
 }
 
 func TestSourceControlReportsPartialStageAndStopsLaterBatches(t *testing.T) {
+	t.Parallel()
 	ctx, root, git, write := sourceTestRepo(t)
 	var paths []string
 	for i := range 760 {
@@ -119,6 +121,7 @@ func sourceTestRepo(t *testing.T) (context.Context, *os.Root, func(...string) st
 }
 
 func TestSourceCommitGenerationPassesRepositoryDataThroughStdin(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("shell probe requires POSIX")
 	}
@@ -148,6 +151,7 @@ func TestSourceCommitGenerationPassesRepositoryDataThroughStdin(t *testing.T) {
 // A recovery action must resolve only the operation Git reports and keep the
 // user's staged resolution when continuing, or restore the original worktree.
 func TestSourceControlRecoversAllSupportedConflicts(t *testing.T) {
+	t.Parallel()
 	for _, operation := range []string{"merge", "rebase", "cherry-pick", "revert"} {
 		for _, action := range []string{"continue", "abort"} {
 			t.Run(operation+"/"+action, func(t *testing.T) {
@@ -188,6 +192,7 @@ func TestSourceControlRecoversAllSupportedConflicts(t *testing.T) {
 }
 
 func TestSourceControlKeepsIndexWhenDiscardingWorkingChanges(t *testing.T) {
+	t.Parallel()
 	ctx, root, git, write := sourceTestRepo(t)
 	write("tracked.txt", "staged\nsecond\n")
 	git("add", "--", "tracked.txt")
@@ -224,6 +229,7 @@ func TestSourceControlKeepsIndexWhenDiscardingWorkingChanges(t *testing.T) {
 }
 
 func TestSourceControlRejectsDiscardWhenAConfirmedPathChangesArea(t *testing.T) {
+	t.Parallel()
 	ctx, root, git, write := sourceTestRepo(t)
 	write("tracked.txt", "keep this worktree edit\n")
 	write("new.txt", "keep this addition\n")
@@ -247,6 +253,7 @@ func TestSourceControlRejectsDiscardWhenAConfirmedPathChangesArea(t *testing.T) 
 }
 
 func TestSourceControlDiscardsUnstagedRenameAndKeepsStagedContent(t *testing.T) {
+	t.Parallel()
 	ctx, root, git, write := sourceTestRepo(t)
 	write("tracked.txt", "staged contents\n")
 	write("other.txt", "other staged file\n")
@@ -284,6 +291,7 @@ func TestSourceControlDiscardsUnstagedRenameAndKeepsStagedContent(t *testing.T) 
 }
 
 func TestSourceControlWorktreeTotalsCountFinalChangesOnce(t *testing.T) {
+	t.Parallel()
 	ctx, root, git, write := sourceTestRepo(t)
 	assertTotals := func(additions, deletions int) {
 		t.Helper()
@@ -312,6 +320,7 @@ func TestSourceControlWorktreeTotalsCountFinalChangesOnce(t *testing.T) {
 
 // Binary files in the comparison must not suppress the committed text delta.
 func TestSourceControlComparisonCountsTextAlongsideBinary(t *testing.T) {
+	t.Parallel()
 	ctx, root, git, write := sourceTestRepo(t)
 	git("branch", "comparison-base")
 	write("tracked.txt", "committed\nsecond\n")
@@ -328,6 +337,7 @@ func TestSourceControlComparisonCountsTextAlongsideBinary(t *testing.T) {
 }
 
 func TestSourceControlComparisonFileStatsUseGitLines(t *testing.T) {
+	t.Parallel()
 	ctx, root, git, write := sourceTestRepo(t)
 	git("branch", "comparison-base")
 	write("new-file.txt", "one added line\n")
@@ -343,6 +353,7 @@ func TestSourceControlComparisonFileStatsUseGitLines(t *testing.T) {
 }
 
 func TestSourceControlCollectionPatchAppliesBothLayersAndUntracked(t *testing.T) {
+	t.Parallel()
 	ctx, root, git, write := sourceTestRepo(t)
 	write("tracked.txt", "staged\nsecond\n")
 	git("add", "--", "tracked.txt")
@@ -375,6 +386,7 @@ func TestSourceControlCollectionPatchAppliesBothLayersAndUntracked(t *testing.T)
 }
 
 func TestSourceControlRootCommitDoesNotReadPresentWorkingContent(t *testing.T) {
+	t.Parallel()
 	ctx, root, _, write := sourceTestRepo(t)
 	write("tracked.txt", "later work\n")
 	history, err := sourceHistory(ctx, root.Name(), c.SourceControlRequest{})
@@ -398,6 +410,7 @@ func TestSourceControlRootCommitDoesNotReadPresentWorkingContent(t *testing.T) {
 }
 
 func TestSourceControlPushToRejectsStaleSourceAndPreservesTracking(t *testing.T) {
+	t.Parallel()
 	ctx, root, git, write := sourceTestRepo(t)
 	remote := filepath.Join(t.TempDir(), "remote.git")
 	git("init", "--bare", remote)
@@ -497,6 +510,7 @@ func TestSourceControlDivergentPullRespectsStrategyAndSyncPushesAfterPull(t *tes
 }
 
 func TestSourceCommitGenerationInputTracksDraftedPatch(t *testing.T) {
+	t.Parallel()
 	ctx, root, git, write := sourceTestRepo(t)
 	read := func() sourceCommitInput {
 		t.Helper()
@@ -534,6 +548,7 @@ func TestSourceCommitGenerationInputTracksDraftedPatch(t *testing.T) {
 }
 
 func TestSourceControlMergeConflictOnlyAbortsTheActiveOperation(t *testing.T) {
+	t.Parallel()
 	ctx, root, git, write := sourceTestRepo(t)
 	git("switch", "-c", "side")
 	write("tracked.txt", "side\n")
@@ -562,6 +577,7 @@ func TestSourceControlMergeConflictOnlyAbortsTheActiveOperation(t *testing.T) {
 }
 
 func TestSourceTurnEvidenceUsesCapturedDirtyPreimageAndRejectsUnrelatedEdits(t *testing.T) {
+	t.Parallel()
 	ctx, root, git, write := sourceTestRepo(t)
 	write("tracked.txt", "pre-existing local edit\nsecond\n")
 	git("add", "--", "tracked.txt")
@@ -583,6 +599,7 @@ func TestSourceTurnEvidenceUsesCapturedDirtyPreimageAndRejectsUnrelatedEdits(t *
 }
 
 func TestSourceControlHistoryFilterDoesNotMixCommitsOutsideSelectedRefs(t *testing.T) {
+	t.Parallel()
 	ctx, root, git, write := sourceTestRepo(t)
 	git("switch", "-c", "side")
 	write("tracked.txt", "other branch\n")
@@ -602,6 +619,7 @@ func TestSourceControlHistoryFilterDoesNotMixCommitsOutsideSelectedRefs(t *testi
 }
 
 func TestSourceTurnStorageReopensSnapshotsWithoutReadingTheWorktree(t *testing.T) {
+	t.Parallel()
 	ctx, root, _, write := sourceTestRepo(t)
 	write("tracked.txt", "pre-existing draft\n")
 	baseline := captureSourceTurnBaseline(ctx, root.Name())
@@ -658,6 +676,7 @@ func TestSourceTurnStorageReopensSnapshotsWithoutReadingTheWorktree(t *testing.T
 // A small net-patch update must keep unchanged large-file evidence readable
 // without rewriting it inside the Chat transaction.
 func TestSourceTurnEvidencePreservesUnchangedAndSharedBlobs(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	store, _ := sqliteFixture(t)
 	seedSQLiteWorktrees(t, store, "worktree")
@@ -709,6 +728,7 @@ func TestSourceTurnEvidencePreservesUnchangedAndSharedBlobs(t *testing.T) {
 }
 
 func TestSourceControlCreatesAndSwitchesBranchWithoutLosingWork(t *testing.T) {
+	t.Parallel()
 	ctx, root, git, write := sourceTestRepo(t)
 	base := strings.TrimSpace(git("rev-parse", "HEAD"))
 	git("branch", "base")
@@ -753,6 +773,7 @@ func TestSourceControlCreatesAndSwitchesBranchWithoutLosingWork(t *testing.T) {
 }
 
 func TestSourceControlBranchOccupancyProtectsTheOtherWorktree(t *testing.T) {
+	t.Parallel()
 	ctx, root, git, _ := sourceTestRepo(t)
 	other := filepath.Join(t.TempDir(), "linked")
 	git("worktree", "add", "-b", "linked", other)
@@ -777,6 +798,7 @@ func TestSourceControlBranchOccupancyProtectsTheOtherWorktree(t *testing.T) {
 }
 
 func TestSourceControlTrackingCheckoutPreservesExistingBranchOwnership(t *testing.T) {
+	t.Parallel()
 	ctx, root, git, _ := sourceTestRepo(t)
 	git("remote", "add", "origin", ".")
 	git("fetch", "origin", "main:refs/remotes/origin/topic")
@@ -813,6 +835,7 @@ func TestSourceControlTrackingCheckoutPreservesExistingBranchOwnership(t *testin
 }
 
 func TestSourceControlMergeCommitUsesFirstParentAndKeepsItsSecondParent(t *testing.T) {
+	t.Parallel()
 	ctx, root, git, write := sourceTestRepo(t)
 	git("switch", "-c", "side")
 	write("side.txt", "side file\n")
@@ -836,6 +859,7 @@ func TestSourceControlMergeCommitUsesFirstParentAndKeepsItsSecondParent(t *testi
 }
 
 func TestSourceControlFetchAllRetainsSuccessWhenOneRemoteFails(t *testing.T) {
+	t.Parallel()
 	ctx, root, git, _ := sourceTestRepo(t)
 	good := filepath.Join(t.TempDir(), "good.git")
 	git("clone", "--bare", "--", root.Name(), good)
@@ -857,6 +881,7 @@ func TestSourceControlFetchAllRetainsSuccessWhenOneRemoteFails(t *testing.T) {
 }
 
 func TestSourceControlUnavailableDiffDoesNotMasqueradeAsEmptyText(t *testing.T) {
+	t.Parallel()
 	ctx, root, git, write := sourceTestRepo(t)
 	write("binary.dat", "binary\x00data")
 	write("large.txt", strings.Repeat("a", sourceDiffLimit+1))
@@ -880,6 +905,7 @@ func TestSourceControlUnavailableDiffDoesNotMasqueradeAsEmptyText(t *testing.T) 
 }
 
 func TestSourceControlHistoryPaginationCannotContinueWithNewRefs(t *testing.T) {
+	t.Parallel()
 	ctx, root, git, _ := sourceTestRepo(t)
 	for i := 0; i < 54; i++ {
 		git("commit", "--allow-empty", "-m", "page fixture")

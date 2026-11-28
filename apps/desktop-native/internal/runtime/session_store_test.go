@@ -234,6 +234,7 @@ func savedDraft(t *testing.T, storage *memorySessionStorage, id string) string {
 // A Chat view's durable binding cannot be changed by a delayed or stale update;
 // failed requests must leave the session-cleanup index and durable owner intact.
 func TestSessionStoreRejectsChatRebinding(t *testing.T) {
+	t.Parallel()
 	store, storage, _ := newSessionFixture(t)
 	initial := sessionChat(t, "worktree", "original")
 	if err := storage.SaveWorktreeSessions([]*c.WorktreeSession{initial}); err != nil {
@@ -267,6 +268,7 @@ func TestSessionStoreRejectsChatRebinding(t *testing.T) {
 // Continuous UI churn must still become recoverable within the bounded flush
 // window. Callers cannot mutate the cached draft behind the store.
 func TestSessionStoreBoundsDraftDurabilityAndSnapshotOwnership(t *testing.T) {
+	t.Parallel()
 	store, storage, clock := newSessionFixture(t)
 	for i := 0; i < 6; i++ {
 		snapshot, err := store.UpdateWorktree(sessionDraft(t, "worktree", fmt.Sprint(i)))
@@ -291,6 +293,7 @@ func TestSessionStoreBoundsDraftDurabilityAndSnapshotOwnership(t *testing.T) {
 // A committed archive/adoption supersedes queued state. Removing a worktree
 // clears pending writes and selected navigation without recreating deleted data.
 func TestSessionStoreAdoptionAndRemovalCannotResurrectState(t *testing.T) {
+	t.Parallel()
 	store, storage, clock := newSessionFixture(t)
 	if _, err := store.UpdateWorktree(sessionDraft(t, "worktree", "old pending")); err != nil {
 		t.Fatal(err)
@@ -339,6 +342,7 @@ func TestSessionStoreAdoptionAndRemovalCannotResurrectState(t *testing.T) {
 // Failed persistence must not report successful shutdown or forget dirty state;
 // retry must save the newest accepted draft, including after a timed failure.
 func TestSessionStoreFailedWritesRemainRetryable(t *testing.T) {
+	t.Parallel()
 	store, storage, clock := newSessionFixture(t)
 	reported := []error{}
 	store.onError = func(err error) { reported = append(reported, err) }
@@ -376,6 +380,7 @@ func TestSessionStoreFailedWritesRemainRetryable(t *testing.T) {
 // Draft inventory must prefer unsaved memory, include an explicit empty draft,
 // and exclude external read-only files even when their payload has recovery text.
 func TestSessionStoreDirtyInventoryUsesCurrentWritableOwners(t *testing.T) {
+	t.Parallel()
 	store, storage, _ := newSessionFixture(t)
 	if err := storage.SaveWorktreeSessions([]*c.WorktreeSession{sessionDraft(t, "worktree", "old")}); err != nil {
 		t.Fatal(err)
@@ -405,6 +410,7 @@ func TestSessionStoreDirtyInventoryUsesCurrentWritableOwners(t *testing.T) {
 
 // Visiting a previously unseen Worktree must not invent a durable resource.
 func TestSessionStoreDoesNotPersistUnseenWorktree(t *testing.T) {
+	t.Parallel()
 	store, storage, clock := newSessionFixture(t)
 	if _, err := store.GetWorktree("unseen"); err != nil {
 		t.Fatal(err)
@@ -418,6 +424,7 @@ func TestSessionStoreDoesNotPersistUnseenWorktree(t *testing.T) {
 // Remote ref changes update selectors without discarding unrelated editor
 // recovery; deleting the last custom history ref returns to automatic selection.
 func TestSessionStoreRemoteRemapPreservesDraft(t *testing.T) {
+	t.Parallel()
 	store, storage, _ := newSessionFixture(t)
 	input := sessionDraft(t, "worktree", "unsaved")
 	old, next := "origin/main", "renamed/main"
@@ -448,6 +455,7 @@ func TestSessionStoreRemoteRemapPreservesDraft(t *testing.T) {
 // Concurrent callers must publish ordered snapshots, and listeners can reenter
 // without deadlocking or mutating another listener's accepted event payload.
 func TestSessionStoreConcurrentAndReentrantNotifications(t *testing.T) {
+	t.Parallel()
 	storage := &memorySessionStorage{worktrees: map[string]*c.WorktreeSession{}}
 	store, err := NewSessionSnapshotStore(storage, func(err error) { t.Error(err) })
 	if err != nil {
@@ -494,6 +502,7 @@ func TestSessionStoreConcurrentAndReentrantNotifications(t *testing.T) {
 // A stale Renderer write cannot resurrect a Terminal retired by resource
 // management; same-ID tabs in another Worktree and unsaved File drafts survive.
 func TestSessionServiceReconcilesRetiredTerminalBeforeAcceptingSnapshot(t *testing.T) {
+	t.Parallel()
 	store, _, _ := newSessionFixture(t)
 	retired := &RetiredTerminalTabs{}
 	service := NewSessionService(store, retired)
@@ -548,6 +557,7 @@ func TestSessionServiceReconcilesRetiredTerminalBeforeAcceptingSnapshot(t *testi
 // whose shared state was never flushed. After a restart its editor must
 // still save drafts for it, or unsaved edits could not be recovered.
 func TestFileDraftRecoversAViewWrittenWithoutItsSharedFile(t *testing.T) {
+	t.Parallel()
 	store, storage, _ := newSessionFixture(t)
 	if err := storage.SaveWorktreeViews([]*c.WorktreeSession{sessionDraft(t, "worktree", "")}, nil, nil, nil); err != nil {
 		t.Fatal(err)
@@ -564,6 +574,7 @@ func TestFileDraftRecoversAViewWrittenWithoutItsSharedFile(t *testing.T) {
 // Background recovery writes cannot replace navigation, accept another editor's
 // content, roll back newer text, resurrect a closed Tab, or ACK failed durability.
 func TestFileDraftOwnershipSurvivesMetadataWritesAndClose(t *testing.T) {
+	t.Parallel()
 	store, storage, _ := newSessionFixture(t)
 	initial := sessionDraft(t, "worktree", "original")
 	if _, err := store.UpdateWorktree(initial); err != nil {
@@ -630,6 +641,7 @@ func TestFileDraftOwnershipSurvivesMetadataWritesAndClose(t *testing.T) {
 // other, and quitting lists it once. Views and the presented Chat survive a
 // restart.
 func TestChatViewsShareFilesButKeepTheirOwnLayout(t *testing.T) {
+	t.Parallel()
 	store, storage, _ := newSessionFixture(t)
 	now := "2026-01-01T00:00:00Z"
 	file := &c.FileTab{WorktreeTabBase: c.WorktreeTabBase{ID: core.FileTabID("worktree", "a.go"), Kind: "file", Title: "a.go", Status: "ready", CreatedAt: now}, WorktreeID: "worktree", RelativePath: "a.go", ViewMode: "source"}
@@ -723,6 +735,7 @@ func testTerminalTab(id string) *c.TerminalTab {
 // view; once its Terminal is closed there, the Worktree shows its new-chat
 // page instead of an empty view.
 func TestTerminalViewEndsWithItsTerminal(t *testing.T) {
+	t.Parallel()
 	store, _, _ := newSessionFixture(t)
 	terminal := testTerminalTab("agent")
 	view, err := store.OpenTerminalView("worktree", terminal.ID, terminal)
@@ -744,6 +757,7 @@ func TestTerminalViewEndsWithItsTerminal(t *testing.T) {
 // Chat's view ends its process while another Chat's Terminal keeps running.
 // A new-chat page's Terminal stays with the Chat its first message starts.
 func TestTerminalBelongsToItsChat(t *testing.T) {
+	t.Parallel()
 	storage, _ := sqliteFixture(t)
 	seedSQLiteWorktrees(t, storage, "worktree")
 	root := t.TempDir()

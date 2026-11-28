@@ -17,6 +17,7 @@ import (
 )
 
 func TestWebsiteMetadataCannotFetchLocalTitleOrFollowPrivateIconRedirect(t *testing.T) {
+	t.Parallel()
 	var privateCalls atomic.Int32
 	private := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		privateCalls.Add(1)
@@ -56,6 +57,7 @@ func (f imageFixtureTransport) RoundTrip(request *http.Request) (*http.Response,
 }
 
 func TestMarkdownImageRuntimeReadsPublicRedirectAndRejectsLocalHop(t *testing.T) {
+	t.Parallel()
 	m := NewWebsiteMetadata()
 	var privateRedirect bool
 	var privateReached bool
@@ -115,6 +117,7 @@ func TestMarkdownImageRuntimeReadsPublicRedirectAndRejectsLocalHop(t *testing.T)
 }
 
 func TestPublicMarkdownImagesStayOutsidePrivateHosts(t *testing.T) {
+	t.Parallel()
 	var privateCalls atomic.Int32
 	private := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		privateCalls.Add(1)
@@ -137,6 +140,7 @@ func TestPublicMarkdownImagesStayOutsidePrivateHosts(t *testing.T) {
 }
 
 func TestMarkdownImageStreamingBoundsFramesAndClosesBody(t *testing.T) {
+	t.Parallel()
 	m := NewWebsiteMetadata()
 	part := bytes.Repeat([]byte{'i'}, c.MarkdownImageChunkLimit)
 	ctx, cancel := context.WithCancel(t.Context())
@@ -159,6 +163,7 @@ func TestMarkdownImageStreamingBoundsFramesAndClosesBody(t *testing.T) {
 }
 
 func TestWebsiteMetadataPrefersOpenGraphAndDiscoversDeclaredFavicon(t *testing.T) {
+	t.Parallel()
 	var requests atomic.Int32
 	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests.Add(1)

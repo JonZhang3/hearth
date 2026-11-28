@@ -10,6 +10,7 @@ import (
 
 // Revocation must preserve administrator-edited ownership and unrelated key material.
 func TestWindowsSSHRevocationRequiresExactOwnership(t *testing.T) {
+	t.Parallel()
 	const key = "ssh-ed25519 AAAAbBcC hearth-ssh:abcd"
 	file := filepath.Join(t.TempDir(), "authorized_keys")
 	revoke := func() error {

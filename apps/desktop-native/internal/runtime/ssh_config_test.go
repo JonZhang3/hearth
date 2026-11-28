@@ -16,6 +16,7 @@ import (
 // Exec and forwarding must enforce the same trust store even when the user's
 // config disables checking. -G exercises the real parser without connecting.
 func TestOpenSSHChannelTrustPolicy(t *testing.T) {
+	t.Parallel()
 	ssh := FindSystemSSH()
 	if ssh == "" {
 		t.Skip("system OpenSSH unavailable")
@@ -56,6 +57,7 @@ func TestOpenSSHChannelTrustPolicy(t *testing.T) {
 // Manual profiles must not inherit a user's wildcard destination, proxy or
 // authentication configuration. Managed keys must remain Runtime-only.
 func TestSSHManualResolutionAndManagedIdentityOwnership(t *testing.T) {
+	t.Parallel()
 	if FindSystemSSH() == "" {
 		t.Skip("system OpenSSH unavailable")
 	}
@@ -98,6 +100,7 @@ func TestSSHManualResolutionAndManagedIdentityOwnership(t *testing.T) {
 }
 
 func TestSSHConfigParsingPreservesIdentityAndTrustBoundaries(t *testing.T) {
+	t.Parallel()
 	config, err := parseSSHGOutput("hostname host\nuser user\nport 22\nidentityfile \"~/key one\" %d/key\\ two\nidentityfile /keys/third\nidentityagent none\nproxycommand none\nproxyjump none\nuserknownhostsfile \"~/known hosts\" /etc/known\nhostkeyalias trusted-alias\nstricthostkeychecking yes\nidentitiesonly YES\n", "/isolated")
 	if err != nil {
 		t.Fatal(err)
@@ -113,6 +116,7 @@ func TestSSHConfigParsingPreservesIdentityAndTrustBoundaries(t *testing.T) {
 // Reimport must update the same connection identity while retaining omitted
 // options; existing worktree bindings may still point at that identity.
 func TestSSHImportPreservesExistingProfileAndExplicitSelection(t *testing.T) {
+	t.Parallel()
 	storage, _ := sqliteFixture(t)
 	manager := NewSSHTargetManager(storage)
 	alias := "Prod"
@@ -147,6 +151,7 @@ func TestSSHImportPreservesExistingProfileAndExplicitSelection(t *testing.T) {
 // Removing an explicit key must survive reopening the profile and must not
 // change the login identity or the host to which existing bindings refer.
 func TestSSHProfileCanRemoveIdentityOverride(t *testing.T) {
+	t.Parallel()
 	storage, _ := sqliteFixture(t)
 	manager := NewSSHTargetManager(storage)
 	path := "/fixture/identity"
@@ -167,6 +172,7 @@ func TestSSHProfileCanRemoveIdentityOverride(t *testing.T) {
 // Discovery is a picker inventory, not effective wildcard evaluation. Duplicate
 // named aliases retain their first position but use their last declaration.
 func TestSSHDiscoveryMaintainsAliasOwnershipAndSearchCounts(t *testing.T) {
+	t.Parallel()
 	contents := "Host FIRST second * !excluded wild?\n HostName ignored-by-duplicate\n User developer\nHost first\n HostName final.example\n Port 0\n Port 2222\n Port 3333\nHost quoted\n IdentityFile ~/key\n"
 	hosts := DiscoverSSHHostsInExpandedConfig(contents, "/isolated", "fallback", nil)
 	if len(hosts) != 3 || hosts[0].Alias != "first" || hosts[0].Hostname != "final.example" || hosts[0].Port != 2222 || hosts[0].Username != "fallback" || hosts[1].Alias != "second" {
@@ -187,6 +193,7 @@ func TestSSHDiscoveryMaintainsAliasOwnershipAndSearchCounts(t *testing.T) {
 // Cyclic and duplicate Includes must not duplicate imported profiles or execute
 // directives. File order determines which duplicate destination is selected.
 func TestSSHIncludeGraphPreservesOrderAndStopsCycles(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	parts := filepath.Join(root, "parts")
 	if err := os.Mkdir(parts, 0700); err != nil {
@@ -216,6 +223,7 @@ func TestSSHIncludeGraphPreservesOrderAndStopsCycles(t *testing.T) {
 }
 
 func TestSSHIncludeReadLimitsPreventPartialImport(t *testing.T) {
+	t.Parallel()
 	storage, _ := sqliteFixture(t)
 	manager := NewSSHTargetManager(storage)
 	root := t.TempDir()
@@ -235,6 +243,7 @@ func TestSSHIncludeReadLimitsPreventPartialImport(t *testing.T) {
 }
 
 func TestSSHIncludeDepthAndFileBudgetMatchAdmission(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	for i := 0; i < 19; i++ {
 		contents := fmt.Sprintf("Host depth-%d\nInclude %d\n", i, i+1)
@@ -275,6 +284,7 @@ func TestSSHIncludeDepthAndFileBudgetMatchAdmission(t *testing.T) {
 // Wildcard-discovered directory links must not import a second destination
 // graph, while an explicitly named link remains an intentional Include target.
 func TestNativeSSHGlobKeepsExplicitAndWildcardLinkOwnership(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	directory := filepath.Join(root, "config-dir")
 	if err := os.Mkdir(directory, 0700); err != nil {
@@ -306,6 +316,7 @@ func TestNativeSSHGlobKeepsExplicitAndWildcardLinkOwnership(t *testing.T) {
 // A grouped Include must import only explicitly selected names, including an
 // explicitly named hidden config, and repeated empty branches must terminate.
 func TestSSHGroupedIncludePreservesExplicitFileSelection(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	for _, name := range []string{"a.conf", "aa.conf", "b.conf", "c.conf", ".private.conf", "😀.conf"} {
 		if err := os.WriteFile(filepath.Join(root, name), []byte("Host target\n"), 0600); err != nil {
@@ -341,6 +352,7 @@ func TestSSHGroupedIncludePreservesExplicitFileSelection(t *testing.T) {
 // Negated Includes must exclude the entire destination filename, including its
 // suffix; substring-only exclusions could import a disabled or retired target.
 func TestSSHNegativeIncludeExcludesWholeConfigDestination(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	for _, name := range []string{"prod.conf", "retired.conf", "production.conf", "dev.conf", "prod.conf.bak", ".private.conf"} {
 		if err := os.WriteFile(filepath.Join(root, name), []byte("Host target\n"), 0600); err != nil {
@@ -363,6 +375,7 @@ func TestSSHNegativeIncludeExcludesWholeConfigDestination(t *testing.T) {
 // The full Include-to-SQLite path must select the intended ASCII/Unicode
 // destination set, and reimport must preserve the identities used by worktrees.
 func TestSSHNativeGlobDiscoveryImportsSelectedUnicodeProfiles(t *testing.T) {
+	t.Parallel()
 	storage, _ := sqliteFixture(t)
 	manager := NewSSHTargetManager(storage)
 	root := t.TempDir()

@@ -57,6 +57,7 @@ func relayTestWrite(t *testing.T, peer net.Conn, value any) {
 // Health probes must match their own nonce; an unrelated pong cannot authorize
 // worktree restoration, and a timeout must preserve existing remote sessions.
 func TestRemoteRelayHealthOwnership(t *testing.T) {
+	t.Parallel()
 	local, peer := net.Pipe()
 	defer func() { _ = peer.Close() }()
 	closed := make(chan error, 1)
@@ -109,6 +110,7 @@ func TestRemoteRelayHealthOwnership(t *testing.T) {
 // Missing services, invalid/truncated handshakes and handshake timeouts must
 // fail readiness instead of leaving a host indefinitely marked as connecting.
 func TestRemoteRelayHandshakeFailures(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"absent", "unresponsive", "timeout", "truncated"} {
 		local, peer := net.Pipe()
 		closed := make(chan error, 1)
@@ -143,6 +145,7 @@ func TestRemoteRelayHandshakeFailures(t *testing.T) {
 // Bounded writes protect the Runtime when an authenticated peer stops reading;
 // queued data must not be silently discarded or permit unbounded allocation.
 func TestRemoteRelayWriteBackpressureBound(t *testing.T) {
+	t.Parallel()
 	local, peer := net.Pipe()
 	defer func() { _ = peer.Close() }()
 	link := NewRemoteRelayLink(local, time.Second, func(json.RawMessage) error { return nil }, func(error) {})
@@ -175,6 +178,7 @@ func TestRemoteRelayWriteBackpressureBound(t *testing.T) {
 // An unauthenticated local process must not mutate host metadata; authenticated
 // SSH reconnects must replay accepted mutations without creating duplicate Projects.
 func TestNativeRemoteServiceAuthenticationAndReplay(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	if err := os.Chmod(root, 0700); err != nil {
 		t.Fatal(err)
@@ -287,6 +291,7 @@ func TestNativeRemoteServiceAuthenticationAndReplay(t *testing.T) {
 // A reconnect receipt must not duplicate a copy, an owner cannot read another
 // owner's grant, and host failure must never expose a same-named desktop file.
 func TestRemoteFileFlowsPreserveHostAndResourceOwnership(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	desktopStore, _ := sqliteFixture(t)
@@ -670,6 +675,7 @@ func TestRemoteFileFlowsPreserveHostAndResourceOwnership(t *testing.T) {
 // An upgrade must preserve recoverable drafts and cannot admit a new host
 // mutation once the old incarnation has acknowledged retirement.
 func TestNativeRemoteServiceUpgradePreservesDirtyWork(t *testing.T) {
+	t.Parallel()
 	receipts, err := OpenRemoteOperationStore(filepath.Join(t.TempDir(), "receipts.sqlite"))
 	if err != nil {
 		t.Fatal(err)
@@ -735,6 +741,7 @@ func TestNativeRemoteServiceUpgradePreservesDirtyWork(t *testing.T) {
 // could run; a retried send cannot duplicate the Chat or its message, and the
 // desktop accepts host updates only for Chats that host owns.
 func TestSSHChatRunsOnItsHostAfterFirstSend(t *testing.T) {
+	t.Parallel()
 	if os.Getenv("GOOS") == "windows" || filepath.Separator != '/' {
 		t.Skip("Fixture app server uses a POSIX shell.")
 	}

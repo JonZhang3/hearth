@@ -19,6 +19,7 @@ import (
 )
 
 func TestNativeTerminalTitlesFollowOwnedProviderSessions(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"codex", "claude", "opencode", "pi"} {
 		t.Run(kind, func(t *testing.T) {
 			home := t.TempDir()
@@ -201,6 +202,7 @@ func TestNativeTerminalTitlesFollowOwnedProviderSessions(t *testing.T) {
 }
 
 func TestNativeAgentHooksPreserveOwnershipWhenDisabled(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	hooks, err := NewNativeAgentHooks(filepath.Join(root, "native"))
 	if err != nil {
@@ -293,6 +295,7 @@ func TestNativeAgentHooksPreserveOwnershipWhenDisabled(t *testing.T) {
 }
 
 func TestNativeAgentHooksReplaceDuplicateInstallationEntries(t *testing.T) {
+	t.Parallel()
 	for kind, configName := range map[string]string{"claude": "settings.json", "codex": "hooks.json"} {
 		t.Run(kind, func(t *testing.T) {
 			root := t.TempDir()
@@ -389,6 +392,7 @@ func TestNativeAgentHooksReplaceDuplicateInstallationEntries(t *testing.T) {
 }
 
 func TestNativeAgentHooksRepairIncompleteTrustWithoutLosingSettings(t *testing.T) {
+	t.Parallel()
 	target := t.TempDir()
 	config := filepath.Join(target, "config.toml")
 	hooks := filepath.Join(target, "hooks.json")
@@ -424,6 +428,7 @@ func TestNativeAgentHooksRepairIncompleteTrustWithoutLosingSettings(t *testing.T
 }
 
 func TestNativeAgentHooksPersistHealthyProviderDespiteAnotherProviderFailure(t *testing.T) {
+	t.Parallel()
 	if _, err := os.Stat("/bin/sh"); err != nil {
 		t.Skip("command hook requires a POSIX shell")
 	}
@@ -467,6 +472,7 @@ func TestNativeAgentHooksPersistHealthyProviderDespiteAnotherProviderFailure(t *
 }
 
 func TestNativeTerminalOpenCodeRoutePersistsTheSelectedSession(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	hooks, err := NewNativeAgentHooks(filepath.Join(dir, "hooks"))
 	if err != nil {
@@ -517,6 +523,7 @@ func TestNativeTerminalOpenCodeRoutePersistsTheSelectedSession(t *testing.T) {
 // nor call it ready while it is still drawing; a state a hook did report is
 // left alone.
 func TestNativeAgentHooksSettleQuietResumedSession(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	hooks, err := NewNativeAgentHooks(filepath.Join(dir, "hooks"))
 	if err != nil {
@@ -576,6 +583,7 @@ func TestNativeAgentHooksSettleQuietResumedSession(t *testing.T) {
 // Offline reports belong to the original pane and account. Recovered activity
 // may be displayed, but cannot authorize input or claim historical work is live.
 func TestNativeHookReplayRetainsOwnerWithoutAuthorizingInput(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	open := func() *NativeAgentHooks {
 		h, err := NewNativeAgentHooks(root)

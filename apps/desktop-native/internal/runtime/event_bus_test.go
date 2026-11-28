@@ -15,6 +15,7 @@ import (
 // A derived navigation event must never overtake its triggering event for a
 // second consumer; otherwise a snapshot watermark can discard an unseen update.
 func TestRuntimeEventsKeepReentrantPublicationOrder(t *testing.T) {
+	t.Parallel()
 	bus, err := NewRuntimeEventBus("runtime-a")
 	if err != nil {
 		t.Fatal(err)
@@ -58,6 +59,7 @@ func TestRuntimeEventsKeepReentrantPublicationOrder(t *testing.T) {
 // Concurrent Worktree publishers cannot lose an invalidation or assign the same
 // watermark to two events; canceling one wait cannot consume the next update.
 func TestRuntimeEventsConcurrentPublishAndCanceledWait(t *testing.T) {
+	t.Parallel()
 	bus, _ := NewRuntimeEventBus("runtime-b")
 	subscriber := bus.Subscribe()
 	ctx, cancel := context.WithCancel(context.Background())
@@ -90,6 +92,7 @@ func TestRuntimeEventsConcurrentPublishAndCanceledWait(t *testing.T) {
 
 // Disposed view listeners cannot receive a later event from a nested publication.
 func TestRuntimeEventListenerDisposal(t *testing.T) {
+	t.Parallel()
 	bus, _ := NewRuntimeEventBus("runtime-c")
 	var called []uint64
 	var dispose func()
@@ -110,6 +113,7 @@ func TestRuntimeEventListenerDisposal(t *testing.T) {
 // Queued authentication identity must survive producer reuse; otherwise an
 // answer can be attributed to the wrong host or connection generation.
 func TestSSHEventQueueOwnsAuthenticationIdentity(t *testing.T) {
+	t.Parallel()
 	bus, err := NewRuntimeEventBus("runtime-ssh")
 	if err != nil {
 		t.Fatal(err)
@@ -140,6 +144,7 @@ func TestSSHEventQueueOwnsAuthenticationIdentity(t *testing.T) {
 // A malformed Provider state must not consume a watermark and hide the next
 // valid update. Published payloads must be detached from mutable producer data.
 func TestProviderChangedPublicationPreservesValidatedState(t *testing.T) {
+	t.Parallel()
 	bus, err := NewRuntimeEventBus("provider-runtime")
 	if err != nil {
 		t.Fatal(err)

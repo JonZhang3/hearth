@@ -16,6 +16,7 @@ import (
 // Title requests must neither resume a user's OpenCode conversation nor leave
 // a helper that can execute tools or accumulate in the conversation history.
 func TestOpenCodeTitleOwnsAndCleansOnlyItsToolDeniedSession(t *testing.T) {
+	t.Parallel()
 	if os.Getenv("HEARTH_RUN_NATIVE_RUNTIME_TESTS") != "1" {
 		t.Skip("opt-in loopback Provider protocol check")
 	}

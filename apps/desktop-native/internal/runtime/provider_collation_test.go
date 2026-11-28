@@ -8,6 +8,7 @@ import (
 // Initial model choice must respect default-instance priority and stable ties,
 // rather than silently switching the user's account after registry sorting.
 func TestProviderOrderPreservesInitialSelectionOwnership(t *testing.T) {
+	t.Parallel()
 	configs := []c.ProviderInstanceConfig{
 		{InstanceID: "custom", Kind: "codex", DisplayName: "A", Enabled: true},
 		{InstanceID: "pi", Kind: "pi", DisplayName: "Pi", Enabled: true},

@@ -27,6 +27,7 @@ func requireResourceMetric(t *testing.T, metric string, actual *float64, expecte
 }
 
 func TestResourceMonitorKeepsWorktreeProcessesOutOfSharedTotals(t *testing.T) {
+	t.Parallel()
 	remote := "remote"
 	bindings := []c.ProjectHostBinding{{ID: remote, Host: c.ExecutionHost{Kind: "ssh"}}}
 	projects := []c.ProjectWithWorktrees{{
@@ -94,6 +95,7 @@ func TestResourceMonitorKeepsWorktreeProcessesOutOfSharedTotals(t *testing.T) {
 }
 
 func TestResourceMonitorKeepsLastGoodValuesAndRebuildsCPUBaseline(t *testing.T) {
+	t.Parallel()
 	m := &ResourceMonitor{instance: "isolated", platform: "linux", runtimePID: 20, ctx: t.Context()}
 	at := time.Now()
 	m.now = func() time.Time { return at }
@@ -140,6 +142,7 @@ func TestResourceMonitorKeepsLastGoodValuesAndRebuildsCPUBaseline(t *testing.T) 
 }
 
 func TestResourceMonitorSharesOneSweepAcrossWindows(t *testing.T) {
+	t.Parallel()
 	started := make(chan struct{})
 	release := make(chan struct{})
 	var reads atomic.Int32
@@ -184,6 +187,7 @@ func TestResourceMonitorSharesOneSweepAcrossWindows(t *testing.T) {
 }
 
 func TestResourceMonitorMovesBrowserRenderersBetweenWorktreeAndSharedTotals(t *testing.T) {
+	t.Parallel()
 	projects := []c.ProjectWithWorktrees{{Worktrees: []c.Worktree{{ID: "one"}, {ID: "two"}}}}
 	firstRendererStart := int64(30_000)
 	m := &ResourceMonitor{
@@ -248,6 +252,7 @@ func TestResourceMonitorMovesBrowserRenderersBetweenWorktreeAndSharedTotals(t *t
 }
 
 func TestResourceMonitorSamplesChangedBrowserOwnersInsideCacheWindow(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		release := make(chan struct{})
 		reads := 0
@@ -306,6 +311,7 @@ func TestResourceMonitorSamplesChangedBrowserOwnersInsideCacheWindow(t *testing.
 }
 
 func TestResourceMonitorRejectsPreSleepCacheWhenMonotonicTimeStalls(t *testing.T) {
+	t.Parallel()
 	if !resourceCacheFresh(200*time.Millisecond, 200*time.Millisecond) {
 		t.Fatal("matching recent clocks should reuse a shared sample")
 	}
@@ -318,6 +324,7 @@ func TestResourceMonitorRejectsPreSleepCacheWhenMonotonicTimeStalls(t *testing.T
 }
 
 func TestResourceMonitorNeverMixesRSSAndFootprint(t *testing.T) {
+	t.Parallel()
 	m := &ResourceMonitor{platform: "darwin", desktopPID: 10, runtimePID: 20}
 	rows := []processes.Sample{
 		resourceSample(10, 1, "desktop", 0, 10),

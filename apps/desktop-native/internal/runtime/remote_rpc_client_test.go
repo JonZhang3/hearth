@@ -40,6 +40,7 @@ func relayTestControl(t *testing.T, peer net.Conn) c.RemoteRelayControl {
 // Replayed duplicates must not repeat product side effects. ACK only the
 // delivered cursor, and invalidate old projections when a journal gap occurs.
 func TestRemoteRPCEventReplayOwnership(t *testing.T) {
+	t.Parallel()
 	client, peer, hello := remoteClientFixture(t)
 	delivered := make(chan uint64, 8)
 	var gaps atomic.Int32
@@ -83,6 +84,7 @@ func TestRemoteRPCEventReplayOwnership(t *testing.T) {
 // Events from another relay incarnation cannot mutate the local projection or
 // confirm outstanding work. Terminate the channel and preserve operation receipts.
 func TestRemoteRPCWrongIncarnationRejectsPendingWork(t *testing.T) {
+	t.Parallel()
 	client, peer, _ := remoteClientFixture(t)
 	var delivered atomic.Int32
 	closed := make(chan struct{}, 1)
@@ -117,6 +119,7 @@ func TestRemoteRPCWrongIncarnationRejectsPendingWork(t *testing.T) {
 // A successful framed response must pass through the method result decoder;
 // removing a listener before delivery must stop its product side effects.
 func TestRemoteRPCComposedResponseAndUnsubscribe(t *testing.T) {
+	t.Parallel()
 	client, peer, hello := remoteClientFixture(t)
 	var delivered atomic.Int32
 	stop := client.OnEvent(func(c.RuntimeEventEnvelope) { delivered.Add(1) })
@@ -156,6 +159,7 @@ func TestRemoteRPCComposedResponseAndUnsubscribe(t *testing.T) {
 // A failed durable observer must not ACK an event. Otherwise reconnection could
 // skip a change that never reached local persistence or its product projection.
 func TestRemoteRPCObserverFailurePreventsAcknowledgement(t *testing.T) {
+	t.Parallel()
 	client, peer, hello := remoteClientFixture(t)
 	closed := make(chan struct{}, 1)
 	client.OnEventChecked(func(c.RuntimeEventEnvelope) error { return errors.New("cursor storage unavailable") })
@@ -184,6 +188,7 @@ func TestRemoteRPCObserverFailurePreventsAcknowledgement(t *testing.T) {
 // ACKed progress must be durable: a later connection resumes from the stored
 // cursor rather than replaying an already-applied product event after restart.
 func TestRemoteRPCAcknowledgedCursorPersistsForReconnect(t *testing.T) {
+	t.Parallel()
 	storage, path := sqliteFixture(t)
 	target, err := NewSSHTargetManager(storage).Add(c.SSHTargetFields{Label: "Remote", Source: "manual", Host: "test.invalid", Username: "tester", Port: 22})
 	if err != nil {
@@ -231,6 +236,7 @@ func TestRemoteRPCAcknowledgedCursorPersistsForReconnect(t *testing.T) {
 // Invalid desktop policy must never reach a remote service. After rejection,
 // a valid lifecycle request must still work on the same authenticated channel.
 func TestRemoteRPCFormalCodecRejectsInvalidPolicyBeforeSend(t *testing.T) {
+	t.Parallel()
 	local, peer := net.Pipe()
 	defer func() { _ = peer.Close() }()
 	client := NewRemoteRPCClient(local, NativeRemoteRPCCodec{}, time.Second)
@@ -290,6 +296,7 @@ func TestRemoteRPCFormalCodecRejectsInvalidPolicyBeforeSend(t *testing.T) {
 // Remote discovery must be attributed to its authenticated connection, never
 // the event's claimed host, and use the desktop sequence consumed by UI stores.
 func TestRemoteProviderEventsPreserveDesktopOwnership(t *testing.T) {
+	t.Parallel()
 	local, peer := net.Pipe()
 	defer func() { _ = peer.Close() }()
 	client := NewRemoteRPCClient(local, NativeRemoteRPCCodec{}, time.Second)
@@ -377,6 +384,7 @@ func TestRemoteProviderEventsPreserveDesktopOwnership(t *testing.T) {
 
 // A busy old Relay must allow an existing shell to exit before it can upgrade.
 func TestRelayUpgradeCanDrainExistingShell(t *testing.T) {
+	t.Parallel()
 	codec := NativeRemoteRPCCodec{}
 	hello := relayTestHello()
 	hello.Capabilities = append(hello.Capabilities, "native-shell")

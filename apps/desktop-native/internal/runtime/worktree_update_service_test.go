@@ -18,6 +18,7 @@ func (f worktreeUpdateRouterFixture) RouteWorktreeUpdate(ctx context.Context, re
 // Renaming a Worktree must preserve checkout/history ownership and route remote
 // writes before touching its local mirror. Invalid labels cannot mutate storage.
 func TestWorktreeRenamePreservesOwnership(t *testing.T) {
+	t.Parallel()
 	storage, _ := sqliteFixture(t)
 	seedSQLiteWorktrees(t, storage, "worktree")
 	binding := c.ProjectHostBinding{ID: "binding", ProjectID: "project", Host: c.ExecutionHost{Kind: "local"}, RootPath: "/project", VCS: "git", State: "ready", PathFlavor: "posix", CreatedAt: "2026-01-01T00:00:00Z", UpdatedAt: "2026-01-01T00:00:00Z"}
@@ -61,6 +62,7 @@ func TestWorktreeRenamePreservesOwnership(t *testing.T) {
 // A failed Project operation must release later work, while a blocked Project
 // must not stall unrelated Projects or allow its own mutations to overlap.
 func TestKeyedProjectOperationsIsolateOwners(t *testing.T) {
+	t.Parallel()
 	queue := &KeyedOperationQueue{}
 	entered, release := make(chan struct{}), make(chan struct{})
 	first := make(chan error, 1)

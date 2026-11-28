@@ -21,6 +21,7 @@ import (
 // Credential consumers must reject a sibling account or a directory with a
 // missing/mismatched owner marker before reading or deleting account contents.
 func TestProviderAccountPathRejectsForeignOwnership(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	config := c.ProviderInstanceConfig{Kind: "codex", InstanceID: "provider-a"}
 	id := "12345678-1234-4234-8234-123456789abc"
@@ -66,6 +67,7 @@ func TestProviderAccountPathRejectsForeignOwnership(t *testing.T) {
 // Shared configuration changes must remain visible, while history remains
 // account-owned and unique local configuration is not deleted during preparation.
 func TestCodexAccountHomeSeparatesHistoryFromSharedConfiguration(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows junction implementation pending")
 	}
@@ -143,6 +145,7 @@ func TestCodexAccountHomeSeparatesHistoryFromSharedConfiguration(t *testing.T) {
 // Synchronizing shared MCP and trust choices must not switch the managed
 // identity, copy shared credentials, or erase account-specific project state.
 func TestClaudeAccountConfigPreservesIdentityAndProjectState(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows junction implementation pending")
 	}
@@ -219,6 +222,7 @@ func TestClaudeAccountConfigPreservesIdentityAndProjectState(t *testing.T) {
 // Future executions must honor explicit system-default choice, reject foreign
 // accounts, and remove API-key overrides when a managed identity is selected.
 func TestProviderAccountExecutionSelectionAndEnvironmentOwnership(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows junction implementation pending")
 	}
@@ -440,6 +444,7 @@ func TestProviderAccountExecutionSelectionAndEnvironmentOwnership(t *testing.T) 
 // the selected managed account. Both ordinary and relocated shared directories
 // must sync the correct MCP state without importing the shared identity.
 func TestClaudeAccountExecutionUsesOwnedCredentialsAndSharedState(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows junction implementation pending")
 	}
@@ -552,6 +557,7 @@ func TestClaudeAccountExecutionUsesOwnedCredentialsAndSharedState(t *testing.T) 
 // Scoped credentials must never fall back to the legacy system account, and a
 // restore must not expose its secret in process arguments or accept extra commands.
 func TestClaudeKeychainAccountIsolationAndSecretTransport(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	actual := filepath.Join(root, "actual")
 	alias := filepath.Join(root, "alias")
@@ -635,6 +641,7 @@ func TestClaudeKeychainAccountIsolationAndSecretTransport(t *testing.T) {
 // UI account status reflects current owned credentials, not the last persisted
 // authentication flag; invalid ownership must never appear merely signed out.
 func TestProviderAccountSnapshotsUseLiveOwnedCredentialState(t *testing.T) {
+	t.Parallel()
 	storage, _ := sqliteFixture(t)
 	root := t.TempDir()
 	config, err := c.ParseProviderInstanceConfig([]byte(`{"instanceId":"snapshot-provider","kind":"codex","displayName":"Snapshot","enabled":false,"binaryPath":"codex"}`))
@@ -740,6 +747,7 @@ func TestProviderAccountSnapshotsUseLiveOwnedCredentialState(t *testing.T) {
 // existence can establish sign-in without a readable identity, and shared JWT
 // metadata must not expose raw tokens or choose another instance's system user.
 func TestProviderSystemAccountDiscoveryUsesInstanceHome(t *testing.T) {
+	t.Parallel()
 	storage, _ := sqliteFixture(t)
 	root := t.TempDir()
 	shared := filepath.Join(root, "system")
@@ -789,6 +797,7 @@ func TestProviderSystemAccountDiscoveryUsesInstanceHome(t *testing.T) {
 // A relocated Claude instance checks its scoped system Keychain service, while
 // ordinary configuration checks the legacy service without requesting its secret.
 func TestClaudeSystemAccountUsesStatusOnlyScopedKeychain(t *testing.T) {
+	t.Parallel()
 	storage, _ := sqliteFixture(t)
 	root := t.TempDir()
 	for _, relocated := range []bool{false, true} {
@@ -841,6 +850,7 @@ func TestClaudeSystemAccountUsesStatusOnlyScopedKeychain(t *testing.T) {
 // Failed reauthentication must restore prior credentials, remove newly created
 // auth files, and leave unrelated account history intact.
 func TestManagedAuthSnapshotRestoresFailedReauthentication(t *testing.T) {
+	t.Parallel()
 	for _, provider := range []string{"codex", "claude"} {
 		t.Run(provider, func(t *testing.T) {
 			root := t.TempDir()
@@ -915,6 +925,7 @@ func TestManagedAuthSnapshotRestoresFailedReauthentication(t *testing.T) {
 // A duplicate login must not launch another credential writer; cancellation is
 // scoped to the active login and cannot discard queued account mutations.
 func TestAccountLoginTasksShareAndSerializeCredentialWriters(t *testing.T) {
+	t.Parallel()
 	queue := &KeyedOperationQueue{}
 	owner := newAccountLoginTasks(queue)
 	started := make(chan struct{})
@@ -979,6 +990,7 @@ func TestAccountLoginTasksShareAndSerializeCredentialWriters(t *testing.T) {
 // Reauthentication must not replace credentials with a duplicate account or
 // lose the prior credential on cancellation; success keeps durable ownership.
 func TestAccountReauthenticationPreservesIdentityAndRollback(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	storage, err := OpenSQLiteStorage(filepath.Join(root, "state.sqlite"))
 	if err != nil {
@@ -1184,6 +1196,7 @@ func TestAccountReauthenticationPreservesIdentityAndRollback(t *testing.T) {
 // Account creation must use scoped CLI credentials, collect the correct login
 // identity, and stop accepting input after the interactive command completes.
 func TestAccountLoginCommandScopesCredentialsAndPersistsIdentity(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"codex", "claude"} {
 		t.Run(kind, func(t *testing.T) {
 			root := t.TempDir()
@@ -1349,6 +1362,7 @@ fi
 // Cancelled/timed-out sign-ins must remain normal result statuses and must not
 // trigger success refresh; discovery/quota failures cannot undo a saved login.
 func TestAccountLoginResultPreservesCancellationAndRefreshBoundary(t *testing.T) {
+	t.Parallel()
 	refreshed := 0
 	usage := make(chan string, 1)
 	owner := &ProviderAccountRuntime{removal: &ProviderAccountRemoval{refresh: func(string) error { refreshed++; return errors.New("probe failed") }}, refreshAllAccountUsage: func(instance string) error { usage <- instance; return errors.New("quota failed") }}
@@ -1385,6 +1399,7 @@ func TestAccountLoginResultPreservesCancellationAndRefreshBoundary(t *testing.T)
 // A timed-out redemption already sent to Codex may have succeeded. Retrying
 // after a Runtime restart must replay its ID, including repeated confirmation.
 func TestCodexQuotaResetReplaysUncertainRequestAfterRestart(t *testing.T) {
+	t.Parallel()
 	t.Run("system", func(t *testing.T) { checkCodexQuotaResetReplay(t, false) })
 	t.Run("managed", func(t *testing.T) { checkCodexQuotaResetReplay(t, true) })
 }
@@ -1530,6 +1545,7 @@ done
 type quotaTestTransport func(*http.Request) (*http.Response, error)
 
 func TestCodexResetAttemptSurvivesUnrelatedTransactionRollback(t *testing.T) {
+	t.Parallel()
 	storage, err := OpenSQLiteStorage(filepath.Join(t.TempDir(), "quota.sqlite"))
 	if err != nil {
 		t.Fatal(err)

@@ -66,6 +66,7 @@ func TestProviderCatalogFingerprintTracksExecutionConfig(t *testing.T) {
 // Editing Provider settings must preserve Chat/Terminal launch ownership and
 // reject fields belonging to another Provider before any configuration is saved.
 func TestProviderConfigPatchPreservesLaunchAndBindingOwnership(t *testing.T) {
+	t.Parallel()
 	config, err := c.ParseProviderInstanceConfig([]byte(`{"instanceId":"p","kind":"claude","displayName":"P","enabled":true,"binaryPath":"claude","homePath":"/old","launchArgs":["--flag=x"],"environmentVariables":{"TOKEN":"OLD_SOURCE"}}`))
 	if err != nil {
 		t.Fatal(err)
@@ -149,6 +150,7 @@ func TestProviderSettingsProjectionPreservesUIBoundary(t *testing.T) {
 // Settings must not offer execution for disabled or unverified instances, while
 // retaining installed-version evidence for maintenance of disabled instances.
 func TestProviderSettingsEntryPreservesDisabledMaintenanceAndReadiness(t *testing.T) {
+	t.Parallel()
 	config, err := c.ParseProviderInstanceConfig([]byte(`{"instanceId":"codex","kind":"codex","displayName":"Codex","enabled":false,"binaryPath":"codex"}`))
 	if err != nil {
 		t.Fatal(err)
@@ -211,6 +213,7 @@ func TestProviderSettingsEntryPreservesDisabledMaintenanceAndReadiness(t *testin
 // Maintenance for a previous executable or installed version must not advertise
 // an update against the replacement. Display-name changes do not change ownership.
 func TestProviderMaintenanceRejectsForeignDiscovery(t *testing.T) {
+	t.Parallel()
 	config, err := c.ParseProviderInstanceConfig([]byte(`{"instanceId":"p","kind":"codex","displayName":"P","enabled":true,"binaryPath":"codex"}`))
 	if err != nil {
 		t.Fatal(err)
@@ -268,6 +271,7 @@ func TestProviderMaintenanceRejectsForeignDiscovery(t *testing.T) {
 // Display/new-Terminal preferences must preserve live sessions; execution changes
 // revoke old probes before disposal, and persisted edits survive disposal failure.
 func TestProviderConfigurationMutationPreservesSessionOwnership(t *testing.T) {
+	t.Parallel()
 	storage, _ := sqliteFixture(t)
 	config, err := c.ParseProviderInstanceConfig([]byte(`{"instanceId":"custom","kind":"codex","displayName":"P","enabled":true,"binaryPath":"old"}`))
 	if err != nil {
@@ -326,6 +330,7 @@ func TestProviderConfigurationMutationPreservesSessionOwnership(t *testing.T) {
 // config; successful deletion clears only default/commit selections, preserving
 // the original title-model preference and using the operational fallback.
 func TestProviderConfigurationDeletePreservesCleanupAndSelections(t *testing.T) {
+	t.Parallel()
 	storage, _ := sqliteFixture(t)
 	config, err := c.ParseProviderInstanceConfig([]byte(`{"instanceId":"custom","kind":"codex","displayName":"P","enabled":true,"binaryPath":"old"}`))
 	if err != nil {
@@ -468,6 +473,7 @@ func (f *configurationLifecycleFixture) ForgetConfiguration(string) error { retu
 // Deletion must retain durable configuration/accounts when MCP teardown fails,
 // then remove Registry identity before fallback after successful cleanup.
 func TestProviderConfigurationRegistryDeletionOwnsAccountsAndState(t *testing.T) {
+	t.Parallel()
 	storage, _ := sqliteFixture(t)
 	root := t.TempDir()
 	config, err := c.ParseProviderInstanceConfig([]byte(`{"instanceId":"custom-bound","kind":"codex","displayName":"Bound","enabled":false,"binaryPath":"codex"}`))

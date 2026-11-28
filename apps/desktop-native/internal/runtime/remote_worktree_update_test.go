@@ -20,6 +20,7 @@ import (
 // identity, remap Project ownership, surface remote errors and clear them only
 // after a later successful operation for that Worktree.
 func TestRemoteWorktreeRenameThroughRelay(t *testing.T) {
+	t.Parallel()
 	storage, _ := sqliteFixture(t)
 	seedSQLiteWorktrees(t, storage, "worktree")
 	target, err := NewSSHTargetManager(storage).Add(c.SSHTargetFields{Label: "Host", Source: "manual", Host: "test.invalid", Username: "tester", Port: 22})
@@ -141,6 +142,7 @@ func (r projectTestRelay) Relay(context.Context, string) (*RemoteRPCClient, erro
 func (r projectTestRelay) Label(string) (string, error) { return "Host", nil }
 
 func TestRemoteProjectAddRetainsIdentityAndScansOnOwningHost(t *testing.T) {
+	t.Parallel()
 	desktop, _ := sqliteFixture(t)
 	remote, _ := sqliteFixture(t)
 	root := t.TempDir()
