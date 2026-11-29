@@ -52,7 +52,11 @@ func (service *ChatService) projectProviderTurn(execution *chatExecution, provid
 			return err
 		}
 	}
-	if params.ThreadID != routingID {
+	// The shared app-server delivers only this Chat's threads, so any other
+	// thread here is one of its sub-agents, including one from an earlier
+	// Turn that this Turn has not seen announced yet.
+	subAgentRequest := provider == "codex" && params.ThreadID != "" && codexAgentRequest(event.Method)
+	if params.ThreadID != routingID && !subAgentRequest {
 		return nil
 	}
 	if execution.messages == nil {
@@ -578,4 +582,16 @@ func (service *ChatService) finishExecution(execution *chatExecution, id string,
 	}
 	_, _ = service.publish(id)
 	service.publishPlanOwner(execution.input)
+}
+
+// codexAgentRequest reports whether method is a Codex server request, or its
+// resolution, that a Chat answers for its sub-agents as for its own thread.
+// A sub-agent's approval or question left unshown would block it until the
+// Turn ends.
+func codexAgentRequest(method string) bool {
+	switch method {
+	case "item/commandExecution/requestApproval", "item/fileChange/requestApproval", "item/tool/requestUserInput", "mcpServer/elicitation/request", "serverRequest/resolved":
+		return true
+	}
+	return false
 }

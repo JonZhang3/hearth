@@ -1034,7 +1034,7 @@ done
 	host.threadTTL = 50 * time.Millisecond
 	host.mu.Unlock()
 	var released atomic.Bool
-	host.markLoaded("thread", func() { released.Store(true) })
+	host.markLoaded("thread", func() { released.Store(true) }, "")
 	turn, err := host.host.Subscribe("thread")
 	if err != nil {
 		t.Fatal(err)
@@ -1044,7 +1044,7 @@ done
 		t.Fatal("a thread was unloaded while its Turn ran")
 	}
 	turn.Close()
-	host.touch("thread")
+	host.settle("thread")
 	deadline := time.Now().Add(5 * time.Second)
 	for !released.Load() && time.Now().Before(deadline) {
 		time.Sleep(20 * time.Millisecond)
@@ -1059,4 +1059,206 @@ done
 	if !strings.Contains(string(sent), `"method":"thread/unsubscribe"`) || !strings.Contains(string(sent), `"threadId":"thread"`) {
 		t.Fatalf("the app-server was not told to drop the thread: %s", sent)
 	}
+}
+
+// Each account has its own app-server. One that is slow to start, as when
+// Codex stalls on the network, must not hold up the Chats of other accounts.
+func TestSlowCodexStartDoesNotHoldUpOtherAccounts(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the stand-in app-server uses a POSIX shell")
+	}
+	t.Parallel()
+	root := t.TempDir()
+	binary := filepath.Join(root, "codex")
+	fixture := `#!/bin/sh
+case "$CODEX_HOME" in *slow*) sleep 5;; esac
+while IFS= read -r line; do
+	case "$line" in
+		*'"method":"initialize"'*)
+			id=${line#*'"id":'}
+			id=${id%%,*}
+			printf '{"id":%s,"result":{}}\n' "$id";;
+	esac
+done
+`
+	if err := os.WriteFile(binary, []byte(fixture), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	service := &ChatService{resources: NewWorktreeResources()}
+	t.Cleanup(service.shutdownCodexHosts)
+	config := c.ProviderInstanceConfig{InstanceID: "codex", Kind: "codex", Enabled: true, BinaryPath: binary}
+	launch := func(account string) codexHostLaunch {
+		return codexHostLaunch{config: config, usageConfig: config, usageAccount: &account,
+			env: map[string]string{"CODEX_HOME": filepath.Join(root, account), "PATH": os.Getenv("PATH")}, home: root}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	go func() {
+		if h, err := service.acquireCodexHost(ctx, launch("slow")); err == nil {
+			h.release()
+		}
+	}()
+	time.Sleep(200 * time.Millisecond)
+	started := time.Now()
+	h, err := service.acquireCodexHost(ctx, launch("quick"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.release()
+	if waited := time.Since(started); waited > 3*time.Second {
+		t.Fatalf("another account's Chat waited %s for a slow app-server start", waited)
+	}
+}
+
+// A Chat's thread stays loaded in the shared app-server between Turns. If
+// another Codex client continues the conversation meanwhile, or the Codex
+// settings change, the next Turn must load it again: running on the loaded
+// copy would continue from stale history and write over the other client's
+// turns. Hearth's own Turns, a Turn still running, and Codex trusting another
+// Chat's Worktree must not cause that.
+func TestLoadedCodexThreadReloadsAfterOutsideChanges(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the stand-in app-server uses a POSIX shell")
+	}
+	t.Parallel()
+	root := t.TempDir()
+	binary := filepath.Join(root, "codex")
+	fixture := `#!/bin/sh
+while IFS= read -r line; do
+	case "$line" in
+		*'"id":'*)
+			id=${line#*'"id":'}
+			id=${id%%,*}
+			printf '{"id":%s,"result":{}}\n' "$id";;
+	esac
+done
+`
+	if err := os.WriteFile(binary, []byte(fixture), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	codexHome := filepath.Join(root, "codex-home")
+	sessions := filepath.Join(codexHome, "sessions", "2026", "11", "28")
+	if err := os.MkdirAll(sessions, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	rollout := filepath.Join(sessions, "rollout-2026-11-28T10-00-00-thread.jsonl")
+	settings := filepath.Join(codexHome, "config.toml")
+	write := func(path, text string) {
+		t.Helper()
+		file, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = file.WriteString(text); err != nil {
+			t.Fatal(err)
+		}
+		_ = file.Close()
+	}
+	write(rollout, "{}\n")
+	write(settings, "model = \"a\"\n")
+	service := &ChatService{resources: NewWorktreeResources()}
+	t.Cleanup(service.shutdownCodexHosts)
+	config := c.ProviderInstanceConfig{InstanceID: "codex", Kind: "codex", Enabled: true, BinaryPath: binary}
+	launch := codexHostLaunch{config: config, usageConfig: config, env: map[string]string{"CODEX_HOME": codexHome, "PATH": os.Getenv("PATH")}, home: root}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	host, err := service.acquireCodexHost(ctx, launch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer host.release()
+	loaded := func() bool {
+		t.Helper()
+		ok, err := host.use(ctx, "thread")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ok
+	}
+
+	host.markLoaded("thread", func() {}, rollout)
+	write(rollout, "{\"hearth\":\"turn\"}\n")
+	host.settle("thread")
+	if !loaded() {
+		t.Fatal("Hearth's own Turn made the thread load again")
+	}
+	turn, err := host.host.Subscribe("thread")
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(rollout, "{\"running\":\"turn\"}\n")
+	if !loaded() {
+		t.Fatal("a running Turn's thread was unloaded")
+	}
+	turn.Close()
+	host.settle("thread")
+
+	write(rollout, "{\"other\":\"client\"}\n")
+	if loaded() {
+		t.Fatal("the next Turn would continue from history another client has moved past")
+	}
+	host.markLoaded("thread", func() {}, rollout)
+	// Codex trusting another Chat's new Worktree changes no thread's settings.
+	write(settings, "[projects.\"/elsewhere\"]\ntrust_level = \"trusted\"\n")
+	if !loaded() {
+		t.Fatal("another Chat's new Worktree made this thread load again")
+	}
+	write(settings, "[model_providers.b]\nname = \"b\"\n")
+	if loaded() {
+		t.Fatal("the next Turn would run with settings Codex read before they changed")
+	}
+}
+
+// Codex shuts an unsubscribed thread down after it answers. An operation that
+// loads the thread again, as after outside changes, must wait for that, or it
+// resumes the closing thread and its Turn fails.
+func TestCodexThreadUnloadWaitsUntilClosed(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the stand-in app-server uses a POSIX shell")
+	}
+	t.Parallel()
+	root := t.TempDir()
+	binary := filepath.Join(root, "codex")
+	fixture := `#!/bin/sh
+while IFS= read -r line; do
+	id=${line#*'"id":'}
+	id=${id%%,*}
+	case "$line" in
+		*'"method":"thread/unsubscribe"'*)
+			printf '{"id":%s,"result":{"status":"unsubscribed"}}\n' "$id"
+			(sleep 1; printf '{"method":"thread/closed","params":{"threadId":"thread"}}\n') &;;
+		*'"id":'*)
+			printf '{"id":%s,"result":{}}\n' "$id";;
+	esac
+done
+`
+	if err := os.WriteFile(binary, []byte(fixture), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	service := &ChatService{resources: NewWorktreeResources()}
+	t.Cleanup(service.shutdownCodexHosts)
+	config := c.ProviderInstanceConfig{InstanceID: "codex", Kind: "codex", Enabled: true, BinaryPath: binary}
+	launch := codexHostLaunch{config: config, usageConfig: config, env: map[string]string{"CODEX_HOME": filepath.Join(root, "codex-home"), "PATH": os.Getenv("PATH")}, home: root}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	host, err := service.acquireCodexHost(ctx, launch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer host.release()
+	host.markLoaded("thread", func() {}, "")
+	started := time.Now()
+	unloaded := make(chan struct{})
+	go func() {
+		host.unload("thread")
+		close(unloaded)
+	}()
+	time.Sleep(100 * time.Millisecond)
+	if loaded, err := host.use(ctx, "thread"); err != nil || loaded {
+		t.Fatalf("use during an unload: loaded=%v err=%v", loaded, err)
+	}
+	if waited := time.Since(started); waited < 900*time.Millisecond {
+		t.Fatalf("the next load went ahead %s after unsubscribing, before Codex closed the thread", waited)
+	}
+	<-unloaded
 }

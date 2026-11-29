@@ -513,3 +513,37 @@ func TestSessionMcpConsentAnswersOnlyWhatWasAsked(t *testing.T) {
 		t.Fatalf("MCP consent sent as %s %v", received.Params, err)
 	}
 }
+
+// A Codex sub-agent asks for approval in its own thread and turn. A Chat on
+// a shared app-server must be able to answer it while its Turn runs, or the
+// sub-agent waits until the Turn ends. A malformed one is the sub-agent's
+// problem and must not end the Chat's Turn.
+func TestSessionAnswersItsSubAgentsApprovals(t *testing.T) {
+	client := fixture(t)
+	session := startSession(client, "root", true)
+	t.Cleanup(session.Close)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, err := session.Start(ctx, turnOptions()); err != nil {
+		t.Fatal(err)
+	}
+	// A sub-agent's malformed request must not end the Chat's Turn.
+	broken, _ := json.Marshal(map[string]any{"threadId": "child", "itemId": "command"})
+	if err := client.Request(ctx, "fixture/approval", Message{ID: json.RawMessage(`"broken"`), Method: "item/commandExecution/requestApproval", Params: broken}, nil); err != nil {
+		t.Fatal(err)
+	}
+	sessionEvent(t, session, "item/commandExecution/requestApproval")
+	params, _ := json.Marshal(map[string]any{"threadId": "child", "turnId": "child-turn", "itemId": "command"})
+	if err := client.Request(ctx, "fixture/approval", Message{ID: json.RawMessage(`"child"`), Method: "item/commandExecution/requestApproval", Params: params}, nil); err != nil {
+		t.Fatal(err)
+	}
+	sessionEvent(t, session, "item/commandExecution/requestApproval")
+	if _, err := session.DecideApproval(ctx, `"child"`, "child-turn", "accept"); err != nil {
+		t.Fatalf("the sub-agent's approval could not be answered: %v", err)
+	}
+	received := sessionEvent(t, session, "approval/received")
+	var actual struct{ Decision string }
+	if err := json.Unmarshal(received.Params, &actual); err != nil || actual.Decision != "accept" {
+		t.Fatalf("the sub-agent received %s %v", received.Params, err)
+	}
+}

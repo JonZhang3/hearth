@@ -40,16 +40,15 @@ func (service *ChatService) createCodexSideChat(ctx context.Context, parent c.Ch
 		mcp.cleanup()
 		return nil, err
 	}
-	host.markLoaded(forked.Thread.ID, mcp.cleanup)
+	host.markLoaded(forked.Thread.ID, mcp.cleanup, forked.Thread.Path)
+	host.settle(source.Thread.ID)
 	if err = mcp.verifyCodexThread(ctx, client, forked.Thread.ID); err != nil {
-		_ = client.Request(context.Background(), "thread/delete", map[string]string{"threadId": forked.Thread.ID}, nil)
-		host.forget(forked.Thread.ID)
+		host.discard(forked.Thread.ID)
 		return nil, err
 	}
 	child, err := service.commitSideChat(parent, native, id, forked.Thread.ID, forked.Thread.ID, c.ChatSideModeFull)
 	if err != nil {
-		_ = client.Request(context.Background(), "thread/delete", map[string]string{"threadId": forked.Thread.ID}, nil)
-		host.forget(forked.Thread.ID)
+		host.discard(forked.Thread.ID)
 		return nil, err
 	}
 	return service.publish(child.ID)

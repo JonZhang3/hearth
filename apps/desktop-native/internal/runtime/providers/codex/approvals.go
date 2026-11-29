@@ -66,7 +66,7 @@ func (s *Session) observeApproval(message Message) error {
 	if err := json.Unmarshal(message.Params, &params); err != nil {
 		return err
 	}
-	if params.ThreadID != s.threadID {
+	if !s.answers(params.ThreadID) {
 		return nil
 	}
 	if params.TurnID == "" || params.ItemID == "" {
@@ -107,7 +107,7 @@ func (s *Session) PendingApprovals() []Approval {
 		return result
 	}
 	for _, pending := range s.approvals {
-		if pending.resolved || pending.response != nil || pending.request.TurnID != s.active.id {
+		if pending.resolved || pending.response != nil || !s.actionableLocked(pending.request.ThreadID, pending.request.TurnID) {
 			continue
 		}
 		request := pending.request
@@ -143,7 +143,7 @@ func (s *Session) DecideApproval(ctx context.Context, id, turnID, decision strin
 		}
 		return result, nil
 	}
-	if pending.resolved || s.failure != nil || s.active == nil || s.active.terminal || s.active.stop != nil || s.active.id != turnID || !slices.Contains(pending.request.Choices, decision) {
+	if pending.resolved || s.failure != nil || s.active == nil || s.active.terminal || s.active.stop != nil || !s.actionableLocked(pending.request.ThreadID, turnID) || !slices.Contains(pending.request.Choices, decision) {
 		s.mu.Unlock()
 		return ApprovalDecision{}, errors.New("approval request is no longer actionable or decision is unavailable")
 	}
@@ -197,7 +197,7 @@ func (s *Session) observeElicitation(message Message) error {
 	if err := json.Unmarshal(message.Params, &params); err != nil {
 		return err
 	}
-	if params.ThreadID != s.threadID {
+	if !s.answers(params.ThreadID) {
 		return nil
 	}
 	// MCP elicitations may not name their Turn; they belong to the running one.

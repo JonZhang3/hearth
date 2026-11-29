@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -32,6 +33,13 @@ type codexLoadedThread struct {
 	cleanup func() // Releases the resources its MCP servers use.
 	used    time.Time
 	idle    *time.Timer
+	// rollout is the thread's transcript, and written its size and time when
+	// this app-server last finished with it. A different stamp later means
+	// another Codex client continued the conversation meanwhile.
+	rollout, written string
+	// settings stamps config.toml as the thread loaded it. Codex reads its
+	// settings when it loads a thread, so a change needs a reload.
+	settings string
 }
 
 // codexHostKey is the account an app-server signs in with. Chats of one
@@ -52,15 +60,19 @@ type codexHost struct {
 	threadTTL time.Duration
 	users     int  // Turns and other operations holding the app-server.
 	stale     bool // Its launch settings changed; it ends once unused.
+	closing   bool // It is ending; no new operation may use it.
 	drained   chan struct{}
 	idle      *time.Timer
+	hosts     *codexHosts
+	home      string // CODEX_HOME, which holds config.toml and the rollouts.
 }
 
 // codexHosts holds the app-servers this Runtime runs, one per account.
 type codexHosts struct {
-	mu     sync.Mutex
-	hosts  map[codexHostKey]*codexHost
-	closed bool
+	mu       sync.Mutex
+	hosts    map[codexHostKey]*codexHost
+	starting map[codexHostKey]chan struct{} // Accounts whose app-server is starting.
+	closed   bool
 }
 
 // codexHostLaunch is what an app-server for an account reads at launch.
@@ -123,7 +135,31 @@ func (service *ChatService) acquireCodexHost(ctx context.Context, launch codexHo
 			current = nil
 		}
 		if current == nil {
+			// Start it without holding every account's operations: others
+			// wanting this account wait for the start, the rest carry on.
+			if starting := hosts.starting[key]; starting != nil {
+				hosts.mu.Unlock()
+				select {
+				case <-starting:
+					continue
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				}
+			}
+			if hosts.starting == nil {
+				hosts.starting = map[codexHostKey]chan struct{}{}
+			}
+			starting := make(chan struct{})
+			hosts.starting[key] = starting
+			hosts.mu.Unlock()
 			started, err := service.startCodexHost(ctx, key, fingerprint, launch)
+			hosts.mu.Lock()
+			delete(hosts.starting, key)
+			close(starting)
+			if err == nil && hosts.closed {
+				started.host.Close()
+				err = errors.New("Runtime is shutting down")
+			}
 			if err != nil {
 				hosts.mu.Unlock()
 				return nil, err
@@ -165,7 +201,7 @@ func (service *ChatService) startCodexHost(ctx context.Context, key codexHostKey
 		ownProviderPIDs.Delete(pid)
 		return nil, err
 	}
-	h := &codexHost{key: key, host: codex.NewHost(client), fingerprint: fingerprint, loaded: map[string]*codexLoadedThread{}, unloading: map[string]chan struct{}{}, threadTTL: codexThreadIdleTTL, drained: make(chan struct{})}
+	h := &codexHost{key: key, host: codex.NewHost(client), fingerprint: fingerprint, loaded: map[string]*codexLoadedThread{}, unloading: map[string]chan struct{}{}, threadTTL: codexThreadIdleTTL, drained: make(chan struct{}), hosts: &service.codexHosts, home: codexHome(launch.env, launch.home)}
 	// Chats of several Worktrees share it, so it counts toward Hearth itself.
 	label := launch.config.DisplayName
 	if label == "" {
@@ -210,6 +246,7 @@ func (h *codexHost) release() {
 		default:
 			close(h.drained)
 		}
+		h.closing = true
 		h.host.Close()
 		return
 	}
@@ -220,10 +257,21 @@ func (h *codexHost) release() {
 	}
 }
 
+// closeIfIdle ends an app-server no operation has used for codexHostIdleTTL.
+// It decides under the same locks acquire takes, so an operation either
+// gets the app-server before it is retired or starts a new one.
 func (h *codexHost) closeIfIdle() {
+	h.hosts.mu.Lock()
 	h.mu.Lock()
-	idle := h.users == 0
+	idle := h.users == 0 && !h.closing
+	if idle {
+		h.closing = true
+		if h.hosts.hosts[h.key] == h {
+			delete(h.hosts.hosts, h.key)
+		}
+	}
 	h.mu.Unlock()
+	h.hosts.mu.Unlock()
 	if idle {
 		h.host.Close()
 	}
@@ -257,7 +305,11 @@ func (service *ChatService) openCodexThread(ctx context.Context, h *codexHost, l
 	result, err = client.OpenThread(ctx, options)
 	if err == nil {
 		err = mcp.verifyCodexThread(ctx, client, result.Thread.ID)
-		if err != nil {
+		if err != nil && options.ResumeID == "" {
+			// No Chat records a thread or fork it just created, so it
+			// would stay behind as an empty Codex conversation.
+			h.discard(result.Thread.ID)
+		} else if err != nil {
 			h.unload(result.Thread.ID)
 		}
 	}
@@ -265,7 +317,7 @@ func (service *ChatService) openCodexThread(ctx context.Context, h *codexHost, l
 		mcp.cleanup()
 		return codex.ThreadResult{}, err
 	}
-	h.markLoaded(result.Thread.ID, mcp.cleanup)
+	h.markLoaded(result.Thread.ID, mcp.cleanup, result.Thread.Path)
 	return result, nil
 }
 
@@ -289,6 +341,13 @@ func (service *ChatService) prepareCodexThreadMCP(ctx context.Context, launch co
 	return service.mcp.prepareLaunch(ctx, launch.config, cwd, maps.Clone(launch.env), nil)
 }
 
+// holds reports whether thread is loaded here, without counting as a use.
+func (h *codexHost) holds(thread string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.loaded[thread] != nil
+}
+
 // use records a use of thread and reports whether it is still loaded. It
 // waits for an unload in progress, after which the thread must load again.
 func (h *codexHost) use(ctx context.Context, thread string) (bool, error) {
@@ -304,6 +363,12 @@ func (h *codexHost) use(ctx context.Context, thread string) (bool, error) {
 			}
 		}
 		entry := h.loaded[thread]
+		if entry != nil && !h.host.Owned(thread) && h.changedLocked(entry) {
+			// Load it again, so its next Turn continues from what is on disk.
+			h.mu.Unlock()
+			h.unload(thread)
+			return false, nil
+		}
 		if entry != nil {
 			h.touchLocked(thread, entry)
 		}
@@ -312,13 +377,77 @@ func (h *codexHost) use(ctx context.Context, thread string) (bool, error) {
 	}
 }
 
-// touch records that a Chat just used thread, as at the end of a Turn.
-func (h *codexHost) touch(thread string) {
+// changedLocked reports whether entry's transcript or settings changed since
+// this app-server last had the thread to itself.
+func (h *codexHost) changedLocked(entry *codexLoadedThread) bool {
+	if entry.settings != codexSettingsStamp(filepath.Join(h.home, "config.toml")) {
+		return true
+	}
+	return entry.rollout != "" && entry.written != fileStamp(entry.rollout)
+}
+
+// settle records the thread's transcript as this app-server leaves it, as
+// at the end of a Turn, and starts its idle time.
+func (h *codexHost) settle(thread string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if entry := h.loaded[thread]; entry != nil {
-		h.touchLocked(thread, entry)
+	entry := h.loaded[thread]
+	if entry == nil {
+		return
 	}
+	if entry.rollout != "" {
+		entry.written = fileStamp(entry.rollout)
+	}
+	h.touchLocked(thread, entry)
+	if entry.rollout == "" {
+		return
+	}
+	// Codex may still record things for the Turn just after it ends, such
+	// as the thread's name. Take those as this app-server's own unless the
+	// thread was used again meanwhile.
+	used := entry.used
+	time.AfterFunc(codexRolloutSettleDelay, func() {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		if h.loaded[thread] == entry && entry.used.Equal(used) && !h.host.Owned(thread) {
+			entry.written = fileStamp(entry.rollout)
+		}
+	})
+}
+
+// codexRolloutSettleDelay is how long after a Turn Codex may still write
+// the thread's transcript on its own.
+const codexRolloutSettleDelay = 3 * time.Second
+
+// codexSettingsStamp digests config.toml without the [projects] tables, which
+// only record trusted folders. Codex adds one whenever a Chat starts in a new
+// Worktree, and that must not make every other loaded Chat reload.
+func codexSettingsStamp(path string) string {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	var kept []string
+	skipping := false
+	for line := range strings.SplitSeq(string(raw), "\n") {
+		if trimmed := strings.TrimSpace(line); strings.HasPrefix(trimmed, "[") {
+			skipping = strings.HasPrefix(trimmed, "[projects.") || strings.HasPrefix(trimmed, "[projects]")
+		}
+		if !skipping && strings.TrimSpace(line) != "" {
+			kept = append(kept, line)
+		}
+	}
+	sum := sha256.Sum256([]byte(strings.Join(kept, "\n")))
+	return hex.EncodeToString(sum[:])
+}
+
+// fileStamp is a file's modification time and size, or empty if it is gone.
+func fileStamp(path string) string {
+	info, err := os.Stat(path)
+	if err != nil {
+		return ""
+	}
+	return fmt.Sprintf("%d/%d", info.ModTime().UnixNano(), info.Size())
 }
 
 func (h *codexHost) touchLocked(thread string, entry *codexLoadedThread) {
@@ -347,10 +476,16 @@ func (h *codexHost) unloadIfIdle(thread string) {
 	h.unload(thread)
 }
 
-func (h *codexHost) markLoaded(thread string, cleanup func()) {
+// markLoaded records thread as loaded here, with the release of its MCP
+// resources and its transcript's path as Codex reported it.
+func (h *codexHost) markLoaded(thread string, cleanup func(), rollout string) {
+	entry := &codexLoadedThread{cleanup: cleanup, settings: codexSettingsStamp(filepath.Join(h.home, "config.toml")), rollout: rollout}
+	if rollout != "" {
+		// A new thread's transcript appears with its first Turn.
+		entry.written = fileStamp(rollout)
+	}
 	h.mu.Lock()
 	previous := h.loaded[thread]
-	entry := &codexLoadedThread{cleanup: cleanup}
 	h.loaded[thread] = entry
 	h.touchLocked(thread, entry)
 	h.mu.Unlock()
@@ -394,9 +529,23 @@ func (h *codexHost) unload(thread string) {
 	entry := h.loaded[thread]
 	delete(h.loaded, thread)
 	h.mu.Unlock()
+	// Codex shuts the thread down after answering. Wait until it has, so a
+	// resume right after gets a freshly loaded thread, not the closing one.
+	closed, stop := h.host.AwaitClosed(thread)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	_ = h.host.Client().Request(ctx, "thread/unsubscribe", map[string]string{"threadId": thread}, nil)
+	var reply struct {
+		Status string `json:"status"`
+	}
+	err := h.host.Client().Request(ctx, "thread/unsubscribe", map[string]string{"threadId": thread}, &reply)
 	cancel()
+	if err == nil && reply.Status == "unsubscribed" {
+		select {
+		case <-closed:
+		case <-h.host.Done():
+		case <-time.After(10 * time.Second):
+		}
+	}
+	stop()
 	if entry != nil {
 		entry.release()
 	}
@@ -404,6 +553,15 @@ func (h *codexHost) unload(thread string) {
 	delete(h.unloading, thread)
 	h.mu.Unlock()
 	close(done)
+}
+
+// discard deletes a thread this app-server created for an operation that
+// failed before any Chat recorded it.
+func (h *codexHost) discard(thread string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_ = h.host.Client().Request(ctx, "thread/delete", map[string]string{"threadId": thread}, nil)
+	h.forget(thread)
 }
 
 func (h *codexHost) unloadAll() {
@@ -470,11 +628,16 @@ func (service *ChatService) runningCodexHost(instance string, account *string) *
 	default:
 	}
 	h.mu.Lock()
+	defer h.mu.Unlock()
+	// A closing app-server is past use. A retired one still running Turns
+	// may hold the thread, so a request on it still goes there.
+	if h.closing {
+		return nil
+	}
 	h.users++
 	if h.idle != nil {
 		h.idle.Stop()
 	}
-	h.mu.Unlock()
 	return h
 }
 

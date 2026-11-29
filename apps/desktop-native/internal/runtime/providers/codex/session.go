@@ -15,11 +15,15 @@ type Session struct {
 	approvals  map[string]*pendingApproval
 	client     sessionTransport
 	threadID   string
-	mu         sync.Mutex
-	active     *submission
-	failure    error
-	events     chan Message
-	done       chan struct{}
+	// subAgents is set when the transport carries the root thread's Codex
+	// sub-agents too, as a shared app-server's Subscription does. Their
+	// approvals and questions are then this Session's to answer.
+	subAgents bool
+	mu        sync.Mutex
+	active    *submission
+	failure   error
+	events    chan Message
+	done      chan struct{}
 }
 
 type sessionTransport interface {
@@ -47,7 +51,11 @@ type submission struct {
 }
 
 func newSession(client sessionTransport, threadID string) *Session {
-	s := &Session{client: client, threadID: threadID, events: make(chan Message, 256), done: make(chan struct{})}
+	return startSession(client, threadID, false)
+}
+
+func startSession(client sessionTransport, threadID string, subAgents bool) *Session {
+	s := &Session{client: client, threadID: threadID, subAgents: subAgents, events: make(chan Message, 256), done: make(chan struct{})}
 	go s.pump()
 	return s
 }
@@ -93,13 +101,13 @@ func (s *Session) fail(err error) {
 	}
 }
 func (s *Session) observe(message Message) error {
-	if err := s.observeRequestResolved(message); err != nil {
-		return err
-	}
-	if err := s.observeUserInput(message); err != nil {
-		return err
-	}
-	if err := s.observeApproval(message); err != nil {
+	if err := s.observeRequests(message); err != nil {
+		// Only the root thread's requests are this Session's protocol to
+		// enforce. A sub-agent's malformed request stays unanswered instead
+		// of ending the Chat's Turn.
+		if thread := messageThread(message); thread != "" && thread != s.threadID {
+			return nil
+		}
 		return err
 	}
 	if message.Method != "turn/completed" {
@@ -264,4 +272,30 @@ func (s *Session) Close() {
 // A failed tool reports its error to the model as unsuccessful output.
 func (s *Session) AnswerToolCall(ctx context.Context, id json.RawMessage, text string, success bool) error {
 	return s.client.Respond(ctx, id, map[string]any{"contentItems": []map[string]string{{"type": "inputText", "text": text}}, "success": success}, nil)
+}
+
+func (s *Session) observeRequests(message Message) error {
+	if err := s.observeRequestResolved(message); err != nil {
+		return err
+	}
+	if err := s.observeUserInput(message); err != nil {
+		return err
+	}
+	return s.observeApproval(message)
+}
+
+// answers reports whether a server request from thread is this Session's to
+// answer: one from its root thread, or from a sub-agent its transport carries.
+func (s *Session) answers(thread string) bool {
+	return thread == s.threadID || s.subAgents && thread != ""
+}
+
+// actionableLocked reports whether a request may be answered now. A root
+// request belongs to the active root Turn; a sub-agent's requests come from
+// its own turns, which run within it.
+func (s *Session) actionableLocked(thread, turn string) bool {
+	if s.failure != nil || s.active == nil || s.active.terminal || s.active.stop != nil || s.active.id == "" {
+		return false
+	}
+	return thread != s.threadID || turn == s.active.id
 }

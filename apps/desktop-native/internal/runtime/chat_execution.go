@@ -501,8 +501,8 @@ func (service *ChatService) runTurn(ctx context.Context, execution *chatExecutio
 		return
 	}
 	execution.timing.mark("resume")
-	// The thread's idle time starts when this Turn ends.
-	defer host.touch(opened.Thread.ID)
+	// Record the transcript as this Turn leaves it; its idle time starts then.
+	defer host.settle(opened.Thread.ID)
 	if native == nil {
 		native = &chatNativeSession{ThreadID: thread.ID, ProviderInstanceID: config.InstanceID, Provider: "codex", ProviderAccountID: thread.ProviderAccountID, CWD: worktree.Path, RuntimeMode: thread.RuntimeMode, CreatedAt: chatNow()}
 	}

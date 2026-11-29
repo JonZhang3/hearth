@@ -50,7 +50,9 @@ type chatEditVersionInput struct {
 	ThreadID, MessageID, OperationID, TabID, TargetGroupID string
 	sourceCursor                                           string
 	replyPrefix                                            []c.ChatMessage
-	Edit                                                   *struct {
+	// discardFork removes the Provider fork when the version is not saved.
+	discardFork func()
+	Edit        *struct {
 		Content  string
 		Document json.RawMessage
 	}
@@ -333,6 +335,9 @@ func (service *ChatService) branchEditedMessage(ctx context.Context, input chatE
 	if opened.Thread.ID == boundary.SessionID {
 		return nil, errors.New("Provider did not create a separate Chat")
 	}
+	// If the version cannot be saved, no Chat owns the fork, which would
+	// remain as an empty conversation.
+	input.discardFork = func() { host.discard(opened.Thread.ID) }
 	return service.commitEditedVersion(ctx, thread, *message, session, opened.Thread.ID, input)
 }
 
@@ -577,6 +582,9 @@ func (service *ChatService) commitEditedVersion(ctx context.Context, source c.Ch
 		// The published Pi session belongs to the new branch only after commit.
 		if native != nil && native.Provider == "pi" {
 			err = errors.Join(err, os.Remove(forkID))
+		}
+		if input.discardFork != nil {
+			input.discardFork()
 		}
 		return nil, err
 	}

@@ -58,6 +58,9 @@ type ThreadResult struct {
 		ID   string  `json:"id"`
 		CWD  string  `json:"cwd"`
 		Name *string `json:"name"`
+		// Path is the thread's transcript on disk; empty for an ephemeral
+		// thread or a Codex version that does not report it.
+		Path string `json:"path"`
 	} `json:"thread"`
 	Model string `json:"model"`
 }

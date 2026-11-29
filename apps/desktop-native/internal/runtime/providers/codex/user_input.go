@@ -65,7 +65,7 @@ func (s *Session) observeUserInput(message Message) error {
 	if err := json.Unmarshal(message.Params, &params); err != nil {
 		return err
 	}
-	if params.ThreadID != s.threadID {
+	if !s.answers(params.ThreadID) {
 		return nil
 	}
 	if params.TurnID == "" || params.ItemID == "" || params.IsBlocking == nil || len(params.Questions) == 0 {
@@ -101,7 +101,7 @@ func (s *Session) PendingUserInputs() []UserInputRequest {
 		return result
 	}
 	for _, pending := range s.userInputs {
-		if pending.resolved || pending.response != nil || pending.request.TurnID != s.active.id {
+		if pending.resolved || pending.response != nil || !s.actionableLocked(pending.request.ThreadID, pending.request.TurnID) {
 			continue
 		}
 		request := pending.request
@@ -142,7 +142,7 @@ func (s *Session) AnswerUserInput(ctx context.Context, id, turnID string, respon
 		}
 		return result, nil
 	}
-	if pending.resolved || s.failure != nil || s.active == nil || s.active.terminal || s.active.stop != nil || s.active.id != turnID {
+	if pending.resolved || s.failure != nil || s.active == nil || s.active.terminal || s.active.stop != nil || !s.actionableLocked(pending.request.ThreadID, turnID) {
 		s.mu.Unlock()
 		return UserInputReceipt{}, errors.New("user input is no longer actionable")
 	}
@@ -177,7 +177,7 @@ func (s *Session) observeRequestResolved(message Message) error {
 	if err := json.Unmarshal(message.Params, &params); err != nil {
 		return err
 	}
-	if params.ThreadID != s.threadID {
+	if !s.answers(params.ThreadID) {
 		return nil
 	}
 	if !validID(params.RequestID) {

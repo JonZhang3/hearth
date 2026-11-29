@@ -258,3 +258,33 @@ func TestHostNeverHandsAnOperationsEndToTheNextOne(t *testing.T) {
 		t.Fatalf("the next Turn received %s", m.Method)
 	}
 }
+
+// A Codex sub-agent outlives the Turn that started it, and the Chat's next
+// Turn can ask it for more work. What it sends before the parent mentions it
+// again still belongs to that Chat: dropping it would lose its output and
+// refuse its approval requests.
+func TestHostKeepsASubAgentWithItsChatAcrossTurns(t *testing.T) {
+	transport := newMemoryTransport()
+	host := newHost(transport, time.Minute)
+	defer host.Close()
+	first, err := host.Subscribe("parent")
+	if err != nil {
+		t.Fatal(err)
+	}
+	transport.events <- threadEvent("item/started", "parent", `,"item":{"type":"subAgentActivity","agentThreadId":"child"}`)
+	received(t, first, 1)
+	first.Close()
+	next, err := host.Subscribe("parent")
+	if err != nil {
+		t.Fatal(err)
+	}
+	approval := threadEvent("item/commandExecution/requestApproval", "child", "")
+	approval.ID = json.RawMessage(`"child-approval"`)
+	transport.events <- approval
+	if m := received(t, next, 1)[0]; string(m.ID) != `"child-approval"` {
+		t.Fatalf("the sub-agent's request reached the next Turn as %+v", m)
+	}
+	if answer, answered := transport.response(`"child-approval"`); answered {
+		t.Fatalf("the sub-agent's request was refused: %+v", answer)
+	}
+}

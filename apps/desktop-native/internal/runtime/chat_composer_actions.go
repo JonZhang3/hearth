@@ -24,11 +24,16 @@ type composerCodexSession struct {
 	host *codexHost
 	// ephemeral is a thread opened only for this action, dropped on Close.
 	ephemeral string
+	// chat is the Chat's own thread when the action loaded it.
+	chat string
 }
 
 func (session *composerCodexSession) Close() {
 	if session.ephemeral != "" {
 		session.host.unload(session.ephemeral)
+	}
+	if session.chat != "" {
+		session.host.settle(session.chat)
 	}
 	session.host.release()
 }
@@ -81,7 +86,9 @@ func (service *ChatService) composerCodexClient(ctx context.Context, thread c.Ch
 		session.Close()
 		return nil, "", err
 	}
-	if !resume {
+	if resume {
+		session.chat = opened.Thread.ID
+	} else {
 		session.ephemeral = opened.Thread.ID
 	}
 	return session, opened.Thread.ID, nil
@@ -194,13 +201,23 @@ func (service *ChatService) composerMCPStatus(ctx context.Context, id string) ([
 			return listCodexComposerMCP(ctx, client, session.ThreadID())
 		}
 	}
-	// The Chat's own thread carries its MCP servers once it has one.
+	// The Chat's own thread shows its MCP servers while the app-server holds
+	// it. Loading it just to look would make Hearth a writer of a thread
+	// another Codex client may have open, so otherwise a throwaway thread
+	// with the same MCP servers answers.
 	native, err := service.storage.readChatNativeSession(id)
 	if err != nil {
 		return nil, err
 	}
-	resume := native != nil && native.ResumeCursor != nil && native.ResumeCursor.ThreadID != ""
-	client, loaded, err := service.composerCodexClient(ctx, snapshot.Thread, resume, true)
+	if native != nil && native.ResumeCursor != nil && native.ResumeCursor.ThreadID != "" {
+		if host := service.runningCodexHost(*snapshot.Thread.ProviderInstanceID, chatAccount(snapshot.Thread)); host != nil {
+			defer host.release()
+			if host.holds(native.ResumeCursor.ThreadID) {
+				return listCodexComposerMCP(ctx, host.host.Client(), native.ResumeCursor.ThreadID)
+			}
+		}
+	}
+	client, loaded, err := service.composerCodexClient(ctx, snapshot.Thread, false, true)
 	if err != nil {
 		return nil, err
 	}
@@ -363,6 +380,24 @@ func (service *ChatService) runComposerCompaction(ctx context.Context, thread c.
 		}
 		return compactProviderSession(ctx, owned, env, *session, thread, questions)
 	}
+	// Compaction writes the Chat's thread, so it needs the writer access a
+	// Turn needs.
+	target, err := service.resolveChatLaunch(thread)
+	if err != nil {
+		return err
+	}
+	if native := target.native; native != nil {
+		lease, err := acquireChatWriter(*native, target.config)
+		if err != nil {
+			return err
+		}
+		if lease != nil {
+			defer func() { _ = lease.Close() }()
+		}
+		if providerSessionAccess(ctx, *native, target.config, target.env, target.home) == "occupied" {
+			return sshPromptError("PROVIDER_SESSION_OCCUPIED", "The Provider session has another writer.")
+		}
+	}
 	client, id, err := service.composerCodexClient(ctx, thread, true, true)
 	if err != nil {
 		return err
@@ -384,6 +419,12 @@ func (service *ChatService) runComposerCompaction(ctx context.Context, thread c.
 		case event, ok := <-events.Events():
 			if !ok {
 				return errors.New("Codex disconnected during compaction")
+			}
+			if len(event.ID) > 0 && event.Method != "" {
+				// A sub-agent still working may ask for something no one
+				// here can answer; refuse it instead of leaving it waiting.
+				_ = events.Respond(ctx, event.ID, nil, &codex.RPCError{Code: -32000, Message: "The Chat is compacting its context"})
+				continue
 			}
 			if event.Method != "item/completed" && event.Method != "turn/completed" {
 				continue

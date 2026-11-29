@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"sync"
 	"time"
 )
@@ -27,6 +28,9 @@ const (
 	hostPendingTTL       = 30 * time.Second
 	hostSubscriptionSize = 1024
 	hostGlobalSize       = 256
+	// hostRememberedThreads bounds the threads whose release or sub-agent
+	// lineage a long-running app-server keeps.
+	hostRememberedThreads = 1024
 )
 
 // Host shares one Codex app-server among many Chats. A single reader routes
@@ -46,9 +50,18 @@ type Host struct {
 	// next owner arrives finishes the last owner's work, such as the end of
 	// a compaction, and must not reach the next one as its own.
 	released map[string]bool
-	global   chan Message
-	done     chan struct{}
-	closed   bool
+	// lineage maps each sub-agent thread to the Chat thread that announced
+	// it, so a sub-agent that works again in a later Turn reaches that
+	// Chat before the parent announces it anew.
+	lineage map[string]string
+	// remembered orders the threads in released and lineage, oldest first,
+	// so they hold at most hostRememberedThreads.
+	remembered []string
+	// closing holds the waiters for threads expected to report thread/closed.
+	closing map[string][]chan struct{}
+	global  chan Message
+	done    chan struct{}
+	closed  bool
 }
 
 type pendingThread struct {
@@ -64,7 +77,7 @@ func NewHost(client *Client) *Host {
 }
 
 func newHost(transport hostTransport, pendingTTL time.Duration) *Host {
-	h := &Host{transport: transport, pendingTTL: pendingTTL, owners: map[string]*Subscription{}, pending: map[string]*pendingThread{}, released: map[string]bool{},
+	h := &Host{transport: transport, pendingTTL: pendingTTL, owners: map[string]*Subscription{}, pending: map[string]*pendingThread{}, released: map[string]bool{}, lineage: map[string]string{}, closing: map[string][]chan struct{}{},
 		global: make(chan Message, hostGlobalSize), done: make(chan struct{})}
 	go h.route()
 	return h
@@ -105,6 +118,24 @@ func (h *Host) Subscribe(thread string) (*Subscription, error) {
 	return s, nil
 }
 
+// AwaitClosed returns a channel that closes once the app-server reports
+// thread/closed for thread, as after the last client unsubscribes from it.
+// Call it before the request that closes the thread; stop forgets the wait.
+func (h *Host) AwaitClosed(thread string) (closed <-chan struct{}, stop func()) {
+	waiter := make(chan struct{})
+	h.mu.Lock()
+	h.closing[thread] = append(h.closing[thread], waiter)
+	h.mu.Unlock()
+	return waiter, func() {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		h.closing[thread] = slices.DeleteFunc(h.closing[thread], func(w chan struct{}) bool { return w == waiter })
+		if len(h.closing[thread]) == 0 {
+			delete(h.closing, thread)
+		}
+	}
+}
+
 // Owned reports whether a Chat's operation currently receives the thread's
 // events, as a running Turn does.
 func (h *Host) Owned(thread string) bool {
@@ -142,7 +173,21 @@ func (h *Host) dispatch(message Message) {
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if message.Method == "thread/closed" {
+		for _, waiter := range h.closing[thread] {
+			close(waiter)
+		}
+		delete(h.closing, thread)
+	}
 	owner := h.owners[thread]
+	if owner == nil {
+		// A sub-agent from an earlier Turn works for its Chat's current one.
+		if root := h.lineage[thread]; root != "" && h.owners[root] != nil {
+			owner = h.owners[root]
+			h.owners[thread] = owner
+			delete(h.released, thread)
+		}
+	}
 	if owner == nil && h.released[thread] {
 		h.refuse(message)
 		return
@@ -157,7 +202,27 @@ func (h *Host) dispatch(message Message) {
 	for _, child := range announcedThreads(message) {
 		if child != thread && h.owners[child] == nil {
 			h.owners[child] = owner
+			delete(h.released, child)
+			if h.lineage[child] != owner.root {
+				h.lineage[child] = owner.root
+				h.rememberLocked(child)
+			}
 			h.flushLocked(child, owner)
+		}
+	}
+}
+
+// rememberLocked records that thread has release or lineage state, and forgets
+// the oldest such thread beyond hostRememberedThreads. A thread forgotten
+// this way is held until a Chat claims it, as a thread never seen would be.
+func (h *Host) rememberLocked(thread string) {
+	h.remembered = append(h.remembered, thread)
+	for len(h.remembered) > hostRememberedThreads {
+		oldest := h.remembered[0]
+		h.remembered = h.remembered[1:]
+		if !slices.Contains(h.remembered, oldest) {
+			delete(h.released, oldest)
+			delete(h.lineage, oldest)
 		}
 	}
 }
@@ -247,6 +312,7 @@ func (h *Host) endLocked(s *Subscription, err error) {
 		if owner == s {
 			delete(h.owners, thread)
 			h.released[thread] = true
+			h.rememberLocked(thread)
 		}
 	}
 	close(s.events)
@@ -262,6 +328,8 @@ func (h *Host) shutdown() {
 	}
 	clear(h.pending)
 	clear(h.released)
+	clear(h.lineage)
+	h.remembered = nil
 	close(h.global)
 	close(h.done)
 }
@@ -300,7 +368,7 @@ func (s *Subscription) Respond(ctx context.Context, id json.RawMessage, result a
 func (s *Subscription) Close() { s.host.unsubscribe(s) }
 
 // NewHostSession runs a Chat's turns on a shared app-server.
-func NewHostSession(s *Subscription) *Session { return newSession(s, s.root) }
+func NewHostSession(s *Subscription) *Session { return startSession(s, s.root, true) }
 
 // messageThread is the thread an event or server request belongs to.
 func messageThread(message Message) string {
