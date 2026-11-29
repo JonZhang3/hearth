@@ -466,7 +466,7 @@ func (s *ChatService) syncChatArchive(ctx context.Context, id string, archived b
 	if native.Provider == "opencode" {
 		var request openCodeRequest
 		var closeServer func()
-		request, closeServer, err = openCodeWorktree(call, *cfg, native.CWD, env)
+		request, closeServer, err = s.openCodeWorktree(call, *cfg, native.CWD, env)
 		if err == nil {
 			defer closeServer()
 			var stamp int64

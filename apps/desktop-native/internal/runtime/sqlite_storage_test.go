@@ -4666,7 +4666,7 @@ func TestClaudeSideChatNeverResumesItsParentSession(t *testing.T) {
 		Provider string `json:"provider"`
 		ThreadID string `json:"threadId"`
 	}{"claude", "parent-session"}
-	cursor, id, err := forkSideSession(context.Background(), c.ProviderInstanceConfig{}, "", nil, native)
+	cursor, id, err := (&ChatService{}).forkSideSession(context.Background(), c.ProviderInstanceConfig{}, "", nil, native)
 	if err != nil {
 		t.Fatal(err)
 	}

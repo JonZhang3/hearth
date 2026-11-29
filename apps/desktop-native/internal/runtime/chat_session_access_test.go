@@ -22,6 +22,7 @@ import (
 	"sync/atomic"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/JonZhang3/hearth/apps/desktop-native/internal/runtime/providers/codex"
@@ -117,7 +118,7 @@ func TestCodexSessionAccessReportsExternallyArchivedOrDeletedConversation(t *tes
 			Provider string `json:"provider"`
 			ThreadID string `json:"threadId"`
 		}{Provider: "codex", ThreadID: id}
-		if status := providerSessionAccess(context.Background(), session, config, env, home); status != expected {
+		if status := (&ChatService{}).providerSessionAccess(context.Background(), session, config, env, home); status != expected {
 			t.Fatalf("%s access = %s, want %s", id, status, expected)
 		}
 	}
@@ -131,7 +132,7 @@ func TestCodexSessionAccessReportsExternallyArchivedOrDeletedConversation(t *tes
 		Provider string `json:"provider"`
 		ThreadID string `json:"threadId"`
 	}{Provider: "codex", ThreadID: uuid.NewString()}
-	if status := providerSessionAccess(context.Background(), session, config, env, home); status != "unknown" {
+	if status := (&ChatService{}).providerSessionAccess(context.Background(), session, config, env, home); status != "unknown" {
 		t.Fatalf("an incomplete scan reported %s, want unknown", status)
 	}
 
@@ -174,7 +175,7 @@ func TestOpenCodeSessionAccessUsesExactConversationOwnership(t *testing.T) {
 			Provider string `json:"provider"`
 			ThreadID string `json:"threadId"`
 		}{Provider: "opencode", ThreadID: id}
-		if status := providerSessionAccess(context.Background(), session, config, nil, root); status != expected {
+		if status := (&ChatService{}).providerSessionAccess(context.Background(), session, config, nil, root); status != expected {
 			t.Fatalf("%s ownership = %s, want %s", id, status, expected)
 		}
 	}
@@ -228,6 +229,7 @@ func TestLocalOpenCodeRetryAfterWriterReleases(t *testing.T) {
 	}
 	bus, _ := NewRuntimeEventBus("local-writer")
 	s := &ChatService{storage: db, registry: registry, events: bus}
+	t.Cleanup(func() { s.openCodeHosts.stop("") })
 	lease, err := acquireChatWriter(session, cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -279,6 +281,7 @@ func TestFirstLocalOpenCodeTurnOwnsPublishedCursor(t *testing.T) {
 	seedSQLiteThread(t, db, "ws", "root", nil)
 	cfg := c.ProviderInstanceConfig{InstanceID: "opencode", Kind: "opencode", BinaryPath: binary}
 	p := chatProviderTurn{service: &ChatService{storage: db, resources: NewWorktreeResources()}, execution: &chatExecution{}, thread: c.ChatThread{ID: "root", WorktreeID: "ws"}, config: cfg, worktree: root, env: environmentMap(), selection: &c.ModelSelection{Model: "test/model"}}
+	t.Cleanup(func() { p.service.openCodeHosts.stop("") })
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	done := make(chan error, 1)
@@ -437,7 +440,7 @@ func TestOpenCodeAgentScopePreservesSessionRestrictions(t *testing.T) {
 	firstScopeSize := 0
 	for range 2 {
 		b := &openCodeAgentBinding{name: name}
-		if err := b.scopeSession(t.Context(), request, "session", true, []string{name, "hearth_agents_foreign", "other"}); err != nil {
+		if err := b.scopeSession(t.Context(), request, "session", true, []string{name, "hearth_agents_0123456789abcdef0123456789abcdee", "hearth_agents_custom", "other"}); err != nil {
 			t.Fatal(err)
 		}
 		// OpenCode evaluates Agent policy first, followed by session rules.
@@ -454,7 +457,7 @@ func TestOpenCodeAgentScopePreservesSessionRestrictions(t *testing.T) {
 			return result
 		}
 		if action(name+"_list_agents", "*") != "ask" || action(name+"_create_agent", "protected") != "deny" ||
-			action("hearth_agents_0123456789abcdef0123456789abcdee_list_agents", "*") != "deny" || action("hearth_agents_foreign_list_agents", "*") != "deny" || action("other_list_agents", "*") != "allow" {
+			action("hearth_agents_0123456789abcdef0123456789abcdee_list_agents", "*") != "deny" || action("hearth_agents_custom_list_agents", "*") != "allow" || action("other_list_agents", "*") != "allow" {
 			t.Fatalf("binding changed effective Agent or session policy: %v", current)
 		}
 		if firstScopeSize != 0 && len(current) != firstScopeSize {
@@ -1261,4 +1264,371 @@ done
 		t.Fatalf("the next load went ahead %s after unsubscribing, before Codex closed the thread", waited)
 	}
 	<-unloaded
+}
+
+// A shared service cannot expire while another Chat is using it, or on the
+// previous idle deadline after a later Chat releases its lease.
+func TestOpenCodeHostRequiresContinuousIdle(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		h := &openCodeHost{cancel: cancel}
+		var pool openCodeHosts
+		take := func() { pool.mu.Lock(); pool.retain(h); pool.mu.Unlock() }
+		take()
+		take()
+		pool.release(h)
+		time.Sleep(codexHostIdleTTL + time.Minute)
+		if ctx.Err() != nil {
+			t.Fatal("closed while B held its lease")
+		}
+		pool.release(h)
+		time.Sleep(codexHostIdleTTL - time.Minute)
+		take()
+		time.Sleep(2 * time.Minute)
+		if ctx.Err() != nil {
+			t.Fatal("previous idle deadline closed C's service")
+		}
+		pool.release(h)
+		time.Sleep(codexHostIdleTTL - time.Nanosecond)
+		if ctx.Err() != nil {
+			t.Fatal("closed before a full idle interval")
+		}
+		time.Sleep(time.Nanosecond)
+		synctest.Wait()
+		if ctx.Err() == nil {
+			t.Fatal("idle service retained")
+		}
+	})
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		h := &openCodeHost{cancel: cancel, users: 1}
+		var pool openCodeHosts
+		pool.release(h)
+		// Queue the timer behind a new acquisition at exactly the deadline.
+		pool.mu.Lock()
+		time.Sleep(codexHostIdleTTL)
+		pool.retain(h)
+		pool.mu.Unlock()
+		pool.release(h)
+		synctest.Wait()
+		if ctx.Err() != nil {
+			t.Fatal("a queued callback retired the next idle interval")
+		}
+		time.Sleep(codexHostIdleTTL)
+		synctest.Wait()
+		if ctx.Err() == nil {
+			t.Fatal("second idle interval never retired")
+		}
+	})
+
+}
+
+// Neither a stale idle event nor a lost submission response authorizes completion
+// of a different turn or a second send.
+func TestOpenCodeReconcilesOnlyItsSubmittedMessage(t *testing.T) {
+	if os.Getenv("HEARTH_RUN_NATIVE_RUNTIME_TESTS") != "1" || runtime.GOOS == "windows" {
+		t.Skip("opt-in loopback and provider process fixture")
+	}
+	for _, failure := range []string{"late idle", "process exit", "free tier retry", "lost acknowledgement", "gateway busy", "gateway completed", "external unavailable", "external idle"} {
+		t.Run(failure, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
+			defer cancel()
+			home := t.TempDir()
+			db, _ := sqliteFixture(t)
+			seedSQLiteWorktrees(t, db, "ws")
+			seedSQLiteThread(t, db, "ws", "chat", map[string]any{"status": "running", "latestTurn": map[string]any{"turnId": "turn", "state": "running", "requestedAt": chatNow()}})
+			bus, _ := NewRuntimeEventBus("completion")
+			service := &ChatService{storage: db, events: bus, resources: NewWorktreeResources()}
+			defer service.openCodeHosts.stop("")
+			var outbound atomic.Value
+			var sends, reads, aborts atomic.Int32
+			sent := make(chan struct{})
+			checked := make(chan struct{})
+			idle := make(chan struct{})
+			var probing sync.Once
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/session":
+					fmt.Fprint(w, `{"id":"ses_fixture"}`)
+				case "/event":
+					w.WriteHeader(200)
+					w.(http.Flusher).Flush()
+					if failure == "free tier retry" {
+						select {
+						case <-sent:
+						case <-r.Context().Done():
+							return
+						}
+						// A different Chat's quota, and our transient rate limit, cannot stop our session.
+						for _, event := range []string{
+							`{"sessionID":"other","status":{"type":"retry","action":{"reason":"free_tier_limit"}}}`,
+							`{"sessionID":"ses_fixture","status":{"type":"retry","message":"Too many requests"}}`,
+							`{"sessionID":"ses_fixture","status":{"type":"retry","attempt":1,"message":"Free usage exceeded, subscribe to Go","action":{"reason":"free_tier_limit","provider":"opencode","title":"Free limit reached"}}}`,
+						} {
+							fmt.Fprintf(w, "data: {\"type\":\"session.status\",\"properties\":%s}\n\n", event)
+							w.(http.Flusher).Flush()
+						}
+					}
+					if failure == "late idle" {
+						for _, next := range []<-chan struct{}{sent, checked} {
+							select {
+							case <-next:
+							case <-r.Context().Done():
+								return
+							}
+							fmt.Fprint(w, "data: {\"type\":\"session.idle\",\"properties\":{\"sessionID\":\"ses_fixture\"}}\n\n")
+							w.(http.Flusher).Flush()
+						}
+					}
+					<-r.Context().Done()
+				case "/session/ses_fixture/prompt_async":
+					if sends.Add(1) != 1 {
+						http.Error(w, "duplicate send", 409)
+						return
+					}
+					var payload struct{ MessageID string }
+					_ = json.NewDecoder(r.Body).Decode(&payload)
+					outbound.Store(payload.MessageID)
+					close(sent)
+					if failure == "gateway busy" {
+						http.Error(w, "upstream unavailable", http.StatusBadGateway)
+						return
+					}
+					if failure == "gateway completed" || strings.HasPrefix(failure, "external ") {
+						http.Error(w, "upstream did not acknowledge", http.StatusGatewayTimeout)
+						return
+					}
+					if failure == "process exit" {
+						service.resources.mu.Lock()
+						var pid int
+						for _, p := range service.resources.processes {
+							pid = p.pid()
+						}
+						service.resources.mu.Unlock()
+						service.openCodeHosts.mu.Lock()
+						var done <-chan struct{}
+						for _, h := range service.openCodeHosts.hosts {
+							done = h.done
+						}
+						service.openCodeHosts.mu.Unlock()
+						if pid <= 0 {
+							t.Error("no owned process")
+							return
+						}
+						proc, _ := os.FindProcess(pid)
+						if err := proc.Kill(); err != nil {
+							t.Error(err)
+							return
+						}
+						select {
+						case <-done:
+						case <-ctx.Done():
+							return
+						}
+					}
+					if failure == "process exit" || failure == "lost acknowledgement" {
+						conn, _, err := w.(http.Hijacker).Hijack()
+						if err == nil {
+							_ = conn.Close()
+						}
+					}
+				case "/session/ses_fixture/message":
+					if failure == "external unavailable" {
+						http.Error(w, "offline", http.StatusBadGateway)
+						return
+					}
+					id, _ := outbound.Load().(string)
+					if reads.Add(1) == 1 && failure == "late idle" {
+						id = "previous"
+						close(checked)
+					}
+					if failure == "lost acknowledgement" || failure == "gateway busy" || failure == "external idle" {
+						fmt.Fprintf(w, `[{"info":{"id":%q,"sessionID":"ses_fixture","role":"user"}}]`, id)
+						return
+					}
+					_ = json.NewEncoder(w).Encode([]any{map[string]any{"info": map[string]any{"id": id, "sessionID": "ses_fixture", "role": "user"}}, map[string]any{"info": map[string]any{"id": "assistant", "sessionID": "ses_fixture", "parentID": id, "role": "assistant", "finish": "stop", "time": map[string]int{"completed": 1}}}})
+				case "/session/status":
+					if failure == "external unavailable" {
+						http.Error(w, "offline", http.StatusBadGateway)
+						return
+					}
+					if failure == "external idle" {
+						fmt.Fprint(w, "{}")
+						return
+					}
+					probing.Do(func() { close(checked) })
+					select {
+					case <-idle:
+						fmt.Fprint(w, "{}")
+					default:
+						fmt.Fprint(w, `{"ses_fixture":{"type":"busy"}}`)
+					}
+				case "/session/ses_fixture/abort":
+					aborts.Add(1)
+					if strings.HasPrefix(failure, "external ") {
+						http.Error(w, "gateway rejected abort", http.StatusForbidden)
+						return
+					}
+					fmt.Fprint(w, "true")
+				case "/permission", "/question":
+					fmt.Fprint(w, "[]")
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer server.Close()
+			binary := filepath.Join(home, "opencode")
+			if err := os.WriteFile(binary, []byte("#!/bin/sh\necho 'opencode server listening "+server.URL+"'\nexec /bin/sleep 30\n"), 0700); err != nil {
+				t.Fatal(err)
+			}
+			cfg := c.ProviderInstanceConfig{Kind: "opencode", InstanceID: "fixture", BinaryPath: binary}
+			if strings.HasPrefix(failure, "external ") || strings.HasPrefix(failure, "gateway ") {
+				cfg.ServerURL = &server.URL
+			}
+			p := chatProviderTurn{service: service, execution: &chatExecution{logicalTurn: "turn", input: c.ChatSendInput{ThreadID: "chat"}, started: make(chan struct{})}, thread: c.ChatThread{ID: "chat"}, config: cfg, worktree: home, env: map[string]string{"HOME": home}, selection: &c.ModelSelection{Model: "local/mock"}, nativeID: "chat"}
+			if failure == "lost acknowledgement" || failure == "gateway busy" {
+				done := make(chan error, 1)
+				go func() { done <- p.runOpenCode(ctx) }()
+				select {
+				case <-checked:
+				case err := <-done:
+					t.Fatalf("turn released early: %v", err)
+				case <-ctx.Done():
+					t.Fatal(ctx.Err())
+				}
+				writer, err := acquireChatCursorWriter("ses_fixture", cfg)
+				if writer != nil {
+					writer.Close()
+				}
+				close(idle)
+				if !chatWriterConflict(err) {
+					t.Errorf("second writer obtained active session: %v", err)
+				}
+				if err := <-done; err == nil || errors.Is(err, errChatTurnComplete) || sends.Load() != 1 || aborts.Load() != 1 {
+					t.Fatalf("unexpected settlement: %v sends %d aborts %d", err, sends.Load(), aborts.Load())
+				}
+				writer, err = acquireChatCursorWriter("ses_fixture", cfg)
+				if err != nil {
+					t.Fatal(err)
+				}
+				writer.Close()
+				return
+			}
+			err := p.runOpenCode(ctx)
+			if strings.HasPrefix(failure, "external ") {
+				if !errors.Is(err, errOpenCodeOutcomeUnknown) || sends.Load() != 1 || ctx.Err() != nil {
+					t.Fatalf("expected uncertain outcome without retry: %v, sends %d", err, sends.Load())
+				}
+				service.finishExecution(p.execution, "chat", err)
+				snap, err := db.ReadChatSnapshot("chat", 20, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if snap.Thread.Status != "failed" || snap.Thread.ActiveTurnID != nil || !slices.ContainsFunc(snap.Activities, func(a c.ChatActivity) bool {
+					return a.EventType == "turn.failed" && a.Payload["reason"] == c.ChatFailureOpenCodeOutcomeUnknown
+				}) {
+					t.Fatal("unknown outcome not published")
+				}
+				return
+			}
+			if failure == "free tier retry" {
+				if !errors.Is(err, errOpenCodeFreeUsageLimit) || aborts.Load() != 1 || sends.Load() != 1 {
+					t.Fatalf("quota failed to stop its session: %v, aborts %d, sends %d", err, aborts.Load(), sends.Load())
+				}
+				return
+			}
+			if !errors.Is(err, errChatTurnComplete) || sends.Load() != 1 || (failure == "late idle" && reads.Load() < 2) {
+				t.Fatalf("unexpected settlement: %v, sends %d, history reads %d", err, sends.Load(), reads.Load())
+			}
+		})
+	}
+}
+
+// A completed streamed reply must remain usable even when earlier tool output
+// makes the history page too large to decode.
+func TestOpenCodeStreamCompletesWithOversizedHistory(t *testing.T) {
+	if os.Getenv("HEARTH_RUN_NATIVE_RUNTIME_TESTS") != "1" {
+		t.Skip("opt-in loopback OpenCode protocol fixture")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	dir := t.TempDir()
+	db, _ := sqliteFixture(t)
+	seedSQLiteWorktrees(t, db, "ws")
+	seedSQLiteThread(t, db, "ws", "chat", map[string]any{"status": "running", "latestTurn": map[string]any{"turnId": "turn", "state": "running", "requestedAt": chatNow()}})
+	bus, _ := NewRuntimeEventBus("large-history")
+	s := &ChatService{storage: db, events: bus, resources: NewWorktreeResources()}
+	const session = "ses_large_history"
+	sent := make(chan string, 1)
+	var reads atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/session":
+			fmt.Fprintf(w, `{"id":%q}`, session)
+		case "/session/" + session + "/message":
+			reads.Add(1)
+			fmt.Fprintf(w, `[{"info":{"id":"old","sessionID":%q,"role":"assistant"},"parts":[{"type":"tool","state":{"output":"`, session)
+			chunk := strings.Repeat("x", 1<<20)
+			for range 17 {
+				if _, err := io.WriteString(w, chunk); err != nil {
+					return
+				}
+			}
+			io.WriteString(w, `"}}]}]`)
+		case "/session/" + session + "/prompt_async":
+			var prompt struct{ MessageID string }
+			if err := json.NewDecoder(r.Body).Decode(&prompt); err != nil {
+				t.Error(err)
+				return
+			}
+			sent <- prompt.MessageID
+		case "/event":
+			w.WriteHeader(http.StatusOK)
+			w.(http.Flusher).Flush()
+			var outbound string
+			select {
+			case outbound = <-sent:
+			case <-r.Context().Done():
+				return
+			}
+			message := func(parent, finish string) {
+				fmt.Fprintf(w, "data: {\"type\":\"message.updated\",\"properties\":{\"info\":{\"sessionID\":%q,\"id\":\"assistant\",\"parentID\":%q,\"role\":\"assistant\",\"finish\":%q,\"time\":{\"completed\":1}}}}\n\n", session, parent, finish)
+			}
+			message("previous", "stop")
+			message(outbound, "tool-calls")
+			for _, part := range []string{`"id":"tool","type":"tool","tool":"read","state":{"status":"completed","output":"read result"}`, `"id":"text","type":"text","text":"done"`} {
+				fmt.Fprintf(w, "data: {\"type\":\"message.part.updated\",\"properties\":{\"part\":{\"sessionID\":%q,\"messageID\":\"assistant\",%s}}}\n\n", session, part)
+			}
+			message(outbound, "stop")
+			w.(http.Flusher).Flush()
+			<-r.Context().Done()
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	cfg := c.ProviderInstanceConfig{Kind: "opencode", InstanceID: "fixture", ServerURL: &server.URL}
+	call, release, err := s.openCodeWorktree(ctx, cfg, dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	var history []json.RawMessage
+	if _, err := call(ctx, "GET", "/session/"+session+"/message?limit=64", nil, &history); !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Fatalf("17 MiB history did not hit the read limit: %v", err)
+	}
+	p := chatProviderTurn{service: s, execution: &chatExecution{logicalTurn: "turn", input: c.ChatSendInput{ThreadID: "chat"}, messages: map[string]*c.ChatMessage{}, activities: map[string]*c.ChatActivity{}}, thread: c.ChatThread{ID: "chat"}, config: cfg, worktree: dir, selection: &c.ModelSelection{Model: "local/mock"}, nativeID: "chat"}
+	if err := p.runOpenCode(ctx); !errors.Is(err, errChatTurnComplete) {
+		t.Fatal(err)
+	}
+	if reads.Load() != 1 {
+		t.Fatalf("turn queried oversized history %d times", reads.Load()-1)
+	}
+	snap, err := db.ReadChatSnapshot("chat", 20, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snap.Thread.LatestTurn.State != "done" || !slices.ContainsFunc(snap.Messages, func(m c.ChatMessage) bool { return m.Content == "done" }) || !slices.ContainsFunc(snap.Activities, func(a c.ChatActivity) bool { return a.Detail == "read result" && a.Status == "done" }) {
+		t.Fatal("turn completed before its reply and tool result were recorded")
+	}
 }

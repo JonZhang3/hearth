@@ -74,7 +74,7 @@ func TestOpenCodeTitleOwnsAndCleansOnlyItsToolDeniedSession(t *testing.T) {
 			defer server.Close()
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
-			result, err := generateOpenCodeNativeTitle(ctx, c.ProviderInstanceConfig{Kind: "opencode", ServerURL: &server.URL}, &c.ModelSelection{Model: "local/mock"}, root, map[string]string{}, "Isolated title data")
+			result, err := (&ChatService{}).generateOpenCodeNativeTitle(ctx, c.ProviderInstanceConfig{Kind: "opencode", ServerURL: &server.URL}, &c.ModelSelection{Model: "local/mock"}, root, map[string]string{}, "Isolated title data")
 			if failed && err == nil || !failed && (err != nil || result != "Fixture title") {
 				t.Fatal("unexpected title result", result, err)
 			}

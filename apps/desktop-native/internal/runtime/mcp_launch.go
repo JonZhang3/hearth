@@ -97,6 +97,10 @@ func (launch mcpLaunch) verifyEndpoints(servers mcpEntries) error {
 }
 
 func (s *McpSettings) prepareLaunch(parent context.Context, cfg c.ProviderInstanceConfig, cwd string, env map[string]string, args []string) (mcpLaunch, error) {
+	return s.prepareLaunchWithReservedNames(parent, cfg, cwd, env, args, nil)
+}
+
+func (s *McpSettings) prepareLaunchWithReservedNames(parent context.Context, cfg c.ProviderInstanceConfig, cwd string, env map[string]string, args []string, reserved map[string]bool) (mcpLaunch, error) {
 	launch := mcpLaunch{arguments: slices.Clone(args), cleanup: func() {}}
 	if s == nil {
 		return launch, nil
@@ -173,7 +177,9 @@ func (s *McpSettings) prepareLaunch(parent context.Context, cfg c.ProviderInstan
 			proxy.release(key)
 		}
 	}()
-	allocateMcpAliases(bindings, names)
+	occupied := maps.Clone(names)
+	maps.Copy(occupied, reserved)
+	allocateMcpAliases(bindings, occupied)
 	launch.expected = map[string]mcpLaunchEndpoint{}
 	var directory string
 	switch cfg.Kind {

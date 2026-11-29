@@ -108,12 +108,12 @@ func composerMCPState(status string) string {
 	return status
 }
 
-func composerProviderMCPStatus(ctx context.Context, cfg c.ProviderInstanceConfig, env map[string]string, cwd string) ([]c.ChatComposerMCPServer, error) {
+func (service *ChatService) composerProviderMCPStatus(ctx context.Context, cfg c.ProviderInstanceConfig, env map[string]string, cwd string) ([]c.ChatComposerMCPServer, error) {
 	type server struct{ Name, Status, Error string }
 	var rows []server
 	switch cfg.Kind {
 	case "opencode":
-		call, closeClient, err := openCodeWorktree(ctx, cfg, cwd, env)
+		call, closeClient, err := service.openCodeWorktree(ctx, cfg, cwd, env)
 		if err != nil {
 			return nil, err
 		}
@@ -123,6 +123,9 @@ func composerProviderMCPStatus(ctx context.Context, cfg c.ProviderInstanceConfig
 			return nil, err
 		}
 		for name, row := range status {
+			if isOpenCodeAgentEndpoint(name) {
+				continue
+			}
 			row.Name = name
 			rows = append(rows, row)
 		}
@@ -182,13 +185,16 @@ func (service *ChatService) composerMCPStatus(ctx context.Context, id string) ([
 		if err != nil {
 			return nil, err
 		}
+		if config.Kind == "opencode" && config.ServerURL == nil {
+			return service.composerProviderMCPStatus(ctx, config, env, worktree.Path)
+		}
 		launch, err := service.mcp.prepareLaunch(ctx, config, worktree.Path, env, config.LaunchArgs)
 		if err != nil {
 			return nil, err
 		}
 		defer launch.cleanup()
 		config.LaunchArgs = launch.arguments
-		return composerProviderMCPStatus(ctx, config, env, worktree.Path)
+		return service.composerProviderMCPStatus(ctx, config, env, worktree.Path)
 	}
 	service.mu.Lock()
 	execution := service.live[id]
@@ -369,7 +375,7 @@ func (service *ChatService) runComposerCompaction(ctx context.Context, thread c.
 		if err != nil {
 			return err
 		}
-		access := providerSessionAccess(ctx, *session, owned, env, home)
+		access := service.providerSessionAccess(ctx, *session, owned, env, home)
 		if access == "occupied" || cfg.Kind == "pi" && access != "available" {
 			return errors.New("Chat session is unavailable for compaction")
 		}
@@ -378,7 +384,7 @@ func (service *ChatService) runComposerCompaction(ctx context.Context, thread c.
 			questions = service.piActionQuestions(execution, thread, owned)
 			defer questions.expirePiQuestions()
 		}
-		return compactProviderSession(ctx, owned, env, *session, thread, questions)
+		return service.compactProviderSession(ctx, owned, env, *session, thread, questions)
 	}
 	// Compaction writes the Chat's thread, so it needs the writer access a
 	// Turn needs.
@@ -394,7 +400,7 @@ func (service *ChatService) runComposerCompaction(ctx context.Context, thread c.
 		if lease != nil {
 			defer func() { _ = lease.Close() }()
 		}
-		if providerSessionAccess(ctx, *native, target.config, target.env, target.home) == "occupied" {
+		if service.providerSessionAccess(ctx, *native, target.config, target.env, target.home) == "occupied" {
 			return sshPromptError("PROVIDER_SESSION_OCCUPIED", "The Provider session has another writer.")
 		}
 	}
@@ -453,7 +459,7 @@ func (service *ChatService) runComposerCompaction(ctx context.Context, thread c.
 }
 
 // Wait for the Provider's completion signal; accepting the request does not settle compaction.
-func compactProviderSession(ctx context.Context, cfg c.ProviderInstanceConfig, env map[string]string, session chatNativeSession, thread c.ChatThread, questions *chatProviderTurn) error {
+func (service *ChatService) compactProviderSession(ctx context.Context, cfg c.ProviderInstanceConfig, env map[string]string, session chatNativeSession, thread c.ChatThread, questions *chatProviderTurn) error {
 	cursor := session.ResumeCursor.ThreadID
 	if cfg.Kind == "opencode" {
 		if strings.ContainsAny(cursor, "/\\?#%") || thread.ModelID == nil {
@@ -463,7 +469,7 @@ func compactProviderSession(ctx context.Context, cfg c.ProviderInstanceConfig, e
 		if !ok {
 			return errors.New("Invalid OpenCode model")
 		}
-		call, closeClient, err := openCodeWorktree(ctx, cfg, session.CWD, env)
+		call, closeClient, err := service.openCodeWorktree(ctx, cfg, session.CWD, env)
 		if err != nil {
 			return err
 		}

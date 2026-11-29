@@ -69,6 +69,8 @@ var providerUsageNotStartedCopy = map[string]struct{ full, short string }{
 // Search and commands. A removed Worktree keeps its Chats as read-only
 // transcripts.
 var nativeCopy = map[string]map[string]string{
+	"chat.failure.freeUsageLimit":         {"en": "OpenCode’s free usage limit has been reached. Switch to a model with available quota and try again.", "zh-CN": "OpenCode 免费额度已用尽。请切换到有可用额度的模型后重试。", "zh-TW": "OpenCode 免費額度已用盡。請切換至仍有可用額度的模型後重試。", "zh-HK": "OpenCode 免費額度已用盡。請切換至仍有可用額度的模型後重試。", "ja": "OpenCode の無料利用枠の上限に達しました。利用枠が残っているモデルに切り替えて、もう一度お試しください。"},
+	"chat.failure.outcomeUnknown":         {"en": "OpenCode could not confirm the outcome. Check the session before retrying.", "zh-CN": "无法确认 OpenCode 是否已执行此请求。请先检查会话记录，再决定是否重试。", "zh-TW": "無法確認 OpenCode 是否已執行此請求。請先檢查工作階段記錄，再決定是否重試。", "zh-HK": "無法確認 OpenCode 是否已執行此請求。請先檢查工作階段記錄，再決定是否重試。", "ja": "OpenCode がリクエストを実行したか確認できません。再試行する前にセッションの履歴を確認してください。"},
 	"fileExplorer.revealFiltered":         {"en": "Enable “{setting}” in File Explorer to see this folder.", "zh-CN": "请在文件浏览器中启用「{setting}」以查看此目录。", "zh-TW": "請在檔案總管中啟用「{setting}」以查看此資料夾。", "zh-HK": "請在檔案總管中啟用「{setting}」以查看此資料夾。", "ja": "このフォルダーを表示するには、ファイルエクスプローラーで「{setting}」を有効にしてください。"},
 	"chat.modelChanged":                   {"en": "Model changed from {previous} to {current}.", "zh-CN": "模型已从 {previous} 更改为 {current}。", "zh-TW": "模型已從 {previous} 變更為 {current}。", "zh-HK": "模型已由 {previous} 更改為 {current}。", "ja": "モデルを {previous} から {current} に変更しました。"},
 	"projectSettings.worktrees":           {"en": "Worktrees", "zh-CN": "工作树", "zh-TW": "工作樹", "zh-HK": "工作樹", "ja": "ワークツリー"},

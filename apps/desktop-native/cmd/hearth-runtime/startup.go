@@ -167,6 +167,7 @@ func runRuntime(ctx context.Context, options runtimeOptions) (err error) {
 		<-startupProbes
 	}()
 	chats := r.NewChatService(storage, snapshots, events, registry, resources)
+	terminals.AttachChats(chats)
 	chats.AttachMcpSettings(mcp)
 	defer chats.Close()
 	chats.AttachSkills(skills)

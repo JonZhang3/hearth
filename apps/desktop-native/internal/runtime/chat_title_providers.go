@@ -34,7 +34,7 @@ func generateCLINativeTitle(ctx context.Context, config c.ProviderInstanceConfig
 	return runProviderTextCommand(ctx, config.BinaryPath, cwd, env, args, prompt)
 }
 
-func generateOpenCodeNativeTitle(ctx context.Context, config c.ProviderInstanceConfig, selection *c.ModelSelection, cwd string, env map[string]string, prompt string) (string, error) {
+func (service *ChatService) generateOpenCodeNativeTitle(ctx context.Context, config c.ProviderInstanceConfig, selection *c.ModelSelection, cwd string, env map[string]string, prompt string) (string, error) {
 	provider, model, ok := strings.Cut(selection.Model, "/")
 	if !ok || provider == "" || model == "" {
 		return "", errors.New("Invalid OpenCode title model")
@@ -43,7 +43,7 @@ func generateOpenCodeNativeTitle(ctx context.Context, config c.ProviderInstanceC
 	// foreground timeout. Cleanup has its own short deadline.
 	lease, cancel := context.WithTimeout(context.WithoutCancel(ctx), 70*time.Second)
 	defer cancel()
-	call, closeServer, err := openCodeWorktree(lease, config, cwd, env)
+	call, closeServer, err := service.openCodeWorktree(lease, config, cwd, env)
 	if err != nil {
 		return "", err
 	}

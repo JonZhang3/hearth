@@ -25,6 +25,14 @@ type openCodeAgentBinding struct {
 	claimed           map[string]bool
 }
 
+const openCodeAgentPrefix = "hearth_agents_"
+const hexDigits = "0123456789abcdef"
+
+func isOpenCodeAgentEndpoint(name string) bool {
+	id, ok := strings.CutPrefix(name, openCodeAgentPrefix)
+	return ok && len(id) == 32 && strings.Trim(id, hexDigits) == ""
+}
+
 // The command route cannot carry a per-prompt tool mask. Install the rules on
 // the exact session so both prompts and slash commands share the same scope.
 func (b *openCodeAgentBinding) scopeSession(parent context.Context, request openCodeRequest, session string, connected bool, endpoints []string) error {
@@ -38,29 +46,18 @@ func (b *openCodeAgentBinding) scopeSession(parent context.Context, request open
 		return nil
 	}
 	var added []map[string]string
-	// Shared Chat endpoint IDs are fixed-width hexadecimal. A different
-	// ID has a first differing digit, even if registered after this turn
-	// starts. Deny those prefixes without overriding our Agent's policy.
-	const prefix = "hearth_agents_"
-	id := strings.TrimPrefix(b.name, prefix)
-	const hex = "0123456789abcdef"
-	if len(id) != 32 || strings.Trim(id, hex) != "" || b.name != prefix+id {
+	// Only scope registered internal endpoints. A shared prefix can also be
+	// part of a user's MCP name. Later registrations are checked by claim.
+	if !isOpenCodeAgentEndpoint(b.name) {
 		return errors.New("Invalid shared OpenCode endpoint identity")
 	}
-	for i := range id {
-		for _, digit := range hex {
-			if byte(digit) != id[i] {
-				added = append(added, map[string]string{"permission": prefix + id[:i] + string(digit) + "*", "pattern": "*", "action": "deny"})
-			}
-		}
-	}
 	for _, endpoint := range endpoints {
-		if suffix, ok := strings.CutPrefix(endpoint, prefix); ok && len(suffix) == len(id) && strings.Trim(suffix, hex) == "" {
-			continue
-		}
-		if endpoint != b.name && strings.HasPrefix(endpoint, "hearth_agents_") && !strings.ContainsAny(endpoint, "*?") {
+		if endpoint != b.name && isOpenCodeAgentEndpoint(endpoint) {
 			added = append(added, map[string]string{"permission": endpoint + "_*", "pattern": "*", "action": "deny"})
 		}
+	}
+	if len(added) == 0 {
+		return nil
 	}
 	path := "/session/" + session
 	var current struct {

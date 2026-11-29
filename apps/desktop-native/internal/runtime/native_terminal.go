@@ -69,6 +69,7 @@ func (s *NativeTerminalFrameState) next() c.NativeTerminalFrame {
 // NativeTerminalService owns PTYs and their authoritative screens. Desktop
 // views attach to a pane and cannot start arbitrary commands through the RPC.
 type NativeTerminalService struct {
+	chats        *ChatService
 	mu           sync.Mutex
 	storage      *SQLiteStorage
 	sessions     *SessionSnapshotStore
@@ -89,6 +90,9 @@ type NativeTerminalService struct {
 	shutdownDone    chan struct{}
 	remoteStreams   sync.Map
 }
+
+// AttachChats shares the Runtime OpenCode service for terminal title reads.
+func (s *NativeTerminalService) AttachChats(chats *ChatService) { s.chats = chats }
 
 func NewNativeTerminalService(storage *SQLiteStorage, sessions *SessionSnapshotStore, retired *RetiredTerminalTabs) *NativeTerminalService {
 	s := &NativeTerminalService{storage: storage, sessions: sessions, retired: retired, panes: make(map[nativeTerminalKey]*nativeTerminalPane), commands: make(map[scriptRunKey]*nativeTerminalPane)}
@@ -487,6 +491,10 @@ func (s *NativeTerminalService) launchProviderTerminal(ctx context.Context, key 
 			launchArgs = append(launchArgs, "--session-dir", piRoot)
 		}
 	}
+	titleEnv := env
+	if config.Kind == "opencode" {
+		titleEnv = maps.Clone(env)
+	}
 	launch, err := s.mcp.prepareLaunch(ctx, config, options.Dir, env, launchArgs)
 	if err != nil {
 		return err
@@ -513,7 +521,7 @@ func (s *NativeTerminalService) launchProviderTerminal(ctx context.Context, key 
 			return err
 		}
 		providerEnv = append(providerEnv, hookEnv...)
-		s.hooks.setTerminalTitleReader(pane.hookToken, providerTerminalTitleReader(config, env, home, options.Dir, args))
+		s.hooks.setTerminalTitleReader(pane.hookToken, s.chats.providerTerminalTitleReader(config, titleEnv, home, options.Dir, args))
 		if saved != nil {
 			pane.settleToken = pane.hookToken
 		}

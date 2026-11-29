@@ -166,6 +166,37 @@ func TestManagedMcpProxyEnforcesBindingAndDoesNotReplayTools(t *testing.T) {
 	}
 }
 
+// Toggling a server must leave it editable in its source document and must
+// not copy its credentials into another configuration layer.
+func TestOpenCodeMcpTogglePreservesOwner(t *testing.T) {
+	home := t.TempDir()
+	kind := "opencode"
+	s := mcpFixture(t, home, c.ProviderInstanceConfig{Kind: kind, InstanceID: kind, DisplayName: "OpenCode", Enabled: true, BinaryPath: kind})
+	dir := filepath.Join(home, ".config", "opencode")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	owner := filepath.Join(dir, "opencode.json")
+	other := filepath.Join(dir, "opencode.jsonc")
+	const theme = `{"theme":"example"}`
+	for path, content := range map[string]string{owner: `{"mcp":{"server":{"type":"remote","url":"http://localhost/test","headers":{"Authorization":"fixture"}}}}`, other: theme} {
+		if err := os.WriteFile(path, []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	target := map[string]any{"providerInstanceId": kind, "name": "server"}
+	mcpFixtureCall(t, s, "setEnabled", map[string]any{"providerInstanceId": kind, "name": "server", "enabled": false})
+	edit := mcpFixtureCall(t, s, "editRead", target).(c.McpEditSnapshot)
+	updated := mcpFixtureCall(t, s, "editUpdate", map[string]any{"editId": edit.EditID, "config": c.McpConfig{Type: "http", URL: "http://localhost/updated"}}).(c.McpEditResult)
+	if !updated.Complete {
+		t.Fatalf("edit after toggle failed: %v", updated.Members)
+	}
+	raw, err := os.ReadFile(other)
+	if err != nil || string(raw) != theme {
+		t.Fatal("toggle or edit changed the theme document")
+	}
+}
+
 func TestNativeMcpInstalledProviderMutations(t *testing.T) {
 	t.Parallel()
 	for _, kind := range []string{"codex", "claude", "opencode", "pi"} {

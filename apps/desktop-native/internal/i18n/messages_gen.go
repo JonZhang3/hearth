@@ -496,6 +496,12 @@ func (t Translator) ChatEmptyTitle() string {
 func (t Translator) ChatFailureArchived() string {
 	return catalog.Format(t.Locale, "chat.failure.archived", map[string]any{})
 }
+func (t Translator) ChatFailureFreeUsageLimit() string {
+	return catalog.Format(t.Locale, "chat.failure.freeUsageLimit", map[string]any{})
+}
+func (t Translator) ChatFailureOutcomeUnknown() string {
+	return catalog.Format(t.Locale, "chat.failure.outcomeUnknown", map[string]any{})
+}
 func (t Translator) ChatFailureReply() string {
 	return catalog.Format(t.Locale, "chat.failure.reply", map[string]any{})
 }

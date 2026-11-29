@@ -105,6 +105,7 @@ func run() (err error) {
 	defer providers.Registry.StopBackground()
 	queue := &r.KeyedOperationQueue{}
 	terminals := r.NewNativeTerminalService(storage, snapshots, &r.RetiredTerminalTabs{})
+	terminals.AttachChats(chats)
 	defer terminals.Close()
 	terminals.AttachWorktreeResources(resources, queue)
 	var usage *r.ProviderUsage

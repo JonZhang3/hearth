@@ -6,6 +6,12 @@ import "encoding/json"
 // draft revisions and Provider-native history boundaries. Opaque structured
 // documents remain lossless until their owning feature interprets them.
 // DefaultChatTitle is a Chat's title until it has one of its own.
+// ChatFailureOpenCodeFreeUsageLimit identifies an exhausted free quota in a turn.failed activity.
+const ChatFailureOpenCodeFreeUsageLimit = "opencode-free-usage-limit"
+
+// ChatFailureOpenCodeOutcomeUnknown marks a submission whose execution could not be verified.
+const ChatFailureOpenCodeOutcomeUnknown = "opencode-outcome-unknown"
+
 const DefaultChatTitle = "New Chat"
 
 type ChatThread struct {

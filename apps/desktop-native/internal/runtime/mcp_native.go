@@ -231,7 +231,27 @@ func (n mcpNativeConfig) mutate(ctx context.Context, name, mode, revision string
 			}
 			switch mode {
 			case "add", "toggle":
-				_, err = request(ctx, http.MethodPatch, "/global/config", map[string]any{"mcp": mcpEntries{name: next}}, nil)
+				if n.config.ServerURL != nil {
+					_, err = request(ctx, http.MethodPatch, "/global/config", map[string]any{"mcp": mcpEntries{name: next}}, nil)
+				} else {
+					// Add to the preferred document. Toggle only the highest layer
+					// defining this server, preserving inherited fields in their owners.
+					doc := docs[len(docs)-1]
+					value := next
+					if mode == "toggle" {
+						for i := len(docs) - 1; i >= 0; i-- {
+							if entry := docs[i].entries[name]; entry != nil {
+								doc = docs[i]
+								value, err = transform(entry)
+								if err != nil {
+									return err
+								}
+								break
+							}
+						}
+					}
+					err = doc.write(name, value)
+				}
 			default:
 				if n.config.ServerURL != nil {
 					return mcpError("MCP_INTERFACE_UNAVAILABLE")
@@ -295,48 +315,49 @@ func (n mcpNativeConfig) mutate(ctx context.Context, name, mode, revision string
 }
 
 func (n mcpNativeConfig) openCode(ctx context.Context, action func(openCodeRequest, mcpEntries, []mcpDocument) error) error {
-	request, close, err := openCodeWorktree(ctx, n.config, n.home, n.env)
-	if err != nil {
-		return err
+	if n.config.ServerURL != nil {
+		request, close, err := openCodeWorktree(ctx, n.config, n.home, n.env)
+		if err != nil {
+			return err
+		}
+		defer close()
+		var result struct{ MCP mcpEntries }
+		if _, err = request(ctx, http.MethodGet, "/global/config", nil, &result); err != nil {
+			return err
+		}
+		if result.MCP == nil {
+			result.MCP = mcpEntries{}
+		}
+		return action(request, result.MCP, nil)
 	}
-	defer close()
-	var result struct {
-		MCP mcpEntries `json:"mcp"`
-	}
-	if _, err = request(ctx, http.MethodGet, "/global/config", nil, &result); err != nil {
-		return err
-	}
-	if result.MCP == nil {
-		result.MCP = mcpEntries{}
-	}
+	// Local settings belong to native files. The running server also contains
+	// ephemeral Hearth MCP credentials and must never be used as the write source.
 	var docs []mcpDocument
-	if n.config.ServerURL == nil {
-		raw := mcpEntries{}
-		for _, file := range []string{"config.json", "opencode.json", "opencode.jsonc"} {
-			doc, err := readMcpDocument(filepath.Join(n.target, file), "mcp", true)
-			if err != nil {
-				return err
-			}
-			if doc.raw == nil {
-				continue
-			}
-			docs = append(docs, doc)
-			for name, entry := range doc.entries {
-				var before, after mcpEntries
-				if json.Unmarshal(raw[name], &before) == nil && before != nil && json.Unmarshal(entry, &after) == nil && after != nil {
-					for key, value := range after {
-						before[key] = value
-					}
-					entry, _ = json.Marshal(before)
-				}
-				raw[name] = entry
-			}
+	raw := mcpEntries{}
+	for _, file := range []string{"config.json", "opencode.json", "opencode.jsonc"} {
+		doc, err := readMcpDocument(filepath.Join(n.target, file), "mcp", true)
+		if err != nil {
+			return err
 		}
-		for name, entry := range raw {
-			result.MCP[name] = entry
+		if doc.raw == nil {
+			continue
+		}
+		docs = append(docs, doc)
+		for name, entry := range doc.entries {
+			var before, after mcpEntries
+			if json.Unmarshal(raw[name], &before) == nil && before != nil && json.Unmarshal(entry, &after) == nil && after != nil {
+				for key, value := range after {
+					before[key] = value
+				}
+				entry, _ = json.Marshal(before)
+			}
+			raw[name] = entry
 		}
 	}
-	return action(request, result.MCP, docs)
+	if len(docs) == 0 {
+		docs = append(docs, mcpDocument{path: filepath.Join(n.target, "opencode.json"), key: "mcp", entries: mcpEntries{}, jsonc: true})
+	}
+	return action(nil, raw, docs)
 }
 
 type mcpDocument struct {

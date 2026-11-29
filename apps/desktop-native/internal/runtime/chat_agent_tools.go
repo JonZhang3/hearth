@@ -71,11 +71,15 @@ func (s *ChatService) callAgentTool(ctx context.Context, parent string, t agentT
 // Each listener belongs to one Chat execution. The provider cannot select the
 // parent, worktree, account or permissions by supplying tool arguments.
 func (s *ChatService) prepareAgentLaunch(ctx context.Context, cfg c.ProviderInstanceConfig, cwd string, env map[string]string, args []string, parent string) (mcpLaunch, error) {
-	launch, err := s.mcp.prepareLaunch(ctx, cfg, cwd, env, args)
-	if err != nil {
-		return launch, err
+	launch := mcpLaunch{arguments: args, cleanup: func() {}}
+	var err error
+	if cfg.Kind != "opencode" || cfg.ServerURL != nil {
+		launch, err = s.mcp.prepareLaunch(ctx, cfg, cwd, env, args)
+		if err != nil {
+			return launch, err
+		}
 	}
-	if cfg.Kind == "opencode" && cfg.ServerURL != nil {
+	if cfg.Kind == "opencode" {
 		launch.openCodeAgent = &openCodeAgentBinding{}
 	}
 	listener, err := net.Listen("tcp4", "127.0.0.1:0")
@@ -138,30 +142,9 @@ func (s *ChatService) prepareAgentLaunch(ctx context.Context, cfg c.ProviderInst
 	case "claude":
 		launch.arguments = append(launch.arguments, "--mcp-config", mcpJSON(map[string]any{"mcpServers": map[string]any{name: map[string]any{"type": "http", "url": url, "headers": auth}}}))
 	case "opencode":
-		if binding := launch.openCodeAgent; binding != nil {
-			binding.name = "hearth_agents_" + strings.ReplaceAll(uuid.NewSHA1(uuid.NameSpaceOID, []byte(parent)).String(), "-", "")
-			binding.config = map[string]any{"type": "remote", "url": url, "headers": auth, "oauth": false, "enabled": true}
-			break
-		}
-		config := map[string]any{}
-		if raw := env["OPENCODE_CONFIG_CONTENT"]; raw != "" {
-			err = json.Unmarshal([]byte(raw), &config)
-		}
-		if err == nil && config != nil {
-			servers, ok := config["mcp"].(map[string]any)
-			if !ok && config["mcp"] != nil {
-				err = errors.New("Invalid OpenCode MCP configuration")
-			} else {
-				if servers == nil {
-					servers = map[string]any{}
-				}
-				servers[name] = map[string]any{"type": "remote", "url": url, "headers": auth, "oauth": false, "enabled": true}
-				config["mcp"] = servers
-				env["OPENCODE_CONFIG_CONTENT"] = mcpJSON(config)
-			}
-		} else if err == nil {
-			err = errors.New("Invalid OpenCode configuration")
-		}
+		binding := launch.openCodeAgent
+		binding.name = openCodeAgentPrefix + strings.ReplaceAll(uuid.NewSHA1(uuid.NameSpaceOID, []byte(parent)).String(), "-", "")
+		binding.config = map[string]any{"type": "remote", "url": url, "headers": auth, "oauth": false, "enabled": true}
 	case "pi":
 		dir, err = os.MkdirTemp("", "hearth-chat-agents-*")
 		if err == nil {

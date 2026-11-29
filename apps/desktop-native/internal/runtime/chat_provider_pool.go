@@ -325,9 +325,7 @@ func (service *ChatService) prewarmChat(threadID string) {
 	}
 	// A draft still being written keeps its process warm.
 	service.providerProcesses.touch(threadID, providerWarmTTL)
-	if !service.providerProcesses.canWarm(threadID) {
-		return
-	}
+
 	snapshot, err := service.storage.ReadChatSnapshot(threadID, 1, nil)
 	if err != nil {
 		return
@@ -340,13 +338,16 @@ func (service *ChatService) prewarmChat(threadID string) {
 	if err != nil {
 		return
 	}
+	if target.config.Kind != "opencode" && !service.providerProcesses.canWarm(threadID) {
+		return
+	}
 	switch target.config.Kind {
 	case "codex":
 		service.prewarmCodex(thread, target)
 	case "claude":
 		service.prewarmClaude(thread, target)
 	case "opencode":
-		service.prewarmOpenCode(thread, target)
+		service.prewarmOpenCode(target)
 	case "pi":
 		service.prewarmPi(thread, target)
 	}

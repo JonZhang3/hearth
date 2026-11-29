@@ -278,8 +278,8 @@ func readCodexHistoryTurns(ctx context.Context, client *codex.Client, id string)
 	}
 }
 
-func openOpenCodeHistory(ctx context.Context, config c.ProviderInstanceConfig, env map[string]string, cwd string) (historyAdapter, error) {
-	request, closeClient, err := openCodeWorktree(ctx, config, cwd, env)
+func (service *ChatService) openOpenCodeHistory(ctx context.Context, config c.ProviderInstanceConfig, env map[string]string, cwd string) (historyAdapter, error) {
+	request, closeClient, err := service.openCodeWorktree(ctx, config, cwd, env)
 	if err != nil {
 		return historyAdapter{}, err
 	}

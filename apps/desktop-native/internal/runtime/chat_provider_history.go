@@ -132,7 +132,7 @@ func (s *ChatService) historyAdapter(ctx context.Context, config c.ProviderInsta
 	case "codex":
 		return openCodexHistory(ctx, config, env, cwd)
 	case "opencode":
-		return openOpenCodeHistory(ctx, config, env, cwd)
+		return s.openOpenCodeHistory(ctx, config, env, cwd)
 	case "claude", "pi":
 		return fileProviderHistory(config, env, home, cwd), nil
 	default:

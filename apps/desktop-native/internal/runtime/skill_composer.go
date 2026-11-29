@@ -188,7 +188,7 @@ func (s *SkillCatalog) nativeComposerResources(parent context.Context, cfg c.Pro
 		}
 		return resources, nil
 	}
-	call, closeWorktree, err := openCodeWorktree(ctx, cfg, cwd, env)
+	call, closeWorktree, err := s.chats.openCodeWorktree(ctx, cfg, cwd, env)
 	if err != nil {
 		return nil, err
 	}

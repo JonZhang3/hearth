@@ -449,7 +449,7 @@ func (service *ChatService) runTurn(ctx context.Context, execution *chatExecutio
 		if lease != nil {
 			defer func() { _ = lease.Close() }()
 		}
-		access := providerSessionAccess(ctx, *native, *config, env, home)
+		access := service.providerSessionAccess(ctx, *native, *config, env, home)
 		if access == "occupied" {
 			finish(sshPromptError("PROVIDER_SESSION_OCCUPIED", "The Provider session has another writer."))
 			return
@@ -719,6 +719,7 @@ func (service *ChatService) Close() {
 		execution.cancel()
 	}
 	service.mu.Unlock()
+	service.openCodeHosts.stop("")
 	for _, execution := range values {
 		<-execution.done
 	}
@@ -738,6 +739,7 @@ func (service *ChatService) cancelProviderExecutions(instanceID string) {
 		}
 	}
 	go service.providerProcesses.discard(func(p *pooledProcess) bool { return p.instanceID == instanceID })
+	service.openCodeHosts.stop(instanceID)
 	go service.closeCodexHosts(func(key codexHostKey) bool { return key.instance == instanceID })
 	for e, cancel := range service.piTranscriptReaders {
 		if e.providerInstanceID == instanceID {

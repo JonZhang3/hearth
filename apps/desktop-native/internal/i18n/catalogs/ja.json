@@ -164,6 +164,8 @@
   "chat.emptyDescription": "エージェントとモデルを選び、タスクを入力してください。最初のメッセージ送信後はエージェントとモデルが固定されます。",
   "chat.emptyTitle": "\u003cproject/\u003e で何を作りましょうか？",
   "chat.failure.archived": "セッションはアーカイブ済みです",
+  "chat.failure.freeUsageLimit": "OpenCode の無料利用枠の上限に達しました。利用枠が残っているモデルに切り替えて、もう一度お試しください。",
+  "chat.failure.outcomeUnknown": "OpenCode がリクエストを実行したか確認できません。再試行する前にセッションの履歴を確認してください。",
   "chat.failure.reply": "応答が中断されました",
   "chat.failure.unsent": "メッセージを送信できませんでした",
   "chat.failure.unsentMark": "未送信",

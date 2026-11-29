@@ -148,7 +148,7 @@ func (h *NativeAgentHooks) readTerminalTitle(b *nativeHookBinding) {
 	}()
 }
 
-func providerTerminalTitleReader(config c.ProviderInstanceConfig, env map[string]string, home, cwd string, args []string) nativeTerminalTitleReader {
+func (service *ChatService) providerTerminalTitleReader(config c.ProviderInstanceConfig, env map[string]string, home, cwd string, args []string) nativeTerminalTitleReader {
 	directory := nativeHookTarget(config.Kind, env, home, cwd).Directory
 	switch config.Kind {
 	case "codex":
@@ -169,7 +169,7 @@ func providerTerminalTitleReader(config c.ProviderInstanceConfig, env map[string
 			if !openCodeTitleID.MatchString(id) {
 				return nativeAgentTitle{}
 			}
-			request, cleanup, err := openCodeWorktree(ctx, config, cwd, maps.Clone(env))
+			request, cleanup, err := service.openCodeWorktree(ctx, config, cwd, maps.Clone(env))
 			if err != nil {
 				return nativeAgentTitle{}
 			}

@@ -27,13 +27,17 @@ import (
 type openCodeRequest func(context.Context, string, string, any, any) (*http.Response, error)
 
 func openCodeWorktree(parent context.Context, config c.ProviderInstanceConfig, worktree string, env map[string]string) (openCodeRequest, func(), error) {
-	return startOpenCodeWorktree(parent, config, worktree, env, nil)
+	connect, closeServer, err := startOpenCodeWorktree(parent, config, worktree, maps.Clone(env), nil)
+	if err != nil {
+		return nil, nil, err
+	}
+	return connect(worktree), closeServer, nil
 }
 
 // startOpenCodeWorktree connects to the configured server or starts one.
 // register, when set, observes a started server: its PID, and a channel
 // closed once the server exits.
-func startOpenCodeWorktree(parent context.Context, config c.ProviderInstanceConfig, worktree string, env map[string]string, register func(int, <-chan struct{}) func()) (openCodeRequest, func(), error) {
+func startOpenCodeWorktree(parent context.Context, config c.ProviderInstanceConfig, worktree string, env map[string]string, register func(int, <-chan struct{}) func()) (func(string) openCodeRequest, func(), error) {
 	ctx, cancel := context.WithCancel(parent)
 	ready := false
 	cleanupChild := func() {}
@@ -104,7 +108,27 @@ func startOpenCodeWorktree(parent context.Context, config c.ProviderInstanceConf
 		user = "opencode"
 	}
 	client := &http.Client{CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }}
-	request := func(call context.Context, method, path string, input, result any) (*http.Response, error) {
+	ready = true
+	return func(directory string) openCodeRequest {
+		return newOpenCodeRequest(endpoint, client, user, password, directory)
+	}, func() { cancel(); cleanupChild(); client.CloseIdleConnections() }, nil
+}
+
+type openCodeHTTPError int
+
+func (status openCodeHTTPError) Error() string {
+	return fmt.Sprintf("OpenCode request returned HTTP %d", int(status))
+}
+
+// A proxy or server can report failure after accepting a prompt.
+func openCodeDispatchUncertain(err error) bool {
+	var transport *url.Error
+	var status openCodeHTTPError
+	return errors.As(err, &transport) || errors.Is(err, errOpenCodeDisconnected) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.As(err, &status) && (status >= 500 || status == http.StatusRequestTimeout)
+}
+
+func newOpenCodeRequest(endpoint *url.URL, client *http.Client, user, password, worktree string) openCodeRequest {
+	return func(call context.Context, method, path string, input, result any) (*http.Response, error) {
 		address := *endpoint
 		path, extraQuery, _ := strings.Cut(path, "?")
 		address.Path = strings.TrimRight(endpoint.Path, "/") + path
@@ -154,7 +178,7 @@ func startOpenCodeWorktree(parent context.Context, config c.ProviderInstanceConf
 		}
 		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 			_ = resp.Body.Close()
-			return nil, fmt.Errorf("OpenCode request returned HTTP %d", resp.StatusCode)
+			return nil, openCodeHTTPError(resp.StatusCode)
 		}
 		if path != "/event" {
 			defer func() { _ = resp.Body.Close() }()
@@ -164,11 +188,41 @@ func startOpenCodeWorktree(parent context.Context, config c.ProviderInstanceConf
 		}
 		return resp, err
 	}
-	ready = true
-	return request, func() { cancel(); cleanupChild(); client.CloseIdleConnections() }, nil
+
+}
+
+var errOpenCodeOutcomeUnknown = errors.New("OpenCode could not confirm the outcome of this request. Check the session before retrying.")
+
+var errOpenCodeFreeUsageLimit = errors.New("OpenCode: Free usage limit reached")
+
+// A quota exhaustion can arrive as a retryable 429. Only classify the
+// provider's explicit quota message; transient rate limits can still recover.
+func openCodeFreeUsageLimit(message string) bool {
+	message = strings.ToLower(strings.TrimSpace(message))
+	return strings.HasPrefix(message, "free usage limit reached") || strings.HasPrefix(message, "free usage exceeded")
+}
+
+func openCodeResponseError(value any) error {
+	failure, _ := value.(map[string]any)
+	if openCodeFreeUsageLimit(chatProviderString(chatProviderObject(failure, "data"), "message")) {
+		return errOpenCodeFreeUsageLimit
+	}
+	return errors.New("OpenCode could not complete the response")
+}
+
+func openCodeRetryLimit(status map[string]any) bool {
+	if status["type"] != "retry" {
+		return false
+	}
+	// OpenCode Zen rewrites its API error for subscribers to session events.
+	// The action reason is stable even when the displayed message changes.
+	action := chatProviderObject(status, "action")
+	return action["reason"] == "free_tier_limit" || openCodeFreeUsageLimit(chatProviderString(status, "message"))
 }
 
 type openCodeEventCursor string
+
+var errOpenCodeDisconnected = errors.New("OpenCode disconnected before the turn settled")
 
 // Subscribe again only to the original service. A lost event stream never
 // authorizes a second prompt, session creation, or provider launch.
@@ -231,10 +285,7 @@ func openCodeEvents(ctx context.Context, initial *http.Response, request openCod
 				}
 			}
 			if next == nil {
-				if err == nil {
-					err = errors.New("OpenCode disconnected before the turn settled")
-				}
-				yield("", err)
+				yield("", errors.Join(errOpenCodeDisconnected, err))
 				return
 			}
 			stream = next
@@ -248,7 +299,7 @@ func openCodeEvents(ctx context.Context, initial *http.Response, request openCod
 	}
 }
 
-func (p *chatProviderTurn) runOpenCode(parent context.Context) error {
+func (p *chatProviderTurn) runOpenCode(parent context.Context) (turnErr error) {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	var request openCodeRequest
@@ -259,33 +310,13 @@ func (p *chatProviderTurn) runOpenCode(parent context.Context) error {
 			_ = firstWriter.Close()
 		}
 	}()
-	if p.config.ServerURL != nil {
-		var closeWorktree func()
-		if request, closeWorktree, err = openCodeWorktree(ctx, p.config, p.worktree, p.env); err != nil {
-			return err
-		}
-		defer closeWorktree()
-	} else {
-		// The Chat's own server can outlive the turn and serve the next one.
-		fingerprint := p.service.openCodeLaunchFingerprint(p.config, p.worktree, p.env, p.home)
-		process, _ := p.service.providerProcesses.checkout(ctx, p.thread.ID, fingerprint).(*openCodeProcess)
-		if process != nil {
-			p.execution.timing.mark("reuse")
-		} else {
-			if process, err = p.service.startOpenCodeProcess(ctx, p.thread, p.config, p.worktree, p.env); err != nil {
-				return err
-			}
-			p.execution.timing.mark("launch")
-		}
-		request = process.request
-		defer func() {
-			if p.settled && ctx.Err() == nil {
-				p.keep(process, fingerprint, "")
-			} else {
-				go process.close()
-			}
-		}()
+	var release func()
+	var hostDone <-chan struct{}
+	request, release, err = p.service.acquireOpenCodeWorktree(ctx, p.config, p.worktree, p.env, &hostDone)
+	if err != nil {
+		return err
 	}
+	defer release()
 	call := func(method, path string, input, result any) error {
 		requestCtx, stop := context.WithTimeout(ctx, 20*time.Second)
 		defer stop()
@@ -430,6 +461,94 @@ func (p *chatProviderTurn) runOpenCode(parent context.Context) error {
 		started = true
 		return p.started()
 	}
+	// Install cancellation before dispatch: the server may accept a prompt
+	// even if its HTTP response never reaches this turn.
+	abortSession := func() {
+		timeout, stop := context.WithTimeout(context.Background(), 4*time.Second)
+		defer stop()
+		_, _ = request(timeout, "POST", "/session/"+session+"/abort", nil, nil)
+	}
+	abortDone := make(chan struct{})
+	stopAbort := context.AfterFunc(parent, func() { defer close(abortDone); abortSession() })
+	defer func() {
+		if !stopAbort() {
+			<-abortDone
+		} else if errors.Is(turnErr, errOpenCodeFreeUsageLimit) {
+			abortSession()
+		}
+	}()
+	// Generation may outlive a lost acknowledgement. Keep the writer while
+	// reconciling the original session and never dispatch a second prompt.
+	defer func() {
+		if parent.Err() != nil || !openCodeDispatchUncertain(turnErr) {
+			return
+		}
+		recovered := make(map[string][sha256.Size]byte)
+		reconcile := func(read openCodeRequest) bool {
+			check, stop := context.WithTimeout(parent, 4*time.Second)
+			defer stop()
+			settled, err := p.recoverOpenCodeMessages(check, read, session, outboundID, recovered, markStarted)
+			if settled && (err == nil || errors.Is(err, errChatTurnComplete)) {
+				turnErr = err
+				return true
+			}
+			return false
+		}
+		aborted := false
+		unknownProbes := 0
+		for parent.Err() == nil {
+			select {
+			case <-hostDone:
+				// Only a reaped host can no longer execute tools. Its replacement
+				// can read the durable result without resubmitting the prompt.
+				release()
+				check, stop := context.WithTimeout(parent, 10*time.Second)
+				defer stop()
+				fresh, drop, err := p.service.openCodeWorktree(check, p.config, p.worktree, p.env)
+				if err == nil {
+					defer drop()
+					reconcile(fresh)
+				}
+				return
+			default:
+			}
+			if reconcile(request) {
+				return
+			}
+			if !aborted {
+				check, stop := context.WithTimeout(parent, 4*time.Second)
+				_, abortErr := request(check, "POST", "/session/"+session+"/abort", nil, nil)
+				aborted = abortErr == nil
+				stop()
+			}
+			check, stop := context.WithTimeout(parent, 4*time.Second)
+			state, _ := openCodeWriterAccess(check, request, session, "")
+			stop()
+			if state == "available" {
+				if !reconcile(request) && !aborted {
+					turnErr = errOpenCodeOutcomeUnknown
+				}
+				return
+			}
+			// External hosts have no process-exit signal. Bound consecutive
+			// inconclusive probes, while retaining the lease for a known busy session.
+			if hostDone == nil && state == "unknown" {
+				unknownProbes++
+				if unknownProbes >= 3 {
+					turnErr = errOpenCodeOutcomeUnknown
+					return
+				}
+			} else {
+				unknownProbes = 0
+			}
+			select {
+			case <-parent.Done():
+				return
+			case <-hostDone:
+			case <-time.After(500 * time.Millisecond):
+			}
+		}
+	}()
 	if strings.HasSuffix(path, "/command") {
 		// Commands can wait for a permission reply before returning their HTTP response.
 		// Keep reading this session's event stream while the request is in flight.
@@ -453,25 +572,12 @@ func (p *chatProviderTurn) runOpenCode(parent context.Context) error {
 			return err
 		}
 	}
-	// Stop the exact remote session even when this local SSE reader is canceled.
-	abortDone := make(chan struct{})
-	stopAbort := context.AfterFunc(parent, func() {
-		defer close(abortDone)
-		timeout, stop := context.WithTimeout(context.Background(), 4*time.Second)
-		defer stop()
-		_, _ = request(timeout, "POST", "/session/"+session+"/abort", nil, nil)
-	})
-	defer func() {
-		if !stopAbort() {
-			<-abortDone
-		}
-	}()
 	contentByPart := map[string]string{}
 	kindByPart := map[string]string{}
 	roles := map[string]string{}
 	childRoles := map[[2]string]string{}
 	userMessageID := ""
-	active := false
+
 	recovering := false
 	recoveredParts := make(map[string][sha256.Size]byte)
 	recoverTurn := func() (bool, error) {
@@ -513,6 +619,11 @@ func (p *chatProviderTurn) runOpenCode(parent context.Context) error {
 	}
 	resubscribe := func() error {
 		recovering = true
+		// The retry notification may have occurred during the disconnect.
+		var statuses map[string]map[string]any
+		if err := call(http.MethodGet, "/session/status", nil, &statuses); err == nil && openCodeRetryLimit(statuses[session]) {
+			return errOpenCodeFreeUsageLimit
+		}
 		settled, err := recoverTurn()
 		if err != nil {
 			return err
@@ -544,36 +655,35 @@ func (p *chatProviderTurn) runOpenCode(parent context.Context) error {
 		if err = p.openCodeAgent(session, eventSession, chatProviderString(event, "type"), props, message, part, childRoles); err != nil {
 			return err
 		}
-		if recovering && (event["type"] == "server.heartbeat" || eventSession == session && (event["type"] == "session.idle" || event["type"] == "session.status" && chatProviderString(chatProviderObject(props, "status"), "type") == "idle")) {
-			settled, recoverErr := recoverTurn()
-			if recoverErr != nil || settled {
-				return recoverErr
+		kind := chatProviderString(event, "type")
+		idle := eventSession == session && (kind == "session.idle" || kind == "session.status" && chatProviderString(chatProviderObject(props, "status"), "type") == "idle")
+		if idle || recovering && kind == "server.heartbeat" {
+			// Idle belongs to the session; only the response to this outbound message can finish the turn.
+			settled, err := recoverTurn()
+			if err != nil || settled {
+				return err
 			}
 			continue
 		}
 		if eventSession != session {
 			continue
 		}
-		kind := chatProviderString(event, "type")
-		if kind == "message.updated" || kind == "permission.asked" || kind == "question.asked" || kind == "session.status" && chatProviderString(chatProviderObject(props, "status"), "type") == "busy" {
-			if err = markStarted(); err != nil {
-				return err
-			}
-		}
 		switch kind {
-		case "session.idle":
-			if active {
-				return p.complete("completed")
-			}
 		case "session.status":
-			status := chatProviderString(chatProviderObject(props, "status"), "type")
-			if status == "busy" {
-				active = true
-			} else if status == "idle" && active {
-				return p.complete("completed")
+			if openCodeRetryLimit(chatProviderObject(props, "status")) {
+				return errOpenCodeFreeUsageLimit
 			}
 		case "message.updated":
 			id, role := chatProviderString(message, "id"), chatProviderString(message, "role")
+			if role == "assistant" && message["parentID"] != outboundID {
+				continue
+			}
+			if role == "user" && id != outboundID {
+				continue
+			}
+			if err = markStarted(); err != nil {
+				return err
+			}
 			roles[id] = role
 			if role == "assistant" {
 				tokens := chatProviderObject(message, "tokens")
@@ -586,22 +696,38 @@ func (p *chatProviderTurn) runOpenCode(parent context.Context) error {
 					return err
 				}
 			}
+			// After a reconnect we rebuild parts from history. On an uninterrupted
+			// stream all preceding parts have already been applied.
+			if !recovering && role == "assistant" && id != "" && message["sessionID"] == session {
+				if message["error"] != nil {
+					return openCodeResponseError(message["error"])
+				}
+				if openCodeAssistantFinished(message) {
+					return p.complete("completed")
+				}
+			}
 			if role == "user" && id == outboundID {
 				if err = p.recordEditBoundary(session, "before-message", id); err != nil {
 					return err
 				}
 				userMessageID = id
-				active = true
 			}
 		case "session.error":
-			return errors.New("OpenCode could not complete the response")
+			return openCodeResponseError(props["error"])
 		case "message.part.updated":
 			if recovering {
 				continue
 			}
 			id, kind := chatProviderString(part, "id"), chatProviderString(part, "type")
 			messageID := chatProviderString(part, "messageID")
-			if roles[messageID] != "assistant" || (userMessageID != "" && messageID == userMessageID) || id == "" || kind != "text" && kind != "reasoning" {
+			if roles[messageID] != "assistant" || (userMessageID != "" && messageID == userMessageID) || id == "" {
+				continue
+			}
+			if kind == "tool" {
+				err = p.emitOpenCodeTool(id, part)
+				break
+			}
+			if kind != "text" && kind != "reasoning" {
 				continue
 			}
 			kindByPart[id] = kind
@@ -651,7 +777,7 @@ func (p *chatProviderTurn) runOpenCode(parent context.Context) error {
 	if err = ctx.Err(); err != nil {
 		return err
 	}
-	return errors.New("OpenCode disconnected before the turn settled")
+	return errOpenCodeDisconnected
 }
 
 func (p *chatProviderTurn) openCodeInteraction(ctx context.Context, request openCodeRequest, kind string, props map[string]any) error {
@@ -764,7 +890,7 @@ func (p *chatProviderTurn) recoverOpenCodeMessages(ctx context.Context, request 
 			continue
 		}
 		if info["error"] != nil {
-			return false, errors.New("OpenCode could not complete the response")
+			return false, openCodeResponseError(info["error"])
 		}
 		for _, part := range row.Parts {
 			id := chatProviderString(part, "id")
@@ -786,16 +912,7 @@ func (p *chatProviderTurn) recoverOpenCodeMessages(ctx context.Context, request 
 				name = "reasoning"
 			case "text":
 			case "tool":
-				state := chatProviderObject(part, "state")
-				status := chatProviderString(state, "status")
-				method := "item/started"
-				if status == "completed" || status == "error" {
-					method = "item/completed"
-				}
-				if status == "error" {
-					status = "failed"
-				}
-				if err := p.emit(method, map[string]any{"item": map[string]any{"id": id, "type": "tool", "command": part["tool"], "status": status, "input": state["input"], "aggregatedOutput": state["output"], "error": state["error"]}}, ""); err != nil {
+				if err := p.emitOpenCodeTool(id, part); err != nil {
 					return false, err
 				}
 				continue
@@ -806,13 +923,30 @@ func (p *chatProviderTurn) recoverOpenCodeMessages(ctx context.Context, request 
 				return false, err
 			}
 		}
-		finish := chatProviderString(info, "finish")
-		settled = chatProviderObject(info, "time")["completed"] != nil && (finish == "stop" || finish == "length" || finish == "content-filter" || finish == "other")
+		settled = openCodeAssistantFinished(info)
 	}
 	if settled {
 		return true, p.complete("completed")
 	}
 	return false, nil
+}
+
+func openCodeAssistantFinished(info map[string]any) bool {
+	finish := chatProviderString(info, "finish")
+	return chatProviderObject(info, "time")["completed"] != nil && (finish == "stop" || finish == "length" || finish == "content-filter" || finish == "other")
+}
+
+func (p *chatProviderTurn) emitOpenCodeTool(id string, part map[string]any) error {
+	state := chatProviderObject(part, "state")
+	status := chatProviderString(state, "status")
+	method := "item/started"
+	if status == "completed" || status == "error" {
+		method = "item/completed"
+	}
+	if status == "error" {
+		status = "failed"
+	}
+	return p.emit(method, map[string]any{"item": map[string]any{"id": id, "type": "tool", "command": part["tool"], "status": status, "input": state["input"], "aggregatedOutput": state["output"], "error": state["error"]}}, "")
 }
 
 func openCodeApprovalPayload(props map[string]any) map[string]any {

@@ -208,10 +208,10 @@ func (s *ChatService) checkChatSessionAccess(ctx context.Context, id string, ret
 		defer func() { _ = lease.Close() }()
 	}
 	if retry && config.Kind == "opencode" && config.ServerURL == nil && native.ResumeCursor.Provider == config.Kind {
-		// Only an explicit retry starts a temporary server. No prompt is sent.
+		// Only an explicit retry acquires the local service. No prompt is sent.
 		probe, cancel := context.WithTimeout(ctx, 20*time.Second)
 		defer cancel()
-		call, closeServer, err := openCodeWorktree(probe, *config, native.CWD, env)
+		call, closeServer, err := s.openCodeWorktree(probe, *config, native.CWD, env)
 		if err != nil {
 			return result, err
 		}
@@ -219,7 +219,7 @@ func (s *ChatService) checkChatSessionAccess(ctx context.Context, id string, ret
 		result.Status, err = openCodeWriterAccess(probe, call, native.ResumeCursor.ThreadID, native.CWD)
 		return result, err
 	}
-	result.Status = s.confirmSessionAccess(id, providerSessionAccess(ctx, *native, *config, env, home))
+	result.Status = s.confirmSessionAccess(id, s.providerSessionAccess(ctx, *native, *config, env, home))
 	return result, nil
 }
 
@@ -256,7 +256,7 @@ func (s *ChatService) managedSessionAccessPath(config c.ProviderInstanceConfig, 
 	return AssertOwnedProviderAccountPath(s.accounts.root, config, id, account.AuthPath)
 }
 
-func providerSessionAccess(parent context.Context, session chatNativeSession, config c.ProviderInstanceConfig, env map[string]string, home string) string {
+func (service *ChatService) providerSessionAccess(parent context.Context, session chatNativeSession, config c.ProviderInstanceConfig, env map[string]string, home string) string {
 	if session.ResumeCursor == nil || session.ResumeCursor.ThreadID == "" || session.ResumeCursor.Provider != config.Kind {
 		return "unknown"
 	}
@@ -276,7 +276,7 @@ func providerSessionAccess(parent context.Context, session chatNativeSession, co
 		if config.ServerURL == nil {
 			return "unknown"
 		}
-		call, closeClient, err := openCodeWorktree(ctx, config, session.CWD, env)
+		call, closeClient, err := service.openCodeWorktree(ctx, config, session.CWD, env)
 		if err != nil {
 			return "unknown"
 		}

@@ -21,6 +21,7 @@ type skillRecord struct {
 }
 
 type SkillCatalog struct {
+	chats       *ChatService
 	storage     *SQLiteStorage
 	home        string
 	environment func() map[string]string

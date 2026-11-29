@@ -276,7 +276,7 @@ func (service *ChatService) branchEditedMessage(ctx context.Context, input chatE
 		}
 		config = &owned
 		if config.Kind == "pi" {
-			if providerSessionAccess(ctx, *session, *config, env, home) != "available" {
+			if service.providerSessionAccess(ctx, *session, *config, env, home) != "available" {
 				return nil, piSessionOwnershipError()
 			}
 			child, id, err := service.forkPiVersion(ctx, thread, *config, worktree.Path, env, *session, boundary, input.OperationID)
@@ -286,7 +286,7 @@ func (service *ChatService) branchEditedMessage(ctx context.Context, input chatE
 			session.NativeSessionID = id
 			return service.commitEditedVersion(ctx, thread, *message, session, child, input)
 		}
-		request, closeClient, err := openCodeWorktree(ctx, *config, worktree.Path, env)
+		request, closeClient, err := service.openCodeWorktree(ctx, *config, worktree.Path, env)
 		if err != nil {
 			return nil, err
 		}

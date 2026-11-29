@@ -52,7 +52,8 @@ type ChatService struct {
 	// keyed by side chat Thread ID, so streaming does not republish parents.
 	sideSummaries sync.Map
 	// codexHosts are the shared Codex app-servers, one per account.
-	codexHosts codexHosts
+	codexHosts    codexHosts
+	openCodeHosts openCodeHosts
 }
 
 func NewChatService(storage *SQLiteStorage, sessions *SessionSnapshotStore, events *RuntimeEventBus, registry *ProviderRegistryState, resources *WorktreeResources) *ChatService {
@@ -63,7 +64,12 @@ func NewChatService(storage *SQLiteStorage, sessions *SessionSnapshotStore, even
 }
 
 // AttachSkills connects the desktop's shared Skill catalog before serving RPC.
-func (service *ChatService) AttachSkills(skills *SkillCatalog) { service.skills = skills }
+func (service *ChatService) AttachSkills(skills *SkillCatalog) {
+	service.skills = skills
+	if skills != nil {
+		skills.chats = service
+	}
+}
 
 // AttachAccounts connects account-owned credentials to new Chat executions.
 func (service *ChatService) AttachAccounts(accounts *ProviderAccountExecutions) {

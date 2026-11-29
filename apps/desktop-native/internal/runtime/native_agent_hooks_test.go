@@ -96,7 +96,7 @@ func TestNativeTerminalTitlesFollowOwnedProviderSessions(t *testing.T) {
 				t.Cleanup(host.Close)
 				config.ServerURL = &host.URL
 			}
-			hooks.setTerminalTitleReader(token, providerTerminalTitleReader(config, env, home, home, nil))
+			hooks.setTerminalTitleReader(token, (&ChatService{}).providerTerminalTitleReader(config, env, home, home, nil))
 			post := func(event, id, title string) {
 				t.Helper()
 				payload := map[string]string{"hook_event_name": event, "session_id": id, "transcript_path": file}
@@ -181,7 +181,7 @@ func TestNativeTerminalTitlesFollowOwnedProviderSessions(t *testing.T) {
 				if kind == "pi" {
 					write(file, "{\"type\":\"session\",\"id\":\"resumed\"}\n{\"type\":\"message\",\"message\":{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"Original prompt in resumed session\"}]}}\n")
 				} else {
-					hooks.setTerminalTitleReader(token, providerTerminalTitleReader(config, env, home, home, nil))
+					hooks.setTerminalTitleReader(token, (&ChatService{}).providerTerminalTitleReader(config, env, home, home, nil))
 					write(file, "{\"type\":\"ai-title\",\"sessionId\":\"resumed\",\"aiTitle\":\"Original prompt in resumed session\"}\n")
 				}
 				post("session_start", "resumed", "")

@@ -164,6 +164,8 @@
   "chat.emptyDescription": "选择智能体和模型，然后描述任务。发送第一条消息后智能体和模型将被锁定。",
   "chat.emptyTitle": "我们要在 \u003cproject/\u003e 中构建什么？",
   "chat.failure.archived": "会话已归档",
+  "chat.failure.freeUsageLimit": "OpenCode 免费额度已用尽。请切换到有可用额度的模型后重试。",
+  "chat.failure.outcomeUnknown": "无法确认 OpenCode 是否已执行此请求。请先检查会话记录，再决定是否重试。",
   "chat.failure.reply": "回复中断",
   "chat.failure.unsent": "消息未发送",
   "chat.failure.unsentMark": "未发送",

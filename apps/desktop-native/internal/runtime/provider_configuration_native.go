@@ -85,7 +85,11 @@ func (s NativeProviderConfiguration) Update(ctx context.Context, request c.Reque
 				s.Usage.Invalidate(id)
 			}
 			s.Maintenance.Invalidate(id)
-			s.Chats.cancelProviderExecutions(id)
+			// A local OpenCode service drains running turns before adopting new launch settings.
+			drainOpenCode := current.Kind == "opencode" && next.Kind == "opencode" && next.Enabled && current.ServerURL == nil && next.ServerURL == nil
+			if !drainOpenCode {
+				s.Chats.cancelProviderExecutions(id)
+			}
 			if adapter != nil {
 				if _, err := s.Registry.Refresh(ctx, id); err != nil {
 					return nil, err

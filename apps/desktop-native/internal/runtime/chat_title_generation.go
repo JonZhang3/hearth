@@ -182,7 +182,7 @@ func (s *ChatService) generateNativeChatTitle(ctx context.Context, task *nativeC
 	case "claude", "pi":
 		title, err = generateCLINativeTitle(ctx, *config, selection, cwd, env, prompt)
 	case "opencode":
-		title, err = generateOpenCodeNativeTitle(ctx, *config, selection, cwd, env, prompt)
+		title, err = s.generateOpenCodeNativeTitle(ctx, *config, selection, cwd, env, prompt)
 	}
 	return normalizeNativeChatTitle(title), err
 }

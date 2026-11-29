@@ -724,6 +724,19 @@ func (d *desktop) chatActivity(ctx *n.Context, view *chatView, activity c.ChatAc
 		if detail == "" {
 			detail = activity.Title
 		}
+		if activity.EventType == "turn.failed" {
+			var alert string
+			switch activity.Payload["reason"] {
+			case c.ChatFailureOpenCodeFreeUsageLimit:
+				alert = tr.ChatFailureFreeUsageLimit()
+			case c.ChatFailureOpenCodeOutcomeUnknown:
+				alert = tr.ChatFailureOutcomeUnknown()
+			}
+			if alert != "" {
+				n.Text(ctx, alert).FillWidth().FontSize(t.UIFontSize).TextColor(t.Tokens.Color("destructive")).Role(n.RoleAlert)
+				return
+			}
+		}
 		if activity.EventType == "turn.failed" && sendFailed {
 			// The toast already explained the failure; the kept message only
 			// needs to read as unsent.

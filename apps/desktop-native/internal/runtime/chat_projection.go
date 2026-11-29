@@ -544,7 +544,13 @@ func (service *ChatService) finishExecution(execution *chatExecution, id string,
 			if failure != nil {
 				detail = failure.Error()
 			}
-			write.Activities = append(write.Activities, c.ChatActivity{ID: uuid.NewString(), ThreadID: id, TurnID: execution.logicalTurn, LogicalTurnID: execution.logicalTurn, Ordinal: thread.NextOrdinal, Kind: "error", EventType: "turn.failed", Status: "failed", Title: detail, Payload: map[string]any{}, CreatedAt: now, UpdatedAt: now})
+			payload := map[string]any{}
+			if errors.Is(failure, errOpenCodeFreeUsageLimit) {
+				payload["reason"] = c.ChatFailureOpenCodeFreeUsageLimit
+			} else if errors.Is(failure, errOpenCodeOutcomeUnknown) {
+				payload["reason"] = c.ChatFailureOpenCodeOutcomeUnknown
+			}
+			write.Activities = append(write.Activities, c.ChatActivity{ID: uuid.NewString(), ThreadID: id, TurnID: execution.logicalTurn, LogicalTurnID: execution.logicalTurn, Ordinal: thread.NextOrdinal, Kind: "error", EventType: "turn.failed", Status: "failed", Title: detail, Payload: payload, CreatedAt: now, UpdatedAt: now})
 			thread.NextOrdinal++
 		}
 		// Failed startup stays in the transcript and submission ledger. Recovery

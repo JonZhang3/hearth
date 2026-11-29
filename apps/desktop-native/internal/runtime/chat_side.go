@@ -106,13 +106,13 @@ func (service *ChatService) CreateSideChat(ctx context.Context, input c.ChatSide
 	}
 	forkCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	cursor, nativeID, err := forkSideSession(forkCtx, owned, worktree.Path, env, *native)
+	cursor, nativeID, err := service.forkSideSession(forkCtx, owned, worktree.Path, env, *native)
 	if err != nil {
 		return nil, err
 	}
 	child, err := service.commitSideChat(thread, *native, input.OperationID, cursor, nativeID, c.ChatSideModeFull)
 	if err != nil {
-		discardSideSession(owned, worktree.Path, env, native.Provider, cursor)
+		service.discardSideSession(owned, worktree.Path, env, native.Provider, cursor)
 		return nil, err
 	}
 	return service.publish(child.ID)
@@ -120,7 +120,7 @@ func (service *ChatService) CreateSideChat(ctx context.Context, input c.ChatSide
 
 // forkSideSession copies the parent's session at its latest position and
 // returns the child's resume cursor and native session ID.
-func forkSideSession(ctx context.Context, config c.ProviderInstanceConfig, cwd string, env map[string]string, native chatNativeSession) (string, string, error) {
+func (service *ChatService) forkSideSession(ctx context.Context, config c.ProviderInstanceConfig, cwd string, env map[string]string, native chatNativeSession) (string, string, error) {
 	source := native.ResumeCursor.ThreadID
 	if native.Provider == "claude" {
 		// Claude Code forks on the side chat's first launch, with
@@ -135,7 +135,7 @@ func forkSideSession(ctx context.Context, config c.ProviderInstanceConfig, cwd s
 	if strings.ContainsAny(source, "/\\?#%") {
 		return "", "", errors.New("Invalid OpenCode session identity")
 	}
-	request, closeServer, err := openCodeWorktree(ctx, config, cwd, env)
+	request, closeServer, err := service.openCodeWorktree(ctx, config, cwd, env)
 	if err != nil {
 		return "", "", err
 	}
@@ -154,7 +154,7 @@ func forkSideSession(ctx context.Context, config c.ProviderInstanceConfig, cwd s
 
 // discardSideSession removes a forked session no Chat owns. It is best effort:
 // a leftover fork is an orphan Provider session, never a lost conversation.
-func discardSideSession(config c.ProviderInstanceConfig, cwd string, env map[string]string, provider, cursor string) {
+func (service *ChatService) discardSideSession(config c.ProviderInstanceConfig, cwd string, env map[string]string, provider, cursor string) {
 	if cursor == "" || provider == "claude" || provider == "codex" {
 		// A Claude fork that never launched left nothing behind; a Codex
 		// fork is deleted through the app-server that may hold it.
@@ -166,7 +166,7 @@ func discardSideSession(config c.ProviderInstanceConfig, cwd string, env map[str
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	if request, closeServer, err := openCodeWorktree(ctx, config, cwd, env); err == nil {
+	if request, closeServer, err := service.openCodeWorktree(ctx, config, cwd, env); err == nil {
 		_, _ = request(ctx, "DELETE", "/session/"+url.PathEscape(cursor), nil, nil)
 		closeServer()
 	}
@@ -387,7 +387,7 @@ func (service *ChatService) discardSideChatSessions(sessions []chatNativeSession
 			cancel()
 			continue
 		}
-		discardSideSession(*config, native.CWD, env, native.Provider, native.ResumeCursor.ThreadID)
+		service.discardSideSession(*config, native.CWD, env, native.Provider, native.ResumeCursor.ThreadID)
 	}
 }
 

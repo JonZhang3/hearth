@@ -164,6 +164,8 @@
   "chat.emptyDescription": "Choose a Agent and model, then describe the task. The Agent and model are locked after the first message.",
   "chat.emptyTitle": "What should we build in \u003cproject/\u003e?",
   "chat.failure.archived": "Session archived",
+  "chat.failure.freeUsageLimit": "OpenCode’s free usage limit has been reached. Switch to a model with available quota and try again.",
+  "chat.failure.outcomeUnknown": "OpenCode could not confirm the outcome. Check the session before retrying.",
   "chat.failure.reply": "Reply interrupted",
   "chat.failure.unsent": "Message not sent",
   "chat.failure.unsentMark": "Not sent",

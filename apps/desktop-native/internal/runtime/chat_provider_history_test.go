@@ -142,7 +142,7 @@ func TestProviderHistoryOpenCodeKeepsOptionalSessionActivities(t *testing.T) {
 				}
 			}))
 			defer server.Close()
-			adapter, err := openOpenCodeHistory(context.Background(), c.ProviderInstanceConfig{ServerURL: &server.URL}, nil, root)
+			adapter, err := (&ChatService{}).openOpenCodeHistory(context.Background(), c.ProviderInstanceConfig{ServerURL: &server.URL}, nil, root)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1104,7 +1104,7 @@ func TestOpenCodeComposerCompactionRequiresOwnedCompletion(t *testing.T) {
 			Provider string `json:"provider"`
 			ThreadID string `json:"threadId"`
 		}{"opencode", "owned"}
-		err := compactProviderSession(t.Context(), c.ProviderInstanceConfig{Kind: "opencode", ServerURL: &server.URL}, nil, session, c.ChatThread{ModelID: &model}, nil)
+		err := (&ChatService{}).compactProviderSession(t.Context(), c.ProviderInstanceConfig{Kind: "opencode", ServerURL: &server.URL}, nil, session, c.ChatThread{ModelID: &model}, nil)
 		server.Close()
 		if (err == nil) != confirmed {
 			t.Fatalf("confirmation %v settled with %v", confirmed, err)
@@ -1142,7 +1142,7 @@ else:
 	}
 	cfg := c.ProviderInstanceConfig{Kind: "claude", BinaryPath: fixture}
 	env := map[string]string{"PATH": os.Getenv("PATH"), "HOME": dir}
-	rows, err := composerProviderMCPStatus(t.Context(), cfg, env, dir)
+	rows, err := (&ChatService{}).composerProviderMCPStatus(t.Context(), cfg, env, dir)
 	if err != nil || len(rows) != 1 || rows[0].Name != "test" || rows[0].Status != "connected" {
 		t.Fatalf("metadata %+v %v", rows, err)
 	}
@@ -1153,7 +1153,7 @@ else:
 	}{"claude", "owned"}
 	for _, id := range []string{"other", "owned"} {
 		cfg.LaunchArgs = []string{id}
-		err := compactProviderSession(t.Context(), cfg, env, session, c.ChatThread{}, nil)
+		err := (&ChatService{}).compactProviderSession(t.Context(), cfg, env, session, c.ChatThread{}, nil)
 		if (id == "owned") != (err == nil) {
 			t.Fatalf("boundary %s: %v", id, err)
 		}

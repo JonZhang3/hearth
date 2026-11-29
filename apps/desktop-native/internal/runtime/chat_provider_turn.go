@@ -245,11 +245,9 @@ func (service *ChatService) runOtherChatProvider(ctx context.Context, execution 
 		return err
 	}
 	execution.timing.mark("prompt")
-	// A Provider process owns its MCP launch, since it can outlive this turn.
-	// A configured OpenCode server is shared instead: this Chat's agent tools
-	// register with it for the turn.
+	// Each OpenCode turn registers its own agent endpoint on the shared server.
 	var launch mcpLaunch
-	if config.Kind == "opencode" && config.ServerURL != nil {
+	if config.Kind == "opencode" {
 		if launch, err = service.prepareAgentLaunch(ctx, config, worktree, env, config.LaunchArgs, thread.ID); err != nil {
 			return err
 		}
