@@ -42,7 +42,6 @@ type markdownFigure struct {
 
 type fileMarkdownState struct {
 	renderedTheme      render.DiagramTheme
-	previewWidth       float32
 	split              float32
 	scroll             n.ScrollState
 	options            *md.Options
@@ -319,7 +318,7 @@ func (d *desktop) fileMarkdownPreview(ctx *n.Context, tab *c.FileTab, v *fileVie
 	}
 	scroll := n.Scroll(ctx.Key("markdown-preview")).TrackScroll(&m.scroll).Fill().MinWidth(0).MinHeight(0).
 		Background(p.Color("background")).Label(d.tr.EditorPreviewView())
-	m.previewTop, m.previewWidth = scroll.Bounds().Y, scroll.Bounds().W
+	m.previewTop = scroll.Bounds().Y
 	m.anchors = m.anchors[:0]
 	scroll.Children(func() {
 		if m.document == nil {
@@ -424,20 +423,16 @@ func (d *desktop) markdownFigure(ctx *n.Context, m *fileMarkdownState, key markd
 		return
 	}
 	color := t.Tokens.Color("foreground")
-	available := max(24, m.previewWidth-48)
+	draw := func(p *n.Painter, r n.Rect) { fig.Draw(p, r, color) }
 	if key.kind == parser.CodeBlock {
-		scale := min(1, available/w)
-		w, h = w*scale, h*scale
+		n.Box(ctx).Width(w).MaxWidthPercent(100).AspectRatio(w / h).AlignSelf(n.Center).
+			Role(n.RoleImage).Label(key.source).Draw(draw)
+		return
 	}
-	figure := func() {
-		n.Box(ctx).Size(w, h).Shrink(0).Role(n.RoleImage).Label(key.source).
-			Draw(func(p *n.Painter, r n.Rect) { fig.Draw(p, r, color) })
-	}
-	if w <= available {
-		n.Row(ctx).FillWidth().Justify(n.Center).Children(figure)
-	} else {
-		n.ScrollHorizontal(ctx).FillWidth().Children(figure)
-	}
+	n.ScrollHorizontal(ctx).Width(w).MaxWidthPercent(100).AlignSelf(n.Center).Children(func() {
+		n.Box(ctx).Size(w, h).Shrink(0).
+			Role(n.RoleImage).Label(key.source).Draw(draw)
+	})
 }
 
 func markdownRelative(filename, dest string) (string, error) {

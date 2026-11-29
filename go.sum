@@ -1,5 +1,5 @@
-github.com/JonZhang3/mygo v0.0.0-20261129170644-c6ccb608ddb3 h1:EMHN0nG45vM/fKNOtkNCBMvV8cMbbqcyg/Z8FIFgpHg=
-github.com/JonZhang3/mygo v0.0.0-20261129170644-c6ccb608ddb3/go.mod h1:Hw9sxdSQ4tHuehHw5Q6alR1qTS8kgv3oSFxEejg+7qo=
+github.com/JonZhang3/mygo v0.0.0-20261129182833-55927fed26c7 h1:r+qOsZuyTMP3kR5XKx1MTT9tLA0IZH++JN4W+GSo9CQ=
+github.com/JonZhang3/mygo v0.0.0-20261129182833-55927fed26c7/go.mod h1:Hw9sxdSQ4tHuehHw5Q6alR1qTS8kgv3oSFxEejg+7qo=
 github.com/Masterminds/semver/v3 v3.5.0 h1:kQceYJfbupGfZOKZQg0kou0DgAKhzDg2NZPAwZ/2OOE=
 github.com/Masterminds/semver/v3 v3.5.0/go.mod h1:4V+yj/TJE1HU9XfppCwVMZq3I84lprf4nC11bSS5beM=
 github.com/ProtonMail/go-crypto v1.4.1 h1:9RfcZHqEQUvP8RzecWEUafnZVtEvrBVL9BiF67IQOfM=
