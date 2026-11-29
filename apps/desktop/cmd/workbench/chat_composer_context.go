@@ -296,7 +296,6 @@ func (d *desktop) chatWorktreePicker(ctx *n.Context, view *chatView, project c.P
 						n.Text(ctx, info.name).MinWidth(0).SingleLine().FontWeight(500)
 						n.Text(ctx, info.path).MinWidth(0).SingleLine().TextColor(t.Tokens.Color("muted-foreground"))
 					})
-					t.Tooltip(ctx, header, label)
 				})
 				return group
 			},
