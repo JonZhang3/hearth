@@ -21,7 +21,7 @@ import (
 
 // codexHostIdleTTL ends an app-server no Chat has used for this long. Its
 // threads load again in the next one.
-const codexHostIdleTTL = 15 * time.Minute
+const codexHostIdleTTL = time.Hour
 
 // codexThreadIdleTTL unloads a Chat's thread from its app-server after this
 // long without use, so an app-server serving many Chats holds only the
