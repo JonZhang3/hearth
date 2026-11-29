@@ -1589,6 +1589,7 @@
   "settings.providers.status.unavailable": "利用不可",
   "settings.providers.systemVariable": "システム変数",
   "settings.providers.targetVariable": "エージェント変数",
+  "settings.providers.terminalLaunchArgs": "Terminal launch arguments",
   "settings.providers.title": "エージェント",
   "settings.providers.titleModelUnavailable": "{model}（利用不可）",
   "settings.providers.update": "更新",

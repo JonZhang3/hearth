@@ -12,7 +12,6 @@ import (
 	"time"
 )
 
-//go:generate go run ./cmd/generate
 //go:embed tokens.json
 var tokenData []byte
 

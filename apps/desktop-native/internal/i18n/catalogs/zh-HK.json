@@ -1589,6 +1589,7 @@
   "settings.providers.status.unavailable": "未能使用",
   "settings.providers.systemVariable": "系統變數",
   "settings.providers.targetVariable": "智能體變數",
+  "settings.providers.terminalLaunchArgs": "Terminal launch arguments",
   "settings.providers.title": "智能體",
   "settings.providers.titleModelUnavailable": "{model}（無法使用）",
   "settings.providers.update": "更新",

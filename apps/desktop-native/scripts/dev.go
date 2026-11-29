@@ -16,8 +16,7 @@ import (
 const developmentID = "dev.hearth.native"
 const appName = "Hearth Native.app"
 
-// appIconDir holds the platform icon files shared with the Electron package.
-const appIconDir = "apps/desktop/assets"
+const appIconDir = nativeDir + "/assets"
 
 var stableVersion = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+$`)
 var signingIdentity = regexp.MustCompile(`\b([A-F0-9]{40})\b\s+"Apple Development:[^"]+"`)
@@ -27,14 +26,15 @@ type updateBuild struct {
 }
 
 func desktopVersion(root string) (string, error) {
-	var pkg struct{ Version string }
-	if err := readJSON(filepath.Join(root, "apps/desktop/package.json"), &pkg); err != nil {
+	raw, err := os.ReadFile(filepath.Join(root, nativeDir, "VERSION"))
+	if err != nil {
 		return "", err
 	}
-	if !stableVersion.MatchString(pkg.Version) {
-		return "", errors.New("a stable desktop version is required")
+	version := strings.TrimSpace(string(raw))
+	if !stableVersion.MatchString(version) {
+		return "", errors.New("a stable Native version is required")
 	}
-	return pkg.Version, nil
+	return version, nil
 }
 
 func runDevelopment(root string, args []string) error {
@@ -159,7 +159,7 @@ func buildDevelopment(root, dataRoot string, update *updateBuild) (string, error
 	if err := copyFile(filepath.Join(relay, "manifest.json"), filepath.Join(relayDestination, "manifest.json")); err != nil {
 		return "", err
 	}
-	for _, source := range []string{"third-party/script-discovery-NOTICES.txt", "third-party/animateicons-LICENSE.txt"} {
+	for _, source := range []string{"third-party/script-discovery-NOTICES.txt", "third-party/animateicons-LICENSE.txt", "third-party/NotoSansCJK-OFL.txt"} {
 		if err := copyFile(filepath.Join(root, nativeDir, source), filepath.Join(resources, filepath.Base(source))); err != nil {
 			return "", err
 		}
@@ -177,7 +177,7 @@ func buildDevelopment(root, dataRoot string, update *updateBuild) (string, error
 	if runtime.GOOS == "windows" {
 		// Explorer, the taskbar and MyGo's default window icon read icon
 		// resource 1 from the executable.
-		syso, err := writeWindowsIconResource(root)
+		syso, err := writeWindowsResources(root, version)
 		if err != nil {
 			return "", err
 		}

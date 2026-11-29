@@ -8,7 +8,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/JonZhang3/hearth/packages/plugins"
+	"github.com/JonZhang3/hearth/apps/desktop-native/internal/plugins"
 	"golang.org/x/text/collate"
 	"golang.org/x/text/language"
 )

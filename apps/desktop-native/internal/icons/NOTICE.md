@@ -1,12 +1,27 @@
-# Hugeicons attribution
+# Native icon sources
 
-The vector paths in `hugeicons.json` are extracted from the project's existing
-`@hugeicons/core-free-icons` package, version 4.3.0, authored by Hugeicons and
-declared MIT-licensed in that package's `package.json`.
+The SVG catalog preserves the geometry of Hugeicons Free Stroke Rounded from
+`@hugeicons/core-free-icons` version 4.3.0. Obtain additional free SVGs from
+https://hugeicons.com and keep their original geometry and names.
+GitRebaseIcon, GitFastForwardIcon, CloudPublishIcon, SshPortForwardIcon and
+EmptyInboxIcon are Hearth artwork.
 
-The generator preserves source geometry and copies only icons imported by
-`apps/desktop/src/renderer` or `packages/ui/src`. It removes React-only keys and
-converts attribute names to SVG spelling. Runtime emphasis changes stroke width
-from 1.5 to 2 only when the caller explicitly requests it, matching Hugeicons React.
+Copyright Hugeicons. Used under the MIT License.
 
-Source package: https://www.npmjs.com/package/@hugeicons/core-free-icons
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

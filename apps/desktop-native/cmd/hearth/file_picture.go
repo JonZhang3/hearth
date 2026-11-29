@@ -27,6 +27,9 @@ type filePictureState struct {
 
 // Animated formats and ICO use the system image renderer inside an isolated,
 // network-free document. The native scroll view remains responsible for zoom and pan.
+// A reserved origin lets WebView2 serve large generated documents as resource responses.
+const filePreviewBaseURL = "https://hearth-preview.invalid/"
+
 func pictureDocument(mime string, data []byte) string {
 	switch mime {
 	case "image/gif", "image/apng", "image/vnd.microsoft.icon", "image/x-icon":

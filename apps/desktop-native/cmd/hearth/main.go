@@ -30,6 +30,7 @@ import (
 )
 
 type desktop struct {
+	visiblePDFs                 []*fileView
 	quitRequest                 *desktopQuitRequest
 	closeOperations             int
 	providerHistoryDialog       nativeProviderHistoryDialog
@@ -585,6 +586,15 @@ func worktreeName(w c.Worktree) string {
 	return filepath.Base(w.Path)
 }
 func (d *desktop) render(ctx *n.Context) {
+	previous := d.visiblePDFs
+	d.visiblePDFs = nil
+	defer func() {
+		for _, v := range previous {
+			if !slices.Contains(d.visiblePDFs, v) {
+				v.hideFilePDF()
+			}
+		}
+	}()
 	d.processBrowserEvents()
 	if d.runtimeRecoveryPending && !d.applicationWorkPending() && !d.explorer.autoSave.busy {
 		d.runtimeRecoveryPending = false

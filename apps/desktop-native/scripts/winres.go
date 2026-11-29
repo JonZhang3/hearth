@@ -8,27 +8,29 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
+	"strings"
 )
 
-// writeWindowsIconResource writes Hearth.ico as icon resources into a .syso
+// writeWindowsResources writes the application icon and version into a .syso
 // next to the hearth main package, which the Go linker links into the
 // executable. The caller removes it after the build.
-func writeWindowsIconResource(root string) (string, error) {
+func writeWindowsResources(root, version string) (string, error) {
 	ico, err := os.ReadFile(filepath.Join(root, appIconDir, "Hearth.ico"))
 	if err != nil {
 		return "", err
 	}
-	syso, err := iconResourceObject(ico, runtime.GOARCH)
+	syso, err := windowsResourceObject(ico, version, runtime.GOARCH)
 	if err != nil {
-		return "", fmt.Errorf("Hearth.ico: %w", err)
+		return "", fmt.Errorf("Windows resources: %w", err)
 	}
 	path := filepath.Join(root, nativeDir, "cmd/hearth", "hearth_windows_"+runtime.GOARCH+".syso")
 	return path, os.WriteFile(path, syso, 0644)
 }
 
-// iconResourceObject builds a COFF object whose .rsrc section holds the images
-// of an .ico as RT_ICON 1..n and their directory as RT_GROUP_ICON 1.
-func iconResourceObject(ico []byte, goarch string) ([]byte, error) {
+// windowsResourceObject builds a COFF object whose .rsrc section holds the images
+// of an .ico as RT_ICON 1..n and their directory as RT_GROUP_ICON 1, alongside RT_VERSION 1.
+func windowsResourceObject(ico []byte, version, goarch string) ([]byte, error) {
 	arch, ok := map[string]struct{ machine, relocation uint16 }{
 		"amd64": {0x8664, 0x0003}, // IMAGE_REL_AMD64_ADDR32NB
 		"arm64": {0xAA64, 0x0002}, // IMAGE_REL_ARM64_ADDR32NB
@@ -64,11 +66,15 @@ func iconResourceObject(ico []byte, goarch string) ([]byte, error) {
 	// Resource directories: type -> id -> language, then data entries, then
 	// data. Data entries hold relative virtual addresses, so each needs a
 	// relocation against the section.
-	const rtIcon, rtGroupIcon, langENUS = 3, 14, 0x0409
+	versionInfo, err := windowsVersionInfo(version)
+	if err != nil {
+		return nil, err
+	}
+	const rtIcon, rtGroupIcon, rtVersion, langENUS = 3, 14, 16, 0x0409
 	types := []struct {
 		id    uint32
 		items [][]byte
-	}{{rtIcon, images}, {rtGroupIcon, [][]byte{group.Bytes()}}}
+	}{{rtIcon, images}, {rtGroupIcon, [][]byte{group.Bytes()}}, {rtVersion, [][]byte{versionInfo}}}
 	dirSize := func(n int) int { return 16 + 8*n }
 	size, total := dirSize(len(types)), 0
 	for _, t := range types {
@@ -141,4 +147,37 @@ func iconResourceObject(ico []byte, goarch string) ([]byte, error) {
 	out.Write([]byte{3, 0})               // IMAGE_SYM_CLASS_STATIC, no aux symbols
 	_ = binary.Write(&out, le, uint32(4))
 	return out.Bytes(), nil
+}
+
+// windowsVersionInfo encodes VS_VERSION_INFO and its language-independent
+// VS_FIXEDFILEINFO value, used by GetFileVersionInfo on the linked executable.
+func windowsVersionInfo(version string) ([]byte, error) {
+	parts := strings.Split(version, ".")
+	if len(parts) != 3 {
+		return nil, fmt.Errorf("invalid version %q", version)
+	}
+	var fields [3]uint32
+	for i, part := range parts {
+		n, err := strconv.ParseUint(part, 10, 16)
+		if err != nil {
+			return nil, fmt.Errorf("invalid Windows version %q: %w", version, err)
+		}
+		fields[i] = uint32(n)
+	}
+	ms, ls := fields[0]<<16|fields[1], fields[2]<<16
+	le := binary.LittleEndian
+	data := make([]byte, 6)
+	for _, ch := range "VS_VERSION_INFO\x00" {
+		data = le.AppendUint16(data, uint16(ch))
+	}
+	for len(data)%4 != 0 {
+		data = append(data, 0)
+	}
+	fixed := [...]uint32{0xfeef04bd, 0x10000, ms, ls, ms, ls, 0x3f, 0, 0x40004, 1, 0, 0, 0}
+	for _, v := range fixed {
+		data = le.AppendUint32(data, v)
+	}
+	le.PutUint16(data, uint16(len(data)))
+	le.PutUint16(data[2:], uint16(4*len(fixed)))
+	return data, nil
 }

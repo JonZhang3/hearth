@@ -53,7 +53,7 @@ func runRelay(root string, args []string) error {
 
 func relayBuildID(root string) (string, error) {
 	hash := sha256.New()
-	for _, source := range []string{"internal", nativeDir + "/internal/runtime", nativeDir + "/cmd/hearth-relay", nativeDir + "/scripts/relay.go", "go.mod", "go.sum"} {
+	for _, source := range []string{"internal", nativeDir + "/internal/runtime", nativeDir + "/internal/plugins", nativeDir + "/cmd/hearth-relay", nativeDir + "/scripts/relay.go", "go.mod", "go.sum"} {
 		err := filepath.WalkDir(filepath.Join(root, source), func(path string, entry fs.DirEntry, err error) error {
 			if err != nil {
 				return err

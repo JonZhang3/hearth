@@ -113,16 +113,17 @@ cd -P . && golangci-lint run --new-from-merge-base=origin/master ./...
 `golangci-lint fmt` applies the configured Go formatting.
 The Go toolchain and target platform determine which platform files are checked.
 
-Regenerate native language catalogs from the original desktop catalogs:
+Native owns its release version in `VERSION` and the packaging icons in `assets/`.
+Regenerate the typed ICU accessors and the UI icon catalog from their Native sources:
 
 ```sh
-go generate ./apps/desktop-native/internal/i18n
-go generate ./apps/desktop-native/internal/design
-go generate ./apps/desktop-native/internal/icons
+go generate ./apps/desktop-native/internal/i18n ./apps/desktop-native/internal/icons
 ```
 
-The design generator reads the original CSS and locally installed Tailwind tokens.
-Generated tokens are embedded in the Go binary; no Node.js is needed at runtime.
+The five ICU catalogs, local SVGs and resolved design tokens and palettes under
+`internal/design` are source assets. Resource generation works offline with the
+Go dependencies installed. The MyGo PDF reader renders authorized file bytes
+with Cera; other web surfaces still use their platform browser engines.
 
 Native Chat parses Markdown directly in Go using Goldmark. Local Runtime and SSH
 Relay discover project commands with the same Go scanner.
@@ -136,7 +137,7 @@ Maintain file type mappings and light and dark colors in
 upstream licenses under [`internal/fileicons/svg/`](internal/fileicons/svg/).
 Go embeds these resources directly.
 
-Maintain bundled plugins in [`packages/plugins/`](../../packages/plugins/).
+Maintain bundled plugins in [`internal/plugins/`](internal/plugins/).
 Go embeds the selected plugin manifests, icons and Skill files directly.
 
 Run `go run ./apps/desktop-native/scripts relay --all` to build the six SSH Relay
