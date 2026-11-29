@@ -39,9 +39,11 @@ type CommandOptions struct {
 	Disabled, Loop, NoFilter         bool
 	// NoInput drops the search field for a short fixed list. An invisible
 	// focus owner keeps arrow, Home/End and Enter navigation.
-	NoInput                            bool
-	PreferFirstResult                  bool
-	MinHeight, MaxHeight               float32
+	NoInput              bool
+	PreferFirstResult    bool
+	MinHeight, MaxHeight float32
+	// GroupView builds a named group when its stable key differs from its visible heading.
+	GroupView                          func(*n.Context, string) n.Element
 	StartContent                       func()
 	BeforeInput, BeforeList, AfterList func()
 	Filter                             func(value, query string, keywords []string) float64
@@ -178,8 +180,12 @@ func (t *Theme) Command(ctx *n.Context, state *CommandState, query *string, item
 					return
 				}
 				var selectedRow n.Element
+				groupView := o.GroupView
+				if groupView == nil {
+					groupView = t.CommandGroup
+				}
 				for _, group := range groups {
-					t.CommandGroup(ctx.Key(group), group).Children(func() {
+					groupView(ctx.Key(group), group).Children(func() {
 						for _, row := range visible {
 							item := row.item
 							if item.Group != group {

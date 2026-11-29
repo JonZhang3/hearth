@@ -2,7 +2,6 @@ package main
 
 import (
 	"path/filepath"
-	"strings"
 
 	"github.com/JonZhang3/hearth/apps/desktop-native/internal/icons"
 	u "github.com/JonZhang3/hearth/apps/desktop-native/internal/ui"
@@ -66,23 +65,26 @@ const composerNarrowWidth = 620
 // composerNarrowWidth; an unmeasured one is not narrow.
 func composerNarrow(width float32) bool { return width > 0 && width < composerNarrowWidth }
 
-// chatContextChip is a borderless picker trigger; a locked one reads as text.
-// textWidth caps the name; zero shows the icon alone with the name as tooltip.
-func (d *desktop) chatContextChip(ctx *n.Context, key, label string, editable, open bool, icon func(), text string, textWidth float32) n.Element {
-	t := d.theme
-	chip := d.composerChip(ctx, key, label, editable, open).HasPopup(n.PopupDialog).Expanded(open)
+// chatContextChip keeps the Worktree and its checked-out branch in one picker.
+func (d *desktop) chatContextChip(ctx *n.Context, o chatContextPickerOptions, editable, open bool) n.Element {
+	chip := d.composerChip(ctx, o.key, o.label+" · "+o.value(), editable, open).HasPopup(n.PopupDialog).Expanded(open)
 	chip.Children(func() {
-		icon()
-		if textWidth > 0 {
-			n.Text(ctx, text).MinWidth(0).MaxWidth(textWidth).SingleLine()
+		o.icon()
+		if o.textWidth > 0 {
+			names := n.Row(ctx).MinWidth(0).MaxWidth(o.textWidth).Gap(4).AlignItems(n.Center)
+			names.Children(func() {
+				n.Text(ctx, o.text).MinWidth(0).SingleLine()
+				if o.branch != "" {
+					n.Text(ctx, "/").Shrink(0).TextColor(d.theme.Tokens.Color("faint-foreground")).AccessHidden(true)
+					n.Icon(ctx, icons.Get("GitBranchIcon", false)).Size(14, 14).Shrink(0).AccessHidden(true)
+					n.Text(ctx, o.branch).MinWidth(0).SingleLine()
+				}
+			})
 		}
 		if editable {
 			n.Icon(ctx, icons.Get("ArrowDown01Icon", false)).Size(14, 14).Shrink(0)
 		}
 	})
-	if textWidth == 0 && editable {
-		t.Tooltip(ctx, chip, text)
-	}
 	return chip
 }
 
@@ -126,12 +128,19 @@ func (d *desktop) composerChip(ctx *n.Context, key, label string, enabled, open 
 // chatContextPickerOptions describe one of the Composer's context pickers:
 // its chip, the popup width and what choosing an item does.
 type chatContextPickerOptions struct {
-	key, label string
-	icon       func()
-	text       string
-	textWidth  float32
-	width      float32
-	choose     func(id string)
+	key, label   string
+	icon         func()
+	text, branch string
+	textWidth    float32
+	width        float32
+	choose       func(id string)
+}
+
+func (o chatContextPickerOptions) value() string {
+	if o.branch != "" {
+		return o.text + " / " + o.branch
+	}
+	return o.text
 }
 
 // chatContextPicker is a chip that opens a searchable list above the
@@ -144,9 +153,11 @@ func (d *desktop) chatContextPicker(ctx *n.Context, view *chatView, editable boo
 		state.open = false
 	}
 	anchor.Children(func() {
-		chip := d.chatContextChip(ctx, o.key, o.label, editable, state.open, o.icon, o.text, o.textWidth)
+		chip := d.chatContextChip(ctx, o, editable, state.open)
 		if !editable && view.context.reason != "" {
-			t.Tooltip(ctx, chip, view.context.reason)
+			t.Tooltip(ctx, chip, o.value()+"\n"+view.context.reason)
+		} else if o.textWidth == 0 || o.branch != "" {
+			t.Tooltip(ctx, chip, o.value())
 		}
 		if editable && chip.Clicked() {
 			state.open, state.query = !state.open, ""
@@ -214,12 +225,15 @@ func (d *desktop) chatProjectPicker(ctx *n.Context, view *chatView, project c.Pr
 func (d *desktop) chatWorktreePicker(ctx *n.Context, view *chatView, project c.ProjectWithWorktrees, worktree c.Worktree, editable bool, textWidth float32) {
 	t, tr := d.theme, d.tr
 	icon := "GitBranchIcon"
+	worktreeIcon, branch := "FolderGitTwoIcon", ""
 	if project.Project.VCS != "git" {
-		icon = "Folder01Icon"
+		icon, worktreeIcon = "Folder01Icon", "Folder01Icon"
+	} else if worktree.Branch != nil {
+		branch = *worktree.Branch
 	}
 	d.chatContextPicker(ctx, view, editable, chatContextPickerOptions{
-		key: "worktree", label: tr.ChatChooseWorktree(), text: chatWorktreeLabel(worktree), textWidth: textWidth, width: 320,
-		icon: func() { n.Icon(ctx, icons.Get(icon, false)).Size(16, 16).Shrink(0) },
+		key: "worktree", label: tr.ChatChooseWorktree(), text: worktreeName(worktree), branch: branch, textWidth: textWidth, width: 420,
+		icon: func() { n.Icon(ctx, icons.Get(worktreeIcon, false)).Size(16, 16).Shrink(0) },
 		choose: func(id string) {
 			if id != worktree.ID {
 				view.context.choose(id)
@@ -227,46 +241,57 @@ func (d *desktop) chatWorktreePicker(ctx *n.Context, view *chatView, project c.P
 		},
 	}, func(state *composerContextPicker) string {
 		items := []u.CommandItem{}
+		type groupHeader struct{ name, path string }
+		groups := make(map[string]groupHeader)
 		for _, w := range project.Worktrees {
 			if w.Availability != "available" {
 				continue
 			}
-			name, branch := worktreeName(w), ""
-			if w.Branch != nil {
-				branch = *w.Branch
-			}
-			// Rows read like branches, as people look for them; the second
-			// line always says whose checkout it is, because a Worktree's name
-			// need not match its branch.
-			title := branch
-			if title == "" {
-				title = name
-			}
-			details := []string{tr.NavigationReferenceWorktree(name)}
-			if w.IsMainWorktree {
-				details[0] = tr.ProjectSettingsMainWorktree()
+			name, path := worktreeName(w), worktreeDisplayPath(project, w)
+			groups[w.ID] = groupHeader{name, path}
+			title := name
+			if w.Branch != nil && *w.Branch != "" {
+				title = *w.Branch
+			} else if project.Project.VCS == "git" && w.Head != nil && *w.Head != "" {
+				title = tr.SourceControlDetachedHead()
 			}
 			badge, status := "", ""
 			if binding := worktreeBinding(project, w); binding != nil && binding.Host.ConnectionProfileID != nil {
 				badge = "remote"
 				status = d.sshAuth.connections[*binding.Host.ConnectionProfileID].Status
-				details = append(details, "SSH · "+d.worktreeSSHStatusLabel(status))
 			}
 			current := w.ID == worktree.ID
-			items = append(items, u.CommandItem{ID: w.ID, Value: title + " " + name, Label: title, Content: func() {
-				d.sidebarBadgedIcon(ctx, func() n.Element { return n.Icon(ctx, icons.Get(icon, false)).Size(16, 16) }, badge, status)
-				n.Column(ctx).Grow(1).MinWidth(0).Children(func() {
-					n.Text(ctx, title).MinWidth(0).SingleLine()
-					n.Text(ctx, strings.Join(details, " · ")).MinWidth(0).SingleLine().
-						FontSize(t.CaptionFontSize()).TextColor(t.Tokens.Color("muted-foreground"))
+			items = append(items, u.CommandItem{ID: w.ID, Group: w.ID, Value: title, Keywords: []string{name, path, w.Path}, Label: title, Content: func() {
+				// Align the branch icon with the Worktree name while keeping the whole row clickable.
+				n.Box(ctx).Margin(0, 0, 0, 18).Shrink(0).Children(func() {
+					d.sidebarBadgedIcon(ctx, func() n.Element { return n.Icon(ctx, icons.Get(icon, false)) }, badge, status)
 				})
+				n.Text(ctx, title).Grow(1).MinWidth(0).SingleLine()
+				if badge == "remote" {
+					n.Text(ctx, "SSH · "+d.worktreeSSHStatusLabel(status)).FontSize(t.CaptionFontSize()).TextColor(t.Tokens.Color("muted-foreground"))
+				}
 				if current {
 					n.Icon(ctx, icons.Get("Tick02Icon", false)).Size(16, 16).Shrink(0)
 				}
 			}})
 		}
 		return t.Command(ctx, &state.command, &state.query, items, u.CommandOptions{
-			Label: tr.ChatChooseWorktree(), Placeholder: tr.ChatSearchWorktrees(), Empty: tr.ChatNoWorktrees(), Inline: true, Loop: true, MaxHeight: 280,
+			Label: tr.ChatChooseWorktree(), Placeholder: tr.ChatSearchWorktrees(), Empty: tr.ChatNoWorktrees(), Inline: true, Loop: true, MaxHeight: 320,
+			GroupView: func(ctx *n.Context, id string) n.Element {
+				info := groups[id]
+				label := info.name + " · " + info.path
+				group := t.CommandGroup(ctx, "").Label(label)
+				group.Children(func() {
+					header := n.Row(ctx).FillWidth().AlignItems(n.Center).Gap(8).Padding(6, 8).FontSize(t.CaptionFontSize())
+					header.Children(func() {
+						n.Icon(ctx, icons.Get(worktreeIcon, false)).Size(14, 14).Shrink(0).AccessHidden(true)
+						n.Text(ctx, info.name).MinWidth(0).SingleLine().FontWeight(500)
+						n.Text(ctx, info.path).MinWidth(0).SingleLine().TextColor(t.Tokens.Color("muted-foreground"))
+					})
+					t.Tooltip(ctx, header, label)
+				})
+				return group
+			},
 			AfterList: func() {
 				if project.Project.VCS != "git" {
 					return
@@ -285,16 +310,6 @@ func (d *desktop) chatWorktreePicker(ctx *n.Context, view *chatView, project c.P
 			},
 		})
 	})
-}
-
-// chatWorktreeLabel names a Worktree by its display name and, when the two
-// differ, the branch it has checked out.
-func chatWorktreeLabel(w c.Worktree) string {
-	name := worktreeName(w)
-	if w.Branch != nil && *w.Branch != "" && *w.Branch != name {
-		return name + " · " + *w.Branch
-	}
-	return name
 }
 
 // popoverFooterAction is an action pinned under a picker's list, set apart by
