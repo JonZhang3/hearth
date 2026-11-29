@@ -442,6 +442,8 @@ func (d *desktop) chatTimeline(ctx *n.Context, view *chatView, detailsWidth, com
 			}
 			if index == len(rows)-1 {
 				bottom = 24
+			} else if item.liveProcess && rows[index+1].liveProcess {
+				bottom = chatProcessGap
 			}
 			surface := n.Column(ctx).FillWidth().MaxWidth(chatColumnMaxWidth).AlignSelf(n.Center).Padding(top, 20, bottom, 20)
 			view.minimap.highlight(ctx, surface, item.id, row.Index, &view.timeline, t.Tokens.Color("accent"))

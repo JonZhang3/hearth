@@ -13,15 +13,19 @@ import (
 	n "github.com/egoist/mygo/ui"
 )
 
+// Use the same separation for adjacent process items in the live timeline
+// and inside the completed turn disclosure.
+const chatProcessGap = 4
+
 type chatTurnRow struct {
-	id, kind                     string
-	changesTurn, changesRevision string
-	entry                        *chatTimelineEntry
-	members                      []chatTurnRow
-	start                        time.Time
-	duration                     time.Duration
-	timed                        bool
-	preview, progress            bool
+	id, kind                       string
+	changesTurn, changesRevision   string
+	entry                          *chatTimelineEntry
+	members                        []chatTurnRow
+	start                          time.Time
+	duration                       time.Duration
+	timed                          bool
+	preview, progress, liveProcess bool
 }
 
 func (e chatTimelineEntry) turnID() string {
@@ -273,7 +277,7 @@ func projectChatTurnRows(snapshot *c.ChatThreadSnapshot, entries []chatTimelineE
 		}
 		if running {
 			at, _ := time.Parse(time.RFC3339Nano, start)
-			latestHeader = chatTurnRow{id: "turn:" + active, kind: "working", start: at}
+			latestHeader = chatTurnRow{id: "turn:" + active, kind: "working", start: at, liveProcess: true}
 		} else if _, exists := first[active]; !exists && latest.CompletedAt != nil && (latest.State != "failed" || latest.StartedAt != nil) {
 			if _, stopped := stops[active]; !stopped {
 				latestHeader = chatCompletedTurnRow(active, start, *latest.CompletedAt)
@@ -284,8 +288,10 @@ func projectChatTurnRows(snapshot *c.ChatThreadSnapshot, entries []chatTimelineE
 		if i == headerIndex && latestHeader.kind != "" {
 			result = append(result, latestHeader)
 		}
-		if row.kind == "tools" && running && row.entry.turnID() == active {
-			row.preview = true
+		if running && row.entry.turnID() == active {
+			row.preview = row.kind == "tools"
+			msg := row.entry.message
+			row.liveProcess = row.preview || row.entry.reasoning() || msg != nil && msg.Role == "assistant" && msg.Phase == "commentary"
 		}
 		if fold, exists := folds[i]; exists {
 			result = append(result, fold)
@@ -333,7 +339,7 @@ func projectChatTurnRows(snapshot *c.ChatThreadSnapshot, entries []chatTimelineE
 			} else if waiting {
 				kind = "waiting"
 			}
-			result = append(result, chatTurnRow{id: "thinking:" + active, kind: kind})
+			result = append(result, chatTurnRow{id: "thinking:" + active, kind: kind, liveProcess: true})
 		}
 	}
 	return placeChatTurnProgress(result, activeTaskTurn, revisions)
@@ -486,7 +492,7 @@ func (d *desktop) renderChatTurnRow(ctx *n.Context, view *chatView, row chatTurn
 		case "waiting":
 			label = tr.ChatWaitingForAgents()
 		}
-		n.Row(ctx).Height(32).AlignItems(n.Center).Children(func() {
+		n.Row(ctx).Children(func() {
 			t.ThinkingShimmer(ctx, label).Role(n.RoleStatus)
 		})
 	case "tools":
@@ -523,7 +529,7 @@ func (d *desktop) renderChatTurnRow(ctx *n.Context, view *chatView, row chatTurn
 		}
 		d.chatProcessDisclosure(ctx, view, row.id, label, true, len(row.members) > 0, preserveScroll, func() {
 			for _, member := range row.members {
-				n.Column(ctx.Key(member.id)).FillWidth().Padding(2, 0).Children(func() { d.renderChatTurnRow(ctx, view, member, nil, preserveScroll) })
+				n.Column(ctx.Key(member.id)).FillWidth().Padding(chatProcessGap/2, 0).Children(func() { d.renderChatTurnRow(ctx, view, member, nil, preserveScroll) })
 			}
 		})
 
