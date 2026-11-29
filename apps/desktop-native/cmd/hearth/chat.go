@@ -21,10 +21,8 @@ import (
 )
 
 type chatWorktreeState struct {
-	// frameWidth and composerHeight are the Chat area's last measured width
-	// and Composer height; a newly presented Chat lays out with them before
-	// its own frame is measured.
-	frameWidth, composerHeight float32
+	// Use the last Chat area width until the new frame is measured.
+	frameWidth float32
 	// unbound configures the Composer shown before any Project exists;
 	// unboundDefault is the default Chat model from Settings it starts with.
 	unbound                                         *chatView
@@ -93,6 +91,7 @@ type chatView struct {
 	messageEdit                messageEditState
 	attachmentPreview          chatAttachmentPreview
 	configuration              chatConfigurationState
+	composerHeight             float32 // Last measured overlay height for this Chat.
 	composerMenu               chatComposerMenuState
 	composerRich               chatComposerRich
 	messageCopied              map[string]time.Time
@@ -1208,9 +1207,6 @@ func (d *desktop) chatContent(ctx *n.Context, tab *c.ChatTab) {
 	}
 	frame.Children(func() {
 		detailsPresence, detailsWidth := d.chatDetailsLayout(ctx, frame, view, tab.WorktreeID)
-		// Like the width, a newly presented Chat starts from the Composer
-		// height last measured, so its transcript does not jump once measured.
-		composerHeight := n.Local(frame, "composer-height", func() float32 { return d.chat.composerHeight })
 		readOnly := view.snapshot.Execution.TranscriptOnly()
 		if view.sessionAccessResolving() || view.sessionAccessStale && view.sessionAccessInspectable() {
 			d.inspectChatSessionAccess(view)
@@ -1258,26 +1254,30 @@ func (d *desktop) chatContent(ctx *n.Context, tab *c.ChatTab) {
 		if laneWidth := frame.LayoutBounds().W - detailsWidth; laneWidth > 0 && laneWidth < 560 {
 			gutter = 12
 		}
-		if !readOnly && view.sessionAccess != "occupied" && view.emptyTimeline() {
-			n.Column(ctx).Absolute().Top(0).Left(0).Right(detailsWidth).Bottom(*composerHeight).
+		empty := !readOnly && view.sessionAccess != "occupied" && view.emptyTimeline()
+		if empty {
+			// Lay out the landing controls and Composer together so the very first
+			// frame centers the controls above the actual Composer.
+			n.Column(ctx).FillWidth().Grow(1).Padding(0, detailsWidth, 0, 0).
 				MinHeight(0).Center().Gap(24).Children(func() {
 				d.chatLandingLogo(ctx.Key(tab.ThreadID))
 				d.worktreeTitlePicker(ctx, &view.worktreeTitle, nil, false, "")
 			})
 		} else {
-			d.chatTimeline(ctx, view, detailsWidth, *composerHeight, gutter)
+			d.chatTimeline(ctx, view, detailsWidth, view.composerHeight, gutter)
 		}
 		// The timeline fades through the top padding and is hidden below it.
-		lane := n.Column(ctx).Key("composer-lane").Absolute().Left(0).Right(detailsWidth).Bottom(0).
-			Padding(chatComposerFade, gutter, 2, gutter).AlignItems(n.Center).PassThrough()
+		lane := n.Column(ctx).Key("composer-lane").AlignItems(n.Center).PassThrough()
+		if empty {
+			lane.FillWidth().Shrink(0).Padding(chatComposerFade, gutter+detailsWidth, 2, gutter)
+		} else {
+			lane.Absolute().Left(0).Right(detailsWidth).Bottom(0).Padding(chatComposerFade, gutter, 2, gutter)
+		}
 		lane.Draw(func(_ *n.Painter, bounds n.Rect) {
 			// Reserve the laid-out overlay height inside the scroll content,
 			// including when an approval, banner or draft changes that height.
-			if bounds.H > 0 {
-				d.chat.composerHeight = bounds.H
-			}
-			if *composerHeight != bounds.H {
-				*composerHeight = bounds.H
+			if bounds.H > 0 && view.composerHeight != bounds.H {
+				view.composerHeight = bounds.H
 				d.window.Invalidate()
 			}
 		})

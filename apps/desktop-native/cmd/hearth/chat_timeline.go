@@ -100,14 +100,52 @@ func (view *chatView) timelineProjection() *chatTimelineProjection {
 	return p
 }
 
-var chatFollowAnimation = n.Animation{Duration: 150 * time.Millisecond, Ease: n.CubicBezier(.16, 1, .3, 1)}
+// Streaming can add several lines in one layout. A critically damped spring
+// carries the current scroll velocity into each new end position.
+var chatFollowAnimation = n.Animation{Spring: n.SpringOptions{Duration: 800 * time.Millisecond, Precision: .1}}
+
+// Ignore an isolated stall when advancing an animation, but count subsequent
+// slow frames at their actual cadence, up to 100 ms of progress per frame.
+type chatScrollClock struct {
+	frame, resumed time.Time
+	interval       time.Duration
+}
+
+func (c *chatScrollClock) advance(now time.Time) time.Duration {
+	delta := now.Sub(c.frame)
+	if c.frame.IsZero() {
+		delta = 0
+	}
+	if delta <= 0 {
+		c.frame = now
+		return 0
+	}
+	stalled := delta >= 100*time.Millisecond && delta >= 2*c.interval
+	c.frame, c.interval = now, delta
+	if stalled {
+		c.resumed = now
+		return 0
+	}
+	return min(delta, 100*time.Millisecond)
+}
+
+// Keep small adjustments gentle. For a large backlog, close a fraction of
+// the remaining distance per second, easing back up to speed after a stall.
+func (c *chatScrollClock) followLimit(gap float64) float64 {
+	ramp := 1.0
+	if !c.resumed.IsZero() {
+		ramp = min(1, c.frame.Sub(c.resumed).Seconds()/.25)
+	}
+	scale := max(1, min(c.interval, 100*time.Millisecond).Seconds()*60)
+	return 3 + ramp*(max(3, gap/12)*scale-3)
+}
 
 type chatSendScroll struct {
-	start                   time.Time
-	distance                float64
 	positioned, interrupted bool
 	handedOff               bool
-	followFrame             time.Time
+	started                 bool
+	elapsed                 time.Duration
+	distance                float64
 }
 
 func (v *chatView) beginSendScroll(id string) {
@@ -118,47 +156,40 @@ func (v *chatView) beginSendScroll(id string) {
 
 // Position the submitted row itself: changing tool and reply heights below it
 // must not move it while the trailing spacer still fills the viewport.
-func (v *chatView) positionSend(ctx *n.Context, index, end int, height, padding float32) {
+func (v *chatView) positionSend(ctx *n.Context, index, end int, height, padding float32, delta time.Duration, limit float64) {
 	m, list := &v.sendScroll, &v.timeline
 	if m.interrupted {
-		return
-	}
-	now := ctx.Now()
-	if m.positioned {
-		if padding > 0 {
-			m.handedOff = false
-			m.followFrame = time.Time{}
-			list.ScrollTo(index, n.Start)
-		} else if !m.handedOff {
-			// A final measurement can use up the spacer before MyGo considers
-			// the list at its end. Catch up from the current reading offset.
-			row, inset, _ := list.ScrollAnchor()
-			gap := list.RowsHeight(row, end) - inset - float64(height)
-			if gap <= 1 || ctx.Preferences().ReduceMotion {
-				list.ScrollToEnd()
-				m.handedOff = true
-				return
-			}
-			elapsed := now.Sub(m.followFrame)
-			if m.followFrame.IsZero() {
-				elapsed = time.Second / 60
-			}
-			m.followFrame = now
-			step := max(1, gap*-math.Expm1(-float64(elapsed)/float64(70*time.Millisecond)))
-			scrollChatOffset(list, end, list.RowsHeight(0, row)+inset+step)
+		if padding == 0 {
+			m.handedOff = true
 			ctx.AnimationFrame()
 		}
 		return
 	}
-	if m.start.IsZero() {
-		row, inset, ready := list.ScrollAnchor()
-		m.start = now
-		if ready {
-			m.distance = max(0, list.RowsHeight(row, index)-inset)
-		}
+	row, inset, ready := list.ScrollAnchor()
+	if !ready {
+		ctx.AnimationFrame()
+		return
 	}
-	progress := float64(now.Sub(m.start)) / float64(300*time.Millisecond)
-	if progress >= 1 || m.distance < .5 || ctx.Preferences().ReduceMotion {
+	current := list.RowsHeight(0, row) + inset
+	anchor := list.RowsHeight(0, index)
+	if !m.started {
+		m.started = true
+		m.distance = max(0, anchor-current)
+		delta = 0
+	}
+	if !m.positioned {
+		m.elapsed += delta
+		left := max(0, 1-float64(m.elapsed)/float64(300*time.Millisecond))
+		offset := m.distance * left * left * left
+		if offset > .5 && !ctx.Preferences().ReduceMotion {
+			if offset <= float64(height) {
+				list.PreserveRowTop(index, offset)
+			} else {
+				scrollChatOffset(list, index, max(0, anchor-offset))
+			}
+			ctx.AnimationFrame()
+			return
+		}
 		m.positioned = true
 		list.ScrollTo(index, n.Start)
 		if padding == 0 {
@@ -166,14 +197,20 @@ func (v *chatView) positionSend(ctx *n.Context, index, end int, height, padding 
 		}
 		return
 	}
-	left := 1 - progress
-	offset := m.distance * left * left * left
-	if offset <= float64(height) {
-		list.PreserveRowTop(index, offset)
+	if padding > 0 {
+		list.ScrollTo(index, n.Start)
+		return
+	}
+
+	// A measurement may use up the spacer while the end is still below the
+	// viewport. Continue from the last layout rather than elapsed wall time.
+	gap := list.RowsHeight(0, end) - float64(height) - current
+	if gap <= 1 || ctx.Preferences().ReduceMotion {
+		list.ScrollToEnd()
+		m.handedOff = true
 	} else {
-		// A send from deep history must still build only the visible rows.
-		target := max(0, list.RowsHeight(0, index)-offset)
-		scrollChatOffset(list, index, target)
+		step := limit * min(1, delta.Seconds()*60)
+		scrollChatOffset(list, end, current+min(step, gap))
 	}
 	ctx.AnimationFrame()
 }
@@ -239,13 +276,12 @@ func (d *desktop) chatTimeline(ctx *n.Context, view *chatView, detailsWidth, com
 	t, tr := d.theme, d.tr
 	projection := view.timelineProjection()
 	rows, footers, historyRows := projection.rows, projection.footers, projection.historyRows
-	anchored := view.sendAnchor != ""
 	// The spacer positions a short turn; the list owns following and manual scrolling.
 	view.timeline.FollowEnd = true
-	view.timeline.FollowAnimation = &chatFollowAnimation
 	frame := ctx.Now()
 	view.markdownFrame = frame
-	n.Box(ctx).Key("timeline").Fill().MinHeight(0).OnUnmount(func() {
+	viewport := n.Box(ctx).Key("timeline").Fill().MinHeight(0)
+	viewport.OnUnmount(func() {
 		if view.markdownFrame.Equal(frame) {
 			view.clearChatMarkdown()
 			view.timeline.Key = nil // Release the row slice captured by ItemKey.
@@ -253,25 +289,10 @@ func (d *desktop) chatTimeline(ctx *n.Context, view *chatView, detailsWidth, com
 		}
 	}).Children(func() {
 		rowCount := len(rows) + historyRows
-		// The viewport owns the scrollbar; the insets only reserve room for
-		// conversation content beside the Details and above the Composer.
-		list := n.List(ctx, &view.timeline, rowCount+1).Fill().MinHeight(0).
-			Padding(0, detailsWidth, composerHeight, 0).ItemKey(func(i int) any {
-			if i < historyRows {
-				return "earlier"
-			}
-			if i == rowCount {
-				return "send-padding"
-			}
-			return rows[i-historyRows].id
-		})
-		height := max(0, list.LayoutBounds().H-composerHeight)
+		bounds := viewport.LayoutBounds()
+		height := max(0, bounds.H-composerHeight)
 		anchorIndex := -1
-		if anchored {
-			// MyGo handles scrollbar presses before dispatching list input.
-			if list.PressedInside() {
-				view.sendScroll.interrupted = true
-			}
+		if view.sendAnchor != "" {
 			if projection.anchorID != view.sendAnchor {
 				projection.anchorID = view.sendAnchor
 				key := "message:" + view.sendAnchor
@@ -287,6 +308,73 @@ func (d *desktop) chatTimeline(ctx *n.Context, view *chatView, detailsWidth, com
 				anchorIndex = projection.anchorIndex + historyRows
 			}
 		}
+		// Once this turn fits again, restore the space below it unless the
+		// reader took control. Keep the actual reply last while it overflows.
+		if anchorIndex >= 0 && view.sendScroll.handedOff && !view.sendScroll.interrupted &&
+			view.timeline.AtEnd() && view.timeline.RowsHeight(anchorIndex, rowCount) < float64(height) {
+			view.sendScroll.handedOff = false
+		}
+		anchored := view.sendAnchor != "" && !view.sendScroll.handedOff
+		if !anchored {
+			anchorIndex = -1
+		}
+		// MyGo animates changes relative to the last row. Once the send
+		// anchor releases, the growing reply must be the actual list end.
+		listCount := rowCount
+		if anchored {
+			listCount++
+		}
+		// The viewport owns the scrollbar; the insets only reserve room for
+		// conversation content beside the Details and above the Composer.
+		list := n.List(ctx, &view.timeline, listCount).Fill().MinHeight(0).
+			Padding(0, detailsWidth, composerHeight, 0).ItemKey(func(i int) any {
+			if i < historyRows {
+				return "earlier"
+			}
+			if i == rowCount {
+				return "send-padding"
+			}
+			return rows[i-historyRows].id
+		})
+		// Restoring a transcript can remeasure long Markdown rows over several
+		// frames. A running turn needs a baseline at its restored position
+		// before the next snapshot can append text.
+		type followState struct {
+			snapshot      *c.ChatThreadSnapshot
+			width, height float32
+			live          bool
+		}
+		follow := n.Local(list, "stream-follow", func() followState {
+			return followState{snapshot: projection.snapshot, height: -1}
+		})
+		clock := n.Local(list, "scroll-clock", func() chatScrollClock { return chatScrollClock{} })
+		delta := clock.advance(frame)
+		var endGap float64
+		if row, inset, ready := view.timeline.ScrollAnchor(); ready && height > 0 {
+			endGap = max(0, view.timeline.RowsHeight(row, listCount)-inset-float64(height))
+		}
+		updated := follow.snapshot != projection.snapshot
+		active := view.sending || projection.snapshot.Thread.Status == "running"
+		if active {
+			follow.live = true
+		} else if !updated && (endGap <= 1 || !view.timeline.AtEnd()) {
+			follow.live = false
+		}
+		// A resized viewport must expose the bottom immediately, even if a
+		// stream is still active or its last movement is settling.
+		view.timeline.FollowAnimation = nil
+		if follow.live {
+			if follow.width != bounds.W-detailsWidth || follow.height != height {
+				ctx.AnimationFrame()
+			} else if height > 0 {
+				view.timeline.FollowAnimation = &chatFollowAnimation
+			}
+		}
+		follow.snapshot, follow.width, follow.height = projection.snapshot, bounds.W-detailsWidth, height
+		if anchored && list.PressedInside() {
+			view.sendScroll.interrupted = true
+		}
+		view.timeline.FollowMaxStep = clock.followLimit(endGap)
 		padding := float32(0)
 		if anchorIndex >= 0 && height > 0 {
 			// A row that just came below the anchor has only an estimated
@@ -320,7 +408,7 @@ func (d *desktop) chatTimeline(ctx *n.Context, view *chatView, detailsWidth, com
 				// end-following once the rows fill the view.
 				view.timeline.FollowEnd = false
 			}
-			view.positionSend(ctx, anchorIndex, rowCount, height, padding)
+			view.positionSend(ctx, anchorIndex, rowCount, height, padding, delta, view.timeline.FollowMaxStep)
 		} else if anchorIndex >= 0 && !view.sendScroll.interrupted {
 			// Not laid out yet: nothing to follow before the anchor is placed.
 			view.timeline.FollowEnd = false
@@ -382,8 +470,8 @@ func (d *desktop) chatTimeline(ctx *n.Context, view *chatView, detailsWidth, com
 			d.loadEarlierChat(view)
 		}
 		chatTimelineFade(ctx, &view.timeline, height, composerHeight, detailsWidth, gutter, t.Tokens.Color("background"))
-		d.chatTimelineMinimap(ctx, view, projection, list.LayoutBounds().W, height, detailsWidth)
-		if first > last || view.timeline.AtEnd() || anchored && !view.sendScroll.positioned && !view.sendScroll.interrupted {
+		d.chatTimelineMinimap(ctx, view, projection, listCount, list.LayoutBounds().W, height, detailsWidth)
+		if listCount == 0 || first > last || (view.timeline.AtEnd() && endGap <= 1) || anchored && !view.sendScroll.positioned && !view.sendScroll.interrupted {
 			return
 		}
 		n.Box(ctx).Absolute().Bottom(composerHeight + 12).Left(0).Right(detailsWidth).Center().PassThrough().Children(func() {
@@ -405,7 +493,7 @@ func (d *desktop) chatTimeline(ctx *n.Context, view *chatView, detailsWidth, com
 					return false
 				}
 				view.noteTimelineInput(event)
-				if chatTimelineScrollTo(&view.timeline, rowCount+1, height, view.timeline.RowsHeight(0, row)+inset+float64(event.DY)) && event.DY > 0 {
+				if chatTimelineScrollTo(&view.timeline, listCount, height, view.timeline.RowsHeight(0, row)+inset+float64(event.DY)) && event.DY > 0 {
 					// Reaching the end follows it again, as wheeling the
 					// List itself there does.
 					view.timeline.ScrollToEnd()

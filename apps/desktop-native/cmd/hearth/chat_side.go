@@ -244,21 +244,20 @@ func (d *desktop) sideChatContent(ctx *n.Context, tab *c.SideChatTab) {
 	view.context = chatComposerContext{reason: tr.ChatContextLocked()}
 	frame.Children(func() {
 		body := n.Box(ctx).Key("side-body").FillWidth().Grow(1).MinHeight(0)
-		composerHeight := n.Local(body, "composer-height", func() float32 { return 0 })
 		const gutter = 12
 		body.Children(func() {
 			if view.emptyTimeline() {
-				n.Column(ctx).Absolute().Top(0).Left(0).Right(0).Bottom(*composerHeight).Center().Padding(24).Children(func() {
+				n.Column(ctx).Absolute().Top(0).Left(0).Right(0).Bottom(view.composerHeight).Center().Padding(24).Children(func() {
 					n.Text(ctx, tr.ChatSideEmpty()).Wrap().TextAlign(n.Center).TextColor(t.Tokens.Color("muted-foreground"))
 				})
 			} else {
-				d.chatTimeline(ctx, view, 0, *composerHeight, gutter)
+				d.chatTimeline(ctx, view, 0, view.composerHeight, gutter)
 			}
 			lane := n.Column(ctx).Key("composer-lane").Absolute().Left(0).Right(0).Bottom(0).
 				Padding(chatComposerFade, gutter, 2, gutter).AlignItems(n.Center).PassThrough()
 			lane.Draw(func(_ *n.Painter, bounds n.Rect) {
-				if *composerHeight != bounds.H {
-					*composerHeight = bounds.H
+				if bounds.H > 0 && view.composerHeight != bounds.H {
+					view.composerHeight = bounds.H
 					d.window.Invalidate()
 				}
 			})

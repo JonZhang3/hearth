@@ -140,7 +140,7 @@ func (m *chatMinimapState) highlight(ctx *n.Context, surface n.Element, id strin
 	})
 }
 
-func (d *desktop) chatTimelineMinimap(ctx *n.Context, view *chatView, projection *chatTimelineProjection, width, height, detailsWidth float32) {
+func (d *desktop) chatTimelineMinimap(ctx *n.Context, view *chatView, projection *chatTimelineProjection, count int, width, height, detailsWidth float32) {
 	m, list, t, tr := &view.minimap, &view.timeline, d.theme, d.tr
 	const railWidth = 36
 	const trackTop = 16
@@ -158,7 +158,6 @@ func (d *desktop) chatTimelineMinimap(ctx *n.Context, view *chatView, projection
 	if len(anchors) < 4 {
 		return
 	}
-	count := len(rows) + historyRows + 1 // Includes the send positioning spacer.
 	top := func(row int) float64 { return list.RowsHeight(0, row) }
 	total := top(count)
 	row, inset, ready := list.ScrollAnchor()
