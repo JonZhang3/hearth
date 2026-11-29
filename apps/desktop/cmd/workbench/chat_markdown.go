@@ -31,6 +31,7 @@ type chatMarkdownState struct {
 	document, parsedDocument json.RawMessage
 	references               []chatMarkdownReference
 	copyFormulas             map[rune]string
+	copyDiagrams             map[uint64]string
 	reservedFormulaMarkers   map[rune]struct{}
 	nextFormula              rune
 	disposed                 bool
@@ -80,7 +81,7 @@ func (d *desktop) chatMarkdown(ctx *n.Context, view *chatView, message c.ChatMes
 		state.fade.observe(source, frame, state.streaming)
 	}
 	surface.CopyData(state.copyMarkdownSelection).Children(func() {
-		state.resetFormulaCopy()
+		state.resetMarkdownCopy()
 		state.mediaFrame++
 		if state.content == nil || state.failure != nil {
 			if isReview && state.failure == nil {
@@ -170,7 +171,8 @@ func chatMarkdownSyntaxOnly(line string) bool {
 // A BMP rune keeps each object in one UTF-16 code unit on native text backends.
 const firstFormulaMarker, lastFormulaMarker = '\ue000', '\uf8ff'
 
-func (s *chatMarkdownState) resetFormulaCopy() {
+func (s *chatMarkdownState) resetMarkdownCopy() {
+	clear(s.copyDiagrams)
 	clear(s.copyFormulas)
 	s.nextFormula = 0
 }
@@ -220,6 +222,11 @@ func (s *chatMarkdownState) copyMarkdownSelection(parts []n.SelectedText) transf
 	for i, part := range parts {
 		if i > 0 {
 			selected.WriteByte('\n')
+		}
+		// A rendered block diagram is one selectable object with its own paragraph ID.
+		if source, ok := s.copyDiagrams[part.ID]; ok && part.Start < part.End {
+			selected.WriteString(source)
+			continue
 		}
 		runes := []rune(part.Text)
 		start := min(max(part.Start, 0), len(runes))
@@ -602,19 +609,34 @@ func (d *desktop) markdownCode(ctx *n.Context, state *chatMarkdownState, part ch
 	if state.compact {
 		radius, inset, bottom = 12, 12, 8
 	}
-	n.Column(ctx.Key(key)).FillWidth().Radius(radius).Background(t.Tokens.Color("sunken")).Clip().Children(func() {
+	block := n.Column(ctx.Key(key)).FillWidth().Radius(radius).Background(t.Tokens.Color("sunken")).Clip()
+	var diagram *chatMarkdownMediaEntry
+	if strings.EqualFold(language, "mermaid") && !state.streaming && state.media != nil {
+		mediaKey := chatMarkdownMediaKey{mermaid: true, source: value, theme: d.markdownDiagramTheme()}
+		diagram = state.media.entries[mediaKey]
+		if block.InView() && !ctx.WindowHidden() {
+			diagram = state.media.get(d, state, mediaKey)
+		}
+	}
+	hasDiagram := diagram != nil && diagram.figure != nil
+	block.Children(func() {
 		if !state.compact {
 			n.Row(ctx).FillWidth().Height(48).Padding(0, 20).Gap(8).AlignItems(n.Center).Children(func() {
 				n.Icon(ctx, icons.Get("SourceCodeIcon", false)).Size(16, 16)
-				n.Text(ctx, markdownLanguageLabel(language)).Grow(1).FontSize(t.UIFontSize).FontWeight(500)
-				wrapLabel := tr.SourceControlDiffToolbarEnableWordWrap()
-				if state.wrap[key] {
-					wrapLabel = tr.SourceControlDiffToolbarDisableWordWrap()
+				label := n.Text(ctx, markdownLanguageLabel(language)).Grow(1).FontSize(t.UIFontSize).FontWeight(500)
+				if hasDiagram {
+					label.Unselectable()
 				}
-				if t.Button(ctx, u.ButtonOptions{Label: wrapLabel, Variant: u.ButtonToggle, Selected: state.wrap[key], Size: "icon-xs", Children: func() { n.Icon(ctx, icons.Get("TextWrapIcon", false)).Size(14, 14) }}).Clicked() {
-					state.wrap[key] = !state.wrap[key]
-					if scroll := state.scroll[key]; scroll != nil {
-						scroll.X = 0
+				if !hasDiagram {
+					wrapLabel := tr.SourceControlDiffToolbarEnableWordWrap()
+					if state.wrap[key] {
+						wrapLabel = tr.SourceControlDiffToolbarDisableWordWrap()
+					}
+					if t.Button(ctx, u.ButtonOptions{Label: wrapLabel, Variant: u.ButtonToggle, Selected: state.wrap[key], Size: "icon-xs", Children: func() { n.Icon(ctx, icons.Get("TextWrapIcon", false)).Size(14, 14) }}).Clicked() {
+						state.wrap[key] = !state.wrap[key]
+						if scroll := state.scroll[key]; scroll != nil {
+							scroll.X = 0
+						}
 					}
 				}
 				copyLabel := "Copy code"
@@ -638,6 +660,25 @@ func (d *desktop) markdownCode(ctx *n.Context, state *chatMarkdownState, part ch
 					}
 				}
 			})
+		}
+		if hasDiagram {
+			n.Column(ctx).FillWidth().Padding(top, inset, bottom, inset).Children(func() {
+				fig := diagram.figure
+				text := n.Text(ctx, "")
+				markdownDiagram(text, fig, value, t.Tokens.Color("foreground"))
+				w := text.LayoutBounds().W
+				if w <= 0 {
+					w = fig.Width
+				}
+				text.NoWrap().Clip().Children(func() {
+					n.RichText(ctx, n.Span{Text: "\uFFFC", ObjectWidth: w, ObjectHeight: w * fig.Height / fig.Width})
+				})
+				if state.copyDiagrams == nil {
+					state.copyDiagrams = make(map[uint64]string)
+				}
+				state.copyDiagrams[text.ID()] = value
+			})
+			return
 		}
 		scroll := state.scroll[key]
 		if scroll == nil {
@@ -671,6 +712,9 @@ func markdownLanguageLabel(language string) string {
 		return "TSX"
 	case "json":
 		return "JSON"
+	}
+	if strings.EqualFold(language, "mermaid") {
+		return "Mermaid"
 	}
 	if strings.EqualFold(language, "diff") || strings.EqualFold(language, "patch") {
 		return "Diff"

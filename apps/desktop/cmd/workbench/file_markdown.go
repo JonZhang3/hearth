@@ -251,14 +251,25 @@ func markdownMap[A, B ~float32 | ~float64](value A, anchors []markdownAnchor, fr
 	return to(a) + (to(b)-to(a))*B((value-lo)/(hi-lo))
 }
 
+func (d *desktop) markdownDiagramTheme() render.DiagramTheme {
+	t := d.theme
+	p := t.Tokens
+	return render.DiagramTheme{
+		Background: p.Color("background"), Text: p.Color("foreground"), Muted: p.Color("muted-foreground"),
+		Surface: p.Color("well"), Edge: p.Color("edge"), Accent: p.Color("primary"), Error: p.Color("destructive"),
+		Font: t.UIFont, CodeFont: t.CodeFont}
+}
+
+func markdownDiagram(element n.Element, fig *render.Figure, source string, color n.Color) {
+	element.Width(fig.Width).MaxWidthPercent(100).AspectRatio(fig.Width / fig.Height).AlignSelf(n.Center).
+		Role(n.RoleImage).Label(source).Draw(func(p *n.Painter, r n.Rect) { fig.Draw(p, r, color) })
+}
+
 func (d *desktop) fileMarkdownPreview(ctx *n.Context, tab *c.FileTab, v *fileView) {
 	t := d.theme
 	p := t.Tokens
 	m := &v.markdown
-	input := markdownInput{v.content, render.DiagramTheme{
-		Background: p.Color("background"), Text: p.Color("foreground"), Muted: p.Color("muted-foreground"),
-		Surface: p.Color("well"), Edge: p.Color("edge"), Accent: p.Color("primary"), Error: p.Color("destructive"),
-		Font: t.UIFont, CodeFont: t.CodeFont}}
+	input := markdownInput{v.content, d.markdownDiagramTheme()}
 	d.prepareMarkdown(m, input)
 	if m.options == nil || m.imagePath != tab.RelativePath {
 		file := *tab
@@ -371,7 +382,7 @@ func (d *desktop) prepareMarkdown(m *fileMarkdownState, input markdownInput) {
 			var f markdownFigure
 			switch key.kind {
 			case parser.CodeBlock:
-				f.value, f.err = render.RenderDiagram(key.source, input.theme)
+				f.value, f.err = render.RenderDiagram(ctx, key.source, input.theme)
 			case parser.MathBlock:
 				f.value, f.err = render.RenderMath(key.source, true)
 			default:
@@ -423,15 +434,13 @@ func (d *desktop) markdownFigure(ctx *n.Context, m *fileMarkdownState, key markd
 		return
 	}
 	color := t.Tokens.Color("foreground")
-	draw := func(p *n.Painter, r n.Rect) { fig.Draw(p, r, color) }
 	if key.kind == parser.CodeBlock {
-		n.Box(ctx).Width(w).MaxWidthPercent(100).AspectRatio(w / h).AlignSelf(n.Center).
-			Role(n.RoleImage).Label(key.source).Draw(draw)
+		markdownDiagram(n.Box(ctx), fig, key.source, color)
 		return
 	}
 	n.ScrollHorizontal(ctx).Width(w).MaxWidthPercent(100).AlignSelf(n.Center).Children(func() {
 		n.Box(ctx).Size(w, h).Shrink(0).
-			Role(n.RoleImage).Label(key.source).Draw(draw)
+			Role(n.RoleImage).Label(key.source).Draw(func(p *n.Painter, r n.Rect) { fig.Draw(p, r, color) })
 	})
 }
 

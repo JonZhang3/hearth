@@ -2,6 +2,7 @@ package markdownrender
 
 import (
 	"bytes"
+	"context"
 	"encoding/xml"
 	"fmt"
 	"io"
@@ -748,11 +749,11 @@ func (f *Figure) Draw(p *ui.Painter, r ui.Rect, color ui.Color) {
 }
 
 // RenderDiagram converts CSS colors and SVG text into native drawing data.
-func RenderDiagram(source string, theme DiagramTheme) (*Figure, error) {
+func RenderDiagram(ctx context.Context, source string, theme DiagramTheme) (*Figure, error) {
 	style := mermaidStyle{bg: theme.Background, fg: theme.Text, muted: theme.Muted, line: theme.Muted,
 		surface: theme.Surface, surfaceAlt: theme.Accent.Alpha(.18).Over(theme.Background), border: theme.Edge,
 		accent: theme.Accent, danger: theme.Error, sans: theme.Font, mono: theme.CodeFont, monoWeight: 400}
-	raw, err := diagramEngine.svg(source, func(text string, size float64, styleBits int) float64 {
+	raw, err := diagramEngine.svgContext(ctx, source, func(text string, size float64, styleBits int) float64 {
 		if math.IsNaN(size) || math.IsInf(size, 0) || len(text) > 64<<10 {
 			return 0
 		}

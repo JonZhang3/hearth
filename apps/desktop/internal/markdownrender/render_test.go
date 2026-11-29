@@ -17,7 +17,7 @@ func TestDocumentFiguresRenderWithoutBrowser(t *testing.T) {
 			t.Fatalf("formula did not produce native drawing data (display=%v): %v", display, err)
 		}
 	}
-	diagram, err := RenderDiagram("flowchart LR\nA[Start] --> B[Finish]", DiagramTheme{
+	diagram, err := RenderDiagram(context.Background(), "flowchart LR\nA[Start] --> B[Finish]", DiagramTheme{
 		Background: ui.Hex("#faf9f5"), Text: ui.Hex("#151515"), Muted: ui.Hex("#606060"),
 		Surface: ui.Hex("#ededed"), Edge: ui.Hex("#8e8e8e"), Accent: ui.Hex("#8656af"),
 	})

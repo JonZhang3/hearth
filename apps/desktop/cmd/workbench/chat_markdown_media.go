@@ -22,8 +22,10 @@ var chatMarkdownMathWorker = make(chan struct{}, 1)
 
 type chatMarkdownMediaKey struct {
 	source, worktree string
-	pixels           int // zero for a formula
+	pixels           int // zero for vector figures
 	display          bool
+	mermaid          bool
+	theme            render.DiagramTheme
 }
 
 type chatMarkdownMediaEntry struct {
@@ -40,12 +42,12 @@ type chatMarkdownMediaEntry struct {
 // Chat media is shared by mounted rows in one view. Only main-thread code
 // touches the cache, so a completed job can never publish into a disposed view.
 type chatMarkdownMedia struct {
-	entries                 map[chatMarkdownMediaKey]*chatMarkdownMediaEntry
-	clock                   uint64
-	bytes, images, formulas int
-	closed                  bool
-	scale                   float64
-	scaleAt                 time.Time
+	entries                map[chatMarkdownMediaKey]*chatMarkdownMediaEntry
+	clock                  uint64
+	bytes, images, figures int
+	closed                 bool
+	scale                  float64
+	scaleAt                time.Time
 }
 
 func (m *chatMarkdownMedia) get(d *desktop, state *chatMarkdownState, key chatMarkdownMediaKey) *chatMarkdownMediaEntry {
@@ -172,7 +174,7 @@ func (m *chatMarkdownMedia) start(d *desktop) {
 		var entry *chatMarkdownMediaEntry
 		for key, candidate := range m.entries {
 			if candidate.done || candidate.cancel != nil || len(candidate.owners) == 0 ||
-				(key.pixels != 0 && m.images >= chatMarkdownImageJobs) || (key.pixels == 0 && m.formulas != 0) {
+				(key.pixels != 0 && m.images >= chatMarkdownImageJobs) || (key.pixels == 0 && m.figures != 0) {
 				continue
 			}
 			if entry == nil || candidate.used > entry.used {
@@ -187,7 +189,7 @@ func (m *chatMarkdownMedia) start(d *desktop) {
 		if chosen.pixels != 0 {
 			m.images++
 		} else {
-			m.formulas++
+			m.figures++
 		}
 		go func(key chatMarkdownMediaKey, entry *chatMarkdownMediaEntry) {
 			defer cancel()
@@ -195,6 +197,8 @@ func (m *chatMarkdownMedia) start(d *desktop) {
 			var figure *render.Figure
 			if key.pixels != 0 {
 				image, _ = d.loadChatMarkdownImage(ctx, key.worktree, key.source, key.pixels)
+			} else if key.mermaid {
+				figure, _ = render.RenderDiagram(ctx, key.source, key.theme)
 			} else {
 				select {
 				case chatMarkdownMathWorker <- struct{}{}:
@@ -216,7 +220,7 @@ func (m *chatMarkdownMedia) start(d *desktop) {
 				if key.pixels != 0 {
 					m.images--
 				} else {
-					m.formulas--
+					m.figures--
 				}
 				if m.closed {
 					return
@@ -286,13 +290,10 @@ func (d *desktop) chatMarkdownFormula(ctx *n.Context, state *chatMarkdownState, 
 			n.RichText(ctx, n.Span{Text: marker, ObjectWidth: width, ObjectHeight: figure.Ascent * size, ObjectDescent: figure.Depth * size}).
 				Role(n.RoleImage).Label(source).DrawObjects(func(p *n.Painter, _ int, r n.Rect) { figure.Draw(p, r, color) })
 		}
-		switch {
-		case !display:
+		if display {
+			n.ScrollHorizontal(ctx).Width(width).MaxWidthPercent(100).AlignSelf(n.Center).Children(draw)
+		} else {
 			draw()
-		case state.width > 0 && width > state.width:
-			n.ScrollHorizontal(ctx).FillWidth().Children(draw)
-		default:
-			n.Row(ctx).FillWidth().Justify(n.Center).Children(draw)
 		}
 	})
 }

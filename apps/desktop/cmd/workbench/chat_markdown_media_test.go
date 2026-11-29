@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"image"
 	"slices"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	md "github.com/JonZhang3/hearth/apps/desktop/internal/markdown"
 	render "github.com/JonZhang3/hearth/apps/desktop/internal/markdownrender"
 	u "github.com/JonZhang3/hearth/apps/desktop/internal/ui"
+	c "github.com/JonZhang3/hearth/internal/contracts"
 	n "github.com/egoist/mygo/ui"
 	"github.com/yuin/goldmark/v2/ast"
 )
@@ -49,7 +51,7 @@ func TestChatMarkdownPresentsMediaAndFallbackInNativeMessage(t *testing.T) {
 			media.entries[inlineKey] = &chatMarkdownMediaEntry{done: true, image: bitmap, owners: make(map[*chatMarkdownState]uint64)}
 		}
 		n.Column(ctx).FillWidth().Selectable().CopyData(state.copyMarkdownSelection).Children(func() {
-			state.resetFormulaCopy()
+			state.resetMarkdownCopy()
 			for node := range doc.Root.Children() {
 				desktop.markdownBlock(ctx, state, chatMarkdownPart{doc: doc}, node, false, false)
 			}
@@ -167,7 +169,7 @@ func TestChatCopiesRenderedInlineFormulaSource(t *testing.T) {
 	tester := n.NewTester(func(ctx *n.Context) {
 		d.theme.Apply(ctx)
 		n.Column(ctx).FillWidth().Selectable().CopyData(state.copyMarkdownSelection).Children(func() {
-			state.resetFormulaCopy()
+			state.resetMarkdownCopy()
 			d.markdownBlock(ctx, state, chatMarkdownPart{doc: doc}, doc.Root.FirstChild(), false, false)
 		})
 	}, 620, 100)
@@ -193,6 +195,50 @@ func TestChatCopiesRenderedInlineFormulaSource(t *testing.T) {
 	tester.Command("copy")
 	if got := tester.Clipboard(); got != "$x+1$" {
 		t.Fatalf("copying just the first formula returned %q", got)
+	}
+}
+
+func TestChatDragCopyAcrossRenderedDiagramPreservesSource(t *testing.T) {
+	const before, after = "Before the diagram", "After the diagram"
+	const graph = "graph LR\n  %% 中文 comment\n  A[First] --> B[Last]"
+	source := before + "\n\n> > > ```mermaid\n> > > " + strings.ReplaceAll(graph, "\n", "\n> > > ") + "\n> > > ```\n\n" + after
+	d := &desktop{theme: u.NewTheme(false, nil)}
+	theme := d.markdownDiagramTheme()
+	figure, err := render.RenderDiagram(context.Background(), graph, theme)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, role := range []string{"assistant", "user"} {
+		t.Run(role, func(t *testing.T) {
+			view := &chatView{snapshot: &c.ChatThreadSnapshot{}}
+			state := view.chatMarkdownState("message", time.Now())
+			state.parsed = source
+			content, err := parseChatMarkdownContent(&d.chat.parser, source, nil, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			state.content = content
+			key := chatMarkdownMediaKey{source: graph, mermaid: true, theme: theme}
+			view.markdownMedia = &chatMarkdownMedia{entries: map[chatMarkdownMediaKey]*chatMarkdownMediaEntry{
+				key: {done: true, figure: figure, owners: make(map[*chatMarkdownState]uint64)},
+			}}
+			tt := n.NewTester(func(ctx *n.Context) {
+				d.chatMarkdown(ctx, view, c.ChatMessage{ID: "message", Role: role, Content: source})
+			}, 320, 500)
+			tt.Frame()
+			start, okStart := tt.Access(before)
+			end, okEnd := tt.Access(after)
+			if _, ok := tt.AccessByRole(n.RoleImage, graph); !ok || !okStart || !okEnd {
+				t.Fatal("expected text surrounding a rendered diagram")
+			}
+			tt.Press(start.Bounds.X+1, start.Bounds.Y+start.Bounds.H/2)
+			tt.Move(end.Bounds.X+end.Bounds.W-1, end.Bounds.Y+end.Bounds.H/2)
+			tt.Release(end.Bounds.X+end.Bounds.W-1, end.Bounds.Y+end.Bounds.H/2)
+			tt.Command("copy")
+			if got, want := tt.Clipboard(), before+"\n"+graph+"\n"+after; got != want {
+				t.Fatalf("copied %q, want %q", got, want)
+			}
+		})
 	}
 }
 
