@@ -45,7 +45,7 @@ const (
 func RuntimeStorageStartupError(status int) *RuntimeError {
 	switch status {
 	case RuntimeExitStorageVersion:
-		return &RuntimeError{Code: "STORAGE_VERSION", Message: "The database version is unsupported. Choose a new Native data directory or reopen it with the matching app version."}
+		return &RuntimeError{Code: "STORAGE_VERSION", Message: "The database version is unsupported. Choose a new Hearth data directory or reopen it with the matching app version."}
 	case RuntimeExitStorageCorrupt:
 		return &RuntimeError{Code: "STORAGE_CORRUPT", Message: "The database is damaged. Its files were preserved."}
 	case RuntimeExitStorageUnavailable:

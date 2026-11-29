@@ -1,5 +1,7 @@
 # Hearth Terminal Protocol
 
+> Historical Electron implementation and measurements. For current development and verification, see the [Native guide](../apps/desktop/README.md).
+
 ## Sources of truth
 
 This document summarizes the Terminal contract. The executable schemas remain authoritative:

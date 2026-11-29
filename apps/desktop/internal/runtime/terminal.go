@@ -1,0 +1,897 @@
+package runtime
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"log"
+	"maps"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/JonZhang3/hearth/apps/desktop/internal/runtime/providers"
+	c "github.com/JonZhang3/hearth/internal/contracts"
+	"github.com/egoist/mygo/plugins/terminal"
+	"github.com/egoist/mygo/ui"
+	"github.com/google/uuid"
+)
+
+type terminalKey struct{ worktree, tab, pane string }
+
+type terminalPane struct {
+	// title names a command's process in the list shown before quitting.
+	title  string
+	term   *terminal.Terminal
+	mirror *terminal.Mirror
+	// settleToken is a resumed session's hook token until its screen is
+	// drawn; only the provider watcher reads it after launch.
+	settleToken           string
+	frame                 TerminalFrameState
+	stream                string
+	provider              string
+	account               *string
+	hooks                 *AgentHooks
+	hookToken             string
+	providerHookToken     string
+	providerLaunchDir     string
+	observeOpenCodeRoute  bool
+	openCodeRouteToken    string
+	cwd                   string
+	cellWidth, cellHeight int
+	pasteDirectory        string
+	pasteBytes            int
+}
+
+// TerminalFrameState holds a single ordered mirror frame while it is sent.
+type TerminalFrameState struct {
+	pending c.TerminalFrame
+}
+
+func (s *TerminalFrameState) next() c.TerminalFrame {
+	const chunkSize = 256 << 10
+	next := s.pending
+	if len(next.Data) <= chunkSize {
+		s.pending = c.TerminalFrame{}
+		return next
+	}
+	next.Data = next.Data[:chunkSize:chunkSize]
+	next.Exited = false
+	next.ExitCode = 0
+	s.pending.Data = s.pending.Data[chunkSize:]
+	return next
+}
+
+// TerminalService owns PTYs and their authoritative screens. Desktop
+// views attach to a pane and cannot start arbitrary commands through the RPC.
+type TerminalService struct {
+	chats        *ChatService
+	mu           sync.Mutex
+	storage      *SQLiteStorage
+	sessions     *SessionSnapshotStore
+	retired      *RetiredTerminalTabs
+	hooks        *AgentHooks
+	mcp          *McpSettings
+	accounts     *ProviderAccountExecutions
+	resources    *WorktreeResources
+	projectQueue *KeyedOperationQueue
+	panes        map[terminalKey]*terminalPane
+	// commands holds each Worktree's command processes apart from its
+	// Terminals: they belong to the Worktree, not to a view.
+	commands        map[scriptRunKey]*terminalPane
+	batch           *terminalBatch
+	stopping        map[terminalKey]*terminalRetirement
+	linkFiles       map[terminalFileKey]terminalFile
+	chatFileTickets map[string]chatFileTicket
+	shutdownDone    chan struct{}
+	remoteStreams   sync.Map
+}
+
+// AttachChats shares the Runtime OpenCode service for terminal title reads.
+func (s *TerminalService) AttachChats(chats *ChatService) { s.chats = chats }
+
+func NewTerminalService(storage *SQLiteStorage, sessions *SessionSnapshotStore, retired *RetiredTerminalTabs) *TerminalService {
+	s := &TerminalService{storage: storage, sessions: sessions, retired: retired, panes: make(map[terminalKey]*terminalPane), commands: make(map[scriptRunKey]*terminalPane)}
+	if sessions != nil {
+		sessions.OnTerminalsReleased(func(tabs []releasedTerminal) { go s.endReleasedTerminals(tabs) })
+	}
+	return s
+}
+
+// AttachAgentHooks must be called before the Runtime starts serving terminals.
+func (s *TerminalService) AttachAgentHooks(hooks *AgentHooks) { s.hooks = hooks }
+
+func (s *TerminalService) AttachMcpSettings(settings *McpSettings) { s.mcp = settings }
+
+// AttachAccounts shares account execution isolation with the Chat owner.
+func (s *TerminalService) AttachAccounts(accounts *ProviderAccountExecutions) {
+	s.accounts = accounts
+}
+
+// AttachWorktreeResources connects live PTY ownership to Project removal.
+func (s *TerminalService) AttachWorktreeResources(resources *WorktreeResources, queue *KeyedOperationQueue) {
+	s.resources, s.projectQueue = resources, queue
+}
+
+func (s *TerminalService) Handle(ctx context.Context, request c.Request) (any, error) {
+	var in c.TerminalRequest
+	if err := json.Unmarshal(request.Params, &in); err != nil {
+		return nil, err
+	}
+	return s.handle(ctx, request, in, false)
+}
+
+func (s *TerminalService) handle(ctx context.Context, request c.Request, in c.TerminalRequest, relayShell bool) (any, error) {
+	if len(request.Host) == 0 {
+		switch request.Method {
+		case "terminal.inventory":
+			return s.terminalInventory()
+		case "terminal.terminate":
+			return s.terminateTerminalTargets(ctx, in.Targets)
+		case "terminal.inspectChat":
+			return s.inspectChatTerminals(ctx, in.WorktreeID, in.ThreadID)
+		case "terminal.terminateAll":
+			return s.terminateAllTerminals(ctx)
+		case "terminal.shutdown":
+			return nil, s.shutdown(ctx)
+		case "terminal.link.read", "terminal.link.close", "terminal.link.system", "terminal.link.preview":
+			return s.handleTerminalLinkFile(request.Method, in)
+		}
+	}
+	dataLimit := 256 << 10
+	if request.Method == "terminal.pasteImage" {
+		dataLimit = terminalPasteLimit
+	}
+	if in.WorktreeID == "" || in.TabID == "" || len(in.Data) > dataLimit || len(in.StreamID) > 64 {
+		return nil, errors.New("invalid terminal request")
+	}
+	if len(request.Host) != 0 {
+		return nil, errors.New("local terminal cannot target another host")
+	}
+	key := terminalKey{in.WorktreeID, in.TabID, in.PaneID}
+	if request.Method == "terminal.link.check" {
+		s.mu.Lock()
+		pane := s.paneLocked(key)
+		valid := pane != nil && pane.stream == in.StreamID && pane.mirror != nil
+		s.mu.Unlock()
+		if !valid {
+			return false, nil
+		}
+		_, err := parseTerminalLink(in.Link, terminalLinkDirectory(ctx, pane, in.Link))
+		s.mu.Lock()
+		current := s.paneLocked(key)
+		valid = current == pane && current.stream == in.StreamID && current.mirror != nil
+		s.mu.Unlock()
+		return err == nil && valid && ctx.Err() == nil, nil
+	}
+	if request.Method == "terminal.attach" && s.projectQueue != nil {
+		worktree, err := s.storage.GetWorktree(key.worktree)
+		if err != nil {
+			return nil, err
+		}
+		if worktree == nil || relayShell && worktree.Availability != "available" {
+			return nil, errors.New("Terminal Worktree is unavailable")
+		}
+		return s.projectQueue.Run(worktree.ProjectID, func() (any, error) {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			return nil, s.attach(ctx, key, in.StreamID, in.Colors, relayShell)
+		})
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	switch request.Method {
+	case "terminal.attach":
+		return nil, s.attach(ctx, key, in.StreamID, in.Colors, relayShell)
+	case "terminal.close":
+		if err := AssertLocalWorktree(s.storage, in.WorktreeID); err != nil {
+			return nil, err
+		}
+		if !relayShell {
+			if _, err := s.savedTab(key); err != nil && !s.retired.Contains(key.worktree, key.tab) {
+				return nil, err
+			}
+		}
+		var result c.TerminalCloseResult
+		if !in.ConfirmedRunningProcess {
+			for k, pane := range s.panes {
+				if k.worktree != key.worktree || k.tab != key.tab {
+					continue
+				}
+				if process, confirm := pane.inspectClose(ctx); confirm {
+					result.Processes = append(result.Processes, process)
+				}
+			}
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			if len(result.Processes) > 0 {
+				return result, nil
+			}
+		}
+		if relayShell {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			s.closeTabPanes(key)
+			s.retired.Record(key.worktree, key.tab)
+			return result, nil
+		}
+		return result, s.retireLocalTerminal(key)
+	}
+	pane := s.paneLocked(key)
+	if pane == nil && s.retired.Contains(key.worktree, key.tab) {
+		return nil, sshPromptError("TERMINAL_RETIRED", "The Terminal was closed.")
+	}
+	if pane == nil || pane.stream != in.StreamID || pane.mirror == nil {
+		return nil, errors.New("terminal attachment is no longer active")
+	}
+	switch request.Method {
+	case "terminal.frame":
+		if len(pane.frame.pending.Data) > 0 {
+			return pane.frame.next(), nil
+		}
+		var frame c.TerminalFrame
+		frame.Data, _ = pane.mirror.Frame()
+		frame.Cols, frame.Rows = pane.term.Size()
+		frame.CellWidth, frame.CellHeight = pane.cellWidth, pane.cellHeight
+		frame.ReturnedToShell = pane.providerLaunchDir != "" && pane.provider == ""
+		if pane.hooks != nil {
+			frame.AgentKind, frame.AgentActivity, frame.AgentTitle = pane.hooks.status(pane.activityHookToken())
+		}
+		select {
+		case <-pane.term.Done():
+			frame.Exited, frame.ExitCode = true, pane.term.ExitCode()
+			pane.releaseHooks()
+			frame.AgentKind, frame.AgentActivity, frame.AgentTitle = "", "", ""
+		default:
+		}
+		pane.frame.pending = frame
+		return pane.frame.next(), nil
+	case "terminal.resize":
+		if in.Cols < 1 || in.Cols > 1000 || in.Rows < 1 || in.Rows > 500 || in.CellWidth < 1 || in.CellWidth > 256 || in.CellHeight < 1 || in.CellHeight > 256 {
+			return nil, errors.New("invalid terminal grid size")
+		}
+		pane.cellWidth, pane.cellHeight = in.CellWidth, in.CellHeight
+		pane.term.ResizePixels(in.Cols, in.Rows, in.CellWidth, in.CellHeight)
+	case "terminal.input":
+		pane.term.Send(in.Data)
+	case "terminal.signal":
+		return nil, signalTerminalProcess(ctx, pane.term, in.Signal)
+	case "terminal.clear":
+		pane.term.ClearScreen()
+	case "terminal.link":
+		return s.resolveTerminalLink(ctx, in.Link, pane)
+	case "terminal.link.open":
+		target, err := s.resolveTerminalLink(ctx, in.Link, pane)
+		if err != nil {
+			return nil, err
+		}
+		if target.Kind != "file" || target.WorktreeID != "" || target.Path != in.ExpectedPath {
+			return nil, errors.New("The Terminal file has changed")
+		}
+		return nil, s.grantTerminalLinkFile(in.WorktreeID, in.FileTabID, target.Path)
+	case "terminal.pasteImage":
+		return pane.stagePasteImage(in.Data)
+	case "terminal.stageAnnotation":
+		return pane.stageAnnotation(ctx, in.Annotation)
+	case "terminal.theme":
+		if in.Colors == nil {
+			return nil, errors.New("terminal colors are required")
+		}
+		pane.term.UseTheme(terminalTheme(in.Colors))
+	default:
+		return nil, errors.New("unknown native terminal operation")
+	}
+	return nil, nil
+}
+
+func (s *TerminalService) attach(ctx context.Context, key terminalKey, stream string, colors *c.TerminalColors, relayShell bool) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if s.shutdownDone != nil {
+		return errors.New("Terminal is shutting down")
+	}
+	if s.batch != nil {
+		return errors.New("Terminal termination is in progress")
+	}
+	if s.stopping[terminalKey{worktree: key.worktree, tab: key.tab}] != nil {
+		return errors.New("terminal process has not stopped")
+	}
+	if key.pane == "" || stream == "" || s.retired.Contains(key.worktree, key.tab) {
+		return errors.New("terminal pane is unavailable")
+	}
+	if err := AssertLocalWorktree(s.storage, key.worktree); err != nil {
+		return err
+	}
+	// A command's output Terminal shows its running or finished process; it
+	// never starts a shell of its own.
+	if c.IsScriptRunTab(key.tab) {
+		pane := s.paneLocked(key)
+		if pane == nil {
+			return sshPromptError("TERMINAL_TARGET_UNAVAILABLE", "The command has not run in this Worktree.")
+		}
+		pane.term.UseTheme(terminalTheme(colors))
+		return s.mirrorPane(pane, stream)
+	}
+	var config c.TerminalPaneConfig
+	var title string
+	if relayShell {
+		for owner := range s.panes {
+			if owner.worktree == key.worktree && owner.tab == key.tab && owner.pane != key.pane {
+				return errors.New("SSH Terminal pane has changed")
+			}
+		}
+		title = "Terminal"
+		config.Target.Kind = "local"
+		config.Cwd.Kind = "worktree"
+	} else {
+		tab, err := s.savedTab(key)
+		if err != nil {
+			return err
+		}
+		index := slices.IndexFunc(tab.Panes, func(pane c.TerminalPaneConfig) bool { return pane.ID == key.pane })
+		if index < 0 {
+			return errors.New("terminal pane is no longer configured")
+		}
+		config, title = tab.Panes[index], tab.Title
+	}
+	if config.Target.Kind != "local" {
+		return errors.New("pane is not configured for a local Worktree shell")
+	}
+	if config.ShellProfileID != nil {
+		return sshPromptError("TERMINAL_SHELL_PROFILE_UNAVAILABLE", "This shell profile is unavailable. Select the default shell to continue.")
+	}
+
+	pane := s.panes[key]
+	theme := terminalTheme(colors)
+	if pane != nil && pane.stream == stream && pane.mirror != nil {
+		pane.term.UseTheme(theme)
+		return nil
+	}
+	if pane == nil {
+		worktree, err := s.storage.GetWorktree(key.worktree)
+		if err != nil {
+			return err
+		}
+		dir := worktree.Path
+		if config.Cwd.Kind == "fixed" {
+			dir = config.Cwd.Path
+			if !filepath.IsAbs(dir) || !terminalLocalPath(dir) {
+				return sshPromptError("TERMINAL_CWD_UNAVAILABLE", "Select an absolute local terminal directory.")
+			}
+		}
+		info, err := os.Stat(dir)
+		if err != nil || !info.IsDir() {
+			return sshPromptError("TERMINAL_CWD_UNAVAILABLE", "The Terminal working directory is unavailable.")
+		}
+		options := terminal.Options{
+			Dir: dir, Env: terminalShellEnvironment(), CleanEnv: true,
+			ShellIntegration: true, Scrollback: c.TerminalScrollbackBytes,
+			NoClipboardWrite: true, ImageLimit: -1, Theme: theme,
+		}
+		pane = &terminalPane{cwd: dir, cellWidth: 8, cellHeight: 16, hooks: s.hooks}
+		if config.ProviderInstanceID == nil {
+			if s.hooks != nil {
+				var hookEnv []string
+				pane.hookToken, hookEnv, err = s.hooks.registerPane("", key, "", nil)
+				if err != nil {
+					return err
+				}
+				options.Env = append(options.Env, hookEnv...)
+			}
+			pane.term, err = terminal.New(options)
+		} else {
+			pane.provider = *config.ProviderInstanceID
+			err = s.launchProviderTerminal(ctx, key, pane, options)
+		}
+		if err != nil {
+			pane.releaseHooks()
+			return err
+		}
+		kind := "terminal"
+		if config.ProviderInstanceID != nil {
+			kind = "agent"
+		}
+		s.trackPane(key.worktree, kind, title, pane)
+		s.panes[key] = pane
+	} else {
+		pane.term.UseTheme(theme)
+	}
+	if pane.hooks != nil {
+		pane.hooks.replay(pane.activityHookToken())
+	}
+	return s.mirrorPane(pane, stream)
+}
+
+// mirrorPane gives the view attached on stream its own copy of the screen.
+func (s *TerminalService) mirrorPane(pane *terminalPane, stream string) error {
+	if pane.mirror != nil && pane.stream == stream {
+		return nil
+	}
+	mirror, err := pane.term.NewMirror()
+	if err != nil {
+		return err
+	}
+	if pane.mirror != nil {
+		pane.mirror.Close()
+	}
+	pane.mirror, pane.stream = mirror, stream
+	pane.frame = TerminalFrameState{}
+	return nil
+}
+
+func (s *TerminalService) launchProviderTerminal(ctx context.Context, key terminalKey, pane *terminalPane, options terminal.Options) error {
+	id := pane.provider
+	configs, err := s.storage.ListProviders()
+	if err != nil {
+		return err
+	}
+	index := slices.IndexFunc(configs, func(config c.ProviderInstanceConfig) bool { return config.InstanceID == id && config.Enabled })
+	if index < 0 {
+		return sshPromptError("PROVIDER_NOT_READY", "The Provider is disabled or unavailable.")
+	}
+	config := configs[index]
+	saved, err := s.storage.terminalRecovery(ctx, key)
+	if err != nil {
+		return err
+	}
+	var requested **string
+	if saved != nil {
+		if saved.kind != config.Kind || saved.metadata.ProviderInstanceID != id ||
+			filepath.Clean(saved.cwd) != filepath.Clean(options.Dir) ||
+			saved.metadata.ProviderAccountID != nil && s.accounts == nil {
+			return terminalRecoveryUnavailable()
+		}
+		requested = &saved.metadata.ProviderAccountID
+	}
+	var overrides map[string]*string
+	if s.accounts != nil {
+		execution, err := s.accounts.Resolve(config, requested)
+		if err != nil {
+			return err
+		}
+		config, overrides, pane.account = execution.Config, execution.EnvironmentOverrides, execution.AccountID
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return err
+	}
+	env, err := BuildProviderTerminalEnvironment(config, environmentMap(), overrides, home, options.Dir)
+	if err != nil {
+		return err
+	}
+	if path := env["HOME"]; filepath.IsAbs(path) {
+		home = path
+	}
+	directory := hookTarget(config.Kind, env, home, options.Dir).Directory
+	scope := terminalRecoveryConfig(config, directory)
+	launchArgs := ProviderTerminalLaunchArgs(config)
+	piRoot, piExplicitFile := "", ""
+	if config.Kind == "pi" {
+		piRoot, piExplicitFile = providerPiTerminalFiles(directory, home, options.Dir, launchArgs)
+	}
+	if saved != nil {
+		if !maps.Equal(saved.config, scope) {
+			return terminalRecoveryUnavailable()
+		}
+		launchArgs, err = saved.resumeArgs(piRoot, piExplicitFile)
+		if err != nil {
+			return err
+		}
+		if config.Kind == "pi" && piRoot != filepath.Join(directory, "sessions") {
+			launchArgs = append(launchArgs, "--session-dir", piRoot)
+		}
+	}
+	titleEnv := env
+	if config.Kind == "opencode" {
+		titleEnv = maps.Clone(env)
+	}
+	launch, err := s.mcp.prepareLaunch(ctx, config, options.Dir, env, launchArgs)
+	if err != nil {
+		return err
+	}
+	started := false
+	defer func() {
+		if !started {
+			launch.cleanup()
+			_ = os.RemoveAll(pane.providerLaunchDir)
+		}
+	}()
+	args := launch.arguments
+	for _, override := range launch.codex {
+		args = append(args, "--config", override)
+	}
+	providerEnv := probeEnvironmentEntries(env)
+	if s.hooks != nil {
+		if err := s.hooks.prepare(config.Kind, env, home, options.Dir); err != nil {
+			return err
+		}
+		var hookEnv []string
+		pane.hookToken, hookEnv, err = s.hooks.registerPane(config.Kind, key, id, pane.account)
+		if err != nil {
+			return err
+		}
+		providerEnv = append(providerEnv, hookEnv...)
+		s.hooks.setTerminalTitleReader(pane.hookToken, s.chats.providerTerminalTitleReader(config, titleEnv, home, options.Dir, args))
+		if saved != nil {
+			pane.settleToken = pane.hookToken
+		}
+		s.hooks.setTerminalRecovery(pane.hookToken, &terminalRecoveryCapture{
+			storage: s.storage, key: key, piRoot: piRoot, piExplicitFile: piExplicitFile, last: saved,
+			base: terminalRecovery{
+				kind: config.Kind, cwd: options.Dir, config: scope,
+				metadata: terminalRecoveryMetadata{ProviderInstanceID: id, ProviderAccountID: pane.account},
+			},
+		})
+	}
+	err = providers.LaunchProviderProcess(config.BinaryPath, options.Dir, providerEnv, func(binary string) error {
+		pane.observeOpenCodeRoute = config.Kind == "opencode" && s.hooks != nil
+		pane.providerLaunchDir, err = prepareTerminalAgent(&options, append([]string{binary}, args...), providerEnv, pane.observeOpenCodeRoute)
+		if err != nil {
+			return err
+		}
+		if pane.providerLaunchDir != "" && s.hooks != nil {
+			pane.providerHookToken = pane.hookToken
+			if pane.observeOpenCodeRoute {
+				pane.openCodeRouteToken = pane.hookToken
+			}
+			var hookEnv []string
+			pane.hookToken, hookEnv, err = s.hooks.registerPane("", key, "", nil)
+			if err != nil {
+				return err
+			}
+			options.Env = append(options.Env, hookEnv...)
+		}
+		pane.term, err = terminal.New(options)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	started = true
+	go s.watchProviderTerminal(key, pane, launch.cleanup)
+	return nil
+}
+
+// A new interactive PTY owns its capabilities. Launcher variables such as
+// NO_COLOR describe the caller's output, while login files may opt out locally.
+func terminalShellEnvironment() []string {
+	return slices.DeleteFunc(os.Environ(), func(entry string) bool {
+		name, _, _ := strings.Cut(entry, "=")
+		if runtime.GOOS == "windows" {
+			name = strings.ToUpper(name)
+		}
+		return name == "NO_COLOR" || name == "TERM" || name == "COLORTERM"
+	})
+}
+
+func (s *TerminalService) watchProviderTerminal(key terminalKey, pane *terminalPane, cleanup func()) {
+	defer cleanup()
+	if pane.providerLaunchDir == "" {
+		// Without a launch directory, as on Windows, only a resumed session's
+		// readiness needs watching.
+		s.settleWhenDrawn(pane)
+		<-pane.term.Done()
+		return
+	}
+	defer func() { _ = os.RemoveAll(pane.providerLaunchDir) }()
+	timer := time.NewTicker(75 * time.Millisecond)
+	defer timer.Stop()
+	ready := recoveryReadiness{started: time.Now()}
+	for {
+		if pane.settleToken != "" && ready.observe(pane.term.Text, time.Now()) {
+			s.hooks.settleRecovered(pane.settleToken)
+			pane.settleToken = ""
+		}
+		if _, err := os.Stat(filepath.Join(pane.providerLaunchDir, "shell")); err == nil {
+			s.mu.Lock()
+			var saveErr error
+			if s.panes[key] == pane {
+				saveErr = s.finishProviderTerminal(key, pane)
+			}
+			s.mu.Unlock()
+			if saveErr == nil {
+				return
+			}
+			log.Printf("Terminal could not save its Shell state: %v", saveErr)
+		} else {
+			pane.syncOpenCodeRoute()
+		}
+		select {
+		case <-pane.term.Done():
+			return
+		case <-timer.C:
+		}
+	}
+}
+
+func (p *terminalPane) syncOpenCodeRoute() {
+	if !p.observeOpenCodeRoute || p.providerLaunchDir == "" {
+		return
+	}
+	raw, err := os.ReadFile(filepath.Join(p.providerLaunchDir, "opencode-route"))
+	if err != nil || len(raw) == 0 || len(raw) > 257 {
+		return
+	}
+	id, ok := strings.CutSuffix(string(raw), "\n")
+	if ok && (id == "" || terminalRecoverySessionID.MatchString(id)) {
+		// The provider token stays the owner for the lifetime of this observer.
+		p.hooks.updateOpenCodeTerminalRoute(p.openCodeRouteToken, id)
+	}
+}
+
+func (s *TerminalService) finishProviderTerminal(key terminalKey, pane *terminalPane) error {
+	if err := s.sessions.returnTerminalToShell(key, pane.provider); err != nil {
+		return err
+	}
+	if pane.hooks != nil {
+		pane.hooks.unregister(pane.providerHookToken)
+	}
+	pane.providerHookToken = ""
+	pane.provider, pane.account = "", nil
+	if err := s.storage.deleteTerminalRecovery(key); err != nil {
+		log.Printf("Terminal recovery cleanup failed: %v", err)
+	}
+	return nil
+}
+
+func terminalTheme(colors *c.TerminalColors) *terminal.Theme {
+	if colors == nil {
+		return nil
+	}
+	rgb := func(color [3]uint8) ui.Color { return ui.RGB(color[0], color[1], color[2]) }
+	theme := &terminal.Theme{
+		Background: rgb(colors.Background), Foreground: rgb(colors.Foreground), Cursor: rgb(colors.Cursor),
+	}
+	for i, color := range colors.Palette {
+		theme.Palette[i] = rgb(color)
+	}
+	return theme
+}
+
+func (s *TerminalService) savedTab(key terminalKey) (*c.TerminalTab, error) {
+	session, err := s.sessions.GetWorktree(key.worktree)
+	if err != nil {
+		return nil, err
+	}
+	for _, item := range session.Tabs {
+		if tab, ok := item.(*c.TerminalTab); ok && tab.ID == key.tab {
+			return tab, nil
+		}
+	}
+	return nil, errors.New("terminal tab is unavailable")
+}
+
+func (p *terminalPane) inspectClose(ctx context.Context) (c.TerminalCloseProcess, bool) {
+	select {
+	case <-p.term.Done():
+		return c.TerminalCloseProcess{}, false
+	default:
+	}
+	processName, active := inspectTerminalProcess(ctx, p.term.ProcessID())
+	// The process may exit while the OS is inspecting it.
+	select {
+	case <-p.term.Done():
+		return c.TerminalCloseProcess{}, false
+	default:
+	}
+	// The initial Provider shares the runner's foreground group. Once it
+	// exits, an ordinary login shell may own that group at an idle prompt.
+	if !active && p.provider == "" {
+		return c.TerminalCloseProcess{}, false
+	}
+	cwd := p.term.Dir()
+	if cwd == "" {
+		cwd = p.cwd
+	}
+	return c.TerminalCloseProcess{ProcessName: processName, Cwd: cwd}, true
+}
+
+func (p *terminalPane) releaseHooks() {
+	if p.hooks != nil {
+		p.hooks.unregister(p.hookToken)
+		p.hooks.unregister(p.providerHookToken)
+	}
+}
+
+func (p *terminalPane) activityHookToken() string {
+	if p.providerHookToken != "" {
+		return p.providerHookToken
+	}
+	return p.hookToken
+}
+
+func (p *terminalPane) close() {
+	if p.pasteDirectory != "" {
+		defer func() { _ = os.RemoveAll(p.pasteDirectory) }()
+	}
+	p.releaseHooks()
+	if p.mirror != nil {
+		p.mirror.Close()
+	}
+	_ = p.term.Close()
+}
+
+// Close releases all local shell processes when the Runtime exits.
+func (s *TerminalService) Close() {
+	_ = s.shutdown(context.Background())
+}
+
+// CheckRestart preserves pending retirement records until the user can retry.
+func (s *TerminalService) CheckRestart() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.batch != nil || len(s.stopping) != 0 || s.shutdownDone != nil {
+		return &c.RuntimeError{Code: "TERMINAL_RESTART_BLOCKED", Message: "Terminal termination is still pending."}
+	}
+	for _, pane := range s.allPanesLocked() {
+		if pane.term.ProcessID() > 0 {
+			continue
+		}
+		select {
+		case <-pane.term.Done():
+		default:
+			return &c.RuntimeError{Code: "TERMINAL_RESTART_BLOCKED", Message: "A terminal is still starting."}
+		}
+	}
+	return nil
+}
+
+func (s *TerminalService) shutdown(ctx context.Context) error {
+	s.mu.Lock()
+	if s.shutdownDone == nil {
+		for key, pane := range s.panes {
+			if pane.providerLaunchDir != "" && pane.provider != "" {
+				if _, err := os.Stat(filepath.Join(pane.providerLaunchDir, "shell")); err == nil {
+					if err := s.finishProviderTerminal(key, pane); err != nil {
+						s.mu.Unlock()
+						return err
+					}
+				}
+			}
+			pane.syncOpenCodeRoute()
+		}
+		s.shutdownDone = make(chan struct{})
+		clear(s.linkFiles)
+		panes, done := s.allPanesLocked(), s.shutdownDone
+		stopping := maps.Clone(s.stopping)
+		s.panes = make(map[terminalKey]*terminalPane)
+		s.commands = make(map[scriptRunKey]*terminalPane)
+		// A timed-out caller must be able to wait for the same PTYs on retry.
+		go func() {
+			for _, pane := range panes {
+				pane.close()
+			}
+			for _, pane := range panes {
+				<-pane.term.Done()
+			}
+			for _, pending := range stopping {
+				for _, exit := range pending.exits {
+					<-exit.done
+				}
+			}
+			close(done)
+		}()
+	}
+	done := s.shutdownDone
+	s.mu.Unlock()
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (s *TerminalService) closeProviderTerminals(id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for key, pane := range s.panes {
+		if pane.provider == id {
+			pane.close()
+			delete(s.panes, key)
+		}
+	}
+}
+
+// trackPane counts a running pane against its Worktree, so it blocks removing
+// the Worktree and shows in resource usage until its process exits.
+func (s *TerminalService) trackPane(worktree, kind, title string, pane *terminalPane) {
+	if s.resources == nil {
+		return
+	}
+	release := s.resources.RegisterExecution(worktree, "native-pty:"+uuid.NewString(), "terminal")
+	releaseProcess := s.resources.observeProcess(worktree, kind, title, func() int {
+		select {
+		case <-pane.term.Done():
+			return 0
+		default:
+			return pane.term.ProcessID()
+		}
+	})
+	go func() {
+		<-pane.term.Done()
+		releaseProcess()
+		release()
+	}()
+}
+
+// paneLocked finds a pane by its key: a command's output Terminal reads the
+// command's process, every other Terminal its own pane.
+func (s *TerminalService) paneLocked(key terminalKey) *terminalPane {
+	if script, ok := c.ScriptRunScriptID(key.tab); ok {
+		if key.pane != c.ScriptRunPaneID {
+			return nil
+		}
+		return s.commands[scriptRunKey{key.worktree, script}]
+	}
+	return s.panes[key]
+}
+
+// tabPanesLocked lists a Tab's panes by key, whichever map holds them.
+func (s *TerminalService) tabPanesLocked(key terminalKey) map[terminalKey]*terminalPane {
+	result := map[terminalKey]*terminalPane{}
+	if script, ok := c.ScriptRunScriptID(key.tab); ok {
+		if pane := s.commands[scriptRunKey{key.worktree, script}]; pane != nil {
+			result[terminalKey{key.worktree, key.tab, c.ScriptRunPaneID}] = pane
+		}
+		return result
+	}
+	for owner, pane := range s.panes {
+		if owner.worktree == key.worktree && owner.tab == key.tab {
+			result[owner] = pane
+		}
+	}
+	return result
+}
+
+// forgetPaneLocked drops a closed pane from whichever map holds it.
+func (s *TerminalService) forgetPaneLocked(key terminalKey) {
+	if script, ok := c.ScriptRunScriptID(key.tab); ok {
+		delete(s.commands, scriptRunKey{key.worktree, script})
+		return
+	}
+	delete(s.panes, key)
+}
+
+// allPanesLocked lists Terminals and command processes together, for checks
+// that cover every PTY.
+func (s *TerminalService) allPanesLocked() []*terminalPane {
+	result := make([]*terminalPane, 0, len(s.panes)+len(s.commands))
+	for _, pane := range s.panes {
+		result = append(result, pane)
+	}
+	for _, pane := range s.commands {
+		result = append(result, pane)
+	}
+	return result
+}
+
+// settleWhenDrawn marks a resumed session idle once its screen is drawn and
+// quiet, or when its Terminal ends first.
+func (s *TerminalService) settleWhenDrawn(pane *terminalPane) {
+	if pane.settleToken == "" {
+		return
+	}
+	ticker := time.NewTicker(recoveryCheck)
+	defer ticker.Stop()
+	ready := recoveryReadiness{started: time.Now()}
+	for !ready.observe(pane.term.Text, time.Now()) {
+		select {
+		case <-pane.term.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+	s.hooks.settleRecovered(pane.settleToken)
+	pane.settleToken = ""
+}

@@ -1,5 +1,7 @@
 # Hearth-managed HTTP MCP
 
+> Historical Electron implementation and measurements. For current development and verification, see the [Native guide](../apps/desktop/README.md).
+
 Hearth-managed MCP configuration and OAuth credentials live in Hearth. Provider configuration files retain their original URLs and authentication settings. Native clients authenticate independently and remain usable after Hearth exits.
 
 ## Ownership and transport
@@ -43,21 +45,11 @@ Main owns `safeStorage` and browser opening through a Runtime-only bridge. SQLit
 - 8 MiB request/JSON/event limits; compressed responses are bounded after decompression. Small declared JSON responses avoid an extra stream transform.
 - HTTP agents bound active/free sockets and TLS session caching. Authorization/discovery requests have timeouts; teardown and cancellation release listeners, controllers, credentials, queues, and owned servers.
 
-## Verification
-
-Retained tests cover encrypted credentials, authentication and session ownership, stale-edit rejection, preservation of user configuration, partial-sync recovery, request limits, and cancellation without replaying side effects. Native integration checks retain installed-provider compatibility without model API requests. Presentation and form fixtures were removed in the 2026-11-04 audit.
+## Native verification
 
 ```sh
-bun run --filter '*' typecheck
-bun test packages/runtime/src/mcp-service.test.ts packages/runtime/src/mcp-edit.test.ts packages/runtime/src/managed-mcp.test.ts packages/runtime/src/providers/provider-regressions.test.ts
-node --test --test-name-pattern='MCP' packages/runtime/src/storage.node-test.ts
+go test -race ./internal/mcphost ./apps/desktop/internal/runtime -run MCP
 ```
-
-Set `HEARTH_TEST_CODEX`, `HEARTH_TEST_CLAUDE`, and `HEARTH_TEST_OPENCODE` to installed executable paths to enable native tests in `managed-mcp-native.test.ts` and `mcp-service.test.ts`. Set `HEARTH_TEST_NODE` for the Pi stdio fixture.
-
-Local Node 26 isolation measurements on 2026-10-14: a 60-second idle sample used about 0.03% of one CPU core versus 0.04% for the baseline, with no measurable positive CPU delta. Proxy initialization added approximately 2.7 MiB heap and 5.3 MiB RSS. A separate driver exercised four provider channels over 1,000 create/request/release cycles. After 12 seconds idle, retained heap added about 2.1 MiB, RSS added about 21.5 MiB, and bindings returned to zero. Burst RSS peaks across local runs were approximately 24–26 MiB before flattening. These isolated measurements do not certify total Electron application memory or the full cold-start budget.
-
-Remaining validation: real third-party browser OAuth, packaged safeStorage/IPC behavior, Windows/Linux runtime behavior, and the full application 30-run cold-start comparison. Protocol OAuth tests use a controlled authorization server; native integration and isolated resource measurements do not replace those checks.
 
 ## Terminal Chat
 

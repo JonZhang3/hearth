@@ -1,5 +1,0 @@
-/* Ring motion is owned by `useRingMotion`; rotation pivots on the ring's center. */
-.agent-tab-status-ring {
-  transform-origin: center;
-  transition: color var(--motion-emphasis) var(--easing-standard);
-}

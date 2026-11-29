@@ -1,5 +1,7 @@
 # Memory and runtime performance optimization
 
+> Historical Electron implementation and measurements. For current development and verification, see the [Native guide](../apps/desktop/README.md).
+
 Implemented and verified on 2026-10-03 against baseline `dcfc747`. Measurements below are local fixtures, not production telemetry or a prediction of total application RSS.
 
 ## Changes and resource ownership
@@ -72,4 +74,4 @@ No live Codex, Claude, Pi, or OpenCode account was exercised through a 30-minute
 
 ## Current verification scope
 
-The measurements above are a historical report. The presentation, scroll, highlighting, binary-preview UI, and resource-monitor fixtures were removed in the 2026-11-04 test audit. They are no longer maintained regression checks. Retained tests focus on persistence, stale-result rejection, resource authorization, and startup/release boundaries; see [the audit](testing-audit.md) and [current commands](../apps/desktop/test/README.md).
+The measurements above are a historical report. The presentation, scroll, highlighting, binary-preview UI, and resource-monitor fixtures were removed in the 2026-11-04 test audit. They are no longer maintained regression checks. Retained tests focus on persistence, stale-result rejection, resource authorization, and startup/release boundaries; see [the audit](testing-audit.md) and [current commands](../apps/desktop/README.md).

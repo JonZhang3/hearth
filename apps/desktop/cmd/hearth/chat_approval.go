@@ -1,0 +1,180 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+
+	"github.com/JonZhang3/hearth/apps/desktop/internal/icons"
+	u "github.com/JonZhang3/hearth/apps/desktop/internal/ui"
+	c "github.com/JonZhang3/hearth/internal/contracts"
+	"github.com/egoist/mygo"
+	n "github.com/egoist/mygo/ui"
+)
+
+type chatApprovalOption struct{ ID, Label, Scope, Host string }
+
+func (d *desktop) chatApprovalCard(ctx *n.Context, panel n.Element, activity c.ChatActivity, count int, submitting, disabled, focus bool, respond func(string)) {
+	t, tr := d.theme, d.tr
+	var approval struct {
+		Request, Details, Description, URL string
+		Options                            []chatApprovalOption
+	}
+	_ = json.Unmarshal(activity.Interaction, &approval)
+	menu := n.Local(panel, "decisions", func() u.ContextMenuState { return u.ContextMenuState{AlignEnd: true, FitContent: true} })
+	expanded := n.Local(panel, "details", func() bool { return false })
+	header, icon := tr.ChatResponseApproval(), "ShieldQuestionMarkIcon"
+	if activity.EventType == "item/commandExecution/requestApproval" {
+		header, icon = tr.TerminalName(), "ComputerTerminal01Icon"
+	}
+	n.Row(ctx).FillWidth().AlignItems(n.Center).Gap(6).TextColor(t.Tokens.Color("muted-foreground")).Children(func() {
+		n.Icon(ctx, icons.Get(icon, false)).Size(16, 16).AccessHidden(true)
+		n.Text(ctx, header).FontSize(t.SmallFontSize()).Grow(1)
+		if submitting {
+			t.Spinner(ctx, tr.ChatResponseSubmitting())
+		}
+		if count > 1 {
+			n.Text(ctx, fmt.Sprintf("1 / %d", count)).FontSize(t.SmallFontSize()).FontFeatures("tnum")
+		}
+	})
+	request, details := approval.Request, approval.Details
+	if request == "" && details == "" {
+		details = approval.Description
+	}
+	if details == "" && request == "" {
+		details = activity.Detail
+	}
+	if details == "" && request == "" && activity.Title != "approval" {
+		request = activity.Title
+	}
+	if request != "" {
+		n.Scroll(ctx).FillWidth().MaxHeight(96).Children(func() { n.Text(ctx, request).FillWidth().Wrap().Selectable().FontSize(t.UIFontSize) })
+	}
+	if rules, _ := activity.Payload["alwaysPatterns"].(string); rules != "" {
+		details = strings.TrimSpace(details + "\n" + tr.ChatPermissionOpenCodeRules() + "\n" + rules)
+	}
+	if details != "" {
+		box := n.Column(ctx).FillWidth().MinWidth(0).Padding(8, 10).Radius(9).Background(t.Tokens.Color("sunken"))
+		box.Children(func() {
+			line := t.CodeFontSize * 1.5
+			text := func() n.Element {
+				return n.Text(ctx, details).FillWidth().Wrap().Selectable().Font(t.CodeFont).FontSize(t.CodeFontSize).FixedLineHeight(line).TextColor(t.Tokens.Color("muted-foreground"))
+			}
+			if *expanded {
+				n.Scroll(ctx).FillWidth().MaxHeight(180).Children(func() { text() })
+			} else {
+				text().MaxLines(3)
+			}
+			width := box.LayoutBounds().W - 20
+			long := strings.Count(details, "\n") >= 3 || len(details) > 512
+			if !long && width > 0 {
+				_, h := ctx.MeasureText(width, n.Span{Text: details, Font: t.CodeFont, Size: t.CodeFontSize})
+				_, singleLine := ctx.MeasureText(width, n.Span{Text: "M", Font: t.CodeFont, Size: t.CodeFontSize})
+				long = h > 3*singleLine+0.5
+			}
+			if *expanded || long {
+				label := tr.ChatShowFullMessage()
+				if *expanded {
+					label = tr.ChatShowLess()
+				}
+				if t.Button(ctx, u.ButtonOptions{Label: label, Variant: u.ButtonGhost, Size: "xs", Disabled: disabled}).AlignSelf(n.End).Expanded(*expanded).Clicked() {
+					*expanded = !*expanded
+					ctx.Invalidate()
+				}
+			}
+		})
+	}
+	if validBrowserURL(approval.URL) && approval.URL != blankBrowserPage && t.Button(ctx, u.ButtonOptions{Label: approval.URL, Variant: u.ButtonLink, Disabled: disabled}).Clicked() {
+		if err := mygo.Shell.OpenExternal(approval.URL); err != nil {
+			d.showChatError(err)
+		}
+	}
+	if activity.Payload["provider"] == "opencode" {
+		n.Text(ctx, tr.ChatPermissionOpenCodeScope()).FillWidth().Wrap().FontSize(t.SmallFontSize()).TextColor(t.Tokens.Color("muted-foreground"))
+	}
+
+	var allow, deny chatApprovalOption
+	var actions []u.ContextMenuAction
+	for _, choice := range approval.Options {
+		switch choice.ID {
+		case "":
+			continue
+		case "accept":
+			allow = choice
+		case "decline":
+			deny = choice
+		default:
+			label := d.chatApprovalLabel(choice.Label)
+			if choice.Host != "" {
+				label += " · " + choice.Host
+			}
+			opt := u.ContextMenuAction{ID: choice.ID, Label: label, Disabled: disabled}
+			scope := choice.Scope
+			if scope == "" && choice.ID == "acceptAlways" {
+				scope, _ = activity.Payload["alwaysPatterns"].(string)
+			}
+			if scope != "" {
+				opt.RenderIcon = func(ctx *n.Context) {
+					info := n.Icon(ctx, icons.Get("InformationCircleIcon", false)).Size(16, 16)
+					t.Tooltip(ctx, info, scope)
+				}
+			}
+			actions = append(actions, opt)
+		}
+	}
+	wasOpen := menu.Open
+	n.Row(ctx).FillWidth().Justify(n.End).AlignItems(n.Center).Wrap().Gap(6).Children(func() {
+		decision := func(choice chatApprovalOption, hint string, variant u.ButtonVariant) n.Element {
+			label := d.chatApprovalLabel(choice.Label)
+			if choice.ID == "accept" && activity.Payload["provider"] == "opencode" {
+				label = tr.ChatPermissionOpenCodeOnce()
+			}
+			return t.Button(ctx.Key(choice.ID), u.ButtonOptions{Label: label, Variant: variant, Size: "sm", Disabled: disabled, Children: func() {
+				n.Text(ctx, label).SingleLine()
+				t.Kbd(ctx, hint, false).AccessHidden(true)
+			}})
+		}
+		if deny.ID != "" {
+			button := decision(deny, "Esc", u.ButtonOutline)
+			if focus && allow.ID == "" && !disabled {
+				button.Focus()
+			}
+			if button.Clicked() {
+				respond(deny.ID)
+			}
+		}
+		n.Row(ctx).Gap(0).AlignItems(n.Center).Children(func() {
+			if allow.ID != "" {
+				button := decision(allow, "↵", u.ButtonDefault)
+				if len(actions) > 0 {
+					button.Radius(999, 0, 0, 999)
+				}
+				if focus && !disabled {
+					button.Focus()
+				}
+				if button.Clicked() {
+					respond(allow.ID)
+				}
+			}
+			if len(actions) > 0 {
+				variant := u.ButtonOutline
+				if allow.ID != "" {
+					variant = u.ButtonDefault
+				}
+				trigger := t.Button(ctx.Key("more"), u.ButtonOptions{Label: tr.CommonMoreActions(), Variant: variant, Size: "sm", Popup: n.PopupMenu, Expanded: menu.Open, Disabled: disabled, Children: func() { n.Icon(ctx, icons.Get("ArrowDown01Icon", false)).Size(14, 14) }})
+				if allow.ID != "" {
+					trigger.Radius(0, 999, 999, 0)
+				} else if deny.ID == "" && focus && !disabled {
+					trigger.Focus()
+				}
+				if id := t.ContextMenu(ctx, menu, trigger, actions); id != "" && !disabled {
+					respond(id)
+				}
+			}
+		})
+	})
+	// Escape in the choices menu closes the menu without answering the request.
+	if !disabled && !wasOpen && !menu.Open && deny.ID != "" && panel.Shortcut(0, n.KeyEscape) && !ctx.ShortcutRepeated() {
+		respond(deny.ID)
+	}
+}

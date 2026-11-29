@@ -1,5 +1,7 @@
 # Hearth Terminal Architecture
 
+> Historical Electron implementation and measurements. For current development and verification, see the [Native guide](../apps/desktop/README.md).
+
 ## Current scope
 
 The visible Terminal surface currently creates Local, single-pane Terminal tabs. The persisted schema and Runtime also implement Windows ConPTY, WSL, and system OpenSSH execution targets, plus SSH target storage and configuration resolution. The Renderer does not yet expose split controls or SSH/WSL target-management and selection UI.
@@ -221,15 +223,3 @@ output handling, including its one-second incomplete-frame safety timeout. Priva
 access is isolated and must be revalidated when updating xterm.
 
 The former scrolling, rendering-latency, and UI interaction fixtures were removed in the 2026-11-04 audit. Retained Terminal tests prove input ownership, no unintended submission, durable history, snapshot ordering, shutdown/recovery, and packaged PTY loading. See [the test policy](testing-audit.md).
-
-Run `node scripts/run-terminal-diagnostics.cjs` to open a separate full development application.
-Its Runtime data, managed worktrees, and Chromium profile are isolated from existing instances;
-packaged applications ignore the test-root override. The printed directory contains build identity
-and diagnostics. `HEARTH_TERMINAL_TRACE=1` enables Runtime timing and
-`VITE_HEARTH_TERMINAL_TRACE=1` enables Renderer timing at build time. Both are off by default.
-Records contain only allow-listed timing, sequence, byte-count, queue, visibility, and sync-state
-metadata; terminal content, commands, environment values, and paths are not recorded. Batches
-are bounded to 1024 entries per second with a dropped-entry count. Stream IDs separate process
-clocks; correlate input IDs and output sequences without subtracting timestamps across processes.
-Use these traces to distinguish provider output stalls from Runtime parsing, IPC, Renderer parsing,
-DEC 2026 holds, long tasks, and snapshot recovery before changing the output pipeline further.

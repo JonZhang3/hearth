@@ -1,0 +1,702 @@
+package main
+
+import (
+	"context"
+	"encoding/base64"
+
+	"path"
+	"slices"
+	"strings"
+	"time"
+	"unicode"
+
+	"github.com/JonZhang3/hearth/apps/desktop/internal/fileicons"
+	"github.com/JonZhang3/hearth/apps/desktop/internal/icons"
+	u "github.com/JonZhang3/hearth/apps/desktop/internal/ui"
+	c "github.com/JonZhang3/hearth/internal/contracts"
+	core "github.com/JonZhang3/hearth/internal/core"
+	"github.com/egoist/mygo"
+	n "github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/shader"
+)
+
+const chatInitPrompt = "Analyze this codebase and create or update an AGENTS.md file at its root. Document the commands to install dependencies, run the dev server, run tests, and typecheck; the project structure and where key modules live; and any architectural conventions a new contributor or coding agent should follow. Keep it concise and accurate to what the code actually does."
+
+var glassBackdrop = func() *shader.Shader {
+	s, err := shader.Compile(`package main
+func Fragment(dst vec4, pos vec2) vec4 {
+ return backdropSample(pos)
+}`)
+	if err != nil {
+		panic(err)
+	}
+	return s
+}()
+
+// paintGlass fills r with fill over a blur of what is behind it, clipped to
+// a rounded rectangle of clip, or with opaque where the desktop asks for
+// less transparency.
+func paintGlass(p *n.Painter, r n.Rect, clip float32, radii [4]float32, blur float32, fill, opaque n.Color, reduced bool) {
+	p.Clip(r, clip, func() {
+		if reduced {
+			p.FillRadii(r, radii, opaque)
+			return
+		}
+		glassBackdrop.Draw(p, r, shader.Options{BackdropBlur: blur})
+		p.FillRadii(r, radii, fill)
+	})
+}
+
+type chatComposerMenuState struct {
+	opened              bool
+	scroll              n.ScrollState
+	selected            string
+	reveal              bool
+	pointerX, pointerY  float32
+	pointerSeen         bool
+	usageOpen           bool
+	usagePopup          u.HoverCardState
+	mcpOpen, mcpLoading bool
+	mcpDialog           u.DialogState
+	mcpServers          []c.ChatComposerMCPServer
+	mcpError            error
+	artwork             pluginArtwork
+
+	closingItems                      []chatComposerAction
+	resourcesLoading, resourcesFailed bool
+	pendingInit                       func()
+	caret, selectionEnd               int
+	importing                         bool
+	importCancel                      context.CancelFunc
+	importCompleted, importTotal      int
+	trigger                           rune
+	query                             string
+	start, end                        int
+	worktree, thread                  string
+	cancel                            context.CancelFunc
+	files                             []c.ChatPathMatch
+	skills                            []c.ChatResource
+	resourceKey                       composerResourceKey
+	resourcesRequested                bool
+	cancelResources                   context.CancelFunc
+	loading, failed, focusRetry       bool
+	cursor                            int
+	dismissed                         string
+}
+
+type composerResourceKey struct {
+	thread, worktree, provider, account, model string
+}
+
+func (view *chatView) composerResourceKey() composerResourceKey {
+	thread := &view.snapshot.Thread
+	key := composerResourceKey{thread: thread.ID, worktree: thread.WorktreeID, account: string(thread.ProviderAccountID)}
+	if desired := view.configuration.desired; desired != nil {
+		key.provider, key.account, key.model = desired.ProviderInstanceID, string(desired.ProviderAccountID), desired.ModelID
+		return key
+	}
+	if thread.ProviderInstanceID != nil {
+		key.provider = *thread.ProviderInstanceID
+	}
+	if thread.ModelID != nil {
+		key.model = *thread.ModelID
+	}
+	return key
+}
+
+// Keep the last successful inventory available while refreshing the same owner.
+func (s *chatComposerMenuState) invalidateResources() {
+	if s.cancelResources != nil {
+		s.cancelResources()
+		s.cancelResources = nil
+	}
+	s.resourcesRequested, s.resourcesLoading, s.resourcesFailed = false, false, false
+}
+
+type chatComposerAction struct {
+	label, detail, icon         string
+	reference                   c.ChatPathMatch
+	selectItem                  func()
+	id, group, hint, badge, art string
+}
+
+func (s *chatComposerMenuState) searchStatus() (loading, failed bool) {
+	if s.trigger == '@' {
+		return s.loading, s.failed
+	}
+	return s.resourcesLoading, s.resourcesFailed
+}
+
+func (s *chatComposerMenuState) close() {
+	if s.cancel != nil {
+		s.cancel()
+		s.cancel = nil
+	}
+	s.pendingInit = nil
+	s.opened, s.trigger = false, 0
+	s.files, s.query, s.worktree, s.thread = nil, "", "", ""
+	s.pointerSeen, s.focusRetry = false, false
+	if s.resourcesFailed {
+		s.invalidateResources()
+	}
+	s.loading, s.failed = false, false
+}
+
+func (d *desktop) updateComposerTrigger(view *chatView, anchor, caret int) {
+	state := &view.composerMenu
+	if state.opened && state.trigger != '@' {
+		d.loadComposerSkills(view)
+	}
+	if state.opened && state.trigger == 0 {
+		return
+	}
+	editor := view.composerRich.editor.doc.Text()
+	text := []rune(editor.String())
+	if anchor != caret || caret > len(text) {
+		if state.trigger != 0 {
+			state.close()
+		}
+		return
+	}
+	start := caret
+	for start > 0 && !unicode.IsSpace(text[start-1]) {
+		start--
+	}
+	if editor.ParagraphStyleAt(caret).CodeBlock || (caret > 0 && editor.AttributesAt(caret-1).Code) || start == caret || text[start] != '@' && text[start] != '/' {
+		state.dismissed = ""
+		if state.trigger != 0 {
+			state.close()
+		}
+		return
+	}
+	query := string(text[start+1 : caret])
+	if state.dismissed != "" && state.dismissed == string(text) {
+		return
+	}
+	if state.opened && state.trigger == text[start] && state.query == query && state.start == start && state.worktree == view.snapshot.Thread.WorktreeID && state.thread == view.snapshot.Thread.ID {
+		return
+	}
+	if state.opened && state.trigger == '/' && text[start] == '/' && state.start == start &&
+		state.worktree == view.snapshot.Thread.WorktreeID && state.thread == view.snapshot.Thread.ID {
+		state.query, state.end, state.cursor = query, caret, 0
+		state.selected, state.reveal = "", true
+		return
+	}
+	if state.opened && state.trigger == '@' && text[start] == '@' && state.start == start &&
+		state.thread == view.snapshot.Thread.ID && state.worktree == view.snapshot.Thread.WorktreeID {
+		state.query, state.end = query, caret
+		d.loadComposerPaths(state)
+		return
+	}
+	state.close()
+	state.opened, state.trigger, state.query, state.start, state.end = true, text[start], query, start, caret
+	state.worktree, state.thread = view.snapshot.Thread.WorktreeID, view.snapshot.Thread.ID
+	state.resetSelection()
+	if state.trigger == '@' {
+		d.loadComposerPaths(state)
+	} else {
+		d.loadComposerSkills(view)
+	}
+}
+
+func (d *desktop) loadComposerPaths(state *chatComposerMenuState) {
+	if state.cancel != nil {
+		state.cancel()
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	state.files = nil
+	state.resetSelection()
+	state.cancel, state.loading, state.failed = cancel, true, false
+	thread, query := state.thread, state.query
+	go func() {
+		timer := time.NewTimer(150 * time.Millisecond)
+		defer timer.Stop()
+		select {
+		case <-ctx.Done():
+			return
+		case <-timer.C:
+		}
+		var paths []c.ChatPathMatch
+		err := d.client.Request(ctx, "chat.files.search", map[string]string{"threadId": thread, "query": query}, &paths)
+		mygo.RunOnMain(func() {
+			defer cancel()
+			if ctx.Err() != nil || !state.opened {
+				return
+			}
+			state.files, state.loading, state.failed = paths, false, err != nil
+			if len(paths) == 0 {
+				state.selected = ""
+			}
+			d.window.Invalidate()
+		})
+	}()
+}
+
+func (d *desktop) loadComposerSkills(view *chatView) {
+	state := &view.composerMenu
+	key := view.composerResourceKey()
+	if key != state.resourceKey {
+		state.invalidateResources()
+		state.resourceKey, state.skills, state.pendingInit = key, nil, nil
+	}
+	if state.resourcesRequested || key.provider == "" || key.thread == "" || key.worktree == "" || d.client == nil {
+		return
+	}
+	state.resourcesLoading = true
+	if view.configuration.desired != nil {
+		return
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	state.resourcesRequested, state.cancelResources = true, cancel
+	go func() {
+		var skills []c.ChatResource
+		err := d.client.Request(ctx, "chat.skills.list", map[string]string{"worktreeId": key.worktree, "providerInstanceId": key.provider, "threadId": key.thread}, &skills)
+		mygo.RunOnMain(func() {
+			defer cancel()
+			if ctx.Err() != nil || d.chat.views[key.thread] != view {
+				return
+			}
+			if view.composerResourceKey() != key {
+				state.invalidateResources()
+				return
+			}
+			state.cancelResources = nil
+			state.resourcesLoading, state.resourcesFailed = false, err != nil
+			if err == nil {
+				state.skills = skills
+			}
+			if state.opened && state.trigger != '@' {
+				d.window.Invalidate()
+			}
+		})
+	}()
+}
+
+func (s *chatComposerMenuState) resetSelection() {
+	s.selected, s.cursor, s.reveal = "", 0, true
+	s.scroll.Y = 0
+}
+
+func (s *chatComposerMenuState) syncSelection(items []chatComposerAction) {
+	for i, item := range items {
+		if item.id == s.selected {
+			s.cursor = i
+			return
+		}
+	}
+	s.cursor = 0
+	if len(items) > 0 {
+		s.selected, s.reveal = items[0].id, true
+	}
+}
+
+func (d *desktop) composerActions(view *chatView) []chatComposerAction {
+	state, tr := &view.composerMenu, d.tr
+	if !state.opened {
+		return nil
+	}
+	finish := func(text string) { d.replaceComposerSuggestion(view, text, nil, "", "") }
+	if state.trigger == '@' {
+		items := make([]chatComposerAction, 0, len(state.files))
+		for _, match := range state.files {
+			parent := ""
+			if slash := strings.LastIndexByte(match.Path, '/'); slash >= 0 {
+				parent = match.Path[:slash]
+			}
+			items = append(items, chatComposerAction{
+				id: "file:" + match.Path, label: path.Base(match.Path), detail: parent, reference: match,
+				selectItem: func() {
+					d.replaceComposerSuggestion(view, "@"+match.Path+" ", &match, "", "")
+				},
+			})
+		}
+		return items
+	}
+	query := strings.ToLower(strings.TrimSpace(state.query))
+	var items []chatComposerAction
+	add := func(item chatComposerAction, terms string) {
+		if state.trigger == '/' && state.start > 0 && item.group != "skills" && item.group != "plugins" {
+			return
+		}
+		if query == "" || strings.Contains(strings.ToLower(item.label+" "+item.detail+" "+item.hint+" "+terms), query) {
+			items = append(items, item)
+		}
+	}
+	modelMenu := func() {
+		finish("")
+		view.configuration.open = true
+		view.configuration.screen = "main"
+		d.loadChatCatalog()
+	}
+	add(chatComposerAction{id: "attachment", label: tr.ChatComposerUploadAttachment(), detail: tr.ChatComposerUploadAttachmentDescription(), icon: "Attachment01Icon", selectItem: func() {
+		finish("")
+		d.chooseComposerAttachments(view)
+	}}, "attachment upload image file")
+	add(chatComposerAction{id: "model", label: tr.ChatModel(), detail: tr.ChatComposerSelectModel(), icon: "CpuIcon", selectItem: modelMenu}, "model")
+	selection := chatConfigurationInput(view)
+	entry, model := selectedChatModel(d.chatCatalogEntries(view), selection)
+	isNativeInit := func(resource c.ChatResource) bool {
+		return resource.PluginOwner == nil && strings.EqualFold(resource.Name, "init") &&
+			(resource.Kind == "command" || entry != nil && entry.Kind == "claude" && resource.Execution == "native" && resource.Invocation == "init")
+	}
+	nativeInit := ""
+	for _, resource := range state.skills {
+		if isNativeInit(resource) {
+			nativeInit = resource.Name
+			break
+		}
+	}
+	add(chatComposerAction{id: "init", label: tr.ChatComposerInit(), detail: tr.ChatComposerInitDescription(), icon: "FileEditIcon", selectItem: func() {
+		if state.resourcesLoading {
+			doc := view.composerRich.editor.doc
+			version := doc.Version()
+			anchor, caret := doc.Selection()
+			state.pendingInit = func() {
+				a, b := doc.Selection()
+				if doc != view.composerRich.editor.doc || version != doc.Version() || anchor != a || caret != b {
+					return
+				}
+				for _, action := range d.composerActions(view) {
+					if action.id == "init" {
+						action.selectItem()
+						return
+					}
+				}
+			}
+			return
+		}
+		if nativeInit != "" {
+			d.replaceComposerSuggestion(view, "/"+nativeInit+" ", nil, "", nativeInit)
+			return
+		}
+		finish(chatInitPrompt)
+	}}, "init")
+	if entry != nil && entry.Snapshot.SupportsPlan != nil && *entry.Snapshot.SupportsPlan && (entry.Kind != "opencode" || slices.ContainsFunc(state.skills, func(r c.ChatResource) bool { return r.Kind == "agent" && strings.EqualFold(r.Name, "plan") })) {
+		label, detail := tr.ChatPlanMode(), tr.ChatComposerPlanModeDescription()
+		if entry.Kind == "claude" {
+			label, detail = tr.ChatPermissionClaudePlan(), tr.ChatPermissionClaudePlanDescription()
+		}
+		add(chatComposerAction{id: "plan", label: label, detail: detail, icon: "Task01Icon", selectItem: func() { finish(""); d.toggleChatPlan(view) }}, "plan")
+	}
+	canCompact := d.composerCanCompact(view, entry)
+	if canCompact && view.snapshot.Thread.MessageCount > 0 && view.snapshot.Thread.Status != "running" && !composerCompacting(view) {
+		add(chatComposerAction{id: "compact", label: tr.ChatComposerCompact(), detail: tr.ChatComposerCompactDescription(), icon: "ShrinkIcon", selectItem: func() { finish(""); d.compactComposerChat(view) }}, "compact")
+	}
+
+	if model != nil && core.ModelHasFastMode(model) {
+		add(chatComposerAction{id: "fastMode", label: tr.ChatComposerFastMode(), detail: tr.ChatComposerFastModeDescription(), icon: "ZapIcon", selectItem: func() {
+			finish("")
+			next := core.ToggleFastModeSelection(c.ModelSelection{InstanceID: selection.ProviderInstanceID, Model: selection.ModelID, Options: selection.ModelOptions}, *model)
+			selection.ModelOptions = next.Options
+			d.configureChat(view, selection)
+		}}, "fast")
+	}
+	if model != nil && len(model.ReasoningEfforts) > 0 {
+		add(chatComposerAction{id: "reasoning", label: tr.SettingsReasoningEffort(), detail: tr.ChatComposerReasoningEffortDescription(), icon: "Brain01Icon", selectItem: modelMenu}, "reasoning effort")
+	}
+	if d.canOpenSideChat(view) {
+		add(chatComposerAction{id: "side", label: tr.ChatSideMenuLabel(), detail: tr.ChatSideMenuDescription(), icon: "BubbleChatQuestionIcon", selectItem: func() {
+			finish("")
+			d.openNewSideChat(view, "")
+		}}, "side btw fork")
+	}
+	if d.composerCanShowMCP(view, entry) {
+		add(chatComposerAction{id: "mcp", label: tr.ChatComposerMcp(), detail: tr.ChatComposerMcpDescription(), icon: "PlugIcon", selectItem: func() { finish(""); view.focusComposer = false; d.openComposerMCP(view) }}, "mcp")
+	}
+
+	for _, group := range []string{"plugins", "commands", "skills"} {
+		for _, skill := range state.skills {
+			if isNativeInit(skill) {
+				continue
+			}
+			if skill.Kind == "command" && group == "commands" {
+				if canCompact && strings.EqualFold(skill.Name, "compact") {
+					continue
+				}
+				terms := skill.Name
+				if skill.Aliases != nil {
+					terms += " " + strings.Join(*skill.Aliases, " ")
+				}
+				hint := ""
+				if skill.ArgumentHint != nil {
+					hint = *skill.ArgumentHint
+				}
+				add(chatComposerAction{hint: hint, id: "command:" + skill.Name, label: skill.Name, detail: skill.Description, icon: "SourceCodeIcon", group: group, selectItem: func() { d.replaceComposerSuggestion(view, "/"+skill.Name+" ", nil, "", skill.Name) }}, terms)
+				continue
+			}
+			if group == "commands" || skill.Kind != "skill" || (skill.PluginOwner != nil) != (group == "plugins") {
+				continue
+			}
+			item := chatComposerAction{id: "skill:" + skill.Invocation, label: skill.Name, detail: skill.Description, icon: "BookOpen02Icon", group: group,
+				selectItem: func() {
+					name := strings.TrimLeft(skill.Invocation, "/")
+					command := ""
+					if skill.Execution == "native" && skill.PluginOwner == nil {
+						command = name
+					}
+					d.replaceComposerSuggestion(view, "/"+name+" ", nil, name, command)
+				}}
+			if skill.ArgumentHint != nil {
+				item.hint = *skill.ArgumentHint
+			}
+			if skill.PluginOwner != nil {
+				item.id = "plugin:" + skill.PluginOwner.ComponentID
+				item.icon = "PuzzleIcon"
+				if skill.DisplayName != nil {
+					item.label = *skill.DisplayName
+				}
+				if skill.Icon != nil {
+					item.art = *skill.Icon
+				}
+				if skill.QuickAction != nil && *skill.QuickAction == "simplify" {
+					item.label, item.detail = tr.ChatComposerSimplify(), tr.ChatComposerSimplifyDescription()
+				}
+			} else if skill.Scope != nil {
+				item.badge = map[string]string{"builtin": tr.ChatComposerSkillScopesBuiltin(), "managed": tr.ChatComposerSkillScopesManaged(), "personal": tr.ChatComposerSkillScopesPersonal(), "plugin": tr.ChatComposerSkillScopesPlugin(), "project": tr.ChatComposerSkillScopesProject()}[*skill.Scope]
+			}
+			terms := skill.Name + " " + skill.Invocation
+			if skill.Aliases != nil {
+				terms += " " + strings.Join(*skill.Aliases, " ")
+			}
+			add(item, terms)
+		}
+	}
+	return items
+}
+
+// chatComposerActionTrigger sits before the input in the Composer row, so it
+// hands focus back through focusComposer rather than the input element.
+func (d *desktop) chatComposerActionTrigger(ctx *n.Context, view *chatView, disabled bool) {
+	state, t, tr := &view.composerMenu, d.theme, d.tr
+	open := state.opened && state.trigger == 0
+	trigger := t.Button(ctx, u.ButtonOptions{Label: tr.ChatComposerOpenActions(), Variant: u.ButtonGhost, Size: "icon-sm", Disabled: disabled, Expanded: open, Popup: n.PopupListBox, Children: func() {
+		n.Icon(ctx, icons.Get("Add01Icon", false)).Size(16, 16)
+	}}).Radius(u.RadiusFull).KeepFocus().DimDisabled(false) // Sending locks it only briefly.
+	if open {
+		trigger.Background(t.Tokens.Color("state-selected"))
+	} else {
+		t.Tooltip(ctx, trigger, tr.ChatComposerOpenActions())
+	}
+	if trigger.Clicked() {
+		state.dismissed = view.composerRich.editor.doc.Text().String()
+		state.close()
+		if !open {
+			a, b := view.composerRich.editor.doc.Selection()
+			state.caret, state.selectionEnd = min(a, b), max(a, b)
+			state.opened = true
+			state.worktree, state.thread = view.snapshot.Thread.WorktreeID, view.snapshot.Thread.ID
+			state.resetSelection()
+			d.loadComposerSkills(view)
+		}
+		view.focusComposer = true
+		ctx.AnimationFrame()
+	}
+}
+
+func (d *desktop) chatComposerActionDrawer(ctx *n.Context, view *chatView, composer, input n.Element, interactive bool) {
+	state, t, tr := &view.composerMenu, d.theme, d.tr
+	if state.opened && (!interactive || composer.PressedOutside() || !composer.FocusWithin() && !input.Focused()) {
+		state.dismissed = view.composerRich.editor.doc.Text().String()
+		state.close()
+	}
+	if state.opened && state.pendingInit != nil && !state.resourcesLoading {
+		apply := state.pendingInit
+		state.pendingInit = nil
+		apply()
+		ctx.AnimationFrame()
+	}
+	open := state.opened
+	items := state.closingItems
+	if open {
+		items = d.composerActions(view)
+		state.syncSelection(items)
+		state.closingItems = items
+	}
+	target := float32(0)
+	if open {
+		target = 1
+	}
+	duration, ease := 150*time.Millisecond, n.CubicBezier(.7, 0, .84, 0)
+	if open {
+		duration, ease = 200*time.Millisecond, n.CubicBezier(.16, 1, .3, 1)
+	}
+	pose := composer.AnimateTo("actions", target, n.Animation{Duration: duration, Ease: ease})
+	if ctx.Preferences().ReduceMotion {
+		pose = target
+	}
+	if !open && pose <= 0 {
+		state.closingItems = nil
+		return
+	}
+	const overlap = float32(17)
+	// The Composer's own border box determines the drawer width, even as the lane resizes.
+	panel := n.Column(ctx.Key("action-drawer")).Absolute().Left(22).Right(22).BottomPercent(100).
+		Margin(0, 0, -overlap, 0).ZIndex(-2).MinWidth(0).Radius(17, 17, 0, 0).BorderWidth(1, 1, 0, 1).
+		BorderColor(t.Tokens.Color("edge")).Clip().
+		Transition(n.ElementTransition{Height: true, Position: true, Duration: 200 * time.Millisecond, Ease: n.EaseOut}).
+		IgnoreInput(!open).AccessHidden(!open).Opacity(pose).Translate(0, 8*(1-pose))
+	t.Tokens.Elevate(panel, "floating")
+	// Keyboard navigation keeps ownership until the pointer actually moves again.
+	x, y, _ := panel.PointerPosition()
+	x, y = panel.LocalToWindow(x, y)
+	pointerMoved := state.pointerSeen && (x != state.pointerX || y != state.pointerY)
+	state.pointerX, state.pointerY, state.pointerSeen = x, y, open
+	opaque := ctx.Preferences().ReduceTransparency
+	panel.Draw(func(p *n.Painter, r n.Rect) {
+		paintGlass(p, r, 17, [4]float32{17, 17, 0, 0}, 16, t.Tokens.Color("popover").Alpha(.66), t.Tokens.Color("popover"), opaque)
+	})
+	available := max(0, min(288, composer.Bounds().Y-8+overlap))
+	if available <= overlap {
+		ctx.AnimationFrame()
+	}
+	panel.Children(func() {
+		list := t.CommandList(ctx, tr.ChatComposerSuggestions(), 0, max(1, available)).
+			Padding(8, 8, overlap, 8).TrackScroll(&state.scroll)
+		input.Controls(list)
+		height := list.LayoutBounds().H
+		if height > overlap {
+			white := n.RGB(255, 255, 255)
+			top := float32(0)
+			bottom := min(1, overlap/height)
+			if state.scroll.Y > 1 {
+				top = min(24/height, .5)
+			}
+			if state.scroll.MaxY-state.scroll.Y > 1 {
+				bottom = min((overlap+24)/height, 1-top)
+			}
+			list.MaskLinearGradient(n.LinearGradient{Angle: 180, Stops: []n.GradientStop{
+				{Color: white.Alpha(0), At: 0}, {Color: white, At: top}, {Color: white, At: 1 - bottom},
+				{Color: white.Alpha(0), At: 1 - min(1, overlap/height)}, {Color: white.Alpha(0), At: 1},
+			}})
+		}
+		list.Children(func() {
+			group, hoveredIndex := "", -1
+			for i, item := range items {
+				if item.group != group {
+					group = item.group
+					title := tr.ChatComposerGroupSkills()
+					switch group {
+					case "plugins":
+						title = tr.ChatComposerGroupPlugins()
+					case "commands":
+						title = tr.ChatComposerGroupCommands()
+					}
+					n.Text(ctx, title).Padding(12, 8, 4, 8).FontSize(t.CaptionFontSize()).FontWeight(500).TextColor(t.Tokens.Color("muted-foreground"))
+				}
+				row := d.theme.ButtonBase(ctx.Key(item.id), false).KeepFocus().Role(n.RoleOption).
+					Label(strings.TrimSpace(item.label+" "+item.detail)).Row().FillWidth().Height(32).Radius(u.RadiusLG).
+					Padding(0, 10).Gap(8).AlignItems(n.Center).FontWeight(400).FontSize(t.UIFontSize)
+				if row.Hovered() && pointerMoved {
+					hoveredIndex = i
+				}
+				selected := state.selected == item.id
+				row.AccessSelected(selected)
+				if selected {
+					row.Background(t.Tokens.Color("popover").MixOklab(t.Tokens.Color("foreground"), .06))
+					if open {
+						input.ActiveDescendant(row)
+						if state.reveal {
+							r, viewport := row.Bounds(), list.Bounds()
+							if r.H > 0 && viewport.H > 0 {
+								top, bottom := viewport.Y+24, viewport.Y+viewport.H-overlap-24
+								if r.Y < top && state.scroll.Y > 0 {
+									state.scroll.Y = max(0, state.scroll.Y+r.Y-top)
+								} else if r.Y+r.H > bottom {
+									state.scroll.Y = min(state.scroll.MaxY, state.scroll.Y+r.Y+r.H-bottom)
+								}
+								state.reveal = false
+							} else {
+								ctx.AnimationFrame()
+							}
+						}
+					}
+				}
+				row.Children(func() {
+					n.Box(ctx).Size(16, 16).Shrink(0).TextColor(t.Tokens.Color("muted-foreground")).Children(func() {
+						if item.reference.Path != "" {
+							if item.reference.Kind == "directory" {
+								n.Icon(ctx, icons.Get("Folder01Icon", false)).Size(16, 16)
+							} else {
+								fileicons.Draw(ctx, item.reference.Path, t.Tokens.Dark)
+							}
+							return
+						}
+						if image := state.artwork.image(item.art); image != nil {
+							n.Image(ctx, image).Fill()
+							return
+						}
+						n.Icon(ctx, icons.Get(item.icon, false)).Size(16, 16)
+					})
+					n.Text(ctx, item.label).SingleLine().MaxWidthPercent(45)
+					if item.hint != "" {
+						n.Text(ctx, item.hint).SingleLine().MaxWidthPercent(30).TextColor(t.Tokens.Color("muted-foreground"))
+					}
+					n.Text(ctx, item.detail).SingleLine().Grow(1).MinWidth(0).TextColor(t.Tokens.Color("muted-foreground"))
+					if item.badge != "" {
+						n.Text(ctx, item.badge).SingleLine().Shrink(0).Padding(2, 8).Radius(u.RadiusFull).Border(1, t.Tokens.Color("edge")).FontSize(t.UIFontSize * .78).TextColor(t.Tokens.Color("muted-foreground"))
+					}
+				})
+				if open && row.Clicked() {
+					item.selectItem()
+					ctx.AnimationFrame()
+				}
+			}
+			if open && state.opened && hoveredIndex >= 0 && state.selected != items[hoveredIndex].id {
+				state.cursor, state.selected, state.reveal = hoveredIndex, items[hoveredIndex].id, false
+				ctx.AnimationFrame()
+			}
+			loading, failed := state.searchStatus()
+			if open && failed {
+				n.Row(ctx).FillWidth().Padding(6, 8).Gap(8).AlignItems(n.Center).Children(func() {
+					n.Text(ctx, tr.ChatComposerSearchFailed()).Grow(1).TextColor(t.Tokens.Color("muted-foreground")).Role(n.RoleStatus)
+					retry := t.Button(ctx, u.ButtonOptions{Label: tr.ChatComposerRetrySearch(), Variant: u.ButtonGhost, Size: "sm"})
+					if state.focusRetry {
+						state.focusRetry = false
+						retry.Focus()
+					}
+					if retry.Clicked() {
+						if state.trigger == '@' {
+							d.loadComposerPaths(state)
+						} else {
+							state.invalidateResources()
+							d.loadComposerSkills(view)
+						}
+						input.Focus()
+					}
+				})
+			} else if open && len(items) == 0 {
+				if loading {
+					n.Text(ctx, tr.ChatComposerSearching()).Padding(8, 10).TextColor(t.Tokens.Color("muted-foreground")).Role(n.RoleStatus)
+				} else {
+					t.CommandEmpty(ctx, tr.ChatComposerNoResults()).Role(n.RoleStatus)
+				}
+			}
+		})
+	})
+}
+
+// pluginArtwork decodes bundled plugin data-URL icons once per URL.
+type pluginArtwork map[string]n.ImageSource
+
+func (a *pluginArtwork) image(data string) n.ImageSource {
+	if data == "" {
+		return nil
+	}
+	if image, ok := (*a)[data]; ok {
+		return image
+	}
+	if *a == nil {
+		*a = pluginArtwork{}
+	}
+	var image n.ImageSource
+	_, encoded, _ := strings.Cut(data, ",")
+	if bytes, err := base64.StdEncoding.DecodeString(encoded); err == nil {
+		image, _ = n.DecodeImage(bytes)
+	}
+	(*a)[data] = image
+	return image
+}
+
+func hasComposerContext(view *chatView) bool {
+	return view.presentedDraft().strip.hasContext
+}

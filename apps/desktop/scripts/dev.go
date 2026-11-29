@@ -1,0 +1,323 @@
+package main
+
+import (
+	"encoding/base64"
+	"encoding/xml"
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"strings"
+)
+
+const developmentID = "dev.ifhearth.dev"
+const appName = "Hearth Dev.app"
+
+const appIconDir = desktopDir + "/assets"
+
+var stableVersion = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+$`)
+var signingIdentity = regexp.MustCompile(`\b([A-F0-9]{40})\b\s+"Apple Development:[^"]+"`)
+
+type updateBuild struct {
+	version, feed, key, slot string
+}
+
+func desktopVersion(root string) (string, error) {
+	raw, err := os.ReadFile(filepath.Join(root, desktopDir, "VERSION"))
+	if err != nil {
+		return "", err
+	}
+	version := strings.TrimSpace(string(raw))
+	if !stableVersion.MatchString(version) {
+		return "", errors.New("a stable Hearth version is required")
+	}
+	return version, nil
+}
+
+func runDevelopment(root string, args []string) error {
+	var desktopArgs []string
+	var buildOnly, validate bool
+	for _, arg := range args {
+		switch arg {
+		case "--build-only":
+			buildOnly = true
+		case "--update-validation":
+			validate = true
+		default:
+			desktopArgs = append(desktopArgs, arg)
+		}
+	}
+	var dataRoot string
+	for i, arg := range desktopArgs {
+		flag, value, assigned := strings.Cut(strings.TrimLeft(arg, "-"), "=")
+		if flag != "data-root" || !strings.HasPrefix(arg, "-") {
+			continue
+		}
+		if assigned {
+			dataRoot = value
+		} else if i+1 < len(desktopArgs) {
+			dataRoot = desktopArgs[i+1]
+		} else {
+			return errors.New("--data-root requires a directory")
+		}
+		break
+	}
+	var update *updateBuild
+	if validate {
+		if !windowTestsEnabled() {
+			return nil
+		}
+		update = &updateBuild{os.Getenv("HEARTH_VALIDATE_UPDATE_VERSION"), os.Getenv("HEARTH_VALIDATE_UPDATE_FEED"), os.Getenv("HEARTH_VALIDATE_UPDATE_KEY"), os.Getenv("HEARTH_VALIDATE_UPDATE_SLOT")}
+		if update.slot == "" {
+			update.slot = "current"
+		}
+	}
+	path, err := buildDevelopment(root, dataRoot, update)
+	if err != nil {
+		return err
+	}
+	fmt.Println(path)
+	if buildOnly {
+		return nil
+	}
+	if runtime.GOOS == "darwin" {
+		return command(root, "/usr/bin/open", append([]string{"-W", path, "--args"}, desktopArgs...)...).Run()
+	}
+	return command(root, filepath.Join(path, executable("hearth")), desktopArgs...).Run()
+}
+
+func executable(name string) string {
+	if runtime.GOOS == "windows" {
+		return name + ".exe"
+	}
+	return name
+}
+
+func buildDevelopment(root, dataRoot string, update *updateBuild) (string, error) {
+	identifier, slot := developmentID, "desktop"
+	version, err := desktopVersion(root)
+	if err != nil {
+		return "", err
+	}
+	environment := ""
+	var updateFlags []string
+	if update != nil {
+		if !filepath.IsAbs(dataRoot) {
+			return "", errors.New("update validation requires an isolated absolute data root")
+		}
+		feed, err := url.Parse(update.feed)
+		key, keyErr := base64.StdEncoding.DecodeString(update.key)
+		if err != nil || feed.Scheme != "http" || feed.User != nil || (feed.Hostname() != "127.0.0.1" && feed.Hostname() != "::1") || keyErr != nil || len(key) != 32 || strings.ContainsAny(update.feed, " \t\r\n'\"") {
+			return "", errors.New("update validation requires a loopback feed and an ephemeral Ed25519 public key")
+		}
+		if !stableVersion.MatchString(update.version) || (update.slot != "next" && update.slot != "current") {
+			return "", errors.New("invalid update validation version or slot")
+		}
+		identifier += ".update-validation"
+		slot, version = "update-validation-"+update.slot, update.version
+		environment = "<key>LSEnvironment</key><dict><key>HEARTH_RUN_WINDOW_TESTS</key><string>1</string><key>HEARTH_VALIDATE_APP_UPDATES</key><string>1</string></dict>"
+		updateFlags = []string{"-X github.com/egoist/mygo.production=1", "-X github.com/egoist/mygo.packageUpdateFeed=" + update.feed, "-X github.com/egoist/mygo.packageUpdateKey=" + update.key}
+	} else if os.Getenv("HEARTH_RUN_WINDOW_TESTS") == "1" && os.Getenv("HEARTH_VALIDATE_SETTINGS") == "1" {
+		environment = "<key>LSEnvironment</key><dict><key>HEARTH_RUN_WINDOW_TESTS</key><string>1</string><key>HEARTH_VALIDATE_SETTINGS</key><string>1</string></dict>"
+	}
+	directory := filepath.Join(root, ".build", slot)
+	bundle, bin, resources := directory, directory, directory
+	var contents string
+	if runtime.GOOS == "darwin" {
+		bundle = filepath.Join(directory, appName)
+		contents = filepath.Join(bundle, "Contents")
+		bin, resources = filepath.Join(contents, "MacOS"), filepath.Join(contents, "Resources")
+	}
+	for _, dir := range []string{bin, resources} {
+		if err := os.MkdirAll(dir, 0755); err != nil {
+			return "", err
+		}
+	}
+	if runtime.GOOS != "darwin" {
+		if err := packageCEF(root, resources, "", ""); err != nil {
+			return "", err
+		}
+	}
+	terminal, err := packageTerminal(root, resources)
+	if err != nil {
+		return "", err
+	}
+	err = stageDesktopResources(root, resources, true)
+	if err != nil {
+		return "", err
+	}
+	if contents != "" {
+		if err := copyFile(filepath.Join(root, appIconDir, "Hearth.icns"), filepath.Join(resources, "Hearth.icns")); err != nil {
+			return "", err
+		}
+		body := plistStrings("CFBundleExecutable", "hearth", "CFBundleIdentifier", identifier, "CFBundleName", "Hearth Dev", "CFBundleDisplayName", "Hearth Dev", "CFBundlePackageType", "APPL", "CFBundleShortVersionString", version, "CFBundleVersion", version, "CFBundleDevelopmentRegion", "en", "CFBundleIconFile", "Hearth")
+		body += "<key>CFBundleLocalizations</key><array><string>en</string><string>ja</string><string>zh-Hans</string><string>zh-Hant</string></array>" + environment
+		if err := writePlist(filepath.Join(contents, "Info.plist"), body); err != nil {
+			return "", err
+		}
+	}
+	if runtime.GOOS == "windows" {
+		// Explorer, the taskbar and MyGo's default window icon read icon
+		// resource 1 from the executable.
+		syso, err := writeWindowsResources(root, version)
+		if err != nil {
+			return "", err
+		}
+		defer func() { _ = os.Remove(syso) }()
+	}
+	for _, name := range []string{"hearth-ssh-askpass", "hearth-runtime", "hearth"} {
+		args := []string{"build"}
+		if name == "hearth" {
+			ldflags := append([]string{"-X main.developmentBuild=1", "-X github.com/JonZhang3/hearth/apps/desktop/internal/platform.notificationAppID=" + identifier, "-X github.com/egoist/mygo.packageVersion=" + version, "-X github.com/egoist/mygo.packageIdentifier=" + identifier}, updateFlags...)
+			args = append(args, "-ldflags", strings.Join(ldflags, " "))
+		}
+		args = append(args, "-o", filepath.Join(bin, executable(name)), "./"+desktopDir+"/cmd/"+name)
+		if err := command(root, "go", args...).Run(); err != nil {
+			return "", fmt.Errorf("build %s: %w", name, err)
+		}
+	}
+	launchConfig := filepath.Join(resources, "dev-launch.json")
+	if dataRoot != "" {
+		if err := writeJSON(launchConfig, struct{ DataRoot string }{dataRoot}, ""); err != nil {
+			return "", err
+		}
+	} else if err := os.Remove(launchConfig); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return "", err
+	}
+	if contents != "" {
+		identity := macSigningIdentity(root)
+		if err := packageCEF(root, contents, identity, identifier); err != nil {
+			return "", err
+		}
+		for _, nested := range []string{terminal, filepath.Join(bin, "hearth-runtime"), filepath.Join(bin, "hearth-ssh-askpass")} {
+			if err := command(root, "/usr/bin/codesign", "--force", "--sign", identity, nested).Run(); err != nil {
+				return "", err
+			}
+		}
+		sign := []string{"--force", "--sign", identity}
+		if identity != "-" {
+			sign = append(sign, "--options", "runtime")
+		}
+		if err := command(root, "/usr/bin/codesign", append(sign, "--identifier", identifier, bundle)...).Run(); err != nil {
+			return "", err
+		}
+		if err := command(root, "/usr/bin/codesign", "--verify", "--deep", "--strict", bundle).Run(); err != nil {
+			return "", err
+		}
+	}
+	return bundle, nil
+}
+
+func stageDesktopResources(root, resources string, localBuild bool) error {
+	targets := relayTargets
+	var cache string
+	if localBuild && os.Getenv("HEARTH_HOST_ONLY_RELAY") == "1" {
+		targets = []string{runtime.GOOS + "-" + runtime.GOARCH}
+		cache = filepath.Join(root, ".build", "host-relay")
+	}
+	relay, manifest, err := buildRelay(root, cache, targets)
+	if err != nil {
+		return err
+	}
+	relayDestination := filepath.Join(resources, "relay")
+	if err := os.MkdirAll(relayDestination, 0755); err != nil {
+		return err
+	}
+	for _, artifact := range manifest.Artifacts {
+		destination := filepath.Join(relayDestination, artifact.File)
+		if !verifiedFile(destination, artifact.SHA256) {
+			if err := copyFile(filepath.Join(relay, artifact.File), destination); err != nil {
+				return err
+			}
+		}
+	}
+	if err := copyFile(filepath.Join(relay, "manifest.json"), filepath.Join(relayDestination, "manifest.json")); err != nil {
+		return err
+	}
+	for _, source := range []string{"third-party/script-discovery-NOTICES.txt", "third-party/animateicons-LICENSE.txt", "third-party/NotoSansCJK-OFL.txt"} {
+		if err := copyFile(filepath.Join(root, desktopDir, source), filepath.Join(resources, filepath.Base(source))); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func packageTerminal(root, resources string) (string, error) {
+	cmd := command(root, "go", "list", "-f", "{{.Dir}}", "github.com/egoist/mygo/plugins/terminal")
+	cmd.Stdout = nil
+	output, err := cmd.Output()
+	if err != nil {
+		return "", err
+	}
+	var manifest struct {
+		Libraries []struct {
+			Files map[string]struct{ Name, URL, SHA256 string }
+		}
+	}
+	if err := readJSON(filepath.Join(strings.TrimSpace(string(output)), "mygo-plugin.json"), &manifest); err != nil {
+		return "", err
+	}
+	if len(manifest.Libraries) == 0 {
+		return "", errors.New("the MyGo Terminal manifest has no libraries")
+	}
+	library, ok := manifest.Libraries[0].Files[runtime.GOOS+"-"+runtime.GOARCH]
+	if !ok {
+		return "", errors.New("no bundled Ghostty library for this platform")
+	}
+	destination := filepath.Join(resources, library.Name)
+	if verifiedFile(destination, library.SHA256) {
+		return destination, nil
+	}
+	cache, err := os.UserCacheDir()
+	if err != nil {
+		cache = os.TempDir()
+	}
+	cached := filepath.Join(cache, "mygo", "natives", library.SHA256, library.Name)
+	if verifiedFile(cached, library.SHA256) {
+		return destination, copyFile(cached, destination)
+	}
+	// Signing changes the bundled library bytes. Keep a verified unsigned copy
+	// so rebuilding another slot can reuse the same download.
+	download := filepath.Join(root, ".build", "ghostty", library.SHA256, library.Name)
+	if err := os.MkdirAll(filepath.Dir(download), 0755); err != nil {
+		return "", err
+	}
+	if !verifiedFile(download, library.SHA256) {
+		if err := downloadVerified(library.URL, download, library.SHA256); err != nil {
+			return "", err
+		}
+	}
+	return destination, copyFile(download, destination)
+}
+
+func macSigningIdentity(root string) string {
+	if identity := os.Getenv("HEARTH_SIGN_IDENTITY"); identity != "" {
+		return identity
+	}
+	cmd := command(root, "/usr/bin/security", "find-identity", "-v", "-p", "codesigning")
+	cmd.Stdout = nil
+	data, _ := cmd.Output()
+	candidates := signingIdentity.FindAllSubmatch(data, -1)
+	if len(candidates) == 1 {
+		return string(candidates[0][1])
+	}
+	fmt.Fprintln(os.Stderr, "Using ad-hoc signing. Set HEARTH_SIGN_IDENTITY for a stable macOS permission identity.")
+	return "-"
+}
+
+func plistStrings(fields ...string) string {
+	var out strings.Builder
+	for i := 0; i < len(fields); i += 2 {
+		out.WriteString("<key>" + fields[i] + "</key><string>")
+		_ = xml.EscapeText(&out, []byte(fields[i+1]))
+		out.WriteString("</string>")
+	}
+	return out.String()
+}
+
+func writePlist(path, content string) error {
+	return os.WriteFile(path, []byte(`<?xml version="1.0"?><plist version="1.0"><dict>`+content+"</dict></plist>"), 0644)
+}

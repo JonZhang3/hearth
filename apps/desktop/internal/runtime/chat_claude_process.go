@@ -1,0 +1,197 @@
+package runtime
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"path/filepath"
+
+	c "github.com/JonZhang3/hearth/internal/contracts"
+	"github.com/google/uuid"
+)
+
+// claudeProcess is a Claude Code CLI in stream-json mode. One process serves
+// consecutive turns of a Chat: each turn writes a user message and ends at its
+// result, while model and permission changes go through control requests.
+type claudeProcess struct {
+	*lineProcess
+
+	// Owned by whichever turn or idle reader currently holds the process.
+	init      map[string]any // the initialize response, including the command catalog
+	sessionID string
+	model     string
+	mode      string
+}
+
+// claudePermissionMode maps a Chat's runtime and interaction modes to Claude's.
+func claudePermissionMode(thread c.ChatThread) (string, error) {
+	mode := map[string]string{"provider-default": "default", "claude-default": "default", "claude-accept-edits": "acceptEdits", "claude-auto": "auto", "claude-bypass": "bypassPermissions"}[thread.RuntimeMode]
+	if mode == "" {
+		return "", errors.New("Claude permission mode is unavailable")
+	}
+	if thread.InteractionMode == "plan" {
+		mode = "plan"
+	}
+	return mode, nil
+}
+
+// claudeLaunchEnvironment adds what every Hearth Claude process relies on,
+// including compaction and control-only probes, so all of them report the
+// same entrypoint.
+func claudeLaunchEnvironment(env map[string]string) {
+	env["CLAUDE_CODE_ENTRYPOINT"] = "hearth"
+	env["CLAUDE_CODE_ENABLE_TODO_TOOLS"] = "1"
+	env["CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS"] = "1"
+}
+
+// claudeSessionFile finds the transcript Claude keeps for a session.
+func claudeSessionFile(env map[string]string, home, cwd, sessionID string) string {
+	if sessionID == "" || filepath.Base(sessionID) != sessionID {
+		return ""
+	}
+	matches, _ := filepath.Glob(filepath.Join(hookTarget("claude", env, home, cwd).Directory, "projects", "*", sessionID+".jsonl"))
+	if len(matches) != 1 {
+		return ""
+	}
+	return matches[0]
+}
+
+// claudeResumeArgs selects the session a new Claude process continues: a
+// fork's branch point, the Chat's session, or none for a new session.
+func claudeResumeArgs(fork *chatEditBoundary, resume string) []string {
+	switch {
+	case fork != nil && fork.NativeID == "":
+		// A side chat forks from the source's latest position.
+		return []string{"--resume", fork.SessionID, "--fork-session", "--session-id", resume}
+	case fork != nil:
+		return []string{"--resume", fork.SessionID, "--resume-session-at", fork.NativeID, "--fork-session", "--session-id", resume}
+	case resume != "":
+		return []string{"--resume", resume}
+	}
+	return nil
+}
+
+// claudeLaunchFingerprint covers what a Claude process reads at launch.
+func (service *ChatService) claudeLaunchFingerprint(config c.ProviderInstanceConfig, cwd string, env map[string]string, home string) string {
+	dir := hookTarget("claude", env, home, cwd).Directory
+	return service.providerLaunchFingerprint(config, cwd, env,
+		filepath.Join(dir, "settings.json"), filepath.Join(dir, ".credentials.json"),
+		filepath.Join(cwd, ".mcp.json"),
+		filepath.Join(cwd, ".claude", "settings.json"),
+		filepath.Join(cwd, ".claude", "settings.local.json"))
+}
+
+func (service *ChatService) prewarmClaude(thread c.ChatThread, target *chatLaunchTarget) {
+	mode, err := claudePermissionMode(thread)
+	if err != nil || thread.IsSideChat() && thread.SideMode == c.ChatSideModeQuestion {
+		// A question-only side chat starts a throwaway process per question.
+		return
+	}
+	cwd := target.worktree.Path
+	claudeLaunchEnvironment(target.env)
+	var resume, sessionFile string
+	if native := target.native; native != nil && native.ResumeCursor != nil {
+		if native.ClaudeFork != nil {
+			return // A pending fork launches with its own arguments.
+		}
+		resume = native.ResumeCursor.ThreadID
+		if sessionFile = claudeSessionFile(target.env, target.home, cwd, resume); sessionFile == "" {
+			return
+		}
+	}
+	fingerprint := service.claudeLaunchFingerprint(target.config, cwd, target.env, target.home)
+	service.prewarmProvider(thread, target, fingerprint, func(ctx context.Context) (providerProcess, string, error) {
+		process, err := service.startClaudeProcess(ctx, thread, target.config, cwd, target.env, target.selection.Model, mode, claudeResumeArgs(nil, resume))
+		if err != nil {
+			return nil, "", err
+		}
+		process.sessionID = resume
+		return process, sessionFile, nil
+	})
+}
+
+// startClaudeProcess launches Claude for a Chat and completes initialization.
+// resumeArgs selects the session; model and mode are the starting settings.
+func (service *ChatService) startClaudeProcess(ctx context.Context, thread c.ChatThread, config c.ProviderInstanceConfig, cwd string, env map[string]string, model, mode string, resumeArgs []string) (*claudeProcess, error) {
+	launch, err := service.prepareAgentLaunch(ctx, config, cwd, env, config.LaunchArgs, thread.ID)
+	if err != nil {
+		return nil, err
+	}
+	args := append(append([]string{}, launch.arguments...), "--print", "--verbose", "--input-format", "stream-json", "--output-format", "stream-json", "--include-partial-messages", "--permission-prompt-tool", "stdio", "--permission-mode", mode, "--model", model)
+	if thread.IsSideChat() {
+		args = append(args, "--append-system-prompt", sideChatPolicy)
+	}
+	args = append(args, resumeArgs...)
+	base, err := service.startLineProcess(thread, config, cwd, env, args, launch)
+	if err != nil {
+		return nil, err
+	}
+	p := &claudeProcess{lineProcess: base, model: model, mode: mode}
+	response, err := p.control(ctx, map[string]any{"subtype": "initialize"})
+	if err != nil {
+		p.close()
+		return nil, fmt.Errorf("Claude CLI initialization failed: %w", err)
+	}
+	p.init = response
+	return p, nil
+}
+
+// control sends a control request and waits for its response. It runs only
+// while no turn is reading, so other output in between is not a turn's.
+func (p *claudeProcess) control(ctx context.Context, request map[string]any) (map[string]any, error) {
+	id := uuid.NewString()
+	if err := p.send(map[string]any{"type": "control_request", "request_id": id, "request": request}); err != nil {
+		return nil, err
+	}
+	for {
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case line, ok := <-p.lines:
+			if !ok {
+				return nil, errors.New("Claude Code disconnected")
+			}
+			var event map[string]any
+			if json.Unmarshal(line, &event) != nil || chatProviderString(event, "type") != "control_response" {
+				continue
+			}
+			response := chatProviderObject(event, "response")
+			if chatProviderString(response, "request_id") != id {
+				continue
+			}
+			if chatProviderString(response, "subtype") != "success" {
+				return nil, errors.New(chatProviderString(response, "error"))
+			}
+			return chatProviderObject(response, "response"), nil
+		}
+	}
+}
+
+// hasCommand tells whether the catalog the process reported at launch has name.
+func (p *claudeProcess) hasCommand(name string) bool {
+	rows, _ := p.init["commands"].([]any)
+	for _, row := range rows {
+		if item, _ := row.(map[string]any); item["name"] == name {
+			return true
+		}
+	}
+	return false
+}
+
+// configure switches the model and permission mode for the next turn.
+func (p *claudeProcess) configure(ctx context.Context, model, mode string) error {
+	if p.model != model {
+		if _, err := p.control(ctx, map[string]any{"subtype": "set_model", "model": model}); err != nil {
+			return err
+		}
+		p.model = model
+	}
+	if p.mode != mode {
+		if _, err := p.control(ctx, map[string]any{"subtype": "set_permission_mode", "mode": mode}); err != nil {
+			return err
+		}
+		p.mode = mode
+	}
+	return nil
+}

@@ -1,9 +1,9 @@
-# Native desktop releases
+# Hearth desktop releases
 
-The Release Native desktop workflow builds the version in
-`apps/desktop-native/VERSION` on macOS arm64 and Intel, Windows x64/arm64, and Linux
+The Release Hearth desktop workflow builds the version in
+`apps/desktop/VERSION` on macOS arm64 and Intel, Windows x64/arm64, and Linux
 arm64 and x64. It uses the MyGo CLI pinned by the root Go module. Release
-binaries discover published, stable GitHub Releases tagged `native-v<version>`.
+binaries discover published, stable GitHub Releases tagged `v<version>`.
 Development bundles use a separate identity and data root.
 
 ## Configure signing
@@ -30,15 +30,15 @@ The configured repository holds the installers, update feed and release notes.
 
 ## Release a version
 
-1. Update and commit `apps/desktop-native/VERSION`.
-2. Dispatch **Release Native desktop** for that commit. Leave **publish**
+1. Update and commit `apps/desktop/VERSION`.
+2. Dispatch **Release Hearth desktop** for that commit. Leave **publish**
    unchecked to assemble a draft. Each runner builds its installers, full
    archive and update manifest. MyGo checks the published archives of up to
    three preceding versions and generates signed deltas when smaller. A
    first release starts the history with the full archive.
 3. Review the draft installers, `SHA256SUMS`, and `update-<platform>.json`
    files. To make the reviewed draft available without rebuilding, publish it
-   with `gh release edit native-v<VERSION> --draft=false --latest=false` in
+   with `gh release edit v<VERSION> --draft=false --latest=false` in
    the public release repository. Dispatching with **publish** checked builds
    and publishes in one run. Release assets must be publicly downloadable
    by the installed client. Published versions are immutable in the workflow.
@@ -59,16 +59,16 @@ package or have the system administrator configure a policy for the installation
 Linux release builds use `dpkg-deb` to add these Debian maintainer scripts.
 
 For a local production build, set the same update signing pair, plus
-`HEARTH_NATIVE_SIGN_IDENTITY` and `HEARTH_NOTARY_PROFILE` on macOS, or
+`HEARTH_SIGN_IDENTITY` and `HEARTH_NOTARY_PROFILE` on macOS, or
 `HEARTH_WINDOWS_CERTIFICATE` (PFX path) and `MYGO_WINDOWS_CERTIFICATE_PASSWORD`
-on Windows. Run `go run ./apps/desktop-native/scripts release`. Outputs are
-under `.native/release`. This command builds locally; publishing belongs to
+on Windows. Run `go run ./apps/desktop/scripts release`. Outputs are
+under `.build/release`. This command builds locally; publishing belongs to
 the workflow.
 
 ## Rehearse both installation paths on macOS
 
 ```sh
-HEARTH_RUN_WINDOW_TESTS=1 python3 apps/desktop-native/scripts/verify-update-deltas.py
+HEARTH_RUN_WINDOW_TESTS=1 python3 apps/desktop/scripts/verify-update-deltas.py
 ```
 
 The rehearsal builds the current patch and its successor with a disposable

@@ -1,0 +1,201 @@
+package main
+
+import (
+	"compress/gzip"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"strings"
+)
+
+// releaseBuild also builds both installations used by the loopback rehearsal.
+// Only the rehearsal sets localFeed and uses an ephemeral signing key.
+type releaseBuild struct {
+	version, out, publicKey, localFeed string
+}
+
+func runRelease(root string, args []string) error {
+	if len(args) != 0 {
+		return errors.New("usage: release")
+	}
+	version, err := desktopVersion(root)
+	if err != nil {
+		return err
+	}
+	return buildRelease(root, releaseBuild{version: version, out: filepath.Join(root, ".build", "release"), publicKey: os.Getenv("HEARTH_UPDATE_PUBLIC_KEY")})
+}
+
+func buildRelease(root string, r releaseBuild) error {
+	key, err := base64.StdEncoding.DecodeString(r.publicKey)
+	if err != nil || len(key) != 32 || os.Getenv("MYGO_UPDATER_PRIVATE_KEY") == "" {
+		return errors.New("set HEARTH_UPDATE_PUBLIC_KEY and MYGO_UPDATER_PRIVATE_KEY to the MyGo update signing pair")
+	}
+	parent := filepath.Join(root, ".build")
+	if err := os.MkdirAll(parent, 0755); err != nil {
+		return err
+	}
+	project, err := os.MkdirTemp(parent, "release-project-")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.RemoveAll(project) }()
+	resources := filepath.Join(project, "resources")
+	if err := os.MkdirAll(resources, 0755); err != nil {
+		return err
+	}
+	if runtime.GOOS != "darwin" {
+		if err := packageCEF(root, resources, "", ""); err != nil {
+			return err
+		}
+	}
+	err = stageDesktopResources(root, resources, r.localFeed != "")
+	if err != nil {
+		return err
+	}
+	if err := packReleaseRelays(filepath.Join(resources, "relay")); err != nil {
+		return err
+	}
+	repository := os.Getenv("HEARTH_RELEASE_REPOSITORY")
+	if repository == "" {
+		repository = "JonZhang3/hearth"
+	}
+	if !regexp.MustCompile(`^[A-Za-z0-9-]+/[A-Za-z0-9_.-]+$`).MatchString(repository) || strings.HasSuffix(repository, "/.") || strings.HasSuffix(repository, "/..") {
+		return errors.New("HEARTH_RELEASE_REPOSITORY must be a GitHub owner/repository")
+	}
+	updates := map[string]any{"github": repository, "tagPrefix": "v", "publicKey": r.publicKey}
+	identifier := "dev.ifhearth"
+	if r.localFeed != "" {
+		identifier += ".rehearsal"
+		updates = map[string]any{"url": r.localFeed, "publicKey": r.publicKey}
+	}
+	config := map[string]any{
+		"name": "Hearth", "slug": "hearth", "identifier": identifier, "version": r.version,
+		"license": "Apache-2.0", "main": "../../apps/desktop/cmd/hearth",
+		"out": r.out, "updates": updates,
+		"icon": filepath.Join(root, desktopDir, "internal/assets/app-icon/Hearth.png"),
+	}
+	if runtime.GOOS == "linux" {
+		config["linux"] = map[string]any{"depends": map[string][]string{
+			"deb":  {"libnss3", "libgbm1", "libasound2t64 | libasound2", "libcups2t64 | libcups2"},
+			"rpm":  {"nss", "mesa-libgbm", "alsa-lib", "cups-libs"},
+			"arch": {"nss", "mesa", "alsa-lib", "libcups"},
+		}}
+	}
+	var identity string
+	bin := resources
+	if runtime.GOOS == "darwin" {
+		identity = os.Getenv("HEARTH_SIGN_IDENTITY")
+		mac := map[string]any{"minimumSystemVersion": "13.0", "icon": filepath.Join(root, appIconDir, "Hearth.icns"), "infoPlist": map[string]any{"CFBundleLocalizations": []string{"en", "ja", "zh-Hans", "zh-Hant"}}}
+		if r.localFeed != "" {
+			// A local rehearsal can exercise Developer ID signing without notarization.
+			if identity == "" {
+				identity = "-"
+			}
+		} else {
+			profile := os.Getenv("HEARTH_NOTARY_PROFILE")
+			if identity == "" || identity == "-" || profile == "" {
+				return errors.New("release requires a Developer ID signing identity and HEARTH_NOTARY_PROFILE")
+			}
+			mac["notarize"] = map[string]string{"keychainProfile": profile, "keychain": os.Getenv("HEARTH_MAC_KEYCHAIN")}
+		}
+		mac["signingIdentity"] = identity
+		contents := filepath.Join(project, "Contents")
+		bin = filepath.Join(contents, "MacOS")
+		if err := os.MkdirAll(bin, 0755); err != nil {
+			return err
+		}
+		// packageCEF also writes the SDK license into Contents/Resources.
+		if err := os.MkdirAll(filepath.Join(contents, "Resources"), 0755); err != nil {
+			return err
+		}
+		if err := packageCEF(root, contents, identity, identifier); err != nil {
+			return err
+		}
+		dirs := map[string]string{"MacOS": bin}
+		dirs["Frameworks"] = filepath.Join(contents, "Frameworks")
+		if err := copyFile(filepath.Join(contents, "Resources", "CEF-LICENSE.txt"), filepath.Join(resources, "CEF-LICENSE.txt")); err != nil {
+			return err
+		}
+		mac["codeDirectories"] = dirs
+		config["macos"] = mac
+	}
+	if runtime.GOOS == "windows" {
+		cert := os.Getenv("HEARTH_WINDOWS_CERTIFICATE")
+		if cert == "" {
+			return errors.New("set HEARTH_WINDOWS_CERTIFICATE to the release signing certificate path")
+		}
+		config["windows"] = map[string]string{"certificate": cert}
+	}
+	for _, name := range []string{"hearth-runtime", "hearth-ssh-askpass"} {
+		path := filepath.Join(bin, executable(name))
+		if err := command(root, "go", "build", "-trimpath", "-ldflags=-s -w", "-o", path, "./"+desktopDir+"/cmd/"+name).Run(); err != nil {
+			return err
+		}
+		if runtime.GOOS == "darwin" {
+			if err := command(root, "codesign", "--force", "--sign", identity, "--options", "runtime", path).Run(); err != nil {
+				return err
+			}
+		}
+	}
+	if err := writeJSON(filepath.Join(project, "mygo.json"), config, "  "); err != nil {
+		return err
+	}
+	args := []string{"tool", "mygo", "build"}
+	if r.localFeed != "" {
+		args = append(args, "-skip-dmg")
+	}
+	args = append(args, project)
+	cmd := command(root, "go", args...)
+	cmd.Env = append(os.Environ(), "MYGO_LDFLAGS=-X github.com/JonZhang3/hearth/apps/desktop/internal/platform.releaseRepository="+repository)
+	if r.localFeed != "" {
+		cmd.Env = append(cmd.Env, "GOFLAGS=-tags=hearth_update_rehearsal")
+	}
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("MyGo release: %w", err)
+	}
+	if runtime.GOOS == "linux" {
+		return registerDebianCEFProfile(root, r.out, r.version)
+	}
+	return nil
+}
+
+// Package remote executables as data so platform signing does not rewrite the
+// bytes covered by the SSH deployment manifest.
+func packReleaseRelays(dir string) error {
+	var manifest relayManifest
+	path := filepath.Join(dir, "manifest.json")
+	if err := readJSON(path, &manifest); err != nil {
+		return err
+	}
+	for i, a := range manifest.Artifacts {
+		source := filepath.Join(dir, a.File)
+		if err := gzipRelay(source); err != nil {
+			return err
+		}
+		manifest.Artifacts[i].File += ".gz"
+		if err := os.Remove(source); err != nil {
+			return err
+		}
+	}
+	return writeJSON(path, manifest, "  ")
+}
+
+func gzipRelay(source string) error {
+	input, err := os.Open(source)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = input.Close() }()
+	output, err := os.Create(source + ".gz")
+	if err != nil {
+		return err
+	}
+	writer := gzip.NewWriter(output)
+	_, err = io.Copy(writer, input)
+	return errors.Join(err, writer.Close(), output.Close())
+}

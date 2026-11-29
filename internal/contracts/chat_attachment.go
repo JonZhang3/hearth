@@ -15,7 +15,7 @@ type ChatAttachmentBatch struct {
 	Commit   bool   `json:"commit"`
 }
 
-type ChatNativeAttachmentImport struct {
+type ChatLocalAttachmentImport struct {
 	BatchID  string `json:"batchId,omitempty"`
 	ThreadID string `json:"threadId"`
 	Name     string `json:"name"`

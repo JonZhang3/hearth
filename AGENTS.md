@@ -1,83 +1,83 @@
 # Hearth
 
-Native desktop coding workspace built with Go and MyGo.
+Hearth desktop coding workspace built with Go and MyGo.
 
 ## Task Execution
 
-- For routine changes, inspect the relevant production code and run targeted checks. Migration records are optional references.
-- For explicit Native migration or parity acceptance, scope and track the work in [native-todo.md](docs/native-todo.md#3-当前优先队列). Consult the relevant prior evidence in [native-parity.md](docs/native-parity.md) and update the records when migration status or acceptance evidence changes. Do not start goal mode.
+- For routine changes, inspect the relevant production code and run targeted checks.
+- Do not start goal mode for desktop migration or parity acceptance.
 - Verify the requested migration flow through its production entry points. Mark criteria complete only when the evidence covers them, and record the evidence still needed for blocked or deferred criteria.
 
 ## Commands
 
 | Task                  | Command |
 | --------------------- | ------- |
-| Develop               | `go run ./apps/desktop-native/scripts dev` |
+| Develop               | `go run ./apps/desktop/scripts dev` |
 | Test                  | `go test -race ./...` |
 | Build                 | `go build ./...` |
 | Lint                  | `golangci-lint run ./...` |
-| Build the dev bundle  | `go run ./apps/desktop-native/scripts dev --build-only` |
+| Build the dev bundle  | `go run ./apps/desktop/scripts dev --build-only` |
 
 ## Structure
 
 | Path | Purpose |
 | ---- | ------- |
-| `apps/desktop-native` | MyGo desktop, Runtime, SSH Relay, Native UI, and packaging |
+| `apps/desktop` | MyGo desktop, Runtime, SSH Relay, Desktop UI, and packaging |
 | `internal/contracts` | Transport-neutral Go messages, DTOs, and validation |
 | `internal/core` | Pure domain rules |
 | `internal/mcphost` | Shared MCP host contracts and transport |
 
 ## Architecture
 
-- Let the Native desktop own window lifecycle, platform integration, and Runtime supervision. Keep Provider, Git, PTY, SQLite, and worktree operations in the supervised Go Runtime.
+- Let the Hearth desktop own window lifecycle, platform integration, and Runtime supervision. Keep Provider, Git, PTY, SQLite, and worktree operations in the supervised Go Runtime.
 - Use typed, transport-neutral contracts across the process boundary. Keep the local Runtime and the SSH Relay entry points distinct.
-- Keep Native product UI and design tokens in `apps/desktop-native`. Move code into shared packages when it has a shared owner and real callers.
+- Keep Desktop product UI and design tokens in `apps/desktop`. Move code into shared packages when it has a shared owner and real callers.
 
-## Native MyGo
+## MyGo
 
-- Patch MyGo only on the `patches/hearth` branch of the [Hearth fork](https://github.com/JonZhang3/mygo/tree/patches/hearth). Push the commit, then point the `go.mod` replacement at it as the [Native README](apps/desktop-native/README.md) describes.
+- Patch MyGo only on the `patches/hearth` branch of the [Hearth fork](https://github.com/JonZhang3/mygo/tree/patches/hearth). Push the commit, then point the `go.mod` replacement at it as the [Desktop README](apps/desktop/README.md) describes.
 - Check APIs against the MyGo version pinned in `go.mod`. `Window.Invalidate`, `Context.Invalidate`, and `Window.Update` schedule a rebuild of the target window's root view, including the helpers it calls.
-- Do I/O and expensive preparation off the UI thread. Apply UI-owned state on `mygo.RunOnMain`, compare the values the current view presents, including accessibility state, and invalidate once when they change. Keep the latest model even if its rendered values match. Batch bursty UI updates while preserving event order, errors, and completion. [Resource polling](apps/desktop-native/cmd/hearth/resource_usage_status.go)
-- Use `Element.Draw` with `Painter.After` for discrete paint changes or `Painter.AnimationFrameRate` for continuous paint-only motion. Read current paint state in the callback and keep it free of business actions. Use native controls and normal view updates for text, layout, focus, and accessibility changes. Reserve `Context.AnimationFrame` for animation that needs view reconstruction. [Workspace logo](apps/desktop-native/internal/assets/logo.go)
-- Keep builds cheap and safe to repeat. Virtualize long collections with `ui.List` or `ui.Table`, build context-menu actions on demand, and use toolkit hover styling or read hover during drawing when it only changes appearance. [File explorer](apps/desktop-native/cmd/hearth/file_explorer.go) · [File menu](apps/desktop-native/cmd/hearth/file_explorer_actions.go)
+- Do I/O and expensive preparation off the UI thread. Apply UI-owned state on `mygo.RunOnMain`, compare the values the current view presents, including accessibility state, and invalidate once when they change. Keep the latest model even if its rendered values match. Batch bursty UI updates while preserving event order, errors, and completion. [Resource polling](apps/desktop/cmd/hearth/resource_usage_status.go)
+- Use `Element.Draw` with `Painter.After` for discrete paint changes or `Painter.AnimationFrameRate` for continuous paint-only motion. Read current paint state in the callback and keep it free of business actions. Use native controls and normal view updates for text, layout, focus, and accessibility changes. Reserve `Context.AnimationFrame` for animation that needs view reconstruction. [Workspace logo](apps/desktop/internal/assets/logo.go)
+- Keep builds cheap and safe to repeat. Virtualize long collections with `ui.List` or `ui.Table`, build context-menu actions on demand, and use toolkit hover styling or read hover during drawing when it only changes appearance. [File explorer](apps/desktop/cmd/hearth/file_explorer.go) · [File menu](apps/desktop/cmd/hearth/file_explorer_actions.go)
 - Use stable domain IDs with `Context.Key` before constructing stateful controls. Keep durable view state with its owning resource. Use `ui.Local` for element-owned state, and keep frame-scoped element handles out of asynchronous work.
 - Reuse one bitmap with `Bitmap.Update` for changing images. Bound raster caches and key cached output by inputs that affect it, such as pixel size and theme. `Element.Cache` retains an offscreen paint layer and uses texture memory. A window rebuild still runs the view.
-- Use `MYGO_FRAME_STATS=all` to distinguish rebuilds, repaint-only frames, and Metal submissions in the affected scene. Compare CPU and physical footprint with tracing disabled under matched window size, visibility, and workload. [Native performance evidence](docs/native-parity.md#native-workbench-performance)
+- Use `MYGO_FRAME_STATS=all` to distinguish rebuilds, repaint-only frames, and Metal submissions in the affected scene. Compare CPU and physical footprint with tracing disabled under matched window size, visibility, and workload.
 
 ## Lifecycle Invariants
 
 - Give each Chat its own view of its Worktree: Tabs, layout, right Sidebar width and tools, File explorer expansion, and Source Control state. A Worktree's blank view holds its new-chat page and becomes the view of the Chat started there. Share File Tabs across views by Tab ID, so a file has one editor and one draft per Worktree. Give each Terminal Tab to the one view that opened it: closing it ends its process, opening it from elsewhere presents that view, and deleting a Chat's view with the Chat ends its Terminals after the desktop confirms running processes.
 - Keep read-only Diff views mounted and full-width across right Sidebar and Source Control tab switches. Preserve file expansion, selection, and scroll state. Recover legacy Diff drafts in ordinary file tabs before removing their write ownership.
 - Run Project commands per Worktree, not per Chat: one live run per command, shared output Terminal by Tab ID, started without a view. Closing the output in a view leaves the command running; stop it from the commands menu. Never retire a command's output Tab, so it can run again.
-- Keep shutdown owned by the Native desktop. Resolve dirty drafts before Runtime teardown. The Runtime ignores `SIGINT` and handles `SIGTERM` for graceful shutdown.
+- Keep shutdown owned by the Hearth desktop. Resolve dirty drafts before Runtime teardown. The Runtime ignores `SIGINT` and handles `SIGTERM` for graceful shutdown.
 
 ## Testing
 
 - Keep a test only when it proves a product or domain assumption: breaking that assumption must lose or corrupt user data, execute the wrong action, violate ownership or authorization, misrepresent completion, or break a required lifecycle boundary. State that assumption in the scenario; implementation correctness alone is not sufficient.
-- Keep build, packaging, native dependency, signing, update, and release verification even when it checks a technical compatibility contract. Use `go build ./...` as the Native compilation gate.
+- Keep build, packaging, native dependency, signing, update, and release verification even when it checks a technical compatibility contract. Use `go build ./...` as the Desktop compilation gate.
 - Extend the existing domain suite before creating a new test file. Keep distinct runtime environments and independently useful scenarios separate.
 - Delete tests of copied constants, static configuration, exact copy, source-code spelling, component structure, layout, animation, focus choreography, and helper implementation details. Do not preserve these by renaming them as behavior tests. A mock call count alone does not prove a product assumption.
 - Prefer the smallest test layer that proves the behavior; avoid repeating the same scenario across layers unless the integration adds a distinct failure mode. Run relevant existing checks and disclose unverified behavior.
 - Prefer deletion when a scenario has no clear product assumption or repeats an assumption already proved at a smaller layer. Do not add tests merely to restore coverage numbers.
-- For routine Native changes, run relevant non-window Go tests and build checks. Keep packaging and network-boundary verification opt-in and visible windows out of the default test command. Visible validation checks require `HEARTH_RUN_WINDOW_TESTS=1` before side effects. Keep manual demos separate from pass/fail suites. [Native verification](apps/desktop-native/README.md)
+- For routine Desktop changes, run relevant non-window Go tests and build checks. Keep packaging and network-boundary verification opt-in and visible windows out of the default test command. Visible validation checks require `HEARTH_RUN_WINDOW_TESTS=1` before side effects. Keep manual demos separate from pass/fail suites. [Desktop verification](apps/desktop/README.md)
 
 ## Visual Tokens
 
-- Use Native theme tokens and shared controls for surfaces, edges, interaction states, elevation, focus rings, and motion. Mark selection with a raised fill. Keep row rounding consistent in navigation, lists, menus, and pickers. [Native theme](apps/desktop-native/internal/ui/theme.go) · [Design tokens](apps/desktop-native/internal/design/tokens.go)
+- Use Desktop theme tokens and shared controls for surfaces, edges, interaction states, elevation, focus rings, and motion. Mark selection with a raised fill. Keep row rounding consistent in navigation, lists, menus, and pickers. [Desktop theme](apps/desktop/internal/ui/theme.go) · [Design tokens](apps/desktop/internal/design/tokens.go)
 - Use the `foreground`, `muted-foreground`, and `faint-foreground` text tiers. Set `FontFeatures("tnum")` for counts, diff stats, token usage, durations, and times.
-- Use the Native Hugeicons catalog and shared motion tokens. Respect reduced-motion preferences. [Native icons](apps/desktop-native/internal/icons/icons.go)
+- Use the Desktop Hugeicons catalog and shared motion tokens. Respect reduced-motion preferences. [Desktop icons](apps/desktop/internal/icons/icons.go)
 
 ## Typography
 
 - Use `Theme.UIFontSize` for product text, Markdown body and inline code, and CSV previews. Use `Theme.CodeFontSize` for source editing, fenced code, Notebook code cells, and Terminal output. Preserve semantic heading and formula scaling.
-- Keep font-size preferences within the ranges defined by Native typography. Apply changes to mounted editors and Terminals while preserving undo, selection, view state, PTY sessions, and recovery state. [Native typography](apps/desktop-native/internal/design/typography.go)
+- Keep font-size preferences within the ranges defined by Desktop typography. Apply changes to mounted editors and Terminals while preserving undo, selection, view state, PTY sessions, and recovery state. [Desktop typography](apps/desktop/internal/design/typography.go)
 
 ## Entry Points
 
 | Task | Path |
 | ---- | ---- |
-| Desktop lifecycle and windows | `apps/desktop-native/cmd/hearth/main.go` |
-| Runtime startup and request routing | `apps/desktop-native/cmd/hearth-runtime` |
-| Runtime supervision and typed client | `apps/desktop-native/internal/runtimeclient` |
-| SSH Relay | `apps/desktop-native/cmd/hearth-relay` |
-| Development packaging | `apps/desktop-native/scripts/dev.go` |
+| Desktop lifecycle and windows | `apps/desktop/cmd/hearth/main.go` |
+| Runtime startup and request routing | `apps/desktop/cmd/hearth-runtime` |
+| Runtime supervision and typed client | `apps/desktop/internal/runtimeclient` |
+| SSH Relay | `apps/desktop/cmd/hearth-relay` |
+| Development packaging | `apps/desktop/scripts/dev.go` |

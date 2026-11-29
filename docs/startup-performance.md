@@ -1,5 +1,7 @@
 # Cold startup and optional maintenance
 
+> Historical Electron implementation and measurements. For current development and verification, see the [Native guide](../apps/desktop/README.md).
+
 The desktop opens its window and Runtime in parallel. Runtime readiness covers storage migration,
 interrupted-work recovery and navigation, but does not wait for the login shell, Agent Bridge,
 Provider discovery, account usage or attachment garbage collection.
@@ -61,33 +63,3 @@ across 115 samples. This measures one local workload, not real Provider/network 
 A matched minified Vite Renderer build at the measurement checkpoint reduced entry JS from 5,206,293 to 5,003,317 bytes (3.9%).
 This excludes lazy chunks and is not the total application size or a claim about the Electron build's
 minification settings. Existing large-chunk build warnings remain.
-
-## Verification and reproduction
-
-- Full `bun run test`: 2,877 passed, 35 skipped, 0 failed at the full-suite checkpoint. The additional
-  Terminal-readiness and first-use Provider-discovery regressions subsequently passed in focused suites.
-- `bun run typecheck` and production Electron/Vite builds passed.
-- Focused tests cover cancellation, failed initialization/retry, singleflight discovery, Terminal
-  readiness, attachment reference changes/live access, paginated scans and off-thread integrity checks.
-- Windows/Linux native startup, real Provider sign-in, long-running usage refresh and live Provider/network
-  workload latency have not been measured. No real user profile or conversation was used by the fixture.
-
-Run the non-window startup integration suite with `bun run test:runtime-startup`.
-
-After building with `bunx electron-vite build` from `apps/desktop`, run the visible fixture explicitly:
-
-```sh
-HEARTH_RUN_WINDOW_TESTS=1 HEARTH_TEST_SHELL_DELAY_SECONDS=2 \
-  apps/desktop/node_modules/.bin/electron apps/desktop/test/cold-start.electron.cjs
-
-HEARTH_RUN_WINDOW_TESTS=1 HEARTH_TEST_STARTUP_HISTORY=1 HEARTH_TEST_STARTUP_INTERACTIONS=1 \
-  apps/desktop/node_modules/.bin/electron apps/desktop/test/cold-start.electron.cjs
-```
-
-Prefer the signed development Electron executable prepared by the development launcher on macOS.
-The stock executable may report the missing notification-permission helper. To compare a separate
-build, set `HEARTH_STARTUP_BUILD_ROOT` to its `apps/desktop` directory. The seed/build setup is excluded
-from fixture timing. Visible performance checks are not included in the default test command.
-
-Set `HEARTH_TEST_STARTUP_MAINTENANCE=1` together with `HEARTH_TEST_STARTUP_HISTORY=1` to disable
-Providers in the synthetic database, wait for background maintenance, and sample snapshot RPC latency.

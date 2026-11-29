@@ -1,15 +1,15 @@
-name: Release Native desktop
+name: Release Hearth desktop
 on:
   workflow_dispatch:
     inputs:
       publish:
-        description: Make the verified Native release public
+        description: Make the verified Hearth release public
         type: boolean
         default: false
 permissions:
   contents: read
 concurrency:
-  group: native-release
+  group: desktop-release
   cancel-in-progress: false
 env:
   HEARTH_RELEASE_REPOSITORY: ${{ vars.HEARTH_RELEASE_REPOSITORY || github.repository }}
@@ -34,7 +34,7 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - name: Check Native build and runner architecture
+      - name: Check desktop build and runner architecture
         run: |
           test "$(go env GOOS)-$(go env GOARCH)" = "${{ matrix.target }}"
           go build ./...
@@ -42,7 +42,7 @@ jobs:
         if: matrix.target == 'darwin-arm64'
         env:
           HEARTH_RUN_WINDOW_TESTS: '1'
-        run: python3 apps/desktop-native/scripts/verify-update-deltas.py
+        run: python3 apps/desktop/scripts/verify-update-deltas.py
       - name: Configure macOS signing
         if: runner.os == 'macOS'
         shell: bash
@@ -81,14 +81,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           HEARTH_UPDATE_PUBLIC_KEY: ${{ vars.HEARTH_UPDATE_PUBLIC_KEY }}
           MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
-          HEARTH_NATIVE_SIGN_IDENTITY: ${{ secrets.MAC_SIGN_IDENTITY }}
+          HEARTH_SIGN_IDENTITY: ${{ secrets.MAC_SIGN_IDENTITY }}
           HEARTH_NOTARY_PROFILE: hearth-release
           MYGO_WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
-        run: go run ./apps/desktop-native/scripts release
+        run: go run ./apps/desktop/scripts release
       - name: Verify macOS distribution
         if: runner.os == 'macOS'
         run: |
-          app=".native/release/${{ matrix.target }}/Hearth.app"
+          app=".build/release/${{ matrix.target }}/Hearth.app"
           codesign --verify --deep --strict "$app"
           renderer="$app/Contents/Frameworks/hearth Helper (Renderer).app"
           codesign -d --entitlements - --xml "$renderer" | python3 -c 'import plistlib, sys; sys.exit(plistlib.loads(sys.stdin.buffer.read()).get("com.apple.security.cs.allow-jit") is not True)'
@@ -98,8 +98,8 @@ jobs:
         env:
           HEARTH_RUN_WINDOW_TESTS: '1'
         run: |
-          stage=".native/release/${{ matrix.target }}"
-          probe="./apps/desktop-native/scripts/cef-smoke"
+          stage=".build/release/${{ matrix.target }}"
+          probe="./apps/desktop/scripts/cef-smoke"
           case "$RUNNER_OS" in
             macOS)
               app="$RUNNER_TEMP/cef-smoke/Hearth.app"
@@ -126,9 +126,9 @@ jobs:
           esac
       - name: Collect files named by MyGo
         run: |
-          dir=".native/release/${{ matrix.target }}"
+          dir=".build/release/${{ matrix.target }}"
           mkdir outgoing
-          cp .native/release/SHA256SUMS "$dir/update-${{ matrix.target }}.json" outgoing/
+          cp .build/release/SHA256SUMS "$dir/update-${{ matrix.target }}.json" outgoing/
           while read -r digest name; do cp "$dir/$name" outgoing/; done < outgoing/SHA256SUMS
           if command -v sha256sum >/dev/null; then (cd outgoing && sha256sum -c SHA256SUMS); else (cd outgoing && shasum -a 256 -c SHA256SUMS); fi
       - uses: actions/upload-artifact@v4
@@ -154,7 +154,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
-      - name: Assemble Native release
+      - name: Assemble Hearth release
         run: |
           mkdir release
           for dir in artifacts/*; do
@@ -173,8 +173,8 @@ jobs:
           PUBLISH: ${{ inputs.publish }}
         run: |
           export GH_REPO="$HEARTH_RELEASE_REPOSITORY"
-          version=$(cat apps/desktop-native/VERSION)
-          tag="native-v$version"
+          version=$(cat apps/desktop/VERSION)
+          tag="v$version"
           if gh release view "$tag" --json isDraft >/dev/null 2>&1; then
             test "$(gh release view "$tag" --json isDraft --jq .isDraft)" = true
             gh release view "$tag" --json body --jq .body | grep -Fx "Source commit: $GITHUB_SHA"

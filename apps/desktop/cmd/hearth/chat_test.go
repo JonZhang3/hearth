@@ -1,0 +1,2130 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"github.com/JonZhang3/hearth/apps/desktop/internal/app"
+	"github.com/JonZhang3/hearth/apps/desktop/internal/design"
+	"github.com/JonZhang3/hearth/apps/desktop/internal/i18n"
+	md "github.com/JonZhang3/hearth/apps/desktop/internal/markdown"
+	"github.com/JonZhang3/hearth/apps/desktop/internal/shortcuts"
+	u "github.com/JonZhang3/hearth/apps/desktop/internal/ui"
+	c "github.com/JonZhang3/hearth/internal/contracts"
+	core "github.com/JonZhang3/hearth/internal/core"
+	n "github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/editor"
+	rt "github.com/egoist/mygo/ui/richtext"
+	"github.com/yuin/goldmark/v2/ast"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestEmptyChatMovePublishesBothSessionsBeforeApplyingNavigation(t *testing.T) {
+	for _, superseded := range []bool{false, true} {
+		t.Run(fmt.Sprint(superseded), func(t *testing.T) {
+			tab := &c.ChatTab{WorktreeTabBase: c.WorktreeTabBase{ID: "moved"}, ThreadID: "conversation", WorktreeID: "source"}
+			source := &c.WorktreeSession{WorktreeID: "source", Tabs: []c.WorktreeTab{tab}}
+			target := &c.WorktreeSession{WorktreeID: "target"}
+			d := &desktop{data: &app.ActivatedProjects{Session: source}}
+			d.sshAuth.controller = app.NewSSHAuthenticationController(t.Context(), d.client, func(f func()) { f() }, func() {}, d.tr.UserError)
+			d.beginWorktreeNavigation()
+			d.recordWorktreePublication("target", target)
+			move := d.beginWorktreeNavigation()
+			if superseded {
+				d.beginWorktreeNavigation()
+			}
+			moved := *tab
+			moved.WorktreeID = "target"
+			result := &c.ChatEmptyTabMoveResult{
+				SourceWorktreeSession: &c.WorktreeSession{WorktreeID: "source"},
+				TargetWorktreeSession: &c.WorktreeSession{WorktreeID: "target", Tabs: []c.WorktreeTab{&moved}},
+			}
+			d.finishChatMoveNavigation(move, target, result, &app.ActivatedProjects{Session: target})
+			if worktreeHasTab(d.worktreePublications["source"].session, tab.ID) ||
+				!worktreeHasTab(d.worktreePublications["target"].session, tab.ID) {
+				t.Fatal("the committed move did not update both Worktrees")
+			}
+			if superseded {
+				if d.data.Session.WorktreeID != "source" || !d.sidebarNavigating || worktreeHasTab(d.data.Session, tab.ID) {
+					t.Fatal("the old move changed the newer navigation or left a duplicate")
+				}
+			} else if d.sidebarNavigating || d.data.Session.WorktreeID != "target" || !worktreeHasTab(d.data.Session, tab.ID) {
+				t.Fatal("the moved Chat disappeared from the selected destination")
+			}
+		})
+	}
+}
+
+func TestMainTabOrderSurvivesSessionReloadAndNewTab(t *testing.T) {
+	session, err := core.CreateWorktreeSession("worktree")
+	if err != nil {
+		t.Fatal(err)
+	}
+	add := func(id string, sidebar bool) {
+		t.Helper()
+		file := &c.FileTab{
+			WorktreeTabBase: c.WorktreeTabBase{ID: id, Kind: "file", Title: id, Status: "ready", CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)},
+			WorktreeID:      session.WorktreeID, RelativePath: id + ".txt", ViewMode: "preview",
+		}
+		if sidebar {
+			session, err = core.InsertWorktreeSidebarTab(session, file)
+		} else {
+			session, err = core.InsertWorktreeTab(session, file, session.FocusedGroupID)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	add("a", false)
+	add("b", false)
+	add("sidebar", true)
+	session, err = core.ReorderWorktreeGroupTabs(session, session.FocusedGroupID, []string{"b", "a"}, "b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(session)
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, err = c.ParseWorktreeSession(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(want ...string) {
+		t.Helper()
+		var got []string
+		for _, tab := range worktreeMainTabs(session) {
+			got = append(got, tab.TabIdentity().ID)
+		}
+		if !slices.Equal(got, want) {
+			t.Fatalf("main tabs = %v, want %v", got, want)
+		}
+	}
+	check("b", "a")
+	add("c", false)
+	check("b", "a", "c")
+}
+
+// A departure requested during a restore must not archive the restored Chat
+// again or navigate to an earlier destination after the user picked another.
+func TestChatNavigationPreservesRestoredSession(t *testing.T) {
+	session, err := core.CreateWorktreeSession("source")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tab := &c.ChatTab{WorktreeTabBase: c.WorktreeTabBase{ID: "tab", Kind: "chat", Title: "Chat", Status: "ready", CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)}, ThreadID: "old", WorktreeID: "source"}
+	session, err = core.InsertWorktreeTab(session, tab, session.FocusedGroupID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := &desktop{data: &app.ActivatedProjects{Session: session, Projects: []c.ProjectWithWorktrees{{Worktrees: []c.Worktree{{ID: "source"}}}}}, worktreeInFlight: map[string]bool{"destination": true}}
+	view := &chatView{snapshot: &c.ChatThreadSnapshot{}, sessionAccess: "archived", sessionAccessPending: true}
+	d.chat.views = map[string]*chatView{"old": view}
+	d.createChat()
+	d.openSidebarChat(c.WorktreeAgentSummary{Kind: "chat", ThreadID: "other", WorktreeID: "destination"})
+	if view.afterSessionAccess == nil || len(d.worktreeWrites) != 0 {
+		t.Fatal("navigation did not wait for the pending restore")
+	}
+	view.sessionAccess, view.sessionAccessPending = "available", false
+	view.resumeSessionNavigation()
+	if len(d.worktreeWrites) != 1 || d.worktreeWrites[0].worktreeID != "destination" || d.sidebarChatActions.changing["chat:old"] {
+		t.Fatal("the restored Chat was archived or the latest destination was lost")
+	}
+	// While the terminal check or archive is outstanding, later clicks must
+	// replace the destination without starting a second archive.
+	view.sessionAccess = "archived"
+	d.worktreeWrites = nil
+	view.afterArchive = func() { t.Error("opened the first destination") }
+	d.createChat()
+	d.newWorktreeNavigationIntent()
+	d.openSidebarChat(c.WorktreeAgentSummary{Kind: "chat", ThreadID: "last", WorktreeID: "destination"})
+	if len(d.worktreeWrites) != 0 {
+		t.Fatal("navigation ran before the archive completed")
+	}
+	view.finishArchiveNavigation(nil)
+	if len(d.worktreeWrites) != 1 || d.worktreeWrites[0].worktreeID != "destination" || view.afterArchive != nil {
+		t.Fatal("archive completion lost the last navigation")
+	}
+
+}
+
+func TestNotificationClickQueuesBehindChatRename(t *testing.T) {
+	d := &desktop{worktreeInFlight: map[string]bool{"owner": true}}
+	d.sidebarChatActions.changing = map[string]bool{"chat:thread": true}
+	d.openNotificationChat(chatNotificationTarget{worktreeID: "owner", threadID: "thread"})
+	if len(d.worktreeWrites) != 1 || d.worktreeWrites[0].worktreeID != "owner" || !d.sidebarNavigating {
+		t.Fatal("notification click was lost while renaming the Chat")
+	}
+}
+
+// A delayed refresh cannot erase a committed final reply or report the completed
+// Turn as running; editing the next draft must not change its ownership either.
+func TestChatCompletionSurvivesInflightRefresh(t *testing.T) {
+	d := &desktop{}
+	thread := c.ChatThread{ID: "thread", Status: "running", DraftRevision: 1}
+	view := &chatView{snapshot: &c.ChatThreadSnapshot{Thread: thread, SnapshotSequence: 10}, draft: app.NewChatDraftOwner(nil, thread), loading: true}
+	view.draft.Set("next unsent draft", nil)
+	completed := thread
+	completed.Status = "idle"
+	final := c.ChatMessage{ID: "final", ThreadID: thread.ID, Role: "assistant", Content: "completed reply"}
+	if !d.acceptChatUpdate(view, &c.ChatUpdatedEvent{Thread: completed, Sequence: 12, Messages: []c.ChatMessage{final}}) {
+		t.Fatal("committed completion was discarded during refresh")
+	}
+	if d.acceptChatUpdate(view, &c.ChatUpdatedEvent{Thread: thread, Sequence: 12}) {
+		t.Fatal("a replay replaced the committed reply")
+	}
+	other := thread
+	other.ID = "other"
+	d.acceptChat(view, &c.ChatThreadSnapshot{Thread: other, SnapshotSequence: 30})
+	if view.snapshot.Thread.ID != thread.ID {
+		t.Fatal("another chat's snapshot took ownership during recovery")
+	}
+	if !view.loading {
+		t.Fatal("event stole the in-flight refresh ownership")
+	}
+	d.acceptChat(view, &c.ChatThreadSnapshot{Thread: thread, SnapshotSequence: 11})
+	if view.snapshot.Thread.Status != "idle" || len(view.snapshot.Messages) != 1 || view.snapshot.Messages[0].ID != final.ID {
+		t.Fatal("late refresh replaced committed completion")
+	}
+	if view.input != "next unsent draft" || !view.draft.Snapshot().Dirty {
+		t.Fatal("completion overwrote the next unsent draft")
+	}
+}
+
+// A live turn advancing the recent-history window must not remove a message
+// the user is reading, and overlapping pages must use the current message.
+func TestChatHistoryPreservesReadingAcrossRollingSnapshots(t *testing.T) {
+	cursor := "10"
+	history := chatHistoryState{}
+	previous := &c.ChatThreadSnapshot{
+		Page: &c.ChatPage{HasMore: true, BeforeCursor: &cursor},
+		Messages: []c.ChatMessage{
+			{ID: "reading", Ordinal: 10, Content: "earlier answer"},
+			{ID: "live", Ordinal: 11, Content: "partial"},
+		},
+		Activities: []c.ChatActivity{{ID: "earlier-tool", Ordinal: 10}},
+	}
+	next := &c.ChatThreadSnapshot{
+		Messages: []c.ChatMessage{
+			{ID: "live", Ordinal: 11, Content: "completed"},
+			{ID: "new", Ordinal: 12, Content: "new turn"},
+		},
+	}
+	history.retainRolledRows(previous, next)
+	history.messages = append(history.messages, previous.Messages[1])
+	transcript := history.transcript(next)
+	before, _ := history.nextPage(next)
+	if len(transcript.Messages) != 3 || len(transcript.Activities) != 1 || before == nil || *before != cursor {
+		t.Fatalf("rolling refresh lost or duplicated loaded history: %+v", transcript)
+	}
+	for _, message := range transcript.Messages {
+		if message.ID == "live" && message.Content != "completed" {
+			t.Fatal("an older page overwrote the committed message")
+		}
+	}
+	// A version switch while a previous page is in flight must retire its
+	// generation along with the cached transcript and continuation.
+	generation := history.generation
+	history.loading = true
+	version := *next
+	version.Thread.Branch = []byte(`{"rootThreadId":"original","active":true}`)
+	history.retainRolledRows(next, &version)
+	if history.generation == generation || history.loading || history.transcript(&version) != &version || history.page != nil {
+		t.Fatal("a page from the previous version could leak into the selected version")
+	}
+}
+
+// A sent message shows as soon as the Runtime persists it, before the Provider
+// starts the turn. If the Provider never starts it, the message goes back to the
+// Composer and the timeline keeps neither the message nor an error row; only a
+// failure that is still deciding stays hidden, so it never flashes in.
+func TestSentMessageShowsBeforeTurnStartsAndLeavesNoTraceWhenRestored(t *testing.T) {
+	before := &c.ChatThreadSnapshot{Thread: c.ChatThread{Status: "idle"}}
+	visible := func(view *chatView, id string) (message, failure bool) {
+		for _, row := range view.timelineProjection().rows {
+			for _, member := range append([]chatTurnRow{row}, row.members...) {
+				if entry := member.entry; entry != nil && entry.message != nil && entry.message.ID == id {
+					message = true
+				} else if entry != nil && entry.activity != nil && entry.activity.EventType == "turn.failed" {
+					failure = true
+				}
+			}
+		}
+		return
+	}
+	sent := c.ChatMessage{ID: "sent", LogicalTurnID: "turn", Role: "user", Source: "user", Status: "pending", Content: "question", Ordinal: 1}
+	persisted := &c.ChatThreadSnapshot{Thread: c.ChatThread{Status: "running"}, Messages: []c.ChatMessage{sent}}
+	view := &chatView{snapshot: persisted, beforeSend: before, pendingSendID: sent.ID}
+	view.settleSendTimeline(persisted)
+	if shown, _ := visible(view, sent.ID); !shown || view.sendAnchor != sent.ID {
+		t.Fatal("a persisted message waited for the Provider before appearing")
+	}
+
+	failedMessage := sent
+	failedMessage.Status = "failed"
+	failure := c.ChatActivity{ID: "failure", LogicalTurnID: "turn", Kind: "error", EventType: "turn.failed", Status: "failed", Ordinal: 2}
+	submission := c.ChatComposerSubmission{MessageID: sent.ID, Status: "failed", Recovery: "pending"}
+	deciding := &c.ChatThreadSnapshot{Thread: c.ChatThread{Status: "failed", ComposerSubmissions: []c.ChatComposerSubmission{submission}}, Messages: []c.ChatMessage{failedMessage}, Activities: []c.ChatActivity{failure}}
+	fresh := &chatView{snapshot: deciding, beforeSend: before, pendingSendID: sent.ID}
+	fresh.settleSendTimeline(deciding)
+	if shown, failed := visible(fresh, sent.ID); shown || failed {
+		t.Fatal("a send that failed before appearing flashed into the timeline while it returns to the Composer")
+	}
+
+	submission.Recovery = "restored"
+	restored := &c.ChatThreadSnapshot{Thread: c.ChatThread{Status: "failed", ComposerSubmissions: []c.ChatComposerSubmission{submission}, FailedComposerMessageIDs: []string{sent.ID}}, Messages: []c.ChatMessage{failedMessage}, Activities: []c.ChatActivity{failure}}
+	view.snapshot = restored
+	view.settleSendTimeline(restored)
+	if shown, failed := visible(view, sent.ID); shown || failed {
+		t.Fatal("a message returned to the Composer left a row or an error in the timeline")
+	}
+}
+
+// A provider-confirmed send appears exactly once, and changing versions must drop
+// earlier-page replies and their copy actions together.
+func TestTimelineKeepsPendingMessageAndHistoryOwnership(t *testing.T) {
+	answer := c.ChatMessage{ID: "answer", TurnID: "first", Role: "assistant", Status: "done", Content: "first answer"}
+	current := &c.ChatThreadSnapshot{Messages: []c.ChatMessage{answer}}
+	view := &chatView{snapshot: current}
+	messageCount := func(id string) int {
+		count := 0
+		for _, row := range view.timelineProjection().rows {
+			if row.entry != nil && row.entry.message != nil && row.entry.message.ID == id {
+				count++
+			}
+		}
+		return count
+	}
+	if messageCount("answer") != 1 {
+		t.Fatal("missing initial reply")
+	}
+	pending := c.ChatMessage{ID: "pending", TurnID: "second", Role: "user", Status: "pending", Content: "question", Ordinal: 2}
+	view.beforeSend, view.pendingSendID = current, pending.ID
+	if messageCount(pending.ID) != 0 {
+		t.Fatal("unconfirmed submission displaced history")
+	}
+	committed := *current
+	committed.Messages = []c.ChatMessage{answer, pending}
+	view.snapshot = &committed
+	view.settleSendTimeline(&committed)
+	if messageCount(pending.ID) != 1 {
+		t.Fatal("commit duplicated the optimistic send")
+	}
+	earlier := c.ChatMessage{ID: "earlier", TurnID: "previous", Role: "assistant", Status: "done", Content: "older answer", Ordinal: -1}
+	view.history.messages = []c.ChatMessage{earlier}
+	view.history.page = &c.ChatPage{}
+	if messageCount(earlier.ID) != 1 || view.timelineProjection().footers[earlier.ID].message == nil {
+		t.Fatal("loaded page lost its reply or copy action")
+	}
+	other := &c.ChatThreadSnapshot{Thread: c.ChatThread{Branch: []byte(`{"active":true}`)}}
+	view.history.retainRolledRows(view.snapshot, other)
+	view.snapshot = other
+	if len(view.timelineProjection().footers) != 0 || messageCount(earlier.ID) != 0 || messageCount(pending.ID) != 0 {
+		t.Fatal("another version retained the previous transcript or copy target")
+	}
+}
+
+// Sending while the selected attachments are staging would split one user message in two.
+func TestComposerImportRetainsWholeDraft(t *testing.T) {
+	provider, model := "fixture", "model"
+	thread := c.ChatThread{ID: "thread", WorktreeID: "ws", ProviderInstanceID: &provider, ModelID: &model, Draft: "send these together"}
+	view := &chatView{snapshot: &c.ChatThreadSnapshot{Thread: thread}, draft: app.NewChatDraftOwner(nil, thread), input: thread.Draft}
+	view.composerMenu.importing = true
+	d := &desktop{}
+	d.sendChat(view)
+	if view.sending || d.closeOperations != 0 || view.draft.Snapshot().Text != thread.Draft {
+		t.Fatal("sent the text before its attachment was ready")
+	}
+	if !mergeComposerAttachments(view, []c.ChatAttachment{{ID: "image", Name: "image.png", MimeType: "image/png"}}) {
+		t.Fatal("staged attachment could not join its draft")
+	}
+	view.composerMenu.importing = false
+	if composerSubmitBlocked(view) || !hasComposerAttachments(view.draft.Snapshot().Document) {
+		t.Fatal("completed import lost the attachment or left the draft blocked")
+	}
+}
+
+// Recalling a prompt must never substitute another Chat's text or overwrite a
+// draft edited while the Runtime was fetching earlier turns.
+func TestChatComposerRecallKeepsUserMessageOwnership(t *testing.T) {
+	d := &desktop{theme: u.NewTheme(false, nil), tr: i18n.Translator{Locale: "en"}}
+	makeView := func(id string) *chatView {
+		thread := c.ChatThread{ID: id, FailedComposerMessageIDs: []string{"restored"}}
+		v := &chatView{snapshot: &c.ChatThreadSnapshot{Thread: thread}, draft: app.NewChatDraftOwner(nil, thread), focusComposer: true, saving: true}
+		t.Cleanup(func() {
+			if v.saveTimer != nil {
+				v.saveTimer.Stop()
+			}
+		})
+		return v
+	}
+	current := makeView("current")
+	active := current
+	cursor := "earlier"
+	current.snapshot.Page = &c.ChatPage{HasMore: true, BeforeCursor: &cursor}
+	current.snapshot.Messages = []c.ChatMessage{
+		{ID: "duplicate", Role: "user", Source: "user", Ordinal: 2, Content: "hello"},
+		{ID: "notification", Role: "user", Source: "agent-notification", Ordinal: 7, Content: "notification"},
+		{ID: "assistant", Role: "assistant", Source: "user", Ordinal: 8, Content: "answer"},
+		{ID: "restored", Role: "user", Source: "user", Ordinal: 6, Content: "discarded"},
+		{ID: "attachment", Role: "user", Source: "user", Ordinal: 5, Content: "", Document: json.RawMessage(`{"files":[{"name":"readme"}]}`)},
+		{ID: "latest", Role: "user", Source: "user", Ordinal: 4, Content: "hello\n"},
+	}
+	w := n.NewTester(func(ctx *n.Context) {
+		d.theme.Apply(ctx)
+		d.chatComposer(ctx.Key(active.snapshot.Thread.ID), active, true, false)
+	}, 800, 320)
+	key := func(k n.Key, want string) {
+		t.Helper()
+		w.Key(0, k)
+		if got := active.draft.ViewSnapshot().Text; got != want {
+			t.Fatalf("key %v recalled %q, want %q", k, got, want)
+		}
+	}
+	key(n.KeyUp, "hello")
+	key(n.KeyUp, "hello")
+	if current.history.recall.id != "duplicate" {
+		t.Fatal("identical prompts lost their identities")
+	}
+	current.history.loading = true
+	key(n.KeyUp, "hello")
+	key(n.KeyUp, "hello")
+	if !current.history.recall.pending {
+		t.Fatal("earlier prompt not requested")
+	}
+	current.history.loading = false
+	current.history.page = &c.ChatPage{}
+	current.history.messages = []c.ChatMessage{{ID: "old", Role: "user", Source: "user", Ordinal: 1, Content: "older\nmessage"}}
+	w.Frame()
+	if current.draft.ViewSnapshot().Text != "older\nmessage" {
+		t.Fatal("the original Up key did not complete when its page arrived")
+	}
+	key(n.KeyUp, "older\nmessage")
+	key(n.KeyDown, "hello")
+	key(n.KeyDown, "hello")
+	key(n.KeyDown, "")
+
+	// Moving forward cancels a pending backward step.
+	current.history.page = current.snapshot.Page
+	current.history.messages = nil
+	current.history.loading = true
+	key(n.KeyUp, "hello")
+	key(n.KeyUp, "hello")
+	key(n.KeyUp, "hello")
+	key(n.KeyDown, "hello")
+	if current.history.recall.pending {
+		t.Fatal("reversing kept a pending backward step")
+	}
+	key(n.KeyUp, "hello")
+	key(n.KeyUp, "hello")
+	current.composerRich.editor.doc.InsertText("\nsecond line")
+	d.captureRichComposerDraft(current)
+	current.history.loading = false
+	current.history.page = &c.ChatPage{}
+	w.Frame()
+	key(n.KeyDown, "hello\nsecond line")
+	key(n.KeyUp, "hello\nsecond line")
+
+	// Switching Chats while paging must not complete a recall on return.
+	current.composerRich.editor.doc.SetText(rt.NewText(""))
+	d.captureRichComposerDraft(current)
+	current.history.page = current.snapshot.Page
+	current.history.loading = true
+	key(n.KeyUp, "hello")
+	key(n.KeyUp, "hello")
+	key(n.KeyUp, "hello")
+	active = makeView("other")
+	w.Frame()
+	key(n.KeyUp, "")
+	current.history.messages = []c.ChatMessage{{ID: "old", Role: "user", Source: "user", Ordinal: 1, Content: "wrong delayed text"}}
+	current.history.loading = false
+	current.history.page = &c.ChatPage{}
+	active = current
+	w.Frame()
+	if current.draft.ViewSnapshot().Text != "hello" {
+		t.Fatalf("late page overwrote an inactive draft: %q", current.draft.ViewSnapshot().Text)
+	}
+	// Returning to the blank draft must not persist Markdown from the recalled paragraph.
+	for _, prompt := range []string{"# heading", "- list item", "```go\nexample\n```"} {
+		active = makeView(prompt)
+		active.snapshot.Messages = []c.ChatMessage{{ID: "formatted", Role: "user", Source: "user", Content: prompt}}
+		w.Frame()
+		key(n.KeyUp, prompt)
+		key(n.KeyDown, "")
+		active.composerRich.editor.doc.InsertText("plain")
+		d.captureRichComposerDraft(active)
+		if got := active.draft.ViewSnapshot().Text; got != "plain" {
+			t.Fatalf("typing after recalling %q saved %q", prompt, got)
+		}
+	}
+
+}
+
+// A request outside the loaded transcript still owns interaction. Resolving it
+// must make the old controls inert before the next request can receive input.
+func TestChatComposerDoesNotGiveOutgoingRequestInputOwnership(t *testing.T) {
+	thread := c.ChatThread{ID: "test-thread", Status: "running", Draft: "保留草稿"}
+	approval := c.ChatActivity{ID: "approval", RequestID: "one", Kind: "approval", Status: "pending",
+		Interaction: json.RawMessage(`{"options":[{"id":"decline","label":"decline"}]}`)}
+	question := c.ChatActivity{ID: "question", RequestID: "two", Kind: "user-input", Status: "pending",
+		Interaction: json.RawMessage(`{"questions":[{"id":"input","title":"填写答案","allowCustom":true,"prefill":"nihao"}]}`)}
+	d := &desktop{theme: u.NewTheme(false, nil), tr: i18n.Translator{Locale: "zh-CN"}}
+	view := &chatView{snapshot: &c.ChatThreadSnapshot{Thread: thread, PendingInteractions: []c.ChatActivity{approval}},
+		draft: app.NewChatDraftOwner(nil, thread), input: thread.Draft, saving: true}
+	tester := n.NewTester(func(ctx *n.Context) {
+		d.theme.Apply(ctx)
+		d.chatComposerSurface(ctx, view, true)
+	}, 800, 500)
+	if !tester.Focused(d.tr.ChatResponseDecline()) {
+		t.Fatal("pending approval outside the transcript did not take focus")
+	}
+	// A standalone Pi action can ask for input after the turn has finished.
+	view.snapshot.Thread.Status = "idle"
+	view.snapshot.PendingInteractions = []c.ChatActivity{question}
+	tester.Frame()
+	tester.Key(0, n.KeyEnter)
+	if view.interactionBusy {
+		t.Fatal("Enter dispatched a response to a withdrawn approval")
+	}
+	tester.Advance(160 * time.Millisecond)
+	tester.Advance(250 * time.Millisecond)
+	if active, _ := tester.TextInputActive(); !active || !tester.HasText("填写答案") {
+		t.Fatalf("new request did not take text input after the previous request exited: %v", tester.Texts())
+	}
+	tester.Command("selectAll")
+	tester.Compose("nihao", 5)
+	tester.Key(0, n.KeyEnter)
+	if view.interactionBusy {
+		t.Fatal("confirming IME marked text submitted a question response")
+	}
+	tester.Type("你好")
+	if answer := view.questions[question.ID].Answers["input"]; answer.Custom != "你好" {
+		t.Fatalf("IME commit did not replace the selected answer: %q", answer.Custom)
+	}
+	view.snapshot.PendingInteractions = []c.ChatActivity{}
+	tester.Frame()
+	tester.Advance(160 * time.Millisecond)
+	tester.Advance(250 * time.Millisecond)
+	if active, _ := tester.TextInputActive(); !active || view.input != thread.Draft {
+		t.Fatal("closing the request did not restore the draft and its focus")
+	}
+	tester.Compose("nihao", 5)
+	tester.Key(0, n.KeyEnter)
+	if view.sending || view.input != thread.Draft {
+		t.Fatal("confirming IME marked text submitted or changed the draft")
+	}
+}
+
+// Copy at a settled response tail must copy that response, even when a trailing
+// tool owns the footer and another Turn is already running.
+func TestResponseFooterKeepsCompletedTurnMessageOwnership(t *testing.T) {
+	active := "next"
+	snapshot := &c.ChatThreadSnapshot{Thread: c.ChatThread{Status: "running", ActiveTurnID: &active}, Messages: []c.ChatMessage{
+		{ID: "question", Role: "user", Ordinal: 1},
+		{ID: "reason", Role: "assistant", Stream: "reasoning", Content: "private reasoning", TurnID: "prior", Ordinal: 2, Status: "done"},
+		{ID: "answer", Role: "assistant", Content: "copy this answer", TurnID: "prior", Ordinal: 3, Status: "done", UpdatedAt: "finished"},
+		{ID: "question-next", Role: "user", Ordinal: 5},
+		{ID: "next-answer", Role: "assistant", Content: "not settled", TurnID: "next", Ordinal: 6, Status: "done"},
+	}, Activities: []c.ChatActivity{{ID: "tool-tail", TurnID: "prior", Ordinal: 4}, {ID: "stopped", TurnID: "prior", Ordinal: 7, EventType: "chat.turn.stopped"}, {ID: "diff", TurnID: "prior", Ordinal: 8, EventType: "codex.diff.updated"}}}
+	footers := chatResponseFooters(snapshot, chatTimelineEntries(snapshot))
+	footer, ok := footers["tool-tail"]
+	if !ok || footer.message.ID != "answer" || footer.message.Content != "copy this answer" || footer.completedAt != "finished" || len(footers) != 1 {
+		t.Fatalf("response metadata changed ownership: %+v", footers)
+	}
+}
+
+// Selecting a Settings search result must reveal its actual control without
+// executing a preference action. Typography updates must retain that editor's undo.
+func TestSettingsSearchRevealsControlWithoutChangingPreferenceOrUndoOwner(t *testing.T) {
+	d := &desktop{theme: u.NewTheme(true, nil), tr: i18n.Translator{Locale: "zh-CN"}, preferences: app.OpenPreferences(filepath.Join(t.TempDir(), "preferences.json"), func(err error) { t.Fatal(err) })}
+	d.preferences.Update(func(p *app.Preferences) {
+		p.Typography.CodeSize = 15
+		p.Typography.UISize = 13
+	})
+	d.settings.section = "general"
+	view := n.NewTester(func(ctx *n.Context) {
+		d.theme.SetTypography(d.preferences.Current.Typography)
+		d.theme.Apply(ctx)
+		d.settingsPage(ctx)
+	}, 1100, 900)
+	clickInput := func(role n.Role, label string) {
+		t.Helper()
+		info, ok := view.AccessByRole(role, label)
+		if !ok {
+			t.Fatalf("missing editable control %q", label)
+		}
+		view.ClickAt(info.Bounds.X+info.Bounds.W/2, info.Bounds.Y+info.Bounds.H/2)
+	}
+	clickInput(n.RoleComboBox, d.tr.SettingsSearchPlaceholder())
+	view.Type(d.tr.SettingsCodeFontSizeTitle())
+	view.Key(0, n.KeyEnter)
+	if d.settings.section != "appearance" || d.preferences.Current.Typography.CodeSize != 15 {
+		t.Fatal("search dispatched a preference change or failed to navigate")
+	}
+	clickInput(n.RoleStepper, d.tr.SettingsCodeFontSizeTitle())
+	view.Key(n.Cmd, n.KeyA)
+	view.Type("20")
+	if d.preferences.Current.Typography.CodeSize != 20 || d.preferences.Current.Typography.UISize != 13 {
+		t.Fatal("editing code size changed the wrong preference")
+	}
+	view.Key(n.Cmd, n.KeyZ)
+	if d.preferences.Current.Typography.CodeSize != 15 {
+		t.Fatal("live typography update replaced the editor undo owner")
+	}
+}
+
+// Committing a color must persist only the active family/mode. Invalid drafts
+// and canceled edits must not overwrite a valid preference on a later blur.
+func TestSettingsColorSubmissionKeepsModeOwnership(t *testing.T) {
+	d := &desktop{theme: u.NewTheme(false, nil), tr: i18n.Translator{Locale: "en"}, preferences: app.OpenPreferences(filepath.Join(t.TempDir(), "preferences.json"), func(err error) { t.Fatal(err) })}
+	label := d.tr.SettingsColorsAccent()
+	view := n.NewTester(func(ctx *n.Context) { d.theme.Apply(ctx); d.settingColor(ctx, "accent", label) }, 600, 300)
+	edit := func(value string) {
+		t.Helper()
+		info, ok := view.AccessByRole(n.RoleTextField, label+" HEX")
+		if !ok {
+			t.Fatal("missing color editor")
+		}
+		view.ClickAt(info.Bounds.X+info.Bounds.W/2, info.Bounds.Y+info.Bounds.H/2)
+		view.Key(n.Cmd, n.KeyA)
+		view.Type(value)
+	}
+	edit("#123456")
+	view.Key(0, n.KeyEnter)
+	family := d.preferences.Current.Appearance.Series
+	if got := d.preferences.Current.Appearance.Overrides[family][design.Light]["accent"]; got != "#123456" {
+		t.Fatalf("Enter failed to commit color: %q", got)
+	}
+	if d.preferences.Current.Appearance.Overrides[family][design.Dark]["accent"] != "" {
+		t.Fatal("light color replaced dark preference")
+	}
+	edit("invalid")
+	view.Key(0, n.KeyEnter)
+	if d.preferences.Current.Appearance.Overrides[family][design.Light]["accent"] != "#123456" {
+		t.Fatal("invalid draft replaced the saved color")
+	}
+	edit("#abcdef")
+	view.Key(0, n.KeyEscape)
+	view.Key(0, n.KeyTab)
+	if d.preferences.Current.Appearance.Overrides[family][design.Light]["accent"] != "#123456" {
+		t.Fatal("canceled color committed on blur")
+	}
+}
+
+// A color chooser's channel edits publish only opaque colors, Escape restores
+// the color the chooser opened with, and a display format change never rounds
+// the saved preference.
+func TestSettingsPickerKeepsColorOwnership(t *testing.T) {
+	preferencePath := filepath.Join(t.TempDir(), "preferences.json")
+	d := &desktop{theme: u.NewTheme(false, nil), tr: i18n.Translator{Locale: "en"}, preferences: app.OpenPreferences(preferencePath, nil)}
+	label := d.tr.SettingsColorsAccent()
+	view := n.NewTester(func(ctx *n.Context) { d.theme.Apply(ctx); d.settingColor(ctx, "accent", label) }, 600, 400)
+	click := func(role n.Role, label string) {
+		t.Helper()
+		info, ok := view.AccessByRole(role, label)
+		if !ok {
+			t.Fatalf("missing %q", label)
+		}
+		view.ClickAt(info.Bounds.X+info.Bounds.W/2, info.Bounds.Y+info.Bounds.H/2)
+	}
+	click(n.RoleColorWell, label)
+	click(n.RoleTextField, d.tr.ColorPickerLabel("red"))
+	view.Key(n.Cmd, n.KeyA)
+	view.Type("21")
+	family := d.preferences.Current.Appearance.Series
+	if d.preferences.Current.Appearance.Overrides[family][design.Light]["accent"] != "#153500" {
+		t.Fatal("RGB editor did not publish the selected opaque color")
+	}
+	view.Key(0, n.KeyEscape)
+	if design.ResolveAppearance(d.preferences.Current.Appearance, design.Light).Colors.Accent != "#ca3500" {
+		t.Fatal("Escape failed to restore the color from chooser entry")
+	}
+	click(n.RoleStepper, d.tr.ColorPickerLabel("format"))
+	click(n.RoleStepper, d.tr.ColorPickerLabel("format"))
+	if design.ResolveAppearance(d.preferences.Current.Appearance, design.Light).Colors.Accent != "#ca3500" {
+		t.Fatal("changing display format rounded a saved color")
+	}
+	view.Key(0, n.KeyEscape)
+	if restored := app.OpenPreferences(preferencePath, nil); design.ResolveAppearance(restored.Current.Appearance, design.Light).Colors.Accent != "#ca3500" {
+		t.Fatal("canceled chooser changed the persisted color")
+	}
+}
+
+// A pointer drag is an uncommitted preference draft. Window redraws and policy
+// changes must not write its intermediate volume or overwrite disabled choices.
+func TestNotificationVolumeCommitsOnlyAfterRelease(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "preferences.json")
+	prefs := app.OpenPreferences(path, func(err error) { t.Fatal(err) })
+	prefs.Update(func(p *app.Preferences) { p.Notifications.Sound = "bell"; p.Notifications.SoundVolume = 80 })
+	d := &desktop{theme: u.NewTheme(false, nil), tr: i18n.Translator{Locale: "en"}, preferences: prefs}
+	d.settings.section = "notifications"
+	d.settings.notificationInitialized = true
+	view := n.NewTester(func(ctx *n.Context) { d.theme.Apply(ctx); d.settingsPage(ctx) }, 1100, 780)
+	slider, ok := view.AccessByRole(n.RoleSlider, d.tr.SettingsNotificationsSoundVolume())
+	if !ok {
+		t.Fatal("notification volume is unavailable")
+	}
+	x, y := slider.Bounds.X+slider.Bounds.W*.4, slider.Bounds.Y+slider.Bounds.H/2
+	view.Press(x, y)
+	view.Move(slider.Bounds.X+slider.Bounds.W*.6, y)
+	if restored := app.OpenPreferences(path, nil); restored.Current.Notifications.SoundVolume != 80 {
+		t.Fatal("pointer draft was persisted before commit")
+	}
+	view.Release(slider.Bounds.X+slider.Bounds.W*.6, y)
+	if restored := app.OpenPreferences(path, nil); restored.Current.Notifications.SoundVolume == 80 || restored.Current.Notifications.SoundVolume != d.settings.notificationVolume {
+		t.Fatal("released pointer draft was not persisted")
+	}
+	before := prefs.Current.Notifications
+	prefs.Update(func(p *app.Preferences) { p.Notifications.Timing = "never" })
+	view.Frame()
+	slider, ok = view.AccessByRole(n.RoleSlider, d.tr.SettingsNotificationsSoundVolume())
+	if !ok {
+		t.Fatal("disabled sound selection was discarded")
+	}
+	view.ClickAt(slider.Bounds.X+slider.Bounds.W*.2, y)
+	after := prefs.Current.Notifications
+	if after.SoundVolume != before.SoundVolume || after.Sound != before.Sound || after.PermissionEnabled != before.PermissionEnabled || after.QuestionEnabled != before.QuestionEnabled {
+		t.Fatal("disabled notification controls changed a preserved preference")
+	}
+}
+
+// A failed preview must be reported without reverting the sound the user chose
+// or corrupting its independent volume/category preferences.
+func TestNotificationPreviewFailureKeepsSelectionAndReportsRecovery(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "preferences.json")
+	prefs := app.OpenPreferences(path, func(err error) { t.Fatal(err) })
+	toasts := u.NewToastStore(func() {})
+	defer toasts.Close()
+	d := &desktop{theme: u.NewTheme(false, nil), tr: i18n.Translator{Locale: "en"}, preferences: prefs, toasts: toasts, notificationAudio: func([]byte, int) error { return fmt.Errorf("audio output unavailable") }}
+	d.settings.section = "notifications"
+	d.settings.notificationInitialized = true
+	before := prefs.Current.Notifications
+	view := n.NewTester(func(ctx *n.Context) {
+		d.theme.Apply(ctx)
+		d.theme.TransientOverlayProvider(ctx, func() { d.settingsPage(ctx) })
+	}, 1100, 780)
+	trigger, ok := view.AccessByRole(n.RolePopUpButton, d.tr.SettingsNotificationsSound())
+	if !ok {
+		t.Fatal("notification sound selector unavailable")
+	}
+	view.ClickAt(trigger.Bounds.X+trigger.Bounds.W/2, trigger.Bounds.Y+trigger.Bounds.H/2)
+	view.Advance(time.Second)
+	if err := view.Click("Bell notification"); err != nil {
+		t.Fatal(err)
+	}
+	after := prefs.Current.Notifications
+	if after.Sound != "bell" || after.SoundVolume != before.SoundVolume || after.PermissionEnabled != before.PermissionEnabled || after.QuestionEnabled != before.QuestionEnabled {
+		t.Fatal("playback failure discarded or changed an independent preference")
+	}
+	records := toasts.Snapshot()
+	if len(records) != 1 || records[0].Type != u.ToastError {
+		t.Fatal("failed notification preview was silently reported as success")
+	}
+	if app.OpenPreferences(path, nil).Current.Notifications.Sound != "bell" {
+		t.Fatal("sound choice did not survive preview failure")
+	}
+}
+
+// Auto Save's stepper changes the persisted interval, rather than a transient
+// display value. An unrelated General preference must survive numeric edits.
+func TestAutoSaveDelayStepperKeepsPersistedPolicy(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "preferences.json")
+	preferences := app.OpenPreferences(path, func(err error) { t.Fatal(err) })
+	preferred := "zed"
+	preferences.Update(func(p *app.Preferences) {
+		p.AutoSaveMode = "after-delay"
+		p.AutoSaveDelay = 1550
+		p.DefaultExternalApplicationID = &preferred
+	})
+	d := &desktop{theme: u.NewTheme(false, nil), tr: i18n.Translator{Locale: "en"}, preferences: preferences}
+	d.settings.section = "general"
+	view := n.NewTester(func(ctx *n.Context) { d.theme.Apply(ctx); d.settingsPage(ctx) }, 1100, 780)
+	input, ok := view.AccessByRole(n.RoleStepper, d.tr.SettingsAutoSaveDelayTitle())
+	if !ok {
+		t.Fatal("configured Auto Save interval has no numeric input")
+	}
+	view.ClickAt(input.Bounds.X+input.Bounds.W/3, input.Bounds.Y+input.Bounds.H/2)
+	view.Key(0, n.KeyUp)
+	restored := app.OpenPreferences(path, nil)
+	if restored.Current.AutoSaveDelay != 1600 || restored.Current.AutoSaveMode != "after-delay" || restored.Current.DefaultExternalApplicationID == nil || *restored.Current.DefaultExternalApplicationID != "zed" {
+		t.Fatal("numeric step changed the wrong interval or erased another preference")
+	}
+	view.Key(0, n.KeyDown)
+	if app.OpenPreferences(path, nil).Current.AutoSaveDelay != 1500 {
+		t.Fatal("descending step did not persist the lower valid interval")
+	}
+	preferences.Update(func(p *app.Preferences) { p.AutoSaveDelay = 100 })
+	view.Frame()
+	view.Key(0, n.KeyDown)
+	if app.OpenPreferences(path, nil).Current.AutoSaveDelay != 100 {
+		t.Fatal("stepper persisted a delay below the supported minimum")
+	}
+}
+
+// A completed process may fold its own tools but cannot hide another turn's
+// tools, its final answer, or an interaction that still needs the user.
+func TestChatTurnGroupingPreservesInteractionAndAnswer(t *testing.T) {
+	now := "2026-11-13T04:00:00Z"
+	completed := "2026-11-13T04:00:08Z"
+	snapshot := &c.ChatThreadSnapshot{
+		Thread: c.ChatThread{Status: "idle", LatestTurn: &c.ChatLatestTurn{TurnID: "one", State: "done", RequestedAt: now, CompletedAt: &completed}},
+		Messages: []c.ChatMessage{
+			{ID: "user", LogicalTurnID: "one", Role: "user", Ordinal: 1},
+			{ID: "reason", LogicalTurnID: "one", Role: "assistant", Stream: "reasoning", Content: "Reasoning", Ordinal: 2},
+			{ID: "commentary", LogicalTurnID: "one", Role: "assistant", Stream: "assistant", Phase: "commentary", Ordinal: 4},
+			{ID: "answer", LogicalTurnID: "one", Role: "assistant", Stream: "assistant", Status: "done", Ordinal: 7},
+		},
+		Activities: []c.ChatActivity{
+			{ID: "read", LogicalTurnID: "one", Kind: "tool", Status: "done", Ordinal: 3},
+			{ID: "search", LogicalTurnID: "one", Kind: "tool", Status: "done", Ordinal: 5},
+			{ID: "pending", LogicalTurnID: "one", Kind: "user-input", Status: "pending", Ordinal: 6},
+			{ID: "other", LogicalTurnID: "two", Kind: "tool", Status: "done", Ordinal: 8},
+		},
+	}
+	rows := projectChatTurnRows(snapshot, chatTimelineEntries(snapshot), false)
+	if len(rows) != 7 || rows[1].kind != "worked" || !rows[1].timed || rows[1].duration != 8*time.Second ||
+		rows[2].id != "tools:message:reason" || len(rows[2].members) != 2 || rows[3].id != "tools:activity:search" ||
+		rows[4].id != "activity:pending" || rows[5].id != "message:answer" || rows[6].id != "tools:activity:other" {
+		t.Fatalf("completion hid the context of an unresolved interaction or misplaced its reply: %+v", rows)
+	}
+	snapshot.Activities[2].Status = "resolved"
+	rows = projectChatTurnRows(snapshot, chatTimelineEntries(snapshot), false)
+	members := rows[1].members
+	if len(members) != 4 || len(members[0].members) != 2 || members[1].id != "message:commentary" || len(members[2].members) != 1 || members[3].id != "activity:pending" {
+		t.Fatalf("resolved work lost its group boundaries: %+v", members)
+	}
+}
+
+// While the thread is still "running", the agent shows as thinking after a
+// tool or commentary, but not once the Turn's final response has settled:
+// that would misrepresent a finished Turn as still working. Agents it still
+// waits for keep showing, and a new Turn shows as thinking while the latest
+// Turn the thread reports is still the one before it.
+func TestChatThinkingEndsWithFinalResponse(t *testing.T) {
+	start := "2026-11-26T09:00:00Z"
+	snapshot := &c.ChatThreadSnapshot{
+		Thread: c.ChatThread{Status: "running", LatestTurn: &c.ChatLatestTurn{TurnID: "one", State: "running", RequestedAt: start, StartedAt: &start}},
+		Messages: []c.ChatMessage{
+			{ID: "user", LogicalTurnID: "one", Role: "user", Ordinal: 1},
+			{ID: "commentary", LogicalTurnID: "one", Role: "assistant", Stream: "assistant", Phase: "commentary", Status: "done", Content: "Looking", Ordinal: 2},
+		},
+		Activities: []c.ChatActivity{{ID: "read", LogicalTurnID: "one", Kind: "tool", Status: "done", Ordinal: 3}},
+	}
+	shows := func(kind string) bool {
+		return slices.ContainsFunc(projectChatTurnRows(snapshot, chatTimelineEntries(snapshot), false), func(row chatTurnRow) bool { return row.kind == kind })
+	}
+	thinking := func() bool { return shows("thinking") }
+	if !thinking() {
+		t.Fatal("a running Turn between tools stopped showing that the agent is thinking")
+	}
+	snapshot.Messages = append(snapshot.Messages, c.ChatMessage{ID: "answer", LogicalTurnID: "one", Role: "assistant", Stream: "assistant", Status: "done", Content: "Done", Ordinal: 4})
+	if thinking() {
+		t.Fatal("the settled final response was followed by a thinking row before the thread left running")
+	}
+	snapshot.Thread.AgentTurn = []byte(`{"phase":"waiting-agents"}`)
+	if !shows("waiting") {
+		t.Fatal("agents the Turn still waits for stopped showing once its final response settled")
+	}
+	snapshot.Thread.AgentTurn = nil
+	next := "two"
+	snapshot.Thread.ActiveTurnID = &next
+	snapshot.Messages = append(snapshot.Messages, c.ChatMessage{ID: "follow-up", LogicalTurnID: "two", Role: "user", Ordinal: 5})
+	if !thinking() {
+		t.Fatal("a new Turn showed nothing while the thread still reported the answered Turn before it as latest")
+	}
+}
+
+// A streaming reply must never get shorter as text arrives: each time it did,
+// everything below it moved up and the next text pushed it back down, so the
+// Chat shook while the agent responded. Unfinished fences, headings, list
+// markers and links are where the rendered markdown used to give a line back.
+// Nor may it show syntax that then vanishes, as a link's brackets that show
+// as text until its target arrives.
+func TestStreamingReplyNeverShrinks(t *testing.T) {
+	reply := "I read these files:\n\n- [package.json](/Users/someone/projects/hearth/apps/desktop/package.json)\n\n" +
+		"## Overview\n\nThe flow is:\n\n```text\nUser asks\n  ↓\nAgent answers\n```\n\n### Steps\n\n1. Open a Chat\n2. Send\n\n" +
+		"Setext heading\n---\n\nDone.\n"
+	d := &desktop{theme: u.NewTheme(false, nil), tr: i18n.Translator{Locale: "en"}}
+	view := &chatView{snapshot: &c.ChatThreadSnapshot{Thread: c.ChatThread{ID: "thread", Status: "running"}}}
+	message := c.ChatMessage{ID: "reply", Role: "assistant", Stream: "assistant", Status: "streaming"}
+	var height float32
+	tester := n.NewTester(func(ctx *n.Context) {
+		d.theme.Apply(ctx)
+		column := n.Column(ctx).Width(360)
+		column.Children(func() { d.chatMarkdown(ctx, view, message) })
+		height = column.LayoutBounds().H
+	}, 400, 4000)
+	previous := float32(0)
+	runes := []rune(reply)
+	for end := 1; end <= len(runes); end++ {
+		message.Content = string(runes[:end])
+		// Parse as the Runtime's background parser would, without its main-thread hop.
+		state := view.chatMarkdownState(message.ID, time.Now())
+		shown := chatStreamingMarkdown(message.Content)
+		content, err := parseChatMarkdownContent(&d.chat.parser, shown, state.content, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		state.parsed, state.content, state.busy = shown, content, false
+		tester.Frame()
+		tester.Frame()
+		if height < previous-.5 {
+			t.Fatalf("reply shrank from %.0f to %.0f after %q", previous, height, message.Content[max(0, len(message.Content)-30):])
+		}
+		previous = height
+		if slices.ContainsFunc(tester.Texts(), func(text string) bool { return strings.Contains(text, "[package.json") }) {
+			t.Fatalf("a link's syntax showed as text after %q", message.Content[max(0, len(message.Content)-30):])
+		}
+	}
+}
+
+// Recovering a rejected send must not attach its error or elapsed time to the
+// preceding answer. If newer input prevents recovery, the rejection stays visible.
+func TestRejectedChatSubmissionPreservesPreviousTurn(t *testing.T) {
+	end := "2026-11-21T09:29:54Z"
+	s := &c.ChatThreadSnapshot{
+		Thread: c.ChatThread{Status: "failed", LatestTurn: &c.ChatLatestTurn{TurnID: "attempt", State: "failed", CompletedAt: &end}},
+		Messages: []c.ChatMessage{
+			{ID: "prompt", Role: "user", TurnID: "previous", Ordinal: 1},
+			{ID: "reply", Role: "assistant", TurnID: "previous", Status: "done", Ordinal: 2},
+			{ID: "retry", Role: "user", LogicalTurnID: "attempt", Status: "failed", Ordinal: 3},
+		},
+		Activities: []c.ChatActivity{{ID: "rejection", LogicalTurnID: "attempt", EventType: "turn.failed", Kind: "error", Ordinal: 4}},
+	}
+	for _, recovery := range []string{"pending", "retained", "restored"} {
+		s.Thread.ComposerSubmissions = []c.ChatComposerSubmission{{MessageID: "retry", Status: "failed", Recovery: recovery}}
+		want := []string{"message:prompt", "turn:previous", "message:reply"}
+		switch recovery {
+		case "pending":
+			want = append(want, "message:retry")
+		case "restored":
+			s.Thread.FailedComposerMessageIDs = []string{"retry"}
+		case "retained":
+			want = append(want, "message:retry", "activity:rejection")
+		}
+		var got []string
+		for _, row := range projectChatTurnRows(s, chatTimelineEntries(s), false) {
+			got = append(got, row.id)
+		}
+		if !slices.Equal(got, want) {
+			t.Fatalf("recovery=%s: got %v, want %v", recovery, got, want)
+		}
+	}
+}
+
+// Older task rows carry only TurnID. They must follow their own active turn
+// and remain in its history when a different turn starts.
+func TestChatTaskProgressRetainsTurnOwnership(t *testing.T) {
+	active := "current"
+	snapshot := &c.ChatThreadSnapshot{
+		Thread: c.ChatThread{Status: "running", ActiveTurnID: &active, LatestTurn: &c.ChatLatestTurn{TurnID: "previous", State: "done"}},
+		Activities: []c.ChatActivity{
+			{ID: "previous-tasks", TurnID: "previous", Kind: "plan", Status: "done", Ordinal: 1, Steps: []byte(`[{"id":"1","title":"Previous work","status":"completed"}]`)},
+			{ID: "current-tasks", TurnID: "current", Kind: "plan", Status: "done", Ordinal: 2, Steps: []byte(`[{"id":"1","title":"Current work","status":"in-progress"}]`)},
+		},
+	}
+	if turn := activeChatTaskTurn(snapshot.Thread); turn != active {
+		t.Fatalf("task dock followed %q instead of active turn %q", turn, active)
+	}
+	rows := projectChatTurnRows(snapshot, chatTimelineEntries(snapshot), false)
+	hasRow := func(id string) bool {
+		for _, row := range rows {
+			if row.id == id {
+				return true
+			}
+		}
+		return false
+	}
+	if !hasRow("activity:previous-tasks") || hasRow("activity:current-tasks") {
+		t.Fatalf("timeline mixed previous and docked tasks: %+v", rows)
+	}
+	snapshot.Thread.ActiveTurnID = nil
+	snapshot.Thread.Status = "idle"
+	rows = projectChatTurnRows(snapshot, chatTimelineEntries(snapshot), false)
+	if !hasRow("activity:previous-tasks") || !hasRow("activity:current-tasks") {
+		t.Fatalf("settled task progress did not return to its own timeline: %+v", rows)
+	}
+	for _, row := range rows {
+		if row.entry != nil && row.entry.activity != nil && row.entry.activity.Kind == "plan" && row.changesTurn != row.entry.turnID() {
+			t.Fatalf("settled task opens another turn's changes: %+v", row)
+		}
+	}
+}
+
+// Moving a recovered rich draft through editing must retain the user's literal
+// content and the exact ranges that identify files in the submitted prompt.
+func TestComposerRichDraftRoundTrip(t *testing.T) {
+	first := c.ChatFileContext{ID: "first", Kind: "file", Label: "父/test_name.md", PathKind: "file"}
+	second := c.ChatFileContext{ID: "second", Kind: "file", Label: "other/test_name.md", PathKind: "file"}
+	prefix := "😀 `code` @"
+	body := prefix + first.Label + "\n\nNext @" + second.Label + " "
+	start := core.UTF16Length(prefix) - 1
+	offset := core.UTF16Length(body) - core.UTF16Length(second.Label) - 2
+	draft := core.ChatDocument{
+		Fields:   map[string]json.RawMessage{"sourcePlan": json.RawMessage(`{"threadId":"source","messageId":"plan"}`)},
+		Contexts: []c.ChatFileContext{first, second},
+		Inline: []core.ChatInline{
+			{ContextID: first.ID, Start: start, End: start + 1 + core.UTF16Length(first.Label)},
+			{ContextID: second.ID, Start: offset, End: offset + 1 + core.UTF16Length(second.Label)},
+		},
+	}
+	// The editable paste must occur once, after the typed references, in the actual submission.
+	pasted := composerPaste{ID: "block", Text: "中文\nEdited content"}
+	raw := withComposerPastes(draft.Encode(), []composerPaste{pasted})
+	text := composerEditorText(body, raw)
+	next, encoded := composerEditorSnapshot(text, body, raw)
+	if next != body {
+		t.Fatalf("rich draft changed content: %q, want %q", next, body)
+	}
+	submitted, document := composerSubmissionText(next, encoded)
+	if submitted != next+"\n\n"+pasted.Text || len(readComposerPastes(document)) != 0 || len(readComposerPastes(encoded)) != 1 {
+		t.Fatal("submission lost or duplicated a pasted block, or changed the recoverable draft")
+	}
+	saved := core.ReadChatDocument(submitted, document)
+	if len(saved.Inline) != 2 || saved.Inline[0] != draft.Inline[0] || saved.Inline[1] != draft.Inline[1] || len(saved.Fields["sourcePlan"]) == 0 {
+		t.Fatalf("submission lost reference identity or plan ownership: %#v", saved)
+	}
+	doc := rt.NewDocument(text)
+	for i, run := range text.Runs(0, text.Len()) {
+		if run.Attributes.Attachment != nil && run.Attributes.Attachment.Name == "@"+first.Label {
+			doc.Edit(func(edit *rt.Edit) { edit.ReplaceString(i, i+1, "", rt.Attributes{}) })
+			break
+		}
+	}
+	deleted, removed := composerEditorSnapshot(doc.Text(), next, encoded)
+	if got := core.ReadChatDocument(deleted, removed); got.Context(first.ID) != nil || got.Context(second.ID) == nil {
+		t.Fatal("deleting one reference changed the wrong context")
+	}
+	doc.Undo()
+	restored, restoredRaw := composerEditorSnapshot(doc.Text(), deleted, removed)
+	if got := core.ReadChatDocument(restored, restoredRaw); restored != body || len(got.Inline) != 2 || got.Context(first.ID) == nil {
+		t.Fatal("undo did not restore the original reference and prompt")
+	}
+}
+
+// A late configuration acknowledgement must not become the default for new
+// Chats, and an unavailable remembered model must not prevent creation.
+func TestNewChatRestoresLatestAvailableSelection(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "preferences.json")
+	d := &desktop{preferences: app.OpenPreferences(path, nil)}
+	codex, claude, oldModel := "codex", "claude", "old"
+	d.rememberChatSelection(c.ChatThread{}, c.ChatThread{
+		ProviderInstanceID: &claude, ModelID: &oldModel, RuntimeMode: "claude-default",
+	}, 2)
+	d.rememberChatSelection(c.ChatThread{}, c.ChatThread{
+		ProviderInstanceID: &codex, ModelID: &oldModel,
+	}, 1)
+
+	d.preferences = app.OpenPreferences(path, nil)
+	d.chat.catalog = []c.ChatConfigurationProvider{{
+		InstanceID: claude, Enabled: true,
+		Snapshot: &c.ProviderSnapshot{Status: "ready", Models: []c.ProviderModel{
+			{ID: oldModel, Availability: "unavailable"},
+			{ID: "replacement", IsDefault: true},
+		}},
+	}}
+	var input c.ChatTabCreateInput
+	applyNewChatSelection(&input, d.chat.catalog, d.preferences.Current.LastChatProvider, d.preferences.Current.ChatSelections[claude])
+	if input.ProviderInstanceID == nil || *input.ProviderInstanceID != claude ||
+		input.ModelID == nil || *input.ModelID != "replacement" || input.RuntimeMode != "claude-default" {
+		t.Fatalf("new Chat lost the last explicit Provider selection: %+v", input)
+	}
+	d.chat.catalog[0].Enabled = false
+	input = c.ChatTabCreateInput{}
+	applyNewChatSelection(&input, d.chat.catalog, d.preferences.Current.LastChatProvider, d.preferences.Current.ChatSelections[claude])
+	if input.ProviderInstanceID != nil || input.ModelID != nil {
+		t.Fatal("disabled Provider must leave selection to Runtime")
+	}
+}
+
+// An existing Plan can return to ordinary Chat while its host catalog loads.
+func TestChatCanLeavePlanBeforeCatalogArrives(t *testing.T) {
+	d := &desktop{}
+	view := &chatView{snapshot: &c.ChatThreadSnapshot{Thread: c.ChatThread{WorktreeID: "ssh", InteractionMode: "plan"}}, configuration: chatConfigurationState{busy: true}}
+	if !d.setChatPlanMode(view, "default") || *view.configuration.desired.InteractionMode != "default" {
+		t.Fatal("restored Plan cannot return to ordinary Chat")
+	}
+	if d.setChatPlanMode(view, "plan") {
+		t.Fatal("enabled Plan without provider capabilities")
+	}
+}
+
+// Selecting an identically named SSH provider must not grant local permissions.
+func TestChatModelSelectionKeepsPermissionsOnTheirHost(t *testing.T) {
+	binding := "remote"
+	d := desktop{preferences: app.OpenPreferences(filepath.Join(t.TempDir(), "preferences.json"), nil)}
+	d.data = &app.ActivatedProjects{Projects: []c.ProjectWithWorktrees{{
+		Worktrees:    []c.Worktree{{ID: "local"}, {ID: "ssh", BindingID: &binding}},
+		HostBindings: &[]c.ProjectHostBinding{{ID: binding, Host: c.ExecutionHost{Kind: "ssh"}}},
+	}}}
+	d.preferences.Current.ChatSelections = map[string]app.ChatSelectionPreference{"codex": {RuntimeMode: "codex-full-access", AutoAcceptPermissions: true}}
+	for _, host := range []string{"local", "ssh"} {
+		view := &chatView{snapshot: &c.ChatThreadSnapshot{Thread: c.ChatThread{WorktreeID: host}}, configuration: chatConfigurationState{busy: true}}
+		d.chooseChatModel(view, c.ChatConfigurationProvider{InstanceID: "codex"}, c.ProviderModel{ID: "model"})
+		input := view.configuration.desired
+		mode := "provider-default"
+		if host == "local" {
+			mode = "codex-full-access"
+		}
+		if *input.RuntimeMode != mode || *input.AutoAcceptPermissions != (host == "local") {
+			t.Fatalf("%s selection received mode %s and automatic approval %t", host, *input.RuntimeMode, *input.AutoAcceptPermissions)
+		}
+	}
+}
+
+func TestNewChatWaitsForConfigurationBeforeReadingDefaults(t *testing.T) {
+	d := &desktop{preferences: app.OpenPreferences(filepath.Join(t.TempDir(), "preferences.json"), nil)}
+	d.data = &app.ActivatedProjects{Projects: []c.ProjectWithWorktrees{{Worktrees: []c.Worktree{{ID: "worktree"}}}}}
+	provider, model := "codex", "model"
+	before := c.ChatThread{ID: "original", WorktreeID: "worktree", ProviderInstanceID: &provider, ModelID: &model, RuntimeMode: "codex-full-access"}
+	d.rememberChatSelection(c.ChatThread{}, before, 1)
+	after := before
+	after.RuntimeMode = "codex-default"
+	selection := &c.ChatThreadConfigurationInput{RuntimeMode: &after.RuntimeMode}
+	unavailable := &c.ChatThreadConfigurationInput{ModelID: "unavailable"}
+	view, other := &chatView{}, &chatView{}
+	view.configuration.desired, other.configuration.desired = selection, unavailable
+	d.chat.pendingConfigurations = 2
+
+	createdWith := ""
+	d.chat.afterConfiguration(func() { createdWith = d.preferences.Current.ChatSelections[provider].RuntimeMode })
+	if createdWith != "" {
+		t.Fatal("new Chat used the old permission mode before Runtime acknowledged the change")
+	}
+	d.finishChatConfiguration(other, unavailable, c.ChatThread{}, 3, nil, fmt.Errorf("model unavailable"))
+	if createdWith != "" {
+		t.Fatal("an unrelated failed update released creation before the permission update finished")
+	}
+	d.finishChatConfiguration(view, selection, before, 2, &c.ChatThreadSnapshot{Thread: after}, nil)
+	if createdWith != after.RuntimeMode {
+		t.Fatalf("new Chat used permission mode %q, want %q", createdWith, after.RuntimeMode)
+	}
+}
+
+func TestNewChatShortcutWaitsForWorktreeRenameDialog(t *testing.T) {
+	session, err := core.CreateWorktreeSession("worktree")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := &desktop{data: &app.ActivatedProjects{Session: session}, worktreeInFlight: map[string]bool{session.WorktreeID: true}, theme: u.NewTheme(false, nil), tr: i18n.Translator{Locale: "en"}}
+	d.worktreeRename.open = true
+	view := n.NewTesterWith(func(ctx *n.Context) {
+		d.theme.Apply(ctx)
+		d.theme.TransientOverlayProvider(ctx, func() { d.worktreeRenameDialog(ctx) })
+	}, 360, 180, n.TesterOptions{Preferences: n.Preferences{ReduceMotion: true}})
+	d.runResourceShortcut(shortcuts.NewChat)
+	if _, shown := d.chat.landingShown[session.WorktreeID]; shown {
+		t.Fatal("resource shortcut opened the new-chat page behind the Worktree rename dialog")
+	}
+	view.Key(0, n.KeyEscape)
+	d.runResourceShortcut(shortcuts.NewChat)
+	if _, shown := d.chat.landingShown[session.WorktreeID]; !shown {
+		t.Fatal("resource shortcut did not resume after the Worktree rename dialog closed")
+	}
+}
+
+// A delayed close must mutate the latest snapshot of its origin Worktree,
+// even if the user now has a different Worktree selected.
+func TestDelayedCloseKeepsWorktreeOwnership(t *testing.T) {
+	origin, err := core.CreateWorktreeSession("origin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := core.CreateWorktreeSession("other")
+	if err != nil {
+		t.Fatal(err)
+	}
+	insertChat := func(session *c.WorktreeSession, id string) *c.WorktreeSession {
+		t.Helper()
+		next, err := core.InsertWorktreeTab(session, &c.ChatTab{
+			WorktreeTabBase: c.WorktreeTabBase{ID: id, Kind: "chat", Title: id, Status: "ready", CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)},
+			WorktreeID:      session.WorktreeID,
+			ThreadID:        id + "-thread",
+		}, session.FocusedGroupID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return next
+	}
+	origin = insertChat(origin, "closing")
+	other = insertChat(other, "other-chat")
+	d := &desktop{data: &app.ActivatedProjects{Session: other}, worktreeInFlight: map[string]bool{"origin": true}}
+	d.removeWorktreeTab(origin.WorktreeID, "closing")
+	if len(d.worktreeWrites) != 1 || d.worktreeWrites[0].worktreeID != origin.WorktreeID {
+		t.Fatal("close was sent to the wrong Worktree")
+	}
+	origin = insertChat(origin, "late-chat")
+	after, err := d.worktreeWrites[0].transform(origin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(after.Tabs) != 1 || after.Tabs[0].TabIdentity().ID != "late-chat" {
+		t.Fatal("close lost a tab created while the write was queued")
+	}
+	if len(other.Tabs) != 1 || other.Tabs[0].TabIdentity().ID != "other-chat" {
+		t.Fatal("close mutated the currently selected Worktree")
+	}
+}
+
+// A long-running operation in one Worktree must not starve another, and a
+// later write must not overtake an earlier write to the same Worktree.
+func TestWorktreeWriteDoesNotBlockUnrelatedWorktree(t *testing.T) {
+	first := func(error) {}
+	d := &desktop{
+		worktreeInFlight: map[string]bool{"first": true},
+		worktreeWrites: []worktreeWrite{
+			{worktreeID: "first", settled: first},
+			{worktreeID: "other"},
+			{worktreeID: "first"},
+		},
+	}
+	if write, ok := d.takeWorktreeWrite(); !ok || write.worktreeID != "other" {
+		t.Fatal("the unrelated Worktree could not proceed during a slow write")
+	}
+	if _, ok := d.takeWorktreeWrite(); ok {
+		t.Fatal("a write overtook the in-flight operation for the same Worktree")
+	}
+	delete(d.worktreeInFlight, "first")
+	if write, ok := d.takeWorktreeWrite(); !ok || write.worktreeID != "first" || write.settled == nil {
+		t.Fatal("the later write overtook the first queued operation")
+	}
+}
+
+func TestChatCloseFailureRestoresTabWithoutRevertingNewSelection(t *testing.T) {
+	session, err := core.CreateWorktreeSession("worktree")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"closing", "destination"} {
+		tab := &c.ChatTab{
+			WorktreeTabBase: c.WorktreeTabBase{ID: id, Kind: "chat", Title: id, Status: "ready", CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)},
+			WorktreeID:      session.WorktreeID, ThreadID: id + "-thread",
+		}
+		session, err = core.InsertWorktreeTab(session, tab, session.FocusedGroupID)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	session, err = core.ActivateWorktreeTab(session, "closing")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := &desktop{
+		data:             &app.ActivatedProjects{Session: session},
+		worktreeInFlight: map[string]bool{session.WorktreeID: true},
+		chat: chatWorktreeState{views: map[string]*chatView{
+			"closing-thread": {snapshot: &c.ChatThreadSnapshot{Thread: c.ChatThread{Status: "idle"}}},
+		}},
+	}
+	closing := session.Tabs[0].(*c.ChatTab)
+	d.inspectChatClose(closing)
+	d.inspectChatClose(closing)
+	if len(d.worktreeWrites) != 1 || worktreeHasTab(d.presentedWorktreeSession(), closing.ID) || !worktreeHasTab(d.data.Session, closing.ID) {
+		t.Fatal("close must hide only the intended tab without committing a duplicate")
+	}
+	d.activateChatTab("destination")
+	closeWrite := d.worktreeWrites[0]
+	closeWrite.settled(errors.New("failed to persist close"))
+	visible := d.presentedWorktreeSession()
+	if !worktreeHasTab(visible, closing.ID) || visible.ActiveTabID == nil || *visible.ActiveTabID != "destination" {
+		t.Fatal("failed close lost the old tab or overrode the newer selection")
+	}
+}
+
+func TestQueuedFileCloseRechecksEditorDraft(t *testing.T) {
+	file := &c.FileTab{WorktreeTabBase: c.WorktreeTabBase{ID: "file"}, WorktreeID: "worktree", RelativePath: "draft.txt"}
+	buffer := editor.NewBuffer("before")
+	view := &fileView{tab: file, code: &editor.State{Buffer: buffer}, codeVersion: buffer.Version(), draftOwner: "owner"}
+	d := &desktop{worktreeInFlight: map[string]bool{file.WorktreeID: true}}
+	d.explorer.files = map[string]*fileView{file.ID: view}
+	d.closeFileTab(file)
+	d.closeFileTab(file)
+	if !view.code.ReadOnly || len(d.worktreeWrites) != 1 {
+		t.Fatal("queued close left its editor writable or queued a duplicate")
+	}
+	// Simulate input applied by the editor before it observes the read-only frame.
+	buffer.Set("edited while close was queued")
+	dirty := d.fileDraftAtClose(file)
+	t.Cleanup(func() { d.stopFileDraftTimer(file.WorktreeID) })
+	if dirty == nil || *dirty.DirtyDraftContent != buffer.String() {
+		t.Fatal("the pending close lost an edit not yet published to Runtime")
+	}
+	view.savedDraftRevision = view.draftRevision
+	d.worktreeWrites[0].settled(errors.New("close failed"))
+	if d.fileCloseQueued(file) {
+		t.Fatal("failed close retained its input lock")
+	}
+}
+
+func TestConfirmedDiscardKeepsEditorLockedAndDraftRecoverable(t *testing.T) {
+	content := "unsaved"
+	file := &c.FileTab{WorktreeTabBase: c.WorktreeTabBase{ID: "file"}, WorktreeID: "worktree", RelativePath: "file.txt", DirtyDraftContent: &content}
+	view := &fileView{tab: file, code: &editor.State{Buffer: editor.NewBuffer(content)}}
+	d := &desktop{worktreeInFlight: map[string]bool{file.WorktreeID: true}}
+	d.explorer.files = map[string]*fileView{file.ID: view}
+	d.confirmDirtyFileClose(file)
+	d.confirmFileClose(false)
+	if !d.fileCloseQueued(file) || !view.code.ReadOnly || d.fileClose.open || len(d.worktreeWrites) != 1 {
+		t.Fatal("confirming discard did not lock only the queued editor")
+	}
+	d.worktreeWrites[0].settled(errors.New("close failed"))
+	if d.fileCloseQueued(file) || view.code.ReadOnly || d.explorer.files[file.ID] != view || view.code.Buffer.String() != content || file.DirtyDraftContent == nil {
+		t.Fatal("failed close discarded the draft or retained the close lock")
+	}
+}
+
+func TestSaveAndCloseExcludesOverlappingExplorerMutations(t *testing.T) {
+	file := &c.FileTab{WorktreeTabBase: c.WorktreeTabBase{ID: "file"}, WorktreeID: "worktree", RelativePath: "folder/file.txt"}
+	d := &desktop{worktreeInFlight: map[string]bool{file.WorktreeID: true}}
+	d.confirmDirtyFileClose(file)
+	_, rename := d.lockExplorerMutation(file.WorktreeID, "folder")
+	if rename == nil {
+		t.Fatal("could not start the parent rename")
+	}
+	d.confirmFileClose(true)
+	if len(d.worktreeWrites) != 0 || !d.fileClose.open || d.fileCloseQueued(file) {
+		t.Fatal("save and close started while the parent rename owned the path")
+	}
+	rename()
+	d.confirmFileClose(true)
+	if len(d.worktreeWrites) != 1 || !d.fileCloseQueued(file) {
+		t.Fatal("save and close did not reserve the path while queued")
+	}
+	for _, path := range []string{file.RelativePath, "folder"} {
+		if _, unlock := d.lockExplorerMutation(file.WorktreeID, path); unlock != nil {
+			unlock()
+			t.Fatalf("rename or trash could mutate %s during save and close", path)
+		}
+	}
+	_, unrelated := d.lockExplorerMutation(file.WorktreeID, "unrelated.txt")
+	if unrelated == nil {
+		t.Fatal("closing one file blocked an unrelated path")
+	}
+	unrelated()
+	d.worktreeWrites[0].settled(errors.New("save failed"))
+	_, rename = d.lockExplorerMutation(file.WorktreeID, "folder")
+	if rename == nil || d.fileCloseQueued(file) {
+		t.Fatal("failed save did not release its locks")
+	}
+	rename()
+}
+
+func TestNotificationChatQueuesItsResolvedWorktree(t *testing.T) {
+	d := &desktop{worktreeInFlight: map[string]bool{"owner": true}}
+	current := d.beginWorktreeNavigation()
+	snapshot := &c.ChatThreadSnapshot{Thread: c.ChatThread{ID: "thread", WorktreeID: "owner"}}
+	if !d.queueResolvedNotificationChat(snapshot, "thread", "preview", current) {
+		t.Fatal("valid notification could not open its Chat")
+	}
+	if len(d.worktreeWrites) != 1 || d.worktreeWrites[0].worktreeID != "owner" {
+		t.Fatal("notification queued its open in the wrong Worktree")
+	}
+	if chatWorktreeMatches(snapshot, "thread", "another") {
+		t.Fatal("scoped navigation accepted a Chat owned by another Worktree")
+	}
+	now := time.Now().Format(time.RFC3339Nano)
+	snapshot.Thread.ArchivedAt = &now
+	if d.queueResolvedNotificationChat(snapshot, "thread", "preview", current) {
+		t.Fatal("notification reopened an archived Chat")
+	}
+}
+
+func TestChatOpenActivatesResolvedBranchVersion(t *testing.T) {
+	session, err := core.CreateWorktreeSession("worktree")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"active-version", "unrelated"} {
+		tab := &c.ChatTab{
+			WorktreeTabBase: c.WorktreeTabBase{ID: id, Kind: "chat", Title: id, Status: "ready", CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)},
+			WorktreeID:      session.WorktreeID, ThreadID: id + "-thread",
+		}
+		session, err = core.InsertWorktreeTab(session, tab, session.FocusedGroupID)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	next, err := activateOpenedChat(&c.ChatTabCreateResult{WorktreeSession: session, Snapshot: &c.ChatThreadSnapshot{Thread: c.ChatThread{ID: "active-version-thread"}}})
+	if err != nil || next.ActiveTabID == nil || *next.ActiveTabID != "active-version" {
+		t.Fatal("opening an inactive branch version left the previously selected tab in view")
+	}
+}
+
+func TestBackgroundChatCloseConfirmationKeepsOriginalTarget(t *testing.T) {
+	current, err := core.CreateWorktreeSession("current")
+	if err != nil {
+		t.Fatal(err)
+	}
+	chat := &c.ChatTab{WorktreeTabBase: c.WorktreeTabBase{ID: "background-chat", Title: "Background Chat"}, WorktreeID: "origin", ThreadID: "original-thread"}
+	d := &desktop{
+		data:             &app.ActivatedProjects{Session: current},
+		worktreeInFlight: map[string]bool{"origin": true},
+		theme:            u.NewTheme(false, nil), tr: i18n.Translator{Locale: "en"},
+		chat: chatWorktreeState{closeQueue: []*chatCloseState{{open: true, tab: chat}}},
+	}
+	tester := n.NewTester(func(ctx *n.Context) {
+		d.theme.Apply(ctx)
+		d.chatDialogs(ctx)
+	}, 650, 420)
+	tester.Advance(250 * time.Millisecond)
+	if err := tester.Click(d.tr.ChatStopAndClose()); err != nil {
+		t.Fatal(err)
+	}
+	if len(d.worktreeWrites) != 1 || d.worktreeWrites[0].worktreeID != chat.WorktreeID || d.chat.close.tab.ThreadID != chat.ThreadID || d.data.Session != current {
+		t.Fatal("background close lost its original target or switched the visible Worktree")
+	}
+}
+
+func TestQueuedChatCloseChecksVersionBoundAfterEditAndResend(t *testing.T) {
+	session, err := core.CreateWorktreeSession("worktree")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tab := &c.ChatTab{
+		WorktreeTabBase: c.WorktreeTabBase{ID: "chat", Kind: "chat", Title: "Chat", Status: "ready", CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)},
+		WorktreeID:      session.WorktreeID, ThreadID: "version-started-by-edit",
+	}
+	session, err = core.InsertWorktreeTab(session, tab, session.FocusedGroupID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := func(_ context.Context, worktree, thread string) (*c.ChatThreadSnapshot, error) {
+		if worktree != tab.WorktreeID || thread != tab.ThreadID {
+			t.Fatalf("close inspected a stale binding: %s / %s", worktree, thread)
+		}
+		return &c.ChatThreadSnapshot{Thread: c.ChatThread{ID: thread, Status: "running"}}, nil
+	}
+	flush := func(context.Context, string) error {
+		t.Fatal("running Chat should wait for the user to confirm stop")
+		return nil
+	}
+	next, prompt, err := inspectWorktreeChatClose(t.Context(), session, tab.ID, read, flush)
+	if err != nil || next != nil || prompt == nil || prompt.unavailable || prompt.tab.ThreadID != tab.ThreadID {
+		t.Fatalf("closing the rebound tab must prompt to stop its running version: %v", err)
+	}
+	next, prompt, err = inspectWorktreeChatClose(t.Context(), session, tab.ID, func(context.Context, string, string) (*c.ChatThreadSnapshot, error) {
+		return &c.ChatThreadSnapshot{Thread: c.ChatThread{Status: "idle"}}, nil
+	}, func(_ context.Context, thread string) error {
+		if thread != tab.ThreadID {
+			t.Fatalf("close flushed a draft for another Thread: %s", thread)
+		}
+		return nil
+	})
+	if err != nil || next == nil || worktreeHasTab(next, tab.ID) || prompt != nil {
+		t.Fatalf("idle Chat could not close after flushing its current draft: %v", err)
+	}
+}
+
+type delayedWorktreeChatOpen struct {
+	session  *c.WorktreeSession
+	snapshot *c.ChatThreadSnapshot
+	onOpen   func()
+}
+
+func (r delayedWorktreeChatOpen) ReadWorktreeChat(context.Context, string, string) (*c.ChatThreadSnapshot, error) {
+	return r.snapshot, nil
+}
+
+func (r delayedWorktreeChatOpen) GetWorktreeSession(context.Context, string) (*c.WorktreeSession, error) {
+	return r.session, nil
+}
+
+func (r delayedWorktreeChatOpen) UpdateWorktreeSession(context.Context, *c.WorktreeSession) (*c.WorktreeSession, error) {
+	return nil, errors.New("a superseded open tried to activate its tab")
+}
+
+func (r delayedWorktreeChatOpen) OpenChatTab(_ context.Context, input c.ChatTabOpenInput) (*c.ChatTabCreateResult, error) {
+	tab := &c.ChatTab{
+		WorktreeTabBase: c.WorktreeTabBase{ID: input.TabID, Kind: "chat", Title: "History", Status: "ready", CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)},
+		WorktreeID:      input.WorktreeID, ThreadID: input.ThreadID,
+	}
+	next, err := core.InsertWorktreeTab(r.session, tab, input.TargetGroupID)
+	r.onOpen()
+	return &c.ChatTabCreateResult{WorktreeSession: next, Snapshot: r.snapshot}, err
+}
+
+func TestSupersededChatOpenStillPublishesCommittedTab(t *testing.T) {
+	session, err := core.CreateWorktreeSession("origin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := &desktop{data: &app.ActivatedProjects{Session: session}}
+	d.sshAuth.controller = app.NewSSHAuthenticationController(t.Context(), d.client, func(f func()) { f() }, func() {}, d.tr.UserError)
+	opening := d.beginWorktreeNavigation()
+	var destination func() bool
+	runtime := delayedWorktreeChatOpen{
+		session:  session,
+		snapshot: &c.ChatThreadSnapshot{Thread: c.ChatThread{ID: "history", WorktreeID: session.WorktreeID}},
+		onOpen: func() {
+			destination = d.beginWorktreeNavigation()
+			// The newer destination failed and fell back to the original
+			// Worktree before the open RPC delivered its committed session.
+			d.sidebarNavigating = false
+			d.applyNavigation(&app.ActivatedProjects{Session: session})
+		},
+	}
+	saved, _, err := openWorktreeChatTab(t.Context(), runtime, "history", session.WorktreeID, "preview", opening)
+	d.finishWorktreeWrite(worktreeWrite{worktreeID: session.WorktreeID}, nil, saved, err)
+	if err != nil || len(d.data.Session.Tabs) != 1 || d.data.Session.Tabs[0].(*c.ChatTab).ThreadID != "history" || opening() || !destination() {
+		t.Fatal("the new tab disappeared from the fallback Worktree after the open committed")
+	}
+}
+
+func TestRuntimeRecoveryKeepsNewerProjectActivation(t *testing.T) {
+	old := &c.WorktreeSession{WorktreeID: "old"}
+	next := &c.WorktreeSession{WorktreeID: "new"}
+	d := &desktop{runtimeRecovering: true, data: &app.ActivatedProjects{Session: old}}
+	d.sshAuth.controller = app.NewSSHAuthenticationController(t.Context(), d.client, func(f func()) { f() }, func() {}, d.tr.UserError)
+	if d.projectAddBlocked() {
+		t.Fatal("project activation was blocked by a background refresh")
+	}
+	recovering := d.navigationID.Load()
+	project := d.beginProjectNavigation()
+	d.applyRecoveredWorktree("old", recovering, 0, old, &app.ActivatedProjects{})
+	d.finishProjectNavigation(project, &app.ActivatedProjects{Session: next}, nil)
+	d.applyRecoveredWorktree("old", recovering, 0, old, &app.ActivatedProjects{})
+	if d.data.Session != next || !project() {
+		t.Fatal("recovery replaced a newer project selection")
+	}
+}
+
+func TestNavigationFallbackKeepsPublishedTabsAndRejectsRemovedWorktree(t *testing.T) {
+	d := &desktop{data: &app.ActivatedProjects{Session: &c.WorktreeSession{WorktreeID: "origin"}}}
+	d.sshAuth.controller = app.NewSSHAuthenticationController(t.Context(), d.client, func(f func()) { f() }, func() {}, d.tr.UserError)
+	d.beginWorktreeNavigation()
+	fallback := &app.ActivatedProjects{Session: d.data.Session}
+	committed := &c.WorktreeSession{WorktreeID: "origin"}
+	d.publishWorktreeSession(nil, committed)
+	d.applyNavigation(fallback)
+	if d.data.Session != committed {
+		t.Fatal("navigation fallback undid a tab write completed after the read")
+	}
+	d.beginWorktreeNavigation()
+	d.recordWorktreePublication("origin", nil)
+	surviving := &c.WorktreeSession{WorktreeID: "surviving"}
+	d.navigationFallback = &app.ActivatedProjects{Session: surviving}
+	d.applyNavigation(&app.ActivatedProjects{Session: committed})
+	if d.data.Session != surviving {
+		t.Fatal("a stale navigation snapshot restored the removed Worktree")
+	}
+}
+
+func TestWorktreeChoiceSupersedesPreviousNavigationBeforeAutosaveEnds(t *testing.T) {
+	d := &desktop{
+		data:        &app.ActivatedProjects{Session: &c.WorktreeSession{WorktreeID: "origin"}},
+		preferences: &app.PreferenceStore{Current: app.Preferences{AutoSaveMode: "on-focus-change"}},
+	}
+	d.explorer.autoSave.busy = true
+	previous := d.beginWorktreeNavigation()
+	d.selectWorktree("destination")
+	if previous() || d.explorer.autoSave.nextWorktree != "destination" {
+		t.Fatal("the older destination could still commit during the newer selection's autosave")
+	}
+}
+
+func TestChatNotificationRequiresWorktreeTarget(t *testing.T) {
+	worktree := "22222222-2222-4222-8222-222222222222"
+	thread := "11111111-1111-4111-8111-111111111111"
+	for _, tc := range []struct {
+		id, worktree string
+		valid        bool
+	}{
+		{"chat:" + thread + ":1:done", "", false},
+		{"chat:v2:" + worktree + ":" + thread + ":1:done", worktree, true},
+		{"chat:v2:invalid:" + thread + ":1:done", "", false},
+		{"chat:v2:" + worktree + ":" + thread + ":1:unknown", "", false},
+	} {
+		target, ok := parseChatNotificationTarget(tc.id)
+		if ok != tc.valid || ok && (target.worktreeID != tc.worktree || target.threadID != thread) {
+			t.Errorf("notification %s resolved to %#v, valid=%t", tc.id, target, ok)
+		}
+	}
+}
+
+func TestNotificationMoveUsesOnlyCurrentOpenableOwner(t *testing.T) {
+	archived := "2026-11-19"
+	for _, tc := range []struct {
+		name     string
+		snapshot *c.ChatThreadSnapshot
+		valid    bool
+	}{
+		{"moved", &c.ChatThreadSnapshot{Thread: c.ChatThread{ID: "thread", WorktreeID: "destination"}}, true},
+		{"archived", &c.ChatThreadSnapshot{Thread: c.ChatThread{ID: "thread", WorktreeID: "destination", ArchivedAt: &archived}}, false},
+		{"deleted", nil, false},
+		{"unchanged", &c.ChatThreadSnapshot{Thread: c.ChatThread{ID: "thread", WorktreeID: "origin"}}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			read := func(_ context.Context, id string) (*c.ChatThreadSnapshot, error) {
+				if id != "thread" {
+					t.Fatal("ownership lookup did not use the notification Thread")
+				}
+				return tc.snapshot, nil
+			}
+			if got := readMovedNotificationChat(t.Context(), read, "thread", "origin"); (got != nil) != tc.valid {
+				t.Fatalf("unexpected notification destination: %#v", got)
+			}
+		})
+	}
+}
+
+func TestAcceptedArchiveDeletionConsumesItsConfirmation(t *testing.T) {
+	a := c.ArchivedChat{Thread: c.ChatThread{ID: "first"}}
+	b := c.ArchivedChat{Thread: c.ChatThread{ID: "second"}}
+	s := archivedSettings{}
+	s.requestDelete("first", []c.ArchivedChat{a})
+	if rows := s.beginDelete(); len(rows) != 1 || rows[0].Thread.ID != a.Thread.ID || s.deleteOpen || !s.pending[a.Thread.ID] {
+		t.Fatal("accepted deletion did not close its confirmation and reserve the target")
+	}
+	delete(s.pending, a.Thread.ID)
+	if s.beginDelete() != nil {
+		t.Fatal("completion allowed the accepted confirmation to submit again")
+	}
+	s.requestDelete("second", []c.ArchivedChat{b})
+	if rows := s.beginDelete(); len(rows) != 1 || rows[0].Thread.ID != b.Thread.ID {
+		t.Fatal("a new confirmation lost its distinct deletion target")
+	}
+}
+
+func TestRepeatedSidebarClicksKeepTheActionShownToTheUser(t *testing.T) {
+	session, err := core.CreateWorktreeSession("worktree")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := &desktop{
+		data:             &app.ActivatedProjects{Session: session},
+		worktreeInFlight: map[string]bool{session.WorktreeID: true},
+	}
+	commit := func() {
+		t.Helper()
+		for _, write := range d.worktreeWrites {
+			d.data.Session, err = write.transform(d.data.Session)
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		d.worktreeWrites = nil
+	}
+	d.toggleWorktreeTool("file-explorer")
+	d.toggleWorktreeTool("file-explorer")
+	commit()
+	if sidebar := d.data.Session.Sidebar; !sidebar.Visible || !containsTool(sidebar.OpenTools, "file-explorer") {
+		t.Fatal("repeated Open Files clicks closed the tool")
+	}
+	d.setWorktreeSidebarVisibility(session.WorktreeID, !d.data.Session.Sidebar.Visible)
+	d.setWorktreeSidebarVisibility(session.WorktreeID, !d.data.Session.Sidebar.Visible)
+	commit()
+	if sidebar := d.data.Session.Sidebar; sidebar.Visible || !containsTool(sidebar.OpenTools, "file-explorer") {
+		t.Fatal("repeated Hide Sidebar clicks restored visibility or closed its tools")
+	}
+	d.setWorktreeSidebarVisibility(session.WorktreeID, !d.data.Session.Sidebar.Visible)
+	d.setWorktreeSidebarVisibility(session.WorktreeID, !d.data.Session.Sidebar.Visible)
+	commit()
+	if !d.data.Session.Sidebar.Visible {
+		t.Fatal("repeated Show Sidebar clicks hid it")
+	}
+	d.toggleWorktreeTool("file-explorer")
+	d.toggleWorktreeTool("file-explorer")
+	commit()
+	if sidebar := d.data.Session.Sidebar; sidebar.Visible || containsTool(sidebar.OpenTools, "file-explorer") {
+		t.Fatal("repeated Close Files clicks reopened the tool")
+	}
+}
+
+// Close Tab acts on what the right Sidebar shows: a tool selected over a
+// Terminal closes, and the hidden Terminal keeps its process. A file opened
+// afterwards takes Close Tab back to the Tabs. Only with nothing left to close
+// does it hide the window.
+func TestCloseTabClosesTheSidebarToolTheUserSelected(t *testing.T) {
+	now := "2026-11-26T00:00:00Z"
+	terminal := &c.TerminalTab{
+		WorktreeTabBase: c.WorktreeTabBase{ID: "shell", Kind: "terminal", Title: "Terminal", Status: "ready", CreatedAt: now},
+		ActivePaneID:    "pane",
+		Layout:          c.TerminalLayoutNode{Kind: "leaf", PaneID: "pane"},
+		Panes:           []c.TerminalPaneConfig{{ID: "pane", Target: c.TerminalExecutionTarget{Kind: "local"}, Cwd: c.TerminalCwd{Kind: "worktree"}, CreatedAt: now}},
+	}
+	session, err := core.CreateWorktreeSession("worktree")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if session, err = core.InsertWorktreeSidebarTab(session, terminal); err != nil {
+		t.Fatal(err)
+	}
+	if session, err = core.ActivateWorktreeTab(session, terminal.ID); err != nil {
+		t.Fatal(err)
+	}
+	d := &desktop{
+		theme:            u.NewTheme(false, nil),
+		data:             &app.ActivatedProjects{Session: session},
+		worktreeInFlight: map[string]bool{session.WorktreeID: true},
+	}
+	commit := func() {
+		t.Helper()
+		for _, write := range d.worktreeWrites {
+			if d.data.Session, err = write.transform(d.data.Session); err != nil {
+				t.Fatal(err)
+			}
+		}
+		d.worktreeWrites = nil
+	}
+	d.toggleWorktreeTool("file-explorer")
+	commit()
+	d.closeActiveTab()
+	commit()
+	if sidebar := d.data.Session.Sidebar; containsTool(sidebar.OpenTools, "file-explorer") {
+		t.Fatal("Close Tab left the selected Files tool open")
+	}
+	if !worktreeHasTab(d.data.Session, terminal.ID) {
+		t.Fatal("Close Tab ended the Terminal hidden behind Files")
+	}
+	d.toggleWorktreeTool("source-control")
+	d.toggleWorktreeTool("file-explorer")
+	commit()
+	d.closeActiveTab()
+	commit()
+	d.closeActiveTab()
+	commit()
+	if sidebar := d.data.Session.Sidebar; containsTool(sidebar.OpenTools, "file-explorer") || containsTool(sidebar.OpenTools, "source-control") {
+		t.Fatal("repeated Close Tab stopped at the tool shown in place of the closed one")
+	}
+	d.toggleWorktreeTool("file-explorer")
+	commit()
+	file := &c.FileTab{WorktreeTabBase: c.WorktreeTabBase{ID: "file", Kind: "file", Title: "main.go", Status: "ready", CreatedAt: now}, WorktreeID: "worktree", RelativePath: "main.go", ViewMode: "preview"}
+	if d.data.Session, err = core.InsertWorktreeTab(d.data.Session, file, d.data.Session.FocusedGroupID); err != nil {
+		t.Fatal(err)
+	}
+	if tool := activeSidebarTool(d.data.Session, d.focusedSidebarTool); tool != "" {
+		t.Fatalf("Close Tab targets %s instead of the file opened after it", tool)
+	}
+	if !hasClosableTarget(d.data.Session, d.focusedSidebarTool) {
+		t.Fatal("Close Tab would hide the window over a file it can close")
+	}
+	if blank, _ := core.CreateWorktreeSession("worktree"); hasClosableTarget(blank, focusedSidebarTool{}) {
+		t.Fatal("Close Tab found something to close on an empty new-chat page instead of hiding the window")
+	}
+}
+
+func TestProjectSubmissionSupersedesInFlightWorktreeNavigation(t *testing.T) {
+	session, err := core.CreateWorktreeSession("created")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := &desktop{data: &app.ActivatedProjects{}}
+	d.sshAuth.controller = app.NewSSHAuthenticationController(t.Context(), d.client, func(f func()) { f() }, func() {}, d.tr.UserError)
+	earlier := d.beginWorktreeNavigation()
+	project := d.beginProjectNavigation()
+	if earlier() || !project() {
+		t.Fatal("earlier Worktree read could still commit over the project")
+	}
+	d.finishProjectNavigation(project, &app.ActivatedProjects{Session: session}, nil)
+	d.finishProjectNavigation(earlier, &app.ActivatedProjects{Session: &c.WorktreeSession{WorktreeID: "older"}}, nil)
+	if d.sidebarNavigating || d.data.Session.WorktreeID != "created" {
+		t.Fatal("creation did not preserve its newer selection")
+	}
+}
+
+func TestUnavailableNotificationAppliesRemovalFallback(t *testing.T) {
+	d := &desktop{
+		data:               &app.ActivatedProjects{Session: &c.WorktreeSession{WorktreeID: "removed"}},
+		navigationFallback: &app.ActivatedProjects{Session: &c.WorktreeSession{WorktreeID: "surviving"}},
+	}
+	d.sshAuth.controller = app.NewSSHAuthenticationController(context.Background(), d.client, func(f func()) { f() }, func() {}, d.tr.UserError)
+	current := d.beginWorktreeNavigation()
+	d.finishUnresolvedNotificationNavigation(current, nil)
+	if d.data.Session.WorktreeID != "surviving" || d.sidebarNavigating || d.navigationFallback != nil {
+		t.Fatal("unavailable notification left the removed Worktree visible")
+	}
+}
+
+func TestExplorerReopensFileAfterQueuedClose(t *testing.T) {
+	session, err := core.CreateWorktreeSession("worktree")
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := &c.FileTab{
+		WorktreeTabBase: c.WorktreeTabBase{ID: "existing", Kind: "file", Title: "file.txt", Status: "ready", CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)},
+		WorktreeID:      session.WorktreeID, RelativePath: "file.txt", ViewMode: "preview",
+	}
+	session, err = core.InsertWorktreeTab(session, file, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := &desktop{data: &app.ActivatedProjects{Session: session}, worktreeInFlight: map[string]bool{session.WorktreeID: true}}
+	d.closeFileTab(file)
+	d.openExplorerFile(&explorerView{worktree: session.WorktreeID}, file.RelativePath)
+	if len(d.worktreeWrites) != 2 || d.worktreeTabSelection[session.WorktreeID] != nil {
+		t.Fatal("file open reused an ID already queued for removal")
+	}
+	closed, err := core.RemoveWorktreeTabFromSession(session, file.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := d.worktreeWrites[1].transform(closed)
+	if err != nil || len(reopened.Tabs) != 1 {
+		t.Fatalf("file did not reopen after close committed: %v", err)
+	}
+	got := reopened.Tabs[0].(*c.FileTab)
+	if got.ID == file.ID || got.RelativePath != file.RelativePath || *reopened.ActiveTabID != got.ID {
+		t.Fatal("reopen did not select a fresh tab for the same path")
+	}
+}
+
+func TestChatMarkdownProjectsPersistedUTF16ReferencesOnlyInText(t *testing.T) {
+	const input = "中文😀\n再见 @README.md `@README.md` [@README.md][doc] [second][]\n\n[doc]: /original\n[second]: /second"
+	const token = "@README.md"
+	var ranges []core.ChatInline
+	for cursor := 0; cursor < len(input); {
+		rel := strings.Index(input[cursor:], token)
+		if rel < 0 {
+			break
+		}
+		start := cursor + rel
+		ranges = append(ranges, core.ChatInline{ContextID: "file", Start: core.UTF16Length(input[:start]), End: core.UTF16Length(input[:start+len(token)])})
+		cursor = start + len(token)
+	}
+	document := core.ChatDocument{Contexts: []c.ChatFileContext{{ID: "file", Kind: "file", Label: "README.md", PathKind: "file"}}, Inline: ranges}
+	var parser md.Parser
+	doc, err := parser.ParseDocument(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	refs := markdownReferences(input, document.Encode())
+	part := chatMarkdownPart{doc: doc}
+	var linked, code, explicit, collapsed int
+	for node := range doc.Root.FirstChild().Children() {
+		switch node := node.(type) {
+		case *ast.Text:
+			markdownTextParts(part, node, refs, func(value string, ref *chatMarkdownReference) {
+				if ref != nil {
+					if ref.context == nil || ref.context.Label != "README.md" || value != token {
+						t.Fatal("incorrect attachment")
+					}
+					linked++
+				}
+			})
+		case *ast.CodeSpan:
+			if doc.CodeSpan(node) != token {
+				t.Fatal("inline code text changed")
+			}
+			code++
+		case *ast.Link:
+			switch markdownPlain(part, node) {
+			case token:
+				if node.Destination.Value(doc.Bytes) != "/original" {
+					t.Fatal("explicit link target changed")
+				}
+				explicit++
+			case "second":
+				if node.Destination.Value(doc.Bytes) != "/second" {
+					t.Fatal("collapsed reference no longer opens its target")
+				}
+				collapsed++
+			}
+		}
+	}
+	if linked != 1 || code != 1 || explicit != 1 || collapsed != 1 {
+		t.Fatalf("chat references no longer preserve their ownership: %d %d %d %d", linked, code, explicit, collapsed)
+	}
+}
+
+// Choosing Initialize must dispatch Claude's native command when its catalog advertises it as a Skill.
+func TestClaudeComposerInitializeUsesProviderCommand(t *testing.T) {
+	instance, model := "claude-selected", "model"
+	thread := c.ChatThread{ID: "chat", WorktreeID: "worktree", ProviderInstanceID: &instance, ModelID: &model}
+	view := &chatView{snapshot: &c.ChatThreadSnapshot{Thread: thread}, draft: app.NewChatDraftOwner(nil, thread)}
+	d := &desktop{}
+	d.data = &app.ActivatedProjects{Projects: []c.ProjectWithWorktrees{{Worktrees: []c.Worktree{{ID: "worktree"}}}}}
+	d.chat.catalog = []c.ChatConfigurationProvider{{InstanceID: instance, Kind: "claude", Enabled: true, Snapshot: &c.ProviderSnapshot{Models: []c.ProviderModel{{ID: model}}}}}
+	view.composerMenu.opened = true
+	view.composerMenu.skills = []c.ChatResource{{Kind: "skill", Execution: "native", Name: "init", Invocation: "init"}}
+	view.composerRich.editor.load("", nil)
+	for _, action := range d.composerActions(view) {
+		if action.id == "init" {
+			action.selectItem()
+			break
+		}
+	}
+	if view.saveTimer != nil {
+		view.saveTimer.Stop()
+	}
+	draft := view.draft.Snapshot()
+	var metadata struct{ NativeCommand string }
+	if strings.TrimSpace(draft.Text) != "/init" || json.Unmarshal(draft.Document, &metadata) != nil || metadata.NativeCommand != "init" {
+		t.Fatalf("Initialize lost Claude's command: %q %s", draft.Text, draft.Document)
+	}
+}
+
+// Only the live reply may expose a private answer, including when a provider requests an editor.
+func TestPrivateQuestionKeepsTypedAnswerOutOfClipboardAndDraft(t *testing.T) {
+	thread := c.ChatThread{ID: "thread", Status: "running"}
+	question := c.ChatActivity{ID: "question", RequestID: "request", Kind: "user-input", Status: "pending", Interaction: json.RawMessage(`{"questions":[{"id":"private","title":"Private answer","allowCustom":true,"secret":true,"multiline":true}]}`)}
+	d := &desktop{theme: u.NewTheme(false, nil), tr: i18n.Translator{Locale: "en"}}
+	view := &chatView{snapshot: &c.ChatThreadSnapshot{Thread: thread, PendingInteractions: []c.ChatActivity{question}}, draft: app.NewChatDraftOwner(nil, thread), saving: true}
+	tester := n.NewTester(func(ctx *n.Context) { d.theme.Apply(ctx); d.chatInteraction(ctx, view, &question, 1, true, true) }, 640, 300)
+	value := "private fixture"
+	tester.Type(value)
+	field, ok := tester.AccessByRole(n.RoleTextField, d.tr.ChatResponseCustomAnswer())
+	if !ok || !field.Password || field.Value != "" {
+		t.Fatal("private answer exposed by the editor")
+	}
+	tester.Command("selectAll")
+	tester.Command("copy")
+	if tester.Clipboard() == value || strings.Contains(string(view.draft.Snapshot().Document), value) {
+		t.Fatal("private answer escaped its live request")
+	}
+	if view.questions[question.ID].Answers["private"].Custom != value {
+		t.Fatal("masking discarded the live reply")
+	}
+}
+
+// A partial plan remains readable, but exporting it would present incomplete work as final.
+func TestChatPlanExportsOnlyCompletedDocuments(t *testing.T) {
+	d := &desktop{theme: u.NewTheme(false, nil), tr: i18n.Translator{Locale: "en"}}
+	v := &chatView{}
+	message := c.ChatMessage{ID: "p", Role: "assistant", ProposedPlan: true, Content: "# Proposal"}
+	tester := n.NewTester(func(ctx *n.Context) { d.theme.Apply(ctx); d.chatPlanMessage(ctx, v, message, func() {}) }, 600, 250)
+	for _, tc := range []struct {
+		status                  string
+		interrupted, exportable bool
+	}{{"streaming", false, false}, {"failed", false, false}, {"done", true, false}, {"done", false, true}} {
+		message.Status, message.Interrupted = tc.status, tc.interrupted
+		tester.Frame()
+		for _, label := range []string{d.tr.ChatResponseDownload(), d.tr.ChatResponseCopy()} {
+			b, ok := tester.AccessByRole(n.RoleButton, label)
+			if !ok || b.Disabled == tc.exportable {
+				t.Fatalf("plan export availability incorrect for %s interrupted=%v", tc.status, tc.interrupted)
+			}
+		}
+	}
+}
+
+// Reopening a failed plan must not report the historical failure as a new one.
+func TestChatPlanFailureToastBelongsToTheFailedTurn(t *testing.T) {
+	d := &desktop{tr: i18n.Translator{Locale: "en"}, toasts: u.NewToastStore(nil)}
+	defer d.toasts.Close()
+	thread := c.ChatThread{ID: "target", Status: "running", LatestTurn: &c.ChatLatestTurn{TurnID: "implementation"}}
+	view := &chatView{snapshot: &c.ChatThreadSnapshot{Thread: thread}}
+	thread.Status = "failed"
+	snapshot := &c.ChatThreadSnapshot{Thread: thread, Messages: []c.ChatMessage{
+		{Role: "user", LogicalTurnID: "implementation", Document: json.RawMessage(`{"sourcePlan":{"messageId":"proposal"}}`)},
+	}}
+	d.acceptChat(view, snapshot)
+	d.acceptChat(view, snapshot)
+	d.acceptChat(&chatView{}, snapshot)
+	records := d.toasts.Snapshot()
+	if len(records) != 1 || records[0].Title != d.tr.PlanUiImplementationFailed() {
+		t.Fatal("expected one live plan failure notification")
+	}
+}
+
+// Dismissing the scope menu must not answer the provider. Keyboard approval
+// grants one request only; broader permissions require an explicit selection.
+func TestApprovalKeyboardPreservesDecisionScope(t *testing.T) {
+	d := desktop{theme: u.NewTheme(false, nil), tr: i18n.Translator{Locale: "zh-CN"}}
+	activity := c.ChatActivity{ID: "one", RequestID: "request", Interaction: json.RawMessage(`{"options":[{"id":"acceptForSession","label":"acceptForSession"},{"id":"option:2","label":"allowRule","scope":"printf"},{"id":"decline","label":"decline"},{"id":"accept","label":"accept"}]}`)}
+	var decisions []string
+	focus := true
+	w := n.NewTester(func(ctx *n.Context) {
+		d.theme.Apply(ctx)
+		panel := n.Column(ctx).FillWidth()
+		panel.Children(func() {
+			d.chatApprovalCard(ctx, panel, activity, 1, false, false, focus, func(id string) { decisions = append(decisions, id) })
+		})
+		focus = false
+	}, 640, 400)
+	w.Key(0, n.KeyEnter)
+	w.Key(0, n.KeyEscape)
+	if !slices.Equal(decisions, []string{"accept", "decline"}) {
+		t.Fatal("wrong keyboard decision", decisions)
+	}
+	if err := w.Click(d.tr.CommonMoreActions()); err != nil {
+		t.Fatal(err)
+	}
+	w.Key(0, n.KeyEscape)
+	if len(decisions) != 2 {
+		t.Fatal("closing scope menu answered approval", decisions)
+	}
+	if err := w.Click(d.tr.CommonMoreActions()); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Click(d.tr.ChatResponseAllowRule()); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(decisions, []string{"accept", "decline", "option:2"}) {
+		t.Fatal("wrong provider rule", decisions)
+	}
+}
+
+func TestAgentDetailBurstKeepsMissingHistoryReachable(t *testing.T) {
+	page := func(from, to int, older bool) (*c.ChatAgentDetail, []agentRow) {
+		start, end := fmt.Sprint(from), fmt.Sprint(to)
+		d := &c.ChatAgentDetail{Page: c.ChatAgentPage{StartCursor: &start, EndCursor: &end, HasOlder: older}}
+		var rows []agentRow
+		for i := from; i <= to; i++ {
+			rows = append(rows, agentRow{id: fmt.Sprint(i), ordinal: i})
+		}
+		return d, rows
+	}
+	var pane agentPane
+	initial, rows := page(1, 100, false)
+	pane.applyPage(initial, rows, false)
+	tail, rows := page(151, 250, true)
+	pane.applyPage(tail, rows, false)
+	if !pane.detail.Page.HasOlder || *pane.detail.Page.StartCursor != "151" {
+		t.Fatal("refresh hid the missing page")
+	}
+	middle, rows := page(51, 150, true)
+	pane.applyPage(middle, rows, true)
+	first, rows := page(1, 50, false)
+	pane.applyPage(first, rows, true)
+	if len(pane.rows) != 250 || *pane.detail.Page.EndCursor != "250" {
+		t.Fatal("loading earlier pages lost the tail")
+	}
+	for i, row := range pane.rows {
+		if row.ordinal != i+1 {
+			t.Fatal("noncontiguous history", i, row)
+		}
+	}
+}
+
+// Imported image-only assistant messages must expose the attachment in the transcript.
+func TestAssistantImageOnlyReplyExposesAttachment(t *testing.T) {
+	d := desktop{theme: u.NewTheme(false, nil)}
+	view := chatView{}
+	message := c.ChatMessage{ID: "reply", ThreadID: "chat", Role: "assistant", Stream: "assistant", Status: "done", Document: json.RawMessage(`{"images":[{"id":"plot","name":"plot.png","mimeType":"image/png"}]}`)}
+	tester := n.NewTester(func(ctx *n.Context) {
+		d.theme.Apply(ctx)
+		d.chatMessage(ctx, &view, message, nil, func() {})
+	}, 640, 300)
+	tester.Frame()
+	if _, ok := tester.AccessByRole(n.RoleButton, "plot.png"); !ok {
+		t.Fatal("image-only assistant reply has no attachment preview control")
+	}
+}
+
+func TestSearchPathChipOpensSearchedFileWhenWorktreeHasSameName(t *testing.T) {
+	root := t.TempDir()
+	external := filepath.Join(t.TempDir(), "memory notes", "MEMORY.md")
+	query := "Tourvia|tour|旅"
+	for _, scenario := range []struct{ command, want string }{
+		{"rg -r MEMORY.md '" + query + "' '" + external + "'", external},
+		{"rg -nrMEMORY.md -E utf-8 '" + query + "' '" + external + "'", external},
+		{"grep -rET '" + query + "' '" + external + "'", external},
+		{"rg -m20 '" + query + "' '" + external + "'", external},
+		{"rg -nm20 -e'" + query + "' -C2 -g'*.md' '" + external + "'", external},
+		{"rg -n -m 20 '" + query + "' '" + external + "'", external},
+		{"rg -n '" + query + "' -i '" + external + "'", external},
+		{"rg -e '" + query + "' --glob MEMORY.md -- '" + external + "'", external},
+		{"rg -n '" + query + "' MEMORY.md", filepath.Join(root, "tools", "MEMORY.md")},
+		{"rg -n '" + query + "' " + filepath.Join("docs", "MEMORY.md"), filepath.Join(root, "tools", "docs", "MEMORY.md")},
+	} {
+		action := chatCommandAction{Type: "search", Query: query, Path: "MEMORY.md", Command: scenario.command}
+		target, ok := resolveChatPath(chatSearchPath(action, filepath.Join(root, "tools")), root, false)
+		if !ok || target.full != scenario.want {
+			t.Fatalf("%s resolved to %q, want %q", scenario.command, target.full, scenario.want)
+		}
+	}
+}
+
+func TestDirectoryListingTargetsCommandWorkingDirectory(t *testing.T) {
+	root := t.TempDir()
+	cwd := filepath.Join(root, "apps", "web")
+	for _, operand := range []string{"", ".", "src", filepath.Join(root, "docs")} {
+		want := operand
+		if !filepath.IsAbs(want) {
+			want = filepath.Join(cwd, want)
+		}
+		target, ok := resolveChatPath(chatListingPath(operand, cwd), root, false)
+		if !ok || target.full != want {
+			t.Errorf("listing %q in %q opens %q, want %q", operand, cwd, target.full, want)
+		}
+	}
+}
+
+func TestSearchDirectoryOpensFindRootInsteadOfNameFilter(t *testing.T) {
+	cwd := t.TempDir()
+	action := chatCommandAction{Type: "search", Command: "find apps packages -name AGENTS.md -o -name package.json", Query: "AGENTS.md", Path: "apps"}
+	if got := chatSearchPath(action, cwd); got != filepath.Join(cwd, "apps") {
+		t.Fatalf("search root: %q", got)
+	}
+	action.Path = "AGENTS.md"
+	if got := chatSearchPath(action, cwd); got != "" {
+		t.Fatalf("name filter offered as a path: %q", got)
+	}
+}
+
+func TestAmbiguousSearchDoesNotOfferAnUnrelatedFile(t *testing.T) {
+	for _, command := range []string{
+		"", "rg needle alias/../MEMORY.md", "rg needle /docs/alias/../MEMORY.md",
+		"rg needle -g MEMORY.md /tmp/other", "rg needle /first/MEMORY.md /second/MEMORY.md",
+		`rg needle "$HOME/MEMORY.md"`, "rg needle -i /other/MEMORY.md | head",
+	} {
+		if path := chatSearchPath(chatCommandAction{Path: "MEMORY.md", Query: "needle", Command: command}, t.TempDir()); path != "" {
+			t.Errorf("%q offered %q", command, path)
+		}
+	}
+}
+
+func TestChatPathClickBelongsToPresentedTabDuringSelectionWrite(t *testing.T) {
+	session, err := core.CreateWorktreeSession("worktree")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"first", "second"} {
+		tab := &c.ChatTab{WorktreeTabBase: c.WorktreeTabBase{ID: id, Kind: "chat", Title: id, Status: "ready", CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)}, ThreadID: id, WorktreeID: session.WorktreeID}
+		session, err = core.InsertWorktreeTab(session, tab, session.FocusedGroupID)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	first, second := "first", "second"
+	session, err = core.ActivateWorktreeTab(session, first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := &desktop{data: &app.ActivatedProjects{Session: session}, worktreeTabSelection: map[string]*string{session.WorktreeID: &second}}
+	visible := d.beginChatPathOpen(session.WorktreeID, true)
+	if visible == nil || !visible() {
+		t.Fatal("newly visible Chat lost its click before selection was saved")
+	}
+	d.data.Session, err = core.ActivateWorktreeTab(session, second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	delete(d.worktreeTabSelection, session.WorktreeID)
+	if !visible() {
+		t.Fatal("persisting the selection discarded the pending click")
+	}
+	latest := d.beginChatPathOpen(session.WorktreeID, true)
+	if visible() || latest == nil || !latest() {
+		t.Fatal("an earlier directory lookup can overwrite the latest selection")
+	}
+	visible = latest
+	d.worktreeTabSelection[session.WorktreeID] = &first
+	if visible() {
+		t.Fatal("a pending click could navigate a different Chat")
+	}
+}
+
+func TestSearchResultRemainsAvailableAfterCachedDirectoryMiss(t *testing.T) {
+	root := t.TempDir()
+	d := &desktop{theme: u.NewTheme(false, nil), tr: i18n.Translator{Locale: "en"}, data: &app.ActivatedProjects{Projects: []c.ProjectWithWorktrees{{Worktrees: []c.Worktree{{ID: "work", Path: root}}}}}}
+	d.chat.linkDirectories = map[[2]string]*chatDirectoryInfo{{"work", ""}: {kinds: map[string]string{}, expires: time.Now().Add(time.Minute)}}
+	name := "created.md"
+	target := filepath.Join(root, name)
+	if err := os.WriteFile(target, []byte("search result"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	view := n.NewTester(func(ctx *n.Context) { d.chatPathChip(ctx, "work", name, "search") }, 480, 160)
+	view.Frame()
+	view.Frame()
+	link, ok := view.AccessByRole(n.RoleLink, d.tr.ChatResponseOpenFilePath(target))
+	if !ok || link.Disabled {
+		t.Fatal("cached listing prevented opening a newly created search result")
+	}
+}

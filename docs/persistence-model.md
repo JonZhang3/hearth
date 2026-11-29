@@ -1,5 +1,7 @@
 # Hearth Persistence Model
 
+> Historical Electron implementation and measurements. For current development and verification, see the [Native guide](../apps/desktop/README.md).
+
 ## Principles
 
 Hearth persists product identities, user preferences, and bounded recovery state. It does not copy an external system's data into a second authoritative business history.

@@ -156,26 +156,7 @@ Runtime normalizes Provider events into append-only product events and durable T
 
 ## Layer boundaries
 
-### `packages/contracts`
-
-Defines transport-neutral entities, DTOs, events, errors, and validation schemas.
-
-### `packages/core`
-
-Implements pure creation, migration, normalization, and domain rules without Electron, SQLite, Git, PTY, or filesystem dependencies.
-
-### `packages/runtime`
-
-Owns Provider integration, SQLite, Project and worktree synchronization, files, Git, PTY, SSH configuration, snapshots, history, and process ownership.
-
-### `apps/desktop/src/main`
-
-Owns Electron lifecycle, native capabilities, security checks, Runtime supervision, and IPC validation.
-
-### `apps/desktop/src/preload`
-
-Exposes narrow typed APIs. It does not expose raw `ipcRenderer`, Node.js, or generic command execution.
-
-### `apps/desktop/src/renderer`
-
-Remains web-only. It owns visible UI state and disposable views, while privileged and durable operations cross typed APIs into Main and Runtime.
+- `internal/contracts` defines transport-neutral types, events and validation.
+- `internal/core` contains pure domain rules.
+- `apps/desktop/internal/runtime` owns Provider integration, SQLite, Git, PTY, SSH and worktree operations.
+- `apps/desktop/cmd/hearth` owns the MyGo desktop and window lifecycle. It communicates with the supervised Runtime through `apps/desktop/internal/runtimeclient`.

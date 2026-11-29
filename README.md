@@ -5,7 +5,7 @@ Hearth is a native desktop coding workspace built with Go and MyGo.
 Run the desktop app from the repository root:
 
 ```sh
-go run ./apps/desktop-native/scripts dev
+go run ./apps/desktop/scripts dev
 ```
 
 Use the Go version declared in [go.mod](go.mod). Packaging on macOS arm64 also
@@ -13,19 +13,17 @@ requires CMake and the system C++ toolchain.
 
 | Task | Command |
 | --- | --- |
-| Generate Native resources | `go generate ./...` |
+| Generate Desktop resources | `go generate ./...` |
 | Build | `go build ./...` |
 | Test with the race detector | `go test -race ./...` |
 | Lint | `golangci-lint run ./...` |
-| Build the development bundle | `go run ./apps/desktop-native/scripts dev --build-only` |
-| Build SSH Relay for all supported targets | `go run ./apps/desktop-native/scripts relay --all` |
+| Build the development bundle | `go run ./apps/desktop/scripts dev --build-only` |
+| Build signed release artifacts | `go run ./apps/desktop/scripts release` |
+| Build SSH Relay for all supported targets | `go run ./apps/desktop/scripts relay --all` |
 
-If you use Bun, the root scripts expose the same commands as `bun run dev`,
-`build`, `test`, `lint`, `generate`, `package`, and `relay:build`.
+For signed installers, updates and the installation rehearsal, see the [Desktop release guide](docs/desktop-updates.md).
 
-For signed installers, updates and the installation rehearsal, see the [Native release guide](docs/desktop-updates.md).
-
-See the [Native development guide](apps/desktop-native/README.md) for platform setup, data directories, and verification.
+See the [Desktop development guide](apps/desktop/README.md) for platform setup, data directories, and verification.
 
 ## License
 

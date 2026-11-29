@@ -1,5 +1,7 @@
 # Mobile Device Simulator Implementation
 
+> Historical Electron implementation and measurements. For current development and verification, see the [Native guide](../apps/desktop/README.md).
+
 ## Feature definition
 
 The Mobile Device Simulator lets users and Agents run, view, and interact with local iOS simulators and Android emulators inside Hearth. A live device panel appears in the Workspace right Sidebar and remains associated with its Chat Thread when the user switches tabs or Workspaces.

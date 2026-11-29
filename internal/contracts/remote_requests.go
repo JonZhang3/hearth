@@ -209,15 +209,15 @@ func ParseMigratedRelayResult(method string, data []byte) (any, error) {
 		return parseRemoteChatExecutionResult(method, data)
 	}
 	switch method {
-	case "nativeTerminal.frame":
-		var frame NativeTerminalFrame
+	case "terminal.frame":
+		var frame TerminalFrame
 		err := json.Unmarshal(data, &frame)
 		if err == nil && (len(frame.Data) > 256<<10 || frame.Cols < 1 || frame.Cols > 1000 || frame.Rows < 1 || frame.Rows > 500) {
 			err = errors.New("invalid remote terminal frame")
 		}
 		return &frame, err
-	case "nativeTerminal.close":
-		var result *NativeTerminalCloseResult
+	case "terminal.close":
+		var result *TerminalCloseResult
 		err := json.Unmarshal(data, &result)
 		if err == nil && result == nil {
 			err = errors.New("missing SSH Terminal close acknowledgement")
@@ -338,7 +338,7 @@ func ParseMigratedRelayResult(method string, data []byte) (any, error) {
 			return nil, o.err
 		}
 		return &RemoteRelayStopResult{RemoteRelayStatus: *status, Stopped: stopped}, nil
-	case "nativeTerminal.reattach", "nativeTerminal.attach", "nativeTerminal.resize", "nativeTerminal.theme", "nativeTerminal.input", "nativeTerminal.clear", "nativeTerminal.signal", "plugins.sync", "sshRelay.stop", "provider.accounts.loginInput":
+	case "terminal.reattach", "terminal.attach", "terminal.resize", "terminal.theme", "terminal.input", "terminal.clear", "terminal.signal", "plugins.sync", "sshRelay.stop", "provider.accounts.loginInput":
 		if !bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
 			return nil, fmt.Errorf("invalid %s result", method)
 		}

@@ -1,0 +1,321 @@
+// Command hearth-relay owns native host services and SSH stdio attachment.
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	r "github.com/JonZhang3/hearth/apps/desktop/internal/runtime"
+	c "github.com/JonZhang3/hearth/internal/contracts"
+	"github.com/google/uuid"
+	"io"
+	"log"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"syscall"
+)
+
+var buildID = "development"
+
+func main() {
+	if err := run(); err != nil {
+		log.Print(err)
+		os.Exit(1)
+	}
+}
+func run() (err error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return err
+	}
+	root := flag.String("data-root", filepath.Join(home, ".hearth", "remote"), "private host state directory")
+	attach := flag.Bool("attach", false, "attach stdin/stdout to the running host")
+	flag.Parse()
+	if !filepath.IsAbs(*root) {
+		return errors.New("absolute remote data-root is required")
+	}
+	if *attach {
+		channel, err := r.AttachRemoteService(context.Background(), *root)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = channel.Close() }()
+		go func() {
+			_, _ = io.Copy(channel, os.Stdin)
+			if writer, ok := channel.(interface{ CloseWrite() error }); ok {
+				_ = writer.CloseWrite()
+			} else {
+				_ = channel.Close()
+			}
+		}()
+		_, err = io.Copy(os.Stdout, channel)
+		return err
+	}
+	if err := os.MkdirAll(*root, 0700); err != nil {
+		return err
+	}
+	storage, err := r.OpenSQLiteStorage(filepath.Join(*root, "hearth.sqlite"))
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, storage.Close()) }()
+	receipts, err := r.OpenRemoteOperationStore(filepath.Join(*root, "operations.sqlite"))
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, receipts.Close()) }()
+	snapshots, err := r.NewOwnedSessionSnapshotStore(storage, func(err error) { log.Print(err) })
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, snapshots.Close()) }()
+	projects := r.NewProjectAdder(storage, home, filepath.Join(*root, "worktrees"), nil)
+	resources := r.NewWorktreeResources()
+	scripts := r.NewScriptService(storage)
+	archiveEvents, err := r.NewRuntimeEventBus(uuid.NewString())
+	if err != nil {
+		return err
+	}
+	defer archiveEvents.Close()
+	var navigation *r.AgentNavigation
+	environment := func() map[string]string {
+		env := map[string]string{}
+		for _, entry := range os.Environ() {
+			if key, value, ok := strings.Cut(entry, "="); ok {
+				env[key] = value
+			}
+		}
+		return env
+	}
+	probeContext, stopProbes := context.WithCancel(context.Background())
+	defer stopProbes()
+	providers, err := r.OpenHostProviders(probeContext, storage, archiveEvents, home, environment)
+	if err != nil {
+		return err
+	}
+	// Chats adopted from the desktop run here, so they use this host's Providers.
+	chats := r.NewChatService(storage, snapshots, archiveEvents, providers.Registry, resources)
+	defer chats.Close()
+	defer providers.Maintenance.Close()
+	defer providers.Registry.StopBackground()
+	queue := &r.KeyedOperationQueue{}
+	terminals := r.NewTerminalService(storage, snapshots, &r.RetiredTerminalTabs{})
+	terminals.AttachChats(chats)
+	defer terminals.Close()
+	terminals.AttachWorktreeResources(resources, queue)
+	var usage *r.ProviderUsage
+	accounts, err := r.NewProviderAccountRuntime(storage, filepath.Join(*root, "provider-accounts"), home, home, environment, r.ProviderAccountRuntimeEffects{
+		Context: probeContext, Queue: queue, CloseTerminals: terminals.CloseAccountTerminals,
+		DisposeAdapter: func(id, account string) error {
+			if err := chats.CloseAccountExecutions(id, account); err != nil {
+				return err
+			}
+			usage.RemoveAccount(id, account)
+			return nil
+		},
+		RefreshProvider:      func(id string) error { _, err := providers.Registry.Refresh(probeContext, id); return err },
+		RefreshAccountUsage:  func(id string, account *string) error { return usage.RefreshAccount(id, account) },
+		RefreshInstanceUsage: func(id string) error { return usage.RefreshInstance(id) }, RefreshAllAccountUsage: func(id string) error { return usage.RefreshAllAccounts(id) },
+		Warn: func(_ string, err error) { log.Print(err) },
+	})
+	if err != nil {
+		return err
+	}
+	usage = r.NewProviderUsage(probeContext, storage, accounts, archiveEvents, r.NewProviderBackgroundPolicy(nil))
+	defer usage.Close()
+	chats.AttachAccounts(accounts.Executions())
+	chats.AttachProviderUsage(usage)
+	terminals.AttachAccounts(accounts.Executions())
+	refresh := r.NewProviderRefreshService(r.ProviderRefreshRegistry{GetApplicationSettings: storage.GetProviderApplicationSettings, RefreshMaintenance: providers.Maintenance.Refresh, ListSettings: providers.Registry.ListNativeSettings, Refresh: func(id *string) ([]c.ProviderSnapshot, error) {
+		instance := ""
+		if id != nil {
+			instance = *id
+		}
+		return providers.Registry.Refresh(probeContext, instance)
+	}})
+	configuration := r.ProviderConfiguration{Storage: storage, Registry: providers.Registry, Maintenance: providers.Maintenance, Factory: providers.NewProbe, Chats: chats, Terminals: terminals, Queue: queue, Accounts: accounts, Usage: usage}
+	files := r.NewFileService(storage, resources)
+	sourceControl := r.NewSourceControlService(files)
+	defer files.Close()
+	removal := r.NewProjectRemoval(storage, snapshots, resources, queue)
+	platform := runtime.GOOS
+	arch := runtime.GOARCH
+	if platform == "windows" {
+		platform = "win32"
+	}
+	if arch == "amd64" {
+		arch = "x64"
+	}
+	var server *r.RemoteRelayServer
+	server, err = r.NewRemoteRelayServer(c.RemoteRelayHello{Kind: "relay.hello", ProtocolVersion: 1, BuildID: buildID, Incarnation: uuid.NewString(), Platform: platform, Arch: arch, HomePath: home, Capabilities: []string{"shell", "shell-reattach", "turn-diffs", "diff-patch-export", "providers", "script-discovery", "projects", "files", "source-control", "worktree-management", "chat-archive", "chat-history", "agent-navigation", r.RemoteChatExecutionCapability}}, receipts, func(ctx context.Context, request c.Request) (any, error) {
+		if c.IsRemoteTerminalMethod(request.Method) {
+			return terminals.HandleRelayShell(ctx, request)
+		}
+		if c.IsRemoteChatExecutionMethod(request.Method) {
+			return chats.HandleHosted(ctx, request)
+		}
+		switch request.Method {
+		case "provider.list":
+			if _, err := c.ParseProviderListRequest(request.Params); err != nil {
+				return nil, err
+			}
+			return providers.ListOnDemand(ctx)
+		case "provider.refresh":
+			return refresh.Handle(ctx, request)
+		case "provider.update":
+			return configuration.Update(ctx, request)
+		case "provider.accounts.list", "provider.accounts.add", "provider.accounts.reauthenticate", "provider.accounts.cancelAdd", "provider.accounts.loginProgress", "provider.accounts.loginInput", "provider.accounts.select", "provider.accounts.remove":
+			return accounts.Handle(request)
+		case "chat.archived.list", "chat.archived.delete", "chat.manage", "chat.thread.get", "chat.attachments.readImageChunk":
+			return chats.Handle(ctx, request)
+		case "worktreeSession.agentSnapshot":
+			return navigation.Snapshot()
+		case "worktreeSession.agentHistory":
+			var input c.AgentHistoryRead
+			if err := json.Unmarshal(request.Params, &input); err != nil {
+				return nil, err
+			}
+			return navigation.History(ctx, input)
+		}
+		if c.IsSourceControlMethod(request.Method) {
+			return sourceControl.Handle(ctx, request)
+		}
+		if c.IsFileRelayMethod(request.Method) {
+			value, err := files.Handle(ctx, request)
+			if err == nil && request.Method == "files.preview.read" {
+				if bytes, ok := value.([]byte); ok {
+					return r.RemoteBytes(bytes), nil
+				}
+			}
+			return value, err
+		}
+		switch request.Method {
+		case "project.list":
+			return storage.ListProjects()
+		case "project.directory.resolve", "project.directory.list":
+			path, err := c.ParseProjectDirectoryInput(request.Params)
+			if err != nil {
+				return nil, err
+			}
+			if request.Method == "project.directory.list" {
+				return projects.ListDirectories(ctx, path)
+			}
+			return projects.ResolveDirectory(path)
+		case "project.create", "project.add", "project.clone":
+			return projects.HandleLocalProjectMutation(ctx, request, func(event c.RuntimeEvent) {
+				if _, err := server.Events.Publish(event); err != nil {
+					panic(err)
+				}
+			})
+		case "script.discover":
+			return scripts.Handle(ctx, request)
+		case "project.sync":
+			id, err := c.ParseProjectIdentityInput(request.Params)
+			if err != nil {
+				return nil, err
+			}
+			return queue.Run(id, func() (any, error) {
+				return projects.RefreshLocal(ctx, id)
+			})
+		case "worktree.createOptions", "worktree.references.search", "worktree.create":
+			return projects.HandleWorktreeCreation(ctx, request, queue)
+		case "worktree.update":
+			input, err := c.ParseWorktreeUpdateInput(request.Params)
+			if err != nil {
+				return nil, err
+			}
+			w, err := storage.GetWorktree(input.WorktreeID)
+			if err != nil {
+				return nil, err
+			}
+			if w == nil {
+				return nil, &c.RuntimeError{Code: "WORKTREE_NOT_FOUND", Message: "The Worktree does not exist."}
+			}
+			return queue.Run(w.ProjectID, func() (any, error) {
+				if err := r.AssertLocalWorktree(storage, input.WorktreeID); err != nil {
+					return nil, err
+				}
+				return storage.UpdateWorktreeDisplayName(input.WorktreeID, input.DisplayName)
+			})
+		case "worktree.detach.inspect":
+			var input c.WorktreeRemoveInput
+			if err := json.Unmarshal(request.Params, &input); err != nil {
+				return nil, err
+			}
+			return projects.InspectWorktreeDetach(ctx, input.WorktreeID, snapshots, resources)
+		case "worktree.remove.inspect":
+			var input struct {
+				WorktreeID string `json:"worktreeId"`
+			}
+			if err := json.Unmarshal(request.Params, &input); err != nil {
+				return nil, err
+			}
+			return projects.InspectWorktreeRemoval(ctx, input.WorktreeID, snapshots, resources)
+		case "project.remove.inspect":
+			return removal.Handle(ctx, request)
+		default:
+			return nil, &c.RuntimeError{Code: "METHOD_NOT_FOUND", Message: fmt.Sprintf("Unsupported host method: %s", request.Method)}
+		}
+	})
+	if err != nil {
+		return err
+	}
+	navigation, err = r.NewHostAgentNavigation(chats, server.Events)
+	if err != nil {
+		return err
+	}
+	defer navigation.Close()
+	files.AttachFileEvents(server.Events)
+	// Chat updates reach the desktop on the Relay event stream so its
+	// windows follow turns that run here.
+	stopChatEvents := archiveEvents.On(func(envelope c.RuntimeEventEnvelope) {
+		if envelope.Event.ChatUpdated != nil || envelope.Event.ChatAgentUpdated != nil {
+			if _, err := server.Events.Publish(envelope.Event); err != nil {
+				log.Print(err)
+			}
+		}
+	})
+	defer stopChatEvents()
+	stopped := server.EnableLifecycle(func() ([]string, error) {
+		projects, err := storage.ListProjects()
+		if err != nil {
+			return nil, err
+		}
+		var ids []string
+		for _, project := range projects {
+			for _, worktree := range project.Worktrees {
+				ids = append(ids, worktree.ID)
+			}
+		}
+		blockers, err := resources.RelayUpgradeBlockers(context.Background(), ids)
+		if err != nil {
+			return nil, err
+		}
+		drafts, err := snapshots.ListDirtyDrafts()
+		if err != nil {
+			return nil, err
+		}
+		if len(drafts) > 0 {
+			blockers = append(blockers, "dirty-draft")
+		}
+		return blockers, nil
+	})
+	service, err := r.StartRemoteService(*root, server)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, service.Close()) }()
+	signal.Ignore(os.Interrupt)
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM)
+	defer stop()
+	select {
+	case <-ctx.Done():
+	case <-stopped:
+	}
+	return nil
+}
