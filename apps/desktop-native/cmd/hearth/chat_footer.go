@@ -226,12 +226,6 @@ func (d *desktop) chatMessageFooter(ctx *n.Context, view *chatView, root n.Eleme
 					}
 					d.changeChatVersion(view, "chat.branch.create", map[string]string{"threadId": message.ThreadID, "messageId": message.ID, "operationId": view.messageEdit.operation, "tabId": uuid.NewString(), "targetGroupId": d.data.Session.FocusedGroupID})
 				}
-				if d.canOpenSideChat(view) {
-					label := tr.ChatSideAskInSide()
-					if t.Tooltip(ctx, t.Button(ctx, u.ButtonOptions{Label: label, Variant: u.ButtonGhost, Size: "icon-sm", Children: func() { n.Icon(ctx, icons.Get("BubbleChatQuestionIcon", false)).Size(14, 14) }}), label).Clicked() {
-						d.openNewSideChatWith(view, "", sideChatQuote(message.Content))
-					}
-				}
 			}
 		}()
 		if value, err := time.Parse(time.RFC3339Nano, completedAt); err == nil {

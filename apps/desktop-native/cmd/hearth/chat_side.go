@@ -327,20 +327,6 @@ type sideChatUI struct {
 	seen map[string]int
 }
 
-// sideChatQuote quotes a message as the start of a side chat question.
-func sideChatQuote(content string) string {
-	const limit = 4000
-	text := strings.TrimSpace(content)
-	if runes := []rune(text); len(runes) > limit {
-		text = string(runes[:limit]) + "…"
-	}
-	lines := strings.Split(text, "\n")
-	for i, line := range lines {
-		lines[i] = strings.TrimRight("> "+line, " ")
-	}
-	return strings.Join(lines, "\n") + "\n\n"
-}
-
 // sideChatUnread reports a side chat that answered since the user last
 // looked at it. A side chat first seen now counts as read.
 func (d *desktop) sideChatUnread(id string, count int, status string) bool {
