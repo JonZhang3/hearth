@@ -22,9 +22,11 @@ type ResourceUsage struct {
 // BrowserRendererUsage identifies one renderer/Worktree association observed
 // by the desktop's native CEF frame bridge.
 type BrowserRendererUsage struct {
-	PID         int    `json:"pid"`
-	StartedAtUS int64  `json:"startedAtUs"`
-	WorktreeID  string `json:"worktreeId"`
+	PID         int   `json:"pid"`
+	StartedAtUS int64 `json:"startedAtUs"`
+	// RendererToken identifies a portable CEF process across sandbox PID namespaces.
+	RendererToken string `json:"rendererToken,omitempty"`
+	WorktreeID    string `json:"worktreeId"`
 }
 
 // CanonicalBrowserRendererUsage returns a sorted, deduplicated copy of the
@@ -32,7 +34,7 @@ type BrowserRendererUsage struct {
 func CanonicalBrowserRendererUsage(claims []BrowserRendererUsage) []BrowserRendererUsage {
 	claims = slices.Clone(claims)
 	slices.SortFunc(claims, func(a, b BrowserRendererUsage) int {
-		return cmp.Or(cmp.Compare(a.PID, b.PID), cmp.Compare(a.StartedAtUS, b.StartedAtUS), cmp.Compare(a.WorktreeID, b.WorktreeID))
+		return cmp.Or(cmp.Compare(a.PID, b.PID), cmp.Compare(a.StartedAtUS, b.StartedAtUS), cmp.Compare(a.RendererToken, b.RendererToken), cmp.Compare(a.WorktreeID, b.WorktreeID))
 	})
 	return slices.Compact(claims)
 }

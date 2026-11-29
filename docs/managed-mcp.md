@@ -48,7 +48,7 @@ Main owns `safeStorage` and browser opening through a Runtime-only bridge. SQLit
 Retained tests cover encrypted credentials, authentication and session ownership, stale-edit rejection, preservation of user configuration, partial-sync recovery, request limits, and cancellation without replaying side effects. Native integration checks retain installed-provider compatibility without model API requests. Presentation and form fixtures were removed in the 2026-11-04 audit.
 
 ```sh
-bun run typecheck
+bun run --filter '*' typecheck
 bun test packages/runtime/src/mcp-service.test.ts packages/runtime/src/mcp-edit.test.ts packages/runtime/src/managed-mcp.test.ts packages/runtime/src/providers/provider-regressions.test.ts
 node --test --test-name-pattern='MCP' packages/runtime/src/storage.node-test.ts
 ```

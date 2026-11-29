@@ -328,7 +328,8 @@ func (m *ResourceMonitor) summarize(at time.Time, rows []processes.Sample, proje
 			explicit[pid] = resourceProcessOwner{}
 		}
 	}
-	attributeBrowserRenderers(explicit, browserStarts, worktrees, renderers)
+	portable := m.portableRendererPIDs(byPID, children, renderers)
+	attributeBrowserRenderers(explicit, browserStarts, portable, worktrees, renderers)
 
 	elapsed := at.Sub(m.baseline.at).Seconds()
 	wallElapsed := float64(at.UnixMilli()-m.baseline.at.UnixMilli()) / 1000
@@ -463,18 +464,65 @@ func (m *ResourceMonitor) summarize(at time.Time, rows []processes.Sample, proje
 	return snapshot
 }
 
-func attributeBrowserRenderers(explicit map[int]resourceProcessOwner, starts map[int]int64, worktrees map[string]*resourceSum, renderers []c.BrowserRendererUsage) {
-	if len(starts) == 0 || len(renderers) == 0 {
+func (m *ResourceMonitor) portableRendererPIDs(byPID map[int]processes.Sample, children map[int][]int, renderers []c.BrowserRendererUsage) map[string]int {
+	portable := map[string]int{}
+	if m.desktopPID <= 0 || (m.platform != "linux" && m.platform != "windows") || len(renderers) == 0 {
+		return nil
+	}
+
+	// Start at the CEF host owned by this desktop. Linux may insert one
+	// or more zygotes between the host and its renderer.
+	hostName := "hearth-cef"
+	if m.platform == "windows" {
+		hostName += ".exe"
+	}
+	var pending []int
+	for _, pid := range children[m.desktopPID] {
+		if strings.EqualFold(byPID[pid].Name, hostName) {
+			pending = append(pending, children[pid]...)
+		}
+	}
+	seen := map[int]bool{}
+	for len(pending) > 0 {
+		pid := pending[len(pending)-1]
+		pending = pending[:len(pending)-1]
+		if seen[pid] {
+			continue
+		}
+		seen[pid] = true
+		row := byPID[pid]
+		token := row.RendererToken
+		if m.platform == "linux" {
+			token = processes.LinuxRendererToken(row)
+		}
+		if token != "" {
+			if _, duplicate := portable[token]; duplicate {
+				portable[token] = 0
+			} else {
+				portable[token] = pid
+			}
+		}
+		pending = append(pending, children[pid]...)
+	}
+	return portable
+}
+
+func attributeBrowserRenderers(explicit map[int]resourceProcessOwner, starts map[int]int64, portable map[string]int, worktrees map[string]*resourceSum, renderers []c.BrowserRendererUsage) {
+	if len(renderers) == 0 {
 		return
 	}
 	owners := make(map[int]string)
 	for _, renderer := range renderers {
 		pid := renderer.PID
-		if _, owned := explicit[pid]; owned {
+		if renderer.RendererToken != "" {
+			pid = portable[renderer.RendererToken]
+			if pid == 0 {
+				continue
+			}
+		} else if starts[pid] <= 0 || starts[pid] != renderer.StartedAtUS {
 			continue
 		}
-		started := starts[pid]
-		if started <= 0 || started != renderer.StartedAtUS {
+		if _, owned := explicit[pid]; owned {
 			continue
 		}
 		worktree := renderer.WorktreeID

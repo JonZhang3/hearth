@@ -1,28 +1,31 @@
 # Hearth
 
-Install dependencies from the monorepo root:
+Hearth is a native desktop coding workspace built with Go and MyGo.
 
-```bash
-bun install
+Run the desktop app from the repository root:
+
+```sh
+go run ./apps/desktop-native/scripts dev
 ```
 
-Start the Electron desktop app:
+Use the Go version declared in [go.mod](go.mod). Packaging on macOS arm64 also
+requires CMake and the system C++ toolchain.
 
-```bash
-bun run desktop:dev
-```
+| Task | Command |
+| --- | --- |
+| Generate Native resources | `go generate ./...` |
+| Build | `go build ./...` |
+| Test with the race detector | `go test -race ./...` |
+| Lint | `golangci-lint run ./...` |
+| Build the development bundle | `go run ./apps/desktop-native/scripts dev --build-only` |
+| Build SSH Relay for all supported targets | `go run ./apps/desktop-native/scripts relay --all` |
 
-Create a platform-specific desktop package:
+If you use Bun, the root scripts expose the same commands as `bun run dev`,
+`build`, `test`, `lint`, `generate`, `package`, and `relay:build`.
 
-```bash
-bun run desktop:make
-```
+For signed installers, updates and the installation rehearsal, see the [Native release guide](docs/desktop-updates.md).
 
-Run TypeScript checks across the workspace:
-
-```bash
-bun run typecheck
-```
+See the [Native development guide](apps/desktop-native/README.md) for platform setup, data directories, and verification.
 
 ## License
 

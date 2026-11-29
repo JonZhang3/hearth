@@ -33,7 +33,7 @@ fs.writeFileSync(
 console.log(
   `Terminal test instance: ${directory}\nDiagnostics: ${path.join(directory, 'diagnostics.log')}`,
 );
-const child = cp.spawn('bun', ['run', 'desktop:dev'], {
+const child = cp.spawn(process.execPath, ['scripts/run-desktop-dev.cjs'], {
   cwd: root,
   env: {
     ...process.env,

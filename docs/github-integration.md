@@ -15,7 +15,7 @@ Set the public configuration in the repository-root `.env.local` (ignored by Git
 ```sh
 export HEARTH_GITHUB_CLIENT_ID='your-public-client-id'
 export HEARTH_GITHUB_INSTALLATION_URL='https://github.com/apps/your-app/installations/new'
-bun run desktop:dev
+bun run --cwd apps/desktop dev
 ```
 
 The same variables configure packaged builds through `vite.main.config.ts`, which explicitly loads the repository-root environment files for the selected Vite mode, regardless of the launch directory. Existing process environment variables take precedence. Restart development after changing these values; packaged applications require a rebuild. No client secret or private key belongs in the application. Without a Client ID the card reports that the integration is not configured. The App must be installed with access to the repositories needed by the user; authorization and installation are separate steps.
@@ -41,7 +41,7 @@ Focused suites:
 ```sh
 bun test packages/core/src/github-query.test.ts packages/runtime/src/github-service.test.ts
 node --test packages/runtime/src/storage.node-test.ts
-bun run typecheck
+bun run --filter '*' typecheck
 ```
 
 Live acceptance requires a registered GitHub App and a dedicated test repository: authorize, inspect private/public access, import an existing fork, create a fork in the browser and detect it, push a test branch, create a Draft PR, retry without duplication, and inspect review/check results. Also verify Git credentials separately on an SSH host. Automated fixtures do not establish live GitHub, native-window or SSH interoperability.

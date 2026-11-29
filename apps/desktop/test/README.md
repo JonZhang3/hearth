@@ -4,10 +4,10 @@ Run commands from the repository root. A test must prove a product/domain assump
 
 ## Default checks
 
-- `bun run test`: retained Bun suites, Node integration suites, then bundled queue, branching, and Runtime startup suites. The command stops at the first failing stage.
-- `bun run typecheck`: all six workspace TypeScript projects, using the compiler declared once at the root. This is the compilation gate, including test sources where the workspace configuration includes them.
-- `bun run test:tabs`: detached-tab ownership, stale tickets, dirty-state recovery, and close/return failure handling without native windows.
-- `bun run test:chat-queue`, `bun run test:chat-branching`, and `bun run test:runtime-startup`: individually run the Node bundles through `scripts/test-bundled-node.cjs`.
+- `bun run --cwd apps/desktop test`: retained Bun suites, Node integration suites, then bundled queue, branching, and Runtime startup suites. The command stops at the first failing stage.
+- `bun run --filter '*' typecheck`: all six workspace TypeScript projects, using the compiler declared once at the root. This is the compilation gate, including test sources where the workspace configuration includes them.
+- `bun run --cwd apps/desktop test:tabs`: detached-tab ownership, stale tickets, dirty-state recovery, and close/return failure handling without native windows.
+- `bun run --cwd apps/desktop test:chat-queue`, `bun run --cwd apps/desktop test:chat-branching`, and `bun run --cwd apps/desktop test:runtime-startup`: individually run the Node bundles through `scripts/test-bundled-node.cjs`.
 
 The former empty lint command, UI-token source scanner, formatting gate, general browser fixture runner, layout/focus/animation tests, and native tab stress suites have been removed. `bun run format` remains a manual formatting tool.
 
@@ -15,7 +15,7 @@ Some retained integration cases require POSIX commands, file-symlink permission,
 
 ## Release and native compatibility
 
-The release workflow continues to run typecheck and the update, close-confirmation, release-artifact, and desktop-build suites. Keep `apps/desktop/scripts/verify-package.cjs`, package staging, signing, notarization, Electron fuse checks, and artifact validation.
+The Electron reference retains the typecheck, update, close-confirmation, release-artifact and desktop-build suites. The release workflow now packages Native. Keep `apps/desktop/scripts/verify-package.cjs`, package staging, signing, notarization, Electron fuse checks, and artifact validation.
 
 Opt-in checks kept outside the default command:
 
@@ -23,9 +23,9 @@ Opt-in checks kept outside the default command:
 | ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
 | Production cold start          | `cold-start.electron.cjs`; build first, POSIX shell, `HEARTH_RUN_WINDOW_TESTS=1`; see [startup instructions](../../../docs/startup-performance.md) | Main, Preload, Runtime, Renderer and lazy chunks can start from the built application with an isolated profile          |
 | Bundled Skills CLI             | `skills-cli.electron.cjs`; built worker and staged CLI, POSIX tool environment                                                                     | Packaged CLI installs and updates owned skills without a system Node/npm; user data and original skill identity survive |
-| SSH askpass with release fuses | `bun run test:ssh-askpass`; Electron and system SSH                                                                                                | Password bytes and host-key authorization survive a real utilityProcess with RunAsNode disabled                         |
+| SSH askpass with release fuses | `bun run --cwd apps/desktop test:ssh-askpass`; Electron and system SSH                                                                                                | Password bytes and host-key authorization survive a real utilityProcess with RunAsNode disabled                         |
 | Chromium SSH network boundary  | `ssh-browser-network.electron.cjs`; bundle the proxy below                                                                                         | Remote localhost/DNS stay remote; disconnect never falls back to the local network                                      |
-| Real remote workspace          | `bun run test:ssh`; configured SSH test target                                                                                                     | Deployment, reconnect and ownership work through real SSH                                                               |
+| Real remote workspace          | `bun run --cwd apps/desktop test:ssh`; configured SSH test target                                                                                                     | Deployment, reconnect and ownership work through real SSH                                                               |
 | Provider compatibility         | `bun scripts/test-plugin-clis.ts` and opt-in native provider suites                                                                                | Installed CLI discovery, isolated configuration and managed MCP remain compatible                                       |
 
 For the hidden Chromium network check:

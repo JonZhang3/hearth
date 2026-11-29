@@ -393,3 +393,29 @@ func TestResourceMonitorNeverMixesRSSAndFootprint(t *testing.T) {
 	}
 	requireResourceMetric(t, "entire RSS fallback", fallback.Total.Memory, 30)
 }
+
+func TestPortableRendererOwnershipFollowsTheDesktopCEFHost(t *testing.T) {
+	m := &ResourceMonitor{platform: "windows", desktopPID: 10, runtimePID: 20}
+	rows := []processes.Sample{
+		resourceSample(10, 1, "desktop", 0, 10),
+		resourceSample(20, 10, "runtime", 0, 20),
+		resourceSample(21, 10, "host", 0, 21),
+		resourceSample(22, 21, "intermediate", 0, 22),
+		resourceSample(30, 22, "renderer", 0, 30),
+		resourceSample(40, 1, "unrelated", 0, 40),
+	}
+	rows[2].Name = "hearth-cef.exe"
+	rows[4].RendererToken, rows[5].RendererToken = "instance.1", "instance.1"
+	projects := []c.ProjectWithWorktrees{{Worktrees: []c.Worktree{{ID: "one"}, {ID: "two"}}}}
+	claims := []c.BrowserRendererUsage{{RendererToken: "instance.1", WorktreeID: "one"}}
+	at := time.Now()
+	usage := m.summarize(at, rows, projects, nil, nil, claims, nil)
+	requireResourceMetric(t, "only the owned renderer counts", usage.Worktrees[0].Memory, 30)
+	claims = append(claims, c.BrowserRendererUsage{RendererToken: "instance.1", WorktreeID: "two"})
+	usage = m.summarize(at.Add(time.Second), rows, projects, nil, nil, claims, nil)
+	requireResourceMetric(t, "multi-worktree renderer leaves the first worktree", usage.Worktrees[0].Memory, 0)
+	requireResourceMetric(t, "multi-worktree renderer counted once in shared", usage.SharedGroups[1].Memory, 93)
+	rows[4].RendererToken = "instance.2"
+	usage = m.summarize(at.Add(2*time.Second), rows, projects, nil, nil, claims[:1], nil)
+	requireResourceMetric(t, "reused PID cannot inherit the former renderer claim", usage.Worktrees[0].Memory, 0)
+}

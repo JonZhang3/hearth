@@ -13,5 +13,5 @@ No application state is stored in the binding.
 Vite builds the development binding; Forge builds and signs the target architecture
 before packaging. `node-api-headers` is a build-only dependency. Use
 `node apps/desktop/scripts/build-window-header-macos.cjs` to compile without opening
-any windows. Run `bun run test:tabs` for headless lifecycle/hit-region checks.
+any windows. Run `bun run --cwd apps/desktop test:tabs` for headless lifecycle/hit-region checks.
 Real mouse/Space verification remains an explicit native integration test.

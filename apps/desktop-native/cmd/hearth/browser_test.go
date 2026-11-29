@@ -503,3 +503,23 @@ func TestApplicationQuitWaitsForDependentWritesAndHonorsCancellation(t *testing.
 		t.Fatal("retry failed to resume the quit")
 	}
 }
+
+func TestBrowserGuestCloseAllowsFreshNavigation(t *testing.T) {
+	d, page, key := browserStartupFixture(t)
+	engine := &testBrowserEngine{}
+	d.browser.engine = engine
+	page.page = &b.Page{}
+	page.rendererFrames = map[string]c.BrowserRendererUsage{"old": {RendererToken: "host.1"}}
+	d.browser.events = []browserEvent{
+		{key, page.generation, b.Event{Kind: b.GuestClosed}},
+		{key, page.generation, b.Event{Kind: b.LoadStart}},
+	}
+	d.processBrowserEvents()
+	if page.page != nil || !page.failed || page.guestAddress() != "" || len(page.rendererFrames) != 0 {
+		t.Fatal("closed guest was reused or automatically reopened")
+	}
+	d.navigateBrowser(page, "https://new.example")
+	if engine.openedURL != "https://new.example" {
+		t.Fatal("new navigation did not create a guest")
+	}
+}

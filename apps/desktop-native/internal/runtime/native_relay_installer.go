@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -142,6 +143,17 @@ func (i *NativeRelayInstaller) Connect(ctx context.Context, transport SSHTranspo
 	binary, err := os.ReadFile(filepath.Join(i.assets, artifact.File))
 	if err != nil {
 		return nil, err
+	}
+	if strings.HasSuffix(artifact.File, ".gz") {
+		reader, err := gzip.NewReader(bytes.NewReader(binary))
+		if err != nil {
+			return nil, err
+		}
+		defer func() { _ = reader.Close() }()
+		binary, err = io.ReadAll(io.LimitReader(reader, artifact.Size+1))
+		if err != nil {
+			return nil, err
+		}
 	}
 	sum := sha256.Sum256(binary)
 	if int64(len(binary)) != artifact.Size || hex.EncodeToString(sum[:]) != artifact.SHA256 {

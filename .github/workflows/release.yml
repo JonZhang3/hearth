@@ -1,51 +1,50 @@
-name: Build desktop release
+name: Release Native desktop
 on:
   workflow_dispatch:
     inputs:
       publish:
-        description: Publish the verified draft (repository must be public)
+        description: Make the verified Native release public
         type: boolean
         default: false
 permissions:
   contents: read
 concurrency:
-  group: desktop-release
+  group: native-release
   cancel-in-progress: false
+env:
+  HEARTH_RELEASE_REPOSITORY: ${{ vars.HEARTH_RELEASE_REPOSITORY || github.repository }}
 jobs:
   build:
     strategy:
       fail-fast: false
       matrix:
         include:
-          - os: macos-14
-            platform: darwin
-            arch: arm64
-          - os: macos-14
-            platform: darwin
-            arch: x64
-          - os: windows-2022
-            platform: win32
-            arch: x64
-          - os: ubuntu-24.04
-            platform: linux
-            arch: x64
-          - os: ubuntu-24.04-arm
-            platform: linux
-            arch: arm64
+          - {os: macos-15, target: darwin-arm64}
+          - {os: macos-15-intel, target: darwin-amd64}
+          - {os: windows-2022, target: windows-amd64}
+          - {os: windows-11-arm, target: windows-arm64}
+          - {os: ubuntu-24.04, target: linux-amd64}
+          - {os: ubuntu-24.04-arm, target: linux-arm64}
     runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-go@v5
         with:
-          node-version: 24
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: 1.3.14
-      - name: Install dependencies
-        shell: bash
-        run: bun install --frozen-lockfile --ignore-scripts --os=${{ matrix.platform }} --cpu='*'
+          go-version-file: go.mod
+      - name: Check Native build and runner architecture
+        run: |
+          test "$(go env GOOS)-$(go env GOARCH)" = "${{ matrix.target }}"
+          go build ./...
+      - name: Rehearse delta and full archive installations
+        if: matrix.target == 'darwin-arm64'
+        env:
+          HEARTH_RUN_WINDOW_TESTS: '1'
+        run: python3 apps/desktop-native/scripts/verify-update-deltas.py
       - name: Configure macOS signing
-        if: matrix.platform == 'darwin'
+        if: runner.os == 'macOS'
         shell: bash
         env:
           CERTIFICATE: ${{ secrets.MAC_CERTIFICATE_BASE64 }}
@@ -68,74 +67,126 @@ jobs:
           xcrun notarytool store-credentials hearth-release --apple-id "$APPLE_ID" --password "$APPLE_APP_PASSWORD" --team-id "$APPLE_TEAM_ID" --keychain "$KEYCHAIN"
           echo "HEARTH_MAC_KEYCHAIN=$KEYCHAIN" >> "$GITHUB_ENV"
           rm "$CERT_FILE"
-      - name: Linux packaging tools
-        if: matrix.platform == 'linux'
-        run: sudo apt-get update && sudo apt-get install -y rpm libarchive-tools
-      - name: Check types and update behavior
-        run: |
-          bun run typecheck
-          bun test apps/desktop/test/app-update-service.test.ts apps/desktop/test/app-update-client.test.ts apps/desktop/test/window-close-decision.test.ts apps/desktop/test/release-artifacts.test.ts apps/desktop/test/desktop-build-scripts.test.ts
-      - name: Build signed distributables
-        shell: bash
+      - name: Prepare Windows signing certificate
+        if: runner.os == 'Windows'
+        shell: pwsh
         env:
-          HEARTH_RELEASE: '1'
-          HEARTH_MAC_SIGN_IDENTITY: ${{ secrets.MAC_SIGN_IDENTITY }}
-          HEARTH_MAC_NOTARY_KEYCHAIN_PROFILE: hearth-release
-          HEARTH_WIN_PUBLISHER_NAME: ${{ secrets.WIN_PUBLISHER_NAME }}
-          WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
-          WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
-        run: bun run desktop:make --platform=${{ matrix.platform }} --arch=${{ matrix.arch }}
-      - name: Verify macOS application
-        if: matrix.platform == 'darwin'
-        shell: bash
+          CERTIFICATE: ${{ secrets.WIN_CSC_LINK }}
         run: |
-          APP="apps/desktop/out/make/mac${{ matrix.arch == 'arm64' && '-arm64' || '' }}/Hearth.app"
-          node apps/desktop/scripts/verify-package.cjs "$APP"
-          spctl --assess --type execute --verbose "$APP"
-          xcrun stapler validate "$APP"
-          lipo -archs "$APP/Contents/MacOS/Hearth"
+          $path = Join-Path $env:RUNNER_TEMP hearth-release.pfx
+          [IO.File]::WriteAllBytes($path, [Convert]::FromBase64String($env:CERTIFICATE))
+          "HEARTH_WINDOWS_CERTIFICATE=$path" >> $env:GITHUB_ENV
+      - name: Build signed installers, archives and deltas
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEARTH_UPDATE_PUBLIC_KEY: ${{ vars.HEARTH_UPDATE_PUBLIC_KEY }}
+          MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
+          HEARTH_NATIVE_SIGN_IDENTITY: ${{ secrets.MAC_SIGN_IDENTITY }}
+          HEARTH_NOTARY_PROFILE: hearth-release
+          MYGO_WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+        run: go run ./apps/desktop-native/scripts release
+      - name: Verify macOS distribution
+        if: runner.os == 'macOS'
+        run: |
+          app=".native/release/${{ matrix.target }}/Hearth.app"
+          codesign --verify --deep --strict "$app"
+          renderer="$app/Contents/Frameworks/hearth Helper (Renderer).app"
+          codesign -d --entitlements - --xml "$renderer" | python3 -c 'import plistlib, sys; sys.exit(plistlib.loads(sys.stdin.buffer.read()).get("com.apple.security.cs.allow-jit") is not True)'
+          spctl --assess --type execute --verbose "$app"
+          xcrun stapler validate "$app"
+      - name: Exercise the packaged CEF browser
+        env:
+          HEARTH_RUN_WINDOW_TESTS: '1'
+        run: |
+          stage=".native/release/${{ matrix.target }}"
+          probe="./apps/desktop-native/scripts/cef-smoke"
+          case "$RUNNER_OS" in
+            macOS)
+              app="$RUNNER_TEMP/cef-smoke/Hearth.app"
+              ditto "$stage/Hearth.app" "$app"
+              # Give the disposable probe its own CEF Keychain service.
+              /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier dev.ifhearth.cef-smoke.$GITHUB_RUN_ID.$GITHUB_RUN_ATTEMPT" "$app/Contents/Info.plist"
+              main=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")
+              go build -tags hearth_cef_smoke -o "$app/Contents/MacOS/$main" "$probe"
+              codesign --force --sign - "$app"
+              "$app/Contents/MacOS/$main"
+              ;;
+            Windows)
+              HEARTH_CEF_PACKAGE_DIR="$(cygpath -aw "$stage")" go test -count=1 -tags hearth_cef_smoke "$probe" -run '^TestPackagedDesktopRestoresBrowser$'
+              go build -tags hearth_cef_smoke -o "$stage/cef-smoke.exe" "$probe"
+              "$stage/cef-smoke.exe"
+              ;;
+            Linux)
+              sudo apt-get update -qq
+              sudo apt-get install -y xvfb xauth xdotool "$PWD/$stage/"*.deb
+              go build -tags hearth_cef_smoke -o "$RUNNER_TEMP/cef-smoke" "$probe"
+              sudo install "$RUNNER_TEMP/cef-smoke" /opt/hearth/cef-smoke
+              HEARTH_CEF_VERIFY_X11_INPUT=1 xvfb-run -a /opt/hearth/cef-smoke
+              ;;
+          esac
+      - name: Collect files named by MyGo
+        run: |
+          dir=".native/release/${{ matrix.target }}"
+          mkdir outgoing
+          cp .native/release/SHA256SUMS "$dir/update-${{ matrix.target }}.json" outgoing/
+          while read -r digest name; do cp "$dir/$name" outgoing/; done < outgoing/SHA256SUMS
+          if command -v sha256sum >/dev/null; then (cd outgoing && sha256sum -c SHA256SUMS); else (cd outgoing && shasum -a 256 -c SHA256SUMS); fi
       - uses: actions/upload-artifact@v4
         with:
-          name: release-${{ matrix.platform }}-${{ matrix.arch }}
-          path: |
-            apps/desktop/out/make/*.dmg
-            apps/desktop/out/make/*.zip
-            apps/desktop/out/make/*.exe
-            apps/desktop/out/make/*.AppImage
-            apps/desktop/out/make/*.deb
-            apps/desktop/out/make/*.rpm
-            apps/desktop/out/make/*.blockmap
-            apps/desktop/out/make/latest*.yml
+          name: ${{ matrix.target }}
+          path: outgoing/
           if-no-files-found: error
       - name: Remove signing keychain
-        if: always() && matrix.platform == 'darwin'
-        shell: bash
+        if: always() && runner.os == 'macOS'
         run: security delete-keychain "$RUNNER_TEMP/hearth-signing.keychain-db" || true
-  release:
+      - name: Remove Windows signing certificate
+        if: always() && runner.os == 'Windows'
+        shell: pwsh
+        run: Remove-Item -ErrorAction SilentlyContinue (Join-Path $env:RUNNER_TEMP hearth-release.pfx)
+
+  publish:
     needs: build
     runs-on: ubuntu-24.04
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: 1.3.14
-      - run: bun install --frozen-lockfile --ignore-scripts
       - uses: actions/download-artifact@v4
         with:
-          pattern: release-*
-          path: apps/desktop/out/release
-      - name: Assemble and publish verified release
+          path: artifacts
+      - name: Assemble Native release
+        run: |
+          mkdir release
+          for dir in artifacts/*; do
+            (cd "$dir" && sha256sum --check SHA256SUMS)
+            for file in "$dir"/*; do
+              name=${file##*/}
+              if [[ "$name" == SHA256SUMS ]]; then continue; fi
+              if [[ -f "release/$name" ]]; then cmp "$file" "release/$name"; else cp "$file" release/; fi
+            done
+          done
+          sort -u artifacts/*/SHA256SUMS >release/SHA256SUMS
+          (cd release && sha256sum --check SHA256SUMS)
+      - name: Create or refresh the draft for this commit
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.HEARTH_RELEASE_TOKEN || github.token }}
           PUBLISH: ${{ inputs.publish }}
         run: |
-          if [ "$PUBLISH" = true ]; then
-            node apps/desktop/scripts/publish-release.cjs --publish
+          export GH_REPO="$HEARTH_RELEASE_REPOSITORY"
+          version=$(cat apps/desktop-native/VERSION)
+          tag="native-v$version"
+          if gh release view "$tag" --json isDraft >/dev/null 2>&1; then
+            test "$(gh release view "$tag" --json isDraft --jq .isDraft)" = true
+            gh release view "$tag" --json body --jq .body | grep -Fx "Source commit: $GITHUB_SHA"
           else
-            node apps/desktop/scripts/publish-release.cjs
+            target="$GITHUB_SHA"
+            if [[ "$GH_REPO" != "$GITHUB_REPOSITORY" ]]; then
+              target=$(gh repo view --json defaultBranchRef --jq .defaultBranchRef.name)
+            fi
+            gh release create "$tag" --draft --target "$target" --title "Hearth $version" --notes "Source commit: $GITHUB_SHA"
+          fi
+          gh release upload "$tag" release/* --clobber
+          if [[ "$PUBLISH" == true ]]; then
+            test "$(gh repo view --json visibility --jq .visibility)" = PUBLIC
+            gh release edit "$tag" --draft=false --latest=false
           fi

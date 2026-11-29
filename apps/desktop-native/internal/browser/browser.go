@@ -39,6 +39,8 @@ const (
 	// GuestPointerDown reports a mouse press on the page, which the page's
 	// view takes. The engine hands it to MyGo as a press outside popovers.
 	GuestPointerDown
+	// GuestClosed means the engine has already released the Page.
+	GuestClosed
 )
 
 type Command int32
@@ -61,9 +63,18 @@ const (
 // Page retains a guest until Close.
 type Page struct {
 	Surface          n.NativeWebView
+	content          func(*n.Context) n.Element
 	send             func(Command, string, float64)
 	close            func()
 	RestoreHostFocus func()
+}
+
+// View embeds the guest in its owning window.
+func (p *Page) View(ctx *n.Context) n.Element {
+	if p.content != nil {
+		return p.content(ctx)
+	}
+	return n.WebView(ctx, p.Surface)
 }
 
 func (p *Page) Send(cmd Command, value string, number float64) { p.send(cmd, value, number) }
@@ -95,5 +106,5 @@ func PrepareDataRoot(root string) (string, error) {
 	return filepath.EvalSymlinks(root)
 }
 
-// Start initializes CEF on the AppKit main thread using a prepared cache directory.
+// Start starts the packaged browser on the UI thread using a prepared cache directory.
 func Start(preparedRoot string) (Engine, error) { return start(preparedRoot) }

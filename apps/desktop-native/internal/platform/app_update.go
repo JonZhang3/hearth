@@ -12,6 +12,9 @@ import (
 	"github.com/egoist/mygo"
 )
 
+// The packager sets this to the same repository as the MyGo update feed.
+var releaseRepository = "JonZhang3/hearth"
+
 // ApplicationUpdateClient retains the signed SDK release selected by Check.
 // It never constructs an install authority from a UI-provided version or URL.
 type ApplicationUpdateClient struct {
@@ -35,7 +38,7 @@ func (client *ApplicationUpdateClient) Check(ctx context.Context) (*app.Applicat
 		return nil, nil
 	}
 	// Notes belong to the same native release feed, rather than the Electron feed.
-	return &app.ApplicationUpdateRelease{Version: release.Version, ReleaseURL: "https://github.com/JonZhang3/hearth/releases/tag/native-v" + url.PathEscape(release.Version)}, nil
+	return &app.ApplicationUpdateRelease{Version: release.Version, ReleaseURL: "https://github.com/" + releaseRepository + "/releases/tag/native-v" + url.PathEscape(release.Version)}, nil
 }
 
 func (client *ApplicationUpdateClient) Prepare(ctx context.Context, progress func(c.AppUpdateProgress), preparing func()) (app.PreparedApplicationUpdate, error) {

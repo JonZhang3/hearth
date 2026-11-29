@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -28,7 +29,7 @@ func main() {
 
 func run(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: go run ./apps/desktop-native/scripts {dev|relay|validate-updates}")
+		return errors.New("usage: go run ./apps/desktop-native/scripts {dev|release|relay|validate-updates}")
 	}
 	root, err := os.Getwd()
 	if err != nil {
@@ -47,8 +48,22 @@ func run(args []string) error {
 	switch args[0] {
 	case "dev":
 		return runDevelopment(root, args[1:])
+	case "release":
+		return runRelease(root, args[1:])
 	case "relay":
 		return runRelay(root, args[1:])
+	case "rehearse-release":
+		if !windowTestsEnabled() {
+			return nil
+		}
+		if len(args) != 4 || !stableVersion.MatchString(args[1]) || !filepath.IsAbs(args[2]) {
+			return errors.New("usage: rehearse-release <version> <absolute output directory> <loopback feed>")
+		}
+		feed, err := url.Parse(args[3])
+		if err != nil || feed.Scheme != "http" || feed.Hostname() != "127.0.0.1" || feed.Port() == "" || feed.User != nil || feed.Path != "" || feed.RawQuery != "" || feed.Fragment != "" {
+			return errors.New("expected an HTTP feed on the loopback address")
+		}
+		return buildRelease(root, releaseBuild{version: args[1], out: args[2], localFeed: args[3], publicKey: os.Getenv("HEARTH_UPDATE_PUBLIC_KEY")})
 	case "validate-updates":
 		if len(args) != 1 {
 			return errors.New("validate-updates takes no arguments")

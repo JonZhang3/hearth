@@ -1,0 +1,8 @@
+abi <abi/4.0>,
+include <tunables/global>
+
+# Chromium creates a sandbox in a user namespace. Scope this permission to
+# the system installation under /opt, whose files are owned by root.
+profile hearth-cef /opt/hearth/cef/hearth-cef flags=(unconfined) {
+  userns,
+}

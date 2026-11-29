@@ -13,12 +13,13 @@ import (
 
 // Sample preserves the OS creation identity separately from application clocks.
 type Sample struct {
-	PID       int      `json:"pid"`
-	ParentPID int      `json:"parentPid"`
-	StartedAt string   `json:"startedAt"`
-	Name      string   `json:"name"`
-	CPUMs     *float64 `json:"cpuMs"`
-	Memory    *float64 `json:"memory"`
+	PID           int      `json:"pid"`
+	ParentPID     int      `json:"parentPid"`
+	RendererToken string   `json:"-"`
+	StartedAt     string   `json:"startedAt"`
+	Name          string   `json:"name"`
+	CPUMs         *float64 `json:"cpuMs"`
+	Memory        *float64 `json:"memory"`
 }
 
 var cpuPattern = regexp.MustCompile(`^(?:(\d+)-)?(?:(\d+):)?(\d+):(\d+(?:\.\d+)?)$`)
@@ -128,7 +129,11 @@ func ParseWindows(output string) []Sample {
 			sum := *kernel + *user
 			cpu = &sum
 		}
-		rows = append(rows, Sample{PID: id, ParentPID: parent, StartedAt: fields[5], Name: processName(fields[6]), CPUMs: cpu, Memory: metric(fields[2], 1)})
+		row := Sample{PID: id, ParentPID: parent, StartedAt: fields[5], Name: processName(fields[6]), CPUMs: cpu, Memory: metric(fields[2], 1)}
+		if len(fields) == 8 && strings.EqualFold(row.Name, "hearth-cef.exe") {
+			row.RendererToken = fields[7]
+		}
+		rows = append(rows, row)
 	}
 	return rows
 }

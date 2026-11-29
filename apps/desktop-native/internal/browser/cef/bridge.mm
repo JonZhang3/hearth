@@ -18,6 +18,7 @@
 #include "include/cef_parser.h"
 #include "include/wrapper/cef_library_loader.h"
 #include "renderer_usage.h"
+#include "favicon.h"
 
 namespace {
 
@@ -116,28 +117,6 @@ bool Allowed(const std::string& url) {
       ([scheme isEqualToString:@"https"] || [scheme isEqualToString:@"http"]));
 }
 
-class FaviconDownload final : public CefDownloadImageCallback {
- public:
-  FaviconDownload(uint64_t id, CefRefPtr<CefBrowser> browser, std::string page)
-      : id_(id), browser_(browser), page_(std::move(page)) {}
-  void OnDownloadImageFinished(const CefString& url, int, CefRefPtr<CefImage> image) override {
-    if (!emit || !image || !browser_->IsValid() ||
-        browser_->GetMainFrame()->GetURL().ToString() != page_) return;
-    int width, height;
-    auto data = image->GetAsPNG(1, true, width, height);
-    if (!data || data->GetSize() > 32768 || width > 64 || height > 64) return;
-    std::string bytes(data->GetSize(), '\0');
-    data->GetData(bytes.data(), bytes.size(), 0);
-    auto text = url.ToString() + "\n" + CefBase64Encode(bytes.data(), bytes.size()).ToString();
-    emit(id_, 11, text.c_str(), 0, 0, 0);
-  }
- private:
-  uint64_t id_;
-  CefRefPtr<CefBrowser> browser_;
-  std::string page_;
-  IMPLEMENT_REFCOUNTING(FaviconDownload);
-};
-
 class Client;
 std::map<NSView*, Client*> views;
 
@@ -221,7 +200,9 @@ class Client final : public CefClient,
       if (Allowed(url.ToString()) && url != "about:blank") {
         Notify(4, url);
         browser->GetHost()->DownloadImage(url, true, 32, false,
-            new FaviconDownload(id_, browser, browser->GetMainFrame()->GetURL().ToString()));
+            new FaviconDownload([](uint64_t id, const std::string& text) {
+              if (emit) emit(id, 11, text.c_str(), 0, 0, 0);
+            }, id_, browser, browser->GetMainFrame()->GetURL().ToString()));
         return;
       }
     }

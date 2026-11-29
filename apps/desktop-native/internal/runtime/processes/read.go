@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strconv"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -100,8 +101,8 @@ func Read(ctx context.Context) ([]Sample, error) {
 
 const windowsScript = "$ErrorActionPreference = 'Stop'; $ProgressPreference = 'SilentlyContinue'; " +
 	"[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new(); " +
-	"Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,WorkingSetSize,KernelModeTime,UserModeTime,CreationDate,Name | " +
-	"ForEach-Object { if ($_.CreationDate) { [string]::Join([char]9, @($_.ProcessId,$_.ParentProcessId,$_.WorkingSetSize,[string]$_.KernelModeTime,[string]$_.UserModeTime,$_.CreationDate.ToUniversalTime().Ticks,$_.Name)) } }"
+	"Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,WorkingSetSize,KernelModeTime,UserModeTime,CreationDate,Name,CommandLine | " +
+	"ForEach-Object { if ($_.CreationDate) { $token = ''; if ($_.Name -eq 'hearth-cef.exe' -and $_.CommandLine -match '(?:^|\\s)--hearth-renderer=([a-f0-9-]{36}\\.[0-9]+)(?:\\s|$)') { $token = $Matches[1] }; [string]::Join([char]9, @($_.ProcessId,$_.ParentProcessId,$_.WorkingSetSize,[string]$_.KernelModeTime,[string]$_.UserModeTime,$_.CreationDate.ToUniversalTime().Ticks,$_.Name,$token)) } }"
 
 var linuxUnits struct {
 	sync.Mutex
@@ -184,4 +185,26 @@ func readLinux(ctx context.Context) ([]Sample, error) {
 		return nil, fmt.Errorf("No readable Linux process samples.")
 	}
 	return rows, nil
+}
+
+// LinuxRendererToken reads only the private launch switch of a CEF descendant.
+// Recheck the sampled process lifetime after reading its command line.
+func LinuxRendererToken(row Sample) string {
+	dir := filepath.Join("/proc", strconv.Itoa(row.PID))
+	args, err := os.ReadFile(filepath.Join(dir, "cmdline"))
+	if err != nil {
+		return ""
+	}
+	for _, arg := range strings.Fields(strings.ReplaceAll(string(args), "\x00", " ")) {
+		if token, ok := strings.CutPrefix(arg, "--hearth-renderer="); ok {
+			stat, err := os.ReadFile(filepath.Join(dir, "stat"))
+			if err == nil {
+				if live := ParseLinuxStat(string(stat), 1, 1); live != nil && live.StartedAt == row.StartedAt && live.ParentPID == row.ParentPID {
+					return token
+				}
+			}
+			break
+		}
+	}
+	return ""
 }

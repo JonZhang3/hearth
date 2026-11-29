@@ -11,8 +11,8 @@ Native executables live under `cmd`. The desktop supervises `hearth-runtime`,
 which uses `hearth-ssh-askpass` locally and deploys `hearth-relay` to SSH hosts.
 Runtime and Relay share their Go implementation under `internal/runtime`.
 
-The authoritative product is `apps/desktop`; shared component behavior and visual
-styles come from `packages/ui`. See `docs/native-migration.md` for the cleanup
+The earlier Electron application in `apps/desktop` and its components in
+`packages/ui` serve as references for parity checks. See `docs/native-migration.md` for the cleanup
 boundary and full-alignment requirements.
 
 See `docs/native-parity.md` for the source-by-source inventory, current native
@@ -35,8 +35,7 @@ in actual validation. The launcher uses the sole valid local Apple Development
 identity when available, or `HEARTH_NATIVE_SIGN_IDENTITY` when explicitly set.
 Without either it falls back to ad-hoc signing and reports that limitation in the
 terminal. Keychain approval, when requested, must be completed by the developer.
-The development build uses Go and the checked-in generated assets. On macOS arm64,
-CEF also needs CMake and the platform C++ toolchain.
+The development build uses Go and the checked-in generated assets. Building the embedded CEF browser requires CMake and the platform C++ toolchain on macOS (arm64/Intel), Windows x64/arm64 and Linux (x64/arm64). Linux also needs bzip2 and binutils.
 Append `--build-only` to build and verify the bundle without opening any window.
 
 The development bundle stores Hearth-owned data in `~/.hearth-native-dev`,
@@ -58,7 +57,9 @@ earlier build, set the old data directory aside or use a fresh data root.
 Managed Git worktrees use a separate root and keep
 their checkout paths.
 
-Prepare the opt-in macOS application-update scenario separately:
+For production releases and the signed delta installation rehearsal, see the [Native release guide](../../docs/desktop-updates.md).
+
+Prepare the opt-in macOS application-update UI scenario separately:
 
 ```sh
 HEARTH_RUN_WINDOW_TESTS=1 go run ./apps/desktop-native/scripts validate-updates
@@ -146,7 +147,7 @@ targets separately from the app.
 Run the existing Electron application for the product reference:
 
 ```sh
-bun run desktop:dev
+bun run --cwd apps/desktop dev
 ```
 
 Native uses Go Modules. The root `go.mod` pins Hearth's patched MyGo fork and

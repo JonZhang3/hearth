@@ -354,10 +354,28 @@ macOS 隔离窗口挂载 Native 的 Chat 时间线，窗口 1080 × 720，加载
 - <a id="native-local-terminal-2026-11-11"></a>[本地 Terminal、Ghostty 和 PTY](native-parity-archive.md#native-local-terminal-2026-11-11)
 - <a id="native-terminal-core-audit"></a>[Terminal 核心审计](native-parity-archive.md#native-terminal-core-audit)
 - <a id="native-terminal-实施复验"></a>[Terminal 实施复验](native-parity-archive.md#native-terminal-实施复验)
+- [跨平台 CEF 打包与窗口验证](#cef-platform-packaging)
 - <a id="native-cef-browser-basics"></a>[CEF Browser 基础能力与实机验收](native-parity-archive.md#native-cef-browser-basics)
 - <a id="native-browser-footprint-review"></a>[Browser 隐私档与内存采样回归](native-parity-archive.md#native-browser-footprint-review)
 - <a id="native-browser-startup-review"></a>[Browser 延迟启动回归](native-parity-archive.md#native-browser-startup-review)
 - <a id="native-browser-quit-review"></a>[Browser 退出和恢复回归](native-parity-archive.md#native-browser-quit-review)
+
+<a id="cef-platform-packaging"></a>
+
+### CEF 跨平台打包与窗口验证（2026-11-29）
+
+开发包与发布包共用固定版本的 CEF SDK 和 SHA-256 校验。macOS 使用 AppKit 子视图，Windows 和 Linux 使用独立沙箱宿主，将 CEF 离屏渲染结果绘入 MyGo 标签页。发布矩阵用包内的 CEF 打开本机 HTTP 页面，验证 JavaScript、页内查找、隐私档存储隔离和关闭。
+
+| 目标 | 本次验证环境和结果 |
+| --- | --- |
+| macOS arm64 | Apple Silicon 实机。用 Developer ID 对演练包签名后，从完整更新归档解压应用，通过严格的递归签名校验。Renderer 带有 Hardened Runtime、时间戳及布尔权限 `com.apple.security.cs.allow-jit=true`。启动解压后的桌面，恢复的可见 Browser 标签页成功执行 JavaScript 并实例化 WebAssembly。此次未提交公证。 |
+| macOS Intel | Apple Silicon 上的 Rosetta 执行 x86_64 开发包与发布演练包。已校验包签名并跑通窗口检查。未使用 Intel 硬件或正式发布证书。 |
+| Linux arm64 | OrbStack 的 Ubuntu arm64 虚拟环境。Xvfb 和 Weston 无头 Wayland 均打开网页并核对 MyGo 窗口像素。X11 另用系统输入事件填写网页输入框。已安装生成的 Debian 包，并验证桌面与 Runtime 启动。 |
+| Linux x64 | Apple Silicon 上的 Ubuntu x86_64 仿真环境。已从生成的 Debian 包提取并执行 x86_64 CEF，在 Xvfb 窗口验证页面像素、脚本、搜索、隐私档及关闭。 |
+| Windows x64 | GitHub Actions 的 `windows-2022` x64 runner 构建 Native 开发包。包内 `hearth.exe` 恢复 Browser 标签页，可见页面通过 JavaScript 向本机 HTTP 服务回传结果。独立窗口检查验证了合成像素、页内查找、隐私存储隔离和访客关闭。此次未测试安装器和 Authenticode 签名。[Windows 验证日志](https://github.com/JonZhang3/hearth/actions/runs/46276050287) |
+| Windows arm64 | GitHub Actions 的 `windows-11-arm` runner 使用官方 ARM64 SDK 和临时 Authenticode 证书，生成安装器、完整更新包和更新清单。运行安装器后，检查桌面、Runtime、CEF 宿主及 DLL 的 PE 架构均为 ARM64。启动安装目录中的桌面，恢复的可见 Browser 标签页执行 JavaScript 并回传结果。另验证了合成像素、页内查找、隐私存储隔离和关闭。临时证书只在验证 runner 上受信任。[Windows ARM64 验证日志](https://github.com/JonZhang3/hearth/actions/runs/46283189966) |
+
+两个 Linux 发布目标均生成了 DEB、RPM、完整更新归档和更新清单，通过 SHA256SUMS 校验。AppArmor 配置通过解析检查；受限内核上的策略加载仍待对应机器验证。
 
 <a id="file-audit-20261122"></a>
 
@@ -709,3 +727,9 @@ Native 由 Relay 持有 MyGo PTY 和终端屏幕，桌面按保存的 Workspace�
 - MyGo 无窗口回归在宽页窄视口验证三个操作：搜索定位到横向视口外的词；切换标签后保留文档、缩放、双轴滚动、搜索和选区；从辅助功能树读取正文，并用 Tab 聚焦命名链接、用 Enter 跳到目标页。
 - 四页未嵌入字体的 PDF 分别覆盖 Japan1、GB1、CNS1 和 Korea1。逐字检查渲染像素，并核对 Cera 的缺字报告。MyGo 无窗口验证了混合页尺寸的适宽和适页、XYZ 与 FitR 链接的双轴位置及缩放、同一行重复词的当前命中高亮。另用临时计数器验证 50 次单纯移动指针未读取页面指针位置，放大从 400% 到 500% 时复用已达上限的页面渲染任务。
 - macOS 窗口打开四类样本并切换文件、搜索和调整缩放。MyGo 无窗口交互检查覆盖搜索高亮、跨页拖选所得文本、链接滚动以及关闭时取消任务并释放文档和位图引用。Windows amd64 和 arm64 检查 ICO 到 COFF 的资源和重定位；Windows 窗口启动留待实机验证。
+
+### Native 签名差分更新（2026-11-29）
+
+- macOS arm64 使用同一份源码构建隔离的 Hearth 0.2.0 和 0.2.1，使用临时 Ed25519 密钥签名。MyGo 读取旧版签名归档，生成 103,150 字节的差分包和 312,949,930 字节的完整包。这次差异主要来自版本号与构建元数据。
+- 第一次安装仅请求差分包。第二次将差分包的首字节翻转，客户端验签失败，随后请求完整包。两次都从原安装位置运行出 0.2.1，通过应用签名检查，并验证了安装包内六个平台的 SSH Relay 摘要。复现命令见[发布指南](desktop-updates.md)。
+- 五个平台目标通过 Go 编译。公开下载、Developer ID 公证、Windows 正式签名及其他系统实机升级仍待有凭据的发布运行验证。

@@ -417,6 +417,12 @@ func (d *desktop) processBrowserEvents() {
 			if page.visible {
 				page.page.Send(b.Zoom, "", page.tab.Zoom)
 			}
+		case b.GuestClosed:
+			// The host has already destroyed this ID. Retire the generation so
+			// neither queued events nor a new navigation reuse its handle.
+			page.page = nil
+			d.closeBrowserGuest(page)
+			page.failed, page.loading, page.back, page.forward = true, false, false, false
 		case b.LoadError, b.Crash:
 			page.failed, page.loading = true, false
 			if event.Kind == b.LoadError && validBrowserURL(event.Text) {
@@ -459,9 +465,13 @@ func (p *browserPage) trackRendererFrame(worktree string, event b.Event) {
 		}
 		p.rendererFrames[event.Text] = c.BrowserRendererUsage{}
 	case b.RendererFrameIdentified:
-		frame, started, ok := strings.Cut(event.Text, "\n")
-		value, err := strconv.ParseInt(started, 10, 64)
-		if _, attached := p.rendererFrames[frame]; ok && attached && err == nil && value > 0 && event.A > 0 {
+		frame, identity, ok := strings.Cut(event.Text, "\n")
+		if _, attached := p.rendererFrames[frame]; !ok || !attached || identity == "" {
+			return
+		}
+		if event.A == 0 {
+			p.rendererFrames[frame] = c.BrowserRendererUsage{RendererToken: identity, WorktreeID: worktree}
+		} else if value, err := strconv.ParseInt(identity, 10, 64); err == nil && value > 0 && event.A > 0 {
 			p.rendererFrames[frame] = c.BrowserRendererUsage{PID: event.A, StartedAtUS: value, WorktreeID: worktree}
 		}
 	case b.RendererFrameDetached:
@@ -487,7 +497,7 @@ func (d *desktop) browserRendererUsage() ([]c.BrowserRendererUsage, bool) {
 			return nil, false
 		}
 		for _, renderer := range page.rendererFrames {
-			if renderer.PID == 0 {
+			if renderer.PID == 0 && renderer.RendererToken == "" {
 				return nil, false
 			}
 			result = append(result, renderer)
@@ -612,6 +622,15 @@ func (d *desktop) flushBrowserBeforeClose() bool {
 	return d.worktreeWriting || len(d.worktreeWrites) > 0
 }
 
+func (d *desktop) retryBrowserPage(page *browserPage) {
+	address := page.displayedAddress()
+	if address == "" {
+		address = blankBrowserPage
+	}
+	d.closeBrowserGuest(page)
+	d.navigateBrowser(page, address)
+}
+
 func (d *desktop) navigateBrowser(page *browserPage, address string) {
 	page.address = address
 	page.pendingAddress = address
@@ -724,6 +743,9 @@ func (d *desktop) browserCommand(page *browserPage, id shortcuts.CommandID) {
 		d.browserZoom(page, 1)
 	case shortcuts.BrowserReload, shortcuts.BrowserHardReload, shortcuts.BrowserBack, shortcuts.BrowserForward:
 		if page.page == nil {
+			if page.failed && (id == shortcuts.BrowserReload || id == shortcuts.BrowserHardReload) && !errors.Is(d.browser.startupError, b.ErrRestartRequired) {
+				d.retryBrowserPage(page)
+			}
 			return
 		}
 		command := map[shortcuts.CommandID]b.Command{shortcuts.BrowserReload: b.Reload, shortcuts.BrowserHardReload: b.HardReload, shortcuts.BrowserBack: b.Back, shortcuts.BrowserForward: b.Forward}[id]
@@ -776,7 +798,7 @@ func (d *desktop) browserContent(ctx *n.Context, tab *c.BrowserTab) {
 			if page.loading {
 				label = tr.BrowserStop()
 			}
-			if d.browserControl(ctx, label, page.page == nil, func() {
+			if d.browserControl(ctx, label, page.page == nil && (!page.failed || errors.Is(d.browser.startupError, b.ErrRestartRequired)), func() {
 				if page.loading {
 					t.Spinner(ctx, "").AccessHidden(true)
 				} else {
@@ -786,7 +808,7 @@ func (d *desktop) browserContent(ctx *n.Context, tab *c.BrowserTab) {
 				if page.loading {
 					page.page.Send(b.Stop, "", 0)
 				} else {
-					page.page.Send(b.Reload, "", 0)
+					d.browserCommand(page, shortcuts.BrowserReload)
 				}
 			}
 			if !narrow {
@@ -810,18 +832,13 @@ func (d *desktop) browserContent(ctx *n.Context, tab *c.BrowserTab) {
 					}
 					n.Text(ctx, tr.BrowserPageLoadFailed())
 					if t.Button(ctx, u.ButtonOptions{Label: tr.EditorRetryFile(), Variant: u.ButtonOutline, Size: "sm"}).Clicked() {
-						address := page.displayedAddress()
-						if address == "" {
-							address = blankBrowserPage
-						}
-						d.closeBrowserGuest(page)
-						d.navigateBrowser(page, address)
+						d.retryBrowserPage(page)
 					}
 				})
 			case page.tab.URL == blankBrowserPage && !page.loading:
 				d.browserRecent(ctx, page)
 			case page.page != nil && active:
-				view := n.WebView(ctx, page.page.Surface).Fill().MinHeight(0).MinWidth(0)
+				view := page.page.View(ctx.Key(tab.ID)).Fill().MinHeight(0).MinWidth(0)
 				if focusPage {
 					view.Focus()
 					page.page.Send(b.Focus, "", 0)

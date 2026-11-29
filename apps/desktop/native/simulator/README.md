@@ -21,7 +21,7 @@ Then, from the Hearth repository:
 
 ```sh
 HEARTH_SIMULATOR_SOURCE=/absolute/path/to/idb node scripts/build-simulator-macos.cjs
-bun run desktop:dev
+bun run --cwd apps/desktop dev
 ```
 
 The script validates the dependency commit and produces

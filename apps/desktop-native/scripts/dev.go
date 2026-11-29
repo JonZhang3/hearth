@@ -136,33 +136,18 @@ func buildDevelopment(root, dataRoot string, update *updateBuild) (string, error
 			return "", err
 		}
 	}
+	if runtime.GOOS != "darwin" {
+		if err := packageCEF(root, resources, "", ""); err != nil {
+			return "", err
+		}
+	}
 	terminal, err := packageTerminal(root, resources)
 	if err != nil {
 		return "", err
 	}
-	relay, manifest, err := buildRelay(root, "", relayTargets)
+	err = stageDesktopResources(root, resources)
 	if err != nil {
 		return "", err
-	}
-	relayDestination := filepath.Join(resources, "native-relay")
-	if err := os.MkdirAll(relayDestination, 0755); err != nil {
-		return "", err
-	}
-	for _, artifact := range manifest.Artifacts {
-		destination := filepath.Join(relayDestination, artifact.File)
-		if !verifiedFile(destination, artifact.SHA256) {
-			if err := copyFile(filepath.Join(relay, artifact.File), destination); err != nil {
-				return "", err
-			}
-		}
-	}
-	if err := copyFile(filepath.Join(relay, "manifest.json"), filepath.Join(relayDestination, "manifest.json")); err != nil {
-		return "", err
-	}
-	for _, source := range []string{"third-party/script-discovery-NOTICES.txt", "third-party/animateicons-LICENSE.txt", "third-party/NotoSansCJK-OFL.txt"} {
-		if err := copyFile(filepath.Join(root, nativeDir, source), filepath.Join(resources, filepath.Base(source))); err != nil {
-			return "", err
-		}
 	}
 	if contents != "" {
 		if err := copyFile(filepath.Join(root, appIconDir, "Hearth.icns"), filepath.Join(resources, "Hearth.icns")); err != nil {
@@ -207,11 +192,13 @@ func buildDevelopment(root, dataRoot string, update *updateBuild) (string, error
 		if err := packageCEF(root, contents, identity, identifier); err != nil {
 			return "", err
 		}
-		if err := command(root, "/usr/bin/codesign", "--force", "--sign", identity, terminal).Run(); err != nil {
-			return "", err
+		for _, nested := range []string{terminal, filepath.Join(bin, "hearth-runtime"), filepath.Join(bin, "hearth-ssh-askpass")} {
+			if err := command(root, "/usr/bin/codesign", "--force", "--sign", identity, nested).Run(); err != nil {
+				return "", err
+			}
 		}
 		sign := []string{"--force", "--sign", identity}
-		if runtime.GOARCH == "arm64" && identity != "-" {
+		if identity != "-" {
 			sign = append(sign, "--options", "runtime")
 		}
 		if err := command(root, "/usr/bin/codesign", append(sign, "--identifier", identifier, bundle)...).Run(); err != nil {
@@ -222,6 +209,34 @@ func buildDevelopment(root, dataRoot string, update *updateBuild) (string, error
 		}
 	}
 	return bundle, nil
+}
+
+func stageDesktopResources(root, resources string) error {
+	relay, manifest, err := buildRelay(root, "", relayTargets)
+	if err != nil {
+		return err
+	}
+	relayDestination := filepath.Join(resources, "native-relay")
+	if err := os.MkdirAll(relayDestination, 0755); err != nil {
+		return err
+	}
+	for _, artifact := range manifest.Artifacts {
+		destination := filepath.Join(relayDestination, artifact.File)
+		if !verifiedFile(destination, artifact.SHA256) {
+			if err := copyFile(filepath.Join(relay, artifact.File), destination); err != nil {
+				return err
+			}
+		}
+	}
+	if err := copyFile(filepath.Join(relay, "manifest.json"), filepath.Join(relayDestination, "manifest.json")); err != nil {
+		return err
+	}
+	for _, source := range []string{"third-party/script-discovery-NOTICES.txt", "third-party/animateicons-LICENSE.txt", "third-party/NotoSansCJK-OFL.txt"} {
+		if err := copyFile(filepath.Join(root, nativeDir, source), filepath.Join(resources, filepath.Base(source))); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func packageTerminal(root, resources string) (string, error) {
