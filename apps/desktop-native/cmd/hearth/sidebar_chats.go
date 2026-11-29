@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -701,7 +700,7 @@ func (d *desktop) sidebarChatRow(ctx *n.Context, item c.WorktreeAgentSummary, co
 					FontSize(t.CaptionFontSize()).TextColor(t.Tokens.Color("faint-foreground"))
 			}
 			if !compact {
-				d.sidebarChatMeta(ctx, row, item, canArchive && showArchive, showArchive)
+				d.sidebarChatMeta(ctx, item, showArchive)
 			}
 		}).Grow(1).Width(0).Height(28).FontWeight(400).Padding(0, 6, 0, 10)
 		if !selected && !row.Hovered() {
@@ -1055,11 +1054,8 @@ const sidebarChatMetaGap float32 = 8
 // row button: its 24pt width plus 4pt inset, less the button's end padding.
 const sidebarChatArchiveSlot float32 = 22
 
-// sidebarChatMeta draws the time and activity at the end of a Chat row. The
-// slot is only as wide as what it shows, so an idle row's origin reaches the
-// edge; it eases to the new width when the activity, time or hover archive
-// button comes or goes, pushing the title and origin aside.
-func (d *desktop) sidebarChatMeta(ctx *n.Context, row n.Element, item c.WorktreeAgentSummary, archiving, hidden bool) {
+// Status changes replace the icon immediately. Only archive hover/focus fades the metadata.
+func (d *desktop) sidebarChatMeta(ctx *n.Context, item c.WorktreeAgentSummary, showArchive bool) {
 	t := d.theme
 	activity := d.sidebarVisibleActivity(item)
 	stamp := ""
@@ -1068,71 +1064,19 @@ func (d *desktop) sidebarChatMeta(ctx *n.Context, row n.Element, item c.Worktree
 			stamp = d.sidebarChatRelativeTime(at, ctx.Now())
 		}
 	}
-	content := float32(0)
-	if stamp != "" {
-		content, _ = ctx.MeasureText(0, n.Span{Text: stamp, Font: t.UIFont, Size: t.CaptionFontSize(), Weight: 400})
-		content = float32(math.Ceil(float64(content)))
+	if activity == "idle" && stamp == "" && !showArchive {
+		return
 	}
-	if activity != "idle" {
-		if content > 0 {
-			content += sidebarChatMetaGap
-		}
-		content += 14
-	}
-	if archiving {
-		content = max(content, sidebarChatArchiveSlot)
-	}
-	// The slot also owns the gap before it, so an empty slot leaves no space.
-	target := float32(0)
-	if content > 0 {
-		target = content + sidebarChatMetaGap
-	}
-	grow, shrink := t.Tokens.Animation("motion-base", "easing-standard"), t.Tokens.Animation("motion-base", "easing-exit")
-	// The easing is chosen when the target changes: entering content eases in,
-	// leaving content eases out.
-	goal := n.Local(row, "chat-meta-goal", func() float32 { return target })
-	motion := grow
-	if target < *goal {
-		motion = shrink
-	}
-	*goal = target
-	width := row.AnimateTo("chat-meta-width", target, motion)
-	// Keep a leaving activity on screen while the slot closes so it can fade.
-	shown := n.Local(row, "chat-meta-activity", func() string { return "idle" })
-	leaving := false
-	if activity != "idle" {
-		*shown = activity
-	} else if *shown != "idle" {
-		if width != target {
-			leaving = true
-		} else {
-			*shown = "idle"
-		}
-	}
+	meta := n.Row(ctx.Key("chat-meta")).Shrink(0).Gap(sidebarChatMetaGap).AlignItems(n.Center).Justify(n.End)
 	opacity := float32(1)
-	if hidden {
+	if showArchive {
+		meta.MinWidth(sidebarChatArchiveSlot)
 		opacity = 0
 	}
-	meta := n.Row(ctx).Width(width).MarginStart(-sidebarChatMetaGap).Shrink(0).Gap(sidebarChatMetaGap).
-		AlignItems(n.Center).Justify(n.End).Clip()
-	meta.Opacity(meta.AnimateTo("chat-meta", opacity, grow)).Children(func() {
+	meta.Opacity(meta.AnimateTo("archive-hover", opacity, t.Tokens.Animation("motion-base", "easing-standard"))).Children(func() {
 		if stamp != "" {
 			n.Text(ctx, stamp).Shrink(0).SingleLine().FontSize(t.CaptionFontSize()).TextColor(t.Tokens.Color("muted-foreground"))
 		}
-		if *shown != "idle" {
-			icon := n.Row(ctx.Key("activity")).Shrink(0)
-			fade := float32(1)
-			if leaving {
-				fade = 0
-			}
-			entered := n.Local(icon, "entered", func() bool { return false })
-			if !*entered {
-				*entered = true
-				icon.Jump("chat-activity", 0)
-			}
-			icon.Opacity(icon.AnimateTo("chat-activity", fade, grow)).Children(func() {
-				d.sidebarAgentActivity(ctx, *shown, false)
-			})
-		}
+		d.sidebarAgentActivity(ctx, activity, false)
 	})
 }

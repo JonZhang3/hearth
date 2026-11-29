@@ -8,7 +8,7 @@ import (
 	n "github.com/egoist/mygo/ui"
 )
 
-// The working status path and timing follow @animateicons/react.
+// Sidebar activity artwork and motion follow @animateicons/react 0.3.4.
 // See apps/desktop-native/third-party/animateicons-LICENSE.txt.
 
 func (d *desktop) sidebarVisibleActivity(item c.WorktreeAgentSummary) string {
@@ -50,19 +50,34 @@ func (d *desktop) sidebarAgentActivity(ctx *n.Context, activity string, showLabe
 	})
 }
 
+var sidebarLoadingIcon = n.MustParseSVG([]byte(`<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18.001 20C16.3295 21.2558 14.2516 22 12 22C6.47715 22 2 17.5228 2 12C2 6.47715 6.47715 2 12 2C17.5228 2 22 6.47715 22 12C22 12.8634 21.8906 13.7011 21.6849 14.5003C21.4617 15.3673 20.5145 15.77 19.6699 15.4728C18.9519 15.2201 18.6221 14.3997 18.802 13.66C18.9314 13.1279 19 12.572 19 12C19 8.13401 15.866 5 12 5C8.13401 5 5 8.13401 5 12C5 15.866 8.13401 19 12 19C13.3197 19 14.554 18.6348 15.6076 18"/></svg>`))
+var sidebarLoadingEaseOut = n.CubicBezier(0, 0, .58, 1)
+
 func sidebarRoutineActivity(ctx *n.Context, activity string, color n.Color) {
 	reduced := ctx.Preferences().ReduceMotion
-	if activity == "connecting" {
-		// Match the Chat tab's connecting ring so both surfaces read as one state.
-		ring := n.Box(ctx).Size(14, 14).AccessHidden(true)
-		state := n.Local(ring, "ring", func() agentRingState { return agentRingState{} })
-		state.set(activity, ctx.Now(), reduced)
-		ring.Draw(func(painter *n.Painter, rect n.Rect) { state.paint(painter, rect, color, reduced) })
-		return
-	}
 	icon := n.Box(ctx).Size(14, 14).AccessHidden(true)
 	start := n.Local(icon, "status-motion", func() time.Time { return ctx.Now() })
 	icon.Draw(func(painter *n.Painter, box n.Rect) {
+		var elapsed time.Duration
+		if !reduced {
+			elapsed = max(0, painter.Now().Sub(*start))
+			painter.AnimationFrameRate(60)
+		}
+		if activity == "connecting" {
+			const halfPulse = 300 * time.Millisecond
+			// Each leg eases out independently, including the return to normal size.
+			pulse := sidebarLoadingEaseOut(float32(elapsed%halfPulse) / float32(halfPulse))
+			if elapsed%(2*halfPulse) >= halfPulse {
+				pulse = 1 - pulse
+			}
+			zoom := 1 + .1*pulse
+			angle := 360 * float32(elapsed%time.Second) / float32(time.Second)
+			transform := n.Scaling(zoom, zoom).Then(n.Rotation(angle))
+			painter.Transform(transform, box.X+box.W/2, box.Y+box.H/2, func() {
+				painter.Icon(sidebarLoadingIcon, box, color)
+			})
+			return
+		}
 		scale := box.W / 24
 		x := func(value float32) float32 { return box.X + value*scale }
 		y := func(value float32) float32 { return box.Y + value*scale }
@@ -76,9 +91,9 @@ func sidebarRoutineActivity(ctx *n.Context, activity string, color n.Color) {
 			LineTo(x(20.9998), y(12)).Cap(n.RoundCap)
 		if !reduced {
 			const cycle = 1400 * time.Millisecond
-			phase := float32(painter.Now().Sub(*start)%cycle) / float32(cycle)
-			path.Dash(-180*phase*scale, 60*scale, 120*scale)
-			painter.AnimationFrame()
+			// Motion interpolates both dash lengths from zero alongside the offset.
+			unit := float32(elapsed%cycle) / float32(cycle) * scale
+			path.Dash(-180*unit, 60*unit, 120*unit)
 		}
 		painter.StrokePath(path, 2*scale, color)
 	})
