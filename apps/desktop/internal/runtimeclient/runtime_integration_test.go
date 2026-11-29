@@ -43,7 +43,7 @@ func TestRuntimeOwnsHostPolicyProtocol(t *testing.T) {
 		name += ".exe"
 	}
 	executable := filepath.Join(t.TempDir(), name)
-	build := exec.Command("go", "build", "-o", executable, "./apps/desktop/cmd/hearth-runtime")
+	build := exec.Command("go", "build", "-o", executable, "./apps/desktop/cmd/runtime")
 	build.Dir = root
 	if output, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("production Runtime build: %v\n%s", err, output)
@@ -155,7 +155,7 @@ func TestRuntimeRecoversCommittedChatAndRejectsInvalidStorage(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		executable += ".exe"
 	}
-	build := exec.Command("go", "build", "-o", executable, "./apps/desktop/cmd/hearth-runtime")
+	build := exec.Command("go", "build", "-o", executable, "./apps/desktop/cmd/runtime")
 	build.Dir = "../../../.."
 	if output, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("production Runtime build: %v\n%s", err, output)
@@ -530,7 +530,7 @@ func TestRuntimeProjectCreationCloneAndActivation(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		executable += ".exe"
 	}
-	build := exec.Command("go", "build", "-o", executable, "./apps/desktop/cmd/hearth-runtime")
+	build := exec.Command("go", "build", "-o", executable, "./apps/desktop/cmd/runtime")
 	build.Dir = root
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build: %v %s", err, out)

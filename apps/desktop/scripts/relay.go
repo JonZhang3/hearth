@@ -53,7 +53,7 @@ func runRelay(root string, args []string) error {
 
 func relayBuildID(root string) (string, error) {
 	hash := sha256.New()
-	for _, source := range []string{"internal", desktopDir + "/internal/runtime", desktopDir + "/internal/plugins", desktopDir + "/cmd/hearth-relay", desktopDir + "/scripts/relay.go", "go.mod", "go.sum"} {
+	for _, source := range []string{"internal", desktopDir + "/internal/runtime", desktopDir + "/internal/plugins", desktopDir + "/cmd/relay", desktopDir + "/scripts/relay.go", "go.mod", "go.sum"} {
 		err := filepath.WalkDir(filepath.Join(root, source), func(path string, entry fs.DirEntry, err error) error {
 			if err != nil {
 				return err
@@ -123,7 +123,7 @@ func buildRelay(root, out string, targets []string) (string, relayManifest, erro
 		err = func() error {
 			defer func() { _ = os.RemoveAll(staging) }()
 			temporary := filepath.Join(staging, file)
-			cmd := command(root, "go", "build", "-trimpath", "-ldflags", "-s -w -X main.buildID="+id, "-o", temporary, "./"+desktopDir+"/cmd/hearth-relay")
+			cmd := command(root, "go", "build", "-trimpath", "-ldflags", "-s -w -X main.buildID="+id, "-o", temporary, "./"+desktopDir+"/cmd/relay")
 			cmd.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS="+platform, "GOARCH="+arch)
 			cmd.Stdout = os.Stderr
 			if err := cmd.Run(); err != nil {

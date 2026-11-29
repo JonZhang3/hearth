@@ -24,7 +24,7 @@ func writeWindowsResources(root, version string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("Windows resources: %w", err)
 	}
-	path := filepath.Join(root, desktopDir, "cmd/hearth", "hearth_windows_"+runtime.GOARCH+".syso")
+	path := filepath.Join(root, desktopDir, "cmd/workbench", "hearth_windows_"+runtime.GOARCH+".syso")
 	return path, os.WriteFile(path, syso, 0644)
 }
 

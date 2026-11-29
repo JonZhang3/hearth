@@ -75,7 +75,7 @@ func buildRelease(root string, r releaseBuild) error {
 	}
 	config := map[string]any{
 		"name": "Hearth", "slug": "hearth", "identifier": identifier, "version": r.version,
-		"license": "Apache-2.0", "main": "../../apps/desktop/cmd/hearth",
+		"license": "Apache-2.0", "main": "../../apps/desktop/cmd/workbench",
 		"out": r.out, "updates": updates,
 		"icon": filepath.Join(root, desktopDir, "internal/assets/app-icon/Hearth.png"),
 	}
@@ -133,7 +133,7 @@ func buildRelease(root string, r releaseBuild) error {
 	}
 	for _, name := range []string{"hearth-runtime", "hearth-ssh-askpass"} {
 		path := filepath.Join(bin, executable(name))
-		if err := command(root, "go", "build", "-trimpath", "-ldflags=-s -w", "-o", path, "./"+desktopDir+"/cmd/"+name).Run(); err != nil {
+		if err := command(root, "go", "build", "-trimpath", "-ldflags=-s -w", "-o", path, desktopCommandPackage(name)).Run(); err != nil {
 			return err
 		}
 		if runtime.GOOS == "darwin" {

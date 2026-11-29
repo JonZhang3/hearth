@@ -1,6 +1,8 @@
 # Hearth desktop
 
-Desktop executables live under `cmd`. The desktop supervises `hearth-runtime`,
+The main `hearth` executable is built from `cmd/workbench`. Its helpers live in
+`cmd/runtime`, `cmd/relay`, and `cmd/ssh-askpass`. The standalone diagnostic
+commands live in `cmd/codex-probe` and `cmd/provider-probe`. The desktop supervises `hearth-runtime`,
 which uses `hearth-ssh-askpass` locally and deploys `hearth-relay` to SSH hosts.
 Runtime and Relay share their Go implementation under `internal/runtime`.
 

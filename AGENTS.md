@@ -37,9 +37,9 @@ Hearth desktop coding workspace built with Go and MyGo.
 
 - Patch MyGo only on the `patches/hearth` branch of the [Hearth fork](https://github.com/JonZhang3/mygo/tree/patches/hearth). Push the commit, then point the `go.mod` replacement at it as the [Desktop README](apps/desktop/README.md) describes.
 - Check APIs against the MyGo version pinned in `go.mod`. `Window.Invalidate`, `Context.Invalidate`, and `Window.Update` schedule a rebuild of the target window's root view, including the helpers it calls.
-- Do I/O and expensive preparation off the UI thread. Apply UI-owned state on `mygo.RunOnMain`, compare the values the current view presents, including accessibility state, and invalidate once when they change. Keep the latest model even if its rendered values match. Batch bursty UI updates while preserving event order, errors, and completion. [Resource polling](apps/desktop/cmd/hearth/resource_usage_status.go)
+- Do I/O and expensive preparation off the UI thread. Apply UI-owned state on `mygo.RunOnMain`, compare the values the current view presents, including accessibility state, and invalidate once when they change. Keep the latest model even if its rendered values match. Batch bursty UI updates while preserving event order, errors, and completion. [Resource polling](apps/desktop/cmd/workbench/resource_usage_status.go)
 - Use `Element.Draw` with `Painter.After` for discrete paint changes or `Painter.AnimationFrameRate` for continuous paint-only motion. Read current paint state in the callback and keep it free of business actions. Use native controls and normal view updates for text, layout, focus, and accessibility changes. Reserve `Context.AnimationFrame` for animation that needs view reconstruction. [Workspace logo](apps/desktop/internal/assets/logo.go)
-- Keep builds cheap and safe to repeat. Virtualize long collections with `ui.List` or `ui.Table`, build context-menu actions on demand, and use toolkit hover styling or read hover during drawing when it only changes appearance. [File explorer](apps/desktop/cmd/hearth/file_explorer.go) · [File menu](apps/desktop/cmd/hearth/file_explorer_actions.go)
+- Keep builds cheap and safe to repeat. Virtualize long collections with `ui.List` or `ui.Table`, build context-menu actions on demand, and use toolkit hover styling or read hover during drawing when it only changes appearance. [File explorer](apps/desktop/cmd/workbench/file_explorer.go) · [File menu](apps/desktop/cmd/workbench/file_explorer_actions.go)
 - Use stable domain IDs with `Context.Key` before constructing stateful controls. Keep durable view state with its owning resource. Use `ui.Local` for element-owned state, and keep frame-scoped element handles out of asynchronous work.
 - Reuse one bitmap with `Bitmap.Update` for changing images. Bound raster caches and key cached output by inputs that affect it, such as pixel size and theme. `Element.Cache` retains an offscreen paint layer and uses texture memory. A window rebuild still runs the view.
 - Use `MYGO_FRAME_STATS=all` to distinguish rebuilds, repaint-only frames, and Metal submissions in the affected scene. Compare CPU and physical footprint with tracing disabled under matched window size, visibility, and workload.
@@ -76,8 +76,8 @@ Hearth desktop coding workspace built with Go and MyGo.
 
 | Task | Path |
 | ---- | ---- |
-| Desktop lifecycle and windows | `apps/desktop/cmd/hearth/main.go` |
-| Runtime startup and request routing | `apps/desktop/cmd/hearth-runtime` |
+| Desktop lifecycle and windows | `apps/desktop/cmd/workbench/main.go` |
+| Runtime startup and request routing | `apps/desktop/cmd/runtime` |
 | Runtime supervision and typed client | `apps/desktop/internal/runtimeclient` |
-| SSH Relay | `apps/desktop/cmd/hearth-relay` |
+| SSH Relay | `apps/desktop/cmd/relay` |
 | Development packaging | `apps/desktop/scripts/dev.go` |

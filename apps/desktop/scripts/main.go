@@ -20,6 +20,15 @@ import (
 
 const desktopDir = "apps/desktop"
 
+// desktopCommandPackage maps a packaged executable name to its Go command.
+func desktopCommandPackage(executableName string) string {
+	directory := strings.TrimPrefix(executableName, "hearth-")
+	if executableName == "hearth" {
+		directory = "workbench"
+	}
+	return "./" + desktopDir + "/cmd/" + directory
+}
+
 func main() {
 	if err := run(os.Args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, err)

@@ -174,7 +174,7 @@ func buildDevelopment(root, dataRoot string, update *updateBuild) (string, error
 			ldflags := append([]string{"-X main.developmentBuild=1", "-X github.com/JonZhang3/hearth/apps/desktop/internal/platform.notificationAppID=" + identifier, "-X github.com/egoist/mygo.packageVersion=" + version, "-X github.com/egoist/mygo.packageIdentifier=" + identifier}, updateFlags...)
 			args = append(args, "-ldflags", strings.Join(ldflags, " "))
 		}
-		args = append(args, "-o", filepath.Join(bin, executable(name)), "./"+desktopDir+"/cmd/"+name)
+		args = append(args, "-o", filepath.Join(bin, executable(name)), desktopCommandPackage(name))
 		if err := command(root, "go", args...).Run(); err != nil {
 			return "", fmt.Errorf("build %s: %w", name, err)
 		}
