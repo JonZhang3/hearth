@@ -28,7 +28,7 @@ type composerContextPicker struct {
 // chatComposerContextPickers shows the Chat's Project and Worktree under the
 // Composer's left edge. They change it only before the first message.
 // width is the Composer's; narrower lanes shorten the names, then show only
-// the icons with the name in a tooltip, Worktree first.
+// the icons, Worktree first.
 func (d *desktop) chatComposerContextPickers(ctx *n.Context, view *chatView, width float32) {
 	thread := view.snapshot.Thread
 	project, worktree := d.worktreeByID(thread.WorktreeID)
@@ -154,10 +154,12 @@ func (d *desktop) chatContextPicker(ctx *n.Context, view *chatView, editable boo
 	}
 	anchor.Children(func() {
 		chip := d.chatContextChip(ctx, o, editable, state.open)
-		if !editable && view.context.reason != "" {
-			t.Tooltip(ctx, chip, o.value()+"\n"+view.context.reason)
-		} else if o.textWidth == 0 || o.branch != "" {
-			t.Tooltip(ctx, chip, o.value())
+		if o.key == "project" {
+			if !editable && view.context.reason != "" {
+				t.Tooltip(ctx, chip, o.text+"\n"+view.context.reason)
+			} else if o.textWidth == 0 {
+				t.Tooltip(ctx, chip, o.text)
+			}
 		}
 		if editable && chip.Clicked() {
 			state.open, state.query = !state.open, ""
@@ -225,15 +227,21 @@ func (d *desktop) chatProjectPicker(ctx *n.Context, view *chatView, project c.Pr
 func (d *desktop) chatWorktreePicker(ctx *n.Context, view *chatView, project c.ProjectWithWorktrees, worktree c.Worktree, editable bool, textWidth float32) {
 	t, tr := d.theme, d.tr
 	icon := "GitBranchIcon"
-	worktreeIcon, branch := "FolderGitTwoIcon", ""
+	worktreeIcon, branch := "SplitIcon", ""
+	// The stock split points up; orient it from left to right in the picker.
+	rotation := float32(90)
 	if project.Project.VCS != "git" {
 		icon, worktreeIcon = "Folder01Icon", "Folder01Icon"
+		rotation = 0
 	} else if worktree.Branch != nil {
 		branch = *worktree.Branch
 	}
+	drawWorktreeIcon := func(ctx *n.Context) {
+		n.Icon(ctx, icons.Get(worktreeIcon, false)).Size(14, 14).Shrink(0).Rotate(rotation).AccessHidden(true)
+	}
 	d.chatContextPicker(ctx, view, editable, chatContextPickerOptions{
 		key: "worktree", label: tr.ChatChooseWorktree(), text: worktreeName(worktree), branch: branch, textWidth: textWidth, width: 420,
-		icon: func() { n.Icon(ctx, icons.Get(worktreeIcon, false)).Size(16, 16).Shrink(0) },
+		icon: func() { drawWorktreeIcon(ctx) },
 		choose: func(id string) {
 			if id != worktree.ID {
 				view.context.choose(id)
@@ -284,7 +292,7 @@ func (d *desktop) chatWorktreePicker(ctx *n.Context, view *chatView, project c.P
 				group.Children(func() {
 					header := n.Row(ctx).FillWidth().AlignItems(n.Center).Gap(8).Padding(6, 8).FontSize(t.CaptionFontSize())
 					header.Children(func() {
-						n.Icon(ctx, icons.Get(worktreeIcon, false)).Size(14, 14).Shrink(0).AccessHidden(true)
+						drawWorktreeIcon(ctx)
 						n.Text(ctx, info.name).MinWidth(0).SingleLine().FontWeight(500)
 						n.Text(ctx, info.path).MinWidth(0).SingleLine().TextColor(t.Tokens.Color("muted-foreground"))
 					})

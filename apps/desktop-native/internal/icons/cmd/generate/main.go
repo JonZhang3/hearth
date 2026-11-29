@@ -29,7 +29,7 @@ func main() {
 		root = parent
 	}
 	// These Native controls have no corresponding TypeScript icon import.
-	names := map[string]bool{"ArrowUpDownIcon": true, "ArrowUp03Icon": true, "ArrowDown03Icon": true}
+	names := map[string]bool{"ArrowUpDownIcon": true, "ArrowUp03Icon": true, "ArrowDown03Icon": true, "SplitIcon": true}
 	imports := regexp.MustCompile(`(?s)import\s*\{([^}]+)\}\s*from\s*['"]@hugeicons/core-free-icons['"]`)
 	identifier := regexp.MustCompile(`^\w+`)
 	for _, directory := range []string{"packages/ui/src", "apps/desktop/src/renderer"} {
