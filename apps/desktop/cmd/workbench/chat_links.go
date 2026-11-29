@@ -27,6 +27,7 @@ var (
 	chatPathFragment       = regexp.MustCompile(`(?i)^L(\d+)(?:C(\d+))?$`)
 	chatDirectoryCandidate = regexp.MustCompile(`^[\p{L}\p{N}_-]+(?:/[\p{L}\p{N}_.-]+)*/?$`)
 	chatFileExtension      = regexp.MustCompile(`\.[A-Za-z0-9_-]+$`)
+	chatElidedPath         = regexp.MustCompile(`(?:\.{3}|…)(?:[/\\]|$)`)
 	chatFilesystemRoot     = regexp.MustCompile(`^/(Applications|Library|System|Users|Volumes|bin|dev|etc|home|opt|private|proc|root|run|sbin|srv|sys|tmp|usr|var)(/|$)`)
 )
 
@@ -108,6 +109,11 @@ func resolveChatPath(value, root string, destination bool) (chatPathTarget, bool
 			location = chatPathPosition.FindStringSubmatch(value)
 		}
 		value = value[:suffix[0]]
+	}
+	// Markdown often abbreviates paths in prose. Check before cleaning so a
+	// parent segment cannot erase the evidence that part of the target is missing.
+	if destination && chatElidedPath.MatchString(value) {
+		return target, false
 	}
 	if value == "" || strings.ContainsAny(value, "\x00\r\n") {
 		return target, false

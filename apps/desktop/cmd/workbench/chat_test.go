@@ -2007,6 +2007,24 @@ func TestAssistantImageOnlyReplyExposesAttachment(t *testing.T) {
 	}
 }
 
+func TestChatMarkdownCannotNavigateToAnElidedPath(t *testing.T) {
+	root := t.TempDir()
+	for _, value := range []string{
+		"/Users/jon/...", "/Users/jon/…", "./src/.../main.go:12", "file:///tmp/%E2%80%A6/main.go#L3",
+		"./src/main…", "./src/main…/", "./src/main.../",
+		"src…/../README.md", root + "/src…/../README.md", "./src.../README.md",
+	} {
+		if target, ok := resolveChatPath(value, root, true); ok {
+			t.Errorf("%q unexpectedly resolves to %q", value, target.full)
+		}
+	}
+	for _, value := range []string{"./src/main.go:12", "./src/.config", "./src/a...b.go", "./src/main/", root + "/src/../README.md"} {
+		if _, ok := resolveChatPath(value, root, true); !ok {
+			t.Errorf("complete path %q was rejected", value)
+		}
+	}
+}
+
 func TestSearchPathChipOpensSearchedFileWhenWorktreeHasSameName(t *testing.T) {
 	root := t.TempDir()
 	external := filepath.Join(t.TempDir(), "memory notes", "MEMORY.md")
