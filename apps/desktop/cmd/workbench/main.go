@@ -728,6 +728,14 @@ func (d *desktop) sidebar(ctx *n.Context) {
 			}).Clicked() {
 				d.openQuickOpen()
 			}
+			session := d.presentedWorktreeSession()
+			disabled := session == nil || d.sidebarNavigating || d.worktreeBusy(session.WorktreeID) || !d.worktreeAvailable(session.WorktreeID)
+			if t.SidebarMenuButton(ctx, tr.TabsNewChat(), false, disabled, func() {
+				n.Icon(ctx, icons.Get("Chat01Icon", false)).Size(16, 16)
+				n.Text(ctx, tr.TabsNewChat()).Grow(1)
+			}).Clicked() {
+				d.createChat()
+			}
 		})
 		scroll := n.Scroll(ctx).Grow(1).MinHeight(0).FillWidth().Scrollbars(false).TrackScroll(&d.sidebarChats.scroll)
 		d.sidebarChats.viewport = scroll.Bounds()
