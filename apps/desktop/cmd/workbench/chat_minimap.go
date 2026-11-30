@@ -142,7 +142,9 @@ func (m *chatMinimapState) highlight(ctx *n.Context, surface n.Element, id strin
 
 func (d *desktop) chatTimelineMinimap(ctx *n.Context, view *chatView, projection *chatTimelineProjection, count int, width, height, detailsWidth float32) {
 	m, list, t, tr := &view.minimap, &view.timeline, d.theme, d.tr
-	const railWidth = 36
+	const markerInset = 16
+	const maxMarkerWidth = 26
+	const railWidth = markerInset + maxMarkerWidth
 	const trackTop = 16
 
 	contentWidth := width - detailsWidth
@@ -198,14 +200,11 @@ func (d *desktop) chatTimelineMinimap(ctx *n.Context, view *chatView, projection
 	railLimit := fullHeight - railHeight
 	rail := n.Scroll(ctx.Key("timeline-minimap")).Absolute().Left(0).Top(trackTop + (available-railHeight)/2).
 		Width(railWidth).Height(railHeight).Scrollbars(false).Role(n.RoleGroup).Label(tr.ChatTimelineOverview())
-	hoverOpacity := float32(.6)
-	if rail.Hovered() || rail.FocusWithin() || m.dragging {
-		hoverOpacity = 1
-	} else {
+	if !rail.Hovered() && !rail.FocusWithin() && !m.dragging {
 		firstVisible := min(fullHeight-minimapSlot, float32(int(visibleStart/minimapSlot)*minimapSlot))
 		m.rail.Y = min(railLimit, max(0, min(firstVisible, max(m.rail.Y, firstVisible+minimapSlot-railHeight))))
 	}
-	rail.AnimatePose(n.Pose{Fade: 1 - hoverOpacity}, n.Animation{Duration: 150 * time.Millisecond}).TrackScroll(&m.rail)
+	rail.TrackScroll(&m.rail)
 	selectAnchor := func(index int, flash bool) {
 		view.sendScroll.interrupted = true
 		m.openID, m.highlightID, m.jumpID = "", "", ""
@@ -260,6 +259,7 @@ func (d *desktop) chatTimelineMinimap(ctx *n.Context, view *chatView, projection
 			// focused marker must keep its identity if the rail scrolls past it.
 			first := max(0, int(m.rail.Y/minimapSlot)-1)
 			end := min(len(anchors), int(math.Ceil(float64((m.rail.Y+railHeight)/minimapSlot)))+1)
+			markerMotion := t.Tokens.Animation("motion-base", "easing-standard")
 			previewIndex := -1
 			var previewMarker n.Element
 			markerAt := func(index int) {
@@ -270,7 +270,7 @@ func (d *desktop) chatTimelineMinimap(ctx *n.Context, view *chatView, projection
 				if m.dragging {
 					marker.Cursor(n.CursorGrabbing)
 				} else {
-					marker.Cursor(n.CursorGrab)
+					marker.Cursor(n.CursorPointer)
 				}
 				marker.HandleInput(func(event n.InputEvent) bool {
 					switch event.Kind {
@@ -333,14 +333,15 @@ func (d *desktop) chatTimelineMinimap(ctx *n.Context, view *chatView, projection
 				}
 
 				length := float32(6)
-				color := t.Tokens.Color("faint-foreground")
+				foreground := t.Tokens.Color("foreground")
+				color := foreground.Alpha(.18)
 				slot := float32(index * minimapSlot)
-				if slot+minimapSlot > visibleStart && slot < visibleEnd {
-					color = t.Tokens.Color("muted-foreground")
+				if hover < 0 && slot+minimapSlot > visibleStart && slot < visibleEnd {
+					color = foreground.Alpha(.6)
 				}
 				switch {
-				case hover == index || focused || m.openID == anchor.id:
-					length, color = 26, t.Tokens.Color("foreground")
+				case hover == index || hover < 0 && (focused || m.openID == anchor.id):
+					length, color = maxMarkerWidth, foreground
 				case hover >= 0:
 					switch index - hover {
 					case -1, 1:
@@ -352,12 +353,12 @@ func (d *desktop) chatTimelineMinimap(ctx *n.Context, view *chatView, projection
 					}
 				}
 				marker.Children(func() {
-					n.Box(ctx).Absolute().Top(4).Left(10).Width(26).Height(2).Clip().PassThrough().Children(func() {
-						bar := n.Box(ctx).Size(26, 2).Background(color).PassThrough()
-						if m.dragging {
-							bar.Translate(length-26, 0)
+					n.Box(ctx).Absolute().Top(4).Left(markerInset).Width(maxMarkerWidth).Height(2).Clip().PassThrough().Children(func() {
+						bar := n.Box(ctx).Size(maxMarkerWidth, 2).Background(color).PassThrough()
+						if m.dragging || ctx.Preferences().ReduceMotion {
+							bar.Translate(length-maxMarkerWidth, 0)
 						} else {
-							bar.AnimatePose(n.Pose{X: length - 26}, n.Animation{Duration: 150 * time.Millisecond, Ease: n.CubicBezier(.16, 1, .3, 1)})
+							bar.AnimatePose(n.Pose{X: length - maxMarkerWidth}, markerMotion)
 						}
 					})
 				})
