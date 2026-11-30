@@ -514,6 +514,18 @@ func (t Translator) ChatFailureUnsentMark() string {
 func (t Translator) ChatFullAccess() string {
 	return catalog.Format(t.Locale, "chat.fullAccess", map[string]any{})
 }
+func (t Translator) ChatHistoryFilesEmpty() string {
+	return catalog.Format(t.Locale, "chat.historyFiles.empty", map[string]any{})
+}
+func (t Translator) ChatHistoryFilesSaveAs() string {
+	return catalog.Format(t.Locale, "chat.historyFiles.saveAs", map[string]any{})
+}
+func (t Translator) ChatHistoryFilesTitle() string {
+	return catalog.Format(t.Locale, "chat.historyFiles.title", map[string]any{})
+}
+func (t Translator) ChatHistoryFilesUseCurrent() string {
+	return catalog.Format(t.Locale, "chat.historyFiles.useCurrent", map[string]any{})
+}
 func (t Translator) ChatLandingChooseProject() string {
 	return catalog.Format(t.Locale, "chat.landingChooseProject", map[string]any{})
 }

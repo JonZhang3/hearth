@@ -41,7 +41,7 @@ func TestProviderHistoryUsesClaudeHomeAndImportsReadOnlyPlan(t *testing.T) {
 			role, uuid string
 			content    any
 		}{
-			{"user", "prompt", prompt},
+			{"user", "prompt", []any{map[string]any{"type": "text", "text": prompt}, map[string]any{"type": "document", "title": "note.txt", "source": map[string]any{"type": "text", "data": "  original\r\n"}}}},
 			{"assistant", "abandoned", "An abandoned branch must not become Chat history"},
 			{"assistant", "plan", []any{map[string]any{"type": "tool_use", "name": "ExitPlanMode", "id": "plan-tool", "input": map[string]any{"plan": "# Historical plan"}}}},
 			{"user", "ack", []any{map[string]any{"type": "tool_result", "tool_use_id": "plan-tool", "content": "Plan accepted"}}},
@@ -72,8 +72,18 @@ func TestProviderHistoryUsesClaudeHomeAndImportsReadOnlyPlan(t *testing.T) {
 	}
 	history, err := adapter.read(context.Background(), rows[0])
 	if err != nil || len(history.messages) != 6 || !history.messages[1].ProposedPlan ||
-		history.messages[1].Content != "# Historical plan" || len(history.activities) != 0 {
+		history.messages[1].Content != "# Historical plan" || len(history.activities) != 1 {
 		t.Fatalf("Claude history lost the Plan or retained its raw tool blocks: %+v, %v", history, err)
+	}
+	if len(history.files) != 1 {
+		t.Fatal("missing original Claude document")
+	}
+	file, e := history.files[0].content()
+	if e != nil || string(file.Data) != "  original\r\n" {
+		t.Fatal("Claude document text changed", e)
+	}
+	if _, ok := history.activities[0].Payload["data"]; ok {
+		t.Fatal("document bytes were persisted in the activity")
 	}
 	if rows[0].ModelID != "B" || history.lastUsedModelID != "B" || history.session.ModelID != "B" || history.messages[5].Content != "API error" {
 		t.Fatal("synthetic error lost its content or replaced the last real model")
@@ -232,9 +242,12 @@ done
 	if err := os.WriteFile(imagePath, imageBytes, 0600); err != nil {
 		t.Fatal(err)
 	}
+	reportPath := filepath.Join(cwd, "report.bin")
+	reportPart := map[string]string{"id": "saved-report", "type": "localFile", "filename": "report.bin", "path": reportPath}
+	earlierPart := map[string]string{"id": "earlier-report", "type": "localFile", "filename": "report.bin", "path": filepath.Join(root, "report.bin")}
 	writeTranscript := func(extra bool, turnModel, replyModel string) {
 		turns := []map[string]any{{"id": "turn-one", "model": "earlier-model", "startedAt": ts, "durationMs": 88819, "items": []any{
-			map[string]any{"id": "prompt", "type": "userMessage", "content": []any{map[string]string{"type": "text", "text": "Historical prompt"}, map[string]string{"type": "localImage", "path": imagePath}, map[string]string{"type": "input_image", "filename": "embedded.png", "data": base64.StdEncoding.EncodeToString(imageBytes)}}},
+			map[string]any{"id": "prompt", "type": "userMessage", "content": []any{map[string]string{"type": "text", "text": "Historical prompt"}, map[string]string{"type": "text", "text": "Second segment"}, map[string]string{"type": "localImage", "path": imagePath}, map[string]string{"type": "input_image", "filename": "embedded.png", "data": base64.StdEncoding.EncodeToString(imageBytes)}, earlierPart, reportPart}},
 			map[string]any{"id": "outline", "type": "plan", "text": "Historical plan"},
 			map[string]any{"id": "terminal", "type": "commandExecution", "command": "fixture", "aggregatedOutput": "archived output"},
 		}}}
@@ -325,7 +338,7 @@ done
 	}
 	input := c.ProviderHistoryRequest{WorktreeID: worktree.WorktreeID, ProviderInstanceID: "codex", SessionKey: session.SessionKey, TargetGroupID: worktree.FocusedGroupID, TabID: "import-one"}
 	preview, err := service.previewProviderHistory(ctx, input)
-	if err != nil || preview.FirstPrompt == nil || preview.FirstPrompt.Content != "Historical prompt" {
+	if err != nil || preview.FirstPrompt == nil || preview.FirstPrompt.Content != "Historical prompt\nSecond segment" {
 		t.Fatalf("unexpected preview: %+v %v", preview, err)
 	}
 	foreignInput := input
@@ -341,7 +354,7 @@ done
 	if model := imported.Snapshot.Thread.LastAcceptedModelID; model == nil || *model != "fixture" {
 		t.Fatal("import lost the provider's last model")
 	}
-	if len(imported.Snapshot.Messages) != 2 || len(imported.Snapshot.Activities) != 1 || imported.Snapshot.ActivePlan != nil {
+	if len(imported.Snapshot.Messages) != 2 || len(imported.Snapshot.Activities) != 3 || imported.Snapshot.ActivePlan != nil {
 		t.Fatal("import lost transcript content or created a live plan")
 	}
 	if imported.Snapshot.Messages[0].AcceptedModelID != "earlier-model" {
@@ -352,12 +365,42 @@ done
 	if err := json.Unmarshal(imported.Snapshot.Messages[1].TurnTiming, &timing); err != nil || timing.DurationMs != 88819 {
 		t.Fatal("restored response lost its measured turn duration", timing, err)
 	}
-	// Once imported, an image belongs to the Chat even if the source is removed.
-	var document chatAttachments
-	if err := json.Unmarshal(imported.Snapshot.Messages[0].Document, &document); err != nil || len(document.Images) != 1 || document.Images[0].Name != "embedded.png" {
-		t.Fatal("import lost the image", err)
+	// Codex keeps the original. Import preserves only ordered references, even for inline input.
+	prompt := imported.Snapshot.Messages[0]
+	if !slices.Equal(prompt.CodexImageNames, []string{"history.png", "embedded.png"}) || len(prompt.Document) != 0 {
+		t.Fatal("import copied or lost the Codex image references")
 	}
 	if err := os.Remove(imagePath); err != nil {
+		t.Fatal(err)
+	}
+	archiveDir := filepath.Join(root, "archived_sessions")
+	if err := os.MkdirAll(archiveDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	rollout := filepath.Join(archiveDir, "rollout-2026-11-18T12-00-00-native-owned.jsonl")
+	secondImage := append(slices.Clone(imageBytes), '2')
+	inputParts := []map[string]string{
+		{"type": "input_text", "text": "Historical prompt"},
+		{"type": "input_text", "text": "Second segment"},
+		{"type": "input_file", "filename": "report.bin", "file_data": "data:application/octet-stream;base64,AP8="},
+		{"type": "input_file", "filename": "report.bin", "file_data": "AQI="},
+		{"type": "localFile", "filename": "disk.txt", "path": filepath.Join(cwd, "disk.txt")},
+		{"type": "input_image", "image_url": "data:image/png;base64," + base64.StdEncoding.EncodeToString(imageBytes)},
+		{"type": "input_image", "image_url": "data:image/png;base64," + base64.StdEncoding.EncodeToString(secondImage)},
+	}
+	rows := []any{
+		map[string]any{"type": "session_meta", "payload": map[string]string{"id": "native-owned", "cwd": cwd}},
+		map[string]any{"type": "turn_context", "payload": map[string]string{"turn_id": "turn-one"}},
+		map[string]any{"type": "response_item", "payload": map[string]any{"type": "message", "role": "user", "content": inputParts}},
+		map[string]any{"type": "event_msg", "payload": map[string]any{"type": "item_completed", "turn_id": "turn-one", "thread_id": "native-owned", "item": map[string]any{"type": "UserMessage", "id": "prompt", "content": []any{earlierPart, reportPart}}}},
+	}
+	var lines bytes.Buffer
+	for _, row := range rows {
+		if err := json.NewEncoder(&lines).Encode(row); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(rollout, lines.Bytes(), 0600); err != nil {
 		t.Fatal(err)
 	}
 	// Two restores for the same native transcript must never create a second
@@ -400,13 +443,114 @@ done
 	if model := repeated.Snapshot.Thread.LastAcceptedModelID; model == nil || *model != "external-model" || *repeated.Snapshot.Thread.ModelID != "fixture" {
 		t.Fatal("refresh lost the external model switch or overrode the composer choice")
 	}
-	var restoredDocument chatAttachments
-	if err := json.Unmarshal(repeated.Snapshot.Messages[0].Document, &restoredDocument); err != nil || len(restoredDocument.Images) != 1 || restoredDocument.Images[0] != document.Images[0] {
-		t.Fatal("refresh after restart lost the owned image", err)
+	restored := repeated.Snapshot.Messages[0]
+	if !slices.Equal(restored.CodexImageNames, prompt.CodexImageNames) || len(restored.Document) != 0 {
+		t.Fatal("refresh lost the external image references")
 	}
-	data, err := service.readChatImage(id, restoredDocument.Images[0])
+	read := c.CodexHistoryImageRead{WorktreeID: input.WorktreeID, ThreadID: id, MessageID: restored.ID}
+	data, err := service.readCodexHistoryImage(ctx, read)
 	if err != nil || !bytes.Equal(data, imageBytes) {
-		t.Fatal("restored attachment no longer has its original contents", err)
+		t.Fatal("restored image did not come from the rollout", err)
+	}
+	// A pre-existing projection has no file metadata. The original rollout
+	// must distinguish duplicate names and never import the referenced local file.
+	inputFile := c.HistoryFileRequest{WorktreeID: input.WorktreeID, ThreadID: id}
+	rawFiles, err := service.historyFiles(ctx, inputFile, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	refs := rawFiles.([]c.HistoryFileRef)
+	if len(refs) != 3 {
+		t.Fatalf("restored attachment list: %+v", refs)
+	}
+	for i, f := range refs {
+		inputFile.HistoryFileRef = f
+		result, err := service.historyFiles(ctx, inputFile, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		file := result.(c.HistoryFileContent)
+		if i == 2 {
+			if file.Path != filepath.Join(cwd, "disk.txt") || file.Data != nil {
+				t.Fatal("path-only reference incorrectly supplied bytes")
+			}
+		} else if !bytes.Equal(file.Data, [][]byte{{0, 255}, {1, 2}}[i]) {
+			t.Fatal("same-name files lost identity", file)
+		}
+	}
+	inputFile.MessageID = restored.ID
+	inputFile.Name = "report.bin"
+	inputFile.Occurrence = 1
+	selected, err := service.historyFiles(ctx, inputFile, false)
+	if err != nil || !bytes.Equal(selected.(c.HistoryFileContent).Data, []byte{1, 2}) {
+		t.Fatal("legacy message selected wrong attachment", err)
+	}
+	// A decoding failure must never turn an embedded document into a disk reference.
+	originalPath := filepath.Join(cwd, "report.bin")
+	if err := os.WriteFile(originalPath, []byte("new disk version"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var reportCard c.ChatActivity
+	for _, activity := range repeated.Snapshot.Activities {
+		if activity.Kind == "file" && activity.Payload["path"] == reportPath {
+			reportCard = activity
+			break
+		}
+	}
+	if reportCard.ID == "" {
+		t.Fatal("missing imported file card")
+	}
+	cardRead := c.HistoryFileRequest{ThreadID: reportCard.ThreadID, WorktreeID: input.WorktreeID, HistoryFileRef: c.HistoryFileRef{Turn: reportCard.TurnID, Item: reportCard.ItemID, Name: "report.bin", Path: reportPath}}
+	for _, request := range []c.HistoryFileRequest{cardRead, {WorktreeID: input.WorktreeID, ThreadID: id, HistoryFileRef: refs[1]}} {
+		got, e := service.historyFiles(ctx, request, false)
+		if e != nil || !bytes.Equal(got.(c.HistoryFileContent).Data, []byte{1, 2}) {
+			t.Fatal("export did not preserve the selected report's original bytes", e)
+		}
+	}
+	damaged := bytes.Replace(lines.Bytes(), []byte(`"file_data":"AQI="`), []byte(`"file_data":"corrupt!"`), 1)
+	if err := os.WriteFile(rollout, damaged, 0600); err != nil {
+		t.Fatal(err)
+	}
+	inputFile.Path = originalPath
+	if result, e := service.historyFiles(ctx, inputFile, false); e == nil || result != nil {
+		t.Fatal("broken historical data offered a substitute", e)
+	}
+	if err := os.WriteFile(rollout, lines.Bytes(), 0600); err != nil {
+		t.Fatal(err)
+	}
+	// A fork owns independent message IDs, but must still resolve the original image.
+	fork, err := service.commitEditedVersion(ctx, repeated.Snapshot.Thread, repeated.Snapshot.Messages[1], nil, "", chatEditVersionInput{OperationID: "image-fork", TabID: "image-fork-tab", TargetGroupID: input.TargetGroupID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	copied := fork.Snapshot.Messages[0]
+	forkRead := c.CodexHistoryImageRead{WorktreeID: input.WorktreeID, ThreadID: copied.ThreadID, MessageID: copied.ID, Index: 1}
+	if copied.ID == restored.ID {
+		t.Fatal("fork reused source message ID")
+	}
+	if b, e := service.readCodexHistoryImage(ctx, forkRead); e != nil || !bytes.Equal(b, secondImage) {
+		t.Fatal("fork lost original rollout image", e)
+	}
+	if _, e := os.Stat(service.chatAttachmentDirectory(copied.ThreadID)); !errors.Is(e, os.ErrNotExist) {
+		t.Fatal("fork copied the historical attachment", e)
+	}
+	read.Index = 1
+	if data, err := service.readCodexHistoryImage(ctx, read); err != nil || !bytes.Equal(data, secondImage) {
+		t.Fatal("wrong image for the second attachment", err)
+	}
+	wrongOwner := read
+	wrongOwner.ThreadID = "different-chat"
+	if _, err := service.readCodexHistoryImage(ctx, wrongOwner); err == nil {
+		t.Fatal("another chat could read the imported image")
+	}
+	if _, err := os.Stat(service.chatAttachmentDirectory(id)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("reading provider history created an attachment directory", err)
+	}
+	if err = os.Remove(rollout); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = service.readCodexHistoryImage(ctx, read); err == nil {
+		t.Fatal("removed rollout still supplied image data")
 	}
 	// The browse window can advance independently of the saved resume cursor.
 	write("list.json", map[string]any{"data": []any{foreign}})
@@ -1171,5 +1315,37 @@ func TestProviderHistoryAttachmentEnvelopeCannotReadLocalFile(t *testing.T) {
 	transcript.collectImages("user", []map[string]any{{"type": "text", "text": body}}, 0, "msg", "turn", chatNow())
 	if len(transcript.images) != 0 {
 		t.Fatal("local path in a transcript became an importable attachment")
+	}
+}
+
+// Saving a Claude file must never replace the original with a Read excerpt.
+func TestClaudeHistoryFileExportPreservesCompleteContent(t *testing.T) {
+	root := t.TempDir()
+	full := filepath.Join(root, "complete.txt")
+	partial := filepath.Join(root, "excerpt.txt")
+	transcript := filepath.Join(root, "session.jsonl")
+	var rows bytes.Buffer
+	for i, name := range []string{full, partial} {
+		row := map[string]any{"type": "attachment", "sessionId": "session", "cwd": root, "uuid": fmt.Sprint(i), "attachment": map[string]any{
+			"type": "file", "filename": name, "content": map[string]any{"type": "text", "file": map[string]any{"filePath": name, "content": "first line", "startLine": 1, "numLines": 1, "totalLines": i + 1}},
+		}}
+		if err := json.NewEncoder(&rows).Encode(row); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(transcript, rows.Bytes(), 0600); err != nil {
+		t.Fatal(err)
+	}
+	h, err := scanHistoryFile(t.Context(), transcript, root, c.ProviderInstanceConfig{Kind: "claude"}, false)
+	if err != nil || len(h.files) != 2 {
+		t.Fatalf("missing original file entries: %d, %v", len(h.files), err)
+	}
+	a, err := h.files[0].content()
+	if err != nil || string(a.Data) != "first line" {
+		t.Fatal("complete document lost its original text", err)
+	}
+	b, err := h.files[1].content()
+	if err != nil || b.Data != nil || b.Path != partial {
+		t.Fatal("partial excerpt was exported as a complete file", err)
 	}
 }

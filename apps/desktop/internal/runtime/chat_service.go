@@ -52,15 +52,17 @@ type ChatService struct {
 	// keyed by side chat Thread ID, so streaming does not republish parents.
 	sideSummaries sync.Map
 	// codexHosts are the shared Codex app-servers, one per account.
-	codexHosts    codexHosts
-	openCodeHosts openCodeHosts
+	// Bound transient rollout decoding memory when several image rows enter the viewport.
+	codexImageReads chan struct{}
+	codexHosts      codexHosts
+	openCodeHosts   openCodeHosts
 }
 
 func NewChatService(storage *SQLiteStorage, sessions *SessionSnapshotStore, events *RuntimeEventBus, registry *ProviderRegistryState, resources *WorktreeResources) *ChatService {
 	if storage == nil || sessions == nil || events == nil || resources == nil {
 		panic("Chat requires persistence, Worktree ownership and events")
 	}
-	return &ChatService{providerProcesses: providerProcessPool{pressure: systemMemoryPressure}, storage: storage, sessions: sessions, events: events, registry: registry, resources: resources, live: map[string]*chatExecution{}, titles: map[string]*nativeChatTitleTask{}}
+	return &ChatService{codexImageReads: make(chan struct{}, 2), providerProcesses: providerProcessPool{pressure: systemMemoryPressure}, storage: storage, sessions: sessions, events: events, registry: registry, resources: resources, live: map[string]*chatExecution{}, titles: map[string]*nativeChatTitleTask{}}
 }
 
 // AttachSkills connects the desktop's shared Skill catalog before serving RPC.
@@ -363,6 +365,18 @@ func (service *ChatService) Handle(ctx context.Context, request c.Request) (any,
 		return service.composerMCPStatus(ctx, identity.ThreadID)
 	case "chat.thread.compact":
 		return service.startComposerCompaction(identity.ThreadID)
+	case "chat.history.readFile", "chat.history.listFiles":
+		var input c.HistoryFileRequest
+		if err := json.Unmarshal(request.Params, &input); err != nil {
+			return nil, err
+		}
+		return service.historyFiles(ctx, input, request.Method == "chat.history.listFiles")
+	case "chat.history.readCodexImage":
+		var input c.CodexHistoryImageRead
+		if err := json.Unmarshal(request.Params, &input); err != nil {
+			return nil, err
+		}
+		return service.readCodexHistoryImage(ctx, input)
 	case "chat.attachments.readImage":
 		var input c.ChatImageReadInput
 		if err := json.Unmarshal(request.Params, &input); err != nil {

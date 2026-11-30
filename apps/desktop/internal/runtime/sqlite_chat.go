@@ -286,6 +286,9 @@ func (s *SQLiteStorage) readChatSnapshotPage(id string, turnLimit int, before *i
 		return nil, err
 	}
 	result := &c.ChatThreadSnapshot{Thread: *thread, Messages: []c.ChatMessage{}, Activities: []c.ChatActivity{}, Agents: []c.ChatAgent{}}
+	if err = s.conn.QueryRowContext(context.Background(), `SELECT EXISTS(SELECT 1 FROM provider_history_imports WHERE thread_id=?)`, id).Scan(&result.ImportedHistory); err != nil {
+		return nil, err
+	}
 	if thread.ArchivedAt == nil {
 		result.Agents, err = s.chatAgentsLocked(id)
 		if err != nil {

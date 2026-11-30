@@ -561,7 +561,7 @@ func (d *desktop) chatMessage(ctx *n.Context, view *chatView, message c.ChatMess
 			hasAssistantImage := d.chatAssistantImages(ctx, view, message)
 			if message.Role == "user" {
 				body, names, wrapped := core.ChatUserContent(message.Content)
-				d.chatAttachments(ctx.Key("message-attachments"), view, message.ThreadID, message.Content, message.Document, false, false, names...)
+				d.chatUserAttachments(ctx.Key("message-attachments"), view, message, names)
 				message.Content = body
 				if wrapped {
 					message.Document = nil
@@ -603,6 +603,13 @@ func (d *desktop) chatMessage(ctx *n.Context, view *chatView, message c.ChatMess
 
 func (d *desktop) chatActivity(ctx *n.Context, view *chatView, activity c.ChatActivity, sendFailed bool) {
 	t, tr := d.theme, d.tr
+	if activity.Kind == "file" && view.snapshot != nil && view.snapshot.ImportedHistory && !view.snapshot.Execution.TranscriptOnly() {
+		if name, _ := activity.Payload["filename"].(string); name != "" {
+			path, _ := activity.Payload["path"].(string)
+			d.historyFileCard(ctx, c.HistoryFileRequest{WorktreeID: view.worktreeID, ThreadID: activity.ThreadID, HistoryFileRef: c.HistoryFileRef{Item: activity.ItemID, Turn: activity.TurnID, Name: name, Path: path}})
+			return
+		}
+	}
 	if activity.EventType == "chat.agent.execution" || activity.EventType == "chat.agent.summary" {
 		var payload struct {
 			Agent      c.ChatAgent

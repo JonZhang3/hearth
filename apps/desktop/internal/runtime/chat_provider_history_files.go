@@ -182,7 +182,8 @@ func scanHistoryFile(ctx context.Context, path, cwd string, config c.ProviderIns
 					}
 				}
 			}
-			if kind != "user" && kind != "assistant" {
+			isFile := kind == "attachment" && !metadataOnly && chatProviderString(accountObject(row["attachment"]), "type") == "file"
+			if kind != "user" && kind != "assistant" && !isFile {
 				continue
 			}
 			if row["isSidechain"] == true || chatProviderString(row, "parent_tool_use_id") != "" || !sameHistoryPath(chatProviderString(row, "cwd"), cwd) {
@@ -276,6 +277,29 @@ func scanHistoryFile(ctx context.Context, path, cwd string, config c.ProviderIns
 			item = historyItemID(row, i)
 		}
 		stamp := historyTime(row["timestamp"], created)
+		if config.Kind == "claude" && kind == "attachment" {
+			attachment := accountObject(row["attachment"])
+			content := accountObject(attachment["content"])
+			if chatProviderString(content, "type") == "image" {
+				continue
+			}
+			file := accountObject(content["file"])
+			path := chatProviderString(file, "filePath")
+			if path == "" {
+				path = chatProviderString(attachment, "filename")
+			}
+			part := map[string]any{"type": "file", "path": path}
+			// A Claude Read result can contain an excerpt. Only a complete
+			// text result can stand in for the original file on export.
+			lines, ok := file["numLines"].(float64)
+			if text, isText := file["content"].(string); isText && content["type"] == "text" && file["startLine"] == float64(1) && ok && file["totalLines"] == lines {
+				part["source"] = map[string]any{"type": "text", "data": text}
+			}
+			if f, ok := result.recordFile(part, item, turn); ok {
+				result.activity("file", item, turn, stamp, "done", map[string]any{"filename": f.ref.Name, "path": f.ref.Path})
+			}
+			continue
+		}
 		if config.Kind == "pi" && kind == "model_change" {
 			if provider, model := chatProviderString(row, "provider"), chatProviderString(row, "modelId"); provider != "" && model != "" {
 				result.session.ModelID = provider + "/" + model

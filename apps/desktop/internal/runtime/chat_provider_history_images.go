@@ -131,3 +131,32 @@ func (s *SQLiteStorage) persistHistoryImage(thread, name, mime string, b []byte)
 	}
 	return item, writeChatAttachment(root, dir, &item, b, syncStorageDirectory)
 }
+
+// Codex retains its images in the rollout. Preserve only display names and ordinal positions.
+func (t *historyTranscript) codexImageReferences(parts []map[string]any, before int, item, turn, stamp string) {
+	var names []string
+	for _, part := range parts {
+		switch chatProviderString(part, "type") {
+		case "localImage", "local_image", "image", "input_image", "inputImage":
+			name := chatProviderString(part, "filename")
+			if name == "" {
+				name = filepath.Base(chatProviderString(part, "path"))
+			}
+			if !validAttachmentName(name) {
+				name = "Imported image"
+			}
+			names = append(names, name)
+		}
+		if len(names) == c.ChatDraftImageLimit {
+			break
+		}
+	}
+	if len(names) == 0 {
+		return
+	}
+	if before == len(t.messages) {
+		t.messages = append(t.messages, c.ChatMessage{Role: "user", Source: "user", Stream: "assistant", ItemID: item + "/images", TurnID: turn, LogicalTurnID: turn, Ordinal: t.nextOrdinal, Status: "done", CreatedAt: stamp, UpdatedAt: stamp})
+		t.nextOrdinal++
+	}
+	t.messages[before].CodexImageNames = names
+}

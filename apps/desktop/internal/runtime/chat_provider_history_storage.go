@@ -16,8 +16,8 @@ import (
 )
 
 type historyBinding struct {
-	instance, scope, id, threadID string
-	activated                     bool
+	instance, scope, id, threadID, worktree string
+	activated                               bool
 }
 
 // Include native cursors saved by ordinary Chat execution, including older
@@ -82,7 +82,7 @@ func (s *SQLiteStorage) historyBindingForThread(threadID string) (*historyBindin
 func (s *SQLiteStorage) historyBindingForThreadLocked(threadID string) (*historyBinding, error) {
 	binding := &historyBinding{threadID: threadID}
 	var activated *string
-	err := s.conn.QueryRowContext(context.Background(), `SELECT provider_instance_id,provider_account_id,native_session_id,activated_at FROM provider_history_imports WHERE thread_id=?`, threadID).Scan(&binding.instance, &binding.scope, &binding.id, &activated)
+	err := s.conn.QueryRowContext(context.Background(), `SELECT h.provider_instance_id,h.provider_account_id,h.native_session_id,h.activated_at,t.worktree_id FROM provider_history_imports h JOIN chat_threads t ON t.thread_id=h.thread_id WHERE h.thread_id=?`, threadID).Scan(&binding.instance, &binding.scope, &binding.id, &activated, &binding.worktree)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -320,8 +320,11 @@ func (s *SQLiteStorage) refreshDormantHistory(id string, history historyTranscri
 		if err != nil {
 			return err
 		}
-		for index := range history.images {
+		for index := range history.messages {
 			m := &history.messages[index]
+			if len(history.images[index]) == 0 && len(m.CodexImageNames) == 0 {
+				continue
+			}
 			id := uuid.NewSHA1(namespace, []byte("message\x00"+m.TurnID+"\x00"+m.ItemID)).String()
 			var prior *string
 			err := s.conn.QueryRowContext(ctx, `SELECT json_extract(snapshot_json,'$.document') FROM chat_messages WHERE thread_id=? AND message_id=?`, binding.threadID, id).Scan(&prior)

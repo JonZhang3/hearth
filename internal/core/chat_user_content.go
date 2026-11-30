@@ -16,7 +16,7 @@ func ChatMessageTooLong(body string) bool {
 	return len(body) > MaxChatMessageChars && utf8.RuneCountInString(strings.TrimSpace(body)) > MaxChatMessageChars
 }
 
-var userAttachmentEntry = regexp.MustCompile(`^## ([^\n]+): (/[^\n]+)(?:\nImage attachment: (true|false))?$`)
+var userAttachmentEntry = regexp.MustCompile(`^## ([^\n]+): ((?:/|[A-Za-z]:[\\/]|\\\\)[^\n]+)(?:\nImage attachment: (true|false))?$`)
 var userAttachmentSeparator = regexp.MustCompile(`\n\n## `)
 var userPastedOpen = regexp.MustCompile(`<pasted_content(?:\s+id="[^"]*")?>\n?`)
 var userPastedClose = regexp.MustCompile(`\n?</pasted_content(?:\s+id="[^"]*")?>`)

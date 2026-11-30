@@ -81,6 +81,17 @@ func (s *TerminalService) handleTerminalLinkFile(method string, in c.TerminalReq
 		}
 		return grant.path, nil
 	}
+	if method == "terminal.link.downloadChunk" {
+		if !grant.chat || in.FileOffset < 0 || in.FileOffset > info.Size() || !samePreviewVersion(grant.info, info) {
+			return nil, errors.New("The selected file has changed")
+		}
+		length := min(int64(1<<20), info.Size()-in.FileOffset)
+		data := make([]byte, length)
+		if _, e := file.ReadAt(data, in.FileOffset); e != nil {
+			return nil, e
+		}
+		return data, nil
+	}
 	if method == "terminal.link.preview" {
 		const limit = 50 << 20
 		if info.Size() > limit {

@@ -491,6 +491,22 @@ func (service *ChatService) commitEditedVersion(ctx context.Context, source c.Ch
 					item.EditBoundary, _ = json.Marshal(next)
 				}
 			}
+			if item.Role == "user" && len(item.NativeRefs) > 0 {
+				origin, err := s.codexRolloutOriginLocked(ctx, item, source.WorktreeID)
+				if err == nil {
+					var refs map[string]any
+					if err = json.Unmarshal(item.NativeRefs, &refs); err != nil {
+						return err
+					}
+					refs["rollout"] = origin
+					item.NativeRefs, err = json.Marshal(refs)
+					if err != nil {
+						return err
+					}
+				} else if !errors.Is(err, sql.ErrNoRows) {
+					return err
+				}
+			}
 			if item.VersionKey == "" {
 				item.VersionKey = item.ID
 			}

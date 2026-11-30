@@ -182,6 +182,9 @@ func (d *desktop) sourceChatDetails(ctx *n.Context, worktree string, view *chatV
 				d.openExistingChat(*thread.ParentThreadID, "", "pinned")
 			}
 		}
+		if view.snapshot.ImportedHistory && !view.snapshot.Execution.TranscriptOnly() {
+			d.historyFilesDetails(ctx.Key(view.snapshot.Thread.ID), view)
+		}
 		agents := view.snapshot.Agents
 		if len(agents) > 0 {
 			n.Text(ctx, tr.ChatAgentsTitle()).PaddingX(14).TextColor(t.Tokens.Color("muted-foreground"))

@@ -28,6 +28,7 @@ type historyTranscript struct {
 	nextOrdinal         int
 	lastClaudeAssistant string
 	lastUsedModelID     string
+	files               []historyFile
 	images              map[int][]historyImage
 	toolCalls           map[[2]string]int
 }
@@ -107,24 +108,7 @@ func (s *ChatService) historyWorktree(worktreeID string) (*c.Worktree, error) {
 }
 
 func (s *ChatService) historyAdapter(ctx context.Context, config c.ProviderInstanceConfig, account *string, cwd string) (historyAdapter, error) {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return historyAdapter{}, err
-	}
-	var overrides map[string]*string
-	if account != nil {
-		path, err := s.managedSessionAccessPath(config, *account)
-		if err != nil {
-			return historyAdapter{}, err
-		}
-		// Claude transcripts are shared across its managed accounts. Its
-		// resume cursor still binds the account selected when first imported.
-		if config.Kind == "codex" {
-			config.HomePath, config.ShadowHomePath = &path, nil
-			overrides = map[string]*string{"CODEX_HOME": &path, "OPENAI_API_KEY": nil, "CODEX_API_KEY": nil, "CODEX_ACCESS_TOKEN": nil}
-		}
-	}
-	env, err := BuildProviderEnvironment(config, environmentMap(), overrides, home, cwd)
+	env, home, err := s.historyEnvironment(config, account, cwd)
 	if err != nil {
 		return historyAdapter{}, err
 	}
@@ -138,6 +122,28 @@ func (s *ChatService) historyAdapter(ctx context.Context, config c.ProviderInsta
 	default:
 		return historyAdapter{}, errors.New("Provider history is unavailable.")
 	}
+}
+
+func (s *ChatService) historyEnvironment(config c.ProviderInstanceConfig, account *string, cwd string) (map[string]string, string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil, "", err
+	}
+	var overrides map[string]*string
+	if account != nil {
+		path, err := s.managedSessionAccessPath(config, *account)
+		if err != nil {
+			return nil, "", err
+		}
+		// Claude transcripts are shared across its managed accounts. Its
+		// resume cursor still binds the account selected when first imported.
+		if config.Kind == "codex" {
+			config.HomePath, config.ShadowHomePath = &path, nil
+			overrides = map[string]*string{"CODEX_HOME": &path, "OPENAI_API_KEY": nil, "CODEX_API_KEY": nil, "CODEX_ACCESS_TOKEN": nil}
+		}
+	}
+	env, err := BuildProviderEnvironment(config, environmentMap(), overrides, home, cwd)
+	return env, home, err
 }
 
 func (s *ChatService) listProviderHistory(ctx context.Context, worktreeID string) (c.ProviderHistoryList, error) {

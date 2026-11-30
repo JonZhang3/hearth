@@ -751,6 +751,21 @@ func TestChatExternalFileGrantRequiresUnchangedFile(t *testing.T) {
 	if _, err := service.handleTerminalLinkFile("terminal.link.read", read); err != nil {
 		t.Fatal(err)
 	}
+	chunk, err := service.handleTerminalLinkFile("terminal.link.downloadChunk", read)
+	if err != nil || string(chunk.([]byte)) != "second" {
+		t.Fatal("export lost approved bytes", err)
+	}
+	read.FileOffset = int64(len("second"))
+	if end, e := service.handleTerminalLinkFile("terminal.link.downloadChunk", read); e != nil || len(end.([]byte)) != 0 {
+		t.Fatal("export did not finish", e)
+	}
+	if err := os.WriteFile(path, []byte("third version"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, e := service.handleTerminalLinkFile("terminal.link.downloadChunk", read); e == nil {
+		t.Fatal("export mixed two versions of a file")
+	}
+
 }
 
 // Reconnecting must retain shell state and revoke the old stream's write access.

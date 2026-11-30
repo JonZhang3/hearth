@@ -81,6 +81,8 @@ type ChatLatestTurn struct {
 	AssistantMessageID *string `json:"assistantMessageId"`
 }
 type ChatMessage struct {
+	// CodexImageNames lists display names in native image order, without importing image bytes.
+	CodexImageNames []string `json:"codexImageNames,omitempty"`
 	// AcceptedModelID identifies the model at this position when forking history.
 	AcceptedModelID string          `json:"acceptedModelId,omitempty"`
 	ID              string          `json:"id"`
@@ -171,6 +173,7 @@ type ChatMessageQueue struct {
 	Error  string              `json:"error,omitempty"`
 }
 type ChatThreadSnapshot struct {
+	ImportedHistory     bool            `json:"importedHistory,omitempty"`
 	SnapshotSequence    int64           `json:"snapshotSequence"`
 	Thread              ChatThread      `json:"thread"`
 	Messages            []ChatMessage   `json:"messages"`

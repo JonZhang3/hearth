@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"net/url"
+	"os"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -566,6 +567,10 @@ func (d *desktop) openExternalChatFile(worktree string, target chatPathTarget, a
 		var active, allowed bool
 		mygo.RunOnMain(func() {
 			active = visible()
+			if root := d.chatWorktreePath(worktree); action == "saveAs" && target.inside && root != "" {
+				relative, e := filepath.Rel(root, candidate.Path)
+				allowed = e == nil && filepath.IsLocal(relative)
+			}
 			for _, root := range d.chat.externalFolders[worktree] {
 				if relative, e := filepath.Rel(root, folder); e == nil && filepath.IsLocal(relative) {
 					allowed = true
@@ -578,7 +583,7 @@ func (d *desktop) openExternalChatFile(worktree string, target chatPathTarget, a
 			abandon()
 			return
 		}
-		if !allowed {
+		if !allowed && action != "openHistoryPreview" {
 			result, err := mygo.Dialog.Message(mygo.MessageOptions{Parent: d.window, Type: mygo.MessageWarning, Title: tr.NativeDialogsExternalFileAccessTitle(), Message: tr.NativeDialogsExternalFileAccessMessage(), Detail: strconv.QuoteToGraphic(candidate.Path) + "\n" + strconv.QuoteToGraphic(folder) + "\n\n" + tr.NativeDialogsExternalFileAccessDuration(), Buttons: []string{tr.CommonConfirm(), tr.CommonCancel()}, CancelButton: 1})
 			if err != nil || result.Button != 0 {
 				abandon()
@@ -600,7 +605,7 @@ func (d *desktop) openExternalChatFile(worktree string, target chatPathTarget, a
 			confirm := func(ctx context.Context, id string) error {
 				input.FileTabID = id
 				err := d.client.Request(ctx, "files.external.confirm", input, nil)
-				if err == nil && !allowed {
+				if err == nil && !allowed && action != "openHistoryPreview" {
 					mygo.RunOnMain(func() {
 						if !visible() {
 							return
@@ -613,7 +618,7 @@ func (d *desktop) openExternalChatFile(worktree string, target chatPathTarget, a
 				}
 				return err
 			}
-			if action == "" || action == "openLink" {
+			if action == "" || action == "openLink" || action == "openHistoryPreview" {
 				d.openLinkedFile(worktree, c.TerminalLink{Kind: "file", Path: candidate.Path, Line: target.line, Column: target.column}, visible, confirm)
 				return
 			}
@@ -624,6 +629,27 @@ func (d *desktop) openExternalChatFile(worktree string, target chatPathTarget, a
 				if err == nil {
 					grant := c.TerminalRequest{WorktreeID: worktree, FileTabID: id, ExpectedPath: candidate.Path}
 					defer func() { _ = d.client.Request(ctx, "terminal.link.close", grant, nil) }()
+					if action == "saveAs" {
+						err = d.exportHistoryFile(filepath.Base(candidate.Path), func(out *os.File) error {
+							for {
+								var chunk []byte
+								if err := d.client.Request(ctx, "terminal.link.downloadChunk", grant, &chunk); err != nil {
+									return err
+								}
+								if len(chunk) == 0 {
+									return nil
+								}
+								if _, err := out.Write(chunk); err != nil {
+									return err
+								}
+								grant.FileOffset += int64(len(chunk))
+							}
+						})
+						if err != nil {
+							mygo.RunOnMain(func() { d.chatLinkError(err) })
+						}
+						return
+					}
 					var path string
 					err = d.client.Request(ctx, "terminal.link.system", grant, &path)
 					if err == nil {

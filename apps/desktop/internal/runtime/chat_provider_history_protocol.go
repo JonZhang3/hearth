@@ -59,14 +59,10 @@ func historyText(value any) string {
 	switch content := value.(type) {
 	case string:
 		return content
+	case []map[string]any:
+		return joinedHistoryText(content)
 	case []any:
-		var parts []string
-		for _, item := range content {
-			if text := historyText(item); text != "" {
-				parts = append(parts, text)
-			}
-		}
-		return strings.Join(parts, "\n")
+		return joinedHistoryText(content)
 	case map[string]any:
 		for _, field := range []string{"text", "content", "summary", "thinking"} {
 			if part := historyText(content[field]); part != "" {
@@ -75,6 +71,16 @@ func historyText(value any) string {
 		}
 	}
 	return ""
+}
+
+func joinedHistoryText[T any](content []T) string {
+	var parts []string
+	for _, part := range content {
+		if text := historyText(part); text != "" {
+			parts = append(parts, text)
+		}
+	}
+	return strings.Join(parts, "\n")
 }
 
 func historyRows(value any) []any { rows, _ := value.([]any); return rows }
@@ -192,7 +198,13 @@ func openCodexHistory(ctx context.Context, config c.ProviderInstanceConfig, env 
 					case "userMessage":
 						before := len(value.messages)
 						value.message("user", "assistant", historyText(item), key, turnID, at, false)
-						value.collectImages("user", historyBlocks(item["content"]), before, key, turnID, at)
+						parts := historyBlocks(item["content"])
+						value.codexImageReferences(parts, before, key, turnID, at)
+						for i, p := range parts {
+							if f, ok := value.recordFile(p, key+"/"+historyItemID(p, i), turnID); ok {
+								value.activity("file", f.ref.Item, turnID, at, "done", map[string]any{"filename": f.ref.Name, "path": f.ref.Path})
+							}
+						}
 					case "agentMessage", "plan":
 						models.record(turnID, chatProviderString(item, "model"))
 						before := len(value.messages)
@@ -455,9 +467,9 @@ func (t *historyTranscript) appendBlocks(role string, parts []map[string]any, id
 			t.activity("status", item, turn, stamp, "resolved", map[string]any{"type": kind})
 			a := &t.activities[len(t.activities)-1]
 			a.Title, a.Detail = kind, historyText(part)
-		case "file":
-			if !strings.HasPrefix(chatProviderString(part, "mime"), "image/") {
-				t.activity("file", item, turn, stamp, "done", map[string]any{"filename": part["filename"], "mime": part["mime"]})
+		case "file", "document", "input_file", "inputFile", "local_file", "localFile":
+			if f, ok := t.recordFile(part, item, turn); ok {
+				t.activity("file", item, turn, stamp, "done", map[string]any{"filename": f.ref.Name, "path": f.ref.Path, "mime": part["mime"]})
 			}
 		}
 	}

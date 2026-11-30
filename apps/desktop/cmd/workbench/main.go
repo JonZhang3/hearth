@@ -30,6 +30,7 @@ import (
 )
 
 type desktop struct {
+	historyPreviewDirs          []string
 	visiblePDFs                 []*fileView
 	quitRequest                 *desktopQuitRequest
 	closeOperations             int
@@ -229,6 +230,11 @@ func main() {
 		})
 	})
 	defer d.toasts.Close()
+	defer func() {
+		for _, dir := range d.historyPreviewDirs {
+			_ = os.RemoveAll(dir)
+		}
+	}()
 	detachToasts := d.toasts.Attach()
 	defer detachToasts()
 	d.layout = app.OpenShellLayout(filepath.Join(*root, "shell.json"), func(err error) { log.Print(err) })

@@ -27,7 +27,7 @@ import (
 type chatAttachmentPreview struct {
 	open                    bool
 	dialog                  u.DialogState
-	thread                  string
+	load                    func() ([]byte, error)
 	item                    c.ChatAttachment
 	image                   n.ImageSource
 	zoom, x, y              float32
@@ -55,6 +55,9 @@ type composerAttachmentStrip struct {
 	Images, Files              []c.ChatAttachment
 	PastedTexts                []composerPaste
 	Contexts                   []c.ChatFileContext
+	historyFiles               []c.HistoryFileRequest
+	historyNames               []string
+	historyMessage             string
 	hasContext, hasAttachments bool
 }
 
@@ -118,6 +121,31 @@ func (d *desktop) chatAttachments(ctx *n.Context, view *chatView, thread, conten
 	d.renderChatAttachments(ctx, view, thread, parseAttachmentStrip(content, raw), draft, editable, fallback...)
 }
 
+// Imported Codex rows created before image references were recorded still carry
+// their attachment envelope. Only projected messages have a native session identity.
+func (d *desktop) chatUserAttachments(ctx *n.Context, view *chatView, message c.ChatMessage, fallback []string) {
+	doc := parseAttachmentStrip(message.Content, message.Document)
+	doc.historyNames = message.CodexImageNames
+	if len(fallback) > 0 && len(message.NativeRefs) > 0 {
+		var refs struct{ Provider, SessionID string }
+		if json.Unmarshal(message.NativeRefs, &refs) == nil && refs.Provider == "codex" && refs.SessionID != "" {
+			_, files, _ := core.ParseChatUserAttachments(message.Content)
+			occurrences := map[string]int{}
+			for _, file := range files {
+				if !file.Image && view.snapshot != nil && view.snapshot.ImportedHistory && !view.snapshot.Execution.TranscriptOnly() {
+					doc.historyFiles = append(doc.historyFiles, c.HistoryFileRequest{WorktreeID: view.worktreeID, ThreadID: message.ThreadID, MessageID: message.ID, Occurrence: occurrences[file.Name], HistoryFileRef: c.HistoryFileRef{Name: file.Name, Path: file.Path}})
+					occurrences[file.Name]++
+				}
+				if len(message.CodexImageNames) == 0 && file.Image && len(doc.historyNames) < c.ChatDraftImageLimit {
+					doc.historyNames = append(doc.historyNames, path.Base(strings.ReplaceAll(file.Name, `\`, "/")))
+				}
+			}
+		}
+	}
+	doc.historyMessage = message.ID
+	d.renderChatAttachments(ctx, view, message.ThreadID, doc, false, false, fallback...)
+}
+
 // Imported assistant replies may consist entirely of owned image attachments.
 func (d *desktop) chatAssistantImages(ctx *n.Context, view *chatView, message c.ChatMessage) bool {
 	if message.Role != "assistant" || len(message.Document) == 0 {
@@ -139,6 +167,12 @@ func (d *desktop) renderChatAttachments(ctx *n.Context, view *chatView, thread s
 			annotationImages[a.ImageID] = true
 		}
 	}
+	for _, f := range doc.historyFiles {
+		known[f.Name] = true
+	}
+	for _, name := range doc.historyNames {
+		known[name] = true
+	}
 	for _, item := range doc.Images {
 		known[item.Name] = true
 	}
@@ -152,7 +186,7 @@ func (d *desktop) renderChatAttachments(ctx *n.Context, view *chatView, thread s
 			names = append(names, name)
 		}
 	}
-	if len(doc.Images)+len(doc.Files)+len(doc.Contexts)+len(names)+len(doc.PastedTexts) == 0 {
+	if len(doc.Images)+len(doc.Files)+len(doc.Contexts)+len(names)+len(doc.PastedTexts)+len(doc.historyNames)+len(doc.historyFiles) == 0 {
 		return
 	}
 	strip := n.ScrollHorizontal(ctx).Gap(8).MinWidth(0)
@@ -165,6 +199,9 @@ func (d *desktop) renderChatAttachments(ctx *n.Context, view *chatView, thread s
 		for _, paste := range doc.PastedTexts {
 			d.composerPasteCard(ctx.Key(paste.ID), view, paste, draft && editable)
 		}
+		for _, f := range doc.historyFiles {
+			d.historyFileCard(ctx.Key(f), f)
+		}
 		for _, name := range names {
 			t := d.theme
 			n.Row(ctx.Key(name)).Height(48).MaxWidth(256).Radius(u.RadiusLG).Padding(0, 10).Gap(8).AlignItems(n.Center).
@@ -172,6 +209,19 @@ func (d *desktop) renderChatAttachments(ctx *n.Context, view *chatView, thread s
 				fileicons.Draw(ctx, name, t.Tokens.Dark).Size(16, 16).Shrink(0)
 				n.Text(ctx, name).SingleLine()
 			})
+		}
+		for index, name := range doc.historyNames {
+			if slices.ContainsFunc(doc.Images, func(im c.ChatAttachment) bool { return im.Name == name }) {
+				continue
+			}
+			input := c.CodexHistoryImageRead{WorktreeID: view.worktreeID, ThreadID: thread, MessageID: doc.historyMessage, Index: index}
+			d.chatPreviewImage(ctx.Key(input), view, c.ChatAttachment{Name: name}, false, func() ([]byte, error) {
+				ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+				defer cancel()
+				var data []byte
+				err := d.client.Request(ctx, "chat.history.readCodexImage", input, &data)
+				return data, err
+			}, nil)
 		}
 		for _, item := range doc.Images {
 			if annotationImages[item.ID] {
@@ -418,8 +468,13 @@ func (d *desktop) readChatAttachmentImage(worktree, thread string, item c.ChatAt
 }
 
 func (d *desktop) chatAttachmentImage(ctx *n.Context, view *chatView, thread string, item c.ChatAttachment, draft bool, decoration func(n.Element)) {
+	worktree := view.worktreeID
+	d.chatPreviewImage(ctx, view, item, draft, func() ([]byte, error) { return d.readChatAttachmentImage(worktree, thread, item) }, decoration)
+}
+
+func (d *desktop) chatPreviewImage(ctx *n.Context, view *chatView, item c.ChatAttachment, draft bool, load func() ([]byte, error), decoration func(n.Element)) {
 	t := d.theme
-	card := n.Box(ctx).Key(item.ID).Size(48, 48).Shrink(0)
+	card := n.Box(ctx).Size(48, 48).Shrink(0)
 	type preview struct {
 		image     n.ImageSource
 		requested bool
@@ -427,9 +482,8 @@ func (d *desktop) chatAttachmentImage(ctx *n.Context, view *chatView, thread str
 	state := n.Local(card, "image", func() preview { return preview{} })
 	if !state.requested && d.client != nil {
 		state.requested = true
-		worktree := view.worktreeID
 		go func() {
-			data, err := d.readChatAttachmentImage(worktree, thread, item)
+			data, err := load()
 			if err != nil {
 				return
 			}
@@ -471,11 +525,13 @@ func (d *desktop) chatAttachmentImage(ctx *n.Context, view *chatView, thread str
 		}
 		if frame.Clicked() && state.image != nil {
 			preview := &view.attachmentPreview
-			preview.open, preview.thread, preview.item, preview.image = true, thread, item, state.image
+			preview.open, preview.load, preview.item, preview.image = true, load, item, state.image
 			preview.zoom, preview.x, preview.y = 1, 0, 0
 			preview.dragging, preview.backdropPress = false, false
 		}
-		decoration(card)
+		if decoration != nil {
+			decoration(card)
+		}
 	})
 }
 
@@ -559,8 +615,7 @@ func (d *desktop) chatAttachmentLightbox(ctx *n.Context, view *chatView) {
 		}
 		n.Row(ctx).Absolute().Top(16).Right(16).Gap(8).Children(func() {
 			if iconButton(tr.ChatImagePreviewDownload(), "Download01Icon", false).Background(n.Hex("#fafafa")).Clicked() {
-				thread, item := p.thread, p.item
-				go d.saveChatAttachmentImage(view.worktreeID, thread, item)
+				go d.saveChatAttachmentImage(p.item, p.load)
 			}
 			if iconButton(tr.ChatComposerClose(), "Cancel01Icon", false).Background(n.Hex("#fafafa")).Clicked() {
 				p.open = false
@@ -583,8 +638,8 @@ func (d *desktop) chatAttachmentLightbox(ctx *n.Context, view *chatView) {
 	})
 }
 
-func (d *desktop) saveChatAttachmentImage(worktree, thread string, item c.ChatAttachment) {
-	data, err := d.readChatAttachmentImage(worktree, thread, item)
+func (d *desktop) saveChatAttachmentImage(item c.ChatAttachment, load func() ([]byte, error)) {
+	data, err := load()
 	if err == nil {
 		var destination string
 		destination, err = mygo.Dialog.Save(mygo.SaveDialogOptions{Parent: d.window, DefaultPath: item.Name})

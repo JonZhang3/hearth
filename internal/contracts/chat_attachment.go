@@ -29,6 +29,14 @@ type ChatAttachment struct {
 	SizeBytes int    `json:"sizeBytes"`
 }
 
+// CodexHistoryImageRead identifies a projected user message, never a client-supplied path.
+type CodexHistoryImageRead struct {
+	WorktreeID string `json:"worktreeId"`
+	ThreadID   string `json:"threadId"`
+	MessageID  string `json:"messageId"`
+	Index      int    `json:"index"`
+}
+
 type ChatImageReadInput struct {
 	ThreadID   string         `json:"threadId"`
 	WorktreeID string         `json:"worktreeId,omitempty"`
@@ -59,4 +67,28 @@ type ChatComposerMCPServer struct {
 	Name   string `json:"name"`
 	Status string `json:"status"`
 	Error  string `json:"error,omitempty"`
+}
+
+// HistoryFileRef locates a file in a Provider transcript without retaining its bytes.
+type HistoryFileRef struct {
+	Rollout bool   `json:"rollout,omitempty"`
+	Turn    string `json:"turn"`
+	Item    string `json:"item"`
+	Name    string `json:"name"`
+	Path    string `json:"path,omitempty"`
+}
+
+type HistoryFileRequest struct {
+	WorktreeID string `json:"worktreeId"`
+	ThreadID   string `json:"threadId"`
+	MessageID  string `json:"messageId,omitempty"`
+	HistoryFileRef
+	Occurrence int `json:"occurrence,omitempty"`
+}
+
+type HistoryFileContent struct {
+	// OriginalUnavailable marks an unverified legacy path after the source rollout disappeared.
+	OriginalUnavailable bool   `json:"originalUnavailable,omitempty"`
+	Data                []byte `json:"data"`
+	Path                string `json:"path,omitempty"`
 }

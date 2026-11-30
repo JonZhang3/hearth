@@ -65,6 +65,12 @@ type chatCloseState struct {
 	failure                 error
 }
 type chatView struct {
+	historyFileList struct {
+		thread                string
+		open, loading, loaded bool
+		files                 []c.HistoryFileRef
+		list                  n.ListState
+	}
 	// unbound marks the Composer shown before any Project exists: it has no
 	// Thread, and its configuration chooses what a new Chat starts with.
 	unbound bool
