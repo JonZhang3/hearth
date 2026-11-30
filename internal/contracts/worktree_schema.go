@@ -70,6 +70,9 @@ func ParseWorktreeSession(data []byte) (*WorktreeSession, error) {
 		o.fields["viewId"] = o.fields["worktreeId"]
 	}
 	s := &WorktreeSession{SchemaVersion: int(o.number("schemaVersion", 1, 1, true)), WorktreeID: o.text("worktreeId", 1, -1), ViewID: o.text("viewId", 1, -1), ActiveTabID: o.nullableText("activeTabId", 1, -1), FocusedGroupID: o.text("focusedGroupId", 1, -1), UpdatedAt: o.dateTime("updatedAt"), Tabs: []WorktreeTab{}, TabGroups: []WorktreeTabGroup{}}
+	if raw, ok := o.fields["sideChatOpenedAt"]; ok {
+		o.accept("sideChatOpenedAt", json.Unmarshal(raw, &s.SideChatOpenedAt))
+	}
 	for i, raw := range o.array("tabs", 0, -1) {
 		tab, err := ParseWorktreeTab(raw)
 		o.acceptIndex("tabs", i, err)

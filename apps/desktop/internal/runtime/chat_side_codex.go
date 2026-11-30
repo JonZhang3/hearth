@@ -24,18 +24,18 @@ func (service *ChatService) createCodexSideChat(ctx context.Context, parent c.Ch
 		return nil, err
 	}
 	defer host.release()
-	source, err := service.openCodexThread(ctx, host, launch, codex.ThreadOptions{CWD: cwd, ResumeID: native.ResumeCursor.ThreadID, RuntimeMode: parent.RuntimeMode, Selection: native.ModelSelection})
+	source, err := service.openCodexThread(ctx, host, launch, parent, codex.ThreadOptions{CWD: cwd, ResumeID: native.ResumeCursor.ThreadID, RuntimeMode: parent.RuntimeMode, Selection: native.ModelSelection})
 	if err != nil {
 		return nil, err
 	}
 	// The fork keeps its parent's agent tools but gets its own MCP bindings,
 	// released with it rather than with the parent.
-	mcp, err := service.prepareCodexThreadMCP(ctx, launch, cwd)
+	mcp, err := service.prepareCodexThreadMCP(ctx, launch, cwd, c.ChatThread{ID: id, CreatedBy: c.ChatCreatedBySide, ParentThreadID: &parent.ID})
 	if err != nil {
 		return nil, err
 	}
 	client := host.host.Client()
-	forked, err := client.ForkSide(ctx, codex.SideForkOptions{ThreadID: source.Thread.ID, CWD: cwd, RuntimeMode: parent.RuntimeMode, Selection: native.ModelSelection, Config: codexThreadConfig(mcp), Policy: sideChatPolicy, Boundary: sideChatBoundary})
+	forked, err := client.ForkSide(ctx, codex.SideForkOptions{ThreadID: source.Thread.ID, CWD: cwd, RuntimeMode: parent.RuntimeMode, Selection: native.ModelSelection, Config: codexThreadConfig(mcp), Policy: sideChatBoundary + "\n\n" + sideReadInstruction(parent.ID), Boundary: "Side chat begins here (main-chat reference: read_thread, threadId `" + parent.ID + "`)."})
 	if err != nil {
 		mcp.cleanup()
 		return nil, err

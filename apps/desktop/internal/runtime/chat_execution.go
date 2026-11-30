@@ -218,6 +218,19 @@ func (service *ChatService) StartTurn(input c.ChatSendInput) (*c.ChatTurnStartRe
 		} else if !queued {
 			thread.PendingPlanRequest = nil
 		}
+		if thread.SideMode == c.ChatSideModeReadOnly && thread.ParentThreadID != nil {
+			parent, err := service.storage.chatThreadLocked(*thread.ParentThreadID)
+			if err != nil {
+				return err
+			}
+			thread.ModelID = parent.ModelID
+			thread.ModelOptions = parent.ModelOptions
+		}
+		if thread.IsSideChat() {
+			if err := service.storage.captureSideReferenceLocked(thread, input); err != nil {
+				return fmt.Errorf("Prepare main chat reference; retry the message: %w", err)
+			}
+		}
 		submission := c.ChatComposerSubmission{CommandID: input.CommandID, MessageID: input.MessageID, ThreadID: thread.ID, Status: "preparing", Content: input.Content, Document: input.Document, CreatedAt: input.CreatedAt, WasQueued: queued}
 		if queued {
 			submission.Status = "queued"
@@ -431,6 +444,12 @@ func (service *ChatService) runTurn(ctx context.Context, execution *chatExecutio
 	defer service.releaseExecution(thread.ID, execution)
 	var client *codex.Client
 	finish := func(err error) { service.finishExecution(execution, thread.ID, err) }
+	if thread.IsSideChat() {
+		if err := service.storage.checkSideReference(thread, execution.input.CommandID); err != nil {
+			finish(fmt.Errorf("Read main chat reference: %w", err))
+			return
+		}
+	}
 	target, err := service.resolveChatLaunch(thread)
 	if err != nil {
 		finish(err)
@@ -495,7 +514,7 @@ func (service *ChatService) runTurn(ctx context.Context, execution *chatExecutio
 	defer host.release()
 	execution.timing.mark("launch")
 	client = host.host.Client()
-	opened, err := service.openCodexThread(ctx, host, launch, codex.ThreadOptions{CWD: worktree.Path, ResumeID: resume, RuntimeMode: thread.RuntimeMode, Selection: selection})
+	opened, err := service.openCodexThread(ctx, host, launch, thread, codex.ThreadOptions{CWD: worktree.Path, ResumeID: resume, RuntimeMode: thread.RuntimeMode, Selection: selection})
 	if err != nil {
 		finish(err)
 		return

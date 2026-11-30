@@ -11,6 +11,7 @@ import (
 type piProcess struct {
 	*lineProcess
 	session string
+	side    bool
 }
 
 // piLaunchFingerprint covers what a Pi process reads at launch.
@@ -23,13 +24,13 @@ func (service *ChatService) piLaunchFingerprint(config c.ProviderInstanceConfig,
 
 // startPiProcess launches Pi in RPC mode on a session file, or a new session.
 func (service *ChatService) startPiProcess(ctx context.Context, thread c.ChatThread, config c.ProviderInstanceConfig, cwd string, env map[string]string, session string) (*piProcess, error) {
-	launch, err := service.prepareAgentLaunch(ctx, config, cwd, env, config.LaunchArgs, thread.ID)
+	launch, err := service.prepareAgentLaunch(ctx, config, cwd, env, config.LaunchArgs, thread)
 	if err != nil {
 		return nil, err
 	}
 	args := append(append([]string{}, launch.arguments...), "--mode", "rpc")
 	if thread.IsSideChat() {
-		args = append(args, "--append-system-prompt", sideChatPolicy)
+		args = append(args, "--append-system-prompt", sideChatBoundary+"\n\n"+sideReadInstruction(*thread.ParentThreadID))
 	}
 	if session != "" {
 		args = append(args, "--session", session)
@@ -38,7 +39,7 @@ func (service *ChatService) startPiProcess(ctx context.Context, thread c.ChatThr
 	if err != nil {
 		return nil, err
 	}
-	return &piProcess{lineProcess: base, session: session}, nil
+	return &piProcess{lineProcess: base, session: session, side: thread.IsSideChat()}, nil
 }
 
 func (service *ChatService) prewarmPi(thread c.ChatThread, target *chatLaunchTarget) {

@@ -774,6 +774,17 @@ func (s *SQLiteStorage) mutateChat(id string, mutate func(*c.ChatThread, *chatWr
 		}
 		thread.UpdatedAt = chatNow()
 		sequence, err := s.writeChatThreadLocked(thread, "thread.updated")
+		if err == nil && thread.IsSideChat() && thread.Status != "running" {
+			// The timeline no longer needs settled references. Queued and
+			// recoverable submissions still own their original cutoff.
+			_, err = s.conn.ExecContext(context.Background(), `DELETE FROM chat_side_references
+			WHERE thread_id=? AND coalesce(retry_revision,-1)<>? AND command_id NOT IN (
+ SELECT json_extract(value,'$.commandId') FROM chat_threads,json_each(snapshot_json,'$.messageQueue.items') WHERE thread_id=?
+ ) AND command_id NOT IN (
+			 SELECT command_id FROM chat_composer_submissions WHERE thread_id=? AND
+			 (json_extract(snapshot_json,'$.status')='queued' OR json_extract(snapshot_json,'$.recovery')='pending'))`,
+				id, thread.DraftRevision, id, id)
+		}
 		if err == nil && write.CommandID != "" {
 			_, err = s.conn.ExecContext(context.Background(), `INSERT INTO chat_command_receipts(command_id,thread_id,result_sequence,accepted_at) VALUES(?,?,?,?)`, write.CommandID, id, sequence, thread.UpdatedAt)
 		}

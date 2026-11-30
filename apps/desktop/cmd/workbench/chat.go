@@ -122,6 +122,8 @@ type chatView struct {
 	reloadTimer                *time.Timer // Throttles full reloads while a Turn streams.
 	prewarmedAt                time.Time   // Last Provider warm-up request for this draft.
 	sideChatsCollapsed         bool
+	sideChatList               n.ListState
+	sideChatOrder              sideChatOrder
 	detailsHidden, detailsWide bool
 	detailsLayoutReady         bool
 	detailsCompactOpen         bool
@@ -274,6 +276,17 @@ func (d *desktop) acceptChat(view *chatView, snapshot *c.ChatThreadSnapshot) {
 		}
 	}
 	view.history.retainRolledRows(view.snapshot, snapshot)
+	if len(snapshot.SideChats) > 0 {
+		if d.chat.side.seen == nil {
+			d.chat.side.seen = map[string]int{}
+		}
+		for _, side := range snapshot.SideChats {
+			if _, seen := d.chat.side.seen[side.ThreadID]; !seen {
+				d.chat.side.seen[side.ThreadID] = side.MessageCount
+			}
+		}
+	}
+	view.sideChatOrder = sideChatOrder{}
 	view.snapshot = snapshot
 	view.projection = chatTimelineProjection{}
 	if len(view.questions) > 0 {

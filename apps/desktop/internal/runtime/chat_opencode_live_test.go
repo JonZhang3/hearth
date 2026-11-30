@@ -126,7 +126,7 @@ func TestOpenCodeLiveConcurrentTurns(t *testing.T) {
 		seedSQLiteThread(t, db, "work", id, map[string]any{"status": "running", "latestTurn": map[string]any{"turnId": id, "state": "running", "requestedAt": chatNow()}})
 		seedSQLiteThread(t, db, "work", id+"-child", map[string]any{"createdBy": "agent", "parentThreadId": id})
 		turnCtx, cancel := context.WithCancel(ctx)
-		launch, err := s.prepareAgentLaunch(turnCtx, cfg, dir, env, nil, id)
+		launch, err := s.prepareAgentLaunch(turnCtx, cfg, dir, env, nil, c.ChatThread{ID: id})
 		if err != nil {
 			t.Fatal(err)
 		}

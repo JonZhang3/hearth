@@ -699,8 +699,17 @@ func (t Translator) ChatShowLess() string {
 func (t Translator) ChatSideAskInSide() string {
 	return catalog.Format(t.Locale, "chat.side.askInSide", map[string]any{})
 }
+func (t Translator) ChatSideBackToList() string {
+	return catalog.Format(t.Locale, "chat.side.backToList", map[string]any{})
+}
+func (t Translator) ChatSideDeletePermanently() string {
+	return catalog.Format(t.Locale, "chat.side.deletePermanently", map[string]any{})
+}
 func (t Translator) ChatSideEmpty() string {
 	return catalog.Format(t.Locale, "chat.side.empty", map[string]any{})
+}
+func (t Translator) ChatSideEmptyList() string {
+	return catalog.Format(t.Locale, "chat.side.emptyList", map[string]any{})
 }
 func (t Translator) ChatSideListTitle() string {
 	return catalog.Format(t.Locale, "chat.side.listTitle", map[string]any{})
@@ -717,12 +726,6 @@ func (t Translator) ChatSideNumberedTitle(index string) string {
 func (t Translator) ChatSideParentRunning() string {
 	return catalog.Format(t.Locale, "chat.side.parentRunning", map[string]any{})
 }
-func (t Translator) ChatSideQuestionOnly() string {
-	return catalog.Format(t.Locale, "chat.side.questionOnly", map[string]any{})
-}
-func (t Translator) ChatSideRecentlyClosed() string {
-	return catalog.Format(t.Locale, "chat.side.recentlyClosed", map[string]any{})
-}
 func (t Translator) ChatSideStarting() string {
 	return catalog.Format(t.Locale, "chat.side.starting", map[string]any{})
 }
@@ -731,6 +734,9 @@ func (t Translator) ChatSideTitle() string {
 }
 func (t Translator) ChatSideUnread() string {
 	return catalog.Format(t.Locale, "chat.side.unread", map[string]any{})
+}
+func (t Translator) ChatSideViewMore() string {
+	return catalog.Format(t.Locale, "chat.side.viewMore", map[string]any{})
 }
 func (t Translator) ChatStop() string { return catalog.Format(t.Locale, "chat.stop", map[string]any{}) }
 func (t Translator) ChatStopAndClose() string {
@@ -1596,6 +1602,9 @@ func (t Translator) CommonPleaseWait() string {
 }
 func (t Translator) CommonRefresh() string {
 	return catalog.Format(t.Locale, "common.refresh", map[string]any{})
+}
+func (t Translator) CommonSave() string {
+	return catalog.Format(t.Locale, "common.save", map[string]any{})
 }
 func (t Translator) DetachedCloseWindow() string {
 	return catalog.Format(t.Locale, "detached.closeWindow", map[string]any{})
@@ -2703,6 +2712,12 @@ func (t Translator) NavigationRemovedAnnouncement(title string) string {
 }
 func (t Translator) NavigationRenameAgent() string {
 	return catalog.Format(t.Locale, "navigation.renameAgent", map[string]any{})
+}
+func (t Translator) NavigationRenameChat() string {
+	return catalog.Format(t.Locale, "navigation.renameChat", map[string]any{})
+}
+func (t Translator) NavigationRenameChatDescription() string {
+	return catalog.Format(t.Locale, "navigation.renameChatDescription", map[string]any{})
 }
 func (t Translator) NavigationRenameWorktree() string {
 	return catalog.Format(t.Locale, "navigation.renameWorktree", map[string]any{})

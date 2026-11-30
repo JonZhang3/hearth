@@ -9,6 +9,36 @@ import (
 	c "github.com/JonZhang3/hearth/internal/contracts"
 )
 
+// Restoring a legacy layout must keep the selected child's identity: a draft
+// entered after restart belongs to that child even when another Tab had focus.
+func TestWorktreeRestoresSelectedSideChat(t *testing.T) {
+	s := worktreeFixture(t)
+	for _, id := range []string{"first", "second"} {
+		tab := &c.SideChatTab{WorktreeTabBase: c.WorktreeTabBase{ID: id, Kind: "side-chat", Title: id, Status: "ready", CreatedAt: s.UpdatedAt}, WorktreeID: s.WorktreeID, ParentThreadID: "parent", ThreadID: "thread-" + id}
+		next, err := InsertWorktreeSidebarTab(s, tab)
+		s = requireWorktree(t, next, err)
+	}
+	next, err := InsertWorktreeTab(s, fileFixture("editor"), "")
+	s = requireWorktree(t, next, err)
+	raw, err := json.Marshal(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restored, err := NormalizeWorktreeSession(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(restored.Sidebar.TabIDs) != 1 || stringValue(restored.Sidebar.ActiveTabID) != "second" || stringValue(restored.ActiveTabID) != "editor" {
+		t.Fatalf("restoring the side chat changed the active resource: %+v", restored)
+	}
+	for _, tab := range restored.Tabs {
+		if side, ok := tab.(*c.SideChatTab); ok && side.ThreadID == "thread-second" && side.ParentThreadID == "parent" {
+			return
+		}
+	}
+	t.Fatal("the selected side chat lost its owner or conversation")
+}
+
 // Obsolete editor fields must not convert a restored Diff into a file tab
 // or prevent the worktree from opening, even if those fields are malformed.
 func TestWorktreeRestoresDiffAsReadOnly(t *testing.T) {

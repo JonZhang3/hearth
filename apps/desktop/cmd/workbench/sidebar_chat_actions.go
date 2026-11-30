@@ -34,38 +34,50 @@ type sidebarChatDeparture struct {
 }
 
 func (d *desktop) sidebarChatMenu(ctx *n.Context, anchor n.Element, item c.WorktreeAgentSummary, bounds n.Rect, archive bool) {
+	d.chatRowMenu(ctx, anchor, item, &bounds, archive, item.Key(), true)
+}
+
+func (d *desktop) chatRowMenu(ctx *n.Context, anchor n.Element, item c.WorktreeAgentSummary, bounds *n.Rect, archive bool, key string, showClose bool) {
 	s, t, tr := &d.sidebarChatActions, d.theme, d.tr
 	if s.menus == nil {
 		s.menus = map[string]*u.ContextMenuState{}
 	}
-	key := item.Key()
 	if s.menus[key] == nil {
 		s.menus[key] = &u.ContextMenuState{}
 	}
 	busy := d.sidebarAgentActionPending(item)
 	canArchive := item.CanArchive != nil && *item.CanArchive
-	actions := []u.ContextMenuAction{}
-	if !item.ReadOnly {
-		actions = append(actions, u.ContextMenuAction{ID: "rename", Label: tr.NavigationRenameAgent(), Icon: "PencilEdit01Icon", Disabled: busy})
-	}
-	if item.Kind == "chat" && !item.ReadOnly {
-		actions = append(actions, u.ContextMenuAction{ID: "archive", Label: tr.NavigationArchiveChat(), Icon: "Archive02Icon", Disabled: busy || !canArchive})
-		actions = append(actions, u.ContextMenuAction{})
-		actions = append(actions, u.ContextMenuAction{ID: "remove", Label: tr.NavigationRemoveChat(), Icon: "Delete02Icon", Disabled: busy})
-	} else if !item.ReadOnly {
-		actions = append(actions, u.ContextMenuAction{})
-	}
-	actions = append(actions, u.ContextMenuAction{ID: "close", Label: tr.CommonClose(), Icon: "Cancel01Icon", Disabled: busy || item.TabID == nil})
-	action := t.SecondaryContextMenu(ctx, s.menus[key], anchor, actions)
+	action := t.SecondaryContextMenuDynamic(ctx, s.menus[key], anchor, func(bool) []u.ContextMenuAction {
+		actions := []u.ContextMenuAction{}
+		if !item.ReadOnly {
+			actions = append(actions, u.ContextMenuAction{ID: "rename", Label: tr.NavigationRenameAgent(), Icon: "PencilEdit01Icon", Disabled: busy})
+		}
+		if item.Kind == "chat" && !item.ReadOnly {
+			actions = append(actions, u.ContextMenuAction{ID: "archive", Label: tr.NavigationArchiveChat(), Icon: "Archive02Icon", Disabled: busy || !canArchive})
+			actions = append(actions, u.ContextMenuAction{})
+			actions = append(actions, u.ContextMenuAction{ID: "remove", Label: tr.NavigationRemoveChat(), Icon: "Delete02Icon", Disabled: busy})
+		} else if showClose && !item.ReadOnly {
+			actions = append(actions, u.ContextMenuAction{})
+		}
+		if showClose {
+			actions = append(actions, u.ContextMenuAction{ID: "close", Label: tr.CommonClose(), Icon: "Cancel01Icon", Disabled: busy || item.TabID == nil})
+		}
+		return actions
+	})
 	if archive && canArchive && !busy {
 		action = "archive"
 	}
+	d.applyChatMenuAction(ctx, item, action, bounds)
+}
+
+func (d *desktop) applyChatMenuAction(ctx *n.Context, item c.WorktreeAgentSummary, action string, bounds *n.Rect) {
+	s := &d.sidebarChatActions
 	switch action {
 	case "rename":
 		s.rename, s.title, s.err, s.renameOpen = item, item.Title, nil, true
 	case "archive", "remove":
 		reduced := ctx.Preferences().ReduceMotion
-		d.endingChatTerminals(item.WorktreeID, item.ThreadID, func() { d.runSidebarChatAction(item, action, "", bounds, reduced) })
+		d.endingChatTerminals(item.WorktreeID, item.ThreadID, func() { d.runSidebarChatActionThen(item, action, "", bounds, reduced, nil) })
 	case "close":
 		if item.Kind == "terminal" {
 			d.closeTerminalTab(item.WorktreeID, *item.TabID, false)
@@ -87,12 +99,12 @@ func (d *desktop) sidebarAgentActionPending(item c.WorktreeAgentSummary) bool {
 }
 
 func (d *desktop) runSidebarChatAction(item c.WorktreeAgentSummary, action, title string, bounds n.Rect, reduced bool) {
-	d.runSidebarChatActionThen(item, action, title, bounds, reduced, nil)
+	d.runSidebarChatActionThen(item, action, title, &bounds, reduced, nil)
 }
 
 // runSidebarChatActionThen runs a Chat action and, when set, calls done on the
 // UI thread after the action's own completion handling.
-func (d *desktop) runSidebarChatActionThen(item c.WorktreeAgentSummary, action, title string, bounds n.Rect, reduced bool, done func(error)) {
+func (d *desktop) runSidebarChatActionThen(item c.WorktreeAgentSummary, action, title string, bounds *n.Rect, reduced bool, done func(error)) {
 	s := &d.sidebarChatActions
 	if d.sidebarAgentActionPending(item) {
 		return
@@ -105,8 +117,8 @@ func (d *desktop) runSidebarChatActionThen(item c.WorktreeAgentSummary, action, 
 		action = "archive"
 	}
 	var fx *sidebarChatDeparture
-	if action == "archive" || action == "remove" {
-		fx = &sidebarChatDeparture{item: item, kind: action, title: item.Title, rect: bounds, began: time.Now(), reduced: reduced}
+	if bounds != nil && (action == "archive" || action == "remove") {
+		fx = &sidebarChatDeparture{item: item, kind: action, title: item.Title, rect: *bounds, began: time.Now(), reduced: reduced}
 		if session := d.data.Session; session != nil && session.WorktreeID == item.WorktreeID && item.TabID != nil {
 			fx.selected = session.ActiveTabID != nil && *session.ActiveTabID == *item.TabID
 		}
@@ -191,21 +203,39 @@ func (d *desktop) sidebarChatDialogs(ctx *n.Context) {
 	for _, menu := range s.menus {
 		t.ContextMenuExit(ctx, menu)
 	}
-	t.DialogContent(ctx, &s.dialog, &s.renameOpen, u.DialogOptions{Title: tr.NavigationRenameAgent(), CloseLabel: tr.CommonClose(), AllowDismiss: func(u.DialogDismissReason) bool { return !s.saving }}, func(n.Element) {
-		t.DialogTitle(ctx, tr.NavigationRenameAgent())
-		limit := 160
-		if s.rename.Kind == "terminal" {
-			limit = 80
+	chat := s.rename.Kind == "chat"
+	opts := u.DialogOptions{Title: tr.NavigationRenameAgent(), CloseLabel: tr.CommonClose(), AllowDismiss: func(u.DialogDismissReason) bool { return !s.saving }}
+	if chat {
+		opts.Title = tr.NavigationRenameChat()
+		opts.Description = tr.NavigationRenameChatDescription()
+	}
+	t.DialogContent(ctx, &s.dialog, &s.renameOpen, opts, func(n.Element) {
+		limit := 80
+		if chat {
+			t.DialogHeader(ctx).Children(func() {
+				t.DialogTitle(ctx, opts.Title)
+				t.DialogDescription(ctx, opts.Description)
+			})
+			limit = 160
+		} else {
+			t.DialogTitle(ctx, opts.Title)
 		}
 		input := t.Input(ctx, &s.title, u.FieldOptions{Label: tr.NavigationAgentTitle()}).MaxLength(limit)
+
 		if s.err != nil {
 			t.FieldError(ctx, tr.UserError(s.err, "userErrors.chat"))
 		}
 		save := false
+		disabled := s.saving || d.sidebarAgentActionPending(s.rename) || strings.TrimSpace(s.title) == ""
 		t.DialogFooter(ctx).Children(func() {
-			save = t.Button(ctx, u.ButtonOptions{Label: tr.NavigationRenameAgent(), Disabled: s.saving || d.sidebarAgentActionPending(s.rename) || strings.TrimSpace(s.title) == ""}).Clicked()
+			label := tr.NavigationRenameAgent()
+			if chat {
+				t.DialogClose(ctx, &s.renameOpen, opts, u.ButtonOptions{Label: tr.CommonCancel(), Variant: u.ButtonOutline, Disabled: s.saving})
+				label = tr.CommonSave()
+			}
+			save = t.Button(ctx, u.ButtonOptions{Label: label, Disabled: disabled}).Clicked()
 		})
-		if (save || input.Submitted()) && !d.sidebarAgentActionPending(s.rename) && strings.TrimSpace(s.title) != "" {
+		if (save || input.Submitted()) && !disabled && s.renameOpen {
 			if s.rename.Kind == "terminal" {
 				d.renameSidebarTerminal(s.rename, s.title)
 				s.renameOpen = false

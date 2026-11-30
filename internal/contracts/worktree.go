@@ -44,8 +44,7 @@ type SubagentTab struct {
 	AgentID        string `json:"agentId"`
 }
 
-// SideChatTab presents one side chat of ParentThreadID in the right Sidebar
-// of the parent's view. Closing the Tab keeps the side chat.
+// SideChatTab belongs to the parent. An empty ThreadID presents its list.
 type SideChatTab struct {
 	WorktreeTabBase
 	WorktreeID     string `json:"worktreeId"`
@@ -259,17 +258,18 @@ func (s *WorktreeSession) TerminalViewTab() (string, bool) {
 // and draft. A Terminal Tab belongs to the one view that opened it and ends
 // with that view.
 type WorktreeSession struct {
-	SchemaVersion  int                        `json:"schemaVersion"`
-	WorktreeID     string                     `json:"worktreeId"`
-	ViewID         string                     `json:"viewId"`
-	Tabs           []WorktreeTab              `json:"tabs"`
-	ActiveTabID    *string                    `json:"activeTabId"`
-	Browser        WorktreeBrowserState       `json:"browser"`
-	Sidebar        WorktreeSidebarState       `json:"sidebar"`
-	TabGroups      []WorktreeTabGroup         `json:"tabGroups"`
-	MainLayout     WorktreeTabGroupLayoutNode `json:"mainLayout"`
-	FocusedGroupID string                     `json:"focusedGroupId"`
-	UpdatedAt      string                     `json:"updatedAt"`
+	SideChatOpenedAt map[string]string          `json:"sideChatOpenedAt,omitempty"`
+	SchemaVersion    int                        `json:"schemaVersion"`
+	WorktreeID       string                     `json:"worktreeId"`
+	ViewID           string                     `json:"viewId"`
+	Tabs             []WorktreeTab              `json:"tabs"`
+	ActiveTabID      *string                    `json:"activeTabId"`
+	Browser          WorktreeBrowserState       `json:"browser"`
+	Sidebar          WorktreeSidebarState       `json:"sidebar"`
+	TabGroups        []WorktreeTabGroup         `json:"tabGroups"`
+	MainLayout       WorktreeTabGroupLayoutNode `json:"mainLayout"`
+	FocusedGroupID   string                     `json:"focusedGroupId"`
+	UpdatedAt        string                     `json:"updatedAt"`
 	// SharedTabIDs lists this view's File Tabs that another view also shows.
 	// Runtime reports it on every read and never stores it; closing a shared
 	// Tab only takes it out of this view. A Terminal is never shared.

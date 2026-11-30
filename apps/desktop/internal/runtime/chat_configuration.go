@@ -86,6 +86,9 @@ func (service *ChatService) updateConfiguration(ctx context.Context, input c.Cha
 		return nil, err
 	}
 	err = service.storage.mutateChat(input.ThreadID, func(thread *c.ChatThread, write *chatWrite) error {
+		if thread.SideMode == c.ChatSideModeReadOnly {
+			return errors.New("This side chat uses its parent’s model and read-only permissions")
+		}
 		binding, err := service.storage.resolveWorktreeBindingLocked(thread.WorktreeID)
 		if err != nil {
 			return err

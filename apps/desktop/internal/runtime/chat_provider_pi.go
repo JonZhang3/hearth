@@ -29,7 +29,7 @@ func (p *chatProviderTurn) runPi(parent context.Context) (result error) {
 	// A kept process of this session serves the turn; each turn still reads
 	// the session state and selects its model before prompting.
 	process, _ := p.service.providerProcesses.checkout(ctx, p.thread.ID, fingerprint).(*piProcess)
-	if process != nil && process.session != p.resume {
+	if process != nil && (process.session != p.resume || process.side != p.thread.IsSideChat()) {
 		go process.close()
 		process = nil
 	}

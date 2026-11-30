@@ -6,8 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-
-	c "github.com/JonZhang3/hearth/internal/contracts"
+	"time"
 )
 
 func (p *chatProviderTurn) runClaude(parent context.Context) error {
@@ -18,9 +17,6 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 		return err
 	}
 	claudeLaunchEnvironment(p.env)
-	if p.thread.IsSideChat() && p.thread.SideMode == c.ChatSideModeQuestion {
-		return p.answerSideQuestion(ctx)
-	}
 	fingerprint := p.service.claudeLaunchFingerprint(p.config, p.worktree, p.env, p.home)
 	// A fork starts from its own launch arguments; otherwise a kept process of
 	// this session serves the turn after switching model and permission mode.
@@ -36,17 +32,15 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 	}
 	if process != nil {
 		p.execution.timing.mark("reuse")
-	} else if p.thread.IsSideChat() && p.claudeFork != nil {
-		// Like Claude Desktop, a side chat whose own session cannot start
-		// still answers questions, without tools.
-		if process, err = p.startClaudeSideFork(ctx, mode); errors.Is(err, errSideForkUnavailable) {
-			return p.fallBackToSideQuestions(ctx, err)
-		} else if err != nil {
-			return err
-		}
-		p.execution.timing.mark("launch")
 	} else {
-		if process, err = p.service.startClaudeProcess(ctx, p.thread, p.config, p.worktree, p.env, p.selection.Model, mode, claudeResumeArgs(p.claudeFork, p.resume)); err != nil {
+		launch := ctx
+		if p.thread.IsSideChat() {
+			var cancelLaunch context.CancelFunc
+			launch, cancelLaunch = context.WithTimeout(ctx, 45*time.Second)
+			defer cancelLaunch()
+		}
+		process, err = p.service.startClaudeProcess(launch, p.thread, p.config, p.worktree, p.env, p.selection.Model, mode, claudeResumeArgs(p.claudeFork, p.resume))
+		if err != nil {
 			return err
 		}
 		p.execution.timing.mark("launch")
@@ -54,13 +48,17 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 	// Only a turn that settles cleanly hands the process back for reuse,
 	// bound to the session it now holds.
 	defer func() {
-		file := claudeSessionFile(p.env, p.home, p.worktree, p.boundSessionID)
-		if p.settled && ctx.Err() == nil && p.boundSessionID != "" && file != "" {
-			process.sessionID = p.boundSessionID
-			p.keep(process, fingerprint, file)
-		} else {
+		if !p.settled || ctx.Err() != nil || p.boundSessionID == "" {
 			go process.close()
+			return
 		}
+		file := claudeSessionFile(p.env, p.home, p.worktree, p.boundSessionID)
+		if file == "" {
+			go process.close()
+			return
+		}
+		process.sessionID = p.boundSessionID
+		p.keep(process, fingerprint, file)
 	}()
 	abort := context.AfterFunc(ctx, func() { go process.close() })
 	defer abort()
@@ -132,6 +130,11 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 				if p.resume != "" && sessionID != p.resume {
 					return errors.New("Claude returned an unrelated session")
 				}
+				if p.thread.IsSideChat() {
+					if err := validateClaudeSideSession(event, p.thread.ID); err != nil {
+						return err
+					}
+				}
 				err = p.bind(sessionID, sessionID)
 			}
 		case "stream_event":
@@ -178,6 +181,9 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 						}
 					} else {
 						toolCalls[id] = item
+						if p.thread.IsSideChat() {
+							err = p.emit("item/started", map[string]any{"item": map[string]any{"id": id, "type": "tool", "command": item["name"], "input": item["input"]}}, "")
+						}
 					}
 				case "text":
 					err = p.emit("item/completed", map[string]any{"item": map[string]string{"id": fmt.Sprintf("%s:%d", chatProviderString(msg, "id"), i), "type": "agentMessage", "text": chatProviderString(item, "text")}}, "")
@@ -201,6 +207,18 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 			for _, value := range content {
 				item, _ := value.(map[string]any)
 				id := chatProviderString(item, "tool_use_id")
+				if p.thread.IsSideChat() && chatProviderString(item, "type") == "tool_result" && toolCalls[id] != nil && !projectedTools[id] {
+					tool := toolCalls[id]
+					status := "done"
+					if item["is_error"] == true {
+						status = "failed"
+					}
+					err = p.emit("item/completed", map[string]any{"item": map[string]any{"id": id, "type": "tool", "command": tool["name"], "input": tool["input"], "result": item["content"], "status": status}}, "")
+					if err != nil {
+						return err
+					}
+					projectedTools[id] = true
+				}
 				if chatProviderString(item, "type") != "tool_result" || item["is_error"] == true || projectedTools[id] {
 					continue
 				}
@@ -227,6 +245,15 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 				break
 			}
 			input := chatProviderObject(request, "input")
+			if p.thread.IsSideChat() {
+				name := chatProviderString(request, "tool_name")
+				if claudeSideToolAllowed(name, p.thread.ID, p.worktree, input) {
+					err = controls(id, map[string]any{"behavior": "allow", "updatedInput": input})
+				} else {
+					err = controls(id, map[string]any{"behavior": "deny", "message": "This side chat only permits read-only worktree inspection and reading its main chat."})
+				}
+				break
+			}
 			switch chatProviderString(request, "tool_name") {
 			case "ExitPlanMode":
 				text := chatProviderString(input, "plan")
@@ -259,6 +286,12 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 			}
 		case "result":
 			if event["is_error"] == true || chatProviderString(event, "subtype") != "success" {
+				if reason := chatProviderString(event, "result"); reason != "" {
+					return fmt.Errorf("Claude Code: %s", reason)
+				}
+				if details, ok := event["errors"].([]any); ok && len(details) > 0 {
+					return fmt.Errorf("Claude Code: %v", details)
+				}
 				return errors.New("Claude Code could not complete the response")
 			}
 			if u := chatProviderObject(chatProviderObject(event, "modelUsage"), p.selection.Model); u != nil && lastUsage >= 0 {
@@ -266,16 +299,8 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 					return err
 				}
 			}
-			if lastAssistant != "" && p.boundSessionID != "" {
-				session, err := p.service.storage.readChatNativeSession(p.thread.ID)
-				if err != nil {
-					return err
-				}
-				if session == nil || session.ResumeCursor == nil || session.ResumeCursor.ThreadID != p.boundSessionID {
-					return errors.New("Claude session changed before completion")
-				}
-				session.LastAssistantUUID = lastAssistant
-				if err := p.service.storage.writeChatNativeSession(session); err != nil {
+			if !p.thread.IsSideChat() && lastAssistant != "" && p.boundSessionID != "" {
+				if err := p.service.storage.recordClaudeHistoryBoundary(ctx, p.thread.ID, p.boundSessionID, lastAssistant); err != nil {
 					return err
 				}
 			}

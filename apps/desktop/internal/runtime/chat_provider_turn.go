@@ -83,6 +83,9 @@ func (p *chatProviderTurn) bind(cursor, sessionID string) error {
 		Provider string `json:"provider"`
 		ThreadID string `json:"threadId"`
 	}{p.config.Kind, cursor}
+	if p.config.Kind == "claude" && p.resume == cursor {
+		session.LastAssistantUUID = p.priorAssistant
+	}
 	if err := p.service.storage.writeChatNativeSession(session); err != nil {
 		return err
 	}
@@ -236,10 +239,6 @@ func (service *ChatService) runOtherChatProvider(ctx context.Context, execution 
 	if err != nil {
 		return err
 	}
-	if thread.IsSideChat() && command == "" && service.storage.sideChatFirstTurn(thread.ID) {
-		// Mark where inherited history ends, as Codex does for its side chats.
-		prompt = sideChatBoundary + "\n\n" + prompt
-	}
 	input, err := service.resolveChatAttachments(execution.input, prompt)
 	if err != nil {
 		return err
@@ -248,7 +247,7 @@ func (service *ChatService) runOtherChatProvider(ctx context.Context, execution 
 	// Each OpenCode turn registers its own agent endpoint on the shared server.
 	var launch mcpLaunch
 	if config.Kind == "opencode" {
-		if launch, err = service.prepareAgentLaunch(ctx, config, worktree, env, config.LaunchArgs, thread.ID); err != nil {
+		if launch, err = service.prepareAgentLaunch(ctx, config, worktree, env, config.LaunchArgs, thread); err != nil {
 			return err
 		}
 		defer launch.cleanup()

@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -384,9 +385,7 @@ func (p *chatProviderTurn) runOpenCode(parent context.Context) (turnErr error) {
 	// millisecond/counter prefix so our messages sort alongside Provider entries.
 	outboundID := fmt.Sprintf("msg_%012x%s", (time.Now().UnixMilli()<<12|1)&0xffffffffffff, strings.ReplaceAll(uuid.NewString(), "-", "")[:14])
 	payload := map[string]any{"messageID": outboundID, "parts": parts, "model": map[string]string{"providerID": owner, "modelID": model}}
-	if p.thread.IsSideChat() {
-		payload["system"] = sideChatPolicy
-	}
+	readerConnected := false
 	if binding := p.sharedAgent; binding != nil {
 		defer func() {
 			binding.revoke()
@@ -398,25 +397,36 @@ func (p *chatProviderTurn) runOpenCode(parent context.Context) (turnErr error) {
 		// Dynamic MCP registration is optional on shared servers. A gateway
 		// may reject it, or the handshake may time out independently of Chat.
 		regErr := call("POST", "/mcp", map[string]any{"name": binding.name, "config": binding.config}, &statuses)
-		connected := regErr == nil && statuses[binding.name].Status == "connected" && binding.reached.Load()
-		if connected {
-			connected = call("GET", "/mcp", nil, &statuses) == nil
+		readerConnected = regErr == nil && statuses[binding.name].Status == "connected" && binding.reached.Load()
+		if readerConnected {
+			readerConnected = call("GET", "/mcp", nil, &statuses) == nil
 		}
 		if ctx.Err() != nil {
 			return context.Cause(ctx)
 		}
-		if !connected && statuses[binding.name].Status == "connected" {
+		if !readerConnected && statuses[binding.name].Status == "connected" {
 			// A registered but unusable endpoint should not be advertised to
 			// the model. The listener stays unbound even if disconnect fails.
 			stopCtx, stop := context.WithTimeout(ctx, 3*time.Second)
 			_, _ = request(stopCtx, "POST", "/mcp/"+binding.name+"/disconnect", nil, nil)
 			stop()
 		}
-		if err := binding.scopeSession(ctx, request, session, connected, slices.Sorted(maps.Keys(statuses))); err != nil {
+		if err := binding.scopeSession(ctx, request, session, readerConnected, slices.Sorted(maps.Keys(statuses))); err != nil {
 			return err
 		}
-		if connected {
+		if readerConnected {
 			binding.bind(request, session, outboundID)
+		}
+	}
+	reference := ""
+	if p.thread.IsSideChat() {
+		reference = sideReadInstruction(*p.thread.ParentThreadID)
+		if !readerConnected {
+			reference = "The main chat reader is unavailable for this question. If the answer depends on new main-chat activity, tell the user that it cannot be checked."
+		}
+		reference = sideChatBoundary + "\n\n" + reference
+		if p.command == "" {
+			payload["parts"] = append(parts, map[string]string{"type": "text", "text": reference})
 		}
 	}
 	if agent != "" {
@@ -442,15 +452,27 @@ func (p *chatProviderTurn) runOpenCode(parent context.Context) (turnErr error) {
 			return errors.New("The OpenCode command is unavailable in this Worktree")
 		}
 		path = "/session/" + session + "/command"
-		var images []map[string]string
+		files := []map[string]string{}
 		for _, part := range parts {
 			if part["type"] == "file" {
-				images = append(images, part)
+				files = append(files, part)
 			}
 		}
-		payload["parts"] = images
+		// Keep contextual text out of native command arguments. The command
+		// endpoint accepts file parts alongside the unexpanded arguments.
+		commandText := p.text()
+		if original := p.execution.input.Content; original != "" && strings.HasPrefix(commandText, original) {
+			if extra := strings.TrimSpace(strings.TrimPrefix(commandText, original)); extra != "" {
+				files = append(files, openCodeTextFile("chat-context.txt", extra))
+			}
+			commandText = original
+		}
+		if reference != "" {
+			files = append(files, openCodeTextFile("main-chat-reference.txt", reference))
+		}
+		payload["parts"] = files
 		payload["command"] = command
-		payload["arguments"] = strings.TrimSpace(strings.TrimPrefix(p.text(), "/"+command))
+		payload["arguments"] = strings.TrimLeft(strings.TrimPrefix(commandText, "/"+command), " \t\r\n")
 		payload["model"] = p.selection.Model
 	}
 	started := false
@@ -929,6 +951,10 @@ func (p *chatProviderTurn) recoverOpenCodeMessages(ctx context.Context, request 
 		return true, p.complete("completed")
 	}
 	return false, nil
+}
+
+func openCodeTextFile(name, text string) map[string]string {
+	return map[string]string{"type": "file", "mime": "text/plain", "filename": name, "url": "data:text/plain;base64," + base64.StdEncoding.EncodeToString([]byte(text))}
 }
 
 func openCodeAssistantFinished(info map[string]any) bool {

@@ -1366,7 +1366,9 @@ func TestChatAgentCompletionSurvivesRestart(t *testing.T) {
 	t.Parallel()
 	db, _ := sqliteFixture(t)
 	seedSQLiteWorktrees(t, db, "ws")
-	seedSQLiteThread(t, db, "ws", "parent", nil)
+	seedSQLiteThread(t, db, "ws", "main", nil)
+	seedSQLiteThread(t, db, "ws", "parent", map[string]any{"createdBy": c.ChatCreatedBySide, "parentThreadId": "main"})
+	sqliteExec(t, db, `INSERT INTO chat_messages VALUES('main-question','main','{"role":"user","ordinal":1,"content":"original task"}','now','now'),('notice','main','{"role":"user","source":"agent-notification","ordinal":2,"content":"done notice"}','now','now')`)
 	seed := func(id, state string) {
 		seedSQLiteThread(t, db, "ws", id, map[string]any{
 			"createdBy": "agent", "parentThreadId": "parent", "latestTurn": c.ChatLatestTurn{TurnID: "turn", State: state},
@@ -1406,6 +1408,7 @@ func TestChatAgentCompletionSurvivesRestart(t *testing.T) {
 	if q == nil || len(q.Items) != 1 || !strings.HasSuffix(q.Items[0].Content, "\nfinal answer") {
 		t.Fatal("committed result missing before process teardown", q)
 	}
+	sqliteExec(t, db, `UPDATE chat_messages SET snapshot_json=json_set(snapshot_json,'$.content','later result') WHERE message_id='notice'`)
 	seed("older-child", "done")
 	service := &ChatService{storage: db}
 	for range 2 {
@@ -1417,6 +1420,12 @@ func TestChatAgentCompletionSurvivesRestart(t *testing.T) {
 	if q == nil || len(q.Items) != 2 || !q.Paused || q.Reason != "restarted" || q.Items[1].CommandID != "child:older-child:turn" {
 		t.Fatal("restart lost, duplicated, or authorized a child result", q)
 	}
+	service.live = map[string]*chatExecution{"parent": {input: c.ChatSendInput{CommandID: q.Items[0].CommandID}}}
+	page, err := service.readThreadTool(t.Context(), "parent", json.RawMessage(`{"threadId":"main"}`))
+	if err != nil || !strings.Contains(page, "original task") || !strings.Contains(page, "done notice") || !strings.Contains(page, `"source":"agent-notification"`) || strings.Contains(page, "later result") {
+		t.Fatalf("notification lost its original turn or boundary: %s %v", page, err)
+	}
+
 }
 
 // A detached child's historical card grants access only to the parent's saved summary.
@@ -4631,8 +4640,56 @@ func TestSideChatsStayWithTheirParent(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	// Archiving from another view must keep the parent's shared Tab and
+	// prevent a later return from reopening the archived conversation.
+	parentView, err := sessions.GetWorktree("owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tab := &c.SideChatTab{WorktreeTabBase: c.WorktreeTabBase{ID: "side-tab", Kind: "side-chat", Title: "Side chats", Status: "ready", CreatedAt: chatNow()}, WorktreeID: "owner", ParentThreadID: parentID, ThreadID: "side-1"}
+	parentView, err = core.InsertWorktreeSidebarTab(parentView, tab)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := &c.FileTab{WorktreeTabBase: c.WorktreeTabBase{ID: core.FileTabID("owner", "notes.md"), Kind: "file", Title: "notes.md", Status: "ready", CreatedAt: chatNow()}, WorktreeID: "owner", RelativePath: "notes.md", ViewMode: "preview"}
+	parentView, err = core.InsertWorktreeTab(parentView, file, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = sessions.UpdateWorktree(parentView); err != nil {
+		t.Fatal(err)
+	}
+	other, err := sessions.ActivateView("owner", "owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := *file
+	source.ViewMode = "source"
+	other, err = core.InsertWorktreeTab(other, &source, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = sessions.UpdateWorktree(other); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := service.Manage(ctx, c.ChatManageInput{ThreadID: "side-1", Action: "archive"}); err != nil {
 		t.Fatal(err)
+	}
+	parentView, err = sessions.ActivateView("owner", parentView.ViewID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(parentView.SharedTabIDs, file.ID) || !slices.ContainsFunc(parentView.Tabs, func(tab c.WorktreeTab) bool {
+		f, ok := tab.(*c.FileTab)
+		return ok && f.ID == file.ID && f.ViewMode == "source"
+	}) {
+		t.Fatal("archiving the side chat overwrote the shared Markdown view mode")
+	}
+	if !slices.ContainsFunc(parentView.Tabs, func(item c.WorktreeTab) bool {
+		side, ok := item.(*c.SideChatTab)
+		return ok && side.ID == tab.ID && side.ThreadID == ""
+	}) {
+		t.Fatal("returning to the parent must present its side chat list")
 	}
 	closed, err := storage.ReadChatSnapshot(parentID, 1, nil)
 	if err != nil || len(closed.SideChats) != 2 || closed.SideChats[0].ArchivedAt == nil {
@@ -4649,8 +4706,8 @@ func TestSideChatsStayWithTheirParent(t *testing.T) {
 	}
 }
 
-// A Claude side chat launches as a fork of its parent's latest position on a
-// session of its own; resuming the parent itself would write into its transcript.
+// A new Claude side chat must never acquire the parent's session, even when
+// the parent already has a valid resume cursor.
 func TestClaudeSideChatNeverResumesItsParentSession(t *testing.T) {
 	t.Parallel()
 	storage, _ := sqliteFixture(t)
@@ -4666,27 +4723,18 @@ func TestClaudeSideChatNeverResumesItsParentSession(t *testing.T) {
 		Provider string `json:"provider"`
 		ThreadID string `json:"threadId"`
 	}{"claude", "parent-session"}
-	cursor, id, err := (&ChatService{}).forkSideSession(context.Background(), c.ProviderInstanceConfig{}, "", nil, native)
-	if err != nil {
-		t.Fatal(err)
-	}
 	service := &ChatService{storage: storage}
-	if _, err := service.commitSideChat(parent.Thread, native, "side", cursor, id, c.ChatSideModeFull); err != nil {
+	if _, err := service.commitSideChat(parent.Thread, native, "side", "", "", c.ChatSideModeReadOnly); err != nil {
 		t.Fatal(err)
 	}
 	side, err := storage.readChatNativeSession("side")
-	if err != nil || side == nil || side.ResumeCursor.ThreadID == "parent-session" || side.ClaudeFork == nil || side.ClaudeFork.SessionID != "parent-session" {
-		t.Fatalf("the side chat does not fork its parent: %+v, %v", side, err)
-	}
-	args := claudeResumeArgs(side.ClaudeFork, side.ResumeCursor.ThreadID)
-	if !slices.Contains(args, "--fork-session") || slices.Contains(args, "--resume-session-at") || args[slices.Index(args, "--session-id")+1] != side.ResumeCursor.ThreadID {
-		t.Fatalf("the side chat's first launch does not fork the parent's latest position: %v", args)
+	if err != nil || side != nil {
+		t.Fatalf("unopened side chat acquired a provider session: %v %v", side, err)
 	}
 }
 
 // A detached side chat is a Chat of its own: it leaves its parent's list and
-// outlives the parent. One without a session of its own cannot detach, as it
-// would continue without any of the context it answered from.
+// outlives the parent. A read-only side chat stays attached to its reference.
 func TestDetachedSideChatOutlivesItsParent(t *testing.T) {
 	t.Parallel()
 	storage, _ := sqliteFixture(t)
@@ -4700,9 +4748,9 @@ func TestDetachedSideChatOutlivesItsParent(t *testing.T) {
 	service := NewChatService(storage, sessions, bus, nil, NewWorktreeResources())
 	seedSQLiteThread(t, storage, "owner", "parent", map[string]any{"messageCount": 2, "createdBy": "user"})
 	seedSQLiteThread(t, storage, "owner", "full", map[string]any{"messageCount": 2, "createdBy": c.ChatCreatedBySide, "parentThreadId": "parent", "sideMode": c.ChatSideModeFull, "sideIndex": 1})
-	seedSQLiteThread(t, storage, "owner", "question", map[string]any{"messageCount": 2, "createdBy": c.ChatCreatedBySide, "parentThreadId": "parent", "sideMode": c.ChatSideModeQuestion, "sideIndex": 2})
+	seedSQLiteThread(t, storage, "owner", "question", map[string]any{"messageCount": 2, "createdBy": c.ChatCreatedBySide, "parentThreadId": "parent", "sideMode": c.ChatSideModeReadOnly, "sideIndex": 2})
 	if _, err := service.DetachSideChat("question"); err == nil {
-		t.Fatal("a question-only side chat detached without a session of its own")
+		t.Fatal("a read-only side chat detached")
 	}
 	detached, err := service.DetachSideChat("full")
 	if err != nil || detached.Thread.IsSideChat() || detached.Thread.ParentThreadID != nil {
@@ -5731,5 +5779,235 @@ func TestNotebookTimeoutRetainsBothStreamsAndTruncation(t *testing.T) {
 	}
 	if !result.TimedOut || result.ExitCode == 0 || !strings.HasSuffix(result.Stdout, "[output truncated]\n") || strings.TrimSpace(result.Stderr) != "before timeout" {
 		t.Fatalf("timeout lost the captured output: timedOut=%t exit=%d stdout bytes=%d stderr=%q", result.TimedOut, result.ExitCode, len(result.Stdout), result.Stderr)
+	}
+}
+
+// A queued side question keeps the main chat's visible reply and tool output
+// through retries and a restart. A different chat cannot use its read handle.
+func TestQueuedSideQuestionRetainsVisibleParentHistory(t *testing.T) {
+	storage, path := sqliteFixture(t)
+	seedSQLiteWorktrees(t, storage, "work")
+	const parent, side = "main", "side"
+	seedSQLiteThread(t, storage, "work", parent, map[string]any{"latestTurn": c.ChatLatestTurn{TurnID: "parent-turn", State: "running"}, "status": "running", "nextOrdinal": 1})
+	seedSQLiteThread(t, storage, "work", side, map[string]any{"parentThreadId": parent, "createdBy": c.ChatCreatedBySide, "providerInstanceId": "codex", "modelId": "model", "status": "running"})
+	bus, _ := NewRuntimeEventBus("side")
+	defer bus.Close()
+	service := &ChatService{storage: storage, events: bus, live: map[string]*chatExecution{}}
+	parentTurn := &chatExecution{logicalTurn: "parent-turn", input: c.ChatSendInput{ThreadID: parent}}
+	project := func(method string, params map[string]any) {
+		t.Helper()
+		params["threadId"] = parent
+		params["turnId"] = parentTurn.logicalTurn
+		raw, err := json.Marshal(params)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = service.projectProviderTurn(parentTurn, "opencode", parent, parent, codex.Message{Method: method, Params: raw}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	project("item/agentMessage/delta", map[string]any{"itemId": "reply", "delta": "reply first"})
+	project("item/started", map[string]any{"item": map[string]string{"type": "commandExecution", "id": "tool", "command": "build"}})
+	project("item/commandExecution/outputDelta", map[string]any{"itemId": "tool", "delta": strings.Repeat("界", 5000) + "output first"})
+
+	q := c.ChatSendInput{ThreadID: side, CommandID: "first", MessageID: "question", Source: "user", Content: "What happened?", AllowQueue: true, CreatedAt: chatNow()}
+	if err := json.Unmarshal([]byte(`{"composerDraft":{"text":"What happened?"}}`), &q); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.StartTurn(q); err != nil {
+		t.Fatal(err)
+	}
+	project("item/completed", map[string]any{"item": map[string]string{"id": "reply", "type": "agentMessage", "text": "reply later"}})
+	project("item/completed", map[string]any{"item": map[string]string{"id": "tool", "type": "commandExecution", "command": "build", "aggregatedOutput": strings.Repeat("界", 5000) + "output later"}})
+	if _, err := service.StartTurn(q); err != nil {
+		t.Fatal(err)
+	}
+	next := q
+	next.CommandID = "next"
+	next.MessageID = "next-question"
+	if _, err := service.StartTurn(next); err != nil {
+		t.Fatal(err)
+	}
+	if err := storage.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := OpenSQLiteStorage(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	service.storage = reopened
+	snap, err := reopened.ReadChatSnapshot(side, 1, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snap.Thread.MessageQueue.Items) != 2 || len(snap.Messages) != 0 {
+		t.Fatal("replay duplicated the question or parent reference entered the side timeline")
+	}
+	var lastArgs []byte
+	for _, sample := range []struct{ command, suffix, status, absent string }{{"first", " first", "running", " later"}, {"next", " later", "done", " first"}} {
+		service.live[side] = &chatExecution{logicalTurn: sample.command, input: c.ChatSendInput{CommandID: sample.command}}
+		shared, err := service.callAgentTool(t.Context(), side, threadReaderTool(), json.RawMessage(`{"threadId":"main","includeOutputs":true,"maxOutputCharsPerItem":10000}`))
+		if err != nil || !strings.Contains(shared, "output"+sample.suffix) || strings.Contains(shared, sample.absent) {
+			t.Fatalf("shared thread reader crossed the queued question boundary: %v", err)
+		}
+		if _, err = service.callAgentTool(t.Context(), side, threadReaderTool(), json.RawMessage(`{"threadId":"side"}`)); err == nil {
+			t.Fatal("side chat read outside its frozen parent reference")
+		}
+		if lastArgs != nil {
+			if _, err := service.readThreadTool(t.Context(), side, lastArgs); err == nil {
+				t.Fatal("new turn accepted a previous turn's read handle")
+			}
+		}
+		page, err := service.readThreadTool(t.Context(), side, json.RawMessage(`{"threadId":"main","includeOutputs":true,"maxOutputCharsPerItem":4900}`))
+		var result struct{ Turns []threadReadTurn }
+		if err != nil || json.Unmarshal([]byte(page), &result) != nil || len(result.Turns) != 1 || len(result.Turns[0].Items) != 2 {
+			t.Fatalf("missing frozen items: %s, %v", page, err)
+		}
+		cursor := result.Turns[0].Items[1].NextContentCursor
+		if cursor == "" {
+			t.Fatal("truncated output has no continuation")
+		}
+		lastArgs, _ = json.Marshal(map[string]any{"threadId": parent, "contentCursor": cursor, "includeOutputs": true})
+		content, err := service.readThreadTool(t.Context(), side, lastArgs)
+		if err != nil || !strings.Contains(content, "output"+sample.suffix) || !strings.Contains(content, sample.status) {
+			t.Fatalf("wrong tool output: %s, %v", content, err)
+		}
+		service.live["neighbor"] = service.live[side]
+		if _, err := service.readThreadTool(t.Context(), "neighbor", lastArgs); err == nil {
+			t.Fatal("another chat read the main chat's tool output")
+		}
+	}
+	// A failed launch restores the composer. Sending that untouched draft
+	// again gets a new command ID but still owns its original question.
+	err = reopened.mutateChat(side, func(th *c.ChatThread, _ *chatWrite) error {
+		th.Status = "idle"
+		th.MessageQueue.Items = th.MessageQueue.Items[1:]
+		th.ComposerSubmissions[0].Status = "failed"
+		th.ComposerSubmissions[0].Recovery = "pending"
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := reopened.ReadChatSnapshot(side, 1, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restored, err := service.RestoreSubmission(side, q.CommandID, before.Thread.DraftRevision, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	retry := q
+	retry.CommandID = "retry"
+	retry.MessageID = "retry-message"
+	retry.ExpectedDraftRevision = &restored.Thread.DraftRevision
+	if _, err = service.StartTurn(retry); err != nil {
+		t.Fatal(err)
+	}
+	service.live[side] = &chatExecution{input: retry}
+	excerpt, err := service.readThreadTool(t.Context(), side, json.RawMessage(`{"threadId":"main"}`))
+	if err != nil || !strings.Contains(excerpt, "reply first") || strings.Contains(excerpt, "reply later") {
+		t.Fatalf("restored submission lost cutoff: %v", err)
+	}
+}
+
+// Pending questions must retain the same attachment-only turn and failure even
+// if the parent subsequently replaces or removes those timeline items.
+func TestSideQuestionsRetainRemovedAttachmentTurn(t *testing.T) {
+	storage, _ := sqliteFixture(t)
+	seedSQLiteWorktrees(t, storage, "work")
+	seedSQLiteThread(t, storage, "work", "main", nil)
+	seedSQLiteThread(t, storage, "work", "side", map[string]any{"parentThreadId": "main", "createdBy": c.ChatCreatedBySide, "providerInstanceId": "codex", "modelId": "model", "status": "running"})
+	bus, _ := NewRuntimeEventBus("side")
+	defer bus.Close()
+	service := &ChatService{storage: storage, events: bus, live: map[string]*chatExecution{}}
+	sqliteExec(t, storage, `INSERT INTO chat_messages VALUES('prompt','main','{"role":"user","ordinal":1,"content":"older turn"}','now','now')`)
+	sqliteExec(t, storage, `INSERT INTO chat_messages VALUES('upload','main','{"role":"user","ordinal":2,"document":{"images":[{"name":"screen.png"}],"files":[{"name":"report.pdf"}]}}','now','now')`)
+	sqliteExec(t, storage, `INSERT INTO chat_activities VALUES('failure','main','{"kind":"error","ordinal":3,"title":"Provider disconnected","status":"failed"}','now','now')`)
+	for _, command := range []string{"first", "second"} {
+		if _, err := service.StartTurn(c.ChatSendInput{ThreadID: "side", CommandID: command, MessageID: command + "-question", Source: "user", Content: "What failed?", AllowQueue: true, CreatedAt: chatNow()}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sqliteExec(t, storage, `DELETE FROM chat_messages WHERE message_id='upload'`)
+	sqliteExec(t, storage, `UPDATE chat_activities SET snapshot_json=json_set(snapshot_json,'$.title','Later failure') WHERE activity_id='failure'`)
+	sqliteExec(t, storage, `INSERT INTO chat_messages VALUES('new','main','{"role":"user","ordinal":4,"content":"Later question"}','now','now')`)
+	for _, command := range []string{"first", "second"} {
+		service.live["side"] = &chatExecution{input: c.ChatSendInput{CommandID: command}}
+		page, err := service.readThreadTool(t.Context(), "side", json.RawMessage(`{"threadId":"main"}`))
+		if err != nil || strings.Contains(page, "older turn") {
+			t.Fatalf("wrong turn: %v %s", err, page)
+		}
+		{
+			output := page
+			for _, want := range []string{"screen.png", "report.pdf", "Provider disconnected"} {
+				if !strings.Contains(output, want) {
+					t.Fatalf("missing %q in %s", want, output)
+				}
+			}
+			if strings.Contains(output, "Later") {
+				t.Fatalf("crossed cutoff: %s", output)
+			}
+		}
+		sqliteExec(t, storage, `DELETE FROM chat_side_references WHERE command_id=?`, command)
+	}
+	var retained int
+	if err := storage.conn.QueryRowContext(t.Context(), `SELECT count(*) FROM chat_side_versions`).Scan(&retained); err != nil || retained != 0 {
+		t.Fatalf("settled questions retained old parent content: %d, %v", retained, err)
+	}
+}
+
+// Cross-chat references expose published history, never another worktree or an unsent draft.
+func TestReadThreadReferenceScopeAndHistory(t *testing.T) {
+	storage, _ := sqliteFixture(t)
+	seedSQLiteWorktrees(t, storage, "shared", "other")
+	seedSQLiteThread(t, storage, "shared", "caller", nil)
+	seedSQLiteThread(t, storage, "shared", "target", map[string]any{"draft": "unsent secret"})
+	seedSQLiteThread(t, storage, "other", "outside", nil)
+	service := &ChatService{storage: storage}
+	err := storage.mutateChat("target", func(th *c.ChatThread, w *chatWrite) error {
+		for i, text := range []string{"first question", "first answer", "second question", "second answer"} {
+			role := "user"
+			if i%2 == 1 {
+				role = "assistant"
+			}
+			w.Messages = append(w.Messages, c.ChatMessage{ID: uuid.NewString(), ThreadID: th.ID, Ordinal: i + 1, Role: role, Stream: "assistant", Status: "done", Content: text, CreatedAt: chatNow(), UpdatedAt: chatNow()})
+		}
+		w.Activities = []c.ChatActivity{{ID: uuid.NewString(), ThreadID: th.ID, Ordinal: 5, Kind: "user-input", Status: "resolved",
+			Interaction: json.RawMessage(`{"questions":[{"id":"env","title":"Which environment?"}]}`),
+			Payload:     map[string]any{"answers": map[string][]string{"env": {"staging"}}},
+			CreatedAt:   chatNow(), UpdatedAt: chatNow()}}
+
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := func(args map[string]any) string {
+		t.Helper()
+		raw, _ := json.Marshal(args)
+		out, err := service.callAgentTool(t.Context(), "caller", threadReaderTool(), raw)
+		if err != nil || strings.Contains(out, "unsent secret") {
+			t.Fatalf("invalid reference: %s %v", out, err)
+		}
+		return out
+	}
+	out := read(map[string]any{"threadId": "target", "itemLimit": 1})
+	var result struct {
+		Turns []threadReadTurn
+		Page  struct{ NextCursor string }
+	}
+	if err := json.Unmarshal([]byte(out), &result); err != nil || len(result.Turns) != 1 || len(result.Turns[0].Items) != 1 || (!strings.Contains(result.Turns[0].Items[0].Text, "Which environment?") || !strings.Contains(result.Turns[0].Items[0].Text, "staging")) || result.Turns[0].NextItemCursor == "" || result.Page.NextCursor == "" {
+		t.Fatalf("missing turn boundary: %s", out)
+	}
+	if out := read(map[string]any{"threadId": "target", "itemCursor": result.Turns[0].NextItemCursor}); !strings.Contains(out, "second question") || strings.Contains(out, "first answer") {
+		t.Fatalf("wrong turn items: %s", out)
+	}
+	if out := read(map[string]any{"threadId": "target", "cursor": result.Page.NextCursor}); !strings.Contains(out, "first answer") || strings.Contains(out, "second answer") {
+		t.Fatalf("wrong older turn: %s", out)
+	}
+	if _, err := service.callAgentTool(t.Context(), "caller", threadReaderTool(), json.RawMessage(`{"threadId":"outside"}`)); err == nil {
+		t.Fatal("cross-worktree reference exposed")
 	}
 }

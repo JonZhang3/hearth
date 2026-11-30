@@ -32,6 +32,25 @@ func NormalizeWorktreeSession(data []byte) (*c.WorktreeSession, error) {
 			}
 		}
 	}
+	// Older layouts kept a separate Tab for every child. Prefer the one
+	// the user was viewing, including when focus was in the main pane.
+	keep := map[string]string{}
+	for _, item := range s.Tabs {
+		if tab, ok := item.(*c.SideChatTab); ok {
+			id := keep[tab.ParentThreadID]
+			if id == "" || tab.ID == stringValue(s.ActiveTabID) || (id != stringValue(s.ActiveTabID) && tab.ID == stringValue(s.Sidebar.ActiveTabID)) {
+				keep[tab.ParentThreadID] = tab.ID
+			}
+		}
+	}
+	for _, item := range s.Tabs {
+		if tab, ok := item.(*c.SideChatTab); ok && keep[tab.ParentThreadID] != tab.ID {
+			s, err = RemoveWorktreeTabFromSession(s, tab.ID)
+			if err != nil {
+				return nil, err
+			}
+		}
+	}
 	normalized, err := json.Marshal(s)
 	if err != nil {
 		return nil, err

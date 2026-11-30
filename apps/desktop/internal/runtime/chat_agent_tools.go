@@ -52,6 +52,9 @@ var errAgentToolFailed = errors.New("agent tool failed")
 // output. The parent comes from the Chat that offered the tool, never from
 // the Provider's arguments.
 func (s *ChatService) callAgentTool(ctx context.Context, parent string, t agentTool, arguments json.RawMessage) (string, error) {
+	if t.Name == "read_thread" {
+		return s.readThreadTool(ctx, parent, arguments)
+	}
 	var fields struct {
 		Title, Prompt, Action string
 		AgentID               string `json:"agent_id"`
@@ -70,10 +73,13 @@ func (s *ChatService) callAgentTool(ctx context.Context, parent string, t agentT
 
 // Each listener belongs to one Chat execution. The provider cannot select the
 // parent, worktree, account or permissions by supplying tool arguments.
-func (s *ChatService) prepareAgentLaunch(ctx context.Context, cfg c.ProviderInstanceConfig, cwd string, env map[string]string, args []string, parent string) (mcpLaunch, error) {
+func (s *ChatService) prepareAgentLaunch(ctx context.Context, cfg c.ProviderInstanceConfig, cwd string, env map[string]string, args []string, thread c.ChatThread) (mcpLaunch, error) {
+	parent, side := thread.ID, thread.IsSideChat()
 	launch := mcpLaunch{arguments: args, cleanup: func() {}}
 	var err error
-	if cfg.Kind != "opencode" || cfg.ServerURL != nil {
+	if side && cfg.Kind == "claude" {
+		launch.arguments = nil // Only the isolated reader MCP server may be loaded.
+	} else if cfg.Kind != "opencode" || cfg.ServerURL != nil {
 		launch, err = s.mcp.prepareLaunch(ctx, cfg, cwd, env, args)
 		if err != nil {
 			return launch, err
@@ -90,9 +96,23 @@ func (s *ChatService) prepareAgentLaunch(ctx context.Context, cfg c.ProviderInst
 	secret := uuid.NewString()
 	url := "http://" + listener.Addr().String() + "/mcp"
 	server := mcp.NewServer(&mcp.Implementation{Name: "hearth-agents", Version: "1"}, nil)
-	tools := agentTools()
+	reader := threadReaderTool()
+	if side && cfg.Kind == "claude" {
+		reader.Description += " " + sideReadInstruction(*thread.ParentThreadID)
+	} else if side && cfg.Kind == "codex" {
+		reader.Description += " Parent threadId: " + *thread.ParentThreadID + "."
+	}
+	tools := []agentTool{reader}
+	if !side && cfg.Kind != "codex" {
+		tools = append(tools, agentTools()...)
+	}
 	for _, t := range tools {
-		server.AddTool(&mcp.Tool{Name: t.Name, Description: t.Description, InputSchema: t.Schema}, func(callCtx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		tool := &mcp.Tool{Name: t.Name, Description: t.Description, InputSchema: t.Schema}
+		if t.Name == "read_thread" {
+			closedWorld := false
+			tool.Annotations = &mcp.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: &closedWorld}
+		}
+		server.AddTool(tool, func(callCtx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 			if binding := launch.openCodeAgent; binding != nil {
 				if err := binding.claim(callCtx, t.Name, req.Params.Arguments); err != nil {
 					return nil, err
@@ -139,7 +159,20 @@ func (s *ChatService) prepareAgentLaunch(ctx context.Context, cfg c.ProviderInst
 	auth := map[string]string{"Authorization": "Bearer " + secret}
 	name := "hearth_agents_" + uuid.NewString()[:8]
 	switch cfg.Kind {
+	case "codex":
+		if launch.codexConfig == nil {
+			launch.codexConfig = map[string]any{}
+		}
+		launch.codexConfig["mcp_servers."+name] = map[string]any{"enabled": true, "url": url, "http_headers": auth}
+		if launch.expected == nil {
+			launch.expected = map[string]mcpLaunchEndpoint{}
+		}
+		launch.expected[name] = mcpLaunchEndpoint{address: url, enabled: true}
 	case "claude":
+		// A resumed side chat remembers tool names across process launches.
+		if side {
+			name = "hearth_side_" + strings.ReplaceAll(parent, "-", "")
+		}
 		launch.arguments = append(launch.arguments, "--mcp-config", mcpJSON(map[string]any{"mcpServers": map[string]any{name: map[string]any{"type": "http", "url": url, "headers": auth}}}))
 	case "opencode":
 		binding := launch.openCodeAgent

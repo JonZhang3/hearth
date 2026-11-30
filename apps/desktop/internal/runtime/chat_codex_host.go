@@ -280,7 +280,7 @@ func (h *codexHost) closeIfIdle() {
 // openCodexThread loads a Chat's thread into host, starting a new one when
 // options.ResumeID is empty, with the Chat's own MCP servers and agent tools.
 // A thread already loaded there is used as it is.
-func (service *ChatService) openCodexThread(ctx context.Context, h *codexHost, launch codexHostLaunch, options codex.ThreadOptions) (codex.ThreadResult, error) {
+func (service *ChatService) openCodexThread(ctx context.Context, h *codexHost, launch codexHostLaunch, owner c.ChatThread, options codex.ThreadOptions) (codex.ThreadResult, error) {
 	var result codex.ThreadResult
 	if options.ResumeID != "" {
 		loaded, err := h.use(ctx, options.ResumeID)
@@ -292,7 +292,10 @@ func (service *ChatService) openCodexThread(ctx context.Context, h *codexHost, l
 			return result, nil
 		}
 	}
-	mcp, err := service.prepareCodexThreadMCP(ctx, launch, options.CWD)
+	if options.Ephemeral {
+		owner = c.ChatThread{}
+	}
+	mcp, err := service.prepareCodexThreadMCP(ctx, launch, options.CWD, owner)
 	if err != nil {
 		return result, err
 	}
@@ -334,7 +337,10 @@ func codexThreadConfig(mcp mcpLaunch) map[string]any {
 }
 
 // prepareCodexThreadMCP binds the managed MCP servers one thread uses.
-func (service *ChatService) prepareCodexThreadMCP(ctx context.Context, launch codexHostLaunch, cwd string) (mcpLaunch, error) {
+func (service *ChatService) prepareCodexThreadMCP(ctx context.Context, launch codexHostLaunch, cwd string, owner c.ChatThread) (mcpLaunch, error) {
+	if owner.ID != "" {
+		return service.prepareAgentLaunch(ctx, launch.config, cwd, maps.Clone(launch.env), nil, owner)
+	}
 	if service.mcp == nil {
 		return mcpLaunch{cleanup: func() {}}, nil
 	}
@@ -716,6 +722,6 @@ func (service *ChatService) prewarmCodex(thread c.ChatThread, target *chatLaunch
 		if native == nil || native.ResumeCursor == nil || native.ResumeCursor.ThreadID == "" {
 			return
 		}
-		_, _ = service.openCodexThread(ctx, host, launch, codex.ThreadOptions{CWD: target.worktree.Path, ResumeID: native.ResumeCursor.ThreadID, RuntimeMode: thread.RuntimeMode, Selection: target.selection})
+		_, _ = service.openCodexThread(ctx, host, launch, thread, codex.ThreadOptions{CWD: target.worktree.Path, ResumeID: native.ResumeCursor.ThreadID, RuntimeMode: thread.RuntimeMode, Selection: target.selection})
 	}()
 }

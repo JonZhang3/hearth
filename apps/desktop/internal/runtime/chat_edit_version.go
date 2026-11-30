@@ -328,7 +328,8 @@ func (service *ChatService) branchEditedMessage(ctx context.Context, input chatE
 	if boundary.Kind == "through-turn" {
 		options.ForkID, options.LastTurnID = boundary.SessionID, boundary.NativeID
 	}
-	opened, err := service.openCodexThread(ctx, host, launch, options)
+	owner := c.ChatThread{ID: input.OperationID}
+	opened, err := service.openCodexThread(ctx, host, launch, owner, options)
 	if err != nil {
 		return nil, err
 	}

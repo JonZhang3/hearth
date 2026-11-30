@@ -197,14 +197,11 @@ type SideForkOptions struct {
 	Selection                  *contracts.ModelSelection
 	// Config adds the fork's own settings, as ThreadOptions.Config does.
 	Config map[string]any
-	// Policy is the side conversation's developer instructions; Boundary
-	// marks where inherited history ends, as Codex's own /side does.
+	// Policy supplies developer instructions. Boundary marks the end of inherited history.
 	Policy, Boundary string
 }
 
-// ForkSide forks a persistent side conversation attached to its source, as
-// Codex's own side chats are. It must run in the app-server that loaded the
-// source thread, which then also holds the fork.
+// ForkSide creates an attached persistent fork in the app-server that owns the source.
 func (c *Client) ForkSide(ctx context.Context, options SideForkOptions) (ThreadResult, error) {
 	var result ThreadResult
 	if !filepath.IsAbs(options.CWD) || options.ThreadID == "" {
@@ -233,7 +230,6 @@ func (c *Client) ForkSide(ctx context.Context, options SideForkOptions) (ThreadR
 		return ThreadResult{}, errors.New("Codex returned an invalid side fork")
 	}
 	items := []map[string]any{
-		{"type": "message", "role": "developer", "content": []map[string]string{{"type": "input_text", "text": options.Policy}}},
 		{"type": "message", "role": "user", "content": []map[string]string{{"type": "input_text", "text": options.Boundary}}},
 	}
 	if err := c.Request(ctx, "thread/inject_items", map[string]any{"threadId": result.Thread.ID, "items": items}, nil); err != nil {

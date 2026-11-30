@@ -9,10 +9,8 @@ const ChatCreatedBySide = "side"
 const (
 	// ChatSideModeFull runs on its own forked Provider session and may use tools.
 	ChatSideModeFull = "full"
-	// ChatSideModeQuestion answers each question from the parent's context
-	// without tools, after its own session could not start. Only Claude Code
-	// offers it, through its side_question request.
-	ChatSideModeQuestion = "question"
+	// ChatSideModeReadOnly uses an independent read-only provider session.
+	ChatSideModeReadOnly = "read-only"
 )
 
 // ChatSideCreateMethod forks a side chat from a parent Chat.
@@ -32,16 +30,17 @@ type ChatSideCreateInput struct {
 // ChatSideChat summarizes one side chat for its parent's views. ArchivedAt is
 // set once the side chat is closed; it can be reopened by restoring it.
 type ChatSideChat struct {
-	ThreadID     string  `json:"threadId"`
-	Title        string  `json:"title"`
-	ManualTitle  bool    `json:"manualTitle"`
-	SideIndex    int     `json:"sideIndex"`
-	SideMode     string  `json:"sideMode"`
-	Status       string  `json:"status"`
-	MessageCount int     `json:"messageCount"`
-	ArchivedAt   *string `json:"archivedAt"`
-	CreatedAt    string  `json:"createdAt"`
-	UpdatedAt    string  `json:"updatedAt"`
+	ThreadID      string  `json:"threadId"`
+	Title         string  `json:"title"`
+	ManualTitle   bool    `json:"manualTitle"`
+	SideIndex     int     `json:"sideIndex"`
+	SideMode      string  `json:"sideMode"`
+	Status        string  `json:"status"`
+	LastMessageAt string  `json:"lastMessageAt,omitempty"`
+	MessageCount  int     `json:"messageCount"`
+	ArchivedAt    *string `json:"archivedAt"`
+	CreatedAt     string  `json:"createdAt"`
+	UpdatedAt     string  `json:"updatedAt"`
 }
 
 // IsSideChat reports whether the Thread is a side chat of another Chat.

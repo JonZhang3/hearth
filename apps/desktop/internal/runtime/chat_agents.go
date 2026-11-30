@@ -517,6 +517,11 @@ func (s *SQLiteStorage) enqueueAgentResultLocked(child *c.ChatThread, recovering
 	if recovering && !owner.MessageQueue.Paused {
 		owner.MessageQueue.Paused, owner.MessageQueue.Reason = true, "restarted"
 	}
+	if owner.IsSideChat() {
+		if err := s.captureSideReferenceLocked(owner, c.ChatSendInput{CommandID: key}); err != nil {
+			return err
+		}
+	}
 	owner.MessageQueue.Items = append(owner.MessageQueue.Items, c.ChatQueuedMessage{CommandID: key, MessageID: uuid.NewString(), Source: "agent-notification", CreatedAt: stamp, Content: text})
 	owner.UpdatedAt = stamp
 	_, err = s.writeChatThreadLocked(owner, "thread.updated")

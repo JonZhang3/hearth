@@ -26,6 +26,9 @@ type claudeProcess struct {
 
 // claudePermissionMode maps a Chat's runtime and interaction modes to Claude's.
 func claudePermissionMode(thread c.ChatThread) (string, error) {
+	if thread.SideMode == c.ChatSideModeReadOnly {
+		return "default", nil
+	}
 	mode := map[string]string{"provider-default": "default", "claude-default": "default", "claude-accept-edits": "acceptEdits", "claude-auto": "auto", "claude-bypass": "bypassPermissions"}[thread.RuntimeMode]
 	if mode == "" {
 		return "", errors.New("Claude permission mode is unavailable")
@@ -62,7 +65,7 @@ func claudeSessionFile(env map[string]string, home, cwd, sessionID string) strin
 func claudeResumeArgs(fork *chatEditBoundary, resume string) []string {
 	switch {
 	case fork != nil && fork.NativeID == "":
-		// A side chat forks from the source's latest position.
+		// A fork without a message cursor inherits the source's latest position.
 		return []string{"--resume", fork.SessionID, "--fork-session", "--session-id", resume}
 	case fork != nil:
 		return []string{"--resume", fork.SessionID, "--resume-session-at", fork.NativeID, "--fork-session", "--session-id", resume}
@@ -84,8 +87,8 @@ func (service *ChatService) claudeLaunchFingerprint(config c.ProviderInstanceCon
 
 func (service *ChatService) prewarmClaude(thread c.ChatThread, target *chatLaunchTarget) {
 	mode, err := claudePermissionMode(thread)
-	if err != nil || thread.IsSideChat() && thread.SideMode == c.ChatSideModeQuestion {
-		// A question-only side chat starts a throwaway process per question.
+	if err != nil || thread.IsSideChat() {
+		// Start read-only sessions on demand after their first submission.
 		return
 	}
 	cwd := target.worktree.Path
@@ -114,13 +117,13 @@ func (service *ChatService) prewarmClaude(thread c.ChatThread, target *chatLaunc
 // startClaudeProcess launches Claude for a Chat and completes initialization.
 // resumeArgs selects the session; model and mode are the starting settings.
 func (service *ChatService) startClaudeProcess(ctx context.Context, thread c.ChatThread, config c.ProviderInstanceConfig, cwd string, env map[string]string, model, mode string, resumeArgs []string) (*claudeProcess, error) {
-	launch, err := service.prepareAgentLaunch(ctx, config, cwd, env, config.LaunchArgs, thread.ID)
+	launch, err := service.prepareAgentLaunch(ctx, config, cwd, env, config.LaunchArgs, thread)
 	if err != nil {
 		return nil, err
 	}
 	args := append(append([]string{}, launch.arguments...), "--print", "--verbose", "--input-format", "stream-json", "--output-format", "stream-json", "--include-partial-messages", "--permission-prompt-tool", "stdio", "--permission-mode", mode, "--model", model)
 	if thread.IsSideChat() {
-		args = append(args, "--append-system-prompt", sideChatPolicy)
+		args = append(args, "--restricted", "--strict-mcp-config", "--disable-slash-commands", "--settings", `{"disableAllHooks":true}`, "--tools", "Read,Glob,Grep", "--disallowedTools", "Write,Edit,NotebookEdit,Bash,PowerShell,Agent,Task,Workflow,Skill,EnterPlanMode,ExitPlanMode,EnterWorktree,ExitWorktree,ScheduleWakeup")
 	}
 	args = append(args, resumeArgs...)
 	base, err := service.startLineProcess(thread, config, cwd, env, args, launch)
@@ -131,6 +134,15 @@ func (service *ChatService) startClaudeProcess(ctx context.Context, thread c.Cha
 	response, err := p.control(ctx, map[string]any{"subtype": "initialize"})
 	if err != nil {
 		p.close()
+		if thread.IsSideChat() && ctx.Err() == nil {
+			select {
+			case <-p.exited:
+				if state := p.cmd.ProcessState; state != nil && !state.Success() {
+					return nil, fmt.Errorf("Claude CLI initialization failed (%s): %w", state, err)
+				}
+			default:
+			}
+		}
 		return nil, fmt.Errorf("Claude CLI initialization failed: %w", err)
 	}
 	p.init = response

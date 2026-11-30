@@ -891,7 +891,7 @@ func (d *desktop) worktreeResourceTab(worktree string, tab c.WorktreeTab) u.Morp
 	}
 	if side, ok := tab.(*c.SideChatTab); ok {
 		item.Disabled, item.Unclosable = false, false
-		item.Label = d.sideChatTabName(side)
+		item.Label = d.tr.ChatSideListTitle()
 		if d.sideChatTabUnread(side) {
 			item.UnsavedDescription = d.tr.ChatSideUnread()
 		}

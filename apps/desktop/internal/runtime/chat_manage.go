@@ -17,6 +17,7 @@ import (
 	"github.com/JonZhang3/hearth/apps/desktop/internal/runtime/providers/codex"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/JonZhang3/hearth/internal/core"
+	"github.com/google/uuid"
 )
 
 // Manage commits archive and deletion together with the owning tab state.
@@ -129,6 +130,7 @@ func (s *ChatService) manage(ctx context.Context, input c.ChatManageInput, archi
 			owners[member.ID] = true
 		}
 		var next *c.WorktreeSession
+		var changedViews []*c.WorktreeSession
 		// An archived or removed Chat takes its own view with it.
 		doomed := []string{}
 		if archive || input.Action == "remove" {
@@ -136,40 +138,23 @@ func (s *ChatService) manage(ctx context.Context, input c.ChatManageInput, archi
 			if err != nil {
 				return nil, err
 			}
-			for _, view := range views {
-				if slices.ContainsFunc(view.Tabs, func(tab c.WorktreeTab) bool {
-					chat, ok := tab.(*c.ChatTab)
-					return ok && owners[chat.ThreadID]
-				}) {
-					doomed = append(doomed, view.ViewID)
-				}
-			}
-		}
-		if archive || input.Action == "remove" {
 			current, err := s.sessions.getWorktreeLocked(thread.WorktreeID)
 			if err != nil {
 				return nil, err
 			}
-			if slices.Contains(doomed, current.ViewID) {
-				current = &c.WorktreeSession{}
-			}
-			for _, tab := range current.Tabs {
-				match := false
-				switch tab := tab.(type) {
-				case *c.ChatTab:
-					match = owners[tab.ThreadID]
-				case *c.SubagentTab:
-					match = owners[tab.ParentThreadID]
-				case *c.SideChatTab:
-					match = owners[tab.ThreadID] || owners[tab.ParentThreadID]
+			for _, view := range views {
+				if slices.ContainsFunc(view.Tabs, func(item c.WorktreeTab) bool { tab, ok := item.(*c.ChatTab); return ok && owners[tab.ThreadID] }) {
+					doomed = append(doomed, view.ViewID)
+					continue
 				}
-				if match {
-					if next == nil {
-						next = current
-					}
-					next, err = core.RemoveWorktreeTabFromSession(next, tab.TabIdentity().ID)
-					if err != nil {
-						return nil, err
+				updated, err := s.sessions.viewAfterChatRemovalLocked(view, owners, input.Action == "remove")
+				if err != nil {
+					return nil, err
+				}
+				if updated != nil {
+					changedViews = append(changedViews, updated)
+					if view.ViewID == current.ViewID {
+						next = updated
 					}
 				}
 			}
@@ -250,13 +235,23 @@ func (s *ChatService) manage(ctx context.Context, input c.ChatManageInput, archi
 					thread = member
 				}
 			}
+			// The parent owns the list. Advance its revision in the same
+			// transaction so an earlier read cannot resurrect a removed row.
+			if thread.IsSideChat() && input.Action != "rename" {
+				_, err := store.conn.ExecContext(ctx, `INSERT INTO chat_events(event_id,thread_id,event_type,payload_json,created_at) VALUES(?,?,'side-chats.changed','{}',?)`, uuid.NewString(), *thread.ParentThreadID, now)
+				if err != nil {
+					return err
+				}
+			}
 			if err := store.deleteWorktreeViewsLocked(ctx, doomed); err != nil {
 				return err
 			}
-			if next == nil {
-				return nil
+			for _, view := range changedViews {
+				if err := store.writeWorktreeSessionLocked(ctx, view, now); err != nil {
+					return err
+				}
 			}
-			return store.writeWorktreeSessionLocked(ctx, next, next.UpdatedAt)
+			return nil
 		})
 		store.mu.Unlock()
 		if err != nil {
@@ -269,16 +264,16 @@ func (s *ChatService) manage(ctx context.Context, input c.ChatManageInput, archi
 				}
 			}
 		}
-		if next != nil {
-			s.sessions.commitPersistedLocked(next)
+		for _, view := range changedViews {
+			s.sessions.commitPersistedLocked(view)
 		}
 		if len(doomed) > 0 {
 			s.sessions.forgetViewsLocked(doomed, true)
-			if next == nil {
-				// The Worktree now presents its new-chat page.
-				if next, err = s.sessions.getWorktreeLocked(thread.WorktreeID); err != nil {
-					return nil, err
-				}
+		}
+		if len(doomed) > 0 || next != nil {
+			next, err = s.sessions.getWorktreeLocked(thread.WorktreeID)
+			if err != nil {
+				return nil, err
 			}
 		}
 		return &c.ChatManageResult{Thread: thread, WorktreeSession: next}, nil
@@ -317,6 +312,57 @@ func (s *ChatService) manage(ctx context.Context, input c.ChatManageInput, archi
 		_, _ = s.publish(input.ThreadID)
 	}
 	return result, nil
+}
+
+// viewAfterChatRemovalLocked resets the selected child while retaining its parent's Tab.
+func (s *SessionSnapshotStore) viewAfterChatRemovalLocked(view *c.WorktreeSession, owners map[string]bool, permanent bool) (*c.WorktreeSession, error) {
+	var remove []string
+	var reset []int
+	for i, item := range view.Tabs {
+		switch tab := item.(type) {
+		case *c.SideChatTab:
+			if owners[tab.ParentThreadID] {
+				remove = append(remove, tab.ID)
+			} else if owners[tab.ThreadID] {
+				reset = append(reset, i)
+			}
+		case *c.SubagentTab:
+			if owners[tab.ParentThreadID] {
+				remove = append(remove, tab.ID)
+			}
+		}
+	}
+	forgetVisit := false
+	if permanent {
+		for id := range owners {
+			if _, ok := view.SideChatOpenedAt[id]; ok {
+				forgetVisit = true
+				break
+			}
+		}
+	}
+	if len(remove) == 0 && len(reset) == 0 && !forgetVisit {
+		return nil, nil
+	}
+	next, err := s.hydrateLocked(view)
+	if err != nil {
+		return nil, err
+	}
+	if forgetVisit {
+		for id := range owners {
+			delete(next.SideChatOpenedAt, id)
+		}
+	}
+	for _, i := range reset {
+		next.Tabs[i].(*c.SideChatTab).ThreadID = ""
+	}
+	for _, id := range remove {
+		next, err = core.RemoveWorktreeTabFromSession(next, id)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return next, nil
 }
 
 func (s *ChatService) Archived(ctx context.Context) (c.ArchivedChatListResult, error) {

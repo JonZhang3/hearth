@@ -745,6 +745,11 @@ func (d *desktop) chatActivity(ctx *n.Context, view *chatView, activity c.ChatAc
 			}
 		}
 		if activity.EventType == "turn.failed" && sendFailed {
+			if view.snapshot != nil && view.snapshot.Thread.SideMode == c.ChatSideModeReadOnly && detail != "" {
+				n.Text(ctx, detail).FillWidth().FontSize(t.UIFontSize).TextColor(t.Tokens.Color("destructive")).Role(n.RoleAlert).Selectable()
+				return
+			}
+
 			// The toast already explained the failure; the kept message only
 			// needs to read as unsent.
 			n.Text(ctx, tr.ChatFailureUnsentMark()).FontSize(t.UIFontSize).TextColor(t.Tokens.Color("faint-foreground")).Role(n.RoleStatus)

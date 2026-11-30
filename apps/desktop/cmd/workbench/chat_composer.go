@@ -260,14 +260,16 @@ func (d *desktop) chatComposer(ctx *n.Context, view *chatView, interactive, focu
 	n.Row(ctx.Key("composer-footer")).FillWidth().MinWidth(0).Padding(2, 4, 0, 4).Gap(4).AlignItems(n.Center).Children(func() {
 		d.chatComposerContextPickers(ctx, view, width)
 		n.Box(ctx).Grow(1).MinWidth(8)
-		if d.chatConfigurationLoading(view) {
-			d.chatConfigurationSkeletons(ctx)
-		} else {
-			d.chatPlanBadge(ctx, view)
-			d.chatModelPicker(ctx, view)
-			d.chatAccountPicker(ctx.Key("composer-account"), view, interactive)
-			d.chatAutoAcceptPermissions(ctx, view)
-			d.chatModePicker(ctx, view, composerNarrow(width))
+		if view.snapshot.Thread.SideMode != c.ChatSideModeReadOnly {
+			if d.chatConfigurationLoading(view) {
+				d.chatConfigurationSkeletons(ctx)
+			} else {
+				d.chatPlanBadge(ctx, view)
+				d.chatModelPicker(ctx, view)
+				d.chatAccountPicker(ctx.Key("composer-account"), view, interactive)
+				d.chatAutoAcceptPermissions(ctx, view)
+				d.chatModePicker(ctx, view, composerNarrow(width))
+			}
 		}
 		d.chatContextMeter(ctx.Key("context-usage"), view, interactive)
 	})

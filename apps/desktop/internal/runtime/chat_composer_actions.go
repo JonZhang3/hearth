@@ -81,7 +81,7 @@ func (service *ChatService) composerCodexClient(ctx context.Context, thread c.Ch
 		return session, "", nil
 	}
 	options := codex.ThreadOptions{CWD: target.worktree.Path, ResumeID: cursor, RuntimeMode: thread.RuntimeMode, Selection: target.selection, Ephemeral: !resume}
-	opened, err := service.openCodexThread(ctx, host, launch, options)
+	opened, err := service.openCodexThread(ctx, host, launch, thread, options)
 	if err != nil {
 		session.Close()
 		return nil, "", err

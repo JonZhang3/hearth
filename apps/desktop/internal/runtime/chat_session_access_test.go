@@ -3,6 +3,7 @@ package runtime
 import (
 	"bufio"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -485,7 +486,11 @@ func TestOpenCodeChatDispatchesWhenMCPRegistrationIsForbidden(t *testing.T) {
 		t.Skip("opt-in local OpenCode protocol fixture")
 	}
 	id := uuid.NewString()
-	prompt := make(chan struct{}, 1)
+	type submittedPrompt struct {
+		Arguments, System string
+		Parts             []struct{ Type, Text, URL string }
+	}
+	prompt := make(chan submittedPrompt, 1)
 	registration := make(chan struct{}, 1)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -498,9 +503,15 @@ func TestOpenCodeChatDispatchesWhenMCPRegistrationIsForbidden(t *testing.T) {
 		case "/mcp":
 			registration <- struct{}{}
 			http.Error(w, "forbidden", http.StatusForbidden)
-		case "/session/" + id + "/prompt_async":
-			prompt <- struct{}{}
-			http.Error(w, "end fixture", http.StatusServiceUnavailable)
+		case "/command":
+			_, _ = w.Write([]byte(`[{"name":"review"}]`))
+		case "/session/" + id + "/prompt_async", "/session/" + id + "/command":
+			var payload submittedPrompt
+			if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+				t.Error(err)
+			}
+			prompt <- payload
+			http.Error(w, "end fixture", http.StatusBadRequest)
 		default:
 			http.NotFound(w, r)
 		}
@@ -514,9 +525,51 @@ func TestOpenCodeChatDispatchesWhenMCPRegistrationIsForbidden(t *testing.T) {
 	p := chatProviderTurn{sharedAgent: b, service: &ChatService{storage: db, resources: NewWorktreeResources()}, execution: &chatExecution{}, thread: c.ChatThread{ID: "root", WorktreeID: "ws"}, config: c.ProviderInstanceConfig{Kind: "opencode", InstanceID: "test", ServerURL: &url}, worktree: t.TempDir(), selection: &c.ModelSelection{Model: "test/model"}}
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	err := p.runOpenCode(ctx)
-	if len(prompt) != 1 || len(registration) != 1 || b.request != nil {
-		t.Fatal("MCP refusal did not degrade to ordinary Chat", err)
+	for _, mode := range []string{"main", "side", "command"} {
+		if mode != "main" {
+			parent := "parent"
+			p.thread.ParentThreadID = &parent
+			p.thread.CreatedBy = c.ChatCreatedBySide
+			p.input = []codex.TurnInput{{Type: "text", Text: "What happened?"}}
+		}
+		if mode == "command" {
+			p.command = "review"
+			p.input = []codex.TurnInput{{Type: "text", Text: "/review example.go"}}
+		}
+		err := p.runOpenCode(ctx)
+		if len(prompt) != 1 || len(registration) != 1 || b.request != nil {
+			t.Fatalf("%s did not dispatch with MCP disabled: %v", mode, err)
+		}
+		<-registration
+		submitted := <-prompt
+		if mode == "main" {
+			continue
+		}
+		if len(submitted.Parts) == 0 {
+			t.Fatalf("%s lost its reference", mode)
+		}
+		part := submitted.Parts[0]
+		content := submitted.System
+		if mode == "side" && len(submitted.Parts) == 2 {
+			content = submitted.Parts[1].Text
+		}
+		if mode == "side" && part.Text != "What happened?" {
+			t.Fatalf("side question was rewritten: %+v", submitted)
+		}
+		if mode == "command" {
+			if submitted.Arguments != "example.go" || part.Type != "file" {
+				t.Fatalf("reference changed the native command: %+v", submitted)
+			}
+			encoded, ok := strings.CutPrefix(part.URL, "data:text/plain;base64,")
+			raw, err := base64.StdEncoding.DecodeString(encoded)
+			if !ok || err != nil {
+				t.Fatal("invalid reference attachment", err)
+			}
+			content = string(raw)
+		}
+		if !strings.Contains(content, "unavailable") {
+			t.Fatal("incomplete history was presented as complete", content)
+		}
 	}
 }
 

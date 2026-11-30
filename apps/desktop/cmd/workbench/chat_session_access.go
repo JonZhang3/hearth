@@ -330,6 +330,10 @@ func (d *desktop) mirrorProviderSession(view *chatView, tab *c.ChatTab, reduced 
 			view.afterArchive = nil
 			return
 		}
-		d.runSidebarChatActionThen(item, action, "", n.Rect{}, reduced, done)
+		var bounds *n.Rect
+		if view.snapshot == nil || !view.snapshot.Thread.IsSideChat() {
+			bounds = &n.Rect{}
+		}
+		d.runSidebarChatActionThen(item, action, "", bounds, reduced, done)
 	})
 }

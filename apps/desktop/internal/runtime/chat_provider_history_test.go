@@ -203,7 +203,8 @@ while IFS= read -r line; do
 		*'"method":"initialize"'*) value='{}';;
 		*'"method":"thread/list"'*) value=$(/bin/cat "$CODEX_HOME/list.json");;
 		*'"method":"thread/read"'*) value=$(/bin/cat "$CODEX_HOME/thread.json");;
-		*'"method":"thread/resume"'*'"threadId":"native-owned"'*) value='{"thread":{"id":"native-owned"}}'; printf owned > "$CODEX_HOME/resumed";;
+		*'"method":"thread/resume"'*'"threadId":"native-owned"'*) endpoint=${line#*'"url":"http://'}; origin=http://${endpoint%%/*}; value='{"thread":{"id":"native-owned"}}'; printf owned > "$CODEX_HOME/resumed";;
+		*'"method":"mcpServerStatus/list"'*) name=${line#*'"serverName":"'}; name=${name%%'"'*}; value='{"data":[{"name":"'$name'","httpOrigin":"'$origin'","runtimeStatus":"ready"}]}';;
 		*'"method":"turn/start"'*'"threadId":"native-owned"'*) value='{"turn":{"id":"continued-turn"}}';;
 		*) continue;;
 	esac

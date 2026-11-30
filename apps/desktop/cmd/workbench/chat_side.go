@@ -1,7 +1,9 @@
 package main
 
 import (
+	"cmp"
 	"context"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -107,7 +109,7 @@ func (d *desktop) openNewSideChatWith(parent *chatView, question, draft string) 
 		mygo.RunOnMain(func() {
 			delete(d.chat.sideOpening, thread.ID)
 			if snapshot != nil && snapshot.Thread.ID != "" {
-				d.openSideChatTab(thread.WorktreeID, thread.ID, snapshot.Thread.ID, snapshot.Thread.Title)
+				d.openSideChatTab(thread.WorktreeID, thread.ID, snapshot.Thread.ID)
 			}
 			if err != nil {
 				d.showChatError(err)
@@ -119,39 +121,36 @@ func (d *desktop) openNewSideChatWith(parent *chatView, question, draft string) 
 	}()
 }
 
-// openSideChatTab presents an existing side chat in the right Sidebar of the
-// Worktree's current view, reusing its Tab when that view already has one.
-func (d *desktop) openSideChatTab(worktree, parent, side, title string) {
+// openSideChatTab routes both the list and its detail through the parent's Tab.
+func (d *desktop) openSideChatTab(worktree, parent, side string) {
 	if view := d.chat.views[side]; view != nil {
 		view.focusComposer = true
 	}
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	listTitle := d.tr.ChatSideListTitle()
 	d.changeWorktreeSession(worktree, func(s *c.WorktreeSession) (*c.WorktreeSession, error) {
+		// A queued navigation must not install a Tab into another Chat's view.
+		if !slices.ContainsFunc(s.Tabs, func(item c.WorktreeTab) bool { t, ok := item.(*c.ChatTab); return ok && t.ThreadID == parent }) {
+			return nil, nil
+		}
+		if side != "" {
+			if s.SideChatOpenedAt == nil {
+				s.SideChatOpenedAt = map[string]string{}
+			}
+			s.SideChatOpenedAt[side] = now
+		}
 		for _, item := range s.Tabs {
-			if t, ok := item.(*c.SideChatTab); ok && t.ThreadID == side {
+			if t, ok := item.(*c.SideChatTab); ok && t.ParentThreadID == parent {
+				t.ThreadID, t.Title = side, listTitle
 				if !containsTool(s.Sidebar.TabIDs, t.ID) {
 					return core.MoveWorktreeTab(s, t.ID, core.WorktreeTabMoveTarget{Kind: "sidebar"})
 				}
 				return core.ActivateWorktreeTab(s, t.ID)
 			}
 		}
-		tab := &c.SideChatTab{WorktreeTabBase: c.WorktreeTabBase{ID: uuid.NewString(), Kind: "side-chat", Title: title, Status: "ready", CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)},
-			WorktreeID: worktree, ParentThreadID: parent, ThreadID: side}
+		tab := &c.SideChatTab{WorktreeTabBase: c.WorktreeTabBase{ID: uuid.NewString(), Kind: "side-chat", Title: listTitle, Status: "ready", CreatedAt: now}, WorktreeID: worktree, ParentThreadID: parent, ThreadID: side}
 		return core.InsertWorktreeSidebarTab(s, tab)
 	})
-}
-
-// reopenSideChat restores a closed side chat and presents it.
-func (d *desktop) reopenSideChat(worktree, parent string, side c.ChatSideChat) {
-	go func() {
-		_, err := d.client.ManageChat(context.Background(), c.ChatManageInput{Action: "restore", ThreadID: side.ThreadID})
-		mygo.RunOnMain(func() {
-			if err != nil {
-				d.showChatError(err)
-				return
-			}
-			d.openSideChatTab(worktree, parent, side.ThreadID, side.Title)
-		})
-	}()
 }
 
 // toggleSideChat answers the side chat shortcut. From a parent it presents the
@@ -169,7 +168,7 @@ func (d *desktop) toggleSideChat(view *chatView) {
 	if session := d.presentedWorktreeSession(); session != nil {
 		for i := len(session.Tabs) - 1; i >= 0; i-- {
 			if t, ok := session.Tabs[i].(*c.SideChatTab); ok && t.ParentThreadID == thread.ID {
-				d.openSideChatTab(t.WorktreeID, t.ParentThreadID, t.ThreadID, t.Title)
+				d.openSideChatTab(t.WorktreeID, t.ParentThreadID, t.ThreadID)
 				return
 			}
 		}
@@ -189,8 +188,8 @@ func (d *desktop) sideChatName(title string, index int) string {
 	return d.tr.ChatSideNumberedTitle(strconv.Itoa(index))
 }
 
-// sideChatTabName names a side chat Tab from the freshest record available.
-func (d *desktop) sideChatTabName(tab *c.SideChatTab) string {
+// sideChatDetailTitle names the selected child from the freshest record available.
+func (d *desktop) sideChatDetailTitle(tab *c.SideChatTab) string {
 	if view := d.chat.views[tab.ThreadID]; view != nil && view.snapshot != nil {
 		return d.sideChatName(view.snapshot.Thread.Title, view.snapshot.Thread.SideIndex)
 	}
@@ -201,12 +200,104 @@ func (d *desktop) sideChatTabName(tab *c.SideChatTab) string {
 			}
 		}
 	}
-	return d.sideChatName(tab.Title, 0)
+	return d.sideChatName("", 0)
 }
 
 // sideChatContent presents a side chat in the right Sidebar: where it came
 // from, its own transcript, and its Composer.
 func (d *desktop) sideChatContent(ctx *n.Context, tab *c.SideChatTab) {
+	parent := d.chat.views[tab.ParentThreadID]
+	if parent == nil {
+		parent = &chatView{worktreeID: tab.WorktreeID}
+		d.chat.views[tab.ParentThreadID] = parent
+		d.loadChat(tab.ParentThreadID, parent)
+	}
+	n.Column(ctx.Key(tab.ID)).Fill().MinHeight(0).Children(func() {
+		if tab.ThreadID == "" {
+			if parent.snapshot == nil {
+				if parent.loadFailed {
+					if d.theme.Button(ctx, u.ButtonOptions{Label: d.tr.ChatRetryEarlier(), Variant: u.ButtonGhost}).Clicked() {
+						d.loadChat(tab.ParentThreadID, parent)
+					}
+				} else {
+					d.theme.Spinner(ctx, d.tr.ChatLoading())
+				}
+				return
+			}
+			sides := d.sortedSideChats(parent)
+			if len(sides) == 0 {
+				n.Column(ctx).Fill().Center().Padding(12).Gap(12).Children(func() {
+					n.Text(ctx, d.tr.ChatSideEmptyList()).TextAlign(n.Center).TextColor(d.theme.Tokens.Color("muted-foreground"))
+					d.newSideChatButton(ctx, parent)
+				})
+				return
+			}
+			const listWidth, listGutter = 640, 12
+			n.Column(ctx).FillWidth().AlignItems(n.Center).Shrink(0).Children(func() {
+				n.Row(ctx).FillWidth().MaxWidth(listWidth).Padding(8, listGutter, 10, listGutter).Justify(n.End).Children(func() {
+					d.newSideChatButton(ctx, parent)
+				})
+			})
+			n.List(ctx.Key(tab.ParentThreadID), &parent.sideChatList, len(sides)).Fill().PaddingY(6).ItemKey(func(i int) any { return sides[i].ThreadID }).Rows(func(row n.ListRow) {
+				n.Column(row.Context).FillWidth().AlignItems(n.Center).Children(func() {
+					n.Column(row.Context).FillWidth().MaxWidth(listWidth).PaddingX(listGutter).Children(func() {
+						d.sideChatRow(row.Context, tab.WorktreeID, tab.ParentThreadID, sides[row.Index], "list")
+					})
+				})
+			})
+			return
+		}
+		d.sideChatHeader(ctx.Key("side-header:"+tab.ThreadID), tab)
+		d.theme.Separator(ctx, false, true)
+		d.sideChatConversation(ctx.Key("side-conversation:"+tab.ThreadID), tab)
+	})
+}
+
+func (d *desktop) newSideChatButton(ctx *n.Context, parent *chatView) {
+	label := d.tr.ChatSideListTitle()
+	if d.theme.Button(ctx, u.ButtonOptions{Label: label, Variant: u.ButtonOutline, Disabled: !d.canOpenSideChat(parent) || d.chat.sideOpening[parent.snapshot.Thread.ID], InlineStart: true, Children: func() {
+		n.Icon(ctx, icons.Get("Add01Icon", false)).Size(16, 16).AccessHidden(true)
+		n.Text(ctx, label)
+	}}).Clicked() {
+		d.openNewSideChat(parent, "")
+	}
+}
+
+// The header acts on the selected child; closing dismisses the shared Tab.
+func (d *desktop) sideChatHeader(ctx *n.Context, tab *c.SideChatTab) {
+	t, tr := d.theme, d.tr
+	name := d.sideChatDetailTitle(tab)
+	header := n.Row(ctx).FillWidth().AlignItems(n.Center).Padding(4).Gap(4)
+	menu := n.Local(header, "actions", func() u.ContextMenuState { return u.ContextMenuState{AlignEnd: true} })
+	header.Children(func() {
+		back := t.Button(ctx.Key("back"), u.ButtonOptions{Label: tr.ChatSideBackToList(), Variant: u.ButtonGhost, Size: "icon-sm", Children: func() { n.Icon(ctx, icons.Get("ArrowLeft01Icon", false)).Size(16, 16).AccessHidden(true) }})
+		if back.Clicked() {
+			d.openSideChatTab(tab.WorktreeID, tab.ParentThreadID, "")
+		}
+		n.Text(ctx, name).Grow(1).MinWidth(0).SingleLine()
+		more := t.Button(ctx.Key("more"), u.ButtonOptions{Label: tr.CommonMoreActions(), Variant: u.ButtonGhost, Size: "icon-sm", Popup: n.PopupMenu, Expanded: menu.Open, Children: func() { n.Icon(ctx, icons.Get("MoreHorizontalIcon", false)).Size(16, 16).AccessHidden(true) }})
+		item := c.WorktreeAgentSummary{Kind: "chat", ThreadID: tab.ThreadID, WorktreeID: tab.WorktreeID, Title: name}
+		action := t.ContextMenuDynamic(ctx, menu, more, func(bool) []u.ContextMenuAction {
+			view := d.chat.views[tab.ThreadID]
+			busy := d.sidebarAgentActionPending(item)
+			locked := busy || view == nil || view.snapshot == nil || view.snapshot.Thread.Status == "running" || view.snapshot.Thread.ActiveTurnID != nil
+			return []u.ContextMenuAction{
+				{ID: "rename", Label: tr.NavigationRenameAgent(), Icon: "PencilEdit01Icon", Disabled: busy},
+				{ID: "archive", Label: tr.NavigationArchiveChat(), Icon: "Archive02Icon", Disabled: locked},
+				{ID: "remove", Label: tr.ChatSideDeletePermanently(), Icon: "Delete02Icon", Destructive: true, Disabled: locked},
+				{},
+				{ID: "close", Label: tr.CommonClose(), Icon: "Cancel01Icon"},
+			}
+		})
+		if action == "close" {
+			d.removeWorktreeTab(tab.WorktreeID, tab.ID)
+		} else if action != "" {
+			d.applyChatMenuAction(ctx, item, action, nil)
+		}
+	})
+}
+
+func (d *desktop) sideChatConversation(ctx *n.Context, tab *c.SideChatTab) {
 	view := d.chat.views[tab.ThreadID]
 	if view == nil {
 		view = &chatView{worktreeID: tab.WorktreeID, focusComposer: true}
@@ -226,7 +317,7 @@ func (d *desktop) sideChatContent(ctx *n.Context, tab *c.SideChatTab) {
 		})
 		return
 	}
-	frame := n.Column(ctx).Key(tab.ThreadID).Fill().MinWidth(0).MinHeight(0).Background(t.Tokens.Color("background"))
+	frame := n.Column(ctx).Fill().MinWidth(0).MinHeight(0).Background(t.Tokens.Color("background"))
 	if d.elementShortcut(frame, shortcuts.ChatFocus) && !ctx.ShortcutRepeated() {
 		view.focusComposer = true
 	}
@@ -267,10 +358,6 @@ func (d *desktop) sideChatContent(ctx *n.Context, tab *c.SideChatTab) {
 						d.chatWriterNotice(ctx.Key("writer-notice"), view)
 						return
 					}
-					if view.snapshot.Thread.SideMode == c.ChatSideModeQuestion {
-						n.Text(ctx.Key("question-only"), tr.ChatSideQuestionOnly()).Wrap().PaddingX(4).PaddingY(6).
-							TextColor(t.Tokens.Color("muted-foreground")).Role(n.RoleStatus)
-					}
 					d.chatComposerSurface(ctx.Key("chat-composer"), view, focused || view.focusComposer)
 				})
 			})
@@ -279,59 +366,163 @@ func (d *desktop) sideChatContent(ctx *n.Context, tab *c.SideChatTab) {
 	})
 }
 
-// sideChatDetails lists the parent's side chats in its details card, open
-// ones first and closed ones under Recently closed.
+// A parent snapshot or a new committed session invalidates the list order.
+type sideChatOrder struct {
+	session *c.WorktreeSession
+	rows    []c.ChatSideChat
+	ready   bool
+}
+
+// sortedSideChats orders visible children by their latest message or visit.
+func (d *desktop) sortedSideChats(view *chatView) []c.ChatSideChat {
+	if view == nil || view.snapshot == nil {
+		return nil
+	}
+	var opened map[string]string
+	var session *c.WorktreeSession
+	if d.data != nil {
+		session = d.data.Session
+	}
+	if view.sideChatOrder.ready && view.sideChatOrder.session == session {
+		return view.sideChatOrder.rows
+	}
+	if session != nil {
+		opened = session.SideChatOpenedAt
+	}
+	var sides []c.ChatSideChat
+	recent := map[string]time.Time{}
+	for _, side := range view.snapshot.SideChats {
+		if side.ArchivedAt != nil {
+			continue
+		}
+		stamp := side.LastMessageAt
+		if stamp == "" {
+			stamp = side.CreatedAt
+		}
+		activity, _ := time.Parse(time.RFC3339Nano, stamp)
+		visit, _ := time.Parse(time.RFC3339Nano, opened[side.ThreadID])
+		if visit.After(activity) {
+			activity = visit
+		}
+		recent[side.ThreadID] = activity
+		sides = append(sides, side)
+	}
+	slices.SortFunc(sides, func(a, b c.ChatSideChat) int {
+		if order := recent[b.ThreadID].Compare(recent[a.ThreadID]); order != 0 {
+			return order
+		}
+		return cmp.Compare(a.SideIndex, b.SideIndex)
+	})
+	view.sideChatOrder = sideChatOrder{session: session, rows: sides, ready: true}
+	return sides
+}
+
 func (d *desktop) sideChatDetails(ctx *n.Context, worktree string, view *chatView) {
-	if view == nil || view.snapshot == nil || len(view.snapshot.SideChats) == 0 {
+	sides := d.sortedSideChats(view)
+	if len(sides) == 0 {
 		return
 	}
 	t, tr := d.theme, d.tr
 	t.Separator(ctx, false, true).Margin(4, 6)
 	muted := t.Tokens.Color("muted-foreground")
 	label := tr.ChatSideListTitle()
-	header := t.Button(ctx.Key("side-header"), u.ButtonOptions{Label: label, Variant: u.ButtonGhost, Children: func() {
-		n.Text(ctx, label).SingleLine().Grow(1).MinWidth(0)
-		d.sourceRowChevron(ctx, !view.sideChatsCollapsed, 14)
-	}}).FillWidth().Height(chatDetailsRowHeight).Radius(u.RadiusLG).FontWeight(400).TextColor(muted).Expanded(!view.sideChatsCollapsed)
-	if header.Clicked() {
-		view.sideChatsCollapsed = !view.sideChatsCollapsed
-		ctx.Invalidate()
-	}
-	if view.sideChatsCollapsed {
-		return
-	}
 	parent := view.snapshot.Thread.ID
-	section := func(closed bool) {
-		showHeading := closed
-		for _, side := range view.snapshot.SideChats {
-			if (side.ArchivedAt != nil) != closed {
-				continue
-			}
-			if showHeading {
-				n.Text(ctx.Key("side-closed"), tr.ChatSideRecentlyClosed()).PaddingX(14).TextColor(muted)
-				showHeading = false
-			}
-			name := d.sideChatName(side.Title, side.SideIndex)
-			row := t.Button(ctx.Key(side.ThreadID), u.ButtonOptions{Label: name, Variant: u.ButtonGhost, Children: func() {
-				n.Icon(ctx, icons.Get("BubbleChatQuestionIcon", false)).Size(16, 16)
-				n.Text(ctx, name).SingleLine().Grow(1).MinWidth(0)
-				if side.Status == "running" {
-					t.Spinner(ctx, tr.ChatSideParentRunning()).Size(14, 14)
-				} else if !closed && d.sideChatUnread(side.ThreadID, side.MessageCount, side.Status) {
-					n.Box(ctx).Size(6, 6).Radius(u.RadiusFull).Background(t.Tokens.Color("primary")).Role(n.RoleStatus).Label(tr.ChatSideUnread())
-				}
-			}}).FillWidth().Height(chatDetailsRowHeight).Radius(u.RadiusLG).Justify(n.Start).FontWeight(400)
-			if row.Clicked() {
-				if closed {
-					d.reopenSideChat(worktree, parent, side)
-				} else {
-					d.openSideChatTab(worktree, parent, side.ThreadID, side.Title)
-				}
-			}
-		}
+	group := n.Column(ctx.Key(parent)).FillWidth()
+	open := !view.sideChatsCollapsed
+	progress := float32(0)
+	if open {
+		progress = 1
 	}
-	section(false)
-	section(true)
+	if ctx.Preferences().ReduceMotion {
+		group.Jump("disclosure", progress)
+	} else {
+		progress = group.AnimateTo("disclosure", progress, t.Tokens.Animation("motion-base", "easing-standard"))
+	}
+	group.Children(func() {
+		header := t.Button(ctx.Key("side-header"), u.ButtonOptions{Label: label, Variant: u.ButtonGhost, Children: func() {
+			n.Text(ctx, label).SingleLine().Grow(1).MinWidth(0)
+			n.Icon(ctx, icons.Get("ArrowDown01Icon", true)).Size(14, 14).Shrink(0).AccessHidden(true).TextColor(muted).Rotate(-90 * (1 - progress))
+		}}).FillWidth().Height(chatDetailsRowHeight).Radius(u.RadiusLG).FontWeight(400).TextColor(muted).Expanded(!view.sideChatsCollapsed)
+		if header.Clicked() {
+			view.sideChatsCollapsed = !view.sideChatsCollapsed
+			ctx.Invalidate()
+		}
+		if progress <= 0 {
+			return
+		}
+		const previewLimit = 6
+		const rowGap = 2
+		rows := min(len(sides), previewLimit+1)
+		height := float32(rows*(chatDetailsRowHeight+rowGap)) * progress
+		n.Column(ctx.Key("preview")).FillWidth().Height(height).Clip().IgnoreInput(!open).AccessHidden(!open).Children(func() {
+			n.Column(ctx).FillWidth().Shrink(0).Padding(rowGap, 0, 0, 0).Gap(rowGap).Children(func() {
+				for _, side := range sides[:min(len(sides), previewLimit)] {
+					d.sideChatRow(ctx, worktree, parent, side, "preview")
+				}
+				if len(sides) > previewLimit && t.Button(ctx.Key("more-side-chats"), u.ButtonOptions{Label: tr.ChatSideViewMore(), Variant: u.ButtonGhost}).FillWidth().Height(chatDetailsRowHeight).Justify(n.Start).Clicked() {
+					d.openSideChatTab(worktree, parent, "")
+				}
+			})
+		})
+	})
+}
+
+func (d *desktop) sideChatRow(ctx *n.Context, worktree, parent string, side c.ChatSideChat, surface string) {
+	t, tr := d.theme, d.tr
+	name := d.sideChatName(side.Title, side.SideIndex)
+	full := surface == "list"
+	canArchive := side.Status != "running"
+	item := c.WorktreeAgentSummary{Kind: "chat", ThreadID: side.ThreadID, WorktreeID: worktree, Title: name, CanArchive: &canArchive}
+	container := n.Row(ctx.Key(side.ThreadID)).FillWidth().AlignItems(n.Center)
+	if full && container.Hovered() {
+		container.Radius(u.RadiusLG).Background(t.Tokens.Color("state-hover"))
+	}
+	container.Children(func() {
+		row := t.Button(ctx.Key("open"), u.ButtonOptions{Label: name, Variant: u.ButtonGhost, Children: func() {
+			n.Icon(ctx, icons.Get("BubbleChatQuestionIcon", false)).Size(16, 16)
+			n.Text(ctx, name).SingleLine().Grow(1).MinWidth(0)
+			if full {
+				d.sideChatListMeta(ctx, side)
+			} else if side.Status == "running" {
+				t.Spinner(ctx, tr.ChatSideParentRunning()).Size(14, 14)
+			} else if d.sideChatUnread(side.ThreadID, side.MessageCount, side.Status) {
+				n.Box(ctx).Size(6, 6).Radius(u.RadiusFull).Background(t.Tokens.Color("primary")).Role(n.RoleStatus).Label(tr.ChatSideUnread())
+			}
+		}}).Grow(1).MinWidth(0).Height(chatDetailsRowHeight).Radius(u.RadiusLG).Justify(n.Start).FontWeight(400)
+		if full && !row.Pressed() {
+			row.Background(n.Transparent)
+		}
+		archive := false
+		if full && canArchive && (container.Hovered() || container.FocusWithin()) {
+			button := t.Button(ctx.Key("archive"), u.ButtonOptions{Label: tr.NavigationArchiveChat(), Variant: u.ButtonGhost, Size: "icon-sm", Disabled: d.sidebarAgentActionPending(item), Children: func() {
+				n.Icon(ctx, icons.Get("Archive02Icon", false)).Size(14, 14).AccessHidden(true)
+			}})
+			t.Tooltip(ctx, button, tr.NavigationArchiveChat())
+			archive = button.Clicked()
+		}
+		if row.Clicked() {
+			d.openSideChatTab(worktree, parent, side.ThreadID)
+		}
+		d.chatRowMenu(ctx, row, item, nil, archive, "side-"+surface+":"+side.ThreadID, false)
+	})
+}
+
+func (d *desktop) sideChatListMeta(ctx *n.Context, side c.ChatSideChat) {
+	t := d.theme
+	activity := side.Status
+	if activity == "running" {
+		activity = "working"
+	} else if activity == "idle" && d.sideChatUnread(side.ThreadID, side.MessageCount, side.Status) {
+		activity = "done"
+	}
+	d.sidebarAgentActivity(ctx, activity, false)
+	stamp := side.LastMessageAt
+	if stamp == "" {
+		stamp = side.CreatedAt
+	}
+	if at, err := time.Parse(time.RFC3339Nano, stamp); err == nil {
+		n.Text(ctx, d.sidebarChatRelativeTime(at, ctx.Now())).SingleLine().Shrink(0).FontSize(t.CaptionFontSize()).FontFeatures("tnum").TextColor(t.Tokens.Color("faint-foreground"))
+	}
 }
 
 // sideChatUI holds what the side chat views remember between builds.
@@ -340,18 +531,10 @@ type sideChatUI struct {
 	seen map[string]int
 }
 
-// sideChatUnread reports a side chat that answered since the user last
-// looked at it. A side chat first seen now counts as read.
+// sideChatUnread compares incoming messages with the last observed read count.
 func (d *desktop) sideChatUnread(id string, count int, status string) bool {
-	if d.chat.side.seen == nil {
-		d.chat.side.seen = map[string]int{}
-	}
 	seen, ok := d.chat.side.seen[id]
-	if !ok {
-		d.chat.side.seen[id] = count
-		return false
-	}
-	return count > seen && status != "running"
+	return ok && count > seen && status != "running"
 }
 
 // sideChatTabUnread reports an unread side chat whose Tab is not active.

@@ -79,6 +79,12 @@ func (service *ChatService) RestoreSubmission(threadID, commandID string, revisi
 		if message != nil && message.TurnID == "" && !slices.Contains(thread.FailedComposerMessageIDs, message.ID) {
 			thread.FailedComposerMessageIDs = append(thread.FailedComposerMessageIDs, message.ID)
 		}
+		if thread.IsSideChat() {
+			_, err := service.storage.conn.ExecContext(context.Background(), `UPDATE chat_side_references SET retry_revision=? WHERE thread_id=? AND command_id=?`, thread.DraftRevision, thread.ID, commandID)
+			if err != nil {
+				return err
+			}
+		}
 		submission.Recovery = "restored"
 		return nil
 	})

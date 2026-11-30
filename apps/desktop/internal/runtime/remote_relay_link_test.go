@@ -771,8 +771,9 @@ func TestSSHChatRunsOnItsHostAfterFirstSend(t *testing.T) {
 while IFS= read -r line; do
 	case "$line" in *'"id":'*) ;; *) continue;; esac
 	case "$line" in
-		*'"method":"thread/start"'*) value='{"thread":{"id":"codex-remote"}}';;
-		*'"method":"thread/fork"'*) value='{"thread":{"id":"codex-fork"}}';;
+		*'"method":"thread/start"'*) endpoint=${line#*'"url":"http://'}; origin=http://${endpoint%%/*}; value='{"thread":{"id":"codex-remote"}}';;
+		*'"method":"mcpServerStatus/list"'*) name=${line#*'"serverName":"'}; name=${name%%'"'*}; value='{"data":[{"name":"'$name'","httpOrigin":"'$origin'","runtimeStatus":"ready"}]}';;
+		*'"method":"thread/fork"'*) endpoint=${line#*'"url":"http://'}; origin=http://${endpoint%%/*}; value='{"thread":{"id":"codex-fork"}}';;
 		*'"method":"thread/read"'*) tid=${line#*'"threadId":"'}; tid=${tid%%'"'*}; value='{"thread":{"id":"'$tid'","cwd":"` + hostRoot + `","turns":[{"id":"turn-1","items":[{"id":"prompt","type":"userMessage","content":[{"type":"text","text":"Run on the host"}]},{"id":"answer","type":"agentMessage","text":"Answer from the host"}]}]}}';;
 		*'"method":"turn/start"'*) value='{"turn":{"id":"turn-1"}}'; printf x >> "` + turns + `";;
 		*) value='{}';;
