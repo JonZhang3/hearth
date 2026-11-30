@@ -59,7 +59,6 @@ type ToastStore struct {
 	cancel               func()
 	notify               func()
 	clock                toastClock
-	presenter            *ToasterState
 }
 
 func NewToastStore(notify func()) *ToastStore {
@@ -218,15 +217,6 @@ func (s *ToastStore) Close() {
 	s.closed = true
 	s.settleLocked()
 	s.notify = nil
-	s.presenter = nil
-}
-func (s *ToastStore) present(state *ToasterState, active bool) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.presenter == nil || active {
-		s.presenter = state
-	}
-	return s.presenter == state
 }
 
 // RunAction rechecks a live revision before executing, so an outgoing card or a

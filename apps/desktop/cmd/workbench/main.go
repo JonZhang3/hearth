@@ -64,6 +64,7 @@ type desktop struct {
 	notifications               notificationState
 	toasts                      *u.ToastStore
 	toaster                     u.ToasterState
+	toastWindow                 *mygo.Window
 	chat                        chatWorktreeState
 	sshAuth                     sshAuthenticationView
 	sshProject                  *sshProjectState
@@ -222,8 +223,8 @@ func main() {
 	}
 	d.toasts = u.NewToastStore(func() {
 		mygo.RunOnMain(func() {
-			if d.window != nil {
-				d.window.Invalidate()
+			if d.toastWindow != nil {
+				d.toastWindow.Invalidate()
 			}
 		})
 	})
@@ -272,6 +273,7 @@ func main() {
 	})()
 	mygo.App.WhenReady(func() {
 		d.window = mygo.NewWindow(mygo.WindowOptions{Title: mygo.App.Name(), ForceSRGB: runtime.GOOS == "darwin", Width: 1100, Height: 780, Maximized: true, MinWidth: 840, MinHeight: 620, TitleBarStyle: mygo.TitleBarHiddenInset, TrafficLightPosition: &mygo.Point{X: 16, Y: 19}, Content: n.View(d.render)})
+		d.setToastWindow(d.window)
 		d.mountBrowser(filepath.Join(*root, "browser"))
 		d.mountResourceUsage()
 		d.mountHostActivity(*root)
@@ -292,6 +294,7 @@ func main() {
 		d.requestInitialNotificationPermission()
 		d.refreshProjects()
 		d.window.OnFocus(func() {
+			d.setToastWindow(d.window)
 			d.refreshProjects()
 			if v := d.explorer.views[d.explorer.activeWorktree]; v != nil {
 				d.scheduleExplorerGit(v)
@@ -669,9 +672,41 @@ func (d *desktop) render(ctx *n.Context) {
 		}
 		d.quickOpenDialog(ctx)
 		d.tabSwitcherOverlay(ctx)
-		t.Toaster(ctx, d.toasts, &d.toaster, u.ToasterOptions{Label: tr.SettingsSectionsNotifications(), CloseLabel: tr.CommonClose(), SafeTop: 52})
+		d.renderToasts(ctx, d.window, &d.toaster, true)
 	})
 }
+
+// Transfer presentation without restarting the remaining lifetime or keeping the old hover pause.
+func (d *desktop) setToastWindow(w *mygo.Window) {
+	if d.toastWindow == w {
+		return
+	}
+	previous := d.toastWindow
+	d.toastWindow = w
+	d.toasts.SetPaused(false)
+	if previous != nil && !previous.IsDestroyed() {
+		previous.Invalidate()
+	}
+	if w != nil {
+		w.Invalidate()
+	}
+}
+
+func (d *desktop) renderToasts(ctx *n.Context, w *mygo.Window, state *u.ToasterState, customHeader bool) {
+	if w == nil || d.toastWindow != w {
+		state.Unmount(ctx)
+		return
+	}
+	var safeTop float32
+	if customHeader {
+		safeTop = 52
+		if runtime.GOOS == "windows" {
+			safeTop = 40
+		}
+	}
+	d.theme.Toaster(ctx, d.toasts, state, u.ToasterOptions{Label: d.tr.SettingsSectionsNotifications(), CloseLabel: d.tr.CommonClose(), SafeTop: safeTop})
+}
+
 func (d *desktop) sidebar(ctx *n.Context) {
 	ctx.After(time.Minute - time.Duration(ctx.Now().UnixNano())%time.Minute)
 	t, tr := d.theme, d.tr

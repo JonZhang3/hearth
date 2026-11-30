@@ -8,17 +8,15 @@ import (
 	n "github.com/egoist/mygo/ui"
 )
 
-type toastMessageLayer struct {
-	record        ToastRecord
-	born, leaving time.Time
-	initial       bool
-}
 type toastCard struct {
-	record   ToastRecord
-	exiting  time.Time
-	size     n.Rect
-	initial  bool
-	messages []toastMessageLayer
+	record             ToastRecord
+	exiting            time.Time
+	size               n.Rect
+	initial, multiline bool
+	// Keep the last live placement while the other cards close the gap.
+	index         int
+	offset, scale float32
+	hidden        bool
 }
 type ToasterState struct {
 	cards                map[string]*toastCard
@@ -26,15 +24,24 @@ type ToasterState struct {
 	expanded, wasFocused bool
 	previous             n.FocusBookmark
 }
+
+// Unmount releases this window's toast controls after the rest of its view is built.
+// Restore the opener only when removing the toast left no live focus owner.
+func (s *ToasterState) Unmount(ctx *n.Context) {
+	if s.wasFocused && !ctx.SaveFocus().Live(ctx) {
+		s.previous.Restore(ctx)
+	}
+	*s = ToasterState{}
+}
+
 type ToasterOptions struct {
 	Label, CloseLabel string
 	SafeTop           float32
 }
 
-// Toaster follows the active presenting window without restarting the store's
-// lifetimes. Call after ordinary application content and its modal portals.
+// Toaster draws the shared store in its presenting window, above ordinary content and modals.
 func (t *Theme) Toaster(ctx *n.Context, store *ToastStore, state *ToasterState, o ToasterOptions) {
-	if store == nil || !store.present(state, ctx.WindowActive()) {
+	if store == nil {
 		return
 	}
 	if o.Label == "" {
@@ -57,8 +64,12 @@ func (t *Theme) Toaster(ctx *n.Context, store *ToastStore, state *ToasterState, 
 	for _, record := range visible {
 		card := state.cards[record.ID]
 		if card == nil {
-			card = &toastCard{record: record}
+			card = &toastCard{}
 			state.cards[record.ID] = card
+		}
+		if card.record.Revision != record.Revision {
+			// Read the new title's measured height on the next frame, even with reduced motion.
+			ctx.AnimationFrame()
 		}
 		card.record, card.exiting = record, time.Time{}
 		order = append(order, record.ID)
@@ -68,7 +79,7 @@ func (t *Theme) Toaster(ctx *n.Context, store *ToastStore, state *ToasterState, 
 		if card == nil || card.exiting.IsZero() {
 			continue
 		}
-		if ctx.Preferences().ReduceMotion || ctx.Now().Sub(card.exiting) >= 100*time.Millisecond {
+		if ctx.Preferences().ReduceMotion || ctx.Now().Sub(card.exiting) >= t.Tokens.Duration("motion-fast") {
 			delete(state.cards, id)
 		} else {
 			order = append(order, id)
@@ -114,32 +125,44 @@ func (t *Theme) Toaster(ctx *n.Context, store *ToastStore, state *ToasterState, 
 					card := state.cards[id]
 					record := card.record
 					leaving := !card.exiting.IsZero()
-					hidden := index > 0 && !expanded
-					y := float32(index) * 8
-					if expanded {
-						y = offset
+					if !leaving {
+						card.index = index
+						card.hidden = index > 0 && !expanded
+						card.offset = float32(index) * 8
+						card.scale = 1 - float32(index)*.04
+						if expanded {
+							card.offset = offset
+							card.scale = 1
+						}
+						offset += toastHeight(card.size.H) + 8
 					}
-					offset += max(48, card.size.H) + 8
-					root := n.Column(ctx.Key(id)).Absolute().Top(0).LeftPercent(50).TranslatePercent(-50, 0).MaxWidthPercent(100).Radius(RadiusLG).Background(t.Tokens.Color("foreground")).TextColor(t.Tokens.Color("background")).Role(n.RoleListItem).IgnoreInput(hidden || leaving).AccessHidden(hidden || leaving).ZIndex(3-index).TransformOrigin(.5, 0)
-					if hidden && front.W > 0 {
-						root.Width(front.W).Height(front.H).Clip()
+					hidden, y := card.hidden, card.offset
+					z := (3 - card.index) * 2
+					if leaving {
+						z++
+					}
+					root := n.Column(ctx.Key(id)).Absolute().Top(0).LeftPercent(50).TranslatePercent(-50, 0).MaxWidthPercent(100).Radius(RadiusLG).Clip().Background(t.Tokens.Color("foreground")).TextColor(t.Tokens.Color("background")).Role(n.RoleListItem).IgnoreInput(hidden).AccessHidden(hidden || leaving).ZIndex(z).TransformOrigin(.5, 0)
+					if leaving && card.size.W > 0 {
+						root.Size(card.size.W, card.size.H)
+					} else if hidden && front.W > 0 {
+						root.Size(front.W, front.H)
 					}
 					t.Tokens.Elevate(root, "overlay")
-					animation := n.Animation{Duration: 200 * time.Millisecond, Ease: n.CubicBezier(.16, 1, .3, 1)}
+					animation := n.Animation{Duration: t.Tokens.Duration("motion-slow"), Ease: t.Tokens.Easing("easing-emphasized")}
+					if !ctx.Preferences().ReduceMotion {
+						root.Transition(n.ElementTransition{Size: true, Duration: animation.Duration, Ease: animation.Ease})
+					}
 					if !card.initial {
 						root.Jump("opacity", 0)
 						root.Jump("y", -6)
 						root.Jump("scale", .98)
 						card.initial = true
 					}
-					alpha, scale := float32(1), float32(1)
-					if !expanded {
-						scale = 1 - float32(index)*.04
-					}
+					alpha, scale := float32(1), card.scale
 					if leaving {
 						alpha = 0
 						y -= 4
-						animation.Duration = 100 * time.Millisecond
+						animation.Duration = t.Tokens.Duration("motion-fast")
 						ctx.AnimationFrame()
 					}
 					if ctx.Preferences().ReduceMotion {
@@ -159,13 +182,17 @@ func (t *Theme) Toaster(ctx *n.Context, store *ToastStore, state *ToasterState, 
 							}
 							return h - o.SafeTop - 96
 						}())
-						messageWidth, _ := ctx.MeasureText(100000, n.Span{Text: record.Title, Size: font, Font: t.UIFont, Weight: 500})
-						detailed := record.Description != "" || record.DescriptionContent != nil || messageWidth > max(1, min(440, width-32)-102)
+						detailed := record.Description != "" || record.DescriptionContent != nil || card.multiline
 						padding := float32(8)
 						if detailed {
 							padding = 12
 						}
-						row := n.Row(ctx).Padding(padding, 8, padding, 14).Gap(12).AlignItems(n.Center)
+						// A visible exit owns its hit area until the fade ends. Its controls
+						// are inert so a click cannot activate either card's action.
+						row := n.Row(ctx).IgnoreInput(leaving).Padding(padding, 8, padding, 14).Gap(12).AlignItems(n.Center)
+						if !ctx.Preferences().ReduceMotion {
+							row.Transition(n.ElementTransition{Position: true, Duration: t.Tokens.Duration("motion-slow"), Ease: animation.Ease})
+						}
 						if hidden {
 							row.Opacity(0)
 						}
@@ -174,7 +201,11 @@ func (t *Theme) Toaster(ctx *n.Context, store *ToastStore, state *ToasterState, 
 						}
 						row.Children(func() {
 							icon, color := t.toastIcon(record.Type)
-							glyph := n.Icon(ctx, icons.Get(icon, false)).Size(16, 16).Shrink(0).TextColor(color).AccessHidden(true)
+							glyph := n.Box(ctx).Size(16, 16).Shrink(0).AccessHidden(true)
+							glyph.Children(func() {
+								e := n.Icon(ctx.Key(record.Type), icons.Get(icon, false)).Size(16, 16).TextColor(color)
+								t.toastSwap(ctx, e, 0, 0)
+							})
 							if detailed {
 								glyph.Margin(max(0, (font*1.5-16)/2), 0, 0, 0)
 							}
@@ -184,7 +215,7 @@ func (t *Theme) Toaster(ctx *n.Context, store *ToastStore, state *ToasterState, 
 								if !first.Valid() && !hidden && !leaving {
 									first = action
 								}
-								if action.Clicked() {
+								if !hidden && !leaving && action.Clicked() {
 									store.RunAction(record.ID, record.Revision)
 								}
 							}
@@ -196,10 +227,13 @@ func (t *Theme) Toaster(ctx *n.Context, store *ToastStore, state *ToasterState, 
 								close.Margin((font*1.5-28)/2, 0, 0, 0)
 							}
 							quiet := record.Type == ToastSuccess && !detailed && record.Action == nil && (record.Duration == nil || *record.Duration > 0)
+							opacity := float32(1)
 							if quiet && ctx.Preferences().Hover() && !root.Hovered() && !root.FocusWithin() {
-								close.Opacity(0).PassThrough()
+								opacity = 0
+								close.PassThrough()
 							}
-							if close.Clicked() {
+							close.Opacity(close.AnimateTo("toast-close-opacity", opacity, n.Animation{Duration: t.Tokens.Duration("motion-base")}))
+							if !hidden && !leaving && close.Clicked() {
 								store.Dismiss(record.ID)
 							}
 						})
@@ -207,8 +241,11 @@ func (t *Theme) Toaster(ctx *n.Context, store *ToastStore, state *ToasterState, 
 					if root.Shortcut(0, n.KeyEscape) && !hidden && !leaving {
 						store.Dismiss(record.ID)
 					}
-					if !hidden && !leaving {
+					if !leaving {
 						if bounds := root.LayoutBounds(); bounds.W > 0 && bounds.H > 0 {
+							if bounds.W != card.size.W || bounds.H != card.size.H {
+								ctx.AnimationFrame()
+							}
 							card.size = bounds
 						}
 					}
@@ -216,7 +253,7 @@ func (t *Theme) Toaster(ctx *n.Context, store *ToastStore, state *ToasterState, 
 				if expanded {
 					stack.Height(offset)
 				} else {
-					stack.Height(max(48, front.H) + float32(max(0, len(visible)-1))*8)
+					stack.Height(toastHeight(front.H) + float32(max(0, len(visible)-1))*8)
 				}
 			})
 		})
@@ -229,7 +266,7 @@ func (t *Theme) Toaster(ctx *n.Context, store *ToastStore, state *ToasterState, 
 				state.previous.Restore(ctx)
 			}
 		}
-		if ctx.Shortcut(n.Alt, n.KeyT) && first.Valid() {
+		if ctx.Shortcut(n.Alt, n.KeyT) && !ctx.ShortcutRepeated() && first.Valid() {
 			if !focused {
 				state.previous = ctx.SaveFocus()
 			}
@@ -302,63 +339,49 @@ func (t *Theme) toastIcon(kind ToastType) (string, n.Color) {
 	}
 	return name, color
 }
+func toastHeight(measured float32) float32 {
+	if measured > 0 {
+		return measured
+	}
+	return 48
+}
+
+// Let MyGo retain a paint-only exit copy. Replaced content immediately loses input and focus.
+func (t *Theme) toastSwap(ctx *n.Context, e n.Element, dy, blur float32) {
+	duration := t.Tokens.Duration("motion-base")
+	if ctx.Preferences().ReduceMotion {
+		duration = -1
+	}
+	e.Transition(n.ElementTransition{Duration: duration, Ease: t.Tokens.Easing("easing-emphasized"), Position: true,
+		Enter: &n.Motion{Y: dy, Blur: blur}, Exit: &n.Motion{Y: -dy, Blur: blur}})
+}
+
 func (t *Theme) toastMessage(ctx *n.Context, card *toastCard) {
-	current := card.record
-	if len(card.messages) == 0 {
-		card.messages = []toastMessageLayer{{record: current, initial: true}}
-	} else if card.messages[len(card.messages)-1].record.Revision != current.Revision {
-		for i := range card.messages {
-			if card.messages[i].leaving.IsZero() {
-				card.messages[i].leaving = ctx.Now()
+	record := card.record
+	part := n.Column(ctx.Key(record.Revision)).MinWidth(0)
+	t.toastSwap(ctx, part, 4, 2)
+	part.Children(func() {
+		var title n.Element
+		if record.TitleContent != nil {
+			title = n.Column(ctx).FontWeight(500).Children(func() { record.TitleContent(ctx) })
+		} else {
+			title = n.Text(ctx, record.Title).FontWeight(500).Wrap()
+		}
+		if height := title.LayoutBounds().H; height > 0 {
+			multiline := height > t.UIFontSize*1.5*1.5
+			if multiline != card.multiline {
+				card.multiline = multiline
+				ctx.AnimationFrame()
 			}
 		}
-		card.messages = append(card.messages, toastMessageLayer{record: current, born: ctx.Now()})
-	}
-	n.Column(ctx).MinWidth(0).Children(func() {
-		live := card.messages[:0]
-		for _, layer := range card.messages {
-			leaving := !layer.leaving.IsZero()
-			if leaving && ctx.Now().Sub(layer.leaving) >= 150*time.Millisecond {
-				continue
-			}
-			live = append(live, layer)
-			part := n.Column(ctx.Key(layer.record.Revision)).MinWidth(0)
-			if leaving {
-				part.Absolute().Left(0).Right(0).Top(0).IgnoreInput(true).AccessHidden(true)
-			}
-			if (!layer.initial || leaving) && !ctx.Preferences().ReduceMotion {
-				p := float32(ctx.Now().Sub(layer.born)) / float32(150*time.Millisecond)
-				if leaving {
-					p = 1 - float32(ctx.Now().Sub(layer.leaving))/float32(150*time.Millisecond)
-				}
-				p = max(0, min(1, p))
-				e := n.CubicBezier(.16, 1, .3, 1)(p)
-				y := 4 * (1 - e)
-				if leaving {
-					y = -y
-				}
-				part.Opacity(e).Translate(0, y).Blur(2 * (1 - e))
-				if p < 1 {
-					ctx.AnimationFrame()
-				}
-			}
-			part.Children(func() {
-				if layer.record.TitleContent != nil {
-					n.Column(ctx).FontWeight(500).Children(func() { layer.record.TitleContent(ctx) })
+		if record.Description != "" || record.DescriptionContent != nil {
+			n.Column(ctx).Margin(4, 0, 0, 0).TextColor(t.Tokens.Color("foreground").MixOklab(t.Tokens.Color("background"), .78)).Children(func() {
+				if record.DescriptionContent != nil {
+					record.DescriptionContent(ctx)
 				} else {
-					n.Text(ctx, layer.record.Title).FontWeight(500)
-				}
-				if layer.record.Description != "" || layer.record.DescriptionContent != nil {
-					n.Column(ctx).Margin(4, 0, 0, 0).TextColor(t.Tokens.Color("foreground").MixOklab(t.Tokens.Color("background"), .78)).Children(func() {
-						if layer.record.DescriptionContent != nil {
-							layer.record.DescriptionContent(ctx)
-						} else {
-							n.Text(ctx, layer.record.Description)
-						}
-					})
+					n.Text(ctx, record.Description).Wrap()
 				}
 			})
 		}
-		card.messages = live
 	})
 }

@@ -311,6 +311,39 @@ func TestToasterRecoveryActionRemainsReachable(t *testing.T) {
 	}
 }
 
+// A click on a departing notification must not dismiss the next one behind it.
+func TestExitingToastOwnsItsCloseTarget(t *testing.T) {
+	theme := NewTheme(false, nil)
+	store := NewToastStore(nil)
+	defer store.Close()
+	var state ToasterState
+	// Equal titles make both close buttons occupy the same position.
+	store.Show(ToastError, "Update failed", ToastOptions{ID: "next"})
+	store.Show(ToastError, "Update failed", ToastOptions{ID: "front"})
+	view := native.NewTester(func(ctx *native.Context) {
+		theme.Apply(ctx)
+		theme.Toaster(ctx, store, &state, ToasterOptions{CloseLabel: "Close"})
+	}, 640, 380)
+	view.Advance(250 * time.Millisecond)
+	closeButton, ok := view.Find("Close")
+	if !ok {
+		t.Fatal("front notification has no close target")
+	}
+	x, y := closeButton.X+closeButton.W/2, closeButton.Y+closeButton.H/2
+	store.Dismiss("front")
+	view.Frame()
+	view.Advance(20 * time.Millisecond)
+	view.ClickAt(x, y)
+	if records := store.Snapshot(); len(records) != 1 || records[0].ID != "next" {
+		t.Fatal("click on the exiting notification dismissed its successor")
+	}
+	view.Advance(250 * time.Millisecond)
+	view.ClickAt(x, y)
+	if len(store.Snapshot()) != 0 {
+		t.Fatal("successor's close target did not take ownership after the exit")
+	}
+}
+
 func requireOwnershipClick(t *testing.T, view *native.Tester, label string) {
 	t.Helper()
 	if err := view.Click(label); err != nil {
