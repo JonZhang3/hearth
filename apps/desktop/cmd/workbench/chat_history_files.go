@@ -17,66 +17,6 @@ import (
 	n "github.com/egoist/mygo/ui"
 )
 
-// A legacy import may have no projected activity for a native document block.
-// Discover those files from their original session only when the list is opened.
-func (d *desktop) historyFilesDetails(ctx *n.Context, view *chatView) {
-	state := &view.historyFileList
-	thread := view.snapshot.Thread.ID
-	if state.thread != thread {
-		state.thread = thread
-		state.open, state.loaded, state.loading = false, false, false
-		state.files = nil
-	}
-	if d.theme.Button(ctx, u.ButtonOptions{Label: d.tr.ChatHistoryFilesTitle(), Variant: u.ButtonGhost}).Clicked() {
-		state.open = !state.open
-		if state.open && !state.loaded && !state.loading {
-			state.loading = true
-			input := c.HistoryFileRequest{ThreadID: thread, WorktreeID: view.worktreeID}
-			go func() {
-				ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-				defer cancel()
-				var files []c.HistoryFileRef
-				err := d.client.Request(ctx, "chat.history.listFiles", input, &files)
-				mygo.RunOnMain(func() {
-					if state.thread != thread {
-						return
-					}
-					state.loading = false
-					if err != nil {
-						state.open = false
-						d.chatLinkError(err)
-					} else {
-						state.loaded = true
-						state.files = files
-					}
-					d.window.Invalidate()
-				})
-			}()
-		}
-	}
-	if !state.open {
-		return
-	}
-	if state.loading {
-		n.Text(ctx, d.tr.DiffViewerLoading())
-		return
-	}
-	if len(state.files) == 0 {
-		n.Text(ctx, d.tr.ChatHistoryFilesEmpty())
-		return
-	}
-	row := func(ctx *n.Context, f c.HistoryFileRef) {
-		d.historyFileCard(ctx.Key(f), c.HistoryFileRequest{ThreadID: thread, WorktreeID: view.worktreeID, HistoryFileRef: f})
-	}
-	if len(state.files) > 4 {
-		n.List(ctx, &state.list, len(state.files)).Height(160).ItemKey(func(i int) any { return state.files[i] }).Rows(func(r n.ListRow) { row(r.Context, state.files[r.Index]) })
-	} else {
-		for _, f := range state.files {
-			row(ctx, f)
-		}
-	}
-}
-
 func (d *desktop) historyFileCard(ctx *n.Context, in c.HistoryFileRequest) {
 	t := d.theme
 	n.Row(ctx).AlignItems(n.Center).MaxWidth(320).Radius(u.RadiusLG).Background(t.Tokens.Color("well")).Border(1, t.Tokens.Color("edge")).Children(func() {

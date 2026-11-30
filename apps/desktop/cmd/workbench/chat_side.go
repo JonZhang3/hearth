@@ -286,17 +286,30 @@ func (d *desktop) sideChatDetails(ctx *n.Context, worktree string, view *chatVie
 		return
 	}
 	t, tr := d.theme, d.tr
+	t.Separator(ctx, false, true).Margin(4, 6)
 	muted := t.Tokens.Color("muted-foreground")
+	label := tr.ChatSideListTitle()
+	header := t.Button(ctx.Key("side-header"), u.ButtonOptions{Label: label, Variant: u.ButtonGhost, Children: func() {
+		n.Text(ctx, label).SingleLine().Grow(1).MinWidth(0)
+		d.sourceRowChevron(ctx, !view.sideChatsCollapsed, 14)
+	}}).FillWidth().Height(chatDetailsRowHeight).Radius(u.RadiusLG).FontWeight(400).TextColor(muted).Expanded(!view.sideChatsCollapsed)
+	if header.Clicked() {
+		view.sideChatsCollapsed = !view.sideChatsCollapsed
+		ctx.Invalidate()
+	}
+	if view.sideChatsCollapsed {
+		return
+	}
 	parent := view.snapshot.Thread.ID
-	section := func(key, label string, closed bool) {
-		shown := false
+	section := func(closed bool) {
+		showHeading := closed
 		for _, side := range view.snapshot.SideChats {
 			if (side.ArchivedAt != nil) != closed {
 				continue
 			}
-			if !shown {
-				n.Text(ctx.Key(key), label).PaddingX(14).TextColor(muted)
-				shown = true
+			if showHeading {
+				n.Text(ctx.Key("side-closed"), tr.ChatSideRecentlyClosed()).PaddingX(14).TextColor(muted)
+				showHeading = false
 			}
 			name := d.sideChatName(side.Title, side.SideIndex)
 			row := t.Button(ctx.Key(side.ThreadID), u.ButtonOptions{Label: name, Variant: u.ButtonGhost, Children: func() {
@@ -317,8 +330,8 @@ func (d *desktop) sideChatDetails(ctx *n.Context, worktree string, view *chatVie
 			}
 		}
 	}
-	section("side-open", tr.ChatSideListTitle(), false)
-	section("side-closed", tr.ChatSideRecentlyClosed(), true)
+	section(false)
+	section(true)
 }
 
 // sideChatUI holds what the side chat views remember between builds.

@@ -182,9 +182,6 @@ func (d *desktop) sourceChatDetails(ctx *n.Context, worktree string, view *chatV
 				d.openExistingChat(*thread.ParentThreadID, "", "pinned")
 			}
 		}
-		if view.snapshot.ImportedHistory && !view.snapshot.Execution.TranscriptOnly() {
-			d.historyFilesDetails(ctx.Key(view.snapshot.Thread.ID), view)
-		}
 		agents := view.snapshot.Agents
 		if len(agents) > 0 {
 			n.Text(ctx, tr.ChatAgentsTitle()).PaddingX(14).TextColor(t.Tokens.Color("muted-foreground"))
@@ -202,12 +199,16 @@ func (d *desktop) sourceChatDetails(ctx *n.Context, worktree string, view *chatV
 			}
 		}
 	}
-	if tab, view := d.mainChatDetails(); !remote && tab != nil {
-		d.sideChatDetails(ctx, worktree, view)
+	if s != nil {
+		d.chatDetailsGitRows(ctx, worktree, view, s, loadingGit)
 	}
-	if s == nil {
-		return
+	if !remote {
+		d.sideChatDetails(ctx.Key("side-chats"), worktree, view)
 	}
+}
+
+func (d *desktop) chatDetailsGitRows(ctx *n.Context, worktree string, view *chatView, s *sourceWorktree, loadingGit bool) {
+	t, tr := d.theme, d.tr
 	if loadingGit {
 		d.chatDetailsSkeletonRow(ctx.Key("branch-loading"), 70, tr.DiffViewerLoading())
 		d.chatDetailsSkeletonRow(ctx.Key("commit-loading"), 104, "")
