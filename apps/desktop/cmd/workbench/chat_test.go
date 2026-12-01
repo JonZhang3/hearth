@@ -539,6 +539,47 @@ func TestResponseFooterKeepsCompletedTurnMessageOwnership(t *testing.T) {
 	}
 }
 
+// A browser completion belongs to turn activity, and must never replace
+// the answer copied from the response footer or reinterpret user input.
+func TestBrowserCompletionKeepsResponseOwnership(t *testing.T) {
+	const marker = `::browser-complete{title="Verified \"native\" interactions"}`
+	snapshot := &c.ChatThreadSnapshot{Messages: []c.ChatMessage{
+		{ID: "question", Role: "user", Content: marker, TurnID: "turn", Ordinal: 1},
+		{ID: "browser", Role: "assistant", Phase: "commentary", Content: marker, TurnID: "turn", Ordinal: 3, Status: "done"},
+		{ID: "answer", Role: "assistant", Content: "This is the answer", TurnID: "turn", Ordinal: 4, Status: "done"},
+		{ID: "legacy", Role: "assistant", Content: marker, TurnID: "turn", Ordinal: 5, Status: "done"},
+		{ID: "streaming", Role: "assistant", Phase: "commentary", Content: `::browser-com`, TurnID: "turn", Ordinal: 6, Status: "streaming"},
+	}, Activities: []c.ChatActivity{{ID: "call", Kind: "tool", TurnID: "turn", Ordinal: 2, Status: "done"}}}
+	entries := chatTimelineEntries(snapshot)
+	if len(entries) != 5 || entries[0].message == nil || entries[0].message.Content != marker ||
+		entries[1].activity == nil || entries[1].activity.ID != "call" || entries[2].activity == nil ||
+		entries[2].activity.Kind != "browser-completion" || entries[2].activity.Title != `Verified "native" interactions` {
+		t.Fatalf("browser completion did not follow its tool as a separate activity: %+v", entries)
+	}
+	footers := chatResponseFooters(snapshot, entries)
+	footer := footers["browser-completion:legacy"]
+	if footer.message == nil || footer.message.ID != "answer" {
+		t.Fatalf("browser activity took ownership of the answer: %+v", footers)
+	}
+
+	// Two browser completions interleaved with real calls should form one
+	// disclosure, without increasing the number of reported calls.
+	snapshot.Messages[3].Ordinal = 5
+	snapshot.Messages[2].Ordinal = 6
+	snapshot.Activities = append(snapshot.Activities, c.ChatActivity{ID: "next-call", Kind: "tool", TurnID: "turn", Ordinal: 4, Status: "done"})
+	rows := projectChatTurnRows(snapshot, chatTimelineEntries(snapshot), false)
+	if len(rows) != 3 || rows[1].kind != "worked" || len(rows[1].members) != 1 {
+		t.Fatalf("the turn split its tool activity and browser completions: %+v", rows)
+	}
+	group := rows[1].members[0]
+	if group.kind != "tools" || len(group.members) != 4 ||
+		group.members[1].entry.activity.Kind != chatBrowserCompletionKind ||
+		group.members[3].entry.activity.Kind != chatBrowserCompletionKind ||
+		group.members[1].entry.tool() || group.members[3].entry.tool() {
+		t.Fatalf("browser completions were omitted or counted as calls: %+v", group)
+	}
+}
+
 // Selecting a Settings search result must reveal its actual control without
 // executing a preference action. Typography updates must retain that editor's undo.
 func TestSettingsSearchRevealsControlWithoutChangingPreferenceOrUndoOwner(t *testing.T) {

@@ -494,23 +494,27 @@ func nonemptyToolParts(a, b string) []string {
 	return parts
 }
 
+func (d *desktop) chatToolBranch(row n.Element, last bool) {
+	rail := d.theme.Tokens.Color("foreground").Alpha(.16)
+	row.Draw(func(p *n.Painter, r n.Rect) {
+		end := r.H
+		if last {
+			end = 7
+		}
+		p.Line(r.X+14, r.Y, r.X+14, r.Y+end, 1, rail)
+		var branch n.Path
+		branch.MoveTo(r.X+14, r.Y+7).QuadTo(r.X+14, r.Y+16, r.X+23, r.Y+16)
+		p.StrokePath(&branch, 1, rail)
+	})
+}
+
 func (d *desktop) chatToolActionRow(ctx *n.Context, root n.Element, view *chatView, id, activityID string, actions int, label, target, command, detail, count, exitLabel, action, status string, hasExitCode, tree, last bool, after float32, filePath string, extra func(*n.Context)) {
 	t, tr := d.theme, d.tr
 	muted := t.Tokens.Color("faint-foreground")
 	open := view.expanded[id]
 	root.FillWidth().MinWidth(0)
 	if tree {
-		root.Padding(0, 0, after, 24).Draw(func(p *n.Painter, r n.Rect) {
-			rail := t.Tokens.Color("foreground").Alpha(.16)
-			end := r.H
-			if last {
-				end = 7
-			}
-			p.Line(r.X+14, r.Y, r.X+14, r.Y+end, 1, rail)
-			var branch n.Path
-			branch.MoveTo(r.X+14, r.Y+7).QuadTo(r.X+14, r.Y+16, r.X+23, r.Y+16)
-			p.StrokePath(&branch, 1, rail)
-		})
+		d.chatToolBranch(root.Padding(0, 0, after, 24), last)
 	}
 	disclosure := n.Local(root, "tool-details", func() u.AgentDisclosureState { return u.AgentDisclosureState{} })
 	root.Children(func() {
@@ -549,7 +553,9 @@ func (d *desktop) chatToolActionRow(ctx *n.Context, root n.Element, view *chatVi
 				targetText = n.Text(ctx, target).SingleLine().MinWidth(0).Grow(1).FontWeight(400)
 				tail()
 			}}).FillWidth().MinWidth(0).Height(28).Padding(2, 4, 2, 2).Gap(6).Radius(u.RadiusMD).Justify(n.Start).FontSize(t.UIFontSize).FontWeight(400).TextColor(muted).Expanded(open)
-			t.TooltipIfTruncated(ctx, trigger, targetText, target)
+			if action != "run" && action != "unknown" {
+				t.TooltipIfTruncated(ctx, trigger, targetText, target)
+			}
 			if trigger.Clicked() {
 				toggle()
 			}
@@ -730,7 +736,11 @@ func (d *desktop) chatToolGroup(ctx *n.Context, view *chatView, row chatTurnRow,
 					if member.entry.tool() {
 						d.chatToolRows(ctx.Key(member.id), view, *member.entry.activity, true, last, after)
 					} else {
-						n.Column(ctx.Key(member.id)).FillWidth().Padding(0, 0, after, 24).Children(func() {
+						row := n.Column(ctx.Key(member.id)).FillWidth().Padding(0, 0, after, 24)
+						if a := member.entry.activity; a != nil && a.Kind == chatBrowserCompletionKind {
+							d.chatToolBranch(row, last)
+						}
+						row.Children(func() {
 							d.renderChatTurnRow(ctx, view, member, nil, preserveScroll)
 						})
 					}

@@ -120,7 +120,9 @@ func projectChatTurnRows(snapshot *c.ChatThreadSnapshot, entries []chatTimelineE
 			continue
 		}
 		row := chatTurnRow{id: entry.key(), entry: entry, progress: progress}
-		if entry.reasoning() || entry.tool() {
+		// Browser completions belong with their surrounding tool activity,
+		// but only actual calls contribute to the tool count.
+		if entry.reasoning() || entry.tool() || entry.activity != nil && entry.activity.Kind == chatBrowserCompletionKind {
 			if len(process) > 0 && process[0].entry.turnID() != entry.turnID() {
 				flush()
 			}

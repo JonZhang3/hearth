@@ -25,6 +25,8 @@ type chatTimelineEntry struct {
 	sendFailed bool
 }
 
+const chatBrowserCompletionKind = "browser-completion"
+
 func (e chatTimelineEntry) key() string {
 	if e.message != nil {
 		return "message:" + e.message.ID
@@ -65,6 +67,19 @@ func chatTimelineEntries(snapshot *c.ChatThreadSnapshot) []chatTimelineEntry {
 				continue
 			}
 		}
+		title, pending := chatBrowserCompletion(m)
+		if pending {
+			continue
+		}
+		if title != "" {
+			// Project the marker as a display-only activity at its transcript position.
+			entries = append(entries, chatTimelineEntry{ordinal: m.Ordinal, activity: &c.ChatActivity{
+				ID: "browser-completion:" + m.ID, ThreadID: m.ThreadID, TurnID: m.TurnID,
+				LogicalTurnID: m.LogicalTurnID, Ordinal: m.Ordinal, Kind: chatBrowserCompletionKind,
+				Title: title, Status: "done", CreatedAt: m.CreatedAt, UpdatedAt: m.UpdatedAt,
+			}})
+			continue
+		}
 		entries = append(entries, chatTimelineEntry{ordinal: m.Ordinal, message: m})
 	}
 	for i := range snapshot.Activities {
@@ -98,6 +113,35 @@ func chatTimelineEntries(snapshot *c.ChatThreadSnapshot) []chatTimelineEntry {
 		return created(entries[i]) < created(entries[j])
 	})
 	return entries
+}
+
+func chatBrowserCompletion(m *c.ChatMessage) (title string, pending bool) {
+	if m.Role != "assistant" || m.Stream != "" && m.Stream != "assistant" ||
+		m.Phase != "" && m.Phase != "commentary" || m.ProposedPlan {
+		return "", false
+	}
+	const prefix = "::browser-complete{"
+	text := strings.TrimRight(m.Content, " \t\r\n")
+	if strings.ContainsAny(text, "\r\n") {
+		return "", false
+	}
+	if m.Status == "streaming" && strings.HasPrefix(text, "::") &&
+		(strings.HasPrefix(prefix, text) || strings.HasPrefix(text, prefix)) {
+		return "", true
+	}
+	raw, ok := strings.CutPrefix(text, prefix+"title=")
+	if !ok || !strings.HasPrefix(raw, "\"") {
+		return "", false
+	}
+	raw, ok = strings.CutSuffix(raw, "}")
+	if !ok || json.Unmarshal([]byte(raw), &title) != nil {
+		return "", false
+	}
+	title = strings.TrimSpace(title)
+	if strings.ContainsAny(title, "\r\n") {
+		return "", false
+	}
+	return title, false
 }
 
 type chatResponseFooter struct {

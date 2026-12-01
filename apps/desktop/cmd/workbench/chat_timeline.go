@@ -603,6 +603,18 @@ func (d *desktop) chatMessage(ctx *n.Context, view *chatView, message c.ChatMess
 
 func (d *desktop) chatActivity(ctx *n.Context, view *chatView, activity c.ChatActivity, sendFailed bool) {
 	t, tr := d.theme, d.tr
+	if activity.Kind == chatBrowserCompletionKind {
+		row := n.Row(ctx).FillWidth().MinWidth(0).Height(28).Padding(2, 4, 2, 2).
+			Gap(6).AlignItems(n.Center).TextColor(t.Tokens.Color("faint-foreground"))
+		row.Children(func() {
+			n.Box(ctx).Size(24, 24).Shrink(0).Center().Children(func() {
+				n.Icon(ctx, icons.Get("BrowserIcon", false)).Size(16, 16).AccessHidden(true)
+			})
+			title := n.Text(ctx, activity.Title).Grow(1).MinWidth(0).SingleLine().FontSize(t.UIFontSize).FontWeight(400)
+			t.TooltipIfTruncated(ctx, row, title, activity.Title)
+		})
+		return
+	}
 	if activity.Kind == "file" && view.snapshot != nil && view.snapshot.ImportedHistory && !view.snapshot.Execution.TranscriptOnly() {
 		if name, _ := activity.Payload["filename"].(string); name != "" {
 			path, _ := activity.Payload["path"].(string)
