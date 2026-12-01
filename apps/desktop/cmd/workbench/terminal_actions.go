@@ -303,7 +303,7 @@ func (d *desktop) pickTerminalDirectory() {
 		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: d.window, Title: d.tr.ProjectAddSelectDirectory(), Directory: true})
 		mygo.RunOnMain(func() {
 			if err == nil && len(paths) == 1 && d.data != nil && d.data.Session != nil && d.data.Session.WorktreeID == worktree {
-				d.createTerminalAt(nil, d.tr.TerminalName(), c.TerminalCwd{Kind: "fixed", Path: paths[0]})
+				d.createTerminalAt(c.TerminalCwd{Kind: "fixed", Path: paths[0]})
 			}
 		})
 	}()

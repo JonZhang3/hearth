@@ -273,7 +273,7 @@ func (d *desktop) sourceHistoryCommitRow(ctx *n.Context, s *sourceWorktree, grap
 			d.toasts.Show(u.ToastSuccess, tr.SourceControlCommitMessageCopied(), u.ToastOptions{})
 		}
 	case "tag":
-		d.setSourceRefDialog(r, sourceRefDialog{title: tr.SourceControlCreateTag(), description: tr.SourceControlCreateTagDescription(commit.ID[:min(len(commit.ID), 8)]), label: tr.SourceControlTagName(), secondLabel: tr.SourceControlCommitMessageOptional(), method: "git.createTag", request: c.SourceControlRequest{Commit: commit.ID}})
+		d.setSourceRefDialog(r, sourceRefDialog{method: "git.createTag", request: c.SourceControlRequest{Commit: commit.ID}})
 	case "github":
 		if err := mygo.Shell.OpenExternal(repositoryURL + "/commit/" + commit.ID); err != nil && d.toasts != nil {
 			d.toasts.Show(u.ToastError, tr.UserError(err, "userErrors.git"), u.ToastOptions{})

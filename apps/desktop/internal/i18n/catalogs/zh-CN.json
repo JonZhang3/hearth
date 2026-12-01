@@ -565,6 +565,7 @@
   "diffViewer.inline": "切换为行内差异",
   "diffViewer.invalid": "无法解析此差异。",
   "diffViewer.jump": "跳转到文件",
+  "diffViewer.lineStatistics": "新增 {added} 行，删除 {deleted} 行",
   "diffViewer.loading": "正在加载变更…",
   "diffViewer.more": "更多差异选项",
   "diffViewer.noFiles": "没有匹配的文件",

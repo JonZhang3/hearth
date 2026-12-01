@@ -94,8 +94,18 @@ func (d *desktop) applyPreferences() {
 		d.settings.locale = locale
 		d.tr = i18n.Translator{Locale: locale}
 		mygo.App.SetLocale(locale)
-		if menu := d.explorer.autoSave.menu; menu != nil {
-			menu.SetLabel(d.tr.ShortcutsCommandsFileSaveAll())
+		for _, item := range d.shortcutMenuItems {
+			item.SetLabel(d.tr.ShortcutCommand(item.ID))
+		}
+		if menu := mygo.App.Menu(); menu != nil {
+			if closeWindow := menu.ItemByID(closeWorkbenchWindowMenuID); closeWindow != nil {
+				closeWindow.SetLabel(d.tr.WindowHeaderCommandsClose())
+			}
+		}
+		for _, terminal := range d.terminals {
+			if terminal.window != nil && terminal.tab != nil {
+				terminal.window.SetTitle(d.terminalDisplayTitle(terminal.tab))
+			}
 		}
 	}
 }

@@ -430,7 +430,6 @@ func (d *desktop) applySourceRemoteChange(change *c.SourceControlRemoteChange) {
 }
 
 func (d *desktop) openSourcePublish(s *sourceWorktree) {
-	tr := d.tr
 	if len(s.refs.remotes) == 1 {
 		d.sourceAction(s, "git.remote", c.SourceControlRequest{Action: "publish", Remote: s.refs.remotes[0].Name})
 		return
@@ -439,7 +438,7 @@ func (d *desktop) openSourcePublish(s *sourceWorktree) {
 	for _, remote := range s.refs.remotes {
 		choices = append(choices, u.SelectOption{Value: remote.Name, Label: remote.Name})
 	}
-	d.setSourceRefDialog(&s.refs, sourceRefDialog{title: tr.SourceControlPublishRemote(), description: tr.SourceControlPublishRemoteDescription(), label: tr.SourceControlSelectPublishRemote(), choices: choices, method: "git.remote", request: c.SourceControlRequest{Action: "publish"}})
+	d.setSourceRefDialog(&s.refs, sourceRefDialog{choices: choices, method: "git.remote", request: c.SourceControlRequest{Action: "publish"}})
 }
 
 // formatCount groups digits for the UI locale, so large diff stats such as

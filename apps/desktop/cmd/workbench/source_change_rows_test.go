@@ -4,9 +4,85 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/JonZhang3/hearth/apps/desktop/internal/i18n"
+	u "github.com/JonZhang3/hearth/apps/desktop/internal/ui"
 	c "github.com/JonZhang3/hearth/internal/contracts"
+	n "github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 )
+
+func TestUncommittedDiffShowsOneFileAndAnnouncesNetLineCounts(t *testing.T) {
+	collection := "uncommitted"
+	tab := &c.GitDiffTab{WorktreeTabBase: c.WorktreeTabBase{ID: "diff"}, Collection: &collection}
+	tr := i18n.Translator{Locale: "en"}
+	status := c.SourceControlStatus{
+		Entries: []c.SourceControlChange{
+			{ExplorerGitDecoration: c.ExplorerGitDecoration{Area: "staged", Path: "shared.txt", PreviousPath: "old.txt"}, Additions: new(1), Deletions: new(1)},
+			{ExplorerGitDecoration: c.ExplorerGitDecoration{Area: "unstaged", Path: "shared.txt"}, Additions: new(1), Deletions: new(1)},
+			{ExplorerGitDecoration: c.ExplorerGitDecoration{Area: "untracked", Path: "new.txt"}, Additions: new(1), Deletions: new(0)},
+		},
+		WorktreeFileLineStats: map[string]c.SourceControlLineStats{"shared.txt": {Additions: 1, Deletions: 1}},
+	}
+	view := &sourceDiffView{tab: tab, entries: sourceUncommittedDiffEntries(status), files: make(map[string]*sourceDiffFile)}
+	if len(view.entries) != 2 || view.entries[0].Area != c.GitDiffAreaCombined || view.entries[0].PreviousPath == nil || *view.entries[0].PreviousPath != "old.txt" {
+		t.Fatalf("the two areas did not become one diff with the committed path: %+v", view.entries)
+	}
+	for _, entry := range view.entries {
+		view.files[view.fileKey(entry.GitDiffSource)] = &sourceDiffFile{}
+	}
+	d := &desktop{tr: tr, theme: u.NewTheme(false, nil)}
+	d.sourceControl.diffs = map[string]*sourceDiffView{tab.ID: view}
+	window := n.NewTester(func(ctx *n.Context) {
+		d.theme.Apply(ctx)
+		d.sourceDiff(ctx, tab)
+	}, 900, 400)
+	window.Frame()
+
+	node, ok := window.AccessByRole(n.RoleButton, "old.txt → shared.txt")
+	if !ok || node.Description != tr.DiffViewerLineStatistics("1", "1") {
+		t.Fatalf("merged file button does not expose the net counts: %+v", node)
+	}
+	if window.HasText(tr.SourceControlAreaStaged()) || window.HasText(tr.SourceControlAreaUnstaged()) {
+		t.Fatal("the merged row still has an index-area label")
+	}
+}
+
+func TestOpenDiffTabTitleFollowsLanguageAcrossPresentations(t *testing.T) {
+	oldLanguage := i18n.Translator{Locale: "zh-CN"}
+	newLanguage := i18n.Translator{Locale: "en"}
+	d := &desktop{tr: oldLanguage}
+	for _, tc := range []struct {
+		collection string
+		label      func(i18n.Translator) string
+	}{
+		{"uncommitted", i18n.Translator.DiffViewerUncommitted},
+		{"commit", func(tr i18n.Translator) string { return tr.SourceControlDiffToolbarCommitSource("01234567") }},
+		{"turn", i18n.Translator.DiffViewerTurn},
+	} {
+		t.Run(tc.collection, func(t *testing.T) {
+			savedTitle := tc.label(oldLanguage)
+			tab := &c.GitDiffTab{
+				WorktreeTabBase: c.WorktreeTabBase{ID: "diff", Title: savedTitle, Status: "ready"},
+				Collection:      &tc.collection,
+				Source:          c.GitDiffSource{Commit: "0123456789", Path: "src/file.go"},
+			}
+			d.tr = oldLanguage
+			if got := d.worktreeResourceTab("worktree", tab).Label; got != savedTitle {
+				t.Fatalf("initial title = %q, want %q", got, savedTitle)
+			}
+			d.tr = newLanguage
+			searchTitle, _, _ := d.tabPresentation(tab)
+			for _, title := range []string{d.worktreeResourceTab("worktree", tab).Label, d.sourceDiffTitle(tab), searchTitle} {
+				if want := tc.label(newLanguage); title != want {
+					t.Errorf("open diff title = %q, want %q after changing language", title, want)
+				}
+			}
+			if tab.Title != savedTitle {
+				t.Error("presenting the localized title changed the saved tab")
+			}
+		})
+	}
+}
 
 func TestSourceDiffFindIncludesCollapsedContextAndRemovedLines(t *testing.T) {
 	unchanged := "before\n1\n2\n3\n4\nNeedle in context\n5\n6\n7\n8\n"

@@ -565,6 +565,7 @@
   "diffViewer.inline": "Switch to inline diff",
   "diffViewer.invalid": "This diff could not be parsed.",
   "diffViewer.jump": "Jump to file",
+  "diffViewer.lineStatistics": "Lines added: {added}, lines deleted: {deleted}",
   "diffViewer.loading": "Loading changes…",
   "diffViewer.more": "More diff options",
   "diffViewer.noFiles": "No matching files",

@@ -241,6 +241,26 @@ func TestProviderTerminalSidebarAndCloseUseCurrentSessionTitle(t *testing.T) {
 	}
 }
 
+func TestTerminalLanguageChangePreservesCustomAndCommandTitles(t *testing.T) {
+	oldLanguage := i18n.Translator{Locale: "zh-CN"}
+	newLanguage := i18n.Translator{Locale: "en"}
+	savedTitle := oldLanguage.TerminalName()
+	d := &desktop{tr: newLanguage}
+	tab := &c.TerminalTab{WorktreeTabBase: c.WorktreeTabBase{Title: savedTitle}}
+	if got := d.terminalDisplayTitle(tab); got != newLanguage.TerminalName() {
+		t.Fatalf("restored terminal title = %q after switching languages", got)
+	}
+	tab.CustomTitle = &savedTitle
+	if got := d.terminalDisplayTitle(tab); got != savedTitle {
+		t.Fatalf("user-selected title changed to %q", got)
+	}
+	tab.CustomTitle = nil
+	tab.Panes = []c.TerminalPaneConfig{{ID: c.ScriptRunPaneID}}
+	if got := d.terminalDisplayTitle(tab); got != savedTitle {
+		t.Fatalf("command output title changed to %q", got)
+	}
+}
+
 func TestTerminalTabTitleFollowsProgramWithoutOverridingUserTitle(t *testing.T) {
 	if os.Getenv("MYGO_GHOSTTY_VT") == "" {
 		t.Skip("set MYGO_GHOSTTY_VT to the bundled library")

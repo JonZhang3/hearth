@@ -366,7 +366,11 @@ func (d *desktop) tabPresentation(tab c.WorktreeTab) (label, icon, detail string
 			detail = *tab.ExternalPath
 		}
 	case *c.GitDiffTab:
-		icon, detail = "GitBranchIcon", tab.Source.Path
+		label, icon, detail = d.sourceDiffTitle(tab), "GitBranchIcon", tab.Source.Path
+	case *c.PastedTextTab:
+		label = d.pastedTextTitle()
+	case *c.SideChatTab:
+		label, icon = tr.ChatSideListTitle(), "ChatBubbleQuestionIcon"
 	case *c.BrowserTab:
 		icon, detail = "Globe02Icon", tab.URL
 		if page := d.browser.pages[browserKey{tab.WorktreeID, tab.ID}]; page != nil {
@@ -377,9 +381,6 @@ func (d *desktop) tabPresentation(tab c.WorktreeTab) (label, icon, detail string
 		}
 	case *c.TerminalTab:
 		icon, label = "ComputerTerminal01Icon", d.terminalDisplayTitle(tab)
-		if label == "Terminal" {
-			label = tr.TabsNewTerminal()
-		}
 	case *c.ChatTab:
 		icon = "Chat01Icon"
 		if view := d.chat.views[tab.ThreadID]; view != nil && view.snapshot != nil {

@@ -296,6 +296,8 @@ func (d *desktop) loadSelectedWorktree(id string) {
 	d.completeWorktreeSelection(id)
 }
 
+const closeWorkbenchWindowMenuID = "closeWorkbenchWindow"
+
 func (d *desktop) installFileMenu() {
 	menu := mygo.App.Menu()
 	items := []*mygo.MenuItem{{Role: mygo.RoleFileMenu}, {Role: mygo.RoleEditMenu}}
@@ -329,7 +331,7 @@ func (d *desktop) installFileMenu() {
 		fileItems = append(fileItems, closeTab, mygo.Separator(),
 			d.explorer.autoSave.menu,
 			mygo.Separator(),
-			&mygo.MenuItem{Label: d.tr.WindowHeaderCommandsClose(), Click: func(_ *mygo.MenuItem, window *mygo.Window) {
+			&mygo.MenuItem{ID: closeWorkbenchWindowMenuID, Label: d.tr.WindowHeaderCommandsClose(), Click: func(_ *mygo.MenuItem, window *mygo.Window) {
 				if window != nil {
 					window.Close()
 				}

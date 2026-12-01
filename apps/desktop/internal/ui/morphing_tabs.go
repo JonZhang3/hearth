@@ -29,6 +29,7 @@ type MorphingTabsOptions struct {
 	Value, DefaultValue                                                           *string
 	Callbacks                                                                     MorphingTabsCallbacks
 	AriaLabel                                                                     string
+	CloseLabel                                                                    func(string) string
 	EmptyContentIdentity                                                          string
 	StartContent, TabEndContent, EmptyContent, PanelOverlay                       func(*native.Context)
 	EndContent                                                                    func(*native.Context, float32)
@@ -301,7 +302,11 @@ func (t *Theme) MorphingTabs(c *native.Context, v *MorphingTabsView, o MorphingT
 								}
 								t.TooltipWithOptions(c, button, title, TooltipOptions{Hidden: hidden || reordering || item.NoTooltip})
 								if o.Callbacks.OnClose != nil && !item.Unclosable {
-									close := t.ButtonBase(c.Key("close"), false).Absolute().Right(6).Top(6).Size(24, 24).Radius(RadiusFull).Center().Label("Close " + item.Label).ZIndex(20)
+									label := "Close " + item.Label
+									if o.CloseLabel != nil {
+										label = o.CloseLabel(item.Label)
+									}
+									close := t.ButtonBase(c.Key("close"), false).Absolute().Right(6).Top(6).Size(24, 24).Radius(RadiusFull).Center().Label(label).ZIndex(20)
 									fg, bg := t.Tokens.Color("muted-foreground"), native.Transparent
 									if close.Hovered() {
 										fg, bg = t.Tokens.Color("foreground"), t.Tokens.Color("state-hover")

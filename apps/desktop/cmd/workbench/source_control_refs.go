@@ -53,15 +53,15 @@ type sourceRefs struct {
 }
 
 type sourceRefDialog struct {
-	clearPushURL, track                                           bool
-	pending                                                       bool
-	failure                                                       string
-	choices, remoteChoices                                        []u.SelectOption
-	state                                                         u.DialogState
-	open                                                          bool
-	title, description, method, label, value, secondLabel, second string
-	request                                                       c.SourceControlRequest
-	destructive                                                   bool
+	clearPushURL, track                   bool
+	pending                               bool
+	failure                               string
+	choices, remoteChoices                []u.SelectOption
+	state                                 u.DialogState
+	open                                  bool
+	method, descriptionArg, value, second string
+	request                               c.SourceControlRequest
+	destructive                           bool
 }
 
 func sourceRead[T any](d *desktop, s *sourceWorktree, method string, in c.SourceControlRequest, done func(T, error)) {
@@ -318,7 +318,6 @@ func (d *desktop) openSourcePushTo(s *sourceWorktree) {
 	if s.status.Branch == nil || s.status.Head == nil || len(s.refs.remotes) == 0 {
 		return
 	}
-	tr := d.tr
 	branch := *s.status.Branch
 	choices := make([]u.SelectOption, 0, len(s.refs.remotes))
 	for _, remote := range s.refs.remotes {
@@ -329,25 +328,73 @@ func (d *desktop) openSourcePushTo(s *sourceWorktree) {
 		remoteName = choices[0].Value
 	}
 	d.setSourceRefDialog(&s.refs, sourceRefDialog{
-		title: tr.SourceControlPushTo(), description: tr.SourceControlPushToDescription(), label: tr.SourceControlRemoteBranch(), value: branch,
+		value:         branch,
 		remoteChoices: choices, method: "git.remote", track: s.status.Upstream == nil,
 		request: c.SourceControlRequest{Action: "push-to", Remote: remoteName,
 			ExpectedSource: &c.SourceControlPushSource{Branch: branch, Head: *s.status.Head}},
 	})
 }
 
+// sourceRefDialogText resolves action labels without changing the open form's draft.
+func (d *desktop) sourceRefDialogText(dialog *sourceRefDialog) (title, description, label, secondLabel string) {
+	tr := d.tr
+	arg := dialog.descriptionArg
+	switch dialog.method {
+	case "git.createTag":
+		commit := dialog.request.Commit
+		return tr.SourceControlCreateTag(), tr.SourceControlCreateTagDescription(commit[:min(len(commit), 8)]), tr.SourceControlTagName(), tr.SourceControlCommitMessageOptional()
+	case "git.branch":
+		switch dialog.request.Action {
+		case "create":
+			return tr.SourceControlCreateBranch(), tr.SourceControlCreateBranchDescription(arg), tr.SourceControlLocalBranchName(), ""
+		case "rename":
+			return tr.SourceControlRenameBranch(), "", tr.SourceControlLocalBranchName(), ""
+		case "delete":
+			return tr.SourceControlDeleteBranchTitle(), arg, "", ""
+		case "set-upstream":
+			return tr.SourceControlSetUpstream(), "", tr.SourceControlRemoteBranch(), ""
+		case "checkout-tracking":
+			return tr.SourceControlCheckoutTracking(), tr.SourceControlCheckoutTrackingDescription(arg), tr.SourceControlLocalBranchName(), ""
+		}
+	case "git.remote":
+		switch dialog.request.Action {
+		case "add":
+			return tr.SourceControlAddRemote(), tr.SourceControlRemoteFormDescription(), tr.SourceControlRemoteName(), tr.SourceControlRemoteUrl()
+		case "rename":
+			return tr.SourceControlRenameRemote(), "", tr.SourceControlRemoteName(), ""
+		case "edit":
+			return tr.SourceControlEditRemote(), "", tr.SourceControlRemoteUrl(), tr.SourceControlRemotePushUrl()
+		case "remove":
+			return tr.SourceControlRemoveRemote(), tr.SourceControlRemoveRemoteDescription(dialog.request.Remote), "", ""
+		case "delete-branch":
+			return tr.SourceControlDeleteRemoteBranch(), tr.SourceControlDeleteRemoteBranchDescription(arg), "", ""
+		case "force-push":
+			return tr.SourceControlForcePush(), dialog.request.Remote, "", ""
+		case "push-to":
+			if len(dialog.remoteChoices) > 0 {
+				description = tr.SourceControlPushToDescription()
+			}
+			return tr.SourceControlPushTo(), description, tr.SourceControlRemoteBranch(), ""
+		case "publish":
+			return tr.SourceControlPublishRemote(), tr.SourceControlPublishRemoteDescription(), tr.SourceControlSelectPublishRemote(), ""
+		}
+	}
+	return "", "", "", ""
+}
+
 func (d *desktop) sourceRefDialog(ctx *n.Context, s *sourceWorktree) {
 	dialog, t, tr := &s.refs.dialog, d.theme, d.tr
+	title, description, label, secondLabel := d.sourceRefDialogText(dialog)
 	creatingBranch := dialog.method == "git.branch" && dialog.request.Action == "create"
 	settingUpstream := dialog.method == "git.branch" && dialog.request.Action == "set-upstream"
 	createBlocked := creatingBranch && s.branchCreationBlocked()
 	addingRemote := dialog.method == "git.remote" && dialog.request.Action == "add"
 	addBlocked := addingRemote && (s.status == nil || s.statusFailure != "" || s.status.Operation != "none")
-	t.DialogContent(ctx, &dialog.state, &dialog.open, u.DialogOptions{Title: dialog.title, Description: dialog.description, CloseLabel: tr.CommonClose(), AllowDismiss: func(u.DialogDismissReason) bool { return !dialog.pending }}, func(n.Element) {
+	t.DialogContent(ctx, &dialog.state, &dialog.open, u.DialogOptions{Title: title, Description: description, CloseLabel: tr.CommonClose(), AllowDismiss: func(u.DialogDismissReason) bool { return !dialog.pending }}, func(n.Element) {
 		t.DialogHeader(ctx).Children(func() {
-			t.DialogTitle(ctx, dialog.title)
-			if dialog.description != "" {
-				t.DialogDescription(ctx, dialog.description)
+			t.DialogTitle(ctx, title)
+			if description != "" {
+				t.DialogDescription(ctx, description)
 			}
 		})
 		if len(dialog.remoteChoices) > 0 {
@@ -369,7 +416,7 @@ func (d *desktop) sourceRefDialog(ctx *n.Context, s *sourceWorktree) {
 				for _, field := range []struct {
 					label string
 					value *string
-				}{{dialog.label, &dialog.value}, {dialog.secondLabel, &dialog.second}} {
+				}{{label, &dialog.value}, {secondLabel, &dialog.second}} {
 					t.Field(ctx, u.FieldLayoutOptions{}).Children(func() {
 						label := t.FieldLabel(ctx, field.label, u.LabelOptions{Disabled: disabled})
 						input := t.Input(ctx, field.value, u.FieldOptions{Label: field.label, Disabled: disabled}).LabelledBy(label)
@@ -400,27 +447,27 @@ func (d *desktop) sourceRefDialog(ctx *n.Context, s *sourceWorktree) {
 					break
 				}
 			}
-			n.Text(ctx, dialog.label).FontWeight(500)
+			n.Text(ctx, label).FontWeight(500)
 			t.SelectChoiceWithOptions(ctx, &dialog.value, branches, u.SelectChoiceOptions{
-				Label: dialog.label, Placeholder: tr.SourceControlSelectRemoteBranch(), Disabled: dialog.pending || len(branches) == 0,
+				Label: label, Placeholder: tr.SourceControlSelectRemoteBranch(), Disabled: dialog.pending || len(branches) == 0,
 			}).FillWidth()
-		} else if dialog.label != "" {
+		} else if label != "" {
 			if dialog.request.Action == "checkout-tracking" || dialog.request.Action == "push-to" {
-				n.Text(ctx, dialog.label).FontWeight(500)
+				n.Text(ctx, label).FontWeight(500)
 			}
 			if len(dialog.choices) > 0 {
-				t.SelectChoiceWithOptions(ctx, &dialog.value, dialog.choices, u.SelectChoiceOptions{Label: dialog.label, Disabled: dialog.pending}).FillWidth()
+				t.SelectChoiceWithOptions(ctx, &dialog.value, dialog.choices, u.SelectChoiceOptions{Label: label, Disabled: dialog.pending}).FillWidth()
 			} else {
-				placeholder := dialog.label
+				placeholder := label
 				if creatingBranch {
 					placeholder = ""
 				}
-				input := t.Input(ctx, &dialog.value, u.FieldOptions{Label: dialog.label, Placeholder: placeholder, Disabled: dialog.pending || createBlocked}).FillWidth()
+				input := t.Input(ctx, &dialog.value, u.FieldOptions{Label: label, Placeholder: placeholder, Disabled: dialog.pending || createBlocked}).FillWidth()
 				submitted = input.Submitted() || submitted
 			}
 		}
-		if dialog.secondLabel != "" && !addingRemote {
-			input := t.Input(ctx, &dialog.second, u.FieldOptions{Label: dialog.secondLabel, Placeholder: dialog.secondLabel, Disabled: dialog.pending}).FillWidth()
+		if secondLabel != "" && !addingRemote {
+			input := t.Input(ctx, &dialog.second, u.FieldOptions{Label: secondLabel, Placeholder: secondLabel, Disabled: dialog.pending}).FillWidth()
 			submitted = input.Submitted() || submitted
 		}
 		if dialog.request.Action == "edit" {
@@ -444,11 +491,11 @@ func (d *desktop) sourceRefDialog(ctx *n.Context, s *sourceWorktree) {
 				variant = u.ButtonDestructive
 			}
 			missingRemote := len(dialog.remoteChoices) > 0 && dialog.request.Remote == ""
-			confirmLabel := dialog.title
+			confirmLabel := title
 			if creatingBranch {
 				confirmLabel = tr.CommonConfirm()
 			}
-			missingPrimary := dialog.label != "" && strings.TrimSpace(dialog.value) == "" &&
+			missingPrimary := label != "" && strings.TrimSpace(dialog.value) == "" &&
 				(dialog.request.Action != "edit" || !dialog.clearPushURL && strings.TrimSpace(dialog.second) == "")
 			missingURL := addingRemote && strings.TrimSpace(dialog.second) == ""
 			disabled := s.busy || d.resourceRestartActive() || dialog.pending || createBlocked || addBlocked || missingRemote || missingPrimary || missingURL || !upstreamValid
@@ -600,9 +647,9 @@ func (d *desktop) sourceBranchesPanel(ctx *n.Context, s *sourceWorktree) {
 			case "unset-upstream":
 				d.sourceAction(s, "git.branch", in)
 			case "rename":
-				d.setSourceRefDialog(r, sourceRefDialog{title: tr.SourceControlRenameBranch(), label: tr.SourceControlLocalBranchName(), value: b.Name, method: "git.branch", request: in})
+				d.setSourceRefDialog(r, sourceRefDialog{value: b.Name, method: "git.branch", request: in})
 			case "delete":
-				d.setSourceRefDialog(r, sourceRefDialog{title: tr.SourceControlDeleteBranchTitle(), description: b.Name, method: "git.branch", request: in, destructive: true})
+				d.setSourceRefDialog(r, sourceRefDialog{descriptionArg: b.Name, method: "git.branch", request: in, destructive: true})
 			case "set-upstream":
 				choices := make([]u.SelectOption, 0, len(r.remotes))
 				for _, remote := range r.remotes {
@@ -611,7 +658,7 @@ func (d *desktop) sourceBranchesPanel(ctx *n.Context, s *sourceWorktree) {
 				if len(choices) == 1 {
 					in.Remote = choices[0].Value
 				}
-				d.setSourceRefDialog(r, sourceRefDialog{title: tr.SourceControlSetUpstream(), label: tr.SourceControlRemoteBranch(), remoteChoices: choices, method: "git.branch", request: in})
+				d.setSourceRefDialog(r, sourceRefDialog{remoteChoices: choices, method: "git.branch", request: in})
 			}
 		})
 	})
@@ -736,7 +783,7 @@ func (d *desktop) sourceRemotesPanel(ctx *n.Context, s *sourceWorktree) {
 			case "checkout":
 				d.openSourceTrackingCheckout(s, remote.Name, branch)
 			case "delete":
-				d.setSourceRefDialog(r, sourceRefDialog{title: tr.SourceControlDeleteRemoteBranch(), description: tr.SourceControlDeleteRemoteBranchDescription(label), method: "git.remote", request: c.SourceControlRequest{Action: "delete-branch", Remote: remote.Name, Branch: branch}, destructive: true})
+				d.setSourceRefDialog(r, sourceRefDialog{descriptionArg: label, method: "git.remote", request: c.SourceControlRequest{Action: "delete-branch", Remote: remote.Name, Branch: branch}, destructive: true})
 			}
 			return
 		}
@@ -764,20 +811,19 @@ func (d *desktop) sourceRemotesPanel(ctx *n.Context, s *sourceWorktree) {
 		dialog := sourceRefDialog{method: "git.remote", request: in}
 		switch action {
 		case "rename":
-			dialog.title, dialog.label, dialog.value = tr.SourceControlRenameRemote(), tr.SourceControlRemoteName(), remote.Name
+			dialog.value = remote.Name
 		case "edit":
-			dialog.title, dialog.label, dialog.secondLabel = tr.SourceControlEditRemote(), tr.SourceControlRemoteUrl(), tr.SourceControlRemotePushUrl()
 			// URLs displayed by the list can omit credentials; do not
 			// write a sanitized value back merely by confirming.
 		case "remove":
-			dialog.title, dialog.description, dialog.destructive = tr.SourceControlRemoveRemote(), tr.SourceControlRemoveRemoteDescription(remote.Name), true
+			dialog.destructive = true
 		case "force-push":
-			dialog.title, dialog.description, dialog.destructive = tr.SourceControlForcePush(), remote.Name, true
+			dialog.destructive = true
 		case "push-to":
 			if s.status.Branch == nil || s.status.Head == nil {
 				return
 			}
-			dialog.title, dialog.label, dialog.value = tr.SourceControlPushTo(), tr.SourceControlRemoteBranch(), *s.status.Branch
+			dialog.value = *s.status.Branch
 			dialog.request.ExpectedSource = &c.SourceControlPushSource{Branch: *s.status.Branch, Head: *s.status.Head}
 		default:
 			d.sourceAction(s, "git.remote", in)
@@ -799,8 +845,7 @@ func (d *desktop) openSourceTrackingCheckout(s *sourceWorktree, remote, branch s
 	}
 	ref := remote + "/" + branch
 	d.setSourceRefDialog(&s.refs, sourceRefDialog{
-		title: tr.SourceControlCheckoutTracking(), description: tr.SourceControlCheckoutTrackingDescription(ref),
-		label: tr.SourceControlLocalBranchName(), value: branch, method: "git.branch",
+		descriptionArg: ref, value: branch, method: "git.branch",
 		request: c.SourceControlRequest{Action: "checkout-tracking", Upstream: "refs/remotes/" + ref},
 	})
 }
@@ -810,17 +855,14 @@ func (s *sourceWorktree) branchCreationBlocked() bool {
 }
 
 func (d *desktop) openSourceCreateBranch(s *sourceWorktree, baseName, startPoint string) {
-	tr := d.tr
 	d.setSourceRefDialog(&s.refs, sourceRefDialog{
-		title: tr.SourceControlCreateBranch(), description: tr.SourceControlCreateBranchDescription(baseName),
-		label: tr.SourceControlLocalBranchName(), method: "git.branch",
+		descriptionArg: baseName, method: "git.branch",
 		request: c.SourceControlRequest{Action: "create", StartPoint: startPoint},
 	})
 }
 
 func (d *desktop) openSourceAddRemote(s *sourceWorktree) {
-	tr := d.tr
-	d.setSourceRefDialog(&s.refs, sourceRefDialog{title: tr.SourceControlAddRemote(), description: tr.SourceControlRemoteFormDescription(), label: tr.SourceControlRemoteName(), secondLabel: tr.SourceControlRemoteUrl(), method: "git.remote", request: c.SourceControlRequest{Action: "add", Fetch: true}})
+	d.setSourceRefDialog(&s.refs, sourceRefDialog{method: "git.remote", request: c.SourceControlRequest{Action: "add", Fetch: true}})
 }
 
 func (d *desktop) sourceHistoryControls(ctx *n.Context, s *sourceWorktree) {

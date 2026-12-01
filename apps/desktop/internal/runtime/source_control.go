@@ -73,7 +73,7 @@ func (s *SourceControlService) Handle(ctx context.Context, req c.Request) (any, 
 	}
 	switch req.Method {
 	case "git.status":
-		return readSourceStatus(ctx, dir)
+		return readSourceStatusWithDiffStats(ctx, dir, in.Collection == "uncommitted")
 	case "git.diff":
 		return readSourceDiff(ctx, root, in.Source)
 	case "git.exportPatch":
@@ -169,6 +169,10 @@ func (s *SourceControlService) Handle(ctx context.Context, req c.Request) (any, 
 }
 
 func readSourceStatus(ctx context.Context, root string) (c.SourceControlStatus, error) {
+	return readSourceStatusWithDiffStats(ctx, root, false)
+}
+
+func readSourceStatusWithDiffStats(ctx context.Context, root string, includeFileStats bool) (c.SourceControlStatus, error) {
 	// Read status without writing the watched index and invalidating history.
 	out, err := sourceGit(ctx, root, "--no-optional-locks", "status", "--porcelain=v1", "-b", "-z", "--untracked-files=all")
 	result := c.SourceControlStatus{Operation: "none", Entries: []c.SourceControlChange{}}
@@ -277,8 +281,55 @@ func readSourceStatus(ctx context.Context, root string) (c.SourceControlStatus, 
 			e.Additions, e.Deletions = &count, new(0)
 		}
 	}
+	if includeFileStats {
+		result.WorktreeFileLineStats = make(map[string]c.SourceControlLineStats)
+	}
 	result.WorktreeLineStats = sourceWorktreeLineStats(ctx, root, result)
+	if includeFileStats {
+		sourceCombinedFileLineStats(ctx, root, result)
+	}
 	return result, nil
+}
+
+// Match the file viewer's snapshots when whole-tree rename detection or an
+// empty net diff cannot supply counts for the combined row.
+func sourceCombinedFileLineStats(ctx context.Context, root string, status c.SourceControlStatus) {
+	unstaged := make(map[string]string)
+	for _, entry := range status.Entries {
+		if entry.Area == "unstaged" || entry.Area == "untracked" {
+			unstaged[entry.Path] = entry.Status
+		}
+	}
+	var files *os.Root
+	for _, entry := range status.Entries {
+		working, combined := unstaged[entry.Path]
+		if entry.Area != "staged" || !combined ||
+			(entry.PreviousPath == "" && (entry.Status != "added" || working != "deleted")) {
+			continue
+		}
+		delete(status.WorktreeFileLineStats, entry.Path)
+		if ctx.Err() != nil {
+			continue
+		}
+		if files == nil {
+			var err error
+			files, err = os.OpenRoot(root)
+			if err != nil {
+				return
+			}
+			defer func() { _ = files.Close() }()
+		}
+		src := c.GitDiffSource{Kind: "status", Area: c.GitDiffAreaCombined, Path: entry.Path}
+		if entry.PreviousPath != "" {
+			src.PreviousPath = &entry.PreviousPath
+		}
+		diff, err := readSourceDiff(ctx, files, src)
+		if err == nil && diff.Additions != nil && diff.Deletions != nil {
+			status.WorktreeFileLineStats[entry.Path] = c.SourceControlLineStats{
+				Additions: *diff.Additions, Deletions: *diff.Deletions,
+			}
+		}
+	}
 }
 
 // A fresh diff against the committed tree counts an edited line once even if
@@ -339,14 +390,34 @@ func sourceWorktreeLineStats(ctx context.Context, root string, status c.SourceCo
 				}
 				total.Additions += stats.Additions
 				total.Deletions += stats.Deletions
+				if status.WorktreeFileLineStats != nil {
+					status.WorktreeFileLineStats[entry.Path] = stats
+				}
 			}
 		} else if entry.Additions != nil {
 			total.Additions += *entry.Additions
 		}
 	}
-	for _, count := range counts {
+	for path, count := range counts {
 		total.Additions += count[0]
 		total.Deletions += count[1]
+		if status.WorktreeFileLineStats != nil {
+			status.WorktreeFileLineStats[path] = c.SourceControlLineStats{Additions: count[0], Deletions: count[1]}
+		}
+	}
+	if status.WorktreeFileLineStats != nil {
+		// Git omits text files whose index and working edits cancel out.
+		modified := make(map[string]int)
+		for _, entry := range status.Entries {
+			if (entry.Area == "staged" || entry.Area == "unstaged") && entry.Status == "modified" && entry.Additions != nil {
+				modified[entry.Path]++
+			}
+		}
+		for path, count := range modified {
+			if _, present := status.WorktreeFileLineStats[path]; count == 2 && !present {
+				status.WorktreeFileLineStats[path] = c.SourceControlLineStats{}
+			}
+		}
 	}
 	return total
 }
@@ -521,6 +592,11 @@ func readSourceDiff(ctx context.Context, root *os.Root, src c.GitDiffSource) (c.
 	switch src.Kind {
 	case "status":
 		switch src.Area {
+		case c.GitDiffAreaCombined:
+			left, err = sourceBlob(ctx, dir, "HEAD:"+previous)
+			if err == nil {
+				right, err = sourceWorking(root, src.Path)
+			}
 		case "staged":
 			left, err = sourceBlob(ctx, dir, "HEAD:"+previous)
 			if err == nil {
@@ -583,13 +659,13 @@ func readSourceDiff(ctx context.Context, root *os.Root, src c.GitDiffSource) (c.
 	switch {
 	case left.tooLarge || right.tooLarge || len(left.data)+len(right.data) > sourceDiffLimit:
 		result.State = "too-large"
-	case !left.exists && !right.exists:
+	case !left.exists && !right.exists && src.Area != c.GitDiffAreaCombined:
 		result.State = "missing"
 	case strings.ContainsRune(left.data, 0) || strings.ContainsRune(right.data, 0) || !utf8.ValidString(left.data) || !utf8.ValidString(right.data):
 		result.State = "binary"
 	default:
 		result.State, result.Original, result.Modified = "text", left.data, right.data
-		if src.Kind == "committed" || src.Kind == "commit" {
+		if src.Kind == "committed" || src.Kind == "commit" || src.Area == c.GitDiffAreaCombined {
 			if stats, ok := sourceSnapshotLineStats(ctx, left.data, right.data); ok {
 				result.Additions, result.Deletions = &stats.Additions, &stats.Deletions
 			}

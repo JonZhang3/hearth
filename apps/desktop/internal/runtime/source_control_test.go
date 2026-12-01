@@ -191,6 +191,53 @@ func TestSourceControlRecoversAllSupportedConflicts(t *testing.T) {
 	}
 }
 
+func TestCombinedSourceDiffUsesCommittedAndWorkingSnapshots(t *testing.T) {
+	t.Parallel()
+	ctx, root, git, write := sourceTestRepo(t)
+	git("mv", "tracked.txt", "renamed.txt")
+	write("renamed.txt", "staged\nsecond\n")
+	git("add", "--", "renamed.txt")
+	write("renamed.txt", "working\nchanged\n")
+	src := c.GitDiffSource{Kind: "status", Area: c.GitDiffAreaCombined, Path: "renamed.txt", PreviousPath: new("tracked.txt")}
+	diff, err := readSourceDiff(ctx, root, src)
+	if err != nil || diff.Original != "first\nsecond\n" || diff.Modified != "working\nchanged\n" {
+		t.Fatalf("combined diff = %+v, %v", diff, err)
+	}
+	if diff.Additions == nil || diff.Deletions == nil || *diff.Additions != 2 || *diff.Deletions != 2 {
+		t.Fatalf("combined diff has incorrect counts: %+v", diff)
+	}
+	status, err := readSourceStatusWithDiffStats(ctx, root.Name(), true)
+	if stats, ok := status.WorktreeFileLineStats["renamed.txt"]; err != nil || !ok || stats.Additions != *diff.Additions || stats.Deletions != *diff.Deletions {
+		t.Fatalf("rename counts disagree with the opened diff: %+v, %v", status.WorktreeFileLineStats, err)
+	}
+	write("tracked.txt", "staged\nsecond\n")
+	git("add", "--", "tracked.txt")
+	write("tracked.txt", "first\nsecond\n")
+	status, err = readSourceStatusWithDiffStats(ctx, root.Name(), true)
+	if stats, ok := status.WorktreeFileLineStats["tracked.txt"]; err != nil || !ok || stats.Additions != 0 || stats.Deletions != 0 {
+		t.Fatalf("cancelling edits have nonzero or missing counts: %+v, %v", status.WorktreeFileLineStats, err)
+	}
+}
+
+func TestCombinedSourceDiffForStagedAdditionDeletedFromWorktreeIsEmpty(t *testing.T) {
+	t.Parallel()
+	ctx, root, git, write := sourceTestRepo(t)
+	write("new.txt", "added\n")
+	git("add", "--", "new.txt")
+	if err := root.Remove("new.txt"); err != nil {
+		t.Fatal(err)
+	}
+	status, err := readSourceStatusWithDiffStats(ctx, root.Name(), true)
+	if stats, ok := status.WorktreeFileLineStats["new.txt"]; err != nil || !ok || stats != (c.SourceControlLineStats{}) {
+		t.Fatalf("empty net change has nonzero or missing counts: %+v, %v", status.WorktreeFileLineStats, err)
+	}
+	diff, err := readSourceDiff(ctx, root, c.GitDiffSource{Kind: "status", Area: c.GitDiffAreaCombined, Path: "new.txt"})
+	if err != nil || diff.State != "text" || diff.Original != "" || diff.Modified != "" ||
+		diff.Additions == nil || *diff.Additions != 0 || diff.Deletions == nil || *diff.Deletions != 0 {
+		t.Fatalf("empty net change was not returned as an empty diff: %+v, %v", diff, err)
+	}
+}
+
 func TestSourceControlKeepsIndexWhenDiscardingWorkingChanges(t *testing.T) {
 	t.Parallel()
 	ctx, root, git, write := sourceTestRepo(t)

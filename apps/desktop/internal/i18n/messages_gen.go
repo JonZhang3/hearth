@@ -1693,6 +1693,9 @@ func (t Translator) DiffViewerInvalid() string {
 func (t Translator) DiffViewerJump() string {
 	return catalog.Format(t.Locale, "diffViewer.jump", map[string]any{})
 }
+func (t Translator) DiffViewerLineStatistics(added string, deleted string) string {
+	return catalog.Format(t.Locale, "diffViewer.lineStatistics", map[string]any{"added": added, "deleted": deleted})
+}
 func (t Translator) DiffViewerLoading() string {
 	return catalog.Format(t.Locale, "diffViewer.loading", map[string]any{})
 }

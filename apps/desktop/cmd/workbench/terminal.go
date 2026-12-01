@@ -13,6 +13,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/JonZhang3/hearth/apps/desktop/internal/i18n"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/icons"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/runtimeclient"
 	u "github.com/JonZhang3/hearth/apps/desktop/internal/ui"
@@ -103,7 +104,7 @@ func (d *desktop) terminalDisplayTitle(tab *c.TerminalTab) string {
 			if kind == "claude" {
 				title := claudeTerminalTitleMarker.ReplaceAllString(view.title, "")
 				if title == "" {
-					return tab.Title
+					return d.terminalFallbackTitle(tab)
 				}
 				return title
 			}
@@ -117,6 +118,21 @@ func (d *desktop) terminalDisplayTitle(tab *c.TerminalTab) string {
 			}
 			return view.title
 		}
+	}
+	return d.terminalFallbackTitle(tab)
+}
+
+const defaultTerminalTitle = "Terminal"
+
+func (d *desktop) terminalFallbackTitle(tab *c.TerminalTab) string {
+	if len(tab.Panes) != 0 {
+		pane := tab.Panes[0]
+		if pane.ID == c.ScriptRunPaneID || pane.ProviderInstanceID != nil {
+			return tab.Title
+		}
+	}
+	if tab.Title == defaultTerminalTitle || i18n.IsDefaultTerminalName(tab.Title) {
+		return d.tr.TerminalName()
 	}
 	return tab.Title
 }
@@ -271,7 +287,7 @@ func (d *desktop) terminalWorktreeAvailable() bool {
 }
 
 func (d *desktop) createTerminal() {
-	d.createTerminalAt(nil, d.tr.TerminalName(), c.TerminalCwd{Kind: "worktree"})
+	d.createTerminalAt(c.TerminalCwd{Kind: "worktree"})
 }
 
 func (d *desktop) createProviderTerminal(instance, title string) {
@@ -282,8 +298,8 @@ func (d *desktop) createProviderTerminalInGroup(instance, title, group string) {
 	d.createTerminalInGroup(&instance, title, c.TerminalCwd{Kind: "worktree"}, group)
 }
 
-func (d *desktop) createTerminalAt(instance *string, title string, cwd c.TerminalCwd) {
-	d.createTerminalInGroup(instance, title, cwd, "")
+func (d *desktop) createTerminalAt(cwd c.TerminalCwd) {
+	d.createTerminalInGroup(nil, defaultTerminalTitle, cwd, "")
 }
 
 func (d *desktop) createTerminalInGroup(instance *string, title string, cwd c.TerminalCwd, group string) {

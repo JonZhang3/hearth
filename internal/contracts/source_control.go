@@ -96,14 +96,15 @@ type SourceControlChange struct {
 }
 
 type SourceControlStatus struct {
-	Branch            *string                 `json:"branch"`
-	Head              *string                 `json:"head"`
-	Upstream          *string                 `json:"upstream"`
-	Ahead             int                     `json:"ahead"`
-	Behind            int                     `json:"behind"`
-	Operation         string                  `json:"operation"`
-	Entries           []SourceControlChange   `json:"entries"`
-	WorktreeLineStats *SourceControlLineStats `json:"worktreeLineStats,omitempty"`
+	Branch                *string                           `json:"branch"`
+	Head                  *string                           `json:"head"`
+	Upstream              *string                           `json:"upstream"`
+	Ahead                 int                               `json:"ahead"`
+	Behind                int                               `json:"behind"`
+	Operation             string                            `json:"operation"`
+	Entries               []SourceControlChange             `json:"entries"`
+	WorktreeLineStats     *SourceControlLineStats           `json:"worktreeLineStats,omitempty"`
+	WorktreeFileLineStats map[string]SourceControlLineStats `json:"worktreeFileLineStats,omitempty"`
 }
 
 type SourceControlDiff struct {
@@ -124,6 +125,9 @@ type SourceControlDiffEntry struct {
 	Additions *int `json:"additions,omitempty"`
 	Deletions *int `json:"deletions,omitempty"`
 }
+
+// GitDiffAreaCombined compares the committed file with the working file across the index.
+const GitDiffAreaCombined = "combined"
 
 type SourceControlPatch struct {
 	State  string `json:"state"`

@@ -34,6 +34,19 @@ func loadCatalog() *native.Catalog {
 // Translator uses the same locale selected for MyGo controls and native menus.
 type Translator struct{ Locale string }
 
+var terminalDefaultNames = func() map[string]bool {
+	names := make(map[string]bool)
+	for _, locale := range catalog.Languages() {
+		names[Translator{Locale: locale}.TerminalName()] = true
+	}
+	return names
+}()
+
+// IsDefaultTerminalName recognizes the translated defaults saved by older builds.
+func IsDefaultTerminalName(name string) bool {
+	return terminalDefaultNames[name]
+}
+
 // LiveTurnElapsed is TurnElapsed for a Turn still running, whose timer shows
 // from its start: zero seconds before the first.
 func (t Translator) LiveTurnElapsed(d time.Duration) string {

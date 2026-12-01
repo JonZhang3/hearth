@@ -826,7 +826,9 @@ func (d *desktop) worktreeContent(ctx *n.Context) {
 			emptyContentIdentity = landing.tab.ThreadID
 		}
 	}
-	d.theme.MorphingTabs(ctx, rail, u.MorphingTabsOptions{Items: items, Value: activeTab, AriaLabel: d.tr.WorktreeTabs(), StartContent: startContent, EndContent: func(ctx *n.Context, budget float32) {
+	d.theme.MorphingTabs(ctx, rail, u.MorphingTabsOptions{Items: items, Value: activeTab, AriaLabel: d.tr.WorktreeTabs(), CloseLabel: func(title string) string {
+		return d.tr.WorktreeCloseTab() + " · " + title
+	}, StartContent: startContent, EndContent: func(ctx *n.Context, budget float32) {
 		d.explorerToggle(ctx, budget, session)
 	},
 		Callbacks: u.MorphingTabsCallbacks{
@@ -908,6 +910,7 @@ func (d *desktop) worktreeResourceTab(worktree string, tab c.WorktreeTab) u.Morp
 	}
 	if paste, ok := tab.(*c.PastedTextTab); ok {
 		item.Disabled, item.Unclosable = false, false
+		item.Label = d.pastedTextTitle()
 		item.Content = func(ctx *n.Context) { d.pastedTextEditor(ctx, paste) }
 		item.Icon = func(ctx *n.Context) { fileicons.Draw(ctx, "text.txt", d.theme.Tokens.Dark) }
 	}
@@ -922,6 +925,7 @@ func (d *desktop) worktreeResourceTab(worktree string, tab c.WorktreeTab) u.Morp
 	}
 	if diff, ok := tab.(*c.GitDiffTab); ok && id.Status == "ready" {
 		item.Disabled, item.Unclosable = false, false
+		item.Label = d.sourceDiffTitle(diff)
 		item.Content = func(ctx *n.Context) { d.sourceDiff(ctx, diff) }
 		item.Icon = func(ctx *n.Context) { n.Icon(ctx, icons.Get("GitBranchIcon", false)).Size(16, 16) }
 	}

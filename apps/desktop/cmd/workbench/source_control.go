@@ -272,16 +272,7 @@ func (d *desktop) sourceOpenDiffWithExpansion(worktree string, src c.GitDiffSour
 		collection = "turn"
 	}
 	focus := uuid.NewString()
-	title := path.Base(src.Path)
-	switch collection {
-	case "uncommitted":
-		title = d.tr.DiffViewerUncommitted()
-	case "commit":
-		title = d.tr.SourceControlDiffToolbarCommitSource(src.Commit[:min(len(src.Commit), 8)])
-	case "turn":
-		title = d.tr.DiffViewerTurn()
-	}
-	tab := &c.GitDiffTab{WorktreeTabBase: c.WorktreeTabBase{ID: uuid.NewString(), Kind: "git-diff", Title: title, Status: "ready", CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)}, WorktreeID: worktree, Source: src, FocusRequest: &focus}
+	tab := &c.GitDiffTab{WorktreeTabBase: c.WorktreeTabBase{ID: uuid.NewString(), Kind: "git-diff", Title: path.Base(src.Path), Status: "ready", CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)}, WorktreeID: worktree, Source: src, FocusRequest: &focus}
 	if expandAll {
 		tab.ExpandAll = &expandAll
 	}
