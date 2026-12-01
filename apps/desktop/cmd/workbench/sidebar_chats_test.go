@@ -14,6 +14,54 @@ import (
 	n "github.com/egoist/mygo/ui"
 )
 
+func TestCollapsedProjectShowsCurrentChatAndChatsWithVisibleActivity(t *testing.T) {
+	d := &desktop{theme: u.NewTheme(false, nil), tr: i18n.Translator{Locale: "en"}}
+	completion := "finished-turn"
+	idleTab, emptyTab := "idle-tab", "empty-tab"
+	rows := []c.WorktreeAgentSummary{
+		{WorktreeID: "worktree", Kind: "chat", TabID: &idleTab, ThreadID: "idle", Title: "Idle chat", Activity: "idle"},
+		{WorktreeID: "worktree", Kind: "chat", TabID: &emptyTab, ThreadID: "empty", Title: "Chat without activity"},
+		{Kind: "chat", ThreadID: "working", Title: "Working chat", Activity: "working"},
+		{Kind: "chat", ThreadID: "done", Title: "Finished chat", Activity: "done", CompletionID: &completion},
+	}
+	selection := sidebarAgentSelection{}
+	view := n.NewTester(func(ctx *n.Context) {
+		d.theme.Apply(ctx)
+		d.compactSidebarChats(ctx, rows, selection, nil)
+	}, 400, 200)
+	for _, title := range []string{"Idle chat", "Chat without activity"} {
+		if _, visible := view.Find(title); visible {
+			t.Fatalf("collapsed project shows %q", title)
+		}
+	}
+	if _, visible := view.Find("Working chat"); !visible {
+		t.Fatal("collapsed project hides a working Chat")
+	}
+	finished, visible := view.Find("Finished chat")
+	if !visible {
+		t.Fatal("collapsed project hides an unread completion")
+	}
+	view.Move(finished.X+finished.W/2, finished.Y+finished.H/2)
+	selection = sidebarAgentSelection{worktree: "worktree", tab: idleTab, kind: "chat", thread: "idle"}
+	view.Frame()
+	if _, visible := view.Find("Idle chat"); !visible {
+		t.Fatal("collapsed project hides the current idle Chat")
+	}
+	d.sidebarChats.receipts = map[string]string{rows[3].Key(): completion}
+	view.Frame()
+	if _, visible := view.Find("Finished chat"); visible {
+		t.Fatal("the acknowledged completion stayed visible while the pointer was over the group")
+	}
+	selection = sidebarAgentSelection{worktree: "worktree", tab: emptyTab, kind: "chat", thread: "empty"}
+	view.Frame()
+	if _, visible := view.Find("Chat without activity"); !visible {
+		t.Fatal("collapsed project hides the current Chat without activity")
+	}
+	if _, visible := view.Find("Idle chat"); visible {
+		t.Fatal("collapsed project shows the previously selected idle Chat")
+	}
+}
+
 func TestSidebarHistoryKeepsVisibleChatWhenNewerRowsArrive(t *testing.T) {
 	const worktree = "worktree"
 	summary := func(index int) c.WorktreeAgentSummary {
@@ -33,7 +81,7 @@ func TestSidebarHistoryKeepsVisibleChatWhenNewerRowsArrive(t *testing.T) {
 		scroll := n.Scroll(ctx).Fill().TrackScroll(&s.scroll)
 		s.viewport = scroll.Bounds()
 		s.beginSidebarFrame()
-		scroll.Children(func() { d.projectChatRows(ctx, project, true, sidebarSelection(d.presentedWorktreeSession())) })
+		scroll.Children(func() { d.projectChatRows(ctx, project, true, sidebarSelection(d.presentedWorktreeSession()), nil) })
 		s.restoreSidebarAnchor(ctx)
 	}, 310, 230, n.TesterOptions{Preferences: n.Preferences{ReduceMotion: true}})
 	s.scroll.Y = 915
@@ -95,7 +143,7 @@ func TestSidebarChatRemainsNavigableDuringArchive(t *testing.T) {
 	d.runSidebarChatAction(archive, "archive", "", n.Rect{}, true)
 	tester := n.NewTester(func(ctx *n.Context) {
 		d.theme.Apply(ctx)
-		d.sidebarChatRow(ctx, destination, false, false, sidebarSelection(d.presentedWorktreeSession()).matches(destination))
+		d.sidebarChatRow(ctx, destination, false, false, sidebarSelection(d.presentedWorktreeSession()).matches(destination), nil)
 	}, 300, 120)
 	if err := tester.Click(destination.Title); err != nil {
 		t.Fatal(err)

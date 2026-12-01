@@ -13,13 +13,12 @@ var sidebarIconBadges = map[string]*n.SVG{
 }
 
 // Keep the badge gap transparent so selection and hover paint through it.
-func (d *desktop) sidebarBadgedIcon(ctx *n.Context, base func() n.Element, badge, status string) {
+func (d *desktop) sidebarBadgedIcon(ctx *n.Context, base func() n.Element, badge, status string) n.Element {
 	mark := sidebarIconBadges[badge]
 	if mark == nil {
-		base().Size(14, 14).Shrink(0).AccessHidden(true)
-		return
+		return base().Size(14, 14).Shrink(0).AccessHidden(true)
 	}
-	n.Box(ctx).Size(14, 14).Shrink(0).AccessHidden(true).Children(func() {
+	return n.Box(ctx).Size(14, 14).Shrink(0).AccessHidden(true).Children(func() {
 		base().Size(14, 14).MaskRadialGradient(n.RadialGradient{
 			Center: n.Point{X: 12.0 / 14, Y: 12.0 / 14}, Radius: 5.5,
 			Stops: []n.GradientStop{{Color: n.Transparent, At: 5.0 / 5.5}, {Color: n.RGB(255, 255, 255), At: 1}},

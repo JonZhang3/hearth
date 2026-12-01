@@ -94,7 +94,8 @@ func (d *desktop) projectRow(ctx *n.Context, p c.ProjectWithWorktrees, region st
 	t, tr := d.theme, d.tr
 	target := c.SidebarTarget{Kind: "project", ID: p.Project.ID}
 	outer := n.Column(ctx).Key(region + ":" + p.Project.ID).FillWidth().Gap(2)
-	keep := d.projectMenu.focusProject == p.Project.ID || d.projectMenu.open && d.projectMenu.id == p.Project.ID
+	motion := n.Local(outer, "project-disclosure", func() sidebarProjectMotion { return sidebarProjectMotion{} })
+	keep := motion.moving || d.projectMenu.focusProject == p.Project.ID || d.projectMenu.open && d.projectMenu.id == p.Project.ID
 	if d.data.Application.CurrentProjectID != nil && *d.data.Application.CurrentProjectID == p.Project.ID {
 		keep = true
 	}
@@ -117,7 +118,7 @@ func (d *desktop) projectRow(ctx *n.Context, p c.ProjectWithWorktrees, region st
 			d.sidebarDragPreview(ctx, nameButton, row, p.Project.Name, icon)
 			d.sidebarDragScroll(ctx, nameButton)
 			if nameButton.Clicked() {
-				d.toggleSidebarDisclosure("project", p.Project.ID)
+				d.toggleSidebarDisclosure(p.Project.ID)
 			}
 			actions := n.Row(ctx).Width(64).Shrink(0).Gap(2).PaddingEnd(4).Justify(n.End).AlignItems(n.Center)
 			var trigger, create n.Element
@@ -173,14 +174,7 @@ func (d *desktop) projectRow(ctx *n.Context, p c.ProjectWithWorktrees, region st
 
 		})
 
-		collapsed := d.collapsed[p.Project.ID]
-		disclosure := n.Local(row, "project-disclosure", func() u.DisclosureState { return u.DisclosureState{} })
-		t.SidebarDisclosure(ctx, disclosure, !collapsed, func() {
-			d.projectChatRows(ctx, p, true, selection)
-		})
-		if collapsed {
-			d.projectChatRows(ctx, p, false, selection)
-		}
+		d.sidebarProjectDisclosure(ctx, p, !d.collapsed[p.Project.ID], selection, motion)
 		d.sidebarDrop(ctx, outer, row, target, region)
 	})
 }

@@ -501,7 +501,7 @@ func (d *desktop) finishWorktreeCreate(s *sidebarWorktreeCreate, current func() 
 		d.toasts.Show(u.ToastWarning, *result.Warning, u.ToastOptions{})
 	}
 	if d.collapsed[s.project] {
-		d.toggleSidebarDisclosure("project", s.project)
+		d.toggleSidebarDisclosure(s.project)
 	}
 	if s.created != nil {
 		s.created(result.Worktree.ID)

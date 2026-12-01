@@ -55,18 +55,12 @@ func (d *desktop) applySidebarOrderAction(target c.SidebarTarget, region, action
 	return true
 }
 
-func (d *desktop) toggleSidebarDisclosure(kind, id string) {
+func (d *desktop) toggleSidebarDisclosure(id string) {
 	disclosure := d.collapsed
 	if disclosure[id] {
 		delete(disclosure, id)
 	} else {
 		disclosure[id] = true
-		if kind == "project" {
-			if history := d.sidebarChats.projects[id]; history != nil && history.limit > sidebarHistoryPage {
-				history.limit = sidebarHistoryPage
-				d.invalidateSidebarProjectHistory(id)
-			}
-		}
 	}
 	d.preferences.Update(func(p *app.Preferences) {
 		p.SidebarCollapsedProjects = maps.Clone(disclosure)
