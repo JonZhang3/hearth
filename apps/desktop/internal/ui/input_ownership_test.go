@@ -311,6 +311,46 @@ func TestToasterRecoveryActionRemainsReachable(t *testing.T) {
 	}
 }
 
+// Moving off a visible toast must resume its remaining lifetime, even when
+// the pointer is still within the wider notification stack.
+func TestToasterResumesExpiryAfterPointerLeavesCard(t *testing.T) {
+	theme := NewTheme(false, nil)
+	clock := toastTestClock{now: time.Unix(1, 0)}
+	store := newToastStore(nil, clock.clock())
+	defer store.Close()
+	detach := store.Attach()
+	defer detach()
+	duration := time.Second
+	store.Show(ToastError, "Update failed", ToastOptions{Duration: &duration})
+	var state ToasterState
+	view := native.NewTester(func(ctx *native.Context) {
+		theme.Apply(ctx)
+		native.Box(ctx).Fill()
+		theme.Toaster(ctx, store, &state, ToasterOptions{CloseLabel: "Close"})
+	}, 640, 380)
+	view.Advance(300 * time.Millisecond)
+	clock.advance(300 * time.Millisecond)
+	closeButton, ok := view.Find("Close")
+	if !ok {
+		t.Fatal("notification has no close target")
+	}
+	y := closeButton.Y + closeButton.H/2
+	view.Move(closeButton.X+closeButton.W/2, y)
+	clock.advance(2 * time.Second)
+	if len(store.Snapshot()) == 0 {
+		t.Fatal("notification expired while hovered")
+	}
+	view.Move(140, y)
+	clock.advance(699 * time.Millisecond)
+	if len(store.Snapshot()) == 0 {
+		t.Fatal("notification lost its remaining display time")
+	}
+	clock.advance(time.Millisecond)
+	if len(store.Snapshot()) != 0 {
+		t.Fatal("notification stayed paused after the pointer left the card")
+	}
+}
+
 // A click on a departing notification must not dismiss the next one behind it.
 func TestExitingToastOwnsItsCloseTarget(t *testing.T) {
 	theme := NewTheme(false, nil)
