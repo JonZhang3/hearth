@@ -1859,6 +1859,37 @@ func TestClaudeComposerInitializeUsesProviderCommand(t *testing.T) {
 	}
 }
 
+// Accepting the first slash suggestion should invoke the name the user typed,
+// even when an earlier catalog entry mentions it in the description.
+func TestComposerSlashAcceptsBestNameMatch(t *testing.T) {
+	const query = "/review"
+	thread := c.ChatThread{ID: "chat", WorktreeID: "worktree"}
+	view := &chatView{snapshot: &c.ChatThreadSnapshot{Thread: thread}, draft: app.NewChatDraftOwner(nil, thread)}
+	view.draft.Set(query, nil)
+	view.composerRich.editor.load(query, nil)
+	menu := &view.composerMenu
+	menu.opened, menu.trigger, menu.query, menu.end = true, '/', "review", len(query)
+	menu.skills = []c.ChatResource{
+		{Kind: "command", Name: "summarize", Description: "Summarize the code review"},
+		{Kind: "skill", Name: "preview", Invocation: "preview"},
+		{Kind: "skill", Name: "review-agent", Invocation: "review-agent"},
+	}
+	d := &desktop{}
+	items := d.composerActions(view)
+	if len(items) == 0 {
+		t.Fatal("slash search hid a matching skill")
+	}
+	menu.syncSelection(items)
+	items[menu.cursor].selectItem()
+	if view.saveTimer != nil {
+		view.saveTimer.Stop()
+	}
+	text := view.draft.Snapshot().Text
+	if strings.TrimSpace(text) != "/review-agent" {
+		t.Fatalf("accepting /review inserted %q", text)
+	}
+}
+
 // Only the live reply may expose a private answer, including when a provider requests an editor.
 func TestPrivateQuestionKeepsTypedAnswerOutOfClipboardAndDraft(t *testing.T) {
 	thread := c.ChatThread{ID: "thread", Status: "running"}

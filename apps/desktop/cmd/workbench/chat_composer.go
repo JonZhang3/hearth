@@ -101,6 +101,7 @@ func (d *desktop) chatComposer(ctx *n.Context, view *chatView, interactive, focu
 			menu.syncSelection(items)
 			if menu.opened {
 				loading, failed := menu.searchStatus()
+				pathPending := menu.trigger == '@' && loading
 				switch {
 				case key == n.KeyEscape && mods == 0:
 					menu.dismissed = doc.Text().String()
@@ -108,13 +109,14 @@ func (d *desktop) chatComposer(ctx *n.Context, view *chatView, interactive, focu
 					d.window.Invalidate()
 					return true
 				case mods == 0 && (key == n.KeyUp || key == n.KeyDown):
-					if len(items) > 0 {
+					if len(items) > 0 && !pathPending {
 						step := 1
 						if key == n.KeyUp {
 							step = -1
 						}
 						menu.cursor = (menu.cursor + step + len(items)) % len(items)
 						menu.selected, menu.reveal = items[menu.cursor].id, true
+						menu.keyboardScrollUntil = time.Now().Add(time.Second)
 					}
 					d.window.Invalidate()
 					return true
@@ -124,7 +126,7 @@ func (d *desktop) chatComposer(ctx *n.Context, view *chatView, interactive, focu
 						d.window.Invalidate()
 						return true
 					}
-					if !readOnly && menu.cursor < len(items) {
+					if !readOnly && menu.cursor < len(items) && !pathPending {
 						items[menu.cursor].selectItem()
 						return true
 					}

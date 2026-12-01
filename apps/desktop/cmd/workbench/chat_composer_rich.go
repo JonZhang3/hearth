@@ -108,16 +108,18 @@ func (d *desktop) composerInlineObject(label, icon string, svg *n.SVG, color n.C
 	bodyFont := n.Font{Family: t.UIFont, Size: size}
 	labelFont := n.Font{Family: t.UIMonospaceFont, Size: size}
 	labelColor := t.Tokens.Color("primary")
-	pad := float32(0)
+	padX := float32(0)
+	height := size
 	iconGap := float32(3)
 	if skill {
-		pad = 6
+		padX = 8
+		height += 4 // 2 DIPs above and below the inline content.
 		iconGap = 5
 		maxWidth = min(maxWidth, 30*size*.6)
 		labelFont = bodyFont
 		labelColor = t.Tokens.Color("skill-foreground")
 	}
-	available := maxWidth - 2*pad
+	available := maxWidth - 2*padX
 	if svg != nil {
 		available -= iconSize + iconGap
 	}
@@ -153,16 +155,21 @@ func (d *desktop) composerInlineObject(label, icon string, svg *n.SVG, color n.C
 	if lines := layout.Lines(); len(lines) != 0 {
 		labelBaseline = lines[0].Baseline
 	}
-	descent := max(size/2-centerAboveBaseline, 0)
-	return composerObjectArt{Width: width + 2*pad, Height: size, Descent: descent, Draw: func(p *n.Painter, r n.Rect, baseline float32) {
+	descent := max(height/2-centerAboveBaseline, 0)
+	return composerObjectArt{Width: width + 2*padX, Height: height, Descent: descent, Draw: func(p *n.Painter, r n.Rect, baseline float32) {
 		center := baseline - centerAboveBaseline
-		x := r.X + pad
+		x := r.X + padX
+		iconCenter := center
 		if skill {
 			r.Y = center - r.H/2
 			p.Fill(r, t.Tokens.Color("skill-surface"), 6)
+		} else {
+			// Monospace reference labels sit lower than the body font's
+			// metric center. Align the icon with the visible label.
+			iconCenter += size / 8
 		}
 		if svg != nil {
-			p.Icon(svg, n.Rect{X: x, Y: center - iconSize/2, W: iconSize, H: iconSize}, color)
+			p.Icon(svg, n.Rect{X: x, Y: iconCenter - iconSize/2, W: iconSize, H: iconSize}, color)
 			x += iconSize + iconGap
 		}
 		p.TextLayout(layout, x, baseline-labelBaseline, labelColor)
