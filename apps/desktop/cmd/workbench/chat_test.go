@@ -221,6 +221,110 @@ func TestChatCompletionSurvivesInflightRefresh(t *testing.T) {
 
 // A live turn advancing the recent-history window must not remove a message
 // the user is reading, and overlapping pages must use the current message.
+func TestChatQuestionNavigationUsesStableIDsAcrossTranscriptWindows(t *testing.T) {
+	thread := c.ChatThread{ID: "chat"}
+	prompt := func(id string, ordinal int) c.ChatMessage {
+		return c.ChatMessage{ID: id, ThreadID: thread.ID, Role: "user", Source: "user", Ordinal: ordinal}
+	}
+	old, middle, latest := prompt("old", 1), prompt("middle", 10), prompt("latest", 20)
+	live := &c.ChatThreadSnapshot{Thread: thread, Messages: []c.ChatMessage{latest}}
+	view := &chatView{snapshot: live}
+	view.minimap.questions.index = &c.ChatQuestionIndex{Items: []c.ChatQuestionIndexItem{
+		{MessageID: old.ID, Ordinal: old.Ordinal},
+		{MessageID: middle.ID, Ordinal: middle.Ordinal},
+	}}
+	markers := view.minimap.minimapMarkers(view.timelineProjection(), live)
+	if len(markers) != 3 || markers[0].id != old.ID || markers[0].row != -1 ||
+		markers[2].id != latest.ID || markers[2].row < 0 || view.minimap.markerSlots[latest.ID] != 2 {
+		t.Fatalf("the index lost an unloaded prompt or the newly arrived prompt: %+v", markers)
+	}
+
+	view.minimap.window = &chatHistoryWindow{snapshot: &c.ChatThreadSnapshot{Thread: thread, Messages: []c.ChatMessage{old, middle}}}
+	if !view.positionChatQuestion(old.ID) || view.positionChatQuestion(latest.ID) {
+		t.Fatal("a jump resolved against the wrong transcript window")
+	}
+	markers = view.minimap.minimapMarkers(view.timelineProjection(), live)
+	if len(markers) != 3 || markers[0].id != old.ID || markers[0].row < 0 || markers[2].row != -1 || view.minimap.markerSlots[old.ID] != 0 {
+		t.Fatalf("the same prompt did not resolve after its transcript arrived: %+v", markers)
+	}
+	if view.snapshot != live || len(view.history.transcript(view.snapshot).Messages) != 1 {
+		t.Fatal("browsing an old prompt replaced the live transcript or Composer history")
+	}
+	view.leaveChatHistory()
+	if !view.positionChatQuestion(latest.ID) {
+		t.Fatal("the reader could not return to the live transcript")
+	}
+}
+
+func TestChatHistoryOnlyProjectsStatusForTurnsInTheWindow(t *testing.T) {
+	now := "2026-12-01T00:00:00Z"
+	currentTurn := "current"
+	thread := c.ChatThread{ID: "chat", Status: "running", ActiveTurnID: &currentTurn,
+		LatestTurn: &c.ChatLatestTurn{TurnID: currentTurn, State: "running", RequestedAt: now}}
+	old := c.ChatMessage{ID: "old", Role: "user", TurnID: "old-turn", Ordinal: 1}
+	prompt := c.ChatMessage{ID: "prompt", Role: "user", TurnID: currentTurn, Ordinal: 2}
+	live := &c.ChatThreadSnapshot{Thread: thread, Messages: []c.ChatMessage{prompt}, SnapshotSequence: 1}
+	window := &chatHistoryWindow{snapshot: &c.ChatThreadSnapshot{Thread: thread, Messages: []c.ChatMessage{old}}, nextMessage: prompt.ID}
+	view := &chatView{snapshot: live}
+	view.minimap.window = window
+	shows := func(kind string) bool {
+		return slices.ContainsFunc(view.timelineProjection().rows, func(row chatTurnRow) bool { return row.kind == kind })
+	}
+	if shows("working") || shows("thinking") {
+		t.Fatal("the old page reports a running turn outside its transcript")
+	}
+	window.history.messages = []c.ChatMessage{prompt}
+	window.history.page = &c.ChatPage{}
+	window.nextMessage = ""
+	if !shows("working") || !shows("thinking") {
+		t.Fatal("a running turn is missing its state after entering the current page")
+	}
+	settled := *live
+	settled.SnapshotSequence++
+	settled.Thread.Status, settled.Thread.ActiveTurnID = "idle", nil
+	settled.Thread.LatestTurn = &c.ChatLatestTurn{TurnID: currentTurn, State: "completed", RequestedAt: now, CompletedAt: &now}
+	answer := c.ChatMessage{ID: "answer", Role: "assistant", TurnID: currentTurn, Ordinal: 3, Status: "done", Content: "The completed answer"}
+	settled.Messages = append(slices.Clone(settled.Messages), answer)
+	view.snapshot = &settled
+	if shows("working") || shows("thinking") ||
+		!slices.ContainsFunc(view.timelineProjection().rows, func(row chatTurnRow) bool { return row.id == "message:answer" }) {
+		t.Fatal("the historical page did not replace the live state with the completed answer")
+	}
+	next := settled
+	next.SnapshotSequence++
+	next.Thread.Status, next.Thread.ActiveTurnID = "running", new("next")
+	next.Thread.LatestTurn = &c.ChatLatestTurn{TurnID: "next", State: "running", RequestedAt: now}
+	next.Messages = append(slices.Clone(settled.Messages), c.ChatMessage{ID: "next-prompt", Role: "user", TurnID: "next", Ordinal: 4})
+	view.snapshot = &next
+	if shows("working") || shows("thinking") ||
+		slices.ContainsFunc(view.timelineProjection().rows, func(row chatTurnRow) bool { return row.id == "message:next-prompt" }) {
+		t.Fatal("a new turn spilled into the historical page")
+	}
+}
+
+func TestPressingChatTimelineCancelsPendingHistoryJump(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	snapshot := &c.ChatThreadSnapshot{
+		Thread:   c.ChatThread{ID: "chat"},
+		Messages: []c.ChatMessage{{ID: "visible", Role: "user", Content: "Reading this message"}},
+	}
+	view := &chatView{snapshot: snapshot, minimap: chatMinimapState{loadingID: "old-prompt", jumpRequest: 7, cancelJump: cancel}}
+	d := &desktop{theme: u.NewTheme(false, nil), tr: i18n.Translator{Locale: "en"}}
+	tester := n.NewTester(func(ui *n.Context) {
+		d.theme.Apply(ui)
+		d.chatTimeline(ui, view, 0, 0, 20)
+	}, 620, 320)
+	message, ok := tester.Find("Reading this message")
+	if !ok {
+		t.Fatal("the current message is unavailable")
+	}
+	tester.Press(message.X+message.W/2, message.Y+message.H/2)
+	if ctx.Err() != context.Canceled || view.minimap.loadingID != "" || view.minimap.jumpRequest == 7 {
+		t.Fatal("a pending history response can still move the timeline after the user presses it")
+	}
+}
+
 func TestChatHistoryPreservesReadingAcrossRollingSnapshots(t *testing.T) {
 	cursor := "10"
 	history := chatHistoryState{}

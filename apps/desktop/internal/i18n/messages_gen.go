@@ -1555,17 +1555,23 @@ func (t Translator) ChatResponseWriterRetrying() string {
 func (t Translator) ChatResponseWriterTitle() string {
 	return catalog.Format(t.Locale, "chatResponse.writerTitle", map[string]any{})
 }
+func (t Translator) ChatTimelineJumpFailed() string {
+	return catalog.Format(t.Locale, "chatTimeline.jumpFailed", map[string]any{})
+}
 func (t Translator) ChatTimelineJumpToUserMessage() string {
 	return catalog.Format(t.Locale, "chatTimeline.jumpToUserMessage", map[string]any{})
 }
-func (t Translator) ChatTimelineLoadedQuestion(number string) string {
-	return catalog.Format(t.Locale, "chatTimeline.loadedQuestion", map[string]any{"number": number})
+func (t Translator) ChatTimelineLoadNewer() string {
+	return catalog.Format(t.Locale, "chatTimeline.loadNewer", map[string]any{})
 }
 func (t Translator) ChatTimelineMessageWithoutText() string {
 	return catalog.Format(t.Locale, "chatTimeline.messageWithoutText", map[string]any{})
 }
 func (t Translator) ChatTimelineOverview() string {
 	return catalog.Format(t.Locale, "chatTimeline.overview", map[string]any{})
+}
+func (t Translator) ChatTimelineQuestion(number string) string {
+	return catalog.Format(t.Locale, "chatTimeline.question", map[string]any{"number": number})
 }
 func (t Translator) ChatTimelineQuestionGroup(count int) string {
 	return catalog.Format(t.Locale, "chatTimeline.questionGroup", map[string]any{"count": count})

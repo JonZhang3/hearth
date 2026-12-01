@@ -9,9 +9,11 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	c "github.com/JonZhang3/hearth/internal/contracts"
+	"github.com/JonZhang3/hearth/internal/core"
 	"github.com/google/uuid"
 )
 
@@ -307,11 +309,35 @@ func parseChatActivityCursor(value string) (*chatActivityCursor, error) {
 }
 
 func (s *SQLiteStorage) readChatSnapshotPage(id string, turnLimit int, before *int64, activity *chatActivityCursor) (*c.ChatThreadSnapshot, error) {
+	return s.readChatHistory(c.ChatHistoryRead{ThreadID: id, TurnLimit: turnLimit}, before, activity, "")
+}
+
+const (
+	chatHistoryOrdinal = `CAST(json_extract(snapshot_json,'$.ordinal') AS INTEGER)`
+	chatHistoryPrompt  = `thread_id=? AND json_extract(snapshot_json,'$.role')='user' AND COALESCE(json_extract(snapshot_json,'$.source'),'user')<>'agent-notification'`
+	chatHistoryEnd     = int64(9007199254740991)
+)
+
+func (s *SQLiteStorage) readChatHistory(input c.ChatHistoryRead, before *int64, activity *chatActivityCursor, target string) (*c.ChatThreadSnapshot, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	id := input.ThreadID
 	thread, err := s.chatThreadLocked(id)
 	if err != nil {
 		return nil, err
+	}
+	if input.WorktreeID != "" && thread.WorktreeID != input.WorktreeID {
+		return nil, sshPromptError("WORKTREE_HOST_MISMATCH", "The selected Worktree does not own this Chat.")
+	}
+	if input.QuestionsOnly {
+		index, err := s.readChatQuestionsLocked(thread, input.QuestionsAfter)
+		if err != nil {
+			return nil, err
+		}
+		// The relay validates ownership and archive status using this identity.
+		return &c.ChatThreadSnapshot{Thread: c.ChatThread{
+			ID: id, WorktreeID: thread.WorktreeID, ArchivedAt: thread.ArchivedAt,
+		}, Questions: index}, nil
 	}
 	if queue := thread.MessageQueue; queue != nil && len(queue.Items) != 0 {
 		if err := s.projectChatQueuePastesLocked(id, queue); err != nil {
@@ -347,24 +373,20 @@ func (s *SQLiteStorage) readChatSnapshotPage(id string, turnLimit int, before *i
 	if err = s.conn.QueryRowContext(context.Background(), `SELECT COALESCE(MAX(sequence),0) FROM chat_events WHERE thread_id=?`, id).Scan(&result.SnapshotSequence); err != nil {
 		return nil, err
 	}
-	turnLimit = max(1, min(100, turnLimit))
-	upper := int64(9007199254740991)
+	turnLimit := max(1, min(100, input.TurnLimit))
+	upper := chatHistoryEnd
 	if before != nil {
 		upper = *before
 	}
-	rows, err := s.conn.QueryContext(context.Background(), `SELECT CAST(json_extract(snapshot_json,'$.ordinal') AS INTEGER) FROM chat_messages WHERE thread_id=? AND json_extract(snapshot_json,'$.role')='user' AND COALESCE(json_extract(snapshot_json,'$.source'),'user')<>'agent-notification' AND CAST(json_extract(snapshot_json,'$.ordinal') AS INTEGER)<? ORDER BY CAST(json_extract(snapshot_json,'$.ordinal') AS INTEGER) DESC LIMIT ?`, id, upper, turnLimit)
-	if err != nil {
-		return nil, err
-	}
 	lower := int64(0)
-	for rows.Next() {
-		if err = rows.Scan(&lower); err != nil {
-			_ = rows.Close()
-			return nil, err
-		}
+	next := ""
+	if target != "" {
+		lower, upper, next, err = s.chatQuestionWindowLocked(thread, target, turnLimit, input.FromMessageID != "")
+	} else {
+		err = s.conn.QueryRowContext(context.Background(), `SELECT COALESCE(MIN(ordinal),0) FROM (
+			SELECT `+chatHistoryOrdinal+` AS ordinal FROM chat_messages WHERE `+chatHistoryPrompt+` AND `+chatHistoryOrdinal+`<?
+			ORDER BY ordinal DESC LIMIT ?)`, id, upper, turnLimit).Scan(&lower)
 	}
-	err = rows.Err()
-	_ = rows.Close()
 	if err != nil {
 		return nil, err
 	}
@@ -372,13 +394,16 @@ func (s *SQLiteStorage) readChatSnapshotPage(id string, turnLimit int, before *i
 	if err = s.conn.QueryRowContext(context.Background(), `SELECT EXISTS(SELECT 1 FROM chat_messages WHERE thread_id=? AND json_extract(snapshot_json,'$.role')='user' AND COALESCE(json_extract(snapshot_json,'$.source'),'user')<>'agent-notification' AND CAST(json_extract(snapshot_json,'$.ordinal') AS INTEGER)<?)`, id, lower).Scan(&hasMore); err != nil {
 		return nil, err
 	}
-	result.Page = &c.ChatPage{HasMore: hasMore, ThreadSequence: result.SnapshotSequence}
+	result.Page = &c.ChatPage{HasMore: hasMore, ThreadSequence: result.SnapshotSequence, TargetMessageID: target, NextMessageID: next}
 	if hasMore {
 		cursor := strconv.FormatInt(lower, 10)
 		result.Page.BeforeCursor = &cursor
 	}
 	if before != nil {
 		cursor := strconv.FormatInt(*before, 10)
+		result.Page.ActivityPageBeforeCursor = &cursor
+	} else if target != "" && upper != chatHistoryEnd {
+		cursor := strconv.FormatInt(upper, 10)
 		result.Page.ActivityPageBeforeCursor = &cursor
 	}
 	if err := s.readChatPageRows(result, lower, upper, activity, 40000); err != nil {
@@ -418,6 +443,103 @@ func (s *SQLiteStorage) readChatSnapshotPage(id string, turnLimit int, before *i
 	}
 
 	return result, nil
+}
+
+func (s *SQLiteStorage) readChatQuestionsLocked(thread *c.ChatThread, after *c.ChatQuestionCursor) (*c.ChatQuestionIndex, error) {
+	const limit = 1024 // Keep a complete page well within the SSH relay frame.
+	filter, args, err := chatVisibleQuestions(thread)
+	if err != nil {
+		return nil, err
+	}
+	if after != nil {
+		filter += ` AND (` + chatHistoryOrdinal + `,message_id)>(?,?)`
+		args = append(args, after.Ordinal, after.MessageID)
+	}
+	args = append(args, limit+1)
+	rows, err := s.conn.QueryContext(context.Background(), `SELECT message_id,`+chatHistoryOrdinal+`,COALESCE(json_extract(snapshot_json,'$.content'),'')
+		FROM chat_messages WHERE `+filter+` ORDER BY `+chatHistoryOrdinal+`,message_id LIMIT ?`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	index := &c.ChatQuestionIndex{Items: []c.ChatQuestionIndexItem{}}
+	for rows.Next() {
+		if len(index.Items) == limit {
+			last := index.Items[limit-1]
+			index.NextCursor = &c.ChatQuestionCursor{Ordinal: last.Ordinal, MessageID: last.MessageID}
+			break
+		}
+		var question c.ChatQuestionIndexItem
+		var content string
+		if err := rows.Scan(&question.MessageID, &question.Ordinal, &content); err != nil {
+			return nil, err
+		}
+		body, _, _ := core.ChatUserContent(content)
+		body = strings.TrimSpace(body)
+		count := 0
+		for i := range body {
+			if count == 180 {
+				body = body[:i] + "…"
+				break
+			}
+			count++
+		}
+		question.Preview = body
+		index.Items = append(index.Items, question)
+	}
+	return index, rows.Err()
+}
+
+func chatVisibleQuestions(thread *c.ChatThread) (string, []any, error) {
+	if len(thread.FailedComposerMessageIDs) == 0 {
+		return chatHistoryPrompt, []any{thread.ID}, nil
+	}
+	excluded, err := json.Marshal(thread.FailedComposerMessageIDs)
+	return chatHistoryPrompt + ` AND message_id NOT IN (SELECT value FROM json_each(?))`, []any{thread.ID, string(excluded)}, err
+}
+
+func (s *SQLiteStorage) chatQuestionWindowLocked(thread *c.ChatThread, target string, limit int, forward bool) (lower, upper int64, next string, err error) {
+	db := s.conn
+	ctx := context.Background()
+	var ordinal int64
+	err = db.QueryRowContext(ctx, `SELECT `+chatHistoryOrdinal+` FROM chat_messages WHERE `+chatHistoryPrompt+` AND message_id=?`, thread.ID, target).Scan(&ordinal)
+	// A restored prompt remains a valid pagination boundary at its original
+	// ordinal even after it stops being a direct jump target.
+	if errors.Is(err, sql.ErrNoRows) || !forward && slices.Contains(thread.FailedComposerMessageIDs, target) {
+		return 0, 0, "", errors.New("Chat question is unavailable")
+	}
+	if err != nil {
+		return
+	}
+	lower, upper = ordinal, chatHistoryEnd
+	visible, args, err := chatVisibleQuestions(thread)
+	if err != nil {
+		return 0, 0, "", err
+	}
+	after := limit
+	if !forward {
+		prior := limit / 2
+		after -= prior
+		if prior > 0 {
+			priorArgs := append([]any{ordinal}, args...)
+			priorArgs = append(priorArgs, ordinal, prior)
+			err = db.QueryRowContext(ctx, `SELECT COALESCE(MIN(ordinal),?) FROM (
+				SELECT `+chatHistoryOrdinal+` AS ordinal FROM chat_messages WHERE `+visible+` AND `+chatHistoryOrdinal+`<?
+				ORDER BY ordinal DESC LIMIT ?)`, priorArgs...).Scan(&lower)
+			if err != nil {
+				return
+			}
+		}
+	}
+	var boundary int64
+	err = db.QueryRowContext(ctx, `SELECT `+chatHistoryOrdinal+`,message_id FROM chat_messages WHERE `+visible+` AND `+chatHistoryOrdinal+`>=?
+		ORDER BY `+chatHistoryOrdinal+`,message_id LIMIT 1 OFFSET ?`, append(args, ordinal, after)...).Scan(&boundary, &next)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = nil
+	} else if err == nil {
+		upper = boundary
+	}
+	return
 }
 
 func (s *SQLiteStorage) readChatPageRows(result *c.ChatThreadSnapshot, lower, upper int64, activity *chatActivityCursor, activityLimit int) error {

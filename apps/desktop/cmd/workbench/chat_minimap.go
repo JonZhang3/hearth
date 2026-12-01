@@ -1,6 +1,8 @@
 package main
 
 import (
+	"cmp"
+	"context"
 	"math"
 	"slices"
 	"sort"
@@ -9,6 +11,7 @@ import (
 	"time"
 
 	u "github.com/JonZhang3/hearth/apps/desktop/internal/ui"
+	c "github.com/JonZhang3/hearth/internal/contracts"
 	core "github.com/JonZhang3/hearth/internal/core"
 	n "github.com/egoist/mygo/ui"
 )
@@ -27,21 +30,98 @@ type chatMinimapState struct {
 	jumpID                     string
 	jumpFrom                   float64
 	jumpStart                  time.Time
+	questions                  chatQuestionRead
+	markerIndex                *c.ChatQuestionIndex
+	markers, loadedMarkers     []chatMinimapAnchor
+	recentMarkers              []chatMinimapAnchor
+	markerSlots                map[string]int
+	trackedViewport            [2]int
+	window                     *chatHistoryWindow
+	cancelJump                 context.CancelFunc
+	jumpRequest                uint64
+	loadingID                  string
 }
 
 type chatMinimapAnchor struct {
-	id  string
-	row int
+	id      string
+	row     int
+	ordinal int
+	preview string
 }
 
 func chatMinimapAnchors(rows []chatTurnRow, historyRows int) []chatMinimapAnchor {
 	anchors := []chatMinimapAnchor{}
 	for i, row := range rows {
-		if row.kind == "" && row.entry != nil && row.entry.message != nil && row.entry.message.Role == "user" {
-			anchors = append(anchors, chatMinimapAnchor{id: row.id, row: i + historyRows})
+		if row.kind == "" && row.entry != nil && row.entry.message != nil && chatQuestionMessage(*row.entry.message) {
+			anchors = append(anchors, chatMinimapAnchor{id: row.entry.message.ID, row: i + historyRows, ordinal: row.entry.ordinal})
 		}
 	}
 	return anchors
+}
+
+func (m *chatMinimapState) minimapMarkers(p *chatTimelineProjection, live *c.ChatThreadSnapshot) []chatMinimapAnchor {
+	if p.anchors == nil {
+		p.anchors = chatMinimapAnchors(p.rows, p.historyRows)
+	}
+	index := m.questions.index
+	if index == nil {
+		m.markerIndex, m.markers, m.loadedMarkers, m.recentMarkers = nil, nil, nil, nil
+		m.markerSlots = nil
+		return p.anchors
+	}
+	var recent []chatMinimapAnchor
+	if p.window != nil {
+		lastOrdinal := -1
+		if len(index.Items) > 0 {
+			lastOrdinal = index.Items[len(index.Items)-1].Ordinal
+		}
+		for _, msg := range live.Messages {
+			if msg.Ordinal >= lastOrdinal && chatQuestionMessage(msg) && !slices.Contains(live.Thread.FailedComposerMessageIDs, msg.ID) {
+				recent = append(recent, chatMinimapAnchor{id: msg.ID, row: -1, ordinal: msg.Ordinal})
+			}
+		}
+	}
+	if m.markerIndex == index && slices.Equal(m.loadedMarkers, p.anchors) && slices.Equal(m.recentMarkers, recent) {
+		return m.markers
+	}
+	missing := make(map[string]chatMinimapAnchor, len(p.anchors)+len(recent))
+	for _, anchor := range recent {
+		missing[anchor.id] = anchor
+	}
+	for _, anchor := range p.anchors {
+		missing[anchor.id] = anchor
+	}
+	m.markerIndex, m.loadedMarkers, m.recentMarkers = index, p.anchors, recent
+	// Input handlers from the prior frame still refer to that frame's markers.
+	m.markers = make([]chatMinimapAnchor, 0, len(index.Items)+len(missing))
+	for _, question := range index.Items {
+		anchor, present := missing[question.MessageID]
+		row := anchor.row
+		if !present {
+			row = -1
+		}
+		m.markers = append(m.markers, chatMinimapAnchor{id: question.MessageID, row: row, ordinal: question.Ordinal, preview: question.Preview})
+		delete(missing, question.MessageID)
+	}
+	// Newly sent prompts can reach the timeline before the index refresh.
+	if len(missing) != 0 {
+		for _, anchor := range missing {
+			m.markers = append(m.markers, anchor)
+		}
+		slices.SortFunc(m.markers, func(a, b chatMinimapAnchor) int {
+			if order := cmp.Compare(a.ordinal, b.ordinal); order != 0 {
+				return order
+			}
+			return cmp.Compare(a.id, b.id)
+		})
+	}
+	m.markerSlots = make(map[string]int, len(p.anchors))
+	for i, anchor := range m.markers {
+		if anchor.row >= 0 {
+			m.markerSlots[anchor.id] = i
+		}
+	}
+	return m.markers
 }
 
 func chatMinimapReplies(rows []chatTurnRow) string {
@@ -82,33 +162,20 @@ func chatMinimapReplies(rows []chatTurnRow) string {
 	return preview.String()
 }
 
-// Each question gets the same space; rows within that turn divide its slot
-// equally. Use the virtual list's heights, including estimates for unseen rows.
-func chatMinimapPosition(anchors []chatMinimapAnchor, count int, top func(int) float64, offset float64) float32 {
-	if offset <= 0 {
-		return 0
-	}
-	if offset >= top(count) {
-		return float32(len(anchors) * minimapSlot)
-	}
-	row := sort.Search(count, func(i int) bool { return top(i+1) > offset })
-	turn := max(0, sort.Search(len(anchors), func(i int) bool { return anchors[i].row > row })-1)
-	first, end := anchors[turn].row, count
-	if turn == 0 {
-		first = 0
-	}
-	if turn+1 < len(anchors) {
-		end = anchors[turn+1].row
-	}
-	fraction := (offset - top(row)) / max(1, top(row+1)-top(row))
-	return float32(float64(turn)+(float64(row-first)+fraction)/float64(end-first)) * minimapSlot
+// A reply keeps its prompt highlighted until the next prompt reaches the top.
+func chatMinimapVisibleTurns(anchors []chatMinimapAnchor, top func(int) float64, start, end float64) (first, last int) {
+	first = max(0, sort.Search(len(anchors), func(i int) bool { return top(anchors[i].row) > start })-1)
+	last = max(first, sort.Search(len(anchors), func(i int) bool { return top(anchors[i].row) >= end })-1)
+	return
 }
 
-func (d *desktop) chatTimelineMinimap(ctx *n.Context, view *chatView, projection *chatTimelineProjection, count int, width, height, detailsWidth float32) {
+func (d *desktop) chatTimelineMinimap(ctx *n.Context, view *chatView, projection *chatTimelineProjection, count int, width, height, detailsWidth, topPadding float32) {
 	m, list, t, tr := &view.minimap, &view.timeline, d.theme, d.tr
 	const markerInset = 16
 	const maxMarkerWidth = 26
 	const railWidth = markerInset + maxMarkerWidth
+	const maxRailHeight = 320
+	const followInset = 3 * minimapSlot
 	const trackTop = 16
 
 	contentWidth := width - detailsWidth
@@ -117,24 +184,22 @@ func (d *desktop) chatTimelineMinimap(ctx *n.Context, view *chatView, projection
 		return
 	}
 	rows, historyRows := projection.rows, projection.historyRows
-	if projection.anchors == nil {
-		projection.anchors = chatMinimapAnchors(rows, historyRows)
-	}
-	anchors := projection.anchors
+	anchors := m.minimapMarkers(projection, view.timelineSnapshot())
+	loaded := projection.anchors
 	if len(anchors) < 4 {
 		return
 	}
 	top := func(row int) float64 { return list.RowsHeight(0, row) }
 	total := top(count)
 	row, inset, ready := list.ScrollAnchor()
-	if !ready || total <= float64(height)+1 {
+	if !ready || len(loaded) == 0 || total <= float64(height)+1 && len(anchors) == len(loaded) && projection.window == nil {
 		return
 	}
 	scrollTop := max(0, top(row)+inset)
-	scrollToOffset := func(target float64) { chatTimelineScrollTo(list, count, height, target) }
+	scrollToOffset := func(target float64) { chatTimelineScrollTo(list, count, height, topPadding, target) }
 	if m.jumpID != "" {
 		index := -1
-		for i, anchor := range anchors {
+		for i, anchor := range loaded {
 			if anchor.id == m.jumpID {
 				index = i
 				break
@@ -145,37 +210,55 @@ func (d *desktop) chatTimelineMinimap(ctx *n.Context, view *chatView, projection
 		case index < 0:
 			m.jumpID = ""
 		case ctx.Preferences().ReduceMotion || progress >= 1:
-			list.PreserveRowTop(anchors[index].row, 0)
+			list.PreserveRowTop(loaded[index].row, 0)
 			m.jumpID = ""
 			ctx.AnimationFrame()
 		default:
 			// Recompute the destination as virtual rows are measured or prepended.
-			target := min(total-float64(height), top(anchors[index].row))
+			target := max(0, min(total+float64(topPadding-height), top(loaded[index].row)-float64(topPadding)))
 			eased := 1 - math.Pow(1-max(0, progress), 3)
 			scrollToOffset(m.jumpFrom + (target-m.jumpFrom)*eased)
 			ctx.AnimationFrame()
 		}
 	}
-	visibleStart := chatMinimapPosition(anchors, count, top, scrollTop)
-	visibleEnd := chatMinimapPosition(anchors, count, top, scrollTop+float64(height))
+	messageTop := scrollTop - float64(topPadding)
+	firstTurn, lastTurn := chatMinimapVisibleTurns(loaded, top, messageTop, messageTop+float64(height))
+	firstMarker, lastMarker := firstTurn, lastTurn
+	if m.markerSlots != nil {
+		firstMarker, lastMarker = m.markerSlots[loaded[firstTurn].id], m.markerSlots[loaded[lastTurn].id]
+	}
 	fullHeight := float32(len(anchors) * minimapSlot)
-	railHeight := min(fullHeight, available)
+	railHeight := min(fullHeight, available, maxRailHeight)
 	railLimit := fullHeight - railHeight
 	rail := n.Scroll(ctx.Key("timeline-minimap")).Absolute().Left(0).Top(trackTop + (available-railHeight)/2).
 		Width(railWidth).Height(railHeight).Scrollbars(false).Role(n.RoleGroup).Label(tr.ChatTimelineOverview())
-	if !rail.Hovered() && !rail.FocusWithin() && !m.dragging {
-		firstVisible := min(fullHeight-minimapSlot, float32(int(visibleStart/minimapSlot)*minimapSlot))
-		m.rail.Y = min(railLimit, max(0, min(firstVisible, max(m.rail.Y, firstVisible+minimapSlot-railHeight))))
+	tracked := [2]int{firstMarker, lastMarker}
+	// Hover and keyboard focus keep the rail still during independent browsing.
+	// A change in the transcript's visible turns takes precedence over stale focus.
+	if m.pressed == "" && !m.rail.Scrolling() && (tracked != m.trackedViewport || !rail.Hovered() && !rail.FocusWithin()) {
+		start := float32(firstMarker * minimapSlot)
+		end := min(start+railHeight, float32((lastMarker+1)*minimapSlot))
+		inset := min(float32(followInset), max(0, (railHeight-(end-start))/2))
+		m.rail.Y = min(railLimit, max(0, min(start-inset, max(m.rail.Y, end+inset-railHeight))))
+		m.trackedViewport = tracked
 	}
 	rail.TrackScroll(&m.rail)
 	selectAnchor := func(index int, animate bool) {
+		anchor := anchors[index]
+		if anchor.row < 0 {
+			if animate {
+				d.jumpToChatQuestion(view, anchor.id)
+			}
+			return
+		}
+		m.cancelQuestionJump()
 		view.sendScroll.interrupted = true
 		m.openID, m.jumpID = "", ""
 		if animate {
-			m.jumpID, m.jumpFrom, m.jumpStart = anchors[index].id, scrollTop, ctx.Now()
+			m.jumpID, m.jumpFrom, m.jumpStart = anchor.id, scrollTop, ctx.Now()
 			ctx.AnimationFrame()
 		} else {
-			list.PreserveRowTop(anchors[index].row, 0)
+			list.PreserveRowTop(anchor.row, 0)
 		}
 	}
 	offsetKey := func(event n.InputEvent) bool {
@@ -200,8 +283,10 @@ func (d *desktop) chatTimelineMinimap(ctx *n.Context, view *chatView, projection
 			return false
 		}
 		view.sendScroll.interrupted = true
+		m.cancelQuestionJump()
 		m.openID, m.jumpID = "", ""
 		scrollToOffset(target)
+		d.maybeLoadNewerChat(view, projection.window, count, event)
 		return true
 	}
 	rail.HandleInput(offsetKey).Children(func() {
@@ -229,7 +314,7 @@ func (d *desktop) chatTimelineMinimap(ctx *n.Context, view *chatView, projection
 				anchor := anchors[index]
 				marker := n.ButtonBase(ctx.Key(anchor.id)).Absolute().Top(float32(index * minimapSlot)).
 					Left(0).Width(railWidth).Height(minimapSlot).Radius(u.RadiusMD).
-					Label(tr.ChatTimelineLoadedQuestion(strconv.Itoa(index + 1)))
+					Label(tr.ChatTimelineQuestion(strconv.Itoa(index + 1))).Busy(m.loadingID == anchor.id)
 				if m.dragging {
 					marker.Cursor(n.CursorGrabbing)
 				} else {
@@ -242,6 +327,7 @@ func (d *desktop) chatTimelineMinimap(ctx *n.Context, view *chatView, projection
 							return false
 						}
 						m.pressed, m.pressedIndex, m.skipClick = anchor.id, index, ""
+						m.cancelQuestionJump()
 						m.startX, m.startY = event.X, event.Y
 						return true
 					case n.InputPointerMove:
@@ -272,6 +358,12 @@ func (d *desktop) chatTimelineMinimap(ctx *n.Context, view *chatView, projection
 						if m.dragging || event.Canceled {
 							m.skipClick = anchor.id
 						}
+						if m.dragging && !event.Canceled {
+							target := m.openID
+							if i := slices.IndexFunc(anchors, func(a chatMinimapAnchor) bool { return a.id == target }); i >= 0 && anchors[i].row < 0 {
+								d.jumpToChatQuestion(view, target)
+							}
+						}
 						m.pressed, m.dragging = "", false
 						return true
 					}
@@ -298,12 +390,11 @@ func (d *desktop) chatTimelineMinimap(ctx *n.Context, view *chatView, projection
 				length := float32(6)
 				foreground := t.Tokens.Color("foreground")
 				color := foreground.Alpha(.18)
-				slot := float32(index * minimapSlot)
-				if hover < 0 && slot+minimapSlot > visibleStart && slot < visibleEnd {
+				if anchor.row >= loaded[firstTurn].row && anchor.row <= loaded[lastTurn].row {
 					color = foreground.Alpha(.6)
 				}
 				switch {
-				case hover == index || hover < 0 && (focused || m.openID == anchor.id):
+				case m.loadingID == anchor.id || hover == index || hover < 0 && (focused || m.openID == anchor.id):
 					length, color = maxMarkerWidth, foreground
 				case hover >= 0:
 					switch index - hover {
@@ -375,15 +466,21 @@ func (d *desktop) chatTimelineMinimap(ctx *n.Context, view *chatView, projection
 					},
 				}, func(panel n.Element) {
 					panel.Gap(4)
-					prompt, _, _ := core.ChatUserContent(rows[anchor.row-historyRows].entry.message.Content)
-					title := strings.TrimSpace(prompt)
+					title := anchor.preview
+					if anchor.row >= 0 {
+						prompt, _, _ := core.ChatUserContent(rows[anchor.row-historyRows].entry.message.Content)
+						title = strings.TrimSpace(prompt)
+					}
 					if title == "" {
 						title = tr.ChatTimelineMessageWithoutText()
 					}
 					n.Text(ctx, title).FillWidth().MaxLines(1).FontWeight(500)
+					if anchor.row < 0 {
+						return
+					}
 					end := len(rows)
-					if index+1 < len(anchors) {
-						end = anchors[index+1].row - historyRows
+					if i := sort.Search(len(loaded), func(i int) bool { return loaded[i].row > anchor.row }); i < len(loaded) {
+						end = loaded[i].row - historyRows
 					}
 					reply := chatMinimapReplies(rows[anchor.row-historyRows+1 : end])
 					if reply != "" {

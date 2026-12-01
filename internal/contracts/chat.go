@@ -187,8 +187,40 @@ type ChatThreadSnapshot struct {
 	PendingInteractions []ChatActivity  `json:"pendingInteractions,omitempty"`
 	Capabilities        map[string]bool `json:"capabilities,omitempty"`
 	// Execution says where the Chat runs; empty means this Runtime runs it.
-	Execution ChatExecution `json:"execution,omitempty"`
-	Page      *ChatPage     `json:"page,omitempty"`
+	Execution ChatExecution      `json:"execution,omitempty"`
+	Page      *ChatPage          `json:"page,omitempty"`
+	Questions *ChatQuestionIndex `json:"questions,omitempty"`
+}
+
+// ChatQuestionIndex lists persisted user prompts independently of transcript pages.
+type ChatQuestionIndex struct {
+	Items      []ChatQuestionIndexItem `json:"items"`
+	NextCursor *ChatQuestionCursor     `json:"nextCursor,omitempty"`
+}
+
+type ChatQuestionIndexItem struct {
+	MessageID string `json:"messageId"`
+	Ordinal   int    `json:"ordinal"`
+	Preview   string `json:"preview"`
+}
+
+// ChatQuestionCursor continues the index after a stable message position.
+type ChatQuestionCursor struct {
+	Ordinal   int    `json:"ordinal"`
+	MessageID string `json:"messageId"`
+}
+
+// ChatHistoryRead selects a transcript page or the prompt index for a Chat.
+type ChatHistoryRead struct {
+	ThreadID             string              `json:"threadId"`
+	WorktreeID           string              `json:"worktreeId,omitempty"`
+	TurnLimit            int                 `json:"turnLimit,omitempty"`
+	BeforeCursor         *string             `json:"beforeCursor,omitempty"`
+	BeforeActivityCursor *string             `json:"beforeActivityCursor,omitempty"`
+	QuestionsOnly        bool                `json:"questionsOnly,omitempty"`
+	QuestionsAfter       *ChatQuestionCursor `json:"questionsAfter,omitempty"`
+	AtMessageID          string              `json:"atMessageId,omitempty"`
+	FromMessageID        string              `json:"fromMessageId,omitempty"`
 }
 
 // ChatExecution places a Chat the desktop does not hold.
@@ -210,6 +242,8 @@ func (e ChatExecution) TranscriptOnly() bool {
 }
 
 type ChatPage struct {
+	TargetMessageID          string  `json:"targetMessageId,omitempty"`
+	NextMessageID            string  `json:"nextMessageId,omitempty"`
 	BeforeCursor             *string `json:"beforeCursor"`
 	HasMore                  bool    `json:"hasMore"`
 	BeforeActivityCursor     *string `json:"beforeActivityCursor"`

@@ -185,9 +185,15 @@ func (d *desktop) chatPlanMessage(ctx *n.Context, view *chatView, message c.Chat
 				return
 			}
 			state := n.Local(bodyPane, "preview", func() chatPlanPreviewState { return chatPlanPreviewState{} })
+			const previewHeight = 416
 			target := state.height
 			if !open {
-				target = min(target, 416)
+				target = min(target, previewHeight)
+				if !state.initial {
+					// A virtual row can remount during a scroll. Cap its first
+					// layout too, before the full body height is measured.
+					bodyPane.MaxHeight(previewHeight)
+				}
 			}
 			if target > 0 {
 				if !state.initial {

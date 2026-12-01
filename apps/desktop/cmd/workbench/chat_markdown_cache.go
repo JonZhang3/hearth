@@ -193,6 +193,7 @@ func (d *desktop) prepareNearbyReplies(view *chatView, rows []chatTurnRow, histo
 	}
 	view.markdownPreparing = true
 	snapshot, page := view.snapshot, view.history.page
+	window := view.minimap.window
 	go func() {
 		for i := range pending {
 			r := &pending[i]
@@ -203,7 +204,7 @@ func (d *desktop) prepareNearbyReplies(view *chatView, rows []chatTurnRow, histo
 		}
 		mygo.RunOnMain(func() {
 			view.markdownPreparing = false
-			if view.snapshot != snapshot || view.history.page != page {
+			if view.snapshot != snapshot || view.history.page != page || view.minimap.window != window {
 				return
 			}
 			now := time.Now()

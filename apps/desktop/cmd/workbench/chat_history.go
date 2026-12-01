@@ -206,23 +206,31 @@ func mergeChatHistory[T any](older, current []T, identity func(T) string) []T {
 }
 
 func (d *desktop) loadEarlierChat(view *chatView) {
-	history := &view.history
-	before, activity := history.nextPage(view.snapshot)
+	d.loadEarlierChatPage(view, nil)
+}
+
+func (d *desktop) loadEarlierChatPage(view *chatView, window *chatHistoryWindow) {
+	history, snapshot := &view.history, view.snapshot
+	if window != nil {
+		history, snapshot = &window.history, window.snapshot
+	}
+	before, activity := history.nextPage(snapshot)
 	if (before == nil && activity == nil) || history.loading {
 		return
 	}
-	threadID, worktree, generation := view.snapshot.Thread.ID, view.worktreeID, history.generation
+	threadID, worktree, generation := view.snapshot.Thread.ID, view.worktreeID, view.history.generation
 	history.loading, history.failed = true, false
 	go func() {
 		result, err := d.client.ReadEarlierChat(context.Background(), worktree, threadID, before, activity)
 		mygo.RunOnMain(func() {
-			if history.generation != generation || d.chat.views[threadID] != view {
+			if view.history.generation != generation || d.chat.views[threadID] != view ||
+				window != nil && view.minimap.window != window {
 				return
 			}
 			history.loading = false
 			history.failed = err != nil || result == nil || result.Thread.ID != threadID || result.Page == nil
 			if !history.failed {
-				nextBefore, nextActivity := (&chatHistoryState{page: result.Page}).nextPage(view.snapshot)
+				nextBefore, nextActivity := (&chatHistoryState{page: result.Page}).nextPage(snapshot)
 				nextKey := chatPageKey(nextBefore, nextActivity)
 				history.failed = result.Page.HasMore && result.Page.BeforeCursor == nil ||
 					(nextBefore != nil || nextActivity != nil) && (nextKey == chatPageKey(before, activity) || history.loaded[nextKey])
@@ -232,7 +240,10 @@ func (d *desktop) loadEarlierChat(view *chatView) {
 				// moved since the request started. Row zero is the pagination header.
 				var anchor string
 				var top float64
-				if row, inset, ready := view.timeline.ScrollAnchor(); ready && !view.timeline.AtEnd() {
+				// The detached window has no pagination row in the list. Its
+				// first visible row is a stable key that MyGo can preserve
+				// without replacing a wheel event with PreserveRowTop.
+				if row, inset, ready := view.timeline.ScrollAnchor(); window == nil && view.minimap.window == nil && ready && !view.timeline.AtEnd() {
 					rows := view.timelineProjection().rows
 					index := max(0, row-1)
 					if index < len(rows) {
@@ -255,7 +266,7 @@ func (d *desktop) loadEarlierChat(view *chatView) {
 					rows := view.timelineProjection().rows
 					if index := slices.IndexFunc(rows, func(row chatTurnRow) bool { return row.id == anchor }); index >= 0 {
 						top -= chatRowTopPadding(index, anchor, view.sendAnchor)
-						if b, a := history.nextPage(view.snapshot); b != nil || a != nil {
+						if b, a := history.nextPage(snapshot); b != nil || a != nil {
 							index++
 						}
 						view.timeline.PreserveRowTop(index, top)

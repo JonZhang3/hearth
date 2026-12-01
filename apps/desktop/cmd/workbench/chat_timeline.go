@@ -19,11 +19,13 @@ import (
 
 type chatTimelineProjection struct {
 	snapshot    *c.ChatThreadSnapshot
-	page        *c.ChatPage
+	live        *c.ChatThreadSnapshot
 	stopping    bool
 	rows        []chatTurnRow
 	footers     map[string]chatResponseFooter
 	anchors     []chatMinimapAnchor
+	window      *chatHistoryWindow
+	historyPage *c.ChatPage
 	historyRows int
 	anchorID    string
 	anchorIndex int
@@ -55,6 +57,7 @@ func (view *chatView) settleSendTimeline(snapshot *c.ChatThreadSnapshot) {
 			return
 		}
 		view.beforeSend, view.pendingSendID = nil, ""
+		view.leaveChatHistory()
 		view.beginSendScroll(id)
 		return
 	}
@@ -86,16 +89,35 @@ func (view *chatView) emptyTimeline() bool {
 func (view *chatView) timelineProjection() *chatTimelineProjection {
 	p := &view.projection
 	snapshot := view.timelineSnapshot()
-	if p.snapshot == snapshot && p.page == view.history.page && p.stopping == view.stopping {
+	history := &view.history
+	window := view.minimap.window
+	var live *c.ChatThreadSnapshot
+	if window != nil {
+		history, snapshot = &window.history, window.snapshot
+		if window.nextMessage == "" && view.snapshot != nil && view.snapshot.SnapshotSequence >= snapshot.SnapshotSequence {
+			live = view.snapshot
+		}
+	}
+	stopping := view.stopping && (window == nil || live != nil)
+	if p.snapshot == snapshot && p.live == live && p.historyPage == history.page && p.window == window && p.stopping == stopping {
 		return p
 	}
-	*p = chatTimelineProjection{snapshot: snapshot, page: view.history.page, stopping: view.stopping}
-	transcript := view.history.transcript(snapshot)
+	*p = chatTimelineProjection{snapshot: snapshot, live: live, historyPage: history.page, window: window, stopping: stopping}
+	transcript := history.transcript(snapshot)
+	if window != nil {
+		if live != nil {
+			live = view.history.transcript(live)
+		}
+		transcript = scopeChatHistoryTranscript(transcript, live)
+		stopping = stopping && transcript.Thread.Status == "running"
+	}
 	entries := chatTimelineEntries(transcript)
 	p.footers = chatResponseFooters(transcript, entries)
-	p.rows = projectChatTurnRows(transcript, entries, view.stopping)
-	if before, activity := view.history.nextPage(snapshot); before != nil || activity != nil {
-		p.historyRows = 1
+	p.rows = projectChatTurnRows(transcript, entries, stopping)
+	if window == nil {
+		if before, activity := history.nextPage(snapshot); before != nil || activity != nil {
+			p.historyRows = 1
+		}
 	}
 	return p
 }
@@ -225,12 +247,12 @@ func scrollChatOffset(list *n.ListState, end int, target float64) {
 // and reports whether that reached the end.
 // Unlike scrollChatOffset, which restores a reading position once rows are
 // measured, it moves the timeline this frame, as the reader scrolls it.
-func chatTimelineScrollTo(list *n.ListState, count int, height float32, target float64) bool {
+func chatTimelineScrollTo(list *n.ListState, count int, height, topPadding float32, target float64) bool {
 	top := func(row int) float64 { return list.RowsHeight(0, row) }
-	end := top(count) - float64(height)
+	end := top(count) + float64(topPadding-height)
 	target = max(0, min(end, target))
 	next := min(count-1, sort.Search(count, func(i int) bool { return top(i+1) > target }))
-	list.PreserveRowTop(next, top(next)-target)
+	list.PreserveRowTop(next, float64(topPadding)+top(next)-target)
 	return target >= end-.5
 }
 
@@ -274,10 +296,26 @@ func chatTimelineFade(ctx *n.Context, timeline *n.ListState, height, composerHei
 
 func (d *desktop) chatTimeline(ctx *n.Context, view *chatView, detailsWidth, composerHeight, gutter float32) {
 	t, tr := d.theme, d.tr
+	d.refreshChatQuestions(ctx, view)
 	projection := view.timelineProjection()
 	rows, footers, historyRows := projection.rows, projection.footers, projection.historyRows
+	history := &view.history
+	window := projection.window
+	if window != nil {
+		history = &window.history
+	}
+	before, activity := history.nextPage(projection.snapshot)
+	hasEarlier := before != nil || activity != nil
 	// The spacer positions a short turn; the list owns following and manual scrolling.
-	view.timeline.FollowEnd = true
+	view.timeline.FollowEnd = window == nil
+	view.timeline.EndReached = nil
+	if window != nil {
+		view.timeline.EndReached = func(_ int) {
+			if !window.newerFailed {
+				d.loadNewerChatPage(view, window)
+			}
+		}
+	}
 	frame := ctx.Now()
 	view.markdownFrame = frame
 	viewport := n.Box(ctx).Key("timeline").Fill().MinHeight(0)
@@ -285,6 +323,7 @@ func (d *desktop) chatTimeline(ctx *n.Context, view *chatView, detailsWidth, com
 		if view.markdownFrame.Equal(frame) {
 			view.clearChatMarkdown()
 			view.timeline.Key = nil // Release the row slice captured by ItemKey.
+			view.timeline.EndReached = nil
 			view.projection = chatTimelineProjection{}
 		}
 	}).Children(func() {
@@ -292,7 +331,7 @@ func (d *desktop) chatTimeline(ctx *n.Context, view *chatView, detailsWidth, com
 		bounds := viewport.LayoutBounds()
 		height := max(0, bounds.H-composerHeight)
 		anchorIndex := -1
-		if view.sendAnchor != "" {
+		if view.sendAnchor != "" && window == nil {
 			if projection.anchorID != view.sendAnchor {
 				projection.anchorID = view.sendAnchor
 				key := "message:" + view.sendAnchor
@@ -314,7 +353,7 @@ func (d *desktop) chatTimeline(ctx *n.Context, view *chatView, detailsWidth, com
 			view.timeline.AtEnd() && view.timeline.RowsHeight(anchorIndex, rowCount) < float64(height) {
 			view.sendScroll.handedOff = false
 		}
-		anchored := view.sendAnchor != "" && !view.sendScroll.handedOff
+		anchored := window == nil && view.sendAnchor != "" && !view.sendScroll.handedOff
 		if !anchored {
 			anchorIndex = -1
 		}
@@ -324,10 +363,14 @@ func (d *desktop) chatTimeline(ctx *n.Context, view *chatView, detailsWidth, com
 		if anchored {
 			listCount++
 		}
+		topPadding := float32(0)
+		if window != nil {
+			topPadding = 24
+		}
 		// The viewport owns the scrollbar; the insets only reserve room for
 		// conversation content beside the Details and above the Composer.
 		list := n.List(ctx, &view.timeline, listCount).Fill().MinHeight(0).
-			Padding(0, detailsWidth, composerHeight, 0).ItemKey(func(i int) any {
+			Padding(topPadding, detailsWidth, composerHeight, 0).ItemKey(func(i int) any {
 			if i < historyRows {
 				return "earlier"
 			}
@@ -354,7 +397,10 @@ func (d *desktop) chatTimeline(ctx *n.Context, view *chatView, detailsWidth, com
 			endGap = max(0, view.timeline.RowsHeight(row, listCount)-inset-float64(height))
 		}
 		updated := follow.snapshot != projection.snapshot
-		active := view.sending || projection.snapshot.Thread.Status == "running"
+		active := window == nil && (view.sending || projection.snapshot.Thread.Status == "running")
+		if window != nil {
+			follow.live = false
+		}
 		if active {
 			follow.live = true
 		} else if !updated && (endGap <= 1 || !view.timeline.AtEnd()) {
@@ -419,14 +465,21 @@ func (d *desktop) chatTimeline(ctx *n.Context, view *chatView, detailsWidth, com
 			view.sendAnchor = ""
 			ctx.AnimationFrame()
 		}
-		list.HandleInput(func(event n.InputEvent) bool {
-			view.noteTimelineInput(event)
+		list.ObserveInput(func(event n.InputEvent) {
+			if event.Kind == n.InputPointerDown {
+				view.noteTimelineInput(event)
+			}
+		}).HandleInput(func(event n.InputEvent) bool {
+			if event.Kind != n.InputPointerDown {
+				view.noteTimelineInput(event)
+			}
+			d.maybeLoadNewerChat(view, window, rowCount, event)
 			return false
 		})
 		list.Rows(func(row n.ListRow) {
 			ctx := row.Context
 			if row.Index < historyRows {
-				d.chatEarlierRow(ctx, view)
+				d.chatEarlierRow(ctx, view, window, history)
 				return
 			}
 			if row.Index == rowCount {
@@ -436,6 +489,9 @@ func (d *desktop) chatTimeline(ctx *n.Context, view *chatView, detailsWidth, com
 			index := row.Index - historyRows
 			item := rows[index]
 			top := float32(chatRowTopPadding(index, item.id, view.sendAnchor))
+			if window != nil {
+				top = 0
+			}
 			bottom := float32(8)
 			if item.kind == "" && item.entry.message != nil && !item.entry.reasoning() {
 				bottom = 16
@@ -464,21 +520,32 @@ func (d *desktop) chatTimeline(ctx *n.Context, view *chatView, detailsWidth, com
 			d.prepareNearbyReplies(view, rows, historyRows)
 		}
 		// Visible reflects the previous layout until the prepended rows are measured.
-		if view.history.restoring {
-			view.history.restoring = false
+		if history.restoring {
+			history.restoring = false
 			ctx.AnimationFrame()
-		} else if (!anchored || view.sendScroll.interrupted) && historyRows > 0 && first <= 1 && last >= first && !view.history.failed && !view.timeline.AtEnd() {
-			d.loadEarlierChat(view)
+		} else if (!anchored || view.sendScroll.interrupted) && hasEarlier && first <= 1 && last >= first && !history.failed && (!view.timeline.AtEnd() || window != nil) {
+			d.loadEarlierChatPage(view, window)
 		}
 		chatTimelineFade(ctx, &view.timeline, height, composerHeight, detailsWidth, gutter, t.Tokens.Color("background"))
-		d.chatTimelineMinimap(ctx, view, projection, listCount, list.LayoutBounds().W, height, detailsWidth)
-		if listCount == 0 || first > last || (view.timeline.AtEnd() && endGap <= 1) || anchored && !view.sendScroll.positioned && !view.sendScroll.interrupted {
+		d.chatTimelineMinimap(ctx, view, projection, listCount, list.LayoutBounds().W, height, detailsWidth, topPadding)
+		if window != nil && first <= 1 && (history.loading || history.failed) {
+			n.Box(ctx.Key("earlier-status")).Absolute().Top(0).Left(0).Right(detailsWidth).Center().PassThrough().Children(func() {
+				d.chatEarlierRow(ctx, view, window, history)
+			})
+		}
+		if listCount == 0 || first > last || window == nil && view.timeline.AtEnd() && endGap <= 1 || anchored && !view.sendScroll.positioned && !view.sendScroll.interrupted {
 			return
 		}
 		n.Box(ctx).Absolute().Bottom(composerHeight + 12).Left(0).Right(detailsWidth).Center().PassThrough().Children(func() {
+			if window != nil && window.newerFailed && view.timeline.AtEnd() {
+				if t.Button(ctx, u.ButtonOptions{Label: tr.ChatTimelineLoadNewer(), Variant: u.ButtonGhost, Size: "sm"}).Clicked() {
+					d.loadNewerChatPage(view, window)
+				}
+				return
+			}
 			// While the agent responds, the button shows the Sidebar's working
 			// motion, telling a reader scrolled away that more is coming below.
-			responding := view.sending || view.snapshot != nil && view.snapshot.Thread.Status == "running"
+			responding := window == nil && (view.sending || view.snapshot != nil && view.snapshot.Thread.Status == "running")
 			button := t.ButtonBase(ctx.Key("scroll-to-bottom"), false).Size(32, 32).Center().Radius(u.RadiusFull).
 				BorderWidth(1).BorderColor(t.Tokens.Color("edge")).Label(tr.ChatScrollToBottom()).
 				TextColor(t.Tokens.Color("foreground"))
@@ -494,10 +561,15 @@ func (d *desktop) chatTimeline(ctx *n.Context, view *chatView, detailsWidth, com
 					return false
 				}
 				view.noteTimelineInput(event)
-				if chatTimelineScrollTo(&view.timeline, listCount, height, view.timeline.RowsHeight(0, row)+inset+float64(event.DY)) && event.DY > 0 {
+				d.maybeLoadNewerChat(view, window, rowCount, event)
+				if chatTimelineScrollTo(&view.timeline, listCount, height, topPadding, view.timeline.RowsHeight(0, row)+inset+float64(event.DY)) && event.DY > 0 {
 					// Reaching the end follows it again, as wheeling the
 					// List itself there does.
-					view.timeline.ScrollToEnd()
+					if window == nil {
+						view.timeline.ScrollToEnd()
+					} else if !window.newerFailed {
+						d.loadNewerChatPage(view, window)
+					}
 				}
 				return true
 			})
@@ -517,6 +589,7 @@ func (d *desktop) chatTimeline(ctx *n.Context, view *chatView, detailsWidth, com
 				n.Icon(ctx, icons.Get("ArrowDown01Icon", false)).Size(16, 16).AccessHidden(true)
 			})
 			if button.Clicked() {
+				view.leaveChatHistory()
 				view.sendAnchor = ""
 				view.minimap.jumpID = ""
 				view.timeline.ScrollToEnd()
@@ -532,16 +605,20 @@ func chatRowTopPadding(index int, id, sendAnchor string) float64 {
 	return 0
 }
 
-func (d *desktop) chatEarlierRow(ctx *n.Context, view *chatView) {
+func (d *desktop) chatEarlierRow(ctx *n.Context, view *chatView, window *chatHistoryWindow, history *chatHistoryState) {
 	t, tr := d.theme, d.tr
-	n.Row(ctx).FillWidth().Height(40).Center().Gap(6).Children(func() {
-		if view.history.loading {
+	height := float32(40)
+	if window != nil {
+		height = 24
+	}
+	n.Row(ctx).FillWidth().Height(height).Center().Gap(6).Children(func() {
+		if history.loading {
 			t.Spinner(ctx, tr.ChatLoadingEarlier())
 			n.Text(ctx, tr.ChatLoadingEarlier()).Role(n.RoleStatus)
-		} else if view.history.failed {
+		} else if history.failed {
 			n.Text(ctx, tr.ChatLoadEarlierFailed()).Role(n.RoleStatus)
 			if t.Button(ctx, u.ButtonOptions{Label: tr.ChatRetryEarlier(), Variant: u.ButtonGhost, Size: "sm"}).Clicked() {
-				d.loadEarlierChat(view)
+				d.loadEarlierChatPage(view, window)
 			}
 		}
 	})
@@ -822,6 +899,9 @@ func (view *chatView) noteTimelineInput(event n.InputEvent) {
 	if wheel || navigation || event.Kind == n.InputPointerDown {
 		view.sendScroll.interrupted = true
 		view.minimap.jumpID = ""
+	}
+	if view.minimap.loadingID != "" && (wheel && !event.Momentum || navigation || event.Kind == n.InputPointerDown) {
+		view.minimap.cancelQuestionJump()
 	}
 	down := wheel && event.DY > 0 && !event.Momentum ||
 		key && (event.Key == n.KeyDown || event.Key == n.KeyPageDown || event.Key == n.KeyEnd)

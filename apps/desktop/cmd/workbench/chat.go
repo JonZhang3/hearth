@@ -275,11 +275,16 @@ func (d *desktop) acceptChat(view *chatView, snapshot *c.ChatThreadSnapshot) {
 				dispatched = msg
 			}
 		}
-		if dispatched != nil {
+		if dispatched != nil && view.minimap.window == nil {
 			view.beginSendScroll(dispatched.ID)
 		}
 	}
+	generation := view.history.generation
 	view.history.retainRolledRows(view.snapshot, snapshot)
+	if generation != view.history.generation {
+		view.leaveChatHistory()
+		view.minimap.questions.index = nil
+	}
 	if len(snapshot.SideChats) > 0 {
 		if d.chat.side.seen == nil {
 			d.chat.side.seen = map[string]int{}
@@ -292,7 +297,9 @@ func (d *desktop) acceptChat(view *chatView, snapshot *c.ChatThreadSnapshot) {
 	}
 	view.sideChatOrder = sideChatOrder{}
 	view.snapshot = snapshot
-	view.projection = chatTimelineProjection{}
+	if view.minimap.window == nil {
+		view.projection = chatTimelineProjection{}
+	}
 	if len(view.questions) > 0 {
 		pending := snapshot.PendingInteractions
 		if pending == nil && snapshot.Thread.Status == "running" {
@@ -394,6 +401,9 @@ func (d *desktop) loadChat(id string, view *chatView) {
 	}
 	view.loading = true
 	worktree := view.worktreeID
+	if view.snapshot == nil && view.minimap.questions.sequence == 0 {
+		d.readChatQuestions(view, id, worktree)
+	}
 	go func() {
 		snapshot, err := d.client.ReadWorktreeChat(context.Background(), worktree, id)
 		mygo.RunOnMain(func() {

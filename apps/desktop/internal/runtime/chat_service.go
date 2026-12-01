@@ -339,13 +339,7 @@ func (service *ChatService) reusableLanding(worktree string) (*c.ChatTabCreateRe
 // Handle exposes migrated Chat RPC methods and the native Composer catalog
 // projection. Unsupported operations fail rather than reporting placeholder success.
 func (service *ChatService) Handle(ctx context.Context, request c.Request) (any, error) {
-	var identity struct {
-		ThreadID             string  `json:"threadId"`
-		WorktreeID           string  `json:"worktreeId"`
-		TurnLimit            int     `json:"turnLimit"`
-		BeforeCursor         *string `json:"beforeCursor"`
-		BeforeActivityCursor *string `json:"beforeActivityCursor"`
-	}
+	var identity c.ChatHistoryRead
 	if err := json.Unmarshal(request.Params, &identity); err != nil {
 		return nil, err
 	}
@@ -568,7 +562,18 @@ func (service *ChatService) Handle(ctx context.Context, request c.Request) (any,
 				return nil, err
 			}
 		}
-		snapshot, err := service.storage.readChatSnapshotPage(identity.ThreadID, identity.TurnLimit, before, activity)
+		target := identity.AtMessageID
+		if target == "" {
+			target = identity.FromMessageID
+		}
+		if identity.AtMessageID != "" && identity.FromMessageID != "" ||
+			(identity.QuestionsOnly || target != "") && before != nil ||
+			(identity.QuestionsOnly || identity.AtMessageID != "") && activity != nil ||
+			identity.QuestionsOnly && target != "" ||
+			identity.QuestionsAfter != nil && (!identity.QuestionsOnly || identity.QuestionsAfter.Ordinal < 0 || identity.QuestionsAfter.MessageID == "") {
+			return nil, errors.New("conflicting Chat history selectors")
+		}
+		snapshot, err := service.storage.readChatHistory(identity, before, activity, target)
 		if err == nil && identity.WorktreeID != "" && snapshot.Thread.WorktreeID != identity.WorktreeID {
 			return nil, sshPromptError("WORKTREE_HOST_MISMATCH", "The selected Worktree does not own this Chat.")
 		}

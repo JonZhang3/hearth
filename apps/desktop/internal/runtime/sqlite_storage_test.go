@@ -4056,6 +4056,123 @@ func TestEmptyChatMoveKeepsItsViewAndThreadOwner(t *testing.T) {
 	t.Fatal("move lost another view's unsaved file")
 }
 
+func TestChatQuestionIndexCanOpenAnUnloadedTurnDirectly(t *testing.T) {
+	t.Parallel()
+	storage, _ := sqliteFixture(t)
+	seedSQLiteWorktrees(t, storage, "question-index")
+	sessions, err := NewSessionSnapshotStore(storage, func(err error) { t.Error(err) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = sessions.Close() }()
+	bus, _ := NewRuntimeEventBus("question-index")
+	service := NewChatService(storage, sessions, bus, nil, NewWorktreeResources())
+	worktree, err := sessions.GetWorktree("question-index")
+	if err != nil {
+		t.Fatal(err)
+	}
+	created, err := service.CreateTab(c.ChatTabCreateInput{WorktreeID: worktree.WorktreeID, TabID: "index-tab", TargetGroupID: worktree.FocusedGroupID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := created.Snapshot.Thread.ID
+	now := chatNow()
+	insert := func(messageID, role, source, content string, ordinal int) {
+		t.Helper()
+		m := c.ChatMessage{ID: messageID, ThreadID: id, Role: role, Source: source, Ordinal: ordinal, Content: content, CreatedAt: now, UpdatedAt: now}
+		if messageID == "question-13" {
+			m.Status = "failed"
+		}
+		raw, err := json.Marshal(m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sqliteExec(t, storage, `INSERT INTO chat_messages(message_id,thread_id,snapshot_json,created_at,updated_at) VALUES(?,?,?,?,?)`, m.ID, id, string(raw), now, now)
+	}
+	for i := 1; i <= 60; i++ {
+		insert(fmt.Sprintf("question-%d", i), "user", "user", strings.Repeat("问", 500), 3*i)
+		insert(fmt.Sprintf("answer-%d", i), "assistant", "agent", "response body", 3*i+1)
+	}
+	insert("synthetic", "user", "agent-notification", "notification", 17)
+	read := func(input c.ChatHistoryRead) (*c.ChatThreadSnapshot, error) {
+		input.ThreadID = id
+		if input.WorktreeID == "" {
+			input.WorktreeID = worktree.WorktreeID
+		}
+		raw, err := json.Marshal(input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		result, err := service.Handle(context.Background(), c.Request{Method: "chat.thread.get", Params: raw})
+		if err != nil {
+			return nil, err
+		}
+		return result.(*c.ChatThreadSnapshot), nil
+	}
+	index, err := read(c.ChatHistoryRead{QuestionsOnly: true})
+	if err != nil || index.Questions == nil || len(index.Questions.Items) != 60 || len(index.Messages) != 0 || len(index.Activities) != 0 {
+		t.Fatal("the index did not return every user prompt without transcript payloads", err)
+	}
+	question := index.Questions.Items[9]
+	if question.MessageID != "question-10" || question.Preview != strings.Repeat("问", 180)+"…" {
+		t.Fatalf("wrong prompt or preview at position 10: %s", question.MessageID)
+	}
+	recent, err := read(c.ChatHistoryRead{})
+	if err != nil || len(recent.Messages) == 0 || recent.Messages[0].ID != "question-36" {
+		t.Fatal("opening the Chat did not keep the default recent page", err)
+	}
+	around, err := read(c.ChatHistoryRead{AtMessageID: question.MessageID, TurnLimit: 5})
+	if err != nil || around.Page.TargetMessageID != question.MessageID || around.Page.NextMessageID != "question-13" ||
+		!slices.ContainsFunc(around.Messages, func(m c.ChatMessage) bool { return m.ID == "answer-12" }) ||
+		slices.ContainsFunc(around.Messages, func(m c.ChatMessage) bool { return m.ID == "question-13" || m.ID == "question-36" }) {
+		t.Fatal("jumping did not load the bounded target page", err)
+	}
+	earlier, err := read(c.ChatHistoryRead{BeforeCursor: around.Page.BeforeCursor, TurnLimit: 3})
+	if err != nil || len(earlier.Messages) == 0 || earlier.Messages[len(earlier.Messages)-1].ID != "answer-7" {
+		t.Fatal("the target page lost its earlier continuation", err)
+	}
+	newer, err := read(c.ChatHistoryRead{FromMessageID: around.Page.NextMessageID, TurnLimit: 5})
+	if err != nil || len(newer.Messages) == 0 || newer.Messages[0].ID != "question-13" || newer.Page.NextMessageID != "question-18" {
+		t.Fatal("the target page lost its newer continuation", err)
+	}
+	for _, ordinal := range []int{30, 42, 48, 55} {
+		activity := c.ChatActivity{ID: fmt.Sprintf("activity-%d", ordinal), ThreadID: id, Ordinal: ordinal, CreatedAt: now, UpdatedAt: now}
+		raw, err := json.Marshal(activity)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sqliteExec(t, storage, `INSERT INTO chat_activities(activity_id,thread_id,snapshot_json,created_at,updated_at) VALUES(?,?,?,?,?)`, activity.ID, id, string(raw), now, now)
+	}
+	cursor := "46"
+	continuation, err := read(c.ChatHistoryRead{FromMessageID: around.Page.NextMessageID, TurnLimit: 5, BeforeActivityCursor: &cursor})
+	if err != nil || continuation.Page.NextMessageID != newer.Page.NextMessageID ||
+		len(continuation.Activities) != 1 || continuation.Activities[0].Ordinal != 42 {
+		t.Fatal("continued activities crossed the selected forward page", err)
+	}
+	hidden := around.Page.NextMessageID
+	if _, err = storage.UpdateChatDraft(c.ChatDraftUpdateInput{
+		ThreadID: id, Draft: "Restored prompt", ExpectedDraftRevision: created.Snapshot.Thread.DraftRevision,
+		FailedComposerMessageIDs: []string{hidden},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = read(c.ChatHistoryRead{AtMessageID: hidden}); err == nil {
+		t.Fatal("the restored prompt can still be opened directly")
+	}
+	recovered, err := read(c.ChatHistoryRead{FromMessageID: hidden, TurnLimit: 5})
+	if err != nil || recovered.Page.TargetMessageID != hidden || recovered.Page.NextMessageID != "question-19" ||
+		!slices.ContainsFunc(recovered.Messages, func(m c.ChatMessage) bool { return m.ID == "question-14" }) ||
+		!slices.Contains(recovered.Thread.FailedComposerMessageIDs, hidden) {
+		t.Fatal("restoring the cached boundary prevented reading the next visible prompts", err)
+	}
+	if _, err = read(c.ChatHistoryRead{AtMessageID: "answer-10"}); err == nil {
+		t.Fatal("a non-prompt became a navigation target")
+	}
+	if _, err = read(c.ChatHistoryRead{QuestionsOnly: true, WorktreeID: "another-worktree"}); err == nil {
+		t.Fatal("the index exposed a different Worktree's Chat")
+	}
+}
+
 // Transcript pagination cannot hide actionable Provider requests: responding to
 // the wrong page or losing a live approval would break execution ownership.
 func TestChatPendingInteractionsRemainAvailableOutsideTranscriptPage(t *testing.T) {

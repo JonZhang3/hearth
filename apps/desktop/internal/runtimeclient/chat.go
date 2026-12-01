@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	c "github.com/JonZhang3/hearth/internal/contracts"
+	"slices"
 )
 
 func (client *Client) RestoreChatSubmission(ctx context.Context, id, command string, revision int64, retain bool) (*c.ChatThreadSnapshot, error) {
@@ -42,22 +43,83 @@ func (client *Client) ReadChat(ctx context.Context, id string) (*c.ChatThreadSna
 
 // ReadWorktreeChat scopes a sidebar open to its owning Worktree.
 func (client *Client) ReadWorktreeChat(ctx context.Context, worktree, id string) (*c.ChatThreadSnapshot, error) {
-	return client.readChatPage(ctx, worktree, id, nil, nil)
+	return client.readChatHistory(ctx, c.ChatHistoryRead{WorktreeID: worktree, ThreadID: id})
 }
 
 // ReadEarlierChat reads transcript rows before the cursor owned by this thread.
 func (client *Client) ReadEarlierChat(ctx context.Context, worktree, id string, before, activity *string) (*c.ChatThreadSnapshot, error) {
-	return client.readChatPage(ctx, worktree, id, before, activity)
+	return client.readChatHistory(ctx, c.ChatHistoryRead{WorktreeID: worktree, ThreadID: id, BeforeCursor: before, BeforeActivityCursor: activity})
 }
 
-func (client *Client) readChatPage(ctx context.Context, worktree, id string, before, activity *string) (*c.ChatThreadSnapshot, error) {
+// ReadChatQuestions reads only the prompt index and thread identity.
+func (client *Client) ReadChatQuestions(ctx context.Context, worktree, id string) (*c.ChatThreadSnapshot, error) {
+	input := c.ChatHistoryRead{WorktreeID: worktree, ThreadID: id, QuestionsOnly: true}
+	result, err := client.readChatHistory(ctx, input)
+	if err != nil || result.Questions == nil {
+		return result, err // Older SSH relays return an ordinary transcript page.
+	}
+	for result.Questions.NextCursor != nil {
+		input.QuestionsAfter = result.Questions.NextCursor
+		page, err := client.readChatHistory(ctx, input)
+		if err != nil {
+			return nil, err
+		}
+		if page.Thread.ID != result.Thread.ID || page.Thread.WorktreeID != result.Thread.WorktreeID || page.Questions == nil {
+			return nil, errors.New("Chat question index changed identity")
+		}
+		next := page.Questions.NextCursor
+		previous := input.QuestionsAfter
+		if next != nil && (next.Ordinal < previous.Ordinal || next.Ordinal == previous.Ordinal && next.MessageID <= previous.MessageID) {
+			return nil, errors.New("Chat question cursor did not advance")
+		}
+		result.Questions.Items = append(result.Questions.Items, page.Questions.Items...)
+		result.Questions.NextCursor = next
+	}
+	return result, nil
+}
+
+// ReadChatAt reads a bounded page around a prompt, or starts a page at it.
+func (client *Client) ReadChatAt(ctx context.Context, worktree, id, message string, forward bool) (*c.ChatThreadSnapshot, error) {
+	input := c.ChatHistoryRead{WorktreeID: worktree, ThreadID: id, AtMessageID: message}
+	if forward {
+		input.AtMessageID, input.FromMessageID = "", message
+	}
+	result, err := client.readChatHistory(ctx, input)
+	if err != nil || !forward || result.Page == nil || result.Page.TargetMessageID != message {
+		return result, err
+	}
+	// A forward page is appended to a different viewport window. Complete
+	// its activity pages before advancing the viewport's newer cursor.
+	seen := map[string]bool{}
+	var older [][]c.ChatActivity
+	for cursor := result.Page.BeforeActivityCursor; cursor != nil; {
+		if seen[*cursor] {
+			return nil, errors.New("Chat activity cursor did not advance")
+		}
+		seen[*cursor] = true
+		input.BeforeActivityCursor = cursor
+		page, err := client.readChatHistory(ctx, input)
+		if err != nil {
+			return nil, err
+		}
+		if page.Thread.ID != result.Thread.ID || page.Thread.WorktreeID != result.Thread.WorktreeID ||
+			page.Page == nil || page.Page.TargetMessageID != message || page.Page.NextMessageID != result.Page.NextMessageID {
+			return nil, errors.New("Chat activity page changed bounds")
+		}
+		older = append(older, page.Activities)
+		cursor = page.Page.BeforeActivityCursor
+	}
+	if len(older) != 0 {
+		slices.Reverse(older)
+		result.Activities = slices.Concat(append(older, result.Activities)...)
+		result.Page.BeforeActivityCursor = nil
+	}
+	return result, nil
+}
+
+func (client *Client) readChatHistory(ctx context.Context, input c.ChatHistoryRead) (*c.ChatThreadSnapshot, error) {
 	var result c.ChatThreadSnapshot
-	err := client.Request(ctx, "chat.thread.get", struct {
-		ThreadID             string  `json:"threadId"`
-		WorktreeID           string  `json:"worktreeId,omitempty"`
-		BeforeCursor         *string `json:"beforeCursor,omitempty"`
-		BeforeActivityCursor *string `json:"beforeActivityCursor,omitempty"`
-	}{id, worktree, before, activity}, &result)
+	err := client.Request(ctx, "chat.thread.get", input, &result)
 	return &result, err
 }
 func (client *Client) SaveChatDraft(ctx context.Context, input c.ChatDraftUpdateInput) (*c.ChatThreadSnapshot, error) {
