@@ -795,6 +795,7 @@ func (d *desktop) worktreeContent(ctx *n.Context) {
 	}
 	// A new worktree's rail is genuinely empty. Never fabricate resources to
 	// make an unimplemented feature look connected, or overwrite restored tabs.
+	chatTabID := worktreeOwningChatTab(session)
 	items := make([]u.MorphingTabsItem, 0, len(session.Tabs))
 	for _, tab := range worktreeMainTabs(session) {
 		item := d.worktreeResourceTab(session.WorktreeID, tab)
@@ -806,6 +807,7 @@ func (d *desktop) worktreeContent(ctx *n.Context) {
 				item.Label = d.tr.TabsNewChat()
 			}
 			item.Disabled = false
+			item.Fixed = item.ID == chatTabID
 			// A Chat's own view always shows the Chat; it leaves by archiving.
 			item.Unclosable = true
 			item.KeepPreviousPanel = true
@@ -830,15 +832,17 @@ func (d *desktop) worktreeContent(ctx *n.Context) {
 		}
 	}
 	activeTab := mainWorktreeActiveTab(session)
+	singleTitleID := chatTabID
 	var emptyContentIdentity string
 	if d.chatLandingVisible(session) {
 		// No Tab is selected while the new-chat page covers the main area.
 		activeTab = nil
+		singleTitleID = ""
 		if landing := d.chat.landing[session.WorktreeID]; landing != nil && landing.ready() {
 			emptyContentIdentity = landing.tab.ThreadID
 		}
 	}
-	d.theme.MorphingTabs(ctx, rail, u.MorphingTabsOptions{Items: items, Value: activeTab, AriaLabel: d.tr.WorktreeTabs(), CloseLabel: func(title string) string {
+	d.theme.MorphingTabs(ctx, rail, u.MorphingTabsOptions{Items: items, Value: activeTab, SingleTitleID: singleTitleID, AriaLabel: d.tr.WorktreeTabs(), CloseLabel: func(title string) string {
 		return d.tr.WorktreeCloseTab() + " · " + title
 	}, StartContent: startContent, EndContent: func(ctx *n.Context, budget float32) {
 		d.explorerToggle(ctx, budget, session)
@@ -852,13 +856,7 @@ func (d *desktop) worktreeContent(ctx *n.Context) {
 				}
 				requested := slices.Clone(ids)
 				d.changeWorktreeSession(session.WorktreeID, func(current *c.WorktreeSession) (*c.WorktreeSession, error) {
-					for _, group := range current.TabGroups {
-						if slices.Contains(group.TabIDs, moved) {
-							order := rebaseTabOrder(group.TabIDs, requested)
-							return core.ReorderWorktreeGroupTabs(current, group.ID, order, moved)
-						}
-					}
-					return current, nil
+					return reorderMainWorktreeTabs(current, requested, moved)
 				})
 			},
 		},
@@ -887,6 +885,34 @@ func mainWorktreeActiveTab(session *c.WorktreeSession) *string {
 	return session.ActiveTabID
 }
 
+func worktreeOwningChatTab(session *c.WorktreeSession) string {
+	for _, tab := range session.Tabs {
+		if chat, ok := tab.(*c.ChatTab); ok && chat.ThreadID == session.ViewID {
+			return chat.ID
+		}
+	}
+	return ""
+}
+
+func reorderMainWorktreeTabs(session *c.WorktreeSession, requested []string, moved string) (*c.WorktreeSession, error) {
+	chatID := worktreeOwningChatTab(session)
+	if moved == chatID {
+		return session, nil
+	}
+	for _, group := range session.TabGroups {
+		if !slices.Contains(group.TabIDs, moved) {
+			continue
+		}
+		order := rebaseTabOrder(group.TabIDs, requested)
+		if index := slices.Index(order, chatID); index > 0 {
+			copy(order[1:index+1], order[:index])
+			order[0] = chatID
+		}
+		return core.ReorderWorktreeGroupTabs(session, group.ID, order, moved)
+	}
+	return session, nil
+}
+
 // Group membership and order are persisted independently of resource storage.
 func worktreeMainTabs(session *c.WorktreeSession) []c.WorktreeTab {
 	byID := make(map[string]c.WorktreeTab, len(session.Tabs))
@@ -900,6 +926,14 @@ func worktreeMainTabs(session *c.WorktreeSession) []c.WorktreeTab {
 				tabs = append(tabs, tab)
 			}
 		}
+	}
+	// Old sessions can restore the owning Chat after a resource. Keep the
+	// remaining tabs in their stored relative order across all groups.
+	chatID := worktreeOwningChatTab(session)
+	if index := slices.IndexFunc(tabs, func(tab c.WorktreeTab) bool { return tab.TabIdentity().ID == chatID }); index > 0 {
+		chat := tabs[index]
+		copy(tabs[1:index+1], tabs[:index])
+		tabs[0] = chat
 	}
 	return tabs
 }

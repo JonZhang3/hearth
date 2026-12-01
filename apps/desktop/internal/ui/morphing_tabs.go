@@ -31,6 +31,7 @@ type MorphingTabsOptions struct {
 	AriaLabel                                                                     string
 	CloseLabel                                                                    func(string) string
 	EmptyContentIdentity                                                          string
+	SingleTitleID                                                                 string // Shows a passive title when this is the only active tab.
 	StartContent, TabEndContent, EmptyContent, PanelOverlay                       func(*native.Context)
 	EndContent                                                                    func(*native.Context, float32)
 	RenderTab                                                                     func(MorphingTabsItem, func())
@@ -115,6 +116,7 @@ func (t *Theme) MorphingTabs(c *native.Context, v *MorphingTabsView, o MorphingT
 		s.FinishDrag(s.drag.pointer, true)
 	}
 	var activeButton native.Element
+	showPlainTitle := false
 	root.Children(func() {
 		// Only empty rail space moves the window. Interactive descendants keep
 		// their own tab, close and creation gestures before this ancestor.
@@ -144,7 +146,7 @@ func (t *Theme) MorphingTabs(c *native.Context, v *MorphingTabsView, o MorphingT
 			reordering := dragged && drag.Moved && !drag.External
 			positions := make(map[string]float32, len(s.order))
 			displacedSettled, draggedSettled := true, false
-			surface.Children(func() {
+			renderTabs := func() {
 				label := o.AriaLabel
 				if label == "" {
 					label = "Tabs"
@@ -281,15 +283,7 @@ func (t *Theme) MorphingTabs(c *native.Context, v *MorphingTabsView, o MorphingT
 									return false
 								})
 								var labelText native.Element
-								button.Children(func() {
-									if item.Icon != nil {
-										icon := native.Box(c.Key("icon")).Size(20, 20).Shrink(0).Center().AccessHidden(true)
-										styleTabs(icon, o.StyleIcon, item.StyleIcon)
-										icon.Children(func() { item.Icon(c) })
-									}
-									labelText = native.Text(c.Key("label"), item.Label).MinWidth(0).MaxLines(1).PaddingEnd(2).FontSize(t.CaptionFontSize()).FontWeight(400).LineHeight(1.25)
-									styleTabs(labelText, o.StyleLabel, item.StyleLabel)
-								})
+								button.Children(func() { labelText = t.morphingTabLabel(c, o, item) })
 								// Only add a tooltip that says something the tab does not:
 								// unsaved state, a distinct title, or a label cut off by width.
 								// It stays mounted while hidden so an open one can exit.
@@ -355,6 +349,29 @@ func (t *Theme) MorphingTabs(c *native.Context, v *MorphingTabsView, o MorphingT
 						p.FillPath(MorphingTabsLiquidPath(r.X, r.Y, left, r.W, layout.TabWidth), t.Tokens.Color("background"))
 					})
 				}
+			}
+			surface.Children(func() {
+				if o.SingleTitleID == "" {
+					renderTabs()
+					return
+				}
+				motion := t.Tokens.Animation("motion-base", "easing-emphasized")
+				if c.Preferences().ReduceMotion {
+					motion.Duration = -1
+				}
+				// MyGo keeps the outgoing view as a paint-only copy and
+				// resumes from its current opacity if the mode changes again.
+				fade := native.ElementTransition{Duration: motion.Duration, Ease: motion.Ease,
+					Position: true, Enter: &native.Motion{}, Exit: &native.Motion{}}
+				if active == o.SingleTitleID && count == 1 && insertion == nil {
+					v.focusID = ""
+					showPlainTitle = true
+					title := native.Row(c.Key("single-title")).Fill().MinWidth(0).Padding(0, 12).
+						AlignItems(native.Center).Gap(6).PassThrough().Transition(fade)
+					title.Children(func() { t.morphingTabLabel(c, o, items[active]) })
+					return
+				}
+				native.Box(c.Key("header-tabs")).Fill().MinWidth(0).Transition(fade).Children(renderTabs)
 			})
 			if insertion != nil {
 				r := surface.Bounds()
@@ -381,9 +398,12 @@ func (t *Theme) MorphingTabs(c *native.Context, v *MorphingTabsView, o MorphingT
 		})
 		panel := native.Box(c.Key("panel")).Grow(1).FillWidth().MinWidth(0).MinHeight(0).Clip().Role(native.RoleGroup).Background(t.Tokens.Color("background"))
 		styleTabs(panel, o.StylePanel)
-		if active != "" {
+		if activeButton.Valid() {
 			panel.LabelledBy(activeButton)
 			activeButton.Controls(panel)
+		} else if showPlainTitle {
+			// LabelledBy would turn the title into a click target in the window drag region.
+			panel.Label(items[active].Label)
 		}
 		panel.Children(func() {
 			if o.PanelOverlay != nil {
@@ -395,6 +415,18 @@ func (t *Theme) MorphingTabs(c *native.Context, v *MorphingTabsView, o MorphingT
 		})
 	})
 	return root
+}
+
+func (t *Theme) morphingTabLabel(c *native.Context, o MorphingTabsOptions, item MorphingTabsItem) native.Element {
+	if item.Icon != nil {
+		icon := native.Box(c.Key("icon")).Size(20, 20).Shrink(0).Center().AccessHidden(true)
+		styleTabs(icon, o.StyleIcon, item.StyleIcon)
+		icon.Children(func() { item.Icon(c) })
+	}
+	label := native.Text(c.Key("label"), item.Label).MinWidth(0).MaxLines(1).PaddingEnd(2).
+		FontSize(t.CaptionFontSize()).FontWeight(400).LineHeight(1.25)
+	styleTabs(label, o.StyleLabel, item.StyleLabel)
+	return label
 }
 
 func indexOf(ids []string, id string) int {

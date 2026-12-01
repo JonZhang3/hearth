@@ -1079,6 +1079,44 @@ func TestMorphingTabsChatDraftSubmissionOwnership(t *testing.T) {
 	}
 }
 
+// Toggling the header while its Chat stays selected must keep the draft
+// editor mounted and leave keyboard input with the same draft.
+func TestMorphingTabsSingleTitlePreservesChatInput(t *testing.T) {
+	theme := NewTheme(false, nil)
+	var rail MorphingTabsView
+	selected, draft := "chat", ""
+	withFile, unmounted := false, false
+	view := native.NewTester(func(ctx *native.Context) {
+		theme.Apply(ctx)
+		items := []MorphingTabsItem{{
+			MorphingTab: MorphingTab{ID: "chat", Label: "Conversation", Fixed: true},
+			Content: func(ctx *native.Context) {
+				theme.Input(ctx, &draft, FieldOptions{Label: "Draft"}).OnUnmount(func() { unmounted = true })
+			},
+		}}
+		if withFile {
+			items = append(items, MorphingTabsItem{MorphingTab: MorphingTab{ID: "file", Label: "File"}})
+		}
+		theme.MorphingTabs(ctx, &rail, MorphingTabsOptions{Items: items, Value: &selected, SingleTitleID: "chat"})
+	}, 560, 380)
+	if err := view.Click("Draft"); err != nil {
+		t.Fatal(err)
+	}
+	view.Type("unsent")
+	for range 3 {
+		withFile = !withFile
+		view.Frame()
+		view.Advance(32 * time.Millisecond)
+	}
+	view.SetPreferences(native.Preferences{ReduceMotion: true})
+	withFile = false
+	view.Frame()
+	view.Type(" draft")
+	if unmounted || !view.Focused("Draft") || draft != "unsent draft" {
+		t.Fatal("switching the header interrupted or replaced the Chat draft", draft)
+	}
+}
+
 // The first send opens a tab for the same Chat. It must not interrupt input
 // for a follow-up draft or render another welcome page behind that Chat.
 func TestMorphingTabsPromotionPreservesChatInput(t *testing.T) {

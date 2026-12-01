@@ -109,6 +109,28 @@ func TestMainTabOrderSurvivesSessionReloadAndNewTab(t *testing.T) {
 	check("b", "a")
 	add("c", false)
 	check("b", "a", "c")
+
+	// A restored Chat view can still have its owning Chat after a file.
+	session.ViewID = "chat-thread"
+	session, err = core.InsertWorktreeTab(session, &c.ChatTab{
+		WorktreeTabBase: c.WorktreeTabBase{ID: "chat", Kind: "chat", Title: "Conversation", Status: "ready", CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)},
+		WorktreeID:      session.WorktreeID, ThreadID: session.ViewID,
+	}, session.FocusedGroupID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check("chat", "b", "a", "c")
+	if next, err := reorderMainWorktreeTabs(session, []string{"a", "b", "c", "chat"}, "chat"); err != nil || next != session {
+		t.Fatal("a stale reorder moved the owning Chat", err)
+	}
+	session, err = reorderMainWorktreeTabs(session, []string{"c", "a", "b", "chat"}, "c")
+	if err != nil {
+		t.Fatal(err)
+	}
+	check("chat", "c", "a", "b")
+	if got := session.TabGroups[0].TabIDs; !slices.Equal(got, []string{"chat", "c", "a", "b"}) {
+		t.Fatal("saved order did not keep the owning Chat first", got)
+	}
 }
 
 // A departure requested during a restore must not archive the restored Chat
