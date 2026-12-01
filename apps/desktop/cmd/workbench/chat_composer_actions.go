@@ -136,10 +136,8 @@ func (d *desktop) importComposerAttachments(view *chatView, paths []string, imag
 		return
 	}
 	state.importing = true
-	job, cancel := context.WithCancel(context.Background())
-	state.importCancel = cancel
-	state.importCompleted, state.importTotal = 0, 0
 	view.focusComposer = false
+	d.window.Invalidate()
 	tr := d.tr
 	thread := view.snapshot.Thread
 	var current struct{ Images, Files []c.ChatAttachment }
@@ -150,25 +148,9 @@ func (d *desktop) importComposerAttachments(view *chatView, paths []string, imag
 		if picker {
 			paths, err = mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: d.window, Title: tr.ChatComposerUploadAttachment(), Multiple: true})
 		}
-		total := len(paths)
-		if len(image) != 0 {
-			total++
-		}
-		progress := func(done int) {
-			mygo.RunOnMain(func() {
-				if state.importing && job.Err() == nil {
-					state.importCompleted, state.importTotal = done, total
-					d.window.Invalidate()
-				}
-			})
-		}
-		progress(0)
 		var imported []c.ChatAttachment
 		imageCount, fileCount := len(current.Images), len(current.Files)
 		add := func(name string, data []byte) error {
-			if err := job.Err(); err != nil {
-				return err
-			}
 			if c.ChatImageAttachment(http.DetectContentType(data)) {
 				imageCount++
 				if imageCount > c.ChatDraftImageLimit || len(data) > c.ChatImageAttachmentLimit {
@@ -181,19 +163,18 @@ func (d *desktop) importComposerAttachments(view *chatView, paths []string, imag
 				}
 			}
 			var item c.ChatAttachment
-			// Await the staged write before cancelling so cleanup cannot race a late write.
+			// Await the staged write so batch cleanup cannot race a late write.
 			if err := d.client.Request(context.Background(), "chat.attachments.importLocal", c.ChatLocalAttachmentImport{ThreadID: thread.ID, BatchID: batch.BatchID, Name: name, Data: data}, &item); err != nil {
 				return err
 			}
 			imported = append(imported, item)
-			progress(len(imported))
 			return nil
 		}
 		if len(image) != 0 {
 			err = add("clipboard.png", image)
 		}
 		for _, path := range paths {
-			if err != nil || job.Err() != nil {
+			if err != nil {
 				break
 			}
 			data, readErr := readComposerAttachment(path)
@@ -206,12 +187,7 @@ func (d *desktop) importComposerAttachments(view *chatView, paths []string, imag
 
 		mygo.RunOnMain(func() {
 			owner := d.chat.views[thread.ID] == view && view.snapshot.Thread.WorktreeID == thread.WorktreeID
-			batch.Commit = owner && err == nil && job.Err() == nil && len(imported) > 0
-			if job.Err() != nil {
-				err = nil
-			}
-			cancel()
-			state.importCancel = nil
+			batch.Commit = owner && err == nil && len(imported) > 0
 			go func() {
 				finishErr := d.client.Request(context.Background(), "chat.attachments.finishBatch", batch, nil)
 				mygo.RunOnMain(func() { d.finishComposerImport(view, thread, batch.Commit, imported, errors.Join(err, finishErr)) })

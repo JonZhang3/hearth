@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"fmt"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/shortcuts"
 	"strings"
 	"time"
@@ -69,16 +68,6 @@ func (d *desktop) chatComposer(ctx *n.Context, view *chatView, interactive, focu
 			*r = composerRecall{}
 		}
 		d.renderChatAttachments(ctx.Key("draft-attachments"), view, view.snapshot.Thread.ID, presentation.strip, true, !readOnly)
-		if menu := &view.composerMenu; menu.importing && menu.importTotal > 0 {
-			n.Row(ctx.Key("attachment-progress")).FillWidth().Padding(8, 12, 0, 12).Gap(8).AlignItems(n.Center).Children(func() {
-				n.Text(ctx, tr.ChatComposerUploadAttachment()).TextColor(t.Tokens.Color("muted-foreground"))
-				n.Text(ctx, fmt.Sprintf("%d / %d", menu.importCompleted, menu.importTotal)).FontFeatures("tnum").Role(n.RoleStatus)
-				n.Box(ctx).Grow(1)
-				if t.Button(ctx, u.ButtonOptions{Label: tr.CommonCancel(), Size: "sm", Variant: u.ButtonGhost, Disabled: readOnly || menu.importCancel == nil}).Clicked() && menu.importCancel != nil {
-					menu.importCancel()
-				}
-			})
-		}
 		options := d.composerEditorOptions(editor, tr.ChatPlaceholder(), tr.ChatPlaceholder(), readOnly)
 		options.OnEdit = func() {
 			if !readOnly && editor.doc == doc {

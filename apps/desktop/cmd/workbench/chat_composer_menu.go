@@ -68,8 +68,6 @@ type chatComposerMenuState struct {
 	pendingInit                       func()
 	caret, selectionEnd               int
 	importing                         bool
-	importCancel                      context.CancelFunc
-	importCompleted, importTotal      int
 	trigger                           rune
 	query                             string
 	start, end                        int

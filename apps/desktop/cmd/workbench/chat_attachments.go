@@ -186,7 +186,8 @@ func (d *desktop) renderChatAttachments(ctx *n.Context, view *chatView, thread s
 			names = append(names, name)
 		}
 	}
-	if len(doc.Images)+len(doc.Files)+len(doc.Contexts)+len(names)+len(doc.PastedTexts)+len(doc.historyNames)+len(doc.historyFiles) == 0 {
+	otherCards := len(doc.Files) + len(doc.Contexts) + len(names) + len(doc.PastedTexts) + len(doc.historyNames) + len(doc.historyFiles)
+	if otherCards+len(doc.Images) == 0 {
 		return
 	}
 	strip := n.ScrollHorizontal(ctx).Gap(8).MinWidth(0)
@@ -196,6 +197,7 @@ func (d *desktop) renderChatAttachments(ctx *n.Context, view *chatView, thread s
 		strip.MaxWidthPercent(82).Padding(0, 0, 2, 0).AlignItems(n.End)
 	}
 	strip.Children(func() {
+		visible := otherCards > 0
 		for _, paste := range doc.PastedTexts {
 			d.composerPasteCard(ctx.Key(paste.ID), view, paste, draft && editable)
 		}
@@ -227,11 +229,13 @@ func (d *desktop) renderChatAttachments(ctx *n.Context, view *chatView, thread s
 			if annotationImages[item.ID] {
 				continue
 			}
-			d.chatAttachmentImage(ctx.Key(item.ID), view, thread, item, draft, func(card n.Element) {
+			if d.chatAttachmentImage(ctx.Key(item.ID), view, thread, item, draft, func(card n.Element) {
 				if editable {
 					d.chatAttachmentRemove(ctx, view, card, "images", item.ID, item.Name)
 				}
-			})
+			}) {
+				visible = true
+			}
 		}
 		for _, item := range doc.Files {
 			d.chatAttachmentFile(ctx.Key(item.ID), view, item, draft, editable)
@@ -243,6 +247,7 @@ func (d *desktop) renderChatAttachments(ctx *n.Context, view *chatView, thread s
 				d.chatAttachmentContext(ctx.Key(item.ID), view, item, draft, editable)
 			}
 		}
+		strip.Hidden(draft && !visible)
 	})
 }
 
@@ -268,7 +273,9 @@ func (d *desktop) chatAnnotationAttachment(ctx *n.Context, view *chatView, threa
 			n.Text(ctx, a.TargetLabel).Font(t.UIMonospaceFont).SingleLine()
 			if a.Comment != "" {
 				comment := n.Text(ctx, a.Comment).SingleLine().TextColor(t.Tokens.Color("muted-foreground"))
-				t.TooltipIfTruncated(ctx, comment, comment, a.Comment)
+				if !draft {
+					t.TooltipIfTruncated(ctx, comment, comment, a.Comment)
+				}
 			}
 		})
 		if editable {
@@ -349,8 +356,10 @@ func (d *desktop) chatAttachmentFile(ctx *n.Context, view *chatView, item c.Chat
 			label.Grow(1)
 		}
 		label.Children(func() {
-			// Name the file in a tooltip only while the card cuts it off.
-			t.TooltipIfTruncated(ctx, card, n.Text(ctx, item.Name).SingleLine(), item.Name)
+			name := n.Text(ctx, item.Name).SingleLine()
+			if !draft {
+				t.TooltipIfTruncated(ctx, card, name, item.Name)
+			}
 			n.Text(ctx, chatAttachmentType(item)).SingleLine().FixedLineHeight(t.UIFontSize - 2).TextColor(t.Tokens.Color("muted-foreground"))
 		})
 		if editable {
@@ -377,7 +386,10 @@ func (d *desktop) chatAttachmentContext(ctx *n.Context, view *chatView, item c.C
 				n.Icon(ctx, icons.Get("Attachment01Icon", false)).Size(16, 16).Shrink(0)
 			}
 		}
-		t.TooltipIfTruncated(ctx, card, n.Text(ctx, item.Label).MinWidth(0).SingleLine().FontSize(t.CaptionFontSize()), item.Label)
+		label := n.Text(ctx, item.Label).MinWidth(0).SingleLine().FontSize(t.CaptionFontSize())
+		if !draft {
+			t.TooltipIfTruncated(ctx, card, label, item.Label)
+		}
 		if editable {
 			d.chatAttachmentRemove(ctx, view, card, "contexts", item.ID, item.Label)
 		}
@@ -387,13 +399,27 @@ func (d *desktop) chatAttachmentContext(ctx *n.Context, view *chatView, item c.C
 func (d *desktop) chatAttachmentRemove(ctx *n.Context, view *chatView, card n.Element, key, id, name string) {
 	t := d.theme
 	variant := u.ButtonSecondary
+	iconSize := float32(12)
 	if key == "contexts" {
 		variant = u.ButtonGhost
+	} else if key == "images" {
+		iconSize = 10
 	}
 	button := t.Button(ctx, u.ButtonOptions{Label: d.tr.ChatComposerRemove() + " " + name, Variant: variant, Size: "icon-xs", Children: func() {
-		n.Icon(ctx, icons.Get("Cancel01Icon", false)).Size(12, 12)
+		n.Icon(ctx, icons.Get("Cancel01Icon", false)).Size(iconSize, iconSize)
 	}}).Radius(u.RadiusFull).Shrink(0)
-	if key != "contexts" {
+	switch key {
+	case "images":
+		// Reserve room in the scrolling strip for the button outside narrow thumbnails.
+		card.Margin(0, 6, 0, 4)
+		visible := card.Hovered() || button.Hovered() || button.FocusVisible()
+		button.Size(18, 18).Absolute().Top(-4).Right(-9).ZIndex(1).
+			HitTest(func(float32, float32, n.Rect) bool { return visible })
+		if !visible {
+			button.Opacity(0)
+		}
+	case "contexts":
+	default:
 		target := float32(0)
 		if card.Hovered() || card.FocusWithin() {
 			target = 1
@@ -467,22 +493,34 @@ func (d *desktop) readChatAttachmentImage(worktree, thread string, item c.ChatAt
 	return data, err
 }
 
-func (d *desktop) chatAttachmentImage(ctx *n.Context, view *chatView, thread string, item c.ChatAttachment, draft bool, decoration func(n.Element)) {
+func (d *desktop) chatAttachmentImage(ctx *n.Context, view *chatView, thread string, item c.ChatAttachment, draft bool, decoration func(n.Element)) bool {
 	worktree := view.worktreeID
-	d.chatPreviewImage(ctx, view, item, draft, func() ([]byte, error) { return d.readChatAttachmentImage(worktree, thread, item) }, decoration)
+	return d.chatPreviewImage(ctx, view, item, draft, func() ([]byte, error) { return d.readChatAttachmentImage(worktree, thread, item) }, decoration)
 }
 
-func (d *desktop) chatPreviewImage(ctx *n.Context, view *chatView, item c.ChatAttachment, draft bool, load func() ([]byte, error), decoration func(n.Element)) {
+// chatPreviewImage reports whether the card participates in the attachment strip.
+func (d *desktop) chatPreviewImage(ctx *n.Context, view *chatView, item c.ChatAttachment, draft bool, load func() ([]byte, error), decoration func(n.Element)) bool {
 	t := d.theme
 	card := n.Box(ctx).Size(48, 48).Shrink(0)
 	type preview struct {
 		image     n.ImageSource
 		requested bool
+		failed    bool
 	}
 	state := n.Local(card, "image", func() preview { return preview{} })
 	if !state.requested && d.client != nil {
 		state.requested = true
 		go func() {
+			var bitmap *n.Bitmap
+			defer func() {
+				mygo.RunOnMain(func() {
+					if bitmap != nil {
+						state.image = bitmap
+					}
+					state.failed = bitmap == nil
+					d.window.Invalidate()
+				})
+			}()
 			data, err := load()
 			if err != nil {
 				return
@@ -491,16 +529,17 @@ func (d *desktop) chatPreviewImage(ctx *n.Context, view *chatView, item c.ChatAt
 			if err != nil || int64(size.Width)*int64(size.Height) > 24_000_000 {
 				return
 			}
-			bitmap, err := n.DecodeBitmap(data)
-			if err == nil {
-				mygo.RunOnMain(func() { state.image = bitmap; d.window.Invalidate() })
-			}
+			bitmap, _ = n.DecodeBitmap(data)
 		}()
+	}
+	if draft && state.requested && state.image == nil && !state.failed {
+		card.Hidden(true)
+		return false
 	}
 	if draft {
 		width := float32(112)
 		if w, h := n.ImageSize(state.image); w > 0 && h > 0 {
-			width = min(width, max(1, w*min(1, 64/h)))
+			width = min(width, max(48, w*min(1, 64/h)))
 		}
 		card.Size(width, 64)
 	}
@@ -508,19 +547,17 @@ func (d *desktop) chatPreviewImage(ctx *n.Context, view *chatView, item c.ChatAt
 		frame := t.ButtonBase(ctx, state.image == nil).Label(item.Name).DimDisabled(false).
 			Fill().Center().Radius(u.RadiusLG).Clip().Border(1, t.Tokens.Color("edge")).Background(t.Tokens.Color("well"))
 		frame.Children(func() {
-			if state.image == nil {
-				n.Text(ctx, item.Name).MaxWidthPercent(100).SingleLine().PaddingX(4).FontSize(t.CaptionFontSize()).TextColor(t.Tokens.Color("muted-foreground"))
-			} else {
+			if state.image != nil {
 				fit := n.Cover
 				if draft {
 					fit = n.ScaleDown
 				}
 				n.Image(ctx, state.image).Fill().Fit(fit).AccessHidden(true)
+			} else {
+				n.Text(ctx, item.Name).MaxWidthPercent(100).SingleLine().PaddingX(4).FontSize(t.CaptionFontSize()).TextColor(t.Tokens.Color("muted-foreground"))
 			}
 		})
-		// Until the image loads the frame shows the name itself; only the
-		// picture needs a tooltip to name it.
-		if state.image != nil {
+		if !draft && state.image != nil {
 			t.Tooltip(ctx, frame, item.Name)
 		}
 		if frame.Clicked() && state.image != nil {
@@ -533,6 +570,7 @@ func (d *desktop) chatPreviewImage(ctx *n.Context, view *chatView, item c.ChatAt
 			decoration(card)
 		}
 	})
+	return true
 }
 
 func (d *desktop) chatAttachmentLightbox(ctx *n.Context, view *chatView) {
