@@ -121,7 +121,7 @@ func (d *desktop) markdownText(ctx *n.Context, state *chatMarkdownState, part ch
 		}
 		t := d.theme
 		token := d.composerInlineObject(ref.skill, composerSkillIcon(ref.skill), nil, t.Tokens.Color("skill-foreground"), 30*t.UIFontSize*.6, true)
-		n.RichText(ctx, n.Span{Text: "\uFFFC", ObjectWidth: token.Width, ObjectHeight: token.Height, ObjectDescent: token.Descent}).
-			Label(ref.skill).DrawObjects(func(p *n.Painter, _ int, r n.Rect) { token.Draw(p, r) })
+		n.RichText(ctx, n.Span{Text: "\uFFFC", ObjectWidth: token.Width, ObjectHeight: token.Height - token.Descent, ObjectDescent: token.Descent}).
+			Label(ref.skill).DrawObjects(func(p *n.Painter, _ int, r n.Rect) { token.Draw(p, r, r.Y+r.H-token.Descent) })
 	})
 }

@@ -90,7 +90,12 @@ func (d *desktop) replaceComposerSuggestion(view *chatView, text string, file *c
 
 type composerObjectArt struct {
 	Width, Height, Descent float32
-	Draw                   func(*n.Painter, n.Rect)
+	Draw                   func(*n.Painter, n.Rect, float32)
+}
+
+func (a composerObjectArt) drawInEditor(p *n.Painter, r n.Rect) {
+	// The editor reports attachment boxes that end at the text baseline.
+	a.Draw(p, r, r.Y+r.H)
 }
 
 func (d *desktop) composerInlineObject(label, icon string, svg *n.SVG, color n.Color, maxWidth float32, skill bool) composerObjectArt {
@@ -100,15 +105,17 @@ func (d *desktop) composerInlineObject(label, icon string, svg *n.SVG, color n.C
 	if svg == nil && icon != "" {
 		svg = icons.Get(icon, false)
 	}
-	span := n.Span{Text: label, Font: t.UIMonospaceFont, Size: size, Color: t.Tokens.Color("primary")}
+	bodyFont := n.Font{Family: t.UIFont, Size: size}
+	labelFont := n.Font{Family: t.UIMonospaceFont, Size: size}
+	labelColor := t.Tokens.Color("primary")
 	pad := float32(0)
 	iconGap := float32(3)
 	if skill {
 		pad = 6
 		iconGap = 5
 		maxWidth = min(maxWidth, 30*size*.6)
-		span.Font = t.UIFont
-		span.Color = t.Tokens.Color("skill-foreground")
+		labelFont = bodyFont
+		labelColor = t.Tokens.Color("skill-foreground")
 	}
 	available := maxWidth - 2*pad
 	if svg != nil {
@@ -117,40 +124,48 @@ func (d *desktop) composerInlineObject(label, icon string, svg *n.SVG, color n.C
 	// Richtext measures objects during shaping and IME callbacks, when the
 	// build context is no longer valid. Measure with the same explicit font
 	// and size used by the painter.
-	measure := func() float32 {
-		width, _ := n.ShapeRichText([]n.Span{span}, n.Font{Family: span.Font, Size: span.Size}, 0).Size()
-		return width
+	measure := func(text string) (*n.TextLayout, float32) {
+		layout := n.ShapeText(text, labelFont, 0)
+		width, _ := layout.Size()
+		return layout, width
 	}
-	width := measure()
+	layout, width := measure(label)
 	if available > size && width > available {
 		chars := []rune(label)
 		lo, hi := 0, len(chars)
 		for lo < hi {
 			mid := (lo + hi + 1) / 2
-			span.Text = string(chars[:mid]) + "…"
-			w := measure()
+			_, w := measure(string(chars[:mid]) + "…")
 			if w <= available {
 				lo = mid
 			} else {
 				hi = mid - 1
 			}
 		}
-		span.Text = string(chars[:lo]) + "…"
-		width = measure()
+		layout, width = measure(string(chars[:lo]) + "…")
 	}
 	if svg != nil {
 		width += iconSize + iconGap
 	}
-	return composerObjectArt{Width: width + 2*pad, Height: size, Descent: size * .23, Draw: func(p *n.Painter, r n.Rect) {
+	bodyMetrics := bodyFont.Metrics()
+	centerAboveBaseline := (bodyMetrics.Ascent - bodyMetrics.Descent) / 2
+	labelBaseline := float32(0)
+	if lines := layout.Lines(); len(lines) != 0 {
+		labelBaseline = lines[0].Baseline
+	}
+	descent := max(size/2-centerAboveBaseline, 0)
+	return composerObjectArt{Width: width + 2*pad, Height: size, Descent: descent, Draw: func(p *n.Painter, r n.Rect, baseline float32) {
+		center := baseline - centerAboveBaseline
 		x := r.X + pad
 		if skill {
+			r.Y = center - r.H/2
 			p.Fill(r, t.Tokens.Color("skill-surface"), 6)
 		}
 		if svg != nil {
-			p.Icon(svg, n.Rect{X: x, Y: r.Y + (r.H-iconSize)/2, W: iconSize, H: iconSize}, color)
+			p.Icon(svg, n.Rect{X: x, Y: center - iconSize/2, W: iconSize, H: iconSize}, color)
 			x += iconSize + iconGap
 		}
-		p.RichText(x, r.Y+r.H/2-size*.63, 0, span)
+		p.TextLayout(layout, x, baseline-labelBaseline, labelColor)
 	}}
 }
 

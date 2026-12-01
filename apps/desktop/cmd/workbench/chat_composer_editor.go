@@ -356,7 +356,7 @@ func (d *desktop) composerEditorOptions(state *composerEditor, label, placeholde
 					label = d.tr.ChatResponsePreviewImage()
 				}
 				shape := d.composerInlineObject(label, "Image01Icon", nil, t.Tokens.Color("primary"), 300, false)
-				return shape.Width, shape.Height, shape.Draw
+				return shape.Width, shape.Height, shape.drawInEditor
 			}
 			ref, ok := data.(composerReference)
 			if !ok {
@@ -375,7 +375,7 @@ func (d *desktop) composerEditorOptions(state *composerEditor, label, placeholde
 				}
 			}
 			shape := d.composerInlineObject(label, icon, artwork, color, 300, ref.skill != "")
-			return shape.Width, shape.Height, shape.Draw
+			return shape.Width, shape.Height, shape.drawInEditor
 		},
 	}
 }
