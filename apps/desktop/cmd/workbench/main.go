@@ -278,7 +278,19 @@ func main() {
 		})
 	})()
 	mygo.App.WhenReady(func() {
-		d.window = mygo.NewWindow(mygo.WindowOptions{Title: mygo.App.Name(), ForceSRGB: runtime.GOOS == "darwin", Width: 1100, Height: 780, Maximized: true, MinWidth: 840, MinHeight: 620, TitleBarStyle: mygo.TitleBarHiddenInset, TrafficLightPosition: &mygo.Point{X: 16, Y: 19}, Content: n.View(d.render)})
+		d.window = mygo.NewWindow(mygo.WindowOptions{
+			Title:     mygo.App.Name(),
+			ForceSRGB: runtime.GOOS == "darwin",
+			Width:     1100,
+			Height:    780,
+			Maximized: true,
+			MinWidth:  840,
+			MinHeight: 620,
+			// An inset title bar adds an empty AppKit toolbar to the full-screen reveal.
+			TitleBarStyle:        mygo.TitleBarHidden,
+			TrafficLightPosition: &mygo.Point{X: 16, Y: 19},
+			Content:              n.View(d.render),
+		})
 		d.setToastWindow(d.window)
 		d.mountBrowser(filepath.Join(*root, "browser"))
 		d.mountResourceUsage()
