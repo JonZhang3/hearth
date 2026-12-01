@@ -65,9 +65,45 @@ func worktreeRefExists(ctx context.Context, root, ref string) bool {
 	return err == nil
 }
 
-func (p *ProjectAdder) WorktreeCreateOptions(ctx context.Context, id, binding string, fetch bool) (c.WorktreeCreateOptions, error) {
+// A tracking ref's destination can contain a multi-component remote name or a
+// custom namespace. Reverse the configured fetch mapping to recover the branch.
+func worktreeRemoteBranchName(ctx context.Context, root, ref string) string {
+	if !strings.HasPrefix(ref, "refs/remotes/") {
+		return ""
+	}
+	config, err := worktreeGit(ctx, root, "config", "--get-regexp", `^remote\..*\.fetch$`)
+	if err != nil {
+		return ""
+	}
+	var name string
+	for line := range strings.SplitSeq(config, "\n") {
+		_, spec, _ := strings.Cut(line, " ")
+		src, dst, ok := strings.Cut(strings.TrimPrefix(spec, "+"), ":")
+		branch, head := strings.CutPrefix(src, "refs/heads/")
+		if !ok || !head {
+			continue
+		}
+		if before, after, wildcard := strings.Cut(dst, "*"); wildcard {
+			middle, prefix := strings.CutPrefix(ref, before)
+			middle, suffix := strings.CutSuffix(middle, after)
+			if !prefix || !suffix {
+				continue
+			}
+			branch = strings.Replace(branch, "*", middle, 1)
+		} else if ref != dst {
+			continue
+		}
+		if name != "" && name != branch {
+			return ""
+		}
+		name = branch
+	}
+	return name
+}
+
+func (p *ProjectAdder) WorktreeCreateOptions(ctx context.Context, input c.WorktreeReferenceInput, fetch bool) (c.WorktreeCreateOptions, error) {
 	var options c.WorktreeCreateOptions
-	project, err := p.localGitWorktreeProject(id, binding)
+	project, err := p.localGitWorktreeProject(input.ProjectID, input.BindingID)
 	if err != nil {
 		return options, err
 	}
@@ -78,6 +114,9 @@ func (p *ProjectAdder) WorktreeCreateOptions(ctx context.Context, id, binding st
 			warning := "Remote references could not be refreshed. Local references are still available."
 			options.FetchWarning = &warning
 		}
+	}
+	if input.RemoteRef != "" {
+		options.SuggestedBranch = worktreeRemoteBranchName(ctx, project.RootPath, input.RemoteRef)
 	}
 	for _, args := range [][]string{{"symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"}, {"symbolic-ref", "--quiet", "HEAD"}} {
 		if out, e := worktreeGit(ctx, project.RootPath, args...); e == nil && strings.TrimSpace(out) != "" {
@@ -99,7 +138,7 @@ func (p *ProjectAdder) WorktreeCreateOptions(ctx context.Context, id, binding st
 		return options, e
 	}
 	for _, entry := range list {
-		if entry.Project.ID != id {
+		if entry.Project.ID != input.ProjectID {
 			continue
 		}
 		for _, w := range entry.Worktrees {
@@ -177,7 +216,7 @@ func (p *ProjectAdder) CreateWorktree(ctx context.Context, input c.WorktreeCreat
 	if err != nil {
 		return nil, err
 	}
-	options, err := p.WorktreeCreateOptions(ctx, input.ProjectID, input.BindingID, false)
+	options, err := p.WorktreeCreateOptions(ctx, c.WorktreeReferenceInput{ProjectID: input.ProjectID, BindingID: input.BindingID}, false)
 	if err != nil {
 		return nil, err
 	}
@@ -343,7 +382,7 @@ func (p *ProjectAdder) HandleWorktreeCreation(ctx context.Context, request c.Req
 	case "worktree.references.search":
 		return p.SearchWorktreeReferences(ctx, input)
 	case "worktree.createOptions":
-		return queue.Run(input.ProjectID, func() (any, error) { return p.WorktreeCreateOptions(ctx, input.ProjectID, input.BindingID, true) })
+		return queue.Run(input.ProjectID, func() (any, error) { return p.WorktreeCreateOptions(ctx, input, true) })
 	case "worktree.create":
 		var create c.WorktreeCreateInput
 		if err := json.Unmarshal(request.Params, &create); err != nil {

@@ -51,31 +51,32 @@ func projectHasLocalBinding(p c.ProjectWithWorktrees) bool {
 
 // openWorktreeCreateFor opens the dialog and hands the created Worktree to
 // created rather than navigating to it.
-func (d *desktop) openWorktreeCreateFor(project c.ProjectWithWorktrees, created func(worktree string)) {
-	d.openWorktreeCreate(project)
-	d.worktreeCreate.created = created
+func (d *desktop) openWorktreeCreateFor(project c.ProjectWithWorktrees, binding string, ref *c.WorktreeCreateReference, created func(worktree string)) {
+	s := &sidebarWorktreeCreate{open: true, created: created}
+	d.worktreeCreate = s
+	d.targetWorktreeCreate(s, project, binding, ref)
 }
 
 func (d *desktop) openWorktreeCreate(project c.ProjectWithWorktrees) {
-	s := &sidebarWorktreeCreate{open: true}
-	d.worktreeCreate = s
-	d.targetWorktreeCreate(s, project)
+	d.openWorktreeCreateFor(project, "", nil, nil)
 }
 
 // targetWorktreeCreate points the form at project, preferring this computer,
 // and starts over from its options. The open dialog keeps its own state.
-func (d *desktop) targetWorktreeCreate(s *sidebarWorktreeCreate, project c.ProjectWithWorktrees) {
+func (d *desktop) targetWorktreeCreate(s *sidebarWorktreeCreate, project c.ProjectWithWorktrees, preferredBinding string, ref *c.WorktreeCreateReference) {
 	s.project, s.projectName = project.Project.ID, project.Project.Name
-	s.bindings, s.binding = nil, ""
+	s.bindings, s.binding = nil, preferredBinding
 	if project.HostBindings != nil {
 		s.bindings = slices.Clone(*project.HostBindings)
 	}
-	for _, b := range s.bindings {
-		if s.binding == "" || b.Host.Kind == "local" {
-			s.binding = b.ID
-		}
-		if b.Host.Kind == "local" {
-			break
+	if s.binding == "" {
+		for _, b := range s.bindings {
+			if s.binding == "" || b.Host.Kind == "local" {
+				s.binding = b.ID
+			}
+			if b.Host.Kind == "local" {
+				break
+			}
 		}
 	}
 	s.options, s.refs, s.cursor, s.err, s.refErr = nil, nil, nil, nil, nil
@@ -85,25 +86,39 @@ func (d *desktop) targetWorktreeCreate(s *sidebarWorktreeCreate, project c.Proje
 		s.searchTimer.Stop()
 	}
 	s.searchSerial++
+	if ref != nil {
+		s.selectedReference, s.base = ref, ref.FullName
+		if ref.Kind == "remote" {
+			s.advanced = true
+		} else {
+			s.reuse = n.CheckOn
+		}
+	}
 	d.loadWorktreeCreateOptions(s)
 }
 
 func (d *desktop) loadWorktreeCreateOptions(s *sidebarWorktreeCreate) {
 	s.busy, s.err = true, nil
-	binding := s.binding
-	release := d.authorizeSSH(worktreeCreateHosts(s.bindings, binding))
+	input := c.WorktreeReferenceInput{ProjectID: s.project, BindingID: s.binding}
+	if s.selectedReference != nil && s.selectedReference.Kind == "remote" {
+		input.RemoteRef = s.selectedReference.FullName
+	}
+	release := d.authorizeSSH(worktreeCreateHosts(s.bindings, input.BindingID))
 	go func() {
 		var opts c.WorktreeCreateOptions
-		err := d.client.Request(context.Background(), "worktree.createOptions", c.WorktreeReferenceInput{ProjectID: s.project, BindingID: binding}, &opts)
+		err := d.client.Request(context.Background(), "worktree.createOptions", input, &opts)
 		mygo.RunOnMain(func() {
 			release()
-			if d.worktreeCreate != s || !s.open || s.binding != binding {
+			if d.worktreeCreate != s || !s.open || s.project != input.ProjectID || s.binding != input.BindingID {
 				return
 			}
 			s.busy, s.err = false, err
 			if err == nil {
 				s.options = &opts
-				if opts.DefaultBaseRef != nil {
+				if input.RemoteRef != "" {
+					s.branch = opts.SuggestedBranch
+				}
+				if s.selectedReference == nil && opts.DefaultBaseRef != nil {
 					s.base = *opts.DefaultBaseRef
 				}
 				d.searchWorktreeCreateReferences(s, false)
@@ -260,7 +275,7 @@ func (d *desktop) worktreeCreatePlacement(ctx *n.Context, s *sidebarWorktreeCrea
 			if project != s.project {
 				for _, p := range d.projects() {
 					if p.Project.ID == project {
-						d.targetWorktreeCreate(s, p)
+						d.targetWorktreeCreate(s, p, "", nil)
 					}
 				}
 			}

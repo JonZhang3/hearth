@@ -42,6 +42,10 @@ type CommandOptions struct {
 	NoInput              bool
 	PreferFirstResult    bool
 	MinHeight, MaxHeight float32
+	// Virtualize mounts only visible rows in large lists. GroupDescription identifies
+	// the owning group for accessibility when its heading is a separate virtual row.
+	Virtualize       bool
+	GroupDescription func(string) string
 	// GroupView builds a named group when its stable key differs from its visible heading.
 	GroupView                          func(*n.Context, string) n.Element
 	StartContent                       func()
@@ -74,7 +78,7 @@ func (t *Theme) Command(ctx *n.Context, state *CommandState, query *string, item
 			input.AutoFocus()
 		}
 		type ranked struct {
-			item  CommandItem
+			item  *CommandItem
 			score float64
 		}
 		visible := []ranked{}
@@ -82,7 +86,8 @@ func (t *Theme) Command(ctx *n.Context, state *CommandState, query *string, item
 		if filter == nil {
 			filter = commandScore
 		}
-		for _, item := range items {
+		for i := range items {
+			item := &items[i]
 			score := float64(1)
 			if !o.NoFilter && *query != "" {
 				score = filter(item.Value, *query, item.Keywords)
@@ -95,27 +100,24 @@ func (t *Theme) Command(ctx *n.Context, state *CommandState, query *string, item
 			slices.SortStableFunc(visible, func(a, b ranked) int { return cmp.Compare(b.score, a.score) })
 		}
 		groups := []string{}
+		byGroup := make(map[string][]*CommandItem)
 		for _, row := range visible {
-			if !slices.Contains(groups, row.item.Group) {
-				groups = append(groups, row.item.Group)
+			group := row.item.Group
+			if _, ok := byGroup[group]; !ok {
+				groups = append(groups, group)
 			}
+			byGroup[group] = append(byGroup[group], row.item)
 		}
-		ordered := make([]ranked, 0, len(visible))
+		active := make([]string, 0, len(visible))
 		for _, group := range groups {
-			for _, row := range visible {
-				if row.item.Group == group {
-					ordered = append(ordered, row)
+			for _, item := range byGroup[group] {
+				if !item.Disabled && !o.Disabled {
+					active = append(active, item.ID)
 				}
 			}
 		}
-		visible = ordered
-		active := []string{}
-		for _, row := range visible {
-			if !row.item.Disabled && !o.Disabled {
-				active = append(active, row.item.ID)
-			}
-		}
-		if state.query != *query {
+		queryChanged := state.query != *query
+		if queryChanged {
 			state.query, state.Selected, state.navigated = *query, "", false
 		}
 		if !slices.Contains(active, state.Selected) || !state.navigated && o.PreferFirstResult {
@@ -161,7 +163,20 @@ func (t *Theme) Command(ctx *n.Context, state *CommandState, query *string, item
 		if o.BeforeList != nil {
 			o.BeforeList()
 		}
-		list := t.CommandList(ctx, o.Label, o.MinHeight, o.MaxHeight)
+		// Above this size the results already fill the picker's viewport.
+		virtual := o.Virtualize && len(visible) > 32
+		var scroll *n.ListState
+		var list n.Element
+		if virtual {
+			viewport := n.Column(ctx.Key("virtual-results")).FillWidth()
+			scroll = n.Local(viewport, "scroll", func() n.ListState { return n.ListState{} })
+			viewport.Children(func() {
+				list = n.List(ctx, scroll, len(visible)+len(groups)).
+					FillWidth().Height(o.MaxHeight).Role(n.RoleListBox).Label(o.Label)
+			})
+		} else {
+			list = t.CommandList(ctx, o.Label, o.MinHeight, o.MaxHeight)
+		}
 		input.Controls(list)
 		pointer := n.Local(list, "pointer", func() commandPointer { return commandPointer{} })
 		x, y, over := list.PointerPosition()
@@ -170,52 +185,91 @@ func (t *Theme) Command(ctx *n.Context, state *CommandState, query *string, item
 		// Arrow navigation stays active until the pointer actually moves.
 		pointerMoved := over && current != *pointer
 		*pointer = current
-		list.Children(func() {
-			content := n.Column(ctx.Key("command-results")).FillWidth()
-			content.Children(func() {
-				if len(visible) == 0 {
-					if !o.HideEmpty {
-						t.CommandEmpty(ctx, o.Empty)
+		groupView := o.GroupView
+		if groupView == nil {
+			groupView = t.CommandGroup
+		}
+		var selectedRow n.Element
+		option := func(ctx *n.Context, item CommandItem) {
+			e := t.CommandOption(ctx.Key(item.ID), item, o.Disabled)
+			if virtual {
+				description := item.Group
+				if o.GroupDescription != nil {
+					description = o.GroupDescription(item.Group)
+				}
+				e.Description(description)
+			}
+			if pointerMoved && !navigated && !item.Disabled && !o.Disabled && e.Hovered() {
+				state.Selected, state.navigated = item.ID, true
+			}
+			if e.Clicked() {
+				input.Focus()
+				state.Selected, chosen = item.ID, item.ID
+			}
+			if state.Selected == item.ID {
+				selectedRow = e
+			}
+		}
+		if virtual {
+			type listRow struct {
+				group string
+				item  *CommandItem
+			}
+			rows := make([]listRow, 0, len(visible)+len(groups))
+			type headingKey struct{ Group string }
+			keys := make([]any, 0, cap(rows))
+			selectedIndex := 0
+			for _, group := range groups {
+				rows = append(rows, listRow{group: group})
+				keys = append(keys, headingKey{group})
+				for _, item := range byGroup[group] {
+					if item.ID == state.Selected {
+						selectedIndex = len(rows)
 					}
+					rows = append(rows, listRow{group: group, item: item})
+					keys = append(keys, item.ID)
+				}
+			}
+			// ListState retains its key function between frames.
+			list.ItemKey(func(i int) any { return keys[i] })
+			if navigated {
+				scroll.ScrollIntoView(selectedIndex)
+			} else if queryChanged {
+				scroll.ScrollTo(0, n.Start)
+			}
+			list.Rows(func(row n.ListRow) {
+				r := rows[row.Index]
+				if r.item == nil {
+					groupView(row.Context.Key(r.group), r.group)
 					return
 				}
-				var selectedRow n.Element
-				groupView := o.GroupView
-				if groupView == nil {
-					groupView = t.CommandGroup
-				}
-				for _, group := range groups {
-					groupView(ctx.Key(group), group).Children(func() {
-						for _, row := range visible {
-							item := row.item
-							if item.Group != group {
-								continue
-							}
-							e := t.CommandOption(ctx.Key(item.ID), item, o.Disabled)
-							if pointerMoved && !navigated && !item.Disabled && !o.Disabled && e.Hovered() {
-								state.Selected, state.navigated = item.ID, true
-							}
-							if e.Clicked() {
-								input.Focus()
-								state.Selected, chosen = item.ID, item.ID
-							}
-							if state.Selected == item.ID {
-								selectedRow = e
-							}
-						}
-					})
-				}
-				if selectedRow.Valid() {
-					selectedRow.AccessSelected(true)
-					input.ActiveDescendant(selectedRow)
-					// Mark the selected row in place, as context menu items do.
-					selectedRow.Background(t.Tokens.Color("state-hover"))
-					if navigated {
-						selectedRow.ScrollIntoView()
-					}
-				}
+				n.Box(row.Context).FillWidth().PaddingX(4).Children(func() {
+					option(row.Context, *r.item)
+				})
 			})
-		})
+		} else {
+			list.Children(func() {
+				n.Column(ctx.Key("command-results")).FillWidth().Children(func() {
+					if len(visible) == 0 && !o.HideEmpty {
+						t.CommandEmpty(ctx, o.Empty)
+					}
+					for _, group := range groups {
+						groupView(ctx.Key(group), group).Children(func() {
+							for _, item := range byGroup[group] {
+								option(ctx, *item)
+							}
+						})
+					}
+				})
+			})
+		}
+		if selectedRow.Valid() {
+			selectedRow.AccessSelected(true).Background(t.Tokens.Color("state-hover"))
+			input.ActiveDescendant(selectedRow)
+			if navigated && !virtual {
+				selectedRow.ScrollIntoView()
+			}
+		}
 		if o.AfterList != nil {
 			o.AfterList()
 		}

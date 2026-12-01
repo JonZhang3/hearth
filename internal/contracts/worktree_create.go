@@ -10,11 +10,13 @@ type WorktreeCreateInput struct {
 	ReuseExistingBranch bool   `json:"reuseExistingBranch"`
 }
 type WorktreeCreateOptions struct {
-	SuggestedName  string  `json:"suggestedName"`
-	DefaultBaseRef *string `json:"defaultBaseRef"`
-	FetchWarning   *string `json:"fetchWarning"`
+	SuggestedBranch string  `json:"suggestedBranch,omitempty"`
+	SuggestedName   string  `json:"suggestedName"`
+	DefaultBaseRef  *string `json:"defaultBaseRef"`
+	FetchWarning    *string `json:"fetchWarning"`
 }
 type WorktreeReferenceInput struct {
+	RemoteRef string  `json:"remoteRef,omitempty"`
 	ProjectID string  `json:"projectId"`
 	BindingID string  `json:"bindingId,omitempty"`
 	Query     string  `json:"query"`

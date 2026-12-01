@@ -3293,6 +3293,37 @@ func TestProjectCloneAndSyncPreserveCheckoutOwnership(t *testing.T) {
 
 }
 
+func TestRemoteWorktreeCreatesTheSelectedTrackingBranch(t *testing.T) {
+	t.Parallel()
+	ctx, root, git, _ := sourceTestRepo(t)
+	git("branch", "feature/x")
+	git("remote", "add", "team/upstream", root.Name())
+	git("config", "--replace-all", "remote.team/upstream.fetch", "+refs/heads/*:refs/remotes/team/upstream/archive/*")
+	git("fetch", "team/upstream")
+	git("branch", "-D", "feature/x")
+	storage, _ := sqliteFixture(t)
+	adder := NewProjectAdder(storage, t.TempDir(), canonicalProjectPath(t.TempDir()), nil)
+	added, err := adder.Add(ctx, c.ProjectAddInput{Path: root.Name(), Mode: "detect"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := c.WorktreeReferenceInput{ProjectID: added.Project.Project.ID, RemoteRef: "refs/remotes/team/upstream/archive/feature/x"}
+	options, err := adder.WorktreeCreateOptions(ctx, input, false)
+	if err != nil || options.SuggestedBranch != "feature/x" {
+		t.Fatalf("remote checkout suggested %q: %v", options.SuggestedBranch, err)
+	}
+	created, err := adder.CreateWorktree(ctx, c.WorktreeCreateInput{ProjectID: input.ProjectID, Name: "Checkout", BaseRef: input.RemoteRef, BranchName: options.SuggestedBranch})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if branch := created.Worktree.Branch; branch == nil || *branch != "feature/x" {
+		t.Fatal("created Worktree on the wrong local branch")
+	}
+	if upstream := strings.TrimSpace(git("-C", created.Worktree.Path, "rev-parse", "--symbolic-full-name", "@{upstream}")); upstream != input.RemoteRef {
+		t.Fatalf("created Worktree tracking %q, want %q", upstream, input.RemoteRef)
+	}
+}
+
 // SSH unbinding must inspect the actual host checkout and retain dirty drafts
 // and active execution blockers even when filesystem-only blockers are ignored.
 // A Worktree Hearth creates holds Chats, Terminals and drafts that only
