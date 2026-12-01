@@ -57,9 +57,6 @@ func buildRelease(root string, r releaseBuild) error {
 	if err != nil {
 		return err
 	}
-	if err := packReleaseRelays(filepath.Join(resources, "relay")); err != nil {
-		return err
-	}
 	repository := os.Getenv("HEARTH_RELEASE_REPOSITORY")
 	if repository == "" {
 		repository = "JonZhang3/hearth"
@@ -131,6 +128,9 @@ func buildRelease(root string, r releaseBuild) error {
 		}
 		config["windows"] = map[string]string{"certificate": cert}
 	}
+	if err := packReleaseRelays(filepath.Join(resources, "relay"), identity); err != nil {
+		return err
+	}
 	for _, name := range []string{"hearth-runtime", "hearth-ssh-askpass"} {
 		path := filepath.Join(bin, executable(name))
 		if err := command(root, "go", "build", "-trimpath", "-ldflags=-s -w", "-o", path, desktopCommandPackage(name)).Run(); err != nil {
@@ -166,7 +166,7 @@ func buildRelease(root string, r releaseBuild) error {
 
 // Package remote executables as data so platform signing does not rewrite the
 // bytes covered by the SSH deployment manifest.
-func packReleaseRelays(dir string) error {
+func packReleaseRelays(dir, identity string) error {
 	var manifest relayManifest
 	path := filepath.Join(dir, "manifest.json")
 	if err := readJSON(path, &manifest); err != nil {
@@ -174,6 +174,18 @@ func packReleaseRelays(dir string) error {
 	}
 	for i, a := range manifest.Artifacts {
 		source := filepath.Join(dir, a.File)
+		// Notarization inspects Mach-O files inside gzip archives. Hash the
+		// signed executable because SSH deployment verifies it after extraction.
+		if a.Platform == "darwin" && identity != "" && identity != "-" {
+			if err := command(dir, "codesign", "--force", "--sign", identity, "--timestamp", "--options", "runtime", source).Run(); err != nil {
+				return err
+			}
+			digest, size, err := fileDigest(source)
+			if err != nil {
+				return err
+			}
+			manifest.Artifacts[i].SHA256, manifest.Artifacts[i].Size = digest, size
+		}
 		if err := gzipRelay(source); err != nil {
 			return err
 		}
