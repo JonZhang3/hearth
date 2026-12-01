@@ -446,7 +446,6 @@ func (d *desktop) chatTimeline(ctx *n.Context, view *chatView, detailsWidth, com
 				bottom = chatProcessGap
 			}
 			surface := n.Column(ctx).FillWidth().MaxWidth(chatColumnMaxWidth).AlignSelf(n.Center).Padding(top, 20, bottom, 20)
-			view.minimap.highlight(ctx, surface, item.id, row.Index, &view.timeline, t.Tokens.Color("accent"))
 			surface.Children(func() {
 				view.markdownRow = row.Index + 1
 				d.renderChatTurnRow(ctx, view, item, footers, func() {

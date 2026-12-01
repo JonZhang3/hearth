@@ -24,8 +24,6 @@ type chatMinimapState struct {
 	skipClick                  string
 	dragging                   bool
 	startX, startY             float32
-	highlightID                string
-	highlightStart             time.Time
 	jumpID                     string
 	jumpFrom                   float64
 	jumpStart                  time.Time
@@ -106,40 +104,6 @@ func chatMinimapPosition(anchors []chatMinimapAnchor, count int, top func(int) f
 	return float32(float64(turn)+(float64(row-first)+fraction)/float64(end-first)) * minimapSlot
 }
 
-func (m *chatMinimapState) highlight(ctx *n.Context, surface n.Element, id string, row int, list *n.ListState, color n.Color) {
-	if m.highlightID != id {
-		return
-	}
-	if m.highlightStart.IsZero() {
-		first, last := list.Visible()
-		if row < first || row > last {
-			return
-		}
-		m.highlightStart = ctx.Now()
-	}
-	start := m.highlightStart
-	const duration = 800 * time.Millisecond
-	if ctx.Now().Sub(start) >= duration {
-		m.highlightID = ""
-		return
-	}
-	reduced := ctx.Preferences().ReduceMotion
-	surface.Draw(func(p *n.Painter, bounds n.Rect) {
-		elapsed := p.Now().Sub(start)
-		if elapsed >= duration {
-			return
-		}
-		alpha := float32(1)
-		if reduced {
-			p.After(duration - elapsed)
-		} else {
-			alpha -= float32(elapsed) / float32(duration)
-			p.AnimationFrameRate(60)
-		}
-		p.Fill(bounds, color.Alpha(alpha), 0)
-	})
-}
-
 func (d *desktop) chatTimelineMinimap(ctx *n.Context, view *chatView, projection *chatTimelineProjection, count int, width, height, detailsWidth float32) {
 	m, list, t, tr := &view.minimap, &view.timeline, d.theme, d.tr
 	const markerInset = 16
@@ -182,7 +146,6 @@ func (d *desktop) chatTimelineMinimap(ctx *n.Context, view *chatView, projection
 			m.jumpID = ""
 		case ctx.Preferences().ReduceMotion || progress >= 1:
 			list.PreserveRowTop(anchors[index].row, 0)
-			m.highlightID, m.highlightStart = m.jumpID, time.Time{}
 			m.jumpID = ""
 			ctx.AnimationFrame()
 		default:
@@ -205,10 +168,10 @@ func (d *desktop) chatTimelineMinimap(ctx *n.Context, view *chatView, projection
 		m.rail.Y = min(railLimit, max(0, min(firstVisible, max(m.rail.Y, firstVisible+minimapSlot-railHeight))))
 	}
 	rail.TrackScroll(&m.rail)
-	selectAnchor := func(index int, flash bool) {
+	selectAnchor := func(index int, animate bool) {
 		view.sendScroll.interrupted = true
-		m.openID, m.highlightID, m.jumpID = "", "", ""
-		if flash {
+		m.openID, m.jumpID = "", ""
+		if animate {
 			m.jumpID, m.jumpFrom, m.jumpStart = anchors[index].id, scrollTop, ctx.Now()
 			ctx.AnimationFrame()
 		} else {
@@ -237,7 +200,7 @@ func (d *desktop) chatTimelineMinimap(ctx *n.Context, view *chatView, projection
 			return false
 		}
 		view.sendScroll.interrupted = true
-		m.openID, m.highlightID, m.jumpID = "", "", ""
+		m.openID, m.jumpID = "", ""
 		scrollToOffset(target)
 		return true
 	}
