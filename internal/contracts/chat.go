@@ -165,6 +165,8 @@ type ChatQueuedMessage struct {
 	Content   string          `json:"content"`
 	Document  json.RawMessage `json:"document,omitempty"`
 	CreatedAt string          `json:"createdAt"`
+	// PastedTextCount is snapshot metadata from the original Composer draft.
+	PastedTextCount int `json:"pastedTextCount,omitempty"`
 }
 type ChatMessageQueue struct {
 	Items  []ChatQueuedMessage `json:"items"`

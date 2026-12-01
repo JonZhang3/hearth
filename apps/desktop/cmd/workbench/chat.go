@@ -136,6 +136,7 @@ type chatView struct {
 	recovering                  bool
 	stopping                    bool
 	queueBusy                   bool
+	queueExpanded               bool
 	focusComposer               bool
 	composing                   bool
 	expanded                    map[string]bool
@@ -236,6 +237,9 @@ func (d *desktop) acceptChatUpdate(view *chatView, event *c.ChatUpdatedEvent) bo
 func (d *desktop) acceptChat(view *chatView, snapshot *c.ChatThreadSnapshot) {
 	if snapshot == nil || view.snapshot != nil && (snapshot.Thread.ID != view.snapshot.Thread.ID || snapshot.SnapshotSequence < view.snapshot.SnapshotSequence) {
 		return
+	}
+	if queue := snapshot.Thread.MessageQueue; queue == nil || len(queue.Items) == 0 {
+		view.queueExpanded = false
 	}
 	if d.notifications.chats != nil {
 		if _, exists := d.notifications.chats.Lookup(snapshot.Thread.ID); !exists {

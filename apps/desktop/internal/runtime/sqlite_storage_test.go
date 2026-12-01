@@ -1270,6 +1270,86 @@ func TestChatQueueEditPreservesNewerDraft(t *testing.T) {
 	}
 }
 
+// Clearing pending messages must preserve the active turn and the user's draft.
+func TestChatQueueClearPreservesActiveTurnAndDraft(t *testing.T) {
+	t.Parallel()
+	storage, _ := sqliteFixture(t)
+	const worktreeID, threadID, turnID = "queue-worktree", "thread", "active-turn"
+	seedSQLiteWorktrees(t, storage, worktreeID)
+	seedSQLiteThread(t, storage, worktreeID, threadID, nil)
+	now := chatNow()
+	active := c.ChatComposerSubmission{CommandID: "active", MessageID: "active-message", ThreadID: threadID, Status: "accepted", Dispatched: true}
+	items := []c.ChatQueuedMessage{
+		{CommandID: "first", MessageID: "first-message", Content: "first", CreatedAt: now},
+		{CommandID: "second", MessageID: "second-message", Content: "second", CreatedAt: now},
+	}
+	draftDocument := json.RawMessage(`{"version":1,"images":[{"id":"draft-image"}]}`)
+	if err := storage.mutateChat(threadID, func(thread *c.ChatThread, write *chatWrite) error {
+		thread.Status = "running"
+		runningTurn := turnID
+		thread.ActiveTurnID = &runningTurn
+		thread.LatestTurn = &c.ChatLatestTurn{TurnID: turnID, State: "running", RequestedAt: now}
+		thread.Draft, thread.DraftDocument, thread.DraftRevision = "unfinished", draftDocument, 7
+		thread.MessageQueue = &c.ChatMessageQueue{Items: items, Paused: true, Reason: "stopped"}
+		thread.ComposerSubmissions = []c.ChatComposerSubmission{active}
+		for _, item := range items {
+			thread.ComposerSubmissions = append(thread.ComposerSubmissions, c.ChatComposerSubmission{
+				CommandID: item.CommandID, MessageID: item.MessageID, ThreadID: threadID, Status: "queued", WasQueued: true,
+			})
+		}
+		write.Messages = []c.ChatMessage{{
+			ID: active.MessageID, ThreadID: threadID, LogicalTurnID: turnID, Ordinal: 1,
+			Role: "user", Stream: "assistant", Status: "pending", Content: "running", CreatedAt: now, UpdatedAt: now,
+		}}
+		thread.MessageCount, thread.NextOrdinal = 1, 2
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	sessions, err := NewSessionSnapshotStore(storage, func(err error) { t.Error(err) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = sessions.Close() }()
+	bus, _ := NewRuntimeEventBus("queue-runtime")
+	service := NewChatService(storage, sessions, bus, nil, NewWorktreeResources())
+	defer service.Close()
+
+	for attempt := range 2 {
+		result, err := service.Handle(context.Background(), c.Request{
+			Method: "chat.queue.action", Params: json.RawMessage(`{"threadId":"thread","action":"clear"}`),
+		})
+		if err != nil {
+			t.Fatalf("clear attempt %d: %v", attempt, err)
+		}
+		snapshot := result.(*c.ChatThreadSnapshot)
+		thread := snapshot.Thread
+		if q := thread.MessageQueue; q != nil && len(q.Items) > 0 {
+			t.Fatal("cleared messages remained queued", q.Items)
+		}
+		if thread.ActiveTurnID == nil || *thread.ActiveTurnID != turnID || thread.Status != "running" ||
+			len(snapshot.Messages) != 1 || snapshot.Messages[0].ID != active.MessageID ||
+			thread.Draft != "unfinished" || thread.DraftRevision != 7 || string(thread.DraftDocument) != string(draftDocument) {
+			t.Fatal("clearing the queue touched the active turn or draft", thread)
+		}
+		storage.mu.Lock()
+		persisted, err := storage.chatThreadLocked(threadID)
+		storage.mu.Unlock()
+		if err != nil {
+			t.Fatal(err)
+		}
+		submissions := persisted.ComposerSubmissions
+		if len(submissions) != 3 || submissions[0].Status != active.Status || !submissions[0].Dispatched {
+			t.Fatal("clearing changed the active submission", submissions)
+		}
+		for _, submission := range submissions[1:] {
+			if submission.Status != "cancelled" || submission.Recovery != "retained" {
+				t.Fatal("a cleared submission did not retain its recovery record", submission)
+			}
+		}
+	}
+}
+
 // A new submission must stay behind a paused queue, even with no active turn.
 func TestChatComposerSendRespectsPausedQueue(t *testing.T) {
 	t.Parallel()
@@ -1291,11 +1371,12 @@ func TestChatComposerSendRespectsPausedQueue(t *testing.T) {
 		t.Fatal(err)
 	}
 	service.dispatchQueuedLocked("thread", false)
-	input := c.ChatSendInput{ThreadID: "thread", MessageID: "second-message", CommandID: "second", Content: "second", CreatedAt: chatNow(), AllowQueue: true}
+	input := c.ChatSendInput{ThreadID: "thread", MessageID: "second-message", CommandID: "second",
+		Content: "second\n\nfirst paste\n\nsecond paste", Document: json.RawMessage(`{"images":[]}`), CreatedAt: chatNow(), AllowQueue: true}
 	input.ComposerDraft = &struct {
 		Text     string          `json:"text"`
 		Document json.RawMessage `json:"document,omitempty"`
-	}{Text: input.Content}
+	}{Text: "second", Document: json.RawMessage(`{"images":[],"pastedTexts":[{"id":"p1","text":"first paste"},{"id":"p2","text":"second paste"}]}`)}
 	ack, err := service.StartTurn(input)
 	if err != nil {
 		t.Fatal(err)
@@ -1306,6 +1387,12 @@ func TestChatComposerSendRespectsPausedQueue(t *testing.T) {
 	queue := ack.Snapshot.Thread.MessageQueue
 	if queue == nil || !queue.Paused || len(queue.Items) != 2 || queue.Items[0].MessageID != first.MessageID || queue.Items[1].MessageID != input.MessageID {
 		t.Fatal("sending changed the order or resumed the paused queue")
+	}
+	if queue.Items[0].PastedTextCount != 0 || queue.Items[1].PastedTextCount != 2 {
+		t.Fatal("queue preview did not identify the pasted blocks in the original draft", queue.Items)
+	}
+	if queued := queue.Items[1]; queued.Content != input.Content || !bytes.Equal(queued.Document, input.Document) {
+		t.Fatal("queue preview changed the Provider input", queued)
 	}
 }
 

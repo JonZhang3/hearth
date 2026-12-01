@@ -1099,8 +1099,20 @@ func (t Translator) ChatQueueAttachments(count int) string {
 func (t Translator) ChatQueueAttachmentsOnly() string {
 	return catalog.Format(t.Locale, "chatQueue.attachmentsOnly", map[string]any{})
 }
+func (t Translator) ChatQueueClear() string {
+	return catalog.Format(t.Locale, "chatQueue.clear", map[string]any{})
+}
+func (t Translator) ChatQueueClearConfirm() string {
+	return catalog.Format(t.Locale, "chatQueue.clearConfirm", map[string]any{})
+}
+func (t Translator) ChatQueueClearDescription() string {
+	return catalog.Format(t.Locale, "chatQueue.clearDescription", map[string]any{})
+}
 func (t Translator) ChatQueueContexts(count int) string {
 	return catalog.Format(t.Locale, "chatQueue.contexts", map[string]any{"count": count})
+}
+func (t Translator) ChatQueueCount(count int) string {
+	return catalog.Format(t.Locale, "chatQueue.count", map[string]any{"count": count})
 }
 func (t Translator) ChatQueueEdit() string {
 	return catalog.Format(t.Locale, "chatQueue.edit", map[string]any{})
@@ -1108,8 +1120,23 @@ func (t Translator) ChatQueueEdit() string {
 func (t Translator) ChatQueueEditUnavailable() string {
 	return catalog.Format(t.Locale, "chatQueue.editUnavailable", map[string]any{})
 }
+func (t Translator) ChatQueueFileMarker() string {
+	return catalog.Format(t.Locale, "chatQueue.fileMarker", map[string]any{})
+}
+func (t Translator) ChatQueueImageMarker() string {
+	return catalog.Format(t.Locale, "chatQueue.imageMarker", map[string]any{})
+}
+func (t Translator) ChatQueueMessageDetails() string {
+	return catalog.Format(t.Locale, "chatQueue.messageDetails", map[string]any{})
+}
+func (t Translator) ChatQueueNext(preview string) string {
+	return catalog.Format(t.Locale, "chatQueue.next", map[string]any{"preview": preview})
+}
 func (t Translator) ChatQueuePause() string {
 	return catalog.Format(t.Locale, "chatQueue.pause", map[string]any{})
+}
+func (t Translator) ChatQueuePaused() string {
+	return catalog.Format(t.Locale, "chatQueue.paused", map[string]any{})
 }
 func (t Translator) ChatQueueReasonsArchived() string {
 	return catalog.Format(t.Locale, "chatQueue.reasons.archived", map[string]any{})

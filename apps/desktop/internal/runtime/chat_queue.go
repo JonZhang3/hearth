@@ -137,10 +137,11 @@ func (service *ChatService) dispatchQueuedLocked(id string, stopped bool) {
 
 func (service *ChatService) queueAction(id, action, messageID string, revision *int64) (*c.ChatThreadSnapshot, error) {
 	queueControl := action == "pause" || action == "resume"
-	if id == "" || !queueControl && action != "remove" && action != "edit" {
+	clearQueue := action == "clear"
+	if id == "" || !queueControl && !clearQueue && action != "remove" && action != "edit" {
 		return nil, errors.New("invalid Chat queue action")
 	}
-	if !queueControl && messageID == "" || action == "edit" && revision == nil {
+	if !queueControl && !clearQueue && messageID == "" || action == "edit" && revision == nil {
 		return nil, errors.New("queue message and draft revision required")
 	}
 	service.mu.Lock()
@@ -155,25 +156,37 @@ func (service *ChatService) queueAction(id, action, messageID string, revision *
 			}
 			return nil
 		}
-		if queue == nil {
-			return sshPromptError("CHAT_QUEUED_MESSAGE_NOT_FOUND", "The queued message is unavailable.")
-		}
-		index := slices.IndexFunc(queue.Items, func(item c.ChatQueuedMessage) bool { return item.MessageID == messageID })
-		if index < 0 {
-			return sshPromptError("CHAT_QUEUED_MESSAGE_NOT_FOUND", "The queued message is unavailable.")
-		}
-		item := queue.Items[index]
-		if action == "edit" {
-			if thread.ComposerBlock != "" || thread.DraftRevision != *revision || hasChatDraftContent(thread.Draft, thread.DraftDocument) {
-				return sshPromptError("CHAT_DRAFT_BUSY", "Send or clear the current draft before editing a queued message.")
+		cancelled := make(map[string]struct{})
+		if clearQueue {
+			if queue == nil || len(queue.Items) == 0 {
+				return nil
 			}
-			thread.Draft = item.Content
-			thread.DraftDocument = item.Document
-			thread.DraftRevision++
+			for _, item := range queue.Items {
+				cancelled[item.CommandID] = struct{}{}
+			}
+			queue.Items = slices.Delete(queue.Items, 0, len(queue.Items))
+		} else {
+			if queue == nil {
+				return sshPromptError("CHAT_QUEUED_MESSAGE_NOT_FOUND", "The queued message is unavailable.")
+			}
+			index := slices.IndexFunc(queue.Items, func(item c.ChatQueuedMessage) bool { return item.MessageID == messageID })
+			if index < 0 {
+				return sshPromptError("CHAT_QUEUED_MESSAGE_NOT_FOUND", "The queued message is unavailable.")
+			}
+			item := queue.Items[index]
+			if action == "edit" {
+				if thread.ComposerBlock != "" || thread.DraftRevision != *revision || hasChatDraftContent(thread.Draft, thread.DraftDocument) {
+					return sshPromptError("CHAT_DRAFT_BUSY", "Send or clear the current draft before editing a queued message.")
+				}
+				thread.Draft = item.Content
+				thread.DraftDocument = item.Document
+				thread.DraftRevision++
+			}
+			cancelled[item.CommandID] = struct{}{}
+			queue.Items = slices.Delete(queue.Items, index, index+1)
 		}
-		queue.Items = slices.Delete(queue.Items, index, index+1)
 		for i := range thread.ComposerSubmissions {
-			if thread.ComposerSubmissions[i].CommandID == item.CommandID {
+			if _, removed := cancelled[thread.ComposerSubmissions[i].CommandID]; removed {
 				thread.ComposerSubmissions[i].Status = "cancelled"
 				thread.ComposerSubmissions[i].Recovery = "retained"
 			}

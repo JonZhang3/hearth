@@ -251,6 +251,34 @@ func (s *SQLiteStorage) UpdateChatDraft(input c.ChatDraftUpdateInput) (*c.ChatTh
 	return saved, err
 }
 
+// The Provider body already includes pasted blocks. Project only their count
+// from the saved draft so the queue can describe them without duplicating text.
+func (s *SQLiteStorage) projectChatQueuePastesLocked(id string, queue *c.ChatMessageQueue) error {
+	rows, err := s.conn.QueryContext(context.Background(), `
+		SELECT message_id, COALESCE(json_array_length(original_json, '$.composerDraft.document.pastedTexts'), 0)
+		FROM chat_composer_submissions
+		WHERE thread_id=? AND json_extract(snapshot_json, '$.status')='queued' AND json_valid(original_json)`, id)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	counts := make(map[string]int)
+	for rows.Next() {
+		var messageID string
+		var count int
+		if err := rows.Scan(&messageID, &count); err != nil {
+			return err
+		}
+		if count > 0 {
+			counts[messageID] = count
+		}
+	}
+	for i := range queue.Items {
+		queue.Items[i].PastedTextCount = counts[queue.Items[i].MessageID]
+	}
+	return rows.Err()
+}
+
 // ReadChatSnapshot uses user-turn boundaries rather than slicing messages in
 // the middle of a logical turn. Each page has a durable event watermark.
 func (s *SQLiteStorage) ReadChatSnapshot(id string, turnLimit int, before *int64) (*c.ChatThreadSnapshot, error) {
@@ -284,6 +312,11 @@ func (s *SQLiteStorage) readChatSnapshotPage(id string, turnLimit int, before *i
 	thread, err := s.chatThreadLocked(id)
 	if err != nil {
 		return nil, err
+	}
+	if queue := thread.MessageQueue; queue != nil && len(queue.Items) != 0 {
+		if err := s.projectChatQueuePastesLocked(id, queue); err != nil {
+			return nil, err
+		}
 	}
 	result := &c.ChatThreadSnapshot{Thread: *thread, Messages: []c.ChatMessage{}, Activities: []c.ChatActivity{}, Agents: []c.ChatAgent{}}
 	if err = s.conn.QueryRowContext(context.Background(), `SELECT EXISTS(SELECT 1 FROM provider_history_imports WHERE thread_id=?)`, id).Scan(&result.ImportedHistory); err != nil {
