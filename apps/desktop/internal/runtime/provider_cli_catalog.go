@@ -180,6 +180,7 @@ func startCatalogCommand(ctx context.Context, binary string, args []string, opti
 }
 
 type piCatalogModel struct {
+	Input          []string                   `json:"input"`
 	ID             string                     `json:"id"`
 	Name           string                     `json:"name"`
 	Provider       string                     `json:"provider"`
@@ -251,6 +252,10 @@ func readPiCatalog(parent context.Context, config c.ProviderInstanceConfig, opti
 			ID: item.Provider + "/" + item.ID, Name: item.Name, Provider: &item.Provider,
 			IsDefault: defaultModel, Reasoning: &reasoning, ReasoningEfforts: efforts,
 			ServiceTiers: []string{}, Availability: "available",
+		}
+		if item.Input != nil {
+			images := slices.Contains(item.Input, "image")
+			model.SupportsImages = &images
 		}
 		if model.Name == "" {
 			model.Name = item.ID
@@ -344,11 +349,12 @@ func readOpenCodeCatalog(parent context.Context, config c.ProviderInstanceConfig
 			ID     string
 			Name   string
 			Models map[string]struct {
-				Name      string
-				Family    string
-				Reasoning bool
-				Limit     struct{ Context float64 }
-				Variants  map[string]struct{ Disabled bool }
+				Name       string
+				Modalities struct{ Input []string }
+				Family     string
+				Reasoning  bool
+				Limit      struct{ Context float64 }
+				Variants   map[string]struct{ Disabled bool }
 			}
 		}
 	}
@@ -392,6 +398,10 @@ func readOpenCodeCatalog(parent context.Context, config c.ProviderInstanceConfig
 				return strings.Compare(a, b)
 			})
 			model := c.ProviderModel{ID: provider.ID + "/" + id, Name: name, Description: &description, Provider: &provider.ID, Reasoning: &item.Reasoning, ReasoningEfforts: []string{}, ServiceTiers: []string{}, VariantOptions: variants, Availability: "available"}
+			if item.Modalities.Input != nil {
+				images := slices.Contains(item.Modalities.Input, "image")
+				model.SupportsImages = &images
+			}
 			if item.Limit.Context > 0 {
 				model.ContextWindowTokens = &item.Limit.Context
 			}

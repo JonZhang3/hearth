@@ -55,6 +55,7 @@ type composerAttachmentStrip struct {
 	Images, Files              []c.ChatAttachment
 	PastedTexts                []composerPaste
 	Contexts                   []c.ChatFileContext
+	annotationGroup            *annotationAttachmentGroup
 	historyFiles               []c.HistoryFileRequest
 	historyNames               []string
 	historyMessage             string
@@ -89,6 +90,10 @@ type composerDraftPresentation struct {
 	editorDocument          json.RawMessage
 }
 
+func (p composerDraftPresentation) hasSendableContent() bool {
+	return strings.TrimSpace(p.snapshot.Text) != "" || p.strip.hasContext || p.strip.hasAttachments
+}
+
 func (view *chatView) presentedDraft() composerDraftPresentation {
 	snapshot := view.draft.ViewSnapshot()
 	p := &view.presentation
@@ -96,6 +101,7 @@ func (view *chatView) presentedDraft() composerDraftPresentation {
 	if changed {
 		p.owner = view.draft
 		p.strip = parseAttachmentStrip(snapshot.Text, snapshot.Document)
+		p.strip.annotationGroup = groupAnnotationAttachments(p.strip)
 		p.editorDocument = snapshot.Document
 		if len(p.strip.PastedTexts) != 0 {
 			p.editorDocument = withComposerPastes(snapshot.Document, nil)
@@ -106,19 +112,19 @@ func (view *chatView) presentedDraft() composerDraftPresentation {
 			}
 		}
 		p.worktreeBound = core.ChatDraftWorktreeBound(p.editorDocument)
-	} else if p.strip.hasContext && p.snapshot.Text != snapshot.Text {
+	} else if p.strip.hasContext && p.snapshot.Text != snapshot.Text && (strings.Contains(snapshot.Text, "@") || strings.Contains(p.snapshot.Text, "@")) {
 		// Inline ranges (including legacy inferred ranges) depend on the text.
-		p.strip.Contexts = parseAttachmentStrip(snapshot.Text, p.editorDocument).Contexts
+		contexts := parseAttachmentStrip(snapshot.Text, p.editorDocument).Contexts
+		if !slices.EqualFunc(p.strip.Contexts, contexts, func(a, b c.ChatFileContext) bool { return a.ID == b.ID }) {
+			p.strip.Contexts = contexts
+			p.strip.annotationGroup = groupAnnotationAttachments(p.strip)
+		}
 	}
 	if changed || p.snapshot.Text != snapshot.Text {
 		p.foldText = core.ChatMessageTooLong(snapshot.Text) && len(p.strip.PastedTexts) == 0 && len(core.ReadChatDocument(snapshot.Text, p.editorDocument).Inline) == 0
 	}
 	p.snapshot = snapshot
 	return view.presentation
-}
-
-func (d *desktop) chatAttachments(ctx *n.Context, view *chatView, thread, content string, raw json.RawMessage, draft, editable bool, fallback ...string) {
-	d.renderChatAttachments(ctx, view, thread, parseAttachmentStrip(content, raw), draft, editable, fallback...)
 }
 
 // Imported Codex rows created before image references were recorded still carry
@@ -143,7 +149,21 @@ func (d *desktop) chatUserAttachments(ctx *n.Context, view *chatView, message c.
 		}
 	}
 	doc.historyMessage = message.ID
-	d.renderChatAttachments(ctx, view, message.ThreadID, doc, false, false, fallback...)
+	group := groupAnnotationAttachments(doc)
+	if group != nil {
+		doc.Contexts, doc.Images = group.otherContexts, group.otherImages
+		// An image represented by a marked preview needs no second attachment card.
+		for _, image := range group.images {
+			if image.Name != "" && !slices.ContainsFunc(doc.Images, func(other c.ChatAttachment) bool { return other.Name == image.Name }) {
+				fallback = slices.DeleteFunc(slices.Clone(fallback), func(name string) bool { return name == image.Name })
+				doc.historyNames = slices.DeleteFunc(slices.Clone(doc.historyNames), func(name string) bool { return name == image.Name })
+			}
+		}
+	}
+	d.renderChatAttachments(ctx.Key("ordinary-attachments"), view, message.ThreadID, doc, false, false, fallback...)
+	if group != nil {
+		d.sentAnnotations(ctx.Key("annotations"), view, message, group)
+	}
 }
 
 // Imported assistant replies may consist entirely of owned image attachments.
@@ -160,13 +180,11 @@ func (d *desktop) chatAssistantImages(ctx *n.Context, view *chatView, message c.
 }
 
 func (d *desktop) renderChatAttachments(ctx *n.Context, view *chatView, thread string, doc composerAttachmentStrip, draft, editable bool, fallback ...string) {
-	known := map[string]bool{}
-	annotationImages := map[string]bool{}
-	for _, item := range doc.Contexts {
-		if a := item.BrowserAnnotation; a != nil && a.ImageID != "" {
-			annotationImages[a.ImageID] = true
-		}
+	group := doc.annotationGroup
+	if group != nil {
+		doc.Images, doc.Contexts = group.otherImages, group.otherContexts
 	}
+	known := map[string]bool{}
 	for _, f := range doc.historyFiles {
 		known[f.Name] = true
 	}
@@ -187,6 +205,9 @@ func (d *desktop) renderChatAttachments(ctx *n.Context, view *chatView, thread s
 		}
 	}
 	otherCards := len(doc.Files) + len(doc.Contexts) + len(names) + len(doc.PastedTexts) + len(doc.historyNames) + len(doc.historyFiles)
+	if group != nil {
+		otherCards++
+	}
 	if otherCards+len(doc.Images) == 0 {
 		return
 	}
@@ -223,12 +244,9 @@ func (d *desktop) renderChatAttachments(ctx *n.Context, view *chatView, thread s
 				var data []byte
 				err := d.client.Request(ctx, "chat.history.readCodexImage", input, &data)
 				return data, err
-			}, nil)
+			}, nil, false)
 		}
 		for _, item := range doc.Images {
-			if annotationImages[item.ID] {
-				continue
-			}
 			if d.chatAttachmentImage(ctx.Key(item.ID), view, thread, item, draft, func(card n.Element) {
 				if editable {
 					d.chatAttachmentRemove(ctx, view, card, "images", item.ID, item.Name)
@@ -240,103 +258,14 @@ func (d *desktop) renderChatAttachments(ctx *n.Context, view *chatView, thread s
 		for _, item := range doc.Files {
 			d.chatAttachmentFile(ctx.Key(item.ID), view, item, draft, editable)
 		}
+		if group != nil {
+			d.annotationChip(ctx.Key(thread), view, thread, group, editable, nil)
+		}
 		for _, item := range doc.Contexts {
-			if item.BrowserAnnotation != nil {
-				d.chatAnnotationAttachment(ctx.Key(item.ID), view, thread, item, doc.Images, draft, editable)
-			} else {
-				d.chatAttachmentContext(ctx.Key(item.ID), view, item, draft, editable)
-			}
+			d.chatAttachmentContext(ctx.Key(item.ID), view, item, draft, editable)
 		}
 		strip.Hidden(draft && !visible)
 	})
-}
-
-func (d *desktop) chatAnnotationAttachment(ctx *n.Context, view *chatView, thread string, item c.ChatFileContext, images []c.ChatAttachment, draft, editable bool) {
-	t, tr := d.theme, d.tr
-	a := item.BrowserAnnotation
-	card := n.Row(ctx).Gap(8).Padding(8).AlignItems(n.Center).MaxWidth(364).Radius(u.RadiusLG).
-		Background(t.Tokens.Color("well")).Border(1, t.Tokens.Color("edge"))
-	type editorState struct {
-		open    bool
-		comment string
-		dialog  u.DialogState
-	}
-	state := n.Local(card, "annotation-edit", func() editorState { return editorState{} })
-	card.Children(func() {
-		for _, image := range images {
-			if image.ID == a.ImageID {
-				d.chatAttachmentImage(ctx.Key(image.ID), view, thread, image, draft, func(n.Element) {})
-				break
-			}
-		}
-		n.Column(ctx).Gap(2).MinWidth(0).Children(func() {
-			n.Text(ctx, a.TargetLabel).Font(t.UIMonospaceFont).SingleLine()
-			if a.Comment != "" {
-				comment := n.Text(ctx, a.Comment).SingleLine().TextColor(t.Tokens.Color("muted-foreground"))
-				if !draft {
-					t.TooltipIfTruncated(ctx, comment, comment, a.Comment)
-				}
-			}
-		})
-		if editable {
-			if t.Button(ctx, u.ButtonOptions{Label: tr.ChatComposerEditAnnotation(), Variant: u.ButtonGhost, Size: "icon-xs",
-				Children: func() { n.Icon(ctx, icons.Get("Edit02Icon", false)).Size(14, 14) }}).Clicked() {
-				state.open, state.comment = true, a.Comment
-			}
-			d.chatAttachmentRemove(ctx, view, card, "contexts", item.ID, item.Label)
-		}
-	})
-	editing := view.messageEdit.rendering
-	t.DialogContent(ctx, &state.dialog, &state.open, u.DialogOptions{
-		Title: tr.ChatComposerEditAnnotation(), CloseLabel: tr.ChatComposerCancelAnnotationEdit(),
-	}, func(n.Element) {
-		t.Textarea(ctx.Key("comment"), &state.comment, u.FieldOptions{Label: tr.ChatComposerEditAnnotation()}).
-			FillWidth().Lines(3, 9).MaxLength(16384).AutoFocus()
-		if t.Button(ctx, u.ButtonOptions{Label: tr.ChatComposerSaveAnnotationEdit(), Size: "sm"}).Clicked() {
-			d.updateChatAnnotation(view, editing, item.ID, state.comment)
-			state.open = false
-		}
-	})
-}
-
-func (d *desktop) updateChatAnnotation(view *chatView, editing bool, id, comment string) {
-	raw := view.draft.Snapshot().Document
-	if editing {
-		raw = view.messageEdit.draft.Document
-	}
-	fields := composerAttachmentDocument(raw)
-	var contexts []map[string]json.RawMessage
-	if json.Unmarshal(fields["contexts"], &contexts) != nil {
-		return
-	}
-	for _, item := range contexts {
-		var key string
-		_ = json.Unmarshal(item["id"], &key)
-		var annotation map[string]json.RawMessage
-		if key != id || json.Unmarshal(item["browserAnnotation"], &annotation) != nil || annotation == nil {
-			continue
-		}
-		comment = strings.TrimSpace(strings.Map(func(r rune) rune {
-			if r < 32 && r != '\n' || r == 127 {
-				return -1
-			}
-			return r
-		}, comment))
-		var base string
-		_ = json.Unmarshal(annotation["baseText"], &base)
-		annotation["comment"], _ = json.Marshal(comment)
-		item["browserAnnotation"], _ = json.Marshal(annotation)
-		item["text"], _ = json.Marshal(strings.TrimSuffix("Feedback: "+comment+"\n"+base, "\n"))
-		fields["contexts"], _ = json.Marshal(contexts)
-		raw, _ = json.Marshal(fields)
-		if editing {
-			view.messageEdit.draft.Document = raw
-			d.saveMessageEdit(view, false)
-		} else {
-			d.saveComposerDocument(view, view.input, raw)
-		}
-		return
-	}
 }
 
 func (d *desktop) chatAttachmentFile(ctx *n.Context, view *chatView, item c.ChatAttachment, draft, editable bool) {
@@ -427,9 +356,12 @@ func (d *desktop) chatAttachmentRemove(ctx *n.Context, view *chatView, card n.El
 		button.Absolute().Top(4).Right(4).HitTest(func(float32, float32, n.Rect) bool { return target > 0 }).
 			Opacity(button.AnimateTo("remove", target, n.Animation{Duration: 150 * time.Millisecond}))
 	}
-	if !button.Clicked() {
-		return
+	if button.Clicked() {
+		d.removeChatAttachment(view, key, id)
 	}
+}
+
+func (d *desktop) removeChatAttachment(view *chatView, key, id string) {
 	editing := view.messageEdit.draft.MessageID != "" && view.messageEdit.rendering
 	var rawDocument json.RawMessage
 	if editing {
@@ -437,10 +369,25 @@ func (d *desktop) chatAttachmentRemove(ctx *n.Context, view *chatView, card n.El
 	} else {
 		rawDocument = view.draft.Snapshot().Document
 	}
+	raw := withoutComposerAttachment(rawDocument, key, id)
+	if raw == nil {
+		return
+	}
+	if editing {
+		view.messageEdit.draft.Document = raw
+		d.saveMessageEdit(view, false)
+		return
+	}
+	view.draft.Set(view.input, raw)
+	view.focusComposer = true
+	d.flushChat(view)
+}
+
+func withoutComposerAttachment(rawDocument json.RawMessage, key, id string) json.RawMessage {
 	doc := composerAttachmentDocument(rawDocument)
 	var entries []json.RawMessage
 	if json.Unmarshal(doc[key], &entries) != nil {
-		return
+		return nil
 	}
 	kept := make([]json.RawMessage, 0, len(entries))
 	annotationImage := ""
@@ -456,7 +403,7 @@ func (d *desktop) chatAttachmentRemove(ctx *n.Context, view *chatView, card n.El
 		}
 	}
 	if len(kept) == len(entries) {
-		return
+		return nil
 	}
 	doc[key], _ = json.Marshal(kept)
 	if annotationImage != "" {
@@ -475,14 +422,7 @@ func (d *desktop) chatAttachmentRemove(ctx *n.Context, view *chatView, card n.El
 		}
 	}
 	raw, _ := json.Marshal(doc)
-	if editing {
-		view.messageEdit.draft.Document = raw
-		d.saveMessageEdit(view, false)
-		return
-	}
-	view.draft.Set(view.input, raw)
-	view.focusComposer = true
-	d.flushChat(view)
+	return raw
 }
 
 func (d *desktop) readChatAttachmentImage(worktree, thread string, item c.ChatAttachment) ([]byte, error) {
@@ -495,11 +435,11 @@ func (d *desktop) readChatAttachmentImage(worktree, thread string, item c.ChatAt
 
 func (d *desktop) chatAttachmentImage(ctx *n.Context, view *chatView, thread string, item c.ChatAttachment, draft bool, decoration func(n.Element)) bool {
 	worktree := view.worktreeID
-	return d.chatPreviewImage(ctx, view, item, draft, func() ([]byte, error) { return d.readChatAttachmentImage(worktree, thread, item) }, decoration)
+	return d.chatPreviewImage(ctx, view, item, draft, func() ([]byte, error) { return d.readChatAttachmentImage(worktree, thread, item) }, decoration, false)
 }
 
 // chatPreviewImage reports whether the card participates in the attachment strip.
-func (d *desktop) chatPreviewImage(ctx *n.Context, view *chatView, item c.ChatAttachment, draft bool, load func() ([]byte, error), decoration func(n.Element)) bool {
+func (d *desktop) chatPreviewImage(ctx *n.Context, view *chatView, item c.ChatAttachment, draft bool, load func() ([]byte, error), decoration func(n.Element), passive bool) bool {
 	t := d.theme
 	card := n.Box(ctx).Size(48, 48).Shrink(0)
 	type preview struct {
@@ -544,6 +484,13 @@ func (d *desktop) chatPreviewImage(ctx *n.Context, view *chatView, item c.ChatAt
 		card.Size(width, 64)
 	}
 	card.Children(func() {
+		if passive {
+			card.Size(38, 32).Radius(u.RadiusLG).Clip().Background(t.Tokens.Color("well"))
+			if state.image != nil {
+				n.Image(ctx, state.image).Fill().Fit(n.Cover).AccessHidden(true)
+			}
+			return
+		}
 		frame := t.ButtonBase(ctx, state.image == nil).Label(item.Name).DimDisabled(false).
 			Fill().Center().Radius(u.RadiusLG).Clip().Border(1, t.Tokens.Color("edge")).Background(t.Tokens.Color("well"))
 		frame.Children(func() {

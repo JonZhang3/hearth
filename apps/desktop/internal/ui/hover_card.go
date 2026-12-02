@@ -142,7 +142,11 @@ func (t *Theme) HoverCardContent(ctx *n.Context, anchor n.Element, o HoverCardOp
 		}
 		panel.AttachTo(anchor, at, self).MarginStart(offset)
 	case SheetTop:
-		panel.AttachTo(anchor, n.AnchorTop, n.AnchorBottom).Margin(0, 0, offset, 0)
+		at, self := n.AnchorTop, n.AnchorBottom
+		if o.AlignStart {
+			at, self = n.AnchorTopLeft, n.AnchorBottomLeft
+		}
+		panel.AttachTo(anchor, at, self).Margin(0, 0, offset, 0)
 	default:
 		panel.AttachTo(anchor, n.AnchorBottom, n.AnchorTop).Margin(offset, 0, 0, 0)
 	}

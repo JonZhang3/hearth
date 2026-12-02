@@ -23,6 +23,10 @@ func ParseProviderModel(data []byte) (*ProviderModel, error) {
 		o.defaultValue(key, value)
 	}
 	model := &ProviderModel{ID: o.text("id", 1, -1), Name: o.text("name", 1, -1), Description: o.optionalText("description", 0, -1), Provider: o.optionalText("provider", 0, -1), IsDefault: o.boolean("isDefault"), ReasoningEfforts: o.stringArray("reasoningEfforts", -1, 1, -1), SupportsAutoReasoning: o.boolean("supportsAutoReasoning"), ServiceTiers: o.stringArray("serviceTiers", -1, 1, -1), Availability: o.oneOf("availability", "available", "unavailable", "unknown")}
+	if _, exists := o.fields["supportsImages"]; exists {
+		value := o.boolean("supportsImages")
+		model.SupportsImages = &value
+	}
 	if _, exists := o.fields["reasoning"]; exists {
 		value := o.boolean("reasoning")
 		model.Reasoning = &value

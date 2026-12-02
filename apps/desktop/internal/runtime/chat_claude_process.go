@@ -125,6 +125,9 @@ func (service *ChatService) startClaudeProcess(ctx context.Context, thread c.Cha
 	if thread.IsSideChat() {
 		args = append(args, "--restricted", "--strict-mcp-config", "--disable-slash-commands", "--settings", `{"disableAllHooks":true}`, "--tools", "Read,Glob,Grep", "--disallowedTools", "Write,Edit,NotebookEdit,Bash,PowerShell,Agent,Task,Workflow,Skill,EnterPlanMode,ExitPlanMode,EnterWorktree,ExitWorktree,ScheduleWakeup")
 	}
+	if launch.browserPolicy != "" {
+		args = append(args, "--append-system-prompt", launch.browserPolicy)
+	}
 	args = append(args, resumeArgs...)
 	base, err := service.startLineProcess(thread, config, cwd, env, args, launch)
 	if err != nil {

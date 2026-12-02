@@ -43,6 +43,7 @@ type portableEngine struct {
 	drained  func()
 	dead     bool
 	root     string
+	language Language
 	done     chan struct{}
 	writer   *sync.Cond
 	queue    []wireCommand
@@ -58,6 +59,7 @@ type portablePage struct {
 	popupX, popupY int
 	width, height  int
 	focused        bool
+	marker         automationMarker
 	paintScheduled bool
 	lastPaint      time.Time
 	closed         bool
@@ -94,6 +96,7 @@ const (
 	typeText
 	editCommand
 	setViewFocus
+	setBrowserLanguage
 )
 const (
 	paintView = iota + 100
@@ -103,8 +106,8 @@ const (
 	hidePopup
 )
 
-func start(root string) (Engine, error) {
-	e := &portableEngine{pages: map[int]*portablePage{}, root: root}
+func start(root string, language Language) (Engine, error) {
+	e := &portableEngine{pages: map[int]*portablePage{}, root: root, language: language}
 	if err := e.launch(); err != nil {
 		return nil, err
 	}
@@ -118,7 +121,12 @@ func (e *portableEngine) launch() error {
 	}
 	cmd := exec.Command(path)
 	cmd.Dir = filepath.Dir(path)
-	cmd.Env = append(os.Environ(), "HEARTH_CEF_CACHE="+e.root, "HEARTH_CEF_INSTANCE="+uuid.NewString())
+	cmd.Env = append(os.Environ(), "HEARTH_CEF_CACHE="+e.root, "HEARTH_CEF_INSTANCE="+uuid.NewString(),
+		"HEARTH_CEF_LOCALE="+e.language.Locale, "HEARTH_CEF_ACCEPT_LANGUAGES="+e.language.AcceptLanguages)
+	if runtime.GOOS == "linux" {
+		// CEF reads LANGUAGE before LC_ALL and LANG. Limit the override to its helper.
+		cmd.Env = append(cmd.Env, "LANGUAGE="+e.language.unixLocale())
+	}
 	cmd.Stderr = os.Stderr
 	in, err := cmd.StdinPipe()
 	if err != nil {
@@ -138,6 +146,7 @@ func (e *portableEngine) launch() error {
 	e.writer = sync.NewCond(new(sync.Mutex))
 	e.done = make(chan struct{})
 	go e.write(in)
+	e.SetLanguage(e.language)
 	go func() {
 		e.read(out)
 		// Malformed output or a broken pipe ends this host's ownership.
@@ -216,7 +225,11 @@ func (e *portableEngine) read(r io.Reader) {
 		if pixels && (a < 1 || b < 1 || a > 8192 || b > 8192 || a*b*4 != size) {
 			return
 		}
-		if !pixels && size > 1<<20 {
+		limit := 1 << 20
+		if kind == int(AutomationReply) {
+			limit = 14 << 20
+		}
+		if !pixels && size > limit {
 			return
 		}
 		data := make([]byte, size)
@@ -281,6 +294,10 @@ func (e *portableEngine) Open(w *mygo.Window, profile, url string, notify func(E
 	e.send(wireCommand{ID: p.id, Op: openPage, Profile: profile, Text: url})
 	return &Page{content: p.view, RestoreHostFocus: func() { w.Focus() }, send: func(op Command, value string, n float64) {
 		if !p.closed {
+			if op == AutomationMarker {
+				p.updateAutomationMarker(value)
+				return
+			}
 			e.send(wireCommand{ID: p.id, Op: int(op), Text: value, Number: n})
 		}
 	}, close: func() {
@@ -323,6 +340,13 @@ func (e *portableEngine) ReleasePrivateProfile(profile string) {
 	e.send(wireCommand{Op: releaseProfile, Profile: profile})
 }
 
+func (e *portableEngine) SetLanguage(language Language) {
+	e.language = language
+	if !e.dead && !e.stopping {
+		e.send(wireCommand{Op: setBrowserLanguage, Text: language.payload()})
+	}
+}
+
 // The first paint after an idle period wakes the window. While Chromium
 // is animating, subsequent frames repaint the bitmap without rebuilding
 // the entire desktop view. The painter stops scheduling once frames cease.
@@ -361,6 +385,7 @@ func (p *portablePage) view(ctx *n.Context) n.Element {
 			pw, ph := p.popup.Size()
 			painter.Image(p.popup, n.Rect{X: r.X + float32(p.popupX), Y: r.Y + float32(p.popupY), W: float32(pw), H: float32(ph)}, n.FillBox)
 		}
+		p.marker.paint(painter, r)
 	})
 }
 func (p *portablePage) input(ev n.InputEvent) bool {
@@ -417,4 +442,49 @@ func virtualKey(k n.Key) int {
 		return int(k-n.KeyF1) + 112
 	}
 	return map[n.Key]int{n.KeyEnter: 13, n.KeyBackspace: 8, n.KeyTab: 9, n.KeyEscape: 27, n.KeySpace: 32, n.KeyDelete: 46, n.KeyInsert: 45, n.KeyHome: 36, n.KeyEnd: 35, n.KeyPageUp: 33, n.KeyPageDown: 34, n.KeyLeft: 37, n.KeyUp: 38, n.KeyRight: 39, n.KeyDown: 40}[k]
+}
+
+type automationMarker struct {
+	X, Y, W, H           float32
+	R, G, B              uint8
+	Typing, ReduceMotion bool
+	created              time.Time
+}
+
+func (p *portablePage) updateAutomationMarker(value string) {
+	active := !p.marker.created.IsZero()
+	p.marker = automationMarker{}
+	if value != "" && json.Unmarshal([]byte(value), &p.marker) == nil {
+		p.marker.created = time.Now()
+		active = true
+	}
+	if active {
+		p.window.Invalidate()
+	}
+}
+
+func (m automationMarker) paint(p *n.Painter, bounds n.Rect) {
+	if m.created.IsZero() {
+		return
+	}
+	const duration = 450 * time.Millisecond
+	elapsed := time.Since(m.created)
+	if elapsed >= duration {
+		return
+	}
+	alpha := uint8(255)
+	if m.ReduceMotion {
+		p.After(duration - elapsed)
+	} else {
+		p.After(time.Second / 60)
+		alpha = uint8(255 * (1 - float32(elapsed)/float32(duration)))
+	}
+	x, y := bounds.X+m.X, bounds.Y+m.Y
+	color := n.Color{R: m.R, G: m.G, B: m.B, A: alpha}
+	if m.Typing {
+		p.Stroke(n.Rect{X: x - m.W/2, Y: y - m.H/2, W: m.W, H: m.H}, color, 4, 2)
+	} else {
+		p.Stroke(n.Rect{X: x - 12, Y: y - 12, W: 24, H: 24}, color, 12, 2)
+	}
+	p.Fill(n.Rect{X: x - 4, Y: y - 4, W: 8, H: 8}, color, 4)
 }

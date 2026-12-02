@@ -8,7 +8,7 @@ import (
 	n "github.com/egoist/mygo/ui"
 )
 
-// findBarAction is what the user asked a content find bar to do this frame.
+// findBarAction is what the user asked the Terminal find bar to do this frame.
 type findBarAction int
 
 const (
@@ -18,10 +18,8 @@ const (
 	findClose
 )
 
-// contentFindBar is the original ContentFindBar shared by Browser and
-// Terminal: each surface owns its search engine. update runs once the query
-// field exists, so it can wait out an input method's composition, and
-// returns the match counter text and whether stepping is unavailable.
+// contentFindBar lets the Terminal update its search after the query field
+// exists so it can wait out an input method's composition.
 func (d *desktop) contentFindBar(ctx *n.Context, key string, query *string, focus *bool, update func(input n.Element) (count string, disabled bool)) findBarAction {
 	t, tr := d.theme, d.tr
 	panel := n.Row(ctx.Key(key)).Absolute().Top(8).Right(8).Width(448).MaxWidthPercent(98).ZIndex(30).

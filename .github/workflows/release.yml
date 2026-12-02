@@ -104,7 +104,7 @@ jobs:
             macOS)
               app="$RUNNER_TEMP/cef-smoke/Hearth.app"
               ditto "$stage/Hearth.app" "$app"
-              # Give the disposable probe its own CEF Keychain service.
+              # Give the disposable probe its own application identity.
               /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier dev.ifhearth.cef-smoke.$GITHUB_RUN_ID.$GITHUB_RUN_ATTEMPT" "$app/Contents/Info.plist"
               main=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")
               go build -tags hearth_cef_smoke -o "$app/Contents/MacOS/$main" "$probe"

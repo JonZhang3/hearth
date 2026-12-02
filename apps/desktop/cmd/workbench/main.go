@@ -205,7 +205,14 @@ func main() {
 		}
 		*runtimePath = filepath.Join(filepath.Dir(exe), "hearth-runtime")
 	}
-	client, err := runtimeclient.StartSupervisedWithMcpHost(*runtimePath, platform.NewMcpVault(*root, mygo.Shell.OpenExternal), "--data-root", *root, "--work-root", *workRoot, "--desktop-pid", fmt.Sprint(os.Getpid()))
+	var readyBrowserHost atomic.Pointer[desktop]
+	defer readyBrowserHost.Store(nil)
+	client, err := runtimeclient.StartSupervisedWithHosts(*runtimePath, platform.NewMcpVault(*root, mygo.Shell.OpenExternal), func(ctx context.Context, request c.BrowserAgentRequest) c.BrowserAgentResult {
+		if d := readyBrowserHost.Load(); d != nil {
+			return d.callBrowserAgent(ctx, request)
+		}
+		return c.BrowserAgentResult{Error: "Browser is unavailable"}
+	}, "--data-root", *root, "--work-root", *workRoot, "--desktop-pid", fmt.Sprint(os.Getpid()))
 	if err != nil {
 		if title, message := runtimeStartupNotice(err); title != "" {
 			showStartupNotice(title, message, *root)
@@ -269,6 +276,7 @@ func main() {
 	defer client.OnRuntimeRecovered(func() {
 		mygo.RunOnMain(func() {
 			d.runtimeRecoveryPending = true
+			d.resetBrowserAgents()
 			d.resetResourceUsage()
 			d.providerUsage.loaded, d.providerUsage.lastOpenRefresh, d.providerUsage.values = false, time.Time{}, nil
 			d.settings.providers.accounts.values, d.settings.providers.accounts.err = nil, nil
@@ -293,6 +301,7 @@ func main() {
 		})
 		d.setToastWindow(d.window)
 		d.mountBrowser(filepath.Join(*root, "browser"))
+		readyBrowserHost.Store(d)
 		d.mountResourceUsage()
 		d.mountHostActivity(*root)
 		d.mountApplicationUpdates(*root)

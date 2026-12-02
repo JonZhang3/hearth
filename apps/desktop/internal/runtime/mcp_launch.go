@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"maps"
 	"net/url"
 	"os"
@@ -30,14 +31,16 @@ type mcpLaunch struct {
 	codex         []string
 	// codexConfig holds the same overrides as codex, keyed for a thread's
 	// config in a shared app-server.
-	codexConfig map[string]any
-	cleanup     func()
-	expected    map[string]mcpLaunchEndpoint
+	codexConfig   map[string]any
+	cleanup       func()
+	expected      map[string]mcpLaunchEndpoint
+	browserPolicy string
 }
 
 type mcpLaunchEndpoint struct {
-	address string
-	enabled bool
+	address      string
+	enabled      bool
+	browserTools map[string]bool
 }
 
 // verifyCodexThread checks that a thread in a shared app-server sees the MCP
@@ -51,6 +54,7 @@ func (launch mcpLaunch) verifyCodexThread(ctx context.Context, client *codex.Cli
 				Name          string
 				HTTPOrigin    *string `json:"httpOrigin"`
 				RuntimeStatus *string `json:"runtimeStatus"`
+				Tools         map[string]json.RawMessage
 			}
 		}
 		if err := client.Request(ctx, "mcpServerStatus/list", map[string]string{"threadId": thread, "serverName": alias, "detail": "toolsAndAuthOnly"}, &page); err != nil {
@@ -72,12 +76,28 @@ func (launch mcpLaunch) verifyCodexThread(ctx context.Context, client *codex.Cli
 					return mcpError("MCP_INTERFACE_UNAVAILABLE")
 				}
 			}
+			// The browser catalog is optional. An incomplete catalog should
+			// not block Chat or weaken verification of the server's origin.
+			if missing := missingBrowserTools(expected.browserTools, row.Tools); len(missing) != 0 {
+				log.Printf("Hearth Browser unavailable for Codex thread %s: missing tools %s", thread, strings.Join(missing, ", "))
+			}
 		}
 		if !found {
 			return mcpError("MCP_INTERFACE_UNAVAILABLE")
 		}
 	}
 	return nil
+}
+
+func missingBrowserTools(expected map[string]bool, tools map[string]json.RawMessage) []string {
+	var missing []string
+	for name := range expected {
+		if _, ok := tools[name]; !ok {
+			missing = append(missing, name)
+		}
+	}
+	slices.Sort(missing)
+	return missing
 }
 
 func (launch mcpLaunch) verifyEndpoints(servers mcpEntries) error {
@@ -195,7 +215,7 @@ func (s *McpSettings) prepareLaunchWithReservedNames(parent context.Context, cfg
 				launch.expected[item.name] = mcpLaunchEndpoint{}
 			}
 			enabled := record.Providers[cfg.InstanceID]
-			launch.expected[item.alias] = mcpLaunchEndpoint{item.address, enabled}
+			launch.expected[item.alias] = mcpLaunchEndpoint{address: item.address, enabled: enabled}
 			launch.codex = append(launch.codex, fmt.Sprintf("mcp_servers.%s={enabled=%t,url=%s,http_headers={Authorization=%s}}",
 				item.alias, enabled, mcpJSON(item.address), mcpJSON("Bearer "+item.secret)))
 			launch.codexConfig["mcp_servers."+item.alias] = map[string]any{"enabled": enabled, "url": item.address, "http_headers": map[string]string{"Authorization": "Bearer " + item.secret}}
@@ -245,7 +265,7 @@ func (s *McpSettings) prepareLaunchWithReservedNames(parent context.Context, cfg
 			if names[item.name] {
 				launch.expected[item.name] = mcpLaunchEndpoint{}
 			}
-			launch.expected[item.alias] = mcpLaunchEndpoint{item.address, record.Providers[cfg.InstanceID]}
+			launch.expected[item.alias] = mcpLaunchEndpoint{address: item.address, enabled: record.Providers[cfg.InstanceID]}
 			servers[item.alias] = map[string]any{"type": "remote", "url": item.address, "headers": mcpSessionHeaders(item), "oauth": false, "enabled": record.Providers[cfg.InstanceID]}
 		}
 		existing["mcp"] = servers

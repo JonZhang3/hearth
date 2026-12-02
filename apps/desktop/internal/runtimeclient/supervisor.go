@@ -123,6 +123,13 @@ func StartSupervisedWithMcpHost(executable string, host func(string, string) (st
 	}, runtimeReadinessTimeout)
 }
 
+// StartSupervisedWithHosts gives the Runtime independent private host channels.
+func StartSupervisedWithHosts(executable string, vault func(string, string) (string, error), browser c.BrowserAgentHost, args ...string) (*Client, error) {
+	return startSupervisedClient(func() (*Client, error) {
+		return start(executable, vault, browser, args...)
+	}, runtimeReadinessTimeout)
+}
+
 // Give initialization its own deadline so a stalled child cannot block recovery.
 func waitRuntimeReady(ctx context.Context, child *Client, timeout time.Duration) error {
 	deadline, cancel := context.WithTimeout(ctx, timeout)

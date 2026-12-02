@@ -18,20 +18,76 @@
 #include "include/cef_parser.h"
 #include "include/wrapper/cef_library_loader.h"
 #include "renderer_usage.h"
+#include "automation.h"
+#include "language.h"
 #include "favicon.h"
 #include "notification_switches.h"
+
+// A transparent editing surface must let AppKit hit-test the live page below.
+@interface HearthBrowserOverlay : NSView
+@end
+@implementation HearthBrowserOverlay
+- (NSView*)hitTest:(NSPoint)point {
+  return self.alphaValue == 0 ? nil : [super hitTest:point];
+}
+@end
+
+@interface HearthBrowserMarker : NSView
+@property NSPoint target;
+@property NSSize targetSize;
+@property NSColor* tint;
+@property BOOL typing;
+@end
+
+@implementation HearthBrowserMarker
+- (BOOL)isFlipped { return YES; }
+- (NSView*)hitTest:(NSPoint)point { return nil; }
+- (BOOL)acceptsFirstResponder { return NO; }
+- (void)drawRect:(NSRect)dirty {
+  [NSGraphicsContext saveGraphicsState];
+  NSRectClip(self.bounds);
+  NSPoint p = self.target;
+  if (self.typing) {
+    NSSize size = self.targetSize;
+    NSRect rect = NSMakeRect(p.x-size.width/2, p.y-size.height/2, size.width, size.height);
+    NSBezierPath* outline = [NSBezierPath bezierPathWithRoundedRect:rect xRadius:4 yRadius:4];
+    [self.tint setStroke];
+    outline.lineWidth = 2;
+    [outline stroke];
+  } else {
+    NSBezierPath* ring = [NSBezierPath bezierPathWithOvalInRect:NSMakeRect(p.x-12, p.y-12, 24, 24)];
+    [self.tint setStroke];
+    ring.lineWidth = 2;
+    [ring stroke];
+  }
+  NSBezierPath* cursor = [NSBezierPath bezierPath];
+  [cursor moveToPoint:p];
+  [cursor lineToPoint:NSMakePoint(p.x+3, p.y+17)];
+  [cursor lineToPoint:NSMakePoint(p.x+7, p.y+11)];
+  [cursor lineToPoint:NSMakePoint(p.x+15, p.y+11)];
+  [cursor closePath];
+  [self.tint setFill];
+  [cursor fill];
+  [NSColor.whiteColor setStroke];
+  cursor.lineWidth = 1.2;
+  [cursor stroke];
+  [NSGraphicsContext restoreGraphicsState];
+}
+@end
 
 namespace {
 
 using Event = void (*)(uint64_t, int, const char*, int, int, int);
 // These values extend the Go browser.EventKind ABI.
 // Event kinds after the renderer-usage ones; they match browser.EventKind.
-enum RendererUsageEvent { kFrameAttached = 13, kFrameIdentified, kFrameDetached, kGuestPointerDown };
+enum RendererUsageEvent { kFrameAttached = 13, kFrameIdentified, kFrameDetached, kGuestPointerDown, kGuestClosed, kAutomationReply, kUserInput };
 Event emit;
 std::map<std::string, CefRefPtr<CefRequestContext>> profiles;
+hearth::BrowserLanguage browser_language;
 std::string profile_root;
 CefScopedLibraryLoader library;
 bool initialized = false;
+bool using_test_keychain = false;
 bool initialization_failed = false;
 bool handling_event = false;
 bool pumping = false;
@@ -81,9 +137,16 @@ void SchedulePump(int64_t delay) {
 
 class App final : public CefApp, public CefBrowserProcessHandler {
  public:
+  explicit App(bool test_keychain) : test_keychain_(test_keychain) {}
   CefRefPtr<CefBrowserProcessHandler> GetBrowserProcessHandler() override { return this; }
   void OnBeforeCommandLineProcessing(const CefString& process, CefRefPtr<CefCommandLine> command) override {
-    if (process.empty()) DisableBrowserNotifications(command);
+    if (process.empty()) {
+      DisableBrowserNotifications(command);
+      if (test_keychain_) command->AppendSwitch("use-mock-keychain");
+    }
+  }
+  void OnContextInitialized() override {
+    browser_language.Apply(CefRequestContext::GetGlobalContext());
   }
   void OnScheduleMessagePumpWork(int64_t delay) override {
     CFRunLoopRef loop = CFRunLoopGetMain();
@@ -91,6 +154,7 @@ class App final : public CefApp, public CefBrowserProcessHandler {
     CFRunLoopWakeUp(loop);
   }
  private:
+  const bool test_keychain_;
   IMPLEMENT_REFCOUNTING(App);
 };
 
@@ -106,8 +170,8 @@ void InstallApplicationProtocol() {
   IMP original = class_getMethodImplementation(cls, @selector(sendEvent:));
   IMP wrapped = imp_implementationWithBlock(^(id self, NSEvent* event) {
     CefScopedSendingEvent scope;
-    if (RouteGuestShortcut(event)) return;
     NotifyGuestPointerDown(event);
+    if (RouteGuestShortcut(event)) return;
     reinterpret_cast<void (*)(id, SEL, NSEvent*)>(original)(self, @selector(sendEvent:), event);
   });
   class_replaceMethod(cls, @selector(sendEvent:), wrapped, "v@:@");
@@ -131,12 +195,15 @@ class Client final : public CefClient,
                      public CefLoadHandler,
                      public CefFindHandler,
                      public CefRequestHandler,
+                     public CefResourceRequestHandler,
+                     public CefContextMenuHandler,
                      public CefPermissionHandler,
                      public CefFocusHandler,
                      public CefKeyboardHandler {
  public:
   Client(uint64_t id, NSView* parent) : id_(id), parent_(parent) {}
   CefRefPtr<CefBrowser> browser;
+  HearthBrowserOverlay* overlay = nil;
   bool closing = false;
   bool visible = true;
   double zoom = 1;
@@ -152,20 +219,54 @@ class Client final : public CefClient,
   CefRefPtr<CefFocusHandler> GetFocusHandler() override { return this; }
   CefRefPtr<CefKeyboardHandler> GetKeyboardHandler() override { return this; }
 
+  hearth::Automation automation;
+  HearthBrowserMarker* marker = nil;
+  void Mark(const char* text) {
+    [marker removeFromSuperview];
+    marker = nil;
+    if (!*text || !visible) return;
+    auto value = CefParseJSON(text, JSON_PARSER_RFC);
+    if (!value || value->GetType() != VTYPE_DICTIONARY) return;
+    auto d = value->GetDictionary();
+    auto number = [d](const char* key) {
+      return d->GetType(key) == VTYPE_INT ? d->GetInt(key) : d->GetDouble(key);
+    };
+    auto view = [[HearthBrowserMarker alloc] initWithFrame:parent_.bounds];
+    view.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    view.target = NSMakePoint(number("x"), number("y"));
+    view.targetSize = NSMakeSize(number("w"), number("h"));
+    view.typing = d->GetBool("typing");
+    view.tint = [NSColor colorWithSRGBRed:number("r")/255 green:number("g")/255 blue:number("b")/255 alpha:1];
+    [view setAccessibilityElement:NO];
+    [parent_ addSubview:view positioned:NSWindowAbove relativeTo:nil];
+    marker = view;
+    if (!d->GetBool("reduceMotion")) {
+      [NSAnimationContext runAnimationGroup:^(NSAnimationContext* context) {
+        context.duration = 0.45;
+        view.animator.alphaValue = 0;
+      } completionHandler:^{ [view removeFromSuperview]; }];
+    } else {
+      dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 450*NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+        [view removeFromSuperview];
+      });
+    }
+  }
+
+
   void Notify(int kind, const CefString& text = {}, int a = 0, int b = 0, int c = 0) {
     if (emit) emit(id_, kind, text.ToString().c_str(), a, b, c);
   }
 
   void OnAfterCreated(CefRefPtr<CefBrowser> value) override {
     browser = value;
-    if (closing) {
+    if (closing || !automation.ConfigureNetwork(value)) {
       browser->GetHost()->CloseBrowser(true);
       return;
     }
     NSView* view = (__bridge NSView*)browser->GetHost()->GetWindowHandle();
     view.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
     view.frame = parent_.bounds;
-    view.hidden = !visible;
+    view.hidden = !overlay && !visible;
     views[parent_] = this;
     browser->GetHost()->SetAccessibilityState(STATE_ENABLED);
     browser->GetHost()->SetZoomLevel(std::log(zoom) / std::log(1.2));
@@ -184,9 +285,12 @@ class Client final : public CefClient,
     return true;
   }
   void OnBeforeClose(CefRefPtr<CefBrowser>) override {
+    [overlay removeFromSuperview];
     for (const auto& entry : attached_frames_) Notify(kFrameDetached, entry.first);
     attached_frames_.clear();
     views.erase(parent_);
+    Mark("");
+    automation.Close();
     browser = nullptr;
     --open_browsers;
     if (!closing) Notify(7);
@@ -296,6 +400,23 @@ class Client final : public CefClient,
                     int ordinal, bool final_update) override {
     Notify(8, {}, count, ordinal, final_update);
   }
+  CefRefPtr<CefContextMenuHandler> GetContextMenuHandler() override { return this; }
+  void OnBeforeContextMenu(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>,
+                           CefRefPtr<CefContextMenuParams>,
+                           CefRefPtr<CefMenuModel> model) override {
+    browser_language.LocalizeMenu(model);
+  }
+
+  CefRefPtr<CefResourceRequestHandler> GetResourceRequestHandler(
+      CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, CefRefPtr<CefRequest>, bool,
+      bool, const CefString&, bool&) override { return this; }
+
+  CefResourceRequestHandler::ReturnValue OnBeforeResourceLoad(
+      CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, CefRefPtr<CefRequest> request,
+      CefRefPtr<CefCallback>) override {
+    return automation.AllowsResource(request->GetURL()) ? RV_CONTINUE : RV_CANCEL;
+  }
+
   bool OnBeforeBrowse(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame,
                       CefRefPtr<CefRequest> request, bool, bool) override {
     return frame->IsMain() && !Allowed(request->GetURL().ToString());
@@ -315,7 +436,7 @@ class Client final : public CefClient,
                      bool user_gesture, const CefPopupFeatures&, CefWindowInfo&,
                      CefRefPtr<CefClient>&, CefBrowserSettings&,
                      CefRefPtr<CefDictionaryValue>&, bool*) override {
-    if (user_gesture && Allowed(url.ToString())) Notify(9, url);
+    if (!automation.controlled() && user_gesture && Allowed(url.ToString())) Notify(9, url);
     return true;
   }
   void OnTakeFocus(CefRefPtr<CefBrowser>, bool next) override {
@@ -388,12 +509,28 @@ Client* GuestForView(NSView* view) {
 // The page's Chromium view takes its own presses, so the host never sees a
 // press outside its open menus. Report presses on a guest so it can close them.
 void NotifyGuestPointerDown(NSEvent* event) {
-  if (views.empty() || (event.type != NSEventTypeLeftMouseDown && event.type != NSEventTypeRightMouseDown &&
-                        event.type != NSEventTypeOtherMouseDown)) return;
-  NSView* content = event.window.contentView;
-  if (!content) return;
-  NSPoint point = [content.superview ?: content convertPoint:event.locationInWindow fromView:nil];
-  if (Client* guest = GuestForView([content hitTest:point])) guest->Notify(kGuestPointerDown);
+  if (views.empty()) return;
+  const bool press = event.type == NSEventTypeLeftMouseDown ||
+      event.type == NSEventTypeRightMouseDown || event.type == NSEventTypeOtherMouseDown;
+  Client* guest = nullptr;
+  if (event.type == NSEventTypeKeyDown) {
+    auto responder = event.window.firstResponder;
+    if ([responder isKindOfClass:NSView.class]) guest = GuestForView((NSView*)responder);
+  } else if (press || event.type == NSEventTypeScrollWheel ||
+             event.type == NSEventTypeLeftMouseDragged || event.type == NSEventTypeRightMouseDragged) {
+    NSView* content = event.window.contentView;
+    if (content) {
+      NSPoint point = [content.superview ?: content convertPoint:event.locationInWindow fromView:nil];
+      guest = GuestForView([content hitTest:point]);
+    }
+  }
+  if (guest) {
+    if (guest->automation.controlled()) {
+      guest->automation.UserInput();
+      guest->Notify(kUserInput);
+    }
+    if (press) guest->Notify(kGuestPointerDown);
+  }
 }
 
 // AppKit resolves key equivalents before the Chromium view handles keyDown:.
@@ -429,13 +566,21 @@ bool RouteGuestShortcut(NSEvent* event) {
 
 extern "C" {
 
-int hearth_cef_init(const char* root, Event callback) {
-  if (initialized) return 1;
+static int InitializeWithKeychain(const char* root, const char* locale, const char* accept_languages, bool test_keychain, Event callback) {
+  if (initialized) {
+    // CEF owns one encryption backend for the lifetime of the process.
+    if (using_test_keychain != test_keychain || (test_keychain && profile_root != root)) return -1;
+    return 1;
+  }
   if (initialization_failed) return -1;
   if (!library.LoadInMain()) return 0;
   InstallApplicationProtocol();
   profile_root = root;
+  browser_language.locale = locale;
+  browser_language.accept = accept_languages;
   CefSettings settings;
+  CefString(&settings.locale) = browser_language.locale;
+  CefString(&settings.accept_language_list) = browser_language.accept;
   settings.external_message_pump = true;
   NSString* helper = [NSBundle.mainBundle.privateFrameworksPath
       stringByAppendingPathComponent:@"hearth Helper.app/Contents/MacOS/hearth Helper"];
@@ -445,21 +590,41 @@ int hearth_cef_init(const char* root, Event callback) {
   CefString(&settings.log_file) = profile_root + "/cef.log";
   // Keep encrypted cookie keys separate from Chromium and other CEF apps.
   NSString* identifier = NSBundle.mainBundle.bundleIdentifier;
-  CefString(&settings.keychain_service_name) =
-      [identifier stringByAppendingString:@".browser.safe-storage"].UTF8String;
+  // Give test profiles a separate service even on a framework that ignores the mock switch.
+  CefString(&settings.keychain_service_name) = test_keychain
+      ? "dev.ifhearth.browser-tests.safe-storage"
+      : [identifier stringByAppendingString:@".browser.safe-storage"].UTF8String;
   CefString(&settings.keychain_account_name) = "Hearth";
   settings.persist_session_cookies = true;
   settings.log_severity = LOGSEVERITY_ERROR;
   const char* argv[] = {"hearth"};
-  if (!CefInitialize(CefMainArgs(1, const_cast<char**>(argv)), settings, new App, nullptr)) {
+  if (!CefInitialize(CefMainArgs(1, const_cast<char**>(argv)), settings, new App(test_keychain), nullptr)) {
     // CEF forbids further framework calls after initialization fails.
     initialization_failed = true;
     return -1;
   }
   emit = callback;
+  using_test_keychain = test_keychain;
   initialized = true;
   SchedulePump(0);
   return 1;
+}
+
+int hearth_cef_init_test_profile(const char* root, const char* locale, const char* accept_languages, Event callback) {
+  return InitializeWithKeychain(root, locale, accept_languages, true, callback);
+}
+
+int hearth_cef_init_localized(const char* root, const char* locale, const char* accept_languages, Event callback) {
+  return InitializeWithKeychain(root, locale, accept_languages, false, callback);
+}
+
+// Keep the unlocalized entry point available during bundle replacement.
+int hearth_cef_init(const char* root, Event callback) {
+  return hearth_cef_init_localized(root, "en-US", "en-US,en", callback);
+}
+
+void hearth_cef_set_language(const char* language) {
+  if (initialized) browser_language.Update(language, profiles);
 }
 
 uintptr_t hearth_cef_create(uint64_t id, uintptr_t parent, const char* profile, const char* url) {
@@ -480,15 +645,38 @@ uintptr_t hearth_cef_create(uint64_t id, uintptr_t parent, const char* profile, 
         CefString(&options.cache_path) = profile_root + "/" + profile;
         options.persist_session_cookies = true;
       }
-      context = CefRequestContext::CreateContext(options, nullptr);
+      CefString(&options.accept_language_list) = browser_language.accept;
+      context = CefRequestContext::CreateContext(
+          options, new hearth::LanguageContextHandler(browser_language));
     }
   }
   CefRefPtr<Client> client = new Client(id, container);
+  client->automation.PrepareProfile(profile);
   if (!CefBrowserHost::CreateBrowser(info, client, Allowed(url) ? url : "about:blank",
                                      settings, nullptr, context)) return 0;
   ++open_browsers;
   client->AddRef();
   return reinterpret_cast<uintptr_t>(client.get());
+}
+
+// Both guests remain inside one embedded view. AppKit switches a child
+// layer without changing the host's Chromium cutout or its input region.
+uintptr_t hearth_cef_create_overlay(uint64_t id, uintptr_t parent, const char* profile, const char* url) {
+  NSView* host = (__bridge NSView*)reinterpret_cast<void*>(parent);
+  auto overlay = [[HearthBrowserOverlay alloc] initWithFrame:host.bounds];
+  overlay.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+  overlay.wantsLayer = YES;
+  overlay.alphaValue = 0;
+  [host addSubview:overlay positioned:NSWindowAbove relativeTo:nil];
+  auto handle = hearth_cef_create(id, reinterpret_cast<uintptr_t>((__bridge void*)overlay), profile, url);
+  if (!handle) {
+    [overlay removeFromSuperview];
+    return 0;
+  }
+  auto* client = reinterpret_cast<Client*>(handle);
+  client->overlay = overlay;
+  client->visible = false;
+  return handle;
 }
 
 void hearth_cef_release_private_profile(const char* profile) {
@@ -499,7 +687,25 @@ void hearth_cef_command(uintptr_t value, int command, const char* text, double n
   auto* client = reinterpret_cast<Client*>(value);
   auto browser = client->browser;
   if (command == 6) client->zoom = number;
-  if (command == 11) client->visible = number != 0;
+  if (command == 11) {
+    client->visible = number != 0;
+    if (client->overlay) {
+      client->overlay.alphaValue = client->visible ? 1 : 0;
+      return;
+    }
+  }
+  if (command == 13) {
+    client->automation.Send(browser, text, [client](int id, bool success, const std::string& result) {
+      client->Notify(kAutomationReply, result, id, success);
+    });
+    return;
+  }
+  if (command == 14) {
+    client->automation.SetControl(static_cast<int>(std::abs(number)), number > 0);
+    return;
+  }
+  if (command == 15) { client->Mark(text); return; }
+  if (command == 16) { client->automation.SetNetwork(static_cast<int>(number)); return; }
   if (!browser) {
     if (command == 1 && Allowed(text)) client->pending_url = text;
     return;
@@ -551,6 +757,7 @@ void hearth_cef_set_shortcuts(const char* spec) {
 void hearth_cef_close(uintptr_t value) {
   auto* client = reinterpret_cast<Client*>(value);
   client->closing = true;
+  [client->overlay removeFromSuperview];
   if (client->browser) client->browser->GetHost()->CloseBrowser(true);
   client->Release();
 }

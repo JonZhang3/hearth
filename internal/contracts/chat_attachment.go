@@ -16,10 +16,12 @@ type ChatAttachmentBatch struct {
 }
 
 type ChatLocalAttachmentImport struct {
-	BatchID  string `json:"batchId,omitempty"`
-	ThreadID string `json:"threadId"`
-	Name     string `json:"name"`
-	Data     []byte `json:"data"`
+	Replacement     string `json:"replacement,omitempty"`
+	SeparateMessage bool   `json:"separateMessage,omitempty"`
+	BatchID         string `json:"batchId,omitempty"`
+	ThreadID        string `json:"threadId"`
+	Name            string `json:"name"`
+	Data            []byte `json:"data"`
 }
 
 type ChatAttachment struct {

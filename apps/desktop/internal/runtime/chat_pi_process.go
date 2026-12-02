@@ -32,6 +32,9 @@ func (service *ChatService) startPiProcess(ctx context.Context, thread c.ChatThr
 	if thread.IsSideChat() {
 		args = append(args, "--append-system-prompt", sideChatBoundary+"\n\n"+sideReadInstruction(*thread.ParentThreadID))
 	}
+	if launch.browserPolicy != "" {
+		args = append(args, "--append-system-prompt", launch.browserPolicy)
+	}
 	if session != "" {
 		args = append(args, "--session", session)
 	}

@@ -88,6 +88,7 @@ const (
 	BrowserZoomReset         CommandID = "browser.zoomReset"
 	BrowserBack              CommandID = "browser.back"
 	BrowserForward           CommandID = "browser.forward"
+	BrowserAnnotate          CommandID = "browser.annotate"
 	BrowserFind              CommandID = "browser.find"
 )
 
@@ -202,6 +203,7 @@ var commands = []Command{
 	{ID: BrowserZoomReset, Scope: Browser, Editable: true, defaults: primary(ui.Key0)},
 	{ID: BrowserBack, Scope: Browser, Editable: true, defaults: same(key(ui.KeyLeft, ModAlt))},
 	{ID: BrowserForward, Scope: Browser, Editable: true, defaults: same(key(ui.KeyRight, ModAlt))},
+	{ID: BrowserAnnotate, Scope: Browser, Editable: true, defaults: primary(ui.KeyPeriod, ModShift)},
 	{ID: BrowserFind, Scope: Browser, Editable: true, defaults: primary(ui.KeyF)},
 }
 

@@ -94,6 +94,7 @@ func (d *desktop) applyPreferences() {
 		d.settings.locale = locale
 		d.tr = i18n.Translator{Locale: locale}
 		mygo.App.SetLocale(locale)
+		d.syncBrowserLanguage()
 		for _, item := range d.shortcutMenuItems {
 			item.SetLabel(d.tr.ShortcutCommand(item.ID))
 		}

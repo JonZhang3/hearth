@@ -13,6 +13,7 @@ type ContextMenuAction struct {
 	Checked               *bool
 	Children              []ContextMenuAction
 	Inline                []ContextMenuAction
+	InlineTrailing        *ContextMenuAction
 	IconActions           []ContextMenuAction
 	RenderIcon            func(*n.Context)
 	Disabled, Destructive bool
@@ -22,6 +23,8 @@ type ContextMenuAction struct {
 type ContextMenuState struct {
 	Width      float32
 	AlignEnd   bool
+	Above      bool
+	MinWidth   float32
 	FitContent bool
 	Open       bool
 	popupMotion
@@ -85,9 +88,12 @@ func (t *Theme) contextSurface(panel n.Element, s *ContextMenuState) {
 	panel.Width(max(224, s.Width)).Padding(6).Radius(RadiusXL).Border(1, t.Tokens.Color("edge")).Background(t.Tokens.Color("popover")).TextColor(t.Tokens.Color("popover-foreground")).FontSize(t.SmallFontSize()).FontWeight(400).AttachEdgeMargin(8)
 }
 
-func (t *Theme) contextMenuContentWidth(c *n.Context, actions []ContextMenuAction) float32 {
+func (t *Theme) contextMenuContentWidth(c *n.Context, actions []ContextMenuAction, minimum float32) float32 {
 	size := t.UIFontSize - 1
-	width := float32(224)
+	width := minimum
+	if width <= 0 {
+		width = 224
+	}
 	for _, action := range actions {
 		label, _ := c.MeasureText(10000, n.Span{Text: action.Label, Font: t.UIFont, Size: size, Weight: 400})
 		// Surface padding, border, row insets and the leading glyph.
@@ -216,6 +222,60 @@ func (t *Theme) contextIconActions(c *n.Context, menu *n.MenuParts, actions []Co
 	return chosen
 }
 
+// contextInlineActions keeps the segmented controls in the menu's keyboard group.
+func (t *Theme) contextInlineActions(c *n.Context, menu *n.MenuParts, action ContextMenuAction) string {
+	chosen := ""
+	control := func(entry ContextMenuAction) n.Element {
+		disabled := action.Disabled || entry.Disabled
+		var item n.Element
+		if menu == nil {
+			item = n.Box(c)
+		} else {
+			item = menu.Item().KeepOpen().Label(entry.Label).Disabled(disabled).
+				DimDisabled(false).Cursor(t.ActionCursor(disabled))
+			if !disabled && item.Highlighted() {
+				item.Background(t.Tokens.Color("state-hover"))
+			}
+			if item.Clicked() {
+				chosen = entry.ID
+			}
+		}
+		item.Size(24, 24).Shrink(0).Center().TextColor(t.Tokens.Color("muted-foreground"))
+		if disabled {
+			item.Opacity(.45)
+		}
+		item.Children(func() { n.Icon(c, icons.Get(entry.Icon, false)).Size(14, 14).AccessHidden(true) })
+		return item
+	}
+	build := func(row n.Element) {
+		row.Label(action.Label).FillWidth().Gap(6).Padding(2, 10).AlignItems(n.Center)
+		n.Text(c, action.Label).Grow(1).MinWidth(0).SingleLine()
+		n.Row(c).Shrink(0).AlignItems(n.Center).Radius(RadiusMD).Clip().
+			Border(1, t.Tokens.Color("edge")).Background(t.Tokens.Color("raised")).Children(func() {
+			for i, entry := range action.Inline {
+				if i > 0 {
+					t.ButtonGroupSeparator(c, true).Height(22)
+				}
+				if entry.ID == "" {
+					n.Text(c, entry.Label).MinWidth(42).PaddingX(4).TextAlign(n.Center).FontFeatures("tnum").SingleLine()
+				} else {
+					control(entry)
+				}
+			}
+		})
+		if action.InlineTrailing != nil {
+			control(*action.InlineTrailing).Radius(RadiusMD)
+		}
+	}
+	if menu != nil {
+		menu.Group(build)
+	} else {
+		row := n.Row(c)
+		row.Children(func() { build(row) })
+	}
+	return chosen
+}
+
 // ContextMenu binds secondary-click and keyboard invocation to the real trigger.
 // MyGo supplies menu navigation/typeahead and dismissal, while Hearth paints all
 // surfaces, item highlights and the retained pointer-invocation clip animation.
@@ -289,6 +349,9 @@ func (t *Theme) contextMenu(c *n.Context, s *ContextMenuState, trigger n.Element
 			s.keyboard, s.button = false, true
 			s.originX, s.originY = trigger.LocalToWindow(s.pointerX, s.pointerY)
 		}
+		if s.Above {
+			s.originX, s.originY = b.X+b.W/2, b.Y
+		}
 		s.start(c, s.keyboard)
 	}
 	var anchor, shadow n.Element
@@ -309,9 +372,11 @@ func (t *Theme) contextMenu(c *n.Context, s *ContextMenuState, trigger n.Element
 		t.observeTransientInput(panel)
 		t.contextSurface(panel, s)
 		if s.FitContent {
-			panel.Width(t.contextMenuContentWidth(c, actions))
+			panel.Width(t.contextMenuContentWidth(c, actions, s.MinWidth))
 		}
-		if anchor.Valid() {
+		if s.Above {
+			panel.AttachTo(trigger, n.AnchorTop, n.AnchorBottom).Margin(0, 0, 8, 0)
+		} else if anchor.Valid() {
 			edge := n.AnchorTopLeft
 			if s.AlignEnd {
 				edge = n.AnchorTopRight
@@ -336,25 +401,9 @@ func (t *Theme) contextMenu(c *n.Context, s *ContextMenuState, trigger n.Element
 				continue
 			}
 			if len(action.Inline) > 0 {
-				m.Group(func(row n.Element) {
-					row.Label(action.Label).FillWidth().Gap(4).Padding(4, 8).AlignItems(n.Center)
-					n.Icon(c, icons.Get(action.Icon, false)).Size(16, 16)
-					n.Text(c, action.Label).Grow(1).MinWidth(0).SingleLine()
-					for _, control := range action.Inline {
-						if control.ID == "" {
-							n.Text(c, control.Label).Width(42).TextAlign(n.Center).FontFeatures("tnum").TextColor(t.Tokens.Color("muted-foreground"))
-							continue
-						}
-						item := m.Item().KeepOpen().Label(control.Label).Size(24, 24).Center().Radius(7).Disabled(action.Disabled).Cursor(t.ActionCursor(action.Disabled))
-						if item.Highlighted() && !action.Disabled {
-							item.Background(t.Tokens.Color("state-hover"))
-						}
-						item.Children(func() { n.Icon(c, icons.Get(control.Icon, false)).Size(14, 14) })
-						if item.Clicked() {
-							chosen = control.ID
-						}
-					}
-				})
+				if selected := t.contextInlineActions(c, &m, action); selected != "" {
+					chosen = selected
+				}
 				continue
 			}
 			if len(action.Children) > 0 {
@@ -424,6 +473,10 @@ func (t *Theme) ContextMenuExit(c *n.Context, s *ContextMenuState) {
 				}
 				if action.ID == "" {
 					t.contextSeparator(c)
+					continue
+				}
+				if len(action.Inline) > 0 {
+					t.contextInlineActions(c, nil, action)
 					continue
 				}
 				t.contextItem(c, n.Box(c), action)

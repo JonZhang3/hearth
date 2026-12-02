@@ -486,18 +486,59 @@ type ChatFileContext struct {
 
 // ChatBrowserAnnotation is the portable part of a Browser selection attached to a draft.
 type ChatBrowserAnnotation struct {
-	Comment     string `json:"comment"`
-	TargetLabel string `json:"targetLabel"`
-	BaseText    string `json:"baseText"`
-	ImageID     string `json:"imageId,omitempty"`
-	PageURL     string `json:"pageUrl,omitempty"`
-	PageTitle   string `json:"pageTitle,omitempty"`
-	Viewport    *struct {
+	CaptureID     string                    `json:"captureId,omitempty"`
+	DrawingLabels []string                  `json:"drawingLabels,omitempty"`
+	Changes       []BrowserAnnotationChange `json:"changes,omitempty"`
+	Sources       []BrowserAnnotationSource `json:"sources,omitempty"`
+	Version       int                       `json:"version,omitempty"`
+	Comment       string                    `json:"comment"`
+	TargetLabel   string                    `json:"targetLabel"`
+	BaseText      string                    `json:"baseText"`
+	ImageID       string                    `json:"imageId,omitempty"`
+	PageURL       string                    `json:"pageUrl,omitempty"`
+	PageTitle     string                    `json:"pageTitle,omitempty"`
+	Viewport      *struct {
 		Width  int `json:"width"`
 		Height int `json:"height"`
 	} `json:"viewport,omitempty"`
 	SourceTabID string          `json:"sourceTabId,omitempty"`
 	Selection   json.RawMessage `json:"selection,omitempty"`
+}
+
+// BrowserAnnotationTarget describes a captured selection without renderer state.
+type BrowserAnnotationTarget struct {
+	Kind     string                            `json:"kind"`
+	Tag      string                            `json:"tag,omitempty"`
+	Type     string                            `json:"type,omitempty"`
+	Role     string                            `json:"role,omitempty"`
+	Name     string                            `json:"name,omitempty"`
+	Text     string                            `json:"text,omitempty"`
+	Expanded string                            `json:"expanded,omitempty"`
+	Checked  string                            `json:"checked,omitempty"`
+	Selected string                            `json:"selected,omitempty"`
+	Disabled bool                              `json:"disabled,omitempty"`
+	Selector string                            `json:"selector,omitempty"`
+	Path     []string                          `json:"path,omitempty"`
+	Quote    string                            `json:"quote,omitempty"`
+	FrameURL string                            `json:"frameURL,omitempty"`
+	Nearby   string                            `json:"nearby,omitempty"`
+	Bounds   struct{ X, Y, Width, Height int } `json:"bounds"`
+}
+
+// BrowserAnnotationChange records the requested preview independently of page content.
+type BrowserAnnotationChange struct {
+	Target   int    `json:"target"`
+	Property string `json:"property"`
+	Before   string `json:"before"`
+	After    string `json:"after"`
+}
+
+// BrowserAnnotationSource is a location verified inside the owning Worktree.
+type BrowserAnnotationSource struct {
+	Target int    `json:"target"`
+	Kind   string `json:"kind"`
+	Path   string `json:"path"`
+	Line   int    `json:"line"`
 }
 
 // ChatPlanRequest is the durable authority to act on one completed plan.

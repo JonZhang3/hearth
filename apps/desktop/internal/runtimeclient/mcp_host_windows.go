@@ -11,14 +11,17 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-func attachMcpHost(cmd *exec.Cmd, read, write *os.File) error {
+func attachHostPipe(cmd *exec.Cmd, flag string, read, write *os.File) error {
 	handles := []syscall.Handle{syscall.Handle(read.Fd()), syscall.Handle(write.Fd())}
 	for _, handle := range handles {
 		if err := windows.SetHandleInformation(windows.Handle(handle), windows.HANDLE_FLAG_INHERIT, windows.HANDLE_FLAG_INHERIT); err != nil {
 			return err
 		}
 	}
-	cmd.SysProcAttr = &syscall.SysProcAttr{AdditionalInheritedHandles: handles}
-	cmd.Args = append(cmd.Args, fmt.Sprintf("--mcp-host=%d,%d", handles[0], handles[1]))
+	if cmd.SysProcAttr == nil {
+		cmd.SysProcAttr = &syscall.SysProcAttr{}
+	}
+	cmd.SysProcAttr.AdditionalInheritedHandles = append(cmd.SysProcAttr.AdditionalInheritedHandles, handles...)
+	cmd.Args = append(cmd.Args, fmt.Sprintf("--%s=%d,%d", flag, handles[0], handles[1]))
 	return nil
 }

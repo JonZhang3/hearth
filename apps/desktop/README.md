@@ -63,6 +63,11 @@ identity. Quit its app before stopping the server. This is a manual production-h
 scenario, not a default test or a published release channel. The server runs only during this manual scenario. Existing notification-validation instances
 are not rebuilt or restarted by this scenario.
 
+On macOS, the CEF smoke tests set `HEARTH_CEF_TEST_PROFILE_ROOT` to their
+temporary browser profile and use an in-memory Keychain for cookie encryption.
+The test launcher sets this per process. A regular Hearth Dev launch uses the
+login Keychain.
+
 From the repository root, verify retained Go code without opening windows:
 
 ```sh

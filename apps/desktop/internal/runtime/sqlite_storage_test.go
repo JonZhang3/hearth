@@ -514,6 +514,30 @@ func TestChatAttachmentRemainsOwnedByImportingThread(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Run("shared captures retain the original images in history", func(t *testing.T) {
+		thread := create("annotation-history")
+		var contexts []c.ChatFileContext
+		var images []c.ChatAttachment
+		for i, capture := range []string{"first", "second", "first"} {
+			img, err := service.importChatAttachment(c.ChatLocalAttachmentImport{ThreadID: thread, Name: "mark.png", Data: picture.Bytes()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			images = append(images, *img)
+			contexts = append(contexts, c.ChatFileContext{ID: fmt.Sprint(i + 1), BrowserAnnotation: &c.ChatBrowserAnnotation{SourceTabID: "tab", CaptureID: capture, ImageID: img.ID}})
+		}
+		raw, _ := json.Marshal(map[string]any{"contexts": contexts, "images": images})
+		immutable := bytes.Clone(raw)
+		result, media, panels := service.prepareAnnotationImages(c.ChatSendInput{ThreadID: thread, Document: raw})
+		doc := core.ReadChatDocument("", result.Document)
+		var sent chatAttachments
+		if err := json.Unmarshal(result.Document, &sent); err != nil {
+			t.Fatal(err)
+		}
+		if len(media) != 1 || panels["1"] != 1 || panels["3"] != 3 || panels["2"] != 0 || len(sent.Images) != 2 || len(doc.Contexts) != 3 || doc.Contexts[2].BrowserAnnotation.ImageID != images[0].ID || doc.Contexts[1].BrowserAnnotation.ImageID != images[1].ID || !bytes.Equal(raw, immutable) {
+			t.Fatal("grouped annotation changed history or linked a different capture", doc)
+		}
+	})
 	preview, err := service.readChatImage(owner, *item)
 	if err != nil || !bytes.Equal(preview, picture.Bytes()) {
 		t.Fatalf("owned image could not be previewed: %v", err)
@@ -5288,6 +5312,101 @@ func TestChatBrowserAnnotationPromptKeepsFeedbackAndRedactsPageURL(t *testing.T)
 		if strings.Contains(prompt, value) {
 			t.Errorf("annotation leaked %q", value)
 		}
+	}
+}
+
+func TestBrowserAnnotationPromptPreservesTargetIdentityAndImageBinding(t *testing.T) {
+	page := "https://user:password@example.test/preferences?token=secret#private"
+	textTarget := c.BrowserAnnotationTarget{
+		Kind: "text", Tag: "input", Type: "search", Role: "combobox", Name: "Tìm kiếm",
+		Selector: "#search", Expanded: "false", Quote: "Search",
+		FrameURL: "https://example.test/embed?private=1#fragment",
+		Path:     []string{"iframe (frame)", "search-box (shadow)"},
+	}
+	makeRef := func(id, tab, comment, image string) c.ChatFileContext {
+		selection, _ := json.Marshal([]c.BrowserAnnotationTarget{textTarget})
+		return c.ChatFileContext{ID: id, Kind: "browser", BrowserAnnotation: &c.ChatBrowserAnnotation{
+			Version: 2, PageURL: page, PageTitle: "Preferences", SourceTabID: tab, ImageID: image,
+			Comment: comment, TargetLabel: "combobox Tìm kiếm", Selection: selection,
+		}}
+	}
+	first := makeRef("first", "tab", "What is this?", "")
+	first.BrowserAnnotation.Viewport = &struct {
+		Width  int `json:"width"`
+		Height int `json:"height"`
+	}{Width: 400, Height: 200}
+	second := makeRef("second", "tab", "Move it here", "grouped")
+	second.BrowserAnnotation.DrawingLabels = []string{"放这里"}
+	second.BrowserAnnotation.Changes = []c.BrowserAnnotationChange{{Target: 1, Property: "gap", Before: "8px", After: "20px"}}
+	second.BrowserAnnotation.Sources = []c.BrowserAnnotationSource{
+		{Target: 1, Kind: "css", Path: "src/panel.css", Line: 18},
+		{Target: 1, Kind: "component", Path: "src/Search.tsx", Line: 22},
+		{Target: 1, Kind: "component", Path: "../other.tsx", Line: 1},
+	}
+	third := makeRef("third", "other-tab", "Different tab", "")
+	raw, _ := json.Marshal(map[string]any{"contexts": []c.ChatFileContext{first, third, second}, "images": []c.ChatAttachment{{ID: "ordinary"}, {ID: "grouped"}}})
+	prompt, err := chatProviderPrompt(c.ChatSendInput{Document: raw}, map[string]int{"second": 3})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, value := range []string{
+		"### 1.\nUser comment: \"What is this?\"", "### 3.\nUser comment: \"Move it here\"", "### 2.\nUser comment: \"Different tab\"",
+		`tag="input" type="search" role="combobox" name="Tìm kiếm"`, `frame="https://example.test/embed"`,
+		"iframe (frame) > search-box (shadow)", `(css): "src/panel.css" line 18`, `(component): "src/Search.tsx" line 22`,
+		`"gap" "8px" → "20px"`, `Drawing text: "放这里"`, "Screenshot: attached image 2, panel 3",
+	} {
+		if !strings.Contains(prompt, value) {
+			t.Errorf("missing %q in %s", value, prompt)
+		}
+	}
+	for _, value := range []string{"password", "token=secret", "#private", "private=1", "#fragment", "../other.tsx", "Viewport: 400x200"} {
+		if strings.Contains(prompt, value) {
+			t.Errorf("unexpected %q in %s", value, prompt)
+		}
+	}
+	if count := strings.Count(prompt, "URL: https://example.test/preferences"); count != 2 {
+		t.Fatalf("expected one page header for each tab, got %d", count)
+	}
+}
+
+// Sending a single page annotation twice after a lost acknowledgement must
+// enqueue exactly one message and leave unrelated draft context intact.
+func TestQueuedBrowserAnnotationRetainsComposer(t *testing.T) {
+	t.Parallel()
+	store, _ := sqliteFixture(t)
+	seedSQLiteWorktrees(t, store, "work")
+	seedSQLiteThread(t, store, "work", "notes", map[string]any{"providerInstanceId": "provider", "modelId": "model", "status": "running"})
+	sessions, err := NewSessionSnapshotStore(store, func(err error) { t.Error(err) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sessions.Close()
+	bus, _ := NewRuntimeEventBus("notes")
+	service := NewChatService(store, sessions, bus, nil, NewWorktreeResources())
+	defer service.Close()
+	draft := json.RawMessage(`{"version":1,"contexts":[{"id":"other","kind":"file","pathKind":"file","label":"main.go","text":"File: main.go"}]}`)
+	saved, err := store.UpdateChatDraft(c.ChatDraftUpdateInput{ThreadID: "notes", Draft: "unfinished", Document: draft})
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := c.ChatSendInput{ThreadID: "notes", MessageID: "mark", CommandID: "send-mark", CreatedAt: chatNow(), AllowQueue: true,
+		Document: json.RawMessage(`{"contexts":[{"id":"page","kind":"browser","label":"Save","browserAnnotation":{"version":1,"comment":"Rename","targetLabel":"Save","baseText":"Target 1: #save"}}]}`)}
+	for range 2 {
+		r, err := service.StartTurn(input)
+		if err != nil || r.Disposition != "queued" {
+			t.Fatalf("single submission failed: %v %v", r, err)
+		}
+	}
+	snap, err := store.ReadChatSnapshot("notes", 10, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	thread := snap.Thread
+	if thread.Draft != saved.Draft || thread.DraftRevision != saved.DraftRevision || !bytes.Equal(thread.DraftDocument, saved.DraftDocument) {
+		t.Fatal("sending the annotation consumed other draft content")
+	}
+	if thread.MessageQueue == nil || len(thread.MessageQueue.Items) != 1 || !bytes.Equal(thread.MessageQueue.Items[0].Document, input.Document) {
+		t.Fatal("retry changed the queued annotation")
 	}
 }
 

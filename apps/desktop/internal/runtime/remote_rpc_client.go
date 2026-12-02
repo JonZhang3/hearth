@@ -40,6 +40,9 @@ type RemoteRPCClient struct {
 	policy          func(string, json.RawMessage, bool, *c.RemoteRelayHello) error
 	delivering      bool
 	closing         bool
+	browserRoutes   map[string]relayBrowserRoute
+	browserSessions map[string]relayBrowserRoute
+	browserCalls    map[string]context.CancelFunc
 }
 
 func NewRemoteRPCClient(channel io.ReadWriteCloser, codec RemoteRPCCodec, handshakeTimeout time.Duration) *RemoteRPCClient {
@@ -257,6 +260,9 @@ func (client *RemoteRPCClient) receive(raw json.RawMessage) error {
 		client.mu.Unlock()
 		return nil
 	}
+	if handled, err := client.receiveBrowser(raw); handled {
+		return err
+	}
 	if client.requests.Receive(raw) {
 		return nil
 	}
@@ -306,6 +312,11 @@ func (client *RemoteRPCClient) fail() {
 		return
 	}
 	client.closed = true
+	for _, cancel := range client.browserCalls {
+		cancel()
+	}
+	clear(client.browserRoutes)
+	clear(client.browserSessions)
 	client.listeners = nil
 	client.closing = true
 	client.mu.Unlock()

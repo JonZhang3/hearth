@@ -10,6 +10,198 @@ func (t Translator) AgentNotificationActionsPermission() string {
 func (t Translator) AgentNotificationActionsQuestion() string {
 	return catalog.Format(t.Locale, "agentNotification.actions.question", map[string]any{})
 }
+func (t Translator) AnnotationAdd() string {
+	return catalog.Format(t.Locale, "annotation.add", map[string]any{})
+}
+func (t Translator) AnnotationAdjust() string {
+	return catalog.Format(t.Locale, "annotation.adjust", map[string]any{})
+}
+func (t Translator) AnnotationArrow() string {
+	return catalog.Format(t.Locale, "annotation.arrow", map[string]any{})
+}
+func (t Translator) AnnotationBorder() string {
+	return catalog.Format(t.Locale, "annotation.border", map[string]any{})
+}
+func (t Translator) AnnotationColor() string {
+	return catalog.Format(t.Locale, "annotation.color", map[string]any{})
+}
+func (t Translator) AnnotationComment() string {
+	return catalog.Format(t.Locale, "annotation.comment", map[string]any{})
+}
+func (t Translator) AnnotationContinueDrawing() string {
+	return catalog.Format(t.Locale, "annotation.continueDrawing", map[string]any{})
+}
+func (t Translator) AnnotationDraft() string {
+	return catalog.Format(t.Locale, "annotation.draft", map[string]any{})
+}
+func (t Translator) AnnotationDraw() string {
+	return catalog.Format(t.Locale, "annotation.draw", map[string]any{})
+}
+func (t Translator) AnnotationDrawingLabel() string {
+	return catalog.Format(t.Locale, "annotation.drawingLabel", map[string]any{})
+}
+func (t Translator) AnnotationEditDrawing() string {
+	return catalog.Format(t.Locale, "annotation.editDrawing", map[string]any{})
+}
+func (t Translator) AnnotationEllipse() string {
+	return catalog.Format(t.Locale, "annotation.ellipse", map[string]any{})
+}
+func (t Translator) AnnotationImageUnsupported() string {
+	return catalog.Format(t.Locale, "annotation.imageUnsupported", map[string]any{})
+}
+func (t Translator) AnnotationInvalid() string {
+	return catalog.Format(t.Locale, "annotation.invalid", map[string]any{})
+}
+func (t Translator) AnnotationLayout() string {
+	return catalog.Format(t.Locale, "annotation.layout", map[string]any{})
+}
+func (t Translator) AnnotationLine() string {
+	return catalog.Format(t.Locale, "annotation.line", map[string]any{})
+}
+func (t Translator) AnnotationMoveToolbar() string {
+	return catalog.Format(t.Locale, "annotation.moveToolbar", map[string]any{})
+}
+func (t Translator) AnnotationNext() string {
+	return catalog.Format(t.Locale, "annotation.next", map[string]any{})
+}
+func (t Translator) AnnotationOriginal() string {
+	return catalog.Format(t.Locale, "annotation.original", map[string]any{})
+}
+func (t Translator) AnnotationOwner() string {
+	return catalog.Format(t.Locale, "annotation.owner", map[string]any{})
+}
+func (t Translator) AnnotationPen() string {
+	return catalog.Format(t.Locale, "annotation.pen", map[string]any{})
+}
+func (t Translator) AnnotationPrevious() string {
+	return catalog.Format(t.Locale, "annotation.previous", map[string]any{})
+}
+func (t Translator) AnnotationRect() string {
+	return catalog.Format(t.Locale, "annotation.rect", map[string]any{})
+}
+func (t Translator) AnnotationRedo() string {
+	return catalog.Format(t.Locale, "annotation.redo", map[string]any{})
+}
+func (t Translator) AnnotationRegion() string {
+	return catalog.Format(t.Locale, "annotation.region", map[string]any{})
+}
+func (t Translator) AnnotationRemove() string {
+	return catalog.Format(t.Locale, "annotation.remove", map[string]any{})
+}
+func (t Translator) AnnotationReselect() string {
+	return catalog.Format(t.Locale, "annotation.reselect", map[string]any{})
+}
+func (t Translator) AnnotationSelect() string {
+	return catalog.Format(t.Locale, "annotation.select", map[string]any{})
+}
+func (t Translator) AnnotationSend() string {
+	return catalog.Format(t.Locale, "annotation.send", map[string]any{})
+}
+func (t Translator) AnnotationShape() string {
+	return catalog.Format(t.Locale, "annotation.shape", map[string]any{})
+}
+func (t Translator) AnnotationSize() string {
+	return catalog.Format(t.Locale, "annotation.size", map[string]any{})
+}
+func (t Translator) AnnotationSpacing() string {
+	return catalog.Format(t.Locale, "annotation.spacing", map[string]any{})
+}
+func (t Translator) AnnotationStep() string {
+	return catalog.Format(t.Locale, "annotation.step", map[string]any{})
+}
+func (t Translator) AnnotationStyleAlignItems() string {
+	return catalog.Format(t.Locale, "annotation.styleAlignItems", map[string]any{})
+}
+func (t Translator) AnnotationStyleBackgroundColor() string {
+	return catalog.Format(t.Locale, "annotation.styleBackgroundColor", map[string]any{})
+}
+func (t Translator) AnnotationStyleBorderColor() string {
+	return catalog.Format(t.Locale, "annotation.styleBorderColor", map[string]any{})
+}
+func (t Translator) AnnotationStyleBorderRadius() string {
+	return catalog.Format(t.Locale, "annotation.styleBorderRadius", map[string]any{})
+}
+func (t Translator) AnnotationStyleBorderStyle() string {
+	return catalog.Format(t.Locale, "annotation.styleBorderStyle", map[string]any{})
+}
+func (t Translator) AnnotationStyleBorderWidth() string {
+	return catalog.Format(t.Locale, "annotation.styleBorderWidth", map[string]any{})
+}
+func (t Translator) AnnotationStyleColor() string {
+	return catalog.Format(t.Locale, "annotation.styleColor", map[string]any{})
+}
+func (t Translator) AnnotationStyleDisplay() string {
+	return catalog.Format(t.Locale, "annotation.styleDisplay", map[string]any{})
+}
+func (t Translator) AnnotationStyleFlexDirection() string {
+	return catalog.Format(t.Locale, "annotation.styleFlexDirection", map[string]any{})
+}
+func (t Translator) AnnotationStyleFontFamily() string {
+	return catalog.Format(t.Locale, "annotation.styleFontFamily", map[string]any{})
+}
+func (t Translator) AnnotationStyleFontSize() string {
+	return catalog.Format(t.Locale, "annotation.styleFontSize", map[string]any{})
+}
+func (t Translator) AnnotationStyleFontWeight() string {
+	return catalog.Format(t.Locale, "annotation.styleFontWeight", map[string]any{})
+}
+func (t Translator) AnnotationStyleGap() string {
+	return catalog.Format(t.Locale, "annotation.styleGap", map[string]any{})
+}
+func (t Translator) AnnotationStyleHeight() string {
+	return catalog.Format(t.Locale, "annotation.styleHeight", map[string]any{})
+}
+func (t Translator) AnnotationStyleJustifyContent() string {
+	return catalog.Format(t.Locale, "annotation.styleJustifyContent", map[string]any{})
+}
+func (t Translator) AnnotationStyleLineHeight() string {
+	return catalog.Format(t.Locale, "annotation.styleLineHeight", map[string]any{})
+}
+func (t Translator) AnnotationStyleMargin() string {
+	return catalog.Format(t.Locale, "annotation.styleMargin", map[string]any{})
+}
+func (t Translator) AnnotationStyleMaxWidth() string {
+	return catalog.Format(t.Locale, "annotation.styleMaxWidth", map[string]any{})
+}
+func (t Translator) AnnotationStyleOpacity() string {
+	return catalog.Format(t.Locale, "annotation.styleOpacity", map[string]any{})
+}
+func (t Translator) AnnotationStylePadding() string {
+	return catalog.Format(t.Locale, "annotation.stylePadding", map[string]any{})
+}
+func (t Translator) AnnotationStyleTextAlign() string {
+	return catalog.Format(t.Locale, "annotation.styleTextAlign", map[string]any{})
+}
+func (t Translator) AnnotationStyleWidth() string {
+	return catalog.Format(t.Locale, "annotation.styleWidth", map[string]any{})
+}
+func (t Translator) AnnotationText() string {
+	return catalog.Format(t.Locale, "annotation.text", map[string]any{})
+}
+func (t Translator) AnnotationTextOnly() string {
+	return catalog.Format(t.Locale, "annotation.textOnly", map[string]any{})
+}
+func (t Translator) AnnotationTypography() string {
+	return catalog.Format(t.Locale, "annotation.typography", map[string]any{})
+}
+func (t Translator) AnnotationUndo() string {
+	return catalog.Format(t.Locale, "annotation.undo", map[string]any{})
+}
+func (t Translator) AnnotationWidth() string {
+	return catalog.Format(t.Locale, "annotation.width", map[string]any{})
+}
+func (t Translator) AnnotationWidthExtraThick() string {
+	return catalog.Format(t.Locale, "annotation.widthExtraThick", map[string]any{})
+}
+func (t Translator) AnnotationWidthMedium() string {
+	return catalog.Format(t.Locale, "annotation.widthMedium", map[string]any{})
+}
+func (t Translator) AnnotationWidthThick() string {
+	return catalog.Format(t.Locale, "annotation.widthThick", map[string]any{})
+}
+func (t Translator) AnnotationWidthThin() string {
+	return catalog.Format(t.Locale, "annotation.widthThin", map[string]any{})
+}
 func (t Translator) AppUpdatesActionFailed() string {
 	return catalog.Format(t.Locale, "appUpdates.actionFailed", map[string]any{})
 }
@@ -85,6 +277,18 @@ func (t Translator) BrowserAddressEmptyPlaceholder() string {
 func (t Translator) BrowserAddressPlaceholder() string {
 	return catalog.Format(t.Locale, "browser.addressPlaceholder", map[string]any{})
 }
+func (t Translator) BrowserAgentGrant() string {
+	return catalog.Format(t.Locale, "browser.agentGrant", map[string]any{})
+}
+func (t Translator) BrowserAgentPause() string {
+	return catalog.Format(t.Locale, "browser.agentPause", map[string]any{})
+}
+func (t Translator) BrowserAgentResume() string {
+	return catalog.Format(t.Locale, "browser.agentResume", map[string]any{})
+}
+func (t Translator) BrowserAgentRevoke() string {
+	return catalog.Format(t.Locale, "browser.agentRevoke", map[string]any{})
+}
 func (t Translator) BrowserAnnotationCopied() string {
 	return catalog.Format(t.Locale, "browser.annotationCopied", map[string]any{})
 }
@@ -108,9 +312,6 @@ func (t Translator) BrowserAnnotationSendFailed() string {
 }
 func (t Translator) BrowserAnnotationTargets(count int) string {
 	return catalog.Format(t.Locale, "browser.annotationTargets", map[string]any{"count": count})
-}
-func (t Translator) BrowserAnnotationsAddedToChat() string {
-	return catalog.Format(t.Locale, "browser.annotationsAddedToChat", map[string]any{})
 }
 func (t Translator) BrowserAnnotationsFilledTerminal() string {
 	return catalog.Format(t.Locale, "browser.annotationsFilledTerminal", map[string]any{})
@@ -139,6 +340,18 @@ func (t Translator) BrowserCloseFloatingPreview() string {
 func (t Translator) BrowserCloseSeparatePreview() string {
 	return catalog.Format(t.Locale, "browser.closeSeparatePreview", map[string]any{})
 }
+func (t Translator) BrowserContextAddToDictionary() string {
+	return catalog.Format(t.Locale, "browser.contextAddToDictionary", map[string]any{})
+}
+func (t Translator) BrowserContextNoSpellingSuggestions() string {
+	return catalog.Format(t.Locale, "browser.contextNoSpellingSuggestions", map[string]any{})
+}
+func (t Translator) BrowserContextPasteMatchStyle() string {
+	return catalog.Format(t.Locale, "browser.contextPasteMatchStyle", map[string]any{})
+}
+func (t Translator) BrowserContextPrint() string {
+	return catalog.Format(t.Locale, "browser.contextPrint", map[string]any{})
+}
 func (t Translator) BrowserCopyAllAnnotations() string {
 	return catalog.Format(t.Locale, "browser.copyAllAnnotations", map[string]any{})
 }
@@ -162,6 +375,9 @@ func (t Translator) BrowserElementReady() string {
 }
 func (t Translator) BrowserEngineRestartRequired() string {
 	return catalog.Format(t.Locale, "browser.engineRestartRequired", map[string]any{})
+}
+func (t Translator) BrowserFindMatches(current string, total string) string {
+	return catalog.Format(t.Locale, "browser.findMatches", map[string]any{"current": current, "total": total})
 }
 func (t Translator) BrowserFloatPreview() string {
 	return catalog.Format(t.Locale, "browser.floatPreview", map[string]any{})
@@ -690,6 +906,9 @@ func (t Translator) ChatSearchWorktrees() string {
 	return catalog.Format(t.Locale, "chat.searchWorktrees", map[string]any{})
 }
 func (t Translator) ChatSend() string { return catalog.Format(t.Locale, "chat.send", map[string]any{}) }
+func (t Translator) ChatSendShort() string {
+	return catalog.Format(t.Locale, "chat.sendShort", map[string]any{})
+}
 func (t Translator) ChatShowFullMessage() string {
 	return catalog.Format(t.Locale, "chat.showFullMessage", map[string]any{})
 }
@@ -1032,6 +1251,9 @@ func (t Translator) ChatComposerUploadAttachmentDescription() string {
 }
 func (t Translator) ChatComposerVariant() string {
 	return catalog.Format(t.Locale, "chatComposer.variant", map[string]any{})
+}
+func (t Translator) ChatComposerWebAnnotations(count int) string {
+	return catalog.Format(t.Locale, "chatComposer.webAnnotations", map[string]any{"count": count})
 }
 func (t Translator) ChatDetailsAvailable() string {
 	return catalog.Format(t.Locale, "chatDetails.available", map[string]any{})
@@ -5193,6 +5415,9 @@ func (t Translator) ShortcutsCancel() string {
 }
 func (t Translator) ShortcutsCommandsBrowserAddress() string {
 	return catalog.Format(t.Locale, "shortcuts.commands.browser_address", map[string]any{})
+}
+func (t Translator) ShortcutsCommandsBrowserAnnotate() string {
+	return catalog.Format(t.Locale, "shortcuts.commands.browser_annotate", map[string]any{})
 }
 func (t Translator) ShortcutsCommandsBrowserBack() string {
 	return catalog.Format(t.Locale, "shortcuts.commands.browser_back", map[string]any{})

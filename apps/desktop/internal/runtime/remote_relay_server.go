@@ -197,6 +197,8 @@ func (s *RemoteRelayServer) Serve(channel io.ReadWriteCloser) error {
 	channelCtx, closeChannel := context.WithCancel(context.Background())
 	defer closeChannel()
 	previewCancels := map[string]context.CancelFunc{}
+	browserEnabled := false
+	browser := &relayBrowserHost{ctx: channelCtx, send: send, pending: make(map[string]chan c.BrowserAgentResult)}
 	decoder := NewRemoteFrameDecoder(func(raw json.RawMessage) error {
 		var kind struct {
 			Kind string `json:"kind"`
@@ -211,6 +213,14 @@ func (s *RemoteRelayServer) Serve(channel io.ReadWriteCloser) error {
 			}
 		}
 		switch kind.Kind {
+		case "browser.enable":
+			browserEnabled = true
+			return nil
+		case "browser.response":
+			if !browserEnabled {
+				return errors.New("Browser callbacks are not enabled")
+			}
+			return browser.receive(raw)
 		case "relay.cancel":
 			channelMu.Lock()
 			cancel := previewCancels[kind.ID]
@@ -271,6 +281,12 @@ func (s *RemoteRelayServer) Serve(channel io.ReadWriteCloser) error {
 		s.active++
 		s.requests.Add(1)
 		requestCtx := context.Background()
+		if browserEnabled && request.Method == "chat.turn.start" {
+			route := c.BrowserAgentHost(func(ctx context.Context, req c.BrowserAgentRequest) c.BrowserAgentResult {
+				return browser.call(request.ID, ctx, req)
+			})
+			requestCtx = context.WithValue(requestCtx, relayBrowserRouteKey{}, route)
+		}
 		var cancelPreview context.CancelFunc
 		if request.Method == c.FilePreviewOpenMethod {
 			requestCtx, cancelPreview = context.WithCancel(channelCtx)

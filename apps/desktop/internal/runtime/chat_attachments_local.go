@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -74,7 +75,7 @@ func (service *ChatService) importChatAttachment(input c.ChatLocalAttachmentImpo
 	if c.ChatImageAttachment(mimeType) {
 		var draft chatAttachments
 		_ = json.Unmarshal(snapshot.Thread.DraftDocument, &draft)
-		if len(draft.Images) >= c.ChatDraftImageLimit {
+		if len(draft.Images) >= c.ChatDraftImageLimit && !input.SeparateMessage && !slices.ContainsFunc(draft.Images, func(v c.ChatAttachment) bool { return v.ID == input.Replacement }) {
 			return nil, errors.New("Chat accepts up to eight images")
 		}
 	}
@@ -440,6 +441,10 @@ func (service *ChatService) validateChatAttachments(input c.ChatSendInput) error
 
 // Attachment metadata is resolved against the owning thread before exposing copies to a Provider.
 func (service *ChatService) resolveChatAttachments(input c.ChatSendInput, prompt string) ([]codex.TurnInput, error) {
+	return service.resolveChatMedia(input, prompt, nil)
+}
+
+func (service *ChatService) resolveChatMedia(input c.ChatSendInput, prompt string, overrides map[string]codex.TurnInput) ([]codex.TurnInput, error) {
 	var doc chatAttachments
 	if len(input.Document) > 0 {
 		if err := json.Unmarshal(input.Document, &doc); err != nil {
@@ -470,6 +475,10 @@ func (service *ChatService) resolveChatAttachments(input c.ChatSendInput, prompt
 		result = append(result, codex.TurnInput{Type: "text", Text: prompt})
 	}
 	for _, item := range doc.Images {
+		if merged, ok := overrides[item.ID]; ok {
+			result = append(result, merged)
+			continue
+		}
 		data, mimeType, err := readChatImage(root, item)
 		if err != nil {
 			return nil, err

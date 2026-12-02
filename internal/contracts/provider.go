@@ -2,6 +2,7 @@ package contracts
 
 // ProviderModel is the selectable catalog metadata used by the Composer.
 type ProviderModel struct {
+	SupportsImages         *bool    `json:"supportsImages,omitempty"`
 	ID                     string   `json:"id"`
 	Name                   string   `json:"name"`
 	Description            *string  `json:"description,omitempty"`

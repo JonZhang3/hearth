@@ -14,9 +14,12 @@ import (
 )
 
 type cefEngine struct {
-	initialize     func(string, uintptr) int32
+	initialize     func(string, string, string, uintptr) int32
+	initializeTest func(string, string, string, uintptr) int32
+	setLanguage    func(string)
 	callback       uintptr
 	create         func(uint64, uintptr, string, string) uintptr
+	createOverlay  func(uint64, uintptr, string, string) uintptr
 	send           func(uintptr, Command, string, float64)
 	close          func(uintptr)
 	releasePrivate func(string)
@@ -66,8 +69,15 @@ func loadEngine() (*cefEngine, error) {
 		return nil, fmt.Errorf("%w: %v", ErrUnavailable, err)
 	}
 	e := &cefEngine{listeners: make(map[uint64]func(Event))}
-	purego.RegisterLibFunc(&e.initialize, library, "hearth_cef_init")
+	purego.RegisterLibFunc(&e.initialize, library, "hearth_cef_init_localized")
+	if symbol, err := purego.Dlsym(library, "hearth_cef_init_test_profile"); err == nil {
+		purego.RegisterFunc(&e.initializeTest, symbol)
+	}
+	purego.RegisterLibFunc(&e.setLanguage, library, "hearth_cef_set_language")
 	purego.RegisterLibFunc(&e.create, library, "hearth_cef_create")
+	if symbol, err := purego.Dlsym(library, "hearth_cef_create_overlay"); err == nil {
+		purego.RegisterFunc(&e.createOverlay, symbol)
+	}
 	purego.RegisterLibFunc(&e.send, library, "hearth_cef_command")
 	purego.RegisterLibFunc(&e.close, library, "hearth_cef_close")
 	purego.RegisterLibFunc(&e.releasePrivate, library, "hearth_cef_release_private_profile")
@@ -98,13 +108,29 @@ func loadEngine() (*cefEngine, error) {
 	return e, nil
 }
 
-func start(root string) (Engine, error) {
+func start(root string, language Language) (Engine, error) {
+	testRoot, testing := os.LookupEnv("HEARTH_CEF_TEST_PROFILE_ROOT")
+	if testing {
+		// A test may use its disposable profile only. An inherited test setting
+		// must never open a regular profile with the mock encryption key.
+		if os.Getenv("HEARTH_RUN_WINDOW_TESTS") != "1" || testRoot != root || !filepath.IsAbs(testRoot) {
+			return nil, fmt.Errorf("browser test profile does not match its isolated root")
+		}
+	}
 	engine, err := loadEngine()
 	if err != nil {
 		return nil, err
 	}
-	switch engine.initialize(root, engine.callback) {
+	initialize := engine.initialize
+	if testing {
+		initialize = engine.initializeTest
+		if initialize == nil {
+			return nil, fmt.Errorf("packaged browser lacks isolated test keychain support")
+		}
+	}
+	switch initialize(root, language.Locale, language.AcceptLanguages, engine.callback) {
 	case 1:
+		engine.SetLanguage(language)
 		return engine, nil
 	case -1:
 		return nil, ErrRestartRequired
@@ -114,15 +140,48 @@ func start(root string) (Engine, error) {
 }
 
 func (e *cefEngine) Open(window *mygo.Window, profile, url string, notify func(Event)) (*Page, error) {
-	var handle uintptr
+	var focused *Page
 	view, parent, err := window.NewEmbeddedView(func() {
-		if handle != 0 {
-			e.send(handle, Focus, "", 0)
+		if focused != nil {
+			focused.Send(Focus, "", 0)
 		}
 	})
 	if err != nil {
 		return nil, err
 	}
+	page, err := e.openView(view, parent, profile, url, notify, false)
+	if err != nil {
+		view.Destroy()
+		return nil, err
+	}
+	focused = page
+	closePage := page.close
+	page.close = func() { closePage(); view.Destroy() }
+	if e.createOverlay != nil {
+		page.OpenOverlay = func(profile, url string, notify func(Event)) (*Page, error) {
+			overlay, err := e.openView(view, parent, profile, url, notify, true)
+			if err != nil {
+				return nil, err
+			}
+			send, closeOverlay := overlay.send, overlay.close
+			overlay.send = func(command Command, value string, number float64) {
+				if command == Visible {
+					if number != 0 {
+						focused = overlay
+					} else {
+						focused = page
+					}
+				}
+				send(command, value, number)
+			}
+			overlay.close = func() { focused = page; closeOverlay() }
+			return overlay, nil
+		}
+	}
+	return page, nil
+}
+
+func (e *cefEngine) openView(view *mygo.EmbeddedView, parent uintptr, profile, url string, notify func(Event), overlay bool) (*Page, error) {
 	e.next++
 	id := e.next
 	e.listeners[id] = func(event Event) {
@@ -137,10 +196,13 @@ func (e *cefEngine) Open(window *mygo.Window, profile, url string, notify func(E
 		}
 		notify(event)
 	}
-	handle = e.create(id, parent, profile, url)
+	create := e.create
+	if overlay {
+		create = e.createOverlay
+	}
+	handle := create(id, parent, profile, url)
 	if handle == 0 {
 		delete(e.listeners, id)
-		view.Destroy()
 		return nil, ErrUnavailable
 	}
 	return &Page{
@@ -156,7 +218,6 @@ func (e *cefEngine) Open(window *mygo.Window, profile, url string, notify func(E
 				delete(e.listeners, id)
 				e.close(handle)
 				handle = 0
-				view.Destroy()
 			}
 		},
 	}, nil
@@ -182,3 +243,5 @@ func (e *cefEngine) SetShortcuts(spec string) { e.setShortcuts(spec) }
 func (e *cefEngine) Shutdown() {
 	e.shutdown()
 }
+
+func (e *cefEngine) SetLanguage(language Language) { e.setLanguage(language.payload()) }

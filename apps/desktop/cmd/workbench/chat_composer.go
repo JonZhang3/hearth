@@ -216,7 +216,7 @@ func (d *desktop) chatComposer(ctx *n.Context, view *chatView, interactive, focu
 				}
 				view.composerRich.input = input
 			})
-			hasText := !view.sending && (strings.TrimSpace(draft.Text) != "" || presentation.strip.hasContext || presentation.strip.hasAttachments)
+			hasText := !view.sending && presentation.hasSendableContent()
 			stop := !view.sending && (composerCompacting(view) || view.snapshot.Thread.Status == "running" && !hasText)
 			label := tr.ChatSend()
 			if stop {

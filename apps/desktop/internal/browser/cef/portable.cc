@@ -10,6 +10,8 @@
 #include "favicon.h"
 #include "notification_switches.h"
 #include "renderer_usage.h"
+#include "automation.h"
+#include "language.h"
 #include "include/base/cef_bind.h"
 #include "include/base/cef_callback.h"
 #include "include/cef_app.h"
@@ -40,6 +42,9 @@ enum Command {
   kHardReload = 10,
   kVisible = 11,
   kRefreshRendererUsage = 12,
+  kAutomation = 13,
+  kAutomationControl = 14,
+  kAutomationNetwork = 16,
   kOpen = 20,
   kClose = 21,
   kReleasePrivate = 22,
@@ -52,7 +57,8 @@ enum Command {
   kKeyUp = 29,
   kText = 30,
   kEdit = 31,
-  kViewFocus = 32
+  kViewFocus = 32,
+  kSetBrowserLanguage = 33
 };
 enum Event {
   kLoading = 1,
@@ -68,6 +74,8 @@ enum Event {
   kFrameAttached,
   kFrameIdentified,
   kFrameDetached,
+  kAutomationReply = 18,
+  kUserInput = 19,
   kPaint = 100,
   kClosed = 101,
   kPopupPosition = 102,
@@ -81,6 +89,7 @@ FILE* commands = stdin;
 FILE* events = stdout;
 bool stopping = false;
 std::map<std::string, CefRefPtr<CefRequestContext>> profiles;
+hearth::BrowserLanguage browser_language;
 
 // stdout is a private pipe to Hearth. Frames and events are emitted on the
 // CEF UI thread in order. No IPC endpoint is exposed to web content.
@@ -110,6 +119,8 @@ class Page final : public CefClient,
                    public CefLoadHandler,
                    public CefDisplayHandler,
                    public CefRequestHandler,
+                     public CefResourceRequestHandler,
+                     public CefContextMenuHandler,
                    public CefPermissionHandler,
                    public CefLifeSpanHandler,
                    public CefFindHandler {
@@ -123,6 +134,8 @@ class Page final : public CefClient,
   void OnTakeFocus(CefRefPtr<CefBrowser>, bool next) override {
     if (!closing) emit(id, kTabOut, !next);
   }
+  hearth::Automation automation;
+
   CefRefPtr<CefRenderHandler> GetRenderHandler() override { return this; }
   CefRefPtr<CefLoadHandler> GetLoadHandler() override { return this; }
   CefRefPtr<CefDisplayHandler> GetDisplayHandler() override { return this; }
@@ -150,11 +163,12 @@ class Page final : public CefClient,
   }
   void OnAfterCreated(CefRefPtr<CefBrowser> b) override {
     browser = b;
-    if (closing) b->GetHost()->CloseBrowser(true);
+    if (closing || !automation.ConfigureNetwork(b)) b->GetHost()->CloseBrowser(true);
   }
   void OnBeforeClose(CefRefPtr<CefBrowser>) override {
     for (const auto& [frame, nonce] : frames_) text(kFrameDetached, frame);
     frames_.clear();
+    automation.Close();
     browser = nullptr;
     pages.erase(id);
     emit(id, kClosed);
@@ -243,6 +257,23 @@ class Page final : public CefClient,
                     int ordinal, bool final) override {
     emit(id, kFindResult, count, ordinal, final);
   }
+  CefRefPtr<CefContextMenuHandler> GetContextMenuHandler() override { return this; }
+  void OnBeforeContextMenu(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>,
+                           CefRefPtr<CefContextMenuParams>,
+                           CefRefPtr<CefMenuModel> model) override {
+    browser_language.LocalizeMenu(model);
+  }
+
+  CefRefPtr<CefResourceRequestHandler> GetResourceRequestHandler(
+      CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, CefRefPtr<CefRequest>, bool,
+      bool, const CefString&, bool&) override { return this; }
+
+  CefResourceRequestHandler::ReturnValue OnBeforeResourceLoad(
+      CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, CefRefPtr<CefRequest> request,
+      CefRefPtr<CefCallback>) override {
+    return automation.AllowsResource(request->GetURL()) ? RV_CONTINUE : RV_CANCEL;
+  }
+
   bool OnBeforeBrowse(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> f,
                       CefRefPtr<CefRequest> r, bool, bool) override {
     return f->IsMain() && !allowed(r->GetURL());
@@ -265,7 +296,7 @@ class Page final : public CefClient,
                      const CefPopupFeatures&, CefWindowInfo&,
                      CefRefPtr<CefClient>&, CefBrowserSettings&,
                      CefRefPtr<CefDictionaryValue>&, bool*) override {
-    if (gesture && allowed(url)) text(kPopup, url);
+    if (!automation.controlled() && gesture && allowed(url)) text(kPopup, url);
     return true;
   }
 
@@ -285,6 +316,10 @@ void dispatch(Dict d) {
   std::string text = d->GetString("text"), profile = d->GetString("profile");
   double n = d->GetType("number") == VTYPE_INT ? d->GetInt("number")
                                                : d->GetDouble("number");
+  if (op == kSetBrowserLanguage) {
+    browser_language.Update(text, profiles);
+    return;
+  }
   if (op == kReleasePrivate) {
     if (profile.starts_with("private-")) profiles.erase(profile);
     return;
@@ -307,7 +342,9 @@ void dispatch(Dict d) {
           CefString(&options.cache_path) = root + "/" + profile;
           options.persist_session_cookies = true;
         }
-        context = CefRequestContext::CreateContext(options, nullptr);
+        CefString(&options.accept_language_list) = browser_language.accept;
+      context = CefRequestContext::CreateContext(
+          options, new hearth::LanguageContextHandler(browser_language));
       }
     }
     CefWindowInfo info;
@@ -316,6 +353,7 @@ void dispatch(Dict d) {
     CefBrowserSettings settings;
     settings.windowless_frame_rate = 30;
     CefRefPtr<Page> p = new Page(id);
+    p->automation.PrepareProfile(profile);
     pages[id] = p;
     p->browser = CefBrowserHost::CreateBrowserSync(
         info, p, allowed(text) ? text : "about:blank", settings, nullptr,
@@ -332,7 +370,25 @@ void dispatch(Dict d) {
   auto b = p->browser;
   if (!b || p->closing) return;
   auto host = b->GetHost();
+  if (p->automation.controlled() &&
+      (op == kMouseDown || op == kMouseWheel || op == kKeyDown || op == kText || op == kEdit)) {
+    p->automation.UserInput();
+    emit(id, kUserInput);
+  }
   switch (op) {
+    case kAutomation:
+      p->automation.Send(b, text, [id](int call, bool success, const std::string& result) {
+        emit(id, kAutomationReply, call, success, 0, result.data(), result.size());
+      });
+      break;
+    case kAutomationControl: {
+      int epoch = static_cast<int>(n);
+      p->automation.SetControl(epoch < 0 ? -epoch : epoch, epoch > 0);
+      break;
+    }
+    case kAutomationNetwork:
+      p->automation.SetNetwork(static_cast<int>(n));
+      break;
     case kNavigate:
       if (allowed(text)) b->GetMainFrame()->LoadURL(text);
       break;
@@ -493,6 +549,7 @@ class App final : public CefApp, public CefBrowserProcessHandler, public CefRend
 #endif
   }
   void OnContextInitialized() override {
+    browser_language.Apply(CefRequestContext::GetGlobalContext());
     std::thread([] {
       std::string line;
       char buffer[4096];
@@ -534,12 +591,21 @@ int run(CefMainArgs args, void* sandbox) {
   const wchar_t* cache = _wgetenv(L"HEARTH_CEF_CACHE");
   if (!cache || !*cache) return 1;
   root = CefString(std::wstring(cache)).ToString();
+
 #else
   const char* cache = std::getenv("HEARTH_CEF_CACHE");
   if (!cache || !*cache) return 1;
   root = cache;
+
 #endif
+  // Locale and language tags use only ASCII on every supported platform.
+  if (const char* locale = std::getenv("HEARTH_CEF_LOCALE"))
+    browser_language.locale = locale;
+  if (const char* accept = std::getenv("HEARTH_CEF_ACCEPT_LANGUAGES"))
+    browser_language.accept = accept;
   CefSettings settings;
+  CefString(&settings.locale) = browser_language.locale;
+  CefString(&settings.accept_language_list) = browser_language.accept;
   settings.windowless_rendering_enabled = true;
   CefString(&settings.log_file) = root + "/cef.log";
   settings.log_severity = LOGSEVERITY_ERROR;

@@ -3,12 +3,14 @@
 package runtimeclient
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 )
 
-func attachMcpHost(cmd *exec.Cmd, read, write *os.File) error {
-	cmd.ExtraFiles = []*os.File{read, write}
-	cmd.Args = append(cmd.Args, "--mcp-host=3,4")
+func attachHostPipe(cmd *exec.Cmd, flag string, read, write *os.File) error {
+	first := len(cmd.ExtraFiles) + 3
+	cmd.ExtraFiles = append(cmd.ExtraFiles, read, write)
+	cmd.Args = append(cmd.Args, fmt.Sprintf("--%s=%d,%d", flag, first, first+1))
 	return nil
 }

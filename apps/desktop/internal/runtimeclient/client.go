@@ -42,15 +42,15 @@ type Client struct {
 }
 
 func Start(executable string, args ...string) (*Client, error) {
-	return start(executable, nil, args...)
+	return start(executable, nil, nil, args...)
 }
 
 // StartWithMcpHost keeps storage and browser operations on a separate inherited pipe.
 func StartWithMcpHost(executable string, host func(string, string) (string, error), args ...string) (*Client, error) {
-	return start(executable, host, args...)
+	return start(executable, host, nil, args...)
 }
 
-func start(executable string, host func(string, string) (string, error), args ...string) (*Client, error) {
+func start(executable string, host func(string, string) (string, error), browser contracts.BrowserAgentHost, args ...string) (*Client, error) {
 	cmd := exec.Command(executable, args...)
 	cmd.Stderr = os.Stderr
 	input, err := cmd.StdinPipe()
@@ -62,35 +62,45 @@ func start(executable string, host func(string, string) (string, error), args ..
 		_ = input.Close()
 		return nil, err
 	}
-	startChild := cmd.Start
+	type hostPipe struct {
+		childIn, childOut, hostIn, hostOut *os.File
+		serve                              func(io.ReadCloser, io.WriteCloser)
+	}
+	var pipes []hostPipe
+	connect := func(flag string, serve func(io.ReadCloser, io.WriteCloser)) error {
+		childIn, hostOut, err := os.Pipe()
+		if err != nil {
+			return err
+		}
+		hostIn, childOut, err := os.Pipe()
+		if err != nil {
+			_ = childIn.Close()
+			_ = hostOut.Close()
+			return err
+		}
+		pipes = append(pipes, hostPipe{childIn, childOut, hostIn, hostOut, serve})
+		return attachHostPipe(cmd, flag, childIn, childOut)
+	}
 	if host != nil {
-		startChild = func() error {
-			childIn, hostOut, err := os.Pipe()
-			if err != nil {
-				return err
-			}
-			defer func() { _ = childIn.Close() }()
-			hostIn, childOut, err := os.Pipe()
-			if err != nil {
-				_ = hostOut.Close()
-				return err
-			}
-			defer func() { _ = childOut.Close() }()
-			if err := attachMcpHost(cmd, childIn, childOut); err != nil {
-				_ = hostIn.Close()
-				_ = hostOut.Close()
-				return err
-			}
-			if err := cmd.Start(); err != nil {
-				_ = hostIn.Close()
-				_ = hostOut.Close()
-				return err
-			}
-			go mcphost.Serve(hostIn, hostOut, host)
-			return nil
+		err = connect("mcp-host", func(in io.ReadCloser, out io.WriteCloser) { mcphost.Serve(in, out, host) })
+	}
+	if err == nil && browser != nil {
+		err = connect("browser-host", func(in io.ReadCloser, out io.WriteCloser) { mcphost.ServeBrowser(in, out, browser) })
+	}
+	if err == nil {
+		err = cmd.Start()
+	}
+	for _, pipe := range pipes {
+		_ = pipe.childIn.Close()
+		_ = pipe.childOut.Close()
+		if err == nil {
+			go pipe.serve(pipe.hostIn, pipe.hostOut)
+		} else {
+			_ = pipe.hostIn.Close()
+			_ = pipe.hostOut.Close()
 		}
 	}
-	if err = startChild(); err != nil {
+	if err != nil {
 		_ = input.Close()
 		_ = output.Close()
 		return nil, err

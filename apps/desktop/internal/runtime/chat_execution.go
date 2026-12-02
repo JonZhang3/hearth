@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -23,6 +24,8 @@ import (
 )
 
 type chatExecution struct {
+	browserContext                        context.Context
+	browserRoute                          c.BrowserAgentHost
 	managedChild                          bool
 	providerAgents                        map[string]bool
 	piTerminalAt                          map[string]time.Time
@@ -92,6 +95,10 @@ type chatNativeSession struct {
 // StartTurn registers the command durably before slow Provider startup. A retry
 // of an accepted command observes the same submission, never another execution.
 func (service *ChatService) StartTurn(input c.ChatSendInput) (*c.ChatTurnStartResult, error) {
+	return service.startTurn(input, nil)
+}
+
+func (service *ChatService) startTurn(input c.ChatSendInput, browserRoute c.BrowserAgentHost) (*c.ChatTurnStartResult, error) {
 	trimmed := strings.TrimSpace(input.Content)
 	input.Document = core.TrimChatDocument(input.Content, trimmed, input.Document)
 	input.Content = trimmed
@@ -311,10 +318,16 @@ func (service *ChatService) StartTurn(input c.ChatSendInput) (*c.ChatTurnStartRe
 	disposition := "preparing"
 	if queued {
 		disposition = "queued"
+		if browserRoute != nil && !replayed && len(service.queuedBrowserRoutes) < 64 {
+			if service.queuedBrowserRoutes == nil {
+				service.queuedBrowserRoutes = make(map[string]c.BrowserAgentHost)
+			}
+			service.queuedBrowserRoutes[input.ThreadID+"\x00"+input.CommandID] = browserRoute
+		}
 	}
 	if !queued && !replayed {
 		ctx, cancel := context.WithCancel(context.Background())
-		execution := &chatExecution{managedChild: snapshot.Thread.CreatedBy == "agent", cancel: cancel, done: make(chan struct{}), logicalTurn: logical, input: input, worktreeID: snapshot.Thread.WorktreeID, providerInstanceID: *snapshot.Thread.ProviderInstanceID, timing: newChatTurnTiming(input.ThreadID)}
+		execution := &chatExecution{browserRoute: browserRoute, managedChild: snapshot.Thread.CreatedBy == "agent", cancel: cancel, done: make(chan struct{}), logicalTurn: logical, input: input, worktreeID: snapshot.Thread.WorktreeID, providerInstanceID: *snapshot.Thread.ProviderInstanceID, timing: newChatTurnTiming(input.ThreadID)}
 		if input.CommandID == input.ThreadID && len(snapshot.Thread.BranchSubmission) > 0 {
 			execution.started = make(chan struct{})
 		}
@@ -442,6 +455,14 @@ func (service *ChatService) resolveChatLaunch(thread c.ChatThread) (*chatLaunchT
 func (service *ChatService) runTurn(ctx context.Context, execution *chatExecution, thread c.ChatThread) {
 	defer close(execution.done)
 	defer service.releaseExecution(thread.ID, execution)
+	browserCtx, stopBrowser := context.WithCancel(ctx)
+	defer func() {
+		stopBrowser()
+		finishBrowserRoute(execution.browserRoute, thread.ID, thread.WorktreeID)
+	}()
+	service.mu.Lock()
+	execution.browserContext = browserCtx
+	service.mu.Unlock()
 	var client *codex.Client
 	finish := func(err error) { service.finishExecution(execution, thread.ID, err) }
 	if thread.IsSideChat() {
@@ -593,7 +614,8 @@ func (service *ChatService) runTurn(ctx context.Context, execution *chatExecutio
 		for range projected {
 		}
 	}
-	prompt, err := chatProviderPrompt(execution.input)
+	providerDocument, annotationImages, panels := service.prepareAnnotationImages(execution.input)
+	prompt, err := chatProviderPrompt(providerDocument, panels)
 	if err == nil && service.skills != nil {
 		var skills []string
 		for _, span := range core.ReadChatDocument(execution.input.Content, execution.input.Document).Inline {
@@ -608,7 +630,7 @@ func (service *ChatService) runTurn(ctx context.Context, execution *chatExecutio
 		finish(err)
 		return
 	}
-	turnInput, err := service.resolveChatAttachments(execution.input, prompt)
+	turnInput, err := service.resolveChatMedia(providerDocument, prompt, annotationImages)
 	if err != nil {
 		stopProjection()
 		finish(err)
@@ -851,7 +873,7 @@ func (service *ChatService) Interrupt(ctx context.Context, id string) error {
 
 // chatProviderPrompt applies the same separation of visible text and attached
 // context as the original Chat dispatcher.
-func chatProviderPrompt(input c.ChatSendInput) (string, error) {
+func chatProviderPrompt(input c.ChatSendInput, panels ...map[string]int) (string, error) {
 	var document struct {
 		Contexts   []c.ChatFileContext
 		Images     []c.ChatAttachment
@@ -871,6 +893,7 @@ func chatProviderPrompt(input c.ChatSendInput) (string, error) {
 	if input.Content != "" {
 		parts = append(parts, input.Content)
 	}
+	var annotations []c.ChatFileContext
 	for _, reference := range document.Contexts {
 		if reference.Kind == "browser" && reference.BrowserAnnotation != nil {
 			annotation := reference.BrowserAnnotation
@@ -879,7 +902,10 @@ func chatProviderPrompt(input c.ChatSendInput) (string, error) {
 				core.UTF16Length(reference.Text) > 256*1024 {
 				return "", errors.New("invalid Browser annotation")
 			}
-			parts = append(parts, browserAnnotationPrompt(reference, document.Images))
+			if annotation.Version > 0 && annotation.ImageID != "" && !slices.ContainsFunc(document.Images, func(image c.ChatAttachment) bool { return image.ID == annotation.ImageID }) {
+				return "", sshPromptError("CHAT_ATTACHMENT_MISSING", "The annotation image is unavailable.")
+			}
+			annotations = append(annotations, reference)
 			continue
 		}
 		if reference.Kind == "browser" {
@@ -902,6 +928,17 @@ func chatProviderPrompt(input c.ChatSendInput) (string, error) {
 		}
 		parts = append(parts, prefix+reference.Label)
 	}
+	if len(annotations) > 0 {
+		var imagePanels map[string]int
+		if len(panels) > 0 {
+			imagePanels = panels[0]
+		}
+		feedback, err := renderBrowserFeedback(annotations, document.Images, imagePanels)
+		if err != nil {
+			return "", err
+		}
+		parts = append(parts, feedback)
+	}
 	return strings.Join(parts, "\n\n"), nil
 }
 
@@ -920,42 +957,6 @@ func safeChatAnnotationURL(value string) string {
 		u.Path = "/"
 	}
 	return u.String()
-}
-
-func browserAnnotationPrompt(reference c.ChatFileContext, images []c.ChatAttachment) string {
-	a := reference.BrowserAnnotation
-	value := browserAnnotationURLLine.ReplaceAllStringFunc(reference.Text, func(line string) string {
-		safe := safeChatAnnotationURL(strings.TrimSpace(strings.TrimPrefix(line, "URL:")))
-		if safe == "" {
-			safe = "unavailable"
-		}
-		return "URL: " + safe
-	})
-	page := safeChatAnnotationURL(a.PageURL)
-	if page == "" {
-		return value
-	}
-	u, _ := url.Parse(page)
-	heading := u.EscapedPath()
-	if heading == "" {
-		heading = "/"
-	}
-	var out strings.Builder
-	fmt.Fprintf(&out, "## Browser feedback: %s\nURL: %s", heading, page)
-	if a.PageTitle != "" {
-		fmt.Fprintf(&out, "\nTitle: %s", a.PageTitle)
-	}
-	if a.Viewport != nil && a.Viewport.Width > 0 && a.Viewport.Height > 0 {
-		fmt.Fprintf(&out, "\nViewport: %dx%d", a.Viewport.Width, a.Viewport.Height)
-	}
-	fmt.Fprintf(&out, "\n\n### 1. %s\n%s", a.TargetLabel, value)
-	for i, image := range images {
-		if a.ImageID == image.ID {
-			fmt.Fprintf(&out, "\nScreenshot: attached image %d", i+1)
-			break
-		}
-	}
-	return out.String()
 }
 
 func chatDraftNativeCommand(input c.ChatSendInput) string {

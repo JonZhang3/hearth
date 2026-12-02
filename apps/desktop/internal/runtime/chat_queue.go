@@ -123,7 +123,10 @@ func (service *ChatService) dispatchQueuedLocked(id string, stopped bool) {
 		return
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	execution := &chatExecution{managedChild: snapshot.Thread.CreatedBy == "agent", cancel: cancel, done: make(chan struct{}), logicalTurn: logical, input: *next, worktreeID: snapshot.Thread.WorktreeID, providerInstanceID: *snapshot.Thread.ProviderInstanceID, timing: newChatTurnTiming(id)}
+	browserKey := id + "\x00" + next.CommandID
+	browserRoute := service.queuedBrowserRoutes[browserKey]
+	delete(service.queuedBrowserRoutes, browserKey)
+	execution := &chatExecution{browserRoute: browserRoute, managedChild: snapshot.Thread.CreatedBy == "agent", cancel: cancel, done: make(chan struct{}), logicalTurn: logical, input: *next, worktreeID: snapshot.Thread.WorktreeID, providerInstanceID: *snapshot.Thread.ProviderInstanceID, timing: newChatTurnTiming(id)}
 	_ = json.Unmarshal(snapshot.Thread.ProviderAccountID, &execution.providerAccountID)
 	service.live[id] = execution
 	service.navigationCompletions.Delete(id)
@@ -146,7 +149,10 @@ func (service *ChatService) queueAction(id, action, messageID string, revision *
 	}
 	service.mu.Lock()
 	defer service.mu.Unlock()
+	cancelled := make(map[string]struct{})
+	var worktree string
 	err := service.storage.mutateChat(id, func(thread *c.ChatThread, write *chatWrite) error {
+		worktree = thread.WorktreeID
 		queue := thread.MessageQueue
 		if queueControl {
 			if queue != nil && len(queue.Items) > 0 && queue.Paused != (action == "pause") {
@@ -156,7 +162,6 @@ func (service *ChatService) queueAction(id, action, messageID string, revision *
 			}
 			return nil
 		}
-		cancelled := make(map[string]struct{})
 		if clearQueue {
 			if queue == nil || len(queue.Items) == 0 {
 				return nil
@@ -195,6 +200,13 @@ func (service *ChatService) queueAction(id, action, messageID string, revision *
 	})
 	if err != nil {
 		return nil, err
+	}
+	for command := range cancelled {
+		key := id + "\x00" + command
+		if route := service.queuedBrowserRoutes[key]; route != nil {
+			delete(service.queuedBrowserRoutes, key)
+			go finishBrowserRoute(route, id, worktree)
+		}
 	}
 	if action == "resume" {
 		service.dispatchQueuedLocked(id, false)

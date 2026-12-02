@@ -456,6 +456,136 @@ func TestTimelineKeepsPendingMessageAndHistoryOwnership(t *testing.T) {
 	}
 }
 
+func TestSentAnnotationReadsOwnSnapshotAfterLeavingTimeline(t *testing.T) {
+	d := &desktop{theme: u.NewTheme(false, nil), tr: i18n.Translator{Locale: "en"}}
+	view := &chatView{}
+	doc := json.RawMessage(`{"contexts":[
+		{"id":"a","kind":"browser","browserAnnotation":{"comment":"First comment","targetLabel":"button Save","baseText":"Saved selector #save"}},
+		{"id":"b","kind":"browser","browserAnnotation":{"version":2,"comment":"Second comment","targetLabel":"input Search","selection":[{"kind":"element","tag":"input","selector":"#search"}]}}
+	]}`)
+	msg := c.ChatMessage{ID: "m1", ThreadID: "thread", Role: "user", Document: doc}
+	show := true
+	w := n.NewTester(func(ctx *n.Context) {
+		d.theme.Apply(ctx)
+		if show {
+			n.Column(ctx).FillWidth().Children(func() { d.chatUserAttachments(ctx, view, msg, nil) })
+		}
+	}, 320, 420)
+	label := d.tr.ChatComposerWebAnnotations(2)
+	if _, visible := w.Find("Second comment"); visible {
+		t.Fatal("collapsed group revealed a comment")
+	}
+	if err := w.Click(label); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Click("Second comment"); err != nil {
+		t.Fatal(err)
+	}
+	show = false
+	w.Frame()
+	show = true
+	w.Frame()
+	if _, visible := w.Find("#search"); !visible {
+		t.Fatal("returning to the message lost its open snapshot")
+	}
+	msg.ID = "m2"
+	w.Frame()
+	if _, visible := w.Find("Second comment"); visible {
+		t.Fatal("another message inherited the open group")
+	}
+}
+
+// Clearing web annotations must preserve the rest of a mixed composer draft.
+func TestComposerClearWebAnnotationsPreservesOtherAttachments(t *testing.T) {
+	thread := c.ChatThread{ID: "thread", Draft: "keep my text", DraftDocument: json.RawMessage(`{"contexts":[{"id":"a","browserAnnotation":{"comment":"first","imageId":"marked"}},{"id":"b","browserAnnotation":{"comment":"second","imageId":"marked"}},{"id":"file-context","kind":"file"}],"images":[{"id":"marked"},{"id":"ordinary"}],"custom":"keep"}`)}
+	view := &chatView{draft: app.NewChatDraftOwner(nil, thread), input: thread.Draft, saving: true}
+	d := &desktop{theme: u.NewTheme(false, nil), tr: i18n.Translator{Locale: "zh-CN"}}
+	w := n.NewTester(func(ctx *n.Context) {
+		d.theme.Apply(ctx)
+		n.Column(ctx).Fill().Justify(n.End).Children(func() {
+			d.renderChatAttachments(ctx, view, thread.ID, view.presentedDraft().strip, true, true)
+		})
+	}, 640, 400)
+	trigger, ok := w.Find(d.tr.ChatComposerWebAnnotations(2))
+	if !ok {
+		t.Fatal("annotation group unavailable")
+	}
+	w.Move(trigger.X+trigger.W/2, trigger.Y+trigger.H/2)
+	w.Advance(400 * time.Millisecond)
+	if _, ok := w.Find("second"); !ok {
+		t.Fatal("hover did not expose draft annotations")
+	}
+	if err := w.Click(d.tr.ChatComposerRemoveAllAnnotations()); err != nil {
+		t.Fatal(err)
+	}
+	if view.saveTimer != nil {
+		view.saveTimer.Stop()
+	}
+	saved := view.draft.Snapshot()
+	doc := core.ReadChatDocument(saved.Text, saved.Document)
+	var images []c.ChatAttachment
+	_ = json.Unmarshal(doc.Fields["images"], &images)
+	if saved.Text != thread.Draft || len(doc.Contexts) != 1 || doc.Contexts[0].ID != "file-context" || len(images) != 1 || images[0].ID != "ordinary" || string(doc.Fields["custom"]) != `"keep"` {
+		t.Fatalf("unexpected draft after clearing annotations: %s", saved.Document)
+	}
+}
+
+// Editing a sent message must isolate annotation changes from the original message and active composer.
+func TestMessageEditWebAnnotationActionsStayInEditDraft(t *testing.T) {
+	thread := c.ChatThread{ID: "thread", Draft: "composer text", DraftDocument: json.RawMessage(`{"contexts":[{"id":"a","browserAnnotation":{"comment":"composer comment"}}]}`)}
+	message := c.ChatMessage{ID: "sent", Content: "sent text", Document: json.RawMessage(`{"contexts":[{"id":"a","kind":"browser","browserAnnotation":{"targetLabel":"button","comment":"original comment","imageId":"marked"}},{"id":"b","kind":"browser","browserAnnotation":{"comment":"second comment","imageId":"marked"}}],"images":[{"id":"marked"},{"id":"ordinary"}]}`)}
+	view := &chatView{draft: app.NewChatDraftOwner(nil, thread), snapshot: &c.ChatThreadSnapshot{Thread: thread}}
+	view.messageEdit = messageEditState{saving: true, draft: c.ChatMessageEditDraft{MessageID: message.ID, Content: message.Content, Document: message.Document}}
+	d := &desktop{theme: u.NewTheme(false, nil), tr: i18n.Translator{Locale: "en"}}
+	w := n.NewTester(func(ctx *n.Context) {
+		d.theme.Apply(ctx)
+		n.Column(ctx).Fill().Justify(n.End).Children(func() { d.chatUserMessageEditor(ctx, view) })
+	}, 640, 480)
+
+	if err := w.Click(d.tr.ChatComposerWebAnnotations(2)); err != nil {
+		t.Fatal(err)
+	}
+	w.Advance(300 * time.Millisecond)
+	if err := w.Click(d.tr.ChatComposerEditAnnotation()); err != nil {
+		t.Fatal(err)
+	}
+	w.Advance(300 * time.Millisecond)
+	w.Type(" updated")
+	if err := w.Click(d.tr.ChatComposerSaveAnnotationEdit()); err != nil {
+		t.Fatal(err)
+	}
+	edited := core.ReadChatDocument("", view.messageEdit.draft.Document)
+	if comment := edited.Contexts[0].BrowserAnnotation.Comment; comment != "original comment updated" {
+		t.Fatalf("unexpected edited comment: %q", comment)
+	}
+
+	w.Advance(400 * time.Millisecond)
+	if err := w.Click(d.tr.ChatComposerWebAnnotations(2)); err != nil {
+		t.Fatal(err)
+	}
+	w.Advance(300 * time.Millisecond)
+	if err := w.Click(d.tr.ChatComposerRemoveAnnotation()); err != nil {
+		t.Fatal(err)
+	}
+	edited = core.ReadChatDocument("", view.messageEdit.draft.Document)
+	if len(edited.Contexts) != 1 || edited.Contexts[0].ID != "b" || !strings.Contains(string(edited.Fields["images"]), "marked") {
+		t.Fatalf("removing one annotation must retain the shared image: %s", view.messageEdit.draft.Document)
+	}
+	if err := w.Click(d.tr.ChatComposerRemoveAllAnnotations()); err != nil {
+		t.Fatal(err)
+	}
+	edited = core.ReadChatDocument("", view.messageEdit.draft.Document)
+	var images []c.ChatAttachment
+	_ = json.Unmarshal(edited.Fields["images"], &images)
+	if len(edited.Contexts) != 0 || len(images) != 1 || images[0].ID != "ordinary" || view.messageEdit.draft.Content != message.Content {
+		t.Fatalf("clearing annotations changed unrelated edit content: %s", view.messageEdit.draft.Document)
+	}
+	if string(view.draft.ViewSnapshot().Document) != string(thread.DraftDocument) ||
+		core.ReadChatDocument("", message.Document).Contexts[0].BrowserAnnotation.Comment != "original comment" {
+		t.Fatal("annotation actions changed the active composer or original message")
+	}
+}
+
 // Sending while the selected attachments are staging would split one user message in two.
 func TestComposerImportRetainsWholeDraft(t *testing.T) {
 	provider, model := "fixture", "model"

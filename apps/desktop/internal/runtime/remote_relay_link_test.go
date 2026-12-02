@@ -8,6 +8,8 @@ import (
 	"fmt"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/google/uuid"
+	"image"
+	"image/png"
 	"net"
 	"os"
 	"path/filepath"
@@ -767,6 +769,7 @@ func TestSSHChatRunsOnItsHostAfterFirstSend(t *testing.T) {
 	// The host's Codex answers one turn; a second turn/start would be recorded.
 	codex := filepath.Join(t.TempDir(), "codex")
 	turns := filepath.Join(t.TempDir(), "turns")
+	turnInput := filepath.Join(t.TempDir(), "input.json")
 	fixture := `#!/bin/sh
 while IFS= read -r line; do
 	case "$line" in *'"id":'*) ;; *) continue;; esac
@@ -775,7 +778,7 @@ while IFS= read -r line; do
 		*'"method":"mcpServerStatus/list"'*) name=${line#*'"serverName":"'}; name=${name%%'"'*}; value='{"data":[{"name":"'$name'","httpOrigin":"'$origin'","runtimeStatus":"ready"}]}';;
 		*'"method":"thread/fork"'*) endpoint=${line#*'"url":"http://'}; origin=http://${endpoint%%/*}; value='{"thread":{"id":"codex-fork"}}';;
 		*'"method":"thread/read"'*) tid=${line#*'"threadId":"'}; tid=${tid%%'"'*}; value='{"thread":{"id":"'$tid'","cwd":"` + hostRoot + `","turns":[{"id":"turn-1","items":[{"id":"prompt","type":"userMessage","content":[{"type":"text","text":"Run on the host"}]},{"id":"answer","type":"agentMessage","text":"Answer from the host"}]}]}}';;
-		*'"method":"turn/start"'*) value='{"turn":{"id":"turn-1"}}'; printf x >> "` + turns + `";;
+		*'"method":"turn/start"'*) value='{"turn":{"id":"turn-1"}}'; printf x >> "` + turns + `"; printf '%s\n' "$line" > "` + turnInput + `";;
 		*) value='{}';;
 	esac
 	id=${line#*'"id":'}
@@ -914,7 +917,21 @@ done
 		t.Fatal(err)
 	}
 	attached := value.(*c.ChatAttachment)
-	document, _ := json.Marshal(map[string]any{"files": []c.ChatAttachment{*attached}})
+	var pixels bytes.Buffer
+	if err := png.Encode(&pixels, image.NewRGBA(image.Rect(0, 0, 8, 8))); err != nil {
+		t.Fatal(err)
+	}
+	batch := c.ChatAttachmentBatch{ThreadID: thread, BatchID: uuid.NewString(), Commit: true}
+	value, err = handle("chat.attachments.importLocal", c.ChatLocalAttachmentImport{ThreadID: thread, BatchID: batch.BatchID, Name: "annotation.png", Data: pixels.Bytes()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mark := *value.(*c.ChatAttachment)
+	if _, err = handle("chat.attachments.finishBatch", batch); err != nil {
+		t.Fatal(err)
+	}
+	refs := []c.ChatFileContext{{ID: "target", Kind: "browser", Label: "button", BrowserAnnotation: &c.ChatBrowserAnnotation{Version: 2, ImageID: mark.ID, TargetLabel: "button", Comment: "Move the marked button", Selection: json.RawMessage(`[{"kind":"element","tag":"button","type":"submit","selector":"#save"}]`)}}}
+	document, _ := json.Marshal(map[string]any{"files": []c.ChatAttachment{*attached}, "images": []c.ChatAttachment{mark}, "contexts": refs})
 	if attached.SizeBytes != len(payload) || hostChats.validateChatAttachments(c.ChatSendInput{ThreadID: thread, Document: document}) != nil {
 		t.Fatal("the host does not hold the attached file", attached)
 	}
@@ -947,6 +964,27 @@ done
 			t.Fatal("the host's answer did not reach the desktop")
 		}
 	}
+	wire, err := os.ReadFile(turnInput)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var startedTurn struct {
+		Params struct {
+			Input []struct{ Type, Text string }
+		}
+	}
+	if err := json.Unmarshal(wire, &startedTurn); err != nil {
+		t.Fatal(err)
+	}
+	foundText, foundImage := false, false
+	for _, part := range startedTurn.Params.Input {
+		foundText = foundText || strings.Contains(part.Text, `tag="button" type="submit"`) &&
+			strings.Contains(part.Text, "Screenshot: attached image 1")
+		foundImage = foundImage || part.Type == "image" || part.Type == "localImage"
+	}
+	if !foundText || !foundImage {
+		t.Fatal("host turn lost structured target or image")
+	}
 	// A restart re-reads the Chat by its Tab, without a Worktree hint.
 	read, handled, err := archives.Handle(ctx, c.Request{Kind: "request", ID: uuid.NewString(), Method: "chat.thread.get", Params: json.RawMessage(`{"threadId":"` + thread + `"}`)})
 	if err != nil || !handled || read.(*c.ChatThreadSnapshot).Execution != c.ChatExecutionHostRun {
@@ -964,6 +1002,9 @@ done
 	users := 0
 	for _, message := range hosted.Messages {
 		if message.Role == "user" {
+			if !bytes.Contains(message.Document, []byte(mark.ID)) || !bytes.Contains(message.Document, []byte("Move the marked button")) {
+				t.Fatal("host history lost the annotation or its pixels")
+			}
 			users++
 		}
 	}

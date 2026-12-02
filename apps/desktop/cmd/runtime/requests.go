@@ -399,7 +399,7 @@ func (rpc *runtimeRequests) handle(ctx context.Context, request c.Request) (any,
 				log.Printf("clone progress: %v", err)
 			}
 		})
-	case "worktreeSession.get", "worktreeSession.update", "worktreeSession.activate", "worktreeSession.openTerminal", "worktreeSession.updateFileDraft", "applicationSession.get", "applicationSession.update", "worktreeSession.listDirtyDrafts":
+	case "worktreeSession.get", "worktreeSession.update", "worktreeSession.activate", "worktreeSession.openTerminal", "worktreeSession.browserAgentTab", "worktreeSession.updateFileDraft", "applicationSession.get", "applicationSession.update", "worktreeSession.listDirtyDrafts":
 		return rpc.sessions.Handle(request)
 	default:
 		return nil, fmt.Errorf("unsupported native method: %s", request.Method)

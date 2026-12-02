@@ -1,6 +1,15 @@
 package ui
 
-import native "github.com/egoist/mygo/ui"
+import (
+	_ "embed"
+
+	native "github.com/egoist/mygo/ui"
+)
+
+// WebButtonStyles provides themed buttons for isolated browser UI.
+//
+//go:embed button.css
+var WebButtonStyles string
 
 // ButtonVariant corresponds to every variant in packages/ui/src/components/button.tsx.
 type ButtonVariant string
@@ -15,6 +24,15 @@ const (
 	ButtonDestructive      ButtonVariant = "destructive"
 	ButtonLink             ButtonVariant = "link"
 )
+
+const buttonXSPadding = 10
+const buttonXSFontOffset = 2
+
+// SmallButtonLabelWidth measures the width of a text button using size xs.
+func (t *Theme) SmallButtonLabelWidth(ctx *native.Context, label string) float32 {
+	width, _ := ctx.MeasureText(0, native.Span{Text: label, Font: t.UIFont, Size: t.UIFontSize - buttonXSFontOffset, Weight: 500})
+	return width + 2*buttonXSPadding + 2
+}
 
 // ButtonOptions retains separate expanded, pressed and popup semantics.
 // Children replaces the label for icon/compound buttons; Label remains accessible.
@@ -157,7 +175,7 @@ func (t *Theme) Button(c *native.Context, o ButtonOptions) native.Element {
 	switch o.Size {
 	case "", "default":
 	case "xs":
-		height, gap, padding, font = 24, 4, 10, t.UIFontSize-2
+		height, gap, padding, font = 24, 4, buttonXSPadding, t.UIFontSize-buttonXSFontOffset
 	case "sm":
 		height, gap, padding, font = 28, 4, 12, t.UIFontSize-1.2
 	case "lg":

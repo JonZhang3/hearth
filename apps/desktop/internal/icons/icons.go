@@ -42,6 +42,9 @@ func Get(name string, emphasized bool) *ui.SVG {
 	return icon.(*ui.SVG)
 }
 
+// Markup returns trusted product geometry for controls in embedded surfaces.
+func Markup(name string) string { return geometry[name] }
+
 // Filled preserves the original icon paths when a source control uses fill-current.
 func Filled(name string) *ui.SVG {
 	key := "filled:" + name

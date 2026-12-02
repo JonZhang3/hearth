@@ -92,6 +92,12 @@ func NewSessionService(sessions *SessionSnapshotStore, terminals WorktreeSession
 }
 func (s *SessionService) Handle(request c.Request) (any, error) {
 	switch request.Method {
+	case "worktreeSession.browserAgentTab":
+		input, err := decodeBrowserTabInput(request.Params)
+		if err != nil {
+			return nil, err
+		}
+		return s.sessions.browserAgentTab(input)
 	case "worktreeSession.updateFileDraft":
 		input, err := c.ParseFileDraftUpdateInput(request.Params)
 		if err != nil {

@@ -418,6 +418,12 @@ func (p *chatProviderTurn) runOpenCode(parent context.Context) (turnErr error) {
 			binding.bind(request, session, outboundID)
 		}
 	}
+	if policy := p.service.browserPolicy(p.thread); policy != "" {
+		if !readerConnected {
+			policy = browserUnavailableInstruction
+		}
+		payload["system"] = policy
+	}
 	reference := ""
 	if p.thread.IsSideChat() {
 		reference = sideReadInstruction(*p.thread.ParentThreadID)
@@ -452,6 +458,7 @@ func (p *chatProviderTurn) runOpenCode(parent context.Context) (turnErr error) {
 			return errors.New("The OpenCode command is unavailable in this Worktree")
 		}
 		path = "/session/" + session + "/command"
+		delete(payload, "system")
 		files := []map[string]string{}
 		for _, part := range parts {
 			if part["type"] == "file" {

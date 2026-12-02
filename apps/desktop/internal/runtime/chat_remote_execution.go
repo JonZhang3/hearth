@@ -531,7 +531,14 @@ func (e *RemoteChatExecution) forward(ctx context.Context, owner archiveOwner, i
 		return nil, err
 	}
 	timeout := 90 * time.Second
+	browserRegistered := false
+	if method == "chat.turn.start" && e.local.browserHost != nil && relaySupports(client, RemoteBrowserCapability) {
+		browserRegistered = client.registerBrowserRoute(id, e.browserRoute(client, owner, thread))
+	}
 	value, err := client.Request(ctx, method, params, RemoteRPCOptions{Timeout: &timeout, ID: &id})
+	if browserRegistered && err != nil {
+		client.forgetBrowserRoute(id)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -740,7 +747,7 @@ func (service *ChatService) commitAttachmentUpload(input c.ChatAttachmentUploadC
 	}
 	delete(u.items, input.UploadID)
 	u.mu.Unlock()
-	return service.importChatAttachment(c.ChatLocalAttachmentImport{ThreadID: input.ThreadID, BatchID: input.BatchID, Name: input.Name, Data: item.data})
+	return service.importChatAttachment(c.ChatLocalAttachmentImport{ThreadID: input.ThreadID, BatchID: input.BatchID, Replacement: input.Replacement, SeparateMessage: input.SeparateMessage, Name: input.Name, Data: item.data})
 }
 
 // uploadAttachment sends one desktop file to the host owning the Chat.
@@ -759,7 +766,7 @@ func (e *RemoteChatExecution) uploadAttachment(ctx context.Context, owner archiv
 			return nil, err
 		}
 	}
-	commit, err := json.Marshal(c.ChatAttachmentUploadCommit{ThreadID: input.ThreadID, UploadID: upload, BatchID: input.BatchID, Name: input.Name, Size: len(input.Data)})
+	commit, err := json.Marshal(c.ChatAttachmentUploadCommit{ThreadID: input.ThreadID, UploadID: upload, BatchID: input.BatchID, Replacement: input.Replacement, SeparateMessage: input.SeparateMessage, Name: input.Name, Size: len(input.Data)})
 	if err != nil {
 		return nil, err
 	}

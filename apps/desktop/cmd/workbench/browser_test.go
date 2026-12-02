@@ -523,3 +523,30 @@ func TestBrowserGuestCloseAllowsFreshNavigation(t *testing.T) {
 		t.Fatal("new navigation did not create a guest")
 	}
 }
+
+func TestBrowserTabSurvivesEditsToAnotherChatView(t *testing.T) {
+	d, page, key := browserStartupFixture(t)
+	before := &c.WorktreeSession{WorktreeID: key.worktree, ViewID: "other-chat"}
+	after := &c.WorktreeSession{WorktreeID: key.worktree, ViewID: "other-chat"}
+	d.releaseClosedBrowsers(before, after)
+	if d.browser.pages[key] != page {
+		t.Fatal("editing another Chat view closed the Agent's Browser tab")
+	}
+}
+
+// A source hint must not point the agent at code for an adjacent, unmapped element.
+func TestBrowserAnnotationSourceOwnership(t *testing.T) {
+	source := []byte(`{"version":3,"sources":["first.tsx","second.tsx"],"sourcesContent":["first","second"],"mappings":"AAAA,K,KCAA"}`)
+	for _, tc := range []struct {
+		column int
+		file   string
+	}{{0, "first.tsx"}, {4, "first.tsx"}, {5, ""}, {9, ""}, {10, "second.tsx"}, {80, "second.tsx"}} {
+		file, _, _ := annotationMappedLine(source, 1, tc.column)
+		if file != tc.file {
+			t.Errorf("column %d resolved to %q, want %q", tc.column, file, tc.file)
+		}
+	}
+	if file, _, _ := annotationMappedLine(source, 2, 0); file != "" {
+		t.Fatal("unmapped line inherited a previous element's source")
+	}
+}

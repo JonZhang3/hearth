@@ -231,7 +231,8 @@ func (service *ChatService) runOtherChatProvider(ctx context.Context, execution 
 			resume = native.ResumeCursor.ThreadID
 		}
 	}
-	prompt, err := chatProviderPrompt(execution.input)
+	providerDocument, annotationImages, panels := service.prepareAnnotationImages(execution.input)
+	prompt, err := chatProviderPrompt(providerDocument, panels)
 	command := chatDraftNativeCommand(execution.input)
 	if err == nil && service.skills != nil {
 		prompt, command, err = service.skills.resolveComposerInvocation(ctx, config, worktree, env, execution.input, prompt)
@@ -239,7 +240,7 @@ func (service *ChatService) runOtherChatProvider(ctx context.Context, execution 
 	if err != nil {
 		return err
 	}
-	input, err := service.resolveChatAttachments(execution.input, prompt)
+	input, err := service.resolveChatMedia(providerDocument, prompt, annotationImages)
 	if err != nil {
 		return err
 	}

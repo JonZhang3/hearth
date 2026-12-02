@@ -1,0 +1,30 @@
+button[data-variant="primary"] {
+  flex: none;
+  border: 0;
+  border-radius: 999px;
+  background: var(--primary);
+  color: var(--primary-foreground);
+  transition: background-color var(--motion) var(--panel-easing);
+}
+button[data-variant="primary"]:hover {
+  background: var(--primary-emphasis);
+}
+button[data-variant="primary"]:active {
+  background: var(--primary-press);
+}
+button[data-variant="primary"]:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+button[data-size="icon-sm"] {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  button[data-variant="primary"] {
+    transition: none;
+  }
+}

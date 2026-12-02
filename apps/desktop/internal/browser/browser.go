@@ -41,6 +41,8 @@ const (
 	GuestPointerDown
 	// GuestClosed means the engine has already released the Page.
 	GuestClosed
+	AutomationReply
+	UserInput
 )
 
 type Command int32
@@ -58,10 +60,17 @@ const (
 	HardReload
 	Visible
 	RefreshRendererUsage
+	AutomationCommand
+	AutomationControl
+	AutomationMarker
+	AutomationNetwork
 )
 
 // Page retains a guest until Close.
 type Page struct {
+	// OpenOverlay embeds a private page in the same native input surface when
+	// the platform hosts Chromium in AppKit views.
+	OpenOverlay      func(profile, url string, notify func(Event)) (*Page, error)
 	Surface          n.NativeWebView
 	content          func(*n.Context) n.Element
 	send             func(Command, string, float64)
@@ -107,4 +116,11 @@ func PrepareDataRoot(root string) (string, error) {
 }
 
 // Start starts the packaged browser on the UI thread using a prepared cache directory.
-func Start(preparedRoot string) (Engine, error) { return start(preparedRoot) }
+func Start(preparedRoot string) (Engine, error) {
+	return StartWithLanguage(preparedRoot, LanguageFor("en"))
+}
+
+// StartWithLanguage sets the engine locale and browser language before creating tabs.
+func StartWithLanguage(preparedRoot string, language Language) (Engine, error) {
+	return start(preparedRoot, language)
+}

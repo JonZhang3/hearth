@@ -45,6 +45,9 @@ type ChatService struct {
 	accounts              *ProviderAccountExecutions
 	usage                 *ProviderUsage
 	mcp                   *McpSettings
+	browserHost           c.BrowserAgentHost
+	remoteBrowserTools    bool
+	queuedBrowserRoutes   map[string]c.BrowserAgentHost
 	providerProcesses     providerProcessPool
 	versionOperations     map[string]chan struct{} // Protected by mu, keyed by version family.
 	uploads               remoteAttachmentUploads
@@ -490,7 +493,8 @@ func (service *ChatService) Handle(ctx context.Context, request c.Request) (any,
 		if err := json.Unmarshal(request.Params, &input); err != nil {
 			return nil, err
 		}
-		return service.StartTurn(input)
+		route, _ := ctx.Value(relayBrowserRouteKey{}).(c.BrowserAgentHost)
+		return service.startTurn(input, route)
 	case "chat.turn.interrupt":
 		if identity.ThreadID == "" {
 			return nil, errors.New("Thread identity required")

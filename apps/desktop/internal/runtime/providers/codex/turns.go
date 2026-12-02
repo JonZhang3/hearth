@@ -20,7 +20,8 @@ type ThreadOptions struct {
 	Selection                        *contracts.ModelSelection
 	// Config adds this thread's own settings, such as its MCP servers, as
 	// dotted override keys. A shared app-server gives each thread its own.
-	Config map[string]any
+	Config                map[string]any
+	DeveloperInstructions string
 	// Tools are client-implemented tools a new thread offers, grouped so
 	// their names cannot collide with Codex's own. Codex stores them with
 	// the thread, so resumed and forked threads keep them.
@@ -165,6 +166,9 @@ func (c *Client) OpenThread(ctx context.Context, options ThreadOptions) (ThreadR
 	}
 	maps.Copy(config, options.Config)
 	params["config"] = config
+	if options.DeveloperInstructions != "" {
+		params["developerInstructions"] = options.DeveloperInstructions
+	}
 	method := "thread/start"
 	if options.ForkID != "" {
 		method = "thread/fork"

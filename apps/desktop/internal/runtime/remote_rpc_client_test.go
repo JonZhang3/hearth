@@ -402,3 +402,45 @@ func TestRelayUpgradeCanDrainExistingShell(t *testing.T) {
 	hello = relayTestHello()
 	requireSSHCode(t, codec.checkRelayMethod("terminal.close", nil, false, &hello), "REMOTE_METHOD_UNAVAILABLE")
 }
+
+func TestRelayBrowserCallCannotEscapeItsTurn(t *testing.T) {
+	t.Parallel()
+	client, peer, _ := remoteClientFixture(t)
+	called := make(chan c.BrowserAgentRequest, 1)
+	client.registerBrowserRoute("turn", relayBrowserRoute{
+		owner: "chat", worktree: "worktree",
+		host: func(_ context.Context, req c.BrowserAgentRequest) c.BrowserAgentResult {
+			called <- req
+			return c.BrowserAgentResult{Text: "page observed"}
+		},
+	})
+	var enable relayBrowserFrame
+	if err := json.Unmarshal(relayTestRead(t, peer), &enable); err != nil || enable.Kind != "browser.enable" {
+		t.Fatalf("desktop did not negotiate browser callbacks: %v, %v", enable, err)
+	}
+	call := func(id, owner, tool string) c.BrowserAgentResult {
+		t.Helper()
+		relayTestWrite(t, peer, relayBrowserFrame{Kind: "browser.request", ID: id, Route: "turn",
+			Request: &c.BrowserAgentRequest{Owner: owner, WorktreeID: "worktree", Tool: tool}})
+		var reply relayBrowserFrame
+		if err := json.Unmarshal(relayTestRead(t, peer), &reply); err != nil || reply.ID != id || reply.Result == nil {
+			t.Fatalf("unexpected browser response: %v, %v", reply, err)
+		}
+		return *reply.Result
+	}
+	if got := call("1", "different-chat", "browser_open"); got.Error == "" {
+		t.Fatal("the remote turn could operate a different local page")
+	}
+	if got := call("2", "chat", "browser_snapshot"); got.Text != "page observed" {
+		t.Fatal(got)
+	}
+	if req := <-called; req.Owner != "chat" {
+		t.Fatal(req)
+	}
+	if got := call("3", "chat", "finish"); got.Error != "" {
+		t.Fatal(got)
+	}
+	if got := call("4", "chat", "browser_click"); got.Error == "" {
+		t.Fatal("a completed remote turn could still operate the page")
+	}
+}

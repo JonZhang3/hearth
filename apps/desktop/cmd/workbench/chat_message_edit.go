@@ -240,8 +240,10 @@ func hasMessageEditContent(draft c.ChatMessageEditDraft) bool {
 func (d *desktop) chatUserMessageEditor(ctx *n.Context, view *chatView) {
 	state, t, tr := &view.messageEdit, d.theme, d.tr
 	n.Column(ctx.Key("message-editor")).FillWidth().MinHeight(112).Padding(12).Gap(12).Radius(u.Radius3XL).Background(t.Tokens.Color("state-active")).Children(func() {
+		attachments := parseAttachmentStrip(state.draft.Content, state.draft.Document)
+		attachments.annotationGroup = groupAnnotationAttachments(attachments)
 		state.rendering = true
-		d.chatAttachments(ctx.Key("edit-attachments"), view, view.snapshot.Thread.ID, state.draft.Content, state.draft.Document, false, !state.busy)
+		d.renderChatAttachments(ctx.Key("edit-attachments").Key(state.draft.MessageID), view, view.snapshot.Thread.ID, attachments, false, !state.busy)
 		state.rendering = false
 		state.editor.load(state.draft.Content, state.draft.Document)
 		doc := state.editor.doc
@@ -306,6 +308,37 @@ func (d *desktop) chatUserMessageEditor(ctx *n.Context, view *chatView) {
 			}
 		})
 	})
+}
+
+func (d *desktop) updateMessageEditAnnotation(view *chatView, id, comment string) {
+	fields := composerAttachmentDocument(view.messageEdit.draft.Document)
+	var contexts []map[string]json.RawMessage
+	if json.Unmarshal(fields["contexts"], &contexts) != nil {
+		return
+	}
+	for _, item := range contexts {
+		var key string
+		_ = json.Unmarshal(item["id"], &key)
+		var annotation map[string]json.RawMessage
+		if key != id || json.Unmarshal(item["browserAnnotation"], &annotation) != nil || annotation == nil {
+			continue
+		}
+		comment = strings.TrimSpace(strings.Map(func(r rune) rune {
+			if r < 32 && r != '\n' || r == 127 {
+				return -1
+			}
+			return r
+		}, comment))
+		var base string
+		_ = json.Unmarshal(annotation["baseText"], &base)
+		annotation["comment"], _ = json.Marshal(comment)
+		item["browserAnnotation"], _ = json.Marshal(annotation)
+		item["text"], _ = json.Marshal(strings.TrimSuffix("Feedback: "+comment+"\n"+base, "\n"))
+		fields["contexts"], _ = json.Marshal(contexts)
+		view.messageEdit.draft.Document, _ = json.Marshal(fields)
+		d.saveMessageEdit(view, false)
+		return
+	}
 }
 
 func (d *desktop) attachToMessageEdit(view *chatView) {

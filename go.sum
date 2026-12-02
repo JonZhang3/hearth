@@ -98,6 +98,8 @@ github.com/stretchr/testify v1.11.1 h1:7s2iGBzp5EwR7/aIZr8ao5+dra3wiQyKjjFuvgVKu
 github.com/stretchr/testify v1.11.1/go.mod h1:wZwfW3scLgRK+23gO65QZefKpKQRnfz6sD981Nm4B6U=
 github.com/tannevaled/gobig2 v0.2.0 h1:yx97/ltljALrIWDFVqHjPUIjAp3bfUUhH8Z8UROvNLc=
 github.com/tannevaled/gobig2 v0.2.0/go.mod h1:X0S1H+N35kg6zYgVYRqGMsGj3C35zs+iA2r1MXyPcV4=
+github.com/things-go/go-socks5 v0.1.4 h1:DF0OvKL4O1pxmSh2J/suagjyGV7+hduBblpldPOuVSM=
+github.com/things-go/go-socks5 v0.1.4/go.mod h1:LZ99kKdQKnpwKv9P1Ilowna9cafg3cmYB/Dr1iagwDg=
 github.com/timzifer/cera v0.13.0 h1:n5QfzrUj3RvGsgxIJv26DW26UHM9CPdEr4xntS8KhOc=
 github.com/timzifer/cera v0.13.0/go.mod h1:oHdtGBzFhWAHn/IoqxfL9/00dsNC38K1CSwS7zMPZ+I=
 github.com/timzifer/cera/fonts/cjk v0.0.0-20261116070648-541ea48d480a h1:VEMYxNVYq3QS5O2dixHNpdDXiGrPXbe637mNuYeynGI=

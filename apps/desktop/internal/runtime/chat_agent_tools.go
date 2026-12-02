@@ -95,7 +95,8 @@ func (s *ChatService) prepareAgentLaunch(ctx context.Context, cfg c.ProviderInst
 	}
 	secret := uuid.NewString()
 	url := "http://" + listener.Addr().String() + "/mcp"
-	server := mcp.NewServer(&mcp.Implementation{Name: "hearth-agents", Version: "1"}, nil)
+	launch.browserPolicy = s.browserPolicy(thread)
+	server := mcp.NewServer(&mcp.Implementation{Name: "hearth-agents", Version: "1"}, &mcp.ServerOptions{Instructions: launch.browserPolicy})
 	reader := threadReaderTool()
 	if side && cfg.Kind == "claude" {
 		reader.Description += " " + sideReadInstruction(*thread.ParentThreadID)
@@ -105,6 +106,13 @@ func (s *ChatService) prepareAgentLaunch(ctx context.Context, cfg c.ProviderInst
 	tools := []agentTool{reader}
 	if !side && cfg.Kind != "codex" {
 		tools = append(tools, agentTools()...)
+	}
+	browserTools := map[string]bool{}
+	if launch.browserPolicy == browserRoutingInstruction {
+		for _, tool := range browserAgentTools() {
+			tools = append(tools, tool)
+			browserTools[tool.Name] = true
+		}
 	}
 	for _, t := range tools {
 		tool := &mcp.Tool{Name: t.Name, Description: t.Description, InputSchema: t.Schema}
@@ -117,6 +125,9 @@ func (s *ChatService) prepareAgentLaunch(ctx context.Context, cfg c.ProviderInst
 				if err := binding.claim(callCtx, t.Name, req.Params.Arguments); err != nil {
 					return nil, err
 				}
+			}
+			if browserTools[t.Name] {
+				return s.callChatBrowser(callCtx, thread, t.Name, req.Params.Arguments), nil
 			}
 			text, err := s.callAgentTool(callCtx, parent, t, req.Params.Arguments)
 			if errors.Is(err, errAgentToolFailed) {
@@ -167,7 +178,7 @@ func (s *ChatService) prepareAgentLaunch(ctx context.Context, cfg c.ProviderInst
 		if launch.expected == nil {
 			launch.expected = map[string]mcpLaunchEndpoint{}
 		}
-		launch.expected[name] = mcpLaunchEndpoint{address: url, enabled: true}
+		launch.expected[name] = mcpLaunchEndpoint{address: url, enabled: true, browserTools: browserTools}
 	case "claude":
 		// A resumed side chat remembers tool names across process launches.
 		if side {

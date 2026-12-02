@@ -62,11 +62,13 @@ func (input ChatAttachmentUploadChunk) Valid() bool {
 }
 
 type ChatAttachmentUploadCommit struct {
-	ThreadID string `json:"threadId"`
-	UploadID string `json:"uploadId"`
-	BatchID  string `json:"batchId,omitempty"`
-	Name     string `json:"name"`
-	Size     int    `json:"size"`
+	Replacement     string `json:"replacement,omitempty"`
+	SeparateMessage bool   `json:"separateMessage,omitempty"`
+	ThreadID        string `json:"threadId"`
+	UploadID        string `json:"uploadId"`
+	BatchID         string `json:"batchId,omitempty"`
+	Name            string `json:"name"`
+	Size            int    `json:"size"`
 }
 
 // IsRemoteChatExecutionMethod lists the Chat operations that run on the Relay

@@ -90,6 +90,7 @@ type chatView struct {
 	taskOpen                   map[string]bool
 	messageEdit                messageEditState
 	attachmentPreview          chatAttachmentPreview
+	sentAnnotationOpen         map[string]string
 	configuration              chatConfigurationState
 	composerHeight             float32 // Last measured overlay height for this Chat.
 	composerMenu               chatComposerMenuState
@@ -296,6 +297,9 @@ func (d *desktop) acceptChat(view *chatView, snapshot *c.ChatThreadSnapshot) {
 		}
 	}
 	view.sideChatOrder = sideChatOrder{}
+	if previous := view.snapshot; previous != nil && !snapshot.Execution.TranscriptOnly() {
+		d.releaseUnusedAnnotationDrawings(previous.Thread, snapshot.Thread)
+	}
 	view.snapshot = snapshot
 	if view.minimap.window == nil {
 		view.projection = chatTimelineProjection{}
@@ -343,7 +347,7 @@ func (d *desktop) acceptChat(view *chatView, snapshot *c.ChatThreadSnapshot) {
 func (d *desktop) recoverChatSubmission(view *chatView, submission c.ChatComposerSubmission) {
 	view.recovering = true
 	draft := view.draft.Snapshot()
-	retain := draft.Dirty || strings.TrimSpace(draft.Text) != "" || hasComposerAttachments(draft.Document)
+	retain := draft.Dirty || strings.TrimSpace(draft.Text) != "" || hasComposerAttachments(draft.Document) || len(view.presentedDraft().strip.Contexts) > 0
 	d.runCloseWork(func() {
 		snapshot, err := d.client.RestoreChatSubmission(context.Background(), submission.ThreadID, submission.CommandID, draft.Revision, retain)
 		mygo.RunOnMain(func() {
@@ -1005,6 +1009,10 @@ func (d *desktop) sendChat(view *chatView) {
 	}
 	draft := view.draft.Snapshot()
 	body, document := composerSubmissionText(view.input, draft.Document)
+	if len(view.presentedDraft().strip.Images) > 0 && !d.annotationImagesSupported(view) {
+		d.toasts.Show(u.ToastWarning, d.tr.AnnotationImageUnsupported(), u.ToastOptions{})
+		return
+	}
 	if core.ChatMessageTooLong(body) {
 		d.showMessageTooLong()
 		return

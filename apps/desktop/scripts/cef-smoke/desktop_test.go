@@ -36,6 +36,10 @@ func TestPackagedDesktopRestoresBrowser(t *testing.T) {
 	callback := "/" + uuid.NewString()
 	mux := http.NewServeMux()
 	mux.HandleFunc(callback, func(w http.ResponseWriter, r *http.Request) {
+		cookie, err := r.Cookie("hearth_probe")
+		if err != nil || cookie.Value != "isolated-cookie" {
+			t.Error("the test browser did not return its profile cookie")
+		}
 		select {
 		case permission <- r.URL.Query().Get("notifications"):
 		default:
@@ -44,6 +48,7 @@ func TestPackagedDesktopRestoresBrowser(t *testing.T) {
 	})
 	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
+		http.SetCookie(w, &http.Cookie{Name: "hearth_probe", Value: "isolated-cookie", MaxAge: 3600, Path: "/"})
 		fmt.Fprintf(w, `<body>Hearth<script>
 function check() {
   if (innerWidth <= 100 || innerHeight <= 100 || document.visibilityState !== 'visible') {
@@ -63,6 +68,14 @@ requestAnimationFrame(check);
 	args := []string{"--data-root", filepath.Join(root, "data"), "--work-root", filepath.Join(root, "work")}
 	seedBrowserSession(t, dir, args, site.URL)
 	desktop := exec.Command(filepath.Join(dir, packagedExecutable("hearth")), args...)
+	if runtime.GOOS == "darwin" {
+		// PrepareDataRoot resolves symlinks before the desktop initializes CEF.
+		dir, err := filepath.EvalSymlinks(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		desktop.Env = append(desktop.Environ(), "HEARTH_CEF_TEST_PROFILE_ROOT="+filepath.Join(dir, "data", "browser"))
+	}
 	desktop.Stdout, desktop.Stderr = os.Stdout, os.Stderr
 	if err := desktop.Start(); err != nil {
 		t.Fatal(err)

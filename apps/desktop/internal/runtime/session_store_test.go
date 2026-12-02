@@ -845,3 +845,39 @@ func TestTerminalBelongsToItsChat(t *testing.T) {
 		}
 	}
 }
+
+func TestBrowserAgentTabBelongsToTheRequestingView(t *testing.T) {
+	t.Parallel()
+	store, _, _ := newSessionFixture(t)
+	before, err := store.GetActiveView("worktree")
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.mu.Lock()
+	origin, err := store.newViewLocked("worktree", "background-chat")
+	if err == nil {
+		store.putViewLocked(origin)
+	}
+	store.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := c.BrowserAgentTabInput{WorktreeID: "worktree", ViewID: origin.ViewID, TabID: "agent-browser", Create: true, Select: true}
+	tab, err := store.browserAgentTab(input)
+	if err != nil || tab.ProfileID != "private" {
+		t.Fatalf("the Agent page must open in private storage: %v, %v", tab, err)
+	}
+	after, err := store.GetActiveView("worktree")
+	if err != nil || after.ViewID != before.ViewID {
+		t.Fatalf("a background Agent displaced the user's view: %v, %v", after, err)
+	}
+	input.Create = false
+	input.ViewID = before.ViewID
+	if _, err := store.browserAgentTab(input); err == nil {
+		t.Fatal("a different Chat gained access to the Agent page")
+	}
+	input.ViewID = origin.ViewID
+	if saved, err := store.browserAgentTab(input); err != nil || saved.ID != tab.ID {
+		t.Fatalf("the Agent could not recover its own page: %v, %v", saved, err)
+	}
+}

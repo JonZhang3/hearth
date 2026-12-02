@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 
 	"github.com/JonZhang3/hearth/internal/contracts"
@@ -107,6 +108,11 @@ func normalizeModels(records []map[string]json.RawMessage) []contracts.ProviderM
 		description := text(record, "description")
 		reasoning := len(efforts) > 0
 		model := contracts.ProviderModel{ID: id, Name: name, Description: &description, Reasoning: &reasoning, IsDefault: string(record["isDefault"]) == "true", ReasoningEfforts: efforts, DefaultReasoningEffort: text(record, "defaultReasoningEffort"), ServiceTiers: tiers, Availability: "available"}
+		var modalities []string
+		if json.Unmarshal(record["inputModalities"], &modalities) == nil && modalities != nil {
+			images := slices.Contains(modalities, "image")
+			model.SupportsImages = &images
+		}
 		if index, exists := indices[id]; exists {
 			result[index] = model
 		} else {

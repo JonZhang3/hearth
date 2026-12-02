@@ -16,8 +16,8 @@ import (
 )
 
 type runtimeOptions struct {
-	root, workRoot, relayAssets, mcpHostPipe string
-	desktopPID                               int
+	root, workRoot, relayAssets, mcpHostPipe, browserHostPipe string
+	desktopPID                                                int
 }
 
 func main() {
@@ -60,6 +60,7 @@ func run() error {
 	flag.StringVar(&options.workRoot, "work-root", "", "absolute managed Worktree directory")
 	flag.StringVar(&options.relayAssets, "relay-assets", "", "packaged relay assets directory")
 	flag.StringVar(&options.mcpHostPipe, "mcp-host", "", "inherited MCP host pipe handles")
+	flag.StringVar(&options.browserHostPipe, "browser-host", "", "inherited browser host pipe handles")
 	flag.IntVar(&options.desktopPID, "desktop-pid", 0, "PID of the supervising desktop")
 	flag.Parse()
 	if !filepath.IsAbs(options.root) {

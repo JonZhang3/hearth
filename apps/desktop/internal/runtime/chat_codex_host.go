@@ -300,6 +300,7 @@ func (service *ChatService) openCodexThread(ctx context.Context, h *codexHost, l
 		return result, err
 	}
 	options.Config = codexThreadConfig(mcp)
+	options.DeveloperInstructions = mcp.browserPolicy
 	if options.ResumeID == "" {
 		// Codex keeps a thread's tools with it, so only a new one needs them.
 		options.Tools = codexAgentTools()

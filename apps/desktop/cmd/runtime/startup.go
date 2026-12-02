@@ -169,6 +169,10 @@ func runRuntime(ctx context.Context, options runtimeOptions) (err error) {
 	chats := r.NewChatService(storage, snapshots, events, registry, resources)
 	terminals.AttachChats(chats)
 	chats.AttachMcpSettings(mcp)
+	if bridge := mcphost.BrowserFromInheritedFiles(options.browserHostPipe); bridge != nil {
+		defer bridge.Close()
+		chats.AttachBrowserHost(bridge.Call)
+	}
 	defer chats.Close()
 	chats.AttachSkills(skills)
 	queue := &r.KeyedOperationQueue{}

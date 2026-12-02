@@ -506,6 +506,9 @@ func (s *TerminalService) launchProviderTerminal(ctx context.Context, key termin
 			_ = os.RemoveAll(pane.providerLaunchDir)
 		}
 	}()
+	if err := s.attachTerminalBrowser(&launch, config, env, key); err != nil {
+		return err
+	}
 	args := launch.arguments
 	for _, override := range launch.codex {
 		args = append(args, "--config", override)
