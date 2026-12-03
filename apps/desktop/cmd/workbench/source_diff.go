@@ -340,7 +340,7 @@ func (d *desktop) refreshSourceTurnDiffs(event *c.ChatUpdatedEvent) {
 			continue
 		}
 		for _, activity := range event.Activities {
-			if activity.EventType != "codex.diff.updated" || activity.LogicalTurnID != *src.TurnID {
+			if !activity.IsTurnDiff() || activity.LogicalTurnID != *src.TurnID {
 				continue
 			}
 			revision := activity.ID + "\x00" + activity.UpdatedAt

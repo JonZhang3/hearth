@@ -25,15 +25,21 @@ func (service *ChatService) projectProviderTurn(execution *chatExecution, provid
 	execution.projectionMu.Lock()
 	defer execution.projectionMu.Unlock()
 	var params struct {
-		ThreadID  string          `json:"threadId"`
-		TurnID    string          `json:"turnId"`
-		ItemID    string          `json:"itemId"`
-		Plan      json.RawMessage `json:"plan"`
-		TaskState json.RawMessage `json:"taskState"`
-		Diff      string          `json:"diff"`
-		Delta     string          `json:"delta"`
-		Item      map[string]any  `json:"item"`
-		Turn      struct {
+		ThreadID     string                `json:"threadId"`
+		TurnID       string                `json:"turnId"`
+		Notice       *c.ChatActivity       `json:"notice"`
+		SummaryIndex int                   `json:"summaryIndex"`
+		ContentIndex int                   `json:"contentIndex"`
+		Changes      []any                 `json:"changes"`
+		Stdin        string                `json:"stdin"`
+		ItemID       string                `json:"itemId"`
+		Plan         json.RawMessage       `json:"plan"`
+		TaskState    json.RawMessage       `json:"taskState"`
+		Files        []c.SourceControlDiff `json:"files"`
+		Diff         *string               `json:"diff"`
+		Delta        string                `json:"delta"`
+		Item         map[string]any        `json:"item"`
+		Turn         struct {
 			ID     string `json:"id"`
 			Status string `json:"status"`
 			Error  *struct {
@@ -44,12 +50,86 @@ func (service *ChatService) projectProviderTurn(execution *chatExecution, provid
 	if err := json.Unmarshal(event.Params, &params); err != nil {
 		return err
 	}
+	if provider == "codex" && params.ThreadID == routingID && execution.nativeTurnID != "" {
+		turn := params.TurnID
+		if turn == "" {
+			turn = params.Turn.ID
+		}
+		if turn != "" && turn != execution.nativeTurnID {
+			return nil
+		}
+	}
+	// Reviews have their own identity even when several reviews target one command.
+	if provider == "codex" {
+		switch event.Method {
+		case "warning", "configWarning", "deprecationNotice":
+			// Keep diagnostic notifications out of the transcript,
+			// including generic warnings that happen to carry a thread ID.
+			return nil
+		case "hook/started", "hook/completed":
+			var body struct{ Run map[string]any }
+			if err := json.Unmarshal(event.Params, &body); err != nil {
+				return err
+			}
+			id := chatProviderString(body.Run, "id")
+			if id == "" || params.TurnID == "" || params.ThreadID != routingID {
+				return nil
+			}
+			// Codex reuses handler IDs when a hook fires repeatedly in one turn.
+			key := fmt.Sprintf("codex-hook:%s:%v", id, body.Run["startedAt"])
+			if execution.hookInstances == nil {
+				execution.hookInstances = map[string]int{}
+			}
+			index := execution.hookInstances[key]
+			params.ItemID = fmt.Sprintf("%s:%d", key, index)
+			if prev := execution.activities[params.ItemID]; prev != nil && prev.Status != "running" && event.Method == "hook/started" {
+				index++
+				execution.hookInstances[key] = index
+				params.ItemID = fmt.Sprintf("%s:%d", key, index)
+			}
+			body.Run["type"] = "hookRun"
+			params.Item = body.Run
+			if event.Method == "hook/started" {
+				event.Method = "item/started"
+			} else {
+				event.Method = "item/completed"
+			}
+		case "item/autoApprovalReview/started", "item/autoApprovalReview/completed", "autoApprovalReview/strictReviewRequired":
+			var fields map[string]any
+			if err := json.Unmarshal(event.Params, &fields); err != nil {
+				return err
+			}
+			key := chatProviderString(fields, "reviewId")
+			if key == "" {
+				key = fmt.Sprint(fields["startedAtMs"])
+			}
+			params.ItemID = "codex-review:" + key
+			fields["type"] = "approvalReview"
+			review := accountObject(fields["review"])
+			fields["status"] = review["status"]
+			params.Item = fields
+			switch event.Method {
+			case "item/autoApprovalReview/started":
+				event.Method = "item/started"
+			case "autoApprovalReview/strictReviewRequired":
+				fields["type"] = "strictReview"
+				fallthrough
+			default:
+				event.Method = "item/completed"
+			}
+		}
+	}
 	if provider == "codex" {
 		if params.ItemID == "" {
 			params.ItemID = chatProviderString(params.Item, "id")
 		}
 		if err := service.codexAgents(execution, routingID, params.ThreadID, event.Method, params.ItemID, params.Delta, params.Turn.Status, params.Item); err != nil {
 			return err
+		}
+	}
+	if provider == "codex" && params.ThreadID == routingID && event.Method == "item/completed" && params.Item["type"] == "imageGeneration" && chatProviderString(params.Item, "result") == "" {
+		if raw := codexGeneratedImage(execution.codexHome, routingID, chatProviderString(params.Item, "savedPath")); raw != "" {
+			params.Item["result"] = raw
 		}
 	}
 	// The shared app-server delivers only this Chat's threads, so any other
@@ -67,36 +147,28 @@ func (service *ChatService) projectProviderTurn(execution *chatExecution, provid
 		params.ItemID, _ = params.Item["id"].(string)
 	}
 	now, id := chatNow(), execution.input.ThreadID
-	var settledFiles []c.SourceControlDiff
-	diffKey := "turn-diff:" + execution.logicalTurn
-	if event.Method == "turn/completed" && execution.turnBaseline != nil {
-		if execution.turnPatch != "" {
-			settledFiles = turnPatchFiles(execution.turnPatch)
-			snapshots := execution.turnBaseline.settle(execution.turnPatch)
-			for i, file := range settledFiles {
-				if snapshot, ok := snapshots[file.Path]; ok {
-					snapshot.Additions, snapshot.Deletions = file.Additions, file.Deletions
-					settledFiles[i] = snapshot
-				}
-			}
-		} else if !execution.turnCaptureOverlap.Load() {
-			settledFiles = execution.turnBaseline.captureEnd()
-			if execution.turnCaptureOverlap.Load() {
-				settledFiles = nil
+	// Index and compress large net patches before taking the SQLite write lock.
+	netDiff := provider == "codex" && event.Method == "turn/diff/updated" && params.Diff != nil || provider != "codex" && event.Method == "provider.turnDiff"
+	var evidence []storedTurnEvidence
+	if netDiff {
+		files := params.Files
+		if provider == "codex" {
+			files = turnPatchFiles(*params.Diff)
+		}
+		clean := files[:0]
+		for _, file := range files {
+			file.Path = turnFilePath(execution.turnRoot, file.Path)
+			if file.Path != "" {
+				clean = append(clean, file)
 			}
 		}
+		var err error
+		if evidence, err = prepareTurnEvidence(clean); err != nil {
+			return err
+		}
 	}
-
-	if event.Method == "turn/diff/updated" {
-		settledFiles = turnPatchFiles(params.Diff)
-	}
-	evidence, err := prepareTurnEvidence(settledFiles)
-	if err != nil {
-		return err
-	}
-
 	terminal := false
-	err = service.storage.mutateChat(id, func(thread *c.ChatThread, write *chatWrite) error {
+	err := service.storage.mutateChat(id, func(thread *c.ChatThread, write *chatWrite) error {
 		if execution.actionQuestions {
 			if event.Method != "provider.question" && event.Method != "serverRequest/resolved" {
 				return errors.New("Unexpected Provider event during Composer action")
@@ -105,37 +177,182 @@ func (service *ChatService) projectProviderTurn(execution *chatExecution, provid
 			return errors.New("Provider event no longer belongs to the current Chat Turn")
 		}
 		switch event.Method {
+		case "claude.denied":
+			if a := execution.activities[params.ItemID]; a != nil && a.Kind == "tool" && a.Status != "done" {
+				a.Status, a.EventType, a.UpdatedAt = "declined", "item.completed", now
+				if a.Tool != nil {
+					a.Tool.Terminal = true
+				}
+				write.Activities = append(write.Activities, *a)
+			}
+			return nil
+		case "opencode.questionResult":
+			var a *c.ChatActivity
+			for _, existing := range execution.activities {
+				if existing.ItemID == params.ItemID && existing.Kind == "user-input" {
+					a = existing
+					break
+				}
+			}
+			if a == nil {
+				a = &c.ChatActivity{ID: uuid.NewString(), ThreadID: id, TurnID: execution.logicalTurn, LogicalTurnID: execution.logicalTurn, ItemID: params.ItemID, ToolCallID: params.ItemID, Ordinal: thread.NextOrdinal, Kind: "user-input", EventType: event.Method, Status: "unknown", CreatedAt: now, Payload: map[string]any{"questions": chatProviderObject(params.Item, "input")["questions"]}}
+				a.Interaction = projectChatInteraction(*a, provider)
+				thread.NextOrdinal++
+				execution.activities[params.ItemID] = a
+			}
+			// Preserve recovered answers while request/reply still owns the live buttons.
+			pending := a.Status == "pending"
+			applyOpenCodeAnswers(a, params.Item)
+			if pending {
+				a.Status = "pending"
+			}
+			a.UpdatedAt = now
+			write.Activities = append(write.Activities, *a)
+		case "claude.answeredQuestion":
+			a := &c.ChatActivity{ID: uuid.NewString(), Kind: "user-input", Status: "unknown", ThreadID: id, TurnID: execution.logicalTurn, LogicalTurnID: execution.logicalTurn, ItemID: params.ItemID, ToolCallID: params.ItemID, Ordinal: thread.NextOrdinal, EventType: event.Method, CreatedAt: now, UpdatedAt: now, Payload: map[string]any{"questions": params.Item["questions"]}}
+			a.Interaction = projectChatInteraction(*a, "claude")
+			applyClaudeQuestionAnswers(a, params.Item, params.Item["failed"] == true)
+			execution.activities[params.ItemID] = a
+			thread.NextOrdinal++
+			write.Activities = append(write.Activities, *a)
+			return nil
+		case "claude.notice":
+			a := params.Notice
+			if provider != "claude" || a == nil || a.ItemID == "" || execution.activities[a.ItemID] != nil {
+				return nil
+			}
+			a.ID, a.ThreadID, a.TurnID, a.LogicalTurnID = uuid.NewString(), id, execution.logicalTurn, execution.logicalTurn
+			a.Ordinal, a.EventType, a.CreatedAt, a.UpdatedAt = thread.NextOrdinal, event.Method, now, now
+			thread.NextOrdinal++
+			execution.activities[a.ItemID] = a
+			write.Activities = append(write.Activities, *a)
+			return nil
+		case "claude.background":
+			a := execution.activities[params.ItemID]
+			if a != nil && a.Tool != nil && a.Payload["backgroundStatus"] == "running" && a.Payload["backgroundTaskId"] == params.Item["task_id"] {
+				settleClaudeBackground(a, claudeBackgroundStatus(params.Item), chatProviderString(params.Item, "summary"))
+				write.Activities = append(write.Activities, *a)
+			}
+			return nil
+		case "claude.tool_use_summary":
+			if summary := claudeGroupSummary(params.Item); summary != nil {
+				for _, id := range summary.CallIDs {
+					if a := execution.activities[id]; a == nil || a.Kind != "tool" {
+						return nil
+					}
+				}
+				a := execution.activities[summary.CallIDs[0]]
+				a.GroupSummary = summary
+				a.UpdatedAt = now
+				write.Activities = append(write.Activities, *a)
+			}
+			return nil
+		case "claude.tool_progress":
+			elapsed, ok := params.Item["elapsed_time_seconds"].(float64)
+			if a := execution.activities[params.ItemID]; ok && elapsed >= 0 && a != nil && a.Kind == "tool" && a.Status == "running" {
+				a.Payload["elapsedTimeSeconds"] = elapsed
+				a.UpdatedAt = now
+				write.Activities = append(write.Activities, *a)
+			}
+			return nil
+		case "provider.notice":
+			a := execution.activities[params.ItemID]
+			if a == nil {
+				a = &c.ChatActivity{ID: uuid.NewString(), ItemID: params.ItemID, ThreadID: id, TurnID: execution.logicalTurn, LogicalTurnID: execution.logicalTurn, Ordinal: thread.NextOrdinal, CreatedAt: now}
+				thread.NextOrdinal++
+				execution.activities[params.ItemID] = a
+			}
+			a.Kind = chatProviderString(params.Item, "kind")
+			a.Status = chatProviderString(params.Item, "status")
+			a.Title = chatProviderString(params.Item, "title")
+			a.Detail = chatProviderString(params.Item, "message")
+			a.UpdatedAt = now
+			write.Activities = append(write.Activities, *a)
+		case "pi.compactionRetry":
+			if a := execution.activities[params.ItemID]; a != nil && a.Kind == "compaction" && a.Status == "running" {
+				a.Detail = chatProviderString(params.Item, "message")
+				a.UpdatedAt = now
+				write.Activities = append(write.Activities, *a)
+			}
+		case "pi.nestedTool":
+			a := execution.activities[params.ItemID]
+			if a == nil || a.Tool == nil || a.Tool.Terminal {
+				return nil
+			}
+			key := chatProviderString(params.Item, "id")
+			nested := chatProviderObject(a.Payload, "nestedTools")
+			if nested == nil {
+				nested = map[string]any{}
+				a.Payload["nestedTools"] = nested
+			}
+			if len(nested) >= 100 && nested[key] == nil {
+				return nil
+			}
+			if prior := chatProviderObject(nested, key); prior != nil && prior["status"] != "running" && params.Item["status"] == "running" {
+				return nil
+			}
+			nested[key] = privateChatPayload(params.Item)
+			a.UpdatedAt = now
+			write.Activities = append(write.Activities, *a)
+		case "provider.retry":
+			a := execution.activities[params.ItemID]
+			if a == nil {
+				a = &c.ChatActivity{ID: uuid.NewString(), ThreadID: id, TurnID: execution.logicalTurn, LogicalTurnID: execution.logicalTurn, ItemID: params.ItemID, Ordinal: thread.NextOrdinal, Kind: "retry", EventType: event.Method, CreatedAt: now}
+				thread.NextOrdinal++
+				execution.activities[params.ItemID] = a
+			}
+			a.Status = "resolved"
+			if params.Item["type"] == "retry" {
+				a.Status = "running"
+			}
+			a.Payload = map[string]any{"attempt": params.Item["attempt"], "next": params.Item["next"], "maxAttempts": params.Item["maxAttempts"]}
+			a.Detail = chatProviderString(params.Item, "message")
+			a.UpdatedAt = now
+			write.Activities = append(write.Activities, *a)
+		case "provider.compaction":
+			a := execution.activities[params.ItemID]
+			if a == nil {
+				a = &c.ChatActivity{ID: uuid.NewString(), ItemID: params.ItemID, ThreadID: id, TurnID: execution.logicalTurn, LogicalTurnID: execution.logicalTurn, Ordinal: thread.NextOrdinal, Kind: "compaction", Payload: map[string]any{"trigger": "auto"}, CreatedAt: now}
+				thread.NextOrdinal++
+				execution.activities[params.ItemID] = a
+			} else if a.Status != "running" {
+				return nil
+			}
+			a.Status = chatProviderString(params.Item, "status")
+			a.EventType = "context.compaction." + a.Status
+			if a.Status == "running" {
+				a.EventType = "context.compaction.started"
+			}
+			a.Detail = chatProviderString(params.Item, "detail")
+			a.UpdatedAt = now
+			write.Activities = append(write.Activities, *a)
 		case "turn/plan/updated", "opencode.todo.updated", "claude.todo.updated":
 			eventType := event.Method
 			if eventType == "turn/plan/updated" {
 				eventType = "codex.plan.updated"
 			}
 			projectChatTaskSnapshot(thread, write, execution, eventType, params.Plan, params.TaskState, now)
-		case "turn/diff/updated":
-			// The provider sends an updated net patch for this same turn; do not
-			// append intermediate patches or rebuild it from the current disk.
-			key := "turn-diff:" + execution.logicalTurn
-			activity := execution.activities[key]
-			files := settledFiles
-			if activity == nil {
-				if len(files) == 0 {
-					return nil
-				}
-				activity = &c.ChatActivity{ID: uuid.NewString(), ThreadID: id, TurnID: execution.logicalTurn, LogicalTurnID: execution.logicalTurn, Ordinal: thread.NextOrdinal, Kind: "tool", EventType: "codex.diff.updated", Status: "done", Title: "Diff", CreatedAt: now}
-				execution.activities[key] = activity
+		case "turn/diff/updated", "provider.turnDiff":
+			if netDiff {
+				execution.recordNetDiff(thread, write, evidence, now)
+			}
+		case "provider.editedFiles":
+			if provider != "codex" {
+				return execution.recordEditedPaths(thread, write, params.Files, now)
+			}
+		case "guardianWarning", "model/rerouted":
+			var body map[string]any
+			if err := json.Unmarshal(event.Params, &body); err != nil {
+				return err
+			}
+			detail := chatProviderString(body, "message")
+			if event.Method == "model/rerouted" {
+				detail = chatProviderString(body, "fromModel") + " → " + chatProviderString(body, "toModel")
+			}
+			if detail != "" {
+				write.Activities = append(write.Activities, c.ChatActivity{ID: uuid.NewString(), ThreadID: id, LogicalTurnID: execution.logicalTurn, TurnID: execution.logicalTurn, Ordinal: thread.NextOrdinal, Kind: "warning", Status: "done", EventType: event.Method, Detail: detail, CreatedAt: now, UpdatedAt: now})
 				thread.NextOrdinal++
 			}
-			execution.turnPatch = params.Diff
-			if len(params.Diff) > sourceDiffLimit {
-				execution.turnPatch = ""
-			}
-			activity.Payload = map[string]any{"fileCount": len(files)}
-			if len(files) > 0 {
-				activity.Payload["firstPath"] = files[0].Path
-			}
-			write.EvidenceTurnID, write.Evidence = execution.logicalTurn, evidence
-			activity.UpdatedAt = now
-			write.Activities = append(write.Activities, *activity)
 		case "turn/started":
 			thread.LatestTurn.StartedAt = &now
 		case "turn/completed":
@@ -198,10 +415,26 @@ func (service *ChatService) projectProviderTurn(execution *chatExecution, provid
 				thread.NextOrdinal++
 			}
 			for _, activity := range execution.activities {
+				if provider == "claude" && activity.Payload["backgroundStatus"] == "running" {
+					// A settled turn cannot vouch for the final state of its child process.
+					activity.Status = "unknown"
+					activity.UpdatedAt = now
+					write.Activities = append(write.Activities, *activity)
+					continue
+				}
 				if activity.Status != "pending" && activity.Status != "running" && activity.Status != "streaming" {
 					continue
 				}
 				activity.Status = "failed"
+				if activity.Kind == "compaction" && state != "failed" || provider == "codex" && activity.Kind == "hook-run" {
+					activity.Status = "interrupted"
+				}
+				if activity.Kind == "tool" {
+					activity.Status = "unknown"
+					if state == "interrupted" {
+						activity.Status = "interrupted"
+					}
+				}
 				if activity.Kind == "approval" || activity.Kind == "user-input" {
 					activity.Status = "resolved"
 				}
@@ -209,17 +442,6 @@ func (service *ChatService) projectProviderTurn(execution *chatExecution, provid
 					activity.Payload = map[string]any{}
 				}
 				activity.Payload["interrupted"] = state != "done"
-				activity.UpdatedAt = now
-				write.Activities = append(write.Activities, *activity)
-			}
-			if len(evidence) > 0 {
-				write.EvidenceTurnID, write.Evidence = execution.logicalTurn, evidence
-				activity := execution.activities[diffKey]
-				if activity == nil {
-					activity = &c.ChatActivity{ID: uuid.NewString(), ThreadID: id, TurnID: execution.logicalTurn, LogicalTurnID: execution.logicalTurn, Ordinal: thread.NextOrdinal, Kind: "tool", EventType: "codex.diff.updated", Status: "done", Title: "Diff", CreatedAt: now}
-					thread.NextOrdinal++
-				}
-				activity.Payload = map[string]any{"fileCount": len(settledFiles), "firstPath": settledFiles[0].Path}
 				activity.UpdatedAt = now
 				write.Activities = append(write.Activities, *activity)
 			}
@@ -232,7 +454,6 @@ func (service *ChatService) projectProviderTurn(execution *chatExecution, provid
 			if err := service.storage.settleChatPlanLocked(thread, execution, state == "done"); err != nil {
 				return err
 			}
-			execution.turnCaptureActive.Store(false)
 			terminal = true
 		case "item/agentMessage/delta", "item/reasoning/textDelta", "item/reasoning/summaryTextDelta", "item/plan/delta":
 			if params.ItemID == "" {
@@ -254,10 +475,33 @@ func (service *ChatService) projectProviderTurn(execution *chatExecution, provid
 				thread.NextOrdinal++
 				thread.MessageCount++
 			}
+			if provider == "codex" && message.Status == "done" {
+				return nil
+			}
 			if len(message.Content)+len(params.Delta) > 4*1024*1024 {
 				return errors.New("Provider message exceeds the Chat content limit")
 			}
-			message.Content += params.Delta
+			if provider == "codex" && message.Stream == "reasoning" {
+				if execution.reasoning == nil {
+					execution.reasoning = map[string]*codexReasoning{}
+				}
+				parts := execution.reasoning[key]
+				if parts == nil {
+					parts = &codexReasoning{}
+					execution.reasoning[key] = parts
+				}
+				index := params.ContentIndex
+				summary := event.Method == "item/reasoning/summaryTextDelta"
+				if summary {
+					index = params.SummaryIndex
+				}
+				if err := parts.append(summary, index, params.Delta); err != nil {
+					return err
+				}
+				message.Content = parts.text()
+			} else {
+				message.Content += params.Delta
+			}
 			message.UpdatedAt = now
 			message.LastContentAt = now
 			message.ProposedPlan = event.Method == "item/plan/delta"
@@ -288,6 +532,12 @@ func (service *ChatService) projectProviderTurn(execution *chatExecution, provid
 				if text, ok := params.Item["text"].(string); ok && event.Method != "item/started" {
 					message.Content = text
 				}
+				if kind == "reasoning" && provider == "codex" && event.Method == "item/completed" {
+					if text := codexReasoningText(params.Item); text != "" {
+						message.Content = text
+					}
+					delete(execution.reasoning, key)
+				}
 				if phase, ok := params.Item["phase"].(string); ok {
 					message.Phase = phase
 				}
@@ -305,11 +555,50 @@ func (service *ChatService) projectProviderTurn(execution *chatExecution, provid
 			if params.ItemID == "" {
 				return errors.New("Provider activity has no item identity")
 			}
+			if provider == "codex" && kind == "functionCallOutput" {
+				owner := chatProviderString(params.Item, "callId", "toolCallId", "id")
+				if original := execution.activities[owner]; original != nil && original.Payload != nil && (original.Payload["type"] == "dynamicToolCall" || original.Payload["type"] == "mcpToolCall") {
+					original.Payload["functionOutput"] = params.Item["output"]
+					decodeCodexActivity(original, original.Payload, original.Tool != nil && original.Tool.Terminal)
+					original.UpdatedAt = now
+					write.Activities = append(write.Activities, *original)
+					return nil
+				}
+			}
 			activity := execution.activities[params.ItemID]
+			if provider == "codex" && isCodexPhaseTool(params.Item) {
+				if phase := codexPhaseMarker(params.Item); phase != nil {
+					if activity != nil {
+						return nil
+					}
+					execution.toolPhase = phase
+					a := &c.ChatActivity{ID: uuid.NewString(), ThreadID: id, TurnID: execution.logicalTurn, LogicalTurnID: execution.logicalTurn, ItemID: params.ItemID, Ordinal: thread.NextOrdinal, Kind: "tool-phase", Phase: phase, Status: "done", CreatedAt: now, UpdatedAt: now}
+					execution.activities[params.ItemID] = a
+					thread.NextOrdinal++
+					write.Activities = append(write.Activities, *a)
+				}
+				return nil
+			}
+			if activity != nil && activity.Kind == "tool-phase" {
+				return nil
+			}
 			if activity == nil {
-				activity = &c.ChatActivity{ID: uuid.NewString(), ThreadID: id, TurnID: execution.logicalTurn, LogicalTurnID: execution.logicalTurn, ItemID: params.ItemID, ToolCallID: params.ItemID, Ordinal: thread.NextOrdinal, Kind: "tool", Title: kind, CreatedAt: now}
+				phase := reportedToolPhase(params.Item)
+				if phase == nil {
+					phase = execution.toolPhase
+				}
+				activity = &c.ChatActivity{ID: uuid.NewString(), ThreadID: id, TurnID: execution.logicalTurn, LogicalTurnID: execution.logicalTurn, ItemID: params.ItemID, ToolCallID: params.ItemID, Phase: phase, Ordinal: thread.NextOrdinal, Kind: "tool", Title: kind, CreatedAt: now}
 				execution.activities[params.ItemID] = activity
 				thread.NextOrdinal++
+			}
+			if phase := reportedToolPhase(params.Item); phase != nil && activity.Phase == nil {
+				activity.Phase = phase
+			}
+			if event.Method == "item/started" && activity.EventType == "item.completed" && activity.Payload["type"] == kind {
+				return nil
+			}
+			if provider == "codex" && event.Method == "item/started" && activity.Tool != nil && activity.Tool.Terminal && activity.Payload["type"] == kind {
+				return nil
 			}
 			activity.Status = "running"
 			activity.EventType = "item.started"
@@ -320,6 +609,84 @@ func (service *ChatService) projectProviderTurn(execution *chatExecution, provid
 			if state, _ := params.Item["status"].(string); state == "failed" {
 				activity.Status = "failed"
 			}
+			if provider == "codex" {
+				if prior := activity.Payload; prior != nil {
+					if _, ok := params.Item["changes"]; (!ok || event.Method == "item/started" && len(historyRows(params.Item["changes"])) == 0) && prior["changes"] != nil {
+						params.Item["changes"] = prior["changes"]
+					}
+					if prior["type"] == "functionCallOutput" && (kind == "dynamicToolCall" || kind == "mcpToolCall") {
+						params.Item["functionOutput"] = prior["output"]
+					}
+					if prior["functionOutput"] != nil {
+						params.Item["functionOutput"] = prior["functionOutput"]
+					}
+					if prior["terminalInput"] != nil {
+						params.Item["terminalInput"] = prior["terminalInput"]
+					}
+				}
+				if kind == "imageView" {
+					if params.TurnID != "" {
+						activity.NativeTurnID = params.TurnID
+					} else if activity.NativeTurnID == "" {
+						activity.NativeTurnID = execution.nativeTurnID
+					}
+				}
+				decodeCodexActivity(activity, params.Item, event.Method == "item/completed")
+			}
+			if provider != "codex" && kind == "tool" {
+				if params.Item["input"] == nil && activity.Payload != nil {
+					params.Item["input"] = activity.Payload["input"]
+				}
+				name := chatProviderString(params.Item, "command")
+				if name == "" {
+					name = activity.Title
+					params.Item["command"] = name
+				}
+				activity.Tool = setProviderToolAction(params.Item, provider, name, params.Item["input"])
+				activity.Tool.Terminal = event.Method == "item/completed"
+				activity.Title = name
+				params.Item["toolName"] = name
+				delete(params.Item, "command")
+				if result := params.Item["result"]; result != nil {
+					activity.Detail = historyText(result)
+					params.Item["result"] = map[string]any{"structured": result}
+				} else if detail := chatProviderString(params.Item, "error"); detail != "" {
+					activity.Detail = detail
+				}
+				switch chatProviderString(params.Item, "status") {
+				case "pending", "declined", "interrupted", "timedOut":
+					activity.Status = chatProviderString(params.Item, "status")
+				}
+				if part := chatProviderObject(params.Item, "nativePart"); provider == "opencode" && part != nil {
+					delete(params.Item, "nativePart")
+					activity.Payload = params.Item
+					applyOpenCodeTool(activity, part)
+				}
+				if provider == "pi" {
+					if nested := activity.Payload["nestedTools"]; nested != nil {
+						params.Item["nestedTools"] = nested
+					}
+					activity.Payload = params.Item
+					applyPiToolResult(activity, chatProviderObject(chatProviderObject(params.Item, "result"), "structured"))
+				}
+				if provider == "claude" && event.Method == "item/completed" {
+					if elapsed, ok := activity.Payload["elapsedTimeSeconds"].(float64); ok {
+						params.Item["elapsedTimeSeconds"] = elapsed
+					}
+					metadata := chatProviderObject(params.Item, "claudeResult")
+					delete(params.Item, "claudeResult")
+					activity.Payload = params.Item
+					applyClaudeResult(activity, chatProviderObject(params.Item, "result")["structured"], metadata)
+					if params.Item["backgroundStatus"] == "running" {
+						params.Item["backgroundSession"] = sessionID
+					}
+					for _, change := range activity.Tool.Changes {
+						if err := execution.recordEditedPaths(thread, write, []c.SourceControlDiff{{Path: change.Path}}, now); err != nil {
+							return err
+						}
+					}
+				}
+			}
 			activity.Payload = params.Item
 			activity.UpdatedAt = now
 			if command, ok := params.Item["command"].(string); ok {
@@ -329,9 +696,46 @@ func (service *ChatService) projectProviderTurn(execution *chatExecution, provid
 				activity.Detail = detail
 			}
 			write.Activities = append(write.Activities, *activity)
-		case "item/commandExecution/outputDelta":
+			if provider == "codex" && event.Method == "item/completed" && kind == "fileChange" && params.Item["status"] == "completed" {
+				var files []c.SourceControlDiff
+				for _, raw := range historyRows(params.Item["changes"]) {
+					change := accountObject(raw)
+					path := chatProviderString(change, "path")
+					move := chatProviderString(chatProviderObject(change, "kind"), "move_path", "movePath")
+					file := c.SourceControlDiff{Path: path}
+					if move != "" {
+						file.Path, file.PreviousPath = move, path
+					}
+					files = append(files, file)
+				}
+				return execution.recordEditedPaths(thread, write, files, now)
+			}
+		case "item/fileChange/patchUpdated", "item/commandExecution/terminalInteraction", "item/fileChange/outputDelta", "item/commandExecution/outputDelta":
+			if provider == "codex" && params.ItemID != "" && execution.activities[params.ItemID] == nil {
+				kind := "commandExecution"
+				if strings.HasPrefix(event.Method, "item/fileChange/") {
+					kind = "fileChange"
+				}
+				execution.activities[params.ItemID] = &c.ChatActivity{ID: uuid.NewString(), ThreadID: id, TurnID: execution.logicalTurn, LogicalTurnID: execution.logicalTurn, Ordinal: thread.NextOrdinal, ItemID: params.ItemID, ToolCallID: params.ItemID, Phase: execution.toolPhase, Kind: "tool", Title: kind, Status: "running", CreatedAt: now, Payload: map[string]any{"type": kind}}
+				thread.NextOrdinal++
+			}
 			if activity := execution.activities[params.ItemID]; activity != nil {
-				activity.Detail += params.Delta
+				if activity.Tool != nil && activity.Tool.Terminal {
+					return nil
+				}
+				if event.Method == "item/fileChange/patchUpdated" {
+					activity.Payload["changes"] = params.Changes
+					decodeCodexActivity(activity, activity.Payload, false)
+				} else if event.Method == "item/commandExecution/terminalInteraction" {
+					prior, _ := activity.Payload["terminalInput"].(string)
+					input := prior + params.Stdin
+					if len(input) > 256*1024 {
+						input = input[len(input)-256*1024:]
+					}
+					activity.Payload["terminalInput"] = input
+				} else {
+					activity.Detail += params.Delta
+				}
 				activity.UpdatedAt = now
 				if len(activity.Detail) > 256*1024 {
 					activity.Detail = activity.Detail[len(activity.Detail)-256*1024:]
@@ -359,12 +763,15 @@ func (service *ChatService) projectProviderTurn(execution *chatExecution, provid
 					thread.Usage, _ = json.Marshal(value)
 				}
 			}
-		case "item/commandExecution/requestApproval", "item/fileChange/requestApproval", "item/tool/requestUserInput", "provider.question", "provider.approval", "mcpServer/elicitation/request":
+		case "item/commandExecution/requestApproval", "item/fileChange/requestApproval", "item/permissions/requestApproval", "item/tool/requestUserInput", "provider.question", "provider.approval", "mcpServer/elicitation/request":
 			// Retain the full request scope. The UI must interpret all advertised
 			// choices rather than replace this with a generic allow button.
 			payload := map[string]any{}
 			if err := json.Unmarshal(event.Params, &payload); err != nil {
 				return err
+			}
+			if event.Method == "item/permissions/requestApproval" {
+				payload["availableDecisions"] = []any{"accept", "acceptForSession", "decline"}
 			}
 			if event.Method == "mcpServer/elicitation/request" {
 				// An MCP server asks for consent, such as running one of its tools.
@@ -395,6 +802,7 @@ func (service *ChatService) projectProviderTurn(execution *chatExecution, provid
 			var request struct {
 				RequestID       json.RawMessage `json:"requestId"`
 				Cancelled       bool            `json:"cancelled"`
+				Expired         bool            `json:"expired"`
 				ProviderAnswers json.RawMessage `json:"providerAnswers"`
 			}
 			if err := json.Unmarshal(event.Params, &request); err != nil {
@@ -407,20 +815,19 @@ func (service *ChatService) projectProviderTurn(execution *chatExecution, provid
 			if activity := execution.activities["request:"+key]; activity != nil && activity.Status == "pending" {
 				activity.Status = "resolved"
 				if activity.Kind == "user-input" && request.ProviderAnswers != nil {
-					var info struct{ Questions []c.ChatQuestion }
-					var ordered [][]string
-					if json.Unmarshal(request.ProviderAnswers, &ordered) == nil && len(ordered) > 0 && json.Unmarshal(activity.Interaction, &info) == nil && len(info.Questions) == len(ordered) {
-						safe := map[string][]string{}
-						for i, q := range info.Questions {
-							if !q.Secret {
-								safe[q.ID] = ordered[i]
-							}
-						}
-						activity.Payload["answers"] = safe
+					storeOrderedAnswers(activity, request.ProviderAnswers)
+				}
+				if provider == "opencode" && (activity.Kind == "approval" || activity.Kind == "user-input") {
+					var decision string
+					if json.Unmarshal(request.ProviderAnswers, &decision) == nil && decision != "" {
+						activity.Payload["decision"] = decision
 					}
 				}
-				if request.Cancelled {
+				if request.Cancelled && activity.Payload["answers"] == nil {
 					activity.Payload["cancelled"] = true
+					if provider == "opencode" || request.Expired {
+						activity.Payload["expired"] = true
+					}
 				}
 				activity.UpdatedAt = now
 				write.Activities = append(write.Activities, *activity)
@@ -569,6 +976,9 @@ func (service *ChatService) finishExecution(execution *chatExecution, id string,
 		for _, activity := range execution.activities {
 			if activity.Status == "pending" || activity.Status == "running" {
 				activity.Status = "failed"
+				if activity.Kind == "compaction" && stopped || activity.Kind != "compaction" && (activity.Tool != nil || activity.Kind == "hook-run") {
+					activity.Status = "interrupted"
+				}
 				if activity.Kind == "approval" || activity.Kind == "user-input" {
 					activity.Status = "resolved"
 					if activity.Payload == nil {
@@ -596,8 +1006,24 @@ func (service *ChatService) finishExecution(execution *chatExecution, id string,
 // Turn ends.
 func codexAgentRequest(method string) bool {
 	switch method {
-	case "item/commandExecution/requestApproval", "item/fileChange/requestApproval", "item/tool/requestUserInput", "mcpServer/elicitation/request", "serverRequest/resolved":
+	case "item/commandExecution/requestApproval", "item/fileChange/requestApproval", "item/permissions/requestApproval", "item/tool/requestUserInput", "mcpServer/elicitation/request", "serverRequest/resolved":
 		return true
 	}
 	return false
+}
+
+func storeOrderedAnswers(a *c.ChatActivity, raw json.RawMessage) bool {
+	var shape struct{ Questions []c.ChatQuestion }
+	var ordered [][]string
+	if json.Unmarshal(raw, &ordered) != nil || len(ordered) == 0 || json.Unmarshal(a.Interaction, &shape) != nil || len(shape.Questions) != len(ordered) {
+		return false
+	}
+	safe := map[string][]string{}
+	for i, q := range shape.Questions {
+		if !q.Secret {
+			safe[q.ID] = ordered[i]
+		}
+	}
+	a.Payload["answers"] = safe
+	return true
 }

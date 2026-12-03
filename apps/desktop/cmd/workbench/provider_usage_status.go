@@ -628,7 +628,7 @@ func (d *desktop) providerUsageWindowLabel(window *c.ProviderUsageWindow, countd
 	return label
 }
 
-// Match the Electron summary, including silence after a window has expired.
+// Hide the usage countdown after the window expires.
 func providerUsageCountdown(resetsAt *time.Time, now time.Time) string {
 	if resetsAt == nil || !resetsAt.After(now) {
 		return ""

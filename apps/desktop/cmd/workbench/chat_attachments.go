@@ -440,6 +440,17 @@ func (d *desktop) chatAttachmentImage(ctx *n.Context, view *chatView, thread str
 
 // chatPreviewImage reports whether the card participates in the attachment strip.
 func (d *desktop) chatPreviewImage(ctx *n.Context, view *chatView, item c.ChatAttachment, draft bool, load func() ([]byte, error), decoration func(n.Element), passive bool) bool {
+	return d.chatImagePreviewCard(ctx, view, item, draft, load, decoration, chatImageCardOptions{passive: passive})
+}
+
+type chatImageCardOptions struct {
+	passive       bool
+	toolThumbnail bool
+	hideTooltip   bool
+	activate      bool
+}
+
+func (d *desktop) chatImagePreviewCard(ctx *n.Context, view *chatView, item c.ChatAttachment, draft bool, load func() ([]byte, error), decoration func(n.Element), opts chatImageCardOptions) bool {
 	t := d.theme
 	card := n.Box(ctx).Size(48, 48).Shrink(0)
 	type preview struct {
@@ -448,7 +459,10 @@ func (d *desktop) chatPreviewImage(ctx *n.Context, view *chatView, item c.ChatAt
 		failed    bool
 	}
 	state := n.Local(card, "image", func() preview { return preview{} })
-	if !state.requested && d.client != nil {
+	if opts.toolThumbnail {
+		card.Size(64, 26)
+	}
+	if !state.requested && d.client != nil && (!opts.toolThumbnail || card.InView() && !ctx.WindowHidden()) {
 		state.requested = true
 		go func() {
 			var bitmap *n.Bitmap
@@ -484,10 +498,18 @@ func (d *desktop) chatPreviewImage(ctx *n.Context, view *chatView, item c.ChatAt
 		card.Size(width, 64)
 	}
 	card.Children(func() {
-		if passive {
+		if opts.passive {
 			card.Size(38, 32).Radius(u.RadiusLG).Clip().Background(t.Tokens.Color("well"))
 			if state.image != nil {
 				n.Image(ctx, state.image).Fill().Fit(n.Cover).AccessHidden(true)
+			}
+			return
+		}
+		if opts.toolThumbnail && state.image == nil {
+			if state.failed {
+				label := d.tr.ChatResponseImageUnavailable()
+				text := n.Text(ctx, label).SingleLine().FontSize(t.CaptionFontSize()).TextColor(t.Tokens.Color("muted-foreground"))
+				t.TooltipIfTruncated(ctx, text, text, label)
 			}
 			return
 		}
@@ -496,7 +518,7 @@ func (d *desktop) chatPreviewImage(ctx *n.Context, view *chatView, item c.ChatAt
 		frame.Children(func() {
 			if state.image != nil {
 				fit := n.Cover
-				if draft {
+				if draft || opts.toolThumbnail {
 					fit = n.ScaleDown
 				}
 				n.Image(ctx, state.image).Fill().Fit(fit).AccessHidden(true)
@@ -504,10 +526,10 @@ func (d *desktop) chatPreviewImage(ctx *n.Context, view *chatView, item c.ChatAt
 				n.Text(ctx, item.Name).MaxWidthPercent(100).SingleLine().PaddingX(4).FontSize(t.CaptionFontSize()).TextColor(t.Tokens.Color("muted-foreground"))
 			}
 		})
-		if !draft && state.image != nil {
+		if !draft && !opts.toolThumbnail && !opts.hideTooltip && state.image != nil {
 			t.Tooltip(ctx, frame, item.Name)
 		}
-		if frame.Clicked() && state.image != nil {
+		if (frame.Clicked() || opts.activate) && state.image != nil {
 			preview := &view.attachmentPreview
 			preview.open, preview.load, preview.item, preview.image = true, load, item, state.image
 			preview.zoom, preview.x, preview.y = 1, 0, 0

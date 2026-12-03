@@ -302,6 +302,28 @@ func TestChatHistoryOnlyProjectsStatusForTurnsInTheWindow(t *testing.T) {
 	}
 }
 
+// A folder disclosure must act on the chosen directory even when a click
+// removes the remaining rows from the file projection during the same build.
+func TestTurnChangesFolderClickKeepsItsTarget(t *testing.T) {
+	d := &desktop{theme: u.NewTheme(false, nil), tr: i18n.Translator{Locale: "en"}}
+	view := &chatView{}
+	state := &chatTurnChangesState{folders: map[string]bool{}}
+	for i := 0; i < 20; i++ {
+		state.files = append(state.files, &c.SourceControlChange{Path: fmt.Sprintf("src/file%d.go", i)})
+	}
+	state.project()
+	tester := n.NewTester(func(ctx *n.Context) {
+		d.theme.Apply(ctx)
+		d.renderChatTurnChanges(ctx, state, view, func(string, bool) { t.Fatal("folder click opened a diff") })
+	}, 480, 400)
+	if err := tester.Click("src"); err != nil {
+		t.Fatal(err)
+	}
+	if !state.folders["src"] || len(state.rows) != 1 {
+		t.Fatal("the selected directory did not collapse")
+	}
+}
+
 func TestPressingChatTimelineCancelsPendingHistoryJump(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -1095,6 +1117,37 @@ func TestChatTurnGroupingPreservesInteractionAndAnswer(t *testing.T) {
 	members := rows[1].members
 	if len(members) != 4 || len(members[0].members) != 2 || members[1].id != "message:commentary" || len(members[2].members) != 1 || members[3].id != "activity:pending" {
 		t.Fatalf("resolved work lost its group boundaries: %+v", members)
+	}
+}
+
+// A blocked submission and a stop hook belong to different messages. Neither
+// may inflate tool counts or replace the assistant answer in a restored turn.
+func TestChatHookOwnership(t *testing.T) {
+	s := &c.ChatThreadSnapshot{Messages: []c.ChatMessage{
+		{ID: "question", TurnID: "turn", Role: "user", Ordinal: 1},
+		{ID: "answer", TurnID: "turn", Role: "assistant", Content: "answer", Status: "done", Ordinal: 5},
+	}, Activities: []c.ChatActivity{
+		{ID: "blocked", TurnID: "turn", Kind: "hook-run", Ordinal: 2, Hook: &c.ChatHookRun{Event: "userPromptSubmit", Status: "blocked", Entries: []c.ChatHookEntry{{Kind: "feedback", Text: "reason"}}}},
+		{ID: "quiet", TurnID: "turn", Kind: "hook-run", Ordinal: 2, Status: "done", Hook: &c.ChatHookRun{Event: "sessionStart", Status: "completed", StatusMessage: "Reporting session status"}},
+		{ID: "working", TurnID: "turn", Kind: "hook-run", Ordinal: 3, Status: "running", Hook: &c.ChatHookRun{Status: "running"}},
+		{ID: "stop", TurnID: "turn", Kind: "hook-run", Ordinal: 6, Hook: &c.ChatHookRun{Event: "stop", Status: "completed", Entries: []c.ChatHookEntry{{Kind: "feedback", Text: "note"}}}},
+	}}
+	rows := projectChatTurnRows(s, chatTimelineEntries(s), false)
+	var prompt, answer bool
+	for _, row := range rows {
+		switch row.id {
+		case "message:question":
+			prompt = len(row.hookNotes) == 1 && row.hookNotes[0] == (chatHookNote{true, "reason"})
+		case "message:answer":
+			answer = len(row.hookNotes) == 1 && row.hookNotes[0] == (chatHookNote{false, "note"})
+		default:
+			if row.kind != "worked" || len(row.members) != 0 {
+				t.Fatalf("hook appeared as tool or work: %s", row.id)
+			}
+		}
+	}
+	if !prompt || !answer {
+		t.Fatal("lost or misplaced hook feedback or statistics")
 	}
 }
 
@@ -2215,7 +2268,7 @@ func TestChatPlanExportsOnlyCompletedDocuments(t *testing.T) {
 	d := &desktop{theme: u.NewTheme(false, nil), tr: i18n.Translator{Locale: "en"}}
 	v := &chatView{}
 	message := c.ChatMessage{ID: "p", Role: "assistant", ProposedPlan: true, Content: "# Proposal"}
-	tester := n.NewTester(func(ctx *n.Context) { d.theme.Apply(ctx); d.chatPlanMessage(ctx, v, message, func() {}) }, 600, 250)
+	tester := n.NewTester(func(ctx *n.Context) { d.theme.Apply(ctx); d.chatPlanMessage(ctx, v, message) }, 600, 250)
 	for _, tc := range []struct {
 		status                  string
 		interrupted, exportable bool
@@ -2472,5 +2525,71 @@ func TestSearchResultRemainsAvailableAfterCachedDirectoryMiss(t *testing.T) {
 	link, ok := view.AccessByRole(n.RoleLink, d.tr.ChatResponseOpenFilePath(target))
 	if !ok || link.Disabled {
 		t.Fatal("cached listing prevented opening a newly created search result")
+	}
+}
+
+// Concurrent work retains its call identity even when replay delivers a late
+// start. A surviving call or a pending request owns the visible progress.
+func TestConcurrentToolsOwnTurnProgress(t *testing.T) {
+	d := desktop{tr: i18n.Translator{Locale: "en"}}
+	for _, first := range []int{0, 1} {
+		s := c.ChatThreadSnapshot{Thread: c.ChatThread{Status: "running", LatestTurn: &c.ChatLatestTurn{TurnID: "turn", State: "running"}}}
+		for i, id := range []string{"A", "B"} {
+			s.Activities = append(s.Activities, c.ChatActivity{ID: id, ItemID: id, ToolCallID: id, TurnID: "turn", Kind: "tool", Status: "running", Title: id, Ordinal: i + 1})
+		}
+		check := func(want string, live, thinking, exception bool) {
+			t.Helper()
+			rows := projectChatTurnRows(&s, chatTimelineEntries(&s), false)
+			if slices.ContainsFunc(rows, func(row chatTurnRow) bool { return row.kind == "thinking" }) != thinking {
+				t.Fatalf("unexpected thinking state for %s", want)
+			}
+			for _, row := range rows {
+				if row.kind == "tools" {
+					label, _, outcome, moving := d.chatToolGroupHeader(row)
+					if len(row.members) != 2 || row.members[0].entry.activity.ToolCallID != "A" || !strings.Contains(label, want) || moving != live || (outcome != "") != exception {
+						t.Fatalf("incorrect group for %s: %s (%s), live=%v, members=%d", want, label, outcome, moving, len(row.members))
+					}
+					return
+				}
+			}
+			t.Fatal("missing tool group")
+		}
+		check("B", true, false, false)
+		stage := &c.ChatToolPhase{ID: "stage", Summary: "Checking files", Past: "Checked files"}
+		s.Activities[0].Phase, s.Activities[1].Phase = stage, stage
+		check(stage.Summary, true, false, false)
+		s.Execution = c.ChatExecutionHostHistory
+		check("", false, false, true)
+		s.Execution = ""
+		s.Activities[0].Phase, s.Activities[1].Phase = nil, nil
+		s.Activities[first].Status = "failed"
+		stale := s.Activities[first]
+		stale.ID += ":late"
+		stale.Ordinal = 3
+		stale.Status = "running"
+		s.Activities = append(s.Activities, stale)
+		remaining := &s.Activities[1-first]
+		check(remaining.ID, true, false, true)
+		s.PendingInteractions = []c.ChatActivity{{Kind: "approval", ItemID: remaining.ID, TurnID: "turn", Status: "pending"}}
+		check(d.tr.NavigationAgentActivityWaitingPermission(), false, false, true)
+		s.PendingInteractions = nil
+		remaining.Status = "done"
+		// Only a summary covering these exact invocations may replace their header.
+		s.Activities[0].GroupSummary = &c.ChatToolGroupSummary{Title: "Inspected inputs", CallIDs: []string{"B", "A"}}
+		check("Inspected inputs", false, true, true)
+		s.Activities[0].GroupSummary.CallIDs = []string{"A", "elsewhere"}
+		for _, row := range projectChatTurnRows(&s, chatTimelineEntries(&s), false) {
+			if row.kind == "tools" {
+				label, _, _, _ := d.chatToolGroupHeader(row)
+				if label == "Inspected inputs" {
+					t.Fatal("summary attributed to the wrong calls")
+				}
+			}
+		}
+		check("", false, true, true)
+		s.Messages = []c.ChatMessage{{ID: "reply", TurnID: "turn", Ordinal: 4, Role: "assistant", Stream: "assistant", Status: "streaming", Content: "Answer"}}
+		check("", false, false, true)
+		s.Activities[0].Phase, s.Activities[1].Phase = stage, stage
+		check(stage.Past, false, false, true)
 	}
 }

@@ -547,3 +547,46 @@ func TestSessionAnswersItsSubAgentsApprovals(t *testing.T) {
 		t.Fatalf("the sub-agent received %s %v", received.Params, err)
 	}
 }
+
+// The approval response grants only the requested profile for the selected lifetime.
+func TestPermissionRequestCannotBroadenOrReplayGrant(t *testing.T) {
+	client, session := sessionFixture(t, "root")
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, err := session.Start(ctx, turnOptions()); err != nil {
+		t.Fatal(err)
+	}
+	for _, decision := range []string{"accept", "acceptForSession", "decline"} {
+		id := json.RawMessage(`"` + decision + `"`)
+		params := json.RawMessage(`{"threadId":"root","turnId":"owned-turn","itemId":"permission","permissions":{"network":null,"fileSystem":{"read":["/allowed"],"write":null}}}`)
+		if err := client.Request(ctx, "fixture/approval", Message{ID: id, Method: "item/permissions/requestApproval", Params: params}, nil); err != nil {
+			t.Fatal(err)
+		}
+		sessionEvent(t, session, "item/permissions/requestApproval")
+		if _, err := session.DecideApproval(ctx, string(id), "other-turn", decision); err == nil {
+			t.Fatal("foreign turn granted permission")
+		}
+		if _, err := session.DecideApproval(ctx, string(id), "owned-turn", decision); err != nil {
+			t.Fatal(err)
+		}
+		var got struct {
+			Scope       string
+			Permissions map[string]json.RawMessage
+		}
+		err := json.Unmarshal(sessionEvent(t, session, "approval/received").Params, &got)
+		scope := "turn"
+		if decision == "acceptForSession" {
+			scope = "session"
+		}
+		if err != nil || got.Scope != scope || got.Permissions == nil {
+			t.Fatalf("wrong grant lifetime: %+v %v", got, err)
+		}
+		if decision == "decline" {
+			if len(got.Permissions) != 0 {
+				t.Fatal("decline granted permissions")
+			}
+		} else if len(got.Permissions) != 1 || string(got.Permissions["fileSystem"]) != `{"read":["/allowed"],"write":null}` {
+			t.Fatalf("scope changed: %s", got.Permissions)
+		}
+	}
+}

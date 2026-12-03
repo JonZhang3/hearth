@@ -433,7 +433,7 @@ func (d *desktop) shortcutConflictText(ids []shortcuts.CommandID) string {
 	return d.tr.ShortcutsConflict() + " " + strings.Join(labels, ", ")
 }
 
-// settingsShortcutsPage mirrors shortcut-settings.tsx: scoped lists, search,
+// settingsShortcutsPage supports scoped lists, search,
 // recording with conflict checks, per-command reset/unassign and reset all.
 func (d *desktop) settingsShortcutsPage(ctx *n.Context, width float32) {
 	s, t, tr := &d.settings.shortcuts, d.theme, d.tr

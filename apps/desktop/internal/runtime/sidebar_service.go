@@ -14,7 +14,7 @@ type SidebarStorage interface {
 	MoveSidebar(c.SidebarMoveInput) error
 }
 
-// SidebarService ports the original host's three Sidebar cases. Serialization
+// SidebarService handles Sidebar requests. Serialization
 // keeps each synchronous write/read pair together under Go's concurrent RPC
 // dispatcher. Event delivery occurs outside the service lock so a listener can
 // request a fresh snapshot without deadlocking the mutation that invalidated it.

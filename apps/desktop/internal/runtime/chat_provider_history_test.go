@@ -7,14 +7,18 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image"
+	"image/png"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -47,10 +51,12 @@ func TestProviderHistoryUsesClaudeHomeAndImportsReadOnlyPlan(t *testing.T) {
 			{"user", "ack", []any{map[string]any{"type": "tool_result", "tool_use_id": "plan-tool", "content": "Plan accepted"}}},
 			{"user", "second", "Next question"},
 			{"assistant", "answer", "Next answer"},
+			{"assistant", "calls", []any{map[string]any{"type": "tool_use", "id": "A", "name": "Read"}, map[string]any{"type": "tool_use", "id": "B", "name": "Edit"}}},
+			{"user", "results", []any{map[string]any{"type": "tool_result", "tool_use_id": "B", "is_error": true}, map[string]any{"type": "tool_result", "tool_use_id": "A", "content": "text"}}},
 			{"user", "third", "Try again"},
 			{"assistant", "error", "API error"},
 		} {
-			parent := map[string]string{"abandoned": "prompt", "plan": "prompt", "ack": "plan", "second": "ack", "answer": "second", "third": "answer", "error": "third"}[row.uuid]
+			parent := map[string]string{"abandoned": "prompt", "plan": "prompt", "ack": "plan", "second": "ack", "answer": "second", "calls": "answer", "results": "calls", "third": "results", "error": "third"}[row.uuid]
 			raw, _ := json.Marshal(map[string]any{"type": row.role, "uuid": row.uuid, "parentUuid": parent, "sessionId": id, "cwd": cwd,
 				"message": map[string]any{"role": row.role, "content": row.content, "model": map[string]string{"abandoned": "other", "plan": "A", "answer": "B", "error": "<synthetic>"}[row.uuid]}})
 			transcript += string(raw) + "\n"
@@ -72,9 +78,10 @@ func TestProviderHistoryUsesClaudeHomeAndImportsReadOnlyPlan(t *testing.T) {
 	}
 	history, err := adapter.read(context.Background(), rows[0])
 	if err != nil || len(history.messages) != 6 || !history.messages[1].ProposedPlan ||
-		history.messages[1].Content != "# Historical plan" || len(history.activities) != 1 {
+		history.messages[1].Content != "# Historical plan" || len(history.activities) != 3 {
 		t.Fatalf("Claude history lost the Plan or retained its raw tool blocks: %+v, %v", history, err)
 	}
+	assertStoredCallOrder(t, &c.ChatThreadSnapshot{Activities: history.activities}, "second", []string{"A", "B"}, []string{"done", "failed"})
 	if len(history.files) != 1 {
 		t.Fatal("missing original Claude document")
 	}
@@ -101,7 +108,10 @@ func TestPiHistoryForkUsesOnlyReportedReplyModels(t *testing.T) {
 	data := fmt.Sprintf(`{"type":"session","id":"session","cwd":%q}
 {"type":"message","id":"u1","message":{"role":"user","content":"first"}}
 {"type":"message","id":"a1","parentId":"u1","message":{"role":"assistant","provider":"provider","model":"one","content":"first answer"}}
-{"type":"model_change","id":"pick","parentId":"a1","provider":"provider","modelId":"two"}
+{"type":"message","id":"tools","parentId":"a1","message":{"role":"assistant","model":"one","provider":"provider","content":[{"type":"toolCall","id":"A","name":"read"},{"type":"toolCall","id":"B","name":"edit"}]}}
+{"type":"message","id":"exitB","parentId":"tools","message":{"role":"toolResult","toolCallId":"B","toolName":"edit","isError":true,"content":[]}}
+{"type":"message","id":"exitA","parentId":"exitB","message":{"role":"toolResult","toolCallId":"A","toolName":"read","isError":false,"content":[]}}
+{"type":"model_change","id":"pick","parentId":"exitA","provider":"provider","modelId":"two"}
 {"type":"message","id":"u2","parentId":"pick","message":{"role":"user","content":"second"}}
 {"type":"message","id":"a2","parentId":"u2","message":{"role":"assistant","content":"unknown model"}}
 `, root)
@@ -112,72 +122,50 @@ func TestPiHistoryForkUsesOnlyReportedReplyModels(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	assertStoredCallOrder(t, &c.ChatThreadSnapshot{Activities: history.activities}, "u1", []string{"A", "B"}, []string{"done", "failed"})
 	if len(history.messages) != 4 || history.messages[0].AcceptedModelID != "provider/one" || history.messages[2].AcceptedModelID != "" {
 		t.Fatalf("import attributed a prompt to the wrong model: %+v", history.messages)
 	}
 }
 
-func TestProviderHistoryOpenCodeKeepsOptionalSessionActivities(t *testing.T) {
+// A final read-only turn must not inherit the whole session's diff or todo list.
+func TestOpenCodeImportKeepsChangesOnTheirOwningPrompt(t *testing.T) {
 	if os.Getenv("HEARTH_RUN_NATIVE_RUNTIME_TESTS") != "1" {
 		t.Skip("opt-in loopback Provider protocol check")
 	}
 	root := t.TempDir()
-	for _, failed := range []string{"", "diff", "todo"} {
-		t.Run("unavailable="+failed, func(t *testing.T) {
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
-				if request.Method != http.MethodGet || request.URL.Query().Get("directory") != root {
-					t.Error("history request is outside the owning Worktree or is not read-only")
-					http.Error(w, "invalid request", http.StatusBadRequest)
-					return
-				}
-				switch request.URL.Path {
-				case "/session/owned":
-					_ = json.NewEncoder(w).Encode(map[string]any{"id": "owned", "directory": root, "title": "Imported"})
-				case "/session/owned/message":
-					_, _ = w.Write([]byte(`[{"info":{"id":"first","role":"user"},"parts":[{"type":"text","text":"Owned prompt"}]},{"info":{"id":"answer","role":"assistant","parentID":"first","providerID":"test","modelID":"fast"},"parts":[{"type":"tool","callID":"read1","tool":"Read","state":{"input":{"filePath":"missing.txt"},"status":"error","error":"File missing"}}]}]`))
-				case "/session/owned/diff":
-					if failed == "diff" {
-						http.Error(w, "unavailable", http.StatusServiceUnavailable)
-						return
-					}
-					_, _ = w.Write([]byte(`[{"file":"main.go","before":"before","after":"after"}]`))
-				case "/session/owned/todo":
-					if failed == "todo" {
-						http.Error(w, "unavailable", http.StatusServiceUnavailable)
-						return
-					}
-					_, _ = w.Write([]byte(`[{"id":"task","content":"Review change","status":"completed"}]`))
-				default:
-					http.NotFound(w, request)
-				}
-			}))
-			defer server.Close()
-			adapter, err := (&ChatService{}).openOpenCodeHistory(context.Background(), c.ProviderInstanceConfig{ServerURL: &server.URL}, nil, root)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer adapter.close()
-			history, err := adapter.read(context.Background(), historySession{id: "owned", cursor: "owned"})
-			if err != nil || len(history.messages) != 1 || history.messages[0].Content != "Owned prompt" || history.messages[0].AcceptedModelID != "test/fast" {
-				t.Fatalf("optional activity request lost the transcript: %+v, %v", history, err)
-			}
-			var hasDiff, hasSteps, hasFailedRead bool
-			for _, activity := range history.activities {
-				if activity.ToolCallID == "read1" && activity.Status == "failed" && activity.Detail == "File missing" && activity.Payload["target"] == "missing.txt" {
-					hasFailedRead = true
-				}
-				if changes, ok := activity.Payload["changes"].([]any); ok && len(changes) == 1 {
-					hasDiff = accountObject(changes[0])["path"] == "main.go" && accountObject(changes[0])["after"] == "after"
-				}
-				var steps []c.ChatTaskStep
-				if activity.Kind == "plan" && json.Unmarshal(activity.Steps, &steps) == nil && len(steps) == 1 {
-					hasSteps = steps[0].Title == "Review change" && steps[0].Status == "completed"
-				}
-			}
-			if !hasFailedRead || hasDiff != (failed != "diff") || hasSteps != (failed != "todo") {
-				t.Fatalf("unexpected optional history projection: %+v", history.activities)
-			}
-		})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "GET" || r.URL.Query().Get("directory") != root {
+			http.Error(w, "outside worktree", 400)
+			return
+		}
+		switch r.URL.Path {
+		case "/session/owned":
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": "owned", "directory": root})
+		case "/session/owned/message":
+			_, _ = w.Write([]byte(`[
+ {"info":{"id":"first","role":"user","summary":{"diffs":[{"file":"main.go","additions":1,"patch":"@@ change"}]}},"parts":[{"type":"text","text":"Edit"}]},
+ {"info":{"id":"answer","role":"assistant","parentID":"first","providerID":"test","modelID":"fast"},"parts":[{"type":"tool","callID":"A","tool":"bash","state":{"status":"running"}},{"type":"tool","callID":"B","tool":"bash","state":{"status":"completed","output":"bad","metadata":{"exit":3}}}]},
+ {"info":{"id":"last","role":"user","summary":{"diffs":[]}},"parts":[{"type":"text","text":"Explain"}]},
+ {"info":{"id":"reply","role":"assistant","parentID":"last"},"parts":[{"type":"patch","files":["stale.txt"]},{"type":"text","text":"OK"}]}]`))
+		default:
+			t.Errorf("unexpected history read %s", r.URL.Path)
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	adapter, err := (&ChatService{}).openOpenCodeHistory(t.Context(), c.ProviderInstanceConfig{ServerURL: &server.URL}, nil, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer adapter.close()
+	h, err := adapter.read(t.Context(), historySession{id: "owned", cursor: "owned"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertStoredCallOrder(t, &c.ChatThreadSnapshot{Activities: h.activities}, "first", []string{"A", "B"}, []string{"unknown", "failed"})
+	if len(h.activities) != 3 || len(h.messages) != 3 || h.activities[1].Payload["exitCode"] != float64(3) || h.activities[1].Detail != "bad" || len(h.turnDiffs["first"]) != 1 || h.turnDiffs["first"][0].Path != "main.go" || len(h.turnDiffs["last"]) != 0 || h.activities[2].TurnID != "first" {
+		t.Fatalf("incorrect turn attribution: %+v", h)
 	}
 }
 
@@ -215,6 +203,7 @@ while IFS= read -r line; do
 		*'"method":"turn/start"'*)
 			printf ready > "$CODEX_HOME/turn-started"
 			while [ ! -f "$CODEX_HOME/finish-turn" ]; do /bin/sleep 0.01; done
+            /bin/cat "$CODEX_HOME/sample-events"
 			printf '%s\n' '{"method":"item/completed","params":{"threadId":"native-owned","turnId":"continued-turn","item":{"id":"answer","type":"agentMessage","text":"Resumed answer"}}}'
 			printf '%s\n' '{"method":"turn/completed","params":{"threadId":"native-owned","turn":{"id":"continued-turn","status":"completed"}}}';;
 	esac
@@ -246,14 +235,63 @@ done
 	reportPath := filepath.Join(cwd, "report.bin")
 	reportPart := map[string]string{"id": "saved-report", "type": "localFile", "filename": "report.bin", "path": reportPath}
 	earlierPart := map[string]string{"id": "earlier-report", "type": "localFile", "filename": "report.bin", "path": filepath.Join(root, "report.bin")}
+	// The same provider result must retain its status, file and ordered content
+	// whether imported from thread/read or observed during the continued turn.
+	toolSamples := []map[string]any{
+		{"id": "browse-command", "type": "commandExecution", "status": "completed", "command": "ls && cat README.md && cat README.md && rg Hearth docs", "aggregatedOutput": "one combined output", "exitCode": 0, "commandActions": []map[string]string{
+			{"type": "listFiles", "command": "ls"}, {"type": "read", "path": "README.md", "command": "cat README.md"}, {"type": "read", "path": "README.md", "command": "cat README.md"}, {"type": "search", "path": "docs", "query": "Hearth", "command": "rg Hearth docs"},
+		}},
+		{"id": "phase-one", "type": "mcpToolCall", "server": "codex_app", "tool": "update_running_summary", "arguments": map[string]any{"labels": []string{"Checking results", "Checked results"}}},
+		{"id": "mcp-result", "type": "dynamicToolCall", "tool": "sample", "status": "completed", "contentItems": []any{map[string]string{"type": "inputText", "text": "first"}, map[string]string{"type": "inputText", "text": "second"}}},
+		{"id": "patch-result", "type": "fileChange", "status": "declined", "changes": []any{map[string]any{"path": "changed.go", "diff": "@@ -1 +1 @@\n-old\n+new", "kind": map[string]any{"type": "update"}}}},
+		{"id": "inspect-image", "type": "imageView", "path": "test.png"},
+		{"id": "wait", "type": "sleep", "durationMs": 1100},
+		{"id": "mcp-call", "type": "mcpToolCall", "server": "test", "tool": "resource", "result": map[string]any{"content": []any{map[string]string{"type": "resource_link", "uri": "https://example.org/result", "name": "Report"}}}},
+		{"id": "hook", "type": "hookPrompt", "fragments": []any{map[string]string{"hookRunId": "h", "text": "Feedback"}}},
+		{"id": "compaction", "type": "contextCompaction"},
+		{"id": "review-start", "type": "enteredReviewMode", "review": "changes"},
+		{"id": "review-end", "type": "exitedReviewMode", "review": "done"},
+		{"id": "function-out", "type": "functionCallOutput", "name": "custom", "output": "output"},
+	}
+	var samples bytes.Buffer
+	for _, item := range toolSamples {
+		for _, method := range []string{"item/started", "item/completed"} {
+			if err := json.NewEncoder(&samples).Encode(map[string]any{"method": method, "params": map[string]any{"threadId": "native-owned", "turnId": "continued-turn", "item": item}}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	// One handler may run twice in the same timestamp second. Its finish
+	// updates the matching start, even if that finish is delivered twice.
+	for _, method := range []string{"hook/started", "hook/completed", "hook/started", "hook/completed", "hook/completed"} {
+		status := "running"
+		if method == "hook/completed" {
+			status = "completed"
+		}
+		run := map[string]any{"id": "repeat", "startedAt": 1, "status": status, "eventName": "preToolUse"}
+		if err := json.NewEncoder(&samples).Encode(map[string]any{"method": method, "params": map[string]any{"threadId": "native-owned", "turnId": "continued-turn", "run": run}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(root, "sample-events"), samples.Bytes(), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var generatedImagePath string
 	writeTranscript := func(extra bool, turnModel, replyModel string) {
 		turns := []map[string]any{{"id": "turn-one", "model": "earlier-model", "startedAt": ts, "durationMs": 88819, "items": []any{
 			map[string]any{"id": "prompt", "type": "userMessage", "content": []any{map[string]string{"type": "text", "text": "Historical prompt"}, map[string]string{"type": "text", "text": "Second segment"}, map[string]string{"type": "localImage", "path": imagePath}, map[string]string{"type": "input_image", "filename": "embedded.png", "data": base64.StdEncoding.EncodeToString(imageBytes)}, earlierPart, reportPart}},
 			map[string]any{"id": "outline", "type": "plan", "text": "Historical plan"},
-			map[string]any{"id": "terminal", "type": "commandExecution", "command": "fixture", "aggregatedOutput": "archived output"},
+			map[string]any{"id": "terminal", "type": "commandExecution", "command": "fixture", "status": "declined", "aggregatedOutput": "archived output"},
 		}}}
 		if extra {
-			turns = append(turns, map[string]any{"id": "turn-external", "model": turnModel, "items": []any{map[string]string{"id": "external", "type": "agentMessage", "model": replyModel, "text": "Written before first send"}}})
+			items := []any{map[string]string{"id": "external", "type": "agentMessage", "model": replyModel, "text": "Written before first send", "phase": "commentary"}}
+			for _, sample := range toolSamples {
+				items = append(items, sample)
+			}
+			if generatedImagePath != "" {
+				items = append(items, map[string]any{"id": "generated-image", "type": "imageGeneration", "savedPath": generatedImagePath})
+			}
+			turns = append(turns, map[string]any{"id": "turn-external", "model": turnModel, "items": items})
 		}
 		thread := map[string]any{"id": "native-owned", "cwd": cwd, "updatedAt": ts, "turns": turns}
 		write("thread.json", map[string]any{"thread": thread})
@@ -357,6 +395,11 @@ done
 	}
 	if len(imported.Snapshot.Messages) != 2 || len(imported.Snapshot.Activities) != 3 || imported.Snapshot.ActivePlan != nil {
 		t.Fatal("import lost transcript content or created a live plan")
+	}
+	for _, a := range imported.Snapshot.Activities {
+		if a.ItemID == "terminal" && (a.Status != "declined" || a.Tool == nil || a.Tool.Action != "run") {
+			t.Fatal("import misrepresented refused command", a)
+		}
 	}
 	if imported.Snapshot.Messages[0].AcceptedModelID != "earlier-model" {
 		t.Fatal("imported prompt lost its own model at the fork boundary")
@@ -547,6 +590,48 @@ done
 	if _, err := os.Stat(service.chatAttachmentDirectory(id)); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("reading provider history created an attachment directory", err)
 	}
+	generatedImagePath = filepath.Join(root, "generated_images", "native-owned", "owned.png")
+	if err = os.MkdirAll(filepath.Dir(generatedImagePath), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(generatedImagePath, imageBytes, 0600); err != nil {
+		t.Fatal(err)
+	}
+	writeTranscript(true, "", "last-reply-model")
+	assertGeneratedImage := func() {
+		t.Helper()
+		snap, err := db.ReadChatSnapshot(id, 25, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, activity := range snap.Activities {
+			if activity.ItemID != "generated-image" || activity.Tool == nil {
+				continue
+			}
+			for _, block := range activity.Tool.Results {
+				if block.Image == nil {
+					continue
+				}
+				data, err := service.readChatImage(id, *block.Image)
+				if err != nil || !bytes.Equal(data, imageBytes) {
+					t.Fatalf("cannot read saved generation: %v", err)
+				}
+				return
+			}
+		}
+		t.Fatal("refresh lost the owned generated image")
+	}
+	if _, err = service.importProviderHistory(ctx, input); err != nil {
+		t.Fatal(err)
+	}
+	assertGeneratedImage()
+	if err = os.Remove(generatedImagePath); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = service.importProviderHistory(ctx, input); err != nil {
+		t.Fatal(err)
+	}
+	assertGeneratedImage()
 	if err = os.Remove(rollout); err != nil {
 		t.Fatal(err)
 	}
@@ -560,6 +645,7 @@ done
 		if err := service.synchronizeHistoryBeforeSend(id); err != nil {
 			t.Fatal(err)
 		}
+		assertGeneratedImage()
 		snapshot, err := db.ReadChatSnapshot(id, 25, nil)
 		if err != nil {
 			t.Fatal(err)
@@ -582,6 +668,33 @@ done
 		case <-time.After(10 * time.Millisecond):
 		}
 	}
+	// The two activities share an item ID but refer to different native turns.
+	for _, fixture := range []struct {
+		turn  string
+		image []byte
+	}{{"turn-external", imageBytes}, {"continued-turn", secondImage}} {
+		for _, event := range []map[string]any{
+			{"type": "turn_context", "payload": map[string]string{"turn_id": fixture.turn}},
+			{"type": "response_item", "payload": map[string]string{"type": "function_call", "call_id": "view"}},
+			{"type": "event_msg", "payload": map[string]any{"type": "item_completed", "turn_id": fixture.turn, "thread_id": "native-owned", "item": map[string]string{"type": "imageView", "id": "inspect-image"}}},
+			{"type": "response_item", "payload": map[string]any{"type": "function_call_output", "call_id": "view", "output": []map[string]string{{"type": "input_image", "data": base64.StdEncoding.EncodeToString(fixture.image)}}}},
+		} {
+			if err := json.NewEncoder(&lines).Encode(event); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	liveRolloutDir := filepath.Join(root, "sessions", "2026", "11", "18")
+	if err := os.MkdirAll(liveRolloutDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	liveRollout := filepath.Join(liveRolloutDir, filepath.Base(rollout))
+	if err := os.WriteFile(liveRollout, lines.Bytes(), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cwd, "test.png"), []byte("different current file"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(filepath.Join(root, "finish-turn"), nil, 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -596,8 +709,64 @@ done
 			}) {
 				t.Fatal("first continuation omitted the switch from the refreshed history model")
 			}
+			runs := 0
+			for _, a := range snapshot.Activities {
+				if a.Hook != nil && a.Hook.ID == "repeat" {
+					runs++
+					if a.Kind != "hook-run" || a.Status != "done" || a.Tool != nil {
+						t.Fatalf("misclassified completed hook: %+v", a)
+					}
+				}
+			}
+			if runs != 2 {
+				t.Fatalf("expected both invocations of the same hook, got %d", runs)
+			}
+			for _, sample := range toolSamples {
+				var imported, live *c.ChatActivity
+				for i := range snapshot.Activities {
+					a := &snapshot.Activities[i]
+					if a.ItemID != sample["id"] {
+						continue
+					}
+					if a.TurnID == "turn-external" {
+						imported = a
+					} else {
+						live = a
+					}
+				}
+				if sample["id"] == "browse-command" {
+					if imported == nil || imported.Tool == nil || len(imported.Tool.Actions) != 4 || imported.Tool.Actions[0].Type != "listFiles" || imported.Tool.Actions[1] != imported.Tool.Actions[2] || imported.Tool.Actions[3].Path != "docs" || imported.Tool.Actions[3].Query != "Hearth" || imported.Detail != "one combined output" || live == nil || live.Detail != imported.Detail {
+						t.Fatal("compound invocation lost its operands, ordering or combined output")
+					}
+				}
+				if sample["type"] == "hookPrompt" && (imported == nil || live == nil || imported.Kind != "hook-feedback" || live.Kind != "hook-feedback" || imported.Detail != "Feedback" || live.Detail != "Feedback" || imported.Tool != nil || live.Tool != nil) {
+					t.Fatal("hook feedback lost its attribution on import or resume")
+				}
+				if imported == nil || live == nil || imported.ID == live.ID || imported.Status != live.Status || !reflect.DeepEqual(imported.Tool, live.Tool) || !reflect.DeepEqual(imported.Phase, live.Phase) {
+					t.Fatalf("live and imported results diverged for %v: %+v / %+v", sample["id"], imported, live)
+				}
+				if sample["id"] == "inspect-image" {
+					for _, fixture := range []struct {
+						activity *c.ChatActivity
+						image    []byte
+					}{{imported, imageBytes}, {live, secondImage}} {
+						data, err := service.readCodexToolImage(ctx, c.ChatToolImageRead{WorktreeID: input.WorktreeID, ThreadID: id, ActivityID: fixture.activity.ID})
+						if err != nil || !bytes.Equal(data, fixture.image) {
+							t.Fatalf("wrong recorded tool image for %s: %v", fixture.activity.TurnID, err)
+						}
+					}
+				}
+
+			}
+			if !slices.ContainsFunc(snapshot.Activities, func(a c.ChatActivity) bool {
+				return a.ItemID == "mcp-result" && a.Tool != nil && len(a.Tool.Results) == 2 && a.Tool.Results[0].Text == "first" && a.Tool.Results[1].Text == "second"
+			}) {
+				t.Fatal("lost ordered tool result from history")
+			}
 			if !slices.ContainsFunc(snapshot.Messages, func(message c.ChatMessage) bool { return message.Content == "Resumed answer" }) ||
-				!slices.ContainsFunc(snapshot.Messages, func(message c.ChatMessage) bool { return message.Content == "Written before first send" }) {
+				!slices.ContainsFunc(snapshot.Messages, func(message c.ChatMessage) bool {
+					return message.Content == "Written before first send" && message.Phase == "commentary"
+				}) {
 				t.Fatalf("continuation did not retain the imported transcript and new reply: %+v", snapshot.Thread.LatestTurn)
 			}
 			break
@@ -610,6 +779,49 @@ done
 	}
 	if _, err = os.Stat(filepath.Join(root, "resumed")); err != nil {
 		t.Fatal("turn did not resume the owned native cursor", err)
+	}
+
+	// Ordinary Hearth Codex Chats written by earlier builds saved only the
+	// resume cursor. Exercise that shape independently after reopening SQLite.
+	const cursorOnlyChat = "cursor-only-image"
+	seedSQLiteThread(t, db, input.WorktreeID, cursorOnlyChat, map[string]any{"status": "running", "latestTurn": map[string]string{"turnId": "local-image-turn", "state": "running"}})
+	native := chatNativeSession{ThreadID: cursorOnlyChat, Provider: "codex", ProviderInstanceID: config.InstanceID, CWD: cwd}
+	native.ResumeCursor = &struct {
+		Provider string `json:"provider"`
+		ThreadID string `json:"threadId"`
+	}{Provider: "codex", ThreadID: "cursor-only-session"}
+	if err := db.writeChatNativeSession(&native); err != nil {
+		t.Fatal(err)
+	}
+	freshRollout := filepath.Join(liveRolloutDir, "rollout-cursor-only-session.jsonl")
+	if err := os.WriteFile(freshRollout, bytes.ReplaceAll(lines.Bytes(), []byte("native-owned"), []byte("cursor-only-session")), 0600); err != nil {
+		t.Fatal(err)
+	}
+	execution := &chatExecution{logicalTurn: "local-image-turn", nativeTurnID: "continued-turn", input: c.ChatSendInput{ThreadID: cursorOnlyChat}}
+	params := json.RawMessage(`{"threadId":"cursor-only-session","turnId":"continued-turn","item":{"id":"inspect-image","type":"imageView","path":"test.png"}}`)
+	if err := service.projectCodex(execution, "cursor-only-session", codex.Message{Method: "item/completed", Params: params}); err != nil {
+		t.Fatal(err)
+	}
+	restoredDB, err := OpenSQLiteStorage(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer restoredDB.Close()
+	cursorOnly, err := restoredDB.ReadChatSnapshot(cursorOnlyChat, 10, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restoredService := &ChatService{storage: restoredDB, registry: service.registry, codexImageReads: make(chan struct{}, 1)}
+	data, err = restoredService.readCodexToolImage(ctx, c.ChatToolImageRead{ThreadID: cursorOnlyChat, WorktreeID: input.WorktreeID, ActivityID: cursorOnly.Activities[0].ID})
+	if err != nil || !bytes.Equal(data, secondImage) {
+		t.Fatalf("cursor-only Chat lost its recorded image after reopen: %v", err)
+	}
+	if err := os.Remove(freshRollout); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.Remove(liveRollout); err != nil {
+		t.Fatal(err)
 	}
 
 	// Another Codex client archived the conversation by moving its rollout into
@@ -819,8 +1031,19 @@ for line in sys.stdin:
         with open(path,'a') as f:
             for id,parent in [('abandoned','old'),('current','old')]:
                 f.write(json.dumps({'type':'message','id':id,'parentId':parent,'message':message})+'\n')
+        for tool,failed in [('read',False),('write',True),('edit',False),('probeC',False),('probeD',False)]:
+            emit({'type':'tool_execution_start','toolCallId':tool,'toolName':tool,'args':{'path':tool+'.txt'}})
+        for tool,failed in [('write',True),('read',False),('edit',False),('probeC',False),('probeD',False)]:
+            emit({'type':'tool_execution_end','toolCallId':tool,'toolName':tool,'isError':failed})
         emit({'type':'message_end','message':message})
         emit({'type':'agent_end'})
+        emit({'type':'message_start','message':{'role':'assistant','timestamp':234}})
+        emit({'type':'message_update','assistantMessageEvent':{'type':'text_delta','contentIndex':0,'delta':'partial'}})
+        emit({'type':'message_end','message':{'role':'assistant','timestamp':234,'content':[{'type':'text','text':'final snapshot'},{'type':'thinking','thinking':'snapshot only'}]}})
+        emit({'type':'message_update','assistantMessageEvent':{'type':'text_delta','contentIndex':0,'delta':'late'}})
+        emit({'type':'compaction_start','reason':'threshold'})
+        emit({'type':'compaction_end','reason':'threshold','aborted':False,'result':{'summary':'internal'}})
+        emit({'type':'agent_settled','aborted':False})
     elif kind=='get_session_stats':
         continue  # An optional statistics request must never hold the completed turn.
     elif kind!='set_model':
@@ -865,6 +1088,12 @@ for line in sys.stdin:
 	snap, err := db.ReadChatSnapshot("chat", 10, nil)
 	if err != nil {
 		t.Fatal(err)
+	}
+	assertStoredCallOrder(t, snap, "turn", []string{"read", "write", "edit", "probeC", "probeD"}, []string{"done", "failed", "done", "done", "done"})
+	assertReportedTurnPath(t, db, "turn", "edit.txt")
+	assertAutoCompactions(t, snap, 1)
+	if len(snap.Messages) != 3 || snap.Messages[1].Content != "final snapshot" || snap.Messages[2].Content != "snapshot only" {
+		t.Fatalf("lost canonical response after agent_end: %+v", snap.Messages)
 	}
 	var boundary chatEditBoundary
 	if len(snap.Messages) == 0 || json.Unmarshal(snap.Messages[0].EditBoundary, &boundary) != nil || boundary.SessionID != "owned" || boundary.NativeID != "current" || snap.Thread.Status == "running" {
@@ -1104,6 +1333,21 @@ for line in sys.stdin:
     elif event['type'] == 'user':
         open(os.environ['MODELS'], 'a').write(model + '\n')
         print(json.dumps({'type':'system','subtype':'init','session_id':'session'}),flush=True)
+        for name,failed in [('Read',False),('Write',True),('Edit',False),('probeC',False),('probeD',False)]:
+            print(json.dumps({'type':'assistant','message':{'content':[{'type':'tool_use','name':name,'id':name,'input':{'file_path':name+'.txt'}}]}}),flush=True)
+        for name,failed in [('Write',True),('Read',False),('Edit',False),('probeC',False),('probeD',False)]:
+            print(json.dumps({'type':'user','message':{'content':[{'type':'tool_result','tool_use_id':name,'is_error':failed}]}}),flush=True)
+        for _ in range(2):
+            print(json.dumps({'type':'system','subtype':'status','status':'compacting','session_id':'session'}),flush=True)
+        print(json.dumps({'type':'system','subtype':'status','status':None,'compact_result':'success','session_id':'session'}),flush=True)
+        print(json.dumps({'type':'system','subtype':'compact_boundary','compact_metadata':{'trigger':'auto'},'session_id':'session'}),flush=True)
+        for part in [{'type':'message_start','message':{'id':'reply'}},
+                     {'type':'content_block_start','index':0},
+                     {'type':'content_block_delta','index':0,'delta':{'type':'thinking_delta','thinking':'partial'}},
+                     {'type':'content_block_start','index':1},
+                     {'type':'content_block_delta','index':1,'delta':{'type':'text_delta','text':'unfinished'}}]:
+            print(json.dumps({'type':'stream_event','event':part}),flush=True)
+        print(json.dumps({'type':'assistant','uuid':'thinking','message':{'id':'reply','content':[{'type':'thinking','thinking':'checked'}]}}),flush=True)
         print(json.dumps({'type':'assistant','uuid':'reply','message':{'id':'reply','content':[{'type':'text','text':'answer'}]}}),flush=True)
         print(json.dumps({'type':'result','subtype':'success'}),flush=True)
 `
@@ -1154,6 +1398,18 @@ for line in sys.stdin:
 	snapshot, err := db.ReadChatSnapshot("chat", 25, nil)
 	if err != nil {
 		t.Fatal(err)
+	}
+	assertStoredCallOrder(t, snapshot, "first", []string{"Read", "Write", "Edit", "probeC", "probeD"}, []string{"done", "failed", "done", "done", "done"})
+	assertReportedTurnPath(t, db, "first", "Edit.txt")
+	assertAutoCompactions(t, snapshot, 2)
+	var bodies []string
+	for _, m := range snapshot.Messages {
+		if m.Role == "assistant" && m.TurnID == "first" {
+			bodies = append(bodies, m.Content)
+		}
+	}
+	if !slices.Equal(bodies, []string{"checked", "answer"}) {
+		t.Fatalf("split snapshots left duplicated or partial content: %q", bodies)
 	}
 	var firstReply c.ChatMessage
 	for _, message := range snapshot.Messages {
@@ -1349,4 +1605,733 @@ func TestClaudeHistoryFileExportPreservesCompleteContent(t *testing.T) {
 	if err != nil || b.Data != nil || b.Path != partial {
 		t.Fatal("partial excerpt was exported as a complete file", err)
 	}
+}
+
+// Importing tool output cannot grant another thread access to generated files.
+func TestCodexGeneratedImageOwnershipAndStoredResult(t *testing.T) {
+	home := t.TempDir()
+	image := []byte("\x89PNG\r\n\x1a\ngenerated content")
+	dir := filepath.Join(home, "generated_images", "owner")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "saved.png")
+	if err := os.WriteFile(path, image, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if codexGeneratedImage(home, "other", path) != "" || codexGeneratedImage(home, "..", path) != "" {
+		t.Fatal("unowned image was disclosed")
+	}
+	if runtime.GOOS != "windows" {
+		link := filepath.Join(dir, "linked.png")
+		if err := os.Symlink(path, link); err != nil {
+			t.Fatal(err)
+		}
+		if codexGeneratedImage(home, "owner", link) != "" {
+			t.Fatal("linked path granted image access")
+		}
+	}
+	if runtime.GOOS == "darwin" || runtime.GOOS == "linux" {
+		fifo := filepath.Join(dir, "pipe.png")
+		if out, err := exec.Command("mkfifo", fifo).CombinedOutput(); err != nil {
+			t.Fatalf("create FIFO: %v %s", err, out)
+		}
+		result := make(chan string, 1)
+		go func() { result <- codexGeneratedImage(home, "owner", fifo) }()
+		select {
+		case data := <-result:
+			if data != "" {
+				t.Fatal("FIFO supplied image data")
+			}
+		case <-time.After(time.Second):
+			t.Fatal("generated image read blocked on FIFO")
+		}
+	}
+
+	encoded := codexGeneratedImage(home, "owner", path)
+	if encoded == "" {
+		t.Fatal("owner cannot reopen generated image")
+	}
+	item := map[string]any{"type": "imageGeneration", "savedPath": path, "result": encoded}
+	activity := c.ChatActivity{ThreadID: "image-owner", Payload: item}
+	decodeCodexActivity(&activity, item, true)
+	storage, _ := sqliteFixture(t)
+	raw, err := storage.marshalToolActivity(activity)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var restored c.ChatActivity
+	if err = json.Unmarshal(raw, &restored); err != nil || restored.Tool == nil || len(restored.Tool.Results) != 2 || restored.Tool.Results[0].Image == nil || bytes.Contains(raw, []byte(encoded)) {
+		t.Fatal("image result did not become a durable reference", string(raw), err)
+	}
+	if err = os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	data, err := (&ChatService{storage: storage}).readChatImage(activity.ThreadID, *restored.Tool.Results[0].Image)
+	if err != nil || !bytes.Equal(data, image) {
+		t.Fatal("archived image changed after provider removed it", err)
+	}
+}
+
+// A completed compaction must settle the same activity without finishing the
+// user's turn early or exposing an internal summary as assistant output.
+func assertAutoCompactions(t *testing.T, s *c.ChatThreadSnapshot, want int) {
+	t.Helper()
+	count := 0
+	for _, a := range s.Activities {
+		if a.Kind != "compaction" {
+			continue
+		}
+		if a.Status != "completed" || a.Payload["trigger"] != "auto" {
+			t.Fatalf("unsettled compaction: %+v", a)
+		}
+		count++
+	}
+	if count != want {
+		t.Fatalf("got %d automatic compactions, want %d", count, want)
+	}
+}
+
+// A compaction has its own outcome. Its failure or interruption must settle
+// the visible activity without claiming that the user's turn has ended.
+func TestAutomaticCompactionRetainsTurnOwnership(t *testing.T) {
+	db, _ := sqliteFixture(t)
+	seedSQLiteWorktrees(t, db, "ws")
+	seedSQLiteThread(t, db, "ws", "chat", map[string]any{"status": "running", "activeTurnId": "turn", "latestTurn": map[string]string{"turnId": "turn", "state": "running"}})
+	bus, _ := NewRuntimeEventBus("compaction")
+	p := chatProviderTurn{service: &ChatService{storage: db, events: bus}, nativeID: "chat", config: c.ProviderInstanceConfig{Kind: "pi"}, execution: &chatExecution{logicalTurn: "turn", input: c.ChatSendInput{ThreadID: "chat"}}}
+	for i, outcome := range []string{"failed", "interrupted"} {
+		if err := p.autoCompact("", "running", ""); err != nil {
+			t.Fatal(err)
+		}
+		s, err := db.ReadChatSnapshot("chat", 10, nil)
+		if err != nil || len(s.Activities) != i+1 || s.Activities[i].Kind != "compaction" || s.Activities[i].Status != "running" {
+			t.Fatalf("missing live compaction %d: %v", i, err)
+		}
+		before := s.Activities[i]
+		if err := p.autoCompact("", outcome, ""); err != nil {
+			t.Fatal(err)
+		}
+		s, err = db.ReadChatSnapshot("chat", 10, nil)
+		if err != nil || len(s.Activities) != i+1 || s.Activities[i].ID != before.ID || s.Activities[i].Status != outcome || s.Thread.Status != "running" {
+			t.Fatalf("compaction lost its outcome or settled the turn: %v", err)
+		}
+	}
+}
+
+// A second call finishing first must not reorder the first call or transfer its outcome.
+func assertStoredCallOrder(t *testing.T, snap *c.ChatThreadSnapshot, turn string, ids, states []string) {
+	t.Helper()
+	var gotIDs, gotStates []string
+	for _, a := range snap.Activities {
+		if a.LogicalTurnID == turn && a.Kind == "tool" && slices.Contains(ids, a.ToolCallID) {
+			gotIDs = append(gotIDs, a.ToolCallID)
+			gotStates = append(gotStates, a.Status)
+		}
+	}
+	if !slices.Equal(gotIDs, ids) || !slices.Equal(gotStates, states) {
+		t.Fatalf("stored calls %v %v, want %v %v", gotIDs, gotStates, ids, states)
+	}
+}
+
+func TestConcurrentCodexCallsRetainOriginalPhaseAfterReopen(t *testing.T) {
+	db, path := sqliteFixture(t)
+	seedSQLiteWorktrees(t, db, "ws")
+	seedSQLiteThread(t, db, "ws", "chat", map[string]any{"status": "running", "activeTurnId": "turn", "latestTurn": map[string]string{"turnId": "turn", "state": "running"}})
+	bus, _ := NewRuntimeEventBus("fixture")
+	service := &ChatService{storage: db, events: bus, resources: NewWorktreeResources()}
+	execution := &chatExecution{logicalTurn: "turn", input: c.ChatSendInput{ThreadID: "chat"}}
+	emit := func(method string, item map[string]any) {
+		raw, _ := json.Marshal(map[string]any{"threadId": "session", "turnId": "turn", "item": item})
+		if err := service.projectCodex(execution, "session", codex.Message{Method: method, Params: raw}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	phase := func(id string) {
+		emit("item/completed", map[string]any{"type": "dynamicToolCall", "id": id, "namespace": "mcp__codex_app", "tool": "update_running_summary", "arguments": map[string]any{"labels": []string{"Checking", "Checked", id}}})
+	}
+	call := func(id, method, status string) {
+		emit(method, map[string]any{"type": "commandExecution", "id": id, "command": "pwd", "status": status})
+	}
+	phase("first")
+	call("A", "item/started", "inProgress")
+	phase("second")
+	call("B", "item/started", "inProgress")
+	call("B", "item/completed", "declined")
+	call("A", "item/completed", "completed")
+	call("B", "item/started", "inProgress")
+	call("C", "item/started", "inProgress")
+	call("D", "item/started", "inProgress")
+	call("C", "item/completed", "completed")
+	call("D", "item/completed", "completed")
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	restored, err := OpenSQLiteStorage(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer restored.Close()
+	snap, err := restored.ReadChatSnapshot("chat", 25, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertStoredCallOrder(t, snap, "turn", []string{"A", "B", "C", "D"}, []string{"done", "declined", "done", "done"})
+	for _, a := range snap.Activities {
+		if a.Kind == "tool" {
+			want := map[string]string{"A": "first", "B": "second", "C": "second", "D": "second"}[a.ToolCallID]
+			if a.Phase == nil || a.Phase.ID != want {
+				t.Fatalf("call %s lost original phase: %+v", a.ToolCallID, a.Phase)
+			}
+		}
+	}
+}
+
+// A search's pattern must never become an actionable file path. Live projection,
+// restoration and import must also agree which calls actually inspected files.
+func TestProviderToolScopeSurvivesRestoreAndImport(t *testing.T) {
+	for _, tc := range []struct{ provider, name, action string }{
+		{"claude", "Grep", "search"}, {"claude", "Glob", "find"}, {"pi", "find", "find"}, {"pi", "ls", "listFiles"}, {"opencode", "grep", "search"}, {"opencode", "list", "listFiles"}, {"claude", "mcp__custom__read", "tool"}, {"pi", "read_web_page", "tool"}, {"opencode", "list_customers", "tool"},
+	} {
+		t.Run(tc.provider+"/"+tc.name, func(t *testing.T) {
+			db, path := sqliteFixture(t)
+			seedSQLiteWorktrees(t, db, "ws")
+			seedSQLiteThread(t, db, "ws", "chat", map[string]any{"status": "running", "activeTurnId": "turn", "latestTurn": map[string]string{"turnId": "turn", "state": "running"}})
+			bus, _ := NewRuntimeEventBus("scope")
+			svc := &ChatService{storage: db, events: bus, resources: NewWorktreeResources()}
+			ex := &chatExecution{logicalTurn: "turn", input: c.ChatSendInput{ThreadID: "chat"}}
+			input := map[string]any{"path": "docs", "pattern": "README.md"}
+			for _, method := range []string{"item/started", "item/completed", "item/completed"} {
+				item := map[string]any{"type": "tool", "id": "A", "command": tc.name}
+				if method == "item/started" {
+					item["input"] = input
+				}
+				raw, _ := json.Marshal(map[string]any{"threadId": "chat", "turnId": "turn", "item": item})
+				if err := svc.projectProviderTurn(ex, tc.provider, "chat", "native", codex.Message{Method: method, Params: raw}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := db.Close(); err != nil {
+				t.Fatal(err)
+			}
+			restore, err := OpenSQLiteStorage(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer restore.Close()
+			snap, err := restore.ReadChatSnapshot("chat", 25, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			h := historyTranscript{}
+			h.session.ProviderKind = tc.provider
+			switch tc.provider {
+			case "claude":
+				h.historyTool(map[string]any{"type": "tool_use", "id": "A", "name": tc.name, "input": input}, "start", "turn", "")
+				h.historyTool(map[string]any{"type": "tool_result", "tool_use_id": "A"}, "end", "turn", "")
+			case "pi":
+				h.historyTool(map[string]any{"type": "toolCall", "id": "A", "name": tc.name, "arguments": input}, "start", "turn", "")
+				h.historyTool(map[string]any{"role": "toolResult", "toolCallId": "A"}, "end", "turn", "")
+			case "opencode":
+				h.historyTool(map[string]any{"type": "tool", "callID": "A", "tool": tc.name, "state": map[string]any{"input": input, "status": "completed"}}, "part", "turn", "")
+			}
+			if len(snap.Activities) != 1 || len(h.activities) != 1 {
+				t.Fatal("duplicated call")
+			}
+			live, history := snap.Activities[0], h.activities[0]
+			if live.Tool == nil || live.Tool.Action != c.ChatToolAction(tc.action) || history.Status != live.Status || !reflect.DeepEqual(history.Tool, live.Tool) {
+				t.Fatalf("restored %s %+v, imported %s %+v", live.Status, live.Tool, history.Status, history.Tool)
+			}
+			if tc.action != "tool" && (len(live.Tool.Actions) != 1 || live.Tool.Actions[0].Path != "docs" || tc.action != "listFiles" && live.Tool.Actions[0].Query != "README.md") {
+				t.Fatal("search scope lost or replaced by its pattern")
+			}
+		})
+	}
+}
+
+// A job completing after the next prompt still belongs to the shell that launched it.
+// An independent image result and an unconfirmed same-name call keep their identities.
+func TestClaudeBackgroundAndMediaKeepOwnersOnReopenAndImport(t *testing.T) {
+	root := t.TempDir()
+	image := base64.StdEncoding.EncodeToString([]byte("\x89PNG\r\n\x1a\nfixture"))
+	content := []any{map[string]any{"type": "text", "text": "before"}, map[string]any{"type": "image", "source": map[string]any{"type": "base64", "data": image, "media_type": "image/png"}}, map[string]any{"type": "text", "text": "after"}}
+	var rows []map[string]any
+	add := func(role string, part map[string]any, metadata map[string]any) {
+		i := len(rows)
+		row := map[string]any{"type": role, "cwd": root, "sessionId": "session", "uuid": fmt.Sprint(i), "message": map[string]any{"role": role, "content": []any{part}}}
+		if i > 0 {
+			row["parentUuid"] = fmt.Sprint(i - 1)
+		}
+		if metadata != nil {
+			row["toolUseResult"] = metadata
+		}
+		rows = append(rows, row)
+	}
+	add("user", map[string]any{"type": "text", "text": "Inspect"}, nil)
+	calls := []string{"bash", "picture", "other"}
+	for i, name := range []string{"Bash", "Read", "Read"} {
+		add("assistant", map[string]any{"type": "tool_use", "name": name, "id": calls[i], "input": map[string]any{"command": "build", "file_path": "doc.png"}}, nil)
+	}
+	add("user", map[string]any{"type": "tool_result", "tool_use_id": "picture", "content": content}, nil)
+	add("user", map[string]any{"type": "tool_result", "tool_use_id": "bash", "content": "Started"}, map[string]any{"backgroundTaskId": "job"})
+	add("user", map[string]any{"type": "text", "text": "Next turn"}, nil)
+	add("user", map[string]any{"type": "text", "text": "<task-notification><task-id>job</task-id><tool-use-id>bash</tool-use-id><status>failed</status><summary>Job failed</summary></task-notification>"}, nil)
+	rows[len(rows)-1]["origin"] = map[string]any{"kind": "task-notification"}
+	path := filepath.Join(root, "session.jsonl")
+	var lines bytes.Buffer
+	for _, r := range rows {
+		if err := json.NewEncoder(&lines).Encode(r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(path, lines.Bytes(), 0600); err != nil {
+		t.Fatal(err)
+	}
+	h, err := scanHistoryFile(t.Context(), path, root, c.ProviderInstanceConfig{Kind: "claude"}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(h.activities) != 3 || len(h.messages) != 2 || h.activities[0].TurnID != "0" {
+		t.Fatal("history lost a call or treated a notification as a prompt")
+	}
+	check := func(as []c.ChatActivity) {
+		t.Helper()
+		if len(as) != 3 || as[0].Status != "failed" || as[0].Detail != "Job failed" || as[1].ToolCallID != "picture" || as[2].Status != "unknown" {
+			t.Fatalf("lost result ownership: %+v", as)
+		}
+		blocks := as[1].Tool.Results
+		if len(blocks) != 3 || blocks[0].Text != "before" || blocks[1].Kind != "image" || blocks[2].Text != "after" {
+			t.Fatalf("lost ordered result: %+v", blocks)
+		}
+	}
+	check(h.activities)
+
+	db, dbPath := sqliteFixture(t)
+	seedSQLiteWorktrees(t, db, "ws")
+	seedSQLiteThread(t, db, "ws", "chat", map[string]any{"status": "running", "activeTurnId": "0", "latestTurn": map[string]string{"turnId": "0", "state": "running"}})
+	bus, _ := NewRuntimeEventBus("fixture")
+	svc := &ChatService{storage: db, events: bus, resources: NewWorktreeResources()}
+	ex := &chatExecution{logicalTurn: "0", input: c.ChatSendInput{ThreadID: "chat"}}
+	p := chatProviderTurn{service: svc, execution: ex, nativeID: "chat", boundSessionID: "session", config: c.ProviderInstanceConfig{Kind: "claude"}}
+	for _, row := range rows[1:6] {
+		block := historyBlocks(chatProviderObject(row, "message")["content"])[0]
+		method := "item/started"
+		item := map[string]any{"type": "tool", "command": block["name"], "input": block["input"], "id": block["id"]}
+		if block["type"] == "tool_result" {
+			method = "item/completed"
+			item = map[string]any{"type": "tool", "id": block["tool_use_id"], "result": block["content"], "claudeResult": row["toolUseResult"]}
+		}
+		if err = p.emit(method, map[string]any{"item": item}, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err = p.complete("completed"); err != nil && !errors.Is(err, errChatTurnComplete) {
+		t.Fatal(err)
+	}
+	if err = db.mutateChat("chat", func(th *c.ChatThread, _ *chatWrite) error {
+		next := "next"
+		th.LatestTurn = &c.ChatLatestTurn{TurnID: next, State: "running"}
+		th.Status, th.ActiveTurnID = "running", &next
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	job := &claudeProcess{threadID: "chat", sessionID: "session", service: svc}
+	for range 2 {
+		if err = job.background(map[string]any{"type": "system", "subtype": "task_notification", "session_id": "session", "tool_use_id": "bash", "task_id": "job", "status": "failed", "summary": "Job failed"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err = db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := OpenSQLiteStorage(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stored.Close()
+	snap, err := stored.ReadChatSnapshot("chat", 25, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snap.Thread.LatestTurn.TurnID != "next" || snap.Thread.Status != "running" || snap.Activities[0].TurnID != "0" {
+		t.Fatal("late completion changed the active turn")
+	}
+	check(snap.Activities)
+	attachment := snap.Activities[1].Tool.Results[1].Image
+	if attachment == nil {
+		t.Fatal("image was not stored as an attachment")
+	}
+	data, err := (&ChatService{storage: stored}).readChatImage("chat", *attachment)
+	if err != nil || base64.StdEncoding.EncodeToString(data) != image {
+		t.Fatal("cannot reopen original tool image", err)
+	}
+}
+
+// Tool-returned bytes remain owned by their Chat, even when two worktrees have an identically named resource.
+func TestOpenCodeToolAttachmentRequiresOwningActivity(t *testing.T) {
+	db, _ := sqliteFixture(t)
+	seedSQLiteWorktrees(t, db, "owner", "other")
+	seedSQLiteThread(t, db, "owner", "chat", map[string]any{"status": "running", "latestTurn": map[string]string{"turnId": "one", "state": "running"}})
+	bus, _ := NewRuntimeEventBus("file")
+	s := &ChatService{storage: db, events: bus}
+	p := chatProviderTurn{service: s, nativeID: "chat", config: c.ProviderInstanceConfig{Kind: "opencode"}, execution: &chatExecution{logicalTurn: "one", input: c.ChatSendInput{ThreadID: "chat"}}}
+	part := map[string]any{"type": "tool", "tool": "extension", "callID": "file", "state": map[string]any{"status": "completed", "output": "Result", "attachments": []any{map[string]any{"type": "file", "filename": "result.txt", "mime": "text/plain", "url": "data:text/plain;base64,b3duZWQ="}}}}
+	if err := p.emitOpenCodePart("part", part); err != nil {
+		t.Fatal(err)
+	}
+	snap, err := db.ReadChatSnapshot("chat", 10, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := snap.Activities[0]
+	if a.Tool == nil || len(a.Tool.Results) != 2 || a.Tool.Results[1].File == nil {
+		t.Fatalf("missing stored file: %+v", a.Tool)
+	}
+	in := c.HistoryFileRequest{ThreadID: "chat", WorktreeID: "owner", ActivityID: a.ID, ResultIndex: 1, HistoryFileRef: c.HistoryFileRef{Name: "result.txt"}}
+	got, err := s.storedToolFile(t.Context(), in)
+	if err != nil || string(got.Data) != "owned" {
+		t.Fatalf("could not open returned file: %v", err)
+	}
+	in.WorktreeID = "other"
+	if _, err = s.storedToolFile(t.Context(), in); err == nil {
+		t.Fatal("another worktree opened the result")
+	}
+	reply := c.ChatMessage{ID: "last-reply", ThreadID: "chat", TurnID: "one", Role: "assistant", Stream: "assistant", Status: "done", Ordinal: a.Ordinal + 1, CreatedAt: chatNow(), UpdatedAt: chatNow()}
+	if err = db.mutateChat("chat", func(thread *c.ChatThread, write *chatWrite) error {
+		thread.Status = "idle"
+		thread.ActiveTurnID = nil
+		thread.LatestTurn.State = "done"
+		thread.PlacedElsewhere = true
+		write.Messages = append(write.Messages, reply)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	snap, err = db.ReadChatSnapshot("chat", 10, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fork, err := s.commitEditedVersion(t.Context(), snap.Thread, reply, nil, "", chatEditVersionInput{OperationID: "file-fork"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	forked := fork.Snapshot.Activities[0]
+	in.ThreadID = fork.Snapshot.Thread.ID
+	in.WorktreeID = "owner"
+	in.ActivityID = forked.ID
+	got, err = s.storedToolFile(t.Context(), in)
+	if err != nil || string(got.Data) != "owned" || forked.ID == a.ID {
+		t.Fatalf("fork could not open its tool attachment: %v", err)
+	}
+
+}
+
+// Interleaved absolute tool snapshots must not transfer output or failure between calls.
+func TestOpenCodeOverlappingCommandsKeepIndependentResults(t *testing.T) {
+	for _, order := range [][]string{{"a", "b"}, {"b", "a"}} {
+		t.Run(strings.Join(order, "-"), func(t *testing.T) {
+			db, _ := sqliteFixture(t)
+			seedSQLiteWorktrees(t, db, "ws")
+			seedSQLiteThread(t, db, "ws", "chat", map[string]any{"status": "running", "latestTurn": map[string]string{"turnId": "turn", "state": "running"}})
+			bus, _ := NewRuntimeEventBus("overlap")
+			s := &ChatService{storage: db, events: bus}
+			p := chatProviderTurn{service: s, nativeID: "chat", config: c.ProviderInstanceConfig{Kind: "opencode"}, execution: &chatExecution{logicalTurn: "turn", input: c.ChatSendInput{ThreadID: "chat"}}}
+			emit := func(call, status string) {
+				t.Helper()
+				state := map[string]any{"status": status, "input": map[string]any{"command": "inspect " + call}, "metadata": map[string]any{"output": "partial " + call}}
+				if status == "completed" {
+					state["output"] = "final " + call
+					if call == "a" {
+						state["metadata"] = map[string]any{"exit": 2}
+					}
+				}
+				if err := p.emitOpenCodePart("part-"+call, map[string]any{"type": "tool", "tool": "bash", "callID": call, "state": state}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			emit("a", "running")
+			emit("b", "running")
+			for _, call := range order {
+				emit(call, "completed")
+				emit(call, "running")
+				emit(call, "completed")
+				snap, err := db.ReadChatSnapshot("chat", 20, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(snap.Activities) != 2 || snap.Activities[0].ToolCallID != "a" || snap.Activities[1].ToolCallID != "b" {
+					t.Fatal("tool order changed")
+				}
+				for _, a := range snap.Activities {
+					if a.ToolCallID == call {
+						if a.Detail != "final "+call || !a.Tool.Terminal || call == "a" && a.Status != "failed" || call == "b" && (a.Status != "done" || a.Payload["exitCode"] != nil) {
+							t.Fatalf("wrong result: %+v", a)
+						}
+					} else if call == order[0] && (a.Detail != "partial "+a.ToolCallID || a.Status != "running") {
+						t.Fatalf("other running preview changed: %+v", a)
+					}
+				}
+			}
+		})
+	}
+}
+
+// Generated continuation prompts and compressed summaries cannot speak on behalf of the user.
+func TestOpenCodeImportKeepsQuestionsWithOriginalPromptAfterCompaction(t *testing.T) {
+	const transcript = `[
+ {"info":{"id":"prompt","role":"user"},"parts":[{"type":"text","text":"Inspect"}]},
+ {"info":{"id":"compact","role":"user"},"parts":[{"type":"compaction","auto":true}]},
+ {"info":{"id":"summary","role":"assistant","parentID":"compact","summary":true,"finish":"stop","time":{"completed":1}},"parts":[{"type":"text","text":"Internal summary"}]},
+ {"info":{"id":"follow","role":"user"},"parts":[{"type":"text","text":"Continue","synthetic":true,"metadata":{"compaction_continue":true}}]},
+ {"info":{"id":"answer","role":"assistant","parentID":"follow"},"parts":[{"type":"tool","id":"ask","tool":"question","callID":"pick","state":{"status":"completed","input":{"questions":[{"question":"Which colors?","multiple":true,"custom":false,"options":[{"label":"Blue"},{"label":"Green"}]}]},"metadata":{"answers":[["Blue","Green"]]}}},{"type":"text","text":"Finished"}]}]`
+	var rows []openCodeMessage
+	if err := json.Unmarshal([]byte(transcript), &rows); err != nil {
+		t.Fatal(err)
+	}
+	h := historyTranscript{}
+	h.session.ProviderKind = "opencode"
+	h.decodeOpenCodeHistory(rows)
+	if len(h.messages) != 2 || h.messages[0].Content != "Inspect" || h.messages[1].Content != "Finished" || h.messages[1].TurnID != "prompt" || len(h.activities) != 2 || h.activities[0].Kind != "compaction" || h.activities[0].Status != "completed" {
+		t.Fatalf("incorrect user history: %+v", h)
+	}
+	q := h.activities[1]
+	answers, ok := q.Payload["answers"].(map[string][]string)
+	if !ok || !slices.Equal(answers["question-1"], []string{"Blue", "Green"}) || q.RequestID != "" || q.Status != "resolved" || q.TurnID != "prompt" {
+		t.Fatalf("question lost its answers or became actionable: %+v", q)
+	}
+}
+
+// Declining a multi-question request must release exactly that request, without sending empty answers or stopping its turn.
+func TestOpenCodeDecliningQuestionsKeepsTurnRunning(t *testing.T) {
+	db, _ := sqliteFixture(t)
+	seedSQLiteWorktrees(t, db, "ws")
+	seedSQLiteThread(t, db, "ws", "chat", map[string]any{"status": "running", "latestTurn": map[string]string{"turnId": "one", "state": "running"}})
+	bus, _ := NewRuntimeEventBus("question")
+	e := &chatExecution{logicalTurn: "one", input: c.ChatSendInput{ThreadID: "chat"}}
+	s := &ChatService{storage: db, events: bus, live: map[string]*chatExecution{"chat": e}}
+	p := chatProviderTurn{service: s, nativeID: "chat", config: c.ProviderInstanceConfig{Kind: "opencode"}, execution: e, requestIDs: map[string]string{}, replies: map[string]chatProviderReply{}}
+	e.providerReply = p.reply
+	var delivered []string
+	dispatch := func(_ context.Context, method, path string, input, result any) (*http.Response, error) {
+		delivered = append(delivered, method+" "+path)
+		if input != nil {
+			t.Fatal("decline sent answers")
+		}
+		return nil, nil
+	}
+	props := map[string]any{"id": "pick", "questions": []any{map[string]any{"question": "Choose", "multiple": true, "custom": false, "options": []any{map[string]any{"label": "a"}, map[string]any{"label": "b"}}}}}
+	if err := p.openCodeRequestEvent(t.Context(), dispatch, "question.asked", props); err != nil {
+		t.Fatal(err)
+	}
+	params, _ := json.Marshal(map[string]string{"threadId": "chat", "requestId": p.requestIDs["pick"], "decision": "decline"})
+	req := c.Request{Method: "chat.userInput.respond", Params: params}
+	snap, err := s.respondInteraction(t.Context(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snap.Thread.Status != "running" || len(snap.Activities) != 1 || snap.Activities[0].Payload["decision"] != "decline" || snap.Activities[0].Status != "resolved" {
+		t.Fatal("declining the question lost the decision or ended the turn")
+	}
+	if _, err = s.respondInteraction(t.Context(), req); err == nil || !slices.Equal(delivered, []string{"POST /question/pick/reject"}) {
+		t.Fatal("retired request could act again")
+	}
+}
+
+// The real Pi subprocess must receive exactly the text the user entered and
+// retire timed-out requests even while other dialogs are still open.
+func TestPiLiveDialogsPreserveAnswersAndExpireIndependently(t *testing.T) {
+	if os.Getenv("HEARTH_RUN_NATIVE_RUNTIME_TESTS") != "1" {
+		t.Skip("opt-in isolated Pi CLI")
+	}
+	binary, err := exec.LookPath("pi")
+	if err != nil {
+		t.Skip("Pi unavailable")
+	}
+	root := t.TempDir()
+	if err = os.WriteFile(filepath.Join(root, "fixture.txt"), []byte("before\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(root, "fixture.png"), piFixturePNG(t), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var step atomic.Int32
+	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		index := int(step.Add(1)) - 1
+		tools := []struct {
+			name string
+			args map[string]any
+		}{
+			{"bash", map[string]any{"command": "printf pi-fixture; exit 7"}},
+			{"read", map[string]any{"path": "fixture.png"}},
+			{"edit", map[string]any{"path": "fixture.txt", "edits": []any{map[string]string{"oldText": "before", "newText": "after"}}}},
+		}
+		delta := map[string]any{"role": "assistant", "content": "Verified"}
+		finish := "stop"
+		if index < len(tools) {
+			tool := tools[index]
+			raw, _ := json.Marshal(tool.args)
+			delta = map[string]any{"role": "assistant", "tool_calls": []any{map[string]any{"index": 0, "id": fmt.Sprintf("call_%d", index), "type": "function", "function": map[string]string{"name": tool.name, "arguments": string(raw)}}}}
+			finish = "tool_calls"
+		}
+		for _, choice := range []any{map[string]any{"index": 0, "delta": delta, "finish_reason": nil}, map[string]any{"index": 0, "delta": map[string]any{}, "finish_reason": finish}} {
+			raw, _ := json.Marshal(map[string]any{"id": "chatcmpl-pi", "object": "chat.completion.chunk", "created": 1, "model": "mock", "choices": []any{choice}})
+			fmt.Fprintf(w, "data: %s\n\n", raw)
+		}
+		fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer model.Close()
+	cfg := fmt.Sprintf(`{"providers":{"fixture":{"baseUrl":%q,"apiKey":"fixture","api":"openai-completions","models":[{"id":"mock","name":"fixture","input":["text","image"],"contextWindow":32768,"maxTokens":4096}]}}}`, model.URL+"/v1")
+	if err = os.WriteFile(filepath.Join(root, "models.json"), []byte(cfg), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	extension := filepath.Join(root, "dialogs.ts")
+	script := `export default function(pi) {
+   pi.on("input", async (_,ctx) => {
+     const expired = ctx.ui.select("Expires", ["A"], {timeout: 500});
+     const second = ctx.ui.confirm("Also expires", "Should time out independently", {timeout: 850});
+     const choose = ctx.ui.select("Choose", ["A", "B"]);
+     if (await expired !== undefined || await second !== false || await choose !== "B") throw Error("unexpected selection");
+     if (await ctx.ui.confirm("Permission", "Read the fixture only?") !== false) throw Error("unexpected refusal");
+     if (await ctx.ui.confirm("Proceed", "Continue this fixture?") !== true) throw Error("unexpected consent");
+     if (await ctx.ui.select("Cancel just this question", ["A"]) !== undefined) throw Error("expected cancellation");
+     if (await ctx.ui.input("Input", "Example") !== "  exact  ") throw Error("changed whitespace");
+     if (await ctx.ui.editor("Editor", "original") !== "") throw Error("lost explicitly empty edit");
+     pi.appendEntry("dialogs-verified", {});
+     return {action:"continue"};
+   });
+ }`
+	if err = os.WriteFile(extension, []byte(script), 0600); err != nil {
+		t.Fatal(err)
+	}
+	db, _ := sqliteFixture(t)
+	seedSQLiteWorktrees(t, db, "ws")
+	seedSQLiteThread(t, db, "ws", "chat", map[string]any{"status": "running", "latestTurn": map[string]string{"turnId": "turn", "state": "running"}})
+	bus, _ := NewRuntimeEventBus("dialog")
+	e := &chatExecution{logicalTurn: "turn", turnRoot: root, input: c.ChatSendInput{ThreadID: "chat"}, started: make(chan struct{})}
+	service := &ChatService{storage: db, events: bus, resources: NewWorktreeResources(), live: map[string]*chatExecution{"chat": e}}
+	p := chatProviderTurn{service: service, execution: e, thread: c.ChatThread{ID: "chat"}, config: c.ProviderInstanceConfig{Kind: "pi", BinaryPath: binary, LaunchArgs: []string{"--no-extensions", "--extension", extension, "--session-dir", root}}, worktree: root, env: map[string]string{"PATH": os.Getenv("PATH"), "PI_CODING_AGENT_DIR": root}, selection: &c.ModelSelection{Model: "fixture/mock"}, nativeID: "chat", input: []codex.TurnInput{{Type: "text", Text: "fixture"}}, replies: map[string]chatProviderReply{}, requestIDs: map[string]string{}}
+	e.providerReply = p.reply
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- p.runPi(ctx) }()
+	var seenExpired, secondExpired, lateRejected bool
+	answers := map[string]string{"Choose": "B", "Permission": "false", "Proceed": "true", "Cancel just this question": "", "Input": "  exact  ", "Editor": ""}
+	for {
+		snap, err := db.ReadChatSnapshot("chat", 40, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, a := range snap.Activities {
+			if a.Payload["title"] == "Also expires" && a.Payload["expired"] == true {
+				secondExpired = true
+			}
+			if a.Payload["title"] == "Expires" && a.Payload["expired"] == true {
+				seenExpired = true
+				if !lateRejected {
+					params, _ := json.Marshal(map[string]any{"threadId": "chat", "requestId": a.RequestID, "answers": map[string][]string{"question-1": {"A"}}})
+					_, err = service.respondInteraction(ctx, c.Request{Method: "chat.userInput.respond", Params: params})
+					lateRejected = err != nil
+				}
+			}
+		}
+		if seenExpired {
+			for _, a := range snap.PendingInteractions {
+				var form struct{ Questions []c.ChatQuestion }
+				if json.Unmarshal(a.Interaction, &form) != nil || len(form.Questions) != 1 {
+					continue
+				}
+				q := form.Questions[0]
+				answer, ok := answers[q.Title]
+				if !ok {
+					continue
+				}
+				if q.Title == "Permission" && q.Description != "Read the fixture only?" {
+					t.Fatalf("missing confirmation scope: %+v", q)
+				}
+				fields := map[string]any{"threadId": "chat", "requestId": a.RequestID, "answers": map[string][]string{q.ID: {answer}}}
+				if q.Title == "Cancel just this question" {
+					fields["decision"] = "cancel"
+					delete(fields, "answers")
+				}
+				raw, _ := json.Marshal(fields)
+				if _, err = service.respondInteraction(ctx, c.Request{Method: "chat.userInput.respond", Params: raw}); err != nil {
+					t.Fatal(err)
+				}
+				delete(answers, q.Title)
+			}
+		}
+		select {
+		case err = <-done:
+			if err != nil && !errors.Is(err, errChatTurnComplete) {
+				t.Fatal(err)
+			}
+			files, _ := filepath.Glob(filepath.Join(root, "*.jsonl"))
+			if len(files) != 1 {
+				t.Fatalf("expected a single session journal: %v", files)
+			}
+			data, readErr := os.ReadFile(files[0])
+			disk, err := db.ReadChatSnapshot("chat", 50, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			history, err := scanHistoryFile(ctx, files[0], root, p.config, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			reopened, err := OpenSQLiteStorage(db.path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer reopened.Close()
+			stored, err := reopened.ReadChatSnapshot("chat", 50, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, as := range [][]c.ChatActivity{disk.Activities, stored.Activities, history.activities} {
+				got := map[string]c.ChatActivity{}
+				for _, a := range as {
+					if a.Tool != nil {
+						got[a.Title] = a
+					}
+				}
+				if got["bash"].Status != "failed" || !strings.Contains(got["bash"].Detail, "pi-fixture") {
+					t.Fatalf("lost native command failure: %+v", got["bash"])
+				}
+				pic := got["read"].Tool
+				if pic == nil || !slices.ContainsFunc(pic.Results, func(b c.ChatToolResult) bool {
+					return b.Kind == "image" && (b.Image != nil || strings.HasPrefix(b.URI, "data:image/"))
+				}) {
+					t.Fatal("lost native image result")
+				}
+				edit := got["edit"].Tool
+				if edit == nil || len(edit.Changes) != 1 || !strings.Contains(edit.Changes[0].Diff, "after") {
+					t.Fatalf("missing change detail: %+v", edit)
+				}
+			}
+			if len(history.editedFiles) != 1 {
+				t.Fatalf("missing imported edit evidence: %+v", history.editedFiles)
+			}
+
+			if !seenExpired || !secondExpired || !lateRejected || len(answers) > 0 || readErr != nil || !bytes.Contains(data, []byte("dialogs-verified")) {
+				t.Fatalf("extension did not verify all answers: expire=%v late=%v remaining=%v read=%v", seenExpired, lateRejected, answers, readErr)
+			}
+			return
+		case <-ctx.Done():
+			t.Fatalf("Pi did not finish the dialogs: %v", answers)
+		case <-time.After(25 * time.Millisecond):
+		}
+	}
+}
+
+func piFixturePNG(t *testing.T) []byte {
+	t.Helper()
+	var b bytes.Buffer
+	if err := png.Encode(&b, image.NewRGBA(image.Rect(0, 0, 4, 4))); err != nil {
+		t.Fatal(err)
+	}
+	return b.Bytes()
 }

@@ -2,7 +2,7 @@ package assets
 
 import _ "embed"
 
-// The 512px renderings of the Electron app's light and dark icons, shared so
+// The shared 512px light and dark icon renderings ensure
 // the Native Dock and window icons match the packaged app artwork.
 var (
 	//go:embed app-icon/Hearth.png

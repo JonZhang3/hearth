@@ -3,6 +3,7 @@ package runtime
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -1649,13 +1650,35 @@ func TestOpenCodeStreamCompletesWithOversizedHistory(t *testing.T) {
 			}
 			message("previous", "stop")
 			message(outbound, "tool-calls")
-			for _, part := range []string{`"id":"tool","type":"tool","tool":"read","state":{"status":"completed","output":"read result"}`, `"id":"text","type":"text","text":"done"`} {
+			for _, part := range []string{
+				`"id":"partA","callID":"A","type":"tool","tool":"bash","state":{"status":"running"}`,
+				`"id":"partB","callID":"B","type":"tool","tool":"read","state":{"status":"running"}`,
+				`"id":"partB","callID":"B","type":"tool","tool":"read","state":{"status":"completed","output":"read result"}`,
+				`"id":"partA","callID":"A","type":"tool","tool":"bash","state":{"status":"error","error":"missing"}`, `"id":"c","callID":"C","type":"tool","tool":"bash","state":{"status":"running"}`,
+				`"id":"d","callID":"D","type":"tool","tool":"bash","state":{"status":"running"}`,
+				`"id":"c","callID":"C","type":"tool","tool":"bash","state":{"status":"completed"}`,
+				`"id":"d","callID":"D","type":"tool","tool":"bash","state":{"status":"completed"}`, `"id":"text","type":"text","text":"done"`} {
 				fmt.Fprintf(w, "data: {\"type\":\"message.part.updated\",\"properties\":{\"part\":{\"sessionID\":%q,\"messageID\":\"assistant\",%s}}}\n\n", session, part)
 			}
-			message(outbound, "stop")
+			event := func(kind string, properties map[string]any) {
+				raw, _ := json.Marshal(map[string]any{"type": kind, "properties": properties})
+				fmt.Fprintf(w, "data: %s\n\n", raw)
+			}
+			part := map[string]any{"sessionID": session, "messageID": "marker", "id": "compact", "type": "compaction", "auto": true}
+			event("message.part.updated", map[string]any{"part": map[string]any{"sessionID": session, "messageID": "assistant", "id": "edit", "type": "tool", "tool": "edit", "state": map[string]any{"status": "completed", "input": map[string]string{"filePath": "edit.txt"}}}})
+			event("message.part.updated", map[string]any{"part": part})
+			event("message.part.updated", map[string]any{"part": part})
+			event("message.updated", map[string]any{"info": map[string]any{"sessionID": session, "id": "summary", "role": "assistant", "parentID": "marker", "summary": true, "finish": "stop", "time": map[string]int{"completed": 1}}})
+			event("message.part.updated", map[string]any{"part": map[string]any{"sessionID": session, "messageID": "continue", "type": "text", "synthetic": true, "metadata": map[string]bool{"compaction_continue": true}}})
+			event("session.compacted", map[string]any{"sessionID": session})
+			message("continue", "stop")
 			w.(http.Flusher).Flush()
 			<-r.Context().Done()
 		default:
+			if id, ok := strings.CutPrefix(r.URL.Path, "/session/"+session+"/message/"); ok {
+				json.NewEncoder(w).Encode(map[string]any{"info": map[string]any{"id": id, "sessionID": session, "role": "user", "summary": map[string]any{"diffs": []map[string]any{{"file": "net.txt", "patch": "@@ -0,0 +1 @@\n+ok", "additions": 1, "deletions": 0}}}}})
+				return
+			}
 			http.NotFound(w, r)
 		}
 	}))
@@ -1681,7 +1704,78 @@ func TestOpenCodeStreamCompletesWithOversizedHistory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	files, _, err := db.readStoredTurnEvidence(ctx, "ws", c.GitDiffSource{ThreadID: "chat", TurnID: new("turn")}, true)
+	if err != nil || len(files) != 1 || files[0].Path != "net.txt" || files[0].Additions == nil || *files[0].Additions != 1 {
+		t.Fatalf("final turn diff did not replace tool edits: %#v %v", files, err)
+	}
+	assertStoredCallOrder(t, snap, "turn", []string{"A", "B", "C", "D"}, []string{"failed", "done", "done", "done"})
+	assertAutoCompactions(t, snap, 1)
 	if snap.Thread.LatestTurn.State != "done" || !slices.ContainsFunc(snap.Messages, func(m c.ChatMessage) bool { return m.Content == "done" }) || !slices.ContainsFunc(snap.Activities, func(a c.ChatActivity) bool { return a.Detail == "read result" && a.Status == "done" }) {
 		t.Fatal("turn completed before its reply and tool result were recorded")
+	}
+}
+
+// Persisted overflow recovery owns the provider replay, even when the summary
+// completed before any of the continuation's SSE events reached Hearth.
+func TestOpenCodeRecoveryKeepsOverflowReplayWithOriginalTurn(t *testing.T) {
+	for _, finish := range []bool{false, true} {
+		t.Run(fmt.Sprintf("finished=%t", finish), func(t *testing.T) {
+			db, _ := sqliteFixture(t)
+			seedSQLiteWorktrees(t, db, "ws")
+			seedSQLiteThread(t, db, "ws", "chat", map[string]any{"status": "running", "latestTurn": map[string]string{"turnId": "local-turn", "state": "running"}})
+			bus, _ := NewRuntimeEventBus("overflow-recovery")
+			service := &ChatService{storage: db, events: bus}
+			turn := chatProviderTurn{service: service, execution: &chatExecution{logicalTurn: "local-turn", input: c.ChatSendInput{ThreadID: "chat", Content: "inspect"}}, thread: c.ChatThread{ID: "chat"}, config: c.ProviderInstanceConfig{Kind: "opencode"}, nativeID: "chat", boundSessionID: "session"}
+			row := func(id, role, parent string, fields map[string]any, parts ...map[string]any) openCodeMessage {
+				info := map[string]any{"id": id, "role": role, "sessionID": "session", "agent": "build"}
+				if parent != "" {
+					info["parentID"] = parent
+				}
+				for k, v := range fields {
+					info[k] = v
+				}
+				for i, part := range parts {
+					part["sessionID"] = "session"
+					part["messageID"] = id
+					part["id"] = fmt.Sprintf("%s-part-%d", id, i)
+				}
+				return openCodeMessage{Info: info, Parts: parts}
+			}
+			text := func(value string) map[string]any { return map[string]any{"type": "text", "text": value} }
+			done := map[string]any{"finish": "stop", "time": map[string]any{"completed": float64(1)}}
+			reply := map[string]any{}
+			if finish {
+				reply = done
+			}
+			rows := []openCodeMessage{
+				row("outbound", "user", "", nil, text("inspect"), map[string]any{"type": "file", "mime": "image/png", "filename": "fixture.png", "url": "data:image/png;base64,fixture"}),
+				row("compact", "user", "", nil, map[string]any{"type": "compaction", "auto": true, "overflow": true}),
+				row("summary", "assistant", "compact", map[string]any{"summary": true, "finish": "stop", "time": done["time"]}, text("internal summary")),
+				row("replayed", "user", "", nil, text("inspect"), text("[Attached image/png: fixture.png]")),
+				row("resumed-answer", "assistant", "replayed", reply, text("recovered answer")),
+				// A distinct user turn with the same text and part shape must not replace the response.
+				row("later-prompt", "user", "", nil, text("inspect"), text("[Attached image/png: fixture.png]")),
+				row("later-answer", "assistant", "later-prompt", done, text("other turn")),
+			}
+			request := func(_ context.Context, method, path string, _ any, result any) (*http.Response, error) {
+				if method != "GET" || !strings.HasPrefix(path, "/session/session/message?") {
+					t.Fatalf("unexpected request: %s %s", method, path)
+				}
+				*result.(*[]openCodeMessage) = rows
+				return &http.Response{}, nil
+			}
+			settled, err := turn.recoverOpenCodeMessages(t.Context(), request, "session", "outbound", map[string][sha256.Size]byte{}, func() error { return nil })
+			if settled != finish || finish && !errors.Is(err, errChatTurnComplete) || !finish && err != nil {
+				t.Fatalf("unexpected completion: settled=%v err=%v", settled, err)
+			}
+			snap, err := db.ReadChatSnapshot("chat", 20, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if turn.openCodeContinuation != "replayed" || len(snap.Messages) != 1 || snap.Messages[0].Content != "recovered answer" {
+				t.Fatalf("recovery lost or misattributed the original answer: %+v", snap.Messages)
+			}
+			assertAutoCompactions(t, snap, 1)
+		})
 	}
 }

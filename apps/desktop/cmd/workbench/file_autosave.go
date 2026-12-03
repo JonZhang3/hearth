@@ -326,7 +326,7 @@ func (d *desktop) installFileMenu() {
 		}}
 		fileItems := d.resourceMenuShortcuts()
 		d.shortcutMenuItems = append(slices.Clone(fileItems), closeTab, d.explorer.autoSave.menu)
-		// The Electron menu keeps Close Window without an accelerator so the
+		// Close Window has no accelerator so the
 		// keymap's tab.close owns the platform close-tab key.
 		fileItems = append(fileItems, closeTab, mygo.Separator(),
 			d.explorer.autoSave.menu,

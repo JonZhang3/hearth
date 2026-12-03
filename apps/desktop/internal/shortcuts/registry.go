@@ -31,7 +31,7 @@ const (
 	TerminalLink Scope = "terminal.link"
 )
 
-// Scopes lists the settings groups in the order of the Electron settings page.
+// Scopes lists the shortcut groups in settings display order.
 var Scopes = []Scope{App, Workbench, Editor, Chat, Terminal, Browser}
 
 const (

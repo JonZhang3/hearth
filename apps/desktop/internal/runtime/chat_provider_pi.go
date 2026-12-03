@@ -64,7 +64,36 @@ func (p *chatProviderTurn) runPi(parent context.Context) (result error) {
 		return errors.New("Pi model identity has no Provider")
 	}
 	block := 0
+	var messageStamp string
+	seenMessages := map[string]bool{}
+	finalBlocks := map[string]bool{}
+	blockKinds := map[int]string{}
+	beginMessage := func(stamp string) {
+		block++
+		messageStamp = stamp
+		if stamp != "<nil>" {
+			seenMessages[stamp] = true
+		}
+		clear(blockKinds)
+		clear(finalBlocks)
+	}
+	snapshot := func(index any, kind, body string) error {
+		id := fmt.Sprintf("%d:%v", block, index)
+		finalBlocks[id] = true
+		return p.emit("provider.content.snapshot", map[string]any{"item": map[string]string{"id": id, "type": kind, "text": body}}, "")
+	}
+	retrying := false
+	retry := func(item map[string]any) error {
+		if item == nil && !retrying {
+			return nil
+		}
+		retrying = item != nil
+		return p.emit("provider.retry", map[string]any{"itemId": "pi:retry", "item": item}, "")
+	}
+	defer p.expirePiQuestions()
+
 	status := "completed"
+	var responseError string
 	var journal *os.File
 	defer func() {
 		if journal != nil {
@@ -115,6 +144,9 @@ func (p *chatProviderTurn) runPi(parent context.Context) (result error) {
 		return nil
 	}
 	completeWithUsage := func() error {
+		if status == "failed" && responseError != "" {
+			return errors.New(responseError)
+		}
 		result := p.complete(status)
 		if result != nil && !errors.Is(result, errChatTurnComplete) {
 			return result
@@ -163,6 +195,7 @@ func (p *chatProviderTurn) runPi(parent context.Context) (result error) {
 			p.followDetachedPiTranscripts(parent)
 		}
 	}()
+	toolInputs := map[string]any{}
 	agentAliases := map[string]string{}
 	awaitChildSettlement := false
 	for line := range process.lines {
@@ -174,6 +207,61 @@ func (p *chatProviderTurn) runPi(parent context.Context) (result error) {
 			return err
 		}
 		switch chatProviderString(event, "type") {
+		case "tool_execution_start", "tool_execution_update", "tool_execution_end":
+			if !promptSent || event["sessionId"] != nil && event["sessionId"] != p.boundSessionID {
+				continue
+			}
+			id := chatProviderString(event, "toolCallId")
+			if id == "" {
+				continue
+			}
+			name := chatProviderString(event, "toolName")
+			if parent := chatProviderString(event, "parentToolCallId"); parent != "" {
+				root, _, _ := strings.Cut(parent, "/")
+				partial := chatProviderObject(event, "partialResult")
+				if event["type"] == "tool_execution_end" {
+					partial = chatProviderObject(event, "result")
+				}
+				state := "running"
+				if event["type"] == "tool_execution_end" {
+					state = "done"
+					if event["isError"] == true {
+						state = "failed"
+					}
+				}
+				err = p.emit("pi.nestedTool", map[string]any{"itemId": root, "item": map[string]any{"id": id, "parent": parent, "name": name, "status": state, "output": limitHistoryText(historyText(partial), 4096)}}, "")
+				break
+			}
+			if name == "Agent" || name == "subagent" || name == "bg_wait" || name == "get_subagent_result" {
+				continue
+			}
+			args := event["args"]
+			if args != nil {
+				toolInputs[id] = args
+			} else {
+				args = toolInputs[id]
+			}
+			item := map[string]any{"id": id, "type": "tool", "command": name, "input": args, "activityPhase": event["activityPhase"]}
+			method := "item/started"
+			if event["type"] == "tool_execution_update" {
+				item["result"] = event["partialResult"]
+			}
+			if event["type"] == "tool_execution_end" {
+				method = "item/completed"
+				item["result"] = event["result"]
+				if event["isError"] == true {
+					item["status"] = "failed"
+				}
+			}
+			if err := p.emit(method, map[string]any{"item": item}, ""); err != nil {
+				return err
+			}
+			if event["type"] == "tool_execution_end" {
+				delete(toolInputs, id)
+				if (name == "edit" || name == "write") && event["isError"] == false {
+					err = p.editedPath(chatProviderString(accountObject(args), "path"))
+				}
+			}
 		case "response":
 			id := chatProviderString(event, "id")
 			if id != stateID && id != modelID && id != promptID && id != commandID {
@@ -232,54 +320,199 @@ func (p *chatProviderTurn) runPi(parent context.Context) (result error) {
 				}
 			}
 		case "message_start":
-			if chatProviderString(chatProviderObject(event, "message"), "role") == "assistant" {
-				block++
+			if msg := chatProviderObject(event, "message"); promptSent && msg["role"] == "assistant" {
+				stamp := fmt.Sprint(msg["timestamp"])
+				if seenMessages[stamp] && stamp != messageStamp {
+					continue
+				}
+				if stamp == "<nil>" || stamp != messageStamp {
+					beginMessage(stamp)
+				}
+				status = "completed"
+				responseError = ""
+				err = retry(nil)
 			}
 		case "message_update":
 			if !promptSent {
 				continue
 			}
-			part := chatProviderObject(event, "assistantMessageEvent")
-			method := "item/agentMessage/delta"
-			switch chatProviderString(part, "type") {
-			case "thinking_delta":
-				method = "item/reasoning/textDelta"
-			case "text_delta":
-			default:
+			msg := chatProviderObject(event, "message")
+			if stamp := fmt.Sprint(msg["timestamp"]); stamp != "<nil>" && stamp != messageStamp {
 				continue
 			}
-			if delta := chatProviderString(part, "delta"); delta != "" {
-				err = p.emit(method, map[string]any{"itemId": fmt.Sprintf("%d:%v", block, part["contentIndex"]), "delta": delta}, "")
+			part := chatProviderObject(event, "assistantMessageEvent")
+			index, valid := part["contentIndex"].(float64)
+			if !valid || index < 0 || index != float64(int(index)) {
+				continue
+			}
+			idx := int(index)
+			typ := chatProviderString(part, "type")
+			switch typ {
+			case "thinking_end", "text_end":
+				kind := "agentMessage"
+				if typ == "thinking_end" {
+					kind = "reasoning"
+				}
+				blockKinds[idx] = kind
+				if body, ok := part["content"].(string); ok {
+					err = snapshot(idx, kind, body)
+				}
+			case "thinking_delta", "text_delta":
+				id := fmt.Sprintf("%d:%v", block, idx)
+				if finalBlocks[id] {
+					continue
+				}
+				method := "item/agentMessage/delta"
+				if typ == "thinking_delta" {
+					method = "item/reasoning/textDelta"
+					blockKinds[idx] = "reasoning"
+				} else {
+					blockKinds[idx] = "agentMessage"
+				}
+				if delta := chatProviderString(part, "delta"); delta != "" {
+					err = p.emit(method, map[string]any{"itemId": id, "delta": delta}, "")
+				}
 			}
 		case "message_end":
+			if !promptSent {
+				continue
+			}
 			msg := chatProviderObject(event, "message")
-			if promptSent && p.resume != "" && msg["role"] == "user" {
+			if p.resume != "" && msg["role"] == "user" {
 				if userTimestamp == 0 {
 					userTimestamp, _ = msg["timestamp"].(float64)
 				} else {
 					userTimestamp = -1
 				}
 			}
-			switch chatProviderString(msg, "stopReason") {
+			if msg["role"] != "assistant" {
+				continue
+			}
+			stamp := fmt.Sprint(msg["timestamp"])
+			if seenMessages[stamp] && stamp != messageStamp {
+				continue
+			}
+			if block == 0 || (stamp != "<nil>" && stamp != messageStamp) {
+				beginMessage(stamp)
+			}
+			parts, hasSnapshot := msg["content"].([]any)
+			for index, raw := range parts {
+				part := accountObject(raw)
+				switch part["type"] {
+				case "toolCall":
+					if id := chatProviderString(part, "id"); id != "" && part["arguments"] != nil {
+						toolInputs[id] = part["arguments"]
+					}
+				case "text":
+					if blockKinds[index] == "agentMessage" {
+						delete(blockKinds, index)
+					}
+					err = snapshot(index, "agentMessage", chatProviderString(part, "text"))
+				case "thinking":
+					if blockKinds[index] == "reasoning" {
+						delete(blockKinds, index)
+					}
+					err = snapshot(index, "reasoning", chatProviderString(part, "thinking"))
+				}
+				if err != nil {
+					return err
+				}
+			}
+			if hasSnapshot {
+				for index, kind := range blockKinds {
+					if err = snapshot(index, kind, ""); err != nil {
+						return err
+					}
+				}
+				clear(blockKinds)
+			}
+			switch msg["stopReason"] {
 			case "error":
 				status = "failed"
+				responseError = chatProviderString(msg, "errorMessage")
 			case "aborted":
 				status = "interrupted"
+			}
+		case "summarization_retry_scheduled", "summarization_retry_attempt_start", "summarization_retry_finished":
+			if promptSent && p.autoCompactStatus == "running" {
+				err = p.emit("pi.compactionRetry", map[string]any{"itemId": "auto-compact:" + p.autoCompactID, "item": map[string]any{"message": event["errorMessage"]}}, "")
+			}
+		case "auto_retry_start":
+			if !promptSent {
+				continue
+			}
+			delay, _ := event["delayMs"].(float64)
+			err = retry(map[string]any{"type": "retry", "attempt": event["attempt"], "maxAttempts": event["maxAttempts"], "next": time.Now().UnixMilli() + int64(delay), "message": event["errorMessage"]})
+		case "auto_retry_end":
+			err = retry(nil)
+			if event["success"] == false {
+				status = "failed"
+				if detail := chatProviderString(event, "finalError"); detail != "" {
+					responseError = detail
+				}
+			}
+		case "compaction_start", "compaction_end":
+			if !promptSent || (event["reason"] != "threshold" && event["reason"] != "overflow") {
+				continue
+			}
+			if event["type"] == "compaction_start" {
+				err = p.autoCompact("", "running", "")
+				break
+			}
+			outcome := "completed"
+			detail := chatProviderString(event, "errorMessage")
+			switch {
+			case event["aborted"] == true:
+				outcome = "interrupted"
+			case detail != "" || event["result"] == nil:
+				outcome = "failed"
+			}
+			err = p.autoCompact("", outcome, detail)
+			if outcome == "completed" && event["willRetry"] == true {
+				status = "completed"
 			}
 		case "extension_ui_request":
 			if event["method"] == "notify" && event["message"] == "HEARTH_CHILD_DRAIN" {
 				awaitChildSettlement = true
 				continue
 			}
+			if !promptSent {
+				continue
+			}
+			switch event["method"] {
+			case "notify":
+				kind := "notice"
+				if event["notifyType"] == "warning" || event["notifyType"] == "error" {
+					kind = "warning"
+				}
+				err = p.emitPiNotice("pi:notice:"+chatProviderString(event, "id"), kind, "done", chatProviderString(event, "message"))
+			case "setStatus":
+				key := chatProviderString(event, "statusKey")
+				body := chatProviderString(event, "statusText")
+				if key != "" {
+					state := "running"
+					if body == "" {
+						state = "resolved"
+					}
+					err = p.emitPiNotice("pi:status:"+key, "provider-status", state, body)
+				}
+			default:
+				err = p.handlePiQuestion(ctx, event, send)
+			}
+		case "extension_error":
 			if promptSent {
-				err = p.handlePiQuestion(event, send)
+				err = p.emitPiNotice("pi:error:"+uuid.NewString(), "warning", "done", strings.TrimSpace(chatProviderString(event, "extensionPath")+" · "+chatProviderString(event, "error")))
 			}
 		case "agent_end", "agent_settled":
-			// In-process children can enqueue a follow-up between end and settlement.
-			if event["type"] == "agent_end" && awaitChildSettlement {
+			// Current Pi emits agent_end before automatic compaction and retry.
+			// Its agent_settled event also accounts for in-process children.
+			if event["type"] == "agent_end" && (!process.legacySettlement || awaitChildSettlement || event["willRetry"] == true) {
 				continue
 			}
 			if promptSent {
+				if event["aborted"] == true {
+					status = "interrupted"
+				}
 				if !settled && journal != nil && userTimestamp > 0 {
 					if id := piTurnUserEntry(journal, userTimestamp); id != "" {
 						if err = p.recordEditBoundary(p.boundSessionID, "before-entry", id); err != nil {
@@ -300,7 +533,7 @@ func (p *chatProviderTurn) runPi(parent context.Context) (result error) {
 	if err = ctx.Err(); err != nil {
 		return err
 	}
-	return errors.New("Pi disconnected before the turn settled")
+	return errors.New("Pi disconnected before the turn settled; its final result is unknown")
 }
 
 // Ambiguous or unreadable entries leave editing unavailable for this turn.
@@ -346,12 +579,18 @@ func (service *ChatService) piActionQuestions(execution *chatExecution, thread c
 	return p
 }
 func (p *chatProviderTurn) expirePiQuestions() {
-	for providerID := range p.requestIDs {
+	p.mu.Lock()
+	ids := make([]string, 0, len(p.requestIDs))
+	for id := range p.requestIDs {
+		ids = append(ids, id)
+	}
+	p.mu.Unlock()
+	for _, providerID := range ids {
 		_ = p.expire(providerID)
 	}
 }
 
-func (p *chatProviderTurn) handlePiQuestion(event map[string]any, send func(map[string]any) error) error {
+func (p *chatProviderTurn) handlePiQuestion(ctx context.Context, event map[string]any, send func(map[string]any) error) error {
 	operation, id := chatProviderString(event, "method"), chatProviderString(event, "id")
 	if id == "" {
 		return nil
@@ -362,8 +601,34 @@ func (p *chatProviderTurn) handlePiQuestion(event map[string]any, send func(map[
 		return nil
 	}
 	event["operation"] = operation
-	return p.request("provider.question", id, event, func(_ context.Context, _ string, answers map[string][]string) error {
+	event["canCancel"] = true
+	p.mu.Lock()
+	duplicate := p.requestIDs[id] != ""
+	p.mu.Unlock()
+	if duplicate {
+		return nil
+	}
+	var deadline time.Time
+	if timeout, ok := event["timeout"].(float64); ok && timeout > 0 {
+		deadline = time.Now().Add(time.Duration(min(timeout, 86400000*365)) * time.Millisecond)
+		event["expiresAt"] = deadline.UnixMilli()
+	}
+	if call := chatProviderString(event, "toolCallId"); call != "" {
+		event["itemId"] = call
+	}
+	err := p.request("provider.question", id, event, func(_ context.Context, decision string, answers map[string][]string) error {
+		if !deadline.IsZero() && !time.Now().Before(deadline) {
+			p.mu.Lock()
+			requestID := p.requestIDs[id]
+			p.mu.Unlock()
+			_ = p.emit("serverRequest/resolved", map[string]any{"requestId": requestID, "cancelled": true, "expired": true}, "")
+			return errors.New("Pi question expired")
+		}
 		reply := map[string]any{"type": "extension_ui_response", "id": id}
+		if decision == "cancel" {
+			reply["cancelled"] = true
+			return send(reply)
+		}
 		for _, values := range answers {
 			if len(values) == 0 {
 				continue
@@ -379,6 +644,18 @@ func (p *chatProviderTurn) handlePiQuestion(event map[string]any, send func(map[
 		}
 		return send(reply)
 	})
+	if err == nil && !deadline.IsZero() {
+		go func() {
+			timer := time.NewTimer(time.Until(deadline))
+			defer timer.Stop()
+			select {
+			case <-ctx.Done():
+			case <-timer.C:
+				_ = p.resolveProviderRequest(id, nil, true)
+			}
+		}()
+	}
+	return err
 }
 
 // Ask Pi to fork before the exact user entry, then confirm the new session file before binding the Chat.
@@ -435,7 +712,7 @@ func forkPiChat(ctx context.Context, cfg c.ProviderInstanceConfig, worktree stri
 			}
 			if ev["type"] == "extension_ui_request" {
 				if questions != nil {
-					if err := questions.handlePiQuestion(ev, send); err != nil {
+					if err := questions.handlePiQuestion(ctx, ev, send); err != nil {
 						return nil, err
 					}
 				} else if id := chatProviderString(ev, "id"); id != "" {
@@ -518,4 +795,8 @@ func forkPiChat(ctx context.Context, cfg c.ProviderInstanceConfig, worktree stri
 		return "", "", err
 	}
 	return published, id, nil
+}
+
+func (p *chatProviderTurn) emitPiNotice(id, kind, status, body string) error {
+	return p.emit("provider.notice", map[string]any{"itemId": id, "item": map[string]string{"kind": kind, "status": status, "title": "Pi", "message": body}}, "")
 }

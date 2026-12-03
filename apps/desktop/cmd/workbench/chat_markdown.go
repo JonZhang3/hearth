@@ -21,6 +21,7 @@ import (
 )
 
 type chatMarkdownState struct {
+	reading                  *n.ListReading
 	compact, streaming       bool
 	scroll                   map[int]*n.ScrollState
 	wanted, parsed           string
@@ -63,6 +64,7 @@ func (d *desktop) chatMarkdown(ctx *n.Context, view *chatView, message c.ChatMes
 	}
 	state.media = view.markdownMedia
 
+	state.reading = &view.reading
 	state.compact = message.Role == "user"
 	state.streaming = message.Status == "streaming"
 	state.worktree = view.snapshot.Thread.WorktreeID
@@ -288,6 +290,9 @@ func (d *desktop) markdownBlock(ctx *n.Context, state *chatMarkdownState, part c
 			}
 		}
 		text := n.Text(ctx.Key(key), "").FillWidth().FontSize(t.UIFontSize).LineHeight(24 / t.UIFontSize)
+		if state.reading != nil {
+			state.reading.Mark(text, false)
+		}
 		if heading, ok := node.(*ast.Heading); ok {
 			scale, lineHeight, weight := float32(1), float32(1.4285714), 600
 			switch heading.Level {

@@ -5,8 +5,7 @@ import (
 	"slices"
 )
 
-// PrepareWorktreeForWindowOpen ports the original reconstructable Browser
-// placeholder upgrade. It preserves pointer identity when nothing changes so the
+// PrepareWorktreeForWindowOpen upgrades reconstructable Browser placeholders. It preserves pointer identity when nothing changes so the
 // controller persists only real upgrades; it does not launch resources itself.
 func PrepareWorktreeForWindowOpen(session *c.WorktreeSession, updatedAt string) *c.WorktreeSession {
 	var result *c.WorktreeSession

@@ -24,8 +24,7 @@ func NewProviderRegistryInstaller(state *ProviderRegistryState, cache ProviderCa
 }
 
 // Install is directly usable as the configuration lifecycle's Install effect.
-// Errors do not undo already installed authority, matching the original partial
-// failure behavior; later teardown remains responsible for the adapter.
+// On partial failure, teardown remains responsible for adapters already installed.
 func (i *ProviderRegistryInstaller) Install(config c.ProviderInstanceConfig, generation uint64) error {
 	adapter, err := i.factory(config)
 	if err != nil {

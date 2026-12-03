@@ -540,6 +540,24 @@ func (service *ChatService) commitEditedVersion(ctx context.Context, source c.Ch
 			return e
 		}
 		for _, item := range activities {
+			if item.Tool != nil {
+				var media chatAttachments
+				for _, b := range item.Tool.Results {
+					if b.Image != nil {
+						media.Images = append(media.Images, *b.Image)
+					}
+					if b.File != nil {
+						media.Files = append(media.Files, *b.File)
+					}
+				}
+				if len(media.Images)+len(media.Files) > 0 {
+					doc, err := json.Marshal(media)
+					if err != nil {
+						return err
+					}
+					documents = append(documents, doc)
+				}
+			}
 			item.ID, item.ThreadID = uuid.NewString(), child.ID
 			raw, e = marshalChatActivity(item)
 			if e != nil {
@@ -548,7 +566,7 @@ func (service *ChatService) commitEditedVersion(ctx context.Context, source c.Ch
 			if _, e = s.conn.ExecContext(ctx, `INSERT INTO chat_activities(activity_id,thread_id,snapshot_json,created_at,updated_at) VALUES(?,?,?,?,?)`, item.ID, child.ID, raw, item.CreatedAt, item.UpdatedAt); e != nil {
 				return e
 			}
-			if item.EventType == "codex.diff.updated" && item.LogicalTurnID != "" {
+			if item.IsTurnDiff() && item.LogicalTurnID != "" {
 				// The new version owns a reference to the same immutable evidence.
 				if _, e = s.conn.ExecContext(ctx, `INSERT INTO chat_turn_evidence
 					SELECT ?,turn_id,path,hash,summary FROM chat_turn_evidence

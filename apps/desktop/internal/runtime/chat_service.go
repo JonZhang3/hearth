@@ -368,6 +368,12 @@ func (service *ChatService) Handle(ctx context.Context, request c.Request) (any,
 			return nil, err
 		}
 		return service.historyFiles(ctx, input, request.Method == "chat.history.listFiles")
+	case "chat.history.readToolImage":
+		var input c.ChatToolImageRead
+		if err := json.Unmarshal(request.Params, &input); err != nil {
+			return nil, err
+		}
+		return service.readCodexToolImage(ctx, input)
 	case "chat.history.readCodexImage":
 		var input c.CodexHistoryImageRead
 		if err := json.Unmarshal(request.Params, &input); err != nil {
@@ -762,7 +768,7 @@ func (s *SQLiteStorage) mutateChat(id string, mutate func(*c.ChatThread, *chatWr
 			if activity.ThreadID != id {
 				return errors.New("activity Thread ownership mismatch")
 			}
-			raw, err := marshalChatActivity(activity)
+			raw, err := s.marshalToolActivity(activity)
 			if err != nil {
 				return err
 			}

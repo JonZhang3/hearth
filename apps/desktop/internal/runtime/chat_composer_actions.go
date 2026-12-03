@@ -566,7 +566,7 @@ func (service *ChatService) compactProviderSession(ctx context.Context, cfg c.Pr
 			return err
 		}
 		if cfg.Kind == "pi" && event["type"] == "extension_ui_request" && questions != nil {
-			if err := questions.handlePiQuestion(event, send); err != nil {
+			if err := questions.handlePiQuestion(ctx, event, send); err != nil {
 				return err
 			}
 		}

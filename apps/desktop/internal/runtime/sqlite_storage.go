@@ -63,8 +63,8 @@ func sqliteWriteErrorCode(err error) string {
 	return "RUNTIME_ERROR"
 }
 
-// SQLiteStorage owns a single connection, matching the original synchronous
-// RuntimeStorage transaction boundary. Close the SessionSnapshotStore first.
+// SQLiteStorage owns a single connection so Runtime transactions stay serialized.
+// Close the SessionSnapshotStore first.
 // This currently implements snapshot persistence, not the entire RuntimeStorage API.
 type SQLiteStorage struct {
 	mu     sync.Mutex
@@ -338,8 +338,7 @@ func (s *SQLiteStorage) ListWorktreeViews(id string) ([]*c.WorktreeSession, stri
 	return views, active, nil
 }
 
-// ListAllWorktreeViews follows the original bounded-cleanup behavior: invalid
-// snapshots are omitted here, while ListWorktreeViews reports them.
+// ListAllWorktreeViews skips invalid snapshots. ListWorktreeViews reports them.
 func (s *SQLiteStorage) ListAllWorktreeViews() ([]*c.WorktreeSession, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

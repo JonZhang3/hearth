@@ -107,9 +107,8 @@ func (s *SQLiteStorage) SaveProviderAccountSelection(instanceID string, accountI
 	return err
 }
 
-// DeleteProviderAccount clears reset attempts first, matching the original
-// storage effects. Credential removal and selection reconciliation are owned by
-// ProviderAccountService and must complete in their original lifecycle order.
+// DeleteProviderAccount clears reset attempts first. ProviderAccountService owns
+// credential removal and selection reconciliation.
 func (s *SQLiteStorage) DeleteProviderAccount(accountID string) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

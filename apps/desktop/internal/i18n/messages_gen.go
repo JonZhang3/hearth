@@ -736,6 +736,9 @@ func (t Translator) ChatHistoryFilesSaveAs() string {
 func (t Translator) ChatHistoryFilesUseCurrent() string {
 	return catalog.Format(t.Locale, "chat.historyFiles.useCurrent", map[string]any{})
 }
+func (t Translator) ChatHookBlocked() string {
+	return catalog.Format(t.Locale, "chat.hookBlocked", map[string]any{})
+}
 func (t Translator) ChatLandingChooseProject() string {
 	return catalog.Format(t.Locale, "chat.landingChooseProject", map[string]any{})
 }
@@ -1408,6 +1411,15 @@ func (t Translator) ChatResponseActionsEditComplete() string {
 func (t Translator) ChatResponseActionsEditIdle() string {
 	return catalog.Format(t.Locale, "chatResponse.actions.edit.idle", map[string]any{})
 }
+func (t Translator) ChatResponseActionsFindActive() string {
+	return catalog.Format(t.Locale, "chatResponse.actions.find.active", map[string]any{})
+}
+func (t Translator) ChatResponseActionsFindComplete() string {
+	return catalog.Format(t.Locale, "chatResponse.actions.find.complete", map[string]any{})
+}
+func (t Translator) ChatResponseActionsFindIdle() string {
+	return catalog.Format(t.Locale, "chatResponse.actions.find.idle", map[string]any{})
+}
 func (t Translator) ChatResponseActionsListFilesActive() string {
 	return catalog.Format(t.Locale, "chatResponse.actions.list-files.active", map[string]any{})
 }
@@ -1486,6 +1498,9 @@ func (t Translator) ChatResponseChangedFiles() string {
 func (t Translator) ChatResponseCollapsePlan() string {
 	return catalog.Format(t.Locale, "chatResponse.collapsePlan", map[string]any{})
 }
+func (t Translator) ChatResponseCompactionUnknown() string {
+	return catalog.Format(t.Locale, "chatResponse.compactionUnknown", map[string]any{})
+}
 func (t Translator) ChatResponseConfirm() string {
 	return catalog.Format(t.Locale, "chatResponse.confirm", map[string]any{})
 }
@@ -1497,6 +1512,9 @@ func (t Translator) ChatResponseCopy() string {
 }
 func (t Translator) ChatResponseCopyFilePath(path string) string {
 	return catalog.Format(t.Locale, "chatResponse.copyFilePath", map[string]any{"path": path})
+}
+func (t Translator) ChatResponseCurrentDirectory() string {
+	return catalog.Format(t.Locale, "chatResponse.currentDirectory", map[string]any{})
 }
 func (t Translator) ChatResponseCustomAnswer() string {
 	return catalog.Format(t.Locale, "chatResponse.customAnswer", map[string]any{})
@@ -1615,6 +1633,15 @@ func (t Translator) ChatResponseRan() string {
 func (t Translator) ChatResponseRead() string {
 	return catalog.Format(t.Locale, "chatResponse.read", map[string]any{})
 }
+func (t Translator) ChatResponseReasoningSummary() string {
+	return catalog.Format(t.Locale, "chatResponse.reasoningSummary", map[string]any{})
+}
+func (t Translator) ChatResponseRequestDeclined() string {
+	return catalog.Format(t.Locale, "chatResponse.requestDeclined", map[string]any{})
+}
+func (t Translator) ChatResponseRequestExpired() string {
+	return catalog.Format(t.Locale, "chatResponse.requestExpired", map[string]any{})
+}
 func (t Translator) ChatResponseResolved() string {
 	return catalog.Format(t.Locale, "chatResponse.resolved", map[string]any{})
 }
@@ -1632,6 +1659,33 @@ func (t Translator) ChatResponseSavePath() string {
 }
 func (t Translator) ChatResponseSaved() string {
 	return catalog.Format(t.Locale, "chatResponse.saved", map[string]any{})
+}
+func (t Translator) ChatResponseScopeFindActive(path string, query string) string {
+	return catalog.Format(t.Locale, "chatResponse.scope.find.active", map[string]any{"path": path, "query": query})
+}
+func (t Translator) ChatResponseScopeFindComplete(path string, query string) string {
+	return catalog.Format(t.Locale, "chatResponse.scope.find.complete", map[string]any{"path": path, "query": query})
+}
+func (t Translator) ChatResponseScopeFindIdle(path string, query string) string {
+	return catalog.Format(t.Locale, "chatResponse.scope.find.idle", map[string]any{"path": path, "query": query})
+}
+func (t Translator) ChatResponseScopeListActive(path string) string {
+	return catalog.Format(t.Locale, "chatResponse.scope.list.active", map[string]any{"path": path})
+}
+func (t Translator) ChatResponseScopeListComplete(path string) string {
+	return catalog.Format(t.Locale, "chatResponse.scope.list.complete", map[string]any{"path": path})
+}
+func (t Translator) ChatResponseScopeListIdle(path string) string {
+	return catalog.Format(t.Locale, "chatResponse.scope.list.idle", map[string]any{"path": path})
+}
+func (t Translator) ChatResponseScopeSearchActive(path string, query string) string {
+	return catalog.Format(t.Locale, "chatResponse.scope.search.active", map[string]any{"path": path, "query": query})
+}
+func (t Translator) ChatResponseScopeSearchComplete(path string, query string) string {
+	return catalog.Format(t.Locale, "chatResponse.scope.search.complete", map[string]any{"path": path, "query": query})
+}
+func (t Translator) ChatResponseScopeSearchIdle(path string, query string) string {
+	return catalog.Format(t.Locale, "chatResponse.scope.search.idle", map[string]any{"path": path, "query": query})
 }
 func (t Translator) ChatResponseSearch() string {
 	return catalog.Format(t.Locale, "chatResponse.search", map[string]any{})
@@ -1669,14 +1723,32 @@ func (t Translator) ChatResponseThinking() string {
 func (t Translator) ChatResponseThought() string {
 	return catalog.Format(t.Locale, "chatResponse.thought", map[string]any{})
 }
+func (t Translator) ChatResponseTimedOut() string {
+	return catalog.Format(t.Locale, "chatResponse.timedOut", map[string]any{})
+}
 func (t Translator) ChatResponseToggleToolDetails(tool string) string {
 	return catalog.Format(t.Locale, "chatResponse.toggleToolDetails", map[string]any{"tool": tool})
 }
 func (t Translator) ChatResponseTool() string {
 	return catalog.Format(t.Locale, "chatResponse.tool", map[string]any{})
 }
+func (t Translator) ChatResponseToolSummaryBrowse() string {
+	return catalog.Format(t.Locale, "chatResponse.toolSummary.browse", map[string]any{})
+}
 func (t Translator) ChatResponseToolSummaryEdit(count int) string {
 	return catalog.Format(t.Locale, "chatResponse.toolSummary.edit", map[string]any{"count": count})
+}
+func (t Translator) ChatResponseToolSummaryFind(count int) string {
+	return catalog.Format(t.Locale, "chatResponse.toolSummary.find", map[string]any{"count": count})
+}
+func (t Translator) ChatResponseToolSummaryImages(count int) string {
+	return catalog.Format(t.Locale, "chatResponse.toolSummary.images", map[string]any{"count": count})
+}
+func (t Translator) ChatResponseToolSummaryList(count int) string {
+	return catalog.Format(t.Locale, "chatResponse.toolSummary.list", map[string]any{"count": count})
+}
+func (t Translator) ChatResponseToolSummaryPages(count int) string {
+	return catalog.Format(t.Locale, "chatResponse.toolSummary.pages", map[string]any{"count": count})
 }
 func (t Translator) ChatResponseToolSummaryRead(count int) string {
 	return catalog.Format(t.Locale, "chatResponse.toolSummary.read", map[string]any{"count": count})
@@ -6838,6 +6910,58 @@ func (t Translator) TerminalSwitchWorktree() string {
 func (t Translator) TerminalTitle() string {
 	return catalog.Format(t.Locale, "terminal.title", map[string]any{})
 }
+func (t Translator) ToolAllowForTurn() string {
+	return catalog.Format(t.Locale, "tool.allowForTurn", map[string]any{})
+}
+func (t Translator) ToolApprovalReview() string {
+	return catalog.Format(t.Locale, "tool.approvalReview", map[string]any{})
+}
+func (t Translator) ToolGeneratedImage() string {
+	return catalog.Format(t.Locale, "tool.generatedImage", map[string]any{})
+}
+func (t Translator) ToolHookFeedback() string {
+	return catalog.Format(t.Locale, "tool.hookFeedback", map[string]any{})
+}
+func (t Translator) ToolLookupActive() string {
+	return catalog.Format(t.Locale, "tool.lookupActive", map[string]any{})
+}
+func (t Translator) ToolLookupDone() string {
+	return catalog.Format(t.Locale, "tool.lookupDone", map[string]any{})
+}
+func (t Translator) ToolLookupIdle() string {
+	return catalog.Format(t.Locale, "tool.lookupIdle", map[string]any{})
+}
+func (t Translator) ToolRateLimited() string {
+	return catalog.Format(t.Locale, "tool.rateLimited", map[string]any{})
+}
+func (t Translator) ToolReviewEnded() string {
+	return catalog.Format(t.Locale, "tool.reviewEnded", map[string]any{})
+}
+func (t Translator) ToolReviewMode() string {
+	return catalog.Format(t.Locale, "tool.reviewMode", map[string]any{})
+}
+func (t Translator) ToolSkillActive() string {
+	return catalog.Format(t.Locale, "tool.skillActive", map[string]any{})
+}
+func (t Translator) ToolSkillDone() string {
+	return catalog.Format(t.Locale, "tool.skillDone", map[string]any{})
+}
+func (t Translator) ToolSkillIdle() string {
+	return catalog.Format(t.Locale, "tool.skillIdle", map[string]any{})
+}
+func (t Translator) ToolStrictReview() string {
+	return catalog.Format(t.Locale, "tool.strictReview", map[string]any{})
+}
+func (t Translator) ToolViewedImage() string {
+	return catalog.Format(t.Locale, "tool.viewedImage", map[string]any{})
+}
+func (t Translator) ToolViewedImages() string {
+	return catalog.Format(t.Locale, "tool.viewedImages", map[string]any{})
+}
+func (t Translator) ToolViewingImage() string {
+	return catalog.Format(t.Locale, "tool.viewingImage", map[string]any{})
+}
+func (t Translator) ToolWait() string { return catalog.Format(t.Locale, "tool.wait", map[string]any{}) }
 func (t Translator) ToolDetailsCommand() string {
 	return catalog.Format(t.Locale, "toolDetails.command", map[string]any{})
 }

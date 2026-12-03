@@ -9,7 +9,7 @@ import (
 
 const sidebarUpdateErrorKey = "navigation.sidebarUpdateFailed"
 
-// SidebarPreferencesState owns only the original provider's asynchronous state.
+// SidebarPreferencesState owns asynchronous Sidebar preference state.
 // UI, drag geometry, transport subscriptions and translated toasts stay with their
 // respective owners. Complete methods return effects for the UI dispatcher.
 type SidebarPreferencesState struct {
@@ -31,7 +31,7 @@ type SidebarPreferenceEffect struct {
 	Refresh uint64
 }
 
-// NewSidebarPreferencesState starts unloaded, as the original provider does.
+// NewSidebarPreferencesState starts unloaded.
 func NewSidebarPreferencesState() *SidebarPreferencesState {
 	return &SidebarPreferencesState{state: c.SidebarState{ProjectOrder: []string{}, Pins: []c.SidebarPin{}}}
 }
@@ -106,8 +106,8 @@ func (s *SidebarPreferencesState) BeginMutation() (uint64, bool) {
 }
 
 // ResolveMutation publishes the committed snapshot before requesting a fresh read.
-// A mutation error remains visible even after unmount, matching the original toast
-// ownership; a refresh error is instead guarded by its request/lifetime generation.
+// A mutation error remains visible after unmount. A refresh error belongs to its
+// request and view generation.
 func (s *SidebarPreferencesState) ResolveMutation(mutation uint64, value *c.SidebarState, err error) SidebarPreferenceEffect {
 	s.mu.Lock()
 	defer s.mu.Unlock()

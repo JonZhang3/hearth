@@ -1052,7 +1052,7 @@ func (s *SessionSnapshotStore) UpdateApplication(input *c.ApplicationSession) (*
 
 // ForgetWorktrees must follow the caller's durable removal transaction. It drops
 // queued views so a subsequent flush cannot recreate removed state, and flushes
-// cleared selected navigation immediately, matching the original removal workflow.
+// cleared selected navigation immediately.
 func (s *SessionSnapshotStore) ForgetWorktrees(ids []string, removedProjectID *string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

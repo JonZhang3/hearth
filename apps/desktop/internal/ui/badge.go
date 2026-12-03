@@ -12,7 +12,7 @@ type BadgeOptions struct {
 	Children                        func()
 }
 
-// Badge applies the source's hover rules only to the appropriate composed element.
+// Badge applies hover styling to its interactive element.
 func (t *Theme) Badge(c *native.Context, o BadgeOptions) native.Element {
 	role := o.Role
 	if role == native.RoleAuto {

@@ -15,8 +15,8 @@ import (
 	md "github.com/egoist/mygo/ui/markdown"
 )
 
-// skillPluginSettingsView follows plugins-settings.tsx: bundled plugins grouped
-// by category, filtered and searched, each with a details dialog.
+// skillPluginSettingsView groups bundled plugins by category and provides filters,
+// search and a details dialog.
 type skillPluginSettingsView struct {
 	entries    []c.PluginSummary
 	loading    bool

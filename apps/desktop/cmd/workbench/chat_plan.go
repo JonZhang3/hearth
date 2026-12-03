@@ -79,7 +79,7 @@ func activeChatPlan(view *chatView) (c.ChatPlanRequest, *c.ChatMessage) {
 	return request, view.snapshot.ActivePlan
 }
 
-func (d *desktop) chatPlanMessage(ctx *n.Context, view *chatView, message c.ChatMessage, preserveScroll func()) bool {
+func (d *desktop) chatPlanMessage(ctx *n.Context, view *chatView, message c.ChatMessage) bool {
 	if message.Role != "assistant" || message.Stream == "reasoning" {
 		return false
 	}
@@ -99,7 +99,6 @@ func (d *desktop) chatPlanMessage(ctx *n.Context, view *chatView, message c.Chat
 		view.planExpanded[message.ID] = true
 	} else if !streaming && view.planStreaming[message.ID] {
 		view.planExpanded[message.ID] = false
-		preserveScroll()
 	}
 	view.planStreaming[message.ID] = streaming
 	title := ""
@@ -169,11 +168,12 @@ func (d *desktop) chatPlanMessage(ctx *n.Context, view *chatView, message c.Chat
 				if open {
 					label, angle = d.tr.ChatResponseCollapsePlan(), 180
 				}
-				if t.Button(ctx, u.ButtonOptions{Label: label, Size: "icon-xs", Variant: u.ButtonGhost, Children: func() {
+				trigger := t.Button(ctx, u.ButtonOptions{Label: label, Size: "icon-xs", Variant: u.ButtonGhost, Children: func() {
 					icon := n.Icon(ctx, icons.Get("ArrowDown01Icon", false)).Size(16, 16)
 					icon.Rotate(icon.AnimateTo("rotation", angle, n.Animation{Duration: 150 * time.Millisecond}))
-				}}).Expanded(open).Clicked() {
-					preserveScroll()
+				}}).Expanded(open)
+				if trigger.Clicked() {
+					view.holdChatTitle(trigger)
 					view.planExpanded[message.ID] = !open
 				}
 			}
@@ -424,7 +424,7 @@ func chatTaskItems(activity c.ChatActivity) []c.ChatTaskStep {
 	return steps
 }
 
-// Match the Electron turn identity order, including older activity rows that
+// Resolve turn identity for modern and older activity rows, including rows that
 // carry only a provider turn ID.
 func activeChatTaskTurn(thread c.ChatThread) string {
 	if len(thread.AgentTurn) > 0 {
@@ -452,12 +452,12 @@ func (d *desktop) chatDockedTasks(ctx *n.Context, view *chatView) {
 	for i := range view.snapshot.Activities {
 		activity := &view.snapshot.Activities[i]
 		if activity.Kind == "plan" && (chatTimelineEntry{activity: activity}).turnID() == activeTurn {
-			d.chatTaskList(ctx, view, *activity, true, nil)
+			d.chatTaskList(ctx, view, *activity, true)
 		}
 	}
 }
 
-func (d *desktop) chatTaskList(ctx *n.Context, view *chatView, activity c.ChatActivity, docked bool, preserve func()) {
+func (d *desktop) chatTaskList(ctx *n.Context, view *chatView, activity c.ChatActivity, docked bool) {
 	steps := chatTaskItems(activity)
 	if len(steps) == 0 {
 		return
@@ -503,8 +503,8 @@ func (d *desktop) chatTaskList(ctx *n.Context, view *chatView, activity c.ChatAc
 			chevron.Rotate(chevron.AnimateTo("rotate", angle, t.Tokens.Animation("motion-slow", "easing-standard")))
 		})
 		if header.Clicked() {
-			if preserve != nil {
-				preserve()
+			if !docked {
+				view.holdChatTitle(header)
 			}
 			view.taskOpen[activity.ID] = !open
 		}

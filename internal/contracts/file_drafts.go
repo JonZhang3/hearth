@@ -1,7 +1,6 @@
 package contracts
 
-// FileDraftUpdateInput is the native transport form of the source's background
-// persistWorkingCopyDrafts action. Metadata and other resources are not writable
+// FileDraftUpdateInput persists an editor’s working copy in the background. Metadata and other resources are not writable
 // through this action; revision belongs to one live editor owner.
 type FileDraftUpdateInput struct {
 	WorktreeID        string            `json:"worktreeId"`

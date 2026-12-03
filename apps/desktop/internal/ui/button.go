@@ -11,7 +11,7 @@ import (
 //go:embed button.css
 var WebButtonStyles string
 
-// ButtonVariant corresponds to every variant in packages/ui/src/components/button.tsx.
+// ButtonVariant selects the visual treatment of a button.
 type ButtonVariant string
 
 const (

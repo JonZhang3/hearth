@@ -89,6 +89,15 @@ func (service *ChatService) respondInteraction(ctx context.Context, request c.Re
 			}
 			activity.Payload["decision"] = receipt.Decision
 		}
+	} else if input.Decision != "" {
+		capability := map[string]string{"decline": "canDecline", "cancel": "canCancel"}[input.Decision]
+		if capability == "" || activity.Kind != "user-input" || reply == nil || activity.Payload[capability] != true {
+			return nil, errors.New("Question cannot be declined")
+		}
+		if err = reply(ctx, input.RequestID, input.Decision, nil); err != nil {
+			return nil, err
+		}
+		activity.Payload["decision"] = input.Decision
 	} else {
 		if activity.Kind != "user-input" {
 			return nil, errors.New("request is not a question")
@@ -159,18 +168,22 @@ func validateChatQuestionAnswers(questions []c.ChatQuestion, answers map[string]
 			return slices.ContainsFunc(q.Options, func(option c.UserInputOption) bool { return option.Value == value })
 		}
 		for _, value := range values {
-			if strings.TrimSpace(value) == "" || !q.AllowCustom && !validOption(value) {
+			if (!q.ExactText && strings.TrimSpace(value) == "") || !q.AllowCustom && !validOption(value) {
 				return invalid()
 			}
 		}
 		detail, provided := given[q.ID]
 		if provided {
 			display := detail.Selected
-			if detail.Custom != "" {
+			if detail.Custom != "" || q.ExactText {
 				if !q.AllowCustom || len(display) != 0 {
 					return invalid()
 				}
-				display = []string{strings.TrimSpace(detail.Custom)}
+				value := detail.Custom
+				if !q.ExactText {
+					value = strings.TrimSpace(value)
+				}
+				display = []string{value}
 			}
 			if !slices.Equal(display, values) || slices.ContainsFunc(detail.Selected, func(value string) bool { return !validOption(value) }) {
 				return invalid()

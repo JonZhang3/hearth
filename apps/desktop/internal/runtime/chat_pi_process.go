@@ -4,14 +4,17 @@ import (
 	"context"
 	"path/filepath"
 
+	"github.com/JonZhang3/hearth/apps/desktop/internal/runtime/providers"
+
 	c "github.com/JonZhang3/hearth/internal/contracts"
 )
 
 // piProcess is a Pi RPC process bound to the session file it opened.
 type piProcess struct {
 	*lineProcess
-	session string
-	side    bool
+	session          string
+	side             bool
+	legacySettlement bool
 }
 
 // piLaunchFingerprint covers what a Pi process reads at launch.
@@ -38,11 +41,14 @@ func (service *ChatService) startPiProcess(ctx context.Context, thread c.ChatThr
 	if session != "" {
 		args = append(args, "--session", session)
 	}
+	// Pi added the agent_settled RPC event in 0.80.4. An unknown version
+	// keeps the safer settlement requirement.
+	version, _ := providers.ProbeVersion(ctx, providers.Executable{Path: config.BinaryPath}, cwd, probeEnvironmentEntries(env))
 	base, err := service.startLineProcess(thread, config, cwd, env, args, launch)
 	if err != nil {
 		return nil, err
 	}
-	return &piProcess{lineProcess: base, session: session, side: thread.IsSideChat()}, nil
+	return &piProcess{lineProcess: base, session: session, side: thread.IsSideChat(), legacySettlement: version != "" && compareMaintenanceVersions(version, "0.80.4") < 0}, nil
 }
 
 func (service *ChatService) prewarmPi(thread c.ChatThread, target *chatLaunchTarget) {

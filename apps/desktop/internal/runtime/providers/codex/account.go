@@ -19,7 +19,7 @@ type accountResult struct {
 	RequiresOpenAIAuth bool `json:"requiresOpenaiAuth"`
 }
 
-// UnmarshalJSON matches the original loose account schema: unknown fields are
+// UnmarshalJSON tolerates extra account fields: unknown fields are
 // ignored, but present optional scalars cannot be null or the wrong JSON type.
 // Rejecting malformed identity keeps discovery from inventing authenticated state.
 func (result *accountResult) UnmarshalJSON(data []byte) error {

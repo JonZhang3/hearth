@@ -47,7 +47,7 @@ func (t *Theme) Checkbox(c *native.Context, value *native.CheckState, o Checkbox
 	return e
 }
 
-// expandToggleTarget ports the source's transparent ::after hit area without
+// expandToggleTarget expands the hit area without
 // growing layout bounds or adding a second keyboard stop. Label activation lets
 // the native control own the change, so it also respects disabled semantics.
 func (t *Theme) expandToggleTarget(c *native.Context, control native.Element, label string, width, height float32) native.Element {

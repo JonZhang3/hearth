@@ -8,9 +8,6 @@ import (
 	n "github.com/egoist/mygo/ui"
 )
 
-// Sidebar activity artwork and motion follow @animateicons/react 0.3.4.
-// See apps/desktop/third-party/animateicons-LICENSE.txt.
-
 func (d *desktop) sidebarVisibleActivity(item c.WorktreeAgentSummary) string {
 	if item.Activity == "done" && (item.CompletionID == nil || d.sidebarChats.receipts[item.Key()] == *item.CompletionID) {
 		return "idle"

@@ -13,7 +13,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 	"unicode"
 
@@ -24,35 +23,41 @@ import (
 )
 
 type chatExecution struct {
-	browserContext                        context.Context
-	browserRoute                          c.BrowserAgentHost
-	managedChild                          bool
-	providerAgents                        map[string]bool
-	piTerminalAt                          map[string]time.Time
-	actionQuestions                       bool // A standalone Composer action routes its dialogs through the owning Chat.
-	mu                                    sync.Mutex
-	projectionMu                          sync.Mutex
-	client                                *codex.Client
-	session                               *codex.Session
-	providerReply                         func(context.Context, string, string, map[string][]string) error
-	cancel                                context.CancelFunc
-	done                                  chan struct{}
-	started                               chan struct{} // Closed once the Provider accepts this edited turn.
-	startedOnce                           sync.Once
-	logicalTurn                           string
-	input                                 c.ChatSendInput
-	stoppedAt                             time.Time
-	stopDone                              chan struct{}
-	stopErr                               error
-	messages                              map[string]*c.ChatMessage
-	activities                            map[string]*c.ChatActivity
-	worktreeID                            string
-	providerInstanceID                    string
-	providerAccountID                     string
-	turnBaseline                          *sourceTurnBaseline
-	turnPatch                             string
-	turnCaptureActive, turnCaptureOverlap atomic.Bool
-	timing                                *chatTurnTiming
+	browserContext     context.Context
+	browserRoute       c.BrowserAgentHost
+	managedChild       bool
+	providerAgents     map[string]bool
+	piTerminalAt       map[string]time.Time
+	actionQuestions    bool // A standalone Composer action routes its dialogs through the owning Chat.
+	mu                 sync.Mutex
+	projectionMu       sync.Mutex
+	client             *codex.Client
+	session            *codex.Session
+	providerReply      func(context.Context, string, string, map[string][]string) error
+	cancel             context.CancelFunc
+	done               chan struct{}
+	started            chan struct{} // Closed once the Provider accepts this edited turn.
+	startedOnce        sync.Once
+	logicalTurn        string
+	input              c.ChatSendInput
+	stoppedAt          time.Time
+	stopDone           chan struct{}
+	stopErr            error
+	codexHome          string
+	hookInstances      map[string]int
+	reasoning          map[string]*codexReasoning
+	messages           map[string]*c.ChatMessage
+	activities         map[string]*c.ChatActivity
+	worktreeID         string
+	providerInstanceID string
+	providerAccountID  string
+	turnRoot           string
+	toolPhase          *c.ChatToolPhase
+	nativeTurnID       string
+	turnHasDiff        bool
+	turnEdited         map[string]string
+
+	timing *chatTurnTiming
 }
 
 // stopped tells whether the user stopped this turn.
@@ -511,6 +516,7 @@ func (service *ChatService) runTurn(ctx context.Context, execution *chatExecutio
 			return
 		}
 	}
+	execution.turnRoot = worktree.Path
 	execution.timing.mark("access")
 	if config.Kind != "codex" {
 		failure := service.runOtherChatProvider(ctx, execution, thread, *config, selection, worktree.Path, env, home)
@@ -533,6 +539,7 @@ func (service *ChatService) runTurn(ctx context.Context, execution *chatExecutio
 		return
 	}
 	defer host.release()
+	execution.codexHome = host.home
 	execution.timing.mark("launch")
 	client = host.host.Client()
 	opened, err := service.openCodexThread(ctx, host, launch, thread, codex.ThreadOptions{CWD: worktree.Path, ResumeID: resume, RuntimeMode: thread.RuntimeMode, Selection: selection})
@@ -546,6 +553,7 @@ func (service *ChatService) runTurn(ctx context.Context, execution *chatExecutio
 	if native == nil {
 		native = &chatNativeSession{ThreadID: thread.ID, ProviderInstanceID: config.InstanceID, Provider: "codex", ProviderAccountID: thread.ProviderAccountID, CWD: worktree.Path, RuntimeMode: thread.RuntimeMode, CreatedAt: chatNow()}
 	}
+	native.NativeSessionID = opened.Thread.ID
 	native.Status = "ready"
 	native.ModelSelection = selection
 	native.UpdatedAt = chatNow()
@@ -571,46 +579,67 @@ func (service *ChatService) runTurn(ctx context.Context, execution *chatExecutio
 	execution.mu.Unlock()
 	abort := context.AfterFunc(ctx, session.Close)
 	defer abort()
-	service.mu.Lock()
-	execution.turnCaptureActive.Store(true)
-	for _, other := range service.live {
-		if other != execution && other.worktreeID == execution.worktreeID && other.turnCaptureActive.Load() {
-			execution.turnCaptureOverlap.Store(true)
-			other.turnCaptureOverlap.Store(true)
-		}
-	}
-	service.mu.Unlock()
-	defer execution.turnCaptureActive.Store(false)
-	execution.turnBaseline = captureSourceTurnBaseline(ctx, worktree.Path)
-	execution.timing.mark("baseline")
-	// Consume before Start: the Provider may publish a terminal event before the
-	// RPC response. The projection owner serializes those events independently.
+	// Keep draining the subscription while Start resolves. Only its acknowledgment
+	// identifies which root turn's notifications belong to this submission.
+	ready := make(chan struct{})
+	release := sync.OnceFunc(func() { close(ready) })
 	projected := make(chan error, 1)
 	go func() {
 		defer close(projected)
-		for event := range session.Events() {
-			// Rate limits may arrive on the thread as well as account-wide.
+		events := session.Events()
+		intake := events
+		var pending []codex.Message
+	waitStart:
+		for {
+			select {
+			case <-ready:
+				break waitStart
+			case event, ok := <-intake:
+				if !ok {
+					projected <- session.Err()
+					return
+				}
+				pending = append(pending, event)
+				if len(pending) >= cap(events) {
+					intake = nil
+				}
+			}
+		}
+		if execution.nativeTurnID == "" {
+			return
+		}
+		project := func(event codex.Message) bool {
 			if event.Method == "account/rateLimits/updated" {
 				service.usage.ingestCodexLimits(usageConfig, usageAccount, event.Params)
 			}
 			if event.Method == "item/tool/call" {
-				// A tool may wait on other Chats; keep this Turn's events moving.
 				go service.answerCodexToolCall(ctx, session, thread.ID, event)
-				continue
+				return true
 			}
 			if err := service.projectCodex(execution, opened.Thread.ID, event); err != nil {
 				projected <- err
 				if !errors.Is(err, errChatTurnComplete) {
 					session.Close()
 				}
+				return false
+			}
+			return true
+		}
+		for _, event := range pending {
+			if !project(event) {
+				return
+			}
+		}
+		for event := range events {
+			if !project(event) {
 				return
 			}
 		}
 		projected <- session.Err()
 	}()
 	stopProjection := func() {
+		release()
 		session.Close()
-		// Drain the projection worker while retaining the caller's error.
 		for range projected {
 		}
 	}
@@ -643,6 +672,8 @@ func (service *ChatService) runTurn(ctx context.Context, execution *chatExecutio
 		finish(err)
 		return
 	}
+	execution.nativeTurnID = result.Turn.ID
+	release()
 	execution.timing.started("start")
 	execution.mu.Lock()
 	execution.session = session

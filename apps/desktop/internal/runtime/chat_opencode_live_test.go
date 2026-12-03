@@ -2,12 +2,15 @@ package runtime
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/runtime/providers/codex"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/google/uuid"
+	"image"
+	"image/png"
 	"io"
 	"maps"
 	"net/http"
@@ -19,6 +22,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -541,4 +545,143 @@ func TestOpenCodeWorktreeManagedAliasConflict(t *testing.T) {
 	if reused != second.done || verify(again, names[0], alias+"_3") != managedURL {
 		t.Fatal("Worktrees did not share the replacement host and binding")
 	}
+}
+
+// A failed command and a successful image read must keep their own outcomes after import.
+func TestOpenCodeNativeToolOutcomesSurviveImport(t *testing.T) {
+	if os.Getenv("HEARTH_RUN_NATIVE_RUNTIME_TESTS") != "1" {
+		t.Skip("opt-in OpenCode with a loopback model")
+	}
+	binary, err := exec.LookPath("opencode")
+	if err != nil {
+		t.Skip("OpenCode unavailable")
+	}
+	home, root := t.TempDir(), t.TempDir()
+	img, err := os.Create(filepath.Join(root, "sample.png"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = png.Encode(img, image.NewRGBA(image.Rect(0, 0, 3, 3))); err != nil {
+		t.Fatal(err)
+	}
+	if err = img.Close(); err != nil {
+		t.Fatal(err)
+	}
+	var step atomic.Int32
+	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		delta := map[string]any{"role": "assistant", "content": "Finished checking."}
+		finish := "stop"
+		var req struct {
+			Tools []struct{ Function struct{ Name string } }
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, "invalid request", 400)
+			return
+		}
+		n := int32(0)
+		if slices.ContainsFunc(req.Tools, func(x struct{ Function struct{ Name string } }) bool { return x.Function.Name == "bash" }) {
+			n = step.Add(1)
+		}
+		if n > 0 && n <= 2 {
+			name, args := "bash", map[string]any{"command": "echo fixture-output; exit 7", "description": "Check exit status"}
+			if n == 2 {
+				name, args = "read", map[string]any{"filePath": filepath.Join(root, "sample.png")}
+			}
+			input, _ := json.Marshal(args)
+			delta = map[string]any{"role": "assistant", "tool_calls": []any{map[string]any{"index": 0, "id": name, "type": "function", "function": map[string]string{"name": name, "arguments": string(input)}}}}
+			finish = "tool_calls"
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		for _, choice := range []any{map[string]any{"index": 0, "delta": delta, "finish_reason": nil}, map[string]any{"index": 0, "delta": map[string]any{}, "finish_reason": finish}} {
+			raw, _ := json.Marshal(map[string]any{"id": "chatcmpl-fixture", "object": "chat.completion.chunk", "model": "mock", "created": 1, "choices": []any{choice}})
+			fmt.Fprintf(w, "data: %s\n\n", raw)
+		}
+		io.WriteString(w, "data: [DONE]\n\n")
+	}))
+	defer model.Close()
+	settings := fmt.Sprintf(`{"permission":"allow","provider":{"fixture":{"npm":"@ai-sdk/openai-compatible","options":{"baseURL":%q,"apiKey":"fixture"},"models":{"mock":{"name":"mock","tool_call":true,"modalities":{"input":["text","image"],"output":["text"]}}}}}}`, model.URL+"/v1")
+	env := map[string]string{"HOME": home, "PATH": os.Getenv("PATH"), "XDG_DATA_HOME": filepath.Join(home, "data"), "XDG_CACHE_HOME": filepath.Join(home, "cache"), "XDG_CONFIG_HOME": filepath.Join(home, "config"), "OPENCODE_DISABLE_AUTOUPDATE": "1", "OPENCODE_DISABLE_MODELS_FETCH": "1", "OPENCODE_CONFIG_CONTENT": settings}
+	cfg := c.ProviderInstanceConfig{Kind: "opencode", InstanceID: "fixture", BinaryPath: binary}
+	db, dbPath := sqliteFixture(t)
+	seedSQLiteWorktrees(t, db, "work")
+	seedSQLiteThread(t, db, "work", "chat", map[string]any{"status": "running", "latestTurn": map[string]string{"turnId": "turn", "state": "running", "requestedAt": chatNow()}})
+	bus, _ := NewRuntimeEventBus("media")
+	s := &ChatService{storage: db, events: bus, resources: NewWorktreeResources()}
+	defer s.openCodeHosts.stop("")
+	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+	defer cancel()
+	p := chatProviderTurn{service: s, execution: &chatExecution{logicalTurn: "turn", turnRoot: root, input: c.ChatSendInput{ThreadID: "chat"}, started: make(chan struct{})}, thread: c.ChatThread{ID: "chat", WorktreeID: "work", AutoAcceptPermissions: true}, config: cfg, worktree: root, env: env, nativeID: "chat", selection: &c.ModelSelection{Model: "fixture/mock"}, input: []codex.TurnInput{{Type: "text", Text: "Check the command and image"}}}
+	if err = p.runOpenCode(ctx); !errors.Is(err, errChatTurnComplete) && err != nil {
+		t.Fatal(err)
+	}
+	check := func(as []c.ChatActivity, stored bool) {
+		t.Helper()
+		var calls []string
+		for _, a := range as {
+			if a.Tool == nil {
+				continue
+			}
+			calls = append(calls, a.Title)
+			switch a.Title {
+			case "bash":
+				if a.Status != "failed" || a.Payload["exitCode"] != float64(7) || !strings.Contains(a.Detail, "fixture-output") {
+					t.Fatalf("lost command outcome: %+v", a)
+				}
+			case "read":
+				if a.Status != "done" || !slices.ContainsFunc(a.Tool.Results, func(b c.ChatToolResult) bool {
+					return b.Kind == "image" && (b.Image != nil || !stored && strings.HasPrefix(b.URI, "data:image/"))
+				}) {
+					t.Fatalf("lost image result: %+v", a)
+				}
+			}
+		}
+		if !slices.Equal(calls, []string{"bash", "read"}) {
+			t.Fatalf("unexpected tool order: %v", calls)
+		}
+	}
+	snap, err := db.ReadChatSnapshot("chat", 50, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(snap.Activities, true)
+	adapter, err := s.openOpenCodeHistory(ctx, cfg, env, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer adapter.close()
+	h, err := adapter.read(ctx, historySession{id: p.boundSessionID, cursor: p.boundSessionID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(h.activities, false)
+	// Reconcile the same native turn in a fresh projection, as after a lost SSE acknowledgement.
+	read, release, err := s.openCodeWorktree(ctx, cfg, root, env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	if len(h.messages) == 0 {
+		t.Fatal("empty native transcript")
+	}
+	seedSQLiteThread(t, db, "work", "recover", map[string]any{"status": "running", "latestTurn": map[string]string{"turnId": "local", "state": "running", "requestedAt": chatNow()}})
+	recovery := chatProviderTurn{service: s, execution: &chatExecution{logicalTurn: "local", turnRoot: root, input: c.ChatSendInput{ThreadID: "recover"}}, thread: c.ChatThread{ID: "recover"}, worktree: root, nativeID: "recover", boundSessionID: p.boundSessionID, config: cfg}
+	settled, err := recovery.recoverOpenCodeMessages(ctx, read, p.boundSessionID, h.messages[0].TurnID, map[string][sha256.Size]byte{}, func() error { return nil })
+	if !settled || (err != nil && !errors.Is(err, errChatTurnComplete)) {
+		t.Fatalf("recovery did not settle: %v", err)
+	}
+	recovered, err := db.ReadChatSnapshot("recover", 50, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(recovered.Activities, true)
+	reopened, err := OpenSQLiteStorage(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	snap, err = reopened.ReadChatSnapshot("chat", 50, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(snap.Activities, true)
 }

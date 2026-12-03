@@ -118,7 +118,7 @@ func historyReplyModel(kind string, message map[string]any) string {
 }
 
 func scanHistoryFile(ctx context.Context, path, cwd string, config c.ProviderInstanceConfig, metadataOnly bool) (historyTranscript, error) {
-	var result historyTranscript
+	result := historyTranscript{worktreePath: cwd}
 	info, err := os.Lstat(path)
 	if err != nil || !info.Mode().IsRegular() {
 		return result, err
@@ -183,7 +183,7 @@ func scanHistoryFile(ctx context.Context, path, cwd string, config c.ProviderIns
 				}
 			}
 			isFile := kind == "attachment" && !metadataOnly && chatProviderString(accountObject(row["attachment"]), "type") == "file"
-			if kind != "user" && kind != "assistant" && !isFile {
+			if kind != "user" && kind != "assistant" && !isFile && (metadataOnly || !claudeHistoryEvent(row)) {
 				continue
 			}
 			if row["isSidechain"] == true || chatProviderString(row, "parent_tool_use_id") != "" || !sameHistoryPath(chatProviderString(row, "cwd"), cwd) {
@@ -228,6 +228,7 @@ func scanHistoryFile(ctx context.Context, path, cwd string, config c.ProviderIns
 		title = visible
 	}
 	result.session = newHistorySession(id, title, config.DisplayName, created, timestamp)
+	result.session.ProviderKind = config.Kind
 	result.session.ModelID = model
 	if config.Kind == "pi" {
 		result.session.cursor = path
@@ -252,6 +253,8 @@ func scanHistoryFile(ctx context.Context, path, cwd string, config c.ProviderIns
 		records = slices.DeleteFunc(records, func(row map[string]any) bool { return !active[chatProviderString(row, "uuid")] })
 		result.session.ModelID = ""
 	}
+	claudeState := claudeHistoryState{}
+	var piDiffRows map[string]int
 	planTools := map[string]bool{}
 	if config.Kind == "claude" {
 		for _, row := range records {
@@ -277,6 +280,9 @@ func scanHistoryFile(ctx context.Context, path, cwd string, config c.ProviderIns
 			item = historyItemID(row, i)
 		}
 		stamp := historyTime(row["timestamp"], created)
+		if config.Kind == "claude" && claudeState.event(&result, row, item, turn, stamp) {
+			continue
+		}
 		if config.Kind == "claude" && kind == "attachment" {
 			attachment := accountObject(row["attachment"])
 			content := accountObject(attachment["content"])
@@ -334,6 +340,17 @@ func scanHistoryFile(ctx context.Context, path, cwd string, config c.ProviderIns
 		}
 		if role == "toolResult" {
 			result.historyTool(message, item, turn, stamp)
+			if config.Kind == "pi" {
+				call := chatProviderString(message, "toolCallId")
+				if idx, ok := result.toolCalls[[2]string{turn, call}]; ok {
+					a := result.activities[idx]
+					if a.Status == "done" && a.Tool != nil {
+						for _, change := range a.Tool.Changes {
+							result.recordHistoryEdit(&piDiffRows, turn, stamp, change.Path)
+						}
+					}
+				}
+			}
 			continue
 		}
 		if role == "assistant" || role == "user" {
@@ -344,7 +361,11 @@ func scanHistoryFile(ctx context.Context, path, cwd string, config c.ProviderIns
 				})
 			}
 			before := len(result.messages)
-			result.appendBlocks(role, blocks, item, turn, stamp)
+			if config.Kind == "claude" {
+				claudeState.blocks(&result, row, role, blocks, item, turn, stamp)
+			} else {
+				result.appendBlocks(role, blocks, item, turn, stamp)
+			}
 			if config.Kind == "pi" && role == "user" && chatProviderString(row, "id") != "" {
 				result.setEditBoundary(before, "pi", "before-entry", item)
 			}
@@ -361,6 +382,12 @@ func scanHistoryFile(ctx context.Context, path, cwd string, config c.ProviderIns
 					result.setEditBoundary(before, "claude", "empty", "")
 				}
 			}
+		}
+	}
+	for _, idx := range claudeState.jobs {
+		a := &result.activities[idx]
+		if a.Payload["backgroundStatus"] == "running" {
+			a.Status = "unknown"
 		}
 	}
 	models.apply(result.messages)

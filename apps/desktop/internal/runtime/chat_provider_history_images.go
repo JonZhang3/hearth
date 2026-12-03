@@ -6,9 +6,11 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	c "github.com/JonZhang3/hearth/internal/contracts"
@@ -90,7 +92,7 @@ func (s *SQLiteStorage) historyImageDocument(thread string, images []historyImag
 		if !c.ChatImageAttachment(mime) {
 			continue
 		}
-		item, err := s.persistHistoryImage(thread, image.name, mime, b)
+		item, err := s.persistHistoryAttachment(thread, image.name, mime, b)
 		if err != nil {
 			return nil, err
 		}
@@ -103,7 +105,7 @@ func (s *SQLiteStorage) historyImageDocument(thread string, images []historyImag
 }
 
 // Content-addressed files make retries after a failed history transaction idempotent.
-func (s *SQLiteStorage) persistHistoryImage(thread, name, mime string, b []byte) (c.ChatAttachment, error) {
+func (s *SQLiteStorage) persistHistoryAttachment(thread, name, mime string, b []byte) (c.ChatAttachment, error) {
 	digest := sha256.Sum256(b)
 	item := c.ChatAttachment{ID: uuid.NewSHA1(uuid.NameSpaceOID, append(digest[:], name...)).String(), Name: name, MimeType: mime, SizeBytes: len(b)}
 	root, err := os.OpenRoot(filepath.Dir(s.path))
@@ -121,7 +123,12 @@ func (s *SQLiteStorage) persistHistoryImage(thread, name, mime string, b []byte)
 	}
 	defer func() { _ = dir.Close() }()
 	if _, err = dir.Lstat(item.ID); err == nil {
-		existing, _, err := readChatImage(dir, item)
+		file, err := openChatAttachment(dir, item, c.ChatFileAttachmentLimit)
+		if err != nil {
+			return item, err
+		}
+		defer file.Close()
+		existing, err := io.ReadAll(io.LimitReader(file, int64(item.SizeBytes)+1))
 		if err == nil && !bytes.Equal(existing, b) {
 			err = errors.New("imported image content changed")
 		}
@@ -159,4 +166,145 @@ func (t *historyTranscript) codexImageReferences(parts []map[string]any, before 
 		t.nextOrdinal++
 	}
 	t.messages[before].CodexImageNames = names
+}
+
+// A saved image outside the worktree is readable only inside this provider
+// session's generation directory. A transcript path cannot select another owner.
+func codexGeneratedImage(home, session, path string) string {
+	if !filepath.IsAbs(home) || !filepath.IsAbs(path) || session == "." || !filepath.IsLocal(session) || session != filepath.Base(session) {
+		return ""
+	}
+	directory := filepath.Join("generated_images", session)
+	name, err := filepath.Rel(filepath.Join(home, directory), path)
+	if err != nil || !filepath.IsLocal(name) || name != filepath.Base(name) {
+		return ""
+	}
+	root, err := os.OpenRoot(home)
+	if err != nil {
+		return ""
+	}
+	defer root.Close()
+	for _, part := range []string{"generated_images", directory} {
+		st, err := root.Lstat(part)
+		if err != nil || !st.IsDir() {
+			return ""
+		}
+	}
+	owned, err := root.OpenRoot(directory)
+	if err != nil {
+		return ""
+	}
+	defer owned.Close()
+	before, err := owned.Lstat(name)
+	if err != nil || !before.Mode().IsRegular() {
+		return ""
+	}
+	// A replacement between Lstat and Open must not block the projection.
+	file, err := owned.OpenFile(name, fileReadFlags(), 0)
+	if err != nil {
+		return ""
+	}
+	defer file.Close()
+	st, err := file.Stat()
+	if err != nil || !os.SameFile(before, st) || !st.Mode().IsRegular() || st.Size() <= 0 || st.Size() > c.ChatImageAttachmentLimit {
+		return ""
+	}
+	b, err := io.ReadAll(io.LimitReader(file, c.ChatImageAttachmentLimit+1))
+	if err != nil || len(b) > c.ChatImageAttachmentLimit || !c.ChatImageAttachment(http.DetectContentType(b)) {
+		return ""
+	}
+	return base64.StdEncoding.EncodeToString(b)
+}
+
+// Store inline result media as ordinary thread-owned attachments before the
+// activity enters a snapshot. SSH reads these through the existing chunk API.
+func (s *SQLiteStorage) marshalToolActivity(a c.ChatActivity) ([]byte, error) {
+	if a.Tool == nil {
+		return marshalChatActivity(a)
+	}
+	tool := *a.Tool
+	tool.Results = slices.Clone(tool.Results)
+	copied := map[string]bool{}
+	for i, b := range tool.Results {
+		if b.Kind == "file" && strings.HasPrefix(b.URI, "data:") {
+			f, ok := providerFile(map[string]any{"type": "file", "filename": b.Text, "url": b.URI})
+			if !ok {
+				continue
+			}
+			content, err := f.content()
+			if err != nil {
+				tool.Results[i] = c.ChatToolResult{Kind: "text", Text: b.Text}
+				continue
+			}
+			mime, _, _ := strings.Cut(strings.TrimPrefix(b.URI, "data:"), ";")
+			if strings.Contains(mime, ",") {
+				mime = http.DetectContentType(content.Data)
+			}
+			file, err := s.persistHistoryAttachment(a.ThreadID, f.ref.Name, mime, content.Data)
+			if err != nil {
+				return nil, err
+			}
+			tool.Results[i] = c.ChatToolResult{Kind: "file", Text: file.Name, File: &file}
+			copied[b.URI] = true
+			continue
+		}
+		if b.Kind != "image" || strings.HasPrefix(b.URI, "https://") || strings.HasPrefix(b.URI, "http://") {
+			continue
+		}
+		encoded := b.URI
+		if strings.HasPrefix(encoded, "data:") {
+			_, encoded, _ = strings.Cut(encoded, ",")
+		}
+		data := (historyImage{encoded: encoded}).read()
+		mime := http.DetectContentType(data)
+		if !c.ChatImageAttachment(mime) {
+			if strings.HasPrefix(b.URI, "data:") {
+				tool.Results[i] = c.ChatToolResult{Kind: "text", Text: b.Text}
+			}
+			continue
+		}
+		name := filepath.Base(b.Text)
+		if !validAttachmentName(name) || name == "." {
+			name = filepath.Base(chatProviderString(a.Payload, "savedPath"))
+		}
+		if !validAttachmentName(name) || name == "." {
+			name = "Tool image"
+		}
+		image, err := s.persistHistoryAttachment(a.ThreadID, name, mime, data)
+		if err != nil {
+			return nil, err
+		}
+		copied[b.URI] = true
+		copied[encoded] = true
+		tool.Results[i] = c.ChatToolResult{Kind: "image", Image: &image}
+	}
+	if len(copied) > 0 {
+		// Drop only byte strings that were stored successfully. Keep metadata,
+		// provider identities and unrelated result blocks available to old readers.
+		a.Payload = omitStoredToolImages(a.Payload, copied).(map[string]any)
+	}
+	a.Tool = &tool
+	return marshalChatActivity(a)
+}
+
+func omitStoredToolImages(value any, copied map[string]bool) any {
+	switch v := value.(type) {
+	case map[string]any:
+		out := make(map[string]any, len(v))
+		for k, x := range v {
+			if s, ok := x.(string); ok && copied[s] {
+				continue
+			}
+			out[k] = omitStoredToolImages(x, copied)
+		}
+		return out
+	case []any:
+		out := make([]any, len(v))
+		for i, x := range v {
+			out[i] = omitStoredToolImages(x, copied)
+		}
+		return out
+	default:
+		return value
+	}
 }

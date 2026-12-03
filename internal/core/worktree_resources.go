@@ -8,7 +8,7 @@ import (
 	c "github.com/JonZhang3/hearth/internal/contracts"
 )
 
-// NormalizeWorktreeSession follows the original parse → recovery → parse order.
+// NormalizeWorktreeSession parses the session, recovers it, then validates the result.
 // It preserves timestamps and every surviving resource identity; no process, IO
 // or persistence is triggered until the caller accepts the complete result.
 func NormalizeWorktreeSession(data []byte) (*c.WorktreeSession, error) {

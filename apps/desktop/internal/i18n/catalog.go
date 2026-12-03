@@ -47,13 +47,9 @@ func IsDefaultTerminalName(name string) bool {
 	return terminalDefaultNames[name]
 }
 
-// LiveTurnElapsed is TurnElapsed for a Turn still running, whose timer shows
-// from its start: zero seconds before the first.
+// LiveTurnElapsed describes a running turn, including its first second.
 func (t Translator) LiveTurnElapsed(d time.Duration) string {
-	if d < time.Second {
-		return t.ChatElapsedLabel(t.ChatElapsedSeconds(0))
-	}
-	return t.TurnElapsed(d)
+	return t.ChatWorkingFor(t.turnDuration(max(0, d)))
 }
 
 // TurnElapsed reports completed units, omitting subsecond durations and seconds after an hour.
@@ -61,6 +57,10 @@ func (t Translator) TurnElapsed(d time.Duration) string {
 	if d < time.Second {
 		return ""
 	}
+	return t.ChatElapsedLabel(t.turnDuration(d))
+}
+
+func (t Translator) turnDuration(d time.Duration) string {
 	seconds := int(d / time.Second)
 	var major, minor string
 	switch {
@@ -80,7 +80,7 @@ func (t Translator) TurnElapsed(d time.Duration) string {
 	if minor != "" {
 		major = t.ChatElapsedPair(major, minor)
 	}
-	return t.ChatElapsedLabel(major)
+	return major
 }
 
 // TerminalExternalFileReopen explains how to renew an external file's access.

@@ -15,7 +15,7 @@ import (
 
 // RunInstallerCommand supplies fully downloaded bytes on stdin and retains each
 // output stream's tail. Completion follows process exit, not inherited-pipe EOF,
-// matching the original installer even when it launches a background process.
+// even when it launches a background process.
 func RunInstallerCommand(name string, args []string, body []byte, options CommandOptions) (CommandOutput, error) {
 	if options.MaxBuffer <= 0 {
 		return CommandOutput{}, errors.New("positive installer output limit required")

@@ -10,7 +10,7 @@ import (
 )
 
 // ProviderMaintenanceOutput carries captured stdout/stderr even when execution
-// fails. Stderr takes precedence over the error message, matching the original.
+// fails. Stderr takes precedence over the error message.
 type ProviderMaintenanceOutput struct{ Stdout, Stderr string }
 type ProviderMaintenanceCommandOptions struct {
 	Timeout     time.Duration

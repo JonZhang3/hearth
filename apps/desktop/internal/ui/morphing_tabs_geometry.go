@@ -13,7 +13,7 @@ type MorphingTabsLayout struct {
 	Slots                                []float32
 }
 
-// MeasureMorphingTabs preserves the source's three compression tiers: width,
+// MeasureMorphingTabs compresses in three stages: width,
 // gap, then the minimum width itself. The caller supplies measured rail gap and
 // start-control width; no product toolbar width is guessed here.
 func MeasureMorphingTabs(surfaceWidth, headerWidth, startWidth, gap float32, count int, hasEnd bool) MorphingTabsLayout {

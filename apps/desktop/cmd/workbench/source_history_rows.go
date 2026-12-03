@@ -185,7 +185,7 @@ func (d *desktop) sourceHistoryPanel(ctx *n.Context, s *sourceWorktree) {
 				})
 			}
 		})
-		// Electron prefetches within five rows of the end of its 12-row overscan.
+		// Prefetch older commits when the visible range approaches the loaded edge.
 		_, lastVisible := r.commitList.Visible()
 		if cursor := r.history.NextCursor; cursor != nil && *cursor != r.historyAutoCursor &&
 			!r.historyLoading && r.historySearchTimer == nil && lastVisible >= 0 && lastVisible+12 >= rowCount-5 {

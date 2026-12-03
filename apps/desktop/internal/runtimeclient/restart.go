@@ -33,7 +33,7 @@ type RestartResult struct {
 	RuntimeInstanceID string `json:"runtimeInstanceId"`
 }
 
-// RestartManagedRuntime follows main/runtime-restart.ts: capture descendants,
+// RestartManagedRuntime captures descendants,
 // confirm a bounded flush, stop the owned child, confirm exit (forcing if needed),
 // then launch and await the replacement. It must never overlap two DB owners.
 func RestartManagedRuntime(ctx context.Context, options RestartOptions) (RestartResult, error) {

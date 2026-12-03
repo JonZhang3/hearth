@@ -36,8 +36,7 @@ type WorkbenchOptions struct {
 	ToggleRequested bool
 }
 
-// Workbench ports worktree-shell.tsx's canvas, inset, status area and resize
-// boundary. It deliberately requires actual feature slots, not substitute pages.
+// Workbench arranges the canvas, inset and status area around the resize boundary.
 func (t *Theme) Workbench(c *native.Context, state *WorkbenchState, o WorkbenchOptions, slots WorkbenchSlots) {
 	if state == nil || o.Layout == nil || slots.Sidebar == nil || slots.Main == nil || slots.Status == nil {
 		panic("workbench requires layout and retained feature owners")

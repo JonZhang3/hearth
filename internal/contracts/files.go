@@ -95,7 +95,7 @@ type GitDecorationResult struct {
 	DidHitLimit bool                    `json:"didHitLimit"`
 }
 
-// FileReadResult matches the source bounded text/binary classification.
+// FileReadResult carries the bounded text or binary classification.
 type FileReadResult struct {
 	Kind         string  `json:"kind"`
 	RelativePath string  `json:"relativePath"`

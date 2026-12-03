@@ -24,7 +24,7 @@ type AppUpdateError struct {
 	RetryAction *string `json:"retryAction"`
 }
 
-// Action preserves the source's retry ownership and manual-download behavior.
+// Action returns the next available retry or manual-download action.
 func (snapshot AppUpdateSnapshot) Action() string {
 	switch snapshot.Phase {
 	case "available":

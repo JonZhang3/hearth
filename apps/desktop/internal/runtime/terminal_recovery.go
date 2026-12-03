@@ -29,8 +29,7 @@ type terminalRecovery struct {
 	metadata                 terminalRecoveryMetadata
 }
 
-// Read the same pane-keyed record as Electron. Runtime owns the lookup rather
-// than accepting a Provider session ID or a file path from the desktop.
+// Runtime resolves the Provider session from its pane-keyed record.
 func (s *SQLiteStorage) terminalRecovery(ctx context.Context, key terminalKey) (*terminalRecovery, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

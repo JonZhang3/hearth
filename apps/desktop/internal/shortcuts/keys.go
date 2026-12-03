@@ -7,7 +7,7 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// keyInfo names a key for storage (the Electron KeyboardEvent.key spelling,
+// keyInfo names a key for storage (the KeyboardEvent.key spelling,
 // so preferences stay readable), display and native menu accelerators.
 type keyInfo struct {
 	key           ui.Key
@@ -103,7 +103,7 @@ func Recordable(k ui.Key) bool {
 	return ok && k != KeyDigit
 }
 
-// StoredBinding is the persisted form, shared with the Electron preferences.
+// StoredBinding is the persisted shortcut format.
 type StoredBinding struct {
 	Type      string   `json:"type"`
 	Key       string   `json:"key"`

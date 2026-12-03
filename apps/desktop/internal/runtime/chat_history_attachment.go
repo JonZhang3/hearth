@@ -152,6 +152,9 @@ func historyEnvelopePath(prompt string, in c.HistoryFileRequest) string {
 }
 
 func (s *ChatService) historyFiles(ctx context.Context, in c.HistoryFileRequest, list bool) (any, error) {
+	if !list && in.ActivityID != "" {
+		return s.storedToolFile(ctx, in)
+	}
 	if !list && in.MessageID != "" {
 		// Use only inline bytes here. Local path references go through the desktop's
 		// normal Worktree or external-file permission flow after an explicit action.
@@ -448,4 +451,37 @@ func scanCodexFiles(ctx context.Context, r io.Reader, session, cwd string, emit 
 		return nil, nil
 	}
 	return []byte{1}, flush()
+}
+
+// Resolve only a persisted result in the requested Worktree; clients never supply a disk path.
+func (s *ChatService) storedToolFile(ctx context.Context, in c.HistoryFileRequest) (c.HistoryFileContent, error) {
+	var result c.HistoryFileContent
+	worktree, err := s.storage.chatThreadWorktree(ctx, in.ThreadID)
+	if err != nil || worktree != in.WorktreeID {
+		return result, errHistoryFileMissing
+	}
+	var raw []byte
+	s.storage.mu.Lock()
+	err = s.storage.conn.QueryRowContext(ctx, "SELECT snapshot_json FROM chat_activities WHERE thread_id=? AND activity_id=?", in.ThreadID, in.ActivityID).Scan(&raw)
+	s.storage.mu.Unlock()
+	var a c.ChatActivity
+	if err != nil || json.Unmarshal(raw, &a) != nil || a.Tool == nil || in.ResultIndex < 0 || in.ResultIndex >= len(a.Tool.Results) {
+		return result, errHistoryFileMissing
+	}
+	block := a.Tool.Results[in.ResultIndex]
+	if block.Kind != "file" || block.File == nil || block.File.Name != in.Name {
+		return result, errHistoryFileMissing
+	}
+	root, err := s.openChatAttachmentDirectory(in.ThreadID)
+	if err != nil {
+		return result, err
+	}
+	defer root.Close()
+	f, err := openChatAttachment(root, *block.File, c.ChatFileAttachmentLimit)
+	if err != nil {
+		return result, err
+	}
+	defer f.Close()
+	result.Data, err = io.ReadAll(io.LimitReader(f, c.ChatFileAttachmentLimit+1))
+	return result, err
 }

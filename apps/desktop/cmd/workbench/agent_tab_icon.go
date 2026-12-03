@@ -110,7 +110,7 @@ func (s *agentRingState) tick(now time.Time, reduce bool) bool {
 
 type ringPoint struct{ x, y, dx, dy float64 }
 
-// ringPath ports the source's 72 cubic segments and travelling harmonics.
+// ringPath draws 72 cubic segments with travelling harmonics.
 // Its measured arc length supplies SVG pathLength=100 semantics to native dashes.
 // The geometry is authored on a 24-point box and scaled to rect.
 func (s *agentRingState) ringPath(rect n.Rect) (n.Path, float64) {
@@ -140,7 +140,7 @@ func (s *agentRingState) ringPath(rect n.Rect) (n.Path, float64) {
 	length := 0.0
 	const step = tau / 72
 	// Five-point Gaussian quadrature measures each cubic without replacing it
-	// with a polygon; waves retain the source's normalized dash/gap lengths.
+	// with a polygon; waves use normalized dash and gap lengths.
 	nodes := [5]float64{0, -.5384693101056831, .5384693101056831, -.906179845938664, .906179845938664}
 	weights := [5]float64{.5688888888888889, .4786286704993665, .4786286704993665, .2369268850561891, .2369268850561891}
 	for i := 1; i <= 72; i++ {

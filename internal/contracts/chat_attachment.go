@@ -39,6 +39,13 @@ type CodexHistoryImageRead struct {
 	Index      int    `json:"index"`
 }
 
+// ChatToolImageRead identifies a tool result in its owning chat.
+type ChatToolImageRead struct {
+	WorktreeID string `json:"worktreeId"`
+	ThreadID   string `json:"threadId"`
+	ActivityID string `json:"activityId"`
+}
+
 type ChatImageReadInput struct {
 	ThreadID   string         `json:"threadId"`
 	WorktreeID string         `json:"worktreeId,omitempty"`
@@ -81,9 +88,12 @@ type HistoryFileRef struct {
 }
 
 type HistoryFileRequest struct {
-	WorktreeID string `json:"worktreeId"`
-	ThreadID   string `json:"threadId"`
-	MessageID  string `json:"messageId,omitempty"`
+	// ActivityID and ResultIndex address a stored tool attachment in its owning Chat.
+	ActivityID  string `json:"activityId,omitempty"`
+	ResultIndex int    `json:"resultIndex,omitempty"`
+	WorktreeID  string `json:"worktreeId"`
+	ThreadID    string `json:"threadId"`
+	MessageID   string `json:"messageId,omitempty"`
 	HistoryFileRef
 	Occurrence int `json:"occurrence,omitempty"`
 }

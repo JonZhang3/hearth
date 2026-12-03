@@ -15,8 +15,7 @@ import (
 	n "github.com/egoist/mygo/ui"
 )
 
-// tabSwitcherState is the most-recently-used traversal of tab-switcher-state.ts:
-// visits reorder only on real activation, never during a preview.
+// tabSwitcherState traverses tabs by recent use. Only activation changes visit order.
 type tabSwitcherState struct {
 	recent []string
 	// lastWorktree and lastTab are the last recorded visit.
@@ -317,7 +316,7 @@ func (d *desktop) commitTabSwitch(index int) {
 	d.selectWorktreeTab(target.worktreeID, target.tab.TabIdentity().ID)
 }
 
-// tabSwitcherOverlay renders tab-switcher.tsx's listbox. It holds the focus
+// tabSwitcherOverlay renders the listbox. It holds focus
 // so it sees the release of the modifier that opened it.
 func (d *desktop) tabSwitcherOverlay(ctx *n.Context) {
 	s := &d.keymap.switcher

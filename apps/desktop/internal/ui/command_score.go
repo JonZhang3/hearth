@@ -6,7 +6,6 @@ import (
 	"unicode"
 )
 
-// Adapted from cmdk's command-score, retaining the original scoring penalties.
 // MIT License, Copyright (c) 2022 Paco Coursey.
 // Permission is hereby granted, free of charge, to any person obtaining a copy
 // of this software and associated documentation files (the "Software"), to deal

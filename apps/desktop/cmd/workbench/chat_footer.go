@@ -88,7 +88,7 @@ func chatTimelineEntries(snapshot *c.ChatThreadSnapshot) []chatTimelineEntry {
 		if a.EventType == "turn.failed" && recoveredTurns[(chatTimelineEntry{activity: a}).turnID()] {
 			continue
 		}
-		if a.Kind == "approval" || a.EventType == "codex.diff.updated" {
+		if a.IsTurnDiff() {
 			continue
 		}
 		entry := chatTimelineEntry{ordinal: a.Ordinal, activity: a}
@@ -149,7 +149,7 @@ type chatResponseFooter struct {
 	completedAt string
 }
 
-// chatResponseFooters follows the original terminal-response and response-tail
+// chatResponseFooters applies terminal-response and response-tail
 // ownership rules. Trailing tool rows own the footer without changing what is copied.
 func chatResponseFooters(snapshot *c.ChatThreadSnapshot, entries []chatTimelineEntry) map[string]chatResponseFooter {
 	terminal := map[string]string{}
@@ -195,7 +195,7 @@ func chatResponseFooters(snapshot *c.ChatThreadSnapshot, entries []chatTimelineE
 			host = m.ID
 		} else {
 			a := e.activity
-			if a.EventType == "chat.turn.stopped" || a.EventType == c.ChatModelChanged {
+			if a.Kind == "approval" || a.Kind == "tool-phase" || a.Kind == "hook-run" || a.Kind == "hook-feedback" || a.EventType == "chat.turn.stopped" || a.EventType == c.ChatModelChanged {
 				continue
 			}
 			key = turnKey(a.LogicalTurnID, a.TurnID, segment)

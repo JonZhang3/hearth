@@ -276,12 +276,14 @@ func TestOpenCodeComposerPermissionOwnership(t *testing.T) {
 	}
 	for _, tc := range []struct {
 		name, decision, want string
-		auto, fail           bool
+		auto, fail, external bool
 	}{
 		{name: "allow once", decision: "accept", want: "once"},
 		{name: "allow matching", decision: "acceptAlways", want: "always"},
 		{name: "reject", decision: "decline", want: "reject"},
 		{name: "automatic", auto: true},
+		{name: "external reject", decision: "decline", want: "reject", external: true},
+		{name: "external allow matching", decision: "acceptAlways", want: "always", external: true},
 		{name: "failed automatic reply", decision: "accept", want: "once", auto: true, fail: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -300,8 +302,11 @@ func TestOpenCodeComposerPermissionOwnership(t *testing.T) {
 				case "/agent":
 					_, _ = fmt.Fprint(w, "[]")
 				case "/session/owned/command":
-					var input struct{ Command, Arguments string }
-					if err := json.NewDecoder(r.Body).Decode(&input); err != nil || input.Command != "init" || input.Arguments != "repo\n\nFile: README.md" {
+					var input struct {
+						Command, Arguments string
+						Parts              []map[string]string
+					}
+					if err := json.NewDecoder(r.Body).Decode(&input); err != nil || input.Command != "init" || input.Arguments != "repo" || len(input.Parts) != 1 || input.Parts[0]["url"] != openCodeTextFile("chat-context.txt", "File: README.md")["url"] {
 						t.Errorf("wrong native invocation: %+v %v", input, err)
 					}
 					close(submitted)
@@ -317,6 +322,9 @@ func TestOpenCodeComposerPermissionOwnership(t *testing.T) {
 					}
 					for _, owner := range []string{"other", "owned"} {
 						_, _ = fmt.Fprintf(w, "data: {\"type\":\"permission.asked\",\"properties\":{\"sessionID\":%q,\"id\":%q,\"permission\":\"read\",\"patterns\":[\"notes/today.txt\"],\"always\":[\"notes/*\"]}}\n\n", owner, owner)
+					}
+					if tc.external {
+						fmt.Fprintf(w, "data: {\"type\":\"permission.replied\",\"properties\":{\"sessionID\":\"owned\",\"requestID\":\"owned\",\"reply\":%q}}\n\n", tc.want)
 					}
 					_, _ = fmt.Fprint(w, "data: {\"type\":\"session.error\",\"properties\":{\"sessionID\":\"owned\"}}\n\n")
 				case "/permission/owned/reply", "/permission/other/reply":
@@ -389,6 +397,12 @@ func TestOpenCodeComposerPermissionOwnership(t *testing.T) {
 				}
 				if respond("acceptForSession") == nil || len(replies) != 0 {
 					t.Fatal("a session-only choice must not grant broader matching permissions")
+				}
+				if tc.external {
+					if activity.Payload["decision"] != tc.decision || activity.Status != "resolved" || activity.Payload["cancelled"] == true || respond(tc.decision) == nil || len(replies) != 0 {
+						t.Fatalf("external decision lost or actionable twice: %+v", activity)
+					}
+					return
 				}
 				if err := respond(tc.decision); err != nil {
 					t.Fatal(err)
@@ -927,6 +941,27 @@ func TestChatProjectionAndRestartPreserveExecutionOwnership(t *testing.T) {
 	if snapshot.Thread.Status != "running" {
 		t.Fatal("child completion released root execution")
 	}
+	// A final snapshot must correct the displayed tool without losing its earlier
+	// stdin or converting a refusal into a successful execution after reload.
+	for _, event := range []struct{ method, params string }{
+		{"warning", `{"threadId":"native-root","message":"A configuration option is deprecated"}`},
+		{"item/commandExecution/terminalInteraction", `{"threadId":"native-root","turnId":"root-turn","itemId":"cmd","stdin":"q\n"}`},
+		{"item/started", `{"threadId":"native-root","turnId":"root-turn","item":{"type":"commandExecution","id":"cmd","command":"test"}}`},
+		{"item/completed", `{"threadId":"native-root","turnId":"root-turn","item":{"type":"commandExecution","id":"cmd","command":"test","status":"declined"}}`},
+		{"item/started", `{"threadId":"native-root","turnId":"root-turn","item":{"type":"commandExecution","id":"cmd","command":"test"}}`},
+	} {
+		if err := service.projectCodex(execution, "native-root", codex.Message{Method: event.method, Params: json.RawMessage(event.params)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	snapshot, err = storage.ReadChatSnapshot(id, 25, nil)
+	if err != nil || len(snapshot.Activities) != 1 {
+		t.Fatal("duplicate or missing tool", err)
+	}
+	a := snapshot.Activities[0]
+	if a.Tool == nil || a.Status != "declined" || a.Payload["terminalInput"] != "q\n" {
+		t.Fatal("lost terminal input or refusal", a)
+	}
 	// The adapter's event route must never become a persisted native identity.
 	// A restored reply must remain attributable to the Provider that owns it.
 	delta := codex.Message{Method: "item/agentMessage/delta", Params: json.RawMessage(`{"threadId":"local-route","turnId":"root-turn","itemId":"native-reply","delta":"hello"}`)}
@@ -943,6 +978,8 @@ func TestChatProjectionAndRestartPreserveExecutionOwnership(t *testing.T) {
 	}
 	if err = storage.mutateChat(id, func(thread *c.ChatThread, write *chatWrite) error {
 		now := chatNow()
+		// An existing transcript may have saved a diagnostic between real activities.
+		write.Activities = append(write.Activities, c.ChatActivity{ID: "legacy-diagnostic", ThreadID: id, LogicalTurnID: logical, Kind: "warning", EventType: "warning", Status: "done", CreatedAt: now, UpdatedAt: now})
 		write.Activities = append(write.Activities, c.ChatActivity{ID: "pending-crash-approval", ThreadID: id, LogicalTurnID: logical, RequestID: "42", Kind: "approval", Status: "pending", Payload: map[string]any{"turnId": "native-turn"}, CreatedAt: now, UpdatedAt: now})
 		return nil
 	}); err != nil {
@@ -955,7 +992,7 @@ func TestChatProjectionAndRestartPreserveExecutionOwnership(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(snapshot.Activities) != 1 || snapshot.Activities[0].Status != "resolved" {
+	if len(snapshot.Activities) != 2 || snapshot.Activities[1].Status != "resolved" {
 		t.Fatal("crashed approval retained process authority", snapshot.Activities)
 	}
 	if _, err := service.Handle(context.Background(), c.Request{Method: "chat.approval.respond", Params: json.RawMessage(`{"threadId":"` + id + `","requestId":"42","decision":"accept"}`)}); err == nil {

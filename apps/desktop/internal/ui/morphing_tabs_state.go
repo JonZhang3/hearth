@@ -116,7 +116,7 @@ func (s *MorphingTabsState) currentValue() string {
 // Order returns a copy so callbacks cannot corrupt the active drag snapshot.
 func (s *MorphingTabsState) Order() []string { return slices.Clone(s.order) }
 
-// ActiveID resolves a missing controlled value in the same way as the source.
+// ActiveID resolves the active tab for controlled and uncontrolled state.
 // An explicitly selected disabled item stays selected; it is not activatable.
 func (s *MorphingTabsState) ActiveID() string {
 	current := s.currentValue()
@@ -355,7 +355,7 @@ func (s *MorphingTabsState) Cancel() {
 	s.drag = nil
 }
 
-// VisualIndex preserves the source's displacement and external-insertion order.
+// VisualIndex accounts for displaced tabs and external insertions.
 func (s *MorphingTabsState) VisualIndex(index int, insertion *MorphingTabsInsertion) int {
 	visual := index
 	if d := s.drag; d != nil && d.moved && !d.external {

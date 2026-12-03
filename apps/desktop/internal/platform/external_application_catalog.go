@@ -1,6 +1,5 @@
 package platform
 
-// The ordered catalog mirrors apps/desktop/src/main/external-applications.ts.
 // Availability requires a desktop installation; a CLI alone is insufficient.
 type externalApplicationDefinition struct {
 	ID, Label, Category                                    string

@@ -1,8 +1,7 @@
 # Native file ignore matcher
 
 `ignore-7.0.6.js` is the unmodified browser-compatible CommonJS source from
-`packages/runtime/node_modules/ignore/index.js`, the Electron runtime's pinned
-`ignore` dependency. `ignore.LICENSE-MIT` retains its upstream license.
+the pinned `ignore` distribution. `ignore.LICENSE-MIT` retains its upstream license.
 
 The Go runtime executes this library with the existing pure-Go Goja interpreter.
 Only platform metadata and .gitignore strings are provided: there is no Node.js,

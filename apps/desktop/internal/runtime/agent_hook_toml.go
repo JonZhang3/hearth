@@ -120,7 +120,7 @@ type nativeTOMLScan struct {
 	arrayDepth int
 }
 
-// enableNativeCodexHooksFeature follows the source's structural-line scan so a
+// enableNativeCodexHooksFeature scans structural lines so a
 // header-looking line inside an array or multiline value is never modified.
 func enableNativeCodexHooksFeature(content string) string {
 	eol := "\n"

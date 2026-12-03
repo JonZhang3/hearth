@@ -623,28 +623,6 @@ func TestSourceControlMergeConflictOnlyAbortsTheActiveOperation(t *testing.T) {
 	}
 }
 
-func TestSourceTurnEvidenceUsesCapturedDirtyPreimageAndRejectsUnrelatedEdits(t *testing.T) {
-	t.Parallel()
-	ctx, root, git, write := sourceTestRepo(t)
-	write("tracked.txt", "pre-existing local edit\nsecond\n")
-	git("add", "--", "tracked.txt")
-	baseline := captureSourceTurnBaseline(ctx, root.Name())
-	write("tracked.txt", "pre-existing local edit\nprovider edit\n")
-	patch := git("diff", "--", "tracked.txt")
-	frozen := baseline.settle(patch)["tracked.txt"]
-	if frozen.State != "text" || frozen.Original != "pre-existing local edit\nsecond\n" || frozen.Modified != "pre-existing local edit\nprovider edit\n" {
-		t.Fatalf("wrong turn evidence: %#v", frozen)
-	}
-	write("tracked.txt", "different change after the turn\n")
-	if files := baseline.settle(patch); len(files) != 0 {
-		t.Fatalf("unrelated worktree contents were attributed to the turn: %#v", files)
-	}
-	patchOnly := turnPatchFiles(patch)
-	if len(patchOnly) != 1 || patchOnly[0].State != "patch" || !strings.Contains(patchOnly[0].Patch, "+provider edit") {
-		t.Fatalf("provider patch was lost: %#v", patchOnly)
-	}
-}
-
 func TestSourceControlHistoryFilterDoesNotMixCommitsOutsideSelectedRefs(t *testing.T) {
 	t.Parallel()
 	ctx, root, git, write := sourceTestRepo(t)
@@ -667,13 +645,13 @@ func TestSourceControlHistoryFilterDoesNotMixCommitsOutsideSelectedRefs(t *testi
 
 func TestSourceTurnStorageReopensSnapshotsWithoutReadingTheWorktree(t *testing.T) {
 	t.Parallel()
-	ctx, root, _, write := sourceTestRepo(t)
+	ctx, _, git, write := sourceTestRepo(t)
 	write("tracked.txt", "pre-existing draft\n")
-	baseline := captureSourceTurnBaseline(ctx, root.Name())
+	git("add", "--", "tracked.txt")
 	write("tracked.txt", "pre-existing draft\nturn edit\n")
-	files := baseline.captureEnd()
-	if len(files) != 1 || files[0].Original != "pre-existing draft\n" || files[0].Modified != "pre-existing draft\nturn edit\n" {
-		t.Fatalf("turn did not distinguish its change from the draft: %#v", files)
+	files := turnPatchFiles(git("diff", "--", "tracked.txt"))
+	if len(files) != 1 {
+		t.Fatalf("missing turn patch: %#v", files)
 	}
 	path := filepath.Join(t.TempDir(), "hearth.sqlite")
 	storage, err := OpenSQLiteStorage(path)
@@ -703,7 +681,7 @@ func TestSourceTurnStorageReopensSnapshotsWithoutReadingTheWorktree(t *testing.T
 	defer func() { _ = storage.Close() }()
 	src := c.GitDiffSource{ThreadID: "thread", TurnID: new("turn"), Path: "tracked.txt"}
 	got, found, err := storage.readStoredTurnEvidence(ctx, "worktree", src, false)
-	if err != nil || !found || len(got) != 1 || got[0].Original != files[0].Original || got[0].Modified != files[0].Modified {
+	if err != nil || !found || len(got) != 1 || got[0].Patch != files[0].Patch {
 		t.Fatalf("reopened evidence: %#v, %v, %v", got, found, err)
 	}
 	summary, found, err := storage.readStoredTurnEvidence(ctx, "worktree", src, true)
@@ -970,5 +948,50 @@ func TestSourceControlHistoryPaginationCannotContinueWithNewRefs(t *testing.T) {
 	git("commit", "--allow-empty", "-m", "new revision")
 	if _, err := sourceHistory(ctx, root.Name(), in); err == nil {
 		t.Fatal("old pagination cursor silently mixed a new revision")
+	}
+}
+
+// A read or unsuccessful write in the same provider turn must never appear
+// alongside the file whose edit was acknowledged.
+func assertReportedTurnPath(t *testing.T, db *SQLiteStorage, turn, path string) {
+	t.Helper()
+	files, found, err := db.readStoredTurnEvidence(t.Context(), "ws", c.GitDiffSource{ThreadID: "chat", TurnID: &turn}, true)
+	if err != nil || !found || len(files) != 1 || files[0].Path != path || files[0].Additions != nil || files[0].Deletions != nil {
+		t.Fatalf("unexpected turn evidence: %+v, %v", files, err)
+	}
+}
+
+func TestTurnNetDiffSupersedesAcknowledgedEdits(t *testing.T) {
+	e := &chatExecution{turnRoot: t.TempDir(), logicalTurn: "turn", activities: map[string]*c.ChatActivity{}}
+	thread := &c.ChatThread{ID: "chat"}
+	report := func(aggregate bool, files ...c.SourceControlDiff) *chatWrite {
+		t.Helper()
+		w := new(chatWrite)
+		if aggregate {
+			items, err := prepareTurnEvidence(files)
+			if err != nil {
+				t.Fatal(err)
+			}
+			e.recordNetDiff(thread, w, items, chatNow())
+		} else if err := e.recordEditedPaths(thread, w, files, chatNow()); err != nil {
+			t.Fatal(err)
+		}
+		return w
+	}
+	report(false, c.SourceControlDiff{Path: filepath.Join(e.turnRoot, "before")})
+	w := report(false, c.SourceControlDiff{Path: "after", PreviousPath: "before"}, c.SourceControlDiff{Path: "after"}, c.SourceControlDiff{Path: "../outside"})
+	if len(w.Evidence) != 1 || w.Evidence[0].path != "after" {
+		t.Fatalf("wrong rename evidence: %+v", w.Evidence)
+	}
+	w = report(true, c.SourceControlDiff{Path: "net", State: "patch", Patch: "@@ -1 +1 @@\n-old\n+new\n"})
+	if len(w.Evidence) != 1 || w.Evidence[0].path != "net" {
+		t.Fatal("net diff retained intermediate edits")
+	}
+	w = report(true)
+	if w.EvidenceTurnID != "turn" || len(w.Evidence) != 0 || len(w.Activities) != 1 || w.Activities[0].Payload["fileCount"] != 0 {
+		t.Fatal("empty net diff did not withdraw the stored card")
+	}
+	if w = report(false, c.SourceControlDiff{Path: "after"}); w.EvidenceTurnID != "" {
+		t.Fatal("late acknowledgment restored a reverted edit")
 	}
 }

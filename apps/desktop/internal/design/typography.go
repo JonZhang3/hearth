@@ -16,7 +16,7 @@ const (
 	MaxCodeFontSize       = 24
 	DefaultUIFontFamily   = "ui-sans-serif, system-ui, sans-serif"
 	DefaultCodeFontFamily = `ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace`
-	// DefaultTerminalFontFamily follows Electron's TERMINAL_FONT_FAMILY,
+	// DefaultTerminalFontFamily includes fixed-width families,
 	// including Nerd Font and CJK fallbacks for shell output.
 	DefaultTerminalFontFamily = `"SF Mono", Menlo, Monaco, "Cascadia Mono", Consolas, "DejaVu Sans Mono", "Liberation Mono", "MesloLGS Nerd Font", "JetBrainsMono Nerd Font", "Hack Nerd Font", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "Noto Sans Mono CJK SC", monospace`
 )
@@ -28,7 +28,7 @@ type Typography struct {
 	UIFamilies, CodeFamilies []string
 }
 
-// DefaultTypography preserves the original application's platform font stacks.
+// DefaultTypography sets the default font stacks for each platform.
 func DefaultTypography() Typography {
 	return Typography{UISize: DefaultUIFontSize, CodeSize: DefaultCodeFontSize}
 }

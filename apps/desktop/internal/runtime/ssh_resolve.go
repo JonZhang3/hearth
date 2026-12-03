@@ -14,7 +14,7 @@ import (
 	c "github.com/JonZhang3/hearth/internal/contracts"
 )
 
-// FindSystemSSH follows the original system-path-first search without a shell.
+// FindSystemSSH searches the system PATH first without starting a shell.
 func FindSystemSSH() string {
 	candidates := []string{"/usr/bin/ssh", "/usr/local/bin/ssh"}
 	name := "ssh"

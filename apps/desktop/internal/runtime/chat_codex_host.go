@@ -211,6 +211,12 @@ func (service *ChatService) startCodexHost(ctx context.Context, key codexHostKey
 	go func() {
 		// Account-wide events, such as rate limits, have no thread.
 		for message := range h.host.Global() {
+			if len(message.ID) > 0 && message.Method != "" {
+				replyCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				_ = client.Respond(replyCtx, message.ID, nil, &codex.RPCError{Code: -32601, Message: "Unsupported Hearth global request: " + message.Method})
+				cancel()
+				continue
+			}
 			if message.Method == "account/rateLimits/updated" && service.usage != nil {
 				service.usage.ingestCodexLimits(launch.usageConfig, launch.usageAccount, message.Params)
 			}

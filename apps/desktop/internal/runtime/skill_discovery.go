@@ -249,8 +249,8 @@ func discoverCodexSkills(ctx context.Context, cfg c.ProviderInstanceConfig, home
 	return result, nil
 }
 
-// Pi's read-only command catalog is backed by the same resource loader as the
-// Electron bridge. Its sourceInfo supplies the file and package provenance.
+// Pi's read-only command catalog uses the resource loader's sourceInfo for
+// file and package provenance.
 func discoverPiSkills(parent context.Context, cfg c.ProviderInstanceConfig, home string, env map[string]string, project bool) ([]discoveredSkill, error) {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()

@@ -191,6 +191,7 @@ func (m *chatMinimapState) cancelQuestionJump() {
 }
 
 func (view *chatView) leaveChatHistory() {
+	view.reading.Release()
 	view.minimap.cancelQuestionJump()
 	view.minimap.window = nil
 }

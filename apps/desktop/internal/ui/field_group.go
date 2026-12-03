@@ -15,7 +15,7 @@ func (t *Theme) FieldGroup(c *native.Context) native.Element {
 }
 
 // Field groups controls and their descriptions. Horizontal fields align centrally;
-// callers can override AlignItems for the source's top-aligned compound fields.
+// callers can override AlignItems for top-aligned compound fields.
 func (t *Theme) Field(c *native.Context, o FieldLayoutOptions) native.Element {
 	var e native.Element
 	if o.Horizontal {

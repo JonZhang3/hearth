@@ -36,9 +36,9 @@ New managed checkouts live in `~/hearth-dev/work`. Release builds use
 
 Codex and Claude Code keep the hook registration in their own settings and
 run `hearth-agent-session-codex.sh` and `hearth-agent-session-claude.sh` from
-Hearth's `agent-hooks/`, matching the Electron filenames. OpenCode and Pi load the Hearth
-plugin and extension through their respective Provider directories, as in
-Electron. The desktop Runtime and SSH Relay share the Desktop v1 database
+Hearth's `agent-hooks/`. OpenCode and Pi load the Hearth plugin and extension
+through their respective Provider directories. The desktop Runtime and SSH
+Relay share the Desktop v1 database
 schema. The Relay keeps its own `hearth.sqlite` and `operations.sqlite` under
 `~/.hearth/remote` on the target host. For pre-release test data from an
 earlier build, set the old data directory aside or use a fresh data root.

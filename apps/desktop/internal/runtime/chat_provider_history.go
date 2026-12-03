@@ -21,6 +21,8 @@ type historySession struct {
 }
 
 type historyTranscript struct {
+	turnDiffs           map[string][]c.SourceControlDiff
+	editedFiles         map[string]map[string]bool
 	worktreePath        string
 	session             historySession
 	messages            []c.ChatMessage

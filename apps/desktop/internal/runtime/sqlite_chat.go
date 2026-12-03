@@ -556,6 +556,9 @@ func (s *SQLiteStorage) readChatPageRows(result *c.ChatThreadSnapshot, lower, up
 		return err
 	}
 	query := `SELECT snapshot_json,created_at FROM chat_activities WHERE thread_id=? AND ` + ordinal + `>=? AND ` + ordinal + `<?`
+	// Older versions saved generic Codex warnings as turn activities. Exclude
+	// those records before applying the page limit so history cursors stay valid.
+	query += ` AND NOT (json_extract(snapshot_json,'$.kind') IS 'warning' AND json_extract(snapshot_json,'$.eventType') IS 'warning')`
 	if activity != nil {
 		if activity.id == "" {
 			query += ` AND ` + ordinal + `<?`
@@ -580,10 +583,55 @@ func (s *SQLiteStorage) readChatPageRows(result *c.ChatThreadSnapshot, lower, up
 		if err := json.Unmarshal([]byte(raw), &item); err != nil {
 			return err
 		}
+		if item.Kind == "tool" && isCodexPhaseTool(item.Payload) {
+			item.Kind, item.Phase, item.Tool, item.ToolCallID = "tool-phase", codexPhaseMarker(item.Payload), nil, ""
+		}
+		if item.Kind == "tool" && (item.Payload["type"] == "hookRun" || item.Payload["type"] == "hookPrompt") {
+			decodeCodexHook(&item, item.Payload)
+		}
+		// Older snapshots persisted the native refusal inside a successful completion.
+		if item.Tool == nil && item.Kind == "tool" && item.Status == "done" && item.Payload["status"] == "declined" && (item.Payload["type"] == "commandExecution" || item.Payload["type"] == "fileChange") {
+			item.Status = string(c.ChatToolDeclined)
+		}
 		result.Activities = append(result.Activities, item)
 		lastCreated = created
 		return nil
 	})
+	// Older provider snapshots have raw input and a name but no typed actions.
+	// Use the provider recorded on that turn, including when a chat switched models.
+	var turnProviders map[string]string
+	for i := range result.Activities {
+		a := &result.Activities[i]
+		if a.Tool != nil || a.Kind != "tool" || (a.Payload["toolName"] == nil && a.Payload["type"] != "tool") {
+			continue
+		}
+		if turnProviders == nil {
+			turnProviders = map[string]string{}
+			for _, m := range result.Messages {
+				var ref struct{ Provider string }
+				if len(m.NativeRefs) > 0 && json.Unmarshal(m.NativeRefs, &ref) == nil && ref.Provider != "" {
+					turnProviders[m.TurnID] = ref.Provider
+					if m.LogicalTurnID != "" {
+						turnProviders[m.LogicalTurnID] = ref.Provider
+					}
+				}
+			}
+		}
+		name := chatProviderString(a.Payload, "toolName", "command")
+		if name == "" {
+			name = a.Title
+		}
+		provider := turnProviders[a.TurnID]
+		if provider == "" {
+			provider = turnProviders[a.LogicalTurnID]
+		}
+		a.Tool = setProviderToolAction(a.Payload, provider, name, a.Payload["input"])
+		a.Tool.Terminal = a.Status != "running" && a.Status != "pending" && a.Status != "unknown"
+		a.Payload["toolName"] = name
+		if a.Payload["type"] == "tool" && a.Payload["command"] == name {
+			delete(a.Payload, "command")
+		}
+	}
 	slices.Reverse(result.Activities)
 	return err
 }

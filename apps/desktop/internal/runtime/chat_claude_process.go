@@ -2,9 +2,11 @@ package runtime
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"path/filepath"
 
 	c "github.com/JonZhang3/hearth/internal/contracts"
@@ -18,6 +20,8 @@ type claudeProcess struct {
 	*lineProcess
 
 	// Owned by whichever turn or idle reader currently holds the process.
+	service   *ChatService
+	threadID  string
 	init      map[string]any // the initialize response, including the command catalog
 	sessionID string
 	model     string
@@ -46,6 +50,8 @@ func claudeLaunchEnvironment(env map[string]string) {
 	env["CLAUDE_CODE_ENTRYPOINT"] = "hearth"
 	env["CLAUDE_CODE_ENABLE_TODO_TOOLS"] = "1"
 	env["CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS"] = "1"
+	env["CLAUDE_CODE_EMIT_USER_PROMPT_SUBMIT_HOOK_EVENTS"] = "1"
+	env["CLAUDE_CODE_EMIT_STOP_HOOK_EVENTS"] = "1"
 }
 
 // claudeSessionFile finds the transcript Claude keeps for a session.
@@ -122,6 +128,13 @@ func (service *ChatService) startClaudeProcess(ctx context.Context, thread c.Cha
 		return nil, err
 	}
 	args := append(append([]string{}, launch.arguments...), "--print", "--verbose", "--input-format", "stream-json", "--output-format", "stream-json", "--include-partial-messages", "--permission-prompt-tool", "stdio", "--permission-mode", mode, "--model", model)
+	// Older installations accept the scoped hook environment switches. Request
+	// the full lifecycle stream on CLI versions verified to support the flag.
+	if !thread.IsSideChat() && service.registry != nil {
+		if snap := service.registry.Snapshot(config.InstanceID); snap != nil && snap.Version != nil && compareMaintenanceVersions(*snap.Version, "2.1.334") >= 0 {
+			args = append(args, "--include-hook-events")
+		}
+	}
 	if thread.IsSideChat() {
 		args = append(args, "--restricted", "--strict-mcp-config", "--disable-slash-commands", "--settings", `{"disableAllHooks":true}`, "--tools", "Read,Glob,Grep", "--disallowedTools", "Write,Edit,NotebookEdit,Bash,PowerShell,Agent,Task,Workflow,Skill,EnterPlanMode,ExitPlanMode,EnterWorktree,ExitWorktree,ScheduleWakeup")
 	}
@@ -133,7 +146,7 @@ func (service *ChatService) startClaudeProcess(ctx context.Context, thread c.Cha
 	if err != nil {
 		return nil, err
 	}
-	p := &claudeProcess{lineProcess: base, model: model, mode: mode}
+	p := &claudeProcess{service: service, threadID: thread.ID, lineProcess: base, model: model, mode: mode}
 	response, err := p.control(ctx, map[string]any{"subtype": "initialize"})
 	if err != nil {
 		p.close()
@@ -168,7 +181,13 @@ func (p *claudeProcess) control(ctx context.Context, request map[string]any) (ma
 				return nil, errors.New("Claude Code disconnected")
 			}
 			var event map[string]any
-			if json.Unmarshal(line, &event) != nil || chatProviderString(event, "type") != "control_response" {
+			if json.Unmarshal(line, &event) != nil {
+				continue
+			}
+			if err := p.background(event); err != nil {
+				return nil, err
+			}
+			if chatProviderString(event, "type") != "control_response" {
 				continue
 			}
 			response := chatProviderObject(event, "response")
@@ -209,4 +228,58 @@ func (p *claudeProcess) configure(ctx context.Context, model, mode string) error
 		p.mode = mode
 	}
 	return nil
+}
+
+// The pool hands the stream to exactly one reader. Completions can arrive while
+// idle, during a control exchange, or while the next user turn is running.
+func (p *claudeProcess) background(event map[string]any) error {
+	status := claudeBackgroundStatus(event)
+	task := chatProviderString(event, "task_id")
+	if status == "" || task == "" || p.sessionID == "" || event["session_id"] != p.sessionID {
+		return nil
+	}
+	err := p.service.storage.mutateChat(p.threadID, func(_ *c.ChatThread, w *chatWrite) error {
+		var raw string
+		err := p.service.storage.conn.QueryRowContext(context.Background(), `SELECT snapshot_json FROM chat_activities WHERE thread_id=? AND json_extract(snapshot_json,'$.payload.backgroundTaskId')=? AND json_extract(snapshot_json,'$.payload.backgroundSession')=? AND json_extract(snapshot_json,'$.payload.backgroundStatus')='running'`, p.threadID, task, p.sessionID).Scan(&raw)
+		if err != nil {
+			return err
+		}
+		var a c.ChatActivity
+		if err = json.Unmarshal([]byte(raw), &a); err != nil {
+			return err
+		}
+		if a.Tool == nil || event["tool_use_id"] != nil && event["tool_use_id"] != a.ToolCallID {
+			return sql.ErrNoRows
+		}
+		settleClaudeBackground(&a, status, chatProviderString(event, "summary"))
+		w.Activities = append(w.Activities, a)
+		return nil
+	})
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err == nil {
+		_, err = p.service.publish(p.threadID)
+	}
+	return err
+}
+
+func (p *claudeProcess) idle(stop <-chan struct{}, activity func()) {
+	for {
+		select {
+		case <-stop:
+			return
+		case line, ok := <-p.lines:
+			if !ok {
+				return
+			}
+			var event map[string]any
+			if json.Unmarshal(line, &event) == nil {
+				if err := p.background(event); err != nil {
+					log.Printf("Claude background completion could not be recorded: %v", err)
+				}
+			}
+			activity()
+		}
+	}
 }

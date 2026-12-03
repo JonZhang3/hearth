@@ -158,6 +158,13 @@ func (client *Client) RespondChatApproval(ctx context.Context, id, request, deci
 	}{id, request, decision}, &result)
 	return &result, err
 }
+
+// DecideChatQuestions releases one live question without aborting the entire turn.
+func (client *Client) DecideChatQuestions(ctx context.Context, id, request, decision string) (*c.ChatThreadSnapshot, error) {
+	var result c.ChatThreadSnapshot
+	err := client.Request(ctx, "chat.userInput.respond", map[string]string{"threadId": id, "requestId": request, "decision": decision}, &result)
+	return &result, err
+}
 func (client *Client) RespondChatQuestions(ctx context.Context, id, request string, answers map[string][]string, details any) (*c.ChatThreadSnapshot, error) {
 	var result c.ChatThreadSnapshot
 	err := client.Request(ctx, "chat.userInput.respond", struct {

@@ -1006,7 +1006,7 @@ func (d *desktop) chatModePicker(ctx *n.Context, view *chatView, compact bool) {
 	name, _ := tr.ChatPermissionLabel(mode)
 	if !compact {
 		// The full-width Composer uses the shared ghost Select. Its icon-only
-		// MorphPopover is reserved for the source's <620px compact layout.
+		// MorphPopover is used below 620 DIP.
 		state.permissionOpen = false
 		options := make([]u.SelectOption, 0, len(modes))
 		for _, option := range modes {

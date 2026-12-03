@@ -6,7 +6,7 @@ type NotificationPermission struct {
 	Authoritative               bool
 }
 
-// Presentation matches the source permission notice, including hidden policy.
+// Presentation includes permission status and notice visibility.
 func (p NotificationPermission) Presentation(timing string) string {
 	if timing == "never" {
 		return "hidden"

@@ -581,7 +581,7 @@ func (d *desktop) providerAccountReveal(ctx *n.Context, email string, revealed *
 	return button
 }
 
-// Match Electron's redaction so the blurred layer only receives substitute text.
+// Redact the account identifier before sending substitute text to the blurred layer.
 func redactProviderAccount(value string) string {
 	const alphabet = "abcdefghjkmnpqrstuvwxyz23456789"
 	state := uint32(0x811c9dc5)

@@ -32,8 +32,7 @@ type powerClock struct {
 	after func(time.Duration, func()) func()
 }
 
-// PowerService follows the original host's policy, persistence ordering and
-// retry ownership. All transitions and OS resources are serialized here.
+// PowerService serializes preference changes, retries and OS resource ownership.
 type PowerService struct {
 	mu                   sync.Mutex
 	preferences          c.PowerPreferences

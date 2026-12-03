@@ -362,18 +362,19 @@ func (p *chatProviderTurn) claudeAgent(event map[string]any, aliases map[string]
 			}
 			continue
 		}
-		body := chatProviderString(part, "text", "thinking")
+		stream, body := claudeTextBlock(part)
 		if body == "" {
 			continue
 		}
-		id := chatProviderString(msg, "id")
+		// Claude may deliver individual blocks of one message in separate envelopes.
+		id := chatProviderString(event, "uuid")
 		if id == "" {
-			id = chatProviderString(event, "uuid")
+			id = chatProviderString(msg, "id")
 		}
 		if id == "" {
 			continue
 		}
-		if err := p.service.projectAgent(p.execution, "claude", providerAgentUpdate{id: parent, messageID: fmt.Sprintf("%s:%d", id, i), role: typ, body: body}); err != nil {
+		if err := p.service.projectAgent(p.execution, "claude", providerAgentUpdate{id: parent, messageID: fmt.Sprintf("%s:%d", id, i), role: typ, body: body, stream: stream}); err != nil {
 			return err
 		}
 	}

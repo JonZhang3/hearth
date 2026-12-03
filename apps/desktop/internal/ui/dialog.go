@@ -233,7 +233,7 @@ func (t *Theme) DialogClose(c *native.Context, open *bool, dialog DialogOptions,
 	return e
 }
 
-// DialogHeader follows the source's zero-minimum column so long paths can wrap.
+// DialogHeader allows its column to shrink so long paths can wrap.
 func (t *Theme) DialogHeader(c *native.Context) native.Element {
 	return native.Column(c).MinWidth(0).Gap(8)
 }

@@ -245,7 +245,7 @@ func (s *SQLiteStorage) writeHistoryProjectionsLocked(ctx context.Context, bindi
 			raw, err = json.Marshal(value)
 		case *c.ChatActivity:
 			value.ThreadID, value.ID = binding.threadID, id
-			raw, err = marshalChatActivity(*value)
+			raw, err = s.marshalToolActivity(*value)
 		}
 		if err != nil {
 			return err
@@ -287,6 +287,28 @@ func (s *SQLiteStorage) writeHistoryProjectionsLocked(ctx context.Context, bindi
 			}
 		}
 		if err := write("message", m.ItemID, m.TurnID, m.CreatedAt, m.UpdatedAt, &m); err != nil {
+			return err
+		}
+	}
+	for turn, paths := range history.editedFiles {
+		files := make([]c.SourceControlDiff, 0, len(paths))
+		for path := range paths {
+			files = append(files, c.SourceControlDiff{Path: path, State: "missing"})
+		}
+		evidence, err := prepareTurnEvidence(files)
+		if err != nil {
+			return err
+		}
+		if err = s.replaceTurnEvidenceLocked(binding.threadID, turn, evidence); err != nil {
+			return err
+		}
+	}
+	for turn, files := range history.turnDiffs {
+		evidence, err := prepareTurnEvidence(files)
+		if err != nil {
+			return err
+		}
+		if err = s.replaceTurnEvidenceLocked(binding.threadID, turn, evidence); err != nil {
 			return err
 		}
 	}
@@ -335,6 +357,42 @@ func (s *SQLiteStorage) refreshDormantHistory(id string, history historyTranscri
 				m.Document = json.RawMessage(*prior)
 			}
 		}
+		if history.session.ProviderKind == "codex" {
+			for i := range history.activities {
+				activity := &history.activities[i]
+				path := chatProviderString(activity.Payload, "savedPath")
+				if path == "" || activity.Tool == nil || activity.Tool.Action != "generate-image" {
+					continue
+				}
+				fallback := slices.IndexFunc(activity.Tool.Results, func(b c.ChatToolResult) bool { return b.Kind == "image-file" && b.URI == path })
+				if fallback < 0 {
+					continue
+				}
+				activityID := uuid.NewSHA1(namespace, []byte("activity\x00"+activity.TurnID+"\x00"+activity.ItemID)).String()
+				var raw []byte
+				err := s.conn.QueryRowContext(ctx, `SELECT snapshot_json FROM chat_activities WHERE thread_id=? AND activity_id=?`, binding.threadID, activityID).Scan(&raw)
+				if errors.Is(err, sql.ErrNoRows) {
+					continue
+				}
+				if err != nil {
+					return err
+				}
+				var prior c.ChatActivity
+				if err = json.Unmarshal(raw, &prior); err != nil {
+					return err
+				}
+				if prior.Tool == nil || prior.Tool.Action != "generate-image" || chatProviderString(prior.Payload, "savedPath") != path {
+					continue
+				}
+				for _, b := range prior.Tool.Results {
+					if b.Kind == "image" && b.Image != nil {
+						activity.Tool.Results[fallback] = b
+						break
+					}
+				}
+			}
+		}
+
 		for kind, query := range map[string]string{
 			"message":  `DELETE FROM chat_messages WHERE thread_id=? AND message_id IN (SELECT projection_id FROM provider_history_items WHERE provider_instance_id=? AND provider_account_id=? AND native_session_id=? AND projection_kind=?)`,
 			"activity": `DELETE FROM chat_activities WHERE thread_id=? AND activity_id IN (SELECT projection_id FROM provider_history_items WHERE provider_instance_id=? AND provider_account_id=? AND native_session_id=? AND projection_kind=?)`,

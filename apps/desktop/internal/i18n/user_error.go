@@ -12,7 +12,6 @@ type userErrorRule struct {
 	key     string
 }
 
-// These ordered presentation rules mirror renderer/user-error-message.ts.
 var simulatorRules = []userErrorRule{
 	{regexp.MustCompile(`\b(?:device_gone|device_not_ready|stale_attachment)\b`), "userErrors.simulatorDisconnected"},
 	{regexp.MustCompile(`\bdevice_in_use\b`), "userErrors.simulatorInUse"},

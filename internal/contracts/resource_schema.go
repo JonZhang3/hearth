@@ -105,7 +105,7 @@ func (o *schemaObject) tabBase(kind string, ready bool) WorktreeTabBase {
 }
 
 // ParseFileDiskBaseline retains the exact conditional-write identity. Unknown
-// fields are stripped, matching the source discriminated union.
+// fields outside the selected variant are stripped.
 func ParseFileDiskBaseline(data []byte) (*FileDiskBaseline, error) {
 	o := readSchemaObject(data)
 	b := &FileDiskBaseline{Kind: o.oneOf("kind", "existing", "missing")}

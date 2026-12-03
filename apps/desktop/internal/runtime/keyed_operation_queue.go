@@ -4,7 +4,7 @@ import "sync"
 
 // KeyedOperationQueue preserves admission order per owner. Failed operations
 // release the next waiter; unrelated Projects never share a serial queue.
-// The operation itself owns cancellation, matching the original promise queue.
+// The operation itself owns cancellation.
 type KeyedOperationQueue struct {
 	mu    sync.Mutex
 	tails map[string]chan struct{}

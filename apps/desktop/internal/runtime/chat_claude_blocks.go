@@ -1,0 +1,335 @@
+package runtime
+
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+
+	c "github.com/JonZhang3/hearth/internal/contracts"
+)
+
+// Claude can emit one assistant envelope per completed block, sharing a message ID.
+// The envelope UUID identifies a replay; the stream index identifies its delta buffer.
+type claudeBlockCursor struct {
+	next   map[string]int
+	starts map[string][]int
+	seen   map[string]int
+}
+
+func (b *claudeBlockCursor) snapshot(message, envelope string, count int) int {
+	if b.next == nil {
+		b.next = map[string]int{}
+		b.seen = map[string]int{}
+	}
+	if envelope != "" {
+		if first, ok := b.seen[envelope]; ok {
+			return first
+		}
+	}
+	first := b.next[message]
+	if count > 1 {
+		first = 0
+	} else if indices := b.starts[message]; len(indices) > 0 {
+		first = indices[0]
+	}
+	if indices := b.starts[message]; len(indices) >= count {
+		b.starts[message] = indices[count:]
+	}
+	b.next[message] = max(b.next[message], first+count)
+	if envelope != "" {
+		b.seen[envelope] = first
+	}
+	return first
+}
+
+func claudeTextBlock(block map[string]any) (string, string) {
+	switch block["type"] {
+	case "text":
+		return "agentMessage", chatProviderString(block, "text")
+	case "thinking":
+		return "reasoning", chatProviderString(block, "thinking")
+	}
+	return "", ""
+}
+
+func claudeResultMetadata(event map[string]any, blocks []map[string]any) map[string]any {
+	count := 0
+	for _, block := range blocks {
+		if block["type"] == "tool_result" {
+			count++
+		}
+	}
+	if count != 1 {
+		return nil
+	}
+	if value := chatProviderObject(event, "tool_use_result"); value != nil {
+		return value
+	}
+	return chatProviderObject(event, "toolUseResult")
+}
+
+func claudeResultStatus(block, metadata map[string]any) string {
+	if metadata["interrupted"] == true {
+		return "interrupted"
+	}
+	if block["is_error"] == true {
+		return "failed"
+	}
+	return "done"
+}
+
+func claudeResultBlocks(content any) []c.ChatToolResult {
+	var results []c.ChatToolResult
+	for _, block := range historyBlocks(content) {
+		var result c.ChatToolResult
+		switch block["type"] {
+		case "text":
+			result.Kind, result.Text = "text", chatProviderString(block, "text")
+		case "image":
+			src := chatProviderObject(block, "source")
+			result.Kind, result.URI = "image", chatProviderString(src, "data", "url")
+		case "tool_reference":
+			result.Kind, result.Text = "text", chatProviderString(block, "tool_name")
+		case "resource_link":
+			result.Kind, result.URI, result.Text = "link", chatProviderString(block, "uri"), chatProviderString(block, "name")
+		default:
+			data, err := json.Marshal(privateChatPayload(block))
+			if err == nil {
+				result.Kind, result.Text = "json", string(data)
+			}
+		}
+		if result.Text != "" || result.URI != "" {
+			results = append(results, result)
+		}
+	}
+	return results
+}
+
+// Only result metadata belonging to this call can supply its patch and exit status.
+func applyClaudeResult(a *c.ChatActivity, content any, metadata map[string]any) {
+	if a.Tool == nil {
+		return
+	}
+	a.Tool.Results = claudeResultBlocks(content)
+	if a.Title == "WebSearch" {
+		for _, group := range historyRows(metadata["results"]) {
+			for _, entry := range historyRows(accountObject(group)["content"]) {
+				record := accountObject(entry)
+				if url := chatProviderString(record, "url"); strings.HasPrefix(url, "https://") || strings.HasPrefix(url, "http://") {
+					a.Tool.Results = append(a.Tool.Results, c.ChatToolResult{Kind: "link", URI: url, Text: chatProviderString(record, "title")})
+				}
+			}
+		}
+	}
+	if a.Tool.Action == "agent" {
+		if id := chatProviderString(metadata, "agentId"); id != "" {
+			a.Payload["agentId"] = id
+			a.Tool.Results = append(a.Tool.Results, c.ChatToolResult{Kind: "agent", URI: a.ToolCallID, Text: id})
+		}
+	}
+	if len(a.Tool.Results) > 0 && a.Tool.Action != "run" {
+		// Typed blocks own the output, including its relative position to images.
+		a.Detail = ""
+		delete(a.Payload, "result")
+	}
+	if a.Tool.Action == "run" {
+		if task := chatProviderString(metadata, "backgroundTaskId"); task != "" && a.Status == "done" {
+			a.Payload["backgroundTaskId"] = task
+			a.Payload["backgroundStatus"] = "running"
+			a.Status = "running"
+			a.Tool.Terminal = false
+		}
+		if code, ok := metadata["exitCode"].(float64); ok {
+			a.Payload["exitCode"] = code
+		}
+		var streams []string
+		for _, k := range []string{"stdout", "stderr"} {
+			if s := chatProviderString(metadata, k); s != "" {
+				streams = append(streams, s)
+			}
+		}
+		if len(streams) > 0 {
+			a.Detail = strings.Join(streams, "\n")
+		}
+	}
+	if a.Tool.Action != "edit" || a.Status != "done" {
+		return
+	}
+	path := chatProviderString(metadata, "filePath")
+	if path == "" {
+		path = chatProviderString(chatProviderObject(a.Payload, "input"), "file_path", "notebook_path")
+	}
+	if path == "" {
+		return
+	}
+	var diff strings.Builder
+	for _, raw := range historyRows(metadata["structuredPatch"]) {
+		h := accountObject(raw)
+		old, ok1 := h["oldStart"].(float64)
+		nOld, ok2 := h["oldLines"].(float64)
+		start, ok3 := h["newStart"].(float64)
+		nNew, ok4 := h["newLines"].(float64)
+		if !ok1 || !ok2 || !ok3 || !ok4 {
+			continue
+		}
+		fmt.Fprintf(&diff, "@@ -%d,%d +%d,%d @@\n", int(old), int(nOld), int(start), int(nNew))
+		for _, raw := range historyRows(h["lines"]) {
+			if line, ok := raw.(string); ok {
+				diff.WriteString(line)
+				diff.WriteByte('\n')
+			}
+		}
+	}
+	a.Tool.Changes = []c.ChatToolChange{{Path: path, Diff: diff.String()}}
+}
+
+func claudeGroupSummary(event map[string]any) *c.ChatToolGroupSummary {
+	title := chatProviderString(event, "summary")
+	if title == "" {
+		return nil
+	}
+	var ids []string
+	seen := map[string]bool{}
+	calls := event["preceding_tool_use_ids"]
+	if calls == nil {
+		calls = event["precedingToolUseIds"]
+	}
+	for _, raw := range historyRows(calls) {
+		id, ok := raw.(string)
+		if !ok || id == "" || seen[id] {
+			return nil
+		}
+		ids = append(ids, id)
+		seen[id] = true
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	return &c.ChatToolGroupSummary{Title: title, CallIDs: ids}
+}
+
+// Claude reports shell launch and job completion separately, sometimes in different turns.
+func claudeBackgroundStatus(event map[string]any) string {
+	if event["type"] != "system" || event["subtype"] != "task_notification" || event["parent_tool_use_id"] != nil || event["owned_by_subagent"] == true {
+		return ""
+	}
+	switch event["status"] {
+	case "completed":
+		return "done"
+	case "failed":
+		return "failed"
+	case "stopped":
+		return "interrupted"
+	}
+	return ""
+}
+
+func settleClaudeBackground(a *c.ChatActivity, status, summary string) {
+	a.Status = status
+	a.Tool.Terminal = true
+	a.Payload["backgroundStatus"] = status
+	a.UpdatedAt = chatNow()
+	if summary != "" {
+		a.Detail = summary
+	}
+}
+
+// Only native hook feedback or a blocking decision is visible. Raw hook stdout
+// can contain diagnostics and internal instructions.
+func claudeNotice(event map[string]any) *c.ChatActivity {
+	if event["type"] != "rate_limit_event" && event["type"] != "attachment" && !(event["type"] == "system" && event["subtype"] == "hook_response") {
+		return nil
+	}
+	id := chatProviderString(event, "uuid", "hook_id")
+	if id == "" {
+		return nil
+	}
+	a := &c.ChatActivity{ItemID: id, Payload: map[string]any{}, Status: "done"}
+	if event["type"] == "rate_limit_event" {
+		info := chatProviderObject(event, "rate_limit_info")
+		if info["status"] != "rejected" || info["unifiedRateLimitFallbackAvailable"] == true || info["isUsingOverage"] == true {
+			return nil
+		}
+		a.Kind = "warning"
+		a.Payload["reason"] = "rate-limit"
+		return a
+	}
+	var text, hook string
+	blocked := false
+	if event["type"] == "system" && event["subtype"] == "hook_response" {
+		hook = chatProviderString(event, "hook_event")
+		var body struct {
+			Decision, Reason, SystemMessage string
+			HookSpecificOutput              struct{ PermissionDecision, PermissionDecisionReason string }
+		}
+		_ = json.Unmarshal([]byte(chatProviderString(event, "stdout")), &body)
+		blocked = body.Decision == "block" || body.HookSpecificOutput.PermissionDecision == "deny" || event["exit_code"] == float64(2)
+		text = body.SystemMessage
+		if blocked {
+			text = body.Reason
+			if text == "" {
+				text = body.HookSpecificOutput.PermissionDecisionReason
+			}
+			if text == "" {
+				text = chatProviderString(event, "stderr")
+			}
+		}
+	} else if event["type"] == "attachment" {
+		item := chatProviderObject(event, "attachment")
+		hook = chatProviderString(item, "hookEvent")
+		switch item["type"] {
+		case "hook_blocking_error":
+			blocked = true
+			text = chatProviderString(item, "blockingError", "stderr", "content")
+			if text == "" {
+				text = chatProviderString(chatProviderObject(item, "blockingError"), "blockingError", "message")
+			}
+		case "hook_system_message":
+			text = chatProviderString(item, "content", "message")
+		default:
+			return nil
+		}
+	}
+	if text == "" && !blocked {
+		return nil
+	}
+	switch hook {
+	case "Stop":
+		hook = "stop"
+	case "UserPromptSubmit":
+		hook = "userPromptSubmit"
+	}
+	status := "completed"
+	if blocked {
+		status = "blocked"
+	}
+	a.Kind = "hook-run"
+	a.Hook = &c.ChatHookRun{ID: id, Event: hook, Status: status, StatusMessage: text, Entries: []c.ChatHookEntry{{Kind: "feedback", Text: text}}}
+	return a
+}
+
+func claudeApprovalCommand(request, input map[string]any) string {
+	name := chatProviderString(request, "tool_name")
+	switch name {
+	case "Bash", "PowerShell":
+		if command := chatProviderString(input, "command"); command != "" {
+			return command
+		}
+	}
+	return name
+}
+
+// The native result can include the whole original document. Only the fields
+// used to render this invocation cross the projection boundary.
+func claudeToolMetadata(native map[string]any) map[string]any {
+	var result map[string]any
+	for _, key := range []string{"filePath", "structuredPatch", "stdout", "stderr", "exitCode", "backgroundTaskId", "agentId", "results"} {
+		if v := native[key]; v != nil {
+			if result == nil {
+				result = map[string]any{}
+			}
+			result[key] = v
+		}
+	}
+	return result
+}

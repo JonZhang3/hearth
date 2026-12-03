@@ -26,7 +26,7 @@ type ToggleGroupOptions struct {
 	OnValueChange func([]string)
 }
 
-// ToggleGroupSingle maps the source's type="single", including its empty value.
+// ToggleGroupSingle supports a single selection or an empty value.
 func (t *Theme) ToggleGroupSingle(c *n.Context, value *string, items []ToggleGroupItem, o ToggleGroupOptions) n.Element {
 	values := []string{}
 	if *value != "" {

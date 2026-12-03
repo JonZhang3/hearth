@@ -53,7 +53,7 @@ type CommandOptions struct {
 	Filter                             func(value, query string, keywords []string) float64
 }
 
-// Command supplies cmdk's input/list ownership: arrows move the active option
+// Command lets the arrow keys move the active option
 // while focus, text selection, composition and undo stay with the search input.
 func (t *Theme) Command(ctx *n.Context, state *CommandState, query *string, items []CommandItem, o CommandOptions) string {
 	chosen := ""

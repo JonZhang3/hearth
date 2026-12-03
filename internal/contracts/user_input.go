@@ -33,6 +33,8 @@ type ChatQuestion struct {
 	AllowCustom bool              `json:"allowCustom"`
 	Secret      bool              `json:"secret"`
 	Multiline   bool              `json:"multiline"`
+	ExactText   bool              `json:"exactText,omitempty"`
+	Placeholder string            `json:"placeholder,omitempty"`
 	Prefill     string            `json:"prefill,omitempty"`
 }
 

@@ -164,7 +164,7 @@ func (d *desktop) settingsPage(ctx *n.Context) {
 	rows := d.settingRows()
 	rows = append(rows, d.providerSettingsSearchRows()...)
 	rows = append(rows, d.skillSearchRows()...)
-	// Page-level entries of settings-search-items.ts that have no row of their own.
+	// Search entries for settings pages without a dedicated row.
 	rows = append(rows,
 		settingRow{id: "mcp-overview", section: "mcp", label: "MCP", description: d.tr.SettingsMcpDescription(), keywords: []string{"mcp", "model context protocol", "stdio", "http", "Codex", "Claude", "OpenCode", "Pi"}, searchOnly: true},
 		settingRow{id: "plugins-overview", section: "plugins", label: tr.SettingsSectionsPlugins(), description: tr.SettingsPluginsDescription(), keywords: []string{"plugin", "simplify", "code-simplifier"}, searchOnly: true},
@@ -475,7 +475,6 @@ type settingsDestination struct {
 	label    func(i18n.Translator) string
 }
 
-// Keep the groups in the order of the Electron settings sidebar.
 var settingsNavigation = []struct {
 	label        func(i18n.Translator) string
 	destinations []settingsDestination

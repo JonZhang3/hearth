@@ -20,7 +20,7 @@ func signalTerminalProcess(_ context.Context, term *terminal.Terminal, name stri
 }
 
 // ConPTY has no Unix foreground process group. A descendant of the shell
-// requires confirmation, matching the Electron Runtime on Windows.
+// requires confirmation.
 func inspectTerminalProcess(ctx context.Context, pid int) (string, bool) {
 	if pid <= 0 {
 		return "", false

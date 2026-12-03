@@ -146,7 +146,7 @@ func (t *Tokens) Easing(name string) ui.Easing {
 	panic("unsupported Hearth easing: " + v)
 }
 
-// Animation uses the original timing curve; MyGo handles OS reduced-motion preferences.
+// Animation resolves theme timing tokens. MyGo handles OS reduced-motion preferences.
 func (t *Tokens) Animation(duration, easing string) ui.Animation {
 	return ui.Animation{Duration: t.Duration(duration), Ease: t.Easing(easing)}
 }

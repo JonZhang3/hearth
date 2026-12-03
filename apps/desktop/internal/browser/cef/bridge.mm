@@ -540,8 +540,7 @@ bool RouteGuestShortcut(NSEvent* event) {
   if (event.type != NSEventTypeKeyDown || views.empty() || guest_shortcuts.empty()) return false;
   int flags = GuestFlags(event.modifierFlags);
   if (!(flags & (1 | 2 | 8))) return false;
-  // The layout's character without modifiers keeps bindings logical, as
-  // Electron's KeyboardEvent.key matching does.
+  // Use the layout's character without modifiers to match shortcuts.
   NSString* plain = [event charactersByApplyingModifiers:0].lowercaseString;
   unichar character = plain.length == 1 ? [plain characterAtIndex:0] : 0;
   const GuestShortcut* match = nullptr;

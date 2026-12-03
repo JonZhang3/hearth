@@ -53,6 +53,18 @@ func (s *ChatService) readCodexHistoryPart(ctx context.Context, in c.CodexHistor
 	if err != nil {
 		return nil, err
 	}
+	visited := false
+	data, err := s.visitOwnedRollout(ctx, origin, worktree.Path, func(r io.Reader) ([]byte, error) {
+		visited = true
+		return readRolloutPart(ctx, r, origin.Session, worktree.Path, message.TurnID, strings.TrimSuffix(message.ItemID, "/images"), message.Content, selectPart)
+	})
+	if !visited && errors.Is(err, errCodexImageMissing) {
+		return nil, &missingCodexRollout{prompt: message.Content}
+	}
+	return data, err
+}
+
+func (s *ChatService) visitOwnedRollout(ctx context.Context, origin codexRolloutOrigin, cwd string, visit func(io.Reader) ([]byte, error)) ([]byte, error) {
 	config, err := s.registry.Config(origin.Instance)
 	if err != nil {
 		return nil, err
@@ -64,7 +76,7 @@ func (s *ChatService) readCodexHistoryPart(ctx context.Context, in c.CodexHistor
 	if origin.Account != "" {
 		account = &origin.Account
 	}
-	env, home, err := s.historyEnvironment(*config, account, worktree.Path)
+	env, home, err := s.historyEnvironment(*config, account, cwd)
 	if err != nil {
 		return nil, err
 	}
@@ -74,15 +86,7 @@ func (s *ChatService) readCodexHistoryPart(ctx context.Context, in c.CodexHistor
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
-	visited := false
-	data, err := visitCodexRollout(ctx, codexHome(env, home), origin.Session, func(r io.Reader) ([]byte, error) {
-		visited = true
-		return readRolloutPart(ctx, r, origin.Session, worktree.Path, message.TurnID, strings.TrimSuffix(message.ItemID, "/images"), message.Content, selectPart)
-	})
-	if !visited && errors.Is(err, errCodexImageMissing) {
-		return nil, &missingCodexRollout{prompt: message.Content}
-	}
-	return data, err
+	return visitCodexRollout(ctx, codexHome(env, home), origin.Session, visit)
 }
 
 // Forks retain the original Provider binding even if the parent Chat is deleted.
@@ -330,4 +334,115 @@ func readRolloutPart(ctx context.Context, r io.Reader, session, cwd, turn, item,
 		return selectPart(legacy), nil
 	}
 	return nil, nil
+}
+
+// Read recorded tool output, never the external path supplied by a transcript.
+func (s *ChatService) readCodexToolImage(ctx context.Context, in c.ChatToolImageRead) ([]byte, error) {
+	worktree, err := s.historyWorktree(in.WorktreeID)
+	if err != nil {
+		return nil, err
+	}
+	var turn, item string
+	var origin codexRolloutOrigin
+	s.storage.mu.Lock()
+	err = s.storage.conn.QueryRowContext(ctx, `SELECT COALESCE(NULLIF(json_extract(a.snapshot_json,'$.nativeTurnId'),''),json_extract(a.snapshot_json,'$.turnId')),json_extract(a.snapshot_json,'$.itemId'),
+	COALESCE(NULLIF(json_extract(p.snapshot_json,'$.nativeSessionId'),''),
+ CASE WHEN json_extract(p.snapshot_json,'$.resumeCursor.provider')='codex' THEN NULLIF(json_extract(p.snapshot_json,'$.resumeCursor.threadId'),'') END),
+ json_extract(p.snapshot_json,'$.providerInstanceId'), coalesce(json_extract(p.snapshot_json,'$.providerAccountId'),'')
+	FROM chat_activities a JOIN chat_threads t USING(thread_id) JOIN provider_sessions p USING(thread_id)
+	WHERE a.activity_id=? AND t.thread_id=? AND t.worktree_id=? AND json_extract(p.snapshot_json,'$.provider')='codex'`, in.ActivityID, in.ThreadID, in.WorktreeID).Scan(&turn, &item, &origin.Session, &origin.Instance, &origin.Account)
+	s.storage.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	return s.visitOwnedRollout(ctx, origin, worktree.Path, func(r io.Reader) ([]byte, error) {
+		return readRolloutToolImage(ctx, r, origin.Session, worktree.Path, turn, item)
+	})
+}
+
+// Nested tool events identify the image view while the enclosing call owns its
+// output. Only accept a single image from an unambiguous call in the same turn.
+func readRolloutToolImage(ctx context.Context, r io.Reader, session, cwd, turn, item string) ([]byte, error) {
+	scan := bufio.NewScanner(r)
+	scan.Buffer(make([]byte, 64*1024), c.MaxRPCFrameBytes)
+	owner, active := false, false
+	pending := map[string]bool{}
+	var call string
+	var matched bool
+	var views int
+	for scan.Scan() {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		var ev struct {
+			Type    string
+			Payload struct {
+				Type, ID, Cwd string
+				Turn          string `json:"turn_id"`
+				Thread        string `json:"thread_id"`
+				Call          string `json:"call_id"`
+				Item          struct{ Type, ID string }
+				Output        json.RawMessage
+			}
+		}
+		if json.Unmarshal(scan.Bytes(), &ev) != nil {
+			continue
+		}
+		p := ev.Payload
+		switch ev.Type {
+		case "session_meta":
+			clear(pending)
+			call = ""
+			owner = p.ID == session && sameHistoryPath(p.Cwd, cwd)
+			active = false
+		case "turn_context", "event_msg":
+			if !owner {
+				continue
+			}
+			if ev.Type == "turn_context" || p.Type == "task_started" {
+				if active && p.Turn != turn {
+					return nil, nil
+				}
+				if !active {
+					clear(pending)
+					call = ""
+				}
+				active = p.Turn == turn
+			}
+			if active && p.Type == "item_completed" && p.Turn == turn && (p.Thread == "" || p.Thread == session) && strings.EqualFold(p.Item.Type, "imageView") {
+				views++
+				matched = matched || p.Item.ID == item
+			}
+		case "response_item":
+			if !owner || !active {
+				continue
+			}
+			switch p.Type {
+			case "function_call", "custom_tool_call":
+				pending[p.Call] = true
+				call, matched, views = p.Call, false, 0
+				if len(pending) != 1 {
+					call = ""
+				}
+			case "function_call_output", "custom_tool_call_output":
+				delete(pending, p.Call)
+				if call != "" && p.Call == call && matched && views == 1 {
+					var parts []codexRolloutPart
+					if json.Unmarshal(p.Output, &parts) == nil {
+						var images []codexRolloutPart
+						for _, part := range parts {
+							if part["type"] == "input_image" || part["type"] == "image" {
+								images = append(images, part)
+							}
+						}
+						if len(images) == 1 {
+							return imageFromRolloutParts(images, 0), nil
+						}
+					}
+				}
+				call, matched, views = "", false, 0
+			}
+		}
+	}
+	return nil, scan.Err()
 }

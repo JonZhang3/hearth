@@ -7,15 +7,16 @@ import (
 
 // AgentDisclosureState retains the subtree and its measured natural height across reversals.
 type AgentDisclosureState struct {
-	measured float32
-	initial  bool
-	opened   bool
+	measured    float32
+	initialized bool
+	naturalOpen bool
+	opened      bool
 }
 
 type AgentDisclosureFrame struct{ Height, Opacity, Y float32 }
 
 // AgentDisclosureOptions preserves caller height, transition and frame subscriptions.
-// A nil OpenHeight measures natural content, corresponding to the source's auto.
+// A nil OpenHeight measures the natural content height.
 type AgentDisclosureOptions struct {
 	OpenHeight *float32
 	Transition *n.Animation
@@ -47,17 +48,29 @@ func (t *Theme) AgentDisclosureWithOptions(ctx *n.Context, state *AgentDisclosur
 			height = *o.OpenHeight
 		}
 	}
-	// The source has initial=false; its first measured open frame is immediately expanded.
-	if !state.initial {
+	// A remounted open panel must participate in layout before its first measurement.
+	if !state.initialized {
+		state.initialized = true
+		state.naturalOpen = open
 		root.Jump("height", height)
 		root.Jump("opacity", opacity)
 		root.Jump("y", y)
-		if state.measured > 0 || o.LazyMount && !open {
-			state.initial = true
+	}
+	if !open {
+		state.naturalOpen = false
+	}
+	frame := AgentDisclosureFrame{Opacity: root.AnimateTo("opacity", opacity, animation)}
+	if state.naturalOpen && o.OpenHeight == nil {
+		// Keep the next collapse seeded at the latest measured height.
+		frame.Height = root.Jump("height", height)
+	} else {
+		frame.Height = root.AnimateTo("height", height, animation)
+		root.Height(frame.Height)
+		if open && height > 0 && frame.Height == height {
+			state.naturalOpen = true
 		}
 	}
-	frame := AgentDisclosureFrame{Height: root.AnimateTo("height", height, animation), Opacity: root.AnimateTo("opacity", opacity, animation)}
-	root.Height(frame.Height).Opacity(frame.Opacity)
+	root.Opacity(frame.Opacity)
 	if !ctx.Preferences().ReduceMotion {
 		frame.Y = root.AnimateTo("y", y, animation)
 		root.Translate(0, frame.Y)

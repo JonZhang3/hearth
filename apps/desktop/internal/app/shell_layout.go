@@ -4,7 +4,6 @@ import "math"
 
 // ShellLayout keeps the user's preferred width separate from the width available
 // in this window. A temporary window resize must not overwrite that preference.
-// Source: features/shell/shell-state.ts and worktree-shell.tsx.
 type ShellLayout struct {
 	Open   bool
 	Width  float32
@@ -40,7 +39,7 @@ type ShellWidths struct {
 	Sidebar, Tools, MaxSidebar, MaxTools float32
 }
 
-// Resolve preserves the source's minimum working content and both resize limits.
+// Resolve applies the minimum content width and both resize limits.
 func (s *ShellLayout) Resolve(container float32, toolsVisible bool, toolsWidth float32) ShellWidths {
 	padding := float32(8)
 	if !s.Open {

@@ -16,9 +16,8 @@ type TerminalNotificationTransition struct {
 	StatusSequence                                 int64
 }
 
-// TerminalNotificationTracker mirrors the original terminal.sessionChanged
-// rule: a new status sequence that enters done, waiting-input or
-// waiting-permission notifies once; snapshots and replays only seed state.
+// TerminalNotificationTracker notifies once when a new status sequence enters
+// done, waiting-input or waiting-permission. Snapshots and replays only seed state.
 type TerminalNotificationTracker struct {
 	latest map[string]TerminalNotificationTransition
 }

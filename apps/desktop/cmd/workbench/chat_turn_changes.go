@@ -13,16 +13,19 @@ import (
 	n "github.com/egoist/mygo/ui"
 )
 
+const chatEmptyTurnDiff = "empty"
+
 type chatTurnChangesState struct {
-	revision        string
-	files           []*c.SourceControlChange
-	rows            []sourceFileRow
-	folders         map[string]bool
-	closed, partial bool
-	total           c.SourceControlLineStats
-	directoryStats  map[string]c.SourceControlLineStats
-	list            n.ListState
-	retryAfter      time.Time
+	request           uint64
+	revision          string
+	files             []*c.SourceControlChange
+	rows              []sourceFileRow
+	folders           map[string]bool
+	expanded, partial bool
+	total             c.SourceControlLineStats
+	directoryStats    map[string]c.SourceControlLineStats
+	list              n.ListState
+	retryAfter        time.Time
 }
 
 func (s *chatTurnChangesState) project() {
@@ -33,7 +36,7 @@ func (s *chatTurnChangesState) project() {
 func (d *desktop) chatTurnChanges(ctx *n.Context, view *chatView, turn, revision string) {
 	thread := view.snapshot.Thread
 	// A host-run Chat reads its turn evidence through the Worktree's Relay.
-	if thread.IsSideChat() || view.snapshot.Execution.TranscriptOnly() {
+	if revision == chatEmptyTurnDiff || view.snapshot.Execution.TranscriptOnly() {
 		return
 	}
 	if view.turnChanges == nil {
@@ -41,11 +44,12 @@ func (d *desktop) chatTurnChanges(ctx *n.Context, view *chatView, turn, revision
 	}
 	state := view.turnChanges[turn]
 	if state == nil || state.revision != revision || !state.retryAfter.IsZero() && ctx.Now().After(state.retryAfter) {
-		next := &chatTurnChangesState{revision: revision, folders: map[string]bool{}}
-		if state != nil {
-			next.closed, next.folders = state.closed, state.folders
+		if state == nil {
+			state = &chatTurnChangesState{folders: map[string]bool{}}
 		}
-		state = next
+		state.revision, state.retryAfter = revision, time.Time{}
+		state.request++
+		next, request := state, state.request
 		view.turnChanges[turn] = state
 		go func() {
 			call, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -59,18 +63,16 @@ func (d *desktop) chatTurnChanges(ctx *n.Context, view *chatView, turn, revision
 				files, total, directories = chatChangeTreeData(summaries[0].Files)
 			}
 			mygo.RunOnMain(func() {
-				if d.chat.views[thread.ID] != view || view.turnChanges[turn] != next {
+				if d.chat.views[thread.ID] != view || view.turnChanges[turn] != next || next.request != request {
 					return
 				}
 				if err != nil {
 					next.retryAfter = time.Now().Add(5 * time.Second)
 					return
 				}
-				if len(files) == 0 {
-					return
-				}
+
 				next.files, next.total, next.directoryStats = files, total, directories
-				next.partial = summaries[0].State != "ready"
+				next.partial = len(summaries) == 1 && summaries[0].State != "ready"
 				next.project()
 				d.window.Invalidate()
 			})
@@ -82,14 +84,18 @@ func (d *desktop) chatTurnChanges(ctx *n.Context, view *chatView, turn, revision
 	open := func(path string, all bool) {
 		d.sourceOpenDiffWithExpansion(thread.WorktreeID, c.GitDiffSource{Kind: "chat-activity", ThreadID: thread.ID, TurnID: &turn, ActivityID: "turn:" + turn, Path: path}, all)
 	}
-	d.renderChatTurnChanges(ctx.Key("changes:"+turn), state, open)
+	d.renderChatTurnChanges(ctx.Key("changes:"+turn), state, view, open)
 }
 
 func chatChangeTreeData(diffs []c.SourceControlDiff) ([]*c.SourceControlChange, c.SourceControlLineStats, map[string]c.SourceControlLineStats) {
 	files := make([]*c.SourceControlChange, 0, len(diffs))
 	var total c.SourceControlLineStats
 	directories := map[string]c.SourceControlLineStats{}
+	complete := true
 	for _, file := range diffs {
+		if file.Additions == nil || file.Deletions == nil {
+			complete = false
+		}
 		files = append(files, &c.SourceControlChange{Path: file.Path, Status: file.State, Additions: file.Additions, Deletions: file.Deletions})
 		if file.Additions != nil {
 			total.Additions += *file.Additions
@@ -97,6 +103,9 @@ func chatChangeTreeData(diffs []c.SourceControlDiff) ([]*c.SourceControlChange, 
 		if file.Deletions != nil {
 			total.Deletions += *file.Deletions
 		}
+	}
+	if !complete {
+		total = c.SourceControlLineStats{}
 	}
 	// A directory count is exact only if every descendant has that count.
 	for _, row := range projectSourceFiles(files, true, func(string) bool { return false }) {
@@ -128,96 +137,146 @@ func chatChangeTreeData(diffs []c.SourceControlDiff) ([]*c.SourceControlChange, 
 	return files, total, directories
 }
 
-func (d *desktop) renderChatTurnChanges(ctx *n.Context, state *chatTurnChangesState, open func(string, bool)) {
+func (d *desktop) renderChatTurnChanges(ctx *n.Context, state *chatTurnChangesState, view *chatView, open func(string, bool)) {
 	t, tr := d.theme, d.tr
-	n.Column(ctx).FillWidth().Margin(12, 0).Clip().Radius(u.Radius2XL).Border(1, t.Tokens.Color("edge")).Background(t.Tokens.Color("background")).Role(n.RoleRegion).Label(tr.DiffViewerTurn()).Children(func() {
-		n.Row(ctx).FillWidth().MinHeight(40).Wrap().AlignItems(n.Center).Justify(n.SpaceBetween).Gap(4).Padding(6, 12).Background(t.Tokens.Color("sunken")).Children(func() {
-			toggle := d.theme.ButtonBase(ctx, false).Label(tr.DiffViewerTurn()).Expanded(!state.closed).Grow(1).MinWidth(0).MinHeight(28).Wrap().AlignContent(n.Center).Gap(12).AlignItems(n.Center).Justify(n.Start).FocusRing(true).FocusRingColor(t.Tokens.Color("ring"))
-			toggle.Children(func() {
-				d.sourceRowChevron(ctx, !state.closed, 14)
-				n.Text(ctx, tr.DiffViewerTurnFiles(len(state.files))).FontWeight(500).FontFeatures("tnum")
-				d.chatChangeStats(ctx, state.total)
+	const previewRows = 3
+	const rowHeight = 32
+	const maxTreeHeight = 320
+
+	card := n.Column(ctx).FillWidth().MinWidth(0).Margin(12, 0).Clip().Radius(u.Radius2XL).Border(1, t.Tokens.Color("edge")).Background(t.Tokens.Color("background")).Role(n.RoleRegion).Label(tr.DiffViewerTurn())
+	width := card.LayoutBounds().W
+	compact := width < 460
+	rows := state.rows // Folder toggles may replace the projection during this build.
+	hasMore := len(rows) > previewRows
+	expanded := state.expanded && hasMore
+	card.Children(func() {
+		var header n.Element
+		n.Row(ctx).FillWidth().MinWidth(0).MinHeight(40).AlignItems(n.Center).Gap(4).Padding(6, 8).Background(t.Tokens.Color("sunken")).Children(func() {
+			header = n.Column(ctx.Key("summary")).Grow(1).MinWidth(0).Gap(2)
+			header.Children(func() {
+				n.Row(ctx).FillWidth().MinWidth(0).AlignItems(n.Center).Gap(6).Children(func() {
+					n.Text(ctx, tr.DiffViewerTurnFiles(len(state.files))).SingleLine().MinWidth(0).FontWeight(500).FontFeatures("tnum")
+					d.chatChangeStats(ctx, state.total)
+				})
 				if state.partial {
-					n.Text(ctx, tr.DiffViewerPartialTurn()).FontSize(t.CaptionFontSize()).TextColor(t.Tokens.Color("muted-foreground"))
+					n.Text(ctx, tr.DiffViewerPartialTurn()).SingleLine().MinWidth(0).FontSize(t.CaptionFontSize()).TextColor(t.Tokens.Color("muted-foreground"))
 				}
 			})
-			if toggle.Clicked() {
-				state.closed = !state.closed
-			}
-			n.Row(ctx).AlignItems(n.Center).Gap(4).Shrink(0).Children(func() {
-				if len(state.directoryStats) > 0 {
-					label, icon := tr.DiffViewerCollapseFolders(), "UnfoldLessIcon"
+			view.reading.Mark(header, false)
+			if state.expanded && len(state.directoryStats) > 0 {
+				label, icon := tr.DiffViewerCollapseFolders(), "UnfoldLessIcon"
+				if len(state.folders) > 0 {
+					label, icon = tr.DiffViewerExpandFolders(), "UnfoldMoreIcon"
+				}
+				if d.sourceIcon(ctx, label, icon, false).Clicked() {
+					view.holdChatTitle(header)
 					if len(state.folders) > 0 {
-						label, icon = tr.DiffViewerExpandFolders(), "UnfoldMoreIcon"
-					}
-					if d.sourceIcon(ctx, label, icon, false).Clicked() {
-						if len(state.folders) > 0 {
-							clear(state.folders)
-						} else {
-							for path := range state.directoryStats {
-								state.folders[path] = true
-							}
+						clear(state.folders)
+					} else {
+						for path := range state.directoryStats {
+							state.folders[path] = true
 						}
-						state.project()
 					}
+					state.project()
 				}
-				if t.Button(ctx, u.ButtonOptions{Label: tr.DiffViewerOpenTurnDiff(), Variant: u.ButtonOutline, Size: "sm"}).Clicked() {
-					open(state.files[0].Path, true)
-				}
-			})
+			}
+			var diff n.Element
+			if compact {
+				diff = d.sourceIcon(ctx, tr.DiffViewerOpenTurnDiff(), "FolderViewIcon", false)
+			} else {
+				diff = t.Button(ctx, u.ButtonOptions{Label: tr.DiffViewerOpenTurnDiff(), Variant: u.ButtonOutline, Size: "sm"})
+			}
+			if diff.Clicked() {
+				open(state.files[0].Path, true)
+			}
 		})
-		if state.closed {
-			return
+		n.Column(ctx).FillWidth().MinWidth(0).BorderWidth(1, 0, 0, 0).BorderColor(t.Tokens.Color("edge")).Children(func() {
+			if expanded {
+				n.List(ctx.Key("full-tree"), &state.list, len(rows)).FillWidth().Padding(6).Height(min(maxTreeHeight, 12+float32(len(rows))*rowHeight)).ItemKey(func(i int) any { return rows[i].path }).Rows(func(r n.ListRow) {
+					d.chatChangeFileRow(r.Context, state, view, rows[r.Index], compact, open)
+				})
+			} else {
+				// The preview has no scroll owner. Wheel and trackpad input reach the timeline directly.
+				n.Column(ctx.Key("preview")).FillWidth().MinHeight(12 + rowHeight).Padding(6).Children(func() {
+					for _, row := range rows[:min(previewRows, len(rows))] {
+						d.chatChangeFileRow(ctx.Key(row.path), state, view, row, compact, open)
+					}
+				})
+			}
+		})
+		if hasMore || state.expanded {
+			label := tr.ChatSideViewMore()
+			if state.expanded {
+				label = tr.ChatShowLess()
+			}
+			more := t.Button(ctx.Key("toggle-preview"), u.ButtonOptions{Label: label, Variant: u.ButtonGhost, Size: "sm"}).FillWidth().Expanded(state.expanded)
+			if more.Clicked() {
+				view.holdChatTitle(header)
+				state.expanded = !state.expanded
+				if !state.expanded {
+					state.list.ScrollTo(0, n.Start)
+				}
+			}
 		}
-		n.Column(ctx).FillWidth().BorderWidth(1, 0, 0, 0).BorderColor(t.Tokens.Color("edge")).Children(func() {
-			n.List(ctx, &state.list, len(state.rows)).FillWidth().Padding(6).Height(min(320, 12+float32(len(state.rows))*32)).ItemKey(func(i int) any { return state.rows[i].path }).Rows(func(r n.ListRow) {
-				row, rc := state.rows[r.Index], r.Context
-				button := t.Button(rc, u.ButtonOptions{Label: row.path, Variant: u.ButtonGhost, Children: func() {
-					color := t.Tokens.Color("foreground")
-					if row.file == nil {
-						color = t.Tokens.Color("muted-foreground")
-						d.sourceRowChevron(rc, row.expanded, 14)
-						n.Icon(rc, icons.Get("Folder01Icon", false)).Size(16, 16).Shrink(0).TextColor(color)
-					} else {
-						if len(state.directoryStats) > 0 {
-							n.Box(rc).Size(14, 14).Shrink(0)
-						}
-						n.Box(rc).Size(16, 16).Shrink(0).Children(func() { fileicons.Draw(rc, row.path, t.Tokens.Dark) })
-					}
-					n.Text(rc, row.label).Grow(1).MinWidth(0).SingleLine().FontWeight(400).TextColor(color)
-					stats := state.directoryStats[row.path]
-					if file := row.file; file != nil {
-						if file.Status == "missing" {
-							n.Text(rc, tr.DiffViewerUnavailable()).SingleLine().FontSize(t.CaptionFontSize()).TextColor(t.Tokens.Color("muted-foreground"))
-							return
-						}
-						if file.Additions != nil {
-							stats.Additions = *file.Additions
-						}
-						if file.Deletions != nil {
-							stats.Deletions = *file.Deletions
-						}
-					}
-					d.chatChangeStats(rc, stats)
-				}}).FillWidth().Height(32).Radius(u.RadiusMD).Gap(8).Padding(4, 8).PaddingStart(float32(8 + (row.depth-1)*14)).Justify(n.Start)
-				if row.file == nil {
-					button.Expanded(row.expanded)
-				}
-				if button.Clicked() {
-					if row.file != nil {
-						open(row.path, false)
-					} else {
-						if row.expanded {
-							state.folders[row.path] = true
-						} else {
-							delete(state.folders, row.path)
-						}
-						state.project()
-					}
-				}
-			})
-		})
 	})
+}
+
+func (d *desktop) chatChangeFileRow(rc *n.Context, state *chatTurnChangesState, view *chatView, row sourceFileRow, compact bool, open func(string, bool)) {
+	t, tr := d.theme, d.tr
+	indent := float32(8 + (row.depth-1)*14)
+	if compact {
+		indent = float32(4 + min(3, max(0, row.depth-1))*8)
+	}
+	button := t.Button(rc, u.ButtonOptions{Label: row.path, Variant: u.ButtonGhost, Children: func() {
+		color := t.Tokens.Color("foreground")
+		if row.file == nil {
+			color = t.Tokens.Color("muted-foreground")
+			d.sourceRowChevron(rc, row.expanded, 14)
+			n.Icon(rc, icons.Get("Folder01Icon", false)).Size(16, 16).Shrink(0).TextColor(color)
+		} else {
+			if len(state.directoryStats) > 0 {
+				n.Box(rc).Size(14, 14).Shrink(0)
+			}
+			n.Box(rc).Size(16, 16).Shrink(0).Children(func() { fileicons.Draw(rc, row.path, t.Tokens.Dark) })
+		}
+		name := n.Text(rc, row.label).Grow(1).MinWidth(0).SingleLine().FontWeight(400).TextColor(color)
+		t.TooltipIfTruncated(rc, name, name, row.path)
+		stats := state.directoryStats[row.path]
+		if file := row.file; file != nil {
+			if file.Status == "missing" {
+				if compact {
+					icon := n.Icon(rc, icons.Get("UnavailableIcon", false)).Size(14, 14).Shrink(0).Label(tr.DiffViewerUnavailable()).TextColor(t.Tokens.Color("muted-foreground"))
+					t.Tooltip(rc, icon, tr.DiffViewerUnavailable())
+				} else {
+					n.Text(rc, tr.DiffViewerUnavailable()).SingleLine().FontSize(t.CaptionFontSize()).TextColor(t.Tokens.Color("muted-foreground"))
+				}
+				return
+			}
+			if file.Additions != nil {
+				stats.Additions = *file.Additions
+			}
+			if file.Deletions != nil {
+				stats.Deletions = *file.Deletions
+			}
+		}
+		d.chatChangeStats(rc, stats)
+	}}).FillWidth().Height(32).Radius(u.RadiusMD).Gap(8).Padding(4, 8).PaddingStart(indent).Justify(n.Start)
+	if row.file == nil {
+		button.Expanded(row.expanded)
+	}
+	if button.Clicked() {
+		if row.file != nil {
+			open(row.path, false)
+		} else {
+			view.holdChatTitle(button)
+			if row.expanded {
+				state.folders[row.path] = true
+			} else {
+				delete(state.folders, row.path)
+			}
+			state.project()
+		}
+	}
 }
 
 func (d *desktop) chatChangeStats(ctx *n.Context, stats c.SourceControlLineStats) {

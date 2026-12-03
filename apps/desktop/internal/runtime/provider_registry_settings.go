@@ -101,7 +101,7 @@ func (state *ProviderRegistryState) listSettings(allowInactive bool) ([]c.Provid
 	return entries, nil
 }
 
-// HandleList exposes the original provider.list envelope without resolving
+// HandleList returns the provider.list envelope without resolving
 // secret values or instantiating an adapter merely to serve a settings read.
 func (state *ProviderRegistryState) HandleList(_ context.Context, request c.Request) (any, error) {
 	if request.Method != "provider.list" {

@@ -6,7 +6,7 @@ import (
 	c "github.com/JonZhang3/hearth/internal/contracts"
 )
 
-// SidebarPreferencesAPI mirrors the original preload surface. Its context belongs
+// SidebarPreferencesAPI handles Sidebar persistence. Its context belongs
 // to the application Runtime, not the mounted Sidebar: unmount must not cancel a
 // persistence operation that was already accepted.
 type SidebarPreferencesAPI interface {
@@ -17,7 +17,7 @@ type SidebarPreferencesAPI interface {
 	OnRuntimeRestart(func()) func()
 }
 
-// SidebarPreferencesController executes the original provider's async flow.
+// SidebarPreferencesController coordinates asynchronous reads and writes.
 // Public methods and callbacks run on one UI dispatcher. Dispatch must enqueue
 // work onto that owner; API operations run off the UI thread. Changed requests a
 // render, while reportError receives the original translation key.

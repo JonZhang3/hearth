@@ -124,27 +124,124 @@ func (s *ChatThreadSnapshot) HasConversationActivity() bool {
 	return false
 }
 
-type ChatActivity struct {
-	ID            string          `json:"id"`
-	ThreadID      string          `json:"threadId"`
-	TurnID        string          `json:"turnId,omitempty"`
-	LogicalTurnID string          `json:"logicalTurnId,omitempty"`
-	ItemID        string          `json:"itemId,omitempty"`
-	RequestID     string          `json:"requestId,omitempty"`
-	ToolCallID    string          `json:"toolCallId,omitempty"`
-	Ordinal       int             `json:"ordinal"`
-	Kind          string          `json:"kind"`
-	EventType     string          `json:"eventType"`
-	Status        string          `json:"status"`
-	Title         string          `json:"title"`
-	Detail        string          `json:"detail,omitempty"`
-	Payload       map[string]any  `json:"payload"`
-	Interaction   json.RawMessage `json:"interaction,omitempty"`
-	AnswerDetails json.RawMessage `json:"answerDetails,omitempty"`
-	Steps         json.RawMessage `json:"steps,omitempty"`
-	CreatedAt     string          `json:"createdAt"`
-	UpdatedAt     string          `json:"updatedAt"`
+// ChatToolAction and ChatToolResultKind describe display semantics shared by providers.
+type ChatToolAction string
+type ChatToolResultKind string
+type ChatToolStatus string
+
+const (
+	ChatToolRunning     ChatToolStatus = "running"
+	ChatToolDone        ChatToolStatus = "done"
+	ChatToolFailed      ChatToolStatus = "failed"
+	ChatToolDeclined    ChatToolStatus = "declined"
+	ChatToolInterrupted ChatToolStatus = "interrupted"
+)
+
+// ChatPermissionRequest describes the scope shown before a provider grant.
+type ChatPermissionRequest struct {
+	Directory  string          `json:"directory,omitempty"`
+	Network    json.RawMessage `json:"network,omitempty"`
+	FileSystem json.RawMessage `json:"fileSystem,omitempty"`
 }
+
+// ChatCommandAction describes a provider's best-effort interpretation of a command.
+type ChatCommandAction struct {
+	Type    string `json:"type"`
+	Command string `json:"command,omitempty"`
+	Path    string `json:"path,omitempty"`
+	Name    string `json:"name,omitempty"`
+	Query   string `json:"query,omitempty"`
+}
+
+// ChatToolChange is the current patch to one file within a single invocation.
+type ChatToolChange struct {
+	PreviousPath string `json:"previousPath,omitempty"`
+	Path         string `json:"path"`
+	Diff         string `json:"diff,omitempty"`
+}
+
+// ChatToolPresentation is the provider-neutral presentation of a tool invocation.
+type ChatToolPresentation struct {
+	Actions    []ChatCommandAction `json:"actions,omitempty"`
+	Changes    []ChatToolChange    `json:"changes,omitempty"`
+	Action     ChatToolAction      `json:"action"`
+	Standalone bool                `json:"standalone,omitempty"`
+	Terminal   bool                `json:"terminal,omitempty"`
+	Results    []ChatToolResult    `json:"results,omitempty"`
+}
+
+// ChatToolResult retains the native order and representation of a result block.
+type ChatToolResult struct {
+	File  *ChatAttachment    `json:"file,omitempty"`
+	Image *ChatAttachment    `json:"image,omitempty"`
+	Kind  ChatToolResultKind `json:"kind"`
+	Text  string             `json:"text,omitempty"`
+	URI   string             `json:"uri,omitempty"`
+}
+
+// ChatHookRun records a lifecycle hook separately from agent tool invocations.
+type ChatHookRun struct {
+	ID            string          `json:"id"`
+	Event         string          `json:"event"`
+	Source        string          `json:"source,omitempty"`
+	Status        string          `json:"status"`
+	StatusMessage string          `json:"statusMessage,omitempty"`
+	Entries       []ChatHookEntry `json:"entries,omitempty"`
+}
+
+// ChatHookEntry retains user-visible output and its original severity.
+type ChatHookEntry struct {
+	Kind string `json:"kind"`
+	Text string `json:"text"`
+}
+
+// ChatToolPhase carries provider-supplied activity headings for one turn.
+type ChatToolPhase struct {
+	ID      string `json:"id"`
+	Summary string `json:"summary,omitempty"`
+	Past    string `json:"past,omitempty"`
+}
+
+// ChatToolGroupSummary describes exactly the calls covered by a retrospective title.
+type ChatToolGroupSummary struct {
+	Title   string   `json:"title"`
+	CallIDs []string `json:"callIds"`
+}
+
+type ChatActivity struct {
+	GroupSummary  *ChatToolGroupSummary `json:"groupSummary,omitempty"`
+	Phase         *ChatToolPhase        `json:"activityPhase,omitempty"`
+	Hook          *ChatHookRun          `json:"hook,omitempty"`
+	Tool          *ChatToolPresentation `json:"tool,omitempty"`
+	ID            string                `json:"id"`
+	ThreadID      string                `json:"threadId"`
+	TurnID        string                `json:"turnId,omitempty"`
+	NativeTurnID  string                `json:"nativeTurnId,omitempty"`
+	LogicalTurnID string                `json:"logicalTurnId,omitempty"`
+	ItemID        string                `json:"itemId,omitempty"`
+	RequestID     string                `json:"requestId,omitempty"`
+	ToolCallID    string                `json:"toolCallId,omitempty"`
+	Ordinal       int                   `json:"ordinal"`
+	Kind          string                `json:"kind"`
+	EventType     string                `json:"eventType"`
+	Status        string                `json:"status"`
+	Title         string                `json:"title"`
+	Detail        string                `json:"detail,omitempty"`
+	Payload       map[string]any        `json:"payload"`
+	Interaction   json.RawMessage       `json:"interaction,omitempty"`
+	AnswerDetails json.RawMessage       `json:"answerDetails,omitempty"`
+	Steps         json.RawMessage       `json:"steps,omitempty"`
+	CreatedAt     string                `json:"createdAt"`
+	UpdatedAt     string                `json:"updatedAt"`
+}
+
+// IsTurnDiff marks the durable file summary shared by all Chat providers.
+func (a ChatActivity) IsTurnDiff() bool {
+	return a.EventType == ChatTurnDiffUpdated || a.EventType == "codex.diff.updated"
+}
+
+const ChatTurnDiffUpdated = "turn.diff.updated"
+
 type ChatComposerSubmission struct {
 	CommandID  string          `json:"commandId"`
 	MessageID  string          `json:"messageId"`

@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	c "github.com/JonZhang3/hearth/internal/contracts"
 )
 
 func (p *chatProviderTurn) runClaude(parent context.Context) error {
@@ -88,13 +90,19 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 	}
 	promptSent = true
 	messageID := ""
+	cursor := claudeBlockCursor{starts: map[string][]int{}}
 	lastAssistant := ""
 	lastUsage := -1.0
 	toolCalls := map[string]map[string]any{}
 	tasks := p.previousTaskSnapshot()
 	visibleTasks := map[string]bool{}
 	projectedTools := map[string]bool{}
+	pendingResults := map[string]map[string]any{}
+	backgroundCalls := map[string]string{}
 	agentAliases := map[string]string{}
+	// UserPromptSubmit can finish before init identifies the process session.
+	earlyNotices := map[string][]*c.ChatActivity{}
+	emitNotice := func(a *c.ChatActivity) error { return p.emit("claude.notice", map[string]any{"notice": a}, "") }
 	for line := range process.lines {
 		var event map[string]any
 		if err = json.Unmarshal(line, &event); err != nil {
@@ -115,11 +123,70 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 			}
 			accepted = true
 		}
+		if event["session_id"] != nil && p.boundSessionID != "" && event["session_id"] != p.boundSessionID && !(kind == "system" && event["subtype"] == "init") {
+			if (kind == "assistant" || kind == "user") && event["parent_tool_use_id"] != nil {
+				if err = p.claudeAgent(event, agentAliases); err != nil {
+					return err
+				}
+			}
+			continue
+		}
+		if session := chatProviderString(event, "session_id"); session != "" && event["parent_tool_use_id"] == nil {
+			if notice := claudeNotice(event); notice != nil {
+				if p.boundSessionID == "" {
+					earlyNotices[session] = append(earlyNotices[session], notice)
+				} else if session == p.boundSessionID {
+					if err = emitNotice(notice); err != nil {
+						return err
+					}
+				}
+			}
+		}
+		if p.boundSessionID != "" && event["session_id"] == p.boundSessionID && event["parent_tool_use_id"] == nil {
+			if status := claudeBackgroundStatus(event); status != "" {
+				call := chatProviderString(event, "tool_use_id")
+				task := chatProviderString(event, "task_id")
+				if owner := backgroundCalls[task]; owner != "" && (call == "" || owner == call) {
+					call = owner
+					if err = p.emit("claude.background", map[string]any{"itemId": call, "item": event}, ""); err != nil {
+						return err
+					}
+				} else if err = process.background(event); err != nil {
+					return err
+				}
+			}
+		} else if !accepted && claudeBackgroundStatus(event) != "" {
+			if err = process.background(event); err != nil {
+				return err
+			}
+		}
 		if err = p.claudeAgent(event, agentAliases); err != nil {
 			return err
 		}
 		switch chatProviderString(event, "type") {
 		case "commands_changed", "system":
+			if promptSent && p.boundSessionID != "" && event["session_id"] == p.boundSessionID && event["parent_tool_use_id"] == nil {
+				switch event["subtype"] {
+				case "status":
+					switch {
+					case event["status"] == "compacting":
+						err = p.autoCompact("", "running", "")
+					case event["compact_result"] == "success":
+						err = p.autoCompact("", "completed", "")
+					case event["compact_result"] == "failed":
+						status := "failed"
+						detail := chatProviderString(event, "compact_error")
+						if detail == "aborted" {
+							status = "interrupted"
+						}
+						err = p.autoCompact("", status, detail)
+					}
+				case "compact_boundary":
+					if chatProviderObject(event, "compact_metadata")["trigger"] != "manual" {
+						err = p.autoCompact("", "completed", "")
+					}
+				}
+			}
 			if event["type"] == "commands_changed" || event["subtype"] == "commands_changed" {
 				if catalog := p.service.skills; catalog != nil && catalog.changed != nil {
 					catalog.changed()
@@ -135,16 +202,28 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 						return err
 					}
 				}
-				err = p.bind(sessionID, sessionID)
+				if err = p.bind(sessionID, sessionID); err != nil {
+					return err
+				}
+				for _, a := range earlyNotices[sessionID] {
+					if err = emitNotice(a); err != nil {
+						return err
+					}
+				}
+				clear(earlyNotices)
 			}
 		case "stream_event":
-			if event["parent_tool_use_id"] != nil {
+			if event["parent_tool_use_id"] != nil || event["session_id"] != nil && event["session_id"] != p.boundSessionID {
 				continue
 			}
 			part := chatProviderObject(event, "event")
 			switch chatProviderString(part, "type") {
 			case "message_start":
 				messageID = chatProviderString(chatProviderObject(part, "message"), "id")
+			case "content_block_start":
+				if index, ok := part["index"].(float64); ok {
+					cursor.starts[messageID] = append(cursor.starts[messageID], int(index))
+				}
 			case "content_block_delta":
 				delta := chatProviderObject(part, "delta")
 				id := fmt.Sprintf("%s:%v", messageID, part["index"])
@@ -156,7 +235,7 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 				}
 			}
 		case "assistant":
-			if event["parent_tool_use_id"] != nil {
+			if event["parent_tool_use_id"] != nil || event["session_id"] != nil && event["session_id"] != p.boundSessionID {
 				continue
 			}
 			if id := chatProviderString(event, "uuid"); id != "" {
@@ -170,30 +249,47 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 				}
 			}
 			content, _ := msg["content"].([]any)
+			mid := chatProviderString(msg, "id")
+			if mid == "" {
+				mid = chatProviderString(event, "uuid")
+			}
+			offset := cursor.snapshot(mid, chatProviderString(event, "uuid"), len(content))
 			for i, value := range content {
 				item, _ := value.(map[string]any)
 				switch chatProviderString(item, "type") {
 				case "tool_use":
 					id := chatProviderString(item, "id")
-					if chatProviderString(item, "name") == "ExitPlanMode" {
-						if plan := chatProviderString(chatProviderObject(item, "input"), "plan"); id != "" && strings.TrimSpace(plan) != "" {
+					if id == "" {
+						continue
+					}
+					switch item["name"] {
+					case "AskUserQuestion":
+						toolCalls[id] = item
+					case "ExitPlanMode":
+						projectedTools[id] = true
+						if plan := claudeHistoryPlan(item); plan != "" {
 							err = p.emit("item/completed", map[string]any{"item": map[string]string{"id": id, "type": "plan", "text": plan}}, "")
 						}
-					} else {
+					default:
 						toolCalls[id] = item
-						if p.thread.IsSideChat() {
-							err = p.emit("item/started", map[string]any{"item": map[string]any{"id": id, "type": "tool", "command": item["name"], "input": item["input"]}}, "")
+						if prior := pendingResults[id]; prior != nil {
+							prior["command"], prior["input"] = item["name"], item["input"]
+							err = p.emit("item/completed", map[string]any{"item": prior}, "")
+							delete(pendingResults, id)
+						} else if !projectedTools[id] {
+							err = p.emit("item/started", map[string]any{"item": map[string]any{"id": id, "type": "tool", "command": item["name"], "input": item["input"], "activityPhase": item["activityPhase"]}}, "")
 						}
 					}
-				case "text":
-					err = p.emit("item/completed", map[string]any{"item": map[string]string{"id": fmt.Sprintf("%s:%d", chatProviderString(msg, "id"), i), "type": "agentMessage", "text": chatProviderString(item, "text")}}, "")
+				case "text", "thinking":
+					kind, text := claudeTextBlock(item)
+					err = p.emit("item/completed", map[string]any{"item": map[string]string{"id": fmt.Sprintf("%s:%d", mid, offset+i), "type": kind, "text": text}}, "")
 				}
 				if err != nil {
 					return err
 				}
 			}
 		case "user":
-			if event["parent_tool_use_id"] != nil {
+			if event["parent_tool_use_id"] != nil || event["session_id"] != nil && event["session_id"] != p.boundSessionID {
 				continue
 			}
 			msg := chatProviderObject(event, "message")
@@ -203,34 +299,49 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 					return err
 				}
 			}
-			content, _ := msg["content"].([]any)
-			for _, value := range content {
-				item, _ := value.(map[string]any)
+			content := historyBlocks(msg["content"])
+			metadata := claudeResultMetadata(event, content)
+			for _, item := range content {
 				id := chatProviderString(item, "tool_use_id")
-				if p.thread.IsSideChat() && chatProviderString(item, "type") == "tool_result" && toolCalls[id] != nil && !projectedTools[id] {
-					tool := toolCalls[id]
-					status := "done"
-					if item["is_error"] == true {
-						status = "failed"
-					}
-					err = p.emit("item/completed", map[string]any{"item": map[string]any{"id": id, "type": "tool", "command": tool["name"], "input": tool["input"], "result": item["content"], "status": status}}, "")
+				if item["type"] != "tool_result" || id == "" || projectedTools[id] {
+					continue
+				}
+				projectedTools[id] = true
+				tool := toolCalls[id]
+				if tool["name"] == "AskUserQuestion" {
+					// A provider hook can answer before a Hearth control request exists.
+					err = p.emit("claude.answeredQuestion", map[string]any{"itemId": id, "item": map[string]any{"questions": chatProviderObject(tool, "input")["questions"], "answers": metadata["answers"], "failed": item["is_error"] == true}}, "")
 					if err != nil {
 						return err
 					}
-					projectedTools[id] = true
-				}
-				if chatProviderString(item, "type") != "tool_result" || item["is_error"] == true || projectedTools[id] {
 					continue
 				}
-				tool := toolCalls[id]
-				result := chatProviderObject(event, "tool_use_result")
+				value := map[string]any{"id": id, "type": "tool", "command": tool["name"], "input": tool["input"], "result": item["content"], "claudeResult": claudeToolMetadata(metadata), "status": claudeResultStatus(item, metadata)}
+				if tool == nil {
+					value["command"] = "tool_result"
+					pendingResults[id] = value
+				}
+				if task := chatProviderString(metadata, "backgroundTaskId"); task != "" {
+					backgroundCalls[task] = id
+				}
+				if err = p.emit("item/completed", map[string]any{"item": value}, ""); err != nil {
+					return err
+				}
+				if item["is_error"] == true {
+					continue
+				}
+				result := metadata
 				if next, changed := updateClaudeChatTasks(tasks, tool, result); changed {
 					visible := claudeTasksForTurn(tasks, next, visibleTasks, tool, result)
-					tasks, projectedTools[id] = next, true
+					tasks = next
 					if err = p.emit("claude.todo.updated", map[string]any{"plan": visible, "taskState": tasks}, ""); err != nil {
 						return err
 					}
 				}
+			}
+		case "tool_use_summary", "tool_progress":
+			if event["parent_tool_use_id"] == nil && event["session_id"] == p.boundSessionID {
+				err = p.emit("claude."+kind, map[string]any{"itemId": event["tool_use_id"], "item": event}, "")
 			}
 		case "control_cancel_request":
 			err = p.expire(chatProviderString(event, "request_id"))
@@ -268,7 +379,8 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 				}
 				err = controls(id, map[string]any{"behavior": "deny", "message": "The proposed plan was captured. Stop and wait for user feedback or a later explicit implementation request."})
 			case "AskUserQuestion":
-				err = p.request("provider.question", id, map[string]any{"input": input}, func(_ context.Context, _ string, answers map[string][]string) error {
+				projectedTools[chatProviderString(request, "tool_use_id")] = true
+				err = p.request("provider.question", id, map[string]any{"itemId": request["tool_use_id"], "input": input}, func(_ context.Context, _ string, answers map[string][]string) error {
 					values := map[string]string{}
 					for k, v := range answers {
 						values[k] = strings.Join(v, ", ")
@@ -277,7 +389,7 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 					return controls(id, map[string]any{"behavior": "allow", "updatedInput": input})
 				})
 			default:
-				err = p.request("provider.approval", id, map[string]any{"command": chatProviderString(request, "tool_name"), "message": chatProviderString(request, "decision_reason")}, func(_ context.Context, decision string, _ map[string][]string) error {
+				err = p.request("provider.approval", id, map[string]any{"command": claudeApprovalCommand(request, input), "path": chatProviderString(request, "blocked_path"), "itemId": request["tool_use_id"], "message": chatProviderString(request, "decision_reason")}, func(_ context.Context, decision string, _ map[string][]string) error {
 					if decision == "accept" {
 						return controls(id, map[string]any{"behavior": "allow", "updatedInput": input})
 					}
@@ -285,6 +397,13 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 				})
 			}
 		case "result":
+			for _, raw := range historyRows(event["permission_denials"]) {
+				if id := chatProviderString(accountObject(raw), "tool_use_id"); id != "" && toolCalls[id] != nil {
+					if err = p.emit("claude.denied", map[string]any{"itemId": id}, ""); err != nil {
+						return err
+					}
+				}
+			}
 			if event["is_error"] == true || chatProviderString(event, "subtype") != "success" {
 				if reason := chatProviderString(event, "result"); reason != "" {
 					return fmt.Errorf("Claude Code: %s", reason)

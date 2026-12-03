@@ -14,6 +14,7 @@ import (
 	"maps"
 	"net/http"
 	"net/url"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -194,6 +195,8 @@ func newOpenCodeRequest(endpoint *url.URL, client *http.Client, user, password, 
 
 var errOpenCodeOutcomeUnknown = errors.New("OpenCode could not confirm the outcome of this request. Check the session before retrying.")
 
+var errOpenCodeAborted = errors.New("OpenCode: response interrupted")
+
 var errOpenCodeFreeUsageLimit = errors.New("OpenCode: Free usage limit reached")
 
 // A quota exhaustion can arrive as a retryable 429. Only classify the
@@ -207,6 +210,17 @@ func openCodeResponseError(value any) error {
 	failure, _ := value.(map[string]any)
 	if openCodeFreeUsageLimit(chatProviderString(chatProviderObject(failure, "data"), "message")) {
 		return errOpenCodeFreeUsageLimit
+	}
+	name := chatProviderString(failure, "name")
+	if name == "MessageAbortedError" {
+		return errOpenCodeAborted
+	}
+	detail := chatProviderString(chatProviderObject(failure, "data"), "message")
+	if detail != "" {
+		return fmt.Errorf("OpenCode %s: %s", name, detail)
+	}
+	if name != "" {
+		return fmt.Errorf("OpenCode: %s", name)
 	}
 	return errors.New("OpenCode could not complete the response")
 }
@@ -623,7 +637,7 @@ func (p *chatProviderTurn) runOpenCode(parent context.Context) (turnErr error) {
 				return false, err
 			}
 			for _, props := range pending {
-				if props["sessionID"] == session {
+				if props["sessionID"] == session || p.execution.providerAgents[chatProviderString(props, "sessionID")] {
 					live[chatProviderString(props, "id", "requestID")] = true
 					if err := p.openCodeInteraction(readCtx, request, kind+".asked", props); err != nil {
 						return false, err
@@ -646,12 +660,26 @@ func (p *chatProviderTurn) runOpenCode(parent context.Context) (turnErr error) {
 		}
 		return false, nil
 	}
+	retrying := false
+	updateRetry := func(status map[string]any) error {
+		waiting := status["type"] == "retry"
+		if !retrying && !waiting {
+			return nil
+		}
+		retrying = waiting
+		return p.emit("provider.retry", map[string]any{"itemId": "opencode:retry", "item": status}, "")
+	}
 	resubscribe := func() error {
 		recovering = true
 		// The retry notification may have occurred during the disconnect.
 		var statuses map[string]map[string]any
-		if err := call(http.MethodGet, "/session/status", nil, &statuses); err == nil && openCodeRetryLimit(statuses[session]) {
-			return errOpenCodeFreeUsageLimit
+		if err := call(http.MethodGet, "/session/status", nil, &statuses); err == nil {
+			if openCodeRetryLimit(statuses[session]) {
+				return errOpenCodeFreeUsageLimit
+			}
+			if err := updateRetry(statuses[session]); err != nil {
+				return err
+			}
 		}
 		settled, err := recoverTurn()
 		if err != nil {
@@ -692,9 +720,22 @@ func (p *chatProviderTurn) runOpenCode(parent context.Context) (turnErr error) {
 			if err != nil || settled {
 				return err
 			}
+			// A plugin can disable automatic continuation. In that case the
+			// summary is the last message and idle confirms the turn is over.
+			if idle && p.autoCompactStatus == "completed" && p.openCodeContinuation == "" && !p.openCodeOverflow {
+				return p.complete("completed")
+			}
 			continue
 		}
 		if eventSession != session {
+			if p.execution.providerAgents[eventSession] {
+				switch kind {
+				case "question.asked", "permission.asked", "question.replied", "permission.replied", "question.rejected":
+					if err := p.openCodeRequestEvent(ctx, request, kind, props); err != nil {
+						return err
+					}
+				}
+			}
 			continue
 		}
 		switch kind {
@@ -702,18 +743,37 @@ func (p *chatProviderTurn) runOpenCode(parent context.Context) (turnErr error) {
 			if openCodeRetryLimit(chatProviderObject(props, "status")) {
 				return errOpenCodeFreeUsageLimit
 			}
+			err = updateRetry(chatProviderObject(props, "status"))
 		case "message.updated":
 			id, role := chatProviderString(message, "id"), chatProviderString(message, "role")
-			if role == "assistant" && message["parentID"] != outboundID {
+			if message["summary"] == true {
+				if message["parentID"] == p.autoCompactID && message["error"] != nil {
+					failure := openCodeResponseError(message["error"])
+					if err := p.autoCompact("", "failed", failure.Error()); err != nil {
+						return err
+					}
+					return failure
+				}
+				continue
+			}
+			if role == "assistant" && message["parentID"] != outboundID && (p.openCodeContinuation == "" || message["parentID"] != p.openCodeContinuation) {
 				continue
 			}
 			if role == "user" && id != outboundID {
+				if p.autoCompactStatus == "running" {
+					roles[id] = role
+				}
 				continue
 			}
 			if err = markStarted(); err != nil {
 				return err
 			}
 			roles[id] = role
+			if role == "user" && id == outboundID {
+				if err = p.openCodeTurnDiff(message); err != nil {
+					return err
+				}
+			}
 			if role == "assistant" {
 				tokens := chatProviderObject(message, "tokens")
 				cache := chatProviderObject(tokens, "cache")
@@ -728,10 +788,24 @@ func (p *chatProviderTurn) runOpenCode(parent context.Context) (turnErr error) {
 			// After a reconnect we rebuild parts from history. On an uninterrupted
 			// stream all preceding parts have already been applied.
 			if !recovering && role == "assistant" && id != "" && message["sessionID"] == session {
-				if message["error"] != nil {
-					return openCodeResponseError(message["error"])
+				if failure := openCodeFinishError(message); failure != nil {
+					if errors.Is(failure, errOpenCodeAborted) {
+						return p.complete("interrupted")
+					}
+					return failure
 				}
 				if openCodeAssistantFinished(message) {
+					// The user message owns the net diff; its update can race the
+					// final assistant event. Never load the session-wide diff.
+					probe, stop := context.WithTimeout(ctx, 2*time.Second)
+					var row struct{ Info map[string]any }
+					_, readErr := request(probe, http.MethodGet, "/session/"+session+"/message/"+outboundID, nil, &row)
+					stop()
+					if readErr == nil && row.Info["sessionID"] == session && row.Info["id"] == outboundID && row.Info["role"] == "user" {
+						if err := p.openCodeTurnDiff(row.Info); err != nil {
+							return err
+						}
+					}
 					return p.complete("completed")
 				}
 			}
@@ -741,9 +815,31 @@ func (p *chatProviderTurn) runOpenCode(parent context.Context) (turnErr error) {
 				}
 				userMessageID = id
 			}
+		case "session.compacted":
+			if p.autoCompactStatus == "running" {
+				err = p.autoCompact("", "completed", "")
+			}
 		case "session.error":
-			return openCodeResponseError(props["error"])
+			failure := openCodeResponseError(props["error"])
+			if errors.Is(failure, errOpenCodeAborted) {
+				return p.complete("interrupted")
+			}
+			return failure
 		case "message.part.updated":
+			if started && part["type"] == "compaction" && part["auto"] == true {
+				if owner := chatProviderString(part, "messageID"); owner != "" {
+					if owner != p.autoCompactID {
+						p.openCodeContinuation = ""
+					}
+					p.openCodeOverflow = part["overflow"] == true
+					err = p.autoCompact(owner, "running", "")
+				}
+				break
+			}
+			if (part["synthetic"] == true || roles[chatProviderString(part, "messageID")] == "user") && p.openCodeCompactionContinuation(part) {
+				p.openCodeContinuation = chatProviderString(part, "messageID")
+				continue
+			}
 			if recovering {
 				continue
 			}
@@ -752,24 +848,23 @@ func (p *chatProviderTurn) runOpenCode(parent context.Context) (turnErr error) {
 			if roles[messageID] != "assistant" || (userMessageID != "" && messageID == userMessageID) || id == "" {
 				continue
 			}
-			if kind == "tool" {
-				err = p.emitOpenCodeTool(id, part)
-				break
+			if retrying {
+				if err := updateRetry(nil); err != nil {
+					return err
+				}
 			}
-			if kind != "text" && kind != "reasoning" {
+			if part["ignored"] == true || part["synthetic"] == true {
 				continue
 			}
-			kindByPart[id] = kind
-			text := chatProviderString(part, "text")
-			if text == "" || contentByPart[id] == text {
-				continue
+			if kind == "text" || kind == "reasoning" {
+				kindByPart[id] = kind
+				text := chatProviderString(part, "text")
+				if contentByPart[id] == text {
+					continue
+				}
+				contentByPart[id] = text
 			}
-			contentByPart[id] = text
-			name := "agentMessage"
-			if kind == "reasoning" {
-				name = "reasoning"
-			}
-			err = p.emit("provider.content.snapshot", map[string]any{"item": map[string]string{"id": id, "type": name, "text": text}}, "")
+			err = p.emitOpenCodePart(id, part)
 		case "message.part.delta":
 			// In recovery, absolute snapshots supersede queued pre-snapshot deltas.
 			if recovering {
@@ -780,6 +875,11 @@ func (p *chatProviderTurn) runOpenCode(parent context.Context) (turnErr error) {
 			if id == "" || delta == "" || kind == "" || chatProviderString(props, "field") != "text" {
 				continue
 			}
+			if retrying {
+				if err := updateRetry(nil); err != nil {
+					return err
+				}
+			}
 			contentByPart[id] += delta
 			method := "item/agentMessage/delta"
 			if kind == "reasoning" {
@@ -788,12 +888,8 @@ func (p *chatProviderTurn) runOpenCode(parent context.Context) (turnErr error) {
 			err = p.emit(method, map[string]any{"itemId": id, "delta": delta}, "")
 		case "todo.updated":
 			err = p.emit("opencode.todo.updated", map[string]any{"plan": props["todos"]}, "")
-		case "question.asked", "permission.asked":
-			err = p.openCodeInteraction(ctx, request, kind, props)
-		case "question.replied":
-			err = p.resolveRequest(chatProviderString(props, "requestID"), props["answers"])
-		case "question.rejected", "permission.replied":
-			err = p.expire(chatProviderString(props, "requestID"))
+		case "question.asked", "permission.asked", "question.replied", "permission.replied", "question.rejected":
+			err = p.openCodeRequestEvent(ctx, request, kind, props)
 
 		}
 		if err != nil {
@@ -809,6 +905,23 @@ func (p *chatProviderTurn) runOpenCode(parent context.Context) (turnErr error) {
 	return errOpenCodeDisconnected
 }
 
+func (p *chatProviderTurn) openCodeRequestEvent(ctx context.Context, request openCodeRequest, kind string, props map[string]any) error {
+	id := chatProviderString(props, "requestID")
+	switch kind {
+	case "question.replied":
+		return p.resolveRequest(id, props["answers"])
+	case "question.rejected":
+		return p.resolveRequest(id, "decline")
+	case "permission.replied":
+		decision := map[string]string{"once": "accept", "always": "acceptAlways", "reject": "decline"}[chatProviderString(props, "reply")]
+		if decision == "" {
+			return p.expire(id)
+		}
+		return p.resolveRequest(id, decision)
+	default:
+		return p.openCodeInteraction(ctx, request, kind, props)
+	}
+}
 func (p *chatProviderTurn) openCodeInteraction(ctx context.Context, request openCodeRequest, kind string, props map[string]any) error {
 	switch kind {
 	case "question.asked":
@@ -817,7 +930,13 @@ func (p *chatProviderTurn) openCodeInteraction(ctx context.Context, request open
 		if id == "" || strings.ContainsAny(id, "/\\?#%") || len(rows) == 0 {
 			return nil
 		}
-		return p.request("provider.question", id, props, func(call context.Context, _ string, answers map[string][]string) error {
+		props["itemId"] = chatProviderString(chatProviderObject(props, "tool"), "callID")
+		props["canDecline"] = true
+		return p.request("provider.question", id, props, func(call context.Context, decision string, answers map[string][]string) error {
+			if decision == "decline" {
+				_, err := request(call, "POST", "/question/"+id+"/reject", nil, nil)
+				return err
+			}
 			results := make([][]string, 0, len(rows))
 			for i, row := range rows {
 				item, _ := row.(map[string]any)
@@ -863,11 +982,7 @@ func (p *chatProviderTurn) openCodeInteraction(ctx context.Context, request open
 // Recover only responses to our outbound message. A shared service can finish
 // other turns while disconnected, and tool-call steps are not terminal replies.
 func (p *chatProviderTurn) recoverOpenCodeMessages(ctx context.Context, request openCodeRequest, session, outbound string, recovered map[string][sha256.Size]byte, markStarted func() error) (bool, error) {
-	type message struct {
-		Info  map[string]any
-		Parts []map[string]any
-	}
-	var pages [][]message
+	var pages [][]openCodeMessage
 	seen := map[string]bool{}
 	cursor := ""
 	for {
@@ -875,16 +990,20 @@ func (p *chatProviderTurn) recoverOpenCodeMessages(ctx context.Context, request 
 		if cursor != "" {
 			query.Set("before", cursor)
 		}
-		var page []message
+		var page []openCodeMessage
 		resp, err := request(ctx, http.MethodGet, "/session/"+session+"/message?"+query.Encode(), nil, &page)
 		if err != nil {
 			return false, err
 		}
-		found := slices.ContainsFunc(page, func(row message) bool { return row.Info["sessionID"] == session && row.Info["id"] == outbound })
-		owned := slices.DeleteFunc(page, func(row message) bool {
-			return row.Info["sessionID"] != session || (row.Info["id"] != outbound && row.Info["parentID"] != outbound)
-		})
-		pages = append(pages, owned)
+		page = slices.DeleteFunc(page, func(row openCodeMessage) bool { return row.Info["sessionID"] != session })
+		start := slices.IndexFunc(page, func(row openCodeMessage) bool { return row.Info["id"] == outbound })
+		found := start >= 0
+		if found {
+			page = page[start:]
+		}
+		// Auto-compaction creates its own user message and may then generate
+		// a continuation parent. Resolve those links in chronological order.
+		pages = append(pages, page)
 		cursor = resp.Header.Get("X-Next-Cursor")
 		if found || cursor == "" {
 			break
@@ -898,7 +1017,7 @@ func (p *chatProviderTurn) recoverOpenCodeMessages(ctx context.Context, request 
 	rows := slices.Concat(pages...)
 	// The stream can disconnect before delivering its first dispatch event.
 	// A persisted outbound message or its assistant reply confirms acceptance.
-	if slices.ContainsFunc(rows, func(row message) bool {
+	if slices.ContainsFunc(rows, func(row openCodeMessage) bool {
 		return row.Info["role"] == "user" && row.Info["id"] == outbound ||
 			row.Info["role"] == "assistant" && row.Info["parentID"] == outbound
 	}) {
@@ -907,23 +1026,95 @@ func (p *chatProviderTurn) recoverOpenCodeMessages(ctx context.Context, request 
 		}
 	}
 	settled := false
+	inTurn := false
+	var lastPrompt openCodeMessage
+	var compactionID, continuationID string
+	var overflow, summaryFinished bool
 	for _, row := range rows {
 		info := row.Info
-		if info["sessionID"] == session && info["role"] == "user" && info["id"] == outbound {
-			if err := p.recordEditBoundary(session, "before-message", outbound); err != nil {
-				return false, err
-			}
-		}
-		messageID := chatProviderString(info, "id")
-		if messageID == "" || info["sessionID"] != session || info["role"] != "assistant" || info["parentID"] != outbound {
+		if info["sessionID"] != session {
 			continue
 		}
-		if info["error"] != nil {
-			return false, openCodeResponseError(info["error"])
+		messageID := chatProviderString(info, "id")
+		if messageID == "" {
+			continue
 		}
+		if info["role"] == "user" {
+			if messageID == outbound {
+				inTurn = true
+				lastPrompt = row
+				if err := p.openCodeTurnDiff(info); err != nil {
+					return false, err
+				}
+				if err := p.recordEditBoundary(session, "before-message", outbound); err != nil {
+					return false, err
+				}
+				continue
+			}
+			if !inTurn {
+				continue
+			}
+			linked := false
+			for _, part := range row.Parts {
+				if part["messageID"] != messageID || part["sessionID"] != session {
+					continue
+				}
+				if part["type"] == "compaction" && part["auto"] == true {
+					if p.autoCompactID != messageID {
+						p.openCodeContinuation = ""
+					}
+					compactionID, continuationID, summaryFinished = messageID, "", false
+					overflow = part["overflow"] == true
+					p.openCodeOverflow = overflow
+					if err := p.autoCompact(messageID, "running", ""); err != nil {
+						return false, err
+					}
+					linked = true
+					break
+				}
+			}
+			// The original stream can identify the replay before the reconnect. With
+			// no observed ID, claim at most one continuation after this summary.
+			if !linked && compactionID != "" && continuationID == "" {
+				marker := slices.ContainsFunc(row.Parts, func(part map[string]any) bool {
+					return part["messageID"] == messageID && part["sessionID"] == session && openCodeContinuationMarker(part)
+				})
+				if messageID == p.openCodeContinuation || marker || (overflow && summaryFinished && openCodeMatchesReplay(lastPrompt, row)) {
+					continuationID, p.openCodeContinuation = messageID, messageID
+					lastPrompt = row
+					linked = true
+				}
+			}
+			if !linked {
+				break
+			}
+			settled = false
+			continue
+		}
+		if info["role"] != "assistant" {
+			continue
+		}
+		if info["summary"] == true {
+			if inTurn && info["parentID"] == compactionID && compactionID != "" {
+				if info["error"] != nil {
+					return false, openCodeResponseError(info["error"])
+				}
+				if openCodeAssistantFinished(info) {
+					summaryFinished = true
+					if err := p.autoCompact(compactionID, "completed", ""); err != nil {
+						return false, err
+					}
+				}
+			}
+			continue
+		}
+		if info["parentID"] != outbound && (continuationID == "" || info["parentID"] != continuationID) {
+			continue
+		}
+		failure := openCodeFinishError(info)
 		for _, part := range row.Parts {
 			id := chatProviderString(part, "id")
-			if id == "" || part["sessionID"] != session || part["messageID"] != messageID {
+			if id == "" || part["ignored"] == true || part["synthetic"] == true || part["sessionID"] != session || part["messageID"] != messageID {
 				continue
 			}
 			raw, err := json.Marshal(part)
@@ -935,22 +1126,15 @@ func (p *chatProviderTurn) recoverOpenCodeMessages(ctx context.Context, request 
 				continue
 			}
 			recovered[id] = fingerprint
-			name := "agentMessage"
-			switch part["type"] {
-			case "reasoning":
-				name = "reasoning"
-			case "text":
-			case "tool":
-				if err := p.emitOpenCodeTool(id, part); err != nil {
-					return false, err
-				}
-				continue
-			default:
-				continue
-			}
-			if err := p.emit("provider.content.snapshot", map[string]any{"item": map[string]string{"id": id, "type": name, "text": chatProviderString(part, "text")}}, ""); err != nil {
+			if err := p.emitOpenCodePart(id, part); err != nil {
 				return false, err
 			}
+		}
+		if failure != nil {
+			if errors.Is(failure, errOpenCodeAborted) {
+				return true, p.complete("interrupted")
+			}
+			return false, failure
 		}
 		settled = openCodeAssistantFinished(info)
 	}
@@ -964,22 +1148,135 @@ func openCodeTextFile(name, text string) map[string]string {
 	return map[string]string{"type": "file", "mime": "text/plain", "filename": name, "url": "data:text/plain;base64," + base64.StdEncoding.EncodeToString([]byte(text))}
 }
 
+// The native compactor marks its generated continuation prompt. In overflow
+// recovery it can instead replay the submitted text before session.compacted.
+func (p *chatProviderTurn) openCodeCompactionContinuation(part map[string]any) bool {
+	if p.autoCompactID == "" || part["type"] != "text" {
+		return false
+	}
+	if p.openCodeContinuation != "" {
+		return part["messageID"] == p.openCodeContinuation
+	}
+	if openCodeContinuationMarker(part) {
+		return true
+	}
+	return p.openCodeOverflow && p.autoCompactStatus == "running" && chatProviderString(part, "text") != "" && chatProviderString(part, "text") == p.text()
+}
+
+func openCodeContinuationMarker(part map[string]any) bool {
+	return part["type"] == "text" && part["synthetic"] == true && chatProviderObject(part, "metadata")["compaction_continue"] == true
+}
+
+// Overflow replays copy the previous user envelope and parts, replacing media
+// with labels and assigning new IDs. Compare the durable prompt, including
+// side Chat context and attachments that were added to the original request.
+func openCodeMatchesReplay(prompt, replay openCodeMessage) bool {
+	if len(prompt.Parts) == 0 || len(prompt.Parts) != len(replay.Parts) {
+		return false
+	}
+	for _, key := range []string{"agent", "model", "format", "tools", "system"} {
+		if !reflect.DeepEqual(prompt.Info[key], replay.Info[key]) {
+			return false
+		}
+	}
+	for i, original := range prompt.Parts {
+		candidate := replay.Parts[i]
+		if candidate["sessionID"] != replay.Info["sessionID"] || candidate["messageID"] != replay.Info["id"] {
+			return false
+		}
+		expected := maps.Clone(original)
+		if mime := chatProviderString(expected, "mime"); expected["type"] == "file" && (strings.HasPrefix(mime, "image/") || mime == "application/pdf") {
+			name, _ := expected["filename"].(string)
+			if expected["filename"] == nil {
+				name = "file"
+			}
+			expected = map[string]any{"type": "text", "text": "[Attached " + mime + ": " + name + "]"}
+		}
+		actual := maps.Clone(candidate)
+		for _, key := range []string{"id", "sessionID", "messageID"} {
+			delete(expected, key)
+			delete(actual, key)
+		}
+		if !reflect.DeepEqual(expected, actual) {
+			return false
+		}
+	}
+	return true
+}
+
+func openCodeFinishError(info map[string]any) error {
+	if info["error"] != nil {
+		return openCodeResponseError(info["error"])
+	}
+	if chatProviderObject(info, "time")["completed"] != nil {
+		switch info["finish"] {
+		case "length":
+			return errors.New("OpenCode: response reached the output length limit")
+		case "content-filter":
+			return errors.New("OpenCode: response stopped by the content filter")
+		}
+	}
+	return nil
+}
 func openCodeAssistantFinished(info map[string]any) bool {
 	finish := chatProviderString(info, "finish")
 	return chatProviderObject(info, "time")["completed"] != nil && (finish == "stop" || finish == "length" || finish == "content-filter" || finish == "other")
 }
 
+// Both stream updates and replayed snapshots carry absolute parts.
+func (p *chatProviderTurn) emitOpenCodePart(id string, part map[string]any) error {
+	switch part["type"] {
+	case "patch":
+		return p.emit("provider.editedFiles", map[string]any{"files": openCodeEditedParts(part)}, "")
+	case "tool":
+		return p.emitOpenCodeTool(id, part)
+	case "text", "reasoning":
+		kind := "agentMessage"
+		if part["type"] == "reasoning" {
+			kind = "reasoning"
+		}
+		return p.emit("provider.content.snapshot", map[string]any{"item": map[string]string{"id": id, "type": kind, "text": chatProviderString(part, "text")}}, "")
+	default:
+		return nil
+	}
+}
+
 func (p *chatProviderTurn) emitOpenCodeTool(id string, part map[string]any) error {
 	state := chatProviderObject(part, "state")
 	status := chatProviderString(state, "status")
+	if call := chatProviderString(part, "callID"); call != "" {
+		id = call
+	}
+	if part["tool"] == "todowrite" && status != "error" {
+		if status == "completed" {
+			if todos := openCodeTodos(state); todos != nil {
+				return p.emit("opencode.todo.updated", map[string]any{"plan": todos}, "")
+			}
+		}
+		if status == "running" || status == "pending" {
+			return nil
+		}
+	}
+	if part["tool"] == "question" && len(historyRows(chatProviderObject(state, "input")["questions"])) > 0 {
+		if status == "completed" || status == "error" {
+			return p.emit("opencode.questionResult", map[string]any{"itemId": id, "item": state}, "")
+		}
+		return nil
+	}
 	method := "item/started"
-	if status == "completed" || status == "error" {
+	switch status {
+	case "completed", "error", "failed", "declined", "timedOut", "interrupted":
 		method = "item/completed"
 	}
 	if status == "error" {
 		status = "failed"
 	}
-	return p.emit(method, map[string]any{"item": map[string]any{"id": id, "type": "tool", "command": part["tool"], "status": status, "input": state["input"], "aggregatedOutput": state["output"], "error": state["error"]}}, "")
+	if files := openCodeEditedParts(part); len(files) > 0 {
+		if err := p.emit("provider.editedFiles", map[string]any{"files": files}, ""); err != nil {
+			return err
+		}
+	}
+	return p.emit(method, map[string]any{"item": map[string]any{"id": id, "activityPhase": part["activityPhase"], "type": "tool", "command": part["tool"], "status": status, "input": state["input"], "nativePart": part}}, "")
 }
 
 func openCodeApprovalPayload(props map[string]any) map[string]any {
@@ -995,6 +1292,7 @@ func openCodeApprovalPayload(props map[string]any) map[string]any {
 		return strings.Join(lines, "\n")
 	}
 	payload := map[string]any{
+		"itemId":             chatProviderString(chatProviderObject(props, "tool"), "callID"),
 		"command":            chatProviderString(props, "permission"),
 		"path":               lines("patterns"),
 		"alwaysPatterns":     lines("always"),
@@ -1004,4 +1302,35 @@ func openCodeApprovalPayload(props map[string]any) map[string]any {
 		payload["message"] = command
 	}
 	return payload
+}
+
+func (p *chatProviderTurn) openCodeTurnDiff(message map[string]any) error {
+	files, ok := openCodeNetFiles(message)
+	if !ok {
+		return nil
+	}
+	return p.emit("provider.turnDiff", map[string]any{"files": files}, "")
+}
+
+func openCodeNetFiles(message map[string]any) ([]c.SourceControlDiff, bool) {
+	rows, ok := chatProviderObject(message, "summary")["diffs"].([]any)
+	if !ok {
+		return nil, false
+	}
+	files := make([]c.SourceControlDiff, 0, len(rows))
+	for _, raw := range rows {
+		row := accountObject(raw)
+		file := c.SourceControlDiff{State: "missing", Path: turnPatchPath(chatProviderString(row, "file", "path"), ""), Patch: chatProviderString(row, "patch")}
+		if file.Patch != "" {
+			file.State = "patch"
+		}
+		if n, ok := row["additions"].(float64); ok {
+			file.Additions = new(int(n))
+		}
+		if n, ok := row["deletions"].(float64); ok {
+			file.Deletions = new(int(n))
+		}
+		files = append(files, file)
+	}
+	return files, true
 }

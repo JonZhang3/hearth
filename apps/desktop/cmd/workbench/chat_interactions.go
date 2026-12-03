@@ -37,12 +37,16 @@ type chatQuestion struct {
 	MultiSelect bool                `json:"multiSelect"`
 	Required    bool                `json:"required"`
 	Multiline   bool                `json:"multiline"`
-	Prefill     string              `json:"prefill"`
+	ExactText   bool
+	Placeholder string
+	Prefill     string `json:"prefill"`
 }
 
 func (d *desktop) chatApprovalLabel(value string) string {
 	tr := d.tr
 	switch value {
+	case "acceptForTurn":
+		return tr.ToolAllowForTurn()
 	case "accept":
 		return tr.ChatResponseAccept()
 	case "decline":
@@ -75,10 +79,17 @@ func (d *desktop) respondInteraction(view *chatView, activity c.ChatActivity, de
 	answers := map[string][]string{}
 	details := map[string]chatAnswer{}
 	if state != nil {
-		for key, value := range state.Answers {
+		for _, q := range chatActivityQuestions(activity) {
+			key := q.ID
+			value, exists := state.Answers[key]
+			if !exists && !q.ExactText {
+				continue
+			}
 			value.Selected = slices.Clone(value.Selected)
 			details[key] = value
-			if strings.TrimSpace(value.Custom) != "" {
+			if q.ExactText {
+				answers[key] = []string{value.Custom}
+			} else if strings.TrimSpace(value.Custom) != "" {
 				answers[key] = []string{strings.TrimSpace(value.Custom)}
 			} else {
 				answers[key] = slices.Clone(value.Selected)
@@ -90,6 +101,8 @@ func (d *desktop) respondInteraction(view *chatView, activity c.ChatActivity, de
 		var err error
 		if activity.Kind == "approval" {
 			snapshot, err = d.client.RespondChatApproval(context.Background(), id, activity.RequestID, decision)
+		} else if decision != "" {
+			snapshot, err = d.client.DecideChatQuestions(context.Background(), id, activity.RequestID, decision)
 		} else {
 			snapshot, err = d.client.RespondChatQuestions(context.Background(), id, activity.RequestID, answers, details)
 		}
@@ -185,13 +198,22 @@ func (d *desktop) chatInteraction(ctx *n.Context, view *chatView, activity *c.Ch
 		}
 		state.Step = max(0, min(state.Step, len(questions)-1))
 		q := questions[state.Step]
+		if until, ok := activity.Payload["expiresAt"].(float64); ok && interactive {
+			remains := time.UnixMilli(int64(until)).Sub(time.Now())
+			if remains <= 0 {
+				busy = true
+			} else {
+				ctx.After(min(time.Second, remains))
+			}
+			n.Text(ctx, chatTurnDuration(max(0, remains.Round(time.Second)), false)).FontFeatures("tnum").TextColor(t.Tokens.Color("muted-foreground")).Role(n.RoleStatus)
+		}
 		advance := func() {
 			if state.Step < len(questions)-1 {
 				state.Step++
 			} else {
 				for index, q := range questions {
 					a := state.Answers[q.ID]
-					if q.Required && len(a.Selected) == 0 && strings.TrimSpace(a.Custom) == "" {
+					if q.Required && !q.ExactText && len(a.Selected) == 0 && strings.TrimSpace(a.Custom) == "" {
 						state.Step = index
 						d.saveQuestions(view, *activity, state, questions)
 						return
@@ -202,7 +224,7 @@ func (d *desktop) chatInteraction(ctx *n.Context, view *chatView, activity *c.Ch
 			d.saveQuestions(view, *activity, state, questions)
 		}
 		n.Row(ctx).FillWidth().AlignItems(n.Center).Gap(2).Children(func() {
-			n.Text(ctx, q.Question).Grow(1).MinWidth(0).FontSize(t.UIFontSize).FontWeight(500).FixedLineHeight(20)
+			n.Text(ctx, q.Question).Grow(1).MinWidth(0).Wrap().FontSize(t.UIFontSize).FontWeight(500)
 			if t.Button(ctx, u.ButtonOptions{Label: tr.ChatResponsePrevious(), Variant: u.ButtonGhost, Size: "icon-xs", Children: func() { n.Icon(ctx, icons.Get("ArrowLeft01Icon", false)).Size(14, 14) }, Disabled: busy || state.Step == 0}).Clicked() {
 				state.Step--
 				d.saveQuestions(view, *activity, state, questions)
@@ -217,6 +239,13 @@ func (d *desktop) chatInteraction(ctx *n.Context, view *chatView, activity *c.Ch
 			}
 		})
 		answerActions := func() {
+			if activity.Payload["canCancel"] == true && t.Button(ctx, u.ButtonOptions{Label: tr.ChatResponseCancel(), Variant: u.ButtonGhost, Size: "sm", Disabled: busy}).Clicked() {
+				d.respondInteraction(view, *activity, "cancel", nil)
+			}
+
+			if activity.Payload["canDecline"] == true && t.Button(ctx, u.ButtonOptions{Label: tr.ChatResponseDecline(), Variant: u.ButtonGhost, Size: "sm", Disabled: busy}).Clicked() {
+				d.respondInteraction(view, *activity, "decline", nil)
+			}
 			if !q.Required && t.Button(ctx, u.ButtonOptions{Label: tr.ChatResponseSkip(), Variant: u.ButtonGhost, Size: "sm", Disabled: busy}).FontWeight(400).Clicked() {
 				state.Answers[q.ID] = chatAnswer{Selected: []string{}}
 				*state.custom[q.ID] = ""
@@ -229,7 +258,7 @@ func (d *desktop) chatInteraction(ctx *n.Context, view *chatView, activity *c.Ch
 				if state.Step == len(questions)-1 {
 					label = tr.ChatResponseSubmit()
 				}
-				if t.Button(ctx, u.ButtonOptions{Label: label, Size: "sm", Disabled: busy || q.Required && len(answer.Selected) == 0 && strings.TrimSpace(answer.Custom) == ""}).FontWeight(400).Clicked() {
+				if t.Button(ctx, u.ButtonOptions{Label: label, Size: "sm", Disabled: busy || q.Required && !q.ExactText && len(answer.Selected) == 0 && strings.TrimSpace(answer.Custom) == ""}).FontWeight(400).Clicked() {
 					advance()
 				}
 			}
@@ -256,7 +285,7 @@ func (d *desktop) chatInteraction(ctx *n.Context, view *chatView, activity *c.Ch
 		page.Translate(page.AnimateTo("x", 0, timing), 0).Opacity(page.AnimateTo("opacity", 1, timing))
 		page.Children(func() {
 			if q.Header != "" {
-				n.Text(ctx, q.Header).FontSize(t.UIFontSize).FontWeight(400).TextColor(t.Tokens.Color("muted-foreground"))
+				n.Text(ctx, q.Header).FillWidth().Wrap().FontSize(t.UIFontSize).FontWeight(400).TextColor(t.Tokens.Color("muted-foreground"))
 			}
 			allowCustom := (q.IsOther == nil || *q.IsOther) && (q.AllowCustom == nil || *q.AllowCustom)
 			n.Scroll(ctx.Key(q.ID + "-options")).Column().FillWidth().MaxHeight(192).Gap(2).Children(func() {
@@ -331,7 +360,7 @@ func (d *desktop) chatInteraction(ctx *n.Context, view *chatView, activity *c.Ch
 						n.Icon(ctx, icons.Get("Edit02Icon", false)).Size(14, 14).TextColor(t.Tokens.Color("muted-foreground"))
 					})
 					custom := state.custom[q.ID]
-					field := u.FieldOptions{Label: tr.ChatResponseCustomAnswer(), Placeholder: tr.ChatResponseCustomAnswer(), Bare: true, ReadOnly: busy}
+					field := u.FieldOptions{Label: tr.ChatResponseCustomAnswer(), Placeholder: toolText(q.Placeholder, tr.ChatResponseCustomAnswer()), Bare: true, ReadOnly: busy}
 					var editor n.Element
 					if q.IsSecret {
 						// MyGo masks only single-line text inputs.
@@ -369,7 +398,7 @@ func (d *desktop) chatInteraction(ctx *n.Context, view *chatView, activity *c.Ch
 						updateCustom(key.Text())
 						answer := state.Answers[q.ID]
 						explicit := q.Multiple || q.MultiSelect || len(q.Options) == 0 || strings.TrimSpace(answer.Custom) != ""
-						valid := !q.Required || len(answer.Selected) != 0 || strings.TrimSpace(answer.Custom) != ""
+						valid := !q.Required || q.ExactText || len(answer.Selected) != 0 || strings.TrimSpace(answer.Custom) != ""
 						if explicit && valid {
 							advance()
 						}
@@ -413,7 +442,7 @@ func chatActivityQuestions(activity c.ChatActivity) []chatQuestion {
 	_ = json.Unmarshal(activity.Interaction, &normalized)
 	items := make([]chatQuestion, 0, len(normalized.Questions))
 	for _, q := range normalized.Questions {
-		items = append(items, chatQuestion{ID: q.ID, Question: q.Title, Header: q.Description, Options: q.Options, AllowCustom: &q.AllowCustom, IsSecret: q.Secret, Multiple: q.Multiple, Required: q.Required, Prefill: q.Prefill, Multiline: q.Multiline})
+		items = append(items, chatQuestion{ID: q.ID, Question: q.Title, Header: q.Description, Options: q.Options, AllowCustom: &q.AllowCustom, IsSecret: q.Secret, Multiple: q.Multiple, Required: q.Required, Prefill: q.Prefill, Multiline: q.Multiline, ExactText: q.ExactText, Placeholder: q.Placeholder})
 	}
 	return items
 }
@@ -450,7 +479,19 @@ func (d *desktop) chatQuestionHistory(ctx *n.Context, view *chatView, activity c
 			line("HelpCircleIcon", tr.ChatResponseAskingQuestionsWaiting(len(questions)))
 			return
 		}
-		if answers == nil {
+		if activity.Payload["expired"] == true {
+			line("HelpCircleIcon", label+" · "+tr.ChatResponseRequestExpired())
+			return
+		}
+		if activity.Payload["decision"] == "cancel" {
+			line("HelpCircleIcon", label+" · "+tr.ChatResponseCancel())
+			return
+		}
+		if activity.Payload["decision"] == "decline" {
+			line("HelpCircleIcon", label+" · "+tr.ChatResponseRequestDeclined())
+			return
+		}
+		if answers == nil && activity.Status != "unknown" {
 			line("HelpCircleIcon", tr.ChatResponseAskingQuestions(len(questions)))
 			line("Task01Icon", tr.ChatResponseInterrupted())
 			return
@@ -481,6 +522,9 @@ func (d *desktop) chatQuestionHistory(ctx *n.Context, view *chatView, activity c
 						values := answers[q.ID]
 						if custom := details[q.ID].Custom; strings.TrimSpace(custom) != "" {
 							values = []string{custom}
+						}
+						if len(values) == 1 && values[0] == "" && q.ExactText {
+							values = []string{`""`}
 						}
 						if len(values) == 0 {
 							values = []string{tr.ChatResponseNoAnswerProvided()}

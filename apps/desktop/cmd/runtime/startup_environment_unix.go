@@ -15,7 +15,7 @@ import (
 	r "github.com/JonZhang3/hearth/apps/desktop/internal/runtime"
 )
 
-// resolveStartupPath imports only PATH, matching Electron's Runtime. The
+// resolveStartupPath imports only PATH. The
 // marker separates the result from banners printed by interactive profiles.
 func resolveStartupPath(parent context.Context, home string) {
 	ctx, cancel := context.WithTimeout(parent, 5*time.Second)

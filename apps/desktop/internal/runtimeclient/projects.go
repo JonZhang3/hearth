@@ -66,7 +66,7 @@ func (client *Client) RemoveProject(ctx context.Context, id string) ([]c.Project
 	return c.ParseProjectList(raw)
 }
 
-// DefaultProjectParentDirectory reads the same host-owned default as Electron Main.
+// DefaultProjectParentDirectory reads the host-owned default.
 func (client *Client) DefaultProjectParentDirectory(ctx context.Context) (string, error) {
 	var path string
 	err := client.Request(ctx, "project.defaultParentDirectory", struct{}{}, &path)

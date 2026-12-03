@@ -81,7 +81,7 @@ func parseNamedSSHHosts(contents, home string) []*parsedSSHHost {
 	return hosts
 }
 
-// DiscoverSSHHostsInExpandedConfig implements the source's discovery semantics,
+// DiscoverSSHHostsInExpandedConfig discovers SSH hosts,
 // not effective OpenSSH matching. The bounded Include reader supplies contents;
 // actual connection configuration is always separately resolved by ssh -G.
 func DiscoverSSHHostsInExpandedConfig(contents, home, defaultUsername string, existing []c.SSHTarget) []c.SSHConfigHostSummary {
@@ -146,7 +146,7 @@ func FilterSSHConfigHosts(discovered []c.SSHConfigHostSummary, query string) (*c
 
 // ImportDiscoveredConfig applies the original explicit-import policy. Discovery
 // must complete first; parse/read failures must not turn into an empty success.
-// Import is intentionally incremental, matching the original update/add loop.
+// Import incrementally updates or adds hosts.
 func (m *SSHTargetManager) ImportDiscoveredConfig(hosts []c.SSHConfigHostSummary, aliases []string) ([]c.SSHTarget, error) {
 	return m.importDiscoveredConfig(hosts, aliases, nil)
 }

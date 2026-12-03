@@ -18,12 +18,11 @@ const (
 type SheetOptions struct {
 	DialogOptions
 	Side SheetSide
-	// Width overrides the source's default 75% side sheet, as Sidebar's
-	// mobile 18rem content does. Zero retains the ordinary Sheet breakpoint.
+	// Width overrides the default side sheet width. Zero uses the standard layout.
 	Width float32
 }
 
-// SheetContent preserves the source's independent modal ownership and 40-DIP side entrance.
+// SheetContent owns its modal state and uses a 40-DIP entrance offset.
 // The caller keeps invoking it while closed, retaining its exit and focus-return scope.
 func (t *Theme) SheetContent(ctx *n.Context, state *DialogState, open *bool, o SheetOptions, content func(n.Element)) {
 	if !state.updateDuration(ctx, *open, true, 200*time.Millisecond) {

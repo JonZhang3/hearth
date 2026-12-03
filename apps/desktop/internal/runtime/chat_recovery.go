@@ -152,6 +152,9 @@ func (service *ChatService) RecoverStartup() error {
 							break
 						}
 						activity.Status = "failed"
+						if activity.Kind == "compaction" {
+							activity.Status, activity.EventType = "interrupted", "context.compaction.cancelled"
+						}
 						if activity.Kind == "approval" || activity.Kind == "user-input" {
 							activity.Status = "resolved"
 							if activity.Payload == nil {

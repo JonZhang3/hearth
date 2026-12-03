@@ -13,8 +13,8 @@ type applicationIcon struct {
 	applied, dark bool
 }
 
-// applyApplicationIcon follows the Electron app: the Dock icon on macOS and
-// each window's icon elsewhere match the resolved light or dark theme.
+// applyApplicationIcon matches the macOS Dock icon or the window icons on
+// other platforms to the resolved theme.
 func (d *desktop) applyApplicationIcon(dark bool) {
 	if d.appIcon.applied && d.appIcon.dark == dark {
 		return

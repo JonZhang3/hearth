@@ -305,8 +305,8 @@ func TestAgentHooksReplaceDuplicateInstallationEntries(t *testing.T) {
 				return hookCommand(filepath.Join(root, installation, "agent-hooks", filename)) + hookCommandTag
 			}
 			path := filepath.Join(target.Directory, configName)
-			electronCommand := hookCommand(filepath.Join(root, "electron", "hearth-agent-session-"+kind+".sh"))
-			raw := fmt.Appendf(nil, `{"hooks":{"Stop":[{"matcher":"user-matcher","hooks":[{"type":"command","command":"user-owned"},{"type":"command","command":%q},{"type":"command","command":%q}]},{"hooks":[{"type":"command","command":%q}]}]}}`, electronCommand, priorCommand("older"), priorCommand("older's second copy"))
+			previousCommand := hookCommand(filepath.Join(root, "previous-install", "hearth-agent-session-"+kind+".sh"))
+			raw := fmt.Appendf(nil, `{"hooks":{"Stop":[{"matcher":"user-matcher","hooks":[{"type":"command","command":"user-owned"},{"type":"command","command":%q},{"type":"command","command":%q}]},{"hooks":[{"type":"command","command":%q}]}]}}`, previousCommand, priorCommand("older"), priorCommand("older's second copy"))
 			if err := writeHookFile(path, raw); err != nil {
 				t.Fatal(err)
 			}
@@ -350,7 +350,7 @@ func TestAgentHooksReplaceDuplicateInstallationEntries(t *testing.T) {
 			hooks := &AgentHooks{root: filepath.Join(root, "dev", "agent-hooks"), targets: map[agentHookTarget]bool{target: true}}
 			script := filepath.Join(hooks.root, nativeCommandFilename(kind))
 			newCommand := hookCommand(script) + hookCommandTag
-			wantEnabled := []string{"user-owned", electronCommand, newCommand}
+			wantEnabled := []string{"user-owned", previousCommand, newCommand}
 			knownModTime := time.Unix(1700000000, 0)
 			for index := range 2 {
 				if err := hooks.reconcile(target, true); err != nil {
@@ -379,7 +379,7 @@ func TestAgentHooksReplaceDuplicateInstallationEntries(t *testing.T) {
 			if err := hooks.SetEnabled(context.Background(), false); err != nil {
 				t.Fatal(err)
 			}
-			assertCommands([]string{"user-owned", electronCommand})
+			assertCommands([]string{"user-owned", previousCommand})
 			if _, err := os.Stat(script); !os.IsNotExist(err) {
 				t.Fatalf("disabled hook script still present or inaccessible: %v", err)
 			}

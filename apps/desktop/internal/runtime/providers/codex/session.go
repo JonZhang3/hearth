@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"sync"
+	"time"
 )
 
 // Session owns one app-server event stream and one root thread. Runtime must
@@ -75,6 +76,21 @@ func (s *Session) pump() {
 	defer close(s.done)
 	defer close(s.events)
 	for message := range s.client.Events() {
+		if len(message.ID) > 0 && message.Method != "" {
+			switch message.Method {
+			case "item/tool/call", "item/commandExecution/requestApproval", "item/fileChange/requestApproval", "item/permissions/requestApproval", "mcpServer/elicitation/request", "item/tool/requestUserInput":
+			default:
+				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				err := s.client.Respond(ctx, message.ID, nil, &RPCError{Code: -32601, Message: "Unsupported Hearth request: " + message.Method})
+				cancel()
+				if err != nil {
+					s.fail(err)
+					s.client.Close()
+					return
+				}
+				continue
+			}
+		}
 		if err := s.observe(message); err != nil {
 			s.fail(err)
 			s.client.Close()

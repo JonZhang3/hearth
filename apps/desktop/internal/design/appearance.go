@@ -75,7 +75,7 @@ func copySeries(t ThemeSeries) ThemeSeries {
 	return t
 }
 
-// GetColorTheme preserves the source's fallback for unknown families.
+// GetColorTheme falls back to the default for unknown families.
 func GetColorTheme(id string) ThemeSeries {
 	for _, t := range themes {
 		if t.ID == id {
@@ -151,7 +151,7 @@ func ReadAppearance(data []byte) AppearancePreferences {
 
 // UpdateAppearanceColor changes only one family/mode. An empty field resets that
 // mode; an empty value removes that field. Nonempty values must be normalized by
-// the caller, matching the original color editor's commit boundary.
+// the caller.
 func UpdateAppearanceColor(p AppearancePreferences, mode ColorMode, field, value string) AppearancePreferences {
 	result := AppearancePreferences{Series: p.Series, Overrides: map[string]map[ColorMode]ColorOverrides{}}
 	for family, modes := range p.Overrides {
@@ -187,7 +187,7 @@ type ResolvedAppearance struct {
 	AppliedTokens map[string]string `json:"appliedTokens"`
 }
 
-// ResolveAppearance is a direct port of color-theme-state.ts, including polarity
+// ResolveAppearance applies theme polarity
 // reversal, explicit onPrimary preservation and Hearth accent-only customization.
 func ResolveAppearance(p AppearancePreferences, mode ColorMode) ResolvedAppearance {
 	theme := GetColorTheme(p.Series)

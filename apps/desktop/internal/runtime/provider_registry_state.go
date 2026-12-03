@@ -142,9 +142,8 @@ func (state *ProviderRegistryState) InstallPreparedAdapter(config c.ProviderInst
 	return state.replaceAdapter(config, adapter, hydrated, &generation, nil)
 }
 
-// InstallPreparedAdapterFromCache installs authority before reading cached data,
-// matching the source failure boundary. Cache reads share the probe admission
-// lock so a background probe cannot be overwritten by stale hydration.
+// InstallPreparedAdapterFromCache installs authority before reading cached data.
+// Cache reads share the probe admission lock so stale data cannot overwrite a probe.
 func (state *ProviderRegistryState) InstallPreparedAdapterFromCache(config c.ProviderInstanceConfig, adapter *ProviderProbeAdapter, generation uint64, cache ProviderCacheReader) error {
 	if adapter == nil || cache == nil {
 		return errors.New("cached Provider installation requires adapter and storage")

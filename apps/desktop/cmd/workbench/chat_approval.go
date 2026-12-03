@@ -19,6 +19,7 @@ func (d *desktop) chatApprovalCard(ctx *n.Context, panel n.Element, activity c.C
 	var approval struct {
 		Request, Details, Description, URL string
 		Options                            []chatApprovalOption
+		Permission                         *c.ChatPermissionRequest
 	}
 	_ = json.Unmarshal(activity.Interaction, &approval)
 	menu := n.Local(panel, "decisions", func() u.ContextMenuState { return u.ContextMenuState{AlignEnd: true, FitContent: true} })
@@ -40,6 +41,9 @@ func (d *desktop) chatApprovalCard(ctx *n.Context, panel n.Element, activity c.C
 	request, details := approval.Request, approval.Details
 	if request == "" && details == "" {
 		details = approval.Description
+	}
+	if approval.Permission != nil && approval.Permission.Directory != "" {
+		details = approval.Permission.Directory + "\n" + details
 	}
 	if details == "" && request == "" {
 		details = activity.Detail

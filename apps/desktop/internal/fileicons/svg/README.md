@@ -1,6 +1,6 @@
 # File type icons
 
-Icons used by `components/file-type-icon.tsx` for file types that `@pierre/vscode-icons` does not cover.
+Supplemental icons for file types.
 Every icon is a 16×16 single-color SVG filled with `currentColor`; the component applies the light/dark colors.
 Brand logos are scaled to fit a 14×14 box centered in the 16×16 canvas.
 

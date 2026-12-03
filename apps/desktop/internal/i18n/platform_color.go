@@ -7,7 +7,7 @@ import (
 )
 
 // Browser-owned picker strings have no product catalog keys. Their native
-// replacements use a separate catalog instead of changing the reference app.
+// replacements use a separate catalog.
 //
 //go:embed platform/*.json
 var platformFiles embed.FS

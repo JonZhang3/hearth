@@ -2,7 +2,7 @@ package ui
 
 import n "github.com/egoist/mygo/ui"
 
-// AlertDialogOptions retains the source's small/default layout and caller veto.
+// AlertDialogOptions controls alert size and dismissal.
 // Outside presses never dismiss an alert, and pending destructive work may veto Escape.
 type AlertDialogOptions struct {
 	Title, Description string

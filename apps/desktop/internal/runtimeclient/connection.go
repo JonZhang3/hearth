@@ -88,8 +88,7 @@ func (owner *Connection) Ready(client *Client) error {
 	return nil
 }
 
-// Disconnect requires the expected owner, matching the original child identity
-// guard. Requests already sent to that client are rejected by its transport;
+// Disconnect requires the expected owner. Requests already sent to that client are rejected by its transport;
 // they are never retried automatically against a replacement Runtime.
 func (owner *Connection) Disconnect(expected *Client) {
 	owner.mu.Lock()

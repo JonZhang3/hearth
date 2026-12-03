@@ -47,7 +47,7 @@ type desktopTerminal struct {
 	agentTitle               string
 	returnedToShell          bool
 	title                    string
-	// find mirrors the original ContentFindBar over the terminal.
+	// find owns the search bar over the terminal.
 	find, focusFind, refocus bool
 	query, searched          string
 }
@@ -416,7 +416,7 @@ func terminalFont(family string, size float32) terminal.Font {
 	return terminal.Font{Family: family, Size: size, Weight: 400, BoldWeight: 600, LineHeight: 1.05}
 }
 
-// Keep Hearth's terminal-specific ANSI defaults from terminal-theme.ts.
+// ANSI defaults for the terminal.
 var hearthTerminalLight = [16]string{
 	"#2e3436", "#cc0000", "#4e9a06", "#8e7700", "#3465a4", "#75507b", "#05727e", "#6a6a6a",
 	"#555753", "#ef2929", "#1b7a1b", "#6d5a00", "#204a87", "#ad7fa8", "#034b50", "#3d3d3d",

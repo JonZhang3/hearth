@@ -87,6 +87,23 @@ func projectChatInteraction(activity c.ChatActivity, provider string) json.RawMe
 			}
 			options = append(options, option)
 		}
+		if activity.EventType == "item/permissions/requestApproval" {
+			var scope c.ChatPermissionRequest
+			scope.Directory = chatProviderString(params, "cwd")
+			permissions := accountObject(params["permissions"])
+			if v := permissions["network"]; v != nil {
+				scope.Network, _ = json.Marshal(v)
+			}
+			if v := permissions["fileSystem"]; v != nil {
+				scope.FileSystem, _ = json.Marshal(v)
+			}
+			output["permission"] = scope
+			for _, opt := range options {
+				if opt["id"] == "accept" {
+					opt["label"] = "acceptForTurn"
+				}
+			}
+		}
 		output["options"] = options
 		description := []string{}
 		var request, details []string
@@ -101,7 +118,7 @@ func projectChatInteraction(activity c.ChatActivity, provider string) json.RawMe
 			}
 		}
 		// Show the exact scope of persisted rules and extra grants before consent.
-		for _, key := range []string{"grantRoot", "additionalPermissions", "networkApprovalContext"} {
+		for _, key := range []string{"grantRoot", "permissions", "additionalPermissions", "networkApprovalContext"} {
 			if value := params[key]; value != nil {
 				raw, err := json.Marshal(value)
 				if err == nil {
@@ -161,6 +178,15 @@ func projectChatInteraction(activity c.ChatActivity, provider string) json.RawMe
 			}
 			if required, ok := question["required"].(bool); ok {
 				result["required"] = required
+			}
+			if provider == "pi" {
+				if operation == "confirm" {
+					result["description"] = question["message"]
+				}
+				if operation == "input" || operation == "editor" {
+					result["exactText"] = true
+					result["placeholder"] = question["placeholder"]
+				}
 			}
 			if header, ok := question["header"].(string); ok {
 				result["description"] = header

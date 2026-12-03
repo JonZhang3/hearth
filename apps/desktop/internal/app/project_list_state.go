@@ -9,7 +9,7 @@ import (
 	c "github.com/JonZhang3/hearth/internal/contracts"
 )
 
-// ProjectListState owns the original Store projection shared by project changes
+// ProjectListState owns the list projection shared by project changes
 // and worktree restoration. List mutations and navigation cleanup commit under
 // one lock; initialization and Provider/SSH effects remain in the controller.
 type ProjectListState struct {

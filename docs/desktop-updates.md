@@ -48,8 +48,7 @@ Linux ships the MyGo tar archive and native distribution packages. Installers
 and archives carry the Runtime, SSH askpass, Relay assets, terminal library and
 the platform-specific CEF browser. Each release runner opens a loopback page
 in a MyGo window with the packaged browser and checks JavaScript, text search
-and guest shutdown before uploading artifacts. Earlier Electron clients use
-their own updater and release metadata.
+and guest shutdown before uploading artifacts.
 
 The Linux packages use Chromium's user-namespace sandbox. On Ubuntu systems
 that restrict user namespaces with AppArmor, the Debian package activates

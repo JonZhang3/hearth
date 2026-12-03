@@ -8,7 +8,7 @@ import (
 )
 
 // UpsertProvider replaces configuration only; cached catalogs are retained and
-// gated by their fingerprint when read, matching the original storage boundary.
+// gated by their fingerprint when read.
 func (s *SQLiteStorage) UpsertProvider(config c.ProviderInstanceConfig) error {
 	return s.writeProvider(config, false)
 }

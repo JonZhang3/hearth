@@ -105,6 +105,7 @@ type chatView struct {
 	markdownPreparing          bool
 	markdownFrame              time.Time
 	markdownRow                int
+	reading                    n.ListReading
 	timeline                   n.ListState
 	minimap                    chatMinimapState
 	pendingSendID              string
@@ -209,9 +210,8 @@ func (d *desktop) mountChat() {
 	})
 }
 
-// acceptChatUpdate applies the committed Thread state before invalidation reads,
-// matching the original Store. An in-flight older refresh cannot restore a
-// completed Turn to running or erase its final message.
+// acceptChatUpdate applies the committed Thread state before the view reloads.
+// An older refresh cannot reopen a completed Turn or erase its final message.
 func (d *desktop) acceptChatUpdate(view *chatView, event *c.ChatUpdatedEvent) bool {
 	if view.snapshot != nil && (view.snapshot.Thread.ID != event.Thread.ID || view.snapshot.SnapshotSequence > event.Sequence || event.Sequence > 0 && view.snapshot.SnapshotSequence == event.Sequence) {
 		return false

@@ -7,9 +7,7 @@ import (
 	n "github.com/egoist/mygo/ui"
 )
 
-// The archive bin follows the workbench's (sidebar-archive-bin.tsx and
-// sidebar-fx-layer.tsx): its geometry, its layers, and the timeline of an
-// archive, in seconds from the row leaving the Sidebar.
+// Archive animation times are measured in seconds from when the row leaves the Sidebar.
 const (
 	archiveBinWidth, archiveBinHeight = 64, 58
 	// archiveBinMouthX and archiveBinMouthY are where the capsule enters,

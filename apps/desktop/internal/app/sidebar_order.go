@@ -6,8 +6,8 @@ import (
 	"slices"
 )
 
-// OrderByIDs preserves input order for unlisted entries, matching the original
-// stable sort. A repeated persisted ID uses its last position, as JavaScript Map.
+// OrderByIDs preserves input order for unlisted entries. A repeated persisted ID
+// uses its last position.
 func OrderByIDs[T any](items []T, order []string, key func(T) string) []T {
 	positions := map[string]int{}
 	for index, id := range order {

@@ -46,6 +46,8 @@ func (s *Session) observeApproval(message Message) error {
 	switch message.Method {
 	case "item/commandExecution/requestApproval":
 		kind = "command"
+	case "item/permissions/requestApproval":
+		kind = "permissions"
 	case "item/fileChange/requestApproval":
 		kind = "file-change"
 	default:
@@ -73,7 +75,9 @@ func (s *Session) observeApproval(message Message) error {
 		return errors.New("approval request has incomplete ownership")
 	}
 	choices := []string{"accept", "acceptForSession", "decline", "cancel"}
-	if params.Available != nil {
+	if kind == "permissions" {
+		choices = []string{"accept", "acceptForSession", "decline"}
+	} else if params.Available != nil {
 		choices = nil
 		for index, raw := range params.Available {
 			var decision string
@@ -151,7 +155,25 @@ func (s *Session) DecideApproval(ctx context.Context, id, turnID, decision strin
 	pending.response = &result
 	s.mu.Unlock()
 	var wire any = map[string]any{"decision": decision}
-	if pending.request.Kind == elicitationKind {
+	if pending.request.Kind == "permissions" {
+		var details struct{ Permissions map[string]json.RawMessage }
+		if err := json.Unmarshal(pending.request.Details, &details); err != nil {
+			return result, err
+		}
+		granted := map[string]json.RawMessage{}
+		scope := "turn"
+		if decision != "decline" {
+			for _, key := range []string{"network", "fileSystem"} {
+				if raw := details.Permissions[key]; len(raw) > 0 && string(raw) != "null" {
+					granted[key] = raw
+				}
+			}
+			if decision == "acceptForSession" {
+				scope = "session"
+			}
+		}
+		wire = map[string]any{"permissions": granted, "scope": scope}
+	} else if pending.request.Kind == elicitationKind {
 		// MCP answers with an action; an approval form has no fields to fill.
 		var content any
 		if decision == "accept" {

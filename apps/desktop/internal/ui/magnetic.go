@@ -17,7 +17,7 @@ func (t *Theme) Magnetic(ctx *n.Context, strength float32, children func()) n.El
 	return root
 }
 
-// MagneticButton is motion/button/magnetic.tsx's default .25-strength wrapper.
+// MagneticButton uses a default attraction strength of .25.
 func (t *Theme) MagneticButton(ctx *n.Context, options MotionButtonOptions) n.Element {
 	var button n.Element
 	t.Magnetic(ctx, .25, func() { button = t.MotionButton(ctx, options) })

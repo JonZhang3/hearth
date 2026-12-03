@@ -828,7 +828,7 @@ func (d *desktop) worktreeContent(ctx *n.Context) {
 		}
 		items = append(items, item)
 	}
-	// Match the source's macTitlebarStartContentClass when navigation collapses,
+	// Adjust the title bar spacing when navigation collapses,
 	// keeping resource/tab controls clear of traffic lights and the Sidebar toggle.
 	var startContent func(*n.Context)
 	if runtime.GOOS == "darwin" && !d.layout.Open {

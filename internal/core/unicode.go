@@ -30,8 +30,8 @@ func UTF16ToByte(text string, offset int) (int, error) {
 	return 0, fmt.Errorf("offset exceeds text length")
 }
 
-// ByteToUTF16 converts only valid UTF-8 boundaries; persisted offsets remain
-// compatible with the Electron Composer and its Browser/Skill references.
+// ByteToUTF16 converts valid UTF-8 boundaries to the persisted offset format
+// used by Composer references.
 func ByteToUTF16(text string, offset int) (int, error) {
 	if offset < 0 || offset > len(text) || !utf8.ValidString(text) || !utf8.ValidString(text[:offset]) {
 		return 0, fmt.Errorf("invalid UTF-8 boundary")
