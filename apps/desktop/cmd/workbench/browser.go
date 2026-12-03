@@ -903,14 +903,22 @@ func (d *desktop) browserContent(ctx *n.Context, tab *c.BrowserTab) {
 			}
 		}
 	}
-	narrow := containsTool(d.data.Session.Sidebar.TabIDs, tab.ID) && d.explorer.panelWidth < 360
+	const (
+		toolbarInset       = 8
+		toolbarGap         = 4
+		toolbarButtonWidth = 28 // icon-sm
+		minAddressWidth    = 112
+		// Five icon buttons and five gaps when the annotation action is visible.
+		minAnnotationToolbarWidth = 2*toolbarInset + 5*(toolbarButtonWidth+toolbarGap) + minAddressWidth
+	)
+	width := pane.LayoutBounds().W
+	lastWidth := n.Local(pane, "browser-toolbar-width", func() float32 { return -1 })
+	if width != *lastWidth {
+		*lastWidth = width
+		ctx.AnimationFrame()
+	}
 	pane.Children(func() {
-		if narrow {
-			n.Row(ctx.Key("browser-narrow-address")).FillWidth().Height(34).Shrink(0).PaddingX(8).AlignItems(n.Center).Children(func() {
-				d.browserAddressBar(ctx, page)
-			})
-		}
-		n.Row(ctx.Key("browser-toolbar")).FillWidth().Height(39).Shrink(0).Padding(0, 8).Gap(4).AlignItems(n.Center).Children(func() {
+		n.Row(ctx.Key("browser-toolbar")).FillWidth().Height(39).Shrink(0).PaddingX(toolbarInset).Gap(toolbarGap).AlignItems(n.Center).Children(func() {
 			if d.browserButton(ctx, tr.BrowserBack(), "ArrowLeft02Icon", !page.back || page.page == nil) {
 				d.browserCommand(page, shortcuts.BrowserBack)
 			}
@@ -934,11 +942,11 @@ func (d *desktop) browserContent(ctx *n.Context, tab *c.BrowserTab) {
 					d.browserCommand(page, shortcuts.BrowserReload)
 				}
 			}
-			if !narrow {
-				d.browserAddressBar(ctx, page)
+			d.browserAddressBar(ctx, page)
+			if width >= minAnnotationToolbarWidth {
+				d.annotationButton(ctx.Key("browser-annotate"), page)
 			}
-			d.annotationButton(ctx, page)
-			d.browserMenu(ctx, page)
+			d.browserMenu(ctx.Key("browser-more"), page)
 		})
 		n.Box(ctx).FillWidth().Height(1).Shrink(0).Background(t.Tokens.Color("edge"))
 		viewport := n.Box(ctx).Grow(1).FillWidth().MinHeight(0).MinWidth(0)
