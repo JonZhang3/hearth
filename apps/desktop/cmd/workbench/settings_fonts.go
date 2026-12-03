@@ -21,6 +21,7 @@ type fontPickerState struct {
 	query         string
 	fonts         []string
 	generation    uint64
+	popover       u.MorphPopoverState
 	command       u.CommandState
 	grabbed       string
 	target        int
@@ -69,14 +70,15 @@ func (d *desktop) settingFontFamily(ctx *n.Context, code bool, label string) {
 		})
 		ctx.Invalidate()
 	}
-	root := n.Row(ctx).Width(320).MinHeight(36).MinWidth(0).Padding(4).Gap(4).AlignItems(n.Start).Radius(u.RadiusLG).Border(1, t.Tokens.Color("border")).Background(t.Tokens.Color("background"))
+	const controlWidth float32 = 320
+	root := n.Row(ctx).Width(controlWidth).MaxWidthPercent(100).MinWidth(0)
 	state := n.Local(root, "picker", func() fontPickerState { return fontPickerState{} })
+	t.SelectTrigger(ctx, root, u.SelectChoiceOptions{Label: label}, state.open)
+	root.Role(n.RoleGroup).Width(controlWidth).NaturalHeight().MinHeight(32).Padding(1, 6, 1, 10).Gap(4).AlignItems(n.Start)
 	root.Children(func() {
 		n.Row(ctx).Wrap().AlignContent(n.Center).Grow(1).MinWidth(0).Gap(4).MinHeight(28).Role(n.RoleList).Label(label).Children(func() {
 			if len(families) == 0 {
-				// Name the empty state instead of printing the raw CSS fallback stack;
-				// the stack stays available to assistive technology.
-				n.Text(ctx, tr.SettingsFontFamiliesDefault()).MinWidth(0).Grow(1).SingleLine().PaddingX(8).TextColor(t.Tokens.Color("muted-foreground")).Description(fallback)
+				n.Text(ctx, tr.SettingsFontFamiliesDefault()).Grow(1).MinWidth(0).SingleLine().PaddingStart(4).TextColor(t.Tokens.Color("muted-foreground")).Description(fallback)
 			}
 			for index, family := range families {
 				chip := n.Row(ctx.Key(family)).MinWidth(0).MaxWidth(268).Gap(2).Padding(2, 4).Radius(u.RadiusMD).Background(t.Tokens.Color("well")).Role(n.RoleListItem).Label(family)
@@ -121,7 +123,11 @@ func (d *desktop) settingFontFamily(ctx *n.Context, code bool, label string) {
 				})
 			}
 		})
-		anchor := t.Button(ctx, u.ButtonOptions{Label: tr.SettingsFontFamiliesAddTo(label), Variant: u.ButtonGhost, Size: "icon-sm", Expanded: state.open, Popup: n.PopupDialog, Children: func() { n.Icon(ctx, icons.Get("Add01Icon", false)).Size(16, 16) }}).Size(28, 28)
+		triggerCtx := ctx.Key("font-picker-trigger")
+		triggerLabel := tr.SettingsFontFamiliesAddTo(label)
+		anchor := t.Button(triggerCtx, u.ButtonOptions{Label: triggerLabel, Variant: u.ButtonGhost, Size: "icon-sm", Expanded: state.open, Popup: n.PopupDialog, Children: func() {
+			n.Icon(triggerCtx, icons.Get("Add01Icon", false)).Size(16, 16)
+		}}).Size(28, 28)
 		if anchor.Clicked() {
 			state.open = !state.open
 			if state.open {
@@ -130,10 +136,8 @@ func (d *desktop) settingFontFamily(ctx *n.Context, code bool, label string) {
 				d.loadSettingFonts(state)
 			}
 		}
-		n.PopoverBase(ctx, anchor, &state.open, func(panel n.Element) {
-			width, _ := ctx.Size()
-			panel.Width(min(float32(320), width-32)).Padding(0).Radius(u.RadiusXL).Background(t.Tokens.Color("popover")).Border(1, t.Tokens.Color("edge"))
-			t.Tokens.Elevate(panel, "overlay")
+		width, _ := ctx.Size()
+		t.MorphPopover(ctx, &state.popover, anchor, &state.open, min(controlWidth, max(1, width-32)), triggerLabel, func() {
 			selected := map[string]bool{}
 			for _, name := range families {
 				selected[strings.ToLower(name)] = true
@@ -152,29 +156,33 @@ func (d *desktop) settingFontFamily(ctx *n.Context, code bool, label string) {
 			for _, name := range state.fonts {
 				items = append(items, u.CommandItem{ID: name, Value: name, Label: name, Disabled: selected[strings.ToLower(name)]})
 			}
-			choice := t.Command(ctx, &state.command, &state.query, items, u.CommandOptions{Label: tr.SettingsFontFamiliesSearch(), Placeholder: tr.SettingsFontFamiliesSearch(), Empty: tr.SettingsFontFamiliesEmpty(), BeforeList: func() {
-				n.Row(ctx).FillWidth().Padding(8, 12).Gap(8).AlignItems(n.Center).Children(func() {
-					text := tr.SettingsFontFamiliesSystemFonts()
-					if state.loading {
-						text = tr.SettingsFontFamiliesLoading()
-					}
-					n.Text(ctx, text).Grow(1).TextColor(t.Tokens.Color("muted-foreground"))
+			choice := t.Command(ctx, &state.command, &state.query, items, u.CommandOptions{
+				Label: tr.SettingsFontFamiliesSearch(), Placeholder: tr.SettingsFontFamiliesSearch(), Empty: tr.SettingsFontFamiliesEmpty(),
+				Disabled: !state.open, PreserveFocus: !state.open, ListAtEdge: true, HideEmpty: state.loading,
+				EndContent: func() {
 					label := tr.SettingsFontFamiliesRefresh()
-					refresh := d.settingButton(ctx, u.ButtonOptions{Label: label, Variant: u.ButtonGhost, Size: "icon-sm", Disabled: state.loading, Children: func() {
+					if state.loading {
+						label = tr.SettingsFontFamiliesLoading()
+					}
+					refresh := d.settingButton(ctx, u.ButtonOptions{Label: label, Variant: u.ButtonGhost, Size: "icon-sm", Disabled: !state.open || state.loading, Children: func() {
+						if state.loading {
+							t.Spinner(ctx, label).Size(14, 14).AccessHidden(true)
+							return
+						}
 						n.Icon(ctx, icons.Get("Refresh01Icon", false)).Size(16, 16).AccessHidden(true)
-					}})
+					}}).Size(28, 28).Shrink(0)
 					if t.Tooltip(ctx, refresh, label).Clicked() {
 						d.loadSettingFonts(state)
 					}
-				})
-			}})
-			if choice != "" {
+				},
+			})
+			if state.open && choice != "" {
 				change(design.NormalizeFontFamilies(append(families, choice)))
 				state.open = false
 				state.query = ""
 				anchor.Focus()
 			}
-		})
+		}, u.MorphPopoverOptions{Radius: u.RadiusXL, CollisionPadding: 8, Unpadded: true})
 		if len(families) > 0 {
 			if d.settingButton(ctx, u.ButtonOptions{Label: tr.SettingsFontFamiliesReset(), Variant: u.ButtonGhost, Size: "icon-sm", Children: func() { n.Icon(ctx, icons.Get("ReloadIcon", false)).Size(16, 16) }}).Size(28, 28).Clicked() {
 				change([]string{})

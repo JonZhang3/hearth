@@ -133,6 +133,10 @@ func (d *desktop) annotationButton(ctx *n.Context, p *browserPage) {
 func (d *desktop) annotationConfig() []byte {
 	tr := d.tr
 	labels := map[string]string{"options": tr.CommonMoreActions(), "close": tr.CommonClose(), "move": tr.AnnotationMoveToolbar(), "objects": tr.AnnotationEditDrawing(), "keep": tr.AnnotationContinueDrawing(), "reselect": tr.AnnotationReselect(), "draft": tr.AnnotationDraft(), "draw": tr.AnnotationDraw(), "comment": tr.AnnotationComment(), "cancel": tr.CommonCancel(), "adjust": tr.AnnotationAdjust(), "original": tr.AnnotationOriginal(), "region": tr.AnnotationRegion(), "select": tr.AnnotationSelect(), "pen": tr.AnnotationPen(), "line": tr.AnnotationLine(), "arrow": tr.AnnotationArrow(), "rect": tr.AnnotationRect(), "ellipse": tr.AnnotationEllipse(), "step": tr.AnnotationStep(), "text": tr.AnnotationText(), "shape": tr.AnnotationShape(), "color": tr.AnnotationColor(), "width": tr.AnnotationWidth(), "undo": tr.AnnotationUndo(), "redo": tr.AnnotationRedo(), "remove": tr.AnnotationRemove(), "typography": tr.AnnotationTypography(), "spacing": tr.AnnotationSpacing(), "size": tr.AnnotationSize(), "layout": tr.AnnotationLayout(), "border": tr.AnnotationBorder()}
+	for _, key := range []string{"well", "hueSlider", "red", "green", "blue", "hue", "saturation", "lightness", "hex", "format"} {
+		labels["picker-"+key] = tr.ColorPickerLabel(key)
+	}
+	labels["picker-opacity"] = tr.AnnotationStyleOpacity()
 	styles := map[string]string{
 		"color":            tr.AnnotationStyleColor(),
 		"background-color": tr.AnnotationStyleBackgroundColor(),
@@ -157,14 +161,23 @@ func (d *desktop) annotationConfig() []byte {
 		"border-color":     tr.AnnotationStyleBorderColor(),
 		"border-radius":    tr.AnnotationStyleBorderRadius(),
 	}
-	glyphs := map[string]string{"options": icons.Markup("FilterHorizontalIcon"), "confirm": icons.Markup("Tick02Icon")}
+	glyphs := map[string]string{"options": icons.Markup("FilterHorizontalIcon"), "confirm": icons.Markup("Tick02Icon"), "color-format": icons.Markup("ArrowUpDownIcon")}
 	raw, _ := json.Marshal(map[string]any{"icons": glyphs, "css": b.AnnotationStyles + "\n" + u.WebButtonStyles, "labels": labels, "properties": styles, "theme": d.annotationTheme()})
 	return raw
 }
 
 func (d *desktop) annotationTheme() map[string]string {
 	t := d.theme
-	theme := map[string]string{"font-size": fmt.Sprintf("%gpx", t.UIFontSize), "radius": fmt.Sprintf("%gpx", float32(u.RadiusLG)), "travel": "4px", "motion": fmt.Sprintf("%dms", t.Tokens.Duration("motion-fast").Milliseconds())}
+	theme := map[string]string{
+		"font-size":         fmt.Sprintf("%gpx", t.UIFontSize),
+		"radius":            fmt.Sprintf("%gpx", u.RadiusLG),
+		"radius-surface":    fmt.Sprintf("%gpx", u.RadiusXL),
+		"radius-property":   fmt.Sprintf("%gpx", u.RadiusMD),
+		"travel":            "4px",
+		"motion":            fmt.Sprintf("%dms", t.Tokens.Duration("motion-fast").Milliseconds()),
+		"shadow-floating":   t.Tokens.Value("shadow-floating"),
+		"popup-trigger-gap": fmt.Sprintf("%gpx", u.PopupTriggerGap),
+	}
 	theme["panel-motion"] = t.Tokens.Value("motion-base")
 	theme["panel-easing"] = t.Tokens.Value("easing-standard")
 	theme["outline-motion"] = "260ms"

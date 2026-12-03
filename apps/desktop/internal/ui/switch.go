@@ -16,9 +16,10 @@ func (t *Theme) Switch(c *native.Context, value *bool, o SwitchOptions) native.E
 		width, height, thumb = 24, 14, 12
 	}
 	p := t.Tokens
-	fill, thumbColor, shadow := p.Color("state-active"), native.RGB(255, 255, 255), "inset-edge"
+	fill, thumbColor := p.Color("state-active"), native.RGB(255, 255, 255)
+	border := p.Color("edge")
 	if *value {
-		fill, shadow = p.Color("primary"), "inset-highlight"
+		fill, border = p.Color("primary"), native.Transparent
 	}
 	if p.Dark {
 		thumbColor = p.Color("foreground")
@@ -26,18 +27,16 @@ func (t *Theme) Switch(c *native.Context, value *bool, o SwitchOptions) native.E
 			thumbColor = p.Color("primary-foreground")
 		}
 	}
-	border := native.Transparent
 	if o.Invalid {
 		border = p.Color("destructive")
 		if p.Dark {
 			border = border.Alpha(.5)
 		}
 	}
-	e.Size(width, height).Padding(0).Radius(RadiusFull).Border(1, border).Background(t.color(e, "fill", fill, false))
+	e.Size(width, height).Padding(0).Radius(min(width, height)/2).Border(1, border).Background(t.color(e, "fill", fill, false))
 	if o.Disabled {
 		e.Opacity(.5)
 	}
-	p.Elevate(e, shadow)
 	t.focus(e, o.Invalid)
 	position := float32(0)
 	if *value {
@@ -46,8 +45,8 @@ func (t *Theme) Switch(c *native.Context, value *bool, o SwitchOptions) native.E
 	// transition-transform inherits Tailwind's default 150ms cubic-bezier(.4,0,.2,1).
 	position = e.AnimateTo("thumb", position, native.Animation{Duration: p.Duration("motion-base"), Ease: native.CubicBezier(.4, 0, .2, 1)})
 	e.Children(func() {
-		knob := native.Box(c).Size(thumb, thumb).Radius(RadiusFull).Background(thumbColor).Translate(position, 0)
-		p.Elevate(knob, "thumb")
+		knob := native.Box(c).Size(thumb, thumb).Radius(thumb/2).Background(thumbColor).Translate(position, 0)
+		p.Elevate(knob, "whisper")
 		t.expandToggleTarget(c, e, o.Label, width, height)
 	})
 	return e

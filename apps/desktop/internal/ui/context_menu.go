@@ -31,7 +31,9 @@ type ContextMenuState struct {
 	livePopup           n.Element
 	originX, originY    float32
 	actions             []ContextMenuAction
-	keyboard, button    bool
+	keyboard            bool
+	triggerOpened       bool
+	pointAnchored       bool
 	keyboardInvocation  bool
 	closeOnTriggerClick bool
 	pointerOpen         bool
@@ -338,27 +340,28 @@ func (t *Theme) contextMenu(c *n.Context, s *ContextMenuState, trigger n.Element
 	opening := s.Open && (!wasOpen || !s.target || pointerOpen)
 	if opening {
 		s.keyboard = s.keyboardInvocation
-		s.button = clicked
+		s.triggerOpened = !pointerOpen && (clicked || primary && s.keyboard)
+		s.pointAnchored = s.triggerOpened || pointerOpen
 		b := trigger.Bounds()
 		x, y, over := trigger.PointerPosition()
 		s.originX, s.originY = b.X+b.W, b.Y+b.H
-		if over && !clicked {
+		if over && !s.triggerOpened {
 			s.originX, s.originY = trigger.LocalToWindow(x, y)
 		}
 		if pointerOpen {
-			s.keyboard, s.button = false, true
+			s.keyboard = false
 			s.originX, s.originY = trigger.LocalToWindow(s.pointerX, s.pointerY)
 		}
-		if s.Above {
+		if s.Above && s.triggerOpened {
 			s.originX, s.originY = b.X+b.W/2, b.Y
 		}
 		s.start(c, s.keyboard)
 	}
 	var anchor, shadow n.Element
-	if s.Open && (s.button || !s.keyboard) {
+	if s.Open && (s.pointAnchored || !s.keyboard) {
 		n.Overlay(c, func() {
-			if s.button {
-				// Keep the button's invocation point even as its hover transform settles.
+			if s.pointAnchored {
+				// Keep the invocation point stable as the trigger settles.
 				anchor = n.Box(c).Key(&s.originX).Absolute().Left(s.originX).Top(s.originY).Size(0, 0).IgnoreInput(true).AccessHidden(true)
 			}
 			if !s.keyboard {
@@ -374,14 +377,18 @@ func (t *Theme) contextMenu(c *n.Context, s *ContextMenuState, trigger n.Element
 		if s.FitContent {
 			panel.Width(t.contextMenuContentWidth(c, actions, s.MinWidth))
 		}
-		if s.Above {
-			panel.AttachTo(trigger, n.AnchorTop, n.AnchorBottom).Margin(0, 0, 8, 0)
+		if s.Above && s.triggerOpened {
+			panel.AttachTo(trigger, n.AnchorTop, n.AnchorBottom).Margin(0, 0, PopupTriggerGap, 0)
 		} else if anchor.Valid() {
 			edge := n.AnchorTopLeft
 			if s.AlignEnd {
 				edge = n.AnchorTopRight
 			}
-			panel.AttachTo(anchor, n.AnchorTopLeft, edge)
+			if s.triggerOpened {
+				panel.AttachTo(anchor, n.AnchorBottomLeft, edge).Margin(PopupTriggerGap, 0, 0, 0)
+			} else {
+				panel.AttachTo(anchor, n.AnchorTopLeft, edge)
+			}
 		}
 		s.measure(c, panel.Bounds(), s.originX, s.originY)
 		s.actions = append(s.actions[:0], actions...)
@@ -438,7 +445,7 @@ func (t *Theme) contextMenu(c *n.Context, s *ContextMenuState, trigger n.Element
 	}
 	t.advancePopupMotion(c, &s.popupMotion, s.Open)
 	if popup.Valid() {
-		t.paintPopupMotion(c, popup, shadow, &s.popupMotion, 14, "floating")
+		t.paintPopupMotion(c, popup, shadow, &s.popupMotion, RadiusXL, "floating")
 	}
 	return chosen
 }
@@ -464,7 +471,7 @@ func (t *Theme) ContextMenuExit(c *n.Context, s *ContextMenuState) {
 		panel := n.Column(c).Key(s).Absolute().ZIndex(-1).Left(s.bounds.X).Top(s.bounds.Y).IgnoreInput(true).AccessHidden(true)
 		t.contextSurface(panel, s)
 		panel.Size(s.bounds.W, s.bounds.H)
-		t.paintPopupMotion(c, panel, shadow, &s.popupMotion, 14, "floating")
+		t.paintPopupMotion(c, panel, shadow, &s.popupMotion, RadiusXL, "floating")
 		panel.Children(func() {
 			for _, action := range s.actions {
 				if len(action.IconActions) > 0 {

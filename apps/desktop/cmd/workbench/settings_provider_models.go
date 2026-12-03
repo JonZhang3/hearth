@@ -252,14 +252,14 @@ func (d *desktop) providerModelTooltip(ctx *n.Context, anchor n.Element, model c
 		description = append(description, field[0]+": "+field[1])
 	}
 	const maxWidth = 288
-	options := u.TooltipOptions{Side: n.AnchorTop, SideOffset: 2, MaxWidth: maxWidth}
+	options := u.TooltipOptions{Side: n.AnchorTop, MaxWidth: maxWidth}
 	if len(fields) == 0 {
 		description = append(description, tr.ProviderModelsNoMetadata())
 	}
 	t.TooltipContent(ctx, anchor, strings.Join(description, "\n"), options, func() {
 		// Each field sizes its label independently, like the original definition list.
 		const gap = 8
-		const maxContentWidth = maxWidth - 24 // shared tooltip horizontal padding
+		const maxContentWidth = maxWidth - 24 // shared tooltip border and horizontal padding
 		measure := func(value string) float32 {
 			w, _ := ctx.MeasureText(0, n.Span{Text: value, Font: t.UIFont, Size: t.UIFontSize, Weight: 400})
 			return w
@@ -273,8 +273,7 @@ func (d *desktop) providerModelTooltip(ctx *n.Context, anchor n.Element, model c
 				n.Text(ctx, description[0])
 				return
 			}
-			fg := t.Tokens.Color("background")
-			labelColor := fg.Alpha(.7).Over(t.Tokens.Color("foreground"))
+			labelColor := t.Tokens.Color("muted-foreground")
 			for _, field := range fields {
 				n.Row(ctx).Width(min(contentWidth, maxContentWidth)).MaxWidthPercent(100).Gap(gap).AlignItems(n.Start).Children(func() {
 					n.Text(ctx, field[0]).MaxWidthPercent(55).TextColor(labelColor)

@@ -484,7 +484,8 @@ func (m automationMarker) paint(p *n.Painter, bounds n.Rect) {
 	if m.Typing {
 		p.Stroke(n.Rect{X: x - m.W/2, Y: y - m.H/2, W: m.W, H: m.H}, color, 4, 2)
 	} else {
-		p.Stroke(n.Rect{X: x - 12, Y: y - 12, W: 24, H: 24}, color, 12, 2)
+		const diameter = 24
+		p.Stroke(n.Rect{X: x - diameter/2, Y: y - diameter/2, W: diameter, H: diameter}, color, diameter/2, 2)
 	}
 	p.Fill(n.Rect{X: x - 4, Y: y - 4, W: 8, H: 8}, color, 4)
 }

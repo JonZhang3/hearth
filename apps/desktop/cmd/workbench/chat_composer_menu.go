@@ -508,7 +508,7 @@ func (d *desktop) chatComposerActionTrigger(ctx *n.Context, view *chatView, disa
 	open := state.opened && state.trigger == 0
 	trigger := t.Button(ctx, u.ButtonOptions{Label: tr.ChatComposerOpenActions(), Variant: u.ButtonGhost, Size: "icon-sm", Disabled: disabled, Expanded: open, Popup: n.PopupListBox, Children: func() {
 		n.Icon(ctx, icons.Get("Add01Icon", false)).Size(16, 16)
-	}}).Radius(u.RadiusFull).KeepFocus().DimDisabled(false) // Sending locks it only briefly.
+	}}).Radius(u.RadiusLG).KeepFocus().DimDisabled(false) // Sending locks it only briefly.
 	if open {
 		trigger.Background(t.Tokens.Color("state-selected"))
 	} else {
@@ -573,7 +573,7 @@ func (d *desktop) chatComposerActionDrawer(ctx *n.Context, view *chatView, compo
 	const overlap = float32(17)
 	// The Composer's own border box determines the drawer width, even as the lane resizes.
 	panel := n.Column(ctx.Key("action-drawer")).Absolute().Left(22).Right(22).BottomPercent(100).
-		Margin(0, 0, -overlap, 0).ZIndex(-2).MinWidth(0).Radius(17, 17, 0, 0).BorderWidth(1, 1, 0, 1).
+		Margin(0, 0, -overlap, 0).ZIndex(-2).MinWidth(0).Radius(u.RadiusXL, u.RadiusXL, 0, 0).BorderWidth(1, 1, 0, 1).
 		BorderColor(t.Tokens.Color("edge")).Clip().
 		Transition(n.ElementTransition{Height: true, Position: true, Duration: 200 * time.Millisecond, Ease: n.EaseOut}).
 		IgnoreInput(!open).AccessHidden(!open).Opacity(pose).Translate(0, 8*(1-pose))
@@ -585,7 +585,7 @@ func (d *desktop) chatComposerActionDrawer(ctx *n.Context, view *chatView, compo
 	state.pointerX, state.pointerY, state.pointerSeen = x, y, open
 	opaque := ctx.Preferences().ReduceTransparency
 	panel.Draw(func(p *n.Painter, r n.Rect) {
-		paintGlass(p, r, 17, [4]float32{17, 17, 0, 0}, 16, t.Tokens.Color("popover").Alpha(.66), t.Tokens.Color("popover"), opaque)
+		paintGlass(p, r, u.RadiusXL, [4]float32{u.RadiusXL, u.RadiusXL, 0, 0}, 16, t.Tokens.Color("popover").Alpha(.66), t.Tokens.Color("popover"), opaque)
 	})
 	available := max(0, min(288, composer.Bounds().Y-8+overlap))
 	if available <= overlap {
@@ -693,7 +693,7 @@ func (d *desktop) chatComposerActionDrawer(ctx *n.Context, view *chatView, compo
 					}
 					n.Text(ctx, item.detail).SingleLine().Grow(1).MinWidth(0).TextColor(t.Tokens.Color("muted-foreground"))
 					if item.badge != "" {
-						n.Text(ctx, item.badge).SingleLine().Shrink(0).Padding(2, 8).Radius(u.RadiusFull).Border(1, t.Tokens.Color("edge")).FontSize(t.UIFontSize * .78).TextColor(t.Tokens.Color("muted-foreground"))
+						n.Text(ctx, item.badge).SingleLine().Shrink(0).Padding(2, 8).Radius(u.RadiusSM).Border(1, t.Tokens.Color("edge")).FontSize(t.UIFontSize * .78).TextColor(t.Tokens.Color("muted-foreground"))
 					}
 				})
 				if open && !pathPending && row.Clicked() {

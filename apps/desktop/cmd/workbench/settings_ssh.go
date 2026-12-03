@@ -80,7 +80,6 @@ func (d *desktop) sshSettingsPage(ctx *n.Context) {
 			}
 		})
 		panel := n.Column(ctx).FillWidth().Radius(u.RadiusXL).Border(1, t.Tokens.Color("edge")).Background(t.Tokens.Color("card"))
-		t.Tokens.Elevate(panel, "whisper")
 		panel.Children(func() {
 			if len(s.targets) == 0 && !s.busy {
 				n.Column(ctx).Padding(14, 20).Gap(4).Children(func() {

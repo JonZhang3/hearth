@@ -48,17 +48,6 @@ func New(dark bool, overrides map[string]string) *Tokens {
 			t.shadows[name[7:]] = parseShadows(t.resolve(values[name], 0))
 		}
 	}
-	// Floating surfaces (menus, popovers, hover cards) share one
-	// soft elevation: a tight contact layer under two short, low-alpha layers
-	// with negative spread, so the edge fades instead of reading as an outline.
-	floating := "0 1px 2px rgb(0 0 0 / 0.025), 0 2px 6px -1px rgb(0 0 0 / 0.025), 0 6px 16px -6px rgb(0 0 0 / 0.05)"
-	composer := "0 1px 2px rgb(0 0 0 / 0.02), 0 2px 5px -1px rgb(0 0 0 / 0.02), 0 4px 12px -5px rgb(0 0 0 / 0.035)"
-	if dark {
-		floating = "0 1px 2px rgb(0 0 0 / 0.14), 0 2px 6px -1px rgb(0 0 0 / 0.16), 0 6px 16px -6px rgb(0 0 0 / 0.24)"
-		composer = "0 1px 2px rgb(0 0 0 / 0.11), 0 2px 5px -1px rgb(0 0 0 / 0.12), 0 4px 12px -5px rgb(0 0 0 / 0.18)"
-	}
-	t.shadows["floating"] = parseShadows(floating)
-	t.shadows["composer"] = parseShadows(composer)
 	return t
 }
 

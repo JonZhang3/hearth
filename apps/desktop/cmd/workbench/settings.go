@@ -21,7 +21,7 @@ import (
 
 func (d *desktop) settingsProviderBadge(ctx *n.Context, kind, name, disabledDescription string) {
 	t := d.theme
-	badge := n.Row(ctx).Gap(4).AlignItems(n.Center).Padding(2, 6).Radius(u.RadiusFull).
+	badge := n.Row(ctx).Gap(4).AlignItems(n.Center).Padding(2, 6).Radius(u.RadiusSM).
 		Border(1, t.Tokens.Color("edge")).FontSize(t.UIFontSize * 6 / 7).
 		LineHeight(1.5).TextColor(t.Tokens.Color("muted-foreground"))
 	if disabledDescription != "" {
@@ -279,7 +279,7 @@ func (d *desktop) settingsPage(ctx *n.Context) {
 			panel := n.Column(ctx).Fill().MinWidth(0).Background(t.Tokens.Color("background")).Clip()
 			if width >= 768 {
 				panel.Radius(u.Radius2XL)
-				t.Tokens.Elevate(panel, "panel")
+				t.Tokens.Elevate(panel, "whisper")
 			}
 			panel.Children(func() {
 				n.Box(ctx).Height(52).Shrink(0).FillWidth().DragWindow()
@@ -367,7 +367,6 @@ func (d *desktop) settingsPage(ctx *n.Context) {
 										d.notificationPermissionNotice(ctx)
 									}
 									card := n.Column(ctx).FillWidth().Radius(u.RadiusXL).Border(1, t.Tokens.Color("edge")).Background(t.Tokens.Color("card"))
-									t.Tokens.Elevate(card, "whisper")
 									card.Children(func() {
 										first := true
 										for _, row := range rows {
@@ -445,7 +444,7 @@ func (d *desktop) settingAccentPresets(ctx *n.Context, value string, custom bool
 	for index, preset := range presets {
 		options = append(options, u.SelectOption{Value: preset, Label: names[index], Render: func(ctx *n.Context, item n.Element) {
 			n.Row(ctx).Grow(1).MinWidth(0).Gap(8).AlignItems(n.Center).Children(func() {
-				n.Box(ctx).Size(12, 12).Radius(u.RadiusFull).Background(n.Hex(preset))
+				n.Box(ctx).Size(12, 12).Radius(12 / 2.0).Background(n.Hex(preset))
 				n.Text(ctx, names[index])
 			})
 		}})
@@ -841,18 +840,12 @@ func (d *desktop) settingColor(ctx *n.Context, field, label string) {
 				d.theme.InputGroup(ctx, u.InputGroupOptions{Label: label}, func(g *u.InputGroupContent) {
 					g.Addon(u.InlineStart, func() {
 						color := n.Hex(value)
-						anchor := d.theme.ButtonBase(ctx, false).Size(20, 20).Shrink(0).Radius(u.RadiusFull).Background(color).Border(0, n.Transparent).Role(n.RoleColorWell).Label(label).Description(value)
-						focus := n.Local(anchor, "focus", func() n.Handle { return n.Handle{} })
-						anchor.Bind(focus)
+						anchor := d.theme.ButtonBase(ctx, false).Size(20, 20).Shrink(0).Radius(20/2.0).Background(color).Border(0, n.Transparent).Role(n.RoleColorWell).Label(label).Description(value)
 						open := n.Local(anchor, "open", func() bool { return false })
 						if anchor.Clicked() {
 							*open = !*open
 						}
-						n.PopoverBase(ctx, anchor, open, func(panel n.Element) {
-							panel.Padding(0).Radius(2).Background(d.theme.Tokens.Color("popover")).Border(1, d.theme.Tokens.Color("edge"))
-							d.theme.Tokens.Elevate(panel, "overlay")
-							d.settingColorPicker(ctx, value, apply, func() { *open = false; focus.Focus(ctx); ctx.Invalidate() })
-						})
+						d.colorPickerPopover(ctx, anchor, open, label, value, apply)
 					})
 					input := g.Input(draft, u.FieldOptions{Label: label + " HEX"}).FontSize(d.theme.UIFontSize).MaxLength(7)
 					commit := func() {
@@ -895,7 +888,7 @@ func (d *desktop) settingThemeFamily(ctx *n.Context) {
 			palette = family.Dark
 		}
 		n.Row(ctx).Grow(1).MinWidth(0).Gap(8).AlignItems(n.Center).Children(func() {
-			n.Box(ctx).Size(24, 24).Radius(u.RadiusFull).Shrink(0).Background(n.Hex(palette.Background)).TextColor(n.Hex(palette.Accent)).Border(1, n.Hex(palette.Foreground).Alpha(48.0/255)).Center().Children(func() { n.Text(ctx, "Aa").FontWeight(500) })
+			n.Box(ctx).Size(24, 24).Radius(24/2.0).Shrink(0).Background(n.Hex(palette.Background)).TextColor(n.Hex(palette.Accent)).Border(1, n.Hex(palette.Foreground).Alpha(48.0/255)).Center().Children(func() { n.Text(ctx, "Aa").FontWeight(500) })
 			n.Text(ctx, family.Name).MinWidth(0).SingleLine()
 		})
 	}

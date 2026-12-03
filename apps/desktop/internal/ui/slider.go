@@ -59,16 +59,18 @@ func (t *Theme) Slider(c *n.Context, values *[]float64, o SliderOptions) n.Eleme
 			track = n.Rect{X: r.X + (r.W-6)/2, Y: r.Y, W: 6, H: r.H}
 			rangeRect = n.Rect{X: track.X, Y: r.Y + r.H*(1-end), W: 6, H: r.H * (end - start)}
 		}
-		painter.Fill(track, t.Tokens.Color("muted"), 999)
-		if len(*values) > 0 {
-			painter.Fill(rangeRect, t.Tokens.Color("primary"), 0)
+		radius := min(track.W, track.H) / 2
+		painter.Fill(track, t.Tokens.Color("muted"), radius)
+		if end > start {
+			painter.Clip(track, radius, func() {
+				painter.Fill(rangeRect, t.Tokens.Color("primary"), 0)
+			})
 		}
 	})
+	const thumbDiameter = 16
 	for _, thumb := range p.Thumbs {
-		thumb.Radius(RadiusFull).Background(t.Tokens.Color("background")).Border(1, t.Tokens.Color("primary")).TextColor(t.Tokens.Color("foreground")).FocusRing(false)
-		// shadow-thumb: the semantic token is intentionally separate from the
-		// raised surface shadow used by buttons and selected rows.
-		t.Tokens.Elevate(thumb, "thumb")
+		thumb.Size(thumbDiameter, thumbDiameter).Radius(thumbDiameter/2.0).Background(t.Tokens.Color("background")).Border(1, t.Tokens.Color("primary")).TextColor(t.Tokens.Color("foreground")).FocusRing(false)
+		t.Tokens.Elevate(thumb, "whisper")
 		ring := float32(0)
 		if thumb.Hovered() && !o.Disabled {
 			ring = .2
@@ -79,7 +81,7 @@ func (t *Theme) Slider(c *n.Context, values *[]float64, o SliderOptions) n.Eleme
 		alpha := thumb.AnimateTo("ring", ring, n.Animation{Duration: 150 * time.Millisecond, Ease: n.CubicBezier(.22, 1, .36, 1), NonMotion: true})
 		thumb.DrawOver(func(painter *n.Painter, r n.Rect) {
 			if alpha > 0 && !math.IsNaN(float64(alpha)) {
-				painter.Stroke(n.Rect{X: r.X - 4, Y: r.Y - 4, W: r.W + 8, H: r.H + 8}, t.Tokens.Color("ring").Alpha(alpha), 999, 4)
+				painter.Stroke(n.Rect{X: r.X - 4, Y: r.Y - 4, W: r.W + 8, H: r.H + 8}, t.Tokens.Color("ring").Alpha(alpha), min(r.W, r.H)/2+4, 4)
 			}
 		})
 	}

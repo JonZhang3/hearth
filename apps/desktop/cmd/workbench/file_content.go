@@ -125,7 +125,7 @@ func (d *desktop) fileTabIcon(ctx *n.Context, tab *c.FileTab) {
 	n.Box(ctx).Size(16, 16).Children(func() {
 		fileicons.Draw(ctx, tab.RelativePath, d.theme.Tokens.Dark)
 		if d.fileHasDraft(tab) {
-			n.Box(ctx).Absolute().Left(-2).Top(-2).Size(6, 6).Radius(u.RadiusFull).Background(d.theme.Tokens.Color("primary")).Border(2, d.theme.Tokens.Color("background")).AccessHidden(true).IgnoreInput(true)
+			n.Box(ctx).Absolute().Left(-2).Top(-2).Size(6, 6).Radius(6/2.0).Background(d.theme.Tokens.Color("primary")).Border(2, d.theme.Tokens.Color("background")).AccessHidden(true).IgnoreInput(true)
 		}
 	})
 }

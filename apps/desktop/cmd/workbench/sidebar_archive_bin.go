@@ -4,6 +4,7 @@ import (
 	"math"
 	"time"
 
+	u "github.com/JonZhang3/hearth/apps/desktop/internal/ui"
 	n "github.com/egoist/mygo/ui"
 )
 
@@ -139,17 +140,17 @@ func (d *desktop) sidebarArchiveBin(ctx *n.Context, x, y float32, pose archiveBi
 	opened := min(1, max(0, pose.lid))
 	layer(func() {
 		// The grounding shadow stays behind every falling capsule.
-		piece(14, archiveBinHeight-3, archiveBinWidth-28, 4).Radius(2).Background(shade(.12, .3)).Blur(2)
+		piece(14, archiveBinHeight-3, archiveBinWidth-28, 4).Radius(u.RadiusXS).Background(shade(.12, .3)).Blur(2)
 		// The back wall, and the opening seen slightly from above.
-		piece(6, 20, archiveBinWidth-12, archiveBinHeight-22).Radius(7).Background(color).
+		piece(6, 20, archiveBinWidth-12, archiveBinHeight-22).Radius(u.RadiusSM).Background(color).
 			Shadow(0, 2, 5, -2, black.Alpha(.16))
-		piece(8, 22, archiveBinWidth-16, 10).Radius(3).Opacity(min(1, opened*1.6)).
+		piece(8, 22, archiveBinWidth-16, 10).Radius(u.RadiusXS).Opacity(min(1, opened*1.6)).
 			LinearGradient(vertical(shade(.45, .7), shade(.2, .4)))
 		// The lid is the box's top face, flipping open on its left edge
 		// like a flap: it narrows as its right edge rises.
 		angle := float64(pose.lid) * archiveLidAngle
 		skew := float32(math.Atan(-archiveLidLift*math.Tan(angle)) * 180 / math.Pi)
-		lid := piece(6, 20, archiveBinWidth-12, 12).Radius(4).Background(color).Border(1, edge).Clip().
+		lid := piece(6, 20, archiveBinWidth-12, 12).Radius(u.RadiusXS).Background(color).Border(1, edge).Clip().
 			TransformOrigin(0, .5).Scale(float32(math.Cos(angle)), 1).Skew(0, skew)
 		lid.Children(func() {
 			piece(0, 0, archiveBinWidth-12, 12).LinearGradient(vertical(shine(.45, .15), shine(.1, .05)))
@@ -162,10 +163,10 @@ func (d *desktop) sidebarArchiveBin(ctx *n.Context, x, y float32, pose archiveBi
 	}
 	layer(func() {
 		// The front wall hides the lower half of what falls in.
-		front := piece(6, 31, archiveBinWidth-12, archiveBinHeight-33).Radius(2, 2, 7, 7).Background(color).Border(1, edge).Clip()
+		front := piece(6, 31, archiveBinWidth-12, archiveBinHeight-33).Radius(u.RadiusXS, u.RadiusXS, u.RadiusSM, u.RadiusSM).Background(color).Border(1, edge).Clip()
 		front.Children(func() {
 			piece(0, 0, archiveBinWidth-12, archiveBinHeight-33).LinearGradient(vertical(shine(.25, .1), shade(.05, 0)))
-			handle := piece((archiveBinWidth-12-22)/2, 7, 22, 5).Radius(3).InsetShadow(0, 1, 1, 0, shade(.25, .4))
+			handle := piece((archiveBinWidth-12-22)/2, 7, 22, 5).Radius(u.RadiusXS).InsetShadow(0, 1, 1, 0, shade(.25, .4))
 			if dark {
 				handle.Background(black.Alpha(.35))
 			} else {

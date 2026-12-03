@@ -162,7 +162,7 @@ func composerFooterForeground(t *u.Theme, active bool) n.Color {
 func (d *desktop) composerChip(ctx *n.Context, key, label string, enabled, open bool) n.Element {
 	t := d.theme
 	chip := t.ButtonBase(ctx, !enabled).Key(key).Label(label).DimDisabled(false).
-		MinWidth(0).Height(composerFooterControlHeight).PaddingX(8).Gap(6).Radius(u.RadiusFull).Background(n.Transparent).
+		MinWidth(0).Height(composerFooterControlHeight).PaddingX(8).Gap(6).Radius(u.RadiusLG).Background(n.Transparent).
 		TextColor(composerFooterForeground(t, false)).FontSize(composerFooterFontSize(t)).FontWeight(400)
 	if enabled && (chip.Hovered() || chip.FocusVisible() || open) {
 		chip.Background(t.Tokens.Color("state-hover")).TextColor(composerFooterForeground(t, true))

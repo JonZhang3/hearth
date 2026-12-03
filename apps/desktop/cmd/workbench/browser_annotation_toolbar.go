@@ -129,9 +129,9 @@ func (d *desktop) browserAnnotationToolbar(ctx *n.Context, p *browserPage, viewp
 		el := d.theme.Button(c, u.ButtonOptions{Label: label, Variant: u.ButtonToggle, Selected: selected, Size: "icon-sm", Children: func() {
 			switch key {
 			case "color":
-				n.Box(c).Size(16, 16).Radius(8).Background(n.Hex(t.color))
+				n.Box(c).Size(16, 16).Radius(16 / 2.0).Background(n.Hex(t.color))
 			case "width":
-				n.Box(c).Size(16, float32(t.width)).Radius(6).Background(d.theme.Tokens.Color("foreground"))
+				n.Box(c).Size(16, float32(t.width)).Radius(min(16, float32(t.width)) / 2).Background(d.theme.Tokens.Color("foreground"))
 			default:
 				n.Icon(c, icons.Get(icon, false)).Size(16, 16)
 			}
@@ -146,12 +146,7 @@ func (d *desktop) browserAnnotationToolbar(ctx *n.Context, p *browserPage, viewp
 			IgnoreInput(true).AccessHidden(true)
 		surface.Draw(func(p *n.Painter, r n.Rect) {
 			path := annotationToolbarOutline(r, barWidth)
-			p.FillPathGradient(&path, n.LinearGradient{Angle: 90, Stops: []n.GradientStop{
-				{At: 0, Color: palette.Color("popover")},
-				{At: barWidth / w, Color: palette.Color("popover")},
-				{At: (barWidth + bridgeWidth) / w, Color: palette.Color("secondary")},
-				{At: 1, Color: palette.Color("secondary")},
-			}})
+			p.FillPath(&path, palette.Color("popover"))
 		})
 		n.Box(ctx.Key("outline")).Absolute().Left(0).Top(0).Size(w, h).ZIndex(1).
 			IgnoreInput(true).AccessHidden(true).Draw(func(p *n.Painter, r n.Rect) {
@@ -216,9 +211,9 @@ func (d *desktop) browserAnnotationToolbar(ctx *n.Context, p *browserPage, viewp
 							if color.Clicked() {
 								t.pickingColor = !t.pickingColor
 							}
-							n.PopoverBase(ctx, color, &t.pickingColor, func(panel n.Element) {
-								panel.Background(d.theme.Tokens.Color("popover"))
-								d.settingColorPicker(ctx, t.color, func(v string) { t.color = v; d.brushCommand(s, t.tool) }, func() { t.pickingColor = false; ctx.Invalidate() })
+							d.colorPickerPopover(ctx, color, &t.pickingColor, tr.AnnotationColor(), t.color, func(value string) {
+								t.color = value
+								d.brushCommand(s, t.tool)
 							})
 							width := button("width", tr.AnnotationWidth(), "", false)
 							var widths []u.ContextMenuAction
@@ -231,7 +226,7 @@ func (d *desktop) browserAnnotationToolbar(ctx *n.Context, p *browserPage, viewp
 									ID: fmt.Sprint(option.value), Label: option.label, Checked: &checked,
 									RenderIcon: func(c *n.Context) {
 										n.Box(c).Size(16, 16).Shrink(0).Center().AccessHidden(true).Children(func() {
-											n.Box(c).Size(16, float32(option.value)).Radius(u.RadiusFull).
+											n.Box(c).Size(16, float32(option.value)).Radius(min(16, float32(option.value)) / 2).
 												Background(d.theme.Tokens.Color("foreground"))
 										})
 									},
@@ -255,10 +250,11 @@ func (d *desktop) browserAnnotationToolbar(ctx *n.Context, p *browserPage, viewp
 			})
 		})
 		closeCtx := ctx.Key("close")
+		// The toolbar path already paints the shared surface behind this button.
 		close := d.theme.Button(closeCtx, u.ButtonOptions{
-			Label: tr.CommonClose(), Variant: u.ButtonSecondary, Size: "icon-sm",
+			Label: tr.CommonClose(), Variant: u.ButtonGhost, Size: "icon-sm",
 			Children: func() { n.Icon(closeCtx, icons.Get("Cancel01Icon", false)).Size(16, 16) },
-		}).Size(h, h).Shrink(0)
+		}).Size(h, h).Radius(h / 2).Shrink(0).TextColor(palette.Color("secondary-foreground"))
 		if d.theme.Tooltip(closeCtx, close, tr.CommonClose()).Clicked() {
 			d.closeAnnotation(p)
 			ctx.Invalidate()

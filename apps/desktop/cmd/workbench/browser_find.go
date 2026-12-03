@@ -16,7 +16,7 @@ func (d *desktop) browserFindBar(ctx *n.Context, page *browserPage) {
 	panel := n.Column(ctx.Key("browser-find")).Absolute().Top(8).Right(8).Width(360).MaxWidthPercent(96).MinWidth(0).ZIndex(30).
 		Radius(u.RadiusLG).Background(t.Tokens.Color("popover")).
 		TextColor(t.Tokens.Color("popover-foreground")).Role(n.RoleSearch).Label(label)
-	t.Tokens.Elevate(panel, "overlay")
+	t.Tokens.Elevate(panel, "floating")
 
 	button := func(key, label, icon string, disabled bool) bool {
 		control := t.Button(ctx.Key(key), u.ButtonOptions{

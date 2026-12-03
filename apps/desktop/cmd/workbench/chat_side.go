@@ -486,7 +486,7 @@ func (d *desktop) sideChatRow(ctx *n.Context, worktree, parent string, side c.Ch
 			} else if side.Status == "running" {
 				t.Spinner(ctx, tr.ChatSideParentRunning()).Size(14, 14)
 			} else if d.sideChatUnread(side.ThreadID, side.MessageCount, side.Status) {
-				n.Box(ctx).Size(6, 6).Radius(u.RadiusFull).Background(t.Tokens.Color("primary")).Role(n.RoleStatus).Label(tr.ChatSideUnread())
+				n.Box(ctx).Size(6, 6).Radius(6 / 2.0).Background(t.Tokens.Color("primary")).Role(n.RoleStatus).Label(tr.ChatSideUnread())
 			}
 		}}).Grow(1).MinWidth(0).Height(chatDetailsRowHeight).Radius(u.RadiusLG).Justify(n.Start).FontWeight(400)
 		if full && !row.Pressed() {

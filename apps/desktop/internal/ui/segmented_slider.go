@@ -143,7 +143,6 @@ func (t *Theme) SegmentedSlider(ctx *n.Context, state *SegmentedSliderState, ste
 		// animated highlights to a narrower rectangle.
 		track.ClipInset(0, 0, 0, 0, capRadius).
 			MaskLinearGradient(n.LinearGradient{From: white, To: white})
-		t.Tokens.Elevate(track, "inset-edge")
 		track.Children(func() {
 			for i := 0; i < len(steps)-1; i++ {
 				tick := width * float32((float64(i)-domain)/(float64(last)-domain))
@@ -153,7 +152,6 @@ func (t *Theme) SegmentedSlider(ctx *n.Context, state *SegmentedSliderState, ste
 			}
 			fill := n.Box(ctx).Absolute().Left(0).Top(0).Bottom(0).WidthPercent(100 * ratio).Clip().
 				LinearGradient(n.LinearGradient{Angle: 100, Stops: []n.GradientStop{{Color: from, At: 0}, {Color: to, At: 1}}})
-			t.Tokens.Elevate(fill, "inset-highlight")
 			if auto {
 				fill.Opacity(.6)
 			}
@@ -218,26 +216,30 @@ func (t *Theme) SegmentedSlider(ctx *n.Context, state *SegmentedSliderState, ste
 				}
 			})
 		})
+		n.Box(ctx).Absolute().Left(0).Right(0).Top(0).Height(trackHeight).Radius(capRadius).
+			Border(1, t.Tokens.Color("edge")).IgnoreInput(true).AccessHidden(true)
 		if boost && !auto {
 			p := sliderSweep(now.Sub(state.started).Seconds(), .7, reduce)
-			glow := n.Box(ctx).Absolute().Left(center-thumbRadius).Top(0).Size(thumbSize, thumbSize).Radius(RadiusFull).
+			const ringOutset = 2
+			n.Box(ctx).Absolute().Left(center-thumbRadius-ringOutset).Top(-ringOutset).
+				Size(thumbSize+2*ringOutset, thumbSize+2*ringOutset).Radius(thumbRadius+ringOutset).
+				Border(1, t.Tokens.Color("fast").Alpha(.55)).
 				IgnoreInput(true).AccessHidden(true).Opacity(.55+.45*p).Scale(1+.18*p, 1+.18*p)
-			t.Tokens.Elevate(glow, "glow-fast")
 			if !reduce {
 				ctx.AnimationFrame()
 			}
 		}
-		knob := n.Box(ctx).Absolute().Left(center-thumbRadius).Top(0).Size(thumbSize, thumbSize).Radius(RadiusFull).
+		knob := n.Box(ctx).Absolute().Left(center-thumbRadius).Top(0).Size(thumbSize, thumbSize).Radius(thumbRadius).
 			Background(white).IgnoreInput(true).AccessHidden(true).AlignItems(n.Center).Justify(n.Center)
 		knob.FocusRing(slider.FocusVisible()).FocusRingOffset(2).FocusRingColor(t.Tokens.Color("ring").Alpha(.7))
 		if auto {
 			knob.Background(n.Transparent).Border(2, white.Alpha(.7))
 		} else {
-			shadow, targetScale := "thumb", float32(1)
+			targetScale := float32(1)
 			if slider.Pressed() {
-				shadow, targetScale = "thumb-active", 1.1
+				targetScale = 1.1
 			}
-			t.Tokens.Elevate(knob, shadow)
+			t.Tokens.Elevate(knob, "whisper")
 			scale := slider.AnimateTo("press-scale", targetScale, t.Tokens.Animation("motion-fast", "easing-standard"))
 			var squash float32
 			if age := now.Sub(state.stepAt); !reduce && !state.stepAt.IsZero() && age < 320*time.Millisecond {

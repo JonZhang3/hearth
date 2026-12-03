@@ -58,7 +58,7 @@ func (d *desktop) chatApprovalCard(ctx *n.Context, panel n.Element, activity c.C
 		details = strings.TrimSpace(details + "\n" + tr.ChatPermissionOpenCodeRules() + "\n" + rules)
 	}
 	if details != "" {
-		box := n.Column(ctx).FillWidth().MinWidth(0).Padding(8, 10).Radius(9).Background(t.Tokens.Color("sunken"))
+		box := n.Column(ctx).FillWidth().MinWidth(0).Padding(8, 10).Radius(u.RadiusLG).Background(t.Tokens.Color("sunken"))
 		box.Children(func() {
 			line := t.CodeFontSize * 1.5
 			text := func() n.Element {
@@ -151,7 +151,7 @@ func (d *desktop) chatApprovalCard(ctx *n.Context, panel n.Element, activity c.C
 			if allow.ID != "" {
 				button := decision(allow, "↵", u.ButtonDefault)
 				if len(actions) > 0 {
-					button.Radius(999, 0, 0, 999)
+					button.Radius(u.RadiusLG, 0, 0, u.RadiusLG)
 				}
 				if focus && !disabled {
 					button.Focus()
@@ -167,7 +167,7 @@ func (d *desktop) chatApprovalCard(ctx *n.Context, panel n.Element, activity c.C
 				}
 				trigger := t.Button(ctx.Key("more"), u.ButtonOptions{Label: tr.CommonMoreActions(), Variant: variant, Size: "sm", Popup: n.PopupMenu, Expanded: menu.Open, Disabled: disabled, Children: func() { n.Icon(ctx, icons.Get("ArrowDown01Icon", false)).Size(14, 14) }})
 				if allow.ID != "" {
-					trigger.Radius(0, 999, 999, 0)
+					trigger.Radius(0, u.RadiusLG, u.RadiusLG, 0)
 				} else if deny.ID == "" && focus && !disabled {
 					trigger.Focus()
 				}

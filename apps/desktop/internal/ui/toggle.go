@@ -16,7 +16,6 @@ func (t *Theme) Toggle(c *native.Context, value *bool, o ToggleOptions) native.E
 	fill, foreground, border := native.Transparent, p.Color("foreground"), native.Transparent
 	if o.Outline {
 		fill, border = p.Color("raised"), p.Color("edge")
-		p.Elevate(e, "whisper")
 	}
 	if e.Hovered() && !o.Disabled {
 		fill = p.Color("state-hover")
@@ -33,7 +32,7 @@ func (t *Theme) Toggle(c *native.Context, value *bool, o ToggleOptions) native.E
 	if o.Invalid {
 		border = p.Color("destructive")
 	}
-	height, padding, inline, font, radius := float32(32), float32(12), float32(10), t.UIFontSize, float32(999)
+	height, padding, inline, font := float32(32), float32(12), float32(10), t.UIFontSize
 	icon := false
 	switch o.Size {
 	case "", "default":
@@ -42,9 +41,9 @@ func (t *Theme) Toggle(c *native.Context, value *bool, o ToggleOptions) native.E
 	case "lg":
 		height, padding, inline = 36, 14, 12
 	case "icon-xs":
-		height, padding, radius, icon = 24, 0, 10, true
+		height, padding, icon = 24, 0, true
 	case "icon-sm":
-		height, padding, radius, icon = 28, 0, 10, true
+		height, padding, icon = 28, 0, true
 	default:
 		panic("unknown Hearth Toggle size: " + o.Size)
 	}
@@ -52,7 +51,7 @@ func (t *Theme) Toggle(c *native.Context, value *bool, o ToggleOptions) native.E
 	if o.Outline {
 		borderWidth = 1
 	}
-	e.Height(height).MinWidth(height).PaddingX(padding).Gap(4).Radius(radius).Border(borderWidth, t.color(e, "border", border, false)).Background(t.color(e, "fill", fill, false)).TextColor(t.color(e, "text", foreground, false)).FontSize(font).FontWeight(500)
+	e.Height(height).MinWidth(height).PaddingX(padding).Gap(4).Radius(RadiusLG).Border(borderWidth, t.color(e, "border", border, false)).Background(t.color(e, "fill", fill, false)).TextColor(t.color(e, "text", foreground, false)).FontSize(font).FontWeight(500)
 	if icon {
 		e.Width(height)
 	}

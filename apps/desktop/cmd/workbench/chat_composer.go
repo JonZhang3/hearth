@@ -22,7 +22,7 @@ var (
 
 func (d *desktop) chatComposer(ctx *n.Context, view *chatView, interactive, focus bool) {
 	t, tr := d.theme, d.tr
-	composer := n.Column(ctx.Key("composer:" + view.snapshot.Thread.ID)).FillWidth().MinWidth(0).Radius(u.Radius3XL)
+	composer := n.Column(ctx.Key("composer:" + view.snapshot.Thread.ID)).FillWidth().MinWidth(0).Radius(u.Radius2XL)
 	composer.OnUnmount(func() { view.history.recall.pending = false })
 	// Keep the editor footprint while its submitted draft may still return.
 	if view.beforeSend != nil {
@@ -43,9 +43,9 @@ func (d *desktop) chatComposer(ctx *n.Context, view *chatView, interactive, focu
 	}
 	composer.Children(func() {
 		surface := n.Box(ctx).Key("composer-face").Absolute().Top(-1).Right(-1).Bottom(-1).Left(-1).
-			ZIndex(-1).PassThrough().AccessHidden(true).Radius(u.Radius3XL).Border(1, border).
+			ZIndex(-1).PassThrough().AccessHidden(true).Radius(u.Radius2XL).Border(1, border).
 			Background(t.Tokens.Color("raised"))
-		t.Tokens.Elevate(surface, "composer")
+		t.Tokens.Elevate(surface, "whisper")
 		readOnly := !interactive || view.sending || view.queueBusy || view.movingWorktree
 		presentation := view.presentedDraft()
 		if view.sending {
@@ -225,7 +225,7 @@ func (d *desktop) chatComposer(ctx *n.Context, view *chatView, interactive, focu
 			action := t.MotionButton(ctx, u.MotionButtonOptions{
 				Label: label, Size: "icon", Disabled: !stop && (!hasText || readOnly || composerSubmitBlocked(view)),
 				Children: func() { chatComposerActionGlyph(ctx, stop) },
-			}).Size(button, button).Radius(u.RadiusFull).Shrink(0)
+			}).Size(button, button).Radius(button / 2).Shrink(0)
 			if interactive && action.Clicked() {
 				if stop {
 					d.stopChatFromComposer(view)

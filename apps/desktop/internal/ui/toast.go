@@ -149,7 +149,7 @@ func (t *Theme) Toaster(ctx *n.Context, store *ToastStore, state *ToasterState, 
 						surface = t.Tokens.Color("secondary")
 					}
 					root := n.Column(ctx.Key(id)).Absolute().Top(0).LeftPercent(50).TranslatePercent(-50, 0).MaxWidthPercent(100).
-						Radius(RadiusLG).Clip().Background(surface).TextColor(t.Tokens.Color("popover-foreground")).Border(1, t.Tokens.Color("edge-strong")).
+						Radius(RadiusXL).Clip().Background(surface).TextColor(t.Tokens.Color("popover-foreground")).Border(1, t.Tokens.Color("edge-strong")).
 						Role(n.RoleListItem).IgnoreInput(hidden).AccessHidden(hidden || leaving).ZIndex(z).TransformOrigin(.5, 0)
 					interactive := !hidden && !leaving
 					cardHovered := interactive && ctx.Preferences().Hover() && root.Hovered()
@@ -159,7 +159,7 @@ func (t *Theme) Toaster(ctx *n.Context, store *ToastStore, state *ToasterState, 
 					} else if hidden && front.W > 0 {
 						root.Size(front.W, front.H)
 					}
-					t.Tokens.Elevate(root, "raised")
+					t.Tokens.Elevate(root, "floating")
 					animation := t.Tokens.Animation("motion-base", "easing-emphasized")
 					if !ctx.Preferences().ReduceMotion {
 						root.Transition(n.ElementTransition{Size: true, Duration: animation.Duration, Ease: animation.Ease})

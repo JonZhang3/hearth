@@ -62,11 +62,22 @@ func hsvColor(h, s, v float64) n.Color {
 }
 func pickerHex(color n.Color) string { return fmt.Sprintf("#%02x%02x%02x", color.R, color.G, color.B) }
 
+func (d *desktop) colorPickerPopover(ctx *n.Context, anchor n.Element, open *bool, label, value string, change func(string)) {
+	const width = 232
+	motion := n.Local(anchor, "color-picker-popover", func() u.MorphPopoverState { return u.MorphPopoverState{} })
+	d.theme.MorphPopover(ctx, motion, anchor, open, width, label, func() {
+		d.settingColorPicker(ctx, value, change, func() {
+			*open = false
+			ctx.Invalidate()
+		})
+	}, u.MorphPopoverOptions{Radius: u.RadiusXL, CollisionPadding: 8, TrapFocus: true, Unpadded: true})
+}
+
 // settingColorPicker replaces Chromium's RGB/HSL/HEX chooser with native drawing.
 // Only opaque colors are published.
 func (d *desktop) settingColorPicker(ctx *n.Context, value string, change func(string), closePicker func()) {
 	t, tr := d.theme, d.tr
-	root := t.Modal(n.Column(ctx).Width(232).Height(250).MinWidth(0).Gap(0).FontWeight(400).FontSize(t.UIFontSize).FixedLineHeight(t.UIFontSize * 1.5).TextColor(t.Tokens.Color("popover-foreground")))
+	root := n.Column(ctx).FillWidth().Height(250).MinWidth(0).Gap(0).FontWeight(400).FontSize(t.UIFontSize).FixedLineHeight(t.UIFontSize * 1.5).TextColor(t.Tokens.Color("popover-foreground"))
 	state := n.Local(root, "color-picker", func() settingPickerState {
 		color := n.Hex(value)
 		h, s, v := colorHSV(color)
@@ -134,7 +145,7 @@ func (d *desktop) settingColorPicker(ctx *n.Context, value string, change func(s
 			}
 		})
 		n.Row(ctx).FillWidth().Height(42).Padding(6, 4, 4, 4).Gap(5).AlignItems(n.Center).Children(func() {
-			n.Box(ctx).Size(32, 32).Radius(u.RadiusFull).Background(state.color).Border(1, t.Tokens.Color("edge"))
+			n.Box(ctx).Size(32, 32).Radius(32/2.0).Background(state.color).Border(1, t.Tokens.Color("edge"))
 			hue := n.Box(ctx).Width(167).Height(32).Focusable().Role(n.RoleSlider).Label(tr.ColorPickerLabel("hueSlider")).Range(0, 359, state.hue)
 			hue.Dragged()
 			if hue.Pressed() {
@@ -279,7 +290,7 @@ func (d *desktop) settingPickerChannels(ctx *n.Context, state *settingPickerStat
 				}
 			}
 		})
-		format := d.theme.ButtonBase(ctx, false).Width(200).Height(24).Radius(2).Role(n.RoleStepper).Label(tr.ColorPickerLabel("format")).Range(1, 3, float64(state.format+1))
+		format := d.theme.ButtonBase(ctx, false).Width(200).Height(24).Radius(u.RadiusLG).Role(n.RoleStepper).Label(tr.ColorPickerLabel("format")).Range(1, 3, float64(state.format+1))
 		if format.Hovered() {
 			format.Background(t.Tokens.Color("state-hover"))
 		}
@@ -318,7 +329,7 @@ func pickerSelectOnFocus(input n.Element, value string) {
 
 func (d *desktop) settingPickerInput(ctx *n.Context, value *string, label string, limit int) n.Element {
 	t := d.theme
-	input := n.TextInputBase(ctx, value).Label(label).FillWidth().MinWidth(0).Height(32).Padding(4, 8).Radius(2).MaxLength(limit).TextAlign(n.Center).FontSize(t.UIFontSize).TextColor(t.Tokens.Color("foreground")).Background(t.Tokens.Color("popover")).Border(1, t.Tokens.Color("edge"))
+	input := n.TextInputBase(ctx, value).Label(label).FillWidth().MinWidth(0).Height(32).Padding(4, 8).Radius(u.RadiusLG).MaxLength(limit).TextAlign(n.Center).FontSize(t.UIFontSize).TextColor(t.Tokens.Color("foreground")).Background(t.Tokens.Color("popover")).Border(1, t.Tokens.Color("edge"))
 	if input.Focused() {
 		input.BorderColor(t.Tokens.Color("ring"))
 	}

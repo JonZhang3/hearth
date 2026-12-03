@@ -115,13 +115,12 @@ func (d *desktop) paintSidebarProjectMatches(ctx *n.Context, frame n.Rect, backd
 			to.button.Background(n.Transparent).NoShadow()
 			a, b := from.button.Bounds(), to.button.Bounds()
 			backdrop.Children(func() {
-				surface := n.Box(ctx.Key(to.item.Key())).Absolute().
+				n.Box(ctx.Key(to.item.Key())).Absolute().
 					Left(sidebarProjectMix(a.X, b.X, progress)-frame.X).
 					Top(sidebarProjectMix(a.Y, b.Y, progress)-frame.Y).
 					Size(sidebarProjectMix(a.W, b.W, progress), sidebarProjectMix(a.H, b.H, progress)).
 					Radius(sidebarProjectMix(u.RadiusSM, u.RadiusLG, progress)).
 					Background(t.Tokens.Color("raised")).Border(1-progress, t.Tokens.Color("border"))
-				t.Tokens.Elevate(surface, "whisper")
 			})
 		}
 		n.Box(ctx.Key(to.item.Key())).Absolute().

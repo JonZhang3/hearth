@@ -240,7 +240,7 @@ func (d *desktop) sourceHistoryCommitRow(ctx *n.Context, s *sourceWorktree, grap
 		}
 	})
 	if !menu.Open {
-		t.TooltipWithOptions(ctx, line, fmt.Sprintf("%s\n%s <%s>\n%s\n%s", commit.ID, commit.Author, commit.AuthorEmail, date, commit.Subject), u.TooltipOptions{Side: n.AnchorLeft, SideOffset: 2})
+		t.TooltipWithOptions(ctx, line, fmt.Sprintf("%s\n%s <%s>\n%s\n%s", commit.ID, commit.Author, commit.AuthorEmail, date, commit.Subject), u.TooltipOptions{Side: n.AnchorLeft})
 	}
 	actions := []u.ContextMenuAction{
 		{ID: "hash", Label: tr.SourceControlCopyCommitHash(), Icon: "Copy01Icon"},

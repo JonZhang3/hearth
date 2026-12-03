@@ -337,7 +337,7 @@ func (d *desktop) sidebarChatGhost(ctx *n.Context, fx *sidebarChatDeparture, x, 
 	row := n.Row(ctx).Absolute().Left(x).Top(y).Width(w).Height(fx.rect.H).Padding(0, 8).Gap(8).
 		AlignItems(n.Center).Clip().IgnoreInput(true).AccessHidden(true).Opacity(opacity).Scale(scale, scale).Rotate(rotation)
 	if capsule {
-		row.Radius(u.RadiusFull).Background(t.Tokens.Color("secondary"))
+		row.Radius(min(w, fx.rect.H) / 2).Background(t.Tokens.Color("secondary"))
 	}
 	row.Children(func() {
 		d.sidebarChatMark(ctx, fx.item, true)

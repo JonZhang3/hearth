@@ -51,11 +51,11 @@ func (d *desktop) mcpAuthorization(ctx *n.Context, id, initial string, compact b
 	}
 	pending := s.authPending[id]
 	n.Row(ctx.Key(id)).Gap(8).AlignItems(n.Center).Wrap().Children(func() {
-		n.Row(ctx).Radius(u.RadiusFull).Padding(4, 8).Gap(6).Background(fill).TextColor(fg).AlignItems(n.Center).Role(n.RoleStatus).Children(func() {
+		n.Row(ctx).Radius(u.RadiusSM).Padding(4, 8).Gap(6).Background(fill).TextColor(fg).AlignItems(n.Center).Role(n.RoleStatus).Children(func() {
 			if state == "authorizing" {
 				n.Icon(ctx, icons.Get("Refresh01Icon", false)).Size(12, 12).AccessHidden(true)
 			} else {
-				n.Box(ctx).Size(6, 6).Radius(u.RadiusFull).Background(fg)
+				n.Box(ctx).Size(6, 6).Radius(6 / 2.0).Background(fg)
 			}
 			n.Text(ctx, label).SingleLine().FontSize(t.CaptionFontSize()).FontWeight(500)
 		})

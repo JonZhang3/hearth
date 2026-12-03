@@ -191,7 +191,6 @@ func (t *Theme) selectChoice(c *n.Context, values []string, options []SelectOpti
 		n.Overlay(c, func() {
 			shadow = n.Box(c).Key(&state.collapsed).Absolute().Size(0, 0).IgnoreInput(true).AccessHidden(true)
 		})
-		const gap = 8
 		style := func(panel n.Element) {
 			viewportWidth, _ := c.Size()
 			panel.Column().NaturalWidth().MinWidth(128).MaxWidth(max(float32(0), viewportWidth-32)).Radius(RadiusXL).Clip().Padding(4).Gap(4).Border(1, t.Tokens.Color("edge")).Background(t.Tokens.Color("popover")).TextColor(t.Tokens.Color("popover-foreground"))
@@ -205,14 +204,14 @@ func (t *Theme) selectChoice(c *n.Context, values []string, options []SelectOpti
 		attach := func(panel n.Element) {
 			if o.AlignEnd {
 				if state.top {
-					panel.AttachTo(trigger, n.AnchorTopRight, n.AnchorBottomRight).Margin(0, 0, gap, 0)
+					panel.AttachTo(trigger, n.AnchorTopRight, n.AnchorBottomRight).Margin(0, 0, PopupTriggerGap, 0)
 				} else {
-					panel.AttachTo(trigger, n.AnchorBottomRight, n.AnchorTopRight).Margin(gap, 0, 0, 0)
+					panel.AttachTo(trigger, n.AnchorBottomRight, n.AnchorTopRight).Margin(PopupTriggerGap, 0, 0, 0)
 				}
 			} else if state.top {
-				panel.AttachTo(trigger, n.AnchorTopLeft, n.AnchorBottomLeft).Margin(0, 0, gap, 0)
+				panel.AttachTo(trigger, n.AnchorTopLeft, n.AnchorBottomLeft).Margin(0, 0, PopupTriggerGap, 0)
 			} else {
-				panel.AttachTo(trigger, n.AnchorBottomLeft, n.AnchorTopLeft).Margin(gap, 0, 0, 0)
+				panel.AttachTo(trigger, n.AnchorBottomLeft, n.AnchorTopLeft).Margin(PopupTriggerGap, 0, 0, 0)
 			}
 		}
 		if !state.open {
@@ -230,7 +229,7 @@ func (t *Theme) selectChoice(c *n.Context, values []string, options []SelectOpti
 						}
 					})
 				})
-				t.paintPopupMotion(c, panel, shadow, &state.popupMotion, 14, "floating")
+				t.paintPopupMotion(c, panel, shadow, &state.popupMotion, RadiusXL, "floating")
 			})
 			return
 		}
@@ -365,7 +364,7 @@ func (t *Theme) selectChoice(c *n.Context, values []string, options []SelectOpti
 			state.options = append(state.options[:0], options...)
 			state.selected = slices.Clone(values)
 		})
-		t.paintPopupMotion(c, panel, shadow, &state.popupMotion, 14, "floating")
+		t.paintPopupMotion(c, panel, shadow, &state.popupMotion, RadiusXL, "floating")
 		if !state.open {
 			c.AnimationFrame()
 		}
@@ -393,7 +392,7 @@ func (t *Theme) selectOption(c *n.Context, item n.Element, option SelectOption, 
 	}
 	item.TextColor(foreground)
 	t.selectHover(c, item, rest, hover, item.Focused(), func(p *n.Painter, r n.Rect, colors selectColors) {
-		p.Fill(r, colors.fill, 10)
+		p.Fill(r, colors.fill, RadiusLG)
 	})
 	item.Children(func() {
 		if option.Render != nil {
@@ -427,21 +426,16 @@ func (t *Theme) selectSeparator(c *n.Context) n.Element {
 // open their own popover use it so every dropdown trigger looks and responds
 // alike. Children should end with SelectChevron.
 func (t *Theme) SelectTrigger(c *n.Context, trigger n.Element, o SelectChoiceOptions, open bool) {
-	trigger.Label(o.Label).DimDisabled(false).Height(32).FillWidth().MinWidth(0).Padding(0, 10, 0, 14).Radius(RadiusFull).Border(1, n.Transparent).TextColor(t.Tokens.Color("foreground")).FontSize(t.UIFontSize).Gap(8)
+	trigger.Label(o.Label).DimDisabled(false).Height(32).FillWidth().MinWidth(0).Padding(0, 10, 0, 14).Radius(RadiusLG).Border(1, n.Transparent).TextColor(t.Tokens.Color("foreground")).FontSize(t.UIFontSize).Gap(8)
 	if o.Inline {
 		trigger.NaturalWidth().MaxWidth(192).Shrink(0)
 	}
 	if o.Small {
-		trigger.Height(28).Padding(0, 8, 0, 12).Radius(RadiusXL)
+		trigger.Height(28).Padding(0, 8, 0, 12)
 	}
-	t.Tokens.Elevate(trigger, "whisper")
 	t.focus(trigger, false)
 	if o.Ghost {
 		trigger.NoShadow()
-	}
-	radius := float32(16)
-	if o.Small {
-		radius = 14
 	}
 	rest := selectColors{fill: t.Tokens.Color("raised"), edge: t.Tokens.Color("edge")}
 	hover := selectColors{fill: t.Tokens.Color("raised-hover"), edge: t.Tokens.Color("edge-strong")}
@@ -459,9 +453,9 @@ func (t *Theme) SelectTrigger(c *n.Context, trigger n.Element, o SelectChoiceOpt
 		hover.fill = o.HoverFill
 	}
 	t.selectHover(c, trigger, rest, hover, false, func(p *n.Painter, r n.Rect, colors selectColors) {
-		p.Fill(r, colors.fill, radius)
+		p.Fill(r, colors.fill, RadiusLG)
 		if colors.edge.A != 0 {
-			p.Stroke(r, colors.edge, radius, 1)
+			p.Stroke(r, colors.edge, RadiusLG, 1)
 		}
 	})
 	if o.Disabled {

@@ -114,6 +114,60 @@ func TestBrowserClearingAddressWithoutGuestPersistsBlankAndCancelsStartup(t *tes
 	}
 }
 
+func TestBrowserRecentRowAndRemoveHaveSeparateActions(t *testing.T) {
+	const address = "https://recent.example/"
+	const title = "Recent page"
+	for _, action := range []string{"row padding", "remove button", "remove keyboard"} {
+		t.Run(action, func(t *testing.T) {
+			d, page, _ := browserStartupFixture(t)
+			d.theme = u.NewTheme(false, nil)
+			d.tr = i18n.Translator{Locale: "en"}
+			label := title
+			d.data.Session.Browser.RecentEntries = []c.BrowserRecentEntry{{URL: address, Title: &label}}
+			view := n.NewTester(func(ctx *n.Context) {
+				d.theme.Apply(ctx)
+				d.browserRecent(ctx, page)
+			}, 720, 340)
+
+			row, ok := view.AccessByRole(n.RoleButton, title)
+			if !ok {
+				t.Fatal("recent row is not independently actionable")
+			}
+			remove, ok := view.AccessByRole(n.RoleButton, d.tr.BrowserRemoveRecent())
+			if !ok {
+				t.Fatal("remove is not independently actionable")
+			}
+			before := page.displayedAddress()
+			if action == "row padding" {
+				view.ClickAt(row.Bounds.X+row.Bounds.W-3, row.Bounds.Y+row.Bounds.H/2)
+				d.saveBrowser(page)
+				if page.displayedAddress() != address || len(d.worktreeWrites) != 1 {
+					t.Fatalf("clicking the row padding set address %q and queued %d writes", page.displayedAddress(), len(d.worktreeWrites))
+				}
+				saved, err := d.worktreeWrites[0].transform(d.data.Session)
+				if err != nil || len(saved.Browser.RecentEntries) != 1 {
+					t.Fatalf("opening the page removed the recent entry: %v", err)
+				}
+				return
+			}
+			if action == "remove keyboard" {
+				view.Key(0, n.KeyTab)
+				view.Key(0, n.KeyTab)
+				view.Key(0, n.KeyEnter)
+			} else {
+				view.ClickAt(remove.Bounds.X+remove.Bounds.W/2, remove.Bounds.Y+remove.Bounds.H/2)
+			}
+			if page.displayedAddress() != before || len(d.worktreeWrites) != 1 {
+				t.Fatal("removing the entry navigated or did not queue exactly one removal")
+			}
+			saved, err := d.worktreeWrites[0].transform(d.data.Session)
+			if err != nil || len(saved.Browser.RecentEntries) != 0 {
+				t.Fatalf("recent entry was not removed: %v", err)
+			}
+		})
+	}
+}
+
 func TestBrowserPreparationRespectsCurrentNavigationAndVisibility(t *testing.T) {
 	for _, scenario := range []string{"new address", "hidden", "closed", "app quitting"} {
 		t.Run(scenario, func(t *testing.T) {

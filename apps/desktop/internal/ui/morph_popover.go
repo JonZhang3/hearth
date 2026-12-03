@@ -77,12 +77,12 @@ func (t *Theme) MorphPopover(c *native.Context, s *MorphPopoverState, anchor nat
 	panel := native.PopoverBase(c, anchor, &visible, func(panel native.Element) {
 		panel.IgnoreInput(!*open)
 		t.observeTransientInput(panel)
-		panel.Key(label).Column().Width(width).MaxWidthPercent(100).Margin(8, 0, 0, 0).Padding(4).Radius(option.Radius).Border(1, t.Tokens.Color("edge")).AttachEdgeMargin(option.CollisionPadding).Background(t.Tokens.Color("popover")).TextColor(t.Tokens.Color("popover-foreground")).FontSize(t.UIFontSize).Role(native.RoleDialog).Label(label).AccessHidden(!*open)
+		panel.Key(label).Column().Width(width).MaxWidthPercent(100).Margin(PopupTriggerGap, 0, 0, 0).Padding(4).Radius(option.Radius).Border(1, t.Tokens.Color("edge")).AttachEdgeMargin(option.CollisionPadding).Background(t.Tokens.Color("popover")).TextColor(t.Tokens.Color("popover-foreground")).FontSize(t.UIFontSize).Role(native.RoleDialog).Label(label).AccessHidden(!*open)
 		if option.Unpadded {
 			panel.Padding(0)
 		}
 		if option.Above {
-			panel.AttachTo(anchor, native.AnchorTopStart, native.AnchorBottomStart).Margin(0, 0, 8, 0)
+			panel.AttachTo(anchor, native.AnchorTopStart, native.AnchorBottomStart).Margin(0, 0, PopupTriggerGap, 0)
 			if option.AlignEnd {
 				panel.AttachTo(anchor, native.AnchorTopEnd, native.AnchorBottomEnd)
 			}

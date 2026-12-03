@@ -68,7 +68,7 @@ func (t *Theme) Badge(c *native.Context, o BadgeOptions) native.Element {
 	if o.Invalid {
 		border = p.Color("destructive")
 	}
-	e.Height(20).Shrink(0).Gap(4).Padding(2, 8).Radius(RadiusFull).Clip().Border(1, t.color(e, "border", border, false)).Background(t.color(e, "fill", fill, false)).TextColor(t.color(e, "text", foreground, false)).FontSize(t.CaptionFontSize()).FontWeight(500)
+	e.Height(20).Shrink(0).Gap(4).Padding(2, 8).Radius(RadiusSM).Clip().Border(1, t.color(e, "border", border, false)).Background(t.color(e, "fill", fill, false)).TextColor(t.color(e, "text", foreground, false)).FontSize(t.CaptionFontSize()).FontWeight(500)
 	if o.InlineStart {
 		e.PaddingStart(6)
 	}

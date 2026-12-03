@@ -118,7 +118,7 @@ func (d *desktop) chatPlanMessage(ctx *n.Context, view *chatView, message c.Chat
 	t := d.theme
 	d.chatAssistantImages(ctx, view, message)
 	markdown("before", before)
-	card := n.Column(ctx.Key(message.ID)).FillWidth().Radius(24).Border(1, t.Tokens.Color("edge-strong")).Background(t.Tokens.Color("raised")).Padding(16).Gap(12)
+	card := n.Column(ctx.Key(message.ID)).FillWidth().Radius(u.Radius2XL).Border(1, t.Tokens.Color("edge-strong")).Background(t.Tokens.Color("raised")).Padding(16).Gap(12)
 	card.Children(func() {
 		n.Row(ctx).AlignItems(n.Center).Gap(12).FillWidth().Children(func() {
 			n.Row(ctx).Grow(1).MinWidth(0).AlignItems(n.Center).Gap(8).Children(func() {
@@ -222,8 +222,7 @@ type chatPlanPreviewState struct {
 func (d *desktop) chatPlanDecision(ctx *n.Context, view *chatView, activity *c.ChatActivity, interactive, focus bool) {
 	t, tr := d.theme, d.tr
 	busy := !interactive || view.planBusy || view.sending
-	root := n.Column(ctx).FillWidth().Radius(u.Radius3XL).Border(1, t.Tokens.Color("edge-strong")).Background(t.Tokens.Color("raised")).Padding(12).Gap(0)
-	t.Tokens.Elevate(root, "raised")
+	root := n.Column(ctx).FillWidth().Radius(u.Radius2XL).Border(1, t.Tokens.Color("edge-strong")).Background(t.Tokens.Color("raised")).Padding(12).Gap(0)
 	root.Children(func() {
 		n.Row(ctx).FillWidth().Height(24).AlignItems(n.Center).Children(func() {
 			n.Text(ctx, tr.PlanUiImplementQuestion()).Grow(1).FontSize(t.UIFontSize).FontWeight(500).Role(n.RoleHeading).Level(3)
@@ -236,7 +235,7 @@ func (d *desktop) chatPlanDecision(ctx *n.Context, view *chatView, activity *c.C
 			label := option.label
 			button := t.Button(ctx, u.ButtonOptions{Label: label, Variant: u.ButtonGhost, Disabled: busy, Children: func() {
 				n.Row(ctx).FillWidth().Gap(8).AlignItems(n.Center).Children(func() {
-					n.Row(ctx).Size(24, 24).Shrink(0).AlignItems(n.Center).Justify(n.Center).Radius(u.RadiusFull).Border(1, t.Tokens.Color("edge")).Background(t.Tokens.Color("canvas")).Children(func() {
+					n.Row(ctx).Size(24, 24).Shrink(0).AlignItems(n.Center).Justify(n.Center).Radius(24/2.0).Border(1, t.Tokens.Color("edge")).Background(t.Tokens.Color("canvas")).Children(func() {
 						n.Text(ctx, []string{"1", "2"}[i]).FontSize(t.CaptionFontSize()).FontFeatures("tnum").TextColor(t.Tokens.Color("muted-foreground"))
 					})
 					n.Text(ctx, label).Grow(1).FontSize(t.UIFontSize)
@@ -255,7 +254,7 @@ func (d *desktop) chatPlanDecision(ctx *n.Context, view *chatView, activity *c.C
 		n.Box(ctx).Height(8)
 		n.Row(ctx).FillWidth().AlignItems(n.End).Padding(6, 10).Gap(8).Radius(u.RadiusXL).Background(t.Tokens.Color("sunken")).Children(func() {
 			n.Column(ctx).AlignSelf(n.Start).Padding(4, 0, 0, 0).Children(func() {
-				n.Row(ctx).Size(24, 24).AlignItems(n.Center).Justify(n.Center).Radius(u.RadiusFull).Border(1, t.Tokens.Color("edge")).Background(t.Tokens.Color("canvas")).Children(func() {
+				n.Row(ctx).Size(24, 24).AlignItems(n.Center).Justify(n.Center).Radius(24/2.0).Border(1, t.Tokens.Color("edge")).Background(t.Tokens.Color("canvas")).Children(func() {
 					n.Icon(ctx, icons.Get("Edit02Icon", false)).Size(14, 14).TextColor(t.Tokens.Color("muted-foreground"))
 				})
 			})
@@ -479,14 +478,14 @@ func (d *desktop) chatTaskList(ctx *n.Context, view *chatView, activity c.ChatAc
 	key := ctx.Key(activity.ID)
 	list := n.Column(key).FillWidth().MinWidth(0).Clip().Radius(u.RadiusXL).Border(1, t.Tokens.Color("edge")).Role(n.RoleRegion).Label(tr.ChatResponseTasks())
 	if docked {
-		list.Radius(u.Radius2XL).Background(t.Tokens.Color("popover")).Padding(0, 0, 16, 0)
-		t.Tokens.Elevate(list, "overlay")
+		list.Background(t.Tokens.Color("popover")).Padding(0, 0, 16, 0)
+		t.Tokens.Elevate(list, "floating")
 	}
 	panel := n.Local(list, "tasks", func() u.AgentDisclosureState { return u.AgentDisclosureState{} })
 	list.Children(func() {
 		label := fmt.Sprintf("%s · %s: %d/%d", tr.ChatResponseTasks(), tr.ChatResponseDone(), completed, len(steps))
 		header := d.theme.ButtonBase(key, false).Label(label).Expanded(open).FillWidth().MinHeight(40).
-			Padding(8, 16).Gap(12).AlignItems(n.Center).Radius(u.RadiusXL).
+			Padding(8, 16).Gap(12).AlignItems(n.Center).Radius(u.RadiusLG).
 			FocusRing(true).FocusRingOffset(-2).FocusRingColor(t.Tokens.Color("ring"))
 		ink := t.Tokens.Color("muted-foreground")
 		if header.Hovered() || header.FocusVisible() {
@@ -527,7 +526,7 @@ func (d *desktop) chatTaskList(ctx *n.Context, view *chatView, activity c.ChatAc
 					case "cancelled":
 						status, color = tr.ChatResponseTaskCancelled(), t.Tokens.Color("muted-foreground")
 					}
-					row := n.Row(ctx.Key(step.ID)).FillWidth().Gap(10).Padding(6, 8).Radius(u.RadiusXL).
+					row := n.Row(ctx.Key(step.ID)).FillWidth().Gap(10).Padding(6, 8).Radius(u.RadiusLG).
 						AlignItems(n.Start).Role(n.RoleListItem).Label(status + ": " + step.Title)
 					if running {
 						row.Background(t.Tokens.Color("state-selected"))
@@ -569,7 +568,7 @@ func (d *desktop) chatTaskStatusIcon(ctx *n.Context, status string, running bool
 			}
 		})
 	case "completed":
-		element.Radius(u.RadiusFull).Background(color).Children(func() {
+		element.Radius(size / 2).Background(color).Children(func() {
 			n.Icon(ctx, icons.Get("Tick02Icon", false)).Size(size*.72, size*.72).TextColor(t.Tokens.Color("background"))
 		})
 	case "cancelled":

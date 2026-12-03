@@ -77,6 +77,9 @@ function openAnnotation(config) {
     };
     return b;
   }
+  const colorPicker = annotationColorPicker(surface, labels, node, button, glyph);
+  surface.addEventListener("pointerdown", colorPicker.dismissOutside, true);
+  adjustments.addEventListener("scroll", colorPicker.place, { passive: true });
   const cancel = button(footer, labels.cancel, labels.cancel, cancelSelection);
   let dockBounds;
   const abort = new AbortController();
@@ -146,6 +149,7 @@ function openAnnotation(config) {
   let inspectorOpen = false,
     panelMotion;
   function expandInspector(open, animate = false) {
+    if (!open) colorPicker.close();
     const before = card.getBoundingClientRect();
     if (panelMotion) {
       panelMotion.onfinish = null;
@@ -565,6 +569,7 @@ function openAnnotation(config) {
       Math.max(edge, Math.min(innerWidth - w - edge, left)) + "px";
     card.style.top =
       Math.max(edge, Math.min(innerHeight - h - edge, top)) + "px";
+    colorPicker.place();
   }
   function reacquire(t) {
     if (!t.el || t.el.isConnected || !t.anchor) return;
@@ -861,6 +866,7 @@ function openAnnotation(config) {
     for (const k of t.edits?.keys() || []) restore(t, k);
   }
   function buildAdjust(t) {
+    colorPicker.close();
     adjustments.replaceChildren();
     original.hidden = true;
     adjustments.hidden = !t?.el?.isConnected || frozen;
@@ -886,9 +892,27 @@ function openAnnotation(config) {
       const color = ["color", "background-color", "border-color"].includes(key);
       let picker;
       if (color) {
-        picker = node("input", control, "color-swatch");
-        picker.type = "color";
-        picker.ariaLabel = title;
+        picker = button(control, title, "", () => {
+          const entry = t.edits.get(key);
+          const initial = entry && { ...entry };
+          colorPicker.show(picker, style.getPropertyValue(key), (value) => {
+            input.value = value;
+            edit();
+          }, () => {
+            restore(t, key);
+            t.edits.delete(key);
+            if (initial) {
+              t.edits.set(key, initial);
+              apply(t, key, initial.value);
+            }
+            sync();
+            for (const update of refreshRows) update();
+            track();
+          });
+        });
+        picker.className = "color-swatch";
+        picker.setAttribute("aria-haspopup", "dialog");
+        picker.setAttribute("aria-expanded", "false");
       }
       const input = node("input", control, "property-value");
       input.id = "property-" + key;
@@ -920,18 +944,7 @@ function openAnnotation(config) {
         undo.title = entry
           ? labels.undo + " · " + entry.old + " → " + entry.value
           : labels.undo;
-        if (picker) {
-          const rgba = style.getPropertyValue(key);
-          picker.style.setProperty("--swatch", rgba);
-          const rgb = rgba.match(/^rgba?\(([\d.]+),\s*([\d.]+),\s*([\d.]+)/);
-          if (rgb)
-            picker.value =
-              "#" +
-              rgb
-                .slice(1, 4)
-                .map((n) => Math.round(+n).toString(16).padStart(2, "0"))
-                .join("");
-        }
+        if (picker) picker.style.setProperty("--swatch", style.getPropertyValue(key));
         original.hidden = t.edits.size === 0;
       }
       function edit() {
@@ -971,11 +984,6 @@ function openAnnotation(config) {
       input.onblur = () => {
         if (input.getAttribute("aria-invalid") === "true") sync();
       };
-      if (picker)
-        picker.oninput = () => {
-          input.value = picker.value;
-          edit();
-        };
       refreshRows.push(() => {
         if (root.activeElement !== input && !t.edits.has(key)) sync();
         refresh();
@@ -1164,7 +1172,8 @@ function openAnnotation(config) {
         e.preventDefault();
         e.stopImmediatePropagation();
         if (e.repeat) return;
-        if (targets.length || archived?.targets?.length) cancelSelection();
+        if (colorPicker.open) colorPicker.cancel();
+        else if (targets.length || archived?.targets?.length) cancelSelection();
         else notify("close");
         return;
       }
@@ -1635,6 +1644,282 @@ function openAnnotation(config) {
       targets.forEach(reset);
       host.remove();
       delete globalThis.hearthAnnotation;
+    },
+  };
+}
+
+// A single picker stays outside the inspector's scrolling and clipping surface.
+function annotationColorPicker(surface, labels, node, button, glyph) {
+  const panel = node("div", surface, "annotation-color-picker");
+  panel.popover = "manual";
+  panel.setAttribute("role", "dialog");
+  const label = (key) => labels["picker-" + key] || key;
+  const well = node("div", panel, "picker-well");
+  well.tabIndex = 0;
+  well.setAttribute("role", "slider");
+  well.ariaLabel = label("well");
+  well.ariaValueMin = "0";
+  well.ariaValueMax = "100";
+  node("span", well, "picker-marker");
+  const bar = node("div", panel, "picker-hue-row");
+  const swatch = node("span", bar, "picker-preview");
+  const sliders = node("div", bar, "picker-sliders");
+  const hueInput = node("input", sliders, "picker-hue");
+  hueInput.type = "range";
+  hueInput.min = "0";
+  hueInput.max = "359";
+  hueInput.ariaLabel = label("hueSlider");
+  const alphaInput = node("input", sliders, "picker-alpha");
+  alphaInput.type = "range";
+  alphaInput.min = "0";
+  alphaInput.max = "100";
+  alphaInput.ariaLabel = label("opacity");
+  const channels = node("div", panel, "picker-channels");
+  const fields = node("div", channels, "picker-fields");
+  const format = button(channels, label("format"), "", () => cycle(1));
+  format.className = "picker-format";
+  const formatLabels = node("span", format, "picker-format-labels");
+  glyph(node("span", format), "color-format", "↕");
+  const modes = [
+    [["red", "R", 255], ["green", "G", 255], ["blue", "B", 255]],
+    [["hue", "H", 359], ["saturation", "S", 100], ["lightness", "L", 100]],
+    [["hex", "HEX", 0]],
+  ];
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = 1;
+  const pixel = canvas.getContext("2d", { willReadFrequently: true });
+  const clamp = (v, max = 1) => Math.min(max, Math.max(0, v));
+  const hex = (rgb) => "#" + rgb.map((v) => v.toString(16).padStart(2, "0")).join("");
+  let anchor, change, revert;
+  let h = 0, s = 0, v = 1, alpha = 1, mode = 0, changed = false;
+  let revealOnColorChange = false;
+  let pointer = null;
+
+  function setRGB(rgb) {
+    const [r, g, b] = rgb.map((value) => value / 255);
+    v = Math.max(r, g, b);
+    const span = v - Math.min(r, g, b);
+    s = v ? span / v : 0;
+    if (span) {
+      const sector = v === r ? (g - b) / span : v === g ? (b - r) / span + 2 : (r - g) / span + 4;
+      h = (sector * 60 + 360) % 360;
+    }
+  }
+  function rgb() {
+    return [5, 3, 1].map((n) => {
+      const k = (n + h / 60) % 6;
+      return Math.round(255 * (v - v * s * Math.max(0, Math.min(k, 4 - k, 1))));
+    });
+  }
+  function hsl() {
+    const lightness = v * (1 - s / 2);
+    const saturation = lightness > 0 && lightness < 1
+      ? (v - lightness) / Math.min(lightness, 1 - lightness)
+      : 0;
+    return [h, saturation * 100, lightness * 100];
+  }
+  function cssColor(color) {
+    return alpha === 1 ? hex(color) : `rgba(${color.join(", ")}, ${alpha})`;
+  }
+  function refresh(skip) {
+    const color = rgb();
+    well.style.setProperty("--hue", h);
+    well.style.setProperty("--saturation", `${s * 100}%`);
+    well.style.setProperty("--darkness", `${(1 - v) * 100}%`);
+    well.ariaValueNow = String(Math.round(v * 100));
+    well.ariaValueText = cssColor(color);
+    swatch.style.setProperty("--picker-color", cssColor(color));
+    hueInput.value = String(Math.min(359, Math.round(h)));
+    alphaInput.value = String(Math.round(alpha * 100));
+    alphaInput.ariaValueText = `${alphaInput.value}%`;
+    alphaInput.style.setProperty("--picker-opaque-color", hex(color));
+    const values = mode === 0 ? color : mode === 1 ? hsl().map(Math.round) : [hex(color)];
+    for (const [i, input] of Array.from(fields.children).entries()) {
+      if (input === skip) continue;
+      input.value = String(i === 0 && mode === 1 ? values[i] % 360 : values[i]);
+      input.removeAttribute("aria-invalid");
+    }
+  }
+  function publish(skip) {
+    if (!anchor) return;
+    // The first color edit on a transparent property should show the chosen color.
+    if (revealOnColorChange) {
+      alpha = 1;
+      revealOnColorChange = false;
+    }
+    changed = true;
+    change(cssColor(rgb()));
+    refresh(skip);
+  }
+  function renderFields() {
+    fields.replaceChildren();
+    formatLabels.replaceChildren();
+    for (const [i, [key, short, max]] of modes[mode].entries()) {
+      const input = node("input", fields);
+      input.type = "text";
+      input.ariaLabel = label(key);
+      input.inputMode = mode === 2 ? "text" : "numeric";
+      input.maxLength = mode === 2 ? 7 : 3;
+      input.spellcheck = false;
+      node("span", formatLabels).textContent = short;
+      input.addEventListener("focus", () => input.select());
+      input.addEventListener("blur", () => refresh());
+      input.addEventListener("input", () => {
+        const text = input.value.trim();
+        const valid = mode === 2 ? /^#?[0-9a-f]{6}$/i.test(text) : /^\d{1,3}$/.test(text) && +text <= max;
+        if (!valid) {
+          input.setAttribute("aria-invalid", "true");
+          return;
+        }
+        input.removeAttribute("aria-invalid");
+        if (mode === 2) {
+          setRGB(text.replace(/^#/, "").match(/../g).map((part) => parseInt(part, 16)));
+        } else if (mode === 0) {
+          const channels = rgb();
+          channels[i] = +text;
+          setRGB(channels);
+        } else {
+          const channels = hsl();
+          channels[i] = +text;
+          const [hue, saturation, lightness] = channels;
+          const l = lightness / 100;
+          h = hue;
+          v = l + (saturation / 100) * Math.min(l, 1 - l);
+          s = v ? 2 * (1 - l / v) : 0;
+        }
+        publish(input);
+      });
+    }
+    refresh();
+  }
+  function cycle(direction) {
+    mode = (mode + direction + modes.length) % modes.length;
+    renderFields();
+  }
+  format.addEventListener("keydown", (e) => {
+    if (!["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(e.key)) return;
+    e.preventDefault();
+    cycle(e.key === "ArrowUp" || e.key === "ArrowLeft" ? -1 : 1);
+  });
+  hueInput.addEventListener("input", () => {
+    h = +hueInput.value;
+    publish();
+  });
+  alphaInput.addEventListener("input", () => {
+    revealOnColorChange = false;
+    alpha = +alphaInput.value / 100;
+    publish();
+  });
+  function point(e) {
+    const bounds = well.getBoundingClientRect();
+    s = clamp((e.clientX - bounds.left) / bounds.width);
+    v = 1 - clamp((e.clientY - bounds.top) / bounds.height);
+    publish();
+  }
+  well.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0 || pointer !== null) return;
+    pointer = e.pointerId;
+    well.setPointerCapture(pointer);
+    point(e);
+  });
+  well.addEventListener("pointermove", (e) => {
+    if (e.pointerId === pointer) point(e);
+  });
+  well.addEventListener("lostpointercapture", () => { pointer = null; });
+  well.addEventListener("keydown", (e) => {
+    const step = e.shiftKey ? 0.08 : 0.01;
+    switch (e.key) {
+      case "ArrowLeft": s = clamp(s - step); break;
+      case "ArrowRight": s = clamp(s + step); break;
+      case "ArrowUp": v = clamp(v + step); break;
+      case "ArrowDown": v = clamp(v - step); break;
+      default: return;
+    }
+    e.preventDefault();
+    publish();
+  });
+  panel.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && e.target !== format) {
+      e.preventDefault();
+      close(true);
+    } else if (e.key === "Tab" && (e.shiftKey ? e.target === well : e.target === format)) {
+      e.preventDefault();
+      (e.shiftKey ? format : well).focus();
+    }
+  });
+
+  function place() {
+    if (!anchor) return;
+    const a = anchor.getBoundingClientRect();
+    const edge = 8;
+    const gap = parseFloat(surface.style.getPropertyValue("--popup-trigger-gap")) || 4;
+    const clip = anchor.closest(".adjustments")?.getBoundingClientRect();
+    if (!anchor.isConnected || !a.width || a.bottom <= (clip?.top ?? 0) || a.top >= (clip?.bottom ?? innerHeight)) {
+      close();
+      return;
+    }
+    const w = panel.offsetWidth, h = panel.offsetHeight;
+    panel.style.left = Math.max(edge, Math.min(a.left, innerWidth - w - edge)) + "px";
+    const top = a.bottom + gap + h <= innerHeight - edge ? a.bottom + gap : a.top - h - gap;
+    panel.style.top = Math.max(edge, Math.min(top, innerHeight - h - edge)) + "px";
+  }
+  function close(focus = false) {
+    if (!anchor) return;
+    const previous = anchor;
+    anchor = change = revert = null;
+    pointer = null;
+    previous.setAttribute("aria-expanded", "false");
+    panel.hidePopover();
+    if (focus && previous.isConnected) previous.focus({ preventScroll: true });
+  }
+  return {
+    get open() { return Boolean(anchor); },
+    show(trigger, value, onChange, onCancel) {
+      if (anchor === trigger) {
+        close(true);
+        return;
+      }
+      close();
+      anchor = trigger;
+      change = onChange;
+      revert = onCancel;
+      changed = false;
+      mode = 0;
+      h = 0;
+      pixel.clearRect(0, 0, 1, 1);
+      pixel.fillStyle = "#000";
+      pixel.fillStyle = value;
+      const normalized = pixel.fillStyle;
+      // Read unpremultiplied sRGB channels directly when the canvas serialized them.
+      const rgba = normalized.match(/^rgba?\(([\d.]+),\s*([\d.]+),\s*([\d.]+)(?:,\s*([\d.]+))?\)$/);
+      if (normalized.startsWith("#")) {
+        alpha = 1;
+        setRGB(normalized.slice(1).match(/../g).map((part) => parseInt(part, 16)));
+      } else if (rgba) {
+        alpha = rgba[4] === undefined ? 1 : +rgba[4];
+        setRGB(rgba.slice(1, 4).map((channel) => Math.round(+channel)));
+      } else {
+        pixel.fillRect(0, 0, 1, 1);
+        const [r, g, b, a] = pixel.getImageData(0, 0, 1, 1).data;
+        alpha = a / 255;
+        setRGB([r, g, b]);
+      }
+      revealOnColorChange = alpha === 0;
+      panel.ariaLabel = trigger.ariaLabel;
+      renderFields();
+      trigger.setAttribute("aria-expanded", "true");
+      panel.showPopover();
+      place();
+      if (anchor) well.focus({ preventScroll: true });
+    },
+    place,
+    close,
+    cancel() {
+      if (changed) revert?.();
+      close(true);
+    },
+    dismissOutside(e) {
+      if (anchor && e.target !== anchor && !panel.contains(e.target)) close();
     },
   };
 }

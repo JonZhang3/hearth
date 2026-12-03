@@ -36,13 +36,11 @@ type InputGroupContent struct {
 
 // InputGroup draws the source shared shell once; input undo and IME remain MyGo-owned.
 func (t *Theme) InputGroup(ctx *n.Context, o InputGroupOptions, content func(*InputGroupContent)) n.Element {
-	root := n.Row(ctx).FillWidth().MinWidth(0).MinHeight(32).Radius(RadiusFull).AlignItems(n.Center).Role(n.RoleGroup).Label(o.Label).TextColor(t.Tokens.Color("foreground"))
+	root := n.Row(ctx).FillWidth().MinWidth(0).MinHeight(32).Radius(RadiusLG).AlignItems(n.Center).Role(n.RoleGroup).Label(o.Label).TextColor(t.Tokens.Color("foreground"))
 	if o.Block {
 		root.Column().AlignItems(n.Stretch)
 	}
-	if o.Block || o.Multiline {
-		root.Radius(RadiusXL)
-	} else {
+	if !o.Block && !o.Multiline {
 		root.Height(32)
 	}
 	root.Children(func() {
@@ -51,7 +49,7 @@ func (t *Theme) InputGroup(ctx *n.Context, o InputGroupOptions, content func(*In
 		for _, addon := range g.addons {
 			if addon.align == BlockStart || addon.align == BlockEnd {
 				o.Block = true
-				root.Column().AlignItems(n.Stretch).Radius(RadiusXL).NaturalHeight()
+				root.Column().AlignItems(n.Stretch).NaturalHeight()
 				g.control.FillWidth().Grow(0)
 			}
 		}
@@ -91,8 +89,6 @@ func (t *Theme) InputGroup(ctx *n.Context, o InputGroupOptions, content func(*In
 		if disabled {
 			root.Opacity(.5)
 			fill = t.Tokens.Color("sunken")
-		} else {
-			t.Tokens.Elevate(root, "whisper")
 		}
 		if o.Invalid {
 			edge = t.Tokens.Color("destructive")
@@ -101,19 +97,7 @@ func (t *Theme) InputGroup(ctx *n.Context, o InputGroupOptions, content func(*In
 			}
 		}
 		root.Border(1, t.color(root, "edge", edge, false)).Background(t.color(root, "fill", fill, false))
-		if g.control.Focused() || o.Invalid {
-			ring := t.Tokens.Color("ring").Alpha(.7)
-			if o.Invalid {
-				ring = t.Tokens.Color("destructive").Alpha(.35)
-			}
-			radius := float32(999)
-			if o.Multiline || o.Block {
-				radius = 14
-			}
-			root.DrawOver(func(p *n.Painter, r n.Rect) {
-				p.Stroke(n.Rect{X: r.X - 3.5, Y: r.Y - 3.5, W: r.W + 7, H: r.H + 7}, ring, radius+3.5, 1.5)
-			})
-		}
+		t.fieldFocusRing(root, g.control, o.Invalid, 2)
 	})
 	return root
 }

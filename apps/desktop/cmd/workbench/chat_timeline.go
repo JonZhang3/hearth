@@ -591,10 +591,10 @@ func (d *desktop) chatTimeline(ctx *n.Context, view *chatView, detailsWidth, com
 			// While the agent responds, the button shows the Sidebar's working
 			// motion, telling a reader scrolled away that more is coming below.
 			responding := window == nil && (view.sending || view.snapshot != nil && view.snapshot.Thread.Status == "running")
-			button := t.ButtonBase(ctx.Key("scroll-to-bottom"), false).Size(32, 32).Center().Radius(u.RadiusFull).
+			button := t.ButtonBase(ctx.Key("scroll-to-bottom"), false).Size(32, 32).Center().Radius(32 / 2.0).
 				Label(tr.ChatScrollToBottom()).
 				TextColor(t.Tokens.Color("foreground"))
-			t.Tokens.Elevate(button, "overlay")
+			t.Tokens.Elevate(button, "floating")
 			// The button sits over the timeline but outside the List, so the
 			// wheel would stop at it; hand the List what is scrolled over it.
 			button.HandleInput(func(event n.InputEvent) bool {

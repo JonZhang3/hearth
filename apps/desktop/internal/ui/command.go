@@ -42,13 +42,15 @@ type CommandOptions struct {
 	NoInput              bool
 	PreferFirstResult    bool
 	MinHeight, MaxHeight float32
+	// ListAtEdge gives the scrollbar its own gutter at the panel edge.
+	ListAtEdge bool
 	// Virtualize mounts only visible rows in large lists. GroupDescription identifies
 	// the owning group for accessibility when its heading is a separate virtual row.
 	Virtualize       bool
 	GroupDescription func(string) string
 	// GroupView builds a named group when its stable key differs from its visible heading.
 	GroupView                          func(*n.Context, string) n.Element
-	StartContent                       func()
+	StartContent, EndContent           func()
 	BeforeInput, BeforeList, AfterList func()
 	Filter                             func(value, query string, keywords []string) float64
 }
@@ -57,22 +59,39 @@ type CommandOptions struct {
 // while focus, text selection, composition and undo stay with the search input.
 func (t *Theme) Command(ctx *n.Context, state *CommandState, query *string, items []CommandItem, o CommandOptions) string {
 	chosen := ""
-	root := n.Column(ctx).FillWidth().MinWidth(0).Clip().Radius(RadiusXL).Padding(4).Background(t.Tokens.Color("popover")).TextColor(t.Tokens.Color("popover-foreground")).FontSize(t.UIFontSize).FontWeight(400).FixedLineHeight(t.UIFontSize + 6)
+	const inset = 4
+	root := n.Column(ctx).FillWidth().MinWidth(0).Radius(RadiusXL).Padding(inset).Background(t.Tokens.Color("popover")).TextColor(t.Tokens.Color("popover-foreground")).FontSize(t.UIFontSize).FontWeight(400).FixedLineHeight(t.UIFontSize + 6)
 	if o.Inline {
+		// The caller's input can paint its focus ring outside the inline layout.
 		root.Padding(0).Radius(0).Background(n.Transparent)
+	} else {
+		root.Clip()
+		if o.ListAtEdge {
+			root.PaddingX(0)
+		}
+	}
+	withInset := func(content func()) {
+		if content == nil {
+			return
+		}
+		if o.ListAtEdge && !o.Inline {
+			n.Column(ctx).FillWidth().MinWidth(0).PaddingX(inset).Children(content)
+		} else {
+			content()
+		}
 	}
 	root.Children(func() {
-		if o.BeforeInput != nil {
-			o.BeforeInput()
-		}
+		withInset(o.BeforeInput)
 		var input n.Element
-		if o.NoInput {
-			input = n.Box(ctx).Key("command-keys").Size(0, 0).Focusable().TabStop(true).FocusRing(false).Label(o.Label)
-		} else if o.Input != nil {
-			input = o.Input(ctx, query)
-		} else {
-			input = t.CommandInput(ctx, query, o.Label, o.Placeholder, o.StartContent)
-		}
+		withInset(func() {
+			if o.NoInput {
+				input = n.Box(ctx).Key("command-keys").Size(0, 0).Focusable().TabStop(true).FocusRing(false).Label(o.Label)
+			} else if o.Input != nil {
+				input = o.Input(ctx, query)
+			} else {
+				input = t.commandInput(ctx, query, o.Label, o.Placeholder, o.StartContent, o.EndContent)
+			}
+		})
 		input.Disabled(o.Disabled).Role(n.RoleComboBox).HasPopup(n.PopupListBox).Expanded(true).AutoComplete(n.AutoCompleteList)
 		if !o.PreserveFocus {
 			input.AutoFocus()
@@ -160,9 +179,7 @@ func (t *Theme) Command(ctx *n.Context, state *CommandState, query *string, item
 			}
 		}
 		state.navigated = state.navigated || navigated
-		if o.BeforeList != nil {
-			o.BeforeList()
-		}
+		withInset(o.BeforeList)
 		// Above this size the results already fill the picker's viewport.
 		virtual := o.Virtualize && len(visible) > 32
 		var scroll *n.ListState
@@ -176,6 +193,13 @@ func (t *Theme) Command(ctx *n.Context, state *CommandState, query *string, item
 			})
 		} else {
 			list = t.CommandList(ctx, o.Label, o.MinHeight, o.MaxHeight)
+		}
+		if o.ListAtEdge {
+			gutter := (n.ScrollbarStyle{}).Resolve(ctx.Theme()).TrackWidth
+			if !o.Inline {
+				list.PaddingStart(inset)
+			}
+			list.PaddingEnd(gutter)
 		}
 		input.Controls(list)
 		pointer := n.Local(list, "pointer", func() commandPointer { return commandPointer{} })
@@ -270,9 +294,7 @@ func (t *Theme) Command(ctx *n.Context, state *CommandState, query *string, item
 				selectedRow.ScrollIntoView()
 			}
 		}
-		if o.AfterList != nil {
-			o.AfterList()
-		}
+		withInset(o.AfterList)
 	})
 	return chosen
 }
@@ -287,8 +309,13 @@ func (t *Theme) CommandDialog(ctx *n.Context, state *DialogState, open *bool, op
 }
 
 func (t *Theme) CommandInput(ctx *n.Context, value *string, label, placeholder string, start func()) n.Element {
+	return t.commandInput(ctx, value, label, placeholder, start, nil)
+}
+
+func (t *Theme) commandInput(ctx *n.Context, value *string, label, placeholder string, start, end func()) n.Element {
 	var input n.Element
-	n.Row(ctx).FillWidth().Height(44).BorderWidth(0, 0, 1, 0).BorderColor(t.Tokens.Color("border")).AlignItems(n.Center).Children(func() {
+	row := n.Row(ctx).FillWidth().Height(44).BorderWidth(0, 0, 1, 0).BorderColor(t.Tokens.Color("border")).AlignItems(n.Center)
+	row.Children(func() {
 		n.Box(ctx).Absolute().Left(12).TopPercent(50).TranslatePercent(0, -50).Size(16, 16).TextColor(t.Tokens.Color("muted-foreground")).Children(func() {
 			if start != nil {
 				start()
@@ -297,6 +324,13 @@ func (t *Theme) CommandInput(ctx *n.Context, value *string, label, placeholder s
 			}
 		})
 		input = t.Input(ctx, value, FieldOptions{Label: label, Placeholder: placeholder, Bare: true}).FillWidth().Height(44).Padding(0, 12, 0, 40)
+		// Search can sit flush against a clipped panel edge.
+		t.fieldFocusRing(input, input, false, -2)
+		if end != nil {
+			row.PaddingEnd(8)
+			input.Width(0).Grow(1)
+			end()
+		}
 	})
 	return input
 }

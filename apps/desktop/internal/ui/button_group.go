@@ -38,7 +38,7 @@ func (t *Theme) buttonGroup(ctx *n.Context, label string, vertical, split bool, 
 			first, last := i == 0, i == len(group.items)-1
 			radius := member.radius
 			if split {
-				radius = 10
+				radius = RadiusLG
 			}
 			tl, tr, br, bl := radius, radius, radius, radius
 			if vertical {
@@ -74,7 +74,7 @@ func (t *Theme) buttonGroup(ctx *n.Context, label string, vertical, split bool, 
 // Item registers a direct child, including an input or a caller-composed trigger.
 func (g *ButtonGroupContent) Item(e n.Element, expanded bool, radius float32) n.Element {
 	if radius <= 0 {
-		radius = 999
+		radius = RadiusLG
 	}
 	g.items = append(g.items, buttonGroupMember{e, expanded, radius})
 	g.emphasized = g.emphasized || !e.IsDisabled() && (e.Hovered() || e.FocusVisible() || expanded)
@@ -82,11 +82,7 @@ func (g *ButtonGroupContent) Item(e n.Element, expanded bool, radius float32) n.
 }
 func (g *ButtonGroupContent) Button(o ButtonOptions) n.Element {
 	o.Grouped = true
-	radius := float32(999)
-	if o.Variant == ButtonToggle {
-		radius = 10
-	}
-	return g.Item(g.theme.Button(g.ctx, o), o.Expanded, radius)
+	return g.Item(g.theme.Button(g.ctx, o), o.Expanded, RadiusLG)
 }
 func (t *Theme) ButtonGroupText(ctx *n.Context, text string) n.Element {
 	return n.Row(ctx).Gap(8).PaddingX(10).Radius(RadiusLG).Border(1, t.Tokens.Color("edge")).Background(t.Tokens.Color("muted")).FontSize(t.UIFontSize).FontWeight(500).AlignItems(n.Center).Children(func() { n.Text(ctx, text) })

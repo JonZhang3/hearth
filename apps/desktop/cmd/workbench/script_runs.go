@@ -206,7 +206,7 @@ func (d *desktop) commandRow(ctx *n.Context, worktree string, script c.ScriptDef
 				dot = t.Tokens.Color("destructive")
 			}
 		}
-		n.Box(ctx).Size(8, 8).Shrink(0).Radius(u.RadiusFull).Background(dot).AccessHidden(true)
+		n.Box(ctx).Size(8, 8).Shrink(0).Radius(8 / 2.0).Background(dot).AccessHidden(true)
 		n.Column(ctx).Grow(1).MinWidth(0).Children(func() {
 			n.Text(ctx, script.Name).SingleLine().MinWidth(0)
 			detail := script.Command

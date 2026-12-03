@@ -1,7 +1,7 @@
 button[data-variant="primary"] {
   flex: none;
   border: 0;
-  border-radius: 999px;
+  border-radius: var(--radius);
   background: var(--primary);
   color: var(--primary-foreground);
   transition: background-color var(--motion) var(--panel-easing);

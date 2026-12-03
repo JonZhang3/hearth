@@ -346,7 +346,6 @@ func (d *desktop) explorerToggle(ctx *n.Context, budget float32, session *c.Work
 				button.Expanded(sidebar.Visible)
 				if !action.Disabled && (button.Hovered() || button.FocusVisible()) {
 					button.Background(t.Tokens.Color("background"))
-					t.Tokens.Elevate(button, "whisper")
 				} else {
 					button.TextColor(t.Tokens.Color("muted-foreground"))
 				}

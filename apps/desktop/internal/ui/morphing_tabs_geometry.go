@@ -57,7 +57,7 @@ func MorphingTabsLiquidPath(originX, originY, left, surfaceWidth, tabWidth float
 	leftJoin, rightJoin := max(0, left-12), min(surfaceWidth, right+12)
 	leftDepth, rightDepth := min(float32(12), left-leftJoin), min(float32(12), rightJoin-right)
 	leftControl, rightControl := leftDepth*.55, rightDepth*.55
-	leftRadius, rightRadius := min(float32(12), leftJoin), min(float32(12), surfaceWidth-rightJoin)
+	leftRadius, rightRadius := min(RadiusLG, leftJoin), min(RadiusLG, surfaceWidth-rightJoin)
 	p := new(native.Path)
 	p.MoveTo(originX, originY+48).
 		LineTo(originX, originY+36+leftRadius).

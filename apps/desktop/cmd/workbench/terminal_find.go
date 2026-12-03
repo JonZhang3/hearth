@@ -25,7 +25,7 @@ func (d *desktop) contentFindBar(ctx *n.Context, key string, query *string, focu
 	panel := n.Row(ctx.Key(key)).Absolute().Top(8).Right(8).Width(448).MaxWidthPercent(98).ZIndex(30).
 		Padding(6).Gap(4).AlignItems(n.Center).Radius(u.RadiusLG).Border(1, t.Tokens.Color("edge")).
 		Background(t.Tokens.Color("popover")).TextColor(t.Tokens.Color("popover-foreground")).Role(n.RoleSearch).Label(tr.EditorFind())
-	t.Tokens.Elevate(panel, "overlay")
+	t.Tokens.Elevate(panel, "floating")
 	action := findNone
 	panel.Children(func() {
 		var input n.Element

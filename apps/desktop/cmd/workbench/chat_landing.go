@@ -334,9 +334,9 @@ func (d *desktop) chatComposerShell(ctx *n.Context, hint string) {
 	line := t.UIFontSize * 1.5
 	const pad, button = float32(6), float32(32)
 	inset := (button - line) / 2
-	composer := n.Column(ctx).Key("composer").FillWidth().MinWidth(0).Radius(u.Radius3XL).
+	composer := n.Column(ctx).Key("composer").FillWidth().MinWidth(0).Radius(u.Radius2XL).
 		Border(1, t.Tokens.Color("edge")).Background(t.Tokens.Color("raised"))
-	t.Tokens.Elevate(composer, "composer")
+	t.Tokens.Elevate(composer, "whisper")
 	composer.Children(func() {
 		n.Row(ctx.Key("composer-row")).FillWidth().MinWidth(0).Padding(pad).Gap(pad).AlignItems(n.Center).Children(func() {
 			t.Button(ctx, u.ButtonOptions{Label: tr.ChatComposerOpenActions(), Variant: u.ButtonGhost, Size: "icon-sm", Disabled: true, Children: func() {
@@ -346,7 +346,7 @@ func (d *desktop) chatComposerShell(ctx *n.Context, hint string) {
 				FontSize(t.UIFontSize).TextColor(t.Tokens.Color("faint-foreground"))
 			t.MotionButton(ctx, u.MotionButtonOptions{Label: tr.ChatSend(), Size: "icon", Disabled: true, Children: func() {
 				chatComposerActionGlyph(ctx, false)
-			}}).Size(button, button).Radius(u.RadiusFull).Shrink(0)
+			}}).Size(button, button).Radius(button / 2).Shrink(0)
 		})
 	})
 	view := d.unboundChatView()

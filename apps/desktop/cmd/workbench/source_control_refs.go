@@ -683,7 +683,7 @@ func (d *desktop) sourceBranchStatus(ctx *n.Context, branch c.SourceControlBranc
 			}
 			count := fmt.Sprint(*item.count)
 			label := item.label(*item.count, count, *branch.Upstream)
-			badge := n.Row(ctx).Shrink(0).Gap(4).AlignItems(n.Center).Padding(2, 6).Radius(u.RadiusFull).Background(t.Tokens.Color("well")).TextColor(t.Tokens.Color(item.color)).Role(n.RoleImage).Label(label).Focusable()
+			badge := n.Row(ctx).Shrink(0).Gap(4).AlignItems(n.Center).Padding(2, 6).Radius(u.RadiusSM).Background(t.Tokens.Color("well")).TextColor(t.Tokens.Color(item.color)).Role(n.RoleImage).Label(label).Focusable()
 			badge.Children(func() {
 				n.Icon(ctx, icons.Get(item.icon, false)).Size(14, 14)
 				n.Text(ctx, count).FontSize(t.CaptionFontSize()).FontFeatures("tnum")
@@ -693,7 +693,7 @@ func (d *desktop) sourceBranchStatus(ctx *n.Context, branch c.SourceControlBranc
 	}
 	if branch.Occupied && !branch.Current {
 		label := tr.SourceControlBranchInUseDescription()
-		badge := n.Box(ctx).Size(24, 24).Shrink(0).Center().Radius(u.RadiusFull).Background(t.Tokens.Color("well")).TextColor(t.Tokens.Color("muted-foreground")).Role(n.RoleImage).Label(label).Focusable()
+		badge := n.Box(ctx).Size(24, 24).Shrink(0).Center().Radius(24 / 2.0).Background(t.Tokens.Color("well")).TextColor(t.Tokens.Color("muted-foreground")).Role(n.RoleImage).Label(label).Focusable()
 		badge.Children(func() { n.Icon(ctx, icons.Get("FolderLockIcon", false)).Size(14, 14) })
 		t.Tooltip(ctx, badge, label)
 	}

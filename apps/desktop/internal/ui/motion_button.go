@@ -31,23 +31,27 @@ func (t *Theme) MotionButton(ctx *n.Context, o MotionButtonOptions) n.Element {
 	case "lg":
 		height, padding, gap, font = 48, 24, 10, (t.UIFontSize + 2)
 	}
-	e.Height(height).PaddingX(padding).Gap(gap).FontSize(font).Radius(RadiusFull)
+	e.Height(height).PaddingX(padding).Gap(gap).FontSize(font).Radius(RadiusLG)
 	if o.Size == "icon" {
-		e.Size(32, 32).Padding(0).Radius(RadiusLG)
+		e.Size(32, 32).Padding(0)
 	}
-	fill, foreground, edge, shadow := n.Transparent, t.Tokens.Color("foreground"), n.Transparent, ""
+	fill, foreground, edge := n.Transparent, t.Tokens.Color("foreground"), n.Transparent
 	hover := e.Hovered() && !o.Disabled
+	pressed := e.Pressed() && !o.Disabled
 	switch o.Variant {
 	case "", "primary":
-		fill, foreground, shadow = t.Tokens.Color("primary"), t.Tokens.Color("primary-foreground"), "primary"
+		fill, foreground = t.Tokens.Color("primary"), t.Tokens.Color("primary-foreground")
 		if hover {
-			fill, shadow = t.Tokens.Color("primary-emphasis"), "primary-hover"
+			fill = t.Tokens.Color("primary-emphasis")
 		}
-		if e.Pressed() && !o.Disabled {
-			fill, shadow = t.Tokens.Color("primary-press"), "primary-press"
+		if pressed {
+			fill = t.Tokens.Color("primary-press")
 		}
 		if o.Disabled {
-			fill, foreground, shadow = t.Tokens.Color("state-selected"), t.Tokens.Color("muted-foreground"), ""
+			fill, foreground = t.Tokens.Color("state-selected"), t.Tokens.Color("muted-foreground")
+		}
+		if !pressed && !o.Disabled {
+			t.Tokens.Elevate(e, "whisper")
 		}
 	case "secondary":
 		fill, edge = t.Tokens.Color("card"), t.Tokens.Color("border")
@@ -65,9 +69,6 @@ func (t *Theme) MotionButton(ctx *n.Context, o MotionButtonOptions) n.Element {
 		panic("unknown MotionButton variant: " + o.Variant)
 	}
 	e.Background(t.color(e, "fill", fill, false)).Border(1, t.color(e, "edge", edge, false)).TextColor(t.color(e, "foreground", foreground, false))
-	if shadow != "" {
-		t.Tokens.Elevate(e, shadow)
-	}
 	if o.Disabled {
 		e.Opacity(.5)
 	}
@@ -114,7 +115,7 @@ func (t *Theme) MotionButton(ctx *n.Context, o MotionButtonOptions) n.Element {
 			live = append(live, ripple)
 			p := n.CubicBezier(.16, 1, .3, 1)(float32(elapsed) / float32(1600*time.Millisecond))
 			scale := .05 + .95*p
-			n.Box(ctx).Absolute().Left(ripple.x-ripple.size/2).Top(ripple.y-ripple.size/2).Size(ripple.size, ripple.size).Radius(RadiusFull).Background(foreground).Opacity(.3*(1-p)).Scale(scale, scale).IgnoreInput(true).AccessHidden(true)
+			n.Box(ctx).Absolute().Left(ripple.x-ripple.size/2).Top(ripple.y-ripple.size/2).Size(ripple.size, ripple.size).Radius(ripple.size/2).Background(foreground).Opacity(.3*(1-p)).Scale(scale, scale).IgnoreInput(true).AccessHidden(true)
 			ctx.AnimationFrame()
 		}
 		*ripples = live

@@ -107,7 +107,7 @@ func (t *Theme) Workbench(c *native.Context, state *WorkbenchState, o WorkbenchO
 			spacing.Children(func() {
 				panel := native.Column(c).Key("worktree-content").Fill().MinWidth(0).MinHeight(0).Radius(Radius2XL).
 					Background(t.Tokens.Color("background")).Clip()
-				t.Tokens.Elevate(panel, "panel")
+				t.Tokens.Elevate(panel, "whisper")
 				if mobile {
 					panel.Radius(0).NoShadow()
 				}
@@ -201,7 +201,7 @@ func (t *Theme) ResizeHighlight(c *native.Context, handle native.Element, active
 		opacity, alpha = 1, 1
 	}
 	opacity = handle.AnimateTo("highlight", opacity, t.Tokens.Animation("motion-base", "easing-standard"))
-	return native.Box(c).Absolute().TopPercent(5).HeightPercent(90).Width(2).Radius(RadiusFull).PassThrough().
+	return native.Box(c).Absolute().TopPercent(5).HeightPercent(90).Width(2).Radius(2 / 2.0).PassThrough().
 		Opacity(opacity).LinearGradient(native.LinearGradient{Angle: 180, Stops: []native.GradientStop{
 		{Color: native.Transparent, At: 0}, {Color: t.Tokens.Color("primary").Alpha(alpha), At: .5}, {Color: native.Transparent, At: 1},
 	}})

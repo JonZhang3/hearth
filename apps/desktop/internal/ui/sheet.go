@@ -73,7 +73,6 @@ func (t *Theme) SheetContent(ctx *n.Context, state *DialogState, open *bool, o S
 			}
 			panel.BorderColor(t.Tokens.Color("edge"))
 			t.observeTransientInput(panel)
-			t.Tokens.Elevate(panel, "overlay")
 			_ = panel.Clicked()
 			panel.Children(func() {
 				content(panel)

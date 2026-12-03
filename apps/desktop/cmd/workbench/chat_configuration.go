@@ -644,7 +644,7 @@ func (d *desktop) modelPicker(ctx *n.Context, state *modelPickerState, opts mode
 						}
 						maxWidth = max(0, width-136)
 					}
-					modelButton.Height(height).MinWidth(0).MaxWidth(maxWidth).Border(0, n.Transparent).Padding(8, 6, 8, 12).Radius(u.RadiusXL)
+					modelButton.Height(height).MinWidth(0).MaxWidth(maxWidth).Border(0, n.Transparent).Padding(8, 6, 8, 12).Radius(u.RadiusLG)
 					arrowColor := t.Tokens.Color("faint-foreground")
 					var arrowOffset float32
 					if modelButton.Hovered() {
@@ -697,7 +697,7 @@ func (d *desktop) modelPicker(ctx *n.Context, state *modelPickerState, opts mode
 		}
 		d.chatPickerTransition(ctx, state, draw)
 
-	}, u.MorphPopoverOptions{Radius: u.Radius2XL, CollisionPadding: 12, TrapFocus: true, Unpadded: true})
+	}, u.MorphPopoverOptions{Radius: u.RadiusXL, CollisionPadding: 12, TrapFocus: true, Unpadded: true})
 }
 
 // modelPickerDefault draws the default choice row and, while no model is
@@ -711,10 +711,9 @@ func (d *desktop) modelPickerDefault(ctx *n.Context, state *modelPickerState, op
 			if isDefault {
 				n.Icon(ctx, icons.Get("Tick02Icon", false)).Size(16, 16).Shrink(0)
 			}
-		}}).Role(n.RoleToggleButton).Checked(isDefault).FillWidth().Height(36).PaddingX(12).Radius(u.RadiusFull).FontSize(t.UIFontSize).FontWeight(400).LetterSpacing(0)
+		}}).Role(n.RoleToggleButton).Checked(isDefault).FillWidth().Height(36).PaddingX(12).Radius(u.RadiusLG).FontSize(t.UIFontSize).FontWeight(400).LetterSpacing(0)
 		if isDefault {
 			row.Background(t.Tokens.Color("state-selected"))
-			t.Tokens.Elevate(row, "whisper")
 		}
 		if row.Clicked() {
 			if !isDefault {
@@ -728,7 +727,7 @@ func (d *desktop) modelPickerDefault(ctx *n.Context, state *modelPickerState, op
 		other := t.Button(ctx.Key("other"), u.ButtonOptions{Label: opts.Default.OtherLabel, Variant: u.ButtonGhost, Children: func() {
 			n.Text(ctx, opts.Default.OtherLabel).Grow(1).MinWidth(0).SingleLine()
 			n.Icon(ctx, icons.Get("ArrowRight01Icon", false)).Size(16, 16).Shrink(0).TextColor(t.Tokens.Color("muted-foreground"))
-		}}).FillWidth().Height(36).PaddingX(12).Radius(u.RadiusFull).FontSize(t.UIFontSize).FontWeight(400).LetterSpacing(0)
+		}}).FillWidth().Height(36).PaddingX(12).Radius(u.RadiusLG).FontSize(t.UIFontSize).FontWeight(400).LetterSpacing(0)
 		if other.Clicked() {
 			openModels()
 		}
@@ -1082,7 +1081,7 @@ func (d *desktop) chatModePicker(ctx *n.Context, view *chatView, compact bool) {
 				}
 			}
 		})
-	}, u.MorphPopoverOptions{Radius: u.Radius2XL, CollisionPadding: 12, TrapFocus: true, Unpadded: true})
+	}, u.MorphPopoverOptions{Radius: u.RadiusXL, CollisionPadding: 12, TrapFocus: true, Unpadded: true})
 }
 
 // chatPickerMotion retains the outgoing screen without its input or focus owner.
@@ -1212,7 +1211,7 @@ func (d *desktop) chatPlanBadge(ctx *n.Context, view *chatView) {
 		d.theme.Tooltip(ctx, button, d.tr.ChatComposerExitPlanMode())
 		if button.Hovered() || button.FocusVisible() {
 			button.Children(func() {
-				n.Box(ctx).Absolute().Left(0).Top(0).Fill().Radius(u.RadiusFull).Background(d.theme.Tokens.Color("background")).Center().IgnoreInput(true).AccessHidden(true).Children(func() {
+				n.Box(ctx).Absolute().Left(0).Top(0).Fill().Radius(u.RadiusLG).Background(d.theme.Tokens.Color("background")).Center().IgnoreInput(true).AccessHidden(true).Children(func() {
 					n.Icon(ctx, icons.Get("Cancel01Icon", false)).Size(16, 16).TextColor(d.theme.Tokens.Color("foreground"))
 				})
 			})

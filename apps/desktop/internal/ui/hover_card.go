@@ -119,7 +119,7 @@ func (o HoverCardOptions) radius() float32 {
 	if o.Radius > 0 {
 		return o.Radius
 	}
-	return 14
+	return RadiusXL
 }
 
 // HoverCardContent creates the nonmodal portal surface and collision attachment.

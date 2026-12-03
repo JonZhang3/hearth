@@ -35,8 +35,7 @@ func (t *Theme) MotionInput(ctx *n.Context, value *string, o MotionInputOptions)
 		if o.Label != "" {
 			label = n.Text(ctx.Key("label"), o.Label).PaddingX(4).FontSize(t.UIFontSize).FixedLineHeight(t.UIFontSize + 6).FontWeight(500).TextColor(t.Tokens.Color("foreground"))
 		}
-		field := n.Box(ctx.Key("field")).FillWidth().Height(44).Radius(RadiusFull).Border(1, t.Tokens.Color("edge")).Background(t.Tokens.Color("raised"))
-		t.Tokens.Elevate(field, "whisper")
+		field := n.Box(ctx.Key("field")).FillWidth().Height(44).Radius(RadiusLG).Border(1, t.Tokens.Color("edge")).Background(t.Tokens.Color("raised"))
 		if o.Disabled {
 			field.Opacity(.6)
 		}
@@ -93,7 +92,7 @@ func (t *Theme) MotionInput(ctx *n.Context, value *string, o MotionInputOptions)
 		field.BorderColor(t.color(field, "edge", edge, false))
 		ring = field.AnimateColor("outline", ring, n.Animation{Duration: 200 * time.Millisecond, Ease: n.CubicBezier(.22, 1, .36, 1)})
 		field.DrawOver(func(p *n.Painter, r n.Rect) {
-			p.Stroke(n.Rect{X: r.X - 3.5, Y: r.Y - 3.5, W: r.W + 7, H: r.H + 7}, ring, 999, 1.5)
+			p.Stroke(n.Rect{X: r.X - 3.5, Y: r.Y - 3.5, W: r.W + 7, H: r.H + 7}, ring, RadiusLG+3.5, 1.5)
 		})
 		field.Clip()
 		if o.ErrorMessage != "" {

@@ -6,7 +6,7 @@ import (
 	n "github.com/egoist/mygo/ui"
 )
 
-// TooltipOptions controls placement and the extra gap between the arrow and its trigger.
+// TooltipOptions controls placement and the extra gap between the tooltip and its trigger.
 // Side is one of AnchorTop, AnchorBottom, AnchorLeft or AnchorRight. It defaults to top.
 type TooltipOptions struct {
 	Side       n.Anchor
@@ -64,7 +64,6 @@ func (t *Theme) TooltipContent(ctx *n.Context, anchor n.Element, description str
 	if v := n.Local(anchor, "visible-label", func() visibleLabel { return visibleLabel{} }); v.text == description && !v.element.Truncated() {
 		hidden = true
 	}
-	const arrowSpace, radius = float32(6), RadiusLG
 	side, edge := n.AnchorTop, n.AnchorBottom
 	switch options.Side {
 	case n.AnchorBottom:
@@ -74,8 +73,7 @@ func (t *Theme) TooltipContent(ctx *n.Context, anchor n.Element, description str
 	case n.AnchorRight:
 		side, edge = n.AnchorRight, n.AnchorLeft
 	}
-	horizontal := side == n.AnchorLeft || side == n.AnchorRight
-	gap := 4 + max(0, options.SideOffset)
+	gap := PopupTriggerGap + max(0, options.SideOffset)
 	if !hidden {
 		anchor.Description(description)
 	}
@@ -108,15 +106,8 @@ func (t *Theme) TooltipContent(ctx *n.Context, anchor n.Element, description str
 	}
 	state.focused, state.hovered = focused, hovered
 	shown := false
-	fill := t.Tokens.Color("foreground")
 	paint := func(tip n.Element) {
 		tip.Column().AttachTo(anchor, side, edge).AttachedOrigin()
-		// Reserve room for the arrow inside the animated layer on either resolved side.
-		if horizontal {
-			tip.PaddingX(arrowSpace)
-		} else {
-			tip.PaddingY(arrowSpace)
-		}
 		switch side {
 		case n.AnchorBottom:
 			tip.Margin(gap, 0, 0, 0)
@@ -130,39 +121,11 @@ func (t *Theme) TooltipContent(ctx *n.Context, anchor n.Element, description str
 		p := state.progress
 		tip.Opacity(p).Scale(.95+.05*p, .95+.05*p)
 		tip.Children(func() {
-			body := n.Box(ctx).MaxWidth(maxWidth).Padding(6, 12).Radius(radius).
-				Background(fill).TextColor(t.Tokens.Color("background")).FontSize(t.CaptionFontSize()).FixedLineHeight(t.UIFontSize + 2)
-			t.Tokens.Elevate(body, "raised")
+			body := n.Box(ctx).MaxWidth(maxWidth).Padding(5, 11).Radius(RadiusLG).
+				Background(t.Tokens.Color("popover")).TextColor(t.Tokens.Color("popover-foreground")).
+				Border(1, t.Tokens.Color("edge-strong")).FontSize(t.CaptionFontSize()).FixedLineHeight(t.UIFontSize + 2)
+			t.Tokens.Elevate(body, "floating")
 			body.Children(content)
-		})
-		tip.DrawOver(func(p *n.Painter, box n.Rect) {
-			_, edge := tip.AttachedAnchors()
-			target, layout := anchor.Bounds(), tip.LayoutBounds()
-			cross, length := target.X+target.W/2-layout.X, box.W
-			if horizontal {
-				cross, length = target.Y+target.H/2-layout.Y, box.H
-			}
-			// Sliding the body into the window must not pull the arrow away
-			// from the target or into the body's rounded corners.
-			inset := min(radius+6, length/2)
-			cross = max(inset, min(cross, length-inset))
-			point := func(along, outward float32) (float32, float32) {
-				switch edge {
-				case n.AnchorTop:
-					return box.X + cross + along, box.Y + arrowSpace - outward
-				case n.AnchorLeft:
-					return box.X + arrowSpace - outward, box.Y + cross + along
-				case n.AnchorRight:
-					return box.X + box.W - arrowSpace + outward, box.Y + cross + along
-				default:
-					return box.X + cross + along, box.Y + box.H - arrowSpace + outward
-				}
-			}
-			path := new(n.Path).MoveTo(point(-6, -1)).LineTo(point(-1.5, 4.5))
-			cx, cy := point(0, arrowSpace)
-			x, y := point(1.5, 4.5)
-			path.QuadTo(cx, cy, x, y).LineTo(point(6, -1)).Close()
-			p.FillPath(path, fill)
 		})
 	}
 	n.TooltipBase(ctx, anchor, func(tip n.Element) {

@@ -302,7 +302,7 @@ func (d *desktop) chatAttachmentContext(ctx *n.Context, view *chatView, item c.C
 	card := n.Row(ctx).Height(48).MaxWidth(288).Shrink(0).PaddingX(12).Gap(8).AlignItems(n.Center).
 		Radius(u.RadiusLG).Border(1, t.Tokens.Color("edge")).Background(t.Tokens.Color("sunken"))
 	if draft {
-		card.Height(28).Radius(u.RadiusFull).Gap(4).Padding(0, 4, 0, 10)
+		card.Height(28).Radius(u.RadiusSM).Gap(4).Padding(0, 4, 0, 10)
 	}
 	card.Children(func() {
 		if !draft {
@@ -336,7 +336,7 @@ func (d *desktop) chatAttachmentRemove(ctx *n.Context, view *chatView, card n.El
 	}
 	button := t.Button(ctx, u.ButtonOptions{Label: d.tr.ChatComposerRemove() + " " + name, Variant: variant, Size: "icon-xs", Children: func() {
 		n.Icon(ctx, icons.Get("Cancel01Icon", false)).Size(iconSize, iconSize)
-	}}).Radius(u.RadiusFull).Shrink(0)
+	}}).Radius(24 / 2.0).Shrink(0)
 	switch key {
 	case "images":
 		// Reserve room in the scrolling strip for the button outside narrow thumbnails.
@@ -618,7 +618,7 @@ func (d *desktop) chatAttachmentLightbox(ctx *n.Context, view *chatView) {
 		iconButton := func(label, icon string, disabled bool) n.Element {
 			return t.Button(ctx, u.ButtonOptions{Label: label, Variant: u.ButtonGhost, Size: "icon", Disabled: disabled, Children: func() {
 				n.Icon(ctx, icons.Get(icon, false)).Size(16, 16)
-			}}).Radius(u.RadiusFull).TextColor(n.Hex("#171717"))
+			}}).Radius(32 / 2.0).TextColor(n.Hex("#171717"))
 		}
 		n.Row(ctx).Absolute().Top(16).Right(16).Gap(8).Children(func() {
 			if iconButton(tr.ChatImagePreviewDownload(), "Download01Icon", false).Background(n.Hex("#fafafa")).Clicked() {
@@ -628,14 +628,14 @@ func (d *desktop) chatAttachmentLightbox(ctx *n.Context, view *chatView) {
 				p.open = false
 			}
 		})
-		n.Row(ctx).Absolute().Bottom(24).LeftPercent(50).TranslatePercent(-50, 0).Padding(4).Gap(4).Radius(u.RadiusFull).Background(n.Hex("#fafafa")).Children(func() {
+		n.Row(ctx).Absolute().Bottom(24).LeftPercent(50).TranslatePercent(-50, 0).Padding(4).Gap(4).Radius(u.RadiusXL).Background(n.Hex("#fafafa")).Children(func() {
 			if iconButton(tr.BrowserZoomOut(), "ZoomOutAreaIcon", p.zoom <= .25).Clicked() {
 				adjust(.8, 0, 0)
 			}
 			percentage := fmt.Sprintf("%.0f%%", math.Round(float64(p.zoom)*100))
 			if t.Button(ctx, u.ButtonOptions{Label: tr.BrowserResetZoom() + " " + percentage, Variant: u.ButtonGhost, Children: func() {
 				n.Text(ctx, percentage).FontFeatures("tnum")
-			}}).MinWidth(64).Radius(u.RadiusFull).TextColor(n.Hex("#171717")).Clicked() {
+			}}).MinWidth(64).Radius(u.RadiusLG).TextColor(n.Hex("#171717")).Clicked() {
 				p.zoom, p.x, p.y = 1, 0, 0
 			}
 			if iconButton(tr.BrowserZoomIn(), "ZoomInAreaIcon", p.zoom >= 8).Clicked() {

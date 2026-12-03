@@ -75,40 +75,32 @@ func (t *Theme) Button(c *native.Context, o ButtonOptions) native.Element {
 	press := active && o.Popup == native.Popup(0)
 	p := t.Tokens
 	background, foreground, border := native.Transparent, p.Color("foreground"), native.Transparent
-	shadow := ""
-	opacity, radius := float32(1), float32(999)
+	elevated := false
+	opacity := float32(1)
 	variant := o.Variant
 	if variant == "" {
 		variant = ButtonDefault
 	}
 	switch variant {
 	case ButtonDefault:
-		background, foreground, shadow = p.Color("primary"), p.Color("primary-foreground"), "primary"
+		background, foreground = p.Color("primary"), p.Color("primary-foreground")
+		elevated = !press && !o.Grouped && !o.Disabled
 		if hover {
-			background, shadow = p.Color("primary-emphasis"), "primary-hover"
+			background = p.Color("primary-emphasis")
 		}
 		if press {
-			background, shadow = p.Color("primary-press"), "primary-press"
-		}
-		if o.Grouped {
-			shadow = "primary-flat"
+			background = p.Color("primary-press")
 		}
 		if o.Disabled {
-			background, foreground, shadow, opacity = p.Color("state-selected"), p.Color("muted-foreground"), "", .7
+			background, foreground, opacity = p.Color("state-selected"), p.Color("muted-foreground"), .7
 		}
 	case ButtonOutline:
-		background, border, shadow = p.Color("raised"), p.Color("edge"), "whisper"
+		background, border = p.Color("raised"), p.Color("edge")
 		if hover {
-			background, border, shadow = p.Color("raised-hover"), p.Color("edge-strong"), "raised"
+			background, border = p.Color("raised-hover"), p.Color("edge-strong")
 		}
 		if press || o.Expanded {
-			background, shadow = p.Color("sunken"), ""
-		}
-		if o.Grouped {
-			shadow = "whisper"
-		}
-		if o.Disabled {
-			shadow = ""
+			background = p.Color("sunken")
 		}
 	case ButtonSecondary:
 		background, foreground = p.Color("secondary"), p.Color("secondary-foreground")
@@ -132,7 +124,6 @@ func (t *Theme) Button(c *native.Context, o ButtonOptions) native.Element {
 			background = p.Color("state-active")
 		}
 	case ButtonToggle:
-		radius = 10
 		background, foreground = t.toggleButtonColors(o.Selected || o.Expanded, hover)
 	case ButtonDestructiveGhost:
 		foreground = p.Color("muted-foreground")
@@ -191,7 +182,7 @@ func (t *Theme) Button(c *native.Context, o ButtonOptions) native.Element {
 	default:
 		panic("unknown Hearth Button size: " + o.Size)
 	}
-	e.Height(height).Gap(gap).PaddingX(padding).Radius(radius).Border(1, t.color(e, "border", border, active)).Background(t.color(e, "fill", background, active)).TextColor(t.color(e, "text", foreground, active)).FontSize(font).FontWeight(500).LetterSpacing(-.006 * font).Opacity(opacity)
+	e.Height(height).Gap(gap).PaddingX(padding).Radius(RadiusLG).Border(1, t.color(e, "border", border, active)).Background(t.color(e, "fill", background, active)).TextColor(t.color(e, "text", foreground, active)).FontSize(font).FontWeight(500).LetterSpacing(-.006 * font).Opacity(opacity)
 	if icon {
 		e.Width(height).PaddingX(0)
 		scaleTarget = .94
@@ -218,8 +209,8 @@ func (t *Theme) Button(c *native.Context, o ButtonOptions) native.Element {
 	}
 	scale := e.AnimateTo("press", scaleTarget, animation)
 	e.Scale(scale, scale)
-	if shadow != "" {
-		p.Elevate(e, shadow)
+	if elevated {
+		p.Elevate(e, "whisper")
 	}
 	t.focus(e, o.Invalid)
 	if variant == ButtonDestructive || variant == ButtonDestructiveGhost {

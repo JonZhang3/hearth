@@ -613,9 +613,9 @@ func (d *desktop) markdownCode(ctx *n.Context, state *chatMarkdownState, part ch
 	t, tr := d.theme, d.tr
 	key := part.offset + part.doc.Offset(node.Pos())
 	value, language := part.doc.Code(node)
-	radius := float32(16)
+	radius := u.RadiusXL
 	if state.compact {
-		radius = 12
+		radius = u.RadiusLG
 	}
 	block := u.CodeBlock(ctx.Key(key), t.Tokens.Color("sunken"), radius)
 	var diagram *chatMarkdownMediaEntry

@@ -76,7 +76,7 @@ func (t *Theme) MessageContent(ctx *n.Context, scope MessageContext) n.Element {
 	return e
 }
 func (t *Theme) MessageAvatar(ctx *n.Context, placeholder bool) n.Element {
-	e := n.Box(ctx).Size(28, 28).Shrink(0).Center().Clip().Radius(RadiusFull).Background(t.Tokens.Color("muted")).TextColor(t.Tokens.Color("muted-foreground")).FontSize((t.UIFontSize - 2)).FontWeight(500)
+	e := n.Box(ctx).Size(28, 28).Shrink(0).Center().Clip().Radius(28 / 2.0).Background(t.Tokens.Color("muted")).TextColor(t.Tokens.Color("muted-foreground")).FontSize((t.UIFontSize - 2)).FontWeight(500)
 	if placeholder {
 		e.Opacity(0).IgnoreInput(true).AccessHidden(true)
 	}
@@ -93,14 +93,14 @@ func (t *Theme) MessageFooter(ctx *n.Context, scope MessageContext) n.Element {
 	return t.MessageHeader(ctx, scope).MinHeight(20).Gap(4).LineHeight(1.5)
 }
 func (t *Theme) MessageMarker(ctx *n.Context) n.Element {
-	return n.Row(ctx).AlignSelf(n.Center).MaxWidthPercent(88).AlignItems(n.Center).Gap(6).Radius(RadiusFull).Padding(4, 10).TextAlign(n.Center).FontSize((t.UIFontSize - 2)).TextColor(t.Tokens.Color("muted-foreground")).Background(t.Tokens.Color("sunken"))
+	return n.Row(ctx).AlignSelf(n.Center).MaxWidthPercent(88).AlignItems(n.Center).Gap(6).Radius(RadiusSM).Padding(4, 10).TextAlign(n.Center).FontSize((t.UIFontSize - 2)).TextColor(t.Tokens.Color("muted-foreground")).Background(t.Tokens.Color("sunken"))
 }
 func (t *Theme) MessageTyping(ctx *n.Context, label string) n.Element {
 	root := n.Row(ctx).Height(20).AlignItems(n.Center).Gap(4).Role(n.RoleStatus).Label(label)
 	born := n.Local(root, "typing-clock", func() time.Time { return ctx.Now() })
 	root.Children(func() {
 		for index := range 3 {
-			e := n.Box(ctx).Size(4, 4).Radius(RadiusFull).Background(t.Tokens.Color("foreground")).AccessHidden(true)
+			e := n.Box(ctx).Size(4, 4).Radius(4 / 2.0).Background(t.Tokens.Color("foreground")).AccessHidden(true)
 			if ctx.Preferences().ReduceMotion {
 				e.Opacity(.45)
 				continue

@@ -152,7 +152,7 @@ func (d *desktop) sourceChangeActions(ctx *n.Context, s *sourceWorktree, line n.
 			button := t.Button(ctx, u.ButtonOptions{Label: label, Variant: u.ButtonGhost, Size: "icon-xs", Disabled: s.busy, Children: func() {
 				n.Icon(ctx, icons.Get(icon, false)).Size(14, 14)
 			}})
-			t.TooltipWithOptions(ctx, button, label, u.TooltipOptions{Side: n.AnchorBottom, SideOffset: 6})
+			t.TooltipWithOptions(ctx, button, label, u.TooltipOptions{Side: n.AnchorBottom})
 			return button.Clicked()
 		}
 		if area == "unstaged" || area == "untracked" {

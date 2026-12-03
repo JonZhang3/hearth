@@ -155,7 +155,6 @@ func (d *desktop) chatInteraction(ctx *n.Context, view *chatView, activity *c.Ch
 	}
 	t, tr := d.theme, d.tr
 	panel := n.Column(ctx).Key(activity.ID).FillWidth().Gap(8).Padding(12).Radius(u.Radius3XL).Border(1, t.Tokens.Color("edge-strong")).Background(t.Tokens.Color("card"))
-	t.Tokens.Elevate(panel, "raised")
 	panel.Children(func() {
 		if activity.Kind == "approval" {
 			d.chatApprovalCard(ctx, panel, *activity, count, view.interactionBusy, busy || activity.RequestID == "", focus, func(id string) {
@@ -310,7 +309,7 @@ func (d *desktop) chatInteraction(ctx *n.Context, view *chatView, activity *c.Ch
 						}
 					})
 					button.Children(func() {
-						badge := n.Box(ctx).Size(24, 24).Shrink(0).Radius(u.RadiusFull).Center().AccessHidden(true).Border(1, t.Tokens.Color("border")).Background(t.Tokens.Color("background"))
+						badge := n.Box(ctx).Size(24, 24).Shrink(0).Radius(24/2.0).Center().AccessHidden(true).Border(1, t.Tokens.Color("border")).Background(t.Tokens.Color("background"))
 						if multiple {
 							badge.Size(18, 18).Radius(u.RadiusXS)
 						}
@@ -356,7 +355,7 @@ func (d *desktop) chatInteraction(ctx *n.Context, view *chatView, activity *c.Ch
 			})
 			if allowCustom {
 				n.Row(ctx).FillWidth().MinWidth(0).AlignItems(n.End).Gap(8).Padding(6, 10).Radius(u.RadiusXL).Background(t.Tokens.Color("sunken")).Children(func() {
-					n.Box(ctx).Size(24, 24).Shrink(0).AlignSelf(n.Start).Margin(4, 0, 0, 0).Center().Radius(u.RadiusFull).Border(1, t.Tokens.Color("border")).Background(t.Tokens.Color("background")).AccessHidden(true).Children(func() {
+					n.Box(ctx).Size(24, 24).Shrink(0).AlignSelf(n.Start).Margin(4, 0, 0, 0).Center().Radius(24/2.0).Border(1, t.Tokens.Color("border")).Background(t.Tokens.Color("background")).AccessHidden(true).Children(func() {
 						n.Icon(ctx, icons.Get("Edit02Icon", false)).Size(14, 14).TextColor(t.Tokens.Color("muted-foreground"))
 					})
 					custom := state.custom[q.ID]

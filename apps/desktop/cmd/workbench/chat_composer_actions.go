@@ -64,14 +64,15 @@ func (d *desktop) chatUsageDetails(ctx *n.Context, usage composerUsage) {
 	}
 	row(tr.ChatResponseContextWindow(), value)
 	if hasLimit {
+		const trackHeight = 6
 		bounded := min(100, max(0, percentage))
 		track := "sunken"
 		if t.Tokens.Dark {
 			track = "muted"
 		}
 		n.Box(ctx).Role(n.RoleProgress).Label(tr.ChatComposerContext()).Range(0, 100, math.Round(bounded)).
-			FillWidth().Height(6).Radius(u.RadiusFull).Clip().Background(t.Tokens.Color(track)).Children(func() {
-			n.Box(ctx).WidthPercent(float32(bounded)).FillHeight().Radius(u.RadiusFull).Background(t.Tokens.Color("context-fill"))
+			FillWidth().Height(trackHeight).Radius(trackHeight / 2).Clip().Background(t.Tokens.Color(track)).Children(func() {
+			n.Box(ctx).WidthPercent(float32(bounded)).FillHeight().Radius(trackHeight / 2).Background(t.Tokens.Color("context-fill"))
 		})
 	}
 	if usage.TotalProcessedTokens != nil {
@@ -109,7 +110,7 @@ func (d *desktop) chatContextMeter(ctx *n.Context, view *chatView, interactive b
 	if trigger.Clicked() {
 		state.usageOpen = !state.usageOpen
 	}
-	t.HoverCard(ctx, &state.usagePopup, trigger, &state.usageOpen, u.HoverCardOptions{Width: 320, Radius: u.Radius2XL, Side: u.SheetTop, KeepAnchorFocus: true, OpenDelay: time.Nanosecond, CloseDelay: 150 * time.Millisecond, Label: tr.ChatComposerContext(), Suppressed: !interactive}, func(panel n.Element) {
+	t.HoverCard(ctx, &state.usagePopup, trigger, &state.usageOpen, u.HoverCardOptions{Width: 320, Radius: u.RadiusXL, Side: u.SheetTop, KeepAnchorFocus: true, OpenDelay: time.Nanosecond, CloseDelay: 150 * time.Millisecond, Label: tr.ChatComposerContext(), Suppressed: !interactive}, func(panel n.Element) {
 		panel.Padding(16).AttachTo(trigger, n.AnchorTopEnd, n.AnchorBottomEnd).AttachEdgeMargin(8)
 		n.Column(ctx).FillWidth().Gap(12).Children(func() {
 			d.chatUsageDetails(ctx, usage)

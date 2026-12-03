@@ -185,7 +185,7 @@ func (t *Theme) MorphingTabs(c *native.Context, v *MorphingTabsView, o MorphingT
 								if id == active && isDragging {
 									// The liquid surface paints under the rail, so the dragged
 									// selected tab needs its own top to hide the tabs it crosses.
-									native.Box(c.Key("lift")).Absolute().Fill().Radius(10, 10, 0, 0).Background(t.Tokens.Color("background")).PassThrough().AccessHidden(true)
+									native.Box(c.Key("lift")).Absolute().Fill().Radius(RadiusLG, RadiusLG, 0, 0).Background(t.Tokens.Color("background")).PassThrough().AccessHidden(true)
 								}
 								if id != active {
 									layer := native.Box(c.Key("hover")).Absolute().Fill().Radius(RadiusLG).PassThrough().AccessHidden(true)
@@ -193,7 +193,7 @@ func (t *Theme) MorphingTabs(c *native.Context, v *MorphingTabsView, o MorphingT
 										// Opaque from the first moved frame, so the lifted tab never
 										// shows the labels underneath while a fill fades in.
 										layer.Background(t.Tokens.Color("background"))
-										t.Tokens.Elevate(layer, "raised")
+										t.Tokens.Elevate(layer, "floating")
 									} else {
 										fill := native.Transparent
 										if hovered {
@@ -202,7 +202,7 @@ func (t *Theme) MorphingTabs(c *native.Context, v *MorphingTabsView, o MorphingT
 										layer.Background(layer.AnimateColor("fill", fill, t.Tokens.Animation("motion-slow", "easing-standard")))
 									}
 								}
-								button := t.ButtonBase(c.Key("tab"), item.Disabled).Fill().MinWidth(0).Role(native.RoleTab).Label(item.Label).AccessSelected(id == active).TabStop(id == active).DimDisabled(false).Padding(0, 32, 0, 12).Justify(native.Start).Gap(6).Radius(10, 10, 0, 0).ZIndex(10).FocusRing(false).Clip()
+								button := t.ButtonBase(c.Key("tab"), item.Disabled).Fill().MinWidth(0).Role(native.RoleTab).Label(item.Label).AccessSelected(id == active).TabStop(id == active).DimDisabled(false).Padding(0, 32, 0, 12).Justify(native.Start).Gap(6).Radius(RadiusLG, RadiusLG, 0, 0).ZIndex(10).FocusRing(false).Clip()
 								if id == active {
 									activeButton = button
 								}
@@ -300,7 +300,7 @@ func (t *Theme) MorphingTabs(c *native.Context, v *MorphingTabsView, o MorphingT
 									if o.CloseLabel != nil {
 										label = o.CloseLabel(item.Label)
 									}
-									close := t.ButtonBase(c.Key("close"), false).Absolute().Right(6).Top(6).Size(24, 24).Radius(RadiusFull).Center().Label(label).ZIndex(20)
+									close := t.ButtonBase(c.Key("close"), false).Absolute().Right(6).Top(6).Size(24, 24).Radius(24 / 2.0).Center().Label(label).ZIndex(20)
 									fg, bg := t.Tokens.Color("muted-foreground"), native.Transparent
 									if close.Hovered() {
 										fg, bg = t.Tokens.Color("foreground"), t.Tokens.Color("state-hover")

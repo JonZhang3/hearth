@@ -1191,31 +1191,48 @@ func (d *desktop) browserRecent(ctx *n.Context, page *browserPage) {
 					n.Icon(ctx, icons.Get("Globe02Icon", false)).Size(16, 16)
 					n.Text(ctx, tr.BrowserRecentlyUsed()).FontWeight(500)
 				})
-				n.Column(ctx).FillWidth().Radius(u.RadiusXL).Border(1, t.Tokens.Color("edge")).Children(func() {
+				n.Column(ctx).FillWidth().Radius(u.RadiusXL).Clip().Border(1, t.Tokens.Color("edge")).Children(func() {
 					for i, entry := range entries[:min(8, len(entries))] {
 						if i > 0 {
 							n.Box(ctx).FillWidth().Height(1).Background(t.Tokens.Color("edge"))
 						}
-						n.Row(ctx.Key(entry.URL)).FillWidth().AlignItems(n.Center).Padding(0, 8).Children(func() {
-							label := entry.URL
-							if entry.Title != nil {
-								label = *entry.Title
-							}
-							if t.Button(ctx, u.ButtonOptions{Label: label, Variant: u.ButtonGhost, Size: "sm", Children: func() {
-								n.Icon(ctx, icons.Get("Globe02Icon", false)).Size(20, 20).TextColor(t.Tokens.Color("muted-foreground"))
-								n.Column(ctx).MinWidth(0).AlignItems(n.Start).Children(func() {
-									n.Text(ctx, label).SingleLine().FontWeight(500)
-									n.Text(ctx, entry.URL).SingleLine().FontSize(t.CaptionFontSize()).TextColor(t.Tokens.Color("muted-foreground"))
+						rowCtx := ctx.Key(entry.URL)
+						label := entry.URL
+						if entry.Title != nil {
+							label = *entry.Title
+						}
+						const rowHeight, actionSize, actionInset = 52, 28, 8
+						row := n.Row(rowCtx).FillWidth().Height(rowHeight).Radius(u.RadiusLG)
+						if row.Hovered() {
+							row.Background(t.Tokens.Color("state-hover"))
+						}
+						row.Children(func() {
+							openCtx := rowCtx.Key("open")
+							open := t.Button(openCtx, u.ButtonOptions{Label: label, Variant: u.ButtonGhost, Size: "sm", Grouped: true, Children: func() {
+								n.Icon(openCtx, icons.Get("Globe02Icon", false)).Size(20, 20).TextColor(t.Tokens.Color("muted-foreground"))
+								n.Column(openCtx).Grow(1).MinWidth(0).AlignItems(n.Start).Children(func() {
+									n.Text(openCtx, label).SingleLine().FontWeight(500)
+									n.Text(openCtx, entry.URL).SingleLine().FontSize(t.CaptionFontSize()).TextColor(t.Tokens.Color("muted-foreground"))
 								})
-							}}).Grow(1).MinWidth(0).Height(52).Justify(n.Start).Clicked() {
-								d.navigateBrowser(page, entry.URL)
+							}}).Fill().MinWidth(0).Padding(0, actionSize+2*actionInset, 0, 20).
+								Justify(n.Start).Background(n.Transparent).FocusRingOffset(-2)
+							if open.Pressed() {
+								row.Background(t.Tokens.Color("state-active"))
 							}
-							if d.browserButton(ctx, tr.BrowserRemoveRecent(), "Cancel01Icon", false) {
+							// The trailing action sits above the full-width hit target but remains a separate accessible button.
+							removeCtx := rowCtx.Key("remove")
+							removeLabel := tr.BrowserRemoveRecent()
+							remove := t.Button(removeCtx, u.ButtonOptions{Label: removeLabel, Variant: u.ButtonGhost, Size: "icon-sm", Children: func() {
+								n.Icon(removeCtx, icons.Get("Cancel01Icon", false)).Size(16, 16)
+							}}).Absolute().Right(actionInset).Top((rowHeight-actionSize)/2).Size(actionSize, actionSize)
+							if remove.Clicked() {
 								d.reconcileWorktreeSession(page.tab.WorktreeID, func(previous *c.WorktreeSession) *c.WorktreeSession {
 									next := *previous
 									next.Browser.RecentEntries = slices.DeleteFunc(slices.Clone(previous.Browser.RecentEntries), func(e c.BrowserRecentEntry) bool { return e.URL == entry.URL })
 									return &next
 								}, nil)
+							} else if open.Clicked() {
+								d.navigateBrowser(page, entry.URL)
 							}
 						})
 					}

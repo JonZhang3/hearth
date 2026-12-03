@@ -601,6 +601,7 @@ func (d *desktop) providerUsageTone(window *c.ProviderUsageWindow) n.Color {
 }
 
 func (d *desktop) providerQuotaBar(ctx *n.Context, window *c.ProviderUsageWindow, label string) n.Element {
+	const trackHeight = 4
 	t := d.theme
 	remaining := 100 - window.UsedPercent
 	fill := d.providerUsageTone(window)
@@ -611,11 +612,11 @@ func (d *desktop) providerQuotaBar(ctx *n.Context, window *c.ProviderUsageWindow
 		}
 		fill = n.Oklch(lightness, .1, 165)
 	}
-	bar := n.Box(ctx).FillWidth().Height(4).Radius(u.RadiusFull).Clip().Background(t.Tokens.Color("state-selected")).
+	bar := n.Box(ctx).FillWidth().Height(trackHeight).Radius(trackHeight/2).Clip().Background(t.Tokens.Color("state-selected")).
 		Role(n.RoleMeter).Label(label).Range(0, 100, remaining)
 	amount := bar.AnimateTo("remaining", float32(remaining), t.Tokens.Animation("motion-emphasis", "easing-standard"))
 	bar.Children(func() {
-		n.Box(ctx).Height(4).WidthPercent(amount).Radius(u.RadiusFull).Background(fill).AccessHidden(true)
+		n.Box(ctx).Height(trackHeight).WidthPercent(amount).Radius(trackHeight / 2).Background(fill).AccessHidden(true)
 	})
 	return bar
 }

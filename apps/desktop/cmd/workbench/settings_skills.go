@@ -246,7 +246,6 @@ func (d *desktop) settingsSkillsPage(ctx *n.Context, width float32) {
 				n.Text(ctx, groupLabels[i](len(list))).FontWeight(400).FontFeatures("tnum").TextColor(titleColor).Role(n.RoleHeading).Level(2)
 			})
 			card := n.Column(ctx).FillWidth().Radius(u.RadiusXL).Clip().Border(1, t.Tokens.Color("edge")).Background(t.Tokens.Color("card"))
-			t.Tokens.Elevate(card, "whisper")
 			card.Children(func() {
 				for j, skill := range list {
 					if j > 0 {

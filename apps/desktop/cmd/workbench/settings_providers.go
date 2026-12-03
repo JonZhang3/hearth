@@ -202,7 +202,6 @@ func (d *desktop) providerSettingsSection(ctx *n.Context, title string, content 
 			n.Text(ctx, title).TextColor(d.theme.Tokens.Color("muted-foreground")).Role(n.RoleHeading).Level(2)
 		})
 		panel := n.Column(ctx).FillWidth().Radius(u.RadiusXL).Border(1, d.theme.Tokens.Color("edge"))
-		d.theme.Tokens.Elevate(panel, "whisper")
 		panel.Children(content)
 	})
 }

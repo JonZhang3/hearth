@@ -91,8 +91,8 @@ func (d *desktop) archivedSettingsPage(ctx *n.Context, windowWidth float32) {
 			}
 		})
 		label := tr.SettingsArchiveSearch()
-		t.InputGroup(ctx, u.InputGroupOptions{Label: label, Sunken: true}, func(g *u.InputGroupContent) {
-			g.Addon(u.InlineStart, func() { n.Icon(ctx, icons.Get("Search01Icon", false)).Size(16, 16).AccessHidden(true) }).PaddingStart(12)
+		t.InputGroup(ctx, u.InputGroupOptions{Label: label}, func(g *u.InputGroupContent) {
+			g.Addon(u.InlineStart, func() { n.Icon(ctx, icons.Get("Search01Icon", false)).Size(16, 16).AccessHidden(true) })
 			g.Input(&s.query, u.FieldOptions{Label: label, Placeholder: label})
 		}).FillWidth()
 		d.archiveFilters(ctx, windowWidth)

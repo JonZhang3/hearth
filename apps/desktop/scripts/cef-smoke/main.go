@@ -234,7 +234,7 @@ func verifyAutomation(engine browser.Engine, page *browser.Page, events <-chan b
 		select {
 		case event := <-events:
 			if event.A != id {
-				log.Fatal("CEF replied to a different browser operation")
+				log.Fatalf("CEF replied to %d while waiting for %d %s", event.A, id, method)
 			}
 			return event
 		case <-time.After(8 * time.Second):
@@ -392,15 +392,75 @@ return document.querySelector("input").style.marginLeft === "11px" && hearthAnno
 	if !strings.Contains(preview.Text, `"value":true`) {
 		log.Fatal("style preview diverged from its annotation")
 	}
+	// Canceling a color preview restores that property without discarding earlier edits.
+	ev(180, `document.querySelector("input").style.color = "rgba(48, 66, 84, 0.4)"; true`)
+	clickSwatch := func(id, clickID int, property string) {
+		swatch := ev(id, fmt.Sprintf(`(() => {
+const r = testEditorRoot.querySelector(".property:has(#property-" + %s + ") .color-swatch").getBoundingClientRect();
+return {x:r.x+r.width/2,y:r.y+r.height/2};
+})()`, strconv.Quote(property)))
+		var position struct {
+			Result struct{ Value map[string]float64 }
+		}
+		if err := json.Unmarshal([]byte(swatch.Text), &position); err != nil {
+			log.Fatal(err)
+		}
+		call(clickID, 0, "Hearth.click", map[string]any{"x": position.Result.Value["x"], "y": position.Result.Value["y"]})
+	}
+	clickSwatch(181, 96, "color")
+	if colorPreview := ev(183, `(() => {
+const red = testEditorRoot.querySelector(".annotation-color-picker:popover-open .picker-fields input");
+red.value = "120"; red.dispatchEvent(new Event("input"));
+return document.querySelector("input").style.color === "rgba(120, 66, 84, 0.4)"
+  && hearthAnnotation.read().changes.some(v => v.property === "color");
+})()`); !strings.Contains(colorPreview.Text, `"value":true`) {
+		log.Fatalf("color preview failed to preserve alpha: %s", colorPreview.Text)
+	}
+	call(184, 0, "Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "Escape", "code": "Escape", "windowsVirtualKeyCode": 27})
+	call(185, 0, "Input.dispatchKeyEvent", map[string]any{"type": "keyUp", "key": "Escape", "code": "Escape", "windowsVirtualKeyCode": 27})
+	if colorCanceled := ev(186, `document.querySelector("input").style.color === "rgba(48, 66, 84, 0.4)"
+  && document.querySelector("input").style.marginLeft === "11px"
+  && hearthAnnotation.read().targets.length === 1
+  && !hearthAnnotation.read().changes.some(v => v.property === "color")`); !strings.Contains(colorCanceled.Text, `"value":true`) {
+		log.Fatalf("canceling the color picker lost its original color or another edit: %s", colorCanceled.Text)
+	}
+	fmt.Println("PASS: the annotation color picker preserved alpha and canceled only its preview")
+	// A transparent background must be colorable, and deliberate transparency
+	// must affect only the selected color and survive later channel edits.
+	ev(190, `document.querySelector("input").style.backgroundColor = "transparent"; true`)
+	clickSwatch(191, 97, "background-color")
+	if preview := ev(193, `(() => {
+const picker = testEditorRoot.querySelector(".annotation-color-picker:popover-open");
+const red = picker.querySelector(".picker-fields input");
+const alpha = picker.querySelector(".picker-alpha");
+const target = document.querySelector("input");
+const edit = (field, value) => {
+  field.value = value;
+  field.dispatchEvent(new Event("input"));
+};
+if (alpha.value !== "0") return false;
+edit(red, "255");
+if (target.style.backgroundColor !== "rgb(255, 0, 0)" || alpha.value !== "100") return false;
+edit(alpha, "25");
+if (target.style.backgroundColor !== "rgba(255, 0, 0, 0.25)") return false;
+edit(alpha, "0");
+edit(red, "120");
+return target.style.backgroundColor === "rgba(120, 0, 0, 0)"
+  && target.style.opacity === ""
+  && hearthAnnotation.read().changes.some(v => v.property === "background-color");
+})()`); !strings.Contains(preview.Text, `"value":true`) {
+		log.Fatalf("a transparent background could not be painted or did not retain explicit color alpha: %s", preview.Text)
+	}
+	fmt.Println("PASS: the annotation color picker painted a transparent background and kept explicit color alpha")
 	ev(95, "hearthAnnotation.close()")
-	reverted := ev(96, `document.querySelector("input").style.marginLeft==="3px" && document.querySelector("input").style.getPropertyPriority("margin-left")==="important" && document.querySelector("input").style.marginTop===""`)
+	reverted := ev(188, `document.querySelector("input").style.marginLeft==="3px" && document.querySelector("input").style.getPropertyPriority("margin-left")==="important" && document.querySelector("input").style.marginTop===""`)
 	if !strings.Contains(reverted.Text, `"value":true`) {
 		log.Fatal("closing the editor changed previously authored inline styles")
 	}
 	fmt.Println("PASS: closing the annotation restored authored inline styles and priorities")
 	// A repeated label in a nested document must retain its frame and shadow
 	// path, and editing its text must never discard child elements.
-	ev(97, `(async () => {
+	ev(194, `(async () => {
 const frame=document.createElement("iframe");frame.id="annotation-frame";
 frame.style.cssText="position:fixed;left:12px;top:12px;width:210px;height:80px;border:0;z-index:100";
 const loaded=new Promise(r=>frame.onload=r);frame.srcdoc='<body style="margin:0"><div id="card"></div></body>';document.body.append(frame);await loaded;

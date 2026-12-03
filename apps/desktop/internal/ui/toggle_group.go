@@ -68,13 +68,13 @@ func (t *Theme) toggleGroup(c *n.Context, values []string, items []ToggleGroupIt
 		segmented = *o.Segmented
 	}
 	orientation := n.Horizontal
-	root := n.Row(c).AlignItems(n.Center).AlignSelf(n.Start).Role(n.RoleGroup).Label(o.Label).Gap(spacing * 4).Radius(RadiusFull)
+	root := n.Row(c).AlignItems(n.Center).AlignSelf(n.Start).Role(n.RoleGroup).Label(o.Label).Gap(spacing * 4).Radius(RadiusLG)
 	if o.Wrap {
 		root.Wrap()
 	}
 	if o.Vertical {
 		orientation = n.Vertical
-		root.Column().AlignItems(n.Stretch).Radius(RadiusXL)
+		root.Column().AlignItems(n.Stretch)
 	}
 	if multiple {
 		root.Role(n.RoleToolbar)
@@ -114,9 +114,6 @@ func (t *Theme) toggleGroup(c *n.Context, values []string, items []ToggleGroupIt
 				}
 				if before {
 					fill = t.Tokens.Color("raised")
-					t.Tokens.Elevate(e, "raised")
-				} else {
-					e.NoShadow()
 				}
 				e.Background(t.color(e, "group-fill", fill, false)).TextColor(t.Tokens.Color("foreground"))
 				if o.Outline {
@@ -127,16 +124,10 @@ func (t *Theme) toggleGroup(c *n.Context, values []string, items []ToggleGroupIt
 				e.Radius(0).PaddingX(8)
 				first, last := float32(0), float32(0)
 				if i == 0 {
-					first = 999
-					if o.Vertical {
-						first = 10
-					}
+					first = RadiusLG
 				}
 				if i == len(items)-1 {
-					last = 999
-					if o.Vertical {
-						last = 10
-					}
+					last = RadiusLG
 				}
 				if o.Vertical {
 					e.Radius(first, first, last, last)

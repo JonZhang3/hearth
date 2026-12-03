@@ -15,7 +15,6 @@ func (t *Theme) SidebarMenuButton(c *native.Context, label string, selected, dis
 	if selected {
 		background, foreground = t.Tokens.Color("raised"), t.Tokens.Color("sidebar-accent-foreground")
 		e.FontWeight(500)
-		t.Tokens.Elevate(e, "whisper")
 	}
 	if e.Pressed() && !disabled {
 		foreground = t.Tokens.Color("sidebar-accent-foreground")

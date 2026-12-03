@@ -733,7 +733,7 @@ func (d *desktop) sidebarChatRow(ctx *n.Context, item c.WorktreeAgentSummary, co
 			archiveButton.Opacity(archiveButton.AnimateTo("chat-archive", target, t.Tokens.Animation("motion-base", "easing-standard"))).
 				HitTest(func(float32, float32, n.Rect) bool { return visible })
 			if layer.interactive() {
-				t.TooltipWithOptions(ctx, archiveButton, d.tr.NavigationArchiveChat(), u.TooltipOptions{SideOffset: 6})
+				t.Tooltip(ctx, archiveButton, d.tr.NavigationArchiveChat())
 			}
 			archive = archiveButton.Clicked()
 		}
@@ -1001,7 +1001,7 @@ func (d *desktop) compactSidebarChats(ctx *n.Context, rows []c.WorktreeAgentSumm
 						}
 						button.Expanded(open).HasPopup(n.PopupDialog)
 						n.PopoverBase(ctx, button, &open, func(panel n.Element) {
-							panel.AttachTo(button, n.AnchorTopRight, n.AnchorTopLeft).MarginStart(4).Width(288).MaxHeight(320).Radius(u.RadiusLG).Padding(4).Background(t.Tokens.Color("popover")).Border(1, t.Tokens.Color("edge")).Children(func() {
+							panel.AttachTo(button, n.AnchorTopRight, n.AnchorTopLeft).MarginStart(u.PopupTriggerGap).Width(288).MaxHeight(320).Radius(u.RadiusXL).Padding(4).Background(t.Tokens.Color("popover")).Border(1, t.Tokens.Color("edge")).Children(func() {
 								n.Scroll(ctx).FillWidth().MaxHeight(308).Children(func() {
 									n.Column(ctx).FillWidth().Gap(2).Children(func() {
 										for _, item := range entries {

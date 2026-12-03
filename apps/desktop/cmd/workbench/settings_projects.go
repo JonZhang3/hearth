@@ -106,7 +106,6 @@ func (d *desktop) settingsGroupCard(ctx *n.Context, title string, action func(),
 			}
 		})
 		card := n.Column(ctx).FillWidth().Radius(u.RadiusXL).Border(1, t.Tokens.Color("edge")).Background(t.Tokens.Color("card"))
-		t.Tokens.Elevate(card, "whisper")
 		card.Children(body)
 	})
 }
@@ -243,7 +242,7 @@ func (d *desktop) projectSettingsWorktrees(ctx *n.Context, project c.ProjectWith
 			d.settingRow(ctx, settingRow{id: "worktree:" + w.ID, label: name, description: description, control: func(ctx *n.Context) {
 				n.Row(ctx).Gap(8).AlignItems(n.Center).Children(func() {
 					if w.IsMainWorktree {
-						n.Text(ctx, tr.ProjectSettingsMainWorktree()).FontSize(t.CaptionFontSize()).Padding(2, 8).Radius(u.RadiusFull).
+						n.Text(ctx, tr.ProjectSettingsMainWorktree()).FontSize(t.CaptionFontSize()).Padding(2, 8).Radius(u.RadiusSM).
 							Border(1, t.Tokens.Color("edge")).TextColor(t.Tokens.Color("muted-foreground"))
 					}
 					d.projectSettingsWorktreeMenu(ctx, s, project, w, hostID, busy)

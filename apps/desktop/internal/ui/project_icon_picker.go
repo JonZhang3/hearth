@@ -105,12 +105,12 @@ func (t *Theme) ProjectIconPicker(ctx *n.Context, s *ProjectIconPickerState, val
 				t.Input(ctx, &s.query, FieldOptions{Label: tr.NavigationProjectIconSearchIcons(), Placeholder: tr.NavigationProjectIconSearchIcons()})
 				n.Row(ctx).FillWidth().Justify(n.SpaceBetween).Padding(0, 4).Label(tr.NavigationProjectIconColor()).Children(func() {
 					for _, color := range []string{"neutral", "red", "orange", "amber", "green", "blue", "violet", "pink"} {
-						b := t.ButtonBase(ctx, !s.Open).Key(color).Label(tr.ProjectIconColor(color)).Size(32, 32).Radius(RadiusFull).Center().AccessSelected(s.color == color)
+						b := t.ButtonBase(ctx, !s.Open).Key(color).Label(tr.ProjectIconColor(color)).Size(32, 32).Radius(32 / 2.0).Center().AccessSelected(s.color == color)
 						if s.color == color {
 							b.Background(t.Tokens.Color("state-selected"))
 						}
 						t.focus(b, false)
-						b.Children(func() { n.Box(ctx).Size(20, 20).Radius(RadiusFull).Background(t.projectIconSwatch(color)) })
+						b.Children(func() { n.Box(ctx).Size(20, 20).Radius(20 / 2.0).Background(t.projectIconSwatch(color)) })
 						if b.Clicked() {
 							s.color = color
 						}
@@ -244,7 +244,7 @@ func (t *Theme) ProjectIconPicker(ctx *n.Context, s *ProjectIconPickerState, val
 				}
 			}
 		})
-	}, MorphPopoverOptions{Radius: Radius2XL, CollisionPadding: 12, TrapFocus: true})
+	}, MorphPopoverOptions{Radius: RadiusXL, CollisionPadding: 12, TrapFocus: true})
 }
 func emojiGlyph(code string) string {
 	var b strings.Builder

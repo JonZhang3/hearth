@@ -30,15 +30,13 @@ func (t *Theme) MotionCheckbox(ctx *n.Context, checked *bool, o MotionCheckboxOp
 		}
 		show := *checked || o.Indeterminate
 		fill, edge, fg := t.Tokens.Color("raised"), t.Tokens.Color("foreground").Alpha(.2), t.Tokens.Color("foreground")
-		shadow := "whisper"
 		if control.Hovered() {
 			edge = t.Tokens.Color("foreground").Alpha(.3)
 		}
 		if show {
-			fill, edge, fg, shadow = t.Tokens.Color("primary"), t.Tokens.Color("primary"), t.Tokens.Color("primary-foreground"), "inset-highlight"
+			fill, edge, fg = t.Tokens.Color("primary"), t.Tokens.Color("primary"), t.Tokens.Color("primary-foreground")
 		}
 		control.Background(t.color(control, "fill", fill, false)).Border(1, t.color(control, "edge", edge, false)).TextColor(fg)
-		t.Tokens.Elevate(control, shadow)
 		t.focus(control, false)
 		if o.Disabled {
 			control.Opacity(.6)
@@ -122,7 +120,7 @@ func (t *Theme) MotionRadioGroup(ctx *n.Context, value *string, items []MotionRa
 	root.Children(func() {
 		for _, item := range items {
 			n.Row(ctx.Key(item.Value)).AlignItems(n.Center).Gap(12).Children(func() {
-				control := t.ButtonBase(ctx, item.Disabled).Size(20, 20).Radius(RadiusFull).Center().Role(n.RoleRadio).Checked(*value == item.Value).Label(item.Label).DimDisabled(false).Background(t.Tokens.Color("raised"))
+				control := t.ButtonBase(ctx, item.Disabled).Size(20, 20).Radius(20 / 2.0).Center().Role(n.RoleRadio).Checked(*value == item.Value).Label(item.Label).DimDisabled(false).Background(t.Tokens.Color("raised"))
 				edge := t.Tokens.Color("foreground").Alpha(.2)
 				if control.Hovered() {
 					edge = t.Tokens.Color("foreground").Alpha(.3)
@@ -132,7 +130,6 @@ func (t *Theme) MotionRadioGroup(ctx *n.Context, value *string, items []MotionRa
 					selected = control
 				}
 				control.Border(1, t.color(control, "edge", edge, false))
-				t.Tokens.Elevate(control, "whisper")
 				t.focus(control, false)
 				if item.Disabled {
 					control.Opacity(.6)
@@ -172,7 +169,7 @@ func (t *Theme) MotionRadioGroup(ctx *n.Context, value *string, items []MotionRa
 					state.initialized = true
 				}
 				animation := n.Animation{Spring: n.SpringOptions{Stiffness: 360, Damping: 32, Mass: .6}}
-				n.Box(ctx).Absolute().Left(root.AnimateTo("dot-x", x, animation)).Top(root.AnimateTo("dot-y", y, animation)).Size(12, 12).Radius(RadiusFull).Background(t.Tokens.Color("primary")).IgnoreInput(true).AccessHidden(true)
+				n.Box(ctx).Absolute().Left(root.AnimateTo("dot-x", x, animation)).Top(root.AnimateTo("dot-y", y, animation)).Size(12, 12).Radius(12 / 2.0).Background(t.Tokens.Color("primary")).IgnoreInput(true).AccessHidden(true)
 			} else {
 				ctx.AnimationFrame()
 			}

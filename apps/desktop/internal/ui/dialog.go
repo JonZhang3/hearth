@@ -162,9 +162,9 @@ func (t *Theme) dialogSurface(c *native.Context, s *DialogState, open *bool, o D
 			panel.ZIndex(1).Role(native.RoleDialog).Label(o.Title).Description(o.Description)
 			t.observeTransientInput(panel)
 			if styled {
-				panel.Width(max(0, width)).MinWidth(0).Gap(gap).Padding(padding).Radius(Radius2XL).FontSize(t.UIFontSize).FixedLineHeight(t.UIFontSize + 6).TextColor(t.Tokens.Color("popover-foreground")).Background(t.Tokens.Color("popover"))
+				panel.Width(max(0, width)).MinWidth(0).Gap(gap).Padding(padding).Radius(RadiusXL).FontSize(t.UIFontSize).FixedLineHeight(t.UIFontSize + 6).TextColor(t.Tokens.Color("popover-foreground")).Background(t.Tokens.Color("popover"))
 				t.Tokens.Elevate(panel, "overlay")
-				panel.Shadow(0, 0, 0, 1, t.Tokens.Color("edge"))
+				outerBorder(panel, RadiusXL, 1, t.Tokens.Color("edge"))
 				panel.Opacity(s.progress).Scale(.95+.05*s.progress, .95+.05*s.progress)
 			}
 			// Consume empty panel clicks so they cannot dismiss through the backdrop.
@@ -261,5 +261,5 @@ func (t *Theme) dialogFooter(c *native.Context, smallAlert bool) native.Element 
 	} else {
 		e.Reverse()
 	}
-	return e.Gap(8).Margin(0, -16, -16, -16).Padding(16).Radius(0, 0, 18, 18).BorderWidth(1, 0, 0, 0).BorderColor(t.Tokens.Color("edge")).Background(t.Tokens.Color("well"))
+	return e.Gap(8).Margin(0, -16, -16, -16).Padding(16).Radius(0, 0, RadiusXL, RadiusXL).BorderWidth(1, 0, 0, 0).BorderColor(t.Tokens.Color("edge")).Background(t.Tokens.Color("well"))
 }

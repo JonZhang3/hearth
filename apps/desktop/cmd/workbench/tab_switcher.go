@@ -334,7 +334,7 @@ func (d *desktop) tabSwitcherOverlay(ctx *n.Context) {
 		backdrop.Padding(height*.12, 16, 16, 16).Children(func() {
 			panel := n.Column(ctx).Width(560).MaxWidthPercent(100).Radius(u.RadiusXL).Border(1, t.Tokens.Color("edge")).Background(t.Tokens.Color("panel")).Clip().
 				Role(n.RoleListBox).Label(tr.TabSwitcherTitle()).TabStop(false).Focus()
-			t.Tokens.Elevate(panel, "overlay")
+			t.Tokens.Elevate(panel, "floating")
 			panel.HandleInput(func(ev n.InputEvent) bool {
 				switch {
 				case d.tabSwitcherReleased(ev):
@@ -384,10 +384,9 @@ func (d *desktop) tabSwitcherRow(ctx *n.Context, index int, entry switcherEntry)
 	}
 	title, icon, extra := d.tabPresentation(entry.tab)
 	row.Label(title).Children(func() {
-		badge := n.Box(ctx).Size(32, 32).Shrink(0).Radius(16).Center().AccessHidden(true)
+		badge := n.Box(ctx).Size(32, 32).Shrink(0).Radius(32 / 2.0).Center().AccessHidden(true)
 		if selected {
 			badge.Background(t.Tokens.Color("raised")).TextColor(t.Tokens.Color("foreground"))
-			t.Tokens.Elevate(badge, "whisper")
 		} else {
 			badge.Background(t.Tokens.Color("well")).TextColor(t.Tokens.Color("muted-foreground"))
 		}
@@ -396,7 +395,7 @@ func (d *desktop) tabSwitcherRow(ctx *n.Context, index int, entry switcherEntry)
 			n.Row(ctx).FillWidth().Gap(6).AlignItems(n.Center).Children(func() {
 				n.Text(ctx, title).MinWidth(0).MaxLines(1)
 				if file, ok := entry.tab.(*c.FileTab); ok && d.fileHasDraft(file) {
-					n.Box(ctx).Size(6, 6).Shrink(0).Radius(3).Background(t.Tokens.Color("muted-foreground")).Role(n.RoleImage).Label(tr.TabSwitcherUnsaved())
+					n.Box(ctx).Size(6, 6).Shrink(0).Radius(6 / 2.0).Background(t.Tokens.Color("muted-foreground")).Role(n.RoleImage).Label(tr.TabSwitcherUnsaved())
 				}
 			})
 			detail := entry.projectName + " · " + entry.worktreeName

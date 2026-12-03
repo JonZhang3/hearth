@@ -214,7 +214,6 @@ func (d *desktop) settingsMcpPage(ctx *n.Context) {
 		switch {
 		case len(order) > 0:
 			panel := n.Column(ctx).FillWidth().PaddingX(20).Radius(u.RadiusXL).Border(1, t.Tokens.Color("edge")).Background(t.Tokens.Color("panel"))
-			t.Tokens.Elevate(panel, "whisper")
 			panel.Children(func() {
 				for index, key := range order {
 					if index > 0 {

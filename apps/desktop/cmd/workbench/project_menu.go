@@ -123,7 +123,7 @@ func (d *desktop) projectRow(ctx *n.Context, p c.ProjectWithWorktrees, region st
 			actions := n.Row(ctx).Width(64).Shrink(0).Gap(2).PaddingEnd(4).Justify(n.End).AlignItems(n.Center)
 			var trigger, create n.Element
 			actions.Children(func() {
-				tip := u.TooltipOptions{SideOffset: 6, HoverDelay: 300 * time.Millisecond}
+				tip := u.TooltipOptions{HoverDelay: 300 * time.Millisecond}
 				trigger = t.Button(ctx, u.ButtonOptions{Label: tr.NavigationProjectActions(), Variant: u.ButtonGhost, Size: "icon-sm", Expanded: d.projectMenu.open && d.projectMenu.id == p.Project.ID && d.projectMenu.region == region, Popup: n.PopupMenu, Children: func() { n.Icon(ctx, icons.Get("MoreHorizontalIcon", false)).Size(14, 14) }}).FocusRingOffset(-2)
 				if d.projectMenu.focusProject == p.Project.ID {
 					trigger.Focus()

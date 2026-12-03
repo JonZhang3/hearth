@@ -111,3 +111,11 @@ func (t *Theme) focus(e native.Element, invalid bool) {
 	}
 	e.FocusRingColor(color).FocusRingOffset(2).FocusRing(e.FocusVisible())
 }
+
+// outerBorder adds an outline without taking space from the element's content.
+func outerBorder(e native.Element, radius, width float32, color native.Color) native.Element {
+	return e.DrawOver(func(p *native.Painter, box native.Rect) {
+		edge := native.Rect{X: box.X - width, Y: box.Y - width, W: box.W + 2*width, H: box.H + 2*width}
+		p.Stroke(edge, color, radius+width, width)
+	})
+}
