@@ -13,8 +13,33 @@ import (
 const cefVersion = "156.0.28+g57389f0+chromium-156.0.8078.88"
 const cefFramework = "Chromium Embedded Framework.framework"
 
+var macCEFHelperRoles = []string{"", "Alerts", "GPU", "Plugin", "Renderer"}
+
+type cefBuild struct {
+	sdk, directory, sdkDigest string
+}
+
 // packageCEF builds the guest against the SDK shipped for the target host.
 func packageCEF(root, contents, identity, identifier string) error {
+	build, err := buildCEF(root)
+	if err != nil {
+		return err
+	}
+	if runtime.GOOS == "darwin" {
+		return packageMacCEF(root, contents, identity, identifier, build)
+	}
+	destination := filepath.Join(contents, "cef")
+	if err := command(root, "cmake", "--install", build.directory, "--config", "Release", "--prefix", destination).Run(); err != nil {
+		return err
+	}
+	if runtime.GOOS == "linux" {
+		// Linux SDKs include debug symbols, sometimes several GiB per file.
+		return command(root, "strip", "--strip-unneeded", filepath.Join(destination, "libcef.so"), filepath.Join(destination, "libvk_swiftshader.so")).Run()
+	}
+	return nil
+}
+
+func buildCEF(root string) (cefBuild, error) {
 	type sdkTarget struct{ platform, architecture, digest string }
 	targets := map[string]sdkTarget{
 		"darwin/arm64":  {"macosarm64", "arm64", "840d05646fc88d986c3ce9f8fe87e6388607239180fc3e14e221cefd05c12e87"},
@@ -26,13 +51,13 @@ func packageCEF(root, contents, identity, identifier string) error {
 	}
 	t, ok := targets[runtime.GOOS+"/"+runtime.GOARCH]
 	if !ok {
-		return fmt.Errorf("unsupported CEF target %s/%s", runtime.GOOS, runtime.GOARCH)
+		return cefBuild{}, fmt.Errorf("unsupported CEF target %s/%s", runtime.GOOS, runtime.GOARCH)
 	}
 	platform, architecture, cefDigest := t.platform, t.architecture, t.digest
 	cefDistribution := "cef_binary_" + cefVersion + "_" + platform + "_minimal"
 	cache := filepath.Join(root, ".build", "cef")
 	if err := os.MkdirAll(cache, 0755); err != nil {
-		return err
+		return cefBuild{}, err
 	}
 	sdk, build := filepath.Join(cache, cefDistribution), filepath.Join(cache, "build-"+platform)
 	marker := filepath.Join(sdk, ".hearth-verified")
@@ -41,17 +66,17 @@ func packageCEF(root, contents, identity, identifier string) error {
 		archive := sdk + ".tar.bz2"
 		if _, err := os.Stat(archive); errors.Is(err, os.ErrNotExist) {
 			if err := downloadVerified("https://cef-builds.spotifycdn.com/"+strings.ReplaceAll(url.PathEscape(cefDistribution), "+", "%2B")+".tar.bz2", archive, cefDigest); err != nil {
-				return err
+				return cefBuild{}, err
 			}
 		}
 		if !verifiedFile(archive, cefDigest) {
-			return fmt.Errorf("CEF checksum mismatch for %s", archive)
+			return cefBuild{}, fmt.Errorf("CEF checksum mismatch for %s", archive)
 		}
 		if err := command(cache, "cmake", "-E", "tar", "xf", filepath.Base(archive)).Run(); err != nil {
-			return err
+			return cefBuild{}, err
 		}
 		if err := os.WriteFile(marker, []byte(cefDigest), 0644); err != nil {
-			return err
+			return cefBuild{}, err
 		}
 	}
 	source := filepath.Join(root, desktopDir, "internal/browser/cef")
@@ -67,34 +92,34 @@ func packageCEF(root, contents, identity, identifier string) error {
 		args = append(args, "-A", generatorArch)
 	}
 	if err := command(root, "cmake", args...).Run(); err != nil {
-		return err
+		return cefBuild{}, err
 	}
 	if err := command(root, "cmake", "--build", build, "--config", "Release", "--parallel", "8").Run(); err != nil {
-		return err
+		return cefBuild{}, err
 	}
-	if runtime.GOOS != "darwin" {
-		destination := filepath.Join(contents, "cef")
-		if err := command(root, "cmake", "--install", build, "--config", "Release", "--prefix", destination).Run(); err != nil {
-			return err
-		}
-		if runtime.GOOS == "linux" {
-			// Linux SDKs include debug symbols, sometimes several GiB per file.
-			return command(root, "strip", "--strip-unneeded", filepath.Join(destination, "libcef.so"), filepath.Join(destination, "libvk_swiftshader.so")).Run()
-		}
-		return nil
+	return cefBuild{sdk: sdk, directory: build, sdkDigest: cefDigest}, nil
+}
+
+func macCEFHelperName(role string) string {
+	if role == "" {
+		return "hearth Helper"
 	}
+	return "hearth Helper (" + role + ")"
+}
+
+func packageMacCEF(root, contents, identity, identifier string, build cefBuild) error {
 	frameworks := filepath.Join(contents, "Frameworks")
 	packaged := filepath.Join(frameworks, cefFramework)
 	if err := os.MkdirAll(frameworks, 0755); err != nil {
 		return err
 	}
-	if err := command(root, "/usr/bin/ditto", filepath.Join(sdk, "Release", cefFramework), packaged).Run(); err != nil {
+	if err := command(root, "/usr/bin/ditto", filepath.Join(build.sdk, "Release", cefFramework), packaged).Run(); err != nil {
 		return err
 	}
-	if err := copyFile(filepath.Join(sdk, "LICENSE.txt"), filepath.Join(contents, "Resources", "CEF-LICENSE.txt")); err != nil {
+	if err := copyFile(filepath.Join(build.sdk, "LICENSE.txt"), filepath.Join(contents, "Resources", "CEF-LICENSE.txt")); err != nil {
 		return err
 	}
-	entitlements := filepath.Join(build, "helper-jit.plist")
+	entitlements := filepath.Join(build.directory, "helper-jit.plist")
 	if err := writePlist(entitlements, "<key>com.apple.security.cs.allow-jit</key><true/>"); err != nil {
 		return err
 	}
@@ -109,10 +134,9 @@ func packageCEF(root, contents, identity, identifier string) error {
 		}
 		return command(root, "/usr/bin/codesign", append(args, path)...).Run()
 	}
-	for _, role := range []string{"", "Alerts", "GPU", "Plugin", "Renderer"} {
-		name, id := "hearth Helper", identifier+".helper"
+	for _, role := range macCEFHelperRoles {
+		name, id := macCEFHelperName(role), identifier+".helper"
 		if role != "" {
-			name += " (" + role + ")"
 			id += "." + strings.ToLower(role)
 		}
 		helper := filepath.Join(frameworks, name+".app")
@@ -121,7 +145,7 @@ func packageCEF(root, contents, identity, identifier string) error {
 		if err := os.MkdirAll(bin, 0755); err != nil {
 			return err
 		}
-		if err := copyFile(filepath.Join(build, "hearth-cef-helper"), filepath.Join(bin, name)); err != nil {
+		if err := copyFile(filepath.Join(build.directory, "hearth-cef-helper"), filepath.Join(bin, name)); err != nil {
 			return err
 		}
 		body := plistStrings("CFBundleExecutable", name, "CFBundleIdentifier", id, "CFBundlePackageType", "APPL")
@@ -137,7 +161,7 @@ func packageCEF(root, contents, identity, identifier string) error {
 		}
 	}
 	bridge := filepath.Join(frameworks, "libhearth-cef.dylib")
-	if err := copyFile(filepath.Join(build, "libhearth-cef.dylib"), bridge); err != nil {
+	if err := copyFile(filepath.Join(build.directory, "libhearth-cef.dylib"), bridge); err != nil {
 		return err
 	}
 	if err := sign(bridge, ""); err != nil {

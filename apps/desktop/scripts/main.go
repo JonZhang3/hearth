@@ -115,6 +115,10 @@ func writeJSON(path string, value any, indent string) error {
 }
 
 func copyFile(source, destination string) error {
+	return copyFileUsing(source, destination, os.Rename)
+}
+
+func copyFileUsing(source, destination string, replace func(string, string) error) error {
 	input, err := os.Open(source)
 	if err != nil {
 		return err
@@ -124,10 +128,14 @@ func copyFile(source, destination string) error {
 	if err != nil {
 		return err
 	}
-	return writeAtomic(destination, input, info.Mode().Perm())
+	return writeAtomicUsing(destination, input, info.Mode().Perm(), replace)
 }
 
 func writeAtomic(destination string, input io.Reader, mode os.FileMode) error {
+	return writeAtomicUsing(destination, input, mode, os.Rename)
+}
+
+func writeAtomicUsing(destination string, input io.Reader, mode os.FileMode, replace func(string, string) error) error {
 	target, err := os.CreateTemp(filepath.Dir(destination), ".hearth-write-*")
 	if err != nil {
 		return err
@@ -137,7 +145,7 @@ func writeAtomic(destination string, input io.Reader, mode os.FileMode) error {
 	if err := errors.Join(copyErr, target.Chmod(mode), target.Close()); err != nil {
 		return err
 	}
-	return os.Rename(target.Name(), destination)
+	return replace(target.Name(), destination)
 }
 
 func fileDigest(path string) (string, int64, error) {

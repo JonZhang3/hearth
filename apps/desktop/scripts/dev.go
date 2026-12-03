@@ -1,6 +1,7 @@
 package main
 
 import (
+	"crypto/sha1"
 	"encoding/base64"
 	"encoding/xml"
 	"errors"
@@ -11,6 +12,8 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
+
+	"github.com/JonZhang3/hearth/apps/desktop/internal/runtime/ownership"
 )
 
 const developmentID = "dev.ifhearth.dev"
@@ -124,12 +127,25 @@ func buildDevelopment(root, dataRoot string, update *updateBuild) (string, error
 		environment = "<key>LSEnvironment</key><dict><key>HEARTH_RUN_WINDOW_TESTS</key><string>1</string><key>HEARTH_VALIDATE_SETTINGS</key><string>1</string></dict>"
 	}
 	directory := filepath.Join(root, ".build", slot)
+	lock, err := ownership.Acquire(filepath.Join(root, ".build", "development-lock"))
+	if errors.Is(err, ownership.ErrInUse) {
+		return "", errors.New("another Hearth development build is running")
+	}
+	if err != nil {
+		return "", err
+	}
+	defer lock.Close()
 	bundle, bin, resources := directory, directory, directory
 	var contents string
+	var identity string
 	if runtime.GOOS == "darwin" {
 		bundle = filepath.Join(directory, appName)
 		contents = filepath.Join(bundle, "Contents")
 		bin, resources = filepath.Join(contents, "MacOS"), filepath.Join(contents, "Resources")
+		identity, err = macSigningIdentity(root)
+		if err != nil {
+			return "", err
+		}
 	}
 	for _, dir := range []string{bin, resources} {
 		if err := os.MkdirAll(dir, 0755); err != nil {
@@ -141,7 +157,7 @@ func buildDevelopment(root, dataRoot string, update *updateBuild) (string, error
 			return "", err
 		}
 	}
-	terminal, err := packageTerminal(root, resources)
+	terminal, err := developmentTerminalSource(root)
 	if err != nil {
 		return "", err
 	}
@@ -168,16 +184,25 @@ func buildDevelopment(root, dataRoot string, update *updateBuild) (string, error
 		}
 		defer func() { _ = os.Remove(syso) }()
 	}
+	ldflags := append([]string{"-X main.developmentBuild=1", "-X github.com/JonZhang3/hearth/apps/desktop/internal/platform.notificationAppID=" + identifier, "-X github.com/egoist/mygo.packageVersion=" + version, "-X github.com/egoist/mygo.packageIdentifier=" + identifier}, updateFlags...)
+	goBin := filepath.Join(directory, "go-bin")
+	if err := installDevelopmentGo(root, goBin, strings.Join(ldflags, " ")); err != nil {
+		return "", err
+	}
+	statePath := filepath.Join(directory, "build-state.json")
+	var prev developmentBuildState
+	_ = readJSON(statePath, &prev)
+	next := developmentBuildState{Identity: identity, Files: make(map[string]developmentArtifact)}
+	sources := []developmentFile{{source: terminal, destination: filepath.Join(resources, filepath.Base(terminal)), sign: true}}
 	for _, name := range []string{"hearth-ssh-askpass", "hearth-runtime", "hearth"} {
-		args := []string{"build"}
-		if name == "hearth" {
-			ldflags := append([]string{"-X main.developmentBuild=1", "-X github.com/JonZhang3/hearth/apps/desktop/internal/platform.notificationAppID=" + identifier, "-X github.com/egoist/mygo.packageVersion=" + version, "-X github.com/egoist/mygo.packageIdentifier=" + identifier}, updateFlags...)
-			args = append(args, "-ldflags", strings.Join(ldflags, " "))
-		}
-		args = append(args, "-o", filepath.Join(bin, executable(name)), desktopCommandPackage(name))
-		if err := command(root, "go", args...).Run(); err != nil {
-			return "", fmt.Errorf("build %s: %w", name, err)
-		}
+		sources = append(sources, developmentFile{
+			source:      filepath.Join(goBin, executable(filepath.Base(desktopCommandPackage(name)))),
+			destination: filepath.Join(bin, executable(name)), sign: name != "hearth",
+		})
+	}
+	changed, err := stageDevelopmentFiles(root, sources, prev, &next)
+	if err != nil {
+		return "", err
 	}
 	launchConfig := filepath.Join(resources, "dev-launch.json")
 	if dataRoot != "" {
@@ -188,25 +213,26 @@ func buildDevelopment(root, dataRoot string, update *updateBuild) (string, error
 		return "", err
 	}
 	if contents != "" {
-		identity := macSigningIdentity(root)
-		if err := packageCEF(root, contents, identity, identifier); err != nil {
+		bundleVerified, err := stageDevelopmentCEF(root, bundle, identity, identifier, filepath.Join(directory, "cef-state"), changed)
+		if err != nil {
 			return "", err
 		}
-		for _, nested := range []string{terminal, filepath.Join(bin, "hearth-runtime"), filepath.Join(bin, "hearth-ssh-askpass")} {
-			if err := command(root, "/usr/bin/codesign", "--force", "--sign", identity, nested).Run(); err != nil {
+		if !bundleVerified {
+			if err := sealDevelopmentBundle(root, bundle, identity, identifier); err != nil {
 				return "", err
 			}
 		}
-		sign := []string{"--force", "--sign", identity}
-		if identity != "-" {
-			sign = append(sign, "--options", "runtime")
-		}
-		if err := command(root, "/usr/bin/codesign", append(sign, "--identifier", identifier, bundle)...).Run(); err != nil {
-			return "", err
-		}
-		if err := command(root, "/usr/bin/codesign", "--verify", "--deep", "--strict", bundle).Run(); err != nil {
-			return "", err
-		}
+	}
+	// The outer signature covers the main executable and can alter its bytes.
+	main := filepath.Join(bin, executable("hearth"))
+	record := next.Files[main]
+	record.Output, _, err = fileDigest(main)
+	if err != nil {
+		return "", err
+	}
+	next.Files[main] = record
+	if err := writeJSON(statePath, next, "  "); err != nil {
+		return "", err
 	}
 	return bundle, nil
 }
@@ -245,7 +271,7 @@ func stageDesktopResources(root, resources string, localBuild bool) error {
 	return nil
 }
 
-func packageTerminal(root, resources string) (string, error) {
+func developmentTerminalSource(root string) (string, error) {
 	cmd := command(root, "go", "list", "-f", "{{.Dir}}", "github.com/egoist/mygo/plugins/terminal")
 	cmd.Stdout = nil
 	output, err := cmd.Output()
@@ -267,17 +293,13 @@ func packageTerminal(root, resources string) (string, error) {
 	if !ok {
 		return "", errors.New("no bundled Ghostty library for this platform")
 	}
-	destination := filepath.Join(resources, library.Name)
-	if verifiedFile(destination, library.SHA256) {
-		return destination, nil
-	}
 	cache, err := os.UserCacheDir()
 	if err != nil {
 		cache = os.TempDir()
 	}
 	cached := filepath.Join(cache, "mygo", "natives", library.SHA256, library.Name)
 	if verifiedFile(cached, library.SHA256) {
-		return destination, copyFile(cached, destination)
+		return cached, nil
 	}
 	// Signing changes the bundled library bytes. Keep a verified unsigned copy
 	// so rebuilding another slot can reuse the same download.
@@ -290,22 +312,52 @@ func packageTerminal(root, resources string) (string, error) {
 			return "", err
 		}
 	}
-	return destination, copyFile(download, destination)
+	return download, nil
 }
 
-func macSigningIdentity(root string) string {
+func macSigningIdentity(root string) (string, error) {
 	if identity := os.Getenv("HEARTH_SIGN_IDENTITY"); identity != "" {
-		return identity
+		if identity == "-" {
+			return identity, nil
+		}
+		return resolveMacSigningIdentity(root, identity)
 	}
 	cmd := command(root, "/usr/bin/security", "find-identity", "-v", "-p", "codesigning")
 	cmd.Stdout = nil
 	data, _ := cmd.Output()
 	candidates := signingIdentity.FindAllSubmatch(data, -1)
 	if len(candidates) == 1 {
-		return string(candidates[0][1])
+		return string(candidates[0][1]), nil
 	}
 	fmt.Fprintln(os.Stderr, "Using ad-hoc signing. Set HEARTH_SIGN_IDENTITY for a stable macOS permission identity.")
-	return "-"
+	return "-", nil
+}
+
+func resolveMacSigningIdentity(root, selector string) (string, error) {
+	// Let codesign resolve names and Keychain identity preferences. Use
+	// the resulting leaf certificate for both signing and cache identity.
+	dir, err := os.MkdirTemp("", "hearth-signing-")
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(dir)
+	probe := filepath.Join(dir, "probe")
+	if err := copyFile("/usr/bin/true", probe); err != nil {
+		return "", err
+	}
+	if err := command(root, "/usr/bin/codesign", "--force", "--sign", selector, "--timestamp=none", probe).Run(); err != nil {
+		return "", fmt.Errorf("resolve HEARTH_SIGN_IDENTITY: %w", err)
+	}
+	prefix := filepath.Join(dir, "cert")
+	if err := command(root, "/usr/bin/codesign", "--display", "--extract-certificates="+prefix, probe).Run(); err != nil {
+		return "", fmt.Errorf("extract signing certificate: %w", err)
+	}
+	leaf, err := os.ReadFile(prefix + "0")
+	if err != nil {
+		return "", err
+	}
+	// codesign accepts a SHA-1 certificate fingerprint as an identity selector.
+	return fmt.Sprintf("%X", sha1.Sum(leaf)), nil
 }
 
 func plistStrings(fields ...string) string {
