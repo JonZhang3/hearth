@@ -690,11 +690,12 @@ func (d *desktop) sidebarChatRow(ctx *n.Context, item c.WorktreeAgentSummary, co
 		if origin != "" {
 			label += ", " + origin
 		}
-		var icon n.Element
-		button := t.SidebarMenuButton(ctx, label, selected, d.worktreeBusy(item.WorktreeID), func() {
+		var icon, title n.Element
+		busy := d.worktreeBusy(item.WorktreeID)
+		button := t.SidebarMenuButton(ctx, label, selected, busy, func() {
 			icon = d.sidebarChatMark(ctx, item, true)
 			if !compact {
-				n.Text(ctx, item.Title).Grow(1).MinWidth(0).SingleLine()
+				title = n.Box(ctx.Key("chat-title")).Width(0).Grow(1).MinWidth(0).Height(28).IgnoreInput(true).AccessHidden(true)
 			}
 			if origin != "" {
 				n.Text(ctx, origin).Shrink(1).MinWidth(0).MaxWidthPercent(40).SingleLine().
@@ -704,8 +705,19 @@ func (d *desktop) sidebarChatRow(ctx *n.Context, item c.WorktreeAgentSummary, co
 				d.sidebarChatMeta(ctx, item, showArchive)
 			}
 		}).Grow(1).Width(0).Height(28).FontWeight(400).Padding(0, 6, 0, 10)
-		if !selected && !row.Hovered() {
+		hovered := row.Hovered()
+		if !selected && !hovered {
 			button.TextColor(t.Tokens.Color("muted-foreground"))
+		}
+		if !compact {
+			foreground := "sidebar-foreground"
+			if selected || !busy && (button.Hovered() || button.Pressed()) {
+				foreground = "sidebar-accent-foreground"
+			}
+			if !selected && !hovered {
+				foreground = "muted-foreground"
+			}
+			d.sidebarChatTitle(ctx, title, item.Title, t.Tokens.Color(foreground), hovered && layer.interactive())
 		}
 		layer.capture(item, icon, button, selected)
 		archive := false
