@@ -347,6 +347,62 @@ func TestPressingChatTimelineCancelsPendingHistoryJump(t *testing.T) {
 	}
 }
 
+func TestChatTimelineCopiesAcrossTurnsAfterScrolling(t *testing.T) {
+	messages := make([]c.ChatMessage, 24)
+	for i := range messages {
+		id := fmt.Sprintf("message-%02d", i)
+		role := "user"
+		if i%2 == 1 {
+			role = "assistant"
+		}
+		messages[i] = c.ChatMessage{
+			ID: id, TurnID: fmt.Sprint(i / 2), Role: role, Ordinal: i + 1,
+			Status: "done", Content: fmt.Sprintf("Transcript message %02d", i),
+		}
+	}
+	view := &chatView{snapshot: &c.ChatThreadSnapshot{
+		Thread: c.ChatThread{ID: "chat"}, Messages: messages, Execution: c.ChatExecutionHostHistory,
+	}}
+	d := &desktop{theme: u.NewTheme(false, nil), tr: i18n.Translator{Locale: "en"}}
+	tester := n.NewTester(func(ctx *n.Context) {
+		d.theme.Apply(ctx)
+		d.chatTimeline(ctx, view, 0, 0, 20)
+	}, 620, 360)
+	view.timeline.ScrollTo(0, n.Start)
+	tester.Frame()
+	from, ok := tester.Find(messages[1].Content)
+	to, found := tester.Find(messages[2].Content)
+	if !ok || !found {
+		t.Fatal("the adjacent messages from different turns are unavailable")
+	}
+	tester.Press(from.X+40, from.Y+from.H/2)
+	tester.Move(to.X+to.W/2, to.Y+to.H/2)
+	tester.Release(to.X+to.W/2, to.Y+to.H/2)
+	tester.Command("copy")
+	selected := tester.Clipboard()
+	if !strings.Contains(selected, "01\n\nTranscript") {
+		t.Fatalf("cross-turn drag copied %q", selected)
+	}
+	tester.Scroll(300, 180, 0, 2000)
+	if first, _ := view.timeline.Visible(); first < 8 {
+		t.Fatalf("scroll did not move both endpoints out of the viewport: first row %d", first)
+	}
+	tester.SetClipboard("")
+	tester.Key(n.Cmd, n.KeyC)
+	if got := tester.Clipboard(); got != selected {
+		t.Fatalf("scrolling invalidated the selection: copied %q, want %q", got, selected)
+	}
+	tester.Key(n.Cmd, n.KeyA)
+	tester.Command("copy")
+	want := make([]string, len(messages))
+	for i, message := range messages {
+		want[i] = message.Content
+	}
+	if got := tester.Clipboard(); got != strings.Join(want, "\n\n") {
+		t.Fatalf("select all after scrolling copied %q", got)
+	}
+}
+
 func TestChatHistoryPreservesReadingAcrossRollingSnapshots(t *testing.T) {
 	cursor := "10"
 	history := chatHistoryState{}

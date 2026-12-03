@@ -74,7 +74,10 @@ func (d *desktop) chatMarkdown(ctx *n.Context, view *chatView, message c.ChatMes
 	if (state.parsed != state.wanted || !bytes.Equal(state.parsedDocument, state.document)) && !state.busy {
 		d.parseChatMarkdown(state)
 	}
-	surface := n.Column(ctx).FillWidth().Gap(14).Selectable().OnUnmount(func() { view.unmountChatMarkdown(cacheID, state, frame) })
+	surface := n.Column(ctx).FillWidth().Gap(14).OnUnmount(func() { view.unmountChatMarkdown(cacheID, state, frame) })
+	if view.markdownRow == 0 {
+		surface.Selectable()
+	}
 	state.width = surface.LayoutBounds().W
 	isReview := message.Role == "assistant" && strings.Contains(message.Content, reviewPrefix) && (view.snapshot.Thread.ProviderInstanceID != nil && *view.snapshot.Thread.ProviderInstanceID == "codex" || d.notificationProviderKind(view.snapshot.Thread) == "codex")
 	if ctx.Preferences().ReduceMotion {

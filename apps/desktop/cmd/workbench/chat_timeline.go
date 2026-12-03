@@ -336,6 +336,7 @@ func (d *desktop) chatTimeline(ctx *n.Context, view *chatView, detailsWidth, com
 		if view.markdownFrame.Equal(frame) {
 			view.clearChatMarkdown()
 			view.timeline.Key = nil // Release the row slice captured by ItemKey.
+			view.timeline.CopyText = nil
 			view.timeline.EndReached = nil
 			view.projection = chatTimelineProjection{}
 		}
@@ -376,6 +377,21 @@ func (d *desktop) chatTimeline(ctx *n.Context, view *chatView, detailsWidth, com
 		}
 		// The viewport owns the scrollbar; the insets only reserve room for
 		// conversation content beside the Details and above the Composer.
+		view.timeline.CopyText = func(i int) string {
+			if i < historyRows || i >= rowCount {
+				return ""
+			}
+			row := rows[i-historyRows]
+			if row.kind != "" || row.entry == nil || row.entry.message == nil || row.entry.reasoning() {
+				return ""
+			}
+			message := row.entry.message
+			if message.Role == "user" {
+				body, _, _ := core.ChatUserContent(message.Content)
+				return body
+			}
+			return message.Content
+		}
 		list := n.List(ctx, &view.timeline, listCount).Fill().MinHeight(0).
 			Padding(topPadding, detailsWidth, composerHeight, 0).ItemKey(func(i int) any {
 			if i < historyRows {
