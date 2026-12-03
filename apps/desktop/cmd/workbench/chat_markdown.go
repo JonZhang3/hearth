@@ -610,11 +610,11 @@ func (d *desktop) markdownCode(ctx *n.Context, state *chatMarkdownState, part ch
 	t, tr := d.theme, d.tr
 	key := part.offset + part.doc.Offset(node.Pos())
 	value, language := part.doc.Code(node)
-	radius, inset, top, bottom := float32(16), float32(20), float32(8), float32(20)
+	radius := float32(16)
 	if state.compact {
-		radius, inset, bottom = 12, 12, 8
+		radius = 12
 	}
-	block := n.Column(ctx.Key(key)).FillWidth().Radius(radius).Background(t.Tokens.Color("sunken")).Clip()
+	block := u.CodeBlock(ctx.Key(key), t.Tokens.Color("sunken"), radius)
 	var diagram *chatMarkdownMediaEntry
 	if strings.EqualFold(language, "mermaid") && !state.streaming && state.media != nil {
 		mediaKey := chatMarkdownMediaKey{mermaid: true, source: value, theme: d.markdownDiagramTheme()}
@@ -626,7 +626,7 @@ func (d *desktop) markdownCode(ctx *n.Context, state *chatMarkdownState, part ch
 	hasDiagram := diagram != nil && diagram.figure != nil
 	block.Children(func() {
 		if !state.compact {
-			n.Row(ctx).FillWidth().Height(48).Padding(0, 20).Gap(8).AlignItems(n.Center).Children(func() {
+			u.CodeBlockHeader(ctx).Children(func() {
 				n.Icon(ctx, icons.Get("SourceCodeIcon", false)).Size(16, 16)
 				label := n.Text(ctx, markdownLanguageLabel(language)).Grow(1).FontSize(t.UIFontSize).FontWeight(500)
 				if hasDiagram {
@@ -667,7 +667,7 @@ func (d *desktop) markdownCode(ctx *n.Context, state *chatMarkdownState, part ch
 			})
 		}
 		if hasDiagram {
-			n.Column(ctx).FillWidth().Padding(top, inset, bottom, inset).Children(func() {
+			u.CodeBlockBody(n.Column(ctx)).Children(func() {
 				fig := diagram.figure
 				text := n.Text(ctx, "")
 				markdownDiagram(text, fig, value, t.Tokens.Color("foreground"))
@@ -696,7 +696,7 @@ func (d *desktop) markdownCode(ctx *n.Context, state *chatMarkdownState, part ch
 		} else {
 			scroller = n.ScrollHorizontal(ctx)
 		}
-		scroller.TrackScroll(scroll).FillWidth().Padding(top, inset, bottom, inset).Children(func() {
+		u.CodeBlockBody(scroller.TrackScroll(scroll)).Children(func() {
 			text := n.Text(ctx, value).Font(t.CodeFont).FontSize(t.CodeFontSize).LineHeight((t.CodeFontSize + 8) / t.CodeFontSize).Selectable()
 			if state.wrap[key] {
 				text.FillWidth()

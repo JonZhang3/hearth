@@ -802,7 +802,7 @@ func (d *desktop) chatToolCodeSection(ctx *n.Context, title, code, metadata, cop
 			}
 		})
 		surface := t.Tokens.Color("sunken")
-		n.Scroll(ctx).MaxHeight(384).FillWidth().Padding(10, 12).Background(surface).Radius(u.RadiusMD).Border(1, t.Tokens.Color("edge")).Children(func() {
+		u.CodeBlockBody(n.Scroll(ctx).MaxHeight(384)).Background(surface).Radius(u.RadiusMD).Border(1, t.Tokens.Color("edge")).Children(func() {
 			filename := ""
 			switch {
 			case title == d.tr.ToolDetailsCommand():

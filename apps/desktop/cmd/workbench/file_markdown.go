@@ -319,9 +319,7 @@ func (d *desktop) fileMarkdownPreview(ctx *n.Context, tab *c.FileTab, v *fileVie
 		return md.InlineObject{Width: f.Width * size, Height: f.Ascent * size, Depth: f.Depth * size,
 			Draw: func(p *n.Painter, r n.Rect) { f.Draw(p, r, color) }}, true
 	}
-	opts.CodeBlock = func(c *n.Context, b *md.CodeBlockView) {
-		n.Column(c).FillWidth().Radius(u.RadiusXS).Background(p.Color("well")).Children(func() { b.Body(c) })
-	}
+	u.UseMarkdownCodeBlocks(opts, p.Color("well"), u.RadiusXS)
 	opts.Code = map[string]func(*n.Context, *md.CodeBlockView){
 		"mermaid": func(c *n.Context, b *md.CodeBlockView) {
 			d.markdownFigure(c, m, markdownFigureKey{strings.TrimRight(b.Code(), "\n"), parser.CodeBlock}, 1)
