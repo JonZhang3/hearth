@@ -19,12 +19,16 @@ func (s *popupMotion) start(c *n.Context, instant bool) {
 	*s = popupMotion{present: true, target: true, measured: instant, instant: instant, started: c.Now()}
 }
 
+func (s *popupMotion) setCollapseBounds(bounds n.Rect, originX, originY float32) {
+	x := max(12, min(bounds.W-12, originX-bounds.X))
+	y := max(12, min(bounds.H-12, originY-bounds.Y))
+	s.collapsed = [4]float32{max(0, y-8), max(0, bounds.W-x-8), max(0, bounds.H-y-8), max(0, x-8)}
+}
+
 func (s *popupMotion) measure(c *n.Context, bounds n.Rect, originX, originY float32) {
 	if bounds.W > 0 && bounds.H > 0 {
 		if !s.measured && c.Now().After(s.started) {
-			x := max(12, min(bounds.W-12, originX-bounds.X))
-			y := max(12, min(bounds.H-12, originY-bounds.Y))
-			s.collapsed = [4]float32{max(0, y-8), max(0, bounds.W-x-8), max(0, bounds.H-y-8), max(0, x-8)}
+			s.setCollapseBounds(bounds, originX, originY)
 			s.measured, s.started = true, c.Now()
 			c.AnimationFrame()
 		}

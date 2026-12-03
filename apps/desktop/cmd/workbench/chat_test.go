@@ -25,6 +25,51 @@ import (
 	"time"
 )
 
+func TestComposerCachedBranchCannotOpenWorktreeCreation(t *testing.T) {
+	const branch = "deleted-branch"
+	mainBranch := "master"
+	worktree := c.Worktree{ID: "main", Path: "/repo", Branch: &mainBranch, IsMainWorktree: true, Availability: "available"}
+	project := c.ProjectWithWorktrees{
+		Project: c.Project{ID: "project", VCS: "git"}, Worktrees: []c.Worktree{worktree},
+	}
+	d := &desktop{theme: u.NewTheme(false, nil), tr: i18n.Translator{Locale: "en"}}
+	key := composerRepositoryFor(project, worktree)
+	rows := []c.SourceControlBranch{{Kind: "local", Name: branch, FullName: "refs/heads/" + branch}}
+	d.chat.composerBranches = map[composerRepository]*composerBranchList{key: {rows: rows, loading: true}}
+	view := &chatView{}
+	tester := n.NewTester(func(ctx *n.Context) {
+		d.theme.Apply(ctx)
+		d.chatWorktreePicker(ctx, view, project, worktree, true, 200)
+	}, 640, 420)
+	if err := tester.Click(d.tr.ChatChooseWorktree() + " · main / master"); err != nil {
+		t.Fatal(err)
+	}
+	tester.Advance(350 * time.Millisecond)
+	tester.Type(branch)
+
+	attempt := func() {
+		t.Helper()
+		row, ok := tester.Find(branch)
+		if !ok {
+			t.Fatal("cached option was not available for display")
+		}
+		tester.ClickAt(row.X+row.W/2, row.Y+row.H/2)
+		tester.Key(0, n.KeyEnter)
+		if d.worktreeCreate != nil {
+			t.Fatal("a cached branch opened an invalid worktree creation dialog")
+		}
+	}
+	attempt()
+	d.chat.composerBranches[key] = &composerBranchList{rows: rows, err: errors.New("offline")}
+	tester.Frame()
+	attempt()
+	d.chat.composerBranches[key] = &composerBranchList{}
+	tester.Frame()
+	if _, ok := tester.Find(branch); ok {
+		t.Fatal("the deleted branch remained selectable after a successful refresh")
+	}
+}
+
 func TestEmptyChatMovePublishesBothSessionsBeforeApplyingNavigation(t *testing.T) {
 	for _, superseded := range []bool{false, true} {
 		t.Run(fmt.Sprint(superseded), func(t *testing.T) {

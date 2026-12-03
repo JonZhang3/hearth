@@ -7,7 +7,16 @@ import (
 
 // MorphPopoverState retains the exiting surface and the source clip tween.
 // Open is caller-owned; dismissals restore focus to the actual trigger.
-type MorphPopoverState struct{ popupMotion }
+type MorphPopoverState struct {
+	popupMotion
+	contentWidth, layoutWidth float32
+}
+
+// MorphPopoverFitWidth opts into content-based sizing. Content is the
+// caller's measured width, including horizontal insets and controls.
+type MorphPopoverFitWidth struct {
+	Min, Max, Content float32
+}
 
 // MorphPopoverOptions retains caller-specific radius, focus, and edge clearance.
 type MorphPopoverOptions struct {
@@ -16,6 +25,7 @@ type MorphPopoverOptions struct {
 	Unpadded                 bool
 	Above                    bool
 	AlignEnd                 bool
+	FitWidth                 *MorphPopoverFitWidth
 }
 
 // MorphPopover anchors the shared popup animation to the trigger. MyGo
@@ -27,6 +37,7 @@ func (t *Theme) MorphPopover(c *native.Context, s *MorphPopoverState, anchor nat
 	}
 	if *open && !s.present {
 		s.start(c, false)
+		s.contentWidth, s.layoutWidth = 0, 0
 	}
 	if !*open && !s.measured {
 		s.present, s.target = false, false
@@ -34,7 +45,24 @@ func (t *Theme) MorphPopover(c *native.Context, s *MorphPopoverState, anchor nat
 	if !s.present {
 		return
 	}
-	if !*open && s.target {
+	if fit := option.FitWidth; fit != nil && *open {
+		s.contentWidth = max(s.contentWidth, fit.Content)
+		width = max(fit.Min, s.contentWidth)
+		if fit.Max > 0 {
+			width = min(width, max(fit.Min, fit.Max))
+		}
+		if viewportWidth, _ := c.Size(); viewportWidth > 0 {
+			width = min(width, max(1, viewportWidth-2*option.CollisionPadding))
+		}
+		if s.layoutWidth != width {
+			// The shadow uses Bounds from the last layout. Read the new
+			// geometry on another frame even after the animation settles.
+			s.layoutWidth = width
+			c.AnimationFrame()
+		}
+	}
+	closing := !*open && s.target
+	if closing {
 		anchor.Focus()
 	}
 	t.advancePopupMotion(c, &s.popupMotion, *open)
@@ -71,15 +99,22 @@ func (t *Theme) MorphPopover(c *native.Context, s *MorphPopoverState, anchor nat
 			shiftedY := max(option.CollisionPadding, min(layout.Y, viewportHeight-option.CollisionPadding-layout.H))
 			panel.Translate(0, shiftedY-layout.Y)
 		}
-		if !*open && s.measured {
-			panel.Size(s.bounds.W, s.bounds.H)
-		}
-		if *open {
+		if *open || closing && option.FitWidth != nil {
 			originY := a.Y + a.H
 			if bounds.Y < a.Y {
 				originY = a.Y
 			}
-			s.measure(c, bounds, a.X+a.W/2, originY)
+			if *open {
+				s.measure(c, bounds, a.X+a.W/2, originY)
+			}
+			if option.FitWidth != nil && s.measured && bounds.W > 0 && bounds.H > 0 {
+				// The last layout may already reflect a newly expanded width.
+				s.bounds = bounds
+				s.setCollapseBounds(bounds, a.X+a.W/2, originY)
+			}
+		}
+		if !*open && s.measured {
+			panel.Size(s.bounds.W, s.bounds.H)
 		}
 		content()
 	})

@@ -39,6 +39,8 @@ type chatWorktreeState struct {
 	pendingConfigurations                    int
 	createAfterConfiguration                 []func()
 
+	composerBranches map[composerRepository]*composerBranchList
+
 	catalog         []c.ChatConfigurationProvider
 	catalogLoading  bool
 	catalogLoaded   bool // a catalog has arrived at least once
