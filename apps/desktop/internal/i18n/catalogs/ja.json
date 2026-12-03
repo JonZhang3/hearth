@@ -879,6 +879,7 @@
   "nativeDialogs.externalFileAccess.duration": "アクセスは現在のウィンドウとワークツリーに限定され、ウィンドウを閉じるかアプリを再起動すると失効します。",
   "nativeDialogs.externalFileAccess.message": "このワークツリーがこのフォルダ内のファイルを読み取ることを許可しますか？",
   "nativeDialogs.externalFileAccess.title": "外部ファイルへのアクセスを許可しますか？",
+  "nativeDialogs.providerMaintenance.batchMessage": "次の更新コマンドを実行しますか？",
   "nativeDialogs.providerMaintenance.cancel": "キャンセル",
   "nativeDialogs.providerMaintenance.commandIntroduction": "次のコマンドを実行します:",
   "nativeDialogs.providerMaintenance.install.confirm": "インストール",

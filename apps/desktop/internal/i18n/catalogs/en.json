@@ -879,6 +879,7 @@
   "nativeDialogs.externalFileAccess.duration": "Access is limited to this window and worktree, and expires when the window closes or the app restarts.",
   "nativeDialogs.externalFileAccess.message": "Allow this worktree to read files in this folder?",
   "nativeDialogs.externalFileAccess.title": "Allow external file access?",
+  "nativeDialogs.providerMaintenance.batchMessage": "Run the following update commands?",
   "nativeDialogs.providerMaintenance.cancel": "Cancel",
   "nativeDialogs.providerMaintenance.commandIntroduction": "The following command will run:",
   "nativeDialogs.providerMaintenance.install.confirm": "Install",

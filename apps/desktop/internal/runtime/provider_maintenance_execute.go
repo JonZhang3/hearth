@@ -87,15 +87,36 @@ func maintenanceOutputLimit(value string) string {
 // including stale ownership, cannot replay it. onStart precedes update-source
 // revalidation just as in the original ProviderRegistry maintenance lifecycle.
 func (owner *ProviderMaintenanceOperations) Execute(resolutionID string, effects ProviderMaintenanceExecutionEffects, onStart func(string) error) (*c.ProviderMaintenanceResult, error) {
+	resolutions, err := owner.consumeConfirmations([]string{resolutionID})
+	if err != nil {
+		return nil, err
+	}
+	return owner.executeConfirmed(resolutions[0], effects, onStart)
+}
+
+// Consume the entire approval before starting any command. Once accepted,
+// later commands can wait for earlier ones without their confirmations expiring.
+func (owner *ProviderMaintenanceOperations) consumeConfirmations(ids []string) ([]providerMaintenanceResolution, error) {
+	owner.mu.Lock()
+	defer owner.mu.Unlock()
+	now := owner.now()
+	resolutions := make([]providerMaintenanceResolution, 0, len(ids))
+	for _, id := range ids {
+		resolution, exists := owner.resolutions[id]
+		if !exists || resolution.expiresAt.Before(now) {
+			return nil, sshPromptError("PROVIDER_MAINTENANCE_EXPIRED", "The Provider maintenance confirmation expired.")
+		}
+		resolutions = append(resolutions, resolution)
+	}
+	for _, id := range ids {
+		delete(owner.resolutions, id)
+	}
+	return resolutions, nil
+}
+
+func (owner *ProviderMaintenanceOperations) executeConfirmed(resolution providerMaintenanceResolution, effects ProviderMaintenanceExecutionEffects, onStart func(string) error) (*c.ProviderMaintenanceResult, error) {
 	if effects.RunCommand == nil || effects.RunInstaller == nil || effects.Invalidate == nil {
 		panic("maintenance execution requires process, installer and cache owners")
-	}
-	owner.mu.Lock()
-	resolution, exists := owner.resolutions[resolutionID]
-	delete(owner.resolutions, resolutionID)
-	owner.mu.Unlock()
-	if !exists || resolution.expiresAt.Before(owner.now()) {
-		return nil, sshPromptError("PROVIDER_MAINTENANCE_EXPIRED", "The Provider maintenance confirmation expired.")
 	}
 	config, err := owner.getConfig(resolution.input.InstanceID)
 	if err != nil {

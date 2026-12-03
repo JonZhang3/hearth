@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"slices"
+	"strings"
 
 	"github.com/JonZhang3/hearth/apps/desktop/internal/assets"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/icons"
@@ -17,7 +18,7 @@ type sidebarProviderUpdatesState struct {
 	loading, dirty bool
 	err            error
 	expanded       bool
-	busy           string
+	busy           map[string]bool
 	updating       bool
 }
 
@@ -97,7 +98,7 @@ func (d *desktop) providerUpdatesNotice(ctx *n.Context) {
 	var direct []c.ProviderSettingsEntry
 	for _, entry := range s.entries {
 		if entry.Config.Enabled && entry.Snapshot != nil && entry.Snapshot.Installed &&
-			(entry.Maintenance.UpdateAvailable || s.busy == entry.Config.InstanceID) {
+			(entry.Maintenance.UpdateAvailable || s.busy[entry.Config.InstanceID]) {
 			available = append(available, entry)
 			if method := providerUpdateMethod(entry); method != nil && method.Direct {
 				direct = append(direct, entry)
@@ -148,7 +149,7 @@ func (d *desktop) providerUpdatesNotice(ctx *n.Context) {
 					}
 					n.Text(ctx, tr.ProviderUpdatesUpdateAll())
 				}}).Shrink(0).Clicked() {
-					d.updateSidebarProviders(direct)
+					d.runProviderMaintenance(direct, "update", "", true)
 				}
 			})
 			_, height := ctx.Size()
@@ -184,7 +185,7 @@ func (d *desktop) providerUpdateRow(ctx *n.Context, entry c.ProviderSettingsEntr
 	s, t, tr := &d.sidebarProviders, d.theme, d.tr
 	method := providerUpdateMethod(entry)
 	direct := method != nil && method.Direct
-	loading := s.busy == entry.Config.InstanceID
+	loading := s.busy[entry.Config.InstanceID]
 	label := tr.ProviderUpdatesManual(entry.Config.DisplayName)
 	switch {
 	case loading:
@@ -228,7 +229,7 @@ func (d *desktop) providerUpdateRow(ctx *n.Context, entry c.ProviderSettingsEntr
 		}}).Shrink(0)
 		if t.Tooltip(ctx, button, label).Clicked() {
 			if direct {
-				d.updateSidebarProviders([]c.ProviderSettingsEntry{entry})
+				d.maintainProvider(entry, "update", "")
 			} else {
 				d.showSettings(ctx)
 				d.settings.section = "providers"
@@ -238,18 +239,26 @@ func (d *desktop) providerUpdateRow(ctx *n.Context, entry c.ProviderSettingsEntr
 	})
 }
 
-func (d *desktop) updateSidebarProviders(entries []c.ProviderSettingsEntry) {
-	d.maintainProviders(entries, "update", "")
+func (d *desktop) maintainProvider(entry c.ProviderSettingsEntry, action, methodID string) {
+	d.runProviderMaintenance([]c.ProviderSettingsEntry{entry}, action, methodID, false)
 }
 
-func (d *desktop) maintainProviders(entries []c.ProviderSettingsEntry, action, methodID string) {
+func (d *desktop) runProviderMaintenance(entries []c.ProviderSettingsEntry, action, methodID string, batch bool) {
 	s, tr := &d.sidebarProviders, d.tr
-	if s.updating || d.resourceRestartActive() {
+	if len(entries) == 0 || s.updating || d.resourceRestartActive() {
 		return
 	}
 	s.updating = true
 	d.runCloseWork(func() {
+		defer mygo.RunOnMain(func() {
+			s.updating, s.busy = false, nil
+			d.loadSidebarProviderUpdates(context.Background())
+			d.window.Invalidate()
+		})
+
 		ctx := context.Background()
+		var selected []c.ProviderSettingsEntry
+		var ids, commands []string
 		for _, entry := range entries {
 			method := preferredProviderMaintenanceMethod(entry, action)
 			if methodID != "" {
@@ -264,53 +273,97 @@ func (d *desktop) maintainProviders(entries []c.ProviderSettingsEntry, action, m
 			if method == nil || !method.Direct {
 				continue
 			}
-			id, name := entry.Config.InstanceID, entry.Config.DisplayName
-			mygo.RunOnMain(func() { s.busy = id; d.window.Invalidate() })
-			preview, err := d.client.PrepareProviderMaintenance(ctx, c.ProviderMaintenancePrepareInput{InstanceID: id, Action: action, MethodID: method.ID})
-			executed := false
-			if err == nil {
-				title, message, confirm := tr.NativeDialogsProviderMaintenanceUpdateTitle(), tr.NativeDialogsProviderMaintenanceUpdateMessage(), tr.NativeDialogsProviderMaintenanceUpdateConfirm()
-				if action == "install" {
-					title, message, confirm = tr.NativeDialogsProviderMaintenanceInstallTitle(), tr.NativeDialogsProviderMaintenanceInstallMessage(), tr.NativeDialogsProviderMaintenanceInstallConfirm()
-				}
-				var decision mygo.MessageResult
-				decision, err = mygo.Dialog.Message(mygo.MessageOptions{
-					Parent: d.window, Type: mygo.MessageWarning, Title: title,
-					Message: message, Detail: tr.NativeDialogsProviderMaintenanceCommandIntroduction() + "\n\n" + preview.CommandPreview,
-					Buttons: []string{confirm, tr.NativeDialogsProviderMaintenanceCancel()}, CancelButton: 1,
-				})
-				if err == nil && decision.Button == 0 {
-					_, err = d.client.ExecuteProviderMaintenance(ctx, preview.ResolutionID)
-					executed = err == nil
-				}
-			}
-			mygo.RunOnMain(func() {
-				s.busy = ""
-				if err != nil {
-					detail := tr.UserError(err, "userErrors.settings")
-					label := tr.SettingsProvidersUpdateFailed(name, detail)
-					if action == "install" {
-						label = tr.SettingsProvidersInstallFailed(name, detail)
-					}
-					d.toasts.Show(u.ToastError, label, u.ToastOptions{})
-				} else if executed {
-					version := ""
-					if entry.Maintenance.LatestVersion != nil {
-						version = *entry.Maintenance.LatestVersion
-					}
-					label := tr.SettingsProvidersUpdateSucceeded(name, version)
-					if action == "install" {
-						label = tr.SettingsProvidersInstallSucceeded(name)
-					}
-					d.toasts.Show(u.ToastSuccess, label, u.ToastOptions{})
-				}
-				d.window.Invalidate()
+			preview, err := d.client.PrepareProviderMaintenance(ctx, c.ProviderMaintenancePrepareInput{
+				InstanceID: entry.Config.InstanceID, Action: action, MethodID: method.ID,
 			})
+			if err != nil {
+				mygo.RunOnMain(func() { d.reportProviderMaintenance(entry, action, err) })
+				if !batch {
+					return
+				}
+				continue
+			}
+			selected = append(selected, entry)
+			ids = append(ids, preview.ResolutionID)
+			command := preview.CommandPreview
+			if batch {
+				command = entry.Config.DisplayName + "\n" + command
+			}
+			commands = append(commands, command)
+		}
+		if len(ids) == 0 {
+			return
+		}
+
+		title, message, confirm := tr.NativeDialogsProviderMaintenanceUpdateTitle(), tr.NativeDialogsProviderMaintenanceUpdateMessage(), tr.NativeDialogsProviderMaintenanceUpdateConfirm()
+		detail := tr.NativeDialogsProviderMaintenanceCommandIntroduction() + "\n\n" + commands[0]
+		switch {
+		case batch:
+			title, message, confirm = tr.ProviderUpdatesUpdateAll(), tr.NativeDialogsProviderMaintenanceBatchMessage(), tr.ProviderUpdatesUpdateAll()
+			detail = strings.Join(commands, "\n\n")
+		case action == "install":
+			title, message, confirm = tr.NativeDialogsProviderMaintenanceInstallTitle(), tr.NativeDialogsProviderMaintenanceInstallMessage(), tr.NativeDialogsProviderMaintenanceInstallConfirm()
+		}
+		decision, err := mygo.Dialog.Message(mygo.MessageOptions{
+			Parent: d.window, Type: mygo.MessageWarning, Title: title, Message: message, Detail: detail,
+			Buttons: []string{confirm, tr.NativeDialogsProviderMaintenanceCancel()}, CancelButton: 1,
+		})
+		if err != nil {
+			mygo.RunOnMain(func() { d.toasts.Show(u.ToastError, tr.UserError(err, "userErrors.settings"), u.ToastOptions{}) })
+			return
+		}
+		if decision.Button != 0 {
+			return
+		}
+
+		busy := make(map[string]bool, len(selected))
+		for _, entry := range selected {
+			busy[entry.Config.InstanceID] = true
 		}
 		mygo.RunOnMain(func() {
-			s.updating = false
-			d.loadSidebarProviderUpdates(context.Background())
+			s.busy = busy
 			d.window.Invalidate()
 		})
+		if !batch {
+			_, err := d.client.ExecuteProviderMaintenance(ctx, ids[0])
+			mygo.RunOnMain(func() { d.reportProviderMaintenance(selected[0], action, err) })
+			return
+		}
+		outcomes, err := d.client.ExecuteProviderMaintenanceBatch(ctx, ids)
+		mygo.RunOnMain(func() {
+			if err != nil {
+				d.toasts.Show(u.ToastError, tr.UserError(err, "userErrors.settings"), u.ToastOptions{})
+				return
+			}
+			for i, outcome := range outcomes {
+				var failure error
+				if outcome.Error != nil {
+					failure = outcome.Error
+				}
+				d.reportProviderMaintenance(selected[i], action, failure)
+			}
+		})
 	})
+}
+
+func (d *desktop) reportProviderMaintenance(entry c.ProviderSettingsEntry, action string, err error) {
+	tr, name := d.tr, entry.Config.DisplayName
+	if err != nil {
+		detail := tr.UserError(err, "userErrors.settings")
+		label := tr.SettingsProvidersUpdateFailed(name, detail)
+		if action == "install" {
+			label = tr.SettingsProvidersInstallFailed(name, detail)
+		}
+		d.toasts.Show(u.ToastError, label, u.ToastOptions{})
+		return
+	}
+	version := ""
+	if entry.Maintenance.LatestVersion != nil {
+		version = *entry.Maintenance.LatestVersion
+	}
+	label := tr.SettingsProvidersUpdateSucceeded(name, version)
+	if action == "install" {
+		label = tr.SettingsProvidersInstallSucceeded(name)
+	}
+	d.toasts.Show(u.ToastSuccess, label, u.ToastOptions{})
 }

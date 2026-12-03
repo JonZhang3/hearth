@@ -2,8 +2,10 @@ package runtime
 
 import (
 	"context"
-	c "github.com/JonZhang3/hearth/internal/contracts"
+	"errors"
 	"sync"
+
+	c "github.com/JonZhang3/hearth/internal/contracts"
 )
 
 // ProviderMaintenanceLifecycle binds Registry reconciliation, separate from the
@@ -55,8 +57,34 @@ func (service *ProviderMaintenanceService) finish(id string) {
 // Execute always reconciles an operation that reached onStart, including failed
 // source revalidation and execution. Refresh failure cannot replace its error.
 func (service *ProviderMaintenanceService) Execute(resolutionID string) (*c.ProviderMaintenanceResult, error) {
+	resolutions, err := service.operations.consumeConfirmations([]string{resolutionID})
+	if err != nil {
+		return nil, err
+	}
+	return service.executeConfirmed(resolutions[0])
+}
+
+func (service *ProviderMaintenanceService) executeBatch(ids []string) ([]c.ProviderMaintenanceBatchOutcome, error) {
+	resolutions, err := service.operations.consumeConfirmations(ids)
+	if err != nil {
+		return nil, err
+	}
+	outcomes := make([]c.ProviderMaintenanceBatchOutcome, 0, len(ids))
+	for i, resolution := range resolutions {
+		outcome := c.ProviderMaintenanceBatchOutcome{ResolutionID: ids[i]}
+		if _, err := service.executeConfirmed(resolution); err != nil {
+			if !errors.As(err, &outcome.Error) {
+				outcome.Error = &c.RuntimeError{Code: "PROVIDER_MAINTENANCE_FAILED", Message: err.Error(), Retryable: true}
+			}
+		}
+		outcomes = append(outcomes, outcome)
+	}
+	return outcomes, nil
+}
+
+func (service *ProviderMaintenanceService) executeConfirmed(resolution providerMaintenanceResolution) (*c.ProviderMaintenanceResult, error) {
 	maintainingID := ""
-	result, err := service.operations.Execute(resolutionID, service.execution, func(id string) error { maintainingID = id; return service.begin(id) })
+	result, err := service.operations.executeConfirmed(resolution, service.execution, func(id string) error { maintainingID = id; return service.begin(id) })
 	var snapshots []c.ProviderSnapshot
 	if maintainingID != "" {
 		service.finish(maintainingID)
@@ -99,6 +127,8 @@ func (service *ProviderMaintenanceService) Handle(_ context.Context, request c.R
 		return service.operations.Prepare(value.Input)
 	case c.ProviderMaintenanceExecuteParams:
 		return service.Execute(value.ResolutionID)
+	case c.ProviderMaintenanceExecuteBatchParams:
+		return service.executeBatch(value.ResolutionIDs)
 	default:
 		panic("validated maintenance request has unknown type")
 	}

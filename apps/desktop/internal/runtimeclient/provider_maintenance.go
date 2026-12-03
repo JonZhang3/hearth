@@ -3,9 +3,13 @@ package runtimeclient
 import (
 	"context"
 	"encoding/json"
-	c "github.com/JonZhang3/hearth/internal/contracts"
+	"fmt"
 	"time"
+
+	c "github.com/JonZhang3/hearth/internal/contracts"
 )
+
+const providerMaintenanceTimeout = 610 * time.Second
 
 // PrepareProviderMaintenance only requests a preview; the native window owner
 // must obtain confirmation before passing its resolution to Execute.
@@ -20,7 +24,7 @@ func (client *Client) PrepareProviderMaintenance(ctx context.Context, input c.Pr
 // ExecuteProviderMaintenance preserves Main's 610-second request deadline. It
 // never retries: a timeout does not establish whether the installer finished.
 func (client *Client) ExecuteProviderMaintenance(ctx context.Context, resolutionID string) (*c.ProviderMaintenanceResult, error) {
-	raw, err := client.providerMaintenanceRequest(ctx, "provider.maintenance.execute", c.ProviderMaintenanceExecuteParams{ResolutionID: resolutionID}, 610*time.Second)
+	raw, err := client.providerMaintenanceRequest(ctx, "provider.maintenance.execute", c.ProviderMaintenanceExecuteParams{ResolutionID: resolutionID}, providerMaintenanceTimeout)
 	if err != nil {
 		return nil, err
 	}
@@ -54,4 +58,26 @@ func (owner *Connection) ExecuteProviderMaintenance(ctx context.Context, resolut
 		return nil, err
 	}
 	return client.ExecuteProviderMaintenance(ctx, resolutionID)
+}
+
+// ExecuteProviderMaintenanceBatch submits the approved commands together so
+// Runtime can accept their confirmations before running them in order.
+func (client *Client) ExecuteProviderMaintenanceBatch(ctx context.Context, ids []string) ([]c.ProviderMaintenanceBatchOutcome, error) {
+	raw, err := client.providerMaintenanceRequest(ctx, c.ProviderMaintenanceExecuteBatchMethod, c.ProviderMaintenanceExecuteBatchParams{ResolutionIDs: ids}, time.Duration(len(ids))*providerMaintenanceTimeout)
+	if err != nil {
+		return nil, err
+	}
+	var outcomes []c.ProviderMaintenanceBatchOutcome
+	if err := json.Unmarshal(raw, &outcomes); err != nil {
+		return nil, err
+	}
+	if len(outcomes) != len(ids) {
+		return nil, fmt.Errorf("expected %d Provider maintenance outcomes, got %d", len(ids), len(outcomes))
+	}
+	for i, outcome := range outcomes {
+		if outcome.ResolutionID != ids[i] {
+			return nil, fmt.Errorf("unexpected Provider maintenance outcome at index %d", i)
+		}
+	}
+	return outcomes, nil
 }

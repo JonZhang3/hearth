@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -239,6 +240,87 @@ func TestMaintenanceExecuteConsumesConfirmationAndRevalidates(t *testing.T) {
 	}
 	_, err = owner.Execute(preview.ResolutionID, effects, nil)
 	assertCode(err, "PROVIDER_MAINTENANCE_EXPIRED")
+}
+
+// A single batch approval covers every command even when an earlier update
+// fails after the remaining confirmations would have expired.
+func TestMaintenanceBatchExecutesEachApprovedUpdateOnce(t *testing.T) {
+	t.Parallel()
+	base, err := c.ParseProviderInstanceConfig([]byte(`{"instanceId":"first","kind":"codex","displayName":"First","enabled":true,"binaryPath":"codex"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	operations := NewProviderMaintenanceOperations(func(id string) (*c.ProviderInstanceConfig, error) {
+		config := *base
+		config.InstanceID, config.DisplayName = id, id
+		return &config, nil
+	}, func(config c.ProviderInstanceConfig) (*ProviderMaintenanceCommand, error) {
+		return &ProviderMaintenanceCommand{
+			ID: "update-official", Label: "npm", PackageManager: "npm", Actions: []string{"update"},
+			Command: "npm", Args: []string{"update", "--global", config.InstanceID}, OwnershipKey: config.InstanceID, Direct: true,
+		}, nil
+	}, func() time.Time { return now })
+	var ran []string
+	probes := NewProviderProbeTasks(time.Second, func(string) *c.ProviderSnapshot { return nil }, func(_ *ProviderProbeAdapter, _ uint64, snapshot c.ProviderSnapshot) (c.ProviderSnapshot, error) {
+		return snapshot, nil
+	})
+	service := NewProviderMaintenanceService(operations, probes, ProviderMaintenanceExecutionEffects{
+		RunCommand: func(command ProviderMaintenanceCommand, config c.ProviderInstanceConfig, _ ProviderMaintenanceCommandOptions) (ProviderMaintenanceOutput, error) {
+			ran = append(ran, command.preview())
+			if config.InstanceID == "first" {
+				now = now.Add(2 * time.Minute)
+				return ProviderMaintenanceOutput{Stderr: "update failed"}, errors.New("process exited")
+			}
+			return ProviderMaintenanceOutput{}, nil
+		},
+		RunInstaller: func(ProviderMaintenanceCommand, c.ProviderInstanceConfig) (ProviderMaintenanceOutput, error) {
+			t.Error("unexpected installer")
+			return ProviderMaintenanceOutput{}, nil
+		},
+		Invalidate: func(string) {},
+	}, ProviderMaintenanceLifecycle{
+		Refresh:                func(string) ([]c.ProviderSnapshot, error) { return nil, nil },
+		GetApplicationSettings: func() (*c.ProviderApplicationSettings, error) { return &c.ProviderApplicationSettings{}, nil },
+		RefreshMaintenance:     func(string) error { return nil },
+	})
+	var ids, approved []string
+	for _, id := range []string{"first", "second"} {
+		preview, err := operations.Prepare(c.ProviderMaintenancePrepareInput{InstanceID: id, Action: "update", MethodID: "update-official"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, preview.ResolutionID)
+		approved = append(approved, preview.CommandPreview)
+	}
+	execute := func(ids []string) (any, error) {
+		raw, err := json.Marshal(c.ProviderMaintenanceExecuteBatchParams{ResolutionIDs: ids})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return service.Handle(context.Background(), c.Request{Method: c.ProviderMaintenanceExecuteBatchMethod, Params: raw})
+	}
+	if _, err := execute([]string{ids[0], ids[0]}); err == nil || len(ran) != 0 {
+		t.Fatal("duplicate confirmations allowed a command to run", err, ran)
+	}
+	if _, err := execute([]string{ids[0], "00000000-0000-4000-8000-000000000000"}); err == nil || len(ran) != 0 {
+		t.Fatal("an unapproved command was admitted to the batch", err, ran)
+	}
+	value, err := execute(ids)
+	if err != nil {
+		t.Fatal(err)
+	}
+	outcomes := value.([]c.ProviderMaintenanceBatchOutcome)
+	if len(outcomes) != 2 || outcomes[0].ResolutionID != ids[0] || outcomes[0].Error == nil ||
+		outcomes[0].Error.Message != "update failed" || outcomes[1].ResolutionID != ids[1] || outcomes[1].Error != nil {
+		t.Fatalf("batch lost individual outcomes: %+v", outcomes)
+	}
+	if !slices.Equal(ran, approved) {
+		t.Fatalf("ran %v, approved %v", ran, approved)
+	}
+	if _, err := execute(ids); err == nil || len(ran) != len(approved) {
+		t.Fatal("batch replay ran a command", err, ran)
+	}
 }
 
 // An old readiness result cannot become authoritative after maintenance starts

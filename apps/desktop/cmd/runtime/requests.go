@@ -165,7 +165,7 @@ func (rpc *runtimeRequests) handle(ctx context.Context, request c.Request) (any,
 		return rpc.providerConfiguration.Update(rpc.probeContext, request)
 	case "provider.refresh":
 		return rpc.providerRefresh.Handle(ctx, request)
-	case "provider.maintenance.prepare", "provider.maintenance.execute":
+	case "provider.maintenance.prepare", "provider.maintenance.execute", c.ProviderMaintenanceExecuteBatchMethod:
 		return rpc.maintenance.Handle(ctx, request)
 	case "provider.applicationSettings.get", "provider.applicationSettings.update":
 		return rpc.providerSettings.Handle(ctx, request)

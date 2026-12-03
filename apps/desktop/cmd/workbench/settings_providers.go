@@ -469,7 +469,7 @@ func (d *desktop) providerMaintenanceControl(ctx *n.Context, entry c.ProviderSet
 	started := n.Local(anchor, "attention-start", func() time.Time { return ctx.Now() })
 	copiedUntil := n.Local(anchor, "copied-until", func() time.Time { return time.Time{} })
 	anchor.Children(func() {
-		busy := s.busy == entry.Config.InstanceID
+		busy := s.busy[entry.Config.InstanceID]
 		button := d.settingButton(ctx, u.ButtonOptions{Label: label, Variant: u.ButtonGhost, Size: size, Disabled: s.updating || !method.Direct && method.CommandPreview == nil, Children: func() {
 			if action == "install" {
 				if busy {
@@ -517,7 +517,7 @@ func (d *desktop) providerMaintenanceControl(ctx *n.Context, entry c.ProviderSet
 
 		if t.Tooltip(ctx, button, label).Clicked() {
 			if method.Direct {
-				d.maintainProviders([]c.ProviderSettingsEntry{entry}, action, method.ID)
+				d.maintainProvider(entry, action, method.ID)
 			} else if method.CommandPreview != nil {
 				if err := mygo.Clipboard.Write(transfer.TextData(*method.CommandPreview)); err == nil {
 					*copiedUntil = ctx.Now().Add(1500 * time.Millisecond)

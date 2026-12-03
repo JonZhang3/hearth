@@ -879,6 +879,7 @@
   "nativeDialogs.externalFileAccess.duration": "存取權限僅限目前視窗和工作樹，關閉視窗或重新啟動應用程式後失效。",
   "nativeDialogs.externalFileAccess.message": "允許此工作樹讀取該資料夾中的檔案嗎？",
   "nativeDialogs.externalFileAccess.title": "允許存取外部檔案？",
+  "nativeDialogs.providerMaintenance.batchMessage": "確認執行以下更新指令？",
   "nativeDialogs.providerMaintenance.cancel": "取消",
   "nativeDialogs.providerMaintenance.commandIntroduction": "將執行以下命令：",
   "nativeDialogs.providerMaintenance.install.confirm": "安裝",

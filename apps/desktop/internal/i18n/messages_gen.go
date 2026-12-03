@@ -2632,6 +2632,9 @@ func (t Translator) NativeDialogsExternalFileAccessMessage() string {
 func (t Translator) NativeDialogsExternalFileAccessTitle() string {
 	return catalog.Format(t.Locale, "nativeDialogs.externalFileAccess.title", map[string]any{})
 }
+func (t Translator) NativeDialogsProviderMaintenanceBatchMessage() string {
+	return catalog.Format(t.Locale, "nativeDialogs.providerMaintenance.batchMessage", map[string]any{})
+}
 func (t Translator) NativeDialogsProviderMaintenanceCancel() string {
 	return catalog.Format(t.Locale, "nativeDialogs.providerMaintenance.cancel", map[string]any{})
 }

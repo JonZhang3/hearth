@@ -182,7 +182,7 @@ func TestResourceRestartWaitsForProviderMaintenance(t *testing.T) {
 	}
 	d.sidebarProviders.updating = false
 	d.resourceUsage.action = resourceActionView{kind: resourceRestart, busy: true}
-	d.maintainProviders(nil, "install", "")
+	d.maintainProvider(c.ProviderSettingsEntry{}, "install", "")
 	if d.sidebarProviders.updating {
 		t.Fatal("provider installation was admitted during restart")
 	}

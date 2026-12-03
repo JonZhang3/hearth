@@ -879,6 +879,7 @@
   "nativeDialogs.externalFileAccess.duration": "访问权限仅限当前窗口和工作树，关闭窗口或重启应用后失效。",
   "nativeDialogs.externalFileAccess.message": "允许此工作树读取该文件夹中的文件吗？",
   "nativeDialogs.externalFileAccess.title": "允许访问外部文件？",
+  "nativeDialogs.providerMaintenance.batchMessage": "确认执行以下更新命令？",
   "nativeDialogs.providerMaintenance.cancel": "取消",
   "nativeDialogs.providerMaintenance.commandIntroduction": "将执行以下命令：",
   "nativeDialogs.providerMaintenance.install.confirm": "安装",
