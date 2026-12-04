@@ -73,9 +73,30 @@ func TestRightSidebarToggleHidesOptimisticallyShownTerminal(t *testing.T) {
 	}
 	tester := n.NewTester(func(ctx *n.Context) {
 		d.theme.Apply(ctx)
-		d.explorerToggle(ctx, 600, d.presentedWorktreeSession())
-	}, 650, 150)
-	if err := tester.Click(d.tr.WorktreeHideTools()); err != nil {
+		d.explorerToggle(ctx, 78, d.presentedWorktreeSession())
+	}, 650, 200)
+	toggle := d.tr.WorktreeHideTools()
+	if _, ok := tester.Find(toggle); !ok {
+		t.Fatal("the sidebar toggle must stay in the toolbar when other actions overflow")
+	}
+	if err := tester.Click(d.tr.CommonMoreActions()); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := tester.Find(d.tr.TabsNewTerminal()); !ok {
+		t.Fatal("the narrow toolbar did not expose the overflow actions")
+	}
+	toggles := 0
+	for _, label := range tester.Texts() {
+		if label == toggle {
+			toggles++
+		}
+	}
+	if toggles != 1 {
+		t.Fatalf("the sidebar toggle should only appear in the toolbar, got %d", toggles)
+	}
+	tester.Key(0, n.KeyEscape)
+	tester.Advance(250 * time.Millisecond)
+	if err := tester.Click(toggle); err != nil {
 		t.Fatal(err)
 	}
 	if len(d.worktreeWrites) != 2 {

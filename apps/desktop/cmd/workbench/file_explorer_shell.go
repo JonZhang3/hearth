@@ -227,6 +227,7 @@ func containsTool(items []string, s string) bool {
 type worktreeToolbarLayout struct {
 	worktree, focused string
 	visible           int
+	hasMore           bool
 }
 
 // The rail budget excludes the tab slots and the new-tab button.
@@ -283,46 +284,62 @@ func (d *desktop) explorerToggle(ctx *n.Context, budget float32, session *c.Work
 			},
 		}}, actions...)
 	}
-	label, icon := tr.WorktreeShowTools(), "PanelRightOpenIcon"
-	if sidebar.Visible {
-		label, icon = tr.WorktreeHideTools(), "PanelRightCloseIcon"
-	}
-	actions = append(actions, toolbarAction{
-		ContextMenuAction: u.ContextMenuAction{ID: "sidebar-visibility", Label: label, Icon: icon, Disabled: len(sidebar.OpenTools) == 0 && len(sidebar.TabIDs) == 0},
-		run:               func() { d.setWorktreeSidebarVisibility(session.WorktreeID, !sidebar.Visible) },
-	})
-	const padding, gap, buttonWidth = 8, 6, 28
-	visible := len(actions)
-	if float32(2*padding+visible*buttonWidth+(visible-1)*gap) > budget {
-		for visible > 0 && float32(2*padding+buttonWidth+visible*(buttonWidth+gap)) > budget {
-			visible--
-		}
+	const padding, gap, buttonWidth, height = 8, 6, 28, 36
+	const stride = buttonWidth + gap
+	widthFor := func(slots int) int { return 2*padding + slots*stride - gap }
+	// The right Sidebar toggle always has a slot, alongside More if needed.
+	visible, slots := len(actions), len(actions)+1
+	hasMore := float32(widthFor(slots)) > budget
+	if hasMore {
+		visible = max(0, min(len(actions)-1, int((budget-float32(widthFor(2)))/stride)))
+		slots = visible + 2
 	}
 
 	menu := &d.explorer.toolbarMenu
-	row := n.Row(ctx.Key("worktree-toolbar")).PaddingX(padding).Gap(gap).AlignItems(n.Center)
+	row := n.Box(ctx.Key("worktree-toolbar")).Size(float32(widthFor(slots)), height).Shrink(0)
 	state := n.Local(row, "overflow", func() worktreeToolbarLayout { return worktreeToolbarLayout{} })
 	focus := ""
-	if state.worktree != session.WorktreeID || state.visible != visible {
+	if state.worktree != session.WorktreeID || state.visible != visible || state.hasMore != hasMore {
 		menuWasOpen := menu.Open
 		menu.Open = false
 		if state.worktree == session.WorktreeID {
-			for i, action := range actions {
-				if i >= visible && action.ID == state.focused {
+			for _, action := range actions[visible:] {
+				if action.ID == state.focused {
 					focus = "more"
 				}
 			}
 			if menuWasOpen || state.focused == "more" {
 				focus = "more"
-				if visible == len(actions) {
+				if !hasMore {
 					focus = actions[0].ID
 				}
 			}
 		}
 	}
-	state.worktree, state.visible, state.focused = session.WorktreeID, visible, ""
+	*state = worktreeToolbarLayout{worktree: session.WorktreeID, visible: visible, hasMore: hasMore}
+	motion := n.Animation{Duration: t.Tokens.Duration("motion-base"), Ease: n.EaseInOut}
+	reduceMotion := ctx.Preferences().ReduceMotion
+	position := func(button n.Element, slot int, shown bool) {
+		// Pose works in paint-only frames, including live resize. Keeping
+		// the right-relative origin fixed lets a reversal continue in place.
+		button.Absolute().Width(buttonWidth).Top((height - buttonWidth) / 2).
+			IgnoreInput(!shown).AccessHidden(!shown)
+		offset := float32(slot * stride)
+		if reduceMotion {
+			button.Right(padding + offset)
+			if !shown {
+				button.Opacity(0)
+			}
+			return
+		}
+		pose := n.Pose{X: -offset}
+		if !shown {
+			pose.Scale, pose.Fade = .94, 1
+		}
+		button.Right(padding).AnimatePose(pose, motion)
+	}
 	row.Children(func() {
-		for _, action := range actions[:visible] {
+		for i, action := range actions {
 			control := ctx.Key(action.ID)
 			variant, selected := u.ButtonGhost, false
 			if action.Checked != nil {
@@ -331,7 +348,16 @@ func (d *desktop) explorerToggle(ctx *n.Context, budget float32, session *c.Work
 			button := t.Button(control, u.ButtonOptions{
 				Label: action.Label, Variant: variant, Size: "icon-sm", Disabled: action.Disabled, Selected: selected,
 				Children: func() { n.Icon(control, icons.Get(action.Icon, false)).Size(16, 16).AccessHidden(true) },
-			}).Width(buttonWidth)
+			})
+			shown := i < visible
+			slot := 1
+			if shown {
+				slot = slots - i - 1
+			}
+			position(button, slot, shown)
+			if !shown {
+				continue
+			}
 			if action.Checked == nil {
 				button.Radius(u.RadiusLG)
 			}
@@ -340,14 +366,6 @@ func (d *desktop) explorerToggle(ctx *n.Context, budget float32, session *c.Work
 				// The toggle owns the whole click, including the press before its release.
 				if button.PressedInside() {
 					detailsView.detailsTriggerFrame = ctx.Now()
-				}
-			}
-			if action.ID == "sidebar-visibility" {
-				button.Expanded(sidebar.Visible)
-				if !action.Disabled && (button.Hovered() || button.FocusVisible()) {
-					button.Background(t.Tokens.Color("background"))
-				} else {
-					button.TextColor(t.Tokens.Color("muted-foreground"))
 				}
 			}
 			if focus == action.ID {
@@ -378,28 +396,29 @@ func (d *desktop) explorerToggle(ctx *n.Context, budget float32, session *c.Work
 				action.run()
 			}
 		}
-		if visible < len(actions) {
-			control := ctx.Key("more-actions")
-			label := tr.CommonMoreActions()
-			button := t.Button(control, u.ButtonOptions{
-				Label: label, Variant: u.ButtonGhost, Size: "icon-sm", Popup: n.PopupMenu, Expanded: menu.Open,
-				Children: func() { n.Icon(control, icons.Get("MoreHorizontalIcon", false)).Size(16, 16).AccessHidden(true) },
-			}).Width(buttonWidth).Radius(u.RadiusLG)
+		control := ctx.Key("more-actions")
+		label := tr.CommonMoreActions()
+		more := t.Button(control, u.ButtonOptions{
+			Label: label, Variant: u.ButtonGhost, Size: "icon-sm", Popup: n.PopupMenu, Expanded: menu.Open,
+			Children: func() { n.Icon(control, icons.Get("MoreHorizontalIcon", false)).Size(16, 16).AccessHidden(true) },
+		}).Radius(u.RadiusLG)
+		position(more, 1, hasMore)
+		if hasMore {
 			if focus == "more" {
-				button.Focus()
+				more.Focus()
 			}
-			if button.Focused() {
+			if more.Focused() {
 				state.focused = "more"
 			}
 			if !menu.Open {
-				t.TooltipWithOptions(control, button, label, tip)
+				t.TooltipWithOptions(control, more, label, tip)
 			}
 			overflow := make([]u.ContextMenuAction, 0, len(actions)-visible)
 			for _, action := range actions[visible:] {
 				overflow = append(overflow, action.ContextMenuAction)
 			}
 			menu.AlignEnd = true
-			if id := t.ContextMenu(control, menu, button, overflow); id != "" {
+			if id := t.ContextMenu(control, menu, more, overflow); id != "" {
 				for _, action := range actions[visible:] {
 					if action.ID == id && !action.Disabled {
 						action.run()
@@ -409,6 +428,25 @@ func (d *desktop) explorerToggle(ctx *n.Context, budget float32, session *c.Work
 			}
 		}
 
+		toggleContext := ctx.Key("sidebar-visibility")
+		toggleLabel, icon := tr.WorktreeShowTools(), "PanelRightOpenIcon"
+		if sidebar.Visible {
+			toggleLabel, icon = tr.WorktreeHideTools(), "PanelRightCloseIcon"
+		}
+		disabled := len(sidebar.OpenTools) == 0 && len(sidebar.TabIDs) == 0
+		toggle := t.Button(toggleContext, u.ButtonOptions{
+			Label: toggleLabel, Variant: u.ButtonGhost, Size: "icon-sm", Disabled: disabled,
+			Children: func() { n.Icon(toggleContext, icons.Get(icon, false)).Size(16, 16).AccessHidden(true) },
+		}).Radius(u.RadiusLG).Expanded(sidebar.Visible)
+		toggle.Absolute().Width(buttonWidth).Top((height - buttonWidth) / 2).Right(padding)
+		if !disabled && (toggle.Hovered() || toggle.FocusVisible()) {
+			toggle.Background(t.Tokens.Color("background"))
+		} else {
+			toggle.TextColor(t.Tokens.Color("muted-foreground"))
+		}
+		if t.TooltipWithOptions(toggleContext, toggle, toggleLabel, tip).Clicked() {
+			d.setWorktreeSidebarVisibility(session.WorktreeID, !sidebar.Visible)
+		}
 	})
 }
 func (d *desktop) main(ctx *n.Context, widths app.ShellWidths) {
