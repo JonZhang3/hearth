@@ -221,7 +221,7 @@ func (t *Theme) Toaster(ctx *n.Context, store *ToastStore, state *ToasterState, 
 							if detailed {
 								glyph.Margin(max(0, (font*1.5-22)/2), 0, 0, 0)
 							}
-							n.Scroll(ctx).Column().MinWidth(0).MaxHeight(messageLimit).Grow(1).Scrollbars(false).Children(func() { t.toastMessage(ctx, card) })
+							n.Scroll(ctx).Column().MinWidth(0).MaxHeight(messageLimit).Grow(1).Scrollbars(ctx.Preferences().ScrollbarMode != n.ScrollbarDefault).Children(func() { t.toastMessage(ctx, card) })
 							if record.Action != nil {
 								action := t.Button(ctx, ButtonOptions{Label: record.Action.Label, Variant: ButtonSecondary, Size: "sm", Children: func() { n.Text(ctx, record.Action.Label) }}).MaxWidthPercent(30).MinHeight(28).NaturalHeight()
 								keyboardFocused = keyboardFocused || interactive && action.FocusVisible()

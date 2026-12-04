@@ -923,7 +923,7 @@ func (d *desktop) compactSidebarChats(ctx *n.Context, rows []c.WorktreeAgentSumm
 	if len(byKey) == 0 {
 		return
 	}
-	scroll := n.ScrollHorizontal(ctx).FillWidth().Scrollbars(false)
+	scroll := n.ScrollHorizontal(ctx).FillWidth().Scrollbars(ctx.Preferences().ScrollbarMode != n.ScrollbarDefault)
 	if layer != nil {
 		layer.clip = scroll.Bounds()
 	}

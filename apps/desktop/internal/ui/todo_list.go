@@ -170,7 +170,7 @@ func (t *Theme) TodoList(ctx *n.Context, state *TodoListState, items []TodoItem,
 			setOpen(!open)
 		}
 		disclosure = t.AgentDisclosure(ctx, &state.disclosure, open, func() {
-			n.Scroll(ctx).Column().TrackScroll(&state.scroll).Scrollbars(false).FillWidth().MaxHeight(o.MaxHeight).Padding(0, 8, 8, 8).Children(func() {
+			n.Scroll(ctx).Column().TrackScroll(&state.scroll).Scrollbars(ctx.Preferences().ScrollbarMode != n.ScrollbarDefault).FillWidth().MaxHeight(o.MaxHeight).Padding(0, 8, 8, 8).Children(func() {
 				n.Column(ctx).FillWidth().Role(n.RoleList).Children(func() {
 					if len(items) == 0 {
 						n.Text(ctx, o.EmptyLabel).Padding(8, 6).FontSize(t.UIFontSize).TextColor(t.Tokens.Color("muted-foreground"))

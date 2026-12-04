@@ -763,7 +763,7 @@ func (d *desktop) sidebar(ctx *n.Context) {
 				d.createChat()
 			}
 		})
-		scroll := n.Scroll(ctx).Grow(1).MinHeight(0).FillWidth().Scrollbars(false).TrackScroll(&d.sidebarChats.scroll)
+		scroll := n.Scroll(ctx).Grow(1).MinHeight(0).FillWidth().Scrollbars(ctx.Preferences().ScrollbarMode != n.ScrollbarDefault).TrackScroll(&d.sidebarChats.scroll)
 		d.sidebarChats.viewport = scroll.Bounds()
 		d.sidebarChats.beginSidebarFrame()
 		scroll.Children(func() {

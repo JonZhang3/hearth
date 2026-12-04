@@ -40,7 +40,7 @@ func (t *Theme) WorktreeSidebar(c *native.Context, o WorktreeSidebarOptions) {
 				o.OnTasks()
 			}
 		})
-		native.Scroll(c).Key("sidebar-scroll").Grow(1).MinHeight(0).FillWidth().Scrollbars(false).Children(func() {
+		native.Scroll(c).Key("sidebar-scroll").Grow(1).MinHeight(0).FillWidth().Scrollbars(c.Preferences().ScrollbarMode != native.ScrollbarDefault).Children(func() {
 			if o.Pins != nil {
 				o.Pins()
 			}
