@@ -131,6 +131,8 @@ type BrowserRecentEntry struct {
 	FaviconURL *string `json:"faviconUrl,omitempty"`
 }
 type WorktreeBrowserState struct {
+	// ProfileScopeID follows the view's storage through new-chat promotion.
+	ProfileScopeID    string                    `json:"profileScopeId,omitempty"`
 	PendingReferences []BrowserPendingReference `json:"pendingReferences"`
 	RecentEntries     []BrowserRecentEntry      `json:"recentEntries"`
 }

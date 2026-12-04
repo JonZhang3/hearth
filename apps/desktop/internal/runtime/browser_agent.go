@@ -193,9 +193,11 @@ func (s *ChatService) localChatBrowser(ctx context.Context, request c.BrowserAge
 	if err == nil && view != nil {
 		request.ViewID = view.ViewID
 		request.LocalChat = !request.RemoteNetwork
+		request.ProfileScopeID = ""
 		request.SelectedTabID = ""
 		request.Tabs = nil
 		if request.LocalChat {
+			request.ProfileScopeID = view.Browser.ProfileScopeID
 			request.SelectedTabID = selectedChatBrowserTab(view)
 			if request.Tool == "browser_tabs" {
 				for _, item := range view.Tabs {
@@ -273,9 +275,13 @@ func (s *SessionSnapshotStore) browserAgentTab(input c.BrowserAgentTabInput) (*c
 	if err != nil {
 		return nil, err
 	}
+	profile := "private"
+	if input.LocalChat {
+		profile = "default"
+	}
 	tab := &c.BrowserTab{
 		WorktreeTabBase: c.WorktreeTabBase{ID: input.TabID, Kind: "browser", Title: "New Browser", Status: "ready", CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)},
-		WorktreeID:      input.WorktreeID, URL: "about:blank", ProfileID: "private",
+		WorktreeID:      input.WorktreeID, URL: "about:blank", ProfileID: profile,
 		Viewport: c.BrowserViewport{Mode: "fill"}, Zoom: 1, ColorScheme: "system",
 	}
 	next, err := core.InsertWorktreeSidebarTab(current, tab)

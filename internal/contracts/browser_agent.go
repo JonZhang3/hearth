@@ -8,6 +8,8 @@ import (
 // BrowserAgentRequest carries Hearth's resolved caller identity over its private host channel.
 type BrowserAgentRequest struct {
 	Owner, WorktreeID, ViewID string
+	// ProfileScopeID is resolved by Runtime for a local Chat's browser storage.
+	ProfileScopeID string
 	// SelectedTabID identifies the local Chat view's selected Browser tab.
 	SelectedTabID string
 	LocalChat     bool
@@ -37,7 +39,7 @@ type BrowserAgentHost func(context.Context, BrowserAgentRequest) BrowserAgentRes
 
 type BrowserAgentTabInput struct {
 	WorktreeID, ViewID, TabID string
-	Create, Select            bool
+	Create, Select, LocalChat bool
 	Metadata                  *BrowserAgentTabMetadata
 }
 

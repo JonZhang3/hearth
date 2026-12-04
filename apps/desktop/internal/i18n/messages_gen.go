@@ -319,8 +319,23 @@ func (t Translator) BrowserCaptureScreenshot() string {
 func (t Translator) BrowserClearCache() string {
 	return catalog.Format(t.Locale, "browser.clearCache", map[string]any{})
 }
+func (t Translator) BrowserClearChatDataDescription() string {
+	return catalog.Format(t.Locale, "browser.clearChatDataDescription", map[string]any{})
+}
 func (t Translator) BrowserClearCookies() string {
 	return catalog.Format(t.Locale, "browser.clearCookies", map[string]any{})
+}
+func (t Translator) BrowserClearData() string {
+	return catalog.Format(t.Locale, "browser.clearData", map[string]any{})
+}
+func (t Translator) BrowserClearDataFailed() string {
+	return catalog.Format(t.Locale, "browser.clearDataFailed", map[string]any{})
+}
+func (t Translator) BrowserClearFilesOnExit() string {
+	return catalog.Format(t.Locale, "browser.clearFilesOnExit", map[string]any{})
+}
+func (t Translator) BrowserClearSharedDataDescription() string {
+	return catalog.Format(t.Locale, "browser.clearSharedDataDescription", map[string]any{})
 }
 func (t Translator) BrowserCloseFloatingPreview() string {
 	return catalog.Format(t.Locale, "browser.closeFloatingPreview", map[string]any{})
@@ -339,6 +354,24 @@ func (t Translator) BrowserContextPasteMatchStyle() string {
 }
 func (t Translator) BrowserContextPrint() string {
 	return catalog.Format(t.Locale, "browser.contextPrint", map[string]any{})
+}
+func (t Translator) BrowserCookiePerChat() string {
+	return catalog.Format(t.Locale, "browser.cookiePerChat", map[string]any{})
+}
+func (t Translator) BrowserCookiePerChatDescription() string {
+	return catalog.Format(t.Locale, "browser.cookiePerChatDescription", map[string]any{})
+}
+func (t Translator) BrowserCookieShared() string {
+	return catalog.Format(t.Locale, "browser.cookieShared", map[string]any{})
+}
+func (t Translator) BrowserCookieSharedDescription() string {
+	return catalog.Format(t.Locale, "browser.cookieSharedDescription", map[string]any{})
+}
+func (t Translator) BrowserCookieUntilExit() string {
+	return catalog.Format(t.Locale, "browser.cookieUntilExit", map[string]any{})
+}
+func (t Translator) BrowserCookieUntilExitDescription() string {
+	return catalog.Format(t.Locale, "browser.cookieUntilExitDescription", map[string]any{})
 }
 func (t Translator) BrowserCopyAllAnnotations() string {
 	return catalog.Format(t.Locale, "browser.copyAllAnnotations", map[string]any{})
@@ -384,6 +417,9 @@ func (t Translator) BrowserHardReload() string {
 }
 func (t Translator) BrowserHideDeviceToolbar() string {
 	return catalog.Format(t.Locale, "browser.hideDeviceToolbar", map[string]any{})
+}
+func (t Translator) BrowserKeepCookies() string {
+	return catalog.Format(t.Locale, "browser.keepCookies", map[string]any{})
 }
 func (t Translator) BrowserLight() string {
 	return catalog.Format(t.Locale, "browser.light", map[string]any{})
@@ -438,21 +474,6 @@ func (t Translator) BrowserPreviewFit() string {
 }
 func (t Translator) BrowserPreviewScale(scale string) string {
 	return catalog.Format(t.Locale, "browser.previewScale", map[string]any{"scale": scale})
-}
-func (t Translator) BrowserProfile() string {
-	return catalog.Format(t.Locale, "browser.profile", map[string]any{})
-}
-func (t Translator) BrowserProfileCurrent(profile string) string {
-	return catalog.Format(t.Locale, "browser.profileCurrent", map[string]any{"profile": profile})
-}
-func (t Translator) BrowserProfileDefault() string {
-	return catalog.Format(t.Locale, "browser.profileDefault", map[string]any{})
-}
-func (t Translator) BrowserProfilePrivate() string {
-	return catalog.Format(t.Locale, "browser.profilePrivate", map[string]any{})
-}
-func (t Translator) BrowserProfileWorktree() string {
-	return catalog.Format(t.Locale, "browser.profileWorktree", map[string]any{})
 }
 func (t Translator) BrowserRecentlyUsed() string {
 	return catalog.Format(t.Locale, "browser.recentlyUsed", map[string]any{})

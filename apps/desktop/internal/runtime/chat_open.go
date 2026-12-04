@@ -119,6 +119,7 @@ func (service *ChatService) openChatSnapshotLocked(input c.ChatTabOpenInput, sna
 	var next *c.WorktreeSession
 	if active.IsBlankView() && landing == input.ThreadID {
 		next = active
+		// The browser profile belongs to this view even when its routing ID changes.
 		next.ViewID = input.ThreadID
 		sessions.forgetViewsLocked([]string{input.WorktreeID}, false)
 	} else if next, err = sessions.newViewLocked(input.WorktreeID, input.ThreadID); err != nil {

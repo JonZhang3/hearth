@@ -174,7 +174,7 @@ func (d *desktop) callBrowserAgent(ctx context.Context, req c.BrowserAgentReques
 	defer mygo.RunOnMain(func() { lease.busy = false })
 	create, err := browserOnMain(ctx, func() (c.BrowserAgentTabInput, error) {
 		return c.BrowserAgentTabInput{WorktreeID: req.WorktreeID, ViewID: req.ViewID, TabID: lease.key.tab,
-			Create: createTab, Select: createTab && d.browserAgentViewPresented(lease)}, nil
+			Create: createTab, Select: createTab && d.browserAgentViewPresented(lease), LocalChat: req.LocalChat && !req.RemoteNetwork}, nil
 	})
 	if err != nil {
 		return c.BrowserAgentResult{Error: err.Error()}
@@ -248,6 +248,9 @@ func (d *desktop) executeBrowserAgent(ctx context.Context, lease *browserAgentLe
 			return false, errors.New("Browser page is unavailable")
 		}
 		page := d.browserView(tab)
+		if req.LocalChat && !req.RemoteNetwork {
+			page.profileScopeID = req.ProfileScopeID
+		}
 		if lease.generation != 0 && lease.generation != int(page.generation) {
 			return false, errors.New("Browser page was replaced")
 		}

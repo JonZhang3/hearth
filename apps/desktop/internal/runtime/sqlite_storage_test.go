@@ -1792,6 +1792,81 @@ func TestLandingChatIsReusedUntilItsFirstMessage(t *testing.T) {
 	}
 }
 
+func TestLandingBrowserProfileFollowsTheChat(t *testing.T) {
+	t.Parallel()
+	storage, _ := sqliteFixture(t)
+	const worktree = "worktree"
+	seedSQLiteWorktrees(t, storage, worktree)
+	sessions, err := NewSessionSnapshotStore(storage, func(err error) { t.Error(err) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sessions.Close()
+	events, _ := NewRuntimeEventBus("browser-profile")
+	defer events.Close()
+	service := NewChatService(storage, sessions, events, nil, NewWorktreeResources())
+	defer service.Close()
+
+	landing, err := service.CreateTab(c.ChatTabCreateInput{WorktreeID: worktree, Landing: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	blank, err := sessions.GetActiveView(worktree)
+	if err != nil {
+		t.Fatal(err)
+	}
+	browser := &c.BrowserTab{
+		WorktreeTabBase: c.WorktreeTabBase{ID: "before", Kind: "browser", Title: "Example", Status: "ready", CreatedAt: chatNow()},
+		WorktreeID:      worktree, ProfileID: "default", URL: "https://example.test/", Zoom: 1,
+		Viewport: c.BrowserViewport{Mode: "fill"}, ColorScheme: "system",
+	}
+	blank, err = core.InsertWorktreeSidebarTab(blank, browser)
+	if err != nil {
+		t.Fatal(err)
+	}
+	blank, err = sessions.UpdateWorktree(blank)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scope := blank.Browser.ProfileScopeID
+	thread := landing.Snapshot.Thread.ID
+	sqliteExec(t, storage, `UPDATE chat_threads SET snapshot_json=json_set(snapshot_json,'$.messageCount',1) WHERE thread_id=?`, thread)
+	promoted, err := service.OpenTab(c.ChatTabOpenInput{
+		WorktreeID: worktree, ThreadID: thread, TabID: "chat", TargetGroupID: blank.FocusedGroupID, OpenMode: "pinned",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	view := promoted.WorktreeSession
+	if scope == "" || view.ViewID == blank.ViewID || view.Browser.ProfileScopeID != scope || !slices.Contains(view.Sidebar.TabIDs, browser.ID) {
+		t.Fatal("the Browser Tab or its cookie profile was lost when the new-chat view became a Chat")
+	}
+	service.AttachBrowserHost(func(_ context.Context, req c.BrowserAgentRequest) c.BrowserAgentResult {
+		if req.ViewID != thread || req.ProfileScopeID != scope {
+			t.Fatalf("a new Browser Tab opened by the Chat Agent would use a different profile: %+v", req)
+		}
+		return c.BrowserAgentResult{Text: "dispatched"}
+	})
+	result := service.localChatBrowser(t.Context(), c.BrowserAgentRequest{Owner: thread, WorktreeID: worktree, Tool: "browser_open"})
+	if result.Text != "dispatched" {
+		t.Fatalf("the promoted Chat could not open a browser tab: %+v", result)
+	}
+	if _, err := sessions.UpdateWorktree(blank); err == nil {
+		t.Fatal("a late blank-view write could make the promoted Chat share its cookie profile")
+	}
+	fresh, err := sessions.ActivateView(worktree, worktree)
+	if err != nil || fresh.Browser.ProfileScopeID == "" || fresh.Browser.ProfileScopeID == scope {
+		t.Fatalf("the next blank view did not receive a separate cookie profile: %v", err)
+	}
+	if err := sessions.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := storage.GetWorktreeSession(thread)
+	if err != nil || reopened == nil || reopened.Browser.ProfileScopeID != scope {
+		t.Fatalf("reopening the Chat would use a different cookie profile: %v", err)
+	}
+}
+
 // Pruning must preserve messages, child executions, archive/active ownership and
 // open Chat/Simulator views even if a stale messageCount says the thread is empty.
 func TestSQLitePruningPreservesEveryLiveOrDurableOwner(t *testing.T) {

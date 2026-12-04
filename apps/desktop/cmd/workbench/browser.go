@@ -69,25 +69,29 @@ type browserEvent struct {
 }
 
 type browserWorktree struct {
-	edit             *annotationEditRequest
-	agents           map[string]*browserAgentLease
-	agentUse         uint64
-	uploadPickerOpen bool
-	diagnostics      browserAgentDiagnosticQueue
-	agentReplies     map[int]chan b.Event
-	agentCall        int
-	startupError     error
-	engine           b.Engine
-	root             string
-	available        bool
-	pages            map[browserKey]*browserPage
-	closingTabs      map[browserKey]bool
-	events           []browserEvent
-	generation       uint64
-	preparing        bool
-	quitRequested    bool
-	closing          bool
-	redrawPending    bool
+	edit              *annotationEditRequest
+	agents            map[string]*browserAgentLease
+	agentUse          uint64
+	uploadPickerOpen  bool
+	diagnostics       browserAgentDiagnosticQueue
+	agentReplies      map[int]chan b.Event
+	agentCall         int
+	startupError      error
+	engine            b.Engine
+	root              string
+	profileRoot       string
+	profileVersions   map[string]string
+	temporaryVersions map[string]string
+	clearData         browserClearDataState
+	available         bool
+	pages             map[browserKey]*browserPage
+	closingTabs       map[browserKey]bool
+	events            []browserEvent
+	generation        uint64
+	preparing         bool
+	quitRequested     bool
+	closing           bool
+	redrawPending     bool
 }
 
 func (browser *browserWorktree) canOpenLinks() bool {
@@ -111,6 +115,7 @@ type browserPage struct {
 	visible                                     bool
 	icon                                        n.ImageSource
 	tab                                         c.BrowserTab
+	profileScopeID, storageProfile              string
 	page                                        *b.Page
 	generation                                  uint64
 	address, pendingAddress, blankAddress       string
@@ -183,17 +188,6 @@ func (d *desktop) openBrowserGuest(key browserKey, page *browserPage, address st
 	if d.quitRequest != nil || d.browser.guestStartupBlocked() || d.browser.closingTabs[key] || page.page != nil || (address == blankBrowserPage && (d.browser.edit == nil || d.browser.edit.tab != key.tab)) || !validBrowserURL(address) {
 		return
 	}
-	profile := page.tab.ProfileID
-	switch profile {
-	case "worktree":
-		profile = fmt.Sprintf("worktree-%x", sha256.Sum256([]byte(key.worktree)))
-	case "private":
-		profile = privateBrowserProfile(key)
-	case "default":
-	default:
-		page.failed = true
-		return
-	}
 	if errors.Is(d.browser.startupError, b.ErrRestartRequired) {
 		d.failBrowserStart(page, address)
 		return
@@ -204,9 +198,7 @@ func (d *desktop) openBrowserGuest(key browserKey, page *browserPage, address st
 		d.prepareBrowserEngine()
 		return
 	}
-	if page.remoteProxy != nil {
-		profile = page.remoteProxy.Profile()
-	}
+	profile := d.browserStorageProfile(key, page)
 	generation := page.generation
 	guestURL := address
 	if page.agentStarting {
@@ -245,6 +237,7 @@ func (d *desktop) openBrowserGuest(key browserKey, page *browserPage, address st
 	}
 	page.failed = false
 	page.page = guest
+	page.storageProfile = profile
 	if !page.visible {
 		guest.Send(b.Visible, "", 0)
 	}
@@ -259,7 +252,19 @@ func (d *desktop) prepareBrowserEngine() {
 	root := d.browser.root
 	go func() {
 		preparedRoot, err := b.PrepareDataRoot(root)
+		var versions map[string]string
+		if err == nil {
+			versions, err = b.ReadProfileVersions(preparedRoot)
+		}
+		if err == nil {
+			if purgeErr := b.PurgeRetiredProfiles(preparedRoot, versions); purgeErr != nil {
+				log.Printf("Remove retired browser profiles: %v", purgeErr)
+			}
+		}
 		mygo.RunOnMain(func() {
+			if err == nil {
+				d.browser.profileRoot, d.browser.profileVersions = preparedRoot, versions
+			}
 			d.finishBrowserPreparation(preparedRoot, err, func(root string) (b.Engine, error) {
 				return b.StartWithLanguage(root, d.browserLanguage())
 			})
@@ -343,6 +348,7 @@ func (d *desktop) closeBrowserGuest(page *browserPage) {
 	d.browser.generation++
 	page.generation = d.browser.generation
 	page.rendererFrames = nil
+	page.storageProfile = ""
 	page.device.resetGuest()
 	if page.page != nil {
 		page.page.Close()
@@ -895,6 +901,9 @@ func (d *desktop) browserContent(ctx *n.Context, tab *c.BrowserTab) {
 		return
 	}
 	page := d.browserView(tab)
+	if session := d.presentedWorktreeSession(); session != nil && session.WorktreeID == tab.WorktreeID {
+		page.profileScopeID = session.Browser.ProfileScopeID
+	}
 	key := browserKey{tab.WorktreeID, tab.ID}
 	active := d.browserActive(key)
 	if address := page.guestAddress(); active && address != "" {
@@ -1093,8 +1102,6 @@ func (d *desktop) browserMenu(ctx *n.Context, page *browserPage) {
 	if trigger.Clicked() && page.page != nil {
 		page.page.RestoreHostFocus()
 	}
-	defaultProfile, worktreeProfile := page.tab.ProfileID == "default", page.tab.ProfileID == "worktree"
-	privateProfile := page.tab.ProfileID == "private"
 	deviceLabel := tr.BrowserShowDeviceToolbar()
 	if page.tab.Viewport.Mode == browserDeviceMode {
 		deviceLabel = tr.BrowserHideDeviceToolbar()
@@ -1114,12 +1121,8 @@ func (d *desktop) browserMenu(ctx *n.Context, page *browserPage) {
 			},
 			InlineTrailing: &u.ContextMenuAction{ID: "zoom-reset", Label: tr.BrowserResetZoom(), Icon: "ReloadIcon", Disabled: page.tab.Zoom == 1},
 		},
-		{}, {ID: "profile", Label: tr.BrowserProfile(), Icon: "UserCircleIcon", Children: []u.ContextMenuAction{
-			{ID: "default", Label: tr.BrowserProfileDefault(), Checked: &defaultProfile},
-			{ID: "worktree", Label: tr.BrowserProfileWorktree(), Checked: &worktreeProfile},
-			{ID: "private", Label: tr.BrowserProfilePrivate(), Checked: &privateProfile},
-		}},
 	}
+	actions = append(actions, d.browserCookieActions(page)...)
 	if s := page.annotation; s != nil {
 		view := d.annotationOwner(s, false)
 		actions = append(actions, u.ContextMenuAction{}, u.ContextMenuAction{ID: "annotation-send", Label: tr.AnnotationSend(), Icon: "SentIcon", Disabled: s.busy || view == nil || composerSubmitBlocked(view)})
@@ -1143,34 +1146,11 @@ func (d *desktop) browserMenu(ctx *n.Context, page *browserPage) {
 		d.browserZoom(page, page.tab.Zoom-.1)
 	case "zoom-reset":
 		d.browserZoom(page, 1)
-	case "default", "worktree", "private":
-		d.switchBrowserProfile(page, action)
+	case "shared", "until-exit", "per-chat":
+		d.setBrowserCookiePolicy(action)
+	case "clear-browsing-data":
+		d.openBrowserClearData(page)
 	}
-}
-
-func (d *desktop) switchBrowserProfile(page *browserPage, profile string) {
-	if page.tab.ProfileID == profile {
-		return
-	}
-	if page.pendingAddress != "" && !validBrowserURL(page.pendingAddress) {
-		page.pendingAddress = ""
-	}
-	address := page.displayedAddress()
-	if page.remoteGuest {
-		address = ""
-	}
-	d.closeBrowserGuest(page)
-	page.tab.ProfileID = profile
-	page.loading, page.back, page.forward = false, false, false
-	page.failed = address != "" && !validBrowserURL(address)
-	if page.pendingAddress == blankBrowserPage {
-		page.pendingAddress = ""
-		d.saveBrowserAddressWithoutGuest(page, blankBrowserPage)
-	}
-	if !page.failed && address != "" {
-		d.openBrowserGuest(browserKey{page.tab.WorktreeID, page.tab.ID}, page, address)
-	}
-	d.saveBrowserSoon(page)
 }
 
 func (page *browserPage) closeFind() {

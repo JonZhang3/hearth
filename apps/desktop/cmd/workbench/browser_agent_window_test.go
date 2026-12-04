@@ -78,6 +78,9 @@ func verifyBrowserAgentWindow() error {
 	mux.HandleFunc("/front", func(w http.ResponseWriter, _ *http.Request) {
 		fmt.Fprint(w, `<!doctype html><title>Front page</title><h1>Keep this tab in front</h1>`)
 	})
+	mux.HandleFunc("/storage", func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, `<!doctype html><title>Profile verification</title>`)
+	})
 	mux.HandleFunc("/attachment", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Disposition", `attachment; filename="fixture.txt"`)
 		fmt.Fprint(w, "Hearth download")
@@ -124,6 +127,7 @@ func verifyBrowserAgentWindow() error {
 		return err
 	}
 	d := &desktop{client: client, data: model, theme: u.NewTheme(false, nil)}
+	d.preferences = app.OpenPreferences(filepath.Join(root, "preferences.json"), nil)
 	var engine b.Engine
 	outcome := make(chan error, 1)
 	finished := false
@@ -141,6 +145,7 @@ func verifyBrowserAgentWindow() error {
 			return
 		}
 		d.mountBrowser(browsers)
+		d.browser.profileRoot = browsers
 		d.browser.engine = engine
 		d.window = mygo.NewWindow(mygo.WindowOptions{Title: "Hearth Browser Agent verification", Width: 900, Height: 740,
 			Content: n.View(func(ctx *n.Context) {
@@ -168,6 +173,9 @@ func verifyBrowserAgentWindow() error {
 		d.window.Show()
 		go func() {
 			result := checkBrowserAgentWindow(ctx, d, model.Session.WorktreeID, model.Session.ViewID, root, site.URL)
+			if result == nil {
+				result = checkBrowserCookiePolicies(ctx, d, model.Session, site.URL+"/storage")
+			}
 			mygo.RunOnMain(func() {
 				finished = true
 				if result == nil {
@@ -438,6 +446,13 @@ func checkBrowserAgentWindow(ctx context.Context, d *desktop, worktree, view, ro
 	if err := json.Unmarshal([]byte(next.Text), &opened); err != nil || opened.ID == "" || opened.ID == "front" {
 		return errors.New("browser_open new did not create a tab")
 	}
+	usesShared, err := browserOnMain(ctx, func() (bool, error) {
+		page := d.browser.pages[browserKey{worktree, opened.ID}]
+		return page != nil && page.storageProfile == "default", nil
+	})
+	if err != nil || !usesShared {
+		return errors.New("a new local Chat Agent tab did not use the shared profile")
+	}
 	for _, action := range []string{"navigate", "back", "forward", "reload"} {
 		args := map[string]any{"action": action, "tab_id": opened.ID}
 		if action == "navigate" {
@@ -492,6 +507,126 @@ func checkBrowserAgentWindow(ctx context.Context, d *desktop, worktree, view, ro
 	}
 	if _, err := call("browser_click", map[string]any{"ref": reloaded["Keep this tab in front"]}); err == nil {
 		return errors.New("a ref survived closing its tab")
+	}
+	return nil
+}
+
+// Cookies and site storage must follow the selected Chat scope on real guests.
+func checkBrowserCookiePolicies(ctx context.Context, d *desktop, blank *c.WorktreeSession, address string) error {
+	worktree := blank.WorktreeID
+	keys := []browserKey{{worktree, "cookie-first"}, {worktree, "cookie-sibling"}, {worktree, "cookie-other-chat"}}
+	_, err := browserOnMain(ctx, func() (bool, error) {
+		for i, key := range keys {
+			owner := blank.Browser.ProfileScopeID
+			if i == 2 {
+				owner += "-other"
+			}
+			tab := &c.BrowserTab{WorktreeTabBase: c.WorktreeTabBase{ID: key.tab}, WorktreeID: worktree, ProfileID: "default", URL: address, Zoom: 1}
+			page := d.browserView(tab)
+			page.profileScopeID = owner
+			d.openBrowserGuest(key, page, address)
+		}
+		return true, nil
+	})
+	if err != nil {
+		return err
+	}
+	evaluate := func(key browserKey, expression string) (string, error) {
+		step, cancel := context.WithTimeout(ctx, 6*time.Second)
+		defer cancel()
+		var response struct {
+			Result struct{ Value string }
+		}
+		err := browserPoll(step, func() bool {
+			response.Result.Value = ""
+			return d.pageCDP(step, 0, "Runtime.evaluate", map[string]any{
+				"expression":    "location.href === " + fmt.Sprintf("%q", address) + " && (" + expression + ")",
+				"returnByValue": true,
+			}, &response, func() (*browserPage, error) {
+				page := d.browser.pages[key]
+				if d.browser.clearData.busy || page == nil || page.page == nil {
+					return nil, errors.New("browser profile is switching")
+				}
+				return page, nil
+			}) == nil && response.Result.Value != ""
+		})
+		return response.Result.Value, err
+	}
+	read := "document.cookie + '|' + (localStorage.getItem('fixture') || '')"
+	set := "(document.cookie = 'fixture=present; Max-Age=600', localStorage.setItem('fixture', 'present'), 'done')"
+	for _, policy := range []app.BrowserCookiePolicy{app.BrowserCookiesShared, app.BrowserCookiesPerChat, app.BrowserCookiesUntilExit} {
+		_, err := browserOnMain(ctx, func() (bool, error) {
+			d.setBrowserCookiePolicy(string(policy))
+			return true, nil
+		})
+		if err != nil {
+			return err
+		}
+		if _, err := evaluate(keys[0], set); err != nil {
+			return fmt.Errorf("set storage under %s: %w", policy, err)
+		}
+		if policy == app.BrowserCookiesPerChat {
+			landing, err := d.client.CreateChatTab(ctx, c.ChatTabCreateInput{WorktreeID: worktree, Landing: true})
+			if err != nil {
+				return err
+			}
+			thread := landing.Snapshot.Thread.ID
+			promoted, err := d.client.OpenChatTab(ctx, c.ChatTabOpenInput{
+				WorktreeID: worktree, ThreadID: thread, TabID: "promoted-chat", TargetGroupID: blank.FocusedGroupID, OpenMode: "pinned",
+			})
+			if err != nil {
+				return err
+			}
+			view := promoted.WorktreeSession
+			arguments, _ := json.Marshal(map[string]string{"action": "new", "url": address})
+			reply := d.callBrowserAgent(ctx, c.BrowserAgentRequest{
+				Tool: "browser_open", Arguments: arguments, WorktreeID: worktree, Owner: thread,
+				ViewID: view.ViewID, ProfileScopeID: view.Browser.ProfileScopeID, LocalChat: true,
+			})
+			var opened struct {
+				TabID string `json:"tab_id"`
+			}
+			if err := json.Unmarshal([]byte(reply.Text), &opened); reply.Error != "" || err != nil || opened.TabID == "" {
+				return fmt.Errorf("the promoted Chat could not open a Browser Tab: %s %v", reply.Error, err)
+			}
+			if value, err := evaluate(browserKey{worktree, opened.TabID}, read); err != nil || value != "fixture=present|present" {
+				return fmt.Errorf("the new Browser Tab did not use the pre-Chat Cookie and site storage: %q %v", value, err)
+			}
+		}
+		for i, key := range keys {
+			want := "fixture=present|present"
+			if i == 2 && policy != app.BrowserCookiesShared {
+				want = "|"
+			}
+			if value, err := evaluate(key, read); err != nil || value != want {
+				return fmt.Errorf("profile %s, tab %s: got %q, want %q, error %v", policy, key.tab, value, want, err)
+			}
+		}
+		if policy != app.BrowserCookiesShared {
+			if _, err := evaluate(keys[2], set); err != nil {
+				return fmt.Errorf("set storage in the other Chat under %s: %w", policy, err)
+			}
+		}
+		_, err = browserOnMain(ctx, func() (bool, error) {
+			d.openBrowserClearData(d.browser.pages[keys[0]])
+			d.clearBrowserData()
+			return true, nil
+		})
+		if err != nil {
+			return err
+		}
+		for _, key := range keys[:2] {
+			if value, err := evaluate(key, read); err != nil || value != "|" {
+				return fmt.Errorf("cleared profile %s had storage %q: %v", policy, value, err)
+			}
+		}
+		other := "|"
+		if policy != app.BrowserCookiesShared {
+			other = "fixture=present|present"
+		}
+		if value, err := evaluate(keys[2], read); err != nil || value != other {
+			return fmt.Errorf("clearing %s changed the other Chat to %q, want %q: %v", policy, value, other, err)
+		}
 	}
 	return nil
 }

@@ -761,6 +761,17 @@ func (s *SessionSnapshotStore) updateLocked(session *c.WorktreeSession) (*c.Work
 	if stored != nil && stored.WorktreeID != session.WorktreeID {
 		return nil, &c.RuntimeError{Code: "WORKTREE_VIEW_NOT_FOUND", Message: "This view belongs to another Worktree."}
 	}
+	if session.IsBlankView() && session.Browser.ProfileScopeID != "" {
+		for _, id := range s.worktreeViews[session.WorktreeID] {
+			other := s.views[id]
+			if other != nil && id != session.ViewID && other.Browser.ProfileScopeID == session.Browser.ProfileScopeID {
+				return nil, &c.RuntimeError{Code: "WORKTREE_VIEW_NOT_FOUND", Message: "This new-chat view already became a Chat."}
+			}
+		}
+	}
+	if stored != nil && stored.Browser.ProfileScopeID != "" {
+		session.Browser.ProfileScopeID = stored.Browser.ProfileScopeID
+	}
 	// A late write to a blank view that became its first Chat's view carries
 	// that Chat's Terminals; the recreated page leaves them where they went.
 	if stored == nil {

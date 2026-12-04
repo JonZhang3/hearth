@@ -115,6 +115,9 @@ func parseWorktreeBrowser(data []byte) (WorktreeBrowserState, error) {
 	o := readSchemaObject(data)
 	o.defaultValue("recentEntries", `[]`)
 	b := WorktreeBrowserState{PendingReferences: []BrowserPendingReference{}, RecentEntries: []BrowserRecentEntry{}}
+	if _, present := o.fields["profileScopeId"]; present {
+		b.ProfileScopeID = o.uuid("profileScopeId")
+	}
 	for i, raw := range o.array("pendingReferences", 0, 20) {
 		r := readSchemaObject(raw)
 		entry := BrowserPendingReference{ID: r.text("id", 1, -1), URL: r.text("url", 0, 16384), Selector: r.text("selector", 1, 4096), TagName: r.text("tagName", 1, 128), Text: r.text("text", 0, 2000), CreatedAt: r.dateTime("createdAt")}

@@ -57,7 +57,7 @@ func CreateWorktreeView(worktreeID, viewID string, sidebarWidth int) (*c.Worktre
 		sidebarWidth = DefaultWorktreeSidebarWidth
 	}
 	s := &c.WorktreeSession{SchemaVersion: 1, WorktreeID: worktreeID, ViewID: viewID, Tabs: []c.WorktreeTab{}, TabGroups: []c.WorktreeTabGroup{{ID: root, TabIDs: []string{}}}, MainLayout: c.WorktreeTabGroupLayoutNode{Kind: "leaf", GroupID: root}, FocusedGroupID: root,
-		Browser: c.WorktreeBrowserState{PendingReferences: []c.BrowserPendingReference{}, RecentEntries: []c.BrowserRecentEntry{}},
+		Browser: c.WorktreeBrowserState{ProfileScopeID: uuid.NewString(), PendingReferences: []c.BrowserPendingReference{}, RecentEntries: []c.BrowserRecentEntry{}},
 		Sidebar: c.WorktreeSidebarState{Width: sidebarWidth, OpenTools: []string{}, ItemOrder: []string{}, TabIDs: []string{}, ExplorerExpanded: []string{}, SourceControl: c.WorktreeSourceControlState{ViewMode: "tree", HistoryViewMode: "tree", CollapsedSections: []string{"commits", "branches", "remotes"}, CollapsedChangeAreas: []string{}, HistoryFollowComparison: true, HistoryRefFilter: c.SourceControlHistoryRefFilter{Mode: "auto"}, CollapsedBranchPaths: []string{}}}}
 	return finishWorktree(s)
 }

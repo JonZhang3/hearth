@@ -3,6 +3,8 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/JonZhang3/hearth/apps/desktop/internal/app"
@@ -64,8 +66,8 @@ func browserStartupFixture(t *testing.T) (*desktop, *browserPage, browserKey) {
 	return d, page, key
 }
 
-func TestBrowserCloseReleasesPrivateStorageAfterProfileSwitch(t *testing.T) {
-	for _, profile := range []string{"default", "worktree"} {
+func TestBrowserCloseReleasesOnlyItsPrivateStorage(t *testing.T) {
+	for _, profile := range []string{"default", "private"} {
 		t.Run(profile, func(t *testing.T) {
 			d, page, key := browserStartupFixture(t)
 			page.tab.ProfileID = profile
@@ -78,7 +80,7 @@ func TestBrowserCloseReleasesPrivateStorageAfterProfileSwitch(t *testing.T) {
 			after.Tabs = nil
 			d.releaseClosedBrowsers(before, &after)
 			if _, exists := engine.privateStorage[closed]; exists {
-				t.Fatal("closing the switched tab left its private site data accessible")
+				t.Fatal("closing the tab left its private site data accessible")
 			}
 			if engine.privateStorage[other] != "keep" || d.browser.pages[key] != nil {
 				t.Fatal("closing a Browser tab did not isolate private storage cleanup")
@@ -455,13 +457,15 @@ func TestBrowserCloseRequestSuppressesStartupUntilWorktreeWriteSettles(t *testin
 
 func TestBrowserProfileSwitchRecoversLastValidAddressAndPreservesBlank(t *testing.T) {
 	t.Run("invalid address", func(t *testing.T) {
-		d, page, key := browserStartupFixture(t)
+		d, page, _ := browserStartupFixture(t)
 		want := page.tab.URL
 		d.navigateBrowser(page, "https://")
 		engine := &testBrowserEngine{}
 		d.browser.engine = engine
-		d.switchBrowserProfile(page, "private")
-		if engine.openedURL != want || engine.openedProfile != privateBrowserProfile(key) || page.displayedAddress() != want {
+		page.storageProfile, page.profileScopeID = "default", "chat"
+		d.preferences = app.OpenPreferences(filepath.Join(t.TempDir(), "preferences.json"), nil)
+		d.setBrowserCookiePolicy(string(app.BrowserCookiesUntilExit))
+		if engine.openedURL != want || !strings.HasPrefix(engine.openedProfile, "private-chat-") || page.displayedAddress() != want {
 			t.Fatalf("the private guest did not get the last valid destination: %q", engine.openedURL)
 		}
 	})
@@ -471,7 +475,9 @@ func TestBrowserProfileSwitchRecoversLastValidAddressAndPreservesBlank(t *testin
 		page.pendingAddress = blankBrowserPage
 		engine := &testBrowserEngine{}
 		d.browser.engine = engine
-		d.switchBrowserProfile(page, "worktree")
+		page.storageProfile, page.profileScopeID = "default", "chat"
+		d.preferences = app.OpenPreferences(filepath.Join(t.TempDir(), "preferences.json"), nil)
+		d.setBrowserCookiePolicy(string(app.BrowserCookiesPerChat))
 		if page.tab.URL != blankBrowserPage || page.displayedAddress() != "" || engine.openedURL != "" {
 			t.Fatal("switching profiles restored a webpage the user cleared")
 		}

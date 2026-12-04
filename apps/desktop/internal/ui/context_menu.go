@@ -9,6 +9,9 @@ import (
 // Empty IDs without icon actions separate groups without becoming keyboard stops.
 type ContextMenuAction struct {
 	ID, Label, Icon, Hint string
+	Description           string
+	// Value is the current setting shown on the trailing side of a menu item.
+	Value                 string
 	HintKeys              []string
 	Checked               *bool
 	Children              []ContextMenuAction
@@ -106,6 +109,13 @@ func (t *Theme) contextMenuContentWidth(c *n.Context, actions []ContextMenuActio
 			hint, _ := c.MeasureText(10000, n.Span{Text: action.Hint, Font: t.UIFont, Size: size, Weight: 400})
 			rowWidth += hint + 16
 		}
+		if action.Value != "" {
+			value, _ := c.MeasureText(10000, n.Span{Text: action.Value, Font: t.UIFont, Size: size, Weight: 400})
+			rowWidth += value + 10
+		}
+		if len(action.Children) > 0 {
+			rowWidth += 22
+		}
 		for _, key := range action.HintKeys {
 			hint, _ := c.MeasureText(10000, n.Span{Text: key, Font: t.UIFont, Size: t.UIFontSize - 2, Weight: 500})
 			rowWidth += max(20, hint+10) + 4
@@ -117,8 +127,16 @@ func (t *Theme) contextMenuContentWidth(c *n.Context, actions []ContextMenuActio
 }
 
 func (t *Theme) contextItem(c *n.Context, item n.Element, action ContextMenuAction) {
-	item.Cursor(t.ActionCursor(action.Disabled)).Label(action.Label).FillWidth().MinHeight(0).Padding(8, 10).Gap(10).Radius(RadiusLG).Row().AlignItems(n.Center).Justify(n.Start).FontSize(t.SmallFontSize()).LineHeight(1.5).FontWeight(400).Disabled(action.Disabled).DimDisabled(false)
-	if action.Hint != "" {
+	submenu := len(action.Children) > 0
+	label := action.Label
+	if action.Value != "" {
+		label += ", " + action.Value
+	}
+	if action.Description != "" {
+		label += ". " + action.Description
+	}
+	item.Cursor(t.ActionCursor(action.Disabled)).Label(label).FillWidth().MinHeight(0).Padding(8, 10).Gap(10).Radius(RadiusLG).Row().AlignItems(n.Center).Justify(n.Start).FontSize(t.SmallFontSize()).LineHeight(1.5).FontWeight(400).Disabled(action.Disabled).DimDisabled(false)
+	if action.Hint != "" && !submenu {
 		item.Padding(8, 32, 8, 10)
 	}
 	if action.Disabled {
@@ -156,7 +174,14 @@ func (t *Theme) contextItem(c *n.Context, item n.Element, action ContextMenuActi
 		} else if action.Checked == nil {
 			n.Box(c).Size(16, 16).Shrink(0)
 		}
-		n.Text(c, action.Label).Grow(1).MinWidth(0).SingleLine().FontSize(t.SmallFontSize()).FontWeight(400)
+		if action.Description == "" {
+			n.Text(c, action.Label).Grow(1).MinWidth(0).SingleLine().FontSize(t.SmallFontSize()).FontWeight(400)
+		} else {
+			n.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+				n.Text(c, action.Label).FontSize(t.SmallFontSize()).FontWeight(400)
+				n.Text(c, action.Description).FontSize(t.SmallFontSize()).TextColor(t.Tokens.Color("muted-foreground"))
+			})
+		}
 		if len(action.HintKeys) > 0 {
 			KbdGroup(c, func() {
 				for _, key := range action.HintKeys {
@@ -164,8 +189,21 @@ func (t *Theme) contextItem(c *n.Context, item n.Element, action ContextMenuActi
 				}
 			}).Shrink(0).AccessHidden(true).IgnoreInput(true)
 		} else if action.Hint != "" {
-			n.Text(c, action.Hint).SingleLine().MinWidth(0).MaxWidthPercent(56).Shrink(0).
-				Margin(0, 0, 0, 6).TextColor(t.Tokens.Color("faint-foreground")).AccessHidden(true)
+			hint := n.Text(c, action.Hint).SingleLine().MinWidth(0).MaxWidthPercent(56).Shrink(0).
+				TextColor(t.Tokens.Color("faint-foreground")).AccessHidden(true)
+			if !submenu {
+				hint.Margin(0, 0, 0, 6)
+			}
+		}
+		if action.Value != "" || submenu {
+			n.Row(c).MinWidth(0).MaxWidthPercent(56).Shrink(0).Gap(8).AlignItems(n.Center).AccessHidden(true).Children(func() {
+				if action.Value != "" {
+					n.Text(c, action.Value).SingleLine().MinWidth(0).Shrink(1).TextColor(t.Tokens.Color("muted-foreground"))
+				}
+				if submenu {
+					n.Icon(c, icons.Get("ArrowRight01Icon", false)).Size(14, 14).Shrink(0)
+				}
+			})
 		}
 	})
 }
@@ -421,9 +459,15 @@ func (t *Theme) contextMenu(c *n.Context, s *ContextMenuState, trigger n.Element
 			if len(action.Children) > 0 {
 				item := m.SubmenuItem()
 				t.contextItem(c, item, action)
-				item.Children(func() { n.Icon(c, icons.Get("ArrowRight01Icon", false)).Size(14, 14) })
 				m.Submenu(item, func(panel n.Element) {
-					panel.Width(224).Padding(6).Radius(RadiusXL).Border(1, t.Tokens.Color("edge")).Background(t.Tokens.Color("popover")).TextColor(t.Tokens.Color("popover-foreground"))
+					width := float32(224)
+					for _, child := range action.Children {
+						if child.Description != "" {
+							width = t.contextMenuContentWidth(c, action.Children, 312)
+							break
+						}
+					}
+					panel.Width(width).Padding(6).Radius(RadiusXL).Border(1, t.Tokens.Color("edge")).Background(t.Tokens.Color("popover")).TextColor(t.Tokens.Color("popover-foreground"))
 					t.Tokens.Elevate(panel, "floating")
 					for _, child := range action.Children {
 						entry := m.Item()

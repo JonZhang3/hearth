@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/app"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/assets"
+	"github.com/JonZhang3/hearth/apps/desktop/internal/browser"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/fileicons"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/i18n"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/icons"
@@ -349,6 +350,9 @@ func main() {
 	if d.browser.engine != nil {
 		d.browser.engine.Shutdown()
 	}
+	if err := browser.PurgeRetiredProfiles(d.browser.profileRoot, d.browser.profileVersions); err != nil {
+		log.Printf("Remove retired browser profiles: %v", err)
+	}
 }
 
 func (d *desktop) handleApplicationClose(e *mygo.CloseEvent) {
@@ -677,6 +681,7 @@ func (d *desktop) render(ctx *n.Context) {
 		d.worktreeRemovalDialog(ctx)
 		d.worktreeCreateDialog(ctx)
 		d.projectRemovalDialog(ctx)
+		d.browserClearDataDialog(ctx.Key("browser-clear-data"))
 		d.projectCommandsDialog(ctx)
 		d.projectCommandDeleteDialog(ctx)
 		d.scriptDialog(ctx)

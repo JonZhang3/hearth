@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	c "github.com/JonZhang3/hearth/internal/contracts"
+	"github.com/google/uuid"
 )
 
 // NormalizeWorktreeSession parses the session, recovers it, then validates the result.
@@ -15,6 +16,9 @@ func NormalizeWorktreeSession(data []byte) (*c.WorktreeSession, error) {
 	s, err := c.ParseWorktreeSession(data)
 	if err != nil {
 		return nil, err
+	}
+	if s.Browser.ProfileScopeID == "" {
+		s.Browser.ProfileScopeID = uuid.NewString()
 	}
 	for i, tab := range s.Tabs {
 		switch t := tab.(type) {
