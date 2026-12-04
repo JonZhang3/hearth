@@ -168,6 +168,14 @@ func (d *desktop) browserClearDataDialog(ctx *n.Context) {
 	}
 	options := u.AlertDialogOptions{Title: tr.BrowserClearData(), Description: description, AnimateHeight: true,
 		AllowDismiss: func(u.DialogDismissReason) bool { return !state.busy }}
+	options.Footer = func() {
+		if t.AlertDialogCancel(ctx, &state.open, options, u.ButtonOptions{Label: tr.CommonCancel(), Disabled: state.busy}).Clicked() {
+			state.open = false
+		}
+		if t.AlertDialogAction(ctx, &state.open, options, u.ButtonOptions{Label: tr.BrowserClearData(), Variant: u.ButtonDestructive, Disabled: state.busy || (state.global != n.CheckOn && state.profile == "")}, true).Clicked() {
+			d.clearBrowserData()
+		}
+	}
 	t.AlertDialogContent(ctx, &state.dialog, &state.open, options, func(n.Element) {
 		t.AlertDialogHeader(ctx, options, nil, func() {
 			t.AlertDialogTitle(ctx, options.Title)
@@ -185,14 +193,6 @@ func (d *desktop) browserClearDataDialog(ctx *n.Context) {
 		if state.failed {
 			n.Text(ctx, tr.BrowserClearDataFailed()).Role(n.RoleAlert).TextColor(t.Tokens.Color("destructive"))
 		}
-		t.AlertDialogFooter(ctx, options).Children(func() {
-			if t.AlertDialogCancel(ctx, &state.open, options, u.ButtonOptions{Label: tr.CommonCancel(), Disabled: state.busy}).Clicked() {
-				state.open = false
-			}
-			if t.AlertDialogAction(ctx, &state.open, options, u.ButtonOptions{Label: tr.BrowserClearData(), Variant: u.ButtonDestructive, Disabled: state.busy || (state.global != n.CheckOn && state.profile == "")}, true).Clicked() {
-				d.clearBrowserData()
-			}
-		})
 	})
 }
 

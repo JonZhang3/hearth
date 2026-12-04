@@ -244,7 +244,7 @@ func (d *desktop) chatQueueBanner(ctx *n.Context, view *chatView, queue *c.ChatM
 				}
 			})
 		})
-		n.Row(ctx.Key("footer")).FillWidth().Padding(4, 8).Justify(n.End).BorderWidth(1, 0, 0, 0).BorderColor(edge).Children(func() {
+		n.Row(ctx.Key("footer")).FillWidth().Padding(2, 8).Justify(n.End).Children(func() {
 			clear := t.AlertDialogTrigger(ctx.Key("clear"), &confirmation.open,
 				u.ButtonOptions{Label: tr.ChatQueueClear(), Variant: u.ButtonDestructiveGhost, Size: "sm", Disabled: busy})
 			if !busy {

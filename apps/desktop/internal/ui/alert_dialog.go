@@ -9,6 +9,8 @@ type AlertDialogOptions struct {
 	Small              bool
 	AnimateHeight      bool
 	AllowDismiss       func(DialogDismissReason) bool
+	// Footer builds the action controls in a footer anchored to the panel edge.
+	Footer func()
 }
 
 // AlertDialogContent shares modal presence with Dialog without exposing its close button.
@@ -18,9 +20,17 @@ func (t *Theme) AlertDialogContent(ctx *n.Context, state *DialogState, open *boo
 	if !o.Small && width >= 640 {
 		maximum = 384
 	}
-	t.DialogContent(ctx, state, open, DialogOptions{Title: o.Title, Description: o.Description, Width: maximum, HideCloseButton: true, AnimateHeight: o.AnimateHeight, AllowDismiss: func(reason DialogDismissReason) bool {
+	dialog := DialogOptions{Title: o.Title, Description: o.Description, Width: maximum, HideCloseButton: true, AnimateHeight: o.AnimateHeight, AllowDismiss: func(reason DialogDismissReason) bool {
 		return reason != DialogOutside && (o.AllowDismiss == nil || o.AllowDismiss(reason))
-	}}, func(panel n.Element) {
+	}}
+	if o.Footer != nil {
+		dialog.footer = func() n.Element {
+			footer := t.AlertDialogFooter(ctx.Key("dialog-footer"), o)
+			footer.Children(o.Footer)
+			return footer
+		}
+	}
+	t.DialogContent(ctx, state, open, dialog, func(panel n.Element) {
 		panel.Role(n.RoleAlertDialog).MaxWidth(maximum)
 		content(panel)
 	})

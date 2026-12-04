@@ -37,7 +37,10 @@ type DialogOptions struct {
 	Width float32
 	// AllowDismiss returns false to prevent this close event, as preventDefault does.
 	AllowDismiss func(DialogDismissReason) bool
+	footer       func() native.Element
 }
+
+const dialogInset = 16
 
 func dismissDialog(c *native.Context, open *bool, o DialogOptions, reason DialogDismissReason) {
 	if *open && (o.AllowDismiss == nil || o.AllowDismiss(reason)) {
@@ -127,7 +130,7 @@ func (t *Theme) dialogSurface(c *native.Context, s *DialogState, open *bool, o D
 	if !s.update(c, *open, styled) {
 		return
 	}
-	const padding, gap = 16, 16
+	const gap = 16
 	w, _ := c.Size()
 	width := w - 32
 	if w >= 640 {
@@ -162,7 +165,7 @@ func (t *Theme) dialogSurface(c *native.Context, s *DialogState, open *bool, o D
 			panel.ZIndex(1).Role(native.RoleDialog).Label(o.Title).Description(o.Description)
 			t.observeTransientInput(panel)
 			if styled {
-				panel.Width(max(0, width)).MinWidth(0).Gap(gap).Padding(padding).Radius(RadiusXL).FontSize(t.UIFontSize).FixedLineHeight(t.UIFontSize + 6).TextColor(t.Tokens.Color("popover-foreground")).Background(t.Tokens.Color("popover"))
+				panel.Width(max(0, width)).MinWidth(0).Gap(gap).Padding(dialogInset).Radius(RadiusXL).FontSize(t.UIFontSize).FixedLineHeight(t.UIFontSize + 6).TextColor(t.Tokens.Color("popover-foreground")).Background(t.Tokens.Color("popover"))
 				t.Tokens.Elevate(panel, "overlay")
 				outerBorder(panel, RadiusXL, 1, t.Tokens.Color("edge"))
 				panel.Opacity(s.progress).Scale(.95+.05*s.progress, .95+.05*s.progress)
@@ -170,27 +173,33 @@ func (t *Theme) dialogSurface(c *native.Context, s *DialogState, open *bool, o D
 			// Consume empty panel clicks so they cannot dismiss through the backdrop.
 			_ = panel.Clicked()
 			panel.Children(func() {
-				if content != nil {
-					if styled && o.AnimateHeight && !o.Scrollable {
-						// Measure the content at its natural height so shrinking the
-						// outer panel never feeds an intermediate size back into the tween.
+				if content != nil && styled && o.AnimateHeight && !o.Scrollable {
+					// Only the viewport flexes with the panel. The body keeps its natural
+					// height for measurement and the footer stays in flow below it.
+					var bodyHeight float32
+					native.Column(c.Key("dialog-viewport")).MinHeight(0).Grow(1).Shrink(1).Clip().Children(func() {
 						body := native.Column(c.Key("dialog-body")).FillWidth().MinWidth(0).Shrink(0).Gap(gap)
 						body.Children(func() { content(panel) })
-						before := body.Bounds().H
-						body.DrawOver(func(_ *native.Painter, r native.Rect) {
-							if r.H != before {
-								c.Invalidate()
-							}
-						})
-						if height := body.LayoutBounds().H; height > 0 {
-							target := height + 2*padding
-							animated := panel.AnimateTo("dialog-height", target, t.Tokens.Animation("motion-base", "easing-standard"))
-							if !c.Preferences().ReduceMotion {
-								panel.Height(animated).Clip()
-							}
+						bodyHeight = dialogMeasuredHeight(c, body)
+					})
+					frameHeight := float32(2 * dialogInset)
+					if o.footer != nil {
+						footer := o.footer().Shrink(0)
+						// The footer's negative bottom margin spans the panel inset.
+						frameHeight += gap + dialogMeasuredHeight(c, footer) - dialogInset
+					}
+					if bodyHeight > 0 {
+						height := panel.AnimateTo("dialog-height", bodyHeight+frameHeight, t.Tokens.Animation("motion-base", "easing-standard"))
+						if !c.Preferences().ReduceMotion {
+							panel.Height(max(height, frameHeight)).Clip()
 						}
-					} else {
+					}
+				} else {
+					if content != nil {
 						content(panel)
+					}
+					if o.footer != nil {
+						o.footer().Shrink(0)
 					}
 				}
 				if styled && !o.HideCloseButton {
@@ -209,6 +218,16 @@ func (t *Theme) dialogSurface(c *native.Context, s *DialogState, open *bool, o D
 			}
 		})
 	})
+}
+
+func dialogMeasuredHeight(c *native.Context, element native.Element) float32 {
+	height := element.LayoutBounds().H
+	element.DrawOver(func(_ *native.Painter, r native.Rect) {
+		if r.H != height {
+			c.Invalidate()
+		}
+	})
+	return height
 }
 
 // DialogTrigger retains the supplied Button variant and opens the caller's state.
@@ -261,5 +280,5 @@ func (t *Theme) dialogFooter(c *native.Context, smallAlert bool) native.Element 
 	} else {
 		e.Reverse()
 	}
-	return e.Gap(8).Margin(0, -16, -16, -16).Padding(16).Radius(0, 0, RadiusXL, RadiusXL).BorderWidth(1, 0, 0, 0).BorderColor(t.Tokens.Color("edge")).Background(t.Tokens.Color("well"))
+	return e.Gap(8).Margin(0, -dialogInset, -dialogInset, -dialogInset).Padding(12, dialogInset).Radius(0, 0, RadiusXL, RadiusXL).BorderWidth(1, 0, 0, 0).BorderColor(t.Tokens.Color("edge")).Background(t.Tokens.Color("well"))
 }

@@ -189,6 +189,24 @@ func (d *desktop) worktreeRemovalDialog(ctx *n.Context) {
 		description = tr.NavigationDetachWorktreeDescription()
 	}
 	options := u.AlertDialogOptions{Title: title, Description: description, AnimateHeight: true, AllowDismiss: func(u.DialogDismissReason) bool { return !s.busy || s.inspection == nil }}
+	var blockers []string
+	// Failures show as a toast rather than inline: the dialog keeps its
+	// size, so a failed submit doesn't resize it under the pointer.
+	options.Footer = func() {
+		refresh := t.Button(ctx, u.ButtonOptions{Label: tr.CommonRefresh(), Variant: u.ButtonOutline, Disabled: s.busy})
+		if width, _ := ctx.Size(); width >= 640 {
+			n.Box(ctx).Grow(1).AccessHidden(true)
+		} else {
+			refresh.AlignSelf(n.Start)
+		}
+		if refresh.Clicked() {
+			d.inspectSidebarWorktreeRemoval(s)
+		}
+		t.AlertDialogCancel(ctx, &s.open, options, u.ButtonOptions{Label: tr.CommonCancel(), Disabled: s.busy && s.inspection != nil})
+		if t.AlertDialogAction(ctx, &s.open, options, u.ButtonOptions{Label: label, Variant: u.ButtonDestructive, Disabled: s.busy || s.inspection == nil || len(blockers) > 0 || d.worktreeWritePending(s.worktree.ID)}, true).Clicked() {
+			d.commitSidebarWorktreeRemoval(s)
+		}
+	}
 	t.AlertDialogContent(ctx, &s.dialog, &s.open, options, func(n.Element) {
 		t.AlertDialogHeader(ctx, options, nil, func() {
 			t.AlertDialogTitle(ctx, options.Title)
@@ -203,7 +221,6 @@ func (d *desktop) worktreeRemovalDialog(ctx *n.Context) {
 					Radius(t.UIFontSize*.375).Padding(t.UIFontSize*.125, t.UIFontSize*.375)
 			}
 		})
-		blockers := []string{}
 		if s.inspection != nil {
 			if s.remoteHost == "" {
 				n.Row(ctx).Gap(8).AlignItems(n.Center).Children(func() {
@@ -253,23 +270,6 @@ func (d *desktop) worktreeRemovalDialog(ctx *n.Context) {
 				t.Spinner(ctx, tr.NavigationInspectingRemoval())
 			})
 		}
-		// Failures show as a toast rather than inline: the dialog keeps its
-		// size, so a failed submit doesn't resize it under the pointer.
-		t.AlertDialogFooter(ctx, options).Children(func() {
-			refresh := t.Button(ctx, u.ButtonOptions{Label: tr.CommonRefresh(), Variant: u.ButtonOutline, Disabled: s.busy})
-			if width, _ := ctx.Size(); width >= 640 {
-				n.Box(ctx).Grow(1).AccessHidden(true)
-			} else {
-				refresh.AlignSelf(n.Start)
-			}
-			if refresh.Clicked() {
-				d.inspectSidebarWorktreeRemoval(s)
-			}
-			t.AlertDialogCancel(ctx, &s.open, options, u.ButtonOptions{Label: tr.CommonCancel(), Disabled: s.busy && s.inspection != nil})
-			if t.AlertDialogAction(ctx, &s.open, options, u.ButtonOptions{Label: label, Variant: u.ButtonDestructive, Disabled: s.busy || s.inspection == nil || len(blockers) > 0 || d.worktreeWritePending(s.worktree.ID)}, true).Clicked() {
-				d.commitSidebarWorktreeRemoval(s)
-			}
-		})
 	})
 }
 
