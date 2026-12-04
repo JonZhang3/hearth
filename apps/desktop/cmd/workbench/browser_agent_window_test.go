@@ -172,7 +172,10 @@ func verifyBrowserAgentWindow() error {
 		})
 		d.window.Show()
 		go func() {
-			result := checkBrowserAgentWindow(ctx, d, model.Session.WorktreeID, model.Session.ViewID, root, site.URL)
+			result := checkBrowserClearDataBeforeStartup(ctx, d.window, filepath.Join(root, "cold-browser"))
+			if result == nil {
+				result = checkBrowserAgentWindow(ctx, d, model.Session.WorktreeID, model.Session.ViewID, root, site.URL)
+			}
 			if result == nil {
 				result = checkBrowserCookiePolicies(ctx, d, model.Session, site.URL+"/storage")
 			}
@@ -206,6 +209,103 @@ func verifyBrowserAgentWindow() error {
 	default:
 		return errors.New("Browser window closed before the checks completed")
 	}
+}
+
+// The confirmed scope must control which saved profile is reset, even before CEF starts.
+func checkBrowserClearDataBeforeStartup(ctx context.Context, window *mygo.Window, root string) error {
+	root, err := b.PrepareDataRoot(root)
+	if err != nil {
+		return err
+	}
+	page := &browserPage{tab: c.BrowserTab{ProfileID: "default", URL: blankBrowserPage, WorktreeID: "worktree"}, profileScopeID: "current-chat"}
+	chat := chatBrowserProfile(page.tab.WorktreeID, page.profileScopeID)
+	other := chatBrowserProfile(page.tab.WorktreeID, "other-chat")
+	previous := strings.Repeat("1", 32)
+	if err := b.WriteProfileVersions(root, map[string]string{sharedBrowserProfile: previous, chat: previous, other: previous}); err != nil {
+		return err
+	}
+	d := &desktop{window: window, preferences: app.OpenPreferences(filepath.Join(root, "preferences.json"), nil)}
+	if _, err := browserOnMain(ctx, func() (bool, error) {
+		d.mountBrowser(root)
+		return true, nil
+	}); err != nil {
+		return err
+	}
+	reset := func(policy app.BrowserCookiePolicy, global n.CheckState) (map[string]string, error) {
+		var navigationStartedEarly bool
+		if _, err := browserOnMain(ctx, func() (bool, error) {
+			d.setBrowserCookiePolicy(string(policy))
+			page.pendingAddress = ""
+			d.openBrowserClearData(page)
+			d.browser.clearData.global = global
+			d.clearBrowserData()
+			if prepared := d.browser.clearData.afterPreparation; prepared != nil {
+				d.browser.clearData.afterPreparation = func(err error) {
+					prepared(err)
+					if err == nil {
+						// A navigation arriving before the reset commits must not reload the old version map.
+						address := "https://example.test"
+						d.openBrowserGuest(browserKey{"worktree", "pending"}, page, address)
+						navigationStartedEarly = d.browser.preparing || page.page != nil || page.pendingAddress != address
+					}
+				}
+			}
+			return true, nil
+		}); err != nil {
+			return nil, err
+		}
+		if err := browserPoll(ctx, func() bool {
+			done, _ := browserOnMain(ctx, func() (bool, error) { return !d.browser.clearData.busy, nil })
+			return done
+		}); err != nil {
+			return nil, err
+		}
+		if _, err := browserOnMain(ctx, func() (bool, error) {
+			if navigationStartedEarly {
+				return false, errors.New("first navigation did not wait for the profile reset")
+			}
+			if d.browser.clearData.open || d.browser.engine != nil {
+				return false, errors.New("the reset did not finish without starting CEF")
+			}
+			return true, nil
+		}); err != nil {
+			return nil, err
+		}
+		return b.ReadProfileVersions(root)
+	}
+	versions, err := reset(app.BrowserCookiesShared, n.CheckOff)
+	if err != nil {
+		return err
+	}
+	sharedVersion := versions[sharedBrowserProfile]
+	if sharedVersion == "" || sharedVersion == previous || versions[chat] != previous || versions[other] != previous {
+		return fmt.Errorf("clearing shared data changed the wrong profile versions: %v", versions)
+	}
+	versions, err = reset(app.BrowserCookiesUntilExit, n.CheckOff)
+	if err != nil {
+		return err
+	}
+	if versions[sharedBrowserProfile] != sharedVersion || versions[chat] != previous || versions[other] != previous {
+		return fmt.Errorf("clearing temporary data changed persisted profile versions: %v", versions)
+	}
+	versions, err = reset(app.BrowserCookiesPerChat, n.CheckOff)
+	if err != nil {
+		return err
+	}
+	chatVersion := versions[chat]
+	if chatVersion == "" || chatVersion == previous || versions[sharedBrowserProfile] != sharedVersion || versions[other] != previous {
+		return fmt.Errorf("clearing current Chat changed the wrong profile versions: %v", versions)
+	}
+	versions, err = reset(app.BrowserCookiesUntilExit, n.CheckOn)
+	if err != nil {
+		return err
+	}
+	for _, base := range []string{sharedBrowserProfile, chat, other} {
+		if version := b.ProfileVersion(versions, base); version == "" || version == previous || version == chatVersion || version == sharedVersion {
+			return fmt.Errorf("clearing global data left the old browser profile %q: %v", base, versions)
+		}
+	}
+	return nil
 }
 
 func checkBrowserAgentWindow(ctx context.Context, d *desktop, worktree, view, root, site string) error {
@@ -627,6 +727,29 @@ func checkBrowserCookiePolicies(ctx context.Context, d *desktop, blank *c.Worktr
 		if value, err := evaluate(keys[2], read); err != nil || value != other {
 			return fmt.Errorf("clearing %s changed the other Chat to %q, want %q: %v", policy, value, other, err)
 		}
+	}
+	_, err = browserOnMain(ctx, func() (bool, error) {
+		d.setBrowserCookiePolicy(string(app.BrowserCookiesShared))
+		d.openBrowserClearData(d.browser.pages[keys[0]])
+		d.browser.clearData.global = n.CheckOn
+		d.clearBrowserData()
+		return true, nil
+	})
+	if err != nil {
+		return err
+	}
+	if _, err := evaluate(keys[0], read); err != nil {
+		return err
+	}
+	_, err = browserOnMain(ctx, func() (bool, error) {
+		d.setBrowserCookiePolicy(string(app.BrowserCookiesUntilExit))
+		return true, nil
+	})
+	if err != nil {
+		return err
+	}
+	if value, err := evaluate(keys[2], read); err != nil || value != "|" {
+		return fmt.Errorf("global clearing left the other Chat's temporary storage %q: %v", value, err)
 	}
 	return nil
 }

@@ -48,6 +48,7 @@ type desktop struct {
 	otherWorktreeWritesInFlight int
 	runtimeRecoveryPending      bool
 	explorer                    explorerState
+	downloads                   downloadList
 	sourceControl               sourceControlState
 	terminals                   map[string]*desktopTerminal
 	appIcon                     applicationIcon
@@ -380,7 +381,7 @@ func (d *desktop) handleApplicationClose(e *mygo.CloseEvent) {
 		return
 	}
 	d.browser.quitRequested = true
-	if d.flushBrowserBeforeClose() || !d.finishTerminalsBeforeClose() || !d.drainBrowser() {
+	if d.flushBrowserBeforeClose() || !d.finishTerminalsBeforeClose() || d.cancelDownloadsBeforeClose() || !d.drainBrowser() {
 		e.PreventDefault()
 		return
 	}

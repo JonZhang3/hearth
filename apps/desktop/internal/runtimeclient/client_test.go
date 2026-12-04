@@ -1,6 +1,7 @@
 package runtimeclient
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -233,6 +234,114 @@ func TestStalledRuntimeWriteCancellation(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("writer leaked after cancellation")
 	}
+}
+
+func TestCancelingDownloadDuringRequestWritePreservesRuntimeConnection(t *testing.T) {
+	for _, method := range []string{contracts.FilePreviewOpenMethod, contracts.FilePreviewReadMethod} {
+		t.Run(method, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				requests, input := io.Pipe()
+				output, responses := io.Pipe()
+				defer requests.Close()
+				defer output.Close()
+				defer responses.Close()
+				client := &Client{input: input, pending: make(map[string]chan reply), stopped: make(chan struct{}), writeGate: make(chan struct{}, 1)}
+				client.writeGate <- struct{}{}
+				defer client.fail(io.EOF)
+				go func() { _ = client.read(output) }()
+
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				result := make(chan error, 1)
+				go func() {
+					result <- client.RequestWithIndependentWrite(ctx, method, contracts.FileRequest{OwnerID: "download:fixture"}, nil)
+				}()
+				prefix := make([]byte, 8)
+				if _, err := io.ReadFull(requests, prefix); err != nil {
+					t.Fatal(err)
+				}
+				cancel()
+				synctest.Wait()
+				select {
+				case <-client.stopped:
+					t.Fatal("canceling the download corrupted the shared frame stream")
+				default:
+				}
+
+				decoder := json.NewDecoder(io.MultiReader(bytes.NewReader(prefix), requests))
+				encoder := json.NewEncoder(responses)
+				var transfer, cancelRequest contracts.Request
+				if err := decoder.Decode(&transfer); err != nil || transfer.Method != method {
+					t.Fatalf("the Runtime did not receive the entire frame: %+v, %v", transfer, err)
+				}
+				if err := <-result; !errors.Is(err, context.Canceled) {
+					t.Fatalf("canceled download returned %v", err)
+				}
+				if err := decoder.Decode(&cancelRequest); err != nil || cancelRequest.Kind != "cancel" || cancelRequest.ID != transfer.ID {
+					t.Fatalf("the Runtime did not receive cancellation for the download: %+v, %v", cancelRequest, err)
+				}
+
+				if method == contracts.FilePreviewOpenMethod {
+					const resourceID = "47319b5c-867e-42a5-8d98-72e83ba80eed"
+					if err := encoder.Encode(contracts.Response{Kind: "response", ID: transfer.ID, OK: true,
+						Result: json.RawMessage(`{"resourceId":"` + resourceID + `"}`)}); err != nil {
+						t.Fatal(err)
+					}
+					var cleanup contracts.Request
+					if err := decoder.Decode(&cleanup); err != nil {
+						t.Fatal(err)
+					}
+					params, err := contracts.ParseFileRequest(cleanup.Method, cleanup.Params)
+					if err != nil || cleanup.Method != "files.preview.close" || params.OwnerID != "download:fixture" || params.ResourceID != resourceID {
+						t.Fatalf("canceled download left an open grant: %+v, %v", cleanup, err)
+					}
+					if err := encoder.Encode(contracts.Response{Kind: "response", ID: cleanup.ID, OK: true}); err != nil {
+						t.Fatal(err)
+					}
+				}
+
+				other := make(chan error, 1)
+				go func() { other <- client.Request(t.Context(), "project.list", struct{}{}, nil) }()
+				var request contracts.Request
+				if err := decoder.Decode(&request); err != nil || request.Method != "project.list" {
+					t.Fatalf("unrelated request lost its shared connection: %+v, %v", request, err)
+				}
+				if err := encoder.Encode(contracts.Response{Kind: "response", ID: request.ID, OK: true}); err != nil {
+					t.Fatal(err)
+				}
+				if err := <-other; err != nil {
+					t.Fatal(err)
+				}
+			})
+		})
+	}
+}
+
+func TestDownloadFrameHasIndependentTransportDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		requests, input := io.Pipe()
+		defer requests.Close()
+		client := &Client{input: input, pending: make(map[string]chan reply), stopped: make(chan struct{}), writeGate: make(chan struct{}, 1)}
+		client.writeGate <- struct{}{}
+		defer client.fail(io.EOF)
+
+		result := make(chan error, 1)
+		go func() {
+			result <- client.RequestWithIndependentWrite(t.Context(), contracts.FilePreviewReadMethod, struct{}{}, nil)
+		}()
+		if _, err := io.ReadFull(requests, make([]byte, 8)); err != nil {
+			t.Fatal(err)
+		}
+		// Stop reading mid-frame. The transport must fail even without caller cancellation.
+		if err := <-result; !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("a stalled download write returned %v", err)
+		}
+		select {
+		case <-client.stopped:
+		default:
+			t.Fatal("transport with a truncated frame was left reusable")
+		}
+	})
 }
 
 func TestRuntimeEventChild(t *testing.T) {

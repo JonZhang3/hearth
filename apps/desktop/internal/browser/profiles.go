@@ -9,6 +9,9 @@ import (
 	"strings"
 )
 
+// GlobalProfileVersion is the fallback reset version for every managed browser profile.
+const GlobalProfileVersion = "all"
+
 const profileVersionsFile = ".profile-versions.json"
 
 var profileBasePattern = regexp.MustCompile(`^(default|chat-[0-9a-f]{64})$`)
@@ -60,9 +63,20 @@ func WriteProfileVersions(root string, versions map[string]string) error {
 	return os.Rename(tmp.Name(), filepath.Join(root, profileVersionsFile))
 }
 
+// ProfileVersion returns the latest reset for a shared or per-Chat profile.
+func ProfileVersion(versions map[string]string, base string) string {
+	if version := versions[base]; version != "" {
+		return version
+	}
+	if profileBasePattern.MatchString(base) {
+		return versions[GlobalProfileVersion]
+	}
+	return ""
+}
+
 func validateProfileVersions(versions map[string]string) error {
 	for base, version := range versions {
-		if !profileBasePattern.MatchString(base) || !profileVersionPattern.MatchString(version) {
+		if (base != GlobalProfileVersion && !profileBasePattern.MatchString(base)) || !profileVersionPattern.MatchString(version) {
 			return errors.New("invalid browser profile version")
 		}
 	}
@@ -89,7 +103,7 @@ func PurgeRetiredProfiles(root string, versions map[string]string) error {
 				continue
 			}
 		}
-		if active, retired := versions[base]; retired && active != version && profileBasePattern.MatchString(base) {
+		if active := ProfileVersion(versions, base); active != "" && active != version {
 			purgeErr = errors.Join(purgeErr, os.RemoveAll(filepath.Join(root, name)))
 		}
 	}

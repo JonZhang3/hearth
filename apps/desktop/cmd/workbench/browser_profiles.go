@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"maps"
+	"strings"
 
 	"github.com/JonZhang3/hearth/apps/desktop/internal/app"
 	b "github.com/JonZhang3/hearth/apps/desktop/internal/browser"
@@ -15,10 +16,18 @@ import (
 	"github.com/google/uuid"
 )
 
+const sharedBrowserProfile = "default"
+
 type browserClearDataState struct {
 	open, busy, failed bool
-	base               string
+	profile            string
+	global             n.CheckState
 	dialog             u.DialogState
+	afterPreparation   func(error)
+}
+
+func chatBrowserProfile(worktree, scope string) string {
+	return fmt.Sprintf("chat-%x", sha256.Sum256([]byte(worktree+"\x00"+scope)))
 }
 
 func (d *desktop) browserCookiePolicy() app.BrowserCookiePolicy {
@@ -39,30 +48,33 @@ func (d *desktop) browserProfileBase(key browserKey, page *browserPage) string {
 	}
 	switch d.browserCookiePolicy() {
 	case app.BrowserCookiesShared:
-		return "default"
+		return sharedBrowserProfile
 	case app.BrowserCookiesUntilExit, app.BrowserCookiesPerChat:
 		if page.profileScopeID == "" {
 			return privateBrowserProfile(key)
 		}
-		chat := fmt.Sprintf("chat-%x", sha256.Sum256([]byte(key.worktree+"\x00"+page.profileScopeID)))
+		chat := chatBrowserProfile(key.worktree, page.profileScopeID)
 		if d.browserCookiePolicy() == app.BrowserCookiesUntilExit {
 			return "private-" + chat
 		}
 		return chat
 	}
-	return "default"
+	return sharedBrowserProfile
+}
+
+func browserProfileName(base, version string) string {
+	if version == "" {
+		return base
+	}
+	return base + "-reset-" + version
 }
 
 func (d *desktop) browserStorageProfile(key browserKey, page *browserPage) string {
 	base := d.browserProfileBase(key, page)
-	version := d.browser.profileVersions[base]
-	if temporary := d.browser.temporaryVersions[base]; temporary != "" {
-		version = temporary
+	if temporary, ok := d.browser.temporaryVersions[base]; ok {
+		return browserProfileName(base, temporary)
 	}
-	if version != "" {
-		return base + "-reset-" + version
-	}
-	return base
+	return browserProfileName(base, b.ProfileVersion(d.browser.profileVersions, base))
 }
 
 func (d *desktop) browserCookieActions(page *browserPage) []u.ContextMenuAction {
@@ -87,7 +99,7 @@ func (d *desktop) browserCookieActions(page *browserPage) []u.ContextMenuAction 
 	return []u.ContextMenuAction{
 		{},
 		{ID: "keep-cookies", Label: tr.BrowserKeepCookies(), Icon: "CookieIcon", Value: current, Children: options},
-		{ID: "clear-browsing-data", Label: tr.BrowserClearData(), Destructive: true, Disabled: page.page == nil || (!shared && page.profileScopeID == "") || d.browser.clearData.busy},
+		{ID: "clear-browsing-data", Label: tr.BrowserClearData(), Icon: "EraserIcon", Destructive: true, Disabled: d.browser.clearData.busy},
 	}
 }
 
@@ -125,13 +137,16 @@ func (d *desktop) reopenChangedBrowserProfiles() {
 }
 
 func (d *desktop) openBrowserClearData(page *browserPage) {
-	if page.page == nil || page.remoteGuest || page.tab.ProfileID == "private" ||
-		(d.browserCookiePolicy() != app.BrowserCookiesShared && page.profileScopeID == "") || d.browser.clearData.busy {
+	state := &d.browser.clearData
+	if page.remoteGuest || page.tab.ProfileID == "private" || state.busy {
 		return
 	}
-	key := browserKey{page.tab.WorktreeID, page.tab.ID}
-	d.browser.clearData.base = d.browserProfileBase(key, page)
-	d.browser.clearData.open, d.browser.clearData.failed = true, false
+	state.profile = ""
+	if d.browserCookiePolicy() == app.BrowserCookiesShared || page.profileScopeID != "" {
+		state.profile = d.browserProfileBase(browserKey{page.tab.WorktreeID, page.tab.ID}, page)
+	}
+	state.global = n.CheckOff
+	state.open, state.failed = true, false
 }
 
 func (d *desktop) browserClearDataDialog(ctx *n.Context) {
@@ -141,18 +156,31 @@ func (d *desktop) browserClearDataDialog(ctx *n.Context) {
 	}
 	t, tr := d.theme, d.tr
 	description := tr.BrowserClearChatDataDescription()
-	if state.base == "default" {
+	temporary := strings.HasPrefix(state.profile, "private-chat-")
+	persistent := state.global == n.CheckOn || (state.profile != "" && !temporary)
+	switch {
+	case state.global == n.CheckOn:
+		description = tr.BrowserClearGlobalDataDescription()
+	case state.profile == sharedBrowserProfile:
 		description = tr.BrowserClearSharedDataDescription()
+	case temporary:
+		description = tr.BrowserClearTemporaryDataDescription()
 	}
-	options := u.AlertDialogOptions{Title: tr.BrowserClearData(), Description: description,
+	options := u.AlertDialogOptions{Title: tr.BrowserClearData(), Description: description, AnimateHeight: true,
 		AllowDismiss: func(u.DialogDismissReason) bool { return !state.busy }}
 	t.AlertDialogContent(ctx, &state.dialog, &state.open, options, func(n.Element) {
 		t.AlertDialogHeader(ctx, options, nil, func() {
 			t.AlertDialogTitle(ctx, options.Title)
 			t.AlertDialogDescription(ctx, options.Description)
-			if d.browserCookiePolicy() != app.BrowserCookiesUntilExit {
-				t.AlertDialogDescription(ctx, tr.BrowserClearFilesOnExit())
+			if persistent {
+				t.AlertDialogDescription(ctx, tr.BrowserClearPersistedDataOnExit())
 			}
+		})
+		label := tr.BrowserClearGlobalData()
+		disabled := state.busy
+		n.Row(ctx).Gap(8).AlignItems(n.Center).Children(func() {
+			t.Checkbox(ctx, &state.global, u.CheckboxOptions{Label: label, Disabled: disabled}).
+				LabelledBy(n.Text(ctx, label).Unselectable().Cursor(t.ActionCursor(disabled)))
 		})
 		if state.failed {
 			n.Text(ctx, tr.BrowserClearDataFailed()).Role(n.RoleAlert).TextColor(t.Tokens.Color("destructive"))
@@ -161,7 +189,7 @@ func (d *desktop) browserClearDataDialog(ctx *n.Context) {
 			if t.AlertDialogCancel(ctx, &state.open, options, u.ButtonOptions{Label: tr.CommonCancel(), Disabled: state.busy}).Clicked() {
 				state.open = false
 			}
-			if t.AlertDialogAction(ctx, &state.open, options, u.ButtonOptions{Label: tr.BrowserClearData(), Variant: u.ButtonDestructive, Disabled: state.busy}, true).Clicked() {
+			if t.AlertDialogAction(ctx, &state.open, options, u.ButtonOptions{Label: tr.BrowserClearData(), Variant: u.ButtonDestructive, Disabled: state.busy || (state.global != n.CheckOn && state.profile == "")}, true).Clicked() {
 				d.clearBrowserData()
 			}
 		})
@@ -173,44 +201,91 @@ func (d *desktop) clearBrowserData() {
 	if state.busy || !state.open {
 		return
 	}
+	base := state.profile
+	if state.global == n.CheckOn {
+		base = b.GlobalProfileVersion
+	}
+	if base == "" {
+		return
+	}
 	state.failed = false
-	base := state.base
 	id := uuid.New()
 	version := hex.EncodeToString(id[:])
-	if d.browserCookiePolicy() == app.BrowserCookiesUntilExit {
-		old := base
-		if previous := d.browser.temporaryVersions[base]; previous != "" {
-			old += "-reset-" + previous
-		}
+	state.busy = true
+	if strings.HasPrefix(base, "private-chat-") {
+		// The current context can be cleared even if no guest has been opened.
 		if d.browser.temporaryVersions == nil {
 			d.browser.temporaryVersions = make(map[string]string)
 		}
-		d.browser.temporaryVersions[base] = version
-		d.reopenChangedBrowserProfiles()
-		if d.browser.engine != nil {
-			d.browser.engine.ReleasePrivateProfile(old)
+		if _, known := d.browser.temporaryVersions[base]; !known {
+			d.browser.temporaryVersions[base] = ""
 		}
-		state.open = false
+		d.finishBrowserDataReset(base, version, nil, nil)
 		return
 	}
-	state.busy = true
+	if d.browser.profileRoot != "" {
+		d.persistBrowserDataReset(base, version)
+		return
+	}
+
+	// Clearing from a blank tab may be the first use of browser storage.
+	// Share preparation with navigation so the reset keeps other saved profiles.
+	settled := d.beginCloseWork()
+	state.afterPreparation = func(err error) {
+		defer settled()
+		if err != nil {
+			d.finishBrowserDataReset(base, version, nil, err)
+			return
+		}
+		d.persistBrowserDataReset(base, version)
+	}
+	d.prepareBrowserEngine()
+}
+
+func (d *desktop) persistBrowserDataReset(base, version string) {
 	root := d.browser.profileRoot
-	versions := make(map[string]string, len(d.browser.profileVersions)+1)
-	maps.Copy(versions, d.browser.profileVersions)
+	versions := make(map[string]string)
+	if base != b.GlobalProfileVersion {
+		maps.Copy(versions, d.browser.profileVersions)
+	}
 	versions[base] = version
 	d.runCloseWork(func() {
 		err := b.WriteProfileVersions(root, versions)
 		mygo.RunOnMain(func() {
-			state.busy = false
-			if err != nil {
-				log.Printf("Clear browser profile: %v", err)
-				state.failed = true
-				d.window.Invalidate()
-				return
-			}
-			d.browser.profileVersions = versions
-			state.open = false
-			d.reopenChangedBrowserProfiles()
+			d.finishBrowserDataReset(base, version, versions, err)
 		})
 	})
+}
+
+func (d *desktop) finishBrowserDataReset(base, version string, versions map[string]string, err error) {
+	state := &d.browser.clearData
+	state.busy = false
+	// Agent navigation may have queued a guest while the first reset was committed.
+	if d.browser.engine == nil && d.browser.profileRoot != "" {
+		defer d.prepareBrowserEngine()
+	}
+	if err != nil {
+		log.Printf("Clear browser profile: %v", err)
+		state.failed = true
+		d.window.Invalidate()
+		return
+	}
+	if versions != nil {
+		d.browser.profileVersions = versions
+	}
+	state.open = false
+	// Remember every used temporary context, including those whose tabs are closed.
+	var retired []string
+	for temporaryBase, previous := range d.browser.temporaryVersions {
+		if base == b.GlobalProfileVersion || temporaryBase == base {
+			retired = append(retired, browserProfileName(temporaryBase, previous))
+			d.browser.temporaryVersions[temporaryBase] = version
+		}
+	}
+	d.reopenChangedBrowserProfiles()
+	if d.browser.engine != nil {
+		for _, profile := range retired {
+			d.browser.engine.ReleasePrivateProfile(profile)
+		}
+	}
 }

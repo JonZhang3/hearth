@@ -2192,6 +2192,32 @@ func TestUnavailableNotificationAppliesRemovalFallback(t *testing.T) {
 	}
 }
 
+func TestExplorerOffersDownloadForSSHFiles(t *testing.T) {
+	binding := "remote"
+	d := desktop{data: &app.ActivatedProjects{Projects: []c.ProjectWithWorktrees{{
+		Worktrees:    []c.Worktree{{ID: "local"}, {ID: "ssh", BindingID: &binding}},
+		HostBindings: &[]c.ProjectHostBinding{{ID: binding, Host: c.ExecutionHost{Kind: "ssh"}}},
+	}}}}
+	d.external.initialized = true
+
+	for _, tc := range []struct {
+		worktree string
+		kind     string
+		want     bool
+	}{
+		{"ssh", "file", true},
+		{"local", "file", false},
+		{"ssh", "directory", false},
+		{"ssh", "symlink", false},
+	} {
+		entry := c.DirectoryEntry{Kind: tc.kind, RelativePath: "example"}
+		actions := d.explorerActions(&explorerView{worktree: tc.worktree}, &entry)
+		if offered := slices.ContainsFunc(actions, func(action u.ContextMenuAction) bool { return action.ID == "download" }); offered != tc.want {
+			t.Errorf("download offered for %s %s = %t, want %t", tc.worktree, tc.kind, offered, tc.want)
+		}
+	}
+}
+
 func TestExplorerReopensFileAfterQueuedClose(t *testing.T) {
 	session, err := core.CreateWorktreeSession("worktree")
 	if err != nil {

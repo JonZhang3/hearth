@@ -195,8 +195,19 @@ func (d *desktop) openBrowserGuest(key browserKey, page *browserPage, address st
 	page.loading = true
 	if d.browser.engine == nil {
 		page.pendingAddress = address
-		d.prepareBrowserEngine()
+		if !d.browser.clearData.busy {
+			d.prepareBrowserEngine()
+		}
 		return
+	}
+	base := d.browserProfileBase(key, page)
+	if strings.HasPrefix(base, "private-chat-") {
+		if d.browser.temporaryVersions == nil {
+			d.browser.temporaryVersions = make(map[string]string)
+		}
+		if _, known := d.browser.temporaryVersions[base]; !known {
+			d.browser.temporaryVersions[base] = ""
+		}
 	}
 	profile := d.browserStorageProfile(key, page)
 	generation := page.generation
@@ -249,6 +260,13 @@ func (d *desktop) prepareBrowserEngine() {
 		return
 	}
 	d.browser.preparing = true
+	start := func(root string) (b.Engine, error) {
+		return b.StartWithLanguage(root, d.browserLanguage())
+	}
+	if root := d.browser.profileRoot; root != "" {
+		d.finishBrowserPreparation(root, nil, start)
+		return
+	}
 	root := d.browser.root
 	go func() {
 		preparedRoot, err := b.PrepareDataRoot(root)
@@ -265,9 +283,17 @@ func (d *desktop) prepareBrowserEngine() {
 			if err == nil {
 				d.browser.profileRoot, d.browser.profileVersions = preparedRoot, versions
 			}
-			d.finishBrowserPreparation(preparedRoot, err, func(root string) (b.Engine, error) {
-				return b.StartWithLanguage(root, d.browserLanguage())
-			})
+			if afterPreparation := d.browser.clearData.afterPreparation; afterPreparation != nil {
+				d.browser.clearData.afterPreparation = nil
+				if err == nil {
+					// Pending guests must use the reset version when the engine first starts.
+					d.browser.preparing = false
+					afterPreparation(nil)
+					return
+				}
+				afterPreparation(err)
+			}
+			d.finishBrowserPreparation(preparedRoot, err, start)
 			if !d.browser.closing {
 				d.window.Invalidate()
 			}

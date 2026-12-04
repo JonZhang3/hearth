@@ -331,11 +331,20 @@ func (t Translator) BrowserClearData() string {
 func (t Translator) BrowserClearDataFailed() string {
 	return catalog.Format(t.Locale, "browser.clearDataFailed", map[string]any{})
 }
-func (t Translator) BrowserClearFilesOnExit() string {
-	return catalog.Format(t.Locale, "browser.clearFilesOnExit", map[string]any{})
+func (t Translator) BrowserClearGlobalData() string {
+	return catalog.Format(t.Locale, "browser.clearGlobalData", map[string]any{})
+}
+func (t Translator) BrowserClearGlobalDataDescription() string {
+	return catalog.Format(t.Locale, "browser.clearGlobalDataDescription", map[string]any{})
+}
+func (t Translator) BrowserClearPersistedDataOnExit() string {
+	return catalog.Format(t.Locale, "browser.clearPersistedDataOnExit", map[string]any{})
 }
 func (t Translator) BrowserClearSharedDataDescription() string {
 	return catalog.Format(t.Locale, "browser.clearSharedDataDescription", map[string]any{})
+}
+func (t Translator) BrowserClearTemporaryDataDescription() string {
+	return catalog.Format(t.Locale, "browser.clearTemporaryDataDescription", map[string]any{})
 }
 func (t Translator) BrowserCloseFloatingPreview() string {
 	return catalog.Format(t.Locale, "browser.closeFloatingPreview", map[string]any{})
@@ -2109,6 +2118,45 @@ func (t Translator) DiffViewerWrapOff() string {
 }
 func (t Translator) DiffViewerWrapOn() string {
 	return catalog.Format(t.Locale, "diffViewer.wrapOn", map[string]any{})
+}
+func (t Translator) DownloadsCanceling() string {
+	return catalog.Format(t.Locale, "downloads.canceling", map[string]any{})
+}
+func (t Translator) DownloadsClearFinished() string {
+	return catalog.Format(t.Locale, "downloads.clearFinished", map[string]any{})
+}
+func (t Translator) DownloadsCompleted() string {
+	return catalog.Format(t.Locale, "downloads.completed", map[string]any{})
+}
+func (t Translator) DownloadsConnecting() string {
+	return catalog.Format(t.Locale, "downloads.connecting", map[string]any{})
+}
+func (t Translator) DownloadsDestinationBusy() string {
+	return catalog.Format(t.Locale, "downloads.destinationBusy", map[string]any{})
+}
+func (t Translator) DownloadsFailed() string {
+	return catalog.Format(t.Locale, "downloads.failed", map[string]any{})
+}
+func (t Translator) DownloadsInProgress() string {
+	return catalog.Format(t.Locale, "downloads.inProgress", map[string]any{})
+}
+func (t Translator) DownloadsRemove() string {
+	return catalog.Format(t.Locale, "downloads.remove", map[string]any{})
+}
+func (t Translator) DownloadsRetry() string {
+	return catalog.Format(t.Locale, "downloads.retry", map[string]any{})
+}
+func (t Translator) DownloadsSaving() string {
+	return catalog.Format(t.Locale, "downloads.saving", map[string]any{})
+}
+func (t Translator) DownloadsShowInFolder() string {
+	return catalog.Format(t.Locale, "downloads.showInFolder", map[string]any{})
+}
+func (t Translator) DownloadsSourceUnavailable() string {
+	return catalog.Format(t.Locale, "downloads.sourceUnavailable", map[string]any{})
+}
+func (t Translator) DownloadsTitle() string {
+	return catalog.Format(t.Locale, "downloads.title", map[string]any{})
 }
 func (t Translator) EditorCloseFind() string {
 	return catalog.Format(t.Locale, "editor.closeFind", map[string]any{})

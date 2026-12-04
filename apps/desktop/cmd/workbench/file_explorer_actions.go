@@ -14,6 +14,14 @@ import (
 	"strings"
 )
 
+func (d *desktop) canDownloadExplorerFile(v *explorerView, entry *c.DirectoryEntry) bool {
+	if entry == nil || entry.Kind != "file" {
+		return false
+	}
+	host, ok := d.chatWorktreeHost(v.worktree)
+	return ok && host.Kind == "ssh"
+}
+
 func (d *desktop) explorerActions(v *explorerView, entry *c.DirectoryEntry) []u.ContextMenuAction {
 	tr := d.tr
 	root := entry == nil
@@ -35,7 +43,7 @@ func (d *desktop) explorerActions(v *explorerView, entry *c.DirectoryEntry) []u.
 	if mutable || root {
 		actions = append(actions, u.ContextMenuAction{})
 	}
-	if !dir && entry.Kind == "file" {
+	if d.canDownloadExplorerFile(v, entry) {
 		actions = append(actions, u.ContextMenuAction{ID: "download", Label: tr.SshDownload(), Icon: "Download01Icon"})
 	}
 	if !root {
@@ -79,7 +87,9 @@ func (d *desktop) explorerAction(v *explorerView, entry *c.DirectoryEntry, actio
 	}
 	switch action {
 	case "download":
-		d.downloadExplorerFile(v, p)
+		if d.canDownloadExplorerFile(v, entry) {
+			d.chooseDownloadDestination(v.worktree, p, nil)
+		}
 		return
 	case "new-file":
 		d.startExplorerEdit(v, p, "file", "")

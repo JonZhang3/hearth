@@ -9,6 +9,9 @@ import (
 // FilePreviewOpenMethod acquires an owner-scoped preview resource.
 const FilePreviewOpenMethod = "files.preview.open"
 
+// FilePreviewReadMethod reads a bounded chunk from an existing preview resource.
+const FilePreviewReadMethod = "files.preview.read"
+
 // DirectoryEntry is the transport-neutral, lazy direct-child representation.
 type DirectoryEntry struct {
 	Name         string `json:"name"`
@@ -26,7 +29,7 @@ const NotebookRunTimeout = time.Minute
 // RuntimeCancelable identifies operations whose ownership ends with the requesting client.
 func RuntimeCancelable(method string) bool {
 	switch method {
-	case FileRunNotebookCell, MarkdownImageOpenMethod, FilePreviewOpenMethod, "terminal.attach", "terminal.close":
+	case FileRunNotebookCell, MarkdownImageOpenMethod, FilePreviewOpenMethod, FilePreviewReadMethod, "terminal.attach", "terminal.close":
 		return true
 	}
 	return false

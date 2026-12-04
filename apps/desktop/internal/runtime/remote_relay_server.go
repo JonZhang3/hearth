@@ -288,7 +288,7 @@ func (s *RemoteRelayServer) Serve(channel io.ReadWriteCloser) error {
 			requestCtx = context.WithValue(requestCtx, relayBrowserRouteKey{}, route)
 		}
 		var cancelPreview context.CancelFunc
-		if request.Method == c.FilePreviewOpenMethod {
+		if request.Method == c.FilePreviewOpenMethod || request.Method == c.FilePreviewReadMethod {
 			requestCtx, cancelPreview = context.WithCancel(channelCtx)
 			previewCancels[request.ID] = cancelPreview
 		}

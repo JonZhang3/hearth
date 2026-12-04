@@ -14,10 +14,7 @@ import (
 	n "github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 	"github.com/google/uuid"
-	"io"
-	"os"
 	"path"
-	"path/filepath"
 	"strings"
 	"time"
 	"unicode/utf16"
@@ -401,58 +398,6 @@ func (d *desktop) externalFileSystemButton(ctx *n.Context, tab *c.FileTab) {
 	if d.theme.Button(ctx, u.ButtonOptions{Label: d.tr.TerminalOpenFileWithDefaultApp(), Variant: u.ButtonOutline, Size: "sm"}).Clicked() {
 		d.openExternalTerminalFileInSystem(tab)
 	}
-}
-func (d *desktop) downloadExplorerFile(v *explorerView, p string) {
-	go func() {
-		destination, err := mygo.Dialog.Save(mygo.SaveDialogOptions{Parent: d.window, DefaultPath: path.Base(p), Title: d.tr.SshDownload()})
-		if err != nil || destination == "" {
-			if err != nil {
-				mygo.RunOnMain(func() { d.explorerError(v, err); d.window.Invalidate() })
-			}
-			return
-		}
-		owner := "download:" + uuid.NewString()
-		var resource c.FilePreviewResource
-		client := d.client
-		err = client.Request(context.Background(), "files.preview.open", c.FileRequest{WorktreeID: v.worktree, RelativePath: p, OwnerID: owner, Download: true}, &resource)
-		if err == nil {
-			defer func() {
-				// The transfer already owns its success or failure outcome.
-				_ = client.Request(context.Background(), "files.preview.close", c.FileRequest{OwnerID: owner, ResourceID: resource.ResourceID}, nil)
-			}()
-			var out *os.File
-			out, err = os.CreateTemp(filepath.Dir(destination), ".hearth-download-*")
-			if err == nil {
-				temporary := out.Name()
-				defer func() { _ = os.Remove(temporary) }()
-				for offset := int64(0); offset < resource.Size && err == nil; {
-					length := int(min(int64(1024*1024), resource.Size-offset))
-					var bytes []byte
-					err = client.Request(context.Background(), "files.preview.read", c.FileRequest{OwnerID: owner, ResourceID: resource.ResourceID, Version: resource.Version, Offset: offset, Length: length}, &bytes)
-					if err != nil {
-						break
-					}
-					if len(bytes) != length {
-						err = io.ErrUnexpectedEOF
-						break
-					}
-					_, err = out.Write(bytes)
-					offset += int64(len(bytes))
-				}
-				if err == nil {
-					err = out.Sync()
-				}
-				closeErr := out.Close()
-				if err == nil {
-					err = closeErr
-				}
-				if err == nil {
-					err = os.Rename(temporary, destination)
-				}
-			}
-		}
-		mygo.RunOnMain(func() { d.explorerError(v, err); d.window.Invalidate() })
-	}()
 }
 
 func (d *desktop) refreshWatchedFiles(v *explorerView, changes []app.ExplorerWatchChange) {

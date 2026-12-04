@@ -188,6 +188,21 @@ func (c *Client) Request(ctx context.Context, method string, params any, result 
 	return wait(result)
 }
 
+// RequestWithIndependentWrite lets cancellation stop waiting for the write gate
+// or for the response. Once a JSONL frame starts, it gets its own transport
+// deadline so canceling one operation cannot interrupt the shared byte stream.
+func (c *Client) RequestWithIndependentWrite(ctx context.Context, method string, params any, result any) error {
+	return c.requestWithFrameTimeout(ctx, method, params, result, 2*time.Second)
+}
+
+func (c *Client) requestWithFrameTimeout(ctx context.Context, method string, params any, result any, frameTimeout time.Duration) error {
+	wait, err := c.beginRequestWithReplyContext(ctx, ctx, method, params, nil, frameTimeout)
+	if err != nil {
+		return err
+	}
+	return wait(result)
+}
+
 // RequestWrite bounds dispatch but keeps ownership until the Runtime replies
 // or the process exits. A local wait timeout cannot confirm a write finished.
 func (c *Client) RequestWrite(ctx context.Context, method string, params any, result any) error {
@@ -198,7 +213,7 @@ func (c *Client) RequestWrite(ctx context.Context, method string, params any, re
 		}
 		return child.RequestWrite(ctx, method, params, result)
 	}
-	wait, err := c.beginRequestWithReplyContext(ctx, context.WithoutCancel(ctx), method, params, nil)
+	wait, err := c.beginRequestWithReplyContext(ctx, context.WithoutCancel(ctx), method, params, nil, 0)
 	if err == nil {
 		err = wait(result)
 	}
@@ -220,16 +235,16 @@ func (c *Client) beginRequest(ctx context.Context, method string, params any) (f
 }
 
 func (c *Client) beginHostRequest(ctx context.Context, method string, params any, host json.RawMessage) (func(any) error, error) {
-	return c.beginRequestWithReplyContext(ctx, ctx, method, params, host)
+	return c.beginRequestWithReplyContext(ctx, ctx, method, params, host, 0)
 }
 
-func (c *Client) beginRequestWithReplyContext(ctx, replyCtx context.Context, method string, params any, host json.RawMessage) (func(any) error, error) {
+func (c *Client) beginRequestWithReplyContext(ctx, replyCtx context.Context, method string, params any, host json.RawMessage, frameTimeout time.Duration) (func(any) error, error) {
 	if c.supervisor != nil {
 		current, err := c.supervisor.connection.Require(ctx)
 		if err != nil {
 			return nil, err
 		}
-		return current.beginRequestWithReplyContext(ctx, replyCtx, method, params, host)
+		return current.beginRequestWithReplyContext(ctx, replyCtx, method, params, host, frameTimeout)
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -250,7 +265,7 @@ func (c *Client) beginRequestWithReplyContext(ctx, replyCtx context.Context, met
 	c.pending[id] = ch
 	c.mu.Unlock()
 
-	if err = c.write(ctx, contracts.Request{Kind: "request", ID: id, Method: method, Params: payload, Host: host}); err != nil {
+	if err = c.write(ctx, contracts.Request{Kind: "request", ID: id, Method: method, Params: payload, Host: host}, frameTimeout); err != nil {
 		c.mu.Lock()
 		delete(c.pending, id)
 		c.mu.Unlock()
@@ -259,7 +274,7 @@ func (c *Client) beginRequestWithReplyContext(ctx, replyCtx context.Context, met
 	sendCancellation := func() {
 		cancelCtx, cancel := context.WithTimeout(context.Background(), time.Second)
 		defer cancel()
-		_ = c.write(cancelCtx, contracts.Request{Kind: "cancel", ID: id})
+		_ = c.write(cancelCtx, contracts.Request{Kind: "cancel", ID: id}, frameTimeout)
 	}
 	stopCancellation := func() bool { return false }
 	if contracts.RuntimeCancelable(method) {
@@ -275,7 +290,7 @@ func (c *Client) beginRequestWithReplyContext(ctx, replyCtx context.Context, met
 			if method == contracts.FilePreviewOpenMethod {
 				// Keep the reply on this child until the open settles. A grant
 				// already in transit still needs its matching close.
-				go c.closeAbandonedPreview(ch, payload)
+				go c.closeAbandonedPreview(ch, payload, frameTimeout)
 			} else {
 				c.mu.Lock()
 				delete(c.pending, id)
@@ -300,7 +315,7 @@ func (c *Client) beginRequestWithReplyContext(ctx, replyCtx context.Context, met
 	}, nil
 }
 
-func (c *Client) closeAbandonedPreview(ch <-chan reply, payload []byte) {
+func (c *Client) closeAbandonedPreview(ch <-chan reply, payload []byte, frameTimeout time.Duration) {
 	answer := <-ch
 	if answer.err != nil || !answer.response.OK {
 		return
@@ -312,13 +327,13 @@ func (c *Client) closeAbandonedPreview(ch <-chan reply, payload []byte) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	_ = c.Request(ctx, "files.preview.close", contracts.FileRequest{OwnerID: input.OwnerID, ResourceID: resource.ResourceID}, nil)
+	_ = c.requestWithFrameTimeout(ctx, "files.preview.close", contracts.FileRequest{OwnerID: input.OwnerID, ResourceID: resource.ResourceID}, nil, frameTimeout)
 }
 
 // write keeps cancellation responsive even when a child stops reading stdin.
 // A partially written frame cannot be retried safely: interrupting that write
 // closes the transport and fails every caller instead of sending corrupt JSONL.
-func (c *Client) write(ctx context.Context, request contracts.Request) error {
+func (c *Client) write(ctx context.Context, request contracts.Request, frameTimeout time.Duration) error {
 	select {
 	case <-ctx.Done():
 		return ctx.Err()
@@ -329,6 +344,12 @@ func (c *Client) write(ctx context.Context, request contracts.Request) error {
 	if err := ctx.Err(); err != nil {
 		c.writeGate <- struct{}{}
 		return err
+	}
+	frameCtx := ctx
+	if frameTimeout != 0 {
+		var cancel context.CancelFunc
+		frameCtx, cancel = context.WithTimeout(context.WithoutCancel(ctx), frameTimeout)
+		defer cancel()
 	}
 	done := make(chan error, 1)
 	go func() {
@@ -342,9 +363,9 @@ func (c *Client) write(ctx context.Context, request contracts.Request) error {
 			c.fail(err)
 		}
 		return err
-	case <-ctx.Done():
-		c.fail(fmt.Errorf("runtime write interrupted: %w", ctx.Err()))
-		return ctx.Err()
+	case <-frameCtx.Done():
+		c.fail(fmt.Errorf("runtime write interrupted: %w", frameCtx.Err()))
+		return frameCtx.Err()
 	case <-c.stopped:
 		return errors.New("runtime transport closed")
 	}

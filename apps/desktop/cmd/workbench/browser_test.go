@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"path/filepath"
@@ -284,6 +285,11 @@ func TestBrowserQuitWaitsForAddressWriteAndBlocksLateStartup(t *testing.T) {
 			if !ok {
 				t.Fatal("the submitted destination was not queued for persistence")
 			}
+			downloadCtx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			if scenario == "write failed" {
+				d.downloads.tasks = []*downloadTask{{cancel: cancel}}
+			}
 			firstClose := &mygo.CloseEvent{}
 			d.handleApplicationClose(firstClose)
 			if !firstClose.DefaultPrevented() {
@@ -297,6 +303,9 @@ func TestBrowserQuitWaitsForAddressWriteAndBlocksLateStartup(t *testing.T) {
 			if scenario == "write failed" {
 				if d.finishWorktreeWrite(write, before, nil, errors.New("session unavailable")) {
 					t.Fatal("quit continued after the Browser destination failed to save")
+				}
+				if downloadCtx.Err() != nil || !d.downloads.meter().active {
+					t.Fatal("a Browser save failure must leave the download running")
 				}
 				engine := &testBrowserEngine{}
 				d.finishBrowserPreparation("/prepared", nil, func(string) (b.Engine, error) { return engine, nil })
@@ -452,6 +461,44 @@ func TestBrowserCloseRequestSuppressesStartupUntilWorktreeWriteSettles(t *testin
 				t.Fatal("the Browser could not open its pending destination after close failed")
 			}
 		})
+	}
+}
+
+func TestBlankBrowserClearDataShowsSelectedScopeAndCanBeCanceled(t *testing.T) {
+	d, page, key := browserStartupFixture(t)
+	d.browser.available = true
+	page.tab.URL, page.address = blankBrowserPage, ""
+	d.theme, d.tr = u.NewTheme(false, nil), i18n.Translator{Locale: "en"}
+	page.profileScopeID = d.data.Session.Browser.ProfileScopeID
+	profile := d.browserStorageProfile(key, page)
+
+	tester := n.NewTester(func(ctx *n.Context) {
+		d.theme.Apply(ctx)
+		d.browserContent(ctx.Key("browser"), &page.tab)
+		d.browserClearDataDialog(ctx.Key("clear-data"))
+	}, 800, 500)
+	tester.SetPreferences(n.Preferences{ReduceMotion: true})
+
+	if err := tester.Click(d.tr.BrowserMore()); err != nil {
+		t.Fatal(err)
+	}
+	if err := tester.Click(d.tr.BrowserClearData()); err != nil {
+		t.Fatal(err)
+	}
+	if !tester.HasText(d.tr.BrowserClearSharedDataDescription()) {
+		t.Fatal("the default confirmation should disclose the shared profiles affected")
+	}
+	if err := tester.Click(d.tr.BrowserClearGlobalData()); err != nil {
+		t.Fatal(err)
+	}
+	if !tester.HasText(d.tr.BrowserClearGlobalDataDescription()) {
+		t.Fatal("checking global data should show the warning for all Chats")
+	}
+	if err := tester.Click(d.tr.CommonCancel()); err != nil {
+		t.Fatal(err)
+	}
+	if d.browser.clearData.open || d.browser.clearData.busy || d.browserStorageProfile(key, page) != profile {
+		t.Fatal("canceling should leave saved browser data available")
 	}
 }
 

@@ -164,6 +164,7 @@ func (d *desktop) workbenchStatus(ctx *n.Context) {
 		left.Children(func() {
 			d.providerUsageStatus(ctx.Key("provider-usage"), entries, leftWidth)
 		})
+		d.downloadStatusButton(ctx.Key("downloads"))
 		d.resourceUsageSummary(ctx.Key("resources"))
 	})
 }

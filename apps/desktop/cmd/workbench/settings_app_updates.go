@@ -193,7 +193,7 @@ func (d *desktop) applicationUpdateRow() settingRow {
 			if state.Progress != nil && state.Phase == "downloading" {
 				p := state.Progress
 				t.Progress(ctx, &p.Percent, tr.AppUpdatesDownloading())
-				n.Text(ctx, fmt.Sprintf("%.0f%% · %s / %s · %s/s", p.Percent, applicationUpdateBytes(p.Transferred), applicationUpdateBytes(p.Total), applicationUpdateBytes(p.BytesPerSecond))).FillWidth().TextColor(t.Tokens.Color("muted-foreground"))
+				n.Text(ctx, fmt.Sprintf("%.0f%% · %s / %s · %s/s", p.Percent, formatTransferBytes(p.Transferred), formatTransferBytes(p.Total), formatTransferBytes(p.BytesPerSecond))).FillWidth().TextColor(t.Tokens.Color("muted-foreground"))
 			}
 			if state.Error != nil {
 				n.Text(ctx, state.Error.Message).FillWidth().TextColor(t.Tokens.Color("muted-foreground"))
@@ -202,7 +202,7 @@ func (d *desktop) applicationUpdateRow() settingRow {
 	}}
 }
 
-func applicationUpdateBytes(value float64) string {
+func formatTransferBytes(value float64) string {
 	if value >= 1024*1024 {
 		return fmt.Sprintf("%.1f MB", value/(1024*1024))
 	}
