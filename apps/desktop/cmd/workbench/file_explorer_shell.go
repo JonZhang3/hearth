@@ -460,8 +460,18 @@ func (d *desktop) main(ctx *n.Context, widths app.ShellWidths) {
 			if v == nil {
 				return
 			}
-			n.Box(ctx).Width(d.explorer.panelWidth).MinWidth(0).FillHeight().Shrink(0).
-				BorderWidth(0, 0, 0, 1).BorderColor(d.theme.Tokens.Color("edge")).Children(func() {
+			// Preserve the inset while painting the divider below the shared rail.
+			const dividerWidth = 1
+			edge := d.theme.Tokens.Color("edge")
+			tools := n.Box(ctx).Width(d.explorer.panelWidth).MinWidth(0).FillHeight().Shrink(0).
+				BorderWidth(0, 0, 0, dividerWidth).BorderColor(n.Transparent).
+				Background(d.theme.Tokens.Color("sunken")).
+				DrawOver(func(p *n.Painter, bounds n.Rect) {
+					if bounds.H > u.MorphingTabsHeaderHeight {
+						p.Fill(n.Rect{X: bounds.X, Y: bounds.Y + u.MorphingTabsHeaderHeight, W: dividerWidth, H: bounds.H - u.MorphingTabsHeaderHeight}, edge, 0)
+					}
+				})
+			tools.Children(func() {
 				if d.explorer.tools == nil {
 					d.explorer.tools = &u.MorphingTabsView{}
 				}

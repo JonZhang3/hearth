@@ -90,6 +90,9 @@ func observeTabsSize(c *native.Context, e native.Element) {
 	})
 }
 
+// MorphingTabsHeaderHeight is the height of the shared tab rail in DIPs.
+const MorphingTabsHeaderHeight = 36
+
 // MorphingTabs draws the continuous rail/panel surface with keyed native input
 // targets. It neither creates documents nor saves worktree ordering itself.
 func (t *Theme) MorphingTabs(c *native.Context, v *MorphingTabsView, o MorphingTabsOptions) native.Element {
@@ -120,7 +123,7 @@ func (t *Theme) MorphingTabs(c *native.Context, v *MorphingTabsView, o MorphingT
 	root.Children(func() {
 		// Only empty rail space moves the window. Interactive descendants keep
 		// their own tab, close and creation gestures before this ancestor.
-		header := native.Row(c.Key("header")).FillWidth().Height(36).Shrink(0).DragWindow()
+		header := native.Row(c.Key("header")).FillWidth().Height(MorphingTabsHeaderHeight).Shrink(0).DragWindow()
 		observeTabsSize(c, header)
 		header.Children(func() {
 			startWidth := float32(0)
