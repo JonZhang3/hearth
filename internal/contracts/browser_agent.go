@@ -8,11 +8,13 @@ import (
 // BrowserAgentRequest carries Hearth's resolved caller identity over its private host channel.
 type BrowserAgentRequest struct {
 	Owner, WorktreeID, ViewID string
-	Tool                      string
-	RemoteNetwork             bool
-	ConnectionID              string
-	RemoteForward             *SSHForwardInput
-	Arguments                 json.RawMessage
+	// SelectedTabID identifies the local Chat view's selected Browser tab.
+	SelectedTabID string
+	Tool          string
+	RemoteNetwork bool
+	ConnectionID  string
+	RemoteForward *SSHForwardInput
+	Arguments     json.RawMessage
 }
 
 type BrowserAgentResult struct {
@@ -34,4 +36,5 @@ type BrowserAgentTabMetadata struct {
 	URL, Title string
 	FaviconURL *string
 	Zoom       *float64
+	Viewport   *BrowserViewport
 }

@@ -6,8 +6,10 @@ package main
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"image"
 	"image/png"
 	"log"
 	"net"
@@ -110,10 +112,8 @@ func main() {
 						if runtime.GOOS != "darwin" {
 							verifyPixels(w)
 						}
-						verifyAutomation(engine, page, automation)
-						if os.Getenv("HEARTH_CEF_VERIFY_X11_INPUT") == "1" {
-							verifyInput(typed)
-						}
+						verifyAutomation(engine, page, automation, typed)
+						verifyDeviceViewport(page, automation)
 						mygo.RunOnMain(func() {
 							regular := page
 							regular.Send(browser.Visible, "", 0)
@@ -226,8 +226,76 @@ func verifyInput(typed <-chan struct{}) {
 	}
 }
 
+// A preview must use the selected CSS breakpoint and capture the entire page
+// viewport, even when the window can only display a scaled-down version.
+func verifyDeviceViewport(page *browser.Page, events <-chan browser.Event) {
+	wait := func(id int) browser.Event {
+		select {
+		case event := <-events:
+			if event.A != id || event.B == 0 {
+				log.Fatalf("CEF device preview request %d failed: %+v", id, event)
+			}
+			return event
+		case <-time.After(8 * time.Second):
+			log.Fatalf("CEF device preview request %d timed out", id)
+			return browser.Event{}
+		}
+	}
+	setSize := func(id int, metrics browser.ViewportMetrics) {
+		mygo.RunOnMain(func() { page.SetViewport(id, metrics) })
+		wait(id)
+	}
+	call := func(id int, method string, params map[string]any) browser.Event {
+		wire, _ := json.Marshal(map[string]any{"id": id, "method": method, "params": params})
+		mygo.RunOnMain(func() { page.Send(browser.AutomationCommand, string(wire), 0) })
+		return wait(id)
+	}
+	readSize := func(id int) string {
+		event := call(id, "Runtime.evaluate", map[string]any{
+			"expression":    "new Promise(resolve=>requestAnimationFrame(()=>resolve(innerWidth+'x'+innerHeight+':'+matchMedia('(max-width: 600px)').matches)))",
+			"awaitPromise":  true,
+			"returnByValue": true,
+		})
+		var result struct{ Result struct{ Value string } }
+		if err := json.Unmarshal([]byte(event.Text), &result); err != nil || result.Result.Value == "" {
+			log.Fatalf("CEF viewport could not be read: %s", event.Text)
+		}
+		return result.Result.Value
+	}
+	original := readSize(950)
+	setSize(951, browser.ViewportMetrics{Width: 390, Height: 844, Scale: 0.5})
+	if got := readSize(952); got != "390x844:true" {
+		log.Fatalf("scaled phone preview used the wrong CSS viewport: %s", got)
+	}
+	setSize(953, browser.ViewportMetrics{Width: 390, Height: 844, Scale: 2})
+	if got := readSize(954); got != "390x844:true" {
+		log.Fatalf("magnifying the phone preview changed its CSS viewport: %s", got)
+	}
+	setSize(955, browser.ViewportMetrics{Width: 3840, Height: 2160, Scale: 0.125})
+	if got := readSize(956); got != "3840x2160:false" {
+		log.Fatalf("scaled 4K preview used the wrong CSS viewport: %s", got)
+	}
+	capture := call(957, "Hearth.captureViewport", map[string]any{
+		"format": "png", "fromSurface": true, "captureBeyondViewport": true,
+		"clip": map[string]int{"x": 0, "y": 0, "width": 3840, "height": 2160, "scale": 1},
+	})
+	var imageReply struct{ Data string }
+	if err := json.Unmarshal([]byte(capture.Text), &imageReply); err != nil {
+		log.Fatal(err)
+	}
+	size, _, err := image.DecodeConfig(base64.NewDecoder(base64.StdEncoding, strings.NewReader(imageReply.Data)))
+	if err != nil || size.Width != 3840 || size.Height != 2160 {
+		log.Fatalf("CEF captured the wrong preview area: %dx%d (%v)", size.Width, size.Height, err)
+	}
+	setSize(958, browser.ViewportMetrics{})
+	if got := readSize(959); got != original {
+		log.Fatalf("closing the device preview did not restore %s: %s", original, got)
+	}
+	fmt.Println("PASS: device preview switched CSS breakpoints, captured the 4K viewport, and restored the window size")
+}
+
 // A canceled control epoch must not dispatch a mutation to the page.
-func verifyAutomation(engine browser.Engine, page *browser.Page, events <-chan browser.Event) {
+func verifyAutomation(engine browser.Engine, page *browser.Page, events <-chan browser.Event, typed <-chan struct{}) {
 	call := func(id, epoch int, method string, params map[string]any) browser.Event {
 		wire, _ := json.Marshal(map[string]any{"id": id, "epoch": epoch, "method": method, "params": params})
 		mygo.RunOnMain(func() { page.Send(browser.AutomationCommand, string(wire), 0) })
@@ -252,19 +320,19 @@ func verifyAutomation(engine browser.Engine, page *browser.Page, events <-chan b
 		fmt.Println("PASS: browser cookie storage used the simulated keychain")
 	}
 	const changeTitle = "document.title = 'Browser automation dispatched'"
-	mygo.RunOnMain(func() { page.Send(browser.AutomationControl, "", 1) })
+	mygo.RunOnMain(func() { page.Send(browser.AutomationEpoch, "", 1) })
 	if result := call(1, 1, "Runtime.evaluate", map[string]any{"expression": changeTitle}); result.B == 0 {
 		log.Fatalf("CEF browser operation was rejected: %s", result.Text)
 	}
-	mygo.RunOnMain(func() { page.Send(browser.AutomationControl, "", -2) })
+	mygo.RunOnMain(func() { page.Send(browser.AutomationEpoch, "", 2) })
 	if result := call(2, 1, "Runtime.evaluate", map[string]any{"expression": "document.title = 'Wrong epoch'"}); result.B != 0 {
-		log.Fatal("CEF dispatched a browser operation after control was revoked")
+		log.Fatal("CEF dispatched a browser operation from the previous document epoch")
 	}
 	result := call(3, 0, "Runtime.evaluate", map[string]any{"expression": "document.title", "returnByValue": true})
 	if result.B == 0 || !strings.Contains(result.Text, "Browser automation dispatched") {
 		log.Fatal("CEF did not preserve the page after rejecting a stale operation")
 	}
-	mygo.RunOnMain(func() { page.Send(browser.AutomationControl, "", 3) })
+	mygo.RunOnMain(func() { page.Send(browser.AutomationEpoch, "", 3) })
 	if click := call(4, 3, "Hearth.click", map[string]any{"x": 80, "y": 70}); click.B == 0 {
 		log.Fatal("CEF did not dispatch a click")
 	}
@@ -511,5 +579,14 @@ return true;
 	call(16, 0, "Runtime.evaluate", map[string]any{"expression": "document.querySelector('input').value = ''"})
 	fmt.Println("PASS: live browser language changed without losing form state")
 
-	fmt.Println("PASS: CEF automation, snapshot, input, screenshot and revoked control epoch")
+	if os.Getenv("HEARTH_CEF_VERIFY_X11_INPUT") == "1" {
+		verifyInput(typed)
+		result := call(17, 3, "Input.insertText", map[string]any{"text": " Agent"})
+		value := call(18, 0, "Runtime.evaluate", map[string]any{"expression": "document.querySelector('input').value", "returnByValue": true})
+		if result.B == 0 || value.B == 0 || !strings.Contains(value.Text, "Hearth Agent") {
+			log.Fatalf("Agent could not operate after manual input: %s %s", result.Text, value.Text)
+		}
+		fmt.Println("PASS: the Agent continued typing after manual page input")
+	}
+	fmt.Println("PASS: CEF automation, snapshot, input, screenshot and stale operation handling")
 }

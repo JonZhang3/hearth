@@ -1,6 +1,7 @@
 package browser
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -42,7 +43,6 @@ const (
 	// GuestClosed means the engine has already released the Page.
 	GuestClosed
 	AutomationReply
-	UserInput
 )
 
 type Command int32
@@ -61,9 +61,10 @@ const (
 	Visible
 	RefreshRendererUsage
 	AutomationCommand
-	AutomationControl
+	AutomationEpoch
 	AutomationMarker
 	AutomationNetwork
+	ViewportCommand
 )
 
 // Page retains a guest until Close.
@@ -88,6 +89,38 @@ func (p *Page) View(ctx *n.Context) n.Element {
 
 func (p *Page) Send(cmd Command, value string, number float64) { p.send(cmd, value, number) }
 func (p *Page) Close()                                         { p.close() }
+
+// ViewportMetrics defines the page's layout size and the scale of its preview.
+// Zero dimensions restore the size of the embedded browser view.
+type ViewportMetrics struct {
+	Width, Height int
+	Scale         float64
+}
+
+// SetViewport sends a desktop-owned CEF request using the page's existing
+// DevTools transport. The result arrives as AutomationReply with the given ID.
+func (p *Page) SetViewport(id int, metrics ViewportMetrics) {
+	request := struct {
+		ID     int    `json:"id"`
+		Method string `json:"method"`
+		Params any    `json:"params,omitempty"`
+	}{ID: id, Method: "Emulation.clearDeviceMetricsOverride"}
+	if metrics.Width > 0 && metrics.Height > 0 {
+		request.Method = "Emulation.setDeviceMetricsOverride"
+		request.Params = struct {
+			Width              int     `json:"width"`
+			Height             int     `json:"height"`
+			Scale              float64 `json:"scale"`
+			DeviceScaleFactor  int     `json:"deviceScaleFactor"`
+			Mobile             bool    `json:"mobile"`
+			DontSetVisibleSize bool    `json:"dontSetVisibleSize"`
+		}{Width: metrics.Width, Height: metrics.Height, Scale: metrics.Scale, DeviceScaleFactor: 1, DontSetVisibleSize: true}
+	}
+	data, err := json.Marshal(request)
+	if err == nil {
+		p.Send(ViewportCommand, string(data), 0)
+	}
+}
 
 type Engine interface {
 	Open(window *mygo.Window, profile, url string, notify func(Event)) (*Page, error)

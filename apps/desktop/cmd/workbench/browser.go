@@ -97,6 +97,7 @@ func (browser *browserWorktree) guestStartupBlocked() bool {
 
 type browserPage struct {
 	annotation                                  *browserAnnotationSession
+	device                                      browserDeviceState
 	remoteProxy                                 *b.RemoteProxy
 	agentStarting, remoteGuest                  bool
 	sshForward                                  c.SSHPortForward
@@ -155,6 +156,7 @@ func (d *desktop) browserView(tab *c.BrowserTab) *browserPage {
 	}
 	d.browser.generation++
 	page := &browserPage{tab: *tab, generation: d.browser.generation, focusAddress: tab.URL == blankBrowserPage}
+	page.tab.Viewport = restoreBrowserViewport(page.tab.Viewport)
 	page.menu.Width, page.menu.AlignEnd = 240, true
 	if tab.URL != blankBrowserPage {
 		page.address = tab.URL
@@ -207,16 +209,10 @@ func (d *desktop) openBrowserGuest(key browserKey, page *browserPage, address st
 		guestURL = blankBrowserPage
 	}
 	guest, err := d.browser.engine.Open(d.window, profile, guestURL, func(event b.Event) {
-		if event.Kind == b.AutomationReply {
+		if event.Kind == b.AutomationReply && event.A != page.device.call {
 			if wait := d.browser.agentReplies[event.A]; wait != nil {
 				wait <- event
 				delete(d.browser.agentReplies, event.A)
-			}
-			return
-		}
-		if event.Kind == b.UserInput {
-			if page.generation == generation {
-				d.pauseBrowserAgent(page)
 			}
 			return
 		}
@@ -238,7 +234,7 @@ func (d *desktop) openBrowserGuest(key browserKey, page *browserPage, address st
 	if !page.visible {
 		guest.Send(b.Visible, "", 0)
 	}
-	guest.Send(b.Zoom, "", page.tab.Zoom)
+	page.syncPageZoom(true)
 }
 
 func (d *desktop) prepareBrowserEngine() {
@@ -332,6 +328,7 @@ func (d *desktop) closeBrowserGuest(page *browserPage) {
 	d.browser.generation++
 	page.generation = d.browser.generation
 	page.rendererFrames = nil
+	page.device.resetGuest()
 	if page.page != nil {
 		page.page.Close()
 		page.page = nil
@@ -368,7 +365,7 @@ func (d *desktop) closeBrowserTab(tab *c.BrowserTab) {
 	// Suppress guest startup while the tab still exists in the durable session.
 	d.browser.closingTabs[key] = true
 	if page := d.browser.pages[key]; page != nil {
-		d.revokeBrowserAgent(page)
+		d.releaseBrowserAgent(page)
 	}
 	d.worktreeWrites = append(d.worktreeWrites, worktreeWrite{
 		worktreeID: key.worktree,
@@ -487,6 +484,7 @@ func (d *desktop) processBrowserEvents() {
 				}
 			}
 		case b.LoadStart:
+			page.device.ready = true
 			if s := page.annotation; s != nil && s.canvas != nil {
 				s.navigated = true
 				if !s.showCanvas && s.canvasReady {
@@ -501,8 +499,11 @@ func (d *desktop) processBrowserEvents() {
 			page.failed = false
 			page.closeFind()
 			if page.visible {
-				page.page.Send(b.Zoom, "", page.tab.Zoom)
+				page.syncPageZoom(true)
 			}
+			d.syncBrowserDevice(page)
+		case b.AutomationReply:
+			d.finishBrowserDeviceRequest(page, event.A, event.B != 0)
 		case b.GuestClosed:
 			// The host has already destroyed this ID. Retire the generation so
 			// neither queued events nor a new navigation reuse its handle.
@@ -511,7 +512,8 @@ func (d *desktop) processBrowserEvents() {
 			page.failed, page.loading, page.back, page.forward = true, false, false, false
 		case b.LoadError, b.Crash:
 			if event.Kind == b.Crash {
-				d.revokeBrowserAgent(page)
+				d.releaseBrowserAgent(page)
+				page.device.resetGuest()
 			}
 			page.failed, page.loading = true, false
 			if event.Kind == b.LoadError && validBrowserURL(event.Text) {
@@ -663,11 +665,11 @@ func (d *desktop) saveBrowser(page *browserPage) {
 		browser.URL, browser.Title, browser.FaviconURL = blankBrowserPage, "New Browser", nil
 		recordRecent = false
 	}
-	if agent := d.browser.agents[page.agentOwner]; agent != nil && !agent.shared {
+	if agent := d.browser.agents[page.agentOwner]; agent != nil && (!agent.existingTab || !d.browserAgentViewPresented(agent)) {
 		view := agent.view
 		d.worktreeWrites = append(d.worktreeWrites, worktreeWrite{worktreeID: browser.WorktreeID, browserSave: true, run: func(ctx context.Context) (*c.WorktreeSession, error) {
 			request := c.BrowserAgentTabInput{WorktreeID: browser.WorktreeID, ViewID: view, TabID: browser.ID,
-				Metadata: &c.BrowserAgentTabMetadata{URL: browser.URL, Title: browser.Title, FaviconURL: browser.FaviconURL, Zoom: &browser.Zoom}}
+				Metadata: &c.BrowserAgentTabMetadata{URL: browser.URL, Title: browser.Title, FaviconURL: browser.FaviconURL, Zoom: &browser.Zoom, Viewport: &browser.Viewport}}
 			var saved c.BrowserTab
 			err := d.client.Request(ctx, "worktreeSession.browserAgentTab", request, &saved)
 			if err != nil {
@@ -687,6 +689,7 @@ func (d *desktop) saveBrowser(page *browserPage) {
 					copy := *current
 					copy.URL, copy.Title, copy.FaviconURL = browser.URL, browser.Title, browser.FaviconURL
 					copy.Zoom, copy.ProfileID = browser.Zoom, browser.ProfileID
+					copy.Viewport = browser.Viewport
 					next.Tabs = slices.Clone(previous.Tabs)
 					next.Tabs[i] = &copy
 					if recordRecent && browser.URL != blankBrowserPage && validBrowserURL(browser.URL) {
@@ -744,7 +747,7 @@ func (d *desktop) retryBrowserPage(page *browserPage) {
 }
 
 func (d *desktop) navigateBrowser(page *browserPage, address string) {
-	d.pauseBrowserAgent(page)
+	d.invalidateBrowserAgentDocument(page)
 	page.address = address
 	page.pendingAddress = address
 	if address == blankBrowserPage {
@@ -796,13 +799,11 @@ func (page *browserPage) displayedAddress() string {
 }
 
 func (d *desktop) browserZoom(page *browserPage, value float64) {
-	value = max(.25, min(5, math.Round(value*10)/10))
+	value = max(browserZoomMin, min(browserZoomMax, math.Round(value*10)/10))
 	page.tab.Zoom = value
-	if page.page != nil {
-		page.page.Send(b.AutomationMarker, "", 0)
-		page.page.Send(b.Zoom, "", value)
-	}
+	page.syncPageZoom(false)
 	d.saveBrowserSoon(page)
+	d.window.Invalidate()
 }
 
 // browserGuestShortcut runs a command the CEF bridge routed from focused web
@@ -859,7 +860,7 @@ func (d *desktop) browserCommand(page *browserPage, id shortcuts.CommandID) {
 	case shortcuts.BrowserZoomReset:
 		d.browserZoom(page, 1)
 	case shortcuts.BrowserReload, shortcuts.BrowserHardReload, shortcuts.BrowserBack, shortcuts.BrowserForward:
-		d.pauseBrowserAgent(page)
+		d.invalidateBrowserAgentDocument(page)
 		if page.page == nil {
 			if page.failed && (id == shortcuts.BrowserReload || id == shortcuts.BrowserHardReload) && !errors.Is(d.browser.startupError, b.ErrRestartRequired) {
 				d.retryBrowserPage(page)
@@ -892,7 +893,7 @@ func (d *desktop) browserContent(ctx *n.Context, tab *c.BrowserTab) {
 		page.visible = true
 		if page.page != nil {
 			page.page.Send(b.Visible, "", 1)
-			page.page.Send(b.Zoom, "", page.tab.Zoom)
+			page.syncPageZoom(true)
 		}
 	}
 	pane := n.Column(ctx).Fill().MinHeight(0).MinWidth(0)
@@ -949,56 +950,58 @@ func (d *desktop) browserContent(ctx *n.Context, tab *c.BrowserTab) {
 			d.browserMenu(ctx.Key("browser-more"), page)
 		})
 		n.Box(ctx).FillWidth().Height(1).Shrink(0).Background(t.Tokens.Color("edge"))
-		viewport := n.Box(ctx).Grow(1).FillWidth().MinHeight(0).MinWidth(0)
+		if page.tab.Viewport.Mode == browserDeviceMode {
+			d.browserDeviceToolbar(ctx.Key("browser-device-toolbar"), page)
+		}
+		viewport := n.Box(ctx.Key("browser-viewport")).Grow(1).FillWidth().MinHeight(0).MinWidth(0)
 		viewport.Children(func() {
-			focusPage := page.focusPage
-			page.focusPage = false
-			s := page.annotation
-			drawing := s != nil && s.showCanvas
-			sharedSurface := page.page != nil && page.page.OpenOverlay != nil
-			switch {
-			case page.failed && !(drawing && sharedSurface):
-				n.Column(ctx).Fill().Center().Gap(8).Children(func() {
-					if errors.Is(d.browser.startupError, b.ErrRestartRequired) {
-						n.Text(ctx, tr.BrowserEngineRestartRequired()).Wrap()
-						return
+			d.browserDeviceArea(ctx, page, viewport, active, func() {
+				focusPage := page.focusPage
+				page.focusPage = false
+				s := page.annotation
+				drawing := s != nil && s.showCanvas
+				sharedSurface := page.page != nil && page.page.OpenOverlay != nil
+				switch {
+				case page.failed && !(drawing && sharedSurface):
+					n.Column(ctx).Fill().Center().Gap(8).Children(func() {
+						if errors.Is(d.browser.startupError, b.ErrRestartRequired) {
+							n.Text(ctx, tr.BrowserEngineRestartRequired()).Wrap()
+							return
+						}
+						n.Text(ctx, tr.BrowserPageLoadFailed())
+						if t.Button(ctx, u.ButtonOptions{Label: tr.EditorRetryFile(), Variant: u.ButtonOutline, Size: "sm"}).Clicked() {
+							d.retryBrowserPage(page)
+						}
+					})
+				case page.tab.URL == blankBrowserPage && !page.loading && page.annotation == nil:
+					d.browserRecent(ctx, page)
+				case page.page != nil && active:
+					view := page.page.View(ctx.Key(tab.ID)).Fill().MinHeight(0).MinWidth(0)
+					if drawing && !sharedSurface {
+						view.IgnoreInput(true).AccessHidden(true)
 					}
-					n.Text(ctx, tr.BrowserPageLoadFailed())
-					if t.Button(ctx, u.ButtonOptions{Label: tr.EditorRetryFile(), Variant: u.ButtonOutline, Size: "sm"}).Clicked() {
-						d.retryBrowserPage(page)
-					}
-				})
-			case page.tab.URL == blankBrowserPage && !page.loading && page.annotation == nil:
-				d.browserRecent(ctx, page)
-			case page.page != nil && active:
-				view := page.page.View(ctx.Key(tab.ID)).Fill().MinHeight(0).MinWidth(0)
-				if drawing && !sharedSurface {
-					view.IgnoreInput(true).AccessHidden(true)
-				}
-				if focusPage {
-					view.Focus()
-					if drawing {
-						s.canvas.guest.page.Send(b.Focus, "", 0)
-					} else {
-						page.page.Send(b.Focus, "", 0)
+					if focusPage {
+						view.Focus()
+						if drawing {
+							s.canvas.guest.page.Send(b.Focus, "", 0)
+						} else {
+							page.page.Send(b.Focus, "", 0)
+						}
 					}
 				}
-			}
-			if active && s != nil && s.canvas != nil && !sharedSurface && (drawing || !s.canvasReady) {
-				// A retained editor still owns its document, but an invisible
-				// native web view must not cover the live page's input region.
-				view := s.canvas.guest.page.View(ctx.Key("annotation-drawing")).Absolute().Fill()
-				if !s.showCanvas {
-					view.Opacity(0).IgnoreInput(true).AccessHidden(true)
+				if active && s != nil && s.canvas != nil && !sharedSurface && (drawing || !s.canvasReady) {
+					// A retained editor still owns its document, but an invisible
+					// native web view must not cover the live page's input region.
+					view := s.canvas.guest.page.View(ctx.Key("annotation-drawing")).Absolute().Fill()
+					if !s.showCanvas {
+						view.Opacity(0).IgnoreInput(true).AccessHidden(true)
+					}
+					if s.presented != nil && s.showCanvas {
+						close(s.presented)
+						s.presented = nil
+					}
 				}
-				if s.presented != nil && s.showCanvas {
-					close(s.presented)
-					s.presented = nil
-				}
-			}
-			if active && page.annotation != nil {
-				d.browserAnnotationToolbar(ctx.Key("annotation-toolbar"), page, viewport.Bounds())
-			}
+			})
 			if page.find && active {
 				d.browserFindBar(ctx, page)
 			}
@@ -1076,10 +1079,15 @@ func (d *desktop) browserMenu(ctx *n.Context, page *browserPage) {
 	}
 	defaultProfile, worktreeProfile := page.tab.ProfileID == "default", page.tab.ProfileID == "worktree"
 	privateProfile := page.tab.ProfileID == "private"
+	deviceLabel := tr.BrowserShowDeviceToolbar()
+	if page.tab.Viewport.Mode == browserDeviceMode {
+		deviceLabel = tr.BrowserHideDeviceToolbar()
+	}
 	actions := []u.ContextMenuAction{
 		{ID: "hard-reload", Label: tr.BrowserHardReload(), Icon: "ReloadIcon", Disabled: page.page == nil},
 		{ID: "annotate", Label: tr.BrowserPickElement(), Icon: "CursorMagicSelection04Icon", Disabled: page.page == nil},
 		{ID: "find", Label: tr.ShortcutCommand(string(shortcuts.BrowserFind)), Icon: "Search01Icon", Disabled: page.page == nil},
+		{ID: "device-toolbar", Label: deviceLabel, Icon: "TabletSmartphoneIcon"},
 		{},
 		{
 			ID: "zoom", Label: tr.BrowserZoom(), Disabled: page.page == nil,
@@ -1100,10 +1108,9 @@ func (d *desktop) browserMenu(ctx *n.Context, page *browserPage) {
 		view := d.annotationOwner(s, false)
 		actions = append(actions, u.ContextMenuAction{}, u.ContextMenuAction{ID: "annotation-send", Label: tr.AnnotationSend(), Icon: "SentIcon", Disabled: s.busy || view == nil || composerSubmitBlocked(view)})
 	}
-	actions = d.browserAgentMenu(page, actions)
 	switch action := t.ContextMenu(ctx, &page.menu, trigger, actions); action {
-	case "agent-grant", "agent-pause", "agent-resume", "agent-revoke":
-		d.browserAgentMenuAction(page, action)
+	case "device-toolbar":
+		d.toggleBrowserDeviceToolbar(page)
 	case "hard-reload":
 		d.browserCommand(page, shortcuts.BrowserHardReload)
 	case "annotation-send":

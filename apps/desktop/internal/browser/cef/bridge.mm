@@ -80,7 +80,7 @@ namespace {
 using Event = void (*)(uint64_t, int, const char*, int, int, int);
 // These values extend the Go browser.EventKind ABI.
 // Event kinds after the renderer-usage ones; they match browser.EventKind.
-enum RendererUsageEvent { kFrameAttached = 13, kFrameIdentified, kFrameDetached, kGuestPointerDown, kGuestClosed, kAutomationReply, kUserInput };
+enum RendererUsageEvent { kFrameAttached = 13, kFrameIdentified, kFrameDetached, kGuestPointerDown, kGuestClosed, kAutomationReply };
 Event emit;
 std::map<std::string, CefRefPtr<CefRequestContext>> profiles;
 hearth::BrowserLanguage browser_language;
@@ -436,7 +436,7 @@ class Client final : public CefClient,
                      bool user_gesture, const CefPopupFeatures&, CefWindowInfo&,
                      CefRefPtr<CefClient>&, CefBrowserSettings&,
                      CefRefPtr<CefDictionaryValue>&, bool*) override {
-    if (!automation.controlled() && user_gesture && Allowed(url.ToString())) Notify(9, url);
+    if (automation.CanOpenExternalPopup() && user_gesture && Allowed(url.ToString())) Notify(9, url);
     return true;
   }
   void OnTakeFocus(CefRefPtr<CefBrowser>, bool next) override {
@@ -510,27 +510,12 @@ Client* GuestForView(NSView* view) {
 // press outside its open menus. Report presses on a guest so it can close them.
 void NotifyGuestPointerDown(NSEvent* event) {
   if (views.empty()) return;
-  const bool press = event.type == NSEventTypeLeftMouseDown ||
-      event.type == NSEventTypeRightMouseDown || event.type == NSEventTypeOtherMouseDown;
-  Client* guest = nullptr;
-  if (event.type == NSEventTypeKeyDown) {
-    auto responder = event.window.firstResponder;
-    if ([responder isKindOfClass:NSView.class]) guest = GuestForView((NSView*)responder);
-  } else if (press || event.type == NSEventTypeScrollWheel ||
-             event.type == NSEventTypeLeftMouseDragged || event.type == NSEventTypeRightMouseDragged) {
-    NSView* content = event.window.contentView;
-    if (content) {
-      NSPoint point = [content.superview ?: content convertPoint:event.locationInWindow fromView:nil];
-      guest = GuestForView([content hitTest:point]);
-    }
-  }
-  if (guest) {
-    if (guest->automation.controlled()) {
-      guest->automation.UserInput();
-      guest->Notify(kUserInput);
-    }
-    if (press) guest->Notify(kGuestPointerDown);
-  }
+  if (event.type != NSEventTypeLeftMouseDown && event.type != NSEventTypeRightMouseDown &&
+      event.type != NSEventTypeOtherMouseDown) return;
+  NSView* content = event.window.contentView;
+  if (!content) return;
+  NSPoint point = [content.superview ?: content convertPoint:event.locationInWindow fromView:nil];
+  if (Client* guest = GuestForView([content hitTest:point])) guest->Notify(kGuestPointerDown);
 }
 
 // AppKit resolves key equivalents before the Chromium view handles keyDown:.
@@ -693,14 +678,17 @@ void hearth_cef_command(uintptr_t value, int command, const char* text, double n
       return;
     }
   }
-  if (command == 13) {
+  if (command == 13 || command == 17) {
     client->automation.Send(browser, text, [client](int id, bool success, const std::string& result) {
       client->Notify(kAutomationReply, result, id, success);
     });
+    // Viewport updates may follow an AppKit surface resize. Wake CEF to
+    // process the renderer acknowledgement even when the window is idle.
+    if (command == 17) SchedulePump(0);
     return;
   }
   if (command == 14) {
-    client->automation.SetControl(static_cast<int>(std::abs(number)), number > 0);
+    client->automation.SetEpoch(static_cast<int>(number));
     return;
   }
   if (command == 15) { client->Mark(text); return; }
@@ -716,7 +704,10 @@ void hearth_cef_command(uintptr_t value, int command, const char* text, double n
     case 3: browser->GoForward(); break;
     case 4: browser->Reload(); break;
     case 5: browser->StopLoad(); break;
-    case 6: host->SetZoomLevel(std::log(number) / std::log(1.2)); break;
+    case 6:
+      host->SetZoomLevel(std::log(number) / std::log(1.2));
+      SchedulePump(0);
+      break;
     case 7: host->Find(text, number >= 0, false, number != 0); break;
     case 8: host->StopFinding(true); break;
     case 9: host->SetFocus(true); break;

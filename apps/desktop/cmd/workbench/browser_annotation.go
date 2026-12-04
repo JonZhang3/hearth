@@ -255,7 +255,6 @@ func (d *desktop) openAnnotation(p *browserPage, edit *annotationEditRequest) {
 		d.toasts.Show(u.ToastWarning, d.tr.AnnotationOwner(), u.ToastOptions{})
 		return
 	}
-	d.pauseBrowserAgent(p)
 	p.closeFind()
 	p.page.Send(b.AutomationMarker, "", 0)
 	ctx, cancel := context.WithCancel(context.Background())

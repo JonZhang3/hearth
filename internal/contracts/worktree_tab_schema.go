@@ -51,9 +51,21 @@ func ParseWorktreeTab(data []byte) (WorktreeTab, error) {
 	case "browser":
 		b := &BrowserTab{WorktreeTabBase: o.tabBase("browser", true), WorktreeID: o.text("worktreeId", 1, -1), URL: o.text("url", 1, 16384), ProfileID: o.text("profileId", 1, 128), Zoom: o.number("zoom", .25, 5, false), ColorScheme: o.oneOf("colorScheme", "system", "light", "dark"), FaviconURL: o.faviconURL()}
 		v := o.child("viewport")
-		b.Viewport.Mode = v.oneOf("mode", "fill", "responsive")
-		if b.Viewport.Mode == "responsive" {
+		b.Viewport.Mode = v.oneOf("mode", "fill", "responsive", BrowserViewportModeDevice)
+		_, hasWidth := v.fields["width"]
+		_, hasHeight := v.fields["height"]
+		switch {
+		case b.Viewport.Mode == "responsive":
 			b.Viewport.Width, b.Viewport.Height = int(v.number("width", 320, 3840, true)), int(v.number("height", 240, 2160, true))
+		case b.Viewport.Mode == BrowserViewportModeDevice || (hasWidth && hasHeight):
+			b.Viewport.Width = int(v.number("width", BrowserViewportMinSize, BrowserViewportMaxSize, true))
+			b.Viewport.Height = int(v.number("height", BrowserViewportMinSize, BrowserViewportMaxSize, true))
+			if id := v.optionalText("presetId", 1, 64); id != nil {
+				b.Viewport.PresetID = *id
+			}
+			if _, exists := v.fields["scalePercent"]; exists {
+				b.Viewport.ScalePercent = int(v.number("scalePercent", 0, 200, true))
+			}
 		}
 		o.accept("viewport", v.err)
 		tab = b

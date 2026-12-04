@@ -12,7 +12,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-const browserRoutingInstruction = "For requests to use the in-app browser, Hearth Browser, or the current Hearth browser tab, use Hearth's `browser_*` tools. To inspect an existing page, first use `browser_observe` on the bound tab. A local Chat user can grant access from that tab’s browser menu. Use `browser_open` for requested navigation, `browser_observe` to inspect the tab, and `browser_act` to interact with an element. If the needed Hearth browser tool is missing or fails, report that and any error it returned. Use another browser or desktop automation only if the user asks for it."
+const browserRoutingInstruction = "For requests to use the in-app browser, Hearth Browser, or the current Hearth browser tab, use Hearth's `browser_*` tools. In a local Chat, use `browser_observe` to inspect its selected browser tab. Use `browser_open` for requested navigation and `browser_act` to interact with an element from the observation. If the needed Hearth browser tool is missing or fails, report that and any error it returned. Use another browser or desktop automation only if the user asks for it."
 
 const browserUnavailableInstruction = "The Hearth Browser tools are unavailable in this Chat. If the user asks to use the in-app browser or the current Hearth browser tab, say it is unavailable. Use another browser or desktop automation only if the user asks for it."
 
@@ -153,12 +153,29 @@ func (s *ChatService) localChatBrowser(ctx context.Context, request c.BrowserAge
 	}
 	s.sessions.mu.Lock()
 	view, err := s.sessions.viewForThreadLocked(request.WorktreeID, request.Owner)
+	if err == nil && view != nil {
+		request.ViewID = view.ViewID
+		request.SelectedTabID = selectedChatBrowserTab(view)
+	}
 	s.sessions.mu.Unlock()
 	if err != nil || view == nil {
 		return c.BrowserAgentResult{Error: "This Chat view is unavailable"}
 	}
-	request.ViewID = view.ViewID
 	return s.browserHost(ctx, request)
+}
+
+func selectedChatBrowserTab(view *c.WorktreeSession) string {
+	for _, selected := range []*string{view.ActiveTabID, view.Sidebar.ActiveTabID} {
+		if selected == nil {
+			continue
+		}
+		for _, item := range view.Tabs {
+			if tab, ok := item.(*c.BrowserTab); ok && tab.ID == *selected {
+				return tab.ID
+			}
+		}
+	}
+	return ""
 }
 
 func (s *SessionSnapshotStore) browserAgentTab(input c.BrowserAgentTabInput) (*c.BrowserTab, error) {
@@ -185,6 +202,9 @@ func (s *SessionSnapshotStore) browserAgentTab(input c.BrowserAgentTabInput) (*c
 			copy.URL, copy.Title, copy.FaviconURL = input.Metadata.URL, input.Metadata.Title, input.Metadata.FaviconURL
 			if input.Metadata.Zoom != nil {
 				copy.Zoom = *input.Metadata.Zoom
+			}
+			if input.Metadata.Viewport != nil {
+				copy.Viewport = *input.Metadata.Viewport
 			}
 			next.Tabs[index] = &copy
 			next, err = normalizeSession(next)

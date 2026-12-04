@@ -21,12 +21,14 @@ type ContextMenuAction struct {
 
 // ContextMenuState retains the closing surface without retaining input ownership.
 type ContextMenuState struct {
-	Width      float32
-	AlignEnd   bool
-	Above      bool
-	MinWidth   float32
-	FitContent bool
-	Open       bool
+	Width    float32
+	AlignEnd bool
+	// AlignTriggerStart places a below-trigger menu at the trigger's left edge.
+	AlignTriggerStart bool
+	Above             bool
+	MinWidth          float32
+	FitContent        bool
+	Open              bool
 	popupMotion
 	livePopup           n.Element
 	originX, originY    float32
@@ -345,6 +347,9 @@ func (t *Theme) contextMenu(c *n.Context, s *ContextMenuState, trigger n.Element
 		b := trigger.Bounds()
 		x, y, over := trigger.PointerPosition()
 		s.originX, s.originY = b.X+b.W, b.Y+b.H
+		if s.triggerOpened && s.AlignTriggerStart {
+			s.originX = b.X
+		}
 		if over && !s.triggerOpened {
 			s.originX, s.originY = trigger.LocalToWindow(x, y)
 		}

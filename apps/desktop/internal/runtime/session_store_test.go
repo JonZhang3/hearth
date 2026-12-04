@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -879,5 +880,46 @@ func TestBrowserAgentTabBelongsToTheRequestingView(t *testing.T) {
 	input.ViewID = origin.ViewID
 	if saved, err := store.browserAgentTab(input); err != nil || saved.ID != tab.ID {
 		t.Fatalf("the Agent could not recover its own page: %v, %v", saved, err)
+	}
+}
+
+func TestLocalChatBrowserUsesItsSelectedTabWithoutAGrant(t *testing.T) {
+	t.Parallel()
+	store, storage, _ := newSessionFixture(t)
+	const worktree = "worktree"
+	for _, thread := range []string{"first", "second"} {
+		view := sessionChat(t, worktree, thread)
+		view.ViewID = thread
+		tab := &c.BrowserTab{
+			WorktreeTabBase: c.WorktreeTabBase{ID: thread + "-browser", Kind: "browser", Title: "Existing page", Status: "ready", CreatedAt: "2026-01-01T00:00:00Z"},
+			WorktreeID:      worktree, URL: "https://example.com", ProfileID: "default", Viewport: c.BrowserViewport{Mode: "fill"}, Zoom: 1, ColorScheme: "system",
+		}
+		view, err := core.InsertWorktreeSidebarTab(view, tab)
+		if err != nil {
+			t.Fatal(err)
+		}
+		view, err = core.ActivateWorktreeTab(view, "chat")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := storage.SaveWorktreeSessions([]*c.WorktreeSession{view}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := store.ActivateView(worktree, "second"); err != nil {
+		t.Fatal(err)
+	}
+	chats := &ChatService{sessions: store}
+	for _, tool := range []string{"browser_snapshot", "browser_click"} {
+		chats.AttachBrowserHost(func(_ context.Context, req c.BrowserAgentRequest) c.BrowserAgentResult {
+			if req.ViewID != "first" || req.SelectedTabID != "first-browser" || req.Tool != tool {
+				t.Fatalf("a local browser request left its Chat view: %+v", req)
+			}
+			return c.BrowserAgentResult{Text: "dispatched"}
+		})
+		result := chats.localChatBrowser(t.Context(), c.BrowserAgentRequest{Owner: "first", WorktreeID: worktree, Tool: tool})
+		if result.Text != "dispatched" {
+			t.Fatalf("browser request did not reach the host: %+v", result)
+		}
 	}
 }

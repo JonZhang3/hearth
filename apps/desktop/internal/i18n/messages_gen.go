@@ -277,18 +277,6 @@ func (t Translator) BrowserAddressEmptyPlaceholder() string {
 func (t Translator) BrowserAddressPlaceholder() string {
 	return catalog.Format(t.Locale, "browser.addressPlaceholder", map[string]any{})
 }
-func (t Translator) BrowserAgentGrant() string {
-	return catalog.Format(t.Locale, "browser.agentGrant", map[string]any{})
-}
-func (t Translator) BrowserAgentPause() string {
-	return catalog.Format(t.Locale, "browser.agentPause", map[string]any{})
-}
-func (t Translator) BrowserAgentResume() string {
-	return catalog.Format(t.Locale, "browser.agentResume", map[string]any{})
-}
-func (t Translator) BrowserAgentRevoke() string {
-	return catalog.Format(t.Locale, "browser.agentRevoke", map[string]any{})
-}
 func (t Translator) BrowserAnnotationCopied() string {
 	return catalog.Format(t.Locale, "browser.annotationCopied", map[string]any{})
 }
@@ -367,6 +355,9 @@ func (t Translator) BrowserDeleteAllAnnotations() string {
 func (t Translator) BrowserDesktop() string {
 	return catalog.Format(t.Locale, "browser.desktop", map[string]any{})
 }
+func (t Translator) BrowserDeviceLaptop() string {
+	return catalog.Format(t.Locale, "browser.deviceLaptop", map[string]any{})
+}
 func (t Translator) BrowserElementPickerFailed() string {
 	return catalog.Format(t.Locale, "browser.elementPickerFailed", map[string]any{})
 }
@@ -442,6 +433,12 @@ func (t Translator) BrowserPendingAnnotations() string {
 func (t Translator) BrowserPickElement() string {
 	return catalog.Format(t.Locale, "browser.pickElement", map[string]any{})
 }
+func (t Translator) BrowserPreviewFit() string {
+	return catalog.Format(t.Locale, "browser.previewFit", map[string]any{})
+}
+func (t Translator) BrowserPreviewScale(scale string) string {
+	return catalog.Format(t.Locale, "browser.previewScale", map[string]any{"scale": scale})
+}
 func (t Translator) BrowserProfile() string {
 	return catalog.Format(t.Locale, "browser.profile", map[string]any{})
 }
@@ -471,6 +468,12 @@ func (t Translator) BrowserResetZoom() string {
 }
 func (t Translator) BrowserResizeFloatingPreview() string {
 	return catalog.Format(t.Locale, "browser.resizeFloatingPreview", map[string]any{})
+}
+func (t Translator) BrowserResizeViewportBottomLeft() string {
+	return catalog.Format(t.Locale, "browser.resizeViewportBottomLeft", map[string]any{})
+}
+func (t Translator) BrowserResizeViewportBottomRight() string {
+	return catalog.Format(t.Locale, "browser.resizeViewportBottomRight", map[string]any{})
 }
 func (t Translator) BrowserResponsive() string {
 	return catalog.Format(t.Locale, "browser.responsive", map[string]any{})
@@ -513,6 +516,9 @@ func (t Translator) BrowserSystem() string {
 }
 func (t Translator) BrowserTablet() string {
 	return catalog.Format(t.Locale, "browser.tablet", map[string]any{})
+}
+func (t Translator) BrowserViewportFailed() string {
+	return catalog.Format(t.Locale, "browser.viewportFailed", map[string]any{})
 }
 func (t Translator) BrowserViewportHeight() string {
 	return catalog.Format(t.Locale, "browser.viewportHeight", map[string]any{})

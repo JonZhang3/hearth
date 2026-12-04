@@ -92,10 +92,20 @@ type GitDiffTab struct {
 	Source       GitDiffSource `json:"source"`
 }
 
+const (
+	// BrowserViewportModeDevice enables a fixed-size preview in a Browser tab.
+	BrowserViewportModeDevice = "device"
+	// BrowserViewportMinSize and BrowserViewportMaxSize bound both preview axes.
+	BrowserViewportMinSize = 100
+	BrowserViewportMaxSize = 4096
+)
+
 type BrowserViewport struct {
-	Mode   string `json:"mode"`
-	Width  int    `json:"width,omitempty"`
-	Height int    `json:"height,omitempty"`
+	Mode         string `json:"mode"`
+	Width        int    `json:"width,omitempty"`
+	Height       int    `json:"height,omitempty"`
+	PresetID     string `json:"presetId,omitempty"`
+	ScalePercent int    `json:"scalePercent,omitempty"` // Zero fits the preview to the panel.
 }
 type BrowserTab struct {
 	WorktreeTabBase

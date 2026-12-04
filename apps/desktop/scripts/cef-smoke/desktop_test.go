@@ -23,7 +23,8 @@ import (
 )
 
 // Restoring a Browser tab must launch the CEF shipped with the desktop.
-// The loopback page reports success only after JavaScript sees a visible viewport.
+// The loopback page reports success only if the restored 200% preview keeps
+// the full CSS viewport and the device's media-query breakpoint.
 func TestPackagedDesktopRestoresBrowser(t *testing.T) {
 	if os.Getenv("HEARTH_RUN_WINDOW_TESTS") != "1" {
 		t.Skip("requires a packaged desktop and a visible window")
@@ -50,15 +51,23 @@ func TestPackagedDesktopRestoresBrowser(t *testing.T) {
 		w.Header().Set("Content-Type", "text/html")
 		http.SetCookie(w, &http.Cookie{Name: "hearth_probe", Value: "isolated-cookie", MaxAge: 3600, Path: "/"})
 		fmt.Fprintf(w, `<body>Hearth<script>
+let stableSince;
 function check() {
-  if (innerWidth <= 100 || innerHeight <= 100 || document.visibilityState !== 'visible') {
-    requestAnimationFrame(check);
+  const keepsLayout = devicePixelRatio === 1 && innerWidth === 768 && innerHeight === 1024 && matchMedia('(min-width: 700px)').matches;
+  if (!keepsLayout || document.visibilityState !== 'visible') {
+    stableSince = undefined;
+    setTimeout(check, 100);
+    return;
+  }
+  stableSince ??= performance.now();
+  if (performance.now() - stableSince < 3500) {
+    setTimeout(check, 100);
     return;
   }
   const permission = typeof Notification === 'undefined' ? 'unavailable' : Notification.permission;
   fetch(%q + '?notifications=' + encodeURIComponent(permission));
 }
-requestAnimationFrame(check);
+check();
 </script>`, callback)
 	})
 	site := httptest.NewServer(mux)
@@ -126,7 +135,7 @@ func seedBrowserSession(t *testing.T, dir string, args []string, url string) {
 	tab := &c.BrowserTab{
 		WorktreeTabBase: c.WorktreeTabBase{ID: uuid.NewString(), Kind: "browser", Title: "CEF verification", Status: "ready", CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)},
 		WorktreeID:      model.Session.WorktreeID, URL: url, ProfileID: "default",
-		Viewport: c.BrowserViewport{Mode: "fill"}, Zoom: 1, ColorScheme: "system",
+		Viewport: c.BrowserViewport{Mode: c.BrowserViewportModeDevice, Width: 768, Height: 1024, PresetID: "ipad-mini", ScalePercent: 200}, Zoom: 1, ColorScheme: "system",
 	}
 	session, err := core.InsertWorktreeSidebarTab(model.Session, tab)
 	if err != nil {

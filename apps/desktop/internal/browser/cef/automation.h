@@ -18,11 +18,15 @@ class AutomationObserver final : public CefDevToolsMessageObserver {
 
   void ExpectScreenshot(int id) { screenshots_.insert(id); }
   void ForgetScreenshot(int id) { screenshots_.erase(id); }
+  void ExpectClick(int id) { clicks_.insert(id); }
+  void ForgetClick(int id) { clicks_.erase(id); }
+  bool ClickPending() const { return !clicks_.empty(); }
 
   void OnDevToolsMethodResult(CefRefPtr<CefBrowser>, int id, bool success,
                               const void* result, size_t size) override {
     if (id % 2) return;
     id /= 2;
+    ForgetClick(id);
     const size_t limit = screenshots_.erase(id) ? (14u << 20) : (1u << 20);
     if (size > limit) {
       reply_(id, false, "{}");
@@ -34,15 +38,13 @@ class AutomationObserver final : public CefDevToolsMessageObserver {
  private:
   Reply reply_;
   std::set<int> screenshots_;
+  std::set<int> clicks_;
   IMPLEMENT_REFCOUNTING(AutomationObserver);
 };
 
 class Automation {
  public:
-  void SetControl(int epoch, bool enabled) {
-    epoch_ = epoch;
-    enabled_ = enabled;
-  }
+  void SetEpoch(int epoch) { epoch_ = epoch; }
 
   void PrepareProfile(const std::string& profile) {
     constexpr char prefix[] = "private-ssh-";
@@ -90,8 +92,10 @@ class Automation {
         CefString(&parts.port).ToString() == std::to_string(port);
   }
 
-  void UserInput() { enabled_ = false; }
-  bool controlled() const { return enabled_; }
+  // Only local user gestures may hand a popup to the system browser.
+  bool CanOpenExternalPopup() const {
+    return remote_port_.load() < 0 && (!handler_ || !handler_->ClickPending());
+  }
 
   void Send(CefRefPtr<CefBrowser> browser, const std::string& input,
             AutomationObserver::Reply reply) {
@@ -100,8 +104,8 @@ class Automation {
     auto request = value->GetDictionary();
     int id = request->GetInt("id");
     if (!browser || (request->GetInt("epoch") != 0 &&
-        (!enabled_ || epoch_ != request->GetInt("epoch")))) {
-      reply(id, false, R"({"message":"Browser control paused or unavailable"})");
+        epoch_ != request->GetInt("epoch"))) {
+      reply(id, false, R"({"message":"Stale browser operation"})");
       return;
     }
     auto host = browser->GetHost();
@@ -109,30 +113,39 @@ class Automation {
       handler_ = new AutomationObserver(reply);
       observer_ = host->AddDevToolsMessageObserver(handler_);
     }
-    if (request->GetString("method") == "Hearth.click") {
+    const auto method = request->GetString("method");
+    if (method == "Hearth.click") {
       auto params = request->GetDictionary("params");
       if (!params) { reply(id, false, "{}"); return; }
       params->SetString("button", "left");
       params->SetInt("clickCount", 1);
       params->SetString("type", "mousePressed");
       // Both halves are enqueued under one admission on the CEF UI thread.
+      handler_->ExpectClick(id);
       if (!host->ExecuteDevToolsMethod(id * 2 - 1, "Input.dispatchMouseEvent", params)) {
+        handler_->ForgetClick(id);
         reply(id, false, "{}");
         return;
       }
       auto released = params->Copy(false);
       released->SetString("type", "mouseReleased");
       if (!host->ExecuteDevToolsMethod(id * 2, "Input.dispatchMouseEvent", released)) {
+        handler_->ForgetClick(id);
         reply(id, false, "{}");
       }
       return;
     }
-    if (request->GetString("method") == "Hearth.captureViewport") {
+    if (method == "Hearth.captureViewport") {
       handler_->ExpectScreenshot(id);
       if (!host->ExecuteDevToolsMethod(id * 2, "Page.captureScreenshot", request->GetDictionary("params"))) {
         handler_->ForgetScreenshot(id);
         reply(id, false, "{}");
       }
+      return;
+    }
+    if (method == "Emulation.setDeviceMetricsOverride" || method == "Emulation.clearDeviceMetricsOverride") {
+      if (!host->ExecuteDevToolsMethod(id * 2, method, request->GetDictionary("params")))
+        reply(id, false, "{}");
       return;
     }
     request->Remove("epoch");
@@ -150,7 +163,6 @@ class Automation {
   std::atomic<bool> network_ready_{true};
   std::atomic<int> remote_port_{-1};
   int epoch_ = 0;
-  bool enabled_ = false;
 };
 
 }  // namespace hearth

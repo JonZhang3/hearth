@@ -13,6 +13,7 @@ import (
 type NumberFieldOptions struct {
 	FieldOptions
 	Min, Max, Step float64
+	Compact        bool // Use reduced padding and height in toolbars.
 }
 type numberPress struct {
 	down bool
@@ -29,10 +30,16 @@ func (t *Theme) NumberInput(c *n.Context, text *string, o NumberFieldOptions) n.
 	if o.Step <= 0 {
 		o.Step = 1
 	}
+	height, startPad, endPad := float32(32), float32(12), float32(28)
+	spinnerRight, spinnerTop := float32(12), float32(8)
+	if o.Compact {
+		height, startPad, endPad = 28, 5, 21
+		spinnerRight, spinnerTop = 3, 6
+	}
 	var input n.Element
-	root := n.Box(c).FillWidth().MinWidth(0).Height(32)
+	root := n.Box(c).FillWidth().MinWidth(0).Height(height)
 	root.Children(func() {
-		input = t.Input(c, text, o.FieldOptions).Padding(4, 28, 4, 12).Role(n.RoleStepper)
+		input = t.Input(c, text, o.FieldOptions).Padding(4, endPad, 4, startPad).Role(n.RoleStepper)
 		value, err := strconv.ParseFloat(*text, 64)
 		if err != nil || math.IsNaN(value) || math.IsInf(value, 0) {
 			value = o.Min
@@ -76,7 +83,7 @@ func (t *Theme) NumberInput(c *n.Context, text *string, o NumberFieldOptions) n.
 		// Chromium exposes its compact inner spin button on hover or keyboard focus;
 		// it is part of the input, not an extra pair of tab stops.
 		visible := root.Hovered() || input.Focused()
-		spinner := n.Column(c).Absolute().Right(12).Top(8).Size(16, 16).Background(t.Tokens.Color("state-hover"))
+		spinner := n.Column(c).Absolute().Right(spinnerRight).Top(spinnerTop).Size(16, 16).Background(t.Tokens.Color("state-hover"))
 		if !visible || o.Disabled || o.ReadOnly {
 			spinner.Invisible()
 		}

@@ -770,10 +770,10 @@ func (d *desktop) sidebar(ctx *n.Context) {
 		n.Column(ctx).Padding(8).Gap(8).FillWidth().Shrink(0).Children(func() {
 			d.providerUpdatesNotice(ctx)
 			n.Row(ctx).Gap(4).FillWidth().Children(func() {
-				if t.Button(ctx, u.ButtonOptions{Label: tr.NavigationSettings(), Variant: u.ButtonGhost, Children: func() {
-					n.Icon(ctx, icons.Get("Settings02Icon", false)).Size(16, 16)
-					n.Text(ctx, tr.NavigationSettings())
-				}}).Grow(1).MinWidth(0).Radius(u.RadiusMD).FontWeight(400).Justify(n.Start).Clicked() {
+				if t.SidebarMenuButton(ctx, tr.NavigationSettings(), false, false, func() {
+					n.Icon(ctx, icons.Get("Settings02Icon", false)).Size(16, 16).Shrink(0)
+					n.Text(ctx, tr.NavigationSettings()).MinWidth(0).SingleLine()
+				}).Width(0).Grow(1).MinWidth(0).Clicked() {
 					d.showSettings(ctx)
 				}
 				d.applicationUpdateButton(ctx)

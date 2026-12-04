@@ -43,8 +43,9 @@ enum Command {
   kVisible = 11,
   kRefreshRendererUsage = 12,
   kAutomation = 13,
-  kAutomationControl = 14,
+  kAutomationEpoch = 14,
   kAutomationNetwork = 16,
+  kViewport = 17,
   kOpen = 20,
   kClose = 21,
   kReleasePrivate = 22,
@@ -75,7 +76,6 @@ enum Event {
   kFrameIdentified,
   kFrameDetached,
   kAutomationReply = 18,
-  kUserInput = 19,
   kPaint = 100,
   kClosed = 101,
   kPopupPosition = 102,
@@ -296,7 +296,7 @@ class Page final : public CefClient,
                      const CefPopupFeatures&, CefWindowInfo&,
                      CefRefPtr<CefClient>&, CefBrowserSettings&,
                      CefRefPtr<CefDictionaryValue>&, bool*) override {
-    if (!automation.controlled() && gesture && allowed(url)) text(kPopup, url);
+    if (automation.CanOpenExternalPopup() && gesture && allowed(url)) text(kPopup, url);
     return true;
   }
 
@@ -370,22 +370,16 @@ void dispatch(Dict d) {
   auto b = p->browser;
   if (!b || p->closing) return;
   auto host = b->GetHost();
-  if (p->automation.controlled() &&
-      (op == kMouseDown || op == kMouseWheel || op == kKeyDown || op == kText || op == kEdit)) {
-    p->automation.UserInput();
-    emit(id, kUserInput);
-  }
   switch (op) {
     case kAutomation:
+    case kViewport:
       p->automation.Send(b, text, [id](int call, bool success, const std::string& result) {
         emit(id, kAutomationReply, call, success, 0, result.data(), result.size());
       });
       break;
-    case kAutomationControl: {
-      int epoch = static_cast<int>(n);
-      p->automation.SetControl(epoch < 0 ? -epoch : epoch, epoch > 0);
+    case kAutomationEpoch:
+      p->automation.SetEpoch(static_cast<int>(n));
       break;
-    }
     case kAutomationNetwork:
       p->automation.SetNetwork(static_cast<int>(n));
       break;

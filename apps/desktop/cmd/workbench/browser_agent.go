@@ -17,7 +17,6 @@ import (
 	"time"
 
 	b "github.com/JonZhang3/hearth/apps/desktop/internal/browser"
-	u "github.com/JonZhang3/hearth/apps/desktop/internal/ui"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/egoist/mygo"
 	"github.com/google/uuid"
@@ -34,7 +33,7 @@ type browserAgentLease struct {
 	key                         browserKey
 	view, owner                 string
 	epoch, generation           int
-	paused, busy, shared        bool
+	busy, existingTab           bool
 	contextID                   int
 	document, snapshotID, scope string
 	referenceVersion            string
@@ -104,10 +103,7 @@ func (d *desktop) callBrowserAgent(ctx context.Context, req c.BrowserAgentReques
 	if req.Tool == "release" {
 		_, _ = browserOnMain(ctx, func() (bool, error) {
 			if lease := d.browser.agents[req.Owner]; lease != nil && lease.connection == req.ConnectionID {
-				if page := d.browser.pages[lease.key]; page != nil {
-					d.revokeBrowserAgent(page)
-				}
-				delete(d.browser.agents, req.Owner)
+				d.releaseBrowserAgentLease(lease)
 			}
 			return true, nil
 		})
@@ -138,31 +134,43 @@ func (d *desktop) callBrowserAgent(ctx context.Context, req c.BrowserAgentReques
 			return nil, errors.New("Browser is unavailable")
 		}
 		lease := d.browser.agents[req.Owner]
-		if lease != nil && lease.connection != "" && lease.connection != req.ConnectionID {
-			if page := d.browser.pages[lease.key]; page != nil {
-				d.revokeBrowserAgent(page)
-			}
-			delete(d.browser.agents, req.Owner)
+		if lease != nil && lease.connection != req.ConnectionID {
+			d.releaseBrowserAgentLease(lease)
 			lease = nil
+		}
+		if lease != nil {
+			if lease.view != req.ViewID || lease.key.worktree != req.WorktreeID {
+				return nil, errors.New("Browser session is unavailable")
+			}
+			if lease.busy {
+				return nil, errors.New("A browser operation is already running for this session")
+			}
+		}
+		// A fresh observation or navigation can switch to the selected tab.
+		// Refs and snapshot deltas stay with the tab that produced them.
+		if !req.RemoteNetwork && req.SelectedTabID != "" && (req.Tool == "browser_open" ||
+			(req.Tool == "browser_snapshot" || req.Tool == "browser_screenshot") && args.Scope == "" && args.Since == "") {
+			key := browserKey{req.WorktreeID, req.SelectedTabID}
+			if lease == nil || lease.key != key {
+				if page := d.browser.pages[key]; page != nil {
+					if previous := d.browser.agents[page.agentOwner]; previous != nil && previous.busy {
+						return nil, errors.New("A browser operation is already running in this tab")
+					}
+					d.releaseBrowserAgent(page)
+				}
+				if lease != nil {
+					d.releaseBrowserAgentLease(lease)
+				}
+				lease = &browserAgentLease{owner: req.Owner, view: req.ViewID, key: key, existingTab: true}
+				d.browser.agents[req.Owner] = lease
+			}
 		}
 		if lease == nil {
 			if req.Tool != "browser_open" {
-				return nil, errors.New("No tab is bound. For an existing local Chat tab, ask the user to allow access in its browser menu. For a new page, use browser_open.")
+				return nil, errors.New("No browser page is selected. Use browser_open to open a page")
 			}
 			lease = &browserAgentLease{owner: req.Owner, view: req.ViewID, key: browserKey{req.WorktreeID, uuid.NewString()}}
 			d.browser.agents[req.Owner] = lease
-		}
-		if lease.view != req.ViewID || lease.key.worktree != req.WorktreeID {
-			return nil, errors.New("Browser session is unavailable")
-		}
-		if lease.shared && req.RemoteNetwork {
-			return nil, errors.New("The shared tab belongs to a local Chat")
-		}
-		if lease.busy {
-			return nil, errors.New("A browser operation is already running for this session")
-		}
-		if lease.paused && req.Tool != "browser_snapshot" && req.Tool != "browser_screenshot" {
-			return nil, errors.New("Browser control is paused")
 		}
 		lease.busy, lease.connection = true, req.ConnectionID
 		return lease, nil
@@ -172,16 +180,16 @@ func (d *desktop) callBrowserAgent(ctx context.Context, req c.BrowserAgentReques
 	}
 	defer mygo.RunOnMain(func() { lease.busy = false })
 	create, err := browserOnMain(ctx, func() (c.BrowserAgentTabInput, error) {
-		session := d.presentedWorktreeSession()
 		return c.BrowserAgentTabInput{WorktreeID: req.WorktreeID, ViewID: req.ViewID, TabID: lease.key.tab,
-			Create: req.Tool == "browser_open" && lease.generation == 0,
-			Select: session != nil && session.ViewID == req.ViewID && session.WorktreeID == req.WorktreeID}, nil
+			Create: req.Tool == "browser_open" && !lease.existingTab && lease.generation == 0,
+			Select: d.browserAgentViewPresented(lease)}, nil
 	})
 	if err != nil {
 		return c.BrowserAgentResult{Error: err.Error()}
 	}
 	tab, err := d.resolveBrowserAgentTab(ctx, create)
 	if err != nil {
+		mygo.RunOnMain(func() { d.releaseBrowserAgentLease(lease) })
 		return c.BrowserAgentResult{Error: "Browser tab or its view is unavailable"}
 	}
 	var proxy *b.RemoteProxy
@@ -196,6 +204,11 @@ func (d *desktop) callBrowserAgent(ctx context.Context, req c.BrowserAgentReques
 		result.Error = err.Error()
 	}
 	return result
+}
+
+func (d *desktop) browserAgentViewPresented(lease *browserAgentLease) bool {
+	session := d.presentedWorktreeSession()
+	return session != nil && session.ViewID == lease.view && session.WorktreeID == lease.key.worktree
 }
 
 func (d *desktop) resolveBrowserAgentTab(ctx context.Context, input c.BrowserAgentTabInput) (c.BrowserTab, error) {
@@ -240,7 +253,7 @@ func (d *desktop) executeBrowserAgent(ctx context.Context, lease *browserAgentLe
 	result := c.BrowserAgentResult{}
 	_, err := browserOnMain(ctx, func() (bool, error) {
 		if d.browser.agents[lease.owner] != lease || d.browser.closingTabs[lease.key] {
-			return false, errors.New("Browser control was revoked")
+			return false, errors.New("Browser page is unavailable")
 		}
 		page := d.browserView(tab)
 		if lease.generation != 0 && lease.generation != int(page.generation) {
@@ -256,14 +269,26 @@ func (d *desktop) executeBrowserAgent(ctx context.Context, lease *browserAgentLe
 			}
 			page.remoteGuest = true
 		}
-		if page.page == nil && tool == "browser_open" {
-			page.agentOwner = lease.owner
-			page.agentStarting = true
-			page.pendingAddress = args.URL
-			d.openBrowserGuest(lease.key, page, args.URL)
+		if page.agentOwner != "" && page.agentOwner != lease.owner {
+			return false, errors.New("A browser operation is already running in this tab")
+		}
+		page.agentOwner = lease.owner
+		if page.page != nil {
 			return true, nil
 		}
-		return false, nil
+		address := page.guestAddress()
+		if tool == "browser_open" {
+			page.agentStarting = true
+			address = args.URL
+		} else if address == "" {
+			if page.failed {
+				return false, errors.New("Browser page is unavailable")
+			}
+			return false, errors.New("The browser tab is empty. Use browser_open to navigate")
+		}
+		page.pendingAddress = address
+		d.openBrowserGuest(lease.key, page, address)
+		return true, nil
 	})
 	if proxy != nil {
 		proxy.Close()
@@ -437,12 +462,12 @@ func (d *desktop) executeBrowserAgent(ctx context.Context, lease *browserAgentLe
 }
 
 // Acquire the listener only after resolving the tab. Its ID belongs to this
-// page, so switching tabs or revoking a grant cannot remove a manual forward.
+// page, so releasing it cannot remove a manual forward.
 func (d *desktop) prepareBrowserNavigation(ctx context.Context, lease *browserAgentLease, epoch int, req c.BrowserAgentRequest, address string) (string, error) {
 	current, err := browserOnMain(ctx, func() (c.SSHPortForward, error) {
 		page := d.browser.pages[lease.key]
 		if d.browser.agents[lease.owner] != lease || page == nil || page.page == nil {
-			return c.SSHPortForward{}, errors.New("Browser control was revoked")
+			return c.SSHPortForward{}, errors.New("Browser page is unavailable")
 		}
 		return page.sshForward, nil
 	})
@@ -471,8 +496,8 @@ func (d *desktop) prepareBrowserNavigation(ctx context.Context, lease *browserAg
 	}
 	_, err = browserOnMain(ctx, func() (bool, error) {
 		page := d.browser.pages[lease.key]
-		if d.browser.agents[lease.owner] != lease || page == nil || page.page == nil || lease.epoch != epoch || lease.paused || page.annotation != nil {
-			return false, errors.New("Browser control is paused or unavailable")
+		if d.browser.agents[lease.owner] != lease || page == nil || page.page == nil || lease.epoch != epoch {
+			return false, errors.New("Browser page is unavailable")
 		}
 		page.agentStarting = false
 		if req.RemoteNetwork {
@@ -550,10 +575,9 @@ func (d *desktop) waitBrowserAgentGuest(ctx context.Context, lease *browserAgent
 			if page.page == nil {
 				return false, nil
 			}
-			page.agentOwner = lease.owner
 			if lease.epoch == 0 {
 				lease.epoch = 1
-				page.page.Send(b.AutomationControl, "", float64(lease.epoch))
+				page.page.Send(b.AutomationEpoch, "", float64(lease.epoch))
 			}
 			return true, nil
 		})
@@ -574,8 +598,8 @@ func (d *desktop) browserCDP(ctx context.Context, lease *browserAgentLease, epoc
 		if d.browser.agents[lease.owner] != lease || page == nil || page.page == nil || int(page.generation) != lease.generation || d.browser.closingTabs[lease.key] {
 			return nil, errors.New("Browser page is unavailable")
 		}
-		if page.annotation != nil || epoch != 0 && (lease.paused || epoch != lease.epoch) {
-			return nil, errors.New("Browser control is paused")
+		if epoch != 0 && epoch != lease.epoch {
+			return nil, errors.New("Browser page changed. Observe it again before retrying")
 		}
 		return page, nil
 	})
@@ -612,8 +636,8 @@ func (d *desktop) pageCDP(ctx context.Context, epoch int, method string, params,
 	case ev := <-responses:
 		if ev.B == 0 {
 			var failure struct{ Message string }
-			if json.Unmarshal([]byte(ev.Text), &failure) == nil && failure.Message == "Browser control paused or unavailable" {
-				return errors.New("Browser control is paused or unavailable")
+			if json.Unmarshal([]byte(ev.Text), &failure) == nil && failure.Message == "Stale browser operation" {
+				return errors.New("Browser page changed. Observe it again before retrying")
 			}
 			return errors.New("Browser did not complete " + method)
 		}
@@ -793,10 +817,13 @@ func browserJSONResult(value any) c.BrowserAgentResult {
 func (d *desktop) drawBrowserAgentAction(ctx context.Context, lease *browserAgentLease, x, y, w, h float64, typing bool) {
 	_, _ = browserOnMain(ctx, func() (bool, error) {
 		page := d.browser.pages[lease.key]
-		if page == nil || !d.browserActive(lease.key) || page.page == nil || lease.paused {
+		if page == nil || !d.browserActive(lease.key) || page.page == nil || d.browser.agents[lease.owner] != lease {
 			return false, nil
 		}
 		zoom := page.tab.Zoom
+		if metrics := page.browserDeviceRenderMetrics(); metrics.Scale > 0 {
+			zoom *= metrics.Scale
+		}
 		color := d.theme.Tokens.Color("primary")
 		value, _ := json.Marshal(map[string]any{"x": x * zoom, "y": y * zoom, "w": w * zoom, "h": h * zoom,
 			"typing": typing, "reduceMotion": mygo.Theme.Preferences().ReduceMotion,
@@ -806,25 +833,38 @@ func (d *desktop) drawBrowserAgentAction(ctx context.Context, lease *browserAgen
 	})
 }
 
-func (d *desktop) pauseBrowserAgent(page *browserPage) {
-	if lease := d.browser.agents[page.agentOwner]; lease != nil && !lease.paused {
-		lease.paused = true
-		lease.epoch++
-		lease.refs, lease.items, lease.snapshotID = nil, nil, ""
+// Manual navigation invalidates operations queued for the previous document.
+func (d *desktop) invalidateBrowserAgentDocument(page *browserPage) {
+	if lease := d.browser.agents[page.agentOwner]; lease != nil {
+		lease.document, lease.snapshotID = "", ""
+		lease.refs, lease.items = nil, nil
 		if page.page != nil {
-			page.page.Send(b.AutomationControl, "", -float64(lease.epoch))
+			lease.epoch++
+			page.page.Send(b.AutomationEpoch, "", float64(lease.epoch))
 			page.page.Send(b.AutomationMarker, "", 0)
 		}
-		go d.window.Invalidate()
 	}
 }
 
-func (d *desktop) revokeBrowserAgent(page *browserPage) {
+func (d *desktop) releaseBrowserAgent(page *browserPage) {
 	if page.remoteGuest {
 		d.closeBrowserGuest(page)
 		return
 	}
+	if lease := d.browser.agents[page.agentOwner]; lease != nil && lease.existingTab {
+		d.saveBrowser(page)
+	}
 	d.detachBrowserAgent(page)
+}
+
+func (d *desktop) releaseBrowserAgentLease(lease *browserAgentLease) {
+	if d.browser.agents[lease.owner] != lease {
+		return
+	}
+	if page := d.browser.pages[lease.key]; page != nil && page.agentOwner == lease.owner {
+		d.releaseBrowserAgent(page)
+	}
+	delete(d.browser.agents, lease.owner)
 }
 
 func (d *desktop) detachBrowserAgent(page *browserPage) {
@@ -839,7 +879,7 @@ func (d *desktop) detachBrowserAgent(page *browserPage) {
 		if page.remoteGuest {
 			page.page.Send(b.AutomationNetwork, "", 0)
 		}
-		page.page.Send(b.AutomationControl, "", 0)
+		page.page.Send(b.AutomationEpoch, "", 0)
 		page.page.Send(b.AutomationMarker, "", 0)
 	}
 	d.releasePageForward(page)
@@ -847,76 +887,8 @@ func (d *desktop) detachBrowserAgent(page *browserPage) {
 
 func (d *desktop) resetBrowserAgents() {
 	for _, page := range d.browser.pages {
-		d.revokeBrowserAgent(page)
+		d.releaseBrowserAgent(page)
 	}
 	d.browser.agents = make(map[string]*browserAgentLease)
 	d.browser.agentReplies = make(map[int]chan b.Event)
-}
-
-// Only an explicit local Chat grant may expose an existing signed-in page.
-// Remote agents use their network-restricted guest and loopback forwarding.
-func (d *desktop) browserGrantOwner(page *browserPage) string {
-	s := d.presentedWorktreeSession()
-	key := browserKey{page.tab.WorktreeID, page.tab.ID}
-	if s == nil || !d.browserActive(key) || !d.chatWorktreeIsLocal(key.worktree) || page.page == nil || page.annotation != nil || page.agentOwner != "" {
-		return ""
-	}
-	if _, terminal := s.TerminalViewTab(); terminal {
-		return ""
-	}
-	owner := s.ViewID
-	if s.IsBlankView() {
-		landing := d.chat.landing[key.worktree]
-		if landing == nil || !landing.ready() {
-			return ""
-		}
-		owner = landing.tab.ThreadID
-	}
-	if lease := d.browser.agents[owner]; lease != nil && lease.busy {
-		return ""
-	}
-	return owner
-}
-
-func (d *desktop) browserAgentMenu(page *browserPage, actions []u.ContextMenuAction) []u.ContextMenuAction {
-	if lease := d.browser.agents[page.agentOwner]; lease != nil {
-		control := u.ContextMenuAction{ID: "agent-pause", Label: d.tr.BrowserAgentPause()}
-		if lease.paused {
-			control = u.ContextMenuAction{ID: "agent-resume", Label: d.tr.BrowserAgentResume(), Disabled: lease.busy || page.annotation != nil}
-		}
-		return append(actions, u.ContextMenuAction{}, control, u.ContextMenuAction{ID: "agent-revoke", Label: d.tr.BrowserAgentRevoke()})
-	}
-	if d.browserGrantOwner(page) != "" {
-		return append(actions, u.ContextMenuAction{}, u.ContextMenuAction{ID: "agent-grant", Label: d.tr.BrowserAgentGrant()})
-	}
-	return actions
-}
-
-func (d *desktop) browserAgentMenuAction(page *browserPage, action string) {
-	lease := d.browser.agents[page.agentOwner]
-	switch action {
-	case "agent-grant":
-		owner := d.browserGrantOwner(page)
-		if owner == "" {
-			return
-		}
-		if old := d.browser.agents[owner]; old != nil {
-			if previous := d.browser.pages[old.key]; previous != nil {
-				d.revokeBrowserAgent(previous)
-			}
-		}
-		page.agentOwner = owner
-		d.browser.agents[owner] = &browserAgentLease{owner: owner, view: owner, key: browserKey{page.tab.WorktreeID, page.tab.ID}, generation: int(page.generation), shared: true}
-		d.window.Invalidate()
-	case "agent-pause":
-		d.pauseBrowserAgent(page)
-	case "agent-resume":
-		if lease != nil && lease.paused && !lease.busy && page.annotation == nil && page.page != nil {
-			lease.epoch++
-			lease.paused = false
-			page.page.Send(b.AutomationControl, "", float64(lease.epoch))
-		}
-	case "agent-revoke":
-		d.revokeBrowserAgent(page)
-	}
 }

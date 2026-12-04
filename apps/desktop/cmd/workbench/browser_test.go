@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"testing"
 
@@ -585,6 +586,69 @@ func TestBrowserTabSurvivesEditsToAnotherChatView(t *testing.T) {
 	d.releaseClosedBrowsers(before, after)
 	if d.browser.pages[key] != page {
 		t.Fatal("editing another Chat view closed the Agent's Browser tab")
+	}
+}
+
+// Reopening a browser restores its own preview without enabling it on older tabs.
+func TestBrowserDeviceViewportPersistsForItsTab(t *testing.T) {
+	d, page, key := browserStartupFixture(t)
+	legacy := page.tab
+	legacy.ID = "legacy-browser"
+	legacy.Viewport = c.BrowserViewport{Mode: "fill"}
+	var err error
+	d.data.Session, err = core.InsertWorktreeSidebarTab(d.data.Session, &legacy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.window = &mygo.Window{}
+	page.device.areaW, page.device.areaH = 780, 900
+	d.toggleBrowserDeviceToolbar(page)
+	d.resizeBrowserDevice(page, true, 390, true)
+	viewport := page.tab.Viewport
+	viewport.ScalePercent = 150
+	d.setBrowserViewport(page, viewport, true)
+	d.saveBrowser(page)
+	saved, err := d.worktreeWrites[0].transform(d.data.Session)
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded, err := json.Marshal(saved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var restored c.WorktreeSession
+	if err := json.Unmarshal(encoded, &restored); err != nil {
+		t.Fatal(err)
+	}
+	fresh := desktop{browser: browserWorktree{pages: make(map[browserKey]*browserPage)}}
+	for _, item := range restored.Tabs {
+		tab := item.(*c.BrowserTab)
+		expected := c.BrowserViewport{Mode: "fill"}
+		if tab.ID == key.tab {
+			expected = c.BrowserViewport{Mode: browserDeviceMode, Width: 390, Height: 900, ScalePercent: 150}
+		}
+		if got := fresh.browserView(tab).tab.Viewport; got != expected {
+			t.Fatalf("reopening %s showed viewport %+v, want %+v", tab.ID, got, expected)
+		}
+	}
+}
+
+// Switching devices must let the page use the new CSS viewport without carrying
+// over magnification from the previous device.
+func TestBrowserDevicePresetRestoresDefaultPageZoom(t *testing.T) {
+	d, page, _ := browserStartupFixture(t)
+	d.window = &mygo.Window{}
+	page.device.areaW, page.device.areaH = 780, 900
+	page.tab.Zoom = 1.5
+	page.tab.Viewport = c.BrowserViewport{Mode: browserDeviceMode, Width: 768, Height: 1024, PresetID: "ipad-mini", ScalePercent: 200}
+
+	d.selectBrowserDevicePreset(page, "iphone-15-pro-max")
+	metrics, zoom := page.browserDeviceRenderMetrics(), page.tab.Zoom
+	if metrics.Width != 430 || metrics.Height != 932 || zoom != 1 {
+		t.Fatalf("selected phone uses %dx%d at page zoom %g, want 430x932 at 1", metrics.Width, metrics.Height, zoom)
+	}
+	if page.tab.Zoom != 1 || page.tab.Viewport.ScalePercent != 0 {
+		t.Fatalf("switching devices retained the previous zoom: %+v at %g", page.tab.Viewport, page.tab.Zoom)
 	}
 }
 
