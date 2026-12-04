@@ -48,6 +48,10 @@ type sourceRefs struct {
 	remotesLoading, remotesReady         bool
 	comparison                           *c.SourceControlComparison
 	comparisonTarget                     string
+	comparisonFailure                    string
+	comparisonRequestTarget              string
+	comparisonRequest                    uint64
+	comparisonPending                    bool
 	dialog                               sourceRefDialog
 	commitList, branchList, remoteList   n.ListState
 }
@@ -700,15 +704,39 @@ func (d *desktop) sourceBranchStatus(ctx *n.Context, branch c.SourceControlBranc
 }
 
 func (d *desktop) loadSourceComparison(s *sourceWorktree, target string) {
-	sourceRead(d, s, "git.compare", c.SourceControlRequest{Target: target}, func(value c.SourceControlComparison, err error) {
-		if s.refs.comparisonTarget != target {
+	r := &s.refs
+	if r.comparisonRequestTarget == target {
+		r.comparisonPending = true
+		return
+	}
+	r.comparisonRequest++
+	request := r.comparisonRequest
+	r.comparisonRequestTarget, r.comparisonPending = target, false
+	input := c.SourceControlRequest{Target: target}
+	if r.comparison != nil && r.comparison.Target == target {
+		input.KnownComparison = &r.comparison.SourceControlComparisonRevision
+	}
+	sourceRead(d, s, "git.compare", input, func(value c.SourceControlComparison, err error) {
+		if r.comparisonRequest != request {
+			return
+		}
+		r.comparisonRequestTarget = ""
+		if r.comparisonTarget != target {
+			return
+		}
+		if r.comparisonPending {
+			d.loadSourceComparison(s, target)
 			return
 		}
 		if err != nil {
-			s.failure = d.tr.UserError(err, "sourceControl.notifications.refreshFailed")
-		} else {
-			s.refs.comparison = &value
-			if s.refs.loaded["commits"] && d.data.Session != nil && d.data.Session.WorktreeID == s.id && d.data.Session.Sidebar.SourceControl.HistoryFollowComparison {
+			r.comparison = nil
+			r.comparisonFailure = d.tr.UserError(err, "sourceControl.notifications.refreshFailed")
+			return
+		}
+		r.comparisonFailure = ""
+		if !value.Unchanged {
+			r.comparison = &value
+			if r.loaded["commits"] && d.data.Session != nil && d.data.Session.WorktreeID == s.id && d.data.Session.Sidebar.SourceControl.HistoryFollowComparison {
 				d.refreshSourceHistory(s, false)
 			}
 		}

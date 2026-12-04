@@ -43,6 +43,8 @@ type SourceControlRequest struct {
 	ExpectedSource    *SourceControlPushSource       `json:"expectedSource,omitempty"`
 	Filter            SourceControlHistoryFilter     `json:"filter"`
 	Operation         string                         `json:"operation,omitempty"`
+
+	KnownComparison *SourceControlComparisonRevision `json:"knownComparison,omitempty"`
 }
 
 // MarshalJSON omits unrelated input fields from the shared request envelope.
@@ -234,14 +236,22 @@ type SourceControlBranch struct {
 	Behind               *int    `json:"behind"`
 	Occupied             bool    `json:"occupied"`
 }
+
+// SourceControlComparisonRevision identifies the endpoints and their visible history.
+type SourceControlComparisonRevision struct {
+	Head       string `json:"head"`
+	TargetHead string `json:"targetHead"`
+	MergeBase  string `json:"mergeBase,omitempty"`
+	Ahead      int    `json:"ahead"`
+	Behind     int    `json:"behind"`
+}
+
 type SourceControlComparison struct {
-	LineStats  *SourceControlLineStats `json:"lineStats,omitempty"`
-	Target     string                  `json:"target"`
-	TargetHead string                  `json:"targetHead"`
-	MergeBase  *string                 `json:"mergeBase"`
-	Ahead      int                     `json:"ahead"`
-	Behind     int                     `json:"behind"`
-	Entries    []SourceControlChange   `json:"entries"`
+	SourceControlComparisonRevision
+	LineStats *SourceControlLineStats `json:"lineStats,omitempty"`
+	Target    string                  `json:"target"`
+	Unchanged bool                    `json:"unchanged,omitempty"`
+	Entries   []SourceControlChange   `json:"entries"`
 }
 type SourceControlLineStats struct {
 	Additions int `json:"additions"`

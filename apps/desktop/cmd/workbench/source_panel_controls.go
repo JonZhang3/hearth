@@ -156,6 +156,7 @@ func (d *desktop) selectSourceComparison(s *sourceWorktree, target string) {
 		return
 	}
 	s.refs.comparisonTarget, s.refs.comparison = target, nil
+	s.refs.comparisonFailure = ""
 	d.sourcePrefs(s, func(p *c.WorktreeSourceControlState) { p.TargetBranch = &target })
 	d.loadSourceComparison(s, target)
 }
@@ -179,8 +180,7 @@ func (d *desktop) sourceChangeMenu(ctx *n.Context, s *sourceWorktree) {
 		d.sourcePrefs(s, func(p *c.WorktreeSourceControlState) { p.ViewMode = "list" })
 	case "refresh":
 		s.failure = ""
-		clear(s.refs.loaded)
-		d.reloadSourceStatus(s)
+		d.sourceChanged(s.id, true)
 	case "stage":
 		d.sourceAction(s, "git.change", c.SourceControlRequest{Action: "stage-all"})
 	case "unstage":
@@ -375,8 +375,11 @@ func (d *desktop) applySourceRemoteChange(change *c.SourceControlRemoteChange) {
 			clear(s.refs.loaded)
 			s.refs.historySelection = nil
 			if target, ok := remap[s.refs.comparisonTarget]; ok {
+				s.refs.comparisonRequest++
+				s.refs.comparisonRequestTarget = ""
 				s.refs.comparison = nil
 				s.refs.comparisonTarget = ""
+				s.refs.comparisonFailure = ""
 				if target != nil {
 					s.refs.comparisonTarget = *target
 					d.loadSourceComparison(s, *target)

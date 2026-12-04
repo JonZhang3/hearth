@@ -624,18 +624,17 @@ func (d *desktop) startExplorerWatch(v *explorerView) {
 			}
 			if event := envelope.Event.GitChanged; event != nil && event.WorktreeID == v.worktree {
 				d.refreshExplorerGit(v)
-				if source := d.sourceControl.worktrees[v.worktree]; source != nil {
-					clear(source.refs.loaded)
-					d.sourceChanged(v.worktree)
-				} else {
+				if d.sourceControl.worktrees[v.worktree] == nil {
 					// The sidebar also needs HEAD metadata when Source Control
 					// has never been opened for this Worktree.
 					d.sourceWorktreeFor(v.worktree)
 				}
+				d.sourceChanged(v.worktree, true)
+				d.invalidateComposerBranches(v.worktree)
 			}
 			if event := envelope.Event.FilesChanged; event != nil && event.WorktreeID == v.worktree {
 				d.checkWorktreeRootAfterDeletion(v.worktree, event)
-				d.sourceChanged(v.worktree)
+				d.sourceChanged(v.worktree, false)
 				changes := []app.ExplorerWatchChange{}
 				for _, change := range event.Changes {
 					changes = append(changes, app.ExplorerWatchChange{Path: change.RelativePath, Change: change.Change, EntryKind: change.EntryKind, Directory: change.IsDirectory != nil && *change.IsDirectory})
@@ -697,6 +696,10 @@ func (d *desktop) startExplorerWatch(v *explorerView) {
 			// Reconcile after subscription so a change between the initial
 			// directory read and stream startup cannot leave the tree stale.
 			d.refreshExplorer(v)
+			if gitStarted {
+				d.sourceChanged(v.worktree, true)
+				d.invalidateComposerBranches(v.worktree)
+			}
 			if err != nil {
 				d.explorerError(v, err)
 			}

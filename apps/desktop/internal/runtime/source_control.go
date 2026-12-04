@@ -94,7 +94,7 @@ func (s *SourceControlService) Handle(ctx context.Context, req c.Request) (any, 
 		s.attachSourceWorktrees(in.WorktreeID, rows, in.IncludeDivergence == nil || *in.IncludeDivergence)
 		return rows, nil
 	case "git.compare":
-		return sourceComparison(ctx, dir, in.Target)
+		return sourceComparison(ctx, dir, in.Target, in.KnownComparison)
 	case "git.remotes":
 		return sourceRemotes(ctx, dir)
 	}
@@ -577,6 +577,91 @@ func sourceRef(ref string) bool {
 	return ref != "" && len(ref) <= 1024 && !strings.HasPrefix(ref, "-") && !strings.ContainsAny(ref, "\x00\r\n")
 }
 
+// sourceTreeBlob resolves a file without trying to read a tree or gitlink as a blob.
+func sourceTreeBlob(ctx context.Context, dir, revision, path string) (string, error) {
+	entry, err := sourceGit(ctx, dir, "ls-tree", "-z", revision, "--", path)
+	if err != nil {
+		return "", err
+	}
+	info, name, _ := strings.Cut(strings.TrimSuffix(entry, "\x00"), "\t")
+	fields := strings.Fields(info)
+	if name == path && len(fields) == 3 && fields[1] == "blob" {
+		return fields[2], nil
+	}
+	return "", nil
+}
+
+func readSourceCommittedSnapshots(ctx context.Context, dir, target string, src c.GitDiffSource, result *c.SourceControlDiff) (left, right sourceSnapshot, err error) {
+	head, err := sourceCommit(ctx, dir, "HEAD")
+	if err != nil {
+		return left, right, err
+	}
+	base, err := sourceMergeBase(ctx, dir, head, target)
+	if err != nil {
+		return left, right, err
+	}
+	if base == "" {
+		base = target
+	}
+	oldBlob, err := sourceTreeBlob(ctx, dir, base, src.Path)
+	if err != nil {
+		return left, right, err
+	}
+	newBlob := oldBlob
+	if base != head {
+		newBlob, err = sourceTreeBlob(ctx, dir, head, src.Path)
+		if err != nil {
+			return left, right, err
+		}
+		// Resolve renames across the whole tree. A persisted old path may belong
+		// to a different comparison, and a path-limited scan can pair it incorrectly.
+		if newBlob != "" && oldBlob != newBlob && (oldBlob == "" || src.PreviousPath != nil && *src.PreviousPath != src.Path) {
+			rows, err := sourceGit(ctx, dir, "diff", "--name-status", "-z", "--find-renames", "--diff-filter=R", "--no-ext-diff", "--no-textconv", base, head, "--")
+			if err != nil {
+				return left, right, err
+			}
+			for _, change := range sourceNameChanges(rows, "committed") {
+				if change.Path != src.Path {
+					continue
+				}
+				result.PreviousPath = change.PreviousPath
+				oldBlob, err = sourceTreeBlob(ctx, dir, base, change.PreviousPath)
+				if err != nil {
+					return left, right, err
+				}
+				break
+			}
+		}
+	}
+	if oldBlob != "" && oldBlob == newBlob {
+		left, err = sourceBlob(ctx, dir, oldBlob)
+		result.Additions, result.Deletions = new(int), new(int)
+		return left, left, err
+	}
+	if oldBlob != "" || newBlob != "" {
+		args := []string{"diff", "--numstat", "-z", "--no-ext-diff", "--no-textconv"}
+		if result.PreviousPath == "" {
+			args = append(args, "--no-renames", base, head, "--", src.Path)
+		} else {
+			args = append(args, "--find-renames", "--diff-filter=R", base, head, "--")
+		}
+		raw, err := sourceGit(ctx, dir, args...)
+		if err != nil {
+			return left, right, err
+		}
+		if counts, ok := sourceNumstat(raw)[src.Path]; ok {
+			result.Additions, result.Deletions = &counts[0], &counts[1]
+		}
+	}
+	if oldBlob != "" {
+		left, err = sourceBlob(ctx, dir, oldBlob)
+	}
+	if err == nil && newBlob != "" {
+		right, err = sourceBlob(ctx, dir, newBlob)
+	}
+	return left, right, err
+}
+
 func readSourceDiff(ctx context.Context, root *os.Root, src c.GitDiffSource) (c.SourceControlDiff, error) {
 	result := c.SourceControlDiff{Path: src.Path}
 	previous := src.Path
@@ -633,14 +718,7 @@ func readSourceDiff(ctx context.Context, root *os.Root, src c.GitDiffSource) (c.
 				right, err = sourceBlob(ctx, dir, oid+":"+src.Path)
 			}
 		} else {
-			base, _ := sourceGit(ctx, dir, "merge-base", "--", oid, "HEAD")
-			if strings.TrimSpace(base) == "" {
-				base = oid
-			}
-			left, err = sourceBlob(ctx, dir, strings.TrimSpace(base)+":"+previous)
-			if err == nil {
-				right, err = sourceBlob(ctx, dir, "HEAD:"+src.Path)
-			}
+			left, right, err = readSourceCommittedSnapshots(ctx, dir, oid, src, &result)
 		}
 	default:
 		return result, errors.New("This Diff source is unavailable")
@@ -665,7 +743,7 @@ func readSourceDiff(ctx context.Context, root *os.Root, src c.GitDiffSource) (c.
 		result.State = "binary"
 	default:
 		result.State, result.Original, result.Modified = "text", left.data, right.data
-		if src.Kind == "committed" || src.Kind == "commit" || src.Area == c.GitDiffAreaCombined {
+		if src.Kind == "commit" || src.Area == c.GitDiffAreaCombined {
 			if stats, ok := sourceSnapshotLineStats(ctx, left.data, right.data); ok {
 				result.Additions, result.Deletions = &stats.Additions, &stats.Deletions
 			}

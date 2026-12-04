@@ -23,10 +23,10 @@ type chatComposerContext struct {
 }
 
 type composerBranchList struct {
-	rows, remote []c.SourceControlBranch
-	requested    time.Time
-	loading      bool
-	err          error
+	rows, remote   []c.SourceControlBranch
+	requested      time.Time
+	loading, dirty bool
+	err            error
 }
 
 type composerRepository struct {
@@ -538,8 +538,12 @@ func (d *desktop) presentComposerWorktrees(state *composerContextPicker, project
 	state.git = project.Project.VCS == "git"
 	if state.git {
 		key := composerRepositoryFor(project, current)
-		if state.repository != key {
+		changed := state.repository != key
+		if changed {
 			state.repository, state.remoteExpanded = key, false
+		}
+		cached := d.chat.composerBranches[key]
+		if changed || cached == nil || cached.dirty {
 			d.refreshComposerBranches(key, project, current)
 		}
 		state.branches = d.chat.composerBranches[key]
@@ -599,6 +603,17 @@ func composerUntrackedRemoteBranches(rows []c.SourceControlBranch) []c.SourceCon
 	return remote
 }
 
+func (d *desktop) invalidateComposerBranches(worktreeID string) {
+	project, worktree := d.worktreeByID(worktreeID)
+	if project == nil || worktree == nil {
+		return
+	}
+	if cached := d.chat.composerBranches[composerRepositoryFor(*project, *worktree)]; cached != nil && !cached.dirty {
+		cached.dirty = true
+		d.window.Invalidate()
+	}
+}
+
 func (d *desktop) refreshComposerBranches(key composerRepository, project c.ProjectWithWorktrees, worktree c.Worktree) {
 	cache := d.chat.composerBranches
 	if cache == nil {
@@ -644,7 +659,7 @@ func (d *desktop) refreshComposerBranches(key composerRepository, project c.Proj
 			if cache[key] != pending {
 				return
 			}
-			result := &composerBranchList{rows: rows, remote: remote, requested: pending.requested, err: err}
+			result := &composerBranchList{rows: rows, remote: remote, requested: pending.requested, dirty: pending.dirty, err: err}
 			if err != nil {
 				result.rows, result.remote = pending.rows, pending.remote
 			}

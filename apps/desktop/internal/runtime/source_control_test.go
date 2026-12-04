@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -376,10 +377,145 @@ func TestSourceControlComparisonCountsTextAlongsideBinary(t *testing.T) {
 	git("commit", "-m", "change text and add binary")
 	write("tracked.txt", "committed\nsecond\nuncommitted\n")
 
-	result, err := sourceComparison(ctx, root.Name(), "comparison-base")
+	result, err := sourceComparison(ctx, root.Name(), "comparison-base", nil)
 	want := c.SourceControlLineStats{Additions: 1, Deletions: 1}
 	if err != nil || result.Ahead != 1 || result.Behind != 0 || result.LineStats == nil || *result.LineStats != want {
 		t.Fatalf("comparison = %+v, line stats = %+v, err = %v", result, result.LineStats, err)
+	}
+}
+
+func TestSourceControlComparisonRefreshesWhenTargetMoves(t *testing.T) {
+	t.Parallel()
+	ctx, root, git, write := sourceTestRepo(t)
+	remote := t.TempDir()
+	git("init", "--bare", remote)
+	git("remote", "add", "origin", remote)
+	target := "refs/remotes/origin/master"
+	if err := root.Mkdir("renamed.txt", 0700); err != nil {
+		t.Fatal(err)
+	}
+	write("renamed.txt/child.txt", "removed child\n")
+	git("add", "renamed.txt")
+	git("commit", "-m", "add destination directory")
+	git("push", "origin", "HEAD:refs/heads/master")
+	git("rm", "renamed.txt/child.txt")
+	git("mv", "tracked.txt", "renamed.txt")
+	write("renamed.txt", "first\nsecond\nthird\n")
+	git("add", "renamed.txt")
+	git("commit", "-m", "rename tracked file")
+	write("renamed.txt", "first\nsecond\nthird\nlocal edit\n")
+	storage, _ := sqliteFixture(t)
+	project, err := NewProjectAdder(storage, root.Name(), t.TempDir(), nil).Add(ctx, c.ProjectAddInput{Path: root.Name(), Mode: "folder"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := NewFileService(storage, NewWorktreeResources())
+	t.Cleanup(files.closeWatches)
+	service := NewSourceControlService(files)
+	request := func(method string, input c.SourceControlRequest) any {
+		t.Helper()
+		input.WorktreeID = project.Project.Worktrees[0].ID
+		params, err := json.Marshal(input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		value, err := service.Handle(ctx, c.Request{Method: method, Params: params})
+		if err != nil {
+			t.Fatalf("%s: %v", method, err)
+		}
+		return value
+	}
+	compare := func(known *c.SourceControlComparisonRevision) c.SourceControlComparison {
+		t.Helper()
+		return request("git.compare", c.SourceControlRequest{Target: target, KnownComparison: known}).(c.SourceControlComparison)
+	}
+
+	before := compare(nil)
+	rename := slices.IndexFunc(before.Entries, func(entry c.SourceControlChange) bool { return entry.Path == "renamed.txt" })
+	if before.Ahead != 1 || len(before.Entries) != 2 || rename < 0 || before.Entries[rename].PreviousPath != "tracked.txt" ||
+		before.LineStats == nil || before.LineStats.Additions != 1 {
+		t.Fatalf("expected the committed rename before the target moves, got %+v", before)
+	}
+	previous := before.Entries[rename].PreviousPath
+	source := c.GitDiffSource{Kind: "committed", Path: "renamed.txt", PreviousPath: &previous, Target: target}
+	diff := request("git.diff", c.SourceControlRequest{Source: source}).(c.SourceControlDiff)
+	if diff.State != "text" || diff.PreviousPath != "tracked.txt" || diff.Original != "first\nsecond\n" || diff.Modified != "first\nsecond\nthird\n" ||
+		diff.Additions == nil || *diff.Additions != 1 || diff.Deletions == nil || *diff.Deletions != 0 {
+		t.Fatalf("expected the rename Diff when the old destination is a directory, got %+v", diff)
+	}
+	if unchanged := compare(&before.SourceControlComparisonRevision); !unchanged.Unchanged {
+		t.Fatalf("expected an unchanged comparison for the same commits, got %+v", unchanged)
+	}
+
+	git("push", "origin", "HEAD:refs/heads/master")
+	after := compare(&before.SourceControlComparisonRevision)
+	if after.Unchanged || after.Head != before.Head || after.TargetHead != before.Head || after.Ahead != 0 || len(after.Entries) != 0 {
+		t.Fatalf("expected no committed changes after the remote catches up, got %+v", after)
+	}
+	status := request("git.status", c.SourceControlRequest{}).(c.SourceControlStatus)
+	if len(status.Entries) != 1 || status.Entries[0].Area != "unstaged" || status.Entries[0].Path != "renamed.txt" {
+		t.Fatalf("expected the local edit to remain after the push, got %+v", status)
+	}
+	diff = request("git.diff", c.SourceControlRequest{Source: source}).(c.SourceControlDiff)
+	if diff.State != "text" || diff.PreviousPath != "" || diff.Original != diff.Modified || diff.Additions == nil || *diff.Additions != 0 || diff.Deletions == nil || *diff.Deletions != 0 {
+		t.Fatalf("expected the open rename Diff to report no changes, got %+v", diff)
+	}
+
+	git("push", "--force", "origin", "HEAD^:refs/heads/master")
+	rewritten := compare(&after.SourceControlComparisonRevision)
+	if rewritten.Unchanged || rewritten.SourceControlComparisonRevision != before.SourceControlComparisonRevision || rewritten.Ahead != 1 || len(rewritten.Entries) != 2 {
+		t.Fatalf("expected the rename to return after the comparison target is rewritten, got %+v", rewritten)
+	}
+}
+
+func TestSourceControlComparisonRefreshesAfterUnshallow(t *testing.T) {
+	t.Parallel()
+	ctx, root, git, write := sourceTestRepo(t)
+	base := strings.TrimSpace(git("rev-parse", "HEAD"))
+	git("switch", "-c", "target")
+	write("target.txt", "target change\n")
+	git("add", "target.txt")
+	git("commit", "-m", "advance target")
+	git("switch", "main")
+	write("local.txt", "local change\n")
+	git("add", "local.txt")
+	git("commit", "-m", "advance local branch")
+	shallow := filepath.Join(t.TempDir(), "shallow")
+	git("clone", "--no-local", "--depth=1", "--no-single-branch", "--", root.Name(), shallow)
+	target := "refs/remotes/origin/target"
+	before, err := sourceComparison(ctx, shallow, target, nil)
+	if err != nil || before.MergeBase != "" || len(before.Entries) != 2 {
+		t.Fatalf("expected a shallow comparison without a merge base, got %+v, err = %v", before, err)
+	}
+	if _, err := sourceGit(ctx, shallow, "fetch", "--unshallow", "origin"); err != nil {
+		t.Fatal(err)
+	}
+	after, err := sourceComparison(ctx, shallow, target, &before.SourceControlComparisonRevision)
+	if err != nil || after.Unchanged || after.Head != before.Head || after.TargetHead != before.TargetHead ||
+		after.MergeBase != base || len(after.Entries) != 1 || after.Entries[0].Path != "local.txt" {
+		t.Fatalf("expected a refreshed comparison at the same endpoints with a visible common ancestor, got %+v, err = %v", after, err)
+	}
+}
+
+func TestSourceControlComparisonKeepsStatsAboveDiffPreviewLimit(t *testing.T) {
+	t.Parallel()
+	ctx, root, git, write := sourceTestRepo(t)
+	target := "comparison-base"
+	git("branch", target)
+	const path, line = "large.txt", "new text line\n"
+	lines := sourceDiffLimit/len(line) + 1
+	write(path, strings.Repeat(line, lines))
+	git("add", path)
+	git("commit", "-m", "add a large text file")
+
+	comparison, err := sourceComparison(ctx, root.Name(), target, nil)
+	if err != nil || len(comparison.Entries) != 1 || comparison.Entries[0].Additions == nil || *comparison.Entries[0].Additions != lines {
+		t.Fatalf("expected a Git line count for the large file, got %+v, err = %v", comparison, err)
+	}
+	diff, err := readSourceDiff(ctx, root, c.GitDiffSource{Kind: "committed", Path: path, Target: target})
+	if err != nil || diff.State != "too-large" || diff.Original != "" || diff.Modified != "" ||
+		diff.Additions == nil || *diff.Additions != *comparison.Entries[0].Additions || diff.Deletions == nil || *diff.Deletions != 0 {
+		t.Fatalf("expected a size-limited preview with the same Git line count, got state %q with additions %v and deletions %v, err = %v", diff.State, diff.Additions, diff.Deletions, err)
 	}
 }
 

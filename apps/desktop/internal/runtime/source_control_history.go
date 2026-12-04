@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os/exec"
 	"slices"
 	"strconv"
 	"strings"
@@ -41,6 +42,16 @@ func sourceNameStats(ctx context.Context, root string, command, revs []string, a
 		return nil, err
 	}
 	stats := sourceNumstat(raw)
+	result := sourceNameChanges(rows, area)
+	for i := range result {
+		if n, ok := stats[result[i].Path]; ok {
+			result[i].Additions, result[i].Deletions = &n[0], &n[1]
+		}
+	}
+	return result, nil
+}
+
+func sourceNameChanges(rows, area string) []c.SourceControlChange {
 	result := []c.SourceControlChange{}
 	tokens := strings.Split(rows, "\x00")
 	for i := 0; i+1 < len(tokens) && tokens[i] != ""; {
@@ -60,16 +71,12 @@ func sourceNameStats(ctx context.Context, root string, command, revs []string, a
 		if status == "" {
 			status = "unknown"
 		}
-		entry := c.SourceControlChange{ExplorerGitDecoration: c.ExplorerGitDecoration{Path: path, PreviousPath: prior, Area: area, Status: status}}
-		if n, ok := stats[path]; ok {
-			entry.Additions, entry.Deletions = &n[0], &n[1]
-		}
-		result = append(result, entry)
+		result = append(result, c.SourceControlChange{ExplorerGitDecoration: c.ExplorerGitDecoration{Path: path, PreviousPath: prior, Area: area, Status: status}})
 	}
-	return result, nil
+	return result
 }
 
-func sourceComparison(ctx context.Context, root, target string) (c.SourceControlComparison, error) {
+func sourceComparison(ctx context.Context, root, target string, known *c.SourceControlComparisonRevision) (c.SourceControlComparison, error) {
 	result := c.SourceControlComparison{Target: target, Entries: []c.SourceControlChange{}}
 	oid, err := sourceCommit(ctx, root, target)
 	if err != nil {
@@ -79,19 +86,26 @@ func sourceComparison(ctx context.Context, root, target string) (c.SourceControl
 	if err != nil {
 		return result, err
 	}
-	result.TargetHead = oid
-	base, _ := sourceGit(ctx, root, "merge-base", "--", oid, head)
-	baseline := strings.TrimSpace(base)
-	if baseline != "" {
-		result.MergeBase = &baseline
-	} else {
-		baseline = oid
-	}
-	counts, err := sourceGit(ctx, root, "rev-list", "--left-right", "--count", oid+"..."+head)
+	base, ahead, behind, err := sourceComparisonRange(ctx, root, head, oid)
 	if err != nil {
 		return result, err
 	}
-	_, _ = fmt.Sscan(counts, &result.Behind, &result.Ahead)
+	result.SourceControlComparisonRevision = c.SourceControlComparisonRevision{Head: head, TargetHead: oid, Ahead: ahead, Behind: behind}
+	if base != nil {
+		result.MergeBase = *base
+	}
+	if known != nil && *known == result.SourceControlComparisonRevision {
+		result.Unchanged = true
+		return result, nil
+	}
+	if head == oid {
+		result.LineStats = &c.SourceControlLineStats{}
+		return result, nil
+	}
+	baseline := oid
+	if result.MergeBase != "" {
+		baseline = result.MergeBase
+	}
 	result.Entries, err = sourceNameStats(ctx, root, []string{"diff"}, []string{baseline, head}, "committed")
 	if err == nil {
 		stats := &c.SourceControlLineStats{}
@@ -105,6 +119,37 @@ func sourceComparison(ctx context.Context, root, target string) (c.SourceControl
 		result.LineStats = stats
 	}
 	return result, err
+}
+
+// History needs the commit range without reading or diffing changed files.
+func sourceComparisonRange(ctx context.Context, root, head, target string) (mergeBase *string, ahead, behind int, err error) {
+	if head == target {
+		return &head, 0, 0, nil
+	}
+	base, err := sourceMergeBase(ctx, root, head, target)
+	if err != nil {
+		return nil, 0, 0, err
+	}
+	if base != "" {
+		mergeBase = &base
+	}
+	counts, err := sourceGit(ctx, root, "rev-list", "--left-right", "--count", target+"..."+head)
+	if err == nil {
+		_, _ = fmt.Sscan(counts, &behind, &ahead)
+	}
+	return mergeBase, ahead, behind, err
+}
+
+func sourceMergeBase(ctx context.Context, root, head, target string) (string, error) {
+	if head == target {
+		return head, nil
+	}
+	base, err := sourceGit(ctx, root, "merge-base", "--", target, head)
+	var exit *exec.ExitError
+	if ctx.Err() == nil && errors.As(err, &exit) && exit.ExitCode() == 1 {
+		return "", nil
+	}
+	return strings.TrimSpace(base), err
 }
 
 func sourceHistory(ctx context.Context, root string, in c.SourceControlRequest) (c.SourceControlHistory, error) {
@@ -437,10 +482,10 @@ func sourceHistoryContext(ctx context.Context, root string, in c.SourceControlRe
 		target = s.Upstream
 	}
 	if target != nil && s.Current != nil {
-		if compare, err := sourceComparison(ctx, root, target.FullName); err == nil {
-			result.Divergence = &c.SourceControlHistoryDivergence{Ref: *target, MergeBase: compare.MergeBase, Ahead: compare.Ahead, Behind: compare.Behind}
-			if compare.MergeBase != nil {
-				s.Base = &c.SourceControlHistoryReference{FullName: *compare.MergeBase, Name: *compare.MergeBase, Kind: "local", Revision: *compare.MergeBase}
+		if base, ahead, behind, err := sourceComparisonRange(ctx, root, s.Current.Revision, target.Revision); err == nil {
+			result.Divergence = &c.SourceControlHistoryDivergence{Ref: *target, MergeBase: base, Ahead: ahead, Behind: behind}
+			if base != nil {
+				s.Base = &c.SourceControlHistoryReference{FullName: *base, Name: *base, Kind: "local", Revision: *base}
 			}
 		}
 	}

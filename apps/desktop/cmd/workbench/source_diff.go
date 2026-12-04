@@ -223,14 +223,6 @@ func (d *desktop) reloadSourceDiff(v *sourceDiffView) {
 	v.loading = true
 	tab := v.tab
 	initial := c.SourceControlDiffEntry{GitDiffSource: tab.Source}
-	if worktree := d.sourceControl.worktrees[tab.WorktreeID]; tab.Source.Kind == "committed" && worktree != nil && worktree.refs.comparison != nil && worktree.refs.comparisonTarget == tab.Source.Target {
-		for _, change := range worktree.refs.comparison.Entries {
-			if change.Path == tab.Source.Path {
-				initial.Additions, initial.Deletions = change.Additions, change.Deletions
-				break
-			}
-		}
-	}
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Second)
 		defer cancel()
@@ -368,6 +360,9 @@ func (d *desktop) loadSourceDiffFile(v *sourceDiffView, src c.GitDiffSource, f *
 			f.loading = false
 			if err != nil {
 				f.failure = d.tr.UserError(err, "sourceControl.diff.loadFailed.description")
+				if src.Kind == "committed" {
+					f.rawStats = nil
+				}
 			} else {
 				f.failure = ""
 				f.rawStats = nil
@@ -376,6 +371,9 @@ func (d *desktop) loadSourceDiffFile(v *sourceDiffView, src c.GitDiffSource, f *
 					f.state = editor.DiffState{}
 				}
 				f.result = &result
+				if result.Additions != nil && result.Deletions != nil {
+					f.rawStats = &c.SourceControlLineStats{Additions: *result.Additions, Deletions: *result.Deletions}
+				}
 				if result.State == "patch" {
 					patches, err := editor.ParsePatch(result.Patch)
 					if err != nil || len(patches) != 1 {
@@ -398,9 +396,7 @@ func (d *desktop) loadSourceDiffFile(v *sourceDiffView, src c.GitDiffSource, f *
 							f.state.New.Set(result.Modified)
 						}
 					}
-					if result.Additions != nil && result.Deletions != nil {
-						f.rawStats = &c.SourceControlLineStats{Additions: *result.Additions, Deletions: *result.Deletions}
-					} else {
+					if f.rawStats == nil && src.Kind != "committed" {
 						raw := editor.DiffState{Old: f.state.Old, New: f.state.New}
 						add, del := raw.Stats()
 						f.rawStats = &c.SourceControlLineStats{Additions: add, Deletions: del}
@@ -729,8 +725,12 @@ func (d *desktop) sourceDiff(ctx *n.Context, tab *c.GitDiffTab) {
 			})
 			row.Children(func() {
 				label := src.Path
-				if src.PreviousPath != nil {
-					label = *src.PreviousPath + " → " + label
+				previous := src.PreviousPath
+				if src.Kind == "committed" && f.result != nil {
+					previous = &f.result.PreviousPath
+				}
+				if previous != nil && *previous != "" {
+					label = *previous + " → " + label
 				}
 				stats := sourceDiffStats(entry, f)
 				// File actions are siblings so their clicks stay outside the disclosure hit area.
@@ -795,10 +795,11 @@ func (d *desktop) sourceDiff(ctx *n.Context, tab *c.GitDiffTab) {
 					}
 				}
 			})
+			// A committed Diff has one file and shows its stats even when collapsed.
+			if (f.open || src.Kind == "committed") && (f.result == nil && f.failure == "" || f.stale) && !f.loading {
+				d.loadSourceDiffFile(v, src, f)
+			}
 			t.SidebarDisclosure(ctx, &f.disclosure, f.open, func() {
-				if f.open && (f.result == nil && f.failure == "" || f.stale) && !f.loading {
-					d.loadSourceDiffFile(v, src, f)
-				}
 				if f.failure != "" {
 					n.Text(ctx, f.failure).Padding(8)
 					if t.Button(ctx, u.ButtonOptions{Label: tr.DiffViewerRetry(), Variant: u.ButtonGhost, Size: "sm"}).Clicked() {

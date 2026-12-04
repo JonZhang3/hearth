@@ -129,12 +129,18 @@ func (d *desktop) reloadSourceStatus(s *sourceWorktree) {
 	}()
 }
 
-func (d *desktop) sourceChanged(worktree string) {
+func (d *desktop) sourceChanged(worktree string, gitChanged bool) {
 	if s := d.sourceControl.worktrees[worktree]; s != nil {
+		if gitChanged {
+			clear(s.refs.loaded)
+			if s.refs.comparisonTarget != "" && !s.busy {
+				d.loadSourceComparison(s, s.refs.comparisonTarget)
+			}
+		}
 		d.reloadSourceStatus(s)
 	}
 	for _, v := range d.sourceControl.diffs {
-		if v.tab.WorktreeID == worktree && (v.tab.Source.Kind == "status" || v.tab.Source.Kind == "committed") {
+		if v.tab.WorktreeID == worktree && (v.tab.Source.Kind == "status" || gitChanged && v.tab.Source.Kind == "committed") {
 			d.reloadSourceDiff(v)
 		}
 	}
@@ -211,9 +217,6 @@ func (d *desktop) runSourceAction(s *sourceWorktree, method string, in c.SourceC
 				if result.StatusUnavailable {
 					s.statusFailure = d.tr.SourceControlNotificationsRefreshFailed()
 				} else {
-					if s.status != nil && sourceRevisionChanged(*s.status, result.Status) && s.refs.comparisonTarget != "" {
-						d.loadSourceComparison(s, s.refs.comparisonTarget)
-					}
 					s.status = &result.Status
 					d.applySourceWorktreeRevision(s.id, result.Status)
 				}
@@ -232,7 +235,6 @@ func (d *desktop) runSourceAction(s *sourceWorktree, method string, in c.SourceC
 				if result.RemoteSummary != nil {
 					d.presentSourceRemoteSummary(s, result.RemoteSummary, fromCommit, result.StatusUnavailable)
 				}
-				clear(s.refs.loaded)
 				clear(s.selected)
 				if method == "git.commit" {
 					if in.Action == "push" || in.Action == "sync" {
@@ -241,7 +243,7 @@ func (d *desktop) runSourceAction(s *sourceWorktree, method string, in c.SourceC
 				}
 			}
 			s.refreshPending = false
-			d.sourceChanged(s.id)
+			d.sourceChanged(s.id, true)
 			if done != nil {
 				done(err)
 			}
@@ -418,6 +420,9 @@ func (d *desktop) sourcePanel(ctx *n.Context, worktree string) {
 		}
 		if s.failure != "" {
 			n.Text(ctx, s.failure).Padding(6).TextColor(t.Tokens.Color("destructive"))
+		}
+		if s.refs.comparisonFailure != "" {
+			n.Text(ctx, s.refs.comparisonFailure).Padding(6).TextColor(t.Tokens.Color("destructive"))
 		}
 		count := len(s.status.Entries)
 		if s.refs.comparison != nil {
