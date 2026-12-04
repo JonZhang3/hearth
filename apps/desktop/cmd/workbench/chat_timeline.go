@@ -618,10 +618,9 @@ func (d *desktop) chatTimeline(ctx *n.Context, view *chatView, detailsWidth, com
 				}
 				return true
 			})
-			opaque := ctx.Preferences().ReduceTransparency
 			button.Draw(func(p *n.Painter, r n.Rect) {
 				round := r.H / 2
-				paintGlass(p, r, round, [4]float32{round, round, round, round}, 12, t.Tokens.Color("popover").Alpha(.72), t.Tokens.Color("popover"), opaque)
+				u.PaintGlass(p, r, round, [4]float32{round, round, round, round}, 12, t.Tokens.Color("popover"), .72)
 				if button.Hovered() {
 					p.Fill(r, t.Tokens.Color("state-hover"), round)
 				}

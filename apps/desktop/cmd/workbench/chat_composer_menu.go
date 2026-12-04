@@ -17,35 +17,9 @@ import (
 	core "github.com/JonZhang3/hearth/internal/core"
 	"github.com/egoist/mygo"
 	n "github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/shader"
 )
 
 const chatInitPrompt = "Analyze this codebase and create or update an AGENTS.md file at its root. Document the commands to install dependencies, run the dev server, run tests, and typecheck; the project structure and where key modules live; and any architectural conventions a new contributor or coding agent should follow. Keep it concise and accurate to what the code actually does."
-
-var glassBackdrop = func() *shader.Shader {
-	s, err := shader.Compile(`package main
-func Fragment(dst vec4, pos vec2) vec4 {
- return backdropSample(pos)
-}`)
-	if err != nil {
-		panic(err)
-	}
-	return s
-}()
-
-// paintGlass fills r with fill over a blur of what is behind it, clipped to
-// a rounded rectangle of clip, or with opaque where the desktop asks for
-// less transparency.
-func paintGlass(p *n.Painter, r n.Rect, clip float32, radii [4]float32, blur float32, fill, opaque n.Color, reduced bool) {
-	p.Clip(r, clip, func() {
-		if reduced {
-			p.FillRadii(r, radii, opaque)
-			return
-		}
-		glassBackdrop.Draw(p, r, shader.Options{BackdropBlur: blur})
-		p.FillRadii(r, radii, fill)
-	})
-}
 
 type chatComposerMenuState struct {
 	opened              bool
@@ -583,9 +557,8 @@ func (d *desktop) chatComposerActionDrawer(ctx *n.Context, view *chatView, compo
 	x, y = panel.LocalToWindow(x, y)
 	pointerMoved := state.pointerSeen && (x != state.pointerX || y != state.pointerY)
 	state.pointerX, state.pointerY, state.pointerSeen = x, y, open
-	opaque := ctx.Preferences().ReduceTransparency
 	panel.Draw(func(p *n.Painter, r n.Rect) {
-		paintGlass(p, r, u.RadiusXL, [4]float32{u.RadiusXL, u.RadiusXL, 0, 0}, 16, t.Tokens.Color("popover").Alpha(.66), t.Tokens.Color("popover"), opaque)
+		u.PaintGlass(p, r, u.RadiusXL, [4]float32{u.RadiusXL, u.RadiusXL, 0, 0}, 16, t.Tokens.Color("popover"), .66)
 	})
 	available := max(0, min(288, composer.Bounds().Y-8+overlap))
 	if available <= overlap {

@@ -109,7 +109,7 @@ func (d *desktop) sourceHistorySearch(ctx *n.Context, s *sourceWorktree) {
 			}
 			if chosen := t.Command(ctx, &r.historyAuthorCommand, &r.historyAuthorQuery, authors, u.CommandOptions{
 				Label: tr.SourceControlHistoryAuthors(), Placeholder: tr.SourceControlHistoryAuthorSearch(),
-				Empty: tr.SourceControlHistoryNoAuthors(), MinHeight: 140, MaxHeight: 176, Loop: true,
+				Empty: tr.SourceControlHistoryNoAuthors(), MinHeight: 140, MaxHeight: 176, Loop: true, Transparent: true,
 			}); chosen != "" && r.historyFiltersOpen {
 				if slices.Contains(r.historyAuthors, chosen) {
 					r.historyAuthors = slices.DeleteFunc(r.historyAuthors, func(email string) bool { return email == chosen })

@@ -99,6 +99,8 @@ func (t *Theme) Toaster(ctx *n.Context, store *ToastStore, state *ToasterState, 
 		state.collapseAt = time.Time{}
 		return
 	}
+	edge := t.Tokens.Color("edge-strong")
+	stackSurface := t.Tokens.Color("secondary")
 	n.Overlay(ctx, func() {
 		// Keep queued announcements outside the inert, collapsed card copies.
 		for _, record := range records {
@@ -144,13 +146,13 @@ func (t *Theme) Toaster(ctx *n.Context, store *ToastStore, state *ToasterState, 
 					if leaving {
 						z++
 					}
-					surface := t.Tokens.Color("popover")
-					if hidden {
-						surface = t.Tokens.Color("secondary")
-					}
 					root := n.Column(ctx.Key(id)).Absolute().Top(0).LeftPercent(50).TranslatePercent(-50, 0).MaxWidthPercent(100).
-						Radius(RadiusXL).Clip().Background(surface).TextColor(t.Tokens.Color("popover-foreground")).Border(1, t.Tokens.Color("edge-strong")).
-						Role(n.RoleListItem).IgnoreInput(hidden).AccessHidden(hidden || leaving).ZIndex(z).TransformOrigin(.5, 0)
+						Clip().Role(n.RoleListItem).IgnoreInput(hidden).AccessHidden(hidden || leaving).ZIndex(z).TransformOrigin(.5, 0)
+					if hidden {
+						root.Radius(RadiusXL).Background(stackSurface).Border(1, edge).TextColor(t.Tokens.Color("popover-foreground"))
+					} else {
+						t.popupSurface(ctx, root, RadiusXL, edge)
+					}
 					interactive := !hidden && !leaving
 					cardHovered := interactive && ctx.Preferences().Hover() && root.Hovered()
 					hovered = hovered || cardHovered

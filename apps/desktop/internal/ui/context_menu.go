@@ -91,8 +91,9 @@ func (t *Theme) drawMenuHighlight(layer n.Element, h menuHighlight) {
 	layer.Left(x).Top(y).Size(h.bounds.W, h.bounds.H).Radius(RadiusLG).Background(fill)
 }
 
-func (t *Theme) contextSurface(panel n.Element, s *ContextMenuState) {
-	panel.Width(max(224, s.Width)).Padding(6).Radius(RadiusXL).Border(1, t.Tokens.Color("edge")).Background(t.Tokens.Color("popover")).TextColor(t.Tokens.Color("popover-foreground")).FontSize(t.SmallFontSize()).FontWeight(400).AttachEdgeMargin(8)
+func (t *Theme) contextSurface(c *n.Context, panel n.Element, s *ContextMenuState) {
+	t.PopoverSurface(c, panel, RadiusXL)
+	panel.Width(max(224, s.Width)).Padding(6).FontSize(t.SmallFontSize()).FontWeight(400).AttachEdgeMargin(8)
 }
 
 func (t *Theme) contextMenuContentWidth(c *n.Context, actions []ContextMenuAction, minimum float32) float32 {
@@ -416,7 +417,7 @@ func (t *Theme) contextMenu(c *n.Context, s *ContextMenuState, trigger n.Element
 	popup := m.Popup(func(panel n.Element) {
 		actions := buildActions(opening)
 		t.observeTransientInput(panel)
-		t.contextSurface(panel, s)
+		t.contextSurface(c, panel, s)
 		if s.FitContent {
 			panel.Width(t.contextMenuContentWidth(c, actions, s.MinWidth))
 		}
@@ -467,7 +468,8 @@ func (t *Theme) contextMenu(c *n.Context, s *ContextMenuState, trigger n.Element
 							break
 						}
 					}
-					panel.Width(width).Padding(6).Radius(RadiusXL).Border(1, t.Tokens.Color("edge")).Background(t.Tokens.Color("popover")).TextColor(t.Tokens.Color("popover-foreground"))
+					t.PopoverSurface(c, panel, RadiusXL)
+					panel.Width(width).Padding(6)
 					t.Tokens.Elevate(panel, "floating")
 					for _, child := range action.Children {
 						entry := m.Item()
@@ -518,7 +520,7 @@ func (t *Theme) ContextMenuExit(c *n.Context, s *ContextMenuState) {
 	n.Overlay(c, func() {
 		shadow := n.Box(c).Key(&s.collapsed).Absolute().ZIndex(-1).IgnoreInput(true).AccessHidden(true)
 		panel := n.Column(c).Key(s).Absolute().ZIndex(-1).Left(s.bounds.X).Top(s.bounds.Y).IgnoreInput(true).AccessHidden(true)
-		t.contextSurface(panel, s)
+		t.contextSurface(c, panel, s)
 		panel.Size(s.bounds.W, s.bounds.H)
 		t.paintPopupMotion(c, panel, shadow, &s.popupMotion, RadiusXL, "floating")
 		panel.Children(func() {

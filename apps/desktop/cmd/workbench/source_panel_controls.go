@@ -116,7 +116,7 @@ func (d *desktop) sourceSummary(ctx *n.Context, s *sourceWorktree) {
 						}})
 					}
 					label := tr.SourceControlHistoryRefSearch()
-					if next := t.Command(ctx, &r.comparisonCommand, &r.comparisonQuery, items, u.CommandOptions{Label: label, Placeholder: label, Empty: tr.SourceControlHistoryNoRefs(), MaxHeight: 320, Loop: true, NoFilter: true}); next != "" && r.comparisonOpen {
+					if next := t.Command(ctx, &r.comparisonCommand, &r.comparisonQuery, items, u.CommandOptions{Label: label, Placeholder: label, Empty: tr.SourceControlHistoryNoRefs(), MaxHeight: 320, Loop: true, NoFilter: true, Transparent: true}); next != "" && r.comparisonOpen {
 						d.selectSourceComparison(s, next)
 						r.comparisonOpen = false
 					}

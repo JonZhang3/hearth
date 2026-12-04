@@ -193,7 +193,8 @@ func (t *Theme) selectChoice(c *n.Context, values []string, options []SelectOpti
 		})
 		style := func(panel n.Element) {
 			viewportWidth, _ := c.Size()
-			panel.Column().NaturalWidth().MinWidth(128).MaxWidth(max(float32(0), viewportWidth-32)).Radius(RadiusXL).Clip().Padding(4).Gap(4).Border(1, t.Tokens.Color("edge")).Background(t.Tokens.Color("popover")).TextColor(t.Tokens.Color("popover-foreground"))
+			t.PopoverSurface(c, panel, RadiusXL)
+			panel.Column().NaturalWidth().MinWidth(128).MaxWidth(max(float32(0), viewportWidth-32)).Clip().Padding(4).Gap(4)
 			if o.MatchTriggerWidth {
 				panel.MinWidth(0).Width(trigger.Bounds().W)
 			} else if o.PanelWidth > 0 {

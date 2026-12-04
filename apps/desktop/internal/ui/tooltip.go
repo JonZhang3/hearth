@@ -121,9 +121,8 @@ func (t *Theme) TooltipContent(ctx *n.Context, anchor n.Element, description str
 		p := state.progress
 		tip.Opacity(p).Scale(.95+.05*p, .95+.05*p)
 		tip.Children(func() {
-			body := n.Box(ctx).MaxWidth(maxWidth).Padding(5, 11).Radius(RadiusLG).
-				Background(t.Tokens.Color("popover")).TextColor(t.Tokens.Color("popover-foreground")).
-				Border(1, t.Tokens.Color("edge-strong")).FontSize(t.CaptionFontSize()).FixedLineHeight(t.UIFontSize + 2)
+			body := n.Box(ctx).MaxWidth(maxWidth).Padding(5, 11).FontSize(t.CaptionFontSize()).FixedLineHeight(t.UIFontSize + 2)
+			t.popupSurface(ctx, body, RadiusLG, t.Tokens.Color("edge-strong"))
 			t.Tokens.Elevate(body, "floating")
 			body.Children(content)
 		})

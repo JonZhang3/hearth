@@ -44,6 +44,8 @@ type CommandOptions struct {
 	MinHeight, MaxHeight float32
 	// ListAtEdge gives the scrollbar its own gutter at the panel edge.
 	ListAtEdge bool
+	// Transparent lets an enclosing panel supply the background.
+	Transparent bool
 	// Virtualize mounts only visible rows in large lists. GroupDescription identifies
 	// the owning group for accessibility when its heading is a separate virtual row.
 	Virtualize       bool
@@ -60,12 +62,15 @@ type CommandOptions struct {
 func (t *Theme) Command(ctx *n.Context, state *CommandState, query *string, items []CommandItem, o CommandOptions) string {
 	chosen := ""
 	const inset = 4
-	root := n.Column(ctx).FillWidth().MinWidth(0).Radius(RadiusXL).Padding(inset).Background(t.Tokens.Color("popover")).TextColor(t.Tokens.Color("popover-foreground")).FontSize(t.UIFontSize).FontWeight(400).FixedLineHeight(t.UIFontSize + 6)
+	root := n.Column(ctx).FillWidth().MinWidth(0).Radius(RadiusXL).Padding(inset).TextColor(t.Tokens.Color("popover-foreground")).FontSize(t.UIFontSize).FontWeight(400).FixedLineHeight(t.UIFontSize + 6)
 	if o.Inline {
 		// The caller's input can paint its focus ring outside the inline layout.
-		root.Padding(0).Radius(0).Background(n.Transparent)
+		root.Padding(0).Radius(0)
 	} else {
 		root.Clip()
+		if !o.Transparent {
+			root.Background(t.Tokens.Color("popover"))
+		}
 		if o.ListAtEdge {
 			root.PaddingX(0)
 		}

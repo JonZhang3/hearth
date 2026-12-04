@@ -1001,7 +1001,8 @@ func (d *desktop) compactSidebarChats(ctx *n.Context, rows []c.WorktreeAgentSumm
 						}
 						button.Expanded(open).HasPopup(n.PopupDialog)
 						n.PopoverBase(ctx, button, &open, func(panel n.Element) {
-							panel.AttachTo(button, n.AnchorTopRight, n.AnchorTopLeft).MarginStart(u.PopupTriggerGap).Width(288).MaxHeight(320).Radius(u.RadiusXL).Padding(4).Background(t.Tokens.Color("popover")).Border(1, t.Tokens.Color("edge")).Children(func() {
+							t.PopoverSurface(ctx, panel, u.RadiusXL)
+							panel.AttachTo(button, n.AnchorTopRight, n.AnchorTopLeft).MarginStart(u.PopupTriggerGap).Width(288).MaxHeight(320).Padding(4).Children(func() {
 								n.Scroll(ctx).FillWidth().MaxHeight(308).Children(func() {
 									n.Column(ctx).FillWidth().Gap(2).Children(func() {
 										for _, item := range entries {

@@ -158,7 +158,7 @@ func (d *desktop) settingFontFamily(ctx *n.Context, code bool, label string) {
 			}
 			choice := t.Command(ctx, &state.command, &state.query, items, u.CommandOptions{
 				Label: tr.SettingsFontFamiliesSearch(), Placeholder: tr.SettingsFontFamiliesSearch(), Empty: tr.SettingsFontFamiliesEmpty(),
-				Disabled: !state.open, PreserveFocus: !state.open, ListAtEdge: true, HideEmpty: state.loading,
+				Disabled: !state.open, PreserveFocus: !state.open, ListAtEdge: true, HideEmpty: state.loading, Transparent: true,
 				EndContent: func() {
 					label := tr.SettingsFontFamiliesRefresh()
 					if state.loading {

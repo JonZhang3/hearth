@@ -641,7 +641,7 @@ func (d *desktop) sourceDiffJump(ctx *n.Context, v *sourceDiffView) {
 				}
 			}})
 		}
-		if key := t.Command(ctx, &v.jumpCommand, &v.query, items, u.CommandOptions{Label: label, Placeholder: label, Empty: tr.DiffViewerNoFiles(), MaxHeight: 320, Loop: true}); key != "" && v.jumpOpen {
+		if key := t.Command(ctx, &v.jumpCommand, &v.query, items, u.CommandOptions{Label: label, Placeholder: label, Empty: tr.DiffViewerNoFiles(), MaxHeight: 320, Loop: true, Transparent: true}); key != "" && v.jumpOpen {
 			d.sourceDiffFocus(v, key)
 			v.jumpOpen = false
 			d.saveSourceDiff(v)
