@@ -80,7 +80,7 @@ namespace {
 using Event = void (*)(uint64_t, int, const char*, int, int, int);
 // These values extend the Go browser.EventKind ABI.
 // Event kinds after the renderer-usage ones; they match browser.EventKind.
-enum RendererUsageEvent { kFrameAttached = 13, kFrameIdentified, kFrameDetached, kGuestPointerDown, kGuestClosed, kAutomationReply };
+enum RendererUsageEvent { kFrameAttached = 13, kFrameIdentified, kFrameDetached, kGuestPointerDown, kGuestClosed, kAutomationReply, kAutomationEvent };
 Event emit;
 std::map<std::string, CefRefPtr<CefRequestContext>> profiles;
 hearth::BrowserLanguage browser_language;
@@ -199,13 +199,15 @@ class Client final : public CefClient,
                      public CefContextMenuHandler,
                      public CefPermissionHandler,
                      public CefFocusHandler,
-                     public CefKeyboardHandler {
+                     public CefKeyboardHandler,
+                     public CefDownloadHandler {
  public:
   Client(uint64_t id, NSView* parent) : id_(id), parent_(parent) {}
   CefRefPtr<CefBrowser> browser;
   HearthBrowserOverlay* overlay = nil;
   bool closing = false;
   bool visible = true;
+  int background_width = 0, background_height = 0;
   double zoom = 1;
   std::string pending_url;
 
@@ -218,6 +220,16 @@ class Client final : public CefClient,
   CefRefPtr<CefPermissionHandler> GetPermissionHandler() override { return this; }
   CefRefPtr<CefFocusHandler> GetFocusHandler() override { return this; }
   CefRefPtr<CefKeyboardHandler> GetKeyboardHandler() override { return this; }
+
+  CefRefPtr<CefDownloadHandler> GetDownloadHandler() override { return this; }
+  bool OnBeforeDownload(CefRefPtr<CefBrowser>, CefRefPtr<CefDownloadItem> item,
+                        const CefString& name, CefRefPtr<CefBeforeDownloadCallback> callback) override {
+    return automation.BeginDownload(item, name, callback);
+  }
+  void OnDownloadUpdated(CefRefPtr<CefBrowser>, CefRefPtr<CefDownloadItem> item,
+                         CefRefPtr<CefDownloadItemCallback> callback) override {
+    automation.UpdateDownload(item, callback, [this](const std::string& event) { Notify(kAutomationEvent, event); });
+  }
 
   hearth::Automation automation;
   HearthBrowserMarker* marker = nil;
@@ -265,13 +277,25 @@ class Client final : public CefClient,
     }
     NSView* view = (__bridge NSView*)browser->GetHost()->GetWindowHandle();
     view.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
-    view.frame = parent_.bounds;
-    view.hidden = !overlay && !visible;
+    UpdateSurface();
     views[parent_] = this;
     browser->GetHost()->SetAccessibilityState(STATE_ENABLED);
     browser->GetHost()->SetZoomLevel(std::log(zoom) / std::log(1.2));
     if (!pending_url.empty()) browser->GetMainFrame()->LoadURL(pending_url);
   }
+  void UpdateSurface() {
+    if (!browser) return;
+    NSView* view = (__bridge NSView*)browser->GetHost()->GetWindowHandle();
+    if (overlay) {
+      view.frame = parent_.bounds;
+      return;
+    }
+    const bool background = !visible && background_width > 0 && background_height > 0;
+    view.frame = background ? NSMakeRect(0, 0, background_width, background_height) : parent_.bounds;
+    view.alphaValue = background ? 0 : 1;
+    view.hidden = !visible && !background;
+  }
+
   bool DoClose(CefRefPtr<CefBrowser> value) override {
     // The default Alloy implementation asks the enclosing NSWindow to close.
     // Tear down just the child view after this callback returns. Its
@@ -681,7 +705,7 @@ void hearth_cef_command(uintptr_t value, int command, const char* text, double n
   if (command == 13 || command == 17) {
     client->automation.Send(browser, text, [client](int id, bool success, const std::string& result) {
       client->Notify(kAutomationReply, result, id, success);
-    });
+    }, [client](const std::string& event) { client->Notify(kAutomationEvent, event); });
     // Viewport updates may follow an AppKit surface resize. Wake CEF to
     // process the renderer acknowledgement even when the window is idle.
     if (command == 17) SchedulePump(0);
@@ -693,6 +717,13 @@ void hearth_cef_command(uintptr_t value, int command, const char* text, double n
   }
   if (command == 15) { client->Mark(text); return; }
   if (command == 16) { client->automation.SetNetwork(static_cast<int>(number)); return; }
+  if (command == 18) {
+    std::istringstream dimensions(text);
+    dimensions >> client->background_width >> client->background_height;
+    client->UpdateSurface();
+    SchedulePump(0);
+    return;
+  }
   if (!browser) {
     if (command == 1 && Allowed(text)) client->pending_url = text;
     return;
@@ -714,7 +745,7 @@ void hearth_cef_command(uintptr_t value, int command, const char* text, double n
     case 10: browser->ReloadIgnoreCache(); break;
     case 11: {
       NSView* view = (__bridge NSView*)host->GetWindowHandle();
-      view.hidden = !client->visible;
+      client->UpdateSurface();
       if (client->visible) {
         [view setNeedsDisplay:YES];
         host->NotifyScreenInfoChanged();

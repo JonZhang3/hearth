@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <map>
+#include <sstream>
 #include <thread>
 
 #include "favicon.h"
@@ -46,6 +47,7 @@ enum Command {
   kAutomationEpoch = 14,
   kAutomationNetwork = 16,
   kViewport = 17,
+  kBackgroundSurface = 18,
   kOpen = 20,
   kClose = 21,
   kReleasePrivate = 22,
@@ -76,6 +78,7 @@ enum Event {
   kFrameIdentified,
   kFrameDetached,
   kAutomationReply = 18,
+  kAutomationEvent = 19,
   kPaint = 100,
   kClosed = 101,
   kPopupPosition = 102,
@@ -119,14 +122,16 @@ class Page final : public CefClient,
                    public CefLoadHandler,
                    public CefDisplayHandler,
                    public CefRequestHandler,
-                     public CefResourceRequestHandler,
-                     public CefContextMenuHandler,
+                   public CefResourceRequestHandler,
+                   public CefContextMenuHandler,
                    public CefPermissionHandler,
                    public CefLifeSpanHandler,
-                   public CefFindHandler {
+                   public CefFindHandler,
+                   public CefDownloadHandler {
  public:
   explicit Page(int id) : id(id) {}
   int id, width = 1, height = 1;
+  bool visible = true, background_surface = false;
   bool closing = false;
   CefRefPtr<CefBrowser> browser;
   CefRefPtr<CefFrameHandler> GetFrameHandler() override { return this; }
@@ -145,12 +150,22 @@ class Page final : public CefClient,
   }
   CefRefPtr<CefLifeSpanHandler> GetLifeSpanHandler() override { return this; }
   CefRefPtr<CefFindHandler> GetFindHandler() override { return this; }
+  CefRefPtr<CefDownloadHandler> GetDownloadHandler() override { return this; }
+  bool OnBeforeDownload(CefRefPtr<CefBrowser>, CefRefPtr<CefDownloadItem> item,
+                        const CefString& name, CefRefPtr<CefBeforeDownloadCallback> callback) override {
+    return automation.BeginDownload(item, name, callback);
+  }
+  void OnDownloadUpdated(CefRefPtr<CefBrowser>, CefRefPtr<CefDownloadItem> item,
+                         CefRefPtr<CefDownloadItemCallback> callback) override {
+    automation.UpdateDownload(item, callback, [this](const std::string& event) { text(kAutomationEvent, event); });
+  }
   void GetViewRect(CefRefPtr<CefBrowser>, CefRect& r) override {
     r = CefRect(0, 0, width, height);
   }
   void OnPaint(CefRefPtr<CefBrowser>, PaintElementType type, const RectList&,
                const void* pixels, int w, int h) override {
-    if (!closing && w > 0 && h > 0 && w <= 8192 && h <= 8192 &&
+    // Background CDP captures still use this surface without a MyGo consumer.
+    if (!closing && visible && w > 0 && h > 0 && w <= 8192 && h <= 8192 &&
         int64_t(w) * h <= 16777216)
       emit(id, type == PET_VIEW ? kPaint : kPopupPaint, w, h, 0, pixels,
            size_t(w) * h * 4);
@@ -375,7 +390,7 @@ void dispatch(Dict d) {
     case kViewport:
       p->automation.Send(b, text, [id](int call, bool success, const std::string& result) {
         emit(id, kAutomationReply, call, success, 0, result.data(), result.size());
-      });
+      }, [id](const std::string& event) { emit(id, kAutomationEvent, 0, 0, 0, event.data(), event.size()); });
       break;
     case kAutomationEpoch:
       p->automation.SetEpoch(static_cast<int>(n));
@@ -416,9 +431,26 @@ void dispatch(Dict d) {
     case kHardReload:
       b->ReloadIgnoreCache();
       break;
-    case kVisible:
-      host->WasHidden(n == 0);
+    case kVisible: {
+      const bool was_visible = p->visible;
+      p->visible = n != 0;
+      host->WasHidden(!p->visible && !p->background_surface);
+      if (p->visible && !was_visible) host->Invalidate(PET_VIEW);
       break;
+    }
+    case kBackgroundSurface: {
+      int width = 0, height = 0;
+      std::istringstream dimensions(text);
+      dimensions >> width >> height;
+      p->background_surface = width > 0 && height > 0;
+      host->WasHidden(!p->visible && !p->background_surface);
+      if (p->background_surface && !p->visible) {
+        p->width = width;
+        p->height = height;
+        host->WasResized();
+      }
+      break;
+    }
     case kRefreshRendererUsage:
       p->RefreshRendererUsage();
       break;

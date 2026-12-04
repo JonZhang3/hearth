@@ -298,6 +298,10 @@ func (e *portableEngine) Open(w *mygo.Window, profile, url string, notify func(E
 				p.updateAutomationMarker(value)
 				return
 			}
+			if op == BackgroundSurface {
+				// The helper can resize while the UI view is unmounted.
+				p.width, p.height = 0, 0
+			}
 			e.send(wireCommand{ID: p.id, Op: int(op), Text: value, Number: n})
 		}
 	}, close: func() {

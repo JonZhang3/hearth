@@ -69,22 +69,25 @@ type browserEvent struct {
 }
 
 type browserWorktree struct {
-	edit          *annotationEditRequest
-	agents        map[string]*browserAgentLease
-	agentReplies  map[int]chan b.Event
-	agentCall     int
-	startupError  error
-	engine        b.Engine
-	root          string
-	available     bool
-	pages         map[browserKey]*browserPage
-	closingTabs   map[browserKey]bool
-	events        []browserEvent
-	generation    uint64
-	preparing     bool
-	quitRequested bool
-	closing       bool
-	redrawPending bool
+	edit             *annotationEditRequest
+	agents           map[string]*browserAgentLease
+	agentUse         uint64
+	uploadPickerOpen bool
+	diagnostics      browserAgentDiagnosticQueue
+	agentReplies     map[int]chan b.Event
+	agentCall        int
+	startupError     error
+	engine           b.Engine
+	root             string
+	available        bool
+	pages            map[browserKey]*browserPage
+	closingTabs      map[browserKey]bool
+	events           []browserEvent
+	generation       uint64
+	preparing        bool
+	quitRequested    bool
+	closing          bool
+	redrawPending    bool
 }
 
 func (browser *browserWorktree) canOpenLinks() bool {
@@ -101,6 +104,7 @@ type browserPage struct {
 	remoteProxy                                 *b.RemoteProxy
 	agentStarting, remoteGuest                  bool
 	sshForward                                  c.SSHPortForward
+	retiredForwardPorts                         map[int]bool
 	forwardNavigating                           bool
 	agentOwner                                  string
 	rendererFrames                              map[string]c.BrowserRendererUsage
@@ -209,10 +213,20 @@ func (d *desktop) openBrowserGuest(key browserKey, page *browserPage, address st
 		guestURL = blankBrowserPage
 	}
 	guest, err := d.browser.engine.Open(d.window, profile, guestURL, func(event b.Event) {
-		if event.Kind == b.AutomationReply && event.A != page.device.call {
-			if wait := d.browser.agentReplies[event.A]; wait != nil {
+		if event.Kind == b.AutomationReply {
+			if page.generation == generation && event.A == page.device.call {
+				d.finishBrowserDeviceRequest(page, event.A, event.B != 0)
+			} else if wait := d.browser.agentReplies[event.A]; wait != nil {
 				wait <- event
 				delete(d.browser.agentReplies, event.A)
+			}
+			return
+		}
+		if event.Kind == b.AutomationEvent {
+			if page.generation == generation {
+				if lease := d.browser.agents[page.agentOwner]; lease != nil {
+					d.receiveBrowserAgentEvent(lease, event.Text)
+				}
 			}
 			return
 		}
@@ -325,6 +339,7 @@ func (d *desktop) closeBrowserGuest(page *browserPage) {
 	d.closeAnnotation(page)
 	page.closeFind()
 	d.detachBrowserAgent(page)
+	page.retiredForwardPorts = nil
 	d.browser.generation++
 	page.generation = d.browser.generation
 	page.rendererFrames = nil
@@ -423,6 +438,9 @@ func (d *desktop) processBrowserEvents() {
 			if page.page != nil {
 				page.page.Send(b.AutomationMarker, "", 0)
 				page.page.Send(b.Visible, "", 0)
+				if page.agentOwner != "" {
+					page.updateBrowserAgentSurface()
+				}
 			}
 			page.visible = false
 		}
@@ -502,8 +520,6 @@ func (d *desktop) processBrowserEvents() {
 				page.syncPageZoom(true)
 			}
 			d.syncBrowserDevice(page)
-		case b.AutomationReply:
-			d.finishBrowserDeviceRequest(page, event.A, event.B != 0)
 		case b.GuestClosed:
 			// The host has already destroyed this ID. Retire the generation so
 			// neither queued events nor a new navigation reuse its handle.

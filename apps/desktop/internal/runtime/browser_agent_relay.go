@@ -167,7 +167,9 @@ func (client *RemoteRPCClient) receiveBrowser(raw json.RawMessage) (bool, error)
 
 func relayBrowserTool(tool string) bool {
 	switch tool {
-	case "browser_open", "browser_snapshot", "browser_click", "browser_type", "browser_screenshot", "finish":
+	case "browser_tabs", "browser_open", "browser_snapshot", "browser_screenshot", "browser_dialog", "browser_inspect",
+		"browser_click", "browser_type", "browser_fill", "browser_press", "browser_scroll", "browser_check", "browser_uncheck", "browser_select",
+		"browser_accept_dialog", "browser_cancel_dialog", "browser_fill_dialog", "finish":
 		return true
 	default:
 		return false
@@ -210,10 +212,14 @@ func (e *RemoteChatExecution) browserRoute(client *RemoteRPCClient, owner archiv
 		request.RemoteNetwork, request.RemoteForward, request.ConnectionID = true, nil, connection
 		if request.Tool == "browser_open" {
 			var args struct {
-				URL string `json:"url"`
+				URL    string `json:"url"`
+				Action string `json:"action"`
 			}
 			if json.Unmarshal(request.Arguments, &args) != nil {
 				return c.BrowserAgentResult{Error: "Invalid browser navigation"}
+			}
+			if args.Action != "new" && args.Action != "navigate" {
+				return e.local.localChatBrowser(ctx, request)
 			}
 			target, err := url.Parse(args.URL)
 			if err != nil || target.User != nil || (target.Scheme != "http" && target.Scheme != "https") {

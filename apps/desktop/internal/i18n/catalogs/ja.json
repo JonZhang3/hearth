@@ -172,6 +172,7 @@
   "browser.stop": "停止",
   "browser.system": "システム",
   "browser.tablet": "タブレット",
+  "browser.uploadFileTo": "{site} にアップロードするファイルを選択",
   "browser.viewportFailed": "プレビューのサイズを設定できませんでした。",
   "browser.viewportHeight": "ビューポートの高さ",
   "browser.viewportWidth": "ビューポートの幅",

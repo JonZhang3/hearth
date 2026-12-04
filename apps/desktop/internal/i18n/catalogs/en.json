@@ -172,6 +172,7 @@
   "browser.stop": "Stop",
   "browser.system": "System",
   "browser.tablet": "Tablet",
+  "browser.uploadFileTo": "Choose a file to upload to {site}",
   "browser.viewportFailed": "Could not set the preview size.",
   "browser.viewportHeight": "Viewport height",
   "browser.viewportWidth": "Viewport width",

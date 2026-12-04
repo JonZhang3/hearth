@@ -1,0 +1,497 @@
+//go:build hearth_cef_smoke
+
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"image/jpeg"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/JonZhang3/hearth/apps/desktop/internal/app"
+	b "github.com/JonZhang3/hearth/apps/desktop/internal/browser"
+	"github.com/JonZhang3/hearth/apps/desktop/internal/runtimeclient"
+	u "github.com/JonZhang3/hearth/apps/desktop/internal/ui"
+	c "github.com/JonZhang3/hearth/internal/contracts"
+	"github.com/JonZhang3/hearth/internal/core"
+	"github.com/egoist/mygo"
+	n "github.com/egoist/mygo/ui"
+)
+
+func TestMain(m *testing.M) {
+	if os.Getenv("HEARTH_RUN_WINDOW_TESTS") == "1" && os.Getenv("HEARTH_VERIFY_BROWSER_AGENT") == "1" {
+		if err := verifyBrowserAgentWindow(); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Println("PASS: packaged Browser agent window")
+		return
+	}
+	os.Exit(m.Run())
+}
+
+// Exercise production admission, session persistence and CEF against disposable pages.
+func verifyBrowserAgentWindow() error {
+	root, err := os.MkdirTemp(os.Getenv("HEARTH_VERIFY_BROWSER_AGENT_ROOT"), "hearth-agent-window-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(root)
+	browsers, err := b.PrepareDataRoot(filepath.Join(root, "browser"))
+	if err != nil {
+		return err
+	}
+	if runtime.GOOS == "darwin" {
+		if err := os.Setenv("HEARTH_CEF_TEST_PROFILE_ROOT", browsers); err != nil {
+			return err
+		}
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/target", func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, `<!doctype html><title>Target page</title><body style="background:#238a58">
+<label>Query <input value="old" onkeydown="if(event.key==='Enter') document.querySelector('output').textContent=this.value"></label>
+<output></output><label>Remember <input type="checkbox"></label>
+<label>Choice <select aria-label="Choice" oninput="document.querySelector('#choice').textContent=this.value"><option value="a">First</option><option value="b">Second</option></select></label><p id="choice"></p>
+<iframe title="Embedded form" srcdoc='<input placeholder="Frame field" oninput="document.querySelector(&apos;output&apos;).textContent=this.value"><output></output>'></iframe>
+<iframe title="Clipped frame" style="position:fixed;top:calc(100vh - 100px);right:0;border:0;width:100px;height:200px" srcdoc='<style>body{margin:0;overflow:hidden}button,div{position:absolute;top:0;left:0;width:100px}button{height:200px}div{height:75px;background:red}</style><button>Clipped target</button><div></div>'></iframe>
+<button onclick="document.querySelector('#dialog').textContent=prompt('Browser prompt')">Open prompt</button><p id="dialog"></p>
+<select aria-label="Confirm choice" onchange="if(confirm('Apply selection?')) document.querySelector('#confirmed').textContent='selection confirmed'"><option value="">No selection</option><option value="yes">Confirm</option></select><p id="confirmed"></p>
+<select id="large-choice" aria-label="Large choice" style="width:12em"></select>
+<p>After large choice</p>
+<script>for(let i=0;i<50;i++)document.querySelector('#large-choice').append(new Option("Option "+i+" "+"L".repeat(169),i+"V".repeat(498)));</script>
+<label>Upload <input type="file" onchange="document.querySelector('#file').textContent=this.files[0].name"></label><p id="file"></p>
+<a href="/attachment" download>Download fixture</a>
+<div role="region" aria-label="Scrollable fixture" style="height:40px;overflow:auto" onscroll="document.querySelector('#scroll').textContent='fixture scrolled'"><p style="height:200px">Scroll content</p></div><p id="scroll"></p>
+<button onclick="console.info('hearth fixture console');setTimeout(()=>{throw new Error('hearth fixture error')},10);fetch('/missing')">Log diagnostics</button>
+<p><a href="/front">Leave target page</a></p>`)
+	})
+	mux.HandleFunc("/front", func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, `<!doctype html><title>Front page</title><h1>Keep this tab in front</h1>`)
+	})
+	mux.HandleFunc("/attachment", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Disposition", `attachment; filename="fixture.txt"`)
+		fmt.Fprint(w, "Hearth download")
+	})
+	site := httptest.NewServer(mux)
+	defer site.Close()
+	executable, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	runtimeBinary := "hearth-runtime"
+	if runtime.GOOS == "windows" {
+		runtimeBinary += ".exe"
+	}
+	client, err := runtimeclient.Start(filepath.Join(filepath.Dir(executable), runtimeBinary),
+		"--data-root", filepath.Join(root, "data"), "--work-root", filepath.Join(root, "work"))
+	if err != nil {
+		return err
+	}
+	defer client.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 80*time.Second)
+	defer cancel()
+	project := filepath.Join(root, "project")
+	if err := os.Mkdir(project, 0700); err != nil {
+		return err
+	}
+	_, model, err := app.NewProjectActivation(client).Add(ctx, c.ProjectAddInput{Path: project, Mode: "folder"})
+	if err != nil {
+		return err
+	}
+	for _, id := range []string{"target", "front"} {
+		tab := &c.BrowserTab{
+			WorktreeTabBase: c.WorktreeTabBase{ID: id, Kind: "browser", Title: id, Status: "ready", CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)},
+			WorktreeID:      model.Session.WorktreeID, URL: site.URL + "/" + id, ProfileID: "default", Zoom: 1,
+			Viewport: c.BrowserViewport{Mode: "fill"}, ColorScheme: "system",
+		}
+		model.Session, err = core.InsertWorktreeSidebarTab(model.Session, tab)
+		if err != nil {
+			return err
+		}
+	}
+	model.Session, err = client.UpdateWorktreeSession(ctx, model.Session)
+	if err != nil {
+		return err
+	}
+	d := &desktop{client: client, data: model, theme: u.NewTheme(false, nil)}
+	var engine b.Engine
+	outcome := make(chan error, 1)
+	finished := false
+	mygo.App.OnBeforeQuit(func(event *mygo.QuitEvent) {
+		if !finished {
+			event.PreventDefault()
+		}
+	})
+	mygo.App.WhenReady(func() {
+		engine, err = b.StartWithLanguage(browsers, b.LanguageFor("en"))
+		if err != nil {
+			finished = true
+			outcome <- err
+			mygo.App.Quit()
+			return
+		}
+		d.mountBrowser(browsers)
+		d.browser.engine = engine
+		d.window = mygo.NewWindow(mygo.WindowOptions{Title: "Hearth Browser Agent verification", Width: 900, Height: 740,
+			Content: n.View(func(ctx *n.Context) {
+				d.processBrowserEvents()
+				session := d.data.Session
+				for _, item := range session.Tabs {
+					tab, ok := item.(*c.BrowserTab)
+					if !ok || !d.browserActive(browserKey{tab.WorktreeID, tab.ID}) {
+						continue
+					}
+					page := d.browserView(tab)
+					if page.page == nil {
+						d.openBrowserGuest(browserKey{tab.WorktreeID, tab.ID}, page, tab.URL)
+					}
+					if page.page != nil {
+						if !page.visible {
+							page.visible = true
+							page.page.Send(b.Visible, "", 1)
+						}
+						page.page.View(ctx).Fill()
+					}
+				}
+			}),
+		})
+		d.window.Show()
+		go func() {
+			result := checkBrowserAgentWindow(ctx, d, model.Session.WorktreeID, model.Session.ViewID, root, site.URL)
+			mygo.RunOnMain(func() {
+				finished = true
+				if result == nil {
+					fmt.Println("PASS: all Browser Agent fixture assertions")
+				} else {
+					fmt.Fprintln(os.Stderr, result)
+				}
+				outcome <- result
+				d.browser.closing = true
+				for _, page := range d.browser.pages {
+					d.closeBrowserGuest(page)
+				}
+				if engine.Drain(mygo.App.Quit) {
+					mygo.App.Quit()
+				}
+			})
+		}()
+	})
+	if err := mygo.App.Run(); err != nil {
+		return err
+	}
+	if engine != nil {
+		engine.Shutdown()
+	}
+	select {
+	case err := <-outcome:
+		return err
+	default:
+		return errors.New("Browser window closed before the checks completed")
+	}
+}
+
+func checkBrowserAgentWindow(ctx context.Context, d *desktop, worktree, view, root, site string) error {
+	call := func(tool string, input map[string]any) (c.BrowserAgentResult, error) {
+		timeout, cancel := context.WithTimeout(ctx, 9*time.Second)
+		defer cancel()
+		data, _ := json.Marshal(input)
+		req := c.BrowserAgentRequest{Tool: tool, Arguments: data, WorktreeID: worktree, ViewID: view,
+			Owner: "test-chat", LocalChat: true, SelectedTabID: "front"}
+		reply := d.callBrowserAgent(timeout, req)
+		if reply.Error != "" {
+			return reply, fmt.Errorf("%s %v: %s", tool, input, reply.Error)
+		}
+		return reply, nil
+	}
+	snapshot := func() (map[string]string, error) {
+		reply, err := call("browser_snapshot", map[string]any{"tab_id": "target"})
+		if err != nil {
+			return nil, err
+		}
+		var output struct {
+			Items []struct{ Text, Ref string }
+		}
+		if err := json.Unmarshal([]byte(reply.Text), &output); err != nil {
+			return nil, err
+		}
+		refs := make(map[string]string)
+		for _, item := range output.Items {
+			refs[item.Text] = item.Ref
+		}
+		return refs, nil
+	}
+	refs, err := snapshot()
+	if err != nil {
+		return err
+	}
+	// An already loaded tab can be observed before asynchronous subframes finish.
+	if refs["Frame field"] == "" {
+		err = browserPoll(ctx, func() bool {
+			refs, _ = snapshot()
+			return refs["Frame field"] != ""
+		})
+		if err != nil {
+			return errors.New("same-origin iframe was missing from the tab snapshot")
+		}
+	}
+	commands := []struct {
+		tool string
+		args map[string]any
+	}{
+		{"browser_fill", map[string]any{"ref": refs["Query"], "text": "local query"}},
+		{"browser_press", map[string]any{"ref": refs["Query"], "key": "Enter"}},
+		{"browser_check", map[string]any{"ref": refs["Remember"]}},
+		{"browser_check", map[string]any{"ref": refs["Remember"]}},
+		{"browser_select", map[string]any{"ref": refs["Choice"], "value": "b"}},
+		{"browser_fill", map[string]any{"ref": refs["Frame field"], "text": "framed"}},
+		{"browser_scroll", map[string]any{"ref": refs["Scrollable fixture"], "delta_y": 35}},
+		{"browser_inspect", map[string]any{"tab_id": "target", "action": "set_viewport", "width": 480, "height": 700}},
+	}
+	for _, command := range commands {
+		if _, err := call(command.tool, command.args); err != nil {
+			return err
+		}
+	}
+	waited, err := call("browser_snapshot", map[string]any{"tab_id": "target", "mode": "full",
+		"wait": map[string]any{"condition": "text_appears", "text": "fixture scrolled"}})
+	if err != nil {
+		return err
+	}
+	for _, expected := range []string{"local query", "framed", "fixture scrolled", `"checked":"true"`, `"value":"b"`} {
+		if !strings.Contains(waited.Text, expected) {
+			return fmt.Errorf("missing page state %q in %s", expected, waited.Text)
+		}
+	}
+	if _, err := call("browser_snapshot", map[string]any{"tab_id": "target",
+		"wait": map[string]any{"condition": "text_appears", "text": "missing fixture text", "timeout_ms": 150}}); err == nil {
+		return errors.New("a timed-out page condition reported success")
+	}
+	shot, err := call("browser_screenshot", map[string]any{"tab_id": "target"})
+	if err != nil || len(shot.Image) == 0 {
+		return fmt.Errorf("background screenshot unavailable: %v", err)
+	}
+	image, err := jpeg.Decode(bytes.NewReader(shot.Image))
+	if err != nil {
+		return err
+	}
+	bounds := image.Bounds()
+	red, green, blue, _ := image.At(bounds.Min.X+bounds.Dx()/2, bounds.Max.Y-10).RGBA()
+	if green <= red || green <= blue {
+		return errors.New("the screenshot did not capture the background tab's content")
+	}
+	refs, err = snapshot()
+	if err != nil {
+		return err
+	}
+	for _, label := range []string{"Clipped target", "Confirm choice", "Large choice", "After large choice"} {
+		if refs[label] == "" {
+			return fmt.Errorf("the page snapshot did not preserve the reference for %q", label)
+		}
+	}
+	scoped, err := call("browser_snapshot", map[string]any{"tab_id": "target", "scope_ref": refs["Large choice"]})
+	if err != nil || !strings.Contains(scoped.Text, `"options_truncated":true`) || !strings.Contains(scoped.Text, "Option 0") {
+		return fmt.Errorf("the scoped dropdown did not expose bounded options and its truncation flag: %v", err)
+	}
+	refs, err = snapshot()
+	if err != nil {
+		return err
+	}
+	if _, err := call("browser_click", map[string]any{"ref": refs["Clipped target"]}); err == nil {
+		return errors.New("an iframe click was dispatched to the covered, clipped point")
+	}
+	dialog, err := call("browser_select", map[string]any{"ref": refs["Confirm choice"], "value": "yes"})
+	if err != nil || !strings.Contains(dialog.Text, `"outcome":"dialog_opened"`) {
+		return fmt.Errorf("select did not return while its confirmation dialog was open: %v %s", err, dialog.Text)
+	}
+	if _, err := call("browser_accept_dialog", map[string]any{"tab_id": "target"}); err != nil {
+		return err
+	}
+	if _, err := call("browser_snapshot", map[string]any{"tab_id": "target",
+		"wait": map[string]any{"condition": "text_appears", "text": "selection confirmed"}}); err != nil {
+		return err
+	}
+	refs, err = snapshot()
+	if err != nil {
+		return err
+	}
+	if _, err := call("browser_click", map[string]any{"tab_id": "front", "ref": refs["Open prompt"]}); err == nil {
+		return errors.New("an element reference was accepted in the wrong tab")
+	}
+	file := filepath.Join(root, "upload-fixture.txt")
+	if err := os.WriteFile(file, []byte("upload"), 0600); err != nil {
+		return err
+	}
+	for _, command := range []struct {
+		tool string
+		args map[string]any
+	}{
+		{"browser_click", map[string]any{"ref": refs["Open prompt"]}},
+		{"browser_fill_dialog", map[string]any{"tab_id": "target", "text": "prompt response"}},
+	} {
+		if _, err := call(command.tool, command.args); err != nil {
+			return err
+		}
+	}
+	if _, err := call("browser_files", map[string]any{
+		"tab_id": "target", "action": "upload", "ref": refs["Upload"], "path": file,
+	}); err == nil {
+		return errors.New("Browser upload accepted an Agent-supplied pathname")
+	}
+	type uploadLease struct {
+		lease *browserAgentLease
+		epoch int
+	}
+	upload, err := browserOnMain(ctx, func() (uploadLease, error) {
+		page := d.browser.pages[browserKey{worktree, "target"}]
+		lease := d.browser.agents[page.agentOwner]
+		if lease == nil {
+			return uploadLease{}, errors.New("Upload tab has no browser lease")
+		}
+		return uploadLease{lease, lease.epoch}, nil
+	})
+	if err != nil {
+		return err
+	}
+	// Substitute the selection result for the native picker in this automated
+	// fixture while exercising the same destination checks and CEF upload.
+	chooseFixture := func(_ context.Context, _ *browserAgentLease, destination string) (string, error) {
+		if destination != site {
+			return "", fmt.Errorf("file chooser was targeted at %q, expected %q", destination, site)
+		}
+		return file, nil
+	}
+	changedDestination := func(ctx context.Context, lease *browserAgentLease, _ string) (string, error) {
+		err := d.browserCDP(ctx, lease, upload.epoch, "Runtime.evaluate", map[string]any{
+			"expression": `history.replaceState(null, "", "/changed-upload-destination")`,
+		}, nil)
+		return file, err
+	}
+	if _, err := d.browserAgentUpload(ctx, upload.lease, upload.epoch, refs["Upload"], changedDestination); err == nil {
+		return errors.New("a file selection could reach a different upload destination")
+	}
+	if err := d.browserCDP(ctx, upload.lease, upload.epoch, "Runtime.evaluate", map[string]any{
+		"expression": `history.replaceState(null, "", "/target")`,
+	}, nil); err != nil {
+		return err
+	}
+	if _, err := d.browserAgentUpload(ctx, upload.lease, upload.epoch, refs["Upload"], chooseFixture); err != nil {
+		return err
+	}
+	download, err := call("browser_files", map[string]any{"tab_id": "target", "action": "download", "ref": refs["Download fixture"]})
+	if err != nil {
+		return err
+	}
+	var downloaded struct{ Path string }
+	if err := json.Unmarshal([]byte(download.Text), &downloaded); err != nil {
+		return err
+	}
+	if data, err := os.ReadFile(downloaded.Path); err != nil || string(data) != "Hearth download" {
+		return fmt.Errorf("downloaded content is incorrect: %v", err)
+	}
+	verified, err := call("browser_snapshot", map[string]any{"tab_id": "target", "mode": "full",
+		"wait": map[string]any{"condition": "text_appears", "text": "upload-fixture.txt"}})
+	if err != nil {
+		return err
+	}
+	if !strings.Contains(verified.Text, "prompt response") {
+		return errors.New("the prompt response did not reach the page")
+	}
+	if _, err := call("browser_click", map[string]any{"ref": refs["Log diagnostics"]}); err != nil {
+		return fmt.Errorf("click diagnostics fixture: %w", err)
+	}
+	diagnosticWait, cancel := context.WithTimeout(ctx, 6*time.Second)
+	defer cancel()
+	if err := browserPoll(diagnosticWait, func() bool {
+		report, err := call("browser_inspect", map[string]any{"tab_id": "target"})
+		return err == nil && strings.Contains(report.Text, "hearth fixture console") &&
+			strings.Contains(report.Text, "hearth fixture error") && strings.Contains(report.Text, `"status":404`) &&
+			strings.Contains(report.Text, `"layout_width":480`) && strings.Contains(report.Text, `"layout_height":700`)
+	}); err != nil {
+		return errors.New("the target tab did not report its console, page error and failed request")
+	}
+	if _, err := call("browser_inspect", map[string]any{"tab_id": "target", "action": "reset_viewport"}); err != nil {
+		return err
+	}
+	focused, err := browserOnMain(ctx, func() (bool, error) {
+		return d.browserActive(browserKey{worktree, "front"}) && !d.browserActive(browserKey{worktree, "target"}), nil
+	})
+	if err != nil || !focused {
+		return errors.New("background automation changed the displayed tab")
+	}
+	next, err := call("browser_open", map[string]any{"action": "new", "url": site + "/front"})
+	if err != nil {
+		return err
+	}
+	var opened struct {
+		ID string `json:"tab_id"`
+	}
+	if err := json.Unmarshal([]byte(next.Text), &opened); err != nil || opened.ID == "" || opened.ID == "front" {
+		return errors.New("browser_open new did not create a tab")
+	}
+	for _, action := range []string{"navigate", "back", "forward", "reload"} {
+		args := map[string]any{"action": action, "tab_id": opened.ID}
+		if action == "navigate" {
+			args["url"] = site + "/target"
+		}
+		if _, err := call("browser_open", args); err != nil {
+			return err
+		}
+	}
+	navRefs, err := snapshot()
+	if err != nil {
+		return err
+	}
+	oldRef := navRefs["Leave target page"]
+	if _, err := call("browser_click", map[string]any{"ref": oldRef}); err != nil {
+		return err
+	}
+	// Confirm the new document has committed without refreshing the Agent's refs.
+	if err := browserPoll(ctx, func() bool {
+		var tree struct {
+			FrameTree struct{ Frame struct{ URL string } }
+		}
+		return d.browserCDP(ctx, upload.lease, 0, "Page.getFrameTree", nil, &tree) == nil &&
+			tree.FrameTree.Frame.URL == site+"/front"
+	}); err != nil {
+		return fmt.Errorf("page did not navigate after the click: %w", err)
+	}
+	waitForGone := map[string]any{"condition": "element_gone", "ref": oldRef}
+	if _, err := call("browser_snapshot", map[string]any{"tab_id": "front", "wait": waitForGone}); err == nil || !strings.Contains(err.Error(), "stale_ref") {
+		return fmt.Errorf("another tab accepted the old ref: %v", err)
+	}
+	observed, err := call("browser_snapshot", map[string]any{"tab_id": "target", "wait": waitForGone})
+	if err != nil || !strings.Contains(observed.Text, "Keep this tab in front") {
+		return fmt.Errorf("waiting for the old element after navigation did not return the new page: %v", err)
+	}
+	if _, err := call("browser_click", map[string]any{"ref": oldRef}); err == nil {
+		return errors.New("a ref survived replacement of its document")
+	}
+	reloaded, err := snapshot()
+	if err != nil {
+		return err
+	}
+	if reloaded["Keep this tab in front"] == "" {
+		return errors.New("navigation did not replace the original page")
+	}
+	if _, err := browserOnMain(ctx, func() (bool, error) {
+		page := d.browser.pages[browserKey{worktree, "target"}]
+		d.closeBrowserTab(&page.tab)
+		return true, nil
+	}); err != nil {
+		return err
+	}
+	if _, err := call("browser_click", map[string]any{"ref": reloaded["Keep this tab in front"]}); err == nil {
+		return errors.New("a ref survived closing its tab")
+	}
+	return nil
+}

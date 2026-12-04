@@ -109,13 +109,16 @@ func (s *ChatService) prepareAgentLaunch(ctx context.Context, cfg c.ProviderInst
 	}
 	browserTools := map[string]bool{}
 	if launch.browserPolicy == browserRoutingInstruction {
-		for _, tool := range browserAgentTools() {
+		for _, tool := range browserAgentTools(s.browserHost != nil && !s.remoteBrowserTools) {
 			tools = append(tools, tool)
 			browserTools[tool.Name] = true
 		}
 	}
 	for _, t := range tools {
 		tool := &mcp.Tool{Name: t.Name, Description: t.Description, InputSchema: t.Schema}
+		if t.Name == "browser_tabs" {
+			tool.Annotations = &mcp.ToolAnnotations{ReadOnlyHint: true}
+		}
 		if t.Name == "read_thread" {
 			closedWorld := false
 			tool.Annotations = &mcp.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: &closedWorld}

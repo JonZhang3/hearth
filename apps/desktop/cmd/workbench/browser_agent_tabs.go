@@ -1,0 +1,273 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"net"
+	"net/url"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	c "github.com/JonZhang3/hearth/internal/contracts"
+	"github.com/google/uuid"
+)
+
+func validateBrowserAgentTarget(req c.BrowserAgentRequest, args browserAgentArguments) error {
+	switch req.Tool {
+	case "browser_dialog":
+		if args.Wait != nil || args.Scope != "" {
+			return errors.New("wait and scope_ref apply only to snapshots and screenshots")
+		}
+	case "browser_open":
+		switch args.Action {
+		case "new":
+			if args.TabID != "" {
+				return errors.New("new creates a tab and does not accept tab_id")
+			}
+		case "navigate":
+			if args.TabID != "" {
+				return nil
+			}
+			return errors.New("navigate requires tab_id")
+		case "back", "forward", "reload":
+			if args.TabID == "" || args.URL != "" {
+				return errors.New("History actions require tab_id and do not accept url")
+			}
+		default:
+			return errors.New("Specify a browser_open action")
+		}
+	case "browser_files":
+		if !req.LocalChat {
+			return errors.New("Browser transfers are available to local Chats")
+		}
+		fallthrough
+	case "browser_inspect", "browser_accept_dialog", "browser_cancel_dialog", "browser_fill_dialog":
+		if args.TabID == "" {
+			return errors.New("Specify tab_id from browser_tabs")
+		}
+	case "browser_select":
+		if args.Value == nil {
+			return errors.New("select requires an explicit option value")
+		}
+		fallthrough
+	case "browser_click", "browser_type", "browser_fill", "browser_press", "browser_check", "browser_uncheck":
+		if args.Ref == "" {
+			return errors.New("Specify an element ref from browser_observe")
+		}
+	}
+	return nil
+}
+
+func (lease *browserAgentLease) belongsTo(req c.BrowserAgentRequest) bool {
+	return lease.owner == req.Owner && lease.connection == req.ConnectionID &&
+		lease.key.worktree == req.WorktreeID && lease.view == req.ViewID
+}
+
+func (d *desktop) listBrowserAgentTabs(req c.BrowserAgentRequest) c.BrowserAgentResult {
+	tabs := make([]c.BrowserAgentTab, 0)
+	if req.LocalChat {
+		tabs = append(tabs, req.Tabs...)
+	} else {
+		for _, lease := range d.browser.agents {
+			if lease.belongsTo(req) && !lease.existingTab {
+				tabs = append(tabs, c.BrowserAgentTab{ID: lease.key.tab})
+			}
+		}
+	}
+	tabs = slices.DeleteFunc(tabs, func(tab c.BrowserAgentTab) bool {
+		key := browserKey{req.WorktreeID, tab.ID}
+		page := d.browser.pages[key]
+		return d.browser.closingTabs[key] || !req.LocalChat && page == nil ||
+			req.LocalChat && page != nil && page.remoteGuest
+	})
+	for i := range tabs {
+		if page := d.browser.pages[browserKey{req.WorktreeID, tabs[i].ID}]; page != nil {
+			tabs[i].Title, tabs[i].URL = page.tab.Title, page.tab.URL
+			if !req.LocalChat {
+				tabs[i].Selected = d.browserActive(browserKey{req.WorktreeID, tabs[i].ID})
+			}
+		}
+	}
+	if !req.LocalChat {
+		slices.SortFunc(tabs, func(a, b c.BrowserAgentTab) int { return strings.Compare(a.ID, b.ID) })
+	}
+	return browserJSONResult(map[string]any{"tabs": tabs})
+}
+
+func (d *desktop) reserveBrowserAgentTab(req c.BrowserAgentRequest, args browserAgentArguments, create bool) (*browserAgentLease, error) {
+	ref := args.Ref
+	if ref == "" {
+		ref = args.Scope
+	}
+	if ref == "" && args.Wait != nil {
+		ref = args.Wait.Ref
+	}
+	target := args.TabID
+	if !create && target == "" && ref == "" && args.Since == "" &&
+		(req.Tool == "browser_snapshot" || req.Tool == "browser_screenshot" || req.Tool == "browser_dialog") {
+		target = req.SelectedTabID
+	}
+	version, _, _ := strings.Cut(ref, ".")
+	var chosen *browserAgentLease
+	if !create {
+		for _, lease := range d.browser.agents {
+			if !lease.belongsTo(req) || target != "" && target != lease.key.tab ||
+				ref != "" && version != "@e"+lease.referenceVersion ||
+				args.Since != "" && target == "" && ref == "" && args.Since != lease.snapshotID {
+				continue
+			}
+			if chosen == nil || lease.lastUse > chosen.lastUse {
+				chosen = lease
+			}
+		}
+		if chosen == nil && ref != "" {
+			return nil, errors.New("stale_ref: take a new snapshot of the intended tab")
+		}
+	}
+	if chosen == nil {
+		switch {
+		case create:
+			target = uuid.NewString()
+		case target == "":
+			return nil, errors.New("No browser page is selected. Use browser_tabs or browser_open")
+		case !req.LocalChat:
+			return nil, errors.New("Browser tab is unavailable")
+		}
+		key := browserKey{req.WorktreeID, target}
+		for _, current := range d.browser.agents {
+			if current.key == key {
+				return nil, errors.New("Browser tab is already attached to another browser session")
+			}
+		}
+		chosen = &browserAgentLease{
+			id: uuid.NewString(), owner: req.Owner, view: req.ViewID, connection: req.ConnectionID,
+			key: key, existingTab: !create,
+		}
+		d.browser.agents[chosen.id] = chosen
+	}
+	if chosen.busy {
+		return nil, errors.New("A browser operation is already running in this tab")
+	}
+	d.browser.agentUse++
+	chosen.lastUse, chosen.busy = d.browser.agentUse, true
+	return chosen, nil
+}
+
+type browserAgentNavigationHistory struct {
+	CurrentIndex int
+	Entries      []struct {
+		ID  int
+		URL string
+	}
+}
+
+func (d *desktop) browserAgentHistory(ctx context.Context, lease *browserAgentLease, epoch int, action string) (c.BrowserAgentResult, error) {
+	var history browserAgentNavigationHistory
+	if err := d.browserCDP(ctx, lease, 0, "Page.getNavigationHistory", nil, &history); err != nil {
+		return c.BrowserAgentResult{}, err
+	}
+	target := history.CurrentIndex
+	if target < 0 || target >= len(history.Entries) {
+		return c.BrowserAgentResult{}, errors.New("Browser navigation history is unavailable")
+	}
+	method := "Page.reload"
+	var params any
+	if action != "reload" {
+		if action == "back" {
+			target--
+		} else {
+			target++
+		}
+		if target < 0 || target >= len(history.Entries) {
+			return c.BrowserAgentResult{}, errors.New("There is no entry in that direction")
+		}
+		method, params = "Page.navigateToHistoryEntry", map[string]any{"entryId": history.Entries[target].ID}
+	}
+	if err := d.checkBrowserHistoryForward(ctx, lease, history.Entries[target].URL, action); err != nil {
+		return c.BrowserAgentResult{}, err
+	}
+	_, err := d.browserAgentWorld(ctx, lease)
+	if err != nil {
+		return c.BrowserAgentResult{}, err
+	}
+	before, err := browserOnMain(ctx, func() (string, error) { return lease.document, nil })
+	if err != nil {
+		return c.BrowserAgentResult{}, err
+	}
+	if err := d.browserCDP(ctx, lease, epoch, method, params, nil); err != nil {
+		return c.BrowserAgentResult{}, err
+	}
+	wait, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	var page struct {
+		Title, URL string
+		Ready      bool
+	}
+	err = browserPoll(wait, func() bool {
+		if _, err := d.browserAgentEvaluate(wait, lease, 0, "ready", nil, &page); err != nil || !page.Ready {
+			return false
+		}
+		if action == "reload" {
+			loader, _ := browserOnMain(wait, func() (string, error) { return lease.document, nil })
+			return loader != before
+		}
+		var current browserAgentNavigationHistory
+		return page.URL == history.Entries[target].URL &&
+			d.browserCDP(wait, lease, 0, "Page.getNavigationHistory", nil, &current) == nil &&
+			current.CurrentIndex == target && target < len(current.Entries) &&
+			current.Entries[target].ID == history.Entries[target].ID
+	})
+	if err != nil {
+		return c.BrowserAgentResult{}, errBrowserOutcomeUnknown
+	}
+	return browserJSONResult(map[string]any{"tab_id": lease.key.tab, "title": page.Title, "url": page.URL}), nil
+}
+
+var errBrowserHistoryForward = errors.New("The SSH forward for this history entry is unavailable. Navigate explicitly to the original remote URL")
+
+func (d *desktop) checkBrowserHistoryForward(ctx context.Context, lease *browserAgentLease, address, action string) error {
+	current, err := browserOnMain(ctx, func() (c.SSHPortForward, error) {
+		page := d.browser.pages[lease.key]
+		if page == nil || d.browser.agents[lease.id] != lease {
+			return c.SSHPortForward{}, errors.New("Browser page is unavailable")
+		}
+		return page.browserHistoryForward(address, action)
+	})
+	if err != nil || current.ID == "" {
+		return err
+	}
+	var active []c.SSHPortForward
+	if err := d.client.Request(ctx, "sshForward.list", struct{}{}, &active); err != nil {
+		return err
+	}
+	if !slices.Contains(active, current) {
+		return errBrowserHistoryForward
+	}
+	return nil
+}
+
+func (page *browserPage) browserHistoryForward(address, action string) (c.SSHPortForward, error) {
+	if !page.remoteGuest {
+		return c.SSHPortForward{}, nil
+	}
+	target, err := url.Parse(address)
+	if err != nil {
+		return c.SSHPortForward{}, errBrowserHistoryForward
+	}
+	host := strings.TrimSuffix(strings.ToLower(target.Hostname()), ".")
+	ip := net.ParseIP(host)
+	if host != "localhost" && !strings.HasSuffix(host, ".localhost") &&
+		(ip == nil || !ip.IsLoopback() && !ip.IsUnspecified()) {
+		return c.SSHPortForward{}, nil
+	}
+	current := page.sshForward
+	// Chromium stores the rewritten loopback URL. If a listener port has
+	// been recycled, an older entry can designate a different remote target.
+	if host != "127.0.0.1" || current.ID == "" || target.Port() != strconv.Itoa(current.LocalPort) ||
+		action != "reload" && page.retiredForwardPorts[current.LocalPort] {
+		return c.SSHPortForward{}, errBrowserHistoryForward
+	}
+	return current, nil
+}

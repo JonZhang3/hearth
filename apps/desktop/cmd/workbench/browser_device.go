@@ -175,11 +175,24 @@ func (p *browserPage) syncPageZoom(force bool) {
 	}
 }
 
-// A hidden tab can lose its measured surface without giving up its override.
+// Unmounted tabs retain a usable guest surface without taking window focus.
+func (p *browserPage) updateBrowserAgentSurface() {
+	width, height := int(p.device.areaW), int(p.device.areaH)
+	if width < 1 || height < 1 {
+		width, height = 1024, 768
+	}
+	p.page.Send(b.BackgroundSurface, fmt.Sprintf("%d %d", width, height), 0)
+}
+
 func (p *browserPage) browserDeviceUpdate() (b.ViewportMetrics, bool) {
 	metrics := p.browserDeviceRenderMetrics()
 	if p.tab.Viewport.Mode == browserDeviceMode && (!p.visible || metrics.Width == 0) {
-		return metrics, false
+		if p.agentOwner == "" {
+			return metrics, false
+		}
+		if metrics.Width == 0 {
+			metrics = b.ViewportMetrics{Width: p.tab.Viewport.Width, Height: p.tab.Viewport.Height, Scale: 1}
+		}
 	}
 	return metrics, p.device.reapply || metrics != p.device.applied
 }
@@ -232,7 +245,7 @@ func (d *desktop) finishBrowserDeviceRequest(page *browserPage, id int, success 
 		return
 	}
 	s.reapply = true
-	if desired := page.browserDeviceRenderMetrics(); desired != s.sent || !s.retried {
+	if desired, _ := page.browserDeviceUpdate(); desired != s.sent || !s.retried {
 		// The request may have arrived despite the error. Reconcile the latest
 		// desired state, including a clear, before treating the preview as failed.
 		s.retried = true

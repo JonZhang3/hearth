@@ -910,10 +910,13 @@ func TestLocalChatBrowserUsesItsSelectedTabWithoutAGrant(t *testing.T) {
 		t.Fatal(err)
 	}
 	chats := &ChatService{sessions: store}
-	for _, tool := range []string{"browser_snapshot", "browser_click"} {
+	for _, tool := range []string{"browser_tabs", "browser_snapshot", "browser_click"} {
 		chats.AttachBrowserHost(func(_ context.Context, req c.BrowserAgentRequest) c.BrowserAgentResult {
 			if req.ViewID != "first" || req.SelectedTabID != "first-browser" || req.Tool != tool {
 				t.Fatalf("a local browser request left its Chat view: %+v", req)
+			}
+			if tool == "browser_tabs" && (len(req.Tabs) != 1 || req.Tabs[0].ID != "first-browser" || !req.Tabs[0].Selected) {
+				t.Fatalf("browser_tabs did not return only the requesting Chat's tab: %+v", req.Tabs)
 			}
 			return c.BrowserAgentResult{Text: "dispatched"}
 		})
@@ -921,5 +924,55 @@ func TestLocalChatBrowserUsesItsSelectedTabWithoutAGrant(t *testing.T) {
 		if result.Text != "dispatched" {
 			t.Fatalf("browser request did not reach the host: %+v", result)
 		}
+	}
+}
+
+func TestBrowserNavigationRequiresAnExplicitAction(t *testing.T) {
+	legacy := c.BrowserAgentRequest{Tool: "browser_open", Arguments: json.RawMessage(`{"url":"https://example.com"}`)}
+	result := dispatchBrowserTool(t.Context(), func(context.Context, c.BrowserAgentRequest) c.BrowserAgentResult {
+		t.Fatal("a legacy open call could replace the selected page without an explicit action")
+		return c.BrowserAgentResult{}
+	}, legacy)
+	if !result.IsError {
+		t.Fatal("browser_open silently accepted a URL without an action")
+	}
+}
+
+func TestBrowserDialogObservationRejectsUnsupportedWait(t *testing.T) {
+	request := c.BrowserAgentRequest{Tool: "browser_observe", Arguments: json.RawMessage(
+		`{"format":"dialog","tab_id":"target","wait":{"condition":"text_appears","text":"finished"}}`)}
+	result := dispatchBrowserTool(t.Context(), func(context.Context, c.BrowserAgentRequest) c.BrowserAgentResult {
+		t.Fatal("a dialog observation could succeed while its wait condition was unsatisfied")
+		return c.BrowserAgentResult{}
+	}, request)
+	if !result.IsError {
+		t.Fatal("browser_observe accepted wait with dialog format")
+	}
+}
+
+func TestBrowserSelectRequiresAnExplicitValue(t *testing.T) {
+	for _, args := range []string{
+		`{"action":"select","ref":"fixture"}`,
+		`{"action":"select","ref":"fixture","value":null}`,
+	} {
+		result := dispatchBrowserTool(t.Context(), func(context.Context, c.BrowserAgentRequest) c.BrowserAgentResult {
+			t.Fatal("select could clear the existing option without an explicit value")
+			return c.BrowserAgentResult{}
+		}, c.BrowserAgentRequest{Tool: "browser_act", Arguments: json.RawMessage(args)})
+		if !result.IsError {
+			t.Fatalf("ambiguous option selection was accepted: %s", args)
+		}
+	}
+	called := false
+	result := dispatchBrowserTool(t.Context(), func(_ context.Context, req c.BrowserAgentRequest) c.BrowserAgentResult {
+		var arguments struct{ Value *string }
+		if err := json.Unmarshal(req.Arguments, &arguments); err != nil || arguments.Value == nil || *arguments.Value != "" {
+			t.Fatalf("explicit empty option was not preserved: %s", req.Arguments)
+		}
+		called = true
+		return c.BrowserAgentResult{Text: "selected"}
+	}, c.BrowserAgentRequest{Tool: "browser_act", Arguments: json.RawMessage(`{"action":"select","ref":"fixture","value":""}`)})
+	if result.IsError || !called {
+		t.Fatal("an explicit empty option did not reach the host")
 	}
 }

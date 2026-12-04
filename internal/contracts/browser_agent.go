@@ -10,11 +10,21 @@ type BrowserAgentRequest struct {
 	Owner, WorktreeID, ViewID string
 	// SelectedTabID identifies the local Chat view's selected Browser tab.
 	SelectedTabID string
+	LocalChat     bool
+	Tabs          []BrowserAgentTab
 	Tool          string
 	RemoteNetwork bool
 	ConnectionID  string
 	RemoteForward *SSHForwardInput
 	Arguments     json.RawMessage
+}
+
+// BrowserAgentTab is the metadata visible to an Agent for one Browser tab.
+type BrowserAgentTab struct {
+	ID       string `json:"id"`
+	Title    string `json:"title"`
+	URL      string `json:"url"`
+	Selected bool   `json:"selected"`
 }
 
 type BrowserAgentResult struct {

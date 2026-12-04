@@ -172,6 +172,7 @@
   "browser.stop": "停止",
   "browser.system": "跟隨系統",
   "browser.tablet": "平板電腦",
+  "browser.uploadFileTo": "選擇要上載至 {site} 的檔案",
   "browser.viewportFailed": "無法設定預覽尺寸。",
   "browser.viewportHeight": "視窗高度",
   "browser.viewportWidth": "視窗寬度",

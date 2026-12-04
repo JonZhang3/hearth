@@ -517,6 +517,9 @@ func (t Translator) BrowserSystem() string {
 func (t Translator) BrowserTablet() string {
 	return catalog.Format(t.Locale, "browser.tablet", map[string]any{})
 }
+func (t Translator) BrowserUploadFileTo(site string) string {
+	return catalog.Format(t.Locale, "browser.uploadFileTo", map[string]any{"site": site})
+}
 func (t Translator) BrowserViewportFailed() string {
 	return catalog.Format(t.Locale, "browser.viewportFailed", map[string]any{})
 }

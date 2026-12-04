@@ -24,7 +24,7 @@ func (s *TerminalService) attachTerminalBrowser(launch *mcpLaunch, config c.Prov
 		return nil
 	}
 	owner := "terminal:" + uuid.NewString()
-	tools := browserAgentTools()
+	tools := browserAgentTools(false)
 	listener, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		return err

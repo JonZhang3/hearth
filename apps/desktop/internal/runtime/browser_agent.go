@@ -12,7 +12,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-const browserRoutingInstruction = "For requests to use the in-app browser, Hearth Browser, or the current Hearth browser tab, use Hearth's `browser_*` tools. In a local Chat, use `browser_observe` to inspect its selected browser tab. Use `browser_open` for requested navigation and `browser_act` to interact with an element from the observation. If the needed Hearth browser tool is missing or fails, report that and any error it returned. Use another browser or desktop automation only if the user asks for it."
+const browserRoutingInstruction = "For requests to use Hearth Browser, use Hearth's browser tools. Use browser_tabs to find an already open page by title or URL, then browser_observe with its tab_id. Ask which page if several candidates match. Use browser_open with an explicit action: new creates a tab, navigate changes the specified tab. Use browser_act with refs from that page. If a tool is missing or fails, report its error. Use another browser or desktop automation only if the user asks for it."
 
 const browserUnavailableInstruction = "The Hearth Browser tools are unavailable in this Chat. If the user asks to use the in-app browser or the current Hearth browser tab, say it is unavailable. Use another browser or desktop automation only if the user asks for it."
 
@@ -26,7 +26,7 @@ func (s *ChatService) browserPolicy(thread c.ChatThread) string {
 	return browserRoutingInstruction
 }
 
-func browserAgentTools() []agentTool {
+func browserAgentTools(localFiles bool) []agentTool {
 	makeTool := func(name, description string, props map[string]any, required ...string) agentTool {
 		schema := map[string]any{"type": "object", "additionalProperties": false, "properties": props}
 		if len(required) != 0 {
@@ -34,72 +34,109 @@ func browserAgentTools() []agentTool {
 		}
 		return agentTool{Name: name, Description: description, Schema: schema}
 	}
-	str := map[string]any{"type": "string"}
-	expect := map[string]any{"type": "object", "additionalProperties": false, "properties": map[string]any{
-		"text": str, "url_changed": map[string]string{"type": "boolean"}, "element_state": map[string]any{"enum": []string{"disabled", "enabled", "removed"}},
-	}}
-	return []agentTool{
-		makeTool("browser_open", "Navigate to an HTTP(S) URL in the current Chat’s Hearth in-app browser. Use this for requests to open a site in Hearth.", map[string]any{"url": str}, "url"),
-		makeTool("browser_observe", "Read the page and element refs (default snapshot), or request a screenshot. Both accept scope_ref. Only snapshots accept mode and since.", map[string]any{
-			"format":    map[string]any{"type": "string", "enum": []string{"snapshot", "screenshot"}},
-			"scope_ref": str, "mode": map[string]any{"type": "string", "enum": []string{"compact", "full"}}, "since": str,
-		}),
-		makeTool("browser_act", "Click or type into an element by snapshot ref. Supply text only for type. Use expect to check the result. Observe before retrying an uncertain action.", map[string]any{
-			"action": map[string]any{"type": "string", "enum": []string{"click", "type"}}, "ref": str, "text": str, "expect": expect,
-		}, "action", "ref"),
+	str := map[string]string{"type": "string"}
+	number := map[string]string{"type": "integer"}
+	choice := func(values ...string) map[string]any {
+		return map[string]any{"type": "string", "enum": values}
 	}
+	expect := map[string]any{"type": "object", "additionalProperties": false, "properties": map[string]any{
+		"text": str, "url_changed": map[string]string{"type": "boolean"}, "element_state": choice("disabled", "enabled", "removed"),
+	}}
+	condition := map[string]any{"type": "object", "additionalProperties": false, "required": []string{"condition"}, "properties": map[string]any{
+		"condition": choice("url", "text_appears", "text_disappears", "element_visible", "element_gone"),
+		"text":      str, "ref": str, "timeout_ms": number,
+	}}
+	tools := []agentTool{
+		makeTool("browser_tabs", "List accessible Hearth Browser tabs with ID, URL, title and selection state.", map[string]any{}),
+		makeTool("browser_open", "Use new with a URL, navigate with URL and tab_id, or back, forward or reload with tab_id. Use browser_tabs to find existing pages.", map[string]any{
+			"action": choice("new", "navigate", "back", "forward", "reload"), "tab_id": str, "url": str,
+		}, "action"),
+		makeTool("browser_observe", "Read a snapshot (default), screenshot or dialog in a tab. Use scope_ref and wait only with snapshots or screenshots. Use mode and since only with snapshots.", map[string]any{
+			"tab_id": str, "format": choice("snapshot", "screenshot", "dialog"),
+			"scope_ref": str, "mode": choice("compact", "full"), "since": str, "wait": condition,
+		}),
+		makeTool("browser_act", "Act on an element by ref. Press accepts key, scroll accepts a signed delta_x or delta_y, select accepts an exact option value. Dialog actions require tab_id.", map[string]any{
+			"action": choice("click", "type", "fill", "press", "scroll", "check", "uncheck", "select", "accept_dialog", "cancel_dialog", "fill_dialog"),
+			"tab_id": str, "ref": str, "text": str, "key": str, "value": str, "delta_x": number, "delta_y": number, "expect": expect,
+		}, "action"),
+		makeTool("browser_inspect", "Read tab diagnostics and viewport. Use set_viewport with width and height, or reset_viewport to restore fill mode.", map[string]any{
+			"action": choice("read", "set_viewport", "reset_viewport"), "tab_id": str, "width": number, "height": number,
+		}, "tab_id"),
+	}
+	if localFiles {
+		tools = append(tools, makeTool("browser_files", "For upload, pass the file input ref. Hearth opens a file picker for the user to choose a file for that page. For download, pass the triggering link or button as ref, or wait for a download from this tab.", map[string]any{
+			"action": choice("upload", "download"), "tab_id": str, "ref": str,
+		}, "action", "tab_id"))
+	}
+	return tools
 }
 
-// dispatchBrowserTool keeps the public catalog independent of Desktop and Relay operations.
+// dispatchBrowserTool translates public observations and actions to host operations.
 func dispatchBrowserTool(ctx context.Context, host c.BrowserAgentHost, req c.BrowserAgentRequest) *mcp.CallToolResult {
-	if req.Tool != "browser_open" {
-		args := map[string]json.RawMessage{}
-		if len(req.Arguments) > 0 && json.Unmarshal(req.Arguments, &args) != nil {
-			return browserToolError("Expected browser tool arguments as an object")
+	args := map[string]json.RawMessage{}
+	if len(req.Arguments) > 0 && json.Unmarshal(req.Arguments, &args) != nil {
+		return browserToolError("Expected browser tool arguments as an object")
+	}
+	readString := func(key string) string {
+		var value string
+		_ = json.Unmarshal(args[key], &value)
+		return value
+	}
+	switch req.Tool {
+	case "browser_tabs", "browser_files", "browser_inspect":
+	case "browser_open":
+		switch readString("action") {
+		case "new", "navigate", "back", "forward", "reload":
+		default:
+			return browserToolError("Specify action: new, navigate, back, forward or reload")
+		}
+	case "browser_observe":
+		switch format := readString("format"); {
+		case args["format"] == nil || format == "snapshot":
+			req.Tool = "browser_snapshot"
+		case format == "screenshot":
+			req.Tool = "browser_screenshot"
+		case format == "dialog":
+			if args["wait"] != nil || args["scope_ref"] != nil {
+				return browserToolError("wait and scope_ref apply only to snapshots and screenshots")
+			}
+			req.Tool = "browser_dialog"
+		default:
+			return browserToolError("Expected format snapshot, screenshot or dialog")
+		}
+		if req.Tool != "browser_snapshot" && (args["mode"] != nil || args["since"] != nil) {
+			return browserToolError("mode and since apply only to snapshots")
+		}
+		delete(args, "format")
+	case "browser_act":
+		switch action := readString("action"); action {
+		case "click", "type", "fill", "press", "scroll", "check", "uncheck", "select", "accept_dialog", "cancel_dialog", "fill_dialog":
+			req.Tool = "browser_" + action
+		default:
+			return browserToolError("Unknown browser action")
+		}
+		if req.Tool == "browser_select" {
+			var value *string
+			if json.Unmarshal(args["value"], &value) != nil || value == nil {
+				return browserToolError("select requires an explicit option value")
+			}
 		}
 		switch req.Tool {
-		case "browser_observe":
-			format := "snapshot"
-			if value, ok := args["format"]; ok {
-				format = ""
-				_ = json.Unmarshal(value, &format)
+		case "browser_type", "browser_fill", "browser_fill_dialog":
+			var value *string
+			if json.Unmarshal(args["text"], &value) != nil || value == nil {
+				return browserToolError("This action requires text")
 			}
-			switch format {
-			case "snapshot":
-				req.Tool = "browser_snapshot"
-			case "screenshot":
-				if args["mode"] != nil || args["since"] != nil {
-					return browserToolError("mode and since apply only to snapshots")
-				}
-				req.Tool = "browser_screenshot"
-			default:
-				return browserToolError("Expected format snapshot or screenshot")
-			}
-			delete(args, "format")
-		case "browser_act":
-			var action string
-			_ = json.Unmarshal(args["action"], &action)
-			switch action {
-			case "click":
-				if args["text"] != nil {
-					return browserToolError("text applies only to the type action")
-				}
-				req.Tool = "browser_click"
-			case "type":
-				var value *string
-				if json.Unmarshal(args["text"], &value) != nil || value == nil {
-					return browserToolError("The type action requires text")
-				}
-				req.Tool = "browser_type"
-			default:
-				return browserToolError("Expected action click or type")
-			}
-			delete(args, "action")
 		default:
-			return browserToolError("Unknown browser tool")
+			if args["text"] != nil {
+				return browserToolError("text applies only to type, fill and fill_dialog")
+			}
 		}
-		req.Arguments, _ = json.Marshal(args)
+		delete(args, "action")
+	default:
+		return browserToolError("Unknown browser tool")
 	}
+	req.Arguments, _ = json.Marshal(args)
 	return browserToolResult(host(ctx, req))
 }
 
@@ -155,7 +192,21 @@ func (s *ChatService) localChatBrowser(ctx context.Context, request c.BrowserAge
 	view, err := s.sessions.viewForThreadLocked(request.WorktreeID, request.Owner)
 	if err == nil && view != nil {
 		request.ViewID = view.ViewID
-		request.SelectedTabID = selectedChatBrowserTab(view)
+		request.LocalChat = !request.RemoteNetwork
+		request.SelectedTabID = ""
+		request.Tabs = nil
+		if request.LocalChat {
+			request.SelectedTabID = selectedChatBrowserTab(view)
+			if request.Tool == "browser_tabs" {
+				for _, item := range view.Tabs {
+					if tab, ok := item.(*c.BrowserTab); ok {
+						request.Tabs = append(request.Tabs, c.BrowserAgentTab{
+							ID: tab.ID, Title: tab.Title, URL: tab.URL, Selected: tab.ID == request.SelectedTabID,
+						})
+					}
+				}
+			}
+		}
 	}
 	s.sessions.mu.Unlock()
 	if err != nil || view == nil {

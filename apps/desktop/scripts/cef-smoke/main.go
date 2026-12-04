@@ -31,6 +31,7 @@ func main() {
 	if os.Getenv("HEARTH_RUN_WINDOW_TESTS") != "1" {
 		log.Fatal("set HEARTH_RUN_WINDOW_TESTS=1 to open the CEF smoke window")
 	}
+	keyboardPopupOnly := os.Getenv("HEARTH_CEF_VERIFY_KEYBOARD_POPUP") == "1"
 	root, err := os.MkdirTemp("", "hearth-cef-smoke-")
 	if err != nil {
 		log.Fatal(err)
@@ -94,6 +95,10 @@ func main() {
 			switch ev.Kind {
 			case browser.AutomationReply:
 				automation <- ev
+			case browser.Popup:
+				if keyboardPopupOnly {
+					log.Fatal("automated keyboard input handed a page to the system browser")
+				}
 			case browser.Title:
 				if ev.Text == "Hearth CEF typed" {
 					select {
@@ -109,6 +114,19 @@ func main() {
 					found = true
 					// Let the CEF callback return before closing its page.
 					go func() {
+						if keyboardPopupOnly {
+							verifyKeyboardPopup(page, automation)
+							mygo.RunOnMain(func() {
+								passed = true
+								page.Close()
+								page = nil
+								w.Invalidate()
+								if engine.Drain(mygo.App.Quit) {
+									mygo.App.Quit()
+								}
+							})
+							return
+						}
 						if runtime.GOOS != "darwin" {
 							verifyPixels(w)
 						}
@@ -184,7 +202,9 @@ func main() {
 	if !passed {
 		log.Fatal("window closed before the find result")
 	}
-	fmt.Println("PASS: embedded page sized, JavaScript executed, text found, private storage isolated, guests drained")
+	if !keyboardPopupOnly {
+		fmt.Println("PASS: embedded page sized, JavaScript executed, text found, private storage isolated, guests drained")
+	}
 }
 
 // On the off-screen-rendered platforms, read the final composited MyGo image.
@@ -294,21 +314,24 @@ func verifyDeviceViewport(page *browser.Page, events <-chan browser.Event) {
 	fmt.Println("PASS: device preview switched CSS breakpoints, captured the 4K viewport, and restored the window size")
 }
 
-// A canceled control epoch must not dispatch a mutation to the page.
+func browserAutomationRequest(page *browser.Page, events <-chan browser.Event, id, epoch int, method string, params map[string]any) browser.Event {
+	wire, _ := json.Marshal(map[string]any{"id": id, "epoch": epoch, "method": method, "params": params})
+	mygo.RunOnMain(func() { page.Send(browser.AutomationCommand, string(wire), 0) })
+	select {
+	case event := <-events:
+		if event.A != id {
+			log.Fatalf("CEF replied to %d while waiting for %d %s", event.A, id, method)
+		}
+		return event
+	case <-time.After(8 * time.Second):
+		log.Fatalf("CEF automation did not reply to %d %s", id, method)
+		return browser.Event{}
+	}
+}
+
 func verifyAutomation(engine browser.Engine, page *browser.Page, events <-chan browser.Event, typed <-chan struct{}) {
 	call := func(id, epoch int, method string, params map[string]any) browser.Event {
-		wire, _ := json.Marshal(map[string]any{"id": id, "epoch": epoch, "method": method, "params": params})
-		mygo.RunOnMain(func() { page.Send(browser.AutomationCommand, string(wire), 0) })
-		select {
-		case event := <-events:
-			if event.A != id {
-				log.Fatalf("CEF replied to %d while waiting for %d %s", event.A, id, method)
-			}
-			return event
-		case <-time.After(8 * time.Second):
-			log.Fatalf("CEF automation did not reply to %d %s", id, method)
-			return browser.Event{}
-		}
+		return browserAutomationRequest(page, events, id, epoch, method, params)
 	}
 	if runtime.GOOS == "darwin" {
 		// Only the simulated keychain records this access when CEF opens the cookie store.
@@ -319,6 +342,7 @@ func verifyAutomation(engine browser.Engine, page *browser.Page, events <-chan b
 		}
 		fmt.Println("PASS: browser cookie storage used the simulated keychain")
 	}
+	// A canceled control epoch must not dispatch a mutation to the page.
 	const changeTitle = "document.title = 'Browser automation dispatched'"
 	mygo.RunOnMain(func() { page.Send(browser.AutomationEpoch, "", 1) })
 	if result := call(1, 1, "Runtime.evaluate", map[string]any{"expression": changeTitle}); result.B == 0 {
@@ -589,4 +613,28 @@ return true;
 		fmt.Println("PASS: the Agent continued typing after manual page input")
 	}
 	fmt.Println("PASS: CEF automation, snapshot, input, screenshot and stale operation handling")
+}
+
+func verifyKeyboardPopup(page *browser.Page, events <-chan browser.Event) {
+	mygo.RunOnMain(func() { page.Send(browser.AutomationEpoch, "", 3) })
+	call := func(id, epoch int, method string, params map[string]any) browser.Event {
+		return browserAutomationRequest(page, events, id, epoch, method, params)
+	}
+	call(910, 0, "Runtime.evaluate", map[string]any{"expression": `(() => {
+		const link = document.createElement("a");
+		link.href = "/popup-fixture";
+		link.target = "_blank";
+		link.textContent = "Popup fixture";
+		link.onclick = () => { document.body.dataset.popupKey = "activated"; };
+		document.body.append(link);
+		link.focus();
+	})()`})
+	if pressed := call(911, 3, "Hearth.press", map[string]any{"key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13, "text": "\r"}); pressed.B == 0 {
+		log.Fatal("CEF did not dispatch Enter to the focused link")
+	}
+	result := call(912, 0, "Runtime.evaluate", map[string]any{"expression": "document.body.dataset.popupKey", "returnByValue": true})
+	if result.B == 0 || !strings.Contains(result.Text, "activated") {
+		log.Fatal("automated Enter did not activate the popup fixture link")
+	}
+	fmt.Println("PASS: automated Enter activated a link without opening the system browser")
 }

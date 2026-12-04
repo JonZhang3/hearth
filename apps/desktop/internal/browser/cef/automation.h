@@ -6,6 +6,7 @@
 #include <set>
 
 #include "include/cef_browser.h"
+#include "include/cef_download_handler.h"
 #include "include/cef_parser.h"
 #include "include/cef_request_context.h"
 
@@ -14,19 +15,33 @@ namespace hearth {
 class AutomationObserver final : public CefDevToolsMessageObserver {
  public:
   using Reply = std::function<void(int, bool, const std::string&)>;
-  explicit AutomationObserver(Reply reply) : reply_(std::move(reply)) {}
+  using Event = std::function<void(const std::string&)>;
+  AutomationObserver(Reply reply, Event event)
+      : reply_(std::move(reply)), event_(std::move(event)) {}
+
+  void OnDevToolsEvent(CefRefPtr<CefBrowser>, const CefString& name,
+                       const void* params, size_t size) override {
+    if (size > (256u << 10)) return;
+    const auto method = name.ToString();
+    if (method != "Page.javascriptDialogOpening" && method != "Page.javascriptDialogClosed" &&
+        method != "Runtime.consoleAPICalled" && method != "Runtime.exceptionThrown" &&
+        method != "Network.requestWillBeSent" && method != "Network.loadingFailed" &&
+        method != "Network.loadingFinished" && method != "Network.responseReceived") return;
+    event_("{\"method\":\"" + method + "\",\"params\":" +
+           (size ? std::string(static_cast<const char*>(params), size) : "{}") + "}");
+  }
 
   void ExpectScreenshot(int id) { screenshots_.insert(id); }
   void ForgetScreenshot(int id) { screenshots_.erase(id); }
-  void ExpectClick(int id) { clicks_.insert(id); }
-  void ForgetClick(int id) { clicks_.erase(id); }
-  bool ClickPending() const { return !clicks_.empty(); }
+  void ExpectInput(int id) { inputs_.insert(id); }
+  void ForgetInput(int id) { inputs_.erase(id); }
+  bool InputPending() const { return !inputs_.empty(); }
 
   void OnDevToolsMethodResult(CefRefPtr<CefBrowser>, int id, bool success,
                               const void* result, size_t size) override {
     if (id % 2) return;
     id /= 2;
-    ForgetClick(id);
+    ForgetInput(id);
     const size_t limit = screenshots_.erase(id) ? (14u << 20) : (1u << 20);
     if (size > limit) {
       reply_(id, false, "{}");
@@ -37,8 +52,9 @@ class AutomationObserver final : public CefDevToolsMessageObserver {
 
  private:
   Reply reply_;
+  Event event_;
   std::set<int> screenshots_;
-  std::set<int> clicks_;
+  std::set<int> inputs_;
   IMPLEMENT_REFCOUNTING(AutomationObserver);
 };
 
@@ -94,11 +110,11 @@ class Automation {
 
   // Only local user gestures may hand a popup to the system browser.
   bool CanOpenExternalPopup() const {
-    return remote_port_.load() < 0 && (!handler_ || !handler_->ClickPending());
+    return remote_port_.load() < 0 && (!handler_ || !handler_->InputPending());
   }
 
   void Send(CefRefPtr<CefBrowser> browser, const std::string& input,
-            AutomationObserver::Reply reply) {
+            AutomationObserver::Reply reply, AutomationObserver::Event event) {
     auto value = CefParseJSON(input, JSON_PARSER_RFC);
     if (!value || value->GetType() != VTYPE_DICTIONARY) return;
     auto request = value->GetDictionary();
@@ -110,10 +126,41 @@ class Automation {
     }
     auto host = browser->GetHost();
     if (!observer_) {
-      handler_ = new AutomationObserver(reply);
+      handler_ = new AutomationObserver(reply, event);
       observer_ = host->AddDevToolsMessageObserver(handler_);
     }
     const auto method = request->GetString("method");
+    if (method == "Hearth.armDownload" || method == "Hearth.disarmDownload") {
+      auto params = request->GetDictionary("params");
+      if (method == "Hearth.armDownload" &&
+          (remote_port_.load() >= 0 || !params || download_id_ != 0 || !download_dir_.empty())) {
+        reply(id, false, "{}");
+        return;
+      }
+      download_dir_ = params ? params->GetString("directory").ToString() : "";
+      if (download_dir_.empty() && download_callback_) download_callback_->Cancel();
+      reply(id, true, "{}");
+      return;
+    }
+    if (method == "Hearth.press") {
+      auto params = request->GetDictionary("params");
+      if (!params) { reply(id, false, "{}"); return; }
+      params->SetString("type", "keyDown");
+      handler_->ExpectInput(id);
+      if (!host->ExecuteDevToolsMethod(id * 2 - 1, "Input.dispatchKeyEvent", params)) {
+        handler_->ForgetInput(id);
+        reply(id, false, "{}");
+        return;
+      }
+      auto released = params->Copy(false);
+      released->SetString("type", "keyUp");
+      released->Remove("text");
+      if (!host->ExecuteDevToolsMethod(id * 2, "Input.dispatchKeyEvent", released)) {
+        handler_->ForgetInput(id);
+        reply(id, false, "{}");
+      }
+      return;
+    }
     if (method == "Hearth.click") {
       auto params = request->GetDictionary("params");
       if (!params) { reply(id, false, "{}"); return; }
@@ -121,16 +168,16 @@ class Automation {
       params->SetInt("clickCount", 1);
       params->SetString("type", "mousePressed");
       // Both halves are enqueued under one admission on the CEF UI thread.
-      handler_->ExpectClick(id);
+      handler_->ExpectInput(id);
       if (!host->ExecuteDevToolsMethod(id * 2 - 1, "Input.dispatchMouseEvent", params)) {
-        handler_->ForgetClick(id);
+        handler_->ForgetInput(id);
         reply(id, false, "{}");
         return;
       }
       auto released = params->Copy(false);
       released->SetString("type", "mouseReleased");
       if (!host->ExecuteDevToolsMethod(id * 2, "Input.dispatchMouseEvent", released)) {
-        handler_->ForgetClick(id);
+        handler_->ForgetInput(id);
         reply(id, false, "{}");
       }
       return;
@@ -154,7 +201,40 @@ class Automation {
     if (!host->SendDevToolsMessage(message.data(), message.size())) reply(id, false, "{}");
   }
 
-  void Close() { observer_ = nullptr; handler_ = nullptr; }
+  bool BeginDownload(CefRefPtr<CefDownloadItem> item, const CefString& suggested,
+                     CefRefPtr<CefBeforeDownloadCallback> callback) {
+    if (download_dir_.empty() || download_id_ != 0) return false;
+    auto name = suggested.ToString();
+    const auto separator = name.find_last_of("/\\:");
+    if (separator != std::string::npos) name.erase(0, separator + 1);
+    if (name.empty() || name == "." || name == "..") name = "download";
+    // A fixed prefix also prevents Windows device names or dot aliases.
+    auto path = download_dir_ + "/attachment-" + name;
+    download_id_ = item->GetId();
+    download_dir_.clear();
+    callback->Continue(path, false);
+    return true;
+  }
+
+  void UpdateDownload(CefRefPtr<CefDownloadItem> item, CefRefPtr<CefDownloadItemCallback> callback,
+                      AutomationObserver::Event event) {
+    if (download_id_ == 0 || download_id_ != item->GetId()) return;
+    if (!item->IsComplete() && !item->IsCanceled() && !item->IsInterrupted()) {
+      download_callback_ = callback;
+      return;
+    }
+    download_id_ = 0;
+    download_callback_ = nullptr;
+    auto payload = CefDictionaryValue::Create();
+    payload->SetBool("complete", item->IsComplete());
+    payload->SetString("path", item->GetFullPath());
+    payload->SetString("bytes", std::to_string(item->GetReceivedBytes()));
+    auto value = CefValue::Create();
+    value->SetDictionary(payload);
+    event("{\"method\":\"Hearth.download\",\"params\":" + CefWriteJSON(value, JSON_WRITER_DEFAULT).ToString() + "}");
+  }
+
+  void Close() { observer_ = nullptr; handler_ = nullptr; download_callback_ = nullptr; }
 
  private:
   CefRefPtr<CefRegistration> observer_;
@@ -162,6 +242,9 @@ class Automation {
   std::string proxy_port_;
   std::atomic<bool> network_ready_{true};
   std::atomic<int> remote_port_{-1};
+  std::string download_dir_;
+  uint32_t download_id_ = 0;
+  CefRefPtr<CefDownloadItemCallback> download_callback_;
   int epoch_ = 0;
 };
 

@@ -668,3 +668,77 @@ func TestBrowserAnnotationSourceOwnership(t *testing.T) {
 		t.Fatal("unmapped line inherited a previous element's source")
 	}
 }
+
+func TestBrowserAgentTargetsAndReferencesKeepTheirTabAndOwner(t *testing.T) {
+	d, foreground, key := browserStartupFixture(t)
+	d.resetBrowserAgents()
+	req := c.BrowserAgentRequest{
+		Owner: "chat", WorktreeID: key.worktree, ViewID: d.data.Session.ViewID,
+		Tool: "browser_snapshot", LocalChat: true, SelectedTabID: foreground.tab.ID,
+	}
+	front, err := d.reserveBrowserAgentTab(req, browserAgentArguments{}, false)
+	if err != nil || front.key != key {
+		t.Fatalf("default observation missed the selected tab: %+v, %v", front, err)
+	}
+	front.referenceVersion, front.busy = "foreground", false
+	back, err := d.reserveBrowserAgentTab(req, browserAgentArguments{TabID: "background"}, false)
+	if err != nil || back == front {
+		t.Fatalf("explicit observation missed the background tab: %+v, %v", back, err)
+	}
+	back.referenceVersion, back.busy = "background", false
+	req.Tool = "browser_click"
+	ref := browserAgentArguments{Ref: "@ebackground.1"}
+	got, err := d.reserveBrowserAgentTab(req, ref, false)
+	if err != nil || got != back {
+		t.Fatalf("click followed the selection instead of its reference: %+v, %v", got, err)
+	}
+	back.busy = false
+	ref.TabID = front.key.tab
+	if _, err := d.reserveBrowserAgentTab(req, ref, false); err == nil {
+		t.Fatal("a click accepted an element reference from another tab")
+	}
+	ref.TabID = back.key.tab
+	req.Owner, req.ConnectionID, req.RemoteNetwork, req.LocalChat = "remote-chat", "ssh-connection", true, false
+	if _, err := d.reserveBrowserAgentTab(req, ref, false); err == nil {
+		t.Fatal("a remote Chat acquired a local Chat's element reference")
+	}
+	req.Tool = "browser_snapshot"
+	if _, err := d.reserveBrowserAgentTab(req, browserAgentArguments{TabID: front.key.tab}, false); err == nil {
+		t.Fatal("a remote Chat acquired a local Chat's page by ID")
+	}
+}
+
+func TestSSHBrowserHistoryRejectsReleasedForward(t *testing.T) {
+	active := c.SSHPortForward{ID: "new-forward", LocalPort: 54001}
+	remote := &browserPage{
+		remoteGuest: true, sshForward: active, retiredForwardPorts: map[int]bool{53001: true},
+	}
+	for _, address := range []string{"http://127.0.0.1:53001/service", "http://localhost:54001/service"} {
+		if _, err := remote.browserHistoryForward(address, "back"); !errors.Is(err, errBrowserHistoryForward) {
+			t.Fatalf("expired or unauthorized history entry %q was admitted: %v", address, err)
+		}
+	}
+	if forward, err := remote.browserHistoryForward("http://127.0.0.1:54001/service", "back"); err != nil || forward != active {
+		t.Fatalf("live SSH history entry was unavailable: %+v, %v", forward, err)
+	}
+	remote.retiredForwardPorts[54001] = true
+	if _, err := remote.browserHistoryForward("http://127.0.0.1:54001/service", "forward"); !errors.Is(err, errBrowserHistoryForward) {
+		t.Fatal("a recycled port could lead to the wrong remote service")
+	}
+	if forward, err := remote.browserHistoryForward("http://127.0.0.1:54001/service", "reload"); err != nil || forward != active {
+		t.Fatalf("the current entry could not reload its live forward: %+v, %v", forward, err)
+	}
+	if forward, err := remote.browserHistoryForward("https://example.com/", "back"); err != nil || forward.ID != "" {
+		t.Fatalf("ordinary SSH history was incorrectly rejected: %+v, %v", forward, err)
+	}
+}
+
+func TestBrowserAgentDiagnosticsPreserveFailureURLWithoutCredentials(t *testing.T) {
+	state := browserAgentEvents{}
+	state.applyDiagnostic(decodeBrowserAgentDiagnostic(`{"method":"Network.requestWillBeSent","params":{"requestId":"one","request":{"url":"https://user:password@example.com/api?token=secret"}}}`))
+	state.applyDiagnostic(decodeBrowserAgentDiagnostic(`{"method":"Network.loadingFailed","params":{"requestId":"one","errorText":"net::ERR_CONNECTION_RESET"}}`))
+	if len(state.diagnostics) != 1 || state.diagnostics[0].URL != "https://example.com/api" ||
+		state.diagnostics[0].Message != "net::ERR_CONNECTION_RESET" || len(state.requests) != 0 {
+		t.Fatalf("diagnostics lost the request association or exposed credentials: %+v", state.diagnostics)
+	}
+}

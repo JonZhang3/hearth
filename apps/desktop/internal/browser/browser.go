@@ -43,6 +43,7 @@ const (
 	// GuestClosed means the engine has already released the Page.
 	GuestClosed
 	AutomationReply
+	AutomationEvent
 )
 
 type Command int32
@@ -65,6 +66,7 @@ const (
 	AutomationMarker
 	AutomationNetwork
 	ViewportCommand
+	BackgroundSurface
 )
 
 // Page retains a guest until Close.
