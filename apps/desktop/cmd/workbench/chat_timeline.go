@@ -625,7 +625,7 @@ func (d *desktop) chatTimeline(ctx *n.Context, view *chatView, detailsWidth, com
 				if button.Hovered() {
 					p.Fill(r, t.Tokens.Color("state-hover"), round)
 				}
-				p.Stroke(r, t.Tokens.Color("secondary"), round, 1)
+				p.Stroke(r, t.Tokens.Color("edge-strong"), round, 1)
 			})
 			button.Children(func() {
 				if responding {
