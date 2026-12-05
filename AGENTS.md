@@ -61,6 +61,16 @@ Hearth desktop coding workspace built with Go and MyGo.
 - Prefer deletion when a scenario has no clear product assumption or repeats an assumption already proved at a smaller layer. Do not add tests merely to restore coverage numbers.
 - For routine Desktop changes, run relevant non-window Go tests and build checks. Keep packaging and network-boundary verification opt-in and visible windows out of the default test command. Visible validation checks require `HEARTH_RUN_WINDOW_TESTS=1` before side effects. Keep manual demos separate from pass/fail suites. [Desktop verification](apps/desktop/README.md)
 
+## UI Design Principles
+
+Avoid unnecessary secondary labels, descriptions, and redundant explanatory text. Let the layout communicate structure and meaning through visual hierarchy, grouping, spacing, alignment, typography, and clear control names.
+
+Before adding any text, ask whether it provides essential information or merely repeats what the interface already communicates.
+
+Prefer improving unclear layouts over adding explanatory paragraphs. Keep interfaces concise, purposeful, and visually balanced.
+
+Preserve essential labels, accessibility, input constraints, error messages, and confirmation text for consequential actions. Never sacrifice usability for minimalism.
+
 ## Visual Tokens
 
 - Use Desktop theme tokens and shared controls for surfaces, edges, interaction states, elevation, focus rings, and motion. Mark selection with a raised fill. Keep row rounding consistent in navigation, lists, menus, and pickers. [Desktop theme](apps/desktop/internal/ui/theme.go) · [Design tokens](apps/desktop/internal/design/tokens.go)
