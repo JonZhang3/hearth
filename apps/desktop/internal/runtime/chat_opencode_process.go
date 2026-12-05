@@ -456,7 +456,7 @@ func (s *ChatService) runOpenCodeHost(ctx context.Context, key openCodeHostKey, 
 	if env == nil {
 		env = map[string]string{}
 	}
-	h.launch, h.err = s.mcp.prepareLaunchWithReservedNames(ctx, cfg, home, env, cfg.LaunchArgs, reserved)
+	h.launch, h.err = s.mcp.prepareLaunchScoped(ctx, cfg, home, env, cfg.LaunchArgs, reserved, mcpLaunchScope{sharedProvider: true})
 	var closeServer func()
 	var exited <-chan struct{}
 	if h.err == nil {

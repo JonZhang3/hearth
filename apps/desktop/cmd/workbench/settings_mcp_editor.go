@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -37,15 +38,12 @@ type mcpSettingsEditor struct {
 	err                                                                           string
 	retryConfig                                                                   *c.McpConfig
 	retryName                                                                     string
-	authMenu                                                                      u.ContextMenuState
-	clientID, clientSecret, scope, notice                                         string
-	exportRecorded                                                                map[string]bool
 	confirmDialog                                                                 u.DialogState
 }
 
 func (d *desktop) beginMcpEditor(ctx *n.Context) *mcpSettingsEditor {
 	e := &d.settings.mcp.editor
-	*e = mcpSettingsEditor{open: true, version: e.version + 1, focus: ctx.SaveFocus(), transport: "stdio", mode: "form", management: "hearth", cwd: "~/hearth/mcp", group: uuid.NewString(), result: map[string]string{}}
+	*e = mcpSettingsEditor{open: true, version: e.version + 1, focus: ctx.SaveFocus(), transport: "stdio", mode: "form", management: "native", group: uuid.NewString(), result: map[string]string{}}
 	return e
 }
 
@@ -66,7 +64,7 @@ func (d *desktop) openMcpEdit(ctx *n.Context, candidate mcpRowMember) {
 	version := e.version
 	go func() {
 		var snapshot c.McpEditSnapshot
-		err := d.mcpRequest("editRead", map[string]string{"providerInstanceId": candidate.provider.InstanceID, "name": candidate.server.Name}, &snapshot)
+		err := d.mcpRequest("editRead", map[string]string{"providerInstanceId": candidate.provider.InstanceID, "name": candidate.server.Name, "managedId": candidate.server.ManagedID}, &snapshot)
 		mygo.RunOnMain(func() {
 			if !e.open || e.version != version {
 				if snapshot.EditID != "" {
@@ -150,15 +148,13 @@ func (d *desktop) mcpEditorDialog(ctx *n.Context) {
 		e.returnFocus.Restore(ctx)
 		e.restoreFocus = false
 	}
-	title, desc := tr.SettingsMcpAdd(), tr.SettingsMcpMultiDescription()
+	title := tr.SettingsMcpAdd()
 	if e.editing {
-		title, desc = tr.SettingsMcpUpdateTitle(e.name), tr.SettingsMcpTypeHint()
-	} else if e.transport == "http" && e.management == "hearth" {
-		desc = tr.SettingsMcpManagedDescription()
+		title = tr.SettingsMcpUpdateTitle(e.name)
 	}
 	presented := false
 	t.DialogContent(ctx.Key("mcp-dialog"), &e.dialog, &e.open, u.DialogOptions{
-		Title: title, Description: desc, CloseLabel: tr.SettingsMcpCancel(), Width: 576,
+		Title: title, CloseLabel: tr.SettingsMcpCancel(), Width: 576, FlushBody: true,
 		HideCloseButton: e.saving, AllowDismiss: func(u.DialogDismissReason) bool {
 			if e.saving {
 				return false
@@ -169,27 +165,25 @@ func (d *desktop) mcpEditorDialog(ctx *n.Context) {
 	}, func(panel n.Element) {
 		presented = true
 		width, height := ctx.Size()
-		panel.MaxHeight(height * .85).Gap(16).Children(func() {
+		panel.MaxHeight(height * .85).Children(func() {
 			t.DialogHeader(ctx).Children(func() {
 				t.DialogTitle(ctx, title)
-				t.DialogDescription(ctx, desc)
 			})
 			readOnly := e.edit != nil && e.edit.Config == nil
 			if e.loading {
 				label := tr.SettingsMcpLoading()
 				n.Column(ctx.Key("mcp-loading")).FillWidth().MinHeight(176).PaddingY(32).Center().Gap(12).
 					TextColor(t.Tokens.Color("muted-foreground")).Role(n.RoleStatus).Label(label).Children(func() {
-					t.Spinner(ctx, label).Size(24, 24).AccessHidden(true)
+					t.Spinner(ctx, label).AccessHidden(true)
 					n.Text(ctx, label)
 				})
 			} else {
-				// Extend the viewport past Dialog's padding while preserving the form inset.
-				n.Scroll(ctx.Key("mcp-form")).MinHeight(0).AlignSelf(n.Stretch).MarginX(-16).Shrink(1).Children(func() {
-					n.Column(ctx).FillWidth().Gap(16).Padding(2, 20).Children(func() {
+				t.DialogScrollBody(ctx.Key("mcp-form"), u.DialogScrollBodyOptions{}).Children(func() {
+					n.Column(ctx).FillWidth().Gap(16).PaddingX(20).Children(func() {
 						d.mcpEditorProviders(ctx, e)
 						if readOnly {
 							n.Text(ctx, tr.SettingsMcpReadOnly()).Role(n.RoleStatus)
-							n.Text(ctx, e.edit.ReadOnlyDetails).FillWidth().TextColor(t.Tokens.Color("muted-foreground"))
+							t.FieldDescription(ctx, e.edit.ReadOnlyDetails)
 						} else if e.pending == "" && (e.retryConfig == nil || e.edit != nil) {
 							d.mcpEditorFields(ctx, e)
 						}
@@ -203,9 +197,6 @@ func (d *desktop) mcpEditorDialog(ctx *n.Context) {
 								}
 								n.Text(ctx.Key(provider.Config.InstanceID), provider.Config.DisplayName+" · "+label).Role(n.RoleStatus)
 							}
-						}
-						if e.notice != "" {
-							n.Text(ctx, e.notice).Role(n.RoleStatus)
 						}
 						if e.err != "" {
 							t.FieldError(ctx, e.err)
@@ -277,20 +268,19 @@ func (d *desktop) mcpRemoveDialog(ctx *n.Context, e *mcpSettingsEditor) {
 
 func (d *desktop) mcpEditorProviders(ctx *n.Context, e *mcpSettingsEditor) {
 	t, tr := d.theme, d.tr
-	n.Text(ctx, tr.SettingsMcpProvider()).FontWeight(500)
+	t.FieldLabel(ctx, tr.SettingsMcpProvider(), u.LabelOptions{})
 	if e.edit != nil {
 		for _, member := range e.edit.Members {
 			row := ctx.Key(member.ProviderID)
-			n.Row(row).FillWidth().Gap(12).Wrap().AlignItems(n.Center).Children(func() {
-				n.Row(row).Gap(6).AlignItems(n.Center).Children(func() { d.mcpProviderLabel(row, member.DisplayName, member.Kind) })
-				n.Text(row, member.Target).Grow(1).MinWidth(0).TextColor(t.Tokens.Color("muted-foreground"))
+			t.Field(row, u.FieldLayoutOptions{Horizontal: true}).Wrap().Children(func() {
+				d.settingsProviderBadge(row, member.Kind, member.DisplayName, "")
 				if member.Error != "" {
 					t.FieldError(row, d.mcpCodeLabel(member.Error))
 				}
 			})
 		}
 		if e.pending != "" {
-			n.Text(ctx, tr.SettingsMcpSyncPending()).TextColor(t.Tokens.Color("muted-foreground"))
+			t.FieldDescription(ctx, tr.SettingsMcpSyncPending())
 		}
 		return
 	}
@@ -305,7 +295,8 @@ func (d *desktop) mcpEditorProviders(ctx *n.Context, e *mcpSettingsEditor) {
 	options = append([]u.SelectOption{{Value: all, Label: tr.SettingsMcpSelectAll(), Disabled: len(options) == 0}}, options...)
 	t.SelectChoiceMultiple(ctx, &values, options, u.SelectChoiceOptions{
 		Label: tr.SettingsMcpProvider(), Placeholder: tr.SettingsMcpProvider(), Disabled: e.saving || e.retryConfig != nil,
-		Controlled: true, MatchTriggerWidth: true, OnValueChange: func(next []string) {
+		Inline: true, PanelWidth: 256,
+		Controlled: true, OnValueChange: func(next []string) {
 			hasAll := slices.Contains(next, all)
 			if hasAll != allSelected {
 				e.selected = nil
@@ -335,112 +326,153 @@ func (d *desktop) mcpEditorProviders(ctx *n.Context, e *mcpSettingsEditor) {
 				n.Text(ctx, tr.SettingsMcpProvider()).Grow(1)
 			}
 		},
-	})
+	}).AlignSelf(n.Start)
 }
 
 func (d *desktop) mcpEditorFields(ctx *n.Context, e *mcpSettingsEditor) {
 	t, tr := d.theme, d.tr
 
-	effective := e.transport
-	if e.mode == "json" {
-		if _, parsed, code := importMcpJSON(e.jsonText, e.name); code == "" {
-			effective = parsed.Type
-		}
-	}
-	if effective == "http" {
-		n.Column(ctx).FillWidth().Padding(16).Radius(u.RadiusMD).Gap(8).Background(t.Tokens.Color("sunken")).Children(func() {
-			n.Text(ctx, tr.SettingsMcpManagement()).FontWeight(500)
-			if e.edit == nil {
-				t.ToggleGroupSingle(ctx, &e.management, []u.ToggleGroupItem{{Value: "hearth", Label: tr.SettingsMcpManaged()}, {Value: "native", Label: tr.SettingsMcpNative()}}, u.ToggleGroupOptions{Label: tr.SettingsMcpManagement()})
-			} else {
-				n.Row(ctx).FillWidth().Gap(10).Wrap().AlignItems(n.Center).Justify(n.SpaceBetween).Children(func() {
-					if e.edit.ManagedID != "" {
-						n.Text(ctx, tr.SettingsMcpManaged())
-						d.mcpAuthorization(ctx, e.edit.ManagedID, e.edit.AuthState, false, e)
-					} else {
-						n.Text(ctx, tr.SettingsMcpNative())
-						if t.Button(ctx, u.ButtonOptions{Label: tr.SettingsMcpAdopt(), Variant: u.ButtonOutline, Size: "sm", Disabled: e.saving}).Clicked() {
-							d.adoptMcp(e)
-						}
-					}
-				})
-			}
-			hint := tr.SettingsMcpNativeHint()
-			if e.management == "hearth" {
-				hint = tr.SettingsMcpManagedHint()
-			}
-			n.Text(ctx, hint).FillWidth().TextColor(t.Tokens.Color("muted-foreground"))
-			if e.edit == nil && e.management == "hearth" && slices.ContainsFunc(d.settings.mcp.providers, func(p c.ProviderSettingsEntry) bool {
-				return p.Config.Kind == "opencode" && p.Config.ServerURL != nil && slices.Contains(e.selected, p.Config.InstanceID)
-			}) {
-				t.FieldError(ctx, tr.SettingsMcpExternalUnavailable())
-			}
-		})
-		d.mcpManualClient(ctx, e)
-	}
-	n.Column(ctx).FillWidth().Gap(8).Children(func() {
-		t.ToggleGroupSingle(ctx, &e.mode, []u.ToggleGroupItem{{Value: "form", Label: tr.SettingsMcpForm()}, {Value: "json", Label: tr.SettingsMcpJson()}},
-			u.ToggleGroupOptions{Label: tr.SettingsMcpAddMethod(), Controlled: true, OnValueChange: func(next []string) {
-				if e.saving || len(next) == 0 || e.mode == next[0] {
-					return
+	t.Tabs(ctx.Key("add-method"), &e.mode, []u.TabItem{
+		{Value: "form", Label: tr.SettingsMcpForm(), Content: func(ctx *n.Context) {
+			d.mcpEditorName(ctx, e)
+			d.mcpEditorFormFields(ctx.Key("form"), e)
+		}},
+		{Value: "json", Label: tr.SettingsMcpJson(), Content: func(ctx *n.Context) {
+			d.mcpEditorName(ctx, e)
+			t.FieldLabel(ctx, tr.SettingsMcpJson(), u.LabelOptions{})
+			t.Textarea(ctx.Key("json"), &e.jsonText, u.FieldOptions{Label: tr.SettingsMcpJson(), Disabled: e.saving}).MinHeight(180).FontSize(t.CodeFontSize)
+			_, config, _ := e.configuration()
+			if config.Type == "http" && strings.TrimSpace(config.URL) != "" {
+				d.mcpEditorManagement(ctx.Key("management"), e)
+				if e.management == "hearth" && len(config.Headers) != 0 {
+					t.FieldDescription(ctx, tr.SettingsMcpPlaintextHeaders())
 				}
-
-				e.mode = next[0]
-			}})
-	})
-	if e.edit == nil {
-		n.Column(ctx.Key("name")).FillWidth().Gap(8).Children(func() {
-			n.Text(ctx, tr.SettingsMcpName()).FontWeight(500)
-			t.Input(ctx, &e.name, u.FieldOptions{Label: tr.SettingsMcpName(), Placeholder: "my-server", Disabled: e.saving})
-			n.Text(ctx, tr.SettingsMcpNameHint()).FillWidth().FontSize(t.CaptionFontSize()).TextColor(t.Tokens.Color("muted-foreground"))
-		})
-	}
-	if e.mode == "json" {
-		n.Text(ctx, tr.SettingsMcpJson()).FontWeight(500)
-		t.Textarea(ctx.Key("json"), &e.jsonText, u.FieldOptions{Label: tr.SettingsMcpJson(), Disabled: e.saving}).MinHeight(180).FontSize(t.CodeFontSize)
-		n.Text(ctx, tr.SettingsMcpJsonHint()).FillWidth().FontSize(t.CaptionFontSize()).TextColor(t.Tokens.Color("muted-foreground"))
-	} else {
-		if e.edit != nil {
-			n.Row(ctx).FillWidth().Justify(n.SpaceBetween).AlignItems(n.Center).Children(func() {
-				n.Text(ctx, tr.SettingsMcpTransport()).TextColor(t.Tokens.Color("muted-foreground"))
-				n.Text(ctx, strings.ToUpper(e.transport)).FontWeight(500)
-			})
-		} else {
-			t.ToggleGroupSingle(ctx, &e.transport, []u.ToggleGroupItem{{Value: "stdio", Label: "stdio"}, {Value: "http", Label: "HTTP"}},
-				u.ToggleGroupOptions{Label: tr.SettingsMcpTransport(), Controlled: true, OnValueChange: func(values []string) {
-					if !e.saving && len(values) > 0 {
-						e.transport = values[0]
-						e.err = ""
-					}
-				}})
-		}
-		if e.transport == "stdio" {
-			n.Column(ctx.Key("command")).FillWidth().Gap(8).Children(func() {
-				n.Text(ctx, tr.SettingsMcpCommand()).FontWeight(500)
-				t.Input(ctx, &e.command, u.FieldOptions{Label: tr.SettingsMcpCommand(), Placeholder: "npx", Disabled: e.saving})
-			})
-			d.mcpEditorList(ctx.Key("args"), e, &e.args, tr.SettingsMcpArgs(), tr.SettingsMcpAddArgument(), false)
-			d.mcpEditorList(ctx.Key("env"), e, &e.env, tr.SettingsMcpEnv(), tr.SettingsMcpAddEntry(), true)
-			d.mcpEditorList(ctx.Key("envVars"), e, &e.envVars, tr.SettingsMcpEnvVars(), tr.SettingsMcpAddVariable(), false)
-			n.Text(ctx, tr.SettingsMcpEnvVarsHint()).FillWidth().FontSize(t.CaptionFontSize()).TextColor(t.Tokens.Color("muted-foreground"))
-			d.mcpLabeledInput(ctx.Key("cwd"), tr.SettingsMcpCwd(), tr.SettingsMcpCwdHint(), &e.cwd, e.saving)
-		} else {
-			d.mcpLabeledInput(ctx.Key("url"), tr.SettingsMcpEndpoint(), "", &e.url, e.saving)
-			d.mcpEditorList(ctx.Key("headers"), e, &e.headers, tr.SettingsMcpHeaders(), tr.SettingsMcpAddEntry(), true)
-			d.mcpLabeledInput(ctx.Key("bearer"), tr.SettingsMcpBearerTokenEnvVar(), tr.SettingsMcpBearerHint(), &e.bearer, e.saving)
-			d.mcpEditorList(ctx.Key("envHeaders"), e, &e.envHeaders, tr.SettingsMcpEnvHeaders(), tr.SettingsMcpAddEntry(), true)
-		}
-	}
-
+			}
+		}},
+	}, u.TabsOptions{Label: tr.SettingsMcpAddMethod(), Disabled: e.saving})
 }
 
-func (d *desktop) mcpLabeledInput(ctx *n.Context, label, hint string, value *string, disabled bool) {
-	n.Column(ctx).FillWidth().Gap(6).Children(func() {
-		n.Text(ctx, label).FontWeight(500)
-		d.theme.Input(ctx, value, u.FieldOptions{Label: label, Disabled: disabled})
-		if hint != "" {
-			n.Text(ctx, hint).FillWidth().TextColor(d.theme.Tokens.Color("muted-foreground"))
+func (d *desktop) mcpEditorManagement(ctx *n.Context, e *mcpSettingsEditor) {
+	t, tr := d.theme, d.tr
+	if e.edit == nil {
+		t.Field(ctx, u.FieldLayoutOptions{}).Children(func() {
+			t.FieldLabel(ctx, tr.SettingsMcpManagement(), u.LabelOptions{})
+			t.Tabs(ctx.Key("choice"), &e.management, []u.TabItem{
+				{Value: "native", Label: tr.SettingsMcpNative()},
+				{Value: "hearth", Label: tr.SettingsMcpManaged(), Content: func(ctx *n.Context) {
+					if slices.ContainsFunc(d.settings.mcp.providers, func(p c.ProviderSettingsEntry) bool {
+						return p.Config.Kind == "opencode" && p.Config.ServerURL != nil && slices.Contains(e.selected, p.Config.InstanceID)
+					}) {
+						t.FieldError(ctx, tr.SettingsMcpExternalUnavailable())
+					}
+				}},
+			}, u.TabsOptions{Label: tr.SettingsMcpManagement(), Disabled: e.saving}).Gap(8)
+		})
+		return
+	}
+
+	mode := tr.SettingsMcpNative()
+	if e.edit.ManagedID != "" {
+		mode = tr.SettingsMcpManaged()
+	}
+	t.Field(ctx, u.FieldLayoutOptions{Horizontal: true}).Wrap().Children(func() {
+		n.Row(ctx).Gap(8).AlignItems(n.Center).Grow(1).Shrink(0).Children(func() {
+			t.FieldLabel(ctx, tr.SettingsMcpManagement(), u.LabelOptions{})
+			n.Text(ctx, mode)
+		})
+		if e.edit.ManagedID != "" {
+			d.mcpAuthorization(ctx, e.edit.ManagedID, e.edit.Name, e.edit.AuthState, e.saving)
+		} else if t.Button(ctx, u.ButtonOptions{Label: tr.SettingsMcpAdopt(), Variant: u.ButtonOutline, Disabled: e.saving}).Shrink(0).Clicked() {
+			d.adoptMcp(e)
 		}
+	})
+}
+
+func (d *desktop) mcpEditorName(ctx *n.Context, e *mcpSettingsEditor) {
+	if e.edit != nil && e.edit.ManagedID == "" {
+		return
+	}
+	t, tr := d.theme, d.tr
+	t.Field(ctx.Key("name"), u.FieldLayoutOptions{}).Children(func() {
+		t.FieldLabel(ctx, tr.SettingsMcpName(), u.LabelOptions{})
+		t.Input(ctx, &e.name, u.FieldOptions{Label: tr.SettingsMcpName(), Placeholder: "my-server", Disabled: e.saving})
+	})
+}
+
+func (d *desktop) mcpEditorFormFields(ctx *n.Context, e *mcpSettingsEditor) {
+	t, tr := d.theme, d.tr
+	if e.edit == nil {
+		t.Tabs(ctx.Key("transport"), &e.transport, []u.TabItem{
+			{Value: "stdio", Label: "stdio", Content: func(ctx *n.Context) { d.mcpEditorStdioFields(ctx, e) }},
+			{Value: "http", Label: "HTTP", Content: func(ctx *n.Context) { d.mcpEditorHTTPFields(ctx, e) }},
+		}, u.TabsOptions{Label: tr.SettingsMcpTransport(), Disabled: e.saving, OnValueChange: func(string) { e.err = "" }})
+		return
+	}
+
+	t.Field(ctx, u.FieldLayoutOptions{Horizontal: true}).Children(func() {
+		t.FieldLabel(ctx, tr.SettingsMcpTransport(), u.LabelOptions{})
+		n.Text(ctx, strings.ToUpper(e.transport))
+	})
+	if e.transport == "stdio" {
+		d.mcpEditorStdioFields(ctx, e)
+	} else {
+		d.mcpEditorHTTPFields(ctx, e)
+	}
+}
+
+func (d *desktop) mcpEditorStdioFields(ctx *n.Context, e *mcpSettingsEditor) {
+	t, tr := d.theme, d.tr
+	t.Field(ctx.Key("command"), u.FieldLayoutOptions{}).Children(func() {
+		t.FieldLabel(ctx, tr.SettingsMcpCommand(), u.LabelOptions{})
+		t.Input(ctx, &e.command, u.FieldOptions{Label: tr.SettingsMcpCommand(), Placeholder: "npx", Disabled: e.saving})
+	})
+	d.mcpEditorList(ctx.Key("args"), e, &e.args, tr.SettingsMcpArgs(), tr.SettingsMcpAddArgument(), false)
+	d.mcpEditorList(ctx.Key("env"), e, &e.env, tr.SettingsMcpEnv(), tr.SettingsMcpAddEnvironmentVariable(), true)
+	d.mcpEditorList(ctx.Key("envVars"), e, &e.envVars, tr.SettingsMcpEnvVars(), tr.SettingsMcpAddVariable(), false)
+	d.mcpEditorWorkingDirectory(ctx.Key("cwd"), e)
+}
+
+func (d *desktop) mcpEditorWorkingDirectory(ctx *n.Context, e *mcpSettingsEditor) {
+	var supported bool
+	if e.edit != nil {
+		supported = slices.ContainsFunc(e.edit.Members, func(member c.McpEditMember) bool { return member.SupportsCwd })
+	} else {
+		supported = slices.ContainsFunc(d.settings.mcp.providers, func(provider c.ProviderSettingsEntry) bool {
+			p := provider.Config
+			return slices.Contains(e.selected, p.InstanceID) && c.McpSupportsWorkingDirectory(p.Kind, p.ServerURL)
+		})
+	}
+	if !supported {
+		return
+	}
+	tr := d.tr
+	root := d.dataRoot
+	if root == "" {
+		root, _, _ = defaultDesktopPaths()
+	}
+	placeholder := homeRelativePath(filepath.Join(root, "mcps"))
+	if e.edit != nil && e.edit.MixedCwd {
+		placeholder = tr.SettingsMcpCwdMixed()
+	}
+	d.mcpLabeledInput(ctx, tr.SettingsMcpCwd(), placeholder, &e.cwd, e.saving)
+}
+
+func (d *desktop) mcpEditorHTTPFields(ctx *n.Context, e *mcpSettingsEditor) {
+	tr := d.tr
+	d.mcpEditorManagement(ctx.Key("management"), e)
+	d.mcpLabeledInput(ctx.Key("url"), tr.SettingsMcpEndpoint(), "", &e.url, e.saving)
+	d.mcpLabeledInput(ctx.Key("bearer"), tr.SettingsMcpBearerTokenEnvVar(), tr.SettingsMcpVariableName(), &e.bearer, e.saving)
+	d.mcpEditorList(ctx.Key("headers"), e, &e.headers, tr.SettingsMcpHeaders(), tr.SettingsMcpAddEntry(), true)
+	if e.management == "hearth" && len(e.headers) != 0 {
+		d.theme.FieldDescription(ctx, tr.SettingsMcpPlaintextHeaders())
+	}
+	d.mcpEditorList(ctx.Key("envHeaders"), e, &e.envHeaders, tr.SettingsMcpEnvHeaders(), tr.SettingsMcpAddEntry(), true)
+}
+
+func (d *desktop) mcpLabeledInput(ctx *n.Context, label, placeholder string, value *string, disabled bool) {
+	d.theme.Field(ctx, u.FieldLayoutOptions{}).Children(func() {
+		d.theme.FieldLabel(ctx, label, u.LabelOptions{})
+		d.theme.Input(ctx, value, u.FieldOptions{Label: label, Placeholder: placeholder, Disabled: disabled})
 	})
 }
 
@@ -448,27 +480,30 @@ func (d *desktop) mcpEditorList(ctx *n.Context, e *mcpSettingsEditor, fields *[]
 	t, tr := d.theme, d.tr
 	masked := fields == &e.env || fields == &e.headers
 	remove := 0
-	n.Column(ctx).FillWidth().Gap(8).Children(func() {
-		n.Text(ctx, label).FontWeight(500)
+	t.Field(ctx, u.FieldLayoutOptions{}).Children(func() {
+		t.FieldLabel(ctx, label, u.LabelOptions{})
 		for i := range *fields {
 			f := &(*fields)[i]
 			row := ctx.Key(strconv.Itoa(f.id))
-			n.Row(row).Gap(8).FillWidth().AlignItems(n.Center).Children(func() {
+			t.Field(row, u.FieldLayoutOptions{Horizontal: true}).Children(func() {
 				if paired {
 					t.Input(row, &f.key, u.FieldOptions{Label: tr.SettingsMcpKey(), Placeholder: tr.SettingsMcpKey(), Disabled: e.saving}).Grow(1).Width(0)
 				}
 				value := u.FieldOptions{Label: tr.SettingsMcpValue(), Placeholder: tr.SettingsMcpValue(), Disabled: e.saving}
+				if fields == &e.envVars {
+					value.Label, value.Placeholder = tr.SettingsMcpVariableName(), tr.SettingsMcpVariableName()
+				}
 				if masked {
 					d.mcpSecretValue(row, f, value, e.open)
 				} else {
 					t.Input(row, &f.value, value).Grow(1).Width(0)
 				}
-				if d.mcpButton(row, tr.SettingsMcpRemove(), "Delete02Icon", u.ButtonGhost, "icon-sm", e.saving, true).Clicked() {
+				if d.mcpButton(row, tr.SettingsMcpRemove(), "Delete02Icon", u.ButtonGhost, e.saving, true).Clicked() {
 					remove = f.id
 				}
 			})
 		}
-		if d.mcpButton(ctx, add, "Add01Icon", u.ButtonSecondary, "", e.saving, false).Clicked() {
+		if d.mcpButton(ctx, add, "Add01Icon", u.ButtonSecondary, e.saving, false).Clicked() {
 			*fields = append(*fields, e.newField("", ""))
 		}
 	})
@@ -489,7 +524,7 @@ func (d *desktop) mcpSecretValue(ctx *n.Context, field *mcpEditorField, options 
 			input.Password()
 		}
 		group.Addon(u.InlineEnd, func() {
-			if t.InputGroupButton(ctx, u.ButtonOptions{Label: label, Size: "icon-xs", Disabled: options.Disabled, Children: func() {
+			if t.InputGroupButton(ctx, u.ButtonOptions{Label: label, Size: "icon", Disabled: options.Disabled, Children: func() {
 				n.Icon(ctx, icons.Get(icon, false)).Size(16, 16).AccessHidden(true)
 			}}).Clicked() {
 				field.revealed = !revealed
@@ -552,7 +587,7 @@ func (d *desktop) submitMcpEditor(ctx *n.Context, remove bool) {
 			method = "remove"
 		default:
 			name, config, code := e.configuration()
-			if code == "" && name != edit.Name {
+			if code == "" && edit.ManagedID == "" && name != edit.Name {
 				code = "MCP_FORM_INVALID"
 			}
 			if code != "" {
@@ -561,8 +596,8 @@ func (d *desktop) submitMcpEditor(ctx *n.Context, remove bool) {
 				return
 			}
 			input["config"] = config
-			if edit.ManagedID != "" && strings.TrimSpace(e.clientID) != "" {
-				input["oauthClient"] = c.McpOAuthClient{ClientID: e.clientID, ClientSecret: e.clientSecret, Scope: e.scope}
+			if edit.ManagedID != "" {
+				input["name"] = name
 			}
 		}
 		d.runCloseWork(func() {
@@ -600,16 +635,6 @@ func (d *desktop) submitMcpEditor(ctx *n.Context, remove bool) {
 	if e.retryConfig != nil {
 		name, config, code = e.retryName, *e.retryConfig, ""
 	}
-	if e.mode == "form" && config.Type == "stdio" && config.Cwd == "~/hearth/mcp" && slices.ContainsFunc(d.settings.mcp.providers, func(p c.ProviderSettingsEntry) bool {
-		return slices.Contains(e.selected, p.Config.InstanceID) && p.Config.Kind != "codex" && p.Config.Kind != "pi"
-	}) {
-		config.Cwd = ""
-	}
-	if code == "" && slices.ContainsFunc(d.settings.mcp.providers, func(p c.ProviderSettingsEntry) bool {
-		return slices.Contains(e.selected, p.Config.InstanceID) && config.Type == "stdio" && (p.Config.Kind != "codex" && config.EnvVars != nil || p.Config.Kind != "codex" && p.Config.Kind != "pi" && config.Cwd != "")
-	}) {
-		code = "MCP_FIELDS_UNSUPPORTED"
-	}
 	if code != "" {
 		e.saving = false
 		e.err = d.mcpCodeLabel(code)
@@ -620,6 +645,14 @@ func (d *desktop) submitMcpEditor(ctx *n.Context, remove bool) {
 		management = "native"
 	}
 	group, selected := e.group, slices.Clone(e.selected)
+	supportsCwd := make(map[string]bool, len(selected))
+	for _, provider := range d.settings.mcp.providers {
+		p := provider.Config
+		supportsCwd[p.InstanceID] = c.McpSupportsWorkingDirectory(p.Kind, p.ServerURL)
+	}
+	if management == "hearth" && e.retryConfig == nil {
+		group = ""
+	}
 	previous := map[string]string{}
 	for id, value := range e.result {
 		previous[id] = value
@@ -633,7 +666,11 @@ func (d *desktop) submitMcpEditor(ctx *n.Context, remove bool) {
 				continue
 			}
 			var inventory c.McpInventory
-			input := map[string]any{"providerInstanceId": id, "name": name, "config": config, "management": management}
+			targetConfig := config
+			if !supportsCwd[id] {
+				targetConfig.Cwd = ""
+			}
+			input := map[string]any{"providerInstanceId": id, "name": name, "config": targetConfig, "management": management}
 			input["groupId"] = group
 			if previous[id] == "association" {
 				input["associationOnly"] = true
@@ -648,6 +685,14 @@ func (d *desktop) submitMcpEditor(ctx *n.Context, remove bool) {
 				results[id] = "association"
 			default:
 				results[id] = "saved"
+				if management == "hearth" && group == "" {
+					for _, server := range inventory.Servers {
+						if server.Name == name {
+							group = server.ManagedID
+							break
+						}
+					}
+				}
 			}
 		}
 		mygo.RunOnMain(func() {
@@ -661,7 +706,7 @@ func (d *desktop) submitMcpEditor(ctx *n.Context, remove bool) {
 			} else {
 				e.result = results
 				if slices.ContainsFunc(selected, func(id string) bool { return results[id] == "saved" || results[id] == "association" }) {
-					e.retryName, e.retryConfig = name, &config
+					e.retryName, e.retryConfig, e.group = name, &config, group
 				}
 			}
 			d.window.Invalidate()
@@ -671,7 +716,11 @@ func (d *desktop) submitMcpEditor(ctx *n.Context, remove bool) {
 
 func (e *mcpSettingsEditor) configuration() (string, c.McpConfig, string) {
 	if e.mode == "json" {
-		return importMcpJSON(e.jsonText, e.name)
+		cwd := ""
+		if e.edit != nil && e.edit.Config != nil {
+			cwd = e.edit.Config.Cwd
+		}
+		return importMcpJSON(e.jsonText, e.name, e.management == "hearth", cwd)
 	}
 	config, ok := e.formConfig()
 	if !ok {
@@ -682,15 +731,17 @@ func (e *mcpSettingsEditor) configuration() (string, c.McpConfig, string) {
 
 // importMcpJSON recognizes portable entries and the native wrapper formats used
 // by the Settings dialog. The Runtime validates the normalized payload again.
-func importMcpJSON(text, fallback string) (string, c.McpConfig, string) {
+func importMcpJSON(text, fallback string, managed bool, existingCwd string) (string, c.McpConfig, string) {
 	var config c.McpConfig
 	var fields map[string]json.RawMessage
 	if json.Unmarshal([]byte(text), &fields) != nil || fields == nil {
 		return "", config, "MCP_FORM_INVALID"
 	}
 	name := strings.TrimSpace(fallback)
+	var codexWrapper bool
 	for _, key := range []string{"mcpServers", "mcp", "mcp_servers"} {
 		if wrapper := fields[key]; wrapper != nil {
+			codexWrapper = key == "mcp_servers"
 			var servers map[string]json.RawMessage
 			if len(fields) != 1 {
 				return "", config, "MCP_IMPORT_FIELDS"
@@ -709,6 +760,7 @@ func importMcpJSON(text, fallback string) (string, c.McpConfig, string) {
 		}
 	}
 	codexHeaders := fields["http_headers"] != nil
+	codexEnv := codexWrapper || fields["env_vars"] != nil
 	for from, to := range map[string]string{"env_vars": "envVars", "http_headers": "headers", "env_http_headers": "envHeaders", "bearer_token_env_var": "bearerTokenEnvVar"} {
 		if raw := fields[from]; raw != nil {
 			if fields[to] != nil {
@@ -766,12 +818,21 @@ func importMcpJSON(text, fallback string) (string, c.McpConfig, string) {
 	if json.Unmarshal(raw, &config) != nil {
 		return "", config, "MCP_IMPORT_FIELDS"
 	}
+	if config.Type == "stdio" && fields["cwd"] == nil {
+		config.Cwd = existingCwd
+	}
+	if config.Type == "stdio" && !codexEnv {
+		c.PromoteMcpEnvVars(&config, "")
+	}
 	if config.Type == "http" && !codexHeaders && len(config.Headers) > 0 {
 		names := map[string]bool{}
 		if config.Bearer != "" {
 			names["authorization"] = true
 		}
 		for _, headers := range []map[string]string{config.Headers, config.EnvHeads} {
+			if managed {
+				clear(names)
+			}
 			for name := range headers {
 				key := strings.ToLower(name)
 				if names[key] {
@@ -787,9 +848,16 @@ func importMcpJSON(text, fallback string) (string, c.McpConfig, string) {
 			config.EnvHeads = map[string]string{}
 		}
 		for name, env := range refs {
+			if managed {
+				for promoted := range config.EnvHeads {
+					if strings.EqualFold(promoted, name) {
+						delete(config.EnvHeads, promoted)
+					}
+				}
+			}
 			config.EnvHeads[name] = env
 		}
-		if bearer != "" && config.Bearer != "" {
+		if !managed && bearer != "" && config.Bearer != "" {
 			return "", config, "MCP_FORM_INVALID"
 		}
 		if bearer != "" {

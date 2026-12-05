@@ -186,6 +186,8 @@ func (d *desktop) runSidebarChatActionThen(item c.WorktreeAgentSummary, action, 
 						view.composerMenu.invalidateResources()
 					}
 					delete(d.chat.views, item.ThreadID)
+					delete(d.chat.mcpAuthRequired, chatMcpScope{threadID: item.ThreadID})
+					delete(d.chat.mcpAuthDismissed, item.ThreadID)
 				}
 				if !d.sidebarNavigating && d.data.Session != nil && d.data.Session.WorktreeID == item.WorktreeID && d.worktreeTabSelection[item.WorktreeID] == nil {
 					d.projectMenu.focusProject = d.sidebarProjectID(item.WorktreeID)

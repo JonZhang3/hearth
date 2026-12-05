@@ -1,5 +1,10 @@
 package contracts
 
+// McpSupportsWorkingDirectory reports support for a local stdio launch directory.
+func McpSupportsWorkingDirectory(kind string, serverURL *string) bool {
+	return kind == "codex" || kind == "pi" || kind == "opencode" && serverURL == nil
+}
+
 type McpConfig struct {
 	Type     string            `json:"type"`
 	Command  string            `json:"command,omitempty"`
@@ -14,12 +19,21 @@ type McpConfig struct {
 }
 
 type McpInventory struct {
-	ProviderID       string      `json:"providerInstanceId"`
-	Target           string      `json:"target"`
-	CanToggle        bool        `json:"canToggle"`
-	NativeError      string      `json:"nativeError,omitempty"`
-	AssociationError bool        `json:"associationError,omitempty"`
-	Servers          []McpServer `json:"servers"`
+	ProviderID                   string                `json:"providerInstanceId"`
+	Target                       string                `json:"target"`
+	CanToggle                    bool                  `json:"canToggle"`
+	ConfigError                  string                `json:"configError,omitempty"`
+	NativeError                  string                `json:"nativeError,omitempty"`
+	AssociationError             bool                  `json:"associationError,omitempty"`
+	Servers                      []McpServer           `json:"servers"`
+	AccountConnectors            []McpAccountConnector `json:"accountConnectors,omitempty"`
+	AccountConnectorsUnavailable bool                  `json:"accountConnectorsUnavailable,omitempty"`
+}
+
+// McpAccountConnector is a read-only entry from the Provider's active account.
+type McpAccountConnector struct {
+	Name   string `json:"name"`
+	Status string `json:"status"`
 }
 
 // McpServer is the credential-free inventory projection.
@@ -40,6 +54,7 @@ type McpEditMember struct {
 	Target      string `json:"target"`
 	DisplayName string `json:"displayName"`
 	Kind        string `json:"kind"`
+	SupportsCwd bool   `json:"supportsCwd,omitempty"`
 	Revision    string `json:"revision,omitempty"`
 	Error       string `json:"error,omitempty"`
 	Status      string `json:"status"`
@@ -48,11 +63,11 @@ type McpEditMember struct {
 type McpEditSnapshot struct {
 	ManagedID       string          `json:"managedId,omitempty"`
 	AuthState       string          `json:"authState,omitempty"`
-	OAuthClient     *McpOAuthClient `json:"oauthClient,omitempty"`
 	EditID          string          `json:"editId"`
 	Name            string          `json:"name"`
 	GroupID         string          `json:"groupId,omitempty"`
 	Config          *McpConfig      `json:"config,omitempty"`
+	MixedCwd        bool            `json:"mixedCwd,omitempty"`
 	ReadOnlyDetails string          `json:"readOnlyDetails,omitempty"`
 	Members         []McpEditMember `json:"members"`
 	OperationID     string          `json:"operationId,omitempty"`
@@ -70,10 +85,14 @@ type McpOAuthClient struct {
 	ClientID     string `json:"clientId"`
 	ClientSecret string `json:"clientSecret,omitempty"`
 	Scope        string `json:"scope,omitempty"`
+	CallbackHost string `json:"callbackHost,omitempty"`
+	CallbackPort int    `json:"callbackPort,omitempty"`
 }
 
 type McpAuthorizationResult struct {
-	ManagedID string `json:"managedId"`
-	Name      string `json:"name,omitempty"`
-	State     string `json:"state"`
+	ManagedID          string `json:"managedId"`
+	Name               string `json:"name,omitempty"`
+	State              string `json:"state"`
+	ThreadID           string `json:"threadId,omitempty"`
+	ProviderInstanceID string `json:"providerInstanceId,omitempty"`
 }

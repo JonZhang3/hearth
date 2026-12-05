@@ -27,12 +27,14 @@ type mcpSettingsView struct {
 	editor                                  mcpSettingsEditor
 	authStates                              map[string]string
 	authPending                             map[string]bool
+	oauthPrompt                             mcpOAuthPrompt
 }
 
 type mcpRowMember struct {
-	provider  c.ProviderSettingsConfig
-	inventory c.McpInventory
-	server    c.McpServer
+	provider      c.ProviderSettingsConfig
+	inventory     c.McpInventory
+	server        c.McpServer
+	accountStatus string
 }
 
 type mcpProviderResult struct {
@@ -59,7 +61,17 @@ func (d *desktop) loadSettingsMcp(force bool) {
 			case "provider.mcp.changed", "provider.changed":
 				mygo.RunOnMain(func() {
 					if state := event.Event.McpChanged; state != nil {
-						s.authStates[state.ManagedID] = state.State
+						if state.ThreadID != "" || state.ProviderInstanceID != "" {
+							return
+						}
+						if state.State == "removed" {
+							delete(s.authStates, state.ManagedID)
+							if s.oauthPrompt.id == state.ManagedID {
+								s.oauthPrompt = mcpOAuthPrompt{}
+							}
+						} else {
+							s.authStates[state.ManagedID] = state.State
+						}
 						d.window.Invalidate()
 						return
 					}
@@ -108,6 +120,7 @@ func (d *desktop) loadSettingsMcp(force bool) {
 			if err == nil && revision == s.inventoryRevision && len(s.toggling) == 0 {
 				for id := range failures {
 					if cached, ok := s.inventory[id]; ok {
+						cached.AccountConnectors = nil
 						inventory[id] = cached
 					}
 				}
@@ -145,14 +158,23 @@ func (d *desktop) settingsMcpPage(ctx *n.Context) {
 			if _, ok := groups[key]; !ok {
 				order = append(order, key)
 			}
-			groups[key] = append(groups[key], mcpRowMember{provider.Config, inventory, server})
+			groups[key] = append(groups[key], mcpRowMember{provider: provider.Config, inventory: inventory, server: server})
+		}
+		for _, connector := range inventory.AccountConnectors {
+			key := id + "\x00account\x00" + connector.Name
+			order = append(order, key)
+			groups[key] = []mcpRowMember{{provider: provider.Config, server: c.McpServer{Name: connector.Name}, accountStatus: connector.Status}}
 		}
 	}
 	count := len(order)
 	query := strings.ToLower(strings.TrimSpace(s.query))
 	order = slices.DeleteFunc(order, func(key string) bool {
 		return !slices.ContainsFunc(groups[key], func(m mcpRowMember) bool {
-			return strings.Contains(strings.ToLower(strings.Join([]string{m.server.Name, m.server.Endpoint, m.server.Transport, m.provider.DisplayName}, " ")), query)
+			terms := []string{m.server.Name, m.server.Endpoint, m.server.Transport, m.provider.DisplayName}
+			if m.accountStatus != "" {
+				terms = append(terms, tr.SettingsMcpClaudeAccountSource(), "claude.ai")
+			}
+			return strings.Contains(strings.ToLower(strings.Join(terms, " ")), query)
 		})
 	})
 	busy := s.loading
@@ -168,7 +190,6 @@ func (d *desktop) settingsMcpPage(ctx *n.Context) {
 					n.Text(ctx, tr.SettingsMcpCount(count)).FontFeatures("tnum").TextColor(t.Tokens.Color("muted-foreground"))
 				}
 			})
-			n.Text(ctx, tr.SettingsMcpDescription()).FillWidth().MaxWidth(672).FixedLineHeight(t.UIFontSize * 1.5).TextColor(t.Tokens.Color("muted-foreground"))
 		})
 		n.Row(ctx).FillWidth().Gap(12).Wrap().AlignItems(n.Center).Justify(n.End).Children(func() {
 			label := tr.SettingsSkillsFilterPlaceholder()
@@ -192,13 +213,23 @@ func (d *desktop) settingsMcpPage(ctx *n.Context) {
 						d.mcpProviderLabel(ctx, label, "")
 					},
 				}).MaxWidth(192)
-				if d.mcpButton(ctx, tr.SettingsMcpAdd(), "Add01Icon", u.ButtonDefault, "sm", len(s.providers) == 0, false).Clicked() {
+				addLabel := tr.SettingsMcpAdd()
+				if t.Button(ctx, u.ButtonOptions{Label: addLabel, Disabled: len(s.providers) == 0, Children: func() {
+					n.Icon(ctx, icons.Get("Add01Icon", false)).Size(16, 16).Shrink(0).AccessHidden(true)
+					n.Text(ctx, addLabel).SingleLine()
+				}}).Clicked() {
 					d.openMcpAdd(ctx)
 				}
 			})
 		})
 		if s.err != nil {
 			d.mcpLoadError(ctx, "", d.mcpErrorLabel(s.err), busy)
+		}
+		for _, provider := range s.providers {
+			if message := s.inventory[provider.Config.InstanceID].ConfigError; message != "" {
+				d.mcpLoadError(ctx.Key("hearth-config"), "", message, busy)
+				break
+			}
 		}
 		for _, provider := range s.providers {
 			id := provider.Config.InstanceID
@@ -209,6 +240,9 @@ func (d *desktop) settingsMcpPage(ctx *n.Context) {
 				d.mcpLoadError(ctx.Key(id), provider.Config.DisplayName, d.mcpErrorLabel(err), busy)
 			} else if code := s.inventory[id].NativeError; code != "" {
 				d.mcpLoadError(ctx.Key(id), provider.Config.DisplayName, d.mcpCodeLabel(code), busy)
+			}
+			if s.failures[id] == nil && s.inventory[id].AccountConnectorsUnavailable {
+				d.mcpLoadError(ctx.Key(id+"-connectors"), "", tr.SettingsMcpClaudeAccountUnavailable(), busy)
 			}
 		}
 		switch {
@@ -239,6 +273,7 @@ func (d *desktop) settingsMcpPage(ctx *n.Context) {
 		}
 	})
 	d.mcpEditorDialog(ctx)
+	d.mcpOAuthDialog(ctx)
 }
 
 func (d *desktop) mcpProviderOptions(ctx *n.Context, all bool) []u.SelectOption {
@@ -274,6 +309,11 @@ func (d *desktop) mcpSettingsRow(ctx *n.Context, members []mcpRowMember) {
 				for _, member := range members {
 					row := ctx.Key(member.provider.InstanceID)
 					n.Row(row).Gap(8).AlignItems(n.Center).Children(func() {
+						if member.accountStatus != "" {
+							badge := d.settingsProviderBadge(row, member.provider.Kind, tr.SettingsMcpClaudeAccountSource(), "")
+							t.Tooltip(row, badge, tr.SettingsMcpClaudeAccountManage())
+							return
+						}
 						d.settingsProviderBadge(row, member.provider.Kind, member.provider.DisplayName, "")
 						if len(members) > 1 {
 							d.mcpToggle(row, member)
@@ -285,15 +325,19 @@ func (d *desktop) mcpSettingsRow(ctx *n.Context, members []mcpRowMember) {
 				n.Text(ctx, tr.SettingsMcpSyncPending()).TextColor(t.Tokens.Color("muted-foreground"))
 			}
 		})
+		if first.accountStatus != "" {
+			d.mcpAccountConnectorStatus(ctx, first.accountStatus)
+			return
+		}
 		n.Row(ctx).Gap(12).Shrink(0).AlignItems(n.Center).Children(func() {
 			if first.server.ManagedID != "" {
-				d.mcpAuthorization(ctx, first.server.ManagedID, first.server.AuthState, true, nil)
+				d.mcpAuthorization(ctx, first.server.ManagedID, first.server.Name, first.server.AuthState, false)
 			}
 			edit := t.Button(ctx, u.ButtonOptions{
 				Label: tr.SettingsMcpEditLabel(first.server.Name), Variant: u.ButtonGhost,
-				Size: "icon-sm", Disabled: d.settings.mcp.toggling[first.provider.InstanceID], MutedForeground: true,
+				Size: "icon", Disabled: d.settings.mcp.toggling[first.provider.InstanceID], MutedForeground: true,
 				Children: func() {
-					n.Icon(ctx, icons.Get("Edit02Icon", false)).Size(16, 16).Shrink(0).AccessHidden(true)
+					n.Icon(ctx, icons.Get("Settings02Icon", false)).Size(16, 16).Shrink(0).AccessHidden(true)
 				},
 			})
 			if edit.Clicked() {
@@ -306,11 +350,35 @@ func (d *desktop) mcpSettingsRow(ctx *n.Context, members []mcpRowMember) {
 	})
 }
 
+func (d *desktop) mcpAccountConnectorStatus(ctx *n.Context, status string) {
+	t, tr := d.theme, d.tr
+	label := tr.ChatComposerMcpStatusUnknown()
+	color := t.Tokens.Color("muted-foreground")
+	switch status {
+	case "connected":
+		label, color = tr.ChatComposerMcpStatusConnected(), t.Tokens.Color("success")
+	case "connecting":
+		label = tr.ChatComposerMcpStatusConnecting()
+	case "disconnected":
+		label = tr.ChatComposerMcpStatusDisconnected()
+	case "needs-auth":
+		label = tr.SettingsMcpAuthStatesRequired()
+	case "disabled":
+		label = tr.SettingsMcpDisabled()
+	case "error":
+		label, color = tr.ChatComposerMcpStatusError(), t.Tokens.Color("destructive")
+	}
+	n.Text(ctx, label).Shrink(0).FontSize(t.CaptionFontSize()).FontWeight(400).TextColor(color)
+}
+
 func (d *desktop) mcpToggle(ctx *n.Context, member mcpRowMember) {
 	s := &d.settings.mcp
 	id, name := member.provider.InstanceID, member.server.Name
 	enabled := member.server.Enabled
 	tip := d.tr.SettingsMcpNextSession()
+	if member.server.ManagedID != "" {
+		tip = d.tr.SettingsMcpNextTurn()
+	}
 	canToggle := member.inventory.CanToggle || member.server.ManagedID != ""
 	if !canToggle {
 		tip = d.tr.SettingsMcpClaudeToggleUnavailable()
@@ -324,7 +392,7 @@ func (d *desktop) mcpToggle(ctx *n.Context, member mcpRowMember) {
 		s.inventoryRevision++
 		d.runCloseWork(func() {
 			var result c.McpInventory
-			err := d.mcpRequest("setEnabled", map[string]any{"providerInstanceId": id, "name": name, "enabled": enabled}, &result)
+			err := d.mcpRequest("setEnabled", map[string]any{"providerInstanceId": id, "name": name, "enabled": enabled, "managedId": member.server.ManagedID}, &result)
 			mygo.RunOnMain(func() {
 				delete(s.toggling, id)
 				s.err = err
@@ -332,6 +400,8 @@ func (d *desktop) mcpToggle(ctx *n.Context, member mcpRowMember) {
 					if s.inventory == nil {
 						s.inventory = map[string]c.McpInventory{}
 					}
+					result.AccountConnectors = s.inventory[id].AccountConnectors
+					result.AccountConnectorsUnavailable = s.inventory[id].AccountConnectorsUnavailable
 					s.inventory[id] = result
 				}
 				if s.dirty && d.settings.open && d.settings.section == "mcp" {
@@ -344,9 +414,13 @@ func (d *desktop) mcpToggle(ctx *n.Context, member mcpRowMember) {
 	d.theme.Tooltip(ctx, control, tip)
 }
 
-func (d *desktop) mcpButton(ctx *n.Context, label, glyph string, variant u.ButtonVariant, size string, disabled, iconOnly bool) n.Element {
+func (d *desktop) mcpButton(ctx *n.Context, label, glyph string, variant u.ButtonVariant, disabled, iconOnly bool) n.Element {
+	size := ""
+	if iconOnly {
+		size = "icon"
+	}
 	button := d.theme.Button(ctx, u.ButtonOptions{Label: label, Variant: variant, Size: size, Disabled: disabled, Children: func() {
-		n.Icon(ctx, icons.Get(glyph, false)).Size(16, 16).Shrink(0).AccessHidden(true)
+		n.Icon(ctx, icons.Get(glyph, false)).AccessHidden(true)
 		if !iconOnly {
 			n.Text(ctx, label).SingleLine()
 		}
@@ -375,6 +449,9 @@ func (d *desktop) mcpRequest(method string, input any, output any) error {
 func (d *desktop) mcpErrorLabel(err error) string {
 	var value *c.RuntimeError
 	if errors.As(err, &value) {
+		if value.Code == "MCP_HEARTH_CONFIG_INVALID" {
+			return value.Message
+		}
 		return d.mcpCodeLabel(value.Code)
 	}
 	return d.tr.SettingsMcpErrorsMCPOPERATIONFAILED()

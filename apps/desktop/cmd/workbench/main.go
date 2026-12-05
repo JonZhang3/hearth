@@ -31,6 +31,7 @@ import (
 )
 
 type desktop struct {
+	dataRoot                    string
 	historyPreviewDirs          []string
 	visiblePDFs                 []*fileView
 	quitRequest                 *desktopQuitRequest
@@ -223,7 +224,7 @@ func main() {
 		log.Fatal(err)
 	}
 	defer client.Close()
-	d := &desktop{client: client, owner: app.NewProjectActivation(client), theme: u.NewTheme(true, nil), tr: i18n.Translator{Locale: "zh-CN"}, tabs: map[string]*u.MorphingTabsView{}, collapsed: map[string]bool{}}
+	d := &desktop{dataRoot: *root, client: client, owner: app.NewProjectActivation(client), theme: u.NewTheme(true, nil), tr: i18n.Translator{Locale: "zh-CN"}, tabs: map[string]*u.MorphingTabsView{}, collapsed: map[string]bool{}}
 	d.preferences = app.OpenPreferences(filepath.Join(*root, "preferences.json"), func(err error) { log.Print(err) })
 	for id := range d.preferences.Current.SidebarCollapsedProjects {
 		d.collapsed[id] = true

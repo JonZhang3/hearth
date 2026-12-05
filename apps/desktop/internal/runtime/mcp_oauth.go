@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -26,6 +28,35 @@ type mcpOAuthSession struct {
 	Token  *oauth2.Token `json:"token"`
 }
 
+// An upstream OAuth challenge is retained in memory for explicit sign-in.
+// No request, upstream response body, or per-session header is retained.
+type mcpOAuthChallenge struct {
+	status  int
+	headers []string
+}
+
+func mcpResponseOAuthChallenge(resp *http.Response) *mcpOAuthChallenge {
+	headers := resp.Header.Values("WWW-Authenticate")
+	size := 0
+	for _, value := range headers {
+		size += len(value)
+	}
+	if size > 16<<10 {
+		return nil
+	}
+	challenges, err := oauthex.ParseWWWAuthenticate(headers)
+	if err != nil {
+		return nil
+	}
+	for _, challenge := range challenges {
+		if challenge.Scheme == "bearer" && (resp.StatusCode == http.StatusUnauthorized ||
+			resp.StatusCode == http.StatusForbidden && challenge.Params["error"] == "insufficient_scope") {
+			return &mcpOAuthChallenge{status: resp.StatusCode, headers: slices.Clone(headers)}
+		}
+	}
+	return nil
+}
+
 func (s *McpSettings) cancelMcpAuth(id string) {
 	if job := s.authJobs[id]; job.id != "" {
 		job.cancel()
@@ -33,9 +64,13 @@ func (s *McpSettings) cancelMcpAuth(id string) {
 	}
 }
 
+func mcpOAuthClientNeeded(state string) bool {
+	return state == "client_required" || state == "client_failed" || state == "client_port_unavailable"
+}
+
 func (s *McpSettings) authorizeManaged(ctx context.Context, in mcpSettingsInput) (c.McpAuthorizationResult, error) {
 	result := c.McpAuthorizationResult{ManagedID: in.ManagedID}
-	if !mcpUUID(in.ManagedID) {
+	if !mcpNamePattern.MatchString(in.ManagedID) {
 		return result, mcpError("MCP_FORM_INVALID")
 	}
 	loadErr := s.readManaged(ctx)
@@ -51,6 +86,13 @@ func (s *McpSettings) authorizeManaged(ctx context.Context, in mcpSettingsInput)
 		if s.vault == nil {
 			return result, mcpError("MCP_SECURE_STORAGE_UNAVAILABLE")
 		}
+		client, err := readMcpOAuthClient(in.OAuthClient)
+		if err != nil {
+			return result, err
+		}
+		if client != nil && !mcpOAuthClientNeeded(s.authStates[record.ID]) {
+			return result, mcpError("MCP_FORM_INVALID")
+		}
 		if s.authJobs[record.ID].id == "" {
 			if len(s.authJobs) >= 8 {
 				return result, mcpError("MCP_LIMIT_EXCEEDED")
@@ -60,16 +102,15 @@ func (s *McpSettings) authorizeManaged(ctx context.Context, in mcpSettingsInput)
 			s.authJobs[record.ID] = job
 			s.workers.Go(func() {
 				defer cancel()
-				s.runMcpAuthorization(authCtx, record, job.id)
+				s.runMcpAuthorization(authCtx, record, job.id, client)
 			})
 		}
 	case "cancel":
 		s.cancelMcpAuth(record.ID)
 	case "revoke":
 		s.cancelMcpAuth(record.ID)
-		record.OAuth, record.Verified, record.AuthGeneration = nil, false, uuid.NewString()
-		record.Revision = uuid.NewString()
-		if err := s.saveManaged(ctx, record); err != nil {
+		record.OAuth, record.OAuthChallenge, record.Verified, record.AuthGeneration = nil, nil, false, uuid.NewString()
+		if err := s.saveManagedAuth(ctx, record); err != nil {
 			return result, err
 		}
 		if s.proxy != nil {
@@ -85,10 +126,15 @@ func (s *McpSettings) authorizeManaged(ctx context.Context, in mcpSettingsInput)
 }
 
 // Authorization is an explicit connection probe and never replays a tool request.
-func (s *McpSettings) runMcpAuthorization(ctx context.Context, record mcpManagedRecord, jobID string) {
-	credentials, state := s.fetchMcpAuthorization(ctx, record)
+func (s *McpSettings) runMcpAuthorization(ctx context.Context, record mcpManagedRecord, jobID string, client *c.McpOAuthClient) {
+	candidate := record
+	if client != nil {
+		candidate.OAuthClient = client
+	}
+	credentials, state := s.fetchMcpAuthorization(ctx, candidate)
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	_ = s.readManaged(ctx)
 	if s.authJobs[record.ID].id != jobID {
 		return
 	}
@@ -97,19 +143,31 @@ func (s *McpSettings) runMcpAuthorization(ctx context.Context, record mcpManaged
 	if !ok || !mcpConnectionMatches(current, record) {
 		return
 	}
+	// A concurrent tool can discover a challenge during an anonymous probe.
+	if state == "configured" && current.OAuthChallenge != nil {
+		state = "required"
+	}
 	if state == "authorized" || state == "configured" {
 		if credentials != nil {
+			if current.OAuth != nil && !mcpSameOAuth(current.OAuthClient, candidate.OAuthClient) {
+				current.AuthGeneration = uuid.NewString()
+			}
 			current.OAuth = credentials
+			current.OAuthChallenge = nil
+			current.OAuthClient = candidate.OAuthClient
 		}
 		current.Verified = true
 		saveCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		err := s.saveManaged(saveCtx, current)
+		err := s.saveManagedAuth(saveCtx, current)
 		cancel()
 		if err != nil {
 			state = "failed"
+			current = s.managed[record.ID]
 		}
 	}
-	if state == "failed" && current.OAuth != nil {
+	if state == "failed" && candidate.OAuthClient != nil {
+		s.authStates[current.ID] = "client_failed"
+	} else if state == "failed" && current.OAuth != nil {
 		delete(s.authStates, current.ID)
 	} else {
 		s.authStates[record.ID] = state
@@ -130,42 +188,45 @@ func (s *McpSettings) fetchMcpAuthorization(ctx context.Context, record mcpManag
 	}
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("Accept", "application/json, text/event-stream")
-	for name, value := range record.Config.Headers {
-		request.Header.Set(name, value)
-	}
-	resp, err := client.Do(request)
-	if err != nil {
+	if err := mcpUpstreamHeaders(request, &mcpProxyBinding{record: record, env: s.environment()}); err != nil {
 		return nil, "failed"
 	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
-		_ = resp.Body.Close()
-		if session := resp.Header.Get("Mcp-Session-Id"); session != "" {
-			cleanup, cancel := context.WithTimeout(ctx, 2*time.Second)
-			defer cancel()
-			req, err := http.NewRequestWithContext(cleanup, http.MethodDelete, address.String(), nil)
-			if err == nil {
-				req.Header = request.Header.Clone()
-				req.Header.Set("Mcp-Session-Id", session)
-				response, err := client.Do(req)
-				if err == nil {
-					_ = response.Body.Close()
-				}
-			}
+	var resp *http.Response
+	if challenge := record.OAuthChallenge; challenge != nil {
+		// The SDK only needs the protected resource URL and the original
+		// challenge to discover OAuth. Sending initialize here can succeed
+		// anonymously and conceal the authentication required by tools.
+		resp = &http.Response{
+			StatusCode: challenge.status,
+			Header:     http.Header{"Www-Authenticate": slices.Clone(challenge.headers)},
+			Body:       http.NoBody,
 		}
-		return nil, "configured"
+	} else {
+		var state string
+		resp, state = probeMcpAuthorization(ctx, client, request)
+		if resp == nil {
+			return nil, state
+		}
 	}
-	if resp.StatusCode != http.StatusUnauthorized && resp.StatusCode != http.StatusForbidden {
-		return nil, "failed"
+	host, port := "127.0.0.1", 0
+	path := "/oauth/" + rand.Text()
+	if record.OAuthClient != nil {
+		// Preregistered clients need a stable callback path. Only the advertised host is configurable.
+		path = "/callback"
+		port = record.OAuthClient.CallbackPort
+		if record.OAuthClient.CallbackHost == "localhost" {
+			host = "localhost"
+		}
 	}
-	_ = resp.Body.Close()
-	resp.Body = io.NopCloser(strings.NewReader(""))
-	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	listener, err := net.Listen("tcp4", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
 	if err != nil {
+		if port != 0 {
+			return nil, "client_port_unavailable"
+		}
 		return nil, "failed"
 	}
 	defer func() { _ = listener.Close() }()
-	redirect := "http://" + listener.Addr().String() + "/oauth/" + rand.Text()
+	redirect := "http://" + net.JoinHostPort(host, strconv.Itoa(listener.Addr().(*net.TCPAddr).Port)) + path
 	var credentials *mcpOAuthSession
 	options := &auth.AuthorizationCodeHandlerConfig{
 		RedirectURL: redirect, Client: client, RequestRefreshToken: true, AcceptUnadvertisedIss: true,
@@ -208,6 +269,36 @@ func (s *McpSettings) fetchMcpAuthorization(ctx context.Context, record mcpManag
 		return nil, "failed"
 	}
 	return credentials, "authorized"
+}
+
+func probeMcpAuthorization(ctx context.Context, client *http.Client, request *http.Request) (*http.Response, string) {
+	resp, err := client.Do(request)
+	if err != nil {
+		return nil, "failed"
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+		if session := resp.Header.Get("Mcp-Session-Id"); session != "" {
+			cleanup, cancel := context.WithTimeout(ctx, 2*time.Second)
+			defer cancel()
+			req, err := http.NewRequestWithContext(cleanup, http.MethodDelete, request.URL.String(), nil)
+			if err == nil {
+				req.Header = request.Header.Clone()
+				req.Header.Set("Mcp-Session-Id", session)
+				response, err := client.Do(req)
+				if err == nil {
+					_ = response.Body.Close()
+				}
+			}
+		}
+		return nil, "configured"
+	}
+	if _, explicitAuthorization := request.Header["Authorization"]; explicitAuthorization ||
+		resp.StatusCode != http.StatusUnauthorized && resp.StatusCode != http.StatusForbidden {
+		return nil, "failed"
+	}
+	resp.Body = http.NoBody
+	return resp, ""
 }
 
 const mcpInitializeRequest = `{"jsonrpc":"2.0","id":"hearth-discovery","method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"Hearth","version":"1"}}}`
@@ -317,8 +408,12 @@ func (s *McpSettings) managedMcpToken(ctx context.Context, binding mcpManagedRec
 	defer s.mu.Unlock()
 	id := binding.ID
 	record, ok := s.managed[id]
-	if _, present := record.Providers[provider]; !ok || !present || !mcpConnectionMatches(record, binding) {
-		return "", mcpError("MCP_AUTH_REQUIRED")
+	_, present := record.Providers[provider]
+	current := ok && present && mcpConnectionMatches(record, binding)
+	if !current {
+		// An in-flight binding retains its original endpoint and credentials.
+		// Explicit revocation cancels the binding in the proxy.
+		record = binding
 	}
 	session := record.OAuth
 	if session == nil || session.Token == nil {
@@ -333,7 +428,7 @@ func (s *McpSettings) managedMcpToken(ctx context.Context, binding mcpManagedRec
 	}
 	endpoint, err := url.Parse(session.Client.Endpoint.TokenURL)
 	if err != nil || !mcpSecureURL(endpoint) {
-		if s.authStates[id] != "required" {
+		if current && s.authStates[id] != "required" {
 			s.authStates[id] = "required"
 			s.emitMcpState(record)
 		}
@@ -343,14 +438,17 @@ func (s *McpSettings) managedMcpToken(ctx context.Context, binding mcpManagedRec
 	defer client.CloseIdleConnections()
 	token, err := session.Client.TokenSource(context.WithValue(ctx, oauth2.HTTPClient, client), session.Token).Token()
 	if err != nil || !strings.EqualFold(token.Type(), "Bearer") {
-		if s.authStates[id] != "required" {
+		if current && s.authStates[id] != "required" {
 			s.authStates[id] = "required"
 			s.emitMcpState(record)
 		}
 		return "", mcpError("MCP_AUTH_REQUIRED")
 	}
+	if !current {
+		return token.AccessToken, nil
+	}
 	record.OAuth = &mcpOAuthSession{Client: session.Client, Token: token}
-	if err = s.saveManaged(ctx, record); err != nil {
+	if err = s.saveManagedAuth(ctx, record); err != nil {
 		return "", err
 	}
 	delete(s.authStates, id)
@@ -359,5 +457,5 @@ func (s *McpSettings) managedMcpToken(ctx context.Context, binding mcpManagedRec
 }
 
 func mcpConnectionMatches(current, binding mcpManagedRecord) bool {
-	return current.AuthGeneration == binding.AuthGeneration && mcpConfigEquals(current.Config, binding.Config) && mcpSameOAuth(current.OAuthClient, binding.OAuthClient)
+	return current.AuthGeneration == binding.AuthGeneration && mcpConfigEquals(current.Config, binding.Config)
 }

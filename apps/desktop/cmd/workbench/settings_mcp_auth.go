@@ -1,9 +1,10 @@
 package main
 
 import (
-	"slices"
+	"net"
+	"strconv"
+	"strings"
 
-	"github.com/JonZhang3/hearth/apps/desktop/internal/icons"
 	u "github.com/JonZhang3/hearth/apps/desktop/internal/ui"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/egoist/mygo"
@@ -17,76 +18,58 @@ func (d *desktop) mcpAuthState(id, initial string) string {
 	return initial
 }
 
-func (d *desktop) mcpAuthorization(ctx *n.Context, id, initial string, compact bool, e *mcpSettingsEditor) {
+func (d *desktop) mcpAuthorization(ctx *n.Context, id, name, initial string, disabled bool) {
 	t, tr := d.theme, d.tr
 	s := &d.settings.mcp
 	state := d.mcpAuthState(id, initial)
-	label, fill, fg := tr.SettingsMcpAuthStatesUnauthorized(), t.Tokens.Color("well"), t.Tokens.Color("muted-foreground")
+	label, color := tr.SettingsMcpAuthStatesUnauthorized(), "muted-foreground"
 	authenticated := state == "authorized" || state == "configured"
 	switch state {
 	case "authorized":
-		label = tr.SettingsMcpAuthStatesAuthorized()
+		label, color = tr.SettingsMcpAuthStatesAuthorized(), "success"
 	case "configured":
-		label = tr.SettingsMcpAuthStatesConfigured()
+		label, color = tr.SettingsMcpAuthStatesConfigured(), "success"
 	case "authorizing":
 		label = tr.SettingsMcpAuthStatesAuthorizing()
 	case "client_required":
-		label = tr.SettingsMcpAuthStatesClientRequired()
+		label, color = tr.SettingsMcpAuthStatesClientRequired(), "warning-foreground"
 	case "required":
-		label = tr.SettingsMcpAuthStatesRequired()
-	case "failed":
-		label = tr.SettingsMcpAuthStatesFailed()
+		label, color = tr.SettingsMcpAuthStatesRequired(), "warning-foreground"
+	case "failed", "client_failed", "client_port_unavailable":
+		label, color = tr.SettingsMcpAuthStatesFailed(), "destructive"
 	}
-	if authenticated {
-		fg = t.Tokens.Color("success")
-		fill = fg.Alpha(.1)
-	}
-	if state == "failed" {
-		fg = t.Tokens.Color("destructive")
-		fill = fg.Alpha(.1)
-	}
-	if state == "required" || state == "client_required" {
-		fg = t.Tokens.Color("warning-foreground")
-		fill = t.Tokens.Color("warning").Alpha(.1)
-	}
-	pending := s.authPending[id]
-	n.Row(ctx.Key(id)).Gap(8).AlignItems(n.Center).Wrap().Children(func() {
-		n.Row(ctx).Radius(u.RadiusSM).Padding(4, 8).Gap(6).Background(fill).TextColor(fg).AlignItems(n.Center).Role(n.RoleStatus).Children(func() {
-			if state == "authorizing" {
-				n.Icon(ctx, icons.Get("Refresh01Icon", false)).Size(12, 12).AccessHidden(true)
-			} else {
-				n.Box(ctx).Size(6, 6).Radius(6 / 2.0).Background(fg)
-			}
-			n.Text(ctx, label).SingleLine().FontSize(t.CaptionFontSize()).FontWeight(500)
-		})
-		if !authenticated && state != "client_required" {
+	n.Row(ctx.Key(id)).NaturalWidth().Gap(8).AlignItems(n.Center).Children(func() {
+		t.ActionSwapTextContent(ctx.Key("auth-status"), u.ActionSwapOptions{
+			Value: label, Animation: u.SwapFade, FontSize: t.CaptionFontSize(), FontWeight: 400,
+			Content: u.SwapContent{Text: label, Render: func(ctx *n.Context) {
+				n.Text(ctx, label).SingleLine().MinWidth(0).TextColor(t.Tokens.Color(color))
+			}},
+		}).Shrink(0).Role(n.RoleStatus)
+		if !authenticated {
 			action, label := "start", tr.SettingsMcpAuthorize()
 			if state == "authorizing" {
 				action, label = "cancel", tr.SettingsMcpCancelAuth()
 			}
-			if t.Button(ctx, u.ButtonOptions{Label: label, Variant: u.ButtonOutline, Size: "sm", Disabled: pending}).Clicked() {
-				d.applyMcpAuthorization(id, action)
-			}
-		}
-		if !compact && e != nil {
-			actions := []u.ContextMenuAction{}
-			if authenticated {
-				actions = append(actions, u.ContextMenuAction{ID: "start", Label: tr.SettingsMcpReauthorize(), Icon: "Login03Icon"},
-					u.ContextMenuAction{ID: "revoke", Label: tr.SettingsMcpRevoke(), Icon: "Logout03Icon", Destructive: true})
-			}
-			actions = append(actions, u.ContextMenuAction{ID: "export", Label: tr.SettingsMcpExportNative(), Icon: "FileExportIcon"})
-			trigger := d.mcpButton(ctx, tr.SettingsMcpAuthActions(), "MoreHorizontalIcon", u.ButtonGhost, "icon-sm", pending || e.saving, true)
-			switch action := t.ContextMenu(ctx, &e.authMenu, trigger, actions); action {
-			case "start", "revoke":
-				d.applyMcpAuthorization(id, action)
-			case "export":
-				d.exportMcp(e)
+			if t.Button(ctx, u.ButtonOptions{Label: label, Variant: u.ButtonOutline, Disabled: disabled || s.authPending[id]}).Shrink(0).Clicked() {
+				if action == "cancel" {
+					s.oauthPrompt = mcpOAuthPrompt{}
+					d.applyMcpAuthorization(id, action, nil)
+				} else {
+					d.startMcpLogin(id, name, state)
+				}
 			}
 		}
 	})
 }
 
-func (d *desktop) applyMcpAuthorization(id, action string) {
+func (d *desktop) startMcpLogin(id, name, state string) {
+	d.settings.mcp.oauthPrompt = mcpOAuthPrompt{id: id, name: name, initial: state}
+	if !mcpClientNeeded(state) {
+		d.applyMcpAuthorization(id, "start", nil)
+	}
+}
+
+func (d *desktop) applyMcpAuthorization(id, action string, client *c.McpOAuthClient) {
 	s := &d.settings.mcp
 	if s.authPending[id] {
 		return
@@ -95,11 +78,19 @@ func (d *desktop) applyMcpAuthorization(id, action string) {
 	before := s.authStates[id]
 	d.runCloseWork(func() {
 		var result c.McpAuthorizationResult
-		err := d.mcpRequest("authorize", map[string]string{"managedId": id, "action": action}, &result)
+		input := map[string]any{"managedId": id, "action": action}
+		if client != nil {
+			input["oauthClient"] = client
+		}
+		err := d.mcpRequest("authorize", input, &result)
 		mygo.RunOnMain(func() {
 			s.authPending[id] = false
 			if err != nil {
-				s.err = err
+				if client != nil && s.oauthPrompt.id == id {
+					s.oauthPrompt.err = d.mcpErrorLabel(err)
+				} else {
+					s.err = err
+				}
 			} else if s.authStates[id] == before {
 				s.authStates[id] = result.State
 			}
@@ -135,47 +126,6 @@ func (d *desktop) adoptMcp(e *mcpSettingsEditor) {
 	})
 }
 
-func (d *desktop) exportMcp(e *mcpSettingsEditor) {
-	if e.saving || e.edit == nil || e.edit.Config == nil {
-		return
-	}
-	members := slices.Clone(e.edit.Members)
-	config, version := *e.edit.Config, e.version
-	if e.exportRecorded == nil {
-		e.exportRecorded = map[string]bool{}
-	}
-	results := map[string]bool{}
-	for id, recorded := range e.exportRecorded {
-		results[id] = recorded
-	}
-	e.saving, e.err = true, ""
-	d.runCloseWork(func() {
-		errText := ""
-		for _, member := range members {
-			if results[member.ProviderID] {
-				continue
-			}
-			input := map[string]any{"providerInstanceId": member.ProviderID, "name": member.Name, "config": config, "management": "native", "allowExisting": true}
-			var result c.McpInventory
-			if err := d.mcpRequest("add", input, &result); err != nil {
-				errText = d.mcpErrorLabel(err)
-			} else {
-				results[member.ProviderID] = true
-			}
-		}
-		mygo.RunOnMain(func() {
-			if e.version != version {
-				return
-			}
-			e.saving, e.err, e.exportRecorded = false, errText, results
-			if errText == "" {
-				e.notice = d.tr.SettingsMcpExported()
-			}
-			d.window.Invalidate()
-		})
-	})
-}
-
 func (e *mcpSettingsEditor) loadSnapshot(snapshot c.McpEditSnapshot) {
 	e.edit, e.name, e.management, e.pending = &snapshot, snapshot.Name, "native", snapshot.OperationID
 	if snapshot.ManagedID != "" {
@@ -184,25 +134,106 @@ func (e *mcpSettingsEditor) loadSnapshot(snapshot c.McpEditSnapshot) {
 	if snapshot.Config != nil {
 		e.setConfig(*snapshot.Config)
 	}
-	if snapshot.OAuthClient != nil {
-		e.clientID, e.clientSecret, e.scope = snapshot.OAuthClient.ClientID, snapshot.OAuthClient.ClientSecret, snapshot.OAuthClient.Scope
-	}
 }
 
-func (d *desktop) mcpManualClient(ctx *n.Context, e *mcpSettingsEditor) {
-	snapshot := e.edit
-	if snapshot == nil || snapshot.ManagedID == "" || d.mcpAuthState(snapshot.ManagedID, snapshot.AuthState) != "client_required" && snapshot.OAuthClient == nil {
+type mcpOAuthPrompt struct {
+	dialog                                                              u.DialogState
+	id, name, initial, clientID, clientSecret, scope, callbackPort, err string
+	callbackHost                                                        string
+}
+
+func mcpClientNeeded(state string) bool {
+	return state == "client_required" || state == "client_failed" || state == "client_port_unavailable"
+}
+
+func (d *desktop) mcpOAuthDialog(ctx *n.Context) {
+	s, t, tr := &d.settings.mcp, d.theme, d.tr
+	p := &s.oauthPrompt
+	if p.id == "" {
 		return
 	}
-	t, tr := d.theme, d.tr
-	n.Column(ctx).Gap(8).FillWidth().Children(func() {
-		n.Text(ctx, tr.SettingsMcpOauthAdvanced()).FontWeight(500)
-		n.Text(ctx, tr.SettingsMcpOauthClientHint()).FillWidth().TextColor(t.Tokens.Color("muted-foreground"))
-		d.mcpLabeledInput(ctx.Key("client-id"), "Client ID", "", &e.clientID, e.saving)
-		n.Column(ctx.Key("client-secret")).Gap(6).FillWidth().Children(func() {
-			n.Text(ctx, "Client secret").FontWeight(500)
-			t.Input(ctx, &e.clientSecret, u.FieldOptions{Label: "Client secret", Disabled: e.saving}).Password()
+	state := d.mcpAuthState(p.id, p.initial)
+	pending := s.authPending[p.id]
+	if !pending && (state == "authorized" || state == "configured") {
+		*p = mcpOAuthPrompt{}
+		return
+	}
+	open := mcpClientNeeded(state)
+	title := tr.SettingsMcpOauthAdvanced()
+	secretLabel, scopeLabel := tr.SettingsMcpOauthClientSecret(), tr.SettingsMcpOauthScope()
+	hostLabel, portLabel := tr.SettingsMcpOauthCallbackHost(), tr.SettingsMcpOauthCallbackPort()
+	if p.callbackHost == "" {
+		p.callbackHost = "127.0.0.1"
+	}
+	portText := strings.TrimSpace(p.callbackPort)
+	port, portErr := strconv.ParseUint(portText, 10, 16)
+	portValid := portText == "" || portErr == nil && port != 0
+	_, height := ctx.Size()
+	t.DialogContent(ctx.Key("mcp-oauth"), &p.dialog, &open, u.DialogOptions{
+		Title: title, CloseLabel: tr.SettingsMcpCancel(), Width: 480, FlushBody: true, HideCloseButton: pending,
+		AllowDismiss: func(u.DialogDismissReason) bool {
+			if pending {
+				return false
+			}
+			*p = mcpOAuthPrompt{}
+			return true
+		},
+	}, func(panel n.Element) {
+		panel.MaxHeight(height * .85).Children(func() {
+			t.DialogHeader(ctx).Children(func() {
+				t.DialogTitle(ctx, title)
+				t.DialogDescription(ctx, p.name)
+			})
+			t.DialogScrollBody(ctx.Key("mcp-oauth-form"), u.DialogScrollBodyOptions{Unpadded: true}).Children(func() {
+				t.FieldGroup(ctx).Children(func() {
+					d.mcpLabeledInput(ctx.Key("client-id"), "Client ID", "", &p.clientID, pending)
+					t.Field(ctx.Key("client-secret"), u.FieldLayoutOptions{}).Children(func() {
+						t.FieldLabel(ctx, secretLabel, u.LabelOptions{})
+						t.Input(ctx, &p.clientSecret, u.FieldOptions{Label: secretLabel, Disabled: pending}).Password()
+					})
+					d.mcpLabeledInput(ctx.Key("scope"), scopeLabel, "", &p.scope, pending)
+					t.Field(ctx.Key("callback-host"), u.FieldLayoutOptions{}).Children(func() {
+						t.FieldLabel(ctx, hostLabel, u.LabelOptions{})
+						t.Tabs(ctx, &p.callbackHost, []u.TabItem{
+							{Value: "127.0.0.1", Label: "127.0.0.1"},
+							{Value: "localhost", Label: "localhost"},
+						}, u.TabsOptions{Label: hostLabel, Disabled: pending})
+					})
+					t.Field(ctx.Key("callback-port"), u.FieldLayoutOptions{}).Children(func() {
+						t.FieldLabel(ctx, portLabel, u.LabelOptions{})
+						input := t.Input(ctx, &p.callbackPort, u.FieldOptions{
+							Label: portLabel, Placeholder: tr.SettingsMcpOauthCallbackAutomatic(), Disabled: pending, Invalid: !portValid,
+						})
+						switch {
+						case !portValid:
+							input.DescribedBy(t.FieldError(ctx, tr.SettingsMcpOauthCallbackInvalidPort()))
+						case port == 0:
+							input.DescribedBy(t.FieldDescription(ctx, tr.SettingsMcpOauthCallbackDynamic("http://"+p.callbackHost+"/callback")).Selectable())
+						default:
+							address := "http://" + net.JoinHostPort(p.callbackHost, strconv.FormatUint(port, 10)) + "/callback"
+							input.DescribedBy(t.FieldDescription(ctx, tr.SettingsMcpOauthCallbackFixed(address)).Selectable())
+						}
+					})
+					if p.err != "" {
+						t.FieldError(ctx, p.err)
+					} else if state == "client_port_unavailable" {
+						t.FieldError(ctx, tr.SettingsMcpOauthCallbackPortUnavailable())
+					} else if state == "client_failed" {
+						t.FieldError(ctx, tr.SettingsMcpAuthStatesFailed())
+					}
+				})
+			})
+			t.DialogFooter(ctx).Children(func() {
+				if t.Button(ctx, u.ButtonOptions{Label: tr.SettingsMcpCancel(), Variant: u.ButtonGhost, Disabled: pending}).Clicked() {
+					*p = mcpOAuthPrompt{}
+				}
+				if t.Button(ctx, u.ButtonOptions{Label: tr.SettingsMcpAuthorize(), Disabled: pending || !portValid || strings.TrimSpace(p.clientID) == ""}).Clicked() {
+					d.applyMcpAuthorization(p.id, "start", &c.McpOAuthClient{
+						ClientID: p.clientID, ClientSecret: p.clientSecret, Scope: p.scope, CallbackHost: p.callbackHost, CallbackPort: int(port),
+					})
+					p.clientSecret, p.err = "", ""
+				}
+			})
 		})
-		d.mcpLabeledInput(ctx.Key("scope"), "Scope", "", &e.scope, e.saving)
 	})
 }

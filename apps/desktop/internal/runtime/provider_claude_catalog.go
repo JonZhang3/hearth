@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 
@@ -71,17 +72,30 @@ func readClaudeInitialization(parent context.Context, config c.ProviderInstanceC
 }
 
 func readClaudeControl(parent context.Context, config c.ProviderInstanceConfig, options providers.ProbeCommandOptions, subtype string, result any) error {
+	return withClaudeControls(parent, config, options, "user,project,local", func(request func(string, any) error) error {
+		if subtype != "initialize" {
+			if err := request("initialize", nil); err != nil {
+				return err
+			}
+		}
+		return request(subtype, result)
+	})
+}
+
+func withClaudeControls(parent context.Context, config c.ProviderInstanceConfig, options providers.ProbeCommandOptions, settingsSources string, run func(func(string, any) error) error) error {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
-	args := []string{"--output-format", "stream-json", "--verbose", "--input-format", "stream-json", "--no-session-persistence", "--setting-sources", "user,project,local", "--allowedTools", ""}
+	args := []string{"--output-format", "stream-json", "--verbose", "--input-format", "stream-json", "--no-session-persistence", "--setting-sources", settingsSources, "--allowedTools", ""}
 	cmd, in, out, err := startCatalogCommand(ctx, config.BinaryPath, append(args, config.LaunchArgs...), options)
 	if err != nil {
 		return err
 	}
 	defer func() { cancel(); _ = in.Close(); _ = cmd.Wait() }()
 	encoder := json.NewEncoder(in)
+	sequence := 0
 	request := func(kind string, dest any) error {
-		id := "hearth-provider-" + kind
+		sequence++
+		id := fmt.Sprintf("hearth-provider-%s-%d", kind, sequence)
 		if err := encoder.Encode(map[string]any{"type": "control_request", "request_id": id, "request": map[string]string{"subtype": kind}}); err != nil {
 			return err
 		}
@@ -113,12 +127,7 @@ func readClaudeControl(parent context.Context, config c.ProviderInstanceConfig, 
 		}
 		return errors.New("Claude closed its metadata stream")
 	}
-	if subtype != "initialize" {
-		if err := request("initialize", nil); err != nil {
-			return err
-		}
-	}
-	return request(subtype, result)
+	return run(request)
 }
 
 func claudeCatalogAuth(accounts ...claudeCatalogAccount) c.ProviderAuth {

@@ -124,6 +124,9 @@ func OpenSQLiteStorage(path string) (_ *SQLiteStorage, openErr error) {
 		_, err = s.conn.ExecContext(ctx, sideReferenceSchema())
 	}
 	if err == nil {
+		_, err = s.conn.ExecContext(ctx, "CREATE TABLE IF NOT EXISTS mcp_oauth_credentials (id TEXT PRIMARY KEY, encrypted TEXT NOT NULL)")
+	}
+	if err == nil {
 		// Earlier user forks of managed threads inherited their source's owner.
 		_, err = s.conn.ExecContext(ctx, `UPDATE chat_threads SET snapshot_json=json_set(snapshot_json,'$.createdBy','user')
 			WHERE json_extract(snapshot_json,'$.createdBy')='agent' AND length(json_extract(snapshot_json,'$.branchRequestKey'))>0`)

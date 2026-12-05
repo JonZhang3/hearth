@@ -2,12 +2,14 @@ package runtime
 
 import (
 	"encoding/json"
-	"golang.org/x/net/http/httpguts"
+	"maps"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 
 	c "github.com/JonZhang3/hearth/internal/contracts"
+	"golang.org/x/net/http/httpguts"
 )
 
 var mcpNamePattern = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_-]{0,127}$`)
@@ -55,13 +57,14 @@ func decodeMcpConfig(raw json.RawMessage, kind string) (c.McpConfig, error) {
 				}
 				(*config.EnvVars)[index], seen[name] = name, true
 			}
+			slices.Sort(*config.EnvVars)
 		}
 		for key, value := range config.Env {
 			if key == "" || strings.ContainsAny(key, "=\x00") || strings.ContainsRune(value, 0) {
 				return config, bad
 			}
 		}
-		if kind != "" && kind != "codex" && (config.EnvVars != nil || config.Cwd != "" && kind != "pi") {
+		if config.Cwd != "" && kind != "" && !c.McpSupportsWorkingDirectory(kind, nil) {
 			return config, mcpError("MCP_FIELDS_UNSUPPORTED")
 		}
 		if config.Args == nil {
@@ -81,9 +84,14 @@ func decodeMcpConfig(raw json.RawMessage, kind string) (c.McpConfig, error) {
 			if !mcpEnvPattern.MatchString(config.Bearer) {
 				return config, bad
 			}
-			seen["authorization"] = true
+			if kind != "" {
+				seen["authorization"] = true
+			}
 		}
 		for _, refs := range []bool{false, true} {
+			if kind == "" {
+				clear(seen)
+			}
 			values := config.Headers
 			if refs {
 				values = config.EnvHeads
@@ -114,14 +122,36 @@ func decodeMcpConfig(raw json.RawMessage, kind string) (c.McpConfig, error) {
 	return config, nil
 }
 
+func nativeMcpVariableReference(name, kind string) string {
+	if kind == "opencode" {
+		return "{env:" + name + "}"
+	}
+	return "${" + name + "}"
+}
+
 func nativeMcpEntry(config c.McpConfig, kind string) map[string]any {
 	entry := map[string]any{}
 	if config.Type == "stdio" {
+		env := config.Env
+		if config.EnvVars != nil && len(*config.EnvVars) > 0 {
+			if kind == "codex" {
+				entry["env_vars"] = *config.EnvVars
+			} else {
+				env = make(map[string]string, len(config.Env)+len(*config.EnvVars))
+				maps.Copy(env, config.Env)
+				for _, name := range *config.EnvVars {
+					env[name] = nativeMcpVariableReference(name, kind)
+				}
+			}
+		}
 		if kind == "opencode" {
 			entry["type"] = "local"
 			entry["command"] = append([]string{config.Command}, config.Args...)
-			if len(config.Env) > 0 {
-				entry["environment"] = config.Env
+			if len(env) > 0 {
+				entry["environment"] = env
+			}
+			if config.Cwd != "" {
+				entry["cwd"] = config.Cwd
 			}
 			return entry
 		}
@@ -129,11 +159,8 @@ func nativeMcpEntry(config c.McpConfig, kind string) map[string]any {
 			entry["type"] = "stdio"
 		}
 		entry["command"], entry["args"] = config.Command, config.Args
-		if len(config.Env) > 0 {
-			entry["env"] = config.Env
-		}
-		if config.EnvVars != nil && len(*config.EnvVars) > 0 {
-			entry["env_vars"] = *config.EnvVars
+		if len(env) > 0 {
+			entry["env"] = env
 		}
 		if config.Cwd != "" {
 			entry["cwd"] = config.Cwd
@@ -161,17 +188,11 @@ func nativeMcpEntry(config c.McpConfig, kind string) map[string]any {
 	for name, value := range config.Headers {
 		headers[name] = value
 	}
-	ref := func(name string) string {
-		if kind == "opencode" {
-			return "{env:" + name + "}"
-		}
-		return "${" + name + "}"
-	}
 	for name, value := range config.EnvHeads {
-		headers[name] = ref(value)
+		headers[name] = nativeMcpVariableReference(value, kind)
 	}
 	if config.Bearer != "" {
-		headers["Authorization"] = "Bearer " + ref(config.Bearer)
+		headers["Authorization"] = "Bearer " + nativeMcpVariableReference(config.Bearer, kind)
 	}
 	if len(headers) > 0 {
 		entry["headers"] = headers
@@ -221,6 +242,9 @@ func mcpPortableEntry(raw json.RawMessage, kind string) (*c.McpConfig, string) {
 			if entry["environment"] != nil {
 				fields["env"] = entry["environment"]
 			}
+			if entry["cwd"] != nil {
+				fields["cwd"] = entry["cwd"]
+			}
 		} else {
 			for _, name := range []string{"command", "args", "env", "cwd"} {
 				if entry[name] != nil {
@@ -239,6 +263,12 @@ func mcpPortableEntry(raw json.RawMessage, kind string) (*c.McpConfig, string) {
 	value, err := decodeMcpConfig(data, kind)
 	if err != nil {
 		return nil, typ
+	}
+	if typ == "stdio" && kind != "codex" {
+		c.PromoteMcpEnvVars(&value, kind)
+		if value.EnvVars != nil {
+			slices.Sort(*value.EnvVars)
+		}
 	}
 	c.PromoteMcpHeaders(&value, headers, kind)
 	if len(headers) > 0 {

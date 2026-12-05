@@ -451,7 +451,14 @@ func TestOpenCodeWorktreeManagedAliasConflict(t *testing.T) {
 	home := t.TempDir()
 	cfg := c.ProviderInstanceConfig{InstanceID: "opencode", Kind: "opencode", BinaryPath: binary, Enabled: true, DisplayName: "OpenCode"}
 	mcp := mcpFixture(t, home, cfg)
-	mcp.managed["fixture"] = mcpManagedRecord{ID: "fixture", Name: "fixture", Revision: "one", Providers: map[string]bool{"opencode": false}, Verified: true, Config: c.McpConfig{Type: "http", URL: "http://127.0.0.1:1/managed"}}
+	managed := `[mcp.servers.fixture]
+name = "fixture"
+url = "http://127.0.0.1:1/managed"
+providers = { opencode = false }
+`
+	if err := os.WriteFile(mcp.configPath, []byte(managed), 0600); err != nil {
+		t.Fatal(err)
+	}
 	service := &ChatService{mcp: mcp, resources: NewWorktreeResources()}
 	defer service.openCodeHosts.stop("")
 	env := map[string]string{"HOME": home, "PATH": os.Getenv("PATH"), "XDG_DATA_HOME": filepath.Join(home, "data"), "XDG_CONFIG_HOME": filepath.Join(home, "config"), "XDG_CACHE_HOME": filepath.Join(home, "cache"), "OPENCODE_DISABLE_MODELS_FETCH": "1", "OPENCODE_DISABLE_AUTOUPDATE": "1"}

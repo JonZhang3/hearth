@@ -4414,6 +4414,9 @@ func (t Translator) SettingsMcpAddDescription(provider string) string {
 func (t Translator) SettingsMcpAddEntry() string {
 	return catalog.Format(t.Locale, "settings.mcp.addEntry", map[string]any{})
 }
+func (t Translator) SettingsMcpAddEnvironmentVariable() string {
+	return catalog.Format(t.Locale, "settings.mcp.addEnvironmentVariable", map[string]any{})
+}
 func (t Translator) SettingsMcpAddMethod() string {
 	return catalog.Format(t.Locale, "settings.mcp.addMethod", map[string]any{})
 }
@@ -4431,9 +4434,6 @@ func (t Translator) SettingsMcpArgs() string {
 }
 func (t Translator) SettingsMcpArgument(index string) string {
 	return catalog.Format(t.Locale, "settings.mcp.argument", map[string]any{"index": index})
-}
-func (t Translator) SettingsMcpAuthActions() string {
-	return catalog.Format(t.Locale, "settings.mcp.authActions", map[string]any{})
 }
 func (t Translator) SettingsMcpAuthNeeded(name string) string {
 	return catalog.Format(t.Locale, "settings.mcp.authNeeded", map[string]any{"name": name})
@@ -4462,9 +4462,6 @@ func (t Translator) SettingsMcpAuthStatesUnauthorized() string {
 func (t Translator) SettingsMcpAuthorize() string {
 	return catalog.Format(t.Locale, "settings.mcp.authorize", map[string]any{})
 }
-func (t Translator) SettingsMcpBearerHint() string {
-	return catalog.Format(t.Locale, "settings.mcp.bearerHint", map[string]any{})
-}
 func (t Translator) SettingsMcpBearerTokenEnvVar() string {
 	return catalog.Format(t.Locale, "settings.mcp.bearerTokenEnvVar", map[string]any{})
 }
@@ -4473,6 +4470,15 @@ func (t Translator) SettingsMcpCancel() string {
 }
 func (t Translator) SettingsMcpCancelAuth() string {
 	return catalog.Format(t.Locale, "settings.mcp.cancelAuth", map[string]any{})
+}
+func (t Translator) SettingsMcpClaudeAccountManage() string {
+	return catalog.Format(t.Locale, "settings.mcp.claudeAccountManage", map[string]any{})
+}
+func (t Translator) SettingsMcpClaudeAccountSource() string {
+	return catalog.Format(t.Locale, "settings.mcp.claudeAccountSource", map[string]any{})
+}
+func (t Translator) SettingsMcpClaudeAccountUnavailable() string {
+	return catalog.Format(t.Locale, "settings.mcp.claudeAccountUnavailable", map[string]any{})
 }
 func (t Translator) SettingsMcpClaudeToggleUnavailable() string {
 	return catalog.Format(t.Locale, "settings.mcp.claudeToggleUnavailable", map[string]any{})
@@ -4492,8 +4498,8 @@ func (t Translator) SettingsMcpCount(count int) string {
 func (t Translator) SettingsMcpCwd() string {
 	return catalog.Format(t.Locale, "settings.mcp.cwd", map[string]any{})
 }
-func (t Translator) SettingsMcpCwdHint() string {
-	return catalog.Format(t.Locale, "settings.mcp.cwdHint", map[string]any{})
+func (t Translator) SettingsMcpCwdMixed() string {
+	return catalog.Format(t.Locale, "settings.mcp.cwdMixed", map[string]any{})
 }
 func (t Translator) SettingsMcpDescription() string {
 	return catalog.Format(t.Locale, "settings.mcp.description", map[string]any{})
@@ -4530,9 +4536,6 @@ func (t Translator) SettingsMcpEnvHeadersHint() string {
 }
 func (t Translator) SettingsMcpEnvVars() string {
 	return catalog.Format(t.Locale, "settings.mcp.envVars", map[string]any{})
-}
-func (t Translator) SettingsMcpEnvVarsHint() string {
-	return catalog.Format(t.Locale, "settings.mcp.envVarsHint", map[string]any{})
 }
 func (t Translator) SettingsMcpErrorsMCPASSOCIATIONFAILED() string {
 	return catalog.Format(t.Locale, "settings.mcp.errors.MCP_ASSOCIATION_FAILED", map[string]any{})
@@ -4591,12 +4594,6 @@ func (t Translator) SettingsMcpErrorsMCPSECURESTORAGEUNAVAILABLE() string {
 func (t Translator) SettingsMcpErrorsMCPTRANSPORTIMMUTABLE() string {
 	return catalog.Format(t.Locale, "settings.mcp.errors.MCP_TRANSPORT_IMMUTABLE", map[string]any{})
 }
-func (t Translator) SettingsMcpExportNative() string {
-	return catalog.Format(t.Locale, "settings.mcp.exportNative", map[string]any{})
-}
-func (t Translator) SettingsMcpExported() string {
-	return catalog.Format(t.Locale, "settings.mcp.exported", map[string]any{})
-}
 func (t Translator) SettingsMcpExternalUnavailable() string {
 	return catalog.Format(t.Locale, "settings.mcp.externalUnavailable", map[string]any{})
 }
@@ -4624,35 +4621,20 @@ func (t Translator) SettingsMcpLoading() string {
 func (t Translator) SettingsMcpManaged() string {
 	return catalog.Format(t.Locale, "settings.mcp.managed", map[string]any{})
 }
-func (t Translator) SettingsMcpManagedDescription() string {
-	return catalog.Format(t.Locale, "settings.mcp.managedDescription", map[string]any{})
-}
-func (t Translator) SettingsMcpManagedHint() string {
-	return catalog.Format(t.Locale, "settings.mcp.managedHint", map[string]any{})
-}
 func (t Translator) SettingsMcpManagement() string {
 	return catalog.Format(t.Locale, "settings.mcp.management", map[string]any{})
-}
-func (t Translator) SettingsMcpMultiDescription() string {
-	return catalog.Format(t.Locale, "settings.mcp.multiDescription", map[string]any{})
 }
 func (t Translator) SettingsMcpName() string {
 	return catalog.Format(t.Locale, "settings.mcp.name", map[string]any{})
 }
-func (t Translator) SettingsMcpNameHint() string {
-	return catalog.Format(t.Locale, "settings.mcp.nameHint", map[string]any{})
-}
 func (t Translator) SettingsMcpNative() string {
 	return catalog.Format(t.Locale, "settings.mcp.native", map[string]any{})
 }
-func (t Translator) SettingsMcpNativeEditHint() string {
-	return catalog.Format(t.Locale, "settings.mcp.nativeEditHint", map[string]any{})
-}
-func (t Translator) SettingsMcpNativeHint() string {
-	return catalog.Format(t.Locale, "settings.mcp.nativeHint", map[string]any{})
-}
 func (t Translator) SettingsMcpNextSession() string {
 	return catalog.Format(t.Locale, "settings.mcp.nextSession", map[string]any{})
+}
+func (t Translator) SettingsMcpNextTurn() string {
+	return catalog.Format(t.Locale, "settings.mcp.nextTurn", map[string]any{})
 }
 func (t Translator) SettingsMcpNoProviders() string {
 	return catalog.Format(t.Locale, "settings.mcp.noProviders", map[string]any{})
@@ -4663,20 +4645,44 @@ func (t Translator) SettingsMcpNoResults() string {
 func (t Translator) SettingsMcpOauthAdvanced() string {
 	return catalog.Format(t.Locale, "settings.mcp.oauthAdvanced", map[string]any{})
 }
-func (t Translator) SettingsMcpOauthClientHint() string {
-	return catalog.Format(t.Locale, "settings.mcp.oauthClientHint", map[string]any{})
+func (t Translator) SettingsMcpOauthCallbackAutomatic() string {
+	return catalog.Format(t.Locale, "settings.mcp.oauthCallbackAutomatic", map[string]any{})
+}
+func (t Translator) SettingsMcpOauthCallbackDynamic(address string) string {
+	return catalog.Format(t.Locale, "settings.mcp.oauthCallbackDynamic", map[string]any{"address": address})
+}
+func (t Translator) SettingsMcpOauthCallbackFixed(address string) string {
+	return catalog.Format(t.Locale, "settings.mcp.oauthCallbackFixed", map[string]any{"address": address})
+}
+func (t Translator) SettingsMcpOauthCallbackHost() string {
+	return catalog.Format(t.Locale, "settings.mcp.oauthCallbackHost", map[string]any{})
+}
+func (t Translator) SettingsMcpOauthCallbackInvalidPort() string {
+	return catalog.Format(t.Locale, "settings.mcp.oauthCallbackInvalidPort", map[string]any{})
+}
+func (t Translator) SettingsMcpOauthCallbackPort() string {
+	return catalog.Format(t.Locale, "settings.mcp.oauthCallbackPort", map[string]any{})
+}
+func (t Translator) SettingsMcpOauthCallbackPortUnavailable() string {
+	return catalog.Format(t.Locale, "settings.mcp.oauthCallbackPortUnavailable", map[string]any{})
+}
+func (t Translator) SettingsMcpOauthClientSecret() string {
+	return catalog.Format(t.Locale, "settings.mcp.oauthClientSecret", map[string]any{})
+}
+func (t Translator) SettingsMcpOauthScope() string {
+	return catalog.Format(t.Locale, "settings.mcp.oauthScope", map[string]any{})
 }
 func (t Translator) SettingsMcpOpenSettings() string {
 	return catalog.Format(t.Locale, "settings.mcp.openSettings", map[string]any{})
+}
+func (t Translator) SettingsMcpPlaintextHeaders() string {
+	return catalog.Format(t.Locale, "settings.mcp.plaintextHeaders", map[string]any{})
 }
 func (t Translator) SettingsMcpProvider() string {
 	return catalog.Format(t.Locale, "settings.mcp.provider", map[string]any{})
 }
 func (t Translator) SettingsMcpReadOnly() string {
 	return catalog.Format(t.Locale, "settings.mcp.readOnly", map[string]any{})
-}
-func (t Translator) SettingsMcpReauthorize() string {
-	return catalog.Format(t.Locale, "settings.mcp.reauthorize", map[string]any{})
 }
 func (t Translator) SettingsMcpRefresh() string {
 	return catalog.Format(t.Locale, "settings.mcp.refresh", map[string]any{})
@@ -4698,9 +4704,6 @@ func (t Translator) SettingsMcpRetryFailed() string {
 }
 func (t Translator) SettingsMcpRetryRemove() string {
 	return catalog.Format(t.Locale, "settings.mcp.retryRemove", map[string]any{})
-}
-func (t Translator) SettingsMcpRevoke() string {
-	return catalog.Format(t.Locale, "settings.mcp.revoke", map[string]any{})
 }
 func (t Translator) SettingsMcpSave() string {
 	return catalog.Format(t.Locale, "settings.mcp.save", map[string]any{})
@@ -4732,9 +4735,6 @@ func (t Translator) SettingsMcpTarget() string {
 func (t Translator) SettingsMcpTransport() string {
 	return catalog.Format(t.Locale, "settings.mcp.transport", map[string]any{})
 }
-func (t Translator) SettingsMcpTypeHint() string {
-	return catalog.Format(t.Locale, "settings.mcp.typeHint", map[string]any{})
-}
 func (t Translator) SettingsMcpUnrecorded() string {
 	return catalog.Format(t.Locale, "settings.mcp.unrecorded", map[string]any{})
 }
@@ -4743,6 +4743,9 @@ func (t Translator) SettingsMcpUpdateTitle(name string) string {
 }
 func (t Translator) SettingsMcpValue() string {
 	return catalog.Format(t.Locale, "settings.mcp.value", map[string]any{})
+}
+func (t Translator) SettingsMcpVariableName() string {
+	return catalog.Format(t.Locale, "settings.mcp.variableName", map[string]any{})
 }
 func (t Translator) SettingsNotificationsAlways() string {
 	return catalog.Format(t.Locale, "settings.notifications.always", map[string]any{})

@@ -64,6 +64,16 @@ func (d *desktop) applyProviderAccount(state *c.ProviderAccountState) {
 	} else {
 		view.values[index] = *state
 	}
+	if state.Provider == "claude" {
+		mcp := &d.settings.mcp
+		if inventory, ok := mcp.inventory[state.ProviderInstanceID]; ok {
+			inventory.AccountConnectors = nil
+			inventory.AccountConnectorsUnavailable = false
+			mcp.inventory[state.ProviderInstanceID] = inventory
+		}
+		mcp.inventoryRevision++
+		mcp.dirty = true
+	}
 	for _, chat := range d.chat.views {
 		chat.configuration.accountLoaded = time.Time{}
 		chat.invalidateSessionAccess()

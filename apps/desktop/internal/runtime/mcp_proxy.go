@@ -16,6 +16,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	c "github.com/JonZhang3/hearth/internal/contracts"
 )
 
 const mcpFrameLimit = 8 << 20
@@ -37,6 +39,7 @@ type mcpProxy struct {
 type mcpProxyBinding struct {
 	record                    mcpManagedRecord
 	provider, session, secret string
+	scope                     mcpLaunchScope
 	enabled                   bool
 	env                       map[string]string
 	ctx                       context.Context
@@ -68,7 +71,7 @@ func newMcpProxy(owner *McpSettings) (*mcpProxy, error) {
 	return proxy, nil
 }
 
-func (p *mcpProxy) add(session, provider string, records []mcpManagedRecord, env map[string]string) (map[string]mcpSessionBinding, error) {
+func (p *mcpProxy) add(session, provider string, scope mcpLaunchScope, records []mcpManagedRecord, env map[string]string) (map[string]mcpSessionBinding, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	sessions := map[string]bool{}
@@ -82,9 +85,9 @@ func (p *mcpProxy) add(session, provider string, records []mcpManagedRecord, env
 	for _, record := range records {
 		id, secret := rand.Text(), rand.Text()
 		ctx, cancel := context.WithCancel(context.Background())
-		p.routes[id] = &mcpProxyBinding{record: record, provider: provider, session: session, secret: secret, enabled: record.Providers[provider],
+		p.routes[id] = &mcpProxyBinding{record: record, provider: provider, session: session, secret: secret, scope: scope, enabled: record.Providers[provider],
 			env: maps.Clone(env), ctx: ctx, cancel: cancel, upstreamSessions: map[string]bool{}}
-		bindings[record.Name] = mcpSessionBinding{name: record.Name, address: "http://" + p.host + "/mcp/" + id, secret: secret}
+		bindings[record.Name] = mcpSessionBinding{name: record.providerName(), address: "http://" + p.host + "/mcp/" + id, secret: secret}
 	}
 	return bindings, nil
 }
@@ -154,14 +157,14 @@ func mcpUpstreamHeaders(req *http.Request, binding *mcpProxyBinding) error {
 	for name, key := range config.EnvHeads {
 		value, ok := binding.env[key]
 		if !ok {
-			return mcpError("MCP_ENV_MISSING")
+			return &c.RuntimeError{Code: "MCP_ENV_MISSING", Message: "Missing environment variable " + key}
 		}
 		req.Header.Set(name, value)
 	}
 	if key := config.Bearer; key != "" {
 		value, ok := binding.env[key]
 		if !ok {
-			return mcpError("MCP_ENV_MISSING")
+			return &c.RuntimeError{Code: "MCP_ENV_MISSING", Message: "Missing environment variable " + key}
 		}
 		req.Header.Set("Authorization", "Bearer "+value)
 	}
@@ -202,7 +205,7 @@ func (p *mcpProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	var body []byte
 	releaseBuffer := func() {}
-	var initialize bool
+	var initialize, toolCall bool
 	kind := "ordinary"
 	switch r.Method {
 	case http.MethodGet:
@@ -247,6 +250,7 @@ func (p *mcpProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		if json.Unmarshal(body, &message) == nil {
 			initialize = message.Method == "initialize"
+			toolCall = message.Method == "tools/call"
 			if strings.HasPrefix(message.Method, "notifications/") || message.Method == "" && message.ID != nil && (message.Result != nil || message.Error != nil) {
 				kind = "control"
 			}
@@ -274,17 +278,22 @@ func (p *mcpProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		defer func() { _ = upstream.Body.Close() }()
 	}
 	if err = mcpUpstreamHeaders(upstream, binding); err != nil {
-		w.WriteHeader(http.StatusBadGateway)
+		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
 	}
-	if upstream.Header.Get("Authorization") == "" {
-		token, err := p.owner.managedMcpToken(ctx, binding.record, binding.provider)
+	var oauthToken string
+	_, explicitAuthorization := upstream.Header["Authorization"]
+	if !explicitAuthorization {
+		oauthToken, err = p.owner.managedMcpToken(ctx, binding.record, binding.provider)
 		if err != nil {
+			if mcpErrorCode(err) == "MCP_AUTH_REQUIRED" {
+				p.owner.notifyExpiredMcpAuthorization(binding)
+			}
 			http.Error(w, "MCP_AUTH_REQUIRED", http.StatusForbidden)
 			return
 		}
-		if token != "" {
-			upstream.Header.Set("Authorization", "Bearer "+token)
+		if oauthToken != "" {
+			upstream.Header.Set("Authorization", "Bearer "+oauthToken)
 		}
 	}
 	// Let net/http decompress using its built-in gzip decoder. Tool POST bodies
@@ -306,7 +315,12 @@ func (p *mcpProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if response.StatusCode == http.StatusUnauthorized || response.StatusCode == http.StatusForbidden {
-		p.owner.updateMcpConnection(binding.record, "required")
+		var challenge *mcpOAuthChallenge
+		if (initialize || toolCall) && !explicitAuthorization {
+			challenge = mcpResponseOAuthChallenge(response)
+		}
+		connectable := !explicitAuthorization && (response.StatusCode == http.StatusUnauthorized || challenge != nil)
+		p.owner.requireMcpAuthorization(binding, oauthToken, explicitAuthorization, challenge, connectable)
 		http.Error(w, "MCP_AUTH_REQUIRED", http.StatusForbidden)
 		return
 	}
@@ -329,7 +343,7 @@ func (p *mcpProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if initialize {
-			p.owner.updateMcpConnection(binding.record, "configured")
+			p.owner.markMcpConfigured(binding.record)
 		}
 	}
 	if response.ContentLength > mcpFrameLimit && !strings.HasPrefix(response.Header.Get("Content-Type"), "text/event-stream") {
@@ -493,30 +507,72 @@ func copyMcpEvents(w io.Writer, controller *http.ResponseController, source io.R
 	}
 }
 
-func (s *McpSettings) updateMcpConnection(record mcpManagedRecord, state string) {
+func (s *McpSettings) requireMcpAuthorization(binding *mcpProxyBinding, oauthToken string, explicitAuthorization bool, challenge *mcpOAuthChallenge, connectable bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	record := binding.record
+	current, ok := s.managed[record.ID]
+	if !ok || !current.Providers[binding.provider] || !mcpConnectionMatches(current, record) {
+		return
+	}
+	// A response to a request sent before sign-in or token refresh must
+	// not put the new authorization back into a required state.
+	if !explicitAuthorization && current.OAuth != nil && current.OAuth.Token != nil && current.OAuth.Token.AccessToken != oauthToken {
+		return
+	}
+	if challenge != nil {
+		current.OAuthChallenge = challenge
+		s.managed[record.ID] = current
+	}
+	state := s.authStates[record.ID]
+	if state != "required" && !mcpOAuthClientNeeded(state) && s.authJobs[record.ID].id == "" {
+		s.authStates[record.ID] = "required"
+		s.emitMcpState(current)
+	}
+	if connectable {
+		s.notifyChatMcpAuthorization(binding, current)
+	}
+}
+
+func (s *McpSettings) notifyExpiredMcpAuthorization(binding *mcpProxyBinding) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	current, ok := s.managed[binding.record.ID]
+	if ok && current.Providers[binding.provider] && mcpConnectionMatches(current, binding.record) &&
+		s.authStates[current.ID] == "required" {
+		s.notifyChatMcpAuthorization(binding, current)
+	}
+}
+
+func (s *McpSettings) notifyChatMcpAuthorization(binding *mcpProxyBinding, current mcpManagedRecord) {
+	if binding.scope == (mcpLaunchScope{}) || s.authChanged == nil {
+		return
+	}
+	state := c.McpAuthorizationResult{ThreadID: binding.scope.threadID, ManagedID: current.ID, Name: current.Name, State: "required"}
+	if binding.scope.sharedProvider {
+		state.ProviderInstanceID = binding.provider
+	}
+	s.authChanged(state)
+}
+
+func (s *McpSettings) markMcpConfigured(record mcpManagedRecord) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	current, ok := s.managed[record.ID]
-	if !ok || !mcpConnectionMatches(current, record) || s.authJobs[record.ID].id != "" {
+	if !ok || !mcpConnectionMatches(current, record) || s.authJobs[record.ID].id != "" ||
+		current.OAuthChallenge != nil || mcpOAuthClientNeeded(s.authStates[record.ID]) || current.OAuth != nil || current.Verified {
 		return
 	}
-	if state == "configured" {
-		if current.OAuth != nil || current.Verified {
-			return
-		}
-		current.Verified = true
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		err := s.saveManaged(ctx, current)
-		cancel()
-		if err != nil {
-			return
-		}
-	}
-	if s.authStates[record.ID] == state {
+	current.Verified = true
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := s.saveManagedAuth(ctx, current); err != nil {
 		return
 	}
-	s.authStates[record.ID] = state
-	s.emitMcpState(current)
+	if s.authStates[record.ID] != "configured" {
+		s.authStates[record.ID] = "configured"
+		s.emitMcpState(current)
+	}
 }
 
 func mcpAddressUsable(value string) bool {

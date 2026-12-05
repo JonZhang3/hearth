@@ -987,7 +987,8 @@ done
 		}
 	}
 	signIn("first", "token-1")
-	service := &ChatService{resources: NewWorktreeResources()}
+	mcp := mcpFixture(t, root)
+	service := &ChatService{resources: NewWorktreeResources(), mcp: mcp}
 	t.Cleanup(service.shutdownCodexHosts)
 	config := c.ProviderInstanceConfig{InstanceID: "codex", Kind: "codex", Enabled: true, BinaryPath: binary}
 	launch := codexHostLaunch{config: config, usageConfig: config, env: map[string]string{"CODEX_HOME": codexHome, "PATH": os.Getenv("PATH")}, home: root}
@@ -1047,7 +1048,32 @@ done
 	case <-time.After(5 * time.Second):
 		t.Fatal("the retired app-server kept running")
 	}
+	// A manual config edit follows the same drain path as an account change.
+	// An active turn still holds its host while the next acquisition waits.
+	raw := []byte("[mcp.servers.docs]\nname = \"docs\"\nurl = \"https://example.invalid/mcp\"\nproviders = { codex = true }\n")
+	if err := os.WriteFile(mcp.configPath, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		host, err := service.acquireCodexHost(ctx, launch)
+		if err != nil {
+			t.Error(err)
+		}
+		next <- host
+	}()
+	select {
+	case <-next:
+		t.Fatal("a hand-edited MCP config took effect before the running turn released its host")
+	case <-fresh.host.Done():
+		t.Fatal("a hand-edited MCP config stopped the running turn")
+	case <-time.After(300 * time.Millisecond):
+	}
 	fresh.release()
+	withMcp := <-next
+	if withMcp == nil || withMcp == fresh {
+		t.Fatal("the next turn reused an app-server with the old MCP configuration")
+	}
+	withMcp.release()
 }
 
 // An app-server serving many Chats unloads the threads they stopped using.

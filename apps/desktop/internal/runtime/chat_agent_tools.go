@@ -80,7 +80,7 @@ func (s *ChatService) prepareAgentLaunch(ctx context.Context, cfg c.ProviderInst
 	if side && cfg.Kind == "claude" {
 		launch.arguments = nil // Only the isolated reader MCP server may be loaded.
 	} else if cfg.Kind != "opencode" || cfg.ServerURL != nil {
-		launch, err = s.mcp.prepareLaunch(ctx, cfg, cwd, env, args)
+		launch, err = s.mcp.prepareLaunchScoped(ctx, cfg, cwd, env, args, nil, mcpLaunchScope{threadID: thread.ID})
 		if err != nil {
 			return launch, err
 		}
@@ -181,7 +181,7 @@ func (s *ChatService) prepareAgentLaunch(ctx context.Context, cfg c.ProviderInst
 		if launch.expected == nil {
 			launch.expected = map[string]mcpLaunchEndpoint{}
 		}
-		launch.expected[name] = mcpLaunchEndpoint{address: url, enabled: true, browserTools: browserTools}
+		launch.expected[name] = mcpLaunchEndpoint{address: url, enabled: true, builtIn: true, browserTools: browserTools}
 	case "claude":
 		// A resumed side chat remembers tool names across process launches.
 		if side {

@@ -358,6 +358,7 @@ func (d *desktop) sideChatConversation(ctx *n.Context, tab *c.SideChatTab) {
 						d.chatWriterNotice(ctx.Key("writer-notice"), view)
 						return
 					}
+					d.chatMcpAuthNotices(ctx.Key("mcp-auth"), view.snapshot.Thread)
 					d.chatComposerSurface(ctx.Key("chat-composer"), view, focused || view.focusComposer)
 				})
 			})

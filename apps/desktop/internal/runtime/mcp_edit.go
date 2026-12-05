@@ -5,7 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"path/filepath"
+	"os"
 	"time"
 
 	c "github.com/JonZhang3/hearth/internal/contracts"
@@ -13,9 +13,11 @@ import (
 )
 
 type mcpOperation struct {
-	ID      string            `json:"id"`
-	Group   string            `json:"groupId,omitempty"`
-	Remove  bool              `json:"remove,omitempty"`
+	ID     string `json:"id"`
+	Group  string `json:"groupId,omitempty"`
+	Remove bool   `json:"remove,omitempty"`
+	// A nil directory preserves each member's value. An empty value selects the default.
+	Cwd     *string           `json:"cwd,omitempty"`
 	Members []c.McpEditMember `json:"members"`
 	After   map[string]string `json:"after,omitempty"`
 }
@@ -86,7 +88,11 @@ func (s *McpSettings) editRead(ctx context.Context, in mcpSettingsInput) (c.McpE
 		return snapshot, err
 	}
 	_ = s.readManaged(ctx)
-	if record, ok := s.managedRecord(in.ProviderID, in.Name); ok {
+	record, managed := s.managedRecord(in.ProviderID, in.Name)
+	if in.ManagedID != "" && (!managed || record.ID != in.ManagedID) {
+		return snapshot, mcpError("MCP_EDIT_CONFLICT")
+	}
+	if managed {
 		return s.managedSnapshot(record)
 	}
 	for _, editor := range s.editors {
@@ -120,6 +126,22 @@ func (s *McpSettings) editRead(ctx context.Context, in mcpSettingsInput) (c.McpE
 	if snapshot.Config == nil {
 		snapshot.ReadOnlyDetails = mcpReadOnly(raw)
 	}
+	var commonCwd *string
+	readCwd := func(member c.McpEditMember, entry json.RawMessage) {
+		if snapshot.Config == nil || snapshot.Config.Type != "stdio" || !member.SupportsCwd || entry == nil {
+			return
+		}
+		var value struct{ Cwd string }
+		if json.Unmarshal(entry, &value) != nil {
+			return
+		}
+		if commonCwd == nil {
+			commonCwd = &value.Cwd
+		} else if *commonCwd != value.Cwd {
+			snapshot.MixedCwd = true
+		}
+	}
+	readCwd(snapshot.Members[0], raw)
 	if group != "" {
 		providers, err := s.storage.ListProviders()
 		if err != nil {
@@ -149,18 +171,16 @@ func (s *McpSettings) editRead(ctx context.Context, in mcpSettingsInput) (c.McpE
 					continue
 				} else {
 					member.Revision = mcpFingerprint(values[name])
+					readCwd(member, values[name])
 				}
 				snapshot.Members = append(snapshot.Members, member)
 			}
 		}
 	}
-	if snapshot.Config != nil && snapshot.Config.Type == "stdio" &&
-		snapshot.Config.Cwd == filepath.Join(native.home, "hearth", "mcp") {
-		for _, member := range snapshot.Members {
-			if member.Kind != "codex" && member.Kind != "pi" {
-				snapshot.Config.Cwd = ""
-				break
-			}
+	if commonCwd != nil {
+		snapshot.Config.Cwd = ""
+		if !snapshot.MixedCwd {
+			snapshot.Config.Cwd = *commonCwd
 		}
 	}
 
@@ -185,7 +205,8 @@ func (s *McpSettings) editRead(ctx context.Context, in mcpSettingsInput) (c.McpE
 
 func mcpEditMember(native mcpNativeConfig, name string, raw json.RawMessage) c.McpEditMember {
 	member := c.McpEditMember{ProviderID: native.config.InstanceID, Name: name, Target: native.target,
-		DisplayName: native.config.DisplayName, Kind: native.config.Kind, Status: "pending"}
+		DisplayName: native.config.DisplayName, Kind: native.config.Kind, Status: "pending",
+		SupportsCwd: c.McpSupportsWorkingDirectory(native.config.Kind, native.config.ServerURL)}
 	if raw != nil {
 		member.Revision = mcpFingerprint(raw)
 	}
@@ -229,6 +250,10 @@ func (s *McpSettings) edit(ctx context.Context, method string, in mcpSettingsInp
 			}
 			if config.Type != before.Type {
 				return nil, mcpError("MCP_TRANSPORT_IMMUTABLE")
+			}
+			if config.Type == "stdio" && config.Cwd != before.Cwd {
+				cwd := config.Cwd
+				operation.Cwd = &cwd
 			}
 		}
 		ops, err := s.operations(ctx)
@@ -326,6 +351,7 @@ func (s *McpSettings) applyMcpEdit(ctx context.Context, operation mcpOperation, 
 	if err != nil || native.target != member.Target {
 		return empty, mcpError("MCP_PROVIDER_MISSING")
 	}
+	canSetCwd := c.McpSupportsWorkingDirectory(native.config.Kind, native.config.ServerURL)
 	key := mcpMemberKey{member.ProviderID, member.Target, member.Name}
 	mode := "edit"
 	if operation.Remove {
@@ -353,12 +379,20 @@ func (s *McpSettings) applyMcpEdit(ctx context.Context, operation mcpOperation, 
 			return empty, mcpError("MCP_EDIT_CONFLICT")
 		}
 		if !operation.Remove {
+			config.Cwd = ""
 			portable, _ := json.Marshal(config)
 			if config, err = decodeMcpConfig(portable, member.Kind); err != nil {
 				return empty, err
 			}
-			if config.Cwd != "" {
-				config.Cwd = ExpandProviderHome(config.Cwd, native.home, native.home)
+			if operation.Cwd != nil && canSetCwd {
+				if *operation.Cwd == "" {
+					config.Cwd = s.defaultWorkingDirectory()
+					if err := os.MkdirAll(config.Cwd, 0755); err != nil {
+						return empty, err
+					}
+				} else {
+					config.Cwd = ExpandProviderHome(*operation.Cwd, native.home, native.home)
+				}
 			}
 		}
 		entries, err = native.mutate(ctx, member.Name, mode, member.Revision, func(raw json.RawMessage) (json.RawMessage, error) {
@@ -369,10 +403,10 @@ func (s *McpSettings) applyMcpEdit(ctx context.Context, operation mcpOperation, 
 			if json.Unmarshal(raw, &fields) != nil || fields == nil {
 				return nil, mcpError("MCP_CONFIG_INVALID")
 			}
-			if config.Type == "stdio" && config.Cwd == "" && (member.Kind == "codex" || member.Kind == "pi") && fields["cwd"] == filepath.Join(native.home, "hearth", "mcp") {
-				config.Cwd = filepath.Join(native.home, "hearth", "mcp")
+			if config.Type != "stdio" || operation.Cwd != nil && canSetCwd {
+				delete(fields, "cwd")
 			}
-			for _, field := range []string{"type", "command", "args", "cwd", "env", "env_vars", "environment", "url", "headers", "http_headers", "env_http_headers", "bearer_token_env_var"} {
+			for _, field := range []string{"type", "command", "args", "env", "env_vars", "environment", "url", "headers", "http_headers", "env_http_headers", "bearer_token_env_var"} {
 				delete(fields, field)
 			}
 			for field, value := range nativeMcpEntry(config, member.Kind) {
@@ -385,6 +419,18 @@ func (s *McpSettings) applyMcpEdit(ctx context.Context, operation mcpOperation, 
 		}
 	}
 	operation.After[mcpOperationKey(member)] = mcpFingerprint(entries[member.Name])
+	if err := s.updateNativeMcpCopy(member.Name, member.ProviderID, func(existing map[string]any) any {
+		if existing == nil || operation.Remove {
+			return nil
+		}
+		portable, _ := mcpPortableEntry(entries[member.Name], member.Kind)
+		if portable == nil {
+			return existing
+		}
+		return hearthNativeEntry(*portable, mcpServerEnabled(entries[member.Name]))
+	}); err != nil {
+		return empty, err
+	}
 	a := mcpAssociation{}
 	if !operation.Remove {
 		a = mcpAssociation{operation.Group, mcpFingerprint(entries[member.Name])}

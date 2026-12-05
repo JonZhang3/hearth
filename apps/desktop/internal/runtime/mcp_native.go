@@ -232,7 +232,17 @@ func (n mcpNativeConfig) mutate(ctx context.Context, name, mode, revision string
 			switch mode {
 			case "add", "toggle":
 				if n.config.ServerURL != nil {
-					_, err = request(ctx, http.MethodPatch, "/global/config", map[string]any{"mcp": mcpEntries{name: next}}, nil)
+					patch := next
+					if mode == "toggle" {
+						// The server may return expanded references. Patch only the
+						// switch so those values never replace the stored references.
+						var fields mcpEntries
+						if err = json.Unmarshal(next, &fields); err != nil {
+							return err
+						}
+						patch, _ = json.Marshal(mcpEntries{"enabled": fields["enabled"]})
+					}
+					_, err = request(ctx, http.MethodPatch, "/global/config", map[string]any{"mcp": mcpEntries{name: patch}}, nil)
 				} else {
 					// Add to the preferred document. Toggle only the highest layer
 					// defining this server, preserving inherited fields in their owners.

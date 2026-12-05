@@ -210,6 +210,7 @@ func runRuntime(ctx context.Context, options runtimeOptions) (err error) {
 		}
 	}()
 	chats.AttachAccounts(accounts.Executions())
+	mcp.AttachAccounts(accounts.Executions())
 	chats.AttachProviderUsage(usage)
 	terminals.AttachAccounts(accounts.Executions())
 	if err = chats.RecoverStartup(); err != nil {

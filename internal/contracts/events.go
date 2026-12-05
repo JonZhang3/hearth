@@ -170,7 +170,9 @@ func ParseRuntimeEvent(data []byte) (RuntimeEvent, error) {
 		if raw := o.fields["payload"]; len(raw) > 0 {
 			var state McpAuthorizationResult
 			if json.Unmarshal(raw, &state) != nil || state.ManagedID == "" ||
-				!strings.Contains("|unauthorized|authorizing|authorized|configured|required|client_required|failed|", "|"+state.State+"|") {
+				!strings.Contains("|unauthorized|authorizing|authorized|configured|required|client_required|client_failed|client_port_unavailable|failed|removed|", "|"+state.State+"|") ||
+				(state.ThreadID != "" || state.ProviderInstanceID != "") && (state.State != "required" || state.Name == "") ||
+				state.ThreadID != "" && state.ProviderInstanceID != "" {
 				o.fail("payload", "invalid MCP state")
 			}
 			event.McpChanged = &state

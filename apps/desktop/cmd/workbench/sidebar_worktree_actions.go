@@ -117,6 +117,8 @@ func (d *desktop) releaseRemovedWorktreeViews(worktree string) {
 			}
 			view.composerMenu.invalidateResources()
 			delete(d.chat.views, id)
+			delete(d.chat.mcpAuthRequired, chatMcpScope{threadID: id})
+			delete(d.chat.mcpAuthDismissed, id)
 		}
 	}
 	delete(d.chat.externalFolders, worktree)

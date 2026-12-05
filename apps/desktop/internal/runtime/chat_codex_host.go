@@ -314,7 +314,7 @@ func (service *ChatService) openCodexThread(ctx context.Context, h *codexHost, l
 	client := h.host.Client()
 	result, err = client.OpenThread(ctx, options)
 	if err == nil {
-		err = mcp.verifyCodexThread(ctx, client, result.Thread.ID)
+		err = mcp.verifyCodexThread(ctx, client, result.Thread.ID, false)
 		if err != nil && options.ResumeID == "" {
 			// No Chat records a thread or fork it just created, so it
 			// would stay behind as an empty Codex conversation.

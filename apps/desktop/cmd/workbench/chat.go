@@ -41,16 +41,18 @@ type chatWorktreeState struct {
 
 	composerBranches map[composerRepository]*composerBranchList
 
-	catalog         []c.ChatConfigurationProvider
-	catalogLoading  bool
-	catalogLoaded   bool // a catalog has arrived at least once
-	catalogFailure  error
-	parser          md.Parser
-	websites        map[string]*chatWebsiteResource
-	externalFolders map[string][]string
-	pathNavigation  uint64
-	linkDirectories map[[2]string]*chatDirectoryInfo
-	views           map[string]*chatView
+	catalog          []c.ChatConfigurationProvider
+	catalogLoading   bool
+	catalogLoaded    bool // a catalog has arrived at least once
+	catalogFailure   error
+	parser           md.Parser
+	websites         map[string]*chatWebsiteResource
+	externalFolders  map[string][]string
+	pathNavigation   uint64
+	linkDirectories  map[[2]string]*chatDirectoryInfo
+	views            map[string]*chatView
+	mcpAuthRequired  map[chatMcpScope]map[string]string
+	mcpAuthDismissed map[string]map[string]bool // Chat ID to dismissed managed MCP IDs.
 	// landing holds each Worktree's new-chat page; landingShown records the
 	// active Tab the page was opened over, so activating any Tab dismisses it.
 	landing      map[string]*chatLanding
@@ -152,6 +154,14 @@ func (d *desktop) mountChat() {
 	d.chat.views = map[string]*chatView{}
 	d.loadChatCatalog()
 	d.chat.stop = d.client.Subscribe(func(envelope c.RuntimeEventEnvelope) {
+		if state := envelope.Event.McpChanged; state != nil {
+			mygo.RunOnMain(func() {
+				if d.applyChatMcpAuthorization(*state) && d.window != nil {
+					d.window.Invalidate()
+				}
+			})
+			return
+		}
 		switch envelope.Event.Type {
 		case "provider.skills.changed", "plugins.changed", "provider.changed":
 			mygo.RunOnMain(func() {
@@ -1345,6 +1355,7 @@ func (d *desktop) chatContent(ctx *n.Context, tab *c.ChatTab) {
 				if view.sessionAccess == "account_missing" {
 					d.chatMissingAccountNotice(ctx.Key("session-access"), view)
 				}
+				d.chatMcpAuthNotices(ctx.Key("mcp-auth"), view.snapshot.Thread)
 				d.chatComposerSurface(ctx.Key("chat-composer"), view, focused && view.sessionAccess != "account_missing")
 			})
 		})

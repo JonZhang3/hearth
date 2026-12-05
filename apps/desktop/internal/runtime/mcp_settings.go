@@ -9,6 +9,7 @@ import (
 	"errors"
 	"maps"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -20,6 +21,7 @@ import (
 
 type McpSettings struct {
 	registry      *ProviderRegistryState
+	accounts      *ProviderAccountExecutions
 	storage       *SQLiteStorage
 	home          string
 	environment   func() map[string]string
@@ -36,11 +38,10 @@ type McpSettings struct {
 	proxy         *mcpProxy
 	workers       sync.WaitGroup
 	authChanged   func(c.McpAuthorizationResult)
-	unreadable    map[string]bool
+	configPath    string
+	configRaw     []byte
 	editorExpiry  *time.Timer
 	closed        bool
-	managedSizes  map[string]int
-	managedBytes  int
 }
 
 type mcpEditor struct {
@@ -61,7 +62,6 @@ type mcpSettingsInput struct {
 	OperationID     string          `json:"operationId"`
 	Management      string          `json:"management"`
 	AssociationOnly bool            `json:"associationOnly"`
-	AllowExisting   bool            `json:"allowExisting"`
 	ManagedID       string          `json:"managedId"`
 	Action          string          `json:"action"`
 	OAuthClient     json.RawMessage `json:"oauthClient"`
@@ -69,7 +69,16 @@ type mcpSettingsInput struct {
 
 func NewMcpSettings(registry *ProviderRegistryState, storage *SQLiteStorage, home string, environment func() map[string]string, changed func()) *McpSettings {
 	return &McpSettings{registry: registry, storage: storage, home: home, environment: environment, changed: changed,
-		editors: map[string]mcpEditor{}, unreadable: map[string]bool{}, managedSizes: map[string]int{}, managed: map[string]mcpManagedRecord{}, authJobs: map[string]mcpAuthJob{}, authStates: map[string]string{}, unrecorded: map[mcpMemberKey]mcpAssociation{}}
+		editors: map[string]mcpEditor{}, configPath: filepath.Join(filepath.Dir(storage.path), "config.toml"), managed: map[string]mcpManagedRecord{}, authJobs: map[string]mcpAuthJob{}, authStates: map[string]string{}, unrecorded: map[mcpMemberKey]mcpAssociation{}}
+}
+
+func (s *McpSettings) defaultWorkingDirectory() string {
+	return filepath.Join(filepath.Dir(s.configPath), "mcps")
+}
+
+// AttachAccounts lets inventory probes use the same active account as new chats.
+func (s *McpSettings) AttachAccounts(accounts *ProviderAccountExecutions) {
+	s.accounts = accounts
 }
 
 func (s *McpSettings) Handle(ctx context.Context, request c.Request) (any, error) {
@@ -85,6 +94,9 @@ func (s *McpSettings) Handle(ctx context.Context, request c.Request) (any, error
 	if err := decoder.Decode(&in); err != nil || len(request.Params) > 1<<20 {
 		return nil, mcpError("MCP_FORM_INVALID")
 	}
+	if in.OAuthClient != nil && (request.Method != "provider.mcp.authorize" || in.Action != "start") {
+		return nil, mcpError("MCP_FORM_INVALID")
+	}
 	ctx, cancel := context.WithTimeout(ctx, 35*time.Second)
 	defer cancel()
 	// All mutations and snapshot acquisition serialize across instances sharing a file.
@@ -95,11 +107,18 @@ func (s *McpSettings) Handle(ctx context.Context, request c.Request) (any, error
 			return nil, err
 		}
 		entries, err := native.read(ctx)
+		var connectors []c.McpAccountConnector
+		var accountErr error
+		if native.config.Kind == "claude" {
+			connectors, accountErr = s.claudeAccountConnectors(ctx, native)
+		}
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		view := s.inventory(ctx, native, entries)
+		view.AccountConnectors = connectors
+		view.AccountConnectorsUnavailable = accountErr != nil
 		if err != nil {
-			if len(view.Servers) == 0 {
+			if len(view.Servers) == 0 && len(connectors) == 0 && view.ConfigError == "" && accountErr == nil {
 				return nil, mcpSafeError(err)
 			}
 			view.NativeError = mcpErrorCode(err)
@@ -332,13 +351,16 @@ func (s *McpSettings) mutateOne(ctx context.Context, method string, in mcpSettin
 
 	_ = s.readManaged(ctx)
 	if method == "provider.mcp.setEnabled" {
-		if record, ok := s.managedRecord(in.ProviderID, in.Name); ok {
+		record, managed := s.managedRecord(in.ProviderID, in.Name)
+		if in.ManagedID != "" && (!managed || record.ID != in.ManagedID) {
+			return nil, mcpError("MCP_EDIT_CONFLICT")
+		}
+		if managed {
 			if in.Enabled == nil {
 				return nil, mcpError("MCP_FORM_INVALID")
 			}
 			record.Providers = maps.Clone(record.Providers)
 			record.Providers[in.ProviderID] = *in.Enabled
-			record.Revision = uuid.NewString()
 			if err = s.saveManaged(ctx, record); err != nil {
 				return nil, err
 			}
@@ -365,10 +387,19 @@ func (s *McpSettings) mutateOne(ctx context.Context, method string, in mcpSettin
 				s.unrecorded[key] = a
 			}
 		}
+		if err := s.updateNativeMcpCopy(in.Name, in.ProviderID, func(entry map[string]any) any {
+			if entry == nil {
+				return nil
+			}
+			entry["enabled"] = *in.Enabled
+			return entry
+		}); err != nil {
+			return nil, err
+		}
 		s.changed()
 		return s.inventory(ctx, native, entries), nil
 	}
-	if !mcpNamePattern.MatchString(in.Name) || in.GroupID != "" && !mcpUUID(in.GroupID) {
+	if !mcpNamePattern.MatchString(in.Name) || in.GroupID != "" && ((in.Management != "hearth" && !mcpUUID(in.GroupID)) || !mcpNamePattern.MatchString(in.GroupID)) {
 		return nil, mcpError("MCP_FORM_INVALID")
 	}
 	if native.config.Kind == "claude" && in.Name == "hearth_agents" || native.config.Kind == "opencode" && strings.HasPrefix(in.Name, "hearth-agents-") {
@@ -385,8 +416,12 @@ func (s *McpSettings) mutateOne(ctx context.Context, method string, in mcpSettin
 		return nil, err
 	}
 	if config.Type == "stdio" {
-		if config.Cwd == "" && (native.config.Kind == "codex" || native.config.Kind == "pi") {
-			config.Cwd = "~/hearth/mcp"
+		supportsCwd := c.McpSupportsWorkingDirectory(native.config.Kind, native.config.ServerURL)
+		if config.Cwd != "" && !supportsCwd {
+			return nil, mcpError("MCP_FIELDS_UNSUPPORTED")
+		}
+		if config.Cwd == "" && supportsCwd {
+			config.Cwd = s.defaultWorkingDirectory()
 		}
 		if config.Cwd != "" {
 			config.Cwd = ExpandProviderHome(config.Cwd, native.home, native.home)
@@ -399,7 +434,7 @@ func (s *McpSettings) mutateOne(ctx context.Context, method string, in mcpSettin
 	}
 	entry, _ := json.Marshal(nativeMcpEntry(config, native.config.Kind))
 	var entries mcpEntries
-	if in.AssociationOnly || in.AllowExisting || in.GroupID != "" && links[in.Name].Group == in.GroupID {
+	if in.AssociationOnly || in.GroupID != "" && links[in.Name].Group == in.GroupID {
 		entries, err = native.read(ctx)
 		if err != nil {
 			return nil, err
@@ -414,24 +449,24 @@ func (s *McpSettings) mutateOne(ctx context.Context, method string, in mcpSettin
 		if existing == nil || !match(pending) && !match(linked) {
 			return nil, mcpError("MCP_ASSOCIATION_FAILED")
 		}
-	} else if existing := entries[in.Name]; existing != nil && in.AllowExisting {
-		portable, _ := mcpPortableEntry(existing, native.config.Kind)
-		if portable == nil || !mcpConfigEquals(*portable, config) {
-			return nil, mcpError("MCP_NAME_EXISTS")
-		}
-	} else if existing == nil || links[in.Name].Fingerprint != mcpFingerprint(existing) {
+	} else if existing := entries[in.Name]; existing == nil || links[in.Name].Fingerprint != mcpFingerprint(existing) {
 		entries, err = native.mutate(ctx, in.Name, "add", "", func(json.RawMessage) (json.RawMessage, error) { return entry, nil })
 		if err != nil {
 			return nil, err
 		}
 	}
+	copyErr := s.updateNativeMcpCopy(in.Name, in.ProviderID, func(map[string]any) any {
+		return hearthNativeEntry(config, mcpServerEnabled(entries[in.Name]))
+	})
 	if in.GroupID != "" {
 		association := mcpAssociation{in.GroupID, mcpFingerprint(entries[in.Name])}
-		if s.saveAssociation(ctx, key, association) != nil {
+		if err := s.saveAssociation(ctx, key, association); err != nil || copyErr != nil {
 			s.unrecorded[key] = association
 		} else {
 			delete(s.unrecorded, key)
 		}
+	} else if copyErr != nil {
+		return nil, copyErr
 	}
 	s.changed()
 	return s.inventory(ctx, native, entries), nil
@@ -487,12 +522,17 @@ func (s *McpSettings) launchRevisions(instanceID string) []string {
 	if s.closed {
 		return []string{"closed"}
 	}
-	_ = s.readManaged(context.Background())
+	if err := s.readManaged(context.Background()); err != nil && !s.managedLoaded {
+		return []string{"invalid"}
+	}
 	var result []string
 	for _, id := range slices.Sorted(maps.Keys(s.managed)) {
 		record := s.managed[id]
 		if _, ok := record.Providers[instanceID]; ok {
-			result = append(result, id+"@"+record.Revision)
+			entry := hearthMcpEntry(record)
+			entry.Providers = map[string]bool{instanceID: record.Providers[instanceID]}
+			raw, _ := json.Marshal(entry)
+			result = append(result, id+"@"+hearthMcpDigest(raw)+"@"+record.AuthGeneration)
 		}
 	}
 	return result

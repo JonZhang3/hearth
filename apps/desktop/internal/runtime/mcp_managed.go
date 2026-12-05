@@ -1,10 +1,15 @@
 package runtime
 
 import (
+	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
+	"log"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -13,15 +18,25 @@ import (
 )
 
 type mcpManagedRecord struct {
-	ID             string            `json:"id"`
-	Name           string            `json:"name"`
-	Config         c.McpConfig       `json:"config"`
-	Providers      map[string]bool   `json:"providers"`
-	Revision       string            `json:"revision"`
-	OAuthClient    *c.McpOAuthClient `json:"oauthClient,omitempty"`
-	Verified       bool              `json:"connectionVerified,omitempty"`
-	OAuth          *mcpOAuthSession  `json:"oauth,omitempty"`
-	AuthGeneration string            `json:"authGeneration,omitempty"`
+	ID             string
+	Name           string
+	NativeName     string
+	Config         c.McpConfig
+	Providers      map[string]bool
+	Revision       string
+	OAuthClient    *c.McpOAuthClient
+	Verified       bool
+	OAuth          *mcpOAuthSession
+	OAuthChallenge *mcpOAuthChallenge
+	AuthGeneration string
+}
+
+// providerName retains the native entry an adopted service replaces.
+func (record mcpManagedRecord) providerName() string {
+	if record.NativeName != "" {
+		return record.NativeName
+	}
+	return record.Name
 }
 
 type mcpAuthJob struct {
@@ -58,67 +73,206 @@ func (s *McpSettings) Close() {
 }
 
 func (s *McpSettings) readManaged(ctx context.Context) error {
-	if s.managedLoaded {
+	raw, err := readHearthConfig(s.configPath)
+	if err != nil {
+		s.managedErr = s.managedConfigError(err.Error())
 		return s.managedErr
 	}
-	s.storage.mu.Lock()
-	rows, err := s.storage.conn.QueryContext(ctx, "SELECT id,encrypted FROM managed_mcp")
+	if (raw == nil) == (s.configRaw == nil) && bytes.Equal(raw, s.configRaw) {
+		s.managedLoaded = true
+		s.managedErr = nil
+		return nil
+	}
+	records, err := s.parseManagedConfig(raw)
 	if err != nil {
-		s.storage.mu.Unlock()
+		s.managedErr = err
 		return err
 	}
-	records := map[string]string{}
-	for rows.Next() {
-		var id, sealed string
-		if err = rows.Scan(&id, &sealed); err != nil {
-			break
-		}
-		records[id] = sealed
-	}
-	if err == nil {
-		err = rows.Err()
-	}
-	_ = rows.Close()
-	s.storage.mu.Unlock()
+	raw, records, err = s.migrateManagedClients(ctx, raw, records)
 	if err != nil {
+		s.managedErr = err
 		return err
 	}
-	for id, sealed := range records {
-		if _, known := s.managed[id]; known || s.unreadable[id] {
-			continue
-		}
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		if s.vault == nil || len(s.managed)+len(s.unreadable) >= 128 || len(sealed) > 350000 {
-			s.managedErr = mcpError("MCP_SECURE_STORAGE_UNAVAILABLE")
-			s.unreadable[id] = true
-			continue
-		}
-		raw, err := s.vault("decrypt", sealed)
-		var record mcpManagedRecord
-		if err != nil || json.Unmarshal([]byte(raw), &record) != nil || record.ID != id || record.Config.Type != "http" || len(record.Providers) == 0 || len(raw) > 256<<10 || s.managedBytes+len(raw) > 8<<20 {
-			s.managedErr = mcpError("MCP_SECURE_STORAGE_UNAVAILABLE")
-			s.unreadable[id] = true
-			continue
-		}
-		s.managed[id] = record
-		s.managedSizes[id] = len(raw)
-		s.managedBytes += len(raw)
-	}
-	s.managedLoaded = true
-	return s.managedErr
+	return s.applyManagedConfig(ctx, raw, records)
 }
 
-func (s *McpSettings) saveManaged(ctx context.Context, record mcpManagedRecord) error {
-	if s.vault == nil || s.unreadable[record.ID] {
-		return mcpError("MCP_SECURE_STORAGE_UNAVAILABLE")
+// Seal legacy client credentials before removing them from the configuration.
+func (s *McpSettings) migrateManagedClients(ctx context.Context, raw []byte, records map[string]mcpManagedRecord) ([]byte, map[string]mcpManagedRecord, error) {
+	data := raw
+	for _, id := range slices.Sorted(maps.Keys(records)) {
+		record := records[id]
+		if record.OAuthClient == nil {
+			continue
+		}
+		if err := s.loadManagedAuth(ctx, &record); err != nil {
+			return nil, nil, err
+		}
+		if err := s.persistManagedAuth(ctx, record); err != nil {
+			return nil, nil, err
+		}
+		records[id] = record
+		entry := hearthMcpEntry(record)
+		var err error
+		data, err = editHearthMcpEntry(data, id, &entry)
+		if err != nil {
+			return nil, nil, s.managedConfigError("cannot remove legacy OAuth client credentials")
+		}
 	}
-	raw, err := json.Marshal(record)
+	if bytes.Equal(data, raw) {
+		return raw, records, nil
+	}
+	migrated, err := s.parseManagedConfig(data)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err = writeHearthConfig(s.configPath, raw, data); err != nil {
+		return nil, nil, err
+	}
+	for id, legacy := range records {
+		if legacy.OAuthClient != nil {
+			legacy.Revision = migrated[id].Revision
+			migrated[id] = legacy
+		}
+	}
+	return data, migrated, nil
+}
+
+func (s *McpSettings) applyManagedConfig(ctx context.Context, raw []byte, records map[string]mcpManagedRecord) error {
+	var authorizationChanges []mcpManagedRecord
+	for id, record := range records {
+		previous, ok := s.managed[id]
+		if ok && s.proxy != nil {
+			for provider := range previous.Providers {
+				if _, stillAssociated := record.Providers[provider]; !stillAssociated {
+					s.proxy.removeProvider(id, provider)
+				}
+			}
+		}
+		if record.OAuthClient != nil {
+			s.cancelMcpAuth(id)
+			delete(s.authStates, id)
+			authorizationChanges = append(authorizationChanges, record)
+		} else if ok && mcpAuthIdentity(previous) == mcpAuthIdentity(record) {
+			record.OAuthClient, record.OAuth, record.Verified, record.AuthGeneration = previous.OAuthClient, previous.OAuth, previous.Verified, previous.AuthGeneration
+			record.OAuthChallenge = previous.OAuthChallenge
+		} else {
+			s.cancelMcpAuth(id)
+			delete(s.authStates, id)
+			if ok {
+				s.discardManagedAuth(ctx, id)
+			} else {
+				_ = s.loadManagedAuth(ctx, &record)
+			}
+			authorizationChanges = append(authorizationChanges, record)
+		}
+		records[id] = record
+	}
+	for id := range s.managed {
+		if _, ok := records[id]; !ok {
+			s.cancelMcpAuth(id)
+			if s.proxy != nil {
+				s.proxy.removeRecord(id)
+			}
+			delete(s.authStates, id)
+			s.discardManagedAuth(ctx, id)
+		}
+	}
+	previous := s.managed
+	s.configRaw, s.managed, s.managedLoaded, s.managedErr = raw, records, true, nil
+	if s.authChanged != nil {
+		for _, record := range authorizationChanges {
+			s.emitMcpState(record)
+		}
+		for id := range previous {
+			if _, ok := records[id]; !ok {
+				s.authChanged(c.McpAuthorizationResult{ManagedID: id, State: "removed"})
+			}
+		}
+	}
+	return nil
+}
+
+// Only the authorization state lives in the encrypted store.
+type mcpManagedAuth struct {
+	Identity   string            `json:"identity"`
+	Generation string            `json:"generation"`
+	Verified   bool              `json:"verified,omitempty"`
+	OAuth      *mcpOAuthSession  `json:"oauth,omitempty"`
+	Client     *c.McpOAuthClient `json:"client,omitempty"`
+}
+
+func mcpAuthIdentity(record mcpManagedRecord) string {
+	raw, _ := json.Marshal([]any{record.ID, record.Config, nil})
+	return hearthMcpDigest(raw)
+}
+
+func (s *McpSettings) loadManagedAuth(ctx context.Context, record *mcpManagedRecord) error {
+	if s.vault == nil {
+		return nil
+	}
+	var sealed string
+	s.storage.mu.Lock()
+	err := s.storage.conn.QueryRowContext(ctx, "SELECT encrypted FROM mcp_oauth_credentials WHERE id=?", record.ID).Scan(&sealed)
+	s.storage.mu.Unlock()
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
 	if err != nil {
 		return err
 	}
-	if len(raw) > 256<<10 || s.managedBytes-s.managedSizes[record.ID]+len(raw) > 8<<20 {
+	raw, err := s.vault("decrypt", sealed)
+	var state mcpManagedAuth
+	if err != nil || json.Unmarshal([]byte(raw), &state) != nil {
+		s.authStates[record.ID] = "failed"
+		return mcpError("MCP_SECURE_STORAGE_UNAVAILABLE")
+	}
+	if record.OAuthClient != nil {
+		// Old authorization records were bound to the client stored in TOML.
+		legacy, _ := json.Marshal([]any{record.ID, record.Config, record.OAuthClient})
+		if state.Identity == hearthMcpDigest(legacy) {
+			state.Client = record.OAuthClient
+			if state.OAuth != nil {
+				state.OAuth.Client.ClientSecret = record.OAuthClient.ClientSecret
+			}
+		} else if state.Identity != mcpAuthIdentity(*record) || !mcpSameOAuth(state.Client, record.OAuthClient) {
+			return nil
+		}
+	} else if state.Identity != mcpAuthIdentity(*record) {
+		s.discardManagedAuth(ctx, record.ID)
+		return nil
+	}
+	record.OAuthClient = state.Client
+	record.OAuth, record.Verified, record.AuthGeneration = state.OAuth, state.Verified, state.Generation
+	return nil
+}
+
+func (s *McpSettings) discardManagedAuth(ctx context.Context, id string) {
+	s.storage.mu.Lock()
+	_, err := s.storage.conn.ExecContext(ctx, "DELETE FROM mcp_oauth_credentials WHERE id=?", id)
+	s.storage.mu.Unlock()
+	if err != nil {
+		log.Print("Could not remove superseded Hearth MCP authorization")
+	}
+}
+
+func (s *McpSettings) saveManagedAuth(ctx context.Context, record mcpManagedRecord) error {
+	if err := s.persistManagedAuth(ctx, record); err != nil {
+		return err
+	}
+	s.managed[record.ID] = record
+	return nil
+}
+
+func (s *McpSettings) persistManagedAuth(ctx context.Context, record mcpManagedRecord) error {
+	if s.vault == nil {
+		return mcpError("MCP_SECURE_STORAGE_UNAVAILABLE")
+	}
+	state := mcpManagedAuth{Identity: mcpAuthIdentity(record), Generation: record.AuthGeneration, Verified: record.Verified, OAuth: record.OAuth, Client: record.OAuthClient}
+	raw, err := json.Marshal(state)
+	if err != nil {
+		return err
+	}
+	if len(raw) > 256<<10 {
 		return mcpError("MCP_LIMIT_EXCEEDED")
 	}
 	sealed, err := s.vault("encrypt", string(raw))
@@ -126,31 +280,18 @@ func (s *McpSettings) saveManaged(ctx context.Context, record mcpManagedRecord) 
 		return mcpError("MCP_SECURE_STORAGE_UNAVAILABLE")
 	}
 	s.storage.mu.Lock()
-	_, err = s.storage.conn.ExecContext(ctx, `INSERT INTO managed_mcp(id,encrypted) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET encrypted=excluded.encrypted`, record.ID, sealed)
+	_, err = s.storage.conn.ExecContext(ctx, `INSERT INTO mcp_oauth_credentials(id,encrypted) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET encrypted=excluded.encrypted`, record.ID, sealed)
 	s.storage.mu.Unlock()
-	if err == nil {
-		s.managed[record.ID] = record
-		s.managedBytes += len(raw) - s.managedSizes[record.ID]
-		s.managedSizes[record.ID] = len(raw)
-	}
 	return err
 }
 
-func (s *McpSettings) deleteManaged(ctx context.Context, id string) error {
-	s.storage.mu.Lock()
-	_, err := s.storage.conn.ExecContext(ctx, "DELETE FROM managed_mcp WHERE id=?", id)
-	s.storage.mu.Unlock()
-	if err == nil {
-		s.cancelMcpAuth(id)
-		if s.proxy != nil {
-			s.proxy.removeRecord(id)
-		}
-		delete(s.managed, id)
-		s.managedBytes -= s.managedSizes[id]
-		delete(s.managedSizes, id)
-		delete(s.authStates, id)
-	}
-	return err
+func (s *McpSettings) saveManaged(ctx context.Context, record mcpManagedRecord) error {
+	entry := hearthMcpEntry(record)
+	return s.writeManagedEntry(ctx, record.ID, record.Revision, &entry)
+}
+
+func (s *McpSettings) deleteManaged(ctx context.Context, record mcpManagedRecord) error {
+	return s.writeManagedEntry(ctx, record.ID, record.Revision, nil)
 }
 
 func (s *McpSettings) managedRecord(provider, name string) (mcpManagedRecord, bool) {
@@ -179,8 +320,11 @@ func (s *McpSettings) mcpState(record mcpManagedRecord) string {
 }
 
 func (s *McpSettings) mergeManaged(ctx context.Context, view c.McpInventory) c.McpInventory {
-	if err := s.readManaged(ctx); err != nil && view.NativeError == "" {
-		view.NativeError = mcpErrorCode(err)
+	if err := s.readManaged(ctx); err != nil {
+		var configErr *c.RuntimeError
+		if errors.As(err, &configErr) {
+			view.ConfigError = configErr.Message
+		}
 	}
 	for _, id := range slices.Sorted(maps.Keys(s.managed)) {
 		record := s.managed[id]
@@ -188,7 +332,7 @@ func (s *McpSettings) mergeManaged(ctx context.Context, view c.McpInventory) c.M
 		if !ok {
 			continue
 		}
-		view.Servers = slices.DeleteFunc(view.Servers, func(item c.McpServer) bool { return item.Name == record.Name })
+		view.Servers = slices.DeleteFunc(view.Servers, func(item c.McpServer) bool { return item.Name == record.Name || item.Name == record.providerName() })
 		view.Servers = append(view.Servers, c.McpServer{Name: record.Name, Transport: "http", Endpoint: redactMcpURL(record.Config.URL), Enabled: enabled,
 			GroupID: record.ID, ManagedID: record.ID, AuthState: s.mcpState(record)})
 	}
@@ -205,12 +349,23 @@ func readMcpOAuthClient(raw json.RawMessage) (*c.McpOAuthClient, error) {
 		return nil, mcpError("MCP_FORM_INVALID")
 	}
 	for key, value := range fields {
-		if (key != "clientId" && key != "clientSecret" && key != "scope") || string(value) == "null" {
+		if string(value) == "null" {
+			return nil, mcpError("MCP_FORM_INVALID")
+		}
+		switch key {
+		case "clientId", "clientSecret", "scope", "callbackHost", "callbackPort":
+		default:
 			return nil, mcpError("MCP_FORM_INVALID")
 		}
 	}
 	client.ClientID = strings.TrimSpace(client.ClientID)
 	if client.ClientID == "" || len(client.ClientID) > 4096 || len(client.ClientSecret) > 16384 || len(client.Scope) > 4096 {
+		return nil, mcpError("MCP_FORM_INVALID")
+	}
+	if client.CallbackHost != "" && client.CallbackHost != "127.0.0.1" && client.CallbackHost != "localhost" {
+		return nil, mcpError("MCP_FORM_INVALID")
+	}
+	if client.CallbackPort < 0 || client.CallbackPort > 65535 {
 		return nil, mcpError("MCP_FORM_INVALID")
 	}
 	return &client, nil
@@ -224,7 +379,9 @@ func (s *McpSettings) addManaged(ctx context.Context, native mcpNativeConfig, in
 	if in.AssociationOnly {
 		return empty, mcpError("MCP_ASSOCIATION_FAILED")
 	}
-	_ = s.readManaged(ctx)
+	if err := s.readManaged(ctx); err != nil {
+		return empty, err
+	}
 	config, err := decodeMcpConfig(in.Config, "")
 	if err != nil {
 		return empty, err
@@ -232,26 +389,27 @@ func (s *McpSettings) addManaged(ctx context.Context, native mcpNativeConfig, in
 	if config.Type != "http" {
 		return empty, mcpError("MCP_FIELDS_UNSUPPORTED")
 	}
-	oauth, err := readMcpOAuthClient(in.OAuthClient)
-	if err != nil {
-		return empty, err
-	}
 	id := in.GroupID
+	existing, found := s.managedRecord(in.ProviderID, in.Name)
 	if id == "" {
-		id = uuid.NewString()
+		if found && mcpConfigEquals(existing.Config, config) {
+			id = existing.ID
+		} else {
+			id = s.newManagedMcpID(in.Name)
+		}
 	}
-	record, exists := s.managed[id]
-	if existing, found := s.managedRecord(in.ProviderID, in.Name); found && existing.ID != id {
+	if found && existing.ID != id {
 		return empty, mcpError("MCP_NAME_EXISTS")
 	}
-	if exists && (record.Name != in.Name || !mcpConfigEquals(record.Config, config) || !mcpSameOAuth(record.OAuthClient, oauth)) {
+	record, exists := s.managed[id]
+	if exists && (record.Name != in.Name || !mcpConfigEquals(record.Config, config)) {
 		return empty, mcpError("MCP_EDIT_CONFLICT")
 	}
 	if !exists {
-		if len(s.managed)+len(s.unreadable) >= 128 {
+		if len(s.managed) >= 128 {
 			return empty, mcpError("MCP_LIMIT_EXCEEDED")
 		}
-		record = mcpManagedRecord{ID: id, Name: in.Name, Config: config, OAuthClient: oauth, Providers: map[string]bool{}, Revision: uuid.NewString()}
+		record = mcpManagedRecord{ID: id, Name: in.Name, Config: config, Providers: map[string]bool{}}
 	}
 	if err := s.checkMcpAlias(in.ProviderID, in.Name, id); err != nil {
 		return empty, err
@@ -263,6 +421,18 @@ func (s *McpSettings) addManaged(ctx context.Context, native mcpNativeConfig, in
 	}
 	s.changed()
 	return s.managedInventory(ctx, native), nil
+}
+
+// A service keeps its key when its display name changes. Use a suffix only
+// when another managed service already owns the preferred key.
+func (s *McpSettings) newManagedMcpID(name string) string {
+	const maxIDLength = 128
+	id := name
+	for index := 2; s.managed[id].ID != ""; index++ {
+		suffix := "-" + strconv.Itoa(index)
+		id = name[:min(len(name), maxIDLength-len(suffix))] + suffix
+	}
+	return id
 }
 
 func mcpSameOAuth(a, b *c.McpOAuthClient) bool {
@@ -300,13 +470,14 @@ func (s *McpSettings) managedSnapshot(record mcpManagedRecord) (c.McpEditSnapsho
 		return c.McpEditSnapshot{}, mcpError("MCP_LIMIT_EXCEEDED")
 	}
 	snapshot := c.McpEditSnapshot{EditID: uuid.NewString(), Name: record.Name, GroupID: record.ID, ManagedID: record.ID,
-		Config: &record.Config, OAuthClient: record.OAuthClient, AuthState: s.mcpState(record), Members: []c.McpEditMember{}}
+		Config: &record.Config, AuthState: s.mcpState(record), Members: []c.McpEditMember{}}
 	for _, id := range slices.Sorted(maps.Keys(record.Providers)) {
 		native, err := s.native(id)
 		if err != nil {
 			continue
 		}
 		member := mcpEditMember(native, record.Name, nil)
+		member.Target = s.configPath
 		member.Revision = record.Revision
 		snapshot.Members = append(snapshot.Members, member)
 	}
@@ -344,16 +515,10 @@ func (s *McpSettings) adoptManaged(ctx context.Context, in mcpSettingsInput) (an
 	if snapshot.Config == nil || snapshot.Config.Type != "http" || snapshot.ManagedID != "" {
 		return nil, mcpError("MCP_FIELDS_UNSUPPORTED")
 	}
-	if len(s.managed)+len(s.unreadable) >= 128 {
+	if len(s.managed) >= 128 {
 		return nil, mcpError("MCP_LIMIT_EXCEEDED")
 	}
-	id := snapshot.GroupID
-	if id == "" {
-		id = uuid.NewString()
-	}
-	if _, ok := s.managed[id]; ok {
-		return nil, mcpError("MCP_EDIT_CONFLICT")
-	}
+	id := s.newManagedMcpID(snapshot.Name)
 	providers := map[string]bool{}
 	for _, member := range snapshot.Members {
 		native, err := s.native(member.ProviderID)
@@ -369,23 +534,26 @@ func (s *McpSettings) adoptManaged(ctx context.Context, in mcpSettingsInput) (an
 		}
 		providers[member.ProviderID] = mcpServerEnabled(list[member.Name])
 	}
-	record := mcpManagedRecord{ID: id, Name: snapshot.Name, Config: *snapshot.Config, Providers: providers, Revision: uuid.NewString()}
+	record := mcpManagedRecord{ID: id, Name: snapshot.Name, NativeName: snapshot.Name, Config: *snapshot.Config, Providers: providers}
 	if err := s.saveManaged(ctx, record); err != nil {
 		return nil, err
 	}
 	delete(s.editors, snapshot.EditID)
 	s.changed()
-	return s.managedSnapshot(record)
+	return s.managedSnapshot(s.managed[id])
 }
 
 func (s *McpSettings) editManaged(ctx context.Context, method string, in mcpSettingsInput, snapshot c.McpEditSnapshot) (c.McpEditResult, error) {
 	result := c.McpEditResult{}
+	if err := s.readManaged(ctx); err != nil {
+		return result, err
+	}
 	record, ok := s.managed[snapshot.ManagedID]
 	if !ok || len(snapshot.Members) == 0 || snapshot.Members[0].Revision != record.Revision {
 		return result, mcpError("MCP_EDIT_CONFLICT")
 	}
 	if method == "provider.mcp.remove" {
-		if err := s.deleteManaged(ctx, record.ID); err != nil {
+		if err := s.deleteManaged(ctx, record); err != nil {
 			return result, err
 		}
 	} else {
@@ -396,19 +564,12 @@ func (s *McpSettings) editManaged(ctx context.Context, method string, in mcpSett
 		if config.Type != "http" {
 			return result, mcpError("MCP_TRANSPORT_IMMUTABLE")
 		}
-		client, err := readMcpOAuthClient(in.OAuthClient)
-		if err != nil {
-			return result, err
+		if in.Name != "" {
+			record.Name = in.Name
 		}
-		record.OAuth, record.Verified, record.AuthGeneration = nil, false, uuid.NewString()
-		record.Config, record.OAuthClient, record.Revision = config, client, uuid.NewString()
+		record.Config = config
 		if err = s.saveManaged(ctx, record); err != nil {
 			return result, err
-		}
-		s.cancelMcpAuth(record.ID)
-		delete(s.authStates, record.ID)
-		if s.proxy != nil {
-			s.proxy.removeRecord(record.ID)
 		}
 	}
 	delete(s.editors, in.EditID)
@@ -435,17 +596,11 @@ func (s *McpSettings) DetachProvider(ctx context.Context, id string) error {
 		record.Providers = maps.Clone(record.Providers)
 		delete(record.Providers, id)
 		if len(record.Providers) == 0 {
-			if err := s.deleteManaged(ctx, record.ID); err != nil {
+			if err := s.deleteManaged(ctx, record); err != nil {
 				return err
 			}
-		} else {
-			record.Revision = uuid.NewString()
-			if err := s.saveManaged(ctx, record); err != nil {
-				return err
-			}
-			if s.proxy != nil {
-				s.proxy.removeProvider(record.ID, id)
-			}
+		} else if err := s.saveManaged(ctx, record); err != nil {
+			return err
 		}
 	}
 	for key := range s.unrecorded {
