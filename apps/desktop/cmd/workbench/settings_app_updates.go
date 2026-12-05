@@ -171,17 +171,17 @@ func (d *desktop) applicationUpdateRow() settingRow {
 		n.Column(ctx).FillWidth().MinWidth(0).Gap(12).Children(func() {
 			n.Row(ctx).FillWidth().Wrap().Gap(8).AlignItems(n.Center).Children(func() {
 				disabled := state.Mode == "disabled" || busy || action != "" || state.Phase == "error" && (state.Error == nil || state.Error.RetryAction == nil || *state.Error.RetryAction != "check")
-				if d.settingButton(ctx, u.ButtonOptions{Label: tr.AppUpdatesCheck(), Size: "sm", Variant: u.ButtonOutline, Disabled: disabled}).Clicked() {
+				if d.settingButton(ctx, u.ButtonOptions{Label: tr.AppUpdatesCheck(), Variant: u.ButtonOutline, Disabled: disabled}).Clicked() {
 					go d.updates.owner.Check()
 				}
-				if action != "" && d.settingButton(ctx, u.ButtonOptions{Label: d.applicationUpdateLabel(state), Size: "sm"}).Clicked() {
+				if action != "" && d.settingButton(ctx, u.ButtonOptions{Label: d.applicationUpdateLabel(state)}).Clicked() {
 					if action == "download" {
 						go d.updates.owner.Download()
 					} else {
 						go d.updates.owner.Install()
 					}
 				}
-				if state.ReleaseURL != nil && d.settingButton(ctx, u.ButtonOptions{Label: tr.AppUpdatesReleaseNotes(), Variant: u.ButtonLink, Children: func() { n.Text(ctx, tr.AppUpdatesReleaseNotes()).Underline() }}).PaddingX(0).Height(t.UIFontSize+6).FontWeight(400).TextColor(t.Tokens.Color("muted-foreground")).Clicked() {
+				if state.ReleaseURL != nil && d.settingButton(ctx, u.ButtonOptions{Label: tr.AppUpdatesReleaseNotes(), Variant: u.ButtonLink, Children: func() { n.Text(ctx, tr.AppUpdatesReleaseNotes()).Underline() }}).PaddingX(0).FontWeight(400).TextColor(t.Tokens.Color("muted-foreground")).Clicked() {
 					go func(url string) {
 						if err := mygo.Shell.OpenExternal(url); err != nil {
 							log.Printf("Could not open release notes: %v", err)

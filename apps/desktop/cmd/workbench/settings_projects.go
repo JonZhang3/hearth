@@ -149,7 +149,7 @@ func (d *desktop) projectSettingsPage(ctx *n.Context, id string, width float32) 
 				})
 				name := strings.TrimSpace(s.name)
 				changed := name != project.Project.Name || s.icon != project.Project.IconPreference
-				save := d.settingButton(ctx, u.ButtonOptions{Label: tr.WorktreeSave(), Size: "sm", Disabled: busy || !changed || name == ""}).Clicked()
+				save := d.settingButton(ctx, u.ButtonOptions{Label: tr.WorktreeSave(), Disabled: busy || !changed || name == ""}).Clicked()
 				if (save || input.Submitted()) && !busy && changed && name != "" {
 					d.saveProjectSettings(project.Project.ID)
 				}
@@ -163,7 +163,7 @@ func (d *desktop) projectSettingsPage(ctx *n.Context, id string, width float32) 
 
 	d.settingsGroupCard(ctx, tr.ProjectSettingsDangerZone(), nil, func() {
 		d.settingRow(ctx, settingRow{id: "project-remove", label: tr.NavigationRemoveProject(), description: tr.ProjectSettingsRemoveProjectHint(), control: func(ctx *n.Context) {
-			if d.settingButton(ctx, u.ButtonOptions{Label: tr.NavigationRemoveProject(), Variant: u.ButtonDestructive, Size: "sm", Disabled: busy}).Clicked() {
+			if d.settingButton(ctx, u.ButtonOptions{Label: tr.NavigationRemoveProject(), Variant: u.ButtonDestructive, Disabled: busy}).Clicked() {
 				d.openProjectRemoval(project)
 			}
 		}}, width)
@@ -216,7 +216,7 @@ func worktreeSSHHost(project c.ProjectWithWorktrees, w c.Worktree) (id, label st
 func (d *desktop) projectSettingsWorktrees(ctx *n.Context, project c.ProjectWithWorktrees, width float32, busy bool) {
 	s, t, tr := &d.settings.projects, d.theme, d.tr
 	create := func() {
-		if d.settingButton(ctx, u.ButtonOptions{Label: tr.NavigationCreateWorktree(), Variant: u.ButtonGhost, Size: "sm", Disabled: busy || project.Project.VCS != "git", Children: func() {
+		if d.settingButton(ctx, u.ButtonOptions{Label: tr.NavigationCreateWorktree(), Variant: u.ButtonGhost, Disabled: busy || project.Project.VCS != "git", Children: func() {
 			n.Icon(ctx, icons.Get("Add01Icon", false)).Size(14, 14)
 			n.Text(ctx, tr.NavigationCreateWorktree())
 		}}).Clicked() {
@@ -262,7 +262,7 @@ func (d *desktop) projectSettingsWorktreeMenu(ctx *n.Context, s *projectSettings
 		menu = &u.ContextMenuState{FitContent: true}
 		s.menus[w.ID] = menu
 	}
-	trigger := t.Button(ctx, u.ButtonOptions{Label: tr.ProjectSettingsWorktreeActions(), Variant: u.ButtonGhost, Size: "icon-sm", Expanded: menu.Open, Popup: n.PopupMenu, Disabled: busy, Children: func() {
+	trigger := t.Button(ctx, u.ButtonOptions{Label: tr.ProjectSettingsWorktreeActions(), Variant: u.ButtonGhost, Size: "icon", Expanded: menu.Open, Popup: n.PopupMenu, Disabled: busy, Children: func() {
 		n.Icon(ctx, icons.Get("MoreHorizontalIcon", false)).Size(14, 14)
 	}})
 	unavailable := d.worktreeBusy(w.ID)
@@ -293,7 +293,7 @@ func (d *desktop) projectSettingsWorktreeMenu(ctx *n.Context, s *projectSettings
 func (d *desktop) projectSettingsSSH(ctx *n.Context, project c.ProjectWithWorktrees, width float32, busy bool) {
 	t, tr := d.theme, d.tr
 	bind := func() {
-		if d.settingButton(ctx, u.ButtonOptions{Label: tr.SshBindProject(), Variant: u.ButtonGhost, Size: "sm", Disabled: busy, Children: func() {
+		if d.settingButton(ctx, u.ButtonOptions{Label: tr.SshBindProject(), Variant: u.ButtonGhost, Disabled: busy, Children: func() {
 			n.Icon(ctx, icons.Get("FolderCloudIcon", false)).Size(14, 14)
 			n.Text(ctx, tr.SshBindProject())
 		}}).Clicked() {
@@ -335,14 +335,14 @@ func (d *desktop) projectSettingsScripts(ctx *n.Context, project c.ProjectWithWo
 	scripts := d.projectScripts(project.Project.ID)
 	actions := func() {
 		n.Row(ctx).Gap(4).Children(func() {
-			if len(scripts.items) > 0 && d.settingButton(ctx, u.ButtonOptions{Label: tr.ProjectSettingsManageScripts(), Variant: u.ButtonGhost, Size: "sm", Disabled: busy}).Clicked() {
+			if len(scripts.items) > 0 && d.settingButton(ctx, u.ButtonOptions{Label: tr.ProjectSettingsManageScripts(), Variant: u.ButtonGhost, Disabled: busy}).Clicked() {
 				worktree := ""
 				if main := d.projectChatWorktree(project); main != nil {
 					worktree = main.ID
 				}
 				d.openProjectCommands(project, worktree)
 			}
-			if d.settingButton(ctx, u.ButtonOptions{Label: tr.ScriptsAdd(), Variant: u.ButtonGhost, Size: "sm", Disabled: busy, Children: func() {
+			if d.settingButton(ctx, u.ButtonOptions{Label: tr.ScriptsAdd(), Variant: u.ButtonGhost, Disabled: busy, Children: func() {
 				n.Icon(ctx, icons.Get("Add01Icon", false)).Size(14, 14)
 				n.Text(ctx, tr.ScriptsAdd())
 			}}).Clicked() {

@@ -152,7 +152,7 @@ func (d *desktop) sshAuthenticationDialog(ctx *n.Context) {
 		description = tr.SshTrustDescription()
 	}
 	open := true
-	t.DialogContent(ctx, &d.sshAuth.dialog, &open, u.DialogOptions{Title: title, Description: description, Width: 640, Scrollable: true, CloseLabel: tr.SshCancel(), AllowDismiss: func(u.DialogDismissReason) bool {
+	t.DialogContent(ctx, &d.sshAuth.dialog, &open, u.DialogOptions{Title: title, Description: description, Width: 640, FlushBody: true, CloseLabel: tr.SshCancel(), AllowDismiss: func(u.DialogDismissReason) bool {
 		if !snapshot.Busy {
 			controller.Answer(false)
 		}
@@ -161,53 +161,55 @@ func (d *desktop) sshAuthenticationDialog(ctx *n.Context) {
 		_, height := ctx.Size()
 		panel.MaxHeight(height * .85).LineHeight(1.5)
 		t.DialogHeader(ctx).Children(func() { t.DialogTitle(ctx, title); t.DialogDescription(ctx, description) })
-		n.Column(ctx).Key(prompt.ID).FillWidth().Gap(16).Children(func() {
-			submitted := false
-			n.Scroll(ctx).FillWidth().MaxHeight(192).Children(func() { n.Text(ctx, prompt.Message).FillWidth().Wrap() })
-			if prompt.Kind == "host-key" {
-				if prompt.Fingerprint != nil {
-					text := *prompt.Fingerprint
-					if prompt.Algorithm != nil {
-						text = *prompt.Algorithm + "\n" + text
-					}
-					n.Text(ctx, text).Font(t.UIMonospaceFont).FontSize(t.CodeFontSize).FillWidth().Wrap()
-				}
-			} else {
-				label := tr.SshSecretPassword()
-				switch prompt.Kind {
-				case "passphrase":
-					label = tr.SshSecretPassphrase()
-				case "challenge":
-					label = tr.SshSecretChallenge()
-				}
-				t.Field(ctx, u.FieldLayoutOptions{}).Children(func() {
-					lab := t.FieldLabel(ctx, label, u.LabelOptions{})
-					input := t.Input(ctx, &d.sshAuth.value, u.FieldOptions{Label: label, Disabled: snapshot.Busy}).Password().AutoFocus().LabelledBy(lab)
-					if d.sshAuth.value != snapshot.Value {
-						controller.SetValue(d.sshAuth.value)
-					}
-					submitted = input.Submitted()
-				})
-			}
-			if snapshot.Error != "" {
-				d.sshAlert(ctx, snapshot.Error)
-			}
-			t.DialogFooter(ctx).Children(func() {
-				if t.Button(ctx, u.ButtonOptions{Label: tr.SshCancel(), Variant: u.ButtonOutline, Disabled: snapshot.Busy}).Clicked() {
-					controller.Answer(false)
-				}
-				label := tr.SshContinue()
+		submitted := false
+		t.DialogScrollBody(ctx.Key(prompt.ID), u.DialogScrollBodyOptions{}).Children(func() {
+			n.Column(ctx).FillWidth().PaddingX(16).Gap(16).Children(func() {
+				n.Text(ctx, prompt.Message).FillWidth().Wrap()
 				if prompt.Kind == "host-key" {
-					label = tr.SshTrust()
+					if prompt.Fingerprint != nil {
+						text := *prompt.Fingerprint
+						if prompt.Algorithm != nil {
+							text = *prompt.Algorithm + "\n" + text
+						}
+						n.Text(ctx, text).Font(t.UIMonospaceFont).FontSize(t.CodeFontSize).FillWidth().Wrap()
+					}
+				} else {
+					label := tr.SshSecretPassword()
+					switch prompt.Kind {
+					case "passphrase":
+						label = tr.SshSecretPassphrase()
+					case "challenge":
+						label = tr.SshSecretChallenge()
+					}
+					t.Field(ctx, u.FieldLayoutOptions{}).Children(func() {
+						lab := t.FieldLabel(ctx, label, u.LabelOptions{})
+						input := t.Input(ctx, &d.sshAuth.value, u.FieldOptions{Label: label, Disabled: snapshot.Busy}).Password().AutoFocus().LabelledBy(lab)
+						if d.sshAuth.value != snapshot.Value {
+							controller.SetValue(d.sshAuth.value)
+						}
+						submitted = input.Submitted()
+					})
 				}
-				if t.Button(ctx, u.ButtonOptions{Label: label, Disabled: snapshot.Busy}).Clicked() {
-					submitted = true
+				if snapshot.Error != "" {
+					d.sshAlert(ctx, snapshot.Error)
 				}
 			})
-			if submitted && !snapshot.Busy {
-				controller.Answer(true)
+		})
+		t.DialogFooter(ctx).Children(func() {
+			if t.Button(ctx, u.ButtonOptions{Label: tr.SshCancel(), Variant: u.ButtonOutline, Disabled: snapshot.Busy}).Clicked() {
+				controller.Answer(false)
+			}
+			label := tr.SshContinue()
+			if prompt.Kind == "host-key" {
+				label = tr.SshTrust()
+			}
+			if t.Button(ctx, u.ButtonOptions{Label: label, Disabled: snapshot.Busy}).Clicked() {
+				submitted = true
 			}
 		})
+		if submitted && !snapshot.Busy {
+			controller.Answer(true)
+		}
 	})
 }
 func (d *desktop) sshAlert(ctx *n.Context, message string) {

@@ -144,7 +144,7 @@ func (d *desktop) providerSettingsPage(ctx *n.Context, width float32) {
 		if checked, err := time.Parse(time.RFC3339, lastChecked); err == nil {
 			n.Text(ctx, tr.SettingsProvidersLastChecked(checked.Local().Format("15:04"))).MinWidth(0).TextColor(t.Tokens.Color("muted-foreground"))
 		}
-		if d.providerRefreshButton(ctx, tr.SettingsProvidersRefreshAll(), s.refreshing != nil && *s.refreshing == "", s.refreshing != nil) {
+		if d.providerRefreshButton(ctx, tr.SettingsProvidersRefreshAll(), "icon", s.refreshing != nil && *s.refreshing == "", s.refreshing != nil) {
 			d.refreshProviderSettings("")
 		}
 	})
@@ -210,16 +210,11 @@ func (d *desktop) providerSettingsDivider(ctx *n.Context) {
 	n.Box(ctx).FillWidth().Height(1).Shrink(0).Background(d.theme.Tokens.Color("edge")).AccessHidden(true)
 }
 
-func (d *desktop) providerRefreshButton(ctx *n.Context, label string, pending, disabled bool) bool {
+func (d *desktop) providerRefreshButton(ctx *n.Context, label, size string, pending, disabled bool) bool {
 	t := d.theme
-	button := d.settingButton(ctx, u.ButtonOptions{Label: label, Variant: u.ButtonGhost, Size: "icon-sm", Disabled: disabled, Children: func() {
-		glyph := n.Icon(ctx, icons.Get("Refresh01Icon", false)).Size(16, 16).AccessHidden(true)
-		if pending && !ctx.Preferences().ReduceMotion {
-			start := n.Local(glyph, "refresh-start", func() time.Time { return ctx.Now() })
-			glyph.Rotate(float32(ctx.Now().Sub(*start)%time.Second) / float32(time.Second) * 360)
-			ctx.AnimationFrame()
-		}
-	}})
+	button := d.settingButton(ctx, u.ButtonOptions{Label: label, Variant: u.ButtonGhost, Size: size, Disabled: disabled, Children: func() {
+		t.RefreshIcon(ctx, pending)
+	}}).Busy(pending)
 	return t.Tooltip(ctx, button, label).Clicked()
 }
 
@@ -359,7 +354,7 @@ func (d *desktop) providerSettingsCard(ctx *n.Context, entry c.ProviderSettingsE
 			assets.ProviderLogo(ctx, entry.Config.Kind, t.Tokens.Dark).Size(16, 16).Margin(2, 0, 0, 0).AlignSelf(n.Start).Shrink(0)
 			n.Column(ctx).Grow(1).MinWidth(0).Gap(4).Children(func() {
 				n.Row(ctx).FillWidth().MinWidth(0).AlignItems(n.Center).Gap(6).Children(func() {
-					if d.settingButton(ctx.Key("name"), u.ButtonOptions{Label: entry.Config.DisplayName, Variant: u.ButtonGhost, Size: "xs", Expanded: card.expanded}).MinWidth(0).Height(20).Padding(0).Radius(u.RadiusXS).Background(n.Transparent).Expanded(card.expanded).Clicked() {
+					if d.settingButton(ctx.Key("name"), u.ButtonOptions{Label: entry.Config.DisplayName, Variant: u.ButtonGhost, Expanded: card.expanded}).MinWidth(0).Padding(0).Radius(u.RadiusXS).Background(n.Transparent).Expanded(card.expanded).Clicked() {
 						card.expanded = !card.expanded
 					}
 					if entry.Snapshot != nil && entry.Snapshot.Version != nil {
@@ -390,7 +385,7 @@ func (d *desktop) providerSettingsCard(ctx *n.Context, entry c.ProviderSettingsE
 				d.providerMaintenanceControl(ctx, entry, action, *method)
 			}
 			pending := s.refreshing != nil && (*s.refreshing == "" || *s.refreshing == entry.Config.InstanceID)
-			if d.providerRefreshButton(ctx.Key("refresh"), tr.SettingsProvidersRefresh(), pending, s.refreshing != nil || !entry.Config.Enabled) {
+			if d.providerRefreshButton(ctx.Key("refresh"), tr.SettingsProvidersRefresh(), "icon", pending, s.refreshing != nil || !entry.Config.Enabled) {
 				d.refreshProviderSettings(entry.Config.InstanceID)
 			}
 			enabled := entry.Config.Enabled
@@ -401,7 +396,7 @@ func (d *desktop) providerSettingsCard(ctx *n.Context, entry c.ProviderSettingsE
 			if card.expanded {
 				label = tr.SettingsProvidersCollapse()
 			}
-			button := d.settingButton(ctx.Key("disclosure"), u.ButtonOptions{Label: label, Variant: u.ButtonGhost, Size: "icon-sm", Expanded: card.expanded, Children: func() {
+			button := d.settingButton(ctx.Key("disclosure"), u.ButtonOptions{Label: label, Variant: u.ButtonGhost, Size: "icon", Expanded: card.expanded, Children: func() {
 				chevron := n.Icon(ctx, icons.Get("ArrowDown01Icon", false)).Size(14, 14)
 				angle := float32(0)
 				if card.expanded {
@@ -455,9 +450,9 @@ func providerVersionLabel(value string) string {
 
 func (d *desktop) providerMaintenanceControl(ctx *n.Context, entry c.ProviderSettingsEntry, action string, method c.ProviderMaintenanceMethod) {
 	t, tr, s := d.theme, d.tr, &d.sidebarProviders
-	label, glyph, size := tr.SettingsProvidersUpdate(), "UploadCircle01Icon", "icon-xs"
+	label, glyph, size := tr.SettingsProvidersUpdate(), "UploadCircle01Icon", "icon"
 	if action == "install" {
-		label, glyph, size = tr.SettingsProvidersInstall(), "", "sm"
+		label, glyph, size = tr.SettingsProvidersInstall(), "", ""
 	} else if entry.Maintenance.LatestVersion != nil {
 		label = tr.SettingsProviderStatusUpdateTo(providerVersionLabel(*entry.Maintenance.LatestVersion))
 	}
@@ -500,7 +495,7 @@ func (d *desktop) providerMaintenanceControl(ctx *n.Context, entry c.ProviderSet
 			} else if button.Hovered() {
 				foreground = n.RGB(0, 122, 85)
 			}
-			button.Size(20, 20).Radius(u.RadiusXS).TextColor(foreground)
+			button.Radius(u.RadiusXS).TextColor(foreground)
 			if elapsed := ctx.Now().Sub(*started); !ctx.Preferences().ReduceMotion && elapsed < 2700*time.Millisecond {
 				phase := float32(elapsed%(900*time.Millisecond)) / float32(900*time.Millisecond)
 				if phase < .45 {

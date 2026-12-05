@@ -1,13 +1,9 @@
 package ui
 
-import (
-	native "github.com/egoist/mygo/ui"
-	"math"
-)
+import "math"
 
-// MorphingTabsLayout is shared by hit targets, animated positions and the liquid
-// surface. Keeping one measurement prevents a compressed rail from separating
-// the selected tab from its panel notch.
+// MorphingTabsLayout keeps hit targets and animated positions aligned when the
+// tab rail compresses.
 type MorphingTabsLayout struct {
 	TabWidth, Gap, EndLeft, ToolbarWidth float32
 	Slots                                []float32
@@ -47,33 +43,6 @@ func MeasureMorphingTabs(surfaceWidth, headerWidth, startWidth, gap float32, cou
 	}
 	l.EndLeft = float32(count) * (l.TabWidth + l.Gap)
 	return l
-}
-
-// MorphingTabsLiquidPath ports every segment of liquidTabPath to native vector
-// drawing. The path includes the panel's top twelve DIPs; its body is separate.
-func MorphingTabsLiquidPath(originX, originY, left, surfaceWidth, tabWidth float32) *native.Path {
-	left = max(0, min(surfaceWidth-tabWidth, left))
-	right := left + tabWidth
-	leftJoin, rightJoin := max(0, left-12), min(surfaceWidth, right+12)
-	leftDepth, rightDepth := min(float32(12), left-leftJoin), min(float32(12), rightJoin-right)
-	leftControl, rightControl := leftDepth*.55, rightDepth*.55
-	leftRadius, rightRadius := min(RadiusLG, leftJoin), min(RadiusLG, surfaceWidth-rightJoin)
-	p := new(native.Path)
-	p.MoveTo(originX, originY+48).
-		LineTo(originX, originY+36+leftRadius).
-		QuadTo(originX, originY+36, originX+leftRadius, originY+36).
-		LineTo(originX+leftJoin, originY+36).
-		CubeTo(originX+leftJoin+leftControl, originY+36, originX+left, originY+36-leftDepth+leftControl, originX+left, originY+36-leftDepth).
-		LineTo(originX+left, originY+10).
-		QuadTo(originX+left, originY, originX+left+10, originY).
-		LineTo(originX+right-10, originY).
-		QuadTo(originX+right, originY, originX+right, originY+10).
-		LineTo(originX+right, originY+36-rightDepth).
-		CubeTo(originX+right, originY+36-rightDepth+rightControl, originX+rightJoin-rightControl, originY+36, originX+rightJoin, originY+36).
-		LineTo(originX+surfaceWidth-rightRadius, originY+36).
-		QuadTo(originX+surfaceWidth, originY+36, originX+surfaceWidth, originY+36+rightRadius).
-		LineTo(originX+surfaceWidth, originY+48).Close()
-	return p
 }
 
 // MorphingTabsDragSnapshot exposes animation targets without granting the

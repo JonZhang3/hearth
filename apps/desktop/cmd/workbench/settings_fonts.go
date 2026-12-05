@@ -91,7 +91,7 @@ func (d *desktop) settingFontFamily(ctx *n.Context, code bool, label string) {
 					chip.Background(t.Tokens.Color("state-hover"))
 				}
 				chip.Children(func() {
-					handle := t.Button(ctx, u.ButtonOptions{Label: tr.SettingsFontFamiliesReorder(family), Variant: u.ButtonGhost, Size: "icon-sm", Children: func() { n.Icon(ctx, icons.Get("DragDropVerticalIcon", false)).Size(12, 12) }}).Size(20, 24).Drag(fontDrag{code, family}).Description(tr.SettingsFontFamiliesKeyboardInstructions())
+					handle := t.Button(ctx, u.ButtonOptions{Label: tr.SettingsFontFamiliesReorder(family), Variant: u.ButtonGhost, Size: "icon", Children: func() { n.Icon(ctx, icons.Get("DragDropVerticalIcon", false)).Size(12, 12) }}).Drag(fontDrag{code, family}).Description(tr.SettingsFontFamiliesKeyboardInstructions())
 					if handle.Shortcut(0, n.KeySpace) || handle.Shortcut(0, n.KeyEnter) {
 						if state.grabbed == family {
 							change(moveFont(families, index, state.target))
@@ -117,7 +117,7 @@ func (d *desktop) settingFontFamily(ctx *n.Context, code bool, label string) {
 						}
 					}
 					n.Text(ctx, family).MinWidth(0).SingleLine().Unselectable()
-					if d.settingButton(ctx, u.ButtonOptions{Label: tr.SettingsFontFamiliesRemove(family), Variant: u.ButtonGhost, Size: "icon-sm", Children: func() { n.Icon(ctx, icons.Get("Cancel01Icon", false)).Size(12, 12) }}).Size(20, 24).Clicked() {
+					if d.settingButton(ctx, u.ButtonOptions{Label: tr.SettingsFontFamiliesRemove(family), Variant: u.ButtonGhost, Size: "icon", Children: func() { n.Icon(ctx, icons.Get("Cancel01Icon", false)).Size(12, 12) }}).Clicked() {
 						change(slices.Delete(slices.Clone(families), index, index+1))
 					}
 				})
@@ -125,9 +125,9 @@ func (d *desktop) settingFontFamily(ctx *n.Context, code bool, label string) {
 		})
 		triggerCtx := ctx.Key("font-picker-trigger")
 		triggerLabel := tr.SettingsFontFamiliesAddTo(label)
-		anchor := t.Button(triggerCtx, u.ButtonOptions{Label: triggerLabel, Variant: u.ButtonGhost, Size: "icon-sm", Expanded: state.open, Popup: n.PopupDialog, Children: func() {
+		anchor := t.Button(triggerCtx, u.ButtonOptions{Label: triggerLabel, Variant: u.ButtonGhost, Size: "icon", Expanded: state.open, Popup: n.PopupDialog, Children: func() {
 			n.Icon(triggerCtx, icons.Get("Add01Icon", false)).Size(16, 16)
-		}}).Size(28, 28)
+		}})
 		if anchor.Clicked() {
 			state.open = !state.open
 			if state.open {
@@ -164,13 +164,9 @@ func (d *desktop) settingFontFamily(ctx *n.Context, code bool, label string) {
 					if state.loading {
 						label = tr.SettingsFontFamiliesLoading()
 					}
-					refresh := d.settingButton(ctx, u.ButtonOptions{Label: label, Variant: u.ButtonGhost, Size: "icon-sm", Disabled: !state.open || state.loading, Children: func() {
-						if state.loading {
-							t.Spinner(ctx, label).Size(14, 14).AccessHidden(true)
-							return
-						}
-						n.Icon(ctx, icons.Get("Refresh01Icon", false)).Size(16, 16).AccessHidden(true)
-					}}).Size(28, 28).Shrink(0)
+					refresh := d.settingButton(ctx, u.ButtonOptions{Label: label, Variant: u.ButtonGhost, Size: "icon", Disabled: !state.open || state.loading, Children: func() {
+						t.RefreshIcon(ctx, state.loading)
+					}}).Busy(state.loading).Shrink(0)
 					if t.Tooltip(ctx, refresh, label).Clicked() {
 						d.loadSettingFonts(state)
 					}
@@ -184,7 +180,7 @@ func (d *desktop) settingFontFamily(ctx *n.Context, code bool, label string) {
 			}
 		}, u.MorphPopoverOptions{Radius: u.RadiusXL, CollisionPadding: 8, Unpadded: true})
 		if len(families) > 0 {
-			if d.settingButton(ctx, u.ButtonOptions{Label: tr.SettingsFontFamiliesReset(), Variant: u.ButtonGhost, Size: "icon-sm", Children: func() { n.Icon(ctx, icons.Get("ReloadIcon", false)).Size(16, 16) }}).Size(28, 28).Clicked() {
+			if d.settingButton(ctx, u.ButtonOptions{Label: tr.SettingsFontFamiliesReset(), Variant: u.ButtonGhost, Size: "icon", Children: func() { n.Icon(ctx, icons.Get("ReloadIcon", false)).Size(16, 16) }}).Clicked() {
 				change([]string{})
 			}
 		}

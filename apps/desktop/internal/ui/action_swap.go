@@ -11,6 +11,7 @@ type ActionSwapAnimation string
 
 const (
 	SwapBlur    ActionSwapAnimation = "blur"
+	SwapFade    ActionSwapAnimation = "fade"
 	SwapRoll    ActionSwapAnimation = "roll"
 	SwapCascade ActionSwapAnimation = "cascade"
 )
@@ -145,6 +146,9 @@ func (t *Theme) actionSwap(ctx *n.Context, o ActionSwapOptions, icon bool) n.Ele
 			if mode == SwapBlur {
 				exit = 200 * time.Millisecond
 			}
+			if mode == SwapFade {
+				exit = t.Tokens.Duration("motion-base")
+			}
 			if cascade {
 				exit = 160*time.Millisecond + time.Duration(max(0, len([]rune(layer.content.Text))-1))*12500*time.Microsecond
 			}
@@ -202,6 +206,21 @@ func (t *Theme) swapPose(ctx *n.Context, e n.Element, layer swapLayer, mode Acti
 		return
 	}
 	leaving := !layer.leaving.IsZero()
+	initial := n.Local(e, "initial", func() bool { return false })
+	if mode == SwapFade {
+		if !*initial {
+			if !layer.initial {
+				e.Jump("opacity", 0)
+			}
+			*initial = true
+		}
+		target := float32(1)
+		if leaving {
+			target = 0
+		}
+		e.Opacity(e.AnimateTo("opacity", target, t.Tokens.Animation("motion-base", "easing-standard")))
+		return
+	}
 	enter := swapSpring()
 	exit := n.Animation{Duration: 140 * time.Millisecond, Ease: n.CubicBezier(.16, 1, .3, 1)}
 	scaleFrom, offset, blur := float32(.94), height*.9, float32(3)
@@ -223,7 +242,6 @@ func (t *Theme) swapPose(ctx *n.Context, e n.Element, layer swapLayer, mode Acti
 	if stateful {
 		blur = 6
 	}
-	initial := n.Local(e, "initial", func() bool { return false })
 	if !*initial {
 		if !layer.initial {
 			e.Jump("opacity", 0)

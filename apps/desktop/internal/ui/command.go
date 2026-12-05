@@ -44,6 +44,8 @@ type CommandOptions struct {
 	MinHeight, MaxHeight float32
 	// ListAtEdge gives the scrollbar its own gutter at the panel edge.
 	ListAtEdge bool
+	// FadeEdges indicates clipped results in a command dialog.
+	FadeEdges bool
 	// Transparent lets an enclosing panel supply the background.
 	Transparent bool
 	// Virtualize mounts only visible rows in large lists. GroupDescription identifies
@@ -199,6 +201,9 @@ func (t *Theme) Command(ctx *n.Context, state *CommandState, query *string, item
 		} else {
 			list = t.CommandList(ctx, o.Label, o.MinHeight, o.MaxHeight)
 		}
+		if o.FadeEdges {
+			DialogScrollEdges(list, t.Tokens.Color("popover"))
+		}
 		if o.ListAtEdge {
 			gutter := (n.ScrollbarStyle{}).Resolve(ctx.Theme()).TrackWidth
 			if !o.Inline {
@@ -304,11 +309,19 @@ func (t *Theme) Command(ctx *n.Context, state *CommandState, query *string, item
 	return chosen
 }
 
-// CommandDialog provides the shared one-third-height placement; callers may
-// override the returned panel as the add-project palette does in the source.
-func (t *Theme) CommandDialog(ctx *n.Context, state *DialogState, open *bool, options DialogOptions, content func(n.Element)) {
-	t.DialogContent(ctx, state, open, options, func(panel n.Element) {
-		panel.Absolute().LeftPercent(50).TopPercent(100.0/3).TranslatePercent(-50, 0).Padding(0).Gap(0).Clip()
+// CommandDialogOptions configures the modal and its placement.
+type CommandDialogOptions struct {
+	DialogOptions
+	Centered bool // Use the dialog's centered layout instead of its one-third-height anchor.
+}
+
+// CommandDialog renders a modal with an edge-to-edge command surface.
+func (t *Theme) CommandDialog(ctx *n.Context, state *DialogState, open *bool, options CommandDialogOptions, content func(n.Element)) {
+	t.DialogContent(ctx, state, open, options.DialogOptions, func(panel n.Element) {
+		if !options.Centered {
+			panel.Absolute().LeftPercent(50).TopPercent(100.0/3).TranslatePercent(-50, 0)
+		}
+		panel.Padding(0).Gap(0).Clip()
 		content(panel)
 	})
 }

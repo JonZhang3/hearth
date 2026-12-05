@@ -272,10 +272,10 @@ const chatColumnMaxWidth = 768
 
 // chatComposerFade is the band above the Composer where the timeline fades
 // out; the Composer lane reserves it as top padding.
-const chatComposerFade = 40
+const chatComposerFade = u.ScrollEdgeFadeBottom
 
 // chatTimelineFadeTop is the most the timeline fades at its top edge.
-const chatTimelineFadeTop = 32
+const chatTimelineFadeTop = u.ScrollEdgeFadeTop
 
 // Limit the fades to the Composer column. The list owns the full viewport,
 // including the scrollbar and the scrollable margins beside the Composer.

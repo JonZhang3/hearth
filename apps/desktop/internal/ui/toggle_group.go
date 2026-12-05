@@ -83,13 +83,9 @@ func (t *Theme) toggleGroup(c *n.Context, values []string, items []ToggleGroupIt
 	}
 	root.FocusGroup(orientation)
 	if segmented {
-		fill := t.Tokens.Color("state-hover")
-		if t.Tokens.Dark {
-			fill = t.Tokens.Color("sunken")
-		}
-		root.Padding(2).Gap(2).Background(fill)
+		t.segmentedTrack(root)
 		if !o.Vertical {
-			root.Wrap().MaxWidthPercent(100).Radius(Radius2XL)
+			root.Wrap().MaxWidthPercent(100)
 		}
 	}
 	root.Children(func() {
@@ -97,7 +93,8 @@ func (t *Theme) toggleGroup(c *n.Context, values []string, items []ToggleGroupIt
 			selected := slices.Contains(values, item.Value)
 			before := selected
 			ctx := c.Key(item.Value)
-			e := t.Toggle(ctx, &selected, ToggleOptions{Label: item.Label, Size: o.Size, Outline: o.Outline, Disabled: o.Disabled || item.Disabled, Children: func() {
+			disabled := o.Disabled || item.Disabled
+			e := t.Toggle(ctx, &selected, ToggleOptions{Label: item.Label, Size: o.Size, Outline: o.Outline, Disabled: disabled, Children: func() {
 				if item.Render != nil {
 					item.Render(ctx)
 				} else {
@@ -108,14 +105,7 @@ func (t *Theme) toggleGroup(c *n.Context, values []string, items []ToggleGroupIt
 				e.Role(n.RoleRadio).Checked(before)
 			}
 			if segmented {
-				fill := n.Transparent
-				if e.Hovered() {
-					fill = t.Tokens.Color("state-hover")
-				}
-				if before {
-					fill = t.Tokens.Color("raised")
-				}
-				e.Background(t.color(e, "group-fill", fill, false)).TextColor(t.Tokens.Color("foreground"))
+				t.segmentedItem(e, before, disabled)
 				if o.Outline {
 					e.Border(1, n.Transparent)
 				}

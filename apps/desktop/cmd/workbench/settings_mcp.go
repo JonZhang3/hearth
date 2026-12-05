@@ -177,7 +177,7 @@ func (d *desktop) settingsMcpPage(ctx *n.Context) {
 				g.Input(&s.query, u.FieldOptions{Label: label, Placeholder: label})
 			}).Grow(1).Width(180).MinWidth(115)
 			n.Row(ctx).Gap(8).Shrink(0).AlignItems(n.Center).Children(func() {
-				if d.providerRefreshButton(ctx, tr.SettingsMcpRefresh(), s.loading, busy || len(s.providers) == 0) {
+				if d.providerRefreshButton(ctx, tr.SettingsMcpRefresh(), "icon", s.loading, busy || len(s.providers) == 0) {
 					d.loadSettingsMcp(true)
 				}
 				t.SelectChoiceWithOptions(ctx, &s.filter, d.mcpProviderOptions(ctx, true), u.SelectChoiceOptions{

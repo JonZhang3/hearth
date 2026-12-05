@@ -303,7 +303,7 @@ func (d *desktop) providerUsageStatus(ctx *n.Context, entries []c.ProviderSettin
 			n.Row(ctx).FillWidth().Height(40).PaddingStart(16).PaddingEnd(10).Gap(8).AlignItems(n.Center).Children(func() {
 				n.Text(ctx, tr.ProviderUsageTitle()).Grow(1).MinWidth(0).SingleLine().
 					FontSize(t.SmallFontSize()).TextColor(t.Tokens.Color("muted-foreground"))
-				if d.providerRefreshButton(ctx, tr.ProviderUsageRefreshAll(), view.refreshing, view.refreshing) {
+				if d.providerRefreshButton(ctx, tr.ProviderUsageRefreshAll(), "icon-sm", view.refreshing, view.refreshing) {
 					d.requestProviderUsage(c.ProviderUsageRefresh{AllAccounts: true}, false)
 				}
 			})
@@ -349,7 +349,7 @@ func (d *desktop) providerQuotaGroup(ctx *n.Context, entry c.ProviderSettingsEnt
 			n.Row(ctx).Grow(1).MinWidth(0).Children(func() {
 				d.providerQuotaAccountPicker(ctx.Key("account"), state, row, view.resetting)
 			})
-			if d.providerRefreshButton(ctx, tr.ProviderUsageRefreshProvider(entry.Config.DisplayName), value.Status == "fetching", view.resetting || view.refreshing || value.Status == "fetching") {
+			if d.providerRefreshButton(ctx, tr.ProviderUsageRefreshProvider(entry.Config.DisplayName), "icon-sm", value.Status == "fetching", view.resetting || view.refreshing || value.Status == "fetching") {
 				d.requestProviderUsage(c.ProviderUsageRefresh{ProviderInstanceID: &id, AccountID: &active}, false)
 			}
 		})

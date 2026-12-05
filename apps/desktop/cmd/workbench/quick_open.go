@@ -95,7 +95,7 @@ func (d *desktop) quickOpenDialog(ctx *n.Context) {
 		}
 		chosen := t.Command(ctx, &s.command, &s.query, items, u.CommandOptions{
 			Label: tr.QuickSearchPlaceholder(), Placeholder: tr.QuickSearchPlaceholder(), Empty: tr.QuickSearchNoResults(),
-			Inline: true, NoFilter: true, HideEmpty: s.loading, Disabled: !s.open, PreferFirstResult: true,
+			Inline: true, NoFilter: true, HideEmpty: s.loading, Disabled: !s.open, PreferFirstResult: true, FadeEdges: true,
 			MaxHeight: min(height*.6, 512),
 			AfterList: func() {
 				if status != "" {

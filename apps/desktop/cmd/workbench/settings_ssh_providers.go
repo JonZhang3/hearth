@@ -94,19 +94,19 @@ func (d *desktop) sshProviderProgress(ctx context.Context, v *sshProviderDialog,
 
 func (d *desktop) sshProvidersBody(ctx *n.Context, v *sshProviderDialog) {
 	s, tr, t := &d.settings.ssh, d.tr, d.theme
-	if v.message != "" {
-		t.FieldError(ctx, v.message)
-	}
 	_, height := ctx.Size()
-	n.Scroll(ctx).FillWidth().MaxHeight(height * .6).Children(func() {
-		n.Column(ctx).FillWidth().Gap(16).Children(func() {
+	t.DialogScrollBody(ctx, u.DialogScrollBodyOptions{}).MaxHeight(height * .6).Children(func() {
+		n.Column(ctx).FillWidth().PaddingX(16).Gap(16).Children(func() {
+			if v.message != "" {
+				t.FieldError(ctx, v.message)
+			}
 			for _, entry := range v.entries {
 				conf := entry.Config
 				id := conf.InstanceID
 				n.Column(ctx.Key(id)).FillWidth().Radius(u.RadiusMD).Padding(12).Border(1, t.Tokens.Color("edge")).Gap(8).Children(func() {
 					n.Row(ctx).FillWidth().AlignItems(n.Center).Gap(8).Children(func() {
 						n.Text(ctx, conf.DisplayName).Grow(1)
-						if t.Button(ctx, u.ButtonOptions{Label: tr.SshSync(), Variant: u.ButtonOutline, Size: "sm", Disabled: s.busy}).Clicked() {
+						if t.Button(ctx, u.ButtonOptions{Label: tr.SshSync(), Variant: u.ButtonOutline, Disabled: s.busy}).Clicked() {
 							d.sshProviderRequest(v, "provider.refresh", map[string]string{"instanceId": id})
 						}
 					})
@@ -127,7 +127,7 @@ func (d *desktop) sshProvidersBody(ctx *n.Context, v *sshProviderDialog) {
 							if account == nil && state.ActiveAccountID == nil || account != nil && state.ActiveAccountID != nil && *account == *state.ActiveAccountID {
 								variant = u.ButtonSecondary
 							}
-							if t.Button(ctx, u.ButtonOptions{Label: label, Variant: variant, Size: "sm", Disabled: s.busy}).Grow(1).Clicked() {
+							if t.Button(ctx, u.ButtonOptions{Label: label, Variant: variant, Disabled: s.busy}).Grow(1).Clicked() {
 								d.sshProviderRequest(v, "provider.accounts.select", c.ProviderAccountSelectionInput{ProviderInstanceID: id, AccountID: account})
 							}
 						}
@@ -139,12 +139,12 @@ func (d *desktop) sshProvidersBody(ctx *n.Context, v *sshProviderDialog) {
 						for _, a := range state.Accounts {
 							n.Row(ctx.Key(a.AccountID)).FillWidth().Gap(8).Children(func() {
 								selectAccount(ctx, a.Email, &a.AccountID)
-								if t.Button(ctx, u.ButtonOptions{Label: tr.SshRemove(), Variant: u.ButtonGhost, Size: "sm", Disabled: s.busy}).Clicked() {
+								if t.Button(ctx, u.ButtonOptions{Label: tr.SshRemove(), Variant: u.ButtonGhost, Disabled: s.busy}).Clicked() {
 									d.sshProviderRequest(v, "provider.accounts.remove", c.ProviderAccountTargetInput{ProviderInstanceID: id, AccountID: a.AccountID})
 								}
 							})
 						}
-						if t.Button(ctx, u.ButtonOptions{Label: tr.SettingsProviderAccountsAdd(), Variant: u.ButtonOutline, Size: "sm", Disabled: s.busy}).Clicked() {
+						if t.Button(ctx, u.ButtonOptions{Label: tr.SettingsProviderAccountsAdd(), Variant: u.ButtonOutline, Disabled: s.busy}).Clicked() {
 							v.login = id
 							d.sshProviderRequest(v, "provider.accounts.add", c.ProviderAccountMutationInput{ProviderInstanceID: id})
 						}

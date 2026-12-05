@@ -166,14 +166,14 @@ func (d *desktop) settingsProviderModels(ctx *n.Context, entry c.ProviderSetting
 			row.Children(func() {
 				n.Row(ctx).Grow(1).MinWidth(0).AlignItems(n.Center).Gap(4).Children(func() {
 					n.Text(ctx, model.Name).MinWidth(0).SingleLine()
-					information := d.settingButton(ctx, u.ButtonOptions{Label: tr.ProviderModelsDetails(), Variant: u.ButtonGhost, Size: "icon-xs", Children: func() {
+					information := d.settingButton(ctx, u.ButtonOptions{Label: tr.ProviderModelsDetails(), Variant: u.ButtonGhost, Size: "icon", Children: func() {
 						n.Icon(ctx, icons.Get("InformationCircleIcon", false)).Size(14, 14).AccessHidden(true)
-					}}).Size(20, 20).TextColor(t.Tokens.Color("muted-foreground"))
+					}}).TextColor(t.Tokens.Color("muted-foreground"))
 					d.providerModelTooltip(ctx, information, model)
 				})
 				if !isHidden {
 					label := tr.ProviderModelsReorder()
-					handle := d.settingButton(ctx, u.ButtonOptions{Label: label, Variant: u.ButtonToggle, Size: "icon-sm", Selected: card.sortModel == model.ID, Children: func() {
+					handle := d.settingButton(ctx, u.ButtonOptions{Label: label, Variant: u.ButtonToggle, Size: "icon", Selected: card.sortModel == model.ID, Children: func() {
 						n.Icon(ctx, icons.Get("DragDropVerticalIcon", false)).Size(16, 16).AccessHidden(true)
 					}}).Drag(providerModelDrag{instance, model.ID})
 					bounds := row.Bounds()
@@ -206,7 +206,7 @@ func (d *desktop) settingsProviderModels(ctx *n.Context, entry c.ProviderSetting
 				if isHidden {
 					label, icon = tr.ProviderModelsShow(), "ViewIcon"
 				}
-				button := d.settingButton(ctx, u.ButtonOptions{Label: label, Variant: u.ButtonGhost, Size: "icon-sm", Children: func() {
+				button := d.settingButton(ctx, u.ButtonOptions{Label: label, Variant: u.ButtonGhost, Size: "icon", Children: func() {
 					n.Icon(ctx, icons.Get(icon, false)).Size(16, 16).AccessHidden(true)
 				}})
 				if t.Tooltip(ctx, button, label).Clicked() {

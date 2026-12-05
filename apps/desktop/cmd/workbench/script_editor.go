@@ -156,16 +156,19 @@ func (d *desktop) scriptDialog(ctx *n.Context) {
 	if s.editing != nil {
 		title = tr.ScriptsEdit()
 	}
-	t.DialogContent(ctx, &s.dialog, &s.open, u.DialogOptions{Title: title, Description: description, Width: 672, Scrollable: true, CloseLabel: tr.CommonClose(), AllowDismiss: func(u.DialogDismissReason) bool { return !s.busy }}, func(panel n.Element) {
+	discovering := s.mode == 0
+	t.DialogContent(ctx, &s.dialog, &s.open, u.DialogOptions{Title: title, Description: description, Width: 672, Scrollable: !discovering, FlushBody: discovering, CloseLabel: tr.CommonClose(), AllowDismiss: func(u.DialogDismissReason) bool { return !s.busy }}, func(panel n.Element) {
 		_, height := ctx.Size()
 		panel.MaxHeight(height * .9).LineHeight(1.5)
-		t.DialogHeader(ctx).Children(func() { t.DialogTitle(ctx, title); t.DialogDescription(ctx, description) })
-		// Editing changes one saved command, so there is nothing to discover.
-		if s.editing == nil {
-			t.SegmentedChoice(ctx, &s.mode, tr.ScriptsAdd(), s.busy, tr.ScriptsDiscover(), tr.ScriptsManual())
-		}
-		if s.mode == 0 {
-			n.Column(ctx).FillWidth().Gap(12).Children(func() { d.scriptDiscoveryPanel(ctx, s) })
+		n.Column(ctx).FillWidth().Shrink(0).Gap(16).Children(func() {
+			t.DialogHeader(ctx).Children(func() { t.DialogTitle(ctx, title); t.DialogDescription(ctx, description) })
+			// Editing changes one saved command, so there is nothing to discover.
+			if s.editing == nil {
+				t.SegmentedChoice(ctx, &s.mode, tr.ScriptsAdd(), s.busy, tr.ScriptsDiscover(), tr.ScriptsManual())
+			}
+		})
+		if discovering {
+			d.scriptDiscoveryPanel(ctx, s)
 		} else {
 			t.FieldGroup(ctx).Children(func() {
 				t.Field(ctx, u.FieldLayoutOptions{}).Children(func() {

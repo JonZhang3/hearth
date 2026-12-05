@@ -142,7 +142,7 @@ func (d *desktop) settingsSkillsPage(ctx *n.Context, width float32) {
 				g.Addon(u.InlineStart, func() { n.Icon(ctx, icons.Get("Search01Icon", false)).Size(16, 16).AccessHidden(true) }).PaddingStart(12)
 				g.Input(&s.query, u.FieldOptions{Label: label, Placeholder: label})
 			}).Grow(1).Width(256).MinWidth(min(width, 160))
-			if d.providerRefreshButton(ctx, tr.SettingsSkillsRefresh(), s.loading, s.loading) {
+			if d.providerRefreshButton(ctx, tr.SettingsSkillsRefresh(), "icon", s.loading, s.loading) {
 				d.loadSettingsSkills(true)
 			}
 		})
@@ -333,9 +333,9 @@ func (d *desktop) skillDialogs(ctx *n.Context, skills []c.DiscoveredSkill) {
 	}
 	if index >= 0 {
 		skill := skills[index]
-		t.DialogContent(ctx, &s.detail, &s.detailOpen, u.DialogOptions{Title: skill.Name, CloseLabel: tr.CommonClose(), Width: 768}, func(panel n.Element) {
+		t.DialogContent(ctx, &s.detail, &s.detailOpen, u.DialogOptions{Title: skill.Name, CloseLabel: tr.CommonClose(), Width: 768, FlushBody: true}, func(panel n.Element) {
 			_, height := ctx.Size()
-			panel.Height(max(0, min(768, height-48))).Padding(0).Gap(0).Clip()
+			panel.Height(max(0, min(768, height-48))).Padding(0).Clip()
 			n.Column(ctx).FillWidth().Shrink(0).Padding(24).Gap(20).Children(func() {
 				n.Row(ctx).FillWidth().Gap(16).AlignItems(n.Start).Children(func() {
 					n.Box(ctx).Size(44, 44).Shrink(0).Radius(u.RadiusXL).Border(1, t.Tokens.Color("edge")).Background(t.Tokens.Color("sunken")).Center().Children(func() {
@@ -364,7 +364,7 @@ func (d *desktop) skillDialogs(ctx *n.Context, skills []c.DiscoveredSkill) {
 					}
 				}
 				if skill.Revealable || s.markdown != "" {
-					trigger := t.Button(ctx, u.ButtonOptions{Label: tr.SettingsSkillsMoreActions(), Variant: u.ButtonGhost, Size: "icon-sm", Children: func() { n.Icon(ctx, icons.Get("MoreHorizontalIcon", false)).Size(16, 16) }})
+					trigger := t.Button(ctx, u.ButtonOptions{Label: tr.SettingsSkillsMoreActions(), Variant: u.ButtonGhost, Size: "icon", Children: func() { n.Icon(ctx, icons.Get("MoreHorizontalIcon", false)).Size(16, 16) }})
 					var actions []u.ContextMenuAction
 					if skill.Revealable {
 						actions = append(actions, u.ContextMenuAction{ID: "open", Label: tr.SettingsSkillsOpen(), Icon: "BookOpen02Icon"}, u.ContextMenuAction{ID: "reveal", Label: tr.SettingsSkillsReveal(), Icon: "FolderOpenIcon"})
@@ -380,13 +380,13 @@ func (d *desktop) skillDialogs(ctx *n.Context, skills []c.DiscoveredSkill) {
 						d.toasts.Show(u.ToastSuccess, tr.SettingsSkillsCopySucceeded(), u.ToastOptions{})
 					}
 				}
-				if skill.PluginOwner != nil && t.Button(ctx, u.ButtonOptions{Label: tr.SettingsPluginsManageOwner(), Variant: u.ButtonGhost, Size: "sm"}).Clicked() {
+				if skill.PluginOwner != nil && t.Button(ctx, u.ButtonOptions{Label: tr.SettingsPluginsManageOwner(), Variant: u.ButtonGhost}).Clicked() {
 					s.detailOpen = false
 					d.revealSkillOwner(skill.PluginOwner.PluginID)
 				}
 			})
 			t.Separator(ctx, false, true)
-			n.Scroll(ctx.Key(skill.ID)).Grow(1).MinHeight(0).FillWidth().Padding(24).Background(t.Tokens.Color("well")).Children(func() {
+			t.DialogScrollBody(ctx.Key(skill.ID), u.DialogScrollBodyOptions{Unpadded: true, Background: t.Tokens.Color("well")}).Grow(1).PaddingX(24).Background(t.Tokens.Color("well")).Children(func() {
 				if s.detailLoading {
 					n.Column(ctx).FillWidth().Gap(12).Role(n.RoleStatus).Label(tr.SettingsSkillsLoadingContent()).Children(func() {
 						t.Skeleton(ctx).WidthPercent(75).Height(20)
@@ -456,7 +456,7 @@ func (d *desktop) skillMetadata(ctx *n.Context, skill c.DiscoveredSkill) {
 				label, rotation = tr.SettingsSkillsUpdatesCollapseDetails(), 180
 			}
 			toggle := t.Button(ctx.Key("skill-metadata-toggle"), u.ButtonOptions{
-				Label: label, Variant: u.ButtonGhost, Size: "icon-sm", Expanded: s.metadataOpen,
+				Label: label, Variant: u.ButtonGhost, Size: "icon", Expanded: s.metadataOpen,
 				Children: func() { n.Icon(ctx, icons.Get("ArrowDown01Icon", false)).Size(16, 16).Rotate(rotation) },
 			}).Absolute().Top(0).Right(0).ZIndex(1)
 			if toggle.Clicked() {

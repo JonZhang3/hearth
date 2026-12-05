@@ -41,12 +41,13 @@ func (d *desktop) chatContextDialog(ctx *n.Context) {
 	}
 	session := d.data.Session
 	t, tr := d.theme, d.tr
-	t.DialogContent(ctx, &p.dialog, &p.open, u.DialogOptions{Title: tr.ChatComposerAddContext(), CloseLabel: tr.CommonClose(), Width: 440, AllowDismiss: func(u.DialogDismissReason) bool { return !p.busy }}, func(panel n.Element) {
-		panel.Gap(8)
-		t.DialogTitle(ctx, tr.ChatComposerAddContext())
-		t.Textarea(ctx, &p.comment, u.FieldOptions{Label: tr.ChatComposerContextComment(), Placeholder: tr.ChatComposerContextComment(), Disabled: p.busy || p.target != ""})
-		n.Scroll(ctx).FillWidth().MaxHeight(320).Children(func() {
-			n.Column(ctx).FillWidth().Gap(6).Children(func() {
+	t.DialogContent(ctx, &p.dialog, &p.open, u.DialogOptions{Title: tr.ChatComposerAddContext(), CloseLabel: tr.CommonClose(), Width: 440, FlushBody: true, AllowDismiss: func(u.DialogDismissReason) bool { return !p.busy }}, func(n.Element) {
+		t.DialogHeader(ctx).Children(func() {
+			t.DialogTitle(ctx, tr.ChatComposerAddContext())
+			t.Textarea(ctx, &p.comment, u.FieldOptions{Label: tr.ChatComposerContextComment(), Placeholder: tr.ChatComposerContextComment(), Disabled: p.busy || p.target != ""})
+		})
+		t.DialogScrollBody(ctx, u.DialogScrollBodyOptions{}).MaxHeight(320).Children(func() {
+			n.Column(ctx).FillWidth().PaddingX(16).Gap(6).Children(func() {
 				for _, raw := range session.Tabs {
 					tab, ok := raw.(*c.ChatTab)
 					if !ok || tab.Status != "ready" {

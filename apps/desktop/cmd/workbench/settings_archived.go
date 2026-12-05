@@ -82,7 +82,7 @@ func (d *desktop) archivedSettingsPage(ctx *n.Context, windowWidth float32) {
 				title.TabStop(false).Focus().ScrollIntoView()
 				d.settings.reveal = ""
 			}
-			if t.Button(ctx, u.ButtonOptions{Label: tr.SettingsArchiveDeleteAll(), Size: "sm", Variant: u.ButtonDestructive,
+			if t.Button(ctx, u.ButtonOptions{Label: tr.SettingsArchiveDeleteAll(), Variant: u.ButtonDestructive,
 				Disabled: s.anyPending(s.items) || s.loading || s.err != nil || len(s.failures) > 0 || len(s.items) == 0, Children: func() {
 					n.Icon(ctx, icons.Get("Delete02Icon", false)).Size(14, 14)
 					n.Text(ctx, tr.SettingsArchiveDeleteAll())
@@ -236,7 +236,7 @@ func (d *desktop) archiveGroupMenu(ctx *n.Context, key [2]string, label string, 
 		s.menus[key] = menu
 	}
 	disabled := s.anyPending(rows) || s.err != nil || d.archiveProjectIncomplete(key[0]) || s.loading
-	button := t.Button(ctx.Key(key), u.ButtonOptions{Label: tr.SettingsArchiveActions(), Variant: u.ButtonGhost, Size: "icon-sm", Disabled: disabled, Expanded: menu.Open, Children: func() {
+	button := t.Button(ctx.Key(key), u.ButtonOptions{Label: tr.SettingsArchiveActions(), Variant: u.ButtonGhost, Size: "icon", Disabled: disabled, Expanded: menu.Open, Children: func() {
 		n.Icon(ctx, icons.Get("MoreHorizontalIcon", false)).Size(14, 14)
 	}})
 	if disabled {
@@ -266,7 +266,7 @@ func (d *desktop) archiveChatRow(ctx *n.Context, row c.ArchivedChat) {
 		}}).Clicked() {
 			s.requestDelete(row.Thread.Title, []c.ArchivedChat{row})
 		}
-		if t.Button(ctx, u.ButtonOptions{Label: tr.SettingsArchiveRestore(), Variant: u.ButtonSecondary, Size: "sm", Disabled: s.pending[row.Thread.ID]}).Clicked() {
+		if t.Button(ctx, u.ButtonOptions{Label: tr.SettingsArchiveRestore(), Variant: u.ButtonSecondary, Disabled: s.pending[row.Thread.ID]}).Clicked() {
 			d.restoreArchivedChat(row)
 		}
 	})

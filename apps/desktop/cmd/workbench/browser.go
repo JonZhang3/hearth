@@ -982,11 +982,7 @@ func (d *desktop) browserContent(ctx *n.Context, tab *c.BrowserTab) {
 				label = tr.BrowserStop()
 			}
 			if d.browserControl(ctx, label, page.page == nil && (!page.failed || errors.Is(d.browser.startupError, b.ErrRestartRequired)), func() {
-				if page.loading {
-					t.Spinner(ctx, "").AccessHidden(true)
-				} else {
-					n.Icon(ctx, icons.Get("Refresh01Icon", false)).Size(16, 16)
-				}
+				t.RefreshIcon(ctx, page.loading)
 			}) {
 				if page.loading {
 					page.page.Send(b.Stop, "", 0)

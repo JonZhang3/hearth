@@ -19,18 +19,19 @@ import (
 	"golang.org/x/text/unicode/norm"
 )
 
-func (d *desktop) settingsProviderBadge(ctx *n.Context, kind, name, disabledDescription string) {
+func (d *desktop) settingsProviderBadge(ctx *n.Context, kind, name, disabledDescription string) n.Element {
 	t := d.theme
-	badge := n.Row(ctx).Gap(4).AlignItems(n.Center).Padding(2, 6).Radius(u.RadiusSM).
-		Border(1, t.Tokens.Color("edge")).FontSize(t.UIFontSize * 6 / 7).
-		LineHeight(1.5).TextColor(t.Tokens.Color("muted-foreground"))
+	badge := t.Badge(ctx, u.BadgeOptions{
+		Variant: u.ButtonOutline, InlineStart: true,
+		Children: func() {
+			assets.ProviderLogo(ctx, kind, t.Tokens.Dark).Size(12, 12).Shrink(0)
+			n.Text(ctx, name).SingleLine()
+		},
+	})
 	if disabledDescription != "" {
 		badge.BorderStyle(n.BorderDashed).Description(disabledDescription)
 	}
-	badge.Children(func() {
-		assets.ProviderLogo(ctx, kind, t.Tokens.Dark).Size(12, 12).Shrink(0).AccessHidden(true)
-		n.Text(ctx, name).SingleLine()
-	})
+	return badge
 }
 
 type settingsView struct {
@@ -385,7 +386,7 @@ func (d *desktop) settingsPage(ctx *n.Context) {
 										if state.section == "appearance" && group == tr.SettingsAppearanceGroupsTheme() && design.ResolveAppearance(d.preferences.Current.Appearance, mode).Custom {
 											t.Separator(ctx, false, true)
 											n.Row(ctx).FillWidth().Padding(8, 20).Justify(n.End).Children(func() {
-												if d.settingButton(ctx, u.ButtonOptions{Label: tr.SettingsColorsResetAll(), Variant: u.ButtonGhost, Size: "sm"}).Clicked() {
+												if d.settingButton(ctx, u.ButtonOptions{Label: tr.SettingsColorsResetAll(), Variant: u.ButtonGhost}).Clicked() {
 													d.preferences.Update(func(p *app.Preferences) { p.Appearance = design.UpdateAppearanceColor(p.Appearance, mode, "", "") })
 												}
 											})
@@ -872,7 +873,7 @@ func (d *desktop) settingColor(ctx *n.Context, field, label string) {
 				})
 			})
 			if appearance.Overrides[appearance.Series][mode][field] != "" {
-				if d.settingButton(ctx, u.ButtonOptions{Label: d.tr.SettingsColorsReset(), Variant: u.ButtonGhost, Size: "sm"}).Clicked() {
+				if d.settingButton(ctx, u.ButtonOptions{Label: d.tr.SettingsColorsReset(), Variant: u.ButtonGhost}).Clicked() {
 					apply("")
 				}
 			}

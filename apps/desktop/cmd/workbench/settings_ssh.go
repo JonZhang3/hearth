@@ -72,10 +72,10 @@ func (d *desktop) sshSettingsPage(ctx *n.Context) {
 		n.Row(ctx).FillWidth().AlignItems(n.Center).Gap(8).PaddingX(4).Children(func() {
 			n.Box(ctx).Size(12, 1).Background(t.Tokens.Color("edge-strong"))
 			n.Text(ctx, tr.SshTargets()).Grow(1).Role(n.RoleHeading).Level(2).TextColor(t.Tokens.Color("muted-foreground"))
-			if t.Button(ctx, u.ButtonOptions{Label: tr.SshImport(), Variant: u.ButtonOutline, Size: "sm", Disabled: s.busy}).Clicked() {
+			if t.Button(ctx, u.ButtonOptions{Label: tr.SshImport(), Variant: u.ButtonOutline, Disabled: s.busy}).Clicked() {
 				d.sshSettingsAction(func(ctx context.Context) error { _, err := d.client.ImportSSHConfig(ctx, nil); return err })
 			}
-			if t.Button(ctx, u.ButtonOptions{Label: tr.SshAdd(), Size: "sm", Disabled: s.busy}).Clicked() {
+			if t.Button(ctx, u.ButtonOptions{Label: tr.SshAdd(), Disabled: s.busy}).Clicked() {
 				s.profile.edit(c.SSHTarget{SSHTargetFields: c.SSHTargetFields{Port: 22}})
 			}
 		})
@@ -173,7 +173,7 @@ func (d *desktop) sshSettingsRow(ctx *n.Context, target c.SSHTarget) {
 			if color == "" {
 				color = "muted-foreground"
 			}
-			button := t.Button(ctx.Key(action), u.ButtonOptions{Label: action, Variant: u.ButtonGhost, Size: "icon-sm", Disabled: s.busy, Children: func() {
+			button := t.Button(ctx.Key(action), u.ButtonOptions{Label: action, Variant: u.ButtonGhost, Size: "icon", Disabled: s.busy, Children: func() {
 				if state.Status == "connecting" {
 					t.Spinner(ctx, status).TextColor(t.Tokens.Color(color)).AccessHidden(true)
 				} else {
@@ -212,7 +212,7 @@ func (d *desktop) sshSettingsRow(ctx *n.Context, target c.SSHTarget) {
 	})
 }
 func (d *desktop) sshHostAction(ctx *n.Context, label, icon string, variant u.ButtonVariant, disabled bool) bool {
-	button := d.theme.Button(ctx.Key(label), u.ButtonOptions{Label: label, Variant: variant, Size: "icon-sm", Disabled: disabled, Children: func() { n.Icon(ctx, icons.Get(icon, false)).Size(16, 16).AccessHidden(true) }})
+	button := d.theme.Button(ctx.Key(label), u.ButtonOptions{Label: label, Variant: variant, Size: "icon", Disabled: disabled, Children: func() { n.Icon(ctx, icons.Get(icon, false)).Size(16, 16).AccessHidden(true) }})
 	return d.theme.Tooltip(ctx, button, label).Clicked()
 }
 func (d *desktop) sshConnectionAction(id string, disconnect bool) {
@@ -248,7 +248,8 @@ func (d *desktop) sshSettingsDialog(ctx *n.Context) {
 		title, desc = tr.SshRemove(), tr.SshPasswordlessRemoveDescription(s.label)
 	}
 	open := true
-	opts := u.DialogOptions{Title: title, Description: desc, Width: 640, Scrollable: true, CloseLabel: tr.SshCancel(), AllowDismiss: func(u.DialogDismissReason) bool { return !s.busy }}
+	hasIndependentBody := s.mode == "providers"
+	opts := u.DialogOptions{Title: title, Description: desc, Width: 640, Scrollable: !hasIndependentBody, FlushBody: hasIndependentBody, CloseLabel: tr.SshCancel(), AllowDismiss: func(u.DialogDismissReason) bool { return !s.busy }}
 	t.DialogContent(ctx, &s.dialog, &open, opts, func(panel n.Element) {
 		_, height := ctx.Size()
 		panel.MaxHeight(height * .85)
@@ -276,7 +277,7 @@ func (d *desktop) sshSettingsDialog(ctx *n.Context) {
 					}
 					n.Row(ctx.Key(v.ID)).FillWidth().Gap(8).AlignItems(n.Center).Children(func() {
 						n.Text(ctx, fmt.Sprintf("127.0.0.1:%d → %s:%d", v.LocalPort, v.RemoteHost, v.RemotePort)).Font(t.CodeFont).FontSize(t.CodeFontSize).Grow(1)
-						if t.Button(ctx, u.ButtonOptions{Label: tr.SshRemove(), Variant: u.ButtonOutline, Size: "sm", Disabled: s.busy}).Clicked() {
+						if t.Button(ctx, u.ButtonOptions{Label: tr.SshRemove(), Variant: u.ButtonOutline, Disabled: s.busy}).Clicked() {
 							d.updateSSHForwards("sshForward.remove", map[string]string{"id": v.ID})
 						}
 					})

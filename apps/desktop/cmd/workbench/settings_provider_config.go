@@ -186,7 +186,7 @@ func (d *desktop) providerEnvironmentSettings(ctx *n.Context, config c.ProviderS
 					n.Icon(ctx, icons.Get("ArrowRight02Icon", false)).Size(16, 16).Shrink(0).AccessHidden(true)
 					n.Text(ctx, binding.SourceName).Grow(1).MinWidth(0).SingleLine().Font(t.CodeFont).FontSize(t.CodeFontSize)
 					label := tr.CommonDelete()
-					button := d.settingButton(ctx, u.ButtonOptions{Label: label, Variant: u.ButtonGhost, Size: "icon-sm", Disabled: card.saving, Children: func() {
+					button := d.settingButton(ctx, u.ButtonOptions{Label: label, Variant: u.ButtonGhost, Size: "icon", Disabled: card.saving, Children: func() {
 						n.Icon(ctx, icons.Get("Delete02Icon", false)).Size(16, 16).AccessHidden(true)
 					}})
 					if t.Tooltip(ctx, button, label).Clicked() {
@@ -215,7 +215,7 @@ func (d *desktop) providerEnvironmentSettings(ctx *n.Context, config c.ProviderS
 					submit = t.Input(ctx, &card.envSource, u.FieldOptions{Label: label, Placeholder: label}).Submitted()
 				})
 				label := tr.CommonAdd()
-				button := d.settingButton(ctx, u.ButtonOptions{Label: label, Variant: u.ButtonOutline, Size: "icon-sm", Disabled: !valid || card.saving, Children: func() {
+				button := d.settingButton(ctx, u.ButtonOptions{Label: label, Variant: u.ButtonOutline, Size: "icon", Disabled: !valid || card.saving, Children: func() {
 					n.Icon(ctx, icons.Get("Add01Icon", false)).Size(16, 16).AccessHidden(true)
 				}})
 				if (t.Tooltip(ctx, button, label).Clicked() || submit) && valid && !card.saving {
@@ -292,7 +292,7 @@ func (d *desktop) providerDeleteControl(ctx *n.Context, entry c.ProviderSettings
 	t, tr := d.theme, d.tr
 	n.Row(ctx).FillWidth().Padding(12, 16).Justify(n.End).Children(func() {
 		if t.Button(ctx, u.ButtonOptions{
-			Label: tr.CommonDelete(), Variant: u.ButtonDestructive, Size: "xs", Disabled: card.saving || card.deleting,
+			Label: tr.CommonDelete(), Variant: u.ButtonDestructive, Disabled: card.saving || card.deleting,
 			Children: func() {
 				n.Icon(ctx, icons.Get("Delete02Icon", false)).Size(14, 14).AccessHidden(true)
 				n.Text(ctx, tr.CommonDelete())

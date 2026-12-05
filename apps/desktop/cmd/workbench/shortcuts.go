@@ -443,7 +443,7 @@ func (d *desktop) settingsShortcutsPage(ctx *n.Context, width float32) {
 	n.Column(ctx).FillWidth().Gap(32).Children(func() {
 		n.Row(ctx).FillWidth().Gap(12).AlignItems(n.Center).Children(func() {
 			d.settingsPageTitle(ctx, tr.SettingsSectionsShortcuts(), "settings-shortcuts").Grow(1).MinWidth(0)
-			if d.settingButton(ctx, u.ButtonOptions{Label: tr.ShortcutsResetAll(), Variant: u.ButtonSecondary, Size: "sm", Disabled: len(overrides) == 0}).Clicked() {
+			if d.settingButton(ctx, u.ButtonOptions{Label: tr.ShortcutsResetAll(), Variant: u.ButtonSecondary, Disabled: len(overrides) == 0}).Clicked() {
 				d.writeShortcutOverrides(shortcuts.Overrides{})
 			}
 		})
@@ -506,7 +506,7 @@ func (d *desktop) shortcutRowControls(ctx *n.Context, command shortcuts.Command,
 			return
 		}
 		iconButton := func(label, icon string, disabled bool) bool {
-			button := t.Button(ctx, u.ButtonOptions{Label: label, Variant: u.ButtonGhost, Size: "icon-sm", Disabled: disabled, Children: func() {
+			button := t.Button(ctx, u.ButtonOptions{Label: label, Variant: u.ButtonGhost, Size: "icon", Disabled: disabled, Children: func() {
 				n.Icon(ctx, icons.Get(icon, false)).Size(14, 14).AccessHidden(true)
 			}})
 			t.Tooltip(ctx, button, label)

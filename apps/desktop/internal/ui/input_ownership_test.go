@@ -867,6 +867,8 @@ func TestMorphingTabsRetainsPanelOverlayDraft(t *testing.T) {
 		t.Fatal("withdrawing active panel content affected persistent work")
 	}
 	panelAvailable = true
+	// The owner changed the content; render that update before advancing its transition.
+	view.Frame()
 	view.Advance(300 * time.Millisecond)
 	if _, present := view.Find("Panel content B"); !present {
 		t.Fatal("restoring active panel content after a canceled transition failed")

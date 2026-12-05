@@ -205,8 +205,17 @@ func (d *desktop) projectPalette(ctx *n.Context) {
 	if s == nil {
 		return
 	}
-	t.DialogContent(ctx, &d.paletteState, &d.palette, u.DialogOptions{Title: tr.NavigationAddProject(), Width: 576, HideCloseButton: true, AllowDismiss: func(u.DialogDismissReason) bool { return !d.projectAdding && !d.confirmation && !s.remote.profile.open }}, func(panel n.Element) {
-		panel.Padding(0).Gap(0).Clip()
+	t.CommandDialog(ctx, &d.paletteState, &d.palette, u.CommandDialogOptions{
+		Centered: true,
+		DialogOptions: u.DialogOptions{
+			Title:           tr.NavigationAddProject(),
+			Width:           576,
+			HideCloseButton: true,
+			AllowDismiss: func(u.DialogDismissReason) bool {
+				return !d.projectAdding && !d.confirmation && !s.remote.profile.open
+			},
+		},
+	}, func(panel n.Element) {
 		if s.remote.host == "local" && d.projectAdding && s.operationID != "" {
 			panel.TabStop(false).FocusRing(false).Focus()
 		}
@@ -235,7 +244,7 @@ func (d *desktop) projectPalette(ctx *n.Context) {
 			}})
 		}
 		host()
-		chosen := t.Command(ctx, &d.projectCommands, &d.query, items, u.CommandOptions{Label: tr.ProjectAddSources(), NoInput: true, Disabled: d.projectAddBlocked() || d.confirmation, Loop: true, MinHeight: 208, AfterList: func() { d.projectFooter(ctx, s, true) }})
+		chosen := t.Command(ctx, &d.projectCommands, &d.query, items, u.CommandOptions{Label: tr.ProjectAddSources(), NoInput: true, Disabled: d.projectAddBlocked() || d.confirmation, Loop: true, MinHeight: 208, FadeEdges: true, AfterList: func() { d.projectFooter(ctx, s, true) }})
 		if !d.projectAdding && !d.confirmation {
 			switch chosen {
 			case "Folder01Icon":
@@ -336,7 +345,7 @@ func (d *desktop) projectForm(ctx *n.Context, s *projectAddState, panel n.Elemen
 
 func (d *desktop) projectFooter(ctx *n.Context, s *projectAddState, source bool) {
 	t, tr := d.theme, d.tr
-	row := n.Row(ctx).AlignSelf(n.Stretch).MinHeight(44).Padding(0, 16).Gap(16).FontSize(t.CaptionFontSize()).TextColor(t.Tokens.Color("muted-foreground")).AlignItems(n.Center).BorderWidth(1, 0, 0, 0).BorderColor(t.Tokens.Color("border")).Background(t.Tokens.Color("well"))
+	row := n.Row(ctx).AlignSelf(n.Stretch).MinHeight(44).Padding(0, 16).Gap(16).FontSize(t.CaptionFontSize()).TextColor(t.Tokens.Color("muted-foreground")).AlignItems(n.Center).BorderWidth(1, 0, 0, 0).BorderColor(t.Tokens.Color("border"))
 	row.Margin(0, -4, -4, -4)
 	row.Children(func() {
 		if d.projectAdding && s.operationID != "" {

@@ -201,14 +201,16 @@ func (d *desktop) renderProviderHistoryDialog(ctx *n.Context) {
 		d.cancelProviderHistoryReads()
 	}
 	t.DialogContent(ctx, &state.dialog, &state.open, u.DialogOptions{Title: tr.ProviderHistoryTitle(),
-		Description: tr.ProviderHistoryDescription(), CloseLabel: tr.CommonClose(), Width: 768,
+		Description: tr.ProviderHistoryDescription(), CloseLabel: tr.CommonClose(), Width: 768, FlushBody: true,
 		AllowDismiss: func(u.DialogDismissReason) bool { return !state.importing }}, func(panel n.Element) {
-		panel.Padding(0).Gap(16).Clip()
-		t.DialogHeader(ctx).Padding(20, 48, 0, 20).Children(func() {
-			t.DialogTitle(ctx, tr.ProviderHistoryTitle())
-			t.DialogDescription(ctx, tr.ProviderHistoryDescription()).Wrap()
+		panel.Padding(0).Clip()
+		n.Column(ctx).FillWidth().Shrink(0).Gap(16).Children(func() {
+			t.DialogHeader(ctx).Padding(20, 48, 0, 20).Children(func() {
+				t.DialogTitle(ctx, tr.ProviderHistoryTitle())
+				t.DialogDescription(ctx, tr.ProviderHistoryDescription()).Wrap()
+			})
+			d.providerHistoryControls(ctx, state)
 		})
-		d.providerHistoryControls(ctx, state)
 		d.providerHistoryRows(ctx, state)
 	})
 }
@@ -243,12 +245,8 @@ func (d *desktop) providerHistoryControls(ctx *n.Context, state *nativeProviderH
 			t.SelectChoiceWithOptions(ctx, &state.filter, options, u.SelectChoiceOptions{Label: tr.ProviderHistoryAgentFilter(), MatchTriggerWidth: true})
 		})
 		button := t.Button(ctx, u.ButtonOptions{Label: tr.ProviderHistoryRefresh(), Size: "icon", Variant: u.ButtonOutline, Disabled: state.loading || state.importing, Children: func() {
-			if state.loading {
-				t.Spinner(ctx, tr.ProviderHistoryLoading()).Size(16, 16).AccessHidden(true)
-			} else {
-				n.Icon(ctx, icons.Get("Refresh01Icon", false)).Size(16, 16).AccessHidden(true)
-			}
-		}}).Shrink(0)
+			t.RefreshIcon(ctx, state.loading)
+		}}).Busy(state.loading).Shrink(0)
 		if t.Tooltip(ctx, button, tr.ProviderHistoryRefresh()).Clicked() {
 			d.loadProviderHistoryList()
 		}
@@ -260,7 +258,7 @@ func (d *desktop) providerHistoryRows(ctx *n.Context, state *nativeProviderHisto
 	_, height := ctx.Size()
 	// Leave room for the filters and the inset window controls when a long
 	// history fills the dialog at minimum window height.
-	n.Scroll(ctx).FillWidth().MinHeight(192).MaxHeight(min(520, max(192, height-212))).Padding(0, 8, 12, 8).Children(func() {
+	t.DialogScrollBody(ctx, u.DialogScrollBodyOptions{Unpadded: true}).MinHeight(192).MaxHeight(min(520, max(192, height-212))).PaddingX(8).Children(func() {
 		if state.loading {
 			d.providerHistoryListStatus(ctx, tr.ProviderHistoryLoading(), true)
 			return

@@ -113,7 +113,7 @@ func (d *desktop) providerAccountsGroup(ctx *n.Context, config c.ProviderSetting
 				n.Text(ctx, tr.SettingsProviderAccountsAccountCount(len(state.Accounts))).TextColor(t.Tokens.Color("muted-foreground"))
 			})
 			label := tr.SettingsProviderAccountsAdd()
-			if t.Button(ctx, u.ButtonOptions{Label: label, Variant: u.ButtonOutline, Size: "sm", Disabled: row.busy, InlineStart: true, Children: func() {
+			if t.Button(ctx, u.ButtonOptions{Label: label, Variant: u.ButtonOutline, Disabled: row.busy, InlineStart: true, Children: func() {
 				n.Icon(ctx, icons.Get("Add01Icon", false)).Size(16, 16).AccessHidden(true)
 				n.Text(ctx, label)
 			}}).Shrink(0).Clicked() {
@@ -185,7 +185,7 @@ func (d *desktop) providerAccountChoice(ctx *n.Context, row *providerAccountRow,
 				n.Text(ctx, detail).SingleLine().TextColor(t.Tokens.Color("muted-foreground"))
 			}
 		})
-		if !active && t.Button(ctx, u.ButtonOptions{Label: tr.SettingsProviderAccountsUse(), Variant: u.ButtonGhost, Size: "sm", Disabled: row.busy}).Shrink(0).Clicked() {
+		if !active && t.Button(ctx, u.ButtonOptions{Label: tr.SettingsProviderAccountsUse(), Variant: u.ButtonGhost, Disabled: row.busy}).Shrink(0).Clicked() {
 			var accountID *string
 			if key != "" {
 				accountID = &key
@@ -196,7 +196,7 @@ func (d *desktop) providerAccountChoice(ctx *n.Context, row *providerAccountRow,
 		}
 		if managed != nil {
 			action := func(label, icon string) bool {
-				button := t.Button(ctx.Key(icon), u.ButtonOptions{Label: label, Variant: u.ButtonGhost, Size: "icon-sm", Disabled: row.busy, Children: func() {
+				button := t.Button(ctx.Key(icon), u.ButtonOptions{Label: label, Variant: u.ButtonGhost, Size: "icon", Disabled: row.busy, Children: func() {
 					n.Icon(ctx, icons.Get(icon, false)).Size(16, 16).AccessHidden(true)
 				}}).Shrink(0)
 				return t.Tooltip(ctx, button, label).Clicked()
@@ -289,7 +289,7 @@ func (d *desktop) providerAccountLoginControls(ctx *n.Context, instance string, 
 		n.Row(ctx).FillWidth().Wrap().Gap(6).AlignItems(n.Center).Children(func() {
 			label := tr.SettingsProviderAccountsLoginInput()
 			t.Input(ctx, &row.input, u.FieldOptions{Label: label, Placeholder: label, Disabled: !row.active || row.cancelling}).Password().Grow(1)
-			if t.Button(ctx, u.ButtonOptions{Label: tr.ChatResponseSubmit(), Variant: u.ButtonOutline, Size: "sm", Disabled: !row.active || row.cancelling || strings.TrimSpace(row.input) == ""}).Clicked() {
+			if t.Button(ctx, u.ButtonOptions{Label: tr.ChatResponseSubmit(), Variant: u.ButtonOutline, Disabled: !row.active || row.cancelling || strings.TrimSpace(row.input) == ""}).Clicked() {
 				input := c.ProviderAccountLoginInput{ProviderInstanceID: instance, Value: strings.TrimSpace(row.input)}
 				row.input = ""
 				go func() {
@@ -303,7 +303,7 @@ func (d *desktop) providerAccountLoginControls(ctx *n.Context, instance string, 
 					}
 				}()
 			}
-			if t.Button(ctx, u.ButtonOptions{Label: tr.CommonCancel(), Variant: u.ButtonGhost, Size: "sm", Disabled: !row.active || row.cancelling}).Clicked() {
+			if t.Button(ctx, u.ButtonOptions{Label: tr.CommonCancel(), Variant: u.ButtonGhost, Disabled: !row.active || row.cancelling}).Clicked() {
 				row.cancelling = true
 				go func() {
 					result, err := d.client.CancelProviderAccountLogin(context.Background(), c.ProviderAccountMutationInput{ProviderInstanceID: instance})

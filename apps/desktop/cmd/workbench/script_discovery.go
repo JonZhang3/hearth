@@ -62,19 +62,15 @@ func (d *desktop) scriptDiscoveryPanel(ctx *n.Context, s *scriptEditorState) {
 				s.filters = !s.filters
 			}
 			if t.Button(ctx, u.ButtonOptions{Label: tr.ScriptsRefresh(), Variant: u.ButtonGhost, Size: "icon", Disabled: s.busy || scan.Loading || scan.WorktreeID == "", Children: func() {
-				icon := n.Icon(ctx, icons.Get("Refresh01Icon", false)).Size(16, 16)
-				if scan.Loading && !ctx.Preferences().ReduceMotion {
-					icon.Rotate(float32(ctx.Now().UnixMilli()%1000) * .36)
-					ctx.AnimationFrame()
-				}
-			}}).Clicked() {
+				t.RefreshIcon(ctx, scan.Loading)
+			}}).Busy(scan.Loading).Clicked() {
 				d.scanCommands(s, scan.WorktreeID)
 			}
 		})
 		d.scriptFilters(ctx, s)
 	})
 	if scan.WorktreeID == "" {
-		d.scriptEmpty(ctx, tr.ScriptsNoWorktree())
+		t.DialogScrollBody(ctx, u.DialogScrollBodyOptions{}).Children(func() { d.scriptEmpty(ctx, tr.ScriptsNoWorktree()) })
 	} else {
 		visible := scan.Visible()
 		selectable := []string{}
@@ -86,7 +82,7 @@ func (d *desktop) scriptDiscoveryPanel(ctx *n.Context, s *scriptEditorState) {
 				all = all && scan.Selected[original.ID]
 			}
 		}
-		n.Row(ctx).FillWidth().Gap(8).AlignItems(n.Center).Children(func() {
+		n.Row(ctx).FillWidth().Padding(12, 0, 0, 0).Gap(8).AlignItems(n.Center).Children(func() {
 			state := checked(len(selectable) > 0 && all)
 			before := state
 			control := t.Checkbox(ctx, &state, u.CheckboxOptions{Label: tr.ScriptsSelectFiltered(), Disabled: len(selectable) == 0 || scan.Loading || s.busy})
@@ -104,12 +100,12 @@ func (d *desktop) scriptDiscoveryPanel(ctx *n.Context, s *scriptEditorState) {
 		// A refresh keeps the last results in place, dimmed, so the dialog
 		// keeps its height; placeholders appear only before the first results.
 		refreshing := scan.Loading && scan.Result != nil
-		list := n.Scroll(ctx).FillWidth().MinHeight(128).MaxHeight(height * .45)
+		list := t.DialogScrollBody(ctx, u.DialogScrollBodyOptions{}).MaxHeight(height * .45)
 		if refreshing {
 			list.Opacity(.5).IgnoreInput(true)
 		}
 		list.Children(func() {
-			n.Column(ctx).FillWidth().Padding(0, 0, 8, 0).Children(func() {
+			n.Column(ctx).FillWidth().MinHeight(128).PaddingX(16).Children(func() {
 				if scan.Loading && !refreshing {
 					n.Column(ctx).FillWidth().Gap(12).Padding(8).Children(func() {
 						for i := 0; i < 3; i++ {

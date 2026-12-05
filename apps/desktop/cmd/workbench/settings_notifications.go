@@ -180,7 +180,7 @@ func (d *desktop) notificationPermissionNotice(ctx *n.Context) {
 			if state == "blocked" {
 				buttonVariant = u.ButtonDefault
 			}
-			options := u.ButtonOptions{Label: label, Variant: buttonVariant, Size: "sm", Disabled: d.settings.notificationChecking}
+			options := u.ButtonOptions{Label: label, Variant: buttonVariant, Disabled: d.settings.notificationChecking}
 			if state == "blocked" {
 				options.Children = func() { n.Icon(ctx, icons.Get("Settings02Icon", false)).Size(16, 16); n.Text(ctx, label) }
 			}

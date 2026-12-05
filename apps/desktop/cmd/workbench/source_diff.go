@@ -532,10 +532,12 @@ func (d *desktop) sourceDiffInline(v *sourceDiffView) bool {
 func (d *desktop) sourceDiffToolbar(ctx *n.Context, v *sourceDiffView) {
 	t, tr := d.theme, d.tr
 	allOpen, completeStats := len(v.entries) > 0, len(v.entries) > 0
+	refreshing := v.loading
 	var total c.SourceControlLineStats
 	for _, entry := range v.entries {
 		file := v.files[v.fileKey(entry.GitDiffSource)]
-		allOpen = allOpen && file.open
+		allOpen = allOpen && file != nil && file.open
+		refreshing = refreshing || file != nil && file.loading
 		if stats := sourceDiffStats(entry, file); stats != nil {
 			total.Additions += stats.Additions
 			total.Deletions += stats.Deletions
@@ -581,8 +583,13 @@ func (d *desktop) sourceDiffToolbar(ctx *n.Context, v *sourceDiffView) {
 			d.saveSourceDiff(v)
 		}
 		d.sourceDiffJump(ctx, v)
-		if d.sourceIcon(ctx, tr.DiffViewerRefresh(), "Refresh01Icon", false).Clicked() {
+		refreshLabel := tr.DiffViewerRefresh()
+		refresh := t.Button(ctx, u.ButtonOptions{Label: refreshLabel, Variant: u.ButtonGhost, Size: "icon-sm", Children: func() {
+			t.RefreshIcon(ctx, refreshing)
+		}}).Busy(refreshing).FocusRingOffset(-2)
+		if t.Tooltip(ctx, refresh, refreshLabel).Clicked() {
 			d.reloadSourceDiff(v)
+			ctx.AnimationFrame()
 		}
 		wrapLabel := tr.DiffViewerWrapOn()
 		if v.wrap {
@@ -798,6 +805,7 @@ func (d *desktop) sourceDiff(ctx *n.Context, tab *c.GitDiffTab) {
 			// A committed Diff has one file and shows its stats even when collapsed.
 			if (f.open || src.Kind == "committed") && (f.result == nil && f.failure == "" || f.stale) && !f.loading {
 				d.loadSourceDiffFile(v, src, f)
+				ctx.AnimationFrame()
 			}
 			t.SidebarDisclosure(ctx, &f.disclosure, f.open, func() {
 				if f.failure != "" {

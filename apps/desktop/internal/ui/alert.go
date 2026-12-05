@@ -15,6 +15,7 @@ type AlertOptions struct {
 	Variant      AlertVariant
 	Icon, Action func()
 	Content      func()
+	Glass        bool
 }
 
 // Alert preserves the original semantic warning/destructive state and accessible alert role.
@@ -28,18 +29,28 @@ func (t *Theme) Alert(ctx *n.Context, o AlertOptions) n.Element {
 		edge = t.Tokens.Color("warning").Alpha(.4)
 		foreground = t.Tokens.Color("warning-foreground")
 	}
-	root := n.Row(ctx).FillWidth().MinWidth(0).Padding(8, 10).Gap(8).AlignItems(n.Start).Radius(RadiusXL).Border(1, edge).Background(fill).TextColor(foreground).FontSize(t.UIFontSize).FixedLineHeight(t.UIFontSize + 6).Role(n.RoleAlert)
+	root := n.Row(ctx).FillWidth().MinWidth(0).Padding(8, 10).Gap(8).AlignItems(n.Start).
+		FontSize(t.UIFontSize).FixedLineHeight(t.UIFontSize + 6).Role(n.RoleAlert)
+	if o.Glass {
+		t.popupSurface(ctx, root, RadiusXL, t.Tokens.Color("edge-strong"))
+	} else {
+		root.Radius(RadiusXL).Border(1, edge).Background(fill)
+	}
+	root.TextColor(foreground)
+	if o.Action != nil {
+		root.AlignItems(n.Center)
+	}
 	root.Children(func() {
 		if o.Icon != nil {
-			n.Box(ctx).Size(16, 16).Shrink(0).Translate(0, 2).Children(o.Icon)
+			icon := n.Box(ctx).Size(16, 16).Shrink(0)
+			if o.Action == nil {
+				icon.Translate(0, 2)
+			}
+			icon.Children(o.Icon)
 		}
-		body := n.Column(ctx).Grow(1).MinWidth(0).Gap(2)
+		n.Column(ctx).Grow(1).MinWidth(0).Gap(2).Children(o.Content)
 		if o.Action != nil {
-			body.PaddingEnd(62)
-		}
-		body.Children(o.Content)
-		if o.Action != nil {
-			t.AlertAction(ctx).Children(o.Action)
+			n.Row(ctx).AlignItems(n.Center).Shrink(0).Children(o.Action)
 		}
 	})
 	return root
@@ -61,7 +72,4 @@ func (t *Theme) AlertDescription(ctx *n.Context, variant AlertVariant, text stri
 		e.Balance()
 	}
 	return e
-}
-func (t *Theme) AlertAction(ctx *n.Context) n.Element {
-	return n.Row(ctx).Absolute().Top(8).Right(8).AlignItems(n.Center)
 }

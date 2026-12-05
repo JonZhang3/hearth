@@ -1,9 +1,10 @@
 package ui
 
 import (
+	"time"
+
 	"github.com/JonZhang3/hearth/apps/desktop/internal/icons"
 	n "github.com/egoist/mygo/ui"
-	"time"
 )
 
 // Spinner uses the same Loading03 paths, two-point stroke and linear one-second spin.
@@ -16,4 +17,13 @@ func (t *Theme) Spinner(ctx *n.Context, label string) n.Element {
 		ctx.AnimationFrame()
 	}
 	return e
+}
+
+// RefreshIcon swaps a refresh button's decorative glyph for the shared spinner.
+// The button owns the accessible name and busy state.
+func (t *Theme) RefreshIcon(ctx *n.Context, loading bool) n.Element {
+	if loading {
+		return t.Spinner(ctx, "").AccessHidden(true)
+	}
+	return n.Icon(ctx, icons.Get("Refresh01Icon", false)).Size(16, 16).AccessHidden(true)
 }

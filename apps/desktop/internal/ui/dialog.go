@@ -33,6 +33,7 @@ type DialogOptions struct {
 	HideCloseButton                bool
 	Scrollable                     bool
 	AnimateHeight                  bool // Animate intrinsic height changes in non-scrolling styled dialogs.
+	FlushBody                      bool // Place an independent scroll body against its fixed sections.
 	// Width is the caller's maximum-width override. Zero keeps sm:max-w-sm.
 	Width float32
 	// AllowDismiss returns false to prevent this close event, as preventDefault does.
@@ -40,7 +41,10 @@ type DialogOptions struct {
 	footer       func() native.Element
 }
 
-const dialogInset = 16
+const dialogInset, dialogGap = 16, 16
+
+// ScrollEdgeFadeTop and ScrollEdgeFadeBottom are the maximum fade depths in DIPs.
+const ScrollEdgeFadeTop, ScrollEdgeFadeBottom = 32, 40
 
 func dismissDialog(c *native.Context, open *bool, o DialogOptions, reason DialogDismissReason) {
 	if *open && (o.AllowDismiss == nil || o.AllowDismiss(reason)) {
@@ -130,8 +134,11 @@ func (t *Theme) dialogSurface(c *native.Context, s *DialogState, open *bool, o D
 	if !s.update(c, *open, styled) {
 		return
 	}
-	const gap = 16
-	w, _ := c.Size()
+	w, h := c.Size()
+	gap := float32(dialogGap)
+	if o.FlushBody {
+		gap = 0
+	}
 	width := w - 32
 	if w >= 640 {
 		maximum := o.Width
@@ -157,15 +164,22 @@ func (t *Theme) dialogSurface(c *native.Context, s *DialogState, open *bool, o D
 			// Positioned backdrop children paint after ordinary flow children unless
 			// the panel explicitly occupies the next stacking level.
 			var panel native.Element
+			var scrollPosition *native.ScrollState
+			background := t.Tokens.Color("popover")
 			if o.Scrollable {
 				panel = native.Scroll(c).Column()
+				if styled {
+					panel.MaxHeight(max(0, h-2*dialogInset))
+					scrollPosition = native.Local(panel, "dialog-scroll-position", func() native.ScrollState { return native.ScrollState{} })
+					panel.TrackScroll(scrollPosition)
+				}
 			} else {
 				panel = native.Column(c)
 			}
 			panel.ZIndex(1).Role(native.RoleDialog).Label(o.Title).Description(o.Description)
 			t.observeTransientInput(panel)
 			if styled {
-				panel.Width(max(0, width)).MinWidth(0).Gap(gap).Padding(dialogInset).Radius(RadiusXL).FontSize(t.UIFontSize).FixedLineHeight(t.UIFontSize + 6).TextColor(t.Tokens.Color("popover-foreground")).Background(t.Tokens.Color("popover"))
+				panel.Width(max(0, width)).MinWidth(0).Gap(gap).Padding(dialogInset).Radius(RadiusXL).FontSize(t.UIFontSize).FixedLineHeight(t.UIFontSize + 6).TextColor(t.Tokens.Color("popover-foreground")).Background(background)
 				t.Tokens.Elevate(panel, "overlay")
 				outerBorder(panel, RadiusXL, 1, t.Tokens.Color("edge"))
 				panel.Opacity(s.progress).Scale(.95+.05*s.progress, .95+.05*s.progress)
@@ -178,7 +192,7 @@ func (t *Theme) dialogSurface(c *native.Context, s *DialogState, open *bool, o D
 					// height for measurement and the footer stays in flow below it.
 					var bodyHeight float32
 					native.Column(c.Key("dialog-viewport")).MinHeight(0).Grow(1).Shrink(1).Clip().Children(func() {
-						body := native.Column(c.Key("dialog-body")).FillWidth().MinWidth(0).Shrink(0).Gap(gap)
+						body := native.Column(c.Key("dialog-body")).FillWidth().MinWidth(0).Shrink(0).Gap(dialogGap)
 						body.Children(func() { content(panel) })
 						bodyHeight = dialogMeasuredHeight(c, body)
 					})
@@ -202,6 +216,13 @@ func (t *Theme) dialogSurface(c *native.Context, s *DialogState, open *bool, o D
 						o.footer().Shrink(0)
 					}
 				}
+				if scrollPosition != nil {
+					// Keep the fades above scrolling content and below the fixed close button.
+					native.Box(c.Key("dialog-scroll-edges")).Absolute().Top(0).Right(0).Bottom(0).Left(0).
+						IgnoreInput(true).AccessHidden(true).Draw(func(p *native.Painter, r native.Rect) {
+						paintDialogScrollEdges(p, r, scrollPosition, background)
+					})
+				}
 				if styled && !o.HideCloseButton {
 					label := o.CloseLabel
 					if label == "" {
@@ -218,6 +239,53 @@ func (t *Theme) dialogSurface(c *native.Context, s *DialogState, open *bool, o D
 			}
 		})
 	})
+}
+
+// DialogScrollBodyOptions matches custom panel surfaces and horizontal insets.
+type DialogScrollBodyOptions struct {
+	Unpadded   bool
+	Background native.Color
+}
+
+// DialogScrollBody fills the width between the fixed sections of a FlushBody dialog.
+// Its children provide horizontal insets. Vertical padding keeps the first and last
+// controls clear of the fade bands at the scroll limits.
+func (t *Theme) DialogScrollBody(c *native.Context, o DialogScrollBodyOptions) native.Element {
+	const edgeBand = 16
+	background := o.Background
+	if background == native.Transparent {
+		background = t.Tokens.Color("popover")
+	}
+	viewport := native.Scroll(c).MinHeight(0).AlignSelf(native.Stretch).Shrink(1).PaddingY(edgeBand).
+		DrawOver(func(p *native.Painter, r native.Rect) {
+			paintVerticalScrollFades(p, r, edgeBand, edgeBand, background)
+		})
+	if !o.Unpadded {
+		viewport.MarginX(-dialogInset)
+	}
+	return viewport
+}
+
+// DialogScrollEdges gives a dialog viewport with a custom surface the standard overflow fades.
+func DialogScrollEdges(viewport native.Element, background native.Color) native.Element {
+	position := native.Local(viewport, "dialog-scroll-position", func() native.ScrollState { return native.ScrollState{} })
+	return viewport.TrackScroll(position).DrawOver(func(p *native.Painter, r native.Rect) {
+		paintDialogScrollEdges(p, r, position, background)
+	})
+}
+
+func paintDialogScrollEdges(p *native.Painter, r native.Rect, position *native.ScrollState, background native.Color) {
+	paintVerticalScrollFades(p, r, min(ScrollEdgeFadeTop, position.Y), min(ScrollEdgeFadeBottom, position.MaxY-position.Y), background)
+}
+
+func paintVerticalScrollFades(p *native.Painter, r native.Rect, top, bottom float32, background native.Color) {
+	clear := background.Alpha(0)
+	if top = min(top, r.H/2); top > 0 {
+		p.FillGradient(native.Rect{X: r.X, Y: r.Y, W: r.W, H: top}, native.LinearGradient{Angle: 180, From: background, To: clear}, 0)
+	}
+	if bottom = min(bottom, r.H/2); bottom > 0 {
+		p.FillGradient(native.Rect{X: r.X, Y: r.Y + r.H - bottom, W: r.W, H: bottom}, native.LinearGradient{Angle: 180, From: clear, To: background}, 0)
+	}
 }
 
 func dialogMeasuredHeight(c *native.Context, element native.Element) float32 {
@@ -280,5 +348,5 @@ func (t *Theme) dialogFooter(c *native.Context, smallAlert bool) native.Element 
 	} else {
 		e.Reverse()
 	}
-	return e.Gap(8).Margin(0, -dialogInset, -dialogInset, -dialogInset).Padding(12, dialogInset).Radius(0, 0, RadiusXL, RadiusXL).BorderWidth(1, 0, 0, 0).BorderColor(t.Tokens.Color("edge")).Background(t.Tokens.Color("well"))
+	return e.Gap(8).Margin(0, -dialogInset, -dialogInset, -dialogInset).Padding(12, dialogInset).Radius(0, 0, RadiusXL, RadiusXL).BorderWidth(1, 0, 0, 0).BorderColor(t.Tokens.Color("edge"))
 }
