@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/JonZhang3/hearth/apps/desktop/internal/runtime/providers/codex"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 )
 
@@ -23,7 +24,11 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 	// A fork starts from its own launch arguments; otherwise a kept process of
 	// this session serves the turn after switching model and permission mode.
 	var process *claudeProcess
-	if p.claudeFork == nil {
+	adopted := p.execution.directProcess != nil
+	if adopted {
+		process = p.execution.directProcess.claude
+		p.execution.directProcess = nil
+	} else if p.claudeFork == nil {
 		process, _ = p.service.providerProcesses.checkout(ctx, p.thread.ID, fingerprint).(*claudeProcess)
 		// A command added since the process started is missing from its
 		// catalog; a fresh launch reads the current one.
@@ -49,7 +54,11 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 	}
 	// Only a turn that settles cleanly hands the process back for reuse,
 	// bound to the session it now holds.
+	transferred := false
 	defer func() {
+		if transferred {
+			return
+		}
 		if !p.settled || ctx.Err() != nil || p.boundSessionID == "" {
 			go process.close()
 			return
@@ -71,24 +80,33 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 	if p.command != "" && !process.hasCommand(p.command) {
 		return errors.New("The Claude command is unavailable in this Worktree")
 	}
-	blocks := []map[string]any{}
-	for _, input := range p.input {
-		switch input.Type {
-		case "text":
-			blocks = append(blocks, map[string]any{"type": "text", "text": input.Text})
-		case "image":
-			meta, data, ok := strings.Cut(input.URL, ",")
-			if !ok || !strings.HasPrefix(meta, "data:") || !strings.HasSuffix(meta, ";base64") {
-				return errors.New("Invalid Claude image")
-			}
-			blocks = append(blocks, map[string]any{"type": "image", "source": map[string]string{"type": "base64", "media_type": strings.TrimSuffix(strings.TrimPrefix(meta, "data:"), ";base64"), "data": data}})
+	promptSent, accepted := false, false
+	if adopted {
+		if err := p.bind(p.resume, process.sessionID); err != nil {
+			return err
+		}
+	} else {
+		blocks, err := claudeChatInput(p.input)
+		if err != nil {
+			return err
+		}
+		if err := p.service.commitChatDispatch(p.execution); err != nil {
+			return err
+		}
+		if err = send(map[string]any{"type": "user", "uuid": p.execution.input.MessageID, "session_id": p.resume, "parent_tool_use_id": nil, "message": map[string]any{"role": "user", "content": blocks}}); err != nil {
+			return err
 		}
 	}
-	promptSent, accepted := false, false
-	if err = send(map[string]any{"type": "user", "session_id": p.resume, "parent_tool_use_id": nil, "message": map[string]any{"role": "user", "content": blocks}}); err != nil {
-		return err
-	}
 	promptSent = true
+	var steering *chatDirectInput
+	var pickup bool
+	wake := p.service.directSignal(p.execution)
+	defer func() {
+		if steering != nil && !transferred {
+			_ = p.service.settleDirect(*steering, p.execution.logicalTurn, errChatDirectUnconfirmed, true)
+		}
+	}()
+
 	messageID := ""
 	cursor := claudeBlockCursor{starts: map[string][]int{}}
 	lastAssistant := ""
@@ -103,7 +121,55 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 	// UserPromptSubmit can finish before init identifies the process session.
 	earlyNotices := map[string][]*c.ChatActivity{}
 	emitNotice := func(a *c.ChatActivity) error { return p.emit("claude.notice", map[string]any{"notice": a}, "") }
-	for line := range process.lines {
+	for {
+		var line []byte
+		var open bool
+		select {
+		case line, open = <-process.lines:
+			if !open {
+				if err := ctx.Err(); err != nil {
+					return err
+				}
+				return errors.New("Claude Code disconnected before the turn settled")
+			}
+		case <-wake:
+			if !accepted || steering != nil || p.thread.IsSideChat() || p.command != "" {
+				continue
+			}
+			item, ok := p.service.nextDirect(p.execution)
+			if !ok {
+				continue
+			}
+			parts, err := p.directMedia(ctx, item)
+			var blocks []map[string]any
+			if err == nil {
+				blocks, err = claudeChatInput(parts)
+			}
+			if errors.Is(err, errChatDirectIndependent) {
+				wake = nil
+				continue
+			}
+			if err != nil {
+				_ = p.service.settleDirect(item, p.execution.logicalTurn, err, false)
+				continue
+			}
+			if p.execution.stopped() {
+				continue
+			}
+			if err := p.service.markDirectSent(item, true); errors.Is(err, errChatDirectConfigChanged) {
+				wake = nil
+				continue
+			} else if err != nil {
+				return err
+			}
+			steering, pickup = &item, false
+			if err := send(map[string]any{"type": "user", "uuid": item.input.MessageID, "session_id": p.boundSessionID, "parent_tool_use_id": nil, "priority": "next", "client_composed": true, "origin": map[string]any{"kind": "human"}, "message": map[string]any{"role": "user", "content": blocks}}); err != nil {
+				return err
+			}
+			continue
+		case <-ctx.Done():
+			return ctx.Err()
+		}
 		var event map[string]any
 		if err = json.Unmarshal(line, &event); err != nil {
 			return err
@@ -122,6 +188,7 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 				return err
 			}
 			accepted = true
+			p.service.directSignal(p.execution)
 		}
 		if event["session_id"] != nil && p.boundSessionID != "" && event["session_id"] != p.boundSessionID && !(kind == "system" && event["subtype"] == "init") {
 			if (kind == "assistant" || kind == "user") && event["parent_tool_use_id"] != nil {
@@ -130,6 +197,26 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 				}
 			}
 			continue
+		}
+		if steering != nil && event["parent_tool_use_id"] == nil {
+			id := steering.input.MessageID
+			if kind == "command_lifecycle" && event["command_uuid"] == id {
+				switch event["state"] {
+				case "started", "completed":
+					pickup = true
+				case "cancelled", "discarded", "refused":
+					if err = p.service.settleDirect(*steering, p.execution.logicalTurn, errors.New("Claude Code did not accept this message."), false); err != nil {
+						return err
+					}
+					steering = nil
+				}
+			}
+			if steering != nil && kind != "result" && claudeAnswersMessage(event, id) {
+				if err = p.service.settleDirect(*steering, p.execution.logicalTurn, nil, false); err != nil {
+					return err
+				}
+				steering = nil
+			}
 		}
 		if session := chatProviderString(event, "session_id"); session != "" && event["parent_tool_use_id"] == nil {
 			if notice := claudeNotice(event); notice != nil {
@@ -397,6 +484,12 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 				})
 			}
 		case "result":
+			if steering != nil && claudeAnswersMessage(event, steering.input.MessageID) {
+				if err = p.service.settleDirect(*steering, p.execution.logicalTurn, nil, false); err != nil {
+					return err
+				}
+				steering = nil
+			}
 			for _, raw := range historyRows(event["permission_denials"]) {
 				if id := chatProviderString(accountObject(raw), "tool_use_id"); id != "" && toolCalls[id] != nil {
 					if err = p.emit("claude.denied", map[string]any{"itemId": id}, ""); err != nil {
@@ -423,16 +516,52 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 					return err
 				}
 			}
-			return p.complete("completed")
+			result := p.complete("completed")
+			if steering != nil && errors.Is(result, errChatTurnComplete) && (pickup || contextTokenCount(event["queued_turn_count"]) > 0) {
+				process.sessionID = p.boundSessionID
+				transferred = p.service.handoffDirect(*steering, chatDirectProcess{claude: process})
+			}
+			if steering != nil && !transferred {
+				// The next run must not inherit an unresolved stdin message.
+				p.settled = false
+			}
+			return result
 		}
 		if err != nil {
 			return err
 		}
 	}
-	if err = ctx.Err(); err != nil {
-		return err
+}
+
+func claudeAnswersMessage(event map[string]any, id string) bool {
+	if event["user_message_uuid"] == id {
+		return true
 	}
-	return errors.New("Claude Code disconnected before the turn settled")
+	if ids, ok := event["user_message_uuids"].([]any); ok {
+		for _, candidate := range ids {
+			if candidate == id {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func claudeChatInput(input []codex.TurnInput) ([]map[string]any, error) {
+	blocks := []map[string]any{}
+	for _, part := range input {
+		switch part.Type {
+		case "text":
+			blocks = append(blocks, map[string]any{"type": "text", "text": part.Text})
+		case "image":
+			meta, data, ok := strings.Cut(part.URL, ",")
+			if !ok || !strings.HasPrefix(meta, "data:") || !strings.HasSuffix(meta, ";base64") {
+				return nil, errors.New("Invalid Claude image")
+			}
+			blocks = append(blocks, map[string]any{"type": "image", "source": map[string]string{"type": "base64", "media_type": strings.TrimSuffix(strings.TrimPrefix(meta, "data:"), ";base64"), "data": data}})
+		}
+	}
+	return blocks, nil
 }
 
 type claudeChatTask struct{ ID, Content, Status string }

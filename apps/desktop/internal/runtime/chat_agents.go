@@ -198,7 +198,7 @@ func (s *ChatService) promptAgent(id, prompt, command string) (*c.ChatTurnStartR
 	if command == "" {
 		command = uuid.NewString()
 	}
-	input := c.ChatSendInput{ThreadID: id, Content: prompt, CommandID: command, MessageID: uuid.NewString(), CreatedAt: chatNow(), AllowQueue: true}
+	input := c.ChatSendInput{ThreadID: id, Content: prompt, CommandID: command, MessageID: uuid.NewString(), CreatedAt: chatNow(), Mode: c.ChatSendQueue}
 	var raw []byte
 	s.storage.mu.Lock()
 	err := s.storage.conn.QueryRowContext(context.Background(), "SELECT original_json FROM chat_composer_submissions WHERE command_id=? AND thread_id=?", command, id).Scan(&raw)

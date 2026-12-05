@@ -316,6 +316,8 @@
   "chat.scrollToBottom": "滚动到底部",
   "chat.searchProjects": "搜索项目",
   "chat.searchWorktrees": "搜索工作树和分支",
+  "chat.sendReceiptUnknown": "未确认接收",
+  "chat.sendPending": "等待处理",
   "chat.send": "发送消息",
   "chat.sendShort": "发送",
   "chat.showFullMessage": "展开完整消息",

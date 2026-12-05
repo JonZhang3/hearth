@@ -938,7 +938,7 @@ done
 	if _, err := os.Stat(filepath.Join(filepath.Dir(desktopStore.path), chatAttachmentPath(thread))); !os.IsNotExist(err) {
 		t.Fatal("the attachment was kept on the desktop")
 	}
-	send := c.ChatSendInput{CommandID: uuid.NewString(), ThreadID: thread, MessageID: uuid.NewString(), Content: "Run on the host", Document: document, CreatedAt: chatNow(), ExpectedDraftRevision: &revision}
+	send := c.ChatSendInput{CommandID: uuid.NewString(), ThreadID: thread, MessageID: uuid.NewString(), Content: "Run on the host", Document: document, CreatedAt: chatNow(), Mode: c.ChatSendDirect, ExpectedDraftRevision: &revision}
 	value, err = handle("chat.turn.start", send)
 	if err != nil {
 		t.Fatal(err)
@@ -1002,6 +1002,9 @@ done
 	users := 0
 	for _, message := range hosted.Messages {
 		if message.Role == "user" {
+			if !message.Direct {
+				t.Fatal("Relay lost the direct submission mode")
+			}
 			if !bytes.Contains(message.Document, []byte(mark.ID)) || !bytes.Contains(message.Document, []byte("Move the marked button")) {
 				t.Fatal("host history lost the annotation or its pixels")
 			}

@@ -316,6 +316,8 @@
   "chat.scrollToBottom": "捲動到底部",
   "chat.searchProjects": "搜尋專案",
   "chat.searchWorktrees": "搜尋工作樹和分支",
+  "chat.sendReceiptUnknown": "未確認接收",
+  "chat.sendPending": "等待處理",
   "chat.send": "傳送訊息",
   "chat.sendShort": "傳送",
   "chat.showFullMessage": "展開完整訊息",

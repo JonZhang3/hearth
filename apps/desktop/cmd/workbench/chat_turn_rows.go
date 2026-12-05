@@ -18,7 +18,7 @@ import (
 const chatProcessGap = 4
 
 type chatTurnRow struct {
-	id, kind                          string
+	id, kind, foldTurn                string
 	changesTurn, changesRevision      string
 	hookNotes                         []chatHookNote
 	entry                             *chatTimelineEntry
@@ -254,7 +254,9 @@ func projectChatTurnRows(snapshot *c.ChatThreadSnapshot, entries []chatTimelineE
 			continue
 		}
 		if message.Role == "user" {
-			users[row.entry.turnID()] = message.CreatedAt
+			if _, exists := users[row.entry.turnID()]; !exists {
+				users[row.entry.turnID()] = message.CreatedAt
+			}
 		} else if chatFinalAnswer(message) && row.entry.turnID() != "" {
 			terminals[row.entry.turnID()] = i
 		}
@@ -262,8 +264,11 @@ func projectChatTurnRows(snapshot *c.ChatThreadSnapshot, entries []chatTimelineE
 
 	folds := map[int]chatTurnRow{}
 	hidden := map[int]bool{}
+	type segment struct{ turn, after string }
 	first := map[string]int{}
-	work := map[string][]int{}
+	segmentStart := map[segment]int{}
+	work := map[segment][]int{}
+	var segmentAfter string
 	awaiting := map[string]bool{}
 	for _, activities := range [][]c.ChatActivity{snapshot.PendingInteractions, snapshot.Activities} {
 		for _, a := range activities {
@@ -274,6 +279,10 @@ func projectChatTurnRows(snapshot *c.ChatThreadSnapshot, entries []chatTimelineE
 	}
 	for i, row := range grouped {
 		entry := row.entry
+		if row.kind == "" && entry.message != nil && entry.message.Role == "user" {
+			segmentAfter = entry.message.ID
+			continue
+		}
 		turn := entry.turnID()
 		if turn == "" || running && turn == active {
 			continue
@@ -282,11 +291,12 @@ func projectChatTurnRows(snapshot *c.ChatThreadSnapshot, entries []chatTimelineE
 		if !complete || grouped[terminalIndex].entry.message.Status == "streaming" {
 			continue
 		}
-		if row.kind == "" && entry.message != nil && entry.message.Role == "user" {
-			continue
-		}
+		key := segment{turn: turn, after: segmentAfter}
 		if _, exists := first[turn]; !exists {
 			first[turn] = i
+		}
+		if _, exists := segmentStart[key]; !exists {
+			segmentStart[key] = i
 		}
 		if i == terminalIndex || row.kind == "hook-run" || row.kind == "hook-feedback" {
 			continue
@@ -303,9 +313,22 @@ func projectChatTurnRows(snapshot *c.ChatThreadSnapshot, entries []chatTimelineE
 		})) {
 			continue
 		}
-		work[turn] = append(work[turn], i)
+		work[key] = append(work[key], i)
 	}
-	for turn, index := range first {
+	for key, index := range segmentStart {
+		turn := key.turn
+		if index != first[turn] {
+			if len(work[key]) == 0 {
+				continue
+			}
+			fold := chatTurnRow{id: "turn-segment:" + turn + ":" + key.after, foldTurn: turn, kind: "worked"}
+			for _, member := range work[key] {
+				fold.members = append(fold.members, grouped[member])
+				hidden[member] = true
+			}
+			folds[index] = fold
+			continue
+		}
 		message := grouped[terminals[turn]].entry.message
 		start, end := users[turn], message.UpdatedAt
 		var timing struct {
@@ -335,7 +358,7 @@ func projectChatTurnRows(snapshot *c.ChatThreadSnapshot, entries []chatTimelineE
 		if duration, stopped := stops[turn]; stopped {
 			fold.duration, fold.timed = duration, true
 		}
-		for _, member := range work[turn] {
+		for _, member := range work[key] {
 			fold.members = append(fold.members, grouped[member])
 			hidden[member] = true
 		}
@@ -460,6 +483,9 @@ func placeChatTurnProgress(rows []chatTurnRow, active string, revisions map[stri
 	turnFor := func(row chatTurnRow) string {
 		if row.entry != nil {
 			return row.entry.turnID()
+		}
+		if row.foldTurn != "" {
+			return row.foldTurn
 		}
 		if row.kind == "worked" {
 			return strings.TrimPrefix(row.id, "turn:")
@@ -610,6 +636,9 @@ func (d *desktop) renderChatTurnRow(ctx *n.Context, view *chatView, row chatTurn
 		d.chatToolGroup(ctx, view, row)
 	case "working", "worked":
 		label := tr.ChatWorked()
+		if row.foldTurn != "" {
+			label = tr.ChatResponseDetails()
+		}
 		elapsed := row.duration
 		if row.kind == "working" {
 			if !row.start.IsZero() {

@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -23,6 +24,20 @@ func (service *ChatService) releaseExecution(id string, execution *chatExecution
 		_ = service.navigationRefresh(id)
 	}
 	service.resources.SetAgentActivity(execution.worktreeID, id, "idle")
+	if service.closed || execution.abandonDirect || execution.stopped() {
+		for len(service.direct[id]) > 0 {
+			item := service.direct[id][0]
+			failure := errors.New("The Chat stopped before this message was received.")
+			if item.process != nil {
+				item.process.close()
+				failure = errChatDirectUnconfirmed
+			}
+			if err := service.settleDirectLocked(item, execution.logicalTurn, failure, item.process != nil); err != nil {
+				log.Printf("Chat direct cancellation: %v", err)
+				break
+			}
+		}
+	}
 	if !service.closed {
 		execution.mu.Lock()
 		stopped := !execution.stoppedAt.IsZero()
@@ -32,15 +47,21 @@ func (service *ChatService) releaseExecution(id string, execution *chatExecution
 				log.Printf("Chat agent completion: %v", err)
 			}
 		}
-		service.dispatchQueuedLocked(id, stopped)
+		if !execution.abandonDirect && !stopped && service.startDirectLocked(id) {
+			return
+		}
+		if !execution.abandonDirect || stopped {
+			service.dispatchQueuedLocked(id, stopped)
+		}
 	}
 }
 
 func (service *ChatService) dispatchQueuedLocked(id string, stopped bool) {
-	if service.live[id] != nil || service.closed {
+	if service.live[id] != nil || service.closed || !stopped && (service.directAdmissions[id] != 0 || len(service.direct[id]) != 0) {
 		return
 	}
 	var next *c.ChatSendInput
+	var item *c.ChatQueuedMessage
 	var paused bool
 	logical := uuid.NewString()
 	err := service.storage.mutateChat(id, func(thread *c.ChatThread, write *chatWrite) error {
@@ -78,7 +99,7 @@ func (service *ChatService) dispatchQueuedLocked(id string, stopped bool) {
 			return nil
 		}
 		queued := queue.Items[0]
-		queue.Items = slices.Delete(queue.Items, 0, 1)
+		item = &queued
 		next = &c.ChatSendInput{ThreadID: id, CommandID: queued.CommandID, MessageID: queued.MessageID, Content: queued.Content, Document: queued.Document, CreatedAt: queued.CreatedAt, Source: "user"}
 		if queued.Source == "agent-notification" {
 			next.Source = queued.Source
@@ -100,19 +121,7 @@ func (service *ChatService) dispatchQueuedLocked(id string, stopped bool) {
 				next.Source = original.Source
 			}
 		}
-		for i := range thread.ComposerSubmissions {
-			if thread.ComposerSubmissions[i].CommandID == queued.CommandID {
-				thread.ComposerSubmissions[i].Status = "preparing"
-			}
-		}
-		thread.ConfigurationLocked = true
-		beginChatTurnConfiguration(thread)
-		thread.Status = "running"
-		thread.ActiveTurnID = &logical
-		thread.LatestTurn = &c.ChatLatestTurn{TurnID: logical, State: "running", RequestedAt: chatNow()}
-		write.Messages = append(write.Messages, c.ChatMessage{ID: queued.MessageID, ThreadID: id, Ordinal: thread.NextOrdinal, LogicalTurnID: logical, Role: "user", Source: next.Source, Stream: "assistant", Content: queued.Content, Document: queued.Document, InteractionMode: thread.InteractionMode, Status: "pending", CreatedAt: queued.CreatedAt, UpdatedAt: chatNow()})
-		thread.NextOrdinal++
-		thread.MessageCount++
+
 		return nil
 	})
 	if err != nil || (next == nil && !paused) {
@@ -125,17 +134,64 @@ func (service *ChatService) dispatchQueuedLocked(id string, stopped bool) {
 	ctx, cancel := context.WithCancel(context.Background())
 	browserKey := id + "\x00" + next.CommandID
 	browserRoute := service.queuedBrowserRoutes[browserKey]
-	delete(service.queuedBrowserRoutes, browserKey)
-	execution := &chatExecution{browserRoute: browserRoute, managedChild: snapshot.Thread.CreatedBy == "agent", cancel: cancel, done: make(chan struct{}), logicalTurn: logical, input: *next, worktreeID: snapshot.Thread.WorktreeID, providerInstanceID: *snapshot.Thread.ProviderInstanceID, timing: newChatTurnTiming(id)}
+	configured := snapshot.Thread
+	freezeChatTurnConfiguration(&configured)
+	execution := &chatExecution{queueItem: item, queueConfiguration: configured.TurnConfiguration, browserRoute: browserRoute, managedChild: snapshot.Thread.CreatedBy == "agent", cancel: cancel, done: make(chan struct{}), logicalTurn: logical, input: *next, worktreeID: snapshot.Thread.WorktreeID, providerInstanceID: *snapshot.Thread.ProviderInstanceID, timing: newChatTurnTiming(id)}
 	_ = json.Unmarshal(snapshot.Thread.ProviderAccountID, &execution.providerAccountID)
-	service.live[id] = execution
-	service.navigationCompletions.Delete(id)
-	service.navigationLive.Store(id, true)
-	if service.navigationRefresh != nil {
-		_ = service.navigationRefresh(id)
+	service.launchChatExecutionLocked(ctx, execution, snapshot.Thread)
+}
+
+// commitChatDispatch is the last arbitration before the first Provider prompt.
+func (service *ChatService) commitChatDispatch(execution *chatExecution) error {
+	if execution.queueItem == nil {
+		return nil
 	}
-	service.resources.SetAgentActivity(execution.worktreeID, id, "connecting")
-	go service.runTurn(ctx, execution, snapshot.Thread)
+	service.mu.Lock()
+	defer service.mu.Unlock()
+	if execution.queueCommitted {
+		return nil
+	}
+	id := execution.input.ThreadID
+	if service.closed || execution.stopped() || len(service.direct[id]) != 0 || service.directAdmissions[id] != 0 {
+		return errChatDispatchYield
+	}
+	item := execution.queueItem
+	logical := execution.logicalTurn
+	err := service.storage.mutateChat(id, func(thread *c.ChatThread, write *chatWrite) error {
+		queue := thread.MessageQueue
+		if queue == nil || queue.Paused || len(queue.Items) == 0 || queue.Items[0].CommandID != item.CommandID ||
+			thread.Status == "running" || thread.ArchivedAt != nil || thread.PendingPlanRequest != nil {
+			return errChatDispatchYield
+		}
+		if len(execution.queueConfiguration) != 0 {
+			configured := *thread
+			freezeChatTurnConfiguration(&configured)
+			if !bytes.Equal(execution.queueConfiguration, configured.TurnConfiguration) {
+				return errChatDispatchYield
+			}
+		}
+		queue.Items = slices.Delete(queue.Items, 0, 1)
+		for i := range thread.ComposerSubmissions {
+			if thread.ComposerSubmissions[i].CommandID == item.CommandID {
+				thread.ComposerSubmissions[i].Status = "preparing"
+			}
+		}
+		thread.ConfigurationLocked = true
+		beginChatTurnConfiguration(thread)
+		thread.Status, thread.ActiveTurnID = "running", &logical
+		thread.LatestTurn = &c.ChatLatestTurn{TurnID: logical, State: "running", RequestedAt: chatNow()}
+		write.Messages = append(write.Messages, c.ChatMessage{ID: item.MessageID, ThreadID: id, Ordinal: thread.NextOrdinal, LogicalTurnID: logical, Role: "user", Source: execution.input.Source, Stream: "assistant", Content: item.Content, Document: item.Document, InteractionMode: thread.InteractionMode, Status: "pending", CreatedAt: item.CreatedAt, UpdatedAt: chatNow()})
+		thread.NextOrdinal++
+		thread.MessageCount++
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	execution.queueCommitted = true
+	delete(service.queuedBrowserRoutes, id+"\x00"+item.CommandID)
+	_, err = service.publish(id)
+	return err
 }
 
 func (service *ChatService) queueAction(id, action, messageID string, revision *int64) (*c.ChatThreadSnapshot, error) {

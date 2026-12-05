@@ -884,7 +884,7 @@ func (d *desktop) submitAnnotation(p *browserPage, direct bool) {
 			return err
 		}
 		if direct {
-			input := c.ChatSendInput{CommandID: s.commandID, MessageID: s.messageID, ThreadID: thread, Document: doc, CreatedAt: time.Now().UTC().Format(time.RFC3339Nano), AllowQueue: true}
+			input := c.ChatSendInput{CommandID: s.commandID, MessageID: s.messageID, ThreadID: thread, Document: doc, CreatedAt: time.Now().UTC().Format(time.RFC3339Nano), Mode: c.ChatSendQueue}
 			return d.sendSingleAnnotation(ctx, p, s, view, input)
 		}
 		if err = owner.Flush(ctx); err != nil {

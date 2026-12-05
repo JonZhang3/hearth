@@ -16,13 +16,14 @@ import (
 // its source session. Check the server's running tool records before dispatching
 // a privileged action. An ambiguous or previously consumed call has no authority.
 type openCodeAgentBinding struct {
-	reached           atomic.Bool
-	name              string
-	config            map[string]any
-	mu                sync.Mutex
-	request           openCodeRequest
-	session, outbound string
-	claimed           map[string]bool
+	reached  atomic.Bool
+	name     string
+	config   map[string]any
+	mu       sync.Mutex
+	request  openCodeRequest
+	session  string
+	outbound map[string]bool
+	claimed  map[string]bool
 }
 
 const openCodeAgentPrefix = "hearth_agents_"
@@ -97,8 +98,17 @@ func (b *openCodeAgentBinding) scopeSession(parent context.Context, request open
 func (b *openCodeAgentBinding) bind(request openCodeRequest, session, outbound string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.request, b.session, b.outbound = request, session, outbound
+	b.request, b.session = request, session
+	b.outbound = map[string]bool{outbound: true}
 	b.claimed = map[string]bool{}
+}
+
+func (b *openCodeAgentBinding) bindAdditionalPrompt(id string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.request != nil {
+		b.outbound[id] = true
+	}
 }
 
 func (b *openCodeAgentBinding) revoke() {
@@ -156,7 +166,7 @@ func (b *openCodeAgentBinding) claim(ctx context.Context, tool string, raw json.
 				if !reflect.DeepEqual(args, p.State.Input) {
 					continue
 				}
-				if r.Info.SessionID != id || r.Info.Role != "assistant" || r.Info.ParentID != b.outbound || p.SessionID != id || p.MessageID != r.Info.ID || p.ID == "" || claim != "" || b.claimed[p.ID] {
+				if r.Info.SessionID != id || r.Info.Role != "assistant" || !b.outbound[r.Info.ParentID] || p.SessionID != id || p.MessageID != r.Info.ID || p.ID == "" || claim != "" || b.claimed[p.ID] {
 					return denied
 				}
 				claim = p.ID

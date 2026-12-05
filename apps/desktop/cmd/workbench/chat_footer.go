@@ -257,8 +257,7 @@ func (d *desktop) chatMessageFooter(ctx *n.Context, view *chatView, root n.Eleme
 	if ctx.Preferences().Hover() && !root.Hovered() && !root.FocusWithin() {
 		alpha = 0
 	}
-	footer.AnimatePose(n.Pose{Fade: 1 - alpha}, n.Animation{Duration: 150 * time.Millisecond, NonMotion: true})
-	footer.Children(func() {
+	renderActions := func() {
 		defer func() {
 			if message.Role == "user" && !view.snapshot.Execution.TranscriptOnly() {
 				d.chatUserMessageActions(ctx, view, message)
@@ -300,6 +299,25 @@ func (d *desktop) chatMessageFooter(ctx *n.Context, view *chatView, root n.Eleme
 					}
 				})
 			})
+		}
+	}
+	footer.Children(func() {
+		n.Row(ctx.Key("actions")).AlignItems(n.Center).Gap(4).
+			AnimatePose(n.Pose{Fade: 1 - alpha}, n.Animation{Duration: 150 * time.Millisecond, NonMotion: true}).
+			Children(renderActions)
+		if message.Role == "user" && message.Direct {
+			status := ""
+			switch {
+			case message.Status == "pending":
+				status = tr.ChatSendPending()
+			case message.ReceiptUnknown:
+				status = tr.ChatSendReceiptUnknown()
+			case message.Status == "failed":
+				status = tr.ChatFailureUnsent()
+			}
+			if status != "" {
+				n.Text(ctx.Key("receipt"), status).Role(n.RoleStatus)
+			}
 		}
 	})
 }

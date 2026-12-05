@@ -155,10 +155,13 @@ func (d *desktop) chatComposer(ctx *n.Context, view *chatView, interactive, focu
 			if block.CodeBlock || block.List != rt.NoList || block.Quote {
 				return false
 			}
-			if mods&n.Shift == 0 {
+			switch mods {
+			case 0:
 				d.captureRichComposerDraft(view)
 				d.sendChat(view)
-				return true
+			case n.Cmd:
+				d.captureRichComposerDraft(view)
+				d.submitChat(view, c.ChatSendQueue)
 			}
 			return true
 		}

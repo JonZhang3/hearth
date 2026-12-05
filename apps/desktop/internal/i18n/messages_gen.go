@@ -948,6 +948,12 @@ func (t Translator) ChatSearchWorktrees() string {
 	return catalog.Format(t.Locale, "chat.searchWorktrees", map[string]any{})
 }
 func (t Translator) ChatSend() string { return catalog.Format(t.Locale, "chat.send", map[string]any{}) }
+func (t Translator) ChatSendPending() string {
+	return catalog.Format(t.Locale, "chat.sendPending", map[string]any{})
+}
+func (t Translator) ChatSendReceiptUnknown() string {
+	return catalog.Format(t.Locale, "chat.sendReceiptUnknown", map[string]any{})
+}
 func (t Translator) ChatSendShort() string {
 	return catalog.Format(t.Locale, "chat.sendShort", map[string]any{})
 }

@@ -1016,6 +1016,10 @@ func (d *desktop) flushChat(view *chatView) {
 	})
 }
 func (d *desktop) sendChat(view *chatView) {
+	d.submitChat(view, c.ChatSendDirect)
+}
+
+func (d *desktop) submitChat(view *chatView, mode c.ChatSendMode) {
 	if view.draft == nil || composerSubmitBlocked(view) {
 		return
 	}
@@ -1032,7 +1036,7 @@ func (d *desktop) sendChat(view *chatView) {
 	if strings.TrimSpace(body) == "" && !hasComposerContext(view) && !hasComposerAttachments(document) {
 		return
 	}
-	if question, ok := sideChatCommand(body); ok && !hasComposerAttachments(document) && d.canOpenSideChat(view) {
+	if question, ok := sideChatCommand(body); mode == c.ChatSendDirect && ok && !hasComposerAttachments(document) && d.canOpenSideChat(view) {
 		// The Provider's own side chat command opens Hearth's side chat.
 		d.clearComposer(view)
 		d.openNewSideChat(view, question)
@@ -1065,7 +1069,7 @@ func (d *desktop) sendChat(view *chatView) {
 		var fresh *c.ChatThreadSnapshot
 		if err == nil {
 			draft := view.draft.Snapshot()
-			input := c.ChatSendInput{CommandID: commandID, ThreadID: threadID, MessageID: messageID, Content: body, Document: document, CreatedAt: createdAt, AllowQueue: true, ExpectedDraftRevision: &draft.Revision}
+			input := c.ChatSendInput{CommandID: commandID, ThreadID: threadID, MessageID: messageID, Content: body, Document: document, CreatedAt: createdAt, Mode: mode, ExpectedDraftRevision: &draft.Revision}
 			input.ComposerDraft = &struct {
 				Text     string          `json:"text"`
 				Document json.RawMessage `json:"document,omitempty"`

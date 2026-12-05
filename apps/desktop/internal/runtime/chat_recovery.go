@@ -77,6 +77,18 @@ func (service *ChatService) RecoverStartup() error {
 							if submission.Dispatched {
 								submission.Recovery = "retained"
 							}
+							message, err := service.storage.chatMessageLocked(submission.MessageID)
+							if err != nil {
+								return err
+							}
+							if message != nil && message.Direct && message.Status == "pending" {
+								message.Status, message.UpdatedAt = "failed", chatNow()
+								message.ReceiptUnknown = submission.Dispatched
+								if !submission.Dispatched {
+									message.TurnID, message.LogicalTurnID = "", ""
+								}
+								write.Messages = append(write.Messages, *message)
+							}
 						}
 					}
 					if thread.Status != "running" {
@@ -112,6 +124,10 @@ func (service *ChatService) RecoverStartup() error {
 					if err != nil {
 						return err
 					}
+					direct := make(map[string]bool)
+					for _, message := range write.Messages {
+						direct[message.ID] = true
+					}
 					for rows.Next() {
 						var raw string
 						if err = rows.Scan(&raw); err != nil {
@@ -120,6 +136,9 @@ func (service *ChatService) RecoverStartup() error {
 						var message c.ChatMessage
 						if err = json.Unmarshal([]byte(raw), &message); err != nil {
 							break
+						}
+						if direct[message.ID] {
+							continue
 						}
 						message.Status = "done"
 						message.Interrupted = true

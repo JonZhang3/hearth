@@ -97,6 +97,8 @@ type ChatMessage struct {
 	VersionKey      string          `json:"versionKey,omitempty"`
 	TurnTiming      json.RawMessage `json:"turnTiming,omitempty"`
 	Role            string          `json:"role"`
+	Direct          bool            `json:"direct,omitempty"`
+	ReceiptUnknown  bool            `json:"receiptUnknown,omitempty"`
 	Source          string          `json:"source"`
 	Stream          string          `json:"stream"`
 	Content         string          `json:"content"`
@@ -420,6 +422,14 @@ type ChatUpdatedEvent struct {
 	Invalidate          bool           `json:"invalidate,omitempty"`
 }
 
+type ChatSendMode string
+
+const (
+	ChatSendIndependent ChatSendMode = ""
+	ChatSendDirect      ChatSendMode = "direct"
+	ChatSendQueue       ChatSendMode = "queue"
+)
+
 type ChatSendInput struct {
 	CommandID             string          `json:"commandId"`
 	ThreadID              string          `json:"threadId"`
@@ -428,7 +438,7 @@ type ChatSendInput struct {
 	Source                string          `json:"source,omitempty"`
 	Document              json.RawMessage `json:"document,omitempty"`
 	CreatedAt             string          `json:"createdAt"`
-	AllowQueue            bool            `json:"allowQueue,omitempty"`
+	Mode                  ChatSendMode    `json:"mode,omitempty"`
 	ExpectedDraftRevision *int64          `json:"expectedDraftRevision,omitempty"`
 	ComposerDraft         *struct {
 		Text     string          `json:"text"`

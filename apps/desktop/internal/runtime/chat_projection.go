@@ -146,6 +146,12 @@ func (service *ChatService) projectProviderTurn(execution *chatExecution, provid
 	if params.ItemID == "" {
 		params.ItemID, _ = params.Item["id"].(string)
 	}
+	if provider == "codex" && event.Method == "item/completed" && params.Item["type"] == "userMessage" {
+		if err := service.confirmDirect(execution, chatProviderString(params.Item, "clientId", "id")); err != nil {
+			return err
+		}
+	}
+
 	now, id := chatNow(), execution.input.ThreadID
 	// Index and compress large net patches before taking the SQLite write lock.
 	netDiff := provider == "codex" && event.Method == "turn/diff/updated" && params.Diff != nil || provider != "codex" && event.Method == "provider.turnDiff"
@@ -912,8 +918,16 @@ func (service *ChatService) finishExecution(execution *chatExecution, id string,
 		}
 		if message != nil && message.ThreadID == id && message.Status == "pending" {
 			message.Status = "failed"
-			if stopped {
+			if stopped && !message.Direct {
 				message.Status = "done"
+			}
+			if message.Direct {
+				for _, submission := range thread.ComposerSubmissions {
+					if submission.CommandID == execution.input.CommandID {
+						message.ReceiptUnknown = submission.Dispatched
+						break
+					}
+				}
 			}
 			message.UpdatedAt = now
 			write.Messages = append(write.Messages, *message)

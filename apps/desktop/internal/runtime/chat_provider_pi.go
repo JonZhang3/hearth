@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/JonZhang3/hearth/apps/desktop/internal/runtime/providers"
+	"github.com/JonZhang3/hearth/apps/desktop/internal/runtime/providers/codex"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/google/uuid"
 )
@@ -28,7 +29,14 @@ func (p *chatProviderTurn) runPi(parent context.Context) (result error) {
 	fingerprint := p.service.piLaunchFingerprint(p.config, p.worktree, p.env, p.home)
 	// A kept process of this session serves the turn; each turn still reads
 	// the session state and selects its model before prompting.
-	process, _ := p.service.providerProcesses.checkout(ctx, p.thread.ID, fingerprint).(*piProcess)
+	var process *piProcess
+	adopted := p.execution.directProcess != nil
+	if adopted {
+		process = p.execution.directProcess.pi
+		p.execution.directProcess = nil
+	} else {
+		process, _ = p.service.providerProcesses.checkout(ctx, p.thread.ID, fingerprint).(*piProcess)
+	}
 	if process != nil && (process.session != p.resume || process.side != p.thread.IsSideChat()) {
 		go process.close()
 		process = nil
@@ -43,8 +51,19 @@ func (p *chatProviderTurn) runPi(parent context.Context) (result error) {
 		p.execution.timing.mark("launch")
 	}
 	var sessionFile string
+	bindSession := func(file, id string) error {
+		sessionFile = file
+		p.piFiles.Lock()
+		p.piFiles.parentSession, p.piFiles.parentID = file, id
+		p.piFiles.Unlock()
+		return p.bind(file, id)
+	}
+	var transferred, discardProcess bool
 	defer func() {
-		if p.settled && ctx.Err() == nil && sessionFile != "" {
+		if transferred {
+			return
+		}
+		if p.settled && !discardProcess && ctx.Err() == nil && sessionFile != "" {
 			process.session = sessionFile
 			p.keep(process, fingerprint, sessionFile)
 		} else {
@@ -56,7 +75,10 @@ func (p *chatProviderTurn) runPi(parent context.Context) (result error) {
 	send := process.send
 	stateID, modelID, promptID, commandID := uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()
 	command := p.command
-	if err = send(map[string]any{"type": "get_state", "id": stateID}); err != nil {
+	if !adopted {
+		err = send(map[string]any{"type": "get_state", "id": stateID})
+	}
+	if err != nil {
 		return err
 	}
 	modelProvider, model, ok := strings.Cut(p.selection.Model, "/")
@@ -103,16 +125,9 @@ func (p *chatProviderTurn) runPi(parent context.Context) (result error) {
 	var userTimestamp float64
 	promptSent, promptAccepted, settled := false, false, false
 	startPrompt := func() error {
-		images := []map[string]string{}
-		for _, part := range p.input {
-			if part.Type != "image" {
-				continue
-			}
-			meta, data, valid := strings.Cut(part.URL, ",")
-			if !valid || !strings.HasPrefix(meta, "data:") || !strings.HasSuffix(meta, ";base64") {
-				return errors.New("Invalid Pi image")
-			}
-			images = append(images, map[string]string{"type": "image", "data": data, "mimeType": strings.TrimSuffix(strings.TrimPrefix(meta, "data:"), ";base64")})
+		images, err := piChatImages(p.input)
+		if err != nil {
+			return err
 		}
 		// Only this turn's appended entries can own its edit boundary.
 		if p.resume != "" && sameHistoryPath(sessionFile, p.resume) {
@@ -135,6 +150,14 @@ func (p *chatProviderTurn) runPi(parent context.Context) (result error) {
 			cancelCheck()
 			if access != "available" {
 				return piSessionOwnershipError()
+			}
+		}
+		if err := p.service.commitChatDispatch(p.execution); err != nil {
+			return err
+		}
+		if p.resume == "" && p.boundSessionID != "" {
+			if err := p.recordEditBoundary(p.boundSessionID, "empty", ""); err != nil {
+				return err
 			}
 		}
 		if err := send(map[string]any{"type": "prompt", "id": promptID, "message": text, "images": images}); err != nil {
@@ -186,6 +209,31 @@ func (p *chatProviderTurn) runPi(parent context.Context) (result error) {
 			}
 		}
 	}
+	var steering *chatDirectInput
+	var steerText string
+	var steerAck bool
+	var steerTimeout <-chan time.Time
+	var steerTimer *time.Timer
+	var firstUserSeen bool
+	if adopted {
+		if err := bindSession(process.session, process.directSessionID); err != nil {
+			return err
+		}
+		if err := p.started(); err != nil {
+			return err
+		}
+		promptSent, promptAccepted = true, true
+	}
+	wake := p.service.directSignal(p.execution)
+	defer func() {
+		if steerTimer != nil {
+			steerTimer.Stop()
+		}
+		if steering != nil && !transferred {
+			discardProcess = true
+			_ = p.service.settleDirect(*steering, p.execution.logicalTurn, errChatDirectUnconfirmed, true)
+		}
+	}()
 	stopFiles, filesDone := make(chan struct{}), make(chan struct{})
 	go p.followPiAgents(stopFiles, filesDone)
 	defer func() {
@@ -198,7 +246,59 @@ func (p *chatProviderTurn) runPi(parent context.Context) (result error) {
 	toolInputs := map[string]any{}
 	agentAliases := map[string]string{}
 	awaitChildSettlement := false
-	for line := range process.lines {
+	for {
+		var line []byte
+		var open bool
+		select {
+		case line, open = <-process.lines:
+			if !open {
+				if err := ctx.Err(); err != nil {
+					return err
+				}
+				return errors.New("Pi disconnected before the turn settled; its final result is unknown")
+			}
+		case <-wake:
+			if !promptAccepted || settled || steering != nil || p.thread.IsSideChat() || command != "" {
+				continue
+			}
+			item, ok := p.service.nextDirect(p.execution)
+			if !ok {
+				continue
+			}
+			parts, err := p.directMedia(ctx, item)
+			var images []map[string]string
+			if err == nil {
+				images, err = piChatImages(parts)
+			}
+			if errors.Is(err, errChatDirectIndependent) {
+				wake = nil
+				continue
+			}
+			if err != nil {
+				_ = p.service.settleDirect(item, p.execution.logicalTurn, err, false)
+				continue
+			}
+			if p.execution.stopped() {
+				continue
+			}
+			if err := p.service.markDirectSent(item, true); errors.Is(err, errChatDirectConfigChanged) {
+				wake = nil
+				continue
+			} else if err != nil {
+				return err
+			}
+			steering, steerText, steerAck = &item, chatDirectText(parts), false
+			if err := send(map[string]any{"type": "prompt", "id": item.input.MessageID, "message": steerText, "images": images, "streamingBehavior": "steer"}); err != nil {
+				return err
+			}
+			steerTimer = time.NewTimer(10 * time.Second)
+			steerTimeout = steerTimer.C
+			continue
+		case <-steerTimeout:
+			return errChatDirectUnconfirmed
+		case <-ctx.Done():
+			return ctx.Err()
+		}
 		var event map[string]any
 		if err = json.Unmarshal(line, &event); err != nil {
 			return err
@@ -264,6 +364,42 @@ func (p *chatProviderTurn) runPi(parent context.Context) (result error) {
 			}
 		case "response":
 			id := chatProviderString(event, "id")
+			if steering != nil && id == steering.input.MessageID {
+				steerTimer.Stop()
+				steerTimeout = nil
+				if event["success"] != true {
+					err = p.service.settleDirect(*steering, p.execution.logicalTurn, fmt.Errorf("Pi: %s", chatProviderString(event, "error")), false)
+					steering = nil
+				} else {
+					switch chatProviderObject(event, "data")["disposition"] {
+					case "started":
+						result := p.complete("completed")
+						if errors.Is(result, errChatTurnComplete) {
+							process.session, process.directSessionID = sessionFile, p.boundSessionID
+							transferred = p.service.handoffDirect(*steering, chatDirectProcess{pi: process})
+						}
+						return result
+					case "handled":
+						err = p.service.settleDirect(*steering, p.execution.logicalTurn, nil, false)
+						steering = nil
+					case "queued":
+						steerAck = true
+					}
+				}
+				if err != nil {
+					return err
+				}
+				if settled {
+					if steering != nil {
+						discardProcess = true
+					}
+					if discardProcess {
+						return p.complete(status)
+					}
+					return completeWithUsage()
+				}
+				continue
+			}
 			if id != stateID && id != modelID && id != promptID && id != commandID {
 				continue
 			}
@@ -276,12 +412,7 @@ func (p *chatProviderTurn) runPi(parent context.Context) (result error) {
 				if p.resume != "" && !sameHistoryPath(cursor, p.resume) {
 					return errors.New("Pi did not resume the selected session file")
 				}
-				sessionFile = cursor
-				p.piFiles.Lock()
-				p.piFiles.parentSession = cursor
-				p.piFiles.parentID = chatProviderString(data, "sessionId")
-				p.piFiles.Unlock()
-				if err = p.bind(cursor, chatProviderString(data, "sessionId")); err == nil {
+				if err = bindSession(cursor, chatProviderString(data, "sessionId")); err == nil {
 					err = send(map[string]any{"type": "set_model", "id": modelID, "provider": modelProvider, "modelId": model})
 				}
 			} else if id == modelID {
@@ -312,6 +443,7 @@ func (p *chatProviderTurn) runPi(parent context.Context) (result error) {
 					return err
 				}
 				promptAccepted = true
+				p.service.directSignal(p.execution)
 				if chatProviderObject(event, "data")["disposition"] == "handled" {
 					return p.complete("completed")
 				}
@@ -320,6 +452,15 @@ func (p *chatProviderTurn) runPi(parent context.Context) (result error) {
 				}
 			}
 		case "message_start":
+			if msg := chatProviderObject(event, "message"); promptSent && msg["role"] == "user" {
+				if firstUserSeen && steering != nil && steerAck {
+					if err = p.service.settleDirect(*steering, p.execution.logicalTurn, nil, false); err != nil {
+						return err
+					}
+					steering = nil
+				}
+				firstUserSeen = true
+			}
 			if msg := chatProviderObject(event, "message"); promptSent && msg["role"] == "assistant" {
 				stamp := fmt.Sprint(msg["timestamp"])
 				if seenMessages[stamp] && stamp != messageStamp {
@@ -521,8 +662,12 @@ func (p *chatProviderTurn) runPi(parent context.Context) (result error) {
 					}
 				}
 				settled = true
-				if promptAccepted {
+				if promptAccepted && steering == nil {
 					return completeWithUsage()
+				}
+				if steering != nil && steerAck {
+					discardProcess = true
+					return p.complete(status)
 				}
 			}
 		}
@@ -530,10 +675,21 @@ func (p *chatProviderTurn) runPi(parent context.Context) (result error) {
 			return err
 		}
 	}
-	if err = ctx.Err(); err != nil {
-		return err
+}
+
+func piChatImages(input []codex.TurnInput) ([]map[string]string, error) {
+	images := []map[string]string{}
+	for _, part := range input {
+		if part.Type != "image" {
+			continue
+		}
+		meta, data, valid := strings.Cut(part.URL, ",")
+		if !valid || !strings.HasPrefix(meta, "data:") || !strings.HasSuffix(meta, ";base64") {
+			return nil, errors.New("Invalid Pi image")
+		}
+		images = append(images, map[string]string{"type": "image", "data": data, "mimeType": strings.TrimSuffix(strings.TrimPrefix(meta, "data:"), ";base64")})
 	}
-	return errors.New("Pi disconnected before the turn settled; its final result is unknown")
+	return images, nil
 }
 
 // Ambiguous or unreadable entries leave editing unavailable for this turn.

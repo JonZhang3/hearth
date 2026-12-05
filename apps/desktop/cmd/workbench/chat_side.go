@@ -104,7 +104,7 @@ func (d *desktop) openNewSideChatWith(parent *chatView, question, draft string) 
 		}
 		if err == nil && question != "" {
 			_, err = d.client.StartChatTurn(ctx, c.ChatSendInput{CommandID: uuid.NewString(), ThreadID: snapshot.Thread.ID, MessageID: uuid.NewString(),
-				Content: question, CreatedAt: time.Now().UTC().Format(time.RFC3339Nano), AllowQueue: true})
+				Content: question, CreatedAt: time.Now().UTC().Format(time.RFC3339Nano), Mode: c.ChatSendQueue})
 		}
 		mygo.RunOnMain(func() {
 			delete(d.chat.sideOpening, thread.ID)

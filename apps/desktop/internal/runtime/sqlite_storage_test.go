@@ -822,7 +822,9 @@ func verifyChatStartupFailureRecovery(t *testing.T, queued bool) {
 		t.Fatal(err)
 	}
 	input := c.ChatSendInput{CommandID: "failed-command", ThreadID: id, MessageID: "failed-user", Content: strings.TrimSpace(text), CreatedAt: chatNow(), ExpectedDraftRevision: &draft.DraftRevision}
-	input.AllowQueue = queued
+	if queued {
+		input.Mode = c.ChatSendQueue
+	}
 	input.ComposerDraft = &struct {
 		Text     string          `json:"text"`
 		Document json.RawMessage `json:"document,omitempty"`
@@ -855,7 +857,7 @@ func verifyChatStartupFailureRecovery(t *testing.T, queued bool) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if failed.Thread.Status != "running" {
+		if failed.Thread.Status == "failed" {
 			break
 		}
 		if time.Now().After(deadline) {
@@ -1433,7 +1435,7 @@ func TestChatComposerSendRespectsPausedQueue(t *testing.T) {
 	}
 	service.dispatchQueuedLocked("thread", false)
 	input := c.ChatSendInput{ThreadID: "thread", MessageID: "second-message", CommandID: "second",
-		Content: "second\n\nfirst paste\n\nsecond paste", Document: json.RawMessage(`{"images":[]}`), CreatedAt: chatNow(), AllowQueue: true}
+		Content: "second\n\nfirst paste\n\nsecond paste", Document: json.RawMessage(`{"images":[]}`), CreatedAt: chatNow(), Mode: c.ChatSendQueue}
 	input.ComposerDraft = &struct {
 		Text     string          `json:"text"`
 		Document json.RawMessage `json:"document,omitempty"`
@@ -5501,7 +5503,7 @@ func TestQueuedBrowserAnnotationRetainsComposer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	input := c.ChatSendInput{ThreadID: "notes", MessageID: "mark", CommandID: "send-mark", CreatedAt: chatNow(), AllowQueue: true,
+	input := c.ChatSendInput{ThreadID: "notes", MessageID: "mark", CommandID: "send-mark", CreatedAt: chatNow(), Mode: c.ChatSendQueue,
 		Document: json.RawMessage(`{"contexts":[{"id":"page","kind":"browser","label":"Save","browserAnnotation":{"version":1,"comment":"Rename","targetLabel":"Save","baseText":"Target 1: #save"}}]}`)}
 	for range 2 {
 		r, err := service.StartTurn(input)
@@ -6276,7 +6278,7 @@ func TestQueuedSideQuestionRetainsVisibleParentHistory(t *testing.T) {
 	project("item/started", map[string]any{"item": map[string]string{"type": "commandExecution", "id": "tool", "command": "build"}})
 	project("item/commandExecution/outputDelta", map[string]any{"itemId": "tool", "delta": strings.Repeat("界", 5000) + "output first"})
 
-	q := c.ChatSendInput{ThreadID: side, CommandID: "first", MessageID: "question", Source: "user", Content: "What happened?", AllowQueue: true, CreatedAt: chatNow()}
+	q := c.ChatSendInput{ThreadID: side, CommandID: "first", MessageID: "question", Source: "user", Content: "What happened?", Mode: c.ChatSendQueue, CreatedAt: chatNow()}
 	if err := json.Unmarshal([]byte(`{"composerDraft":{"text":"What happened?"}}`), &q); err != nil {
 		t.Fatal(err)
 	}
@@ -6392,7 +6394,7 @@ func TestSideQuestionsRetainRemovedAttachmentTurn(t *testing.T) {
 	sqliteExec(t, storage, `INSERT INTO chat_messages VALUES('upload','main','{"role":"user","ordinal":2,"document":{"images":[{"name":"screen.png"}],"files":[{"name":"report.pdf"}]}}','now','now')`)
 	sqliteExec(t, storage, `INSERT INTO chat_activities VALUES('failure','main','{"kind":"error","ordinal":3,"title":"Provider disconnected","status":"failed"}','now','now')`)
 	for _, command := range []string{"first", "second"} {
-		if _, err := service.StartTurn(c.ChatSendInput{ThreadID: "side", CommandID: command, MessageID: command + "-question", Source: "user", Content: "What failed?", AllowQueue: true, CreatedAt: chatNow()}); err != nil {
+		if _, err := service.StartTurn(c.ChatSendInput{ThreadID: "side", CommandID: command, MessageID: command + "-question", Source: "user", Content: "What failed?", Mode: c.ChatSendQueue, CreatedAt: chatNow()}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -6475,5 +6477,60 @@ func TestReadThreadReferenceScopeAndHistory(t *testing.T) {
 	}
 	if _, err := service.callAgentTool(t.Context(), "caller", threadReaderTool(), json.RawMessage(`{"threadId":"outside"}`)); err == nil {
 		t.Fatal("cross-worktree reference exposed")
+	}
+}
+
+// A queue head can prepare concurrently, but may not commit ahead of an accepted direct send.
+func TestChatDirectSubmissionOwnsDispatchBeforeQueueCommit(t *testing.T) {
+	t.Parallel()
+	for _, committed := range []bool{false, true} {
+		t.Run(fmt.Sprintf("queue_committed=%t", committed), func(t *testing.T) {
+			storage, _ := sqliteFixture(t)
+			seedSQLiteWorktrees(t, storage, "worktree")
+			item := c.ChatQueuedMessage{CommandID: "queued-command", MessageID: "queued-message", Content: "queued", CreatedAt: chatNow()}
+			seedSQLiteThread(t, storage, "worktree", "thread", map[string]any{
+				"status": "idle", "providerInstanceId": "provider", "modelId": "model",
+				"messageQueue": c.ChatMessageQueue{Items: []c.ChatQueuedMessage{item}},
+			})
+			bus, _ := NewRuntimeEventBus("dispatch")
+			sessions, err := NewSessionSnapshotStore(storage, func(err error) { t.Error(err) })
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = sessions.Close() }()
+			service := NewChatService(storage, sessions, bus, nil, NewWorktreeResources())
+			execution := &chatExecution{logicalTurn: "queue-turn", queueItem: &item, input: c.ChatSendInput{ThreadID: "thread", Source: "user"}}
+			service.live["thread"] = execution
+			if committed {
+				if err := service.commitChatDispatch(execution); err != nil {
+					t.Fatal(err)
+				}
+			}
+			input := c.ChatSendInput{ThreadID: "thread", CommandID: "direct-command", MessageID: "direct-message", Content: "direct", Mode: c.ChatSendDirect, CreatedAt: chatNow()}
+			if result, err := service.StartTurn(input); err != nil || result.Disposition != "direct" {
+				t.Fatalf("direct send was not admitted: %+v, %v", result, err)
+			}
+			if _, err := service.StartTurn(input); err != nil {
+				t.Fatal(err)
+			}
+			err = service.commitChatDispatch(execution)
+			snapshot, readErr := storage.ReadChatSnapshot("thread", 10, nil)
+			if readErr != nil {
+				t.Fatal(readErr)
+			}
+			if committed {
+				if err != nil || len(snapshot.Messages) != 2 || snapshot.Messages[0].ID != item.MessageID ||
+					snapshot.Messages[1].LogicalTurnID != execution.logicalTurn || len(snapshot.Thread.MessageQueue.Items) != 0 {
+					t.Fatalf("direct send reordered already submitted work: %+v, %v", snapshot, err)
+				}
+			} else if !errors.Is(err, errChatDispatchYield) || len(snapshot.Messages) != 1 ||
+				snapshot.Messages[0].ID != input.MessageID || snapshot.Messages[0].Status != "pending" ||
+				len(snapshot.Thread.MessageQueue.Items) != 1 || snapshot.Thread.MessageQueue.Items[0].MessageID != item.MessageID {
+				t.Fatalf("uncommitted queue head passed or lost the direct send: %+v, %v", snapshot, err)
+			}
+			if len(service.direct["thread"]) != 1 {
+				t.Fatal("replaying the command admitted the direct input twice")
+			}
+		})
 	}
 }

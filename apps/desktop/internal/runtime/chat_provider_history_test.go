@@ -17,6 +17,7 @@ import (
 	"reflect"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -194,6 +195,7 @@ while IFS= read -r line; do
 		*'"method":"thread/resume"'*'"threadId":"native-owned"'*) endpoint=${line#*'"url":"http://'}; origin=http://${endpoint%%/*}; value='{"thread":{"id":"native-owned"}}'; printf owned > "$CODEX_HOME/resumed";;
 		*'"method":"mcpServerStatus/list"'*) name=${line#*'"serverName":"'}; name=${name%%'"'*}; value='{"data":[{"name":"'$name'","httpOrigin":"'$origin'","runtimeStatus":"ready"}]}';;
 		*'"method":"turn/start"'*'"threadId":"native-owned"'*) value='{"turn":{"id":"continued-turn"}}';;
+		*'"method":"turn/steer"'*'"clientUserMessageId":"direct-native-message"'*'"expectedTurnId":"continued-turn"'*) value='{"turnId":"continued-turn"}';;
 		*) continue;;
 	esac
 	id=${line#*'"id":'}
@@ -201,8 +203,12 @@ while IFS= read -r line; do
 	printf '{"id":%s,"result":%s}\n' "$id" "$value"
 	case "$line" in
 		*'"method":"turn/start"'*)
-			printf ready > "$CODEX_HOME/turn-started"
+			printf '%s\n' '{"method":"item/started","params":{"threadId":"native-owned","turnId":"continued-turn","item":{"id":"direct-boundary-tool","type":"commandExecution","status":"inProgress","command":"fixture"}}}'
+			printf ready > "$CODEX_HOME/turn-started";;
+		*'"method":"turn/steer"'*)
 			while [ ! -f "$CODEX_HOME/finish-turn" ]; do /bin/sleep 0.01; done
+			printf '%s\n' '{"method":"item/completed","params":{"threadId":"native-owned","turnId":"continued-turn","item":{"id":"direct-boundary-tool","type":"commandExecution","status":"completed","command":"fixture","exitCode":0}}}'
+			printf '%s\n' '{"method":"item/completed","params":{"threadId":"native-owned","turnId":"continued-turn","item":{"id":"native-user-item","clientId":"direct-native-message","type":"userMessage","content":[{"type":"text","text":"Add this while the tool runs."}]}}}'
             /bin/cat "$CODEX_HOME/sample-events"
 			printf '%s\n' '{"method":"item/completed","params":{"threadId":"native-owned","turnId":"continued-turn","item":{"id":"answer","type":"agentMessage","text":"Resumed answer"}}}'
 			printf '%s\n' '{"method":"turn/completed","params":{"threadId":"native-owned","turn":{"id":"continued-turn","status":"completed"}}}';;
@@ -668,6 +674,9 @@ done
 		case <-time.After(10 * time.Millisecond):
 		}
 	}
+	if _, err = service.StartTurn(c.ChatSendInput{ThreadID: id, CommandID: "direct-send", MessageID: "direct-native-message", CreatedAt: chatNow(), Content: "Add this while the tool runs.", Mode: c.ChatSendDirect}); err != nil {
+		t.Fatal(err)
+	}
 	// The two activities share an item ID but refer to different native turns.
 	for _, fixture := range []struct {
 		turn  string
@@ -704,6 +713,12 @@ done
 			t.Fatal(err)
 		}
 		if snapshot.Thread.Status != "running" {
+			if !slices.ContainsFunc(snapshot.Messages, func(message c.ChatMessage) bool {
+				return message.ID == "direct-native-message" && message.Status == "done" &&
+					snapshot.Thread.LatestTurn != nil && message.LogicalTurnID == snapshot.Thread.LatestTurn.TurnID
+			}) {
+				t.Fatal("Codex steer did not keep its original turn and client message identity")
+			}
 			if !slices.ContainsFunc(snapshot.Activities, func(a c.ChatActivity) bool {
 				return a.EventType == c.ChatModelChanged && a.Payload["previous"] == "last-reply-model" && a.Payload["current"] == "fixture"
 			}) {
@@ -2334,4 +2349,285 @@ func piFixturePNG(t *testing.T) []byte {
 		t.Fatal(err)
 	}
 	return b.Bytes()
+}
+
+// The live provider receives a second message while its first tool is still
+// running. The durable message keeps its own ordinal and original Chat turn.
+func TestDirectSteerWaitsForSelectedNextTurnConfiguration(t *testing.T) {
+	db, _ := sqliteFixture(t)
+	seedSQLiteWorktrees(t, db, "ws")
+	seedSQLiteThread(t, db, "ws", "chat", map[string]any{
+		"status": "running", "providerInstanceId": "claude", "modelId": "model-a",
+		"runtimeMode": "claude-default", "interactionMode": "default",
+	})
+	send := chatDirectInput{input: c.ChatSendInput{ThreadID: "chat", CommandID: "direct-command", MessageID: "direct"}}
+	if err := db.mutateChat("chat", func(thread *c.ChatThread, _ *chatWrite) error {
+		freezeChatTurnConfiguration(thread)
+		thread.InteractionMode = "plan"
+		thread.ComposerSubmissions = append(thread.ComposerSubmissions, c.ChatComposerSubmission{
+			CommandID: send.input.CommandID, ThreadID: thread.ID, MessageID: send.input.MessageID, Status: "preparing",
+		})
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	service := &ChatService{storage: db}
+	if err := service.markDirectSent(send, true); !errors.Is(err, errChatDirectConfigChanged) {
+		t.Fatalf("message could be sent to a process without the selected Plan mode: %v", err)
+	}
+	snapshot, err := db.ReadChatSnapshot("chat", 25, nil)
+	if err != nil || len(snapshot.Thread.ComposerSubmissions) != 1 || snapshot.Thread.ComposerSubmissions[0].Dispatched {
+		t.Fatalf("deferred direct message was marked sent: %v", err)
+	}
+}
+
+func TestLineProvidersDeliverDirectMessageDuringTool(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix protocol fixture")
+	}
+	python, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("Python fixture unavailable")
+	}
+	for _, scenario := range []struct {
+		name, kind string
+		next       bool
+	}{{"claude", "claude", false}, {"pi", "pi", false}, {"claude-next", "claude", true}, {"pi-next", "pi", true}} {
+		t.Run(scenario.name, func(t *testing.T) {
+			kind := scenario.kind
+			root := t.TempDir()
+			fixture, journal := filepath.Join(root, "fixture"), filepath.Join(root, "session.jsonl")
+			if err := os.WriteFile(journal, []byte("{}\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			worktree, childJournal := root, ""
+			if kind == "pi" && scenario.next {
+				_, parent, git, _ := sourceTestRepo(t)
+				worktree = parent.Name()
+				childWorktree := filepath.Join(root, "child-worktree")
+				git("worktree", "add", "--detach", childWorktree)
+				tasks := filepath.Join(root, "session", "tasks")
+				if err := os.MkdirAll(tasks, 0700); err != nil {
+					t.Fatal(err)
+				}
+				childJournal = filepath.Join(tasks, "timestamp_child-journal.jsonl")
+				header, err := json.Marshal(map[string]string{"type": "session", "id": "child-journal", "parentSession": "session", "cwd": childWorktree})
+				if err != nil {
+					t.Fatal(err)
+				}
+				body := string(header) + "\n" +
+					`{"type":"message","id":"child-response","message":{"role":"assistant","content":[{"type":"text","text":"cross-worktree child output"},{"type":"toolCall","id":"child-read","name":"read","arguments":{}}]}}` + "\n" +
+					`{"type":"message","id":"child-result","message":{"role":"toolResult","toolCallId":"child-read","toolName":"read","content":"fixture result"}}` + "\n"
+				if err := os.WriteFile(childJournal, []byte(body), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			script := "#!" + python + "\n" + `import json, os, sys
+def emit(row):
+    print(json.dumps(row), flush=True)
+kind = os.environ['FIXTURE_KIND']
+first = None
+for line in sys.stdin:
+    frame = json.loads(line)
+    event = frame['type']
+    if event == 'control_request':
+        emit({'type':'control_response','response':{'request_id':frame['request_id'],'subtype':'success','response':{}}})
+    elif event in ('set_model', 'get_state'):
+        emit({'type':'response','id':frame['id'],'success':True,'data':{'sessionFile':os.environ['FIXTURE_JOURNAL'],'sessionId':'session'}})
+    elif event == 'get_session_stats':
+        emit({'type':'response','id':frame['id'],'success':True,'data':{}})
+    elif event in ('user', 'prompt'):
+        uid = frame.get('uuid', frame.get('id'))
+        if first is None:
+            first = uid
+            if kind == 'claude':
+                emit({'type':'system','subtype':'init','session_id':'session'})
+                emit({'type':'assistant','uuid':'tool-call','message':{'id':'tool-message','content':[{'type':'tool_use','name':'Read','id':'early','input':{}}]}})
+            else:
+                emit({'type':'response','id':uid,'success':True,'data':{'disposition':'started'}})
+                emit({'type':'message_start','message':{'role':'user','timestamp':1}})
+                emit({'type':'tool_execution_start','toolCallId':'early','toolName':'read','args':{}})
+            continue
+        if kind == 'claude':
+            assert frame['priority'] == 'next'
+            assert frame['message']['content'][0]['text'] == 'append this'
+            emit({'type':'user','message':{'content':[{'type':'tool_result','tool_use_id':'early','content':'read'}]}})
+            if os.environ['FIXTURE_NEXT'] == 'true':
+                emit({'type':'assistant','uuid':'first-reply','message':{'id':'first-reply','content':[{'type':'text','text':'finished first'}]}})
+                emit({'type':'result','subtype':'success','user_message_uuids':[first],'queued_turn_count':1})
+                ids = [uid]
+            else:
+                ids = [first,uid]
+            emit({'type':'assistant','uuid':'reply','user_message_uuids':ids,'message':{'id':'reply','content':[{'type':'text','text':'received'}]}})
+            emit({'type':'result','subtype':'success','user_message_uuids':ids})
+        else:
+            assert frame['streamingBehavior'] == 'steer'
+            assert frame['message'] == 'append this'
+            emit({'type':'tool_execution_end','toolCallId':'early','toolName':'read','isError':False})
+            if os.environ['FIXTURE_NEXT'] == 'true':
+                emit({'type':'message_start','message':{'role':'assistant','timestamp':2}})
+                emit({'type':'message_end','message':{'role':'assistant','timestamp':2,'content':[{'type':'text','text':'finished first'}]}})
+                emit({'type':'response','id':uid,'success':True,'data':{'disposition':'started'}})
+                receipt = json.dumps({'agentId':'child-agent','file':os.environ['FIXTURE_CHILD_JOURNAL']})
+                emit({'type':'extension_ui_request','method':'notify','message':'HEARTH_CHILD_SESSION '+receipt})
+                emit({'type':'tool_execution_end','toolCallId':'spawn-child','toolName':'Agent','result':{'details':{'agentId':'child-agent','status':'completed'}}})
+            else:
+                emit({'type':'response','id':uid,'success':True,'data':{'disposition':'queued'}})
+            emit({'type':'message_start','message':{'role':'user','timestamp':2,'content':[{'type':'text','text':frame['message']}]}})
+            emit({'type':'message_start','message':{'role':'assistant','timestamp':3}})
+            emit({'type':'message_end','message':{'role':'assistant','timestamp':3,'content':[{'type':'text','text':'received'}]}})
+            emit({'type':'agent_settled'})
+`
+			if err := os.WriteFile(fixture, []byte(script), 0700); err != nil {
+				t.Fatal(err)
+			}
+			db, _ := sqliteFixture(t)
+			seedSQLiteWorktrees(t, db, "ws")
+			seedSQLiteThread(t, db, "ws", "chat", map[string]any{"status": "running", "latestTurn": map[string]string{"turnId": "turn", "state": "running"}, "activeTurnId": "turn", "providerInstanceId": kind, "modelId": "provider/model", "runtimeMode": "provider-default"})
+			if err := db.mutateChat("chat", func(thread *c.ChatThread, write *chatWrite) error {
+				freezeChatTurnConfiguration(thread)
+				write.Messages = append(write.Messages, c.ChatMessage{ID: "first-user", ThreadID: thread.ID, Ordinal: thread.NextOrdinal, Role: "user", Content: "first", Status: "pending", LogicalTurnID: "turn", CreatedAt: chatNow(), UpdatedAt: chatNow()})
+				thread.NextOrdinal++
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			bus, _ := NewRuntimeEventBus("direct-fixture")
+			sessions, err := NewSessionSnapshotStore(db, func(err error) { t.Error(err) })
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = sessions.Close() }()
+			service := NewChatService(db, sessions, bus, nil, NewWorktreeResources())
+			defer func() {
+				service.mu.Lock()
+				delete(service.live, "chat")
+				service.mu.Unlock()
+				service.Close()
+			}()
+			e := &chatExecution{logicalTurn: "turn", input: c.ChatSendInput{ThreadID: "chat", MessageID: "first-user"}, timing: newChatTurnTiming("chat")}
+			service.live["chat"] = e
+			p := chatProviderTurn{service: service, execution: e, thread: c.ChatThread{ID: "chat", WorktreeID: "ws", RuntimeMode: "claude-default"}, nativeID: "chat", config: c.ProviderInstanceConfig{InstanceID: kind, Kind: kind, BinaryPath: fixture}, worktree: worktree, env: map[string]string{"PATH": os.Getenv("PATH"), "FIXTURE_KIND": kind, "FIXTURE_NEXT": strconv.FormatBool(scenario.next), "FIXTURE_JOURNAL": journal, "FIXTURE_CHILD_JOURNAL": childJournal, "CLAUDE_CONFIG_DIR": root}, selection: &c.ModelSelection{Model: "provider/model"}, input: []codex.TurnInput{{Type: "text", Text: "first"}}}
+			ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+			done := make(chan error, 1)
+			go func() {
+				if kind == "pi" {
+					done <- p.runPi(ctx)
+				} else {
+					done <- p.runClaude(ctx)
+				}
+			}()
+			defer func() {
+				cancel()
+				if done != nil {
+					<-done
+				}
+			}()
+			for {
+				snapshot, err := db.ReadChatSnapshot("chat", 25, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if slices.ContainsFunc(snapshot.Activities, func(a c.ChatActivity) bool { return a.Kind == "tool" && a.Status == "running" }) {
+					break
+				}
+				select {
+				case <-ctx.Done():
+					t.Fatal("fixture did not start its tool")
+				case <-time.After(5 * time.Millisecond):
+				}
+			}
+			_, err = service.StartTurn(c.ChatSendInput{ThreadID: "chat", CommandID: "direct-command", MessageID: "direct", Content: "append this", Mode: c.ChatSendDirect, CreatedAt: chatNow()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = <-done
+			done = nil
+			if !errors.Is(err, errChatTurnComplete) {
+				t.Fatalf("Provider did not settle: %v", err)
+			}
+			if scenario.next {
+				items := service.direct["chat"]
+				if len(items) != 1 || items[0].process == nil {
+					t.Fatalf("%s lost its already-running process", kind)
+				}
+				defer items[0].process.close()
+				const next = "next-turn"
+				nextID := next
+				if err := db.mutateChat("chat", func(thread *c.ChatThread, _ *chatWrite) error {
+					model := "provider/new-model"
+					thread.ModelID, thread.InteractionMode = &model, "plan"
+					beginDirectTurnConfiguration(thread, true)
+					thread.Status, thread.ActiveTurnID = "running", &nextID
+					thread.LatestTurn = &c.ChatLatestTurn{TurnID: next, State: "running"}
+					return nil
+				}); err != nil {
+					t.Fatal(err)
+				}
+				configured, err := db.ReadChatSnapshot("chat", 25, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				effective := directAdoptedThread(configured.Thread)
+				if effective.ModelID == nil || *effective.ModelID != "provider/model" || effective.InteractionMode == "plan" {
+					t.Fatalf("already-started Provider turn lost its actual configuration: %+v", effective)
+				}
+				if configured.Thread.ModelID == nil || *configured.Thread.ModelID != "provider/new-model" || configured.Thread.InteractionMode != "plan" {
+					t.Fatal("adopting an existing turn discarded the next-turn selection")
+				}
+				delete(service.direct, "chat")
+				adopt := chatProviderTurn{service: service, execution: &chatExecution{logicalTurn: next, input: items[0].input, directProcess: items[0].process, timing: newChatTurnTiming("chat")}, thread: effective, nativeID: p.nativeID, resume: "session", config: p.config, env: p.env, worktree: p.worktree, selection: p.selection}
+				if kind == "pi" {
+					if items[0].process.pi == nil {
+						t.Fatal("Pi did not retain the process it started the next turn in")
+					}
+					adopt.resume = journal
+					err = adopt.runPi(ctx)
+				} else {
+					if items[0].process.claude == nil {
+						t.Fatal("Claude did not retain the process it started the next turn in")
+					}
+					err = adopt.runClaude(ctx)
+				}
+				if !errors.Is(err, errChatTurnComplete) {
+					t.Fatalf("already submitted message did not finish its own turn: %v", err)
+				}
+				snapshot, err := db.ReadChatSnapshot("chat", 25, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(snapshot.Messages) != 4 || snapshot.Messages[1].ID != "direct" ||
+					snapshot.Messages[1].Status != "done" || snapshot.Messages[1].LogicalTurnID != next ||
+					snapshot.Messages[3].Content != "received" || snapshot.Messages[3].LogicalTurnID != next {
+					t.Fatalf("already started next turn was misattributed: %+v", snapshot.Messages)
+				}
+				if kind == "pi" {
+					if len(snapshot.Agents) != 1 {
+						t.Fatalf("adopted turn did not publish its child Agent: %+v", snapshot.Agents)
+					}
+					child, err := service.agentDetail(t.Context(), snapshot.Agents[0], snapshot.Agents, chatAgentRequest{})
+					if err != nil {
+						t.Fatal(err)
+					}
+					if len(child.Messages) != 1 || child.Messages[0].Content != "cross-worktree child output" || child.Messages[0].TurnID != next ||
+						!slices.ContainsFunc(child.Activities, func(a c.ChatActivity) bool { return a.Kind == "tool" && a.Title == "read" && a.Status == "done" }) {
+						t.Fatalf("adopted Pi turn lost the cross-worktree child message or tool result: %+v", child)
+					}
+				}
+				return
+			}
+			snapshot, err := db.ReadChatSnapshot("chat", 25, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(snapshot.Messages) != 3 || snapshot.Messages[1].ID != "direct" ||
+				snapshot.Messages[1].LogicalTurnID != "turn" || snapshot.Messages[1].Status != "done" ||
+				snapshot.Messages[2].Content != "received" || snapshot.Messages[2].LogicalTurnID != "turn" ||
+				!slices.ContainsFunc(snapshot.Activities, func(a c.ChatActivity) bool {
+					return a.Kind == "tool" && a.Status == "done" && a.Ordinal < snapshot.Messages[1].Ordinal
+				}) {
+				t.Fatalf("pickup or tool ownership was lost: %+v, %+v", snapshot.Messages, snapshot.Activities)
+			}
+		})
+	}
 }

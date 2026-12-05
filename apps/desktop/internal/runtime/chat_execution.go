@@ -23,6 +23,12 @@ import (
 )
 
 type chatExecution struct {
+	directProcess      *chatDirectProcess
+	directWake         chan struct{} // Initialized under ChatService.mu.
+	queueItem          *c.ChatQueuedMessage
+	queueConfiguration json.RawMessage
+	abandonDirect      bool // Set by the execution owner before release.
+	queueCommitted     bool // Protected by ChatService.mu.
 	browserContext     context.Context
 	browserRoute       c.BrowserAgentHost
 	managedChild       bool
@@ -131,6 +137,12 @@ func (service *ChatService) startTurn(input c.ChatSendInput, browserRoute c.Brow
 	if strings.TrimSpace(prompt) == "" && !hasChatSubmissionContent(input.Content, input.Document) {
 		return nil, errors.New("invalid Chat submission")
 	}
+	if input.Mode != c.ChatSendIndependent && input.Mode != c.ChatSendDirect && input.Mode != c.ChatSendQueue {
+		return nil, errors.New("invalid Chat submission mode")
+	}
+	if input.Mode == c.ChatSendDirect {
+		defer service.reserveDirectAdmission(input.ThreadID)()
+	}
 	if err := service.synchronizeHistoryBeforeSend(input.ThreadID); err != nil {
 		return nil, err
 	}
@@ -139,7 +151,7 @@ func (service *ChatService) startTurn(input c.ChatSendInput, browserRoute c.Brow
 	if service.closed {
 		return nil, errors.New("Chat service closed")
 	}
-	queued, replayed := false, false
+	queued, replayed, deferred := false, false, false
 	worktreeID := ""
 	logical := uuid.NewString()
 	err = service.storage.mutateChat(input.ThreadID, func(thread *c.ChatThread, write *chatWrite) error {
@@ -213,8 +225,15 @@ func (service *ChatService) startTurn(input c.ChatSendInput, browserRoute c.Brow
 				return sshPromptError("CHAT_COMMAND_UNSUPPORTED", "This Provider cannot run the selected command in Native Chat.")
 			}
 		}
-		queued = service.live[thread.ID] != nil || thread.Status == "running" || thread.MessageQueue != nil && len(thread.MessageQueue.Items) > 0
-		if queued && (!input.AllowQueue || sourcePlan != nil) {
+		active := service.live[thread.ID]
+		if input.Mode == c.ChatSendDirect && active == nil && thread.Status == "running" {
+			return sshPromptError("CHAT_TURN_RUNNING", "The active Chat turn is unavailable.")
+		}
+		busy := active != nil || thread.Status == "running"
+		backlog := thread.MessageQueue != nil && len(thread.MessageQueue.Items) > 0
+		deferred = input.Mode == c.ChatSendDirect && busy
+		queued = !deferred && input.Mode != c.ChatSendDirect && (busy || backlog)
+		if queued && (input.Mode != c.ChatSendQueue || sourcePlan != nil) {
 			return sshPromptError("CHAT_TURN_RUNNING", "The Chat already has an active Turn.")
 		}
 		if sourcePlan != nil {
@@ -227,7 +246,7 @@ func (service *ChatService) startTurn(input c.ChatSendInput, browserRoute c.Brow
 			}
 		} else if len(thread.PlanExecution) != 0 {
 			return errors.New("Plan implementation is still running")
-		} else if !queued {
+		} else if !queued && !deferred {
 			thread.PendingPlanRequest = nil
 		}
 		if thread.SideMode == c.ChatSideModeReadOnly && thread.ParentThreadID != nil {
@@ -250,6 +269,14 @@ func (service *ChatService) startTurn(input c.ChatSendInput, browserRoute c.Brow
 				thread.MessageQueue = &c.ChatMessageQueue{Items: []c.ChatQueuedMessage{}}
 			}
 			thread.MessageQueue.Items = append(thread.MessageQueue.Items, c.ChatQueuedMessage{CommandID: input.CommandID, MessageID: input.MessageID, Content: input.Content, Document: input.Document, CreatedAt: input.CreatedAt})
+		} else if deferred {
+			target := ""
+			if thread.ActiveTurnID != nil {
+				target = *thread.ActiveTurnID
+			}
+			write.Messages = append(write.Messages, c.ChatMessage{ID: input.MessageID, ThreadID: thread.ID, Ordinal: thread.NextOrdinal, LogicalTurnID: target, Role: "user", Direct: true, Source: input.Source, Stream: "assistant", Content: input.Content, Document: input.Document, InteractionMode: thread.InteractionMode, Status: "pending", CreatedAt: input.CreatedAt, UpdatedAt: chatNow()})
+			thread.NextOrdinal++
+			thread.MessageCount++
 		} else {
 			if input.Source == "user" && thread.MessageQueue != nil && len(thread.MessageQueue.Items) == 0 {
 				thread.MessageQueue = nil
@@ -288,7 +315,7 @@ func (service *ChatService) startTurn(input c.ChatSendInput, browserRoute c.Brow
 					versionKey = saved.MessageKey
 				}
 			}
-			write.Messages = append(write.Messages, c.ChatMessage{ID: input.MessageID, ThreadID: thread.ID, Ordinal: thread.NextOrdinal, VersionKey: versionKey, LogicalTurnID: logical, Role: "user", Source: input.Source, Stream: "assistant", Content: input.Content, Document: input.Document, InteractionMode: thread.InteractionMode, Status: "pending", CreatedAt: input.CreatedAt, UpdatedAt: chatNow()})
+			write.Messages = append(write.Messages, c.ChatMessage{ID: input.MessageID, ThreadID: thread.ID, Ordinal: thread.NextOrdinal, VersionKey: versionKey, LogicalTurnID: logical, Role: "user", Direct: input.Mode == c.ChatSendDirect, Source: input.Source, Stream: "assistant", Content: input.Content, Document: input.Document, InteractionMode: thread.InteractionMode, Status: "pending", CreatedAt: input.CreatedAt, UpdatedAt: chatNow()})
 			thread.NextOrdinal++
 			thread.MessageCount++
 		}
@@ -310,17 +337,23 @@ func (service *ChatService) startTurn(input c.ChatSendInput, browserRoute c.Brow
 	if err != nil {
 		return nil, err
 	}
-	if !queued && !replayed {
+	if !queued && !replayed && !deferred {
 		service.resources.SetAgentActivity(worktreeID, input.ThreadID, "connecting")
+	}
+	if deferred && !replayed {
+		service.enqueueDirectLocked(chatDirectInput{input: input, browserRoute: browserRoute})
 	}
 	snapshot, err := service.publish(input.ThreadID)
 	if err != nil {
-		if !queued && !replayed {
+		if !queued && !replayed && !deferred {
 			service.resources.SetAgentActivity(worktreeID, input.ThreadID, "idle")
 		}
 		return nil, err
 	}
 	disposition := "preparing"
+	if deferred {
+		disposition = "direct"
+	}
 	if queued {
 		disposition = "queued"
 		if browserRoute != nil && !replayed && len(service.queuedBrowserRoutes) < 64 {
@@ -330,7 +363,7 @@ func (service *ChatService) startTurn(input c.ChatSendInput, browserRoute c.Brow
 			service.queuedBrowserRoutes[input.ThreadID+"\x00"+input.CommandID] = browserRoute
 		}
 	}
-	if !queued && !replayed {
+	if !queued && !replayed && !deferred {
 		ctx, cancel := context.WithCancel(context.Background())
 		execution := &chatExecution{browserRoute: browserRoute, managedChild: snapshot.Thread.CreatedBy == "agent", cancel: cancel, done: make(chan struct{}), logicalTurn: logical, input: input, worktreeID: snapshot.Thread.WorktreeID, providerInstanceID: *snapshot.Thread.ProviderInstanceID, timing: newChatTurnTiming(input.ThreadID)}
 		if input.CommandID == input.ThreadID && len(snapshot.Thread.BranchSubmission) > 0 {
@@ -460,16 +493,34 @@ func (service *ChatService) resolveChatLaunch(thread c.ChatThread) (*chatLaunchT
 func (service *ChatService) runTurn(ctx context.Context, execution *chatExecution, thread c.ChatThread) {
 	defer close(execution.done)
 	defer service.releaseExecution(thread.ID, execution)
+	defer func() {
+		execution.abandonDirect = ctx.Err() != nil
+		if process := execution.directProcess; process != nil {
+			process.close()
+		}
+	}()
 	browserCtx, stopBrowser := context.WithCancel(ctx)
 	defer func() {
 		stopBrowser()
-		finishBrowserRoute(execution.browserRoute, thread.ID, thread.WorktreeID)
+		if execution.queueItem == nil || execution.queueCommitted {
+			finishBrowserRoute(execution.browserRoute, thread.ID, thread.WorktreeID)
+		}
 	}()
 	service.mu.Lock()
 	execution.browserContext = browserCtx
 	service.mu.Unlock()
 	var client *codex.Client
-	finish := func(err error) { service.finishExecution(execution, thread.ID, err) }
+	finish := func(err error) {
+		if errors.Is(err, errChatDispatchYield) {
+			return
+		}
+		if execution.queueItem != nil && !execution.queueCommitted {
+			if gate := service.commitChatDispatch(execution); gate != nil {
+				return
+			}
+		}
+		service.finishExecution(execution, thread.ID, err)
+	}
 	if thread.IsSideChat() {
 		if err := service.storage.checkSideReference(thread, execution.input.CommandID); err != nil {
 			finish(fmt.Errorf("Read main chat reference: %w", err))
@@ -646,13 +697,7 @@ func (service *ChatService) runTurn(ctx context.Context, execution *chatExecutio
 	providerDocument, annotationImages, panels := service.prepareAnnotationImages(execution.input)
 	prompt, err := chatProviderPrompt(providerDocument, panels)
 	if err == nil && service.skills != nil {
-		var skills []string
-		for _, span := range core.ReadChatDocument(execution.input.Content, execution.input.Document).Inline {
-			if span.Invocation != "" {
-				skills = append(skills, span.Invocation)
-			}
-		}
-		prompt, err = service.skills.expandComposerSkills(ctx, *config, env, worktree.Path, prompt, execution.input.Content, nil, skills...)
+		prompt, err = service.expandCodexComposerInput(ctx, *config, worktree.Path, env, execution.input, prompt)
 	}
 	if err != nil {
 		stopProjection()
@@ -666,6 +711,11 @@ func (service *ChatService) runTurn(ctx context.Context, execution *chatExecutio
 		return
 	}
 	execution.timing.mark("prompt")
+	if err := service.commitChatDispatch(execution); err != nil {
+		stopProjection()
+		finish(err)
+		return
+	}
 	result, err := session.Start(ctx, codex.TurnOptions{ThreadID: opened.Thread.ID, RuntimeMode: thread.RuntimeMode, Selection: selection, InteractionMode: thread.InteractionMode, Input: turnInput})
 	if err != nil {
 		stopProjection()
@@ -721,17 +771,93 @@ func (service *ChatService) runTurn(ctx context.Context, execution *chatExecutio
 	execution.confirmVersionStart()
 	_, _ = service.publish(thread.ID)
 	service.scheduleChatTitle(*native, execution.logicalTurn, true)
-	_ = result
-	select {
-	case err = <-projected:
-		if completed, ok := service.navigationCompletions.Load(thread.ID); ok && completed == execution.logicalTurn {
-			service.scheduleChatTitle(*native, execution.logicalTurn, false)
+	var steering *chatDirectInput
+	wake := service.directSignal(execution)
+	for {
+		select {
+		case <-wake:
+			if thread.IsSideChat() {
+				continue
+			}
+			send, ok := service.nextDirect(execution)
+			if !ok || steering != nil && steering.input.CommandID == send.input.CommandID {
+				continue
+			}
+			steering = nil
+			parts, prepareErr := service.directMedia(ctx, send.input, *config, worktree.Path, env)
+			if errors.Is(prepareErr, errChatDirectIndependent) {
+				wake = nil
+				continue
+			}
+			if prepareErr != nil {
+				_ = service.settleDirect(send, execution.logicalTurn, prepareErr, false)
+				continue
+			}
+			if execution.stopped() {
+				continue
+			}
+			select {
+			case err = <-projected:
+				finish(err)
+				return
+			default:
+			}
+			if err := service.markDirectSent(send, false); err != nil {
+				finish(err)
+				return
+			}
+			var ack struct {
+				TurnID string `json:"turnId"`
+			}
+			requestCtx, stop := context.WithTimeout(ctx, 10*time.Second)
+			steerErr := client.Request(requestCtx, "turn/steer", map[string]any{"threadId": opened.Thread.ID, "expectedTurnId": result.Turn.ID, "clientUserMessageId": send.input.MessageID, "input": parts}, &ack)
+			stop()
+			if steerErr == nil && ack.TurnID == result.Turn.ID {
+				steering = &send
+				continue
+			}
+			var rpcErr *codex.RPCError
+			if errors.As(steerErr, &rpcErr) {
+				message := strings.ToLower(rpcErr.Message)
+				if strings.Contains(message, "no active turn") || strings.Contains(message, "expected turn") || strings.Contains(message, "turn id mismatch") {
+					// The Provider rejected the old identity. Wait for its
+					// terminal event before this submission starts a turn.
+					steering = nil
+					wake = nil
+					continue
+				}
+				_ = service.settleDirect(send, execution.logicalTurn, steerErr, false)
+				continue
+			}
+			steering = &send
+		case err = <-projected:
+			if steering != nil {
+				service.reconcileCodexDirect(client, opened.Thread.ID, *steering, execution.logicalTurn)
+			}
+			if completed, ok := service.navigationCompletions.Load(thread.ID); ok && completed == execution.logicalTurn {
+				service.scheduleChatTitle(*native, execution.logicalTurn, false)
+			}
+			finish(err)
+			return
+		case <-ctx.Done():
+			stopProjection()
+			if steering != nil {
+				service.reconcileCodexDirect(client, opened.Thread.ID, *steering, execution.logicalTurn)
+			}
+			finish(ctx.Err())
+			return
 		}
-		finish(err)
-	case <-ctx.Done():
-		stopProjection()
-		finish(ctx.Err())
 	}
+}
+
+func (service *ChatService) expandCodexComposerInput(ctx context.Context, config c.ProviderInstanceConfig, cwd string, env map[string]string, input c.ChatSendInput, prompt string) (string, error) {
+	var skills []string
+	for _, span := range core.ReadChatDocument(input.Content, input.Document).Inline {
+		if span.Invocation != "" {
+			skills = append(skills, span.Invocation)
+		}
+	}
+	return service.skills.expandComposerSkills(ctx, config, env, cwd, prompt, input.Content, nil, skills...)
 }
 
 func (s *SQLiteStorage) readChatNativeSession(id string) (*chatNativeSession, error) {

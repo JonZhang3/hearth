@@ -34,6 +34,8 @@ type ChatService struct {
 	remoteProviders       *RemoteProviderRouter
 	mu                    sync.Mutex
 	live                  map[string]*chatExecution
+	direct                map[string][]chatDirectInput
+	directAdmissions      map[string]int
 	closed                bool
 	titles                map[string]*nativeChatTitleTask
 	titleWork             sync.WaitGroup
@@ -797,7 +799,7 @@ func (s *SQLiteStorage) mutateChat(id string, mutate func(*c.ChatThread, *chatWr
  SELECT json_extract(value,'$.commandId') FROM chat_threads,json_each(snapshot_json,'$.messageQueue.items') WHERE thread_id=?
  ) AND command_id NOT IN (
 			 SELECT command_id FROM chat_composer_submissions WHERE thread_id=? AND
-			 (json_extract(snapshot_json,'$.status')='queued' OR json_extract(snapshot_json,'$.recovery')='pending'))`,
+			 (json_extract(snapshot_json,'$.status') IN ('queued','preparing','starting') OR json_extract(snapshot_json,'$.recovery')='pending'))`,
 				id, thread.DraftRevision, id, id)
 		}
 		if err == nil && write.CommandID != "" {

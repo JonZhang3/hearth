@@ -13,6 +13,7 @@ import (
 type piProcess struct {
 	*lineProcess
 	session          string
+	directSessionID  string
 	side             bool
 	legacySettlement bool
 }

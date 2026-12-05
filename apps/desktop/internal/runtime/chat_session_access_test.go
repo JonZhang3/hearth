@@ -1805,3 +1805,119 @@ func TestOpenCodeRecoveryKeepsOverflowReplayWithOriginalTurn(t *testing.T) {
 		})
 	}
 }
+
+// An assistant finishing the first prompt cannot close the turn while an
+// additional prompt has been admitted to the same OpenCode session.
+func TestOpenCodeDirectReplySurvivesEarlierAssistantCompletion(t *testing.T) {
+	if os.Getenv("HEARTH_RUN_NATIVE_RUNTIME_TESTS") != "1" {
+		t.Skip("opt-in local OpenCode protocol fixture")
+	}
+	type submitted struct {
+		MessageID string              `json:"messageID"`
+		Parts     []map[string]string `json:"parts"`
+	}
+	post := make(chan submitted, 2)
+	events := make(chan map[string]any, 12)
+	var rowsMu sync.Mutex
+	var rows []openCodeMessage
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/session":
+			_ = json.NewEncoder(w).Encode(map[string]string{"id": "session"})
+		case "/event":
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.(http.Flusher).Flush()
+			for {
+				select {
+				case event := <-events:
+					data, _ := json.Marshal(event)
+					_, _ = fmt.Fprintf(w, "data: %s\n\n", data)
+					w.(http.Flusher).Flush()
+				case <-r.Context().Done():
+					return
+				}
+			}
+		case "/session/session/prompt_async":
+			var prompt submitted
+			if err := json.NewDecoder(r.Body).Decode(&prompt); err != nil {
+				t.Error(err)
+			}
+			post <- prompt
+			w.WriteHeader(http.StatusNoContent)
+		case "/session/session/message":
+			rowsMu.Lock()
+			defer rowsMu.Unlock()
+			_ = json.NewEncoder(w).Encode(rows)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	db, _ := sqliteFixture(t)
+	seedSQLiteWorktrees(t, db, "ws")
+	seedSQLiteThread(t, db, "ws", "chat", map[string]any{"status": "running", "latestTurn": map[string]string{"turnId": "turn", "state": "running"}, "activeTurnId": "turn", "providerInstanceId": "opencode", "modelId": "provider/model"})
+	bus, _ := NewRuntimeEventBus("fixture")
+	sessions, err := NewSessionSnapshotStore(db, func(err error) { t.Error(err) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = sessions.Close() }()
+	service := NewChatService(db, sessions, bus, nil, NewWorktreeResources())
+	e := &chatExecution{logicalTurn: "turn", input: c.ChatSendInput{ThreadID: "chat", MessageID: "first-user"}, timing: newChatTurnTiming("chat")}
+	service.live["chat"] = e
+	url := server.URL
+	p := chatProviderTurn{service: service, execution: e, thread: c.ChatThread{ID: "chat", WorktreeID: "ws"}, nativeID: "chat", config: c.ProviderInstanceConfig{Kind: "opencode", InstanceID: "opencode", ServerURL: &url}, worktree: t.TempDir(), selection: &c.ModelSelection{Model: "provider/model"}, input: []codex.TurnInput{{Type: "text", Text: "first"}}}
+	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	done := make(chan error, 1)
+	go func() { done <- p.runOpenCode(ctx) }()
+	defer func() {
+		cancel()
+		if done != nil {
+			<-done
+		}
+	}()
+	receive := func() submitted {
+		t.Helper()
+		select {
+		case prompt := <-post:
+			return prompt
+		case <-ctx.Done():
+			t.Fatal("OpenCode did not receive the prompt")
+			return submitted{}
+		}
+	}
+	first := receive()
+	if _, err := service.StartTurn(c.ChatSendInput{ThreadID: "chat", CommandID: "direct-command", MessageID: "direct", Content: "append this", Mode: c.ChatSendDirect, CreatedAt: chatNow()}); err != nil {
+		t.Fatal(err)
+	}
+	extra := receive()
+	if extra.MessageID == first.MessageID || len(extra.Parts) != 1 || extra.Parts[0]["text"] != "append this" {
+		t.Fatalf("additional OpenCode prompt lost identity or content: %+v", extra)
+	}
+	firstUser := map[string]any{"id": first.MessageID, "role": "user", "sessionID": "session"}
+	firstReply := map[string]any{"id": "reply-before", "role": "assistant", "sessionID": "session", "parentID": first.MessageID, "finish": "stop", "time": map[string]int{"completed": 1}}
+	secondUser := map[string]any{"id": extra.MessageID, "role": "user", "sessionID": "session"}
+	secondReply := map[string]any{"id": "reply-after", "role": "assistant", "sessionID": "session", "parentID": extra.MessageID, "finish": "stop", "time": map[string]int{"completed": 2}}
+	part := map[string]any{"id": "text", "type": "text", "messageID": "reply-after", "sessionID": "session", "text": "received"}
+	rowsMu.Lock()
+	rows = []openCodeMessage{{Info: firstUser}, {Info: firstReply}, {Info: secondUser}, {Info: secondReply, Parts: []map[string]any{part}}}
+	rowsMu.Unlock()
+	for _, message := range []map[string]any{firstUser, firstReply, secondUser, secondReply} {
+		events <- map[string]any{"type": "message.updated", "properties": map[string]any{"info": message}}
+	}
+	events <- map[string]any{"type": "message.part.updated", "properties": map[string]any{"part": part}}
+	events <- map[string]any{"type": "session.idle", "properties": map[string]any{"sessionID": "session"}}
+	err = <-done
+	done = nil
+	if !errors.Is(err, errChatTurnComplete) {
+		t.Fatalf("OpenCode did not settle: %v", err)
+	}
+	snapshot, err := db.ReadChatSnapshot("chat", 25, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snapshot.Messages) != 2 || snapshot.Messages[0].ID != "direct" || snapshot.Messages[0].Status != "done" ||
+		snapshot.Messages[1].Content != "received" || snapshot.Messages[1].LogicalTurnID != "turn" {
+		t.Fatalf("OpenCode lost the additional input or reply: %+v", snapshot.Messages)
+	}
+}

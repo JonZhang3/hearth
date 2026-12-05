@@ -21,6 +21,7 @@ import (
 
 	"github.com/JonZhang3/hearth/apps/desktop/internal/runtime/ownership"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/runtime/providers"
+	"github.com/JonZhang3/hearth/apps/desktop/internal/runtime/providers/codex"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/JonZhang3/hearth/internal/core"
 	"github.com/google/uuid"
@@ -381,23 +382,14 @@ func (p *chatProviderTurn) runOpenCode(parent context.Context) (turnErr error) {
 		return err
 	}
 	defer func() { _ = stream.Body.Close() }()
-	parts := []map[string]string{}
-	for _, part := range p.input {
-		if part.Type == "text" {
-			parts = append(parts, map[string]string{"type": "text", "text": part.Text})
-		}
-		if part.Type == "image" {
-			mime, _, _ := strings.Cut(strings.TrimPrefix(part.URL, "data:"), ";")
-			parts = append(parts, map[string]string{"type": "file", "mime": mime, "url": part.URL})
-		}
-	}
+	parts := openCodeChatParts(p.input)
 	owner, model, ok := strings.Cut(p.selection.Model, "/")
 	if !ok {
 		return errors.New("OpenCode model identity has no Provider")
 	}
 	// OpenCode forks compare message IDs in timestamp order. Match its 48-bit
 	// millisecond/counter prefix so our messages sort alongside Provider entries.
-	outboundID := fmt.Sprintf("msg_%012x%s", (time.Now().UnixMilli()<<12|1)&0xffffffffffff, strings.ReplaceAll(uuid.NewString(), "-", "")[:14])
+	outboundID := openCodeChatMessageID()
 	payload := map[string]any{"messageID": outboundID, "parts": parts, "model": map[string]string{"providerID": owner, "modelID": model}}
 	readerConnected := false
 	if binding := p.sharedAgent; binding != nil {
@@ -592,6 +584,9 @@ func (p *chatProviderTurn) runOpenCode(parent context.Context) (turnErr error) {
 			}
 		}
 	}()
+	if err := p.service.commitChatDispatch(p.execution); err != nil {
+		return err
+	}
 	if strings.HasSuffix(path, "/command") {
 		// Commands can wait for a permission reply before returning their HTTP response.
 		// Keep reading this session's event stream while the request is in flight.
@@ -690,10 +685,133 @@ func (p *chatProviderTurn) runOpenCode(parent context.Context) (turnErr error) {
 		}
 		return nil
 	}
-	for raw, readErr := range openCodeEvents(ctx, stream, request, resubscribe) {
-		if readErr != nil {
-			return readErr
+	streamCtx, stopStream := context.WithCancel(ctx)
+	in, streamDone := readOpenCodeEvents(streamCtx, stream, request)
+	defer func() {
+		stopStream()
+		_ = stream.Body.Close()
+		<-streamDone
+	}()
+	wake := p.service.directSignal(p.execution)
+	assistantObserved := false
+	var receiptTimeout <-chan time.Time
+	var receiptTimer *time.Timer
+	defer func() {
+		if receiptTimer != nil {
+			receiptTimer.Stop()
 		}
+		if p.openCodePending == "" {
+			return
+		}
+		if !p.execution.stopped() && ctx.Err() == nil {
+			_, _ = recoverTurn()
+		}
+		if item, ok := p.openCodeDirect[p.openCodePending]; ok {
+			_ = p.service.settleDirect(item, p.execution.logicalTurn, errChatDirectUnconfirmed, true)
+			p.openCodePending = ""
+		}
+	}()
+	for {
+		var raw string
+		select {
+		case frame, ok := <-in:
+			if !ok {
+				return errOpenCodeDisconnected
+			}
+			if frame.reconnect != nil {
+				frame.reconnect <- resubscribe()
+				continue
+			}
+			if frame.err != nil {
+				return frame.err
+			}
+			raw = frame.raw
+		case <-wake:
+			if !started || p.openCodePending != "" || p.command != "" || p.thread.IsSideChat() {
+				continue
+			}
+			send, ok := p.service.nextDirect(p.execution)
+			if !ok {
+				continue
+			}
+			parts, err := p.directMedia(ctx, send)
+			if errors.Is(err, errChatDirectIndependent) {
+				wake = nil
+				continue
+			}
+			if err != nil {
+				_ = p.service.settleDirect(send, p.execution.logicalTurn, err, false)
+				continue
+			}
+			if p.execution.stopped() {
+				continue
+			}
+			if assistantObserved {
+				var statuses map[string]map[string]any
+				if call(http.MethodGet, "/session/status", nil, &statuses) == nil && (statuses[session] == nil || statuses[session]["type"] == "idle") {
+					// A session prompt would start a new OpenCode run. Let the
+					// prior result settle before dispatching this message.
+					wake = nil
+					continue
+				}
+			}
+			if err := p.service.markDirectSent(send, false); err != nil {
+				return err
+			}
+			body := maps.Clone(payload)
+			id := openCodeChatMessageID()
+			if p.openCodeDirect == nil {
+				p.openCodeDirect = make(map[string]chatDirectInput)
+			}
+			p.openCodeDirect[id], p.openCodePending = send, id
+			body["messageID"], body["parts"] = id, openCodeChatParts(parts)
+			if readerConnected {
+				p.sharedAgent.bindAdditionalPrompt(id)
+			}
+			if err := call(http.MethodPost, path, body, nil); err != nil && !openCodeDispatchUncertain(err) {
+				delete(p.openCodeDirect, id)
+				p.openCodePending = ""
+				if err := p.service.settleDirect(send, p.execution.logicalTurn, err, false); err != nil {
+					return err
+				}
+				continue
+			}
+			if receiptTimer != nil {
+				receiptTimer.Stop()
+			}
+			receiptTimer = time.NewTimer(20 * time.Second)
+			receiptTimeout = receiptTimer.C
+			continue
+		case <-receiptTimeout:
+			receiptTimeout = nil
+			id := p.openCodePending
+			if id == "" {
+				continue
+			}
+			var statuses map[string]map[string]any
+			if call(http.MethodGet, "/session/status", nil, &statuses) != nil || statuses[session] != nil && statuses[session]["type"] != "idle" {
+				receiptTimer.Reset(20 * time.Second)
+				receiptTimeout = receiptTimer.C
+				continue
+			}
+			if settled, err := recoverTurn(); err != nil || settled {
+				return err
+			}
+			if p.openCodePending == id {
+				if err := p.service.settleDirect(p.openCodeDirect[id], p.execution.logicalTurn, errChatDirectUnconfirmed, true); err != nil {
+					return err
+				}
+				delete(p.openCodeDirect, id)
+				p.openCodePending = ""
+				if settled, err := recoverTurn(); err != nil || settled {
+					return err
+				}
+			}
+			continue
+		case <-ctx.Done():
+			return context.Cause(ctx)
+		}
+
 		var event map[string]any
 		err = json.Unmarshal([]byte(raw), &event)
 		if err != nil {
@@ -722,7 +840,7 @@ func (p *chatProviderTurn) runOpenCode(parent context.Context) (turnErr error) {
 			}
 			// A plugin can disable automatic continuation. In that case the
 			// summary is the last message and idle confirms the turn is over.
-			if idle && p.autoCompactStatus == "completed" && p.openCodeContinuation == "" && !p.openCodeOverflow {
+			if idle && p.openCodePending == "" && p.autoCompactStatus == "completed" && p.openCodeContinuation == "" && !p.openCodeOverflow {
 				return p.complete("completed")
 			}
 			continue
@@ -756,10 +874,21 @@ func (p *chatProviderTurn) runOpenCode(parent context.Context) (turnErr error) {
 				}
 				continue
 			}
-			if role == "assistant" && message["parentID"] != outboundID && (p.openCodeContinuation == "" || message["parentID"] != p.openCodeContinuation) {
+			parentID := chatProviderString(message, "parentID")
+			_, directParent := p.openCodeDirect[parentID]
+			if role == "assistant" && parentID != outboundID && !directParent && (p.openCodeContinuation == "" || parentID != p.openCodeContinuation) {
 				continue
 			}
+			if role == "assistant" && directParent {
+				if err := p.pickupOpenCodeDirect(parentID); err != nil {
+					return err
+				}
+			}
 			if role == "user" && id != outboundID {
+				if _, owned := p.openCodeDirect[id]; owned {
+					roles[id] = role
+					continue
+				}
 				if p.autoCompactStatus == "running" {
 					roles[id] = role
 				}
@@ -775,6 +904,7 @@ func (p *chatProviderTurn) runOpenCode(parent context.Context) (turnErr error) {
 				}
 			}
 			if role == "assistant" {
+				assistantObserved = true
 				tokens := chatProviderObject(message, "tokens")
 				cache := chatProviderObject(tokens, "cache")
 				used := contextTokenCount(tokens["input"], tokens["output"], tokens["reasoning"], cache["read"], cache["write"])
@@ -794,7 +924,7 @@ func (p *chatProviderTurn) runOpenCode(parent context.Context) (turnErr error) {
 					}
 					return failure
 				}
-				if openCodeAssistantFinished(message) {
+				if len(p.openCodeDirect) == 0 && openCodeAssistantFinished(message) {
 					// The user message owns the net diff; its update can race the
 					// final assistant event. Never load the session-wide diff.
 					probe, stop := context.WithTimeout(ctx, 2*time.Second)
@@ -1040,15 +1170,19 @@ func (p *chatProviderTurn) recoverOpenCodeMessages(ctx context.Context, request 
 			continue
 		}
 		if info["role"] == "user" {
-			if messageID == outbound {
+			_, direct := p.openCodeDirect[messageID]
+			if messageID == outbound || direct {
 				inTurn = true
 				lastPrompt = row
 				if err := p.openCodeTurnDiff(info); err != nil {
 					return false, err
 				}
-				if err := p.recordEditBoundary(session, "before-message", outbound); err != nil {
-					return false, err
+				if messageID == outbound {
+					if err := p.recordEditBoundary(session, "before-message", outbound); err != nil {
+						return false, err
+					}
 				}
+				settled = false
 				continue
 			}
 			if !inTurn {
@@ -1108,8 +1242,15 @@ func (p *chatProviderTurn) recoverOpenCodeMessages(ctx context.Context, request 
 			}
 			continue
 		}
-		if info["parentID"] != outbound && (continuationID == "" || info["parentID"] != continuationID) {
+		parentID := chatProviderString(info, "parentID")
+		_, directParent := p.openCodeDirect[parentID]
+		if parentID != outbound && !directParent && (continuationID == "" || parentID != continuationID) {
 			continue
+		}
+		if directParent {
+			if err := p.pickupOpenCodeDirect(parentID); err != nil {
+				return false, err
+			}
 		}
 		failure := openCodeFinishError(info)
 		for _, part := range row.Parts {
@@ -1138,10 +1279,81 @@ func (p *chatProviderTurn) recoverOpenCodeMessages(ctx context.Context, request 
 		}
 		settled = openCodeAssistantFinished(info)
 	}
-	if settled {
+	if settled && p.openCodePending == "" {
 		return true, p.complete("completed")
 	}
 	return false, nil
+}
+
+func (p *chatProviderTurn) pickupOpenCodeDirect(id string) error {
+	if id == "" || id != p.openCodePending {
+		return nil
+	}
+	if err := p.service.settleDirect(p.openCodeDirect[id], p.execution.logicalTurn, nil, false); err != nil {
+		return err
+	}
+	p.openCodePending = ""
+	return nil
+}
+
+func openCodeChatMessageID() string {
+	return fmt.Sprintf("msg_%012x%s", (time.Now().UnixMilli()<<12|1)&0xffffffffffff, strings.ReplaceAll(uuid.NewString(), "-", "")[:14])
+}
+
+func openCodeChatParts(input []codex.TurnInput) []map[string]string {
+	parts := []map[string]string{}
+	for _, part := range input {
+		switch part.Type {
+		case "text":
+			parts = append(parts, map[string]string{"type": "text", "text": part.Text})
+		case "image":
+			mime, _, _ := strings.Cut(strings.TrimPrefix(part.URL, "data:"), ";")
+			parts = append(parts, map[string]string{"type": "file", "mime": mime, "url": part.URL})
+		}
+	}
+	return parts
+}
+
+type openCodeChatFrame struct {
+	raw       string
+	err       error
+	reconnect chan error
+}
+
+// Keep SSE reads interruptible by direct sends while the turn goroutine alone
+// projects events and rebuilds state after reconnect.
+func readOpenCodeEvents(ctx context.Context, stream *http.Response, request openCodeRequest) (<-chan openCodeChatFrame, <-chan struct{}) {
+	in := make(chan openCodeChatFrame)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		defer close(in)
+		notify := func(frame openCodeChatFrame) bool {
+			select {
+			case in <- frame:
+				return true
+			case <-ctx.Done():
+				return false
+			}
+		}
+		reconnect := func() error {
+			reply := make(chan error, 1)
+			if notify(openCodeChatFrame{reconnect: reply}) {
+				select {
+				case err := <-reply:
+					return err
+				case <-ctx.Done():
+				}
+			}
+			return ctx.Err()
+		}
+		for raw, err := range openCodeEvents(ctx, stream, request, reconnect) {
+			if !notify(openCodeChatFrame{raw: raw, err: err}) {
+				return
+			}
+		}
+	}()
+	return in, done
 }
 
 func openCodeTextFile(name, text string) map[string]string {
@@ -1308,6 +1520,28 @@ func (p *chatProviderTurn) openCodeTurnDiff(message map[string]any) error {
 	files, ok := openCodeNetFiles(message)
 	if !ok {
 		return nil
+	}
+	if p.openCodePromptDiffs == nil {
+		p.openCodePromptDiffs = make(map[string][]c.SourceControlDiff)
+	}
+	p.openCodePromptDiffs[chatProviderString(message, "id")] = files
+	if len(p.openCodePromptDiffs) > 1 {
+		byPath := make(map[string]c.SourceControlDiff)
+		for _, changes := range p.openCodePromptDiffs {
+			for _, file := range changes {
+				if prior, seen := byPath[file.Path]; seen && !reflect.DeepEqual(prior, file) {
+					// Independently based patches cannot establish the net
+					// patch for a file changed under multiple native prompts.
+					file = c.SourceControlDiff{Path: file.Path, State: "missing"}
+				}
+				byPath[file.Path] = file
+			}
+		}
+		files = make([]c.SourceControlDiff, 0, len(byPath))
+		for _, file := range byPath {
+			files = append(files, file)
+		}
+		slices.SortFunc(files, func(a, b c.SourceControlDiff) int { return strings.Compare(a.Path, b.Path) })
 	}
 	return p.emit("provider.turnDiff", map[string]any{"files": files}, "")
 }

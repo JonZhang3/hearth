@@ -2720,3 +2720,61 @@ func TestConcurrentToolsOwnTurnProgress(t *testing.T) {
 		check(stage.Past, false, false, true)
 	}
 }
+
+// A completion after another user message still updates the tool in its original segment.
+func TestChatDirectMessageSeparatesLiveAndSettledToolWork(t *testing.T) {
+	snapshot := &c.ChatThreadSnapshot{
+		Thread: c.ChatThread{Status: "running", LatestTurn: &c.ChatLatestTurn{TurnID: "turn", State: "running"}},
+		Messages: []c.ChatMessage{
+			{ID: "first", TurnID: "turn", Role: "user", Status: "done", Ordinal: 1},
+			{ID: "direct", LogicalTurnID: "turn", Role: "user", Direct: true, Status: "pending", Ordinal: 3},
+		},
+		Activities: []c.ChatActivity{
+			{ID: "tool-a", ToolCallID: "a", TurnID: "turn", Kind: "tool", Status: "running", Ordinal: 2},
+			{ID: "tool-b", ToolCallID: "b", TurnID: "turn", Kind: "tool", Status: "running", Ordinal: 4},
+		},
+	}
+	check := func(settled bool) {
+		t.Helper()
+		var order []string
+		var walk func(chatTurnRow)
+		walk = func(row chatTurnRow) {
+			if row.kind == "tools" {
+				if len(row.members) != 1 {
+					t.Fatalf("group spans the message: %+v", row.members)
+				}
+				call := row.members[0].entry.activity
+				if settled && call.Status != "done" {
+					t.Fatalf("late completion was lost: %+v", call)
+				}
+				order = append(order, call.ToolCallID)
+				return
+			}
+			if row.entry != nil && row.entry.message != nil && row.entry.message.ID == "direct" {
+				order = append(order, "direct")
+			}
+			for _, member := range row.members {
+				walk(member)
+			}
+		}
+		for _, row := range projectChatTurnRows(snapshot, chatTimelineEntries(snapshot), false) {
+			walk(row)
+		}
+		if !slices.Equal(order, []string{"a", "direct", "b"}) {
+			t.Fatalf("tool calls moved across the user message: %v", order)
+		}
+	}
+	check(false)
+	snapshot.Thread.Status, snapshot.Thread.LatestTurn.State = "idle", "done"
+	snapshot.Messages[1].Status = "done"
+	snapshot.Messages = append(snapshot.Messages, c.ChatMessage{ID: "final", TurnID: "turn", Role: "assistant", Status: "done", Content: "Answer", Ordinal: 6})
+	snapshot.Activities[1].Status = "done"
+	done := snapshot.Activities[0]
+	done.ID, done.Status, done.Ordinal = "tool-a-completed", "done", 5
+	snapshot.Activities = append(snapshot.Activities, done)
+	check(true)
+	// The same bubble can become the first message of the next native turn
+	// without merging the previous turn’s late tool calls across it.
+	snapshot.Messages[1].LogicalTurnID = "next-turn"
+	check(true)
+}

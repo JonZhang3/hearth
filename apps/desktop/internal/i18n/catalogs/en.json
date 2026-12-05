@@ -316,6 +316,8 @@
   "chat.scrollToBottom": "Scroll to bottom",
   "chat.searchProjects": "Search projects",
   "chat.searchWorktrees": "Search worktrees and branches",
+  "chat.sendReceiptUnknown": "Receipt unconfirmed",
+  "chat.sendPending": "Waiting",
   "chat.send": "Send message",
   "chat.sendShort": "Send",
   "chat.showFullMessage": "Show full message",

@@ -316,6 +316,8 @@
   "chat.scrollToBottom": "一番下へ移動",
   "chat.searchProjects": "プロジェクトを検索",
   "chat.searchWorktrees": "ワークツリーとブランチを検索",
+  "chat.sendReceiptUnknown": "受信未確認",
+  "chat.sendPending": "処理待ち",
   "chat.send": "メッセージを送信",
   "chat.sendShort": "送信",
   "chat.showFullMessage": "全文を表示",
