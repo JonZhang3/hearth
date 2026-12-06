@@ -105,6 +105,10 @@ func reportedToolPhase(item map[string]any) *c.ChatToolPhase {
 	return &c.ChatToolPhase{ID: id, Summary: chatProviderString(raw, "summary"), Past: chatProviderString(raw, "past")}
 }
 
+func isApprovedCodexReview(item map[string]any) bool {
+	return item["type"] == "approvalReview" && chatProviderString(accountObject(item["review"]), "status") == "approved"
+}
+
 // Both thread/read imports and live item snapshots pass through this decoder.
 func decodeCodexActivity(a *c.ChatActivity, item map[string]any, completed bool) {
 	kind := chatProviderString(item, "type")

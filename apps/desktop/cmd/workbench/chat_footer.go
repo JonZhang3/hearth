@@ -25,8 +25,6 @@ type chatTimelineEntry struct {
 	sendFailed bool
 }
 
-const chatBrowserCompletionKind = "browser-completion"
-
 func (e chatTimelineEntry) key() string {
 	if e.message != nil {
 		return "message:" + e.message.ID
@@ -67,17 +65,7 @@ func chatTimelineEntries(snapshot *c.ChatThreadSnapshot) []chatTimelineEntry {
 				continue
 			}
 		}
-		title, pending := chatBrowserCompletion(m)
-		if pending {
-			continue
-		}
-		if title != "" {
-			// Project the marker as a display-only activity at its transcript position.
-			entries = append(entries, chatTimelineEntry{ordinal: m.Ordinal, activity: &c.ChatActivity{
-				ID: "browser-completion:" + m.ID, ThreadID: m.ThreadID, TurnID: m.TurnID,
-				LogicalTurnID: m.LogicalTurnID, Ordinal: m.Ordinal, Kind: chatBrowserCompletionKind,
-				Title: title, Status: "done", CreatedAt: m.CreatedAt, UpdatedAt: m.UpdatedAt,
-			}})
+		if title, pending := chatBrowserCompletion(m); title != "" || pending {
 			continue
 		}
 		entries = append(entries, chatTimelineEntry{ordinal: m.Ordinal, message: m})

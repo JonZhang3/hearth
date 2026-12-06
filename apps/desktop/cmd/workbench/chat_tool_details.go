@@ -1,14 +1,17 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"maps"
 	"net/url"
+	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	u "github.com/JonZhang3/hearth/apps/desktop/internal/ui"
@@ -16,8 +19,6 @@ import (
 	"github.com/egoist/mygo"
 	n "github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
-	"path/filepath"
-	"time"
 )
 
 func toolText(values ...any) string {
@@ -107,7 +108,7 @@ func (d *desktop) chatNonCommandDetails(ctx *n.Context, view *chatView, a c.Chat
 		}
 		box.Children(func() {
 			if !state.valid {
-				d.chatToolCodeSection(key, d.tr.ToolDetailsOutput(), change.patch, "", change.patch)
+				d.chatToolCodeSection(key, d.tr.ToolDetailsOutput(), change.patch, "", change.patch, "")
 				return
 			}
 			st := &state.diff
@@ -123,39 +124,11 @@ func (d *desktop) chatNonCommandDetails(ctx *n.Context, view *chatView, a c.Chat
 			d.chatToolResultBlocks(ctx, view, a)
 		}
 		if output != "" {
-			d.chatToolCodeSection(ctx, d.tr.ToolDetailsOutput(), output, "", output)
+			d.chatToolVerbatimOutput(ctx, a, d.tr.ToolDetailsOutput(), output, "", "")
 		}
 		return
 	}
 	p, item := a.Payload, chatToolPayload(a)
-	section := func(label string, value any, copyable bool) {
-		if value == nil {
-			return
-		}
-		box := n.Column(ctx.Key(label)).FillWidth().MinWidth(0)
-		state := n.Local(box, "formatted-json", func() toolJSONSection { return toolJSONSection{} })
-		box.OnUnmount(func() {
-			state.mounted, state.initialized = false, false
-			state.pending = nil
-		})
-		state.mounted = true
-		if !state.initialized || state.revision != a.UpdatedAt || state.activity != a.ID {
-			if state.activity != a.ID {
-				state.text = ""
-			}
-			state.initialized, state.activity, state.revision = true, a.ID, a.UpdatedAt
-			state.pending = value
-			state.generation++
-			d.prepareToolJSON(state)
-		}
-		if state.text != "" {
-			copyText := ""
-			if copyable {
-				copyText = state.text
-			}
-			box.Children(func() { d.chatToolCodeSection(ctx.Key(label), label, state.text, "", copyText) })
-		}
-	}
 	input := p["input"]
 	if input == nil {
 		input = item["arguments"]
@@ -163,7 +136,9 @@ func (d *desktop) chatNonCommandDetails(ctx *n.Context, view *chatView, a c.Chat
 			input = item["input"]
 		}
 	}
-	section(d.tr.ToolDetailsInput(), input, false)
+	if hasChatToolInput(input) {
+		d.chatToolJSONSection(ctx, a, d.tr.ToolDetailsInput(), input, toolJSONValue, false)
+	}
 	if p["detailTruncated"] == true {
 		n.Text(ctx, d.tr.ChatResponseTruncated()).FontSize(d.theme.UIFontSize)
 	}
@@ -177,7 +152,7 @@ func (d *desktop) chatNonCommandDetails(ctx *n.Context, view *chatView, a c.Chat
 		output = toolText(item["output"], item["error"])
 	}
 	if output != "" {
-		d.chatToolCodeSection(ctx.Key("output"), d.tr.ToolDetailsOutput(), output, "", output)
+		d.chatToolJSONSection(ctx.Key("output"), a, d.tr.ToolDetailsOutput(), output, toolJSONCode, true)
 	}
 	if a.Tool != nil && len(a.Tool.Results) > 0 {
 		d.chatToolResultBlocks(ctx, view, a)
@@ -193,7 +168,7 @@ func (d *desktop) chatNonCommandDetails(ctx *n.Context, view *chatView, a c.Chat
 			}
 		}
 	}
-	section(d.tr.ToolDetailsResult(), structured, true)
+	d.chatToolJSONSection(ctx, a, d.tr.ToolDetailsResult(), structured, toolJSONValue, true)
 	// Older adapters persisted their native item directly, without normalized sections.
 	web := chatToolWebSearch(a)
 	worktree := view.snapshot.Thread.WorktreeID
@@ -246,39 +221,171 @@ func (d *desktop) chatNonCommandDetails(ctx *n.Context, view *chatView, a c.Chat
 		}
 	}
 	if input == nil && output == "" && structured == nil && web == nil && result == nil && len(item) > 0 {
-		section(d.tr.ToolDetailsResult(), item, true)
+		d.chatToolJSONSection(ctx, a, d.tr.ToolDetailsResult(), item, toolJSONValue, true)
 	}
+}
+
+func hasChatToolInput(value any) bool {
+	switch input := value.(type) {
+	case nil:
+		return false
+	case map[string]any:
+		return len(input) > 0
+	case []any:
+		return len(input) > 0
+	case string:
+		input = strings.TrimSpace(input)
+		if input == "" || input == "null" {
+			return false
+		}
+		if len(input) >= 2 && (input[0] == '{' && input[len(input)-1] == '}' || input[0] == '[' && input[len(input)-1] == ']') {
+			return strings.TrimSpace(input[1:len(input)-1]) != ""
+		}
+	}
+	return true
+}
+
+const maxToolJSONBytes = 128 << 10
+
+type toolJSONMode int
+
+const (
+	toolJSONValue    toolJSONMode = iota // Encode structured input and results, including literal strings.
+	toolJSONCode                         // Keep unstructured output as a copyable code block.
+	toolJSONText                         // Keep unstructured result text as selectable prose.
+	toolJSONExplicit                     // Accept JSON scalars and keep the original as code if formatting fails.
+	toolJSONVerbatim                     // Detect JSON highlighting while leaving the output untouched.
+)
+
+type toolJSONRequest struct {
+	value any
+	mode  toolJSONMode
+}
+
+type toolJSONResult struct {
+	text     string
+	copyText string
+	plain    bool
+	filename string
+}
+
+func (d *desktop) chatToolJSONSection(ctx *n.Context, a c.ChatActivity, label string, value any, mode toolJSONMode, copyable bool) {
+	d.chatPreparedToolJSON(ctx, a, label, toolJSONRequest{value: value, mode: mode}, func(ctx *n.Context, result toolJSONResult) {
+		if result.plain {
+			n.Text(ctx, result.text).Wrap().Selectable().FontSize(d.theme.UIFontSize)
+			return
+		}
+		if !copyable {
+			result.copyText = ""
+		}
+		d.chatToolCodeSection(ctx, label, result.text, "", result.copyText, result.filename)
+	})
+}
+
+func (d *desktop) chatToolVerbatimOutput(ctx *n.Context, a c.ChatActivity, label, text, metadata, copyPrefix string) {
+	d.chatPreparedToolJSON(ctx, a, label, toolJSONRequest{value: text, mode: toolJSONVerbatim}, func(ctx *n.Context, result toolJSONResult) {
+		d.chatToolCodeSection(ctx, label, result.text, metadata, copyPrefix+result.copyText, result.filename)
+	})
+}
+
+func (d *desktop) chatPreparedToolJSON(ctx *n.Context, a c.ChatActivity, label string, request toolJSONRequest, render func(*n.Context, toolJSONResult)) {
+	if request.value == nil {
+		return
+	}
+	// Large result blocks bypass formatting and stay immediately available in full.
+	if text, ok := request.value.(string); ok && request.mode != toolJSONValue && len(text) > maxToolJSONBytes {
+		render(ctx, literalToolJSON(text, request.mode))
+		return
+	}
+	box := n.Column(ctx.Key(label)).FillWidth().MinWidth(0)
+	state := n.Local(box, "formatted-json", func() toolJSONSection { return toolJSONSection{} })
+	box.OnUnmount(func() {
+		state.mounted, state.initialized = false, false
+		state.pending = toolJSONRequest{}
+	})
+	state.mounted = true
+	if !state.initialized || state.revision != a.UpdatedAt || state.activity != a.ID || state.mode != request.mode {
+		if state.activity != a.ID {
+			state.result = toolJSONResult{}
+		}
+		state.initialized, state.activity, state.revision = true, a.ID, a.UpdatedAt
+		state.mode = request.mode
+		state.pending = request
+		state.generation++
+		d.prepareToolJSON(state)
+	}
+	if state.result.text != "" {
+		box.Children(func() { render(ctx.Key(label), state.result) })
+	}
+}
+
+func literalToolJSON(text string, mode toolJSONMode) toolJSONResult {
+	result := toolJSONResult{text: text, copyText: text, plain: mode == toolJSONText}
+	if mode == toolJSONExplicit {
+		result.filename = "result.json"
+	}
+	return result
 }
 
 // Each mounted section owns at most one formatting job plus its latest pending revision.
 type toolJSONSection struct {
-	activity, revision, text   string
+	activity, revision         string
 	generation                 uint64
 	initialized, mounted, busy bool
-	pending                    any
+	mode                       toolJSONMode
+	pending                    toolJSONRequest
+	result                     toolJSONResult
+}
+
+func formatToolJSON(request toolJSONRequest) toolJSONResult {
+	if text, ok := request.value.(string); ok {
+		if request.mode == toolJSONVerbatim {
+			result := literalToolJSON(text, request.mode)
+			if json.Valid([]byte(text)) {
+				result.filename = "result.json"
+			}
+			return result
+		}
+		trimmed := strings.TrimSpace(text)
+		// Indent validates the whole document. Logs containing JSON fragments stay literal.
+		if len(trimmed) != 0 && len(trimmed) <= maxToolJSONBytes &&
+			(request.mode == toolJSONExplicit || trimmed[0] == '{' || trimmed[0] == '[') {
+			var formatted bytes.Buffer
+			if err := json.Indent(&formatted, []byte(trimmed), "", "  "); err == nil {
+				return boundedToolJSON(formatted.Bytes(), trimmed)
+			}
+		}
+		if request.mode != toolJSONValue {
+			return literalToolJSON(text, request.mode)
+		}
+	}
+	if raw, err := json.MarshalIndent(request.value, "", "  "); err == nil {
+		return boundedToolJSON(raw, "")
+	}
+	return toolJSONResult{}
+}
+
+func boundedToolJSON(raw []byte, original string) toolJSONResult {
+	if len(raw) <= maxToolJSONBytes {
+		text := string(raw)
+		return toolJSONResult{text: text, copyText: text, filename: "result.json"}
+	}
+	end := maxToolJSONBytes
+	for !utf8.RuneStart(raw[end]) {
+		end--
+	}
+	text := string(raw[:end]) + "…"
+	return toolJSONResult{text: text, copyText: toolText(original, text), filename: "result.json"}
 }
 
 func (d *desktop) prepareToolJSON(state *toolJSONSection) {
-	if state.busy || !state.mounted || state.pending == nil {
+	if state.busy || !state.mounted || state.pending.value == nil {
 		return
 	}
 	value, generation := state.pending, state.generation
-	state.pending, state.busy = nil, true
+	state.pending, state.busy = toolJSONRequest{}, true
 	go func() {
-		raw, err := json.MarshalIndent(value, "", "  ")
-		var text string
-		if err == nil {
-			const limit = 128 << 10
-			if len(raw) > limit {
-				end := limit
-				for !utf8.RuneStart(raw[end]) {
-					end--
-				}
-				text = string(raw[:end]) + "…"
-			} else {
-				text = string(raw)
-			}
-		}
+		result := formatToolJSON(value)
 		mygo.RunOnMain(func() {
 			state.busy = false
 			if !state.mounted {
@@ -288,8 +395,8 @@ func (d *desktop) prepareToolJSON(state *toolJSONSection) {
 				d.prepareToolJSON(state)
 				return
 			}
-			if state.text != text {
-				state.text = text
+			if state.result != result {
+				state.result = result
 				if d.window != nil {
 					d.window.Invalidate()
 				}
@@ -345,8 +452,12 @@ func (d *desktop) chatToolResultBlocks(ctx *n.Context, view *chatView, a c.ChatA
 	for i, block := range a.Tool.Results {
 		key := ctx.Key(i)
 		switch block.Kind {
-		case "code", "terminal", "diff", "json":
-			d.chatToolCodeSection(key, d.tr.ToolDetailsResult(), block.Text, "", block.Text)
+		case "json":
+			d.chatToolJSONSection(key, a, d.tr.ToolDetailsResult(), block.Text, toolJSONExplicit, true)
+		case "text":
+			d.chatToolJSONSection(key, a, d.tr.ToolDetailsResult(), block.Text, toolJSONText, true)
+		case "code", "terminal", "diff":
+			d.chatToolCodeSection(key, d.tr.ToolDetailsResult(), block.Text, "", block.Text, "result.json")
 		case "agent":
 			// An imported child can lack a local detail record.
 			if idx := slices.IndexFunc(view.snapshot.Agents, func(agent c.ChatAgent) bool { return agent.ID == block.URI }); idx >= 0 {
@@ -454,7 +565,7 @@ func (d *desktop) chatNestedToolResults(ctx *n.Context, a c.ChatActivity) {
 			label += " · " + d.tr.ChatResponseFailed()
 		}
 		if body := toolText(row["output"]); body != "" {
-			d.chatToolCodeSection(ctx.Key(id), label, body, "", body)
+			d.chatToolVerbatimOutput(ctx.Key(id), a, label, body, "", "")
 		} else {
 			n.Text(ctx.Key(id), label).Wrap()
 		}

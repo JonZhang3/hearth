@@ -205,7 +205,7 @@ func openCodexHistory(ctx context.Context, config c.ProviderInstanceConfig, env 
 						value.activities[len(value.activities)-1].Phase = phase
 						continue
 					}
-					if isCodexPhaseTool(item) {
+					if isCodexPhaseTool(item) || isApprovedCodexReview(item) {
 						continue
 					}
 					switch kind {

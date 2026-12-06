@@ -30,6 +30,7 @@ const codexThreadIdleTTL = 10 * time.Minute
 
 // codexLoadedThread is a thread an app-server holds for a Chat.
 type codexLoadedThread struct {
+	browser browserToolSource
 	cleanup func() // Releases the resources its MCP servers use.
 	used    time.Time
 	idle    *time.Timer
@@ -327,7 +328,7 @@ func (service *ChatService) openCodexThread(ctx context.Context, h *codexHost, l
 		mcp.cleanup()
 		return codex.ThreadResult{}, err
 	}
-	h.markLoaded(result.Thread.ID, mcp.cleanup, result.Thread.Path)
+	h.markLoaded(result.Thread.ID, mcp.cleanup, result.Thread.Path, mcp.browserSource)
 	return result, nil
 }
 
@@ -491,8 +492,8 @@ func (h *codexHost) unloadIfIdle(thread string) {
 
 // markLoaded records thread as loaded here, with the release of its MCP
 // resources and its transcript's path as Codex reported it.
-func (h *codexHost) markLoaded(thread string, cleanup func(), rollout string) {
-	entry := &codexLoadedThread{cleanup: cleanup, settings: codexSettingsStamp(filepath.Join(h.home, "config.toml")), rollout: rollout}
+func (h *codexHost) markLoaded(thread string, cleanup func(), rollout string, browser browserToolSource) {
+	entry := &codexLoadedThread{browser: browser, cleanup: cleanup, settings: codexSettingsStamp(filepath.Join(h.home, "config.toml")), rollout: rollout}
 	if rollout != "" {
 		// A new thread's transcript appears with its first Turn.
 		entry.written = fileStamp(rollout)
@@ -505,6 +506,15 @@ func (h *codexHost) markLoaded(thread string, cleanup func(), rollout string) {
 	if previous != nil {
 		previous.release()
 	}
+}
+
+func (h *codexHost) browserSource(thread string) browserToolSource {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if loaded := h.loaded[thread]; loaded != nil {
+		return loaded.browser
+	}
+	return browserToolSource{}
 }
 
 func (entry *codexLoadedThread) release() {

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/json"
 	"fmt"
 	"path/filepath"
 	"slices"
@@ -106,6 +105,8 @@ func chatToolIcon(action string) string {
 		return "PuzzleIcon"
 	case "lookup-tool":
 		return "Search01Icon"
+	case "browser":
+		return "AiBrowserIcon"
 	case "open-page":
 		return "Globe02Icon"
 	case "reasoning":
@@ -157,7 +158,7 @@ func chatToolActionLabel(tr i18n.Translator, action, status string) string {
 	return labels["tool"][phase]()
 }
 
-func (d *desktop) chatToolRows(ctx *n.Context, view *chatView, activity c.ChatActivity, live, tree bool) {
+func (d *desktop) chatToolRows(ctx *n.Context, view *chatView, activity c.ChatActivity, live, tree, last bool) {
 	t, tr := d.theme, d.tr
 	item := chatToolPayload(activity)
 	actions := chatCommandActions(activity, item)
@@ -200,7 +201,7 @@ func (d *desktop) chatToolRows(ctx *n.Context, view *chatView, activity c.ChatAc
 				line.name = filepath.Base(path)
 			}
 			id := fmt.Sprintf("%s:image:%d", activity.ID, i)
-			d.chatToolActionRow(ctx, n.Column(ctx.Key(id)), view, id, line, "view-image", status, tree, nil)
+			d.chatToolActionRow(ctx, n.Column(ctx.Key(id)), view, id, line, "view-image", status, tree, last && i+1 == len(paths), nil)
 		}
 		return
 	}
@@ -209,10 +210,10 @@ func (d *desktop) chatToolRows(ctx *n.Context, view *chatView, activity c.ChatAc
 	if command != "" || stdin != "" || detail != "" || hasExitCode || mixedResult || p["nestedTools"] != nil {
 		commandDetails = func(ctx *n.Context) {
 			if command != "" {
-				d.chatToolCodeSection(ctx.Key("command"), tr.ToolDetailsCommand(), command, "", "")
+				d.chatToolCodeSection(ctx.Key("command"), tr.ToolDetailsCommand(), command, "", "", "command.sh")
 			}
 			if stdin != "" {
-				d.chatToolCodeSection(ctx.Key("stdin"), tr.ToolDetailsInput(), stdin, "", stdin)
+				d.chatToolCodeSection(ctx.Key("stdin"), tr.ToolDetailsInput(), stdin, "", stdin, "result.json")
 			}
 			if p["nestedTools"] != nil {
 				d.chatNestedToolResults(ctx, activity)
@@ -225,11 +226,11 @@ func (d *desktop) chatToolRows(ctx *n.Context, view *chatView, activity c.ChatAc
 				return
 			}
 			if detail != "" {
-				copyText := detail
+				copyPrefix := ""
 				if command != "" {
-					copyText = "$ " + command + "\n" + detail
+					copyPrefix = "$ " + command + "\n"
 				}
-				d.chatToolCodeSection(ctx.Key("output"), tr.ToolDetailsOutput(), detail, strings.Join(nonemptyToolParts(count, exitLabel), " · "), copyText)
+				d.chatToolVerbatimOutput(ctx.Key("output"), activity, tr.ToolDetailsOutput(), detail, strings.Join(nonemptyToolParts(count, exitLabel), " · "), copyPrefix)
 			} else {
 				if hasExitCode {
 					n.Text(ctx, exitLabel).FontFeatures("tnum").TextColor(t.Tokens.Color("muted-foreground"))
@@ -266,6 +267,10 @@ func (d *desktop) chatToolRows(ctx *n.Context, view *chatView, activity c.ChatAc
 			target = command
 		}
 		label := toolText(p["title"], item["tool"], p["toolName"], activity.Title)
+		identity := chatToolIdentityFor(activity)
+		if identity.name != "" {
+			label = identity.label(tr)
+		}
 		if tool := activity.Tool; tool != nil {
 			switch tool.Action {
 			case "generate-image":
@@ -356,13 +361,16 @@ func (d *desktop) chatToolRows(ctx *n.Context, view *chatView, activity c.ChatAc
 		if action != "run" && (chatToolWebSearch(activity) != nil || len(changes) > 0 || p["input"] != nil || item["arguments"] != nil || item["result"] != nil || item["output"] != nil || item["error"] != nil || detail != "" || activity.Tool != nil && len(activity.Tool.Results) > 0) {
 			details = func(ctx *n.Context) { d.chatNonCommandDetails(ctx, view, activity, changes, detail) }
 		}
+		if identity.integration.browser {
+			action = "browser"
+		}
 		line := toolActionLine{lead: label, tail: target}
 		if filePath != "" {
 			line.path = filePath
 			line.name = filepath.Base(filePath)
 			line.tail = ""
 		}
-		d.chatToolActionRow(ctx, n.Column(ctx.Key(activity.ID)), view, activity.ID, line, action, status, tree, details)
+		d.chatToolActionRow(ctx, n.Column(ctx.Key(activity.ID)), view, activity.ID, line, action, status, tree, last, details)
 		return
 	}
 	// A shell reports output and failure for the whole invocation. Show its own
@@ -378,7 +386,7 @@ func (d *desktop) chatToolRows(ctx *n.Context, view *chatView, activity c.ChatAc
 		}
 		if showCommand {
 			line := toolActionLine{lead: chatToolActionLabel(tr, "run", status), tail: command}
-			d.chatToolActionRow(ctx, n.Column(ctx.Key(activity.ID)), view, activity.ID, line, "run", status, tree, commandDetails)
+			d.chatToolActionRow(ctx, n.Column(ctx.Key(activity.ID)), view, activity.ID, line, "run", status, tree, last, commandDetails)
 			return
 		}
 	}
@@ -409,11 +417,14 @@ func (d *desktop) chatToolRows(ctx *n.Context, view *chatView, activity c.ChatAc
 				details = func(ctx *n.Context) { d.chatNonCommandDetails(ctx, view, activity, nil, detail) }
 			}
 		}
-		d.chatToolActionRow(ctx, root, view, id, line, action.Type, memberStatus, tree, details)
+		d.chatToolActionRow(ctx, root, view, id, line, action.Type, memberStatus, tree, last && i+1 == len(actions), details)
 	}
 }
 
-type toolActionLine struct{ lead, name, path, tail, imageActivity string }
+type toolActionLine struct {
+	lead, name, path, tail, imageActivity string
+	alignDetailsWithRow                   bool
+}
 
 // Localized sentences keep the path as a separate, independently actionable span.
 func toolActionSentence(tr i18n.Translator, a chatCommandAction, status, path string) toolActionLine {
@@ -670,25 +681,33 @@ func nonemptyToolParts(a, b string) []string {
 	return parts
 }
 
-func (d *desktop) chatToolBranch(row n.Element) {
+func (d *desktop) chatToolBranch(row n.Element, last bool) {
 	rail := d.theme.Tokens.Color("foreground").Alpha(.16)
 	row.Draw(func(p *n.Painter, r n.Rect) {
-		p.Line(r.X+14, r.Y, r.X+14, r.Y+r.H, 1, rail)
+		end := r.H
+		if last {
+			end = 7
+		}
+		p.Line(r.X+14, r.Y, r.X+14, r.Y+end, 1, rail)
+		var branch n.Path
+		branch.MoveTo(r.X+14, r.Y+7).QuadTo(r.X+14, r.Y+16, r.X+23, r.Y+16)
+		p.StrokePath(&branch, 1, rail)
 	})
 }
 
-func (d *desktop) chatToolActionRow(ctx *n.Context, root n.Element, view *chatView, id string, line toolActionLine, action, status string, tree bool, details func(*n.Context)) {
+func (d *desktop) chatToolActionRow(ctx *n.Context, root n.Element, view *chatView, id string, line toolActionLine, action, status string, tree, last bool, details func(*n.Context)) {
 	t, tr := d.theme, d.tr
 	tone := t.Tokens.Color("faint-foreground")
 	root.FillWidth().MinWidth(0).Shrink(0)
 	if tree {
-		d.chatToolBranch(root.Padding(0, 0, 0, 24))
+		d.chatToolBranch(root.Padding(0, 0, 0, 24), last)
 	}
-	open := view.expanded[id] && details != nil
+	hasDetails := details != nil || status == "failed"
+	open := view.expanded[id] && hasDetails
 	disclosure := n.Local(root, "tool-details", func() u.AgentDisclosureState { return u.AgentDisclosureState{} })
 	root.Children(func() {
 		n.Row(ctx).FillWidth().MinWidth(0).Height(28).AlignItems(n.Center).Gap(3).TextColor(tone).Children(func() {
-			if details != nil {
+			if hasDetails {
 				label := tr.ChatResponseToggleToolDetails(strings.TrimSpace(line.lead + " " + line.name + " " + line.tail))
 				if action == "reasoning" {
 					label = tr.ChatResponseReasoningSummary() + " · " + line.lead
@@ -737,13 +756,11 @@ func (d *desktop) chatToolActionRow(ctx *n.Context, root n.Element, view *chatVi
 				}
 			}
 			if tail := strings.TrimSpace(line.tail); tail != "" {
-				text := n.Text(ctx, tail).SingleLine().MinWidth(0)
+				text := n.Text(ctx, tail).SingleLine().MinWidth(0).FontFeatures("tnum")
 				t.TooltipIfTruncated(ctx, text, text, tail)
 			}
 			var badge string
 			switch status {
-			case "failed":
-				badge = tr.ChatResponseFailed()
 			case "unknown":
 				badge = tr.NotificationsStatusUnknown()
 			case "timedOut":
@@ -760,13 +777,24 @@ func (d *desktop) chatToolActionRow(ctx *n.Context, root n.Element, view *chatVi
 				n.Box(ctx).Grow(1)
 				d.chatViewedImageThumbnail(ctx.Key(line.path).Key(status), view, line.imageActivity, line.path, imageClicked)
 			}
-			if details != nil {
+			if hasDetails {
 				d.chatToolChevron(ctx, open)
 			}
 		})
-		if details != nil {
+		if hasDetails {
+			indent := float32(28)
+			if line.alignDetailsWithRow {
+				indent = 0
+			}
 			t.AgentDisclosureWithOptions(ctx, disclosure, open, u.AgentDisclosureOptions{LazyMount: true}, func() {
-				n.Column(ctx).FillWidth().MinWidth(0).Gap(12).Padding(8, 0, 4, 28).Children(func() { details(ctx) })
+				n.Column(ctx).FillWidth().MinWidth(0).Gap(12).Padding(8, 0, 4, indent).Children(func() {
+					if status == "failed" {
+						n.Text(ctx, tr.ChatResponseFailed()).Role(n.RoleStatus).TextColor(t.Tokens.Color("destructive"))
+					}
+					if details != nil {
+						details(ctx)
+					}
+				})
 			})
 		}
 	})
@@ -784,7 +812,7 @@ func (d *desktop) chatToolChevron(ctx *n.Context, open bool) {
 	icon.Rotate(rotation)
 }
 
-func (d *desktop) chatToolCodeSection(ctx *n.Context, title, code, metadata, copyText string) {
+func (d *desktop) chatToolCodeSection(ctx *n.Context, title, code, metadata, copyText, filename string) {
 	t := d.theme
 	n.Column(ctx).FillWidth().MinWidth(0).Gap(4).Children(func() {
 		n.Row(ctx).FillWidth().Height(24).PaddingX(2).Gap(4).AlignItems(n.Center).Children(func() {
@@ -797,19 +825,12 @@ func (d *desktop) chatToolCodeSection(ctx *n.Context, title, code, metadata, cop
 					n.Icon(ctx, icons.Get("Copy01Icon", false)).Size(14, 14)
 				}})
 				if copy.Clicked() {
-					_ = mygo.Clipboard.Write(transfer.TextData(copyText))
+					ctx.Services().WriteClipboardData(transfer.TextData(copyText))
 				}
 			}
 		})
 		surface := t.Tokens.Color("sunken")
 		u.CodeBlockBody(n.Scroll(ctx).MaxHeight(384)).Background(surface).Radius(u.RadiusMD).Border(1, t.Tokens.Color("edge")).Children(func() {
-			filename := ""
-			switch {
-			case title == d.tr.ToolDetailsCommand():
-				filename = "command.sh"
-			case title == d.tr.ToolDetailsInput() || title == d.tr.ToolDetailsResult() || json.Valid([]byte(code)):
-				filename = "result.json"
-			}
 			if filename == "" {
 				n.Text(ctx, code).FillWidth().Font(t.CodeFont).FontSize(t.CodeFontSize).Selectable()
 				return
@@ -820,11 +841,10 @@ func (d *desktop) chatToolCodeSection(ctx *n.Context, title, code, metadata, cop
 			})
 			if st.Buffer == nil {
 				st.Buffer = editor.NewBuffer(code)
-				st.Buffer.SetLanguage(editorappearance.FileLanguage(filename))
 			} else if st.Buffer.String() != code {
 				st.Buffer.Set(code)
-				st.Buffer.SetLanguage(editorappearance.FileLanguage(filename))
 			}
+			st.Buffer.SetLanguage(editorappearance.FileLanguage(filename))
 			st.Font, st.Theme, st.Label = n.Font{Family: t.CodeFont, Size: t.CodeFontSize}, d.fileEditorTheme(), title
 			st.Theme.Background = surface
 			box.Children(func() { editor.View(ctx, st).FillWidth().MinWidth(0) })
@@ -882,7 +902,7 @@ func (d *desktop) chatToolGroupHeader(row chatTurnRow) (label, icon, outcome str
 	label, icon, outcome = d.chatToolGroupSummary(row.members)
 	var latest *c.ChatActivity
 	waiting := ""
-	settled := true
+	settled, pending := true, false
 	for _, member := range row.members {
 		if member.waiting != "" {
 			waiting = member.waiting
@@ -895,6 +915,7 @@ func (d *desktop) chatToolGroupHeader(row chatTurnRow) (label, icon, outcome str
 				}
 				settled = false
 			case "pending", "unknown", "":
+				pending = pending || member.toolLive && member.entry.activity.Status == "pending"
 				settled = false
 			}
 		}
@@ -914,6 +935,18 @@ func (d *desktop) chatToolGroupHeader(row chatTurnRow) (label, icon, outcome str
 		if title := completedToolGroupTitle(row.members); title != "" {
 			label = title
 		}
+	}
+	switch {
+	case row.integration.browser:
+		live = latest != nil || pending
+		if live {
+			label = d.tr.ChatBrowserToolUsing()
+		} else {
+			label = d.tr.ChatBrowserToolUsed()
+		}
+		icon = chatToolIcon("browser")
+	case row.integration.name != "":
+		label, icon = chatIntegrationLabel(row.integration.name), chatToolIcon("tool")
 	}
 	if waiting != "" {
 		live = false
@@ -1001,20 +1034,20 @@ func (d *desktop) chatToolGroup(ctx *n.Context, view *chatView, row chatTurnRow)
 		t.AgentDisclosureWithOptions(ctx, disclosure, visible, u.AgentDisclosureOptions{LazyMount: true}, func() {
 			_, height := ctx.Size()
 			n.Scroll(ctx).MaxHeight(min(384, .4*height)).FillWidth().Children(func() {
-				for _, member := range members {
-					if member.entry.tool() {
-						d.chatToolRows(ctx.Key(member.id), view, *member.entry.activity, member.toolLive, true)
-					} else if member.entry.reasoning() {
-						d.chatGroupedReasoning(ctx.Key(member.id), view, member)
-					} else {
-						row := n.Column(ctx.Key(member.id)).FillWidth().Padding(0, 0, 0, 24)
-						if a := member.entry.activity; a != nil && a.Kind == chatBrowserCompletionKind {
-							d.chatToolBranch(row)
-						}
-						row.Children(func() {
-							d.renderChatTurnRow(ctx, view, member, nil)
-						})
+				for i := 0; i < len(members); {
+					end := chatToolRunEnd(members, i)
+					last := end == len(members)
+					member := members[i]
+					key := ctx.Key(member.id)
+					switch {
+					case end > i+1:
+						d.chatToolRun(key, view, members[i:end], last)
+					case member.entry.tool():
+						d.chatToolRows(key, view, *member.entry.activity, member.toolLive, true, last)
+					case member.entry.reasoning():
+						d.chatGroupedReasoning(key, view, member, last)
 					}
+					i = end
 				}
 			})
 		})
@@ -1037,7 +1070,7 @@ func chatReasoningHeading(line string) string {
 	return ""
 }
 
-func (d *desktop) chatGroupedReasoning(ctx *n.Context, view *chatView, row chatTurnRow) {
+func (d *desktop) chatGroupedReasoning(ctx *n.Context, view *chatView, row chatTurnRow, last bool) {
 	message := *row.entry.message
 	first, rest, _ := strings.Cut(strings.TrimSpace(message.Content), "\n")
 	title := chatReasoningHeading(first)
@@ -1056,7 +1089,7 @@ func (d *desktop) chatGroupedReasoning(ctx *n.Context, view *chatView, row chatT
 			d.chatMarkdown(ctx, view, message)
 		}
 	}
-	d.chatToolActionRow(ctx, n.Column(ctx.Key(row.id)), view, row.id, toolActionLine{lead: title}, "reasoning", "", true, details)
+	d.chatToolActionRow(ctx, n.Column(ctx.Key(row.id)), view, row.id, toolActionLine{lead: title}, "reasoning", "", true, last, details)
 }
 
 // A path chip owns its clicks independently of the surrounding disclosure.

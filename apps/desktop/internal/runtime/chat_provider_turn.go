@@ -15,7 +15,7 @@ import (
 type chatProviderReply func(context.Context, string, map[string][]string) error
 
 type chatProviderTurn struct {
-	sharedAgent                *openCodeAgentBinding
+	sharedAgent, sharedBrowser *openCodeAgentBinding
 	autoCompactID              string // Current or most recent automatic compaction in this turn.
 	autoCompactStatus          string
 	openCodeOverflow           bool
@@ -280,7 +280,7 @@ func (service *ChatService) runOtherChatProvider(ctx context.Context, execution 
 		defer launch.cleanup()
 		config.LaunchArgs = launch.arguments
 	}
-	p := &chatProviderTurn{home: home, sharedAgent: launch.openCodeAgent, command: command, service: service, execution: execution, thread: thread, config: config, selection: selection, worktree: worktree, nativeID: thread.ID, resume: resume, env: env, input: input, replies: map[string]chatProviderReply{}, requestIDs: map[string]string{}}
+	p := &chatProviderTurn{home: home, sharedAgent: launch.openCodeAgent, sharedBrowser: launch.openCodeBrowser, command: command, service: service, execution: execution, thread: thread, config: config, selection: selection, worktree: worktree, nativeID: thread.ID, resume: resume, env: env, input: input, replies: map[string]chatProviderReply{}, requestIDs: map[string]string{}}
 	if native != nil {
 		p.priorAssistant = native.LastAssistantUUID
 		p.claudeFork = native.ClaudeFork

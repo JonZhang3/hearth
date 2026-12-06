@@ -1069,6 +1069,15 @@ func (t Translator) ChatWorktreeRemovedDescription() string {
 func (t Translator) ChatWorktreeRemovedTitle() string {
 	return catalog.Format(t.Locale, "chat.worktreeRemovedTitle", map[string]any{})
 }
+func (t Translator) ChatBrowserToolStep(step string) string {
+	return catalog.Format(t.Locale, "chatBrowserTool.step", map[string]any{"step": step})
+}
+func (t Translator) ChatBrowserToolUsed() string {
+	return catalog.Format(t.Locale, "chatBrowserTool.used", map[string]any{})
+}
+func (t Translator) ChatBrowserToolUsing() string {
+	return catalog.Format(t.Locale, "chatBrowserTool.using", map[string]any{})
+}
 func (t Translator) ChatCloseUnavailableAction() string {
 	return catalog.Format(t.Locale, "chatCloseUnavailable.action", map[string]any{})
 }

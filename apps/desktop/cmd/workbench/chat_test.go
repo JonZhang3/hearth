@@ -918,8 +918,8 @@ func TestResponseFooterKeepsCompletedTurnMessageOwnership(t *testing.T) {
 	}
 }
 
-// A browser completion belongs to turn activity, and must never replace
-// the answer copied from the response footer or reinterpret user input.
+// Browser markers must not replace the answer copied from the response footer
+// or suppress text that the user entered.
 func TestBrowserCompletionKeepsResponseOwnership(t *testing.T) {
 	const marker = `::browser-complete{title="Verified \"native\" interactions"}`
 	snapshot := &c.ChatThreadSnapshot{Messages: []c.ChatMessage{
@@ -930,32 +930,176 @@ func TestBrowserCompletionKeepsResponseOwnership(t *testing.T) {
 		{ID: "streaming", Role: "assistant", Phase: "commentary", Content: `::browser-com`, TurnID: "turn", Ordinal: 6, Status: "streaming"},
 	}, Activities: []c.ChatActivity{{ID: "call", Kind: "tool", TurnID: "turn", Ordinal: 2, Status: "done"}}}
 	entries := chatTimelineEntries(snapshot)
-	if len(entries) != 5 || entries[0].message == nil || entries[0].message.Content != marker ||
-		entries[1].activity == nil || entries[1].activity.ID != "call" || entries[2].activity == nil ||
-		entries[2].activity.Kind != "browser-completion" || entries[2].activity.Title != `Verified "native" interactions` {
-		t.Fatalf("browser completion did not follow its tool as a separate activity: %+v", entries)
+	if len(entries) != 3 || entries[0].message == nil || entries[0].message.Content != marker ||
+		entries[1].activity == nil || entries[1].activity.ID != "call" || entries[2].message == nil || entries[2].message.ID != "answer" {
+		t.Fatalf("browser markers changed the conversation: %+v", entries)
 	}
 	footers := chatResponseFooters(snapshot, entries)
-	footer := footers["browser-completion:legacy"]
-	if footer.message == nil || footer.message.ID != "answer" {
-		t.Fatalf("browser activity took ownership of the answer: %+v", footers)
+	if footer := footers["answer"]; footer.message == nil || footer.message.ID != "answer" {
+		t.Fatalf("the answer lost its response footer: %+v", footers)
+	}
+}
+
+// Repeated calls retain their own outcomes and cannot absorb another
+// integration's call or a pending request that requires user action.
+func TestChatRepeatedToolsKeepInvocationOwnership(t *testing.T) {
+	call := func(id, status string, ordinal int, payload map[string]any) c.ChatActivity {
+		return c.ChatActivity{ID: id, ItemID: id, ToolCallID: id, Kind: "tool", TurnID: "turn", Status: status, Ordinal: ordinal, Payload: payload}
+	}
+	snapshot := &c.ChatThreadSnapshot{Thread: c.ChatThread{Status: "running", LatestTurn: &c.ChatLatestTurn{TurnID: "turn", State: "running"}}, Activities: []c.ChatActivity{
+		call("failed", "failed", 1, map[string]any{"type": "mcpToolCall", "server": "browser", "tool": "read_page"}),
+		call("retry", "done", 2, map[string]any{"type": "tool", "toolName": "mcp__browser__read_page"}),
+		call("waiting", "running", 3, map[string]any{"type": "tool", "toolName": "mcp__browser__read_page"}),
+		call("other", "done", 4, map[string]any{"type": "dynamicToolCall", "namespace": "mcp__workspace", "tool": "read_page"}),
+		call("managed", "done", 5, map[string]any{"type": "tool", "command": "hearth_agents_abcdef0123456789abcdef0123456789_read_page"}),
+		call("builtin", "done", 6, map[string]any{"type": "tool", "command": "read"}),
+	}, PendingInteractions: []c.ChatActivity{{Kind: "approval", ItemID: "waiting", TurnID: "turn", Status: "pending"}}}
+	var groups []chatTurnRow
+	for _, row := range projectChatTurnRows(snapshot, chatTimelineEntries(snapshot), false) {
+		if row.kind == "tools" {
+			groups = append(groups, row)
+		}
+	}
+	if len(groups) != 4 || groups[0].integration.name != "browser" || groups[1].integration.name != "workspace" ||
+		groups[2].integration.name != "hearth_agents_abcdef0123456789abcdef0123456789" || groups[3].integration.name != "" {
+		t.Fatalf("calls crossed integration boundaries: %+v", groups)
+	}
+	calls := groups[0].members
+	if len(calls) != 3 || chatToolRunEnd(calls, 0) != 2 || chatToolRunEnd(calls, 2) != 3 ||
+		calls[0].entry.activity.Status != "failed" || calls[1].entry.activity.Status != "done" || calls[2].waiting != "approval" {
+		t.Fatalf("combining call headings lost a tool result or an approval: %+v", calls)
 	}
 
-	// Two browser completions interleaved with real calls should form one
-	// disclosure, without increasing the number of reported calls.
-	snapshot.Messages[3].Ordinal = 5
-	snapshot.Messages[2].Ordinal = 6
-	snapshot.Activities = append(snapshot.Activities, c.ChatActivity{ID: "next-call", Kind: "tool", TurnID: "turn", Ordinal: 4, Status: "done"})
+	snapshot.PendingInteractions = nil
+	snapshot.Activities[2].Status = "done"
+	snapshot.Thread.Status, snapshot.Thread.LatestTurn.State = "idle", "done"
+	snapshot.Messages = []c.ChatMessage{{ID: "answer", Role: "assistant", TurnID: "turn", Ordinal: 7, Phase: "final_answer", Status: "done", Content: "Finished."}}
 	rows := projectChatTurnRows(snapshot, chatTimelineEntries(snapshot), false)
-	if len(rows) != 3 || rows[1].kind != "worked" || len(rows[1].members) != 1 {
-		t.Fatalf("the turn split its tool activity and browser completions: %+v", rows)
+	if len(rows) != 2 || rows[0].kind != "worked" || len(rows[0].members) != len(groups) ||
+		rows[0].members[0].members[0].entry.activity.Status != "failed" {
+		t.Fatalf("a failed call must stay accessible under the completed turn: %+v", rows)
 	}
-	group := rows[1].members[0]
-	if group.kind != "tools" || len(group.members) != 4 ||
-		group.members[1].entry.activity.Kind != chatBrowserCompletionKind ||
-		group.members[3].entry.activity.Kind != chatBrowserCompletionKind ||
-		group.members[1].entry.tool() || group.members[3].entry.tool() {
-		t.Fatalf("browser completions were omitted or counted as calls: %+v", group)
+}
+
+// Only the built-in Browser may own its group, even when a user MCP exposes
+// the same tool names. A retry may share a heading only with the same operation.
+func TestChatBrowserToolsKeepTheirIntegrationAndActions(t *testing.T) {
+	makeCall := func(id, server, name, action string, ordinal int, builtIn bool) c.ChatActivity {
+		call := c.ChatActivity{ID: id, ItemID: id, Kind: "tool", TurnID: "turn", Status: "done", Ordinal: ordinal, Payload: map[string]any{
+			"type": "mcpToolCall", "server": server, "tool": name, "arguments": map[string]any{"action": action},
+		}}
+		if builtIn {
+			call.BrowserTool = name
+		}
+		return call
+	}
+	alias := c.HearthBrowserMCPServer + "_3"
+	snapshot := &c.ChatThreadSnapshot{Activities: []c.ChatActivity{
+		makeCall("reader", "hearth_agents_fixture", "read_thread", "", 1, false),
+		makeCall("user", c.HearthBrowserMCPServer, "browser_act", "click", 2, false),
+		makeCall("built-in", alias, "browser_act", "click", 3, true),
+		makeCall("retry", alias, "browser_act", "click", 4, true),
+		makeCall("fill", alias, "browser_act", "fill", 5, true),
+		makeCall("resize", alias, "browser_inspect", "set_viewport", 6, true),
+		makeCall("reset", alias, "browser_inspect", "reset_viewport", 7, true),
+	}}
+	rows := projectChatTurnRows(snapshot, chatTimelineEntries(snapshot), false)
+	if len(rows) != 3 || rows[0].integration.name != "hearth_agents_fixture" ||
+		rows[1].integration != (chatToolIntegration{name: c.HearthBrowserMCPServer}) || !rows[2].integration.browser {
+		t.Fatalf("browser, user MCP and reader calls must have separate groups: %+v", rows)
+	}
+	calls := rows[2].members
+	if len(calls) != 5 || chatToolRunEnd(calls, 0) != 2 || chatToolRunEnd(calls, 3) != 4 {
+		t.Fatalf("unrelated browser actions share an invocation heading: %+v", calls)
+	}
+	d := desktop{tr: i18n.Translator{Locale: "zh-CN"}}
+	if label := chatToolIdentityFor(*calls[2].entry.activity).label(d.tr); label != d.tr.ChatBrowserToolStep("fill") {
+		t.Fatalf("browser input action was misrepresented: %q", label)
+	}
+	if chatToolIdentityFor(*calls[3].entry.activity).label(d.tr) == chatToolIdentityFor(*calls[4].entry.activity).label(d.tr) {
+		t.Fatal("setting and restoring the viewport must be distinguishable")
+	}
+	if label, _, _, _ := d.chatToolGroupHeader(rows[1]); label == d.tr.ChatBrowserToolUsed() {
+		t.Fatal("a user MCP was labelled as the built-in Browser")
+	}
+	if label, _, _, live := d.chatToolGroupHeader(rows[2]); label != d.tr.ChatBrowserToolUsed() || live {
+		t.Fatalf("completed browser group was misrepresented: %q", label)
+	}
+	snapshot.Thread.Status = "running"
+	snapshot.Thread.LatestTurn = &c.ChatLatestTurn{TurnID: "turn", State: "running"}
+	snapshot.Activities[2].Status = "pending"
+	rows = projectChatTurnRows(snapshot, chatTimelineEntries(snapshot), false)
+	browserRow := slices.IndexFunc(rows, func(row chatTurnRow) bool { return row.integration.browser })
+	if browserRow < 0 {
+		t.Fatal("pending browser group is missing")
+	}
+	if label, _, _, live := d.chatToolGroupHeader(rows[browserRow]); label != d.tr.ChatBrowserToolUsing() || !live {
+		t.Fatalf("pending browser group was misrepresented: %q", label)
+	}
+}
+
+// Users must be able to copy a complete structured result beyond the formatting limit.
+func TestChatCopiesLargeStructuredToolResult(t *testing.T) {
+	d := &desktop{theme: u.NewTheme(false, nil), tr: i18n.Translator{Locale: "en"}}
+	result := "[\n" + strings.Repeat("  123456789,\n", 12000) + "  0\n]"
+	call := c.ChatActivity{ID: "call", Tool: &c.ChatToolPresentation{Results: []c.ChatToolResult{{Kind: "json", Text: result}}}}
+	tester := n.NewTester(func(ctx *n.Context) {
+		d.theme.Apply(ctx)
+		d.chatToolResultBlocks(ctx, &chatView{}, call)
+	}, 480, 300)
+	tester.Frame()
+	if err := tester.Click(d.tr.ChatResponseCopy()); err != nil {
+		t.Fatal(err)
+	}
+	if tester.Clipboard() != result {
+		t.Fatal("the copy action lost part of the original result")
+	}
+}
+
+func TestChatToolJSONPreservesUnstructuredResult(t *testing.T) {
+	log := " {broken json}\nrequest finished"
+	prose := formatToolJSON(toolJSONRequest{value: log, mode: toolJSONText})
+	if !prose.plain || prose.text != log {
+		t.Fatal("result text that contains malformed JSON must stay selectable as written")
+	}
+	code := formatToolJSON(toolJSONRequest{value: log, mode: toolJSONExplicit})
+	if code.plain || code.copyText != log {
+		t.Fatal("malformed structured output must stay copyable as written")
+	}
+	raw := "[" + strings.Repeat("1,", 30000) + "0]"
+	structured := formatToolJSON(toolJSONRequest{value: raw, mode: toolJSONExplicit})
+	if !strings.HasSuffix(structured.text, "…") || structured.copyText != raw {
+		t.Fatal("a truncated preview must keep the complete result available to copy")
+	}
+	const commandOutput = "  [1,2]\n"
+	terminal := formatToolJSON(toolJSONRequest{value: commandOutput, mode: toolJSONVerbatim})
+	if terminal.text != commandOutput || terminal.copyText != commandOutput || terminal.filename == "" {
+		t.Fatal("JSON detection must preserve the exact command output")
+	}
+}
+
+// A failed call remains diagnosable even when the provider supplies no result body.
+func TestChatToolFailureRemainsInDetails(t *testing.T) {
+	d := &desktop{theme: u.NewTheme(false, nil), tr: i18n.Translator{Locale: "en"}}
+	view := &chatView{snapshot: &c.ChatThreadSnapshot{}, expanded: map[string]bool{}}
+	call := c.ChatActivity{ID: "call", Kind: "tool", Status: "failed", Payload: map[string]any{
+		"type": "tool", "toolName": "read_page", "input": map[string]any{},
+	}}
+	tester := n.NewTester(func(ctx *n.Context) {
+		d.theme.Apply(ctx)
+		d.chatToolRows(ctx, view, call, false, false, false)
+	}, 480, 240)
+	tester.Frame()
+	if _, ok := tester.AccessByRole(n.RoleStatus, d.tr.ChatResponseFailed()); ok {
+		t.Fatal("a collapsed tool exposed its failure outside the call details")
+	}
+	if err := tester.Click(d.tr.ChatResponseToggleToolDetails("Read page")); err != nil {
+		t.Fatal(err)
+	}
+	tester.Frame()
+	tester.Frame()
+	if _, ok := tester.AccessByRole(n.RoleStatus, d.tr.ChatResponseFailed()); !ok {
+		t.Fatal("expanding a failed invocation lost its outcome")
 	}
 }
 
@@ -2696,14 +2840,14 @@ func TestConcurrentToolsOwnTurnProgress(t *testing.T) {
 		stale.Status = "running"
 		s.Activities = append(s.Activities, stale)
 		remaining := &s.Activities[1-first]
-		check(remaining.ID, true, false, true)
+		check(remaining.ID, true, false, false)
 		s.PendingInteractions = []c.ChatActivity{{Kind: "approval", ItemID: remaining.ID, TurnID: "turn", Status: "pending"}}
-		check(d.tr.NavigationAgentActivityWaitingPermission(), false, false, true)
+		check(d.tr.NavigationAgentActivityWaitingPermission(), false, false, false)
 		s.PendingInteractions = nil
 		remaining.Status = "done"
 		// Only a summary covering these exact invocations may replace their header.
 		s.Activities[0].GroupSummary = &c.ChatToolGroupSummary{Title: "Inspected inputs", CallIDs: []string{"B", "A"}}
-		check("Inspected inputs", false, true, true)
+		check("Inspected inputs", false, true, false)
 		s.Activities[0].GroupSummary.CallIDs = []string{"A", "elsewhere"}
 		for _, row := range projectChatTurnRows(&s, chatTimelineEntries(&s), false) {
 			if row.kind == "tools" {
@@ -2713,11 +2857,11 @@ func TestConcurrentToolsOwnTurnProgress(t *testing.T) {
 				}
 			}
 		}
-		check("", false, true, true)
+		check("", false, true, false)
 		s.Messages = []c.ChatMessage{{ID: "reply", TurnID: "turn", Ordinal: 4, Role: "assistant", Stream: "assistant", Status: "streaming", Content: "Answer"}}
-		check("", false, false, true)
+		check("", false, false, false)
 		s.Activities[0].Phase, s.Activities[1].Phase = stage, stage
-		check(stage.Past, false, false, true)
+		check(stage.Past, false, false, false)
 	}
 }
 

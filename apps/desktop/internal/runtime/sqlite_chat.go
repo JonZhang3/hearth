@@ -556,9 +556,16 @@ func (s *SQLiteStorage) readChatPageRows(result *c.ChatThreadSnapshot, lower, up
 		return err
 	}
 	query := `SELECT snapshot_json,created_at FROM chat_activities WHERE thread_id=? AND ` + ordinal + `>=? AND ` + ordinal + `<?`
-	// Older versions saved generic Codex warnings as turn activities. Exclude
-	// those records before applying the page limit so history cursors stay valid.
-	query += ` AND NOT (json_extract(snapshot_json,'$.kind') IS 'warning' AND json_extract(snapshot_json,'$.eventType') IS 'warning')`
+	// Exclude legacy diagnostic and approved review rows before paging.
+	query += ` AND NOT (
+		(json_extract(snapshot_json,'$.kind') IS 'warning' AND (
+			json_extract(snapshot_json,'$.eventType') IS 'warning' OR
+			(json_extract(snapshot_json,'$.eventType') IS 'guardianWarning' AND instr(COALESCE(json_extract(snapshot_json,'$.detail'),''),?)=1)
+		)) OR
+		(json_extract(snapshot_json,'$.kind') IS 'tool' AND json_extract(snapshot_json,'$.payload.type') IS 'approvalReview'
+			AND json_extract(snapshot_json,'$.payload.review.status') IS 'approved')
+	)`
+	args = append(args, codexGuardianApprovalPrefix)
 	if activity != nil {
 		if activity.id == "" {
 			query += ` AND ` + ordinal + `<?`

@@ -391,41 +391,76 @@ func (p *chatProviderTurn) runOpenCode(parent context.Context) (turnErr error) {
 	// millisecond/counter prefix so our messages sort alongside Provider entries.
 	outboundID := openCodeChatMessageID()
 	payload := map[string]any{"messageID": outboundID, "parts": parts, "model": map[string]string{"providerID": owner, "modelID": model}}
-	readerConnected := false
-	if binding := p.sharedAgent; binding != nil {
-		defer func() {
-			binding.revoke()
-			cleanupCtx, stop := context.WithTimeout(context.Background(), 3*time.Second)
-			defer stop()
-			_, _ = request(cleanupCtx, "POST", "/mcp/"+binding.name+"/disconnect", nil, nil)
-		}()
-		var statuses map[string]struct{ Status string }
-		// Dynamic MCP registration is optional on shared servers. A gateway
-		// may reject it, or the handshake may time out independently of Chat.
-		regErr := call("POST", "/mcp", map[string]any{"name": binding.name, "config": binding.config}, &statuses)
-		readerConnected = regErr == nil && statuses[binding.name].Status == "connected" && binding.reached.Load()
-		if readerConnected {
-			readerConnected = call("GET", "/mcp", nil, &statuses) == nil
+	type mcpStatus struct{ Status string }
+	var statuses map[string]mcpStatus
+	disconnect := func(binding *openCodeAgentBinding) error {
+		binding.revoke()
+		cleanupCtx, stop := context.WithTimeout(context.Background(), 3*time.Second)
+		defer stop()
+		_, err := request(cleanupCtx, http.MethodPost, "/mcp/"+binding.name+"/disconnect", nil, nil)
+		return err
+	}
+	connect := func(binding *openCodeAgentBinding) bool {
+		if binding == nil {
+			return false
 		}
-		if ctx.Err() != nil {
-			return context.Cause(ctx)
+		var registered map[string]mcpStatus
+		err := call(http.MethodPost, "/mcp", map[string]any{"name": binding.name, "config": binding.config}, &registered)
+		if err == nil && registered[binding.name].Status == "connected" && binding.reached.Load() {
+			return true
 		}
-		if !readerConnected && statuses[binding.name].Status == "connected" {
-			// A registered but unusable endpoint should not be advertised to
-			// the model. The listener stays unbound even if disconnect fails.
-			stopCtx, stop := context.WithTimeout(ctx, 3*time.Second)
-			_, _ = request(stopCtx, "POST", "/mcp/"+binding.name+"/disconnect", nil, nil)
-			stop()
+		if registered[binding.name].Status == "connected" {
+			_ = disconnect(binding)
 		}
-		if err := binding.scopeSession(ctx, request, session, readerConnected, slices.Sorted(maps.Keys(statuses))); err != nil {
-			return err
+		return false
+	}
+	// A shared worktree can have two endpoints for this Chat, each with its
+	// own tool names and invocation ownership checks.
+	// OpenCode may register an endpoint even when its response is lost.
+	if p.sharedAgent != nil {
+		defer disconnect(p.sharedAgent)
+	}
+	if p.sharedBrowser != nil {
+		defer disconnect(p.sharedBrowser)
+	}
+	readerConnected := connect(p.sharedAgent)
+	browserConnected := connect(p.sharedBrowser)
+	if readerConnected || browserConnected {
+		statusErr := call(http.MethodGet, "/mcp", nil, &statuses)
+		var disconnectErr error
+		if readerConnected && (statusErr != nil || statuses[p.sharedAgent.name].Status != "connected") {
+			disconnectErr = disconnect(p.sharedAgent)
+			readerConnected = false
 		}
-		if readerConnected {
-			binding.bind(request, session, outboundID)
+		if browserConnected && (statusErr != nil || statuses[p.sharedBrowser.name].Status != "connected") {
+			disconnectErr = errors.Join(disconnectErr, disconnect(p.sharedBrowser))
+			browserConnected = false
+		}
+		if disconnectErr != nil {
+			return fmt.Errorf("disconnect unverified OpenCode MCP: %w", disconnectErr)
 		}
 	}
+	if ctx.Err() != nil {
+		return context.Cause(ctx)
+	}
+	if readerConnected || browserConnected {
+		var otherOwned []string
+		if p.sharedBrowser != nil {
+			otherOwned = []string{p.sharedBrowser.name}
+		}
+		if err := p.sharedAgent.scopeSession(ctx, request, session, true, slices.Sorted(maps.Keys(statuses)), otherOwned...); err != nil {
+			return err
+		}
+	}
+	if readerConnected {
+		p.sharedAgent.bind(request, session, outboundID)
+	}
+	if browserConnected {
+		p.sharedBrowser.bind(request, session, outboundID)
+		p.execution.browserSource = browserToolSource{server: p.sharedBrowser.name, tools: p.sharedBrowser.browserTools}
+	}
 	if policy := p.service.browserPolicy(p.thread); policy != "" {
-		if !readerConnected {
+		if !browserConnected {
 			policy = browserUnavailableInstruction
 		}
 		payload["system"] = policy
@@ -767,6 +802,9 @@ func (p *chatProviderTurn) runOpenCode(parent context.Context) (turnErr error) {
 			body["messageID"], body["parts"] = id, openCodeChatParts(parts)
 			if readerConnected {
 				p.sharedAgent.bindAdditionalPrompt(id)
+			}
+			if browserConnected {
+				p.sharedBrowser.bindAdditionalPrompt(id)
 			}
 			if err := call(http.MethodPost, path, body, nil); err != nil && !openCodeDispatchUncertain(err) {
 				delete(p.openCodeDirect, id)

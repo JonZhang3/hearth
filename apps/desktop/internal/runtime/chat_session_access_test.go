@@ -419,6 +419,8 @@ func TestOpenCodeAgentCallRequiresOwnedRunningPart(t *testing.T) {
 // denial into approval or discard the user's policy for another tool.
 func TestOpenCodeAgentScopePreservesSessionRestrictions(t *testing.T) {
 	const name = "hearth_agents_0123456789abcdef0123456789abcdef"
+	const browser = "hearth_browser_0123456789abcdef0123456789abcdef"
+	const foreignBrowser = "hearth_browser_0123456789abcdef0123456789abcdee"
 	original := []map[string]string{
 		{"permission": name + "_create_agent", "pattern": "protected", "action": "deny"},
 	}
@@ -442,7 +444,7 @@ func TestOpenCodeAgentScopePreservesSessionRestrictions(t *testing.T) {
 	firstScopeSize := 0
 	for range 2 {
 		b := &openCodeAgentBinding{name: name}
-		if err := b.scopeSession(t.Context(), request, "session", true, []string{name, "hearth_agents_0123456789abcdef0123456789abcdee", "hearth_agents_custom", "other"}); err != nil {
+		if err := b.scopeSession(t.Context(), request, "session", true, []string{name, browser, foreignBrowser, "hearth_agents_0123456789abcdef0123456789abcdee", "hearth_agents_custom", "other"}, browser); err != nil {
 			t.Fatal(err)
 		}
 		// OpenCode evaluates Agent policy first, followed by session rules.
@@ -459,7 +461,7 @@ func TestOpenCodeAgentScopePreservesSessionRestrictions(t *testing.T) {
 			return result
 		}
 		if action(name+"_list_agents", "*") != "ask" || action(name+"_create_agent", "protected") != "deny" ||
-			action("hearth_agents_0123456789abcdef0123456789abcdee_list_agents", "*") != "deny" || action("hearth_agents_custom_list_agents", "*") != "allow" || action("other_list_agents", "*") != "allow" {
+			action("hearth_agents_0123456789abcdef0123456789abcdee_list_agents", "*") != "deny" || action(browser+"_browser_tabs", "*") != "allow" || action(foreignBrowser+"_browser_tabs", "*") != "deny" || action("hearth_agents_custom_list_agents", "*") != "allow" || action("other_list_agents", "*") != "allow" {
 			t.Fatalf("binding changed effective Agent or session policy: %v", current)
 		}
 		if firstScopeSize != 0 && len(current) != firstScopeSize {
@@ -1117,7 +1119,7 @@ done
 	host.threadTTL = 50 * time.Millisecond
 	host.mu.Unlock()
 	var released atomic.Bool
-	host.markLoaded("thread", func() { released.Store(true) }, "")
+	host.markLoaded("thread", func() { released.Store(true) }, "", browserToolSource{})
 	turn, err := host.host.Subscribe("thread")
 	if err != nil {
 		t.Fatal(err)
@@ -1259,7 +1261,7 @@ done
 		return ok
 	}
 
-	host.markLoaded("thread", func() {}, rollout)
+	host.markLoaded("thread", func() {}, rollout, browserToolSource{})
 	write(rollout, "{\"hearth\":\"turn\"}\n")
 	host.settle("thread")
 	if !loaded() {
@@ -1280,7 +1282,7 @@ done
 	if loaded() {
 		t.Fatal("the next Turn would continue from history another client has moved past")
 	}
-	host.markLoaded("thread", func() {}, rollout)
+	host.markLoaded("thread", func() {}, rollout, browserToolSource{})
 	// Codex trusting another Chat's new Worktree changes no thread's settings.
 	write(settings, "[projects.\"/elsewhere\"]\ntrust_level = \"trusted\"\n")
 	if !loaded() {
@@ -1329,7 +1331,7 @@ done
 		t.Fatal(err)
 	}
 	defer host.release()
-	host.markLoaded("thread", func() {}, "")
+	host.markLoaded("thread", func() {}, "", browserToolSource{})
 	started := time.Now()
 	unloaded := make(chan struct{})
 	go func() {
@@ -1621,6 +1623,126 @@ func TestOpenCodeReconcilesOnlyItsSubmittedMessage(t *testing.T) {
 				t.Fatalf("unexpected settlement: %v, sends %d, history reads %d", err, sends.Load(), reads.Load())
 			}
 		})
+	}
+}
+
+// A shared worktree must not keep a Chat's MCP registrations after a lost
+// reply or advertise endpoints whose status cannot be verified.
+func TestOpenCodeDisconnectsUnverifiedMcp(t *testing.T) {
+	if os.Getenv("HEARTH_RUN_NATIVE_RUNTIME_TESTS") != "1" {
+		t.Skip("opt-in loopback OpenCode protocol fixture")
+	}
+	for _, failure := range []string{"unreadable registration", "status query error", "missing status", "disconnect error"} {
+		t.Run(failure, func(t *testing.T) {
+			checkOpenCodeUnverifiedMcp(t, failure)
+		})
+	}
+}
+
+func checkOpenCodeUnverifiedMcp(t *testing.T, failure string) {
+	t.Helper()
+	db, _ := sqliteFixture(t)
+	seedSQLiteWorktrees(t, db, "ws")
+	seedSQLiteThread(t, db, "ws", "chat", nil)
+	const session = "ses_mcp_cleanup"
+	var mu sync.Mutex
+	registered := map[string]bool{}
+	var commandRequested atomic.Bool
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/session":
+			fmt.Fprintf(w, `{"id":%q}`, session)
+		case "/event":
+			w.WriteHeader(http.StatusOK)
+			w.(http.Flusher).Flush()
+			<-r.Context().Done()
+		case "/mcp":
+			if r.Method == http.MethodGet {
+				if failure == "missing status" {
+					io.WriteString(w, "{}")
+				} else {
+					http.Error(w, "cannot verify MCP status", http.StatusServiceUnavailable)
+				}
+				return
+			}
+			var body struct{ Name string }
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Name == "" {
+				t.Error("invalid registration request", err)
+				http.Error(w, "invalid registration", http.StatusBadRequest)
+				return
+			}
+			mu.Lock()
+			registered[body.Name] = true
+			mu.Unlock()
+			if failure == "unreadable registration" {
+				io.WriteString(w, `{"incomplete":`)
+			} else {
+				fmt.Fprintf(w, `{%q:{"status":"connected"}}`, body.Name)
+			}
+		case "/command":
+			commandRequested.Store(true)
+			if failure != "unreadable registration" {
+				mu.Lock()
+				for name, active := range registered {
+					if active {
+						t.Errorf("command lookup started with unverified MCP %q still connected", name)
+					}
+				}
+				mu.Unlock()
+			}
+			io.WriteString(w, "[]")
+		default:
+			if name, ok := strings.CutPrefix(r.URL.Path, "/mcp/"); ok {
+				if name, ok := strings.CutSuffix(name, "/disconnect"); ok && r.Method == http.MethodPost {
+					if failure == "disconnect error" {
+						http.Error(w, "cannot disconnect MCP", http.StatusServiceUnavailable)
+						return
+					}
+					mu.Lock()
+					if registered[name] {
+						registered[name] = false
+					}
+					mu.Unlock()
+					w.WriteHeader(http.StatusNoContent)
+					return
+				}
+			}
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	reader := &openCodeAgentBinding{name: "hearth_agents_fixture"}
+	browser := &openCodeAgentBinding{name: "hearth_browser_fixture"}
+	reader.reached.Store(true)
+	browser.reached.Store(true)
+	cfg := c.ProviderInstanceConfig{Kind: "opencode", InstanceID: "fixture", ServerURL: &server.URL}
+	p := chatProviderTurn{
+		service: &ChatService{storage: db}, execution: &chatExecution{},
+		thread: c.ChatThread{ID: "chat"}, config: cfg, worktree: t.TempDir(),
+		selection: &c.ModelSelection{Model: "local/mock"}, command: "missing",
+		sharedAgent: reader, sharedBrowser: browser,
+	}
+	turnErr := p.runOpenCode(ctx)
+	if turnErr == nil {
+		t.Fatal("fixture slash command unexpectedly ran")
+	}
+	if failure == "disconnect error" {
+		if commandRequested.Load() || !strings.Contains(turnErr.Error(), "disconnect unverified OpenCode MCP") {
+			t.Fatalf("command lookup must stop when unverified MCP cannot be disconnected: %v", turnErr)
+		}
+		return
+	}
+	if !commandRequested.Load() {
+		t.Fatal("OpenCode did not continue after the MCP recovery")
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	for _, binding := range []*openCodeAgentBinding{reader, browser} {
+		if active, attempted := registered[binding.name]; !attempted || active {
+			t.Errorf("MCP %q was not registered and then disconnected: %v", binding.name, registered)
+		}
 	}
 }
 

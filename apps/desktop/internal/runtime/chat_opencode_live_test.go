@@ -40,7 +40,7 @@ func TestOpenCodeLiveConcurrentTurns(t *testing.T) {
 	db, _ := sqliteFixture(t)
 	seedSQLiteWorktrees(t, db, "work")
 	bus, _ := NewRuntimeEventBus("shared")
-	s := &ChatService{events: bus, storage: db, resources: NewWorktreeResources()}
+	s := &ChatService{events: bus, storage: db, resources: NewWorktreeResources(), remoteBrowserTools: true}
 	defer s.openCodeHosts.stop("")
 	cfg := c.ProviderInstanceConfig{InstanceID: "opencode", Kind: "opencode", BinaryPath: binary}
 	calls := make(chan string, 1)
@@ -77,15 +77,19 @@ func TestOpenCodeLiveConcurrentTurns(t *testing.T) {
 		delta := map[string]any{"role": "assistant", "content": "finished " + side}
 		finish := "stop"
 		if last.Role != "tool" && len(body.Tools) > 0 {
-			name := "hearth_agents_" + strings.ReplaceAll(uuid.NewSHA1(uuid.NameSpaceOID, []byte(side)).String(), "-", "") + "_list_agents"
-			present := false
+			scope := strings.ReplaceAll(uuid.NewSHA1(uuid.NameSpaceOID, []byte(side)).String(), "-", "")
+			name := openCodeAgentPrefix + scope + "_list_agents"
+			browserName := openCodeBrowserPrefix + scope + "_browser_tabs"
+			var readerPresent, browserPresent bool
 			for _, tool := range body.Tools {
-				if tool.Function.Name == name {
-					present = true
+				readerPresent = readerPresent || tool.Function.Name == name
+				browserPresent = browserPresent || tool.Function.Name == browserName
+				if strings.HasPrefix(tool.Function.Name, openCodeBrowserPrefix) && !strings.HasPrefix(tool.Function.Name, openCodeBrowserPrefix+scope+"_") {
+					t.Errorf("foreign browser tool was advertised to %s: %s", side, tool.Function.Name)
 				}
 			}
-			if !present {
-				t.Errorf("missing owned tool for %s", side)
+			if !readerPresent || !browserPresent {
+				t.Errorf("missing owned tools for %s: agents=%t, browser=%t", side, readerPresent, browserPresent)
 			}
 			delta = map[string]any{"role": "assistant", "tool_calls": []any{map[string]any{"index": 0, "id": "call_" + side, "type": "function", "function": map[string]string{"name": name, "arguments": "{}"}}}}
 			finish = "tool_calls"
@@ -134,7 +138,7 @@ func TestOpenCodeLiveConcurrentTurns(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		p := &chatProviderTurn{sharedAgent: launch.openCodeAgent, service: s, execution: &chatExecution{logicalTurn: id, input: c.ChatSendInput{ThreadID: id}, started: make(chan struct{})}, thread: c.ChatThread{ID: id, WorktreeID: "work"}, config: cfg, worktree: dir, env: env, nativeID: id, selection: &c.ModelSelection{Model: "fixture/mock"}, replies: map[string]chatProviderReply{}, requestIDs: map[string]string{}}
+		p := &chatProviderTurn{sharedAgent: launch.openCodeAgent, sharedBrowser: launch.openCodeBrowser, service: s, execution: &chatExecution{logicalTurn: id, input: c.ChatSendInput{ThreadID: id}, started: make(chan struct{})}, thread: c.ChatThread{ID: id, WorktreeID: "work"}, config: cfg, worktree: dir, env: env, nativeID: id, selection: &c.ModelSelection{Model: "fixture/mock"}, replies: map[string]chatProviderReply{}, requestIDs: map[string]string{}}
 		p.input = append(p.input, codex.TurnInput{Type: "text", Text: "CHECK_" + strings.ToUpper(id)})
 		done := make(chan error, 1)
 		go func() { defer launch.cleanup(); done <- p.runOpenCode(turnCtx) }()

@@ -31,6 +31,7 @@ type chatExecution struct {
 	queueCommitted     bool // Protected by ChatService.mu.
 	browserContext     context.Context
 	browserRoute       c.BrowserAgentHost
+	browserSource      browserToolSource
 	managedChild       bool
 	providerAgents     map[string]bool
 	piTerminalAt       map[string]time.Time
@@ -599,6 +600,7 @@ func (service *ChatService) runTurn(ctx context.Context, execution *chatExecutio
 		return
 	}
 	execution.timing.mark("resume")
+	execution.browserSource = host.browserSource(opened.Thread.ID)
 	// Record the transcript as this Turn leaves it; its idle time starts then.
 	defer host.settle(opened.Thread.ID)
 	if native == nil {

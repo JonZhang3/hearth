@@ -1749,6 +1749,66 @@ func assertStoredCallOrder(t *testing.T, snap *c.ChatThreadSnapshot, turn string
 	}
 }
 
+func TestCodexChatHidesApprovedReviewsAndRetainsWarnings(t *testing.T) {
+	db, _ := sqliteFixture(t)
+	seedSQLiteWorktrees(t, db, "ws")
+	seedSQLiteThread(t, db, "ws", "chat", map[string]any{"status": "running", "activeTurnId": "turn", "latestTurn": map[string]string{"turnId": "turn", "state": "running"}})
+	bus, _ := NewRuntimeEventBus("fixture")
+	service := &ChatService{storage: db, events: bus, resources: NewWorktreeResources()}
+	execution := &chatExecution{logicalTurn: "turn", input: c.ChatSendInput{ThreadID: "chat"}}
+	const approved = "Automatic approval review approved (risk: low, authorization: high): Read the page."
+	const warning = "Automatic approval review failed: Review service unavailable."
+	emit := func(method string, body map[string]any) {
+		t.Helper()
+		body["threadId"], body["turnId"] = "session", "turn"
+		raw, err := json.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := service.projectCodex(execution, "session", codex.Message{Method: method, Params: raw}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	review := func(status string) map[string]any {
+		return map[string]any{"reviewId": "review", "review": map[string]any{"status": status, "rationale": "Review result."}}
+	}
+	snapshot := func() *c.ChatThreadSnapshot {
+		t.Helper()
+		value, err := db.ReadChatSnapshot("chat", 25, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return value
+	}
+	before := snapshot()
+	emit("item/autoApprovalReview/started", review("inProgress"))
+	emit("item/autoApprovalReview/completed", review("approved"))
+	emit("guardianWarning", map[string]any{"message": approved})
+	if after := snapshot(); after.SnapshotSequence != before.SnapshotSequence || len(after.Activities) != len(before.Activities) {
+		t.Fatal("a successful review changed the live transcript", after.Activities)
+	}
+
+	// Simulate the approval records already stored by older versions.
+	if err := db.mutateChat("chat", func(thread *c.ChatThread, write *chatWrite) error {
+		now := chatNow()
+		write.Activities = append(write.Activities,
+			c.ChatActivity{ID: "old-approval-warning", ThreadID: "chat", Kind: "warning", EventType: "guardianWarning", Status: "done", Detail: approved, Ordinal: thread.NextOrdinal, CreatedAt: now, UpdatedAt: now},
+			c.ChatActivity{ID: "old-approval-review", ThreadID: "chat", Kind: "tool", Status: "done", Payload: map[string]any{"type": "approvalReview", "review": map[string]any{"status": "approved"}}, Ordinal: thread.NextOrdinal + 1, CreatedAt: now, UpdatedAt: now},
+		)
+		thread.NextOrdinal += 2
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	emit("guardianWarning", map[string]any{"message": warning})
+	emit("item/autoApprovalReview/completed", review("denied"))
+	activities := snapshot().Activities
+	if len(activities) != 2 || activities[0].Kind != "warning" || activities[0].Detail != warning ||
+		activities[1].Tool == nil || activities[1].Tool.Action != "approval-review" || activities[1].Payload["status"] != "denied" {
+		t.Fatalf("expected only the genuine warning and denied review, got %+v", activities)
+	}
+}
+
 func TestConcurrentCodexCallsRetainOriginalPhaseAfterReopen(t *testing.T) {
 	db, path := sqliteFixture(t)
 	seedSQLiteWorktrees(t, db, "ws")
@@ -1799,6 +1859,68 @@ func TestConcurrentCodexCallsRetainOriginalPhaseAfterReopen(t *testing.T) {
 				t.Fatalf("call %s lost original phase: %+v", a.ToolCallID, a.Phase)
 			}
 		}
+	}
+}
+
+func TestBrowserToolOwnershipSurvivesRestore(t *testing.T) {
+	const method = "browser_tabs"
+	for _, tc := range []struct {
+		provider, server string
+		browser, user    map[string]any
+	}{
+		{"codex", "hearth_browser_2",
+			map[string]any{"type": "mcpToolCall", "server": "hearth_browser_2", "tool": method},
+			map[string]any{"type": "mcpToolCall", "server": "hearth_browser", "tool": method}},
+		{"claude", "hearth_browser_2",
+			map[string]any{"type": "tool", "command": "mcp__hearth_browser_2__" + method},
+			map[string]any{"type": "tool", "command": "mcp__hearth_browser__" + method}},
+		{"opencode", "hearth_browser_scope",
+			map[string]any{"type": "tool", "command": "hearth_browser_scope_" + method},
+			map[string]any{"type": "tool", "command": "hearth_browser_scope_user_" + method}},
+		{"pi", "",
+			map[string]any{"type": "tool", "command": method},
+			map[string]any{"type": "tool", "command": "mcp__hearth_browser__" + method}},
+	} {
+		t.Run(tc.provider, func(t *testing.T) {
+			db, path := sqliteFixture(t)
+			seedSQLiteWorktrees(t, db, "ws")
+			seedSQLiteThread(t, db, "ws", "chat", map[string]any{"status": "running", "activeTurnId": "turn", "latestTurn": map[string]string{"turnId": "turn", "state": "running"}})
+			bus, _ := NewRuntimeEventBus("browser-ownership")
+			service := &ChatService{storage: db, events: bus, resources: NewWorktreeResources()}
+			execution := &chatExecution{
+				logicalTurn:   "turn",
+				input:         c.ChatSendInput{ThreadID: "chat"},
+				browserSource: browserToolSource{server: tc.server, tools: map[string]bool{method: true}},
+			}
+			for id, item := range map[string]map[string]any{"browser": tc.browser, "user": tc.user} {
+				item["id"] = id
+				raw, _ := json.Marshal(map[string]any{"threadId": "session", "turnId": "turn", "item": item})
+				if err := service.projectProviderTurn(execution, tc.provider, "session", "session", codex.Message{Method: "item/completed", Params: raw}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := db.Close(); err != nil {
+				t.Fatal(err)
+			}
+			restored, err := OpenSQLiteStorage(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer restored.Close()
+			snapshot, err := restored.ReadChatSnapshot("chat", 20, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := map[string]string{}
+			for _, activity := range snapshot.Activities {
+				if activity.Kind == "tool" {
+					got[activity.ItemID] = activity.BrowserTool
+				}
+			}
+			if !reflect.DeepEqual(got, map[string]string{"browser": method, "user": ""}) {
+				t.Fatalf("unexpected Browser ownership after reopening chat: %v", got)
+			}
+		})
 	}
 }
 

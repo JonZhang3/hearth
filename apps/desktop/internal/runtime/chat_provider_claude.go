@@ -52,6 +52,7 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 		}
 		p.execution.timing.mark("launch")
 	}
+	p.execution.browserSource = process.launch.browserSource
 	// Only a turn that settles cleanly hands the process back for reuse,
 	// bound to the session it now holds.
 	transferred := false

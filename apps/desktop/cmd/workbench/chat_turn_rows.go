@@ -30,6 +30,7 @@ type chatTurnRow struct {
 	toolLive, phaseOpen, hideThinking bool
 	phase                             *c.ChatToolPhase
 	waiting                           string
+	integration                       chatToolIntegration
 }
 
 func (e chatTimelineEntry) turnID() string {
@@ -69,17 +70,19 @@ func projectChatTurnRows(snapshot *c.ChatThreadSnapshot, entries []chatTimelineE
 	var grouped []chatTurnRow
 	var process []chatTurnRow
 	var processPhase *c.ChatToolPhase
+	var processIntegration chatToolIntegration
+	var hasProcessTool bool
 	flush := func() {
 		if len(process) == 0 {
 			return
 		}
 		if slices.ContainsFunc(process, func(row chatTurnRow) bool { return row.entry.tool() }) {
-			grouped = append(grouped, chatTurnRow{id: "tools:" + process[0].id, kind: "tools", phase: processPhase, members: process, entry: process[0].entry})
+			grouped = append(grouped, chatTurnRow{id: "tools:" + process[0].id, kind: "tools", phase: processPhase, integration: processIntegration, members: process, entry: process[0].entry})
 		} else {
 			grouped = append(grouped, process...)
 		}
 		process = nil
-		processPhase = nil
+		processPhase, processIntegration, hasProcessTool = nil, chatToolIntegration{}, false
 	}
 	// Imports can contain separate start and completion rows for the same
 	// Provider call. Keep its original position and use the terminal payload.
@@ -104,7 +107,14 @@ func projectChatTurnRows(snapshot *c.ChatThreadSnapshot, entries []chatTimelineE
 						if next.Detail == "" {
 							next.Detail = previous.Detail
 						}
+						if next.BrowserTool == "" {
+							next.BrowserTool = previous.BrowserTool
+						}
 						unique[index].activity = &next
+					} else if previous.BrowserTool == "" && next.BrowserTool != "" {
+						prior := *previous
+						prior.BrowserTool = next.BrowserTool
+						unique[index].activity = &prior
 					}
 					continue
 				}
@@ -207,9 +217,7 @@ func projectChatTurnRows(snapshot *c.ChatThreadSnapshot, entries []chatTimelineE
 		if a := entry.activity; a != nil && (a.Kind == "hook-feedback" || a.Kind == "hook-run") {
 			row.kind = a.Kind
 		}
-		// Browser completions belong with their surrounding tool activity,
-		// but only actual calls contribute to the tool count.
-		if entry.reasoning() || entry.tool() && (entry.activity.Tool == nil || !entry.activity.Tool.Standalone) || entry.activity != nil && entry.activity.Kind == chatBrowserCompletionKind {
+		if entry.reasoning() || entry.tool() && (entry.activity.Tool == nil || !entry.activity.Tool.Standalone) {
 			if len(process) > 0 && process[0].entry.turnID() != entry.turnID() {
 				flush()
 			}
@@ -218,10 +226,11 @@ func projectChatTurnRows(snapshot *c.ChatThreadSnapshot, entries []chatTimelineE
 				if phase == nil {
 					phase = phaseByTurn[entry.turnID()]
 				}
-				if len(process) > 0 && !sameToolPhase(processPhase, phase) {
+				integration := chatToolIdentityFor(*entry.activity).integration
+				if len(process) > 0 && (!sameToolPhase(processPhase, phase) || hasProcessTool && processIntegration != integration) {
 					flush()
 				}
-				processPhase = phase
+				processPhase, processIntegration, hasProcessTool = phase, integration, true
 			}
 			process = append(process, row)
 			continue
@@ -309,7 +318,7 @@ func projectChatTurnRows(snapshot *c.ChatThreadSnapshot, entries []chatTimelineE
 		}
 		if row.kind == "tools" && (awaiting[""] || awaiting[turn] || slices.ContainsFunc(row.members, func(member chatTurnRow) bool {
 			a := member.entry.activity
-			return member.entry.message != nil && member.entry.message.Status == "streaming" || a != nil && (a.Status == "pending" || a.Status == "running" || a.Status == "streaming" || a.Status == "declined" || a.Status == "failed" || a.Status == "interrupted" || a.Status == "timedOut" || a.Status == "unknown")
+			return member.entry.message != nil && member.entry.message.Status == "streaming" || a != nil && (a.Status == "pending" || a.Status == "running" || a.Status == "streaming" || a.Status == "declined" || a.Status == "interrupted" || a.Status == "timedOut" || a.Status == "unknown")
 		})) {
 			continue
 		}
@@ -696,7 +705,7 @@ func (d *desktop) renderChatTurnRow(ctx *n.Context, view *chatView, row chatTurn
 			root := n.Column(ctx).Key(entry.activity.ID).FillWidth()
 			root.Children(func() {
 				if entry.tool() {
-					d.chatToolRows(ctx, view, *entry.activity, row.toolLive, false)
+					d.chatToolRows(ctx, view, *entry.activity, row.toolLive, false, false)
 				} else {
 					if entry.activity.Kind == "plan" && len(chatTaskItems(*entry.activity)) > 0 {
 						d.chatTaskList(ctx, view, *entry.activity, false)
@@ -826,7 +835,7 @@ func (d *desktop) chatToolGroupSummary(members []chatTurnRow) (label, icon, outc
 			activity.Status = "unknown"
 		}
 		switch activity.Status {
-		case "failed", "declined", "interrupted", "timedOut", "unknown":
+		case "declined", "interrupted", "timedOut", "unknown":
 			outcomes[activity.Status]++
 		}
 		item := chatToolPayload(activity)
@@ -895,7 +904,7 @@ func (d *desktop) chatToolGroupSummary(members []chatTurnRow) (label, icon, outc
 	}) {
 		label, icon = tr.ChatResponseToolSummaryBrowse(), chatToolIcon("listFiles")
 	}
-	for _, outcome := range []struct{ state, label string }{{"unknown", tr.NotificationsStatusUnknown()}, {"timedOut", tr.ChatResponseTimedOut()}, {"failed", tr.ChatResponseFailed()}, {"declined", tr.NotificationsStatusDenied()}, {"interrupted", tr.ChatResponseInterrupted()}} {
+	for _, outcome := range []struct{ state, label string }{{"unknown", tr.NotificationsStatusUnknown()}, {"timedOut", tr.ChatResponseTimedOut()}, {"declined", tr.NotificationsStatusDenied()}, {"interrupted", tr.ChatResponseInterrupted()}} {
 		if n := outcomes[outcome.state]; n > 0 {
 			if outcomeLabel != "" {
 				outcomeLabel += " · "

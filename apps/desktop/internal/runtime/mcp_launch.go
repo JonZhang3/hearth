@@ -26,15 +26,18 @@ import (
 )
 
 type mcpLaunch struct {
-	openCodeAgent *openCodeAgentBinding
-	arguments     []string
-	codex         []string
+	openCodeAgent   *openCodeAgentBinding
+	openCodeBrowser *openCodeAgentBinding
+	arguments       []string
+	codex           []string
 	// codexConfig holds the same overrides as codex, keyed for a thread's
 	// config in a shared app-server.
 	codexConfig   map[string]any
 	cleanup       func()
 	expected      map[string]mcpLaunchEndpoint
+	nativeNames   map[string]bool
 	browserPolicy string
+	browserSource browserToolSource
 }
 
 type mcpLaunchEndpoint struct {
@@ -48,10 +51,13 @@ type mcpLaunchEndpoint struct {
 // servers this launch configured for it: each enabled or disabled as
 // expected, and each managed one at its Hearth proxy endpoint. Ordinary turns
 // can proceed without built-in tools, while creating a side chat needs its reader.
-func (launch mcpLaunch) verifyCodexThread(ctx context.Context, client *codex.Client, thread string, requireBuiltIn bool) error {
+func (launch *mcpLaunch) verifyCodexThread(ctx context.Context, client *codex.Client, thread string, requireBuiltIn bool) error {
 	for _, alias := range slices.Sorted(maps.Keys(launch.expected)) {
 		expected := launch.expected[alias]
 		if err := expected.verifyCodexStatus(ctx, client, thread, alias); err != nil {
+			if alias == launch.browserSource.server {
+				launch.browserSource = browserToolSource{}
+			}
 			log.Printf("MCP verification failed for Codex thread %s, server %q: %v", thread, alias, err)
 			if requireBuiltIn || !expected.builtIn {
 				return mcpError("MCP_INTERFACE_UNAVAILABLE")
@@ -185,6 +191,7 @@ func (s *McpSettings) prepareLaunchScoped(parent context.Context, cfg c.Provider
 	if err != nil {
 		return launch, err
 	}
+	launch.nativeNames = names
 	for _, name := range slices.Sorted(maps.Keys(names)) {
 		if mcpAliasInvalid.MatchString(name) {
 			for _, record := range records {

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 
 	c "github.com/JonZhang3/hearth/internal/contracts"
@@ -15,6 +16,40 @@ import (
 const browserRoutingInstruction = "For requests to use Hearth Browser, use Hearth's browser tools. Use browser_tabs to find an already open page by title or URL, then browser_observe with its tab_id. Ask which page if several candidates match. Use browser_open with an explicit action: new creates a tab, navigate changes the specified tab. Use browser_act with refs from that page. If a tool is missing or fails, report its error. Use another browser or desktop automation only if the user asks for it."
 
 const browserUnavailableInstruction = "The Hearth Browser tools are unavailable in this Chat. If the user asks to use the in-app browser or the current Hearth browser tab, say it is unavailable. Use another browser or desktop automation only if the user asks for it."
+
+// Browser tool ownership comes from the active Provider binding, not its naming convention.
+type browserToolSource struct {
+	server string
+	tools  map[string]bool
+}
+
+func (source browserToolSource) tool(provider string, item map[string]any) string {
+	if len(source.tools) == 0 {
+		return ""
+	}
+	var tool string
+	name := chatProviderString(item, "command", "toolName")
+	switch provider {
+	case "codex":
+		if item["type"] == "mcpToolCall" && chatProviderString(item, "server") == source.server {
+			tool = strings.TrimPrefix(chatProviderString(item, "tool"), "mcp__"+source.server+"__")
+		}
+	case "claude":
+		if method, ok := strings.CutPrefix(name, "mcp__"+source.server+"__"); ok {
+			tool = method
+		}
+	case "opencode":
+		if method, ok := strings.CutPrefix(name, source.server+"_"); ok {
+			tool = method
+		}
+	case "pi":
+		tool = name
+	}
+	if source.tools[tool] {
+		return tool
+	}
+	return ""
+}
 
 func (s *ChatService) browserPolicy(thread c.ChatThread) string {
 	if thread.ID == "" || thread.IsSideChat() || thread.CreatedBy == "agent" {

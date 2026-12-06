@@ -5,6 +5,7 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"net"
 	"net/http"
@@ -71,6 +72,26 @@ func (s *ChatService) callAgentTool(ctx context.Context, parent string, t agentT
 	return string(data), err
 }
 
+func (launch mcpLaunch) browserServerName(ctx context.Context, cfg c.ProviderInstanceConfig, cwd string, env map[string]string, args []string) (string, error) {
+	names := launch.nativeNames
+	if names == nil {
+		probeCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+		defer cancel()
+		var err error
+		names, err = mcpLaunchNames(probeCtx, cfg, cwd, env, args)
+		if err != nil {
+			return "", err
+		}
+	}
+	name := c.HearthBrowserMCPServer
+	for suffix := 2; ; suffix++ {
+		if _, bound := launch.expected[name]; !bound && !names[name] {
+			return name, nil
+		}
+		name = fmt.Sprintf("%s_%d", c.HearthBrowserMCPServer, suffix)
+	}
+}
+
 // Each listener belongs to one Chat execution. The provider cannot select the
 // parent, worktree, account or permissions by supplying tool arguments.
 func (s *ChatService) prepareAgentLaunch(ctx context.Context, cfg c.ProviderInstanceConfig, cwd string, env map[string]string, args []string, thread c.ChatThread) (mcpLaunch, error) {
@@ -88,6 +109,20 @@ func (s *ChatService) prepareAgentLaunch(ctx context.Context, cfg c.ProviderInst
 	if cfg.Kind == "opencode" {
 		launch.openCodeAgent = &openCodeAgentBinding{}
 	}
+	launch.browserPolicy = s.browserPolicy(thread)
+	browserName := c.HearthBrowserMCPServer
+	if launch.browserPolicy == browserRoutingInstruction && (cfg.Kind == "codex" || cfg.Kind == "claude") {
+		browserName, err = launch.browserServerName(ctx, cfg, cwd, env, args)
+		if err != nil {
+			if ctx.Err() != nil {
+				launch.cleanup()
+				return launch, ctx.Err()
+			}
+			// Without the configured names, a fixed registration could replace a user server.
+			log.Printf("Hearth Browser MCP name discovery failed for %s: %v", cfg.Kind, err)
+			launch.browserPolicy = browserUnavailableInstruction
+		}
+	}
 	listener, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		launch.cleanup()
@@ -95,8 +130,6 @@ func (s *ChatService) prepareAgentLaunch(ctx context.Context, cfg c.ProviderInst
 	}
 	secret := uuid.NewString()
 	url := "http://" + listener.Addr().String() + "/mcp"
-	launch.browserPolicy = s.browserPolicy(thread)
-	server := mcp.NewServer(&mcp.Implementation{Name: "hearth-agents", Version: "1"}, &mcp.ServerOptions{Instructions: launch.browserPolicy})
 	reader := threadReaderTool()
 	if side && cfg.Kind == "claude" {
 		reader.Description += " " + sideReadInstruction(*thread.ParentThreadID)
@@ -107,52 +140,46 @@ func (s *ChatService) prepareAgentLaunch(ctx context.Context, cfg c.ProviderInst
 	if !side && cfg.Kind != "codex" {
 		tools = append(tools, agentTools()...)
 	}
-	browserTools := map[string]bool{}
+
+	browserURL := "http://" + listener.Addr().String() + "/browser"
+	var browserTools []agentTool
 	if launch.browserPolicy == browserRoutingInstruction {
-		for _, tool := range browserAgentTools(s.browserHost != nil && !s.remoteBrowserTools) {
-			tools = append(tools, tool)
-			browserTools[tool.Name] = true
+		browserTools = browserAgentTools(s.browserHost != nil && !s.remoteBrowserTools)
+		launch.browserSource.tools = make(map[string]bool, len(browserTools))
+		for _, tool := range browserTools {
+			launch.browserSource.tools[tool.Name] = true
+		}
+		if cfg.Kind == "opencode" {
+			launch.openCodeBrowser = &openCodeAgentBinding{browserTools: launch.browserSource.tools}
 		}
 	}
-	for _, t := range tools {
-		tool := &mcp.Tool{Name: t.Name, Description: t.Description, InputSchema: t.Schema}
-		if t.Name == "browser_tabs" {
-			tool.Annotations = &mcp.ToolAnnotations{ReadOnlyHint: true}
+	agentHandler := chatToolMCPHandler("hearth-agents", "", tools, launch.openCodeAgent, func(ctx context.Context, tool agentTool, args json.RawMessage) (*mcp.CallToolResult, error) {
+		text, err := s.callAgentTool(ctx, parent, tool, args)
+		if err != nil && !errors.Is(err, errAgentToolFailed) {
+			return nil, err
 		}
-		if t.Name == "read_thread" {
-			closedWorld := false
-			tool.Annotations = &mcp.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: &closedWorld}
-		}
-		server.AddTool(tool, func(callCtx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-			if binding := launch.openCodeAgent; binding != nil {
-				if err := binding.claim(callCtx, t.Name, req.Params.Arguments); err != nil {
-					return nil, err
-				}
-			}
-			if browserTools[t.Name] {
-				return s.callChatBrowser(callCtx, thread, t.Name, req.Params.Arguments), nil
-			}
-			text, err := s.callAgentTool(callCtx, parent, t, req.Params.Arguments)
-			if errors.Is(err, errAgentToolFailed) {
-				return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: text}}}, nil
-			}
-			if err != nil {
-				return nil, err
-			}
-			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}}, nil
+		return &mcp.CallToolResult{IsError: err != nil, Content: []mcp.Content{&mcp.TextContent{Text: text}}}, nil
+	})
+	var browserHandler http.Handler
+	if len(browserTools) > 0 {
+		browserHandler = chatToolMCPHandler(browserName, launch.browserPolicy, browserTools, launch.openCodeBrowser, func(ctx context.Context, tool agentTool, args json.RawMessage) (*mcp.CallToolResult, error) {
+			return s.callChatBrowser(ctx, thread, tool.Name, args), nil
 		})
 	}
-	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
 	h := &http.Server{ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, IdleTimeout: 30 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/mcp" || r.Header.Get("Origin") != "" || subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+secret)) != 1 {
+		if r.Header.Get("Origin") != "" || subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+secret)) != 1 {
 			http.Error(w, "Unauthorized", http.StatusUnauthorized)
 			return
 		}
-		if binding := launch.openCodeAgent; binding != nil && r.Method == http.MethodPost {
-			binding.reached.Store(true)
-		}
 		r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
-		handler.ServeHTTP(w, r)
+		switch {
+		case r.URL.Path == "/mcp":
+			agentHandler.ServeHTTP(w, r)
+		case r.URL.Path == "/browser" && browserHandler != nil:
+			browserHandler.ServeHTTP(w, r)
+		default:
+			http.NotFound(w, r)
+		}
 	})}
 	old := launch.cleanup
 	var dir string
@@ -181,22 +208,37 @@ func (s *ChatService) prepareAgentLaunch(ctx context.Context, cfg c.ProviderInst
 		if launch.expected == nil {
 			launch.expected = map[string]mcpLaunchEndpoint{}
 		}
-		launch.expected[name] = mcpLaunchEndpoint{address: url, enabled: true, builtIn: true, browserTools: browserTools}
+		launch.expected[name] = mcpLaunchEndpoint{address: url, enabled: true, builtIn: true}
+		if len(browserTools) > 0 {
+			launch.codexConfig["mcp_servers."+browserName] = map[string]any{"enabled": true, "url": browserURL, "http_headers": auth}
+			launch.expected[browserName] = mcpLaunchEndpoint{address: browserURL, enabled: true, builtIn: true, browserTools: launch.browserSource.tools}
+			launch.browserSource.server = browserName
+		}
 	case "claude":
 		// A resumed side chat remembers tool names across process launches.
 		if side {
 			name = "hearth_side_" + strings.ReplaceAll(parent, "-", "")
 		}
-		launch.arguments = append(launch.arguments, "--mcp-config", mcpJSON(map[string]any{"mcpServers": map[string]any{name: map[string]any{"type": "http", "url": url, "headers": auth}}}))
+		servers := map[string]any{name: map[string]any{"type": "http", "url": url, "headers": auth}}
+		if len(browserTools) > 0 {
+			servers[browserName] = map[string]any{"type": "http", "url": browserURL, "headers": auth}
+			launch.browserSource.server = browserName
+		}
+		launch.arguments = append(launch.arguments, "--mcp-config", mcpJSON(map[string]any{"mcpServers": servers}))
 	case "opencode":
 		binding := launch.openCodeAgent
-		binding.name = openCodeAgentPrefix + strings.ReplaceAll(uuid.NewSHA1(uuid.NameSpaceOID, []byte(parent)).String(), "-", "")
+		scope := strings.ReplaceAll(uuid.NewSHA1(uuid.NameSpaceOID, []byte(parent)).String(), "-", "")
+		binding.name = openCodeAgentPrefix + scope
 		binding.config = map[string]any{"type": "remote", "url": url, "headers": auth, "oauth": false, "enabled": true}
+		if browser := launch.openCodeBrowser; browser != nil {
+			browser.name = openCodeBrowserPrefix + scope
+			browser.config = map[string]any{"type": "remote", "url": browserURL, "headers": auth, "oauth": false, "enabled": true}
+		}
 	case "pi":
 		dir, err = os.MkdirTemp("", "hearth-chat-agents-*")
 		if err == nil {
 			path := filepath.Join(dir, "agents.mjs")
-			script := "const tools=" + mcpJSON(tools) + ";const url=" + mcpJSON(url) + ";const auth=" + mcpJSON(auth) + ";" + `
+			script := "const tools=" + mcpJSON(append(tools, browserTools...)) + ";const url=" + mcpJSON(url) + ";const browserURL=" + mcpJSON(browserURL) + ";const auth=" + mcpJSON(auth) + ";" + `
 export default function(pi) {
  // The in-process extension's children share the parent CLI lifetime. Drain
  // them before Pi settles, and report transcript paths from its own registry.
@@ -226,7 +268,7 @@ export default function(pi) {
  });
  for (const tool of tools) pi.registerTool({...tool, label:tool.name,
   async execute(id,args,signal) {
-   const res=await fetch(url,{method:"POST",signal,headers:{...auth,"Content-Type":"application/json","Accept":"application/json, text/event-stream"},body:JSON.stringify({jsonrpc:"2.0",id,method:"tools/call",params:{name:tool.name,arguments:args}})});
+   const res=await fetch(tool.name.startsWith("browser_")?browserURL:url,{method:"POST",signal,headers:{...auth,"Content-Type":"application/json","Accept":"application/json, text/event-stream"},body:JSON.stringify({jsonrpc:"2.0",id,method:"tools/call",params:{name:tool.name,arguments:args}})});
    if (!res.ok) throw new Error("Agent request failed ("+res.status+")");
    const msg=await res.json(); if(msg.error)throw new Error(msg.error.message);
    if(msg.result.isError)throw new Error(msg.result.content[0].text);
@@ -249,4 +291,37 @@ export default function(pi) {
 		}
 	}()
 	return launch, nil
+}
+
+// Each route publishes only its own tools while using the Chat's existing dispatch authority.
+func chatToolMCPHandler(name, instructions string, tools []agentTool, binding *openCodeAgentBinding, call func(context.Context, agentTool, json.RawMessage) (*mcp.CallToolResult, error)) http.Handler {
+	server := mcp.NewServer(&mcp.Implementation{Name: name, Version: "1"}, &mcp.ServerOptions{Instructions: instructions})
+	for _, t := range tools {
+		tool := &mcp.Tool{Name: t.Name, Description: t.Description, InputSchema: t.Schema}
+		switch t.Name {
+		case "browser_tabs":
+			tool.Annotations = &mcp.ToolAnnotations{ReadOnlyHint: true}
+		case "read_thread":
+			closedWorld := false
+			tool.Annotations = &mcp.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: &closedWorld}
+		}
+		server.AddTool(tool, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			if binding != nil {
+				if err := binding.claim(ctx, t.Name, req.Params.Arguments); err != nil {
+					return nil, err
+				}
+			}
+			return call(ctx, t, req.Params.Arguments)
+		})
+	}
+	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
+	if binding == nil {
+		return handler
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			binding.reached.Store(true)
+		}
+		handler.ServeHTTP(w, r)
+	})
 }

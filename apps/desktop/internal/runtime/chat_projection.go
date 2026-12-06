@@ -15,6 +15,9 @@ import (
 
 var errChatTurnComplete = errors.New("owned Chat Turn completed")
 
+// Guardian warnings carry only a message, even for approval confirmations.
+const codexGuardianApprovalPrefix = "Automatic approval review approved ("
+
 func (service *ChatService) projectCodex(execution *chatExecution, nativeID string, event codex.Message) error {
 	return service.projectProviderTurn(execution, "codex", nativeID, nativeID, event)
 }
@@ -66,6 +69,13 @@ func (service *ChatService) projectProviderTurn(execution *chatExecution, provid
 			// Keep diagnostic notifications out of the transcript,
 			// including generic warnings that happen to carry a thread ID.
 			return nil
+		case "guardianWarning":
+			var notice struct {
+				Message string `json:"message"`
+			}
+			if json.Unmarshal(event.Params, &notice) == nil && strings.HasPrefix(notice.Message, codexGuardianApprovalPrefix) {
+				return nil
+			}
 		case "hook/started", "hook/completed":
 			var body struct{ Run map[string]any }
 			if err := json.Unmarshal(event.Params, &body); err != nil {
@@ -94,7 +104,10 @@ func (service *ChatService) projectProviderTurn(execution *chatExecution, provid
 			} else {
 				event.Method = "item/completed"
 			}
-		case "item/autoApprovalReview/started", "item/autoApprovalReview/completed", "autoApprovalReview/strictReviewRequired":
+		case "item/autoApprovalReview/started":
+			// Wait for the outcome so a successful review never creates a timeline row.
+			return nil
+		case "item/autoApprovalReview/completed", "autoApprovalReview/strictReviewRequired":
 			var fields map[string]any
 			if err := json.Unmarshal(event.Params, &fields); err != nil {
 				return err
@@ -105,18 +118,16 @@ func (service *ChatService) projectProviderTurn(execution *chatExecution, provid
 			}
 			params.ItemID = "codex-review:" + key
 			fields["type"] = "approvalReview"
+			if event.Method == "autoApprovalReview/strictReviewRequired" {
+				fields["type"] = "strictReview"
+			}
 			review := accountObject(fields["review"])
 			fields["status"] = review["status"]
 			params.Item = fields
-			switch event.Method {
-			case "item/autoApprovalReview/started":
-				event.Method = "item/started"
-			case "autoApprovalReview/strictReviewRequired":
-				fields["type"] = "strictReview"
-				fallthrough
-			default:
-				event.Method = "item/completed"
-			}
+			event.Method = "item/completed"
+		}
+		if isApprovedCodexReview(params.Item) {
+			return nil
 		}
 	}
 	if provider == "codex" {
@@ -692,6 +703,9 @@ func (service *ChatService) projectProviderTurn(execution *chatExecution, provid
 						}
 					}
 				}
+			}
+			if tool := execution.browserSource.tool(provider, params.Item); tool != "" {
+				activity.BrowserTool = tool
 			}
 			activity.Payload = params.Item
 			activity.UpdatedAt = now

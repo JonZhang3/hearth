@@ -5,6 +5,9 @@ import (
 	"encoding/json"
 )
 
+// HearthBrowserMCPServer names the dedicated browser tool integration.
+const HearthBrowserMCPServer = "hearth_browser"
+
 // BrowserAgentRequest carries Hearth's resolved caller identity over its private host channel.
 type BrowserAgentRequest struct {
 	Owner, WorktreeID, ViewID string

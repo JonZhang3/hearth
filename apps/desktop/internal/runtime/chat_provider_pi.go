@@ -50,6 +50,7 @@ func (p *chatProviderTurn) runPi(parent context.Context) (result error) {
 		}
 		p.execution.timing.mark("launch")
 	}
+	p.execution.browserSource = process.launch.browserSource
 	var sessionFile string
 	bindSession := func(file, id string) error {
 		sessionFile = file

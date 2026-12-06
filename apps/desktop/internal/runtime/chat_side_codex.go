@@ -40,7 +40,7 @@ func (service *ChatService) createCodexSideChat(ctx context.Context, parent c.Ch
 		mcp.cleanup()
 		return nil, err
 	}
-	host.markLoaded(forked.Thread.ID, mcp.cleanup, forked.Thread.Path)
+	host.markLoaded(forked.Thread.ID, mcp.cleanup, forked.Thread.Path, mcp.browserSource)
 	host.settle(source.Thread.ID)
 	if err = mcp.verifyCodexThread(ctx, client, forked.Thread.ID, true); err != nil {
 		host.discard(forked.Thread.ID)

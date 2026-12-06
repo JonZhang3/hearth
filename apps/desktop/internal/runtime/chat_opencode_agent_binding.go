@@ -6,37 +6,45 @@ import (
 	"errors"
 	"net/http"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
+
+	c "github.com/JonZhang3/hearth/internal/contracts"
 )
 
 // OpenCode registers MCP endpoints per worktree, and tools/call does not carry
 // its source session. Check the server's running tool records before dispatching
 // a privileged action. An ambiguous or previously consumed call has no authority.
 type openCodeAgentBinding struct {
-	reached  atomic.Bool
-	name     string
-	config   map[string]any
-	mu       sync.Mutex
-	request  openCodeRequest
-	session  string
-	outbound map[string]bool
-	claimed  map[string]bool
+	reached      atomic.Bool
+	name         string
+	config       map[string]any
+	browserTools map[string]bool
+	mu           sync.Mutex
+	request      openCodeRequest
+	session      string
+	outbound     map[string]bool
+	claimed      map[string]bool
 }
 
 const openCodeAgentPrefix = "hearth_agents_"
+const openCodeBrowserPrefix = c.HearthBrowserMCPServer + "_"
 const hexDigits = "0123456789abcdef"
 
 func isOpenCodeAgentEndpoint(name string) bool {
 	id, ok := strings.CutPrefix(name, openCodeAgentPrefix)
+	if !ok {
+		id, ok = strings.CutPrefix(name, openCodeBrowserPrefix)
+	}
 	return ok && len(id) == 32 && strings.Trim(id, hexDigits) == ""
 }
 
 // The command route cannot carry a per-prompt tool mask. Install the rules on
 // the exact session so both prompts and slash commands share the same scope.
-func (b *openCodeAgentBinding) scopeSession(parent context.Context, request openCodeRequest, session string, connected bool, endpoints []string) error {
+func (b *openCodeAgentBinding) scopeSession(parent context.Context, request openCodeRequest, session string, connected bool, endpoints []string, otherOwned ...string) error {
 	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
 	defer cancel()
 	// OpenCode applies session policy after Agent policy. Only deny foreign
@@ -53,7 +61,7 @@ func (b *openCodeAgentBinding) scopeSession(parent context.Context, request open
 		return errors.New("Invalid shared OpenCode endpoint identity")
 	}
 	for _, endpoint := range endpoints {
-		if endpoint != b.name && isOpenCodeAgentEndpoint(endpoint) {
+		if endpoint != b.name && !slices.Contains(otherOwned, endpoint) && isOpenCodeAgentEndpoint(endpoint) {
 			added = append(added, map[string]string{"permission": endpoint + "_*", "pattern": "*", "action": "deny"})
 		}
 	}

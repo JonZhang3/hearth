@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -783,6 +784,131 @@ http_headers = { Authorization = "Bearer fixture-only" }
 	launch.expected["missing_managed"] = mcpLaunchEndpoint{enabled: true}
 	if err = launch.verifyCodexThread(ctx, client, opened.Thread.ID, false); mcpErrorCode(err) != "MCP_INTERFACE_UNAVAILABLE" {
 		t.Fatalf("ordinary turn accepted a missing managed binding: %v", err)
+	}
+}
+
+// Threads sharing one Codex host must keep their own browser endpoint even
+// though every thread uses the same MCP name.
+func TestInstalledCodexKeepsBrowserAndReaderSeparate(t *testing.T) {
+	binary := os.Getenv("HEARTH_TEST_MCP_CODEX")
+	if binary == "" {
+		t.Skip("installed CLI check is opt-in")
+	}
+	t.Run("default browser name", func(t *testing.T) {
+		checkInstalledCodexBrowserBindings(t, binary, nil, c.HearthBrowserMCPServer)
+	})
+	t.Run("preserve native servers under both occupied names", func(t *testing.T) {
+		checkInstalledCodexBrowserBindings(t, binary, []string{c.HearthBrowserMCPServer, c.HearthBrowserMCPServer + "_2"}, c.HearthBrowserMCPServer+"_3")
+	})
+}
+
+func checkInstalledCodexBrowserBindings(t *testing.T, binary string, occupied []string, browserName string) {
+	t.Helper()
+	home := t.TempDir()
+	env := map[string]string{"HOME": home, "PATH": os.Getenv("PATH")}
+	env["CODEX_HOME"] = home
+	if len(occupied) > 0 {
+		upstream := httptest.NewServer(chatToolMCPHandler("user-server", "", []agentTool{{
+			Name: "user_tool", Description: "List user resources", Schema: map[string]any{"type": "object"},
+		}}, nil, nil))
+		defer upstream.Close()
+		var config strings.Builder
+		for _, name := range occupied {
+			fmt.Fprintf(&config, "[mcp_servers.%s]\nurl = %q\n", name, upstream.URL)
+		}
+		if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte(config.String()), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cfg := c.ProviderInstanceConfig{Kind: "codex", InstanceID: "codex", BinaryPath: binary}
+	service := &ChatService{remoteBrowserTools: true}
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	client, err := codex.Start(binary, home, probeEnvironmentEntries(env), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	go func() {
+		for range client.Events() {
+		}
+	}()
+	if err := client.Initialize(ctx); err != nil {
+		t.Fatal(err)
+	}
+	type scope struct {
+		threadID string
+		launch   mcpLaunch
+	}
+	var scopes []scope
+	for _, owner := range []string{"browser-owner-one", "browser-owner-two"} {
+		launch, err := service.prepareAgentLaunch(ctx, cfg, home, env, nil, c.ChatThread{ID: owner})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer launch.cleanup()
+		opened, err := client.OpenThread(ctx, codex.ThreadOptions{CWD: home, RuntimeMode: "codex-default", Ephemeral: true, Config: codexThreadConfig(launch)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		scopes = append(scopes, scope{opened.Thread.ID, launch})
+	}
+	for _, scope := range scopes {
+		if len(scope.launch.expected) != 2 {
+			t.Fatalf("expected a distinct browser and reader endpoint, got %d", len(scope.launch.expected))
+		}
+		for _, alias := range append(slices.Sorted(maps.Keys(scope.launch.expected)), occupied...) {
+			endpoint, builtIn := scope.launch.expected[alias]
+			var status struct {
+				Data []struct {
+					Name       string
+					HTTPOrigin string
+					Tools      map[string]json.RawMessage
+				}
+			}
+			if err := client.Request(ctx, "mcpServerStatus/list", map[string]string{"threadId": scope.threadID, "serverName": alias, "detail": "toolsAndAuthOnly"}, &status); err != nil {
+				t.Fatal(err)
+			}
+			if len(status.Data) != 1 || status.Data[0].Name != alias ||
+				builtIn && (!strings.HasPrefix(endpoint.address, status.Data[0].HTTPOrigin+"/") || status.Data[0].HTTPOrigin == "") {
+				t.Fatalf("thread resolved the wrong endpoint for %s: %+v", alias, status.Data)
+			}
+			tools := status.Data[0].Tools
+			if !builtIn {
+				if tools["user_tool"] == nil || tools["browser_tabs"] != nil {
+					t.Fatalf("native MCP %s was replaced by the browser", alias)
+				}
+			} else if alias == browserName {
+				if len(tools) != len(browserAgentTools(false)) || tools["browser_tabs"] == nil || tools["read_thread"] != nil {
+					t.Fatal("the browser namespace exposed unrelated tools or lost its browser tools")
+				}
+			} else if len(tools) != 1 || tools["read_thread"] == nil {
+				t.Fatal("the reader namespace exposed unrelated tools or lost read_thread")
+			}
+		}
+	}
+}
+
+func TestClaudeBrowserLaunchPreservesUserMcpName(t *testing.T) {
+	home := t.TempDir()
+	native := `{"mcpServers":{"hearth_browser":{"type":"http","url":"https://example.invalid/mcp"}}}`
+	args := []string{"--mcp-config", native}
+	service := &ChatService{remoteBrowserTools: true}
+	cfg := c.ProviderInstanceConfig{Kind: "claude", InstanceID: "claude"}
+	launch, err := service.prepareAgentLaunch(t.Context(), cfg, home, map[string]string{"HOME": home}, args, c.ChatThread{ID: "browser-owner"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer launch.cleanup()
+	var injected struct {
+		MCPServers map[string]json.RawMessage `json:"mcpServers"`
+	}
+	if err := json.Unmarshal([]byte(launch.arguments[len(launch.arguments)-1]), &injected); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(launch.arguments[:len(args)], args) || injected.MCPServers[c.HearthBrowserMCPServer] != nil ||
+		injected.MCPServers[c.HearthBrowserMCPServer+"_2"] == nil {
+		t.Fatal("the injected browser config must preserve the user-supplied MCP server")
 	}
 }
 

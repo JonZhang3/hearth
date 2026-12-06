@@ -223,18 +223,20 @@ type ChatActivity struct {
 	ItemID        string                `json:"itemId,omitempty"`
 	RequestID     string                `json:"requestId,omitempty"`
 	ToolCallID    string                `json:"toolCallId,omitempty"`
-	Ordinal       int                   `json:"ordinal"`
-	Kind          string                `json:"kind"`
-	EventType     string                `json:"eventType"`
-	Status        string                `json:"status"`
-	Title         string                `json:"title"`
-	Detail        string                `json:"detail,omitempty"`
-	Payload       map[string]any        `json:"payload"`
-	Interaction   json.RawMessage       `json:"interaction,omitempty"`
-	AnswerDetails json.RawMessage       `json:"answerDetails,omitempty"`
-	Steps         json.RawMessage       `json:"steps,omitempty"`
-	CreatedAt     string                `json:"createdAt"`
-	UpdatedAt     string                `json:"updatedAt"`
+	// BrowserTool is the unqualified method of a verified Hearth Browser invocation.
+	BrowserTool   string          `json:"browserTool,omitempty"`
+	Ordinal       int             `json:"ordinal"`
+	Kind          string          `json:"kind"`
+	EventType     string          `json:"eventType"`
+	Status        string          `json:"status"`
+	Title         string          `json:"title"`
+	Detail        string          `json:"detail,omitempty"`
+	Payload       map[string]any  `json:"payload"`
+	Interaction   json.RawMessage `json:"interaction,omitempty"`
+	AnswerDetails json.RawMessage `json:"answerDetails,omitempty"`
+	Steps         json.RawMessage `json:"steps,omitempty"`
+	CreatedAt     string          `json:"createdAt"`
+	UpdatedAt     string          `json:"updatedAt"`
 }
 
 // IsTurnDiff marks the durable file summary shared by all Chat providers.
