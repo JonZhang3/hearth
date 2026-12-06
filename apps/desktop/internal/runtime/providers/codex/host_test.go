@@ -3,7 +3,9 @@ package codex
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -167,8 +169,8 @@ func TestHostRoutesSubAgentsToTheirChat(t *testing.T) {
 	quiet(t, other)
 }
 
-// One Chat that stops reading must lose only its own Subscription: the shared
-// app-server and every other Chat keep working.
+// A burst for one Chat must preserve its entire reply and completion without
+// delaying another Chat on the same app-server.
 func TestHostIsolatesAStalledChat(t *testing.T) {
 	transport := newMemoryTransport()
 	host := newHost(transport, time.Minute)
@@ -181,15 +183,26 @@ func TestHostIsolatesAStalledChat(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for range hostSubscriptionSize + 1 {
-		transport.events <- threadEvent("item/agentMessage/delta", "stalled", "")
+	defer stalled.Close()
+	defer healthy.Close()
+	const fragments = 1500
+	for i := range fragments {
+		transport.events <- threadEvent("item/agentMessage/delta", "stalled", fmt.Sprintf(`,"index":%d`, i))
 	}
+	transport.events <- threadEvent("turn/completed", "stalled", `,"turn":{"id":"turn","status":"completed"}`)
 	transport.events <- threadEvent("item/agentMessage/delta", "healthy", "")
 	received(t, healthy, 1)
-	select {
-	case <-stalled.Done():
-	case <-time.After(2 * time.Second):
-		t.Fatal("the stalled Chat kept its Subscription")
+	for i, event := range received(t, stalled, fragments+1) {
+		if i == fragments {
+			if event.Method != "turn/completed" {
+				t.Fatalf("completion lost after the burst: %s", event.Method)
+			}
+			break
+		}
+		want := threadEvent("item/agentMessage/delta", "stalled", fmt.Sprintf(`,"index":%d`, i))
+		if event.Method != want.Method || string(event.Params) != string(want.Params) {
+			t.Fatalf("reply fragment %d out of order: %+v", i, event)
+		}
 	}
 	transport.mu.Lock()
 	closed := transport.closed
@@ -286,5 +299,37 @@ func TestHostKeepsASubAgentWithItsChatAcrossTurns(t *testing.T) {
 	}
 	if answer, answered := transport.response(`"child-approval"`); answered {
 		t.Fatalf("the sub-agent's request was refused: %+v", answer)
+	}
+}
+
+// Sustained output can exhaust one Chat's backlog budget, but it cannot
+// keep allocating memory or end other subscriptions on the same Host.
+func TestHostBoundsAnOverloadedChat(t *testing.T) {
+	transport := newMemoryTransport()
+	host := newHost(transport, time.Minute)
+	defer host.Close()
+	stalled, err := host.Subscribe("stalled")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stalled.Close()
+	healthy, err := host.Subscribe("healthy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer healthy.Close()
+	output := threadEvent("item/commandExecution/outputDelta", "stalled", `,"delta":"`+strings.Repeat("x", 1024*1024)+`"`)
+	for range eventQueueMaxBytes/(1024*1024) + 2 {
+		host.dispatch(output)
+	}
+	if !errors.Is(stalled.Err(), errEventQueueOverflow) {
+		t.Fatalf("overloaded subscription did not report delivery failure: %v", stalled.Err())
+	}
+	host.dispatch(threadEvent("turn/completed", "healthy", `,"turn":{"id":"turn","status":"completed"}`))
+	if event := received(t, healthy, 1)[0]; event.Method != "turn/completed" {
+		t.Fatalf("healthy Chat lost its terminal event: %s", event.Method)
+	}
+	if _, err := stalled.StartTurn(t.Context(), TurnOptions{ThreadID: "stalled"}); !errors.Is(err, errEventQueueOverflow) {
+		t.Fatalf("an overloaded subscription admitted another turn: %v", err)
 	}
 }

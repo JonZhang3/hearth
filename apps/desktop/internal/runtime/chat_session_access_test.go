@@ -948,6 +948,132 @@ func TestClaudeSessionAccessFindsOtherWriters(t *testing.T) {
 	}
 }
 
+// A burst from Codex, including events before the start acknowledgement, must
+// be visible while the Turn is running and durable in full when it completes.
+func TestCodexBurstProjectsCompleteReply(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the stand-in app-server uses a POSIX shell")
+	}
+	const fragments = 1500
+	dir := t.TempDir()
+	path := filepath.Join(dir, "codex")
+	fixture := fmt.Sprintf(`#!/bin/sh
+while IFS= read -r line; do
+	case "$line" in
+		*'"method":"turn/start"'*)
+			i=0
+			while [ "$i" -lt %d ]; do
+				printf '%%s\n' '{"method":"item/agentMessage/delta","params":{"threadId":"native","turnId":"turn","itemId":"reply","delta":"x"}}'
+				i=$((i + 1))
+			done
+			id=${line#*'"id":'}
+			id=${id%%%%,*}
+			printf '{"id":%%s,"result":{"turn":{"id":"turn","status":"inProgress"}}}\n' "$id";;
+		*'"method":"fixture/finish"'*)
+			printf '%%s\n' '{"method":"item/agentMessage/delta","params":{"threadId":"native","turnId":"turn","itemId":"reply","delta":" end"}}'
+			printf '%%s\n' '{"method":"turn/completed","params":{"threadId":"native","turn":{"id":"turn","status":"completed"}}}'
+			exit 0;;
+	esac
+done
+`, fragments)
+	if err := os.WriteFile(path, []byte(fixture), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	client, err := codex.Start(path, dir, os.Environ(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	host := codex.NewHost(client)
+	defer host.Close()
+	subscription, err := host.Subscribe("native")
+	if err != nil {
+		t.Fatal(err)
+	}
+	session := codex.NewHostSession(subscription)
+	defer session.Close()
+
+	storage, _ := sqliteFixture(t)
+	seedSQLiteWorktrees(t, storage, "worktree")
+	seedSQLiteThread(t, storage, "worktree", "stream", map[string]any{
+		"status": "running", "activeTurnId": "turn",
+		"latestTurn": &c.ChatLatestTurn{TurnID: "turn", State: "running", RequestedAt: chatNow()},
+	})
+	before, err := storage.ReadChatSnapshot("stream", 25, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bus, err := NewRuntimeEventBus("codex-burst")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer bus.Close()
+	service := &ChatService{storage: storage, events: bus}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	started, err := session.Start(ctx, codex.TurnOptions{
+		RuntimeMode: "codex-default",
+		Input:       []codex.TurnInput{{Type: "text", Text: "stream a reply"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	execution := &chatExecution{logicalTurn: "turn", nativeTurnID: started.Turn.ID, input: c.ChatSendInput{ThreadID: "stream"}}
+	projected := make(chan error, 1)
+	go func() {
+		defer close(projected)
+		projected <- projectCodexStream(session.Events(), func(event codex.Message) error {
+			return service.projectCodex(execution, "native", event)
+		})
+	}()
+	defer func() {
+		session.Close()
+		<-projected
+	}()
+
+	text := strings.Repeat("x", fragments)
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+waitForStreaming:
+	for {
+		select {
+		case err := <-projected:
+			t.Fatalf("the reply ended before Codex completed it: %v", err)
+		case <-ctx.Done():
+			t.Fatalf("buffered text did not reach the running Chat: %v", ctx.Err())
+		case <-ticker.C:
+			snapshot, err := storage.ReadChatSnapshot("stream", 25, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if snapshot.Thread.Status == "running" && len(snapshot.Messages) == 1 && snapshot.Messages[0].Content == text {
+				if writes := snapshot.SnapshotSequence - before.SnapshotSequence; writes >= fragments/2 {
+					t.Fatalf("the burst caused %d durable updates for %d fragments", writes, fragments)
+				}
+				break waitForStreaming
+			}
+		}
+	}
+	if err := client.Notify(ctx, "fixture/finish", nil); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-projected:
+		if !errors.Is(err, errChatTurnComplete) {
+			t.Fatalf("the completion did not reach the Chat: %v", err)
+		}
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	snapshot, err := storage.ReadChatSnapshot("stream", 25, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snapshot.Thread.LatestTurn == nil || snapshot.Thread.LatestTurn.State != "done" ||
+		len(snapshot.Messages) != 1 || snapshot.Messages[0].Content != text+" end" || snapshot.Messages[0].Status != "done" {
+		t.Fatal("the completed Chat did not retain the entire streamed reply")
+	}
+}
+
 // A changed sign-in must reach new Turns, but must not cut off a Turn still
 // running on the app-server it retires: new work waits for it, then gets a
 // fresh app-server. What Codex writes itself, such as trusting a new Worktree

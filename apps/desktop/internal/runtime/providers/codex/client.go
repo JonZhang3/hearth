@@ -38,12 +38,12 @@ type answer struct {
 }
 
 // Client owns one app-server. Events include notifications and server requests;
-// overflowing the event buffer fails the transport rather than losing approvals.
+// the event queue preserves their order independently of RPC replies.
 // Production turns must wait for process-tree ownership and lifecycle integration.
 type Client struct {
 	pid            int
 	input          io.WriteCloser
-	events         chan Message
+	events         *eventQueue
 	done           chan struct{}
 	stopped        chan struct{}
 	gate           chan struct{}
@@ -88,7 +88,7 @@ func Start(binary, cwd string, environment []string, overrides []string) (*Clien
 		return nil, err
 	}
 	_ = writer.Close()
-	c := &Client{pid: cmd.Process.Pid, input: input, events: make(chan Message, 256), done: make(chan struct{}), stopped: make(chan struct{}), gate: make(chan struct{}, 1), pending: make(map[string]chan answer), serverRequests: make(map[string]bool)}
+	c := &Client{pid: cmd.Process.Pid, input: input, events: newEventQueue(), done: make(chan struct{}), stopped: make(chan struct{}), gate: make(chan struct{}, 1), pending: make(map[string]chan answer), serverRequests: make(map[string]bool)}
 	c.gate <- struct{}{}
 	cleanupDone := make(chan struct{})
 	exited := make(chan struct{})
@@ -103,7 +103,7 @@ func Start(binary, cwd string, environment []string, overrides []string) (*Clien
 	readDone := make(chan struct{})
 	go func() {
 		defer close(readDone)
-		defer close(c.events)
+		defer c.events.finish()
 		defer func() { _ = output.Close() }()
 		if err := c.read(output); err != nil {
 			c.fail(err)
@@ -124,8 +124,15 @@ func Start(binary, cwd string, environment []string, overrides []string) (*Clien
 	}()
 	return c, nil
 }
-func (c *Client) Events() <-chan Message { return c.events }
+func (c *Client) Events() <-chan Message { return c.events.events }
 func (c *Client) Done() <-chan struct{}  { return c.done }
+
+// Err reports why the Client's transport ended.
+func (c *Client) Err() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.failure
+}
 func (c *Client) fail(err error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -167,11 +174,12 @@ func (c *Client) read(input io.Reader) error {
 				}
 			}
 			select {
-			case c.events <- message:
 			case <-c.stopped:
 				return nil
 			default:
-				return errors.New("Codex event consumer is not keeping up")
+			}
+			if err := c.events.push(message); err != nil {
+				return err
 			}
 			continue
 		}
@@ -310,7 +318,14 @@ func (c *Client) PID() int { return c.pid }
 
 func (c *Client) Close() {
 	c.closeOnce.Do(func() {
-		c.fail(errors.New("Codex client closed"))
-		<-c.done
+		c.events.discard()
+		c.retire(errors.New("Codex client closed"))
 	})
+}
+
+// retire stops a process with uncertain execution while preserving events
+// already read from it. The owner can discard them when it closes the Client.
+func (c *Client) retire(err error) {
+	c.fail(err)
+	<-c.done
 }

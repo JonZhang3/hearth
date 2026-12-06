@@ -287,13 +287,14 @@ func (c *Client) StartTurn(ctx context.Context, options TurnOptions) (TurnResult
 		// on the same session could otherwise duplicate an untracked action.
 		var rejected *RPCError
 		if !errors.As(err, &rejected) {
-			c.Close()
+			c.retire(err)
 		}
 		return result, err
 	}
 	if result.Turn.ID == "" {
-		c.Close()
-		return TurnResult{}, errors.New("Codex returned no turn identity")
+		err := errors.New("Codex returned no turn identity")
+		c.retire(err)
+		return TurnResult{}, err
 	}
 	return result, nil
 }

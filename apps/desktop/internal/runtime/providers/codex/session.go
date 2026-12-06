@@ -23,7 +23,7 @@ type Session struct {
 	mu        sync.Mutex
 	active    *submission
 	failure   error
-	events    chan Message
+	events    *eventQueue
 	done      chan struct{}
 }
 
@@ -56,7 +56,7 @@ func newSession(client sessionTransport, threadID string) *Session {
 }
 
 func startSession(client sessionTransport, threadID string, subAgents bool) *Session {
-	s := &Session{client: client, threadID: threadID, subAgents: subAgents, events: make(chan Message, 256), done: make(chan struct{})}
+	s := &Session{client: client, threadID: threadID, subAgents: subAgents, events: newEventQueue(), done: make(chan struct{})}
 	go s.pump()
 	return s
 }
@@ -64,7 +64,7 @@ func startSession(client sessionTransport, threadID string, subAgents bool) *Ses
 // ThreadID identifies the provider thread that owns this live session.
 func (s *Session) ThreadID() string { return s.threadID }
 
-func (s *Session) Events() <-chan Message { return s.events }
+func (s *Session) Events() <-chan Message { return s.events.events }
 func (s *Session) Done() <-chan struct{}  { return s.done }
 func (s *Session) Err() error             { s.mu.Lock(); defer s.mu.Unlock(); return s.failure }
 
@@ -74,7 +74,7 @@ func terminalStatus(status string) bool {
 
 func (s *Session) pump() {
 	defer close(s.done)
-	defer close(s.events)
+	defer s.events.finish()
 	for message := range s.client.Events() {
 		if len(message.ID) > 0 && message.Method != "" {
 			switch message.Method {
@@ -96,15 +96,34 @@ func (s *Session) pump() {
 			s.client.Close()
 			return
 		}
-		select {
-		case s.events <- message:
-		default:
-			s.fail(errors.New("Codex session event consumer is not keeping up"))
-			s.client.Close()
+		if err := s.events.push(message); err != nil {
+			if err != errEventQueueClosed {
+				s.fail(err)
+				if subscription, ok := s.client.(*Subscription); ok {
+					// Stop intake and decline requests this Session never
+					// forwarded, so the shared Host can keep serving Chats.
+					subscription.Drain()
+					subscription.host.refuse(message)
+					for unread := range subscription.Events() {
+						subscription.host.refuse(unread)
+					}
+				} else {
+					s.client.Close()
+				}
+			}
 			return
 		}
 	}
-	s.fail(errors.New("Codex session transport closed"))
+	s.fail(eventTransportError(s.client))
+}
+
+func eventTransportError(transport any) error {
+	if source, ok := transport.(interface{ Err() error }); ok {
+		if err := source.Err(); err != nil {
+			return err
+		}
+	}
+	return errors.New("Codex session transport closed")
 }
 func (s *Session) fail(err error) {
 	s.mu.Lock()
@@ -279,6 +298,7 @@ func (s *Session) Stop(ctx context.Context) error {
 }
 
 func (s *Session) Close() {
+	s.events.discard()
 	s.fail(errors.New("Codex session closed"))
 	s.client.Close()
 	<-s.done

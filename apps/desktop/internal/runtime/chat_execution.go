@@ -630,69 +630,40 @@ func (service *ChatService) runTurn(ctx context.Context, execution *chatExecutio
 	execution.mu.Lock()
 	execution.client = client
 	execution.mu.Unlock()
-	abort := context.AfterFunc(ctx, session.Close)
+	abort := context.AfterFunc(ctx, subscription.Drain)
 	defer abort()
-	// Keep draining the subscription while Start resolves. Only its acknowledgment
-	// identifies which root turn's notifications belong to this submission.
+	// The Session keeps accepting events while Start resolves. Project them
+	// only after its acknowledgement identifies the root Turn.
 	ready := make(chan struct{})
 	release := sync.OnceFunc(func() { close(ready) })
 	projected := make(chan error, 1)
 	go func() {
 		defer close(projected)
-		events := session.Events()
-		intake := events
-		var pending []codex.Message
-	waitStart:
-		for {
-			select {
-			case <-ready:
-				break waitStart
-			case event, ok := <-intake:
-				if !ok {
-					projected <- session.Err()
-					return
-				}
-				pending = append(pending, event)
-				if len(pending) >= cap(events) {
-					intake = nil
-				}
-			}
-		}
+		<-ready
 		if execution.nativeTurnID == "" {
 			return
 		}
-		project := func(event codex.Message) bool {
+		err := projectCodexStream(session.Events(), func(event codex.Message) error {
 			if event.Method == "account/rateLimits/updated" {
 				service.usage.ingestCodexLimits(usageConfig, usageAccount, event.Params)
 			}
 			if event.Method == "item/tool/call" {
 				go service.answerCodexToolCall(ctx, session, thread.ID, event)
-				return true
+				return nil
 			}
-			if err := service.projectCodex(execution, opened.Thread.ID, event); err != nil {
-				projected <- err
-				if !errors.Is(err, errChatTurnComplete) {
-					session.Close()
-				}
-				return false
-			}
-			return true
+			return service.projectCodex(execution, opened.Thread.ID, event)
+		})
+		if err == nil {
+			err = session.Err()
 		}
-		for _, event := range pending {
-			if !project(event) {
-				return
-			}
+		projected <- err
+		if !errors.Is(err, errChatTurnComplete) {
+			session.Close()
 		}
-		for event := range events {
-			if !project(event) {
-				return
-			}
-		}
-		projected <- session.Err()
 	}()
 	stopProjection := func() {
 		release()
-		session.Close()
+		subscription.Drain()
 		for range projected {
 		}
 	}
