@@ -2378,6 +2378,7 @@
   "toolDetails.url": "URL",
   "toolDetails.waitingForWebDetails": "操作の詳細を待っています…",
   "userErrors.archiveBusy": "この会話には実行中のタスクがあります。タスクを完了してからアーカイブしてください。",
+  "userErrors.archiveSessionOccupied": "別の Codex クライアントがこの会話を使用しています。そのクライアントを終了してから、もう一度お試しください。",
   "userErrors.attachment": "添付ファイルを追加できませんでした。ファイルにアクセスできるか確認してから、もう一度お試しください。",
   "userErrors.attachmentUnavailable": "チャットの添付ファイルを読み込めません。添付を削除して、もう一度追加してください。",
   "userErrors.auth": "認証に失敗しました。設定でログイン状態や認証情報を確認してください。",

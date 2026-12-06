@@ -2378,6 +2378,7 @@
   "toolDetails.url": "网址",
   "toolDetails.waitingForWebDetails": "等待操作详情…",
   "userErrors.archiveBusy": "此对话仍有任务未结束，请完成当前任务后再归档。",
+  "userErrors.archiveSessionOccupied": "此对话仍被另一个 Codex 客户端占用。请退出该客户端后重试。",
   "userErrors.attachment": "未能添加附件，请确认文件仍可访问后重试。",
   "userErrors.attachmentUnavailable": "有一个聊天附件无法读取。请移除该附件后重新添加。",
   "userErrors.auth": "身份验证未通过，请在设置中检查登录状态或凭据。",

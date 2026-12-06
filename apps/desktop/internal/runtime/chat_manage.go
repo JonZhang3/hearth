@@ -527,6 +527,9 @@ func (s *ChatService) syncChatArchive(ctx context.Context, id string, archived b
 		// thread; Codex would reject the request because no matching rollout exists.
 	} else {
 		err = s.codexThreadCall(call, *cfg, native, env, method)
+		if chatWriterConflict(err) {
+			err = sshPromptError("CHAT_ARCHIVE_SESSION_OCCUPIED", "Another Codex client is still using this conversation. Quit that client and try again.")
+		}
 	}
 	if err != nil {
 		return errors.Join(err, write(nil))

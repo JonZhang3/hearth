@@ -7106,6 +7106,9 @@ func (t Translator) ToolDetailsWaitingForWebDetails() string {
 func (t Translator) UserErrorsArchiveBusy() string {
 	return catalog.Format(t.Locale, "userErrors.archiveBusy", map[string]any{})
 }
+func (t Translator) UserErrorsArchiveSessionOccupied() string {
+	return catalog.Format(t.Locale, "userErrors.archiveSessionOccupied", map[string]any{})
+}
 func (t Translator) UserErrorsAttachment() string {
 	return catalog.Format(t.Locale, "userErrors.attachment", map[string]any{})
 }

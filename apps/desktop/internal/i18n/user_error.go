@@ -61,6 +61,7 @@ var userErrorRules = []userErrorRule{
 	{regexp.MustCompile(`\bCHAT_IMAGE_TYPE\b`), "userErrors.imageType"},
 	{regexp.MustCompile(`\bCHAT_FILE_SIZE\b`), "userErrors.fileSize"},
 	{regexp.MustCompile(`\bCHAT_ARCHIVE_BUSY\b`), "userErrors.archiveBusy"},
+	{regexp.MustCompile(`\bCHAT_ARCHIVE_SESSION_OCCUPIED\b`), "userErrors.archiveSessionOccupied"},
 	{regexp.MustCompile(`\bSSH_HOST_KEY_REJECTED\b`), "userErrors.hostKey"},
 	{regexp.MustCompile(`\b(?:SSH_AUTHENTICATION_CANCELED|SSH_PASSWORDLESS_CANCELED|REMOTE_REQUEST_CANCELED|CHAT_SUBMISSION_CANCELLED)\b`), "userErrors.cancelled"},
 	{regexp.MustCompile(`(?i)\b(?:SSH_AUTHENTICATION_[A-Z_]+|AUTHENTICATION_FAILED|UNAUTHORIZED)\b|invalid[_ ]api[_ ]key|authentication failed|HTTP\s+401\b`), "userErrors.auth"},

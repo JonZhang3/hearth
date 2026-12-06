@@ -192,6 +192,11 @@ while IFS= read -r line; do
 		*'"method":"initialize"'*) value='{}';;
 		*'"method":"thread/list"'*) value=$(/bin/cat "$CODEX_HOME/list.json");;
 		*'"method":"thread/read"'*) value=$(/bin/cat "$CODEX_HOME/thread.json");;
+		*'"method":"thread/archive"'*'"threadId":"native-owned"'*)
+			id=${line#*'"id":'}
+			id=${id%%,*}
+			printf '{"id":%s,"error":{"code":-32600,"message":"thread native-owned already has an active writer"}}\n' "$id"
+			continue;;
 		*'"method":"thread/resume"'*'"threadId":"native-owned"'*) endpoint=${line#*'"url":"http://'}; origin=http://${endpoint%%/*}; value='{"thread":{"id":"native-owned"}}'; printf owned > "$CODEX_HOME/resumed";;
 		*'"method":"mcpServerStatus/list"'*) name=${line#*'"serverName":"'}; name=${name%%'"'*}; value='{"data":[{"name":"'$name'","httpOrigin":"'$origin'","runtimeStatus":"ready"}]}';;
 		*'"method":"turn/start"'*'"threadId":"native-owned"'*) value='{"turn":{"id":"continued-turn"}}';;
@@ -948,9 +953,22 @@ done
 	if view, err := db.GetWorktreeSession(id); err != nil || view == nil {
 		t.Fatalf("navigation removed the restored Chat's view: %v", err)
 	}
+
+	// An idle Chat can still be open in another Codex client. Report that
+	// blocker to the desktop and leave the Chat available for a retry.
+	_, err = service.Manage(ctx, c.ChatManageInput{ThreadID: id, Action: "archive"})
+	var occupied *c.RuntimeError
+	if !errors.As(err, &occupied) || occupied.Code != "CHAT_ARCHIVE_SESSION_OCCUPIED" {
+		t.Fatalf("expected the archive to report another Codex writer, got %v", err)
+	}
+	activeSnapshot, err := db.ReadChatSnapshot(id, 1, nil)
+	if err != nil || activeSnapshot.Thread.ArchivedAt != nil {
+		t.Fatalf("failed archive removed the active Chat: %+v, %v", activeSnapshot, err)
+	}
+
 	// Another Codex client then deleted the conversation. Codex rejects
-	// thread/archive for a missing rollout (and the fixture never answers it),
-	// so Hearth must still archive it locally instead of leaving it stuck.
+	// thread/archive for a missing rollout, so Hearth must still archive it
+	// locally instead of leaving it stuck.
 	if err := os.Remove(activePath); err != nil {
 		t.Fatal(err)
 	}

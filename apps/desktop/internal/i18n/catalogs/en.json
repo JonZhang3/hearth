@@ -2378,6 +2378,7 @@
   "toolDetails.url": "URL",
   "toolDetails.waitingForWebDetails": "Waiting for details…",
   "userErrors.archiveBusy": "This conversation still has an active task. Finish the task before archiving.",
+  "userErrors.archiveSessionOccupied": "Another Codex client is still using this conversation. Quit that client and try again.",
   "userErrors.attachment": "Could not add the attachment. Check that the file is still available and try again.",
   "userErrors.attachmentUnavailable": "A Chat attachment is unavailable. Remove it and attach the file again.",
   "userErrors.auth": "Authentication failed. Check your sign-in status or credentials in Settings.",
