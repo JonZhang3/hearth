@@ -77,6 +77,7 @@ type Page struct {
 	Surface          n.NativeWebView
 	content          func(*n.Context) n.Element
 	send             func(Command, string, float64)
+	hasPointer       func() bool
 	close            func()
 	RestoreHostFocus func()
 }
@@ -91,6 +92,9 @@ func (p *Page) View(ctx *n.Context) n.Element {
 
 func (p *Page) Send(cmd Command, value string, number float64) { p.send(cmd, value, number) }
 func (p *Page) Close()                                         { p.close() }
+
+// HasAutomationPointer reports whether this surface has a visible position to continue from.
+func (p *Page) HasAutomationPointer() bool { return p.hasPointer != nil && p.hasPointer() }
 
 // ViewportMetrics defines the page's layout size and the scale of its preview.
 // Zero dimensions restore the size of the embedded browser view.

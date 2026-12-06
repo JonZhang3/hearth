@@ -213,7 +213,7 @@ func (d *desktop) browserAgentDownload(ctx context.Context, lease *browserAgentL
 		return c.BrowserAgentResult{}, err
 	}
 	if ref != 0 {
-		if err := d.browserAgentClickRef(ctx, lease, world, epoch, ref); err != nil {
+		if _, err := d.browserAgentClickRef(ctx, lease, world, epoch, ref, nil); err != nil {
 			return c.BrowserAgentResult{}, err
 		}
 	}

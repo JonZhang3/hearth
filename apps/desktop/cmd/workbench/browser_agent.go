@@ -434,29 +434,7 @@ func (d *desktop) executeBrowserAgent(ctx context.Context, lease *browserAgentLe
 		}, &conditionAlreadyMet)
 	}
 
-	dispatched := true
-	if tool == "browser_type" || tool == "browser_click" {
-		if err := d.browserEvaluate(ctx, lease, world, epoch, "target", map[string]any{
-			"ref": ref, "type": tool == "browser_type", "action": true,
-		}, &rect); err != nil {
-			return result, err
-		}
-		x, y := rect.X+rect.W/2, rect.Y+rect.H/2
-		if tool == "browser_type" {
-			var focused bool
-			if err := d.browserEvaluate(ctx, lease, world, epoch, "focus", ref, &focused); err != nil || !focused {
-				return result, errors.New("The target no longer has page input focus")
-			}
-			err = d.browserCDP(ctx, lease, epoch, "Input.insertText", map[string]any{"text": args.Text}, nil)
-		} else {
-			err = d.browserCDP(ctx, lease, epoch, "Hearth.click", map[string]any{"x": x, "y": y}, nil)
-		}
-		if err == nil {
-			d.drawBrowserAgentAction(ctx, lease, x, y, rect.W, rect.H, tool == "browser_type")
-		}
-	} else {
-		dispatched, err = d.browserAgentInteract(ctx, lease, world, epoch, tool, args, ref)
-	}
+	dispatched, err := d.browserAgentInteract(ctx, lease, world, epoch, tool, args, ref)
 	if err != nil {
 		if errors.Is(err, errBrowserActionDialogOpened) {
 			return browserJSONResult(map[string]any{
@@ -627,15 +605,19 @@ func (d *desktop) waitBrowserAgentGuest(ctx context.Context, lease *browserAgent
 
 func (d *desktop) browserCDP(ctx context.Context, lease *browserAgentLease, epoch int, method string, params any, result any) error {
 	return d.pageCDP(ctx, epoch, method, params, result, func() (*browserPage, error) {
-		page := d.browser.pages[lease.key]
-		if d.browser.agents[lease.id] != lease || page == nil || page.page == nil || int(page.generation) != lease.generation || d.browser.closingTabs[lease.key] {
-			return nil, errors.New("Browser page is unavailable")
-		}
-		if epoch != 0 && epoch != lease.epoch {
-			return nil, errors.New("Browser page changed. Observe it again before retrying")
-		}
-		return page, nil
+		return d.browserAgentPage(lease, epoch)
 	})
+}
+
+func (d *desktop) browserAgentPage(lease *browserAgentLease, epoch int) (*browserPage, error) {
+	page := d.browser.pages[lease.key]
+	if d.browser.agents[lease.id] != lease || page == nil || page.page == nil || int(page.generation) != lease.generation || d.browser.closingTabs[lease.key] {
+		return nil, errors.New("Browser page is unavailable")
+	}
+	if epoch != 0 && epoch != lease.epoch {
+		return nil, errors.New("Browser page changed. Observe it again before retrying")
+	}
+	return page, nil
 }
 
 // pageCDP admits each command on the UI thread so a retired document or lease
@@ -893,25 +875,6 @@ func browserJSONResult(value any) c.BrowserAgentResult {
 	return c.BrowserAgentResult{Text: string(text)}
 }
 
-func (d *desktop) drawBrowserAgentAction(ctx context.Context, lease *browserAgentLease, x, y, w, h float64, typing bool) {
-	_, _ = browserOnMain(ctx, func() (bool, error) {
-		page := d.browser.pages[lease.key]
-		if page == nil || !d.browserActive(lease.key) || page.page == nil || d.browser.agents[lease.id] != lease {
-			return false, nil
-		}
-		zoom := page.tab.Zoom
-		if metrics := page.browserDeviceRenderMetrics(); metrics.Scale > 0 {
-			zoom *= metrics.Scale
-		}
-		color := d.theme.Tokens.Color("primary")
-		value, _ := json.Marshal(map[string]any{"x": x * zoom, "y": y * zoom, "w": w * zoom, "h": h * zoom,
-			"typing": typing, "reduceMotion": mygo.Theme.Preferences().ReduceMotion,
-			"r": color.R, "g": color.G, "b": color.B})
-		page.page.Send(b.AutomationMarker, string(value), 0)
-		return true, nil
-	})
-}
-
 // Manual navigation invalidates operations queued for the previous document.
 func (d *desktop) invalidateBrowserAgentDocument(page *browserPage) {
 	if lease := d.browser.agents[page.agentOwner]; lease != nil {
@@ -920,7 +883,7 @@ func (d *desktop) invalidateBrowserAgentDocument(page *browserPage) {
 		if page.page != nil {
 			lease.epoch++
 			page.page.Send(b.AutomationEpoch, "", float64(lease.epoch))
-			page.page.Send(b.AutomationMarker, "", 0)
+			page.clearBrowserPointer()
 		}
 	}
 }
@@ -960,7 +923,7 @@ func (d *desktop) detachBrowserAgent(page *browserPage) {
 		}
 		page.page.Send(b.AutomationEpoch, "", 0)
 		page.page.Send(b.BackgroundSurface, "0 0", 0)
-		page.page.Send(b.AutomationMarker, "", 0)
+		page.clearBrowserPointer()
 	}
 	d.releasePageForward(page)
 }

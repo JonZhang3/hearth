@@ -60,7 +60,7 @@ func verifyBrowserAgentWindow() error {
 	mux.HandleFunc("/target", func(w http.ResponseWriter, _ *http.Request) {
 		fmt.Fprint(w, `<!doctype html><title>Target page</title><body style="background:#238a58">
 <label>Query <input value="old" onkeydown="if(event.key==='Enter') document.querySelector('output').textContent=this.value"></label>
-<output></output><label>Remember <input type="checkbox"></label>
+<output></output><label>Remember <input type="checkbox" onclick="document.querySelector('#remember-count').textContent='Remember clicks: '+(Number(this.dataset.clicks||0)+1);this.dataset.clicks=Number(this.dataset.clicks||0)+1"></label><p id="remember-count"></p>
 <label>Choice <select aria-label="Choice" oninput="document.querySelector('#choice').textContent=this.value"><option value="a">First</option><option value="b">Second</option></select></label><p id="choice"></p>
 <iframe title="Embedded form" srcdoc='<input placeholder="Frame field" oninput="document.querySelector(&apos;output&apos;).textContent=this.value"><output></output>'></iframe>
 <iframe title="Clipped frame" style="position:fixed;top:calc(100vh - 100px);right:0;border:0;width:100px;height:200px" srcdoc='<style>body{margin:0;overflow:hidden}button,div{position:absolute;top:0;left:0;width:100px}button{height:200px}div{height:75px;background:red}</style><button>Clipped target</button><div></div>'></iframe>
@@ -76,7 +76,7 @@ func verifyBrowserAgentWindow() error {
 <p><a href="/front">Leave target page</a></p>`)
 	})
 	mux.HandleFunc("/front", func(w http.ResponseWriter, _ *http.Request) {
-		fmt.Fprint(w, `<!doctype html><title>Front page</title><h1>Keep this tab in front</h1>`)
+		fmt.Fprint(w, `<!doctype html><title>Front page</title><h1>Keep this tab in front</h1><button id="guarded" onclick="document.querySelector('#guarded-count').textContent='Unexpected click'">Guarded target</button><label><input id="guarded-check" type="checkbox" onclick="document.querySelector('#guarded-count').textContent='Unexpected click'">Guarded checkbox</label><p id="guarded-count"></p>`)
 	})
 	mux.HandleFunc("/storage", func(w http.ResponseWriter, _ *http.Request) {
 		fmt.Fprint(w, `<!doctype html><title>Profile verification</title>`)
@@ -173,11 +173,12 @@ func verifyBrowserAgentWindow() error {
 		d.window.Show()
 		go func() {
 			result := checkBrowserClearDataBeforeStartup(ctx, d.window, filepath.Join(root, "cold-browser"))
-			if result == nil {
-				result = checkBrowserAgentWindow(ctx, d, model.Session.WorktreeID, model.Session.ViewID, root, site.URL)
-			}
-			if result == nil {
-				result = checkBrowserCookiePolicies(ctx, d, model.Session, site.URL+"/storage")
+			if result != nil {
+				result = fmt.Errorf("clear data before startup: %w", result)
+			} else if result = checkBrowserAgentWindow(ctx, d, model.Session.WorktreeID, model.Session.ViewID, root, site.URL); result != nil {
+				result = fmt.Errorf("Browser Agent window: %w", result)
+			} else if result = checkBrowserCookiePolicies(ctx, d, model.Session, site.URL+"/storage"); result != nil {
+				result = fmt.Errorf("cookie policies: %w", result)
 			}
 			mygo.RunOnMain(func() {
 				finished = true
@@ -352,6 +353,9 @@ func checkBrowserAgentWindow(ctx context.Context, d *desktop, worktree, view, ro
 			return errors.New("same-origin iframe was missing from the tab snapshot")
 		}
 	}
+	if err := checkBrowserClickRevalidation(ctx, d, worktree, call); err != nil {
+		return err
+	}
 	commands := []struct {
 		tool string
 		args map[string]any
@@ -375,7 +379,7 @@ func checkBrowserAgentWindow(ctx context.Context, d *desktop, worktree, view, ro
 	if err != nil {
 		return err
 	}
-	for _, expected := range []string{"local query", "framed", "fixture scrolled", `"checked":"true"`, `"value":"b"`} {
+	for _, expected := range []string{"local query", "framed", "fixture scrolled", "Remember clicks: 1", `"checked":"true"`, `"value":"b"`} {
 		if !strings.Contains(waited.Text, expected) {
 			return fmt.Errorf("missing page state %q in %s", expected, waited.Text)
 		}
@@ -519,13 +523,23 @@ func checkBrowserAgentWindow(ctx context.Context, d *desktop, worktree, view, ro
 	}
 	diagnosticWait, cancel := context.WithTimeout(ctx, 6*time.Second)
 	defer cancel()
+	var diagnostics string
 	if err := browserPoll(diagnosticWait, func() bool {
 		report, err := call("browser_inspect", map[string]any{"tab_id": "target"})
+		diagnostics = report.Text
 		return err == nil && strings.Contains(report.Text, "hearth fixture console") &&
-			strings.Contains(report.Text, "hearth fixture error") && strings.Contains(report.Text, `"status":404`) &&
-			strings.Contains(report.Text, `"layout_width":480`) && strings.Contains(report.Text, `"layout_height":700`)
+			strings.Contains(report.Text, "hearth fixture error") && strings.Contains(report.Text, `"status":404`)
 	}); err != nil {
-		return errors.New("the target tab did not report its console, page error and failed request")
+		return fmt.Errorf("the target tab did not report its console, page error and failed request: %s", diagnostics)
+	}
+	var layout struct {
+		Width  int `json:"layout_width"`
+		Height int `json:"layout_height"`
+	}
+	// CEF can round the emulated size by one CSS pixel at fractional scale.
+	if err := json.Unmarshal([]byte(diagnostics), &layout); err != nil ||
+		layout.Width < 479 || layout.Width > 481 || layout.Height < 699 || layout.Height > 701 {
+		return fmt.Errorf("the target tab did not use its requested 480×700 viewport: %s", diagnostics)
 	}
 	if _, err := call("browser_inspect", map[string]any{"tab_id": "target", "action": "reset_viewport"}); err != nil {
 		return err
@@ -607,6 +621,89 @@ func checkBrowserAgentWindow(ctx context.Context, d *desktop, worktree, view, ro
 	}
 	if _, err := call("browser_click", map[string]any{"ref": reloaded["Keep this tab in front"]}); err == nil {
 		return errors.New("a ref survived closing its tab")
+	}
+	return nil
+}
+
+// A page change after preparing a click must not activate the wrong control.
+func checkBrowserClickRevalidation(ctx context.Context, d *desktop, worktree string,
+	call func(string, map[string]any) (c.BrowserAgentResult, error)) error {
+	key := browserKey{worktree, "front"}
+	observed, err := call("browser_snapshot", map[string]any{"tab_id": key.tab})
+	if err != nil {
+		return err
+	}
+	var snapshot struct {
+		Items []struct{ Text, Ref string }
+	}
+	if err := json.Unmarshal([]byte(observed.Text), &snapshot); err != nil {
+		return err
+	}
+	refs := make(map[string]string)
+	for _, item := range snapshot.Items {
+		refs[item.Text] = item.Ref
+	}
+	if refs["Guarded target"] == "" || refs["Guarded checkbox"] == "" {
+		return errors.New("the guarded controls were missing from the snapshot")
+	}
+	if _, err := browserOnMain(ctx, func() (bool, error) {
+		page := d.browser.pages[key]
+		if page == nil || !page.visible || !d.browserActive(key) {
+			return false, errors.New("the guarded controls' tab was not presented")
+		}
+		return true, nil
+	}); err != nil {
+		return err
+	}
+
+	mutate := func(expression string) {
+		d.browser.beforeAgentClickRecheck = func(ctx context.Context, lease *browserAgentLease) error {
+			var result struct {
+				Result struct{ Value bool }
+			}
+			if err := d.browserCDP(ctx, lease, 0, "Runtime.evaluate", map[string]any{
+				"expression": expression, "returnByValue": true,
+			}, &result); err != nil {
+				return err
+			}
+			if !result.Result.Value {
+				return errors.New("the page mutation did not run before click revalidation")
+			}
+			return nil
+		}
+	}
+	defer func() { d.browser.beforeAgentClickRecheck = nil }()
+	mutate(`
+(() => {
+  const target = document.querySelector('#guarded');
+  const box = target.getBoundingClientRect();
+  const cover = document.createElement('button');
+  cover.textContent = 'Covering control';
+  Object.assign(cover.style, {position:'fixed', zIndex:100, top:box.top+'px', left:box.left+'px', width:box.width+'px', height:box.height+'px'});
+  cover.onclick = target.onclick;
+  document.body.append(cover);
+  return true;
+})()`)
+	if _, err := call("browser_click", map[string]any{"tab_id": key.tab, "ref": refs["Guarded target"]}); err == nil ||
+		!strings.Contains(err.Error(), "The browser element or document changed") {
+		return fmt.Errorf("click did not reject the newly covered target: %v", err)
+	}
+	for _, action := range []struct {
+		tool    string
+		checked bool
+	}{{"browser_check", true}, {"browser_uncheck", false}} {
+		mutate(fmt.Sprintf("(document.querySelector('#guarded-check').checked = %t, true)", action.checked))
+		reply, err := call(action.tool, map[string]any{"tab_id": key.tab, "ref": refs["Guarded checkbox"]})
+		if err != nil || !strings.Contains(reply.Text, `"dispatched":false`) {
+			return fmt.Errorf("%s did not skip the click after the checkbox reached the requested state: %s %v", action.tool, reply.Text, err)
+		}
+	}
+	after, err := call("browser_snapshot", map[string]any{"tab_id": key.tab})
+	if err != nil {
+		return err
+	}
+	if strings.Contains(after.Text, "Unexpected click") {
+		return errors.New("a guarded operation dispatched a click after the page changed")
 	}
 	return nil
 }

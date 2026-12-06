@@ -21,6 +21,7 @@ type cefEngine struct {
 	create         func(uint64, uintptr, string, string) uintptr
 	createOverlay  func(uint64, uintptr, string, string) uintptr
 	send           func(uintptr, Command, string, float64)
+	hasPointer     func(uintptr) int32
 	close          func(uintptr)
 	releasePrivate func(string)
 	awaitDrain     func() int32
@@ -79,6 +80,9 @@ func loadEngine() (*cefEngine, error) {
 		purego.RegisterFunc(&e.createOverlay, symbol)
 	}
 	purego.RegisterLibFunc(&e.send, library, "hearth_cef_command")
+	if symbol, err := purego.Dlsym(library, "hearth_cef_has_pointer"); err == nil {
+		purego.RegisterFunc(&e.hasPointer, symbol)
+	}
 	purego.RegisterLibFunc(&e.close, library, "hearth_cef_close")
 	purego.RegisterLibFunc(&e.releasePrivate, library, "hearth_cef_release_private_profile")
 	purego.RegisterLibFunc(&e.awaitDrain, library, "hearth_cef_await_drain")
@@ -208,6 +212,7 @@ func (e *cefEngine) openView(view *mygo.EmbeddedView, parent uintptr, profile, u
 	return &Page{
 		Surface:          view,
 		RestoreHostFocus: view.RestoreHostFocus,
+		hasPointer:       func() bool { return handle != 0 && e.hasPointer != nil && e.hasPointer(handle) != 0 },
 		send: func(command Command, value string, number float64) {
 			if handle != 0 {
 				e.send(handle, command, value, number)

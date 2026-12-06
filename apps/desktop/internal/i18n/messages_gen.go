@@ -478,6 +478,24 @@ func (t Translator) BrowserPendingAnnotations() string {
 func (t Translator) BrowserPickElement() string {
 	return catalog.Format(t.Locale, "browser.pickElement", map[string]any{})
 }
+func (t Translator) BrowserPointerClicking() string {
+	return catalog.Format(t.Locale, "browser.pointerClicking", map[string]any{})
+}
+func (t Translator) BrowserPointerMoving() string {
+	return catalog.Format(t.Locale, "browser.pointerMoving", map[string]any{})
+}
+func (t Translator) BrowserPointerPressing() string {
+	return catalog.Format(t.Locale, "browser.pointerPressing", map[string]any{})
+}
+func (t Translator) BrowserPointerScrolling() string {
+	return catalog.Format(t.Locale, "browser.pointerScrolling", map[string]any{})
+}
+func (t Translator) BrowserPointerSelecting() string {
+	return catalog.Format(t.Locale, "browser.pointerSelecting", map[string]any{})
+}
+func (t Translator) BrowserPointerTyping() string {
+	return catalog.Format(t.Locale, "browser.pointerTyping", map[string]any{})
+}
 func (t Translator) BrowserPreviewFit() string {
 	return catalog.Format(t.Locale, "browser.previewFit", map[string]any{})
 }

@@ -256,7 +256,7 @@ func (d *desktop) openAnnotation(p *browserPage, edit *annotationEditRequest) {
 		return
 	}
 	p.closeFind()
-	p.page.Send(b.AutomationMarker, "", 0)
+	p.clearBrowserPointer()
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &browserAnnotationSession{key: key, viewID: v.ViewID, ctx: ctx, cancel: cancel}
 	s.next()

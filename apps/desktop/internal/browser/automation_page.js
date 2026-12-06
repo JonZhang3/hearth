@@ -114,9 +114,10 @@ globalThis.hearthBrowser ??= (() => {
   function target(args) {
     const el = element(args.ref);
     if (!visible(el) || (args.action && el.matches(':disabled,[aria-disabled=true]'))) throw Error("Element is not available");
+    if (typeof args.checked === 'boolean' && checkedStateMatches(el, args.checked)) return {alreadyChecked: true};
     if (args.type && (!el.matches('textarea,input:not([type=button],[type=submit],[type=checkbox],[type=radio],[type=file],[type=hidden],[type=range],[type=color]),[contenteditable]') || el.readOnly ||
         (el.hasAttribute('contenteditable') && !el.isContentEditable))) throw Error("Element is not editable");
-    if (args.action) el.scrollIntoView({block: 'nearest', inline: 'nearest'});
+    if (args.action && !args.recheck) el.scrollIntoView({block: 'nearest', inline: 'nearest'});
     const r = el.getBoundingClientRect();
     let left = r.left, top = r.top, right = r.right, bottom = r.bottom;
     const views = [];
@@ -186,9 +187,12 @@ globalThis.hearthBrowser ??= (() => {
       }
       return true;
     }
-    if (el.matches('input[type=checkbox],input[type=radio]')) return !el.indeterminate && el.checked === args.checked;
+    return checkedStateMatches(el, args.checked);
+  }
+  function checkedStateMatches(el, checked) {
+    if (el.matches('input[type=checkbox],input[type=radio]')) return !el.indeterminate && el.checked === checked;
     if (!el.matches('[role=checkbox],[role=radio],[role=switch]')) throw Error("A checkable control is required");
-    return el.getAttribute('aria-checked') === String(args.checked);
+    return el.getAttribute('aria-checked') === String(checked);
   }
   function condition(args) {
     const el = args.ref ? refs.get(args.ref)?.deref() : null;

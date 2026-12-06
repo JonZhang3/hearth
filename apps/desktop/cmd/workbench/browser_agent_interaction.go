@@ -3,10 +3,14 @@ package main
 import (
 	"context"
 	"errors"
+	"math"
 	"strings"
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	b "github.com/JonZhang3/hearth/apps/desktop/internal/browser"
+	"github.com/JonZhang3/hearth/apps/desktop/internal/i18n"
 )
 
 type browserAgentWait struct {
@@ -68,60 +72,154 @@ func (d *desktop) waitForBrowserAgentCondition(ctx context.Context, lease *brows
 
 func (d *desktop) browserAgentInteract(ctx context.Context, lease *browserAgentLease, world, epoch int, tool string, args browserAgentArguments, ref int) (bool, error) {
 	var done bool
-	var err error
-	evaluate := func(op string, params any) error {
-		return d.browserEvaluate(ctx, lease, world, epoch, op, params, &done)
+	evaluate := func(action string, params map[string]any) error {
+		params["action"], params["ref"] = action, ref
+		return d.browserEvaluate(ctx, lease, world, epoch, "interact", params, &done)
 	}
+	feedback := func(point *b.PointerPoint, label browserPointerAction, run func() error) (bool, error) {
+		pointer, err := d.moveBrowserAgentPointer(ctx, lease, epoch, point, label)
+		if err == nil && (pointer.sequence != 0 || point == nil) {
+			shown, showErr := d.showBrowserAgentPointer(ctx, lease, epoch, pointer, point, label, pointerAct)
+			if showErr == nil {
+				pointer = shown
+			}
+			err = showErr
+		}
+		if err == nil {
+			err = run()
+		}
+		if err != nil && !errors.Is(err, errBrowserActionDialogOpened) {
+			d.cancelBrowserAgentPointer(lease, pointer)
+		}
+		return err == nil, err
+	}
+
 	switch tool {
-	case "browser_scroll":
-		if args.DeltaX == 0 && args.DeltaY == 0 || args.DeltaX > 10000 || args.DeltaX < -10000 ||
-			args.DeltaY > 10000 || args.DeltaY < -10000 {
+	case "browser_click":
+		return d.browserAgentClickRef(ctx, lease, world, epoch, ref, nil)
+	case "browser_scroll", "browser_select":
+		if tool == "browser_scroll" && (args.DeltaX == 0 && args.DeltaY == 0 || args.DeltaX > 10000 || args.DeltaX < -10000 ||
+			args.DeltaY > 10000 || args.DeltaY < -10000) {
 			return false, errors.New("Specify a signed scroll delta within 10000 pixels")
 		}
-		err = evaluate("interact", map[string]any{"action": "scroll", "ref": ref, "x": args.DeltaX, "y": args.DeltaY})
-	case "browser_select":
-		err = evaluate("interact", map[string]any{"action": "select", "ref": ref, "value": args.Value})
-	case "browser_fill", "browser_press":
-		var rect struct{ X, Y, W, H float64 }
-		if err := d.browserEvaluate(ctx, lease, world, epoch, "target", map[string]any{"ref": ref, "type": tool == "browser_fill", "action": true}, &rect); err != nil {
+		// Feedback must not scroll the page into view or impose a new
+		// hit-testing requirement on an existing DOM action.
+		var point *b.PointerPoint
+		var rect browserAgentRect
+		if ref != 0 && d.browserEvaluate(ctx, lease, world, epoch, "target", map[string]any{"ref": ref}, &rect) == nil {
+			point = rect.center()
+		}
+		if tool == "browser_select" {
+			return feedback(point, i18n.Translator.BrowserPointerSelecting, func() error {
+				return evaluate("select", map[string]any{"value": args.Value})
+			})
+		}
+		return feedback(point, i18n.Translator.BrowserPointerScrolling, func() error {
+			return evaluate("scroll", map[string]any{"x": args.DeltaX, "y": args.DeltaY})
+		})
+	case "browser_type", "browser_fill", "browser_press":
+		editable := tool != "browser_press"
+		point, err := d.browserAgentPosition(ctx, lease, world, epoch, ref, editable)
+		if err != nil {
 			return false, err
 		}
-		err = evaluate("focusInput", map[string]any{"ref": ref, "replace": tool == "browser_fill"})
-		if err != nil || !done {
-			return false, errors.New("The target does not have page input focus")
+		label := i18n.Translator.BrowserPointerTyping
+		if !editable {
+			label = i18n.Translator.BrowserPointerPressing
 		}
-		if tool == "browser_fill" && args.Text != "" {
-			err = d.browserCDP(ctx, lease, epoch, "Input.insertText", map[string]any{"text": args.Text}, nil)
-		} else {
+		return feedback(point, label, func() error {
+			focusErr := d.browserEvaluate(ctx, lease, world, epoch, "focusInput", map[string]any{"ref": ref, "replace": tool == "browser_fill"}, &done)
+			if focusErr != nil || !done {
+				return errors.New("The target does not have page input focus")
+			}
+			if tool == "browser_type" || tool == "browser_fill" && args.Text != "" {
+				return d.browserCDP(ctx, lease, epoch, "Input.insertText", map[string]any{"text": args.Text}, nil)
+			}
 			key := args.Key
 			if tool == "browser_fill" {
 				key = "Backspace"
 			}
-			err = d.browserAgentKey(ctx, lease, epoch, key)
-		}
+			return d.browserAgentKey(ctx, lease, epoch, key)
+		})
 	case "browser_check", "browser_uncheck":
-		params := map[string]any{"action": "check", "ref": ref, "checked": tool == "browser_check"}
-		if err := evaluate("interact", params); err != nil || done {
+		checked := tool == "browser_check"
+		params := map[string]any{"checked": checked}
+		if err := evaluate("check", params); err != nil || done {
 			return false, err
 		}
-		if err := d.browserAgentClickRef(ctx, lease, world, epoch, ref); err != nil {
+		dispatched, err := d.browserAgentClickRef(ctx, lease, world, epoch, ref, &checked)
+		if err != nil || !dispatched {
 			return false, err
 		}
-		if err := evaluate("interact", params); err != nil || !done {
+		if err := evaluate("check", params); err != nil || !done {
 			return false, errors.New("The control did not reach the requested checked state")
 		}
+		return true, nil
 	default:
 		return false, errors.New("Unknown browser action")
 	}
-	return true, err
 }
 
-func (d *desktop) browserAgentClickRef(ctx context.Context, lease *browserAgentLease, world, epoch, ref int) error {
-	var rect struct{ X, Y, W, H float64 }
-	if err := d.browserEvaluate(ctx, lease, world, epoch, "target", map[string]any{"ref": ref, "action": true}, &rect); err != nil {
-		return err
+func (d *desktop) moveBrowserAgentPointer(ctx context.Context, lease *browserAgentLease, epoch int, point *b.PointerPoint, label browserPointerAction) (browserAgentPointer, error) {
+	if point == nil {
+		return browserAgentPointer{}, nil
 	}
-	return d.browserCDP(ctx, lease, epoch, "Hearth.click", map[string]any{"x": rect.X + rect.W/2, "y": rect.Y + rect.H/2}, nil)
+	pointer, err := d.showBrowserAgentPointer(ctx, lease, epoch, browserAgentPointer{}, point, label, pointerMove)
+	if err == nil && pointer.travel {
+		err = waitBrowserPointer(ctx, b.PointerTravel)
+	}
+	return pointer, err
+}
+
+func (d *desktop) browserAgentClickRef(ctx context.Context, lease *browserAgentLease, world, epoch, ref int, checked *bool) (dispatched bool, err error) {
+	point, err := d.browserAgentPosition(ctx, lease, world, epoch, ref, false)
+	if err != nil {
+		return false, err
+	}
+	label := i18n.Translator.BrowserPointerClicking
+	pointer, err := d.moveBrowserAgentPointer(ctx, lease, epoch, point, label)
+	defer func() {
+		if !dispatched && !errors.Is(err, errBrowserOutcomeUnknown) {
+			d.cancelBrowserAgentPointer(lease, pointer)
+		}
+	}()
+	if err != nil {
+		return false, err
+	}
+	// The window fixture can change the page at this boundary without relying
+	// on the optional pointer animation to delay input.
+	if before := d.browser.beforeAgentClickRecheck; before != nil {
+		if err := before(ctx, lease); err != nil {
+			return false, err
+		}
+	}
+	if pointer.sequence != 0 || checked != nil {
+		var target browserAgentRect
+		params := map[string]any{"ref": ref, "action": true, "recheck": true}
+		if checked != nil {
+			params["checked"] = *checked
+		}
+		if err := d.browserEvaluate(ctx, lease, world, epoch, "target", params, &target); err != nil {
+			return false, err
+		}
+		if target.AlreadyChecked {
+			return false, nil
+		}
+		latest := target.center()
+		// Never redirect a click if the page moves during pointer feedback.
+		if math.Hypot(latest.X-point.X, latest.Y-point.Y) > 6 {
+			return false, errBrowserPointerTargetMoved
+		}
+		point = latest
+	}
+	err = d.pageCDP(ctx, epoch, "Hearth.click", map[string]any{"x": point.X, "y": point.Y}, nil, func() (*browserPage, error) {
+		page, err := d.browserAgentPage(lease, epoch)
+		if err == nil && pointer.sequence != 0 && page.pointerSequence == pointer.sequence && page.visible && d.browserActive(lease.key) {
+			d.sendBrowserAgentPointer(page, pointer, point, label, pointerClick)
+		}
+		return page, err
+	})
+	return err == nil, err
 }
 
 func (d *desktop) browserAgentKey(ctx context.Context, lease *browserAgentLease, epoch int, combination string) error {

@@ -168,7 +168,7 @@ func (p *browserPage) syncPageZoom(force bool) {
 	zoom := p.tab.Zoom
 	if force || p.device.pageZoom != zoom {
 		if p.device.pageZoom != zoom {
-			p.page.Send(b.AutomationMarker, "", 0)
+			p.clearBrowserPointer()
 		}
 		p.device.pageZoom = zoom
 		p.page.Send(b.Zoom, "", zoom)

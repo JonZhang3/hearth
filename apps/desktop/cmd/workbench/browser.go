@@ -69,29 +69,30 @@ type browserEvent struct {
 }
 
 type browserWorktree struct {
-	edit              *annotationEditRequest
-	agents            map[string]*browserAgentLease
-	agentUse          uint64
-	uploadPickerOpen  bool
-	diagnostics       browserAgentDiagnosticQueue
-	agentReplies      map[int]chan b.Event
-	agentCall         int
-	startupError      error
-	engine            b.Engine
-	root              string
-	profileRoot       string
-	profileVersions   map[string]string
-	temporaryVersions map[string]string
-	clearData         browserClearDataState
-	available         bool
-	pages             map[browserKey]*browserPage
-	closingTabs       map[browserKey]bool
-	events            []browserEvent
-	generation        uint64
-	preparing         bool
-	quitRequested     bool
-	closing           bool
-	redrawPending     bool
+	edit                    *annotationEditRequest
+	agents                  map[string]*browserAgentLease
+	agentUse                uint64
+	uploadPickerOpen        bool
+	diagnostics             browserAgentDiagnosticQueue
+	agentReplies            map[int]chan b.Event
+	agentCall               int
+	beforeAgentClickRecheck func(context.Context, *browserAgentLease) error
+	startupError            error
+	engine                  b.Engine
+	root                    string
+	profileRoot             string
+	profileVersions         map[string]string
+	temporaryVersions       map[string]string
+	clearData               browserClearDataState
+	available               bool
+	pages                   map[browserKey]*browserPage
+	closingTabs             map[browserKey]bool
+	events                  []browserEvent
+	generation              uint64
+	preparing               bool
+	quitRequested           bool
+	closing                 bool
+	redrawPending           bool
 }
 
 func (browser *browserWorktree) canOpenLinks() bool {
@@ -103,6 +104,7 @@ func (browser *browserWorktree) guestStartupBlocked() bool {
 }
 
 type browserPage struct {
+	pointerSequence                             uint64
 	annotation                                  *browserAnnotationSession
 	device                                      browserDeviceState
 	remoteProxy                                 *b.RemoteProxy
@@ -468,7 +470,7 @@ func (d *desktop) processBrowserEvents() {
 		if page.visible && !d.browserActive(key) {
 			page.closeFind()
 			if page.page != nil {
-				page.page.Send(b.AutomationMarker, "", 0)
+				page.clearBrowserPointer()
 				page.page.Send(b.Visible, "", 0)
 				if page.agentOwner != "" {
 					page.updateBrowserAgentSurface()
@@ -544,7 +546,7 @@ func (d *desktop) processBrowserEvents() {
 				d.closeAnnotation(page)
 			}
 			if page.page != nil {
-				page.page.Send(b.AutomationMarker, "", 0)
+				page.clearBrowserPointer()
 			}
 			page.failed = false
 			page.closeFind()

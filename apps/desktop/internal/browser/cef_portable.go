@@ -292,7 +292,7 @@ func (e *portableEngine) Open(w *mygo.Window, profile, url string, notify func(E
 	p := &portablePage{engine: e, id: e.next, window: w, notify: notify}
 	e.pages[p.id] = p
 	e.send(wireCommand{ID: p.id, Op: openPage, Profile: profile, Text: url})
-	return &Page{content: p.view, RestoreHostFocus: func() { w.Focus() }, send: func(op Command, value string, n float64) {
+	return &Page{content: p.view, hasPointer: func() bool { return p.marker.visible(time.Now()) }, RestoreHostFocus: func() { w.Focus() }, send: func(op Command, value string, n float64) {
 		if !p.closed {
 			if op == AutomationMarker {
 				p.updateAutomationMarker(value)
@@ -407,6 +407,15 @@ func (p *portablePage) input(ev n.InputEvent) bool {
 
 	switch ev.Kind {
 	case n.InputPointerDown, n.InputPointerUp, n.InputPointerMove, n.InputScroll:
+		now := time.Now()
+		if p.marker.visible(now) {
+			tip := p.marker.position(now.Sub(p.marker.created))
+			x, y := ev.X-tip.X, ev.Y-tip.Y
+			if x*x+y*y <= 36*36 {
+				p.marker.dismissed = true
+				p.window.Invalidate()
+			}
+		}
 		cmd.Op = map[n.InputKind]int{n.InputPointerDown: mouseDown, n.InputPointerUp: mouseUp, n.InputPointerMove: mouseMove, n.InputScroll: mouseWheel}[ev.Kind]
 		cmd.X, cmd.Y = int(ev.X), int(ev.Y)
 		cmd.Clicks, cmd.Button = ev.Clicks, ev.Button
@@ -449,47 +458,139 @@ func virtualKey(k n.Key) int {
 }
 
 type automationMarker struct {
-	X, Y, W, H           float32
-	R, G, B              uint8
-	Typing, ReduceMotion bool
-	created              time.Time
+	PointerMarker
+	from, target            n.Point
+	created                 time.Time
+	travel, hold, labelHold time.Duration
+	fade, ripple            time.Duration
+	text                    *n.TextLayout
+	textW, textH            float32
+	dismissed               bool
+}
+
+func (m automationMarker) visible(now time.Time) bool {
+	return !m.created.IsZero() && !m.dismissed && now.Sub(m.created) < m.hold+m.fade
+}
+
+func (m automationMarker) opacity(elapsed, until time.Duration) float32 {
+	if elapsed < until {
+		return 1
+	}
+	if m.fade <= 0 {
+		return 0
+	}
+	return max(0, 1-float32(elapsed-until)/float32(m.fade))
+}
+
+func (m automationMarker) position(elapsed time.Duration) n.Point {
+	if m.travel == 0 || elapsed >= m.travel {
+		return m.target
+	}
+	remaining := 1 - float32(elapsed)/float32(m.travel)
+	weight := remaining * remaining * remaining
+	return n.Point{X: m.target.X + (m.from.X-m.target.X)*weight, Y: m.target.Y + (m.from.Y-m.target.Y)*weight}
 }
 
 func (p *portablePage) updateAutomationMarker(value string) {
-	active := !p.marker.created.IsZero()
-	p.marker = automationMarker{}
-	if value != "" && json.Unmarshal([]byte(value), &p.marker) == nil {
-		p.marker.created = time.Now()
-		active = true
+	previous := p.marker
+	var marker PointerMarker
+	if value == "" || json.Unmarshal([]byte(value), &marker) != nil {
+		p.marker = automationMarker{}
+	} else {
+		if marker.Sequence == previous.Sequence && previous.dismissed {
+			return
+		}
+		now := time.Now()
+		from := n.Point{X: float32(p.width) / 2, Y: float32(p.height) / 2}
+		continuing := previous.visible(now)
+		if continuing {
+			from = previous.position(now.Sub(previous.created))
+		}
+		target := from
+		if marker.Point != nil {
+			target = n.Point{X: float32(marker.Point.X), Y: float32(marker.Point.Y)}
+		}
+		travel := time.Duration(marker.MoveMS) * time.Millisecond
+		if !continuing {
+			from, travel = target, 0
+		}
+		text := n.ShapeText(marker.Label, n.Font{Family: marker.Font, Size: marker.FontSize, Weight: 600}, 0)
+		w, h := text.Size()
+		p.marker = automationMarker{PointerMarker: marker, created: now, from: from, target: target, text: text, textW: w, textH: h,
+			travel: travel, hold: time.Duration(marker.HoldMS) * time.Millisecond, labelHold: time.Duration(marker.LabelMS) * time.Millisecond,
+			fade: time.Duration(marker.FadeMS) * time.Millisecond, ripple: time.Duration(marker.RippleMS) * time.Millisecond}
 	}
-	if active {
+	if !previous.created.IsZero() || !p.marker.created.IsZero() {
 		p.window.Invalidate()
 	}
 }
 
 func (m automationMarker) paint(p *n.Painter, bounds n.Rect) {
-	if m.created.IsZero() {
+	now := time.Now()
+	if !m.visible(now) {
 		return
 	}
-	const duration = 450 * time.Millisecond
-	elapsed := time.Since(m.created)
-	if elapsed >= duration {
-		return
-	}
-	alpha := uint8(255)
-	if m.ReduceMotion {
-		p.After(duration - elapsed)
+	elapsed := now.Sub(m.created)
+	labelEnd := m.travel + m.labelHold
+	opacity, labelOpacity := m.opacity(elapsed, m.hold), m.opacity(elapsed, labelEnd)
+	if elapsed < m.travel || elapsed < m.ripple && !m.ReduceMotion ||
+		elapsed >= labelEnd && labelOpacity > 0 || elapsed >= m.hold {
+		p.AnimationFrameRate(60)
 	} else {
-		p.After(time.Second / 60)
-		alpha = uint8(255 * (1 - float32(elapsed)/float32(duration)))
+		next := m.hold
+		for _, deadline := range [...]time.Duration{m.ripple, labelEnd} {
+			if elapsed < deadline {
+				next = min(next, deadline)
+			}
+		}
+		p.After(next - elapsed)
 	}
-	x, y := bounds.X+m.X, bounds.Y+m.Y
-	color := n.Color{R: m.R, G: m.G, B: m.B, A: alpha}
-	if m.Typing {
-		p.Stroke(n.Rect{X: x - m.W/2, Y: y - m.H/2, W: m.W, H: m.H}, color, 4, 2)
-	} else {
-		const diameter = 24
-		p.Stroke(n.Rect{X: x - diameter/2, Y: y - diameter/2, W: diameter, H: diameter}, color, diameter/2, 2)
+
+	pos := m.position(elapsed)
+	x := bounds.X + min(max(pos.X, 0), max(0, bounds.W-1))
+	y := bounds.Y + min(max(pos.Y, 0), max(0, bounds.H-1))
+	right, bottom := bounds.X+bounds.W, bounds.Y+bounds.H
+	dx, dy := float32(1), float32(1)
+	if x > right-22 {
+		dx = -1
 	}
-	p.Fill(n.Rect{X: x - 4, Y: y - 4, W: 8, H: 8}, color, 4)
+	if y > bottom-24 {
+		dy = -1
+	}
+	fill := n.RGB(m.Fill[0], m.Fill[1], m.Fill[2]).Alpha(opacity)
+	ink := n.RGB(m.Ink[0], m.Ink[1], m.Ink[2]).Alpha(opacity)
+	p.Clip(bounds, 0, func() {
+		if elapsed < m.ripple {
+			progress := float32(elapsed) / float32(m.ripple)
+			radius, alpha := float32(13), opacity
+			if !m.ReduceMotion {
+				radius = 5 + 22*(1-(1-progress)*(1-progress))
+				alpha *= 1 - progress
+			}
+			ring := new(n.Path).Circle(x, y, radius)
+			p.FillPath(ring, fill.Alpha(alpha*.18))
+			p.StrokePath(ring, 2.5, fill.Alpha(alpha))
+		}
+		cursor := new(n.Path).MoveTo(x, y).LineTo(x+20*dx, y+12*dy).
+			LineTo(x+10*dx, y+14*dy).LineTo(x+6*dx, y+22*dy).Close()
+		p.FillPath(cursor, fill)
+		p.StrokePath(cursor, 1.8, ink)
+		if labelOpacity <= 0 {
+			return
+		}
+		w, h := min(m.textW+16, max(0, bounds.W-8)), m.textH+8
+		labelX, labelY := x+22, y+14
+		if labelX+w > right-4 {
+			labelX = x - w - 10
+		}
+		if labelY+h > bottom-4 {
+			labelY = y - h - 8
+		}
+		label := n.Rect{X: min(max(labelX, bounds.X+4), max(bounds.X+4, right-w-4)),
+			Y: min(max(labelY, bounds.Y+4), max(bounds.Y+4, bottom-h-4)), W: w, H: h}
+		p.Fill(label, fill.Alpha(labelOpacity), 8)
+		p.Clip(label, 8, func() {
+			p.TextLayout(m.text, label.X+8, label.Y+4, ink.Alpha(labelOpacity))
+		})
+	})
 }

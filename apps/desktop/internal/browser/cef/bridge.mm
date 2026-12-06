@@ -33,44 +33,184 @@
 @end
 
 @interface HearthBrowserMarker : NSView
-@property NSPoint target;
-@property NSSize targetSize;
-@property NSColor* tint;
-@property BOOL typing;
+- (void)apply:(CefRefPtr<CefDictionaryValue>)value;
+- (void)clear;
+- (BOOL)hasPosition;
 @end
 
-@implementation HearthBrowserMarker
+@implementation HearthBrowserMarker {
+  NSPoint from_;
+  NSPoint target_;
+  NSString* label_;
+  NSColor* tint_;
+  NSColor* ink_;
+  NSFont* font_;
+  NSTimer* timer_;
+  NSTimeInterval started_;
+  NSTimeInterval travel_;
+  NSTimeInterval hold_;
+  NSTimeInterval labelHold_;
+  NSTimeInterval lastTick_;
+  NSTimeInterval fade_;
+  NSTimeInterval ripple_;
+  BOOL reduced_;
+  uint64_t sequence_;
+  BOOL dismissed_;
+}
+
 - (BOOL)isFlipped { return YES; }
 - (NSView*)hitTest:(NSPoint)point { return nil; }
 - (BOOL)acceptsFirstResponder { return NO; }
+
+- (NSPoint)positionAt:(NSTimeInterval)elapsed {
+  double remaining = travel_ > 0 ? std::clamp(1.0 - elapsed / travel_, 0.0, 1.0) : 0;
+  double weight = remaining * remaining * remaining;
+  return NSMakePoint(target_.x + (from_.x - target_.x) * weight,
+                     target_.y + (from_.y - target_.y) * weight);
+}
+
+- (void)clear {
+  [timer_ invalidate];
+  timer_ = nil;
+  [self removeFromSuperview];
+}
+
+- (BOOL)hasPosition { return sequence_ != 0 && !self.hidden; }
+
+- (double)opacityAt:(double)elapsed until:(double)deadline {
+  if (elapsed < deadline) return 1;
+  return fade_ > 0 ? std::max(0.0, 1 - (elapsed - deadline) / fade_) : 0;
+}
+
+- (BOOL)mouseNear:(NSPoint)tip {
+  if (!self.window) return NO;
+  NSPoint screen = NSEvent.mouseLocation;
+  NSPoint mouse = [self convertPoint:[self.window convertPointFromScreen:screen] fromView:nil];
+  return NSPointInRect(mouse, self.bounds) &&
+      std::hypot(mouse.x - tip.x, mouse.y - tip.y) <= 36 &&
+      [NSWindow windowNumberAtPoint:screen belowWindowWithWindowNumber:0] == self.window.windowNumber;
+}
+
+- (void)tick {
+  [timer_ invalidate];
+  timer_ = nil;
+  double elapsed = NSProcessInfo.processInfo.systemUptime - started_;
+  bool nearby = [self mouseNear:[self positionAt:elapsed]];
+  if (nearby || elapsed >= hold_ + fade_) {
+    dismissed_ = nearby;
+    self.hidden = YES;
+    return;
+  }
+  double labelEnd = travel_ + labelHold_;
+  bool animated = elapsed < travel_ || (!reduced_ && elapsed < ripple_) ||
+      (elapsed >= labelEnd && elapsed < labelEnd + fade_) || elapsed >= hold_;
+  if (animated || lastTick_ < travel_ || lastTick_ < ripple_ || lastTick_ < 0 ||
+      (lastTick_ < labelEnd + fade_ && elapsed >= labelEnd + fade_)) {
+    [self setNeedsDisplay:YES];
+  }
+  lastTick_ = elapsed;
+  double delay = animated ? 1.0 / 60 : 0.10;
+  for (double deadline : {ripple_, labelEnd, hold_}) {
+    if (elapsed < deadline) delay = std::min(delay, deadline - elapsed);
+  }
+  __weak HearthBrowserMarker* weakMarker = self;
+  timer_ = [NSTimer timerWithTimeInterval:delay repeats:NO block:^(NSTimer*) { [weakMarker tick]; }];
+  [NSRunLoop.mainRunLoop addTimer:timer_ forMode:NSRunLoopCommonModes];
+}
+
+- (void)apply:(CefRefPtr<CefDictionaryValue>)value {
+  auto read = [](CefRefPtr<CefDictionaryValue> d, const char* key) {
+    return d->GetType(key) == VTYPE_INT ? d->GetInt(key) : d->GetDouble(key);
+  };
+  auto color = [value](const char* key) {
+    auto channels = value->GetList(key);
+    if (!channels || channels->GetSize() != 3) return NSColor.controlAccentColor;
+    return [NSColor colorWithSRGBRed:channels->GetInt(0)/255.0 green:channels->GetInt(1)/255.0
+                               blue:channels->GetInt(2)/255.0 alpha:1];
+  };
+  uint64_t sequence = read(value, "sequence");
+  if (sequence == sequence_ && dismissed_) return;
+  double now = NSProcessInfo.processInfo.systemUptime;
+  bool continuing = [self hasPosition];
+  auto point = value->GetDictionary("point");
+  NSPoint previous = continuing ? [self positionAt:now - started_] : NSMakePoint(NSMidX(self.bounds), NSMidY(self.bounds));
+  target_ = point ? NSMakePoint(read(point, "x"), read(point, "y")) : previous;
+  from_ = continuing ? previous : target_;
+  sequence_ = sequence;
+  dismissed_ = NO;
+  started_ = now;
+  lastTick_ = -1;
+  travel_ = continuing ? read(value, "moveMS") / 1000 : 0;
+  hold_ = read(value, "holdMS") / 1000;
+  labelHold_ = read(value, "labelMS") / 1000;
+  fade_ = read(value, "fadeMS") / 1000;
+  ripple_ = read(value, "rippleMS") / 1000;
+  reduced_ = value->GetBool("reduceMotion");
+  tint_ = color("fill");
+  ink_ = color("ink");
+  label_ = [NSString stringWithUTF8String:value->GetString("label").ToString().c_str()] ?: @"";
+  NSString* family = [NSString stringWithUTF8String:value->GetString("font").ToString().c_str()];
+  CGFloat size = read(value, "fontSize");
+  NSFont* font = family.length ? [NSFont fontWithName:family size:size] : nil;
+  font_ = font ? [[NSFontManager sharedFontManager] convertFont:font toHaveTrait:NSBoldFontMask]
+               : [NSFont systemFontOfSize:size weight:NSFontWeightSemibold];
+  self.hidden = NO;
+  [self tick];
+}
+
 - (void)drawRect:(NSRect)dirty {
+  double elapsed = NSProcessInfo.processInfo.systemUptime - started_;
+  double opacity = [self opacityAt:elapsed until:hold_];
   [NSGraphicsContext saveGraphicsState];
   NSRectClip(self.bounds);
-  NSPoint p = self.target;
-  if (self.typing) {
-    NSSize size = self.targetSize;
-    NSRect rect = NSMakeRect(p.x-size.width/2, p.y-size.height/2, size.width, size.height);
-    NSBezierPath* outline = [NSBezierPath bezierPathWithRoundedRect:rect xRadius:4 yRadius:4];
-    [self.tint setStroke];
-    outline.lineWidth = 2;
-    [outline stroke];
-  } else {
-    NSBezierPath* ring = [NSBezierPath bezierPathWithOvalInRect:NSMakeRect(p.x-12, p.y-12, 24, 24)];
-    [self.tint setStroke];
-    ring.lineWidth = 2;
+  NSPoint p = [self positionAt:elapsed];
+  CGFloat width = NSWidth(self.bounds), height = NSHeight(self.bounds);
+  p.x = std::clamp(p.x, 0.0, std::max(0.0, width - 1));
+  p.y = std::clamp(p.y, 0.0, std::max(0.0, height - 1));
+  CGFloat dx = p.x > width - 22 ? -1 : 1, dy = p.y > height - 24 ? -1 : 1;
+  if (elapsed < ripple_) {
+    double progress = elapsed / ripple_;
+    CGFloat radius = reduced_ ? 13 : 5 + 22 * (1 - (1-progress)*(1-progress));
+    CGFloat alpha = reduced_ ? 1 : 1-progress;
+    NSBezierPath* ring = [NSBezierPath bezierPathWithOvalInRect:NSMakeRect(p.x-radius, p.y-radius, 2*radius, 2*radius)];
+    [[tint_ colorWithAlphaComponent:alpha * opacity * .18] setFill];
+    [ring fill];
+    [[tint_ colorWithAlphaComponent:alpha * opacity] setStroke];
+    ring.lineWidth = 2.5;
     [ring stroke];
   }
   NSBezierPath* cursor = [NSBezierPath bezierPath];
   [cursor moveToPoint:p];
-  [cursor lineToPoint:NSMakePoint(p.x+3, p.y+17)];
-  [cursor lineToPoint:NSMakePoint(p.x+7, p.y+11)];
-  [cursor lineToPoint:NSMakePoint(p.x+15, p.y+11)];
+  [cursor lineToPoint:NSMakePoint(p.x+20*dx, p.y+12*dy)];
+  [cursor lineToPoint:NSMakePoint(p.x+10*dx, p.y+14*dy)];
+  [cursor lineToPoint:NSMakePoint(p.x+6*dx, p.y+22*dy)];
   [cursor closePath];
-  [self.tint setFill];
+  cursor.lineJoinStyle = NSLineJoinStyleRound;
+  [[tint_ colorWithAlphaComponent:opacity] setFill];
   [cursor fill];
-  [NSColor.whiteColor setStroke];
-  cursor.lineWidth = 1.2;
+  [[ink_ colorWithAlphaComponent:opacity] setStroke];
+  cursor.lineWidth = 1.8;
   [cursor stroke];
+  double labelOpacity = [self opacityAt:elapsed until:travel_ + labelHold_];
+  if (labelOpacity <= 0) {
+    [NSGraphicsContext restoreGraphicsState];
+    return;
+  }
+  NSDictionary* attrs = @{NSFontAttributeName: font_, NSForegroundColorAttributeName: [ink_ colorWithAlphaComponent:labelOpacity]};
+  NSSize text = [label_ sizeWithAttributes:attrs];
+  CGFloat labelWidth = std::min(text.width + 16, std::max(0.0, width - 8));
+  CGFloat labelHeight = text.height + 8;
+  CGFloat x = p.x + 22;
+  if (x + labelWidth > width - 4) x = p.x - labelWidth - 10;
+  x = std::clamp(x, 4.0, std::max(4.0, width - labelWidth - 4));
+  CGFloat y = p.y + 14;
+  if (y + labelHeight > height - 4) y = p.y - labelHeight - 8;
+  y = std::clamp(y, 4.0, std::max(4.0, height - labelHeight - 4));
+  NSRect labelRect = NSMakeRect(x, y, labelWidth, labelHeight);
+  [[tint_ colorWithAlphaComponent:labelOpacity] setFill];
+  [[NSBezierPath bezierPathWithRoundedRect:labelRect xRadius:8 yRadius:8] fill];
+  NSRectClip(NSInsetRect(labelRect, 4, 0));
+  [label_ drawAtPoint:NSMakePoint(x+8, y+4) withAttributes:attrs];
   [NSGraphicsContext restoreGraphicsState];
 }
 @end
@@ -234,34 +374,20 @@ class Client final : public CefClient,
   hearth::Automation automation;
   HearthBrowserMarker* marker = nil;
   void Mark(const char* text) {
-    [marker removeFromSuperview];
-    marker = nil;
-    if (!*text || !visible) return;
+    if (!*text || !visible) {
+      [marker clear];
+      marker = nil;
+      return;
+    }
     auto value = CefParseJSON(text, JSON_PARSER_RFC);
     if (!value || value->GetType() != VTYPE_DICTIONARY) return;
-    auto d = value->GetDictionary();
-    auto number = [d](const char* key) {
-      return d->GetType(key) == VTYPE_INT ? d->GetInt(key) : d->GetDouble(key);
-    };
-    auto view = [[HearthBrowserMarker alloc] initWithFrame:parent_.bounds];
-    view.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
-    view.target = NSMakePoint(number("x"), number("y"));
-    view.targetSize = NSMakeSize(number("w"), number("h"));
-    view.typing = d->GetBool("typing");
-    view.tint = [NSColor colorWithSRGBRed:number("r")/255 green:number("g")/255 blue:number("b")/255 alpha:1];
-    [view setAccessibilityElement:NO];
-    [parent_ addSubview:view positioned:NSWindowAbove relativeTo:nil];
-    marker = view;
-    if (!d->GetBool("reduceMotion")) {
-      [NSAnimationContext runAnimationGroup:^(NSAnimationContext* context) {
-        context.duration = 0.45;
-        view.animator.alphaValue = 0;
-      } completionHandler:^{ [view removeFromSuperview]; }];
-    } else {
-      dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 450*NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
-        [view removeFromSuperview];
-      });
+    if (!marker) {
+      marker = [[HearthBrowserMarker alloc] initWithFrame:parent_.bounds];
+      marker.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+      [marker setAccessibilityElement:NO];
+      [parent_ addSubview:marker positioned:NSWindowAbove relativeTo:nil];
     }
+    [marker apply:value->GetDictionary()];
   }
 
 
@@ -691,12 +817,18 @@ void hearth_cef_release_private_profile(const char* profile) {
   if (std::string(profile).rfind("private-", 0) == 0) profiles.erase(profile);
 }
 
+int hearth_cef_has_pointer(uintptr_t value) {
+  auto* client = reinterpret_cast<Client*>(value);
+  return client->visible && [client->marker hasPosition];
+}
+
 void hearth_cef_command(uintptr_t value, int command, const char* text, double number) {
   auto* client = reinterpret_cast<Client*>(value);
   auto browser = client->browser;
   if (command == 6) client->zoom = number;
   if (command == 11) {
     client->visible = number != 0;
+    if (!client->visible) client->Mark("");
     if (client->overlay) {
       client->overlay.alphaValue = client->visible ? 1 : 0;
       return;
