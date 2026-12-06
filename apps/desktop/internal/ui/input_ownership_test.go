@@ -774,6 +774,9 @@ func TestMorphingTabsNativeInputOwnership(t *testing.T) {
 		}})
 	}, 700, 300)
 	view.Frame()
+	if err := view.Click("Close a"); err == nil || closed != "" {
+		t.Fatal("the unrevealed close button can close the active tab")
+	}
 	if err := view.Click("b"); err != nil {
 		t.Fatal(err)
 	}

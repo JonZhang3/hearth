@@ -160,9 +160,12 @@ func (d *desktop) composerInlineObject(label, icon string, svg *n.SVG, color n.C
 		center := baseline - centerAboveBaseline
 		x := r.X + padX
 		iconCenter := center
+		labelY := baseline - labelBaseline
 		if skill {
 			r.Y = center - r.H/2
 			p.Fill(r, t.Tokens.Color("skill-surface"), 6)
+			// Optically center the label while keeping a common baseline across skill names.
+			labelY -= size / 10
 		} else {
 			// Monospace reference labels sit lower than the body font's
 			// metric center. Align the icon with the visible label.
@@ -172,7 +175,7 @@ func (d *desktop) composerInlineObject(label, icon string, svg *n.SVG, color n.C
 			p.Icon(svg, n.Rect{X: x, Y: iconCenter - iconSize/2, W: iconSize, H: iconSize}, color)
 			x += iconSize + iconGap
 		}
-		p.TextLayout(layout, x, baseline-labelBaseline, labelColor)
+		p.TextLayout(layout, x, labelY, labelColor)
 	}}
 }
 
