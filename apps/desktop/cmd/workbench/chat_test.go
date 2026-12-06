@@ -1401,6 +1401,36 @@ func TestChatTurnGroupingPreservesInteractionAndAnswer(t *testing.T) {
 	}
 }
 
+// Only the stop notice reports elapsed time for a user-interrupted turn.
+func TestChatStoppedTurnOnlyReportsTimeInStopNotice(t *testing.T) {
+	completed := "2026-11-13T04:00:02Z"
+	snapshot := &c.ChatThreadSnapshot{
+		Thread: c.ChatThread{Status: "interrupted", LatestTurn: &c.ChatLatestTurn{
+			TurnID: "turn", State: "interrupted", RequestedAt: "2026-11-13T04:00:00Z", CompletedAt: &completed,
+		}},
+		Messages: []c.ChatMessage{{ID: "prompt", TurnID: "turn", Role: "user", Ordinal: 1}},
+		Activities: []c.ChatActivity{
+			{ID: "call", TurnID: "turn", Kind: "tool", Status: "done", Ordinal: 2},
+			{ID: "stop", TurnID: "turn", EventType: "chat.turn.stopped", Ordinal: 4, Payload: map[string]any{"durationMs": float64(1900)}},
+		},
+	}
+	for _, hasReply := range []bool{false, true} {
+		if hasReply {
+			snapshot.Messages = append(snapshot.Messages, c.ChatMessage{ID: "reply", TurnID: "turn", Role: "assistant", Status: "done", Ordinal: 3})
+		}
+		rows := projectChatTurnRows(snapshot, chatTimelineEntries(snapshot), false)
+		if slices.ContainsFunc(rows, func(row chatTurnRow) bool { return row.timed }) {
+			t.Fatalf("stopped turn with reply=%t shows an additional elapsed time", hasReply)
+		}
+		if rows[len(rows)-1].id != "activity:stop" {
+			t.Fatalf("stopped turn with reply=%t lost its stop notice", hasReply)
+		}
+		if hasReply && !slices.ContainsFunc(rows, func(row chatTurnRow) bool { return row.foldTurn == "turn" && len(row.members) != 0 }) {
+			t.Fatal("stopped turn lost access to its folded tool work")
+		}
+	}
+}
+
 // A blocked submission and a stop hook belong to different messages. Neither
 // may inflate tool counts or replace the assistant answer in a restored turn.
 func TestChatHookOwnership(t *testing.T) {

@@ -876,7 +876,7 @@ func (service *ChatService) projectProviderTurn(execution *chatExecution, provid
 	return nil
 }
 
-// Use the click time, not the Provider acknowledgement, for both timeline labels.
+// Measure the stop notice's duration at the time of the click.
 func recordChatUserStop(thread *c.ChatThread, write *chatWrite, stoppedAt time.Time) {
 	if stoppedAt.IsZero() {
 		return

@@ -61,10 +61,10 @@ func (e chatTimelineEntry) reasoning() bool {
 // projectChatTurnRows preserves prose and interaction boundaries while grouping
 // consecutive process rows and folding completed work behind the elapsed time.
 func projectChatTurnRows(snapshot *c.ChatThreadSnapshot, entries []chatTimelineEntry, stopping bool) []chatTurnRow {
-	stops := map[string]time.Duration{}
+	stopped := map[string]bool{}
 	for _, entry := range entries {
 		if entry.activity != nil && entry.activity.EventType == "chat.turn.stopped" {
-			stops[entry.turnID()] = chatStoppedDuration(*entry.activity)
+			stopped[entry.turnID()] = true
 		}
 	}
 	var grouped []chatTurnRow
@@ -377,32 +377,18 @@ func projectChatTurnRows(snapshot *c.ChatThreadSnapshot, entries []chatTimelineE
 		if timing.DurationMs != nil && *timing.DurationMs >= 0 && *timing.DurationMs <= int64((1<<63-1)/time.Millisecond) {
 			fold.duration, fold.timed = time.Duration(*timing.DurationMs)*time.Millisecond, true
 		}
-		if duration, stopped := stops[turn]; stopped {
-			fold.duration, fold.timed = duration, true
-		}
 		for _, member := range work[key] {
 			fold.members = append(fold.members, grouped[member])
 			hidden[member] = true
 		}
-		folds[index] = fold
-	}
-	// A stopped Turn with no assistant response still has a worked header.
-	for i, row := range grouped {
-		turn := row.entry.turnID()
-		if row.entry.activity == nil || row.entry.activity.EventType != "chat.turn.stopped" {
-			continue
-		}
-		if _, exists := first[turn]; exists {
-			continue
-		}
-		index := i
-		for j := i - 1; j >= 0 && grouped[j].entry.turnID() == turn; j-- {
-			if message := grouped[j].entry.message; message != nil && message.Role == "user" {
-				break
+		if stopped[turn] {
+			if len(fold.members) == 0 {
+				continue
 			}
-			index = j
+			// The stop marker owns the elapsed time. Keep folded work accessible.
+			fold.timed, fold.foldTurn = false, turn
 		}
-		folds[index] = chatTurnRow{id: "turn:" + turn, kind: "worked", timed: true, duration: stops[turn]}
+		folds[index] = fold
 	}
 	// One settled row owns the summary, even when the final response precedes later tool events.
 	revisions := map[string]string{}
@@ -428,10 +414,8 @@ func projectChatTurnRows(snapshot *c.ChatThreadSnapshot, entries []chatTimelineE
 		if running {
 			at, _ := time.Parse(time.RFC3339Nano, start)
 			latestHeader = chatTurnRow{id: "turn:" + active, kind: "working", start: at, liveProcess: true}
-		} else if _, exists := first[active]; !exists && latest.CompletedAt != nil && (latest.State != "failed" || latest.StartedAt != nil) {
-			if _, stopped := stops[active]; !stopped {
-				latestHeader = chatCompletedTurnRow(active, start, *latest.CompletedAt)
-			}
+		} else if _, exists := first[active]; !exists && !stopped[active] && latest.CompletedAt != nil && (latest.State != "failed" || latest.StartedAt != nil) {
+			latestHeader = chatCompletedTurnRow(active, start, *latest.CompletedAt)
 		}
 	}
 	for i, row := range grouped {
