@@ -44,7 +44,7 @@ type morphingTabDrag struct {
 	railX, railShift                  float32 // rail origin at the press, and its movement since
 	railTracked                       bool
 	startOrder                        []string
-	slots                             []float32
+	slots                             []MorphingTabSlot
 	last                              MorphingTabDragEvent
 }
 
@@ -217,7 +217,7 @@ func (s *MorphingTabsState) commit(order []string, notify bool, id string) {
 
 // BeginDrag captures the slot geometry; resizes do not change the transaction's
 // ordering thresholds midway through a pointer gesture.
-func (s *MorphingTabsState) BeginDrag(id string, pointer int64, x, y float32, rect native.Rect, slots []float32) bool {
+func (s *MorphingTabsState) BeginDrag(id string, pointer int64, x, y float32, rect native.Rect, slots []MorphingTabSlot) bool {
 	item, ok := s.items[id]
 	index := slices.Index(s.order, id)
 	if !ok || item.Disabled || item.Fixed || s.drag != nil || index < 0 || len(slots) != len(s.order) {
@@ -225,12 +225,22 @@ func (s *MorphingTabsState) BeginDrag(id string, pointer int64, x, y float32, re
 	}
 	s.PointerDown()
 	s.generation++
-	s.drag = &morphingTabDrag{pointer: pointer, originX: x, originY: y, startLeft: slots[index], left: slots[index], startIndex: index, targetIndex: index, startOrder: slices.Clone(s.order), slots: slices.Clone(slots), last: MorphingTabDragEvent{Phase: "start", ID: id, X: x, Y: y, OffsetX: x - rect.X, OffsetY: y - rect.Y, SourceRect: rect}}
+	left := slots[index].Left
+	s.drag = &morphingTabDrag{pointer: pointer, originX: x, originY: y, startLeft: left, left: left, startIndex: index, targetIndex: index, startOrder: slices.Clone(s.order), slots: slices.Clone(slots), last: MorphingTabDragEvent{Phase: "start", ID: id, X: x, Y: y, OffsetX: x - rect.X, OffsetY: y - rect.Y, SourceRect: rect}}
 	s.drag.generation = s.generation
 	return true
 }
 
-func (s *MorphingTabsState) MoveDrag(pointer int64, x, y, tabWidth float32) {
+// dropLeft gives the dragged tab's position after the intervening tabs shift.
+func (d *morphingTabDrag) dropLeft(index int) float32 {
+	slot := d.slots[index]
+	if index > d.startIndex {
+		return slot.Left + slot.Width - d.slots[d.startIndex].Width
+	}
+	return slot.Left
+}
+
+func (s *MorphingTabsState) MoveDrag(pointer int64, x, y float32) {
 	d := s.drag
 	if d == nil || d.finishing || d.pointer != pointer {
 		return
@@ -263,20 +273,15 @@ func (s *MorphingTabsState) MoveDrag(pointer int64, x, y, tabWidth float32) {
 	for high < len(d.startOrder)-1 && !s.items[d.startOrder[high+1]].Fixed {
 		high++
 	}
-	d.left = max(d.slots[low], min(d.slots[high], d.startLeft+delta))
+	d.left = max(d.dropLeft(low), min(d.dropLeft(high), d.startLeft+delta))
+	// Use the midpoint between successive drop positions so each neighbor's
+	// own width determines how far the dragged tab must move to pass it.
 	target := d.startIndex
-	if d.left >= d.startLeft {
-		for i := d.startIndex + 1; i <= high; i++ {
-			if d.left+tabWidth/2 >= d.slots[i] {
-				target = i
-			}
-		}
-	} else {
-		for i := d.startIndex - 1; i >= low; i-- {
-			if d.left <= d.slots[i]+tabWidth/2 {
-				target = i
-			}
-		}
+	for target < high && d.left > (d.dropLeft(target)+d.dropLeft(target+1))/2 {
+		target++
+	}
+	for target > low && d.left < (d.dropLeft(target)+d.dropLeft(target-1))/2 {
+		target--
 	}
 	d.targetIndex = target
 }
@@ -355,7 +360,7 @@ func (s *MorphingTabsState) Cancel() {
 	s.drag = nil
 }
 
-// VisualIndex accounts for displaced tabs and external insertions.
+// VisualIndex accounts for displaced tabs and a resolved ActiveInsertion.
 func (s *MorphingTabsState) VisualIndex(index int, insertion *MorphingTabsInsertion) int {
 	visual := index
 	if d := s.drag; d != nil && d.moved && !d.external {
@@ -367,7 +372,7 @@ func (s *MorphingTabsState) VisualIndex(index int, insertion *MorphingTabsInsert
 			visual = index + 1
 		}
 	}
-	if slot := s.ActiveInsertion(insertion); slot != nil && visual >= slot.Index {
+	if insertion != nil && visual >= insertion.Index {
 		visual++
 	}
 	return visual

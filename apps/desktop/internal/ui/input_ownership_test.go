@@ -655,15 +655,15 @@ func TestMorphingTabsReorderPreservesDocumentOwnership(t *testing.T) {
 	if s.Order()[1] != "b" {
 		t.Fatal("equivalent parent render erased local ordering")
 	}
-	slots := []float32{0, 180, 360, 540, 720}
+	slots := []MorphingTabSlot{{0, 176}, {180, 80}, {264, 176}, {444, 96}, {544, 60}}
 	begin := func(id string) {
 		t.Helper()
-		if !s.BeginDrag(id, 1, 200, 0, native.Rect{X: 180, W: 176, H: 36}, slots) {
+		if !s.BeginDrag(id, 1, 200, 0, native.Rect{H: 36}, slots) {
 			t.Fatal("drag refused")
 		}
 	}
 	begin("b")
-	s.MoveDrag(1, 1500, 0, 176)
+	s.MoveDrag(1, 1500, 0)
 	d, _ := s.DragSnapshot()
 	s.FinishDrag(1, false)
 	s.CompleteDrag(d.Generation)
@@ -675,7 +675,7 @@ func TestMorphingTabsReorderPreservesDocumentOwnership(t *testing.T) {
 		t.Fatal("reorder activated the dragged background document")
 	}
 	begin("b")
-	s.MoveDrag(1, 0, 0, 176)
+	s.MoveDrag(1, 0, 0)
 	stale, _ := s.DragSnapshot()
 	s.FinishDrag(1, false)
 	// Removing a different document still invalidates the captured ordering.
@@ -687,7 +687,7 @@ func TestMorphingTabsReorderPreservesDocumentOwnership(t *testing.T) {
 	}
 	slots = slots[:4]
 	begin("a")
-	s.MoveDrag(1, 600, 0, 176)
+	s.MoveDrag(1, 600, 0)
 	fresh, _ := s.DragSnapshot()
 	s.FinishDrag(1, false)
 	s.CompleteDrag(stale.Generation)
@@ -710,8 +710,8 @@ func TestMorphingTabsExternalTransferOwnership(t *testing.T) {
 	s := NewMorphingTabsState(items, nil)
 	commits := 0
 	s.Sync(items, nil, MorphingTabsCallbacks{OnOrderChange: func([]string, string) { commits++ }, OnDrag: func(e MorphingTabDragEvent) bool { return e.Phase != "start" }})
-	s.BeginDrag("a", 1, 0, 0, native.Rect{}, []float32{0, 180})
-	s.MoveDrag(1, 300, 50, 176)
+	s.BeginDrag("a", 1, 0, 0, native.Rect{}, []MorphingTabSlot{{0, 176}, {180, 176}})
+	s.MoveDrag(1, 300, 50)
 	d, _ := s.DragSnapshot()
 	s.FinishDrag(1, false)
 	s.CompleteDrag(d.Generation)
@@ -737,16 +737,16 @@ func TestMorphingTabsReorderFollowsMovingRail(t *testing.T) {
 	s := NewMorphingTabsState(items, nil)
 	var order []string
 	s.Sync(items, nil, MorphingTabsCallbacks{OnOrderChange: func(ids []string, _ string) { order = ids }})
-	s.BeginDrag("a", 1, 10, 0, native.Rect{W: 176, H: 36}, []float32{0, 180, 360})
+	s.BeginDrag("a", 1, 10, 0, native.Rect{W: 176, H: 36}, []MorphingTabSlot{{0, 176}, {180, 176}, {360, 176}})
 	s.TrackRail(0)
 	// The rail and the pointer both move 200 to the right: no move along the rail.
 	s.TrackRail(200)
-	s.MoveDrag(1, 210, 0, 176)
+	s.MoveDrag(1, 210, 0)
 	if d, _ := s.DragSnapshot(); d.TargetLeft != 0 {
 		t.Fatalf("rail movement reordered the held tab to slot %v", d.TargetLeft)
 	}
 	// Now the pointer moves 190 along the rail: one slot to the right.
-	s.MoveDrag(1, 400, 0, 176)
+	s.MoveDrag(1, 400, 0)
 	d, _ := s.DragSnapshot()
 	s.FinishDrag(1, false)
 	s.CompleteDrag(d.Generation)
@@ -762,24 +762,28 @@ func TestMorphingTabsNativeInputOwnership(t *testing.T) {
 	var rail MorphingTabsView
 	selected, requested, closed := "a", "", ""
 	order := []string{"a", "b", "c"}
+	labels := map[string]string{"a": "a.go", "b": "b.go", "c": "a-much-longer-file-name.go"}
 	commits := 0
 	view := native.NewTester(func(c *native.Context) {
 		theme.Apply(c)
 		items := make([]MorphingTabsItem, len(order))
 		for i, id := range order {
-			items[i] = MorphingTabsItem{MorphingTab: MorphingTab{ID: id, Label: id}, Content: func(c *native.Context) { native.Text(c, "Content "+id) }}
+			items[i] = MorphingTabsItem{MorphingTab: MorphingTab{ID: id, Label: labels[id]}, Content: func(c *native.Context) { native.Text(c, "Content "+id) }}
 		}
 		theme.MorphingTabs(c, &rail, MorphingTabsOptions{Items: items, Value: &selected, Callbacks: MorphingTabsCallbacks{
 			OnValueChange: func(id string) { requested = id }, OnClose: func(id string) { closed = id }, OnOrderChange: func(ids []string, id string) { order = ids; commits++ },
 		}})
 	}, 700, 300)
 	view.Frame()
-	if err := view.Click("Close a"); err == nil || closed != "" {
+	if err := view.Click("Close a.go"); err == nil || closed != "" {
 		t.Fatal("the unrevealed close button can close the active tab")
 	}
-	if err := view.Click("b"); err != nil {
-		t.Fatal(err)
+	r, ok := view.Find(labels["b"])
+	if !ok {
+		t.Fatal("missing background tab")
 	}
+	view.Press(r.X+10, r.Y+r.H/2)
+	view.Release(r.X+10, r.Y+r.H/2)
 	if requested != "b" || rail.State.ActiveID() != "a" {
 		t.Fatal("pointer changed controlled selection before worktree acceptance")
 	}
@@ -787,19 +791,22 @@ func TestMorphingTabsNativeInputOwnership(t *testing.T) {
 	if requested != "c" || rail.State.ActiveID() != "a" {
 		t.Fatal("keyboard navigation bypassed controlled selection")
 	}
-	if err := view.Click("Close b"); err != nil {
+	if err := view.Click("Close b.go"); err != nil {
 		t.Fatal(err)
 	}
 	if closed != "b" || rail.State.ActiveID() != "a" || len(order) != 3 {
 		t.Fatal("close action bypassed worktree ownership")
 	}
-	r, ok := view.Find("b")
+	r, _ = view.Find(labels["b"])
+	neighbor, ok := view.Find(labels["c"])
 	if !ok {
-		t.Fatal("missing background tab")
+		t.Fatal("missing neighboring tab")
 	}
-	view.Press(r.X+30, r.Y+18)
-	view.Move(r.X+220, r.Y+18)
-	view.Release(r.X+220, r.Y+18)
+	// Drop within the wide tab, well past the midpoint of the two drop positions.
+	drop := neighbor.X + neighbor.W*.75
+	view.Press(r.X+10, r.Y+r.H/2)
+	view.Move(drop, r.Y+r.H/2)
+	view.Release(drop, r.Y+r.H/2)
 	for range 90 {
 		view.Advance(16 * time.Millisecond)
 	}
@@ -808,26 +815,60 @@ func TestMorphingTabsNativeInputOwnership(t *testing.T) {
 	}
 	// A real pointer reports many small moves while the dragged tab follows it.
 	// The drop must land where the pointer went, not where a lagging tab did.
-	r, _ = view.Find("a")
-	view.Press(r.X+30, r.Y+18)
+	r, _ = view.Find(labels["a"])
+	view.Press(r.X+10, r.Y+r.H/2)
 	for step := float32(1); step <= 38; step++ {
-		view.Move(r.X+30+step*8, r.Y+18)
+		view.Move(r.X+10+step*8, r.Y+r.H/2)
 		view.Advance(16 * time.Millisecond)
 	}
-	view.Release(r.X+30+38*8, r.Y+18)
+	view.Release(r.X+10+38*8, r.Y+r.H/2)
 	for range 90 {
 		view.Advance(16 * time.Millisecond)
 	}
 	if commits != 2 || !slices.Equal(order, []string{"c", "b", "a"}) {
 		t.Fatalf("stepwise drag dropped the tab where the pointer did not go: order=%v commits=%d", order, commits)
 	}
-	r, _ = view.Find("b")
-	view.Press(r.X+30, r.Y+18)
-	view.Move(r.X-200, r.Y+18)
+	r, _ = view.Find(labels["b"])
+	view.Press(r.X+10, r.Y+r.H/2)
+	view.Move(r.X-200, r.Y+r.H/2)
 	view.CancelPress()
 	view.Advance(300 * time.Millisecond)
 	if commits != 2 || !slices.Equal(order, []string{"c", "b", "a"}) {
 		t.Fatal("system-canceled pointer gesture persisted a reorder")
+	}
+}
+
+// Hovering a compressed tab must not let the close control take a selection
+// click, and an explicit close must still target that tab.
+func TestMorphingTabsCompressedSelectionDoesNotCloseDocument(t *testing.T) {
+	theme := NewTheme(false, nil)
+	var rail MorphingTabsView
+	selected, requested, closed := "a", "", ""
+	const shortLabel = "b.go"
+	items := []MorphingTabsItem{{MorphingTab: MorphingTab{ID: "b", Label: shortLabel}}}
+	for id := 'a'; id <= 'h'; id++ {
+		if id != 'b' {
+			items = append(items, MorphingTabsItem{MorphingTab: MorphingTab{ID: string(id), Label: "a-very-long-document-name-" + string(id) + ".go"}})
+		}
+	}
+	view := native.NewTester(func(c *native.Context) {
+		theme.Apply(c)
+		theme.MorphingTabs(c, &rail, MorphingTabsOptions{Items: items, Value: &selected, Callbacks: MorphingTabsCallbacks{
+			OnValueChange: func(id string) { requested = id }, OnClose: func(id string) { closed = id },
+		}})
+	}, 286, 220)
+	view.Frame()
+	tab, ok := view.AccessByRole(native.RoleTab, shortLabel)
+	if !ok {
+		t.Fatal("missing compressed tab")
+	}
+	view.Move(tab.Bounds.X+tab.Bounds.W/2, tab.Bounds.Y+tab.Bounds.H/2)
+	if err := view.Click(shortLabel); err != nil || requested != "b" || closed != "" {
+		t.Fatalf("clicking the hovered tab must select it without closing it: selected %q, closed %q, %v", requested, closed, err)
+	}
+	requested = ""
+	if err := view.Click("Close " + shortLabel); err != nil || closed != "b" || requested != "" {
+		t.Fatalf("clicking close must affect only that document: selected %q, closed %q, %v", requested, closed, err)
 	}
 }
 

@@ -2,6 +2,7 @@ package ui
 
 import (
 	"math"
+	"strings"
 	"time"
 
 	"github.com/JonZhang3/hearth/apps/desktop/internal/icons"
@@ -94,11 +95,24 @@ func observeTabsSize(c *native.Context, e native.Element) {
 const MorphingTabsHeaderHeight = 36
 
 const (
-	morphingTabInset  = 3
-	morphingTabGap    = 2
-	morphingTabHeight = MorphingTabsHeaderHeight - 2*morphingTabInset
-	tabCloseSize      = 24
+	morphingTabInset    = 3
+	morphingTabGap      = 2
+	morphingTabHeight   = MorphingTabsHeaderHeight - 2*morphingTabInset
+	morphingTabIconSize = 16
+	tabCloseSize        = 24
+	tabCloseInset       = 2
 )
+
+func morphingTabPadding(hasIcon, closable bool) (leading, trailing float32) {
+	leading, trailing = 6, 6
+	if hasIcon {
+		leading = 4
+	}
+	if closable {
+		trailing += tabCloseSize
+	}
+	return leading, trailing
+}
 
 // MorphingTabs draws the tab rail and panel with keyed native input targets.
 // It neither creates documents nor saves worktree ordering itself.
@@ -157,7 +171,23 @@ func (t *Theme) MorphingTabs(c *native.Context, v *MorphingTabsView, o MorphingT
 			} else {
 				width = max(1, width-railInsets)
 			}
-			layout := MeasureMorphingTabs(width, header.Bounds().W-railInsets, startWidth, morphingTabGap, count, o.TabEndContent != nil)
+			preferredWidths := make([]float32, count)
+			for index, id := range s.order {
+				item := items[id]
+				hasIcon := item.Icon != nil
+				leading, trailing := morphingTabPadding(hasIcon, o.Callbacks.OnClose != nil && !item.Unclosable)
+				padding := leading + trailing
+				if hasIcon {
+					padding += morphingTabIconSize + tabTriggerGap
+				}
+				label, _, _ := strings.Cut(item.Label, "\n")
+				textWidth, _ := c.MeasureText(0, native.Span{Text: label, Font: t.UIFont, Size: t.UIFontSize, Weight: tabLabelWeight})
+				preferredWidths[s.VisualIndex(index, insertion)] = min(morphingTabMaxWidth, padding+float32(math.Ceil(float64(textWidth))))
+			}
+			if insertion != nil {
+				preferredWidths[insertion.Index] = morphingTabMaxWidth
+			}
+			layout := MeasureMorphingTabs(width, header.Bounds().W-railInsets, startWidth, morphingTabGap, preferredWidths, o.TabEndContent != nil)
 			drag, dragged := s.DragSnapshot()
 			// While a tab follows the pointer, the tabs it passes are not hovered.
 			reordering := dragged && drag.Moved && !drag.External
@@ -176,8 +206,9 @@ func (t *Theme) MorphingTabs(c *native.Context, v *MorphingTabsView, o MorphingT
 							continue
 						}
 						build := func() {
-							target := layout.Slots[s.VisualIndex(index, o.Insertion)]
-							wrapper := native.Box(c.Key(id)).Absolute().Left(morphingTabInset).Top(0).Width(layout.TabWidth).FillHeight()
+							slot := layout.Slots[s.VisualIndex(index, insertion)]
+							target := slot.Left
+							wrapper := native.Box(c.Key(id)).Absolute().Left(morphingTabInset).Top(0).Width(slot.Width).FillHeight()
 							isDragging := dragged && drag.Moved && !drag.External && drag.ID == id
 							left := wrapper.Spring("left", target, tabsGlide)
 							if isDragging && !drag.Finishing {
@@ -207,20 +238,23 @@ func (t *Theme) MorphingTabs(c *native.Context, v *MorphingTabsView, o MorphingT
 									t.styleTabFill(layer, t.Tokens.Color("raised"), elevation)
 								}
 								closable := o.Callbacks.OnClose != nil && !item.Unclosable
-								leading, trailing := float32(6), float32(6)
-								if item.Icon != nil {
-									leading = 4
-								}
+								leading, trailing := morphingTabPadding(item.Icon != nil, false)
+								selectWidth := slot.Width
+								var closeWidth, closeRight float32
 								if closable {
-									trailing += tabCloseSize
+									// Keep at least half of a compressed tab available for selection.
+									closeRight = min(tabCloseInset, slot.Width/4)
+									closeWidth = min(tabCloseSize, slot.Width/2-closeRight)
+									selectWidth -= closeWidth + closeRight
+									trailing -= closeRight
 								}
-								button := t.ButtonBase(c.Key("tab"), item.Disabled).Fill().MinWidth(0).Role(native.RoleTab).Label(item.Label).AccessSelected(selected).TabStop(selected).ZIndex(10).FocusRing(false).Clip()
+								button := t.ButtonBase(c.Key("tab"), item.Disabled).Absolute().Left(0).Top(0).Width(selectWidth).FillHeight().MinWidth(0).Role(native.RoleTab).Label(item.Label).AccessSelected(selected).TabStop(selected).ZIndex(10).FocusRing(false).Clip()
 								tabHovered := hovered && !item.Disabled
 								t.styleTabTrigger(button, selected, item.Disabled, tabHovered)
 								if !selected && tabHovered {
-									button.Background(t.Tokens.Color("state-hover"))
+									wrapper.Radius(RadiusMD).Background(t.Tokens.Color("state-hover"))
 								}
-								button.Padding(2, trailing, 2, leading)
+								button.Justify(native.Start).Padding(2, trailing, 2, leading)
 								if selected {
 									activeButton = button
 								}
@@ -244,13 +278,12 @@ func (t *Theme) MorphingTabs(c *native.Context, v *MorphingTabsView, o MorphingT
 									button.Focus()
 									v.focusID = ""
 								}
-								capturedSlots := append([]float32(nil), layout.Slots[:len(s.order)]...)
 								// Input arrives relative to the box this build places, at the
 								// stationary surface plus this build's left. Bounds read while
 								// building lag one frame behind a dragged tab, which fed back
 								// into the drag and made the tab stutter at half speed.
 								origin := surface.Bounds()
-								bounds := native.Rect{X: origin.X + morphingTabInset + left, Y: origin.Y + morphingTabInset, W: layout.TabWidth, H: morphingTabHeight}
+								bounds := native.Rect{X: origin.X + morphingTabInset + left, Y: origin.Y + morphingTabInset, W: slot.Width, H: morphingTabHeight}
 								button.HandleInput(func(ev native.InputEvent) bool {
 									x, y := bounds.X+ev.X, bounds.Y+ev.Y
 									switch ev.Kind {
@@ -268,7 +301,7 @@ func (t *Theme) MorphingTabs(c *native.Context, v *MorphingTabsView, o MorphingT
 											return false
 										}
 										v.focusID = id
-										if s.BeginDrag(id, 0, x, y, bounds, capturedSlots) {
+										if s.BeginDrag(id, 0, x, y, bounds, layout.dragSlots(insertion)) {
 											s.TrackRail(origin.X)
 										}
 										return true
@@ -277,7 +310,7 @@ func (t *Theme) MorphingTabs(c *native.Context, v *MorphingTabsView, o MorphingT
 											return false
 										}
 										s.TrackRail(origin.X)
-										s.MoveDrag(0, x, y, layout.TabWidth)
+										s.MoveDrag(0, x, y)
 										return true
 									case native.InputPointerUp:
 										if ev.Button != 0 {
@@ -285,7 +318,7 @@ func (t *Theme) MorphingTabs(c *native.Context, v *MorphingTabsView, o MorphingT
 										}
 										moving := s.drag != nil && s.drag.moved
 										s.EndDrag(0, x, y, ev.Canceled)
-										if !ev.Canceled && !moving && ev.X >= 0 && ev.X < bounds.W && ev.Y >= 0 && ev.Y < bounds.H {
+										if !ev.Canceled && !moving && ev.X >= 0 && ev.X < selectWidth && ev.Y >= 0 && ev.Y < bounds.H {
 											s.Click(id)
 											if ev.Clicks == 2 {
 												s.DoubleClick(id)
@@ -313,7 +346,7 @@ func (t *Theme) MorphingTabs(c *native.Context, v *MorphingTabsView, o MorphingT
 									if o.CloseLabel != nil {
 										label = o.CloseLabel(item.Label)
 									}
-									close := t.ButtonBase(c.Key("close"), false).Absolute().Right(2).Top((morphingTabHeight-tabCloseSize)/2.0).Size(tabCloseSize, tabCloseSize).Radius(RadiusSM).Center().Label(label).ZIndex(20)
+									close := t.ButtonBase(c.Key("close"), false).Absolute().Right(closeRight).Top((morphingTabHeight-tabCloseSize)/2.0).Size(closeWidth, tabCloseSize).Radius(RadiusSM).Center().Label(label).ZIndex(20).Clip()
 									showClose := hovered || close.FocusVisible() || close.Pressed()
 									fg, bg := t.Tokens.Color("muted-foreground"), native.Transparent
 									if close.Hovered() {
@@ -353,7 +386,7 @@ func (t *Theme) MorphingTabs(c *native.Context, v *MorphingTabsView, o MorphingT
 						}
 					}
 					if o.TabEndContent != nil {
-						end := native.Box(c.Key("tab-end")).Absolute().Left(0).Top(0).Width(48).FillHeight().PaddingX(8).Center().ZIndex(40)
+						end := native.Box(c.Key("tab-end")).Absolute().Left(0).Top(0).Width(morphingTabEndWidth).FillHeight().PaddingX(8).Center().ZIndex(40)
 						end.Translate(end.Spring("left", layout.EndLeft+railInsets, tabsGlide), 0).Children(func() { o.TabEndContent(c) })
 					}
 				})
@@ -383,7 +416,8 @@ func (t *Theme) MorphingTabs(c *native.Context, v *MorphingTabsView, o MorphingT
 			})
 			if insertion != nil {
 				r := surface.Bounds()
-				v.reportInsertion(o, &MorphingTabsInsertionRect{MorphingTabsInsertion: *insertion, Rect: native.Rect{X: r.X + morphingTabInset + layout.Slots[insertion.Index], Y: r.Y + morphingTabInset, W: layout.TabWidth, H: morphingTabHeight}})
+				slot := layout.Slots[insertion.Index]
+				v.reportInsertion(o, &MorphingTabsInsertionRect{MorphingTabsInsertion: *insertion, Rect: native.Rect{X: r.X + morphingTabInset + slot.Left, Y: r.Y + morphingTabInset, W: slot.Width, H: morphingTabHeight}})
 			} else {
 				v.reportInsertion(o, nil)
 			}
@@ -426,7 +460,7 @@ func (t *Theme) MorphingTabs(c *native.Context, v *MorphingTabsView, o MorphingT
 }
 
 func (t *Theme) morphingTabLabel(c *native.Context, o MorphingTabsOptions, item MorphingTabsItem, passive bool) native.Element {
-	fontSize, weight, iconSize := t.UIFontSize, 500, float32(16)
+	fontSize, weight, iconSize := t.UIFontSize, tabLabelWeight, float32(morphingTabIconSize)
 	if passive {
 		fontSize, weight, iconSize = t.CaptionFontSize(), 400, 20
 	}
@@ -436,7 +470,7 @@ func (t *Theme) morphingTabLabel(c *native.Context, o MorphingTabsOptions, item 
 		icon.Children(func() { item.Icon(c) })
 	}
 	label := native.Text(c.Key("label"), item.Label).MinWidth(0).MaxLines(1).
-		FontSize(fontSize).FontWeight(weight).LineHeight(1.25)
+		Font(t.UIFont).FontSize(fontSize).FontWeight(weight).LineHeight(1.25)
 	styleTabs(label, o.StyleLabel, item.StyleLabel)
 	return label
 }

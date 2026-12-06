@@ -10,6 +10,8 @@ const (
 	tabTrackHeight   = 32
 	tabTrackPadding  = 3
 	tabTriggerHeight = tabTrackHeight - 2*tabTrackPadding - 1
+	tabTriggerGap    = 6
+	tabLabelWeight   = 500
 )
 
 // TabItem pairs a stable value with the content it displays when selected.
@@ -89,7 +91,7 @@ func (t *Theme) styleTabTrigger(e n.Element, active, disabled, hovered bool) {
 			foreground = foreground.Alpha(.6)
 		}
 	}
-	e.Center().Padding(2, 6).Gap(6).Radius(RadiusMD).FontSize(t.UIFontSize).FontWeight(500).
+	e.Center().Padding(2, 6).Gap(tabTriggerGap).Radius(RadiusMD).FontSize(t.UIFontSize).FontWeight(tabLabelWeight).
 		DimDisabled(false).TextColor(t.color(e, "foreground", foreground, false))
 	if disabled {
 		e.Opacity(.5)
