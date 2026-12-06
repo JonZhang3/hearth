@@ -282,6 +282,9 @@ class App final : public CefApp, public CefBrowserProcessHandler {
   void OnBeforeCommandLineProcessing(const CefString& process, CefRefPtr<CefCommandLine> command) override {
     if (process.empty()) {
       DisableBrowserNotifications(command);
+      // Hearth's updater replaces the app bundle only after this process exits.
+      auto disabled_features = command->GetSwitchValue("disable-features").ToString();
+      command->AppendSwitchWithValue("disable-features", disabled_features + ",MacAppCodeSignClone");
       if (test_keychain_) command->AppendSwitch("use-mock-keychain");
     }
   }
