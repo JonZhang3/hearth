@@ -13,6 +13,7 @@ import (
 	"github.com/JonZhang3/hearth/apps/desktop/internal/fileicons"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/i18n"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/icons"
+	"github.com/JonZhang3/hearth/apps/desktop/internal/perfprofile"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/platform"
 
 	"github.com/JonZhang3/hearth/apps/desktop/internal/runtimeclient"
@@ -201,6 +202,7 @@ func main() {
 	if !filepath.IsAbs(*root) {
 		log.Fatal("absolute data-root required")
 	}
+	defer perfprofile.Start("desktop", *root)()
 	if *runtimePath == "" {
 		exe, err := os.Executable()
 		if err != nil {

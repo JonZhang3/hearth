@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"syscall"
 
+	"github.com/JonZhang3/hearth/apps/desktop/internal/perfprofile"
 	r "github.com/JonZhang3/hearth/apps/desktop/internal/runtime"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 )
@@ -72,6 +73,7 @@ func run() error {
 	if !filepath.IsAbs(options.workRoot) {
 		return errors.New("absolute --work-root is required")
 	}
+	defer perfprofile.Start("runtime", options.root)()
 	signal.Ignore(os.Interrupt)
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM)
 	defer stop()

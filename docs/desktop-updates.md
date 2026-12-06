@@ -64,6 +64,9 @@ on Windows. Run `go run ./apps/desktop/scripts release`. Outputs are
 under `.build/release`. This command builds locally; publishing belongs to
 the workflow.
 
+Add `--profile` to build a local release with [performance profiling](../apps/desktop/README.md#profile-cpu-and-memory)
+enabled at launch. This build writes its installers under `.build/release-profile`.
+
 ## Rehearse both installation paths on macOS
 
 ```sh

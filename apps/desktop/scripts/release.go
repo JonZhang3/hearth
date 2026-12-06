@@ -17,17 +17,23 @@ import (
 // Only the rehearsal sets localFeed and uses an ephemeral signing key.
 type releaseBuild struct {
 	version, out, publicKey, localFeed string
+	profile                            bool
 }
 
 func runRelease(root string, args []string) error {
-	if len(args) != 0 {
-		return errors.New("usage: release")
+	profile := len(args) == 1 && args[0] == "--profile"
+	if len(args) != 0 && !profile {
+		return errors.New("usage: release [--profile]")
 	}
 	version, err := desktopVersion(root)
 	if err != nil {
 		return err
 	}
-	return buildRelease(root, releaseBuild{version: version, out: filepath.Join(root, ".build", "release"), publicKey: os.Getenv("HEARTH_UPDATE_PUBLIC_KEY")})
+	out := "release"
+	if profile {
+		out = "release-profile"
+	}
+	return buildRelease(root, releaseBuild{version: version, out: filepath.Join(root, ".build", out), publicKey: os.Getenv("HEARTH_UPDATE_PUBLIC_KEY"), profile: profile})
 }
 
 func buildRelease(root string, r releaseBuild) error {
@@ -131,9 +137,14 @@ func buildRelease(root string, r releaseBuild) error {
 	if err := packReleaseRelays(filepath.Join(resources, "relay"), identity); err != nil {
 		return err
 	}
+	const profileFlag = " -X github.com/JonZhang3/hearth/apps/desktop/internal/perfprofile.enabledByDefault=1"
 	for _, name := range []string{"hearth-runtime", "hearth-ssh-askpass"} {
 		path := filepath.Join(bin, executable(name))
-		if err := command(root, "go", "build", "-trimpath", "-ldflags=-s -w", "-o", path, desktopCommandPackage(name)).Run(); err != nil {
+		ldflags := "-s -w"
+		if r.profile && name == "hearth-runtime" {
+			ldflags += profileFlag
+		}
+		if err := command(root, "go", "build", "-trimpath", "-ldflags="+ldflags, "-o", path, desktopCommandPackage(name)).Run(); err != nil {
 			return err
 		}
 		if runtime.GOOS == "darwin" {
@@ -151,7 +162,11 @@ func buildRelease(root string, r releaseBuild) error {
 	}
 	args = append(args, project)
 	cmd := command(root, "go", args...)
-	cmd.Env = append(os.Environ(), "MYGO_LDFLAGS=-X github.com/JonZhang3/hearth/apps/desktop/internal/platform.releaseRepository="+repository)
+	ldflags := "-X github.com/JonZhang3/hearth/apps/desktop/internal/platform.releaseRepository=" + repository
+	if r.profile {
+		ldflags += profileFlag
+	}
+	cmd.Env = append(os.Environ(), "MYGO_LDFLAGS="+ldflags)
 	if r.localFeed != "" {
 		cmd.Env = append(cmd.Env, "GOFLAGS=-tags=hearth_update_rehearsal")
 	}

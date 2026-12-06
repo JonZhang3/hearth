@@ -47,6 +47,47 @@ their checkout paths.
 
 For production releases and the signed delta installation rehearsal, see the [Desktop release guide](../../docs/desktop-updates.md).
 
+### Profile CPU and memory
+
+Release and development builds support local, opt-in profiling. A release
+built with `release --profile` accepts capture requests by default in
+`~/.hearth/performance-profiles` (or `performance-profiles` under `--data-root`).
+To enable profiling in a regular build or override the location, quit the
+instance you intend to profile, then launch it with `HEARTH_PROFILE_DIR` set
+to an existing, private, absolute directory. For example, on macOS:
+
+```sh
+profiles=$(mktemp -d)
+printf '%s\n' "$profiles"
+HEARTH_PROFILE_DIR="$profiles" /Applications/Hearth.app/Contents/MacOS/Hearth
+```
+
+Hearth creates separate `desktop-<pid>-*` and `runtime-<pid>-*` directories.
+Use the directory for the process you want to profile. A restarted Runtime
+gets a new directory. From another terminal, set `process_dir` to the chosen
+directory and create one empty request file at a time:
+
+| Request | Capture |
+| --- | --- |
+| `touch "$process_dir/heap.request"` | Go heap profile and `MemStats` without forcing GC |
+| `touch "$process_dir/gc.request"` | `MemStats` before and after forced GC, plus the post-GC heap profile |
+| `touch "$process_dir/release.request"` | `MemStats` before and after `debug.FreeOSMemory`, plus the resulting heap profile |
+| `touch "$process_dir/cpu.request"` | The next 15 seconds of Go CPU samples, or up to graceful shutdown |
+
+Wait for the completed timestamped capture directory before sending another
+request to the same process. Trigger CPU capture in both process directories
+before reproducing the slow operation. Read the profiles with
+`go tool pprof -top -inuse_space /path/to/heap.pprof` and
+`go tool pprof -top /path/to/cpu.pprof`. Heap samples can lag GC cycles. Compare
+`HeapAlloc`, `HeapInuse`, `HeapIdle`, and `HeapReleased` in `memstats.json` and
+use `vmmap -summary <pid>` on macOS before and after collection for the system
+footprint. Use `sample <pid> 5` during a CPU spike to inspect native stacks,
+including AppKit and Metal work. Run GC and release requests after the natural
+baseline and reproduction captures, since they change the heap state.
+
+Even when profiling is enabled, the app only captures profiles on request.
+Captures stay local and persist after exit. Remove them when finished.
+
 Prepare the opt-in macOS application-update UI scenario separately:
 
 ```sh
