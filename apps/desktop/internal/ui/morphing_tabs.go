@@ -101,15 +101,13 @@ const (
 	morphingTabIconSize = 16
 	tabCloseSize        = 24
 	tabCloseInset       = 2
+	tabCloseTitleGap    = 2
 )
 
-func morphingTabPadding(hasIcon, closable bool) (leading, trailing float32) {
+func morphingTabPadding(hasIcon bool) (leading, trailing float32) {
 	leading, trailing = 6, 6
 	if hasIcon {
 		leading = 4
-	}
-	if closable {
-		trailing += tabCloseSize
 	}
 	return leading, trailing
 }
@@ -175,7 +173,12 @@ func (t *Theme) MorphingTabs(c *native.Context, v *MorphingTabsView, o MorphingT
 			for index, id := range s.order {
 				item := items[id]
 				hasIcon := item.Icon != nil
-				leading, trailing := morphingTabPadding(hasIcon, o.Callbacks.OnClose != nil && !item.Unclosable)
+				leading, trailing := morphingTabPadding(hasIcon)
+				// Fit the title with the close button revealed so hovering a short
+				// tab does not truncate its title or move its neighbors.
+				if o.Callbacks.OnClose != nil && !item.Unclosable {
+					trailing = max(trailing, tabCloseSize+tabCloseInset+tabCloseTitleGap)
+				}
 				padding := leading + trailing
 				if hasIcon {
 					padding += morphingTabIconSize + tabTriggerGap
@@ -237,18 +240,13 @@ func (t *Theme) MorphingTabs(c *native.Context, v *MorphingTabsView, o MorphingT
 									layer := native.Box(c.Key("tab-fill")).Absolute().Fill().PassThrough().AccessHidden(true)
 									t.styleTabFill(layer, t.Tokens.Color("raised"), elevation)
 								}
-								closable := o.Callbacks.OnClose != nil && !item.Unclosable
-								leading, trailing := morphingTabPadding(item.Icon != nil, false)
+								leading, trailing := morphingTabPadding(item.Icon != nil)
 								selectWidth := slot.Width
-								var closeWidth, closeRight float32
-								if closable {
-									// Keep at least half of a compressed tab available for selection.
-									closeRight = min(tabCloseInset, slot.Width/4)
-									closeWidth = min(tabCloseSize, slot.Width/2-closeRight)
-									selectWidth -= closeWidth + closeRight
-									trailing -= closeRight
+								button := t.ButtonBase(c.Key("tab"), item.Disabled).Absolute().Left(0).Top(0).FillHeight().MinWidth(0).Role(native.RoleTab).Label(item.Label).AccessSelected(selected).TabStop(selected).ZIndex(10).FocusRing(false).Clip()
+								if o.Callbacks.OnClose != nil && !item.Unclosable {
+									selectWidth, trailing = t.morphingTabClose(c, s, o, item, slot.Width, trailing, hovered)
 								}
-								button := t.ButtonBase(c.Key("tab"), item.Disabled).Absolute().Left(0).Top(0).Width(selectWidth).FillHeight().MinWidth(0).Role(native.RoleTab).Label(item.Label).AccessSelected(selected).TabStop(selected).ZIndex(10).FocusRing(false).Clip()
+								button.Width(selectWidth)
 								tabHovered := hovered && !item.Disabled
 								t.styleTabTrigger(button, selected, item.Disabled, tabHovered)
 								if !selected && tabHovered {
@@ -341,42 +339,6 @@ func (t *Theme) MorphingTabs(c *native.Context, v *MorphingTabsView, o MorphingT
 									title, hidden = item.Label, !labelText.Truncated()
 								}
 								t.TooltipWithOptions(c, button, title, TooltipOptions{Hidden: hidden || reordering || item.NoTooltip})
-								if closable {
-									label := "Close " + item.Label
-									if o.CloseLabel != nil {
-										label = o.CloseLabel(item.Label)
-									}
-									close := t.ButtonBase(c.Key("close"), false).Absolute().Right(closeRight).Top((morphingTabHeight-tabCloseSize)/2.0).Size(closeWidth, tabCloseSize).Radius(RadiusSM).Center().Label(label).ZIndex(20).Clip()
-									showClose := hovered || close.FocusVisible() || close.Pressed()
-									fg, bg := t.Tokens.Color("muted-foreground"), native.Transparent
-									if close.Hovered() {
-										fg, bg = t.Tokens.Color("foreground"), t.Tokens.Color("state-hover")
-									}
-									if close.Pressed() {
-										bg = t.Tokens.Color("state-active")
-									}
-									close.TextColor(t.color(close, "fg", fg, false)).Background(t.color(close, "bg", bg, false))
-									showUnsaved := item.UnsavedDescription != "" && !showClose
-									if !showClose {
-										// Keep keyboard access while the hidden button yields pointer input to the tab.
-										close.PassThrough()
-										if !showUnsaved {
-											close.Opacity(0)
-										}
-									}
-									t.focus(close, false)
-									styleTabs(close, o.StyleClose)
-									close.Children(func() {
-										if showUnsaved {
-											native.Box(c).Size(8, 8).Radius(RadiusXS).Background(t.Tokens.Color("warning")).PassThrough().AccessHidden(true)
-										} else {
-											native.Icon(c, icons.Get("Cancel01Icon", false)).Size(14, 14).PassThrough().AccessHidden(true)
-										}
-									})
-									if close.Clicked() {
-										s.Close(id)
-									}
-								}
 							})
 						}
 						if o.RenderTab != nil {
@@ -457,6 +419,65 @@ func (t *Theme) MorphingTabs(c *native.Context, v *MorphingTabsView, o MorphingT
 		})
 	})
 	return root
+}
+
+// morphingTabClose animates the title inset and close affordance together.
+// The close hit target and the selection target stay disjoint while it opens.
+func (t *Theme) morphingTabClose(c *native.Context, s *MorphingTabsState, o MorphingTabsOptions, item MorphingTabsItem, width, trailing float32, hovered bool) (selectWidth, titlePadding float32) {
+	label := "Close " + item.Label
+	if o.CloseLabel != nil {
+		label = o.CloseLabel(item.Label)
+	}
+	close := t.ButtonBase(c.Key("close"), false).Absolute().Top((morphingTabHeight - tabCloseSize) / 2.0).Height(tabCloseSize).
+		Radius(RadiusSM).Center().Label(label).ZIndex(20).Clip()
+	showClose := hovered || close.FocusVisible() || close.Pressed()
+	progress := close.AnimateTo("reveal", boolFloat(showClose), t.Tokens.Animation("motion-fast", "easing-standard"))
+
+	// Leave at least half of even a compressed tab available for selection.
+	inset := min(tabCloseInset, width/4)
+	closeWidth := min(tabCloseSize, width/2-inset)
+	revealWidth := progress * (closeWidth + inset)
+	selectWidth = width
+	titlePadding = trailing + revealWidth - progress*(trailing-tabCloseTitleGap)
+	if showClose {
+		selectWidth -= revealWidth
+		titlePadding -= revealWidth
+	} else {
+		close.PassThrough()
+	}
+	// Keep a stable keyboard target while hidden and a growing pointer target
+	// while visible. The fading control gives pointer input back immediately.
+	if !showClose && progress == 0 {
+		close.Right(inset).Width(closeWidth)
+	} else {
+		close.Right(progress * inset).Width(progress * closeWidth)
+	}
+	fg, bg := t.Tokens.Color("muted-foreground"), native.Transparent
+	if close.Hovered() {
+		fg, bg = t.Tokens.Color("foreground"), t.Tokens.Color("state-hover")
+	}
+	if close.Pressed() {
+		bg = t.Tokens.Color("state-active")
+	}
+	close.Opacity(progress).TextColor(t.color(close, "fg", fg, false)).Background(t.color(close, "bg", bg, false))
+	t.focus(close, false)
+	styleTabs(close, o.StyleClose)
+	close.Children(func() {
+		native.Icon(c, icons.Get("Cancel01Icon", false)).Size(14, 14).PassThrough().AccessHidden(true)
+	})
+	if showClose && close.Clicked() {
+		s.Close(item.ID)
+	}
+
+	if item.UnsavedDescription != "" {
+		dotSize := min(float32(8), closeWidth)
+		dotRight := min(trailing, width/4)
+		titlePadding += (1 - progress) * (dotSize + dotRight)
+		native.Box(c.Key("unsaved")).Absolute().Right(dotRight).Top((morphingTabHeight-dotSize)/2).
+			Size(dotSize, dotSize).Radius(RadiusXS).Opacity(1 - progress).ZIndex(20).
+			Background(t.Tokens.Color("warning")).PassThrough().AccessHidden(true)
+	}
+	return selectWidth, titlePadding
 }
 
 func (t *Theme) morphingTabLabel(c *native.Context, o MorphingTabsOptions, item MorphingTabsItem, passive bool) native.Element {

@@ -791,6 +791,7 @@ func TestMorphingTabsNativeInputOwnership(t *testing.T) {
 	if requested != "c" || rail.State.ActiveID() != "a" {
 		t.Fatal("keyboard navigation bypassed controlled selection")
 	}
+	view.Advance(200 * time.Millisecond)
 	if err := view.Click("Close b.go"); err != nil {
 		t.Fatal(err)
 	}
@@ -867,6 +868,7 @@ func TestMorphingTabsCompressedSelectionDoesNotCloseDocument(t *testing.T) {
 		t.Fatalf("clicking the hovered tab must select it without closing it: selected %q, closed %q, %v", requested, closed, err)
 	}
 	requested = ""
+	view.Advance(200 * time.Millisecond)
 	if err := view.Click("Close " + shortLabel); err != nil || closed != "b" || requested != "" {
 		t.Fatalf("clicking close must affect only that document: selected %q, closed %q, %v", requested, closed, err)
 	}
