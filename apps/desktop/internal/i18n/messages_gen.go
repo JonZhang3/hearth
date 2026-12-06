@@ -208,20 +208,23 @@ func (t Translator) AppUpdatesActionFailed() string {
 func (t Translator) AppUpdatesAvailable() string {
 	return catalog.Format(t.Locale, "appUpdates.available", map[string]any{})
 }
+func (t Translator) AppUpdatesAvailableVersion(version string) string {
+	return catalog.Format(t.Locale, "appUpdates.availableVersion", map[string]any{"version": version})
+}
 func (t Translator) AppUpdatesCheck() string {
 	return catalog.Format(t.Locale, "appUpdates.check", map[string]any{})
 }
 func (t Translator) AppUpdatesChecking() string {
 	return catalog.Format(t.Locale, "appUpdates.checking", map[string]any{})
 }
-func (t Translator) AppUpdatesCurrentVersion(version string) string {
-	return catalog.Format(t.Locale, "appUpdates.currentVersion", map[string]any{"version": version})
-}
 func (t Translator) AppUpdatesDisabled() string {
 	return catalog.Format(t.Locale, "appUpdates.disabled", map[string]any{})
 }
 func (t Translator) AppUpdatesDownload(version string) string {
 	return catalog.Format(t.Locale, "appUpdates.download", map[string]any{"version": version})
+}
+func (t Translator) AppUpdatesDownloadUpdate() string {
+	return catalog.Format(t.Locale, "appUpdates.downloadUpdate", map[string]any{})
 }
 func (t Translator) AppUpdatesDownloading() string {
 	return catalog.Format(t.Locale, "appUpdates.downloading", map[string]any{})
@@ -259,8 +262,8 @@ func (t Translator) AppUpdatesRetryInstall() string {
 func (t Translator) AppUpdatesSeeSettings() string {
 	return catalog.Format(t.Locale, "appUpdates.seeSettings", map[string]any{})
 }
-func (t Translator) AppUpdatesTitle() string {
-	return catalog.Format(t.Locale, "appUpdates.title", map[string]any{})
+func (t Translator) AppUpdatesTitle(version string) string {
+	return catalog.Format(t.Locale, "appUpdates.title", map[string]any{"version": version})
 }
 func (t Translator) AppUpdatesUpToDate() string {
 	return catalog.Format(t.Locale, "appUpdates.up-to-date", map[string]any{})

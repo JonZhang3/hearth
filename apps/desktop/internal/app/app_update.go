@@ -36,20 +36,26 @@ type ApplicationUpdateOptions struct {
 // ApplicationUpdates owns checks, preparation and installation independently of
 // Settings and the business Runtime. Its commit follows the host's close barrier.
 type ApplicationUpdates struct {
-	commitMu                    sync.Mutex
-	committed                   bool
-	mu                          sync.Mutex
-	options                     ApplicationUpdateOptions
-	state                       c.AppUpdateSnapshot
-	client                      ApplicationUpdateClient
-	prepared                    PreparedApplicationUpdate
-	ctx                         context.Context
-	cancel                      context.CancelFunc
-	generation                  uint64
-	disposed, checking, started bool
-	retries                     uint
-	timer                       *time.Timer
-	nextCheck                   time.Time
+	commitMu          sync.Mutex
+	committed         bool
+	mu                sync.Mutex
+	options           ApplicationUpdateOptions
+	state             c.AppUpdateSnapshot
+	client            ApplicationUpdateClient
+	prepared          PreparedApplicationUpdate
+	ctx               context.Context
+	cancel            context.CancelFunc
+	generation        uint64
+	disposed, started bool
+	checking          *applicationUpdateCheck
+	retries           uint
+	timer             *time.Timer
+	nextCheck         time.Time
+}
+
+type applicationUpdateCheck struct {
+	done   chan struct{}
+	result c.AppUpdateSnapshot
 }
 
 func NewApplicationUpdates(options ApplicationUpdateOptions) *ApplicationUpdates {
@@ -113,7 +119,7 @@ func (service *ApplicationUpdates) scheduleLocked(delay time.Duration) {
 	service.nextCheck = time.Now().Add(delay)
 	service.timer = time.AfterFunc(delay, func() {
 		service.mu.Lock()
-		if service.checking {
+		if service.checking != nil {
 			service.scheduleLocked(time.Hour)
 			service.mu.Unlock()
 			return
@@ -133,7 +139,7 @@ func (service *ApplicationUpdates) Start() {
 }
 func (service *ApplicationUpdates) Wake() {
 	service.mu.Lock()
-	due := !service.disposed && !time.Now().Before(service.nextCheck)
+	due := !service.disposed && service.checking == nil && !time.Now().Before(service.nextCheck)
 	service.mu.Unlock()
 	if due {
 		go service.Check()
@@ -148,14 +154,32 @@ func (service *ApplicationUpdates) failLocked(code string, failure error, retry 
 	service.state.Error = &c.AppUpdateError{Code: code, Message: failure.Error(), RetryAction: action}
 }
 
-func (service *ApplicationUpdates) Check() {
+// Check returns the result of the check it starts or joins. A canceled or
+// unavailable check returns an empty snapshot.
+func (service *ApplicationUpdates) Check() c.AppUpdateSnapshot {
 	service.mu.Lock()
-	state := service.state
-	if service.disposed || state.Mode == "disabled" || service.checking || state.Phase == "available" || state.Phase == "downloading" || state.Phase == "preparing" || state.Phase == "ready" || state.Phase == "installing" || state.Phase == "error" && (state.Error == nil || state.Error.RetryAction == nil || *state.Error.RetryAction != "check") {
+	if pending := service.checking; pending != nil {
 		service.mu.Unlock()
-		return
+		select {
+		case <-pending.done:
+			return cloneAppUpdate(pending.result)
+		case <-service.ctx.Done():
+			return c.AppUpdateSnapshot{}
+		}
 	}
-	service.checking = true
+	state := service.state
+	if service.disposed || state.Mode == "disabled" || state.Phase == "available" || state.Phase == "downloading" || state.Phase == "preparing" || state.Phase == "ready" || state.Phase == "installing" || state.Phase == "error" && (state.Error == nil || state.Error.RetryAction == nil || *state.Error.RetryAction != "check") {
+		service.mu.Unlock()
+		return c.AppUpdateSnapshot{}
+	}
+	pending := &applicationUpdateCheck{done: make(chan struct{})}
+	service.checking = pending
+	defer func() {
+		service.mu.Lock()
+		service.checking = nil
+		close(pending.done)
+		service.mu.Unlock()
+	}()
 	service.generation++
 	generation := service.generation
 	service.state.Phase, service.state.Error, service.state.Version, service.state.ReleaseURL, service.state.Progress = "checking", nil, nil, nil, nil
@@ -186,9 +210,8 @@ func (service *ApplicationUpdates) Check() {
 	service.mu.Lock()
 	if service.disposed || service.generation != generation {
 		service.mu.Unlock()
-		return
+		return c.AppUpdateSnapshot{}
 	}
-	service.checking = false
 	if outcome.err != nil {
 		service.client = nil
 		service.failLocked("check", outcome.err, "check")
@@ -211,6 +234,7 @@ func (service *ApplicationUpdates) Check() {
 		service.scheduleLocked(24 * time.Hour)
 	}
 	notify = service.changedLocked()
+	pending.result = cloneAppUpdate(service.state)
 	checked := service.state.LastCheckedAt
 	service.mu.Unlock()
 	if outcome.err != nil {
@@ -221,6 +245,7 @@ func (service *ApplicationUpdates) Check() {
 		}
 	}
 	notify()
+	return cloneAppUpdate(pending.result)
 }
 
 func (service *ApplicationUpdates) Download() {

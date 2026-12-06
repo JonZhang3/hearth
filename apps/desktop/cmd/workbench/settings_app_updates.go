@@ -166,40 +166,97 @@ func (d *desktop) applicationUpdateLabel(snapshot c.AppUpdateSnapshot) string {
 func (d *desktop) applicationUpdateRow() settingRow {
 	state, tr, t := d.updates.snapshot, d.tr, d.theme
 	action := state.Action()
+	label, variant := tr.AppUpdatesCheck(), u.ButtonOutline
+	if action != "" {
+		variant, label = u.ButtonDefault, d.applicationUpdateLabel(state)
+	}
+	if state.Phase == "available" {
+		label = tr.AppUpdatesDownloadUpdate()
+	}
 	busy := state.Phase == "checking" || state.Phase == "downloading" || state.Phase == "preparing" || state.Phase == "installing"
-	return settingRow{id: "general-app-updates", section: "general", stacked: true, label: tr.AppUpdatesTitle(), description: tr.AppUpdatesCurrentVersion(state.CurrentVersion), keywords: []string{"update", "version", "download", "release"}, control: func(ctx *n.Context) {
-		n.Column(ctx).FillWidth().MinWidth(0).Gap(12).Children(func() {
-			n.Row(ctx).FillWidth().Wrap().Gap(8).AlignItems(n.Center).Children(func() {
-				disabled := state.Mode == "disabled" || busy || action != "" || state.Phase == "error" && (state.Error == nil || state.Error.RetryAction == nil || *state.Error.RetryAction != "check")
-				if d.settingButton(ctx, u.ButtonOptions{Label: tr.AppUpdatesCheck(), Variant: u.ButtonOutline, Disabled: disabled}).Clicked() {
-					go d.updates.owner.Check()
+	if busy {
+		label = d.applicationUpdateLabel(state)
+	}
+	disabled := state.Mode == "disabled" || busy ||
+		state.Phase == "error" && action == "" && (state.Error == nil || state.Error.RetryAction == nil)
+	row := settingRow{
+		id: "general-app-updates", section: "general", inlineControl: true,
+		label: tr.AppUpdatesTitle(state.CurrentVersion), keywords: []string{"update", "version", "download", "release", tr.AppUpdatesCheck()},
+		control: func(ctx *n.Context) {
+			if !d.settingButton(ctx, u.ButtonOptions{Label: label, Variant: variant, Disabled: disabled}).Busy(busy).Clicked() {
+				return
+			}
+			switch action {
+			case "download":
+				go d.updates.owner.Download()
+			case "install":
+				go d.updates.owner.Install()
+			default:
+				go func() {
+					if d.updates.owner.Check().Phase == "up-to-date" {
+						d.toasts.Show(u.ToastSuccess, tr.AppUpdatesUpToDate(), u.ToastOptions{})
+					}
+				}()
+			}
+		},
+	}
+	var availableLabel, announcement string
+	if state.Phase == "available" && state.Version != nil {
+		availableLabel = tr.AppUpdatesAvailableVersion(*state.Version)
+		announcement = availableLabel
+	} else if busy || state.Phase == "ready" {
+		announcement = label
+	} else if state.Phase == "up-to-date" {
+		announcement = tr.AppUpdatesUpToDate()
+	}
+	var releaseURL string
+	switch {
+	case state.ReleaseURL != nil && *state.ReleaseURL != "":
+		releaseURL = *state.ReleaseURL
+	case state.Version != nil && *state.Version != "":
+		releaseURL = platform.ApplicationReleaseURL(*state.Version)
+	case state.CurrentVersion != "":
+		releaseURL = platform.ApplicationReleaseURL(state.CurrentVersion)
+	}
+	row.detail = func(ctx *n.Context) {
+		// Keep the live region mounted so MyGo announces changes between phases.
+		n.Box(ctx.Key("update-status")).Absolute().Size(0, 0).Role(n.RoleStatus).Label(announcement)
+		if availableLabel != "" || releaseURL != "" {
+			n.Row(ctx).FillWidth().Wrap().Gap(4).AlignItems(n.Center).Children(func() {
+				if availableLabel != "" {
+					n.Text(ctx, availableLabel).FontSize(t.CaptionFontSize()).
+						FixedLineHeight(20).TextColor(t.Tokens.Color("muted-foreground")).AccessHidden(true)
 				}
-				if action != "" && d.settingButton(ctx, u.ButtonOptions{Label: d.applicationUpdateLabel(state)}).Clicked() {
-					if action == "download" {
-						go d.updates.owner.Download()
-					} else {
-						go d.updates.owner.Install()
+				if releaseURL != "" {
+					notes := tr.AppUpdatesReleaseNotes()
+					link := t.ButtonBase(ctx, false).Label(notes).Role(n.RoleLink).FontSize(t.CaptionFontSize()).
+						TextColor(t.Tokens.Color("primary"))
+					link.Children(func() { n.Text(ctx, notes).FixedLineHeight(20).Underline() })
+					if link.Clicked() {
+						ctx.OpenURLThen(releaseURL, func(err error) {
+							if err != nil {
+								log.Printf("Could not open release notes: %v", err)
+							}
+						})
 					}
 				}
-				if state.ReleaseURL != nil && d.settingButton(ctx, u.ButtonOptions{Label: tr.AppUpdatesReleaseNotes(), Variant: u.ButtonLink, Children: func() { n.Text(ctx, tr.AppUpdatesReleaseNotes()).Underline() }}).PaddingX(0).FontWeight(400).TextColor(t.Tokens.Color("muted-foreground")).Clicked() {
-					go func(url string) {
-						if err := mygo.Shell.OpenExternal(url); err != nil {
-							log.Printf("Could not open release notes: %v", err)
-						}
-					}(*state.ReleaseURL)
-				}
 			})
-			n.Text(ctx, d.applicationUpdateLabel(state)).FillWidth().TextColor(t.Tokens.Color("muted-foreground")).Role(n.RoleStatus)
-			if state.Progress != nil && state.Phase == "downloading" {
-				p := state.Progress
-				t.Progress(ctx, &p.Percent, tr.AppUpdatesDownloading())
-				n.Text(ctx, fmt.Sprintf("%.0f%% · %s / %s · %s/s", p.Percent, formatTransferBytes(p.Transferred), formatTransferBytes(p.Total), formatTransferBytes(p.BytesPerSecond))).FillWidth().TextColor(t.Tokens.Color("muted-foreground"))
-			}
-			if state.Error != nil {
-				n.Text(ctx, state.Error.Message).FillWidth().TextColor(t.Tokens.Color("muted-foreground"))
-			}
-		})
-	}}
+		}
+		if p := state.Progress; p != nil && state.Phase == "downloading" {
+			t.Progress(ctx, &p.Percent, tr.AppUpdatesDownloading())
+			n.Text(ctx, fmt.Sprintf("%.0f%% · %s / %s · %s/s", p.Percent, formatTransferBytes(p.Transferred), formatTransferBytes(p.Total), formatTransferBytes(p.BytesPerSecond))).
+				FillWidth().FontSize(t.CaptionFontSize()).FontFeatures("tnum").TextColor(t.Tokens.Color("muted-foreground"))
+		}
+	}
+	if state.Mode == "disabled" {
+		row.description = tr.AppUpdatesDisabled()
+	} else if state.Phase == "error" {
+		row.description = d.applicationUpdateLabel(state)
+		if state.Error != nil {
+			row.error = state.Error.Message
+		}
+	}
+	return row
 }
 
 func formatTransferBytes(value float64) string {
@@ -235,7 +292,7 @@ func (d *desktop) applicationUpdateButton(ctx *n.Context) {
 		} else if busy {
 			t.Spinner(ctx, label).AccessHidden(true)
 		} else {
-			icon := "ArrowDown02Icon"
+			icon := "CircleArrowDown03Icon"
 			if action == "install" || state.Phase == "error" && action != "" {
 				icon = "ReloadIcon"
 			} else if state.Phase == "error" {

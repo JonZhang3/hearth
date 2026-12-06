@@ -65,8 +65,10 @@ type settingRow struct {
 	searchOnly                             bool
 	searchSkip                             bool
 	stacked                                bool
+	inlineControl                          bool
 	edgeToEdgeControl                      bool
 	standalone                             func(*n.Context)
+	detail                                 func(*n.Context)
 	control                                func(*n.Context)
 }
 
@@ -586,7 +588,8 @@ func (d *desktop) settingRow(ctx *n.Context, row settingRow, width float32) {
 		horizontalPadding = 0
 	}
 	root := n.Column(ctx.Key(row.id)).FillWidth().MinWidth(0).Padding(14, horizontalPadding).Gap(12).Role(n.RoleGroup).Label(row.label).TabStop(false)
-	if width >= 640 && !row.stacked {
+	inline := !row.stacked && (width >= 640 || row.inlineControl)
+	if inline {
 		root.Row().AlignItems(n.Center).Justify(n.SpaceBetween)
 	}
 	if d.settings.reveal == row.id {
@@ -599,7 +602,7 @@ func (d *desktop) settingRow(ctx *n.Context, row settingRow, width float32) {
 			text.PaddingX(padding)
 		}
 		var description n.Element
-		if width >= 640 && !row.stacked {
+		if inline {
 			text.Grow(1)
 		} else {
 			text.FillWidth()
@@ -609,12 +612,15 @@ func (d *desktop) settingRow(ctx *n.Context, row settingRow, width float32) {
 			if row.description != "" {
 				description = n.Text(ctx, row.description).FillWidth().FontSize(t.CaptionFontSize()).FixedLineHeight(20).TextColor(t.Tokens.Color("muted-foreground"))
 			}
+			if row.detail != nil {
+				row.detail(ctx)
+			}
 			if row.error != "" {
 				n.Text(ctx, row.error).FillWidth().FontSize(t.CaptionFontSize()).FixedLineHeight(20).TextColor(t.Tokens.Color("destructive")).Role(n.RoleAlert)
 			}
 		})
 		controls := n.Row(ctx).MinWidth(0).Shrink(0).AlignItems(n.Center)
-		if width < 640 || row.stacked {
+		if !inline {
 			controls.FillWidth()
 		}
 		controls.Children(func() { row.control(ctx) })

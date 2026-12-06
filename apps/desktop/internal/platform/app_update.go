@@ -15,6 +15,11 @@ import (
 // The packager sets this to the same repository as the MyGo update feed.
 var releaseRepository = "JonZhang3/hearth"
 
+// ApplicationReleaseURL uses the same version tags as the update feed.
+func ApplicationReleaseURL(version string) string {
+	return "https://github.com/" + releaseRepository + "/releases/tag/v" + url.PathEscape(version)
+}
+
 // ApplicationUpdateClient retains the signed SDK release selected by Check.
 // It never constructs an install authority from a UI-provided version or URL.
 type ApplicationUpdateClient struct {
@@ -37,8 +42,7 @@ func (client *ApplicationUpdateClient) Check(ctx context.Context) (*app.Applicat
 	if release == nil {
 		return nil, nil
 	}
-	// The notes link uses the same tag convention as the updater.
-	return &app.ApplicationUpdateRelease{Version: release.Version, ReleaseURL: "https://github.com/" + releaseRepository + "/releases/tag/v" + url.PathEscape(release.Version)}, nil
+	return &app.ApplicationUpdateRelease{Version: release.Version, ReleaseURL: ApplicationReleaseURL(release.Version)}, nil
 }
 
 func (client *ApplicationUpdateClient) Prepare(ctx context.Context, progress func(c.AppUpdateProgress), preparing func()) (app.PreparedApplicationUpdate, error) {
