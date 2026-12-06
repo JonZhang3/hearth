@@ -170,6 +170,10 @@ func buildDevelopment(root, dataRoot string, update *updateBuild) (string, error
 			return "", err
 		}
 		body := plistStrings("CFBundleExecutable", "hearth", "CFBundleIdentifier", identifier, "CFBundleName", "Hearth Dev", "CFBundleDisplayName", "Hearth Dev", "CFBundlePackageType", "APPL", "CFBundleShortVersionString", version, "CFBundleVersion", version, "CFBundleDevelopmentRegion", "en", "CFBundleIconFile", "Hearth")
+		body += plistStrings(
+			bluetoothUsageDescriptionKey, bluetoothUsageDescription,
+			localNetworkUsageDescriptionKey, localNetworkUsageDescription,
+		)
 		body += "<key>CFBundleLocalizations</key><array><string>en</string><string>ja</string><string>zh-Hans</string><string>zh-Hant</string></array>" + environment
 		if err := writePlist(filepath.Join(contents, "Info.plist"), body); err != nil {
 			return "", err

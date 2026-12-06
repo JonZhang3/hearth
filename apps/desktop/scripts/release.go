@@ -93,7 +93,15 @@ func buildRelease(root string, r releaseBuild) error {
 	bin := resources
 	if runtime.GOOS == "darwin" {
 		identity = os.Getenv("HEARTH_SIGN_IDENTITY")
-		mac := map[string]any{"minimumSystemVersion": "13.0", "icon": filepath.Join(root, appIconDir, "Hearth.icns"), "infoPlist": map[string]any{"CFBundleLocalizations": []string{"en", "ja", "zh-Hans", "zh-Hant"}}}
+		mac := map[string]any{
+			"minimumSystemVersion": "13.0",
+			"icon":                 filepath.Join(root, appIconDir, "Hearth.icns"),
+			"infoPlist": map[string]any{
+				"CFBundleLocalizations":         []string{"en", "ja", "zh-Hans", "zh-Hant"},
+				bluetoothUsageDescriptionKey:    bluetoothUsageDescription,
+				localNetworkUsageDescriptionKey: localNetworkUsageDescription,
+			},
+		}
 		if r.localFeed != "" {
 			// A local rehearsal can exercise Developer ID signing without notarization.
 			if identity == "" {

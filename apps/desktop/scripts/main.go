@@ -20,6 +20,13 @@ import (
 
 const desktopDir = "apps/desktop"
 
+const (
+	bluetoothUsageDescriptionKey    = "NSBluetoothAlwaysUsageDescription"
+	bluetoothUsageDescription       = "Hearth’s built-in browser may use Bluetooth for website features such as signing in with a nearby device."
+	localNetworkUsageDescriptionKey = "NSLocalNetworkUsageDescription"
+	localNetworkUsageDescription    = "Hearth’s built-in browser uses the local network to open local development servers and other sites on your network."
+)
+
 // desktopCommandPackage maps a packaged executable name to its Go command.
 func desktopCommandPackage(executableName string) string {
 	directory := strings.TrimPrefix(executableName, "hearth-")
