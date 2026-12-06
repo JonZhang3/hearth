@@ -24,10 +24,6 @@ func (d *desktop) chatComposer(ctx *n.Context, view *chatView, interactive, focu
 	t, tr := d.theme, d.tr
 	composer := n.Column(ctx.Key("composer:" + view.snapshot.Thread.ID)).FillWidth().MinWidth(0).Radius(u.Radius2XL)
 	composer.OnUnmount(func() { view.history.recall.pending = false })
-	// Keep the editor footprint while its submitted draft may still return.
-	if view.beforeSend != nil {
-		composer.MinHeight(composer.LayoutBounds().H)
-	}
 	border := t.Tokens.Color("edge")
 	if composer.FocusWithin() {
 		border = t.Tokens.Color("edge-strong")
