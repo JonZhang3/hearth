@@ -205,11 +205,13 @@ func (d *desktop) renderChatTurnChanges(ctx *n.Context, state *chatTurnChangesSt
 			}
 		})
 		if hasMore || state.expanded {
-			label := tr.ChatSideViewMore()
+			label, icon := tr.ChatSideViewMore(), "ChevronsDownIcon"
 			if state.expanded {
-				label = tr.ChatShowLess()
+				label, icon = tr.ChatShowLess(), "ChevronsUpIcon"
 			}
-			more := t.Button(ctx.Key("toggle-preview"), u.ButtonOptions{Label: label, Variant: u.ButtonGhost, Size: "sm"}).FillWidth().Expanded(state.expanded)
+			more := t.Button(ctx.Key("toggle-preview"), u.ButtonOptions{Label: label, Variant: u.ButtonGhost, Size: "sm", Children: func() {
+				n.Icon(ctx, icons.Get(icon, false)).Size(16, 16).AccessHidden(true)
+			}}).FillWidth().Expanded(state.expanded)
 			if more.Clicked() {
 				view.holdChatTitle(header)
 				state.expanded = !state.expanded
