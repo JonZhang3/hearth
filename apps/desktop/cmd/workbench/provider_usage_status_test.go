@@ -51,14 +51,23 @@ func TestProviderUsageResetTimeUsesLocalCalendar(t *testing.T) {
 func TestProviderUsageDoesNotReportAResetWindowAsUsed(t *testing.T) {
 	now := time.Date(2026, time.November, 18, 18, 0, 0, 0, time.UTC)
 	past, future := now.Add(-time.Minute), now.Add(time.Hour)
-	value := providerUsageCurrent(c.ProviderAccountUsage{Provider: "claude",
+	snapshot := c.ProviderAccountUsage{Provider: "claude",
 		Session: &c.ProviderUsageWindow{UsedPercent: 92, WindowMinutes: 300, ResetsAt: &past},
 		Weekly:  &c.ProviderUsageWindow{UsedPercent: 40, WindowMinutes: 10080, ResetsAt: &future},
-	}, now)
+	}
+	beforeReset := providerUsageCurrent(snapshot, past.Add(-time.Second))
+	if window := tightestProviderUsageWindow(beforeReset); window != beforeReset.Session {
+		t.Fatal("the summary must show the session's lower remaining quota before it resets")
+	}
+
+	value := providerUsageCurrent(snapshot, now)
 	if value.Session.UsedPercent != 0 || !providerUsageNotStarted(value, value.Session) {
 		t.Fatalf("reset session still reports prior usage: %+v", *value.Session)
 	}
 	if value.Weekly.UsedPercent != 40 || providerUsageNotStarted(value, value.Weekly) {
 		t.Fatalf("running weekly window changed: %+v", *value.Weekly)
+	}
+	if window := tightestProviderUsageWindow(value); window != value.Weekly {
+		t.Fatal("the summary must switch to the weekly quota after the session resets")
 	}
 }

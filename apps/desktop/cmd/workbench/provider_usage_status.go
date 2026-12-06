@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/JonZhang3/hearth/apps/desktop/internal/assets"
@@ -41,34 +42,36 @@ func (d *desktop) mountProviderUsage() func() {
 	return func() { cancel(); off() }
 }
 
-// providerUsageNextChange returns how long until a shown quota label changes:
-// a countdown crossing a whole minute (window resets and the reset-credit
-// expiry), a window resetting, or local midnight changing a weekday reset
-// label. It is never zero, so a rebuild cannot spin.
-func providerUsageNextChange(values []c.ProviderAccountUsage, now time.Time) time.Duration {
-	year, month, day := now.Date()
-	next := time.Date(year, month, day+1, 0, 0, 0, 0, now.Location()).Sub(now)
-	consider := func(at *time.Time) {
-		if at == nil || !at.After(now) {
-			return
+// The summary changes when a window resets. The open panel also shows
+// calendar-relative reset times and a countdown for reset credit expiry.
+func providerUsageNextChange(values []c.ProviderAccountUsage, now time.Time, detailsOpen bool) time.Duration {
+	var next time.Duration
+	consider := func(step time.Duration) {
+		if step > 0 && (next == 0 || step < next) {
+			next = step
 		}
-		// Countdowns round up to whole minutes, so they change at each minute
-		// boundary measured back from the target time.
-		step := at.Sub(now) % time.Minute
-		if step == 0 {
-			step = time.Minute
-		}
-		next = min(next, step)
+	}
+	if detailsOpen {
+		year, month, day := now.Date()
+		consider(time.Date(year, month, day+1, 0, 0, 0, 0, now.Location()).Sub(now))
 	}
 	for _, value := range values {
 		for _, window := range []*c.ProviderUsageWindow{value.Session, value.Weekly} {
-			if window != nil {
-				consider(window.ResetsAt)
+			if window != nil && window.ResetsAt != nil {
+				consider(window.ResetsAt.Sub(now))
 			}
 		}
-		if value.ResetCredits != nil {
-			consider(value.ResetCredits.NextExpiresAt)
+		if credits := value.ResetCredits; detailsOpen && credits != nil && credits.NextExpiresAt != nil && credits.NextExpiresAt.After(now) {
+			// The expiry countdown rounds up to whole minutes.
+			step := credits.NextExpiresAt.Sub(now) % time.Minute
+			if step == 0 {
+				step = time.Minute
+			}
+			consider(step)
 		}
+	}
+	if next == 0 {
+		return 0
 	}
 	return max(next, time.Second) + 50*time.Millisecond
 }
@@ -159,31 +162,17 @@ func (d *desktop) workbenchStatus(ctx *n.Context) {
 		entries := slices.DeleteFunc(slices.Clone(d.sidebarProviders.entries), func(entry c.ProviderSettingsEntry) bool {
 			return !entry.Config.Enabled || (entry.Config.Kind != "codex" && entry.Config.Kind != "claude")
 		})
-		left := n.Row(ctx.Key("provider-lane")).Grow(1).MinWidth(0).AlignItems(n.Center)
-		leftWidth := workbenchStatusWidth(ctx, left)
-		left.Children(func() {
-			d.providerUsageStatus(ctx.Key("provider-usage"), entries, leftWidth)
+		n.Row(ctx.Key("provider-lane")).Grow(1).MinWidth(0).AlignItems(n.Center).Children(func() {
+			d.providerUsageStatus(ctx.Key("provider-usage"), entries)
 		})
 		d.downloadStatusButton(ctx.Key("downloads"))
 		d.resourceUsageSummary(ctx.Key("resources"))
 	})
 }
 
-// LayoutBounds reports the previous frame. Request one more frame when a
-// sibling, a font preference, or the sidebar changes the allocated width.
-func workbenchStatusWidth(ctx *n.Context, element n.Element) float32 {
-	width := element.LayoutBounds().W
-	previous := n.Local(element, "status-width", func() float32 { return -1 })
-	if width != *previous {
-		*previous = width
-		ctx.AnimationFrame()
-	}
-	return width
-}
-
 // providerUsageStatus draws the quota summary for the providers whose active
 // account reports a quota window.
-func (d *desktop) providerUsageStatus(ctx *n.Context, entries []c.ProviderSettingsEntry, available float32) {
+func (d *desktop) providerUsageStatus(ctx *n.Context, entries []c.ProviderSettingsEntry) {
 	t, tr, view := d.theme, d.tr, &d.providerUsage
 	if len(entries) == 0 {
 		return
@@ -196,55 +185,24 @@ func (d *desktop) providerUsageStatus(ctx *n.Context, entries []c.ProviderSettin
 		view.lastOpenRefresh = time.Now().Add(-time.Minute)
 		d.requestProviderUsage(c.ProviderUsageRefresh{}, true)
 	}
-	// Rebuild when a shown countdown or reset label changes; the toolkit owns
-	// the timer and its lifetime.
-	ctx.After(providerUsageNextChange(view.values, ctx.Now()))
 	width, height := ctx.Size()
-	type quotaLabel struct {
-		window *c.ProviderUsageWindow
-		text   string
-	}
 	type quotaSummary struct {
-		value c.ProviderAccountUsage
-		tight *c.ProviderUsageWindow
-		short string
-		full  []quotaLabel
+		entry   c.ProviderSettingsEntry
+		window  *c.ProviderUsageWindow
+		percent string
 	}
-	summaries := make([]quotaSummary, len(entries))
-	shown := 0
-	var shortWidth, fullWidth float32
-	measure := func(text string) float32 {
-		size, _ := ctx.MeasureText(0, n.Span{Text: text, Font: t.UIFont, Size: t.UIFontSize - 1.2, Weight: 400})
-		return size
-	}
-	for i, entry := range entries {
-		item := &summaries[i]
-		item.value = d.providerEntryUsage(entry, ctx.Now())
-		item.tight = tightestProviderUsageWindow(item.value)
-		if item.tight == nil {
+	summaries := make([]quotaSummary, 0, len(entries))
+	descriptions := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		window := tightestProviderUsageWindow(d.providerEntryUsage(entry, ctx.Now()))
+		if window == nil {
 			continue
 		}
-		shown++
-		item.short = d.providerUsageWindowLabel(item.tight, "")
-		shortWidth += 16 + 5 + measure(item.short)
-		fullWidth += 16 + 5 + 48
-		for _, window := range []*c.ProviderUsageWindow{item.value.Session, item.value.Weekly} {
-			if window == nil {
-				continue
-			}
-			if len(item.full) != 0 {
-				fullWidth += 5 + measure("·")
-			}
-			countdown := providerUsageCountdown(window.ResetsAt, ctx.Now())
-			if providerUsageNotStarted(item.value, window) {
-				countdown = tr.ProviderUsageNotStartedShort()
-			}
-			label := d.providerUsageWindowLabel(window, countdown)
-			item.full = append(item.full, quotaLabel{window, label})
-			fullWidth += 5 + measure(label)
-		}
+		percent := fmt.Sprintf("%d", int(math.Round(100-window.UsedPercent)))
+		summaries = append(summaries, quotaSummary{entry: entry, window: window, percent: percent})
+		descriptions = append(descriptions, entry.Config.DisplayName+" "+tr.ProviderUsageRemainingPercent(percent))
 	}
-	if shown == 0 {
+	if len(summaries) == 0 {
 		// Without quota data the bar shows nothing for these providers. Drop a
 		// pending return to the panel too, or it would reopen once data returns.
 		view.open = false
@@ -254,38 +212,17 @@ func (d *desktop) providerUsageStatus(ctx *n.Context, entries []c.ProviderSettin
 		d.providerResetConfirm(ctx.Key("reset-confirm"))
 		return
 	}
-	// Trigger padding and the gaps between the providers it shows.
-	shortWidth += float32(26 + (shown-1)*12)
-	fullWidth += float32(26 + (shown-1)*12)
 	anchor := t.Button(ctx.Key("trigger"), u.ButtonOptions{Label: tr.ProviderUsageTitle(), Variant: u.ButtonGhost, Size: "sm", Expanded: view.open, Popup: n.PopupDialog, Children: func() {
 		n.Row(ctx).MinWidth(0).Gap(12).AlignItems(n.Center).Clip().Children(func() {
-			for i, entry := range entries {
-				id := entry.Config.InstanceID
-				item := summaries[i]
-				if item.tight == nil {
-					continue
-				}
-				n.Row(ctx.Key(id)).Gap(5).AlignItems(n.Center).Shrink(0).Children(func() {
-					if available < shortWidth {
-						d.providerQuotaRing(ctx, entry.Config.Kind, item.value)
-						return
-					}
-					assets.ProviderLogo(ctx, entry.Config.Kind, t.Tokens.Dark).Size(16, 16).AccessHidden(true)
-					if available < fullWidth {
-						n.Text(ctx, item.short).SingleLine().FontFeatures("tnum").TextColor(d.providerUsageTone(item.tight))
-						return
-					}
-					d.providerQuotaBar(ctx.Key("summary-bar"), item.tight, tr.ProviderUsageTitle()).Width(48).AccessHidden(true)
-					for index, label := range item.full {
-						if index > 0 {
-							n.Text(ctx, "·").TextColor(t.Tokens.Color("muted-foreground")).AccessHidden(true)
-						}
-						n.Text(ctx, label.text).SingleLine().FontFeatures("tnum").TextColor(d.providerUsageTone(label.window))
-					}
+			for _, item := range summaries {
+				config := item.entry.Config
+				n.Row(ctx.Key(config.InstanceID)).Gap(5).AlignItems(n.Center).Shrink(0).AccessHidden(true).Children(func() {
+					assets.ProviderLogo(ctx, config.Kind, t.Tokens.Dark).Size(16, 16)
+					n.Text(ctx, item.percent+"%").SingleLine().FontFeatures("tnum").TextColor(d.providerUsageTone(item.window))
 				})
 			}
 		})
-	}}).MinWidth(0).FontWeight(400)
+	}}).MinWidth(0).FontWeight(400).Description(strings.Join(descriptions, " · "))
 	// Return to the same quota panel after canceling or resolving its confirmation.
 	if view.offer != nil && !view.confirmOpen && !view.resetting {
 		view.offer = nil
@@ -297,6 +234,9 @@ func (d *desktop) providerUsageStatus(ctx *n.Context, entries []c.ProviderSettin
 			view.lastOpenRefresh = time.Now()
 			d.requestProviderUsage(c.ProviderUsageRefresh{AllAccounts: true}, false)
 		}
+	}
+	if next := providerUsageNextChange(view.values, ctx.Now(), view.open); next > 0 {
+		ctx.After(next)
 	}
 	t.MorphPopover(ctx, &view.popover, anchor, &view.open, min(384, width-16), tr.ProviderUsageTitle(), func() {
 		n.Column(ctx).FillWidth().Children(func() {
@@ -574,22 +514,6 @@ func tightestProviderUsageWindow(value c.ProviderAccountUsage) *c.ProviderUsageW
 	return value.Session
 }
 
-func (d *desktop) providerQuotaRing(ctx *n.Context, kind string, value c.ProviderAccountUsage) {
-	t := d.theme
-	window := tightestProviderUsageWindow(value)
-	if window == nil {
-		assets.ProviderLogo(ctx, kind, t.Tokens.Dark).Size(16, 16).AccessHidden(true)
-		return
-	}
-	n.Box(ctx).Size(21, 21).AlignItems(n.Center).Justify(n.Center).AccessHidden(true).Draw(func(p *n.Painter, bounds n.Rect) {
-		path := new(n.Path).Circle(bounds.X+bounds.W/2, bounds.Y+bounds.H/2, 9).Cap(n.RoundCap)
-		p.StrokePath(path, 1.5, t.Tokens.Color("state-selected"))
-		p.StrokePath(path.Trim(0, float32((100-window.UsedPercent)/100)), 1.5, d.providerUsageTone(window))
-	}).Children(func() {
-		assets.ProviderLogo(ctx, kind, t.Tokens.Dark).Size(11, 11)
-	})
-}
-
 func (d *desktop) providerUsageTone(window *c.ProviderUsageWindow) n.Color {
 	token := "muted-foreground"
 	switch {
@@ -620,14 +544,6 @@ func (d *desktop) providerQuotaBar(ctx *n.Context, window *c.ProviderUsageWindow
 		n.Box(ctx).Height(trackHeight).WidthPercent(amount).Radius(trackHeight / 2).Background(fill).AccessHidden(true)
 	})
 	return bar
-}
-
-func (d *desktop) providerUsageWindowLabel(window *c.ProviderUsageWindow, countdown string) string {
-	label := fmt.Sprintf("%s %d%%", d.tr.ProviderUsageRemaining(), int(math.Round(100-window.UsedPercent)))
-	if countdown != "" {
-		label += " " + countdown
-	}
-	return label
 }
 
 // Hide the usage countdown after the window expires.
