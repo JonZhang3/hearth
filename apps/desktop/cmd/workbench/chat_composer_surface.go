@@ -7,6 +7,9 @@ import (
 	n "github.com/egoist/mygo/ui"
 )
 
+// Composer replacements need extra clearance from the bottom of the Chat pane.
+const chatComposerReplacementMargin = 10
+
 type chatComposerSurfaceState struct {
 	activity    *c.ChatActivity
 	count       int
@@ -101,6 +104,9 @@ func (d *desktop) chatComposerSurface(ctx *n.Context, view *chatView, active boo
 		surface := n.Column(ctx.Key(key)).FillWidth().MinWidth(0).
 			Opacity(opacity).Translate(0, 12*(1-opacity)).
 			IgnoreInput(!interactive).AccessHidden(!interactive)
+		if shown != nil {
+			surface.Margin(0, 0, chatComposerReplacementMargin, 0)
+		}
 		surface.Children(func() {
 			if shown != nil && shown.Kind == "plan-decision" {
 				d.chatPlanDecision(ctx, view, shown, interactive, focus)

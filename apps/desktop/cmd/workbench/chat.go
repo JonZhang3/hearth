@@ -1349,7 +1349,8 @@ func (d *desktop) chatContent(ctx *n.Context, tab *c.ChatTab) {
 					return
 				}
 				if readOnly {
-					n.Text(ctx, tr.ChatAgentsReadOnly()).TextColor(t.Tokens.Color("muted-foreground")).Role(n.RoleStatus)
+					n.Text(ctx, tr.ChatAgentsReadOnly()).Margin(0, 0, chatComposerReplacementMargin, 0).
+						TextColor(t.Tokens.Color("muted-foreground")).Role(n.RoleStatus)
 					return
 				}
 				if view.sessionAccess == "occupied" || view.snapshot.Thread.ComposerBlock == "active-writer" {
