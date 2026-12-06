@@ -33,6 +33,7 @@ type MorphingTabsOptions struct {
 	CloseLabel                                                                    func(string) string
 	EmptyContentIdentity                                                          string
 	SingleTitleID                                                                 string // Shows a passive title when this is the only active tab.
+	UseCaptionLabels                                                              bool   // Matches interactive labels to the passive title typography.
 	StartContent, TabEndContent, EmptyContent, PanelOverlay                       func(*native.Context)
 	EndContent                                                                    func(*native.Context, float32)
 	RenderTab                                                                     func(MorphingTabsItem, func())
@@ -170,6 +171,7 @@ func (t *Theme) MorphingTabs(c *native.Context, v *MorphingTabsView, o MorphingT
 				width = max(1, width-railInsets)
 			}
 			preferredWidths := make([]float32, count)
+			fontSize, weight := t.morphingTabLabelTypography(o.UseCaptionLabels)
 			for index, id := range s.order {
 				item := items[id]
 				hasIcon := item.Icon != nil
@@ -184,7 +186,7 @@ func (t *Theme) MorphingTabs(c *native.Context, v *MorphingTabsView, o MorphingT
 					padding += morphingTabIconSize + tabTriggerGap
 				}
 				label, _, _ := strings.Cut(item.Label, "\n")
-				textWidth, _ := c.MeasureText(0, native.Span{Text: label, Font: t.UIFont, Size: t.UIFontSize, Weight: tabLabelWeight})
+				textWidth, _ := c.MeasureText(0, native.Span{Text: label, Font: t.UIFont, Size: fontSize, Weight: weight})
 				preferredWidths[s.VisualIndex(index, insertion)] = min(morphingTabMaxWidth, padding+float32(math.Ceil(float64(textWidth))))
 			}
 			if insertion != nil {
@@ -480,10 +482,18 @@ func (t *Theme) morphingTabClose(c *native.Context, s *MorphingTabsState, o Morp
 	return selectWidth, titlePadding
 }
 
+func (t *Theme) morphingTabLabelTypography(caption bool) (size float32, weight int) {
+	if caption {
+		return t.CaptionFontSize(), 400
+	}
+	return t.UIFontSize, tabLabelWeight
+}
+
 func (t *Theme) morphingTabLabel(c *native.Context, o MorphingTabsOptions, item MorphingTabsItem, passive bool) native.Element {
-	fontSize, weight, iconSize := t.UIFontSize, tabLabelWeight, float32(morphingTabIconSize)
+	fontSize, weight := t.morphingTabLabelTypography(passive || o.UseCaptionLabels)
+	iconSize := float32(morphingTabIconSize)
 	if passive {
-		fontSize, weight, iconSize = t.CaptionFontSize(), 400, 20
+		iconSize = 20
 	}
 	if item.Icon != nil {
 		icon := native.Box(c.Key("icon")).Size(iconSize, iconSize).Shrink(0).Center().AccessHidden(true)
