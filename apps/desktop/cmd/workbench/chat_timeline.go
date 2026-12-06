@@ -680,29 +680,21 @@ func (d *desktop) chatMessage(ctx *n.Context, view *chatView, message c.ChatMess
 			}
 			original := message
 			hasAssistantImage := d.chatAssistantImages(ctx, view, message)
-			var attachmentNames []string
 			if message.Role == "user" {
 				body, names, wrapped := core.ChatUserContent(message.Content)
-				if message.Direct {
-					attachmentNames = names
-				} else {
-					d.chatUserAttachments(ctx.Key("message-attachments"), view, message, names)
-				}
+				d.chatUserAttachments(ctx.Key("message-attachments"), view, message, names)
 				message.Content = body
 				if wrapped {
 					message.Document = nil
 				}
 			}
-			if message.Direct || (message.Role != "user" && !hasAssistantImage) || strings.TrimSpace(message.Content) != "" {
+			if (message.Role != "user" && !hasAssistantImage) || strings.TrimSpace(message.Content) != "" {
 				t.MessageBubble(ctx, scope, "").Children(func() {
 					variant := u.BubbleGhost
 					if message.Role == "user" && message.Source != "agent-notification" {
 						variant = u.BubbleSoft
 					}
 					t.MessageBubbleContent(ctx, scope, u.MessageBubbleOptions{Variant: variant}, func() {
-						if message.Role == "user" && message.Direct {
-							d.chatUserAttachments(ctx.Key("message-attachments"), view, original, attachmentNames)
-						}
 						body := func() { d.chatMarkdown(ctx, view, message) }
 						if message.Role == "user" && (len(utf16.Encode([]rune(message.Content))) > 420 || strings.Count(message.Content, "\n") > 5) {
 							if view.bubbles == nil {
@@ -714,7 +706,7 @@ func (d *desktop) chatMessage(ctx *n.Context, view *chatView, message c.ChatMess
 								view.bubbles[message.ID] = state
 							}
 							t.MessageBubbleCollapsible(ctx, state, tr.ChatShowFullMessage(), tr.ChatShowLess(), view.holdChatTitle, body)
-						} else if strings.TrimSpace(message.Content) != "" || !message.Direct {
+						} else {
 							body()
 						}
 					})
