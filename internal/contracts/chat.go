@@ -98,6 +98,7 @@ type ChatMessage struct {
 	TurnTiming      json.RawMessage `json:"turnTiming,omitempty"`
 	Role            string          `json:"role"`
 	Direct          bool            `json:"direct,omitempty"`
+	SentDuringTurn  bool            `json:"sentDuringTurn,omitempty"`
 	ReceiptUnknown  bool            `json:"receiptUnknown,omitempty"`
 	Source          string          `json:"source"`
 	Stream          string          `json:"stream"`

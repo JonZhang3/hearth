@@ -296,12 +296,15 @@ func (d *desktop) chatMessageFooter(ctx *n.Context, view *chatView, root n.Eleme
 		if message.Role == "user" && message.Direct {
 			status := ""
 			switch {
-			case message.Status == "pending":
+			case message.Status == "pending" && message.SentDuringTurn:
 				status = tr.ChatSendPending()
 			case message.ReceiptUnknown:
 				status = tr.ChatSendReceiptUnknown()
 			case message.Status == "failed":
-				status = tr.ChatFailureUnsent()
+				label := tr.ChatFailureUnsent()
+				mark := n.Icon(ctx.Key("send-failed"), icons.Get("AlertCircleIcon", false)).Size(14, 14).
+					TextColor(t.Tokens.Color("destructive")).Role(n.RoleImage).Label(label).Focusable()
+				t.Tooltip(ctx, mark, label)
 			}
 			if status != "" {
 				n.Text(ctx.Key("receipt"), status).Role(n.RoleStatus)

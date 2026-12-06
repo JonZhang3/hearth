@@ -275,7 +275,7 @@ func (service *ChatService) startTurn(input c.ChatSendInput, browserRoute c.Brow
 			if thread.ActiveTurnID != nil {
 				target = *thread.ActiveTurnID
 			}
-			write.Messages = append(write.Messages, c.ChatMessage{ID: input.MessageID, ThreadID: thread.ID, Ordinal: thread.NextOrdinal, LogicalTurnID: target, Role: "user", Direct: true, Source: input.Source, Stream: "assistant", Content: input.Content, Document: input.Document, InteractionMode: thread.InteractionMode, Status: "pending", CreatedAt: input.CreatedAt, UpdatedAt: chatNow()})
+			write.Messages = append(write.Messages, c.ChatMessage{ID: input.MessageID, ThreadID: thread.ID, Ordinal: thread.NextOrdinal, LogicalTurnID: target, Role: "user", Direct: true, SentDuringTurn: thread.Status == "running", Source: input.Source, Stream: "assistant", Content: input.Content, Document: input.Document, InteractionMode: thread.InteractionMode, Status: "pending", CreatedAt: input.CreatedAt, UpdatedAt: chatNow()})
 			thread.NextOrdinal++
 			thread.MessageCount++
 		} else {

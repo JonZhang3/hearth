@@ -6518,6 +6518,10 @@ func TestChatDirectSubmissionOwnsDispatchBeforeQueueCommit(t *testing.T) {
 			if readErr != nil {
 				t.Fatal(readErr)
 			}
+			direct := slices.IndexFunc(snapshot.Messages, func(message c.ChatMessage) bool { return message.ID == input.MessageID })
+			if direct < 0 || snapshot.Messages[direct].SentDuringTurn != committed {
+				t.Fatal("pending receipt must indicate whether an existing turn was running when the message was sent")
+			}
 			if committed {
 				if err != nil || len(snapshot.Messages) != 2 || snapshot.Messages[0].ID != item.MessageID ||
 					snapshot.Messages[1].LogicalTurnID != execution.logicalTurn || len(snapshot.Thread.MessageQueue.Items) != 0 {

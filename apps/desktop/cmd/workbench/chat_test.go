@@ -2988,3 +2988,26 @@ func TestChatDirectMessageSeparatesLiveAndSettledToolWork(t *testing.T) {
 	snapshot.Messages[1].LogicalTurnID = "next-turn"
 	check(true)
 }
+
+// Once a failed message remains in the transcript, its receipt survives the
+// transient toast and stays discoverable without adding visible footer text.
+func TestChatTimelineShowsFailureAsAnAccessibleIcon(t *testing.T) {
+	d := &desktop{theme: u.NewTheme(false, nil), tr: i18n.Translator{Locale: "zh-CN"}}
+	view := &chatView{snapshot: &c.ChatThreadSnapshot{
+		Thread: c.ChatThread{ID: "chat"}, Execution: c.ChatExecutionHostHistory,
+		Messages: []c.ChatMessage{{ID: "send", Role: "user", Content: "你好", Direct: true, Status: "failed", Ordinal: 1}},
+	}}
+	tester := n.NewTester(func(ctx *n.Context) {
+		d.theme.Apply(ctx)
+		d.chatTimeline(ctx, view, 0, 30, 20)
+	}, 660, 510)
+	label := d.tr.ChatFailureUnsent()
+	if _, ok := tester.AccessByRole(n.RoleImage, label); !ok {
+		t.Fatal("the undelivered message lost its accessible status icon")
+	}
+	for _, role := range []n.Role{n.RoleText, n.RoleStatus} {
+		if _, ok := tester.AccessByRole(role, label); ok {
+			t.Fatal("the undelivered message exposed a separate text status")
+		}
+	}
+}
