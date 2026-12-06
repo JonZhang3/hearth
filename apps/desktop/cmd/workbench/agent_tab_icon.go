@@ -178,21 +178,21 @@ func (s *agentRingState) paint(painter *n.Painter, rect n.Rect, color n.Color, r
 	}
 }
 
-func (d *desktop) chatTabStatusIcon(ctx *n.Context, tab *c.ChatTab) {
-	activity, kind := "idle", ""
+func (d *desktop) chatTabIcon(ctx *n.Context, tab *c.ChatTab) {
+	kind := ""
 	if d.notifications.chats != nil {
 		if state, ok := d.notifications.chats.Lookup(tab.ThreadID); ok {
-			activity = state.Activity
-			if activity == "done" && d.notifications.unread[tab.ThreadID] == "" {
-				activity = "idle"
-			}
 			kind = d.notificationProviderKind(state.Snapshot.Thread)
 		}
 	}
 	if view := d.chat.views[tab.ThreadID]; kind == "" && view != nil && view.snapshot != nil {
 		kind = d.notificationProviderKind(view.snapshot.Thread)
 	}
-	d.agentStatusIcon(ctx.Key("agent-status:"+tab.ThreadID), activity, kind, "Chat01Icon")
+	if kind != "" {
+		assets.ProviderLogo(ctx, kind, d.theme.Tokens.Dark).Size(14, 14)
+	} else {
+		n.Icon(ctx, icons.Get("Chat01Icon", false)).Size(14, 14)
+	}
 }
 
 func (d *desktop) agentStatusIcon(ctx *n.Context, activity, kind, fallback string) {

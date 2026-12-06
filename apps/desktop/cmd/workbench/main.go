@@ -833,7 +833,11 @@ func (d *desktop) worktreeContent(ctx *n.Context) {
 			// A Chat's title is its first message, often far too long to repeat.
 			item.NoTooltip = true
 			item.Content = func(ctx *n.Context) { d.chatContent(ctx, chat) }
-			item.Icon = func(ctx *n.Context) { d.chatTabStatusIcon(ctx, chat) }
+			item.Icon = func(ctx *n.Context) { d.chatTabIcon(ctx, chat) }
+			item.StyleLabel = func(label n.Element) {
+				// Optically align the title glyphs with the centered provider icon.
+				label.Translate(0, -.07*d.theme.UIFontSize)
+			}
 		}
 		items = append(items, item)
 	}
