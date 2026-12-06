@@ -27,9 +27,6 @@ type chatMinimapState struct {
 	skipClick                  string
 	dragging                   bool
 	startX, startY             float32
-	jumpID                     string
-	jumpFrom                   float64
-	jumpStart                  time.Time
 	questions                  chatQuestionRead
 	markerIndex                *c.ChatQuestionIndex
 	markers, loadedMarkers     []chatMinimapAnchor
@@ -169,8 +166,9 @@ func chatMinimapVisibleTurns(anchors []chatMinimapAnchor, top func(int) float64,
 	return
 }
 
-func (d *desktop) chatTimelineMinimap(ctx *n.Context, view *chatView, projection *chatTimelineProjection, count int, width, height, detailsWidth, topPadding float32) {
-	m, list, t, tr := &view.minimap, &view.timeline, d.theme, d.tr
+func (d *desktop) chatTimelineMinimap(ctx *n.Context, view *chatView, projection *chatTimelineProjection, geometry chatTimelineGeometry, width, detailsWidth float32) {
+	m, t, tr := &view.minimap, d.theme, d.tr
+	height := float32(geometry.height)
 	const markerInset = 16
 	const maxMarkerWidth = 26
 	const railWidth = markerInset + maxMarkerWidth
@@ -189,40 +187,13 @@ func (d *desktop) chatTimelineMinimap(ctx *n.Context, view *chatView, projection
 	if len(anchors) < 4 {
 		return
 	}
-	top := func(row int) float64 { return list.RowsHeight(0, row) }
-	total := top(count)
-	row, inset, ready := list.ScrollAnchor()
-	if !ready || len(loaded) == 0 || total <= float64(height)+1 && len(anchors) == len(loaded) && projection.window == nil {
+	top := geometry.rowTop
+	total := top(geometry.count)
+	if !geometry.ready || len(loaded) == 0 || total <= geometry.height+1 && len(anchors) == len(loaded) && projection.window == nil {
 		return
 	}
-	scrollTop := max(0, top(row)+inset)
-	scrollToOffset := func(target float64) { chatTimelineScrollTo(list, count, height, topPadding, target) }
-	if m.jumpID != "" {
-		index := -1
-		for i, anchor := range loaded {
-			if anchor.id == m.jumpID {
-				index = i
-				break
-			}
-		}
-		progress := float64(ctx.Now().Sub(m.jumpStart)) / float64(250*time.Millisecond)
-		switch {
-		case index < 0:
-			m.jumpID = ""
-		case ctx.Preferences().ReduceMotion || progress >= 1:
-			list.PreserveRowTop(loaded[index].row, 0)
-			m.jumpID = ""
-			ctx.AnimationFrame()
-		default:
-			// Recompute the destination as virtual rows are measured or prepended.
-			target := max(0, min(total+float64(topPadding-height), top(loaded[index].row)-float64(topPadding)))
-			eased := 1 - math.Pow(1-max(0, progress), 3)
-			scrollToOffset(m.jumpFrom + (target-m.jumpFrom)*eased)
-			ctx.AnimationFrame()
-		}
-	}
-	messageTop := scrollTop - float64(topPadding)
-	firstTurn, lastTurn := chatMinimapVisibleTurns(loaded, top, messageTop, messageTop+float64(height))
+	scrollTop := geometry.offset
+	firstTurn, lastTurn := chatMinimapVisibleTurns(loaded, top, scrollTop, scrollTop+geometry.height)
 	firstMarker, lastMarker := firstTurn, lastTurn
 	if m.markerSlots != nil {
 		firstMarker, lastMarker = m.markerSlots[loaded[firstTurn].id], m.markerSlots[loaded[lastTurn].id]
@@ -251,15 +222,8 @@ func (d *desktop) chatTimelineMinimap(ctx *n.Context, view *chatView, projection
 			}
 			return
 		}
-		m.cancelQuestionJump()
-		view.sendScroll.interrupted = true
-		m.openID, m.jumpID = "", ""
-		if animate {
-			m.jumpID, m.jumpFrom, m.jumpStart = anchor.id, scrollTop, ctx.Now()
-			ctx.AnimationFrame()
-		} else {
-			list.PreserveRowTop(anchor.row, 0)
-		}
+		view.navigateChatQuestion(anchor.id, animate && !ctx.Preferences().ReduceMotion, ctx.Now())
+		ctx.AnimationFrame()
 	}
 	offsetKey := func(event n.InputEvent) bool {
 		if event.Kind != n.InputKeyDown || event.Mods != 0 {
@@ -282,11 +246,10 @@ func (d *desktop) chatTimelineMinimap(ctx *n.Context, view *chatView, projection
 		default:
 			return false
 		}
-		view.sendScroll.interrupted = true
-		m.cancelQuestionJump()
-		m.openID, m.jumpID = "", ""
-		scrollToOffset(target)
-		d.maybeLoadNewerChat(view, projection.window, count, event)
+		direction := view.noteTimelineInput(event)
+		m.openID = ""
+		geometry.scrollTo(target, false)
+		d.maybeLoadNewerChat(view, projection.window, direction)
 		return true
 	}
 	rail.HandleInput(offsetKey).Children(func() {

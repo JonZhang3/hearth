@@ -198,8 +198,7 @@ func (view *chatView) leaveChatHistory() {
 
 func (d *desktop) jumpToChatQuestion(view *chatView, id string) {
 	m := &view.minimap
-	m.cancelQuestionJump()
-	m.jumpID = ""
+	view.cancelTimelinePosition()
 	if view.snapshot == nil || d.client == nil {
 		return
 	}
@@ -293,31 +292,41 @@ func (d *desktop) loadNewerChatPage(view *chatView, window *chatHistoryWindow) {
 	}()
 }
 
-func (d *desktop) maybeLoadNewerChat(view *chatView, window *chatHistoryWindow, count int, event n.InputEvent) {
-	if window == nil || window.newerFailed {
+func (d *desktop) maybeLoadNewerChat(view *chatView, window *chatHistoryWindow, direction int) {
+	if direction <= 0 || window == nil || window.nextMessage == "" || window.newerFailed {
 		return
 	}
-	towardEnd := event.Kind == n.InputScroll && event.Mods&n.Shift == 0 && event.DY > 0 ||
-		event.Kind == n.InputKeyDown && (event.Key == n.KeyDown || event.Key == n.KeyPageDown || event.Key == n.KeyEnd)
+	projection := view.timelineProjection()
 	_, last := view.timeline.Visible()
-	if towardEnd && last >= count-1 {
+	if last >= projection.historyRows+len(projection.rows)-1 {
 		d.loadNewerChatPage(view, window)
 	}
 }
 
 func (view *chatView) positionChatQuestion(id string) bool {
+	return view.navigateChatQuestion(id, false, time.Time{})
+}
+
+func (view *chatView) navigateChatQuestion(id string, animate bool, now time.Time) bool {
 	projection := view.timelineProjection()
-	key := "message:" + id
-	row := slices.IndexFunc(projection.rows, func(row chatTurnRow) bool { return row.id == key })
+	row := chatTimelineMessageRow(projection, id)
 	if row < 0 {
 		return false
 	}
-	view.sendAnchor = ""
-	view.sendScroll.interrupted = true
-	view.minimap.jumpID = ""
+	view.cancelTimelinePosition()
+	view.reading.Navigate()
+	view.scroll.held, view.scroll.departed = true, true
+	view.minimap.openID = ""
 	if projection.window != nil {
 		projection.window.history.restoring = true
 	}
-	view.timeline.PreserveRowTop(row+projection.historyRows, 0)
+	if animate && view.scroll.geometry.ready {
+		view.scroll.jumpID, view.scroll.jumpFrom, view.scroll.jumpStart = id, view.scroll.geometry.offset, now
+	} else {
+		view.timeline.PreserveRowTop(row, 0)
+		if g := view.scroll.geometry; projection.window == nil && g.ready && !now.IsZero() && g.rowTop(row) >= g.rowTop(g.count)-g.height-1 {
+			view.scroll.awaitTimelineMovement(1, now)
+		}
+	}
 	return true
 }

@@ -114,8 +114,7 @@ type chatView struct {
 	minimap                    chatMinimapState
 	pendingSendID              string
 	beforeSend                 *c.ChatThreadSnapshot
-	sendAnchor                 string
-	sendScroll                 chatSendScroll
+	scroll                     chatTimelineScroll
 	history                    chatHistoryState
 	snapshot                   *c.ChatThreadSnapshot
 	presentation               composerDraftPresentation
@@ -1046,11 +1045,12 @@ func (d *desktop) submitChat(view *chatView, mode c.ChatSendMode) {
 	view.draft.Set(view.input, draft.Document)
 	view.sending = true
 	messageID := uuid.NewString()
+	view.pendingSendID = messageID
 	thread := view.snapshot.Thread
 	commandID := uuid.NewString()
 	createdAt := time.Now().UTC().Format(time.RFC3339Nano)
 	if thread.Status != "running" && thread.ActiveTurnID == nil && (thread.MessageQueue == nil || len(thread.MessageQueue.Items) == 0) {
-		view.pendingSendID, view.beforeSend = messageID, view.snapshot
+		view.beforeSend = view.snapshot
 	}
 	// A submit immediately after a configuration change belongs to that configuration.
 	configurationSaved := view.configuration.saved
@@ -1095,9 +1095,6 @@ func (d *desktop) submitChat(view *chatView, mode c.ChatSendMode) {
 					if submission.CommandID == commandID {
 						accepted = true
 						err = nil
-						if submission.WasQueued && view.sendAnchor == messageID {
-							view.sendAnchor = ""
-						}
 						break
 					}
 				}
@@ -1105,9 +1102,6 @@ func (d *desktop) submitChat(view *chatView, mode c.ChatSendMode) {
 			var thread *c.ChatThread
 			if fresh != nil {
 				thread = &fresh.Thread
-			}
-			if !accepted && view.sendAnchor == messageID {
-				view.sendAnchor = ""
 			}
 			view.draft.FinishSubmission(generation, thread, accepted)
 			if accepted {

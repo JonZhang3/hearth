@@ -511,7 +511,7 @@ func TestSentMessageShowsBeforeTurnStartsAndLeavesNoTraceWhenRestored(t *testing
 	persisted := &c.ChatThreadSnapshot{Thread: c.ChatThread{Status: "running"}, Messages: []c.ChatMessage{sent}}
 	view := &chatView{snapshot: persisted, beforeSend: before, pendingSendID: sent.ID}
 	view.settleSendTimeline(persisted)
-	if shown, _ := visible(view, sent.ID); !shown || view.sendAnchor != sent.ID {
+	if shown, _ := visible(view, sent.ID); !shown || view.scroll.reveal != sent.ID {
 		t.Fatal("a persisted message waited for the Provider before appearing")
 	}
 
@@ -2987,6 +2987,305 @@ func TestChatDirectMessageSeparatesLiveAndSettledToolWork(t *testing.T) {
 	// without merging the previous turn’s late tool calls across it.
 	snapshot.Messages[1].LogicalTurnID = "next-turn"
 	check(true)
+}
+
+// User navigation is required to advertise unseen replies. Reserved layout
+// space cannot make already visible content look unread.
+func TestChatTimelineReturnButtonRequiresUnseenContent(t *testing.T) {
+	d := &desktop{theme: u.NewTheme(false, nil), tr: i18n.Translator{Locale: "en"}}
+	active := "current"
+	view := &chatView{snapshot: &c.ChatThreadSnapshot{
+		Thread:    c.ChatThread{ID: "chat", Status: "running", ActiveTurnID: &active},
+		Execution: c.ChatExecutionHostHistory,
+	}}
+	for i := 1; i <= 24; i++ {
+		view.snapshot.Messages = append(view.snapshot.Messages, c.ChatMessage{
+			ID: fmt.Sprint(i), Role: "user", Content: fmt.Sprintf("Earlier prompt %d", i), Ordinal: i,
+		})
+	}
+	prompt := c.ChatMessage{ID: "current-prompt", TurnID: active, Role: "user", Content: "Latest question", Ordinal: 25}
+	reply := c.ChatMessage{ID: "current-reply", TurnID: active, Role: "assistant", Content: "Short reply", Status: "streaming", Ordinal: 26}
+	progress := c.ChatMessage{ID: "progress", TurnID: active, Role: "assistant", Phase: "commentary", Status: "done",
+		Content: "Temporary detail" + strings.Repeat("\n\nOne more paragraph", 5), Ordinal: 27}
+	view.snapshot.Messages = append(view.snapshot.Messages, prompt, reply, progress)
+	tester := n.NewTesterWith(func(ctx *n.Context) {
+		d.theme.Apply(ctx)
+		d.chatTimeline(ctx, view, 0, 70, 20)
+	}, 1000, 600, n.TesterOptions{Preferences: n.Preferences{ScrollbarMode: n.ScrollbarAlways}})
+	tester.Frame()
+	button := func() bool {
+		_, visible := tester.AccessByRole(n.RoleButton, d.tr.ChatScrollToBottom())
+		return visible
+	}
+	next := *view.snapshot
+	next.Messages = slices.Clone(next.Messages[:len(next.Messages)-1])
+	view.snapshot = &next
+	tester.Frame()
+	if reserve := view.reading.EndSpace(); reserve < 280 || button() {
+		t.Fatalf("content reflow advertised the reserved space below the reply: reserve %.1f, button %t", reserve, button())
+	}
+	initial, ok := tester.Find(prompt.Content)
+	if !ok {
+		t.Fatal("the current prompt is unavailable")
+	}
+	grown := next
+	grown.Messages = slices.Clone(next.Messages)
+	grown.Messages[len(grown.Messages)-1].Content += "\n\nA short addition"
+	view.snapshot = &grown
+	tester.Frame()
+	tester.Advance(100 * time.Millisecond)
+	if current, ok := tester.Find(prompt.Content); !ok || current.Y < initial.Y-1 || current.Y > initial.Y+1 {
+		t.Fatalf("a short streaming reply moved the reading position before filling the available space: %.1f → %.1f, found=%t, gap=%.1f", initial.Y, current.Y, ok, view.scroll.geometry.contentGap())
+	}
+	tester.Scroll(330, 220, 0, -140)
+	tester.Advance(100 * time.Millisecond)
+	if button() || view.scroll.geometry.contentGap() > 0 {
+		t.Fatal("upward scrolling advertised a reply that was still completely visible")
+	}
+	tester.Scroll(330, 220, 0, -300)
+	tester.Advance(100 * time.Millisecond)
+	if !button() {
+		t.Fatal("unseen reply below an upward-scrolled viewport has no return action")
+	}
+	if err := tester.Click(d.tr.ChatScrollToBottom()); err != nil {
+		t.Fatal(err)
+	}
+	if button() || view.scroll.geometry.contentGap() > 1 {
+		t.Fatal("return action did not restore the latest transcript position")
+	}
+	tester.Press(994, 590)
+	tester.Move(994, 400)
+	tester.Release(994, 400)
+	tester.Advance(100 * time.Millisecond)
+	if !button() {
+		t.Fatal("dragging the native scrollbar up did not advertise unseen content")
+	}
+	if err := tester.Click(d.tr.ChatScrollToBottom()); err != nil {
+		t.Fatal(err)
+	}
+	tester.Wheel(330, 220, 0, -180)
+	for range 16 {
+		tester.Advance(16 * time.Millisecond)
+	}
+	if !button() {
+		t.Fatal("wheel navigation did not advertise unseen content")
+	}
+	if err := tester.Click(d.tr.ChatScrollToBottom()); err != nil {
+		t.Fatal(err)
+	}
+	tester.Key(0, n.KeyPageUp)
+	tester.Advance(100 * time.Millisecond)
+	if !button() {
+		t.Fatal("keyboard navigation did not advertise unseen content")
+	}
+	if err := tester.Click(d.tr.ChatScrollToBottom()); err != nil {
+		t.Fatal(err)
+	}
+	if err := tester.Click(d.tr.ChatTimelineQuestion("1")); err != nil {
+		t.Fatal(err)
+	}
+	for range 25 {
+		tester.Advance(16 * time.Millisecond)
+	}
+	if !button() {
+		t.Fatal("minimap jump did not advertise unseen content")
+	}
+}
+
+// A newly admitted prompt stays at its natural position until the viewport
+// must actually scroll to show it. A reader already in older history keeps it.
+func TestChatTimelineRevealsSubmittedPromptOnlyAsNeeded(t *testing.T) {
+	for _, scenario := range []struct {
+		name, input, terminal  string
+		history, height        int
+		browse, queued, direct bool
+	}{
+		{name: "short", input: "new prompt", height: 510},
+		{name: "clipped", input: "new prompt", history: 24, height: 510, queued: true},
+		{name: "taller than viewport", input: strings.Repeat("long prompt text ", 35), history: 24, height: 105, direct: true},
+		{name: "oversized then failed", input: strings.Repeat("long prompt text ", 35), history: 24, height: 105, direct: true, terminal: "turn.failed"},
+		{name: "oversized then stopped", input: strings.Repeat("long prompt text ", 35), history: 24, height: 105, direct: true, terminal: "chat.turn.stopped"},
+		{name: "reading earlier", input: "new prompt", history: 24, height: 510, browse: true},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			d := &desktop{theme: u.NewTheme(false, nil), tr: i18n.Translator{Locale: "en"}}
+			thread := c.ChatThread{ID: "chat", Status: "idle"}
+			if scenario.direct {
+				thread.Status = "running"
+			}
+			snapshot := &c.ChatThreadSnapshot{Thread: thread, Execution: c.ChatExecutionHostHistory}
+			for i := 1; i <= scenario.history; i++ {
+				snapshot.Messages = append(snapshot.Messages, c.ChatMessage{ID: fmt.Sprint(i), Role: "user", Content: fmt.Sprintf("Earlier prompt %d", i), Ordinal: i})
+			}
+			view := &chatView{snapshot: snapshot}
+			tester := n.NewTester(func(ctx *n.Context) {
+				d.theme.Apply(ctx)
+				d.chatTimeline(ctx, view, 0, 30, 20)
+			}, 660, scenario.height)
+			tester.Frame()
+			if scenario.browse {
+				tester.Scroll(310, 180, 0, -210)
+				tester.Advance(100 * time.Millisecond)
+			}
+			previousOffset := view.scroll.geometry.offset
+			next := *snapshot
+			const id = "sent"
+			next.Messages = append(slices.Clone(snapshot.Messages), c.ChatMessage{ID: id, Role: "user", LogicalTurnID: "sent-turn", Source: "user", Direct: scenario.direct, Status: "pending", Content: scenario.input, Ordinal: scenario.history + 1})
+			if scenario.queued {
+				view.snapshot.Thread.MessageQueue = &c.ChatMessageQueue{Items: []c.ChatQueuedMessage{{MessageID: id}}}
+				d.acceptChat(view, &next)
+			} else {
+				view.pendingSendID = id
+				if !scenario.direct {
+					view.beforeSend = snapshot
+				}
+				d.acceptChat(view, &next)
+			}
+			tester.Frame()
+			tester.Advance(100 * time.Millisecond)
+			g := view.scroll.geometry
+			if scenario.browse || scenario.history == 0 {
+				if g.offset < previousOffset-1 || g.offset > previousOffset+1 {
+					t.Fatalf("send moved an already suitable viewport from %.2f to %.2f", previousOffset, g.offset)
+				}
+				return
+			}
+			row := chatTimelineMessageRow(view.timelineProjection(), id)
+			want := max(g.rowTop(row+1)-g.height, 0)
+			if g.rowTop(row+1)-g.rowTop(row) > g.height {
+				want = g.rowTop(row)
+			}
+			if row < 0 || !g.ready || g.offset < want-1 || g.offset > want+1 {
+				t.Fatalf("prompt not revealed with minimum movement: row=%d offset=%.1f want=%.1f", row, g.offset, want)
+			}
+			if scenario.terminal != "" {
+				final := next
+				final.Thread.Status = "failed"
+				activity := c.ChatActivity{ID: "terminal", LogicalTurnID: "sent-turn", EventType: scenario.terminal, Kind: "error", Status: "failed", Ordinal: scenario.history + 2}
+				label := d.tr.ChatFailureReply()
+				if scenario.terminal == "chat.turn.stopped" {
+					final.Thread.Status = "interrupted"
+					activity.Kind, activity.Status = "status", "done"
+					activity.Payload = map[string]any{"durationMs": float64(1500)}
+					label = d.tr.ChatStoppedAfter(chatTurnDuration(1500*time.Millisecond, false))
+				}
+				final.Activities = []c.ChatActivity{activity}
+				d.acceptChat(view, &final)
+				tester.Frame()
+				status, ok := tester.AccessByRole(n.RoleStatus, label)
+				if !ok || status.Bounds.Y < 0 || status.Bounds.Y+status.Bounds.H > float32(scenario.height-30) {
+					t.Fatalf("terminal status %q stayed outside the transcript viewport: %+v", label, status.Bounds)
+				}
+				return
+			}
+			if g.rowTop(row+1)-g.rowTop(row) > g.height {
+				reply := next
+				reply.Messages = append(slices.Clone(next.Messages), c.ChatMessage{
+					ID: "reply", Role: "assistant", Status: "streaming", Content: "The reply has arrived.", Ordinal: scenario.history + 2,
+				})
+				d.acceptChat(view, &reply)
+				tester.Frame()
+				for range 60 {
+					tester.Advance(16 * time.Millisecond)
+				}
+				if !tester.HasText("The reply has arrived.") || view.scroll.geometry.offset <= want || view.scroll.geometry.contentGap() > 1 {
+					t.Fatal("the first reply did not take over scrolling after the oversized prompt")
+				}
+			}
+		})
+	}
+}
+
+// Holding a text selection must not move its anchor or permanently stop following.
+func TestChatTimelineResumesFollowingAfterSelectionUnlessReaderScrolled(t *testing.T) {
+	for _, upward := range []bool{false, true} {
+		t.Run(fmt.Sprintf("scrolledUp=%t", upward), func(t *testing.T) {
+			d := &desktop{theme: u.NewTheme(false, nil), tr: i18n.Translator{Locale: "en"}}
+			turn := "active"
+			snapshot := &c.ChatThreadSnapshot{
+				Thread:    c.ChatThread{ID: "chat", Status: "running", ActiveTurnID: &turn},
+				Execution: c.ChatExecutionHostHistory,
+			}
+			for i := 1; i <= 20; i++ {
+				snapshot.Messages = append(snapshot.Messages, c.ChatMessage{
+					ID: fmt.Sprint(i), Role: "user", Content: fmt.Sprintf("Earlier prompt %d", i), Ordinal: i,
+				})
+			}
+			const firstLine = "Select part of this reply."
+			snapshot.Messages = append(snapshot.Messages, c.ChatMessage{
+				ID: "reply", Role: "assistant", LogicalTurnID: turn, Status: "streaming", Ordinal: 21, Content: firstLine,
+			})
+			view := &chatView{snapshot: snapshot}
+			tester := n.NewTester(func(ctx *n.Context) {
+				d.theme.Apply(ctx)
+				d.chatTimeline(ctx, view, 0, 30, 20)
+			}, 660, 510)
+			box, ok := tester.Find(firstLine)
+			if !ok {
+				t.Fatal("the streaming reply was not visible")
+			}
+			x, y := box.X+2, box.Y+box.H/2
+			tester.Press(x, y)
+			tester.Move(x+45, y)
+			if upward {
+				tester.Scroll(x+45, y, 0, -140)
+			}
+			beforeRow, beforeInset, ready := view.timeline.ScrollAnchor()
+			if !ready {
+				t.Fatal("the transcript has no reading anchor")
+			}
+			assertAnchor := func() {
+				t.Helper()
+				row, inset, _ := view.timeline.ScrollAnchor()
+				if row != beforeRow || inset < beforeInset-1 || inset > beforeInset+1 {
+					t.Fatalf("the reading anchor moved from row %d + %.1f DIP to row %d + %.1f DIP", beforeRow, beforeInset, row, inset)
+				}
+			}
+			grown := *snapshot
+			grown.Messages = slices.Clone(snapshot.Messages)
+			grown.Messages[20].Content += strings.Repeat("\n\nMore streaming reply text.", 7)
+			d.acceptChat(view, &grown)
+			tester.Frame()
+			for range 20 {
+				tester.Advance(16 * time.Millisecond)
+			}
+			assertAnchor()
+			if view.scroll.geometry.contentGap() <= 100 {
+				t.Fatal("the streaming reply did not grow past the viewport")
+			}
+			tester.Release(x+45, y)
+			for range 140 {
+				tester.Advance(16 * time.Millisecond)
+			}
+			if upward {
+				assertAnchor()
+			} else if view.scroll.geometry.contentGap() > 1 {
+				t.Fatalf("releasing the selection left %.1f DIP of the reply clipped", view.scroll.geometry.contentGap())
+			}
+		})
+	}
+}
+
+// The last detached page must still offer a path back to the live transcript.
+func TestChatTimelineReturnsFromLastHistoryPage(t *testing.T) {
+	d := &desktop{theme: u.NewTheme(false, nil), tr: i18n.Translator{Locale: "en"}}
+	thread := c.ChatThread{ID: "chat"}
+	old := c.ChatMessage{ID: "old", Role: "user", Content: "Earlier prompt", Ordinal: 1}
+	latest := c.ChatMessage{ID: "latest", Role: "user", Content: "Latest prompt", Ordinal: 2}
+	view := &chatView{snapshot: &c.ChatThreadSnapshot{Thread: thread, Execution: c.ChatExecutionHostHistory, Messages: []c.ChatMessage{latest}}}
+	view.minimap.window = &chatHistoryWindow{snapshot: &c.ChatThreadSnapshot{
+		Thread: thread, Execution: c.ChatExecutionHostHistory, Messages: []c.ChatMessage{old},
+	}}
+	tester := n.NewTester(func(ctx *n.Context) {
+		d.theme.Apply(ctx)
+		d.chatTimeline(ctx, view, 0, 30, 20)
+	}, 660, 510)
+	if err := tester.Click(d.tr.ChatScrollToBottom()); err != nil {
+		t.Fatal(err)
+	}
+	if !tester.HasText(latest.Content) || view.minimap.window != nil {
+		t.Fatal("returning from the last historical page did not show the live transcript")
+	}
 }
 
 // Once a failed message remains in the transcript, its receipt survives the

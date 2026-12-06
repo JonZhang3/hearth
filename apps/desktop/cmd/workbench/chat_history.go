@@ -243,16 +243,12 @@ func (d *desktop) loadEarlierChatPage(view *chatView, window *chatHistoryWindow)
 				// The detached window has no pagination row in the list. Its
 				// first visible row is a stable key that MyGo can preserve
 				// without replacing a wheel event with PreserveRowTop.
-				if row, inset, ready := view.timeline.ScrollAnchor(); window == nil && view.minimap.window == nil && ready && !view.timeline.AtEnd() {
-					rows := view.timelineProjection().rows
-					index := max(0, row-1)
+				if g := view.scroll.geometry; window == nil && view.minimap.window == nil && g.ready && !view.timeline.AtEnd() {
+					rows := view.scroll.layoutRows
+					index := max(0, g.first-view.scroll.layoutHeader)
 					if index < len(rows) {
 						anchor = rows[index].id
-						top = -inset
-						if row == 0 {
-							top += view.timeline.RowsHeight(0, 1)
-						}
-						top += chatRowTopPadding(index, anchor, view.sendAnchor)
+						top = g.rowTop(index+view.scroll.layoutHeader) - g.offset + chatRowTopPadding(index)
 					}
 				}
 				if history.loaded == nil {
@@ -265,7 +261,7 @@ func (d *desktop) loadEarlierChatPage(view *chatView, window *chatHistoryWindow)
 				if anchor != "" {
 					rows := view.timelineProjection().rows
 					if index := slices.IndexFunc(rows, func(row chatTurnRow) bool { return row.id == anchor }); index >= 0 {
-						top -= chatRowTopPadding(index, anchor, view.sendAnchor)
+						top -= chatRowTopPadding(index)
 						if b, a := history.nextPage(snapshot); b != nil || a != nil {
 							index++
 						}
