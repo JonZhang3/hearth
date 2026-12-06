@@ -22,6 +22,11 @@ type claudeHistoryState struct {
 	visible   map[string]map[string]bool
 }
 
+// Detached summaries use call IDs for ownership and do not link history messages.
+func claudeDetachedHistorySummary(row map[string]any) bool {
+	return row["type"] == "tool_use_summary" && (chatProviderString(row, "uuid") == "" || chatProviderString(row, "parentUuid") == "")
+}
+
 func claudeHistoryEvent(row map[string]any) bool {
 	a := chatProviderObject(row, "attachment")
 	return row["type"] == "tool_use_summary" || row["type"] == "rate_limit_event" || row["subtype"] == "compact_boundary" || row["subtype"] == "hook_response" || a["type"] == "hook_blocking_error" || a["type"] == "hook_system_message" || a["type"] == "queued_command" && chatProviderObject(a, "origin")["kind"] == "task-notification"

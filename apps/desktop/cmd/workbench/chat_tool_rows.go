@@ -423,7 +423,6 @@ func (d *desktop) chatToolRows(ctx *n.Context, view *chatView, activity c.ChatAc
 
 type toolActionLine struct {
 	lead, name, path, tail, imageActivity string
-	alignDetailsWithRow                   bool
 }
 
 // Localized sentences keep the path as a separate, independently actionable span.
@@ -782,12 +781,8 @@ func (d *desktop) chatToolActionRow(ctx *n.Context, root n.Element, view *chatVi
 			}
 		})
 		if hasDetails {
-			indent := float32(28)
-			if line.alignDetailsWithRow {
-				indent = 0
-			}
 			t.AgentDisclosureWithOptions(ctx, disclosure, open, u.AgentDisclosureOptions{LazyMount: true}, func() {
-				n.Column(ctx).FillWidth().MinWidth(0).Gap(12).Padding(8, 0, 4, indent).Children(func() {
+				n.Column(ctx).FillWidth().MinWidth(0).Gap(12).Padding(8, 0, 4, 28).Children(func() {
 					if status == "failed" {
 						n.Text(ctx, tr.ChatResponseFailed()).Role(n.RoleStatus).TextColor(t.Tokens.Color("destructive"))
 					}
@@ -931,11 +926,6 @@ func (d *desktop) chatToolGroupHeader(row chatTurnRow) (label, icon, outcome str
 			label, icon = phase.Past, chatToolIcon("tool")
 		}
 	}
-	if settled && row.phase == nil {
-		if title := completedToolGroupTitle(row.members); title != "" {
-			label = title
-		}
-	}
 	switch {
 	case row.integration.browser:
 		live = latest != nil || pending
@@ -947,6 +937,11 @@ func (d *desktop) chatToolGroupHeader(row chatTurnRow) (label, icon, outcome str
 		icon = chatToolIcon("browser")
 	case row.integration.name != "":
 		label, icon = chatIntegrationLabel(row.integration.name), chatToolIcon("tool")
+	}
+	if settled && !live {
+		if title := completedToolGroupTitle(row.members); title != "" {
+			label = title
+		}
 	}
 	if waiting != "" {
 		live = false
@@ -960,29 +955,43 @@ func (d *desktop) chatToolGroupHeader(row chatTurnRow) (label, icon, outcome str
 
 // Match the rendered group after prose, interaction, and pagination boundaries.
 func completedToolGroupTitle(members []chatTurnRow) string {
-	var summary *c.ChatToolGroupSummary
-	count := 0
+	var summaries []*c.ChatToolGroupSummary
 	for _, row := range members {
-		if row.entry.tool() {
-			count++
-			if s := row.entry.activity.GroupSummary; s != nil {
-				summary = s
-			}
+		if row.entry.tool() && row.entry.activity.GroupSummary != nil {
+			summaries = append(summaries, row.entry.activity.GroupSummary)
 		}
 	}
-	if summary == nil || len(summary.CallIDs) != count {
+	if len(summaries) == 0 {
 		return ""
 	}
-	ids := make(map[string]bool, count)
-	for _, id := range summary.CallIDs {
-		ids[id] = true
-	}
+	callIDs := make(map[string]bool, len(members))
 	for _, row := range members {
-		if row.entry.tool() && !ids[row.entry.activity.ToolCallID] {
+		if !row.entry.tool() {
+			continue
+		}
+		activity := row.entry.activity
+		id := toolText(activity.ToolCallID, activity.ItemID)
+		if id == "" || callIDs[id] {
 			return ""
 		}
+		callIDs[id] = true
 	}
-	return summary.Title
+	for i := len(summaries) - 1; i >= 0; i-- {
+		summary := summaries[i]
+		if len(summary.CallIDs) != len(callIDs) || strings.TrimSpace(summary.Title) == "" {
+			continue
+		}
+		seen := make(map[string]bool, len(callIDs))
+		for _, id := range summary.CallIDs {
+			if callIDs[id] {
+				seen[id] = true
+			}
+		}
+		if len(seen) == len(callIDs) {
+			return summary.Title
+		}
+	}
+	return ""
 }
 
 func (d *desktop) chatToolGroup(ctx *n.Context, view *chatView, row chatTurnRow) {
@@ -1034,20 +1043,15 @@ func (d *desktop) chatToolGroup(ctx *n.Context, view *chatView, row chatTurnRow)
 		t.AgentDisclosureWithOptions(ctx, disclosure, visible, u.AgentDisclosureOptions{LazyMount: true}, func() {
 			_, height := ctx.Size()
 			n.Scroll(ctx).MaxHeight(min(384, .4*height)).FillWidth().Children(func() {
-				for i := 0; i < len(members); {
-					end := chatToolRunEnd(members, i)
-					last := end == len(members)
-					member := members[i]
+				for i, member := range members {
+					last := i == len(members)-1
 					key := ctx.Key(member.id)
 					switch {
-					case end > i+1:
-						d.chatToolRun(key, view, members[i:end], last)
 					case member.entry.tool():
 						d.chatToolRows(key, view, *member.entry.activity, member.toolLive, true, last)
 					case member.entry.reasoning():
 						d.chatGroupedReasoning(key, view, member, last)
 					}
-					i = end
 				}
 			})
 		})

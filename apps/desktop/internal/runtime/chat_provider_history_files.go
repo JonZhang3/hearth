@@ -144,6 +144,7 @@ func scanHistoryFile(ctx context.Context, path, cwd string, config c.ProviderIns
 	var records []map[string]any
 	claudeParents := map[string]string{}
 	claudeChildren := map[string]string{}
+	claudeSummaryParents := map[string]string{}
 	claudeForked := false
 	var visible, model, id, title, created string
 	timestamp := info.ModTime().UTC().Format("2006-01-02T15:04:05.000Z")
@@ -169,12 +170,34 @@ func scanHistoryFile(ctx context.Context, path, cwd string, config c.ProviderIns
 			if kind == "custom-title" {
 				title = chatProviderString(row, "customTitle")
 			}
+			sessionID := chatProviderString(row, "sessionId")
+			rowCWD := chatProviderString(row, "cwd")
+			fileSessionID := strings.TrimSuffix(filepath.Base(path), ".jsonl")
+			detachedSummary := claudeDetachedHistorySummary(row)
+			if !metadataOnly && kind == "tool_use_summary" {
+				// Summary events can omit the message envelope. Projection still
+				// requires every referenced call to belong to the selected turn.
+				sessionID = chatProviderString(row, "sessionId", "session_id")
+				if sessionID == "" {
+					sessionID = fileSessionID
+				}
+				if rowCWD == "" {
+					rowCWD = cwd
+				}
+			}
 			// Progress entries can connect two visible messages on the selected branch.
-			if !metadataOnly && row["isSidechain"] != true && chatProviderString(row, "sessionId") == strings.TrimSuffix(filepath.Base(path), ".jsonl") {
+			if !metadataOnly && !detachedSummary && row["isSidechain"] != true && sessionID == fileSessionID {
 				if uuid := chatProviderString(row, "uuid"); uuid != "" {
 					parent := chatProviderString(row, "parentUuid")
 					claudeParents[uuid] = parent
-					if parent != "" {
+					// Keep summary UUIDs traversable when another row references
+					// them, but count forks between the surrounding history rows.
+					if ancestor, ok := claudeSummaryParents[parent]; ok {
+						parent = ancestor
+					}
+					if kind == "tool_use_summary" {
+						claudeSummaryParents[uuid] = parent
+					} else if parent != "" {
 						if child := claudeChildren[parent]; child != "" && child != uuid {
 							claudeForked = true
 						}
@@ -186,16 +209,17 @@ func scanHistoryFile(ctx context.Context, path, cwd string, config c.ProviderIns
 			if kind != "user" && kind != "assistant" && !isFile && (metadataOnly || !claudeHistoryEvent(row)) {
 				continue
 			}
-			if row["isSidechain"] == true || chatProviderString(row, "parent_tool_use_id") != "" || !sameHistoryPath(chatProviderString(row, "cwd"), cwd) {
+			if row["isSidechain"] == true || chatProviderString(row, "parent_tool_use_id", "parentToolUseId") != "" || !sameHistoryPath(rowCWD, cwd) {
 				continue
 			}
-			sessionID := chatProviderString(row, "sessionId")
-			if sessionID == "" || sessionID != strings.TrimSuffix(filepath.Base(path), ".jsonl") {
+			if sessionID == "" || sessionID != fileSessionID {
 				continue
 			}
-			id, owned = sessionID, true
-			if created == "" {
-				created = stamp
+			if kind != "tool_use_summary" {
+				id, owned = sessionID, true
+				if created == "" {
+					created = stamp
+				}
 			}
 		}
 		if kind == "session_info" {
@@ -240,7 +264,13 @@ func scanHistoryFile(ctx context.Context, path, cwd string, config c.ProviderIns
 		records = piHistoryBranch(records)
 		result.session.ModelID = ""
 	} else if claudeForked && len(records) > 0 {
-		leaf := chatProviderString(records[len(records)-1], "uuid")
+		leaf := ""
+		for i := len(records) - 1; i >= 0; i-- {
+			if records[i]["type"] != "tool_use_summary" {
+				leaf = chatProviderString(records[i], "uuid")
+				break
+			}
+		}
 		active := map[string]bool{}
 		for leaf != "" {
 			parent, known := claudeParents[leaf]
@@ -250,7 +280,13 @@ func scanHistoryFile(ctx context.Context, path, cwd string, config c.ProviderIns
 			active[leaf] = true
 			leaf = parent
 		}
-		records = slices.DeleteFunc(records, func(row map[string]any) bool { return !active[chatProviderString(row, "uuid")] })
+		records = slices.DeleteFunc(records, func(row map[string]any) bool {
+			uuid := chatProviderString(row, "uuid")
+			if row["type"] == "tool_use_summary" {
+				return !claudeDetachedHistorySummary(row) && !active[uuid] && !active[claudeSummaryParents[uuid]]
+			}
+			return !active[uuid]
+		})
 		result.session.ModelID = ""
 	}
 	claudeState := claudeHistoryState{}

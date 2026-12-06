@@ -107,13 +107,26 @@ func projectChatTurnRows(snapshot *c.ChatThreadSnapshot, entries []chatTimelineE
 						if next.Detail == "" {
 							next.Detail = previous.Detail
 						}
+						if next.GroupSummary == nil {
+							next.GroupSummary = previous.GroupSummary
+						}
 						if next.BrowserTool == "" {
 							next.BrowserTool = previous.BrowserTool
 						}
 						unique[index].activity = &next
-					} else if previous.BrowserTool == "" && next.BrowserTool != "" {
+					} else if previous.Phase == nil && next.Phase != nil ||
+						previous.GroupSummary == nil && next.GroupSummary != nil ||
+						previous.BrowserTool == "" && next.BrowserTool != "" {
 						prior := *previous
-						prior.BrowserTool = next.BrowserTool
+						if prior.Phase == nil {
+							prior.Phase = next.Phase
+						}
+						if prior.GroupSummary == nil {
+							prior.GroupSummary = next.GroupSummary
+						}
+						if prior.BrowserTool == "" {
+							prior.BrowserTool = next.BrowserTool
+						}
 						unique[index].activity = &prior
 					}
 					continue

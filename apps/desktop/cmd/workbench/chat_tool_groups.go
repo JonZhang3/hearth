@@ -2,13 +2,11 @@ package main
 
 import (
 	"encoding/json"
-	"strconv"
 	"strings"
 	"unicode"
 
 	"github.com/JonZhang3/hearth/apps/desktop/internal/i18n"
 	c "github.com/JonZhang3/hearth/internal/contracts"
-	n "github.com/egoist/mygo/ui"
 )
 
 type chatToolIdentity struct {
@@ -147,49 +145,4 @@ func readableChatToolName(name string) string {
 	first[0] = unicode.ToUpper(first[0])
 	words[0] = string(first)
 	return strings.Join(words, " ")
-}
-
-// Keep the invocation rows intact so every call still owns its input, output, and outcome.
-func chatToolRunEnd(members []chatTurnRow, start int) int {
-	first := members[start]
-	if !first.entry.tool() || first.waiting != "" {
-		return start + 1
-	}
-	identity := chatToolIdentityFor(*first.entry.activity)
-	if identity.name == "" {
-		return start + 1
-	}
-	end := start + 1
-	for end < len(members) {
-		next := members[end]
-		if !next.entry.tool() || next.waiting != "" || chatToolIdentityFor(*next.entry.activity) != identity {
-			break
-		}
-		end++
-	}
-	return end
-}
-
-func (d *desktop) chatToolRun(ctx *n.Context, view *chatView, members []chatTurnRow, last bool) {
-	first := members[0]
-	id := "repeat:" + first.id
-	identity := chatToolIdentityFor(*first.entry.activity)
-	name := identity.label(d.tr)
-	iconAction := "tool"
-	if identity.integration.browser {
-		iconAction = "browser"
-	}
-	line := toolActionLine{lead: name, tail: "×" + strconv.Itoa(len(members)), alignDetailsWithRow: true}
-	status := "done"
-	for _, member := range members {
-		if member.toolLive && member.entry.activity.Status == "running" {
-			status = "running"
-			break
-		}
-	}
-	d.chatToolActionRow(ctx, n.Column(ctx.Key(id)), view, id, line, iconAction, status, true, last, func(ctx *n.Context) {
-		for _, member := range members {
-			d.chatToolRows(ctx.Key(member.id), view, *member.entry.activity, member.toolLive, false, false)
-		}
-	})
 }

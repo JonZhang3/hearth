@@ -965,9 +965,9 @@ func TestChatRepeatedToolsKeepInvocationOwnership(t *testing.T) {
 		t.Fatalf("calls crossed integration boundaries: %+v", groups)
 	}
 	calls := groups[0].members
-	if len(calls) != 3 || chatToolRunEnd(calls, 0) != 2 || chatToolRunEnd(calls, 2) != 3 ||
+	if len(calls) != 3 ||
 		calls[0].entry.activity.Status != "failed" || calls[1].entry.activity.Status != "done" || calls[2].waiting != "approval" {
-		t.Fatalf("combining call headings lost a tool result or an approval: %+v", calls)
+		t.Fatalf("grouping calls lost a tool result or an approval: %+v", calls)
 	}
 
 	snapshot.PendingInteractions = nil
@@ -981,8 +981,44 @@ func TestChatRepeatedToolsKeepInvocationOwnership(t *testing.T) {
 	}
 }
 
+// A replayed tool result must retain an exact provider summary. With no
+// matching summary the group still describes the actions that actually ran.
+func TestChatMixedToolSummarySurvivesReplay(t *testing.T) {
+	d := desktop{tr: i18n.Translator{Locale: "zh-CN"}}
+	read := c.ChatActivity{ID: "read-start", ItemID: "read", TurnID: "turn", Kind: "tool", Status: "running", Ordinal: 1,
+		Payload: map[string]any{"type": "commandExecution", "commandActions": []any{map[string]any{"type": "read", "path": "/skills/example/SKILL.md"}}}}
+	result := read
+	result.ID, result.Ordinal, result.Status = "read-completed", 3, "done"
+	run := c.ChatActivity{ID: "run", ItemID: "run", TurnID: "turn", Kind: "tool", Status: "done", Ordinal: 2,
+		Payload: map[string]any{"type": "commandExecution", "command": "go test ./..."}}
+	label := func() string {
+		t.Helper()
+		snapshot := &c.ChatThreadSnapshot{Activities: []c.ChatActivity{read, run, result}}
+		rows := projectChatTurnRows(snapshot, chatTimelineEntries(snapshot), false)
+		if len(rows) != 1 || len(rows[0].members) != 2 {
+			t.Fatalf("expected two distinct invocations in a single group: %+v", rows)
+		}
+		title, _, _, _ := d.chatToolGroupHeader(rows[0])
+		return title
+	}
+	fallback := label()
+	if !strings.Contains(fallback, d.tr.ChatResponseToolSummaryRead(1)) ||
+		!strings.Contains(fallback, d.tr.ChatResponseToolSummaryRun(1)) {
+		t.Fatalf("summary without provider text lost an action: %q", fallback)
+	}
+	read.GroupSummary = &c.ChatToolGroupSummary{Title: "Checked the skill and ran tests", CallIDs: []string{"run", "read"}}
+	run.GroupSummary = &c.ChatToolGroupSummary{Title: "Ran tests", CallIDs: []string{"run"}}
+	if got := label(); got != read.GroupSummary.Title {
+		t.Fatalf("exact provider summary was lost during replay: %q", got)
+	}
+	read.GroupSummary.CallIDs = []string{"read", "different"}
+	if got := label(); got != fallback {
+		t.Fatalf("unrelated provider summary displaced the fallback: %q", got)
+	}
+}
+
 // Only the built-in Browser may own its group, even when a user MCP exposes
-// the same tool names. A retry may share a heading only with the same operation.
+// the same tool names. Each invocation retains ownership of its action.
 func TestChatBrowserToolsKeepTheirIntegrationAndActions(t *testing.T) {
 	makeCall := func(id, server, name, action string, ordinal int, builtIn bool) c.ChatActivity {
 		call := c.ChatActivity{ID: id, ItemID: id, Kind: "tool", TurnID: "turn", Status: "done", Ordinal: ordinal, Payload: map[string]any{
@@ -1009,8 +1045,8 @@ func TestChatBrowserToolsKeepTheirIntegrationAndActions(t *testing.T) {
 		t.Fatalf("browser, user MCP and reader calls must have separate groups: %+v", rows)
 	}
 	calls := rows[2].members
-	if len(calls) != 5 || chatToolRunEnd(calls, 0) != 2 || chatToolRunEnd(calls, 3) != 4 {
-		t.Fatalf("unrelated browser actions share an invocation heading: %+v", calls)
+	if len(calls) != 5 {
+		t.Fatalf("browser group lost individual invocations: %+v", calls)
 	}
 	d := desktop{tr: i18n.Translator{Locale: "zh-CN"}}
 	if label := chatToolIdentityFor(*calls[2].entry.activity).label(d.tr); label != d.tr.ChatBrowserToolStep("fill") {

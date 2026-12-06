@@ -1986,6 +1986,47 @@ func TestProviderToolScopeSurvivesRestoreAndImport(t *testing.T) {
 	}
 }
 
+// A late summary can share a parent with the final reply. It must not
+// make the reply disappear from the imported transcript.
+func TestClaudeHistoryLateToolSummaryKeepsFinalReply(t *testing.T) {
+	root := t.TempDir()
+	message := func(id, parent, role string, part map[string]any) map[string]any {
+		return map[string]any{"type": role, "uuid": id, "parentUuid": parent, "cwd": root, "sessionId": "session",
+			"message": map[string]any{"role": role, "content": []any{part}}}
+	}
+	const reply = "The file contains the configuration."
+	const title = "Read configuration"
+	rows := []map[string]any{
+		message("prompt", "", "user", map[string]any{"type": "text", "text": "Inspect the configuration"}),
+		message("call", "prompt", "assistant", map[string]any{"type": "tool_use", "id": "read", "name": "Read", "input": map[string]any{"file_path": "config.json"}}),
+		message("result", "call", "user", map[string]any{"type": "tool_result", "tool_use_id": "read", "content": "{}"}),
+		message("old-reply", "result", "assistant", map[string]any{"type": "text", "text": "Abandoned reply."}),
+		message("reply", "result", "assistant", map[string]any{"type": "text", "text": reply}),
+		{"type": "tool_use_summary", "uuid": "summary", "parentUuid": "result", "session_id": "session",
+			"summary": title, "preceding_tool_use_ids": []any{"read"}},
+	}
+	var lines bytes.Buffer
+	for _, row := range rows {
+		if err := json.NewEncoder(&lines).Encode(row); err != nil {
+			t.Fatal(err)
+		}
+	}
+	path := filepath.Join(root, "session.jsonl")
+	if err := os.WriteFile(path, lines.Bytes(), 0600); err != nil {
+		t.Fatal(err)
+	}
+	history, err := scanHistoryFile(t.Context(), path, root, c.ProviderInstanceConfig{Kind: "claude"}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(history.messages) != 2 || history.messages[1].Content != reply {
+		t.Fatal("late tool summary displaced the final reply or retained an abandoned reply")
+	}
+	if len(history.activities) != 1 || history.activities[0].GroupSummary == nil || history.activities[0].GroupSummary.Title != title {
+		t.Fatal("late summary did not attach to its tool call")
+	}
+}
+
 // A job completing after the next prompt still belongs to the shell that launched it.
 // An independent image result and an unconfirmed same-name call keep their identities.
 func TestClaudeBackgroundAndMediaKeepOwnersOnReopenAndImport(t *testing.T) {
@@ -2011,7 +2052,10 @@ func TestClaudeBackgroundAndMediaKeepOwnersOnReopenAndImport(t *testing.T) {
 	}
 	add("user", map[string]any{"type": "tool_result", "tool_use_id": "picture", "content": content}, nil)
 	add("user", map[string]any{"type": "tool_result", "tool_use_id": "bash", "content": "Started"}, map[string]any{"backgroundTaskId": "job"})
+	summary := map[string]any{"type": "tool_use_summary", "uuid": "summary", "session_id": "session", "summary": "Inspected the image and started a job", "preceding_tool_use_ids": []any{"bash", "picture"}}
+	rows = append(rows, summary)
 	add("user", map[string]any{"type": "text", "text": "Next turn"}, nil)
+	rows[len(rows)-1]["parentUuid"] = "5"
 	add("user", map[string]any{"type": "text", "text": "<task-notification><task-id>job</task-id><tool-use-id>bash</tool-use-id><status>failed</status><summary>Job failed</summary></task-notification>"}, nil)
 	rows[len(rows)-1]["origin"] = map[string]any{"kind": "task-notification"}
 	path := filepath.Join(root, "session.jsonl")
@@ -2035,6 +2079,9 @@ func TestClaudeBackgroundAndMediaKeepOwnersOnReopenAndImport(t *testing.T) {
 		t.Helper()
 		if len(as) != 3 || as[0].Status != "failed" || as[0].Detail != "Job failed" || as[1].ToolCallID != "picture" || as[2].Status != "unknown" {
 			t.Fatalf("lost result ownership: %+v", as)
+		}
+		if got := as[0].GroupSummary; got == nil || got.Title != summary["summary"] || !slices.Equal(got.CallIDs, calls[:2]) {
+			t.Fatalf("provider summary lost its call ownership: %+v", got)
 		}
 		blocks := as[1].Tool.Results
 		if len(blocks) != 3 || blocks[0].Text != "before" || blocks[1].Kind != "image" || blocks[2].Text != "after" {
@@ -2061,6 +2108,14 @@ func TestClaudeBackgroundAndMediaKeepOwnersOnReopenAndImport(t *testing.T) {
 		if err = p.emit(method, map[string]any{"item": item}, ""); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if err = p.emit("claude.tool_use_summary", map[string]any{"item": summary}, ""); err != nil {
+		t.Fatal(err)
+	}
+	if live, err := db.ReadChatSnapshot("chat", 25, nil); err != nil {
+		t.Fatal(err)
+	} else if got := live.Activities[0].GroupSummary; got == nil || got.Title != summary["summary"] || !slices.Equal(got.CallIDs, calls[:2]) {
+		t.Fatalf("live summary lost its call ownership: %+v", got)
 	}
 	if err = p.complete("completed"); err != nil && !errors.Is(err, errChatTurnComplete) {
 		t.Fatal(err)
