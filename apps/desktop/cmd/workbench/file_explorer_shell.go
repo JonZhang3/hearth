@@ -320,23 +320,23 @@ func (d *desktop) explorerToggle(ctx *n.Context, budget float32, session *c.Work
 	motion := n.Animation{Duration: t.Tokens.Duration("motion-base"), Ease: n.EaseInOut}
 	reduceMotion := ctx.Preferences().ReduceMotion
 	position := func(button n.Element, slot int, shown bool) {
-		// Pose works in paint-only frames, including live resize. Keeping
-		// the right-relative origin fixed lets a reversal continue in place.
 		button.Absolute().Width(buttonWidth).Top((height - buttonWidth) / 2).
 			IgnoreInput(!shown).AccessHidden(!shown)
-		offset := float32(slot * stride)
+		inset := float32(padding + slot*stride)
 		if reduceMotion {
-			button.Right(padding + offset)
+			button.Right(inset)
 			if !shown {
 				button.Opacity(0)
 			}
 			return
 		}
-		pose := n.Pose{X: -offset}
+		// Attachments resolve in layout, before AnimatePose translates the button.
+		button.Right(button.AnimateTo("toolbar-right", inset, motion))
+		pose := n.Pose{}
 		if !shown {
 			pose.Scale, pose.Fade = .94, 1
 		}
-		button.Right(padding).AnimatePose(pose, motion)
+		button.AnimatePose(pose, motion)
 	}
 	row.Children(func() {
 		for i, action := range actions {

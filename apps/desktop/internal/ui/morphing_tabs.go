@@ -9,6 +9,8 @@ import (
 	native "github.com/egoist/mygo/ui"
 )
 
+const morphingTabLabelWeight = 400
+
 // MorphingTabsItem keeps content and visual overrides beside the source item
 // metadata. Persistent editors and terminals belong in PanelOverlay, as in the
 // original worktree layout, rather than in the swapping Content subtree.
@@ -33,7 +35,6 @@ type MorphingTabsOptions struct {
 	CloseLabel                                                                    func(string) string
 	EmptyContentIdentity                                                          string
 	SingleTitleID                                                                 string // Shows a passive title when this is the only active tab.
-	UseCaptionLabels                                                              bool   // Matches interactive labels to the passive title typography.
 	StartContent, TabEndContent, EmptyContent, PanelOverlay                       func(*native.Context)
 	EndContent                                                                    func(*native.Context, float32)
 	RenderTab                                                                     func(MorphingTabsItem, func())
@@ -106,9 +107,9 @@ const (
 )
 
 func morphingTabPadding(hasIcon bool) (leading, trailing float32) {
-	leading, trailing = 6, 6
+	leading, trailing = 8, 6
 	if hasIcon {
-		leading = 4
+		leading = 6
 	}
 	return leading, trailing
 }
@@ -171,7 +172,7 @@ func (t *Theme) MorphingTabs(c *native.Context, v *MorphingTabsView, o MorphingT
 				width = max(1, width-railInsets)
 			}
 			preferredWidths := make([]float32, count)
-			fontSize, weight := t.morphingTabLabelTypography(o.UseCaptionLabels)
+			fontSize := t.CaptionFontSize()
 			for index, id := range s.order {
 				item := items[id]
 				hasIcon := item.Icon != nil
@@ -186,7 +187,7 @@ func (t *Theme) MorphingTabs(c *native.Context, v *MorphingTabsView, o MorphingT
 					padding += morphingTabIconSize + tabTriggerGap
 				}
 				label, _, _ := strings.Cut(item.Label, "\n")
-				textWidth, _ := c.MeasureText(0, native.Span{Text: label, Font: t.UIFont, Size: fontSize, Weight: weight})
+				textWidth, _ := c.MeasureText(0, native.Span{Text: label, Font: t.UIFont, Size: fontSize, Weight: morphingTabLabelWeight})
 				preferredWidths[s.VisualIndex(index, insertion)] = min(morphingTabMaxWidth, padding+float32(math.Ceil(float64(textWidth))))
 			}
 			if insertion != nil {
@@ -482,15 +483,7 @@ func (t *Theme) morphingTabClose(c *native.Context, s *MorphingTabsState, o Morp
 	return selectWidth, titlePadding
 }
 
-func (t *Theme) morphingTabLabelTypography(caption bool) (size float32, weight int) {
-	if caption {
-		return t.CaptionFontSize(), 400
-	}
-	return t.UIFontSize, tabLabelWeight
-}
-
 func (t *Theme) morphingTabLabel(c *native.Context, o MorphingTabsOptions, item MorphingTabsItem, passive bool) native.Element {
-	fontSize, weight := t.morphingTabLabelTypography(passive || o.UseCaptionLabels)
 	iconSize := float32(morphingTabIconSize)
 	if passive {
 		iconSize = 20
@@ -501,7 +494,7 @@ func (t *Theme) morphingTabLabel(c *native.Context, o MorphingTabsOptions, item 
 		icon.Children(func() { item.Icon(c) })
 	}
 	label := native.Text(c.Key("label"), item.Label).MinWidth(0).MaxLines(1).
-		Font(t.UIFont).FontSize(fontSize).FontWeight(weight).LineHeight(1.25)
+		Font(t.UIFont).FontSize(t.CaptionFontSize()).FontWeight(morphingTabLabelWeight).LineHeight(1.25)
 	styleTabs(label, o.StyleLabel, item.StyleLabel)
 	return label
 }

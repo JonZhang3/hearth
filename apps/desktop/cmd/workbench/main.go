@@ -864,7 +864,7 @@ func (d *desktop) worktreeContent(ctx *n.Context) {
 			emptyContentIdentity = landing.tab.ThreadID
 		}
 	}
-	d.theme.MorphingTabs(ctx, rail, u.MorphingTabsOptions{Items: items, Value: activeTab, SingleTitleID: singleTitleID, UseCaptionLabels: true, AriaLabel: d.tr.WorktreeTabs(), CloseLabel: func(title string) string {
+	d.theme.MorphingTabs(ctx, rail, u.MorphingTabsOptions{Items: items, Value: activeTab, SingleTitleID: singleTitleID, AriaLabel: d.tr.WorktreeTabs(), CloseLabel: func(title string) string {
 		return d.tr.WorktreeCloseTab() + " · " + title
 	}, StartContent: startContent, EndContent: func(ctx *n.Context, budget float32) {
 		d.explorerToggle(ctx, budget, session)
