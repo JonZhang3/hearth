@@ -19,6 +19,7 @@ const chatProcessGap = 4
 
 type chatTurnRow struct {
 	id, kind, foldTurn                string
+	markdown                          *chatTimelineMarkdownBlock
 	changesTurn, changesRevision      string
 	hookNotes                         []chatHookNote
 	entry                             *chatTimelineEntry
@@ -616,6 +617,10 @@ func chatTurnDuration(elapsed time.Duration, live bool) string {
 
 func (d *desktop) renderChatTurnRow(ctx *n.Context, view *chatView, row chatTurnRow, footers map[string]chatResponseFooter) {
 	t, tr := d.theme, d.tr
+	if block := row.markdown; block != nil && block.index != 0 && !block.last() {
+		d.chatMarkdownPart(ctx, view, *row.entry.message, block)
+		return
+	}
 	changes := func() {
 		d.chatMessageHooks(ctx, row.hookNotes)
 		if row.changesTurn != "" {
@@ -693,6 +698,10 @@ func (d *desktop) renderChatTurnRow(ctx *n.Context, view *chatView, row chatTurn
 			var tail *chatResponseFooter
 			if footer, ok := footers[entry.message.ID]; ok {
 				tail = &footer
+			}
+			if row.markdown != nil {
+				d.chatMessagePart(ctx, view, *entry.message, tail, changes, row.markdown)
+				return
 			}
 			if !d.chatPlanMessage(ctx, view, *entry.message) {
 				d.chatMessage(ctx, view, *entry.message, tail, changes)

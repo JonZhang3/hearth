@@ -2,6 +2,8 @@ github.com/JonZhang3/mygo v0.0.0-20261204060145-801e37e02f55 h1:NE68ZZNJqbXBaS51
 github.com/JonZhang3/mygo v0.0.0-20261204060145-801e37e02f55/go.mod h1:Hw9sxdSQ4tHuehHw5Q6alR1qTS8kgv3oSFxEejg+7qo=
 github.com/JonZhang3/mygo v0.0.0-20261207065944-28e5028727ae h1:m/elxZhZ4X0Q7UV/vbvxKxZMjDsMNYzOjJW9v7dWFMk=
 github.com/JonZhang3/mygo v0.0.0-20261207065944-28e5028727ae/go.mod h1:Hw9sxdSQ4tHuehHw5Q6alR1qTS8kgv3oSFxEejg+7qo=
+github.com/JonZhang3/mygo v0.0.0-20261207070933-291c054d1db9 h1:f3jySCh54nbqNl5DZ/s6cjERQsUrUrbY9n+aG+bgER4=
+github.com/JonZhang3/mygo v0.0.0-20261207070933-291c054d1db9/go.mod h1:Hw9sxdSQ4tHuehHw5Q6alR1qTS8kgv3oSFxEejg+7qo=
 github.com/Masterminds/semver/v3 v3.5.0 h1:kQceYJfbupGfZOKZQg0kou0DgAKhzDg2NZPAwZ/2OOE=
 github.com/Masterminds/semver/v3 v3.5.0/go.mod h1:4V+yj/TJE1HU9XfppCwVMZq3I84lprf4nC11bSS5beM=
 github.com/ProtonMail/go-crypto v1.4.1 h1:9RfcZHqEQUvP8RzecWEUafnZVtEvrBVL9BiF67IQOfM=

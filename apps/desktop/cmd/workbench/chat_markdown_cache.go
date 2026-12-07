@@ -33,9 +33,11 @@ type chatMarkdownPart struct {
 }
 
 type chatMarkdownContent struct {
-	source     string
-	parts      []chatMarkdownPart
-	safeAppend bool
+	source          string
+	parts           []chatMarkdownPart
+	safeAppend      bool
+	timelineIndexed bool
+	timeline        []chatTimelineMarkdownRange
 }
 
 func (c *chatMarkdownContent) blocks(render func(chatMarkdownPart, ast.Node)) {
@@ -177,7 +179,7 @@ func (d *desktop) prepareNearbyReplies(view *chatView, rows []chatTurnRow, histo
 	for distance := 1; distance <= chatMarkdownNearbyRows; distance++ {
 		for _, row := range [...]int{w.first - distance, w.last + distance} {
 			index := row - 1 - historyRows
-			if index < 0 || index >= len(rows) || rows[index].kind != "" {
+			if index < 0 || index >= len(rows) || rows[index].kind != "" || rows[index].markdown != nil {
 				continue
 			}
 			msg := rows[index].entry.message
@@ -303,7 +305,7 @@ func (view *chatView) releaseChatMarkdown(id string, state *chatMarkdownState) {
 func (view *chatView) unmountChatMarkdown(id string, state *chatMarkdownState, frame time.Time) {
 	// An item that moved to a different element can already have been
 	// rendered this frame when MyGo closes its previous element.
-	if state.lastSeen.Equal(frame) {
+	if state.blockMounts == 0 && state.lastSeen.Equal(frame) {
 		view.releaseChatMarkdown(id, state)
 	}
 }
@@ -344,6 +346,8 @@ func (view *chatView) clearChatMarkdown() {
 	view.markdownFrame = time.Time{}
 	view.markdownWindow = chatMarkdownWindow{}
 	view.markdownNearby = nil
+	view.markdownLayout = chatTimelineMarkdownLayout{}
+	view.markdownWarmup = chatMarkdownWarmup{}
 	for id, state := range view.markdown {
 		view.releaseChatMarkdown(id, state)
 	}

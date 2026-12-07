@@ -109,6 +109,8 @@ type chatView struct {
 	markdownPreparing          bool
 	markdownFrame              time.Time
 	markdownRow                int
+	markdownWarmup             chatMarkdownWarmup
+	markdownLayout             chatTimelineMarkdownLayout
 	reading                    n.ListReading
 	timeline                   n.ListState
 	minimap                    chatMinimapState

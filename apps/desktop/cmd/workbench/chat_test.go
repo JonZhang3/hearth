@@ -3310,3 +3310,65 @@ func TestChatTimelineShowsFailureAsAnAccessibleIcon(t *testing.T) {
 		}
 	}
 }
+
+func TestChatTimelinePreservesParagraphWhenLiveReplyBecomesVirtual(t *testing.T) {
+	d := &desktop{data: &app.ActivatedProjects{}, theme: u.NewTheme(false, nil), tr: i18n.Translator{Locale: "en"}}
+	reply := c.ChatMessage{ID: "reply", ThreadID: "chat", TurnID: "turn", Role: "assistant", Status: "streaming", Ordinal: 2}
+	paragraph := func(i int) string { return fmt.Sprintf("Voyage entry %03d to read while the reply grows.", i) }
+	for i := 1; i < chatMarkdownVirtualThreshold; i++ {
+		reply.Content += paragraph(i) + "\n\n"
+	}
+	snapshot := &c.ChatThreadSnapshot{Thread: c.ChatThread{ID: "chat", Status: "running",
+		LatestTurn: &c.ChatLatestTurn{TurnID: "turn", State: "running"}},
+		Messages: []c.ChatMessage{{ID: "prompt", Role: "user", TurnID: "turn", Content: "Tell me about the voyage.", Ordinal: 1}, reply}}
+	view := &chatView{snapshot: snapshot}
+	state := view.chatMarkdownState(reply.ID, time.Time{})
+	display := func(text string) {
+		t.Helper()
+		content, err := parseChatMarkdownContent(&d.chat.parser, text, state.content, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		state.parsed, state.content = text, content
+	}
+	display(reply.Content)
+	tester := n.NewTesterWith(func(ctx *n.Context) {
+		d.theme.Apply(ctx)
+		d.chatTimeline(ctx, view, 0, 36, 20)
+	}, 680, 430, n.TesterOptions{Preferences: n.Preferences{ReduceMotion: true}})
+	tester.Scroll(300, 220, 0, -130)
+	tester.Advance(20 * time.Millisecond)
+	var label string
+	var top float32
+	for i := 1; i < chatMarkdownVirtualThreshold; i++ {
+		name := paragraph(i)
+		if rect, ok := tester.Find(name); ok && rect.Y >= 48 && rect.Y < 200 {
+			label, top = name, rect.Y
+			break
+		}
+	}
+	if label == "" || !view.scroll.held {
+		t.Fatal("the test did not position the reader inside the streaming reply")
+	}
+	for i := chatMarkdownVirtualThreshold; i < chatMarkdownVirtualThreshold+8; i++ {
+		reply.Content += paragraph(i) + "\n\n"
+	}
+	grown := *snapshot
+	grown.Messages = []c.ChatMessage{snapshot.Messages[0], reply}
+	d.acceptChat(view, &grown)
+	display(reply.Content)
+	tester.Advance(20 * time.Millisecond)
+	tester.Frame()
+	if len(view.markdownLayout.rows) < chatMarkdownVirtualThreshold {
+		t.Fatal("the streaming reply did not switch to block rows")
+	}
+	if rect, ok := tester.Find(label); !ok || rect.Y < top-1 || rect.Y > top+1 {
+		t.Fatalf("%s moved from %.1f DIP to %.1f DIP (visible %t)", label, top, rect.Y, ok)
+	}
+	view.returnToLatest()
+	tester.Frame()
+	last := paragraph(chatMarkdownVirtualThreshold + 7)
+	if rect, ok := tester.Find(last); !ok || rect.Y+rect.H > 430-36+1 {
+		t.Fatalf("returning to the end did not show the last virtualized paragraph: %v, %t", rect, ok)
+	}
+}

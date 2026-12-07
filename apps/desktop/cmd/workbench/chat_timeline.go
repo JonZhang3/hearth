@@ -159,10 +159,19 @@ func chatTimelineFade(ctx *n.Context, geometry chatTimelineGeometry, composerHei
 func (d *desktop) chatTimeline(ctx *n.Context, view *chatView, detailsWidth, composerHeight, gutter float32) {
 	t, tr := d.theme, d.tr
 	d.refreshChatQuestions(ctx, view)
-	projection := view.timelineProjection()
+	projection := view.timelineLayoutProjection()
 	rows, footers, historyRows := projection.rows, projection.footers, projection.historyRows
 	history := &view.history
 	window := projection.window
+	if view.markdownLayout.promoted {
+		view.markdownLayout.promoted = false
+		if window == nil && view.timeline.AtEnd() && !view.scroll.held && !view.scroll.inputPending && !view.scroll.pointerDown {
+			// The former whole-message row just became many shorter rows.
+			// Place the tail using those rows instead of the old height.
+			view.reading.Release()
+			view.timeline.ScrollToEnd()
+		}
+	}
 	if window != nil {
 		history = &window.history
 	}
@@ -204,6 +213,9 @@ func (d *desktop) chatTimeline(ctx *n.Context, view *chatView, detailsWidth, com
 				return ""
 			}
 			row := rows[i-historyRows]
+			if row.markdown != nil {
+				return row.markdown.text()
+			}
 			if row.kind != "" || row.entry == nil || row.entry.message == nil || row.entry.reasoning() {
 				return ""
 			}
@@ -233,6 +245,7 @@ func (d *desktop) chatTimeline(ctx *n.Context, view *chatView, detailsWidth, com
 			d.maybeLoadNewerChat(view, window, direction)
 		}
 		view.updateTimelineFollow(ctx, list, geometry, projection)
+		view.markdownWarmup.update(geometry, rows, historyRows, scroll.layoutWidth, d.theme.UIFontSize)
 		list.ObserveInput(func(event n.InputEvent) {
 			switch event.Kind {
 			case n.InputPointerDown, n.InputPointerUp, n.InputKeyDown:
@@ -260,7 +273,9 @@ func (d *desktop) chatTimeline(ctx *n.Context, view *chatView, detailsWidth, com
 			if item.kind == "" && item.entry.message != nil && !item.entry.reasoning() {
 				bottom = 16
 			}
-			if index == len(rows)-1 {
+			if item.markdown != nil && !item.markdown.last() {
+				bottom = chatMarkdownBlockGap
+			} else if index == len(rows)-1 {
 				bottom = 24
 			} else if item.liveProcess && rows[index+1].liveProcess {
 				bottom = chatProcessGap
@@ -272,6 +287,11 @@ func (d *desktop) chatTimeline(ctx *n.Context, view *chatView, detailsWidth, com
 				view.markdownRow = 0
 			})
 		})
+		for _, state := range view.markdown {
+			if state.blockFrame == frame && len(state.mediaKeys) != 0 {
+				state.media.dropInterest(state, false)
+			}
+		}
 		first, last := view.timeline.Visible()
 		previousWindow := view.markdownWindow
 		view.markChatMarkdownViewport(first, last)
@@ -370,6 +390,10 @@ func (d *desktop) chatEarlierRow(ctx *n.Context, view *chatView, window *chatHis
 }
 
 func (d *desktop) chatMessage(ctx *n.Context, view *chatView, message c.ChatMessage, footer *chatResponseFooter, changes func()) {
+	d.chatMessagePart(ctx, view, message, footer, changes, nil)
+}
+
+func (d *desktop) chatMessagePart(ctx *n.Context, view *chatView, message c.ChatMessage, footer *chatResponseFooter, changes func(), block *chatTimelineMarkdownBlock) {
 	t, tr := d.theme, d.tr
 	t.Message(ctx.Key(message.ID), u.MessageOptions{From: u.MessageFrom(message.Role), Label: message.Role + " message"}, func(root n.Element, scope u.MessageContext) {
 		t.MessageContent(ctx, scope).Children(func() {
@@ -379,7 +403,10 @@ func (d *desktop) chatMessage(ctx *n.Context, view *chatView, message c.ChatMess
 				return
 			}
 			original := message
-			hasAssistantImage := d.chatAssistantImages(ctx, view, message)
+			hasAssistantImage := false
+			if block == nil || block.index == 0 {
+				hasAssistantImage = d.chatAssistantImages(ctx, view, message)
+			}
 			if message.Role == "user" {
 				body, names, wrapped := core.ChatUserContent(message.Content)
 				d.chatUserAttachments(ctx.Key("message-attachments"), view, message, names)
@@ -395,7 +422,7 @@ func (d *desktop) chatMessage(ctx *n.Context, view *chatView, message c.ChatMess
 						variant = u.BubbleSoft
 					}
 					t.MessageBubbleContent(ctx, scope, u.MessageBubbleOptions{Variant: variant}, func() {
-						body := func() { d.chatMarkdown(ctx, view, message) }
+						body := func() { d.chatMarkdownPart(ctx, view, message, block) }
 						if message.Role == "user" && (len(utf16.Encode([]rune(message.Content))) > 420 || strings.Count(message.Content, "\n") > 5) {
 							if view.bubbles == nil {
 								view.bubbles = map[string]*u.MessageBubbleState{}
@@ -412,11 +439,13 @@ func (d *desktop) chatMessage(ctx *n.Context, view *chatView, message c.ChatMess
 					})
 				})
 			}
-			changes()
-			if message.Role == "user" {
-				d.chatMessageFooter(ctx, view, root, original, message.CreatedAt)
-			} else if footer != nil {
-				d.chatMessageFooter(ctx, view, root, *footer.message, footer.completedAt)
+			if block == nil || block.last() {
+				changes()
+				if message.Role == "user" {
+					d.chatMessageFooter(ctx, view, root, original, message.CreatedAt)
+				} else if footer != nil {
+					d.chatMessageFooter(ctx, view, root, *footer.message, footer.completedAt)
+				}
 			}
 		})
 	})

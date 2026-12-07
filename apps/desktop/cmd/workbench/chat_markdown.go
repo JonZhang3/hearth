@@ -38,6 +38,8 @@ type chatMarkdownState struct {
 	disposed                 bool
 	media                    *chatMarkdownMedia
 	mediaFrame               uint64
+	blockFrame               time.Time
+	blockMounts              int
 	width                    float32
 	lastSeen                 time.Time
 	row                      int
@@ -48,6 +50,10 @@ type chatMarkdownState struct {
 }
 
 func (d *desktop) chatMarkdown(ctx *n.Context, view *chatView, message c.ChatMessage) {
+	d.chatMarkdownPart(ctx, view, message, nil)
+}
+
+func (d *desktop) chatMarkdownPart(ctx *n.Context, view *chatView, message c.ChatMessage, block *chatTimelineMarkdownBlock) {
 	cacheID := message.ID
 	frame := ctx.Now()
 	source := message.Content
@@ -74,17 +80,48 @@ func (d *desktop) chatMarkdown(ctx *n.Context, view *chatView, message c.ChatMes
 	if (state.parsed != state.wanted || !bytes.Equal(state.parsedDocument, state.document)) && !state.busy {
 		d.parseChatMarkdown(state)
 	}
-	surface := n.Column(ctx).FillWidth().Gap(14).OnUnmount(func() { view.unmountChatMarkdown(cacheID, state, frame) })
+	surface := n.Column(ctx).FillWidth().Gap(chatMarkdownBlockGap)
+	if block != nil {
+		surface.FontSize(d.theme.UIFontSize).FixedLineHeight(24).TextColor(d.theme.Tokens.Color("foreground"))
+	}
 	if view.markdownRow == 0 {
 		surface.Selectable()
 	}
-	state.width = surface.LayoutBounds().W
-	isReview := message.Role == "assistant" && strings.Contains(message.Content, reviewPrefix) && (view.snapshot.Thread.ProviderInstanceID != nil && *view.snapshot.Thread.ProviderInstanceID == "codex" || d.notificationProviderKind(view.snapshot.Thread) == "codex")
+	if width := surface.LayoutBounds().W; width > 0 {
+		state.width = width
+	}
+	isReview := block == nil && message.Role == "assistant" && strings.Contains(message.Content, reviewPrefix) && (view.snapshot.Thread.ProviderInstanceID != nil && *view.snapshot.Thread.ProviderInstanceID == "codex" || d.notificationProviderKind(view.snapshot.Thread) == "codex")
 	if ctx.Preferences().ReduceMotion {
 		state.fade = chatStreamFade{}
 	} else {
 		state.fade.observe(source, frame, state.streaming)
 	}
+	if block != nil {
+		owner := n.Local(surface, "markdown-block-owner", func() *chatMarkdownState { return nil })
+		if *owner != state {
+			if previous := *owner; previous != nil {
+				previous.blockMounts--
+			}
+			*owner = state
+			state.blockMounts++
+		}
+		surface.OnUnmount(func() {
+			state.blockMounts--
+			if state.blockMounts == 0 {
+				view.releaseChatMarkdown(cacheID, state)
+			}
+		})
+		surface.CopyData(state.copyMarkdownSelection).Children(func() {
+			if state.blockFrame != frame {
+				state.blockFrame = frame
+				state.resetMarkdownCopy()
+				state.mediaFrame++
+			}
+			d.renderTimelineMarkdownBlock(ctx, view, state, block)
+		})
+		return
+	}
+	surface.OnUnmount(func() { view.unmountChatMarkdown(cacheID, state, frame) })
 	surface.CopyData(state.copyMarkdownSelection).Children(func() {
 		state.resetMarkdownCopy()
 		state.mediaFrame++

@@ -165,6 +165,7 @@ func (v *chatView) returnToLatest() {
 	v.leaveChatHistory()
 	v.scroll.held, v.scroll.departed, v.scroll.inputPending, v.scroll.pointerDown = false, false, false, false
 	v.timeline.ScrollToEnd()
+	v.markdownWarmup = chatMarkdownWarmup{}
 }
 
 // noteTimelineInput records intent; the layout confirms whether the main list
@@ -206,6 +207,9 @@ func (v *chatView) noteTimelineInput(event n.InputEvent) int {
 		}
 	}
 	if direction != 0 {
+		if v.markdownWarmup.direction != direction {
+			v.markdownWarmup = chatMarkdownWarmup{}
+		}
 		v.cancelTimelinePosition()
 		v.reading.Navigate()
 		s.awaitTimelineMovement(direction, event.Time)
@@ -234,6 +238,15 @@ func (v *chatView) acceptTimelineMovement(ctx *n.Context, previous, current chat
 	// Compare positions against the same set of measured row heights.
 	// A row above the viewport may have resized without user movement.
 	movement := current.offset - (current.list.RowsHeight(0, previous.first) + previous.inset)
+	if movement < -.5 || movement > .5 {
+		direction := 1
+		if movement < 0 {
+			direction = -1
+		}
+		if !s.inputPending || direction == s.direction {
+			v.markdownWarmup.direction = direction
+		}
+	}
 	if movement < -.5 && (!s.inputPending || s.direction < 0) {
 		v.reading.Navigate()
 		s.held, s.departed, s.inputPending = true, true, false
