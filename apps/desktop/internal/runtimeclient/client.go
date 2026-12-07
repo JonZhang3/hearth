@@ -1,19 +1,20 @@
 package runtimeclient
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/JonZhang3/hearth/internal/contracts"
-	"github.com/JonZhang3/hearth/internal/mcphost"
-	"github.com/google/uuid"
 	"io"
 	"os"
 	"os/exec"
 	"sync"
 	"time"
+
+	"github.com/JonZhang3/hearth/apps/desktop/internal/jsonlines"
+	"github.com/JonZhang3/hearth/internal/contracts"
+	"github.com/JonZhang3/hearth/internal/mcphost"
+	"github.com/google/uuid"
 )
 
 type reply struct {
@@ -134,17 +135,23 @@ func start(executable string, host func(string, string) (string, error), browser
 }
 
 func (c *Client) read(output io.Reader) error {
-	s := bufio.NewScanner(output)
-	s.Buffer(make([]byte, 4096), contracts.MaxRPCFrameBytes)
-	for s.Scan() {
+	reader := jsonlines.NewReader(output, contracts.MaxRPCFrameBytes)
+	for {
+		frame, err := reader.ReadFrame()
+		if err == io.EOF {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
 		var response contracts.Response
-		if err := json.Unmarshal(s.Bytes(), &response); err != nil {
+		if err := json.Unmarshal(frame, &response); err != nil {
 			return err
 		}
 		if response.Kind == "event" {
-			// The original client ignores invalid/unknown event payloads and stale
+			// Ignore invalid or unknown event payloads and stale
 			// sequence numbers without breaking otherwise valid response correlation.
-			if event, err := contracts.ParseRuntimeEventEnvelope(s.Bytes()); err == nil {
+			if event, err := contracts.ParseRuntimeEventEnvelope(frame); err == nil {
 				c.enqueueEvent(event)
 			}
 			continue
@@ -160,7 +167,6 @@ func (c *Client) read(output io.Reader) error {
 			ch <- reply{response: response}
 		}
 	}
-	return s.Err()
 }
 
 func (c *Client) fail(err error) {

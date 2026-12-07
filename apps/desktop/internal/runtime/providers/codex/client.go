@@ -2,7 +2,6 @@
 package codex
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -15,6 +14,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/JonZhang3/hearth/apps/desktop/internal/jsonlines"
 )
 
 type RPCError struct {
@@ -149,14 +150,20 @@ func (c *Client) fail(err error) {
 	clear(c.serverRequests)
 }
 func (c *Client) read(input io.Reader) error {
-	scanner := bufio.NewScanner(input)
-	scanner.Buffer(make([]byte, 4096), 16*1024*1024)
-	for scanner.Scan() {
-		if len(scanner.Bytes()) == 0 {
+	reader := jsonlines.NewReader(input, 16*1024*1024)
+	for {
+		frame, err := reader.ReadFrame()
+		if err == io.EOF {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if len(frame) == 0 {
 			continue
 		}
 		var message Message
-		if err := json.Unmarshal(scanner.Bytes(), &message); err != nil {
+		if err := json.Unmarshal(frame, &message); err != nil {
 			return fmt.Errorf("invalid Codex frame: %w", err)
 		}
 		if message.Method != "" {
@@ -194,7 +201,6 @@ func (c *Client) read(input io.Reader) error {
 			ch <- answer{message: message}
 		}
 	}
-	return scanner.Err()
 }
 func validID(id json.RawMessage) bool {
 	if len(id) == 0 || string(id) == "null" {
