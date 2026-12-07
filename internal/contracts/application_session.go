@@ -10,7 +10,7 @@ type ApplicationSession struct {
 	UpdatedAt            string  `json:"updatedAt"`
 }
 
-// ParseApplicationSession applies the original application navigation schema.
+// ParseApplicationSession applies the application navigation schema.
 func ParseApplicationSession(data []byte) (*ApplicationSession, error) {
 	o := readSchemaObject(data)
 	s := &ApplicationSession{SchemaVersion: int(o.number("schemaVersion", 1, 1, true)), CurrentProjectID: o.nullableText("currentProjectId", 1, -1), CurrentWorktreeID: o.nullableText("currentWorktreeId", 1, -1), CurrentView: o.oneOf("currentView", "worktree", "standalone-chat"), StandaloneChatStatus: o.oneOf("standaloneChatStatus", "placeholder"), UpdatedAt: o.dateTime("updatedAt")}
