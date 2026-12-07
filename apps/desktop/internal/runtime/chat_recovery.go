@@ -59,12 +59,13 @@ func (service *ChatService) RecoverStartup() error {
 				}
 				err = service.storage.mutateChat(stored.ID, func(thread *c.ChatThread, write *chatWrite) error {
 					write.recovering = true
-					// A reservation cannot survive its process. Keep the source plan actionable.
-					var plan chatPlanExecution
-					if json.Unmarshal(thread.PlanExecution, &plan) == nil && plan.TargetThreadID == thread.ID {
-						thread.InteractionMode = "plan"
+					// Release abandoned reservations, including older ones that still have a pending decision.
+					if len(thread.PlanExecution) != 0 {
+						if len(thread.PendingPlanRequest) != 0 {
+							thread.InteractionMode = "default"
+						}
+						thread.PlanExecution, thread.PendingPlanRequest = nil, nil
 					}
-					thread.PlanExecution = nil
 					if thread.MessageQueue != nil && len(thread.MessageQueue.Items) > 0 {
 						thread.MessageQueue.Paused = true
 						thread.MessageQueue.Reason = "restarted"

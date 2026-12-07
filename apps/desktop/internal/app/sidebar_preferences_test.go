@@ -422,6 +422,13 @@ func TestChatNotificationsTrackBackgroundOwnershipAndRejectStaleDispatch(t *test
 	if !valid || current.Snapshot.Thread.Title != "updated title" {
 		t.Fatal("delayed notification used stale metadata")
 	}
+	event.Sequence = 6
+	event.Thread.ArchivedAt = &completed
+	event.Messages = []c.ChatMessage{{ID: "old-message"}}
+	tracker.UpdateTranscript(event)
+	if _, retained := tracker.snapshots[thread.ID]; retained {
+		t.Fatal("a late archived transcript restored content in the notification tracker")
+	}
 	tracker.ObserveSummary(summary, false, true)
 	if _, valid = tracker.Current(done); valid {
 		t.Fatal("inactive history retained dispatch authority")

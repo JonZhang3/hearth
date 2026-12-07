@@ -212,14 +212,16 @@ func (s *SQLiteStorage) settleChatPlanLocked(target *c.ChatThread, execution *ch
 		return nil
 	}
 	owner.PlanExecution = nil
+	// A confirmed decision is consumed even if its implementation stops or fails.
+	owner.PendingPlanRequest = nil
 	if success {
 		var implemented []json.RawMessage
 		_ = json.Unmarshal(owner.ImplementedPlans, &implemented)
 		item, _ := json.Marshal(map[string]string{"messageId": source.MessageID, "targetThreadId": target.ID, "targetMessageId": running.TargetMessageID})
 		owner.ImplementedPlans, _ = json.Marshal(append(implemented, item))
-		owner.PendingPlanRequest = nil
-	} else if owner == target {
-		owner.InteractionMode = "plan"
+	} else {
+		owner.InteractionMode = "default"
+		target.InteractionMode = "default"
 	}
 	if owner != target {
 		_, err = s.writeChatThreadLocked(owner, "plan.implementation-settled")

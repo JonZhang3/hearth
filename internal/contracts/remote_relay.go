@@ -5,6 +5,7 @@ import (
 )
 
 const RemoteRelayProtocolVersion = 1
+const RemoteChatDeltaCapability = "chat-delta"
 const RemoteProviderLoginTimeoutMS = 620000
 const RemoteRequestMaxTimeoutMS = RemoteProviderLoginTimeoutMS
 
@@ -34,6 +35,7 @@ func ParseRemoteRelayHello(data []byte) (*RemoteRelayHello, error) {
 type RemoteRelayControl struct {
 	Kind, Reason, ID, Incarnation string
 	Sequence                      float64
+	ChatDelta                     bool
 }
 
 func (v RemoteRelayControl) MarshalJSON() ([]byte, error) {
@@ -46,6 +48,9 @@ func (v RemoteRelayControl) MarshalJSON() ([]byte, error) {
 	case "relay.resume":
 		object["incarnation"] = v.Incarnation
 		object["sequence"] = v.Sequence
+		if v.ChatDelta {
+			object["chatDelta"] = true
+		}
 	case "relay.ack", "relay.gap":
 		object["sequence"] = v.Sequence
 	}
@@ -62,6 +67,9 @@ func ParseRemoteRelayControl(data []byte) (*RemoteRelayControl, error) {
 	case "relay.resume":
 		result.Incarnation = o.uuid("incarnation")
 		result.Sequence = o.number("sequence", 0, 9007199254740991, true)
+		if _, present := o.fields["chatDelta"]; present {
+			result.ChatDelta = o.boolean("chatDelta")
+		}
 	case "relay.ack", "relay.gap":
 		result.Sequence = o.number("sequence", 0, 9007199254740991, true)
 	case "relay.cancel":

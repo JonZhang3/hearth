@@ -13,17 +13,25 @@ import (
 // RemoteRelayServer owns admitted RPCs independently of attached SSH channels.
 // Disconnecting a channel does not cancel host mutations or their durable receipts.
 type RemoteRelayServer struct {
-	mu       sync.Mutex
-	hello    c.RemoteRelayHello
-	receipts *RemoteOperationStore
-	handle   func(context.Context, c.Request) (any, error)
-	active   int
-	requests sync.WaitGroup
-	draining bool
-	blockers func() ([]string, error)
-	stopped  chan struct{}
-	Events   *RuntimeEventBus
-	pumps    map[*int]func()
+	mu           sync.Mutex
+	hello        c.RemoteRelayHello
+	receipts     *RemoteOperationStore
+	handle       func(context.Context, c.Request) (any, error)
+	active       int
+	requests     sync.WaitGroup
+	draining     bool
+	blockers     func() ([]string, error)
+	stopped      chan struct{}
+	Events       *RuntimeEventBus
+	pumps        map[*int]func()
+	chatSnapshot func(string) (c.RuntimeEvent, error)
+}
+
+// EnableChatDeltas sets the snapshot fallback before the first attachment.
+// The Relay only sends patches on channels that opt in during replay setup.
+func (s *RemoteRelayServer) EnableChatDeltas(snapshot func(string) (c.RuntimeEvent, error)) {
+	s.chatSnapshot = snapshot
+	s.hello.Capabilities = append(s.hello.Capabilities, c.RemoteChatDeltaCapability)
 }
 
 func NewRemoteRelayServer(hello c.RemoteRelayHello, receipts *RemoteOperationStore, handle func(context.Context, c.Request) (any, error)) (*RemoteRelayServer, error) {
@@ -159,6 +167,7 @@ func (s *RemoteRelayServer) Serve(channel io.ReadWriteCloser) error {
 	}
 	var eventMu sync.Mutex
 	subscribed := false
+	chatDelta := false
 	sent := uint64(0)
 	outstanding := map[uint64]bool{}
 	pump := func() {
@@ -178,6 +187,23 @@ func (s *RemoteRelayServer) Serve(channel io.ReadWriteCloser) error {
 					_ = channel.Close()
 					return
 				}
+			}
+			if update := event.Event.ChatUpdated; update != nil && update.BaseSequence != nil && !chatDelta {
+				if s.chatSnapshot == nil {
+					_ = channel.Close()
+					return
+				}
+				snapshot, err := s.chatSnapshot(update.ThreadID)
+				if err != nil {
+					// The Chat may have been removed since this replay entry.
+					if err := send(c.RemoteRelayControl{Kind: "relay.gap", Sequence: float64(event.Sequence)}); err != nil {
+						_ = channel.Close()
+						return
+					}
+					sent = event.Sequence
+					continue
+				}
+				event.Event = snapshot
 			}
 			if err := send(event); err != nil {
 				_ = channel.Close()
@@ -239,6 +265,7 @@ func (s *RemoteRelayServer) Serve(channel io.ReadWriteCloser) error {
 				return errors.New("relay events already subscribed")
 			}
 			subscribed = true
+			chatDelta = control.ChatDelta && s.chatSnapshot != nil
 			if control.Incarnation == s.hello.Incarnation {
 				sent = uint64(control.Sequence)
 			}

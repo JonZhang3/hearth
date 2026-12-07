@@ -83,7 +83,7 @@ func (d *desktop) recoverWorktreeRuntime() {
 			}
 			for id, view := range d.chat.views {
 				view.invalidateSessionAccess()
-				d.loadChat(id, view)
+				d.resyncChat(id, view)
 			}
 			clear(d.sidebarChats.active)
 			clear(d.sidebarChats.activeSeq)

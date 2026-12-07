@@ -94,12 +94,28 @@ func (service *ChatService) publish(id string) (*c.ChatThreadSnapshot, error) {
 	if err != nil {
 		return nil, err
 	}
-	_, err = service.events.Publish(c.RuntimeEvent{Type: "chat.updated", ChatUpdated: &c.ChatUpdatedEvent{Type: "chat.updated", EventID: uuid.NewString(), CreatedAt: chatNow(), WorktreeID: snapshot.Thread.WorktreeID, ThreadID: id, Sequence: snapshot.SnapshotSequence, Thread: snapshot.Thread, Messages: snapshot.Messages, Activities: snapshot.Activities, Agents: snapshot.Agents, SideChats: snapshot.SideChats, PendingInteractions: snapshot.PendingInteractions, ActivePlan: snapshot.ActivePlan, Invalidate: true}})
+	_, err = service.events.Publish(chatSnapshotEvent(snapshot))
 	if err == nil {
 		service.publishAgentWatches(snapshot)
 		service.publishSideChatParent(snapshot.Thread)
 	}
 	return snapshot, err
+}
+
+func chatSnapshotEvent(snapshot *c.ChatThreadSnapshot) c.RuntimeEvent {
+	return c.RuntimeEvent{Type: "chat.updated", ChatUpdated: &c.ChatUpdatedEvent{Type: "chat.updated", EventID: uuid.NewString(), CreatedAt: chatNow(),
+		WorktreeID: snapshot.Thread.WorktreeID, ThreadID: snapshot.Thread.ID, Sequence: snapshot.SnapshotSequence, Thread: snapshot.Thread,
+		Messages: snapshot.Messages, Activities: snapshot.Activities, Agents: snapshot.Agents, SideChats: snapshot.SideChats,
+		PendingInteractions: snapshot.PendingInteractions, ActivePlan: snapshot.ActivePlan, Invalidate: true}}
+}
+
+// ReadChatSnapshotEvent supplies the existing replacement format to old Relay peers.
+func (service *ChatService) ReadChatSnapshotEvent(id string) (c.RuntimeEvent, error) {
+	snapshot, err := service.storage.ReadChatSnapshot(id, 25, nil)
+	if err != nil {
+		return c.RuntimeEvent{}, err
+	}
+	return chatSnapshotEvent(snapshot), nil
 }
 
 func (service *ChatService) CreateTab(input c.ChatTabCreateInput) (*c.ChatTabCreateResult, error) {
@@ -720,6 +736,7 @@ func (service *ChatService) Handle(ctx context.Context, request c.Request) (any,
 }
 
 type chatWrite struct {
+	streaming      bool
 	recovering     bool
 	Messages       []c.ChatMessage
 	Activities     []c.ChatActivity
@@ -731,6 +748,12 @@ type chatWrite struct {
 
 // mutateChat keeps event sequencing and all visible projections in one commit.
 func (s *SQLiteStorage) mutateChat(id string, mutate func(*c.ChatThread, *chatWrite) error) error {
+	return s.mutateChatWithDelta(id, mutate, nil)
+}
+
+// Populate the delta from the same transaction as the changed rows. The caller
+// may publish it only after this method returns successfully.
+func (s *SQLiteStorage) mutateChatWithDelta(id string, mutate func(*c.ChatThread, *chatWrite) error, delta *c.ChatUpdatedEvent) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.transaction(func() error {
@@ -742,6 +765,15 @@ func (s *SQLiteStorage) mutateChat(id string, mutate func(*c.ChatThread, *chatWr
 		write := &chatWrite{}
 		if err = mutate(thread, write); err != nil {
 			return err
+		}
+		streaming := delta != nil && write.streaming && thread.ArchivedAt == nil && thread.Status == "running"
+		if streaming {
+			var base int64
+			if err := s.conn.QueryRowContext(context.Background(), "SELECT COALESCE(MAX(sequence),0) FROM chat_events WHERE thread_id=?", id).Scan(&base); err != nil {
+				return err
+			}
+			delta.BaseSequence = &base
+			delta.Messages = write.Messages
 		}
 		if write.EvidenceTurnID != "" {
 			if err := s.replaceTurnEvidenceLocked(id, write.EvidenceTurnID, write.Evidence); err != nil {
@@ -774,6 +806,14 @@ func (s *SQLiteStorage) mutateChat(id string, mutate func(*c.ChatThread, *chatWr
 			if err != nil {
 				return err
 			}
+			if streaming {
+				// Decode the persisted representation, including externalized tool media.
+				var row c.ChatActivity
+				if err := json.Unmarshal(raw, &row); err != nil {
+					return err
+				}
+				delta.Activities = append(delta.Activities, row)
+			}
 			result, err := s.conn.ExecContext(context.Background(), `INSERT INTO chat_activities(activity_id,thread_id,snapshot_json,created_at,updated_at) VALUES(?,?,?,?,?) ON CONFLICT(activity_id) DO UPDATE SET snapshot_json=excluded.snapshot_json,updated_at=excluded.updated_at WHERE chat_activities.thread_id=excluded.thread_id`, activity.ID, id, string(raw), activity.CreatedAt, activity.UpdatedAt)
 			if err != nil {
 				return err
@@ -791,6 +831,13 @@ func (s *SQLiteStorage) mutateChat(id string, mutate func(*c.ChatThread, *chatWr
 		}
 		thread.UpdatedAt = chatNow()
 		sequence, err := s.writeChatThreadLocked(thread, "thread.updated")
+		if streaming && err == nil {
+			delta.Type, delta.EventID, delta.CreatedAt = "chat.updated", uuid.NewString(), thread.UpdatedAt
+			delta.ThreadID, delta.WorktreeID, delta.Sequence = id, thread.WorktreeID, sequence
+			// The delta only carries Thread fields that a streaming write can change.
+			delta.Thread = c.ChatThread{ID: id, WorktreeID: thread.WorktreeID, ParentThreadID: thread.ParentThreadID,
+				CreatedBy: thread.CreatedBy, Status: thread.Status, LatestTurn: thread.LatestTurn, Usage: thread.Usage, UpdatedAt: thread.UpdatedAt}
+		}
 		if err == nil && thread.IsSideChat() && thread.Status != "running" {
 			// The timeline no longer needs settled references. Queued and
 			// recoverable submissions still own their original cutoff.

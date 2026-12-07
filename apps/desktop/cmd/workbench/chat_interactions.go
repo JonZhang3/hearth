@@ -19,11 +19,9 @@ type chatAnswer struct {
 	Custom   string   `json:"custom,omitempty"`
 }
 type chatQuestionState struct {
-	Step      int                   `json:"step"`
-	Answers   map[string]chatAnswer `json:"answers"`
-	custom    map[string]*string
-	shownStep int
-	pageShown bool
+	Step    int                   `json:"step"`
+	Answers map[string]chatAnswer `json:"answers"`
+	custom  map[string]*string
 }
 type chatQuestion struct {
 	ID          string              `json:"id"`
@@ -196,7 +194,24 @@ func (d *desktop) chatInteraction(ctx *n.Context, view *chatView, activity *c.Ch
 			view.questions[activity.ID] = state
 		}
 		state.Step = max(0, min(state.Step, len(questions)-1))
-		q := questions[state.Step]
+		step := state.Step
+		q := questions[step]
+		// The title and answer area move together, while the card and pager stay put.
+		type questionMotion struct {
+			step   int
+			offset float32
+		}
+		motion := n.Local(panel, "question-motion", func() questionMotion { return questionMotion{step: step} })
+		if step != motion.step {
+			motion.offset = 12
+			if step < motion.step {
+				motion.offset = -motion.offset
+			}
+			motion.step = step
+			panel.Jump("question-progress", 0)
+		}
+		progress := panel.AnimateTo("question-progress", 1, t.Tokens.Animation("motion-slow", "easing-emphasized"))
+		x, opacity := motion.offset*(1-progress), .45+.55*progress
 		if until, ok := activity.Payload["expiresAt"].(float64); ok && interactive {
 			remains := time.UnixMilli(int64(until)).Sub(time.Now())
 			if remains <= 0 {
@@ -223,13 +238,15 @@ func (d *desktop) chatInteraction(ctx *n.Context, view *chatView, activity *c.Ch
 			d.saveQuestions(view, *activity, state, questions)
 		}
 		n.Row(ctx).FillWidth().AlignItems(n.Center).Gap(2).Children(func() {
-			n.Text(ctx, q.Question).Grow(1).MinWidth(0).Wrap().FontSize(t.UIFontSize).FontWeight(500)
-			if t.Button(ctx, u.ButtonOptions{Label: tr.ChatResponsePrevious(), Variant: u.ButtonGhost, Size: "icon-xs", Children: func() { n.Icon(ctx, icons.Get("ArrowLeft01Icon", false)).Size(14, 14) }, Disabled: busy || state.Step == 0}).Clicked() {
+			n.Column(ctx).Grow(1).MinWidth(0).Clip().Children(func() {
+				n.Text(ctx, q.Question).FillWidth().Wrap().FontSize(t.UIFontSize).FontWeight(500).Translate(x, 0).Opacity(opacity)
+			})
+			if t.Button(ctx, u.ButtonOptions{Label: tr.ChatResponsePrevious(), Variant: u.ButtonGhost, Size: "icon-xs", Children: func() { n.Icon(ctx, icons.Get("ArrowLeft01Icon", false)).Size(14, 14) }, Disabled: busy || step == 0}).Clicked() {
 				state.Step--
 				d.saveQuestions(view, *activity, state, questions)
 			}
-			n.Text(ctx, fmt.Sprintf("%d / %d", state.Step+1, len(questions))).FontSize(t.CaptionFontSize()).FontWeight(400).FontFeatures("tnum")
-			if t.Button(ctx, u.ButtonOptions{Label: tr.ChatResponseNext(), Variant: u.ButtonGhost, Size: "icon-xs", Children: func() { n.Icon(ctx, icons.Get("ArrowRight01Icon", false)).Size(14, 14) }, Disabled: busy || state.Step == len(questions)-1}).Clicked() {
+			n.Text(ctx, fmt.Sprintf("%d / %d", step+1, len(questions))).FontSize(t.CaptionFontSize()).FontWeight(400).FontFeatures("tnum")
+			if t.Button(ctx, u.ButtonOptions{Label: tr.ChatResponseNext(), Variant: u.ButtonGhost, Size: "icon-xs", Children: func() { n.Icon(ctx, icons.Get("ArrowRight01Icon", false)).Size(14, 14) }, Disabled: busy || step == len(questions)-1}).Clicked() {
 				state.Step++
 				d.saveQuestions(view, *activity, state, questions)
 			}
@@ -254,7 +271,7 @@ func (d *desktop) chatInteraction(ctx *n.Context, view *chatView, activity *c.Ch
 			explicit := q.Multiple || q.MultiSelect || len(q.Options) == 0 || strings.TrimSpace(answer.Custom) != ""
 			if explicit {
 				label := tr.ChatResponseConfirm()
-				if state.Step == len(questions)-1 {
+				if step == len(questions)-1 {
 					label = tr.ChatResponseSubmit()
 				}
 				if t.Button(ctx, u.ButtonOptions{Label: label, Size: "sm", Disabled: busy || q.Required && !q.ExactText && len(answer.Selected) == 0 && strings.TrimSpace(answer.Custom) == ""}).FontWeight(400).Clicked() {
@@ -262,26 +279,7 @@ func (d *desktop) chatInteraction(ctx *n.Context, view *chatView, activity *c.Ch
 				}
 			}
 		}
-		page := n.Column(ctx.Key("question-page")).FillWidth().Gap(6)
-		if !state.pageShown {
-			state.shownStep, state.pageShown = state.Step, true
-			page.Jump("x", 0)
-			page.Jump("opacity", 1)
-		} else if state.shownStep != state.Step {
-			direction := float32(4)
-			if state.Step < state.shownStep {
-				direction = -direction
-			}
-			page.Jump("x", direction)
-			page.Jump("opacity", 0)
-			state.shownStep = state.Step
-		}
-		timing := n.Animation{Duration: 150 * time.Millisecond, Ease: n.CubicBezier(.16, 1, .3, 1)}
-		if ctx.Preferences().ReduceMotion {
-			page.Jump("x", 0)
-			page.Jump("opacity", 1)
-		}
-		page.Translate(page.AnimateTo("x", 0, timing), 0).Opacity(page.AnimateTo("opacity", 1, timing))
+		page := n.Column(ctx.Key("question-page")).FillWidth().Gap(6).Translate(x, 0).Opacity(opacity)
 		page.Children(func() {
 			if q.Header != "" {
 				n.Text(ctx, q.Header).FillWidth().Wrap().FontSize(t.UIFontSize).FontWeight(400).TextColor(t.Tokens.Color("muted-foreground"))
@@ -323,7 +321,7 @@ func (d *desktop) chatInteraction(ctx *n.Context, view *chatView, activity *c.Ch
 								n.Text(ctx, fmt.Sprint(index+1)).FontSize(t.CaptionFontSize()).FontFeatures("tnum").TextColor(t.Tokens.Color("muted-foreground"))
 							}
 						})
-						n.Column(ctx).Grow(1).MinWidth(0).Children(func() {
+						n.Column(ctx).Grow(1).MinWidth(0).Gap(4).Children(func() {
 							n.Text(ctx, label).FillWidth().FontWeight(500)
 							if option.Description != "" {
 								n.Text(ctx, option.Description).FillWidth().TextColor(t.Tokens.Color("muted-foreground"))
@@ -410,7 +408,9 @@ func (d *desktop) chatInteraction(ctx *n.Context, view *chatView, activity *c.Ch
 
 			}
 		})
-
+		if state.Step != step {
+			ctx.Invalidate()
+		}
 	})
 }
 
@@ -496,26 +496,26 @@ func (d *desktop) chatQuestionHistory(ctx *n.Context, view *chatView, activity c
 			return
 		}
 		open := view.expanded[activity.ID]
-		if t.Button(ctx, u.ButtonOptions{Label: label, Variant: u.ButtonGhost, Size: "sm", Children: func() {
-			n.Row(ctx).Gap(6).AlignItems(n.Center).Children(func() {
-				n.Icon(ctx, icons.Get("HelpCircleIcon", false)).Size(16, 16)
-				n.Text(ctx, label).FontSize(t.UIFontSize).FontWeight(400)
-				icon := "ArrowRight01Icon"
-				if open {
-					icon = "ArrowDown01Icon"
-				}
-				n.Icon(ctx, icons.Get(icon, false)).Size(14, 14)
-			})
-		}}).Expanded(open).Clicked() {
+		if t.Button(ctx, u.ButtonOptions{Label: label, Variant: u.ButtonGhost, Size: "sm", Expanded: open, MutedForeground: true, Children: func() {
+			n.Icon(ctx, icons.Get("HelpCircleIcon", false)).Size(16, 16).Shrink(0).AccessHidden(true)
+			n.Text(ctx, label).MinWidth(0).SingleLine().FontSize(t.UIFontSize).FontWeight(400).FontFeatures("tnum")
+			d.sourceRowChevron(ctx, open, 14)
+		}}).AlignSelf(n.Start).MaxWidthPercent(100).PaddingX(8).Gap(6).Expanded(open).Clicked() {
 			view.expanded[activity.ID] = !open
+			ctx.Invalidate()
 		}
 		t.AgentDisclosure(ctx, disclosure, open, func() {
-			n.Column(ctx).FillWidth().Padding(8, 4, 0, 22).Gap(12).Children(func() {
+			muted := t.Tokens.Color("muted-foreground")
+			const answerIconSize, answerGap = 14, 8
+			n.Column(ctx).FillWidth().Padding(4, 8, 0, 8).Gap(14).Children(func() {
 				for _, q := range questions {
-					n.Column(ctx.Key(q.ID)).FillWidth().Gap(4).Children(func() {
-						n.Text(ctx, q.Question).FontSize(t.UIFontSize).FontWeight(500).FillWidth()
+					n.Column(ctx.Key(q.ID)).FillWidth().Gap(6).Children(func() {
+						n.Text(ctx, q.Question).FillWidth().Wrap().FontSize(t.UIFontSize).FontWeight(500)
+						status := func(text string) {
+							n.Text(ctx, text).FillWidth().PaddingStart(answerIconSize + answerGap).Wrap().FontSize(t.UIFontSize).TextColor(muted)
+						}
 						if q.IsSecret {
-							n.Text(ctx, tr.ChatResponsePrivateAnswer()).FontSize(t.UIFontSize).TextColor(t.Tokens.Color("muted-foreground"))
+							status(tr.ChatResponsePrivateAnswer())
 							return
 						}
 						values := answers[q.ID]
@@ -526,7 +526,8 @@ func (d *desktop) chatQuestionHistory(ctx *n.Context, view *chatView, activity c
 							values = []string{`""`}
 						}
 						if len(values) == 0 {
-							values = []string{tr.ChatResponseNoAnswerProvided()}
+							status(tr.ChatResponseNoAnswerProvided())
+							return
 						}
 						for _, value := range values {
 							title, description := value, ""
@@ -538,10 +539,15 @@ func (d *desktop) chatQuestionHistory(ctx *n.Context, view *chatView, activity c
 									}
 								}
 							}
-							n.Text(ctx, title).FontSize(t.UIFontSize).FillWidth()
-							if description != "" {
-								n.Text(ctx, description).FillWidth().FontSize(t.UIFontSize).TextColor(t.Tokens.Color("muted-foreground"))
-							}
+							n.Row(ctx).FillWidth().Gap(answerGap).AlignItems(n.Start).Children(func() {
+								n.Icon(ctx, icons.Get("Tick02Icon", false)).Size(answerIconSize, answerIconSize).Shrink(0).Margin(2, 0, 0, 0).AccessHidden(true).TextColor(muted)
+								n.Column(ctx).Grow(1).MinWidth(0).Gap(4).Children(func() {
+									n.Text(ctx, title).FillWidth().Wrap().FontSize(t.UIFontSize)
+									if description != "" {
+										n.Text(ctx, description).FillWidth().Wrap().FontSize(t.UIFontSize).TextColor(muted)
+									}
+								})
+							})
 						}
 					})
 				}

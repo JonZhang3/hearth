@@ -266,6 +266,7 @@ func run() (err error) {
 	if err != nil {
 		return err
 	}
+	server.EnableChatDeltas(chats.ReadChatSnapshotEvent)
 	navigation, err = r.NewHostAgentNavigation(chats, server.Events)
 	if err != nil {
 		return err

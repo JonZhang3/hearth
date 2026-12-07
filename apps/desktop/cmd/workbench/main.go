@@ -87,6 +87,7 @@ type desktop struct {
 	sidebarNavigating               bool
 	navigationID                    atomic.Uint64
 	navigationFallback              *app.ActivatedProjects
+	worktreeViewNavigations         map[string]int
 	navigationReadVersion           uint64
 	worktreePublicationVersion      uint64
 	worktreePublications            map[string]worktreePublication

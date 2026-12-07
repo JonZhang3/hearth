@@ -71,22 +71,34 @@ func (d *desktop) showChatLandingIn(worktree string) {
 		d.selectWorktree(worktree)
 		return
 	}
-	// The new-chat page lives in the Worktree's blank view; a Chat's view
-	// always presents that Chat.
-	if !session.IsBlankView() {
-		d.enqueueWorktreeOperation(worktree, func(ctx context.Context) (*c.WorktreeSession, error) {
+	current := d.newWorktreeNavigationIntent()
+	// An earlier Chat open can already be changing Runtime's view, even if
+	// the blank view is still on screen. Queue activation behind that write.
+	if !session.IsBlankView() || d.worktreeViewNavigations[worktree] != 0 {
+		d.enqueueWorktreeViewNavigation(worktree, func(ctx context.Context) (*c.WorktreeSession, error) {
+			if !current() {
+				return nil, nil
+			}
 			return d.client.ActivateWorktreeView(ctx, worktree, worktree)
 		}, func(err error) {
+			if !current() {
+				return
+			}
 			if err != nil {
 				d.reportWorktreeError(err, "userErrors.chat")
 				return
 			}
 			if current := d.presentedWorktreeSession(); current != nil && current.WorktreeID == worktree && current.IsBlankView() {
-				d.showChatLandingIn(worktree)
+				d.presentChatLanding(current)
 			}
 		})
 		return
 	}
+	d.presentChatLanding(session)
+}
+
+func (d *desktop) presentChatLanding(session *c.WorktreeSession) {
+	worktree := session.WorktreeID
 	if d.chat.landingShown == nil {
 		d.chat.landingShown = map[string]string{}
 	}

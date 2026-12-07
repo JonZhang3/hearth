@@ -268,7 +268,7 @@ func (d *desktop) chatToolRows(ctx *n.Context, view *chatView, activity c.ChatAc
 		}
 		label := toolText(p["title"], item["tool"], p["toolName"], activity.Title)
 		identity := chatToolIdentityFor(activity)
-		if identity.name != "" {
+		if identity.name != "" || identity.computerUse {
 			label = identity.label(tr)
 		}
 		if tool := activity.Tool; tool != nil {
@@ -849,6 +849,9 @@ func (d *desktop) chatToolCodeSection(ctx *n.Context, title, code, metadata, cop
 
 // The collapsed group describes the invocation, never its streaming output.
 func (d *desktop) runningToolHeader(a c.ChatActivity) (string, string) {
+	if tool := chatToolIdentityFor(a); tool.computerUse {
+		return tool.label(d.tr), chatToolIcon("tool")
+	}
 	item := chatToolPayload(a)
 	if paths, ok := viewedImagePaths(a, item); ok {
 		label := d.tr.ToolViewingImage()

@@ -276,7 +276,17 @@ func (s *ChatService) manage(ctx context.Context, input c.ChatManageInput, archi
 				return nil, err
 			}
 		}
-		return &c.ChatManageResult{Thread: thread, WorktreeSession: next}, nil
+		result := &c.ChatManageResult{Thread: thread, WorktreeSession: next}
+		if archive {
+			for _, group := range [][]c.ChatThread{members, sides} {
+				for _, closed := range group {
+					result.ClosedThreadIDs = append(result.ClosedThreadIDs, closed.ID)
+				}
+			}
+		} else if input.Action == "remove" {
+			result.ClosedThreadIDs = removed
+		}
+		return result, nil
 	}()
 	s.mu.Unlock()
 	s.sessions.drainNotifications()

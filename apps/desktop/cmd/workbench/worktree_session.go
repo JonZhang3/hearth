@@ -56,6 +56,22 @@ func (d *desktop) enqueueWorktreeOperation(worktree string, run func(context.Con
 	d.flushWorktreeWrites()
 }
 
+// A queued view change can already have reached Runtime while the old view is
+// still on screen. Later Chat selections must account for that pending change.
+func (d *desktop) enqueueWorktreeViewNavigation(worktree string, run func(context.Context) (*c.WorktreeSession, error), settled func(error)) {
+	if d.worktreeViewNavigations == nil {
+		d.worktreeViewNavigations = make(map[string]int)
+	}
+	d.worktreeViewNavigations[worktree]++
+	d.enqueueWorktreeOperation(worktree, run, func(err error) {
+		d.worktreeViewNavigations[worktree]--
+		if d.worktreeViewNavigations[worktree] == 0 {
+			delete(d.worktreeViewNavigations, worktree)
+		}
+		settled(err)
+	})
+}
+
 func (d *desktop) worktreeWritePending(worktree string) bool {
 	return d.worktreeInFlight[worktree] || slices.ContainsFunc(d.worktreeWrites, func(write worktreeWrite) bool {
 		return write.worktreeID == worktree

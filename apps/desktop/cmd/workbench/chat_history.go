@@ -259,7 +259,7 @@ func (d *desktop) loadEarlierChatPage(view *chatView, window *chatHistoryWindow)
 				history.activities = mergeChatHistory(result.Activities, history.activities, func(item c.ChatActivity) string { return item.ID })
 				history.page = result.Page
 				if anchor != "" {
-					rows := view.timelineProjection().rows
+					rows := view.timelineLayoutProjection().rows
 					if index := slices.IndexFunc(rows, func(row chatTurnRow) bool { return row.id == anchor }); index >= 0 {
 						top -= chatRowTopPadding(index)
 						if b, a := history.nextPage(snapshot); b != nil || a != nil {

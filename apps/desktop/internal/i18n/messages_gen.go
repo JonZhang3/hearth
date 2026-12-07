@@ -1576,6 +1576,9 @@ func (t Translator) ChatResponseCollapsePlan() string {
 func (t Translator) ChatResponseCompactionUnknown() string {
 	return catalog.Format(t.Locale, "chatResponse.compactionUnknown", map[string]any{})
 }
+func (t Translator) ChatResponseComputerUse() string {
+	return catalog.Format(t.Locale, "chatResponse.computerUse", map[string]any{})
+}
 func (t Translator) ChatResponseConfirm() string {
 	return catalog.Format(t.Locale, "chatResponse.confirm", map[string]any{})
 }
@@ -1716,6 +1719,9 @@ func (t Translator) ChatResponseRequestDeclined() string {
 }
 func (t Translator) ChatResponseRequestExpired() string {
 	return catalog.Format(t.Locale, "chatResponse.requestExpired", map[string]any{})
+}
+func (t Translator) ChatResponseResetComputerUse() string {
+	return catalog.Format(t.Locale, "chatResponse.resetComputerUse", map[string]any{})
 }
 func (t Translator) ChatResponseResolved() string {
 	return catalog.Format(t.Locale, "chatResponse.resolved", map[string]any{})

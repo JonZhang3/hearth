@@ -185,7 +185,8 @@ func (service *ChatService) projectProviderTurn(execution *chatExecution, provid
 		}
 	}
 	terminal := false
-	err := service.storage.mutateChat(id, func(thread *c.ChatThread, write *chatWrite) error {
+	var delta c.ChatUpdatedEvent
+	err := service.storage.mutateChatWithDelta(id, func(thread *c.ChatThread, write *chatWrite) error {
 		if execution.actionQuestions {
 			if event.Method != "provider.question" && event.Method != "serverRequest/resolved" {
 				return errors.New("Unexpected Provider event during Composer action")
@@ -481,6 +482,9 @@ func (service *ChatService) projectProviderTurn(execution *chatExecution, provid
 				key += ":reasoning"
 			}
 			message := execution.messages[key]
+			// The first visible text can change navigation or add a row. Keep
+			// that transition on the snapshot path.
+			write.streaming = message != nil && strings.TrimSpace(message.Content) != ""
 			if message == nil {
 				stream := "assistant"
 				if strings.Contains(event.Method, "reasoning") {
@@ -537,6 +541,9 @@ func (service *ChatService) projectProviderTurn(execution *chatExecution, provid
 					key += ":reasoning"
 				}
 				message := execution.messages[key]
+				text, hasText := params.Item["text"].(string)
+				write.streaming = event.Method == "provider.content.snapshot" && message != nil &&
+					message.Status == "streaming" && strings.TrimSpace(message.Content) != "" && strings.TrimSpace(text) != ""
 				if message == nil {
 					message = &c.ChatMessage{ID: uuid.NewString(), ThreadID: id, TurnID: execution.logicalTurn, LogicalTurnID: execution.logicalTurn, ItemID: params.ItemID, BlockID: params.ItemID, Ordinal: thread.NextOrdinal, Role: "assistant", Source: "user", Stream: "assistant", Status: "streaming", CreatedAt: now}
 					if kind == "reasoning" {
@@ -546,7 +553,7 @@ func (service *ChatService) projectProviderTurn(execution *chatExecution, provid
 					thread.NextOrdinal++
 					thread.MessageCount++
 				}
-				if text, ok := params.Item["text"].(string); ok && event.Method != "item/started" {
+				if hasText && event.Method != "item/started" {
 					message.Content = text
 				}
 				if kind == "reasoning" && provider == "codex" && event.Method == "item/completed" {
@@ -731,6 +738,11 @@ func (service *ChatService) projectProviderTurn(execution *chatExecution, provid
 				return execution.recordEditedPaths(thread, write, files, now)
 			}
 		case "item/fileChange/patchUpdated", "item/commandExecution/terminalInteraction", "item/fileChange/outputDelta", "item/commandExecution/outputDelta":
+			if activity := execution.activities[params.ItemID]; activity != nil && event.Method != "item/fileChange/patchUpdated" {
+				kind, _ := activity.Payload["type"].(string)
+				write.streaming = activity.Kind == "tool" && activity.Status == "running" && (kind == "commandExecution" || kind == "fileChange") &&
+					(activity.Tool != nil || activity.Payload["toolName"] == nil)
+			}
 			if provider == "codex" && params.ItemID != "" && execution.activities[params.ItemID] == nil {
 				kind := "commandExecution"
 				if strings.HasPrefix(event.Method, "item/fileChange/") {
@@ -763,6 +775,7 @@ func (service *ChatService) projectProviderTurn(execution *chatExecution, provid
 				write.Activities = append(write.Activities, *activity)
 			}
 		case "thread/tokenUsage/updated":
+			write.streaming = true
 			var usage map[string]any
 			if err := json.Unmarshal(event.Params, &usage); err != nil {
 				return err
@@ -856,7 +869,7 @@ func (service *ChatService) projectProviderTurn(execution *chatExecution, provid
 			return nil
 		}
 		return nil
-	})
+	}, &delta)
 	if err != nil {
 		return err
 	}
@@ -866,7 +879,14 @@ func (service *ChatService) projectProviderTurn(execution *chatExecution, provid
 			service.navigationCompletions.Store(id, execution.logicalTurn)
 		}
 	}
-	if _, err = service.publish(id); err != nil {
+	if delta.BaseSequence != nil {
+		if _, err = service.events.Publish(c.RuntimeEvent{Type: delta.Type, ChatUpdated: &delta}); err != nil {
+			return err
+		}
+		// Managed watches read the child's committed transcript. Native agent
+		// metadata changes still arrive through their own snapshot events.
+		service.publishStreamingAgentWatches(delta.Thread, delta.Sequence)
+	} else if _, err = service.publish(id); err != nil {
 		return err
 	}
 	if terminal {

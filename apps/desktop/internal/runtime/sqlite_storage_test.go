@@ -1274,8 +1274,96 @@ func TestChatPlanReservationCannotOutliveRuntime(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.ActivePlan == nil || got.ActivePlan.ID != "plan" || len(got.Thread.PlanExecution) != 0 || got.Thread.InteractionMode != "plan" || got.Thread.Draft != "Keep this feedback" {
-		t.Fatalf("restart lost the actionable plan or independent draft: %+v", got.Thread)
+	if got.ActivePlan != nil || len(got.Thread.PlanExecution) != 0 || got.Thread.InteractionMode != "default" || got.Thread.Draft != "Keep this feedback" || len(got.Messages) != 1 || got.Messages[0].ID != "plan" {
+		t.Fatalf("restart must keep the plan in history and restore the ordinary Composer with its draft: %+v", got.Thread)
+	}
+}
+
+// Once an implementation is accepted, Composer must let the user continue from
+// that attempt without approving the same plan again or losing their draft.
+func TestChatPlanExecutionConsumesDecision(t *testing.T) {
+	t.Parallel()
+	for _, scenario := range []struct {
+		name, providerStatus, wantStatus string
+		newChat, stop                    bool
+	}{
+		{name: "user Stop", stop: true, wantStatus: "interrupted"},
+		{name: "provider failure", providerStatus: "failed", wantStatus: "failed"},
+		{name: "provider interruption in a new Chat", newChat: true, providerStatus: "interrupted", wantStatus: "interrupted"},
+		{name: "provider startup failure in a new Chat", newChat: true, wantStatus: "failed"},
+		{name: "success", providerStatus: "completed", wantStatus: "idle"},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			storage, _ := sqliteFixture(t)
+			seedSQLiteWorktrees(t, storage, "plan-worktree")
+			sessions, err := NewSessionSnapshotStore(storage, func(err error) { t.Error(err) })
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = sessions.Close() }()
+			bus, _ := NewRuntimeEventBus("plan-execution")
+			service := NewChatService(storage, sessions, bus, nil, NewWorktreeResources())
+			defer service.Close()
+			owner := "source"
+			seedSQLiteThread(t, storage, "plan-worktree", owner, map[string]any{"providerInstanceId": "codex", "interactionMode": "plan"})
+			target := owner
+			if scenario.newChat {
+				target = "target"
+				seedSQLiteThread(t, storage, "plan-worktree", target, map[string]any{"providerInstanceId": "codex", "interactionMode": "default"})
+			}
+			now := chatNow()
+			plan := chatPlanSource{ThreadID: owner, MessageID: "plan", RequestID: "decision"}
+			if err := storage.mutateChat(owner, func(thread *c.ChatThread, write *chatWrite) error {
+				thread.Draft = "Keep this feedback"
+				thread.PendingPlanRequest, _ = json.Marshal(c.ChatPlanRequest{ID: plan.RequestID, MessageID: plan.MessageID, TurnID: "planning"})
+				write.Messages = append(write.Messages, c.ChatMessage{ID: plan.MessageID, ThreadID: owner, LogicalTurnID: "planning", Role: "assistant", Status: "done", Stream: "assistant", ProposedPlan: true, Content: "Use the approved plan.", CreatedAt: now, UpdatedAt: now})
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			turn := "implementation"
+			document, _ := json.Marshal(map[string]chatPlanSource{"sourcePlan": plan})
+			execution := &chatExecution{logicalTurn: turn, input: c.ChatSendInput{ThreadID: target, MessageID: "attempt", Document: document}}
+			if err := storage.mutateChat(target, func(thread *c.ChatThread, _ *chatWrite) error {
+				if _, err := storage.reserveChatPlanLocked(thread, &plan, execution.input.MessageID); err != nil {
+					return err
+				}
+				thread.Status, thread.ActiveTurnID = "running", &turn
+				thread.LatestTurn = &c.ChatLatestTurn{TurnID: turn, State: "running", RequestedAt: now}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if scenario.stop {
+				execution.stoppedAt, execution.stopDone = time.Now(), make(chan struct{})
+				close(execution.stopDone)
+			}
+			if scenario.providerStatus == "" {
+				service.finishExecution(execution, target, errors.New("provider connection closed"))
+			} else {
+				params, _ := json.Marshal(map[string]any{"threadId": "native", "turn": map[string]string{"id": "native-turn", "status": scenario.providerStatus}})
+				if err := service.projectCodex(execution, "native", codex.Message{Method: "turn/completed", Params: params}); !errors.Is(err, errChatTurnComplete) {
+					t.Fatal(err)
+				}
+			}
+			got, err := storage.ReadChatSnapshot(owner, 25, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.ActivePlan != nil || len(got.Thread.PlanExecution) != 0 || got.Thread.InteractionMode != "default" || got.Thread.Draft != "Keep this feedback" || len(got.Messages) != 1 || got.Messages[0].ID != plan.MessageID {
+				t.Fatalf("source must return to the ordinary Composer and keep its draft and plan history: %+v", got)
+			}
+			if recorded := len(got.Thread.ImplementedPlans) != 0; recorded != (scenario.wantStatus == "idle") {
+				t.Fatalf("implementation history misrepresents the outcome: %s", got.Thread.ImplementedPlans)
+			}
+			got, err = storage.ReadChatSnapshot(target, 25, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Thread.Status != scenario.wantStatus || got.Thread.InteractionMode != "default" {
+				t.Fatalf("implementation Chat has wrong final status or mode: %+v", got.Thread)
+			}
+		})
 	}
 }
 
@@ -4839,6 +4927,9 @@ func TestSidebarChatArchiveKeepsDraftAndRemovalDoesNotLeaveTabs(t *testing.T) {
 	if view, err := storage.GetWorktreeSession(id); err != nil || view != nil {
 		t.Fatal("the archived Chat's view outlived it", view, err)
 	}
+	if !slices.Equal(archived.ClosedThreadIDs, []string{id}) {
+		t.Fatalf("archive must identify which Desktop transcript can be released: %v", archived.ClosedThreadIDs)
+	}
 	archiveList, err := service.Archived(ctx)
 	if err != nil || len(archiveList.Items) != 1 || archiveList.Items[0].Thread.ID != id {
 		t.Fatalf("archive must be recoverable: %+v, %v", archiveList.Items, err)
@@ -5045,8 +5136,9 @@ func TestSideChatsStayWithTheirParent(t *testing.T) {
 	if _, err = sessions.UpdateWorktree(other); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := service.Manage(ctx, c.ChatManageInput{ThreadID: "side-1", Action: "archive"}); err != nil {
-		t.Fatal(err)
+	archived, err := service.Manage(ctx, c.ChatManageInput{ThreadID: "side-1", Action: "archive"})
+	if err != nil || !slices.Equal(archived.ClosedThreadIDs, []string{"side-1"}) {
+		t.Fatalf("archiving a side Chat must release only its own Desktop transcript: %+v, %v", archived, err)
 	}
 	parentView, err = sessions.ActivateView("owner", parentView.ViewID)
 	if err != nil {
@@ -5070,6 +5162,11 @@ func TestSideChatsStayWithTheirParent(t *testing.T) {
 	}
 	if _, err := service.Manage(ctx, c.ChatManageInput{ThreadID: "side-1", Action: "restore"}); err != nil {
 		t.Fatal(err)
+	}
+	archived, err = service.Manage(ctx, c.ChatManageInput{ThreadID: parentID, Action: "archive"})
+	if err != nil || len(archived.ClosedThreadIDs) != 3 || !slices.Contains(archived.ClosedThreadIDs, parentID) ||
+		!slices.Contains(archived.ClosedThreadIDs, "side-1") || !slices.Contains(archived.ClosedThreadIDs, "side-2") {
+		t.Fatalf("archiving a parent must release its side Chat transcripts: %+v, %v", archived, err)
 	}
 	if _, err := service.Manage(ctx, c.ChatManageInput{ThreadID: parentID, Action: "remove"}); err != nil {
 		t.Fatal(err)
@@ -6247,6 +6344,89 @@ func TestNotebookTimeoutRetainsBothStreamsAndTruncation(t *testing.T) {
 	}
 	if !result.TimedOut || result.ExitCode == 0 || !strings.HasSuffix(result.Stdout, "[output truncated]\n") || strings.TrimSpace(result.Stderr) != "before timeout" {
 		t.Fatalf("timeout lost the captured output: timedOut=%t exit=%d stdout bytes=%d stderr=%q", result.TimedOut, result.ExitCode, len(result.Stdout), result.Stderr)
+	}
+}
+
+func TestChatStreamingDeltasMatchCommittedSnapshot(t *testing.T) {
+	storage, _ := sqliteFixture(t)
+	seedSQLiteWorktrees(t, storage, "work")
+	seedSQLiteThread(t, storage, "work", "stream", map[string]any{
+		"latestTurn": c.ChatLatestTurn{TurnID: "turn", State: "running"}, "status": "running", "nextOrdinal": 2,
+	})
+	if err := storage.mutateChat("stream", func(_ *c.ChatThread, write *chatWrite) error {
+		write.Messages = append(write.Messages, c.ChatMessage{ID: "earlier", ThreadID: "stream", TurnID: "earlier-turn",
+			Role: "user", Source: "user", Status: "done", Content: "earlier prompt", Ordinal: 1, CreatedAt: chatNow()})
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	bus, err := NewRuntimeEventBus("stream-test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer bus.Close()
+	service := &ChatService{storage: storage, events: bus}
+	execution := &chatExecution{logicalTurn: "turn", input: c.ChatSendInput{ThreadID: "stream"}}
+	var updates []*c.ChatUpdatedEvent
+	defer bus.On(func(event c.RuntimeEventEnvelope) {
+		if event.Event.ChatUpdated != nil {
+			updates = append(updates, event.Event.ChatUpdated)
+		}
+	})()
+	project := func(method, params string) {
+		t.Helper()
+		if err := service.projectProviderTurn(execution, "opencode", "stream", "session", codex.Message{
+			Method: method, Params: json.RawMessage(params),
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	project("item/agentMessage/delta", `{"threadId":"stream","itemId":"reply","delta":"first"}`)
+	project("item/started", `{"threadId":"stream","item":{"id":"tool","type":"commandExecution","command":"build"}}`)
+	base, err := storage.ReadChatSnapshot("stream", 25, nil)
+	if err != nil || len(updates) != 2 || updates[0].BaseSequence != nil || updates[1].BaseSequence != nil {
+		t.Fatalf("initial snapshot did not establish both visible rows: %+v, %v", base, err)
+	}
+	project("item/agentMessage/delta", `{"threadId":"stream","itemId":"reply","delta":" second"}`)
+	project("item/commandExecution/outputDelta", `{"threadId":"stream","itemId":"tool","delta":"build passed"}`)
+	project("thread/tokenUsage/updated", `{"threadId":"stream","tokenUsage":{"last":{"totalTokens":123}}}`)
+	if len(updates) != 5 || len(updates[2].Messages) != 1 || len(updates[2].Activities) != 0 ||
+		len(updates[3].Messages) != 0 || len(updates[3].Activities) != 1 || len(updates[4].Messages)+len(updates[4].Activities) != 0 {
+		t.Fatalf("ordinary streaming did not isolate the changed rows: %+v", updates)
+	}
+	if _, ok := c.ApplyChatDelta(base, updates[3]); ok {
+		t.Fatal("a missing delta was silently skipped")
+	}
+	projection := base
+	for _, event := range updates[2:] {
+		var ok bool
+		projection, ok = c.ApplyChatDelta(projection, event)
+		if !ok {
+			t.Fatalf("delta %d did not follow committed revision", event.Sequence)
+		}
+		if _, ok := c.ApplyChatDelta(projection, event); ok {
+			t.Fatal("replayed delta was accepted twice")
+		}
+	}
+	authoritative, err := storage.ReadChatSnapshot("stream", 25, nil)
+	if err != nil || !reflect.DeepEqual(projection, authoritative) {
+		t.Fatalf("delta projection does not match the recovery snapshot: %v", err)
+	}
+	if len(projection.Messages) != 2 || projection.Messages[0].Content != "earlier prompt" ||
+		base.Messages[1].Content != "first" || base.Activities[0].Detail != "" {
+		t.Fatal("streaming modified the snapshot held by a prior reader")
+	}
+	project("item/completed", `{"threadId":"stream","item":{"id":"reply","type":"agentMessage","text":"first second"}}`)
+	if last := updates[len(updates)-1]; last.BaseSequence != nil || len(last.Messages) != 2 || last.Messages[1].Status != "done" {
+		t.Fatal("completion did not publish a recoverable replacement")
+	}
+	count := len(updates)
+	sqliteExec(t, storage, `CREATE TRIGGER reject_live_write BEFORE UPDATE ON chat_threads BEGIN SELECT RAISE(ABORT,'test rollback'); END`)
+	err = service.projectProviderTurn(execution, "opencode", "stream", "session", codex.Message{
+		Method: "thread/tokenUsage/updated", Params: json.RawMessage(`{"threadId":"stream","tokenUsage":{"last":{"totalTokens":456}}}`),
+	})
+	if err == nil || len(updates) != count {
+		t.Fatal("a rolled-back streaming write reached the event bus")
 	}
 }
 

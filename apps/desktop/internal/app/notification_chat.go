@@ -28,14 +28,30 @@ func NewChatNotificationTracker() *ChatNotificationTracker {
 // UpdateTranscript retains content without deriving execution or completion
 // authority from a persisted transcript or the desktop's wall clock.
 func (t *ChatNotificationTracker) UpdateTranscript(event c.ChatUpdatedEvent) {
-	if event.ThreadID == "" || event.Thread.ID != event.ThreadID || event.WorktreeID != event.Thread.WorktreeID {
+	if event.ThreadID == "" || event.Thread.ID != event.ThreadID || event.WorktreeID != event.Thread.WorktreeID || event.Thread.IsSideChat() {
 		return
 	}
 	previous, ok := t.snapshots[event.ThreadID]
 	if ok && previous.SnapshotSequence > event.Sequence {
 		return
 	}
-	t.snapshots[event.ThreadID] = c.ChatThreadSnapshot{Thread: event.Thread, Messages: event.Messages, Activities: event.Activities, PendingInteractions: event.PendingInteractions, SnapshotSequence: event.Sequence}
+	if event.Thread.ArchivedAt != nil {
+		if current, ok := t.latest[event.ThreadID]; ok && current.Sequence > event.Sequence {
+			return
+		}
+		delete(t.latest, event.ThreadID)
+		delete(t.snapshots, event.ThreadID)
+		return
+	}
+	if event.BaseSequence != nil {
+		next, applied := c.ApplyChatDelta(&previous, &event)
+		if !ok || !applied {
+			return
+		}
+		t.snapshots[event.ThreadID] = *next
+	} else {
+		t.snapshots[event.ThreadID] = c.ChatThreadSnapshot{Thread: event.Thread, Messages: event.Messages, Activities: event.Activities, PendingInteractions: event.PendingInteractions, SnapshotSequence: event.Sequence}
+	}
 	if current, ok := t.latest[event.ThreadID]; ok {
 		current.Snapshot = t.snapshots[event.ThreadID]
 		t.latest[event.ThreadID] = current

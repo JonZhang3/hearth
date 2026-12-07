@@ -13,6 +13,8 @@ import (
 type chatTimelineGeometry struct {
 	list                         *n.ListState
 	count, first, last           int
+	anchorRow                    int
+	anchorID                     string
 	height, topPadding           float64
 	offset, inset, reservedSpace float64
 	ready                        bool
@@ -103,6 +105,7 @@ type chatTimelineScroll struct {
 	layoutHeader              int
 	layoutWidth               float32
 	geometry                  chatTimelineGeometry
+	movementBase              chatTimelineGeometry
 	reveal, jumpID            string
 	followAfterReveal         string
 	jumpFrom                  float64
@@ -113,6 +116,91 @@ type chatTimelineScroll struct {
 	inputAt                   time.Time
 	tailID, source, parsed    string
 	active, advancing         bool
+	planCollapse              *chatPlanCollapse
+}
+
+type chatPlanReadingPosition struct {
+	rowID     string
+	offset    float64
+	following bool
+}
+
+type chatPlanCollapse struct {
+	position chatPlanReadingPosition
+	from     float64
+	started  time.Time
+	motion   n.Animation
+}
+
+func (v *chatView) chatPlanReadingPosition() chatPlanReadingPosition {
+	s := &v.scroll
+	g := s.geometry
+	row := v.markdownRow - 1
+	if index := row - s.layoutHeader; g.ready && index >= 0 && index < len(s.layoutRows) && row >= g.first && row <= g.last {
+		return chatPlanReadingPosition{
+			rowID:     s.layoutRows[index].id,
+			offset:    g.offset - g.rowTop(row),
+			following: s.layoutWindow == nil && !s.held && !s.inputPending && (v.timeline.AtEnd() || g.contentGap() <= 1),
+		}
+	}
+	return chatPlanReadingPosition{}
+}
+
+// Closing gives the scroll range back to the real transcript. The manual
+// ListReading anchor used on opening can otherwise retain space past its end.
+func (v *chatView) settleChatPlan(ctx *n.Context, opened chatPlanReadingPosition, motion n.Animation) {
+	current := v.chatPlanReadingPosition()
+	if current.rowID == "" {
+		return
+	}
+	if opened.rowID != current.rowID {
+		opened = current
+	}
+	v.cancelTimelinePosition()
+	v.reading.Release()
+	v.scroll.held = !opened.following
+	if opened.following {
+		v.scroll.departed = false
+	}
+	if ctx.Preferences().ReduceMotion {
+		motion.Duration = 0
+	}
+	from := current.offset
+	if distance := opened.offset - from; distance > v.scroll.geometry.height || distance < -v.scroll.geometry.height {
+		from = opened.offset
+	}
+	v.scroll.planCollapse = &chatPlanCollapse{position: opened, from: from, started: ctx.Now(), motion: motion}
+	ctx.Invalidate()
+}
+
+func (v *chatView) updateChatPlanCollapse(ctx *n.Context, g chatTimelineGeometry, p *chatTimelineProjection) bool {
+	s := &v.scroll
+	c := s.planCollapse
+	if c == nil {
+		return false
+	}
+	index := slices.IndexFunc(p.rows, func(row chatTurnRow) bool { return row.id == c.position.rowID })
+	if index < 0 {
+		s.planCollapse = nil
+		return false
+	}
+	elapsed := ctx.Now().Sub(c.started)
+	if c.position.following {
+		v.timeline.ScrollToEnd()
+	} else if g.ready {
+		offset := c.position.offset
+		if elapsed < c.motion.Duration {
+			progress := c.motion.Ease(float32(elapsed) / float32(c.motion.Duration))
+			offset = c.from + (offset-c.from)*float64(progress)
+		}
+		// MyGo clamps against the row heights measured in this layout.
+		v.timeline.PreserveRowTop(index+p.historyRows, -offset)
+	}
+	if elapsed >= c.motion.Duration && g.ready {
+		s.planCollapse = nil
+	}
+	ctx.AnimationFrame()
+	return true
 }
 
 func (s *chatTimelineScroll) measure(ctx *n.Context, list *n.ListState, rows []chatTurnRow, header int, height, top, width float32, window *chatHistoryWindow, reservedSpace float64) chatTimelineGeometry {
@@ -127,9 +215,16 @@ func (s *chatTimelineScroll) measure(ctx *n.Context, list *n.ListState, rows []c
 		previous.height == g.height && previous.topPadding == g.topPadding
 	g.ready = laidOut && sameLayout && height > 0 && row >= 0 && row < count && list.RowMeasured(row)
 	if g.ready {
+		g.anchorRow = row
+		if row >= header {
+			g.anchorID = rows[row-header].id
+		}
 		g.offset = max(0, list.RowsHeight(0, row)+inset)
 	} else if count > 0 && height > 0 && !sameLayout {
 		ctx.AnimationFrame()
+	}
+	if s.layoutWindow != window {
+		s.movementBase = chatTimelineGeometry{}
 	}
 	s.layoutRows, s.layoutHeader, s.layoutWidth, s.layoutWindow = rows, header, width, window
 	s.geometry = g
@@ -144,10 +239,10 @@ func (v *chatView) beginSendScroll(id string) {
 
 // holdChatTitle gives a disclosure ownership of the viewport without turning
 // a click or the resulting reflow into an upward navigation.
-func (v *chatView) holdChatTitle(title n.Element) {
+func (v *chatView) holdChatTitle(anchor n.Element) {
 	v.cancelTimelinePosition()
 	v.scroll.held, v.scroll.inputPending = true, false
-	v.reading.Mark(title, true)
+	v.reading.Mark(anchor, true)
 }
 
 func (v *chatView) cancelTimelinePosition() {
@@ -157,6 +252,7 @@ func (v *chatView) cancelTimelinePosition() {
 
 func (v *chatView) cancelTimelineJump() {
 	v.scroll.reveal, v.scroll.jumpID = "", ""
+	v.scroll.planCollapse = nil
 	v.minimap.cancelQuestionJump()
 }
 
@@ -221,8 +317,14 @@ func (s *chatTimelineScroll) awaitTimelineMovement(direction int, at time.Time) 
 	s.inputPending, s.direction, s.inputAt = true, direction, at
 }
 
-func (v *chatView) acceptTimelineMovement(ctx *n.Context, previous, current chatTimelineGeometry) {
+func (v *chatView) acceptTimelineMovement(ctx *n.Context, current chatTimelineGeometry) {
 	s := &v.scroll
+	previous := s.movementBase
+	if current.ready {
+		// An insertion can invalidate geometry for one frame. Keep the last
+		// presented anchor so input applied in that frame is still observable.
+		s.movementBase = current
+	}
 	if s.inputPending {
 		// MyGo may lay out once before a wheel animation starts moving.
 		remaining := 300*time.Millisecond - ctx.Now().Sub(s.inputAt)
@@ -235,9 +337,21 @@ func (v *chatView) acceptTimelineMovement(ctx *n.Context, previous, current chat
 	if !previous.ready || !current.ready || !s.inputPending && !s.pointerDown {
 		return
 	}
-	// Compare positions against the same set of measured row heights.
-	// A row above the viewport may have resized without user movement.
-	movement := current.offset - (current.list.RowsHeight(0, previous.first) + previous.inset)
+	row := previous.anchorRow
+	if previous.anchorID == "" {
+		if row >= s.layoutHeader {
+			return
+		}
+	} else if index := row - s.layoutHeader; index < 0 || index >= len(s.layoutRows) || s.layoutRows[index].id != previous.anchorID {
+		index = slices.IndexFunc(s.layoutRows, func(item chatTurnRow) bool { return item.id == previous.anchorID })
+		if index < 0 {
+			return
+		}
+		row = index + s.layoutHeader
+	}
+	// Compare keyed positions using the current heights so inserts or reflow
+	// above the reader do not count as user movement.
+	movement := current.offset - (current.list.RowsHeight(0, row) + previous.inset)
 	if movement < -.5 || movement > .5 {
 		direction := 1
 		if movement < 0 {
@@ -273,6 +387,9 @@ func (v *chatView) updateTimelineFollow(ctx *n.Context, list n.Element, g chatTi
 	v.timeline.FollowAnimation = nil
 	v.timeline.FollowMaxStep = 0
 	v.reading.FollowTail = false
+	if v.updateChatPlanCollapse(ctx, g, p) {
+		return
+	}
 	if g.ready && s.jumpID != "" {
 		row := chatTimelineMessageRow(p, s.jumpID)
 		if row < 0 {
@@ -326,9 +443,10 @@ func (v *chatView) updateTimelineFollow(ctx *n.Context, list n.Element, g chatTi
 		}
 	}
 	var id, source, parsed string
-	parsePending := false
+	parsePending, processTail := false, false
 	if len(p.rows) > 0 {
 		tail := p.rows[len(p.rows)-1]
+		processTail = tail.kind == "tools" || tail.progress || tail.entry != nil && tail.entry.activity != nil
 		if tail.kind == "" && tail.entry != nil && tail.entry.message != nil && tail.entry.message.Role == "assistant" {
 			id, source = tail.entry.message.ID, tail.entry.message.Content
 			if state := v.markdown[id]; state != nil {
@@ -338,8 +456,15 @@ func (v *chatView) updateTimelineFollow(ctx *n.Context, list n.Element, g chatTi
 		}
 	}
 	active := v.sending || p.snapshot.Thread.Status == "running"
+	gap := g.contentGap()
 	switch {
-	case id == "" || source == "" || !follow:
+	case !follow:
+		s.advancing = false
+	case processTail && (active || s.active || s.advancing && (!g.ready || gap > 1)):
+		// Tool and status rows can also start or extend the current reply,
+		// including when the Runtime delivers them with assistant text.
+		s.advancing = true
+	case id == "" || source == "":
 		s.advancing = false
 	case (active || s.active || s.tailID == id && s.advancing) && (id != s.tailID || source != s.source || parsed != s.parsed):
 		s.advancing = true
@@ -349,7 +474,6 @@ func (v *chatView) updateTimelineFollow(ctx *n.Context, list n.Element, g chatTi
 	s.tailID, s.source, s.parsed, s.active = id, source, parsed, active
 	// Keep the reading anchor until completed layout shows real overflow.
 	// A parse update can arrive while the previous layout still has space.
-	gap := g.contentGap()
 	if !follow || s.pointerDown {
 		return
 	}

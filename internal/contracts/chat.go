@@ -406,9 +406,10 @@ type ChatDraftUpdateInput struct {
 	FailedComposerMessageIDs []string        `json:"failedComposerMessageIds,omitempty"`
 }
 
-// ChatUpdatedEvent uses the original complete replacement fields. Append-delta
-// optimization is deliberately unnecessary for correct sequence reconciliation.
+// ChatUpdatedEvent replaces the recent transcript unless BaseSequence is set.
+// A delta replaces changed rows in a snapshot at exactly BaseSequence.
 type ChatUpdatedEvent struct {
+	BaseSequence        *int64         `json:"baseSequence,omitempty"`
 	Agents              []ChatAgent    `json:"agents,omitempty"`
 	SideChats           []ChatSideChat `json:"sideChats,omitempty"`
 	Type                string         `json:"type"`
@@ -517,6 +518,8 @@ type ChatManageInput struct {
 type ChatManageResult struct {
 	Thread          ChatThread       `json:"thread"`
 	WorktreeSession *WorktreeSession `json:"worktreeSession"`
+	// ClosedThreadIDs includes versions and side Chats closed by archive or removal.
+	ClosedThreadIDs []string `json:"closedThreadIds,omitempty"`
 }
 
 // ParseChatManageInput accepts the Chat management actions a Relay serves for

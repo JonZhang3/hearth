@@ -154,6 +154,26 @@ func TestSidebarChatRemainsNavigableDuringArchive(t *testing.T) {
 	}
 }
 
+func TestCommittedArchiveReleasesClosedChatViewsAndKeepsUnsavedEdits(t *testing.T) {
+	d := &desktop{}
+	d.chat.views = map[string]*chatView{
+		"archived":  {snapshot: &c.ChatThreadSnapshot{Thread: c.ChatThread{ID: "archived"}}},
+		"version":   {snapshot: &c.ChatThreadSnapshot{Thread: c.ChatThread{ID: "version"}}},
+		"side-chat": {snapshot: &c.ChatThreadSnapshot{Thread: c.ChatThread{ID: "side-chat"}}},
+		"unsaved":   {messageEdit: messageEditState{writeDone: make(chan struct{})}},
+		"unrelated": {},
+	}
+	d.releaseDepartedChatViews([]string{"archived", "version", "side-chat", "unsaved"}, true)
+	for _, id := range []string{"archived", "version", "side-chat"} {
+		if d.chat.views[id] != nil {
+			t.Fatalf("archived Chat %s retained its loaded transcript", id)
+		}
+	}
+	if d.chat.views["unsaved"] == nil || d.chat.views["unrelated"] == nil {
+		t.Fatal("archive discarded an unsaved edit or an unrelated view")
+	}
+}
+
 // The Sidebar marks the Chat or Terminal session a view belongs to, so it
 // never points at another conversation while a file beside it is active.
 func TestSidebarSelectionFollowsTheViewOwner(t *testing.T) {
@@ -228,6 +248,44 @@ func TestSidebarChatSelectionSupersedesNavigationAndPinsPreview(t *testing.T) {
 		if !preview && (len(d.worktreeWrites) != 2 || d.worktreeTabSelection[session.WorktreeID] == nil) {
 			t.Fatal("existing pinned Chat did not select immediately and restore Worktree ownership")
 		}
+	}
+}
+
+func TestNewChatSupersedesPendingSidebarChatInSameWorktree(t *testing.T) {
+	session, err := core.CreateWorktreeSession("worktree")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := &desktop{
+		data:             &app.ActivatedProjects{Application: &c.ApplicationSession{CurrentWorktreeID: &session.WorktreeID}, Session: session},
+		worktreeInFlight: map[string]bool{session.WorktreeID: true},
+		sidebarState:     &c.SidebarState{},
+		theme:            u.NewTheme(false, nil),
+		tr:               i18n.Translator{Locale: "en"},
+	}
+	d.openSidebarChat(c.WorktreeAgentSummary{Kind: "chat", WorktreeID: session.WorktreeID, ThreadID: "other"})
+	if len(d.worktreeWrites) != 1 {
+		t.Fatal("sidebar selection did not queue the Chat view")
+	}
+	tester := n.NewTester(func(ctx *n.Context) {
+		d.theme.Apply(ctx)
+		d.sidebar(ctx)
+	}, 300, 320)
+	if err := tester.Click(d.tr.TabsNewChat()); err != nil {
+		t.Fatal(err)
+	}
+	if len(d.worktreeWrites) != 2 {
+		t.Fatal("New Chat was disabled or did not queue the blank view behind the pending open")
+	}
+	open, landing := d.worktreeWrites[0], d.worktreeWrites[1]
+	if saved, err := open.run(t.Context()); saved != nil || err != nil {
+		t.Fatalf("the superseded Chat open must leave the blank view alone: %v", err)
+	}
+	open.settled(nil)
+	// The blank-view activation has returned from Runtime.
+	landing.settled(nil)
+	if _, shown := d.chat.landingShown[session.WorktreeID]; !shown {
+		t.Fatal("New Chat did not present the blank view")
 	}
 }
 

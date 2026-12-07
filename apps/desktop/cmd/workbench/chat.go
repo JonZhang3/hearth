@@ -7,6 +7,7 @@ import (
 	"errors"
 	md "github.com/JonZhang3/hearth/apps/desktop/internal/markdown"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/shortcuts"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -89,8 +90,7 @@ type chatView struct {
 	worktreeID                 string
 	worktreeTitle              worktreeTitleState
 	planBusy                   bool
-	planExpanded               map[string]bool
-	planStreaming              map[string]bool
+	planDisclosures            map[string]*chatPlanDisclosure
 	taskOpen                   map[string]bool
 	messageEdit                messageEditState
 	attachmentPreview          chatAttachmentPreview
@@ -124,6 +124,7 @@ type chatView struct {
 	input                      string
 	loadFailed                 bool
 	loading, sending, saving   bool
+	resyncAfterLoad            bool
 	movingWorktree             bool
 	saveTimer                  *time.Timer
 	reloadTimer                *time.Timer // Throttles full reloads while a Turn streams.
@@ -154,73 +155,7 @@ type chatView struct {
 func (d *desktop) mountChat() {
 	d.chat.views = map[string]*chatView{}
 	d.loadChatCatalog()
-	d.chat.stop = d.client.Subscribe(func(envelope c.RuntimeEventEnvelope) {
-		if state := envelope.Event.McpChanged; state != nil {
-			mygo.RunOnMain(func() {
-				if d.applyChatMcpAuthorization(*state) && d.window != nil {
-					d.window.Invalidate()
-				}
-			})
-			return
-		}
-		switch envelope.Event.Type {
-		case "provider.skills.changed", "plugins.changed", "provider.changed":
-			mygo.RunOnMain(func() {
-				changed := false
-				for _, view := range d.chat.views {
-					if event := envelope.Event.ProviderChanged; event != nil && event.ProviderInstanceID != view.composerMenu.resourceKey.provider {
-						continue
-					}
-					view.composerMenu.invalidateResources()
-					if view.composerMenu.opened && view.composerMenu.trigger != '@' {
-						d.loadComposerSkills(view)
-						changed = true
-					}
-				}
-				if changed && d.window != nil {
-					d.window.Invalidate()
-				}
-			})
-		}
-		if event := envelope.Event.ChatAgentUpdated; event != nil {
-			mygo.RunOnMain(func() {
-				for _, p := range d.chat.agentPanes {
-					if p.subscription == event.SubscriptionID && p.tab.AgentID == event.AgentID && p.tab.ParentThreadID == event.ThreadID {
-						d.refreshAgentPane(p)
-					}
-				}
-			})
-			return
-		}
-		event := envelope.Event.ChatUpdated
-		if event == nil {
-			return
-		}
-		mygo.RunOnMain(func() {
-			// A child's change can change what its parent lists. The parent's
-			// own republish keeps its event sequence, so read it again.
-			if parent := event.Thread.ParentThreadID; (event.Thread.CreatedBy == "agent" || event.Thread.IsSideChat()) && parent != nil {
-				if view := d.chat.views[*parent]; view != nil {
-					d.reloadChat(*parent, view)
-				}
-			}
-			d.refreshSourceTurnDiffs(event)
-			view := d.chat.views[event.ThreadID]
-			if view == nil {
-				return
-			}
-			view.wantedSequence = max(view.wantedSequence, event.Sequence)
-			if !d.acceptChatUpdate(view, event) {
-				return
-			}
-			if d.window != nil {
-				d.window.Invalidate()
-			}
-			if event.Invalidate {
-				d.reloadChat(event.ThreadID, view)
-			}
-		})
-	})
+	d.chat.stop = d.subscribeWorkbenchEventBatches(isChatWindowEvent, d.applyChatEventBatch)
 }
 
 // acceptChatUpdate applies the committed Thread state before the view reloads.
@@ -228,6 +163,13 @@ func (d *desktop) mountChat() {
 func (d *desktop) acceptChatUpdate(view *chatView, event *c.ChatUpdatedEvent) bool {
 	if view.snapshot != nil && (view.snapshot.Thread.ID != event.Thread.ID || view.snapshot.SnapshotSequence > event.Sequence || event.Sequence > 0 && view.snapshot.SnapshotSequence == event.Sequence) {
 		return false
+	}
+	if event.BaseSequence != nil {
+		next, ok := c.ApplyChatDelta(view.snapshot, event)
+		if ok {
+			d.acceptChat(view, next)
+		}
+		return ok
 	}
 	next := c.ChatThreadSnapshot{}
 	if view.snapshot != nil {
@@ -277,7 +219,6 @@ func (d *desktop) acceptChat(view *chatView, snapshot *c.ChatThreadSnapshot) {
 			}
 		}
 	}
-	d.restorePlanSourceTab(view.snapshot, snapshot)
 	// A queued submission gets its own entrance only when it joins the transcript.
 	if previous := view.snapshot; previous != nil && previous.Thread.MessageQueue != nil && len(previous.Thread.MessageQueue.Items) != 0 {
 		var dispatched *c.ChatMessage
@@ -309,14 +250,13 @@ func (d *desktop) acceptChat(view *chatView, snapshot *c.ChatThreadSnapshot) {
 			}
 		}
 	}
-	view.sideChatOrder = sideChatOrder{}
+	if view.snapshot == nil || !reflect.DeepEqual(view.snapshot.SideChats, snapshot.SideChats) {
+		view.sideChatOrder = sideChatOrder{}
+	}
 	if previous := view.snapshot; previous != nil && !snapshot.Execution.TranscriptOnly() {
 		d.releaseUnusedAnnotationDrawings(previous.Thread, snapshot.Thread)
 	}
 	view.snapshot = snapshot
-	if view.minimap.window == nil {
-		view.projection = chatTimelineProjection{}
-	}
 	if len(view.questions) > 0 {
 		pending := snapshot.PendingInteractions
 		if pending == nil && snapshot.Thread.Status == "running" {
@@ -427,21 +367,39 @@ func (d *desktop) loadChat(id string, view *chatView) {
 			if d.chat.views[id] != view {
 				return
 			}
+			previous := view.snapshot
+			beforeSend, input := view.beforeSend, view.input
+			loadFailed := view.loadFailed
 			view.loading = false
 			view.loadFailed = err != nil
+			resync := view.resyncAfterLoad
+			view.resyncAfterLoad = false
 			if err != nil {
 				d.showChatError(err)
 			} else {
 				d.acceptChat(view, snapshot)
-				if snapshot.SnapshotSequence < view.wantedSequence {
+				if !resync && view.snapshot != nil && view.snapshot.SnapshotSequence < view.wantedSequence {
 					d.reloadChat(id, view)
 				}
 			}
-			if d.window != nil {
+			localChanged := loadFailed != view.loadFailed || beforeSend != view.beforeSend || input != view.input
+			if d.window != nil && (err != nil || d.chatUpdateNeedsFrame(id, previous, view.snapshot, localChanged)) {
 				d.window.Invalidate()
+			}
+			if resync {
+				d.loadChat(id, view)
 			}
 		})
 	}()
+}
+
+// A transport gap must reread even when a snapshot from before the gap is still in flight.
+func (d *desktop) resyncChat(id string, view *chatView) {
+	if view.loading {
+		view.resyncAfterLoad = true
+		return
+	}
+	d.loadChat(id, view)
 }
 
 // chatStreamingReloadInterval bounds full reloads during a running Turn. Each

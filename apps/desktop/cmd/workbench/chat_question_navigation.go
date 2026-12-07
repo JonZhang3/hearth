@@ -296,7 +296,7 @@ func (d *desktop) maybeLoadNewerChat(view *chatView, window *chatHistoryWindow, 
 	if direction <= 0 || window == nil || window.nextMessage == "" || window.newerFailed {
 		return
 	}
-	projection := view.timelineProjection()
+	projection := view.timelineLayoutProjection()
 	_, last := view.timeline.Visible()
 	if last >= projection.historyRows+len(projection.rows)-1 {
 		d.loadNewerChatPage(view, window)
@@ -308,7 +308,7 @@ func (view *chatView) positionChatQuestion(id string) bool {
 }
 
 func (view *chatView) navigateChatQuestion(id string, animate bool, now time.Time) bool {
-	projection := view.timelineProjection()
+	projection := view.timelineLayoutProjection()
 	row := chatTimelineMessageRow(projection, id)
 	if row < 0 {
 		return false

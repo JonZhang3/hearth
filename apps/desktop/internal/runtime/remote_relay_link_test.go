@@ -289,6 +289,61 @@ func TestRemoteServiceAuthenticationAndReplay(t *testing.T) {
 	}
 }
 
+func TestRelayChatReplayNegotiatesDeltaAndLegacySnapshot(t *testing.T) {
+	receipts, err := OpenRemoteOperationStore(filepath.Join(t.TempDir(), "receipts.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer receipts.Close()
+	server, err := NewRemoteRelayServer(relayTestHello(), receipts, func(context.Context, c.Request) (any, error) {
+		return nil, errors.New("unexpected remote request")
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	thread := c.ChatThread{ID: "chat", WorktreeID: "worktree", Status: "running"}
+	reply := c.ChatMessage{ID: "reply", ThreadID: thread.ID, Role: "assistant", Content: "full reply"}
+	server.EnableChatDeltas(func(id string) (c.RuntimeEvent, error) {
+		if id != thread.ID {
+			return c.RuntimeEvent{}, errors.New("wrong Chat")
+		}
+		return chatSnapshotEvent(&c.ChatThreadSnapshot{Thread: thread, SnapshotSequence: 9,
+			Messages: []c.ChatMessage{{ID: "prompt", ThreadID: thread.ID, Role: "user"}, reply}}), nil
+	})
+	base := int64(4)
+	if _, err := server.Events.Publish(c.RuntimeEvent{Type: "chat.updated", ChatUpdated: &c.ChatUpdatedEvent{
+		Type: "chat.updated", EventID: "delta", Thread: thread, ThreadID: thread.ID, WorktreeID: thread.WorktreeID,
+		BaseSequence: &base, Sequence: 9, Messages: []c.ChatMessage{reply},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, optedIn := range []bool{false, true} {
+		local, peer := net.Pipe()
+		done := make(chan error, 1)
+		go func() { done <- server.Serve(local) }()
+		hello, err := c.ParseRemoteRelayHello(relayTestRead(t, peer))
+		if err != nil || !slices.Contains(hello.Capabilities, c.RemoteChatDeltaCapability) {
+			peer.Close()
+			t.Fatalf("Chat delta negotiation unavailable: %+v, %v", hello, err)
+		}
+		relayTestWrite(t, peer, c.RemoteRelayControl{Kind: "relay.resume", Incarnation: hello.Incarnation, ChatDelta: optedIn})
+		event, err := c.ParseRuntimeEventEnvelope(relayTestRead(t, peer))
+		peer.Close()
+		<-done
+		if err != nil || event.Sequence != 1 || event.Event.ChatUpdated == nil {
+			t.Fatalf("reconnecting client lost its replay cursor: %+v, %v", event, err)
+		}
+		update := event.Event.ChatUpdated
+		wantRows := 2
+		if optedIn {
+			wantRows = 1
+		}
+		if (update.BaseSequence != nil) != optedIn || len(update.Messages) != wantRows {
+			t.Fatalf("replay delivered an incompatible transcript format: %+v", update)
+		}
+	}
+}
+
 // File mutations and byte grants belong to the authenticated Worktree host.
 // A reconnect receipt must not duplicate a copy, an owner cannot read another
 // owner's grant, and host failure must never expose a same-named desktop file.
@@ -786,6 +841,8 @@ while IFS= read -r line; do
 	printf '{"id":%s,"result":%s}\n' "$id" "$value"
 	case "$line" in
 		*'"method":"turn/start"'*)
+			printf '%s\n' '{"method":"item/agentMessage/delta","params":{"threadId":"codex-remote","turnId":"turn-1","itemId":"answer","delta":"Answer from"}}'
+			printf '%s\n' '{"method":"item/agentMessage/delta","params":{"threadId":"codex-remote","turnId":"turn-1","itemId":"answer","delta":" the host"}}'
 			printf '%s\n' '{"method":"item/completed","params":{"threadId":"codex-remote","turnId":"turn-1","item":{"id":"answer","type":"agentMessage","text":"Answer from the host"}}}'
 			printf '%s\n' '{"method":"turn/completed","params":{"threadId":"codex-remote","turn":{"id":"turn-1","status":"completed"}}}';;
 	esac
@@ -835,6 +892,7 @@ done
 		t.Fatal(err)
 	}
 	defer server.Events.Close()
+	server.EnableChatDeltas(hostChats.ReadChatSnapshotEvent)
 	hostEvents.On(func(envelope c.RuntimeEventEnvelope) {
 		if envelope.Event.ChatUpdated != nil {
 			_, _ = server.Events.Publish(envelope.Event)
@@ -953,16 +1011,22 @@ done
 	if hosted, err := hostStore.ReadChatSnapshot(thread, 1, nil); err != nil || hosted.Thread.WorktreeID != "worktree" {
 		t.Fatal("host did not adopt the Chat", err)
 	}
-	answered := false
+	answered, streamed := false, false
 	for !answered {
 		select {
 		case event := <-answers:
 			for _, message := range event.Messages {
-				answered = answered || event.ThreadID == thread && message.Role == "assistant" && strings.Contains(message.Content, "Answer from the host")
+				if event.ThreadID == thread && message.Role == "assistant" && message.Content == "Answer from the host" {
+					streamed = streamed || event.BaseSequence != nil
+					answered = answered || event.BaseSequence == nil && message.Status == "done"
+				}
 			}
 		case <-ctx.Done():
 			t.Fatal("the host's answer did not reach the desktop")
 		}
+	}
+	if !streamed {
+		t.Fatal("the negotiated SSH host did not deliver the live reply delta before completion")
 	}
 	wire, err := os.ReadFile(turnInput)
 	if err != nil {

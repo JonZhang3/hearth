@@ -45,12 +45,25 @@ func (s *ChatService) watchAgent(q chatAgentRequest, a c.ChatAgent, remove bool)
 }
 
 func (s *ChatService) publishAgentWatches(snapshot *c.ChatThreadSnapshot) {
+	s.publishChatWatches(snapshot, false)
+}
+
+func (s *ChatService) publishStreamingAgentWatches(thread c.ChatThread, sequence int64) {
+	if thread.CreatedBy == "agent" {
+		s.publishChatWatches(&c.ChatThreadSnapshot{Thread: thread, SnapshotSequence: sequence}, true)
+	}
+}
+
+func (s *ChatService) publishChatWatches(snapshot *c.ChatThreadSnapshot, managedOnly bool) {
 	s.watchMu.Lock()
 	var drain func()
 	now := time.Now()
 	for id, w := range s.watches {
 		if !w.expires.After(now) {
 			delete(s.watches, id)
+			continue
+		}
+		if managedOnly && w.agent.Kind != "managed" {
 			continue
 		}
 		source := w.agent.ParentThreadID

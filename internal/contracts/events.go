@@ -16,6 +16,7 @@ type RuntimeEvent struct {
 	GitChanged       *GitChangedEvent           `json:"-"`
 	AgentNavigation  *AgentNavigationEvent      `json:"-"`
 	ChatUpdated      *ChatUpdatedEvent          `json:"-"`
+	ChatResyncHost   string                     `json:"-"`
 	CloneProgress    *ProjectCloneProgressEvent `json:"-"`
 	Type             string                     `json:"type"`
 	SSH              *SSHConnectionEvent        `json:"-"`
@@ -73,6 +74,12 @@ func (e RuntimeEvent) MarshalJSON() ([]byte, error) {
 			return nil, fmt.Errorf("Chat event payload/type mismatch")
 		}
 		return json.Marshal(e.ChatUpdated)
+	}
+	if e.Type == "chat.resync" {
+		return json.Marshal(struct {
+			Type string `json:"type"`
+			Host string `json:"connectionProfileId"`
+		}{e.Type, e.ChatResyncHost})
 	}
 	if e.Type == "project.clone.progress" {
 		if e.CloneProgress == nil || e.CloneProgress.Type != e.Type {
@@ -138,7 +145,25 @@ func ParseRuntimeEvent(data []byte) (RuntimeEvent, error) {
 		if value.ThreadID == "" || value.Thread.ID != value.ThreadID || value.Thread.WorktreeID != value.WorktreeID || value.EventID == "" || value.Sequence < 0 {
 			o.fail("event", "invalid Chat event ownership")
 		}
+		if base := value.BaseSequence; base != nil {
+			if value.WorktreeID == "" || *base < 0 || *base >= value.Sequence || value.Invalidate || value.Thread.Status != "running" || value.Thread.ArchivedAt != nil ||
+				value.Agents != nil || value.SideChats != nil || value.PendingInteractions != nil || value.ActivePlan != nil {
+				o.fail("event", "invalid Chat delta")
+			}
+			for _, row := range value.Messages {
+				if row.ID == "" || row.ThreadID != value.ThreadID || row.Role != "assistant" {
+					o.fail("event", "invalid Chat delta message ownership")
+				}
+			}
+			for _, row := range value.Activities {
+				if row.ID == "" || row.ThreadID != value.ThreadID || row.Kind != "tool" {
+					o.fail("event", "invalid Chat delta activity ownership")
+				}
+			}
+		}
 		event.ChatUpdated = &value
+	} else if event.Type == "chat.resync" {
+		event.ChatResyncHost = o.text("connectionProfileId", 1, -1)
 	} else if event.Type == "project.clone.progress" {
 		progress, err := ParseProjectCloneProgressEvent(data)
 		o.accept("event", err)

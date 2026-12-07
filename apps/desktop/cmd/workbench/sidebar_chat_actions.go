@@ -9,6 +9,7 @@ import (
 	"github.com/JonZhang3/hearth/apps/desktop/internal/app"
 	u "github.com/JonZhang3/hearth/apps/desktop/internal/ui"
 	c "github.com/JonZhang3/hearth/internal/contracts"
+	"github.com/egoist/mygo"
 	n "github.com/egoist/mygo/ui"
 )
 
@@ -132,12 +133,17 @@ func (d *desktop) runSidebarChatActionThen(item c.WorktreeAgentSummary, action, 
 		s.saving = true
 	}
 	var keptActive bool
+	var closedThreads []string
 	var draft *app.ChatDraftOwner
 	if view := d.chat.views[item.ThreadID]; view != nil {
 		draft = view.draft
 	}
 	d.enqueueWorktreeOperation(item.WorktreeID, func(ctx context.Context) (*c.WorktreeSession, error) {
-		if draft != nil && action != "remove" {
+		if action == "archive" {
+			if err := d.flushChatTabDrafts(ctx, item.ThreadID); err != nil {
+				return nil, err
+			}
+		} else if draft != nil && action != "remove" {
 			if err := draft.Flush(ctx); err != nil {
 				return nil, err
 			}
@@ -147,6 +153,25 @@ func (d *desktop) runSidebarChatActionThen(item c.WorktreeAgentSummary, action, 
 			return nil, err
 		}
 		keptActive = requestAction == c.ChatMirrorArchive && result.Thread.ArchivedAt == nil
+		closedThreads = []string{item.ThreadID}
+		if len(result.ClosedThreadIDs) > 1 {
+			mygo.RunOnMain(func() {
+				// An SSH result can only release loaded views in its Worktree.
+				for _, id := range result.ClosedThreadIDs {
+					if view := d.chat.views[id]; id != item.ThreadID && view != nil && view.worktreeID == item.WorktreeID {
+						closedThreads = append(closedThreads, id)
+					}
+				}
+			})
+		}
+		if action == "archive" && !keptActive {
+			// Draft updates remain valid after archive. Finish any save the
+			// user started while the archive RPC was in flight. A failed
+			// save leaves its draft owner available for recovery.
+			for _, id := range closedThreads {
+				_ = d.flushChatTabDrafts(ctx, id)
+			}
+		}
 		return result.WorktreeSession, nil
 	}, func(err error) {
 		delete(s.changing, item.Key())
@@ -181,14 +206,7 @@ func (d *desktop) runSidebarChatActionThen(item c.WorktreeAgentSummary, action, 
 					h.items = slices.DeleteFunc(h.items, func(i c.WorktreeAgentSummary) bool { return i.Key() == item.Key() })
 				}
 				d.invalidateSidebarHistory(item.WorktreeID)
-				if action == "remove" {
-					if view := d.chat.views[item.ThreadID]; view != nil {
-						view.composerMenu.invalidateResources()
-					}
-					delete(d.chat.views, item.ThreadID)
-					delete(d.chat.mcpAuthRequired, chatMcpScope{threadID: item.ThreadID})
-					delete(d.chat.mcpAuthDismissed, item.ThreadID)
-				}
+				d.releaseDepartedChatViews(closedThreads, action == "archive")
 				if !d.sidebarNavigating && d.data.Session != nil && d.data.Session.WorktreeID == item.WorktreeID && d.worktreeTabSelection[item.WorktreeID] == nil {
 					d.projectMenu.focusProject = d.sidebarProjectID(item.WorktreeID)
 				}
@@ -198,6 +216,40 @@ func (d *desktop) runSidebarChatActionThen(item c.WorktreeAgentSummary, action, 
 			done(err)
 		}
 	})
+}
+
+func (d *desktop) releaseDepartedChatViews(closedThreads []string, archived bool) {
+	for _, id := range closedThreads {
+		if d.notifications.chats != nil {
+			d.notifications.chats.Remove("chat:" + id)
+		}
+		view := d.chat.views[id]
+		// Related versions and side Chats can still have a local save pending.
+		// Keep its owner available for recovery if the draft is not yet durable.
+		if archived && view != nil && (view.messageEdit.writeDone != nil || view.messageEdit.saveError != nil ||
+			view.draft != nil && view.draft.ViewSnapshot().Dirty) {
+			continue
+		}
+		d.releaseChatView(id)
+	}
+}
+
+func (d *desktop) releaseChatView(id string) {
+	if view := d.chat.views[id]; view != nil {
+		if view.saveTimer != nil {
+			view.saveTimer.Stop()
+			view.saveTimer = nil
+		}
+		if view.reloadTimer != nil {
+			view.reloadTimer.Stop()
+			view.reloadTimer = nil
+		}
+		view.composerMenu.invalidateResources()
+		view.clearChatMarkdown()
+	}
+	delete(d.chat.views, id)
+	delete(d.chat.mcpAuthRequired, chatMcpScope{threadID: id})
+	delete(d.chat.mcpAuthDismissed, id)
 }
 
 func (d *desktop) sidebarChatDialogs(ctx *n.Context) {

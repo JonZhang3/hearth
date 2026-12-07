@@ -6,6 +6,7 @@ import (
 	"fmt"
 	core "github.com/JonZhang3/hearth/internal/core"
 	"math"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -27,6 +28,7 @@ type chatTimelineProjection struct {
 	window      *chatHistoryWindow
 	historyPage *c.ChatPage
 	historyRows int
+	turns       map[string]*chatTimelineTurn
 }
 
 // Show a sent message as soon as the Runtime persists it, without waiting for
@@ -98,10 +100,23 @@ func (view *chatView) timelineProjection() *chatTimelineProjection {
 		}
 	}
 	stopping := view.stopping && (window == nil || live != nil)
-	if p.snapshot == snapshot && p.live == live && p.historyPage == history.page && p.window == window && p.stopping == stopping {
+	historyRows := 0
+	if window == nil {
+		if before, activity := history.nextPage(snapshot); before != nil || activity != nil {
+			historyRows = 1
+		}
+	}
+	if p.historyPage == history.page && p.window == window && p.stopping == stopping && p.historyRows == historyRows &&
+		sameChatTimelineInputs(p.snapshot, snapshot) && sameChatTimelineInputs(p.live, live) {
+		p.snapshot, p.live = snapshot, live
 		return p
 	}
-	*p = chatTimelineProjection{snapshot: snapshot, live: live, historyPage: history.page, window: window, stopping: stopping}
+	var turns map[string]*chatTimelineTurn
+	if p.window == window && p.snapshot != nil && snapshot != nil &&
+		p.snapshot.Thread.ID == snapshot.Thread.ID && bytes.Equal(p.snapshot.Thread.Branch, snapshot.Thread.Branch) {
+		turns = p.turns
+	}
+	*p = chatTimelineProjection{snapshot: snapshot, live: live, historyPage: history.page, window: window, stopping: stopping, historyRows: historyRows}
 	transcript := history.transcript(snapshot)
 	if window != nil {
 		if live != nil {
@@ -110,15 +125,31 @@ func (view *chatView) timelineProjection() *chatTimelineProjection {
 		transcript = scopeChatHistoryTranscript(transcript, live)
 		stopping = stopping && transcript.Thread.Status == "running"
 	}
+	if p.projectTurns(transcript, stopping, turns) {
+		return p
+	}
 	entries := chatTimelineEntries(transcript)
 	p.footers = chatResponseFooters(transcript, entries)
 	p.rows = projectChatTurnRows(transcript, entries, stopping)
-	if window == nil {
-		if before, activity := history.nextPage(snapshot); before != nil || activity != nil {
-			p.historyRows = 1
-		}
-	}
 	return p
+}
+
+// Compare the inputs to grouping, response footers and historical scoping.
+// The rest of the snapshot belongs to the Composer or other Chat surfaces.
+func sameChatTimelineInputs(before, after *c.ChatThreadSnapshot) bool {
+	if before == after {
+		return true
+	}
+	if before == nil || after == nil || !sameChatTranscript(before, after) {
+		return false
+	}
+	left, right := before.Thread, after.Thread
+	return before.Execution == after.Execution && left.ID == right.ID && left.Status == right.Status &&
+		reflect.DeepEqual(left.ActiveTurnID, right.ActiveTurnID) && reflect.DeepEqual(left.LatestTurn, right.LatestTurn) &&
+		bytes.Equal(left.AgentTurn, right.AgentTurn) && bytes.Equal(left.Branch, right.Branch) &&
+		slices.Equal(left.HistoryExcludedMessageKeys, right.HistoryExcludedMessageKeys) &&
+		slices.Equal(left.FailedComposerMessageIDs, right.FailedComposerMessageIDs) &&
+		reflect.DeepEqual(left.ComposerSubmissions, right.ComposerSubmissions)
 }
 
 const chatColumnMaxWidth = 768
@@ -196,6 +227,7 @@ func (d *desktop) chatTimeline(ctx *n.Context, view *chatView, detailsWidth, com
 			view.projection = chatTimelineProjection{}
 			view.scroll.layoutRows = nil
 			view.scroll.geometry = chatTimelineGeometry{}
+			view.scroll.movementBase = chatTimelineGeometry{}
 			view.scroll.pointerDown = false
 		}
 	}).Children(func() {
@@ -234,10 +266,9 @@ func (d *desktop) chatTimeline(ctx *n.Context, view *chatView, detailsWidth, com
 			return rows[i-historyRows].id
 		})
 		scroll := &view.scroll
-		previousGeometry := scroll.geometry
 		geometry := scroll.measure(ctx, &view.timeline, rows, historyRows, height, topPadding, bounds.W-detailsWidth, window, view.reading.EndSpace())
 		inputPending, direction := scroll.inputPending, scroll.direction
-		view.acceptTimelineMovement(ctx, previousGeometry, geometry)
+		view.acceptTimelineMovement(ctx, geometry)
 		if _, _, inside := list.PointerPosition(); !inside {
 			scroll.pointerDown = false
 		}
@@ -315,12 +346,11 @@ func (d *desktop) chatTimeline(ctx *n.Context, view *chatView, detailsWidth, com
 		if !geometry.ready || window == nil && (len(rows) == 0 || !scroll.departed || geometry.contentGap() < chatScrollButtonDistance) {
 			return
 		}
-		n.Box(ctx).Absolute().Bottom(composerHeight + 12).Left(0).Right(detailsWidth).Center().PassThrough().Children(func() {
+		n.Column(ctx.Key("timeline-actions")).Absolute().Bottom(composerHeight + 12).Left(0).Right(detailsWidth).AlignItems(n.Center).Gap(6).PassThrough().Children(func() {
 			if window != nil && window.nextMessage != "" && window.newerFailed && view.timeline.AtEnd() {
 				if t.Button(ctx, u.ButtonOptions{Label: tr.ChatTimelineLoadNewer(), Variant: u.ButtonGhost, Size: "sm"}).Clicked() {
 					d.loadNewerChatPage(view, window)
 				}
-				return
 			}
 			// While the agent responds, the button shows the Sidebar's working
 			// motion, telling a reader scrolled away that more is coming below.

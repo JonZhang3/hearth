@@ -13,6 +13,8 @@ type chatToolIdentity struct {
 	integration chatToolIntegration
 	name        string
 	browserStep string
+	computerUse bool
+	title       string
 }
 
 type chatToolIntegration struct {
@@ -51,6 +53,21 @@ func chatToolIdentityFor(a c.ChatActivity) chatToolIdentity {
 			}
 		}
 	}
+	if integration == "cua_repl" {
+		// Computer-use steps belong to the surrounding work, not to an MCP group.
+		var title string
+		if name == "js" {
+			args := chatToolArguments(item, a.Payload)
+			title = strings.Join(strings.Fields(toolText(args["title"])), " ")
+			if strings.EqualFold(title, name) {
+				title = ""
+			}
+			if runes := []rune(title); len(runes) > 80 {
+				title = strings.TrimRightFunc(string(runes[:79]), unicode.IsSpace) + "…"
+			}
+		}
+		return chatToolIdentity{name: name, computerUse: true, title: title}
+	}
 	return chatToolIdentity{integration: chatToolIntegration{name: integration}, name: name}
 }
 
@@ -58,22 +75,34 @@ func (tool chatToolIdentity) label(tr i18n.Translator) string {
 	if tool.browserStep != "" {
 		return tr.ChatBrowserToolStep(tool.browserStep)
 	}
+	if tool.computerUse {
+		if tool.name == "js_reset" {
+			return tr.ChatResponseResetComputerUse()
+		}
+		return toolText(tool.title, tr.ChatResponseComputerUse())
+	}
 	return readableChatToolName(tool.name)
 }
 
-func chatBrowserToolStep(name string, item, payload map[string]any) string {
-	var input map[string]any
-	for _, value := range []any{item["arguments"], item["input"], payload["input"]} {
+func chatToolArguments(item, payload map[string]any) map[string]any {
+	for _, value := range []any{item["arguments"], item["input"], payload["arguments"], payload["input"]} {
 		switch argument := value.(type) {
 		case map[string]any:
-			input = argument
+			if argument != nil {
+				return argument
+			}
 		case string:
-			_ = json.Unmarshal([]byte(argument), &input)
-		}
-		if input != nil {
-			break
+			var input map[string]any
+			if json.Unmarshal([]byte(argument), &input) == nil && input != nil {
+				return input
+			}
 		}
 	}
+	return nil
+}
+
+func chatBrowserToolStep(name string, item, payload map[string]any) string {
+	input := chatToolArguments(item, payload)
 	action := toolText(input["action"])
 	switch name {
 	case "browser_tabs":

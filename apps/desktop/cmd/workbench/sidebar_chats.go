@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -131,53 +132,20 @@ func (d *desktop) mountSidebarChats() func() {
 	ctx, cancel := context.WithCancel(context.Background())
 	s.lifetime = ctx
 	s.receipts = map[string]string{}
-	unsubscribe := d.client.Subscribe(func(envelope c.RuntimeEventEnvelope) {
-		event := envelope.Event.AgentNavigation
-		if event == nil {
-			return
-		}
-		mygo.RunOnMain(func() {
-			if ctx.Err() != nil {
-				return
-			}
-			for _, change := range event.Changes {
-				worktree := change.WorktreeID
-				switch change.Operation {
-				case "upsert":
-					key := change.Summary.Key()
-					if envelope.Sequence >= s.activeSeq[key] {
-						s.activeSeq[key] = envelope.Sequence
-						if *change.Active {
-							s.active[key] = *change.Summary
-						} else {
-							delete(s.active, key)
-						}
-					}
-					worktree = change.Summary.WorktreeID
-				case "remove":
-					s.activeSeq[change.Key] = envelope.Sequence
-					delete(s.active, change.Key)
-					delete(s.receipts, change.Key)
-					for _, history := range s.projects {
-						history.items = slices.DeleteFunc(history.items, func(item c.WorktreeAgentSummary) bool {
-							return item.Key() == change.Key
-						})
-					}
-				case "invalidate":
-					s.snapshotDirty = true
-					d.loadSidebarAgentSnapshot()
-					for key, item := range s.active {
-						if item.WorktreeID == worktree {
-							s.activeSeq[key] = envelope.Sequence
-						}
-					}
+	unsubscribe := d.subscribeWorkbenchEventBatches(func(envelope c.RuntimeEventEnvelope) bool {
+		return envelope.Event.AgentNavigation != nil
+	}, func(batch []c.RuntimeEventEnvelope) {
+		changed := false
+		for _, envelope := range batch {
+			for _, change := range envelope.Event.AgentNavigation.Changes {
+				if d.applySidebarAgentChange(envelope.Sequence, change) {
+					changed = true
 				}
-				d.invalidateSidebarHistory(worktree)
 			}
-			if d.window != nil {
-				d.window.Invalidate()
-			}
-		})
+		}
+		if changed && d.window != nil {
+			d.window.Invalidate()
+		}
 	})
 	d.loadSidebarAgentSnapshot()
 	return func() {
@@ -189,6 +157,61 @@ func (d *desktop) mountSidebarChats() func() {
 			}
 		}
 	}
+}
+
+func (d *desktop) applySidebarAgentChange(sequence uint64, change c.AgentNavigationChange) bool {
+	s := &d.sidebarChats
+	switch change.Operation {
+	case "upsert":
+		key := change.Summary.Key()
+		if sequence < s.activeSeq[key] {
+			return false
+		}
+		s.activeSeq[key] = sequence
+		if *change.Active {
+			previous, exists := s.active[key]
+			s.active[key] = *change.Summary
+			if exists && sameSidebarChatPresentation(previous, *change.Summary) {
+				return false
+			}
+		} else {
+			delete(s.active, key)
+		}
+		d.invalidateSidebarHistory(change.Summary.WorktreeID)
+	case "remove":
+		s.activeSeq[change.Key] = sequence
+		delete(s.active, change.Key)
+		delete(s.receipts, change.Key)
+		for _, history := range s.projects {
+			history.items = slices.DeleteFunc(history.items, func(item c.WorktreeAgentSummary) bool {
+				return item.Key() == change.Key
+			})
+		}
+		d.invalidateSidebarHistory(change.WorktreeID)
+	case "invalidate":
+		s.snapshotDirty = true
+		d.loadSidebarAgentSnapshot()
+		for key, item := range s.active {
+			if item.WorktreeID == change.WorktreeID {
+				s.activeSeq[key] = sequence
+			}
+		}
+		d.invalidateSidebarHistory(change.WorktreeID)
+	default:
+		return false
+	}
+	return true
+}
+
+// The Chat row uses SortAt and LastResponseAt for its position and age.
+// Keep the latest revision for merging history even when the row looks the same.
+func sameSidebarChatPresentation(before, after c.WorktreeAgentSummary) bool {
+	if before.Kind != "chat" || after.Kind != "chat" {
+		return false
+	}
+	before.Sequence, after.Sequence = nil, nil
+	before.UpdatedAt, after.UpdatedAt = "", ""
+	return reflect.DeepEqual(before, after)
 }
 
 func (d *desktop) loadSidebarAgentSnapshot() {

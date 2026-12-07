@@ -216,7 +216,8 @@ func projectChatTurnRows(snapshot *c.ChatThreadSnapshot, entries []chatTimelineE
 		if entry.reasoning() && strings.TrimSpace(entry.message.Content) == "" {
 			continue
 		}
-		row := chatTurnRow{id: entry.key(), entry: entry, progress: progress, hookNotes: notes, toolLive: owned(*entry), hideThinking: toolRunning}
+		live := owned(*entry)
+		row := chatTurnRow{id: entry.key(), entry: entry, progress: progress, hookNotes: notes, toolLive: live, hideThinking: live && toolRunning}
 		if entry.tool() {
 			call := toolText(entry.activity.ToolCallID, entry.activity.ItemID)
 			if row.toolLive {
@@ -330,9 +331,11 @@ func projectChatTurnRows(snapshot *c.ChatThreadSnapshot, entries []chatTimelineE
 		if row.kind == "" && entry.message != nil && entry.message.ProposedPlan {
 			continue
 		}
+		// Settled tool results belong in the fold. Live work and user requests stay visible.
 		if row.kind == "tools" && (awaiting[""] || awaiting[turn] || slices.ContainsFunc(row.members, func(member chatTurnRow) bool {
 			a := member.entry.activity
-			return member.entry.message != nil && member.entry.message.Status == "streaming" || a != nil && (a.Status == "pending" || a.Status == "running" || a.Status == "streaming" || a.Status == "declined" || a.Status == "interrupted" || a.Status == "timedOut" || a.Status == "unknown")
+			return member.entry.message != nil && member.entry.message.Status == "streaming" ||
+				member.toolLive && a != nil && (a.Status == "pending" || a.Status == "running" || a.Status == "streaming")
 		})) {
 			continue
 		}
@@ -703,7 +706,7 @@ func (d *desktop) renderChatTurnRow(ctx *n.Context, view *chatView, row chatTurn
 				d.chatMessagePart(ctx, view, *entry.message, tail, changes, row.markdown)
 				return
 			}
-			if !d.chatPlanMessage(ctx, view, *entry.message) {
+			if !d.chatPlanMessage(ctx, view, *entry.message, tail) {
 				d.chatMessage(ctx, view, *entry.message, tail, changes)
 				return
 			}
@@ -716,7 +719,7 @@ func (d *desktop) renderChatTurnRow(ctx *n.Context, view *chatView, row chatTurn
 					if entry.activity.Kind == "plan" && len(chatTaskItems(*entry.activity)) > 0 {
 						d.chatTaskList(ctx, view, *entry.activity, false)
 					} else if a := entry.activity; a.Kind == "plan" && strings.TrimSpace(a.Detail) != "" {
-						d.chatPlanMessage(ctx, view, c.ChatMessage{ID: a.ID, ThreadID: a.ThreadID, Role: "assistant", Status: a.Status, ProposedPlan: true, Content: a.Detail})
+						d.chatPlanMessage(ctx, view, c.ChatMessage{ID: a.ID, ThreadID: a.ThreadID, Role: "assistant", Status: a.Status, ProposedPlan: true, Content: a.Detail}, nil)
 					} else {
 						d.chatActivity(ctx, view, *entry.activity, entry.sendFailed)
 					}
@@ -837,11 +840,8 @@ func (d *desktop) chatToolGroupSummary(members []chatTurnRow) (label, icon, outc
 			continue
 		}
 		activity := *member.entry.activity
-		if !member.toolLive && (activity.Status == "running" || activity.Status == "pending") {
-			activity.Status = "unknown"
-		}
 		switch activity.Status {
-		case "declined", "interrupted", "timedOut", "unknown":
+		case "declined", "interrupted", "timedOut":
 			outcomes[activity.Status]++
 		}
 		item := chatToolPayload(activity)
@@ -910,7 +910,7 @@ func (d *desktop) chatToolGroupSummary(members []chatTurnRow) (label, icon, outc
 	}) {
 		label, icon = tr.ChatResponseToolSummaryBrowse(), chatToolIcon("listFiles")
 	}
-	for _, outcome := range []struct{ state, label string }{{"unknown", tr.NotificationsStatusUnknown()}, {"timedOut", tr.ChatResponseTimedOut()}, {"declined", tr.NotificationsStatusDenied()}, {"interrupted", tr.ChatResponseInterrupted()}} {
+	for _, outcome := range []struct{ state, label string }{{"timedOut", tr.ChatResponseTimedOut()}, {"declined", tr.NotificationsStatusDenied()}, {"interrupted", tr.ChatResponseInterrupted()}} {
 		if n := outcomes[outcome.state]; n > 0 {
 			if outcomeLabel != "" {
 				outcomeLabel += " · "

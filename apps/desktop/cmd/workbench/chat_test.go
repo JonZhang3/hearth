@@ -19,6 +19,7 @@ import (
 	"github.com/yuin/goldmark/v2/ast"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -261,6 +262,184 @@ func TestChatCompletionSurvivesInflightRefresh(t *testing.T) {
 	}
 	if view.input != "next unsent draft" || !view.draft.Snapshot().Dirty {
 		t.Fatal("completion overwrote the next unsent draft")
+	}
+}
+
+func TestChatStreamGapKeepsLastCompleteSnapshotUntilRecovery(t *testing.T) {
+	thread := c.ChatThread{ID: "thread", WorktreeID: "work", Status: "running", DraftRevision: 1}
+	reply := c.ChatMessage{ID: "reply", ThreadID: thread.ID, Role: "assistant", Content: "first"}
+	view := &chatView{snapshot: &c.ChatThreadSnapshot{Thread: thread, SnapshotSequence: 10, Messages: []c.ChatMessage{reply}},
+		draft: app.NewChatDraftOwner(nil, thread), loading: true}
+	view.draft.Set("unsent draft", nil)
+	d := &desktop{}
+	d.chat.views = map[string]*chatView{thread.ID: view}
+
+	base := int64(11)
+	reply.Content = "first second third"
+	update := &c.ChatUpdatedEvent{BaseSequence: &base, ThreadID: thread.ID, WorktreeID: thread.WorktreeID, Thread: thread,
+		Sequence: 12, Messages: []c.ChatMessage{reply}}
+	d.applyChatWindowEvent(c.RuntimeEvent{ChatUpdated: update})
+	if view.wantedSequence != 12 || view.snapshot.SnapshotSequence != 10 || view.snapshot.Messages[0].Content != "first" {
+		t.Fatal("a delta with a missing predecessor replaced the known transcript")
+	}
+	d.resyncChat(thread.ID, view)
+	if !view.resyncAfterLoad {
+		t.Fatal("transport recovery was lost behind an in-flight snapshot")
+	}
+	d.acceptChat(view, &c.ChatThreadSnapshot{Thread: thread, SnapshotSequence: 12, Messages: []c.ChatMessage{reply}})
+	base = 12
+	update.Sequence = 13
+	update.Messages = []c.ChatMessage{reply}
+	update.Messages[0].Content += " fourth"
+	d.applyChatWindowEvent(c.RuntimeEvent{ChatUpdated: update})
+	if view.snapshot.SnapshotSequence != 13 || view.snapshot.Messages[0].Content != "first second third fourth" || view.input != "unsent draft" {
+		t.Fatal("recovery did not resume streaming or lost the unsent draft")
+	}
+}
+
+func TestSSHChatResyncOnlyReloadsViewsOnTheAffectedHost(t *testing.T) {
+	first, second, bindingA, bindingB := "host-a", "host-b", "a", "b"
+	d := &desktop{data: &app.ActivatedProjects{Projects: []c.ProjectWithWorktrees{{
+		HostBindings: &[]c.ProjectHostBinding{
+			{ID: bindingA, Host: c.ExecutionHost{Kind: "ssh", ConnectionProfileID: &first}},
+			{ID: bindingB, Host: c.ExecutionHost{Kind: "ssh", ConnectionProfileID: &second}},
+		},
+		Worktrees: []c.Worktree{{ID: "work-a", BindingID: &bindingA}, {ID: "work-b", BindingID: &bindingB}, {ID: "local"}},
+	}}}}
+	forA := &chatView{worktreeID: "work-a", loading: true}
+	forB := &chatView{worktreeID: "work-b", loading: true}
+	local := &chatView{worktreeID: "local", loading: true}
+	d.chat.views = map[string]*chatView{"chat-a": forA, "chat-b": forB, "local-chat": local}
+	d.applyChatWindowEvent(c.RuntimeEvent{Type: "chat.resync", ChatResyncHost: first})
+	if !forA.resyncAfterLoad || forB.resyncAfterLoad || local.resyncAfterLoad {
+		t.Fatal("an SSH replay gap did not isolate snapshot recovery to its own host")
+	}
+}
+
+func TestBackgroundChatReceivesStreamingUpdatesWithoutRefreshingTheSelectedTab(t *testing.T) {
+	activeTab := "file"
+	chat := &c.ChatTab{WorktreeTabBase: c.WorktreeTabBase{ID: "chat-tab"}, ThreadID: "chat", WorktreeID: "worktree"}
+	d := &desktop{data: &app.ActivatedProjects{Session: &c.WorktreeSession{
+		WorktreeID: "worktree", ActiveTabID: &activeTab, Tabs: []c.WorktreeTab{chat},
+		TabGroups: []c.WorktreeTabGroup{{TabIDs: []string{chat.ID, activeTab}}},
+	}}}
+	thread := c.ChatThread{ID: chat.ThreadID, WorktreeID: chat.WorktreeID, Title: "Chat", Status: "running"}
+	view := &chatView{snapshot: &c.ChatThreadSnapshot{Thread: thread, SnapshotSequence: 1}}
+	d.chat.views = map[string]*chatView{thread.ID: view}
+	update := func(sequence int64, content string) bool {
+		return d.applyChatWindowEvent(c.RuntimeEvent{ChatUpdated: &c.ChatUpdatedEvent{
+			Thread: thread, ThreadID: thread.ID, Sequence: sequence,
+			Messages: []c.ChatMessage{{ID: "reply", Role: "assistant", Content: content}},
+		}})
+	}
+	if update(2, "first") || view.snapshot.SnapshotSequence != 2 || view.snapshot.Messages[0].Content != "first" {
+		t.Fatal("background streaming refreshed the unrelated tab or lost the latest reply")
+	}
+	activeTab = chat.ID
+	if update(3, "first") || view.snapshot.SnapshotSequence != 3 {
+		t.Fatal("a sequence-only update refreshed the visible Chat or lost its committed sequence")
+	}
+	if !update(4, "first and second") {
+		t.Fatal("the selected Chat did not request a frame for changed reply text")
+	}
+}
+
+func TestChatTimelineReusesUnaffectedTurnsAndPreservesProjection(t *testing.T) {
+	active := "live"
+	view := &chatView{snapshot: &c.ChatThreadSnapshot{
+		Thread: c.ChatThread{ID: "chat", Status: "running", ActiveTurnID: &active,
+			LatestTurn: &c.ChatLatestTurn{TurnID: active, State: "running", RequestedAt: "2026-12-01T00:00:00Z"}},
+		Messages: []c.ChatMessage{
+			{ID: "old-q", TurnID: "old", Role: "user", Ordinal: 1, Content: "Old prompt"},
+			{ID: "old-a", TurnID: "old", Role: "assistant", Ordinal: 3, Status: "done", Content: "Old answer"},
+			{ID: "new-q", TurnID: active, Role: "user", Ordinal: 4, Content: "New prompt"},
+			{ID: "new-a", TurnID: active, Role: "assistant", Ordinal: 6, Status: "streaming", Content: "New answer"},
+		},
+		Activities: []c.ChatActivity{
+			{ID: "old-tool", TurnID: "old", Kind: "tool", Status: "done", Ordinal: 2},
+			{ID: "model", Kind: "status", EventType: c.ChatModelChanged, Status: "done", Ordinal: 4},
+			{ID: "new-tool", TurnID: active, Kind: "tool", Status: "running", Ordinal: 5},
+		},
+	}}
+	assertCanonical := func() *chatTimelineProjection {
+		t.Helper()
+		got := view.timelineProjection()
+		entries := chatTimelineEntries(view.snapshot)
+		if rows := projectChatTurnRows(view.snapshot, entries, false); !reflect.DeepEqual(got.rows, rows) {
+			t.Fatal("projecting a Turn independently changed the displayed rows")
+		}
+		if footers := chatResponseFooters(view.snapshot, entries); !reflect.DeepEqual(got.footers, footers) {
+			t.Fatal("projecting a Turn independently changed response footer ownership")
+		}
+		if markers := view.minimap.minimapMarkers(got, view.snapshot); !slices.Equal(markers, chatMinimapAnchors(got.rows, 0)) {
+			t.Fatal("incremental projection changed the question navigation anchors")
+		}
+		return got
+	}
+	initial := assertCanonical()
+	oldTurn, liveTurn := initial.turns["old"], initial.turns[active]
+	if oldTurn == nil || liveTurn == nil || len(oldTurn.rows) == 0 || len(liveTurn.rows) == 0 {
+		t.Fatal("the fixture did not exercise independent Turn projection")
+	}
+	grown := *view.snapshot
+	grown.Messages = slices.Clone(grown.Messages)
+	grown.Messages[3].Content += " grows"
+	view.snapshot = &grown
+	next := assertCanonical()
+	reusedOld, updatedLive := next.turns["old"], next.turns[active]
+	if reusedOld != oldTurn || updatedLive == nil || updatedLive == liveTurn {
+		t.Fatal("streaming failed to reuse the historical Turn or reproject the active Turn")
+	}
+	changedHistory := grown
+	changedHistory.Activities = slices.Clone(grown.Activities)
+	changedHistory.Activities[0].Detail = "The historical tool result changed."
+	view.snapshot = &changedHistory
+	next = assertCanonical()
+	newOld, reusedLive := next.turns["old"], next.turns[active]
+	if newOld == nil || newOld == reusedOld || reusedLive != updatedLive {
+		t.Fatal("a historical tool update affected the wrong Turn")
+	}
+	interleaved := changedHistory
+	interleaved.Activities = slices.Clone(interleaved.Activities)
+	interleaved.Activities = append(interleaved.Activities, c.ChatActivity{
+		ID: "late-old-tool", TurnID: "old", Kind: "tool", Status: "done", Ordinal: 7,
+	})
+	view.snapshot = &interleaved
+	assertCanonical()
+}
+
+func TestChatTimelineUsesLatestReplyAfterMetadataRefresh(t *testing.T) {
+	thread := c.ChatThread{ID: "chat", Status: "running"}
+	d := &desktop{}
+	view := &chatView{}
+	set := func(sequence int64, content string) {
+		d.acceptChat(view, &c.ChatThreadSnapshot{
+			Thread: thread, SnapshotSequence: sequence,
+			Messages: []c.ChatMessage{{ID: "reply", Role: "assistant", Content: content}},
+		})
+	}
+	reply := func() string {
+		t.Helper()
+		for _, row := range view.timelineProjection().rows {
+			if row.entry != nil && row.entry.message != nil && row.entry.message.ID == "reply" {
+				return row.entry.message.Content
+			}
+		}
+		t.Fatal("the reply is missing from the timeline")
+		return ""
+	}
+	set(1, "first")
+	if got := reply(); got != "first" {
+		t.Fatalf("unexpected initial reply %q", got)
+	}
+	thread.Title = "Updated title"
+	set(2, "first")
+	if view.snapshot.Thread.Title != thread.Title || reply() != "first" {
+		t.Fatal("a title update lost the title or the displayed reply")
+	}
+	set(3, "first and second")
+	if got := reply(); got != "first and second" {
+		t.Fatalf("streaming left a stale timeline reply %q", got)
 	}
 }
 
@@ -974,10 +1153,46 @@ func TestChatRepeatedToolsKeepInvocationOwnership(t *testing.T) {
 	snapshot.Activities[2].Status = "done"
 	snapshot.Thread.Status, snapshot.Thread.LatestTurn.State = "idle", "done"
 	snapshot.Messages = []c.ChatMessage{{ID: "answer", Role: "assistant", TurnID: "turn", Ordinal: 7, Phase: "final_answer", Status: "done", Content: "Finished."}}
+	for _, status := range []string{"failed", "unknown", "interrupted", "timedOut", "declined", "running"} {
+		snapshot.Activities[0].Status = status
+		rows := projectChatTurnRows(snapshot, chatTimelineEntries(snapshot), false)
+		if len(rows) != 2 || rows[0].kind != "worked" || len(rows[0].members) != len(groups) ||
+			rows[0].members[0].members[0].entry.activity.Status != status || rows[0].members[0].members[0].toolLive {
+			t.Fatalf("a %s call must stay accessible under the completed turn: %+v", status, rows)
+		}
+	}
+}
+
+// Computer-use calls must stay in order with the actions around them and keep
+// their own descriptions so readers can tell which step each result belongs to.
+func TestChatComputerUseKeepsTitleInOrdinaryToolGroup(t *testing.T) {
+	d := &desktop{tr: i18n.Translator{Locale: "zh-CN"}}
+	snapshot := &c.ChatThreadSnapshot{Thread: c.ChatThread{Status: "running", LatestTurn: &c.ChatLatestTurn{TurnID: "turn", State: "running"}}}
+	for i, payload := range []map[string]any{
+		{"type": "commandExecution", "command": "pwd"},
+		{"type": "mcpToolCall", "server": "cua_repl", "tool": "js", "arguments": map[string]any{"title": "  检查\n导入菜单  ", "code": "opaque script"}},
+		{"type": "tool", "toolName": "mcp__cua_repl__js", "input": `{"code":"opaque script"}`},
+		{"type": "mcpToolCall", "server": "cua_repl", "tool": "js_reset"},
+		{"type": "commandExecution", "command": "git status"},
+	} {
+		id := fmt.Sprint(i)
+		snapshot.Activities = append(snapshot.Activities, c.ChatActivity{ID: id, ItemID: id, ToolCallID: id, Kind: "tool", TurnID: "turn", Status: "done", Ordinal: i + 1, Payload: payload})
+	}
+	snapshot.Activities[1].Status = "running"
 	rows := projectChatTurnRows(snapshot, chatTimelineEntries(snapshot), false)
-	if len(rows) != 2 || rows[0].kind != "worked" || len(rows[0].members) != len(groups) ||
-		rows[0].members[0].members[0].entry.activity.Status != "failed" {
-		t.Fatalf("a failed call must stay accessible under the completed turn: %+v", rows)
+	index := slices.IndexFunc(rows, func(row chatTurnRow) bool { return row.kind == "tools" })
+	if index < 0 || len(rows[index].members) != len(snapshot.Activities) || rows[index].integration != (chatToolIntegration{}) {
+		t.Fatalf("computer-use calls split the ordinary tool group: %+v", rows)
+	}
+	group := rows[index]
+	if label, _, _, live := d.chatToolGroupHeader(group); !live || label != "检查 导入菜单" {
+		t.Fatalf("the active computer-use step lost its description: %q", label)
+	}
+	for i, want := range []string{"检查 导入菜单", d.tr.ChatResponseComputerUse(), d.tr.ChatResponseResetComputerUse()} {
+		call := *group.members[i+1].entry.activity
+		if label := chatToolIdentityFor(call).label(d.tr); label != want {
+			t.Fatalf("call %s has label %q, want %q", call.ID, label, want)
+		}
 	}
 }
 
@@ -2605,7 +2820,7 @@ func TestChatPlanExportsOnlyCompletedDocuments(t *testing.T) {
 	d := &desktop{theme: u.NewTheme(false, nil), tr: i18n.Translator{Locale: "en"}}
 	v := &chatView{}
 	message := c.ChatMessage{ID: "p", Role: "assistant", ProposedPlan: true, Content: "# Proposal"}
-	tester := n.NewTester(func(ctx *n.Context) { d.theme.Apply(ctx); d.chatPlanMessage(ctx, v, message) }, 600, 250)
+	tester := n.NewTester(func(ctx *n.Context) { d.theme.Apply(ctx); d.chatPlanMessage(ctx, v, message, nil) }, 600, 250)
 	for _, tc := range []struct {
 		status                  string
 		interrupted, exportable bool
@@ -2618,6 +2833,61 @@ func TestChatPlanExportsOnlyCompletedDocuments(t *testing.T) {
 				t.Fatalf("plan export availability incorrect for %s interrupted=%v", tc.status, tc.interrupted)
 			}
 		}
+	}
+}
+
+// Reading a long Plan must leave the reader at the same place in the
+// conversation when it closes, including when they were following the reply.
+func TestChatPlanCollapseRestoresTimelinePosition(t *testing.T) {
+	for _, scenario := range []struct {
+		name      string
+		following bool
+		travel    float32
+	}{
+		{name: "reader near the heading", travel: 280},
+		{name: "reader deep in the plan", travel: 700},
+		{name: "following latest reply", following: true, travel: 700},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			d := &desktop{theme: u.NewTheme(false, nil), tr: i18n.Translator{Locale: "en"}}
+			snapshot := &c.ChatThreadSnapshot{Thread: c.ChatThread{ID: "chat", Status: "idle"}, Execution: c.ChatExecutionHostHistory}
+			for i := 1; i <= 12; i++ {
+				snapshot.Messages = append(snapshot.Messages, c.ChatMessage{ID: fmt.Sprint(i), Ordinal: i, Role: "user", Status: "done", Content: fmt.Sprintf("Earlier message %d", i)})
+			}
+			plan := c.ChatMessage{ID: "plan", Ordinal: 13, Role: "assistant", Status: "done", ProposedPlan: true, Content: "# Implementation plan" + strings.Repeat("\n\nReview each requested change and verify the result.", 55)}
+			snapshot.Messages = append(snapshot.Messages, plan)
+			view := &chatView{snapshot: snapshot}
+			w := n.NewTester(func(ctx *n.Context) {
+				d.theme.Apply(ctx)
+				d.chatTimeline(ctx, view, 0, 0, 0)
+			}, 680, 600)
+			w.Advance(800 * time.Millisecond)
+			if !scenario.following {
+				w.Scroll(330, 300, 0, -65)
+				w.Advance(400 * time.Millisecond)
+			}
+			start := view.scroll.geometry.offset
+			if err := w.Click(d.tr.ChatResponseExpandPlan()); err != nil {
+				t.Fatal(err)
+			}
+			w.Advance(500 * time.Millisecond)
+			w.Scroll(330, 320, 0, scenario.travel)
+			w.Advance(500 * time.Millisecond)
+			if view.scroll.geometry.offset < start+200 {
+				t.Fatal("did not scroll into the expanded Plan")
+			}
+			if err := w.Click(d.tr.ChatResponseCollapsePlan()); err != nil {
+				t.Fatal(err)
+			}
+			w.Advance(600 * time.Millisecond)
+			if scenario.following {
+				if view.scroll.held || !view.timeline.AtEnd() || view.reading.EndSpace() > 1 {
+					t.Fatalf("closing the Plan lost the live edge or left blank scroll space: held=%t, atEnd=%t, space=%.1f", view.scroll.held, view.timeline.AtEnd(), view.reading.EndSpace())
+				}
+			} else if at := view.scroll.geometry.offset; at < start-2 || at > start+2 {
+				t.Fatalf("closing the Plan moved the reader from %.1f to %.1f", start, at)
+			}
+		})
 	}
 }
 
@@ -2896,7 +3166,7 @@ func TestConcurrentToolsOwnTurnProgress(t *testing.T) {
 		s.Activities[0].Phase, s.Activities[1].Phase = stage, stage
 		check(stage.Summary, true, false, false)
 		s.Execution = c.ChatExecutionHostHistory
-		check("", false, false, true)
+		check("", false, false, false)
 		s.Execution = ""
 		s.Activities[0].Phase, s.Activities[1].Phase = nil, nil
 		s.Activities[first].Status = "failed"
@@ -3266,6 +3536,77 @@ func TestChatTimelineResumesFollowingAfterSelectionUnlessReaderScrolled(t *testi
 	}
 }
 
+func TestChatTimelineKeepsReadingAnchorWhileStreamingAndScrolling(t *testing.T) {
+	const threadID, worktreeID, active = "thread", "worktree", "active"
+	snapshot := &c.ChatThreadSnapshot{SnapshotSequence: 1, Thread: c.ChatThread{
+		ID: threadID, WorktreeID: worktreeID, Status: "running",
+		LatestTurn: &c.ChatLatestTurn{TurnID: active, State: "running", RequestedAt: "2026-12-01T00:00:00Z"},
+	}}
+	for i := range 20 {
+		id := fmt.Sprintf("turn-%d", i)
+		snapshot.Messages = append(snapshot.Messages,
+			c.ChatMessage{ID: id + "-prompt", TurnID: id, Role: "user", Content: "Earlier question " + id, Ordinal: 3*i + 1},
+			c.ChatMessage{ID: id + "-answer", TurnID: id, Role: "assistant", Status: "done", Content: "Earlier answer " + id, Ordinal: 3*i + 2})
+		snapshot.Activities = append(snapshot.Activities, c.ChatActivity{ID: id + "-diff", TurnID: id,
+			Ordinal: 3*i + 3, EventType: c.ChatTurnDiffUpdated, Payload: map[string]any{"fileCount": 0}})
+	}
+	reply := c.ChatMessage{ID: "reply", ThreadID: threadID, TurnID: active, Role: "assistant", Status: "streaming", Content: "First paragraph", Ordinal: 62}
+	snapshot.Messages = append(snapshot.Messages,
+		c.ChatMessage{ID: "prompt", TurnID: active, Role: "user", Content: "The latest question", Ordinal: 61}, reply)
+
+	fixture := func() (*desktop, *chatView, *n.Tester) {
+		d := &desktop{data: &app.ActivatedProjects{}, theme: u.NewTheme(false, nil), tr: i18n.Translator{Locale: "en"}}
+		view := &chatView{snapshot: snapshot}
+		tester := n.NewTesterWith(func(ctx *n.Context) {
+			d.theme.Apply(ctx)
+			d.chatTimeline(ctx, view, 0, 36, 20)
+		}, 680, 500, n.TesterOptions{Preferences: n.Preferences{ReduceMotion: true}})
+		return d, view, tester
+	}
+	d, live, liveUI := fixture()
+	_, idle, idleUI := fixture()
+	anchor := func(view *chatView) (string, float64) {
+		t.Helper()
+		row, offset, ready := view.timeline.ScrollAnchor()
+		if !ready || row < 0 || row >= len(view.projection.rows) {
+			t.Fatalf("reading position was not measured: row %d", row)
+		}
+		return view.projection.rows[row].id, offset
+	}
+	scroll := func(tester *n.Tester, distance float32) {
+		tester.Scroll(300, 220, 0, distance)
+		tester.Advance(16 * time.Millisecond)
+	}
+	initial, _ := anchor(live)
+	scroll(liveUI, -250)
+	scroll(idleUI, -250)
+	reader, _ := anchor(live)
+	if initial == reader {
+		t.Fatal("the test did not scroll away from the live Turn")
+	}
+
+	for i := range 4 {
+		base := live.snapshot.SnapshotSequence
+		reply.Content += strings.Repeat(fmt.Sprintf("\n\nStreaming chunk %d adds another line.", i), 3)
+		if !d.acceptChatUpdate(live, &c.ChatUpdatedEvent{
+			Thread: snapshot.Thread, ThreadID: threadID, WorktreeID: worktreeID, BaseSequence: &base,
+			Sequence: base + 1, Messages: []c.ChatMessage{reply},
+		}) {
+			t.Fatal("the simulated Runtime stream lost a committed delta")
+		}
+		scroll(liveUI, -95)
+		scroll(idleUI, -95)
+		liveID, liveOffset := anchor(live)
+		idleID, idleOffset := anchor(idle)
+		if liveID != idleID || liveOffset < idleOffset-1 || liveOffset > idleOffset+1 {
+			t.Fatalf("streaming changed the scroll result from %s + %.1f DIP to %s + %.1f DIP", idleID, idleOffset, liveID, liveOffset)
+		}
+	}
+	if len(live.projection.turns) < 2 || live.snapshot.Messages[len(live.snapshot.Messages)-1].Content != reply.Content {
+		t.Fatal("the test did not exercise the incremental timeline with the newest reply")
+	}
+}
+
 // The last detached page must still offer a path back to the live transcript.
 func TestChatTimelineReturnsFromLastHistoryPage(t *testing.T) {
 	d := &desktop{theme: u.NewTheme(false, nil), tr: i18n.Translator{Locale: "en"}}
@@ -3308,6 +3649,64 @@ func TestChatTimelineShowsFailureAsAnAccessibleIcon(t *testing.T) {
 		if _, ok := tester.AccessByRole(role, label); ok {
 			t.Fatal("the undelivered message exposed a separate text status")
 		}
+	}
+}
+
+func TestChatTimelineKeepsVirtualMarkdownReadingPosition(t *testing.T) {
+	d := &desktop{data: &app.ActivatedProjects{}, theme: u.NewTheme(false, nil), tr: i18n.Translator{Locale: "en"}}
+	var history strings.Builder
+	for i := range 160 {
+		fmt.Fprintf(&history, "Voyage log %03d, an observation worth keeping.\n\n", i+1)
+	}
+	earlier := c.ChatMessage{ID: "earlier", TurnID: "old", Role: "assistant", Status: "done", Content: history.String(), Ordinal: 1}
+	active := "active"
+	reply := c.ChatMessage{ID: "reply", ThreadID: "chat", TurnID: active, Role: "assistant", Status: "streaming", Content: "Streaming reply.", Ordinal: 3}
+	snapshot := &c.ChatThreadSnapshot{SnapshotSequence: 1, Thread: c.ChatThread{
+		ID: "chat", Status: "running", ActiveTurnID: &active, LatestTurn: &c.ChatLatestTurn{TurnID: active, State: "running"},
+	}, Messages: []c.ChatMessage{earlier, {ID: "prompt", TurnID: active, Role: "user", Content: "Continue the voyage.", Ordinal: 2}, reply},
+		Activities: []c.ChatActivity{{ID: "empty-diff", TurnID: "old", EventType: c.ChatTurnDiffUpdated, Payload: map[string]any{"fileCount": 0}, Ordinal: 1}}}
+	view := &chatView{snapshot: snapshot}
+	state := view.chatMarkdownState(earlier.ID, time.Time{})
+	parsed, err := parseChatMarkdownContent(&d.chat.parser, earlier.Content, nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state.parsed, state.content = earlier.Content, parsed
+	tester := n.NewTesterWith(func(ctx *n.Context) {
+		d.theme.Apply(ctx)
+		d.chatTimeline(ctx, view, 0, 36, 20)
+	}, 680, 500, n.TesterOptions{Preferences: n.Preferences{ReduceMotion: true}})
+	tester.Frame()
+	if len(view.markdownLayout.plans[earlier.ID].blocks) != 160 {
+		t.Fatal("a long reply did not expose its individual blocks to the timeline")
+	}
+	tester.Scroll(320, 225, 0, -540)
+	tester.Advance(20 * time.Millisecond)
+	rangeAnchor := func() (string, float64) {
+		t.Helper()
+		row, inset, ready := view.timeline.ScrollAnchor()
+		if !ready || row >= len(view.markdownLayout.rows) || view.markdownLayout.rows[row].markdown == nil {
+			t.Fatalf("reader is not inside a virtualized response: row %d", row)
+		}
+		return view.markdownLayout.rows[row].id, inset
+	}
+	before, beforeInset := rangeAnchor()
+	for i := range 5 {
+		base := view.snapshot.SnapshotSequence
+		reply.Content += fmt.Sprintf("\n\nAn additional streaming paragraph %d.", i)
+		if !d.acceptChatUpdate(view, &c.ChatUpdatedEvent{Thread: snapshot.Thread, ThreadID: "chat", BaseSequence: &base, Sequence: base + 1, Messages: []c.ChatMessage{reply}}) {
+			t.Fatal("failed to apply the streaming update")
+		}
+		tester.Advance(20 * time.Millisecond)
+		tester.Frame()
+		if got, inset := rangeAnchor(); got != before || inset < beforeInset-1 || inset > beforeInset+1 {
+			t.Fatalf("the paragraph anchor moved from %s + %.1f DIP to %s + %.1f DIP", before, beforeInset, got, inset)
+		}
+	}
+	tester.Scroll(320, 225, 0, -140)
+	tester.Advance(20 * time.Millisecond)
+	if got, _ := rangeAnchor(); got == before || !tester.HasText("Voyage log") {
+		t.Fatalf("scrolling did not reveal earlier paragraphs: %s", got)
 	}
 }
 

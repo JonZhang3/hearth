@@ -239,7 +239,8 @@ func (client *RemoteRPCClient) ResumeEvents(cursor *RemoteEventCursor, onGap fun
 	if cursor != nil && cursor.Incarnation != hello.Incarnation && onGap != nil {
 		onGap()
 	}
-	return client.link.Send(c.RemoteRelayControl{Kind: "relay.resume", Incarnation: hello.Incarnation, Sequence: float64(sequence)})
+	return client.link.Send(c.RemoteRelayControl{Kind: "relay.resume", Incarnation: hello.Incarnation, Sequence: float64(sequence),
+		ChatDelta: slices.Contains(hello.Capabilities, c.RemoteChatDeltaCapability)})
 }
 func (client *RemoteRPCClient) receive(raw json.RawMessage) error {
 	client.mu.Lock()

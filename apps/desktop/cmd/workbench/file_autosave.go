@@ -406,7 +406,8 @@ func (d *desktop) openSidebarChat(item c.WorktreeAgentSummary) {
 	}
 	d.sidebarTerminal = nil
 	if session := d.presentedWorktreeSession(); item.TabID != nil && session != nil && session.WorktreeID == item.WorktreeID &&
-		sidebarChatIsPinned(session, item) && !d.sidebarChatActions.changing[item.Key()] {
+		sidebarChatIsPinned(session, item) && !d.sidebarChatActions.changing[item.Key()] &&
+		d.worktreeViewNavigations[item.WorktreeID] == 0 {
 		d.keepCurrentSidebarWorktree(item.WorktreeID)
 		d.activateChatTab(*item.TabID)
 		return

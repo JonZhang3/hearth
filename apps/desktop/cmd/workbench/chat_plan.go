@@ -79,144 +79,222 @@ func activeChatPlan(view *chatView) (c.ChatPlanRequest, *c.ChatMessage) {
 	return request, view.snapshot.ActivePlan
 }
 
-func (d *desktop) chatPlanMessage(ctx *n.Context, view *chatView, message c.ChatMessage) bool {
+type chatPlanDisclosure struct {
+	expanded, streaming, streamOpen bool
+	reading                         chatPlanReadingPosition
+}
+
+type chatPlanCopyFeedback struct {
+	until time.Time
+	error string
+}
+
+func (d *desktop) chatPlanMessage(ctx *n.Context, view *chatView, message c.ChatMessage, footer *chatResponseFooter) bool {
 	if message.Role != "assistant" || message.Stream == "reasoning" {
 		return false
 	}
-	before, body, after, complete := core.ProposedPlan(message.Content)
+	before, document, after, complete := core.ProposedPlan(message.Content)
 	if message.ProposedPlan {
-		before, body, after, complete = "", strings.TrimSpace(message.Content), "", true
+		before, document, after, complete = "", strings.TrimSpace(message.Content), "", true
 	}
 	streaming := message.Status == "streaming" || message.Status == "running"
-	exportable := message.Status == "done" && !message.Interrupted
-	if body == "" || (!complete && !streaming) {
+	if document == "" && !(streaming && message.ProposedPlan) || !complete && !streaming {
 		return false
 	}
-	if view.planExpanded == nil {
-		view.planExpanded, view.planStreaming = map[string]bool{}, map[string]bool{}
-	}
-	if streaming && !view.planStreaming[message.ID] {
-		view.planExpanded[message.ID] = true
-	} else if !streaming && view.planStreaming[message.ID] {
-		view.planExpanded[message.ID] = false
-	}
-	view.planStreaming[message.ID] = streaming
-	title := ""
+	title, body := "", document
 	if match := chatPlanHeading.FindStringSubmatchIndex(body); match != nil {
 		title = strings.TrimSpace(body[match[2]:match[3]])
 		body = strings.TrimSpace(strings.TrimSpace(body[:match[0]]) + "\n\n" + strings.TrimSpace(body[match[1]:]))
 	}
 	long := streaming || strings.Count(body, "\n") >= 20 || len(utf16.Encode([]rune(body))) > 900
-	open := view.planExpanded[message.ID] || !long
+	if view.planDisclosures == nil {
+		view.planDisclosures = make(map[string]*chatPlanDisclosure)
+	}
+	state := view.planDisclosures[message.ID]
+	if state == nil {
+		state = &chatPlanDisclosure{}
+		view.planDisclosures[message.ID] = state
+	}
+	t := d.theme
+	collapse := t.Tokens.Animation("motion-base", "easing-emphasized")
+	if streaming != state.streaming {
+		if !streaming && state.streamOpen && !state.expanded && long {
+			view.settleChatPlan(ctx, chatPlanReadingPosition{}, collapse)
+		}
+		state.streaming, state.streamOpen = streaming, streaming
+	}
+	open := state.expanded || state.streamOpen || !long
 	markdown := func(key, text string) {
 		if text != "" {
 			copy := message
 			copy.ID, copy.Content = message.ID+":"+key, text
+			if streaming {
+				copy.Status = "streaming"
+				if key == "before" {
+					copy.Status = "done"
+				}
+			}
 			d.chatMarkdown(ctx.Key(key), view, copy)
 		}
 	}
-	t := d.theme
-	d.chatAssistantImages(ctx, view, message)
-	markdown("before", before)
-	card := n.Column(ctx.Key(message.ID)).FillWidth().Radius(u.Radius2XL).Border(1, t.Tokens.Color("edge-strong")).Background(t.Tokens.Color("raised")).Padding(16).Gap(12)
-	card.Children(func() {
-		n.Row(ctx).AlignItems(n.Center).Gap(12).FillWidth().Children(func() {
-			n.Row(ctx).Grow(1).MinWidth(0).AlignItems(n.Center).Gap(8).Children(func() {
-				t.Badge(ctx, u.BadgeOptions{Label: d.tr.ChatResponsePlan(), Variant: u.ButtonSecondary})
-				if title != "" {
-					n.Text(ctx, title).Role(n.RoleHeading).Level(3).FontSize(t.UIFontSize).FontWeight(500).SingleLine()
-				}
-				if streaming {
-					t.Spinner(ctx, d.tr.PlanUiGenerating()).Size(14, 14)
+	const radius = 24
+	padding := float32(16)
+	if width, _ := ctx.Size(); width >= 640 {
+		padding = 20
+	}
+	surface := t.Tokens.Color("raised")
+	root := n.Column(ctx.Key(message.ID)).FillWidth().Gap(12)
+	root.Children(func() {
+		markdown("before", before)
+		card := n.Column(ctx.Key("card")).FillWidth().Clip().Radius(radius).Border(1, t.Tokens.Color("edge-strong")).Background(surface).Padding(0, 0, padding, 0)
+		copyFeedback := n.Local(card, "copy-feedback", func() chatPlanCopyFeedback { return chatPlanCopyFeedback{} })
+		card.Children(func() {
+			header := n.Row(ctx.Key("header")).Sticky().Top(0).AlignItems(n.Center).Gap(12).FillWidth().Padding(padding, padding, 16, padding)
+			header.Draw(func(p *n.Painter, bounds n.Rect) {
+				if bounds.Y > card.Bounds().Y+1.5 {
+					u.PaintGlass(p, bounds, 0, [4]float32{}, 12, surface, .95)
+					p.Fill(n.Rect{X: bounds.X, Y: bounds.Y + bounds.H - 1, W: bounds.W, H: 1}, t.Tokens.Color("edge"), 0)
 				}
 			})
-			full := message.Content
-			if !message.ProposedPlan {
-				_, full, _, _ = core.ProposedPlan(full)
-			}
-			document := strings.TrimSpace(full) + "\n"
-			label := d.tr.ChatResponseDownload()
-			if t.Button(ctx, u.ButtonOptions{Label: label, Variant: u.ButtonGhost, Size: "icon-xs", Disabled: !exportable, Children: func() { n.Icon(ctx, icons.Get("Download01Icon", false)).Size(16, 16) }}).Clicked() {
-				options := mygo.SaveDialogOptions{Parent: d.window, DefaultPath: chatPlanFilename(title), Title: label, CreateDirectories: true}
-				d.runCloseWork(func() {
-					if home, err := os.UserHomeDir(); err == nil {
-						dir := filepath.Join(home, "Downloads")
-						if info, err := os.Stat(dir); err != nil || !info.IsDir() {
-							dir = home
-						}
-						options.DefaultPath = filepath.Join(dir, options.DefaultPath)
-					}
-					path, err := mygo.Dialog.Save(options)
-					if err == nil && path != "" {
-						err = writeChatPlan(path, document)
-					}
-					if err != nil {
-						mygo.RunOnMain(func() {
-							d.toasts.Show(u.ToastError, label, u.ToastOptions{Description: d.tr.UserError(err, "userErrors.files")})
-						})
+			header.Children(func() {
+				n.Row(ctx).Grow(1).MinWidth(0).AlignItems(n.Center).Gap(8).Children(func() {
+					t.Badge(ctx, u.BadgeOptions{Label: d.tr.PlanUiLabel(), Variant: u.ButtonSecondary}).Shrink(0)
+					n.Text(ctx, toolText(title, d.tr.PlanUiLabel())).Role(n.RoleHeading).Level(3).MinWidth(0).FontSize(t.UIFontSize).FontWeight(500).SingleLine()
+					if streaming {
+						t.Spinner(ctx, d.tr.ChatResponsePlanGenerating()).Size(14, 14).Shrink(0)
 					}
 				})
-			}
-			if t.Button(ctx, u.ButtonOptions{Label: d.tr.ChatResponseCopy(), Variant: u.ButtonGhost, Size: "icon-xs", Disabled: !exportable, Children: func() { n.Icon(ctx, icons.Get("Copy01Icon", false)).Size(16, 16) }}).Clicked() {
-				if err := mygo.Clipboard.Write(transfer.TextData(document)); err != nil {
-					d.showChatError(err)
+				n.Row(ctx.Key("actions")).Gap(4).Shrink(0).AlignItems(n.Center).Children(func() {
+					d.chatPlanExportActions(ctx, copyFeedback, title, strings.TrimRightFunc(document, unicode.IsSpace)+"\n", message.Status == "done" && !message.Interrupted)
+					if !long {
+						return
+					}
+					label, angle := d.tr.ChatResponseExpandPlan(), float32(0)
+					if open {
+						label, angle = d.tr.ChatResponseCollapsePlan(), 180
+					}
+					trigger := t.Button(ctx, u.ButtonOptions{Label: label, Size: "icon-xs", Variant: u.ButtonGhost, Children: func() {
+						icon := n.Icon(ctx, icons.Get("ArrowDown01Icon", false)).Size(16, 16)
+						icon.Rotate(icon.AnimateTo("rotation", angle, t.Tokens.Animation("motion-base", "easing-standard")))
+					}}).Expanded(open)
+					if trigger.Clicked() {
+						if open {
+							if streaming {
+								collapse.Duration = 0
+							}
+							view.settleChatPlan(ctx, state.reading, collapse)
+							state.streamOpen = false
+							state.reading = chatPlanReadingPosition{}
+						} else {
+							state.reading = view.chatPlanReadingPosition()
+							// An already pinned header moves independently of its list row.
+							view.holdChatTitle(card)
+						}
+						state.expanded = !open
+						ctx.Invalidate()
+					}
+				})
+			})
+			pane := n.Column(ctx.Key("body")).FillWidth().Clip().PaddingX(padding)
+			pane.Children(func() {
+				if !long {
+					markdown("body-text", body)
+					return
 				}
-			}
-			if long {
-				label := d.tr.ChatResponseExpandPlan()
-				angle := float32(0)
-				if open {
-					label, angle = d.tr.ChatResponseCollapsePlan(), 180
+				const previewHeight = 416
+				measured := n.Local(pane, "height", func() float32 { return 0 })
+				target := *measured
+				if !open {
+					target = min(target, previewHeight)
+					if target == 0 {
+						// A virtual row must start inside its preview before the first measurement.
+						pane.MaxHeight(previewHeight)
+					}
 				}
-				trigger := t.Button(ctx, u.ButtonOptions{Label: label, Size: "icon-xs", Variant: u.ButtonGhost, Children: func() {
-					icon := n.Icon(ctx, icons.Get("ArrowDown01Icon", false)).Size(16, 16)
-					icon.Rotate(icon.AnimateTo("rotation", angle, n.Animation{Duration: 150 * time.Millisecond}))
-				}}).Expanded(open)
-				if trigger.Clicked() {
-					view.holdChatTitle(trigger)
-					view.planExpanded[message.ID] = !open
+				if target > 0 {
+					height := target
+					if streaming {
+						pane.Jump("height", height)
+					} else {
+						motion := collapse
+						if open {
+							motion = t.Tokens.Animation("motion-slow", "easing-emphasized")
+						}
+						height = pane.AnimateTo("height", target, motion)
+					}
+					if !open || height != target {
+						pane.Height(height)
+					}
+					if !open && *measured > height+1 {
+						pane.MaskLinearGradient(n.LinearGradient{Angle: 180, Stops: []n.GradientStop{
+							{Color: n.RGB(0, 0, 0), At: max(0, 1-96/height)}, {Color: n.Transparent, At: 1},
+						}})
+					}
 				}
+				n.Column(ctx).FillWidth().Shrink(0).Draw(func(_ *n.Painter, bounds n.Rect) {
+					if *measured != bounds.H {
+						*measured = bounds.H
+						ctx.Invalidate()
+					}
+				}).Children(func() { markdown("body-text", body) })
+			})
+			if copyFeedback.error != "" {
+				n.Text(ctx, copyFeedback.error).FillWidth().Padding(8, padding, 0, padding).Wrap().Role(n.RoleStatus).TextColor(t.Tokens.Color("muted-foreground"))
 			}
 		})
-		bodyPane := n.Column(ctx.Key("body")).FillWidth().Clip()
-		bodyPane.Children(func() {
-			if !long || streaming {
-				markdown("body-text", body)
-				return
-			}
-			state := n.Local(bodyPane, "preview", func() chatPlanPreviewState { return chatPlanPreviewState{} })
-			const previewHeight = 416
-			target := state.height
-			if !open {
-				target = min(target, previewHeight)
-				if !state.initial {
-					// A virtual row can remount during a scroll. Cap its first
-					// layout too, before the full body height is measured.
-					bodyPane.MaxHeight(previewHeight)
-				}
-			}
-			if target > 0 {
-				if !state.initial {
-					bodyPane.Jump("height", target)
-					state.initial = true
-				}
-				bodyPane.Height(bodyPane.AnimateTo("height", target, n.Animation{Duration: 180 * time.Millisecond, Ease: n.CubicBezier(.16, 1, .3, 1)}))
-			}
-			n.Column(ctx).FillWidth().Shrink(0).Draw(func(_ *n.Painter, bounds n.Rect) {
-				if state.height != bounds.H {
-					state.height = bounds.H
-					d.window.Invalidate()
-				}
-			}).Children(func() { markdown("body-text", body) })
-		})
+		markdown("after", after)
+		d.chatAssistantImages(ctx, view, message)
+		if footer != nil {
+			d.chatMessageFooter(ctx, view, root, *footer.message, footer.completedAt)
+		}
 	})
-	markdown("after", after)
 	return true
 }
 
-type chatPlanPreviewState struct {
-	height  float32
-	initial bool
+func (d *desktop) chatPlanExportActions(ctx *n.Context, copied *chatPlanCopyFeedback, title, document string, exportable bool) {
+	t := d.theme
+	label := d.tr.ChatResponseDownload()
+	download := t.Button(ctx, u.ButtonOptions{Label: label, Variant: u.ButtonGhost, Size: "icon-xs", Disabled: !exportable, Children: func() {
+		n.Icon(ctx, icons.Get("Download01Icon", false)).Size(16, 16)
+	}})
+	if t.Tooltip(ctx, download, label).Clicked() {
+		options := mygo.SaveDialogOptions{Parent: d.window, DefaultPath: chatPlanFilename(title), Title: label, CreateDirectories: true}
+		d.runCloseWork(func() {
+			if home, err := os.UserHomeDir(); err == nil {
+				dir := filepath.Join(home, "Downloads")
+				if info, err := os.Stat(dir); err == nil && info.IsDir() {
+					options.DefaultPath = filepath.Join(dir, options.DefaultPath)
+				}
+			}
+			path, err := mygo.Dialog.Save(options)
+			if err == nil && path != "" {
+				err = writeChatPlan(path, document)
+			}
+			if err != nil {
+				mygo.RunOnMain(func() {
+					d.toasts.Show(u.ToastError, label, u.ToastOptions{Description: d.tr.UserError(err, "userErrors.files")})
+				})
+			}
+		})
+	}
+	copyLabel := d.tr.ChatResponseCopy()
+	copyButton := t.Button(ctx, u.ButtonOptions{Label: copyLabel, Variant: u.ButtonGhost, Size: "icon-xs", Disabled: !exportable, Children: func() {
+		if remaining := copied.until.Sub(ctx.Now()); remaining > 0 {
+			n.Icon(ctx, icons.Get("Tick02Icon", false)).Size(16, 16).TextColor(t.Tokens.Color("success"))
+			ctx.After(remaining)
+		} else {
+			n.Icon(ctx, icons.Get("Copy01Icon", false)).Size(16, 16)
+		}
+	}})
+	if t.Tooltip(ctx, copyButton, copyLabel).Clicked() {
+		*copied = chatPlanCopyFeedback{}
+		if err := mygo.Clipboard.Write(transfer.TextData(document)); err != nil {
+			copied.error = d.tr.UserError(err, "userErrors.copy")
+		} else {
+			copied.until = ctx.Now().Add(1600 * time.Millisecond)
+		}
+		ctx.Invalidate()
+	}
 }
 
 func (d *desktop) chatPlanDecision(ctx *n.Context, view *chatView, activity *c.ChatActivity, interactive, focus bool) {
@@ -298,18 +376,6 @@ func (d *desktop) chatPlanDecision(ctx *n.Context, view *chatView, activity *c.C
 			d.chatModelPicker(ctx, view)
 		})
 	}
-}
-
-// Recover the source decision only when the user is still looking at the failed destination.
-func (d *desktop) restorePlanSourceTab(previous, current *c.ChatThreadSnapshot) {
-	if previous == nil || current.ActivePlan == nil || len(current.Thread.PlanExecution) != 0 || d.data == nil {
-		return
-	}
-	var attempt struct{ TargetThreadID string }
-	if json.Unmarshal(previous.Thread.PlanExecution, &attempt) != nil || attempt.TargetThreadID == "" || attempt.TargetThreadID == current.Thread.ID {
-		return
-	}
-	d.focusFailedPlanSource(current.Thread, attempt.TargetThreadID)
 }
 
 func (d *desktop) focusFailedPlanSource(source c.ChatThread, target string) {
@@ -400,7 +466,7 @@ func (d *desktop) submitChatPlan(view *chatView, requestID, action string) {
 		if err != nil {
 			d.toasts.Show(u.ToastError, d.tr.PlanUiImplementationFailed(), u.ToastOptions{})
 		}
-		if target != thread.ID && (err != nil || next != nil && (next.Thread.Status == "failed" || next.Thread.Status == "interrupted")) {
+		if target != thread.ID && err != nil && source != nil && source.ActivePlan != nil && len(source.Thread.PlanExecution) == 0 {
 			d.focusFailedPlanSource(thread, target)
 		}
 		if source != nil {

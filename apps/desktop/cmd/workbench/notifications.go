@@ -73,39 +73,14 @@ func (d *desktop) mountNotifications() {
 			mygo.RunOnMain(func() { d.openNotificationTerminal(worktree, tab) })
 		}
 	})
-	offNavigation := d.client.Subscribe(func(envelope c.RuntimeEventEnvelope) {
-		mygo.RunOnMain(func() {
-			if event := envelope.Event.ChatUpdated; event != nil {
-				d.notifications.chats.UpdateTranscript(*event)
-			}
-			if !d.notifications.navigationReady {
-				d.notifications.navigationPending = append(d.notifications.navigationPending, envelope)
-				if len(d.notifications.navigationPending) > 1024 {
-					d.notifications.navigationPending = nil
-					d.notifications.navigationDirty = true
-				}
-				return
-			}
-			if envelope.RuntimeInstanceID != d.notifications.navigationInstance {
-				d.resetNotificationTrackers()
-				d.notifications.navigationReady = false
-				d.refreshNotificationNavigation()
-				return
-			}
-			if envelope.Sequence <= d.notifications.navigationSequence {
-				return
-			}
-			gap := d.notifications.navigationSequence > 0 && envelope.Sequence != d.notifications.navigationSequence+1
-			d.notifications.navigationSequence = envelope.Sequence
-			if envelope.Event.AgentNavigation != nil {
-				d.applyNotificationNavigation(envelope.Event.AgentNavigation.Changes, true)
-			}
-			if gap {
-				d.notifications.navigationReady = false
-				d.resetNotificationTrackers()
-				d.refreshNotificationNavigation()
-			}
-		})
+	offNavigation := d.subscribeWorkbenchEventBatches(nil, func(batch []c.RuntimeEventEnvelope) {
+		changed := false
+		for _, envelope := range batch {
+			changed = d.receiveNotificationNavigation(envelope) || changed
+		}
+		if changed && d.window != nil {
+			d.window.Invalidate()
+		}
 	})
 	d.notifications.stop = func() {
 		d.notifications.navigationClosed = true
@@ -122,11 +97,48 @@ func (d *desktop) mountNotifications() {
 	d.refreshNotificationNavigation()
 }
 
-func (d *desktop) applyNotificationNavigation(changes []c.AgentNavigationChange, notify bool) {
+func (d *desktop) receiveNotificationNavigation(envelope c.RuntimeEventEnvelope) bool {
+	if event := envelope.Event.ChatUpdated; event != nil {
+		d.notifications.chats.UpdateTranscript(*event)
+	}
+	if !d.notifications.navigationReady {
+		d.notifications.navigationPending = append(d.notifications.navigationPending, envelope)
+		if len(d.notifications.navigationPending) > 1024 {
+			d.notifications.navigationPending = nil
+			d.notifications.navigationDirty = true
+		}
+		return false
+	}
+	if envelope.RuntimeInstanceID != d.notifications.navigationInstance {
+		d.resetNotificationTrackers()
+		d.notifications.navigationReady = false
+		d.refreshNotificationNavigation()
+		return false
+	}
+	if envelope.Sequence <= d.notifications.navigationSequence {
+		return false
+	}
+	gap := d.notifications.navigationSequence > 0 && envelope.Sequence != d.notifications.navigationSequence+1
+	d.notifications.navigationSequence = envelope.Sequence
+	changed := false
+	if event := envelope.Event.AgentNavigation; event != nil {
+		changed = d.applyNotificationNavigation(event.Changes, true)
+	}
+	if gap {
+		d.notifications.navigationReady = false
+		d.resetNotificationTrackers()
+		d.refreshNotificationNavigation()
+	}
+	return changed
+}
+
+func (d *desktop) applyNotificationNavigation(changes []c.AgentNavigationChange, notify bool) bool {
+	changed := false
 	for _, change := range changes {
 		if change.Operation == "remove" {
 			d.notifications.chats.Remove(change.Key)
 			d.notifications.terminals.Remove(change.Key)
+			changed = true
 			continue
 		}
 		if change.Operation == "invalidate" {
@@ -134,6 +146,7 @@ func (d *desktop) applyNotificationNavigation(changes []c.AgentNavigationChange,
 			d.notifications.terminals.InvalidateWorktree(change.WorktreeID)
 			d.notifications.navigationReady = false
 			d.refreshNotificationNavigation()
+			changed = true
 			continue
 		}
 		if change.Operation != "upsert" {
@@ -145,11 +158,14 @@ func (d *desktop) applyNotificationNavigation(changes []c.AgentNavigationChange,
 			}
 			continue
 		}
+		previous, _ := d.notifications.chats.Lookup(change.Summary.ThreadID)
 		observed, shouldNotify := d.notifications.chats.ObserveSummary(*change.Summary, *change.Active, notify)
+		changed = d.notificationProviderKind(previous.Snapshot.Thread) != d.notificationProviderKind(observed.Snapshot.Thread) || changed
 		if !shouldNotify {
 			continue
 		}
 		if observed.Activity == "done" {
+			changed = d.notifications.unread[observed.ThreadID] != observed.ID || changed
 			d.notifications.unread[observed.ThreadID] = observed.ID
 		}
 		if d.window == nil {
@@ -158,10 +174,9 @@ func (d *desktop) applyNotificationNavigation(changes []c.AgentNavigationChange,
 			d.dispatchChatNotification(observed)
 		}
 	}
-	if d.window != nil {
-		d.window.Invalidate()
-	}
+	return changed
 }
+
 func (d *desktop) refreshNotificationNavigation() {
 	if d.notifications.navigationClosed || d.notifications.navigationReading {
 		return
@@ -197,13 +212,17 @@ func (d *desktop) refreshNotificationNavigation() {
 			d.notifications.navigationReady = true
 			pending := d.notifications.navigationPending
 			d.notifications.navigationPending = nil
+			changed := false
 			for _, envelope := range pending {
 				if envelope.RuntimeInstanceID == snapshot.RuntimeInstanceID && envelope.Sequence > snapshot.Sequence {
 					d.notifications.navigationSequence = envelope.Sequence
 					if envelope.Event.AgentNavigation != nil {
-						d.applyNotificationNavigation(envelope.Event.AgentNavigation.Changes, true)
+						changed = d.applyNotificationNavigation(envelope.Event.AgentNavigation.Changes, true) || changed
 					}
 				}
+			}
+			if changed && d.window != nil {
+				d.window.Invalidate()
 			}
 		})
 	}()
@@ -369,6 +388,11 @@ func (d *desktop) openExistingChat(threadID, worktreeID, openMode string) {
 }
 
 func (d *desktop) startExistingChatNavigation(threadID, worktreeID, openMode string) {
+	if session := d.presentedWorktreeSession(); session != nil && session.WorktreeID == worktreeID &&
+		!d.sidebarNavigating && d.navigationFallback == nil {
+		d.openChatInCurrentWorktree(session, threadID, openMode)
+		return
+	}
 	current := d.beginWorktreeNavigation()
 	if worktreeID != "" {
 		d.openChatInWorktree(threadID, worktreeID, openMode, current, false)
@@ -388,6 +412,50 @@ func (d *desktop) startExistingChatNavigation(threadID, worktreeID, openMode str
 				d.window.Invalidate()
 			}
 		})
+	})
+}
+
+// Runtime validates the Chat and activates its own view in one request. The
+// application's selected Worktree is already committed on this path.
+func (d *desktop) openChatInCurrentWorktree(session *c.WorktreeSession, threadID, openMode string) {
+	current := d.newWorktreeNavigationIntent()
+	worktree := session.WorktreeID
+	input := c.ChatTabOpenInput{WorktreeID: worktree, ThreadID: threadID, TabID: uuid.NewString(), TargetGroupID: session.FocusedGroupID, OpenMode: openMode}
+	var opened *c.ChatTabCreateResult
+	d.enqueueWorktreeViewNavigation(worktree, func(ctx context.Context) (*c.WorktreeSession, error) {
+		if !current() {
+			return nil, nil
+		}
+		var err error
+		opened, err = d.client.OpenChatTab(ctx, input)
+		if err != nil {
+			return nil, err
+		}
+		return opened.WorktreeSession, nil
+	}, func(err error) {
+		if !current() {
+			return
+		}
+		if err != nil {
+			d.reportWorktreeError(err, "userErrors.chat")
+			return
+		}
+		if opened == nil || d.data.Session == nil || d.data.Session.WorktreeID != worktree || d.data.Session.ViewID != opened.WorktreeSession.ViewID {
+			return
+		}
+		thread := opened.Snapshot.Thread.ID
+		view := d.chat.views[thread]
+		if view == nil {
+			view = &chatView{worktreeID: worktree}
+			d.chat.views[thread] = view
+		}
+		firstSnapshot := view.snapshot == nil
+		d.acceptChat(view, opened.Snapshot)
+		if firstSnapshot {
+			// Catch any updates sent before the Chat was registered for events.
+			d.loadChat(thread, view)
+		}
+		d.finishOpeningChat(threadID, thread)
 	})
 }
 
@@ -464,16 +532,20 @@ func (d *desktop) openChatInWorktree(threadID, worktreeID, openMode string, curr
 			d.reportWorktreeError(navigationErr, "userErrors.chat")
 		}
 		if d.applyNavigation(data) && navigationErr == nil {
-			d.settings.open = false
-			d.settings.returnFocus = false
-			delete(d.notifications.unread, threadID)
-			delete(d.notifications.unread, openedThreadID)
-			if d.window != nil {
-				d.window.Show()
-				d.window.Focus()
-			}
+			d.finishOpeningChat(threadID, openedThreadID)
 		}
 	})
+}
+
+func (d *desktop) finishOpeningChat(requested, opened string) {
+	d.settings.open = false
+	d.settings.returnFocus = false
+	delete(d.notifications.unread, requested)
+	delete(d.notifications.unread, opened)
+	if d.window != nil {
+		d.window.Show()
+		d.window.Focus()
+	}
 }
 
 // startAgentSession starts a Provider's Terminal session in a Project's
@@ -595,7 +667,7 @@ func (d *desktop) clearVisibleChatNotifications() {
 	}
 }
 
-// The original application asks on first launch only if the OS has no recorded
+// Hearth asks on first launch only if the OS has no recorded
 // decision. The OS owns consent; a denied or unknown query never becomes a grant.
 func (d *desktop) requestInitialNotificationPermission() {
 	// The separate update-installation sandbox does not exercise OS permissions.

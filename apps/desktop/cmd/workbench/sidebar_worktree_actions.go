@@ -112,13 +112,7 @@ func (d *desktop) releaseRemovedWorktreeViews(worktree string) {
 	}
 	for id, view := range d.chat.views {
 		if view.worktreeID == worktree {
-			if view.saveTimer != nil {
-				view.saveTimer.Stop()
-			}
-			view.composerMenu.invalidateResources()
-			delete(d.chat.views, id)
-			delete(d.chat.mcpAuthRequired, chatMcpScope{threadID: id})
-			delete(d.chat.mcpAuthDismissed, id)
+			d.releaseChatView(id)
 		}
 	}
 	delete(d.chat.externalFolders, worktree)

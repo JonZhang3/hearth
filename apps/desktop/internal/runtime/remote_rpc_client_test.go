@@ -49,7 +49,7 @@ func TestRemoteRPCEventReplayOwnership(t *testing.T) {
 		t.Fatal(err)
 	}
 	resume := relayTestControl(t, peer)
-	if resume.Kind != "relay.resume" || resume.Sequence != 3 || resume.Incarnation != hello.Incarnation {
+	if resume.Kind != "relay.resume" || resume.Sequence != 3 || resume.Incarnation != hello.Incarnation || resume.ChatDelta {
 		t.Fatal(resume)
 	}
 	for _, sequence := range []uint64{3, 4, 4, 2} {
