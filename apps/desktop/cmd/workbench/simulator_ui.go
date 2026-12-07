@@ -40,6 +40,7 @@ func (d *desktop) simulatorContent(ctx *n.Context, tab *c.SimulatorTab) {
 		d.refreshSimulator(state)
 	}
 	d.connectSimulator(state)
+	d.adaptSimulatorStream(state)
 	connection := state.connection
 	panel := n.Column(ctx.Key(tab.ID)).Fill().MinWidth(0).MinHeight(0).OnUnmount(func() {
 		if state.connection == connection {
@@ -475,11 +476,27 @@ func (d *desktop) simulatorScreen(ctx *n.Context, owner string, state *simulator
 							p.After(state.hingePreviewUntil.Sub(now))
 						}
 						if frame != nil {
+							state.lastFrameAt = now
 							state.paintedSize = frame.size()
 							state.bitmap.UpdateYUV(frame.video)
+							// The bitmap no longer reads the planes it showed before.
+							if state.shownFrame != frame {
+								state.shownFrame.recycle()
+							}
+							state.shownFrame = frame
 						}
-						if more {
+						switch {
+						case more:
 							p.After(time.Millisecond)
+							conn.drawArmed.Store(true)
+						case now.Sub(state.lastFrameAt) < time.Second:
+							// Stay among the parts a repaint runs again while frames
+							// flow, so the Window.Repaint of the next one reaches this
+							// callback even while other drawings in the window animate.
+							p.After(time.Hour)
+							conn.drawArmed.Store(true)
+						default:
+							conn.drawArmed.Store(false)
 						}
 					}
 					// Keep drawing the outgoing screen until its replacement has pixels.
@@ -515,8 +532,8 @@ func (d *desktop) simulatorScreen(ctx *n.Context, owner string, state *simulator
 					layout.screen.Y -= rect.Y
 					layout.panel.X -= rect.X
 					layout.panel.Y -= rect.Y
-					if state.screenLayout != layout {
-						state.screenLayout = layout
+					if state.screenLayout != layout || state.paintScale != p.Scale() {
+						state.screenLayout, state.paintScale = layout, p.Scale()
 						ctx.Invalidate()
 					}
 				}
@@ -646,6 +663,9 @@ var simulatorNavigationKeys = map[n.Key]string{
 }
 
 func (d *desktop) simulatorInput(state *simulatorTabView, action, value string) {
+	if conn := state.connection; conn != nil {
+		conn.lastInput = time.Now()
+	}
 	command := simulatorCommand{method: "simulator.input", input: c.SimulatorInput{Action: action, Value: value}, report: true}
 	if action == "text" {
 		conn := state.connection
@@ -875,6 +895,25 @@ func (d *desktop) syncSimulatorClipboard(state *simulatorTabView, conn *simulato
 		return
 	}
 	host := mygo.Clipboard.ReadText()
+	if conn.clipboardSeen && host != conn.hostText {
+		// The host side changed: send it without reading the device first.
+		select {
+		case conn.commands <- simulatorCommand{
+			method: "simulator.clipboard", input: c.SimulatorInput{Device: conn.device, Owner: conn.owner, Action: "write", Value: host}, report: true,
+			settle:   func() { conn.clipboardPending = false },
+			callback: func(c.SimulatorResult) { conn.guestText = host },
+		}:
+			conn.hostText, conn.clipboardPending = host, true
+		default:
+		}
+		return
+	}
+	// Reading the device starts a simctl process. Poll it briskly only while
+	// the user is working in the simulator, where an in-app copy happens.
+	conn.clipboardTicks++
+	if conn.clipboardSeen && conn.clipboardTicks%4 != 0 && time.Since(conn.lastInput) > 3*time.Second {
+		return
+	}
 	select {
 	case conn.commands <- simulatorCommand{
 		method: "simulator.clipboard", input: c.SimulatorInput{Device: conn.device, Owner: conn.owner, Action: "read"},
@@ -888,9 +927,8 @@ func (d *desktop) syncSimulatorClipboard(state *simulatorTabView, conn *simulato
 			if conn.clipboardSeen {
 				switch {
 				case current != conn.hostText:
-					conn.clipboardPending = true
 					text := current
-					d.queueSimulator(state, simulatorCommand{
+					conn.clipboardPending = d.queueSimulator(state, simulatorCommand{
 						method: "simulator.clipboard", input: c.SimulatorInput{Action: "write", Value: text}, report: true,
 						settle:   func() { conn.clipboardPending = false },
 						callback: func(c.SimulatorResult) { conn.guestText = text },

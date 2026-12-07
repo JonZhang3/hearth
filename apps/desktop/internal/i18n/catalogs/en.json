@@ -1996,6 +1996,7 @@
   "simulator.hingeHalfOpen": "Half Open",
   "simulator.hingeOpen": "Open Fully",
   "simulator.home": "Home",
+  "simulator.inputBusy": "The simulator is still busy with earlier input. Try again.",
   "simulator.limit": "Up to four devices per conversation",
   "simulator.lock": "Lock",
   "simulator.longPressButton": "Long press {button}",

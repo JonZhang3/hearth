@@ -1996,6 +1996,7 @@
   "simulator.hingeHalfOpen": "半開き",
   "simulator.hingeOpen": "全開",
   "simulator.home": "ホーム",
+  "simulator.inputBusy": "シミュレータは前の入力を処理中です。もう一度お試しください。",
   "simulator.limit": "会話ごとに最大4台まで接続できます",
   "simulator.lock": "ロック",
   "simulator.longPressButton": "{button}を長押し",

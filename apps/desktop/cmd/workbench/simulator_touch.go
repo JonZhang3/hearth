@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"net"
+	"strconv"
 	"sync"
 	"time"
 
@@ -70,6 +71,16 @@ func (c *simulatorConnection) writeTouches(ctx context.Context, socket net.Conn)
 				socket.Close()
 				return
 			}
+		case scale := <-c.rescale:
+			body := strconv.FormatFloat(scale, 'f', -1, 64)
+			frame := binary.LittleEndian.AppendUint32(nil, uint32(len(body)))
+			frame = append(append(frame, 9), body...)
+			socket.SetWriteDeadline(time.Now().Add(time.Second))
+			if _, err := socket.Write(frame); err != nil {
+				socket.Close()
+				return
+			}
+			continue
 		case <-c.touches.ready:
 		}
 		for {
@@ -99,6 +110,9 @@ func (c *simulatorConnection) writeTouches(ctx context.Context, socket net.Conn)
 
 func (d *desktop) sendSimulatorTouch(state *simulatorTabView, input c.SimulatorInput) {
 	input.Gesture = state.touchGesture
+	if conn := state.connection; conn != nil {
+		conn.lastInput = time.Now()
+	}
 	if conn := state.connection; conn != nil && !conn.touches.offer(input) {
 		state.disconnect()
 		state.error = d.tr.SimulatorPreviewUnavailable()

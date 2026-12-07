@@ -1996,6 +1996,7 @@
   "simulator.hingeHalfOpen": "半开",
   "simulator.hingeOpen": "展开",
   "simulator.home": "主屏幕",
+  "simulator.inputBusy": "模拟器仍在处理之前的输入，请稍后重试。",
   "simulator.limit": "每个对话最多连接四台设备",
   "simulator.lock": "锁屏",
   "simulator.longPressButton": "长按{button}",

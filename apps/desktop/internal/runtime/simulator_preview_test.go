@@ -86,7 +86,7 @@ func TestSimulatorStaticScreenReceivesLastPictureWithoutAnotherEncoderWrite(t *t
 	h.read(video)
 	select {
 	case frame := <-video:
-		if !bytes.Equal(frame, append(bytes.Clone(encoded), c.SimulatorH264AUD...)) {
+		if !bytes.Equal(frame, encoded) {
 			t.Fatalf("picture boundary was lost: %x", frame)
 		}
 	default:

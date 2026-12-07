@@ -92,6 +92,8 @@ func (s *SimulatorService) launchRecording(input c.SimulatorInput) (*simulatorRe
 	recording := &simulatorRecording{owner: input.Owner, target: input.Path, dir: dir, started: make(chan struct{}), done: make(chan struct{})}
 	staged := filepath.Join(dir, "capture.mov")
 	recording.cmd = exec.Command("/usr/bin/xcrun", "simctl", "io", input.Device, "recordVideo", "--codec=h264", staged)
+	// Start detection reads simctl's English progress text.
+	recording.cmd.Env = append(os.Environ(), "LC_ALL=en_US.UTF-8")
 	recording.cmd.Stderr = &recordingProgress{output: os.Stderr, started: recording.started}
 	if err := recording.cmd.Start(); err != nil {
 		os.RemoveAll(dir)

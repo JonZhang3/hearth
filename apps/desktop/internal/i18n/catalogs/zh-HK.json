@@ -1996,6 +1996,7 @@
   "simulator.hingeHalfOpen": "半開",
   "simulator.hingeOpen": "展開",
   "simulator.home": "主畫面",
+  "simulator.inputBusy": "模擬器仍在處理之前的輸入，請稍後再試。",
   "simulator.limit": "每個對話最多連接四個裝置",
   "simulator.lock": "鎖定",
   "simulator.longPressButton": "長按{button}",

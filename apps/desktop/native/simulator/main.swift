@@ -29,12 +29,9 @@ struct Request: Decodable {
   var operation: String
   var udid: String?
   var phase: String?
-  var x: Double?
-  var y: Double?
   var width: Double?
   var height: Double?
   var button: String?
-  var press: String?
   var text: String?
   var key: String?
   var streamId: String?
@@ -42,9 +39,7 @@ struct Request: Decodable {
   var streamScale: Double?
   var value: String?
   var gesture: String?
-  var pathRequestId: String?
   fileprivate var contacts: [TouchContact]?
-  fileprivate var samples: [TouchSample]?
 }
 
 private struct PreviewGeometry: Equatable {
@@ -108,18 +103,13 @@ private struct TouchContact: Decodable {
   let y: Double
 }
 
-private struct TouchSample: Decodable {
-  let atMs: Int
-  let contacts: [TouchContact]
-}
-
 private struct TouchFailure: Error {
   let code: String
   let message: String
 }
 
 // The HID iterator asks for the next event only after writing the previous one.
-// Keep a replaceable move slot for live input, and preserve every timed sample.
+// Keep a replaceable move slot for live input.
 private actor TouchGesture {
   private var first: [CGPoint]?
   private var move: [CGPoint]?
@@ -130,15 +120,11 @@ private actor TouchGesture {
   private var previousWasSample = false
   private var written = 0
   private var cancelled = false
-  private let path: [(Int, [CGPoint])]
-  private var index = 0
-  private var start: ContinuousClock.Instant?
   private let didWriteDown: (Int) -> Void
 
-  init(_ points: [CGPoint], path: [(Int, [CGPoint])] = [], didWriteDown: @escaping (Int) -> Void) {
-    first = path.isEmpty ? points : nil
+  init(_ points: [CGPoint], didWriteDown: @escaping (Int) -> Void) {
+    first = points
     position = points
-    self.path = path
     self.didWriteDown = didWriteDown
   }
 
@@ -190,20 +176,6 @@ private actor TouchGesture {
       if written == 1 { didWriteDown(written) }
     }
     try Task.checkCancellation()
-    if !path.isEmpty {
-      if index == path.count {
-        index += 1
-        return event(path[path.count - 1].1, direction: .up)
-      }
-      guard index < path.count else { return nil }
-      let (offset, points) = path[index]
-      let clock = ContinuousClock()
-      let origin = start ?? clock.now
-      start = origin
-      try await clock.sleep(until: origin.advanced(by: .milliseconds(offset)))
-      index += 1
-      return event(points, direction: .down)
-    }
     if let queued = dequeue() { return queued }
     if finished { return nil }
     return await withCheckedContinuation { waiter = $0 }
@@ -214,12 +186,10 @@ private actor TouchGesture {
 
 private struct ActiveTouch {
   let gesture: String
-  let requestId: String
   let ids: [Int]
   let size: CGSize
   let queue: TouchGesture
   let delivery: Task<Void, Never>
-  let timed: Bool
 }
 
 actor Devices {
@@ -229,9 +199,9 @@ actor Devices {
   var streams: [String: any VideoStreamOperation] = [:]
   private var hingeObservers: [String: Task<Void, Never>] = [:]
   private var displayObservers: [String: Task<Void, Never>] = [:]
-  var contacts: [String: CGPoint] = [:]
+  // The latest settled geometry the display observer reported, by device.
+  private var geometries: [String: PreviewGeometry] = [:]
   private var touch: ActiveTouch?
-  var heldButtons: [String: [String: SimulatorHIDButton]] = [:]
   init(output: Output) { self.output = output }
 
   func resolve(_ udid: String?) throws -> Simulator {
@@ -246,11 +216,7 @@ actor Devices {
   private func finishTouch() async {
     guard let touch else { return }
     self.touch = nil
-    if touch.timed {
-      touch.delivery.cancel()
-    } else {
-      await touch.queue.push("cancel", points: nil)
-    }
+    await touch.queue.push("cancel", points: nil)
     await touch.delivery.value
   }
 
@@ -288,40 +254,28 @@ actor Devices {
     })
   }
 
-  private func startTouch(_ request: Request, contacts: [TouchContact], path: [TouchSample]? = nil) async throws {
-    if let touch, touch.timed {
-      throw TouchFailure(code: "input_busy", message: "A timed touch path is active")
-    }
+  private func startTouch(_ request: Request, contacts: [TouchContact]) async throws {
     await finishTouch()
     let device: Simulator
     let size: CGSize
     let hid: SimulatorHID
     do {
       device = try resolve(request.udid)
-      size = try await previewGeometry(device).pointSize
+      // Reuse the geometry the preview already reported rather than asking
+      // CoreSimulator again on every touch-down. The desktop holds touches
+      // while a display transition is pending.
+      if let cached = geometries[device.udid], !cached.transitioning {
+        size = cached.pointSize
+      } else {
+        size = try await previewGeometry(device).pointSize
+      }
       hid = try await device.hid.connect()
     } catch {
       throw touchFailure(error, code: "input_not_ready")
     }
     let (ids, points) = try touchPoints(contacts, request: request, size: size)
-    var timed: [(Int, [CGPoint])] = []
-    if let path {
-      guard (2...240).contains(path.count), path.first?.atMs == 0 else {
-        throw TouchFailure(code: "invalid_path", message: "Expected 2–240 touch samples starting at 0 ms")
-      }
-      var last = -1
-      for sample in path {
-        let (sampleIDs, samplePoints) = try touchPoints(sample.contacts, request: request, size: size)
-        guard ids == sampleIDs, sample.atMs > last, sample.atMs <= 5_000 else {
-          throw TouchFailure(code: "invalid_path", message: "Touch paths require stable contact IDs and increasing offsets up to 5 seconds")
-        }
-        timed.append((sample.atMs, samplePoints))
-        last = sample.atMs
-      }
-    }
-
     let gesture = request.gesture ?? ""
-    let queue = TouchGesture(points, path: timed) { [output] written in
+    let queue = TouchGesture(points) { [output] written in
       let result: [String: Any] = ["gesture": gesture, "status": "down_written", "phase": "down", "written": written]
       if let data = try? JSONSerialization.data(withJSONObject: result) { output.frame(7, data) }
     }
@@ -338,12 +292,10 @@ actor Devices {
       let (written, cancelled) = await queue.progress()
       if status == "completed", cancelled { status = "cancelled" }
       if status == "failed", written > 0 { status = "partial" }
-      let result = touchResult(request, status: status, phase: path == nil ? "end" : "path", failure: failure, written: written)
-      if path == nil { publishTouch(result) }
-      else { output.json(["requestId": request.requestId, "result": ["touch": result]]) }
+      publishTouch(touchResult(request, status: status, phase: "end", failure: failure, written: written))
       if touch?.queue === queue { touch = nil }
     }
-    touch = ActiveTouch(gesture: gesture, requestId: request.requestId, ids: ids, size: size, queue: queue, delivery: delivery, timed: path != nil)
+    touch = ActiveTouch(gesture: gesture, ids: ids, size: size, queue: queue, delivery: delivery)
   }
 
   private func sendTouch(_ request: Request) async throws {
@@ -353,11 +305,11 @@ actor Devices {
       if touch?.gesture == gesture { await finishTouch() }
       return
     }
-    let contacts = request.contacts ?? [TouchContact(id: 0, x: request.x ?? 0, y: request.y ?? 0)]
+    let contacts = request.contacts ?? []
     if phase == "down" {
       try await startTouch(request, contacts: contacts)
     } else {
-      guard let touch, touch.gesture == gesture, !touch.timed, let phase, ["move", "up"].contains(phase) else {
+      guard let touch, touch.gesture == gesture, let phase, ["move", "up"].contains(phase) else {
         throw TouchFailure(code: "no_active_touch", message: "The touch gesture has no active down event")
       }
       let (ids, points) = try touchPoints(contacts, request: request, size: touch.size)
@@ -374,20 +326,9 @@ actor Devices {
     hingeObservers.removeAll()
     for observer in displayObservers.values { observer.cancel() }
     displayObservers.removeAll()
+    geometries.removeAll()
     for stream in streams.values { try? await stream.stopStreaming() }
     streams.removeAll()
-    for (udid, point) in contacts {
-      if let device = devices[udid], let hid = try? await device.hid.connect() {
-        try? await hid.send(event: .touch(direction: .up, x: point.x, y: point.y), logger: device.logger)
-      }
-    }
-    contacts.removeAll()
-    for (udid, buttons) in heldButtons {
-      if let device = devices[udid], let hid = try? await device.hid.connect() {
-        for button in buttons.values { try? await hid.send(event: .button(direction: .up, button: button), logger: device.logger) }
-      }
-    }
-    heldButtons.removeAll()
   }
 
   func handle(_ request: Request) async {
@@ -400,7 +341,7 @@ actor Devices {
     if request.operation == "touchStream" {
       do { try await sendTouch(request) }
       catch {
-        let active = touch.flatMap { !$0.timed && $0.gesture == (request.gesture ?? "") ? $0 : nil }
+        let active = touch.flatMap { $0.gesture == (request.gesture ?? "") ? $0 : nil }
         let progress = await active?.queue.progress()
         let written = progress?.written ?? 0
         publishTouch(touchResult(request, status: written > 0 ? "partial" : "rejected", phase: request.phase,
@@ -424,32 +365,13 @@ actor Devices {
       }
       return
     }
-    if request.operation == "touchPath" {
-      do {
-        guard let samples = request.samples, let first = samples.first else {
-          throw TouchFailure(code: "invalid_path", message: "The touch path is empty")
-        }
-        try await startTouch(request, contacts: first.contacts, path: samples)
-      } catch {
-        let result = touchResult(request, status: "rejected", phase: "path", failure: touchFailure(error, code: "invalid_path"))
-        output.json(["requestId": request.requestId, "result": ["touch": result]])
-      }
-      return
-    }
-    if request.operation == "cancelTouchPath" {
-      if let touch, touch.timed, touch.requestId == request.pathRequestId {
-        await finishTouch()
-      }
-      return
-    }
     do {
       var result: [String: Any] = [:]
-      if request.operation == "hello" {
-        result = ["version": 1, "capabilities": ["touch", "text", "home", "lock", "volume", "video"]]
-      } else if request.operation == "stopStream" {
+      if request.operation == "stopStream" {
         if let id = request.streamId {
           hingeObservers.removeValue(forKey: id)?.cancel()
           displayObservers.removeValue(forKey: id)?.cancel()
+          geometries.removeAll()
           if let stream = streams.removeValue(forKey: id) { try await stream.stopStreaming() }
         }
       } else {
@@ -459,7 +381,7 @@ actor Devices {
           await finishTouch()
           let hid = try await device.hid.connect()
           if request.operation == "key" {
-            let keys: [String: UInt32] = ["Enter": 40, "ForwardDelete": 76, "Backspace": 42, "delete": 42, "Tab": 43, "Escape": 41, "ArrowUp": 82, "ArrowDown": 81, "ArrowLeft": 80, "ArrowRight": 79]
+            let keys: [String: UInt32] = ["Enter": 40, "ForwardDelete": 76, "delete": 42, "Tab": 43, "Escape": 41, "ArrowUp": 82, "ArrowDown": 81, "ArrowLeft": 80, "ArrowRight": 79]
             let edits: [String: UInt32] = ["cut": 27, "copy": 6, "paste": 25, "selectAll": 4, "undo": 29, "redo": 29]
             let name = request.key ?? ""
             if let key = keys[name] {
@@ -519,51 +441,17 @@ actor Devices {
           result["value"] = slow != 0 ? "on" : "off"
         case "describe":
           result = try await previewGeometry(device).payload
-        case "touch", "release", "button":
+        case "button":
+          await finishTouch()
+          let buttons: [String: SimulatorHIDButton] = ["home": .homeButton, "lock": .lock, "volumeUp": .volumeUp, "volumeDown": .volumeDown]
+          guard let button = buttons[request.button ?? ""] else { throw Failure("Unsupported button") }
           let hid = try await device.hid.connect()
-          let event: SimulatorHIDEvent
-          if request.operation == "button" {
-            await finishTouch()
-            let buttons: [String: SimulatorHIDButton] = ["home": .homeButton, "lock": .lock, "volumeUp": .volumeUp, "volumeDown": .volumeDown]
-            guard let button = buttons[request.button ?? ""] else { throw Failure("Unsupported button") }
-            if request.press == "long" {
-              let name = request.button!
-              heldButtons[device.udid, default: [:]][name] = button
-              defer { heldButtons[device.udid]?.removeValue(forKey: name) }
-              do {
-                try await hid.send(event: .button(direction: .down, button: button), logger: device.logger)
-                try await Task.sleep(nanoseconds: 600_000_000)
-                try await hid.send(event: .button(direction: .up, button: button), logger: device.logger)
-              } catch {
-                try? await hid.send(event: .button(direction: .up, button: button), logger: device.logger)
-                throw error
-              }
-              output.json(["requestId": request.requestId, "result": result])
-              return
-            }
-            event = .shortButtonPress(button)
-          } else if request.operation == "release" {
-            await finishTouch()
-            if let buttons = heldButtons.removeValue(forKey: device.udid) {
-              for button in buttons.values { try? await hid.send(event: .button(direction: .up, button: button), logger: device.logger) }
-            }
-            let last = contacts.removeValue(forKey: device.udid) ?? .zero
-            event = .touch(direction: .up, x: last.x, y: last.y)
-          } else {
-            guard let x = request.x, let y = request.y, let width = request.width, let height = request.height,
-                  x.isFinite, y.isFinite, width > 0, height > 0, x >= 0, y >= 0, x < width, y < height,
-                  ["down", "move", "up"].contains(request.phase ?? "") else { throw Failure("Invalid touch coordinates") }
-            let geometry = try await previewGeometry(device)
-            let point = CGPoint(x: x / width * geometry.pointSize.width, y: y / height * geometry.pointSize.height)
-            event = .touch(direction: request.phase == "up" ? .up : .down, x: point.x, y: point.y)
-            if request.phase == "up" { contacts.removeValue(forKey: device.udid) } else { contacts[device.udid] = point }
-          }
-          try await hid.send(event: event, logger: device.logger)
+          try await hid.send(event: .shortButtonPress(button), logger: device.logger)
         case "startStream", "startFixedStream":
           guard let id = request.streamId, UUID(uuidString: id) != nil else { throw Failure("Invalid stream identifier") }
           let fixed = request.operation == "startFixedStream"
+          // A restart replaces the encoder, for a fixed cadence or a new scale.
           if let previous = streams[id] {
-            guard fixed else { throw Failure("Stream already exists") }
             try await previous.stopStreaming()
             streams.removeValue(forKey: id)
           }
@@ -602,6 +490,7 @@ actor Devices {
             displayObservers[id] = Task {
               var previous: PreviewGeometry?
               func publish(_ geometry: PreviewGeometry) {
+                geometries[device.udid] = geometry
                 guard geometry != previous else { return }
                 previous = geometry
                 if let data = try? JSONSerialization.data(withJSONObject: geometry.payload) {
@@ -658,6 +547,14 @@ struct Failure: Error, CustomStringConvertible { let description: String; init(_
     BundledResources.hostDirectoryPath = FileManager.default.fileExists(atPath: bundled.path) ? bundled.path : resources.path
     let output = Output(), input = FileHandle.standardInput
     let devices = Devices(output: output)
+    // Device controls such as text paste and rotation can take seconds. Run them
+    // in order on their own task so live touches and key-frame requests keep flowing.
+    // Keys and buttons are single HID events: they stay inline with touches so a
+    // Home press cannot land after, and cancel, a gesture the user began later.
+    let (controls, controlQueue) = AsyncStream<Request>.makeStream()
+    let control = Task {
+      for await request in controls { await devices.handle(request) }
+    }
     // Read exact lengths on a detached executor; EOF ends the helper and all owned connections.
     await Task.detached {
       func read(_ count: Int) -> Data? {
@@ -671,9 +568,16 @@ struct Failure: Error, CustomStringConvertible { let description: String; init(_
       while let header = read(5) {
         let length = header.prefix(4).enumerated().reduce(0) { $0 | Int($1.element) << ($1.offset * 8) }
         guard header[4] == 1, length > 0, length <= 1024 * 1024, let payload = read(length), let request = try? JSONDecoder().decode(Request.self, from: payload) else { break }
-        await devices.handle(request)
+        switch request.operation {
+        case "keyFrame", "touchStream", "touchReady", "key", "button":
+          await devices.handle(request)
+        default:
+          controlQueue.yield(request)
+        }
       }
     }.value
+    controlQueue.finish()
+    await control.value
     await devices.close()
   }
 }

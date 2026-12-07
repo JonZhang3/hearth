@@ -152,12 +152,15 @@ func TestSimulatorDragKeepsContactBoundariesWhenTransportFallsBehind(t *testing.
 			t.Fatalf("next touch = %+v, want %+v", event, want)
 		}
 	}
-	for _, event := range []c.SimulatorInput{{Value: "move", X: 4}, {Value: "up", X: 5}, {Value: "down", X: 6}, {Value: "cancel"}} {
+	oneFinger := func(phase string, x float64) c.SimulatorInput {
+		return c.SimulatorInput{Value: phase, Contacts: []c.SimulatorContact{{X: x}}}
+	}
+	for _, event := range []c.SimulatorInput{oneFinger("move", 4), oneFinger("up", 5), oneFinger("down", 6), {Value: "cancel"}} {
 		if !queue.offer(event) {
 			t.Fatal("the drag boundary was rejected")
 		}
 	}
-	for _, want := range []c.SimulatorInput{{Value: "up", X: 5}, {Value: "down", X: 6}, {Value: "cancel"}} {
+	for _, want := range []c.SimulatorInput{oneFinger("up", 5), oneFinger("down", 6), {Value: "cancel"}} {
 		event, ok := queue.next()
 		if !ok || !reflect.DeepEqual(event, want) {
 			t.Fatalf("next touch = %+v, want %+v", event, want)

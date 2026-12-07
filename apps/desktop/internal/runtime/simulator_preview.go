@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -43,10 +44,11 @@ type simulatorHelper struct {
 	cmd          *exec.Cmd
 	input        io.WriteCloser
 	output       *bufio.Reader
-	request      sync.Mutex
-	replyMu      sync.Mutex
-	replies      map[string]chan simulatorHelperResult
-	done         chan struct{}
+	// request admits one control call at a time and is released by it.
+	request chan struct{}
+	replyMu sync.Mutex
+	replies map[string]chan simulatorHelperResult
+	done    chan struct{}
 }
 
 type simulatorHelperResult struct {
@@ -103,7 +105,7 @@ func (s *SimulatorService) startPreview(requestContext context.Context, input c.
 	if input.StreamScale == 0 {
 		input.StreamScale = 1
 	}
-	if (input.FPS != 30 && input.FPS != 60) || (input.StreamScale != .25 && input.StreamScale != .5 && input.StreamScale != 1) {
+	if (input.FPS != 30 && input.FPS != 60) || !validSimulatorStreamScale(input.StreamScale) {
 		listener.Close()
 		cancel()
 		os.RemoveAll(dir)
@@ -145,22 +147,42 @@ func (s *SimulatorService) serveSimulatorPreview(preview *simulatorPreview, path
 	video := make(chan []byte, 4)
 	go helper.read(video)
 	stream := uuid.NewString()
+	rescale := make(chan float64, 1)
+	// Encoder restarts run apart from delivery so frames, touch results and
+	// heartbeats keep flowing while the helper reconfigures the stream.
+	go func() {
+		fixed, scale := false, preview.scale
+		for {
+			select {
+			case <-preview.ctx.Done():
+				return
+			case <-helper.fixedCadence:
+				fixed = true
+			case next := <-rescale:
+				if next == scale {
+					continue
+				}
+				scale = next
+			}
+			action := "startStream"
+			if fixed {
+				action = "startFixedStream"
+			}
+			_, err := helper.call(preview.ctx, 8*time.Second, preview.device, c.SimulatorInput{Action: action, Value: stream, FPS: preview.fps, StreamScale: scale})
+			if err != nil {
+				if preview.ctx.Err() == nil {
+					log.Printf("Restart simulator video for %s: %v", preview.device, err)
+				}
+				preview.cancel()
+				return
+			}
+		}
+	}()
 	go func() {
 		heartbeat := time.NewTicker(3 * time.Second)
 		defer heartbeat.Stop()
 		for {
 			select {
-			case <-helper.fixedCadence:
-				restart, cancel := context.WithTimeout(preview.ctx, 8*time.Second)
-				_, err := helper.call(restart, preview.device, c.SimulatorInput{Action: "startFixedStream", Value: stream, FPS: preview.fps, StreamScale: preview.scale})
-				cancel()
-				if err != nil {
-					if preview.ctx.Err() == nil {
-						log.Printf("Restart simulator video for %s: %v", preview.device, err)
-					}
-					preview.cancel()
-					return
-				}
 			case <-helper.keyFrame:
 				if helper.write([]byte(`{"requestId":"","operation":"keyFrame"}`)) != nil {
 					preview.cancel()
@@ -198,9 +220,7 @@ func (s *SimulatorService) serveSimulatorPreview(preview *simulatorPreview, path
 	}()
 	// Capture can start before display activity settles. The helper sends
 	// geometry updates independently as soon as the active display is known.
-	ctx, cancel := context.WithTimeout(preview.ctx, 8*time.Second)
-	_, err = helper.call(ctx, preview.device, c.SimulatorInput{Action: "startStream", Value: stream, FPS: preview.fps, StreamScale: preview.scale})
-	cancel()
+	_, err = helper.call(preview.ctx, 8*time.Second, preview.device, c.SimulatorInput{Action: "startStream", Value: stream, FPS: preview.fps, StreamScale: preview.scale})
 	if err != nil {
 		if preview.ctx.Err() == nil {
 			log.Printf("Start simulator video for %s: %v", preview.device, err)
@@ -225,6 +245,19 @@ func (s *SimulatorService) serveSimulatorPreview(preview *simulatorPreview, path
 				helper.requestKeyFrame()
 				continue
 			}
+			if kind == 9 {
+				// The desktop asks for the encoded size that matches what it shows.
+				scale, err := strconv.ParseFloat(string(data), 64)
+				if err != nil || !validSimulatorStreamScale(scale) {
+					return
+				}
+				select {
+				case <-rescale:
+				default:
+				}
+				rescale <- scale
+				continue
+			}
 			if kind != 6 {
 				return
 			}
@@ -240,7 +273,7 @@ func (s *SimulatorService) serveSimulatorPreview(preview *simulatorPreview, path
 			payload, err := json.Marshal(map[string]any{
 				"requestId": "", "udid": preview.device, "operation": "touchStream",
 				"phase": input.Value, "gesture": input.Gesture, "contacts": input.Contacts,
-				"x": input.X, "y": input.Y, "width": input.Width, "height": input.Height,
+				"width": input.Width, "height": input.Height,
 			})
 			if err != nil || helper.write(payload) != nil {
 				return
@@ -251,6 +284,10 @@ func (s *SimulatorService) serveSimulatorPreview(preview *simulatorPreview, path
 	case <-preview.ctx.Done():
 	case <-helper.done:
 	}
+}
+
+func validSimulatorStreamScale(scale float64) bool {
+	return scale == .25 || scale == .5 || scale == 1
 }
 
 func startSimulatorHelper(path string) (*simulatorHelper, error) {
@@ -272,7 +309,7 @@ func startSimulatorHelper(path string) (*simulatorHelper, error) {
 	}
 	return &simulatorHelper{
 		cmd: cmd, input: input, output: bufio.NewReader(output), replies: make(map[string]chan simulatorHelperResult),
-		keyFrame: make(chan struct{}, 1), fixedCadence: make(chan struct{}, 1), geometry: make(chan []byte, 1), hinge: make(chan []byte, 1), touches: make(chan []byte, 32), done: make(chan struct{}),
+		keyFrame: make(chan struct{}, 1), fixedCadence: make(chan struct{}, 1), geometry: make(chan []byte, 1), hinge: make(chan []byte, 1), touches: make(chan []byte, 32), done: make(chan struct{}), request: make(chan struct{}, 1),
 	}, nil
 }
 
@@ -307,15 +344,9 @@ func (h *simulatorHelper) read(video chan []byte) {
 				reply <- result
 			}
 		case 3:
-			frame, complete := simulatorDelimitedFrame(data)
-			if !complete {
+			if !simulatorCompleteFrame(data) {
 				// A lost boundary makes delta frames unsafe until the next IDR.
-				for len(video) > 0 {
-					select {
-					case <-video:
-					default:
-					}
-				}
+				drainSimulatorVideo(video)
 				waitingForIDR = true
 				if !fixed {
 					fixed = true
@@ -332,24 +363,28 @@ func (h *simulatorHelper) read(video chan []byte) {
 				continue
 			}
 			select {
-			case video <- frame:
+			case video <- data:
 				waitingForIDR = false
 			default:
 				// Drop the backlog together: dependent frames are unusable until the next IDR.
-				for len(video) > 0 {
-					select {
-					case <-video:
-					default:
-					}
-				}
+				drainSimulatorVideo(video)
 				waitingForIDR = true
 				h.requestKeyFrame()
 			}
 		case 7:
-			select {
-			case h.touches <- data:
-			default:
-				return
+			// A stalled preview writer must not end the helper. Keep the newest
+			// results: each one reports its own gesture boundary.
+			for {
+				select {
+				case h.touches <- data:
+				default:
+					select {
+					case <-h.touches:
+					default:
+					}
+					continue
+				}
+				break
 			}
 		case 4, 8:
 			latest := h.geometry
@@ -381,22 +416,27 @@ func (h *simulatorHelper) write(payload []byte) error {
 	return writeSimulatorFrame(h.input, 1, payload)
 }
 
-func (h *simulatorHelper) call(ctx context.Context, device string, input c.SimulatorInput) (c.SimulatorResult, error) {
-	// Timed paths run in their own native task so an ordinary control can cancel them.
-	if input.Action != "touchPath" {
-		h.request.Lock()
-		defer h.request.Unlock()
-	}
-	if err := ctx.Err(); err != nil {
-		return c.SimulatorResult{}, err
+// errSimulatorHelperStalled reports a helper that took a request and did not
+// answer within its timeout. Time spent waiting behind other calls is not
+// counted: that wait says nothing about the helper's health.
+var errSimulatorHelperStalled = errors.New("The simulator helper stopped responding")
+
+// call sends one control request once earlier ones finish. The timeout starts
+// when the request is written; ctx bounds the whole call.
+func (h *simulatorHelper) call(ctx context.Context, timeout time.Duration, device string, input c.SimulatorInput) (c.SimulatorResult, error) {
+	select {
+	case h.request <- struct{}{}:
+		defer func() { <-h.request }()
+	case <-ctx.Done():
+		return c.SimulatorResult{}, ctx.Err()
+	case <-h.done:
+		return c.SimulatorResult{}, errors.New("The simulator helper disconnected")
 	}
 	id := uuid.NewString()
 	payload, err := json.Marshal(map[string]any{
 		"requestId": id, "udid": device, "operation": input.Action,
 		"streamId": input.Value, "key": input.Value, "button": input.Value,
-		"text": input.Value, "value": input.Value, "phase": input.Value, "x": input.X, "y": input.Y,
-		"width": input.Width, "height": input.Height, "fps": input.FPS, "streamScale": input.StreamScale,
-		"gesture": input.Gesture, "samples": input.Samples,
+		"text": input.Value, "value": input.Value, "fps": input.FPS, "streamScale": input.StreamScale,
 	})
 	if err != nil {
 		return c.SimulatorResult{}, err
@@ -413,13 +453,13 @@ func (h *simulatorHelper) call(ctx context.Context, device string, input c.Simul
 	if err := h.write(payload); err != nil {
 		return c.SimulatorResult{}, err
 	}
+	deadline := time.NewTimer(timeout)
+	defer deadline.Stop()
 	select {
 	case <-ctx.Done():
-		if input.Action == "touchPath" {
-			cancel, _ := json.Marshal(map[string]string{"requestId": "", "operation": "cancelTouchPath", "pathRequestId": id})
-			_ = h.write(cancel)
-		}
 		return c.SimulatorResult{}, ctx.Err()
+	case <-deadline.C:
+		return c.SimulatorResult{}, errSimulatorHelperStalled
 	case <-h.done:
 		return c.SimulatorResult{}, errors.New("The simulator helper disconnected")
 	case result := <-reply:
@@ -438,9 +478,6 @@ func (s *SimulatorService) sendInput(ctx context.Context, input c.SimulatorInput
 	}
 	s.mu.Unlock()
 	if helper == nil {
-		if input.Action == "touchPath" {
-			return c.SimulatorResult{Touch: &c.SimulatorTouchResult{Gesture: input.Gesture, Status: "unavailable", Code: "input_not_ready"}}, nil
-		}
 		return c.SimulatorResult{}, errors.New("Simulator input is unavailable")
 	}
 	if input.Action == "pasteClipboard" {
@@ -452,24 +489,6 @@ func (s *SimulatorService) sendInput(ctx context.Context, input c.SimulatorInput
 		}
 		input.Action, input.Value = "key", "paste"
 	}
-	if input.Action == "touchPath" {
-		if len(input.Samples) > 240 {
-			return c.SimulatorResult{Touch: &c.SimulatorTouchResult{Gesture: input.Gesture, Status: "rejected", Code: "invalid_path"}}, nil
-		}
-		for _, sample := range input.Samples {
-			if len(sample.Contacts) > 2 {
-				return c.SimulatorResult{Touch: &c.SimulatorTouchResult{Gesture: input.Gesture, Status: "rejected", Code: "invalid_contacts", MaxContacts: 2}}, nil
-			}
-		}
-		ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
-		defer cancel()
-		result, err := helper.call(ctx, input.Device, input)
-		if err != nil {
-			// A transport failure cannot establish how much of the path reached the device.
-			result.Touch = &c.SimulatorTouchResult{Gesture: input.Gesture, Status: "unknown", Code: "hid_result_unavailable", Message: err.Error()}
-		}
-		return result, nil
-	}
 	timeout := 2 * time.Second
 	if input.Action == "rotate" {
 		timeout = 8 * time.Second
@@ -478,43 +497,16 @@ func (s *SimulatorService) sendInput(ctx context.Context, input c.SimulatorInput
 		// transfer and restoration before the helper acknowledges the input.
 		timeout = 35 * time.Second
 	}
-	ctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
 	switch input.Action {
-	case "touch", "key", "text", "button", "rotate", "hinge", "softwareKeyboard", "slowAnimations", "settings":
-		result, err := helper.call(ctx, input.Device, input)
-		if ctx.Err() != nil && input.Action != "hinge" {
+	case "key", "text", "button", "rotate", "hinge", "softwareKeyboard", "slowAnimations", "settings":
+		result, err := helper.call(ctx, timeout, input.Device, input)
+		// Restart only a helper that missed its own deadline.
+		if errors.Is(err, errSimulatorHelperStalled) && input.Action != "hinge" {
 			helper.cmd.Process.Kill()
 		}
 		return result, err
 	default:
 		return c.SimulatorResult{}, errors.New("Invalid simulator input action")
-	}
-}
-
-func (s *SimulatorService) releasePreview(ctx context.Context, input c.SimulatorInput) error {
-	s.mu.Lock()
-	p := s.preview
-	s.mu.Unlock()
-	if p == nil || input.Owner != p.owner || input.Device != p.device {
-		return nil
-	}
-	if input.Action == "touch" {
-		s.mu.Lock()
-		helper := p.helper
-		s.mu.Unlock()
-		if helper == nil {
-			return nil
-		}
-		_, err := helper.call(ctx, p.device, c.SimulatorInput{Action: "release"})
-		return err
-	}
-	p.cancel()
-	select {
-	case <-p.done:
-		return nil
-	case <-ctx.Done():
-		return ctx.Err()
 	}
 }
 
@@ -559,19 +551,23 @@ func simulatorEncodedPayload(frame []byte) []byte {
 	return frame[offset:]
 }
 
-// The helper frames each encoder write as one access unit. A following AUD
-// closes it even when a static screen produces no next picture.
-func simulatorDelimitedFrame(frame []byte) ([]byte, bool) {
+// The helper frames each encoder write as one access unit, so the frame
+// length alone closes a picture, even when a static screen sends no next one.
+// A write that does not start and end on unit boundaries lost its framing.
+func simulatorCompleteFrame(frame []byte) bool {
 	data := simulatorEncodedPayload(frame)
 	start := bytes.HasPrefix(data, []byte{0, 0, 1}) || bytes.HasPrefix(data, []byte{0, 0, 0, 1})
-	if !start || len(data) < 5 || data[len(data)-1] == 0 {
-		return nil, false
+	return start && len(data) >= 5 && data[len(data)-1] != 0
+}
+
+func drainSimulatorVideo(video chan []byte) {
+	for {
+		select {
+		case <-video:
+		default:
+			return
+		}
 	}
-	aud := []byte(c.SimulatorH264AUD)
-	if bytes.HasSuffix(data, aud) {
-		return frame, true
-	}
-	return append(frame, aud...), true
 }
 
 // simulatorRecoveryFrame requires an IDR preceded by both configuration units.

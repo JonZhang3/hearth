@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/binary"
 	"encoding/json"
@@ -49,6 +48,13 @@ type simulatorTabView struct {
 	paintedTurns                     int
 	paintedLit                       bool
 	deferredDarkFrame                *simulatorFrame
+	shownFrame                       *simulatorFrame
+	lastFrameAt                      time.Time
+	paintScale                       float32
+	nativeLong                       float64
+	streamWanted                     float64
+	streamWantedSince                time.Time
+	streamRecheck                    *time.Timer
 	hingePreviewUntil                time.Time
 	screenMotion                     simulatorPreviewMotion
 	hingeDirectUntil                 time.Time
@@ -85,6 +91,21 @@ type simulatorConnection struct {
 	clipboardPending    bool
 	clipboardSeen       bool
 	hostText, guestText string
+	droppedNoticeAt     time.Time
+	clipboardTicks      int
+	lastInput           time.Time
+	streamScale         atomic.Uint64
+	// drawArmed reports that the screen's Draw asked to be painted again,
+	// so Window.Repaint reaches it even while other drawings animate.
+	drawArmed atomic.Bool
+	rescale   chan float64
+}
+
+func (c *simulatorConnection) scale() float64 {
+	if bits := c.streamScale.Load(); bits != 0 {
+		return math.Float64frombits(bits)
+	}
+	return 1
 }
 
 // Keep a short presentation queue so callback bursts can span refreshes without
@@ -102,6 +123,8 @@ func (q *simulatorFrames) offer(frame *simulatorFrame) (changed, wake bool) {
 	changed = q.size != size
 	if changed {
 		q.size = size
+		q.queue[0].recycle()
+		q.queue[1].recycle()
 		q.queue = [2]*simulatorFrame{}
 	}
 	wake = q.queue[0] == nil
@@ -111,6 +134,7 @@ func (q *simulatorFrames) offer(frame *simulatorFrame) (changed, wake bool) {
 	case q.queue[1] == nil:
 		q.queue[1] = frame
 	default:
+		q.queue[0].recycle()
 		q.queue[0], q.queue[1] = q.queue[1], frame
 	}
 	return changed, wake
@@ -397,6 +421,11 @@ func (s *simulatorTabView) disconnect() {
 		s.hingeSettle.Stop()
 		s.hingeSettle = nil
 	}
+	if s.streamRecheck != nil {
+		s.streamRecheck.Stop()
+		s.streamRecheck = nil
+	}
+	s.paintScale, s.nativeLong, s.streamWanted = 0, 0, 0
 	if conn := s.connection; conn != nil {
 		conn.cancel()
 		s.connection = nil
@@ -405,7 +434,7 @@ func (s *simulatorTabView) disconnect() {
 	s.masks = nil
 	s.screenLayout = simulatorFrameLayout{}
 	s.paintedSize, s.paintedTurns = image.Point{}, 0
-	s.paintedLit, s.deferredDarkFrame, s.hingePreviewUntil = false, nil, time.Time{}
+	s.paintedLit, s.deferredDarkFrame, s.shownFrame, s.hingePreviewUntil = false, nil, nil, time.Time{}
 	s.screenMotion = simulatorPreviewMotion{}
 	s.hingeDirectUntil = time.Time{}
 	s.turns = 0
@@ -420,7 +449,7 @@ func (d *desktop) connectSimulator(state *simulatorTabView) {
 		return
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	conn := &simulatorConnection{device: state.selected, owner: uuid.NewString(), ctx: ctx, cancel: cancel, commands: make(chan simulatorCommand, 64), hinge: make(chan simulatorCommand, 1), needKeyframe: make(chan struct{}, 1), touches: simulatorTouches{ready: make(chan struct{}, 1)}}
+	conn := &simulatorConnection{device: state.selected, owner: uuid.NewString(), ctx: ctx, cancel: cancel, commands: make(chan simulatorCommand, 256), hinge: make(chan simulatorCommand, 1), needKeyframe: make(chan struct{}, 1), rescale: make(chan float64, 1), touches: simulatorTouches{ready: make(chan struct{}, 1)}}
 	state.connection = conn
 	state.hingeAngle, state.hingeTarget, state.hingeRequested = 0, 0, time.Time{}
 	for _, device := range state.devices {
@@ -500,7 +529,7 @@ func (d *desktop) connectSimulator(state *simulatorTabView) {
 		for failedStarts := 0; failedStarts < maxFailedStarts && ctx.Err() == nil; {
 			var result c.SimulatorResult
 			var ready atomic.Bool
-			err := client.Request(ctx, "simulator.preview", c.SimulatorInput{Device: conn.device, Owner: conn.owner, FPS: 60, StreamScale: 1}, &result)
+			err := client.Request(ctx, "simulator.preview", c.SimulatorInput{Device: conn.device, Owner: conn.owner, FPS: 60, StreamScale: conn.scale()}, &result)
 			if err == nil {
 				err = d.readSimulatorPreview(conn, state, result, &ready)
 			}
@@ -574,7 +603,13 @@ func (d *desktop) readSimulatorPreview(conn *simulatorConnection, state *simulat
 			size := frame.size()
 			mygo.RunOnMain(func() { d.simulatorPresentSize(conn, state, size, geometry.Load()) })
 		} else if wake {
-			d.window.Repaint()
+			if conn.drawArmed.Load() {
+				d.window.Repaint()
+			} else {
+				// The screen sat still, so its Draw stopped asking to be painted
+				// again and a repaint could skip it. Build it once to resume.
+				d.window.Invalidate()
+			}
 		}
 	}
 	var recoveryMu sync.Mutex
@@ -628,12 +663,7 @@ func (d *desktop) readSimulatorPreview(conn *simulatorConnection, state *simulat
 			if offset >= int64(len(data)) {
 				return errors.New("Invalid simulator video metadata")
 			}
-			picture, complete := bytes.CutSuffix(data[offset:], []byte(c.SimulatorH264AUD))
-			if !complete {
-				requestKeyframe()
-				continue
-			}
-			if err := decoder.Decode(picture); err != nil {
+			if err := decoder.Decode(data[offset:]); err != nil {
 				requestKeyframe()
 			}
 		case 4:
@@ -708,6 +738,7 @@ func (d *desktop) updateSimulatorGeometry(state *simulatorTabView, geometry *c.S
 		scale = 2
 	}
 	if geometry != nil && geometry.Width > 0 && geometry.Height > 0 && geometry.Scale > 0 && state.width > 0 && state.height > 0 {
+		state.nativeLong = max(geometry.Width, geometry.Height)
 		screenWidth := min(geometry.Width, geometry.Height)
 		if state.width > state.height {
 			screenWidth = max(geometry.Width, geometry.Height)
@@ -739,8 +770,8 @@ func (d *desktop) simulatorInputReady(conn *simulatorConnection, state *simulato
 	if conn.touchLimit < 1 || state.bitmap == nil || state.inputReady {
 		return
 	}
-	state.inputReady = true
-	d.queueSimulator(state, simulatorCommand{method: "simulator.input", input: c.SimulatorInput{Action: "settings"}, callback: func(result c.SimulatorResult) {
+	// A full queue leaves input unready, so the next readiness check asks again.
+	state.inputReady = d.queueSimulator(state, simulatorCommand{method: "simulator.input", input: c.SimulatorInput{Action: "settings"}, callback: func(result c.SimulatorResult) {
 		settings := state.settings[conn.device]
 		enabled := result.Value == "on"
 		settings.slow = &enabled
@@ -775,20 +806,23 @@ func (d *desktop) simulatorTouchResult(conn *simulatorConnection, state *simulat
 	}
 }
 
-func (d *desktop) queueSimulator(state *simulatorTabView, command simulatorCommand) {
+func (d *desktop) queueSimulator(state *simulatorTabView, command simulatorCommand) bool {
 	conn := state.connection
 	if conn == nil {
-		return
+		return false
 	}
 	command.input.Device, command.input.Owner = conn.device, conn.owner
 	select {
 	case conn.commands <- command:
+		return true
 	default:
-		if command.input.Action != "touch" || command.input.Value != "move" {
-			state.disconnect()
-			state.error = d.tr.SimulatorPreviewUnavailable()
-			d.window.Invalidate()
+		// A slow device operation can hold the queue. Keep the preview and
+		// report the dropped command instead of treating backlog as a failure.
+		if now := time.Now(); now.Sub(conn.droppedNoticeAt) > 3*time.Second {
+			conn.droppedNoticeAt = now
+			d.toasts.Show(u.ToastError, d.tr.SimulatorInputBusy(), u.ToastOptions{})
 		}
+		return false
 	}
 }
 
@@ -797,4 +831,65 @@ func (d *desktop) releaseSimulatorTouch(state *simulatorTabView) {
 		state.touch = false
 		d.sendSimulatorTouch(state, c.SimulatorInput{Value: "cancel"})
 	}
+}
+
+// adaptSimulatorStream asks the encoder for the smallest size that still has
+// a pixel for every pixel the panel shows. Encoding, transport, decoding and
+// upload all scale with it. A smaller size waits until the view settles, so
+// resizing and zoom animation do not restart the stream on every step.
+func (d *desktop) adaptSimulatorStream(state *simulatorTabView) {
+	conn := state.connection
+	screen := state.screenLayout.screen
+	if conn == nil || state.paintScale <= 0 || state.nativeLong <= 0 || screen.W <= 0 || screen.H <= 0 {
+		return
+	}
+	ratio := float64(max(screen.W, screen.H)*state.paintScale) / state.nativeLong
+	want := 1.0
+	switch {
+	case ratio <= .25*1.02:
+		want = .25
+	case ratio <= .5*1.02:
+		want = .5
+	}
+	current := conn.scale()
+	if want == current {
+		state.streamWanted = 0
+		return
+	}
+	now := time.Now()
+	if want != state.streamWanted {
+		state.streamWanted, state.streamWantedSince = want, now
+	}
+	delay := time.Second
+	if want > current {
+		delay = 250 * time.Millisecond
+	}
+	wait := delay - now.Sub(state.streamWantedSince)
+	if state.screenMotion.moving(now) {
+		wait = max(wait, state.screenMotion.began.Add(state.screenMotion.duration).Sub(now))
+	}
+	if state.touch || state.geometryPending {
+		// The touch ending and the geometry settling each build the view again.
+		return
+	}
+	if wait > 0 {
+		if state.streamRecheck == nil {
+			state.streamRecheck = time.AfterFunc(wait, func() {
+				mygo.RunOnMain(func() {
+					if state.connection == conn {
+						state.streamRecheck = nil
+						d.window.Invalidate()
+					}
+				})
+			})
+		}
+		return
+	}
+	conn.streamScale.Store(math.Float64bits(want))
+	state.streamWanted = 0
+	select {
+	case <-conn.rescale:
+	default:
+	}
+	conn.rescale <- want
 }

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"image"
+	"sync"
 	"time"
 
 	n "github.com/egoist/mygo/ui"
@@ -67,7 +68,32 @@ type simulatorVideoDecoder interface {
 
 // A preview frame owns the decoded video buffer.
 type simulatorFrame struct {
-	video *n.YUVImage
+	video    *n.YUVImage
+	recycled bool
+}
+
+// Decoded planes are reused instead of allocating a full picture per frame.
+// A frame gives its planes back only when nothing can read them again: it
+// was dropped before presentation, or the bitmap moved on to the next frame.
+var simulatorPlanes [2]sync.Pool
+
+func simulatorPlane(index, size int) []byte {
+	if buffer, ok := simulatorPlanes[index].Get().(*[]byte); ok && cap(*buffer) >= size {
+		return (*buffer)[:size]
+	}
+	return make([]byte, size)
+}
+
+func (f *simulatorFrame) recycle() {
+	if f == nil || f.video == nil || f.recycled {
+		return
+	}
+	f.recycled = true
+	for index := range simulatorPlanes {
+		if plane := f.video.Planes[index]; plane != nil {
+			simulatorPlanes[index].Put(&plane)
+		}
+	}
 }
 
 func (f *simulatorFrame) size() image.Point {
@@ -103,9 +129,13 @@ func (s *simulatorTabView) previewFrame(frame *simulatorFrame, size image.Point,
 	if frame != nil {
 		if s.paintedLit && now.Before(s.hingePreviewUntil) && frame.blackVideo() {
 			// The departing display can lose its backlight before the new surface produces a frame.
+			if s.deferredDarkFrame != frame {
+				s.deferredDarkFrame.recycle()
+			}
 			s.deferredDarkFrame = frame
 			return nil
 		}
+		s.deferredDarkFrame.recycle()
 		s.deferredDarkFrame = nil
 		s.paintedLit = !frame.blackVideo()
 		return frame
@@ -116,6 +146,7 @@ func (s *simulatorTabView) previewFrame(frame *simulatorFrame, size image.Point,
 			s.paintedLit = false
 			return frame
 		}
+		frame.recycle()
 	}
 	return nil
 }

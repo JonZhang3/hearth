@@ -6046,6 +6046,9 @@ func (t Translator) SimulatorHome() string {
 func (t Translator) SimulatorImport() string {
 	return catalog.Format(t.Locale, "simulator.import", map[string]any{})
 }
+func (t Translator) SimulatorInputBusy() string {
+	return catalog.Format(t.Locale, "simulator.inputBusy", map[string]any{})
+}
 func (t Translator) SimulatorLight() string {
 	return catalog.Format(t.Locale, "simulator.light", map[string]any{})
 }

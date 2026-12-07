@@ -66,27 +66,43 @@ func (s *SimulatorService) Handle(ctx context.Context, req c.Request) (any, erro
 	case "simulator.boot":
 		s.deviceLifecycle.Lock()
 		defer s.deviceLifecycle.Unlock()
-		devices, err := readSimulatorDevices(ctx, true)
-		if err != nil {
-			return nil, err
-		}
-		for _, device := range devices {
-			if device.ID != input.Device {
-				continue
+		settle := time.Now().Add(30 * time.Second)
+		for {
+			devices, err := readSimulatorDevices(ctx, true)
+			if err != nil {
+				return nil, err
 			}
-			if device.State != "Shutdown" {
+			index := slices.IndexFunc(devices, func(device c.SimulatorDevice) bool { return device.ID == input.Device })
+			if index < 0 {
+				return nil, errors.New("The iOS Simulator device is unavailable")
+			}
+			switch devices[index].State {
+			case "Booted":
 				return c.SimulatorResult{}, nil
-			}
-			_, err := simctl(ctx, nil, "boot", input.Device)
-			if err == nil {
+			case "Shutdown":
+				if _, err := simctl(ctx, nil, "boot", input.Device); err != nil {
+					return nil, err
+				}
 				if s.bootedByHearth == nil {
 					s.bootedByHearth = make(map[string]bool)
 				}
 				s.bootedByHearth[input.Device] = true
+				continue
+			case "Booting", "Shutting Down":
+			default:
+				return nil, fmt.Errorf("The iOS Simulator device cannot boot while it is %s", devices[index].State)
 			}
-			return c.SimulatorResult{}, err
+			// Wait here for Booting to finish, or for a device that is still
+			// stopping to reach Shutdown, so the desktop needs one answer.
+			if time.Now().After(settle) {
+				return nil, fmt.Errorf("The iOS Simulator device is still %s", devices[index].State)
+			}
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(300 * time.Millisecond):
+			}
 		}
-		return nil, errors.New("The iOS Simulator device is unavailable")
 	case "simulator.shutdownDevice":
 		s.deviceLifecycle.Lock()
 		defer s.deviceLifecycle.Unlock()
@@ -97,8 +113,6 @@ func (s *SimulatorService) Handle(ctx context.Context, req c.Request) (any, erro
 		return c.SimulatorResult{}, err
 	case "simulator.preview":
 		return s.startPreview(ctx, input)
-	case "simulator.release":
-		return c.SimulatorResult{}, s.releasePreview(ctx, input)
 	case "simulator.input":
 		return s.sendInput(ctx, input)
 	case "simulator.appearance":

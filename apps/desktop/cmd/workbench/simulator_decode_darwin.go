@@ -205,8 +205,9 @@ func simulatorVideoPlanes(buffer *C.struct___CVBuffer) *n.YUVImage {
 			int(C.CVPixelBufferGetHeightOfPlane(buffer, C.size_t(plane))) < rows {
 			return nil
 		}
-		// Keep immutable plane data after VideoToolbox reclaims its output buffer.
-		frame.Planes[plane] = C.GoBytes(base, C.int(stride*rows))
+		// Keep plane data after VideoToolbox reclaims its output buffer.
+		frame.Planes[plane] = simulatorPlane(plane, stride*rows)
+		copy(frame.Planes[plane], unsafe.Slice((*byte)(base), stride*rows))
 		frame.Strides[plane] = stride
 	}
 	return frame
