@@ -6,10 +6,12 @@ import (
 )
 
 // ContextMenuAction is a product command, not a callback owned by the widget.
-// Empty IDs without icon actions separate groups without becoming keyboard stops.
+// Empty IDs without headings or icon actions render as separators.
 type ContextMenuAction struct {
 	ID, Label, Icon, Hint string
 	Description           string
+	Heading               bool
+	OmitIconPlaceholder   bool
 	// Value is the current setting shown on the trailing side of a menu item.
 	Value                 string
 	HintKeys              []string
@@ -31,11 +33,16 @@ type ContextMenuState struct {
 	Above             bool
 	MinWidth          float32
 	FitContent        bool
+	ListMaxHeight     float32
+	// RevealFromTrigger uses the Select reveal for menus opened by a picker.
+	RevealFromTrigger bool
 	Open              bool
 	popupMotion
 	livePopup           n.Element
 	originX, originY    float32
 	actions             []ContextMenuAction
+	footer              []ContextMenuAction
+	listScroll          n.ScrollState
 	keyboard            bool
 	triggerOpened       bool
 	pointAnchored       bool
@@ -91,9 +98,14 @@ func (t *Theme) drawMenuHighlight(layer n.Element, h menuHighlight) {
 	layer.Left(x).Top(y).Size(h.bounds.W, h.bounds.H).Radius(RadiusLG).Background(fill)
 }
 
+const contextMenuInset = 6
+
 func (t *Theme) contextSurface(c *n.Context, panel n.Element, s *ContextMenuState) {
 	t.PopoverSurface(c, panel, RadiusXL)
-	panel.Width(max(224, s.Width)).Padding(6).FontSize(t.SmallFontSize()).FontWeight(400).AttachEdgeMargin(8)
+	panel.Width(max(224, s.Width)).Padding(contextMenuInset).FontSize(t.SmallFontSize()).FontWeight(400).AttachEdgeMargin(8)
+	if s.ListMaxHeight > 0 {
+		panel.PaddingX(0)
+	}
 }
 
 func (t *Theme) contextMenuContentWidth(c *n.Context, actions []ContextMenuAction, minimum float32) float32 {
@@ -106,6 +118,14 @@ func (t *Theme) contextMenuContentWidth(c *n.Context, actions []ContextMenuActio
 		label, _ := c.MeasureText(10000, n.Span{Text: action.Label, Font: t.UIFont, Size: size, Weight: 400})
 		// Surface padding, border, row insets and the leading glyph.
 		rowWidth := label + 82
+		if action.OmitIconPlaceholder {
+			// Device rows need room for the scroll gutter and only the active check.
+			gutter := (n.ScrollbarStyle{}).Resolve(c.Theme()).TrackWidth
+			rowWidth = label + 2 + contextMenuInset + 20 + gutter + 8
+			if action.Checked != nil {
+				rowWidth += 22
+			}
+		}
 		if action.Hint != "" {
 			hint, _ := c.MeasureText(10000, n.Span{Text: action.Hint, Font: t.UIFont, Size: size, Weight: 400})
 			rowWidth += hint + 16
@@ -172,7 +192,7 @@ func (t *Theme) contextItem(c *n.Context, item n.Element, action ContextMenuActi
 			action.RenderIcon(c)
 		} else if action.Icon != "" {
 			n.Icon(c, icons.Get(action.Icon, false)).Size(16, 16)
-		} else if action.Checked == nil {
+		} else if action.Checked == nil && !action.OmitIconPlaceholder {
 			n.Box(c).Size(16, 16).Shrink(0)
 		}
 		if action.Description == "" {
@@ -323,33 +343,38 @@ func (t *Theme) contextInlineActions(c *n.Context, menu *n.MenuParts, action Con
 // MyGo supplies menu navigation/typeahead and dismissal, while Hearth paints all
 // surfaces, item highlights and the retained pointer-invocation clip animation.
 func (t *Theme) ContextMenu(c *n.Context, s *ContextMenuState, trigger n.Element, actions []ContextMenuAction) string {
-	return t.contextMenu(c, s, trigger, func(bool) []ContextMenuAction { return actions }, true, nil)
+	return t.contextMenu(c, s, trigger, func(bool) []ContextMenuAction { return actions }, true, nil, nil)
 }
 
 // ContextMenuDynamic is ContextMenu with commands built only while the popup
 // is open, for a menu whose entries cost something to prepare.
 func (t *Theme) ContextMenuDynamic(c *n.Context, s *ContextMenuState, trigger n.Element, actions func(opening bool) []ContextMenuAction) string {
-	return t.contextMenu(c, s, trigger, actions, true, nil)
+	return t.contextMenu(c, s, trigger, actions, true, nil, nil)
+}
+
+// ContextMenuDynamicWithFooter keeps footer commands outside the scrollable list.
+func (t *Theme) ContextMenuDynamicWithFooter(c *n.Context, s *ContextMenuState, trigger n.Element, actions func(opening bool) []ContextMenuAction, footer func() []ContextMenuAction) string {
+	return t.contextMenu(c, s, trigger, actions, true, nil, footer)
 }
 
 // SecondaryContextMenu opens only for secondary-click or keyboard context actions.
 // Primary activation stays owned by the file or directory row.
 func (t *Theme) SecondaryContextMenu(c *n.Context, s *ContextMenuState, trigger n.Element, actions []ContextMenuAction) string {
-	return t.contextMenu(c, s, trigger, func(bool) []ContextMenuAction { return actions }, false, nil)
+	return t.contextMenu(c, s, trigger, func(bool) []ContextMenuAction { return actions }, false, nil, nil)
 }
 
 // SecondaryContextMenuDynamic builds commands only while the popup is open.
 // The callback receives true on opening so it can capture the invocation target.
 func (t *Theme) SecondaryContextMenuDynamic(c *n.Context, s *ContextMenuState, trigger n.Element, actions func(opening bool) []ContextMenuAction) string {
-	return t.contextMenu(c, s, trigger, actions, false, nil)
+	return t.contextMenu(c, s, trigger, actions, false, nil, nil)
 }
 
 // SecondaryContextMenuWithHeader adds a non-interactive summary before the commands.
 func (t *Theme) SecondaryContextMenuWithHeader(c *n.Context, s *ContextMenuState, trigger n.Element, actions []ContextMenuAction, header func()) string {
-	return t.contextMenu(c, s, trigger, func(bool) []ContextMenuAction { return actions }, false, header)
+	return t.contextMenu(c, s, trigger, func(bool) []ContextMenuAction { return actions }, false, header, nil)
 }
 
-func (t *Theme) contextMenu(c *n.Context, s *ContextMenuState, trigger n.Element, buildActions func(bool) []ContextMenuAction, primary bool, header func()) string {
+func (t *Theme) contextMenu(c *n.Context, s *ContextMenuState, trigger n.Element, buildActions func(bool) []ContextMenuAction, primary bool, header func(), buildFooter func() []ContextMenuAction) string {
 	trigger.ObserveInput(func(event n.InputEvent) {
 		switch event.Kind {
 		case n.InputPointerDown:
@@ -380,6 +405,7 @@ func (t *Theme) contextMenu(c *n.Context, s *ContextMenuState, trigger n.Element
 	m := n.ContextMenuBase(c, trigger, &s.Open)
 	opening := s.Open && (!wasOpen || !s.target || pointerOpen)
 	if opening {
+		s.listScroll = n.ScrollState{}
 		s.keyboard = s.keyboardInvocation
 		s.triggerOpened = !pointerOpen && (clicked || primary && s.keyboard)
 		s.pointAnchored = s.triggerOpened || pointerOpen
@@ -399,16 +425,16 @@ func (t *Theme) contextMenu(c *n.Context, s *ContextMenuState, trigger n.Element
 		if s.Above && s.triggerOpened {
 			s.originX, s.originY = b.X+b.W/2, b.Y
 		}
-		s.start(c, s.keyboard)
+		s.start(c, s.keyboard && !s.RevealFromTrigger)
 	}
 	var anchor, shadow n.Element
-	if s.Open && (s.pointAnchored || !s.keyboard) {
+	if s.Open && (s.pointAnchored || !s.instant) {
 		n.Overlay(c, func() {
 			if s.pointAnchored {
 				// Keep the invocation point stable as the trigger settles.
 				anchor = n.Box(c).Key(&s.originX).Absolute().Left(s.originX).Top(s.originY).Size(0, 0).IgnoreInput(true).AccessHidden(true)
 			}
-			if !s.keyboard {
+			if !s.instant {
 				shadow = n.Box(c).Key(&s.collapsed).Absolute().Size(0, 0).IgnoreInput(true).AccessHidden(true)
 			}
 		})
@@ -416,10 +442,15 @@ func (t *Theme) contextMenu(c *n.Context, s *ContextMenuState, trigger n.Element
 	chosen := ""
 	popup := m.Popup(func(panel n.Element) {
 		actions := buildActions(opening)
+		var footer []ContextMenuAction
+		if buildFooter != nil {
+			footer = buildFooter()
+		}
 		t.observeTransientInput(panel)
 		t.contextSurface(c, panel, s)
 		if s.FitContent {
-			panel.Width(t.contextMenuContentWidth(c, actions, s.MinWidth))
+			width := t.contextMenuContentWidth(c, actions, s.MinWidth)
+			panel.Width(t.contextMenuContentWidth(c, footer, width))
 		}
 		if s.Above && s.triggerOpened {
 			panel.AttachTo(trigger, n.AnchorTop, n.AnchorBottom).Margin(0, 0, PopupTriggerGap, 0)
@@ -434,59 +465,71 @@ func (t *Theme) contextMenu(c *n.Context, s *ContextMenuState, trigger n.Element
 				panel.AttachTo(anchor, n.AnchorTopLeft, edge)
 			}
 		}
-		s.measure(c, panel.Bounds(), s.originX, s.originY)
+		if s.RevealFromTrigger && s.triggerOpened {
+			s.measureFromTrigger(c, panel.Bounds(), trigger.Bounds())
+		} else {
+			s.measure(c, panel.Bounds(), s.originX, s.originY)
+		}
 		s.actions = append(s.actions[:0], actions...)
+		s.footer = append(s.footer[:0], footer...)
 		if header != nil {
 			header()
 			t.contextSeparator(c)
 		}
-		for _, action := range actions {
-			if len(action.IconActions) > 0 {
-				if selected := t.contextIconActions(c, &m, action.IconActions); selected != "" {
-					chosen = selected
+		t.contextMenuSections(c, s, actions, footer, func(actions []ContextMenuAction) {
+			for _, action := range actions {
+				if action.Heading {
+					t.contextMenuHeading(c, action.Label)
+					continue
 				}
-				continue
-			}
-			if action.ID == "" {
-				t.contextSeparator(c)
-				continue
-			}
-			if len(action.Inline) > 0 {
-				if selected := t.contextInlineActions(c, &m, action); selected != "" {
-					chosen = selected
+				if len(action.IconActions) > 0 {
+					if selected := t.contextIconActions(c, &m, action.IconActions); selected != "" {
+						chosen = selected
+					}
+					continue
 				}
-				continue
-			}
-			if len(action.Children) > 0 {
-				item := m.SubmenuItem()
+				if action.ID == "" {
+					t.contextSeparator(c)
+					continue
+				}
+				if len(action.Inline) > 0 {
+					if selected := t.contextInlineActions(c, &m, action); selected != "" {
+						chosen = selected
+					}
+					continue
+				}
+				if len(action.Children) > 0 {
+					item := m.SubmenuItem()
+					t.contextItem(c, item, action)
+					m.Submenu(item, func(panel n.Element) {
+						width := float32(224)
+						for _, child := range action.Children {
+							if child.Description != "" {
+								width = t.contextMenuContentWidth(c, action.Children, 312)
+								break
+							}
+						}
+						t.PopoverSurface(c, panel, RadiusXL)
+						panel.Width(width).Padding(6)
+						t.Tokens.Elevate(panel, "floating")
+						for _, child := range action.Children {
+							entry := m.Item()
+							t.contextItem(c, entry, child)
+							if entry.Clicked() {
+								chosen = child.ID
+							}
+						}
+					})
+					continue
+				}
+				c.Key(action.ID)
+				item := m.Item()
 				t.contextItem(c, item, action)
-				m.Submenu(item, func(panel n.Element) {
-					width := float32(224)
-					for _, child := range action.Children {
-						if child.Description != "" {
-							width = t.contextMenuContentWidth(c, action.Children, 312)
-							break
-						}
-					}
-					t.PopoverSurface(c, panel, RadiusXL)
-					panel.Width(width).Padding(6)
-					t.Tokens.Elevate(panel, "floating")
-					for _, child := range action.Children {
-						entry := m.Item()
-						t.contextItem(c, entry, child)
-						if entry.Clicked() {
-							chosen = child.ID
-						}
-					}
-				})
-				continue
+				if item.Clicked() {
+					chosen = action.ID
+				}
 			}
-			item := m.Item()
-			t.contextItem(c, item, action)
-			if item.Clicked() {
-				chosen = action.ID
-			}
-		}
+		})
 	})
 	s.livePopup = popup
 	// Popup can dismiss on this frame. Sample only the resulting direction,
@@ -499,6 +542,40 @@ func (t *Theme) contextMenu(c *n.Context, s *ContextMenuState, trigger n.Element
 		t.paintPopupMotion(c, popup, shadow, &s.popupMotion, RadiusXL, "floating")
 	}
 	return chosen
+}
+
+func (t *Theme) contextMenuSections(c *n.Context, s *ContextMenuState, actions, footer []ContextMenuAction, render func([]ContextMenuAction)) {
+	if s.ListMaxHeight > 0 {
+		_, windowHeight := c.Size()
+		reserved := float32(24)
+		if len(footer) > 0 {
+			reserved += 9 + float32(len(footer))*(16+1.5*t.SmallFontSize())
+		}
+		height := min(s.ListMaxHeight, max(0, windowHeight-reserved))
+		// Extend the viewport to the panel edge while keeping rows clear of the scrollbar.
+		gutter := (n.ScrollbarStyle{}).Resolve(c.Theme()).TrackWidth
+		list := n.Scroll(c).Column().TrackScroll(&s.listScroll).FillWidth().Shrink(0).MaxHeight(height).
+			PaddingStart(contextMenuInset).PaddingEnd(gutter)
+		background := t.Tokens.Color("popover")
+		list.DrawOver(func(p *n.Painter, rect n.Rect) {
+			paintDialogScrollEdges(p, rect, &s.listScroll, background)
+		}).Children(func() {
+			render(actions)
+		})
+	} else {
+		render(actions)
+	}
+	if len(footer) > 0 {
+		build := func() {
+			t.contextSeparator(c)
+			render(footer)
+		}
+		if s.ListMaxHeight > 0 {
+			n.Column(c).FillWidth().Shrink(0).PaddingX(contextMenuInset).Children(build)
+		} else {
+			build()
+		}
+	}
 }
 
 // ContextMenuExit must be built at the application overlay root even when the
@@ -524,23 +601,35 @@ func (t *Theme) ContextMenuExit(c *n.Context, s *ContextMenuState) {
 		panel.Size(s.bounds.W, s.bounds.H)
 		t.paintPopupMotion(c, panel, shadow, &s.popupMotion, RadiusXL, "floating")
 		panel.Children(func() {
-			for _, action := range s.actions {
-				if len(action.IconActions) > 0 {
-					t.contextIconActions(c, nil, action.IconActions)
-					continue
+			t.contextMenuSections(c, s, s.actions, s.footer, func(actions []ContextMenuAction) {
+				for _, action := range actions {
+					if action.Heading {
+						t.contextMenuHeading(c, action.Label)
+						continue
+					}
+					if len(action.IconActions) > 0 {
+						t.contextIconActions(c, nil, action.IconActions)
+						continue
+					}
+					if action.ID == "" {
+						t.contextSeparator(c)
+						continue
+					}
+					if len(action.Inline) > 0 {
+						t.contextInlineActions(c, nil, action)
+						continue
+					}
+					t.contextItem(c, n.Box(c), action)
 				}
-				if action.ID == "" {
-					t.contextSeparator(c)
-					continue
-				}
-				if len(action.Inline) > 0 {
-					t.contextInlineActions(c, nil, action)
-					continue
-				}
-				t.contextItem(c, n.Box(c), action)
-			}
+			})
 		})
 	})
+}
+
+func (t *Theme) contextMenuHeading(c *n.Context, label string) {
+	n.Text(c, label).Padding(6, 10, 4, 10).Shrink(0).SingleLine().
+		FontSize(t.SmallFontSize()).FontWeight(500).TextColor(t.Tokens.Color("muted-foreground")).
+		Role(n.RoleHeading).Level(3)
 }
 
 func (t *Theme) contextSeparator(c *n.Context) {

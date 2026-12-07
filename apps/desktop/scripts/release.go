@@ -161,6 +161,23 @@ func buildRelease(root string, r releaseBuild) error {
 			}
 		}
 	}
+	if runtime.GOOS == "darwin" {
+		files, err := simulatorBundleFiles(root, bin, resources, true)
+		if err != nil {
+			return err
+		}
+		for _, file := range files {
+			if err := copyFile(file.source, file.destination); err != nil {
+				return err
+			}
+			if file.sign {
+				if err := command(root, "codesign", "--force", "--sign", identity, "--options", "runtime", file.destination).Run(); err != nil {
+					return err
+				}
+			}
+		}
+	}
+
 	if err := writeJSON(filepath.Join(project, "mygo.json"), config, "  "); err != nil {
 		return err
 	}

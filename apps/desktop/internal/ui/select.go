@@ -356,12 +356,7 @@ func (t *Theme) selectChoice(c *n.Context, values []string, options []SelectOpti
 					trigger.Focus()
 				}
 			})
-			b := panel.Bounds()
-			originY := anchor.Y + anchor.H
-			if b.Y < anchor.Y {
-				originY = anchor.Y
-			}
-			state.measure(c, b, anchor.X+anchor.W/2, originY)
+			state.measureFromTrigger(c, panel.Bounds(), anchor)
 			state.options = append(state.options[:0], options...)
 			state.selected = slices.Clone(values)
 		})

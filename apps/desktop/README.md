@@ -198,3 +198,20 @@ go run ./apps/desktop/scripts dev --build-only
 
 Run `go test github.com/egoist/mygo/plugins/terminal -run TestTerminalLinks`
 with `MYGO_GHOSTTY_VT` set to the Ghostty library bundled in the development package.
+
+### iOS Simulator development
+
+On macOS, the iOS Simulator tab discovers devices from the active Xcode installation.
+Interactive previews require the native helper on macOS 15 or later. Hearth shows
+that preview is unavailable when the helper cannot run. For video, HID and recording,
+build and stage the native helper before building Hearth:
+
+```sh
+brew install xcodegen
+node apps/desktop/native/simulator/build.cjs --from-source
+go run ./apps/desktop/scripts dev --build-only
+```
+
+The source build uses the pinned idb revision and requires Xcode 26 or later
+with the iOS and tvOS SDKs. Install an iOS Simulator runtime in Xcode to run
+a device. macOS release builds require the helper and its companion files.

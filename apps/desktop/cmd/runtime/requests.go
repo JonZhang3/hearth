@@ -14,6 +14,7 @@ import (
 )
 
 type runtimeRequests struct {
+	simulator             *r.SimulatorService
 	pathReady             <-chan struct{}
 	hooksReady            <-chan struct{}
 	probeContext          context.Context
@@ -62,6 +63,9 @@ type runtimeRequests struct {
 }
 
 func (rpc *runtimeRequests) handle(ctx context.Context, request c.Request) (any, error) {
+	if strings.HasPrefix(request.Method, "simulator.") {
+		return rpc.simulator.Handle(ctx, request)
+	}
 	if err := rpc.waitUntilReady(ctx, request.Method); err != nil {
 		return nil, err
 	}

@@ -707,6 +707,10 @@ func (d *desktop) closeChatTab(id string) {
 				// The Chat is what its view presents; it cannot close there.
 				return
 			}
+			if simulator, ok := tab.(*c.SimulatorTab); ok {
+				d.closeSimulatorTab(simulator)
+				return
+			}
 			if browser, ok := tab.(*c.BrowserTab); ok {
 				d.closeBrowserTab(browser)
 				return

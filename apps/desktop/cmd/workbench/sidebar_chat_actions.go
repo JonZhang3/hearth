@@ -220,6 +220,11 @@ func (d *desktop) runSidebarChatActionThen(item c.WorktreeAgentSummary, action, 
 
 func (d *desktop) releaseDepartedChatViews(closedThreads []string, archived bool) {
 	for _, id := range closedThreads {
+		for tabID, state := range d.simulators {
+			if state.threadID == id {
+				d.releaseSimulatorView(tabID, state)
+			}
+		}
 		if d.notifications.chats != nil {
 			d.notifications.chats.Remove("chat:" + id)
 		}

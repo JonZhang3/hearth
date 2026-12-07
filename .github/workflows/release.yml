@@ -38,6 +38,20 @@ jobs:
         run: |
           test "$(go env GOOS)-$(go env GOARCH)" = "${{ matrix.target }}"
           go build ./...
+      - name: Build macOS Simulator helper
+        if: runner.os == 'macOS'
+        env:
+          DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+        run: |
+          xcodebuild -version
+          command -v xcodegen >/dev/null || brew install xcodegen
+          case "$(go env GOARCH)" in
+            arm64) export HEARTH_SIMULATOR_ARCH=arm64 ;;
+            amd64) export HEARTH_SIMULATOR_ARCH=x64 ;;
+            *) exit 1 ;;
+          esac
+          node apps/desktop/native/simulator/build.cjs --from-source
+          echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
       - name: Rehearse delta and full archive installations
         if: matrix.target == 'darwin-arm64'
         env:
@@ -90,6 +104,9 @@ jobs:
         run: |
           app=".build/release/${{ matrix.target }}/Hearth.app"
           codesign --verify --deep --strict "$app"
+          lipo -verify_arch "$(uname -m)" "$app/Contents/MacOS/hearth-simulator"
+          lipo -verify_arch "$(uname -m)" "$app/Contents/Resources/Simulator/SimulatorFrameworkBridge-iOS"
+          lipo -verify_arch "$(uname -m)" "$app/Contents/Resources/Simulator/Hearth Imports.app/HearthImports"
           renderer="$app/Contents/Frameworks/hearth Helper (Renderer).app"
           codesign -d --entitlements - --xml "$renderer" | python3 -c 'import plistlib, sys; sys.exit(plistlib.loads(sys.stdin.buffer.read()).get("com.apple.security.cs.allow-jit") is not True)'
           spctl --assess --type execute --verbose "$app"

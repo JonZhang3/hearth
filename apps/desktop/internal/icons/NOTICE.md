@@ -3,8 +3,8 @@
 The SVG catalog preserves the geometry of Hugeicons Free Stroke Rounded from
 `@hugeicons/core-free-icons` version 4.3.0. Obtain additional free SVGs from
 https://hugeicons.com and keep their original geometry and names.
-GitRebaseIcon, GitFastForwardIcon, CloudPublishIcon, SshPortForwardIcon and
-EmptyInboxIcon are Hearth artwork.
+GitRebaseIcon, GitFastForwardIcon, CloudPublishIcon, SshPortForwardIcon,
+EmptyInboxIcon, DuoClosedIcon, DuoHalfOpenIcon and DuoOpenIcon are Hearth artwork.
 
 Copyright Hugeicons. Used under the MIT License.
 

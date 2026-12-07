@@ -36,9 +36,11 @@ type desktop struct {
 	historyPreviewDirs          []string
 	visiblePDFs                 []*fileView
 	quitRequest                 *desktopQuitRequest
+	quitDialog                  u.DialogState
 	closeOperations             int
 	providerHistoryDialog       nativeProviderHistoryDialog
 	browser                     browserWorktree
+	simulators                  map[string]*simulatorTabView
 	fileClose                   fileCloseState
 	queuedFileCloses            map[worktreeTabTarget]bool
 	worktreeWrites              []worktreeWrite
@@ -85,9 +87,9 @@ type desktop struct {
 	// pendingNewChat is the Worktree whose selection should end in a new Chat.
 	pendingNewChat                  string
 	sidebarNavigating               bool
+	worktreeViewNavigations         map[string]int
 	navigationID                    atomic.Uint64
 	navigationFallback              *app.ActivatedProjects
-	worktreeViewNavigations         map[string]int
 	navigationReadVersion           uint64
 	worktreePublicationVersion      uint64
 	worktreePublications            map[string]worktreePublication
@@ -361,18 +363,30 @@ func main() {
 }
 
 func (d *desktop) handleApplicationClose(e *mygo.CloseEvent) {
+	if d.quitRequest == nil {
+		d.quitRequest = &desktopQuitRequest{}
+	}
+	request := d.quitRequest
+	previousProgress := request.progress
 	// A quit that has to wait, for work to settle or for the user to resolve
 	// dirty drafts, shows the window Close Tab may have hidden.
 	defer func() {
-		if e.DefaultPrevented() && d.window != nil && !d.window.IsVisible() {
-			d.window.Show()
+		if !e.DefaultPrevented() || d.quitRequest != request {
+			return
+		}
+		progressChanged := !request.waiting || request.progress != previousProgress
+		request.waiting = true
+		if d.window != nil {
+			if progressChanged {
+				d.window.Invalidate()
+			}
+			if !d.window.IsVisible() {
+				d.window.Show()
+			}
 		}
 	}()
-	if d.quitRequest == nil {
-		d.quitRequest = &desktopQuitRequest{}
-		if d.window != nil {
-			d.window.Invalidate()
-		}
+	if request.approved {
+		return
 	}
 	if d.closeOperations > 0 || d.sourceControl.writes > 0 || d.resourceUsage.action.busy || d.explorer.autoSave.busy ||
 		d.otherWorktreeWritesInFlight > 0 || slices.ContainsFunc(d.worktreeWrites, func(write worktreeWrite) bool { return !write.browserSave }) ||
@@ -385,7 +399,7 @@ func (d *desktop) handleApplicationClose(e *mygo.CloseEvent) {
 		return
 	}
 	d.browser.quitRequested = true
-	if d.flushBrowserBeforeClose() || !d.finishTerminalsBeforeClose() || d.cancelDownloadsBeforeClose() || !d.drainBrowser() {
+	if !d.advanceQuitSteps(request) {
 		e.PreventDefault()
 		return
 	}
@@ -394,11 +408,8 @@ func (d *desktop) handleApplicationClose(e *mygo.CloseEvent) {
 			view.window.Close()
 		}
 	}
-	d.quitRequest.approved = true
+	request.approved = true
 }
-
-// A request is also the identity of any continuation posted to the UI thread.
-type desktopQuitRequest struct{ scheduled, approved bool }
 
 // Register before launching work. RunOnMain returns after the result and any
 // dependent writes have been applied, even when the window is hidden.
@@ -692,13 +703,7 @@ func (d *desktop) render(ctx *n.Context) {
 		d.scriptDialog(ctx)
 		d.sshProjectDialog(ctx)
 		d.explorerDialogs(ctx)
-		if d.quitRequest != nil && !d.fileClose.open {
-			n.Overlay(ctx, func() {
-				t.Modal(n.Box(ctx).Absolute().Fill().Center()).Children(func() {
-					n.Text(ctx, tr.CommonPleaseWait())
-				})
-			})
-		}
+		d.applicationCloseDialog(ctx)
 		d.fileCloseDialog(ctx)
 		d.terminalCloseDialog(ctx)
 		d.sshAuthenticationDialog(ctx)
@@ -997,6 +1002,12 @@ func (d *desktop) worktreeResourceTab(worktree string, tab c.WorktreeTab) u.Morp
 		item.Label = d.sourceDiffTitle(diff)
 		item.Content = func(ctx *n.Context) { d.sourceDiff(ctx, diff) }
 		item.Icon = func(ctx *n.Context) { n.Icon(ctx, icons.Get("GitBranchIcon", false)).Size(16, 16) }
+	}
+	if simulator, ok := tab.(*c.SimulatorTab); ok && runtime.GOOS == "darwin" {
+		item.Disabled, item.Unclosable = false, false
+		item.Label = d.tr.SimulatorTitle()
+		item.Icon = func(ctx *n.Context) { n.Icon(ctx, icons.Get("AppleIcon", false)).Size(16, 16) }
+		item.Content = func(ctx *n.Context) { d.simulatorContent(ctx, simulator) }
 	}
 	if browser, ok := tab.(*c.BrowserTab); ok {
 		item.Disabled, item.Unclosable = false, false

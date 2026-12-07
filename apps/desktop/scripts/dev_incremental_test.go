@@ -11,6 +11,34 @@ import (
 	"testing"
 )
 
+func TestMacOSReleaseRequiresSimulatorAssets(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("Simulator assets are bundled on macOS only")
+	}
+	root := t.TempDir()
+	bin, resources := filepath.Join(root, "bin"), filepath.Join(root, "resources")
+	if files, err := simulatorBundleFiles(root, bin, resources, false); err != nil || len(files) != 0 {
+		t.Fatalf("development cannot omit the Simulator helper: files=%v, err=%v", files, err)
+	}
+	if _, err := simulatorBundleFiles(root, bin, resources, true); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("macOS release did not reject a missing Simulator helper: %v", err)
+	}
+	arch := "arm64"
+	if runtime.GOARCH == "amd64" {
+		arch = "x64"
+	}
+	source := filepath.Join(root, ".native", "simulator", arch)
+	if err := os.MkdirAll(source, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(source, "hearth-simulator"), []byte("helper"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := simulatorBundleFiles(root, bin, resources, true); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("macOS release accepted a helper without its guest bridge: %v", err)
+	}
+}
+
 func TestDevelopmentGoBuildReusesOnlyUnchangedCommands(t *testing.T) {
 	t.Setenv("GOWORK", "off")
 	t.Setenv("GOFLAGS", "")

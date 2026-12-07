@@ -40,6 +40,36 @@ func TestWorktreePickerKeyboardActivatesOnlyTheFocusedDestination(t *testing.T) 
 	}
 }
 
+func TestDevicePickerRefreshActivatesTheOriginallyHighlightedDevice(t *testing.T) {
+	theme := NewTheme(false, nil)
+	menu := ContextMenuState{ListMaxHeight: 320}
+	first := ContextMenuAction{ID: "device-a", Label: "iPhone"}
+	second := ContextMenuAction{ID: "device-b", Label: "iPhone"}
+	available := ContextMenuAction{Heading: true, Label: "Available"}
+	devices := []ContextMenuAction{available, first, second}
+	var chosen string
+	view := native.NewTester(func(ctx *native.Context) {
+		theme.Apply(ctx)
+		trigger := theme.Button(ctx, ButtonOptions{Label: "Select device"})
+		if id := theme.ContextMenuDynamicWithFooter(ctx, &menu, trigger, func(bool) []ContextMenuAction {
+			return devices
+		}, func() []ContextMenuAction { return nil }); id != "" {
+			chosen = id
+		}
+	}, 420, 480)
+	if err := view.Click("Select device"); err != nil {
+		t.Fatal(err)
+	}
+	view.Key(0, native.KeyHome)
+	view.Key(0, native.KeyDown)
+	devices = []ContextMenuAction{{Heading: true, Label: "Booted"}, second, available, first}
+	view.Frame()
+	view.Key(0, native.KeyEnter)
+	if chosen != second.ID {
+		t.Fatalf("refresh made Enter target %q instead of %q", chosen, second.ID)
+	}
+}
+
 // Navigating a formatting group must not enable a different operation, and a
 // single-choice filter must still allow clearing its selected value.
 func TestToggleGroupPreservesIndependentAndControlledSelection(t *testing.T) {

@@ -25,6 +25,15 @@ func (s *popupMotion) setCollapseBounds(bounds n.Rect, originX, originY float32)
 	s.collapsed = [4]float32{max(0, y-8), max(0, bounds.W-x-8), max(0, bounds.H-y-8), max(0, x-8)}
 }
 
+// measureFromTrigger reveals the panel from the trigger edge facing it.
+func (s *popupMotion) measureFromTrigger(c *n.Context, bounds, trigger n.Rect) {
+	originY := trigger.Y + trigger.H
+	if bounds.Y < trigger.Y {
+		originY = trigger.Y
+	}
+	s.measure(c, bounds, trigger.X+trigger.W/2, originY)
+}
+
 func (s *popupMotion) measure(c *n.Context, bounds n.Rect, originX, originY float32) {
 	if bounds.W > 0 && bounds.H > 0 {
 		if !s.measured && c.Now().After(s.started) {

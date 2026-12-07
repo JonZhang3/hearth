@@ -293,7 +293,10 @@ func runRuntime(ctx context.Context, options runtimeOptions) (err error) {
 	chats.AttachPathSearch(fileHosts)
 	defer fileHosts.Close()
 
+	simulator := &r.SimulatorService{}
+	defer simulator.Close()
 	requests := runtimeRequests{
+		simulator:             simulator,
 		pathReady:             pathReady,
 		hooksReady:            hooksReady,
 		probeContext:          probeContext,

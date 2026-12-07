@@ -55,6 +55,24 @@ func NormalizeWorktreeSession(data []byte) (*c.WorktreeSession, error) {
 			}
 		}
 	}
+	// Legacy simulator tabs move to the Sidebar without taking focus from
+	// the resource the user was viewing when the session was saved.
+	for _, item := range s.Tabs {
+		tab, ok := item.(*c.SimulatorTab)
+		if !ok || slices.Contains(s.Sidebar.TabIDs, tab.ID) {
+			continue
+		}
+		previous := s
+		s, err = MoveWorktreeTab(s, tab.ID, WorktreeTabMoveTarget{Kind: "sidebar"})
+		if err != nil {
+			return nil, err
+		}
+		if stringValue(previous.ActiveTabID) != tab.ID {
+			s.ActiveTabID = previous.ActiveTabID
+			s.Sidebar.Visible = previous.Sidebar.Visible
+			s.Sidebar.ActiveTabID = previous.Sidebar.ActiveTabID
+		}
+	}
 	normalized, err := json.Marshal(s)
 	if err != nil {
 		return nil, err

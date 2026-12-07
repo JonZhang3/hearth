@@ -6,6 +6,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"time"
 
@@ -255,6 +256,10 @@ func (d *desktop) explorerToggle(ctx *n.Context, budget float32, session *c.Work
 		{ContextMenuAction: u.ContextMenuAction{ID: "new-terminal", Label: tr.TabsNewTerminal(), Icon: "ComputerTerminal01Icon", Disabled: !d.canCreateTerminal()}, run: d.createTerminal},
 		{ContextMenuAction: u.ContextMenuAction{ID: "new-browser", Label: tr.TabsNewBrowser(), Icon: "Globe02Icon", Disabled: !d.browser.available}, run: d.createBrowser},
 	}
+	if runtime.GOOS == "darwin" {
+		actions = append(actions, toolbarAction{ContextMenuAction: u.ContextMenuAction{ID: "ios-simulator", Label: tr.SimulatorTitle(), Icon: "AppleIcon", Disabled: d.worktreeBusy(session.WorktreeID)}, run: d.openSimulatorTab})
+	}
+
 	d.watchCommandRuns()
 	project := d.projectForWorktree(session.WorktreeID)
 	commandsLabel := tr.ScriptsTitle()

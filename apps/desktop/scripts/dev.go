@@ -204,6 +204,11 @@ func buildDevelopment(root, dataRoot string, update *updateBuild) (string, error
 			destination: filepath.Join(bin, executable(name)), sign: name != "hearth",
 		})
 	}
+	simulatorFiles, err := simulatorBundleFiles(root, bin, resources, false)
+	if err != nil {
+		return "", err
+	}
+	sources = append(sources, simulatorFiles...)
 	changed, err := stageDevelopmentFiles(root, sources, prev, &next)
 	if err != nil {
 		return "", err

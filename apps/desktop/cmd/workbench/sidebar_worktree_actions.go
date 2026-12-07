@@ -76,6 +76,11 @@ type sidebarWorktreeRemoval struct {
 
 // releaseRemovedWorktreeViews runs after Runtime has retired the session.
 func (d *desktop) releaseRemovedWorktreeViews(worktree string) {
+	for tabID, state := range d.simulators {
+		if state.worktreeID == worktree {
+			d.releaseSimulatorView(tabID, state)
+		}
+	}
 	d.recordWorktreePublication(worktree, nil)
 	for target := range d.retiredTerminalTabs {
 		if target.worktree == worktree {

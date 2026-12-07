@@ -1,0 +1,909 @@
+package main
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"image"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/JonZhang3/hearth/apps/desktop/internal/icons"
+	u "github.com/JonZhang3/hearth/apps/desktop/internal/ui"
+	c "github.com/JonZhang3/hearth/internal/contracts"
+	"github.com/JonZhang3/hearth/internal/core"
+	mygo "github.com/egoist/mygo"
+	n "github.com/egoist/mygo/ui"
+	"github.com/google/uuid"
+)
+
+type simulatorMenus struct {
+	edit, device, view, picker u.ContextMenuState
+}
+
+type simulatorAction struct {
+	u.ContextMenuAction
+	mods n.Modifiers
+	key  n.Key
+	run  func()
+}
+
+func (d *desktop) simulatorContent(ctx *n.Context, tab *c.SimulatorTab) {
+	state := d.simulatorView(tab)
+	if state.closed {
+		return
+	}
+	if !state.loaded {
+		d.refreshSimulator(state)
+	}
+	d.connectSimulator(state)
+	connection := state.connection
+	panel := n.Column(ctx.Key(tab.ID)).Fill().MinWidth(0).MinHeight(0).OnUnmount(func() {
+		if state.connection == connection {
+			state.disconnect()
+		}
+	})
+	panel.Children(func() {
+		d.simulatorMenuBar(ctx, state)
+		n.Box(ctx.Key("simulator-viewport")).Fill().Grow(1).MinWidth(0).MinHeight(0).Children(func() {
+			if state.bitmap == nil {
+				d.simulatorEmpty(ctx, state)
+			} else {
+				d.simulatorScreen(ctx, state.recordingOwner, state)
+			}
+			if state.isBooted(state.selected) {
+				n.Column(ctx.Key("simulator-toolbar")).Absolute().Top(0).Left(0).Right(0).ZIndex(1).
+					AlignItems(n.Center).PassThrough().Children(func() {
+					d.simulatorToolbar(ctx, state.recordingOwner, state)
+				})
+			}
+		})
+	})
+}
+
+func (d *desktop) simulatorEmpty(ctx *n.Context, state *simulatorTabView) {
+	t, tr := d.theme, d.tr
+	environment := state.environment
+	n.Column(ctx).Grow(1).FillWidth().MinHeight(0).Center().Padding(16).Children(func() {
+		n.Column(ctx).FillWidth().MaxWidth(320).MinWidth(0).AlignItems(n.Center).Gap(8).Children(func() {
+			switch {
+			case state.booting:
+				d.simulatorPending(ctx, tr.SimulatorBooting())
+			case state.connection != nil && state.error == "":
+				d.simulatorPending(ctx, tr.SimulatorWaitingForScreen())
+			case state.error != "":
+				n.Text(ctx, state.error).Wrap().TextAlign(n.Center).TextColor(t.Tokens.Color("muted-foreground"))
+				d.simulatorSetupActions(ctx, state, "", "")
+			case environment.Status == c.SimulatorEnvironmentReady && !state.helper:
+				n.Text(ctx, tr.SimulatorPreviewUnavailable()).Role(n.RoleStatus).Wrap().TextAlign(n.Center).TextColor(t.Tokens.Color("muted-foreground"))
+				d.simulatorSetupActions(ctx, state, environment.SimulatorPath, tr.SimulatorOpenSimulator())
+			case environment.Status == c.SimulatorEnvironmentReady && len(state.devices) > 0:
+				n.Text(ctx, d.simulatorDeviceSummary(state.devices)).FillWidth().Wrap().PaddingX(14).
+					FontFeatures("tnum").FontSize(t.SmallFontSize()).TextColor(t.Tokens.Color("muted-foreground"))
+			case environment.Status == c.SimulatorEnvironmentNoDevices:
+				d.simulatorSetupActions(ctx, state, environment.SimulatorPath, tr.SimulatorOpenSimulator())
+			case environment.Status == c.SimulatorEnvironmentNoRuntime, environment.Status == c.SimulatorEnvironmentUnavailable:
+				d.simulatorSetupActions(ctx, state, environment.XcodePath, tr.SimulatorOpenXcode())
+			case state.loaded && environment.Status != c.SimulatorEnvironmentReady:
+				d.simulatorSetupActions(ctx, state, "", "")
+			}
+			d.simulatorEnvironmentStatus(ctx, state)
+		})
+	})
+}
+
+func (d *desktop) simulatorDeviceSummary(devices []c.SimulatorDevice) string {
+	versions := make([]string, 0, 2)
+	for _, device := range devices {
+		if version := device.OSVersion; version != "" && !slices.Contains(versions, version) {
+			versions = append(versions, version)
+		}
+	}
+	count := len(devices)
+	switch len(versions) {
+	case 0:
+		return d.tr.SimulatorAvailableDeviceCount(count)
+	case 1, 2:
+		slices.SortFunc(versions, func(a, b string) int { return compareSimulatorVersions(b, a) })
+		return d.tr.SimulatorDeviceSummaryVersions(count, strings.Join(versions, " / "))
+	default:
+		return d.tr.SimulatorDeviceSummaryVersionCount(count, strconv.Itoa(len(versions)))
+	}
+}
+
+func compareSimulatorVersions(a, b string) int {
+	for a != "" || b != "" {
+		first, nextA, _ := strings.Cut(a, ".")
+		second, nextB, _ := strings.Cut(b, ".")
+		x, _ := strconv.Atoi(first)
+		y, _ := strconv.Atoi(second)
+		if order := cmp.Compare(x, y); order != 0 {
+			return order
+		}
+		a, b = nextA, nextB
+	}
+	return 0
+}
+
+func (d *desktop) simulatorPending(ctx *n.Context, label string) {
+	n.Row(ctx).Role(n.RoleStatus).AlignItems(n.Center).Gap(8).Children(func() {
+		d.theme.Spinner(ctx, "").AccessHidden(true)
+		n.Text(ctx, label).MinWidth(0).Wrap().TextColor(d.theme.Tokens.Color("muted-foreground"))
+	})
+}
+
+func (d *desktop) simulatorSetupActions(ctx *n.Context, state *simulatorTabView, path, label string) {
+	t := d.theme
+	n.Row(ctx).FillWidth().Wrap().Justify(n.Center).Gap(8).Children(func() {
+		if path != "" && t.Button(ctx, u.ButtonOptions{Label: label, Variant: u.ButtonOutline, Size: "sm"}).Clicked() {
+			if err := mygo.Shell.OpenPath(path); err != nil {
+				d.toasts.Show(u.ToastError, d.tr.SimulatorOperationFailed(err.Error()), u.ToastOptions{})
+			}
+		}
+		if t.Button(ctx, u.ButtonOptions{Label: d.tr.SimulatorRecheckEnvironment(), Variant: u.ButtonGhost, Size: "sm", Disabled: state.loading}).Clicked() {
+			d.refreshSimulator(state)
+		}
+	})
+}
+
+func (d *desktop) simulatorEnvironmentStatus(ctx *n.Context, state *simulatorTabView) {
+	t, tr := d.theme, d.tr
+	label, icon, color := tr.SimulatorCheckingEnvironment(), "", "muted-foreground"
+	if state.loaded && (!state.loading || state.environment.Status == c.SimulatorEnvironmentReady) {
+		icon, color = "AlertCircleIcon", "warning-foreground"
+		switch state.environment.Status {
+		case c.SimulatorEnvironmentReady:
+			label, icon = tr.SimulatorEnvironmentInstalled(), "Tick02Icon"
+		case c.SimulatorEnvironmentNoRuntime:
+			label = tr.SimulatorEnvironmentNoRuntime()
+		case c.SimulatorEnvironmentNoDevices:
+			label, icon, color = tr.SimulatorEnvironmentNoDevices(), "InformationCircleIcon", "muted-foreground"
+		case c.SimulatorEnvironmentUnavailable:
+			label = tr.SimulatorToolchainUnavailable()
+		default:
+			label = tr.SimulatorEnvironmentCheckFailed()
+		}
+	}
+	n.Row(ctx).Role(n.RoleStatus).FillWidth().MinHeight(44).Padding(10, 14).Gap(10).AlignItems(n.Center).
+		Radius(u.RadiusLG).Background(t.Tokens.Color("secondary")).Children(func() {
+		switch icon {
+		case "":
+			t.Spinner(ctx, "").AccessHidden(true)
+		case "Tick02Icon":
+			n.Box(ctx).Size(16, 16).Shrink(0).Center().Radius(8).Background(t.Tokens.Color("success")).Children(func() {
+				n.Icon(ctx, icons.Get(icon, true)).Size(12, 12).TextColor(t.Tokens.Color("background")).AccessHidden(true)
+			})
+		default:
+			n.Icon(ctx, icons.Get(icon, false)).Size(16, 16).Shrink(0).TextColor(t.Tokens.Color(color)).AccessHidden(true)
+		}
+		n.Text(ctx, label).MinWidth(0).Wrap().TextColor(t.Tokens.Color("secondary-foreground"))
+	})
+}
+
+func (d *desktop) simulatorMenuBar(ctx *n.Context, state *simulatorTabView) {
+	tr := d.tr
+	n.Row(ctx).FillWidth().MinHeight(36).Shrink(0).Gap(4).Padding(4, 8).Wrap().AlignItems(n.Center).
+		BorderWidth(0, 0, 1, 0).BorderColor(d.theme.Tokens.Color("edge")).Children(func() {
+		d.simulatorMenu(ctx, &state.menus.edit, tr.SimulatorEdit(), d.simulatorEditActions(state))
+		d.simulatorMenu(ctx, &state.menus.device, tr.SimulatorDevice(), d.simulatorDeviceActions(state))
+		d.simulatorMenu(ctx, &state.menus.view, tr.SimulatorView(), d.simulatorViewActions(state))
+		d.simulatorPicker(ctx.Key("header-picker"), state)
+	})
+}
+
+func (d *desktop) simulatorMenu(ctx *n.Context, menu *u.ContextMenuState, label string, actions []simulatorAction) {
+	menu.AlignTriggerStart = true
+	button := d.theme.Button(ctx, u.ButtonOptions{Label: label, Variant: u.ButtonGhost, Size: "sm", Popup: n.PopupMenu, Expanded: menu.Open}).
+		FontWeight(400).Shrink(0)
+	options := make([]u.ContextMenuAction, 0, len(actions))
+	nested := make(map[string]bool)
+	for _, action := range actions {
+		for _, child := range action.Children {
+			nested[child.ID] = true
+		}
+	}
+	for _, action := range actions {
+		if !nested[action.ID] {
+			options = append(options, action.ContextMenuAction)
+		}
+	}
+	id := d.theme.ContextMenu(ctx, menu, button, options)
+	for _, action := range actions {
+		if action.ID != "" && action.ID == id && !action.Disabled && action.run != nil {
+			action.run()
+			break
+		}
+	}
+}
+
+func (d *desktop) simulatorPicker(ctx *n.Context, state *simulatorTabView) {
+	t, tr := d.theme, d.tr
+	name, version := tr.SimulatorSelectDevice(), ""
+	for _, device := range state.devices {
+		if device.ID == state.selected {
+			name, version = device.Name, "iOS "+device.OSVersion
+			break
+		}
+	}
+	menu := &state.menus.picker
+	menu.AlignEnd = true
+	menu.FitContent = true
+	menu.RevealFromTrigger = true
+	menu.ListMaxHeight = 320
+	disabled := state.booting || state.shuttingDown
+	button := t.ButtonBase(ctx, disabled).Role(n.RolePopUpButton).HasPopup(n.PopupMenu).Expanded(menu.Open)
+	t.SelectTrigger(ctx, button, u.SelectChoiceOptions{Label: strings.TrimSpace(name + " " + version), Disabled: disabled, Inline: true, Small: true}, menu.Open)
+	button.MaxWidth(250).Shrink(1).MarginStart(n.Auto).FontSize(t.SmallFontSize())
+	button.Children(func() {
+		text := n.Text(ctx, name).Grow(1).MinWidth(0).SingleLine()
+		if version != "" {
+			n.Text(ctx, version).SingleLine().Shrink(0).FontSize(t.CaptionFontSize()).
+				TextColor(t.Tokens.Color("muted-foreground"))
+		} else {
+			text.TextColor(t.Tokens.Color("muted-foreground"))
+		}
+		t.SelectChevron(ctx, button, menu.Open, 0)
+	})
+	id := t.ContextMenuDynamicWithFooter(ctx, menu, button, func(opening bool) []u.ContextMenuAction {
+		if opening {
+			d.refreshSimulator(state)
+		}
+		var choices []u.ContextMenuAction
+		for _, group := range []struct {
+			booted bool
+			label  string
+		}{{true, tr.SimulatorStarted()}, {false, tr.SimulatorAvailable()}} {
+			groupStart := len(choices)
+			for _, device := range state.devices {
+				if (device.State == "Booted") != group.booted {
+					continue
+				}
+				if len(choices) == groupStart {
+					choices = append(choices, u.ContextMenuAction{Label: group.label, Heading: true})
+				}
+				choice := u.ContextMenuAction{
+					ID: device.ID, Label: device.Name, Value: "iOS " + device.OSVersion,
+					OmitIconPlaceholder: true,
+					Disabled:            device.State != "Booted" && device.State != "Shutdown",
+				}
+				if selected := group.booted && device.ID == state.selected; selected {
+					choice.Checked = &selected
+				}
+				choices = append(choices, choice)
+			}
+		}
+		return choices
+	}, func() []u.ContextMenuAction {
+		footer := []u.ContextMenuAction{{ID: "refresh", Label: tr.SimulatorRefresh(), Icon: "RefreshIcon", Disabled: state.loading}}
+		for _, device := range state.devices {
+			if device.State == "Booted" {
+				return append(footer, u.ContextMenuAction{ID: "shutdown", Label: tr.SimulatorShutdown(), Icon: "PowerIcon", Destructive: true, Disabled: !state.isBooted(state.selected)})
+			}
+		}
+		return footer
+	})
+	switch id {
+	case "refresh":
+		d.refreshSimulator(state)
+	case "shutdown":
+		d.shutdownSelectedSimulator(state)
+	case "":
+	default:
+		d.selectSimulator(state, id)
+	}
+}
+
+func (d *desktop) simulatorEditActions(state *simulatorTabView) []simulatorAction {
+	tr := d.tr
+	spec := []struct {
+		id, label, icon string
+		mods            n.Modifiers
+		key             n.Key
+		hint            string
+	}{
+		{"cut", tr.SimulatorCut(), "ScissorIcon", n.Super, n.KeyX, "⌘X"},
+		{"copy", tr.SimulatorCopy(), "Copy01Icon", n.Super, n.KeyC, "⌘C"},
+		{"paste", tr.SimulatorPaste(), "ClipboardPasteIcon", n.Super, n.KeyV, "⌘V"},
+		{"delete", tr.SimulatorDelete(), "Delete02Icon", 0, n.KeyBackspace, "⌫"},
+		{"selectAll", tr.SimulatorSelectAll(), "SquareDashedIcon", n.Super, n.KeyA, "⌘A"},
+		{"undo", tr.SimulatorUndo(), "Undo02Icon", n.Super, n.KeyZ, "⌘Z"},
+		{"redo", tr.SimulatorRedo(), "Redo02Icon", n.Super | n.Shift, n.KeyZ, "⌘⇧Z"},
+	}
+	actions := make([]simulatorAction, 0, len(spec)+2)
+	for _, item := range spec {
+		actions = append(actions, simulatorAction{ContextMenuAction: u.ContextMenuAction{ID: item.id, Label: item.label, Icon: item.icon, Hint: item.hint, Disabled: !state.inputReady},
+			mods: item.mods, key: item.key, run: func() { d.simulatorEdit(state, item.id) }})
+	}
+	on := state.clipboards[state.selected]
+	return append(actions, simulatorAction{}, simulatorAction{ContextMenuAction: u.ContextMenuAction{ID: "clipboard", Label: tr.SimulatorClipboard(), Icon: "ClipboardIcon", Checked: &on, Disabled: !state.inputReady}, run: func() {
+		state.clipboards[state.selected] = !on
+		if state.connection != nil {
+			state.connection.clipboardSeen = false
+		}
+	}})
+}
+
+func (d *desktop) simulatorDeviceActions(state *simulatorTabView) []simulatorAction {
+	tr := d.tr
+	settings := state.settings[state.selected]
+	connected := state.connection != nil && state.bitmap != nil
+	light, dark := settings.appearance == "light", settings.appearance == "dark"
+	actions := []simulatorAction{
+		{ContextMenuAction: u.ContextMenuAction{ID: "appearance", Label: tr.SimulatorAppearance(), Icon: "ContrastIcon", Disabled: !connected, Children: []u.ContextMenuAction{
+			{ID: "light", Label: tr.SimulatorLight(), Icon: "Sun03Icon", Checked: &light},
+			{ID: "dark", Label: tr.SimulatorDark(), Icon: "Moon02Icon", Checked: &dark},
+			{ID: "toggle", Label: tr.SimulatorToggle(), Icon: "ArrowLeftRightIcon"},
+		}}},
+		{ContextMenuAction: u.ContextMenuAction{ID: "softwareKeyboard", Label: tr.SimulatorSoftwareKeyboard(), Icon: "KeyboardIcon", Checked: settings.keyboard, Disabled: !state.inputReady}, run: func() { d.simulatorToggleSetting(state, "softwareKeyboard", settings.keyboard) }},
+		{ContextMenuAction: u.ContextMenuAction{ID: "import", Label: tr.SimulatorImport(), Icon: "FileImportIcon", Disabled: !connected}, run: func() { d.simulatorImport(state) }},
+		{ContextMenuAction: u.ContextMenuAction{ID: "slowAnimations", Label: tr.SimulatorSlowAnimations(), Icon: "TurtleIcon", Checked: settings.slow, Disabled: !state.inputReady}, run: func() { d.simulatorToggleSetting(state, "slowAnimations", settings.slow) }},
+	}
+	for _, item := range actions[0].Children {
+		actions = append(actions, simulatorAction{ContextMenuAction: item, run: func() { d.simulatorAppearance(state, item.ID) }})
+	}
+	return actions
+}
+
+func (d *desktop) simulatorViewActions(state *simulatorTabView) []simulatorAction {
+	tr := d.tr
+	makeAction := func(id, label, icon, hint string, key n.Key, scale float64) simulatorAction {
+		return simulatorAction{ContextMenuAction: u.ContextMenuAction{ID: id, Label: label, Icon: icon, Hint: hint, Disabled: state.bitmap == nil}, mods: n.Super, key: key, run: func() {
+			d.releaseSimulatorTouch(state)
+			state.zoom[state.selected] = scale
+			d.window.Invalidate()
+		}}
+	}
+	current := state.zoom[state.selected]
+	fit := makeAction("fit", tr.SimulatorFit(), "FitToScreenIcon", "", n.KeyUnknown, 0)
+	fit.Disabled = fit.Disabled || current == 0
+	if current == 0 {
+		current = 1
+		if state.width > 0 && state.scale > 0 && state.screenLayout.screen.W > 0 {
+			current = float64(state.screenLayout.screen.W) / state.width * state.scale
+		}
+	}
+	return []simulatorAction{
+		makeAction("zoom-in", tr.SimulatorZoomIn(), "ZoomInIcon", "⌘+", n.KeyEqual, min(4, current*1.25)),
+		makeAction("zoom-out", tr.SimulatorZoomOut(), "ZoomOutIcon", "⌘−", n.KeyMinus, max(.25, current/1.25)),
+		fit,
+		makeAction("actual", tr.SimulatorActualSize(), "ImageActualSizeIcon", "", n.KeyUnknown, 1),
+	}
+}
+
+func (d *desktop) simulatorCaptureActions(owner string, state *simulatorTabView) []simulatorAction {
+	tr := d.tr
+	record := tr.SimulatorRecord()
+	if state.recording[state.selected] {
+		record = tr.SimulatorStopRecording()
+	}
+	return []simulatorAction{
+		{ContextMenuAction: u.ContextMenuAction{ID: "home", Label: tr.SimulatorHome(), Hint: "⌘⇧H", Icon: "Home01Icon", Disabled: !state.inputReady}, mods: n.Super | n.Shift, key: n.KeyH, run: func() { d.simulatorInput(state, "button", "home") }},
+		{ContextMenuAction: u.ContextMenuAction{ID: "rotate", Label: tr.SimulatorRotate(), Hint: "⌘→", Icon: "Rotate01Icon", Disabled: !state.inputReady}, mods: n.Super, key: n.KeyRight, run: func() { d.releaseSimulatorTouch(state); d.simulatorInput(state, "rotate", "") }},
+		{ContextMenuAction: u.ContextMenuAction{ID: "screenshot", Label: tr.SimulatorScreenshot(), Hint: "⌘S", Icon: "Camera01Icon", Disabled: state.bitmap == nil}, mods: n.Super, key: n.KeyS, run: func() { d.simulatorCapture(owner, state, false) }},
+		{ContextMenuAction: u.ContextMenuAction{ID: "record", Label: record, Hint: "⌘R", Icon: "Video01Icon", Disabled: state.bitmap == nil && !state.recording[state.selected]}, mods: n.Super, key: n.KeyR, run: func() { d.simulatorCapture(owner, state, true) }},
+	}
+}
+
+const (
+	simulatorToolbarHeight       = 34
+	simulatorToolbarMarginTop    = 6
+	simulatorToolbarMarginBottom = 4
+	simulatorHingeSliderHeight   = 26
+)
+
+func (state *simulatorTabView) simulatorToolbarInset() float32 {
+	if !state.isBooted(state.selected) {
+		return 0
+	}
+	inset := float32(simulatorToolbarHeight + simulatorToolbarMarginTop + simulatorToolbarMarginBottom)
+	if state.bezel.duo {
+		inset += simulatorHingeSliderHeight
+	}
+	return inset
+}
+
+func (d *desktop) simulatorToolbar(ctx *n.Context, owner string, state *simulatorTabView) {
+	tokens := d.theme.Tokens
+	n.Row(ctx).AlignSelf(n.Center).Shrink(0).PaddingX(6).Margin(simulatorToolbarMarginTop, 0, simulatorToolbarMarginBottom).Gap(4).AlignItems(n.End).Children(func() {
+		n.Box(ctx).Absolute().Left(0).Right(0).Bottom(0).Height(simulatorToolbarHeight).ZIndex(-1).PassThrough().AccessHidden(true).
+			Radius(u.RadiusXL).Background(tokens.Color("popover")).Border(1, tokens.Color("edge-strong"))
+		for _, action := range d.simulatorCaptureActions(owner, state) {
+			if state.bezel.duo && action.ID == "screenshot" {
+				hinge := n.Column(ctx.Key("hinge-controls")).AlignItems(n.Center)
+				visible := hinge.Hovered() || hinge.FocusWithin() || !ctx.Preferences().Hover()
+				target := float32(0)
+				if visible {
+					target = 1
+				}
+				opacity := hinge.AnimateTo("reveal", target, n.Animation{
+					Duration: tokens.Duration("motion-fast"), Ease: tokens.Easing("easing-emphasized"),
+				})
+				hinge.Children(func() {
+					d.simulatorHingeSlider(ctx, state, visible, opacity)
+					n.Row(ctx).Height(simulatorToolbarHeight).AlignItems(n.Center).Gap(4).Children(func() {
+						d.simulatorHingeButtons(ctx, state)
+					})
+				})
+			}
+			icon := action.Icon
+			if action.ID == "record" && state.recording[state.selected] {
+				icon = "StopIcon"
+			}
+			n.Row(ctx.Key(action.ID)).Height(simulatorToolbarHeight).AlignItems(n.Center).Children(func() {
+				if d.sourceIcon(ctx, action.Label, icon, action.Disabled).Clicked() {
+					action.run()
+				}
+			})
+		}
+	})
+}
+
+func (d *desktop) simulatorScreen(ctx *n.Context, owner string, state *simulatorTabView) {
+	zoom := state.zoom[state.selected]
+	toolbarInset := state.simulatorToolbarInset()
+	viewport := n.Box(ctx).Fill().Grow(1).MinHeight(0).MinWidth(0).Clip()
+	viewport.Children(func() {
+		screen := func(element n.Element) {
+			element.Focusable().Label(d.tr.SimulatorScreen())
+			pressed := ""
+			element.Children(func() {
+				pressed = d.simulatorSideButtons(ctx, state)
+			})
+			if element.Focused() {
+				element.TextCaret(n.Rect{W: 1, H: 1})
+			}
+			element.HandleInput(func(event n.InputEvent) bool {
+				layout := state.screenLayout
+				bounds := layout.screen
+				event.X, event.Y = layout.screenInput(event.X, event.Y)
+				if event.Kind == n.InputPointerDown && (state.screenMotion.moving(time.Now()) || state.geometryPending || state.paintedSize != image.Pt(int(state.width), int(state.height)) || !layout.visible(event.X, event.Y, state.bezel, state.activeScreenMask())) {
+					return false
+				}
+				return d.simulatorScreenInput(state, owner, event, bounds.W, bounds.H)
+			})
+			element.Draw(func(p *n.Painter, rect n.Rect) {
+				if state.bitmap != nil {
+					size := image.Pt(int(state.width), int(state.height))
+					now := time.Now()
+					if conn := state.connection; conn != nil {
+						frame, more := conn.frames.take(size)
+						frame = state.previewFrame(frame, size, now)
+						if state.deferredDarkFrame != nil && now.Before(state.hingePreviewUntil) {
+							p.After(state.hingePreviewUntil.Sub(now))
+						}
+						if frame != nil {
+							state.paintedSize = frame.size()
+							state.bitmap.UpdateYUV(frame.video)
+						}
+						if more {
+							p.After(time.Millisecond)
+						}
+					}
+					// Keep drawing the outgoing screen until its replacement has pixels.
+					if state.paintedSize == size {
+						state.paintedTurns = state.turns
+					}
+					if state.paintedSize.X == 0 {
+						return
+					}
+					layout := state.bezel.layout(rect, float32(state.paintedSize.X), float32(state.paintedSize.Y), state.paintedTurns)
+					layout.hinge = state.displayedHinge()
+					if layout.duoInner && state.hingeTarget == 0 {
+						layout.hinge = max(layout.hinge, simulatorDuoHandoffAngle)
+					}
+					duration := d.theme.Tokens.Duration("motion-slow")
+					if ctx.Preferences().ReduceMotion {
+						duration = 0
+					}
+					pose := state.screenMotion.retarget(now, layout, rect, zoom, now.Before(state.hingeDirectUntil),
+						duration, d.theme.Tokens.Easing("easing-emphasized"))
+					if state.screenMotion.moving(now) {
+						p.AnimationFrameRate(60)
+					}
+					paint := func() {
+						state.bezel.paint(p, pose.simulatorFrameLayout, state.bitmap, state.screenMaskForSize(float64(state.paintedSize.X), float64(state.paintedSize.Y)), pressed)
+					}
+					if pose.rotation != 0 {
+						p.Transform(n.Rotation(pose.rotation), pose.screen.X+pose.screen.W/2, pose.screen.Y+pose.screen.H/2, paint)
+					} else {
+						paint()
+					}
+					layout.screen.X -= rect.X
+					layout.screen.Y -= rect.Y
+					layout.panel.X -= rect.X
+					layout.panel.Y -= rect.Y
+					if state.screenLayout != layout {
+						state.screenLayout = layout
+						ctx.Invalidate()
+					}
+				}
+			})
+			if !element.Focused() {
+				d.releaseSimulatorTouch(state)
+			}
+		}
+		if zoom == 0 {
+			n.Box(ctx).Fill().Padding(8+toolbarInset, 8, 8, 8).Children(func() { screen(n.Box(ctx.Key(state.selected)).Fill()) })
+			return
+		}
+		size := viewport.Bounds()
+		scale := zoom / max(.01, state.scale)
+		width, height := state.bezel.frameSize(float32(state.width*scale), float32(state.height*scale), state.turns)
+		n.Scroll(ctx).Fill().Children(func() {
+			n.Column(ctx).FillWidth().Padding(toolbarInset, 0, 0, 0).Children(func() {
+				contentHeight := max(height, size.H-toolbarInset)
+				n.ScrollHorizontal(ctx).FillWidth().Height(contentHeight).Children(func() {
+					n.Box(ctx).Size(max(width, size.W), contentHeight).Center().Children(func() {
+						screen(n.Box(ctx.Key(state.selected)).Size(width, height).Shrink(0))
+					})
+				})
+			})
+		})
+	})
+}
+
+func (d *desktop) simulatorSideButtons(ctx *n.Context, state *simulatorTabView) string {
+	layout := state.screenLayout
+	if layout.short <= 0 {
+		return ""
+	}
+	disabled := !state.inputReady || state.geometryPending
+	pressed := ""
+	for _, side := range state.bezel.frameButtons(layout) {
+		var label string
+		switch side.action {
+		case "lock":
+			label = d.tr.SimulatorLock()
+		case "volumeUp":
+			label = d.tr.SimulatorVolumeUp()
+		case "volumeDown":
+			label = d.tr.SimulatorVolumeDown()
+		default:
+			continue
+		}
+		hit := state.bezel.buttonHit(layout, side)
+		button := d.theme.ButtonBase(ctx.Key(side.action), disabled).Absolute().
+			Left(hit.X).Top(hit.Y).Size(hit.W, hit.H).Role(n.RoleButton).Label(label)
+		if button.Pressed() || button.Focused() && ctx.KeyDown(n.KeySpace) {
+			pressed = side.action
+		}
+		if button.Clicked() && !state.screenMotion.moving(time.Now()) {
+			d.releaseSimulatorTouch(state)
+			d.simulatorInput(state, "button", side.action)
+		}
+	}
+	return pressed
+}
+
+func (d *desktop) simulatorScreenInput(state *simulatorTabView, owner string, event n.InputEvent, width, height float32) bool {
+	switch event.Kind {
+	case n.InputKeyDown:
+		actions := append(d.simulatorCaptureActions(owner, state), d.simulatorEditActions(state)...)
+		actions = append(actions, d.simulatorViewActions(state)...)
+		for _, action := range actions {
+			if !action.Disabled && action.key != n.KeyUnknown && action.key == event.Key && (action.mods == event.Mods || action.ID == "zoom-in" && event.Mods == (action.mods|n.Shift)) {
+				action.run()
+				return true
+			}
+		}
+		key, supported := simulatorNavigationKeys[event.Key]
+		if state.inputReady && event.Mods == 0 && supported {
+			d.simulatorInput(state, "key", key)
+			return true
+		}
+	case n.InputCommand:
+		for _, action := range d.simulatorEditActions(state) {
+			if action.ID == event.Text && !action.Disabled {
+				action.run()
+				return true
+			}
+		}
+	case n.InputText:
+		if state.inputReady {
+			d.simulatorInput(state, "text", event.Text)
+			return true
+		}
+	case n.InputPointerDown, n.InputPointerMove, n.InputPointerUp:
+		if !state.inputReady || event.Button != 0 || width <= 0 || height <= 0 {
+			return false
+		}
+		phase := "move"
+		switch event.Kind {
+		case n.InputPointerDown:
+			state.touch, phase = true, "down"
+			state.touchGesture = uuid.NewString()
+			state.touchPair = event.Mods&n.Alt != 0 && state.connection.touchLimit >= 2
+		case n.InputPointerUp:
+			if event.Canceled {
+				d.releaseSimulatorTouch(state)
+				return true
+			}
+			phase = "up"
+		}
+		if !state.touch {
+			return false
+		}
+		state.touch = phase != "up"
+		x := float64(min(max(0, event.X), width-.01))
+		y := float64(min(max(0, event.Y), height-.01))
+		contacts := []c.SimulatorContact{{ID: 0, X: x, Y: y}}
+		if state.touchPair {
+			// Mirror the second finger around the center of the simulated display.
+			contacts = append(contacts, c.SimulatorContact{ID: 1, X: float64(width-.01) - x, Y: float64(height-.01) - y})
+		}
+		d.sendSimulatorTouch(state, c.SimulatorInput{Value: phase, Contacts: contacts, Width: float64(width), Height: float64(height)})
+		return true
+	}
+	return false
+}
+
+var simulatorNavigationKeys = map[n.Key]string{
+	n.KeyEnter: "Enter", n.KeyTab: "Tab", n.KeyEscape: "Escape", n.KeyDelete: "ForwardDelete",
+	n.KeyUp: "ArrowUp", n.KeyDown: "ArrowDown", n.KeyLeft: "ArrowLeft", n.KeyRight: "ArrowRight",
+}
+
+func (d *desktop) simulatorInput(state *simulatorTabView, action, value string) {
+	command := simulatorCommand{method: "simulator.input", input: c.SimulatorInput{Action: action, Value: value}, report: true}
+	if action == "text" {
+		conn := state.connection
+		command.callback = func(result c.SimulatorResult) {
+			if !result.TextPasteNeedsMenu || conn == nil {
+				return
+			}
+			d.toasts.Show(u.ToastInfo, d.tr.SimulatorTextPasteRequired(), u.ToastOptions{
+				Action: &u.ToastAction{Label: d.tr.SimulatorCopyTextToDevice(), OnClick: func() {
+					if state.connection != conn {
+						return
+					}
+					d.queueSimulator(state, simulatorCommand{
+						method: "simulator.clipboard", input: c.SimulatorInput{Action: "copyText", Value: value}, report: true,
+						callback: func(c.SimulatorResult) {
+							conn.clipboardSeen = false
+							d.toasts.Show(u.ToastInfo, d.tr.SimulatorTextPasteReady(), u.ToastOptions{})
+						},
+					})
+				}},
+			})
+		}
+	}
+	d.queueSimulator(state, command)
+}
+
+func (d *desktop) simulatorToggleSetting(state *simulatorTabView, action string, current *bool) {
+	id := state.selected
+	next := current == nil || !*current
+	value := "off"
+	if next {
+		value = "on"
+	}
+	d.queueSimulator(state, simulatorCommand{method: "simulator.input", input: c.SimulatorInput{Action: action, Value: value}, report: true, callback: func(c.SimulatorResult) {
+		settings := state.settings[id]
+		if action == "softwareKeyboard" {
+			settings.keyboard = &next
+		} else {
+			settings.slow = &next
+		}
+		state.settings[id] = settings
+	}})
+}
+
+func (d *desktop) simulatorAppearance(state *simulatorTabView, value string) {
+	id := state.selected
+	d.queueSimulator(state, simulatorCommand{method: "simulator.appearance", input: c.SimulatorInput{Value: value}, report: value != "", callback: func(result c.SimulatorResult) {
+		settings := state.settings[id]
+		settings.appearance = result.Value
+		state.settings[id] = settings
+	}})
+}
+
+func (d *desktop) simulatorEdit(state *simulatorTabView, action string) {
+	id := state.selected
+	if action == "paste" && state.clipboards[id] {
+		d.simulatorInput(state, "pasteClipboard", mygo.Clipboard.ReadText())
+		return
+	}
+	d.simulatorInput(state, "key", action)
+	if (action == "copy" || action == "cut") && state.clipboards[id] {
+		d.queueSimulator(state, simulatorCommand{method: "simulator.clipboard", input: c.SimulatorInput{Action: "read"}, report: true, callback: func(result c.SimulatorResult) {
+			if state.clipboards[id] && result.Value != mygo.Clipboard.ReadText() {
+				mygo.Clipboard.WriteText(result.Value)
+			}
+		}})
+	}
+}
+
+func (d *desktop) simulatorCapture(owner string, state *simulatorTabView, recording bool) {
+	if state.shuttingDown || d.quitRequest != nil {
+		return
+	}
+	id := state.selected
+	if recording && state.recording[id] {
+		d.finishSimulatorRecording(owner, state, id)
+		return
+	}
+	if !recording {
+		options := mygo.SaveDialogOptions{Parent: d.window, Title: d.tr.SimulatorScreenshot(), DefaultPath: "Simulator.png", Filters: []mygo.FileFilter{{Name: "PNG", Extensions: []string{"png"}}}}
+		// Return from the input handler before AppKit presents the file sheet.
+		d.runCloseWork(func() {
+			path, err := mygo.Dialog.Save(options)
+			if err != nil || path == "" {
+				return
+			}
+			mygo.RunOnMain(func() {
+				if state.selected != id || state.closed || state.shuttingDown || d.quitRequest != nil {
+					return
+				}
+				if !strings.EqualFold(filepath.Ext(path), ".png") {
+					path += ".png"
+				}
+				d.simulatorMedia(state, "simulator.screenshot", c.SimulatorInput{Device: id, Owner: owner, Path: path}, nil)
+			})
+		})
+		return
+	}
+	path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{Parent: d.window, Title: d.tr.SimulatorRecord(), DefaultPath: "Simulator.mp4", Filters: []mygo.FileFilter{{Name: "MP4", Extensions: []string{"mp4"}}}})
+	if err != nil || path == "" || state.selected != id || state.closed || d.quitRequest != nil {
+		return
+	}
+	if !strings.EqualFold(filepath.Ext(path), ".mp4") {
+		path += ".mp4"
+	}
+	state.recording[id] = true
+	state.recordingStart[id] = true
+	d.simulatorMedia(state, "simulator.record", c.SimulatorInput{Device: id, Owner: owner, Action: "start", Path: path}, func(err error) {
+		delete(state.recordingStart, id)
+		if err != nil {
+			delete(state.recording, id)
+		} else if state.closed {
+			d.finishSimulatorRecording(owner, state, id)
+		}
+	})
+}
+
+func (d *desktop) simulatorImport(state *simulatorTabView) {
+	id := state.selected
+	options := mygo.OpenDialogOptions{Parent: d.window, Title: d.tr.SimulatorImport(), Multiple: true}
+	d.runCloseWork(func() {
+		paths, err := mygo.Dialog.Open(options)
+		if err != nil || len(paths) == 0 {
+			return
+		}
+		mygo.RunOnMain(func() {
+			if state.selected == id && !state.closed && !state.shuttingDown && d.quitRequest == nil {
+				d.importSimulatorFiles(id, paths)
+			}
+		})
+	})
+}
+
+func (d *desktop) importSimulatorFiles(id string, paths []string) {
+	client := d.client
+	d.runCloseWork(func() {
+		var failed error
+		for _, path := range paths {
+			ctx, cancel := context.WithTimeout(context.Background(), 55*time.Second)
+			var result c.SimulatorResult
+			err := client.Request(ctx, "simulator.import", c.SimulatorInput{Device: id, Path: path}, &result)
+			cancel()
+			failed = errors.Join(failed, err)
+		}
+		if failed != nil {
+			mygo.RunOnMain(func() {
+				d.toasts.Show(u.ToastError, d.tr.SimulatorOperationFailed(failed.Error()), u.ToastOptions{})
+				d.window.Invalidate()
+			})
+		}
+	})
+}
+
+func (d *desktop) simulatorMedia(state *simulatorTabView, method string, input c.SimulatorInput, complete func(error)) {
+	client := d.client
+	d.runCloseWork(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+		defer cancel()
+		var result c.SimulatorResult
+		err := client.Request(ctx, method, input, &result)
+		mygo.RunOnMain(func() {
+			if complete != nil {
+				complete(err)
+			}
+			if err != nil {
+				d.toasts.Show(u.ToastError, d.tr.SimulatorOperationFailed(err.Error()), u.ToastOptions{})
+			}
+			d.window.Invalidate()
+		})
+	})
+}
+
+func (d *desktop) finishSimulatorRecording(owner string, state *simulatorTabView, id string) {
+	if !state.recording[id] || state.recordingStart[id] {
+		return
+	}
+	delete(state.recording, id)
+	d.simulatorMedia(state, "simulator.record", c.SimulatorInput{Device: id, Owner: owner, Action: "stop"}, nil)
+}
+
+func (d *desktop) closeSimulatorTab(tab *c.SimulatorTab) {
+	state := d.simulatorView(tab)
+	if state.closed {
+		return
+	}
+	state.closed = true
+	state.cancelRefresh()
+	state.disconnect()
+	d.worktreeWrites = append(d.worktreeWrites, worktreeWrite{
+		worktreeID: tab.WorktreeID,
+		transform: func(current *c.WorktreeSession) (*c.WorktreeSession, error) {
+			return core.RemoveWorktreeTabFromSession(current, tab.ID)
+		},
+		settled: func(err error) {
+			if err != nil {
+				state.closed = false
+				d.reportWorktreeError(err, "worktree.errors.generic")
+				return
+			}
+			d.releaseSimulatorView(tab.ID, state)
+		},
+	})
+	d.flushWorktreeWrites()
+}
+
+func (d *desktop) releaseSimulatorView(tabID string, state *simulatorTabView) {
+	if d.simulators[tabID] != state {
+		return
+	}
+	delete(d.simulators, tabID)
+	state.closed = true
+	state.cancelRefresh()
+	state.disconnect()
+	// Pending recording starts retain this view until they can finish and
+	// export. A reopened tab gets a different recording owner.
+	for id := range state.recording {
+		d.finishSimulatorRecording(state.recordingOwner, state, id)
+	}
+}
+
+func (d *desktop) syncSimulatorClipboard(state *simulatorTabView, conn *simulatorConnection) {
+	if !state.clipboards[conn.device] || !d.window.IsVisible() || !d.window.IsFocused() {
+		conn.clipboardSeen = false
+		return
+	}
+	if conn.clipboardPending {
+		return
+	}
+	host := mygo.Clipboard.ReadText()
+	select {
+	case conn.commands <- simulatorCommand{
+		method: "simulator.clipboard", input: c.SimulatorInput{Device: conn.device, Owner: conn.owner, Action: "read"},
+		settle: func() { conn.clipboardPending = false },
+		callback: func(result c.SimulatorResult) {
+			if !state.clipboards[conn.device] || !d.window.IsFocused() || !d.window.IsVisible() {
+				return
+			}
+			guest := result.Value
+			current := mygo.Clipboard.ReadText()
+			if conn.clipboardSeen {
+				switch {
+				case current != conn.hostText:
+					conn.clipboardPending = true
+					text := current
+					d.queueSimulator(state, simulatorCommand{
+						method: "simulator.clipboard", input: c.SimulatorInput{Action: "write", Value: text}, report: true,
+						settle:   func() { conn.clipboardPending = false },
+						callback: func(c.SimulatorResult) { conn.guestText = text },
+					})
+				case current == host && guest != conn.guestText && guest != current:
+					mygo.Clipboard.WriteText(guest)
+					current = guest
+				}
+			}
+			conn.hostText, conn.guestText, conn.clipboardSeen = current, guest, true
+		},
+	}:
+		conn.clipboardPending = true
+	default:
+	}
+}

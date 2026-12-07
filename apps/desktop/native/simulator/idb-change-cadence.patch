@@ -1,0 +1,226 @@
+diff --git a/FBSimulatorVideo/Stream/SimulatorVideoStream.swift b/FBSimulatorVideo/Stream/SimulatorVideoStream.swift
+index b2f6d31..2e0bf02 100644
+--- a/FBSimulatorVideo/Stream/SimulatorVideoStream.swift
++++ b/FBSimulatorVideo/Stream/SimulatorVideoStream.swift
+@@ -145,6 +145,7 @@ public actor SimulatorVideoStream: VideoStreamOperation {
+   let configuration: VideoStreamConfiguration
+   let edgeInsets: VideoStreamEdgeInsets
+   let cadence: VideoStreamCadence
++  private let maximumChangedFramesPerSecond: UInt
+   /// When set (recording), encoded `.compressed` frames are routed to this file instead of being byte-framed to
+   /// `consumer`. nil for streaming.
+   let encodedSampleConsumerOverride: (any RecordingFileWriter)?
+@@ -286,8 +287,8 @@ public actor SimulatorVideoStream: VideoStreamOperation {
+   }
+ 
+   /// Makes and starts a stream to `consumer`.
+-  public static func start(framebuffer: Framebuffer, configuration: VideoStreamConfiguration, edgeInsets: VideoStreamEdgeInsets = VideoStreamEdgeInsets(top: 0, bottom: 0, left: 0, right: 0), to consumer: any DataConsumer, logger: any ControlCoreLogger) async throws -> SimulatorVideoStream {
+-    let stream = SimulatorVideoStream(framebuffer: framebuffer, configuration: configuration, edgeInsets: edgeInsets, logger: logger)
++  public static func start(framebuffer: Framebuffer, configuration: VideoStreamConfiguration, edgeInsets: VideoStreamEdgeInsets = VideoStreamEdgeInsets(top: 0, bottom: 0, left: 0, right: 0), to consumer: any DataConsumer, logger: any ControlCoreLogger, maximumChangedFramesPerSecond: UInt = 60) async throws -> SimulatorVideoStream {
++    let stream = SimulatorVideoStream(framebuffer: framebuffer, configuration: configuration, edgeInsets: edgeInsets, cadence: Self.cadence(for: configuration), logger: logger, maximumChangedFramesPerSecond: maximumChangedFramesPerSecond)
+     try await stream.startStreaming(consumer)
+     return stream
+   }
+@@ -301,11 +302,12 @@ public actor SimulatorVideoStream: VideoStreamOperation {
+     return .eager(framesPerSecond: UInt(framesPerSecond))
+   }
+ 
+-  init(framebuffer: Framebuffer, configuration: VideoStreamConfiguration, edgeInsets: VideoStreamEdgeInsets, cadence: VideoStreamCadence, logger: any ControlCoreLogger, encodedSampleConsumerOverride: (any RecordingFileWriter)? = nil, clock: any VideoStreamClock = SystemVideoStreamClock()) {
++  init(framebuffer: Framebuffer, configuration: VideoStreamConfiguration, edgeInsets: VideoStreamEdgeInsets, cadence: VideoStreamCadence, logger: any ControlCoreLogger, encodedSampleConsumerOverride: (any RecordingFileWriter)? = nil, clock: any VideoStreamClock = SystemVideoStreamClock(), maximumChangedFramesPerSecond: UInt = 60) {
+     self.framebuffer = framebuffer
+     self.configuration = configuration
+     self.edgeInsets = edgeInsets
+     self.cadence = cadence
++    self.maximumChangedFramesPerSecond = max(1, maximumChangedFramesPerSecond)
+     self.encodedSampleConsumerOverride = encodedSampleConsumerOverride
+     self.canvasPolicy = encodedSampleConsumerOverride?.carriesFrameSizeChanges == false ? .fixedAtFirstMount : .followsSurface
+     self.logger = logger
+@@ -648,7 +650,7 @@ public actor SimulatorVideoStream: VideoStreamOperation {
+         await Self.runFramePushLoop(stimulus: FrameCadence(framesPerSecond: framesPerSecond), stats: stats) { self }
+       }
+     case .lazy:
+-      let triggers = LazyFrameTriggers()
++      let triggers = LazyFrameTriggers(maximumFramesPerSecond: maximumChangedFramesPerSecond)
+       lazyTriggers = triggers
+       framePusherTask = Task { [weak self] in
+         await Self.runFramePushLoop(stimulus: triggers, stats: nil) { self }
+diff --git a/FBSimulatorControl/Framebuffer/Framebuffer.swift b/FBSimulatorControl/Framebuffer/Framebuffer.swift
+index 1540a1d..043842b 100644
+--- a/FBSimulatorControl/Framebuffer/Framebuffer.swift
++++ b/FBSimulatorControl/Framebuffer/Framebuffer.swift
+@@ -114,6 +114,12 @@ public final class Framebuffer: @unchecked Sendable {
+     return Framebuffer(surface: surface, logger: logger)
+   }
+ 
++  /// Select a main-class surface by its profile size when several displays have that class.
++  public static func mainScreenSurface(for simulator: Simulator, matchingPixelSize size: CGSize, logger: any ControlCoreLogger) throws -> Framebuffer {
++    let surface = try FramebufferSurfaceLocator.mainDisplaySurface(for: simulator, logger: logger, matchingPixelSize: size)
++    return Framebuffer(surface: surface, logger: logger)
++  }
++
+   /// A framebuffer bound to `generation` ends once the display configuration moves on from it.
+   init(surface: any FramebufferSurface, boundTo generation: UInt64? = nil, logger: any ControlCoreLogger) {
+     self.surface = surface
+diff --git a/FBSimulatorControl/Framebuffer/FramebufferSurface.swift b/FBSimulatorControl/Framebuffer/FramebufferSurface.swift
+index f723488..264decb 100644
+--- a/FBSimulatorControl/Framebuffer/FramebufferSurface.swift
++++ b/FBSimulatorControl/Framebuffer/FramebufferSurface.swift
+@@ -241,7 +241,7 @@ enum FramebufferSurfaceLocator {
+     return SimDisplayRenderableSurface(surface: renderable, logger: simulator.logger)
+   }
+ 
+-  static func mainDisplaySurface(for simulator: Simulator, logger: any ControlCoreLogger) throws -> any FramebufferSurface {
++  static func mainDisplaySurface(for simulator: Simulator, logger: any ControlCoreLogger, matchingPixelSize: CGSize? = nil) throws -> any FramebufferSurface {
+     guard let ioClient = simulator.device.io else {
+       throw FramebufferError.mainScreenSurfaceNotFound(description: "No IO client available on \(simulator.device)")
+     }
+@@ -267,6 +267,12 @@ enum FramebufferSurfaceLocator {
+         continue
+       }
+       let displayClass = descriptorState.displayClass
++      if let size = matchingPixelSize,
++        displayClass != 0 || size.width != CGFloat(descriptorState.defaultWidthForDisplay)
++          || size.height != CGFloat(descriptorState.defaultHeightForDisplay)
++      {
++        continue
++      }
+       if displayClass == 0 {
+         return SimDisplayRenderableSurface(surface: renderable, logger: logger)
+       }
+diff --git a/FBSimulatorControl/Commands/SimulatorFramebufferCommands.swift b/FBSimulatorControl/Commands/SimulatorFramebufferCommands.swift
+index a5fb596..9a51833 100644
+--- a/FBSimulatorControl/Commands/SimulatorFramebufferCommands.swift
++++ b/FBSimulatorControl/Commands/SimulatorFramebufferCommands.swift
+@@ -47,6 +47,22 @@ public struct SimulatorFramebufferCommands: Sendable {
+     try await Self.framebuffer(display: display, displays: simulator.displays, screens: SimulatorFramebufferScreens(simulator: simulator), logger: simulator.logger)
+   }
+ 
++  /// Starts on the matching integrated panel when activity is unknown, and follows subsequent display changes.
++  public func connectActive(fallbackPixelSize size: CGSize) async throws -> Framebuffer {
++    let displays = simulator.displays
++    let screens = SimulatorFramebufferScreens(simulator: simulator)
++    let surface = try await Self.activeScreen(
++      displays: displays, screens: screens, logger: simulator.logger, fallback: {
++        let initial = try FramebufferSurfaceLocator.mainDisplaySurface(
++          for: simulator, logger: simulator.logger, matchingPixelSize: size)
++        return FollowingFramebufferSurface(
++          displayUniqueID: nil, surface: initial, movement: .followsActiveDisplay,
++          configurations: { displays.followConfigurations() }, locate: { try await screens.screen(uniqueID: $0) },
++          logger: simulator.logger)
++      })
++    return Framebuffer(surface: surface, logger: simulator.logger)
++  }
++
+   /// As for screenshots, the active display improves on the main screen but is never required. A sole
+   /// display is the main screen, so only a simulator with several integrated displays follows one. A named
+   /// display is required: capturing another in its place would capture something the caller did not ask for.
+@@ -72,7 +88,7 @@ public struct SimulatorFramebufferCommands: Sendable {
+     }
+   }
+ 
+-  private static func activeScreen(displays: any DisplayCommands, screens: any FramebufferScreens, logger: any ControlCoreLogger) async throws -> any FramebufferSurface {
++  private static func activeScreen(displays: any DisplayCommands, screens: any FramebufferScreens, logger: any ControlCoreLogger, fallback: (() throws -> any FramebufferSurface)? = nil) async throws -> any FramebufferSurface {
+     do {
+       switch try await displays.resolveDisplay() {
+       case let .target(.selected(display)):
+@@ -91,6 +107,7 @@ public struct SimulatorFramebufferCommands: Sendable {
+     } catch {
+       logger.log("Capturing the main screen, as the active display could not be captured: \(error)")
+     }
++    if let fallback { return try fallback() }
+     return try screens.mainScreen()
+   }
+ }
+diff --git a/build.sh b/build.sh
+--- a/build.sh
++++ b/build.sh
+@@ -644,3 +644,3 @@
+   # Add CLANG_ENABLE_EXPLICIT_MODULES=NO to mirror Configuration/Shared.xcconfig
+-  # Add ARCHS=arm64 to build arm64 only (no Intel/x86_64 slices).
++  # Build the requested host and simulator architecture.
+   local common_settings=(
+@@ -651,3 +651,3 @@
+     CLANG_ENABLE_EXPLICIT_MODULES=NO
+-    ARCHS=arm64
++    "ARCHS=${IDB_BUILD_ARCH:-arm64}"
+   )
+diff --git a/CI/library_package.py b/CI/library_package.py
+--- a/CI/library_package.py
++++ b/CI/library_package.py
+@@ -37,2 +37,3 @@
+ import json
++import os
+ import shutil
+@@ -89,3 +90,3 @@
+ 
+-TARGET = "arm64-apple-macos15.0"
++TARGET = f"{os.environ.get('IDB_BUILD_ARCH', 'arm64')}-apple-macos15.0"
+ 
+diff --git a/SimulatorFrameworkBridge/project.yml b/SimulatorFrameworkBridge/project.yml
+--- a/SimulatorFrameworkBridge/project.yml
++++ b/SimulatorFrameworkBridge/project.yml
+@@ -85,8 +85,6 @@
+     sources:
+-      - path: .
+-        excludes:
+-          - "**/*.entitlements"
+-          - "**/*.xcodeproj"
+-          - "project.yml"
+-          - "Build"
++      # Listing these directly avoids duplicate parent groups in Xcode's project.
++      - path: Runtime
++      - path: Swift
++      - path: SimulatorFrameworkBridge.swift
+     settings:
+@@ -106,8 +104,6 @@
+     sources:
+-      - path: .
+-        excludes:
+-          - "**/*.entitlements"
+-          - "**/*.xcodeproj"
+-          - "project.yml"
+-          - "Build"
++      # Listing these directly avoids duplicate parent groups in Xcode's project.
++      - path: Runtime
++      - path: Swift
++      - path: SimulatorFrameworkBridge.swift
+     settings:
+diff --git a/PrivateHeaders/CoreSimulator/CoreSimulator.tbd b/PrivateHeaders/CoreSimulator/CoreSimulator.tbd
+--- a/PrivateHeaders/CoreSimulator/CoreSimulator.tbd
++++ b/PrivateHeaders/CoreSimulator/CoreSimulator.tbd
+@@ -2,3 +2,3 @@
+ tbd-version: 4
+-targets: [ arm64-macos ]
++targets: [ arm64-macos, x86_64-macos ]
+ install-name: '/Library/Developer/PrivateFrameworks/CoreSimulator.framework/Versions/A/CoreSimulator'
+@@ -7,3 +7,3 @@
+ exports:
+-  - targets: [ arm64-macos ]
++  - targets: [ arm64-macos, x86_64-macos ]
+     objc-classes:
+diff --git a/PrivateHeaders/AccessibilityPlatformTranslation/AccessibilityPlatformTranslation.tbd b/PrivateHeaders/AccessibilityPlatformTranslation/AccessibilityPlatformTranslation.tbd
+--- a/PrivateHeaders/AccessibilityPlatformTranslation/AccessibilityPlatformTranslation.tbd
++++ b/PrivateHeaders/AccessibilityPlatformTranslation/AccessibilityPlatformTranslation.tbd
+@@ -2,3 +2,3 @@
+ tbd-version: 4
+-targets: [ arm64-macos ]
++targets: [ arm64-macos, x86_64-macos ]
+ install-name: '/System/Library/PrivateFrameworks/AccessibilityPlatformTranslation.framework/Versions/A/AccessibilityPlatformTranslation'
+@@ -7,3 +7,3 @@
+ exports:
+-  - targets: [ arm64-macos ]
++  - targets: [ arm64-macos, x86_64-macos ]
+     objc-classes:
+diff --git a/PrivateHeaders/SimPasteboardPlus/SimPasteboardPlus.tbd b/PrivateHeaders/SimPasteboardPlus/SimPasteboardPlus.tbd
+--- a/PrivateHeaders/SimPasteboardPlus/SimPasteboardPlus.tbd
++++ b/PrivateHeaders/SimPasteboardPlus/SimPasteboardPlus.tbd
+@@ -2,3 +2,3 @@
+ tbd-version: 4
+-targets: [ arm64-macos ]
++targets: [ arm64-macos, x86_64-macos ]
+ install-name: '/Library/Developer/PrivateFrameworks/CoreSimulator.framework/Versions/A/Frameworks/SimPasteboardPlus.framework/Versions/A/SimPasteboardPlus'
+@@ -7,3 +7,3 @@
+ exports:
+-  - targets: [ arm64-macos ]
++  - targets: [ arm64-macos, x86_64-macos ]
+     objc-classes:

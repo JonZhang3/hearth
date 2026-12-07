@@ -1996,6 +1996,9 @@ func (t Translator) CommonCancel() string {
 func (t Translator) CommonClose() string {
 	return catalog.Format(t.Locale, "common.close", map[string]any{})
 }
+func (t Translator) CommonClosing() string {
+	return catalog.Format(t.Locale, "common.closing", map[string]any{})
+}
 func (t Translator) CommonConfirm() string {
 	return catalog.Format(t.Locale, "common.confirm", map[string]any{})
 }
@@ -5914,11 +5917,20 @@ func (t Translator) ShortcutsUnassign() string {
 func (t Translator) ShortcutsUnassigned() string {
 	return catalog.Format(t.Locale, "shortcuts.unassigned", map[string]any{})
 }
+func (t Translator) SimulatorActualSize() string {
+	return catalog.Format(t.Locale, "simulator.actualSize", map[string]any{})
+}
+func (t Translator) SimulatorAppearance() string {
+	return catalog.Format(t.Locale, "simulator.appearance", map[string]any{})
+}
 func (t Translator) SimulatorAttached() string {
 	return catalog.Format(t.Locale, "simulator.attached", map[string]any{})
 }
 func (t Translator) SimulatorAvailable() string {
 	return catalog.Format(t.Locale, "simulator.available", map[string]any{})
+}
+func (t Translator) SimulatorAvailableDeviceCount(count int) string {
+	return catalog.Format(t.Locale, "simulator.availableDeviceCount", map[string]any{"count": count})
 }
 func (t Translator) SimulatorBack() string {
 	return catalog.Format(t.Locale, "simulator.back", map[string]any{})
@@ -5926,14 +5938,26 @@ func (t Translator) SimulatorBack() string {
 func (t Translator) SimulatorBoot() string {
 	return catalog.Format(t.Locale, "simulator.boot", map[string]any{})
 }
+func (t Translator) SimulatorBooting() string {
+	return catalog.Format(t.Locale, "simulator.booting", map[string]any{})
+}
 func (t Translator) SimulatorBusy() string {
 	return catalog.Format(t.Locale, "simulator.busy", map[string]any{})
+}
+func (t Translator) SimulatorCheckingEnvironment() string {
+	return catalog.Format(t.Locale, "simulator.checkingEnvironment", map[string]any{})
 }
 func (t Translator) SimulatorChoose() string {
 	return catalog.Format(t.Locale, "simulator.choose", map[string]any{})
 }
+func (t Translator) SimulatorClipboard() string {
+	return catalog.Format(t.Locale, "simulator.clipboard", map[string]any{})
+}
 func (t Translator) SimulatorClose() string {
 	return catalog.Format(t.Locale, "simulator.close", map[string]any{})
+}
+func (t Translator) SimulatorClosing() string {
+	return catalog.Format(t.Locale, "simulator.closing", map[string]any{})
 }
 func (t Translator) SimulatorCollapse() string {
 	return catalog.Format(t.Locale, "simulator.collapse", map[string]any{})
@@ -5941,17 +5965,56 @@ func (t Translator) SimulatorCollapse() string {
 func (t Translator) SimulatorConnect() string {
 	return catalog.Format(t.Locale, "simulator.connect", map[string]any{})
 }
+func (t Translator) SimulatorCopy() string {
+	return catalog.Format(t.Locale, "simulator.copy", map[string]any{})
+}
+func (t Translator) SimulatorCopyTextToDevice() string {
+	return catalog.Format(t.Locale, "simulator.copyTextToDevice", map[string]any{})
+}
+func (t Translator) SimulatorCut() string {
+	return catalog.Format(t.Locale, "simulator.cut", map[string]any{})
+}
+func (t Translator) SimulatorDark() string {
+	return catalog.Format(t.Locale, "simulator.dark", map[string]any{})
+}
+func (t Translator) SimulatorDelete() string {
+	return catalog.Format(t.Locale, "simulator.delete", map[string]any{})
+}
 func (t Translator) SimulatorDetach() string {
 	return catalog.Format(t.Locale, "simulator.detach", map[string]any{})
 }
+func (t Translator) SimulatorDevice() string {
+	return catalog.Format(t.Locale, "simulator.device", map[string]any{})
+}
 func (t Translator) SimulatorDeviceStopped() string {
 	return catalog.Format(t.Locale, "simulator.deviceStopped", map[string]any{})
+}
+func (t Translator) SimulatorDeviceSummaryVersionCount(count int, versionCount string) string {
+	return catalog.Format(t.Locale, "simulator.deviceSummaryVersionCount", map[string]any{"count": count, "versionCount": versionCount})
+}
+func (t Translator) SimulatorDeviceSummaryVersions(count int, versions string) string {
+	return catalog.Format(t.Locale, "simulator.deviceSummaryVersions", map[string]any{"count": count, "versions": versions})
+}
+func (t Translator) SimulatorEdit() string {
+	return catalog.Format(t.Locale, "simulator.edit", map[string]any{})
 }
 func (t Translator) SimulatorEmpty() string {
 	return catalog.Format(t.Locale, "simulator.empty", map[string]any{})
 }
 func (t Translator) SimulatorEmptyDescription() string {
 	return catalog.Format(t.Locale, "simulator.emptyDescription", map[string]any{})
+}
+func (t Translator) SimulatorEnvironmentCheckFailed() string {
+	return catalog.Format(t.Locale, "simulator.environmentCheckFailed", map[string]any{})
+}
+func (t Translator) SimulatorEnvironmentInstalled() string {
+	return catalog.Format(t.Locale, "simulator.environmentInstalled", map[string]any{})
+}
+func (t Translator) SimulatorEnvironmentNoDevices() string {
+	return catalog.Format(t.Locale, "simulator.environmentNoDevices", map[string]any{})
+}
+func (t Translator) SimulatorEnvironmentNoRuntime() string {
+	return catalog.Format(t.Locale, "simulator.environmentNoRuntime", map[string]any{})
 }
 func (t Translator) SimulatorExpand() string {
 	return catalog.Format(t.Locale, "simulator.expand", map[string]any{})
@@ -5962,11 +6025,35 @@ func (t Translator) SimulatorFit() string {
 func (t Translator) SimulatorFrame() string {
 	return catalog.Format(t.Locale, "simulator.frame", map[string]any{})
 }
+func (t Translator) SimulatorFrameRate() string {
+	return catalog.Format(t.Locale, "simulator.frameRate", map[string]any{})
+}
+func (t Translator) SimulatorHingeAngle() string {
+	return catalog.Format(t.Locale, "simulator.hingeAngle", map[string]any{})
+}
+func (t Translator) SimulatorHingeClosed() string {
+	return catalog.Format(t.Locale, "simulator.hingeClosed", map[string]any{})
+}
+func (t Translator) SimulatorHingeHalfOpen() string {
+	return catalog.Format(t.Locale, "simulator.hingeHalfOpen", map[string]any{})
+}
+func (t Translator) SimulatorHingeOpen() string {
+	return catalog.Format(t.Locale, "simulator.hingeOpen", map[string]any{})
+}
 func (t Translator) SimulatorHome() string {
 	return catalog.Format(t.Locale, "simulator.home", map[string]any{})
 }
+func (t Translator) SimulatorImport() string {
+	return catalog.Format(t.Locale, "simulator.import", map[string]any{})
+}
+func (t Translator) SimulatorLight() string {
+	return catalog.Format(t.Locale, "simulator.light", map[string]any{})
+}
 func (t Translator) SimulatorLimit() string {
 	return catalog.Format(t.Locale, "simulator.limit", map[string]any{})
+}
+func (t Translator) SimulatorLoadingDevices() string {
+	return catalog.Format(t.Locale, "simulator.loadingDevices", map[string]any{})
 }
 func (t Translator) SimulatorLock() string {
 	return catalog.Format(t.Locale, "simulator.lock", map[string]any{})
@@ -5977,6 +6064,9 @@ func (t Translator) SimulatorLongPressButton(button string) string {
 func (t Translator) SimulatorMore() string {
 	return catalog.Format(t.Locale, "simulator.more", map[string]any{})
 }
+func (t Translator) SimulatorNoDevices() string {
+	return catalog.Format(t.Locale, "simulator.noDevices", map[string]any{})
+}
 func (t Translator) SimulatorNoVideo() string {
 	return catalog.Format(t.Locale, "simulator.noVideo", map[string]any{})
 }
@@ -5985,6 +6075,18 @@ func (t Translator) SimulatorNothing() string {
 }
 func (t Translator) SimulatorOccupied() string {
 	return catalog.Format(t.Locale, "simulator.occupied", map[string]any{})
+}
+func (t Translator) SimulatorOpenSimulator() string {
+	return catalog.Format(t.Locale, "simulator.openSimulator", map[string]any{})
+}
+func (t Translator) SimulatorOpenXcode() string {
+	return catalog.Format(t.Locale, "simulator.openXcode", map[string]any{})
+}
+func (t Translator) SimulatorOperationFailed(error string) string {
+	return catalog.Format(t.Locale, "simulator.operationFailed", map[string]any{"error": error})
+}
+func (t Translator) SimulatorPaste() string {
+	return catalog.Format(t.Locale, "simulator.paste", map[string]any{})
 }
 func (t Translator) SimulatorPaused() string {
 	return catalog.Format(t.Locale, "simulator.paused", map[string]any{})
@@ -5995,20 +6097,41 @@ func (t Translator) SimulatorPhysical() string {
 func (t Translator) SimulatorPhysicalUnavailable() string {
 	return catalog.Format(t.Locale, "simulator.physicalUnavailable", map[string]any{})
 }
+func (t Translator) SimulatorPreviewUnavailable() string {
+	return catalog.Format(t.Locale, "simulator.previewUnavailable", map[string]any{})
+}
 func (t Translator) SimulatorRecents() string {
 	return catalog.Format(t.Locale, "simulator.recents", map[string]any{})
 }
 func (t Translator) SimulatorRecheck() string {
 	return catalog.Format(t.Locale, "simulator.recheck", map[string]any{})
 }
+func (t Translator) SimulatorRecheckEnvironment() string {
+	return catalog.Format(t.Locale, "simulator.recheckEnvironment", map[string]any{})
+}
 func (t Translator) SimulatorReconnect() string {
 	return catalog.Format(t.Locale, "simulator.reconnect", map[string]any{})
+}
+func (t Translator) SimulatorRecord() string {
+	return catalog.Format(t.Locale, "simulator.record", map[string]any{})
+}
+func (t Translator) SimulatorRedo() string {
+	return catalog.Format(t.Locale, "simulator.redo", map[string]any{})
+}
+func (t Translator) SimulatorRefresh() string {
+	return catalog.Format(t.Locale, "simulator.refresh", map[string]any{})
 }
 func (t Translator) SimulatorResize() string {
 	return catalog.Format(t.Locale, "simulator.resize", map[string]any{})
 }
+func (t Translator) SimulatorResolution() string {
+	return catalog.Format(t.Locale, "simulator.resolution", map[string]any{})
+}
 func (t Translator) SimulatorRetry() string {
 	return catalog.Format(t.Locale, "simulator.retry", map[string]any{})
+}
+func (t Translator) SimulatorRotate() string {
+	return catalog.Format(t.Locale, "simulator.rotate", map[string]any{})
 }
 func (t Translator) SimulatorRunning() string {
 	return catalog.Format(t.Locale, "simulator.running", map[string]any{})
@@ -6016,14 +6139,23 @@ func (t Translator) SimulatorRunning() string {
 func (t Translator) SimulatorSaved() string {
 	return catalog.Format(t.Locale, "simulator.saved", map[string]any{})
 }
+func (t Translator) SimulatorScreen() string {
+	return catalog.Format(t.Locale, "simulator.screen", map[string]any{})
+}
 func (t Translator) SimulatorScreenshot() string {
 	return catalog.Format(t.Locale, "simulator.screenshot", map[string]any{})
 }
 func (t Translator) SimulatorSearch() string {
 	return catalog.Format(t.Locale, "simulator.search", map[string]any{})
 }
+func (t Translator) SimulatorSelectAll() string {
+	return catalog.Format(t.Locale, "simulator.selectAll", map[string]any{})
+}
 func (t Translator) SimulatorSelectConversation() string {
 	return catalog.Format(t.Locale, "simulator.selectConversation", map[string]any{})
+}
+func (t Translator) SimulatorSelectDevice() string {
+	return catalog.Format(t.Locale, "simulator.selectDevice", map[string]any{})
 }
 func (t Translator) SimulatorSend() string {
 	return catalog.Format(t.Locale, "simulator.send", map[string]any{})
@@ -6043,17 +6175,47 @@ func (t Translator) SimulatorShutdown() string {
 func (t Translator) SimulatorShutdownConfirm(name string) string {
 	return catalog.Format(t.Locale, "simulator.shutdownConfirm", map[string]any{"name": name})
 }
+func (t Translator) SimulatorSlowAnimations() string {
+	return catalog.Format(t.Locale, "simulator.slowAnimations", map[string]any{})
+}
+func (t Translator) SimulatorSoftwareKeyboard() string {
+	return catalog.Format(t.Locale, "simulator.softwareKeyboard", map[string]any{})
+}
+func (t Translator) SimulatorStarted() string {
+	return catalog.Format(t.Locale, "simulator.started", map[string]any{})
+}
+func (t Translator) SimulatorStopRecording() string {
+	return catalog.Format(t.Locale, "simulator.stopRecording", map[string]any{})
+}
 func (t Translator) SimulatorText() string {
 	return catalog.Format(t.Locale, "simulator.text", map[string]any{})
 }
 func (t Translator) SimulatorTextDropped(count int) string {
 	return catalog.Format(t.Locale, "simulator.textDropped", map[string]any{"count": count})
 }
+func (t Translator) SimulatorTextPasteReady() string {
+	return catalog.Format(t.Locale, "simulator.textPasteReady", map[string]any{})
+}
+func (t Translator) SimulatorTextPasteRequired() string {
+	return catalog.Format(t.Locale, "simulator.textPasteRequired", map[string]any{})
+}
 func (t Translator) SimulatorTitle() string {
 	return catalog.Format(t.Locale, "simulator.title", map[string]any{})
 }
+func (t Translator) SimulatorToggle() string {
+	return catalog.Format(t.Locale, "simulator.toggle", map[string]any{})
+}
+func (t Translator) SimulatorToolchainUnavailable() string {
+	return catalog.Format(t.Locale, "simulator.toolchainUnavailable", map[string]any{})
+}
 func (t Translator) SimulatorUnavailable() string {
 	return catalog.Format(t.Locale, "simulator.unavailable", map[string]any{})
+}
+func (t Translator) SimulatorUndo() string {
+	return catalog.Format(t.Locale, "simulator.undo", map[string]any{})
+}
+func (t Translator) SimulatorView() string {
+	return catalog.Format(t.Locale, "simulator.view", map[string]any{})
 }
 func (t Translator) SimulatorVolumeDown() string {
 	return catalog.Format(t.Locale, "simulator.volumeDown", map[string]any{})
@@ -6063,6 +6225,9 @@ func (t Translator) SimulatorVolumeUp() string {
 }
 func (t Translator) SimulatorWaiting() string {
 	return catalog.Format(t.Locale, "simulator.waiting", map[string]any{})
+}
+func (t Translator) SimulatorWaitingForScreen() string {
+	return catalog.Format(t.Locale, "simulator.waitingForScreen", map[string]any{})
 }
 func (t Translator) SimulatorZoomIn() string {
 	return catalog.Format(t.Locale, "simulator.zoomIn", map[string]any{})
