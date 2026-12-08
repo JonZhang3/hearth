@@ -72,4 +72,7 @@ type SimulatorResult struct {
 	Transitioning      bool                  `json:"transitioning,omitempty"`
 	TextPasteNeedsMenu bool                  `json:"textPasteNeedsMenu,omitempty"`
 	QuarterTurns       *int                  `json:"quarterTurns,omitempty"`
+	// DeviceQuarterTurns is the physical device's clockwise rotation, which an
+	// application that does not support it leaves behind QuarterTurns.
+	DeviceQuarterTurns *int `json:"deviceQuarterTurns,omitempty"`
 }

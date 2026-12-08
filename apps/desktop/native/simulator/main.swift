@@ -47,12 +47,18 @@ private struct PreviewGeometry: Equatable {
   let scale: Double
   let quarterTurns: Int
   var transitioning = false
+  // The physical device's clockwise turns, which an application may not follow.
+  var deviceTurns: Int?
 
   var payload: [String: Any] {
-    ["width": pointSize.width * scale, "height": pointSize.height * scale,
-     "scale": scale, "quarterTurns": quarterTurns, "transitioning": transitioning]
+    var payload: [String: Any] = ["width": pointSize.width * scale, "height": pointSize.height * scale,
+                                  "scale": scale, "quarterTurns": quarterTurns, "transitioning": transitioning]
+    if let deviceTurns { payload["deviceQuarterTurns"] = deviceTurns }
+    return payload
   }
 }
+
+private let deviceTurnOrder: [SimulatorDeviceOrientation] = [.portrait, .landscapeRight, .portraitUpsideDown, .landscapeLeft]
 
 private func previewGeometry(_ geometry: SimulatorDisplayGeometry, transitioning: Bool = false) -> PreviewGeometry {
   let turns: [SimulatorDisplayRotation] = [.upright, .clockwise, .upsideDown, .counterclockwise]
@@ -72,8 +78,7 @@ private func previewGeometry(_ device: Simulator) async throws -> PreviewGeometr
           let screen = device.screenInfo, screen.widthPixels > 0, screen.heightPixels > 0,
           screen.scale > 0 else { throw error }
     let orientation = try? await device.orientation.current()
-    let turns: [SimulatorDeviceOrientation] = [.portrait, .landscapeRight, .portraitUpsideDown, .landscapeLeft]
-    let quarterTurns = orientation.flatMap { turns.firstIndex(of: $0) } ?? 0
+    let quarterTurns = orientation.flatMap { deviceTurnOrder.firstIndex(of: $0) } ?? 0
     let scale = Double(screen.scale)
     let width = Double(screen.widthPixels) / scale, height = Double(screen.heightPixels) / scale
     let size = quarterTurns % 2 == 0 ? CGSize(width: width, height: height) : CGSize(width: height, height: width)
@@ -120,6 +125,10 @@ private actor TouchGesture {
   private var previousWasSample = false
   private var written = 0
   private var cancelled = false
+  // The sender asked past the lift, so every event was written.
+  private var drained = false
+  // The display had turned or resized by the time of the lift.
+  private var changedBeforeLift = false
   private let didWriteDown: (Int) -> Void
 
   init(_ points: [CGPoint], didWriteDown: @escaping (Int) -> Void) {
@@ -177,17 +186,25 @@ private actor TouchGesture {
     }
     try Task.checkCancellation()
     if let queued = dequeue() { return queued }
-    if finished { return nil }
+    if finished {
+      drained = true
+      return nil
+    }
     return await withCheckedContinuation { waiter = $0 }
   }
 
-  func progress() -> (written: Int, cancelled: Bool) { (written, cancelled) }
+  func markChangedBeforeLift() { changedBeforeLift = true }
+
+  func progress() -> (written: Int, cancelled: Bool, drained: Bool, changedBeforeLift: Bool) {
+    (written, cancelled, drained, changedBeforeLift)
+  }
 }
 
 private struct ActiveTouch {
   let gesture: String
   let ids: [Int]
   let size: CGSize
+  let quarterTurns: Int
   let queue: TouchGesture
   let delivery: Task<Void, Never>
 }
@@ -201,6 +218,13 @@ actor Devices {
   private var displayObservers: [String: Task<Void, Never>] = [:]
   // The latest settled geometry the display observer reported, by device.
   private var geometries: [String: PreviewGeometry] = [:]
+  // The device orientation, as last read or set here, by device.
+  private var orientations: [String: SimulatorDeviceOrientation] = [:]
+  // When this helper last turned each device. A read so soon can still
+  // return the orientation before the turn.
+  private var orientationSetAt: [String: ContinuousClock.Instant] = [:]
+  // Bumped by each turn, so a read that began before it is not stored.
+  private var orientationGeneration: [String: Int] = [:]
   private var touch: ActiveTouch?
   init(output: Output) { self.output = output }
 
@@ -211,6 +235,21 @@ actor Devices {
     guard let device = bootstrap?.set.simulator(withUDID: udid) else { throw Failure("Device unavailable") }
     devices[udid] = device
     return device
+  }
+
+  private func recentlyTurned(_ udid: String) -> Bool {
+    orientationSetAt[udid].map { $0.duration(to: .now) < .milliseconds(1500) } ?? false
+  }
+
+  /// Reads the device orientation so a turn made outside this helper, as in
+  /// Simulator.app, reaches the preview and the next turn.
+  private func refreshOrientation(_ device: Simulator) async {
+    let udid = device.udid
+    guard !recentlyTurned(udid) else { return }
+    let generation = orientationGeneration[udid, default: 0]
+    guard let orientation = try? await device.orientation.current(),
+          orientationGeneration[udid, default: 0] == generation, !recentlyTurned(udid) else { return }
+    orientations[udid] = deviceTurnOrder.contains(orientation) ? orientation : nil
   }
 
   private func finishTouch() async {
@@ -258,6 +297,7 @@ actor Devices {
     await finishTouch()
     let device: Simulator
     let size: CGSize
+    let quarterTurns: Int
     let hid: SimulatorHID
     do {
       device = try resolve(request.udid)
@@ -266,8 +306,11 @@ actor Devices {
       // while a display transition is pending.
       if let cached = geometries[device.udid], !cached.transitioning {
         size = cached.pointSize
+        quarterTurns = cached.quarterTurns
       } else {
-        size = try await previewGeometry(device).pointSize
+        let geometry = try await previewGeometry(device)
+        size = geometry.pointSize
+        quarterTurns = geometry.quarterTurns
       }
       hid = try await device.hid.connect()
     } catch {
@@ -282,20 +325,28 @@ actor Devices {
     let delivery = Task {
       var status = "completed"
       var failure: TouchFailure?
+      var deliveryError: Error?
       do {
         let events = AsyncThrowingStream(unfolding: { try await queue.next() })
         try await hid.send(events: events, logger: device.logger)
       } catch {
         status = Task.isCancelled ? "cancelled" : "failed"
         if status == "failed" { failure = touchFailure(error, code: "hid_delivery_failed") }
+        deliveryError = error
       }
-      let (written, cancelled) = await queue.progress()
+      let (written, cancelled, drained, changedBeforeLift) = await queue.progress()
+      // A tap that opens an application can rotate the display right after the
+      // lift. Every event landed on the display it began on, so it completed.
+      if status == "failed", drained, !cancelled, !changedBeforeLift,
+         case SimulatorDisplayError.changed? = deliveryError as? SimulatorDisplayError {
+        (status, failure) = ("completed", nil)
+      }
       if status == "completed", cancelled { status = "cancelled" }
       if status == "failed", written > 0 { status = "partial" }
       publishTouch(touchResult(request, status: status, phase: "end", failure: failure, written: written))
       if touch?.queue === queue { touch = nil }
     }
-    touch = ActiveTouch(gesture: gesture, ids: ids, size: size, queue: queue, delivery: delivery)
+    touch = ActiveTouch(gesture: gesture, ids: ids, size: size, quarterTurns: quarterTurns, queue: queue, delivery: delivery)
   }
 
   private func sendTouch(_ request: Request) async throws {
@@ -315,6 +366,10 @@ actor Devices {
       let (ids, points) = try touchPoints(contacts, request: request, size: touch.size)
       guard ids == touch.ids else {
         throw TouchFailure(code: "contact_ids_changed", message: "Contact IDs must stay fixed until the gesture ends")
+      }
+      if phase == "up", let latest = geometries[request.udid ?? ""],
+         latest.transitioning || latest.pointSize != touch.size || latest.quarterTurns != touch.quarterTurns {
+        await touch.queue.markChangedBeforeLift()
       }
       await touch.queue.push(phase, points: points)
     }
@@ -372,6 +427,8 @@ actor Devices {
           hingeObservers.removeValue(forKey: id)?.cancel()
           displayObservers.removeValue(forKey: id)?.cancel()
           geometries.removeAll()
+          orientations.removeAll()
+          orientationSetAt.removeAll()
           if let stream = streams.removeValue(forKey: id) { try await stream.stopStreaming() }
         }
       } else {
@@ -425,12 +482,22 @@ actor Devices {
           try await device.hinge.set(SimulatorHingeAngle(degrees: degrees))
         case "rotate":
           await finishTouch()
-          let orientation = try await device.orientation.current()
-          let clockwise: [SimulatorDeviceOrientation: SimulatorDeviceOrientation] = [
-            .portrait: .landscapeRight, .landscapeRight: .portraitUpsideDown,
-            .portraitUpsideDown: .landscapeLeft, .landscapeLeft: .portrait,
-          ]
-          try await device.orientation.set(clockwise[orientation] ?? .landscapeRight)
+          // A read right after a turn can still return the orientation before
+          // it, so quick presses go on from the turn made here.
+          let orientation: SimulatorDeviceOrientation?
+          if recentlyTurned(device.udid), let known = orientations[device.udid] {
+            orientation = known
+          } else {
+            orientation = try await device.orientation.current()
+          }
+          // A flat or unknown device turns on from what the display shows.
+          let turns = orientation.flatMap { deviceTurnOrder.firstIndex(of: $0) } ?? geometries[device.udid]?.quarterTurns ?? 0
+          let next = deviceTurnOrder[(turns + 1) % 4]
+          orientationGeneration[device.udid, default: 0] += 1
+          orientations[device.udid] = nil
+          try await device.orientation.set(next)
+          orientations[device.udid] = next
+          orientationSetAt[device.udid] = .now
         case "softwareKeyboard":
           try await device.preferences.apply(.hardwareKeyboard(request.value != "on"))
         case "slowAnimations":
@@ -490,6 +557,8 @@ actor Devices {
             displayObservers[id] = Task {
               var previous: PreviewGeometry?
               func publish(_ geometry: PreviewGeometry) {
+                var geometry = geometry
+                geometry.deviceTurns = orientations[device.udid].flatMap { deviceTurnOrder.firstIndex(of: $0) }
                 geometries[device.udid] = geometry
                 guard geometry != previous else { return }
                 previous = geometry
@@ -509,10 +578,22 @@ actor Devices {
                   }
                 }
               } else {
+                // The device orientation lets the preview turn with a device whose
+                // application stays upright. Read it apart from the display, now
+                // and then, and whenever the display turns.
+                var polls = 0
+                var lastTurns: Int?
                 while !Task.isCancelled {
-                  try? await Task.sleep(for: .milliseconds(250))
+                  if polls > 0 { try? await Task.sleep(for: .milliseconds(250)) }
                   guard !Task.isCancelled else { break }
-                  if let geometry = try? await previewGeometry(device) { publish(geometry) }
+                  polls += 1
+                  guard let geometry = try? await previewGeometry(device) else { continue }
+                  publish(geometry)
+                  if polls % 8 == 1 || geometry.quarterTurns != lastTurns {
+                    await refreshOrientation(device)
+                    publish(geometry)
+                  }
+                  lastTurns = geometry.quarterTurns
                 }
               }
             }

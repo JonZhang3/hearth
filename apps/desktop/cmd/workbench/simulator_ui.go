@@ -382,7 +382,7 @@ func (d *desktop) simulatorCaptureActions(owner string, state *simulatorTabView)
 	}
 	return []simulatorAction{
 		{ContextMenuAction: u.ContextMenuAction{ID: "home", Label: tr.SimulatorHome(), Hint: "⌘⇧H", Icon: "Home01Icon", Disabled: !state.inputReady}, mods: n.Super | n.Shift, key: n.KeyH, run: func() { d.simulatorInput(state, "button", "home") }},
-		{ContextMenuAction: u.ContextMenuAction{ID: "rotate", Label: tr.SimulatorRotate(), Hint: "⌘→", Icon: "Rotate01Icon", Disabled: !state.inputReady}, mods: n.Super, key: n.KeyRight, run: func() { d.releaseSimulatorTouch(state); d.simulatorInput(state, "rotate", "") }},
+		{ContextMenuAction: u.ContextMenuAction{ID: "rotate", Label: tr.SimulatorRotate(), Hint: "⌘→", Icon: "RotateCwSquareIcon", Disabled: !state.inputReady}, mods: n.Super, key: n.KeyRight, run: func() { d.releaseSimulatorTouch(state); d.simulatorInput(state, "rotate", "") }},
 		{ContextMenuAction: u.ContextMenuAction{ID: "screenshot", Label: tr.SimulatorScreenshot(), Hint: "⌘S", Icon: "Camera01Icon", Disabled: state.bitmap == nil}, mods: n.Super, key: n.KeyS, run: func() { d.simulatorCapture(owner, state, false) }},
 		{ContextMenuAction: u.ContextMenuAction{ID: "record", Label: record, Hint: "⌘R", Icon: "Video01Icon", Disabled: state.bitmap == nil && !state.recording[state.selected]}, mods: n.Super, key: n.KeyR, run: func() { d.simulatorCapture(owner, state, true) }},
 	}
@@ -501,12 +501,12 @@ func (d *desktop) simulatorScreen(ctx *n.Context, owner string, state *simulator
 					}
 					// Keep drawing the outgoing screen until its replacement has pixels.
 					if state.paintedSize == size {
-						state.paintedTurns = state.turns
+						state.paintedTurns, state.paintedExtra = state.turns, state.extraTurns
 					}
 					if state.paintedSize.X == 0 {
 						return
 					}
-					layout := state.bezel.layout(rect, float32(state.paintedSize.X), float32(state.paintedSize.Y), state.paintedTurns)
+					layout := state.bezel.layout(rect, float32(state.paintedSize.X), float32(state.paintedSize.Y), state.paintedTurns, state.paintedExtra)
 					layout.hinge = state.displayedHinge()
 					if layout.duoInner && state.hingeTarget == 0 {
 						layout.hinge = max(layout.hinge, simulatorDuoHandoffAngle)
@@ -523,8 +523,8 @@ func (d *desktop) simulatorScreen(ctx *n.Context, owner string, state *simulator
 					paint := func() {
 						state.bezel.paint(p, pose.simulatorFrameLayout, state.bitmap, state.screenMaskForSize(float64(state.paintedSize.X), float64(state.paintedSize.Y)), pressed)
 					}
-					if pose.rotation != 0 {
-						p.Transform(n.Rotation(pose.rotation), pose.screen.X+pose.screen.W/2, pose.screen.Y+pose.screen.H/2, paint)
+					if rotation := pose.rotation + float32(pose.extra*90); rotation != 0 {
+						p.Transform(n.Rotation(rotation), pose.screen.X+pose.screen.W/2, pose.screen.Y+pose.screen.H/2, paint)
 					} else {
 						paint()
 					}
@@ -549,6 +549,9 @@ func (d *desktop) simulatorScreen(ctx *n.Context, owner string, state *simulator
 		size := viewport.Bounds()
 		scale := zoom / max(.01, state.scale)
 		width, height := state.bezel.frameSize(float32(state.width*scale), float32(state.height*scale), state.turns)
+		if state.extraTurns%2 != 0 {
+			width, height = height, width
+		}
 		n.Scroll(ctx).Fill().Children(func() {
 			n.Column(ctx).FillWidth().Padding(toolbarInset, 0, 0, 0).Children(func() {
 				contentHeight := max(height, size.H-toolbarInset)

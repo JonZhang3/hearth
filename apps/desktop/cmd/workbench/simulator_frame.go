@@ -107,8 +107,10 @@ type simulatorFrameLayout struct {
 	screen, panel n.Rect
 	short         float32
 	turns         int
-	duoInner      bool
-	hinge         float64
+	// extra turns the whole device beyond the display, around the screen center.
+	extra    int
+	duoInner bool
+	hinge    float64
 }
 
 func (b simulatorBezel) frameSize(width, height float32, turns int) (float32, float32) {
@@ -124,7 +126,10 @@ func (b simulatorBezel) frameSize(width, height float32, turns int) (float32, fl
 	return width + 2*side, height + 2*end
 }
 
-func (b simulatorBezel) layout(area n.Rect, width, height float32, turns int) simulatorFrameLayout {
+func (b simulatorBezel) layout(area n.Rect, width, height float32, turns, extra int) simulatorFrameLayout {
+	if extra%2 != 0 {
+		area = n.Rect{X: area.X + (area.W-area.H)/2, Y: area.Y + (area.H-area.W)/2, W: area.H, H: area.W}
+	}
 	frameWidth, frameHeight := b.frameSize(width, height, turns)
 	if width <= 0 || height <= 0 || area.W <= 0 || area.H <= 0 {
 		return simulatorFrameLayout{}
@@ -144,7 +149,7 @@ func (b simulatorBezel) layout(area n.Rect, width, height float32, turns int) si
 	return simulatorFrameLayout{
 		screen: n.Rect{X: cx - w/2, Y: cy - h/2, W: w, H: h},
 		panel:  n.Rect{X: cx - pw/2, Y: cy - ph/2, W: pw, H: ph},
-		short:  min(w, h), turns: turns, duoInner: duoInner,
+		short:  min(w, h), turns: turns, extra: extra & 3, duoInner: duoInner,
 	}
 }
 
@@ -205,8 +210,13 @@ func (b simulatorBezel) buttonHit(l simulatorFrameLayout, button simulatorFrameB
 	if l.duoInner {
 		return l.duoButtonBounds(r)
 	}
-	cx, cy := l.panel.X+l.panel.W/2, l.panel.Y+l.panel.H/2
-	switch l.turns {
+	r = simulatorRotateRect(r, l.panel.X+l.panel.W/2, l.panel.Y+l.panel.H/2, l.turns)
+	return simulatorRotateRect(r, l.screen.X+l.screen.W/2, l.screen.Y+l.screen.H/2, l.extra)
+}
+
+// simulatorRotateRect turns r clockwise by quarter turns around (cx, cy).
+func simulatorRotateRect(r n.Rect, cx, cy float32, turns int) n.Rect {
+	switch turns & 3 {
 	case 1:
 		return n.Rect{X: cx + cy - r.Y - r.H, Y: cy - cx + r.X, W: r.H, H: r.W}
 	case 2:

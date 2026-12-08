@@ -70,12 +70,27 @@ func (m *simulatorPreviewMotion) retarget(now time.Time, layout simulatorFrameLa
 	}
 	if target != previous {
 		from := m.pose(now, ease)
-		if from.duoInner == target.duoInner && from.turns != target.turns {
+		// The device's turns, which the bezel shows, include those an
+		// application did not follow.
+		delta := (from.turns + from.extra - target.turns - target.extra) & 3
+		if from.duoInner == target.duoInner && delta == 0 && (from.turns != target.turns || from.extra != target.extra) {
+			// The application followed the device, which keeps its place and
+			// finishes any turn still under way.
+			if m.moving(now) && m.from.rotation != 0 {
+				carried := target
+				carried.rotation = m.from.rotation
+				m.from, m.to = carried, target
+				return m.pose(now, ease)
+			}
+			m.from, m.to, m.duration = target, target, 0
+			return target
+		}
+		if from.duoInner == target.duoInner && delta != 0 {
 			// Rotate the incoming image from the previous physical orientation.
-			turns := (from.turns-target.turns+6)%4 - 2
+			turns := (delta+2)%4 - 2
 			from.rotation += float32(turns * 90)
 		}
-		if from.duoInner != target.duoInner || from.turns != target.turns {
+		if from.duoInner != target.duoInner || from.turns != target.turns || from.extra != target.extra {
 			scale := from.short / target.short
 			if from.duoInner != target.duoInner {
 				if target.duoInner {

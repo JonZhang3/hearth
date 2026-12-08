@@ -46,6 +46,7 @@ type simulatorTabView struct {
 	screenLayout                     simulatorFrameLayout
 	paintedSize                      image.Point
 	paintedTurns                     int
+	paintedExtra                     int
 	paintedLit                       bool
 	deferredDarkFrame                *simulatorFrame
 	shownFrame                       *simulatorFrame
@@ -59,6 +60,7 @@ type simulatorTabView struct {
 	screenMotion                     simulatorPreviewMotion
 	hingeDirectUntil                 time.Time
 	turns                            int
+	extraTurns                       int
 	geometryPending                  bool
 	hingeAngle                       float64
 	hingeTarget                      float64
@@ -331,18 +333,6 @@ func (d *desktop) shutdownSelectedSimulator(state *simulatorTabView) {
 	if d.client == nil || d.quitRequest != nil || state.booting || state.shuttingDown || !state.isBooted(id) {
 		return
 	}
-	index := slices.IndexFunc(state.devices, func(device c.SimulatorDevice) bool { return device.ID == id })
-	if index < 0 {
-		return
-	}
-	choice, err := mygo.Dialog.Message(mygo.MessageOptions{
-		Parent: d.window, Type: mygo.MessageWarning, Title: d.tr.SimulatorShutdown(),
-		Message: d.tr.SimulatorShutdownConfirm(state.devices[index].Name),
-		Buttons: []string{d.tr.SimulatorShutdown(), d.tr.CommonCancel()}, DefaultButton: 1, CancelButton: 1,
-	})
-	if err != nil || choice.Button != 0 || state.closed || state.selected != id || d.quitRequest != nil || !state.isBooted(id) {
-		return
-	}
 	state.shuttingDown = true
 	state.cancelRefresh()
 	state.disconnect()
@@ -433,11 +423,11 @@ func (s *simulatorTabView) disconnect() {
 	s.bitmap = nil
 	s.masks = nil
 	s.screenLayout = simulatorFrameLayout{}
-	s.paintedSize, s.paintedTurns = image.Point{}, 0
+	s.paintedSize, s.paintedTurns, s.paintedExtra = image.Point{}, 0, 0
 	s.paintedLit, s.deferredDarkFrame, s.shownFrame, s.hingePreviewUntil = false, nil, nil, time.Time{}
 	s.screenMotion = simulatorPreviewMotion{}
 	s.hingeDirectUntil = time.Time{}
-	s.turns = 0
+	s.turns, s.extraTurns = 0, 0
 	s.geometryPending = false
 	s.width, s.height, s.scale = 0, 0, 0
 	s.touch, s.inputReady = false, false
@@ -732,8 +722,9 @@ func (d *desktop) simulatorPresentSize(conn *simulatorConnection, state *simulat
 }
 
 func (d *desktop) updateSimulatorGeometry(state *simulatorTabView, geometry *c.SimulatorResult) bool {
-	turns, scale := state.turns, state.scale
-	pending := false
+	turns, scale, extra := state.turns, state.scale, state.extraTurns
+	pending, oriented := false, false
+	var device *int
 	if scale <= 0 {
 		scale = 2
 	}
@@ -752,16 +743,24 @@ func (d *desktop) updateSimulatorGeometry(state *simulatorTabView, geometry *c.S
 			// An incoming geometry can drive the bezel as soon as its video frame arrives.
 			sameOrientation := (geometry.Width > geometry.Height) == (state.width > state.height)
 			if sameOrientation {
-				turns = *geometry.QuarterTurns
+				turns, device, oriented = *geometry.QuarterTurns, geometry.DeviceQuarterTurns, true
 			}
 		}
 	}
 	turns = simulatorDisplayTurns(turns, int(state.width), int(state.height))
-	changed := turns != state.turns || scale != state.scale || pending != state.geometryPending
-	if turns != state.turns || pending && !state.geometryPending {
+	if oriented {
+		// The device can turn further than an application follows, as the
+		// iPhone Home Screen stays upright. Turn the whole preview with it.
+		extra = 0
+		if device != nil && !state.bezel.duo {
+			extra = (*device - turns) & 3
+		}
+	}
+	changed := turns != state.turns || extra != state.extraTurns || scale != state.scale || pending != state.geometryPending
+	if turns != state.turns || extra != state.extraTurns || pending && !state.geometryPending {
 		d.releaseSimulatorTouch(state)
 	}
-	state.turns, state.scale = turns, scale
+	state.turns, state.extraTurns, state.scale = turns, extra, scale
 	state.geometryPending = pending
 	return changed
 }

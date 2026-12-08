@@ -159,6 +159,11 @@ func simulatorRotatePoint(x, y float32, turns int) (float32, float32) {
 }
 
 func (l simulatorFrameLayout) screenInput(x, y float32) (float32, float32) {
+	if l.extra != 0 {
+		cx, cy := l.screen.X+l.screen.W/2, l.screen.Y+l.screen.H/2
+		x, y = simulatorRotatePoint(x-cx, y-cy, -l.extra)
+		x, y = x+cx, y+cy
+	}
 	x -= l.screen.X
 	y -= l.screen.Y
 	if !l.duoInner {

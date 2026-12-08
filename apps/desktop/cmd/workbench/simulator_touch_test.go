@@ -70,7 +70,7 @@ func TestSimulatorFrameRejectsTouchesOutsideVisibleDisplayAfterRotationAndZoom(t
 				width, height = height, width
 			}
 			frameWidth, frameHeight := bezel.frameSize(width, height, turns)
-			layout := bezel.layout(n.Rect{X: 25, Y: 45, W: frameWidth, H: frameHeight}, width, height, turns)
+			layout := bezel.layout(n.Rect{X: 25, Y: 45, W: frameWidth, H: frameHeight}, width, height, turns, 0)
 			w, h := layout.screen.W, layout.screen.H
 			if layout.visible(cutout[0]*w, cutout[1]*h, bezel, mask) || layout.visible(-1, h/2, bezel, mask) {
 				t.Fatalf("touch through the bezel at zoom %.2f, rotation %d", zoom, turns)
@@ -109,7 +109,7 @@ func TestSimulatorHardwareButtonsKeepTheirEdgeAndDoNotInterceptScreenTouches(t *
 					if turns%2 != 0 {
 						w, h = h, w
 					}
-					layout := bezel.layout(n.Rect{X: 15, Y: 30, W: 500, H: 700}, w, h, turns)
+					layout := bezel.layout(n.Rect{X: 15, Y: 30, W: 500, H: 700}, w, h, turns, 0)
 					hit := bezel.buttonHit(layout, button)
 					centerX, centerY := hit.X+hit.W/2, hit.Y+hit.H/2
 					edges := [4]bool{
@@ -188,8 +188,8 @@ func TestSimulatorPresentationKeepsBothPicturesAcrossOneMissedRefresh(t *testing
 func TestSimulatorDuoScreenHandoffKeepsTheVisibleHeightContinuous(t *testing.T) {
 	bezel := simulatorBezelForType("com.apple.CoreSimulator.SimDeviceType.iPhone-Duo")
 	area := n.Rect{X: 30, Y: 20, W: 700, H: 800}
-	outer := bezel.layout(area, 1398, 2034, 0)
-	inner := bezel.layout(area, 2853, 2007, 1)
+	outer := bezel.layout(area, 1398, 2034, 0, 0)
+	inner := bezel.layout(area, 2853, 2007, 1, 0)
 	inner.hinge = 90
 	now, duration := time.Now(), 200*time.Millisecond
 	ease := func(x float32) float32 { return x }
