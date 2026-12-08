@@ -2022,6 +2022,7 @@
   "simulator.setupAndroid": "Install Android SDK platform-tools and emulator, and configure a virtual device.",
   "simulator.setupIos": "Install Xcode and an iOS runtime, and check the simulator helper.",
   "simulator.shutdown": "Shut Down Simulator",
+  "simulator.shuttingDown": "Shutting down simulator…",
   "simulator.text": "Type on device",
   "simulator.textDropped": "{count} unsupported characters were not entered.",
   "simulator.title": "Simulator",

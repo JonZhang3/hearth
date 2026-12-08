@@ -2022,6 +2022,7 @@
   "simulator.setupAndroid": "請安裝 Android SDK platform-tools 與 emulator，並設定虛擬裝置。",
   "simulator.setupIos": "請安裝 Xcode 與 iOS 執行環境，並檢查模擬器輔助程式。",
   "simulator.shutdown": "關閉模擬器",
+  "simulator.shuttingDown": "正在關閉模擬器…",
   "simulator.text": "在裝置上輸入",
   "simulator.textDropped": "有 {count} 個不支援的字元未輸入。",
   "simulator.title": "模擬器",

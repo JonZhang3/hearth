@@ -73,6 +73,8 @@ func (d *desktop) simulatorEmpty(ctx *n.Context, state *simulatorTabView) {
 			switch {
 			case state.booting:
 				d.simulatorPending(ctx, tr.SimulatorBooting())
+			case state.shuttingDown:
+				d.simulatorPending(ctx, tr.SimulatorShuttingDown())
 			case state.connection != nil && state.error == "":
 				d.simulatorPending(ctx, tr.SimulatorWaitingForScreen())
 			case state.error != "":

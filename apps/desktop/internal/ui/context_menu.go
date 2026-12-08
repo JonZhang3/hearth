@@ -566,14 +566,15 @@ func (t *Theme) contextMenuSections(c *n.Context, s *ContextMenuState, actions, 
 		render(actions)
 	}
 	if len(footer) > 0 {
-		build := func() {
+		if s.ListMaxHeight > 0 {
+			// The list already ends at its viewport edge, so the separator sits directly below it.
+			n.Column(c).FillWidth().Shrink(0).PaddingX(contextMenuInset).Children(func() {
+				t.contextSeparator(c).Margin(0, -4, 4, -4)
+				render(footer)
+			})
+		} else {
 			t.contextSeparator(c)
 			render(footer)
-		}
-		if s.ListMaxHeight > 0 {
-			n.Column(c).FillWidth().Shrink(0).PaddingX(contextMenuInset).Children(build)
-		} else {
-			build()
 		}
 	}
 }
@@ -632,6 +633,6 @@ func (t *Theme) contextMenuHeading(c *n.Context, label string) {
 		Role(n.RoleHeading).Level(3)
 }
 
-func (t *Theme) contextSeparator(c *n.Context) {
-	n.Box(c).FillWidth().Height(1).Shrink(0).Margin(4, -4, 4, -4).Background(t.Tokens.Color("edge")).AccessHidden(true)
+func (t *Theme) contextSeparator(c *n.Context) n.Element {
+	return n.Box(c).FillWidth().Height(1).Shrink(0).Margin(4, -4, 4, -4).Background(t.Tokens.Color("edge")).AccessHidden(true)
 }

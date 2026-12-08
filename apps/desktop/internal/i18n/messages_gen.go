@@ -6175,6 +6175,9 @@ func (t Translator) SimulatorSetupIos() string {
 func (t Translator) SimulatorShutdown() string {
 	return catalog.Format(t.Locale, "simulator.shutdown", map[string]any{})
 }
+func (t Translator) SimulatorShuttingDown() string {
+	return catalog.Format(t.Locale, "simulator.shuttingDown", map[string]any{})
+}
 func (t Translator) SimulatorSlowAnimations() string {
 	return catalog.Format(t.Locale, "simulator.slowAnimations", map[string]any{})
 }

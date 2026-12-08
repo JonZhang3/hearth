@@ -2022,6 +2022,7 @@
   "simulator.setupAndroid": "Android SDK platform-tools と emulator をインストールし、仮想デバイスを設定してください。",
   "simulator.setupIos": "Xcode と iOS ランタイムをインストールし、シミュレーターヘルパーを確認してください。",
   "simulator.shutdown": "シミュレータを終了",
+  "simulator.shuttingDown": "シミュレータを終了中…",
   "simulator.text": "デバイスに入力",
   "simulator.textDropped": "未対応の文字 {count} 個は入力されませんでした。",
   "simulator.title": "シミュレーター",
