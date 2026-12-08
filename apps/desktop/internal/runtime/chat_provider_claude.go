@@ -191,7 +191,7 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 			accepted = true
 			p.service.directSignal(p.execution)
 		}
-		if event["session_id"] != nil && p.boundSessionID != "" && event["session_id"] != p.boundSessionID && !(kind == "system" && event["subtype"] == "init") {
+		if event["session_id"] != nil && p.boundSessionID != "" && event["session_id"] != p.boundSessionID && (kind != "system" || event["subtype"] != "init") {
 			if (kind == "assistant" || kind == "user") && event["parent_tool_use_id"] != nil {
 				if err = p.claudeAgent(event, agentAliases); err != nil {
 					return err

@@ -138,7 +138,7 @@ func visitCodexRollout(ctx context.Context, home, session string, visit func(io.
 			return nil, err
 		}
 		data, err := findCodexPart(ctx, root, dir == "sessions", session, visit)
-		root.Close()
+		_ = root.Close()
 		if err != nil || data != nil {
 			return data, err
 		}
@@ -174,7 +174,7 @@ func findCodexPart(ctx context.Context, root *os.Root, dated bool, session strin
 			return nil, err
 		}
 		b, err := visit(f)
-		f.Close()
+		_ = f.Close()
 		if err != nil || b != nil {
 			return b, err
 		}

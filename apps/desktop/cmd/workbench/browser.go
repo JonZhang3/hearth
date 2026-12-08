@@ -1011,7 +1011,7 @@ func (d *desktop) browserContent(ctx *n.Context, tab *c.BrowserTab) {
 				drawing := s != nil && s.showCanvas
 				sharedSurface := page.page != nil && page.page.OpenOverlay != nil
 				switch {
-				case page.failed && !(drawing && sharedSurface):
+				case page.failed && (!drawing || !sharedSurface):
 					n.Column(ctx).Fill().Center().Gap(8).Children(func() {
 						if errors.Is(d.browser.startupError, b.ErrRestartRequired) {
 							n.Text(ctx, tr.BrowserEngineRestartRequired()).Wrap()

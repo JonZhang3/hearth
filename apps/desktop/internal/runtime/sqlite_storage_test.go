@@ -261,7 +261,7 @@ func TestOpenCodeComposerPermissionOwnership(t *testing.T) {
 						_, _ = fmt.Fprintf(w, "data: {\"type\":\"permission.asked\",\"properties\":{\"sessionID\":%q,\"id\":%q,\"permission\":\"read\",\"patterns\":[\"notes/today.txt\"],\"always\":[\"notes/*\"]}}\n\n", owner, owner)
 					}
 					if tc.external {
-						fmt.Fprintf(w, "data: {\"type\":\"permission.replied\",\"properties\":{\"sessionID\":\"owned\",\"requestID\":\"owned\",\"reply\":%q}}\n\n", tc.want)
+						_, _ = fmt.Fprintf(w, "data: {\"type\":\"permission.replied\",\"properties\":{\"sessionID\":\"owned\",\"requestID\":\"owned\",\"reply\":%q}}\n\n", tc.want)
 					}
 					_, _ = fmt.Fprint(w, "data: {\"type\":\"session.error\",\"properties\":{\"sessionID\":\"owned\"}}\n\n")
 				case "/permission/owned/reply", "/permission/other/reply":
@@ -1828,7 +1828,7 @@ func TestLandingBrowserProfileFollowsTheChat(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer sessions.Close()
+	defer func() { _ = sessions.Close() }()
 	events, _ := NewRuntimeEventBus("browser-profile")
 	defer events.Close()
 	service := NewChatService(storage, sessions, events, nil, NewWorktreeResources())
@@ -5266,7 +5266,7 @@ func TestQueuedBrowserAnnotationRetainsComposer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer sessions.Close()
+	defer func() { _ = sessions.Close() }()
 	bus, _ := NewRuntimeEventBus("notes")
 	service := NewChatService(store, sessions, bus, nil, NewWorktreeResources())
 	defer service.Close()
@@ -6082,7 +6082,7 @@ func TestQueuedSideQuestionRetainsVisibleParentHistory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer reopened.Close()
+	defer func() { _ = reopened.Close() }()
 	service.storage = reopened
 	snap, err := reopened.ReadChatSnapshot(side, 1, nil)
 	if err != nil {

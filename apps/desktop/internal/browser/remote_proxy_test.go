@@ -17,7 +17,7 @@ func TestRemoteBrowserForwardAuthorizesOnlyItsLiteralEndpoint(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer listener.Close()
+	defer func() { _ = listener.Close() }()
 	p, err := NewRemoteProxy()
 	if err != nil {
 		t.Fatal(err)
@@ -31,19 +31,19 @@ func TestRemoteBrowserForwardAuthorizesOnlyItsLiteralEndpoint(t *testing.T) {
 	p.SetForward(port)
 	_, number, _ := net.SplitHostPort(listener.Addr().String())
 	if conn, err := client.Dial("tcp", net.JoinHostPort("localhost", number)); err == nil {
-		conn.Close()
+		_ = conn.Close()
 		t.Fatal("a resolved loopback alias inherited a grant for the literal SSH listener")
 	}
 	conn, err := client.Dial("tcp", listener.Addr().String())
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	peer, err := listener.Accept()
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer peer.Close()
+	defer func() { _ = peer.Close() }()
 	p.SetForward(0)
 	_ = peer.SetReadDeadline(time.Now().Add(3 * time.Second))
 	var b [1]byte

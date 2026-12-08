@@ -200,7 +200,7 @@ func (r threadPageReader) turnStarts(ctx context.Context, before int64) ([]int64
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var starts []int64
 	for rows.Next() {
 		var ord int64
@@ -222,7 +222,7 @@ func (r threadPageReader) items(ctx context.Context, lower int64, before threadR
 	if err != nil {
 		return page, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	next := threadReadCursor{Thread: before.Thread, Command: before.Command, Lower: lower}
 	for rows.Next() {
 		if len(page.Items) == r.ItemLimit {

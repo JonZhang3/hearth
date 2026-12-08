@@ -20,7 +20,7 @@ func registerDebianCEFProfile(root, out, version string) error {
 	if err != nil {
 		return err
 	}
-	defer os.RemoveAll(temp)
+	defer func() { _ = os.RemoveAll(temp) }()
 	tree := filepath.Join(temp, "package")
 	if err = command(root, "dpkg-deb", "--raw-extract", pkg, tree).Run(); err != nil {
 		return err

@@ -98,7 +98,7 @@ func (d *desktop) chatPlanMessage(ctx *n.Context, view *chatView, message c.Chat
 		before, document, after, complete = "", strings.TrimSpace(message.Content), "", true
 	}
 	streaming := message.Status == "streaming" || message.Status == "running"
-	if document == "" && !(streaming && message.ProposedPlan) || !complete && !streaming {
+	if document == "" && (!streaming || !message.ProposedPlan) || !complete && !streaming {
 		return false
 	}
 	title, body := "", document

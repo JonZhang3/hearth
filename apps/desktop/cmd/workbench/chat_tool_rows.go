@@ -444,9 +444,10 @@ func toolActionSentence(tr i18n.Translator, a chatCommandAction, status, path st
 		return line
 	}
 	phase := 0
-	if status == "running" {
+	switch status {
+	case "running":
 		phase = 1
-	} else if status == "done" {
+	case "done":
 		phase = 2
 	}
 	const marker = "\x00"

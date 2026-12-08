@@ -1027,7 +1027,9 @@ done
 	}()
 	defer func() {
 		session.Close()
-		<-projected
+		if err := <-projected; err != nil {
+			t.Logf("projection stopped: %v", err)
+		}
 	}()
 
 	text := strings.Repeat("x", fragments)
@@ -1508,7 +1510,7 @@ func TestOpenCodeReconcilesOnlyItsSubmittedMessage(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
 				case "/session":
-					fmt.Fprint(w, `{"id":"ses_fixture"}`)
+					_, _ = fmt.Fprint(w, `{"id":"ses_fixture"}`)
 				case "/event":
 					w.WriteHeader(200)
 					w.(http.Flusher).Flush()
@@ -1524,7 +1526,7 @@ func TestOpenCodeReconcilesOnlyItsSubmittedMessage(t *testing.T) {
 							`{"sessionID":"ses_fixture","status":{"type":"retry","message":"Too many requests"}}`,
 							`{"sessionID":"ses_fixture","status":{"type":"retry","attempt":1,"message":"Free usage exceeded, subscribe to Go","action":{"reason":"free_tier_limit","provider":"opencode","title":"Free limit reached"}}}`,
 						} {
-							fmt.Fprintf(w, "data: {\"type\":\"session.status\",\"properties\":%s}\n\n", event)
+							_, _ = fmt.Fprintf(w, "data: {\"type\":\"session.status\",\"properties\":%s}\n\n", event)
 							w.(http.Flusher).Flush()
 						}
 					}
@@ -1535,14 +1537,14 @@ func TestOpenCodeReconcilesOnlyItsSubmittedMessage(t *testing.T) {
 							case <-r.Context().Done():
 								return
 							}
-							fmt.Fprint(w, "data: {\"type\":\"session.idle\",\"properties\":{\"sessionID\":\"ses_fixture\"}}\n\n")
+							_, _ = fmt.Fprint(w, "data: {\"type\":\"session.idle\",\"properties\":{\"sessionID\":\"ses_fixture\"}}\n\n")
 							w.(http.Flusher).Flush()
 						}
 					}
 					<-r.Context().Done()
 				case "/session/ses_fixture/prompt_async":
 					if sends.Add(1) != 1 {
-						http.Error(w, "duplicate send", 409)
+						http.Error(w, "duplicate send", http.StatusConflict)
 						return
 					}
 					var payload struct{ MessageID string }
@@ -1602,7 +1604,7 @@ func TestOpenCodeReconcilesOnlyItsSubmittedMessage(t *testing.T) {
 						close(checked)
 					}
 					if failure == "lost acknowledgement" || failure == "gateway busy" || failure == "external idle" {
-						fmt.Fprintf(w, `[{"info":{"id":%q,"sessionID":"ses_fixture","role":"user"}}]`, id)
+						_, _ = fmt.Fprintf(w, `[{"info":{"id":%q,"sessionID":"ses_fixture","role":"user"}}]`, id)
 						return
 					}
 					_ = json.NewEncoder(w).Encode([]any{map[string]any{"info": map[string]any{"id": id, "sessionID": "ses_fixture", "role": "user"}}, map[string]any{"info": map[string]any{"id": "assistant", "sessionID": "ses_fixture", "parentID": id, "role": "assistant", "finish": "stop", "time": map[string]int{"completed": 1}}}})
@@ -1612,15 +1614,15 @@ func TestOpenCodeReconcilesOnlyItsSubmittedMessage(t *testing.T) {
 						return
 					}
 					if failure == "external idle" {
-						fmt.Fprint(w, "{}")
+						_, _ = fmt.Fprint(w, "{}")
 						return
 					}
 					probing.Do(func() { close(checked) })
 					select {
 					case <-idle:
-						fmt.Fprint(w, "{}")
+						_, _ = fmt.Fprint(w, "{}")
 					default:
-						fmt.Fprint(w, `{"ses_fixture":{"type":"busy"}}`)
+						_, _ = fmt.Fprint(w, `{"ses_fixture":{"type":"busy"}}`)
 					}
 				case "/session/ses_fixture/abort":
 					aborts.Add(1)
@@ -1628,9 +1630,9 @@ func TestOpenCodeReconcilesOnlyItsSubmittedMessage(t *testing.T) {
 						http.Error(w, "gateway rejected abort", http.StatusForbidden)
 						return
 					}
-					fmt.Fprint(w, "true")
+					_, _ = fmt.Fprint(w, "true")
 				case "/permission", "/question":
-					fmt.Fprint(w, "[]")
+					_, _ = fmt.Fprint(w, "[]")
 				default:
 					http.NotFound(w, r)
 				}
@@ -1657,7 +1659,7 @@ func TestOpenCodeReconcilesOnlyItsSubmittedMessage(t *testing.T) {
 				}
 				writer, err := acquireChatCursorWriter("ses_fixture", cfg)
 				if writer != nil {
-					writer.Close()
+					_ = writer.Close()
 				}
 				close(idle)
 				if !chatWriterConflict(err) {
@@ -1670,7 +1672,7 @@ func TestOpenCodeReconcilesOnlyItsSubmittedMessage(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				writer.Close()
+				_ = writer.Close()
 				return
 			}
 			err := p.runOpenCode(ctx)
@@ -1728,7 +1730,7 @@ func checkOpenCodeUnverifiedMcp(t *testing.T, failure string) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/session":
-			fmt.Fprintf(w, `{"id":%q}`, session)
+			_, _ = fmt.Fprintf(w, `{"id":%q}`, session)
 		case "/event":
 			w.WriteHeader(http.StatusOK)
 			w.(http.Flusher).Flush()
@@ -1736,7 +1738,7 @@ func checkOpenCodeUnverifiedMcp(t *testing.T, failure string) {
 		case "/mcp":
 			if r.Method == http.MethodGet {
 				if failure == "missing status" {
-					io.WriteString(w, "{}")
+					_, _ = io.WriteString(w, "{}")
 				} else {
 					http.Error(w, "cannot verify MCP status", http.StatusServiceUnavailable)
 				}
@@ -1752,9 +1754,9 @@ func checkOpenCodeUnverifiedMcp(t *testing.T, failure string) {
 			registered[body.Name] = true
 			mu.Unlock()
 			if failure == "unreadable registration" {
-				io.WriteString(w, `{"incomplete":`)
+				_, _ = io.WriteString(w, `{"incomplete":`)
 			} else {
-				fmt.Fprintf(w, `{%q:{"status":"connected"}}`, body.Name)
+				_, _ = fmt.Fprintf(w, `{%q:{"status":"connected"}}`, body.Name)
 			}
 		case "/command":
 			commandRequested.Store(true)
@@ -1767,7 +1769,7 @@ func checkOpenCodeUnverifiedMcp(t *testing.T, failure string) {
 				}
 				mu.Unlock()
 			}
-			io.WriteString(w, "[]")
+			_, _ = io.WriteString(w, "[]")
 		default:
 			if name, ok := strings.CutPrefix(r.URL.Path, "/mcp/"); ok {
 				if name, ok := strings.CutSuffix(name, "/disconnect"); ok && r.Method == http.MethodPost {
@@ -1843,17 +1845,17 @@ func TestOpenCodeStreamCompletesWithOversizedHistory(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/session":
-			fmt.Fprintf(w, `{"id":%q}`, session)
+			_, _ = fmt.Fprintf(w, `{"id":%q}`, session)
 		case "/session/" + session + "/message":
 			reads.Add(1)
-			fmt.Fprintf(w, `[{"info":{"id":"old","sessionID":%q,"role":"assistant"},"parts":[{"type":"tool","state":{"output":"`, session)
+			_, _ = fmt.Fprintf(w, `[{"info":{"id":"old","sessionID":%q,"role":"assistant"},"parts":[{"type":"tool","state":{"output":"`, session)
 			chunk := strings.Repeat("x", 1<<20)
 			for range 17 {
 				if _, err := io.WriteString(w, chunk); err != nil {
 					return
 				}
 			}
-			io.WriteString(w, `"}}]}]`)
+			_, _ = io.WriteString(w, `"}}]}]`)
 		case "/session/" + session + "/prompt_async":
 			var prompt struct{ MessageID string }
 			if err := json.NewDecoder(r.Body).Decode(&prompt); err != nil {
@@ -1871,7 +1873,7 @@ func TestOpenCodeStreamCompletesWithOversizedHistory(t *testing.T) {
 				return
 			}
 			message := func(parent, finish string) {
-				fmt.Fprintf(w, "data: {\"type\":\"message.updated\",\"properties\":{\"info\":{\"sessionID\":%q,\"id\":\"assistant\",\"parentID\":%q,\"role\":\"assistant\",\"finish\":%q,\"time\":{\"completed\":1}}}}\n\n", session, parent, finish)
+				_, _ = fmt.Fprintf(w, "data: {\"type\":\"message.updated\",\"properties\":{\"info\":{\"sessionID\":%q,\"id\":\"assistant\",\"parentID\":%q,\"role\":\"assistant\",\"finish\":%q,\"time\":{\"completed\":1}}}}\n\n", session, parent, finish)
 			}
 			message("previous", "stop")
 			message(outbound, "tool-calls")
@@ -1883,11 +1885,11 @@ func TestOpenCodeStreamCompletesWithOversizedHistory(t *testing.T) {
 				`"id":"d","callID":"D","type":"tool","tool":"bash","state":{"status":"running"}`,
 				`"id":"c","callID":"C","type":"tool","tool":"bash","state":{"status":"completed"}`,
 				`"id":"d","callID":"D","type":"tool","tool":"bash","state":{"status":"completed"}`, `"id":"text","type":"text","text":"done"`} {
-				fmt.Fprintf(w, "data: {\"type\":\"message.part.updated\",\"properties\":{\"part\":{\"sessionID\":%q,\"messageID\":\"assistant\",%s}}}\n\n", session, part)
+				_, _ = fmt.Fprintf(w, "data: {\"type\":\"message.part.updated\",\"properties\":{\"part\":{\"sessionID\":%q,\"messageID\":\"assistant\",%s}}}\n\n", session, part)
 			}
 			event := func(kind string, properties map[string]any) {
 				raw, _ := json.Marshal(map[string]any{"type": kind, "properties": properties})
-				fmt.Fprintf(w, "data: %s\n\n", raw)
+				_, _ = fmt.Fprintf(w, "data: %s\n\n", raw)
 			}
 			part := map[string]any{"sessionID": session, "messageID": "marker", "id": "compact", "type": "compaction", "auto": true}
 			event("message.part.updated", map[string]any{"part": map[string]any{"sessionID": session, "messageID": "assistant", "id": "edit", "type": "tool", "tool": "edit", "state": map[string]any{"status": "completed", "input": map[string]string{"filePath": "edit.txt"}}}})
@@ -1901,7 +1903,7 @@ func TestOpenCodeStreamCompletesWithOversizedHistory(t *testing.T) {
 			<-r.Context().Done()
 		default:
 			if id, ok := strings.CutPrefix(r.URL.Path, "/session/"+session+"/message/"); ok {
-				json.NewEncoder(w).Encode(map[string]any{"info": map[string]any{"id": id, "sessionID": session, "role": "user", "summary": map[string]any{"diffs": []map[string]any{{"file": "net.txt", "patch": "@@ -0,0 +1 @@\n+ok", "additions": 1, "deletions": 0}}}}})
+				_ = json.NewEncoder(w).Encode(map[string]any{"info": map[string]any{"id": id, "sessionID": session, "role": "user", "summary": map[string]any{"diffs": []map[string]any{{"file": "net.txt", "patch": "@@ -0,0 +1 @@\n+ok", "additions": 1, "deletions": 0}}}}})
 				return
 			}
 			http.NotFound(w, r)
@@ -2072,7 +2074,9 @@ func TestOpenCodeDirectReplySurvivesEarlierAssistantCompletion(t *testing.T) {
 	defer func() {
 		cancel()
 		if done != nil {
-			<-done
+			if err := <-done; err != nil {
+				t.Logf("OpenCode turn stopped: %v", err)
+			}
 		}
 	}()
 	receive := func() submitted {

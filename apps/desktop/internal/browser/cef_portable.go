@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"time"
 
@@ -593,4 +594,8 @@ func (m automationMarker) paint(p *n.Painter, bounds n.Rect) {
 			p.TextLayout(m.text, label.X+8, label.Y+4, ink.Alpha(labelOpacity))
 		})
 	})
+}
+
+func (l Language) unixLocale() string {
+	return strings.ReplaceAll(l.Locale, "-", "_")
 }

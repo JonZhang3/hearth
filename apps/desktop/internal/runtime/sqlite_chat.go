@@ -263,7 +263,7 @@ func (s *SQLiteStorage) projectChatQueuePastesLocked(id string, queue *c.ChatMes
 	if err != nil {
 		return err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	counts := make(map[string]int)
 	for rows.Next() {
 		var messageID string
@@ -461,7 +461,7 @@ func (s *SQLiteStorage) readChatQuestionsLocked(thread *c.ChatThread, after *c.C
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	index := &c.ChatQuestionIndex{Items: []c.ChatQuestionIndexItem{}}
 	for rows.Next() {
 		if len(index.Items) == limit {

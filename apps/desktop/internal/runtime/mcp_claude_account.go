@@ -69,7 +69,7 @@ func (s *McpSettings) claudeAccountConnectors(parent context.Context, native mcp
 			}
 		}
 	})
-	if err != nil && !(len(connectors) > 0 && errors.Is(err, context.DeadlineExceeded) && parent.Err() == nil) {
+	if err != nil && (len(connectors) == 0 || !errors.Is(err, context.DeadlineExceeded) || parent.Err() != nil) {
 		return nil, err
 	}
 	slices.SortFunc(connectors, func(a, b c.McpAccountConnector) int { return strings.Compare(a.Name, b.Name) })

@@ -44,7 +44,7 @@ func NewRemoteProxy() (*RemoteProxy, error) {
 				return
 			}
 			go func() {
-				stop := context.AfterFunc(ctx, func() { conn.Close() })
+				stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
 				defer stop()
 				_ = server.ServeConn(conn)
 			}()
@@ -75,7 +75,7 @@ func (p *RemoteProxy) SetForward(port int) {
 // Close retires the listener, pending dials and established streams.
 func (p *RemoteProxy) Close() {
 	p.cancel()
-	p.listener.Close()
+	_ = p.listener.Close()
 }
 
 // Let the dialer resolve names once, with dual-stack fallback. ControlContext
@@ -109,7 +109,7 @@ func (p *RemoteProxy) dial(_ context.Context, network, address string) (net.Conn
 	if err != nil {
 		return nil, err
 	}
-	return &remoteBrowserConn{TCPConn: conn.(*net.TCPConn), stop: context.AfterFunc(ctx, func() { conn.Close() })}, nil
+	return &remoteBrowserConn{TCPConn: conn.(*net.TCPConn), stop: context.AfterFunc(ctx, func() { _ = conn.Close() })}, nil
 }
 
 type remoteBrowserConn struct {

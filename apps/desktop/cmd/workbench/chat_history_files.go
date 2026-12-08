@@ -139,7 +139,7 @@ func (d *desktop) exportHistoryFile(name string, write func(*os.File) error) err
 	if err != nil {
 		return err
 	}
-	defer os.Remove(out.Name())
+	defer func() { _ = os.Remove(out.Name()) }()
 	err = write(out)
 	if e := out.Close(); err == nil {
 		err = e

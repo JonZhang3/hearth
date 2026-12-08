@@ -237,7 +237,7 @@ func settleClaudeBackground(a *c.ChatActivity, status, summary string) {
 // Only native hook feedback or a blocking decision is visible. Raw hook stdout
 // can contain diagnostics and internal instructions.
 func claudeNotice(event map[string]any) *c.ChatActivity {
-	if event["type"] != "rate_limit_event" && event["type"] != "attachment" && !(event["type"] == "system" && event["subtype"] == "hook_response") {
+	if event["type"] != "rate_limit_event" && event["type"] != "attachment" && (event["type"] != "system" || event["subtype"] != "hook_response") {
 		return nil
 	}
 	id := chatProviderString(event, "uuid", "hook_id")

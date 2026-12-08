@@ -2,7 +2,6 @@ package browser
 
 import (
 	"encoding/json"
-	"strings"
 )
 
 // Language is the desktop's browser-specific projection of its current locale.
@@ -32,10 +31,6 @@ func LanguageFor(tag string) Language {
 func (l Language) payload() string {
 	raw, _ := json.Marshal(l)
 	return string(raw)
-}
-
-func (l Language) unixLocale() string {
-	return strings.ReplaceAll(l.Locale, "-", "_")
 }
 
 // LanguageUpdater changes guest preferences and menu labels without reopening pages.

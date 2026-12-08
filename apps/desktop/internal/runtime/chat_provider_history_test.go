@@ -799,7 +799,7 @@ done
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer restoredDB.Close()
+	defer func() { _ = restoredDB.Close() }()
 	cursorOnly, err := restoredDB.ReadChatSnapshot(cursorOnlyChat, 10, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -1771,7 +1771,7 @@ func TestProviderToolScopeSurvivesRestoreAndImport(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer restore.Close()
+			defer func() { _ = restore.Close() }()
 			snap, err := restore.ReadChatSnapshot("chat", 25, nil)
 			if err != nil {
 				t.Fatal(err)
@@ -1957,7 +1957,7 @@ func TestClaudeBackgroundAndMediaKeepOwnersOnReopenAndImport(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer stored.Close()
+	defer func() { _ = stored.Close() }()
 	snap, err := stored.ReadChatSnapshot("chat", 25, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -2185,9 +2185,9 @@ func TestPiLiveDialogsPreserveAnswersAndExpireIndependently(t *testing.T) {
 		}
 		for _, choice := range []any{map[string]any{"index": 0, "delta": delta, "finish_reason": nil}, map[string]any{"index": 0, "delta": map[string]any{}, "finish_reason": finish}} {
 			raw, _ := json.Marshal(map[string]any{"id": "chatcmpl-pi", "object": "chat.completion.chunk", "created": 1, "model": "mock", "choices": []any{choice}})
-			fmt.Fprintf(w, "data: %s\n\n", raw)
+			_, _ = fmt.Fprintf(w, "data: %s\n\n", raw)
 		}
-		fmt.Fprint(w, "data: [DONE]\n\n")
+		_, _ = fmt.Fprint(w, "data: [DONE]\n\n")
 	}))
 	defer model.Close()
 	cfg := fmt.Sprintf(`{"providers":{"fixture":{"baseUrl":%q,"apiKey":"fixture","api":"openai-completions","models":[{"id":"mock","name":"fixture","input":["text","image"],"contextWindow":32768,"maxTokens":4096}]}}}`, model.URL+"/v1")
@@ -2294,7 +2294,7 @@ func TestPiLiveDialogsPreserveAnswersAndExpireIndependently(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer reopened.Close()
+			defer func() { _ = reopened.Close() }()
 			stored, err := reopened.ReadChatSnapshot("chat", 50, nil)
 			if err != nil {
 				t.Fatal(err)
@@ -2513,7 +2513,9 @@ for line in sys.stdin:
 			defer func() {
 				cancel()
 				if done != nil {
-					<-done
+					if err := <-done; err != nil {
+						t.Logf("provider turn stopped: %v", err)
+					}
 				}
 			}()
 			for {

@@ -6,9 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/JonZhang3/hearth/apps/desktop/internal/runtime/providers/codex"
-	c "github.com/JonZhang3/hearth/internal/contracts"
-	"github.com/google/uuid"
 	"image"
 	"image/png"
 	"io"
@@ -25,6 +22,10 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/JonZhang3/hearth/apps/desktop/internal/runtime/providers/codex"
+	c "github.com/JonZhang3/hearth/internal/contracts"
+	"github.com/google/uuid"
 )
 
 // Canceling a Chat at an approval must leave its neighbor's MCP authority and stream intact.
@@ -108,9 +109,9 @@ func TestOpenCodeLiveConcurrentTurns(t *testing.T) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		for _, choice := range []any{map[string]any{"index": 0, "delta": delta, "finish_reason": nil}, map[string]any{"index": 0, "delta": map[string]any{}, "finish_reason": finish}} {
 			raw, _ := json.Marshal(map[string]any{"id": "chatcmpl-fixture", "object": "chat.completion.chunk", "created": 1, "model": "mock", "choices": []any{choice}})
-			fmt.Fprintf(w, "data: %s\n\n", raw)
+			_, _ = fmt.Fprintf(w, "data: %s\n\n", raw)
 		}
-		io.WriteString(w, "data: [DONE]\n\n")
+		_, _ = io.WriteString(w, "data: [DONE]\n\n")
 	}))
 	defer model.Close()
 	alphaTools := "hearth_agents_" + strings.ReplaceAll(uuid.NewSHA1(uuid.NameSpaceOID, []byte("alpha")).String(), "-", "")
@@ -397,7 +398,7 @@ func TestOpenCodeFreeQuotaStopsSessionAndPublishesFailure(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Retry-After", "120")
 		w.WriteHeader(http.StatusTooManyRequests)
-		fmt.Fprint(w, `{"error":{"message":"Free usage limit reached. Free models work in OpenCode","type":"rate_limit_error"}}`)
+		_, _ = fmt.Fprint(w, `{"error":{"message":"Free usage limit reached. Free models work in OpenCode","type":"rate_limit_error"}}`)
 	}))
 	defer model.Close()
 	home := t.TempDir()
@@ -605,9 +606,9 @@ func TestOpenCodeNativeToolOutcomesSurviveImport(t *testing.T) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		for _, choice := range []any{map[string]any{"index": 0, "delta": delta, "finish_reason": nil}, map[string]any{"index": 0, "delta": map[string]any{}, "finish_reason": finish}} {
 			raw, _ := json.Marshal(map[string]any{"id": "chatcmpl-fixture", "object": "chat.completion.chunk", "model": "mock", "created": 1, "choices": []any{choice}})
-			fmt.Fprintf(w, "data: %s\n\n", raw)
+			_, _ = fmt.Fprintf(w, "data: %s\n\n", raw)
 		}
-		io.WriteString(w, "data: [DONE]\n\n")
+		_, _ = io.WriteString(w, "data: [DONE]\n\n")
 	}))
 	defer model.Close()
 	settings := fmt.Sprintf(`{"permission":"allow","provider":{"fixture":{"npm":"@ai-sdk/openai-compatible","options":{"baseURL":%q,"apiKey":"fixture"},"models":{"mock":{"name":"mock","tool_call":true,"modalities":{"input":["text","image"],"output":["text"]}}}}}}`, model.URL+"/v1")
@@ -689,7 +690,7 @@ func TestOpenCodeNativeToolOutcomesSurviveImport(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer reopened.Close()
+	defer func() { _ = reopened.Close() }()
 	snap, err = reopened.ReadChatSnapshot("chat", 50, nil)
 	if err != nil {
 		t.Fatal(err)

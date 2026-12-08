@@ -329,9 +329,10 @@ func (d *desktop) chatAttachmentRemove(ctx *n.Context, view *chatView, card n.El
 	t := d.theme
 	variant := u.ButtonSecondary
 	iconSize := float32(12)
-	if key == "contexts" {
+	switch key {
+	case "contexts":
 		variant = u.ButtonGhost
-	} else if key == "images" {
+	case "images":
 		iconSize = 10
 	}
 	button := t.Button(ctx, u.ButtonOptions{Label: d.tr.ChatComposerRemove() + " " + name, Variant: variant, Size: "icon-xs", Children: func() {

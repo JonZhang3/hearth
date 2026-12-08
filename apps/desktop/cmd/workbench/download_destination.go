@@ -40,7 +40,7 @@ func resolveDownloadDestination(destination string) (downloadDestination, error)
 		return downloadDestination{}, err
 	}
 	probePath := probe.Name()
-	defer os.Remove(probePath)
+	defer func() { _ = os.Remove(probePath) }()
 	if err := probe.Close(); err != nil {
 		return downloadDestination{}, err
 	}

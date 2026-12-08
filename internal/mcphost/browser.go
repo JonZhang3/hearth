@@ -112,8 +112,8 @@ func (b *BrowserClient) Close() {
 }
 
 func ServeBrowser(in io.ReadCloser, out io.WriteCloser, host c.BrowserAgentHost) {
-	defer in.Close()
-	defer out.Close()
+	defer func() { _ = in.Close() }()
+	defer func() { _ = out.Close() }()
 	ctx, stop := context.WithCancel(context.Background())
 	defer stop()
 	var mu, writer sync.Mutex

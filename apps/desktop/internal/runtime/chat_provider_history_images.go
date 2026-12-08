@@ -127,7 +127,7 @@ func (s *SQLiteStorage) persistHistoryAttachment(thread, name, mime string, b []
 		if err != nil {
 			return item, err
 		}
-		defer file.Close()
+		defer func() { _ = file.Close() }()
 		existing, err := io.ReadAll(io.LimitReader(file, int64(item.SizeBytes)+1))
 		if err == nil && !bytes.Equal(existing, b) {
 			err = errors.New("imported image content changed")
@@ -183,7 +183,7 @@ func codexGeneratedImage(home, session, path string) string {
 	if err != nil {
 		return ""
 	}
-	defer root.Close()
+	defer func() { _ = root.Close() }()
 	for _, part := range []string{"generated_images", directory} {
 		st, err := root.Lstat(part)
 		if err != nil || !st.IsDir() {
@@ -194,7 +194,7 @@ func codexGeneratedImage(home, session, path string) string {
 	if err != nil {
 		return ""
 	}
-	defer owned.Close()
+	defer func() { _ = owned.Close() }()
 	before, err := owned.Lstat(name)
 	if err != nil || !before.Mode().IsRegular() {
 		return ""
@@ -204,7 +204,7 @@ func codexGeneratedImage(home, session, path string) string {
 	if err != nil {
 		return ""
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	st, err := file.Stat()
 	if err != nil || !os.SameFile(before, st) || !st.Mode().IsRegular() || st.Size() <= 0 || st.Size() > c.ChatImageAttachmentLimit {
 		return ""

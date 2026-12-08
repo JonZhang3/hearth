@@ -772,8 +772,8 @@ func (d *desktop) readSimulatorPreview(conn *simulatorConnection, state *simulat
 	if err != nil {
 		return err
 	}
-	defer socket.Close()
-	defer context.AfterFunc(conn.ctx, func() { socket.Close() })()
+	defer func() { _ = socket.Close() }()
+	defer context.AfterFunc(conn.ctx, func() { _ = socket.Close() })()
 	if endpoint.Helper {
 		writerContext, stopWriter := context.WithCancel(conn.ctx)
 		writerDone := make(chan struct{})
@@ -783,7 +783,7 @@ func (d *desktop) readSimulatorPreview(conn *simulatorConnection, state *simulat
 		}()
 		defer func() {
 			stopWriter()
-			socket.Close()
+			_ = socket.Close()
 			<-writerDone
 		}()
 	}
@@ -822,7 +822,7 @@ func (d *desktop) readSimulatorPreview(conn *simulatorConnection, state *simulat
 		}
 		if recoveries >= 2 {
 			// A fresh stream can recover if its decoder keeps rejecting IDRs.
-			socket.Close()
+			_ = socket.Close()
 			return
 		}
 		select {
@@ -848,7 +848,7 @@ func (d *desktop) readSimulatorPreview(conn *simulatorConnection, state *simulat
 		if !ready.Load() && firstFrame.Before(deadline) {
 			deadline = firstFrame
 		}
-		socket.SetReadDeadline(deadline)
+		_ = socket.SetReadDeadline(deadline)
 		var header [5]byte
 		if _, err := io.ReadFull(socket, header[:]); err != nil {
 			return err

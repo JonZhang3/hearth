@@ -49,7 +49,7 @@ func (d *desktop) setSimulatorHinge(state *simulatorTabView, angle float64) {
 	sent := false
 	state.hingeSettle = time.AfterFunc(3*time.Second, func() {
 		mygo.RunOnMain(func() {
-			if state.connection == conn && state.hingeRequested == now {
+			if state.connection == conn && state.hingeRequested.Equal(now) {
 				// The guest's sensed angle can settle short of an intermediate
 				// target. Keep the requested pose until the hinge moves again.
 				if sent && angle > 0 && angle < 180 && math.Abs(state.hingeAngle-angle) <= 10 {

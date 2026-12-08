@@ -66,21 +66,21 @@ func (c *simulatorConnection) writeTouches(ctx context.Context, socket net.Conn)
 		case <-ctx.Done():
 			return
 		case <-c.reopenPreview:
-			socket.Close()
+			_ = socket.Close()
 			return
 		case <-c.needKeyframe:
-			socket.SetWriteDeadline(time.Now().Add(time.Second))
+			_ = socket.SetWriteDeadline(time.Now().Add(time.Second))
 			if _, err := socket.Write([]byte{1, 0, 0, 0, 8, 0}); err != nil {
-				socket.Close()
+				_ = socket.Close()
 				return
 			}
 		case scale := <-c.rescale:
 			body := strconv.FormatFloat(scale, 'f', -1, 64)
 			frame := binary.LittleEndian.AppendUint32(nil, uint32(len(body)))
 			frame = append(append(frame, 9), body...)
-			socket.SetWriteDeadline(time.Now().Add(time.Second))
+			_ = socket.SetWriteDeadline(time.Now().Add(time.Second))
 			if _, err := socket.Write(frame); err != nil {
-				socket.Close()
+				_ = socket.Close()
 				return
 			}
 			continue
@@ -96,15 +96,15 @@ func (c *simulatorConnection) writeTouches(ctx context.Context, socket net.Conn)
 			}
 			body, err := json.Marshal(input)
 			if err != nil {
-				socket.Close()
+				_ = socket.Close()
 				return
 			}
 			frame := binary.LittleEndian.AppendUint32(nil, uint32(len(body)))
 			frame = append(frame, 6)
 			frame = append(frame, body...)
-			socket.SetWriteDeadline(time.Now().Add(time.Second))
+			_ = socket.SetWriteDeadline(time.Now().Add(time.Second))
 			if _, err = socket.Write(frame); err != nil {
-				socket.Close()
+				_ = socket.Close()
 				return
 			}
 		}

@@ -418,10 +418,10 @@ func (p *chatProviderTurn) runOpenCode(parent context.Context) (turnErr error) {
 	// own tool names and invocation ownership checks.
 	// OpenCode may register an endpoint even when its response is lost.
 	if p.sharedAgent != nil {
-		defer disconnect(p.sharedAgent)
+		defer func() { _ = disconnect(p.sharedAgent) }()
 	}
 	if p.sharedBrowser != nil {
-		defer disconnect(p.sharedBrowser)
+		defer func() { _ = disconnect(p.sharedBrowser) }()
 	}
 	readerConnected := connect(p.sharedAgent)
 	browserConnected := connect(p.sharedBrowser)
@@ -751,6 +751,9 @@ func (p *chatProviderTurn) runOpenCode(parent context.Context) (turnErr error) {
 		select {
 		case frame, ok := <-in:
 			if !ok {
+				if cause := context.Cause(ctx); cause != nil {
+					return cause
+				}
 				return errOpenCodeDisconnected
 			}
 			if frame.reconnect != nil {
@@ -1064,13 +1067,6 @@ func (p *chatProviderTurn) runOpenCode(parent context.Context) (turnErr error) {
 			return err
 		}
 	}
-	if cause := context.Cause(ctx); cause != nil {
-		return cause
-	}
-	if err = ctx.Err(); err != nil {
-		return err
-	}
-	return errOpenCodeDisconnected
 }
 
 func (p *chatProviderTurn) openCodeRequestEvent(ctx context.Context, request openCodeRequest, kind string, props map[string]any) error {

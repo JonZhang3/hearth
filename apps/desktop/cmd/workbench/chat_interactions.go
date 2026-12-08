@@ -4,14 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
+	"strings"
+	"time"
+
 	"github.com/JonZhang3/hearth/apps/desktop/internal/icons"
 	u "github.com/JonZhang3/hearth/apps/desktop/internal/ui"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/egoist/mygo"
 	n "github.com/egoist/mygo/ui"
-	"slices"
-	"strings"
-	"time"
 )
 
 type chatAnswer struct {
@@ -213,7 +214,7 @@ func (d *desktop) chatInteraction(ctx *n.Context, view *chatView, activity *c.Ch
 		progress := panel.AnimateTo("question-progress", 1, t.Tokens.Animation("motion-slow", "easing-emphasized"))
 		x, opacity := motion.offset*(1-progress), .45+.55*progress
 		if until, ok := activity.Payload["expiresAt"].(float64); ok && interactive {
-			remains := time.UnixMilli(int64(until)).Sub(time.Now())
+			remains := time.Until(time.UnixMilli(int64(until)))
 			if remains <= 0 {
 				busy = true
 			} else {

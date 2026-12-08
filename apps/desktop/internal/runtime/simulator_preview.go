@@ -94,10 +94,10 @@ func (s *SimulatorService) startPreview(requestContext context.Context, input c.
 	path := filepath.Join(dir, "preview")
 	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
 	if err != nil {
-		os.RemoveAll(dir)
+		_ = os.RemoveAll(dir)
 		return c.SimulatorResult{}, err
 	}
-	listener.SetDeadline(time.Now().Add(10 * time.Second))
+	_ = listener.SetDeadline(time.Now().Add(10 * time.Second))
 	ctx, cancel := context.WithCancel(context.Background())
 	if input.FPS == 0 {
 		input.FPS = 60
@@ -106,9 +106,9 @@ func (s *SimulatorService) startPreview(requestContext context.Context, input c.
 		input.StreamScale = 1
 	}
 	if (input.FPS != 30 && input.FPS != 60) || !validSimulatorStreamScale(input.StreamScale) {
-		listener.Close()
+		_ = listener.Close()
 		cancel()
-		os.RemoveAll(dir)
+		_ = os.RemoveAll(dir)
 		return c.SimulatorResult{}, errors.New("Invalid simulator preview settings")
 	}
 	preview := &simulatorPreview{fps: input.FPS, scale: input.StreamScale, device: input.Device, owner: input.Owner, dir: dir, listener: listener, ctx: ctx, cancel: cancel, done: make(chan struct{})}
@@ -119,7 +119,7 @@ func (s *SimulatorService) startPreview(requestContext context.Context, input c.
 
 func (s *SimulatorService) serveSimulatorPreview(preview *simulatorPreview, path string) {
 	defer close(preview.done)
-	defer os.RemoveAll(preview.dir)
+	defer func() { _ = os.RemoveAll(preview.dir) }()
 	defer preview.cancel()
 	defer func() {
 		s.mu.Lock()
@@ -128,15 +128,15 @@ func (s *SimulatorService) serveSimulatorPreview(preview *simulatorPreview, path
 		}
 		s.mu.Unlock()
 	}()
-	stop := context.AfterFunc(preview.ctx, func() { preview.listener.Close() })
+	stop := context.AfterFunc(preview.ctx, func() { _ = preview.listener.Close() })
 	defer stop()
 	conn, err := preview.listener.Accept()
 	if err != nil {
 		return
 	}
-	defer conn.Close()
-	preview.listener.Close()
-	stopConn := context.AfterFunc(preview.ctx, func() { conn.Close() })
+	defer func() { _ = conn.Close() }()
+	_ = preview.listener.Close()
+	stopConn := context.AfterFunc(preview.ctx, func() { _ = conn.Close() })
 	defer stopConn()
 	helper, err := startSimulatorHelper(path)
 	if err != nil {
@@ -299,12 +299,12 @@ func startSimulatorHelper(path string) (*simulatorHelper, error) {
 	}
 	output, err := cmd.StdoutPipe()
 	if err != nil {
-		input.Close()
+		_ = input.Close()
 		return nil, err
 	}
 	if err := cmd.Start(); err != nil {
-		input.Close()
-		output.Close()
+		_ = input.Close()
+		_ = output.Close()
 		return nil, err
 	}
 	return &simulatorHelper{
@@ -314,11 +314,11 @@ func startSimulatorHelper(path string) (*simulatorHelper, error) {
 }
 
 func (h *simulatorHelper) close() {
-	h.input.Close()
-	timer := time.AfterFunc(time.Second, func() { h.cmd.Process.Kill() })
+	_ = h.input.Close()
+	timer := time.AfterFunc(time.Second, func() { _ = h.cmd.Process.Kill() })
 	defer timer.Stop()
 	<-h.done
-	h.cmd.Wait()
+	_ = h.cmd.Wait()
 }
 
 func (h *simulatorHelper) read(video chan []byte) {
@@ -538,7 +538,7 @@ func (s *SimulatorService) sendInput(ctx context.Context, input c.SimulatorInput
 		result, err := helper.call(ctx, timeout, input.Device, input)
 		// Restart only a helper that missed its own deadline.
 		if errors.Is(err, errSimulatorHelperStalled) && input.Action != "hinge" {
-			helper.cmd.Process.Kill()
+			_ = helper.cmd.Process.Kill()
 		}
 		return result, err
 	default:
@@ -551,7 +551,7 @@ func writeSimulatorFrame(w io.Writer, kind byte, data []byte) error {
 		return net.ErrClosed
 	}
 	if conn, ok := w.(net.Conn); ok {
-		conn.SetWriteDeadline(time.Now().Add(2 * time.Second))
+		_ = conn.SetWriteDeadline(time.Now().Add(2 * time.Second))
 	}
 	header := [5]byte{4: kind}
 	binary.LittleEndian.PutUint32(header[:4], uint32(len(data)))

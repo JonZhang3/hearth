@@ -7,11 +7,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/JonZhang3/hearth/internal/core"
 	"io"
 	"net/url"
 	"path/filepath"
 	"strings"
+
+	"github.com/JonZhang3/hearth/internal/core"
 
 	c "github.com/JonZhang3/hearth/internal/contracts"
 )
@@ -476,12 +477,12 @@ func (s *ChatService) storedToolFile(ctx context.Context, in c.HistoryFileReques
 	if err != nil {
 		return result, err
 	}
-	defer root.Close()
+	defer func() { _ = root.Close() }()
 	f, err := openChatAttachment(root, *block.File, c.ChatFileAttachmentLimit)
 	if err != nil {
 		return result, err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	result.Data, err = io.ReadAll(io.LimitReader(f, c.ChatFileAttachmentLimit+1))
 	return result, err
 }

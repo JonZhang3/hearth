@@ -38,7 +38,7 @@ func saveSimulatorScreenshot(ctx context.Context, device, path string) error {
 	if err != nil {
 		return err
 	}
-	defer os.RemoveAll(dir)
+	defer func() { _ = os.RemoveAll(dir) }()
 	staged := filepath.Join(dir, "capture.png")
 	if _, err := simctl(ctx, nil, "io", device, "screenshot", "--type=png", staged); err != nil {
 		return err
@@ -57,13 +57,13 @@ func (s *SimulatorService) startRecording(ctx context.Context, input c.Simulator
 	case <-recording.started:
 		return nil
 	case <-recording.done:
-		s.stopRecording(input.Device, input.Owner)
+		_ = s.stopRecording(input.Device, input.Owner)
 		return recording.err
 	case <-ctx.Done():
-		s.stopRecording(input.Device, input.Owner)
+		_ = s.stopRecording(input.Device, input.Owner)
 		return ctx.Err()
 	case <-timer.C:
-		s.stopRecording(input.Device, input.Owner)
+		_ = s.stopRecording(input.Device, input.Owner)
 		return errors.New("The simulator did not start recording")
 	}
 }
@@ -86,7 +86,7 @@ func (s *SimulatorService) launchRecording(input c.SimulatorInput) (*simulatorRe
 	}
 	helper := simulatorPreviewHelper()
 	if helper == "" {
-		os.RemoveAll(dir)
+		_ = os.RemoveAll(dir)
 		return nil, errors.New("The native recording exporter is unavailable")
 	}
 	recording := &simulatorRecording{owner: input.Owner, target: input.Path, dir: dir, started: make(chan struct{}), done: make(chan struct{})}
@@ -96,7 +96,7 @@ func (s *SimulatorService) launchRecording(input c.SimulatorInput) (*simulatorRe
 	recording.cmd.Env = append(os.Environ(), "LC_ALL=en_US.UTF-8")
 	recording.cmd.Stderr = &recordingProgress{output: os.Stderr, started: recording.started}
 	if err := recording.cmd.Start(); err != nil {
-		os.RemoveAll(dir)
+		_ = os.RemoveAll(dir)
 		return nil, err
 	}
 	if s.media == nil {
@@ -105,7 +105,7 @@ func (s *SimulatorService) launchRecording(input c.SimulatorInput) (*simulatorRe
 	s.media[input.Device] = recording
 	go func() {
 		defer close(recording.done)
-		defer os.RemoveAll(dir)
+		defer func() { _ = os.RemoveAll(dir) }()
 		if err := recording.cmd.Wait(); err != nil {
 			recording.err = err
 			return
@@ -180,14 +180,14 @@ func (r *simulatorRecording) interruptAndWait() error {
 	case <-r.started:
 	case <-startTimer.C:
 	}
-	r.cmd.Process.Signal(os.Interrupt)
+	_ = r.cmd.Process.Signal(os.Interrupt)
 	timer := time.NewTimer(18 * time.Second)
 	defer timer.Stop()
 	select {
 	case <-r.done:
 		return r.err
 	case <-timer.C:
-		r.cmd.Process.Kill()
+		_ = r.cmd.Process.Kill()
 		<-r.done
 		return errors.New("Simulator recording did not finish")
 	}
@@ -201,7 +201,7 @@ func importSimulatorFile(ctx context.Context, input c.SimulatorInput) error {
 	if err != nil {
 		return err
 	}
-	defer source.Close()
+	defer func() { _ = source.Close() }()
 	info, err := source.Stat()
 	if err != nil || !info.Mode().IsRegular() {
 		return errors.New("Select a regular file to import")
@@ -239,7 +239,7 @@ func importSimulatorFile(ctx context.Context, input c.SimulatorInput) error {
 	if err != nil {
 		return err
 	}
-	defer os.Remove(staged.Name())
+	defer func() { _ = os.Remove(staged.Name()) }()
 	_, copyErr := io.Copy(staged, source)
 	if err := errors.Join(copyErr, staged.Close()); err != nil {
 		return err

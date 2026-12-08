@@ -233,7 +233,7 @@ func (d *desktop) browserAnnotationToolbar(ctx *n.Context, p *browserPage, viewp
 								})
 							}
 							if id := d.theme.ContextMenu(ctx.Key("width-menu"), &t.widths, width, widths); id != "" {
-								fmt.Sscan(id, &t.width)
+								_, _ = fmt.Sscan(id, &t.width)
 								d.brushCommand(s, t.tool)
 							}
 						})

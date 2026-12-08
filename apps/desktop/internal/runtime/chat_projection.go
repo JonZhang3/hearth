@@ -755,17 +755,18 @@ func (service *ChatService) projectProviderTurn(execution *chatExecution, provid
 				if activity.Tool != nil && activity.Tool.Terminal {
 					return nil
 				}
-				if event.Method == "item/fileChange/patchUpdated" {
+				switch event.Method {
+				case "item/fileChange/patchUpdated":
 					activity.Payload["changes"] = params.Changes
 					decodeCodexActivity(activity, activity.Payload, false)
-				} else if event.Method == "item/commandExecution/terminalInteraction" {
+				case "item/commandExecution/terminalInteraction":
 					prior, _ := activity.Payload["terminalInput"].(string)
 					input := prior + params.Stdin
 					if len(input) > 256*1024 {
 						input = input[len(input)-256*1024:]
 					}
 					activity.Payload["terminalInput"] = input
-				} else {
+				default:
 					activity.Detail += params.Delta
 				}
 				activity.UpdatedAt = now

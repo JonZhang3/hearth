@@ -196,7 +196,7 @@ func (d *desktop) browserAgentDownload(ctx context.Context, lease *browserAgentL
 	if err != nil {
 		return c.BrowserAgentResult{}, err
 	}
-	defer os.Remove(directory)
+	defer func() { _ = os.Remove(directory) }()
 	_, err = browserOnMain(ctx, func() (bool, error) {
 		lease.events.download = nil
 		return true, nil

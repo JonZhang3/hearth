@@ -134,7 +134,7 @@ func buildDevelopment(root, dataRoot string, update *updateBuild) (string, error
 	if err != nil {
 		return "", err
 	}
-	defer lock.Close()
+	defer func() { _ = lock.Close() }()
 	bundle, bin, resources := directory, directory, directory
 	var contents string
 	var identity string
@@ -349,7 +349,7 @@ func resolveMacSigningIdentity(root, selector string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	defer os.RemoveAll(dir)
+	defer func() { _ = os.RemoveAll(dir) }()
 	probe := filepath.Join(dir, "probe")
 	if err := copyFile("/usr/bin/true", probe); err != nil {
 		return "", err

@@ -260,7 +260,7 @@ func TestRelayChatReplayNegotiatesDeltaAndLegacySnapshot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer receipts.Close()
+	defer func() { _ = receipts.Close() }()
 	server, err := NewRemoteRelayServer(relayTestHello(), receipts, func(context.Context, c.Request) (any, error) {
 		return nil, errors.New("unexpected remote request")
 	})
@@ -289,13 +289,15 @@ func TestRelayChatReplayNegotiatesDeltaAndLegacySnapshot(t *testing.T) {
 		go func() { done <- server.Serve(local) }()
 		hello, err := c.ParseRemoteRelayHello(relayTestRead(t, peer))
 		if err != nil || !slices.Contains(hello.Capabilities, c.RemoteChatDeltaCapability) {
-			peer.Close()
+			_ = peer.Close()
 			t.Fatalf("Chat delta negotiation unavailable: %+v, %v", hello, err)
 		}
 		relayTestWrite(t, peer, c.RemoteRelayControl{Kind: "relay.resume", Incarnation: hello.Incarnation, ChatDelta: optedIn})
 		event, err := c.ParseRuntimeEventEnvelope(relayTestRead(t, peer))
-		peer.Close()
-		<-done
+		_ = peer.Close()
+		if serveErr := <-done; serveErr != nil {
+			t.Logf("relay connection stopped: %v", serveErr)
+		}
 		if err != nil || event.Sequence != 1 || event.Event.ChatUpdated == nil {
 			t.Fatalf("reconnecting client lost its replay cursor: %+v, %v", event, err)
 		}

@@ -194,8 +194,8 @@ func transferSSHDownload(ctx context.Context, request func(context.Context, stri
 		return err
 	}
 	temporary := out.Name()
-	defer os.Remove(temporary)
-	defer out.Close()
+	defer func() { _ = os.Remove(temporary) }()
+	defer func() { _ = out.Close() }()
 
 	progress := downloadProgress{phase: downloadTransferring, total: resource.Size}
 	report(progress)

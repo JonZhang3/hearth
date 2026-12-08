@@ -61,7 +61,7 @@ func readHearthConfig(path string) ([]byte, error) {
 	if err != nil {
 		return nil, errors.New("cannot open the configuration file")
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	raw, err := io.ReadAll(io.LimitReader(file, maxMcpDocument+1))
 	if err != nil || len(raw) > maxMcpDocument {
 		return nil, errors.New("cannot read the configuration file or it exceeds 8 MiB")
@@ -340,7 +340,7 @@ func writeHearthConfig(path string, expected, data []byte) error {
 	if err != nil {
 		return err
 	}
-	defer os.Remove(temp.Name())
+	defer func() { _ = os.Remove(temp.Name()) }()
 	_, err = temp.Write(data)
 	if err == nil {
 		err = temp.Sync()

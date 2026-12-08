@@ -4,13 +4,14 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	core "github.com/JonZhang3/hearth/internal/core"
 	"math"
 	"reflect"
 	"slices"
 	"strings"
 	"time"
 	"unicode/utf16"
+
+	core "github.com/JonZhang3/hearth/internal/core"
 
 	"github.com/JonZhang3/hearth/apps/desktop/internal/icons"
 	u "github.com/JonZhang3/hearth/apps/desktop/internal/ui"
@@ -319,7 +320,7 @@ func (d *desktop) chatTimeline(ctx *n.Context, view *chatView, detailsWidth, com
 			})
 		})
 		for _, state := range view.markdown {
-			if state.blockFrame == frame && len(state.mediaKeys) != 0 {
+			if state.blockFrame.Equal(frame) && len(state.mediaKeys) != 0 {
 				state.media.dropInterest(state, false)
 			}
 		}

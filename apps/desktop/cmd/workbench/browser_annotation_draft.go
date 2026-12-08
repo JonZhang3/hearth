@@ -60,7 +60,7 @@ func (d *desktop) saveAnnotationDrawing(ctx context.Context, s *browserAnnotatio
 	if err != nil {
 		return err
 	}
-	defer os.Remove(f.Name())
+	defer func() { _ = os.Remove(f.Name()) }()
 	_, writeErr := f.Write(payload)
 	if err = errors.Join(writeErr, f.Close()); err != nil {
 		return err
