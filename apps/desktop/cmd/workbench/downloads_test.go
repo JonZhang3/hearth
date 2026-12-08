@@ -159,6 +159,7 @@ func TestQuitCancelsDownloadsAfterDraftsAreResolved(t *testing.T) {
 
 	d.closeOperations = 1
 	withPendingDraft := &mygo.CloseEvent{}
+	d.beginQuit()
 	d.handleApplicationClose(withPendingDraft)
 	if !withPendingDraft.DefaultPrevented() || ctx.Err() != nil {
 		t.Fatal("quit should resolve pending writes before canceling a download")
@@ -166,6 +167,7 @@ func TestQuitCancelsDownloadsAfterDraftsAreResolved(t *testing.T) {
 
 	d.closeOperations = 0
 	withPendingTerminal := &mygo.CloseEvent{}
+	d.beginQuit()
 	d.handleApplicationClose(withPendingTerminal)
 	if !withPendingTerminal.DefaultPrevented() || ctx.Err() != nil {
 		t.Fatal("quit should keep the download running until Terminal shutdown succeeds")
@@ -180,6 +182,7 @@ func TestQuitCancelsDownloadsAfterDraftsAreResolved(t *testing.T) {
 	d.terminalShutdownStarted = true
 	d.completeTerminalShutdown(nil)
 	withPendingDownload := &mygo.CloseEvent{}
+	d.beginQuit()
 	d.handleApplicationClose(withPendingDownload)
 	if !withPendingDownload.DefaultPrevented() || ctx.Err() != context.Canceled {
 		t.Fatal("quit should cancel the download and wait for cleanup")
@@ -187,6 +190,7 @@ func TestQuitCancelsDownloadsAfterDraftsAreResolved(t *testing.T) {
 
 	d.finishDownload(task, ctx.Err(), true)
 	afterCleanup := &mygo.CloseEvent{}
+	d.beginQuit()
 	d.handleApplicationClose(afterCleanup)
 	if afterCleanup.DefaultPrevented() {
 		t.Fatal("settled download still blocked quit")

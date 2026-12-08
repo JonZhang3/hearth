@@ -852,6 +852,7 @@ func (d *desktop) openNotificationTerminal(worktree, tab string) {
 		return
 	}
 	if d.window != nil {
+		d.window.Show()
 		d.window.Focus()
 	}
 	d.selectWorktreeTab(worktree, tab)

@@ -104,6 +104,7 @@ func TestBrowserQuitWaitsForAddressWriteAndBlocksLateStartup(t *testing.T) {
 				d.downloads.tasks = []*downloadTask{{cancel: cancel}}
 			}
 			firstClose := &mygo.CloseEvent{}
+			d.beginQuit()
 			d.handleApplicationClose(firstClose)
 			if !firstClose.DefaultPrevented() {
 				t.Fatal("quit proceeded before the Browser destination was saved")
@@ -139,6 +140,7 @@ func TestBrowserQuitWaitsForAddressWriteAndBlocksLateStartup(t *testing.T) {
 			}
 			d.terminalShutdownStarted = true
 			nextClose := &mygo.CloseEvent{}
+			d.beginQuit()
 			d.handleApplicationClose(nextClose)
 			if !nextClose.DefaultPrevented() {
 				t.Fatal("quit proceeded while Terminal was still shutting down")
@@ -151,6 +153,7 @@ func TestBrowserQuitWaitsForAddressWriteAndBlocksLateStartup(t *testing.T) {
 				t.Fatal("Terminal completion did not resume the pending quit")
 			}
 			lastClose := &mygo.CloseEvent{}
+			d.beginQuit()
 			d.handleApplicationClose(lastClose)
 			if lastClose.DefaultPrevented() {
 				t.Fatal("quit stayed blocked after Browser and Terminal work completed")
@@ -168,6 +171,7 @@ func TestBrowserSaveFailureDuringTerminalShutdownStillQuits(t *testing.T) {
 	d.fileClose.approved = true
 	d.terminalShutdownStarted = true
 	closeEvent := &mygo.CloseEvent{}
+	d.beginQuit()
 	d.handleApplicationClose(closeEvent)
 	if !closeEvent.DefaultPrevented() {
 		t.Fatal("quit did not wait for Terminal shutdown")
@@ -189,9 +193,59 @@ func TestBrowserSaveFailureDuringTerminalShutdownStillQuits(t *testing.T) {
 		t.Fatal("Terminal completion did not resume the quit")
 	}
 	lastClose := &mygo.CloseEvent{}
+	d.beginQuit()
 	d.handleApplicationClose(lastClose)
 	if lastClose.DefaultPrevented() {
 		t.Fatal("quit stayed blocked after Terminals were stopped")
+	}
+}
+
+// The main window's close button is not a quit: closing it must keep the app,
+// its Runtime and Terminals running, and must not start the quit barrier.
+// Without a Dock to show it again (Windows, Linux), a hidden window would
+// leave the app running unreachable, so there the close button quits.
+func TestMainWindowCloseButtonKeepsApplicationRunning(t *testing.T) {
+	hides := closeButtonHidesWindow
+	t.Cleanup(func() { closeButtonHidesWindow = hides })
+
+	closeButtonHidesWindow = true
+	d := &desktop{}
+	event := &mygo.CloseEvent{}
+	d.handleApplicationClose(event)
+	if !event.DefaultPrevented() || d.quitRequest != nil {
+		t.Fatal("the close button quit the application")
+	}
+
+	closeButtonHidesWindow = false
+	d = &desktop{closeOperations: 1}
+	event = &mygo.CloseEvent{}
+	d.handleApplicationClose(event)
+	if d.quitRequest == nil || !d.quitRequest.waiting {
+		t.Fatal("the close button hid the only window without a Dock to show it")
+	}
+}
+
+// A quit canceled before the window saw it must not stay pending, or the
+// next close button click would quit instead of hiding the window.
+func TestQuitCanceledBeforeCloseLetsCloseButtonHideAgain(t *testing.T) {
+	hides := closeButtonHidesWindow
+	t.Cleanup(func() { closeButtonHidesWindow = hides })
+	closeButtonHidesWindow = true
+
+	d := &desktop{closeOperations: 1}
+	d.beginQuit()
+	d.dropUnstartedQuit()
+	event := &mygo.CloseEvent{}
+	d.handleApplicationClose(event)
+	if !event.DefaultPrevented() || d.quitRequest != nil {
+		t.Fatal("a canceled quit made the close button quit")
+	}
+
+	d.beginQuit()
+	d.handleApplicationClose(&mygo.CloseEvent{})
+	d.dropUnstartedQuit()
+	if d.quitRequest == nil {
+		t.Fatal("a quit waiting on pending work was dropped")
 	}
 }
 
@@ -203,6 +257,7 @@ func TestApplicationQuitWaitsForDependentWritesAndHonorsCancellation(t *testing.
 	request := func() {
 		t.Helper()
 		event := &mygo.CloseEvent{}
+		d.beginQuit()
 		d.handleApplicationClose(event)
 		if !event.DefaultPrevented() {
 			t.Fatal("closed while a write was pending")

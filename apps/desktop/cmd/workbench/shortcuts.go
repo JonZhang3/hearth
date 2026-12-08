@@ -669,10 +669,27 @@ func hasClosableTarget(session *c.WorktreeSession, focused focusedSidebarTool) b
 // hideMainWindow closes the main window the way the platform close key does
 // in a document-less macOS app: the app keeps running, and its Dock icon
 // shows the window again. Closing the window instead would quit the app.
+// A full-screen window leaves its Space first, or hiding it would leave an
+// empty full-screen Space behind.
 func (d *desktop) hideMainWindow() {
-	if d.window != nil {
-		d.window.Hide()
+	window := d.window
+	if window == nil || d.hideAfterFullScreen {
+		return
 	}
+	if !window.IsFullScreen() {
+		window.Hide()
+		return
+	}
+	d.hideAfterFullScreen = true
+	var off func()
+	off = window.OnLeaveFullScreen(func() {
+		off()
+		d.hideAfterFullScreen = false
+		if d.quitRequest == nil {
+			window.Hide()
+		}
+	})
+	window.SetFullScreen(false)
 }
 
 // shortcutDisplayScope files the pointer link commands under Terminal, as

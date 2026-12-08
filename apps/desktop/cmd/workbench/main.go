@@ -38,6 +38,7 @@ type desktop struct {
 	historyPreviewDirs          []string
 	visiblePDFs                 []*fileView
 	quitRequest                 *desktopQuitRequest
+	hideAfterFullScreen         bool
 	quitDialog                  u.DialogState
 	closeOperations             int
 	providerHistoryDialog       nativeProviderHistoryDialog
@@ -339,8 +340,12 @@ func main() {
 				d.refreshNotificationPermission(false)
 			}
 		})
+		// A quit starts here (Quit menu, Cmd+Q, Dock, update, session end);
+		// a close the window receives without one is its close button.
+		mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) { d.beginQuit() })
+		mygo.App.OnQuitCanceled(d.dropUnstartedQuit)
 		d.window.OnClose(d.handleApplicationClose)
-		// Close Tab hides the window when nothing is left to close; the Dock
+		// Close Tab and the close button hide the window; the Dock
 		// icon brings it back.
 		mygo.App.OnActivate(func(hasVisibleWindows bool) {
 			if !hasVisibleWindows && d.quitRequest == nil {
@@ -363,9 +368,35 @@ func main() {
 	}
 }
 
-func (d *desktop) handleApplicationClose(e *mygo.CloseEvent) {
+// beginQuit keeps the pending request, so a quit resumed after its work
+// settles closes the window it was waiting on.
+func (d *desktop) beginQuit() {
 	if d.quitRequest == nil {
 		d.quitRequest = &desktopQuitRequest{}
+	}
+}
+
+// dropUnstartedQuit clears a quit canceled before the window saw it, so the
+// close button and the Dock go back to hiding and showing the window. A quit
+// the window is waiting on keeps its request until it resumes or is canceled.
+func (d *desktop) dropUnstartedQuit() {
+	if request := d.quitRequest; request != nil && !request.waiting && !request.approved {
+		d.cancelApplicationClose(nil)
+	}
+}
+
+// closeButtonHidesWindow: only macOS has a Dock icon to show a hidden window
+// again. Elsewhere the close button quits.
+var closeButtonHidesWindow = runtime.GOOS == "darwin"
+
+func (d *desktop) handleApplicationClose(e *mygo.CloseEvent) {
+	if d.quitRequest == nil {
+		if closeButtonHidesWindow {
+			e.PreventDefault()
+			d.hideMainWindow()
+			return
+		}
+		d.beginQuit()
 	}
 	request := d.quitRequest
 	previousProgress := request.progress

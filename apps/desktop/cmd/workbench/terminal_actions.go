@@ -331,7 +331,8 @@ func (d *desktop) detachTerminal(tab *c.TerminalTab, view *desktopTerminal) {
 		view.menu = u.ContextMenuState{}
 		// Return keyboard ownership after AppKit has finished closing the child.
 		go mygo.RunOnMain(func() {
-			if d.terminals[tab.ID] != view || d.terminalShutdownStarted || d.window == nil {
+			// A main window the user hid stays hidden.
+			if d.terminals[tab.ID] != view || d.terminalShutdownStarted || d.window == nil || !d.window.IsVisible() {
 				return
 			}
 			d.window.Focus()
