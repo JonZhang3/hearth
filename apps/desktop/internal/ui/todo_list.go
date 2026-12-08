@@ -304,13 +304,17 @@ func (t *Theme) todoStatusIcon(ctx *n.Context, status TodoItemStatus, progress *
 	arc = e.AnimateTo("arc", arc, n.Animation{Spring: n.SpringOptions{Stiffness: 360, Damping: 32, Mass: .6}})
 	check = e.AnimateTo("check", check, n.Animation{Duration: 240 * time.Millisecond, Ease: n.CubicBezier(.16, 1, .3, 1)})
 	cancel = e.AnimateTo("cancel", cancel, n.Animation{Duration: 200 * time.Millisecond, Ease: n.CubicBezier(.16, 1, .3, 1)})
-	angle := float32(-90)
+	var born *time.Time
 	if status == TodoInProgress && progress == nil && !ctx.Preferences().ReduceMotion {
-		born := n.Local(e, "spin", func() time.Time { return ctx.Now() })
-		angle = float32(ctx.Now().Sub(*born)%(1100*time.Millisecond)) / float32(1100*time.Millisecond) * 360
-		ctx.AnimationFrame()
+		born = n.Local(e, "spin", func() time.Time { return ctx.Now() })
 	}
 	e.Draw(func(p *n.Painter, r n.Rect) {
+		// The indeterminate arc turns in paint, without rebuilding the view.
+		angle := float32(-90)
+		if born != nil {
+			angle = float32(p.Now().Sub(*born)%(1100*time.Millisecond)) / float32(1100*time.Millisecond) * 360
+			p.AnimationFrameRate(60)
+		}
 		s := r.W / 24
 		cx, cy := r.X+r.W/2, r.Y+r.H/2
 		circle := new(n.Path).Circle(cx, cy, 9*s).Cap(n.RoundCap)

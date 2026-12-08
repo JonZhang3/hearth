@@ -84,17 +84,28 @@ func (t *Theme) EnterDetails(c *n.Context, e n.Element) {
 
 // Skeleton uses the source pulse's two-second ease-in-out opacity cycle.
 func (t *Theme) Skeleton(c *n.Context) n.Element {
-	e := n.Box(c).Radius(RadiusLG).Background(t.Tokens.Color("state-selected")).AccessHidden(true)
+	return t.SkeletonRadius(c, RadiusLG)
+}
+
+var skeletonPulse = n.CubicBezier(.4, 0, .6, 1)
+
+// SkeletonRadius pulses in paint only, so a visible placeholder never
+// rebuilds the window while content loads.
+func (t *Theme) SkeletonRadius(c *n.Context, radius float32) n.Element {
+	e := n.Box(c).Radius(radius).AccessHidden(true)
+	color := t.Tokens.Color("state-selected")
 	if c.Preferences().ReduceMotion {
-		return e
+		return e.Background(color)
 	}
 	started := n.Local(e, "pulse", func() time.Time { return c.Now() })
-	phase := float32(c.Now().Sub(*started)%(2*time.Second)) / float32(time.Second)
-	if phase > 1 {
-		phase = 2 - phase
-	}
-	e.Opacity(1 - .5*float32(n.CubicBezier(.4, 0, .6, 1)(phase)))
-	c.AnimationFrame()
+	e.Draw(func(p *n.Painter, box n.Rect) {
+		phase := float32(p.Now().Sub(*started)%(2*time.Second)) / float32(time.Second)
+		if phase > 1 {
+			phase = 2 - phase
+		}
+		p.Fill(box, color.Alpha(1-.5*skeletonPulse(phase)), min(radius, box.W/2, box.H/2))
+		p.AnimationFrameRate(30)
+	})
 	return e
 }
 

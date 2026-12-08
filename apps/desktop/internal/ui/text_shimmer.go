@@ -33,21 +33,34 @@ func (t *Theme) TextShimmer(ctx *n.Context, label string, duration time.Duration
 	return t.textShimmer(ctx, label, duration, t.Tokens.Color("muted-foreground"), t.Tokens.Color("foreground"))
 }
 
-// textShimmer sweeps a highlight across label from base to highlight.
+var (
+	textShimmerPhase      = textShimmerEffect.Uniform("Phase")
+	textShimmerMuted      = textShimmerEffect.Uniform("Muted")
+	textShimmerForeground = textShimmerEffect.Uniform("Foreground")
+)
+
+// textShimmer sweeps a highlight across label from base to highlight. The
+// sweep advances in paint, so a visible status never rebuilds the window.
 func (t *Theme) textShimmer(ctx *n.Context, label string, duration time.Duration, base, highlight n.Color) n.Element {
 	if duration <= 0 {
 		duration = 2500 * time.Millisecond
 	}
 	e := n.Text(ctx, label).FontSize(t.UIFontSize)
-	phase := float32(.5)
-	if !ctx.Preferences().ReduceMotion {
+	values := *n.Local(e, "shimmer-values", textShimmerEffect.NewValues)
+	values.Color(textShimmerMuted, base).Color(textShimmerForeground, highlight)
+	if ctx.Preferences().ReduceMotion {
+		values.Float(textShimmerPhase, .5)
+	} else {
 		born := n.Local(e, "shimmer-clock", func() time.Time { return ctx.Now() })
-		phase = float32(ctx.Now().Sub(*born)%duration) / float32(duration)
-		ctx.AnimationFrame()
+		// Draw runs before the effect composites the text, so the phase it
+		// sets applies to the same frame.
+		e.Draw(func(p *n.Painter, _ n.Rect) {
+			values.Float(textShimmerPhase, float32(p.Now().Sub(*born)%duration)/float32(duration))
+			p.AnimationFrameRate(60)
+		})
+		values.Float(textShimmerPhase, float32(ctx.Now().Sub(*born)%duration)/float32(duration))
 	}
-	e.Effect(textShimmerEffect.Effect(shader.Options{Uniforms: map[string]any{
-		"Phase": phase, "Muted": base, "Foreground": highlight,
-	}}))
+	e.Effect(textShimmerEffect.Effect(shader.Options{Values: values}))
 	return e
 }
 

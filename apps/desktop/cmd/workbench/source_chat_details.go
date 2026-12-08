@@ -313,8 +313,8 @@ func (d *desktop) chatDetailsSkeletonRow(ctx *n.Context, width float32, status s
 		row.AccessHidden(true)
 	}
 	row.Children(func() {
-		t.Skeleton(ctx.Key("icon")).Size(16, 16).Radius(u.RadiusXS)
-		t.Skeleton(ctx.Key("text")).Size(width, 12).Radius(u.RadiusXS)
+		t.SkeletonRadius(ctx.Key("icon"), u.RadiusXS).Size(16, 16)
+		t.SkeletonRadius(ctx.Key("text"), u.RadiusXS).Size(width, 12)
 	})
 }
 

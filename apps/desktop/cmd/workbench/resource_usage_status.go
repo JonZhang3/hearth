@@ -351,7 +351,7 @@ func (d *desktop) resourceMetricText(value *float64, format func(*float64) strin
 func (d *desktop) resourceMetricValue(ctx *n.Context, value *float64, format func(*float64) string, width float32) n.Element {
 	t := d.theme
 	if d.resourceMetricPending(value) {
-		return t.Skeleton(ctx).Width(width).Height(t.UIFontSize).Radius(u.RadiusXS).Shrink(0)
+		return t.SkeletonRadius(ctx, u.RadiusXS).Width(width).Height(t.UIFontSize).Shrink(0)
 	}
 	return n.Text(ctx, format(value)).SingleLine()
 }

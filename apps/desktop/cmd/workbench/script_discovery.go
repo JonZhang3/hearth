@@ -28,10 +28,10 @@ func (d *desktop) scriptDiscoveryPanel(ctx *n.Context, s *scriptEditorState) {
 			if before != s.search {
 				s.searchChanged = ctx.Now()
 			}
-			if strings.TrimSpace(s.search) == "" || ctx.Now().Sub(s.searchChanged) >= 200*time.Millisecond {
+			if wait := 200*time.Millisecond - ctx.Now().Sub(s.searchChanged); strings.TrimSpace(s.search) == "" || wait <= 0 {
 				scan.Query = s.search
 			} else {
-				ctx.AnimationFrame()
+				ctx.After(wait)
 			}
 			options := []u.SelectOption{}
 			for _, w := range s.project.Worktrees {

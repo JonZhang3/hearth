@@ -188,7 +188,7 @@ func (d *desktop) settingsSkillPluginsPage(ctx *n.Context, width float32) {
 			n.Column(ctx).FillWidth().Gap(24).Role(n.RoleStatus).Children(func() {
 				for range 2 {
 					n.Row(ctx).FillWidth().Gap(14).Padding(12, 0).AlignItems(n.Center).Children(func() {
-						t.Skeleton(ctx).Size(48, 48).Radius(u.RadiusXL)
+						t.SkeletonRadius(ctx, u.RadiusXL).Size(48, 48)
 						n.Column(ctx).Grow(1).Gap(8).Children(func() {
 							t.Skeleton(ctx).Width(128).Height(16)
 							t.Skeleton(ctx).WidthPercent(75).Height(16)

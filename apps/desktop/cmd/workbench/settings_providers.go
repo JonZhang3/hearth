@@ -479,10 +479,10 @@ func (d *desktop) providerMaintenanceControl(ctx *n.Context, entry c.ProviderSet
 				iconName = "Tick02Icon"
 				ctx.After(copiedUntil.Sub(ctx.Now()))
 			}
-			icon := n.Icon(ctx, icons.Get(iconName, true)).Size(14, 14).AccessHidden(true)
-			if busy && !ctx.Preferences().ReduceMotion {
-				icon.Rotate(float32(ctx.Now().Sub(*started)%time.Second) / float32(time.Second) * 360)
-				ctx.AnimationFrame()
+			if busy {
+				u.SpinningIcon(ctx, icons.Get(iconName, true), time.Second).Size(14, 14).AccessHidden(true)
+			} else {
+				n.Icon(ctx, icons.Get(iconName, true)).Size(14, 14).AccessHidden(true)
 			}
 		}})
 		if action == "update" {

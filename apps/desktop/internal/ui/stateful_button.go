@@ -181,11 +181,10 @@ func (t *Theme) statefulIcon(ctx *n.Context, key string, content SwapContent, sh
 				if layer.content.Icon == "" {
 					return
 				}
-				glyph := n.Icon(ctx, icons.Get(layer.content.Icon, false)).Size(16, 16)
-				if layer.value == string(ButtonLoading) && !ctx.Preferences().ReduceMotion {
-					born := n.Local(glyph, "spin", func() time.Time { return ctx.Now() })
-					glyph.Rotate(float32(ctx.Now().Sub(*born)%time.Second) / float32(time.Second) * 360)
-					ctx.AnimationFrame()
+				if layer.value == string(ButtonLoading) {
+					SpinningIcon(ctx, icons.Get(layer.content.Icon, false), time.Second)
+				} else {
+					n.Icon(ctx, icons.Get(layer.content.Icon, false)).Size(16, 16)
 				}
 			})
 			if leaving {
