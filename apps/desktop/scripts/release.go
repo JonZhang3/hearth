@@ -2,6 +2,7 @@ package main
 
 import (
 	"compress/gzip"
+	"debug/buildinfo"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -192,16 +193,41 @@ func buildRelease(root string, r releaseBuild) error {
 		ldflags += profileFlag
 	}
 	cmd.Env = append(os.Environ(), "MYGO_LDFLAGS="+ldflags)
+	if runtime.GOOS == "darwin" {
+		// MyGo builds without cgo by default, which would swap the Simulator
+		// decoder, notifications, and the MCP keychain vault for stubs.
+		cmd.Env = append(cmd.Env, "CGO_ENABLED=1")
+	}
 	if r.localFeed != "" {
 		cmd.Env = append(cmd.Env, "GOFLAGS=-tags=hearth_update_rehearsal")
 	}
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("MyGo release: %w", err)
 	}
+	if runtime.GOOS == "darwin" {
+		if err := verifyCgoDesktop(filepath.Join(r.out, "darwin-"+runtime.GOARCH, "Hearth.app", "Contents", "MacOS", "Hearth")); err != nil {
+			return err
+		}
+	}
 	if runtime.GOOS == "linux" {
 		return registerDebianCEFProfile(root, r.out, r.version)
 	}
 	return nil
+}
+
+// verifyCgoDesktop rejects a macOS desktop executable built without cgo,
+// which compiles but silently loses its native platform features.
+func verifyCgoDesktop(path string) error {
+	info, err := buildinfo.ReadFile(path)
+	if err != nil {
+		return fmt.Errorf("read desktop build info: %w", err)
+	}
+	for _, setting := range info.Settings {
+		if setting.Key == "CGO_ENABLED" && setting.Value == "1" {
+			return nil
+		}
+	}
+	return fmt.Errorf("desktop executable %s was built without cgo", path)
 }
 
 // Package remote executables as data so platform signing does not rewrite the
