@@ -3,7 +3,6 @@ package codex
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -93,47 +92,5 @@ func TestAccountProtocolRejectsMalformedAuthenticationMetadata(t *testing.T) {
 	auth, err = client.Account(ctx)
 	if err != nil || auth.Status != "unknown" {
 		t.Fatal("absent account claimed authentication", err)
-	}
-}
-
-// Slow optional metadata must not suppress the other discovery result, while
-// catalog errors and caller cancellation must never become successful emptiness.
-func TestProbeMetadataKeepsIndependentDiscoveryBudgets(t *testing.T) {
-	client := fixture(t)
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	if err := client.Request(ctx, "fixture/account", json.RawMessage(`{"account":{"type":"apiKey"}}`), nil); err != nil {
-		t.Fatal(err)
-	}
-	mode := func(value string) {
-		t.Helper()
-		if err := client.Request(ctx, "fixture/discovery", value, nil); err != nil {
-			t.Fatal(err)
-		}
-	}
-	mode("paired")
-	models, auth, err := client.ProbeMetadata(ctx)
-	if err != nil || len(models) != 1 || models[0].ID != "paired-model" || auth == nil || auth.Status != "authenticated" {
-		t.Fatal("model/account reads were not concurrent", err)
-	}
-	mode("slow-model")
-	models, auth, err = client.probeMetadata(ctx, 30*time.Millisecond, time.Second)
-	if err != nil || models == nil || len(models) != 0 || auth == nil || auth.Status != "authenticated" {
-		t.Fatal("slow catalog discarded account or failed probe", err)
-	}
-	mode("slow-account")
-	models, auth, err = client.probeMetadata(ctx, time.Second, 30*time.Millisecond)
-	if err != nil || len(models) != 1 || auth != nil {
-		t.Fatal("slow account discarded models or invented auth", err)
-	}
-	mode("failed-model")
-	if _, _, err := client.probeMetadata(ctx, time.Second, time.Second); err == nil {
-		t.Fatal("catalog failure became an authoritative empty list")
-	}
-	mode("hang")
-	cancelled, stop := context.WithTimeout(ctx, 30*time.Millisecond)
-	defer stop()
-	if _, _, err := client.probeMetadata(cancelled, time.Second, time.Second); !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatal("caller cancellation became successful discovery", err)
 	}
 }

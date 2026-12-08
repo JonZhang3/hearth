@@ -68,10 +68,6 @@ func (e *engine) initialize() error {
 	return nil
 }
 
-func (e *engine) svg(args ...any) (string, error) {
-	return e.svgContext(context.Background(), args...)
-}
-
 func (e *engine) svgContext(ctx context.Context, args ...any) (string, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()

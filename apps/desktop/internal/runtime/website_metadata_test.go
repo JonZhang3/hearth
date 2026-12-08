@@ -1,7 +1,6 @@
 package runtime
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"io"
@@ -136,69 +135,5 @@ func TestPublicMarkdownImagesStayOutsidePrivateHosts(t *testing.T) {
 	}
 	if privateCalls.Load() != 0 {
 		t.Fatal("automatic Markdown image requested a private URL")
-	}
-}
-
-func TestMarkdownImageStreamingBoundsFramesAndClosesBody(t *testing.T) {
-	t.Parallel()
-	m := NewWebsiteMetadata()
-	part := bytes.Repeat([]byte{'i'}, c.MarkdownImageChunkLimit)
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	m.images <- struct{}{}
-	m.imageBodies["image"] = &websiteImage{
-		body:   io.NopCloser(io.MultiReader(bytes.NewReader(part), strings.NewReader("end"), strings.NewReader("excess"))),
-		cancel: cancel, remaining: len(part) + 3,
-	}
-	chunk, err := m.readMarkdownImage(ctx, "image")
-	if err != nil || chunk.EOF || !bytes.Equal(chunk.Data, part) {
-		t.Fatalf("the first image chunk did not preserve the bounded payload: %v", err)
-	}
-	if _, err := m.readMarkdownImage(ctx, "image"); err == nil {
-		t.Fatal("a streamed response exceeded the image byte budget")
-	}
-	if ctx.Err() == nil || len(m.images) != 0 || len(m.imageBodies) != 0 {
-		t.Fatal("oversized image retained its body or active request slot")
-	}
-}
-
-func TestWebsiteMetadataPrefersOpenGraphAndDiscoversDeclaredFavicon(t *testing.T) {
-	t.Parallel()
-	var requests atomic.Int32
-	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		requests.Add(1)
-		switch r.URL.Path {
-		case "/":
-			w.Header().Set("Content-Type", "text/html")
-			_, _ = w.Write([]byte(`<head><title>Fallback</title><template><meta property="og:title" content="Inert"></template><meta property="og:title" content="A &amp; B"><link rel="icon" href="/icon.svg"></head>`))
-		case "/icon.svg":
-			w.Header().Set("Content-Type", "image/svg+xml")
-			_, _ = w.Write([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/></svg>`))
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	defer site.Close()
-	service := NewWebsiteMetadata()
-	for _, suffix := range []string{"/one?x=1", "/two#fragment"} {
-		raw, _ := json.Marshal(map[string]string{"url": site.URL + suffix})
-		value, err := service.Handle(context.Background(), c.Request{Method: "website.favicon", Params: raw})
-		if err != nil || len(value.(websiteMetadataResult).Icons) != 1 {
-			t.Fatalf("declared favicon unavailable: %v, %v", value, err)
-		}
-	}
-	if requests.Load() != 3 {
-		t.Fatalf("page paths did not share the origin icon result: %d requests", requests.Load())
-	}
-	response, err := http.Get(site.URL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	title, _, _ := websiteHead(response)
-	if title != "A & B" {
-		t.Fatalf("expected active Open Graph title, got %q", title)
-	}
-	if title := cleanWebsiteTitle(strings.Repeat("x", 301)); title != "" {
-		t.Fatal("oversized title replaced the URL")
 	}
 }

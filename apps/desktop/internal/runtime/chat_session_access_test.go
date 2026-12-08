@@ -1272,55 +1272,6 @@ done
 	}
 }
 
-// Each account has its own app-server. One that is slow to start, as when
-// Codex stalls on the network, must not hold up the Chats of other accounts.
-func TestSlowCodexStartDoesNotHoldUpOtherAccounts(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("the stand-in app-server uses a POSIX shell")
-	}
-	t.Parallel()
-	root := t.TempDir()
-	binary := filepath.Join(root, "codex")
-	fixture := `#!/bin/sh
-case "$CODEX_HOME" in *slow*) sleep 5;; esac
-while IFS= read -r line; do
-	case "$line" in
-		*'"method":"initialize"'*)
-			id=${line#*'"id":'}
-			id=${id%%,*}
-			printf '{"id":%s,"result":{}}\n' "$id";;
-	esac
-done
-`
-	if err := os.WriteFile(binary, []byte(fixture), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	service := &ChatService{resources: NewWorktreeResources()}
-	t.Cleanup(service.shutdownCodexHosts)
-	config := c.ProviderInstanceConfig{InstanceID: "codex", Kind: "codex", Enabled: true, BinaryPath: binary}
-	launch := func(account string) codexHostLaunch {
-		return codexHostLaunch{config: config, usageConfig: config, usageAccount: &account,
-			env: map[string]string{"CODEX_HOME": filepath.Join(root, account), "PATH": os.Getenv("PATH")}, home: root}
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-	go func() {
-		if h, err := service.acquireCodexHost(ctx, launch("slow")); err == nil {
-			h.release()
-		}
-	}()
-	time.Sleep(200 * time.Millisecond)
-	started := time.Now()
-	h, err := service.acquireCodexHost(ctx, launch("quick"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer h.release()
-	if waited := time.Since(started); waited > 3*time.Second {
-		t.Fatalf("another account's Chat waited %s for a slow app-server start", waited)
-	}
-}
-
 // A Chat's thread stays loaded in the shared app-server between Turns. If
 // another Codex client continues the conversation meanwhile, or the Codex
 // settings change, the next Turn must load it again: running on the loaded

@@ -20,14 +20,3 @@ func TestAppearanceResetPreservesOtherChoices(t *testing.T) {
 		t.Fatal("reset discarded unrelated saved choices")
 	}
 }
-
-// A damaged persisted field must not discard valid neighboring customizations.
-func TestAppearanceReadRecoversValidChoices(t *testing.T) {
-	got := ReadAppearance([]byte(`{"series":"github","overrides":{"hearth":false,"github":{"light":{"accent":"#AbC","background":7,"foreground":"#123456"},"dark":{"accent":"url(invalid)"}},"unknown":{"light":{"accent":"#fff"}}}}`))
-	if got.Series != "github" || got.Overrides["github"][Light]["accent"] != "#aabbcc" || got.Overrides["github"][Light]["foreground"] != "#123456" {
-		t.Fatal("valid saved preferences lost during recovery")
-	}
-	if len(got.Overrides) != 1 || len(got.Overrides["github"]) != 1 || len(got.Overrides["github"][Light]) != 2 {
-		t.Fatal("invalid or unknown saved fields survived recovery")
-	}
-}

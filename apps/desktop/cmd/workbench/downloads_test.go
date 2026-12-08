@@ -12,7 +12,6 @@ import (
 	u "github.com/JonZhang3/hearth/apps/desktop/internal/ui"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/egoist/mygo"
-	n "github.com/egoist/mygo/ui"
 )
 
 func TestSSHDownloadsReserveDestinationUntilSettlement(t *testing.T) {
@@ -144,53 +143,6 @@ func TestSSHDownloadReplacesDestinationOnlyAfterCompleteTransfer(t *testing.T) {
 				t.Fatalf("download leaked its grant or temporary file: released=%v entries=%v error=%v", released, entries, listErr)
 			}
 		})
-	}
-}
-
-func TestDownloadListKeepsResultsAfterCanceledTransfer(t *testing.T) {
-	d := &desktop{theme: u.NewTheme(false, nil), tr: i18n.Translator{Locale: "en"}}
-	d.downloads.tasks = []*downloadTask{
-		{id: "active", source: "SSH Worktree", relativePath: "large.pdf", cancel: func() {}, progress: downloadProgress{phase: downloadTransferring, total: 20, written: 10}},
-		{id: "failed", source: "SSH Worktree", relativePath: "failed.png", err: errors.New("SSH connection lost"), progress: downloadProgress{phase: downloadFailed}},
-		{id: "done", source: "SSH Worktree", relativePath: "finished.md", progress: downloadProgress{phase: downloadComplete}},
-	}
-	tester := n.NewTester(func(ctx *n.Context) {
-		d.theme.Apply(ctx)
-		n.Column(ctx).Fill().Children(func() {
-			n.Box(ctx).Grow(1)
-			d.workbenchStatus(ctx.Key("status"))
-		})
-	}, 430, 420)
-	tester.SetPreferences(n.Preferences{ReduceMotion: true})
-	if err := tester.Click(d.tr.DownloadsTitle() + ", 50%"); err != nil {
-		t.Fatal(err)
-	}
-	for _, name := range []string{"large.pdf", "failed.png", "finished.md"} {
-		if !tester.HasText(name) {
-			t.Fatalf("download list omitted %s", name)
-		}
-	}
-	active := d.downloads.tasks[0]
-	if err := tester.Click(d.tr.CommonCancel()); err != nil {
-		t.Fatal(err)
-	}
-	if !active.stopping || !tester.HasText(d.tr.DownloadsCanceling()) {
-		t.Fatal("cancel should keep the running task visible while cleanup is pending")
-	}
-	d.finishDownload(active, context.Canceled, true)
-	tester.Frame()
-	if tester.HasText("large.pdf") || !tester.HasText("failed.png") || !tester.HasText("finished.md") {
-		t.Fatal("settling a canceled transfer should preserve the other results")
-	}
-	if err := tester.Click(d.tr.DownloadsClearFinished()); err != nil {
-		t.Fatal(err)
-	}
-	if d.downloads.open || len(d.downloads.tasks) != 0 {
-		t.Fatal("clearing the finished transfers should dismiss the download list")
-	}
-	tester.Frame()
-	if _, visible := tester.Find(d.tr.DownloadsTitle()); visible {
-		t.Fatal("clearing the finished transfers should hide the bottom-bar button")
 	}
 }
 

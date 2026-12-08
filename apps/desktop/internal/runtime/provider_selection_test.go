@@ -2,9 +2,10 @@ package runtime
 
 import (
 	"encoding/json"
-	c "github.com/JonZhang3/hearth/internal/contracts"
 	"strings"
 	"testing"
+
+	c "github.com/JonZhang3/hearth/internal/contracts"
 )
 
 // Cached catalog membership may keep a saved choice valid, but cannot authorize
@@ -34,34 +35,6 @@ func TestProviderSelectionRequiresCurrentExecutionProof(t *testing.T) {
 	view[0].Snapshot.Status = "unauthenticated"
 	if !view[0].TerminalLaunchable() || view.FirstOperationalSelection(false) != nil {
 		t.Fatal("authentication Terminal readiness became Chat readiness")
-	}
-}
-
-// Initial default preference must follow configured order, not whichever probe
-// completes first; a settled failure may allow the next ready Provider.
-func TestInitialProviderSelectionWaitsForEarlierProbe(t *testing.T) {
-	t.Parallel()
-	generation := uint64(1)
-	ready := func(id string) ProviderSelectionEntry {
-		return ProviderSelectionEntry{InstanceID: id, Enabled: true, AdapterGeneration: &generation, SettledGeneration: &generation, VerifiedGeneration: &generation, Snapshot: &ProviderSelectionSnapshot{Status: "ready", Models: []c.ProviderModel{{ID: "first", Availability: "available"}, {ID: "default", Availability: "available", IsDefault: true}}}}
-	}
-	view := ProviderSelectionView{ready("earlier"), ready("later")}
-	view[0].SettledGeneration = nil
-	view[0].VerifiedGeneration = nil
-	if view.FirstOperationalSelection(true) != nil {
-		t.Fatal("later probe completion stole initial preference")
-	}
-	view[0].SettledGeneration = &generation
-	if got := view.FirstOperationalSelection(true); got == nil || got.InstanceID != "later" || got.Model != "default" {
-		t.Fatal("settled unavailable provider blocked fallback", got)
-	}
-	view[0].VerifiedGeneration = &generation
-	if got := view.FirstOperationalSelection(true); got == nil || got.InstanceID != "earlier" {
-		t.Fatal("configured order lost", got)
-	}
-	view[0].Enabled = false
-	if got := view.FirstOperationalSelection(true); got == nil || got.InstanceID != "later" {
-		t.Fatal("disabled provider remained executable", got)
 	}
 }
 

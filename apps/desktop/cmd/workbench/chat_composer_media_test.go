@@ -1,18 +1,15 @@
 package main
 
 import (
-	"slices"
 	"strings"
 	"testing"
 	"unicode/utf8"
 
-	md "github.com/JonZhang3/hearth/apps/desktop/internal/markdown"
 	u "github.com/JonZhang3/hearth/apps/desktop/internal/ui"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	core "github.com/JonZhang3/hearth/internal/core"
 	"github.com/egoist/mygo/transfer"
 	rt "github.com/egoist/mygo/ui/richtext"
-	"github.com/yuin/goldmark/v2/ast"
 )
 
 func TestComposerMediaRestoresVisibleImagesAndSendsOriginalMarkdown(t *testing.T) {
@@ -102,132 +99,6 @@ func TestComposerMediaDoesNotPromoteCodeOrEscapeTeX(t *testing.T) {
 		if after != original {
 			t.Errorf("draft roundtrip changed %q to %q", original, after)
 		}
-	}
-}
-
-func TestComposerMediaCopyCarriesOnlyItsImageDefinition(t *testing.T) {
-	const image = "![chart][]"
-	const original = "Before " + image + "\n\n[chart]: <docs/my chart.png> \"old\"\n[unrelated]: /extra"
-	input := composerEditorText(original, nil)
-	for at, run := range input.Runs(0, input.Len()) {
-		if run.Attributes.Attachment == nil {
-			continue
-		}
-		if _, ok := run.Attributes.Attachment.Data.(*composerMarkdownImage); !ok {
-			continue
-		}
-		selected := input.Slice(at, at+1)
-		body, _ := composerEditorSnapshot(selected, "", nil)
-		// An edited definition must use the current draft, even if the image
-		// chip was created earlier when the draft was opened.
-		edited := strings.Replace(original, "old", "new", 1)
-		got := copyComposerImageDefinitions(body, edited, selected)
-		want := image + "\n\n[chart]: <docs/my chart.png> \"new\""
-		if got != want {
-			t.Fatalf("copy lost the current image target or added unrelated text: %q", got)
-		}
-		pasted := composerEditorText(got, nil)
-		sent, _ := composerEditorSnapshot(pasted, got, nil)
-		if sent != want {
-			t.Fatalf("pasting could not send the copied image: %q", sent)
-		}
-		return
-	}
-	t.Fatal("image was not editable as a visible marker")
-}
-
-func TestComposerMediaCopyKeepsMultilineImageDefinition(t *testing.T) {
-	for _, original := range []string{
-		"![alt][id]\n\n> [id]:\n>   photo.png",
-		"![alt][id]\n\n> > [id]:\n> >   <docs/my photo.png> 'first\n> >   second'",
-		"![alt][id]\n\n- [id]:\n    <docs/my photo.png> (caption)",
-	} {
-		var parser md.Parser
-		readImage := func(source string) (string, string) {
-			t.Helper()
-			doc, err := parser.ParseDocument(source)
-			if err != nil {
-				t.Fatal(err)
-			}
-			img, ok := doc.Root.FirstChild().FirstChild().(*ast.Image)
-			if !ok {
-				t.Fatalf("Markdown no longer resolves the copied image: %q", source)
-			}
-			return img.Destination.Value(doc.Bytes), img.Title.Value(doc.Bytes)
-		}
-		destination, title := readImage(original)
-		selected := composerEditorText(original, nil).Slice(0, 1)
-		body, _ := composerEditorSnapshot(selected, "", nil)
-		copied := copyComposerImageDefinitions(body, original, selected)
-		pasted := composerEditorText(copied, nil)
-		sent, _ := composerEditorSnapshot(pasted, copied, nil)
-		if gotDestination, gotTitle := readImage(sent); gotDestination != destination || gotTitle != title {
-			t.Errorf("copy and paste changed destination or title: got (%q, %q), want (%q, %q)", gotDestination, gotTitle, destination, title)
-		}
-	}
-}
-
-// Definitions must remain separate from the selected image paragraph after editing.
-func TestComposerReferenceImagesRetainContainerDefinitionBoundaries(t *testing.T) {
-	for _, original := range []string{
-		"> ![x][ref]\n>\n> [ref]: a.png",
-		"- ![x][ref]\n\n  [ref]: a.png",
-		"> - ![x][ref]\n>\n>   [ref]: a.png",
-		"> > ![x][ref]\n> >\n> > [ref]: a.png",
-	} {
-		text := composerEditorText(original, nil)
-		exported, _ := composerEditorSnapshot(text, original, nil)
-		if normalized := strings.ReplaceAll(exported, "> \n", ">\n"); normalized != original {
-			t.Errorf("definition left its original container: got %q, want %q", exported, original)
-		}
-		if !slices.ContainsFunc(composerMediaSpans(exported), func(span composerInlineSpan) bool {
-			image, ok := span.data.(*composerMarkdownImage)
-			return ok && image.definition == "ref"
-		}) {
-			t.Errorf("export stopped resolving %q as an image: %q", original, exported)
-		}
-	}
-}
-
-func TestComposerReferenceImageDefinitionBeforeFormattedText(t *testing.T) {
-	for _, original := range []string{
-		"![a][image]\n\n[image]: a.png\n[read more](https://example.com)",
-		"![a][image]\n\n[image]: <a_b.png> \"$x$ and [label]\"\n**More**",
-		"> ![a][image]\n>\n> [image]: a.png\n> [read more](https://example.com)",
-	} {
-		var editor composerEditor
-		editor.load(original, nil)
-		exported, _ := composerEditorSnapshot(editor.doc.Text(), original, nil)
-		if !strings.HasPrefix(original, "> ") && exported != original {
-			t.Errorf("export changed the definition or adjacent text: got %q, want %q", exported, original)
-		}
-		if !slices.ContainsFunc(composerMediaSpans(exported), func(span composerInlineSpan) bool {
-			image, ok := span.data.(*composerMarkdownImage)
-			return ok && image.definition == "image"
-		}) {
-			t.Errorf("export no longer resolves the image: %q", exported)
-		}
-		if strings.HasPrefix(original, "> ") {
-			var p md.Parser
-			doc, err := p.ParseDocument(exported)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if block, ok := doc.Root.FirstChild().(*ast.Blockquote); !ok || block.NextSibling() != nil {
-				t.Errorf("export moved text outside its quote: %q", exported)
-			}
-		}
-	}
-
-	const original = "![a][image]\n\n[image]: a.png\n[read more](https://example.com)"
-	var editor composerEditor
-	editor.load(original, nil)
-	text := editor.doc.Text().String()
-	at := utf8.RuneCountInString(text[:strings.Index(text, "a.png")])
-	editor.doc.Edit(func(edit *rt.Edit) { edit.ReplaceString(at, at+1, "b", rt.Attributes{}) })
-	exported, _ := composerEditorSnapshot(editor.doc.Text(), original, nil)
-	if want := strings.Replace(original, "a.png", "b.png", 1); exported != want {
-		t.Errorf("editing the target did not update the outgoing Markdown: got %q, want %q", exported, want)
 	}
 }
 

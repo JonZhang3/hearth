@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"errors"
-	"github.com/JonZhang3/hearth/apps/desktop/internal/shortcuts"
 	"io"
 	"path"
 	"regexp"
@@ -12,6 +11,8 @@ import (
 	"strings"
 	"time"
 	"unicode"
+
+	"github.com/JonZhang3/hearth/apps/desktop/internal/shortcuts"
 
 	"github.com/JonZhang3/hearth/apps/desktop/internal/i18n"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/icons"
@@ -288,14 +289,6 @@ func (d *desktop) terminalWorktreeAvailable() bool {
 
 func (d *desktop) createTerminal() {
 	d.createTerminalAt(c.TerminalCwd{Kind: "worktree"})
-}
-
-func (d *desktop) createProviderTerminal(instance, title string) {
-	d.createProviderTerminalInGroup(instance, title, "")
-}
-
-func (d *desktop) createProviderTerminalInGroup(instance, title, group string) {
-	d.createTerminalInGroup(&instance, title, c.TerminalCwd{Kind: "worktree"}, group)
 }
 
 func (d *desktop) createTerminalAt(cwd c.TerminalCwd) {

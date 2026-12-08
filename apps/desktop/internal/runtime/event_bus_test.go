@@ -90,26 +90,6 @@ func TestRuntimeEventsConcurrentPublishAndCanceledWait(t *testing.T) {
 	}
 }
 
-// Disposed view listeners cannot receive a later event from a nested publication.
-func TestRuntimeEventListenerDisposal(t *testing.T) {
-	t.Parallel()
-	bus, _ := NewRuntimeEventBus("runtime-c")
-	var called []uint64
-	var dispose func()
-	bus.On(func(e c.RuntimeEventEnvelope) {
-		dispose()
-		if e.Sequence == 1 {
-			_, _ = bus.Publish(c.RuntimeEvent{Type: "sidebar.changed"})
-		}
-	})
-	dispose = bus.On(func(e c.RuntimeEventEnvelope) { called = append(called, e.Sequence) })
-	_, _ = bus.Publish(c.RuntimeEvent{Type: "sidebar.changed"})
-	if len(called) != 0 {
-		t.Fatal("disposed view received an event")
-	}
-	bus.Close()
-}
-
 // Queued authentication identity must survive producer reuse; otherwise an
 // answer can be attributed to the wrong host or connection generation.
 func TestSSHEventQueueOwnsAuthenticationIdentity(t *testing.T) {

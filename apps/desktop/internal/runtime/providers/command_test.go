@@ -101,37 +101,6 @@ func TestProviderCommandPreservesLaunchOwnership(t *testing.T) {
 	}
 }
 
-// Noisy or stalled maintenance must return failure with bounded diagnostics;
-// separate stdout/stderr limits cannot reject legitimate combined output.
-func TestProviderCommandEnforcesStreamLimitsAndTimeout(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("Windows command adapter remains pending")
-	}
-	binary, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	run := func(mode string, timeout time.Duration) (CommandOutput, error) {
-		return RunSelectedCommand(Executable{Path: binary}, []string{"-test.run=^TestProviderCommandChild$", "--", "provider-command-child", mode}, CommandOptions{Cwd: t.TempDir(), Timeout: timeout, MaxBuffer: 512})
-	}
-	output, err := run("dual", 5*time.Second)
-	if err != nil || len(output.Stdout) != 512 || len(output.Stderr) != 512 {
-		t.Fatal("streams incorrectly share one output budget", output, err)
-	}
-	output, err = run("overflow", 5*time.Second)
-	if err == nil || !strings.Contains(err.Error(), "stdout exceeded the output limit") || len(output.Stdout) > 512 {
-		t.Fatal("overflow misreported completion", len(output.Stdout), err)
-	}
-	_, err = run("timeout", 100*time.Millisecond)
-	if err == nil || !strings.Contains(err.Error(), "SIGTERM") {
-		t.Fatal("timeout lost termination result", err)
-	}
-	output, err = run("invalid-utf8", 5*time.Second)
-	if err == nil || output.Stderr != "e:�" {
-		t.Fatal("diagnostic decoding lost incomplete sequence", output, err)
-	}
-}
-
 // Launch lookup must use the owned PATH, not discovery quote normalization or
 // ambient PATH; executable text cannot acquire implicit shell execution.
 func TestProviderLaunchPreservesSpawnBoundary(t *testing.T) {

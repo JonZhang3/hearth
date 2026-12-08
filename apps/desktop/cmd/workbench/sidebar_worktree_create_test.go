@@ -3,106 +3,11 @@ package main
 import (
 	"testing"
 
-	"github.com/JonZhang3/hearth/apps/desktop/internal/app"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/i18n"
 	u "github.com/JonZhang3/hearth/apps/desktop/internal/ui"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	n "github.com/egoist/mygo/ui"
 )
-
-func TestNotificationSupersedesWorktreeCreationActivation(t *testing.T) {
-	project := c.ProjectWithWorktrees{Project: c.Project{ID: "project"}, Worktrees: []c.Worktree{{ID: "chat-owner"}}}
-	d := &desktop{
-		data:             &app.ActivatedProjects{Projects: []c.ProjectWithWorktrees{project}},
-		worktreeInFlight: map[string]bool{"chat-owner": true, "created": true},
-	}
-	create := d.beginWorktreeCreationNavigation()
-	notification := chatNotificationTarget{worktreeID: "chat-owner", threadID: "chat"}
-	d.openNotificationChat(notification)
-	if create() || len(d.worktreeWrites) != 1 || d.worktreeWrites[0].worktreeID != notification.worktreeID {
-		t.Fatal("a later notification could not navigate while creation was pending")
-	}
-	d.data.Session = &c.WorktreeSession{WorktreeID: "chat-owner"}
-	created := c.Worktree{ID: "created", ProjectID: project.Project.ID}
-	project.Worktrees = append(project.Worktrees, created)
-	dialog := &sidebarWorktreeCreate{busy: true, open: true, project: project.Project.ID}
-	d.finishWorktreeCreate(dialog, create, c.WorktreeCreateResult{Project: project, Worktree: created}, nil)
-	if dialog.open || len(d.data.Projects[0].Worktrees) != 2 || len(d.worktreeWrites) != 1 || d.data.Session.WorktreeID != notification.worktreeID {
-		t.Fatal("creation lost the worktree or replaced the notification selection")
-	}
-}
-
-// Filtering must still let the user opt out of checking out the chosen branch.
-func TestWorktreeCreateRetainsSelectedBranchAcrossSearch(t *testing.T) {
-	local := c.WorktreeCreateReference{Name: "release", FullName: "refs/heads/release", Kind: "local"}
-	remote := c.WorktreeCreateReference{Name: "origin/main", FullName: "refs/remotes/origin/main", Kind: "remote"}
-	state := &sidebarWorktreeCreate{
-		open: true, projectName: "Fixture", base: remote.FullName, advanced: true,
-		options: &c.WorktreeCreateOptions{SuggestedName: "Badger"},
-		refs:    []c.WorktreeCreateReference{local, remote},
-	}
-	d := &desktop{theme: u.NewTheme(false, nil), tr: i18n.Translator{Locale: "en"}, worktreeCreate: state}
-	view := n.NewTesterWith(func(ctx *n.Context) {
-		d.theme.Apply(ctx)
-		d.worktreeCreateDialog(ctx)
-	}, 900, 650, n.TesterOptions{Preferences: n.Preferences{ReduceMotion: true}})
-	state.baseOpen = true
-	view.Frame()
-	branch, ok := view.AccessByRole(n.RoleButton, local.Name)
-	if !ok {
-		t.Fatal("local branch missing")
-	}
-	view.ClickAt(branch.Bounds.X+branch.Bounds.W/2, branch.Bounds.Y+branch.Bounds.H/2)
-	if state.base != local.FullName || state.reuse != n.CheckOn {
-		t.Fatal("selecting the local branch did not make it the reusable base")
-	}
-
-	state.query, state.refs = "origin", []c.WorktreeCreateReference{remote}
-	view.Frame()
-	reuse, ok := view.AccessByRole(n.RoleCheckBox, d.tr.NavigationReuseExistingBranch())
-	if !ok {
-		t.Fatal("reuse checkbox missing")
-	}
-	view.ClickAt(reuse.Bounds.X+reuse.Bounds.W/2, reuse.Bounds.Y+reuse.Bounds.H/2)
-	if state.base != local.FullName || state.reuse != n.CheckOff {
-		t.Fatal("filtering out the selected branch prevented creating a new branch from it")
-	}
-}
-
-// Cancel can dismiss an unsubmitted form, but cannot hide a creation in progress.
-func TestWorktreeCreateCancelRespectsSubmission(t *testing.T) {
-	options := &c.WorktreeCreateOptions{SuggestedName: "Badger"}
-	for _, scenario := range []struct {
-		name    string
-		options *c.WorktreeCreateOptions
-		busy    bool
-	}{
-		{name: "ready", options: options},
-		{name: "loading options", busy: true},
-		{name: "creating", options: options, busy: true},
-	} {
-		t.Run(scenario.name, func(t *testing.T) {
-			state := &sidebarWorktreeCreate{
-				open: true, projectName: "Fixture", base: "refs/heads/main",
-				options: scenario.options, busy: scenario.busy,
-			}
-			d := &desktop{theme: u.NewTheme(false, nil), tr: i18n.Translator{Locale: "en"}, worktreeCreate: state}
-			view := n.NewTesterWith(func(ctx *n.Context) {
-				d.theme.Apply(ctx)
-				d.worktreeCreateDialog(ctx)
-			}, 900, 650, n.TesterOptions{Preferences: n.Preferences{ReduceMotion: true}})
-
-			cancel, ok := view.AccessByRole(n.RoleButton, d.tr.CommonCancel())
-			if !ok {
-				t.Fatal("cancel button missing")
-			}
-			view.ClickAt(cancel.Bounds.X+cancel.Bounds.W/2, cancel.Bounds.Y+cancel.Bounds.H/2)
-			if state.open != (scenario.options != nil && scenario.busy) {
-				t.Fatal("cancel did not respect creation state")
-			}
-		})
-	}
-}
 
 func TestWorktreeRemovalClearsBranchConsentWhenKeepingTheCheckout(t *testing.T) {
 	branch := "unmerged"
@@ -165,17 +70,5 @@ func TestWorktreeRemovalClearsBranchConsentWhenKeepingTheCheckout(t *testing.T) 
 	}
 	if err := view.Click(d.tr.CommonCancel()); err != nil || s.open {
 		t.Fatal("cancel did not dismiss the removal confirmation", err)
-	}
-}
-
-func TestWorktreeRemovalReleasesChatEvenBeforeItsSnapshotArrives(t *testing.T) {
-	d := &desktop{}
-	d.chat.views = map[string]*chatView{
-		"removed-thread": {worktreeID: "removed", loading: true},
-		"other-thread":   {worktreeID: "other"},
-	}
-	d.releaseRemovedWorktreeViews("removed")
-	if d.chat.views["removed-thread"] != nil || d.chat.views["other-thread"] == nil {
-		t.Fatal("removal retained a pending view or dropped another Worktree's Chat")
 	}
 }

@@ -1,12 +1,13 @@
 package main
 
 import (
+	"regexp"
+	"strings"
+
 	"github.com/JonZhang3/hearth/apps/desktop/internal/icons"
 	u "github.com/JonZhang3/hearth/apps/desktop/internal/ui"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	n "github.com/egoist/mygo/ui"
-	"regexp"
-	"strings"
 )
 
 type worktreeTitleState struct {
@@ -17,10 +18,6 @@ type worktreeTitleState struct {
 }
 
 var titleParts = regexp.MustCompile(`(<project\s*/>|<worktree\s*/>)`)
-
-func (d *desktop) worktreeTitleSelecting(ctx *n.Context, onSelect func(string)) {
-	d.worktreeTitlePicker(ctx, &d.title, onSelect, false, "")
-}
 
 func (d *desktop) worktreeTitlePicker(ctx *n.Context, s *worktreeTitleState, onSelect func(string), disabled bool, disabledReason string) {
 	var project *c.ProjectWithWorktrees

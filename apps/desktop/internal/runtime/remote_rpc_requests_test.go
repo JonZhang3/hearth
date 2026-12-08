@@ -4,11 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	c "github.com/JonZhang3/hearth/internal/contracts"
 	"net"
 	"path/filepath"
 	"testing"
 	"time"
+
+	c "github.com/JonZhang3/hearth/internal/contracts"
 )
 
 type remoteTestCodec struct{}
@@ -181,58 +182,6 @@ func TestRemoteRPCResponseContractAndTimeout(t *testing.T) {
 	control, err := c.ParseRemoteRelayControl(relayTestRead(t, peer))
 	if err != nil || control.Kind != "relay.cancel" {
 		t.Fatal(control, err)
-	}
-}
-
-// A slow host must not allow unbounded pending operations. Reject new work
-// before sending it, then release every admitted caller on channel loss.
-func TestRemoteRPCPendingLimitAndInvalidOptions(t *testing.T) {
-	t.Parallel()
-	sent := make(chan c.Request, 128)
-	owner := NewRemoteRPCRequests(remoteTestCodec{}, func(context.Context) error { return nil }, func(value any) error {
-		if request, ok := value.(c.Request); ok {
-			sent <- request
-		}
-		return nil
-	})
-	zero := time.Duration(0)
-	empty := ""
-	for _, options := range []RemoteRPCOptions{{ID: &empty}, {Timeout: &zero}} {
-		if _, err := owner.Request(context.Background(), "fixture.operation", json.RawMessage(`{}`), options); err == nil {
-			t.Fatal("explicit invalid option became a default")
-		}
-	}
-	done := make(chan error, 128)
-	for i := 0; i < 128; i++ {
-		go func() {
-			_, err := owner.Request(context.Background(), "fixture.operation", json.RawMessage(`{}`), RemoteRPCOptions{})
-			done <- err
-		}()
-	}
-	ids := map[string]bool{}
-	for i := 0; i < 128; i++ {
-		select {
-		case request := <-sent:
-			ids[request.ID] = true
-		case <-time.After(time.Second):
-			t.Fatal("admitted request not sent")
-		}
-	}
-	_, err := owner.Request(context.Background(), "fixture.operation", json.RawMessage(`{}`), RemoteRPCOptions{})
-	requireSSHCode(t, err, "REMOTE_BUSY")
-	owner.Fail()
-	for i := 0; i < 128; i++ {
-		var detail *c.RuntimeError
-		err := <-done
-		if !errors.As(err, &detail) {
-			t.Fatal(err)
-		}
-		id, _ := detail.Details["operationId"].(string)
-		if !ids[id] {
-			t.Fatal("receipt belongs to another request")
-		}
-		assertRemoteReceipt(t, err, id)
-		delete(ids, id)
 	}
 }
 

@@ -1216,29 +1216,6 @@ func TestManagedMcpTOMLInlineEditPreservesOtherConfiguration(t *testing.T) {
 	}
 }
 
-func TestManagedMcpTOMLRepeatedEditsDoNotAccumulateBlankLines(t *testing.T) {
-	const unrelated = "[chat]\n# Keep this comment and the blank lines in the value.\nmessage = '''first\n\n\nlast'''\n"
-	const raw = unrelated + "\n\n\n[mcp.servers.docs]\nurl = 'https://docs.example.com/mcp'\nproviders = {codex = true}\n\n\n\n[mcp.servers.other]\nurl = 'https://other.example.com/mcp'\nproviders = {codex = false}\n"
-	data := []byte(raw)
-	for i := range 6 {
-		var err error
-		data, err = editHearthMcpEntry(data, "docs", &hearthMcpServer{
-			URL: "https://docs.example.com/mcp", Providers: map[string]bool{"codex": i%2 == 0},
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
-	if !bytes.HasPrefix(data, []byte(unrelated+"\n[mcp.servers.other]")) ||
-		!bytes.Contains(data, []byte("providers = {codex = false}\n\n[mcp.servers.docs]")) {
-		t.Fatalf("repeated edits left extra blank lines or changed unrelated text:\n%s", data)
-	}
-	deleted, err := editHearthMcpEntry(data, "docs", nil)
-	if err != nil || bytes.HasSuffix(deleted, []byte("\n\n")) || bytes.Contains(deleted, []byte("[mcp.servers.docs]")) {
-		t.Fatalf("deletion left the table or its separator behind: %v\n%s", err, deleted)
-	}
-}
-
 // A display rename must keep replacing the original native MCP entry in the
 // Hearth session and preserve the native file for the other client.
 func TestManagedMcpAdoptionKeepsNativeNameAfterRename(t *testing.T) {

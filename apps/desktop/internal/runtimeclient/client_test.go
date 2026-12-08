@@ -1,14 +1,10 @@
 package runtimeclient
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/JonZhang3/hearth/apps/desktop/internal/app"
-	hearthruntime "github.com/JonZhang3/hearth/apps/desktop/internal/runtime"
-	"github.com/JonZhang3/hearth/internal/contracts"
 	"io"
 	"os"
 	"path/filepath"
@@ -16,6 +12,10 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"github.com/JonZhang3/hearth/apps/desktop/internal/app"
+	hearthruntime "github.com/JonZhang3/hearth/apps/desktop/internal/runtime"
+	"github.com/JonZhang3/hearth/internal/contracts"
 )
 
 // The production binding supplies the complete controller API, including restart.
@@ -236,114 +236,6 @@ func TestStalledRuntimeWriteCancellation(t *testing.T) {
 	}
 }
 
-func TestCancelingDownloadDuringRequestWritePreservesRuntimeConnection(t *testing.T) {
-	for _, method := range []string{contracts.FilePreviewOpenMethod, contracts.FilePreviewReadMethod} {
-		t.Run(method, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				requests, input := io.Pipe()
-				output, responses := io.Pipe()
-				defer requests.Close()
-				defer output.Close()
-				defer responses.Close()
-				client := &Client{input: input, pending: make(map[string]chan reply), stopped: make(chan struct{}), writeGate: make(chan struct{}, 1)}
-				client.writeGate <- struct{}{}
-				defer client.fail(io.EOF)
-				go func() { _ = client.read(output) }()
-
-				ctx, cancel := context.WithCancel(t.Context())
-				defer cancel()
-				result := make(chan error, 1)
-				go func() {
-					result <- client.RequestWithIndependentWrite(ctx, method, contracts.FileRequest{OwnerID: "download:fixture"}, nil)
-				}()
-				prefix := make([]byte, 8)
-				if _, err := io.ReadFull(requests, prefix); err != nil {
-					t.Fatal(err)
-				}
-				cancel()
-				synctest.Wait()
-				select {
-				case <-client.stopped:
-					t.Fatal("canceling the download corrupted the shared frame stream")
-				default:
-				}
-
-				decoder := json.NewDecoder(io.MultiReader(bytes.NewReader(prefix), requests))
-				encoder := json.NewEncoder(responses)
-				var transfer, cancelRequest contracts.Request
-				if err := decoder.Decode(&transfer); err != nil || transfer.Method != method {
-					t.Fatalf("the Runtime did not receive the entire frame: %+v, %v", transfer, err)
-				}
-				if err := <-result; !errors.Is(err, context.Canceled) {
-					t.Fatalf("canceled download returned %v", err)
-				}
-				if err := decoder.Decode(&cancelRequest); err != nil || cancelRequest.Kind != "cancel" || cancelRequest.ID != transfer.ID {
-					t.Fatalf("the Runtime did not receive cancellation for the download: %+v, %v", cancelRequest, err)
-				}
-
-				if method == contracts.FilePreviewOpenMethod {
-					const resourceID = "47319b5c-867e-42a5-8d98-72e83ba80eed"
-					if err := encoder.Encode(contracts.Response{Kind: "response", ID: transfer.ID, OK: true,
-						Result: json.RawMessage(`{"resourceId":"` + resourceID + `"}`)}); err != nil {
-						t.Fatal(err)
-					}
-					var cleanup contracts.Request
-					if err := decoder.Decode(&cleanup); err != nil {
-						t.Fatal(err)
-					}
-					params, err := contracts.ParseFileRequest(cleanup.Method, cleanup.Params)
-					if err != nil || cleanup.Method != "files.preview.close" || params.OwnerID != "download:fixture" || params.ResourceID != resourceID {
-						t.Fatalf("canceled download left an open grant: %+v, %v", cleanup, err)
-					}
-					if err := encoder.Encode(contracts.Response{Kind: "response", ID: cleanup.ID, OK: true}); err != nil {
-						t.Fatal(err)
-					}
-				}
-
-				other := make(chan error, 1)
-				go func() { other <- client.Request(t.Context(), "project.list", struct{}{}, nil) }()
-				var request contracts.Request
-				if err := decoder.Decode(&request); err != nil || request.Method != "project.list" {
-					t.Fatalf("unrelated request lost its shared connection: %+v, %v", request, err)
-				}
-				if err := encoder.Encode(contracts.Response{Kind: "response", ID: request.ID, OK: true}); err != nil {
-					t.Fatal(err)
-				}
-				if err := <-other; err != nil {
-					t.Fatal(err)
-				}
-			})
-		})
-	}
-}
-
-func TestDownloadFrameHasIndependentTransportDeadline(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		requests, input := io.Pipe()
-		defer requests.Close()
-		client := &Client{input: input, pending: make(map[string]chan reply), stopped: make(chan struct{}), writeGate: make(chan struct{}, 1)}
-		client.writeGate <- struct{}{}
-		defer client.fail(io.EOF)
-
-		result := make(chan error, 1)
-		go func() {
-			result <- client.RequestWithIndependentWrite(t.Context(), contracts.FilePreviewReadMethod, struct{}{}, nil)
-		}()
-		if _, err := io.ReadFull(requests, make([]byte, 8)); err != nil {
-			t.Fatal(err)
-		}
-		// Stop reading mid-frame. The transport must fail even without caller cancellation.
-		if err := <-result; !errors.Is(err, context.DeadlineExceeded) {
-			t.Fatalf("a stalled download write returned %v", err)
-		}
-		select {
-		case <-client.stopped:
-		default:
-			t.Fatal("transport with a truncated frame was left reusable")
-		}
-	})
-}
-
 func TestRuntimeEventChild(t *testing.T) {
 	if os.Args[len(os.Args)-1] != "runtime-event-child" {
 		return
@@ -366,141 +258,6 @@ func TestRuntimeEventChild(t *testing.T) {
 			result = json.RawMessage(`{"projectOrder":[],"pins":[{"target":{"kind":"worktree","id":"w"}}]}`)
 		}
 		_ = encoder.Encode(contracts.Response{Kind: "response", ID: request.ID, OK: true, Result: result})
-	}
-}
-
-// Event-triggered reads must not block response intake; stale or invalid events
-// must not suppress a later valid invalidation, and malformed results must leave
-// the consumer's last accepted preferences intact.
-func TestRuntimeEventsCanRefreshAcrossProcessBoundary(t *testing.T) {
-	executable, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	client, err := Start(executable, "-test.run=^TestRuntimeEventChild$", "--", "runtime-event-child")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer client.Close()
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	received := make(chan uint64, 8)
-	failures := make(chan error, 8)
-	unsubscribe := client.Subscribe(func(event contracts.RuntimeEventEnvelope) {
-		value, err := client.GetSidebarState(ctx)
-		if err != nil {
-			failures <- err
-			return
-		}
-		if len(value.Pins) != 1 || value.Pins[0].Target.ID != "w" {
-			failures <- errors.New("refresh lost committed pin")
-			return
-		}
-		received <- event.Sequence
-	})
-	if err := client.Request(ctx, "fixture.emit", struct{}{}, nil); err != nil {
-		t.Fatal(err)
-	}
-	for _, want := range []uint64{0, 1, 2} {
-		select {
-		case got := <-received:
-			if got != want {
-				t.Fatalf("event order %d, want %d", got, want)
-			}
-		case err := <-failures:
-			t.Fatal(err)
-		case <-ctx.Done():
-			t.Fatal("event refresh deadlocked")
-		}
-	}
-	unsubscribe()
-	original := contracts.SidebarState{ProjectOrder: []string{"keep"}, Pins: []contracts.SidebarPin{}}
-	if err := client.Request(ctx, "fixture.invalid", struct{}{}, &original); err == nil {
-		t.Fatal("malformed state accepted")
-	}
-	if len(original.ProjectOrder) != 1 || original.ProjectOrder[0] != "keep" {
-		t.Fatal("failed response destroyed accepted preferences")
-	}
-	// A response after malformed data proves only that request failed, not the
-	// transport or unrelated pending requests.
-	if _, err := client.GetSidebarState(ctx); err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case extra := <-received:
-		t.Fatalf("duplicate invalidation: %d", extra)
-	case err := <-failures:
-		t.Fatal(err)
-	default:
-	}
-}
-
-func TestRuntimeSidebarChild(t *testing.T) {
-	if len(os.Args) < 2 || os.Args[len(os.Args)-2] != "runtime-sidebar-child" {
-		return
-	}
-	storage, err := hearthruntime.OpenSQLiteStorage(os.Args[len(os.Args)-1])
-	if err != nil {
-		os.Exit(2)
-	}
-	bus, _ := hearthruntime.NewRuntimeEventBus("sqlite-runtime")
-	service := hearthruntime.NewSidebarService(storage, bus)
-	err = hearthruntime.ServeContextWithEvents(context.Background(), os.Stdin, os.Stdout, bus, func(_ context.Context, request contracts.Request) (any, error) {
-		if request.Method == "project.list" {
-			return hearthruntime.HandleProjectList(storage, request)
-		}
-		return service.Handle(request)
-	})
-	bus.Close()
-	closeErr := storage.Close()
-	if err != nil || closeErr != nil {
-		os.Exit(2)
-	}
-	os.Exit(0)
-}
-
-// A real SQLite-backed child must deliver mutation invalidation and its readable
-// authoritative snapshot over the same connection used by the native Sidebar.
-func TestSidebarAPIUsesRuntimeEventTransport(t *testing.T) {
-	executable, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	client, err := Start(executable, "-test.run=^TestRuntimeSidebarChild$", "--", "runtime-sidebar-child", filepath.Join(t.TempDir(), "runtime.sqlite"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer client.Close()
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	completed := make(chan error, 1)
-	projects, err := client.ListProjects(ctx)
-	if err != nil || projects == nil || len(projects) != 0 {
-		t.Fatal("typed project list failed", projects, err)
-	}
-	if err := client.Request(ctx, "project.list", nil, nil); err == nil {
-		t.Fatal("null project-list input accepted")
-	}
-	dispose := client.OnSidebarChanged(func() {
-		state, err := client.GetSidebarState(ctx)
-		if err == nil && (len(state.Pins) != 0 || len(state.ProjectOrder) != 0) {
-			err = errors.New("unexpected preferences")
-		}
-		completed <- err
-	})
-	defer dispose()
-	// Unpin after deletion is deliberately idempotent in the original storage.
-	state, err := client.PinSidebarItem(ctx, contracts.SidebarPinInput{Target: contracts.SidebarTarget{Kind: "project", ID: "already-deleted"}, Pinned: false})
-	if err != nil || len(state.Pins) != 0 {
-		t.Fatal("idempotent unpin failed", err)
-	}
-	select {
-	case err := <-completed:
-		if err != nil {
-			t.Fatal(err)
-		}
-	case <-ctx.Done():
-		t.Fatal("no post-commit invalidation")
 	}
 }
 

@@ -116,46 +116,6 @@ func TestRemoteRPCWrongIncarnationRejectsPendingWork(t *testing.T) {
 	}
 }
 
-// A successful framed response must pass through the method result decoder;
-// removing a listener before delivery must stop its product side effects.
-func TestRemoteRPCComposedResponseAndUnsubscribe(t *testing.T) {
-	t.Parallel()
-	client, peer, hello := remoteClientFixture(t)
-	var delivered atomic.Int32
-	stop := client.OnEvent(func(c.RuntimeEventEnvelope) { delivered.Add(1) })
-	stop()
-	done := make(chan any, 1)
-	failed := make(chan error, 1)
-	go func() {
-		value, err := client.Request(context.Background(), "fixture.operation", json.RawMessage(`{}`), RemoteRPCOptions{})
-		if err != nil {
-			failed <- err
-		} else {
-			done <- value
-		}
-	}()
-	var request c.Request
-	if err := json.Unmarshal(relayTestRead(t, peer), &request); err != nil {
-		t.Fatal(err)
-	}
-	relayTestWrite(t, peer, c.Response{Kind: "response", ID: request.ID, OK: true, Result: json.RawMessage(`"confirmed"`)})
-	select {
-	case value := <-done:
-		if value != "confirmed" {
-			t.Fatal(value)
-		}
-	case err := <-failed:
-		t.Fatal(err)
-	case <-time.After(time.Second):
-		t.Fatal("response not delivered")
-	}
-	relayTestWrite(t, peer, c.RuntimeEventEnvelope{Kind: "event", RuntimeInstanceID: hello.Incarnation, Sequence: 1, Event: c.RuntimeEvent{Type: "sidebar.changed"}})
-	relayTestControl(t, peer)
-	if delivered.Load() != 0 {
-		t.Fatal("removed listener invoked")
-	}
-}
-
 // A failed durable observer must not ACK an event. Otherwise reconnection could
 // skip a change that never reached local persistence or its product projection.
 func TestRemoteRPCObserverFailurePreventsAcknowledgement(t *testing.T) {

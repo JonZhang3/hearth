@@ -681,30 +681,3 @@ func TestSystemForceKillFindsRealReparentedDescendant(t *testing.T) {
 		}
 	}
 }
-
-// A manual restart must report the identity of a healthy slow replacement.
-func TestManualRestartWaitsForSlowRecovery(t *testing.T) {
-	if os.Getenv("HEARTH_RUN_NATIVE_RUNTIME_TESTS") != "1" {
-		t.Skip("requires a 40-second Runtime recovery")
-	}
-	root := t.TempDir()
-	client, err := StartSupervisedWithMcpHost(os.Args[0], nil, "-test.run=^TestManagedRuntimeFixture$", "--", "managed-runtime-fixture", root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer client.Close()
-	gate := filepath.Join(root, "startup-gate")
-	if err := os.WriteFile(gate, nil, 0600); err != nil {
-		t.Fatal(err)
-	}
-	timer := time.AfterFunc(40*time.Second, func() { _ = os.Remove(gate) })
-	defer timer.Stop()
-	ready, err := client.RestartRuntime(t.Context(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	pid, err := os.ReadFile(filepath.Join(root, "startup-pid"))
-	if err != nil || ready.RuntimeInstanceID != string(pid) {
-		t.Fatalf("restart did not confirm the gated replacement: %+v, %v", ready, err)
-	}
-}

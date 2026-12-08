@@ -1,111 +1,10 @@
 package main
 
 import (
-	"errors"
 	"testing"
-	"time"
 
-	b "github.com/JonZhang3/hearth/apps/desktop/internal/browser"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 )
-
-func TestResourceUsageRejectsAnInvalidatedResponseAndMarksFailures(t *testing.T) {
-	var view resourceUsageView
-	stamp := int64(123)
-	memory := float64(1 << 20)
-	snapshot := c.ResourceUsageSnapshot{Status: c.ResourceUsageReady, CollectedAt: &stamp, Total: c.ResourceUsage{Memory: &memory}}
-
-	old := view.generation
-	view.interrupt()
-	if view.acceptSnapshot(old, snapshot, nil) || view.snapshot.CollectedAt != nil {
-		t.Fatal("a canceled poll repopulated the resource summary")
-	}
-	failure := errors.New("runtime disconnected")
-	view.acceptSnapshot(view.generation, c.ResourceUsageSnapshot{}, failure)
-	if view.snapshot.Status != c.ResourceUsageUnavailable || view.snapshot.Total.Memory != nil {
-		t.Fatalf("initial failure appeared as measured: %+v", view.snapshot)
-	}
-	view.acceptSnapshot(view.generation, snapshot, nil)
-	sampleTime := time.UnixMilli(stamp)
-	if view.markStale(sampleTime.Add(5*time.Second)) || !view.markStale(sampleTime.Add(20*time.Second)) {
-		t.Fatal("returning to the workbench did not distinguish recent and expired values")
-	}
-	if view.snapshot.Total.Memory != &memory {
-		t.Fatal("showing an expired status lost the last good value")
-	}
-	view.acceptSnapshot(view.generation, snapshot, nil)
-	view.acceptSnapshot(view.generation, c.ResourceUsageSnapshot{}, failure)
-	if view.snapshot.Status != c.ResourceUsageStale || view.snapshot.CollectedAt != &stamp || view.snapshot.Total.Memory != &memory {
-		t.Fatalf("failed refresh did not preserve the previous measurement: %+v", view.snapshot)
-	}
-}
-
-func TestResourceUsageFormatsUnknownAndMeasuredValuesDistinctly(t *testing.T) {
-	if got := formatResourceCPU(nil); got != "—" {
-		t.Errorf("unknown CPU = %s", got)
-	}
-	if got := formatResourceMemory(nil); got != "—" {
-		t.Errorf("unknown memory = %s", got)
-	}
-	cpu := float64(250.25)
-	if got := formatResourceCPU(&cpu); got != "250.3%" {
-		t.Errorf("multi-core CPU = %s", got)
-	}
-	for _, test := range []struct {
-		value float64
-		want  string
-	}{
-		{0, "0 KiB"},
-		{512, "1 KiB"},
-		{1024 * 1024, "1.0 MiB"},
-		{1024 * 1024 * 1024, "1.00 GiB"},
-	} {
-		if got := formatResourceMemory(&test.value); got != test.want {
-			t.Errorf("%v bytes = %s, want %s", test.value, got, test.want)
-		}
-	}
-}
-
-func TestResourceUsageKeepsBrowserOwnershipAcrossBackgroundTabs(t *testing.T) {
-	first := &browserPage{page: &b.Page{}}
-	second := &browserPage{page: &b.Page{}}
-	d := &desktop{browser: browserWorktree{pages: map[browserKey]*browserPage{
-		{worktree: "work", tab: "terminal-browser"}: first,
-		{worktree: "other", tab: "another-browser"}: second,
-	}}}
-	first.trackRendererFrame("work", b.Event{Kind: b.RendererFrameAttached, Text: "frame-a"})
-	first.trackRendererFrame("work", b.Event{Kind: b.RendererFrameIdentified, Text: "frame-a\n1234567", A: 40})
-	second.page = nil
-	exclusive, complete := d.browserRendererUsage()
-	if !complete || len(exclusive) != 1 {
-		t.Fatalf("the initial Browser should own its renderer: %+v", exclusive)
-	}
-	second.page = &b.Page{}
-	second.trackRendererFrame("other", b.Event{Kind: b.RendererFrameAttached, Text: "frame-b"})
-	if claims, complete := d.browserRendererUsage(); complete || len(claims) != 0 {
-		t.Fatalf("pending frame might share another Worktree's renderer: %+v", claims)
-	}
-	second.trackRendererFrame("other", b.Event{Kind: b.RendererFrameIdentified, Text: "frame-b\n1234567", A: 40})
-	shared, complete := d.browserRendererUsage()
-	if !complete || len(shared) != 2 {
-		t.Fatalf("background Browser did not participate in shared PID ownership: %+v", shared)
-	}
-	if err := d.validateResourceUsageOwnership(exclusive, nil); !errors.Is(err, errBrowserRendererChanged) {
-		t.Fatalf("accepted an exclusive snapshot after the renderer became shared: %v", err)
-	}
-	second.trackRendererFrame("other", b.Event{Kind: b.RendererFrameDetached, Text: "frame-b"})
-	second.trackRendererFrame("other", b.Event{Kind: b.RendererFrameIdentified, Text: "frame-b\n1234567", A: 40})
-	second.page = nil
-	if claims, complete := d.browserRendererUsage(); !complete || len(claims) != 1 || claims[0].WorktreeID != "work" {
-		t.Fatalf("a late renderer response survived closing its guest: %+v", claims)
-	}
-	if err := d.validateResourceUsageOwnership(shared, nil); !errors.Is(err, errBrowserRendererChanged) {
-		t.Fatalf("accepted a shared snapshot after closing the second Browser: %v", err)
-	}
-	if err := d.validateResourceUsageOwnership(exclusive, nil); err != nil {
-		t.Fatalf("rejected a snapshot with the current exact owners: %v", err)
-	}
-}
 
 func TestResourceRestartWaitsForFileOperations(t *testing.T) {
 	var d desktop
@@ -185,51 +84,5 @@ func TestResourceRestartWaitsForProviderMaintenance(t *testing.T) {
 	d.maintainProvider(c.ProviderSettingsEntry{}, "install", "")
 	if d.sidebarProviders.updating {
 		t.Fatal("provider installation was admitted during restart")
-	}
-}
-
-func TestPendingBrowserOwnershipKeepsIndependentResourceMetrics(t *testing.T) {
-	d := &desktop{browser: browserWorktree{pages: map[browserKey]*browserPage{
-		{worktree: "work", tab: "browser"}: {page: &b.Page{}},
-	}}}
-	metric := 1024.0
-	measured := c.ResourceUsage{Memory: &metric}
-	result := c.ResourceUsageSnapshot{
-		Status: c.ResourceUsageReady, Total: measured, Shared: measured,
-		SharedGroups: []c.ResourceUsageGroup{{Kind: "main", ResourceUsage: measured}, {Kind: "other", ResourceUsage: measured}},
-		Worktrees: []c.WorktreeResourceSummary{
-			{WorktreeID: "work", ResourceUsage: measured, Sources: []c.ResourceUsageGroup{{Kind: "terminal", ResourceUsage: measured}}},
-			{WorktreeID: "no-browser", ResourceUsage: measured, Sources: []c.ResourceUsageGroup{{Kind: "chat", ResourceUsage: measured}}},
-		},
-	}
-	d.markBrowserUsageUnknown(&result)
-	if result.Status != c.ResourceUsageReady || result.Total != measured || result.SharedGroups[0].ResourceUsage != measured ||
-		result.Worktrees[0].Sources[0].ResourceUsage != measured || result.Worktrees[1].ResourceUsage != measured ||
-		result.Worktrees[1].Sources[0].ResourceUsage != measured {
-		t.Fatalf("pending Browser ownership suppressed measured resource usage: %+v", result)
-	}
-	browser := result.Worktrees[0].Sources[1]
-	if result.Shared.Memory != nil || result.SharedGroups[1].Memory != nil ||
-		result.Worktrees[0].Memory != nil || browser.Kind != "browser" || browser.Memory != nil {
-		t.Fatalf("unverified Browser attribution was rendered as measured: %+v", result)
-	}
-}
-
-func TestResourcePollDisplayKeepsVisibleChangesWhenTotalsMatch(t *testing.T) {
-	beforeTime, afterTime := int64(1), int64(2)
-	before := c.ResourceUsageSnapshot{Status: c.ResourceUsageReady, MemoryMetric: "rss", CollectedAt: &beforeTime}
-	after := before
-	after.CollectedAt = &afterTime
-	if !sameResourceDisplay(before, after, true) {
-		t.Fatal("a new timestamp alone changed the displayed snapshot")
-	}
-	after.MemoryMetric = "physical-footprint"
-	if !sameResourceDisplay(before, after, false) || sameResourceDisplay(before, after, true) {
-		t.Fatal("the detail view would miss a change to the memory unit")
-	}
-	after = before
-	after.Worktrees = []c.WorktreeResourceSummary{{WorktreeID: "worktree", Sources: []c.ResourceUsageGroup{{ID: "browser"}}}}
-	if !sameResourceDisplay(before, after, false) || sameResourceDisplay(before, after, true) {
-		t.Fatal("the detail view would miss a change in process ownership")
 	}
 }

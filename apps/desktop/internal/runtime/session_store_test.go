@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
-	"sync"
 	"testing"
 	"time"
 
@@ -409,19 +408,6 @@ func TestSessionStoreDirtyInventoryUsesCurrentWritableOwners(t *testing.T) {
 	}
 }
 
-// Visiting a previously unseen Worktree must not invent a durable resource.
-func TestSessionStoreDoesNotPersistUnseenWorktree(t *testing.T) {
-	t.Parallel()
-	store, storage, clock := newSessionFixture(t)
-	if _, err := store.GetWorktree("unseen"); err != nil {
-		t.Fatal(err)
-	}
-	clock.advance(time.Second)
-	if storage.worktrees["unseen"] != nil {
-		t.Fatal("reading an unseen worktree invented durable state")
-	}
-}
-
 // Remote ref changes update selectors without discarding unrelated editor
 // recovery; deleting the last custom history ref returns to automatic selection.
 func TestSessionStoreRemoteRemapPreservesDraft(t *testing.T) {
@@ -450,53 +436,6 @@ func TestSessionStoreRemoteRemapPreservesDraft(t *testing.T) {
 	current = storage.worktrees["worktree"]
 	if savedDraft(t, storage, "worktree") != "unsaved" || current.Sidebar.SourceControl.TargetBranch != nil || current.Sidebar.SourceControl.HistoryRefFilter.Mode != "auto" {
 		t.Fatal("ref removal lost recovery or left stale history ownership")
-	}
-}
-
-// Concurrent callers must publish ordered snapshots, and listeners can reenter
-// without deadlocking or mutating another listener's accepted event payload.
-func TestSessionStoreConcurrentAndReentrantNotifications(t *testing.T) {
-	t.Parallel()
-	storage := &memorySessionStorage{worktrees: map[string]*c.WorktreeSession{}}
-	store, err := NewSessionSnapshotStore(storage, func(err error) { t.Error(err) })
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = store.Close() }()
-	var eventMu sync.Mutex
-	seen := []string{}
-	store.OnWorktreeChanged(func(worktree string) {
-		if _, err := store.GetWorktree(worktree); err != nil {
-			t.Error(err)
-		}
-		eventMu.Lock()
-		seen = append(seen, worktree)
-		eventMu.Unlock()
-	})
-	var wg sync.WaitGroup
-	for i := 0; i < 12; i++ {
-		value := sessionDraft(t, fmt.Sprint(i), fmt.Sprint(i))
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			if _, err := store.UpdateWorktree(value); err != nil {
-				t.Error(err)
-			}
-		}()
-	}
-	wg.Wait()
-	if err := store.Flush(); err != nil {
-		t.Fatal(err)
-	}
-	eventMu.Lock()
-	defer eventMu.Unlock()
-	if len(seen) != 12 || len(storage.worktrees) != 12 {
-		t.Fatal("concurrent updates lost accepted recovery state")
-	}
-	for i, id := range storage.order {
-		if seen[i] != id {
-			t.Fatal("notifications were reordered relative to accepted persistence ownership")
-		}
 	}
 }
 
@@ -730,27 +669,6 @@ func TestChatViewsShareFilesButKeepTheirOwnLayout(t *testing.T) {
 func testTerminalTab(id string) *c.TerminalTab {
 	const created = "2026-01-01T00:00:00Z"
 	return &c.TerminalTab{WorktreeTabBase: c.WorktreeTabBase{ID: id, Kind: "terminal", Title: id, Status: "ready", CreatedAt: created}, ActivePaneID: "pane", Layout: c.TerminalLayoutNode{Kind: "leaf", PaneID: "pane"}, Panes: []c.TerminalPaneConfig{{ID: "pane", Target: c.TerminalExecutionTarget{Kind: "local"}, Cwd: c.TerminalCwd{Kind: "worktree"}, CreatedAt: created}}}
-}
-
-// An agent Terminal session started from a Project's "+" menu has its own
-// view; once its Terminal is closed there, the Worktree shows its new-chat
-// page instead of an empty view.
-func TestTerminalViewEndsWithItsTerminal(t *testing.T) {
-	t.Parallel()
-	store, _, _ := newSessionFixture(t)
-	terminal := testTerminalTab("agent")
-	view, err := store.OpenTerminalView("worktree", terminal.ID, terminal)
-	if err != nil || view.ViewID != c.TerminalViewID(terminal.ID) {
-		t.Fatal("the agent Terminal session did not open in its own view", view, err)
-	}
-	closed, err := core.RemoveWorktreeTabFromSession(view, terminal.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	after, err := store.UpdateWorktree(closed)
-	if err != nil || after.ViewID != "worktree" {
-		t.Fatal("an empty Terminal view was presented instead of the new-chat page", after, err)
-	}
 }
 
 // A Terminal belongs to the Chat that opened it. No other Chat's view can

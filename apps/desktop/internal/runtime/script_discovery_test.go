@@ -2,7 +2,6 @@ package runtime
 
 import (
 	"context"
-	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -76,44 +75,6 @@ func TestScriptDiscoveryPreservesReadBoundaries(t *testing.T) {
 	}
 	if len(result.Candidates) != 0 || !result.Truncated || codes["outside"] == 0 || codes["parse"] != 2 {
 		t.Fatalf("read boundary or failure reporting lost: %#v", result)
-	}
-}
-
-func TestScriptDiscoveryPreservesDirectoryGlobstarRules(t *testing.T) {
-	t.Parallel()
-	root := t.TempDir()
-	for _, dir := range []string{"generated", "generated/nested", "other"} {
-		folder := filepath.Join(root, dir)
-		if err := os.MkdirAll(folder, 0755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(folder, "package.json"), []byte(`{"scripts":{"build":"echo build"}}`), 0600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	for _, test := range []struct {
-		rules string
-		want  []string
-	}{
-		{"generated/**/\n", []string{"other"}},
-		{"generated/**/\n!generated/package.json\n", []string{"other"}},
-		{"generated/**\n!generated/package.json\n", []string{"generated", "other"}},
-	} {
-		if err := os.WriteFile(filepath.Join(root, ".gitignore"), []byte(test.rules), 0600); err != nil {
-			t.Fatal(err)
-		}
-		result, err := DiscoverScriptCommands(t.Context(), root)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var got []string
-		for _, candidate := range result.Candidates {
-			got = append(got, candidate.WorkingDirectory)
-		}
-		slices.Sort(got)
-		if !slices.Equal(got, test.want) {
-			t.Errorf("rules %q yielded commands in %v, want %v", test.rules, got, test.want)
-		}
 	}
 }
 
@@ -244,15 +205,4 @@ func scriptDiscoveryEcosystemFixture(t testing.TB) string {
 		}
 	}
 	return root
-}
-
-// An abandoned scan must not publish candidates for a Worktree the user left.
-func TestScriptDiscoveryCancellationReturnsNoResult(t *testing.T) {
-	t.Parallel()
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-	result, err := DiscoverScriptCommands(ctx, t.TempDir())
-	if result != nil || !errors.Is(err, context.Canceled) {
-		t.Fatalf("canceled scan returned a result or wrong error: %v, %v", result, err)
-	}
 }

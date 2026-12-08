@@ -40,14 +40,6 @@ type chatMarkdownContent struct {
 	timeline        []chatTimelineMarkdownRange
 }
 
-func (c *chatMarkdownContent) blocks(render func(chatMarkdownPart, ast.Node)) {
-	for _, part := range c.parts {
-		for block := part.first; block != nil && block != part.stop; block = block.NextSibling() {
-			render(part, block)
-		}
-	}
-}
-
 func parseChatMarkdownContent(parser *md.Parser, source string, prior *chatMarkdownContent, streaming bool) (*chatMarkdownContent, error) {
 	if prior != nil && prior.source == source {
 		return prior, nil

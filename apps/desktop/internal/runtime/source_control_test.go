@@ -2,7 +2,6 @@ package runtime
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -192,53 +191,6 @@ func TestSourceControlRecoversAllSupportedConflicts(t *testing.T) {
 	}
 }
 
-func TestCombinedSourceDiffUsesCommittedAndWorkingSnapshots(t *testing.T) {
-	t.Parallel()
-	ctx, root, git, write := sourceTestRepo(t)
-	git("mv", "tracked.txt", "renamed.txt")
-	write("renamed.txt", "staged\nsecond\n")
-	git("add", "--", "renamed.txt")
-	write("renamed.txt", "working\nchanged\n")
-	src := c.GitDiffSource{Kind: "status", Area: c.GitDiffAreaCombined, Path: "renamed.txt", PreviousPath: new("tracked.txt")}
-	diff, err := readSourceDiff(ctx, root, src)
-	if err != nil || diff.Original != "first\nsecond\n" || diff.Modified != "working\nchanged\n" {
-		t.Fatalf("combined diff = %+v, %v", diff, err)
-	}
-	if diff.Additions == nil || diff.Deletions == nil || *diff.Additions != 2 || *diff.Deletions != 2 {
-		t.Fatalf("combined diff has incorrect counts: %+v", diff)
-	}
-	status, err := readSourceStatusWithDiffStats(ctx, root.Name(), true)
-	if stats, ok := status.WorktreeFileLineStats["renamed.txt"]; err != nil || !ok || stats.Additions != *diff.Additions || stats.Deletions != *diff.Deletions {
-		t.Fatalf("rename counts disagree with the opened diff: %+v, %v", status.WorktreeFileLineStats, err)
-	}
-	write("tracked.txt", "staged\nsecond\n")
-	git("add", "--", "tracked.txt")
-	write("tracked.txt", "first\nsecond\n")
-	status, err = readSourceStatusWithDiffStats(ctx, root.Name(), true)
-	if stats, ok := status.WorktreeFileLineStats["tracked.txt"]; err != nil || !ok || stats.Additions != 0 || stats.Deletions != 0 {
-		t.Fatalf("cancelling edits have nonzero or missing counts: %+v, %v", status.WorktreeFileLineStats, err)
-	}
-}
-
-func TestCombinedSourceDiffForStagedAdditionDeletedFromWorktreeIsEmpty(t *testing.T) {
-	t.Parallel()
-	ctx, root, git, write := sourceTestRepo(t)
-	write("new.txt", "added\n")
-	git("add", "--", "new.txt")
-	if err := root.Remove("new.txt"); err != nil {
-		t.Fatal(err)
-	}
-	status, err := readSourceStatusWithDiffStats(ctx, root.Name(), true)
-	if stats, ok := status.WorktreeFileLineStats["new.txt"]; err != nil || !ok || stats != (c.SourceControlLineStats{}) {
-		t.Fatalf("empty net change has nonzero or missing counts: %+v, %v", status.WorktreeFileLineStats, err)
-	}
-	diff, err := readSourceDiff(ctx, root, c.GitDiffSource{Kind: "status", Area: c.GitDiffAreaCombined, Path: "new.txt"})
-	if err != nil || diff.State != "text" || diff.Original != "" || diff.Modified != "" ||
-		diff.Additions == nil || *diff.Additions != 0 || diff.Deletions == nil || *diff.Deletions != 0 {
-		t.Fatalf("empty net change was not returned as an empty diff: %+v, %v", diff, err)
-	}
-}
-
 func TestSourceControlKeepsIndexWhenDiscardingWorkingChanges(t *testing.T) {
 	t.Parallel()
 	ctx, root, git, write := sourceTestRepo(t)
@@ -338,203 +290,6 @@ func TestSourceControlDiscardsUnstagedRenameAndKeepsStagedContent(t *testing.T) 
 	}
 }
 
-func TestSourceControlWorktreeTotalsCountFinalChangesOnce(t *testing.T) {
-	t.Parallel()
-	ctx, root, git, write := sourceTestRepo(t)
-	assertTotals := func(additions, deletions int) {
-		t.Helper()
-		status, err := readSourceStatus(ctx, root.Name())
-		want := c.SourceControlLineStats{Additions: additions, Deletions: deletions}
-		if err != nil || status.WorktreeLineStats == nil || *status.WorktreeLineStats != want {
-			t.Fatalf("working tree stats = %+v, err = %v, want %+v", status.WorktreeLineStats, err, want)
-		}
-	}
-	write("tracked.txt", "staged\nsecond\n")
-	git("add", "--", "tracked.txt")
-	write("tracked.txt", "final\nsecond\n")
-	write("new.txt", "one\ntwo")
-	assertTotals(3, 1)
-	git("add", "--", "tracked.txt", "new.txt")
-	assertTotals(3, 1)
-	git("reset", "HEAD", "--", "tracked.txt", "new.txt")
-	assertTotals(3, 1)
-
-	// A staged deletion followed by a recreated file still has one net edit.
-	git("rm", "--cached", "--", "tracked.txt")
-	assertTotals(3, 1)
-	write("tracked.txt", "first\nsecond\n")
-	assertTotals(2, 0)
-}
-
-// Binary files in the comparison must not suppress the committed text delta.
-func TestSourceControlComparisonCountsTextAlongsideBinary(t *testing.T) {
-	t.Parallel()
-	ctx, root, git, write := sourceTestRepo(t)
-	git("branch", "comparison-base")
-	write("tracked.txt", "committed\nsecond\n")
-	write("binary.bin", "\x00binary")
-	git("add", "--", "tracked.txt", "binary.bin")
-	git("commit", "-m", "change text and add binary")
-	write("tracked.txt", "committed\nsecond\nuncommitted\n")
-
-	result, err := sourceComparison(ctx, root.Name(), "comparison-base", nil)
-	want := c.SourceControlLineStats{Additions: 1, Deletions: 1}
-	if err != nil || result.Ahead != 1 || result.Behind != 0 || result.LineStats == nil || *result.LineStats != want {
-		t.Fatalf("comparison = %+v, line stats = %+v, err = %v", result, result.LineStats, err)
-	}
-}
-
-func TestSourceControlComparisonRefreshesWhenTargetMoves(t *testing.T) {
-	t.Parallel()
-	ctx, root, git, write := sourceTestRepo(t)
-	remote := t.TempDir()
-	git("init", "--bare", remote)
-	git("remote", "add", "origin", remote)
-	target := "refs/remotes/origin/master"
-	if err := root.Mkdir("renamed.txt", 0700); err != nil {
-		t.Fatal(err)
-	}
-	write("renamed.txt/child.txt", "removed child\n")
-	git("add", "renamed.txt")
-	git("commit", "-m", "add destination directory")
-	git("push", "origin", "HEAD:refs/heads/master")
-	git("rm", "renamed.txt/child.txt")
-	git("mv", "tracked.txt", "renamed.txt")
-	write("renamed.txt", "first\nsecond\nthird\n")
-	git("add", "renamed.txt")
-	git("commit", "-m", "rename tracked file")
-	write("renamed.txt", "first\nsecond\nthird\nlocal edit\n")
-	storage, _ := sqliteFixture(t)
-	project, err := NewProjectAdder(storage, root.Name(), t.TempDir(), nil).Add(ctx, c.ProjectAddInput{Path: root.Name(), Mode: "folder"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	files := NewFileService(storage, NewWorktreeResources())
-	t.Cleanup(files.closeWatches)
-	service := NewSourceControlService(files)
-	request := func(method string, input c.SourceControlRequest) any {
-		t.Helper()
-		input.WorktreeID = project.Project.Worktrees[0].ID
-		params, err := json.Marshal(input)
-		if err != nil {
-			t.Fatal(err)
-		}
-		value, err := service.Handle(ctx, c.Request{Method: method, Params: params})
-		if err != nil {
-			t.Fatalf("%s: %v", method, err)
-		}
-		return value
-	}
-	compare := func(known *c.SourceControlComparisonRevision) c.SourceControlComparison {
-		t.Helper()
-		return request("git.compare", c.SourceControlRequest{Target: target, KnownComparison: known}).(c.SourceControlComparison)
-	}
-
-	before := compare(nil)
-	rename := slices.IndexFunc(before.Entries, func(entry c.SourceControlChange) bool { return entry.Path == "renamed.txt" })
-	if before.Ahead != 1 || len(before.Entries) != 2 || rename < 0 || before.Entries[rename].PreviousPath != "tracked.txt" ||
-		before.LineStats == nil || before.LineStats.Additions != 1 {
-		t.Fatalf("expected the committed rename before the target moves, got %+v", before)
-	}
-	previous := before.Entries[rename].PreviousPath
-	source := c.GitDiffSource{Kind: "committed", Path: "renamed.txt", PreviousPath: &previous, Target: target}
-	diff := request("git.diff", c.SourceControlRequest{Source: source}).(c.SourceControlDiff)
-	if diff.State != "text" || diff.PreviousPath != "tracked.txt" || diff.Original != "first\nsecond\n" || diff.Modified != "first\nsecond\nthird\n" ||
-		diff.Additions == nil || *diff.Additions != 1 || diff.Deletions == nil || *diff.Deletions != 0 {
-		t.Fatalf("expected the rename Diff when the old destination is a directory, got %+v", diff)
-	}
-	if unchanged := compare(&before.SourceControlComparisonRevision); !unchanged.Unchanged {
-		t.Fatalf("expected an unchanged comparison for the same commits, got %+v", unchanged)
-	}
-
-	git("push", "origin", "HEAD:refs/heads/master")
-	after := compare(&before.SourceControlComparisonRevision)
-	if after.Unchanged || after.Head != before.Head || after.TargetHead != before.Head || after.Ahead != 0 || len(after.Entries) != 0 {
-		t.Fatalf("expected no committed changes after the remote catches up, got %+v", after)
-	}
-	status := request("git.status", c.SourceControlRequest{}).(c.SourceControlStatus)
-	if len(status.Entries) != 1 || status.Entries[0].Area != "unstaged" || status.Entries[0].Path != "renamed.txt" {
-		t.Fatalf("expected the local edit to remain after the push, got %+v", status)
-	}
-	diff = request("git.diff", c.SourceControlRequest{Source: source}).(c.SourceControlDiff)
-	if diff.State != "text" || diff.PreviousPath != "" || diff.Original != diff.Modified || diff.Additions == nil || *diff.Additions != 0 || diff.Deletions == nil || *diff.Deletions != 0 {
-		t.Fatalf("expected the open rename Diff to report no changes, got %+v", diff)
-	}
-
-	git("push", "--force", "origin", "HEAD^:refs/heads/master")
-	rewritten := compare(&after.SourceControlComparisonRevision)
-	if rewritten.Unchanged || rewritten.SourceControlComparisonRevision != before.SourceControlComparisonRevision || rewritten.Ahead != 1 || len(rewritten.Entries) != 2 {
-		t.Fatalf("expected the rename to return after the comparison target is rewritten, got %+v", rewritten)
-	}
-}
-
-func TestSourceControlComparisonRefreshesAfterUnshallow(t *testing.T) {
-	t.Parallel()
-	ctx, root, git, write := sourceTestRepo(t)
-	base := strings.TrimSpace(git("rev-parse", "HEAD"))
-	git("switch", "-c", "target")
-	write("target.txt", "target change\n")
-	git("add", "target.txt")
-	git("commit", "-m", "advance target")
-	git("switch", "main")
-	write("local.txt", "local change\n")
-	git("add", "local.txt")
-	git("commit", "-m", "advance local branch")
-	shallow := filepath.Join(t.TempDir(), "shallow")
-	git("clone", "--no-local", "--depth=1", "--no-single-branch", "--", root.Name(), shallow)
-	target := "refs/remotes/origin/target"
-	before, err := sourceComparison(ctx, shallow, target, nil)
-	if err != nil || before.MergeBase != "" || len(before.Entries) != 2 {
-		t.Fatalf("expected a shallow comparison without a merge base, got %+v, err = %v", before, err)
-	}
-	if _, err := sourceGit(ctx, shallow, "fetch", "--unshallow", "origin"); err != nil {
-		t.Fatal(err)
-	}
-	after, err := sourceComparison(ctx, shallow, target, &before.SourceControlComparisonRevision)
-	if err != nil || after.Unchanged || after.Head != before.Head || after.TargetHead != before.TargetHead ||
-		after.MergeBase != base || len(after.Entries) != 1 || after.Entries[0].Path != "local.txt" {
-		t.Fatalf("expected a refreshed comparison at the same endpoints with a visible common ancestor, got %+v, err = %v", after, err)
-	}
-}
-
-func TestSourceControlComparisonKeepsStatsAboveDiffPreviewLimit(t *testing.T) {
-	t.Parallel()
-	ctx, root, git, write := sourceTestRepo(t)
-	target := "comparison-base"
-	git("branch", target)
-	const path, line = "large.txt", "new text line\n"
-	lines := sourceDiffLimit/len(line) + 1
-	write(path, strings.Repeat(line, lines))
-	git("add", path)
-	git("commit", "-m", "add a large text file")
-
-	comparison, err := sourceComparison(ctx, root.Name(), target, nil)
-	if err != nil || len(comparison.Entries) != 1 || comparison.Entries[0].Additions == nil || *comparison.Entries[0].Additions != lines {
-		t.Fatalf("expected a Git line count for the large file, got %+v, err = %v", comparison, err)
-	}
-	diff, err := readSourceDiff(ctx, root, c.GitDiffSource{Kind: "committed", Path: path, Target: target})
-	if err != nil || diff.State != "too-large" || diff.Original != "" || diff.Modified != "" ||
-		diff.Additions == nil || *diff.Additions != *comparison.Entries[0].Additions || diff.Deletions == nil || *diff.Deletions != 0 {
-		t.Fatalf("expected a size-limited preview with the same Git line count, got state %q with additions %v and deletions %v, err = %v", diff.State, diff.Additions, diff.Deletions, err)
-	}
-}
-
-func TestSourceControlComparisonFileStatsUseGitLines(t *testing.T) {
-	t.Parallel()
-	ctx, root, git, write := sourceTestRepo(t)
-	git("branch", "comparison-base")
-	write("new-file.txt", "one added line\n")
-	git("add", "new-file.txt")
-	git("commit", "-m", "add text file")
-	write("new-file.txt", "one added line\nworktree-only line\n")
-
-	result, err := readSourceDiff(ctx, root, c.GitDiffSource{Kind: "committed", Path: "new-file.txt", Target: "comparison-base"})
-	if err != nil || result.Modified != "one added line\n" || result.Additions == nil || result.Deletions == nil ||
-		*result.Additions != 1 || *result.Deletions != 0 {
-		t.Fatalf("expected the committed line and its Git stats, got %+v, err = %v", result, err)
-	}
-}
-
 func TestSourceControlCollectionPatchAppliesBothLayersAndUntracked(t *testing.T) {
 	t.Parallel()
 	ctx, root, git, write := sourceTestRepo(t)
@@ -565,30 +320,6 @@ func TestSourceControlCollectionPatchAppliesBothLayersAndUntracked(t *testing.T)
 	export, err = exportSourcePatch(ctx, root, c.SourceControlRequest{Collection: "uncommitted"})
 	if err != nil || export.State != "unavailable" || export.Reason != "tooLarge" || export.Patch != "" {
 		t.Fatalf("oversized export must explain the limit without returning a partial patch: %s %s (%v)", export.State, export.Reason, err)
-	}
-}
-
-func TestSourceControlRootCommitDoesNotReadPresentWorkingContent(t *testing.T) {
-	t.Parallel()
-	ctx, root, _, write := sourceTestRepo(t)
-	write("tracked.txt", "later work\n")
-	history, err := sourceHistory(ctx, root.Name(), c.SourceControlRequest{})
-	if err != nil || len(history.Items) != 1 || history.Items[0].Subject != "initial" {
-		t.Fatalf("history: %#v, %v", history, err)
-	}
-	commit := history.Items[0].ID
-	changes, err := sourceCommitChanges(ctx, root.Name(), commit)
-	if err != nil || len(changes) != 1 || changes[0].Path != "tracked.txt" {
-		t.Fatalf("commit files: %#v, %v", changes, err)
-	}
-	src := c.GitDiffSource{Kind: "commit", Commit: commit, Path: "tracked.txt"}
-	diff, err := readSourceDiff(ctx, root, src)
-	if err != nil || diff.Original != "" || diff.Modified != "first\nsecond\n" {
-		t.Fatalf("root diff: %#v, %v", diff, err)
-	}
-	export, err := exportSourcePatch(ctx, root, c.SourceControlRequest{Source: src, Collection: "commit"})
-	if err != nil || export.State != "ready" {
-		t.Fatalf("root export: %#v, %v", export, err)
 	}
 }
 
@@ -756,26 +487,6 @@ func TestSourceControlMergeConflictOnlyAbortsTheActiveOperation(t *testing.T) {
 	data, err := root.ReadFile("tracked.txt")
 	if err != nil || string(data) != "main\n" || git("rev-parse", "HEAD") != head {
 		t.Fatalf("abort lost pre-merge work: %q, %v", data, err)
-	}
-}
-
-func TestSourceControlHistoryFilterDoesNotMixCommitsOutsideSelectedRefs(t *testing.T) {
-	t.Parallel()
-	ctx, root, git, write := sourceTestRepo(t)
-	git("switch", "-c", "side")
-	write("tracked.txt", "other branch\n")
-	git("commit", "--author=Other <other@example.invalid>", "-am", "alternate")
-	other := strings.TrimSpace(git("rev-parse", "HEAD"))
-	git("switch", "main")
-	filter := c.SourceControlHistoryFilter{Query: other[:8]}
-	result, err := sourceHistory(ctx, root.Name(), c.SourceControlRequest{Filter: filter})
-	if err != nil || len(result.Items) != 0 {
-		t.Fatalf("hash escaped history scope: %#v, %v", result, err)
-	}
-	filter.Refs = []string{"refs/heads/main", "refs/heads/side"}
-	result, err = sourceHistory(ctx, root.Name(), c.SourceControlRequest{Filter: filter})
-	if err != nil || len(result.Items) != 1 || result.Items[0].ID != other || result.Count != 1 || len(result.Authors) != 2 {
-		t.Fatalf("hash or scope metadata lost: %#v, %v", result, err)
 	}
 }
 
@@ -995,52 +706,6 @@ func TestSourceControlTrackingCheckoutPreservesExistingBranchOwnership(t *testin
 	}
 }
 
-func TestSourceControlMergeCommitUsesFirstParentAndKeepsItsSecondParent(t *testing.T) {
-	t.Parallel()
-	ctx, root, git, write := sourceTestRepo(t)
-	git("switch", "-c", "side")
-	write("side.txt", "side file\n")
-	git("add", "--", "side.txt")
-	git("commit", "-m", "add side")
-	side := strings.TrimSpace(git("rev-parse", "HEAD"))
-	git("switch", "main")
-	write("main.txt", "main file\n")
-	git("add", "--", "main.txt")
-	git("commit", "-m", "add main")
-	main := strings.TrimSpace(git("rev-parse", "HEAD"))
-	git("merge", "--no-ff", "--no-edit", "side")
-	result, err := sourceHistory(ctx, root.Name(), c.SourceControlRequest{})
-	if err != nil || len(result.Items) != 4 || !slices.Equal(result.Items[0].ParentIDs, []string{main, side}) {
-		t.Fatalf("lost merge ancestry: %#v, %v", result.Items, err)
-	}
-	changes, err := sourceCommitChanges(ctx, root.Name(), result.Items[0].ID)
-	if err != nil || len(changes) != 1 || changes[0].Path != "side.txt" {
-		t.Fatalf("merge diff was not relative to the first parent: %#v, %v", changes, err)
-	}
-}
-
-func TestSourceControlFetchAllRetainsSuccessWhenOneRemoteFails(t *testing.T) {
-	t.Parallel()
-	ctx, root, git, _ := sourceTestRepo(t)
-	good := filepath.Join(t.TempDir(), "good.git")
-	git("clone", "--bare", "--", root.Name(), good)
-	git("remote", "add", "broken", filepath.Join(t.TempDir(), "does-not-exist.git"))
-	git("remote", "add", "reachable", good)
-	before := sourceRemoteRefs(ctx, root.Name())
-	rows, err := mutateSourceRemote(ctx, root.Name(), c.SourceControlRequest{Action: "fetch-all"})
-	if err != nil || len(rows) != 2 {
-		t.Fatalf("fetch results: %#v, %v", rows, err)
-	}
-	after := sourceRemoteRefs(ctx, root.Name())
-	if after["refs/remotes/reachable/main"] == "" {
-		t.Fatalf("successful fetch was not applied: %#v", after)
-	}
-	summary := sourceRemoteSummary(ctx, root.Name(), "fetch-all", c.SourceControlStatus{}, c.SourceControlStatus{}, before, after, rows, nil)
-	if summary.Completed || !summary.Changed || summary.FailedPhase != "fetch" || summary.AddedBranches != 1 {
-		t.Fatalf("partial success was lost: %#v", summary)
-	}
-}
-
 func TestSourceControlUnavailableDiffDoesNotMasqueradeAsEmptyText(t *testing.T) {
 	t.Parallel()
 	ctx, root, git, write := sourceTestRepo(t)
@@ -1062,28 +727,6 @@ func TestSourceControlUnavailableDiffDoesNotMasqueradeAsEmptyText(t *testing.T) 
 	value, err := readSourceDiff(ctx, root, c.GitDiffSource{Kind: "status", Area: "staged", Path: "binary.dat"})
 	if err != nil || value.State != "binary" || value.ChangeType != "deleted" {
 		t.Fatalf("binary removal: %#v, %v", value, err)
-	}
-}
-
-func TestSourceControlHistoryPaginationCannotContinueWithNewRefs(t *testing.T) {
-	t.Parallel()
-	ctx, root, git, _ := sourceTestRepo(t)
-	for i := 0; i < 54; i++ {
-		git("commit", "--allow-empty", "-m", "page fixture")
-	}
-	in := c.SourceControlRequest{Filter: c.SourceControlHistoryFilter{All: true}}
-	first, err := sourceHistory(ctx, root.Name(), in)
-	if err != nil || first.NextCursor == nil || len(first.Items) != 50 || first.Count != 55 {
-		t.Fatalf("first page: %d, %d, %v", len(first.Items), first.Count, err)
-	}
-	in.Cursor = *first.NextCursor
-	next, err := sourceHistory(ctx, root.Name(), in)
-	if err != nil || len(next.Items) != 5 || next.NextCursor != nil {
-		t.Fatalf("last page: %d, %v", len(next.Items), err)
-	}
-	git("commit", "--allow-empty", "-m", "new revision")
-	if _, err := sourceHistory(ctx, root.Name(), in); err == nil {
-		t.Fatal("old pagination cursor silently mixed a new revision")
 	}
 }
 

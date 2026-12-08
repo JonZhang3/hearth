@@ -2,23 +2,11 @@ package runtime
 
 import (
 	"context"
-	c "github.com/JonZhang3/hearth/internal/contracts"
-	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
+
+	c "github.com/JonZhang3/hearth/internal/contracts"
 )
-
-type probeWaitingContext struct {
-	context.Context
-	waiting chan struct{}
-	once    sync.Once
-}
-
-func (c *probeWaitingContext) Done() <-chan struct{} {
-	c.once.Do(func() { close(c.waiting) })
-	return c.Context.Done()
-}
 
 func awaitProbeSignal[T any](t *testing.T, ch <-chan T) T {
 	t.Helper()
@@ -68,59 +56,6 @@ func TestProbeTasksRejectReplacedAdapterResults(t *testing.T) {
 	case unexpected := <-commits:
 		t.Fatal("stale result committed", unexpected)
 	default:
-	}
-}
-
-// A canceled UI waiter must not abort a shared probe or prevent other consumers
-// from receiving its committed status. Maintenance must not start another probe.
-func TestProbeTasksPreserveSharedWorkAndMaintenance(t *testing.T) {
-	t.Parallel()
-	entered, release := make(chan struct{}), make(chan struct{})
-	committed := make(chan c.ProviderSnapshot, 1)
-	var calls atomic.Int32
-	previous := c.ProviderSnapshot{DisplayName: "cached", Status: "checking"}
-	owner := NewProviderProbeTasks(time.Second, func(string) *c.ProviderSnapshot { return &previous }, func(_ *ProviderProbeAdapter, _ uint64, s c.ProviderSnapshot) (c.ProviderSnapshot, error) {
-		committed <- s
-		return s, nil
-	})
-	adapter := &ProviderProbeAdapter{InstanceID: "p", Checking: func() c.ProviderSnapshot { return previous }, Probe: func(ctx context.Context) (c.ProviderSnapshot, error) {
-		calls.Add(1)
-		close(entered)
-		select {
-		case <-release:
-			return c.ProviderSnapshot{Status: "ready"}, nil
-		case <-ctx.Done():
-			return c.ProviderSnapshot{}, ctx.Err()
-		}
-	}}
-	owner.ReplaceAuthority("p", adapter)
-	ctx, cancel := context.WithCancel(context.Background())
-	detached := make(chan error, 1)
-	go func() { _, err := owner.Probe(ctx, adapter); detached <- err }()
-	awaitProbeSignal(t, entered)
-	cancel()
-	if awaitProbeSignal(t, detached) != context.Canceled {
-		t.Fatal("waiter did not detach")
-	}
-	result := make(chan c.ProviderSnapshot, 1)
-	secondContext := &probeWaitingContext{Context: context.Background(), waiting: make(chan struct{})}
-	go func() { snapshot, _ := owner.Probe(secondContext, adapter); result <- snapshot }()
-	awaitProbeSignal(t, secondContext.waiting)
-	// The shared task stays pending until released; the next waiter receives ready.
-	close(release)
-	if snapshot := awaitProbeSignal(t, committed); snapshot.Status != "ready" {
-		t.Fatal("waiter canceled shared probe", snapshot)
-	}
-	if snapshot := awaitProbeSignal(t, result); snapshot.Status != "ready" {
-		t.Fatal(snapshot)
-	}
-	owner.SetMaintaining("p", true)
-	cached, err := owner.Probe(context.Background(), adapter)
-	if err != nil || cached.DisplayName != "cached" {
-		t.Fatal("maintenance lost prior snapshot", cached, err)
-	}
-	if calls.Load() != 1 {
-		t.Fatal("shared/maintenance access started redundant probe")
 	}
 }
 

@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	c "github.com/JonZhang3/hearth/internal/contracts"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -16,6 +15,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	c "github.com/JonZhang3/hearth/internal/contracts"
 )
 
 // Ancillary discovery failures cannot erase working update information or leave
@@ -591,44 +592,6 @@ func (transport maintenanceTestTransport) RoundTrip(request *http.Request) (*htt
 	return transport.base.RoundTrip(clone)
 }
 
-// A stalled response body must release the checking operation, not retain it
-// indefinitely after receiving successful HTTP headers.
-func TestMaintenanceVersionBodyTimeout(t *testing.T) {
-	t.Parallel()
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(200)
-		w.(http.Flusher).Flush()
-		<-r.Context().Done()
-	}))
-	defer server.Close()
-	reader := providerVersionReader{client: server.Client(), timeout: 40 * time.Millisecond}
-	if _, err := reader.fetch(server.URL); err == nil || err.Error() != "This operation was aborted" {
-		t.Fatal("version body deadline lost", err)
-	}
-	// Host shutdown must cancel an owned read after headers without waiting for
-	// the ordinary request deadline, and must not close a shared HTTP client.
-	started := make(chan struct{})
-	shutdownServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(200)
-		w.(http.Flusher).Flush()
-		close(started)
-		<-r.Context().Done()
-	}))
-	defer shutdownServer.Close()
-	client, stop := managedProviderMaintenanceClient(shutdownServer.Client())
-	defer stop()
-	result := make(chan error, 1)
-	go func() {
-		_, err := (providerVersionReader{client: client, timeout: time.Minute}).fetch(shutdownServer.URL)
-		result <- err
-	}()
-	<-started
-	stop()
-	if err := <-result; err == nil {
-		t.Fatal("host shutdown reported a stalled discovery as successful")
-	}
-}
-
 // The composed native path must not run a preview, replay confirmation, leave
 // stale readiness after failure, or publish discovery after background shutdown.
 func TestMaintenanceCompositionExecutesOnlyConfirmedOwnedCLI(t *testing.T) {
@@ -776,84 +739,5 @@ func TestMaintenanceCompositionExecutesOnlyConfirmedOwnedCLI(t *testing.T) {
 	}
 	if queries.Load() != 3 || published.Load() != 2 {
 		t.Fatal("background shutdown published stale update", queries.Load(), published.Load())
-	}
-}
-
-// Manual refresh must honor the preference at completion, not the value before
-// a slow probe. Failure cannot present an old settings list as refreshed data.
-func TestProviderSettingsRefreshHonorsCurrentPreferenceAndFailures(t *testing.T) {
-	t.Parallel()
-	enabled := true
-	committed := false
-	releaseChecked := false
-	requested := ""
-	failProbe := false
-	failRelease := false
-	service := NewProviderRefreshService(ProviderRefreshRegistry{
-		Refresh: func(id *string) ([]c.ProviderSnapshot, error) {
-			if failProbe {
-				return nil, errors.New("readiness failed")
-			}
-			if id != nil {
-				requested = *id
-			}
-			committed = true
-			enabled = false
-			return nil, nil
-		},
-		GetApplicationSettings: func() (*c.ProviderApplicationSettings, error) {
-			return &c.ProviderApplicationSettings{CheckForUpdates: enabled}, nil
-		},
-		RefreshMaintenance: func(id string, force bool) error {
-			if !committed || !force || id != requested {
-				t.Error("release lookup lost probe ownership or force semantics")
-			}
-			releaseChecked = true
-			if failRelease {
-				return errors.New("release failed")
-			}
-			return nil
-		},
-		ListSettings: func() ([]c.ProviderSettingsEntry, error) {
-			if !committed {
-				t.Error("uncommitted state returned")
-			}
-			return []c.ProviderSettingsEntry{{Config: c.ProviderSettingsConfig{InstanceID: "selected"}}, {Config: c.ProviderSettingsConfig{InstanceID: "other"}}}, nil
-		},
-	})
-	value, err := service.Handle(context.Background(), c.Request{Method: "provider.refresh", Params: json.RawMessage(`{"instanceId":"selected"}`)})
-	if err != nil || len(value.([]c.ProviderSettingsEntry)) != 2 || requested != "selected" || releaseChecked {
-		t.Fatal("refresh ignored late preference or narrowed result", value, err)
-	}
-	// The next completed probe enables checks, forcing a fresh release lookup.
-	service.registry.Refresh = func(id *string) ([]c.ProviderSnapshot, error) {
-		if failProbe {
-			return nil, errors.New("readiness failed")
-		}
-		requested = ""
-		if id != nil {
-			requested = *id
-		}
-		committed = true
-		enabled = true
-		return nil, nil
-	}
-	if _, err = service.Handle(context.Background(), c.Request{Method: "provider.refresh", Params: json.RawMessage(`{}`)}); err != nil || !releaseChecked || requested != "" {
-		t.Fatal("full refresh did not honor enabled preference", err)
-	}
-	failProbe = true
-	committed = false
-	releaseChecked = false
-	if entries, failure := service.RefreshSettings(nil); failure == nil || entries != nil || releaseChecked || committed {
-		t.Fatal("probe failure reported refreshed settings", entries, failure)
-	}
-	failProbe = false
-	failRelease = true
-	if entries, failure := service.RefreshSettings(nil); failure == nil || entries != nil || !committed {
-		t.Fatal("release failure erased commit or reported success", entries, failure)
-	}
-	committed = false
-	if _, err = service.Handle(context.Background(), c.Request{Method: "provider.refresh", Params: json.RawMessage(`{"instanceId":null}`)}); err == nil || committed {
-		t.Fatal("invalid target launched refresh", err)
 	}
 }

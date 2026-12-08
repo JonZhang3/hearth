@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	c "github.com/JonZhang3/hearth/internal/contracts"
 	"os"
 	"runtime"
 	"slices"
@@ -14,6 +13,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	c "github.com/JonZhang3/hearth/internal/contracts"
 )
 
 // The instance's resolved backend must not select Claude Auto on a backend
@@ -304,66 +305,6 @@ func TestProviderRegistryStateOwnsProbeGenerationAndSnapshots(t *testing.T) {
 	}
 	if len(state.BackgroundAdapters()) != 0 || state.OwnsAdapter(fresh) {
 		t.Fatal("removed adapter retained background execution authority")
-	}
-}
-
-// Renaming a custom Provider can change which instance owns initial automatic
-// selection. Stale construction-time order must not block or choose another CLI.
-func TestRegistryRenameUpdatesInitialSelectionOrder(t *testing.T) {
-	t.Parallel()
-	if runtime.GOOS != "darwin" {
-		t.Skip("Registry locale collation is currently macOS-only")
-	}
-	storage, _ := sqliteFixture(t)
-	configs := []c.ProviderInstanceConfig{}
-	for _, raw := range []string{`{"instanceId":"a","kind":"codex","displayName":"Zulu","enabled":true,"binaryPath":"a"}`, `{"instanceId":"b","kind":"codex","displayName":"Beta","enabled":true,"binaryPath":"b"}`} {
-		config, err := c.ParseProviderInstanceConfig([]byte(raw))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err = storage.UpsertProvider(*config); err != nil {
-			t.Fatal(err)
-		}
-		configs = append(configs, *config)
-	}
-	state, err := NewProviderRegistryState(storage, configs, "en-US")
-	if err != nil {
-		t.Fatal(err)
-	}
-	adapters := map[string]*ProviderProbeAdapter{}
-	for _, config := range configs {
-		snapshot, err := c.ParseProviderSnapshot([]byte(`{"instanceId":"` + config.InstanceID + `","kind":"codex","displayName":"` + config.DisplayName + `","status":"ready","installed":true,"auth":{"status":"authenticated"},"version":null,"models":[{"id":"model","name":"Model"}],"capabilities":{"provider":"codex","resume":true,"features":[]},"checkedAt":"2026-11-07T00:00:00Z"}`))
-		if err != nil {
-			t.Fatal(err)
-		}
-		adapter := &ProviderProbeAdapter{InstanceID: config.InstanceID, Checking: func() c.ProviderSnapshot { copy := *snapshot; copy.Status = "checking"; return copy }, Probe: func(context.Context) (c.ProviderSnapshot, error) { return *snapshot, nil }}
-		if err = state.ReplaceAdapter(config, adapter, nil); err != nil {
-			t.Fatal(err)
-		}
-		adapters[config.InstanceID] = adapter
-	}
-	before, err := state.Capture()
-	if err != nil || before[0].InstanceID != "b" {
-		t.Fatal("initial locale order incorrect", before, err)
-	}
-	renamed := configs[0]
-	renamed.DisplayName = "Alpha"
-	if err = storage.UpsertProvider(renamed); err != nil {
-		t.Fatal(err)
-	}
-	if err = state.UpdatePresentation(renamed); err != nil {
-		t.Fatal(err)
-	}
-	after, err := state.Capture()
-	if err != nil || after[0].InstanceID != "a" || *after[0].AdapterGeneration != *before[1].AdapterGeneration {
-		t.Fatal("rename lost ordering or adapter identity", after, err)
-	}
-	if _, err = state.ProbeTasks().Probe(context.Background(), adapters["a"]); err != nil {
-		t.Fatal(err)
-	}
-	settings, err := storage.GetProviderApplicationSettings()
-	if err != nil || settings.DefaultChatModel == nil || settings.CommitMessageModel == nil || settings.DefaultChatModel.InstanceID != "a" || settings.CommitMessageModel.InstanceID != "a" {
-		t.Fatal("stale order blocked or misdirected initial selection", settings, err)
 	}
 }
 

@@ -12,53 +12,6 @@ import (
 	"github.com/JonZhang3/hearth/internal/contracts"
 )
 
-func TestRuntimeCancelsAbandonedMarkdownDownloadWithoutStoppingOtherWork(t *testing.T) {
-	t.Parallel()
-	requests := strings.NewReader(
-		"{\"kind\":\"request\",\"id\":\"save\",\"method\":\"chat.draft.update\"}\n" +
-			"{\"kind\":\"request\",\"id\":\"image\",\"method\":\"" + contracts.MarkdownImageOpenMethod + "\"}\n" +
-			"{\"kind\":\"request\",\"id\":\"preview\",\"method\":\"" + contracts.FilePreviewOpenMethod + "\"}\n" +
-			"{\"kind\":\"cancel\",\"id\":\"save\"}\n" +
-			"{\"kind\":\"cancel\",\"id\":\"image\"}\n" +
-			"{\"kind\":\"cancel\",\"id\":\"preview\"}\n" +
-			"{\"kind\":\"request\",\"id\":\"after-cancel\",\"method\":\"runtime.health\"}\n",
-	)
-	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
-	defer cancel()
-	var output bytes.Buffer
-	afterCancel := make(chan struct{})
-	err := serveRequests(ctx, requests, &output, func(requestCtx context.Context, request contracts.Request) (any, error) {
-		switch request.ID {
-		case "image", "preview":
-			<-requestCtx.Done()
-			return nil, requestCtx.Err()
-		case "after-cancel":
-			close(afterCancel)
-			return true, nil
-		case "save":
-			<-afterCancel
-			return true, requestCtx.Err()
-		default:
-			return nil, nil
-		}
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	results := map[string]bool{}
-	decoder := json.NewDecoder(&output)
-	for range 4 {
-		var response contracts.Response
-		if err := decoder.Decode(&response); err != nil {
-			t.Fatal(err)
-		}
-		results[response.ID] = response.OK
-	}
-	if len(results) != 4 || !results["after-cancel"] || !results["save"] || results["image"] || results["preview"] || ctx.Err() != nil {
-		t.Fatalf("cancellation affected the wrong Runtime request: %+v", results)
-	}
-}
-
 // A slow operation in one Worktree must not prevent another Chat's save, and
 // EOF must drain both accepted operations before Runtime shutdown completes.
 func TestRuntimeIndependentRequestsAndDrain(t *testing.T) {

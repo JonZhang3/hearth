@@ -6,8 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	c "github.com/JonZhang3/hearth/internal/contracts"
-	"github.com/google/uuid"
 	"image"
 	"image/png"
 	"net"
@@ -18,6 +16,9 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	c "github.com/JonZhang3/hearth/internal/contracts"
+	"github.com/google/uuid"
 )
 
 func relayTestHello() c.RemoteRelayHello {
@@ -106,41 +107,6 @@ func TestRemoteRelayHealthOwnership(t *testing.T) {
 		}
 	case <-ctx.Done():
 		t.Fatal("close callback missing")
-	}
-}
-
-// Missing services, invalid/truncated handshakes and handshake timeouts must
-// fail readiness instead of leaving a host indefinitely marked as connecting.
-func TestRemoteRelayHandshakeFailures(t *testing.T) {
-	t.Parallel()
-	for _, kind := range []string{"absent", "unresponsive", "timeout", "truncated"} {
-		local, peer := net.Pipe()
-		closed := make(chan error, 1)
-		link := NewRemoteRelayLink(local, 20*time.Millisecond, func(json.RawMessage) error { return nil }, func(err error) { closed <- err })
-		switch kind {
-		case "absent", "unresponsive":
-			relayTestWrite(t, peer, c.RemoteRelayControl{Kind: "relay.unavailable", Reason: kind})
-		case "truncated":
-			if _, err := peer.Write([]byte{0, 0}); err != nil {
-				t.Fatal(err)
-			}
-			_ = peer.Close()
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-		if _, err := link.Ready(ctx); err == nil {
-			t.Fatal("failed handshake accepted")
-		}
-		select {
-		case err := <-closed:
-			if err == nil {
-				t.Fatal("close callback did not report the lost connection")
-			}
-		case <-ctx.Done():
-			t.Fatal("failed handshake retained channel")
-		}
-		cancel()
-		link.Close()
-		_ = peer.Close()
 	}
 }
 

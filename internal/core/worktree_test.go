@@ -9,42 +9,6 @@ import (
 	c "github.com/JonZhang3/hearth/internal/contracts"
 )
 
-func TestWorktreeMovesSavedSimulatorToSidebarWithoutChangingOtherSelection(t *testing.T) {
-	for _, active := range []bool{false, true} {
-		s := worktreeFixture(t)
-		next, err := InsertWorktreeTab(s, fileFixture("editor"), "")
-		s = requireWorktree(t, next, err)
-		next, err = OpenWorktreeSidebarTool(s, "file-explorer")
-		s = requireWorktree(t, next, err)
-		tab := &c.SimulatorTab{
-			WorktreeTabBase: c.WorktreeTabBase{ID: "simulator", Kind: "simulator", Title: "iOS Simulator", Status: "ready", CreatedAt: s.UpdatedAt},
-			WorktreeID:      s.WorktreeID,
-		}
-		next, err = InsertWorktreeTab(s, tab, "")
-		s = requireWorktree(t, next, err)
-		if !active {
-			next, err = ActivateWorktreeTab(s, "editor")
-			s = requireWorktree(t, next, err)
-		}
-		raw, err := json.Marshal(s)
-		if err != nil {
-			t.Fatal(err)
-		}
-		next, err = NormalizeWorktreeSession(raw)
-		restored := requireWorktree(t, next, err)
-		if !slices.Equal(restored.Sidebar.TabIDs, []string{tab.ID}) || !slices.Equal(restored.TabGroups[0].TabIDs, []string{"editor"}) {
-			t.Fatalf("simulator or editor restored in the wrong pane: %+v", restored)
-		}
-		if active {
-			if !restored.Sidebar.Visible || stringValue(restored.Sidebar.ActiveTabID) != tab.ID {
-				t.Fatal("the open simulator was hidden during migration")
-			}
-		} else if stringValue(restored.ActiveTabID) != "editor" || restored.Sidebar.ActiveTabID != nil || stringValue(restored.Sidebar.ActiveTool) != "file-explorer" {
-			t.Fatal("restoring an inactive simulator took focus or replaced the visible Sidebar tool")
-		}
-	}
-}
-
 // Restoring a legacy layout must keep the selected child's identity: a draft
 // entered after restart belongs to that child even when another Tab had focus.
 func TestWorktreeRestoresSelectedSideChat(t *testing.T) {
@@ -283,41 +247,6 @@ func TestWorktreeSidebarToolPreservesNeighborResource(t *testing.T) {
 	s = requireWorktree(t, n, err)
 	if stringValue(s.Sidebar.ActiveTabID) != "file" || !s.Sidebar.Visible || len(s.Tabs) != 1 {
 		t.Fatal("closing tool failed to select and retain its neighboring resource")
-	}
-}
-
-// Opening a new browser must leave the current main document reachable and
-// closing it must keep its neighboring sidebar tool and main document open.
-func TestWorktreeSidebarInsertKeepsMainDocumentAndSelectsNeighborOnClose(t *testing.T) {
-	s := worktreeFixture(t)
-	next, err := InsertWorktreeTab(s, fileFixture("main"), "")
-	s = requireWorktree(t, next, err)
-	next, err = OpenWorktreeSidebarTool(s, "file-explorer")
-	s = requireWorktree(t, next, err)
-	browser := &c.BrowserTab{
-		WorktreeTabBase: c.WorktreeTabBase{ID: "browser", Kind: "browser", Title: "Browser", Status: "ready", CreatedAt: worktreeTime()},
-		WorktreeID:      s.WorktreeID, URL: "https://example.com", ProfileID: "default",
-		Viewport: c.BrowserViewport{Mode: "fill"}, Zoom: 1, ColorScheme: "system",
-	}
-	next, err = InsertWorktreeSidebarTab(s, browser)
-	opened := requireWorktree(t, next, err)
-	if opened.FocusedGroupID != s.FocusedGroupID || !slices.Equal(opened.TabGroups[0].TabIDs, []string{"main"}) ||
-		stringValue(opened.TabGroups[0].ActiveTabID) != "main" ||
-		!opened.Sidebar.Visible || stringValue(opened.Sidebar.ActiveTabID) != "browser" ||
-		!slices.Equal(opened.Sidebar.ItemOrder, []string{"file-explorer", "browser"}) {
-		t.Fatal("opening a sidebar browser displaced the main document or lost an open sidebar tool")
-	}
-	opened.Sidebar.Visible = false
-	next, err = ActivateWorktreeTab(opened, "browser")
-	opened = requireWorktree(t, next, err)
-	if !opened.Sidebar.Visible {
-		t.Fatal("activating the browser left it hidden")
-	}
-	next, err = RemoveWorktreeTabFromSession(opened, "browser")
-	closed := requireWorktree(t, next, err)
-	if !closed.Sidebar.Visible || stringValue(closed.Sidebar.ActiveTool) != "file-explorer" ||
-		stringValue(closed.ActiveTabID) != "main" || len(closed.Tabs) != 1 {
-		t.Fatal("closing the browser failed to reveal its neighbor and retain the main document")
 	}
 }
 

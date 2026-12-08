@@ -7,6 +7,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+
 	"github.com/JonZhang3/hearth/apps/desktop/internal/app"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/assets"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/browser"
@@ -16,12 +17,6 @@ import (
 	"github.com/JonZhang3/hearth/apps/desktop/internal/perfprofile"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/platform"
 
-	"github.com/JonZhang3/hearth/apps/desktop/internal/runtimeclient"
-	u "github.com/JonZhang3/hearth/apps/desktop/internal/ui"
-	c "github.com/JonZhang3/hearth/internal/contracts"
-	"github.com/JonZhang3/hearth/internal/core"
-	"github.com/egoist/mygo"
-	n "github.com/egoist/mygo/ui"
 	"log"
 	"os"
 	"path/filepath"
@@ -29,6 +24,13 @@ import (
 	"slices"
 	"sync/atomic"
 	"time"
+
+	"github.com/JonZhang3/hearth/apps/desktop/internal/runtimeclient"
+	u "github.com/JonZhang3/hearth/apps/desktop/internal/ui"
+	c "github.com/JonZhang3/hearth/internal/contracts"
+	"github.com/JonZhang3/hearth/internal/core"
+	"github.com/egoist/mygo"
+	n "github.com/egoist/mygo/ui"
 )
 
 type desktop struct {
@@ -112,7 +114,6 @@ type desktop struct {
 	projectIcons                    map[string]*desktopProjectIcon
 	projectRefreshing               bool
 	projectCommandsView             projectCommandsView
-	title                           worktreeTitleState
 	window                          *mygo.Window
 	owner                           *app.ProjectActivation
 	data                            *app.ActivatedProjects

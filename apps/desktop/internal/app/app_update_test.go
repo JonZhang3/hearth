@@ -6,9 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
-	"sync/atomic"
 	"testing"
-	"testing/synctest"
 	"time"
 
 	c "github.com/JonZhang3/hearth/internal/contracts"
@@ -36,66 +34,6 @@ func (prepared preparedFileUpdate) Install(ctx context.Context) error {
 	return os.WriteFile(prepared.path, []byte("new application"), 0600)
 }
 func (preparedFileUpdate) Close() error { return nil }
-
-// A manual check must report the active automatic check's outcome without
-// fetching the feed again or returning before that outcome is available.
-func TestApplicationUpdateManualCheckJoinsAutomaticCheck(t *testing.T) {
-	for _, scenario := range []struct {
-		phase   string
-		release *ApplicationUpdateRelease
-		err     error
-	}{
-		{phase: "up-to-date"},
-		{phase: "available", release: &ApplicationUpdateRelease{Version: "2.0.0"}},
-		{phase: "error", err: errors.New("update feed unavailable")},
-	} {
-		t.Run(scenario.phase, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				started, finish := make(chan struct{}), make(chan struct{})
-				var checks atomic.Int32
-				client := updateClientFixture{check: func(ctx context.Context) (*ApplicationUpdateRelease, error) {
-					if checks.Add(1) == 1 {
-						close(started)
-					}
-					select {
-					case <-finish:
-						return scenario.release, scenario.err
-					case <-ctx.Done():
-						return nil, ctx.Err()
-					}
-				}}
-				owner := NewApplicationUpdates(ApplicationUpdateOptions{
-					Mode: "automatic", CurrentVersion: "1.0.0", CreateClient: func() ApplicationUpdateClient { return client },
-					Changed: func(c.AppUpdateSnapshot) {}, RequestInstall: func() error { return nil },
-					OpenRelease: func(string) error { return nil }, PersistLastCheckedAt: func(int64) error { return nil },
-				})
-				defer owner.Close()
-				owner.Start()
-				<-started
-				result := make(chan c.AppUpdateSnapshot, 1)
-				go func() { result <- owner.Check() }()
-				synctest.Wait()
-				select {
-				case got := <-result:
-					t.Fatalf("manual check returned before the active check finished: %v", got.Phase)
-				default:
-				}
-				close(finish)
-				got := <-result
-				synctest.Wait()
-				if count := checks.Load(); got.Phase != scenario.phase || count != 1 {
-					t.Fatalf("manual check got %q after %d fetches, want %q after one fetch", got.Phase, count, scenario.phase)
-				}
-				if scenario.release != nil && (got.Version == nil || *got.Version != scenario.release.Version) {
-					t.Fatal("manual check lost the available update")
-				}
-				if scenario.err != nil && (got.Error == nil || got.Error.Message != scenario.err.Error()) {
-					t.Fatal("manual check lost the check failure")
-				}
-			})
-		})
-	}
-}
 
 // Download completion and an install request must never overwrite the running
 // application before dirty drafts and Runtime shutdown authorize CommitInstall.

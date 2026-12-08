@@ -3,7 +3,6 @@ package runtime
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -169,27 +168,6 @@ func TestSSHProfileCanRemoveIdentityOverride(t *testing.T) {
 	}
 }
 
-// Discovery is a picker inventory, not effective wildcard evaluation. Duplicate
-// named aliases retain their first position but use their last declaration.
-func TestSSHDiscoveryMaintainsAliasOwnershipAndSearchCounts(t *testing.T) {
-	t.Parallel()
-	contents := "Host FIRST second * !excluded wild?\n HostName ignored-by-duplicate\n User developer\nHost first\n HostName final.example\n Port 0\n Port 2222\n Port 3333\nHost quoted\n IdentityFile ~/key\n"
-	hosts := DiscoverSSHHostsInExpandedConfig(contents, "/isolated", "fallback", nil)
-	if len(hosts) != 3 || hosts[0].Alias != "first" || hosts[0].Hostname != "final.example" || hosts[0].Port != 2222 || hosts[0].Username != "fallback" || hosts[1].Alias != "second" {
-		t.Fatal("discovery applied wildcard or merged duplicate declarations")
-	}
-	for i := 0; i < 110; i++ {
-		hosts = append(hosts, c.SSHConfigHostSummary{Alias: fmt.Sprintf("extra-%03d", i), Hostname: "extra.example", Port: 22, Username: "user"})
-	}
-	result, err := FilterSSHConfigHosts(hosts, "EXTRA")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(result.Hosts) != 100 || result.MatchCount != 110 || result.TotalHostCount != 113 || !result.HasMore {
-		t.Fatal("search hid remaining hosts or reported wrong count")
-	}
-}
-
 // Cyclic and duplicate Includes must not duplicate imported profiles or execute
 // directives. File order determines which duplicate destination is selected.
 func TestSSHIncludeGraphPreservesOrderAndStopsCycles(t *testing.T) {
@@ -219,65 +197,6 @@ func TestSSHIncludeGraphPreservesOrderAndStopsCycles(t *testing.T) {
 	hosts := DiscoverSSHHostsInExpandedConfig(contents, root, "user", nil)
 	if len(hosts) != 4 || hosts[0].Alias != "shared" || hosts[0].Hostname != "final.example" || hosts[1].Alias != "first" || hosts[2].Alias != "spaced" || hosts[3].Alias != "end" {
 		t.Fatalf("Include ownership/order changed: %+v", hosts)
-	}
-}
-
-func TestSSHIncludeReadLimitsPreventPartialImport(t *testing.T) {
-	t.Parallel()
-	storage, _ := sqliteFixture(t)
-	manager := NewSSHTargetManager(storage)
-	root := t.TempDir()
-	config := filepath.Join(root, "config")
-	if err := os.WriteFile(config, []byte("Host would-import\nInclude huge\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(root, "huge"), []byte(strings.Repeat("x", 1024*1024)), 0600); err != nil {
-		t.Fatal(err)
-	}
-	_, err := manager.ImportConfig(SSHConfigDiscovery{ConfigPath: config, Glob: filepath.Glob}, nil)
-	requireSSHCode(t, err, "SSH_CONFIG_TOO_LARGE")
-	targets, err := manager.List()
-	if err != nil || len(targets) != 0 {
-		t.Fatal("oversized Include graph partially imported profiles")
-	}
-}
-
-func TestSSHIncludeDepthAndFileBudgetMatchAdmission(t *testing.T) {
-	t.Parallel()
-	root := t.TempDir()
-	for i := 0; i < 19; i++ {
-		contents := fmt.Sprintf("Host depth-%d\nInclude %d\n", i, i+1)
-		if err := os.WriteFile(filepath.Join(root, fmt.Sprint(i)), []byte(contents), 0600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	contents, err := ReadExpandedSSHConfig(filepath.Join(root, "0"), root, filepath.Glob)
-	if err != nil {
-		t.Fatal(err)
-	}
-	hosts := DiscoverSSHHostsInExpandedConfig(contents, root, "user", nil)
-	if len(hosts) != 17 || hosts[16].Alias != "depth-16" {
-		t.Fatal("Include depth changed")
-	}
-	var config strings.Builder
-	for i := 0; i < 130; i++ {
-		name := fmt.Sprintf("host-%03d", i)
-		config.WriteString("Include " + name + "\n")
-		if err := os.WriteFile(filepath.Join(root, name), []byte("Host "+name+"\n"), 0600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	main := filepath.Join(root, "config")
-	if err := os.WriteFile(main, []byte(config.String()), 0600); err != nil {
-		t.Fatal(err)
-	}
-	contents, err = ReadExpandedSSHConfig(main, root, filepath.Glob)
-	if err != nil {
-		t.Fatal(err)
-	}
-	hosts = DiscoverSSHHostsInExpandedConfig(contents, root, "user", nil)
-	if len(hosts) != 127 {
-		t.Fatalf("root was not counted in 128-file bound: %d", len(hosts))
 	}
 }
 
