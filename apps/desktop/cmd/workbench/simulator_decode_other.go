@@ -2,18 +2,15 @@
 
 package main
 
-import (
-	"errors"
-	n "github.com/egoist/mygo/ui"
-)
+import "errors"
 
 type unavailableSimulatorDecoder struct{}
 
-func newSimulatorDecoder(func(*n.YUVImage), func()) simulatorVideoDecoder {
+func newSimulatorDecoder(func(*simulatorFrame), func()) simulatorVideoDecoder {
 	return unavailableSimulatorDecoder{}
 }
 
-func (unavailableSimulatorDecoder) Decode([]byte) error {
+func (unavailableSimulatorDecoder) Decode([]byte, simulatorVideoSource) error {
 	return errors.New("Simulator video decoding is unavailable")
 }
 

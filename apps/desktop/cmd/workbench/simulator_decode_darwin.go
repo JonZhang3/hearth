@@ -9,7 +9,7 @@ package main
 #include <stdlib.h>
 #include <stdint.h>
 
-extern void simulatorDecoded(uintptr_t handle, void *buffer);
+extern void simulatorDecoded(uintptr_t handle, uintptr_t sequence, void *buffer);
 
 static int decoderMatrix(CVPixelBufferRef image) {
   CFTypeRef matrix = CVBufferCopyAttachment(image, kCVImageBufferYCbCrMatrixKey, NULL);
@@ -32,10 +32,10 @@ static void decoded(void *context, void *frame, OSStatus status, VTDecodeInfoFla
 					CVImageBufferRef image, CMTime pts, CMTime duration) {
 	Decoder *d = context;
 	if (status || !image) {
-		simulatorDecoded(d->handle, NULL);
+		simulatorDecoded(d->handle, (uintptr_t)frame, NULL);
 		return;
 	}
-	simulatorDecoded(d->handle, (void *)image);
+	simulatorDecoded(d->handle, (uintptr_t)frame, (void *)image);
 }
 
 static void destroyDecoder(Decoder *d) {
@@ -80,7 +80,7 @@ static void waitForFrames(Decoder *d) {
  VTDecompressionSessionWaitForAsynchronousFrames(d->session);
 }
 
-static OSStatus decodeSample(Decoder *d, const uint8_t *bytes, size_t size) {
+static OSStatus decodeSample(Decoder *d, const uint8_t *bytes, size_t size, uintptr_t sequence) {
 	CMBlockBufferRef block = NULL;
 	OSStatus status = CMBlockBufferCreateWithMemoryBlock(NULL, NULL, size, NULL, NULL, 0, size,
 		kCMBlockBufferAssureMemoryNowFlag, &block);
@@ -90,7 +90,7 @@ static OSStatus decodeSample(Decoder *d, const uint8_t *bytes, size_t size) {
 	if (!status) status = CMSampleBufferCreateReady(NULL, block, d->format, 1, 0, NULL, 1, &size, &sample);
 	if (!status) {
 		status = VTDecompressionSessionDecodeFrame(d->session, sample,
-            kVTDecodeFrame_EnableAsynchronousDecompression, NULL, NULL);
+            kVTDecodeFrame_EnableAsynchronousDecompression, (void *)sequence, NULL);
 	}
 	if (sample) CFRelease(sample);
 	CFRelease(block);
@@ -103,6 +103,7 @@ import (
 	"errors"
 	n "github.com/egoist/mygo/ui"
 	"runtime/cgo"
+	"sync"
 	"sync/atomic"
 	"unsafe"
 )
@@ -113,11 +114,40 @@ type simulatorMacDecoder struct {
 	handle          cgo.Handle
 	pending         int
 	failed          atomic.Bool
-	deliver         func(*n.YUVImage)
+	sequence        uintptr
+	sourcesMu       sync.Mutex
+	sources         [simulatorDecodeDepth]simulatorPendingSource
+	deliver         func(*simulatorFrame)
 	requestKeyframe func()
 }
 
-func newSimulatorDecoder(deliver func(*n.YUVImage), requestKeyframe func()) simulatorVideoDecoder {
+// At most this many samples are in flight between waits, so each one keeps
+// its source in its own slot until its callback runs.
+const simulatorDecodeDepth = 4
+
+type simulatorPendingSource struct {
+	sequence uintptr // Zero marks an empty slot.
+	source   simulatorVideoSource
+}
+
+func (d *simulatorMacDecoder) storeSource(sequence uintptr, source simulatorVideoSource) {
+	d.sourcesMu.Lock()
+	d.sources[sequence%simulatorDecodeDepth] = simulatorPendingSource{sequence, source}
+	d.sourcesMu.Unlock()
+}
+
+func (d *simulatorMacDecoder) takeSource(sequence uintptr) (simulatorVideoSource, bool) {
+	d.sourcesMu.Lock()
+	defer d.sourcesMu.Unlock()
+	slot := &d.sources[sequence%simulatorDecodeDepth]
+	if slot.sequence != sequence {
+		return simulatorVideoSource{}, false
+	}
+	slot.sequence = 0
+	return slot.source, true
+}
+
+func newSimulatorDecoder(deliver func(*simulatorFrame), requestKeyframe func()) simulatorVideoDecoder {
 	d := &simulatorMacDecoder{deliver: deliver, requestKeyframe: requestKeyframe}
 	d.handle = cgo.NewHandle(d)
 	return d
@@ -125,6 +155,9 @@ func newSimulatorDecoder(deliver func(*n.YUVImage), requestKeyframe func()) simu
 
 func (d *simulatorMacDecoder) reset() {
 	C.destroyDecoder(d.decoder)
+	d.sourcesMu.Lock()
+	d.sources = [simulatorDecodeDepth]simulatorPendingSource{}
+	d.sourcesMu.Unlock()
 	d.decoder = nil
 	d.pending = 0
 	d.failed.Store(false)
@@ -135,7 +168,7 @@ func (d *simulatorMacDecoder) Close() {
 	d.handle.Delete()
 }
 
-func (d *simulatorMacDecoder) Decode(data []byte) error {
+func (d *simulatorMacDecoder) Decode(data []byte, source simulatorVideoSource) error {
 	if d.failed.Load() {
 		d.reset()
 	}
@@ -156,12 +189,14 @@ func (d *simulatorMacDecoder) Decode(data []byte) error {
 	if len(sample) == 0 {
 		return nil
 	}
-	if C.decodeSample(d.decoder, (*C.uint8_t)(unsafe.Pointer(&sample[0])), C.size_t(len(sample))) != 0 {
+	d.sequence++
+	d.storeSource(d.sequence, source)
+	if C.decodeSample(d.decoder, (*C.uint8_t)(unsafe.Pointer(&sample[0])), C.size_t(len(sample)), C.uintptr_t(d.sequence)) != 0 {
 		d.reset() // Recover on the next IDR after a display transition.
 		return errors.New("Could not decode the simulator video frame")
 	}
 	d.pending++
-	if d.pending == 4 {
+	if d.pending == simulatorDecodeDepth {
 		// Bound submissions while letting callbacks present frames as they are decoded.
 		C.waitForFrames(d.decoder)
 		d.pending = 0
@@ -170,8 +205,12 @@ func (d *simulatorMacDecoder) Decode(data []byte) error {
 }
 
 //export simulatorDecoded
-func simulatorDecoded(handle C.uintptr_t, raw unsafe.Pointer) {
+func simulatorDecoded(handle C.uintptr_t, sequence C.uintptr_t, raw unsafe.Pointer) {
 	d := cgo.Handle(handle).Value().(*simulatorMacDecoder)
+	source, ok := d.takeSource(uintptr(sequence))
+	if !ok {
+		return
+	}
 	if raw == nil {
 		if !d.failed.Swap(true) {
 			d.requestKeyframe()
@@ -179,7 +218,7 @@ func simulatorDecoded(handle C.uintptr_t, raw unsafe.Pointer) {
 		return
 	}
 	if frame := simulatorVideoPlanes((*C.struct___CVBuffer)(raw)); frame != nil {
-		d.deliver(frame)
+		d.deliver(&simulatorFrame{video: frame, source: source})
 	}
 }
 

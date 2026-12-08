@@ -47,6 +47,9 @@ private struct PreviewGeometry: Equatable {
   let scale: Double
   let quarterTurns: Int
   var transitioning = false
+  var displayID: String?
+  var displayGeneration: UInt64?
+  var displayObservedAt: UInt64?
   // The physical device's clockwise turns, which an application may not follow.
   var deviceTurns: Int?
 
@@ -54,7 +57,49 @@ private struct PreviewGeometry: Equatable {
     var payload: [String: Any] = ["width": pointSize.width * scale, "height": pointSize.height * scale,
                                   "scale": scale, "quarterTurns": quarterTurns, "transitioning": transitioning]
     if let deviceTurns { payload["deviceQuarterTurns"] = deviceTurns }
+    if let displayID { payload["displayId"] = displayID }
+    if let displayGeneration { payload["displayGeneration"] = displayGeneration }
+    if let displayObservedAt { payload["displayObservedAt"] = displayObservedAt }
     return payload
+  }
+}
+
+private func previewUptime() -> UInt64 {
+  UInt64(ProcessInfo.processInfo.systemUptime * 1_000_000)
+}
+
+// The stream calls mounted only after completing the previous encoder's
+// output. Encoded packets therefore keep the provenance of their own surface
+// even when configuration reports and video reach the desktop out of order.
+private final class PreviewSurface: @unchecked Sendable {
+  private let lock = NSLock()
+  private var metadata: [String: Any] = [:]
+
+  func mounted(_ size: CGSize, displayID: String?) {
+    lock.lock(); defer { lock.unlock() }
+    metadata = ["mount": previewUptime(),
+                "surfaceWidth": Int(size.width), "surfaceHeight": Int(size.height)]
+    if let displayID { metadata["displayId"] = displayID }
+  }
+
+  func packet(stream: String, feed: String? = nil) -> Data? {
+    lock.lock(); defer { lock.unlock() }
+    var packet = metadata
+    packet["streamId"] = stream
+    packet["timestamp"] = previewUptime()
+    if let feed { packet["feed"] = feed }
+    return try? JSONSerialization.data(withJSONObject: packet)
+  }
+
+  func consumer(output: Output, stream: String, feed: String? = nil) -> SynchronousDataConsumer {
+    SynchronousDataConsumer { data in
+      // Each write from the pinned encoder is one Annex B access unit.
+      guard let metadata = self.packet(stream: stream, feed: feed) else { return }
+      var length = UInt32(metadata.count).littleEndian
+      var payload = withUnsafeBytes(of: &length) { Data($0) }
+      payload.append(metadata); payload.append(data)
+      output.frame(3, payload)
+    }
   }
 }
 
@@ -214,15 +259,22 @@ actor Devices {
   var bootstrap: SimulatorControlBootstrap?
   var devices: [String: Simulator] = [:]
   var streams: [String: any VideoStreamOperation] = [:]
+  private var duoStreams: [String: [SimulatorVideoStream]] = [:]
+  private var duoStarts: [String: [Task<Void, Never>]] = [:]
   private var hingeObservers: [String: Task<Void, Never>] = [:]
   private var displayObservers: [String: Task<Void, Never>] = [:]
   // The latest settled geometry the display observer reported, by device.
   private var geometries: [String: PreviewGeometry] = [:]
+  // The latest geometry the desktop was sent, by device.
+  private var publishedGeometries: [String: PreviewGeometry] = [:]
   // The device orientation, as last read or set here, by device.
   private var orientations: [String: SimulatorDeviceOrientation] = [:]
-  // When this helper last turned each device. A read so soon can still
-  // return the orientation before the turn.
-  private var orientationSetAt: [String: ContinuousClock.Instant] = [:]
+  // When this helper last began turning each device, in system uptime. A
+  // read so soon can still return the orientation before the turn.
+  private var orientationSetAt: [String: TimeInterval] = [:]
+  // How many subscriptions follow each device's orientation as the simulator
+  // pushes it.
+  private var orientationStreams: [String: Int] = [:]
   // Bumped by each turn, so a read that began before it is not stored.
   private var orientationGeneration: [String: Int] = [:]
   private var touch: ActiveTouch?
@@ -237,8 +289,10 @@ actor Devices {
     return device
   }
 
+  private func pushesOrientation(_ udid: String) -> Bool { orientationStreams[udid] != nil }
+
   private func recentlyTurned(_ udid: String) -> Bool {
-    orientationSetAt[udid].map { $0.duration(to: .now) < .milliseconds(1500) } ?? false
+    orientationSetAt[udid].map { ProcessInfo.processInfo.systemUptime - $0 < 1.5 } ?? false
   }
 
   /// Reads the device orientation so a turn made outside this helper, as in
@@ -250,6 +304,51 @@ actor Devices {
     guard let orientation = try? await device.orientation.current(),
           orientationGeneration[udid, default: 0] == generation, !recentlyTurned(udid) else { return }
     orientations[udid] = deviceTurnOrder.contains(orientation) ? orientation : nil
+  }
+
+  /// Reports a device turn the active display does not follow, as on the
+  /// Home Screen, which changes no display configuration.
+  private func publishDeviceTurns(_ udid: String) {
+    guard var geometry = publishedGeometries[udid] else { return }
+    let turns = orientations[udid].flatMap { deviceTurnOrder.firstIndex(of: $0) }
+    guard turns != nil, geometry.deviceTurns != turns else { return }
+    geometry.deviceTurns = turns
+    publishedGeometries[udid] = geometry
+    if let data = try? JSONSerialization.data(withJSONObject: geometry.payload) { output.frame(4, data) }
+  }
+
+  /// Follows a device turned elsewhere, as in Simulator.app or Device Hub:
+  /// as the simulator pushes each turn, or where it pushes none, by reading
+  /// the orientation now and then, which runs a process on the device.
+  private func followDeviceTurns(_ device: Simulator) async {
+    let udid = device.udid
+    while !Task.isCancelled {
+      if let samples = try? await device.orientation.changes() {
+        orientationStreams[udid, default: 0] += 1
+        // The first sample can predate the subscription, so a read made
+        // after subscribing stands in for it.
+        var newest = ProcessInfo.processInfo.systemUptime
+        await refreshOrientation(device)
+        publishDeviceTurns(udid)
+        do {
+          for try await sample in samples where sample.timestamp > newest {
+            newest = sample.timestamp
+            // A turn made here before a later one would undo the later one.
+            if let setAt = orientationSetAt[udid], sample.timestamp < setAt { continue }
+            orientationGeneration[udid, default: 0] += 1
+            orientations[udid] = deviceTurnOrder.contains(sample.orientation) ? sample.orientation : nil
+            publishDeviceTurns(udid)
+          }
+        } catch {
+          if !Task.isCancelled { device.logger.log("Simulator orientation feedback ended: \(error)") }
+        }
+        orientationStreams[udid] = orientationStreams[udid].flatMap { $0 > 1 ? $0 - 1 : nil }
+      } else {
+        await refreshOrientation(device)
+        publishDeviceTurns(udid)
+      }
+      try? await Task.sleep(for: .seconds(2))
+    }
   }
 
   private func finishTouch() async {
@@ -375,6 +474,46 @@ actor Devices {
     }
   }
 
+  private func stopDuoStreams(_ id: String) async {
+    let starts = duoStarts.removeValue(forKey: id) ?? []
+    starts.forEach { $0.cancel() }
+    for stream in duoStreams.removeValue(forKey: id) ?? [] {
+      try? await stream.stopStreaming()
+    }
+  }
+
+  private func startDuoStreams(_ device: Simulator, id: String, config: VideoStreamConfiguration) async throws -> Bool {
+    let configuration = try await device.displays.configuration()
+    let displays = configuration.displays.filter(\.isIntegrated)
+    guard displays.count == 2 else { return false }
+    var capture: [(SimulatorDisplay, Framebuffer)] = []
+    for display in displays {
+      capture.append((display, try await device.framebuffer.connect(display: .display(uniqueID: display.uniqueID))))
+    }
+    // An unlit display can attach with no IOSurface. Let each encoder await its
+    // own first surface so the other display and the control channel can start.
+    let output = self.output
+    let logger = device.logger
+    for (display, framebuffer) in capture {
+      let size = display.geometry.surfacePixelSize
+      let source = PreviewSurface()
+      source.mounted(size, displayID: display.uniqueID)
+      let feed = display.uniqueID
+      let stream = SimulatorVideoStream(framebuffer: framebuffer, configuration: config, logger: logger)
+      let consumer = source.consumer(output: output, stream: id, feed: feed)
+      duoStreams[id, default: []].append(stream)
+      duoStarts[id, default: []].append(Task {
+        guard !Task.isCancelled else { return }
+        do { try await stream.startStreaming(consumer) }
+        catch {
+          if !Task.isCancelled { logger.log("Simulator preview feed \(feed) failed: \(error)") }
+        }
+        if Task.isCancelled { try? await stream.stopStreaming() }
+      })
+    }
+    return true
+  }
+
   func close() async {
     await finishTouch()
     for observer in hingeObservers.values { observer.cancel() }
@@ -382,6 +521,8 @@ actor Devices {
     for observer in displayObservers.values { observer.cancel() }
     displayObservers.removeAll()
     geometries.removeAll()
+    publishedGeometries.removeAll()
+    for id in Array(duoStreams.keys) { await stopDuoStreams(id) }
     for stream in streams.values { try? await stream.stopStreaming() }
     streams.removeAll()
   }
@@ -391,6 +532,7 @@ actor Devices {
       for stream in streams.values {
         (stream as? SimulatorVideoStream)?.requestKeyFrame()
       }
+      for stream in duoStreams.values.flatMap({ $0 }) { stream.requestKeyFrame() }
       return
     }
     if request.operation == "touchStream" {
@@ -427,6 +569,7 @@ actor Devices {
           hingeObservers.removeValue(forKey: id)?.cancel()
           displayObservers.removeValue(forKey: id)?.cancel()
           geometries.removeAll()
+          publishedGeometries.removeAll()
           orientations.removeAll()
           orientationSetAt.removeAll()
           if let stream = streams.removeValue(forKey: id) { try await stream.stopStreaming() }
@@ -483,9 +626,10 @@ actor Devices {
         case "rotate":
           await finishTouch()
           // A read right after a turn can still return the orientation before
-          // it, so quick presses go on from the turn made here.
+          // it, so quick presses go on from the turn made here. A pushed
+          // orientation is current.
           let orientation: SimulatorDeviceOrientation?
-          if recentlyTurned(device.udid), let known = orientations[device.udid] {
+          if recentlyTurned(device.udid) || pushesOrientation(device.udid), let known = orientations[device.udid] {
             orientation = known
           } else {
             orientation = try await device.orientation.current()
@@ -495,9 +639,10 @@ actor Devices {
           let next = deviceTurnOrder[(turns + 1) % 4]
           orientationGeneration[device.udid, default: 0] += 1
           orientations[device.udid] = nil
+          orientationSetAt[device.udid] = ProcessInfo.processInfo.systemUptime
           try await device.orientation.set(next)
           orientations[device.udid] = next
-          orientationSetAt[device.udid] = .now
+          publishDeviceTurns(device.udid)
         case "softwareKeyboard":
           try await device.preferences.apply(.hardwareKeyboard(request.value != "on"))
         case "slowAnimations":
@@ -517,20 +662,15 @@ actor Devices {
         case "startStream", "startFixedStream":
           guard let id = request.streamId, UUID(uuidString: id) != nil else { throw Failure("Invalid stream identifier") }
           let fixed = request.operation == "startFixedStream"
+          await stopDuoStreams(id)
           // A restart replaces the encoder, for a fixed cadence or a new scale.
           if let previous = streams[id] {
             try await previous.stopStreaming()
             streams.removeValue(forKey: id)
           }
           let output = self.output
-          let consumer = SynchronousDataConsumer { data in
-            // One consumer write is one Annex B access unit in the pinned library.
-            guard let metadata = try? JSONSerialization.data(withJSONObject: ["streamId": id, "timestamp": Int(ProcessInfo.processInfo.systemUptime * 1_000_000)]) else { return }
-            var length = UInt32(metadata.count).littleEndian
-            var payload = withUnsafeBytes(of: &length) { Data($0) }
-            payload.append(metadata); payload.append(data)
-            output.frame(3, payload)
-          }
+          let surface = PreviewSurface()
+          let consumer = surface.consumer(output: output, stream: id)
           let fps = request.fps == 30 ? 30 : 60
           let config = VideoStreamConfiguration(
             format: .compressedVideo(withCodec: .h264, transport: .annexB),
@@ -538,10 +678,24 @@ actor Devices {
             rateControl: .bitrate(12_000_000),
             scaleFactor: request.streamScale ?? 1,
             keyFrameRate: 4)
-          let framebuffer = try await previewFramebuffer(device)
-          streams[id] = try await SimulatorVideoStream.start(
-            framebuffer: framebuffer, configuration: config, to: consumer, logger: device.logger,
-            maximumChangedFramesPerSecond: UInt(fps))
+          let dual: Bool
+          if isDuo(device) {
+            dual = (try? await startDuoStreams(device, id: id, config: config)) == true
+          } else {
+            dual = false
+          }
+          if !dual {
+            let framebuffer = try await previewFramebuffer(device)
+            let onMount: (@Sendable (CGSize, String?) -> Void)?
+            if isDuo(device) {
+              onMount = { size, displayID in surface.mounted(size, displayID: displayID) }
+            } else {
+              onMount = nil
+            }
+            streams[id] = try await SimulatorVideoStream.start(
+              framebuffer: framebuffer, configuration: config, to: consumer, logger: device.logger,
+              onSurfaceMounted: onMount)
+          }
           if isDuo(device), hingeObservers[id] == nil {
             hingeObservers[id] = Task {
               do {
@@ -561,41 +715,75 @@ actor Devices {
                 geometry.deviceTurns = orientations[device.udid].flatMap { deviceTurnOrder.firstIndex(of: $0) }
                 geometries[device.udid] = geometry
                 guard geometry != previous else { return }
+                var published = geometry
+                published.displayObservedAt = previewUptime()
+                if previous?.displayID != geometry.displayID || previous?.transitioning == true && !geometry.transitioning {
+                  for stream in duoStreams[id] ?? [] { stream.requestKeyFrame() }
+                }
                 previous = geometry
-                if let data = try? JSONSerialization.data(withJSONObject: geometry.payload) {
+                publishedGeometries[device.udid] = published
+                if let data = try? JSONSerialization.data(withJSONObject: published.payload) {
                   output.frame(4, data)
                 }
               }
-              if isDuo(device) {
-                for await configuration in device.displays.configurations() {
-                  switch configuration.phase {
-                  case .transitioning(let incoming):
-                    if let incoming { publish(previewGeometry(incoming.geometry, transitioning: true)) }
-                  case .settled:
-                    if let geometry = try? configuration.activeGeometry() { publish(previewGeometry(geometry)) }
-                  @unknown default:
-                    break
+              let following = Task { await followDeviceTurns(device) }
+              defer { following.cancel() }
+              await withTaskCancellationHandler {
+                if isDuo(device) {
+                  // Only display changes are observed, so start from the
+                  // device's current orientation.
+                  await refreshOrientation(device)
+                  for await configuration in device.displays.configurations() {
+                    switch configuration.phase {
+                    case .transitioning(let incoming):
+                      if let incoming {
+                        var geometry = previewGeometry(incoming.geometry, transitioning: true)
+                        geometry.displayID = incoming.uniqueID
+                        geometry.displayGeneration = configuration.generation
+                        publish(geometry)
+                      } else if var geometry = previous {
+                        geometry.transitioning = true
+                        geometry.displayGeneration = configuration.generation
+                        publish(geometry)
+                      }
+                    case .settled:
+                      if let active = try? configuration.activeGeometry() {
+                        var geometry = previewGeometry(active)
+                        geometry.displayID = (try? configuration.activeDisplay())?.uniqueID
+                        // A display turns after the device. Unless the turn was
+                        // pushed, read the device first and publish both at once.
+                        if let previous, previous.displayID == geometry.displayID, previous.quarterTurns != geometry.quarterTurns,
+                           !pushesOrientation(device.udid) {
+                          await refreshOrientation(device)
+                        }
+                        geometry.displayGeneration = configuration.generation
+                        publish(geometry)
+                      }
+                    @unknown default:
+                      break
+                    }
                   }
-                }
-              } else {
-                // The device orientation lets the preview turn with a device whose
-                // application stays upright. Read it apart from the display, now
-                // and then, and whenever the display turns.
-                var polls = 0
-                var lastTurns: Int?
-                while !Task.isCancelled {
-                  if polls > 0 { try? await Task.sleep(for: .milliseconds(250)) }
-                  guard !Task.isCancelled else { break }
-                  polls += 1
-                  guard let geometry = try? await previewGeometry(device) else { continue }
-                  publish(geometry)
-                  if polls % 8 == 1 || geometry.quarterTurns != lastTurns {
-                    await refreshOrientation(device)
+                } else {
+                  // The device orientation lets the preview turn with a device
+                  // whose application stays upright. It is followed apart from
+                  // the display, which is read now and then.
+                  var lastTurns: Int?
+                  var first = true
+                  while !Task.isCancelled {
+                    if !first { try? await Task.sleep(for: .milliseconds(250)) }
+                    first = false
+                    guard !Task.isCancelled else { break }
+                    guard let geometry = try? await previewGeometry(device) else { continue }
+                    // A display turns after the device. Unless the turn was
+                    // pushed, read the device first and publish both at once.
+                    if let lastTurns, geometry.quarterTurns != lastTurns, !pushesOrientation(device.udid) {
+                      await refreshOrientation(device)
+                    }
                     publish(geometry)
+                    lastTurns = geometry.quarterTurns
                   }
-                  lastTurns = geometry.quarterTurns
                 }
-              }
+              } onCancel: { following.cancel() }
             }
           }
         default: throw Failure("Unsupported operation")

@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	c "github.com/JonZhang3/hearth/internal/contracts"
 	n "github.com/egoist/mygo/ui"
 )
 
@@ -62,14 +63,37 @@ func simulatorStartCode(data []byte) (int, int) {
 }
 
 type simulatorVideoDecoder interface {
-	Decode(data []byte) error
+	Decode(data []byte, source simulatorVideoSource) error
 	Close()
 }
 
 // A preview frame owns the decoded video buffer.
 type simulatorFrame struct {
 	video    *n.YUVImage
+	source   simulatorVideoSource
 	recycled bool
+}
+
+type simulatorVideoSource struct {
+	Mount         uint64 `json:"mount"`
+	DisplayID     string `json:"displayId"`
+	Feed          string `json:"feed"`
+	Timestamp     uint64 `json:"timestamp"`
+	SurfaceWidth  int    `json:"surfaceWidth"`
+	SurfaceHeight int    `json:"surfaceHeight"`
+}
+
+func (source simulatorVideoSource) matches(geometry c.SimulatorResult) bool {
+	if source.Mount == 0 || geometry.Width <= 0 || geometry.Height <= 0 {
+		return true
+	}
+	if source.DisplayID != "" && geometry.DisplayID != "" {
+		return source.DisplayID == geometry.DisplayID
+	}
+	// The active framebuffer can mount before display discovery. Duo's panels
+	// have distinct physical surface sizes, regardless of encoding scale.
+	return min(source.SurfaceWidth, source.SurfaceHeight) == int(min(geometry.Width, geometry.Height)+.5) &&
+		max(source.SurfaceWidth, source.SurfaceHeight) == int(max(geometry.Width, geometry.Height)+.5)
 }
 
 // Decoded planes are reused instead of allocating a full picture per frame.
@@ -126,27 +150,117 @@ func (s *simulatorTabView) previewFrame(frame *simulatorFrame, size image.Point,
 	if !s.bezel.duo {
 		return frame
 	}
+	if frame != nil && !s.canPresentSimulatorSource(frame) {
+		if s.shownFrame == nil || frame.source.Mount >= s.shownFrame.source.Mount {
+			s.deferredSourceFrame.recycle()
+			s.deferredSourceFrame = frame
+		} else {
+			frame.recycle()
+		}
+		frame = nil
+	}
+	if pending := s.deferredSourceFrame; pending != nil {
+		switch {
+		case frame == nil && s.canPresentSimulatorSource(pending):
+			frame = pending
+			s.deferredSourceFrame = nil
+		case frame != nil && frame.source.Mount >= pending.source.Mount:
+			pending.recycle()
+			s.deferredSourceFrame = nil
+		}
+	}
 	if frame != nil {
-		if s.paintedLit && now.Before(s.hingePreviewUntil) && frame.blackVideo() {
-			// The departing display can lose its backlight before the new surface produces a frame.
-			if s.deferredDarkFrame != frame {
-				s.deferredDarkFrame.recycle()
+		dark := frame.blackVideo()
+		confirmedIncoming := frame.source.Mount != 0 && s.shownFrame != nil && frame.source.Mount > s.shownFrame.source.Mount &&
+			!s.duoDisplay.geometry.Transitioning && s.duoDisplay.geometry.DisplayID != "" && !s.shownFrame.source.matches(s.duoDisplay.geometry)
+		if s.paintedLit && now.Before(s.hingePreviewUntil) && dark && !confirmedIncoming {
+			if s.deferredHandoffFrame != frame {
+				s.deferredHandoffFrame.recycle()
 			}
-			s.deferredDarkFrame = frame
+			s.deferredHandoffFrame = frame
 			return nil
 		}
-		s.deferredDarkFrame.recycle()
-		s.deferredDarkFrame = nil
-		s.paintedLit = !frame.blackVideo()
+		s.deferredHandoffFrame.recycle()
+		s.deferredHandoffFrame = nil
+		s.paintedLit = !dark
 		return frame
 	}
-	if s.deferredDarkFrame != nil && !now.Before(s.hingePreviewUntil) {
-		frame, s.deferredDarkFrame = s.deferredDarkFrame, nil
-		if frame.size() == size {
-			s.paintedLit = false
+	if s.deferredHandoffFrame != nil && (s.duoDisplay.geometry.DisplayID != "" && !s.duoDisplay.geometry.Transitioning || !now.Before(s.hingePreviewUntil)) {
+		frame, s.deferredHandoffFrame = s.deferredHandoffFrame, nil
+		confirmedIncoming := frame.source.Mount != 0 && s.shownFrame != nil && !s.shownFrame.source.matches(s.duoDisplay.geometry)
+		if frame.size() == size && s.canPresentSimulatorSource(frame) && (confirmedIncoming || !now.Before(s.hingePreviewUntil)) {
+			s.paintedLit = !frame.blackVideo()
 			return frame
+		}
+		if s.canPresentSimulatorSource(frame) && now.Before(s.hingePreviewUntil) {
+			s.deferredHandoffFrame = frame
+			return nil
 		}
 		frame.recycle()
 	}
 	return nil
+}
+
+func simulatorSamePanel(a, b *simulatorFrame) bool {
+	if a.source.DisplayID != "" && b.source.DisplayID != "" {
+		return a.source.DisplayID == b.source.DisplayID
+	}
+	first, next := a.size(), b.size()
+	return simulatorDuoInner(float32(first.X), float32(first.Y)) == simulatorDuoInner(float32(next.X), float32(next.Y))
+}
+
+func (s *simulatorTabView) canPresentSimulatorSource(frame *simulatorFrame) bool {
+	return (s.shownFrame == nil || frame.source.Mount >= s.shownFrame.source.Mount) &&
+		frame.source.matches(s.duoDisplay.geometry) && s.simulatorDuoTargetAllows(frame)
+}
+
+// Only exact preset endpoints predict the active side. Intermediate slider
+// values continue to follow the simulator's display reports.
+func (s *simulatorTabView) simulatorDuoTargetAllows(frame *simulatorFrame) bool {
+	if s.hingeDraft != nil || s.hingeRequested.IsZero() && s.hingeRest == nil || s.hingeTarget > 0 && s.hingeTarget < 180 {
+		return true
+	}
+	size := frame.size()
+	return simulatorDuoInner(float32(size.X), float32(size.Y)) == (s.hingeTarget == 180)
+}
+
+func (s *simulatorTabView) simulatorDisplayWaiting() bool {
+	return s.bezel.duo && s.shownFrame != nil &&
+		(!s.shownFrame.source.matches(s.duoDisplay.geometry) || !s.simulatorDuoTargetAllows(s.shownFrame))
+}
+
+// Allow the active stream one keyframe and then one reopen to recover a
+// missing incoming picture. The displayed texture stays mounted throughout.
+func (s *simulatorTabView) recoverSimulatorDisplay(p *n.Painter, conn *simulatorConnection, now time.Time) {
+	switch {
+	case s.duoDisplay.waitUntil.IsZero():
+	case !s.duoDisplay.geometry.Transitioning && !s.simulatorDisplayWaiting():
+		s.duoDisplay.waitUntil = time.Time{}
+	case now.Before(s.duoDisplay.waitUntil):
+		p.After(s.duoDisplay.waitUntil.Sub(now))
+	case !s.duoDisplay.askedForKeyframe:
+		if !s.duoDisplay.hingeRetried && s.hingeDraft == nil && s.hingeRest != nil &&
+			s.shownFrame != nil && !s.simulatorDuoTargetAllows(s.shownFrame) {
+			// A reversed sweep can reach its final angle without activating
+			// that side. Give the final HID angle one more chance to settle.
+			s.duoDisplay.hingeRetried = true
+			conn.queueHinge(simulatorHingeCommand(conn, s.hingeTarget))
+			s.duoDisplay.waitUntil = now.Add(simulatorDuoHandoffWindow)
+			p.After(simulatorDuoHandoffWindow)
+			return
+		}
+		s.duoDisplay.askedForKeyframe = true
+		s.duoDisplay.waitUntil = now.Add(time.Second)
+		p.After(time.Second)
+		select {
+		case conn.needKeyframe <- struct{}{}:
+		default:
+		}
+	default:
+		s.duoDisplay.waitUntil = time.Time{}
+		select {
+		case conn.reopenPreview <- struct{}{}:
+		default:
+		}
+	}
 }

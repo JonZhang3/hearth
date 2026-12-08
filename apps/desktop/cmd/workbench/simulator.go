@@ -10,6 +10,7 @@ import (
 	"log"
 	"math"
 	"net"
+	"os"
 	"runtime"
 	"slices"
 	"sync"
@@ -37,6 +38,7 @@ type simulatorTabView struct {
 	environment                      c.SimulatorEnvironment
 	connection                       *simulatorConnection
 	bitmap                           *n.Bitmap
+	duoCoverPicture, duoInnerPicture simulatorDuoPicture
 	width, height, scale             float64
 	touch                            bool
 	touchGesture                     string
@@ -48,7 +50,8 @@ type simulatorTabView struct {
 	paintedTurns                     int
 	paintedExtra                     int
 	paintedLit                       bool
-	deferredDarkFrame                *simulatorFrame
+	deferredHandoffFrame             *simulatorFrame
+	deferredSourceFrame              *simulatorFrame
 	shownFrame                       *simulatorFrame
 	lastFrameAt                      time.Time
 	paintScale                       float32
@@ -58,15 +61,18 @@ type simulatorTabView struct {
 	streamRecheck                    *time.Timer
 	hingePreviewUntil                time.Time
 	screenMotion                     simulatorPreviewMotion
-	hingeDirectUntil                 time.Time
+	hingeDraft                       *float64
 	turns                            int
 	extraTurns                       int
 	geometryPending                  bool
+	duoDisplay                       simulatorDuoDisplay
 	hingeAngle                       float64
 	hingeTarget                      float64
 	hingeRequested                   time.Time
+	hingeRest                        *float64
 	hingeSettle                      *time.Timer
 	zoom                             map[string]float64
+	zoomViews                        map[string]*simulatorZoomView
 	clipboards                       map[string]bool
 	recording                        map[string]bool
 	recordingStart                   map[string]bool
@@ -74,6 +80,20 @@ type simulatorTabView struct {
 	refreshCancel                    context.CancelFunc
 	menus                            simulatorMenus
 }
+
+// simulatorDuoDisplay tracks which Duo display the simulator reports as
+// active and how the preview recovers while its picture is missing.
+type simulatorDuoDisplay struct {
+	geometry  c.SimulatorResult
+	feedSince uint64
+	waitUntil time.Time
+	// One HID retry, then one keyframe, before the preview reopens.
+	hingeRetried, askedForKeyframe bool
+	// Trace-only timing.
+	feedChangedAt, paintAt time.Time
+}
+
+var simulatorTrace = os.Getenv("HEARTH_SIMULATOR_TRACE") == "1"
 
 type simulatorDeviceSettings struct {
 	appearance     string
@@ -84,6 +104,7 @@ type simulatorConnection struct {
 	touches             simulatorTouches
 	frames              simulatorFrames
 	needKeyframe        chan struct{}
+	reopenPreview       chan struct{}
 	device, owner       string
 	touchLimit          int
 	ctx                 context.Context
@@ -116,11 +137,29 @@ type simulatorFrames struct {
 	mu    sync.Mutex
 	size  image.Point
 	queue [2]*simulatorFrame
+	feeds map[string]*simulatorFrame
 }
 
 func (q *simulatorFrames) offer(frame *simulatorFrame) (changed, wake bool) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
+	if frame.source.Feed != "" {
+		// A dual feed captures one display. Key it by that display, which
+		// takeDuo looks up from the simulator's display reports.
+		feed := frame.source.DisplayID
+		if q.feeds == nil {
+			q.feeds = make(map[string]*simulatorFrame, 2)
+		}
+		previous := q.feeds[feed]
+		if previous != nil && previous.source.Timestamp > frame.source.Timestamp {
+			frame.recycle()
+			return false, false
+		}
+		wake = previous == nil
+		previous.recycle()
+		q.feeds[feed] = frame
+		return false, wake
+	}
 	size := frame.size()
 	changed = q.size != size
 	if changed {
@@ -140,6 +179,57 @@ func (q *simulatorFrames) offer(frame *simulatorFrame) (changed, wake bool) {
 		q.queue[0], q.queue[1] = q.queue[1], frame
 	}
 	return changed, wake
+}
+
+// Keep one candidate per panel. An incoming report can authorize a new lit
+// picture before input is safe, while the outgoing panel can still animate.
+func (q *simulatorFrames) takeDuo(display c.SimulatorResult, shown *simulatorFrame, since uint64, protectDark bool) (frame *simulatorFrame, waitingDark bool) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	outgoing := ""
+	if shown != nil {
+		outgoing = shown.source.DisplayID
+	}
+	target := display.DisplayID
+	if frame := q.feeds[target]; frame != nil {
+		switch {
+		case target != outgoing && frame.source.Timestamp < since:
+			frame.recycle()
+			delete(q.feeds, target)
+		case shown != nil && target == outgoing && frame.source.Timestamp < shown.source.Timestamp:
+			frame.recycle()
+			delete(q.feeds, target)
+		case !frame.blackVideo() || !display.Transitioning &&
+			(target == outgoing && !protectDark || target != outgoing && frame.source.Timestamp >= display.DisplayObservedAt):
+			delete(q.feeds, target)
+			return frame, false
+		default:
+			waitingDark = target == outgoing
+		}
+	}
+	if outgoing != target {
+		frame := q.feeds[outgoing]
+		if frame != nil && frame.source.Timestamp < shown.source.Timestamp {
+			frame.recycle()
+			delete(q.feeds, outgoing)
+		} else if frame != nil && !frame.blackVideo() {
+			delete(q.feeds, outgoing)
+			return frame, false
+		}
+	}
+	return nil, waitingDark
+}
+
+func (q *simulatorFrames) clear() {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	for _, frame := range q.feeds {
+		frame.recycle()
+	}
+	clear(q.feeds)
+	q.queue[0].recycle()
+	q.queue[1].recycle()
+	q.queue, q.size = [2]*simulatorFrame{}, image.Point{}
 }
 
 func (q *simulatorFrames) take(size image.Point) (frame *simulatorFrame, more bool) {
@@ -203,7 +293,7 @@ func (d *desktop) simulatorView(tab *c.SimulatorTab) *simulatorTabView {
 	}
 	state := &simulatorTabView{
 		worktreeID: tab.WorktreeID, recordingOwner: uuid.NewString(),
-		zoom: make(map[string]float64), clipboards: make(map[string]bool),
+		zoom: make(map[string]float64), zoomViews: make(map[string]*simulatorZoomView), clipboards: make(map[string]bool),
 		recording: make(map[string]bool), recordingStart: make(map[string]bool), settings: make(map[string]simulatorDeviceSettings),
 	}
 	if tab.ThreadID != nil {
@@ -237,6 +327,7 @@ func (d *desktop) refreshSimulator(state *simulatorTabView) {
 			}
 			if state.environment.Status == c.SimulatorEnvironmentReady {
 				state.error, state.devices, state.helper = "", result.Devices, result.Helper
+				state.pruneZoomViews()
 				state.reconcileSelection()
 			} else if status := state.environment.Status; status != c.SimulatorEnvironmentCheckFailed {
 				state.devices, state.helper = nil, false
@@ -322,10 +413,20 @@ func (d *desktop) selectSimulator(state *simulatorTabView, id string) {
 				state.error = d.tr.SimulatorOperationFailed(err.Error())
 			} else {
 				state.devices = result.Devices
+				state.pruneZoomViews()
 			}
 			d.window.Invalidate()
 		})
 	})
+}
+
+// pruneZoomViews forgets how devices no longer listed were zoomed into.
+func (s *simulatorTabView) pruneZoomViews() {
+	for id := range s.zoomViews {
+		if !slices.ContainsFunc(s.devices, func(device c.SimulatorDevice) bool { return device.ID == id }) {
+			delete(s.zoomViews, id)
+		}
+	}
 }
 
 func (d *desktop) shutdownSelectedSimulator(state *simulatorTabView) {
@@ -421,14 +522,19 @@ func (s *simulatorTabView) disconnect() {
 		s.connection = nil
 	}
 	s.bitmap = nil
+	s.duoCoverPicture, s.duoInnerPicture = simulatorDuoPicture{}, simulatorDuoPicture{}
 	s.masks = nil
 	s.screenLayout = simulatorFrameLayout{}
 	s.paintedSize, s.paintedTurns, s.paintedExtra = image.Point{}, 0, 0
-	s.paintedLit, s.deferredDarkFrame, s.shownFrame, s.hingePreviewUntil = false, nil, nil, time.Time{}
+	s.deferredSourceFrame.recycle()
+	s.deferredHandoffFrame.recycle()
+	s.deferredSourceFrame = nil
+	s.paintedLit, s.deferredHandoffFrame, s.shownFrame, s.hingePreviewUntil = false, nil, nil, time.Time{}
 	s.screenMotion = simulatorPreviewMotion{}
-	s.hingeDirectUntil = time.Time{}
+	s.hingeDraft, s.hingeRest = nil, nil
 	s.turns, s.extraTurns = 0, 0
 	s.geometryPending = false
+	s.duoDisplay = simulatorDuoDisplay{}
 	s.width, s.height, s.scale = 0, 0, 0
 	s.touch, s.inputReady = false, false
 	s.touchGesture, s.touchPair = "", false
@@ -439,7 +545,12 @@ func (d *desktop) connectSimulator(state *simulatorTabView) {
 		return
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	conn := &simulatorConnection{device: state.selected, owner: uuid.NewString(), ctx: ctx, cancel: cancel, commands: make(chan simulatorCommand, 256), hinge: make(chan simulatorCommand, 1), needKeyframe: make(chan struct{}, 1), rescale: make(chan float64, 1), touches: simulatorTouches{ready: make(chan struct{}, 1)}}
+	conn := &simulatorConnection{
+		device: state.selected, owner: uuid.NewString(), ctx: ctx, cancel: cancel,
+		commands: make(chan simulatorCommand, 256), hinge: make(chan simulatorCommand, 1),
+		needKeyframe: make(chan struct{}, 1), reopenPreview: make(chan struct{}, 1), rescale: make(chan float64, 1),
+		touches: simulatorTouches{ready: make(chan struct{}, 1)},
+	}
 	state.connection = conn
 	state.hingeAngle, state.hingeTarget, state.hingeRequested = 0, 0, time.Time{}
 	for _, device := range state.devices {
@@ -478,6 +589,9 @@ func (d *desktop) connectSimulator(state *simulatorTabView) {
 			}
 			var result c.SimulatorResult
 			err := client.Request(ctx, command.method, command.input, &result)
+			if simulatorTrace && command.input.Action == "hinge" {
+				log.Printf("Simulator hinge write angle=%s final=%t error=%v", command.input.Value, command.report, err)
+			}
 			if command.settle == nil && ((err == nil && command.callback == nil) || (err != nil && !command.report)) {
 				continue
 			}
@@ -537,6 +651,11 @@ func (d *desktop) connectSimulator(state *simulatorTabView) {
 				if state.connection == conn {
 					state.inputReady, state.touch, conn.touchLimit = false, false, 0
 					state.touchGesture, state.touchPair = "", false
+					state.hingeDraft = nil
+					conn.clearHinge()
+					state.duoDisplay.geometry.DisplayGeneration = 0
+					state.duoDisplay.feedSince = 0
+					state.duoDisplay.feedChangedAt = time.Time{}
 					conn.touches.clear()
 					conn.clipboardSeen = false
 					d.window.Invalidate()
@@ -587,12 +706,17 @@ func (d *desktop) readSimulatorPreview(conn *simulatorConnection, state *simulat
 	}
 	var geometry atomic.Pointer[c.SimulatorResult]
 	publish := func(frame *simulatorFrame) {
-		first := !ready.Swap(true)
+		current := geometry.Load()
+		size, dual := frame.size(), frame.source.Feed != ""
+		if dual && (current == nil || current.DisplayID == "") {
+			frame.recycle()
+			return
+		}
+		first := (!dual || current.DisplayID == frame.source.DisplayID) && !ready.Swap(true)
 		changed, wake := conn.frames.offer(frame)
-		if first || changed {
-			size := frame.size()
+		if first || changed && !dual {
 			mygo.RunOnMain(func() { d.simulatorPresentSize(conn, state, size, geometry.Load()) })
-		} else if wake {
+		} else if wake || dual && current.DisplayID == frame.source.DisplayID {
 			if conn.drawArmed.Load() {
 				d.window.Repaint()
 			} else {
@@ -623,8 +747,17 @@ func (d *desktop) readSimulatorPreview(conn *simulatorConnection, state *simulat
 		default:
 		}
 	}
-	decoder := newSimulatorDecoder(func(frame *n.YUVImage) { publish(&simulatorFrame{video: frame}) }, requestKeyframe)
-	defer decoder.Close()
+	type videoFeed struct {
+		decoder simulatorVideoDecoder
+		mount   uint64
+	}
+	decoders := make(map[string]videoFeed, 2)
+	defer func() {
+		for _, feed := range decoders {
+			feed.decoder.Close()
+		}
+		conn.frames.clear()
+	}()
 	firstFrame := time.Now().Add(12 * time.Second)
 	for {
 		deadline := time.Now().Add(10 * time.Second)
@@ -653,7 +786,23 @@ func (d *desktop) readSimulatorPreview(conn *simulatorConnection, state *simulat
 			if offset >= int64(len(data)) {
 				return errors.New("Invalid simulator video metadata")
 			}
-			if err := decoder.Decode(data[offset:]); err != nil {
+			var source simulatorVideoSource
+			if err := json.Unmarshal(data[4:offset], &source); err != nil {
+				return err
+			}
+			feed := decoders[source.Feed]
+			if source.Mount < feed.mount {
+				continue
+			}
+			if feed.decoder == nil || source.Mount != feed.mount {
+				if feed.decoder != nil {
+					feed.decoder.Close()
+				}
+				feed.mount = source.Mount
+				feed.decoder = newSimulatorDecoder(publish, requestKeyframe)
+				decoders[source.Feed] = feed
+			}
+			if err := feed.decoder.Decode(data[offset:], source); err != nil {
 				requestKeyframe()
 			}
 		case 4:
@@ -679,12 +828,20 @@ func (d *desktop) readSimulatorPreview(conn *simulatorConnection, state *simulat
 					return
 				}
 				previous := state.displayedHinge()
+				if state.hingeRest != nil && math.Abs(angle-*state.hingeRest) >= 2 {
+					state.hingeRest = nil
+				}
 				if math.Abs(angle-state.hingeAngle) >= .5 {
 					state.hingePreviewUntil = time.Now().Add(simulatorDuoHandoffWindow)
 				}
 				state.hingeAngle = min(180, max(0, angle))
-				if math.Abs(state.hingeAngle-state.hingeTarget) < 1 {
+				if simulatorTrace {
+					log.Printf("Simulator hinge measured angle=%.1f", state.hingeAngle)
+				}
+				if !state.hingeRequested.IsZero() && math.Abs(state.hingeAngle-state.hingeTarget) < 1 {
 					state.hingeRequested = time.Time{}
+					rest := state.hingeAngle
+					state.hingeRest = &rest
 				}
 				if int(previous+.5) != int(state.displayedHinge()+.5) {
 					d.window.Invalidate()
@@ -722,6 +879,35 @@ func (d *desktop) simulatorPresentSize(conn *simulatorConnection, state *simulat
 }
 
 func (d *desktop) updateSimulatorGeometry(state *simulatorTabView, geometry *c.SimulatorResult) bool {
+	displayChanged := false
+	if state.bezel.duo && geometry != nil {
+		previous := state.duoDisplay.geometry
+		if geometry.DisplayGeneration < previous.DisplayGeneration {
+			return false
+		}
+		if geometry.DisplayID != previous.DisplayID || geometry.Transitioning != previous.Transitioning ||
+			geometry.DisplayGeneration != previous.DisplayGeneration {
+			idChanged := geometry.DisplayID != previous.DisplayID
+			if idChanged || geometry.Transitioning && !previous.Transitioning {
+				// A reversal can interrupt a sweep before CoreSimulator names
+				// its incoming display. Recover those transitions as well.
+				state.duoDisplay.waitUntil = time.Now().Add(simulatorDuoHandoffWindow)
+				state.duoDisplay.askedForKeyframe = false
+			}
+			if idChanged {
+				state.duoDisplay.feedSince = geometry.DisplayObservedAt
+				if simulatorTrace {
+					state.duoDisplay.feedChangedAt = time.Now()
+				}
+				d.releaseSimulatorTouch(state)
+			}
+			displayChanged = true
+			if simulatorTrace {
+				log.Printf("Simulator display id=%s generation=%d transitioning=%t", geometry.DisplayID, geometry.DisplayGeneration, geometry.Transitioning)
+			}
+		}
+		state.duoDisplay.geometry = *geometry
+	}
 	turns, scale, extra := state.turns, state.scale, state.extraTurns
 	pending, oriented := false, false
 	var device *int
@@ -752,8 +938,14 @@ func (d *desktop) updateSimulatorGeometry(state *simulatorTabView, geometry *c.S
 		// The device can turn further than an application follows, as the
 		// iPhone Home Screen stays upright. Turn the whole preview with it.
 		extra = 0
-		if device != nil && !state.bezel.duo {
-			extra = (*device - turns) & 3
+		if device != nil {
+			// A Duo's inner display is upright a quarter turn from the
+			// device, which the cover shares.
+			upright := 0
+			if state.bezel.duo && simulatorDuoInner(float32(geometry.Width), float32(geometry.Height)) {
+				upright = 1
+			}
+			extra = (*device + upright - turns) & 3
 		}
 	}
 	changed := turns != state.turns || extra != state.extraTurns || scale != state.scale || pending != state.geometryPending
@@ -762,7 +954,7 @@ func (d *desktop) updateSimulatorGeometry(state *simulatorTabView, geometry *c.S
 	}
 	state.turns, state.extraTurns, state.scale = turns, extra, scale
 	state.geometryPending = pending
-	return changed
+	return changed || displayChanged
 }
 
 func (d *desktop) simulatorInputReady(conn *simulatorConnection, state *simulatorTabView) {

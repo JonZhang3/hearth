@@ -22,7 +22,7 @@ if (process.argv[2] === '--from-source' && process.argv.length === 3) {
     run('git', ['init', '--quiet'], checkout);
     run('git', ['fetch', '--depth=1', 'https://github.com/facebook/idb.git', revision], checkout);
     run('git', ['checkout', '--quiet', '--detach', 'FETCH_HEAD'], checkout);
-    run('git', ['apply', path.join(__dirname, 'idb-change-cadence.patch')], checkout);
+    run('git', ['apply', path.join(__dirname, 'idb-hearth.patch')], checkout);
     run('./build.sh', ['build', 'libraries'], checkout, env);
     run('./build.sh', ['build', 'library-package'], checkout, env);
     run(process.execPath, [__filename], root, env);

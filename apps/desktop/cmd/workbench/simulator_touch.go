@@ -65,6 +65,9 @@ func (c *simulatorConnection) writeTouches(ctx context.Context, socket net.Conn)
 		select {
 		case <-ctx.Done():
 			return
+		case <-c.reopenPreview:
+			socket.Close()
+			return
 		case <-c.needKeyframe:
 			socket.SetWriteDeadline(time.Now().Add(time.Second))
 			if _, err := socket.Write([]byte{1, 0, 0, 0, 8, 0}); err != nil {

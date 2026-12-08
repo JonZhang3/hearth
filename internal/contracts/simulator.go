@@ -62,16 +62,20 @@ type SimulatorTouchResult struct {
 
 // SimulatorResult carries control-plane results. Preview bytes use a separate socket.
 type SimulatorResult struct {
-	Environment        *SimulatorEnvironment `json:"environment,omitempty"`
-	Devices            []SimulatorDevice     `json:"devices,omitempty"`
-	Value              string                `json:"value,omitempty"`
-	Helper             bool                  `json:"helper,omitempty"`
-	Width              float64               `json:"width,omitempty"`
-	Height             float64               `json:"height,omitempty"`
-	Scale              float64               `json:"scale,omitempty"`
-	Transitioning      bool                  `json:"transitioning,omitempty"`
-	TextPasteNeedsMenu bool                  `json:"textPasteNeedsMenu,omitempty"`
-	QuarterTurns       *int                  `json:"quarterTurns,omitempty"`
+	Environment       *SimulatorEnvironment `json:"environment,omitempty"`
+	Devices           []SimulatorDevice     `json:"devices,omitempty"`
+	Value             string                `json:"value,omitempty"`
+	Helper            bool                  `json:"helper,omitempty"`
+	Width             float64               `json:"width,omitempty"`
+	Height            float64               `json:"height,omitempty"`
+	Scale             float64               `json:"scale,omitempty"`
+	Transitioning     bool                  `json:"transitioning,omitempty"`
+	DisplayID         string                `json:"displayId,omitempty"`
+	DisplayGeneration uint64                `json:"displayGeneration,omitempty"`
+	// DisplayObservedAt is the helper's monotonic uptime in microseconds.
+	DisplayObservedAt  uint64 `json:"displayObservedAt,omitempty"`
+	TextPasteNeedsMenu bool   `json:"textPasteNeedsMenu,omitempty"`
+	QuarterTurns       *int   `json:"quarterTurns,omitempty"`
 	// DeviceQuarterTurns is the physical device's clockwise rotation, which an
 	// application that does not support it leaves behind QuarterTurns.
 	DeviceQuarterTurns *int `json:"deviceQuarterTurns,omitempty"`

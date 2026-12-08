@@ -6,9 +6,6 @@ import (
 	n "github.com/egoist/mygo/ui"
 )
 
-// Use the near edge of the inner display to match the cover during handoff.
-const simulatorDuoHandoffAngle = 55
-
 type simulatorPreviewPose struct {
 	simulatorFrameLayout
 	rotation float32
@@ -60,8 +57,13 @@ func (m *simulatorPreviewMotion) retarget(now time.Time, layout simulatorFrameLa
 			}
 		}
 	}
+	// A viewport resized under the same pose, as a window or panel is
+	// dragged, is followed at once rather than chased.
+	resized := zoom == m.zoom && (area.W != m.area.W || area.H != m.area.H) && !m.moving(now) &&
+		previous.turns == target.turns && previous.extra == target.extra &&
+		previous.duoInner == target.duoInner && previous.hinge == target.hinge
 	m.area, m.zoom = area, zoom
-	if duration == 0 || previous.short == 0 || target.short == 0 {
+	if duration == 0 || previous.short == 0 || target.short == 0 || resized {
 		m.from, m.to, m.duration = target, target, 0
 		return target
 	}
@@ -90,17 +92,8 @@ func (m *simulatorPreviewMotion) retarget(now time.Time, layout simulatorFrameLa
 			turns := (delta+2)%4 - 2
 			from.rotation += float32(turns * 90)
 		}
-		if from.duoInner != target.duoInner || from.turns != target.turns || from.extra != target.extra {
+		if from.turns != target.turns || from.extra != target.extra {
 			scale := from.short / target.short
-			if from.duoInner != target.duoInner {
-				if target.duoInner {
-					from.hinge = simulatorDuoHandoffAngle
-				}
-				incoming := target
-				incoming.hinge = from.hinge
-				scale = from.duoEdgeHeight() / incoming.duoEdgeHeight()
-			}
-			// Keep the incoming aspect ratio and take off from the last displayed center.
 			x, y := from.screen.X+from.screen.W/2, from.screen.Y+from.screen.H/2
 			rect := func(r n.Rect) n.Rect {
 				w, h := r.W*scale, r.H*scale
@@ -115,13 +108,4 @@ func (m *simulatorPreviewMotion) retarget(now time.Time, layout simulatorFrameLa
 		}
 	}
 	return m.pose(now, ease)
-}
-
-// The inner panel's outer edges project closer to the viewer than the hinge.
-func (p simulatorPreviewPose) duoEdgeHeight() float32 {
-	if !p.duoInner {
-		return p.panel.H
-	}
-	_, distance, _, sine := p.duoProjection()
-	return p.panel.H / (1 - p.panel.W/2*sine/distance)
 }

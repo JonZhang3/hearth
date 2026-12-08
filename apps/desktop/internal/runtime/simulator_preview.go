@@ -323,7 +323,7 @@ func (h *simulatorHelper) close() {
 
 func (h *simulatorHelper) read(video chan []byte) {
 	defer close(h.done)
-	waitingForIDR := false
+	waitingForIDR := make(map[string]bool, 2)
 	fixed := false
 	for {
 		kind, data, err := readSimulatorFrame(h.output)
@@ -344,11 +344,16 @@ func (h *simulatorHelper) read(video chan []byte) {
 				reply <- result
 			}
 		case 3:
+			feed := simulatorEncodedFeed(data)
+			// Record every feed seen, so a dropped backlog resets each one.
+			waiting, seen := waitingForIDR[feed]
+			if !seen {
+				waitingForIDR[feed] = false
+			}
 			if !simulatorCompleteFrame(data) {
 				// A lost boundary makes delta frames unsafe until the next IDR.
-				drainSimulatorVideo(video)
-				waitingForIDR = true
-				if !fixed {
+				waitingForIDR[feed] = true
+				if feed == "" && !fixed {
 					fixed = true
 					select {
 					case h.fixedCadence <- struct{}{}:
@@ -359,16 +364,18 @@ func (h *simulatorHelper) read(video chan []byte) {
 				}
 				continue
 			}
-			if waitingForIDR && !simulatorRecoveryFrame(data) {
+			if waiting && !simulatorRecoveryFrame(data) {
 				continue
 			}
 			select {
 			case video <- data:
-				waitingForIDR = false
+				waitingForIDR[feed] = false
 			default:
 				// Drop the backlog together: dependent frames are unusable until the next IDR.
 				drainSimulatorVideo(video)
-				waitingForIDR = true
+				for feed := range waitingForIDR {
+					waitingForIDR[feed] = true
+				}
 				h.requestKeyFrame()
 			}
 		case 7:
@@ -402,6 +409,35 @@ func (h *simulatorHelper) read(video chan []byte) {
 		}
 	}
 }
+
+func simulatorEncodedFeed(frame []byte) string {
+	if len(frame) < 4 {
+		return ""
+	}
+	offset := uint64(binary.LittleEndian.Uint32(frame)) + 4
+	if offset >= uint64(len(frame)) {
+		return ""
+	}
+	metadata := frame[4:offset]
+	// Every packet passes through here. A single-display stream carries no
+	// feed, and the helper writes a dual feed as a plain compact string, so
+	// only unusual metadata needs a full decode.
+	if key := bytes.Index(metadata, simulatorFeedKey); key >= 0 {
+		value := metadata[key+len(simulatorFeedKey):]
+		if end := bytes.IndexAny(value, `"\`); end >= 0 && value[end] == '"' {
+			return string(value[:end])
+		}
+	} else if !bytes.Contains(metadata, simulatorFeedKey[:6]) {
+		return ""
+	}
+	var header struct {
+		Feed string `json:"feed"`
+	}
+	_ = json.Unmarshal(metadata, &header)
+	return header.Feed
+}
+
+var simulatorFeedKey = []byte(`"feed":"`)
 
 func (h *simulatorHelper) requestKeyFrame() {
 	select {

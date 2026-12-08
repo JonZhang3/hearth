@@ -49,6 +49,13 @@ var (
 		{edge: simulatorTopEdge, start: .14, length: .055, action: "volumeUp"},
 		{edge: simulatorTopEdge, start: .83, length: .10, action: "lock"},
 	}
+	// The folded Duo shows the inner panel's outer edge, so the cover shares
+	// its buttons.
+	simulatorDuoCoverButtons = []simulatorFrameButton{
+		{edge: simulatorTopEdge, start: .44, length: .128, action: "volumeDown"},
+		{edge: simulatorTopEdge, start: .60, length: .128, action: "volumeUp"},
+		{edge: simulatorRightEdge, start: .27, length: .16, action: "lock"},
+	}
 	simulatorHomeButtons = []simulatorFrameButton{
 		{start: .17, length: .06, action: "volumeUp"},
 		{start: .25, length: .06, action: "volumeDown"},
@@ -60,7 +67,7 @@ func simulatorBezelForType(typeID string) simulatorBezel {
 	model := strings.TrimPrefix(typeID, "com.apple.CoreSimulator.SimDeviceType.")
 	switch {
 	case model == "iPhone-Duo":
-		return simulatorBezel{edge: .043, corner: .127, buttons: simulatorBasicPhoneButtons, duo: true}
+		return simulatorBezel{edge: .032, corner: .127, buttons: simulatorDuoCoverButtons, duo: true}
 	case strings.HasPrefix(model, "iPhone-17e"), strings.HasPrefix(model, "iPhone-16e"):
 		return simulatorBezel{edge: .052, corner: .121, buttons: simulatorBasicPhoneButtons}
 	case strings.HasPrefix(model, "iPhone-17"), strings.HasPrefix(model, "iPhone-18-Pro"), model == "iPhone-Air":
@@ -82,7 +89,10 @@ type simulatorScreenMask struct {
 	radii    [4]float32 // Screen corner radii as fractions of its short side.
 }
 
-var simulatorBezelBlack = n.RGB(18, 19, 22)
+var (
+	simulatorBezelBlack = n.RGB(18, 19, 22)
+	simulatorBezelRim   = n.RGB(83, 86, 94)
+)
 
 func newSimulatorScreenMask(coverage *image.Alpha) *simulatorScreenMask {
 	if coverage == nil {
@@ -108,9 +118,21 @@ type simulatorFrameLayout struct {
 	short         float32
 	turns         int
 	// extra turns the whole device beyond the display, around the screen center.
-	extra    int
-	duoInner bool
-	hinge    float64
+	extra         int
+	duo, duoInner bool
+	hinge         float64
+	// centerX and centerY are where a Duo turns. See turnCenter.
+	centerX, centerY float32
+}
+
+// turnCenter is the point the whole device turns about: the center of its
+// silhouette. A Duo's panel is centered on its hinge instead, which a folded
+// device carries at its edge.
+func (l simulatorFrameLayout) turnCenter() (float32, float32) {
+	if l.duo {
+		return l.centerX, l.centerY
+	}
+	return l.screen.X + l.screen.W/2, l.screen.Y + l.screen.H/2
 }
 
 func (b simulatorBezel) frameSize(width, height float32, turns int) (float32, float32) {
@@ -119,6 +141,9 @@ func (b simulatorBezel) frameSize(width, height float32, turns int) (float32, fl
 	if b.duo && simulatorDuoInner(width, height) {
 		turns = (turns - 1) & 3
 		end += short * .15 // Reserve room for the projected outer edge at any angle.
+	} else if b.duo {
+		side = (simulatorDuoCoverEdge + simulatorDuoHingeWidth + .009) * short
+		end += short * .09 // The cover's right edge approaches the viewer as it tilts.
 	}
 	if turns%2 != 0 {
 		side, end = end, side
@@ -149,7 +174,7 @@ func (b simulatorBezel) layout(area n.Rect, width, height float32, turns, extra 
 	return simulatorFrameLayout{
 		screen: n.Rect{X: cx - w/2, Y: cy - h/2, W: w, H: h},
 		panel:  n.Rect{X: cx - pw/2, Y: cy - ph/2, W: pw, H: ph},
-		short:  min(w, h), turns: turns, extra: extra & 3, duoInner: duoInner,
+		short:  min(w, h), turns: turns, extra: extra & 3, duo: b.duo, duoInner: duoInner,
 	}
 }
 
@@ -186,6 +211,9 @@ func (l simulatorFrameLayout) inPanel(p *n.Painter, draw func()) {
 
 func (b simulatorBezel) body(l simulatorFrameLayout) n.Rect {
 	side, end := b.edge*l.short, max(b.edge, b.end)*l.short
+	if l.duo && !l.duoInner {
+		side, end = simulatorDuoCoverEdge*l.short, simulatorDuoCoverEdge*l.short
+	}
 	return n.Rect{X: l.panel.X - side, Y: l.panel.Y - end, W: l.panel.W + 2*side, H: l.panel.H + 2*end}
 }
 
@@ -202,16 +230,22 @@ func (button simulatorFrameButton) bounds(body n.Rect, outward, inward float32) 
 
 // buttonHit extends the exposed nub into the bezel without covering the screen.
 func (b simulatorBezel) buttonHit(l simulatorFrameLayout, button simulatorFrameButton) n.Rect {
-	inward := b.edge * l.short
+	body := b.body(l)
+	inward := l.panel.X - body.X
 	if button.edge == simulatorTopEdge {
-		inward = max(b.edge, b.end) * l.short
+		inward = l.panel.Y - body.Y
 	}
-	r := button.bounds(b.body(l), l.short*.008, inward)
-	if l.duoInner {
-		return l.duoButtonBounds(r)
+	r := button.bounds(body, l.short*.008, inward)
+	if l.duoInner && button.edge == simulatorRightEdge {
+		r.W += l.duoSideShift() // The button sits on the side the panel turns toward the viewer.
 	}
-	r = simulatorRotateRect(r, l.panel.X+l.panel.W/2, l.panel.Y+l.panel.H/2, l.turns)
-	return simulatorRotateRect(r, l.screen.X+l.screen.W/2, l.screen.Y+l.screen.H/2, l.extra)
+	if l.duo {
+		r = l.duoButtonBounds(r)
+	} else {
+		r = simulatorRotateRect(r, l.panel.X+l.panel.W/2, l.panel.Y+l.panel.H/2, l.turns)
+	}
+	cx, cy := l.turnCenter()
+	return simulatorRotateRect(r, cx, cy, l.extra)
 }
 
 // simulatorRotateRect turns r clockwise by quarter turns around (cx, cy).
@@ -233,58 +267,29 @@ func (b simulatorBezel) paint(p *n.Painter, l simulatorFrameLayout, bitmap *n.Bi
 	if l.short <= 0 {
 		return
 	}
-	if l.duoInner {
-		b.paintDuoInner(p, l, bitmap, mask, pressed)
-		return
-	}
 	side, end, corner := b.edge*l.short, max(b.edge, b.end)*l.short, b.corner*l.short
 	body := b.body(l)
 	outerRadius := corner + side
 	if b.home {
 		outerRadius = side * 2.3
 	}
-	rim := n.RGB(83, 86, 94)
-	var duoBody *n.Path
-	if b.duo && mask != nil && mask.radii != [4]float32{} {
-		radii := mask.radii
-		for i := range radii {
-			radii[i] = radii[i]*l.short + side
-		}
-		duoBody = simulatorRoundedPath(body, radii)
-	}
+	stroke := max(.65, l.short*.0035)
 	l.inPanel(p, func() {
 		protrusion := l.short * .008
 		for _, button := range b.buttons {
-			depth, color := protrusion, rim
+			depth, color := protrusion, simulatorBezelRim
 			if pressed != "" && button.action == pressed {
 				depth, color = protrusion*.45, n.RGB(118, 121, 130)
 			}
-			p.Fill(button.bounds(body, depth, protrusion), color, protrusion)
+			bounds := button.bounds(body, depth, protrusion)
+			p.Fill(bounds, color, min(protrusion, bounds.W/2))
 		}
-		if duoBody != nil {
-			p.FillPath(duoBody, simulatorBezelBlack)
-		} else {
-			p.Fill(body, simulatorBezelBlack, outerRadius)
-		}
+		p.Fill(body, simulatorBezelBlack, outerRadius)
 		if b.home {
 			r := end * .26
-			p.Stroke(n.Rect{X: panel.X + panel.W/2 - r, Y: panel.Y + panel.H + end/2 - r, W: 2 * r, H: 2 * r}, rim, r, 1)
+			p.Stroke(n.Rect{X: panel.X + panel.W/2 - r, Y: panel.Y + panel.H + end/2 - r, W: 2 * r, H: 2 * r}, simulatorBezelRim, r, 1)
 		}
 	})
-	stroke := max(.65, l.short*.0035)
-	if duoBody != nil {
-		l.inPanel(p, func() {
-			p.ClipPath(duoBody, func() {
-				// The stream is already oriented in display space.
-				p.Transform(n.Rotation(float32(-l.turns*90)), panel.X+panel.W/2, panel.Y+panel.H/2, func() {
-					p.Image(bitmap, screen, n.Contain)
-				})
-				p.ImageRegion(mask.corners, n.Rect{}, panel, n.ImageOptions{})
-			})
-			p.StrokePath(duoBody, stroke, rim)
-		})
-		return
-	}
 	if mask == nil {
 		p.Clip(screen, corner, func() { p.Image(bitmap, screen, n.Contain) })
 	} else {
@@ -297,7 +302,39 @@ func (b simulatorBezel) paint(p *n.Painter, l simulatorFrameLayout, bitmap *n.Bi
 			l.inPanel(p, func() { p.ImageRegion(mask.corners, n.Rect{}, panel, n.ImageOptions{}) })
 		})
 	}
-	l.inPanel(p, func() { p.Stroke(body, rim, outerRadius, stroke) })
+	l.inPanel(p, func() { p.Stroke(body, simulatorBezelRim, outerRadius, stroke) })
+}
+
+// simulatorImagePart draws the part of bitmap, shown whole in dest, that
+// falls in part, the corners of part rounded by radii. A corner the picture
+// does not reach is left square.
+func simulatorImagePart(p *n.Painter, bitmap *n.Bitmap, dest, part n.Rect, radii [4]float32) {
+	x0, y0 := max(dest.X, part.X), max(dest.Y, part.Y)
+	x1, y1 := min(dest.X+dest.W, part.X+part.W), min(dest.Y+dest.H, part.Y+part.H)
+	if x1 <= x0 || y1 <= y0 || dest.W <= 0 || dest.H <= 0 {
+		return
+	}
+	w, h := bitmap.Size()
+	kx, ky := float32(w)/dest.W, float32(h)/dest.H
+	src := n.Rect{X: (x0 - dest.X) * kx, Y: (y0 - dest.Y) * ky, W: (x1 - x0) * kx, H: (y1 - y0) * ky}
+	near := func(a, b float32) bool { return a-b < .5 && b-a < .5 }
+	left, top, right, bottom := near(x0, part.X), near(y0, part.Y), near(x1, part.X+part.W), near(y1, part.Y+part.H)
+	for i, reaches := range [4]bool{left && top, right && top, right && bottom, left && bottom} {
+		if !reaches {
+			radii[i] = 0
+		}
+	}
+	p.ImageRegion(bitmap, src, n.Rect{X: x0, Y: y0, W: x1 - x0, H: y1 - y0}, n.ImageOptions{Radii: radii})
+}
+
+// simulatorTurnRadii returns the corner radii of a rectangle, top left
+// first, as simulatorRotateRect turns it.
+func simulatorTurnRadii(radii [4]float32, turns int) [4]float32 {
+	var turned [4]float32
+	for i, radius := range radii {
+		turned[(i+turns)&3] = radius
+	}
+	return turned
 }
 
 func simulatorRoundedPath(rect n.Rect, radii [4]float32) *n.Path {

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"image"
+	"log"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -394,7 +395,8 @@ const (
 	simulatorToolbarHeight       = 34
 	simulatorToolbarMarginTop    = 6
 	simulatorToolbarMarginBottom = 4
-	simulatorHingeSliderHeight   = 26
+	simulatorHingeSliderHeight   = 23
+	simulatorHingeTrackHeight    = 18
 )
 
 func (state *simulatorTabView) simulatorToolbarInset() float32 {
@@ -410,25 +412,26 @@ func (state *simulatorTabView) simulatorToolbarInset() float32 {
 
 func (d *desktop) simulatorToolbar(ctx *n.Context, owner string, state *simulatorTabView) {
 	tokens := d.theme.Tokens
-	n.Row(ctx).AlignSelf(n.Center).Shrink(0).PaddingX(6).Margin(simulatorToolbarMarginTop, 0, simulatorToolbarMarginBottom).Gap(4).AlignItems(n.End).Children(func() {
-		n.Box(ctx).Absolute().Left(0).Right(0).Bottom(0).Height(simulatorToolbarHeight).ZIndex(-1).PassThrough().AccessHidden(true).
+	n.Row(ctx).AlignSelf(n.Center).Shrink(0).PaddingX(6).Margin(simulatorToolbarMarginTop, 0, simulatorToolbarMarginBottom).Gap(4).AlignItems(n.Start).Children(func() {
+		n.Box(ctx).Absolute().Left(0).Right(0).Top(0).Height(simulatorToolbarHeight).ZIndex(-1).PassThrough().AccessHidden(true).
 			Radius(u.RadiusXL).Background(tokens.Color("popover")).Border(1, tokens.Color("edge-strong"))
 		for _, action := range d.simulatorCaptureActions(owner, state) {
 			if state.bezel.duo && action.ID == "screenshot" {
 				hinge := n.Column(ctx.Key("hinge-controls")).AlignItems(n.Center)
-				visible := hinge.Hovered() || hinge.FocusWithin() || !ctx.Preferences().Hover()
+				held := n.Local(hinge, "slider-held", func() bool { return false })
+				visible := *held || hinge.Hovered() || hinge.FocusWithin() || !ctx.Preferences().Hover()
 				target := float32(0)
 				if visible {
 					target = 1
 				}
-				opacity := hinge.AnimateTo("reveal", target, n.Animation{
+				reveal := hinge.AnimateTo("reveal", target, n.Animation{
 					Duration: tokens.Duration("motion-fast"), Ease: tokens.Easing("easing-emphasized"),
 				})
 				hinge.Children(func() {
-					d.simulatorHingeSlider(ctx, state, visible, opacity)
 					n.Row(ctx).Height(simulatorToolbarHeight).AlignItems(n.Center).Gap(4).Children(func() {
 						d.simulatorHingeButtons(ctx, state)
 					})
+					d.simulatorHingeSlider(ctx, state, visible, reveal, held)
 				})
 			}
 			icon := action.Icon
@@ -442,6 +445,15 @@ func (d *desktop) simulatorToolbar(ctx *n.Context, owner string, state *simulato
 			})
 		}
 	})
+}
+
+// simulatorZoomView is how a zoomed device shows in its viewport: the
+// scrolling of its containers, and the size and center it was laid out
+// at, so that a change of size keeps its center in place.
+type simulatorZoomView struct {
+	x, y             n.ScrollState
+	width, height    float32
+	centerX, centerY float32
 }
 
 func (d *desktop) simulatorScreen(ctx *n.Context, owner string, state *simulatorTabView) {
@@ -462,8 +474,12 @@ func (d *desktop) simulatorScreen(ctx *n.Context, owner string, state *simulator
 				layout := state.screenLayout
 				bounds := layout.screen
 				event.X, event.Y = layout.screenInput(event.X, event.Y)
-				if event.Kind == n.InputPointerDown && (state.screenMotion.moving(time.Now()) || state.geometryPending || state.paintedSize != image.Pt(int(state.width), int(state.height)) || !layout.visible(event.X, event.Y, state.bezel, state.activeScreenMask())) {
-					return false
+				if event.Kind == n.InputPointerDown {
+					now := time.Now()
+					unlitFace := state.bezel.duo && layout.duoInner != simulatorDuoInner(float32(state.paintedSize.X), float32(state.paintedSize.Y))
+					if unlitFace || state.hingeDraft != nil || !state.hingeRequested.IsZero() || state.screenMotion.moving(now) || state.geometryPending || state.simulatorDisplayWaiting() || state.paintedSize != image.Pt(int(state.width), int(state.height)) || !layout.visible(event.X, event.Y, state.bezel, state.activeScreenMask()) {
+						return false
+					}
 				}
 				return d.simulatorScreenInput(state, owner, event, bounds.W, bounds.H)
 			})
@@ -473,20 +489,55 @@ func (d *desktop) simulatorScreen(ctx *n.Context, owner string, state *simulator
 					now := time.Now()
 					if conn := state.connection; conn != nil {
 						frame, more := conn.frames.take(size)
-						frame = state.previewFrame(frame, size, now)
-						if state.deferredDarkFrame != nil && now.Before(state.hingePreviewUntil) {
+						protectDark := state.paintedLit && now.Before(state.hingePreviewUntil)
+						dual, waitingDark := conn.frames.takeDuo(state.duoDisplay.geometry, state.shownFrame, state.duoDisplay.feedSince, protectDark)
+						if waitingDark && protectDark {
+							p.After(state.hingePreviewUntil.Sub(now))
+						}
+						if dual != nil {
+							frame.recycle()
+							frame = dual
+							state.paintedLit = !frame.blackVideo()
+							if size != frame.size() {
+								d.releaseSimulatorTouch(state)
+								ctx.Invalidate()
+							}
+							state.width, state.height = float64(frame.size().X), float64(frame.size().Y)
+							size = frame.size()
+							if d.updateSimulatorGeometry(state, &state.duoDisplay.geometry) {
+								ctx.Invalidate()
+							}
+						} else {
+							frame = state.previewFrame(frame, size, now)
+						}
+						if state.deferredHandoffFrame != nil && now.Before(state.hingePreviewUntil) {
 							p.After(state.hingePreviewUntil.Sub(now))
 						}
 						if frame != nil {
+							if simulatorTrace && (state.shownFrame == nil || !simulatorSamePanel(state.shownFrame, frame) || state.shownFrame.source.Mount != frame.source.Mount) {
+								var handoff time.Duration
+								if !state.duoDisplay.feedChangedAt.IsZero() && frame.source.DisplayID == state.duoDisplay.geometry.DisplayID {
+									handoff = time.Since(state.duoDisplay.feedChangedAt).Round(time.Millisecond)
+									state.duoDisplay.feedChangedAt = time.Time{}
+								}
+								log.Printf("Simulator preview presented display=%s feed=%s mount=%d encoded=%d displayObserved=%d desktopHandoff=%v size=%v",
+									frame.source.DisplayID, frame.source.Feed, frame.source.Mount, frame.source.Timestamp, state.duoDisplay.geometry.DisplayObservedAt,
+									handoff, frame.size())
+							}
 							state.lastFrameAt = now
 							state.paintedSize = frame.size()
-							state.bitmap.UpdateYUV(frame.video)
-							// The bitmap no longer reads the planes it showed before.
-							if state.shownFrame != frame {
-								state.shownFrame.recycle()
+							if state.bezel.duo {
+								state.updateDuoPicture(frame)
+							} else {
+								state.bitmap.UpdateYUV(frame.video)
+								// The bitmap no longer reads the planes it showed before.
+								if state.shownFrame != frame {
+									state.shownFrame.recycle()
+								}
 							}
 							state.shownFrame = frame
 						}
+						state.recoverSimulatorDisplay(p, conn, now)
 						switch {
 						case more:
 							p.After(time.Millisecond)
@@ -501,32 +552,66 @@ func (d *desktop) simulatorScreen(ctx *n.Context, owner string, state *simulator
 							conn.drawArmed.Store(false)
 						}
 					}
-					// Keep drawing the outgoing screen until its replacement has pixels.
-					if state.paintedSize == size {
+					if state.paintedSize == size && !state.simulatorDisplayWaiting() {
+						turned := state.paintedTurns != state.turns || state.paintedExtra != state.extraTurns
 						state.paintedTurns, state.paintedExtra = state.turns, state.extraTurns
+						// A zoomed box is sized for the picture it shows.
+						if turned && zoom != 0 && !state.bezel.duo {
+							ctx.Invalidate()
+						}
 					}
 					if state.paintedSize.X == 0 {
 						return
 					}
-					layout := state.bezel.layout(rect, float32(state.paintedSize.X), float32(state.paintedSize.Y), state.paintedTurns, state.paintedExtra)
-					layout.hinge = state.displayedHinge()
-					if layout.duoInner && state.hingeTarget == 0 {
-						layout.hinge = max(layout.hinge, simulatorDuoHandoffAngle)
+					width, height, hinge := float32(state.paintedSize.X), float32(state.paintedSize.Y), state.displayedHinge()
+					layout := state.bezel.layout(rect, width, height, state.paintedTurns, state.paintedExtra)
+					layout.hinge = hinge
+					duo := state.bezel.duo
+					if duo {
+						// Feed the same viewport and physical orientation to the
+						// animation when either display is supplying the bitmap.
+						layout = state.bezel.duoMotionLayout(rect, width, height, state.paintedTurns, state.paintedExtra, hinge)
 					}
-					duration := d.theme.Tokens.Duration("motion-slow")
+					duration := d.theme.Tokens.Duration("motion-device")
 					if ctx.Preferences().ReduceMotion {
 						duration = 0
 					}
-					pose := state.screenMotion.retarget(now, layout, rect, zoom, now.Before(state.hingeDirectUntil),
-						duration, d.theme.Tokens.Easing("easing-emphasized"))
+					pose := state.screenMotion.retarget(now, layout, rect, zoom, state.hingeDraft != nil,
+						duration, d.theme.Tokens.Easing("easing-device"))
 					if state.screenMotion.moving(now) {
 						p.AnimationFrameRate(60)
 					}
-					paint := func() {
-						state.bezel.paint(p, pose.simulatorFrameLayout, state.bitmap, state.screenMaskForSize(float64(state.paintedSize.X), float64(state.paintedSize.Y)), pressed)
+					scale := float32(1)
+					if duo {
+						if simulatorTrace {
+							if state.hingeDraft != nil || state.screenMotion.moving(now) {
+								if !state.duoDisplay.paintAt.IsZero() {
+									log.Printf("Simulator Duo paint interval=%v angle=%.1f", now.Sub(state.duoDisplay.paintAt).Round(100*time.Microsecond), pose.hinge)
+								}
+								state.duoDisplay.paintAt = now
+							} else {
+								state.duoDisplay.paintAt = time.Time{}
+							}
+						}
+						// The motion carries the previous orientation's size. Fold
+						// this fit to it about the silhouette's center.
+						scale = pose.short / layout.short
+						pose.simulatorFrameLayout = state.bezel.duoLayout(rect, pose.turns, pose.extra, pose.hinge)
+						layout = state.bezel.duoLayout(rect, layout.turns, layout.extra, layout.hinge).duoTouchLayout()
 					}
-					if rotation := pose.rotation + float32(pose.extra*90); rotation != 0 {
-						p.Transform(n.Rotation(rotation), pose.screen.X+pose.screen.W/2, pose.screen.Y+pose.screen.H/2, paint)
+					paint := func() {
+						if duo {
+							coverMask := state.screenMaskForSize(simulatorDuoCoverWidth, simulatorDuoCoverHeight)
+							innerMask := state.screenMaskForSize(simulatorDuoInnerWidth, simulatorDuoInnerHeight)
+							state.bezel.paintDuo(p, pose.simulatorFrameLayout, state.duoCoverPicture.bitmap, state.duoInnerPicture.bitmap, coverMask, innerMask, pressed)
+						} else {
+							mask := state.screenMaskForSize(float64(width), float64(height))
+							state.bezel.paint(p, pose.simulatorFrameLayout, state.bitmap, mask, pressed)
+						}
+					}
+					if rotation := pose.rotation + float32(pose.extra*90); rotation != 0 || scale != 1 {
+						cx, cy := pose.turnCenter()
+						p.Transform(n.Rotation(rotation).Then(n.Scaling(scale, scale)), cx, cy, paint)
 					} else {
 						paint()
 					}
@@ -544,20 +629,55 @@ func (d *desktop) simulatorScreen(ctx *n.Context, owner string, state *simulator
 				d.releaseSimulatorTouch(state)
 			}
 		}
+		view := state.zoomViews[state.selected]
+		if view == nil {
+			view = &simulatorZoomView{}
+			state.zoomViews[state.selected] = view
+		}
 		if zoom == 0 {
+			view.width, view.height = 0, 0
 			n.Box(ctx).Fill().Padding(8+toolbarInset, 8, 8, 8).Children(func() { screen(n.Box(ctx.Key(state.selected)).Fill()) })
 			return
 		}
 		size := viewport.Bounds()
-		scale := zoom / max(.01, state.scale)
-		width, height := state.bezel.frameSize(float32(state.width*scale), float32(state.height*scale), state.turns)
-		if state.extraTurns%2 != 0 {
+		frameWidth, frameHeight, pixelScale := state.width, state.height, state.scale
+		turns, extra := state.turns, state.extraTurns
+		if !state.bezel.duo && state.paintedSize.X != 0 {
+			// Size the box for the picture on screen, so that it changes
+			// with the turn it shows rather than ahead of it.
+			frameWidth, frameHeight = float64(state.paintedSize.X), float64(state.paintedSize.Y)
+			turns, extra = state.paintedTurns, state.paintedExtra
+		}
+		if state.bezel.duo && state.paintedSize.X != 0 {
+			turns, extra = state.paintedTurns, state.paintedExtra
+			if simulatorDuoInner(float32(state.paintedSize.X), float32(state.paintedSize.Y)) {
+				turns = (turns - 1) & 3
+			}
+			width, height := simulatorDuoScreenSize(true, turns)
+			frameWidth, frameHeight = float64(width), float64(height)
+			turns, pixelScale = (turns+1)&3, max(2, state.duoDisplay.geometry.Scale)
+		}
+		scale := zoom / max(.01, pixelScale)
+		width, height := state.bezel.frameSize(float32(frameWidth*scale), float32(frameHeight*scale), turns)
+		if extra%2 != 0 {
 			width, height = height, width
 		}
-		n.Scroll(ctx).Fill().Children(func() {
+		contentHeight := max(height, size.H-toolbarInset)
+		centerX, centerY := max(width, size.W)/2, toolbarInset+contentHeight/2
+		if width != view.width || height != view.height {
+			// The device changes size about its center, which stays where it
+			// shows: from a fitted view, the middle of the area it fit in.
+			x, y := size.W/2, (toolbarInset+size.H)/2
+			if view.width > 0 {
+				x, y = view.centerX-view.x.X, view.centerY-view.y.Y
+			}
+			view.x.X, view.y.Y = max(0, centerX-x), max(0, centerY-y)
+			view.width, view.height = width, height
+		}
+		view.centerX, view.centerY = centerX, centerY
+		n.Scroll(ctx).Fill().TrackScroll(&view.y).Children(func() {
 			n.Column(ctx).FillWidth().Padding(toolbarInset, 0, 0, 0).Children(func() {
-				contentHeight := max(height, size.H-toolbarInset)
-				n.ScrollHorizontal(ctx).FillWidth().Height(contentHeight).Children(func() {
+				n.ScrollHorizontal(ctx).FillWidth().Height(contentHeight).TrackScroll(&view.x).Children(func() {
 					n.Box(ctx).Size(max(width, size.W), contentHeight).Center().Children(func() {
 						screen(n.Box(ctx.Key(state.selected)).Size(width, height).Shrink(0))
 					})
