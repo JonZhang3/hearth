@@ -116,14 +116,20 @@ func (t *Theme) contextMenuContentWidth(c *n.Context, actions []ContextMenuActio
 	}
 	for _, action := range actions {
 		label, _ := c.MeasureText(10000, n.Span{Text: action.Label, Font: t.UIFont, Size: size, Weight: 400})
-		// Surface padding, border, row insets and the leading glyph.
-		rowWidth := label + 82
+		// Surface padding, border, row insets, the leading glyph and a pixel
+		// on each side for rounding the measured label.
+		rowWidth := label + 62
+		// Room for the check whether or not it shows, so that the menu keeps
+		// its width as a row is checked.
+		if action.Checked != nil && !action.OmitIconPlaceholder {
+			rowWidth += 26
+		}
 		if action.OmitIconPlaceholder {
 			// Device rows need room for the scroll gutter and only the active check.
 			gutter := (n.ScrollbarStyle{}).Resolve(c.Theme()).TrackWidth
 			rowWidth = label + 2 + contextMenuInset + 20 + gutter + 8
-			if action.Checked != nil {
-				rowWidth += 22
+			if action.Checked != nil && *action.Checked {
+				rowWidth += 26
 			}
 		}
 		if action.Hint != "" {
@@ -136,6 +142,12 @@ func (t *Theme) contextMenuContentWidth(c *n.Context, actions []ContextMenuActio
 		}
 		if len(action.Children) > 0 {
 			rowWidth += 22
+			if action.Value == "" {
+				rowWidth += 2
+			}
+		}
+		if len(action.HintKeys) > 0 {
+			rowWidth += 6
 		}
 		for _, key := range action.HintKeys {
 			hint, _ := c.MeasureText(10000, n.Span{Text: key, Font: t.UIFont, Size: t.UIFontSize - 2, Weight: 500})
@@ -157,9 +169,6 @@ func (t *Theme) contextItem(c *n.Context, item n.Element, action ContextMenuActi
 		label += ". " + action.Description
 	}
 	item.Cursor(t.ActionCursor(action.Disabled)).Label(label).FillWidth().MinHeight(0).Padding(8, 10).Gap(10).Radius(RadiusLG).Row().AlignItems(n.Center).Justify(n.Start).FontSize(t.SmallFontSize()).LineHeight(1.5).FontWeight(400).Disabled(action.Disabled).DimDisabled(false)
-	if action.Hint != "" && !submenu {
-		item.Padding(8, 32, 8, 10)
-	}
 	if action.Disabled {
 		item.Opacity(.4)
 	}
@@ -173,21 +182,18 @@ func (t *Theme) contextItem(c *n.Context, item n.Element, action ContextMenuActi
 		}
 		item.Background(fill)
 	}
-	item.Children(func() {
-		if action.Checked != nil {
-			item.Role(n.RoleMenuItemCheckBox).Checked(*action.Checked).Padding(8, 32, 8, 10)
-			target := float32(0)
-			if *action.Checked {
-				target = 1
-			}
-			progress := target
-			if !c.Preferences().ReduceMotion {
-				progress = item.AnimateTo("checked", target, n.Animation{Spring: n.SpringOptions{Stiffness: 360, Damping: 32, Mass: .6}})
-			}
-			if progress > 0 {
-				n.Icon(c, icons.Get("Tick02Icon", true)).Size(16, 16).Absolute().Right(8).Top((t.UIFontSize-1)*.75).Opacity(progress).Scale(.75+.25*progress, .75+.25*progress).AccessHidden(true).IgnoreInput(true)
-			}
+	// The check takes room at the end of the row only while it shows.
+	checkProgress := float32(0)
+	if action.Checked != nil {
+		item.Role(n.RoleMenuItemCheckBox).Checked(*action.Checked)
+		if *action.Checked {
+			checkProgress = 1
 		}
+		if !c.Preferences().ReduceMotion {
+			checkProgress = item.AnimateTo("checked", checkProgress, n.Animation{Spring: n.SpringOptions{Stiffness: 360, Damping: 32, Mass: .6}})
+		}
+	}
+	item.Children(func() {
 		if action.RenderIcon != nil {
 			action.RenderIcon(c)
 		} else if action.Icon != "" {
@@ -225,6 +231,9 @@ func (t *Theme) contextItem(c *n.Context, item n.Element, action ContextMenuActi
 					n.Icon(c, icons.Get("ArrowRight01Icon", false)).Size(14, 14).Shrink(0)
 				}
 			})
+		}
+		if checkProgress > 0 {
+			n.Icon(c, icons.Get("Tick02Icon", true)).Size(16, 16).Shrink(0).Opacity(checkProgress).Scale(.75+.25*checkProgress, .75+.25*checkProgress).AccessHidden(true).IgnoreInput(true)
 		}
 	})
 }

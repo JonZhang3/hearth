@@ -199,7 +199,7 @@ func (d *desktop) simulatorMenuBar(ctx *n.Context, state *simulatorTabView) {
 }
 
 func (d *desktop) simulatorMenu(ctx *n.Context, menu *u.ContextMenuState, label string, actions []simulatorAction) {
-	menu.AlignTriggerStart = true
+	menu.AlignTriggerStart, menu.FitContent = true, true
 	button := d.theme.Button(ctx, u.ButtonOptions{Label: label, Variant: u.ButtonGhost, Size: "sm", Popup: n.PopupMenu, Expanded: menu.Open}).
 		FontWeight(400).Shrink(0)
 	options := make([]u.ContextMenuAction, 0, len(actions))
@@ -312,7 +312,7 @@ func (d *desktop) simulatorEditActions(state *simulatorTabView) []simulatorActio
 		{"copy", tr.SimulatorCopy(), "Copy01Icon", n.Super, n.KeyC, "⌘C"},
 		{"paste", tr.SimulatorPaste(), "ClipboardPasteIcon", n.Super, n.KeyV, "⌘V"},
 		{"delete", tr.SimulatorDelete(), "Delete02Icon", 0, n.KeyBackspace, "⌫"},
-		{"selectAll", tr.SimulatorSelectAll(), "SquareDashedIcon", n.Super, n.KeyA, "⌘A"},
+		{"selectAll", tr.SimulatorSelectAll(), "TextSelectIcon", n.Super, n.KeyA, "⌘A"},
 		{"undo", tr.SimulatorUndo(), "Undo02Icon", n.Super, n.KeyZ, "⌘Z"},
 		{"redo", tr.SimulatorRedo(), "Redo02Icon", n.Super | n.Shift, n.KeyZ, "⌘⇧Z"},
 	}
@@ -322,7 +322,7 @@ func (d *desktop) simulatorEditActions(state *simulatorTabView) []simulatorActio
 			mods: item.mods, key: item.key, run: func() { d.simulatorEdit(state, item.id) }})
 	}
 	on := state.clipboards[state.selected]
-	return append(actions, simulatorAction{}, simulatorAction{ContextMenuAction: u.ContextMenuAction{ID: "clipboard", Label: tr.SimulatorClipboard(), Icon: "ClipboardIcon", Checked: &on, Disabled: !state.inputReady}, run: func() {
+	return append(actions, simulatorAction{}, simulatorAction{ContextMenuAction: u.ContextMenuAction{ID: "clipboard", Label: tr.SimulatorClipboard(), Icon: "LaptopPhoneSyncIcon", Checked: &on, Disabled: !state.inputReady}, run: func() {
 		state.clipboards[state.selected] = !on
 		if state.connection != nil {
 			state.connection.clipboardSeen = false
