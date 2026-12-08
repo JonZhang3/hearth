@@ -111,7 +111,7 @@ func (d *desktop) annotationChip(ctx *n.Context, view *chatView, thread string, 
 					if showDetails != nil {
 						d.chatAttachmentImage(rc.Key(im.ID), view, thread, im, false, nil)
 					} else {
-						d.chatPreviewImage(rc.Key(im.ID), view, im, false, func() ([]byte, error) { return d.readChatAttachmentImage(view.worktreeID, thread, im) }, nil, true)
+						d.chatPreviewImage(rc.Key(im.ID), view, im, false, func() ([]byte, error) { return d.readChatAttachmentImage(view.worktreeID, thread, im) }, nil, true, chatAttachmentCacheKey(view.worktreeID, thread, im))
 					}
 				}
 				content := func() {

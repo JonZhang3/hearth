@@ -47,6 +47,7 @@ type chatWorktreeState struct {
 	catalogLoaded    bool // a catalog has arrived at least once
 	catalogFailure   error
 	parser           md.Parser
+	images           chatImageCache
 	websites         map[string]*chatWebsiteResource
 	externalFolders  map[string][]string
 	pathNavigation   uint64

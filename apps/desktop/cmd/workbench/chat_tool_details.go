@@ -480,7 +480,7 @@ func (d *desktop) chatToolResultBlocks(ctx *n.Context, view *chatView, a c.ChatA
 		case "image":
 			if block.Image != nil {
 				item, thread, worktree := *block.Image, a.ThreadID, view.worktreeID
-				d.chatImagePreviewCard(key, view, item, false, func() ([]byte, error) { return d.readChatAttachmentImage(worktree, thread, item) }, nil, chatImageCardOptions{hideTooltip: true})
+				d.chatImagePreviewCard(key, view, item, false, func() ([]byte, error) { return d.readChatAttachmentImage(worktree, thread, item) }, nil, chatImageCardOptions{hideTooltip: true, cache: chatAttachmentCacheKey(worktree, thread, item)})
 				continue
 			}
 			if strings.HasPrefix(block.URI, "https://") || strings.HasPrefix(block.URI, "http://") {

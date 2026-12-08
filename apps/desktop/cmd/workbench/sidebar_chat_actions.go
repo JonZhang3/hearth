@@ -253,6 +253,7 @@ func (d *desktop) releaseChatView(id string) {
 		view.clearChatMarkdown()
 	}
 	delete(d.chat.views, id)
+	d.chat.images.dropThread(id)
 	delete(d.chat.mcpAuthRequired, chatMcpScope{threadID: id})
 	delete(d.chat.mcpAuthDismissed, id)
 }

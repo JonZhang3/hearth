@@ -30,6 +30,7 @@ type chatAttachmentPreview struct {
 	load                    func() ([]byte, error)
 	item                    c.ChatAttachment
 	image                   n.ImageSource
+	request                 uint64
 	zoom, x, y              float32
 	dragX, dragY            float32
 	dragging, backdropPress bool
@@ -244,7 +245,7 @@ func (d *desktop) renderChatAttachments(ctx *n.Context, view *chatView, thread s
 				var data []byte
 				err := d.client.Request(ctx, "chat.history.readCodexImage", input, &data)
 				return data, err
-			}, nil, false)
+			}, nil, false, input)
 		}
 		for _, item := range doc.Images {
 			if d.chatAttachmentImage(ctx.Key(item.ID), view, thread, item, draft, func(card n.Element) {
@@ -436,12 +437,12 @@ func (d *desktop) readChatAttachmentImage(worktree, thread string, item c.ChatAt
 
 func (d *desktop) chatAttachmentImage(ctx *n.Context, view *chatView, thread string, item c.ChatAttachment, draft bool, decoration func(n.Element)) bool {
 	worktree := view.worktreeID
-	return d.chatPreviewImage(ctx, view, item, draft, func() ([]byte, error) { return d.readChatAttachmentImage(worktree, thread, item) }, decoration, false)
+	return d.chatPreviewImage(ctx, view, item, draft, func() ([]byte, error) { return d.readChatAttachmentImage(worktree, thread, item) }, decoration, false, chatAttachmentCacheKey(worktree, thread, item))
 }
 
 // chatPreviewImage reports whether the card participates in the attachment strip.
-func (d *desktop) chatPreviewImage(ctx *n.Context, view *chatView, item c.ChatAttachment, draft bool, load func() ([]byte, error), decoration func(n.Element), passive bool) bool {
-	return d.chatImagePreviewCard(ctx, view, item, draft, load, decoration, chatImageCardOptions{passive: passive})
+func (d *desktop) chatPreviewImage(ctx *n.Context, view *chatView, item c.ChatAttachment, draft bool, load func() ([]byte, error), decoration func(n.Element), passive bool, cache any) bool {
+	return d.chatImagePreviewCard(ctx, view, item, draft, load, decoration, chatImageCardOptions{passive: passive, cache: cache})
 }
 
 type chatImageCardOptions struct {
@@ -449,6 +450,89 @@ type chatImageCardOptions struct {
 	toolThumbnail bool
 	hideTooltip   bool
 	activate      bool
+	// cache identifies immutable image bytes, so a card the timeline
+	// mounts again reuses the decoded bitmap instead of reading and
+	// decoding the image again. Nil leaves the card uncached.
+	cache any
+}
+
+// chatAttachmentImageKey identifies a stored attachment's bytes.
+type chatAttachmentImageKey struct{ worktree, thread, id string }
+
+const (
+	// Cards show at most 112×64 DIPs; the thumbnail covers them at 2×.
+	chatImageThumbnailSide = 256
+	chatImageCacheBytes    = 32 << 20
+	chatImageCacheEntries  = 256
+)
+
+type chatImageCacheEntry struct {
+	bitmap *n.Bitmap
+	bytes  int
+	used   uint64
+}
+
+// chatImageCache keeps recently decoded transcript images on the main
+// thread, bounded by their decoded size.
+type chatImageCache struct {
+	entries map[any]*chatImageCacheEntry
+	bytes   int
+	clock   uint64
+}
+
+func (cache *chatImageCache) get(key any) *n.Bitmap {
+	entry := cache.entries[key]
+	if entry == nil {
+		return nil
+	}
+	cache.clock++
+	entry.used = cache.clock
+	return entry.bitmap
+}
+
+// dropThread releases the thumbnails of a Chat whose view closed.
+func (cache *chatImageCache) dropThread(thread string) {
+	for key, entry := range cache.entries {
+		var owner string
+		switch key := key.(type) {
+		case chatAttachmentImageKey:
+			owner = key.thread
+		case c.CodexHistoryImageRead:
+			owner = key.ThreadID
+		}
+		if owner == thread {
+			delete(cache.entries, key)
+			cache.bytes -= entry.bytes
+		}
+	}
+}
+
+func (cache *chatImageCache) put(key any, bitmap *n.Bitmap) {
+	w, h := bitmap.Size()
+	size := w * h * 4
+	if size > chatImageCacheBytes/4 {
+		return
+	}
+	if cache.entries == nil {
+		cache.entries = make(map[any]*chatImageCacheEntry)
+	}
+	if previous := cache.entries[key]; previous != nil {
+		cache.bytes -= previous.bytes
+	}
+	cache.clock++
+	cache.entries[key] = &chatImageCacheEntry{bitmap: bitmap, bytes: size, used: cache.clock}
+	cache.bytes += size
+	for cache.bytes > chatImageCacheBytes || len(cache.entries) > chatImageCacheEntries {
+		var oldestKey any
+		var oldest *chatImageCacheEntry
+		for key, entry := range cache.entries {
+			if oldest == nil || entry.used < oldest.used {
+				oldestKey, oldest = key, entry
+			}
+		}
+		delete(cache.entries, oldestKey)
+		cache.bytes -= oldest.bytes
+	}
 }
 
 func (d *desktop) chatImagePreviewCard(ctx *n.Context, view *chatView, item c.ChatAttachment, draft bool, load func() ([]byte, error), decoration func(n.Element), opts chatImageCardOptions) bool {
@@ -463,6 +547,11 @@ func (d *desktop) chatImagePreviewCard(ctx *n.Context, view *chatView, item c.Ch
 	if opts.toolThumbnail {
 		card.Size(64, 26)
 	}
+	if !state.requested && opts.cache != nil {
+		if bitmap := d.chat.images.get(opts.cache); bitmap != nil {
+			state.requested, state.image = true, bitmap
+		}
+	}
 	if !state.requested && d.client != nil && (!opts.toolThumbnail || card.InView() && !ctx.WindowHidden()) {
 		state.requested = true
 		go func() {
@@ -471,9 +560,14 @@ func (d *desktop) chatImagePreviewCard(ctx *n.Context, view *chatView, item c.Ch
 				mygo.RunOnMain(func() {
 					if bitmap != nil {
 						state.image = bitmap
+						if opts.cache != nil {
+							d.chat.images.put(opts.cache, bitmap)
+						}
 					}
 					state.failed = bitmap == nil
-					d.window.Invalidate()
+					if d.window != nil {
+						d.window.Invalidate()
+					}
 				})
 			}()
 			data, err := load()
@@ -484,7 +578,7 @@ func (d *desktop) chatImagePreviewCard(ctx *n.Context, view *chatView, item c.Ch
 			if err != nil || int64(size.Width)*int64(size.Height) > 24_000_000 {
 				return
 			}
-			bitmap, _ = n.DecodeBitmap(data)
+			bitmap, _ = n.DecodeBitmapScaled(data, chatImageThumbnailSide)
 		}()
 	}
 	if draft && state.requested && state.image == nil && !state.failed {
@@ -533,6 +627,7 @@ func (d *desktop) chatImagePreviewCard(ctx *n.Context, view *chatView, item c.Ch
 		if (frame.Clicked() || opts.activate) && state.image != nil {
 			preview := &view.attachmentPreview
 			preview.open, preview.load, preview.item, preview.image = true, load, item, state.image
+			d.loadChatAttachmentPreview(preview, load)
 			preview.zoom, preview.x, preview.y = 1, 0, 0
 			preview.dragging, preview.backdropPress = false, false
 		}
@@ -541,6 +636,35 @@ func (d *desktop) chatImagePreviewCard(ctx *n.Context, view *chatView, item c.Ch
 		}
 	})
 	return true
+}
+
+// The card holds a thumbnail; the lightbox shows it until the full image decodes.
+func (d *desktop) loadChatAttachmentPreview(preview *chatAttachmentPreview, load func() ([]byte, error)) {
+	preview.request++
+	request := preview.request
+	go func() {
+		data, err := load()
+		if err != nil {
+			return
+		}
+		size, _, err := image.DecodeConfig(bytes.NewReader(data))
+		if err != nil || int64(size.Width)*int64(size.Height) > 24_000_000 {
+			return
+		}
+		bitmap, err := n.DecodeBitmap(data)
+		if err != nil {
+			return
+		}
+		mygo.RunOnMain(func() {
+			if !preview.open || preview.request != request {
+				return
+			}
+			preview.image = bitmap
+			if d.window != nil {
+				d.window.Invalidate()
+			}
+		})
+	}()
 }
 
 func (d *desktop) chatAttachmentLightbox(ctx *n.Context, view *chatView) {
@@ -658,4 +782,11 @@ func (d *desktop) saveChatAttachmentImage(item c.ChatAttachment, load func() ([]
 	if err != nil {
 		mygo.RunOnMain(func() { d.toasts.Show(u.ToastError, d.tr.UserError(err, "userErrors.attachment"), u.ToastOptions{}) })
 	}
+}
+
+func chatAttachmentCacheKey(worktree, thread string, item c.ChatAttachment) any {
+	if item.ID == "" {
+		return nil
+	}
+	return chatAttachmentImageKey{worktree, thread, item.ID}
 }
