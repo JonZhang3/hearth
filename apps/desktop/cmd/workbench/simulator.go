@@ -122,6 +122,9 @@ type simulatorConnection struct {
 	// so Window.Repaint reaches it even while other drawings animate.
 	drawArmed atomic.Bool
 	rescale   chan float64
+	// lastFrame holds when the preview last delivered a frame, in Unix nanoseconds.
+	lastFrame      atomic.Int64
+	checkingDevice atomic.Bool
 }
 
 func (c *simulatorConnection) scale() float64 {
@@ -589,6 +592,12 @@ func (d *desktop) connectSimulator(state *simulatorTabView) {
 			}
 			var result c.SimulatorResult
 			err := client.Request(ctx, command.method, command.input, &result)
+			if err != nil && command.report {
+				if devices, stopped := simulatorDeviceStopped(ctx, client, conn.device); stopped {
+					mygo.RunOnMain(func() { d.forgetStoppedSimulator(state, conn, devices) })
+					return
+				}
+			}
 			if simulatorTrace && command.input.Action == "hinge" {
 				log.Printf("Simulator hinge write angle=%s final=%t error=%v", command.input.Value, command.report, err)
 			}
@@ -627,6 +636,24 @@ func (d *desktop) connectSimulator(state *simulatorTabView) {
 			}
 		}
 	}()
+	go func() {
+		// A still screen sends no frames, and a device stopped elsewhere may
+		// leave the stream open, so confirm the device whenever frames pause.
+		const quiet = 3 * time.Second
+		conn.lastFrame.Store(time.Now().UnixNano())
+		ticker := time.NewTicker(quiet)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				if time.Since(time.Unix(0, conn.lastFrame.Load())) >= quiet {
+					d.checkSimulatorDevice(state, conn, client)
+				}
+			}
+		}
+	}()
 
 	go func() {
 		const maxFailedStarts = 3
@@ -647,6 +674,7 @@ func (d *desktop) connectSimulator(state *simulatorTabView) {
 				failedStarts++
 			}
 			log.Printf("Simulator preview %s disconnected (consecutive startup failures: %d): %v", conn.device, failedStarts, err)
+			d.checkSimulatorDevice(state, conn, client)
 			mygo.RunOnMain(func() {
 				if state.connection == conn {
 					state.inputReady, state.touch, conn.touchLimit = false, false, 0
@@ -673,6 +701,10 @@ func (d *desktop) connectSimulator(state *simulatorTabView) {
 		if ctx.Err() != nil {
 			return
 		}
+		if devices, stopped := simulatorDeviceStopped(ctx, client, conn.device); stopped {
+			mygo.RunOnMain(func() { d.forgetStoppedSimulator(state, conn, devices) })
+			return
+		}
 		mygo.RunOnMain(func() {
 			if state.connection != conn {
 				return
@@ -682,6 +714,57 @@ func (d *desktop) connectSimulator(state *simulatorTabView) {
 			d.window.Invalidate()
 		})
 	}()
+}
+
+// simulatorDeviceStopped reports whether the device left the Booted state
+// outside Hearth, such as from Simulator.app or simctl.
+func simulatorDeviceStopped(ctx context.Context, client *runtimeclient.Client, id string) ([]c.SimulatorDevice, bool) {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	var result c.SimulatorResult
+	if err := client.Request(ctx, "simulator.list", c.SimulatorInput{}, &result); err != nil {
+		return nil, false
+	}
+	index := slices.IndexFunc(result.Devices, func(device c.SimulatorDevice) bool { return device.ID == id })
+	return result.Devices, index < 0 || result.Devices[index].State != "Booted"
+}
+
+// checkSimulatorDevice confirms in the background that the connected device
+// is still booted, and forgets it when it stopped elsewhere.
+func (d *desktop) checkSimulatorDevice(state *simulatorTabView, conn *simulatorConnection, client *runtimeclient.Client) {
+	if !conn.checkingDevice.CompareAndSwap(false, true) {
+		return
+	}
+	go func() {
+		defer conn.checkingDevice.Store(false)
+		if devices, stopped := simulatorDeviceStopped(conn.ctx, client, conn.device); stopped {
+			mygo.RunOnMain(func() { d.forgetStoppedSimulator(state, conn, devices) })
+		}
+	}()
+}
+
+// forgetStoppedSimulator returns every view of a device that stopped
+// elsewhere to its device picker, using the fresh device list.
+func (d *desktop) forgetStoppedSimulator(state *simulatorTabView, conn *simulatorConnection, devices []c.SimulatorDevice) {
+	if state.connection != conn || state.shuttingDown {
+		return
+	}
+	delete(state.recording, conn.device)
+	for _, view := range d.simulators {
+		if view.closed || view.shuttingDown || view.environment.Status != c.SimulatorEnvironmentReady {
+			continue
+		}
+		// A list requested before the device stopped would bring it back.
+		view.cancelRefresh()
+		view.devices = slices.Clone(devices)
+		view.pruneZoomViews()
+		if view.selected == conn.device {
+			view.disconnect()
+			view.error = ""
+		}
+		view.reconcileSelection()
+	}
+	d.window.Invalidate()
 }
 
 func (d *desktop) readSimulatorPreview(conn *simulatorConnection, state *simulatorTabView, endpoint c.SimulatorResult, ready *atomic.Bool) error {
@@ -706,6 +789,7 @@ func (d *desktop) readSimulatorPreview(conn *simulatorConnection, state *simulat
 	}
 	var geometry atomic.Pointer[c.SimulatorResult]
 	publish := func(frame *simulatorFrame) {
+		conn.lastFrame.Store(time.Now().UnixNano())
 		current := geometry.Load()
 		size, dual := frame.size(), frame.source.Feed != ""
 		if dual && (current == nil || current.DisplayID == "") {
