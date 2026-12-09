@@ -649,12 +649,16 @@ func (d *desktop) closeActiveTab() {
 }
 
 // hasClosableTarget reports whether tab.close has a Tab or tool to close. A
-// Chat is what its view presents and never closes there.
+// Chat, or an agent Terminal in its own view, is what its view presents and
+// never closes there.
 func hasClosableTarget(session *c.WorktreeSession, focused focusedSidebarTool) bool {
 	if activeSidebarTool(session, focused) != "" {
 		return true
 	}
 	if session.ActiveTabID == nil {
+		return false
+	}
+	if owner := worktreeOwningChatTab(session); owner != "" && *session.ActiveTabID == owner {
 		return false
 	}
 	for _, tab := range session.Tabs {

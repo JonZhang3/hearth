@@ -712,6 +712,11 @@ func (d *desktop) closeChatTab(id string) {
 					d.removeWorktreeTab(d.data.Session.WorktreeID, id)
 					return
 				}
+				if id == worktreeOwningChatTab(d.data.Session) {
+					// An agent Terminal's own view presents it; it closes
+					// from its Sidebar row.
+					return
+				}
 				d.closeTerminalTab(d.data.Session.WorktreeID, id, false)
 				return
 			}

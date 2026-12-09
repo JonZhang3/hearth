@@ -877,6 +877,18 @@ func (d *desktop) worktreeContent(ctx *n.Context) {
 				label.Translate(0, -.07*d.theme.UIFontSize)
 			}
 		}
+		if terminal, ok := tab.(*c.TerminalTab); ok && item.ID == chatTabID && !item.Disabled {
+			// An agent Terminal's own view presents it as its Chat: first,
+			// fixed in place, titled without a tooltip or activity ring. It
+			// closes from its Sidebar row, which confirms running processes.
+			item.Fixed = true
+			item.Unclosable = true
+			item.NoTooltip = true
+			item.Icon = func(ctx *n.Context) { d.terminalAgentTabMark(ctx, terminal) }
+			item.StyleLabel = func(label n.Element) {
+				label.Translate(0, -.07*d.theme.UIFontSize)
+			}
+		}
 		items = append(items, item)
 	}
 	// Adjust the title bar spacing when navigation collapses,
@@ -945,10 +957,16 @@ func mainWorktreeActiveTab(session *c.WorktreeSession) *string {
 	return session.ActiveTabID
 }
 
+// worktreeOwningChatTab returns the Tab a view exists to show: its Chat's, or
+// its agent Terminal session's.
 func worktreeOwningChatTab(session *c.WorktreeSession) string {
+	terminalID, terminalView := session.TerminalViewTab()
 	for _, tab := range session.Tabs {
 		if chat, ok := tab.(*c.ChatTab); ok && chat.ThreadID == session.ViewID {
 			return chat.ID
+		}
+		if terminal, ok := tab.(*c.TerminalTab); ok && terminalView && terminal.ID == terminalID {
+			return terminal.ID
 		}
 	}
 	return ""

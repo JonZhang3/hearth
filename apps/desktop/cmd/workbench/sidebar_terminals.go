@@ -39,21 +39,26 @@ func liveTerminalProviderInstance(tab *c.TerminalTab, view *desktopTerminal) *st
 }
 
 // Project only retained Terminal views. A saved tab alone does not represent
-// a running session in another Worktree.
+// a running session in another Worktree. An agent session stays listed after
+// its agent or shell exits, so its view keeps a way back and a way to close.
+// This only reads state, so navigation can use it without a build.
 func (d *desktop) sidebarTerminalRows(worktree string) []c.WorktreeAgentSummary {
 	var rows []c.WorktreeAgentSummary
 	for _, view := range d.terminals {
 		tab := view.tab
-		if view.worktreeID != worktree || tab == nil || view.exited || view.failure != nil {
+		if view.worktreeID != worktree || tab == nil || view.failure != nil {
 			continue
 		}
 		kind := d.terminalProviderKind(tab, view)
 		instance := liveTerminalProviderInstance(tab, view)
-		if kind == "" && instance == nil {
+		if !view.agentSession && kind == "" && instance == nil {
 			continue
 		}
 		activity := view.agentActivity
-		if view.term == nil {
+		if view.exited {
+			// A finished session no longer runs its Provider.
+			kind, instance, activity = "", nil, "idle"
+		} else if view.term == nil {
 			activity = "connecting"
 		} else if activity == "" || activity == "unknown" {
 			activity = "idle"

@@ -14,6 +14,7 @@ import (
 
 	"github.com/JonZhang3/hearth/apps/desktop/internal/shortcuts"
 
+	"github.com/JonZhang3/hearth/apps/desktop/internal/assets"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/i18n"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/icons"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/runtimeclient"
@@ -47,7 +48,10 @@ type desktopTerminal struct {
 	agentKind, agentActivity string
 	agentTitle               string
 	returnedToShell          bool
-	title                    string
+	// agentSession marks a Terminal the Sidebar lists as an agent session. It
+	// stays listed after its agent or shell exits, until its Tab closes.
+	agentSession bool
+	title        string
 	// find owns the search bar over the terminal.
 	find, focusFind, refocus bool
 	query, searched          string
@@ -341,6 +345,14 @@ func (d *desktop) terminalContent(ctx *n.Context, worktree string, tab *c.Termin
 			return
 		}
 		view = &desktopTerminal{worktreeID: worktree, tab: tab}
+		// A saved Provider or the Terminal's own view makes it an agent
+		// session, even when restored after the agent returned to the shell.
+		if terminalProviderInstance(tab) != nil {
+			view.agentSession = true
+		} else if session := d.data.Session; session != nil && session.WorktreeID == worktree {
+			own, _ := session.TerminalViewTab()
+			view.agentSession = own == tab.ID
+		}
 		d.terminals[tab.ID] = view
 		d.attachTerminal(worktree, tab, view)
 	}
@@ -492,6 +504,9 @@ func (d *desktop) attachTerminal(worktree string, tab *c.TerminalTab, view *desk
 			view.agentKind, view.agentActivity = kind, activity
 			view.agentTitle = title
 			view.returnedToShell = returnedToShell
+			if kind != "" {
+				view.agentSession = true
+			}
 			if view.window != nil {
 				view.window.SetTitle(d.terminalDisplayTitle(view.tab))
 			}
@@ -777,4 +792,14 @@ func (d *desktop) terminalAgentTabIcon(ctx *n.Context, tab *c.TerminalTab) {
 		return
 	}
 	n.Icon(ctx, icons.Get("ComputerTerminal01Icon", false)).Size(16, 16)
+}
+
+// terminalAgentTabMark is the agent Terminal's Provider logo alone, as a
+// Chat's Tab shows its Provider.
+func (d *desktop) terminalAgentTabMark(ctx *n.Context, tab *c.TerminalTab) {
+	if kind := d.terminalProviderKind(tab, d.terminals[tab.ID]); kind != "" {
+		assets.ProviderLogo(ctx, kind, d.theme.Tokens.Dark).Size(14, 14)
+		return
+	}
+	n.Icon(ctx, icons.Get("ComputerTerminal01Icon", false)).Size(14, 14)
 }

@@ -539,7 +539,10 @@ func (d *desktop) main(ctx *n.Context, widths app.ShellWidths) {
 						items = append(items, u.MorphingTabsItem{MorphingTab: u.MorphingTab{ID: id, Label: d.tr.WorktreeSourceControl(), Title: d.tr.WorktreeSourceControl()}, Icon: func(ctx *n.Context) { n.Icon(ctx, icons.Get("GitMergeIcon", false)).Size(16, 16) }})
 					default:
 						if tab := resources[id]; tab != nil {
-							items = append(items, d.worktreeResourceTab(d.data.Session.WorktreeID, tab))
+							item := d.worktreeResourceTab(d.data.Session.WorktreeID, tab)
+							// The view's own agent Terminal closes from its Sidebar row.
+							item.Unclosable = item.Unclosable || id == worktreeOwningChatTab(d.presentedWorktreeSession())
+							items = append(items, item)
 						}
 					}
 				}
