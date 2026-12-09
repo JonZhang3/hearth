@@ -249,7 +249,8 @@ func timelinePlainParagraph(part chatMarkdownPart, span chatTimelineMarkdownRang
 	return strings.ReplaceAll(value, "\x00", "\ufffd")
 }
 
-func (d *desktop) renderTimelineMarkdownBlock(ctx *n.Context, view *chatView, state *chatMarkdownState, block *chatTimelineMarkdownBlock) {
+// renderTimelineMarkdownBlock reports whether it presented the parsed block.
+func (d *desktop) renderTimelineMarkdownBlock(ctx *n.Context, view *chatView, state *chatMarkdownState, block *chatTimelineMarkdownBlock, layout chatMarkdownLayoutInput) bool {
 	if state.content != nil && state.failure == nil {
 		ranges := state.content.timelineRanges()
 		i, exists := slices.BinarySearchFunc(ranges, block.start, func(span chatTimelineMarkdownRange, offset int) int {
@@ -263,15 +264,23 @@ func (d *desktop) renderTimelineMarkdownBlock(ctx *n.Context, view *chatView, st
 				text := n.Text(ctx.Key(key), block.plain).FillWidth().FontSize(d.theme.UIFontSize).LineHeight(24 / d.theme.UIFontSize)
 				state.reading.Mark(text, false)
 				view.markdownWarmup.offer(view.markdownRow-1, text)
-				return
+				return true
 			}
 			for node := span.first; node != nil && node != span.stop; node = node.NextSibling() {
 				d.markdownBlock(ctx, state, part, node, false, false)
 			}
-			return
+			return true
 		}
 	}
 	// The list can reach a distant, previously measured reply before its
-	// parsed document is available again. Keep its row keys and source text.
-	n.Text(ctx, block.text()).FillWidth().FontSize(d.theme.UIFontSize).FixedLineHeight(24)
+	// parsed document is available again. Keep its row keys and hold its
+	// parsed height, or its source space, without presenting Markdown syntax.
+	if state.failure == nil && view.markdownPlaceholder(ctx, block.id, layout) {
+		return false
+	}
+	fallback := n.Text(ctx, block.text()).FillWidth().FontSize(d.theme.UIFontSize).FixedLineHeight(24)
+	if state.failure == nil {
+		fallback.Opacity(0)
+	}
+	return false
 }

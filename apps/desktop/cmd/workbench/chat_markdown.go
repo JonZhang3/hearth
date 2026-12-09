@@ -90,6 +90,22 @@ func (d *desktop) chatMarkdownPart(ctx *n.Context, view *chatView, message c.Cha
 	if width := surface.LayoutBounds().W; width > 0 {
 		state.width = width
 	}
+	// A timeline row can come back before its released parse is ready again.
+	extentID, layout := cacheID, chatMarkdownLayoutInput{
+		source: source, document: message.Document,
+		width: view.scroll.layoutWidth, font: d.theme.UIFontSize, codeFont: d.theme.CodeFontSize,
+	}
+	if block != nil {
+		extentID, layout.source = block.id, block.plan.source
+	}
+	painted := view.trackMarkdownExtent(surface, extentID)
+	// The saved height belongs to the parse actually drawn, which can lag the
+	// wanted source while a new parse is pending.
+	presentParsed := func() {
+		drawn := layout
+		drawn.source, drawn.document = state.content.source, state.parsedDocument
+		painted.presentMarkdown(drawn)
+	}
 	isReview := block == nil && message.Role == "assistant" && strings.Contains(message.Content, reviewPrefix) && (view.snapshot.Thread.ProviderInstanceID != nil && *view.snapshot.Thread.ProviderInstanceID == "codex" || d.notificationProviderKind(view.snapshot.Thread) == "codex")
 	if ctx.Preferences().ReduceMotion {
 		state.fade = chatStreamFade{}
@@ -117,7 +133,9 @@ func (d *desktop) chatMarkdownPart(ctx *n.Context, view *chatView, message c.Cha
 				state.resetMarkdownCopy()
 				state.mediaFrame++
 			}
-			d.renderTimelineMarkdownBlock(ctx, view, state, block)
+			if d.renderTimelineMarkdownBlock(ctx, view, state, block, layout) {
+				presentParsed()
+			}
 		})
 		return
 	}
@@ -129,8 +147,17 @@ func (d *desktop) chatMarkdownPart(ctx *n.Context, view *chatView, message c.Cha
 			if isReview && state.failure == nil {
 				return
 			}
-			n.Text(ctx, message.Content).FillWidth().FontSize(d.theme.UIFontSize).LineHeight(24 / d.theme.UIFontSize)
+			if state.failure == nil && view.markdownPlaceholder(ctx, extentID, layout) {
+				return
+			}
+			fallback := n.Text(ctx, message.Content).FillWidth().FontSize(d.theme.UIFontSize).LineHeight(24 / d.theme.UIFontSize)
+			if state.failure == nil {
+				// Keep the row's estimated space without presenting Markdown
+				// syntax while the first parse is pending.
+				fallback.Opacity(0)
+			}
 		} else {
+			presentParsed()
 			for _, part := range state.content.parts {
 				if fragment := part.html[part.doc.Root]; fragment != nil {
 					d.chatHTML(ctx, state, part, fragment, false)

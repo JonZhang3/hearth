@@ -107,6 +107,7 @@ type chatView struct {
 	markdownMedia              *chatMarkdownMedia
 	markdownNearby             map[string]chatMarkdownNearby
 	markdownWindow             chatMarkdownWindow
+	markdownExtents            map[string]chatMarkdownExtent
 	markdownPreparing          bool
 	markdownFrame              time.Time
 	markdownRow                int

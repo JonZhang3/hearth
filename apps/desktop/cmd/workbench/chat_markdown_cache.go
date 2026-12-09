@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"hash/maphash"
 	"strings"
 	"time"
 
@@ -338,6 +339,7 @@ func (view *chatView) clearChatMarkdown() {
 	view.markdownFrame = time.Time{}
 	view.markdownWindow = chatMarkdownWindow{}
 	view.markdownNearby = nil
+	view.markdownExtents = nil
 	view.markdownLayout = chatTimelineMarkdownLayout{}
 	view.markdownWarmup = chatMarkdownWarmup{}
 	for id, state := range view.markdown {
@@ -348,4 +350,113 @@ func (view *chatView) clearChatMarkdown() {
 		view.markdownMedia.clear()
 		view.markdownMedia = nil
 	}
+}
+
+const chatMarkdownExtentLimit = 1024
+
+var chatMarkdownExtentSeed = maphash.MakeSeed()
+
+// chatMarkdownFingerprint identifies Markdown input without retaining it.
+type chatMarkdownFingerprint struct {
+	size int
+	sum  uint64
+}
+
+func markdownFingerprint[T string | []byte](value T) chatMarkdownFingerprint {
+	// Empty input has the zero fingerprint, which is also the initial
+	// fingerprint of a surface that has saved nothing yet.
+	if len(value) == 0 {
+		return chatMarkdownFingerprint{}
+	}
+	switch v := any(value).(type) {
+	case string:
+		return chatMarkdownFingerprint{len(v), maphash.String(chatMarkdownExtentSeed, v)}
+	case []byte:
+		return chatMarkdownFingerprint{len(v), maphash.Bytes(chatMarkdownExtentSeed, v)}
+	}
+	return chatMarkdownFingerprint{}
+}
+
+// chatMarkdownLayoutInput is what a timeline row's parsed Markdown height
+// depends on.
+type chatMarkdownLayoutInput struct {
+	source         string
+	document       []byte
+	width          float32
+	font, codeFont float32
+}
+
+// chatMarkdownExtent is the height a timeline row's parsed Markdown last
+// occupied for one layout input.
+type chatMarkdownExtent struct {
+	source, document chatMarkdownFingerprint
+	width            float32
+	font, codeFont   float32
+	height           float32
+}
+
+// chatMarkdownPainted is what the previous build of one surface presented.
+type chatMarkdownPainted struct {
+	id      string
+	input   chatMarkdownLayoutInput
+	present bool
+	// The fingerprint of the last source and document this surface saved.
+	savedSource, savedDocument string
+	source, document           chatMarkdownFingerprint
+}
+
+func (e chatMarkdownExtent) matches(input chatMarkdownLayoutInput) bool {
+	return e.width == input.width && e.font == input.font && e.codeFont == input.codeFont &&
+		e.source == markdownFingerprint(input.source) && e.document == markdownFingerprint(input.document)
+}
+
+// trackMarkdownExtent saves the layout height of the previous build when that
+// build presented parsed Markdown for this row at a settled timeline width.
+// The caller calls presentMarkdown once this build presents parsed Markdown again.
+func (view *chatView) trackMarkdownExtent(surface n.Element, id string) *chatMarkdownPainted {
+	painted := n.Local(surface, "markdown-extent", func() chatMarkdownPainted { return chatMarkdownPainted{} })
+	input := painted.input
+	height := surface.LayoutBounds().H
+	if painted.present && painted.id == id && view.markdownRow != 0 && height > 0 && input.width > 0 && input.width == view.scroll.layoutWidth {
+		// Comparing the same string or slice backing is cheap; only new
+		// input is hashed again.
+		if painted.savedSource != input.source {
+			painted.savedSource, painted.source = input.source, markdownFingerprint(input.source)
+		}
+		if painted.savedDocument != string(input.document) {
+			painted.savedDocument, painted.document = string(input.document), markdownFingerprint(input.document)
+		}
+		extent := chatMarkdownExtent{
+			source: painted.source, document: painted.document,
+			width: input.width, font: input.font, codeFont: input.codeFont, height: height,
+		}
+		if _, ok := view.markdownExtents[id]; !ok && len(view.markdownExtents) >= chatMarkdownExtentLimit {
+			for key := range view.markdownExtents {
+				delete(view.markdownExtents, key)
+				break
+			}
+		}
+		if view.markdownExtents == nil {
+			view.markdownExtents = make(map[string]chatMarkdownExtent)
+		}
+		view.markdownExtents[id] = extent
+	}
+	painted.id, painted.present, painted.input = id, false, chatMarkdownLayoutInput{}
+	return painted
+}
+
+// presentMarkdown records the input this build presented as parsed Markdown.
+func (painted *chatMarkdownPainted) presentMarkdown(input chatMarkdownLayoutInput) {
+	painted.present, painted.input = true, input
+}
+
+// markdownPlaceholder holds a returning timeline row at its parsed height
+// while its released parse is prepared again, instead of presenting source.
+func (view *chatView) markdownPlaceholder(ctx *n.Context, id string, want chatMarkdownLayoutInput) bool {
+	extent, ok := view.markdownExtents[id]
+	if !ok || view.markdownRow == 0 || !extent.matches(want) {
+		return false
+	}
+	n.Column(ctx).FillWidth().Height(extent.height)
+	return true
 }
