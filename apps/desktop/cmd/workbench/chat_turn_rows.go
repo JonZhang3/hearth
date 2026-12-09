@@ -284,7 +284,7 @@ func projectChatTurnRows(snapshot *c.ChatThreadSnapshot, entries []chatTimelineE
 			if _, exists := users[row.entry.turnID()]; !exists {
 				users[row.entry.turnID()] = message.CreatedAt
 			}
-		} else if chatFinalAnswer(message) && row.entry.turnID() != "" {
+		} else if chatTurnResult(message) && row.entry.turnID() != "" {
 			terminals[row.entry.turnID()] = i
 		}
 	}
@@ -482,7 +482,7 @@ func projectChatTurnRows(snapshot *c.ChatThreadSnapshot, entries []chatTimelineE
 				continue
 			}
 			message := grouped[i].entry.message
-			answered = grouped[i].kind == "" && message != nil && message.Status != "streaming" && chatFinalAnswer(message)
+			answered = grouped[i].kind == "" && message != nil && message.Status != "streaming" && chatTurnResult(message)
 		}
 		if stopping || !pending && !compacting && (waiting || !answered && !streaming && !toolRunning) {
 			kind := "thinking"
@@ -583,11 +583,16 @@ func placeChatTurnProgress(rows []chatTurnRow, active string, revisions map[stri
 	return result
 }
 
-// chatFinalAnswer reports whether message is a reply that can end its Turn:
-// the assistant's own text, not commentary on its way or a proposed plan.
+// chatFinalAnswer reports whether message is the assistant's own reply that
+// ends its Turn, not commentary on its way or a proposed plan.
 func chatFinalAnswer(message *c.ChatMessage) bool {
-	return message.Role == "assistant" && (message.Stream == "assistant" || message.Stream == "") &&
-		message.Phase != "commentary" && !message.ProposedPlan
+	return chatTurnResult(message) && !message.ProposedPlan
+}
+
+// chatTurnResult reports whether message can end its Turn as its result: a
+// final answer or a proposed plan, so the work before it folds.
+func chatTurnResult(message *c.ChatMessage) bool {
+	return message.Role == "assistant" && (message.Stream == "assistant" || message.Stream == "") && message.Phase != "commentary"
 }
 
 func chatStoppedDuration(activity c.ChatActivity) time.Duration {

@@ -497,6 +497,46 @@ func TestChatThinkingEndsWithFinalResponse(t *testing.T) {
 	}
 }
 
+// A Turn that ends with a proposed plan is finished: its work before the plan
+// folds under the elapsed time, the plan stays in view as its result, and the
+// agent stops showing as thinking once it settles.
+func TestChatPlanEndsItsTurn(t *testing.T) {
+	start, end := "2026-11-26T09:00:00Z", "2026-11-26T09:01:30Z"
+	snapshot := &c.ChatThreadSnapshot{
+		Thread: c.ChatThread{Status: "idle", LatestTurn: &c.ChatLatestTurn{TurnID: "one", State: "completed", RequestedAt: start, StartedAt: &start, CompletedAt: &end}},
+		Messages: []c.ChatMessage{
+			{ID: "user", LogicalTurnID: "one", Role: "user", Ordinal: 1},
+			{ID: "commentary", LogicalTurnID: "one", Role: "assistant", Stream: "assistant", Phase: "commentary", Status: "done", Content: "Looking", Ordinal: 2},
+			{ID: "plan", LogicalTurnID: "one", Role: "assistant", Stream: "assistant", ProposedPlan: true, Status: "done", Content: "# Plan", Ordinal: 4},
+		},
+		Activities: []c.ChatActivity{{ID: "read", LogicalTurnID: "one", Kind: "tool", Status: "done", Ordinal: 3}},
+	}
+	rows := projectChatTurnRows(snapshot, chatTimelineEntries(snapshot), false)
+	fold := slices.IndexFunc(rows, func(row chatTurnRow) bool { return row.kind == "worked" })
+	if fold < 0 || !rows[fold].timed || rows[fold].duration != 90*time.Second {
+		t.Fatal("a Turn ending with a plan did not show its elapsed time")
+	}
+	work := func(row chatTurnRow) bool {
+		entry := row.entry
+		if row.kind == "tools" {
+			entry = row.members[0].entry
+		}
+		return entry != nil && (entry.message != nil && entry.message.ID == "commentary" || entry.activity != nil && entry.activity.ID == "read")
+	}
+	if len(rows[fold].members) != 2 || !slices.ContainsFunc(rows[fold].members, work) || slices.ContainsFunc(rows, work) {
+		t.Fatal("work before the plan stayed outside its Turn's fold")
+	}
+	if !slices.ContainsFunc(rows[fold+1:], func(row chatTurnRow) bool {
+		return row.entry != nil && row.entry.message != nil && row.entry.message.ID == "plan"
+	}) {
+		t.Fatal("the plan was folded away instead of shown as the Turn's result")
+	}
+	snapshot.Thread.Status, snapshot.Thread.LatestTurn.State, snapshot.Thread.LatestTurn.CompletedAt = "running", "running", nil
+	if slices.ContainsFunc(projectChatTurnRows(snapshot, chatTimelineEntries(snapshot), false), func(row chatTurnRow) bool { return row.kind == "thinking" }) {
+		t.Fatal("the settled plan was followed by a thinking row before the thread left running")
+	}
+}
+
 // Moving a recovered rich draft through editing must retain the user's literal
 // content and the exact ranges that identify files in the submitted prompt.
 func TestComposerRichDraftRoundTrip(t *testing.T) {
