@@ -429,6 +429,13 @@ func (v *chatView) updateTimelineFollow(ctx *n.Context, list n.Element, g chatTi
 			s.reveal = ""
 			top, bottom := g.rowTop(index), g.rowTop(index+1)
 			if top < g.offset || bottom > g.offset+g.height {
+				if g.rowTop(g.count)-top <= g.height {
+					// The prompt and the Turn's rows below it fit: show them
+					// at the end, where the list keeps following the reply.
+					v.timeline.ScrollToEnd()
+					ctx.AnimationFrame()
+					return
+				}
 				align := n.End
 				if top < g.offset || bottom-top > g.height {
 					align = n.Start
@@ -443,10 +450,9 @@ func (v *chatView) updateTimelineFollow(ctx *n.Context, list n.Element, g chatTi
 		}
 	}
 	var id, source, parsed string
-	parsePending, processTail := false, false
+	parsePending := false
 	if len(p.rows) > 0 {
 		tail := p.rows[len(p.rows)-1]
-		processTail = tail.kind == "tools" || tail.progress || tail.entry != nil && tail.entry.activity != nil
 		if tail.kind == "" && tail.entry != nil && tail.entry.message != nil && tail.entry.message.Role == "assistant" {
 			id, source = tail.entry.message.ID, tail.entry.message.Content
 			if state := v.markdown[id]; state != nil {
@@ -460,15 +466,13 @@ func (v *chatView) updateTimelineFollow(ctx *n.Context, list n.Element, g chatTi
 	switch {
 	case !follow:
 		s.advancing = false
-	case processTail && (active || s.active || s.advancing && (!g.ready || gap > 1)):
-		// Tool and status rows can also start or extend the current reply,
-		// including when the Runtime delivers them with assistant text.
+	case active || s.active:
+		// Whatever the Turn appends or grows at the end is followed.
 		s.advancing = true
-	case id == "" || source == "":
-		s.advancing = false
-	case (active || s.active || s.tailID == id && s.advancing) && (id != s.tailID || source != s.source || parsed != s.parsed):
+	case id != "" && s.tailID == id && s.advancing && (source != s.source || parsed != s.parsed):
+		// The final reply can still settle its text or layout after the Turn.
 		s.advancing = true
-	case !parsePending && g.ready && g.list.RowMeasured(g.count-1) && g.contentGap() <= 1:
+	case !parsePending && g.ready && g.list.RowMeasured(g.count-1) && gap <= 1:
 		s.advancing = false
 	}
 	s.tailID, s.source, s.parsed, s.active = id, source, parsed, active
