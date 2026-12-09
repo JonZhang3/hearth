@@ -18,10 +18,12 @@ var tokenData []byte
 // Tokens is an immutable palette. Construct a new instance when preferences change.
 // Overrides are CSS custom-property values from the original theme catalog.
 type Tokens struct {
-	Dark    bool
-	values  map[string]string
-	colors  map[string]ui.Color
-	shadows map[string][]Shadow
+	Dark      bool
+	values    map[string]string
+	colors    map[string]ui.Color
+	shadows   map[string][]Shadow
+	easings   map[string]ui.Easing
+	durations map[string]time.Duration
 }
 
 // New resolves the same base, appearance and palette order as the desktop CSS.
@@ -38,7 +40,8 @@ func New(dark bool, overrides map[string]string) *Tokens {
 	for name, value := range overrides {
 		values[strings.TrimPrefix(name, "--")] = value
 	}
-	t := &Tokens{Dark: dark, values: values, colors: map[string]ui.Color{}, shadows: map[string][]Shadow{}}
+	t := &Tokens{Dark: dark, values: values, colors: map[string]ui.Color{}, shadows: map[string][]Shadow{},
+		easings: map[string]ui.Easing{}, durations: map[string]time.Duration{}}
 	// Resolve once, outside frame construction; unknown syntax must fail visibly.
 	for name := range values {
 		if strings.HasPrefix(name, "color-") {
@@ -46,6 +49,12 @@ func New(dark bool, overrides map[string]string) *Tokens {
 		}
 		if strings.HasPrefix(name, "shadow-") {
 			t.shadows[name[7:]] = parseShadows(t.resolve(values[name], 0))
+		}
+		if strings.HasPrefix(name, "easing-") || strings.HasPrefix(name, "ease-") {
+			t.easings[name] = parseEasing(t.resolve(values[name], 0))
+		}
+		if strings.HasPrefix(name, "motion-") {
+			t.durations[name] = parseDuration(t.resolve(values[name], 0))
 		}
 	}
 	return t
@@ -103,7 +112,14 @@ func (t *Tokens) resolve(value string, depth int) string {
 
 // Duration returns a motion token in native time units.
 func (t *Tokens) Duration(name string) time.Duration {
-	v, err := time.ParseDuration(t.Value(name))
+	if d, ok := t.durations[strings.TrimPrefix(name, "--")]; ok {
+		return d
+	}
+	return parseDuration(t.Value(name))
+}
+
+func parseDuration(value string) time.Duration {
+	v, err := time.ParseDuration(value)
 	if err != nil {
 		panic(err)
 	}
@@ -112,7 +128,13 @@ func (t *Tokens) Duration(name string) time.Duration {
 
 // Easing preserves cubic curves and the original sampled CSS spring, including overshoot.
 func (t *Tokens) Easing(name string) ui.Easing {
-	v := t.Value(name)
+	if e, ok := t.easings[strings.TrimPrefix(name, "--")]; ok {
+		return e
+	}
+	return parseEasing(t.Value(name))
+}
+
+func parseEasing(v string) ui.Easing {
 	if strings.HasPrefix(v, "cubic-bezier(") {
 		a := split(inner(v), ',')
 		if len(a) != 4 {
