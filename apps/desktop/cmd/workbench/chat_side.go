@@ -362,6 +362,7 @@ func (d *desktop) sideChatConversation(ctx *n.Context, tab *c.SideChatTab) {
 					d.chatComposerSurface(ctx.Key("chat-composer"), view, focused || view.focusComposer)
 				})
 			})
+			d.chatSendCopy(ctx, view, body)
 		})
 		d.chatAttachmentLightbox(ctx, view)
 	})

@@ -37,6 +37,14 @@ func (t *Theme) MessageBubble(ctx *n.Context, scope MessageContext, align Messag
 	return e
 }
 
+// The padding between a message bubble and its text.
+const MessageBubblePadX, MessageBubblePadY = 14, 10
+
+// MessageBubbleText lays out e as a message bubble lays out its text.
+func (t *Theme) MessageBubbleText(e n.Element) n.Element {
+	return e.MinWidth(36).MaxWidthPercent(82).Padding(MessageBubblePadY, MessageBubblePadX).FontSize(t.UIFontSize).FixedLineHeight(24).TextColor(t.Tokens.Color("foreground"))
+}
+
 // MessageBubbleContent separates the spring-animated material from the delayed
 // text reveal, keeping layout measurements and text/selection ownership stable.
 func (t *Theme) MessageBubbleContent(ctx *n.Context, scope MessageContext, o MessageBubbleOptions, content func()) n.Element {
@@ -50,7 +58,7 @@ func (t *Theme) MessageBubbleContent(ctx *n.Context, scope MessageContext, o Mes
 	if variant == "" {
 		variant = BubbleSoft
 	}
-	root.MinWidth(36).MaxWidthPercent(82).Radius(Radius2XL).Padding(10, 14).FontSize(t.UIFontSize).FixedLineHeight(24).TextColor(t.Tokens.Color("foreground"))
+	t.MessageBubbleText(root).Radius(Radius2XL)
 	if variant == BubbleGhost {
 		root.FillWidth().MaxWidthPercent(100).Radius(0).Padding(0)
 	}

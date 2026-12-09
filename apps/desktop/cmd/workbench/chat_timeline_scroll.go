@@ -24,6 +24,17 @@ func (g chatTimelineGeometry) rowTop(row int) float64 {
 	return g.topPadding + g.list.RowsHeight(0, row)
 }
 
+// end is the offset that shows the last row.
+func (g chatTimelineGeometry) end() float64 {
+	return max(0, g.rowTop(g.count)-g.height)
+}
+
+// nearEnd reports whether the list shows its end, give or take slack DIPs:
+// MyGo's end can differ from the laid-out end by a fraction of a DIP.
+func (g chatTimelineGeometry) nearEnd(list *n.ListState, slack float64) bool {
+	return list.AtEnd() || g.ready && g.contentGap() <= max(1, slack)
+}
+
 func (g chatTimelineGeometry) contentGap() float64 {
 	if !g.ready {
 		return 0
@@ -140,7 +151,7 @@ func (v *chatView) chatPlanReadingPosition() chatPlanReadingPosition {
 		return chatPlanReadingPosition{
 			rowID:     s.layoutRows[index].id,
 			offset:    g.offset - g.rowTop(row),
-			following: s.layoutWindow == nil && !s.held && !s.inputPending && (v.timeline.AtEnd() || g.contentGap() <= 1),
+			following: s.layoutWindow == nil && !s.held && !s.inputPending && g.nearEnd(&v.timeline, 1),
 		}
 	}
 	return chatPlanReadingPosition{}
@@ -232,6 +243,12 @@ func (s *chatTimelineScroll) measure(ctx *n.Context, list *n.ListState, rows []c
 }
 
 func (v *chatView) beginSendScroll(id string) {
+	if f := v.flight; f != nil {
+		if f.id == id {
+			return
+		}
+		v.flight = nil
+	}
 	if v.minimap.window == nil && !v.scroll.held && !v.scroll.inputPending && !v.scroll.pointerDown {
 		v.scroll.reveal, v.scroll.followAfterReveal = id, ""
 	}
@@ -257,11 +274,17 @@ func (v *chatView) cancelTimelineJump() {
 }
 
 func (v *chatView) returnToLatest() {
-	v.cancelTimelinePosition()
+	v.resumeFollowing()
 	v.leaveChatHistory()
-	v.scroll.held, v.scroll.departed, v.scroll.inputPending, v.scroll.pointerDown = false, false, false, false
+	v.scroll.pointerDown = false
 	v.timeline.ScrollToEnd()
 	v.markdownWarmup = chatMarkdownWarmup{}
+}
+
+// resumeFollowing drops what holds the timeline away from its end.
+func (v *chatView) resumeFollowing() {
+	v.cancelTimelinePosition()
+	v.scroll.held, v.scroll.departed, v.scroll.inputPending = false, false, false
 }
 
 // noteTimelineInput records intent; the layout confirms whether the main list
@@ -387,6 +410,9 @@ func (v *chatView) updateTimelineFollow(ctx *n.Context, list n.Element, g chatTi
 	v.timeline.FollowAnimation = nil
 	v.timeline.FollowMaxStep = 0
 	v.reading.FollowTail = false
+	if v.updateSendFlight(ctx, g, follow) {
+		return
+	}
 	if v.updateChatPlanCollapse(ctx, g, p) {
 		return
 	}
@@ -395,7 +421,7 @@ func (v *chatView) updateTimelineFollow(ctx *n.Context, list n.Element, g chatTi
 		if row < 0 {
 			s.jumpID = ""
 		} else {
-			end := max(0, g.rowTop(g.count)-g.height)
+			end := g.end()
 			target := min(end, g.rowTop(row))
 			progress := min(1, max(0, float64(ctx.Now().Sub(s.jumpStart))/float64(250*time.Millisecond)))
 			if ctx.Preferences().ReduceMotion {

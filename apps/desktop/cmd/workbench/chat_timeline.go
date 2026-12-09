@@ -32,6 +32,11 @@ type chatTimelineProjection struct {
 	turns       map[string]*chatTimelineTurn
 }
 
+// dropPendingSend forgets a send that will not reach the transcript as sent.
+func (view *chatView) dropPendingSend() {
+	view.beforeSend, view.pendingSendID, view.flight = nil, "", nil
+}
+
 // Show a sent message as soon as the Runtime persists it, without waiting for
 // the Provider to start the turn. Only a message that already failed and is
 // waiting to return to the Composer stays hidden, so it never flashes in.
@@ -42,12 +47,12 @@ func (view *chatView) settleSendTimeline(snapshot *c.ChatThreadSnapshot) {
 	}
 	for _, sub := range snapshot.Thread.ComposerSubmissions {
 		if sub.MessageID == id && sub.WasQueued {
-			view.beforeSend, view.pendingSendID = nil, ""
+			view.dropPendingSend()
 			return
 		}
 	}
 	if (view.beforeSend != nil && !bytes.Equal(view.beforeSend.Thread.Branch, snapshot.Thread.Branch)) || slices.Contains(snapshot.Thread.FailedComposerMessageIDs, id) {
-		view.beforeSend, view.pendingSendID = nil, ""
+		view.dropPendingSend()
 		return
 	}
 	for _, m := range snapshot.Messages {
@@ -57,10 +62,12 @@ func (view *chatView) settleSendTimeline(snapshot *c.ChatThreadSnapshot) {
 		if m.TurnID == "" && m.Status == "failed" && slices.ContainsFunc(snapshot.Thread.ComposerSubmissions, func(s c.ChatComposerSubmission) bool { return s.MessageID == id && s.Recovery == "pending" }) {
 			return
 		}
-		view.beforeSend, view.pendingSendID = nil, ""
-		if m.Status != "failed" {
-			view.beginSendScroll(id)
+		if m.Status == "failed" {
+			view.dropPendingSend()
+			return
 		}
+		view.beforeSend, view.pendingSendID = nil, ""
+		view.beginSendScroll(id)
 		return
 	}
 }
@@ -195,7 +202,7 @@ func (d *desktop) chatTimeline(ctx *n.Context, view *chatView, detailsWidth, com
 	rows, footers, historyRows := projection.rows, projection.footers, projection.historyRows
 	history := &view.history
 	window := projection.window
-	if view.markdownLayout.promoted {
+	if view.markdownLayout.promoted && view.flight == nil {
 		view.markdownLayout.promoted = false
 		if window == nil && view.timeline.AtEnd() && !view.scroll.held && !view.scroll.inputPending && !view.scroll.pointerDown {
 			// The former whole-message row just became many shorter rows.
@@ -426,7 +433,7 @@ func (d *desktop) chatMessage(ctx *n.Context, view *chatView, message c.ChatMess
 
 func (d *desktop) chatMessagePart(ctx *n.Context, view *chatView, message c.ChatMessage, footer *chatResponseFooter, changes func(), block *chatTimelineMarkdownBlock) {
 	t, tr := d.theme, d.tr
-	t.Message(ctx.Key(message.ID), u.MessageOptions{From: u.MessageFrom(message.Role), Label: message.Role + " message"}, func(root n.Element, scope u.MessageContext) {
+	root := t.Message(ctx.Key(message.ID), u.MessageOptions{From: u.MessageFrom(message.Role), Label: message.Role + " message"}, func(root n.Element, scope u.MessageContext) {
 		t.MessageContent(ctx, scope).Children(func() {
 			if message.Role == "user" && !view.snapshot.Execution.TranscriptOnly() && chatMessageEditing(view, message.ID) {
 				d.chatUserMessageEditor(ctx, view)
@@ -454,7 +461,7 @@ func (d *desktop) chatMessagePart(ctx *n.Context, view *chatView, message c.Chat
 					}
 					t.MessageBubbleContent(ctx, scope, u.MessageBubbleOptions{Variant: variant}, func() {
 						body := func() { d.chatMarkdownPart(ctx, view, message, block) }
-						if message.Role == "user" && (len(utf16.Encode([]rune(message.Content))) > 420 || strings.Count(message.Content, "\n") > 5) {
+						if message.Role == "user" && chatUserBubbleCollapses(message.Content) {
 							if view.bubbles == nil {
 								view.bubbles = map[string]*u.MessageBubbleState{}
 							}
@@ -480,6 +487,16 @@ func (d *desktop) chatMessagePart(ctx *n.Context, view *chatView, message c.Chat
 			}
 		})
 	})
+	if b := root.LayoutBounds(); b.W > 0 {
+		view.messageColumn = b
+	}
+	d.chatSendFlightRow(ctx, view, root, message)
+}
+
+// chatUserBubbleCollapses reports whether a user message is long enough to
+// show collapsed.
+func chatUserBubbleCollapses(content string) bool {
+	return len(utf16.Encode([]rune(content))) > 420 || strings.Count(content, "\n") > 5
 }
 
 func (d *desktop) chatActivity(ctx *n.Context, view *chatView, activity c.ChatActivity, sendFailed bool) {

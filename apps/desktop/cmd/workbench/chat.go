@@ -117,6 +117,10 @@ type chatView struct {
 	timeline                   n.ListState
 	minimap                    chatMinimapState
 	pendingSendID              string
+	flight                     *chatSendFlight
+	composerBox                n.Rect // the Composer as last laid out, in window DIPs
+	composerText               n.Rect // the Composer's text as last laid out
+	messageColumn              n.Rect // the transcript's message column as last laid out
 	beforeSend                 *c.ChatThreadSnapshot
 	scroll                     chatTimelineScroll
 	history                    chatHistoryState
@@ -1017,6 +1021,7 @@ func (d *desktop) submitChat(view *chatView, mode c.ChatSendMode) {
 	createdAt := time.Now().UTC().Format(time.RFC3339Nano)
 	if thread.Status != "running" && thread.ActiveTurnID == nil && (thread.MessageQueue == nil || len(thread.MessageQueue.Items) == 0) {
 		view.beforeSend = view.snapshot
+		d.launchSendFlight(view, messageID, body, hasComposerAttachments(document))
 	}
 	// A submit immediately after a configuration change belongs to that configuration.
 	configurationSaved := view.configuration.saved
@@ -1074,7 +1079,7 @@ func (d *desktop) submitChat(view *chatView, mode c.ChatSendMode) {
 				d.promoteChatLanding(threadID)
 			}
 			if !accepted {
-				view.beforeSend, view.pendingSendID = nil, ""
+				view.dropPendingSend()
 			}
 			view.sending = false
 			view.input = view.presentedDraft().snapshot.Text
@@ -1324,6 +1329,7 @@ func (d *desktop) chatContent(ctx *n.Context, tab *c.ChatTab) {
 				d.chatComposerSurface(ctx.Key("chat-composer"), view, focused && view.sessionAccess != "account_missing")
 			})
 		})
+		d.chatSendCopy(ctx, view, frame)
 		d.chatDetailsInline(ctx, view, tab.WorktreeID, detailsPresence)
 		d.chatAttachmentLightbox(ctx, view)
 	})

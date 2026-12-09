@@ -31,7 +31,8 @@ func (d *desktop) chatComposer(ctx *n.Context, view *chatView, interactive, focu
 	composer.Border(1, t.Tokens.Color("raised").Alpha(0))
 
 	// The controls follow the Composer lane, which can resize independently of the window.
-	width := composer.LayoutBounds().W
+	view.composerBox = composer.LayoutBounds()
+	width := view.composerBox.W
 	measured := n.Local(composer, "width", func() float32 { return width })
 	if *measured != width || width == 0 {
 		*measured = width
@@ -187,7 +188,9 @@ func (d *desktop) chatComposer(ctx *n.Context, view *chatView, interactive, focu
 			n.Column(ctx.Key("composer-input-region")).Grow(1).MinWidth(0).PaddingY(inset).Children(func() {
 				// The editor paints scrolled lines past its own bounds and would
 				// widen to an unbroken CJK run; the box bounds and clips it.
-				n.Box(ctx.Key("composer-input-clip")).FillWidth().MinWidth(0).Height(height).Clip().Children(func() {
+				clip := n.Box(ctx.Key("composer-input-clip")).FillWidth().MinWidth(0).Height(height).Clip()
+				view.composerText = clip.LayoutBounds()
+				clip.Children(func() {
 					input = rt.EditorBase(ctx.Key("composer-input"), doc, options).
 						FillWidth().MinWidth(0).Height(height).FocusRing(false)
 				})
