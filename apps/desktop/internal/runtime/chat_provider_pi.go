@@ -45,9 +45,11 @@ func (p *chatProviderTurn) runPi(parent context.Context) (result error) {
 	if process != nil {
 		p.execution.timing.mark("reuse")
 	} else {
+		reportChatTurnStage(ctx, chatProcessStage(p.resume != ""))
 		if process, err = p.service.startPiProcess(ctx, p.thread, p.config, p.worktree, p.env, p.resume); err != nil {
 			return err
 		}
+		reportChatTurnStage(ctx, "")
 		p.execution.timing.mark("launch")
 	}
 	p.execution.browserSource = process.launch.browserSource

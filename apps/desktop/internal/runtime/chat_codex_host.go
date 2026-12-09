@@ -122,6 +122,8 @@ func (service *ChatService) acquireCodexHost(ctx context.Context, launch codexHo
 			current.mu.Unlock()
 			if busy {
 				hosts.mu.Unlock()
+				// The changed settings start the service again once it drains.
+				reportChatTurnStage(ctx, c.ChatTurnStageLaunching)
 				select {
 				case <-drained:
 					continue
@@ -140,6 +142,7 @@ func (service *ChatService) acquireCodexHost(ctx context.Context, launch codexHo
 			// wanting this account wait for the start, the rest carry on.
 			if starting := hosts.starting[key]; starting != nil {
 				hosts.mu.Unlock()
+				reportChatTurnStage(ctx, c.ChatTurnStageLaunching)
 				select {
 				case <-starting:
 					continue
@@ -153,6 +156,7 @@ func (service *ChatService) acquireCodexHost(ctx context.Context, launch codexHo
 			starting := make(chan struct{})
 			hosts.starting[key] = starting
 			hosts.mu.Unlock()
+			reportChatTurnStage(ctx, c.ChatTurnStageLaunching)
 			started, err := service.startCodexHost(ctx, key, fingerprint, launch)
 			hosts.mu.Lock()
 			delete(hosts.starting, key)
@@ -298,6 +302,9 @@ func (service *ChatService) openCodexThread(ctx context.Context, h *codexHost, l
 			result.Thread.ID = options.ResumeID
 			return result, nil
 		}
+		reportChatTurnStage(ctx, c.ChatTurnStageResuming)
+	} else {
+		reportChatTurnStage(ctx, c.ChatTurnStageOpening)
 	}
 	if options.Ephemeral {
 		owner = c.ChatThread{}

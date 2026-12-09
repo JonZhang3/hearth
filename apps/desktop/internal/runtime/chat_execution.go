@@ -500,6 +500,7 @@ func (service *ChatService) runTurn(ctx context.Context, execution *chatExecutio
 			process.close()
 		}
 	}()
+	ctx = service.withChatTurnStage(ctx, thread.ID, execution.logicalTurn)
 	browserCtx, stopBrowser := context.WithCancel(ctx)
 	defer func() {
 		stopBrowser()
@@ -599,6 +600,7 @@ func (service *ChatService) runTurn(ctx context.Context, execution *chatExecutio
 		finish(err)
 		return
 	}
+	reportChatTurnStage(ctx, "")
 	execution.timing.mark("resume")
 	execution.browserSource = host.browserSource(opened.Thread.ID)
 	// Record the transcript as this Turn leaves it; its idle time starts then.

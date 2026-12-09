@@ -1,12 +1,14 @@
 package main
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/JonZhang3/hearth/apps/desktop/internal/i18n"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/icons"
 	u "github.com/JonZhang3/hearth/apps/desktop/internal/ui"
 	c "github.com/JonZhang3/hearth/internal/contracts"
@@ -25,6 +27,7 @@ type chatTurnRow struct {
 	entry                             *chatTimelineEntry
 	members                           []chatTurnRow
 	start                             time.Time
+	stage                             string // what a Turn not yet started waits on
 	duration                          time.Duration
 	timed                             bool
 	progress, liveProcess             bool
@@ -411,14 +414,24 @@ func projectChatTurnRows(snapshot *c.ChatThreadSnapshot, entries []chatTimelineE
 	var result []chatTurnRow
 	latestHeader := chatTurnRow{}
 	if latest != nil {
-		start := latest.RequestedAt
-		if latest.StartedAt != nil {
-			start = *latest.StartedAt
-		}
 		if running {
-			at, _ := time.Parse(time.RFC3339Nano, start)
+			// The timer counts from the Provider starting the Turn, not from
+			// the launch or session it may wait on first.
+			var at time.Time
+			if latest.StartedAt != nil {
+				at, _ = time.Parse(time.RFC3339Nano, *latest.StartedAt)
+			}
 			latestHeader = chatTurnRow{id: "turn:" + active, kind: "working", start: at, liveProcess: true}
+			if latest.StartedAt == nil {
+				// Until the Provider starts the Turn, the timer's place shows
+				// what it waits on.
+				latestHeader.stage = cmp.Or(latest.Stage, chatTurnPreparing)
+			}
 		} else if _, exists := first[active]; !exists && !stopped[active] && latest.CompletedAt != nil && (latest.State != "failed" || latest.StartedAt != nil) {
+			start := latest.RequestedAt
+			if latest.StartedAt != nil {
+				start = *latest.StartedAt
+			}
 			latestHeader = chatCompletedTurnRow(active, start, *latest.CompletedAt)
 		}
 	}
@@ -478,10 +491,31 @@ func projectChatTurnRows(snapshot *c.ChatThreadSnapshot, entries []chatTimelineE
 			} else if waiting {
 				kind = "waiting"
 			}
-			result = append(result, chatTurnRow{id: "thinking:" + currentTurn, kind: kind, liveProcess: true})
+			// A Turn the Provider has yet to start shows what it waits on in
+			// the timer's place instead.
+			if kind != "thinking" || !current || latest.StartedAt != nil {
+				result = append(result, chatTurnRow{id: "thinking:" + currentTurn, kind: kind, liveProcess: true})
+			}
 		}
 	}
 	return placeChatTurnProgress(result, activeTaskTurn, revisions)
+}
+
+// chatTurnPreparing is the stage of a Turn that waits on none of the
+// Provider's.
+const chatTurnPreparing = "preparing"
+
+// chatTurnStageLabel names what a Turn not yet started waits on.
+func chatTurnStageLabel(tr i18n.Translator, stage string) string {
+	switch stage {
+	case c.ChatTurnStageLaunching:
+		return tr.ChatStageLaunching()
+	case c.ChatTurnStageOpening:
+		return tr.ChatStageOpening()
+	case c.ChatTurnStageResuming:
+		return tr.ChatStageResuming()
+	}
+	return tr.ChatProcessing()
 }
 
 // Keep each settled turn's tasks and agents together after its last visible row.
@@ -667,11 +701,16 @@ func (d *desktop) renderChatTurnRow(ctx *n.Context, view *chatView, row chatTurn
 			}
 		}
 		if row.kind == "working" || row.timed {
-			if row.kind == "working" && !row.start.IsZero() {
+			switch {
+			case row.stage != "":
+				// The timer's place shows what the Turn waits on until the
+				// Provider starts it, so the timer replaces it in place.
+				label = chatTurnStageLabel(tr, row.stage)
+			case row.kind == "working" && !row.start.IsZero():
 				// A live Turn shows its timer from the start, alongside the
 				// thinking row, rather than appearing a second later.
 				label = tr.LiveTurnElapsed(elapsed)
-			} else {
+			default:
 				label = tr.TurnElapsed(elapsed)
 			}
 			if label == "" {

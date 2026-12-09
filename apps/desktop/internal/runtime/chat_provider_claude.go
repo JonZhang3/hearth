@@ -40,6 +40,7 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 	if process != nil {
 		p.execution.timing.mark("reuse")
 	} else {
+		reportChatTurnStage(ctx, chatProcessStage(p.resume != "" || p.claudeFork != nil))
 		launch := ctx
 		if p.thread.IsSideChat() {
 			var cancelLaunch context.CancelFunc
@@ -50,6 +51,7 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 		if err != nil {
 			return err
 		}
+		reportChatTurnStage(ctx, "")
 		p.execution.timing.mark("launch")
 	}
 	p.execution.browserSource = process.launch.browserSource

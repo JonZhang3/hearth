@@ -79,7 +79,19 @@ type ChatLatestTurn struct {
 	StartedAt          *string `json:"startedAt"`
 	CompletedAt        *string `json:"completedAt"`
 	AssistantMessageID *string `json:"assistantMessageId"`
+	// Stage is the ChatTurnStage* step a running Turn waits on before its
+	// Provider starts it, or empty. It means nothing once StartedAt is set or
+	// the Turn stops running, and may then keep its last value.
+	Stage string `json:"stage,omitempty"`
 }
+
+// The steps a Turn can wait on before its Provider starts it.
+const (
+	ChatTurnStageLaunching = "launching" // the Provider's process starts
+	ChatTurnStageOpening   = "opening"   // the Provider creates the Chat's session
+	ChatTurnStageResuming  = "resuming"  // the Provider loads the Chat's session
+)
+
 type ChatMessage struct {
 	// CodexImageNames lists display names in native image order, without importing image bytes.
 	CodexImageNames []string `json:"codexImageNames,omitempty"`

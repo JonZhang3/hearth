@@ -341,10 +341,12 @@ func (p *chatProviderTurn) runOpenCode(parent context.Context) (turnErr error) {
 	}
 	session := p.resume
 	if session == "" {
+		reportChatTurnStage(ctx, c.ChatTurnStageOpening)
 		var created struct{ ID string }
 		if err = call("POST", "/session", map[string]string{}, &created); err != nil {
 			return err
 		}
+		reportChatTurnStage(ctx, "")
 		session = created.ID
 	}
 	if session == "" || strings.ContainsAny(session, "/\\?#%") {

@@ -259,11 +259,17 @@ func (s *ChatService) acquireOpenCodeWorktree(ctx context.Context, cfg c.Provide
 		pool.mu.Unlock()
 		release := sync.OnceFunc(func() { pool.release(h) })
 		select {
+		case <-h.ready:
+		default:
+			reportChatTurnStage(ctx, c.ChatTurnStageLaunching)
+		}
+		select {
 		case <-ctx.Done():
 			release()
 			return nil, nil, ctx.Err()
 		case <-h.ready:
 		}
+		reportChatTurnStage(ctx, "")
 		if h.err != nil {
 			release()
 			return nil, nil, h.err

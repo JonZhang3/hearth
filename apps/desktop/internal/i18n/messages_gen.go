@@ -1026,6 +1026,15 @@ func (t Translator) ChatSideUnread() string {
 func (t Translator) ChatSideViewMore() string {
 	return catalog.Format(t.Locale, "chat.side.viewMore", map[string]any{})
 }
+func (t Translator) ChatStageLaunching() string {
+	return catalog.Format(t.Locale, "chat.stage.launching", map[string]any{})
+}
+func (t Translator) ChatStageOpening() string {
+	return catalog.Format(t.Locale, "chat.stage.opening", map[string]any{})
+}
+func (t Translator) ChatStageResuming() string {
+	return catalog.Format(t.Locale, "chat.stage.resuming", map[string]any{})
+}
 func (t Translator) ChatStop() string { return catalog.Format(t.Locale, "chat.stop", map[string]any{}) }
 func (t Translator) ChatStopAndClose() string {
 	return catalog.Format(t.Locale, "chat.stopAndClose", map[string]any{})

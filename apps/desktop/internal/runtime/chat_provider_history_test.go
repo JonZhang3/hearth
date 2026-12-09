@@ -19,6 +19,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -1373,6 +1374,20 @@ for line in sys.stdin:
 	service := &ChatService{storage: db, events: bus, resources: NewWorktreeResources()}
 	t.Cleanup(service.providerProcesses.closeAll)
 	seedSQLiteThread(t, db, "ws", "chat", map[string]any{"status": "idle", "providerInstanceId": "claude", "placedElsewhere": true})
+	// What the desktop shows a Turn waiting on, as the Runtime publishes it.
+	var shownMu sync.Mutex
+	shown := map[string][]string{}
+	stopListening := bus.On(func(envelope c.RuntimeEventEnvelope) {
+		if update := envelope.Event.ChatUpdated; update != nil && update.Thread.LatestTurn != nil {
+			latest := update.Thread.LatestTurn
+			shownMu.Lock()
+			defer shownMu.Unlock()
+			if latest.StartedAt == nil && latest.Stage != "" && !slices.Contains(shown[latest.TurnID], latest.Stage) {
+				shown[latest.TurnID] = append(shown[latest.TurnID], latest.Stage)
+			}
+		}
+	})
+	t.Cleanup(stopListening)
 	turn := func(chatID, id, resume, model, command string) {
 		if err := db.mutateChat(chatID, func(thread *c.ChatThread, write *chatWrite) error {
 			thread.ModelID = &model
@@ -1387,7 +1402,8 @@ for line in sys.stdin:
 		}
 		env := map[string]string{"PATH": os.Getenv("PATH"), "CLAUDE_CONFIG_DIR": claudeDir, "LAUNCHES": launches, "MODELS": models, "COMMANDS": commands}
 		p := chatProviderTurn{command: command, service: service, execution: &chatExecution{logicalTurn: id, input: c.ChatSendInput{ThreadID: chatID, MessageID: "user-" + id, Content: "hello"}}, thread: c.ChatThread{ID: chatID, ModelID: &model, RuntimeMode: "claude-default"}, nativeID: "chat", config: c.ProviderInstanceConfig{Kind: "claude", InstanceID: "claude", BinaryPath: fixture}, worktree: root, env: env, selection: &c.ModelSelection{Model: model}, input: []codex.TurnInput{{Type: "text", Text: "hello"}}, resume: resume, replies: map[string]chatProviderReply{}, requestIDs: map[string]string{}}
-		if err := p.runClaude(t.Context()); err != nil && !errors.Is(err, errChatTurnComplete) {
+		ctx := service.withChatTurnStage(t.Context(), chatID, id)
+		if err := p.runClaude(ctx); err != nil && !errors.Is(err, errChatTurnComplete) {
 			t.Fatal(err)
 		}
 	}
@@ -1398,6 +1414,12 @@ for line in sys.stdin:
 	if got := strings.Count(string(started), "launch"); got != 1 {
 		t.Fatalf("Claude launched %d times for two consecutive turns", got)
 	}
+	// Only the Turn that started the process says the service is starting.
+	shownMu.Lock()
+	if !slices.Equal(shown["first"], []string{c.ChatTurnStageLaunching}) || len(shown["second"]) != 0 {
+		t.Fatalf("Turns showed startup stages %v", shown)
+	}
+	shownMu.Unlock()
 	if string(used) != "fixture-1\nfixture-2\n" {
 		t.Fatalf("turns ran on models %q", used)
 	}
