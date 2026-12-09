@@ -336,6 +336,7 @@ func (d *desktop) sideChatConversation(ctx *n.Context, tab *c.SideChatTab) {
 	frame.Children(func() {
 		body := n.Box(ctx).Key("side-body").FillWidth().Grow(1).MinHeight(0)
 		const gutter = 12
+		view.composerGutter = gutter
 		body.Children(func() {
 			if view.emptyTimeline() {
 				n.Column(ctx).Absolute().Top(0).Left(0).Right(0).Bottom(view.composerHeight).Center().Padding(24).Children(func() {

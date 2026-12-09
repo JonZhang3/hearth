@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"image"
+	"maps"
 	"math"
 	"os"
 	"path"
@@ -184,6 +185,12 @@ func (d *desktop) renderChatAttachments(ctx *n.Context, view *chatView, thread s
 	group := doc.annotationGroup
 	if group != nil {
 		doc.Images, doc.Contexts = group.otherImages, group.otherContexts
+	}
+	if draft && view != nil {
+		// Keep only the cards the draft still has, and their pictures.
+		maps.DeleteFunc(view.draftImages, func(id string, _ chatDraftImage) bool {
+			return !slices.ContainsFunc(doc.Images, func(item c.ChatAttachment) bool { return item.ID == id })
+		})
 	}
 	known := map[string]bool{}
 	for _, f := range doc.historyFiles {
@@ -591,6 +598,13 @@ func (d *desktop) chatImagePreviewCard(ctx *n.Context, view *chatView, item c.Ch
 			width = min(width, max(48, w*min(1, 64/h)))
 		}
 		card.Size(width, 64)
+		if view != nil && state.image != nil {
+			// A sent picture flies from its card (launchSendFlight).
+			if view.draftImages == nil {
+				view.draftImages = map[string]chatDraftImage{}
+			}
+			view.draftImages[item.ID] = chatDraftImage{rect: card.LayoutBounds(), image: state.image}
+		}
 	}
 	card.Children(func() {
 		if opts.passive {

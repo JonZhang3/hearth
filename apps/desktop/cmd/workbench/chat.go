@@ -119,10 +119,12 @@ type chatView struct {
 	pendingSendID              string
 	flight                     *chatSendFlight
 	sendTail                   chatSendTail
-	composerBox                n.Rect  // the Composer as last laid out, in window DIPs
-	composerText               n.Rect  // the Composer's text as last laid out
-	messageColumn              n.Rect  // the transcript's message column as last laid out
-	timelineTop                float32 // the transcript list's top edge as last laid out
+	composerBox                n.Rect                    // the Composer as last laid out, in window DIPs
+	composerText               n.Rect                    // the Composer's text as last laid out
+	messageColumn              n.Rect                    // the transcript's message column as last laid out
+	composerGutter             float32                   // the Composer lane's side margin
+	draftImages                map[string]chatDraftImage // the Composer's picture cards by ID
+	timelineTop                float32                   // the transcript list's top edge as last laid out
 	beforeSend                 *c.ChatThreadSnapshot
 	scroll                     chatTimelineScroll
 	history                    chatHistoryState
@@ -1021,9 +1023,14 @@ func (d *desktop) submitChat(view *chatView, mode c.ChatSendMode) {
 	thread := view.snapshot.Thread
 	commandID := uuid.NewString()
 	createdAt := time.Now().UTC().Format(time.RFC3339Nano)
-	if thread.Status != "running" && thread.ActiveTurnID == nil && (thread.MessageQueue == nil || len(thread.MessageQueue.Items) == 0) {
+	idle := thread.Status != "running" && thread.ActiveTurnID == nil && (thread.MessageQueue == nil || len(thread.MessageQueue.Items) == 0)
+	if idle {
 		view.beforeSend = view.snapshot
-		d.launchSendFlight(view, messageID, body, hasComposerAttachments(document))
+	}
+	// A direct message joins the transcript at once, even during a Turn; a
+	// queued one waits in the queue, which shows it arriving.
+	if idle || mode == c.ChatSendDirect {
+		d.launchSendFlight(view, messageID, body, document, !idle)
 	}
 	// A submit immediately after a configuration change belongs to that configuration.
 	configurationSaved := view.configuration.saved
@@ -1273,12 +1280,17 @@ func (d *desktop) chatContent(ctx *n.Context, tab *c.ChatTab) {
 		if laneWidth := frame.LayoutBounds().W - detailsWidth; laneWidth > 0 && laneWidth < 560 {
 			gutter = 12
 		}
+		view.composerGutter = gutter
 		empty := !readOnly && view.sessionAccess != "occupied" && view.emptyTimeline()
 		if empty {
 			// Lay out the landing controls and Composer together so the very first
 			// frame centers the controls above the actual Composer.
-			n.Column(ctx).FillWidth().Grow(1).Padding(0, detailsWidth, 0, 0).
-				MinHeight(0).Center().Gap(24).Children(func() {
+			landingPage := n.Column(ctx).Key("landing").FillWidth().Grow(1).Padding(0, detailsWidth, 0, 0).MinHeight(0).Center().Gap(24)
+			if f := view.flight; f != nil && f.first {
+				// The page gives way to the first message.
+				landingPage.Transition(n.ElementTransition{Exit: &n.Motion{}, ExitDuration: t.Tokens.Animation("motion-fast", "easing-standard").Duration})
+			}
+			landingPage.Children(func() {
 				d.chatLandingLogo(ctx.Key(tab.ThreadID))
 				d.worktreeTitlePicker(ctx, &view.worktreeTitle, nil, false, "")
 			})
@@ -1287,6 +1299,12 @@ func (d *desktop) chatContent(ctx *n.Context, tab *c.ChatTab) {
 		}
 		// The timeline fades through the top padding and is hidden below it.
 		lane := n.Column(ctx).Key("composer-lane").AlignItems(n.Center).PassThrough()
+		if f := view.flight; f != nil && f.first {
+			// The new-chat page's Composer settles at the bottom as the
+			// first message rises from it.
+			settle := t.Tokens.Animation("motion-device", "easing-device")
+			lane.Transition(n.ElementTransition{Position: true, Animation: &settle})
+		}
 		if empty {
 			lane.FillWidth().Shrink(0).Padding(chatComposerFade, gutter+detailsWidth, 2, gutter)
 		} else {

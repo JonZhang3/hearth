@@ -479,15 +479,7 @@ func (d *desktop) chatMessagePart(ctx *n.Context, view *chatView, message c.Chat
 					t.MessageBubbleContent(ctx, scope, u.MessageBubbleOptions{Variant: variant}, func() {
 						body := func() { d.chatMarkdownPart(ctx, view, message, block) }
 						if message.Role == "user" && chatUserBubbleCollapses(message.Content) {
-							if view.bubbles == nil {
-								view.bubbles = map[string]*u.MessageBubbleState{}
-							}
-							state := view.bubbles[message.ID]
-							if state == nil {
-								state = &u.MessageBubbleState{}
-								view.bubbles[message.ID] = state
-							}
-							t.MessageBubbleCollapsible(ctx, state, tr.ChatShowFullMessage(), tr.ChatShowLess(), view.holdChatTitle, body)
+							t.MessageBubbleCollapsible(ctx, view.bubbleState(message.ID), tr.ChatShowFullMessage(), tr.ChatShowLess(), view.holdChatTitle, body)
 						} else {
 							body()
 						}
@@ -508,6 +500,20 @@ func (d *desktop) chatMessagePart(ctx *n.Context, view *chatView, message c.Chat
 		view.messageColumn = b
 	}
 	d.chatSendFlightRow(ctx, view, root, message)
+}
+
+// bubbleState is the collapse of a long user message's bubble, which its
+// row shares with the copy that flies in its place.
+func (view *chatView) bubbleState(id string) *u.MessageBubbleState {
+	if view.bubbles == nil {
+		view.bubbles = map[string]*u.MessageBubbleState{}
+	}
+	state := view.bubbles[id]
+	if state == nil {
+		state = &u.MessageBubbleState{}
+		view.bubbles[id] = state
+	}
+	return state
 }
 
 // chatUserBubbleCollapses reports whether a user message is long enough to
