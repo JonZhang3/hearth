@@ -219,6 +219,6 @@ func (d *desktop) resourceRow(ctx *n.Context, indent float32, branch *resourceDi
 		}
 	})
 	if header {
-		row.Background(t.Tokens.Color("popover")).TextColor(t.Tokens.Color("muted-foreground"))
+		row.TextColor(t.Tokens.Color("muted-foreground"))
 	}
 }
