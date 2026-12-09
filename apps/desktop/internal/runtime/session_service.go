@@ -4,6 +4,7 @@ import (
 	"errors"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/JonZhang3/hearth/internal/core"
+	"slices"
 	"sync"
 )
 
@@ -113,6 +114,17 @@ func (s *SessionService) Handle(request c.Request) (any, error) {
 			return s.sessions.GetWorktree(id)
 		}
 		return s.sessions.GetActiveView(id)
+	case "worktreeSession.simulatorDevice":
+		input, err := c.ParseWorktreeSimulatorDeviceInput(request.Params)
+		if err != nil {
+			return nil, err
+		}
+		if err = s.sessions.UpdateEachView(input.WorktreeID, func(view *c.WorktreeSession) (*c.WorktreeSession, error) {
+			return withSimulatorDevice(view, input.TabID, input.DeviceID), nil
+		}); err != nil {
+			return nil, err
+		}
+		return s.sessions.GetActiveView(input.WorktreeID)
 	case "worktreeSession.activate":
 		input, err := c.ParseWorktreeViewActivateInput(request.Params)
 		if err != nil {
@@ -150,4 +162,24 @@ func (s *SessionService) Handle(request c.Request) (any, error) {
 	default:
 		return nil, errors.New("unsupported session method")
 	}
+}
+
+// withSimulatorDevice returns view with the Simulator tab's device replaced, or
+// view itself when it does not hold the tab or already names the device.
+func withSimulatorDevice(view *c.WorktreeSession, tabID, device string) *c.WorktreeSession {
+	for i, item := range view.Tabs {
+		tab, ok := item.(*c.SimulatorTab)
+		if !ok || tab.ID != tabID {
+			continue
+		}
+		if tab.DeviceID == device {
+			return view
+		}
+		next, saved := *view, *tab
+		saved.DeviceID = device
+		next.Tabs = slices.Clone(view.Tabs)
+		next.Tabs[i] = &saved
+		return &next
+	}
+	return view
 }

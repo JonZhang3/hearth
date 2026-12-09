@@ -257,7 +257,21 @@ func (d *desktop) explorerToggle(ctx *n.Context, budget float32, session *c.Work
 		{ContextMenuAction: u.ContextMenuAction{ID: "new-browser", Label: tr.TabsNewBrowser(), Icon: "Globe02Icon", Disabled: !d.browser.available}, run: d.createBrowser},
 	}
 	if runtime.GOOS == "darwin" {
-		actions = append(actions, toolbarAction{ContextMenuAction: u.ContextMenuAction{ID: "ios-simulator", Label: tr.SimulatorTitle(), Icon: "AppleIcon", Disabled: d.worktreeBusy(session.WorktreeID)}, run: d.openSimulatorTab})
+		// Like a tool, the Simulator is marked while this view's Sidebar holds
+		// its tab, and closes when clicked while the Sidebar shows it. Closing
+		// ends the preview; the device keeps running.
+		var simulator *c.SimulatorTab
+		for _, tab := range session.Tabs {
+			if tab, ok := tab.(*c.SimulatorTab); ok && slices.Contains(sidebar.TabIDs, tab.ID) {
+				simulator = tab
+			}
+		}
+		simulatorOpen := sidebar.Visible && simulator != nil
+		run := d.openSimulatorTab
+		if simulatorOpen && sidebar.ActiveTabID != nil && *sidebar.ActiveTabID == simulator.ID {
+			run = func() { d.closeSimulatorTab(simulator) }
+		}
+		actions = append(actions, toolbarAction{ContextMenuAction: u.ContextMenuAction{ID: "ios-simulator", Label: tr.SimulatorTitle(), Icon: "AppleIcon", Disabled: d.worktreeBusy(session.WorktreeID), Checked: &simulatorOpen}, run: run})
 	}
 
 	d.watchCommandRuns()

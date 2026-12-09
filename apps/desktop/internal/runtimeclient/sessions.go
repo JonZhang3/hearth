@@ -49,6 +49,16 @@ func (client *Client) ActivateWorktreeView(ctx context.Context, worktree, view s
 	return c.ParseWorktreeSession(raw)
 }
 
+// SetSimulatorDevice saves the device a Simulator tab connects to in the view
+// that holds the tab, and returns the Worktree's presented view.
+func (client *Client) SetSimulatorDevice(ctx context.Context, worktree, tab, device string) (*c.WorktreeSession, error) {
+	raw, err := client.sessionRequest(ctx, "worktreeSession.simulatorDevice", c.WorktreeSimulatorDeviceInput{WorktreeID: worktree, TabID: tab, DeviceID: device})
+	if err != nil {
+		return nil, err
+	}
+	return c.ParseWorktreeSession(raw)
+}
+
 // OpenTerminalView presents an agent Terminal session's own view of its
 // Worktree, which becomes the Worktree's active view.
 // created, when set, starts a new agent Terminal session in that view.

@@ -27,9 +27,20 @@ import (
 )
 
 type simulatorTabView struct {
-	worktreeID, threadID             string
-	recordingOwner                   string
-	selected                         string
+	worktreeID, threadID, tabID string
+	recordingOwner              string
+	// selected is the device the user connected. remembered is the one
+	// saved with the tab, which returns this view to it.
+	selected, remembered string
+	rememberFailed       bool
+	// mounted is whether the view is presented, and builds counts its panel's
+	// builds so only the latest panel's unmount clears it. deviceWatch and
+	// watchCancel keep its device list current while it offers devices.
+	mounted                          bool
+	builds                           uint64
+	deviceWatch                      *time.Timer
+	watchCancel                      context.CancelFunc
+	watchGeneration                  uint64
 	devices                          []c.SimulatorDevice
 	loading, booting, loaded, closed bool
 	shuttingDown                     bool
@@ -302,6 +313,7 @@ func (d *desktop) simulatorView(tab *c.SimulatorTab) *simulatorTabView {
 	if tab.ThreadID != nil {
 		state.threadID = *tab.ThreadID
 	}
+	state.tabID, state.selected, state.remembered = tab.ID, tab.DeviceID, tab.DeviceID
 	d.simulators[tab.ID] = state
 	return state
 }
@@ -331,10 +343,11 @@ func (d *desktop) refreshSimulator(state *simulatorTabView) {
 			if state.environment.Status == c.SimulatorEnvironmentReady {
 				state.error, state.devices, state.helper = "", result.Devices, result.Helper
 				state.pruneZoomViews()
-				state.reconcileSelection()
+				d.reconcileSimulatorSelection(state)
 			} else if status := state.environment.Status; status != c.SimulatorEnvironmentCheckFailed {
+				// Keep the chosen device until a ready list shows it stopped.
 				state.devices, state.helper = nil, false
-				state.reconcileSelection()
+				state.disconnect()
 			}
 			d.window.Invalidate()
 		})
@@ -347,6 +360,88 @@ func (s *simulatorTabView) cancelRefresh() {
 		s.refreshCancel = nil
 		s.loading = false
 	}
+	s.stopDeviceWatch()
+}
+
+// simulatorDevicePollInterval paces the device list while a view offers
+// devices. Devices start and stop in other apps without notifying Hearth.
+const simulatorDevicePollInterval = 3 * time.Second
+
+// offersDevices reports whether the view shows devices to connect, which
+// therefore must follow devices started or stopped elsewhere.
+func (s *simulatorTabView) offersDevices() bool {
+	return s.mounted && !s.closed && s.loaded && !s.loading && !s.booting && !s.shuttingDown &&
+		s.connection == nil && s.environment.Status == c.SimulatorEnvironmentReady
+}
+
+func (s *simulatorTabView) stopDeviceWatch() {
+	if s.deviceWatch != nil {
+		s.deviceWatch.Stop()
+		s.deviceWatch = nil
+	}
+	if s.watchCancel != nil {
+		s.watchCancel()
+		s.watchCancel = nil
+	}
+	s.watchGeneration++
+}
+
+// watchSimulatorDevices schedules the next device list while the view offers
+// devices and the window can show them.
+func (d *desktop) watchSimulatorDevices(state *simulatorTabView) {
+	if state.deviceWatch != nil || state.watchCancel != nil || !state.offersDevices() || d.client == nil {
+		return
+	}
+	var timer *time.Timer
+	timer = time.AfterFunc(simulatorDevicePollInterval, func() {
+		mygo.RunOnMain(func() {
+			if state.deviceWatch != timer {
+				return
+			}
+			state.deviceWatch = nil
+			if !state.offersDevices() {
+				return
+			}
+			if !d.window.IsVisible() || d.window.IsMinimized() {
+				d.watchSimulatorDevices(state)
+				return
+			}
+			d.pollSimulatorDevices(state)
+		})
+	})
+	state.deviceWatch = timer
+}
+
+func (d *desktop) pollSimulatorDevices(state *simulatorTabView) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	state.watchGeneration++
+	generation := state.watchGeneration
+	state.watchCancel = cancel
+	client := d.client
+	go func() {
+		defer cancel()
+		var result c.SimulatorResult
+		err := client.Request(ctx, "simulator.list", c.SimulatorInput{}, &result)
+		mygo.RunOnMain(func() {
+			// A stop, boot, refresh, or newer poll since the request owns the list.
+			if generation != state.watchGeneration {
+				return
+			}
+			state.watchCancel = nil
+			if err == nil && len(result.Devices) == 0 && state.offersDevices() {
+				// The environment reports what to do when no device is left.
+				d.refreshSimulator(state)
+				return
+			}
+			if err == nil && state.offersDevices() && (!slices.Equal(state.devices, result.Devices) || state.helper != result.Helper) {
+				state.devices, state.helper = result.Devices, result.Helper
+				state.pruneZoomViews()
+				d.reconcileSimulatorSelection(state)
+				d.window.Invalidate()
+			}
+			d.watchSimulatorDevices(state)
+		})
+	}()
 }
 
 func (s *simulatorTabView) isBooted(id string) bool {
@@ -358,20 +453,62 @@ func (s *simulatorTabView) isBooted(id string) bool {
 	return false
 }
 
-func (s *simulatorTabView) reconcileSelection() {
-	if s.booting || s.isBooted(s.selected) {
-		return
+// reconcileSelection forgets the chosen device once it is no longer running.
+// It never chooses another: a device running elsewhere, such as one opened in
+// Simulator.app, is connected only when the user asks.
+func (s *simulatorTabView) reconcileSelection() (forgot bool) {
+	if s.booting || s.selected == "" || s.isBooted(s.selected) {
+		return false
 	}
-	var id string
-	if index := slices.IndexFunc(s.devices, func(device c.SimulatorDevice) bool { return device.State == "Booted" }); index >= 0 {
-		id = s.devices[index].ID
-	}
-	if id != s.selected {
-		s.switchDevice(id)
+	s.switchDevice("")
+	return true
+}
+
+func (d *desktop) reconcileSimulatorSelection(state *simulatorTabView) {
+	if state.reconcileSelection() {
+		d.rememberSimulatorDevice(state, "")
 	}
 }
 
+// rememberSimulatorDevice saves the device the user connected with the tab,
+// so returning to the view reconnects it while it still runs.
+func (d *desktop) rememberSimulatorDevice(state *simulatorTabView, id string) {
+	if state.remembered == id && !state.rememberFailed || state.closed || d.quitRequest != nil || d.client == nil {
+		return
+	}
+	state.remembered, state.rememberFailed = id, false
+	worktree, tab, client := state.worktreeID, state.tabID, d.client
+	// The tab's view may be a Chat in the background, so the Runtime writes
+	// the view that holds the tab rather than the presented one.
+	d.worktreeWrites = append(d.worktreeWrites, worktreeWrite{
+		worktreeID: worktree,
+		run: func(ctx context.Context) (*c.WorktreeSession, error) {
+			return client.SetSimulatorDevice(ctx, worktree, tab, id)
+		},
+		settled: func(err error) {
+			if err != nil && state.remembered == id {
+				// The next choice must be written even if it repeats this one.
+				state.rememberFailed = true
+				log.Printf("hearth: save iOS Simulator device: %v", err)
+			}
+		},
+	})
+	d.flushWorktreeWrites()
+}
+
+// disconnectSimulator ends this view's preview and leaves the device running.
+func (d *desktop) disconnectSimulator(state *simulatorTabView) {
+	if state.booting || state.shuttingDown || state.selected == "" {
+		return
+	}
+	state.switchDevice("")
+	d.rememberSimulatorDevice(state, "")
+	d.window.Invalidate()
+}
+
 func (s *simulatorTabView) switchDevice(id string) {
+	// A list requested before the choice could undo it.
+	s.stopDeviceWatch()
 	s.disconnect()
 	s.selected, s.error = id, ""
 }
@@ -381,6 +518,7 @@ func (d *desktop) selectSimulator(state *simulatorTabView, id string) {
 		return
 	}
 	state.switchDevice(id)
+	d.rememberSimulatorDevice(state, id)
 	if state.isBooted(id) {
 		d.window.Invalidate()
 		return
@@ -452,8 +590,8 @@ func (d *desktop) shutdownSelectedSimulator(state *simulatorTabView) {
 				}
 				if view.selected == id {
 					view.cancelRefresh()
-					view.disconnect()
-					view.selected = ""
+					view.switchDevice("")
+					d.rememberSimulatorDevice(view, "")
 				}
 			}
 		}
@@ -758,11 +896,7 @@ func (d *desktop) forgetStoppedSimulator(state *simulatorTabView, conn *simulato
 		view.cancelRefresh()
 		view.devices = slices.Clone(devices)
 		view.pruneZoomViews()
-		if view.selected == conn.device {
-			view.disconnect()
-			view.error = ""
-		}
-		view.reconcileSelection()
+		d.reconcileSimulatorSelection(view)
 	}
 	d.window.Invalidate()
 }

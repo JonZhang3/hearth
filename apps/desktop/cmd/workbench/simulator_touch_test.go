@@ -11,16 +11,21 @@ import (
 	n "github.com/egoist/mygo/ui"
 )
 
-func TestSimulatorRefreshStopsRoutingInputToThePreviousDevice(t *testing.T) {
+// A device running elsewhere, such as one opened in Simulator.app, must not be
+// taken over: when the chosen device stops, the view stops routing input to it
+// and waits for the user to connect another.
+func TestSimulatorRefreshStopsRoutingInputToThePreviousDeviceWithoutTakingAnother(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	state := simulatorTabView{
 		selected: "previous", connection: &simulatorConnection{device: "previous", ctx: ctx, cancel: cancel}, inputReady: true,
-		devices: []c.SimulatorDevice{{ID: "previous", State: "Shutdown"}, {ID: "replacement", State: "Booted"}},
+		devices: []c.SimulatorDevice{{ID: "previous", State: "Shutdown"}, {ID: "elsewhere", State: "Booted"}},
 	}
-	state.reconcileSelection()
-	if state.selected != "replacement" || ctx.Err() == nil || state.inputReady || state.connection != nil {
-		t.Fatal("the replacement must be selected without keeping the old device available for input")
+	if !state.reconcileSelection() || state.selected != "" || ctx.Err() == nil || state.inputReady || state.connection != nil {
+		t.Fatal("the stopped device must be forgotten without keeping it available for input")
+	}
+	if state.reconcileSelection() || state.selected != "" {
+		t.Fatal("a device the user did not connect must not be selected")
 	}
 }
 

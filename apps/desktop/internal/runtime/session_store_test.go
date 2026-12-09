@@ -801,6 +801,67 @@ func TestBrowserAgentTabBelongsToTheRequestingView(t *testing.T) {
 	}
 }
 
+// Only the device a user connected in a Chat's Simulator is reconnected
+// without asking. A choice made while that Chat is in the background must be
+// saved with its own tab: saved with the presented Chat, or not at all, it
+// would reconnect a device the user disconnected, or one never chosen there.
+func TestSimulatorDeviceIsSavedWithTheChatThatChoseIt(t *testing.T) {
+	t.Parallel()
+	store, storage, _ := newSessionFixture(t)
+	const worktree = "worktree"
+	for _, thread := range []string{"first", "second"} {
+		view := sessionChat(t, worktree, thread)
+		view.ViewID = thread
+		simulator := &c.SimulatorTab{WorktreeTabBase: c.WorktreeTabBase{ID: thread + "-simulator", Kind: "simulator", Title: "iOS Simulator", Status: "ready", CreatedAt: "2026-01-01T00:00:00Z"}, WorktreeID: worktree, ThreadID: &thread}
+		view, err := core.InsertWorktreeSidebarTab(view, simulator)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := storage.SaveWorktreeSessions([]*c.WorktreeSession{view}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := store.ActivateView(worktree, "second"); err != nil {
+		t.Fatal(err)
+	}
+	service := NewSessionService(store, &RetiredTerminalTabs{})
+	device := func(view *c.WorktreeSession, tab string) string {
+		for _, item := range view.Tabs {
+			if simulator, ok := item.(*c.SimulatorTab); ok && simulator.ID == tab {
+				return simulator.DeviceID
+			}
+		}
+		t.Fatalf("view %s lost its Simulator tab", view.ViewID)
+		return ""
+	}
+	choose := func(id string) *c.WorktreeSession {
+		raw, err := json.Marshal(c.WorktreeSimulatorDeviceInput{WorktreeID: worktree, TabID: "first-simulator", DeviceID: id})
+		if err != nil {
+			t.Fatal(err)
+		}
+		presented, err := service.Handle(c.Request{Method: "worktreeSession.simulatorDevice", Params: raw})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return presented.(*c.WorktreeSession)
+	}
+	presented := choose("device")
+	if presented.ViewID != "second" || device(presented, "second-simulator") != "" {
+		t.Fatal("a background Chat's device choice changed the presented Chat")
+	}
+	first, err := store.ActivateView(worktree, "first")
+	if err != nil || device(first, "first-simulator") != "device" {
+		t.Fatalf("the background Chat did not keep its device: %v", err)
+	}
+	if _, err := store.ActivateView(worktree, "second"); err != nil {
+		t.Fatal(err)
+	}
+	choose("")
+	if first, err = store.ActivateView(worktree, "first"); err != nil || device(first, "first-simulator") != "" {
+		t.Fatalf("a device the background Chat forgot would reconnect: %v", err)
+	}
+}
+
 func TestLocalChatBrowserUsesItsSelectedTabWithoutAGrant(t *testing.T) {
 	t.Parallel()
 	store, storage, _ := newSessionFixture(t)

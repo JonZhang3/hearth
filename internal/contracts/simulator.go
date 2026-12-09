@@ -8,6 +8,8 @@ type SimulatorDevice struct {
 	State     string `json:"state"`
 	TypeID    string `json:"deviceTypeId,omitempty"`
 	Profile   string `json:"profile,omitempty"`
+	// LastUsedAt is when the device last ran, from any app, as RFC 3339.
+	LastUsedAt string `json:"lastUsedAt,omitempty"`
 }
 
 // SimulatorEnvironmentStatus describes the availability of the local Simulator toolchain.

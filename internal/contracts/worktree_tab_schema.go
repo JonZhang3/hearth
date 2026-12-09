@@ -47,7 +47,11 @@ func ParseWorktreeTab(data []byte) (WorktreeTab, error) {
 	case "side-chat":
 		tab = &SideChatTab{WorktreeTabBase: o.tabBase("side-chat", true), WorktreeID: o.text("worktreeId", 1, -1), ParentThreadID: o.text("parentThreadId", 1, -1), ThreadID: o.text("threadId", 0, -1)}
 	case "simulator":
-		tab = &SimulatorTab{WorktreeTabBase: o.tabBase("simulator", true), WorktreeID: o.text("worktreeId", 1, -1), ThreadID: o.nullableText("threadId", 1, -1)}
+		simulator := &SimulatorTab{WorktreeTabBase: o.tabBase("simulator", true), WorktreeID: o.text("worktreeId", 1, -1), ThreadID: o.nullableText("threadId", 1, -1)}
+		if device := o.optionalText("deviceId", 1, 128); device != nil {
+			simulator.DeviceID = *device
+		}
+		tab = simulator
 	case "browser":
 		b := &BrowserTab{WorktreeTabBase: o.tabBase("browser", true), WorktreeID: o.text("worktreeId", 1, -1), URL: o.text("url", 1, 16384), ProfileID: o.text("profileId", 1, 128), Zoom: o.number("zoom", .25, 5, false), ColorScheme: o.oneOf("colorScheme", "system", "light", "dark"), FaviconURL: o.faviconURL()}
 		v := o.child("viewport")

@@ -55,6 +55,9 @@ type SimulatorTab struct {
 	WorktreeTabBase
 	WorktreeID string  `json:"worktreeId"`
 	ThreadID   *string `json:"threadId"`
+	// DeviceID is the device the user connected this view to. Only it is
+	// reconnected without asking, and only while it is still running.
+	DeviceID string `json:"deviceId,omitempty"`
 }
 
 type FileDiskBaseline struct {

@@ -68,6 +68,21 @@ func (s *ApplicationSession) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// WorktreeSimulatorDeviceInput saves the device a Simulator tab connects to in
+// the view that holds the tab, whether or not that view is presented. An empty
+// DeviceID forgets the device.
+type WorktreeSimulatorDeviceInput struct {
+	WorktreeID string `json:"worktreeId"`
+	TabID      string `json:"tabId"`
+	DeviceID   string `json:"deviceId"`
+}
+
+func ParseWorktreeSimulatorDeviceInput(data []byte) (WorktreeSimulatorDeviceInput, error) {
+	o := readSchemaObject(data)
+	input := WorktreeSimulatorDeviceInput{WorktreeID: o.text("worktreeId", 1, -1), TabID: o.text("tabId", 1, -1), DeviceID: o.text("deviceId", 0, 128)}
+	return input, o.err
+}
+
 // WorktreeTerminalViewInput opens an agent Terminal session's own view. Tab,
 // when set, is a new Terminal the view starts with.
 type WorktreeTerminalViewInput struct {

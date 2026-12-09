@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -332,7 +333,32 @@ func simulatorApplication(path string) string {
 	return ""
 }
 
+// simulatorProfileTTL bounds how long device type bundles are reused. They
+// change only when Xcode or its runtimes change, and the device list is
+// polled while a view offers devices.
+const simulatorProfileTTL = 5 * time.Minute
+
+var simulatorProfileCache struct {
+	sync.Mutex
+	paths map[string]string
+	at    time.Time
+}
+
 func simulatorDeviceProfiles(ctx context.Context) map[string]string {
+	cache := &simulatorProfileCache
+	cache.Lock()
+	defer cache.Unlock()
+	if cache.paths != nil && time.Since(cache.at) < simulatorProfileTTL {
+		return cache.paths
+	}
+	if paths := readSimulatorDeviceProfiles(ctx); paths != nil {
+		cache.paths, cache.at = paths, time.Now()
+		return paths
+	}
+	return cache.paths
+}
+
+func readSimulatorDeviceProfiles(ctx context.Context) map[string]string {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	raw, err := simctl(ctx, nil, "list", "devicetypes", "--json")
@@ -372,6 +398,9 @@ func readSimulatorDevices(ctx context.Context, availableOnly bool) ([]c.Simulato
 			State                string
 			IsAvailable          bool
 			DeviceTypeIdentifier string
+			LastUsedAt           string
+			// Xcode releases before lastUsedAt reported lastBootedAt.
+			LastBootedAt string
 		}
 	}
 	if err := json.Unmarshal(result, &list); err != nil {
@@ -394,7 +423,7 @@ func readSimulatorDevices(ctx context.Context, availableOnly bool) ([]c.Simulato
 		version := strings.Join(parts, ".")
 		for _, entry := range entries {
 			if _, err := uuid.Parse(entry.UDID); err == nil && (!availableOnly || entry.IsAvailable) {
-				devices = append(devices, c.SimulatorDevice{ID: entry.UDID, Name: entry.Name, OSVersion: version, State: entry.State, TypeID: entry.DeviceTypeIdentifier})
+				devices = append(devices, c.SimulatorDevice{ID: entry.UDID, Name: entry.Name, OSVersion: version, State: entry.State, TypeID: entry.DeviceTypeIdentifier, LastUsedAt: cmp.Or(entry.LastUsedAt, entry.LastBootedAt)})
 			}
 		}
 	}

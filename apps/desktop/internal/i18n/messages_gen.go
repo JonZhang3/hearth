@@ -5947,6 +5947,9 @@ func (t Translator) SimulatorBack() string {
 func (t Translator) SimulatorBoot() string {
 	return catalog.Format(t.Locale, "simulator.boot", map[string]any{})
 }
+func (t Translator) SimulatorBootDevice() string {
+	return catalog.Format(t.Locale, "simulator.bootDevice", map[string]any{})
+}
 func (t Translator) SimulatorBooting() string {
 	return catalog.Format(t.Locale, "simulator.booting", map[string]any{})
 }
@@ -6003,6 +6006,9 @@ func (t Translator) SimulatorDeviceSummaryVersionCount(count int, versionCount s
 }
 func (t Translator) SimulatorDeviceSummaryVersions(count int, versions string) string {
 	return catalog.Format(t.Locale, "simulator.deviceSummaryVersions", map[string]any{"count": count, "versions": versions})
+}
+func (t Translator) SimulatorDisconnect() string {
+	return catalog.Format(t.Locale, "simulator.disconnect", map[string]any{})
 }
 func (t Translator) SimulatorEdit() string {
 	return catalog.Format(t.Locale, "simulator.edit", map[string]any{})
@@ -6111,6 +6117,9 @@ func (t Translator) SimulatorPhysicalUnavailable() string {
 }
 func (t Translator) SimulatorPreviewUnavailable() string {
 	return catalog.Format(t.Locale, "simulator.previewUnavailable", map[string]any{})
+}
+func (t Translator) SimulatorRecentDevices() string {
+	return catalog.Format(t.Locale, "simulator.recentDevices", map[string]any{})
 }
 func (t Translator) SimulatorRecents() string {
 	return catalog.Format(t.Locale, "simulator.recents", map[string]any{})

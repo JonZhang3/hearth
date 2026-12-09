@@ -40,10 +40,19 @@ func (d *desktop) simulatorContent(ctx *n.Context, tab *c.SimulatorTab) {
 	if !state.loaded {
 		d.refreshSimulator(state)
 	}
+	state.mounted = true
+	state.builds++
+	build := state.builds
 	d.connectSimulator(state)
 	d.adaptSimulatorStream(state)
+	d.watchSimulatorDevices(state)
 	connection := state.connection
 	panel := n.Column(ctx.Key(tab.ID)).Fill().MinWidth(0).MinHeight(0).OnUnmount(func() {
+		// A panel that moved builds again before the old one unmounts.
+		if state.builds == build {
+			state.mounted = false
+			state.stopDeviceWatch()
+		}
 		if state.connection == connection {
 			state.disconnect()
 		}
@@ -85,8 +94,10 @@ func (d *desktop) simulatorEmpty(ctx *n.Context, state *simulatorTabView) {
 				n.Text(ctx, tr.SimulatorPreviewUnavailable()).Role(n.RoleStatus).Wrap().TextAlign(n.Center).TextColor(t.Tokens.Color("muted-foreground"))
 				d.simulatorSetupActions(ctx, state, environment.SimulatorPath, tr.SimulatorOpenSimulator())
 			case environment.Status == c.SimulatorEnvironmentReady && len(state.devices) > 0:
-				n.Text(ctx, d.simulatorDeviceSummary(state.devices)).FillWidth().Wrap().PaddingX(14).
-					FontFeatures("tnum").FontSize(t.SmallFontSize()).TextColor(t.Tokens.Color("muted-foreground"))
+				if !d.simulatorDeviceChoices(ctx, state) {
+					n.Text(ctx, d.simulatorDeviceSummary(state.devices)).FillWidth().Wrap().PaddingX(14).
+						FontFeatures("tnum").FontSize(t.SmallFontSize()).TextColor(t.Tokens.Color("muted-foreground"))
+				}
 			case environment.Status == c.SimulatorEnvironmentNoDevices:
 				d.simulatorSetupActions(ctx, state, environment.SimulatorPath, tr.SimulatorOpenSimulator())
 			case environment.Status == c.SimulatorEnvironmentNoRuntime, environment.Status == c.SimulatorEnvironmentUnavailable:
@@ -97,6 +108,72 @@ func (d *desktop) simulatorEmpty(ctx *n.Context, state *simulatorTabView) {
 			d.simulatorEnvironmentStatus(ctx, state)
 		})
 	})
+}
+
+// simulatorRecentLimit bounds the shut-down devices offered beside the running ones.
+const simulatorRecentLimit = 5
+
+// simulatorDeviceGroups lists the running devices, then the most recently used
+// devices that are shut down.
+func simulatorDeviceGroups(devices []c.SimulatorDevice) (running, recent []c.SimulatorDevice) {
+	for _, device := range devices {
+		switch {
+		case device.State == "Booted":
+			running = append(running, device)
+		case device.State == "Shutdown" && device.LastUsedAt != "":
+			recent = append(recent, device)
+		}
+	}
+	slices.SortStableFunc(recent, func(a, b c.SimulatorDevice) int {
+		at, _ := time.Parse(time.RFC3339Nano, a.LastUsedAt)
+		bt, _ := time.Parse(time.RFC3339Nano, b.LastUsedAt)
+		return bt.Compare(at)
+	})
+	return running, recent[:min(simulatorRecentLimit, len(recent))]
+}
+
+// simulatorDeviceChoices offers the devices to connect, and reports whether
+// there were any.
+func (d *desktop) simulatorDeviceChoices(ctx *n.Context, state *simulatorTabView) bool {
+	t, tr := d.theme, d.tr
+	running, recent := simulatorDeviceGroups(state.devices)
+	if len(running) == 0 && len(recent) == 0 {
+		return false
+	}
+	n.Column(ctx).FillWidth().Gap(16).Children(func() {
+		for _, group := range []struct {
+			key, label, action string
+			devices            []c.SimulatorDevice
+		}{{"running", tr.SimulatorRunning(), tr.SimulatorConnect(), running}, {"recent", tr.SimulatorRecentDevices(), tr.SimulatorBootDevice(), recent}} {
+			if len(group.devices) == 0 {
+				continue
+			}
+			groupCtx := ctx.Key(group.key)
+			n.Column(groupCtx).FillWidth().Gap(6).Role(n.RoleGroup).Label(group.label).Children(func() {
+				n.Text(groupCtx, group.label).PaddingX(4).FontSize(t.SmallFontSize()).FontWeight(500).
+					TextColor(t.Tokens.Color("muted-foreground")).AccessHidden(true)
+				n.Column(groupCtx).FillWidth().Role(n.RoleList).Radius(u.RadiusLG).Clip().Border(1, t.Tokens.Color("edge")).Children(func() {
+					for i, device := range group.devices {
+						if i > 0 {
+							n.Box(groupCtx).FillWidth().Height(1).Background(t.Tokens.Color("edge"))
+						}
+						rowCtx := groupCtx.Key(device.ID)
+						version := "iOS " + device.OSVersion
+						n.Row(rowCtx).FillWidth().MinHeight(44).Padding(6, 6, 6, 12).Gap(8).AlignItems(n.Center).
+							Role(n.RoleListItem).Label(device.Name + " " + version).Children(func() {
+							n.Text(rowCtx, device.Name).Grow(1).Shrink(1).MinWidth(0).SingleLine()
+							n.Text(rowCtx, version).Shrink(0).SingleLine().FontSize(t.CaptionFontSize()).
+								TextColor(t.Tokens.Color("muted-foreground"))
+							if t.Button(rowCtx, u.ButtonOptions{Label: group.action, Variant: u.ButtonOutline, Size: "sm", Disabled: d.quitRequest != nil}).Shrink(0).Clicked() {
+								d.selectSimulator(state, device.ID)
+							}
+						})
+					}
+				})
+			})
+		}
+	})
+	return true
 }
 
 func (d *desktop) simulatorDeviceSummary(devices []c.SimulatorDevice) string {
@@ -282,6 +359,9 @@ func (d *desktop) simulatorPicker(ctx *n.Context, state *simulatorTabView) {
 		return choices
 	}, func() []u.ContextMenuAction {
 		footer := []u.ContextMenuAction{{ID: "refresh", Label: tr.SimulatorRefresh(), Icon: "RefreshIcon", Disabled: state.loading}}
+		if state.selected != "" {
+			footer = append(footer, u.ContextMenuAction{ID: "disconnect", Label: tr.SimulatorDisconnect(), Icon: "Unlink02Icon", Disabled: state.booting || state.shuttingDown})
+		}
 		for _, device := range state.devices {
 			if device.State == "Booted" {
 				return append(footer, u.ContextMenuAction{ID: "shutdown", Label: tr.SimulatorShutdown(), Icon: "PowerIcon", Destructive: true, Disabled: !state.isBooted(state.selected)})
@@ -292,6 +372,8 @@ func (d *desktop) simulatorPicker(ctx *n.Context, state *simulatorTabView) {
 	switch id {
 	case "refresh":
 		d.refreshSimulator(state)
+	case "disconnect":
+		d.disconnectSimulator(state)
 	case "shutdown":
 		d.shutdownSelectedSimulator(state)
 	case "":
