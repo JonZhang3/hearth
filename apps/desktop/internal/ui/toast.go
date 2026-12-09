@@ -355,9 +355,9 @@ func (t *Theme) toastMessage(ctx *n.Context, card *toastCard) {
 	part.Children(func() {
 		var title n.Element
 		if record.TitleContent != nil {
-			title = n.Column(ctx).FontWeight(500).Children(func() { record.TitleContent(ctx) })
+			title = n.Column(ctx).FontWeight(400).Children(func() { record.TitleContent(ctx) })
 		} else {
-			title = n.Text(ctx, record.Title).FontWeight(500).Wrap()
+			title = n.Text(ctx, record.Title).FontWeight(400).Wrap()
 		}
 		if height := title.LayoutBounds().H; height > 0 {
 			multiline := height > t.UIFontSize*1.5*1.5

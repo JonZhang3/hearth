@@ -657,7 +657,7 @@ func (d *desktop) settingRow(ctx *n.Context, row settingRow, width float32) {
 // Settings CSS fixes descendant control text to the user's UI size, including
 // compact buttons. Keep control geometry while overriding their text scale.
 func (d *desktop) settingButton(ctx *n.Context, options u.ButtonOptions) n.Element {
-	return d.theme.Button(ctx, options).FontSize(d.theme.UIFontSize).LetterSpacing(-.006 * d.theme.UIFontSize)
+	return d.theme.Button(ctx, options).FontWeight(400).FontSize(d.theme.UIFontSize).LetterSpacing(-.006 * d.theme.UIFontSize)
 }
 
 // settingsControlWidth keeps single-value setting controls on one right-aligned
