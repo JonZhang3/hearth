@@ -1,6 +1,7 @@
 package main
 
 import (
+	"slices"
 	"strings"
 	"time"
 
@@ -14,11 +15,13 @@ import (
 )
 
 // A message sent from the Composer flies out of it. A copy of the message,
-// drawn over the Composer, starts where its text was typed and rises to rest
-// just above the Composer, its bubble narrowing from the Composer's width to
-// its own. Once the Runtime adds the message, its row lies hidden under the
-// Composer while the transcript holds still; the transcript then scrolls the
-// row into view, the copy easing onto it, and the copy gives way to the row.
+// drawn over the Composer, starts where its text was typed and rises, its
+// bubble narrowing from the Composer's width to its own. A transcript with
+// room below its last row takes the copy straight to where the row lands.
+// Otherwise the copy rests just above the Composer: once the Runtime adds the
+// message, its row lies hidden under the Composer while the transcript holds
+// still, then the transcript scrolls the row into view, the copy easing onto
+// it. Either way the copy then gives way to the row.
 
 type chatSendPhase uint8
 
@@ -49,16 +52,21 @@ type chatSendFlight struct {
 	column         n.Rect         // the transcript's message column
 	text           n.Rect         // the Composer's text when sent
 	restBottom     float32        // where the copy's bottom rests, clear of the Composer
+	land           float32        // where the row will land, if it can be known; else -1
 	rest, bubble   n.Rect         // the copy and its bubble at rest
 	dx, dy         float32        // from the bubble at rest to the Composer's text
 	startWidth     float32        // the bubble's width as it leaves the Composer
 	row            n.Rect         // the hidden row while the transcript holds
 	scrollFrom     float64
 	scrolled       float32
-	unseen         int     // builds the copy has laid out without a size
-	progress       float32 // of the scroll, eased
-	rise, scroll   n.Animation
+	unseen         int         // builds the copy has laid out without a size
+	progress       float32     // of the scroll, eased
+	rise, far      n.Animation // a short rise, and the longest
+	scroll         n.Animation
 }
+
+// chatSendFar is the rise that takes the longest.
+const chatSendFar = 480
 
 // launchSendFlight starts the flight of a message sent from the Composer to
 // an idle Chat, so that it neither waits in the queue nor joins a running Turn.
@@ -75,14 +83,24 @@ func (d *desktop) launchSendFlight(view *chatView, id, body string, attachments 
 	// the list would not be laid out, so a reader far from the end is
 	// taken there first.
 	view.resumeFollowing()
-	if !s.geometry.nearEnd(&view.timeline, float64(view.composerHeight)-chatSendRestGap) {
+	land := float32(-1)
+	if g := s.geometry; !g.nearEnd(&view.timeline, float64(view.composerHeight)-chatSendRestGap) {
 		view.timeline.ScrollToEnd()
+	} else if g.ready && g.count > 0 && g.list.RowMeasured(g.count-1) {
+		// The row will follow the last one where the list stands now, which
+		// gives up the space it keeps below the end.
+		land = view.timelineTop + float32(g.rowTop(g.count)-g.offset)
+		if rows := s.layoutRows; len(rows) > 0 {
+			last := len(rows) - 1
+			land -= chatRowBottomPadding(rows, last, true) - chatRowBottomPadding(rows, last, false)
+		}
 	}
 	t := d.theme
 	f := &chatSendFlight{
 		id: id, begun: time.Now(), body: shown, hasBubble: hasBubble, attachments: attachments,
-		column: view.messageColumn, text: view.composerText, restBottom: view.composerBox.Y - chatSendRestGap,
+		column: view.messageColumn, text: view.composerText, restBottom: view.composerBox.Y - chatSendRestGap, land: land,
 		rise:   t.Tokens.Animation("motion-emphasis", "easing-device"),
+		far:    t.Tokens.Animation("motion-device", "easing-device"),
 		scroll: t.Tokens.Animation("motion-slow", "easing-device"),
 	}
 	view.flight = f
@@ -102,6 +120,44 @@ func (v *chatView) revealSendFlight() {
 		v.flight = nil
 		v.scroll.reveal, v.scroll.followAfterReveal = f.id, ""
 	}
+}
+
+// chatSendTail is what follows a sent message, such as the Turn's status:
+// it waits unseen while the message flies, then fades in once it lands.
+type chatSendTail struct {
+	id     string
+	landed time.Time
+}
+
+// landSendFlight gives the transcript back once the copy is on its row.
+func (v *chatView) landSendFlight(now time.Time) {
+	v.sendTail = chatSendTail{id: v.flight.id, landed: now}
+	v.flight = nil
+	v.timeline.ResumeEndFollowing()
+}
+
+// sendTailRow returns the first row that waits on the sent message, or -1,
+// and whether those rows fade in now.
+func (v *chatView) sendTailRow(ctx *n.Context, rows []chatTurnRow, fade n.Animation) (int, bool) {
+	id, fading := "", false
+	switch {
+	case v.flight != nil:
+		id = v.flight.id
+	case v.sendTail.id != "":
+		if ctx.Now().Sub(v.sendTail.landed) >= fade.Duration {
+			v.sendTail = chatSendTail{}
+			return -1, false
+		}
+		id, fading = v.sendTail.id, true
+		ctx.After(fade.Duration - ctx.Now().Sub(v.sendTail.landed))
+	default:
+		return -1, false
+	}
+	i := slices.IndexFunc(rows, func(row chatTurnRow) bool { return row.id == "message:"+id })
+	if i < 0 {
+		return -1, false
+	}
+	return i + 1, fading
 }
 
 // updateSendFlight holds or scrolls the transcript for the flight and reports
@@ -127,6 +183,11 @@ func (v *chatView) updateSendFlight(ctx *n.Context, g chatTimelineGeometry, foll
 			break
 		}
 		f.phase, f.started, f.scrollFrom = chatSendScrolling, now, g.offset
+		if abs32(f.row.Y-f.rest.Y) < 1 && abs32(f.row.X-f.rest.X) < 1 && g.end()-g.offset < 1 {
+			// The copy landed on the row.
+			v.landSendFlight(now)
+			return false
+		}
 		fallthrough
 	case chatSendScrolling:
 		end := g.end()
@@ -134,8 +195,7 @@ func (v *chatView) updateSendFlight(ctx *n.Context, g chatTimelineGeometry, foll
 		if progress >= 1 {
 			// The row shows in place of the copy in this frame.
 			g.scrollTo(end, false)
-			v.flight = nil
-			v.timeline.ResumeEndFollowing()
+			v.landSendFlight(now)
 			return false
 		}
 		f.progress = f.scroll.Ease(progress)
@@ -196,7 +256,12 @@ func (d *desktop) chatSendCopy(ctx *n.Context, view *chatView, frame n.Element) 
 		y := f.rest.Y + (f.row.Y-f.scrolled-f.rest.Y)*f.progress
 		ghost.Left(x - origin.X).Top(y - origin.Y)
 	default:
-		ghost.Left(f.column.X - origin.X).Bottom(origin.Y + origin.H - f.restBottom)
+		ghost.Left(f.column.X - origin.X)
+		if f.rest.H > 0 {
+			ghost.Top(f.restTop() - origin.Y)
+		} else {
+			ghost.Bottom(origin.Y + origin.H - f.restBottom)
+		}
 		if b := ghost.LayoutBounds(); b.H > 0 {
 			f.rest = b
 		}
@@ -245,15 +310,38 @@ func (f *chatSendFlight) depart(now time.Time) bool {
 	if f.phase != chatSendLaunching || f.rest.H <= 0 || f.hasBubble && f.bubble.W <= 0 {
 		return false
 	}
+	// The copy may have been laid out before it was placed: it leaves for
+	// where it rests now.
+	top := f.restTop()
 	if f.hasBubble {
 		f.dx = f.text.X - (f.bubble.X + u.MessageBubblePadX)
-		f.dy = f.text.Y - (f.bubble.Y + u.MessageBubblePadY)
+		f.dy = f.text.Y - (top + f.bubble.Y - f.rest.Y + u.MessageBubblePadY)
 		f.startWidth = f.text.W + 2*u.MessageBubblePadX
 	} else {
-		f.dy = f.text.Y - f.rest.Y
+		f.dy = f.text.Y - top
 	}
+	// A longer way takes longer, up to the far rise.
+	k := min(1, max(0, (abs32(f.dy)-f.text.H)/chatSendFar))
+	f.rise.Duration += time.Duration(k * float32(f.far.Duration-f.rise.Duration))
 	f.phase, f.started = chatSendRising, now
 	return true
+}
+
+// restTop is where the copy's top rests: on the row's landing, or clear of
+// the Composer when the row would land under it.
+func (f *chatSendFlight) restTop() float32 {
+	top := f.restBottom - f.rest.H
+	if f.land >= 0 {
+		top = min(top, f.land)
+	}
+	return top
+}
+
+func abs32(v float32) float32 {
+	if v < 0 {
+		return -v
+	}
+	return v
 }
 
 // pose moves e from where it left, on the frame it departs, and keeps it

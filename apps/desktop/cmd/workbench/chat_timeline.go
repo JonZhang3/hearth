@@ -273,6 +273,7 @@ func (d *desktop) chatTimeline(ctx *n.Context, view *chatView, detailsWidth, com
 			}
 			return rows[i-historyRows].id
 		})
+		view.timelineTop = list.LayoutBounds().Y
 		scroll := &view.scroll
 		geometry := scroll.measure(ctx, &view.timeline, rows, historyRows, height, topPadding, bounds.W-detailsWidth, window, view.reading.EndSpace())
 		inputPending, direction := scroll.inputPending, scroll.direction
@@ -296,6 +297,8 @@ func (d *desktop) chatTimeline(ctx *n.Context, view *chatView, detailsWidth, com
 			}
 			return false
 		})
+		tailFade := d.theme.Tokens.Animation("motion-slow", "easing-standard")
+		tail, tailFading := view.sendTailRow(ctx, rows, tailFade)
 		list.Rows(func(row n.ListRow) {
 			ctx := row.Context
 			if row.Index < historyRows {
@@ -308,18 +311,16 @@ func (d *desktop) chatTimeline(ctx *n.Context, view *chatView, detailsWidth, com
 			if window != nil {
 				top = 0
 			}
-			bottom := float32(8)
-			if item.kind == "" && item.entry.message != nil && !item.entry.reasoning() {
-				bottom = 16
-			}
-			if item.markdown != nil && !item.markdown.last() {
-				bottom = chatMarkdownBlockGap
-			} else if index == len(rows)-1 {
-				bottom = 24
-			} else if item.liveProcess && rows[index+1].liveProcess {
-				bottom = chatProcessGap
-			}
+			bottom := chatRowBottomPadding(rows, index, index == len(rows)-1)
 			surface := n.Column(ctx).FillWidth().MaxWidth(chatColumnMaxWidth).AlignSelf(n.Center).Padding(top, 20, bottom, 20)
+			if tail >= 0 && index >= tail {
+				// What follows a sent message waits for it to land.
+				if tailFading {
+					surface.AnimatePose(n.Pose{}, tailFade)
+				} else {
+					surface.AnimatePose(n.Pose{Fade: 1}, tailFade)
+				}
+			}
 			surface.Children(func() {
 				view.markdownRow = row.Index + 1
 				d.renderChatTurnRow(ctx, view, item, footers)
@@ -399,6 +400,22 @@ func (d *desktop) chatTimeline(ctx *n.Context, view *chatView, detailsWidth, com
 			}
 		})
 	})
+}
+
+// chatRowBottomPadding is the space below a row, last when no row follows it.
+func chatRowBottomPadding(rows []chatTurnRow, index int, last bool) float32 {
+	item := rows[index]
+	switch {
+	case item.markdown != nil && !item.markdown.last():
+		return chatMarkdownBlockGap
+	case last:
+		return 24
+	case item.liveProcess && index+1 < len(rows) && rows[index+1].liveProcess:
+		return chatProcessGap
+	case item.kind == "" && item.entry.message != nil && !item.entry.reasoning():
+		return 16
+	}
+	return 8
 }
 
 func chatRowTopPadding(index int) float64 {

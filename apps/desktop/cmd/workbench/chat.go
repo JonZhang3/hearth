@@ -118,9 +118,11 @@ type chatView struct {
 	minimap                    chatMinimapState
 	pendingSendID              string
 	flight                     *chatSendFlight
-	composerBox                n.Rect // the Composer as last laid out, in window DIPs
-	composerText               n.Rect // the Composer's text as last laid out
-	messageColumn              n.Rect // the transcript's message column as last laid out
+	sendTail                   chatSendTail
+	composerBox                n.Rect  // the Composer as last laid out, in window DIPs
+	composerText               n.Rect  // the Composer's text as last laid out
+	messageColumn              n.Rect  // the transcript's message column as last laid out
+	timelineTop                float32 // the transcript list's top edge as last laid out
 	beforeSend                 *c.ChatThreadSnapshot
 	scroll                     chatTimelineScroll
 	history                    chatHistoryState
