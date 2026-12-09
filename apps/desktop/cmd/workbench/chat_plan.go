@@ -80,8 +80,11 @@ func activeChatPlan(view *chatView) (c.ChatPlanRequest, *c.ChatMessage) {
 }
 
 type chatPlanDisclosure struct {
-	expanded, streaming, streamOpen bool
-	reading                         chatPlanReadingPosition
+	expanded bool
+	// height is the plan body's last measured height, and body the text it measured; zero until it is drawn.
+	height  float32
+	body    string
+	reading chatPlanReadingPosition
 }
 
 type chatPlanCopyFeedback struct {
@@ -106,7 +109,6 @@ func (d *desktop) chatPlanMessage(ctx *n.Context, view *chatView, message c.Chat
 		title = strings.TrimSpace(body[match[2]:match[3]])
 		body = strings.TrimSpace(strings.TrimSpace(body[:match[0]]) + "\n\n" + strings.TrimSpace(body[match[1]:]))
 	}
-	long := streaming || strings.Count(body, "\n") >= 20 || len(utf16.Encode([]rune(body))) > 900
 	if view.planDisclosures == nil {
 		view.planDisclosures = make(map[string]*chatPlanDisclosure)
 	}
@@ -117,13 +119,11 @@ func (d *desktop) chatPlanMessage(ctx *n.Context, view *chatView, message c.Chat
 	}
 	t := d.theme
 	collapse := t.Tokens.Animation("motion-base", "easing-emphasized")
-	if streaming != state.streaming {
-		if !streaming && state.streamOpen && !state.expanded && long {
-			view.settleChatPlan(ctx, chatPlanReadingPosition{}, collapse)
-		}
-		state.streaming, state.streamOpen = streaming, streaming
-	}
-	open := state.expanded || state.streamOpen || !long
+	// Sixteen lines of chat Markdown body text.
+	const previewHeight = 16 * 24
+	// A streaming or unmeasured plan stops at its preview height, so it settles closed without moving.
+	long := streaming || state.height == 0 || state.height > previewHeight
+	open := state.expanded || !long
 	markdown := func(key, text string) {
 		if text != "" {
 			copy := message
@@ -166,7 +166,7 @@ func (d *desktop) chatPlanMessage(ctx *n.Context, view *chatView, message c.Chat
 				})
 				n.Row(ctx.Key("actions")).Gap(4).Shrink(0).AlignItems(n.Center).Children(func() {
 					d.chatPlanExportActions(ctx, copyFeedback, title, strings.TrimRightFunc(document, unicode.IsSpace)+"\n", message.Status == "done" && !message.Interrupted)
-					if !long {
+					if streaming || state.height <= previewHeight {
 						return
 					}
 					label, angle := d.tr.ChatResponseExpandPlan(), float32(0)
@@ -179,11 +179,7 @@ func (d *desktop) chatPlanMessage(ctx *n.Context, view *chatView, message c.Chat
 					}}).Expanded(open)
 					if trigger.Clicked() {
 						if open {
-							if streaming {
-								collapse.Duration = 0
-							}
 							view.settleChatPlan(ctx, state.reading, collapse)
-							state.streamOpen = false
 							state.reading = chatPlanReadingPosition{}
 						} else {
 							state.reading = view.chatPlanReadingPosition()
@@ -197,12 +193,8 @@ func (d *desktop) chatPlanMessage(ctx *n.Context, view *chatView, message c.Chat
 			})
 			pane := n.Column(ctx.Key("body")).FillWidth().Clip().PaddingX(padding)
 			pane.Children(func() {
-				if !long {
-					markdown("body-text", body)
-					return
-				}
-				const previewHeight = 416
-				measured := n.Local(pane, "height", func() float32 { return 0 })
+				// Short plans stay measured so a narrower width can still give them a preview.
+				measured := &state.height
 				target := *measured
 				if !open {
 					target = min(target, previewHeight)
@@ -213,7 +205,7 @@ func (d *desktop) chatPlanMessage(ctx *n.Context, view *chatView, message c.Chat
 				}
 				if target > 0 {
 					height := target
-					if streaming {
+					if streaming || !long {
 						pane.Jump("height", height)
 					} else {
 						motion := collapse
@@ -233,9 +225,14 @@ func (d *desktop) chatPlanMessage(ctx *n.Context, view *chatView, message c.Chat
 				}
 				n.Column(ctx).FillWidth().Shrink(0).Draw(func(_ *n.Painter, bounds n.Rect) {
 					if *measured != bounds.H {
+						// A plan shown whole stays open when a narrower width rewraps it past its preview.
+						if !streaming && !state.expanded && state.body == body && *measured > 0 && *measured <= previewHeight && bounds.H > previewHeight {
+							state.expanded = true
+						}
 						*measured = bounds.H
 						ctx.Invalidate()
 					}
+					state.body = body
 				}).Children(func() { markdown("body-text", body) })
 			})
 			if copyFeedback.error != "" {
