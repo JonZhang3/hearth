@@ -247,7 +247,7 @@ func (v *chatView) beginSendScroll(id string) {
 		if f.id == id {
 			return
 		}
-		v.flight = nil
+		v.endSendFlight()
 	}
 	if v.minimap.window == nil && !v.scroll.held && !v.scroll.inputPending && !v.scroll.pointerDown {
 		v.scroll.reveal, v.scroll.followAfterReveal = id, ""

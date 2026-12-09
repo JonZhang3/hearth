@@ -59,6 +59,10 @@ func (view *chatView) settleSendTimeline(snapshot *c.ChatThreadSnapshot) {
 		if m.ID != id {
 			continue
 		}
+		if view.holdsRow(id, time.Now()) {
+			// The copy is still rising into the room made for the row.
+			return
+		}
 		if m.TurnID == "" && m.Status == "failed" && slices.ContainsFunc(snapshot.Thread.ComposerSubmissions, func(s c.ChatComposerSubmission) bool { return s.MessageID == id && s.Recovery == "pending" }) {
 			return
 		}
@@ -312,6 +316,10 @@ func (d *desktop) chatTimeline(ctx *n.Context, view *chatView, detailsWidth, com
 				top = 0
 			}
 			bottom := chatRowBottomPadding(rows, index, index == len(rows)-1)
+			if index == len(rows)-1 && tail < 0 {
+				// Room for the row of a message on its way.
+				bottom += view.sendRoom(ctx.Now())
+			}
 			surface := n.Column(ctx).FillWidth().MaxWidth(chatColumnMaxWidth).AlignSelf(n.Center).Padding(top, 20, bottom, 20)
 			if tail >= 0 && index >= tail {
 				// What follows a sent message waits for it to land.

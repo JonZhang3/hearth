@@ -190,6 +190,11 @@ func (d *desktop) chatComposer(ctx *n.Context, view *chatView, interactive, focu
 				// widen to an unbroken CJK run; the box bounds and clips it.
 				clip := n.Box(ctx.Key("composer-input-clip")).FillWidth().MinWidth(0).Height(height).Clip()
 				view.composerText = clip.LayoutBounds()
+				view.composerLine = line
+				if strip := presentation.strip; !strip.hasAttachments && !strip.hasContext && view.composerText.H > 0 && view.composerBox.H > 0 {
+					// What the Composer shows besides its text and attachments.
+					view.composerChrome = view.composerBox.H - view.composerText.H
+				}
 				clip.Children(func() {
 					input = rt.EditorBase(ctx.Key("composer-input"), doc, options).
 						FillWidth().MinWidth(0).Height(height).FocusRing(false)

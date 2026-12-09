@@ -76,76 +76,78 @@ type chatView struct {
 	unbound bool
 	// context is rebuilt by each Chat build for the Composer's Project and
 	// Worktree pickers.
-	context                    chatComposerContext
-	projection                 chatTimelineProjection
-	turnChanges                map[string]*chatTurnChangesState
-	agentsList                 n.ListState
-	sessionAccess              string
-	sessionAccessPending       bool
-	afterSessionAccess         func()
-	afterArchive               func()
-	sessionAccessGeneration    uint64
-	sessionAccessCheckedAt     time.Time // Last completed inspection, to skip repeated tab activations.
-	sessionAccessActive        bool      // The Chat was the focused tab at the last build.
-	sessionAccessStale         bool      // A settled Turn needs a background re-check.
-	worktreeID                 string
-	worktreeTitle              worktreeTitleState
-	planBusy                   bool
-	planDisclosures            map[string]*chatPlanDisclosure
-	taskOpen                   map[string]bool
-	messageEdit                messageEditState
-	attachmentPreview          chatAttachmentPreview
-	sentAnnotationOpen         map[string]string
-	configuration              chatConfigurationState
-	composerHeight             float32 // Last measured overlay height for this Chat.
-	composerMenu               chatComposerMenuState
-	composerRich               chatComposerRich
-	messageCopied              map[string]time.Time
-	bubbles                    map[string]*u.MessageBubbleState
-	markdown                   map[string]*chatMarkdownState
-	markdownInteraction        map[string]chatMarkdownInteraction
-	markdownMedia              *chatMarkdownMedia
-	markdownNearby             map[string]chatMarkdownNearby
-	markdownWindow             chatMarkdownWindow
-	markdownExtents            map[string]chatMarkdownExtent
-	markdownPreparing          bool
-	markdownFrame              time.Time
-	markdownRow                int
-	markdownWarmup             chatMarkdownWarmup
-	markdownLayout             chatTimelineMarkdownLayout
-	reading                    n.ListReading
-	timeline                   n.ListState
-	minimap                    chatMinimapState
-	pendingSendID              string
-	flight                     *chatSendFlight
-	sendTail                   chatSendTail
-	composerBox                n.Rect                    // the Composer as last laid out, in window DIPs
-	composerText               n.Rect                    // the Composer's text as last laid out
-	messageColumn              n.Rect                    // the transcript's message column as last laid out
-	composerGutter             float32                   // the Composer lane's side margin
-	draftImages                map[string]chatDraftImage // the Composer's picture cards by ID
-	timelineTop                float32                   // the transcript list's top edge as last laid out
-	beforeSend                 *c.ChatThreadSnapshot
-	scroll                     chatTimelineScroll
-	history                    chatHistoryState
-	snapshot                   *c.ChatThreadSnapshot
-	presentation               composerDraftPresentation
-	draft                      *app.ChatDraftOwner
-	input                      string
-	loadFailed                 bool
-	loading, sending, saving   bool
-	resyncAfterLoad            bool
-	movingWorktree             bool
-	saveTimer                  *time.Timer
-	reloadTimer                *time.Timer // Throttles full reloads while a Turn streams.
-	prewarmedAt                time.Time   // Last Provider warm-up request for this draft.
-	sideChatsCollapsed         bool
-	sideChatList               n.ListState
-	sideChatOrder              sideChatOrder
-	detailsHidden, detailsWide bool
-	detailsLayoutReady         bool
-	detailsCompactOpen         bool
-	detailsTriggerFrame        time.Time
+	context                      chatComposerContext
+	projection                   chatTimelineProjection
+	turnChanges                  map[string]*chatTurnChangesState
+	agentsList                   n.ListState
+	sessionAccess                string
+	sessionAccessPending         bool
+	afterSessionAccess           func()
+	afterArchive                 func()
+	sessionAccessGeneration      uint64
+	sessionAccessCheckedAt       time.Time // Last completed inspection, to skip repeated tab activations.
+	sessionAccessActive          bool      // The Chat was the focused tab at the last build.
+	sessionAccessStale           bool      // A settled Turn needs a background re-check.
+	worktreeID                   string
+	worktreeTitle                worktreeTitleState
+	planBusy                     bool
+	planDisclosures              map[string]*chatPlanDisclosure
+	taskOpen                     map[string]bool
+	messageEdit                  messageEditState
+	attachmentPreview            chatAttachmentPreview
+	sentAnnotationOpen           map[string]string
+	configuration                chatConfigurationState
+	composerHeight               float32 // Last measured overlay height for this Chat.
+	composerChrome, composerLine float32 // the Composer's height besides its text and attachments; its text's one line
+	composerMenu                 chatComposerMenuState
+	composerRich                 chatComposerRich
+	messageCopied                map[string]time.Time
+	bubbles                      map[string]*u.MessageBubbleState
+	markdown                     map[string]*chatMarkdownState
+	markdownInteraction          map[string]chatMarkdownInteraction
+	markdownMedia                *chatMarkdownMedia
+	markdownNearby               map[string]chatMarkdownNearby
+	markdownWindow               chatMarkdownWindow
+	markdownExtents              map[string]chatMarkdownExtent
+	markdownPreparing            bool
+	markdownFrame                time.Time
+	markdownRow                  int
+	markdownWarmup               chatMarkdownWarmup
+	markdownLayout               chatTimelineMarkdownLayout
+	reading                      n.ListReading
+	timeline                     n.ListState
+	minimap                      chatMinimapState
+	pendingSendID                string
+	flight                       *chatSendFlight
+	sendTail                     chatSendTail
+	composerBox                  n.Rect                    // the Composer as last laid out, in window DIPs
+	composerText                 n.Rect                    // the Composer's text as last laid out
+	messageColumn                n.Rect                    // the transcript's message column as last laid out
+	composerGutter               float32                   // the Composer lane's side margin
+	sendRowExtra                 float32                   // what a sent message's row shows besides its copy, as last measured
+	draftImages                  map[string]chatDraftImage // the Composer's picture cards by ID
+	timelineTop                  float32                   // the transcript list's top edge as last laid out
+	beforeSend                   *c.ChatThreadSnapshot
+	scroll                       chatTimelineScroll
+	history                      chatHistoryState
+	snapshot                     *c.ChatThreadSnapshot
+	presentation                 composerDraftPresentation
+	draft                        *app.ChatDraftOwner
+	input                        string
+	loadFailed                   bool
+	loading, sending, saving     bool
+	resyncAfterLoad              bool
+	movingWorktree               bool
+	saveTimer                    *time.Timer
+	reloadTimer                  *time.Timer // Throttles full reloads while a Turn streams.
+	prewarmedAt                  time.Time   // Last Provider warm-up request for this draft.
+	sideChatsCollapsed           bool
+	sideChatList                 n.ListState
+	sideChatOrder                sideChatOrder
+	detailsHidden, detailsWide   bool
+	detailsLayoutReady           bool
+	detailsCompactOpen           bool
+	detailsTriggerFrame          time.Time
 	// detailsGone records that the Provider session was archived or deleted;
 	// detailsGoneHid records whether that hid an inline details card the user
 	// had showing, so restoring the session brings it back.
