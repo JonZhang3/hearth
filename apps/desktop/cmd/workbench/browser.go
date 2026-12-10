@@ -464,7 +464,9 @@ func (d *desktop) drainBrowser() bool {
 func (d *desktop) processBrowserEvents() {
 	d.browser.redrawPending = false
 	for key, page := range d.browser.pages {
-		if page.annotation != nil && !d.annotationVisible(page, page.annotation) {
+		// A hidden page keeps its annotation suspended. It ends with its guest,
+		// or when the page is presented in a view other than its own.
+		if s := page.annotation; s != nil && (!d.annotationAttached(page, s) || d.browserActive(key) && !d.annotationVisible(page, s)) {
 			d.closeAnnotation(page)
 		}
 		if page.visible && !d.browserActive(key) {
@@ -472,6 +474,7 @@ func (d *desktop) processBrowserEvents() {
 			if page.page != nil {
 				page.clearBrowserPointer()
 				page.page.Send(b.Visible, "", 0)
+				presentAnnotationCanvasPage(page, page.annotation, false)
 				if page.agentOwner != "" {
 					page.updateBrowserAgentSurface()
 				}
@@ -939,6 +942,7 @@ func (d *desktop) browserContent(ctx *n.Context, tab *c.BrowserTab) {
 	}
 	if active {
 		d.openPendingAnnotation(page)
+		d.runPendingAnnotation(page)
 		d.syncAnnotationAppearance(page)
 		d.syncAnnotationPins(page)
 	}
@@ -947,6 +951,7 @@ func (d *desktop) browserContent(ctx *n.Context, tab *c.BrowserTab) {
 		if page.page != nil {
 			page.page.Send(b.Visible, "", 1)
 			page.syncPageZoom(true)
+			presentAnnotationCanvasPage(page, page.annotation, true)
 		}
 	}
 	pane := n.Column(ctx).Fill().MinHeight(0).MinWidth(0)

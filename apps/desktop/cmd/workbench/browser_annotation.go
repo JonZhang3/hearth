@@ -43,7 +43,8 @@ type browserAnnotationSession struct {
 	digest                   [32]byte
 	retry                    *c.ChatSendInput
 	key                      browserKey
-	viewID                   string
+	view                     string                   // ViewIdentity of the view it was opened in, whose Chat receives it
+	pending                  *pendingAnnotationAction // An action taken as the page hid, run when it shows.
 	world                    int
 	ctx                      context.Context
 	cancel                   context.CancelFunc
@@ -57,9 +58,20 @@ func (s *browserAnnotationSession) next() {
 	s.id, s.commandID, s.messageID = uuid.NewString(), uuid.NewString(), uuid.NewString()
 }
 
+// annotationAttached reports whether the annotation is still the page's own
+// and the page is open. Hiding the page, by another Tab or another view, only
+// suspends an attached annotation: its selections, drawing and work in flight
+// stay until it is closed, sent, or its page navigates, closes or is
+// presented in another view.
+func (d *desktop) annotationAttached(p *browserPage, s *browserAnnotationSession) bool {
+	return p.annotation == s && p.page != nil
+}
+
+// annotationVisible reports whether the annotation is attached and on screen
+// in the view it was opened in. New annotation work starts only then.
 func (d *desktop) annotationVisible(p *browserPage, s *browserAnnotationSession) bool {
 	view := d.presentedWorktreeSession()
-	return p.annotation == s && view != nil && view.ViewID == s.viewID && d.browserActive(s.key) && p.page != nil
+	return d.annotationAttached(p, s) && view != nil && view.ViewIdentity() == s.view && d.browserActive(s.key)
 }
 
 func (d *desktop) closeAnnotation(p *browserPage) {
@@ -258,7 +270,7 @@ func (d *desktop) openAnnotation(p *browserPage, edit *annotationEditRequest) {
 	p.closeFind()
 	p.clearBrowserPointer()
 	ctx, cancel := context.WithCancel(context.Background())
-	s := &browserAnnotationSession{key: key, viewID: v.ViewID, ctx: ctx, cancel: cancel}
+	s := &browserAnnotationSession{key: key, view: v.ViewIdentity(), ctx: ctx, cancel: cancel}
 	s.next()
 	s.toolbar = annotationToolbar{tool: "select", shape: "rect", shapes: u.ContextMenuState{Above: true, FitContent: true, MinWidth: 108}, color: "#ec7051", width: 4}
 	s.toolbar.widths = u.ContextMenuState{Above: true, FitContent: true, MinWidth: 124}
@@ -322,28 +334,15 @@ func (d *desktop) watchAnnotation(p *browserPage, s *browserAnnotationSession) {
 			if s.parent != nil {
 				owner = s.parent
 			}
-			if !d.annotationVisible(p, owner) {
+			if !d.annotationAttached(p, owner) {
 				return false, context.Canceled
 			}
-			visible := owner
-			if owner.showCanvas {
-				visible = owner.canvas
+			if !d.annotationVisible(p, owner) {
+				// The page hid as the person acted; act once it shows again.
+				owner.pending = &pendingAnnotationAction{from: s, action: action}
+				return true, nil
 			}
-			if action == "close" && s == visible {
-				d.closeAnnotation(p)
-				d.window.Invalidate()
-			} else if !owner.busy && s == visible {
-				switch action {
-				case "keep":
-					if owner.canvas != nil {
-						owner.keepDrawing = true
-						d.submitAnnotation(p, false)
-					}
-				case "draft":
-					owner.keepDrawing = false
-					d.submitAnnotation(p, false)
-				}
-			}
+			d.annotationAction(p, owner, s, action)
 			return true, nil
 		})
 		if err != nil {
@@ -352,12 +351,67 @@ func (d *desktop) watchAnnotation(p *browserPage, s *browserAnnotationSession) {
 	}
 }
 
+type pendingAnnotationAction struct {
+	from   *browserAnnotationSession
+	action string
+}
+
+// runPendingAnnotation takes an action held while the page was hidden.
+func (d *desktop) runPendingAnnotation(p *browserPage) {
+	s := p.annotation
+	if s == nil || s.pending == nil || !d.annotationVisible(p, s) {
+		return
+	}
+	pending := s.pending
+	s.pending = nil
+	if pending.from == s || pending.from == s.canvas {
+		d.annotationAction(p, s, pending.from, pending.action)
+	}
+}
+
+// annotationAction runs an action taken in the editor of s, the annotation
+// or its drawing canvas, while owner's page shows that editor.
+func (d *desktop) annotationAction(p *browserPage, owner, s *browserAnnotationSession, action string) {
+	visible := owner
+	if owner.showCanvas {
+		visible = owner.canvas
+	}
+	if action == "close" && s == visible {
+		d.closeAnnotation(p)
+		d.window.Invalidate()
+	} else if !owner.busy && s == visible {
+		switch action {
+		case "keep":
+			if owner.canvas != nil {
+				owner.keepDrawing = true
+				d.submitAnnotation(p, false)
+			}
+		case "draft":
+			owner.keepDrawing = false
+			d.submitAnnotation(p, false)
+		}
+	}
+}
+
 func (d *desktop) annotationOwner(s *browserAnnotationSession, load bool) *chatView {
 	v := d.presentedWorktreeSession()
-	if v == nil || v.ViewID != s.viewID || v.WorktreeID != s.key.worktree {
+	if v == nil || v.ViewIdentity() != s.view || v.WorktreeID != s.key.worktree {
 		return nil
 	}
 	return d.worktreeViewChat(v, load)
+}
+
+// annotationReceives reports whether view, the Chat a submission began for,
+// still receives the annotation: the Chat its view presents while that view
+// is on screen, and while it is not, the same Chat as long as it can take it.
+func (d *desktop) annotationReceives(s *browserAnnotationSession, view *chatView) bool {
+	if v := d.presentedWorktreeSession(); v != nil && v.ViewIdentity() == s.view {
+		return d.annotationOwner(s, false) == view
+	}
+	// A Chat archived or deleted meanwhile has released its view.
+	thread := view.snapshot
+	return thread != nil && view.draft != nil && d.chat.views[thread.Thread.ID] == view &&
+		thread.Thread.WorktreeID == s.key.worktree && thread.Thread.ArchivedAt == nil
 }
 
 // worktreeViewChat is the Chat a Worktree view presents: its own, or the
@@ -416,6 +470,7 @@ func (d *desktop) runAnnotation(p *browserPage, work func(context.Context) error
 			}
 			s.busy = false
 			if err != nil {
+				shown := d.annotationVisible(p, s)
 				label := d.tr.UserError(err, "browser.annotationSendFailed")
 				if errors.Is(err, errAnnotationTarget) {
 					label = d.tr.AnnotationInvalid()
@@ -432,7 +487,11 @@ func (d *desktop) runAnnotation(p *browserPage, work func(context.Context) error
 				if s.world == 0 || s.navigated && !s.showCanvas || s.edit != nil && s.edit.item.BrowserAnnotation.ImageID != "" && s.canvas == nil {
 					d.closeAnnotation(p)
 				}
-				d.toasts.Show(u.ToastError, label, u.ToastOptions{})
+				// Work that needs the page on screen stops when it is hidden; that
+				// is the person's choice, not a failure.
+				if !errors.Is(err, context.Canceled) || shown {
+					d.toasts.Show(u.ToastError, label, u.ToastOptions{})
+				}
 			}
 			if p.annotation == s {
 				if next := s.toolbar.queued; next != "" {
@@ -458,6 +517,13 @@ var errAnnotationImageLimit = errors.New("annotation exceeds image limit")
 var errAnnotationCapture = errors.New("annotation capture unavailable")
 
 func (d *desktop) annotationCDP(ctx context.Context, s *browserAnnotationSession, method string, params, result any) error {
+	return d.annotationCDPWhen(ctx, s, false, method, params, result)
+}
+
+// annotationCDPWhen sends a DevTools command to an attached annotation's
+// page; shown also requires the page on screen, for a call that reads its
+// rendered frame, which a hidden page does not keep current.
+func (d *desktop) annotationCDPWhen(ctx context.Context, s *browserAnnotationSession, shown bool, method string, params, result any) error {
 	if s.parent != nil {
 		// A destroyed renderer cannot answer outstanding DevTools commands.
 		request, cancel := context.WithCancel(ctx)
@@ -468,12 +534,12 @@ func (d *desktop) annotationCDP(ctx context.Context, s *browserAnnotationSession
 	return d.pageCDP(ctx, 0, method, params, result, func() (*browserPage, error) {
 		p := d.browser.pages[s.key]
 		if s.parent != nil {
-			if p == nil || !d.annotationVisible(p, s.parent) || s.parent.canvas != s {
+			if p == nil || !d.annotationAttached(p, s.parent) || s.parent.canvas != s || shown && !d.annotationVisible(p, s.parent) {
 				return nil, context.Canceled
 			}
 			return s.guest, nil
 		}
-		if p == nil || !d.annotationVisible(p, s) || s.navigated {
+		if p == nil || !d.annotationAttached(p, s) || s.navigated || shown && !d.annotationVisible(p, s) {
 			return nil, context.Canceled
 		}
 		return p, nil
@@ -502,9 +568,12 @@ func (d *desktop) annotationViewport(ctx context.Context, s *browserAnnotationSe
 	// The control channel bounds individual replies. Retain viewport geometry
 	// while progressively compressing high-detail pages to fit the channel.
 	for _, quality := range []int{88, 65, 40, 22} {
-		err := d.annotationCDP(ctx, s, "Hearth.captureViewport", map[string]any{"format": "jpeg", "quality": quality, "captureBeyondViewport": false}, &shot)
+		err := d.annotationCDPWhen(ctx, s, true, "Hearth.captureViewport", map[string]any{"format": "jpeg", "quality": quality, "captureBeyondViewport": false}, &shot)
 		if err == nil && shot.Data != "" && len(shot.Data) <= base64.StdEncoding.EncodedLen(c.ChatImageAttachmentLimit) {
 			return shot.Data, nil
+		}
+		if errors.Is(err, context.Canceled) {
+			return "", err
 		}
 	}
 	return "", errAnnotationCapture
@@ -815,7 +884,7 @@ func (d *desktop) submitAnnotation(p *browserPage, direct bool) {
 			item.BrowserAnnotation.CaptureID = editor.captureID
 		}
 		doc, err := browserOnMain(ctx, func() (json.RawMessage, error) {
-			if !d.annotationVisible(p, s) || d.annotationOwner(s, false) != view || !direct && view.sending {
+			if !d.annotationAttached(p, s) || !d.annotationReceives(s, view) || !direct && view.sending {
 				return nil, context.Canceled
 			}
 			var raw json.RawMessage

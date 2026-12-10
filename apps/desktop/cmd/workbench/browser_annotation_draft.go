@@ -95,7 +95,7 @@ func (d *desktop) editDraftAnnotation(view *chatView, item c.ChatFileContext) {
 			return
 		}
 	}
-	d.browser.edit = &annotationEditRequest{view: session.ViewID, thread: view.snapshot.Thread.ID, tab: tab, item: item}
+	d.browser.edit = &annotationEditRequest{view: session.ViewIdentity(), thread: view.snapshot.Thread.ID, tab: tab, item: item}
 	d.window.Invalidate()
 }
 
@@ -105,7 +105,7 @@ func (d *desktop) openPendingAnnotation(p *browserPage) {
 	if req == nil || v == nil {
 		return
 	}
-	if req.view != v.ViewID {
+	if req.view != v.ViewIdentity() {
 		d.browser.edit = nil
 		return
 	}

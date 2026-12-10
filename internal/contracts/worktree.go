@@ -259,6 +259,17 @@ func TerminalViewID(tabID string) string { return terminalViewPrefix + tabID }
 // its new-chat page.
 func (s *WorktreeSession) IsBlankView() bool { return s.ViewID == s.WorktreeID }
 
+// ViewIdentity names this view for as long as it exists. Unlike ViewID it
+// does not change when a blank view's new-chat page starts its first Chat
+// and the view takes that Chat's ID: the view's browser storage scope is
+// created with the view, unique to it, and carried through that change.
+func (s *WorktreeSession) ViewIdentity() string {
+	if s.Browser.ProfileScopeID != "" {
+		return s.Browser.ProfileScopeID
+	}
+	return s.ViewID
+}
+
 // TerminalViewTab names the Terminal Tab this view exists to show, when it is
 // an agent Terminal session's view.
 func (s *WorktreeSession) TerminalViewTab() (string, bool) {

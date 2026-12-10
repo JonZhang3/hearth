@@ -22,14 +22,14 @@ func (d *desktop) createAnnotationCanvas(ctx context.Context, s *browserAnnotati
 	}
 	start, err := browserOnMain(ctx, func() (opened, error) {
 		p := d.browser.pages[s.key]
-		if p == nil || !d.annotationVisible(p, s) || d.browser.engine == nil {
+		if p == nil || !d.annotationAttached(p, s) || d.browser.engine == nil {
 			return opened{}, context.Canceled
 		}
 		if s.canvas != nil {
 			return opened{}, errors.New("annotation canvas is already open")
 		}
 		childCtx, cancel := context.WithCancel(s.ctx)
-		child := &browserAnnotationSession{captureID: uuid.NewString(), parent: s, key: s.key, viewID: s.viewID, id: s.id, ctx: childCtx, cancel: cancel}
+		child := &browserAnnotationSession{captureID: uuid.NewString(), parent: s, key: s.key, view: s.view, id: s.id, ctx: childCtx, cancel: cancel}
 		notify := func(ev b.Event) {
 			switch ev.Kind {
 			case b.AutomationReply:
@@ -130,7 +130,7 @@ func (d *desktop) presentAnnotationCanvas(ctx context.Context, canvas *browserAn
 	placed, err := browserOnMain(ctx, func() (chan struct{}, error) {
 		s := canvas.parent
 		p := d.browser.pages[s.key]
-		if p == nil || !d.annotationVisible(p, s) || s.canvas != canvas {
+		if p == nil || !d.annotationAttached(p, s) || s.canvas != canvas {
 			return nil, context.Canceled
 		}
 		if s.showCanvas {
@@ -158,6 +158,11 @@ func (d *desktop) presentAnnotationCanvas(ctx context.Context, canvas *browserAn
 
 func (d *desktop) showAnnotationCanvas(p *browserPage, s *browserAnnotationSession, show bool) {
 	s.showCanvas = show
+	if !d.annotationVisible(p, s) {
+		// A hidden page's canvas shows, or stays hidden, when the page does.
+		d.window.Invalidate()
+		return
+	}
 	if p.page.OpenOverlay != nil {
 		visible := 0.0
 		if show {
@@ -171,6 +176,19 @@ func (d *desktop) showAnnotationCanvas(p *browserPage, s *browserAnnotationSessi
 		p.page.Send(b.Focus, "", 0)
 	}
 	d.window.Invalidate()
+}
+
+// presentAnnotationCanvasPage hides the drawing canvas's page with its
+// browser page, and on return restores what the canvas showed.
+func presentAnnotationCanvasPage(p *browserPage, s *browserAnnotationSession, shown bool) {
+	if s == nil || s.canvas == nil {
+		return
+	}
+	visible := 0.0
+	if shown && (p.page.OpenOverlay == nil || s.showCanvas) {
+		visible = 1
+	}
+	s.canvas.guest.page.Send(b.Visible, "", visible)
 }
 
 func (d *desktop) releaseAnnotationCanvas(s *browserAnnotationSession) {
@@ -217,7 +235,9 @@ func (d *desktop) switchAnnotationTool(p *browserPage, owner *browserAnnotationS
 					d.showAnnotationCanvas(p, owner, false)
 				} else {
 					d.releaseAnnotationCanvas(owner)
-					p.page.Send(b.Focus, "", 0)
+					if d.annotationVisible(p, owner) {
+						p.page.Send(b.Focus, "", 0)
+					}
 				}
 				return true, nil
 			})

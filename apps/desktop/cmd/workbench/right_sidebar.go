@@ -43,27 +43,12 @@ type rightSidebarFrame struct {
 	view  *explorerView
 }
 
-// rightSidebarViewKey identifies the presented view. A blank view keeps its
-// identity when its new-chat page starts a Chat and its view ID becomes the
-// Chat's, so the key uses the view's browser storage scope, which Runtime
-// carries through that change.
-func rightSidebarViewKey(session *c.WorktreeSession) string {
-	if session == nil {
-		return ""
-	}
-	view := session.Browser.ProfileScopeID
-	if view == "" {
-		view = session.ViewID
-	}
-	return session.WorktreeID + "\x00" + view
-}
-
 // syncRightSidebarView runs before the shell resolves the Sidebar width, so
 // the first build of another view already lays out that view's width.
 func (d *desktop) syncRightSidebarView() {
 	var key string
-	if d.data != nil {
-		key = rightSidebarViewKey(d.data.Session)
+	if d.data != nil && d.data.Session != nil {
+		key = d.data.Session.ViewIdentity()
 	}
 	if key == d.rightSidebar.presented {
 		return
