@@ -31,17 +31,25 @@ type SimulatorEnvironment struct {
 }
 
 // SimulatorInput describes a local device operation. Paths are chosen by
-// the desktop, but for a screenshot it saves where Simulator does.
+// the desktop, but for a screenshot or recording it saves where Simulator
+// does.
 type SimulatorInput struct {
 	FPS         int     `json:"fps,omitempty"`
 	StreamScale float64 `json:"streamScale,omitempty"`
 	Device      string  `json:"device"`
 	Action      string  `json:"action"`
-	// Value is the operation's text: for simulator.screenshot, the device
-	// name its file is named after. A screenshot goes to Path, which the
-	// desktop chooses, or with Action "default" where Simulator saves its
-	// own screenshots.
-	Value    string             `json:"value,omitempty"`
+	// Value is the operation's text: for simulator.screenshot and a
+	// simulator.record start, the device name its file is named after. A
+	// screenshot goes to Path, which the desktop chooses, or with Action
+	// "default" where Simulator saves its own screenshots; a recording
+	// started without a Path goes there too. Their results' Value is the
+	// file saved, for a recording as it stops.
+	Value string `json:"value,omitempty"`
+	// Display is the screen a screenshot or recording captures, by its
+	// unique ID, for a device of more than one display; empty for one. A
+	// simulator.record of Action "display" turns the owner's recording to
+	// it, as a foldable opens or closes: the video joins both screens.
+	Display  string             `json:"display,omitempty"`
 	Path     string             `json:"path,omitempty"`
 	Owner    string             `json:"owner,omitempty"`
 	Width    float64            `json:"width,omitempty"`

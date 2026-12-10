@@ -7,6 +7,7 @@ import (
 	"errors"
 	"image"
 	"log"
+	"math"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -429,7 +430,7 @@ func (d *desktop) simulatorDeviceActions(state *simulatorTabView) []simulatorAct
 		{ContextMenuAction: u.ContextMenuAction{ID: "slowAnimations", Label: tr.SimulatorSlowAnimations(), Icon: "TurtleIcon", Checked: settings.slow, Disabled: !state.inputReady}, run: func() { d.simulatorToggleSetting(state, "slowAnimations", settings.slow) }},
 	}
 	for _, item := range d.simulatorCaptureActions(state.recordingOwner, state) {
-		if item.ID == "screenshotAs" {
+		if item.ID == "screenshotAs" || item.ID == "recordAs" {
 			actions = append(actions, item)
 		}
 	}
@@ -467,8 +468,9 @@ func (d *desktop) simulatorViewActions(state *simulatorTabView) []simulatorActio
 
 func (d *desktop) simulatorCaptureActions(owner string, state *simulatorTabView) []simulatorAction {
 	tr := d.tr
+	recording := state.recording[state.selected]
 	record := tr.SimulatorRecord()
-	if state.recording[state.selected] {
+	if recording {
 		record = tr.SimulatorStopRecording()
 	}
 	return []simulatorAction{
@@ -476,7 +478,8 @@ func (d *desktop) simulatorCaptureActions(owner string, state *simulatorTabView)
 		{ContextMenuAction: u.ContextMenuAction{ID: "rotate", Label: tr.SimulatorRotate(), Hint: "⌘→", Icon: "RotateCwSquareIcon", Disabled: !state.inputReady}, mods: n.Super, key: n.KeyRight, run: func() { d.releaseSimulatorTouch(state); d.simulatorInput(state, "rotate", "") }},
 		{ContextMenuAction: u.ContextMenuAction{ID: "screenshot", Label: tr.SimulatorScreenshot(), Hint: "⌘S", Icon: "Camera01Icon", Disabled: state.bitmap == nil}, mods: n.Super, key: n.KeyS, run: func() { d.simulatorScreenshot(owner, state, false) }},
 		{ContextMenuAction: u.ContextMenuAction{ID: "screenshotAs", Label: tr.SimulatorScreenshotAs(), Hint: "⌘⇧S", Icon: "Camera01Icon", Disabled: state.bitmap == nil}, mods: n.Super | n.Shift, key: n.KeyS, run: func() { d.simulatorScreenshot(owner, state, true) }},
-		{ContextMenuAction: u.ContextMenuAction{ID: "record", Label: record, Hint: "⌘R", Icon: "Video01Icon", Disabled: state.bitmap == nil && !state.recording[state.selected]}, mods: n.Super, key: n.KeyR, run: func() { d.simulatorRecord(owner, state) }},
+		{ContextMenuAction: u.ContextMenuAction{ID: "record", Label: record, Hint: "⌘R", Icon: "Video01Icon", Disabled: state.bitmap == nil && !recording}, mods: n.Super, key: n.KeyR, run: func() { d.simulatorRecord(owner, state, false) }},
+		{ContextMenuAction: u.ContextMenuAction{ID: "recordAs", Label: tr.SimulatorRecordAs(), Hint: "⌘⇧R", Icon: "Video01Icon", Disabled: state.bitmap == nil || recording}, mods: n.Super | n.Shift, key: n.KeyR, run: func() { d.simulatorRecord(owner, state, true) }},
 	}
 }
 
@@ -523,13 +526,18 @@ func (d *desktop) simulatorToolbar(ctx *n.Context, owner string, state *simulato
 					d.simulatorHingeSlider(ctx, state, visible, reveal, held)
 				})
 			}
-			if action.ID == "screenshotAs" {
+			if action.ID == "screenshotAs" || action.ID == "recordAs" {
+				continue
+			}
+			if action.ID == "record" && state.recording[state.selected] {
+				n.Row(ctx.Key(action.ID)).Height(simulatorToolbarHeight).AlignItems(n.Center).Children(func() {
+					if d.simulatorStopRecordingButton(ctx, state, action.Label).Clicked() {
+						action.run()
+					}
+				})
 				continue
 			}
 			icon := action.Icon
-			if action.ID == "record" && state.recording[state.selected] {
-				icon = "StopIcon"
-			}
 			n.Row(ctx.Key(action.ID)).Height(simulatorToolbarHeight).AlignItems(n.Center).Children(func() {
 				if d.sourceIcon(ctx, action.Label, icon, action.Disabled).Clicked() {
 					action.run()
@@ -692,14 +700,28 @@ func (d *desktop) simulatorScreen(ctx *n.Context, owner string, state *simulator
 						pose.simulatorFrameLayout = state.bezel.duoLayout(rect, pose.turns, pose.extra, pose.hinge)
 						layout = state.bezel.duoLayout(rect, layout.turns, layout.extra, layout.hinge).duoTouchLayout()
 					}
+					since, recording := state.recordingSince[state.selected]
+					glow := float32(0)
+					if recording {
+						glow = simulatorRecordingGlow(p, now.Sub(since))
+					}
+					primary := d.theme.Tokens.Color("primary")
 					paint := func() {
 						if duo {
 							coverMask := state.screenMaskForSize(simulatorDuoCoverWidth, simulatorDuoCoverHeight)
 							innerMask := state.screenMaskForSize(simulatorDuoInnerWidth, simulatorDuoInnerHeight)
+							// The halo follows the leaf that faces the user, once it
+							// rests: a folding device's outline moves in depth.
+							if glow > 0 && !state.screenMotion.moving(now) && state.hingeDraft == nil && pose.hinge == layout.hinge {
+								state.bezel.paintDuoRecording(p, layout, coverMask, innerMask, primary, glow)
+							}
 							state.bezel.paintDuo(p, pose.simulatorFrameLayout, state.duoCoverPicture.bitmap, state.duoInnerPicture.bitmap, coverMask, innerMask, pressed)
 						} else {
 							mask := state.screenMaskForSize(float64(width), float64(height))
+							// The halo goes under the bezel, so its side buttons stay on top.
+							state.bezel.paintRecording(p, pose.simulatorFrameLayout, primary, glow, true)
 							state.bezel.paint(p, pose.simulatorFrameLayout, state.bitmap, mask, pressed)
+							state.bezel.paintRecording(p, pose.simulatorFrameLayout, primary, glow, false)
 						}
 					}
 					if rotation := pose.rotation + float32(pose.extra*90); rotation != 0 || scale != 1 {
@@ -987,6 +1009,7 @@ func (d *desktop) simulatorScreenshot(owner string, state *simulatorTabView, sav
 }
 
 func (d *desktop) saveSimulatorScreenshot(state *simulatorTabView, input c.SimulatorInput) {
+	input.Display = state.captureDisplay()
 	screen, radius := state.screenInWindow()
 	d.captures.Flash(screen, radius)
 	for _, device := range state.devices {
@@ -1045,13 +1068,23 @@ func (d *desktop) saveSimulatorScreenshot(state *simulatorTabView, input c.Simul
 }
 
 // liveFrame copies the frame on screen, and the quarter turns clockwise it
-// shows at: nil for a folding device, or one turning, whose capture waits
-// for its file instead. The frame is the application's picture, upright as
-// it shows: the bezel turns around it, and a device turned further than
-// its application turns the whole preview with it. Main thread only.
+// shows at: nil for a device turning or folding, whose capture waits for
+// its file instead. The frame is the application's picture, upright as it
+// shows: the bezel turns around it, and a device turned further than its
+// application turns the whole preview with it. A resting foldable shows
+// the picture of the screen that faces the user. Main thread only.
 func (s *simulatorTabView) liveFrame() (*n.YUVImage, int) {
 	frame := s.shownFrame
-	if s.bezel.duo || s.screenMotion.moving(time.Now()) || frame == nil || frame.recycled || frame.video == nil {
+	if s.bezel.duo {
+		frame = s.duoCoverPicture.frame
+		if s.screenLayout.duoInner {
+			frame = s.duoInnerPicture.frame
+		}
+		if s.hingeDraft != nil {
+			frame = nil
+		}
+	}
+	if s.screenMotion.moving(time.Now()) || frame == nil || frame.recycled || frame.video == nil {
 		return nil, 0
 	}
 	video := *frame.video
@@ -1136,7 +1169,9 @@ func yuvPreview(v *n.YUVImage, size int) *image.RGBA {
 	return img
 }
 
-func (d *desktop) simulatorRecord(owner string, state *simulatorTabView) {
+// simulatorRecord stops the device's recording, or starts one saving where
+// Simulator saves its own, or, with saveAs, where the user chooses.
+func (d *desktop) simulatorRecord(owner string, state *simulatorTabView, saveAs bool) {
 	if state.shuttingDown || d.quitRequest != nil {
 		return
 	}
@@ -1145,11 +1180,16 @@ func (d *desktop) simulatorRecord(owner string, state *simulatorTabView) {
 		d.finishSimulatorRecording(owner, state, id)
 		return
 	}
+	if !saveAs {
+		d.startSimulatorRecording(owner, state, id, "")
+		return
+	}
 	if state.recordPrompt {
 		return
 	}
 	state.recordPrompt = true
-	options := mygo.SaveDialogOptions{Parent: d.window, Title: d.tr.SimulatorRecord(), DefaultPath: "Simulator.mp4", Filters: []mygo.FileFilter{{Name: "MP4", Extensions: []string{"mp4"}}}}
+	// Simulator records QuickTime movies: an MP4 is converted from one.
+	options := mygo.SaveDialogOptions{Parent: d.window, Title: d.tr.SimulatorRecordAs(), DefaultPath: "Simulator.mov", Filters: []mygo.FileFilter{{Name: "QuickTime Movie", Extensions: []string{"mov"}}, {Name: "MPEG-4", Extensions: []string{"mp4"}}}}
 	// Return from the input handler before AppKit presents the file sheet.
 	d.runCloseWork(func() {
 		path, err := mygo.Dialog.Save(options)
@@ -1158,23 +1198,65 @@ func (d *desktop) simulatorRecord(owner string, state *simulatorTabView) {
 			if err != nil || path == "" || state.selected != id || state.closed || state.shuttingDown || d.quitRequest != nil || state.recording[id] {
 				return
 			}
-			if !strings.EqualFold(filepath.Ext(path), ".mp4") {
-				path += ".mp4"
+			if ext := strings.ToLower(filepath.Ext(path)); ext != ".mov" && ext != ".mp4" {
+				path += ".mov"
 			}
 			d.startSimulatorRecording(owner, state, id, path)
 		})
 	})
 }
 
+// startSimulatorRecording records the device into path, or with no path
+// where Simulator saves its own recordings.
 func (d *desktop) startSimulatorRecording(owner string, state *simulatorTabView, id, path string) {
 	state.recording[id] = true
 	state.recordingStart[id] = true
-	d.simulatorMedia(state, "simulator.record", c.SimulatorInput{Device: id, Owner: owner, Action: "start", Path: path}, func(err error) {
+	state.recordingMP4[id] = strings.EqualFold(filepath.Ext(path), ".mp4")
+	input := c.SimulatorInput{Device: id, Owner: owner, Action: "start", Path: path, Display: state.captureDisplay()}
+	state.recordingDisplay[id] = input.Display
+	for _, device := range state.devices {
+		if device.ID == id {
+			input.Value = device.Name
+		}
+	}
+	d.simulatorMedia(state, "simulator.record", input, func(_ c.SimulatorResult, err error) {
 		delete(state.recordingStart, id)
 		if err != nil {
 			delete(state.recording, id)
-		} else if state.closed {
+			return
+		}
+		if !state.recording[id] {
+			// The device stopped, or shut down, as the recording started:
+			// its owner collects the video the Runtime saved.
+			state.recording[id] = true
 			d.finishSimulatorRecording(owner, state, id)
+			return
+		}
+		// The request returns as simctl reports the recording started.
+		state.recordingSince[id] = time.Now()
+		if state.closed {
+			d.finishSimulatorRecording(owner, state, id)
+			return
+		}
+		// The foldable may have opened or closed as the recording started.
+		d.followSimulatorRecordingDisplay(owner, state, id)
+	})
+}
+
+// followSimulatorRecordingDisplay turns the device's recording to the
+// screen of a foldable that faces the user, as soon as it does: simctl
+// records one screen, and the one put away goes dark.
+func (d *desktop) followSimulatorRecordingDisplay(owner string, state *simulatorTabView, id string) {
+	display := state.captureDisplay()
+	if display == "" || !state.recording[id] || state.recordingStart[id] || state.recordingDisplay[id] == display {
+		return
+	}
+	previous := state.recordingDisplay[id]
+	state.recordingDisplay[id] = display
+	d.simulatorMedia(state, "simulator.record", c.SimulatorInput{Device: id, Owner: owner, Action: "display", Display: display}, func(_ c.SimulatorResult, err error) {
+		// A turn that did not reach the Runtime is asked again.
+		if err != nil && state.recordingDisplay[id] == display {
+			state.recordingDisplay[id] = previous
 		}
 	})
 }
@@ -1215,16 +1297,41 @@ func (d *desktop) importSimulatorFiles(id string, paths []string) {
 	})
 }
 
-func (d *desktop) simulatorMedia(state *simulatorTabView, method string, input c.SimulatorInput, complete func(error)) {
+func (d *desktop) simulatorMedia(state *simulatorTabView, method string, input c.SimulatorInput, complete func(c.SimulatorResult, error)) {
 	client := d.client
+	if method == "simulator.record" && input.Action == "stop" {
+		// A stop returns as the video is saved: converting or joining it
+		// can take minutes, within the Runtime's bounds. A quit asks
+		// whether to wait for it.
+		d.simulatorSaving++
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 6*time.Minute)
+			defer cancel()
+			var result c.SimulatorResult
+			err := client.Request(ctx, method, input, &result)
+			mygo.RunOnMain(func() {
+				d.simulatorSaving--
+				if complete != nil {
+					complete(result, err)
+				}
+				if err != nil {
+					d.toasts.Show(u.ToastError, d.tr.SimulatorOperationFailed(err.Error()), u.ToastOptions{})
+				}
+				d.window.Invalidate()
+				d.resumeApplicationClose()
+			})
+		}()
+		return
+	}
+	timeout := 45 * time.Second
 	d.runCloseWork(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		defer cancel()
 		var result c.SimulatorResult
 		err := client.Request(ctx, method, input, &result)
 		mygo.RunOnMain(func() {
 			if complete != nil {
-				complete(err)
+				complete(result, err)
 			}
 			if err != nil {
 				d.toasts.Show(u.ToastError, d.tr.SimulatorOperationFailed(err.Error()), u.ToastOptions{})
@@ -1234,12 +1341,68 @@ func (d *desktop) simulatorMedia(state *simulatorTabView, method string, input c
 	})
 }
 
+// finishSimulatorRecording stops the device's recording. The screen on
+// show flies into the capture tray as it stops, and the video joins it
+// once exported.
 func (d *desktop) finishSimulatorRecording(owner string, state *simulatorTabView, id string) {
 	if !state.recording[id] || state.recordingStart[id] {
 		return
 	}
+	since, mp4 := state.recordingSince[id], state.recordingMP4[id]
 	delete(state.recording, id)
-	d.simulatorMedia(state, "simulator.record", c.SimulatorInput{Device: id, Owner: owner, Action: "stop"}, nil)
+	delete(state.recordingSince, id)
+	delete(state.recordingMP4, id)
+	delete(state.recordingDisplay, id)
+	item := u.CaptureItem{Kind: u.CaptureVideo}
+	if !since.IsZero() {
+		item.Duration = time.Since(since)
+	}
+	var frame *n.YUVImage
+	turns := 0
+	// A recording stopped as its view closes, or of a device not on show,
+	// rises into the tray without a picture of the screen.
+	if !state.closed && state.selected == id {
+		item.Origin, _ = state.screenInWindow()
+		frame, turns = state.liveFrame()
+	}
+	// The card flies in once its picture is converted, and the video
+	// joins it when exported; an export that finished first comes with it.
+	pending, stopped, saved := "", false, ""
+	show := func(preview *n.Bitmap) {
+		if stopped && saved == "" {
+			return
+		}
+		item.Preview, item.Path = preview, saved
+		pending = d.captures.Add(item)
+		d.window.Invalidate()
+	}
+	if frame == nil {
+		show(nil)
+	} else {
+		d.runCloseWork(func() {
+			var bitmap *n.Bitmap
+			if preview := turnClockwise(yuvPreview(frame, capturePreviewPixels), turns); preview != nil {
+				bitmap = n.NewBitmap(preview)
+			}
+			mygo.RunOnMain(func() { show(bitmap) })
+		})
+	}
+	d.simulatorMedia(state, "simulator.record", c.SimulatorInput{Device: id, Owner: owner, Action: "stop"}, func(result c.SimulatorResult, err error) {
+		stopped = true
+		if err == nil {
+			saved = result.Value
+		}
+		if mp4 && saved != "" && !strings.EqualFold(filepath.Ext(saved), ".mp4") {
+			d.toasts.Show(u.ToastWarning, d.tr.SimulatorRecordingKeptAsMovie(), u.ToastOptions{})
+		}
+		switch {
+		case pending == "":
+		case saved == "":
+			d.captures.Remove(pending)
+		default:
+			d.captures.Resolve(pending, saved, nil)
+		}
+	})
 }
 
 func (d *desktop) closeSimulatorTab(tab *c.SimulatorTab) {
@@ -1340,4 +1503,49 @@ func (d *desktop) syncSimulatorClipboard(state *simulatorTabView, conn *simulato
 		conn.clipboardPending = true
 	default:
 	}
+}
+
+// simulatorRecordingPulse is how long a recording screen's light takes to
+// swell and settle again.
+const simulatorRecordingPulse = 2 * time.Second
+
+// simulatorRecordingGlow is how strongly a screen recording for elapsed
+// lights its bezel: breathing between dim and full, or steady at full when
+// the desktop asks for less motion.
+func simulatorRecordingGlow(p *n.Painter, elapsed time.Duration) float32 {
+	if p.Preferences().ReduceMotion {
+		return 1
+	}
+	// A lower rate would have the display refresh as slowly, and hold the
+	// screen's stream back to it while recording.
+	p.AnimationFrameRate(simulatorPreviewFPS)
+	phase := float64(elapsed%simulatorRecordingPulse) / float64(simulatorRecordingPulse)
+	return float32(.825 - .175*math.Cos(2*math.Pi*phase))
+}
+
+// simulatorStopRecordingButton stops the device's recording, and shows how
+// long it has run: from when simctl reports it started, held until then.
+func (d *desktop) simulatorStopRecordingButton(ctx *n.Context, state *simulatorTabView, label string) n.Element {
+	t := d.theme
+	since, started := state.recordingSince[state.selected]
+	elapsed := time.Duration(0)
+	if started {
+		elapsed = max(0, ctx.Now().Sub(since))
+		ctx.After(time.Second - elapsed%time.Second)
+	}
+	button := t.Button(ctx, u.ButtonOptions{Label: label, Variant: u.ButtonGhost, Size: "sm", Disabled: !started, Children: func() {
+		n.Icon(ctx, icons.Filled("StopIcon")).Size(14, 14).TextColor(t.Tokens.Color("destructive"))
+		n.Text(ctx, u.FormatMediaTime(elapsed)).FontFeatures("tnum")
+	}}).PaddingX(8).FocusRingOffset(-2)
+	return t.Tooltip(ctx, button, label)
+}
+
+// captureDisplay is the display a screenshot or recording captures: for a
+// foldable, the one lit as the device stands; none for a device of one.
+// A recording keeps to it as the device folds.
+func (s *simulatorTabView) captureDisplay() string {
+	if !s.bezel.duo {
+		return ""
+	}
+	return s.duoDisplay.geometry.DisplayID
 }

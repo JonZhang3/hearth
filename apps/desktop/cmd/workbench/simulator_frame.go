@@ -262,6 +262,91 @@ func simulatorRotateRect(r n.Rect, cx, cy float32, turns int) n.Rect {
 	}
 }
 
+// simulatorRecordingHalo is how far a recording device's light reaches
+// past its body.
+const simulatorRecordingHalo float32 = 18
+
+// simulatorRecordingSpread grows the halo past the body before it fades.
+const simulatorRecordingSpread float32 = 4
+
+// paintRecording marks a recording device in color at strength from 0 to
+// 1: under the bezel, a halo around the device's body; over it, a line
+// around the screen, on the bezel. The screen itself stays as recorded.
+func (b simulatorBezel) paintRecording(p *n.Painter, l simulatorFrameLayout, color n.Color, strength float32, under bool) {
+	screen := l.screen
+	if l.short <= 0 || strength <= 0 {
+		return
+	}
+	side, end, corner := b.edge*l.short, max(b.edge, b.end)*l.short, b.corner*l.short
+	body := b.body(l)
+	outerRadius := corner + side
+	if b.home {
+		outerRadius = side * 2.3
+	}
+	if l.turns%2 != 0 {
+		// The body as it shows turned with the panel, as paint clips it.
+		body = n.Rect{X: screen.X - end, Y: screen.Y - side, W: body.H, H: body.W}
+	}
+	alpha := float32(color.A) / 255
+	if under {
+		p.Shadow(body, outerRadius, 0, 0, simulatorRecordingHalo, simulatorRecordingSpread, color.Alpha(alpha*.7*strength))
+		return
+	}
+	edge := max(1.5, l.short*.005)
+	p.Clip(body, outerRadius, func() {
+		// The line runs on the bezel, outside the recorded picture.
+		ring := n.Rect{X: screen.X - edge/2, Y: screen.Y - edge/2, W: screen.W + edge, H: screen.H + edge}
+		p.Stroke(ring, color.Alpha(alpha*strength), corner+edge/2, edge)
+	})
+}
+
+// paintDuoRecording lights a halo around a resting foldable's facing
+// leaf: the whole open device, or its cover when folded. l is its touch
+// layout, whose panel is that leaf. The corners follow the outline
+// paintDuo draws from the same screen masks.
+func (b simulatorBezel) paintDuoRecording(p *n.Painter, l simulatorFrameLayout, coverMask, innerMask *simulatorScreenMask, color n.Color, strength float32) {
+	if l.short <= 0 || strength <= 0 {
+		return
+	}
+	// The left and right corners of the outline: a folded cover keeps its
+	// hinge corners tight.
+	var left, right float32
+	if l.duoInner {
+		radii := [4]float32{.065, .065, .065, .065}
+		if innerMask != nil && innerMask.radii != [4]float32{} {
+			radii = innerMask.radii
+		}
+		edge := b.edge * l.short
+		left, right = radii[0]*l.short+edge, radii[1]*l.short+edge
+	} else {
+		corners := [4]float32{.017, b.corner, b.corner, .017}
+		if coverMask != nil && coverMask.radii != [4]float32{} {
+			corners = coverMask.radii
+		}
+		left = corners[0]*l.short + max(1, l.short*.0035)
+		right = corners[1]*l.short + simulatorDuoCoverEdge*l.short
+	}
+	body := b.body(l)
+	shade := color.Alpha(float32(color.A) / 255 * .7 * strength)
+	l.inPanel(p, func() {
+		if left == right {
+			p.Shadow(body, left, 0, 0, simulatorRecordingHalo, simulatorRecordingSpread, shade)
+			return
+		}
+		// Each half carries its own corners. Along the straight top and
+		// bottom edges the two shadows agree, so the seam does not show.
+		reach := simulatorRecordingHalo + simulatorRecordingSpread
+		half := n.Rect{X: body.X - reach, Y: body.Y - reach, W: body.W/2 + reach, H: body.H + 2*reach}
+		p.Clip(half, 0, func() {
+			p.Shadow(body, left, 0, 0, simulatorRecordingHalo, simulatorRecordingSpread, shade)
+		})
+		half.X = body.X + body.W/2
+		p.Clip(half, 0, func() {
+			p.Shadow(body, right, 0, 0, simulatorRecordingHalo, simulatorRecordingSpread, shade)
+		})
+	})
+}
+
 func (b simulatorBezel) paint(p *n.Painter, l simulatorFrameLayout, bitmap *n.Bitmap, mask *simulatorScreenMask, pressed string) {
 	screen, panel := l.screen, l.panel
 	if l.short <= 0 {

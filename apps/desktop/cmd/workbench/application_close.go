@@ -1,6 +1,8 @@
 package main
 
 import (
+	"time"
+
 	"github.com/JonZhang3/hearth/apps/desktop/internal/i18n"
 	u "github.com/JonZhang3/hearth/apps/desktop/internal/ui"
 	n "github.com/egoist/mygo/ui"
@@ -15,6 +17,12 @@ type desktopQuitRequest struct {
 	scheduled         bool
 	approved          bool
 	simulatorsRunning bool
+	// savingSince is when the quit began to wait for recordings being
+	// saved; asked once the user was asked about them, and quitNow once
+	// they chose not to wait.
+	savingSince time.Time
+	asked       bool
+	quitNow     bool
 }
 
 type desktopQuitStep struct {
@@ -24,7 +32,7 @@ type desktopQuitStep struct {
 }
 
 var desktopQuitSteps = [...]desktopQuitStep{
-	{advance: (*desktop).finishSimulatorRecordingsBeforeClose},
+	{advance: (*desktop).finishSimulatorRecordingsBeforeClose, label: i18n.Translator.SimulatorSavingRecording},
 	{advance: (*desktop).finishTerminalsBeforeClose},
 	{advance: func(d *desktop) bool { return !d.cancelDownloadsBeforeClose() }},
 	{advance: (*desktop).drainBrowser},
@@ -65,7 +73,7 @@ func (d *desktop) runQuitStep(work func()) bool {
 
 func (d *desktop) applicationCloseDialog(ctx *n.Context) {
 	request := d.quitRequest
-	closing := request != nil && request.waiting && !d.fileClose.open && !d.terminalClose.open
+	closing := request != nil && request.waiting && !d.fileClose.open && !d.terminalClose.open && !d.simulatorSaveClose.open
 	label := d.tr.CommonClosing()
 	width := float32(192)
 	t := d.theme

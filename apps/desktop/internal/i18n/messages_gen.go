@@ -2779,6 +2779,15 @@ func (t Translator) GithubWebsite() string {
 func (t Translator) GithubWorktree() string {
 	return catalog.Format(t.Locale, "github.worktree", map[string]any{})
 }
+func (t Translator) MediaPreviewPause() string {
+	return catalog.Format(t.Locale, "mediaPreview.pause", map[string]any{})
+}
+func (t Translator) MediaPreviewPlay() string {
+	return catalog.Format(t.Locale, "mediaPreview.play", map[string]any{})
+}
+func (t Translator) MediaPreviewPosition() string {
+	return catalog.Format(t.Locale, "mediaPreview.position", map[string]any{})
+}
 func (t Translator) NativeDialogsExternalFileAccessDuration() string {
 	return catalog.Format(t.Locale, "nativeDialogs.externalFileAccess.duration", map[string]any{})
 }
@@ -6142,6 +6151,9 @@ func (t Translator) SimulatorPhysicalUnavailable() string {
 func (t Translator) SimulatorPreviewUnavailable() string {
 	return catalog.Format(t.Locale, "simulator.previewUnavailable", map[string]any{})
 }
+func (t Translator) SimulatorQuitNow() string {
+	return catalog.Format(t.Locale, "simulator.quitNow", map[string]any{})
+}
 func (t Translator) SimulatorRecentDevices() string {
 	return catalog.Format(t.Locale, "simulator.recentDevices", map[string]any{})
 }
@@ -6159,6 +6171,15 @@ func (t Translator) SimulatorReconnect() string {
 }
 func (t Translator) SimulatorRecord() string {
 	return catalog.Format(t.Locale, "simulator.record", map[string]any{})
+}
+func (t Translator) SimulatorRecordAs() string {
+	return catalog.Format(t.Locale, "simulator.recordAs", map[string]any{})
+}
+func (t Translator) SimulatorRecording() string {
+	return catalog.Format(t.Locale, "simulator.recording", map[string]any{})
+}
+func (t Translator) SimulatorRecordingKeptAsMovie() string {
+	return catalog.Format(t.Locale, "simulator.recordingKeptAsMovie", map[string]any{})
 }
 func (t Translator) SimulatorRedo() string {
 	return catalog.Format(t.Locale, "simulator.redo", map[string]any{})
@@ -6183,6 +6204,15 @@ func (t Translator) SimulatorRunning() string {
 }
 func (t Translator) SimulatorSaved() string {
 	return catalog.Format(t.Locale, "simulator.saved", map[string]any{})
+}
+func (t Translator) SimulatorSavingRecording() string {
+	return catalog.Format(t.Locale, "simulator.savingRecording", map[string]any{})
+}
+func (t Translator) SimulatorSavingRecordingDescription() string {
+	return catalog.Format(t.Locale, "simulator.savingRecordingDescription", map[string]any{})
+}
+func (t Translator) SimulatorSavingRecordingTitle() string {
+	return catalog.Format(t.Locale, "simulator.savingRecordingTitle", map[string]any{})
 }
 func (t Translator) SimulatorScreen() string {
 	return catalog.Format(t.Locale, "simulator.screen", map[string]any{})
@@ -6270,6 +6300,9 @@ func (t Translator) SimulatorVolumeDown() string {
 }
 func (t Translator) SimulatorVolumeUp() string {
 	return catalog.Format(t.Locale, "simulator.volumeUp", map[string]any{})
+}
+func (t Translator) SimulatorWaitForRecording() string {
+	return catalog.Format(t.Locale, "simulator.waitForRecording", map[string]any{})
 }
 func (t Translator) SimulatorWaiting() string {
 	return catalog.Format(t.Locale, "simulator.waiting", map[string]any{})

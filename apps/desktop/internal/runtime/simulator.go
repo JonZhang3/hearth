@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	goruntime "runtime"
 	"slices"
 	"strconv"
@@ -29,10 +30,19 @@ type SimulatorService struct {
 	bootedByHearth  map[string]bool
 	mu              sync.Mutex
 	media           map[string]*simulatorRecording
-	shuttingDown    map[string]bool
-	preview         *simulatorPreview
-	closed          bool
+	// finished keeps each owner's last recording of a device finished,
+	// for the owner. exports bounds converting their videos by the
+	// Runtime's life.
+	finished      map[string]*simulatorRecording
+	exports       context.Context
+	cancelExports context.CancelFunc
+	shuttingDown  map[string]bool
+	preview       *simulatorPreview
+	closed        bool
 }
+
+// simulatorDisplayID is a display's unique ID, or none.
+var simulatorDisplayID = regexp.MustCompile(`^[A-Za-z0-9-]{0,64}$`)
 
 func (s *SimulatorService) Handle(ctx context.Context, req c.Request) (any, error) {
 	if goruntime.GOOS != "darwin" {
@@ -41,6 +51,9 @@ func (s *SimulatorService) Handle(ctx context.Context, req c.Request) (any, erro
 	var input c.SimulatorInput
 	if err := json.Unmarshal(req.Params, &input); err != nil {
 		return nil, err
+	}
+	if !simulatorDisplayID.MatchString(input.Display) {
+		return nil, errors.New("Invalid iOS Simulator display")
 	}
 	if req.Method == "simulator.list" {
 		return listSimulatorDevices(ctx)
@@ -158,11 +171,15 @@ func (s *SimulatorService) Handle(ctx context.Context, req c.Request) (any, erro
 		if input.Action != "default" && input.Path == "" {
 			return nil, errors.New("Choose where to save the screenshot")
 		}
-		path, err := saveSimulatorScreenshot(ctx, input.Device, input.Value, input.Action == "default", input.Path)
+		path, err := saveSimulatorScreenshot(ctx, input.Device, input.Display, input.Value, input.Action == "default", input.Path)
 		return c.SimulatorResult{Value: path}, err
 	case "simulator.record":
 		if input.Action == "stop" {
-			return c.SimulatorResult{}, s.stopRecording(input.Device, input.Owner)
+			path, err := s.stopRecording(input.Device, input.Owner)
+			return c.SimulatorResult{Value: path}, err
+		}
+		if input.Action == "display" {
+			return c.SimulatorResult{}, s.moveRecording(input.Device, input.Owner, input.Display)
 		}
 		if input.Action != "start" {
 			return nil, errors.New("Invalid recording operation")
@@ -201,9 +218,9 @@ func (s *SimulatorService) shutdownDevice(ctx context.Context, id string) error 
 		s.mu.Unlock()
 	}()
 	if recording != nil {
-		if err := s.finishRecording(id, recording); err != nil {
-			return err
-		}
+		// Its owner's stop collects the video, and reports one that could
+		// not be saved: the device shuts down as soon as simctl wrote it.
+		s.endRecording(id, recording)
 	}
 	if devices[index].State == "Shutdown" {
 		return nil

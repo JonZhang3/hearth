@@ -387,7 +387,7 @@ func (t *Theme) captureStack(ctx *n.Context, s *CaptureTrayState, o CaptureTrayO
 					n.Image(ctx, entry.Preview).Size(pose.w, pose.h).AccessHidden(true)
 				}
 				if entry.Kind == CaptureVideo {
-					t.captureDuration(ctx, entry.Duration)
+					t.captureVideoMarks(ctx, entry.CaptureItem)
 				}
 				if !s.expanded && k == 0 && len(live) > 1 {
 					n.Box(ctx).Absolute().Top(6).Left(6).Height(18).MinWidth(18).PaddingX(5).Center().Radius(9).
@@ -550,13 +550,37 @@ func (t *Theme) captureArrival(card n.Element, entry *captureEntry, pose capture
 	entry.flight = true
 }
 
-func (t *Theme) captureDuration(ctx *n.Context, d time.Duration) {
-	seconds := int(d.Round(time.Second) / time.Second)
-	n.Row(ctx).Absolute().Left(6).Bottom(6).Height(18).PaddingX(5).Gap(3).AlignItems(n.Center).Radius(9).
-		Background(t.Tokens.Color("media-badge")).TextColor(t.Tokens.Color("media-badge-foreground")).AccessHidden(true).Children(func() {
-		n.Icon(ctx, icons.Get("PlayIcon", true)).Size(10, 10)
-		n.Text(ctx, fmt.Sprintf("%d:%02d", seconds/60, seconds%60)).FontSize(t.CaptionFontSize()).FontFeatures("tnum")
+// captureVideoMarks marks a video's card: a play button over its middle,
+// or a spinner while its file is still being written, and its length.
+func (t *Theme) captureVideoMarks(ctx *n.Context, item CaptureItem) {
+	badge, foreground := t.Tokens.Color("media-badge"), t.Tokens.Color("media-badge-foreground")
+	n.Box(ctx).Absolute().Top(0).Left(0).Right(0).Bottom(0).Center().PassThrough().AccessHidden(true).Children(func() {
+		n.Box(ctx).Size(32, 32).Radius(16).Center().Background(badge).TextColor(foreground).Children(func() {
+			if item.Path == "" {
+				SpinningIcon(ctx, icons.Get("Loading03Icon", true), time.Second)
+				return
+			}
+			// The triangle's weight sits left of its box: nudge it to look centered.
+			n.Icon(ctx, icons.Filled("PlayIcon")).Size(14, 14).Translate(1, 0)
+		})
 	})
+	if item.Duration <= 0 {
+		return
+	}
+	n.Row(ctx).Absolute().Left(6).Bottom(6).Height(18).PaddingX(6).AlignItems(n.Center).Radius(9).
+		Background(badge).TextColor(foreground).AccessHidden(true).Children(func() {
+		n.Text(ctx, FormatMediaTime(item.Duration)).FontSize(t.CaptionFontSize()).FontFeatures("tnum")
+	})
+}
+
+// FormatMediaTime shows a length of video as minutes and seconds, or with
+// hours past an hour.
+func FormatMediaTime(d time.Duration) string {
+	seconds := int(max(0, d).Round(time.Second) / time.Second)
+	if seconds >= 3600 {
+		return fmt.Sprintf("%d:%02d:%02d", seconds/3600, seconds/60%60, seconds%60)
+	}
+	return fmt.Sprintf("%d:%02d", seconds/60, seconds%60)
 }
 
 // LoadCapturePreview reads a PNG capture into a preview no larger than

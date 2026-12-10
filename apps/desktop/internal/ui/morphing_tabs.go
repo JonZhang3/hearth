@@ -19,6 +19,7 @@ type MorphingTabsItem struct {
 	Icon, Content                   func(*native.Context)
 	ContentIdentity                 string // Matches EmptyContentIdentity when a new tab takes over the same content.
 	UnsavedDescription              string // Localized state shown in the close slot and announced on the tab.
+	UnsavedColor                    string // Token of that state's dot: warning, unless set.
 	Lightweight                     bool
 	KeepPreviousPanel               bool // Keep the outgoing surface under this item while it fades in.
 	NoTooltip                       bool // Never show the label as a tooltip, as for a long Chat title.
@@ -476,9 +477,13 @@ func (t *Theme) morphingTabClose(c *native.Context, s *MorphingTabsState, o Morp
 		dotSize := min(float32(8), closeWidth)
 		dotRight := min(trailing, width/4)
 		titlePadding += (1 - progress) * (dotSize + dotRight)
+		color := item.UnsavedColor
+		if color == "" {
+			color = "warning"
+		}
 		native.Box(c.Key("unsaved")).Absolute().Right(dotRight).Top((morphingTabHeight-dotSize)/2).
 			Size(dotSize, dotSize).Radius(RadiusXS).Opacity(1 - progress).ZIndex(20).
-			Background(t.Tokens.Color("warning")).PassThrough().AccessHidden(true)
+			Background(t.Tokens.Color(color)).PassThrough().AccessHidden(true)
 	}
 	return selectWidth, titlePadding
 }

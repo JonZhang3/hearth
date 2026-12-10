@@ -794,6 +794,126 @@ actor Devices {
   }
 }
 
+/// joinRecordings plays the movies of a foldable's screens one after
+/// another, as each faced the user in turn: each piece plays seconds of its
+/// movie from start, or the rest of it for none. Each shows upright, fitted
+/// within the largest of them on black: the screens differ in size and
+/// shape.
+func joinRecordings(_ movies: [(url: URL, start: Double, seconds: Double)], to output: URL, as type: AVFileType) async throws {
+  let composition = AVMutableComposition()
+  guard let track = composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid) else {
+    throw Failure("Could not create the simulator recording composition")
+  }
+  var parts: [(range: CMTimeRange, upright: CGAffineTransform, size: CGSize)] = []
+  var at = CMTime.zero
+  // The composition reads its sources as it is read: keep them open.
+  var assets: [URL: AVURLAsset] = [:]
+  for movie in movies {
+    let asset = assets[movie.url] ?? AVURLAsset(url: movie.url)
+    assets[movie.url] = asset
+    guard let source = try await asset.loadTracks(withMediaType: .video).first else { continue }
+    let (range, natural, transform) = try await source.load(.timeRange, .naturalSize, .preferredTransform)
+    let start = CMTime(seconds: movie.start, preferredTimescale: 600)
+    // A piece of unknown length plays the rest of its movie.
+    let end = movie.seconds > 0 ? start + CMTime(seconds: movie.seconds, preferredTimescale: 600) : range.end
+    guard end > start else { continue }
+    // simctl writes a picture only as the screen changes: the piece opens
+    // on the picture showing at its start, however long before it came.
+    // Samples are timed in the movie's media; a movie that starts with an
+    // empty edit shows them later in its track.
+    let shift = try await source.load(.segments).first(where: { !$0.isEmpty }).map {
+      $0.timeMapping.target.start - $0.timeMapping.source.start
+    } ?? .zero
+    if let cursor = source.makeSampleCursor(presentationTimeStamp: start - shift) {
+      if cursor.presentationTimeStamp + shift > start {
+        cursor.stepInPresentationOrder(byCount: -1)
+      }
+      // From the first picture after the piece starts, each at its time.
+      var next = cursor.presentationTimeStamp + shift
+      let frame = min(cursor.currentSampleDuration, CMTime(value: 1, timescale: 60))
+      if next <= start {
+        if frame > .zero {
+          try track.insertTimeRange(CMTimeRange(start: next, duration: frame), of: source, at: at)
+        }
+        next = cursor.stepInPresentationOrder(byCount: 1) == 1 ? cursor.presentationTimeStamp + shift : end
+      } else if frame > .zero, next - start >= frame {
+        // Nothing showed yet: the first picture opens the piece rather
+        // than the black of an empty one.
+        try track.insertTimeRange(CMTimeRange(start: next, duration: frame), of: source, at: at)
+      }
+      if next < min(end, range.end) {
+        let place = at + (next - start)
+        if track.timeRange.end < place {
+          track.insertEmptyTimeRange(CMTimeRange(start: track.timeRange.end, end: place))
+        }
+        try track.insertTimeRange(CMTimeRange(start: next, end: min(end, range.end)), of: source, at: place)
+      }
+    }
+    let pieceEnd = at + (end - start)
+    if track.timeRange.end < pieceEnd {
+      track.insertEmptyTimeRange(CMTimeRange(start: track.timeRange.end, end: pieceEnd))
+    }
+    // simctl turns a picture without moving it back into view.
+    let bounds = CGRect(origin: .zero, size: natural).applying(transform)
+    parts.append((CMTimeRange(start: at, end: pieceEnd), transform.concatenating(CGAffineTransform(translationX: -bounds.minX, y: -bounds.minY)), bounds.size))
+    at = pieceEnd
+  }
+  // The first of the largest screens sets the video's size.
+  guard let largest = parts.reduce(nil, { (best: (range: CMTimeRange, upright: CGAffineTransform, size: CGSize)?, part) in
+    guard let best, best.size.width * best.size.height >= part.size.width * part.size.height else { return part }
+    return best
+  }) else {
+    throw Failure("The simulator recording has no video")
+  }
+  let canvas = CGSize(width: (largest.size.width / 2).rounded() * 2, height: (largest.size.height / 2).rounded() * 2)
+  let video = AVMutableVideoComposition()
+  video.renderSize = canvas
+  video.frameDuration = CMTime(value: 1, timescale: 60)
+  video.instructions = parts.map { part in
+    let scale = min(canvas.width / part.size.width, canvas.height / part.size.height)
+    let fitted = part.upright
+      .concatenating(CGAffineTransform(scaleX: scale, y: scale))
+      .concatenating(CGAffineTransform(translationX: (canvas.width - part.size.width * scale) / 2, y: (canvas.height - part.size.height * scale) / 2))
+    let layer = AVMutableVideoCompositionLayerInstruction(assetTrack: track)
+    layer.setTransform(fitted, at: part.range.start)
+    let instruction = AVMutableVideoCompositionInstruction()
+    instruction.timeRange = part.range
+    instruction.backgroundColor = CGColor(gray: 0, alpha: 1)
+    instruction.layerInstructions = [layer]
+    return instruction
+  }
+  let reader = try AVAssetReader(asset: composition)
+  let pictures = AVAssetReaderVideoCompositionOutput(videoTracks: [track], videoSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA])
+  pictures.videoComposition = video
+  reader.add(pictures)
+  let writer = try AVAssetWriter(outputURL: output, fileType: type)
+  let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
+    AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: Int(canvas.width), AVVideoHeightKey: Int(canvas.height),
+  ])
+  writer.add(input)
+  guard reader.startReading(), writer.startWriting() else {
+    throw reader.error ?? writer.error ?? Failure("Could not join the simulator recording")
+  }
+  writer.startSession(atSourceTime: .zero)
+  while let picture = pictures.copyNextSampleBuffer() {
+    while !input.isReadyForMoreMediaData { try await Task.sleep(nanoseconds: 2_000_000) }
+    guard input.append(picture) else { break }
+  }
+  if reader.status == .failed || writer.status == .failed {
+    reader.cancelReading()
+    writer.cancelWriting()
+    throw reader.error ?? writer.error ?? Failure("Could not join the simulator recording")
+  }
+  input.markAsFinished()
+  // The last picture shows until the recording ended.
+  writer.endSession(atSourceTime: at)
+  await writer.finishWriting()
+  if writer.status != .completed {
+    throw writer.error ?? Failure("Could not join the simulator recording")
+  }
+  withExtendedLifetime(assets) {}
+}
+
 struct Failure: Error, CustomStringConvertible { let description: String; init(_ value: String) { description = value } }
 
 @main struct SimulatorHelper {
@@ -805,6 +925,22 @@ struct Failure: Error, CustomStringConvertible { let description: String; init(_
           throw Failure("Could not create the simulator recording exporter")
         }
         try await exporter.export(to: URL(fileURLWithPath: CommandLine.arguments[3]), as: .mp4)
+      } catch {
+        FileHandle.standardError.write(Data("\(error)\n".utf8))
+        exit(EXIT_FAILURE)
+      }
+      return
+    }
+    if CommandLine.arguments.count >= 4, CommandLine.arguments[1] == "--join" {
+      do {
+        let output = URL(fileURLWithPath: CommandLine.arguments[2])
+        // Each piece is a movie, the second into it the piece starts at, and its length.
+        let values = Array(CommandLine.arguments[3...])
+        guard values.count % 3 == 0 else { throw Failure("Give each piece as a movie, its start and its length") }
+        let movies = stride(from: 0, to: values.count, by: 3).map {
+          (url: URL(fileURLWithPath: values[$0]), start: Double(values[$0 + 1]) ?? 0, seconds: Double(values[$0 + 2]) ?? 0)
+        }
+        try await joinRecordings(movies, to: output, as: output.pathExtension.lowercased() == "mp4" ? .mp4 : .mov)
       } catch {
         FileHandle.standardError.write(Data("\(error)\n".utf8))
         exit(EXIT_FAILURE)

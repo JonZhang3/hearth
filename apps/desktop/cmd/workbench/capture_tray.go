@@ -40,6 +40,14 @@ func (d *desktop) captureTray(ctx *n.Context) {
 		OnAction: d.captureAction,
 		Hold:     d.captureLightbox.Showing(),
 		Open: func(item u.CaptureItem) {
+			if item.Kind == u.CaptureVideo {
+				var poster n.ImageSource
+				if item.Preview != nil {
+					poster = item.Preview
+				}
+				d.captureLightbox.OpenVideo(filepath.Base(item.Path), poster, item.Path)
+				return
+			}
 			d.openImageLightbox(&d.captureLightbox, filepath.Base(item.Path), item.Preview, func() ([]byte, error) { return os.ReadFile(item.Path) }, nil, true)
 		},
 	})

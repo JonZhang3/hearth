@@ -41,6 +41,8 @@ type desktop struct {
 	hideAfterFullScreen         bool
 	quitDialog                  u.DialogState
 	closeOperations             int
+	simulatorSaving             int // recordings stopped whose video the Runtime is still saving
+	simulatorSaveClose          simulatorSaveCloseState
 	providerHistoryDialog       nativeProviderHistoryDialog
 	browser                     browserWorktree
 	simulators                  map[string]*simulatorTabView
@@ -742,6 +744,7 @@ func (d *desktop) render(ctx *n.Context) {
 		d.applicationCloseDialog(ctx)
 		d.fileCloseDialog(ctx)
 		d.terminalCloseDialog(ctx)
+		d.simulatorSaveCloseDialog(ctx)
 		d.sshAuthenticationDialog(ctx)
 		d.updateFileAutoSave()
 		if workbenchVisible && !d.settings.open && d.settings.returnFocus {
@@ -1062,6 +1065,10 @@ func (d *desktop) worktreeResourceTab(worktree string, tab c.WorktreeTab) u.Morp
 		item.Label = d.tr.SimulatorTitle()
 		item.Icon = func(ctx *n.Context) { n.Icon(ctx, icons.Get("AppleIcon", false)).Size(16, 16) }
 		item.Content = func(ctx *n.Context) { d.simulatorContent(ctx, simulator) }
+		// A recording marks its tab as a draft does, in the recording's red.
+		if state := d.simulators[simulator.ID]; state != nil && len(state.recording) > 0 {
+			item.UnsavedDescription, item.UnsavedColor = d.tr.SimulatorRecording(), "destructive"
+		}
 	}
 	if browser, ok := tab.(*c.BrowserTab); ok {
 		item.Disabled, item.Unclosable = false, false

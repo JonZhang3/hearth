@@ -26,6 +26,9 @@ import (
 	"github.com/google/uuid"
 )
 
+// simulatorPreviewFPS is the frame rate the device's screen streams at.
+const simulatorPreviewFPS = 60
+
 type simulatorTabView struct {
 	worktreeID, threadID, tabID string
 	recordingOwner              string
@@ -93,9 +96,15 @@ type simulatorTabView struct {
 	clipboards           map[string]bool
 	recording            map[string]bool
 	recordingStart       map[string]bool
-	settings             map[string]simulatorDeviceSettings
-	refreshCancel        context.CancelFunc
-	menus                simulatorMenus
+	// recordingSince is when each device's recording started.
+	recordingSince map[string]time.Time
+	// recordingMP4 is a recording to be converted to the MP4 chosen.
+	recordingMP4 map[string]bool
+	// recordingDisplay is the screen a foldable's recording captures.
+	recordingDisplay map[string]string
+	settings         map[string]simulatorDeviceSettings
+	refreshCancel    context.CancelFunc
+	menus            simulatorMenus
 }
 
 // simulatorDuoDisplay tracks which Duo display the simulator reports as
@@ -314,7 +323,7 @@ func (d *desktop) simulatorView(tab *c.SimulatorTab) *simulatorTabView {
 	state := &simulatorTabView{
 		worktreeID: tab.WorktreeID, recordingOwner: uuid.NewString(),
 		zoom: make(map[string]float64), zoomViews: make(map[string]*simulatorZoomView), clipboards: make(map[string]bool),
-		recording: make(map[string]bool), recordingStart: make(map[string]bool), settings: make(map[string]simulatorDeviceSettings),
+		recording: make(map[string]bool), recordingStart: make(map[string]bool), recordingSince: make(map[string]time.Time), recordingMP4: make(map[string]bool), recordingDisplay: make(map[string]string), settings: make(map[string]simulatorDeviceSettings),
 	}
 	if tab.ThreadID != nil {
 		state.threadID = *tab.ThreadID
@@ -584,11 +593,18 @@ func (d *desktop) shutdownSelectedSimulator(state *simulatorTabView) {
 	state.shuttingDown = true
 	state.cancelRefresh()
 	state.disconnect()
-	d.simulatorMedia(state, "simulator.shutdownDevice", c.SimulatorInput{Device: id}, func(err error) {
+	// The Runtime finishes the device's recording as it shuts down: each
+	// view recording it collects its video into the capture tray.
+	for _, view := range d.simulators {
+		d.finishSimulatorRecording(view.recordingOwner, view, id)
+	}
+	d.simulatorMedia(state, "simulator.shutdownDevice", c.SimulatorInput{Device: id}, func(_ c.SimulatorResult, err error) {
 		state.shuttingDown = false
 		if err == nil {
 			for _, view := range d.simulators {
+				// A recording still starting is collected as its start returns.
 				delete(view.recording, id)
+				delete(view.recordingSince, id)
 				for i := range view.devices {
 					if view.devices[i].ID == id {
 						view.devices[i].State = "Shutdown"
@@ -611,7 +627,64 @@ func (d *desktop) finishSimulatorRecordingsBeforeClose() bool {
 			d.finishSimulatorRecording(state.recordingOwner, state, id)
 		}
 	}
-	return d.closeOperations == 0
+	if d.closeOperations != 0 {
+		return false
+	}
+	request := d.quitRequest
+	if d.simulatorSaving == 0 || request.quitNow {
+		return true
+	}
+	// Most videos are saved within a moment of their stop. Converting or
+	// joining one can take minutes: then the user chooses whether to wait.
+	now := time.Now()
+	if request.savingSince.IsZero() {
+		request.savingSince = now
+		time.AfterFunc(simulatorSaveCloseDelay, func() { mygo.RunOnMain(d.resumeApplicationClose) })
+	}
+	if !request.asked && now.Sub(request.savingSince) >= simulatorSaveCloseDelay {
+		request.asked = true
+		d.simulatorSaveClose.open = true
+		d.window.Invalidate()
+	}
+	return false
+}
+
+// simulatorSaveCloseDelay is how long a quit waits for recordings being
+// saved before it asks whether to wait for them.
+const simulatorSaveCloseDelay = 1500 * time.Millisecond
+
+type simulatorSaveCloseState struct {
+	dialog u.DialogState
+	open   bool
+}
+
+// simulatorSaveCloseDialog asks a quit that waits for recordings being
+// saved whether to keep waiting, or quit and keep them unconverted.
+func (d *desktop) simulatorSaveCloseDialog(ctx *n.Context) {
+	state, request := &d.simulatorSaveClose, d.quitRequest
+	if state.open && (request == nil || d.simulatorSaving == 0) {
+		state.open = false
+	}
+	t, tr := d.theme, d.tr
+	t.DialogContent(ctx, &state.dialog, &state.open, u.DialogOptions{
+		Title: tr.SimulatorSavingRecordingTitle(), Description: tr.SimulatorSavingRecordingDescription(), HideCloseButton: true,
+		AllowDismiss: func(u.DialogDismissReason) bool { return false },
+	}, func(n.Element) {
+		t.DialogHeader(ctx).Children(func() {
+			t.DialogTitle(ctx, tr.SimulatorSavingRecordingTitle())
+			t.DialogDescription(ctx, tr.SimulatorSavingRecordingDescription())
+		})
+		t.DialogFooter(ctx).Children(func() {
+			if t.Button(ctx, u.ButtonOptions{Label: tr.SimulatorQuitNow(), Variant: u.ButtonOutline}).Clicked() {
+				state.open = false
+				request.quitNow = true
+				d.resumeApplicationClose()
+			}
+			if t.Button(ctx, u.ButtonOptions{Label: tr.SimulatorWaitForRecording()}).Clicked() {
+				state.open = false
+			}
+		})
+	})
 }
 
 func (d *desktop) checkSimulatorsBeforeClose() bool {
@@ -804,7 +877,7 @@ func (d *desktop) connectSimulator(state *simulatorTabView) {
 		for failedStarts := 0; failedStarts < maxFailedStarts && ctx.Err() == nil; {
 			var result c.SimulatorResult
 			var ready atomic.Bool
-			err := client.Request(ctx, "simulator.preview", c.SimulatorInput{Device: conn.device, Owner: conn.owner, FPS: 60, StreamScale: conn.scale()}, &result)
+			err := client.Request(ctx, "simulator.preview", c.SimulatorInput{Device: conn.device, Owner: conn.owner, FPS: simulatorPreviewFPS, StreamScale: conn.scale()}, &result)
 			if err == nil {
 				err = d.readSimulatorPreview(conn, state, result, &ready)
 			}
@@ -893,6 +966,9 @@ func (d *desktop) forgetStoppedSimulator(state *simulatorTabView, conn *simulato
 	if state.connection != conn || state.shuttingDown {
 		return
 	}
+	// A recording of a device that stopped ends with it: collect its video.
+	d.finishSimulatorRecording(state.recordingOwner, state, conn.device)
+	// A recording still starting is collected as its start returns.
 	delete(state.recording, conn.device)
 	for _, view := range d.simulators {
 		if view.closed || view.shuttingDown || view.environment.Status != c.SimulatorEnvironmentReady {
@@ -1131,6 +1207,9 @@ func (d *desktop) updateSimulatorGeometry(state *simulatorTabView, geometry *c.S
 			}
 		}
 		state.duoDisplay.geometry = *geometry
+		if displayChanged && state.connection != nil {
+			d.followSimulatorRecordingDisplay(state.recordingOwner, state, state.connection.device)
+		}
 	}
 	turns, scale, extra := state.turns, state.scale, state.extraTurns
 	pending, oriented := false, false

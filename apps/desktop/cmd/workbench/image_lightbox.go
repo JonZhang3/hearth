@@ -10,6 +10,7 @@ func (d *desktop) imageLightbox(ctx *n.Context, p *u.ImageLightboxState) {
 	d.theme.ImageLightbox(ctx, p, u.ImageLightboxOptions{
 		CloseLabel: tr.ChatComposerClose(), DownloadLabel: tr.ChatImagePreviewDownload(),
 		ZoomInLabel: tr.BrowserZoomIn(), ZoomOutLabel: tr.BrowserZoomOut(), ResetZoomLabel: tr.BrowserResetZoom(),
+		PlayLabel: tr.MediaPreviewPlay(), PauseLabel: tr.MediaPreviewPause(), PositionLabel: tr.MediaPreviewPosition(),
 	})
 }
 
