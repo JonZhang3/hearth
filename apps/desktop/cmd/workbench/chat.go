@@ -94,7 +94,7 @@ type chatView struct {
 	planDisclosures              map[string]*chatPlanDisclosure
 	taskOpen                     map[string]bool
 	messageEdit                  messageEditState
-	attachmentPreview            chatAttachmentPreview
+	attachmentPreview            u.ImageLightboxState
 	sentAnnotationOpen           map[string]string
 	configuration                chatConfigurationState
 	composerHeight               float32 // Last measured overlay height for this Chat.
@@ -1358,7 +1358,7 @@ func (d *desktop) chatContent(ctx *n.Context, tab *c.ChatTab) {
 		})
 		d.chatSendCopy(ctx, view, frame)
 		d.chatDetailsInline(ctx, view, tab.WorktreeID, detailsPresence)
-		d.chatAttachmentLightbox(ctx, view)
+		d.imageLightbox(ctx, &view.attachmentPreview)
 	})
 }
 

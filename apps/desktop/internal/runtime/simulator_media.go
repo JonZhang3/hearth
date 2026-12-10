@@ -33,17 +33,109 @@ func simulatorDestination(path, ext string) (string, error) {
 	return os.MkdirTemp(filepath.Dir(path), ".hearth-capture-")
 }
 
-func saveSimulatorScreenshot(ctx context.Context, device, path string) error {
+// saveSimulatorScreenshot writes the device's screen as a PNG at path and
+// returns where it went. With byDefault it saves where Simulator saves its
+// own screenshots instead, under Simulator's file name for the device
+// name, without replacing a file.
+func saveSimulatorScreenshot(ctx context.Context, device, name string, byDefault bool, path string) (string, error) {
+	chosen := !byDefault
+	if byDefault {
+		folder, err := simulatorScreenshotDirectory(ctx)
+		if err != nil {
+			return "", err
+		}
+		path = filepath.Join(folder, "capture.png")
+	}
 	dir, err := simulatorDestination(path, ".png")
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer func() { _ = os.RemoveAll(dir) }()
 	staged := filepath.Join(dir, "capture.png")
 	if _, err := simctl(ctx, nil, "io", device, "screenshot", "--type=png", staged); err != nil {
+		return "", err
+	}
+	if chosen {
+		return path, os.Rename(staged, path)
+	}
+	if name == "" {
+		name = "Simulator"
+		if devices, err := readSimulatorDevices(ctx, false); err == nil {
+			for _, item := range devices {
+				if item.ID == device {
+					name = item.Name
+					break
+				}
+			}
+		}
+	}
+	base := fmt.Sprintf("Simulator Screenshot - %s - %s", strings.NewReplacer("/", "-", ":", "-").Replace(name), time.Now().Format("2006-01-02 at 15.04.05"))
+	for attempt := 1; attempt < 100; attempt++ {
+		target := filepath.Join(filepath.Dir(path), base+".png")
+		if attempt > 1 {
+			target = filepath.Join(filepath.Dir(path), fmt.Sprintf("%s %d.png", base, attempt))
+		}
+		// Neither a link nor an exclusive create replaces an existing
+		// screenshot of the same second. Volumes without hard links, as
+		// exFAT and SMB shares, take a copy.
+		err := os.Link(staged, target)
+		if err != nil && !errors.Is(err, os.ErrExist) {
+			err = copyNewFile(staged, target)
+		}
+		if err == nil {
+			return target, nil
+		}
+		if !errors.Is(err, os.ErrExist) {
+			return "", err
+		}
+	}
+	return "", errors.New("Choose another screenshot location")
+}
+
+// copyNewFile copies from to a file at to that must not exist yet.
+func copyNewFile(from, to string) error {
+	src, err := os.Open(from)
+	if err != nil {
 		return err
 	}
-	return os.Rename(staged, path)
+	defer func() { _ = src.Close() }()
+	dst, err := os.OpenFile(to, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if err != nil {
+		return err
+	}
+	if _, err = io.Copy(dst, src); err == nil {
+		err = dst.Close()
+	} else {
+		_ = dst.Close()
+	}
+	if err != nil {
+		_ = os.Remove(to)
+	}
+	return err
+}
+
+// simulatorScreenshotDirectory is the folder Simulator saves screenshots to:
+// the location chosen in Simulator, else the Desktop.
+func simulatorScreenshotDirectory(ctx context.Context) (string, error) {
+	home, homeErr := os.UserHomeDir()
+	if runtime.GOOS == "darwin" {
+		read, cancel := context.WithTimeout(ctx, 2*time.Second)
+		defer cancel()
+		out, err := exec.CommandContext(read, "defaults", "read", "com.apple.iphonesimulator", "ScreenShotSaveLocation").Output()
+		location := strings.TrimSpace(string(out))
+		if rest, ok := strings.CutPrefix(location, "~"); ok && homeErr == nil {
+			location = home + rest
+		}
+		if err == nil && filepath.IsAbs(location) {
+			if info, err := os.Stat(location); err == nil && info.IsDir() {
+				return location, nil
+			}
+		}
+	}
+	if homeErr != nil || !filepath.IsAbs(home) {
+		return "", errors.New("Could not find the Desktop folder to save the screenshot in")
+	}
+	return filepath.Join(home, "Desktop"), nil
 }
 
 func (s *SimulatorService) startRecording(ctx context.Context, input c.SimulatorInput) error {

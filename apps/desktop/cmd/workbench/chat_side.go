@@ -365,7 +365,7 @@ func (d *desktop) sideChatConversation(ctx *n.Context, tab *c.SideChatTab) {
 			})
 			d.chatSendCopy(ctx, view, body)
 		})
-		d.chatAttachmentLightbox(ctx, view)
+		d.imageLightbox(ctx, &view.attachmentPreview)
 	})
 }
 

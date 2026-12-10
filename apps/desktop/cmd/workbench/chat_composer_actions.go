@@ -191,31 +191,37 @@ func (d *desktop) importComposerAttachments(view *chatView, paths []string, imag
 			batch.Commit = owner && err == nil && len(imported) > 0
 			go func() {
 				finishErr := d.client.Request(context.Background(), "chat.attachments.finishBatch", batch, nil)
-				mygo.RunOnMain(func() { d.finishComposerImport(view, thread, batch.Commit, imported, errors.Join(err, finishErr)) })
+				mygo.RunOnMain(func() {
+					if d.finishComposerImport(view, thread, batch.Commit, imported, errors.Join(err, finishErr)) {
+						// A capture added to the Chat has served its purpose in the tray.
+						d.closeCaptures(paths)
+					}
+				})
 			}()
 		})
 	}()
 }
 
-func (d *desktop) finishComposerImport(view *chatView, thread c.ChatThread, commit bool, imported []c.ChatAttachment, err error) {
+// finishComposerImport reports whether the files joined the Composer.
+func (d *desktop) finishComposerImport(view *chatView, thread c.ChatThread, commit bool, imported []c.ChatAttachment, err error) bool {
 	view.composerMenu.importing = false
 	if d.chat.views[thread.ID] != view || view.snapshot.Thread.WorktreeID != thread.WorktreeID {
-		return
+		return false
 	}
 	defer d.window.Invalidate()
 	if err != nil {
 		d.showChatError(err)
-		return
+		return false
 	}
 	if commit {
 		if !mergeComposerAttachments(view, imported) {
 			d.toasts.Show(u.ToastWarning, d.tr.ChatComposerImageLimit(), u.ToastOptions{})
-			return
+			return false
 		}
 		d.flushChat(view)
 	}
 	if d.data == nil {
-		return
+		return commit
 	}
 	session := d.data.Session
 	if active := mainWorktreeActiveTab(session); active != nil {
@@ -226,6 +232,7 @@ func (d *desktop) finishComposerImport(view *chatView, thread c.ChatThread, comm
 			}
 		}
 	}
+	return commit
 }
 
 func readComposerAttachment(path string) ([]byte, error) {

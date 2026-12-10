@@ -36,6 +36,10 @@ type WorkbenchOptions struct {
 	ToggleRequested bool
 }
 
+// WorkbenchStatusHeight is the status area's height along the window's
+// bottom edge, which floating content stays above.
+const WorkbenchStatusHeight float32 = 32
+
 // Workbench arranges the canvas, inset and status area around the resize boundary.
 func (t *Theme) Workbench(c *native.Context, state *WorkbenchState, o WorkbenchOptions, slots WorkbenchSlots) {
 	if state == nil || o.Layout == nil || slots.Sidebar == nil || slots.Main == nil || slots.Status == nil {
@@ -117,7 +121,7 @@ func (t *Theme) Workbench(c *native.Context, state *WorkbenchState, o WorkbenchO
 				// The canvas inset above the rail is part of the title-bar hit region.
 				native.Box(c).Key("worktree-top-drag").Absolute().Left(0).Right(0).Top(0).Height(8).DragWindow()
 			}
-			native.Row(c).Key("status").Height(32).Shrink(0).FillWidth().AlignItems(native.Center).Justify(native.End).Children(slots.Status)
+			native.Row(c).Key("status").Height(WorkbenchStatusHeight).Shrink(0).FillWidth().AlignItems(native.Center).Justify(native.End).Children(slots.Status)
 		})
 		if !mobile && o.Layout.Open {
 			t.shellResize(c, state, o, widths, shown)

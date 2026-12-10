@@ -57,39 +57,45 @@ type simulatorTabView struct {
 	bezel                            simulatorBezel
 	masks                            []*simulatorScreenMask
 	screenLayout                     simulatorFrameLayout
-	paintedSize                      image.Point
-	paintedTurns                     int
-	paintedExtra                     int
-	paintedLit                       bool
-	deferredHandoffFrame             *simulatorFrame
-	deferredSourceFrame              *simulatorFrame
-	shownFrame                       *simulatorFrame
-	lastFrameAt                      time.Time
-	paintScale                       float32
-	nativeLong                       float64
-	streamWanted                     float64
-	streamWantedSince                time.Time
-	streamRecheck                    *time.Timer
-	hingePreviewUntil                time.Time
-	screenMotion                     simulatorPreviewMotion
-	hingeDraft                       *float64
-	turns                            int
-	extraTurns                       int
-	geometryPending                  bool
-	duoDisplay                       simulatorDuoDisplay
-	hingeAngle                       float64
-	hingeTarget                      float64
-	hingeRequested                   time.Time
-	hingeRest                        *float64
-	hingeSettle                      *time.Timer
-	zoom                             map[string]float64
-	zoomViews                        map[string]*simulatorZoomView
-	clipboards                       map[string]bool
-	recording                        map[string]bool
-	recordingStart                   map[string]bool
-	settings                         map[string]simulatorDeviceSettings
-	refreshCancel                    context.CancelFunc
-	menus                            simulatorMenus
+	// screenBounds is the screen element's box in the window, last frame.
+	screenBounds n.Rect
+	// recordPrompt is a recording's file sheet being shown.
+	recordPrompt bool
+	// screenshotPrompt is a screenshot's Save As sheet being shown.
+	screenshotPrompt     bool
+	paintedSize          image.Point
+	paintedTurns         int
+	paintedExtra         int
+	paintedLit           bool
+	deferredHandoffFrame *simulatorFrame
+	deferredSourceFrame  *simulatorFrame
+	shownFrame           *simulatorFrame
+	lastFrameAt          time.Time
+	paintScale           float32
+	nativeLong           float64
+	streamWanted         float64
+	streamWantedSince    time.Time
+	streamRecheck        *time.Timer
+	hingePreviewUntil    time.Time
+	screenMotion         simulatorPreviewMotion
+	hingeDraft           *float64
+	turns                int
+	extraTurns           int
+	geometryPending      bool
+	duoDisplay           simulatorDuoDisplay
+	hingeAngle           float64
+	hingeTarget          float64
+	hingeRequested       time.Time
+	hingeRest            *float64
+	hingeSettle          *time.Timer
+	zoom                 map[string]float64
+	zoomViews            map[string]*simulatorZoomView
+	clipboards           map[string]bool
+	recording            map[string]bool
+	recordingStart       map[string]bool
+	settings             map[string]simulatorDeviceSettings
+	refreshCancel        context.CancelFunc
+	menus                simulatorMenus
 }
 
 // simulatorDuoDisplay tracks which Duo display the simulator reports as
@@ -1301,4 +1307,20 @@ func (d *desktop) adaptSimulatorStream(state *simulatorTabView) {
 	default:
 	}
 	conn.rescale <- want
+}
+
+// screenInWindow is where the device's display shows in the window, and the
+// radius of its corners, as it shows turned; empty while the view is not
+// presented or turning.
+func (s *simulatorTabView) screenInWindow() (n.Rect, float32) {
+	l := s.screenLayout
+	if !s.mounted || s.closed || s.bitmap == nil || s.screenBounds.W <= 0 || l.screen.W <= 0 || s.screenMotion.moving(time.Now()) {
+		return n.Rect{}, 0
+	}
+	screen := n.Rect{X: s.screenBounds.X + l.screen.X, Y: s.screenBounds.Y + l.screen.Y, W: l.screen.W, H: l.screen.H}
+	if l.extra%2 != 0 {
+		// The whole device shows turned a quarter about the screen's center.
+		screen = n.Rect{X: screen.X + (screen.W-screen.H)/2, Y: screen.Y + (screen.H-screen.W)/2, W: screen.H, H: screen.W}
+	}
+	return screen, s.bezel.corner * l.short
 }

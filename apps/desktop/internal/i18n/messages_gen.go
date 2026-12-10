@@ -589,6 +589,30 @@ func (t Translator) BrowserZoomIn() string {
 func (t Translator) BrowserZoomOut() string {
 	return catalog.Format(t.Locale, "browser.zoomOut", map[string]any{})
 }
+func (t Translator) CaptureTrayAddToChat() string {
+	return catalog.Format(t.Locale, "captureTray.addToChat", map[string]any{})
+}
+func (t Translator) CaptureTrayClose() string {
+	return catalog.Format(t.Locale, "captureTray.close", map[string]any{})
+}
+func (t Translator) CaptureTrayCloseAll() string {
+	return catalog.Format(t.Locale, "captureTray.closeAll", map[string]any{})
+}
+func (t Translator) CaptureTrayCopyPath() string {
+	return catalog.Format(t.Locale, "captureTray.copyPath", map[string]any{})
+}
+func (t Translator) CaptureTrayLabel() string {
+	return catalog.Format(t.Locale, "captureTray.label", map[string]any{})
+}
+func (t Translator) CaptureTrayReveal() string {
+	return catalog.Format(t.Locale, "captureTray.reveal", map[string]any{})
+}
+func (t Translator) CaptureTrayTrash() string {
+	return catalog.Format(t.Locale, "captureTray.trash", map[string]any{})
+}
+func (t Translator) CaptureTrayTrashFailed(name string) string {
+	return catalog.Format(t.Locale, "captureTray.trashFailed", map[string]any{"name": name})
+}
 func (t Translator) ChatAgentsActions() string {
 	return catalog.Format(t.Locale, "chat.agents.actions", map[string]any{})
 }
@@ -6165,6 +6189,9 @@ func (t Translator) SimulatorScreen() string {
 }
 func (t Translator) SimulatorScreenshot() string {
 	return catalog.Format(t.Locale, "simulator.screenshot", map[string]any{})
+}
+func (t Translator) SimulatorScreenshotAs() string {
+	return catalog.Format(t.Locale, "simulator.screenshotAs", map[string]any{})
 }
 func (t Translator) SimulatorSearch() string {
 	return catalog.Format(t.Locale, "simulator.search", map[string]any{})

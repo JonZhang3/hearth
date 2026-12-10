@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"errors"
@@ -427,6 +428,11 @@ func (d *desktop) simulatorDeviceActions(state *simulatorTabView) []simulatorAct
 		{ContextMenuAction: u.ContextMenuAction{ID: "import", Label: tr.SimulatorImport(), Icon: "FileImportIcon", Disabled: !connected}, run: func() { d.simulatorImport(state) }},
 		{ContextMenuAction: u.ContextMenuAction{ID: "slowAnimations", Label: tr.SimulatorSlowAnimations(), Icon: "TurtleIcon", Checked: settings.slow, Disabled: !state.inputReady}, run: func() { d.simulatorToggleSetting(state, "slowAnimations", settings.slow) }},
 	}
+	for _, item := range d.simulatorCaptureActions(state.recordingOwner, state) {
+		if item.ID == "screenshotAs" {
+			actions = append(actions, item)
+		}
+	}
 	for _, item := range actions[0].Children {
 		actions = append(actions, simulatorAction{ContextMenuAction: item, run: func() { d.simulatorAppearance(state, item.ID) }})
 	}
@@ -468,8 +474,9 @@ func (d *desktop) simulatorCaptureActions(owner string, state *simulatorTabView)
 	return []simulatorAction{
 		{ContextMenuAction: u.ContextMenuAction{ID: "home", Label: tr.SimulatorHome(), Hint: "⌘⇧H", Icon: "Home01Icon", Disabled: !state.inputReady}, mods: n.Super | n.Shift, key: n.KeyH, run: func() { d.simulatorInput(state, "button", "home") }},
 		{ContextMenuAction: u.ContextMenuAction{ID: "rotate", Label: tr.SimulatorRotate(), Hint: "⌘→", Icon: "RotateCwSquareIcon", Disabled: !state.inputReady}, mods: n.Super, key: n.KeyRight, run: func() { d.releaseSimulatorTouch(state); d.simulatorInput(state, "rotate", "") }},
-		{ContextMenuAction: u.ContextMenuAction{ID: "screenshot", Label: tr.SimulatorScreenshot(), Hint: "⌘S", Icon: "Camera01Icon", Disabled: state.bitmap == nil}, mods: n.Super, key: n.KeyS, run: func() { d.simulatorCapture(owner, state, false) }},
-		{ContextMenuAction: u.ContextMenuAction{ID: "record", Label: record, Hint: "⌘R", Icon: "Video01Icon", Disabled: state.bitmap == nil && !state.recording[state.selected]}, mods: n.Super, key: n.KeyR, run: func() { d.simulatorCapture(owner, state, true) }},
+		{ContextMenuAction: u.ContextMenuAction{ID: "screenshot", Label: tr.SimulatorScreenshot(), Hint: "⌘S", Icon: "Camera01Icon", Disabled: state.bitmap == nil}, mods: n.Super, key: n.KeyS, run: func() { d.simulatorScreenshot(owner, state, false) }},
+		{ContextMenuAction: u.ContextMenuAction{ID: "screenshotAs", Label: tr.SimulatorScreenshotAs(), Hint: "⌘⇧S", Icon: "Camera01Icon", Disabled: state.bitmap == nil}, mods: n.Super | n.Shift, key: n.KeyS, run: func() { d.simulatorScreenshot(owner, state, true) }},
+		{ContextMenuAction: u.ContextMenuAction{ID: "record", Label: record, Hint: "⌘R", Icon: "Video01Icon", Disabled: state.bitmap == nil && !state.recording[state.selected]}, mods: n.Super, key: n.KeyR, run: func() { d.simulatorRecord(owner, state) }},
 	}
 }
 
@@ -516,6 +523,9 @@ func (d *desktop) simulatorToolbar(ctx *n.Context, owner string, state *simulato
 					d.simulatorHingeSlider(ctx, state, visible, reveal, held)
 				})
 			}
+			if action.ID == "screenshotAs" {
+				continue
+			}
 			icon := action.Icon
 			if action.ID == "record" && state.recording[state.selected] {
 				icon = "StopIcon"
@@ -544,6 +554,7 @@ func (d *desktop) simulatorScreen(ctx *n.Context, owner string, state *simulator
 	viewport := n.Box(ctx).Fill().Grow(1).MinHeight(0).MinWidth(0).Clip()
 	viewport.Children(func() {
 		screen := func(element n.Element) {
+			state.screenBounds = element.Bounds()
 			element.Focusable().Label(d.tr.SimulatorScreen())
 			pressed := ""
 			element.Children(func() {
@@ -942,42 +953,220 @@ func (d *desktop) simulatorEdit(state *simulatorTabView, action string) {
 	}
 }
 
-func (d *desktop) simulatorCapture(owner string, state *simulatorTabView, recording bool) {
+// simulatorScreenshot saves the screen where Simulator saves its own
+// screenshots, or, with saveAs, where the user chooses, and keeps it in the
+// window's capture tray.
+func (d *desktop) simulatorScreenshot(owner string, state *simulatorTabView, saveAs bool) {
 	if state.shuttingDown || d.quitRequest != nil {
 		return
 	}
 	id := state.selected
-	if recording && state.recording[id] {
+	if !saveAs {
+		d.saveSimulatorScreenshot(state, c.SimulatorInput{Device: id, Owner: owner, Action: "default"})
+		return
+	}
+	if state.screenshotPrompt {
+		return
+	}
+	state.screenshotPrompt = true
+	options := mygo.SaveDialogOptions{Parent: d.window, Title: d.tr.SimulatorScreenshotAs(), DefaultPath: "Simulator.png", Filters: []mygo.FileFilter{{Name: "PNG", Extensions: []string{"png"}}}}
+	// Return from the input handler before AppKit presents the file sheet.
+	d.runCloseWork(func() {
+		path, err := mygo.Dialog.Save(options)
+		mygo.RunOnMain(func() {
+			state.screenshotPrompt = false
+			if err != nil || path == "" || state.selected != id || state.closed || state.shuttingDown || d.quitRequest != nil {
+				return
+			}
+			if !strings.EqualFold(filepath.Ext(path), ".png") {
+				path += ".png"
+			}
+			d.saveSimulatorScreenshot(state, c.SimulatorInput{Device: id, Owner: owner, Path: path})
+		})
+	})
+}
+
+func (d *desktop) saveSimulatorScreenshot(state *simulatorTabView, input c.SimulatorInput) {
+	screen, radius := state.screenInWindow()
+	d.captures.Flash(screen, radius)
+	for _, device := range state.devices {
+		if device.ID == input.Device {
+			input.Value = device.Name
+		}
+	}
+	// simctl takes about half a second to write the file. The picture on
+	// screen flies into the tray as soon as it is converted, and the file
+	// joins it when written. The frame's planes are reused by the next
+	// frame: copy them here and convert them off the main thread.
+	frame, turns := state.liveFrame()
+	d.window.Invalidate()
+	client := d.client
+	pending := ""
+	d.runCloseWork(func() {
+		livePortrait := false
+		if live := turnClockwise(yuvPreview(frame, capturePreviewPixels), turns); live != nil {
+			livePortrait = live.Bounds().Dy() >= live.Bounds().Dx()
+			bitmap := n.NewBitmap(live)
+			mygo.RunOnMain(func() {
+				pending = d.captures.Add(u.CaptureItem{Kind: u.CaptureImage, Preview: bitmap, Origin: screen})
+				d.window.Invalidate()
+			})
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+		defer cancel()
+		var result c.SimulatorResult
+		err := client.Request(ctx, "simulator.screenshot", input, &result)
+		var preview *n.Bitmap
+		if err == nil {
+			preview, _ = u.LoadCapturePreview(result.Value, capturePreviewPixels)
+		}
+		// Runs after the pending card's Add: the main thread keeps order.
+		mygo.RunOnMain(func() {
+			switch {
+			case err != nil:
+				if pending != "" {
+					d.captures.Remove(pending)
+				}
+				d.toasts.Show(u.ToastError, d.tr.SimulatorOperationFailed(err.Error()), u.ToastOptions{})
+			case pending != "":
+				// Keep the picture that flew in if the file is turned from it.
+				if preview != nil && livePortrait != simulatorPortrait(preview) {
+					preview = nil
+				}
+				d.captures.Resolve(pending, result.Value, preview)
+			default:
+				// The screen may have moved, or gone, while the file was written.
+				origin, _ := state.screenInWindow()
+				d.captures.Add(u.CaptureItem{Kind: u.CaptureImage, Path: result.Value, Preview: preview, Origin: origin})
+			}
+			d.window.Invalidate()
+		})
+	})
+}
+
+// liveFrame copies the frame on screen, and the quarter turns clockwise it
+// shows at: nil for a folding device, or one turning, whose capture waits
+// for its file instead. The frame is the application's picture, upright as
+// it shows: the bezel turns around it, and a device turned further than
+// its application turns the whole preview with it. Main thread only.
+func (s *simulatorTabView) liveFrame() (*n.YUVImage, int) {
+	frame := s.shownFrame
+	if s.bezel.duo || s.screenMotion.moving(time.Now()) || frame == nil || frame.recycled || frame.video == nil {
+		return nil, 0
+	}
+	video := *frame.video
+	for i, plane := range video.Planes {
+		video.Planes[i] = bytes.Clone(plane)
+	}
+	return &video, s.paintedExtra
+}
+
+// turnClockwise turns img by quarter turns clockwise.
+func turnClockwise(img *image.RGBA, quarters int) *image.RGBA {
+	quarters &= 3
+	if img == nil || quarters == 0 {
+		return img
+	}
+	b := img.Bounds()
+	w, h := b.Dx(), b.Dy()
+	out := image.NewRGBA(image.Rect(0, 0, w, h))
+	if quarters%2 != 0 {
+		out = image.NewRGBA(image.Rect(0, 0, h, w))
+	}
+	for y := range h {
+		for x := range w {
+			tx, ty := x, y
+			switch quarters {
+			case 1:
+				tx, ty = h-1-y, x
+			case 2:
+				tx, ty = w-1-x, h-1-y
+			case 3:
+				tx, ty = y, w-1-x
+			}
+			copy(out.Pix[out.PixOffset(tx, ty):out.PixOffset(tx, ty)+4], img.Pix[img.PixOffset(x, y):img.PixOffset(x, y)+4])
+		}
+	}
+	return out
+}
+
+func simulatorPortrait(b *n.Bitmap) bool {
+	w, h := b.Size()
+	return h >= w
+}
+
+// yuvPreview samples a 4:2:0 picture down to at most size pixels on either side.
+func yuvPreview(v *n.YUVImage, size int) *image.RGBA {
+	if v == nil || v.Width <= 0 || v.Height <= 0 {
+		return nil
+	}
+	scale := min(1, float64(size)/float64(max(v.Width, v.Height)))
+	w, h := max(1, int(float64(v.Width)*scale)), max(1, int(float64(v.Height)*scale))
+	kr, kb := .2126, .0722
+	switch v.Matrix {
+	case n.BT601:
+		kr, kb = .299, .114
+	case n.BT2020:
+		kr, kb = .2627, .0593
+	}
+	clamp := func(f float64) uint8 { return uint8(min(255, max(0, f+.5))) }
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	for y := range h {
+		sy := y * v.Height / h
+		for x := range w {
+			sx := x * v.Width / w
+			luma := float64(v.Planes[0][sy*v.Strides[0]+sx])
+			var cb, cr float64
+			if v.Format == n.NV12 {
+				at := sy/2*v.Strides[1] + sx/2*2
+				cb, cr = float64(v.Planes[1][at]), float64(v.Planes[1][at+1])
+			} else {
+				cb, cr = float64(v.Planes[1][sy/2*v.Strides[1]+sx/2]), float64(v.Planes[2][sy/2*v.Strides[2]+sx/2])
+			}
+			cb, cr = cb-128, cr-128
+			if !v.FullRange {
+				luma, cb, cr = (luma-16)*255/219, cb*255/224, cr*255/224
+			}
+			r, b := luma+2*(1-kr)*cr, luma+2*(1-kb)*cb
+			g := (luma - kr*r - kb*b) / (1 - kr - kb)
+			i := img.PixOffset(x, y)
+			img.Pix[i], img.Pix[i+1], img.Pix[i+2], img.Pix[i+3] = clamp(r), clamp(g), clamp(b), 255
+		}
+	}
+	return img
+}
+
+func (d *desktop) simulatorRecord(owner string, state *simulatorTabView) {
+	if state.shuttingDown || d.quitRequest != nil {
+		return
+	}
+	id := state.selected
+	if state.recording[id] {
 		d.finishSimulatorRecording(owner, state, id)
 		return
 	}
-	if !recording {
-		options := mygo.SaveDialogOptions{Parent: d.window, Title: d.tr.SimulatorScreenshot(), DefaultPath: "Simulator.png", Filters: []mygo.FileFilter{{Name: "PNG", Extensions: []string{"png"}}}}
-		// Return from the input handler before AppKit presents the file sheet.
-		d.runCloseWork(func() {
-			path, err := mygo.Dialog.Save(options)
-			if err != nil || path == "" {
+	if state.recordPrompt {
+		return
+	}
+	state.recordPrompt = true
+	options := mygo.SaveDialogOptions{Parent: d.window, Title: d.tr.SimulatorRecord(), DefaultPath: "Simulator.mp4", Filters: []mygo.FileFilter{{Name: "MP4", Extensions: []string{"mp4"}}}}
+	// Return from the input handler before AppKit presents the file sheet.
+	d.runCloseWork(func() {
+		path, err := mygo.Dialog.Save(options)
+		mygo.RunOnMain(func() {
+			state.recordPrompt = false
+			if err != nil || path == "" || state.selected != id || state.closed || state.shuttingDown || d.quitRequest != nil || state.recording[id] {
 				return
 			}
-			mygo.RunOnMain(func() {
-				if state.selected != id || state.closed || state.shuttingDown || d.quitRequest != nil {
-					return
-				}
-				if !strings.EqualFold(filepath.Ext(path), ".png") {
-					path += ".png"
-				}
-				d.simulatorMedia(state, "simulator.screenshot", c.SimulatorInput{Device: id, Owner: owner, Path: path}, nil)
-			})
+			if !strings.EqualFold(filepath.Ext(path), ".mp4") {
+				path += ".mp4"
+			}
+			d.startSimulatorRecording(owner, state, id, path)
 		})
-		return
-	}
-	path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{Parent: d.window, Title: d.tr.SimulatorRecord(), DefaultPath: "Simulator.mp4", Filters: []mygo.FileFilter{{Name: "MP4", Extensions: []string{"mp4"}}}})
-	if err != nil || path == "" || state.selected != id || state.closed || d.quitRequest != nil {
-		return
-	}
-	if !strings.EqualFold(filepath.Ext(path), ".mp4") {
-		path += ".mp4"
-	}
+	})
+}
+
+func (d *desktop) startSimulatorRecording(owner string, state *simulatorTabView, id, path string) {
 	state.recording[id] = true
 	state.recordingStart[id] = true
 	d.simulatorMedia(state, "simulator.record", c.SimulatorInput{Device: id, Owner: owner, Action: "start", Path: path}, func(err error) {

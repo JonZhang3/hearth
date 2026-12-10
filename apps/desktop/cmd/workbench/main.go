@@ -74,6 +74,9 @@ type desktop struct {
 	notifications               notificationState
 	toasts                      *u.ToastStore
 	toaster                     u.ToasterState
+	captures                    u.CaptureTrayState
+	captureLightbox             u.ImageLightboxState
+	captureWatches              map[string]context.CancelFunc
 	toastWindow                 *mygo.Window
 	chat                        chatWorktreeState
 	sshAuth                     sshAuthenticationView
@@ -718,6 +721,7 @@ func (d *desktop) render(ctx *n.Context) {
 			d.sourceCommitDialog(ctx.Key("source-commit"))
 			d.renderProviderHistoryDialog(ctx.Key("provider-history"))
 			d.chatContextDialog(ctx.Key("chat-context"))
+			d.captureTray(ctx.Key("capture-tray"))
 		})
 		n.Box(ctx).Key("retained-settings").Absolute().Fill().Hidden(!d.settings.open).Children(func() {
 			if d.preferences != nil {

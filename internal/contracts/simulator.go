@@ -30,19 +30,24 @@ type SimulatorEnvironment struct {
 	SimulatorPath string                     `json:"simulatorPath,omitempty"`
 }
 
-// SimulatorInput describes a local device operation. Paths are chosen by the desktop.
+// SimulatorInput describes a local device operation. Paths are chosen by
+// the desktop, but for a screenshot it saves where Simulator does.
 type SimulatorInput struct {
-	FPS         int                `json:"fps,omitempty"`
-	StreamScale float64            `json:"streamScale,omitempty"`
-	Device      string             `json:"device"`
-	Action      string             `json:"action"`
-	Value       string             `json:"value,omitempty"`
-	Path        string             `json:"path,omitempty"`
-	Owner       string             `json:"owner,omitempty"`
-	Width       float64            `json:"width,omitempty"`
-	Height      float64            `json:"height,omitempty"`
-	Gesture     string             `json:"gesture,omitempty"`
-	Contacts    []SimulatorContact `json:"contacts,omitempty"`
+	FPS         int     `json:"fps,omitempty"`
+	StreamScale float64 `json:"streamScale,omitempty"`
+	Device      string  `json:"device"`
+	Action      string  `json:"action"`
+	// Value is the operation's text: for simulator.screenshot, the device
+	// name its file is named after. A screenshot goes to Path, which the
+	// desktop chooses, or with Action "default" where Simulator saves its
+	// own screenshots.
+	Value    string             `json:"value,omitempty"`
+	Path     string             `json:"path,omitempty"`
+	Owner    string             `json:"owner,omitempty"`
+	Width    float64            `json:"width,omitempty"`
+	Height   float64            `json:"height,omitempty"`
+	Gesture  string             `json:"gesture,omitempty"`
+	Contacts []SimulatorContact `json:"contacts,omitempty"`
 }
 
 // SimulatorContact identifies one finger for the duration of a gesture.

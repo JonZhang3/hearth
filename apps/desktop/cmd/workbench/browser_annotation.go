@@ -357,6 +357,13 @@ func (d *desktop) annotationOwner(s *browserAnnotationSession, load bool) *chatV
 	if v == nil || v.ViewID != s.viewID || v.WorktreeID != s.key.worktree {
 		return nil
 	}
+	return d.worktreeViewChat(v, load)
+}
+
+// worktreeViewChat is the Chat a Worktree view presents: its own, or the
+// one its blank view's new-chat page will start. With load it starts
+// loading what is missing and reports nil until it is ready.
+func (d *desktop) worktreeViewChat(v *c.WorktreeSession, load bool) *chatView {
 	thread := v.ViewID
 	if v.IsBlankView() {
 		l := d.chat.landing[v.WorktreeID]
@@ -386,7 +393,7 @@ func (d *desktop) annotationOwner(s *browserAnnotationSession, load bool) *chatV
 	if view != nil && view.snapshot == nil && load {
 		d.loadChat(thread, view)
 	}
-	if view == nil || view.snapshot == nil || view.draft == nil || view.snapshot.Thread.WorktreeID != s.key.worktree || view.snapshot.Thread.ArchivedAt != nil {
+	if view == nil || view.snapshot == nil || view.draft == nil || view.snapshot.Thread.WorktreeID != v.WorktreeID || view.snapshot.Thread.ArchivedAt != nil {
 		return nil
 	}
 	return view

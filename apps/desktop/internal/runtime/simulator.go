@@ -155,8 +155,11 @@ func (s *SimulatorService) Handle(ctx context.Context, req c.Request) (any, erro
 		}
 		return nil, errors.New("Invalid clipboard operation")
 	case "simulator.screenshot":
-		err := saveSimulatorScreenshot(ctx, input.Device, input.Path)
-		return c.SimulatorResult{}, err
+		if input.Action != "default" && input.Path == "" {
+			return nil, errors.New("Choose where to save the screenshot")
+		}
+		path, err := saveSimulatorScreenshot(ctx, input.Device, input.Value, input.Action == "default", input.Path)
+		return c.SimulatorResult{Value: path}, err
 	case "simulator.record":
 		if input.Action == "stop" {
 			return c.SimulatorResult{}, s.stopRecording(input.Device, input.Owner)

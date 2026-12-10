@@ -4,10 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
 	"image"
 	"maps"
-	"math"
 	"os"
 	"path"
 	"regexp"
@@ -24,18 +22,6 @@ import (
 	"github.com/egoist/mygo"
 	n "github.com/egoist/mygo/ui"
 )
-
-type chatAttachmentPreview struct {
-	open                    bool
-	dialog                  u.DialogState
-	load                    func() ([]byte, error)
-	item                    c.ChatAttachment
-	image                   n.ImageSource
-	request                 uint64
-	zoom, x, y              float32
-	dragX, dragY            float32
-	dragging, backdropPress bool
-}
 
 var chatAttachmentExtension = regexp.MustCompile(`(?i)^[a-z0-9]{1,12}$`)
 var chatAttachmentMIMELabels = map[string]string{
@@ -639,149 +625,13 @@ func (d *desktop) chatImagePreviewCard(ctx *n.Context, view *chatView, item c.Ch
 			t.Tooltip(ctx, frame, item.Name)
 		}
 		if (frame.Clicked() || opts.activate) && state.image != nil {
-			preview := &view.attachmentPreview
-			preview.open, preview.load, preview.item, preview.image = true, load, item, state.image
-			d.loadChatAttachmentPreview(preview, load)
-			preview.zoom, preview.x, preview.y = 1, 0, 0
-			preview.dragging, preview.backdropPress = false, false
+			d.openImageLightbox(&view.attachmentPreview, item.Name, state.image, load, func() { go d.saveChatAttachmentImage(item, load) }, false)
 		}
 		if decoration != nil {
 			decoration(card)
 		}
 	})
 	return true
-}
-
-// The card holds a thumbnail; the lightbox shows it until the full image decodes.
-func (d *desktop) loadChatAttachmentPreview(preview *chatAttachmentPreview, load func() ([]byte, error)) {
-	preview.request++
-	request := preview.request
-	go func() {
-		data, err := load()
-		if err != nil {
-			return
-		}
-		size, _, err := image.DecodeConfig(bytes.NewReader(data))
-		if err != nil || int64(size.Width)*int64(size.Height) > 24_000_000 {
-			return
-		}
-		bitmap, err := n.DecodeBitmap(data)
-		if err != nil {
-			return
-		}
-		mygo.RunOnMain(func() {
-			if !preview.open || preview.request != request {
-				return
-			}
-			preview.image = bitmap
-			if d.window != nil {
-				d.window.Invalidate()
-			}
-		})
-	}()
-}
-
-func (d *desktop) chatAttachmentLightbox(ctx *n.Context, view *chatView) {
-	p, t, tr := &view.attachmentPreview, d.theme, d.tr
-	if !p.open {
-		p.image = nil
-		return
-	}
-	windowW, windowH := ctx.Size()
-	w, h := n.ImageSize(p.image)
-	stageW, stageH := max(1, windowW-96), max(1, windowH-160)
-	scale := min(1, min(stageW/max(1, w), stageH/max(1, h)))
-	w, h = w*scale, h*scale
-	clamp := func() {
-		x, y := max(0, (w*p.zoom-stageW)/2), max(0, (h*p.zoom-stageH)/2)
-		p.x, p.y = max(-x, min(x, p.x)), max(-y, min(y, p.y))
-	}
-	adjust := func(by, anchorX, anchorY float32) {
-		zoom := max(.25, min(8, p.zoom*by))
-		ratio := zoom / p.zoom
-		p.x = anchorX - (anchorX-p.x)*ratio
-		p.y = anchorY - (anchorY-p.y)*ratio
-		p.zoom = zoom
-		clamp()
-	}
-	clamp()
-	t.DialogSurface(ctx, &p.dialog, &p.open, u.DialogOptions{Title: p.item.Name}, nil, func(panel n.Element) {
-		panel.Fill().Clip().Background(n.RGBA(10, 10, 10, .9))
-		stage := n.Box(ctx.Key("image-stage")).Fill().Center()
-		stage.HandleInput(func(event n.InputEvent) bool {
-			x, y := event.X-windowW/2, event.Y-windowH/2
-			onImage := x >= p.x-w*p.zoom/2 && x <= p.x+w*p.zoom/2 && y >= p.y-h*p.zoom/2 && y <= p.y+h*p.zoom/2
-			switch event.Kind {
-			case n.InputPointerDown:
-				if event.Button != 0 {
-					return false
-				}
-				p.backdropPress = !onImage
-				if onImage && p.zoom > 1 {
-					p.dragX, p.dragY, p.dragging = event.X, event.Y, true
-				}
-				return true
-			case n.InputPointerMove:
-				if p.dragging {
-					dx, dy := event.X-p.dragX, event.Y-p.dragY
-					p.x, p.y = p.x+dx, p.y+dy
-					p.dragX, p.dragY = event.X, event.Y
-					clamp()
-					return true
-				}
-			case n.InputPointerUp:
-				if event.Button == 0 {
-					if p.backdropPress && !onImage && !event.Canceled {
-						p.open = false
-					}
-					p.dragging, p.backdropPress = false, false
-					return true
-				}
-			case n.InputZoom:
-				adjust(event.Scale, x, y)
-				return true
-			case n.InputScroll:
-				if event.Mods&n.Ctrl != 0 {
-					adjust(float32(math.Exp(-float64(event.DY)*.01)), x, y)
-				} else {
-					p.x, p.y = p.x-event.DX, p.y-event.DY
-					clamp()
-				}
-				return true
-			}
-			return false
-		})
-		stage.Children(func() {
-			n.Image(ctx, p.image).Size(w, h).Shrink(0).Radius(u.RadiusLG).Translate(p.x, p.y).Scale(p.zoom, p.zoom).AccessHidden(true)
-		})
-		iconButton := func(label, icon string, disabled bool) n.Element {
-			return t.Button(ctx, u.ButtonOptions{Label: label, Variant: u.ButtonGhost, Size: "icon", Disabled: disabled, Children: func() {
-				n.Icon(ctx, icons.Get(icon, false)).Size(16, 16)
-			}}).Radius(32 / 2.0).TextColor(n.Hex("#171717"))
-		}
-		n.Row(ctx).Absolute().Top(16).Right(16).Gap(8).Children(func() {
-			if iconButton(tr.ChatImagePreviewDownload(), "Download01Icon", false).Background(n.Hex("#fafafa")).Clicked() {
-				go d.saveChatAttachmentImage(p.item, p.load)
-			}
-			if iconButton(tr.ChatComposerClose(), "Cancel01Icon", false).Background(n.Hex("#fafafa")).Clicked() {
-				p.open = false
-			}
-		})
-		n.Row(ctx).Absolute().Bottom(24).LeftPercent(50).TranslatePercent(-50, 0).Padding(4).Gap(4).Radius(u.RadiusXL).Background(n.Hex("#fafafa")).Children(func() {
-			if iconButton(tr.BrowserZoomOut(), "ZoomOutAreaIcon", p.zoom <= .25).Clicked() {
-				adjust(.8, 0, 0)
-			}
-			percentage := fmt.Sprintf("%.0f%%", math.Round(float64(p.zoom)*100))
-			if t.Button(ctx, u.ButtonOptions{Label: tr.BrowserResetZoom() + " " + percentage, Variant: u.ButtonGhost, Children: func() {
-				n.Text(ctx, percentage).FontFeatures("tnum")
-			}}).MinWidth(64).Radius(u.RadiusLG).TextColor(n.Hex("#171717")).Clicked() {
-				p.zoom, p.x, p.y = 1, 0, 0
-			}
-			if iconButton(tr.BrowserZoomIn(), "ZoomInAreaIcon", p.zoom >= 8).Clicked() {
-				adjust(1.25, 0, 0)
-			}
-		})
-	})
 }
 
 func (d *desktop) saveChatAttachmentImage(item c.ChatAttachment, load func() ([]byte, error)) {
