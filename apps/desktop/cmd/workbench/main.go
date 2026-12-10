@@ -50,13 +50,13 @@ type desktop struct {
 	queuedFileCloses            map[worktreeTabTarget]bool
 	worktreeWrites              []worktreeWrite
 	worktreeWriting             bool
-	worktreeToolsWidth          map[string]*int
 	worktreeTabSelection        map[string]*string
-	focusedSidebarTool          focusedSidebarTool
 	worktreeInFlight            map[string]bool
 	otherWorktreeWritesInFlight int
 	runtimeRecoveryPending      bool
 	explorer                    explorerState
+	rightSidebar                rightSidebarState
+	worktreeToolbarMenu         u.ContextMenuState
 	downloads                   downloadList
 	sourceControl               sourceControlState
 	terminals                   map[string]*desktopTerminal
@@ -711,7 +711,7 @@ func (d *desktop) render(ctx *n.Context) {
 		d.quickOpen.toggleSidebar = false
 		workbenchVisible := !d.settings.open
 		n.Box(ctx).Key("retained-workbench").Fill().Hidden(d.settings.open).ObserveInput(func(ev n.InputEvent) { d.tabSwitcherReleased(ev) }).Children(func() {
-			t.Workbench(ctx, &d.shell, u.WorkbenchOptions{Layout: d.layout, Translate: tr, ToolsVisible: d.explorerVisible(), ToolsWidth: d.explorerWidth(), Mac: true, FullScreen: d.window != nil && d.window.IsFullScreen(), ToggleRequested: toggleSidebar}, u.WorkbenchSlots{
+			t.Workbench(ctx, &d.shell, u.WorkbenchOptions{Layout: d.layout, Translate: tr, ToolsVisible: d.rightSidebarVisible(), ToolsWidth: d.rightSidebarWidth(), Mac: true, FullScreen: d.window != nil && d.window.IsFullScreen(), ToggleRequested: toggleSidebar}, u.WorkbenchSlots{
 				Sidebar: func() { d.sidebar(ctx) }, Main: func(widths app.ShellWidths) { d.main(ctx, widths) }, Status: func() { d.workbenchStatus(ctx) },
 			})
 			d.dialogs(ctx)
@@ -786,6 +786,19 @@ func (d *desktop) renderToasts(ctx *n.Context, w *mygo.Window, state *u.ToasterS
 		}
 	}
 	d.theme.Toaster(ctx, d.toasts, state, u.ToasterOptions{Label: d.tr.SettingsSectionsNotifications(), CloseLabel: d.tr.CommonClose(), SafeTop: safeTop})
+}
+
+// main lays out the presented Worktree beside its right Sidebar.
+func (d *desktop) main(ctx *n.Context, widths app.ShellWidths) {
+	row := n.Row(ctx).Key("worktree-with-tools").Fill().MinWidth(0)
+	sidebar := d.layoutRightSidebar(row, widths)
+	watch := d.explorerWatchTarget(sidebar.view)
+	d.activateExplorerView(watch)
+	row.Children(func() {
+		n.Box(ctx).Key("worktree-main").Grow(1).MinWidth(0).FillHeight().Children(func() { d.worktreeContent(ctx) })
+		d.renderRightSidebar(ctx, widths, sidebar)
+	})
+	d.syncExplorerWatch(watch)
 }
 
 func (d *desktop) sidebar(ctx *n.Context) {
@@ -924,7 +937,7 @@ func (d *desktop) worktreeContent(ctx *n.Context) {
 	d.theme.MorphingTabs(ctx, rail, u.MorphingTabsOptions{Items: items, Value: activeTab, SingleTitleID: singleTitleID, AriaLabel: d.tr.WorktreeTabs(), CloseLabel: func(title string) string {
 		return d.tr.WorktreeCloseTab() + " · " + title
 	}, StartContent: startContent, EndContent: func(ctx *n.Context, budget float32) {
-		d.explorerToggle(ctx, budget, session)
+		d.worktreeToolbar(ctx, budget, session)
 	},
 		Callbacks: u.MorphingTabsCallbacks{
 			OnValueChange: d.activateChatTab,
@@ -1099,7 +1112,7 @@ func (d *desktop) worktreeResourceTab(worktree string, tab c.WorktreeTab) u.Morp
 func (d *desktop) dialogs(ctx *n.Context) {
 	t, tr := d.theme, d.tr
 	d.projectPalette(ctx)
-	t.ContextMenuExit(ctx, &d.explorer.toolbarMenu)
+	t.ContextMenuExit(ctx, &d.worktreeToolbarMenu)
 	t.DialogContent(ctx, &d.confirmationState, &d.confirmation, u.DialogOptions{Title: tr.ProjectAddConfirmTitle(), Width: 448, HideCloseButton: true, AllowDismiss: func(u.DialogDismissReason) bool { return !d.projectAdding }}, func(n.Element) {
 		t.DialogTitle(ctx, tr.ProjectAddConfirmTitle())
 		t.DialogDescription(ctx, tr.ProjectAddConfirmDescription())

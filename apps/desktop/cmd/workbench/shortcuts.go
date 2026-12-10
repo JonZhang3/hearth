@@ -625,17 +625,17 @@ func (d *desktop) closeActiveTab() {
 		return
 	}
 	session := d.presentedWorktreeSession()
-	if session == nil || !hasClosableTarget(session, d.focusedSidebarTool) {
+	if session == nil || !hasClosableTarget(session, d.rightSidebar.focusedTool) {
 		d.hideMainWindow()
 		return
 	}
-	if tool := activeSidebarTool(session, d.focusedSidebarTool); tool != "" {
+	if tool := activeSidebarTool(session, d.rightSidebar.focusedTool); tool != "" {
 		if !d.worktreeBusy(session.WorktreeID) {
 			// The tool shown in its place takes over, so repeated Close Tab
 			// keeps closing the Sidebar as it does for Sidebar Tabs.
-			d.focusedSidebarTool = focusedSidebarTool{}
+			d.rightSidebar.focusedTool = focusedSidebarTool{}
 			if next, err := closeWorktreeTool(session, tool); err == nil && next.Sidebar.ActiveTabID == nil && next.Sidebar.ActiveTool != nil {
-				d.focusedSidebarTool = focusedSidebarTool{view: session.ViewID, tool: *next.Sidebar.ActiveTool, activeTab: optionalID(session.ActiveTabID)}
+				d.rightSidebar.focusedTool = focusedSidebarTool{view: session.ViewID, tool: *next.Sidebar.ActiveTool, activeTab: optionalID(session.ActiveTabID)}
 			}
 			d.changeWorktreeSession(session.WorktreeID, func(current *c.WorktreeSession) (*c.WorktreeSession, error) {
 				return closeWorktreeTool(current, tool)

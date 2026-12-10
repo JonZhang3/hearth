@@ -204,7 +204,7 @@ func (d *desktop) publishWorktreeSession(previous, saved *c.WorktreeSession) {
 // onPresentedViewChanged follows the Worktree switching to another Chat's
 // view: that view's own right Sidebar width and new-chat state apply.
 func (d *desktop) onPresentedViewChanged(saved *c.WorktreeSession) {
-	delete(d.worktreeToolsWidth, saved.WorktreeID)
+	delete(d.rightSidebar.widthIntents, saved.WorktreeID)
 	delete(d.chat.landingShown, saved.WorktreeID)
 }
 

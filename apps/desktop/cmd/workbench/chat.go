@@ -655,7 +655,7 @@ func (d *desktop) activateChatTab(id string) {
 	}
 	intent := &id
 	d.worktreeTabSelection[worktree] = intent
-	d.focusedSidebarTool = focusedSidebarTool{}
+	d.rightSidebar.focusedTool = focusedSidebarTool{}
 	d.enqueueWorktreeOperation(worktree, func(ctx context.Context) (*c.WorktreeSession, error) {
 		return d.persistWorktreeChange(ctx, worktree, func(current *c.WorktreeSession) (*c.WorktreeSession, error) {
 			if !worktreeHasTab(current, id) {

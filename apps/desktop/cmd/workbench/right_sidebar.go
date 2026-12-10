@@ -1,0 +1,365 @@
+package main
+
+import (
+	"context"
+	"slices"
+	"time"
+
+	"github.com/JonZhang3/hearth/apps/desktop/internal/app"
+	"github.com/JonZhang3/hearth/apps/desktop/internal/icons"
+	u "github.com/JonZhang3/hearth/apps/desktop/internal/ui"
+	c "github.com/JonZhang3/hearth/internal/contracts"
+	core "github.com/JonZhang3/hearth/internal/core"
+	n "github.com/egoist/mygo/ui"
+)
+
+// rightSidebarState is the desktop-owned presentation of the presented view's
+// right Sidebar. Visibility, width, and tools are per view in the session.
+type rightSidebarState struct {
+	// resizing holds the pointer width until the drag ends and is persisted.
+	resizing bool
+	width    float32
+	// panelWidth keeps the expanded width while the Sidebar animates closed.
+	panelWidth float32
+	tools      *u.MorphingTabsView
+	// widthIntents is the width most recently requested per Worktree, shown
+	// until Runtime acknowledges it.
+	widthIntents map[string]*int
+	focusedTool  focusedSidebarTool
+}
+
+// rightSidebarFrame is one build's Sidebar geometry and the file tree it shows.
+type rightSidebarFrame struct {
+	open  bool
+	shown float32
+	view  *explorerView
+}
+
+func (d *desktop) rightSidebarVisible() bool {
+	if d.data == nil {
+		return false
+	}
+	session := d.presentedWorktreeSession()
+	return session != nil && session.Sidebar.Visible
+}
+func (d *desktop) rightSidebarWidth() float32 {
+	if d.rightSidebar.resizing {
+		return d.rightSidebar.width
+	}
+	if d.data.Session == nil {
+		return 320
+	}
+	if width := d.rightSidebar.widthIntents[d.data.Session.WorktreeID]; width != nil {
+		return float32(*width)
+	}
+	return float32(d.data.Session.Sidebar.Width)
+}
+
+// focusedSidebarTool remembers which Tab was active when the tool was
+// selected; any later Tab activation, such as opening a file from the tool,
+// moves tab.close back to Tabs.
+type focusedSidebarTool struct{ view, tool, activeTab string }
+
+// focusSidebarTool records the tool as the target of tab.close until another
+// Tab is activated in the presented view.
+func (d *desktop) focusSidebarTool(worktree, tool string) {
+	if session := d.presentedWorktreeSession(); session != nil && session.WorktreeID == worktree {
+		d.rightSidebar.focusedTool = focusedSidebarTool{view: session.ViewID, tool: tool, activeTab: optionalID(session.ActiveTabID)}
+	}
+}
+
+func optionalID(id *string) string {
+	if id == nil {
+		return ""
+	}
+	return *id
+}
+
+// activeSidebarTool returns the tool tab.close should close in the presented
+// view: one the user selected after the last Tab activation, or one shown in
+// place of the Sidebar Tab that is still recorded as active.
+func activeSidebarTool(session *c.WorktreeSession, focused focusedSidebarTool) string {
+	sidebar := session.Sidebar
+	if !sidebar.Visible || sidebar.ActiveTabID != nil || sidebar.ActiveTool == nil {
+		return ""
+	}
+	tool := *sidebar.ActiveTool
+	if focused.view == session.ViewID && focused.tool == tool && focused.activeTab == optionalID(session.ActiveTabID) {
+		return tool
+	}
+	if session.ActiveTabID != nil && containsTool(sidebar.TabIDs, *session.ActiveTabID) {
+		return tool
+	}
+	return ""
+}
+
+func (d *desktop) openWorktreeTool(worktree, tool string) {
+	if !d.worktreeBusy(worktree) && d.worktreeAvailable(worktree) {
+		d.focusSidebarTool(worktree, tool)
+		d.changeWorktreeSession(worktree, func(session *c.WorktreeSession) (*c.WorktreeSession, error) {
+			return core.OpenWorktreeSidebarTool(session, tool)
+		})
+	}
+}
+
+func closeWorktreeTool(session *c.WorktreeSession, tool string) (*c.WorktreeSession, error) {
+	next, err := core.CloseWorktreeSidebarTool(session, tool)
+	if err == nil && next != session && len(next.Sidebar.ItemOrder) == 0 {
+		next.Sidebar.Visible = false
+	}
+	return next, err
+}
+
+func (d *desktop) toggleWorktreeTool(tool string) {
+	session := d.presentedWorktreeSession()
+	if session == nil || d.worktreeBusy(session.WorktreeID) {
+		return
+	}
+	// Capture the action represented by the control at click time. Replaying
+	// a toggle against a newer session could reverse a pending click.
+	closing := session.Sidebar.Visible && session.Sidebar.ActiveTabID == nil && containsTool(session.Sidebar.OpenTools, tool)
+	d.changeWorktreeSession(session.WorktreeID, func(current *c.WorktreeSession) (*c.WorktreeSession, error) {
+		if closing {
+			return closeWorktreeTool(current, tool)
+		}
+		if !d.worktreeAvailable(current.WorktreeID) {
+			return current, nil
+		}
+		if current.Sidebar.Visible && current.Sidebar.ActiveTabID == nil && current.Sidebar.ActiveTool != nil && *current.Sidebar.ActiveTool == tool {
+			return current, nil
+		}
+		return core.OpenWorktreeSidebarTool(current, tool)
+	})
+	if !closing {
+		d.focusSidebarTool(session.WorktreeID, tool)
+	}
+}
+
+func (d *desktop) setWorktreeSidebarVisibility(worktree string, visible bool) {
+	if d.worktreeBusy(worktree) {
+		return
+	}
+	d.changeWorktreeSession(worktree, func(current *c.WorktreeSession) (*c.WorktreeSession, error) {
+		if current.Sidebar.Visible == visible {
+			return current, nil
+		}
+		next := *current
+		next.Sidebar.Visible = visible
+		return &next, nil
+	})
+}
+
+// rebaseTabOrder preserves entries added since the drag started and
+// ignores entries removed before the order reached the persistence queue.
+func rebaseTabOrder(current, requested []string) []string {
+	order := slices.Clone(current)
+	existing := make(map[string]bool, len(current))
+	for _, id := range current {
+		existing[id] = true
+	}
+	reordered := make([]string, 0, len(requested))
+	inGesture := make(map[string]bool, len(requested))
+	for _, id := range requested {
+		if existing[id] && !inGesture[id] {
+			reordered = append(reordered, id)
+			inGesture[id] = true
+		}
+	}
+	index := 0
+	for i, id := range order {
+		if inGesture[id] {
+			order[i] = reordered[index]
+			index++
+		}
+	}
+	return order
+}
+func containsTool(items []string, s string) bool {
+	for _, i := range items {
+		if i == s {
+			return true
+		}
+	}
+	return false
+}
+
+// layoutRightSidebar resolves the shown width on the row that hosts the
+// Sidebar, and the file tree view it presents while open or closing.
+func (d *desktop) layoutRightSidebar(row n.Element, widths app.ShellWidths) rightSidebarFrame {
+	f := rightSidebarFrame{open: d.rightSidebarVisible()}
+	switch {
+	case d.data == nil || d.data.Session == nil:
+		f.shown = row.Jump("tools-width", 0)
+	case f.open && d.rightSidebar.resizing:
+		f.shown = row.Jump("tools-width", widths.Tools)
+	default:
+		f.shown = row.AnimateTo("tools-width", widths.Tools, n.Animation{Duration: 200 * time.Millisecond, Ease: n.Linear})
+	}
+	if f.open {
+		f.view = d.explorerView()
+		d.rightSidebar.panelWidth = widths.Tools
+	} else {
+		d.rightSidebar.resizing = false
+		if f.shown > 0 && d.data.Session != nil && d.explorer.activeWorktree == d.data.Session.WorktreeID {
+			f.view = d.explorer.views[d.explorer.activeWorktree]
+		}
+	}
+	return f
+}
+
+func (d *desktop) renderRightSidebar(ctx *n.Context, widths app.ShellWidths, f rightSidebarFrame) {
+	if f.open {
+		d.resizeRightSidebar(ctx, widths, f.shown)
+	}
+	shown, v := f.shown, f.view
+	// Clip the expanded contents during close so the tree does not reflow
+	// to zero or receive focus while leaving the screen.
+	n.Box(ctx).Key("worktree-tools-clip").Width(shown).MinWidth(0).MaxWidth(shown).FillHeight().Shrink(0).Clip().
+		Disabled(!f.open).DimDisabled(false).AccessHidden(!f.open).Children(func() {
+		if v == nil {
+			return
+		}
+		// Preserve the inset while painting the divider below the shared rail.
+		const dividerWidth = 1
+		edge := d.theme.Tokens.Color("edge")
+		tools := n.Box(ctx).Width(d.rightSidebar.panelWidth).MinWidth(0).FillHeight().Shrink(0).
+			BorderWidth(0, 0, 0, dividerWidth).BorderColor(n.Transparent).
+			Background(d.theme.Tokens.Color("sunken")).
+			DrawOver(func(p *n.Painter, bounds n.Rect) {
+				if bounds.H > u.MorphingTabsHeaderHeight {
+					p.Fill(n.Rect{X: bounds.X, Y: bounds.Y + u.MorphingTabsHeaderHeight, W: dividerWidth, H: bounds.H - u.MorphingTabsHeaderHeight}, edge, 0)
+				}
+			})
+		tools.Children(func() { d.rightSidebarTools(ctx, v) })
+	})
+}
+
+func (d *desktop) rightSidebarTools(ctx *n.Context, v *explorerView) {
+	if d.rightSidebar.tools == nil {
+		d.rightSidebar.tools = &u.MorphingTabsView{}
+	}
+	worktree := d.data.Session.WorktreeID
+	sidebar := d.presentedWorktreeSession().Sidebar
+	active := sidebar.ActiveTabID
+	if active == nil {
+		active = sidebar.ActiveTool
+	}
+	resources := make(map[string]c.WorktreeTab, len(sidebar.TabIDs))
+	for _, tab := range d.data.Session.Tabs {
+		if id := tab.TabIdentity().ID; containsTool(sidebar.TabIDs, id) {
+			resources[id] = tab
+		}
+	}
+	var items []u.MorphingTabsItem
+	for _, id := range sidebar.ItemOrder {
+		switch id {
+		case "file-explorer":
+			items = append(items, u.MorphingTabsItem{MorphingTab: u.MorphingTab{ID: id, Label: d.tr.WorktreeFiles(), Title: d.tr.WorktreeFiles()}, Icon: func(ctx *n.Context) { n.Icon(ctx, icons.Get("Files01Icon", false)).Size(16, 16) }})
+		case "source-control":
+			items = append(items, u.MorphingTabsItem{MorphingTab: u.MorphingTab{ID: id, Label: d.tr.WorktreeSourceControl(), Title: d.tr.WorktreeSourceControl()}, Icon: func(ctx *n.Context) { n.Icon(ctx, icons.Get("GitMergeIcon", false)).Size(16, 16) }})
+		default:
+			if tab := resources[id]; tab != nil {
+				item := d.worktreeResourceTab(d.data.Session.WorktreeID, tab)
+				// The view's own agent Terminal closes from its Sidebar row.
+				item.Unclosable = item.Unclosable || id == worktreeOwningChatTab(d.presentedWorktreeSession())
+				items = append(items, item)
+			}
+		}
+	}
+	renderActiveTool := func(ctx *n.Context) {
+		if sidebar.ActiveTabID != nil || sidebar.ActiveTool == nil {
+			return
+		}
+		switch *sidebar.ActiveTool {
+		case "file-explorer":
+			d.renderFileExplorer(ctx.Key("file-explorer"), v)
+		case "source-control":
+			d.sourcePanel(ctx.Key("source-control"), v.worktree)
+		}
+	}
+	d.theme.MorphingTabs(ctx, d.rightSidebar.tools, u.MorphingTabsOptions{Items: items, Value: active, AriaLabel: d.tr.WorktreeTools(), PanelOverlay: renderActiveTool, Callbacks: u.MorphingTabsCallbacks{OnValueChange: func(id string) {
+		if resources[id] != nil {
+			d.activateChatTab(id)
+			return
+		}
+		d.openWorktreeTool(worktree, id)
+	}, OnOrderChange: func(ids []string, _ string) {
+		if !d.worktreeBusy(worktree) {
+			requested := slices.Clone(ids)
+			d.changeWorktreeSession(worktree, func(current *c.WorktreeSession) (*c.WorktreeSession, error) {
+				return core.ReorderWorktreeSidebarTabs(current, rebaseTabOrder(current.Sidebar.ItemOrder, requested))
+			})
+		}
+	}, OnClose: func(id string) {
+		if resources[id] != nil {
+			d.closeChatTab(id)
+			return
+		}
+		if !d.worktreeBusy(worktree) {
+			d.changeWorktreeSession(worktree, func(current *c.WorktreeSession) (*c.WorktreeSession, error) {
+				return closeWorktreeTool(current, id)
+			})
+		}
+	}}, StyleRoot: func(e n.Element) { e.Radius(0) }})
+}
+
+func (d *desktop) resizeRightSidebar(ctx *n.Context, widths app.ShellWidths, shown float32) {
+	// Keep the hit target inside the tools pane so the adjacent scrollbar can be dragged.
+	const handleWidth = 8
+	handle := n.Box(ctx).Key("worktree-tools-resize").Absolute().Right(shown-handleWidth).Top(0).Bottom(0).Width(handleWidth).ZIndex(50).Role(n.RoleSeparator).Label(d.tr.WorktreeResizeTools()).Orientation(n.Vertical).Range(240, float64(widths.MaxTools), float64(widths.Tools)).Focusable().Cursor(n.CursorResizeColumn)
+	if dx, _, down := handle.Dragged(); down {
+		if !d.rightSidebar.resizing {
+			d.rightSidebar.width = max(240, min(shown, widths.MaxTools))
+			d.rightSidebar.resizing = true
+		}
+		d.rightSidebar.width -= dx
+		ctx.Invalidate()
+	} else if d.rightSidebar.resizing {
+		d.rightSidebar.resizing = false
+		d.setRightSidebarWidth(int(max(240, min(d.rightSidebar.width, widths.MaxTools))))
+		ctx.Invalidate()
+	}
+	// Match the left sidebar's line, one point inside the tools pane edge.
+	d.theme.ResizeHighlight(ctx, handle, handle.Hovered() || handle.FocusVisible(), d.rightSidebar.resizing).Right(shown - 2).ZIndex(50)
+	for _, key := range []n.Key{n.KeyLeft, n.KeyRight, n.KeyHome, n.KeyEnd} {
+		if handle.Shortcut(0, key) {
+			w := widths.Tools
+			switch key {
+			case n.KeyLeft:
+				w += 8
+			case n.KeyRight:
+				w -= 8
+			case n.KeyHome:
+				w = 240
+			case n.KeyEnd:
+				w = widths.MaxTools
+			}
+			d.setRightSidebarWidth(int(max(240, min(w, widths.MaxTools))))
+		}
+	}
+}
+func (d *desktop) setRightSidebarWidth(width int) {
+	worktree := d.data.Session.WorktreeID
+	if d.worktreeBusy(worktree) {
+		return
+	}
+	if d.rightSidebar.widthIntents == nil {
+		d.rightSidebar.widthIntents = make(map[string]*int)
+	}
+	intent := &width
+	d.rightSidebar.widthIntents[worktree] = intent
+	d.enqueueWorktreeOperation(worktree, func(ctx context.Context) (*c.WorktreeSession, error) {
+		return d.persistWorktreeChange(ctx, worktree, func(current *c.WorktreeSession) (*c.WorktreeSession, error) {
+			next := *current
+			next.Sidebar.Width = width
+			return &next, nil
+		})
+	}, func(err error) {
+		if d.rightSidebar.widthIntents[worktree] == intent {
+			delete(d.rightSidebar.widthIntents, worktree)
+		}
+		if err != nil {
+			d.reportWorktreeError(err, "worktree.errors.generic")
+		}
+	})
+}

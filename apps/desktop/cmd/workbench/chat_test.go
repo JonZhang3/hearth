@@ -930,10 +930,10 @@ func TestCloseTabClosesTheSidebarToolTheUserSelected(t *testing.T) {
 	if d.data.Session, err = core.InsertWorktreeTab(d.data.Session, file, d.data.Session.FocusedGroupID); err != nil {
 		t.Fatal(err)
 	}
-	if tool := activeSidebarTool(d.data.Session, d.focusedSidebarTool); tool != "" {
+	if tool := activeSidebarTool(d.data.Session, d.rightSidebar.focusedTool); tool != "" {
 		t.Fatalf("Close Tab targets %s instead of the file opened after it", tool)
 	}
-	if !hasClosableTarget(d.data.Session, d.focusedSidebarTool) {
+	if !hasClosableTarget(d.data.Session, d.rightSidebar.focusedTool) {
 		t.Fatal("Close Tab would hide the window over a file it can close")
 	}
 	if blank, _ := core.CreateWorktreeSession("worktree"); hasClosableTarget(blank, focusedSidebarTool{}) {

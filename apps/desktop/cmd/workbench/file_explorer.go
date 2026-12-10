@@ -33,12 +33,6 @@ type explorerState struct {
 	preferencePath string
 	visibility     map[string]app.ExplorerVisibility
 	views          map[string]*explorerView
-
-	resizing    bool
-	width       float32
-	panelWidth  float32
-	tools       *u.MorphingTabsView
-	toolbarMenu u.ContextMenuState
 }
 type explorerCopy struct{ worktree, path, kind string }
 type explorerView struct {
@@ -693,7 +687,7 @@ func (d *desktop) submitExplorerEdit(v *explorerView) {
 }
 func (d *desktop) renderFileExplorer(ctx *n.Context, v *explorerView) {
 	t, tr := d.theme, d.tr
-	if d.explorerVisible() {
+	if d.rightSidebarVisible() {
 		d.revealExplorerPath(v, "", nil)
 	}
 	d.projectExplorer(v)
