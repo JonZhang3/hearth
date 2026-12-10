@@ -79,6 +79,7 @@ type simulatorTabView struct {
 	streamWanted         float64
 	streamWantedSince    time.Time
 	streamRecheck        *time.Timer
+	hiddenLimit          *time.Timer
 	hingePreviewUntil    time.Time
 	screenMotion         simulatorPreviewMotion
 	hingeDraft           *float64
@@ -151,6 +152,9 @@ type simulatorConnection struct {
 	// lastFrame holds when the preview last delivered a frame, in Unix nanoseconds.
 	lastFrame      atomic.Int64
 	checkingDevice atomic.Bool
+	// hidden is set while the tab is out of sight: the preview stays open,
+	// and its video is read and dropped instead of decoded.
+	hidden atomic.Bool
 }
 
 func (c *simulatorConnection) scale() float64 {
@@ -736,6 +740,10 @@ func (s *simulatorTabView) disconnect() {
 		s.streamRecheck.Stop()
 		s.streamRecheck = nil
 	}
+	if s.hiddenLimit != nil {
+		s.hiddenLimit.Stop()
+		s.hiddenLimit = nil
+	}
 	s.paintScale, s.nativeLong, s.streamWanted = 0, 0, 0
 	if conn := s.connection; conn != nil {
 		conn.cancel()
@@ -882,6 +890,17 @@ func (d *desktop) connectSimulator(state *simulatorTabView) {
 				err = d.readSimulatorPreview(conn, state, result, &ready)
 			}
 			if err == nil || ctx.Err() != nil {
+				return
+			}
+			if conn.hidden.Load() {
+				// Runtime serves one preview; another simulator tab may have taken
+				// it. A hidden tab yields it and connects again once shown.
+				mygo.RunOnMain(func() {
+					if state.connection == conn {
+						state.disconnect()
+						d.window.Invalidate()
+					}
+				})
 				return
 			}
 			if ready.Load() {
@@ -1089,6 +1108,16 @@ func (d *desktop) readSimulatorPreview(conn *simulatorConnection, state *simulat
 			var source simulatorVideoSource
 			if err := json.Unmarshal(data[4:offset], &source); err != nil {
 				return err
+			}
+			if conn.hidden.Load() {
+				// Out of sight, video is not decoded. The decoders restart on the
+				// key frame requested when the tab shows again.
+				conn.lastFrame.Store(time.Now().UnixNano())
+				for id, feed := range decoders {
+					feed.decoder.Close()
+					delete(decoders, id)
+				}
+				continue
 			}
 			feed := decoders[source.Feed]
 			if source.Mount < feed.mount {

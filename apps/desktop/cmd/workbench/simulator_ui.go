@@ -45,6 +45,7 @@ func (d *desktop) simulatorContent(ctx *n.Context, tab *c.SimulatorTab) {
 	state.mounted = true
 	state.builds++
 	build := state.builds
+	d.showSimulatorPreview(state)
 	d.connectSimulator(state)
 	d.adaptSimulatorStream(state)
 	d.watchSimulatorDevices(state)
@@ -54,9 +55,9 @@ func (d *desktop) simulatorContent(ctx *n.Context, tab *c.SimulatorTab) {
 		if state.builds == build {
 			state.mounted = false
 			state.stopDeviceWatch()
-		}
-		if state.connection == connection {
-			state.disconnect()
+			if state.connection == connection {
+				d.hideSimulatorPreview(state)
+			}
 		}
 	})
 	panel.Children(func() {
@@ -75,6 +76,43 @@ func (d *desktop) simulatorContent(ctx *n.Context, tab *c.SimulatorTab) {
 			}
 		})
 	})
+}
+
+// simulatorHiddenLimit is how long a hidden tab keeps its preview open.
+const simulatorHiddenLimit = 5 * time.Minute
+
+// hideSimulatorPreview keeps a hidden tab's preview open, so the device shows
+// again at once with its last frame, input and geometry. Its video is dropped
+// until then; past simulatorHiddenLimit the preview closes.
+func (d *desktop) hideSimulatorPreview(state *simulatorTabView) {
+	conn := state.connection
+	if conn == nil || conn.hidden.Swap(true) {
+		return
+	}
+	// A touch held as the tab hid would never see its release.
+	d.releaseSimulatorTouch(state)
+	state.hiddenLimit = time.AfterFunc(simulatorHiddenLimit, func() {
+		mygo.RunOnMain(func() {
+			if state.connection == conn && conn.hidden.Load() {
+				state.disconnect()
+			}
+		})
+	})
+}
+
+func (d *desktop) showSimulatorPreview(state *simulatorTabView) {
+	conn := state.connection
+	if conn == nil || !conn.hidden.Swap(false) {
+		return
+	}
+	if state.hiddenLimit != nil {
+		state.hiddenLimit.Stop()
+		state.hiddenLimit = nil
+	}
+	select {
+	case conn.needKeyframe <- struct{}{}:
+	default:
+	}
 }
 
 func (d *desktop) simulatorEmpty(ctx *n.Context, state *simulatorTabView) {
@@ -1446,7 +1484,7 @@ func (d *desktop) releaseSimulatorView(tabID string, state *simulatorTabView) {
 }
 
 func (d *desktop) syncSimulatorClipboard(state *simulatorTabView, conn *simulatorConnection) {
-	if !state.clipboards[conn.device] || !d.window.IsVisible() || !d.window.IsFocused() {
+	if !state.clipboards[conn.device] || conn.hidden.Load() || !d.window.IsVisible() || !d.window.IsFocused() {
 		conn.clipboardSeen = false
 		return
 	}
