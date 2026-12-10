@@ -286,7 +286,7 @@ func (d *desktop) sideChatHeader(ctx *n.Context, tab *c.SideChatTab) {
 				{ID: "archive", Label: tr.NavigationArchiveChat(), Icon: "Archive02Icon", Disabled: locked},
 				{ID: "remove", Label: tr.ChatSideDeletePermanently(), Icon: "Delete02Icon", Destructive: true, Disabled: locked},
 				{},
-				{ID: "close", Label: tr.CommonClose(), Icon: "Cancel01Icon"},
+				{ID: "close", Label: tr.CommonClose(), Icon: "CancelSquareIcon"},
 			}
 		})
 		if action == "close" {

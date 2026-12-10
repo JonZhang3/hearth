@@ -705,7 +705,9 @@ func (d *desktop) sidebarChatRow(ctx *n.Context, item c.WorktreeAgentSummary, co
 	}
 	row.Children(func() {
 		canArchive := !compact && item.CanArchive != nil && *item.CanArchive
-		showArchive := canArchive && (row.Hovered() || row.FocusWithin())
+		// A Terminal agent offers Close where a Chat offers Archive.
+		canClose := !compact && !canArchive && item.Kind == "terminal" && item.TabID != nil
+		showArchive := (canArchive || canClose) && (row.Hovered() || row.FocusWithin())
 		origin, label := "", item.Title
 		if !compact {
 			origin = d.sidebarChatOrigin(item.WorktreeID)
@@ -743,27 +745,38 @@ func (d *desktop) sidebarChatRow(ctx *n.Context, item c.WorktreeAgentSummary, co
 			d.sidebarChatTitle(ctx, title, item.Title, t.Tokens.Color(foreground), hovered && layer.interactive())
 		}
 		layer.capture(item, icon, button, selected)
-		archive := false
-		if canArchive {
-			archiveButton := t.Button(ctx, u.ButtonOptions{Label: d.tr.NavigationArchiveChat(), Variant: u.ButtonGhost, Size: "icon", Disabled: d.sidebarAgentActionPending(item), Children: func() {
-				n.Icon(ctx, icons.Get("Archive02Icon", false)).Size(14, 14)
+		archive, closeTerminal := false, false
+		if canArchive || canClose {
+			label, glyph := d.tr.NavigationArchiveChat(), "Archive02Icon"
+			if canClose {
+				label, glyph = d.tr.CommonClose(), "CancelSquareIcon"
+			}
+			quickButton := t.Button(ctx, u.ButtonOptions{Label: label, Variant: u.ButtonGhost, Size: "icon", Disabled: d.sidebarAgentActionPending(item), Children: func() {
+				n.Icon(ctx, icons.Get(glyph, false)).Size(14, 14)
 			}}).Absolute().Right(4).Top(2).Size(24, 24)
-			visible := showArchive || archiveButton.FocusVisible()
+			visible := showArchive || quickButton.FocusVisible()
 			target := float32(0)
 			if visible {
 				target = 1
 			}
-			archiveButton.Opacity(archiveButton.AnimateTo("chat-archive", target, t.Tokens.Animation("motion-base", "easing-standard"))).
+			quickButton.Opacity(quickButton.AnimateTo("chat-archive", target, t.Tokens.Animation("motion-base", "easing-standard"))).
 				HitTest(func(float32, float32, n.Rect) bool { return visible })
 			if layer.interactive() {
-				t.Tooltip(ctx, archiveButton, d.tr.NavigationArchiveChat())
+				t.Tooltip(ctx, quickButton, label)
 			}
-			archive = archiveButton.Clicked()
+			if canClose {
+				closeTerminal = quickButton.Clicked()
+			} else {
+				archive = quickButton.Clicked()
+			}
 		}
 		if !layer.interactive() {
 			return
 		}
 		d.sidebarChatMenu(ctx, button, item, row.Bounds(), archive)
+		if closeTerminal && !d.sidebarAgentActionPending(item) {
+			d.applyChatMenuAction(ctx, item, "close", nil)
+		}
 		card := n.Local(row, "chat-details", func() u.HoverCardState { return u.HoverCardState{} })
 		d.sidebarChatDetails(ctx, card, row, item)
 		if row.FocusWithin() {

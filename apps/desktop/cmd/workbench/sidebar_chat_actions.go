@@ -61,7 +61,7 @@ func (d *desktop) chatRowMenu(ctx *n.Context, anchor n.Element, item c.WorktreeA
 			actions = append(actions, u.ContextMenuAction{})
 		}
 		if showClose {
-			actions = append(actions, u.ContextMenuAction{ID: "close", Label: tr.CommonClose(), Icon: "Cancel01Icon", Disabled: busy || item.TabID == nil})
+			actions = append(actions, u.ContextMenuAction{ID: "close", Label: tr.CommonClose(), Icon: "CancelSquareIcon", Disabled: busy || item.TabID == nil})
 		}
 		return actions
 	})
@@ -93,7 +93,11 @@ func (d *desktop) sidebarAgentActionPending(item c.WorktreeAgentSummary) bool {
 		return true
 	}
 	if item.TabID != nil {
-		_, closing := d.closingChats[worktreeTabTarget{item.WorktreeID, *item.TabID}]
+		target := worktreeTabTarget{item.WorktreeID, *item.TabID}
+		if item.Kind == "terminal" {
+			return d.closingTerminals[target] || d.terminatingTerminals[target] || d.terminalClose.awaiting(target)
+		}
+		_, closing := d.closingChats[target]
 		return closing || d.chatCloseConfirmationPending(*item.TabID)
 	}
 	return false
