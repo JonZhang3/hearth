@@ -796,7 +796,15 @@ func (d *desktop) main(ctx *n.Context, widths app.ShellWidths) {
 	watch := d.explorerWatchTarget(sidebar.view)
 	d.activateExplorerView(watch)
 	row.Children(func() {
-		n.Box(ctx).Key("worktree-main").Grow(1).MinWidth(0).FillHeight().Children(func() { d.worktreeContent(ctx) })
+		content := n.Box(ctx).Key("worktree-main").Grow(1).MinWidth(0).FillHeight()
+		if sidebar.expanded {
+			// The expanded Sidebar covers the Worktree, which stays mounted.
+			content.Clip().Disabled(true).DimDisabled(false).AccessHidden(true)
+		}
+		if sidebar.fill {
+			content.Grow(0)
+		}
+		content.Children(func() { d.worktreeContent(ctx) })
 		d.renderRightSidebar(ctx, widths, sidebar)
 	})
 	d.syncExplorerWatch(watch)

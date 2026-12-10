@@ -34,13 +34,45 @@ type rightSidebarState struct {
 	switched  bool
 	// dragView is the view whose edge the current pointer drag started on.
 	dragView string
+	// toggleFocus asks the visibility toggle, activated from the keyboard,
+	// to take focus in its new place.
+	toggleFocus *sidebarToggleFocus
+	// expanded marks the views whose shown Sidebar fills the main area. The
+	// saved width stays as it was, so restoring returns to it.
+	expanded map[string]bool
+	// filling marks that the presented Sidebar reached the expanded width,
+	// from which it follows the row in layout rather than by animation.
+	// fills and canExpand are the last build's expansion and whether the
+	// row is wider than the saved width.
+	filling, fills, canExpand bool
+}
+
+// sidebarToggleFocus expires so that a change the Worktree refused or
+// failed to persist does not move focus later.
+type sidebarToggleFocus struct {
+	view    string
+	visible bool
+	at      time.Time
 }
 
 // rightSidebarFrame is one build's Sidebar geometry and the file tree it shows.
 type rightSidebarFrame struct {
-	open  bool
-	shown float32
-	view  *explorerView
+	// expanded covers the Worktree; fill lays the Sidebar out across the row.
+	open, expanded, fill bool
+	shown                float32
+	view                 *explorerView
+}
+
+func (d *desktop) toggleRightSidebarExpanded() {
+	view := d.rightSidebar.presented
+	if d.rightSidebar.expanded == nil {
+		d.rightSidebar.expanded = make(map[string]bool)
+	}
+	if d.rightSidebar.expanded[view] {
+		delete(d.rightSidebar.expanded, view)
+	} else {
+		d.rightSidebar.expanded[view] = true
+	}
 }
 
 // syncRightSidebarView runs before the shell resolves the Sidebar width, so
@@ -54,6 +86,12 @@ func (d *desktop) syncRightSidebarView() {
 		return
 	}
 	d.rightSidebar.presented, d.rightSidebar.switched = key, true
+	d.rightSidebar.toggleFocus = nil
+	// A view whose Sidebar was hidden in the background shows it again at
+	// its saved width.
+	if session := d.presentedWorktreeSession(); session == nil || !session.Sidebar.Visible {
+		delete(d.rightSidebar.expanded, key)
+	}
 	// A drag on the previous view's edge does not resize this one.
 	d.rightSidebar.resizing = false
 	// The tool rail and panel start from the new view's selection.
@@ -163,9 +201,10 @@ func (d *desktop) toggleWorktreeTool(tool string) {
 	}
 }
 
-func (d *desktop) setWorktreeSidebarVisibility(worktree string, visible bool) {
+// setWorktreeSidebarVisibility reports whether the change was requested.
+func (d *desktop) setWorktreeSidebarVisibility(worktree string, visible bool) bool {
 	if d.worktreeBusy(worktree) {
-		return
+		return false
 	}
 	d.changeWorktreeSession(worktree, func(current *c.WorktreeSession) (*c.WorktreeSession, error) {
 		if current.Sidebar.Visible == visible {
@@ -175,6 +214,7 @@ func (d *desktop) setWorktreeSidebarVisibility(worktree string, visible bool) {
 		next.Sidebar.Visible = visible
 		return &next, nil
 	})
+	return true
 }
 
 // rebaseTabOrder preserves entries added since the drag started and
@@ -217,17 +257,40 @@ func (d *desktop) layoutRightSidebar(row n.Element, widths app.ShellWidths) righ
 	f := rightSidebarFrame{open: d.rightSidebarVisible()}
 	switched := d.rightSidebar.switched
 	d.rightSidebar.switched = false
+	target := widths.Tools
+	view := d.rightSidebar.presented
+	// The row spans the main area. The last layout's width is current
+	// except on the first build, which has none.
+	rowWidth := row.Bounds().W
+	d.rightSidebar.canExpand = f.open && rowWidth > target
+	switch {
+	case !f.open:
+		// A hidden Sidebar shows again at its saved width.
+		delete(d.rightSidebar.expanded, view)
+	case d.rightSidebar.expanded[view] && d.rightSidebar.canExpand:
+		target, f.expanded = rowWidth, true
+	case d.rightSidebar.expanded[view] && rowWidth > 0:
+		// A row no wider than the saved width leaves nothing to expand.
+		delete(d.rightSidebar.expanded, view)
+	}
 	switch {
 	case d.data == nil || d.data.Session == nil:
 		f.shown = row.Jump("tools-width", 0)
-	case switched || f.open && d.rightSidebar.resizing:
-		f.shown = row.Jump("tools-width", widths.Tools)
+	case switched || f.open && d.rightSidebar.resizing || f.expanded && d.rightSidebar.filling:
+		// Once expanded, the Sidebar follows window resizes without delay;
+		// the channel keeps its width for restoring to animate from.
+		f.shown = row.Jump("tools-width", target)
 	default:
-		f.shown = row.AnimateTo("tools-width", widths.Tools, n.Animation{Duration: 200 * time.Millisecond, Ease: n.Linear})
+		f.shown = row.AnimateTo("tools-width", target, n.Animation{Duration: 200 * time.Millisecond, Ease: n.Linear})
 	}
+	f.fill = f.expanded && f.shown >= target
+	d.rightSidebar.filling, d.rightSidebar.fills = f.fill, f.expanded
 	if f.open {
 		f.view = d.explorerView()
-		d.rightSidebar.panelWidth = widths.Tools
+		// Opening reveals the panel at its saved width. Beyond it, the panel
+		// follows the clip, so expanding keeps the header's end in view and
+		// restoring leaves no gap.
+		d.rightSidebar.panelWidth = max(widths.Tools, f.shown)
 	} else {
 		d.rightSidebar.resizing = false
 		if f.shown > 0 && d.data.Session != nil && d.explorer.activeWorktree == d.data.Session.WorktreeID {
@@ -238,21 +301,29 @@ func (d *desktop) layoutRightSidebar(row n.Element, widths app.ShellWidths) righ
 }
 
 func (d *desktop) renderRightSidebar(ctx *n.Context, widths app.ShellWidths, f rightSidebarFrame) {
-	if f.open {
+	if f.open && !f.expanded {
 		d.resizeRightSidebar(ctx, widths, f.shown)
 	}
 	shown, v := f.shown, f.view
 	// Clip the expanded contents during close so the tree does not reflow
 	// to zero or receive focus while leaving the screen.
-	n.Box(ctx).Key("worktree-tools-clip").Width(shown).MinWidth(0).MaxWidth(shown).FillHeight().Shrink(0).Clip().
-		Disabled(!f.open).DimDisabled(false).AccessHidden(!f.open).Children(func() {
+	clip := n.Box(ctx).Key("worktree-tools-clip").MinWidth(0).FillHeight().Clip().
+		Disabled(!f.open).DimDisabled(false).AccessHidden(!f.open)
+	if f.fill {
+		// Laid out across the row, so a resized window never shows it a
+		// build behind.
+		clip.Grow(1)
+	} else {
+		clip.Width(shown).MaxWidth(shown).Shrink(0)
+	}
+	clip.Children(func() {
 		if v == nil {
 			return
 		}
 		// Preserve the inset while painting the divider below the shared rail.
 		const dividerWidth = 1
 		edge := d.theme.Tokens.Color("edge")
-		tools := n.Box(ctx).Width(d.rightSidebar.panelWidth).MinWidth(0).FillHeight().Shrink(0).
+		tools := n.Box(ctx).MinWidth(0).FillHeight().Shrink(0).
 			BorderWidth(0, 0, 0, dividerWidth).BorderColor(n.Transparent).
 			Background(d.theme.Tokens.Color("sunken")).
 			DrawOver(func(p *n.Painter, bounds n.Rect) {
@@ -260,6 +331,11 @@ func (d *desktop) renderRightSidebar(ctx *n.Context, widths app.ShellWidths, f r
 					p.Fill(n.Rect{X: bounds.X, Y: bounds.Y + u.MorphingTabsHeaderHeight, W: dividerWidth, H: bounds.H - u.MorphingTabsHeaderHeight}, edge, 0)
 				}
 			})
+		if f.fill {
+			tools.FillWidth()
+		} else {
+			tools.Width(d.rightSidebar.panelWidth)
+		}
 		tools.Children(func() { d.rightSidebarTools(ctx, v) })
 	})
 }
@@ -330,7 +406,44 @@ func (d *desktop) rightSidebarTools(ctx *n.Context, v *explorerView) {
 				return closeWorktreeTool(current, id)
 			})
 		}
-	}}, StyleRoot: func(e n.Element) { e.Radius(0) }})
+	}}, EndContent: func(ctx *n.Context, _ float32) {
+		const padding, gap, buttonWidth = 8, 6, 28
+		const top = (u.MorphingTabsHeaderHeight - buttonWidth) / 2
+		tip := u.TooltipOptions{Side: n.AnchorBottom}
+		end := n.Box(ctx.Key("sidebar-end")).Size(2*buttonWidth+gap+2*padding, u.MorphingTabsHeaderHeight).Shrink(0)
+		end.Children(func() {
+			d.rightSidebarExpandToggle(ctx, tip).Absolute().Width(buttonWidth).Top(top).Right(padding + buttonWidth + gap)
+			d.rightSidebarToggle(ctx, d.presentedWorktreeSession(), tip).Absolute().Width(buttonWidth).Top(top).Right(padding)
+		})
+	}, StyleRoot: func(e n.Element) { e.Radius(0) }})
+}
+
+// rightSidebarExpandToggle lets the shown Sidebar fill the main area, and
+// returns it to its saved width.
+func (d *desktop) rightSidebarExpandToggle(ctx *n.Context, tip u.TooltipOptions) n.Element {
+	t := d.theme
+	control := ctx.Key("sidebar-expand")
+	expanded := d.rightSidebar.fills
+	label, icon := d.tr.WorktreeExpandSidebar(), "SquareArrowExpand01Icon"
+	if expanded {
+		label, icon = d.tr.WorktreeRestoreSidebar(), "SquareArrowShrink02Icon"
+	}
+	disabled := !expanded && !d.rightSidebar.canExpand
+	button := t.Button(control, u.ButtonOptions{
+		Label: label, Variant: u.ButtonGhost, Size: "icon-sm", Disabled: disabled,
+		Children: func() { n.Icon(control, icons.Get(icon, false)).Size(16, 16).AccessHidden(true) },
+	}).Radius(u.RadiusLG)
+	if !disabled && (button.Hovered() || button.FocusVisible()) {
+		button.Background(t.Tokens.Color("background"))
+	} else {
+		button.TextColor(t.Tokens.Color("muted-foreground"))
+	}
+	if t.TooltipWithOptions(control, button, label, tip).Clicked() && !disabled {
+		d.toggleRightSidebarExpanded()
+		// The covered Worktree must not keep typing focus.
+		button.Focus()
+	}
+	return button
 }
 
 func (d *desktop) resizeRightSidebar(ctx *n.Context, widths app.ShellWidths, shown float32) {

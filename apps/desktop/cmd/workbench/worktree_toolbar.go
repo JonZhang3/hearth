@@ -3,6 +3,7 @@ package main
 import (
 	"runtime"
 	"slices"
+	"time"
 
 	"github.com/JonZhang3/hearth/apps/desktop/internal/icons"
 	u "github.com/JonZhang3/hearth/apps/desktop/internal/ui"
@@ -91,12 +92,17 @@ func (d *desktop) worktreeToolbar(ctx *n.Context, budget float32, session *c.Wor
 	const padding, gap, buttonWidth, height = 8, 6, 28, 36
 	const stride = buttonWidth + gap
 	widthFor := func(slots int) int { return 2*padding + slots*stride - gap }
-	// The right Sidebar toggle always has a slot, alongside More if needed.
-	visible, slots := len(actions), len(actions)+1
+	// The right Sidebar toggle has the last slot while the Sidebar is hidden;
+	// an open Sidebar shows it at the end of its own header.
+	toggleSlots := 0
+	if !sidebar.Visible {
+		toggleSlots = 1
+	}
+	visible, slots := len(actions), len(actions)+toggleSlots
 	hasMore := float32(widthFor(slots)) > budget
 	if hasMore {
-		visible = max(0, min(len(actions)-1, int((budget-float32(widthFor(2)))/stride)))
-		slots = visible + 2
+		visible = max(0, min(len(actions)-1, int((budget-float32(widthFor(1+toggleSlots)))/stride)))
+		slots = visible + 1 + toggleSlots
 	}
 
 	menu := &d.worktreeToolbarMenu
@@ -154,7 +160,7 @@ func (d *desktop) worktreeToolbar(ctx *n.Context, budget float32, session *c.Wor
 				Children: func() { n.Icon(control, icons.Get(action.Icon, false)).Size(16, 16).AccessHidden(true) },
 			})
 			shown := i < visible
-			slot := 1
+			slot := toggleSlots
 			if shown {
 				slot = slots - i - 1
 			}
@@ -206,7 +212,7 @@ func (d *desktop) worktreeToolbar(ctx *n.Context, budget float32, session *c.Wor
 			Label: label, Variant: u.ButtonGhost, Size: "icon-sm", Popup: n.PopupMenu, Expanded: menu.Open,
 			Children: func() { n.Icon(control, icons.Get("MoreHorizontalIcon", false)).Size(16, 16).AccessHidden(true) },
 		}).Radius(u.RadiusLG)
-		position(more, 1, hasMore)
+		position(more, toggleSlots, hasMore)
 		if hasMore {
 			if focus == "more" {
 				more.Focus()
@@ -232,24 +238,49 @@ func (d *desktop) worktreeToolbar(ctx *n.Context, budget float32, session *c.Wor
 			}
 		}
 
-		toggleContext := ctx.Key("sidebar-visibility")
-		toggleLabel, icon := tr.WorktreeShowTools(), "PanelRightOpenIcon"
-		if sidebar.Visible {
-			toggleLabel, icon = tr.WorktreeHideTools(), "PanelRightCloseIcon"
-		}
-		disabled := len(sidebar.OpenTools) == 0 && len(sidebar.TabIDs) == 0
-		toggle := t.Button(toggleContext, u.ButtonOptions{
-			Label: toggleLabel, Variant: u.ButtonGhost, Size: "icon-sm", Disabled: disabled,
-			Children: func() { n.Icon(toggleContext, icons.Get(icon, false)).Size(16, 16).AccessHidden(true) },
-		}).Radius(u.RadiusLG).Expanded(sidebar.Visible)
-		toggle.Absolute().Width(buttonWidth).Top((height - buttonWidth) / 2).Right(padding)
-		if !disabled && (toggle.Hovered() || toggle.FocusVisible()) {
-			toggle.Background(t.Tokens.Color("background"))
-		} else {
-			toggle.TextColor(t.Tokens.Color("muted-foreground"))
-		}
-		if t.TooltipWithOptions(toggleContext, toggle, toggleLabel, tip).Clicked() {
-			d.setWorktreeSidebarVisibility(session.WorktreeID, !sidebar.Visible)
+		if !sidebar.Visible {
+			toggle := d.rightSidebarToggle(ctx, session, tip)
+			toggle.Absolute().Width(buttonWidth).Top((height - buttonWidth) / 2).Right(padding)
 		}
 	})
+}
+
+// rightSidebarToggle shows and hides the presented view's right Sidebar. It
+// sits at the end of the Worktree toolbar while the Sidebar is hidden and at
+// the end of the Sidebar header while it is shown.
+func (d *desktop) rightSidebarToggle(ctx *n.Context, session *c.WorktreeSession, tip u.TooltipOptions) n.Element {
+	sidebar, t := session.Sidebar, d.theme
+	control := ctx.Key("sidebar-visibility")
+	label, icon := d.tr.WorktreeShowSidebar(), "PanelRightOpenIcon"
+	if sidebar.Visible {
+		label, icon = d.tr.WorktreeHideSidebar(), "PanelRightCloseIcon"
+	}
+	// A shown Sidebar can always be hidden.
+	disabled := !sidebar.Visible && len(sidebar.OpenTools) == 0 && len(sidebar.TabIDs) == 0
+	toggle := t.Button(control, u.ButtonOptions{
+		Label: label, Variant: u.ButtonGhost, Size: "icon-sm", Disabled: disabled,
+		Children: func() { n.Icon(control, icons.Get(icon, false)).Size(16, 16).AccessHidden(true) },
+	}).Radius(u.RadiusLG).Expanded(sidebar.Visible)
+	// Keyboard focus follows the toggle to its other place.
+	if focus := d.rightSidebar.toggleFocus; focus != nil {
+		if ctx.Now().Sub(focus.at) > 2*time.Second {
+			d.rightSidebar.toggleFocus = nil
+		} else if focus.view == session.ViewIdentity() && focus.visible == sidebar.Visible {
+			d.rightSidebar.toggleFocus = nil
+			toggle.Focus()
+		}
+	}
+	if !disabled && (toggle.Hovered() || toggle.FocusVisible()) {
+		toggle.Background(t.Tokens.Color("background"))
+	} else {
+		toggle.TextColor(t.Tokens.Color("muted-foreground"))
+	}
+	if t.TooltipWithOptions(control, toggle, label, tip).Clicked() {
+		d.rightSidebar.toggleFocus = nil
+		keyboard := toggle.FocusVisible()
+		if d.setWorktreeSidebarVisibility(session.WorktreeID, !sidebar.Visible) && keyboard {
+			d.rightSidebar.toggleFocus = &sidebarToggleFocus{view: session.ViewIdentity(), visible: !sidebar.Visible, at: ctx.Now()}
+		}
+	}
+	return toggle
 }

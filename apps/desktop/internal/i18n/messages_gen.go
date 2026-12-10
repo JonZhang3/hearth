@@ -7586,14 +7586,17 @@ func (t Translator) WorktreeEmptyDescription() string {
 func (t Translator) WorktreeEmptyTitle() string {
 	return catalog.Format(t.Locale, "worktree.emptyTitle", map[string]any{})
 }
+func (t Translator) WorktreeExpandSidebar() string {
+	return catalog.Format(t.Locale, "worktree.expandSidebar", map[string]any{})
+}
 func (t Translator) WorktreeFileEditing() string {
 	return catalog.Format(t.Locale, "worktree.fileEditing", map[string]any{})
 }
 func (t Translator) WorktreeFiles() string {
 	return catalog.Format(t.Locale, "worktree.files", map[string]any{})
 }
-func (t Translator) WorktreeHideTools() string {
-	return catalog.Format(t.Locale, "worktree.hideTools", map[string]any{})
+func (t Translator) WorktreeHideSidebar() string {
+	return catalog.Format(t.Locale, "worktree.hideSidebar", map[string]any{})
 }
 func (t Translator) WorktreeLoadingDescription() string {
 	return catalog.Format(t.Locale, "worktree.loadingDescription", map[string]any{})
@@ -7628,11 +7631,14 @@ func (t Translator) WorktreePlaceholderDescription(resource string) string {
 func (t Translator) WorktreeResizeTools() string {
 	return catalog.Format(t.Locale, "worktree.resizeTools", map[string]any{})
 }
+func (t Translator) WorktreeRestoreSidebar() string {
+	return catalog.Format(t.Locale, "worktree.restoreSidebar", map[string]any{})
+}
 func (t Translator) WorktreeSave() string {
 	return catalog.Format(t.Locale, "worktree.save", map[string]any{})
 }
-func (t Translator) WorktreeShowTools() string {
-	return catalog.Format(t.Locale, "worktree.showTools", map[string]any{})
+func (t Translator) WorktreeShowSidebar() string {
+	return catalog.Format(t.Locale, "worktree.showSidebar", map[string]any{})
 }
 func (t Translator) WorktreeSourceControl() string {
 	return catalog.Format(t.Locale, "worktree.sourceControl", map[string]any{})
