@@ -29,6 +29,11 @@ func (a *terminalActivity) consume(kind string, data map[string]any, replayed bo
 		return false
 	}
 	status := hookActivity(kind, event, props)
+	// Claude sends no Stop when the user interrupts a turn; its idle prompt
+	// settles that turn but must not erase a finished or failed result.
+	if event == "notification" && status == "idle" && a.kind == kind && id == a.session && (a.parent == "done" || a.parent == "failed") {
+		return false
+	}
 	// Historical work is not proof that the restored PTY is busy.
 	if replayed && status == "working" {
 		status = "unknown"
@@ -78,7 +83,7 @@ func (a *terminalActivity) consume(kind string, data map[string]any, replayed bo
 	a.liveParent = !replayed
 	a.parent = status
 	a.ended = event == "sessionend" || event == "sessionshutdown" || event == "sessiondeleted"
-	if a.ended || event == "userpromptsubmit" || event == "beforeagentstart" {
+	if a.ended || event == "userpromptsubmit" || event == "beforeagentstart" || event == "interrupt" {
 		clear(a.children)
 	}
 	return id != "" && id == a.session &&
@@ -132,7 +137,7 @@ func hookActivity(kind, event string, props map[string]any) string {
 		}
 	}
 	switch event {
-	case "sessionstart", "sessioncreated", "tuisessionselect":
+	case "sessionstart", "sessioncreated", "tuisessionselect", "interrupt":
 		return "idle"
 	case "sessionend", "sessionshutdown", "sessiondeleted":
 		return "unknown"
@@ -144,6 +149,10 @@ func hookActivity(kind, event string, props map[string]any) string {
 		return "waiting-permission"
 	case "askuserquestion", "question", "questionasked":
 		return "waiting-input"
+	case "notification":
+		if hookText(props, "notification_type") == "idle_prompt" {
+			return "idle"
+		}
 	case "uipromptstart":
 		if strings.EqualFold(hookText(props, "promptKind"), "confirm") {
 			return "waiting-permission"

@@ -166,8 +166,10 @@ func reconcileHookAsset(path, marker string, data []byte, enabled bool) error {
 	return writeHookFile(path, data)
 }
 
-var nativeCodexEvents = [][2]string{{"SessionStart", "session_start"}, {"UserPromptSubmit", "user_prompt_submit"}, {"PermissionRequest", "permission_request"}, {"PreToolUse", "pre_tool_use"}, {"Stop", "stop"}}
-var nativeClaudeEvents = []string{"SessionStart", "UserPromptSubmit", "PermissionRequest", "PreToolUse", "PostToolUse", "PostToolUseFailure", "SubagentStart", "SubagentStop", "Stop", "StopFailure", "SessionEnd"}
+// Codex reports neither approved tool runs nor interrupted turns through
+// Stop, so PostToolUse and Interrupt keep the pane from looking stuck.
+var nativeCodexEvents = [][2]string{{"SessionStart", "session_start"}, {"UserPromptSubmit", "user_prompt_submit"}, {"PermissionRequest", "permission_request"}, {"PreToolUse", "pre_tool_use"}, {"PostToolUse", "post_tool_use"}, {"SubagentStart", "subagent_start"}, {"SubagentStop", "subagent_stop"}, {"Interrupt", "interrupt"}, {"Stop", "stop"}, {"SessionEnd", "session_end"}}
+var nativeClaudeEvents = []string{"SessionStart", "UserPromptSubmit", "PermissionRequest", "PreToolUse", "PostToolUse", "PostToolUseFailure", "Notification", "SubagentStart", "SubagentStop", "Stop", "StopFailure", "SessionEnd"}
 
 func (h *AgentHooks) reconcileCommandHook(target agentHookTarget, enabled bool) error {
 	configFile := "hooks.json"
@@ -189,7 +191,9 @@ func (h *AgentHooks) reconcileCommandHook(target agentHookTarget, enabled bool) 
 	}
 	filename := nativeCommandFilename(target.Kind)
 	script := filepath.Join(h.root, filename)
-	command := hookCommand(script) + hookCommandTag
+	// Earlier Hearth releases registered the same script without the tag.
+	legacyCommand := hookCommand(script)
+	command := legacyCommand + hookCommandTag
 	marker := nativeCommandMarker(filename)
 	if enabled {
 		if err := reconcileHookAsset(script, marker, []byte(nativeCommandScript(target.Kind)), true); err != nil {
@@ -223,7 +227,7 @@ func (h *AgentHooks) reconcileCommandHook(target agentHookTarget, enabled bool) 
 			remaining := make([]json.RawMessage, 0, len(commands))
 			for _, candidate := range commands {
 				var row struct{ Command string }
-				if json.Unmarshal(candidate, &row) == nil && (row.Command == command || isHookCommand(row.Command, filename) || isHookCommand(row.Command, "hearth-agent-session-"+target.Kind+".sh")) {
+				if json.Unmarshal(candidate, &row) == nil && (row.Command == command || row.Command == legacyCommand || isHookCommand(row.Command, filename) || isHookCommand(row.Command, "hearth-agent-session-"+target.Kind+".sh")) {
 					if target.Kind == "codex" && (!enabled || row.Command != command) {
 						for _, codexEvent := range nativeCodexEvents {
 							if codexEvent[0] == event {
@@ -264,6 +268,14 @@ func (h *AgentHooks) reconcileCommandHook(target agentHookTarget, enabled bool) 
 			entry, _ := json.Marshal(map[string][]json.RawMessage{"hooks": {commandHook(command)}})
 			kept = append(kept, entry)
 		}
+		if !enabled && removed && len(kept) == 0 {
+			// Leave no empty list behind where Hearth was the only hook.
+			if _, present := hooks[event]; present {
+				delete(hooks, event)
+				changed = true
+			}
+			continue
+		}
 		if !enabled && !removed {
 			continue
 		}
@@ -283,7 +295,11 @@ func (h *AgentHooks) reconcileCommandHook(target agentHookTarget, enabled bool) 
 		}
 	}
 	if changed {
-		config["hooks"], _ = json.Marshal(hooks)
+		if len(hooks) == 0 {
+			delete(config, "hooks")
+		} else {
+			config["hooks"], _ = json.Marshal(hooks)
+		}
 		next, err := json.MarshalIndent(config, "", "  ")
 		if err != nil {
 			return err
@@ -398,7 +414,9 @@ func reconcileNativeCodexTrust(path, hooksPath, command string, positions map[st
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	content := stripNativeCodexTrustBlocks(string(raw))
+	content := stripNativeCodexTrustBlocks(string(raw), hooksPath, func(label, hash string) bool {
+		return hash == nativeCodexTrustHash(label, command) || removedHashes[label][hash]
+	})
 	content = removeNativeCodexCommandTrust(content, hooksPath, removedHashes)
 	if len(positions) > 0 {
 		content = enableNativeCodexHooksFeature(content)

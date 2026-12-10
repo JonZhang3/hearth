@@ -1,16 +1,7 @@
 async function deliverNativeHook(kind, payload) {
   const token = process.env.HEARTH_AGENT_SESSION_TOKEN;
-  let endpoint = process.env.HEARTH_AGENT_SESSION_ENDPOINT;
-  const endpointFile = process.env.HEARTH_AGENT_SESSION_ENDPOINT_FILE;
-  if (!token) return;
-  if (endpointFile) {
-    try {
-      const { readFile } = await import("node:fs/promises");
-      const settings = await readFile(endpointFile, "utf8");
-      endpoint = settings.match(/^HEARTH_AGENT_SESSION_ENDPOINT=(.+)$/m)?.[1].trim() || endpoint;
-    } catch {}
-  }
-  if (!endpoint) return;
+  const endpoint = process.env.HEARTH_AGENT_SESSION_ENDPOINT;
+  if (!token || !endpoint) return;
   try {
     const response = await fetch(endpoint + "/hook/" + kind, {
       method: "POST",

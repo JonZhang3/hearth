@@ -14,39 +14,66 @@ var (
 	nativeTrustHash = regexp.MustCompile(`^\s*trusted_hash\s*=\s*"([^"]+)"\s*(?:#.*)?$`)
 )
 
-// Only contents between a paired set of markers belong to the managed block.
-// If Codex or a user removes an end marker, retain all the TOML that follows.
-func stripNativeCodexTrustBlocks(content string) string {
+// Codex rewrites config.toml and can move the end marker past unrelated
+// tables. Between the markers, remove only trust tables whose hash this
+// installation would write; stop at any other content and keep it.
+func stripNativeCodexTrustBlocks(content, hooksPath string, owned func(label, hash string) bool) string {
 	if !strings.Contains(content, hookMarker) {
 		return content
 	}
-	var result, pending strings.Builder
+	var result strings.Builder
 	var state nativeTOMLScan
 	inside := false
+	header, label := "", ""
 	for _, line := range strings.SplitAfter(content, "\n") {
 		value := strings.TrimRight(line, "\r\n")
-		if state.multiline == 0 && state.arrayDepth == 0 {
+		structural := state.multiline == 0 && state.arrayDepth == 0
+		if header != "" {
+			if match := nativeTrustHash.FindStringSubmatch(value); structural && match != nil && owned(label, match[1]) {
+				header = ""
+				continue
+			}
+			// Keep another trust decision, such as one Codex recorded itself.
+			result.WriteString(header)
+			header = ""
+			if match := nativeTrustHash.FindStringSubmatch(value); !structural || match == nil {
+				inside = false
+			}
+		} else if structural && inside {
+			if match := nativeTOMLTrust.FindStringSubmatch(value); match != nil {
+				if key := nativeTOMLKey(match[1]); strings.HasPrefix(key, hooksPath+":") {
+					header, label = line, strings.SplitN(strings.TrimPrefix(key, hooksPath+":"), ":", 2)[0]
+					continue
+				}
+			}
+			if value != "" && value != "# END "+hookMarker {
+				inside = false
+			}
+		}
+		if structural && header == "" {
 			switch value {
 			case "# BEGIN " + hookMarker:
-				result.WriteString(pending.String())
-				pending.Reset()
 				inside = true
 				continue
 			case "# END " + hookMarker:
-				pending.Reset()
 				inside = false
 				continue
 			}
 		}
-		if inside {
-			pending.WriteString(line)
-		} else {
-			result.WriteString(line)
-		}
+		result.WriteString(line)
 		state.scan(value)
 	}
-	result.WriteString(pending.String())
+	result.WriteString(header)
 	return result.String()
+}
+
+func nativeTOMLKey(quoted string) string {
+	if quoted[0] == '\'' {
+		return quoted[1 : len(quoted)-1]
+	}
+	var key string
+	_ = json.Unmarshal([]byte(quoted), &key)
+	return key
 }
 
 // Codex can rewrite managed trust entries without their original comments.

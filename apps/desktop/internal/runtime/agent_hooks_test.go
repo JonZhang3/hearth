@@ -88,6 +88,13 @@ func TestAgentHooksPreserveOwnershipWhenDisabled(t *testing.T) {
 	if _, got, _ := hooks.status(b); got != "" {
 		t.Fatalf("activity leaked into another pane: %q", got)
 	}
+	// Codex sends no Stop for an interrupted turn.
+	if code := post(a, "codex", "Interrupt"); code != http.StatusNoContent {
+		t.Fatalf("interrupt rejected: %d", code)
+	}
+	if _, got, _ := hooks.status(a); got != "idle" {
+		t.Fatalf("interrupted turn still reports %q", got)
+	}
 	if err := hooks.SetEnabled(ctx, false); err != nil {
 		t.Fatal(err)
 	}
@@ -120,14 +127,17 @@ func TestAgentHooksReplaceDuplicateInstallationEntries(t *testing.T) {
 			}
 			path := filepath.Join(target.Directory, configName)
 			previousCommand := hookCommand(filepath.Join(root, "previous-install", "hearth-agent-session-"+kind+".sh"))
-			raw := fmt.Appendf(nil, `{"hooks":{"Stop":[{"matcher":"user-matcher","hooks":[{"type":"command","command":"user-owned"},{"type":"command","command":%q},{"type":"command","command":%q}]},{"hooks":[{"type":"command","command":%q}]}]}}`, previousCommand, priorCommand("older"), priorCommand("older's second copy"))
+			// An earlier release of this installation registered the same script untagged.
+			legacyCommand := hookCommand(filepath.Join(root, "dev", "agent-hooks", filename))
+			raw := fmt.Appendf(nil, `{"hooks":{"Stop":[{"matcher":"user-matcher","hooks":[{"type":"command","command":"user-owned"},{"type":"command","command":%q},{"type":"command","command":%q}]},{"hooks":[{"type":"command","command":%q}]},{"hooks":[{"type":"command","command":%q}]}]}}`, previousCommand, priorCommand("older"), priorCommand("older's second copy"), legacyCommand)
 			if err := writeHookFile(path, raw); err != nil {
 				t.Fatal(err)
 			}
 			trustPath := filepath.Join(target.Directory, "config.toml")
 			removedHash := nativeCodexTrustHash("stop", priorCommand("older"))
+			legacyHash := nativeCodexTrustHash("stop", legacyCommand)
 			if kind == "codex" {
-				trust := fmt.Sprintf("[hooks.state.%q]\ntrusted_hash = %q\n\n[hooks.state.%q]\ntrusted_hash = \"sha256:user\"\n", path+":stop:1:0", removedHash, path+":stop:0:0")
+				trust := fmt.Sprintf("[hooks.state.%q]\ntrusted_hash = %q\n\n[hooks.state.%q]\ntrusted_hash = \"sha256:user\"\n\n[hooks.state.%q]\ntrusted_hash = %q\n", path+":stop:1:0", removedHash, path+":stop:0:0", path+":stop:2:0", legacyHash)
 				if err := writeHookFile(trustPath, []byte(trust)); err != nil {
 					t.Fatal(err)
 				}
@@ -186,7 +196,7 @@ func TestAgentHooksReplaceDuplicateInstallationEntries(t *testing.T) {
 			}
 			if kind == "codex" {
 				trust, err := os.ReadFile(trustPath)
-				if err != nil || strings.Contains(string(trust), removedHash) || !strings.Contains(string(trust), "sha256:user") || !strings.Contains(string(trust), nativeCodexTrustHash("stop", newCommand)) {
+				if err != nil || strings.Contains(string(trust), removedHash) || strings.Contains(string(trust), legacyHash) || !strings.Contains(string(trust), "sha256:user") || !strings.Contains(string(trust), nativeCodexTrustHash("stop", newCommand)) {
 					t.Fatalf("Codex trust did not migrate with the owned command: %v", err)
 				}
 			}
@@ -417,5 +427,63 @@ func TestHookReplayRetainsOwnerWithoutAuthorizingInput(t *testing.T) {
 	h.replay(token)
 	if kind, _, _ := h.status(token); kind != "" {
 		t.Fatal("disabled activity returned after reenable")
+	}
+}
+
+// Claude sends no Stop for an interrupted turn. Its idle prompt must settle
+// that turn without erasing a finished result the user has not seen.
+func TestClaudeIdlePromptSettlesInterruptedTurnOnly(t *testing.T) {
+	t.Parallel()
+	idle := map[string]any{"hook_event_name": "Notification", "notification_type": "idle_prompt", "session_id": "s"}
+	var a terminalActivity
+	a.consume("claude", map[string]any{"hook_event_name": "UserPromptSubmit", "session_id": "s", "prompt": "build"}, false)
+	a.consume("claude", map[string]any{"hook_event_name": "PreToolUse", "session_id": "s", "tool_name": "Bash"}, false)
+	a.consume("claude", idle, false)
+	if got := a.status(); got != "idle" {
+		t.Fatalf("interrupted turn reports %q", got)
+	}
+	a.consume("claude", map[string]any{"hook_event_name": "UserPromptSubmit", "session_id": "s", "prompt": "again"}, false)
+	a.consume("claude", map[string]any{"hook_event_name": "Stop", "session_id": "s"}, false)
+	a.consume("claude", idle, false)
+	if got := a.status(); got != "done" {
+		t.Fatalf("idle prompt replaced a finished turn with %q", got)
+	}
+}
+
+// Codex rewrites config.toml when the user trusts a hook and can move the
+// end marker past unrelated tables. Reconciling must keep those settings and
+// the trust decisions Codex recorded itself.
+func TestAgentHooksKeepCodexSettingsAfterTheMarkerMoves(t *testing.T) {
+	t.Parallel()
+	target := t.TempDir()
+	config := filepath.Join(target, "config.toml")
+	hooks := filepath.Join(target, "hooks.json")
+	command := "/bin/sh 'hook.sh'" + hookCommandTag
+	header := func(label string, index int) string {
+		return fmt.Sprintf("[hooks.state.%q]\n", fmt.Sprintf("%s:%s:%d:0", hooks, label, index))
+	}
+	codexTrust := header("interrupt", 1) + "trusted_hash = \"sha256:recorded-by-codex\"\n"
+	userSettings := "[notice]\nhide_rate_limit_model_nudge = true\n\n[projects.\"/work\"]\ntrust_level = \"trusted\"\n"
+	raw := "# BEGIN " + hookMarker + "\n" +
+		header("stop", 0) + fmt.Sprintf("trusted_hash = %q\n", nativeCodexTrustHash("stop", command)) +
+		codexTrust + userSettings + "# END " + hookMarker + "\n"
+	if err := os.WriteFile(config, []byte(raw), 0600); err != nil {
+		t.Fatal(err)
+	}
+	positions := map[string]int{"Stop": 0, "Interrupt": 1}
+	for range 2 {
+		if err := reconcileNativeCodexTrust(config, hooks, command, positions, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := os.ReadFile(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(got), userSettings) || strings.Count(string(got), codexTrust) != 1 {
+		t.Fatalf("reconciling removed Codex settings or trust:\n%s", got)
+	}
+	if strings.Count(string(got), header("stop", 0)) != 1 || strings.Count(string(got), header("interrupt", 1)) != 1 {
+		t.Fatalf("reconciling declared a trust table twice:\n%s", got)
 	}
 }
