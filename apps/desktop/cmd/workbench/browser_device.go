@@ -462,7 +462,15 @@ func (d *desktop) browserDeviceArea(ctx *n.Context, page *browserPage, viewport 
 		viewport.Background(d.theme.Tokens.Color("well"))
 	}
 	x, y := (s.areaW-w)/2, (s.areaH-h)/2
-	frame := n.Box(ctx.Key("preview-frame")).Absolute().Left(x).Top(y).Size(w, h)
+	frame := n.Box(ctx.Key("preview-frame")).Absolute()
+	if metrics.Width > 0 {
+		frame.Left(x).Top(y).Size(w, h)
+	} else {
+		// The area's size is last frame's. Without an emulated device the page
+		// fills the area in this layout, so a viewport that just resized, such as
+		// when another view's Sidebar appears, never shows a stale-width frame.
+		frame.Fill()
+	}
 	frame.Children(func() {
 		content()
 		if active && page.annotation != nil {

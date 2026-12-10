@@ -26,6 +26,14 @@ type rightSidebarState struct {
 	// until Runtime acknowledges it.
 	widthIntents map[string]*int
 	focusedTool  focusedSidebarTool
+	// presented names the view the Sidebar showed in the last build, and
+	// switched marks the build that first shows another one. Only a
+	// visibility or width change within one view animates; another view's
+	// Sidebar appears as that view left it.
+	presented string
+	switched  bool
+	// dragView is the view whose edge the current pointer drag started on.
+	dragView string
 }
 
 // rightSidebarFrame is one build's Sidebar geometry and the file tree it shows.
@@ -33,6 +41,41 @@ type rightSidebarFrame struct {
 	open  bool
 	shown float32
 	view  *explorerView
+}
+
+// rightSidebarViewKey identifies the presented view. A blank view keeps its
+// identity when its new-chat page starts a Chat and its view ID becomes the
+// Chat's, so the key uses the view's browser storage scope, which Runtime
+// carries through that change.
+func rightSidebarViewKey(session *c.WorktreeSession) string {
+	if session == nil {
+		return ""
+	}
+	view := session.Browser.ProfileScopeID
+	if view == "" {
+		view = session.ViewID
+	}
+	return session.WorktreeID + "\x00" + view
+}
+
+// syncRightSidebarView runs before the shell resolves the Sidebar width, so
+// the first build of another view already lays out that view's width.
+func (d *desktop) syncRightSidebarView() {
+	var key string
+	if d.data != nil {
+		key = rightSidebarViewKey(d.data.Session)
+	}
+	if key == d.rightSidebar.presented {
+		return
+	}
+	d.rightSidebar.presented, d.rightSidebar.switched = key, true
+	// A drag on the previous view's edge does not resize this one.
+	d.rightSidebar.resizing = false
+	// The tool rail and panel start from the new view's selection.
+	if d.rightSidebar.tools != nil {
+		d.rightSidebar.tools.Unmount(nil)
+		d.rightSidebar.tools = nil
+	}
 }
 
 func (d *desktop) rightSidebarVisible() bool {
@@ -187,10 +230,12 @@ func containsTool(items []string, s string) bool {
 // Sidebar, and the file tree view it presents while open or closing.
 func (d *desktop) layoutRightSidebar(row n.Element, widths app.ShellWidths) rightSidebarFrame {
 	f := rightSidebarFrame{open: d.rightSidebarVisible()}
+	switched := d.rightSidebar.switched
+	d.rightSidebar.switched = false
 	switch {
 	case d.data == nil || d.data.Session == nil:
 		f.shown = row.Jump("tools-width", 0)
-	case f.open && d.rightSidebar.resizing:
+	case switched || f.open && d.rightSidebar.resizing:
 		f.shown = row.Jump("tools-width", widths.Tools)
 	default:
 		f.shown = row.AnimateTo("tools-width", widths.Tools, n.Animation{Duration: 200 * time.Millisecond, Ease: n.Linear})
@@ -307,14 +352,21 @@ func (d *desktop) resizeRightSidebar(ctx *n.Context, widths app.ShellWidths, sho
 	// Keep the hit target inside the tools pane so the adjacent scrollbar can be dragged.
 	const handleWidth = 8
 	handle := n.Box(ctx).Key("worktree-tools-resize").Absolute().Right(shown-handleWidth).Top(0).Bottom(0).Width(handleWidth).ZIndex(50).Role(n.RoleSeparator).Label(d.tr.WorktreeResizeTools()).Orientation(n.Vertical).Range(240, float64(widths.MaxTools), float64(widths.Tools)).Focusable().Cursor(n.CursorResizeColumn)
+	// The handle keeps its key across views, so a drag begun on another view's
+	// edge still reports as dragging here; it resizes nothing until released.
 	if dx, _, down := handle.Dragged(); down {
-		if !d.rightSidebar.resizing {
-			d.rightSidebar.width = max(240, min(shown, widths.MaxTools))
-			d.rightSidebar.resizing = true
+		if d.rightSidebar.dragView == "" {
+			d.rightSidebar.dragView = d.rightSidebar.presented
 		}
-		d.rightSidebar.width -= dx
-		ctx.Invalidate()
-	} else if d.rightSidebar.resizing {
+		if d.rightSidebar.dragView == d.rightSidebar.presented {
+			if !d.rightSidebar.resizing {
+				d.rightSidebar.width = max(240, min(shown, widths.MaxTools))
+				d.rightSidebar.resizing = true
+			}
+			d.rightSidebar.width -= dx
+			ctx.Invalidate()
+		}
+	} else if d.rightSidebar.dragView = ""; d.rightSidebar.resizing {
 		d.rightSidebar.resizing = false
 		d.setRightSidebarWidth(int(max(240, min(d.rightSidebar.width, widths.MaxTools))))
 		ctx.Invalidate()
