@@ -36,6 +36,10 @@ type WorkbenchOptions struct {
 	ToggleRequested bool
 }
 
+// WorkbenchPanelRadius rounds the inset content panel concentric with the
+// first tab of a rail that begins at its corner.
+const WorkbenchPanelRadius = RadiusMD + morphingTabInset
+
 // WorkbenchStatusHeight is the status area's height along the window's
 // bottom edge, which floating content stays above.
 const WorkbenchStatusHeight float32 = 32
@@ -109,7 +113,7 @@ func (t *Theme) Workbench(c *native.Context, state *WorkbenchState, o WorkbenchO
 				spacing.Padding(0)
 			}
 			spacing.Children(func() {
-				panel := native.Column(c).Key("worktree-content").Fill().MinWidth(0).MinHeight(0).Radius(Radius2XL).
+				panel := native.Column(c).Key("worktree-content").Fill().MinWidth(0).MinHeight(0).Radius(WorkbenchPanelRadius).
 					Background(t.Tokens.Color("background")).Clip()
 				t.Tokens.Elevate(panel, "whisper")
 				if mobile {

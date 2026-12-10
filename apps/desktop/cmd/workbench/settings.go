@@ -281,7 +281,7 @@ func (d *desktop) settingsPage(ctx *n.Context) {
 		spacing.Children(func() {
 			panel := n.Column(ctx).Fill().MinWidth(0).Background(t.Tokens.Color("background")).Clip()
 			if width >= 768 {
-				panel.Radius(u.Radius2XL)
+				panel.Radius(u.WorkbenchPanelRadius)
 				t.Tokens.Elevate(panel, "whisper")
 			}
 			panel.Children(func() {
