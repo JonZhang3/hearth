@@ -31,6 +31,10 @@ type chatWorktreeState struct {
 	unboundDefaultsRequested, unboundDefaultsLoaded bool
 	contextPicker                                   *chatContextPicker
 	agentPanes                                      map[string]*agentPane
+	// agentListFocus is the status group an Agents list scrolls to when it
+	// next opens, by parent Chat; agentBusy holds Agents with an action pending.
+	agentListFocus map[string]string
+	agentBusy      map[string]bool
 	// sideOpening holds the parents whose side chat is being forked, so a
 	// repeated request does not fork twice.
 	sideOpening                              map[string]bool
@@ -76,10 +80,16 @@ type chatView struct {
 	unbound bool
 	// context is rebuilt by each Chat build for the Composer's Project and
 	// Worktree pickers.
-	context                      chatComposerContext
-	projection                   chatTimelineProjection
-	turnChanges                  map[string]*chatTurnChangesState
-	agentsList                   n.ListState
+	context     chatComposerContext
+	projection  chatTimelineProjection
+	turnChanges map[string]*chatTurnChangesState
+	// agentListOpen holds the Agent summaries the user expanded or collapsed.
+	agentListOpen map[string]bool
+	// agentsListState scrolls this Chat's Agents list.
+	agentsListState n.ListState
+	// agentTranscript marks a child Agent's read-only transcript, which has
+	// no Chat of its own in the Runtime.
+	agentTranscript              bool
 	sessionAccess                string
 	sessionAccessPending         bool
 	afterSessionAccess           func()
@@ -1030,6 +1040,10 @@ func (d *desktop) submitChat(view *chatView, mode c.ChatSendMode) {
 	messageID := uuid.NewString()
 	view.pendingSendID = messageID
 	thread := view.snapshot.Thread
+	if agent, ok := thread.AgentTurnState(); ok && agent.Phase == c.ChatAgentTurnWaiting && mode == c.ChatSendDirect {
+		// While the Turn only waits for its Agents, a message waits in the queue.
+		mode = c.ChatSendQueue
+	}
 	commandID := uuid.NewString()
 	createdAt := time.Now().UTC().Format(time.RFC3339Nano)
 	idle := thread.Status != "running" && thread.ActiveTurnID == nil && (thread.MessageQueue == nil || len(thread.MessageQueue.Items) == 0)

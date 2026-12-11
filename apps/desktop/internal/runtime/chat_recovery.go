@@ -31,7 +31,7 @@ func (service *ChatService) RecoverStartup() error {
 				// Repair terminal turns saved by versions that delivered only at teardown.
 				if stored.CreatedBy == "agent" && stored.LatestTurn != nil && stored.LatestTurn.State != "running" {
 					service.storage.mu.Lock()
-					err = service.storage.transaction(func() error { return service.storage.enqueueAgentResultLocked(&stored, true) })
+					err = service.storage.transaction(func() error { return service.storage.enqueueAgentResultLocked(&stored) })
 					service.storage.mu.Unlock()
 					if err != nil {
 						return err
@@ -59,6 +59,9 @@ func (service *ChatService) RecoverStartup() error {
 				}
 				err = service.storage.mutateChat(stored.ID, func(thread *c.ChatThread, write *chatWrite) error {
 					write.recovering = true
+					if thread.MessageQueue != nil && dropLegacyAgentResults(thread.MessageQueue) && len(thread.MessageQueue.Items) == 0 {
+						thread.MessageQueue = nil
+					}
 					// Release abandoned reservations, including older ones that still have a pending decision.
 					if len(thread.PlanExecution) != 0 {
 						if len(thread.PendingPlanRequest) != 0 {
@@ -111,6 +114,13 @@ func (service *ChatService) RecoverStartup() error {
 							}
 						}
 						return nil
+					}
+					// The interrupted Turn reads no Agent results, including ones
+					// children recovered earlier in this pass stored for it.
+					if turn := chatOwnerTurn(thread); turn != "" {
+						if err := service.storage.settleAgentCommandsLocked(thread.ID, turn, "", "", "canceled"); err != nil {
+							return err
+						}
 					}
 					thread.Status = "interrupted"
 					thread.ActiveTurnID = nil

@@ -293,6 +293,14 @@ func (s *ChatService) manage(ctx context.Context, input c.ChatManageInput, archi
 	if err != nil {
 		return nil, err
 	}
+	if parent := result.Thread.ParentThreadID; (input.Action == "archive" || input.Action == "remove") && result.Thread.CreatedBy == "agent" && parent != nil {
+		// The parent's Turn may have waited only for this child.
+		defer func() {
+			s.mu.Lock()
+			s.continueAgentTurnLocked(*parent)
+			s.mu.Unlock()
+		}()
+	}
 	if mirror && result.Thread.ArchivedAt == nil {
 		return result, nil
 	}

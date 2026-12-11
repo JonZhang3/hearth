@@ -68,6 +68,10 @@ func chatTimelineEntries(snapshot *c.ChatThreadSnapshot) []chatTimelineEntry {
 		if title, pending := chatBrowserCompletion(m); title != "" || pending {
 			continue
 		}
+		// The Runtime hands an Agent's result back as input; the Agent's row shows it.
+		if m.Role == "user" && (m.Source == "agent-notification" || c.IsChatSystemMessage(m.Content)) {
+			continue
+		}
 		entries = append(entries, chatTimelineEntry{ordinal: m.Ordinal, message: m})
 	}
 	for i := range snapshot.Activities {
@@ -76,7 +80,7 @@ func chatTimelineEntries(snapshot *c.ChatThreadSnapshot) []chatTimelineEntry {
 		if a.EventType == "turn.failed" && recoveredTurns[(chatTimelineEntry{activity: a}).turnID()] {
 			continue
 		}
-		if a.IsTurnDiff() {
+		if a.IsTurnDiff() || chatAgentToolCall(a) {
 			continue
 		}
 		entry := chatTimelineEntry{ordinal: a.Ordinal, activity: a}

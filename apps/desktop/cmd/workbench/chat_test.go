@@ -1109,3 +1109,42 @@ func TestChatTimelineShowsFailureAsAnAccessibleIcon(t *testing.T) {
 		}
 	}
 }
+
+// A child Agent's detail must present its work as the parent's timeline does:
+// Codex reports commands under their item type and reasoning without text,
+// and neither may replace what the Agent did or push its answer out of view.
+func TestAgentDetailPresentsChildWorkLikeItsParent(t *testing.T) {
+	d := &desktop{theme: u.NewTheme(false, nil), tr: i18n.Translator{Locale: "zh-CN"}}
+	agent := c.ChatAgent{ID: "child", Kind: "provider", ParentThreadID: "parent", WorktreeID: "w", Title: "calculator_design", Status: "completed", DetailMode: "provider-timeline"}
+	command := func(id string, ordinal int, path string) c.ChatActivity {
+		return c.ChatActivity{ID: id, ThreadID: "parent", TurnID: "turn", LogicalTurnID: "turn", ToolCallID: id, Ordinal: ordinal, Kind: "tool", EventType: "agent.tool", Status: "done", Title: "commandExecution",
+			Payload: map[string]any{"type": "commandExecution", "status": "completed", "exitCode": 0, "cwd": "/repo", "command": "/bin/zsh -lc \"sed -n 1,80p " + path + "\"",
+				"commandActions": []any{map[string]any{"type": "read", "command": "sed -n 1,80p " + path, "name": filepath.Base(path), "path": "/repo/" + path}}}}
+	}
+	thinking := c.ChatMessage{ID: "thinking", ThreadID: "parent", TurnID: "turn", Ordinal: 2, Role: "assistant", Stream: "reasoning", Status: "done"}
+	answer := c.ChatMessage{ID: "answer", ThreadID: "parent", TurnID: "turn", Ordinal: 4, Role: "assistant", Stream: "assistant", Status: "done", Content: "Use the peak price first."}
+	detail := &c.ChatAgentDetail{Agent: agent, Messages: []c.ChatMessage{thinking, answer}, Activities: []c.ChatActivity{command("read-doc", 1, "docs/credit.md"), command("read-route", 3, "src/route.ts")}}
+	rows := []agentRow{
+		{id: "aread-doc", ordinal: 1, activity: &detail.Activities[0]}, {id: "mthinking", ordinal: 2, message: &detail.Messages[0]},
+		{id: "aread-route", ordinal: 3, activity: &detail.Activities[1]}, {id: "manswer", ordinal: 4, message: &detail.Messages[1]},
+	}
+	tab := &c.SubagentTab{WorktreeTabBase: c.WorktreeTabBase{ID: "agents", Kind: "subagent", Title: agent.Title}, WorktreeID: "w", ParentThreadID: "parent", AgentID: agent.ID}
+	pane := &agentPane{tab: *tab, cancel: func() {}}
+	pane.applyPage(detail, rows, false)
+	d.chat.agentPanes = map[string]*agentPane{agentPaneKey(tab): pane}
+	tester := n.NewTester(func(ctx *n.Context) {
+		d.theme.Apply(ctx)
+		d.agentContent(ctx, tab)
+	}, 700, 600)
+	pane.view.expanded = map[string]bool{"turn:turn": true}
+	tester.Frame()
+	if tester.HasText("commandExecution") {
+		t.Fatal("the Agent's commands showed their provider item type instead of what they did")
+	}
+	if !tester.HasText(d.tr.ChatResponseToolSummaryRead(2)) {
+		t.Fatalf("the Agent's commands lost their timeline summary: %q", tester.Texts())
+	}
+	if !slices.ContainsFunc(tester.Texts(), func(s string) bool { return strings.Contains(s, answer.Content) }) {
+		t.Fatal("the Agent's answer is missing from its detail")
+	}
+}

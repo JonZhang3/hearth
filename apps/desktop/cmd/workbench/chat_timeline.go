@@ -550,30 +550,7 @@ func (d *desktop) chatActivity(ctx *n.Context, view *chatView, activity c.ChatAc
 		}
 	}
 	if activity.EventType == "chat.agent.execution" || activity.EventType == "chat.agent.summary" {
-		var payload struct {
-			Agent      c.ChatAgent
-			Continued  bool
-			Executions []struct {
-				Agent     c.ChatAgent
-				Continued bool
-			}
-		}
-		raw, _ := json.Marshal(activity.Payload)
-		if json.Unmarshal(raw, &payload) == nil {
-			render := func(a c.ChatAgent, continued bool) {
-				label := a.Title
-				if continued {
-					label = tr.ChatAgentsContinued() + " · " + label
-				}
-				if a.ID != "" && t.Button(ctx, u.ButtonOptions{Label: label, Variant: u.ButtonOutline}).Clicked() {
-					d.openChatAgent(view.snapshot.Thread.WorktreeID, a)
-				}
-			}
-			render(payload.Agent, payload.Continued)
-			for _, e := range payload.Executions {
-				render(e.Agent, e.Continued)
-			}
-		}
+		d.chatAgentActivity(ctx, view, activity)
 		return
 	}
 	if activity.EventType == c.ChatModelChanged {

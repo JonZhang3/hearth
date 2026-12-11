@@ -40,16 +40,16 @@ func NormalizeWorktreeSession(data []byte) (*c.WorktreeSession, error) {
 	// the user was viewing, including when focus was in the main pane.
 	keep := map[string]string{}
 	for _, item := range s.Tabs {
-		if tab, ok := item.(*c.SideChatTab); ok {
-			id := keep[tab.ParentThreadID]
-			if id == "" || tab.ID == stringValue(s.ActiveTabID) || (id != stringValue(s.ActiveTabID) && tab.ID == stringValue(s.Sidebar.ActiveTabID)) {
-				keep[tab.ParentThreadID] = tab.ID
+		if owner := childTabOwner(item); owner != "" {
+			id, tab := keep[owner], item.TabIdentity().ID
+			if id == "" || tab == stringValue(s.ActiveTabID) || (id != stringValue(s.ActiveTabID) && tab == stringValue(s.Sidebar.ActiveTabID)) {
+				keep[owner] = tab
 			}
 		}
 	}
 	for _, item := range s.Tabs {
-		if tab, ok := item.(*c.SideChatTab); ok && keep[tab.ParentThreadID] != tab.ID {
-			s, err = RemoveWorktreeTabFromSession(s, tab.ID)
+		if owner := childTabOwner(item); owner != "" && keep[owner] != item.TabIdentity().ID {
+			s, err = RemoveWorktreeTabFromSession(s, item.TabIdentity().ID)
 			if err != nil {
 				return nil, err
 			}
@@ -78,6 +78,17 @@ func NormalizeWorktreeSession(data []byte) (*c.WorktreeSession, error) {
 		return nil, err
 	}
 	return c.ParseWorktreeSession(normalized)
+}
+
+// childTabOwner names the one Tab a Chat keeps for its side chats or its Agents.
+func childTabOwner(item c.WorktreeTab) string {
+	switch tab := item.(type) {
+	case *c.SideChatTab:
+		return "side-chat:" + tab.ParentThreadID
+	case *c.SubagentTab:
+		return "subagent:" + tab.ParentThreadID
+	}
+	return ""
 }
 
 // The source recognizes Terminal resources by kind + a panes array even when

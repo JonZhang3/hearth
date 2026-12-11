@@ -47,6 +47,12 @@ func (service *ChatService) releaseExecution(id string, execution *chatExecution
 				log.Printf("Chat agent completion: %v", err)
 			}
 		}
+		if !stopped {
+			service.continueAgentTurnLocked(id)
+			if service.live[id] != nil {
+				return
+			}
+		}
 		if !execution.abandonDirect && !stopped && service.startDirectLocked(id) {
 			return
 		}
@@ -75,6 +81,9 @@ func (service *ChatService) dispatchQueuedLocked(id string, stopped bool) {
 			queue.Reason, queue.Paused, paused = "stopped", true, true
 			return nil
 		}
+		if queue != nil {
+			dropLegacyAgentResults(queue)
+		}
 		if queue == nil || queue.Paused || len(queue.Items) == 0 || thread.Status == "running" || thread.ArchivedAt != nil {
 			return nil
 		}
@@ -101,9 +110,6 @@ func (service *ChatService) dispatchQueuedLocked(id string, stopped bool) {
 		queued := queue.Items[0]
 		item = &queued
 		next = &c.ChatSendInput{ThreadID: id, CommandID: queued.CommandID, MessageID: queued.MessageID, Content: queued.Content, Document: queued.Document, CreatedAt: queued.CreatedAt, Source: "user"}
-		if queued.Source == "agent-notification" {
-			next.Source = queued.Source
-		}
 		// Older queues have only the item. Registered Composer submissions also
 		// own the untrimmed editor draft needed if Provider startup fails.
 		var raw []byte
@@ -171,6 +177,9 @@ func (service *ChatService) commitChatDispatch(execution *chatExecution) error {
 			}
 		}
 		queue.Items = slices.Delete(queue.Items, 0, 1)
+		if err := service.storage.startAgentTaskLocked(id, item.CommandID); err != nil {
+			return err
+		}
 		for i := range thread.ComposerSubmissions {
 			if thread.ComposerSubmissions[i].CommandID == item.CommandID {
 				thread.ComposerSubmissions[i].Status = "preparing"
@@ -268,4 +277,12 @@ func (service *ChatService) queueAction(id, action, messageID string, revision *
 		service.dispatchQueuedLocked(id, false)
 	}
 	return service.publish(id)
+}
+
+// dropLegacyAgentResults removes Agent results earlier versions queued as user
+// messages. The Turn they reported to has ended.
+func dropLegacyAgentResults(queue *c.ChatMessageQueue) bool {
+	before := len(queue.Items)
+	queue.Items = slices.DeleteFunc(queue.Items, func(item c.ChatQueuedMessage) bool { return item.Source == "agent-notification" })
+	return len(queue.Items) != before
 }

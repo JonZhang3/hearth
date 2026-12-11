@@ -1512,7 +1512,7 @@ func TestChatStopRacingCompletionPreservesQueue(t *testing.T) {
 	if len(snapshot.Messages) != 0 || queue == nil || !queue.Paused || queue.Reason != "stopped" || len(queue.Items) != 1 || queue.Items[0].MessageID != "next" {
 		t.Fatal("late completion dispatched or lost the queued message")
 	}
-	// With no queued work at stop time, a later child result must still wait.
+	// A child that finishes after its parent stopped reports to no Turn.
 	seedSQLiteThread(t, storage, "worktree", "parent", nil)
 	seedSQLiteThread(t, storage, "worktree", "child", map[string]any{
 		"createdBy": "agent", "parentThreadId": "parent", "latestTurn": c.ChatLatestTurn{TurnID: "child-turn", State: "running"},
@@ -1530,36 +1530,58 @@ func TestChatStopRacingCompletionPreservesQueue(t *testing.T) {
 		t.Fatal(err)
 	}
 	q := parent.Thread.MessageQueue
-	if len(parent.Messages) != 0 || q == nil || !q.Paused || q.Reason != "stopped" || len(q.Items) != 1 || q.Items[0].Source != "agent-notification" {
-		t.Fatal("late child result escaped the stopped parent's queue", q)
+	if len(parent.Messages) != 0 || parent.Thread.Status == "running" || q == nil || !q.Paused || q.Reason != "stopped" || len(q.Items) != 0 {
+		t.Fatal("late child result restarted the stopped parent", q)
 	}
 }
 
-// A storage failure cannot commit a child completion without its parent result.
-// Restart must also recover an older terminal turn exactly once.
-func TestChatAgentCompletionSurvivesRestart(t *testing.T) {
+// An Agent's result continues the parent's Turn that sent the task: the
+// parent stays running until it has read every result, which arrives as
+// Runtime input rather than a queued user message, and the Turn keeps one
+// start and one completion. A rolled-back or stale result reaches no Turn.
+func TestChatAgentResultsContinueTheirTurn(t *testing.T) {
 	t.Parallel()
 	db, _ := sqliteFixture(t)
 	seedSQLiteWorktrees(t, db, "ws")
+	sessions, err := NewSessionSnapshotStore(db, func(err error) { t.Error(err) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = sessions.Close() }()
+	bus, _ := NewRuntimeEventBus("agent-turn")
+	service := NewChatService(db, sessions, bus, nil, NewWorktreeResources())
+	defer service.Close()
+	requested, started := "2026-01-01T00:00:00Z", "2026-01-01T00:00:01Z"
 	seedSQLiteThread(t, db, "ws", "main", nil)
-	seedSQLiteThread(t, db, "ws", "parent", map[string]any{"createdBy": c.ChatCreatedBySide, "parentThreadId": "main"})
+	seedSQLiteThread(t, db, "ws", "parent", map[string]any{
+		"createdBy": c.ChatCreatedBySide, "parentThreadId": "main", "status": "running", "activeTurnId": "owner",
+		"providerInstanceId": "provider", "modelId": "model",
+		"latestTurn": c.ChatLatestTurn{TurnID: "owner", State: "running", RequestedAt: requested, StartedAt: &started},
+	})
 	sqliteExec(t, db, `INSERT INTO chat_messages VALUES('main-question','main','{"role":"user","ordinal":1,"content":"original task"}','now','now'),('notice','main','{"role":"user","source":"agent-notification","ordinal":2,"content":"done notice"}','now','now')`)
-	seed := func(id, state string) {
-		seedSQLiteThread(t, db, "ws", id, map[string]any{
-			"createdBy": "agent", "parentThreadId": "parent", "latestTurn": c.ChatLatestTurn{TurnID: "turn", State: state},
+	for child, owner := range map[string]string{"child": "owner", "stale": "earlier"} {
+		seedSQLiteThread(t, db, "ws", child, map[string]any{
+			"createdBy": "agent", "parentThreadId": "parent", "status": "running", "title": child,
+			"latestTurn": c.ChatLatestTurn{TurnID: "turn", State: "running"},
 		})
-	}
-	seed("child", "running")
-	complete := func() error {
-		return db.mutateChat("child", func(thread *c.ChatThread, w *chatWrite) error {
-			thread.LatestTurn.State = "done"
-			w.Messages = append(w.Messages, c.ChatMessage{ID: "answer", ThreadID: "child", LogicalTurnID: "turn", Role: "assistant", Stream: "assistant", Content: "final answer", CreatedAt: chatNow(), UpdatedAt: chatNow()})
-			return nil
+		db.mu.Lock()
+		err := db.transaction(func() error {
+			if err := db.recordAgentTaskLocked("parent", child, "task-"+child, "investigate", owner); err != nil {
+				return err
+			}
+			return db.startAgentTaskLocked(child, "task-"+child)
 		})
+		db.mu.Unlock()
+		if err != nil {
+			t.Fatal(err)
+		}
 	}
-	sqliteExec(t, db, `CREATE TEMP TRIGGER fail_child BEFORE UPDATE ON chat_threads WHEN NEW.thread_id='child' BEGIN SELECT RAISE(ABORT,'failed child write'); END`)
-	if err := complete(); err == nil {
-		t.Fatal("expected child write failure")
+	if err := db.mutateChat("parent", func(thread *c.ChatThread, w *chatWrite) error {
+		child := "child"
+		recordAgentActivity(thread, w, c.ChatAgent{ID: child, Kind: "managed", ParentThreadID: "parent", ThreadID: &child, Status: "pending", UpdatedAt: chatNow()}, "task-child", "owner", false)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
 	snapshot := func(id string) *c.ChatThreadSnapshot {
 		t.Helper()
@@ -1569,38 +1591,194 @@ func TestChatAgentCompletionSurvivesRestart(t *testing.T) {
 		}
 		return v
 	}
-	if q := snapshot("parent").Thread.MessageQueue; q != nil && len(q.Items) != 0 {
-		t.Fatal("rolled-back child result reached parent", q)
+	summaries := func() []c.ChatActivity {
+		t.Helper()
+		if _, err := service.publish("parent"); err != nil {
+			t.Fatal(err)
+		}
+		return slices.DeleteFunc(snapshot("parent").Activities, func(a c.ChatActivity) bool { return a.EventType != "chat.agent.summary" })
 	}
-	if snapshot("child").Thread.LatestTurn.State != "running" {
-		t.Fatal("child completion escaped rollback")
+	results := func(status string) int {
+		t.Helper()
+		var n int
+		db.mu.Lock()
+		defer db.mu.Unlock()
+		if err := db.conn.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM chat_agent_commands WHERE kind='notification' AND status=?`, status).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	completeProvider := func(input c.ChatSendInput) {
+		t.Helper()
+		execution := &chatExecution{logicalTurn: "owner", input: input}
+		params := json.RawMessage(`{"threadId":"native","turn":{"id":"native-turn","status":"completed"}}`)
+		if err := service.projectCodex(execution, "native", codex.Message{Method: "turn/completed", Params: params}); !errors.Is(err, errChatTurnComplete) {
+			t.Fatal(err)
+		}
+		service.finishExecution(execution, "parent", errChatTurnComplete)
+	}
+	completeChild := func(id string) error {
+		return db.mutateChat(id, func(thread *c.ChatThread, w *chatWrite) error {
+			thread.Status, thread.LatestTurn.State = "idle", "done"
+			w.Messages = append(w.Messages, c.ChatMessage{ID: "answer-" + id, ThreadID: id, LogicalTurnID: "turn", Role: "assistant", Stream: "assistant", Content: "final answer from " + id, CreatedAt: chatNow(), UpdatedAt: chatNow()})
+			return nil
+		})
+	}
+
+	completeProvider(c.ChatSendInput{ThreadID: "parent", MessageID: "ask"})
+	parent := snapshot("parent").Thread
+	agent, waiting := parent.AgentTurnState()
+	if parent.Status != "running" || parent.LatestTurn.State != "running" || parent.LatestTurn.CompletedAt != nil || !waiting || agent.Phase != c.ChatAgentTurnWaiting || agent.LogicalTurnID != "owner" {
+		t.Fatalf("parent completed while its Agent still worked: %+v", parent)
+	}
+	if len(summaries()) != 0 {
+		t.Fatal("Agents were summarized while the Turn still waited for them")
+	}
+
+	sqliteExec(t, db, `CREATE TEMP TRIGGER fail_child BEFORE UPDATE ON chat_threads WHEN NEW.thread_id='child' BEGIN SELECT RAISE(ABORT,'failed child write'); END`)
+	if err := completeChild("child"); err == nil {
+		t.Fatal("expected child write failure")
+	}
+	if results("pending") != 0 || snapshot("child").Thread.LatestTurn.State != "running" {
+		t.Fatal("rolled-back child completion reached its parent")
 	}
 	sqliteExec(t, db, `DROP TRIGGER fail_child`)
-	if err := complete(); err != nil {
+	for _, child := range []string{"child", "stale"} {
+		if err := completeChild(child); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if results("pending") != 1 {
+		t.Fatal("parent must receive exactly the result its own Turn asked for")
+	}
+
+	input, _, _, err := service.advanceAgentTurn("parent")
+	if err != nil || input == nil || input.Source != "agent-notification" || !c.IsChatSystemMessage(input.Content) ||
+		!strings.Contains(input.Content, "final answer from child") || strings.Contains(input.Content, "stale") {
+		t.Fatalf("result was not handed to the waiting Turn: %+v %v", input, err)
+	}
+	if _, _, _, err := service.advanceAgentTurn("parent"); !errors.Is(err, errChatAgentTurnUnchanged) {
+		t.Fatal("result delivered twice", err)
+	}
+	got := snapshot("parent")
+	parent = got.Thread
+	if parent.ActiveTurnID == nil || *parent.ActiveTurnID != "owner" || parent.LatestTurn.TurnID != "owner" || parent.LatestTurn.RequestedAt != requested || *parent.LatestTurn.StartedAt != started ||
+		parent.MessageQueue != nil && len(parent.MessageQueue.Items) != 0 || len(got.Messages) != 1 || got.Messages[0].LogicalTurnID != "owner" || got.Messages[0].Source != "agent-notification" {
+		t.Fatalf("result started another Turn or entered the user's queue: %+v %+v", parent, got.Messages)
+	}
+
+	sqliteExec(t, db, `UPDATE chat_messages SET snapshot_json=json_set(snapshot_json,'$.content','later result') WHERE message_id='notice'`)
+	service.mu.Lock()
+	service.live["parent"] = &chatExecution{input: *input}
+	service.mu.Unlock()
+	page, err := service.readThreadTool(t.Context(), "parent", json.RawMessage(`{"threadId":"main"}`))
+	if err != nil || !strings.Contains(page, "original task") || !strings.Contains(page, "done notice") || strings.Contains(page, "later result") {
+		t.Fatalf("continued side chat lost its main chat boundary: %s %v", page, err)
+	}
+	service.mu.Lock()
+	delete(service.live, "parent")
+	service.mu.Unlock()
+
+	completeProvider(*input)
+	parent = snapshot("parent").Thread
+	if _, open := parent.AgentTurnState(); parent.Status != "idle" || open || parent.LatestTurn.TurnID != "owner" || parent.LatestTurn.State != "done" ||
+		parent.LatestTurn.RequestedAt != requested || *parent.LatestTurn.StartedAt != started || parent.LatestTurn.CompletedAt == nil || results("done") != 1 {
+		t.Fatalf("Turn did not end once with its original start: %+v", parent.LatestTurn)
+	}
+	summaries()
+	if list := summaries(); len(list) != 1 || list[0].LogicalTurnID != "owner" || !strings.Contains(fmt.Sprint(list[0].Payload), "child") {
+		t.Fatalf("settled Turn must list its Agents exactly once: %+v", list)
+	}
+
+	// Results queued by earlier versions belong to Turns that have ended.
+	if err := db.mutateChat("parent", func(thread *c.ChatThread, _ *chatWrite) error {
+		thread.MessageQueue = &c.ChatMessageQueue{Items: []c.ChatQueuedMessage{{CommandID: "child:legacy:turn", MessageID: "legacy", Source: "agent-notification", Content: "Legacy (done)", CreatedAt: chatNow()}}}
+		return nil
+	}); err != nil {
 		t.Fatal(err)
 	}
-	q := snapshot("parent").Thread.MessageQueue
-	if q == nil || len(q.Items) != 1 || !strings.HasSuffix(q.Items[0].Content, "\nfinal answer") {
-		t.Fatal("committed result missing before process teardown", q)
-	}
-	sqliteExec(t, db, `UPDATE chat_messages SET snapshot_json=json_set(snapshot_json,'$.content','later result') WHERE message_id='notice'`)
-	seed("older-child", "done")
-	service := &ChatService{storage: db}
 	for range 2 {
 		if err := service.RecoverStartup(); err != nil {
 			t.Fatal(err)
 		}
 	}
-	q = snapshot("parent").Thread.MessageQueue
-	if q == nil || len(q.Items) != 2 || !q.Paused || q.Reason != "restarted" || q.Items[1].CommandID != "child:older-child:turn" {
-		t.Fatal("restart lost, duplicated, or authorized a child result", q)
+	if q := snapshot("parent").Thread.MessageQueue; q != nil && len(q.Items) != 0 || results("pending")+results("running") != 0 {
+		t.Fatal("restart replayed an Agent result", q)
 	}
-	service.live = map[string]*chatExecution{"parent": {input: c.ChatSendInput{CommandID: q.Items[0].CommandID}}}
-	page, err := service.readThreadTool(t.Context(), "parent", json.RawMessage(`{"threadId":"main"}`))
-	if err != nil || !strings.Contains(page, "original task") || !strings.Contains(page, "done notice") || !strings.Contains(page, `"source":"agent-notification"`) || strings.Contains(page, "later result") {
-		t.Fatalf("notification lost its original turn or boundary: %s %v", page, err)
-	}
+}
 
+// A Turn kept open for its Agents, with no Provider Turn running, still takes
+// the user's message, which waits in the queue, and Stop ends the Turn and
+// the Agents it started.
+func TestChatStopEndsWaitingAgentTurn(t *testing.T) {
+	t.Parallel()
+	for _, phase := range []string{c.ChatAgentTurnWaiting, c.ChatAgentTurnContinuing} {
+		t.Run(phase, func(t *testing.T) {
+			db, _ := sqliteFixture(t)
+			seedSQLiteWorktrees(t, db, "ws")
+			sessions, err := NewSessionSnapshotStore(db, func(err error) { t.Error(err) })
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = sessions.Close() }()
+			bus, _ := NewRuntimeEventBus("agent-stop")
+			service := NewChatService(db, sessions, bus, nil, NewWorktreeResources())
+			defer service.Close()
+			open, _ := json.Marshal(c.ChatAgentTurn{LogicalTurnID: "owner", Phase: phase})
+			seedSQLiteThread(t, db, "ws", "parent", map[string]any{
+				"status": "running", "agentTurn": json.RawMessage(open), "messageCount": 1, "nextOrdinal": 2,
+				"providerInstanceId": "provider", "modelId": "model",
+				"latestTurn": c.ChatLatestTurn{TurnID: "owner", State: "running", RequestedAt: chatNow()},
+			})
+			seedSQLiteThread(t, db, "ws", "child", map[string]any{
+				"createdBy": "agent", "parentThreadId": "parent", "status": "running",
+				"latestTurn": c.ChatLatestTurn{TurnID: "turn", State: "running"},
+			})
+			db.mu.Lock()
+			err = db.transaction(func() error {
+				if err := db.recordAgentTaskLocked("parent", "child", "task", "investigate", "owner"); err != nil {
+					return err
+				}
+				return db.startAgentTaskLocked("child", "task")
+			})
+			db.mu.Unlock()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if phase == c.ChatAgentTurnWaiting {
+				if _, err := service.StartTurn(c.ChatSendInput{ThreadID: "parent", CommandID: "follow-up", MessageID: "follow-up", CreatedAt: chatNow(), Content: "And the tests?", Mode: c.ChatSendDirect}); err != nil {
+					t.Fatal("the user could not send while the Turn waited for its Agents:", err)
+				}
+			}
+			if err := service.Interrupt(t.Context(), "parent"); err != nil {
+				t.Fatal(err)
+			}
+			parent, err := db.ReadChatSnapshot("parent", 25, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, open := parent.Thread.AgentTurnState(); open || parent.Thread.Status != "interrupted" || parent.Thread.LatestTurn.State != "interrupted" || parent.Thread.LatestTurn.CompletedAt == nil {
+				t.Fatalf("Stop left the parent running: %+v", parent.Thread)
+			}
+			if q := parent.Thread.MessageQueue; phase == c.ChatAgentTurnWaiting && (q == nil || len(q.Items) != 1 || q.Items[0].MessageID != "follow-up") {
+				t.Fatal("the user's message was lost", q)
+			}
+			child, err := db.ReadChatSnapshot("child", 25, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if child.Thread.Status != "interrupted" {
+				t.Fatal("Stop left the parent's Agent working")
+			}
+			var working int
+			db.mu.Lock()
+			err = db.conn.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM chat_agent_commands WHERE status IN ('pending','running')`).Scan(&working)
+			db.mu.Unlock()
+			if err != nil || working != 0 {
+				t.Fatal("stopped Turn still owns Agent work", working, err)
+			}
+		})
+	}
 }
 
 // A detached child's historical card grants access only to the parent's saved summary.
@@ -1613,7 +1791,7 @@ func TestChatHistoricalAgentStopsWatch(t *testing.T) {
 	child := "detached"
 	agent := c.ChatAgent{ID: child, ParentThreadID: "parent", ThreadID: &child, Kind: "managed", UpdatedAt: chatNow()}
 	if err := db.mutateChat("parent", func(thread *c.ChatThread, w *chatWrite) error {
-		recordAgentActivity(thread, w, agent, "run")
+		recordAgentActivity(thread, w, agent, "run", "", false)
 		return nil
 	}); err != nil {
 		t.Fatal(err)

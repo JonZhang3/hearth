@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net/url"
 	"os"
 	"regexp"
@@ -227,6 +228,10 @@ func (service *ChatService) startTurn(input c.ChatSendInput, browserRoute c.Brow
 			}
 		}
 		active := service.live[thread.ID]
+		if agent, waiting := thread.AgentTurnState(); input.Mode == c.ChatSendDirect && active == nil && waiting && agent.Phase == c.ChatAgentTurnWaiting {
+			// No Provider Turn can take the message now; it runs once the Agents finish.
+			input.Mode = c.ChatSendQueue
+		}
 		if input.Mode == c.ChatSendDirect && active == nil && thread.Status == "running" {
 			return sshPromptError("CHAT_TURN_RUNNING", "The active Chat turn is unavailable.")
 		}
@@ -303,6 +308,9 @@ func (service *ChatService) startTurn(input c.ChatSendInput, browserRoute c.Brow
 				if err := service.storage.bindDefaultChatAccount(thread); err != nil {
 					return err
 				}
+			}
+			if err := service.storage.startAgentTaskLocked(thread.ID, input.CommandID); err != nil {
+				return err
 			}
 			beginChatTurnConfiguration(thread)
 			thread.Status = "running"
@@ -959,10 +967,34 @@ func (service *ChatService) CloseAccountExecutions(instanceID, accountID string)
 }
 
 func (service *ChatService) Interrupt(ctx context.Context, id string) error {
+	children, err := service.stopAgentTurn(id)
+	if err != nil {
+		return err
+	}
+	if children == nil {
+		// The Provider's stop ends the Turn and settles its Agent work, so
+		// find the working children first.
+		if children, err = service.ownedAgents(id); err != nil {
+			log.Printf("Chat agent cancellation: %v", err)
+		}
+	}
+	// Agents the Turn started stop with it, once the Turn has stopped.
+	stopped := false
+	defer func() {
+		for _, child := range children {
+			if !stopped {
+				break
+			}
+			if err := service.cancelAgent(ctx, child); err != nil {
+				log.Printf("Chat agent cancellation: %v", err)
+			}
+		}
+	}()
 	service.mu.Lock()
 	execution := service.live[id]
 	if execution == nil {
 		service.mu.Unlock()
+		stopped = true
 		return nil
 	}
 	execution.mu.Lock()
@@ -997,6 +1029,7 @@ func (service *ChatService) Interrupt(ctx context.Context, id string) error {
 
 	select {
 	case <-execution.done:
+		stopped = true
 		return nil
 	case <-ctx.Done():
 		return ctx.Err()

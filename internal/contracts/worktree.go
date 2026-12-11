@@ -37,6 +37,7 @@ type PastedTextTab struct {
 	PasteID    string `json:"pasteId"`
 }
 
+// SubagentTab belongs to the parent. An empty AgentID presents its Agents.
 type SubagentTab struct {
 	WorktreeTabBase
 	WorktreeID     string `json:"worktreeId"`

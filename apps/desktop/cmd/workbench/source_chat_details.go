@@ -176,26 +176,12 @@ func (d *desktop) sourceChatDetails(ctx *n.Context, worktree string, view *chatV
 			d.openChatDetailURL(repository + "/compare/" + url.PathEscape(*s.status.Branch) + "?expand=1")
 		}
 	}
-	if tab, view := d.mainChatDetails(); !remote && tab != nil && view != nil && view.snapshot != nil {
-		if thread := view.snapshot.Thread; thread.CreatedBy == "agent" && thread.ParentThreadID != nil {
+	tab, main := d.mainChatDetails()
+	local := !remote && tab != nil && main != nil && main.snapshot != nil
+	if local {
+		if thread := main.snapshot.Thread; thread.CreatedBy == "agent" && thread.ParentThreadID != nil {
 			if t.Button(ctx, u.ButtonOptions{Label: tr.ChatAgentsBackToParent(), Variant: u.ButtonGhost}).Radius(u.RadiusLG).FontWeight(400).Clicked() {
 				d.openExistingChat(*thread.ParentThreadID, "", "pinned")
-			}
-		}
-		agents := view.snapshot.Agents
-		if len(agents) > 0 {
-			n.Text(ctx, tr.ChatAgentsTitle()).PaddingX(14).TextColor(t.Tokens.Color("muted-foreground"))
-			row := func(ctx *n.Context, a c.ChatAgent) {
-				if t.Button(ctx.Key(a.ID), u.ButtonOptions{Label: a.Title, Variant: u.ButtonGhost}).FillWidth().Radius(u.RadiusLG).Justify(n.Start).FontWeight(400).Clicked() {
-					d.openChatAgent(tab.WorktreeID, a)
-				}
-			}
-			if len(agents) > 4 {
-				n.List(ctx, &view.agentsList, len(agents)).Height(144).ItemKey(func(i int) any { return agents[i].ID }).Rows(func(r n.ListRow) { row(r.Context, agents[r.Index]) })
-			} else {
-				for _, a := range agents {
-					row(ctx, a)
-				}
 			}
 		}
 	}
@@ -204,6 +190,14 @@ func (d *desktop) sourceChatDetails(ctx *n.Context, worktree string, view *chatV
 	}
 	if !remote {
 		d.sideChatDetails(ctx.Key("side-chats"), worktree, view)
+	}
+	if local && len(main.snapshot.Agents) > 0 {
+		d.chatDetailsSeparator(ctx)
+		// Matches the side-chat group's header so both groups read alike.
+		n.Row(ctx).FillWidth().Height(chatDetailsRowHeight).PaddingX(14).AlignItems(n.Center).Children(func() {
+			n.Text(ctx, tr.ChatAgentsTitle()).SingleLine().Grow(1).MinWidth(0).TextColor(t.Tokens.Color("muted-foreground")).Role(n.RoleHeading)
+		})
+		d.chatAgentGroups(ctx.Key("agents"), tab.WorktreeID, main.snapshot.Thread.ID, main.snapshot.Agents)
 	}
 }
 
@@ -400,4 +394,28 @@ func sourceChangeTotals(status *c.SourceControlStatus) (int, int, int) {
 		}
 	}
 	return len(paths), added, deleted
+}
+
+// chatDetailsSeparator divides the card's groups. The inset belongs to a
+// wrapper: a margin on the full-width rule would push it past the card.
+func (d *desktop) chatDetailsSeparator(ctx *n.Context) {
+	n.Box(ctx).FillWidth().PaddingX(6).PaddingY(4).Children(func() {
+		d.theme.Separator(ctx, false, true)
+	})
+}
+
+// chatPressableRow makes a row one button, with the states and pointer of a
+// ghost button. Buttons inside it remain their own targets: a click on one
+// reaches only that button.
+func (d *desktop) chatPressableRow(row n.Element, label string) bool {
+	t := d.theme
+	row.Focusable().Role(n.RoleButton).Label(label).Radius(u.RadiusLG).Cursor(t.ActionCursor(false))
+	row.FocusRingColor(t.Tokens.Color("ring").Alpha(.7)).FocusRingOffset(2).FocusRing(row.FocusVisible())
+	switch {
+	case row.Pressed():
+		row.Background(t.Tokens.Color("state-active"))
+	case row.Hovered():
+		row.Background(t.Tokens.Color("state-hover"))
+	}
+	return row.Clicked()
 }

@@ -43,7 +43,7 @@ func ParseWorktreeTab(data []byte) (WorktreeTab, error) {
 	case "pasted-text":
 		tab = &PastedTextTab{WorktreeTabBase: o.tabBase("pasted-text", true), WorktreeID: o.text("worktreeId", 1, -1), ThreadID: o.text("threadId", 1, -1), PasteID: o.text("pasteId", 1, -1)}
 	case "subagent":
-		tab = &SubagentTab{WorktreeTabBase: o.tabBase("subagent", true), WorktreeID: o.text("worktreeId", 1, -1), ParentThreadID: o.text("parentThreadId", 1, -1), AgentID: o.text("agentId", 1, -1)}
+		tab = &SubagentTab{WorktreeTabBase: o.tabBase("subagent", true), WorktreeID: o.text("worktreeId", 1, -1), ParentThreadID: o.text("parentThreadId", 1, -1), AgentID: o.text("agentId", 0, -1)}
 	case "side-chat":
 		tab = &SideChatTab{WorktreeTabBase: o.tabBase("side-chat", true), WorktreeID: o.text("worktreeId", 1, -1), ParentThreadID: o.text("parentThreadId", 1, -1), ThreadID: o.text("threadId", 0, -1)}
 	case "simulator":

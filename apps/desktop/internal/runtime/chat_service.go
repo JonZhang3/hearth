@@ -20,10 +20,13 @@ import (
 // ChatService owns conversation mutations; UI widgets never write SQLite or
 // reconstruct a Thread from whichever Worktree happens to be visible.
 type ChatService struct {
-	watchMu               sync.Mutex
-	watches               map[string]agentWatch
-	agentMu               sync.Mutex
-	navigationLive        sync.Map
+	watchMu        sync.Mutex
+	watches        map[string]agentWatch
+	agentMu        sync.Mutex
+	navigationLive sync.Map
+	// agentSummaries holds, per Chat, the settled Turn whose Agent summary
+	// needs no further check.
+	agentSummaries        sync.Map
 	navigationRefresh     func(string) error
 	navigationRemove      func(string, string)
 	navigationCompletions sync.Map
@@ -90,6 +93,7 @@ func (service *ChatService) AttachProviderUsage(usage *ProviderUsage) { service.
 func (service *ChatService) AttachPathSearch(router *FileHostRouter) { service.pathSearch = router }
 
 func (service *ChatService) publish(id string) (*c.ChatThreadSnapshot, error) {
+	service.settleAgentSummary(id)
 	snapshot, err := service.storage.ReadChatSnapshot(id, 25, nil)
 	if err != nil {
 		return nil, err
@@ -825,7 +829,7 @@ func (s *SQLiteStorage) mutateChatWithDelta(id string, mutate func(*c.ChatThread
 			}
 		}
 		if wasRunning && thread.CreatedBy == "agent" && thread.LatestTurn != nil && thread.LatestTurn.State != "running" {
-			if err := s.enqueueAgentResultLocked(thread, write.recovering); err != nil {
+			if err := s.enqueueAgentResultLocked(thread); err != nil {
 				return err
 			}
 		}

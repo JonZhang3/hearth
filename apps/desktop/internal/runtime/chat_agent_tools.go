@@ -39,8 +39,8 @@ func agentTools() []agentTool {
 		}
 		tools = append(tools, agentTool{name, description, schema, method})
 	}
-	add("create_agent", "create", "Create an independent child agent for a focused task.", "title", "prompt")
-	add("send_agent_input", "prompt", "Send another task to a managed child agent.", "agent_id", "prompt")
+	add("create_agent", "create", "Create a managed child agent for a focused task. The child runs independently and reports completion back to this conversation, so do not poll it with list_agents or ask it to report.", "title", "prompt")
+	add("send_agent_input", "prompt", "Queue additional instructions for a managed child agent. Its result is reported back to this conversation when it finishes.", "agent_id", "prompt")
 	add("list_agents", "list", "List this conversation's agents and their status.")
 	add("manage_agent", "action", "Cancel, detach or archive a managed child agent.", "agent_id", "action")
 	return tools

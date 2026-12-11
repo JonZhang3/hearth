@@ -625,6 +625,9 @@ func (t Translator) ChatAgentsActions() string {
 func (t Translator) ChatAgentsActiveCount(count int) string {
 	return catalog.Format(t.Locale, "chat.agents.activeCount", map[string]any{"count": count})
 }
+func (t Translator) ChatAgentsAll() string {
+	return catalog.Format(t.Locale, "chat.agents.all", map[string]any{})
+}
 func (t Translator) ChatAgentsArchive() string {
 	return catalog.Format(t.Locale, "chat.agents.archive", map[string]any{})
 }
@@ -669,6 +672,21 @@ func (t Translator) ChatAgentsDetailTitle() string {
 }
 func (t Translator) ChatAgentsFinishedCount(count int) string {
 	return catalog.Format(t.Locale, "chat.agents.finishedCount", map[string]any{"count": count})
+}
+func (t Translator) ChatAgentsGroupCanceled(count int) string {
+	return catalog.Format(t.Locale, "chat.agents.group.canceled", map[string]any{"count": count})
+}
+func (t Translator) ChatAgentsGroupCompleted(count int) string {
+	return catalog.Format(t.Locale, "chat.agents.group.completed", map[string]any{"count": count})
+}
+func (t Translator) ChatAgentsGroupFailed(count int) string {
+	return catalog.Format(t.Locale, "chat.agents.group.failed", map[string]any{"count": count})
+}
+func (t Translator) ChatAgentsGroupRunning(count int) string {
+	return catalog.Format(t.Locale, "chat.agents.group.running", map[string]any{"count": count})
+}
+func (t Translator) ChatAgentsGroupWaiting(count int) string {
+	return catalog.Format(t.Locale, "chat.agents.group.waiting", map[string]any{"count": count})
 }
 func (t Translator) ChatAgentsLoadOlder() string {
 	return catalog.Format(t.Locale, "chat.agents.loadOlder", map[string]any{})

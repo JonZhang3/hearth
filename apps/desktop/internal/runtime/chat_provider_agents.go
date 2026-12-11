@@ -260,6 +260,18 @@ func agentStatus(status string) string {
 	return ""
 }
 
+// codexAgentTitle names a child by its nickname or type, else by the last
+// segment of its agent path, such as calculator_design in /root/calculator_design.
+func codexAgentTitle(item map[string]any) string {
+	if title := chatProviderString(item, "agentNickname", "agentType", "name"); title != "" {
+		return title
+	}
+	if p := strings.TrimRight(chatProviderString(item, "agentPath"), "/"); p != "" {
+		return p[strings.LastIndex(p, "/")+1:]
+	}
+	return ""
+}
+
 func (s *ChatService) codexAgents(e *chatExecution, root, source, method, itemID, delta, turnStatus string, item map[string]any) error {
 	if source != root && !e.providerAgents[source] {
 		return nil
@@ -276,7 +288,7 @@ func (s *ChatService) codexAgents(e *chatExecution, root, source, method, itemID
 				continue
 			}
 			state := chatProviderObject(chatProviderObject(item, "agentsStates"), id)
-			u := providerAgentUpdate{id: id, announce: true, title: chatProviderString(item, "agentNickname", "agentType", "name"), description: chatProviderString(item, "prompt", "description"), status: agentStatus(chatProviderString(state, "status")), progress: chatProviderString(state, "message")}
+			u := providerAgentUpdate{id: id, announce: true, title: codexAgentTitle(item), description: chatProviderString(item, "prompt", "description"), status: agentStatus(chatProviderString(state, "status")), progress: chatProviderString(state, "message")}
 			if source != root {
 				u.parent = source
 			}

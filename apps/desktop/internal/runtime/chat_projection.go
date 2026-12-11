@@ -372,7 +372,10 @@ func (service *ChatService) projectProviderTurn(execution *chatExecution, provid
 				thread.NextOrdinal++
 			}
 		case "turn/started":
-			thread.LatestTurn.StartedAt = &now
+			// A Turn continued for its Agents keeps the time it started.
+			if thread.LatestTurn.StartedAt == nil {
+				thread.LatestTurn.StartedAt = &now
+			}
 		case "turn/completed":
 			if params.Turn.ID == "" {
 				return errors.New("Provider completion has no Turn identity")
@@ -392,6 +395,9 @@ func (service *ChatService) projectProviderTurn(execution *chatExecution, provid
 			thread.LatestTurn.CompletedAt = &now
 			thread.ActiveTurnID = nil
 			thread.Status = status
+			if _, err := service.storage.settleAgentTurnLocked(thread, execution.logicalTurn, state == "done"); err != nil {
+				return err
+			}
 			startedAt := thread.LatestTurn.RequestedAt
 			if thread.LatestTurn.StartedAt != nil {
 				startedAt = *thread.LatestTurn.StartedAt
@@ -932,6 +938,10 @@ func (service *ChatService) finishExecution(execution *chatExecution, id string,
 		if thread.LatestTurn == nil || thread.LatestTurn.TurnID != execution.logicalTurn || thread.LatestTurn.State != "running" {
 			return nil
 		}
+		if agent, ok := thread.AgentTurnState(); ok && agent.Phase == c.ChatAgentTurnWaiting && errors.Is(failure, errChatTurnComplete) {
+			// The Provider Turn completed; the logical Turn waits for its Agents.
+			return nil
+		}
 		if errors.Is(failure, errChatTurnComplete) {
 			return errors.New("completion was not durably projected")
 		}
@@ -945,6 +955,9 @@ func (service *ChatService) finishExecution(execution *chatExecution, id string,
 		thread.Status = status
 		thread.ActiveTurnID = nil
 		thread.LatestTurn.State = status
+		if _, err := service.storage.settleAgentTurnLocked(thread, execution.logicalTurn, false); err != nil {
+			return err
+		}
 		now := chatNow()
 		thread.LatestTurn.CompletedAt = &now
 		message, err := service.storage.chatMessageLocked(execution.input.MessageID)

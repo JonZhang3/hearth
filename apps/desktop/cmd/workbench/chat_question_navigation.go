@@ -106,7 +106,7 @@ type chatQuestionRead struct {
 
 func (d *desktop) refreshChatQuestions(ctx *n.Context, view *chatView) {
 	snapshot := view.timelineSnapshot()
-	if d.client == nil || snapshot == nil || snapshot.Thread.ID == "" || view.beforeSend != nil {
+	if d.client == nil || snapshot == nil || snapshot.Thread.ID == "" || view.beforeSend != nil || view.agentTranscript {
 		return
 	}
 	m := &view.minimap

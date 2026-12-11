@@ -426,7 +426,7 @@ func (d *desktop) sideChatDetails(ctx *n.Context, worktree string, view *chatVie
 		return
 	}
 	t, tr := d.theme, d.tr
-	t.Separator(ctx, false, true).Margin(4, 6)
+	d.chatDetailsSeparator(ctx)
 	muted := t.Tokens.Color("muted-foreground")
 	label := tr.ChatSideListTitle()
 	parent := view.snapshot.Thread.ID
@@ -476,38 +476,37 @@ func (d *desktop) sideChatRow(ctx *n.Context, worktree, parent string, side c.Ch
 	full := surface == "list"
 	canArchive := side.Status != "running"
 	item := c.WorktreeAgentSummary{Kind: "chat", ThreadID: side.ThreadID, WorktreeID: worktree, Title: name, CanArchive: &canArchive}
-	container := n.Row(ctx.Key(side.ThreadID)).FillWidth().AlignItems(n.Center)
-	if full && container.Hovered() {
-		container.Radius(u.RadiusLG).Background(t.Tokens.Color("state-hover"))
+	// The 14-point inset keeps the icon in the column of the card's other rows.
+	row := n.Row(ctx.Key(side.ThreadID)).FillWidth().Height(chatDetailsRowHeight).Gap(6).AlignItems(n.Center)
+	showArchive := full && canArchive && (row.Hovered() || row.FocusWithin())
+	right := float32(14)
+	if showArchive {
+		right = 4
 	}
-	container.Children(func() {
-		row := t.Button(ctx.Key("open"), u.ButtonOptions{Label: name, Variant: u.ButtonGhost, Children: func() {
-			n.Icon(ctx, icons.Get("BubbleChatQuestionIcon", false)).Size(16, 16)
-			n.Text(ctx, name).SingleLine().Grow(1).MinWidth(0)
-			if full {
-				d.sideChatListMeta(ctx, side)
-			} else if side.Status == "running" {
-				t.Spinner(ctx, tr.ChatSideParentRunning()).Size(14, 14)
-			} else if d.sideChatUnread(side.ThreadID, side.MessageCount, side.Status) {
-				n.Box(ctx).Size(6, 6).Radius(6 / 2.0).Background(t.Tokens.Color("primary")).Role(n.RoleStatus).Label(tr.ChatSideUnread())
-			}
-		}}).Grow(1).MinWidth(0).Height(chatDetailsRowHeight).Radius(u.RadiusLG).Justify(n.Start).FontWeight(400)
-		if full && !row.Pressed() {
-			row.Background(n.Transparent)
+	row.Padding(0, right, 0, 14)
+	if d.chatPressableRow(row, name) {
+		d.openSideChatTab(worktree, parent, side.ThreadID)
+	}
+	archive := false
+	row.Children(func() {
+		n.Icon(ctx, icons.Get("BubbleChatQuestionIcon", false)).Size(16, 16).Shrink(0).AccessHidden(true)
+		n.Text(ctx, name).SingleLine().Grow(1).MinWidth(0)
+		if full {
+			d.sideChatListMeta(ctx, side)
+		} else if side.Status == "running" {
+			t.Spinner(ctx, tr.ChatSideParentRunning()).Size(14, 14)
+		} else if d.sideChatUnread(side.ThreadID, side.MessageCount, side.Status) {
+			n.Box(ctx).Size(6, 6).Radius(6 / 2.0).Background(t.Tokens.Color("primary")).Role(n.RoleStatus).Label(tr.ChatSideUnread())
 		}
-		archive := false
-		if full && canArchive && (container.Hovered() || container.FocusWithin()) {
+		if showArchive {
 			button := t.Button(ctx.Key("archive"), u.ButtonOptions{Label: tr.NavigationArchiveChat(), Variant: u.ButtonGhost, Size: "icon-sm", Disabled: d.sidebarAgentActionPending(item), Children: func() {
 				n.Icon(ctx, icons.Get("Archive02Icon", false)).Size(14, 14).AccessHidden(true)
 			}})
 			t.Tooltip(ctx, button, tr.NavigationArchiveChat())
 			archive = button.Clicked()
 		}
-		if row.Clicked() {
-			d.openSideChatTab(worktree, parent, side.ThreadID)
-		}
-		d.chatRowMenu(ctx, row, item, nil, archive, "side-"+surface+":"+side.ThreadID, false)
 	})
+	d.chatRowMenu(ctx, row, item, nil, archive, "side-"+surface+":"+side.ThreadID, false)
 }
 
 func (d *desktop) sideChatListMeta(ctx *n.Context, side c.ChatSideChat) {

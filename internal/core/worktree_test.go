@@ -39,6 +39,39 @@ func TestWorktreeRestoresSelectedSideChat(t *testing.T) {
 	t.Fatal("the selected side chat lost its owner or conversation")
 }
 
+// A Chat presents its Agents in one Tab. Restoring a layout that kept a Tab
+// per Agent must keep the Agent the user was viewing, and another Chat's Tab.
+func TestWorktreeRestoresSelectedAgent(t *testing.T) {
+	s := worktreeFixture(t)
+	for _, tab := range []struct{ id, parent string }{{"first", "parent"}, {"second", "parent"}, {"other", "other-parent"}} {
+		agent := &c.SubagentTab{WorktreeTabBase: c.WorktreeTabBase{ID: tab.id, Kind: "subagent", Title: tab.id, Status: "ready", CreatedAt: s.UpdatedAt}, WorktreeID: s.WorktreeID, ParentThreadID: tab.parent, AgentID: "agent-" + tab.id}
+		next, err := InsertWorktreeSidebarTab(s, agent)
+		s = requireWorktree(t, next, err)
+	}
+	next, err := ActivateWorktreeTab(s, "second")
+	s = requireWorktree(t, next, err)
+	raw, err := json.Marshal(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restored, err := NormalizeWorktreeSession(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	agents := map[string]string{}
+	for _, tab := range restored.Tabs {
+		if agent, ok := tab.(*c.SubagentTab); ok {
+			if _, seen := agents[agent.ParentThreadID]; seen {
+				t.Fatalf("Chat %s kept more than one Agent Tab", agent.ParentThreadID)
+			}
+			agents[agent.ParentThreadID] = agent.AgentID
+		}
+	}
+	if agents["parent"] != "agent-second" || agents["other-parent"] != "agent-other" || stringValue(restored.Sidebar.ActiveTabID) != "second" {
+		t.Fatalf("restoring Agent Tabs lost the viewed Agent or another Chat's Tab: %v", agents)
+	}
+}
+
 // Obsolete editor fields must not convert a restored Diff into a file tab
 // or prevent the worktree from opening, even if those fields are malformed.
 func TestWorktreeRestoresDiffAsReadOnly(t *testing.T) {

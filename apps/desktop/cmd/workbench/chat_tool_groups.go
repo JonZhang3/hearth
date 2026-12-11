@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -69,6 +70,24 @@ func chatToolIdentityFor(a c.ChatActivity) chatToolIdentity {
 		return chatToolIdentity{name: name, computerUse: true, title: title}
 	}
 	return chatToolIdentity{integration: chatToolIntegration{name: integration}, name: name}
+}
+
+// chatAgentToolNames are the tools a Chat uses to run its Agents.
+var chatAgentToolNames = []string{"create_agent", "send_agent_input", "list_agents", "manage_agent"}
+
+// chatAgentToolCall reports a call to the Agent tools that succeeded or is
+// still running. The Agent rows show what it did; a failure keeps its row,
+// since no Agent row records it.
+func chatAgentToolCall(a *c.ChatActivity) bool {
+	if a.Kind != "tool" || a.Status == "failed" {
+		return false
+	}
+	tool := chatToolIdentityFor(*a)
+	if !slices.Contains(chatAgentToolNames, tool.name) {
+		return false
+	}
+	integration := tool.integration.name
+	return strings.HasPrefix(integration, "hearth_agents") || strings.HasPrefix(integration, "hearth-agents")
 }
 
 func (tool chatToolIdentity) label(tr i18n.Translator) string {

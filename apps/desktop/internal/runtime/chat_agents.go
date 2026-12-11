@@ -148,36 +148,19 @@ func (s *ChatService) handleAgent(ctx context.Context, req c.Request) (any, erro
 	}
 	switch req.Method {
 	case "chat.agents.prompt":
-		_, err := s.promptAgent(id, q.Prompt, req.ID)
+		_, err := s.promptAgent(&parent.Thread, id, q.Prompt, req.ID)
 		return map[string]string{"commandId": req.ID, "status": "queued"}, err
 	case "chat.agents.action":
 		switch q.Action {
 		case "detach":
 			err = s.storage.mutateChat(id, func(t *c.ChatThread, _ *chatWrite) error { t.ParentThreadID = nil; t.CreatedBy = "user"; return nil })
-		case "archive", "cancel":
-			err = s.storage.mutateChat(id, func(t *c.ChatThread, _ *chatWrite) error {
-				if queue := t.MessageQueue; queue != nil {
-					for _, item := range queue.Items {
-						for i := range t.ComposerSubmissions {
-							if t.ComposerSubmissions[i].CommandID == item.CommandID {
-								t.ComposerSubmissions[i].Status = "cancelled"
-								t.ComposerSubmissions[i].Recovery = "retained"
-							}
-						}
-					}
-					t.MessageQueue = nil
-				}
-				return nil
-			})
+		case "archive":
+			err = s.stopAgentWork(ctx, id)
 			if err == nil {
-				err = s.Interrupt(ctx, id)
-			}
-			if err == nil && q.Action == "archive" {
 				_, err = s.Manage(ctx, c.ChatManageInput{ThreadID: id, Action: "archive"})
 			}
-			if err == nil && q.Action == "cancel" {
-				err = s.storage.mutateChat(id, func(t *c.ChatThread, _ *chatWrite) error { t.Status = "interrupted"; return nil })
-			}
+		case "cancel":
+			err = s.cancelAgent(ctx, id)
 		default:
 			return nil, errors.New("Unknown agent action")
 		}
@@ -189,31 +172,68 @@ func (s *ChatService) handleAgent(ctx context.Context, req c.Request) (any, erro
 			return nil, err
 		}
 		_, err = s.publish(q.ParentThreadID)
+		// The parent's Turn may have waited only for this child.
+		s.mu.Lock()
+		s.continueAgentTurnLocked(q.ParentThreadID)
+		s.mu.Unlock()
 		return managedAgent(q.ParentThreadID, child.Thread), err
 	}
 	return nil, errors.New("Unknown agent request")
 }
 
-func (s *ChatService) promptAgent(id, prompt, command string) (*c.ChatTurnStartResult, error) {
+// promptAgent sends the child another task. The parent's current Turn owns
+// it, so the child's result continues that Turn.
+func (s *ChatService) promptAgent(parent *c.ChatThread, id, prompt, command string) (*c.ChatTurnStartResult, error) {
 	if command == "" {
 		command = uuid.NewString()
 	}
 	input := c.ChatSendInput{ThreadID: id, Content: prompt, CommandID: command, MessageID: uuid.NewString(), CreatedAt: chatNow(), Mode: c.ChatSendQueue}
 	var raw []byte
+	owner := chatOwnerTurn(parent)
 	s.storage.mu.Lock()
 	err := s.storage.conn.QueryRowContext(context.Background(), "SELECT original_json FROM chat_composer_submissions WHERE command_id=? AND thread_id=?", command, id).Scan(&raw)
+	replay := err == nil
+	if errors.Is(err, sql.ErrNoRows) {
+		err = s.storage.transaction(func() error {
+			return s.storage.recordAgentTaskLocked(parent.ID, id, command, strings.TrimSpace(prompt), owner)
+		})
+	}
 	s.storage.mu.Unlock()
-	if err == nil {
+	if err != nil {
+		return nil, err
+	}
+	if replay {
 		if err = json.Unmarshal(raw, &input); err != nil {
 			return nil, err
 		}
 		if input.Content != strings.TrimSpace(prompt) {
 			return nil, errors.New("Conflicting agent command")
 		}
-	} else if !errors.Is(err, sql.ErrNoRows) {
+		return s.StartTurn(input)
+	}
+	result, err := s.StartTurn(input)
+	if err != nil {
+		s.storage.mu.Lock()
+		_, _ = s.storage.conn.ExecContext(context.Background(), `UPDATE chat_agent_commands SET status='canceled',updated_at=? WHERE command_id=? AND status='pending'`, chatNow(), command)
+		s.storage.mu.Unlock()
 		return nil, err
 	}
-	return s.StartTurn(input)
+	if owner == "" {
+		return result, nil
+	}
+	child, err := s.storage.ReadChatSnapshot(id, 1, nil)
+	if err != nil {
+		return result, err
+	}
+	err = s.storage.mutateChat(parent.ID, func(t *c.ChatThread, write *chatWrite) error {
+		a := managedAgent(parent.ID, child.Thread)
+		recordAgentActivity(t, write, a, command, owner, true)
+		return nil
+	})
+	if err == nil {
+		_, err = s.publish(parent.ID)
+	}
+	return result, err
 }
 
 func (s *ChatService) createAgent(ctx context.Context, parent c.ChatThread, q chatAgentRequest, command string) (c.ChatAgent, error) {
@@ -303,9 +323,15 @@ func (s *ChatService) createAgent(ctx context.Context, parent c.ChatThread, q ch
 		if err != nil {
 			return err
 		}
+		owner := chatOwnerTurn(current)
+		if err := s.storage.recordAgentTaskLocked(parent.ID, childID, command, prompt, owner); err != nil {
+			return err
+		}
 		a := managedAgent(parent.ID, thread)
-		a.OriginTurnID = current.ActiveTurnID
-		recordAgentActivity(current, write, a, command)
+		if owner != "" {
+			a.OriginTurnID = &owner
+		}
+		recordAgentActivity(current, write, a, command, owner, false)
 		return nil
 	})
 	if err != nil {
@@ -460,72 +486,11 @@ func (s *ChatService) agentDetail(ctx context.Context, a c.ChatAgent, agents []c
 	return d, nil
 }
 
-// Keep a durable link at the original turn even when the child is renamed or detached.
-func recordAgentActivity(t *c.ChatThread, write *chatWrite, a c.ChatAgent, run string) {
-	turn := ""
-	if a.OriginTurnID != nil {
-		turn = *a.OriginTurnID
-	}
-	write.Activities = append(write.Activities, c.ChatActivity{ID: uuid.NewString(), ThreadID: t.ID, TurnID: turn, LogicalTurnID: turn, Ordinal: t.NextOrdinal, Kind: "status", EventType: "chat.agent.execution", Status: "done", Title: a.Title, Payload: map[string]any{"runId": run, "agent": a, "continued": false}, CreatedAt: a.UpdatedAt, UpdatedAt: a.UpdatedAt})
+// Keep a durable link at the turn that started or continued the child, even
+// when the child is renamed or detached.
+func recordAgentActivity(t *c.ChatThread, write *chatWrite, a c.ChatAgent, run, turn string, continued bool) {
+	write.Activities = append(write.Activities, c.ChatActivity{ID: uuid.NewString(), ThreadID: t.ID, TurnID: turn, LogicalTurnID: turn, Ordinal: t.NextOrdinal, Kind: "status", EventType: "chat.agent.execution", Status: "done", Title: a.Title, Payload: map[string]any{"runId": run, "agent": a, "continued": continued}, CreatedAt: a.UpdatedAt, UpdatedAt: a.UpdatedAt})
 	t.NextOrdinal++
-}
-
-// enqueueAgentResultLocked stores the receipt and the parent's queued result in
-// the caller's transaction. Duplicate recovery attempts leave the queue alone.
-func (s *SQLiteStorage) enqueueAgentResultLocked(child *c.ChatThread, recovering bool) error {
-	if child.CreatedBy != "agent" || child.ArchivedAt != nil || child.ParentThreadID == nil || *child.ParentThreadID == child.ID || child.LatestTurn == nil {
-		return nil
-	}
-	switch child.LatestTurn.State {
-	case "done", "failed", "interrupted":
-	default:
-		return nil
-	}
-	parent := *child.ParentThreadID
-	turn := child.LatestTurn.TurnID
-	key := "child:" + child.ID + ":" + turn
-	stamp := chatNow()
-	ctx := context.Background()
-	result, err := s.conn.ExecContext(ctx, `INSERT OR IGNORE INTO chat_agent_notifications(notification_key,parent_thread_id,child_thread_id,created_at)
-		SELECT ?,thread_id,?,? FROM chat_threads WHERE thread_id=? AND json_extract(snapshot_json,'$.archivedAt') IS NULL`, key, child.ID, stamp, parent)
-	if err != nil {
-		return err
-	}
-	n, err := result.RowsAffected()
-	if err != nil || n == 0 {
-		return err
-	}
-	owner, err := s.chatThreadLocked(parent)
-	if err != nil {
-		return err
-	}
-	var body string
-	err = s.conn.QueryRowContext(ctx, `SELECT substr(json_extract(snapshot_json,'$.content'),1,4000) FROM chat_messages WHERE thread_id=?
-		AND json_extract(snapshot_json,'$.logicalTurnId')=? AND json_extract(snapshot_json,'$.role')='assistant'
-		AND json_extract(snapshot_json,'$.stream')='assistant' AND trim(json_extract(snapshot_json,'$.content'))!=''
-		ORDER BY json_extract(snapshot_json,'$.ordinal') DESC LIMIT 1`, child.ID, turn).Scan(&body)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return err
-	}
-	text := child.Title + " (" + child.LatestTurn.State + ")"
-	if body != "" {
-		text += "\n" + body
-	}
-	if owner.MessageQueue == nil {
-		owner.MessageQueue = &c.ChatMessageQueue{}
-	}
-	if recovering && !owner.MessageQueue.Paused {
-		owner.MessageQueue.Paused, owner.MessageQueue.Reason = true, "restarted"
-	}
-	if owner.IsSideChat() {
-		if err := s.captureSideReferenceLocked(owner, c.ChatSendInput{CommandID: key}); err != nil {
-			return err
-		}
-	}
-	owner.MessageQueue.Items = append(owner.MessageQueue.Items, c.ChatQueuedMessage{CommandID: key, MessageID: uuid.NewString(), Source: "agent-notification", CreatedAt: stamp, Content: text})
-	owner.UpdatedAt = stamp
-	_, err = s.writeChatThreadLocked(owner, "thread.updated")
-	return err
 }
 
 func (s *ChatService) notifyAgentParent(id, turn string) error {
@@ -541,6 +506,39 @@ func (s *ChatService) notifyAgentParent(id, turn string) error {
 	if _, err = s.publish(parent); err != nil {
 		return err
 	}
-	s.dispatchQueuedLocked(parent, false)
+	s.continueAgentTurnLocked(parent)
 	return nil
+}
+
+// stopAgentWork stops the child's Turn and drops the tasks waiting in its queue.
+func (s *ChatService) stopAgentWork(ctx context.Context, id string) error {
+	err := s.storage.mutateChat(id, func(t *c.ChatThread, _ *chatWrite) error {
+		if queue := t.MessageQueue; queue != nil {
+			for _, item := range queue.Items {
+				for i := range t.ComposerSubmissions {
+					if t.ComposerSubmissions[i].CommandID == item.CommandID {
+						t.ComposerSubmissions[i].Status = "cancelled"
+						t.ComposerSubmissions[i].Recovery = "retained"
+					}
+				}
+			}
+			t.MessageQueue = nil
+		}
+		return nil
+	})
+	if err == nil {
+		err = s.Interrupt(ctx, id)
+	}
+	return err
+}
+
+func (s *ChatService) cancelAgent(ctx context.Context, id string) error {
+	if err := s.stopAgentWork(ctx, id); err != nil {
+		return err
+	}
+	if err := s.storage.mutateChat(id, func(t *c.ChatThread, _ *chatWrite) error { t.Status = "interrupted"; return nil }); err != nil {
+		return err
+	}
+	_, err := s.publish(id)
+	return err
 }
