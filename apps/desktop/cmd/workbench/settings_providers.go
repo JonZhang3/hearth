@@ -348,12 +348,14 @@ func (d *desktop) providerSettingsCard(ctx *n.Context, entry c.ProviderSettingsE
 			dot, color = t.Tokens.Color("destructive"), t.Tokens.Color("destructive")
 		}
 		header.Children(func() {
-			n.Box(ctx).Size(12, 20).AlignSelf(n.Start).Shrink(0).AlignItems(n.Center).Justify(n.Center).Children(func() {
-				n.Box(ctx).Size(8, 8).Radius(u.RadiusXS).Background(dot).AccessHidden(true)
-			})
-			assets.ProviderLogo(ctx, entry.Config.Kind, t.Tokens.Dark).Size(16, 16).Margin(2, 0, 0, 0).AlignSelf(n.Start).Shrink(0)
+			// The dot and logo share the title line, so they stay centered on it
+			// whatever height its buttons give it; the status line starts under the name.
 			n.Column(ctx).Grow(1).MinWidth(0).Gap(4).Children(func() {
 				n.Row(ctx).FillWidth().MinWidth(0).AlignItems(n.Center).Gap(6).Children(func() {
+					n.Box(ctx).Size(12, 12).Shrink(0).AlignItems(n.Center).Justify(n.Center).Children(func() {
+						n.Box(ctx).Size(8, 8).Radius(u.RadiusXS).Background(dot).AccessHidden(true)
+					})
+					assets.ProviderLogo(ctx, entry.Config.Kind, t.Tokens.Dark).Size(16, 16).Margin(0, 6, 0, 6).Shrink(0)
 					if d.settingButton(ctx.Key("name"), u.ButtonOptions{Label: entry.Config.DisplayName, Variant: u.ButtonGhost, Expanded: card.expanded}).MinWidth(0).Padding(0).Radius(u.RadiusXS).Background(n.Transparent).Expanded(card.expanded).Clicked() {
 						card.expanded = !card.expanded
 					}
@@ -368,7 +370,7 @@ func (d *desktop) providerSettingsCard(ctx *n.Context, entry c.ProviderSettingsE
 						d.providerMaintenanceControl(ctx, entry, action, *method)
 					}
 				})
-				n.Row(ctx).MinWidth(0).AlignItems(n.Center).Gap(6).Wrap().Children(func() {
+				n.Row(ctx).MinWidth(0).Padding(0, 0, 0, 12+6+6+16+6+6).AlignItems(n.Center).Gap(6).Wrap().Children(func() {
 					n.Icon(ctx, icons.Get(glyph, false)).Size(14, 14).TextColor(color).Shrink(0).AccessHidden(true)
 					n.Text(ctx, status).SingleLine().TextColor(color).Role(n.RoleStatus)
 					if detail != "" {
