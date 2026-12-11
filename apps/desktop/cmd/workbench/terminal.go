@@ -55,6 +55,10 @@ type desktopTerminal struct {
 	// find owns the search bar over the terminal.
 	find, focusFind, refocus bool
 	query, searched          string
+	// The details card floats over an agent session's Terminal and opens
+	// only from the toolbar toggle.
+	detailsOpen         bool
+	detailsTriggerFrame time.Time
 }
 
 var terminalTitleSpinner = regexp.MustCompile(`^((?:π|Pi) )?[\x{2800}-\x{28ff}] *`)
@@ -374,6 +378,8 @@ func (d *desktop) terminalContent(ctx *n.Context, worktree string, tab *c.Termin
 	case view.term == nil:
 		n.Text(ctx, d.tr.ChatLoading()).Padding(8)
 	case view.window != nil:
+		// A detached Terminal returns without the card it had open.
+		view.detailsOpen = false
 		n.Column(ctx).Fill().Center().Children(func() {
 			if d.theme.Button(ctx, u.ButtonOptions{Label: d.tr.DetachedReturnToMain(), Variant: u.ButtonOutline}).Clicked() {
 				view.window.Close()
@@ -385,8 +391,40 @@ func (d *desktop) terminalContent(ctx *n.Context, worktree string, tab *c.Termin
 			view.term.SetFont(terminalFont(font, size))
 			view.font, view.fontSize = font, size
 		}
-		d.renderTerminalView(ctx, tab, view)
+		// One keyed frame whether or not the card can show, so the Terminal
+		// surface keeps its identity and focus when that changes.
+		presented := d.presentedTerminalDetails() == view
+		if !presented {
+			view.detailsOpen = false
+		}
+		frame := n.Box(ctx).Key(tab.ID).Fill().MinWidth(0).MinHeight(0)
+		frame.Children(func() {
+			d.renderTerminalView(ctx, tab, view)
+			if presented {
+				presence := d.detailsTransition(ctx, frame)("terminal-details", view.detailsOpen)
+				d.chatDetailsInline(ctx, worktree, presence, view.detailsPanel())
+			}
+		})
 	}
+}
+
+// presentedTerminalDetails returns the agent Terminal session the presented
+// view exists to show, when its Worktree has details to present.
+func (d *desktop) presentedTerminalDetails() *desktopTerminal {
+	session := d.presentedWorktreeSession()
+	if session == nil || d.projectForWorktree(session.WorktreeID) == nil {
+		return nil
+	}
+	id, ok := session.TerminalViewTab()
+	// The card draws over the Terminal, so it must be the shown Tab.
+	if active := mainWorktreeActiveTab(session); !ok || active == nil || *active != id {
+		return nil
+	}
+	view := d.terminals[id]
+	if view == nil || view.window != nil || view.worktreeID != session.WorktreeID {
+		return nil
+	}
+	return view
 }
 
 func (d *desktop) renderTerminalView(ctx *n.Context, tab *c.TerminalTab, view *desktopTerminal) {

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/JonZhang3/hearth/apps/desktop/internal/app"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/icons"
@@ -49,13 +50,36 @@ func (view *chatView) detailsVisible() bool {
 	return view.detailsCompactOpen
 }
 
-// The compact card overlays the Chat. Its visibility and the inline space
-// it reserves must transition independently when the viewport changes width.
-func (d *desktop) chatDetailsLayout(ctx *n.Context, frame n.Element, view *chatView, worktree string) (presence, inset float32) {
+// chatDetailsPanel is one presentation of the details card: a Chat's, or
+// an agent Terminal session's, which has no Chat and always floats.
+type chatDetailsPanel struct {
+	open, floating bool
+	trigger        *time.Time
+	close          func()
+	chat           *chatView
+}
+
+func (view *chatView) detailsPanel() chatDetailsPanel {
+	return chatDetailsPanel{
+		open: view.detailsVisible(), floating: !view.detailsWide, trigger: &view.detailsTriggerFrame,
+		close: func() { view.detailsCompactOpen = false }, chat: view,
+	}
+}
+
+func (view *desktopTerminal) detailsPanel() chatDetailsPanel {
+	return chatDetailsPanel{
+		open: view.detailsOpen, floating: true, trigger: &view.detailsTriggerFrame,
+		close: func() { view.detailsOpen = false },
+	}
+}
+
+// detailsTransition eases the card's presence on frame; the first frame
+// that mounts it, and reduced motion, jump to the target.
+func (d *desktop) detailsTransition(ctx *n.Context, frame n.Element) func(key string, visible bool) float32 {
 	mounted := n.Local(frame, "chat-details-mounted", func() bool { return false })
 	immediate := !*mounted || ctx.Preferences().ReduceMotion
 	*mounted = true
-	transition := func(key string, visible bool) float32 {
+	return func(key string, visible bool) float32 {
 		target, duration := float32(0), "motion-base"
 		if visible {
 			target, duration = 1, "motion-slow"
@@ -65,11 +89,17 @@ func (d *desktop) chatDetailsLayout(ctx *n.Context, frame n.Element, view *chatV
 		}
 		return frame.AnimateTo(key, target, n.Animation{Duration: d.theme.Tokens.Duration(duration), Ease: n.Linear})
 	}
+}
+
+// The compact card overlays the Chat. Its visibility and the inline space
+// it reserves must transition independently when the viewport changes width.
+func (d *desktop) chatDetailsLayout(ctx *n.Context, frame n.Element, view *chatView, worktree string) (presence, inset float32) {
+	transition := d.detailsTransition(ctx, frame)
 	visible := view.detailsLayoutReady && view.detailsVisible() && d.projectForWorktree(worktree) != nil
 	return transition("chat-details", visible), (chatDetailsCardWidth + chatDetailsInset) * transition("chat-details-inset", visible && view.detailsWide)
 }
 
-func (d *desktop) chatDetailsInline(ctx *n.Context, view *chatView, worktree string, presence float32) {
+func (d *desktop) chatDetailsInline(ctx *n.Context, worktree string, presence float32, p chatDetailsPanel) {
 	if presence <= 0 {
 		return
 	}
@@ -77,21 +107,20 @@ func (d *desktop) chatDetailsInline(ctx *n.Context, view *chatView, worktree str
 	// Clip at the Chat's own right edge even when a Terminal is beside it.
 	n.Column(ctx).Key("chat-details").Absolute().Top(0).Right(0).Left(0).Bottom(0).
 		Padding(chatDetailsInset).AlignItems(n.End).Clip().PassThrough().Children(func() {
-		exiting := !view.detailsVisible()
+		exiting := !p.open
 		panel := n.Column(ctx).Width(chatDetailsCardWidth).MaxWidthPercent(100).
 			Padding(4).Gap(2).Translate((1-presence)*(chatDetailsCardWidth+chatDetailsInset), 0).Radius(u.RadiusXL).
 			Border(1, t.Tokens.Color("edge")).Background(t.Tokens.Color("popover")).IgnoreInput(exiting).AccessHidden(exiting).
 			Role(n.RoleGroup).Label(d.tr.ChatDetailsTitle())
-		if !view.detailsWide && !exiting && !view.detailsTriggerFrame.Equal(ctx.Now()) && panel.PressedOutside() {
-			view.detailsCompactOpen = false
+		if p.floating && !exiting && !p.trigger.Equal(ctx.Now()) && panel.PressedOutside() {
+			p.close()
 			ctx.Invalidate()
 		}
-		t.Tokens.Elevate(panel, "floating")
-		panel.Children(func() { d.sourceChatDetails(ctx, worktree, view) })
+		panel.Children(func() { d.sourceChatDetails(ctx, worktree, p) })
 	})
 }
 
-func (d *desktop) sourceChatDetails(ctx *n.Context, worktree string, view *chatView) {
+func (d *desktop) sourceChatDetails(ctx *n.Context, worktree string, p chatDetailsPanel) {
 	t, tr := d.theme, d.tr
 	project := d.projectForWorktree(worktree)
 	if project == nil {
@@ -186,10 +215,10 @@ func (d *desktop) sourceChatDetails(ctx *n.Context, worktree string, view *chatV
 		}
 	}
 	if s != nil {
-		d.chatDetailsGitRows(ctx, worktree, view, s, loadingGit)
+		d.chatDetailsGitRows(ctx, worktree, p, s, loadingGit)
 	}
-	if !remote {
-		d.sideChatDetails(ctx.Key("side-chats"), worktree, view)
+	if !remote && p.chat != nil {
+		d.sideChatDetails(ctx.Key("side-chats"), worktree, p.chat)
 	}
 	if local && len(main.snapshot.Agents) > 0 {
 		d.chatDetailsSeparator(ctx)
@@ -201,7 +230,7 @@ func (d *desktop) sourceChatDetails(ctx *n.Context, worktree string, view *chatV
 	}
 }
 
-func (d *desktop) chatDetailsGitRows(ctx *n.Context, worktree string, view *chatView, s *sourceWorktree, loadingGit bool) {
+func (d *desktop) chatDetailsGitRows(ctx *n.Context, worktree string, p chatDetailsPanel, s *sourceWorktree, loadingGit bool) {
 	t, tr := d.theme, d.tr
 	if loadingGit {
 		d.chatDetailsSkeletonRow(ctx.Key("branch-loading"), 70, tr.DiffViewerLoading())
@@ -268,8 +297,8 @@ func (d *desktop) chatDetailsGitRows(ctx *n.Context, worktree string, view *chat
 		label, icon = tr.SourceControlPush(), "CloudUploadIcon"
 	}
 	button := func() {
-		if !view.detailsWide {
-			view.detailsCompactOpen = false
+		if p.floating {
+			p.close()
 		}
 		if push {
 			d.sourceAction(s, "git.remote", c.SourceControlRequest{Action: "push"})

@@ -41,19 +41,37 @@ func (d *desktop) worktreeToolbar(ctx *n.Context, budget float32, session *c.Wor
 			run:               func() { d.openProjectCommands(*project, session.WorktreeID) },
 		}}, actions...)
 	}
+	// The details toggle serves the view's Chat, or its agent Terminal
+	// session, whose card always floats.
+	var details struct {
+		selected bool
+		trigger  *time.Time
+		toggle   func()
+	}
 	if detailsView != nil {
-		selected := detailsView.detailsLayoutReady && detailsView.detailsVisible()
+		details.selected = detailsView.detailsLayoutReady && detailsView.detailsVisible()
+		details.trigger = &detailsView.detailsTriggerFrame
+		details.toggle = func() {
+			if !detailsView.detailsWide {
+				detailsView.detailsCompactOpen = !details.selected
+				return
+			}
+			detailsView.detailsHidden = details.selected
+			// An explicit choice outranks restoring the card hidden for a gone session.
+			detailsView.detailsGoneHid = false
+		}
+	} else if terminal := d.presentedTerminalDetails(); terminal != nil {
+		details.selected = terminal.detailsOpen
+		details.trigger = &terminal.detailsTriggerFrame
+		details.toggle = func() { terminal.detailsOpen = !details.selected }
+	}
+	if details.toggle != nil {
+		selected := details.selected
 		actions = append([]toolbarAction{{
 			ContextMenuAction: u.ContextMenuAction{ID: "details", Label: tr.ChatDetailsTitle(), Icon: "InformationCircleIcon", Checked: &selected},
 			run: func() {
-				detailsView.detailsTriggerFrame = ctx.Now()
-				if !detailsView.detailsWide {
-					detailsView.detailsCompactOpen = !selected
-					return
-				}
-				detailsView.detailsHidden = selected
-				// An explicit choice outranks restoring the card hidden for a gone session.
-				detailsView.detailsGoneHid = false
+				*details.trigger = ctx.Now()
+				details.toggle()
 			},
 		}}, actions...)
 	}
@@ -143,7 +161,7 @@ func (d *desktop) worktreeToolbar(ctx *n.Context, budget float32, session *c.Wor
 				button.Expanded(selected)
 				// The toggle owns the whole click, including the press before its release.
 				if button.PressedInside() {
-					detailsView.detailsTriggerFrame = ctx.Now()
+					*details.trigger = ctx.Now()
 				}
 			}
 			if focus == action.ID {

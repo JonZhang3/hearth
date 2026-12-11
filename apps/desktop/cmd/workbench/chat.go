@@ -1275,7 +1275,7 @@ func (d *desktop) chatContent(ctx *n.Context, tab *c.ChatTab) {
 			n.Column(ctx).Absolute().Top(0).Left(0).Right(detailsWidth).Bottom(0).MinHeight(0).Center().Padding(24).Children(func() {
 				d.chatProviderSessionNotice(ctx.Key("provider-session"), view)
 			})
-			d.chatDetailsInline(ctx, view, tab.WorktreeID, detailsPresence)
+			d.chatDetailsInline(ctx, tab.WorktreeID, detailsPresence, view.detailsPanel())
 			return
 		}
 		// The Composer's Project and Worktree pickers change where an unsent
@@ -1373,7 +1373,7 @@ func (d *desktop) chatContent(ctx *n.Context, tab *c.ChatTab) {
 			})
 		})
 		d.chatSendCopy(ctx, view, frame)
-		d.chatDetailsInline(ctx, view, tab.WorktreeID, detailsPresence)
+		d.chatDetailsInline(ctx, tab.WorktreeID, detailsPresence, view.detailsPanel())
 		d.imageLightbox(ctx, &view.attachmentPreview)
 	})
 }
