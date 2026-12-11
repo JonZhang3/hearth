@@ -289,23 +289,20 @@ func (d *desktop) renderRightSidebar(ctx *n.Context, widths app.ShellWidths, f r
 		if v == nil {
 			return
 		}
-		// Preserve the inset while painting the divider below the shared rail.
+		// Preserve the inset while drawing the divider below the shared rail.
 		const dividerWidth = 1
-		edge := d.theme.Tokens.Color("edge")
 		tools := n.Box(ctx).MinWidth(0).FillHeight().Shrink(0).
 			BorderWidth(0, 0, 0, dividerWidth).BorderColor(n.Transparent).
-			Background(d.theme.Tokens.Color("sunken")).
-			DrawOver(func(p *n.Painter, bounds n.Rect) {
-				if bounds.H > u.MorphingTabsHeaderHeight {
-					p.Fill(n.Rect{X: bounds.X, Y: bounds.Y + u.MorphingTabsHeaderHeight, W: dividerWidth, H: bounds.H - u.MorphingTabsHeaderHeight}, edge, 0)
-				}
-			})
+			Background(d.theme.Tokens.Color("sunken"))
 		if f.fill {
 			tools.FillWidth()
 		} else {
 			tools.Width(d.rightSidebar.panelWidth)
 		}
 		tools.Children(func() { d.rightSidebarTools(ctx, v) })
+		// A border, like the tool headers' rules, so both lines render alike.
+		n.Box(ctx).Absolute().Left(0).Top(u.MorphingTabsHeaderHeight).Bottom(0).Width(dividerWidth).
+			BorderWidth(0, 0, 0, dividerWidth).BorderColor(d.theme.Tokens.Color("edge")).PassThrough().AccessHidden(true)
 	})
 }
 
