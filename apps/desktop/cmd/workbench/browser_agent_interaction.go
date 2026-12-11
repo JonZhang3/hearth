@@ -50,24 +50,36 @@ func (d *desktop) waitForBrowserAgentCondition(ctx context.Context, lease *brows
 	}
 	wait, cancel := context.WithTimeout(ctx, time.Duration(timeout)*time.Millisecond)
 	defer cancel()
-	err := browserPoll(wait, func() bool {
+	err := browserPollAgent(wait, func() (bool, error) {
 		var matched bool
 		world, err := d.browserAgentWorld(wait, lease)
 		if err != nil {
-			return false
+			return false, err
 		}
 		if ref != 0 {
 			if _, err := d.browserAgentRef(wait, lease, condition.Ref); err != nil {
-				return condition.Condition == "element_gone"
+				return condition.Condition == "element_gone", nil
 			}
 		}
 		params := map[string]any{"condition": condition.Condition, "ref": ref, "text": condition.Text}
-		return d.browserEvaluate(wait, lease, world, 0, "condition", params, &matched) == nil && matched
+		err = d.browserEvaluate(wait, lease, world, 0, "condition", params, &matched)
+		return matched, err
 	})
-	if err != nil {
+	if err != nil && !browserAgentStopsPolling(err) {
 		return errors.New("Timed out waiting for browser condition")
 	}
-	return nil
+	return err
+}
+
+// browserAgentStopsPolling reports errors that waiting cannot resolve: a
+// JavaScript dialog blocks the page, or the page is gone.
+func browserAgentStopsPolling(err error) bool {
+	return browserDialogBlocks(err) || errors.Is(err, errBrowserPageUnavailable)
+}
+
+// browserDialogBlocks reports a JavaScript dialog holding the page.
+func browserDialogBlocks(err error) bool {
+	return errors.Is(err, errBrowserDialogOpen) || errors.Is(err, errBrowserActionDialogOpened)
 }
 
 func (d *desktop) browserAgentInteract(ctx context.Context, lease *browserAgentLease, world, epoch int, tool string, args browserAgentArguments, ref int) (bool, error) {
@@ -117,7 +129,23 @@ func (d *desktop) browserAgentInteract(ctx context.Context, lease *browserAgentL
 		return feedback(point, i18n.Translator.BrowserPointerScrolling, func() error {
 			return evaluate("scroll", map[string]any{"x": args.DeltaX, "y": args.DeltaY})
 		})
-	case "browser_type", "browser_fill", "browser_press":
+	case "browser_hover":
+		point, err := d.browserAgentPosition(ctx, lease, world, epoch, ref, false)
+		if err != nil {
+			return false, err
+		}
+		return feedback(point, i18n.Translator.BrowserPointerHovering, func() error {
+			return d.browserCDP(ctx, lease, epoch, "Input.dispatchMouseEvent",
+				map[string]any{"type": "mouseMoved", "x": point.X, "y": point.Y}, nil)
+		})
+	case "browser_press":
+		if ref == 0 {
+			return feedback(nil, i18n.Translator.BrowserPointerPressing, func() error {
+				return d.browserAgentKey(ctx, lease, epoch, args.Key)
+			})
+		}
+		fallthrough
+	case "browser_type", "browser_fill":
 		editable := tool != "browser_press"
 		point, err := d.browserAgentPosition(ctx, lease, world, epoch, ref, editable)
 		if err != nil {
@@ -128,6 +156,12 @@ func (d *desktop) browserAgentInteract(ctx context.Context, lease *browserAgentL
 			label = i18n.Translator.BrowserPointerPressing
 		}
 		return feedback(point, label, func() error {
+			if tool == "browser_fill" {
+				var set bool
+				if err := d.browserEvaluate(ctx, lease, world, epoch, "fillPicker", map[string]any{"ref": ref, "text": args.Text}, &set); err != nil || set {
+					return err
+				}
+			}
 			focusErr := d.browserEvaluate(ctx, lease, world, epoch, "focusInput", map[string]any{"ref": ref, "replace": tool == "browser_fill"}, &done)
 			if focusErr != nil || !done {
 				return errors.New("The target does not have page input focus")
@@ -179,7 +213,7 @@ func (d *desktop) browserAgentClickRef(ctx context.Context, lease *browserAgentL
 	label := i18n.Translator.BrowserPointerClicking
 	pointer, err := d.moveBrowserAgentPointer(ctx, lease, epoch, point, label)
 	defer func() {
-		if !dispatched && !errors.Is(err, errBrowserOutcomeUnknown) {
+		if !dispatched && !errors.Is(err, errBrowserOutcomeUnknown) && !errors.Is(err, errBrowserActionDialogOpened) {
 			d.cancelBrowserAgentPointer(lease, pointer)
 		}
 	}()
@@ -212,7 +246,7 @@ func (d *desktop) browserAgentClickRef(ctx context.Context, lease *browserAgentL
 		}
 		point = latest
 	}
-	err = d.pageCDP(ctx, epoch, "Hearth.click", map[string]any{"x": point.X, "y": point.Y}, nil, func() (*browserPage, error) {
+	err = d.agentPageCDP(ctx, lease, false, epoch, "Hearth.click", map[string]any{"x": point.X, "y": point.Y}, nil, func() (*browserPage, error) {
 		page, err := d.browserAgentPage(lease, epoch)
 		if err == nil && pointer.sequence != 0 && page.pointerSequence == pointer.sequence && page.visible && d.browserActive(lease.key) {
 			d.sendBrowserAgentPointer(page, pointer, point, label, pointerClick)
@@ -230,28 +264,39 @@ func (d *desktop) browserAgentKey(ctx context.Context, lease *browserAgentLease,
 	return d.browserCDP(ctx, lease, epoch, "Hearth.press", params, nil)
 }
 
+// browserNamedKeys maps each named key, which is also its DOM code, to its
+// Windows virtual-key code.
+var browserNamedKeys = map[string]int{
+	"Enter": 13, "Tab": 9, "Escape": 27, "Backspace": 8, "Delete": 46, "ArrowLeft": 37, "ArrowUp": 38,
+	"ArrowRight": 39, "ArrowDown": 40, "Home": 36, "End": 35, "PageUp": 33, "PageDown": 34, "Space": 32,
+}
+
+var browserKeyModifiers = map[string]int{"Alt": 1, "Control": 2, "Meta": 4, "Shift": 8}
+
 func browserAgentKeyParams(combination string) (map[string]any, error) {
-	type keyInfo struct {
-		code string
-		vk   int
+	if combination == "" {
+		return nil, errors.New("Unknown browser key")
 	}
-	keys := map[string]keyInfo{
-		"Enter": {"Enter", 13}, "Tab": {"Tab", 9}, "Escape": {"Escape", 27}, "Backspace": {"Backspace", 8},
-		"Delete": {"Delete", 46}, "ArrowLeft": {"ArrowLeft", 37}, "ArrowUp": {"ArrowUp", 38},
-		"ArrowRight": {"ArrowRight", 39}, "ArrowDown": {"ArrowDown", 40}, "Home": {"Home", 36}, "End": {"End", 35},
-		"PageUp": {"PageUp", 33}, "PageDown": {"PageDown", 34}, "Space": {"Space", 32},
+	// The final key may itself be "+", as in "Control++".
+	key, prefix := combination, ""
+	if split := strings.LastIndex(combination[:len(combination)-1], "+"); split >= 0 {
+		key, prefix = combination[split+1:], combination[:split]
 	}
-	parts := strings.Split(combination, "+")
 	modifiers := 0
-	for _, part := range parts[:len(parts)-1] {
-		bit := map[string]int{"Alt": 1, "Control": 2, "Meta": 4, "Shift": 8}[part]
-		if bit == 0 || modifiers&bit != 0 {
-			return nil, errors.New("Unknown or repeated browser key modifier")
+	if prefix != "" {
+		for _, part := range strings.Split(prefix, "+") {
+			bit := browserKeyModifiers[part]
+			if bit == 0 || modifiers&bit != 0 {
+				return nil, errors.New("Unknown or repeated browser key modifier")
+			}
+			modifiers |= bit
 		}
-		modifiers |= bit
 	}
-	key := parts[len(parts)-1]
-	info, present := keys[key]
+	vk, present := browserNamedKeys[key]
+	code := ""
+	if present {
+		code = key
+	}
 	text := ""
 	switch {
 	case key == "Space":
@@ -259,12 +304,17 @@ func browserAgentKeyParams(combination string) (map[string]any, error) {
 	case key == "Enter":
 		text = "\r"
 	case !present && utf8.RuneCountInString(key) == 1:
-		text = key
 		r, _ := utf8.DecodeRuneInString(key)
+		if modifiers&8 != 0 {
+			// Shift selects the uppercase character a physical keyboard types.
+			r = unicode.ToUpper(r)
+			key = string(r)
+		}
+		text = key
 		if upper := unicode.ToUpper(r); upper >= 'A' && upper <= 'Z' {
-			info = keyInfo{"Key" + string(upper), int(upper)}
+			code, vk = "Key"+string(upper), int(upper)
 		} else if r >= '0' && r <= '9' {
-			info = keyInfo{"Digit" + key, int(r)}
+			code, vk = "Digit"+key, int(r)
 		}
 	case !present:
 		return nil, errors.New("Unknown browser key")
@@ -272,5 +322,5 @@ func browserAgentKeyParams(combination string) (map[string]any, error) {
 	if modifiers&7 != 0 {
 		text = ""
 	}
-	return map[string]any{"key": key, "code": info.code, "windowsVirtualKeyCode": info.vk, "modifiers": modifiers, "text": text}, nil
+	return map[string]any{"key": key, "code": code, "windowsVirtualKeyCode": vk, "modifiers": modifiers, "text": text}, nil
 }

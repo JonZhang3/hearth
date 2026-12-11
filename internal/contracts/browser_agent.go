@@ -18,6 +18,9 @@ type BrowserAgentRequest struct {
 	LocalChat     bool
 	Tabs          []BrowserAgentTab
 	Tool          string
+	// TurnID names the Chat turn that issued the call, or is empty for a
+	// Terminal Agent.
+	TurnID        string
 	RemoteNetwork bool
 	ConnectionID  string
 	RemoteForward *SSHForwardInput
@@ -42,8 +45,11 @@ type BrowserAgentHost func(context.Context, BrowserAgentRequest) BrowserAgentRes
 
 type BrowserAgentTabInput struct {
 	WorktreeID, ViewID, TabID string
-	Create, Select, LocalChat bool
-	Metadata                  *BrowserAgentTabMetadata
+	// Create adds the tab to its view and shows it there. Reveal opens the
+	// view's hidden right Sidebar on the tab. Close removes the tab from the
+	// view that owns it.
+	Create, LocalChat, Reveal, Close bool
+	Metadata                         *BrowserAgentTabMetadata
 }
 
 // BrowserAgentTabMetadata persists page state in the View that owns the tab.

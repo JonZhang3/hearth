@@ -246,6 +246,7 @@ void NotifyDrained() {
 void SchedulePump(int64_t delay);
 bool RouteGuestShortcut(NSEvent* event);
 void NotifyGuestPointerDown(NSEvent* event);
+void NoteGuestKeyDown(NSEvent* event);
 
 void Pump() {
   if (!initialized) return;
@@ -314,6 +315,7 @@ void InstallApplicationProtocol() {
   IMP wrapped = imp_implementationWithBlock(^(id self, NSEvent* event) {
     CefScopedSendingEvent scope;
     NotifyGuestPointerDown(event);
+    NoteGuestKeyDown(event);
     if (RouteGuestShortcut(event)) return;
     reinterpret_cast<void (*)(id, SEL, NSEvent*)>(original)(self, @selector(sendEvent:), event);
   });
@@ -367,7 +369,7 @@ class Client final : public CefClient,
   CefRefPtr<CefDownloadHandler> GetDownloadHandler() override { return this; }
   bool OnBeforeDownload(CefRefPtr<CefBrowser>, CefRefPtr<CefDownloadItem> item,
                         const CefString& name, CefRefPtr<CefBeforeDownloadCallback> callback) override {
-    return automation.BeginDownload(item, name, callback);
+    return automation.BeginDownload(item, name, callback, [this](const std::string& event) { Notify(kAutomationEvent, event); });
   }
   void OnDownloadUpdated(CefRefPtr<CefBrowser>, CefRefPtr<CefDownloadItem> item,
                          CefRefPtr<CefDownloadItemCallback> callback) override {
@@ -668,7 +670,18 @@ void NotifyGuestPointerDown(NSEvent* event) {
   NSView* content = event.window.contentView;
   if (!content) return;
   NSPoint point = [content.superview ?: content convertPoint:event.locationInWindow fromView:nil];
-  if (Client* guest = GuestForView([content hitTest:point])) guest->Notify(kGuestPointerDown);
+  if (Client* guest = GuestForView([content hitTest:point])) {
+    guest->automation.NoteUserInput();
+    guest->Notify(kGuestPointerDown);
+  }
+}
+
+// A key the user types into a page is the user's gesture, not the Agent's.
+void NoteGuestKeyDown(NSEvent* event) {
+  if (event.type != NSEventTypeKeyDown || views.empty()) return;
+  NSResponder* responder = (event.window ?: NSApp.keyWindow).firstResponder;
+  if (![responder isKindOfClass:NSView.class]) return;
+  if (Client* guest = GuestForView((NSView*)responder)) guest->automation.NoteUserInput();
 }
 
 // AppKit resolves key equivalents before the Chromium view handles keyDown:.

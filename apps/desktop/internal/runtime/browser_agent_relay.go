@@ -167,8 +167,8 @@ func (client *RemoteRPCClient) receiveBrowser(raw json.RawMessage) (bool, error)
 
 func relayBrowserTool(tool string) bool {
 	switch tool {
-	case "browser_tabs", "browser_open", "browser_snapshot", "browser_screenshot", "browser_dialog", "browser_inspect",
-		"browser_click", "browser_type", "browser_fill", "browser_press", "browser_scroll", "browser_check", "browser_uncheck", "browser_select",
+	case "browser_tabs", "browser_open", "browser_snapshot", "browser_text", "browser_screenshot", "browser_dialog", "browser_inspect",
+		"browser_click", "browser_hover", "browser_type", "browser_fill", "browser_press", "browser_scroll", "browser_check", "browser_uncheck", "browser_select",
 		"browser_accept_dialog", "browser_cancel_dialog", "browser_fill_dialog", "finish":
 		return true
 	default:

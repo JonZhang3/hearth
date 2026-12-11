@@ -58,6 +58,7 @@ type desktop struct {
 	rightSidebar                rightSidebarState
 	worktreeToolbarMenu         u.ContextMenuState
 	downloads                   downloadList
+	downloadHistory             *downloadHistory
 	sourceControl               sourceControlState
 	terminals                   map[string]*desktopTerminal
 	appIcon                     applicationIcon
@@ -272,6 +273,7 @@ func main() {
 	d.mountNotifications()
 	defer d.notifications.stop()
 	d.mountPower(*root)
+	d.mountDownloadHistory(*root)
 	defer d.power.stop()
 	d.mountExplorer(*root)
 	defer d.stopExplorer()

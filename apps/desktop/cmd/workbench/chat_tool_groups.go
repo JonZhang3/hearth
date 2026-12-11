@@ -106,6 +106,9 @@ func chatBrowserToolStep(name string, item, payload map[string]any) string {
 	action := toolText(input["action"])
 	switch name {
 	case "browser_tabs":
+		if action == "close" {
+			return "close"
+		}
 		return "tabs"
 	case "browser_open":
 		switch action {
@@ -116,14 +119,14 @@ func chatBrowserToolStep(name string, item, payload map[string]any) string {
 		}
 	case "browser_observe":
 		switch format := toolText(input["format"]); format {
-		case "screenshot", "dialog":
+		case "screenshot", "dialog", "text":
 			return format
 		default:
 			return "read"
 		}
 	case "browser_act":
 		switch action {
-		case "click", "type", "fill", "press", "scroll", "check", "uncheck", "select", "accept_dialog", "cancel_dialog", "fill_dialog":
+		case "click", "hover", "type", "fill", "press", "scroll", "check", "uncheck", "select", "accept_dialog", "cancel_dialog", "fill_dialog":
 			return action
 		default:
 			return "interact"

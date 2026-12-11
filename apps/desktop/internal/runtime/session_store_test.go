@@ -781,7 +781,7 @@ func TestBrowserAgentTabBelongsToTheRequestingView(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	input := c.BrowserAgentTabInput{WorktreeID: "worktree", ViewID: origin.ViewID, TabID: "agent-browser", Create: true, Select: true}
+	input := c.BrowserAgentTabInput{WorktreeID: "worktree", ViewID: origin.ViewID, TabID: "agent-browser", Create: true}
 	tab, err := store.browserAgentTab(input)
 	if err != nil || tab.ProfileID != "private" {
 		t.Fatalf("the Agent page must open in private storage: %v, %v", tab, err)
@@ -789,6 +789,37 @@ func TestBrowserAgentTabBelongsToTheRequestingView(t *testing.T) {
 	after, err := store.GetActiveView("worktree")
 	if err != nil || after.ViewID != before.ViewID {
 		t.Fatalf("a background Agent displaced the user's view: %v, %v", after, err)
+	}
+	// The Chat's own view shows the page, so the user finds it open on
+	// returning to that Chat.
+	view := func() *c.WorktreeSession {
+		store.mu.Lock()
+		defer store.mu.Unlock()
+		current, err := store.hydrateLocked(store.views[origin.ViewID])
+		if err != nil {
+			t.Fatal(err)
+		}
+		return current
+	}
+	shown := view()
+	if !shown.Sidebar.Visible || shown.Sidebar.ActiveTabID == nil || *shown.Sidebar.ActiveTabID != tab.ID {
+		t.Fatalf("the background Chat's view does not show its Agent page: %+v", shown.Sidebar)
+	}
+	hidden := view()
+	hidden.Sidebar.Visible = false
+	if _, err := store.UpdateWorktree(hidden); err != nil {
+		t.Fatal(err)
+	}
+	reveal := input
+	reveal.Create, reveal.Reveal = false, true
+	if _, err := store.browserAgentTab(reveal); err != nil {
+		t.Fatal(err)
+	}
+	if !view().Sidebar.Visible {
+		t.Fatal("an Agent action did not show its page in the Chat's view")
+	}
+	if after, err := store.GetActiveView("worktree"); err != nil || after.ViewID != before.ViewID {
+		t.Fatalf("showing the Agent page displaced the user's view: %v, %v", after, err)
 	}
 	input.Create = false
 	input.ViewID = before.ViewID

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/JonZhang3/hearth/apps/desktop/internal/app"
@@ -118,7 +119,7 @@ func TestBrowserQuitWaitsForAddressWriteAndBlocksLateStartup(t *testing.T) {
 				if d.finishWorktreeWrite(write, before, nil, errors.New("session unavailable")) {
 					t.Fatal("quit continued after the Browser destination failed to save")
 				}
-				if downloadCtx.Err() != nil || !d.downloads.meter().active {
+				if downloadCtx.Err() != nil || !d.downloads.downloading() {
 					t.Fatal("a Browser save failure must leave the download running")
 				}
 				engine := &testBrowserEngine{}
@@ -381,5 +382,35 @@ func TestBrowserAgentDiagnosticsPreserveFailureURLWithoutCredentials(t *testing.
 	if len(state.diagnostics) != 1 || state.diagnostics[0].URL != "https://example.com/api" ||
 		state.diagnostics[0].Message != "net::ERR_CONNECTION_RESET" || len(state.requests) != 0 {
 		t.Fatalf("diagnostics lost the request association or exposed credentials: %+v", state.diagnostics)
+	}
+}
+
+// A status the Agent's operation outlives must not come back once it ended:
+// a file chooser closed during a page read would otherwise tell the user the
+// Agent still waits for a file.
+func TestBrowserAgentStatusEndedOutOfOrderDoesNotReturn(t *testing.T) {
+	page := &browserPage{}
+	choose := &browserAgentStatus{status: "choose_file", shown: true}
+	page.agentStatus = choose
+	read := &browserAgentStatus{status: "read", shown: true, outer: choose}
+	page.agentStatus = read
+
+	page.endAgentStatus(choose)
+	if page.agentStatus != read {
+		t.Fatal("ending a covered status replaced the one shown")
+	}
+	page.endAgentStatus(read)
+	if page.agentStatus != nil {
+		t.Fatalf("the page still shows %q after every operation ended", page.agentStatus.status)
+	}
+}
+
+// An Agent must name the element it selects in; a missing ref has to say so
+// instead of failing later as a stale or missing page.
+func TestBrowserSelectRequiresRef(t *testing.T) {
+	value := "b"
+	err := validateBrowserAgentTarget(c.BrowserAgentRequest{Tool: "browser_select", LocalChat: true}, browserAgentArguments{TabID: "tab", Value: &value})
+	if err == nil || !strings.Contains(err.Error(), "ref") {
+		t.Fatalf("select without a ref passed validation: %v", err)
 	}
 }

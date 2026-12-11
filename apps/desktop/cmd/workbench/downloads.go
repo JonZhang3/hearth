@@ -39,6 +39,8 @@ type downloadTask struct {
 	err                                error
 	cancel                             context.CancelFunc
 	stopping                           bool
+	// browser is set for a download a browser page started.
+	browser *browserDownload
 }
 
 // The desktop owns downloads across Worktree switches and keeps their history for the current launch.
@@ -98,6 +100,7 @@ func (d *desktop) startDownload(worktree, relativePath string, target downloadDe
 	}
 	d.downloads.tasks = slices.DeleteFunc(d.downloads.tasks, func(current *downloadTask) bool { return current == retry })
 	d.downloads.tasks = slices.Insert(d.downloads.tasks, 0, task)
+	d.saveDownloadHistory()
 	d.window.Invalidate()
 
 	request := d.client.RequestWithIndependentWrite
@@ -108,9 +111,9 @@ func (d *desktop) startDownload(worktree, relativePath string, target downloadDe
 				if task.progress == progress {
 					return
 				}
-				before := d.downloads.meter()
+				before := d.downloads.meter(false)
 				task.progress = progress
-				if d.downloads.open || before != d.downloads.meter() {
+				if d.downloads.files.open || before != d.downloads.meter(false) {
 					d.window.Invalidate()
 				}
 			})
@@ -141,7 +144,7 @@ func (d *desktop) finishDownload(task *downloadTask, err error, canceled bool) {
 		d.downloads.tasks = slices.Insert(d.downloads.tasks, 0, task)
 	}
 	d.downloadsChanged()
-	if d.quitRequest != nil && !d.downloads.meter().active {
+	if d.quitRequest != nil && !d.downloads.downloading() {
 		d.resumeApplicationClose()
 	}
 }
@@ -151,9 +154,14 @@ func (d *desktop) removeDownload(task *downloadTask) {
 }
 
 func (d *desktop) downloadsChanged() {
-	if len(d.downloads.tasks) == 0 {
-		d.downloads = downloadList{}
+	// Close a list that emptied, but keep its state: the list can be
+	// building the row whose button removed its last download.
+	for _, browser := range []bool{false, true} {
+		if len(d.downloads.scoped(browser)) == 0 {
+			d.downloads.view(browser).open = false
+		}
 	}
+	d.saveDownloadHistory()
 	if d.window != nil {
 		d.window.Invalidate()
 	}

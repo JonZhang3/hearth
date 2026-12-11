@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -65,6 +66,7 @@ func verifyBrowserAgentWindow() error {
 <iframe title="Embedded form" srcdoc='<input placeholder="Frame field" oninput="document.querySelector(&apos;output&apos;).textContent=this.value"><output></output>'></iframe>
 <iframe title="Clipped frame" style="position:fixed;top:calc(100vh - 100px);right:0;border:0;width:100px;height:200px" srcdoc='<style>body{margin:0;overflow:hidden}button,div{position:absolute;top:0;left:0;width:100px}button{height:200px}div{height:75px;background:red}</style><button>Clipped target</button><div></div>'></iframe>
 <button onclick="document.querySelector('#dialog').textContent=prompt('Browser prompt')">Open prompt</button><p id="dialog"></p>
+<button onclick="alert('L'.repeat(300000))">Open large alert</button>
 <select aria-label="Confirm choice" onchange="if(confirm('Apply selection?')) document.querySelector('#confirmed').textContent='selection confirmed'"><option value="">No selection</option><option value="yes">Confirm</option></select><p id="confirmed"></p>
 <select id="large-choice" aria-label="Large choice" style="width:12em"></select>
 <p>After large choice</p>
@@ -77,6 +79,14 @@ func verifyBrowserAgentWindow() error {
 	})
 	mux.HandleFunc("/front", func(w http.ResponseWriter, _ *http.Request) {
 		fmt.Fprint(w, `<!doctype html><title>Front page</title><h1>Keep this tab in front</h1><button id="guarded" onclick="document.querySelector('#guarded-count').textContent='Unexpected click'">Guarded target</button><label><input id="guarded-check" type="checkbox" onclick="document.querySelector('#guarded-count').textContent='Unexpected click'">Guarded checkbox</label><p id="guarded-count"></p>`)
+	})
+	mux.HandleFunc("/tools", func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, `<!doctype html><title>Tools page</title>
+<button onmouseenter="document.querySelector('#hovered').textContent='hover seen'">Hover target</button><p id="hovered"></p><p id="pressed"></p>
+<div style="display:contents"><button>Wrapped action</button></div>
+<input type="date" aria-label="Travel date" oninput="document.querySelector('#date').textContent='date '+this.value"><p id="date"></p>
+<script>document.addEventListener('keydown',e=>{if(e.key==='Escape')document.querySelector('#pressed').textContent='escape seen'})</script>
+<article><p>`+strings.Repeat("Long article text. ", 1500)+`</p><p>Article end marker</p></article>`)
 	})
 	mux.HandleFunc("/storage", func(w http.ResponseWriter, _ *http.Request) {
 		fmt.Fprint(w, `<!doctype html><title>Profile verification</title>`)
@@ -128,6 +138,7 @@ func verifyBrowserAgentWindow() error {
 	}
 	d := &desktop{client: client, data: model, theme: u.NewTheme(false, nil)}
 	d.preferences = app.OpenPreferences(filepath.Join(root, "preferences.json"), nil)
+	d.browser.downloadsDirectory = filepath.Join(root, "Downloads")
 	var engine b.Engine
 	outcome := make(chan error, 1)
 	finished := false
@@ -443,16 +454,25 @@ func checkBrowserAgentWindow(ctx context.Context, d *desktop, worktree, view, ro
 	if err := os.WriteFile(file, []byte("upload"), 0600); err != nil {
 		return err
 	}
-	for _, command := range []struct {
-		tool string
-		args map[string]any
-	}{
-		{"browser_click", map[string]any{"ref": refs["Open prompt"]}},
-		{"browser_fill_dialog", map[string]any{"tab_id": "target", "text": "prompt response"}},
-	} {
-		if _, err := call(command.tool, command.args); err != nil {
-			return err
-		}
+	// A page controls dialog text. An oversized dialog must still reach the
+	// Agent, or every later command waits on the renderer it blocks.
+	large, err := call("browser_click", map[string]any{"ref": refs["Open large alert"]})
+	if err != nil || !strings.Contains(large.Text, `"outcome":"dialog_opened"`) {
+		return fmt.Errorf("a click did not report the oversized dialog it opened: %v %s", err, large.Text)
+	}
+	blocked := time.Now()
+	if _, err := call("browser_snapshot", map[string]any{"tab_id": "target"}); err == nil || time.Since(blocked) > 5*time.Second {
+		return fmt.Errorf("a snapshot did not fail promptly while a dialog blocked the page: %v", err)
+	}
+	if _, err := call("browser_cancel_dialog", map[string]any{"tab_id": "target"}); err != nil {
+		return err
+	}
+	prompted, err := call("browser_click", map[string]any{"ref": refs["Open prompt"]})
+	if err != nil || !strings.Contains(prompted.Text, `"outcome":"dialog_opened"`) {
+		return fmt.Errorf("a click did not report the prompt it opened: %v %s", err, prompted.Text)
+	}
+	if _, err := call("browser_fill_dialog", map[string]any{"tab_id": "target", "text": "prompt response"}); err != nil {
+		return err
 	}
 	if _, err := call("browser_files", map[string]any{
 		"tab_id": "target", "action": "upload", "ref": refs["Upload"], "path": file,
@@ -509,6 +529,9 @@ func checkBrowserAgentWindow(ctx context.Context, d *desktop, worktree, view, ro
 	}
 	if data, err := os.ReadFile(downloaded.Path); err != nil || string(data) != "Hearth download" {
 		return fmt.Errorf("downloaded content is incorrect: %v", err)
+	}
+	if err := checkBrowserDownloads(ctx, d, downloaded.Path, call, refs["Download fixture"]); err != nil {
+		return err
 	}
 	verified, err := call("browser_snapshot", map[string]any{"tab_id": "target", "mode": "full",
 		"wait": map[string]any{"condition": "text_appears", "text": "upload-fixture.txt"}})
@@ -576,6 +599,9 @@ func checkBrowserAgentWindow(ctx context.Context, d *desktop, worktree, view, ro
 			return err
 		}
 	}
+	if err := checkBrowserAgentTabTools(ctx, d, worktree, view, site, opened.ID, call); err != nil {
+		return err
+	}
 	navRefs, err := snapshot()
 	if err != nil {
 		return err
@@ -621,6 +647,153 @@ func checkBrowserAgentWindow(ctx context.Context, d *desktop, worktree, view, ro
 	}
 	if _, err := call("browser_click", map[string]any{"ref": reloaded["Keep this tab in front"]}); err == nil {
 		return errors.New("a ref survived closing its tab")
+	}
+	return nil
+}
+
+// Browser downloads save into the Downloads folder like a desktop browser's:
+// they stay listed after the call, never overwrite an earlier file, and a
+// page's own download needs no Agent at all.
+func checkBrowserDownloads(ctx context.Context, d *desktop, agentPath string,
+	call func(string, map[string]any) (c.BrowserAgentResult, error), link string) error {
+	if filepath.Dir(agentPath) != d.browser.downloadsDirectory || filepath.Base(agentPath) != "fixture.txt" {
+		return fmt.Errorf("the Agent's download was not saved into the Downloads folder: %s", agentPath)
+	}
+	// A plain click is the page's download, as when the user clicks the link.
+	if _, err := call("browser_click", map[string]any{"tab_id": "target", "ref": link}); err != nil {
+		return err
+	}
+	second := filepath.Join(d.browser.downloadsDirectory, "fixture (1).txt")
+	var listed []string
+	if err := browserPoll(ctx, func() bool {
+		listed, _ = browserOnMain(ctx, func() ([]string, error) {
+			var paths []string
+			for _, task := range d.downloads.tasks {
+				if task.browser != nil && task.progress.phase == downloadComplete {
+					paths = append(paths, task.target.path)
+				}
+			}
+			return paths, nil
+		})
+		return len(listed) == 2
+	}); err != nil {
+		return fmt.Errorf("browser downloads did not both complete in the downloads list: %v", listed)
+	}
+	if !slices.Contains(listed, agentPath) || !slices.Contains(listed, second) {
+		return fmt.Errorf("the downloads list has the wrong files: %v", listed)
+	}
+	for _, path := range []string{agentPath, second} {
+		if data, err := os.ReadFile(path); err != nil || string(data) != "Hearth download" {
+			return fmt.Errorf("a download overwrote or lost %s: %v", path, err)
+		}
+	}
+	// A site the user blocked from downloading several files writes nothing.
+	if _, err := browserOnMain(ctx, func() (struct{}, error) {
+		for _, page := range d.browser.pages {
+			page.downloadSites.allowed = map[string]bool{browserDownloadSource(page.address): false}
+		}
+		return struct{}{}, nil
+	}); err != nil {
+		return err
+	}
+	if _, err := call("browser_click", map[string]any{"tab_id": "target", "ref": link}); err != nil {
+		return err
+	}
+	blocked := filepath.Join(d.browser.downloadsDirectory, "fixture (2).txt")
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		count, _ := browserOnMain(ctx, func() (int, error) { return len(d.downloads.tasks), nil })
+		if _, err := os.Stat(blocked); err == nil || count != 2 {
+			return fmt.Errorf("a blocked site still downloaded: %d listed, file error %v", count, err)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	return nil
+}
+
+// An Agent must read a long page to its end, reach hover-only and keyboard-only
+// controls, and close only the tabs it opened.
+func checkBrowserAgentTabTools(ctx context.Context, d *desktop, worktree, view, site, tab string,
+	call func(string, map[string]any) (c.BrowserAgentResult, error)) error {
+	if _, err := call("browser_open", map[string]any{"action": "navigate", "tab_id": tab, "url": site + "/tools"}); err != nil {
+		return err
+	}
+	var text strings.Builder
+	offset := 0
+	for range 10 {
+		reply, err := call("browser_text", map[string]any{"tab_id": tab, "offset": offset})
+		if err != nil {
+			return err
+		}
+		var chunk struct {
+			Text string
+			Next *int `json:"next_offset"`
+		}
+		if err := json.Unmarshal([]byte(reply.Text), &chunk); err != nil {
+			return err
+		}
+		if offset == 0 && strings.Contains(chunk.Text, "Article end marker") {
+			return errors.New("the long page fit in one text chunk, so paging was not exercised")
+		}
+		text.WriteString(chunk.Text)
+		if chunk.Next == nil {
+			break
+		}
+		offset = *chunk.Next
+	}
+	if !strings.Contains(text.String(), "Article end marker") {
+		return errors.New("reading text in chunks did not reach the end of the page")
+	}
+	observed, err := call("browser_snapshot", map[string]any{"tab_id": tab})
+	if err != nil {
+		return err
+	}
+	var snapshot struct{ Items []struct{ Text, Ref string } }
+	if err := json.Unmarshal([]byte(observed.Text), &snapshot); err != nil {
+		return err
+	}
+	found := map[string]string{}
+	for _, item := range snapshot.Items {
+		found[item.Text] = item.Ref
+	}
+	hover := found["Hover target"]
+	// Controls the user sees stay reachable inside a display: contents wrapper.
+	if found["Wrapped action"] == "" {
+		return errors.New("a control inside a display: contents wrapper was missing from the snapshot")
+	}
+	if _, err := call("browser_fill", map[string]any{"ref": found["Travel date"], "text": "2026-12-24"}); err != nil {
+		return fmt.Errorf("the Agent could not fill a date input: %w", err)
+	}
+	if _, err := call("browser_hover", map[string]any{"ref": hover}); err != nil {
+		return err
+	}
+	if _, err := call("browser_press", map[string]any{"tab_id": tab, "key": "Escape"}); err != nil {
+		return err
+	}
+	for _, seen := range []string{"hover seen", "escape seen", "date 2026-12-24"} {
+		if _, err := call("browser_snapshot", map[string]any{"tab_id": tab,
+			"wait": map[string]any{"condition": "text_appears", "text": seen}}); err != nil {
+			return fmt.Errorf("the page did not receive the Agent's %q input: %w", seen, err)
+		}
+	}
+	if _, err := call("browser_tabs", map[string]any{"action": "close", "tab_id": "front"}); err == nil {
+		return errors.New("an Agent closed a tab the user opened")
+	}
+	if _, err := call("browser_tabs", map[string]any{"action": "close", "tab_id": tab}); err != nil {
+		return err
+	}
+	// The tab leaves the Chat's own view, which need not be presented.
+	closed := browserPoll(ctx, func() bool {
+		var remaining c.BrowserTab
+		err := d.client.Request(ctx, "worktreeSession.browserAgentTab",
+			c.BrowserAgentTabInput{WorktreeID: worktree, ViewID: view, TabID: tab}, &remaining)
+		return err != nil
+	})
+	if closed != nil {
+		return errors.New("closing the Agent's tab left it in the Chat's view")
+	}
+	if _, err := call("browser_snapshot", map[string]any{"tab_id": tab}); err == nil {
+		return errors.New("a closed Agent tab still answered")
 	}
 	return nil
 }

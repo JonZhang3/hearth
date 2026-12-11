@@ -71,6 +71,7 @@ func browserAgentTools(localFiles bool) []agentTool {
 	}
 	str := map[string]string{"type": "string"}
 	number := map[string]string{"type": "integer"}
+	delta := map[string]any{"type": "integer", "minimum": -10000, "maximum": 10000}
 	choice := func(values ...string) map[string]any {
 		return map[string]any{"type": "string", "enum": values}
 	}
@@ -79,20 +80,23 @@ func browserAgentTools(localFiles bool) []agentTool {
 	}}
 	condition := map[string]any{"type": "object", "additionalProperties": false, "required": []string{"condition"}, "properties": map[string]any{
 		"condition": choice("url", "text_appears", "text_disappears", "element_visible", "element_gone"),
-		"text":      str, "ref": str, "timeout_ms": number,
+		"text":      str, "ref": str, "timeout_ms": map[string]any{"type": "integer", "minimum": 1, "maximum": 20000, "default": 8000},
 	}}
 	tools := []agentTool{
-		makeTool("browser_tabs", "List accessible Hearth Browser tabs with ID, URL, title and selection state.", map[string]any{}),
+		makeTool("browser_tabs", "List accessible Hearth Browser tabs with ID, URL, title and selection state (default), or close a tab you opened with action close and its tab_id.", map[string]any{
+			"action": choice("list", "close"), "tab_id": str,
+		}),
 		makeTool("browser_open", "Use new with a URL, navigate with URL and tab_id, or back, forward or reload with tab_id. Use browser_tabs to find existing pages.", map[string]any{
 			"action": choice("new", "navigate", "back", "forward", "reload"), "tab_id": str, "url": str,
 		}, "action"),
-		makeTool("browser_observe", "Read a snapshot (default), screenshot or dialog in a tab. Use scope_ref and wait only with snapshots or screenshots. Use mode and since only with snapshots.", map[string]any{
-			"tab_id": str, "format": choice("snapshot", "screenshot", "dialog"),
+		makeTool("browser_observe", "Read a snapshot of interactive elements (default), the page's visible text, a screenshot or a dialog in a tab. Text returns a chunk with next_offset; pass it as offset to continue. Use scope_ref and wait only with snapshots, text or screenshots. Use mode and since only with snapshots.", map[string]any{
+			"tab_id": str, "format": choice("snapshot", "text", "screenshot", "dialog"),
 			"scope_ref": str, "mode": choice("compact", "full"), "since": str, "wait": condition,
+			"offset": map[string]any{"type": "integer", "minimum": 0},
 		}),
-		makeTool("browser_act", "Act on an element by ref. Press accepts key, scroll accepts a signed delta_x or delta_y, select accepts an exact option value. Dialog actions require tab_id.", map[string]any{
-			"action": choice("click", "type", "fill", "press", "scroll", "check", "uncheck", "select", "accept_dialog", "cancel_dialog", "fill_dialog"),
-			"tab_id": str, "ref": str, "text": str, "key": str, "value": str, "delta_x": number, "delta_y": number, "expect": expect,
+		makeTool("browser_act", "Act on an element by ref. Hover moves the pointer over it. Press accepts key, such as Escape or Control+a, and sends it to the focused element of tab_id when ref is omitted. Scroll accepts a signed delta_x or delta_y, select accepts an exact option value. Dialog actions require tab_id.", map[string]any{
+			"action": choice("click", "hover", "type", "fill", "press", "scroll", "check", "uncheck", "select", "accept_dialog", "cancel_dialog", "fill_dialog"),
+			"tab_id": str, "ref": str, "text": str, "key": str, "value": str, "delta_x": delta, "delta_y": delta, "expect": expect,
 		}, "action"),
 		makeTool("browser_inspect", "Read tab diagnostics and viewport. Use set_viewport with width and height, or reset_viewport to restore fill mode.", map[string]any{
 			"action": choice("read", "set_viewport", "reset_viewport"), "tab_id": str, "width": number, "height": number,
@@ -129,6 +133,8 @@ func dispatchBrowserTool(ctx context.Context, host c.BrowserAgentHost, req c.Bro
 		switch format := readString("format"); {
 		case args["format"] == nil || format == "snapshot":
 			req.Tool = "browser_snapshot"
+		case format == "text":
+			req.Tool = "browser_text"
 		case format == "screenshot":
 			req.Tool = "browser_screenshot"
 		case format == "dialog":
@@ -137,15 +143,18 @@ func dispatchBrowserTool(ctx context.Context, host c.BrowserAgentHost, req c.Bro
 			}
 			req.Tool = "browser_dialog"
 		default:
-			return browserToolError("Expected format snapshot, screenshot or dialog")
+			return browserToolError("Expected format snapshot, text, screenshot or dialog")
 		}
 		if req.Tool != "browser_snapshot" && (args["mode"] != nil || args["since"] != nil) {
 			return browserToolError("mode and since apply only to snapshots")
 		}
+		if req.Tool != "browser_text" && args["offset"] != nil {
+			return browserToolError("offset applies only to text")
+		}
 		delete(args, "format")
 	case "browser_act":
 		switch action := readString("action"); action {
-		case "click", "type", "fill", "press", "scroll", "check", "uncheck", "select", "accept_dialog", "cancel_dialog", "fill_dialog":
+		case "click", "hover", "type", "fill", "press", "scroll", "check", "uncheck", "select", "accept_dialog", "cancel_dialog", "fill_dialog":
 			req.Tool = "browser_" + action
 		default:
 			return browserToolError("Unknown browser action")
@@ -197,9 +206,11 @@ func (s *ChatService) callChatBrowser(ctx context.Context, thread c.ChatThread, 
 	execution := s.live[thread.ID]
 	var turn context.Context
 	var route c.BrowserAgentHost
+	var turnID string
 	if execution != nil {
 		turn = execution.browserContext
 		route = execution.browserRoute
+		turnID = execution.logicalTurn
 	}
 	s.mu.Unlock()
 	if turn == nil || turn.Err() != nil {
@@ -212,7 +223,7 @@ func (s *ChatService) callChatBrowser(ctx context.Context, thread c.ChatThread, 
 	if turn.Err() != nil {
 		return browserToolError("The browser turn ended")
 	}
-	request := c.BrowserAgentRequest{Owner: thread.ID, WorktreeID: thread.WorktreeID, Tool: tool, Arguments: args}
+	request := c.BrowserAgentRequest{Owner: thread.ID, WorktreeID: thread.WorktreeID, Tool: tool, TurnID: turnID, Arguments: args}
 	if route != nil {
 		return dispatchBrowserTool(call, route, request)
 	}
@@ -279,22 +290,43 @@ func (s *SessionSnapshotStore) browserAgentTab(input c.BrowserAgentTabInput) (*c
 	}
 	for index, item := range view.Tabs {
 		if tab, ok := item.(*c.BrowserTab); ok && tab.ID == input.TabID {
-			if input.Metadata == nil {
+			if input.Metadata == nil && !input.Reveal && !input.Close {
 				return tab, nil
 			}
 			next, err := s.hydrateLocked(view)
 			if err != nil {
 				return nil, err
 			}
+			if input.Close {
+				if next, err = core.RemoveWorktreeTabFromSession(next, input.TabID); err != nil {
+					return nil, err
+				}
+				_, err = s.updateLocked(next)
+				return tab, err
+			}
 			copy := *tab
-			copy.URL, copy.Title, copy.FaviconURL = input.Metadata.URL, input.Metadata.Title, input.Metadata.FaviconURL
-			if input.Metadata.Zoom != nil {
-				copy.Zoom = *input.Metadata.Zoom
+			if input.Metadata != nil {
+				copy.URL, copy.Title, copy.FaviconURL = input.Metadata.URL, input.Metadata.Title, input.Metadata.FaviconURL
+				if input.Metadata.Zoom != nil {
+					copy.Zoom = *input.Metadata.Zoom
+				}
+				if input.Metadata.Viewport != nil {
+					copy.Viewport = *input.Metadata.Viewport
+				}
+				next.Tabs[index] = &copy
 			}
-			if input.Metadata.Viewport != nil {
-				copy.Viewport = *input.Metadata.Viewport
+			if input.Reveal {
+				// The Chat's own view shows the page even while another view is
+				// presented; the presented view does not change.
+				revealed, err := core.RevealWorktreeSidebarTab(next, input.TabID)
+				if err != nil {
+					return nil, err
+				}
+				if revealed == next && input.Metadata == nil {
+					return tab, nil
+				}
+				next = revealed
 			}
-			next.Tabs[index] = &copy
 			next, err = normalizeSession(next)
 			if err != nil {
 				return nil, err
@@ -323,12 +355,9 @@ func (s *SessionSnapshotStore) browserAgentTab(input c.BrowserAgentTabInput) (*c
 	if err != nil {
 		return nil, err
 	}
-	if !input.Select || s.active[input.WorktreeID] != input.ViewID {
-		next.Sidebar.Visible = current.Sidebar.Visible
-		next.Sidebar.ActiveTabID = current.Sidebar.ActiveTabID
-		if current.ActiveTabID != nil {
-			next.ActiveTabID = current.ActiveTabID
-		}
+	// An Agent shows its page in the Chat's own view but never takes focus.
+	if current.ActiveTabID != nil {
+		next.ActiveTabID = current.ActiveTabID
 	}
 	next, err = normalizeSession(next)
 	if err != nil {

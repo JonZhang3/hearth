@@ -20,6 +20,10 @@ globalThis.hearthBrowser ??= (() => {
   const interactive = 'button,input,textarea,select,a[href],summary,[role],[contenteditable]:not([contenteditable="false"]),[tabindex]';
   const regions = 'main,nav,section,article,form,fieldset,dialog,aside,[role=region],[role=dialog]';
   const compact = [interactive, regions, 'h1,h2,h3,h4,h5,h6,label,legend,p,li,[aria-live]'].join(',');
+  const pickerFormats = {date: 'YYYY-MM-DD', time: 'HH:MM', 'datetime-local': 'YYYY-MM-DDTHH:MM', month: 'YYYY-MM', week: 'YYYY-W01'};
+  const textInputs = new Set(['text', 'search', 'url', 'tel', 'email', 'password', 'number', ...Object.keys(pickerFormats)]);
+  const editable = el => el.localName === 'textarea' ||
+    (el.localName === 'input' ? textInputs.has(el.type) : el.hasAttribute('contenteditable') && el.isContentEditable);
   const clean = (s, cap = 180) => (s || '').replace(/\s+/g, ' ').trim().slice(0, cap);
   function attached(node) {
     while (node?.isConnected) {
@@ -73,7 +77,14 @@ globalThis.hearthBrowser ??= (() => {
     }
     function scan(root, frames) {
       const doc = root.ownerDocument;
-      const cursor = doc.createTreeWalker(root, NodeFilter.SHOW_ELEMENT);
+      // Skip unrendered, inert and aria-hidden subtrees whole, so their
+      // descendants do not spend the inspection budget. A display: contents
+      // wrapper has no box of its own, but its children render.
+      const cursor = doc.createTreeWalker(root, NodeFilter.SHOW_ELEMENT, el => {
+        if (el.hasAttribute('inert') || el.getAttribute('aria-hidden') === 'true') return NodeFilter.FILTER_REJECT;
+        if (el.checkVisibility?.() !== false) return NodeFilter.FILTER_ACCEPT;
+        return getComputedStyle(el).display === 'contents' ? NodeFilter.FILTER_SKIP : NodeFilter.FILTER_REJECT;
+      });
       for (let el = root; el; el = cursor.nextNode()) {
         if (++inspected > 10000 || items.length >= max) { truncated = true; return; }
         if (!visible(el)) continue;
@@ -115,8 +126,7 @@ globalThis.hearthBrowser ??= (() => {
     const el = element(args.ref);
     if (!visible(el) || (args.action && el.matches(':disabled,[aria-disabled=true]'))) throw Error("Element is not available");
     if (typeof args.checked === 'boolean' && checkedStateMatches(el, args.checked)) return {alreadyChecked: true};
-    if (args.type && (!el.matches('textarea,input:not([type=button],[type=submit],[type=checkbox],[type=radio],[type=file],[type=hidden],[type=range],[type=color]),[contenteditable]') || el.readOnly ||
-        (el.hasAttribute('contenteditable') && !el.isContentEditable))) throw Error("Element is not editable");
+    if (args.type && (!editable(el) || el.readOnly)) throw Error("Element is not editable");
     if (args.action && !args.recheck) el.scrollIntoView({block: 'nearest', inline: 'nearest'});
     const r = el.getBoundingClientRect();
     let left = r.left, top = r.top, right = r.right, bottom = r.bottom;
@@ -128,12 +138,19 @@ globalThis.hearthBrowser ??= (() => {
       if (right <= left || bottom <= top) throw Error("Element is outside the viewport");
       const frame = win.frameElement;
       if (!frame) {
+        // Input and capture coordinates follow the visual viewport, which a
+        // pinch zoom moves away from the layout viewport these rects use.
+        const scale = win.visualViewport?.scale ?? 1;
+        if (Math.abs(scale - 1) > 0.01) throw Error("The page is pinch-zoomed. Ask the user to reset its zoom");
         if (args.action) views.push({node, x: 0, y: 0, sx: 1, sy: 1});
         break;
       }
       const bounds = frame.getBoundingClientRect(), sx = bounds.width / frame.offsetWidth, sy = bounds.height / frame.offsetHeight;
       if (!Number.isFinite(sx) || !Number.isFinite(sy) || sx <= 0 || sy <= 0) throw Error("Element is outside the viewport");
-      const x = bounds.left + frame.clientLeft * sx, y = bounds.top + frame.clientTop * sy;
+      // The child document starts at the frame's content box.
+      const frameStyle = frame.ownerDocument.defaultView.getComputedStyle(frame);
+      const x = bounds.left + (frame.clientLeft + parseFloat(frameStyle.paddingLeft)) * sx;
+      const y = bounds.top + (frame.clientTop + parseFloat(frameStyle.paddingTop)) * sy;
       if (args.action) views.push({node, x, y, sx, sy});
       left = x + left * sx;
       right = x + right * sx;
@@ -166,6 +183,19 @@ globalThis.hearthBrowser ??= (() => {
         el.select();
       }
     }
+    return true;
+  }
+  // Chromium's date and time inputs take no typed text. Set the value as
+  // their picker does, then report the input to the page.
+  function fillPicker(args) {
+    const el = element(args.ref);
+    const format = el.localName === 'input' && pickerFormats[el.type];
+    if (!format) return false;
+    el.focus({preventScroll:true});
+    Object.getOwnPropertyDescriptor(el.ownerDocument.defaultView.HTMLInputElement.prototype, 'value').set.call(el, args.text);
+    if (el.value !== args.text) throw Error(`Enter the ${el.type} value as ${format}`);
+    el.dispatchEvent(new Event('input', {bubbles: true}));
+    el.dispatchEvent(new Event('change', {bubbles: true}));
     return true;
   }
   function interact(args) {
@@ -221,6 +251,36 @@ globalThis.hearthBrowser ??= (() => {
     }
     return true;
   }
+  // Read rendered text in chunks so long documents stay within one reply. A
+  // read from offset 0 lays out the text once; later chunks of the same root
+  // reuse it, so their offsets stay consistent, until the page changes the
+  // text or its address, as a single-page app moving to another route.
+  const texts = new WeakMap();
+  function text(args) {
+    const root = args.scope ? element(args.scope) : document.body;
+    let cached = root && args.offset ? texts.get(root) : undefined;
+    if (cached && (cached.stale || cached.url !== location.href)) cached = undefined;
+    if (!cached) {
+      if (root) texts.get(root)?.observer.disconnect();
+      const all = (root?.innerText || '').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n');
+      cached = {all, url: location.href, stale: false, observer: null};
+      if (root) {
+        const entry = cached;
+        entry.observer = new MutationObserver(() => { entry.stale = true; entry.observer.disconnect(); });
+        entry.observer.observe(root, {childList: true, characterData: true, subtree: true});
+        texts.set(root, entry);
+      }
+    }
+    const all = cached.all;
+    const limit = 12000;
+    let start = Math.min(Math.max(0, args.offset | 0), all.length);
+    // Never split a surrogate pair at either end of the chunk.
+    if (start > 0 && start < all.length && /[\uDC00-\uDFFF]/.test(all[start])) start--;
+    let end = Math.min(all.length, start + limit);
+    if (end < all.length && /[\uDC00-\uDFFF]/.test(all[end])) end--;
+    return {title: clean(document.title, 250), url: location.href, text: all.slice(start, end),
+      offset: start, total: all.length, nextOffset: end < all.length ? end : undefined};
+  }
   let nextUploadDocument = 0;
   const uploadDocuments = new WeakMap();
   function fileInputTarget(ref) {
@@ -230,7 +290,7 @@ globalThis.hearthBrowser ??= (() => {
     if (!uploadDocuments.has(doc)) uploadDocuments.set(doc, ++nextUploadDocument);
     return {pageURL: location.href, frameURL: doc.URL, document: uploadDocuments.get(doc)};
   }
-  return {snapshot, target, expect, focus: ref => focus({ref}), focusInput: focus, interact, condition,
+  return {snapshot, text, target, expect, focus: ref => focus({ref}), focusInput: focus, fillPicker, interact, condition,
     fileInputTarget,
     fileInput: (ref, approved) => {
       const actual = fileInputTarget(ref);

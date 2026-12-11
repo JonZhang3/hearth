@@ -69,12 +69,15 @@ type browserEvent struct {
 }
 
 type browserWorktree struct {
-	edit                    *annotationEditRequest
-	agents                  map[string]*browserAgentLease
-	agentUse                uint64
-	uploadPickerOpen        bool
-	diagnostics             browserAgentDiagnosticQueue
-	agentReplies            map[int]chan b.Event
+	edit         *annotationEditRequest
+	agents       map[string]*browserAgentLease
+	agentUse     uint64
+	uploadPicker *browserUploadPicker
+	diagnostics  browserAgentDiagnosticQueue
+	agentReplies map[int]browserAgentReply
+	downloads    map[browserDownloadKey]*downloadTask
+	// downloadsDirectory replaces the user's Downloads folder in tests.
+	downloadsDirectory      string
 	agentCall               int
 	beforeAgentClickRecheck func(context.Context, *browserAgentLease) error
 	startupError            error
@@ -104,7 +107,11 @@ func (browser *browserWorktree) guestStartupBlocked() bool {
 }
 
 type browserPage struct {
-	pointerSequence                             uint64
+	pointerSequence uint64
+	agentStatus     *browserAgentStatus
+	// agentDownload is the Agent waiting for this page's next download.
+	agentDownload                               *browserAgentLease
+	downloadSites                               browserDownloadSites
 	annotation                                  *browserAnnotationSession
 	device                                      browserDeviceState
 	remoteProxy                                 *b.RemoteProxy
@@ -221,14 +228,16 @@ func (d *desktop) openBrowserGuest(key browserKey, page *browserPage, address st
 		if event.Kind == b.AutomationReply {
 			if page.generation == generation && event.A == page.device.call {
 				d.finishBrowserDeviceRequest(page, event.A, event.B != 0)
-			} else if wait := d.browser.agentReplies[event.A]; wait != nil {
-				wait <- event
+			} else if wait, ok := d.browser.agentReplies[event.A]; ok {
+				wait.ch <- event
 				delete(d.browser.agentReplies, event.A)
 			}
 			return
 		}
 		if event.Kind == b.AutomationEvent {
-			if page.generation == generation {
+			if page.generation == generation && strings.HasPrefix(event.Text, browserDownloadEventPrefix) {
+				d.receiveBrowserDownload(key, page, event.Text)
+			} else if page.generation == generation {
 				if lease := d.browser.agents[page.agentOwner]; lease != nil {
 					d.receiveBrowserAgentEvent(lease, event.Text)
 				}
@@ -369,6 +378,9 @@ func (d *desktop) saveBrowserAddressWithoutGuest(page *browserPage, address stri
 }
 
 func (d *desktop) closeBrowserGuest(page *browserPage) {
+	d.failBrowserPageReplies(page, "")
+	d.endBrowserPageDownloads(page)
+	page.agentDownload = nil
 	d.closeAnnotation(page)
 	page.closeFind()
 	d.detachBrowserAgent(page)
@@ -405,16 +417,8 @@ func privateBrowserProfile(key browserKey) string {
 
 func (d *desktop) closeBrowserTab(tab *c.BrowserTab) {
 	key := browserKey{tab.WorktreeID, tab.ID}
-	if d.browser.closingTabs[key] {
+	if !d.beginClosingBrowserTab(key) {
 		return
-	}
-	if d.browser.closingTabs == nil {
-		d.browser.closingTabs = make(map[browserKey]bool)
-	}
-	// Suppress guest startup while the tab still exists in the durable session.
-	d.browser.closingTabs[key] = true
-	if page := d.browser.pages[key]; page != nil {
-		d.releaseBrowserAgent(page)
 	}
 	d.worktreeWrites = append(d.worktreeWrites, worktreeWrite{
 		worktreeID: key.worktree,
@@ -424,6 +428,29 @@ func (d *desktop) closeBrowserTab(tab *c.BrowserTab) {
 		finished: func() { delete(d.browser.closingTabs, key) },
 	})
 	d.flushWorktreeWrites()
+}
+
+// beginClosingBrowserTab suppresses guest startup while the tab still exists
+// in the durable session and retires its Agent leases, including one whose
+// page does not exist yet, so a pending call cannot create a guest for the
+// removed tab. It reports false when the tab is already closing.
+func (d *desktop) beginClosingBrowserTab(key browserKey) bool {
+	if d.browser.closingTabs[key] {
+		return false
+	}
+	if d.browser.closingTabs == nil {
+		d.browser.closingTabs = make(map[browserKey]bool)
+	}
+	d.browser.closingTabs[key] = true
+	if page := d.browser.pages[key]; page != nil {
+		d.releaseBrowserAgent(page)
+	}
+	for _, lease := range d.browser.agents {
+		if lease.key == key {
+			d.releaseBrowserAgentLease(lease)
+		}
+	}
+	return true
 }
 
 func (d *desktop) releaseBrowserPage(key browserKey, page *browserPage) {
@@ -565,6 +592,7 @@ func (d *desktop) processBrowserEvents() {
 			page.failed, page.loading, page.back, page.forward = true, false, false, false
 		case b.LoadError, b.Crash:
 			if event.Kind == b.Crash {
+				d.failBrowserPageReplies(page, "")
 				d.releaseBrowserAgent(page)
 				page.device.resetGuest()
 			}
@@ -1001,6 +1029,7 @@ func (d *desktop) browserContent(ctx *n.Context, tab *c.BrowserTab) {
 			if width >= minAnnotationToolbarWidth {
 				d.annotationButton(ctx.Key("browser-annotate"), page)
 			}
+			d.browserDownloadsButton(ctx.Key("browser-downloads"))
 			d.browserMenu(ctx.Key("browser-more"), page)
 		})
 		n.Box(ctx).FillWidth().Height(1).Shrink(0).Background(t.Tokens.Color("edge"))
@@ -1058,6 +1087,9 @@ func (d *desktop) browserContent(ctx *n.Context, tab *c.BrowserTab) {
 			})
 			if page.find && active {
 				d.browserFindBar(ctx, page)
+			}
+			if active && page.agentStatus != nil && page.agentStatus.shown {
+				d.browserAgentStatusBadge(ctx, page)
 			}
 		})
 	})

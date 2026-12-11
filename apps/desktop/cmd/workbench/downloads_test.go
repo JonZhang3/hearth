@@ -7,11 +7,13 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/JonZhang3/hearth/apps/desktop/internal/i18n"
 	u "github.com/JonZhang3/hearth/apps/desktop/internal/ui"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/egoist/mygo"
+	n "github.com/egoist/mygo/ui"
 )
 
 func TestSSHDownloadsReserveDestinationUntilSettlement(t *testing.T) {
@@ -175,7 +177,7 @@ func TestQuitCancelsDownloadsAfterDraftsAreResolved(t *testing.T) {
 	d.window = &mygo.Window{}
 	d.completeTerminalShutdown(errors.New("Runtime unavailable"))
 	d.window = nil
-	if d.quitRequest != nil || ctx.Err() != nil || !d.downloads.meter().active {
+	if d.quitRequest != nil || ctx.Err() != nil || !d.downloads.downloading() {
 		t.Fatal("failed Terminal shutdown should abort quit and leave the transfer running")
 	}
 
@@ -194,5 +196,90 @@ func TestQuitCancelsDownloadsAfterDraftsAreResolved(t *testing.T) {
 	d.handleApplicationClose(afterCleanup)
 	if afterCleanup.DefaultPrevented() {
 		t.Fatal("settled download still blocked quit")
+	}
+}
+
+// Removing the last download from an open list must not crash the desktop,
+// which would lose unsaved work. The list is still building that row.
+func TestRemovingLastDownloadKeepsTheDesktopRunning(t *testing.T) {
+	for _, action := range []string{"remove", "clear"} {
+		for _, browser := range []bool{false, true} {
+			d := &desktop{theme: u.NewTheme(false, nil), tr: i18n.Translator{Locale: "en"}}
+			task := &downloadTask{id: "done", relativePath: "report.pdf", progress: downloadProgress{phase: downloadComplete}}
+			if browser {
+				task.browser = &browserDownload{}
+			}
+			d.downloads = downloadList{tasks: []*downloadTask{task}}
+			d.downloads.view(browser).open = true
+			w := n.NewTester(func(ctx *n.Context) {
+				d.theme.Apply(ctx)
+				n.Row(ctx.Key("bar")).FillWidth().Height(39).Children(func() {
+					n.Box(ctx).Grow(1)
+					if browser {
+						d.browserDownloadsButton(ctx.Key("downloads"))
+					} else {
+						d.downloadStatusButton(ctx.Key("downloads"))
+					}
+				})
+			}, 520, 360)
+			w.Advance(500 * time.Millisecond)
+			label := d.tr.DownloadsRemove()
+			if action == "clear" {
+				label = d.tr.DownloadsClearFinished()
+			}
+			if err := w.Click(label); err != nil {
+				t.Fatal(err)
+			}
+			w.Advance(500 * time.Millisecond)
+			if len(d.downloads.tasks) != 0 || d.downloads.view(browser).open {
+				t.Fatalf("%s left the emptied downloads list open", action)
+			}
+		}
+	}
+}
+
+// Finished downloads stay listed after a restart, so the user can still find
+// and open them; running ones are not presented as finished, files the user
+// deleted are not offered, and a failed SSH download can still be retried.
+func TestDownloadHistorySurvivesRestart(t *testing.T) {
+	dir := t.TempDir()
+	saved := filepath.Join(dir, "report.pdf")
+	deleted := filepath.Join(dir, "old.zip")
+	for _, path := range []string{saved, deleted} {
+		if err := os.WriteFile(path, []byte("data"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d := &desktop{downloads: downloadList{tasks: []*downloadTask{
+		{relativePath: "running.bin", cancel: func() {}, browser: &browserDownload{}},
+		{relativePath: "report.pdf", source: "example.com", target: downloadDestination{path: saved}, progress: downloadProgress{phase: downloadComplete, total: 4}, browser: &browserDownload{}},
+		{relativePath: "old.zip", target: downloadDestination{path: deleted}, progress: downloadProgress{phase: downloadComplete, total: 4}, browser: &browserDownload{}},
+		{worktree: "wt", relativePath: "logs/app.log", progress: downloadProgress{phase: downloadFailed}, err: errors.New("connection lost")},
+	}}}
+	path := filepath.Join(dir, "downloads.json")
+	if err := writeDownloadHistory(path, d.downloadRecords()); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(deleted); err != nil {
+		t.Fatal(err)
+	}
+
+	records, err := readDownloadHistory(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var restored []*downloadTask
+	for _, record := range restorableDownloads(records) {
+		restored = append(restored, restoredDownload(record))
+	}
+	if len(restored) != 2 {
+		t.Fatalf("restored %d downloads, want the saved file and the failed transfer", len(restored))
+	}
+	report, failed := restored[0], restored[1]
+	if report.target.path != saved || report.progress.phase != downloadComplete || report.browser == nil || report.source != "example.com" {
+		t.Fatalf("restored completed download = %+v", report)
+	}
+	if failed.progress.phase != downloadFailed || failed.err == nil || failed.worktree != "wt" || failed.relativePath != "logs/app.log" || failed.browser != nil {
+		t.Fatalf("restored failed download cannot be retried: %+v", failed)
 	}
 }

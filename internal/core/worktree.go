@@ -515,6 +515,19 @@ func ActivateWorktreeTab(s *c.WorktreeSession, id string) (*c.WorktreeSession, e
 	}
 	return finishWorktree(n)
 }
+
+// RevealWorktreeSidebarTab opens a hidden right Sidebar on one of its tabs.
+// A visible Sidebar keeps what the user is looking at, and the view's focused
+// tab never moves.
+func RevealWorktreeSidebarTab(s *c.WorktreeSession, id string) (*c.WorktreeSession, error) {
+	if s.Sidebar.Visible || !slices.Contains(s.Sidebar.TabIDs, id) {
+		return s, nil
+	}
+	n := cloneWorktree(s)
+	n.Sidebar.ActiveTabID = stringRef(id)
+	n.Sidebar.Visible = true
+	return finishWorktree(n)
+}
 func OpenWorktreeSidebarTool(s *c.WorktreeSession, tool string) (*c.WorktreeSession, error) {
 	if tool != "file-explorer" && tool != "source-control" {
 		return nil, fmt.Errorf("invalid sidebar tool")

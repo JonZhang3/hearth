@@ -153,7 +153,7 @@ class Page final : public CefClient,
   CefRefPtr<CefDownloadHandler> GetDownloadHandler() override { return this; }
   bool OnBeforeDownload(CefRefPtr<CefBrowser>, CefRefPtr<CefDownloadItem> item,
                         const CefString& name, CefRefPtr<CefBeforeDownloadCallback> callback) override {
-    return automation.BeginDownload(item, name, callback);
+    return automation.BeginDownload(item, name, callback, [this](const std::string& event) { text(kAutomationEvent, event); });
   }
   void OnDownloadUpdated(CefRefPtr<CefBrowser>, CefRefPtr<CefDownloadItem> item,
                          CefRefPtr<CefDownloadItemCallback> callback) override {
@@ -383,7 +383,17 @@ void dispatch(Dict d) {
   if (it == pages.end()) return;
   auto p = it->second;
   auto b = p->browser;
-  if (!b || p->closing) return;
+  if (!b || p->closing) {
+    // Answer the caller instead of leaving it to its timeout, as macOS does.
+    if (op == kAutomation || op == kViewport) {
+      auto value = CefParseJSON(text, JSON_PARSER_RFC);
+      if (value && value->GetType() == VTYPE_DICTIONARY) {
+        const std::string stale = R"({"message":"Browser page closed"})";
+        emit(id, kAutomationReply, value->GetDictionary()->GetInt("id"), 0, 0, stale.data(), stale.size());
+      }
+    }
+    return;
+  }
   auto host = b->GetHost();
   switch (op) {
     case kAutomation:

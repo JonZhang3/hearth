@@ -107,7 +107,11 @@ func (t *Theme) Separator(c *native.Context, vertical, decorative bool) native.E
 // Progress retains an absent value as indeterminate accessibility state. The source
 // draws that state with an empty fill, rather than inventing a looping animation.
 func (t *Theme) Progress(c *native.Context, value *float64, label string) native.Element {
-	const height = 6
+	return t.ProgressHeight(c, value, label, 6)
+}
+
+// ProgressHeight is a Progress bar of the given height, for compact rows.
+func (t *Theme) ProgressHeight(c *native.Context, value *float64, label string, height float32) native.Element {
 	e := native.Box(c).Height(height).WidthPercent(100).Radius(height / 2.0).Clip().Background(t.Tokens.Color("state-selected")).Role(native.RoleProgress).Label(label)
 	amount := float32(0)
 	if value != nil {

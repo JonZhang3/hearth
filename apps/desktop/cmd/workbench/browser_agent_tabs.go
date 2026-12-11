@@ -51,13 +51,91 @@ func validateBrowserAgentTarget(req c.BrowserAgentRequest, args browserAgentArgu
 		if args.Value == nil {
 			return errors.New("select requires an explicit option value")
 		}
-		fallthrough
-	case "browser_click", "browser_type", "browser_fill", "browser_press", "browser_check", "browser_uncheck":
 		if args.Ref == "" {
 			return errors.New("Specify an element ref from browser_observe")
 		}
+	case "browser_tabs":
+		switch args.Action {
+		case "", "list":
+		case "close":
+			if args.TabID == "" {
+				return errors.New("close requires tab_id")
+			}
+		default:
+			return errors.New("Specify list or close")
+		}
+	case "browser_click", "browser_hover", "browser_type", "browser_fill", "browser_check", "browser_uncheck":
+		if args.Ref == "" {
+			return errors.New("Specify an element ref from browser_observe")
+		}
+	case "browser_press":
+		// A key without a ref goes to the focused element. Name the page so
+		// it cannot reach a tab the Agent used earlier.
+		if args.Ref == "" && args.TabID == "" {
+			return errors.New("Specify ref, or tab_id to press a key on the focused element")
+		}
 	}
 	return nil
+}
+
+// closeBrowserAgentTab closes a tab the requesting Agent opened. Tabs the user
+// opened stay under the user's control.
+func (d *desktop) closeBrowserAgentTab(ctx context.Context, req c.BrowserAgentRequest, tab string) (c.BrowserAgentResult, error) {
+	key := browserKey{req.WorktreeID, tab}
+	removed, err := browserOnMain(ctx, func() (<-chan error, error) {
+		for _, lease := range d.browser.agents {
+			if lease.key != key || !lease.belongsTo(req) {
+				continue
+			}
+			if lease.existingTab {
+				break
+			}
+			if lease.busy {
+				return nil, errors.New("A browser operation is already running in this tab")
+			}
+			return d.removeBrowserAgentTab(key, req.ViewID), nil
+		}
+		return nil, errors.New("Only a tab opened with browser_open new can be closed")
+	})
+	if err != nil {
+		return c.BrowserAgentResult{}, err
+	}
+	// Report the durable removal, not the request to remove.
+	select {
+	case err := <-removed:
+		if err != nil {
+			return c.BrowserAgentResult{}, err
+		}
+		return browserJSONResult(map[string]any{"tab_id": tab, "closed": true}), nil
+	case <-ctx.Done():
+		return c.BrowserAgentResult{}, ctx.Err()
+	}
+}
+
+// removeBrowserAgentTab retires an Agent's tab and removes it from the view
+// that owns it, which need not be the presented view. The returned channel
+// receives the Runtime's result.
+func (d *desktop) removeBrowserAgentTab(key browserKey, view string) <-chan error {
+	result := make(chan error, 1)
+	if !d.beginClosingBrowserTab(key) {
+		result <- errors.New("The tab is already closing")
+		return result
+	}
+	if page := d.browser.pages[key]; page != nil {
+		d.releaseBrowserPage(key, page)
+	}
+	input := c.BrowserAgentTabInput{WorktreeID: key.worktree, ViewID: view, TabID: key.tab, Close: true}
+	var failure error
+	d.enqueueWorktreeOperation(key.worktree, func(ctx context.Context) (*c.WorktreeSession, error) {
+		var removed c.BrowserTab
+		session, err := d.browserAgentViewSession(ctx, input, &removed)
+		failure = err
+		return session, nil
+	}, func(err error) {
+		delete(d.browser.closingTabs, key)
+		result <- errors.Join(failure, err)
+	})
+	return result
 }
 
 func (lease *browserAgentLease) belongsTo(req c.BrowserAgentRequest) bool {
@@ -106,7 +184,7 @@ func (d *desktop) reserveBrowserAgentTab(req c.BrowserAgentRequest, args browser
 	}
 	target := args.TabID
 	if !create && target == "" && ref == "" && args.Since == "" &&
-		(req.Tool == "browser_snapshot" || req.Tool == "browser_screenshot" || req.Tool == "browser_dialog") {
+		browserAgentReadsOnly(req.Tool) {
 		target = req.SelectedTabID
 	}
 	version, _, _ := strings.Cut(ref, ".")
@@ -231,7 +309,7 @@ func (d *desktop) checkBrowserHistoryForward(ctx context.Context, lease *browser
 	current, err := browserOnMain(ctx, func() (c.SSHPortForward, error) {
 		page := d.browser.pages[lease.key]
 		if page == nil || d.browser.agents[lease.id] != lease {
-			return c.SSHPortForward{}, errors.New("Browser page is unavailable")
+			return c.SSHPortForward{}, errBrowserPageUnavailable
 		}
 		return page.browserHistoryForward(address, action)
 	})

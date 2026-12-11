@@ -34,8 +34,9 @@ type browserAgentDownload struct {
 type browserAgentEvents struct {
 	enabled                  bool
 	dialog                   *browserAgentDialogState
-	dialogSignal             chan struct{}
+	dialogWaiters            map[int]chan struct{}
 	download                 *browserAgentDownload
+	downloadTask             *downloadTask
 	requests                 map[string]string
 	diagnostics              []browserAgentDiagnostic
 	queued, applied, dropped uint64
@@ -57,19 +58,21 @@ func (s *browserAgentEvents) receiveControl(raw string) {
 		if json.Unmarshal(event.Params, &dialog) == nil {
 			dialog.Message = truncateBrowserText(dialog.Message, 2048)
 			s.dialog = &dialog
-			if s.dialogSignal != nil {
-				close(s.dialogSignal)
-				s.dialogSignal = nil
+			for id, waiter := range s.dialogWaiters {
+				close(waiter)
+				delete(s.dialogWaiters, id)
 			}
 		}
 	case "Page.javascriptDialogClosed":
 		s.dialog = nil
-	case "Hearth.download":
-		var download browserAgentDownload
-		if json.Unmarshal(event.Params, &download) == nil {
-			s.download = &download
-		}
 	}
+}
+
+func (s *browserAgentEvents) watchDialog(id int, waiter chan struct{}) {
+	if s.dialogWaiters == nil {
+		s.dialogWaiters = make(map[int]chan struct{})
+	}
+	s.dialogWaiters[id] = waiter
 }
 
 type browserAgentDiagnosticEnvelope struct {
@@ -86,7 +89,7 @@ type browserAgentDiagnosticQueue struct {
 func (d *desktop) receiveBrowserAgentEvent(lease *browserAgentLease, raw string) {
 	// The bridge emits a fixed envelope. Keep the low-frequency control
 	// replies ordered with input replies and decode diagnostics off-thread.
-	if strings.HasPrefix(raw, `{"method":"Page.javascriptDialog`) || strings.HasPrefix(raw, `{"method":"Hearth.download"`) {
+	if strings.HasPrefix(raw, `{"method":"Page.javascriptDialog`) {
 		lease.events.receiveControl(raw)
 		return
 	}
@@ -252,15 +255,15 @@ func (d *desktop) enableBrowserAgentEvents(ctx context.Context, lease *browserAg
 	if err != nil || enabled {
 		return err
 	}
-	if err := browserPoll(ctx, func() bool {
+	if err := browserPollAgent(ctx, func() (bool, error) {
 		var tree struct {
 			FrameTree struct{ Frame struct{ ID, URL string } }
 		}
-		if d.browserCDP(ctx, lease, 0, "Page.getFrameTree", nil, &tree) != nil {
-			return false
+		if err := d.browserCDP(ctx, lease, 0, "Page.getFrameTree", nil, &tree); err != nil {
+			return false, err
 		}
 		frame := tree.FrameTree.Frame
-		return frame.ID != "" && (navigating || frame.URL != "" && frame.URL != blankBrowserPage)
+		return frame.ID != "" && (navigating || frame.URL != "" && frame.URL != blankBrowserPage), nil
 	}); err != nil {
 		return err
 	}
@@ -298,7 +301,7 @@ func (d *desktop) browserAgentDialog(ctx context.Context, lease *browserAgentLea
 	if tool == "browser_fill_dialog" {
 		params["promptText"] = args.Text
 	}
-	if err := d.browserCDP(ctx, lease, epoch, "Page.handleJavaScriptDialog", params, nil); err != nil {
+	if err := d.browserCDPDuringDialog(ctx, lease, epoch, "Page.handleJavaScriptDialog", params); err != nil {
 		return c.BrowserAgentResult{}, err
 	}
 	return browserJSONResult(map[string]any{"tab_id": lease.key.tab, "dispatched": true}), nil
@@ -328,7 +331,7 @@ func (d *desktop) browserAgentInspect(ctx context.Context, lease *browserAgentLe
 		return browserOnMain(ctx, func() (c.BrowserAgentResult, error) {
 			page := d.browser.pages[lease.key]
 			if d.browser.agents[lease.id] != lease || page == nil {
-				return c.BrowserAgentResult{}, errors.New("Browser page is unavailable")
+				return c.BrowserAgentResult{}, errBrowserPageUnavailable
 			}
 			return browserJSONResult(map[string]any{
 				"tab_id": lease.key.tab, "diagnostics": append([]browserAgentDiagnostic{}, lease.events.diagnostics...),
@@ -344,7 +347,7 @@ func (d *desktop) browserAgentInspect(ctx context.Context, lease *browserAgentLe
 		desired, err := browserOnMain(ctx, func() (c.BrowserViewport, error) {
 			page := d.browser.pages[lease.key]
 			if d.browser.agents[lease.id] != lease || page == nil {
-				return c.BrowserViewport{}, errors.New("Browser page is unavailable")
+				return c.BrowserViewport{}, errBrowserPageUnavailable
 			}
 			v := page.tab.Viewport
 			if args.Action == "set_viewport" {
@@ -360,10 +363,13 @@ func (d *desktop) browserAgentInspect(ctx context.Context, lease *browserAgentLe
 			return c.BrowserAgentResult{}, err
 		}
 		// Device alignment is shared with the UI and is applied when CEF acknowledges it.
-		err = browserPoll(ctx, func() bool {
-			applied, _ := browserOnMain(ctx, func() (bool, error) {
+		err = browserPollAgent(ctx, func() (bool, error) {
+			return browserOnMain(ctx, func() (bool, error) {
 				page := d.browser.pages[lease.key]
-				if page == nil || page.tab.Viewport != desired {
+				if page == nil || d.browser.agents[lease.id] != lease || page.page == nil {
+					return false, errBrowserPageUnavailable
+				}
+				if page.tab.Viewport != desired {
 					return false, nil
 				}
 				metrics := b.ViewportMetrics{}
@@ -372,7 +378,6 @@ func (d *desktop) browserAgentInspect(ctx context.Context, lease *browserAgentLe
 				}
 				return page.device.call == 0 && page.device.applied.Width == metrics.Width && page.device.applied.Height == metrics.Height, nil
 			})
-			return applied
 		})
 		return browserJSONResult(map[string]any{"tab_id": lease.key.tab, "viewport": desired}), err
 	default:

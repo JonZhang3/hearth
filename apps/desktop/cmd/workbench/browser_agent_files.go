@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -54,6 +55,10 @@ func (d *desktop) browserAgentUpload(ctx context.Context, lease *browserAgentLea
 		return c.BrowserAgentResult{}, err
 	}
 	path, err := choose(ctx, lease, destination)
+	if errors.Is(err, errBrowserUploadPending) {
+		return browserJSONResult(map[string]any{"tab_id": lease.key.tab, "status": "waiting_for_user",
+			"next": "The file picker is still open. Call browser_files upload again with the same ref after the user chooses a file."}), nil
+	}
 	if err != nil {
 		return c.BrowserAgentResult{}, err
 	}
@@ -101,50 +106,93 @@ func (d *desktop) browserAgentUpload(ctx context.Context, lease *browserAgentLea
 	return browserJSONResult(map[string]any{"tab_id": lease.key.tab, "file": filepath.Base(path)}), nil
 }
 
+// errBrowserUploadPending reports that the user is still choosing a file. The
+// native chooser cannot be dismissed programmatically, so it outlives the tool
+// call and a later call with the same destination collects the selection.
+var errBrowserUploadPending = errors.New("upload pending")
+
+type browserUploadPicker struct {
+	lease       *browserAgentLease
+	destination string
+	done        chan struct{}
+	path        string
+	err         error
+}
+
 // Show the destination origin in the native chooser. Only the user's selection
 // is sent to the file input and never a pathname supplied by the Agent.
 func (d *desktop) chooseBrowserAgentUploadFile(ctx context.Context, lease *browserAgentLease, destination string) (string, error) {
-	options, err := browserOnMain(ctx, func() (mygo.OpenDialogOptions, error) {
+	picker, err := browserOnMain(ctx, func() (*browserUploadPicker, error) {
 		if d.browser.agents[lease.id] != lease || d.quitRequest != nil {
-			return mygo.OpenDialogOptions{}, errors.New("Browser tab is unavailable")
+			return nil, errors.New("Browser tab is unavailable")
 		}
-		if d.browser.uploadPickerOpen {
-			return mygo.OpenDialogOptions{}, errors.New("A browser file picker is already open")
+		if picker := d.browser.uploadPicker; picker != nil &&
+			(d.browser.agents[picker.lease.id] != picker.lease || picker.lease != lease || picker.destination != destination) {
+			select {
+			case <-picker.done:
+				// Another request replaces a selection the chooser already returned.
+				d.browser.uploadPicker = nil
+			default:
+			}
 		}
-		d.browser.uploadPickerOpen = true
+		if picker := d.browser.uploadPicker; picker != nil {
+			if picker.lease != lease || picker.destination != destination {
+				return nil, errors.New("A browser file picker is already open")
+			}
+			return picker, nil
+		}
+		picker := &browserUploadPicker{lease: lease, destination: destination, done: make(chan struct{})}
+		d.browser.uploadPicker = picker
 		prompt := d.tr.BrowserUploadFileTo(destination)
-		return mygo.OpenDialogOptions{Parent: d.window, Title: prompt, Message: prompt}, nil
+		options := mygo.OpenDialogOptions{Parent: d.window, Title: prompt, Message: prompt}
+		// The user, not the Agent, must act next; say so on the page.
+		endStatus := d.beginBrowserAgentStatus(lease, "choose_file")
+		go func() {
+			defer endStatus()
+			paths, err := mygo.Dialog.Open(options)
+			if err == nil && len(paths) != 1 {
+				err = errors.New("The user did not select a file")
+			}
+			mygo.RunOnMain(func() {
+				// Keep the selection for the Agent's next call. A selection whose
+				// lease ended is dropped by the next chooser.
+				picker.err = err
+				if err == nil {
+					picker.path = paths[0]
+				}
+				close(picker.done)
+			})
+		}()
+		return picker, nil
 	})
 	if err != nil {
 		return "", err
 	}
-	type selection struct {
-		path string
-		err  error
+	// Leave time to apply the selection before the tool call deadline.
+	wait := ctx
+	if deadline, ok := ctx.Deadline(); ok {
+		var cancel context.CancelFunc
+		wait, cancel = context.WithDeadline(ctx, deadline.Add(-3*time.Second))
+		defer cancel()
 	}
-	selected := make(chan selection, 1)
-	go func() {
-		defer mygo.RunOnMain(func() { d.browser.uploadPickerOpen = false })
-		if err := ctx.Err(); err != nil {
-			selected <- selection{err: err}
-			return
-		}
-		paths, err := mygo.Dialog.Open(options)
-		if err == nil && len(paths) != 1 {
-			err = errors.New("The user did not select a file")
-		}
-		result := selection{err: err}
-		if err == nil {
-			result.path = paths[0]
-		}
-		selected <- result
-	}()
 	select {
-	case result := <-selected:
-		return result.path, result.err
-	case <-ctx.Done():
-		return "", ctx.Err()
+	case <-picker.done:
+	case <-wait.Done():
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+		return "", errBrowserUploadPending
 	}
+	_, err = browserOnMain(ctx, func() (bool, error) {
+		if d.browser.uploadPicker == picker {
+			d.browser.uploadPicker = nil
+		}
+		return true, nil
+	})
+	if err != nil {
+		return "", err
+	}
+	return picker.path, picker.err
 }
 
 func browserAgentUploadDestination(target browserAgentUploadTarget) (string, error) {
@@ -185,46 +233,49 @@ func (d *desktop) browserAgentDownload(ctx context.Context, lease *browserAgentL
 			return c.BrowserAgentResult{}, err
 		}
 	}
-	if !filepath.IsAbs(d.browser.root) {
-		return c.BrowserAgentResult{}, errors.New("Browser downloads directory is unavailable")
-	}
-	downloads := filepath.Join(filepath.Dir(d.browser.root), "downloads")
-	if err := os.MkdirAll(downloads, 0700); err != nil {
-		return c.BrowserAgentResult{}, err
-	}
-	directory, err := os.MkdirTemp(downloads, "Hearth-")
-	if err != nil {
-		return c.BrowserAgentResult{}, err
-	}
-	defer func() { _ = os.Remove(directory) }()
-	_, err = browserOnMain(ctx, func() (bool, error) {
-		lease.events.download = nil
+	// The page's next download belongs to this call. It saves into the
+	// user's Downloads folder and appears in the downloads list like any
+	// other, so the file stays when the call ends.
+	_, err := browserOnMain(ctx, func() (bool, error) {
+		page := d.browser.pages[lease.key]
+		if page == nil || page.agentOwner != lease.id {
+			return false, errBrowserPageUnavailable
+		}
+		page.agentDownload = lease
+		lease.events.download, lease.events.downloadTask = nil, nil
 		return true, nil
 	})
 	if err != nil {
 		return c.BrowserAgentResult{}, err
 	}
-	defer func() {
-		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
-		defer cancel()
-		_ = d.browserCDP(cleanup, lease, 0, "Hearth.disarmDownload", nil, nil)
-	}()
-	if err := d.browserCDP(ctx, lease, epoch, "Hearth.armDownload", map[string]any{"directory": directory}, nil); err != nil {
-		return c.BrowserAgentResult{}, err
-	}
+	defer mygo.RunOnMain(func() {
+		if page := d.browser.pages[lease.key]; page != nil && page.agentDownload == lease {
+			page.agentDownload = nil
+		}
+		lease.events.downloadTask = nil
+	})
 	if ref != 0 {
 		if _, err := d.browserAgentClickRef(ctx, lease, world, epoch, ref, nil); err != nil {
 			return c.BrowserAgentResult{}, err
 		}
 	}
 	var transfer *browserAgentDownload
+	var saving string
 	if err := browserPoll(ctx, func() bool {
-		transfer, _ = browserOnMain(ctx, func() (*browserAgentDownload, error) { return lease.events.download, nil })
+		transfer, _ = browserOnMain(ctx, func() (*browserAgentDownload, error) {
+			if task := lease.events.downloadTask; task != nil {
+				saving = task.target.path
+			}
+			return lease.events.download, nil
+		})
 		return transfer != nil
 	}); err != nil {
-		return c.BrowserAgentResult{}, errors.New("Download did not complete before the browser tool timed out")
+		if saving != "" {
+			return c.BrowserAgentResult{}, fmt.Errorf("The download is still in progress and will be saved to %s", saving)
+		}
+		return c.BrowserAgentResult{}, errors.New("No download started before the browser tool timed out")
 	}
-	if !transfer.Complete || filepath.Dir(filepath.Clean(transfer.Path)) != directory {
+	if !transfer.Complete {
 		return c.BrowserAgentResult{}, errors.New("Browser download failed")
 	}
 	return browserJSONResult(map[string]any{"tab_id": lease.key.tab, "path": transfer.Path, "bytes": transfer.Bytes}), nil

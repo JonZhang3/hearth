@@ -33,8 +33,8 @@ func (d *desktop) createAnnotationCanvas(ctx context.Context, s *browserAnnotati
 		notify := func(ev b.Event) {
 			switch ev.Kind {
 			case b.AutomationReply:
-				if wait := d.browser.agentReplies[ev.A]; wait != nil {
-					wait <- ev
+				if wait, ok := d.browser.agentReplies[ev.A]; ok {
+					wait.ch <- ev
 					delete(d.browser.agentReplies, ev.A)
 				}
 			case b.Crash, b.GuestClosed:
