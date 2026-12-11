@@ -172,9 +172,11 @@ func (d *desktop) importSelectedProviderHistory(row c.ProviderHistorySession) {
 		SessionKey: row.SessionKey, TargetGroupID: state.group, TabID: uuid.NewString()}
 	var result c.ChatTabCreateResult
 	d.enqueueWorktreeOperation(state.worktree, func(ctx context.Context) (*c.WorktreeSession, error) {
+		// The import creates a Chat. A local timeout bounds only dispatch, so a
+		// slow import that commits is still presented instead of reported failed.
 		ctx, cancel := context.WithTimeout(ctx, 40*time.Second)
 		defer cancel()
-		err := d.client.Request(ctx, "chat.providerHistory.import", input, &result)
+		err := d.client.RequestWrite(ctx, "chat.providerHistory.import", input, &result)
 		return result.WorktreeSession, err
 	}, func(err error) {
 		state.importing, state.importingKey, state.err = false, "", err

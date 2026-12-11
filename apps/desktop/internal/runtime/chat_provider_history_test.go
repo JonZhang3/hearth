@@ -278,7 +278,8 @@ done
 			}
 			turns = append(turns, map[string]any{"id": "turn-external", "model": turnModel, "items": items})
 		}
-		thread := map[string]any{"id": "native-owned", "cwd": cwd, "updatedAt": ts, "turns": turns}
+		// thread/read returns the same Thread metadata as thread/list.
+		thread := map[string]any{"id": "native-owned", "cwd": cwd, "createdAt": ts, "updatedAt": ts, "name": row["name"], "model": row["model"], "turns": turns}
 		write("thread.json", map[string]any{"thread": thread})
 	}
 	writeTranscript(false, "", "")
@@ -456,8 +457,8 @@ done
 	}
 	shutdown()
 	closed = true
-	writeTranscript(true, "", "last-reply-model")
 	row["model"] = "external-model"
+	writeTranscript(true, "", "last-reply-model")
 	write("list.json", map[string]any{"data": []any{row, foreign}})
 	service, db, shutdown = start(false)
 	closed = false
@@ -625,6 +626,8 @@ done
 	}
 	// The browse window can advance independently of the saved resume cursor.
 	write("list.json", map[string]any{"data": []any{foreign}})
+	// Without a persisted thread model, only the turns' own models are evidence.
+	delete(row, "model")
 	for _, evidence := range [][2]string{{"", ""}, {"model-A", "model-B"}} {
 		writeTranscript(true, evidence[0], evidence[1])
 		if err := service.synchronizeHistoryBeforeSend(id); err != nil {
@@ -1862,6 +1865,74 @@ func TestClaudeHistoryLateToolSummaryKeepsFinalReply(t *testing.T) {
 	}
 	if len(history.activities) != 1 || history.activities[0].GroupSummary == nil || history.activities[0].GroupSummary.Title != title {
 		t.Fatal("late summary did not attach to its tool call")
+	}
+}
+
+// Claude records the agent's current directory on every row. A session started
+// in the Worktree keeps the turns written after the agent changed directory, and
+// listing a long transcript still reports its latest title and model.
+func TestClaudeHistoryKeepsTurnsAfterDirectoryChange(t *testing.T) {
+	home, base := t.TempDir(), t.TempDir()
+	cwd := filepath.Join(base, "work-tree")
+	dir := filepath.Join(home, ".claude", "projects", claudeProjectEscape.ReplaceAllString(cwd, "-"))
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	sub := filepath.Join(cwd, "apps", "ios")
+	row := func(kind, id, parent, rowCWD string, content any, model string) map[string]any {
+		return map[string]any{"type": kind, "uuid": id, "parentUuid": parent, "cwd": rowCWD, "sessionId": "session",
+			"message": map[string]any{"role": kind, "content": content, "model": model}}
+	}
+	rows := []map[string]any{
+		row("user", "first", "", cwd, "Start in the Worktree", ""),
+		row("assistant", "cd", "first", cwd, "Changing directory", "claude-old"),
+		row("user", "large", "cd", sub, strings.Repeat("x", 3*historyTailWindow), ""),
+		row("assistant", "large-reply", "large", sub, "Read it", "claude-old"),
+		row("user", "second", "large-reply", sub, "Continue in the subdirectory", ""),
+		row("assistant", "answer", "second", sub, "Answered from the subdirectory", "claude-new"),
+		{"type": "custom-title", "customTitle": "Renamed session", "sessionId": "session"},
+	}
+	var lines bytes.Buffer
+	for _, row := range rows {
+		if err := json.NewEncoder(&lines).Encode(row); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, "session.jsonl"), lines.Bytes(), 0600); err != nil {
+		t.Fatal(err)
+	}
+	// Claude's project directory name is lossy: this path shares it. A session
+	// started there belongs to it even after the agent changes into the Worktree.
+	foreign := filepath.Join(base, "work", "tree")
+	lines.Reset()
+	for _, row := range []map[string]any{
+		{"type": "user", "uuid": "v1", "cwd": foreign, "sessionId": "visitor", "message": map[string]any{"role": "user", "content": "Started elsewhere"}},
+		{"type": "user", "uuid": "v2", "parentUuid": "v1", "cwd": cwd, "sessionId": "visitor", "message": map[string]any{"role": "user", "content": "Visiting"}},
+	} {
+		if err := json.NewEncoder(&lines).Encode(row); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, "visitor.jsonl"), lines.Bytes(), 0600); err != nil {
+		t.Fatal(err)
+	}
+	adapter := fileProviderHistory(c.ProviderInstanceConfig{Kind: "claude"}, map[string]string{"HOME": home}, home, cwd)
+	listed, err := adapter.list(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(listed) != 1 || listed[0].Title != "Renamed session" || listed[0].ModelID != "claude-new" {
+		t.Fatalf("listing lost the session's latest title or model: %+v", listed)
+	}
+	history, err := adapter.read(t.Context(), listed[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(history.messages) != 6 || history.messages[5].Content != "Answered from the subdirectory" {
+		t.Fatalf("import dropped turns written after the directory change: %d messages", len(history.messages))
+	}
+	if _, err := fileProviderHistory(c.ProviderInstanceConfig{Kind: "claude"}, map[string]string{"HOME": home}, home, foreign).read(t.Context(), historySession{id: "session"}); err == nil {
+		t.Fatal("another Worktree imported a session that started in this one")
 	}
 }
 

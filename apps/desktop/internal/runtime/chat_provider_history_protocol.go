@@ -128,21 +128,33 @@ func openCodexHistory(ctx context.Context, config c.ProviderInstanceConfig, env 
 		closeClient()
 		return historyAdapter{}, err
 	}
-	return historyAdapter{
-		close: closeClient,
-		list: func(ctx context.Context) ([]historySession, error) {
-			var reply struct{ Data []map[string]any }
-			err := client.Request(ctx, "thread/list", map[string]any{"cwd": cwd, "limit": 200, "archived": false, "sortKey": "updated_at"}, &reply)
-			if err != nil {
+	// Codex can list several rollout records with the same resumable thread ID.
+	// The list is newest first, so keep the first matching worktree record.
+	// Duplicates and other directories' records can leave a page short.
+	list := func(ctx context.Context, only string) ([]historySession, error) {
+		var rows []historySession
+		seen := map[string]bool{}
+		cursors := map[string]bool{}
+		var cursor *string
+		for page := 0; page < 10 && len(rows) < 200; page++ {
+			var reply struct {
+				Data       []map[string]any
+				NextCursor *string `json:"nextCursor"`
+			}
+			params := map[string]any{"cwd": cwd, "limit": 200, "archived": false, "sortKey": "updated_at", "cursor": cursor}
+			if only != "" {
+				params["includedThreadIds"] = []string{only}
+			}
+			if err := client.Request(ctx, "thread/list", params, &reply); err != nil {
+				if len(rows) > 0 {
+					// Keep the newest pages when a later one cannot be read in time.
+					return rows, nil
+				}
 				return nil, err
 			}
-			rows := make([]historySession, 0, len(reply.Data))
-			// Codex can list several rollout records with the same resumable thread ID.
-			// The list is newest first, so keep the first matching worktree record.
-			seen := make(map[string]bool, len(reply.Data))
 			for _, row := range reply.Data {
 				id := chatProviderString(row, "id")
-				if id == "" || seen[id] || !sameHistoryPath(chatProviderString(row, "cwd"), cwd) {
+				if id == "" || seen[id] || only != "" && id != only || !sameHistoryPath(chatProviderString(row, "cwd"), cwd) || len(rows) >= 200 {
 					continue
 				}
 				seen[id] = true
@@ -152,7 +164,26 @@ func openCodexHistory(ctx context.Context, config c.ProviderInstanceConfig, env 
 				session.ModelID = chatProviderString(row, "model")
 				rows = append(rows, session)
 			}
-			return rows, nil
+			if only != "" || reply.NextCursor == nil || *reply.NextCursor == "" || cursors[*reply.NextCursor] {
+				break
+			}
+			cursors[*reply.NextCursor] = true
+			cursor = reply.NextCursor
+		}
+		return rows, nil
+	}
+	return historyAdapter{
+		close: closeClient,
+		list: func(ctx context.Context) ([]historySession, error) {
+			return list(ctx, "")
+		},
+		// An archived thread or another Worktree's thread is not offered.
+		find: func(ctx context.Context, id string) (historySession, bool, error) {
+			rows, err := list(ctx, id)
+			if err != nil || len(rows) == 0 {
+				return historySession{}, false, err
+			}
+			return rows[0], true, nil
 		},
 		read: func(ctx context.Context, session historySession) (historyTranscript, error) {
 			value := historyTranscript{session: session}

@@ -6,9 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
-	"time"
 
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/JonZhang3/hearth/internal/core"
@@ -94,9 +94,11 @@ func (s *ChatService) importProviderHistory(ctx context.Context, input c.Provide
 	if input.TabID == "" || input.TargetGroupID == "" {
 		return nil, errors.New("Provider history requires a destination Tab Group.")
 	}
-	history, config, key, err := s.readProviderHistory(ctx, input)
+	read, cancel := context.WithTimeout(ctx, historyReadTimeout)
+	history, config, key, err := s.readProviderHistory(read, input)
+	cancel()
 	if err != nil {
-		return nil, err
+		return nil, historyTimeoutError(err)
 	}
 	worktree, err := s.historyWorktree(input.WorktreeID)
 	if err != nil {
@@ -125,6 +127,14 @@ func (s *ChatService) importProviderHistory(ctx context.Context, input c.Provide
 		return nil, err
 	}
 	if threadID := historyOwner(owners, config.Kind, history.session); threadID != "" {
+		sides, err := s.storage.sideChatThreadIDs()
+		if err != nil {
+			return nil, err
+		}
+		if sides[threadID] {
+			// A side chat's forked session is not a conversation of its own.
+			return nil, errors.New("Provider session is no longer available in this Worktree.")
+		}
 		snapshot, err := s.storage.ReadChatSnapshot(threadID, 25, nil)
 		if err != nil {
 			return nil, err
@@ -188,6 +198,12 @@ func (s *ChatService) importProviderHistory(ctx context.Context, input c.Provide
 		return s.storage.writeHistoryProjectionsLocked(ctx, binding, history)
 	})
 	if err != nil {
+		// Imported images are written beside the transaction under the new
+		// Chat's ID. A rolled-back import leaves no Chat to own them.
+		if data, openErr := os.OpenRoot(filepath.Dir(s.storage.path)); openErr == nil {
+			_ = data.RemoveAll(chatAttachmentPath(thread.ID))
+			_ = data.Close()
+		}
 		return nil, err
 	}
 	s.sessions.commitPersistedLocked(next)
@@ -437,7 +453,7 @@ func (s *ChatService) synchronizeHistoryBeforeSend(id string) error {
 	if err != nil || binding == nil || binding.activated {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), historyReadTimeout)
 	defer cancel()
 	access, err := s.inspectChatSessionAccess(ctx, id)
 	if err != nil {
@@ -470,7 +486,7 @@ func (s *ChatService) synchronizeHistoryBeforeSend(id string) error {
 	history, _, _, err := s.readProviderHistorySelection(ctx, c.ProviderHistoryRequest{WorktreeID: snapshot.Thread.WorktreeID,
 		ProviderInstanceID: binding.instance, SessionKey: historyKey{binding.id, account}.encode()}, native)
 	if err != nil {
-		return fmt.Errorf("Could not synchronize Provider history: %w", err)
+		return fmt.Errorf("Could not synchronize Provider history: %w", historyTimeoutError(err))
 	}
 	if history.session.Title == "" {
 		history.session.Title = snapshot.Thread.Title

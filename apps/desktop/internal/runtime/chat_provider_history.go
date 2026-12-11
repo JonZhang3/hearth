@@ -59,7 +59,10 @@ func (models historyTurnModels) apply(messages []c.ChatMessage) {
 }
 
 type historyAdapter struct {
-	list  func(context.Context) ([]historySession, error)
+	list func(context.Context) ([]historySession, error)
+	// find looks up one session with the listing's filters, when the Provider
+	// can do so without listing the Worktree.
+	find  func(context.Context, string) (historySession, bool, error)
 	read  func(context.Context, historySession) (historyTranscript, error)
 	close func()
 }
@@ -148,6 +151,24 @@ func (s *ChatService) historyEnvironment(config c.ProviderInstanceConfig, accoun
 	return env, home, err
 }
 
+// Bound each history read so that a Chat imported within the limit can also be
+// synchronized before its first send, which reads the same transcript again.
+const historyReadTimeout = 2 * time.Minute
+
+// The Desktop waits 40 seconds for the list. Providers that cannot answer
+// within this budget are reported as failures beside the others' sessions.
+const (
+	historyListTimeout     = 30 * time.Second
+	historyProviderTimeout = 15 * time.Second
+)
+
+func historyTimeoutError(err error) error {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return errors.New("Timed out reading Provider history.")
+	}
+	return err
+}
+
 func (s *ChatService) listProviderHistory(ctx context.Context, worktreeID string) (c.ProviderHistoryList, error) {
 	result := c.ProviderHistoryList{Sessions: []c.ProviderHistorySession{}, Failures: []c.ProviderHistoryFailure{}}
 	worktree, err := s.historyWorktree(worktreeID)
@@ -161,26 +182,38 @@ func (s *ChatService) listProviderHistory(ctx context.Context, worktreeID string
 	var mu sync.Mutex
 	var work sync.WaitGroup
 	limit := make(chan struct{}, 4)
+	budget, cancelBudget := context.WithTimeout(ctx, historyListTimeout)
+	defer cancelBudget()
 	for _, config := range configs {
 		if !config.Enabled {
 			continue
 		}
 		work.Go(func() {
+			fail := func(err error) {
+				mu.Lock()
+				defer mu.Unlock()
+				result.Failures = append(result.Failures, c.ProviderHistoryFailure{ProviderInstanceID: config.InstanceID, ProviderName: config.DisplayName, Message: historyTimeoutError(err).Error()})
+			}
 			select {
-			case <-ctx.Done():
+			case <-budget.Done():
+				fail(budget.Err())
 				return
 			case limit <- struct{}{}:
 			}
 			defer func() { <-limit }()
-			probe, cancel := context.WithTimeout(ctx, 15*time.Second)
+			probe, cancel := context.WithTimeout(budget, historyProviderTimeout)
 			defer cancel()
 			rows, err := s.listProviderHistoryInstance(probe, config, worktree.Path)
-			mu.Lock()
-			defer mu.Unlock()
 			if err != nil {
-				result.Failures = append(result.Failures, c.ProviderHistoryFailure{ProviderInstanceID: config.InstanceID, ProviderName: config.DisplayName, Message: err.Error()})
+				if errors.Is(probe.Err(), context.DeadlineExceeded) {
+					// A Provider client closed by the deadline reports a transport error.
+					err = probe.Err()
+				}
+				fail(err)
 				return
 			}
+			mu.Lock()
+			defer mu.Unlock()
 			result.Sessions = append(result.Sessions, rows...)
 		})
 	}
@@ -286,6 +319,21 @@ func (s *ChatService) readProviderHistorySelection(ctx context.Context, input c.
 	if native != nil {
 		row := historySession{id: key.ID, cursor: native.ResumeCursor.ThreadID}
 		row.CreatedAt, row.UpdatedAt = native.CreatedAt, native.UpdatedAt
+		return read(row)
+	}
+	if config.Kind == "claude" {
+		// A Claude transcript is addressed by its session ID, and reading it
+		// verifies that the session belongs to this Worktree.
+		return read(historySession{id: key.ID})
+	}
+	if adapter.find != nil {
+		row, ok, err := adapter.find(ctx, key.ID)
+		if err != nil {
+			return historyTranscript{}, nil, key, err
+		}
+		if !ok {
+			return historyTranscript{}, nil, key, errors.New("Provider session is no longer available in this Worktree.")
+		}
 		return read(row)
 	}
 	rows, err := adapter.list(ctx)

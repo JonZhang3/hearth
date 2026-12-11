@@ -73,6 +73,10 @@ func fileProviderHistory(config c.ProviderInstanceConfig, env map[string]string,
 					break
 				}
 				meta, err := scanHistoryFile(ctx, entry.path, cwd, config, true)
+				if errors.Is(err, os.ErrNotExist) {
+					// The Provider removed this transcript after the directory read.
+					continue
+				}
 				if err != nil {
 					return result, err
 				}
@@ -93,6 +97,9 @@ func fileProviderHistory(config c.ProviderInstanceConfig, env map[string]string,
 				return historyTranscript{}, errors.New("Pi transcript is outside the owning session directory.")
 			}
 			history, err := scanHistoryFile(ctx, path, cwd, config, false)
+			if errors.Is(err, os.ErrNotExist) || err == nil && history.session.id == "" {
+				return history, errors.New("Provider session is no longer available in this Worktree.")
+			}
 			if err != nil {
 				return history, err
 			}
@@ -138,9 +145,7 @@ func scanHistoryFile(ctx context.Context, path, cwd string, config c.ProviderIns
 	if err != nil || !os.SameFile(info, opened) {
 		return result, errors.New("Provider transcript changed during discovery.")
 	}
-	scanner := bufio.NewScanner(io.LimitReader(file, (128<<20)+1))
-	// A valid image can occupy over 13 MiB after base64 encoding.
-	scanner.Buffer(make([]byte, 4096), 128<<20)
+	lines := newHistoryLines(file, info.Size(), metadataOnly && config.Kind == "claude")
 	var records []map[string]any
 	claudeParents := map[string]string{}
 	claudeChildren := map[string]string{}
@@ -149,12 +154,13 @@ func scanHistoryFile(ctx context.Context, path, cwd string, config c.ProviderIns
 	var visible, model, id, title, created string
 	timestamp := info.ModTime().UTC().Format("2006-01-02T15:04:05.000Z")
 	owned := false
-	for scanner.Scan() {
+	tailModel := false
+	for lines.next(owned && visible != "", tailModel) {
 		if ctx.Err() != nil {
 			return result, ctx.Err()
 		}
 		var row map[string]any
-		if json.Unmarshal(scanner.Bytes(), &row) != nil {
+		if json.Unmarshal(lines.scanner.Bytes(), &row) != nil {
 			continue
 		}
 		kind := chatProviderString(row, "type")
@@ -181,9 +187,6 @@ func scanHistoryFile(ctx context.Context, path, cwd string, config c.ProviderIns
 				if sessionID == "" {
 					sessionID = fileSessionID
 				}
-				if rowCWD == "" {
-					rowCWD = cwd
-				}
 			}
 			// Progress entries can connect two visible messages on the selected branch.
 			if !metadataOnly && !detachedSummary && row["isSidechain"] != true && sessionID == fileSessionID {
@@ -209,14 +212,23 @@ func scanHistoryFile(ctx context.Context, path, cwd string, config c.ProviderIns
 			if kind != "user" && kind != "assistant" && !isFile && (metadataOnly || !claudeHistoryEvent(row)) {
 				continue
 			}
-			if row["isSidechain"] == true || chatProviderString(row, "parent_tool_use_id", "parentToolUseId") != "" || !sameHistoryPath(rowCWD, cwd) {
+			if row["isSidechain"] == true || chatProviderString(row, "parent_tool_use_id", "parentToolUseId") != "" {
 				continue
 			}
 			if sessionID == "" || sessionID != fileSessionID {
 				continue
 			}
 			if kind != "tool_use_summary" {
-				id, owned = sessionID, true
+				// Each row records the shell's directory, which follows the agent's
+				// cd. The session belongs where it started, and keeps the rows it
+				// wrote after changing directory.
+				if !owned && rowCWD != "" {
+					if !sameHistoryPath(rowCWD, cwd) {
+						return result, nil
+					}
+					owned = true
+				}
+				id = sessionID
 				if created == "" {
 					created = stamp
 				}
@@ -232,7 +244,7 @@ func scanHistoryFile(ctx context.Context, path, cwd string, config c.ProviderIns
 		}
 		if role == "assistant" {
 			if value := historyReplyModel(config.Kind, message); value != "" {
-				model = value
+				model, tailModel = value, lines.start >= 0
 			}
 		}
 		if !metadataOnly {
@@ -242,7 +254,7 @@ func scanHistoryFile(ctx context.Context, path, cwd string, config c.ProviderIns
 			}
 		}
 	}
-	if err = scanner.Err(); err != nil {
+	if err = lines.failure; err != nil {
 		return result, err
 	}
 	if !owned || id == "" {
@@ -428,6 +440,90 @@ func scanHistoryFile(ctx context.Context, path, cwd string, config c.ProviderIns
 	}
 	models.apply(result.messages)
 	return result, nil
+}
+
+const (
+	historyHeadLimit  = 8 << 20
+	historyTailWindow = 1 << 20
+	historyTailLimit  = 32 << 20
+)
+
+// historyLines reads transcript lines. Listing a Claude transcript needs its
+// session identity and first prompt from the head, and its title and latest
+// model from the tail, where Claude re-appends its title entries. A sampled
+// read skips the middle so that listing does not parse every transcript in
+// full.
+type historyLines struct {
+	file    *os.File
+	scanner *bufio.Scanner
+	failure error
+	size    int64
+	offset  int64 // bytes the head scanner has consumed
+	start   int64 // tail window start, or -1 while reading the head
+	window  int64
+	sampled bool
+}
+
+func newHistoryLines(file *os.File, size int64, sampled bool) *historyLines {
+	lines := &historyLines{file: file, size: size, start: -1, window: historyTailWindow, sampled: sampled}
+	lines.scanner = historyScanner(io.LimitReader(file, (128<<20)+1))
+	lines.scanner.Split(func(data []byte, atEOF bool) (int, []byte, error) {
+		advance, token, err := bufio.ScanLines(data, atEOF)
+		lines.offset += int64(advance)
+		return advance, token, err
+	})
+	return lines
+}
+
+func historyScanner(reader io.Reader) *bufio.Scanner {
+	scanner := bufio.NewScanner(reader)
+	// A valid image can occupy over 13 MiB after base64 encoding.
+	scanner.Buffer(make([]byte, 4096), 128<<20)
+	return scanner
+}
+
+func (l *historyLines) next(identified, modeled bool) bool {
+	if l.sampled && l.start < 0 && (identified || l.offset > historyHeadLimit) {
+		if l.size-l.window <= l.offset {
+			// The tail starts within what the head already read.
+			l.sampled = false
+		} else if !l.seek() {
+			return false
+		}
+	}
+	if l.scanner.Scan() {
+		return true
+	}
+	if l.failure = l.scanner.Err(); l.failure != nil {
+		return false
+	}
+	// A reply with a very long tool result can push the last model out of the
+	// window. Re-reading a wider tail keeps the last title entry in order.
+	if l.sampled && l.start > l.offset && !modeled && l.window < historyTailLimit {
+		l.window *= 2
+		return l.seek() && l.next(identified, modeled)
+	}
+	return false
+}
+
+func (l *historyLines) seek() bool {
+	l.start = max(l.size-l.window, l.offset)
+	from := l.start
+	if from > l.offset {
+		// Start one byte early and drop through the first newline, so a window
+		// that begins exactly at a line keeps that line.
+		from--
+	}
+	if _, err := l.file.Seek(from, io.SeekStart); err != nil {
+		l.failure = err
+		return false
+	}
+	l.scanner = historyScanner(io.LimitReader(l.file, (128<<20)+1))
+	if from < l.start && !l.scanner.Scan() {
+		l.failure = l.scanner.Err()
+		return false
+	}
+	return true
 }
 
 // Pi writes branch entries chronologically. Only the ancestry of its active
