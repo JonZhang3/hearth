@@ -160,6 +160,8 @@ type chatView struct {
 	focusComposer               bool
 	composing                   bool
 	expanded                    map[string]bool
+	expandedOwners              map[string][]string // an open disclosure's enclosing disclosures
+	disclosureScope             []string            // the disclosures whose content is building
 	interactionBusy             bool
 	questions                   map[string]*chatQuestionState
 }

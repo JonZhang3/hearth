@@ -767,6 +767,7 @@ func (d *desktop) renderChatTurnRow(ctx *n.Context, view *chatView, row chatTurn
 		state := n.Local(root, "folded-turn", func() u.AgentDisclosureState { return u.AgentDisclosureState{} })
 		root.Children(func() {
 			t.AgentDisclosureWithOptions(ctx, state, view.expanded["turn:"+row.foldTurn], u.AgentDisclosureOptions{LazyMount: true}, func() {
+				defer view.enterDisclosure("turn:" + row.foldTurn)()
 				bottom := float32(chatFoldedGap)
 				if row.headed {
 					bottom = 0
@@ -825,6 +826,45 @@ func (d *desktop) renderChatTurnRow(ctx *n.Context, view *chatView, row chatTurn
 		}
 	}
 	changes()
+}
+
+// enterDisclosure marks the disclosure whose content builds until the
+// returned func runs.
+func (view *chatView) enterDisclosure(id string) func() {
+	if id == "" || id == "turn:" {
+		return func() {}
+	}
+	view.disclosureScope = append(view.disclosureScope, id)
+	return func() { view.disclosureScope = view.disclosureScope[:len(view.disclosureScope)-1] }
+}
+
+// ownDisclosure records the disclosures an open one currently builds
+// inside, so collapsing any of them closes it too.
+func (view *chatView) ownDisclosure(id string) {
+	if slices.Equal(view.expandedOwners[id], view.disclosureScope) {
+		return
+	}
+	if len(view.disclosureScope) == 0 {
+		delete(view.expandedOwners, id)
+		return
+	}
+	if view.expandedOwners == nil {
+		view.expandedOwners = map[string][]string{}
+	}
+	view.expandedOwners[id] = slices.Clone(view.disclosureScope)
+}
+
+// collapseDisclosure closes a timeline disclosure and every disclosure
+// opened inside it, so reopening it shows only its first level.
+func (view *chatView) collapseDisclosure(id string) {
+	delete(view.expanded, id)
+	delete(view.expandedOwners, id)
+	for child, owners := range view.expandedOwners {
+		if !view.expanded[child] || slices.Contains(owners, id) {
+			delete(view.expanded, child)
+			delete(view.expandedOwners, child)
+		}
+	}
 }
 
 func (d *desktop) chatProcessDisclosure(ctx *n.Context, view *chatView, id, label, phase string, expandable bool, content func()) {
@@ -899,7 +939,11 @@ func (d *desktop) chatProcessDisclosure(ctx *n.Context, view *chatView, id, labe
 				}
 				if trigger.Clicked() {
 					view.holdChatTitle(trigger)
-					view.expanded[id] = !open
+					if open {
+						view.collapseDisclosure(id)
+					} else {
+						view.expanded[id] = true
+					}
 					ctx.AnimationFrame()
 				}
 			} else {

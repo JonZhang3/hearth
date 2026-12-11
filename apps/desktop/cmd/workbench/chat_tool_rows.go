@@ -719,9 +719,17 @@ func (d *desktop) chatToolActionRow(ctx *n.Context, root n.Element, view *chatVi
 				trigger.FocusRing(trigger.FocusVisible()).FocusRingColor(t.Tokens.Color("ring"))
 				if trigger.Clicked() {
 					view.holdChatTitle(trigger)
-					view.expanded[id] = !open
+					if open {
+						view.collapseDisclosure(id)
+					} else {
+						view.expanded[id] = true
+					}
 					ctx.AnimationFrame()
 				}
+			}
+			if tree && view.expanded[id] {
+				// A grouped row closes with its tool group and folded Turn.
+				view.ownDisclosure(id)
 			}
 			n.Box(ctx).Size(24, 24).Shrink(0).Center().Children(func() { n.Icon(ctx, icons.Get(chatToolIcon(action), false)).Size(16, 16) })
 			if lead := strings.TrimSpace(line.lead); lead != "" {
@@ -1040,12 +1048,20 @@ func (d *desktop) chatToolGroup(ctx *n.Context, view *chatView, row chatTurnRow)
 		}
 		if trigger.Clicked() {
 			view.holdChatTitle(trigger)
-			view.expanded[row.id] = !open
+			if open {
+				view.collapseDisclosure(row.id)
+			} else {
+				view.expanded[row.id] = true
+			}
 			ctx.AnimationFrame()
+		}
+		if view.expanded[row.id] {
+			view.ownDisclosure(row.id)
 		}
 		members := row.members
 		t.AgentDisclosureWithOptions(ctx, disclosure, visible, u.AgentDisclosureOptions{LazyMount: true}, func() {
 			_, height := ctx.Size()
+			defer view.enterDisclosure(row.id)()
 			n.Scroll(ctx).MaxHeight(min(384, .4*height)).FillWidth().Children(func() {
 				for i, member := range members {
 					last := i == len(members)-1
