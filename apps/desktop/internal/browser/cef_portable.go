@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"image"
 	"io"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -572,10 +573,10 @@ func (m automationMarker) paint(p *n.Painter, bounds n.Rect) {
 			p.FillPath(ring, fill.Alpha(alpha*.18))
 			p.StrokePath(ring, 2.5, fill.Alpha(alpha))
 		}
-		cursor := new(n.Path).MoveTo(x, y).LineTo(x+20*dx, y+12*dy).
-			LineTo(x+10*dx, y+14*dy).LineTo(x+6*dx, y+22*dy).Close()
+		cursor := roundedPolygon(2.5, [2]float32{x, y}, [2]float32{x + 20*dx, y + 12*dy},
+			[2]float32{x + 10*dx, y + 14*dy}, [2]float32{x + 6*dx, y + 22*dy})
 		p.FillPath(cursor, fill)
-		p.StrokePath(cursor, 1.8, ink)
+		p.StrokePath(cursor, 1.8, n.RGB(255, 255, 255).Alpha(opacity))
 		if labelOpacity <= 0 {
 			return
 		}
@@ -594,6 +595,33 @@ func (m automationMarker) paint(p *n.Painter, bounds n.Rect) {
 			p.TextLayout(m.text, label.X+8, label.Y+4, ink.Alpha(labelOpacity))
 		})
 	})
+}
+
+// roundedPolygon closes points into a path whose corners curve through each
+// vertex, cutting at most radius from every edge.
+func roundedPolygon(radius float32, points ...[2]float32) *n.Path {
+	toward := func(from, to [2]float32) [2]float32 {
+		dx, dy := to[0]-from[0], to[1]-from[1]
+		length := float32(math.Hypot(float64(dx), float64(dy)))
+		if length == 0 {
+			return from
+		}
+		t := min(radius, length/2) / length
+		return [2]float32{from[0] + dx*t, from[1] + dy*t}
+	}
+	path := new(n.Path)
+	count := len(points)
+	for i, vertex := range points {
+		before := toward(vertex, points[(i+count-1)%count])
+		after := toward(vertex, points[(i+1)%count])
+		if i == 0 {
+			path.MoveTo(before[0], before[1])
+		} else {
+			path.LineTo(before[0], before[1])
+		}
+		path.QuadTo(vertex[0], vertex[1], after[0], after[1])
+	}
+	return path.Close()
 }
 
 func (l Language) unixLocale() string {

@@ -32,6 +32,34 @@
 }
 @end
 
+// HearthRoundedPolygon closes corners into a path that curves through each
+// vertex, cutting at most radius from every edge.
+static NSBezierPath* HearthRoundedPolygon(const NSPoint* corners, int count, CGFloat radius) {
+  auto toward = [radius](NSPoint from, NSPoint to) {
+    CGFloat dx = to.x - from.x, dy = to.y - from.y, length = std::hypot(dx, dy);
+    if (length == 0) return from;
+    CGFloat t = std::min(radius, length / 2) / length;
+    return NSMakePoint(from.x + dx * t, from.y + dy * t);
+  };
+  NSBezierPath* path = [NSBezierPath bezierPath];
+  for (int i = 0; i < count; i++) {
+    NSPoint vertex = corners[i];
+    NSPoint before = toward(vertex, corners[(i + count - 1) % count]);
+    NSPoint after = toward(vertex, corners[(i + 1) % count]);
+    if (i == 0) {
+      [path moveToPoint:before];
+    } else {
+      [path lineToPoint:before];
+    }
+    // Express the quadratic corner through vertex as a cubic curve.
+    [path curveToPoint:after
+         controlPoint1:NSMakePoint(before.x + 2 * (vertex.x - before.x) / 3, before.y + 2 * (vertex.y - before.y) / 3)
+         controlPoint2:NSMakePoint(after.x + 2 * (vertex.x - after.x) / 3, after.y + 2 * (vertex.y - after.y) / 3)];
+  }
+  [path closePath];
+  return path;
+}
+
 @interface HearthBrowserMarker : NSView
 - (void)apply:(CefRefPtr<CefDictionaryValue>)value;
 - (void)clear;
@@ -179,16 +207,12 @@
     ring.lineWidth = 2.5;
     [ring stroke];
   }
-  NSBezierPath* cursor = [NSBezierPath bezierPath];
-  [cursor moveToPoint:p];
-  [cursor lineToPoint:NSMakePoint(p.x+20*dx, p.y+12*dy)];
-  [cursor lineToPoint:NSMakePoint(p.x+10*dx, p.y+14*dy)];
-  [cursor lineToPoint:NSMakePoint(p.x+6*dx, p.y+22*dy)];
-  [cursor closePath];
+  NSPoint corners[] = {p, NSMakePoint(p.x+20*dx, p.y+12*dy), NSMakePoint(p.x+10*dx, p.y+14*dy), NSMakePoint(p.x+6*dx, p.y+22*dy)};
+  NSBezierPath* cursor = HearthRoundedPolygon(corners, 4, 2.5);
   cursor.lineJoinStyle = NSLineJoinStyleRound;
   [[tint_ colorWithAlphaComponent:opacity] setFill];
   [cursor fill];
-  [[ink_ colorWithAlphaComponent:opacity] setStroke];
+  [[NSColor.whiteColor colorWithAlphaComponent:opacity] setStroke];
   cursor.lineWidth = 1.8;
   [cursor stroke];
   double labelOpacity = [self opacityAt:elapsed until:travel_ + labelHold_];
