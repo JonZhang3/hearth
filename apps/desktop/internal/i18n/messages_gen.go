@@ -1783,6 +1783,12 @@ func (t Translator) ChatResponseResetComputerUse() string {
 func (t Translator) ChatResponseResolved() string {
 	return catalog.Format(t.Locale, "chatResponse.resolved", map[string]any{})
 }
+func (t Translator) ChatResponseRetryAttempt(count int) string {
+	return catalog.Format(t.Locale, "chatResponse.retryAttempt", map[string]any{"count": count})
+}
+func (t Translator) ChatResponseRetryAttemptOf(count int, total string) string {
+	return catalog.Format(t.Locale, "chatResponse.retryAttemptOf", map[string]any{"count": count, "total": total})
+}
 func (t Translator) ChatResponseRun() string {
 	return catalog.Format(t.Locale, "chatResponse.run", map[string]any{})
 }
@@ -1980,9 +1986,6 @@ func (t Translator) ChatResponseWriterRetry() string {
 }
 func (t Translator) ChatResponseWriterRetryFailed() string {
 	return catalog.Format(t.Locale, "chatResponse.writerRetryFailed", map[string]any{})
-}
-func (t Translator) ChatResponseWriterRetrying() string {
-	return catalog.Format(t.Locale, "chatResponse.writerRetrying", map[string]any{})
 }
 func (t Translator) ChatResponseWriterTitle() string {
 	return catalog.Format(t.Locale, "chatResponse.writerTitle", map[string]any{})

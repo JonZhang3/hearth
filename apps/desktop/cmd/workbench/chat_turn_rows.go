@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -37,6 +38,7 @@ type chatTurnRow struct {
 	toolLive, phaseOpen, hideThinking bool
 	headed                            bool // folded rows right below their Turn's header
 	phase                             *c.ChatToolPhase
+	retry                             *c.ChatActivity // the Provider retry the live Turn waits on
 	waiting                           string
 	integration                       chatToolIntegration
 }
@@ -197,9 +199,17 @@ func projectChatTurnRows(snapshot *c.ChatThreadSnapshot, entries []chatTimelineE
 	}
 	phaseByTurn := map[string]*c.ChatToolPhase{}
 	hookRows := projectChatHooks(entries)
+	// A live retry takes the thinking row's place instead of a row of its own.
+	var retrying *c.ChatActivity
 	for i := range entries {
 		entry := &entries[i]
-		if a := entry.activity; a != nil && (a.Kind == "retry" || a.Kind == "provider-status") && (!owned(*entry) || a.Status != "running") {
+		if a := entry.activity; a != nil && a.Kind == "retry" {
+			if owned(*entry) && a.Status == "running" {
+				retrying = a
+			}
+			continue
+		}
+		if a := entry.activity; a != nil && a.Kind == "provider-status" && (!owned(*entry) || a.Status != "running") {
 			continue
 		}
 		if a := entry.activity; a != nil && a.Kind == "tool-phase" {
@@ -518,17 +528,23 @@ func projectChatTurnRows(snapshot *c.ChatThreadSnapshot, entries []chatTimelineE
 			message := grouped[i].entry.message
 			answered = grouped[i].kind == "" && message != nil && message.Status != "streaming" && chatTurnResult(message)
 		}
-		if stopping || !pending && !compacting && (waiting || !answered && !streaming && !toolRunning) {
+		// A retry superseded by output stays only until its Provider resolves it.
+		if retrying != nil && (answered || streaming || toolRunning) {
+			retrying = nil
+		}
+		if stopping || !pending && (retrying != nil || !compacting && (waiting || !answered && !streaming && !toolRunning)) {
 			kind := "thinking"
 			if stopping {
 				kind = "stopping"
+			} else if retrying != nil {
+				kind = "retrying"
 			} else if waiting {
 				kind = "waiting"
 			}
 			// A Turn the Provider has yet to start shows what it waits on in
 			// the timer's place instead.
 			if kind != "thinking" || !current || latest.StartedAt != nil {
-				result = append(result, chatTurnRow{id: "thinking:" + currentTurn, kind: kind, liveProcess: true})
+				result = append(result, chatTurnRow{id: "thinking:" + currentTurn, kind: kind, liveProcess: true, retry: retrying})
 			}
 		}
 	}
@@ -718,6 +734,25 @@ func (d *desktop) renderChatTurnRow(ctx *n.Context, view *chatView, row chatTurn
 		}
 		n.Row(ctx).Children(func() {
 			t.ThinkingShimmer(ctx, label).Role(n.RoleStatus)
+		})
+	case "retrying":
+		attempt, total := 1, ""
+		if value, ok := row.retry.Payload["attempt"].(float64); ok && value >= 1 {
+			attempt = int(value)
+		}
+		if value, ok := row.retry.Payload["maxAttempts"].(float64); ok && int(value) >= attempt {
+			total = strconv.Itoa(int(value))
+		}
+		label := tr.ChatResponseRetryAttempt(attempt)
+		if total != "" {
+			label = tr.ChatResponseRetryAttemptOf(attempt, total)
+		}
+		n.Row(ctx).FillWidth().Gap(8).AlignItems(n.Center).Children(func() {
+			t.ThinkingShimmer(ctx, label).FontFeatures("tnum").Role(n.RoleStatus).Shrink(0)
+			if detail := strings.TrimSpace(row.retry.Detail); detail != "" {
+				n.Text(ctx, detail).MinWidth(0).Shrink(1).SingleLine().Ellipsis("…").Selectable().
+					FontSize(t.UIFontSize).TextColor(t.Tokens.Color("faint-foreground"))
+			}
 		})
 	case "tools":
 		d.chatToolGroup(ctx, view, row)

@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"encoding/json"
-	"fmt"
 	"math"
 	"reflect"
 	"slices"
@@ -432,8 +431,20 @@ func chatRowBottomPadding(rows []chatTurnRow, index int, last bool) float32 {
 		return chatProcessGap
 	case item.kind == "" && item.entry.message != nil && !item.entry.reasoning():
 		return 16
+	case index+1 < len(rows) && chatUserMessageRow(rows[index+1]):
+		// A reply's footer separates its Turn from the next message; a Turn
+		// ending without one, as on a failure, keeps the same separation.
+		return chatTurnEndGap
 	}
 	return 8
+}
+
+// chatTurnEndGap is the space a reply and its footer leave before the next
+// user message.
+const chatTurnEndGap = 16 + 28
+
+func chatUserMessageRow(row chatTurnRow) bool {
+	return row.kind == "" && (row.markdown == nil || row.markdown.index == 0) && row.entry != nil && row.entry.message != nil && row.entry.message.Role == "user"
 }
 
 func chatRowTopPadding(index int) float64 {
@@ -603,23 +614,6 @@ func (d *desktop) chatActivity(ctx *n.Context, view *chatView, activity c.ChatAc
 		d.chatProcessDisclosure(ctx, view, activity.ID, label, "", presentation.Description != "", func() { n.Text(ctx, presentation.Description).FillWidth().Wrap().Selectable().FontSize(t.UIFontSize) })
 		return
 	}
-	if activity.Kind == "retry" {
-		label := tr.ChatResponseWriterRetrying()
-		if attempt, ok := activity.Payload["attempt"].(float64); ok {
-			label += fmt.Sprintf(" · %d", int(attempt))
-			if maximum, ok := activity.Payload["maxAttempts"].(float64); ok {
-				label += fmt.Sprintf("/%d", int(maximum))
-			}
-		}
-		if next, ok := activity.Payload["next"].(float64); ok && next > 0 {
-			label += " · " + time.UnixMilli(int64(next)).Local().Format("15:04:05")
-		}
-		if activity.Detail != "" {
-			label += " · " + activity.Detail
-		}
-		n.Text(ctx, label).FillWidth().Wrap().Selectable().Role(n.RoleStatus).FontSize(t.UIFontSize).TextColor(t.Tokens.Color("muted-foreground"))
-		return
-	}
 	if activity.Kind == "notice" || activity.Kind == "provider-status" {
 		n.Text(ctx, activity.Title+" · "+activity.Detail).FillWidth().Wrap().Selectable().Role(n.RoleStatus).TextColor(t.Tokens.Color("muted-foreground")).FontSize(t.UIFontSize)
 		return
@@ -720,19 +714,43 @@ func (d *desktop) chatActivity(ctx *n.Context, view *chatView, activity c.ChatAc
 			if archivedChatFailure(detail) {
 				label += " · " + tr.ChatFailureArchived()
 			}
-			n.Row(ctx).FillWidth().Gap(6).AlignItems(n.Center).Children(func() {
+			expanded := view.expanded[activity.ID]
+			// The row keeps one height whether or not the reason needs a control.
+			row := n.Row(ctx.Key(activity.ID)).FillWidth().MinHeight(28).Gap(6).AlignItems(n.Center)
+			// Truncation is measured in the last frame: a reason first laid
+			// out asks for one more build so its full-text control appears.
+			measured := n.Local(row, "failure-measured", func() bool { return false })
+			row.Children(func() {
 				n.Icon(ctx, icons.Get("AlertCircleIcon", false)).Size(14, 14).Shrink(0).TextColor(t.Tokens.Color("destructive")).AccessHidden(true)
-				n.Text(ctx, label).FontSize(t.UIFontSize).TextColor(t.Tokens.Color("muted-foreground")).Role(n.RoleStatus)
-				if detail != "" {
+				n.Text(ctx, label).FontSize(t.UIFontSize).TextColor(t.Tokens.Color("muted-foreground")).Role(n.RoleStatus).Shrink(0)
+				if detail == "" {
+					return
+				}
+				// A short reason reads in place; a long one opens in full below.
+				reasonText := strings.TrimSpace(detail)
+				full := expanded || strings.Contains(reasonText, "\n")
+				if expanded {
+					// The reason is laid out anew on collapse and measured again.
+					*measured = false
+				} else {
+					reason := n.Text(ctx, reasonText).SingleLine().Ellipsis("…").MinWidth(0).Shrink(1).Selectable().
+						FontSize(t.UIFontSize).TextColor(t.Tokens.Color("faint-foreground"))
+					full = full || reason.Truncated()
+					if !*measured {
+						*measured = true
+						ctx.After(0)
+					}
+				}
+				if full {
 					button := t.Button(ctx, u.ButtonOptions{Label: tr.ChatResponseDetails(), Variant: u.ButtonGhost, Size: "sm"})
-					button.Expanded(view.expanded[activity.ID])
+					button.Expanded(expanded).Shrink(0)
 					if button.Clicked() {
-						view.expanded[activity.ID] = !view.expanded[activity.ID]
+						view.expanded[activity.ID] = !expanded
 					}
 				}
 			})
-			if view.expanded[activity.ID] {
-				n.Text(ctx, detail).FillWidth().FontSize(t.UIFontSize).TextColor(t.Tokens.Color("muted-foreground")).Selectable()
+			if expanded {
+				n.Text(ctx, detail).FillWidth().Wrap().FontSize(t.UIFontSize).TextColor(t.Tokens.Color("muted-foreground")).Selectable()
 			}
 			return
 		}
