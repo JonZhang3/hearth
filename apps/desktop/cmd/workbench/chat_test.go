@@ -537,6 +537,43 @@ func TestChatPlanEndsItsTurn(t *testing.T) {
 	}
 }
 
+// A message the user sends while a Turn runs belongs to that Turn. Once the
+// Turn settles, folding its work never hides that message or the reply it
+// answers, and work the Provider reports after the result still reads as
+// done before it.
+func TestChatMessageSentDuringTurnStaysInView(t *testing.T) {
+	start, end := "2026-11-26T09:00:00Z", "2026-11-26T09:03:34Z"
+	snapshot := &c.ChatThreadSnapshot{
+		Thread: c.ChatThread{Status: "idle", LatestTurn: &c.ChatLatestTurn{TurnID: "one", State: "completed", RequestedAt: start, StartedAt: &start, CompletedAt: &end}},
+		Messages: []c.ChatMessage{
+			{ID: "prompt", LogicalTurnID: "one", Role: "user", Ordinal: 1},
+			{ID: "plan", LogicalTurnID: "one", Role: "assistant", Stream: "assistant", Phase: "commentary", Status: "done", Content: "Removing the field", Ordinal: 2},
+			{ID: "steer", LogicalTurnID: "one", Role: "user", Status: "done", Content: "Restart the server", Ordinal: 4},
+			{ID: "progress", LogicalTurnID: "one", Role: "assistant", Stream: "assistant", Phase: "commentary", Status: "done", Content: "Will restart it", Ordinal: 5},
+			{ID: "answer", LogicalTurnID: "one", Role: "assistant", Stream: "assistant", Status: "done", Content: "Done", Ordinal: 8},
+		},
+		Activities: []c.ChatActivity{
+			{ID: "read", LogicalTurnID: "one", Kind: "tool", Status: "done", Ordinal: 3},
+			{ID: "edit", LogicalTurnID: "one", Kind: "tool", Status: "done", Ordinal: 6},
+			{ID: "browse", LogicalTurnID: "one", Kind: "tool", Status: "done", BrowserTool: "browser_observe", Ordinal: 7},
+			{ID: "server", LogicalTurnID: "one", Kind: "tool", Status: "failed", Ordinal: 9},
+		},
+	}
+	rows := projectChatTurnRows(snapshot, chatTimelineEntries(snapshot), false)
+	var visible []string
+	for _, row := range rows {
+		if row.kind == "" && row.entry.message != nil {
+			visible = append(visible, row.entry.message.ID)
+		}
+	}
+	if !slices.Equal(visible, []string{"prompt", "plan", "steer", "answer"}) {
+		t.Fatalf("collapsed Turn showed %v", visible)
+	}
+	if last := rows[len(rows)-1]; last.entry == nil || last.entry.message == nil || last.entry.message.ID != "answer" {
+		t.Fatal("work reported after the result was shown below it")
+	}
+}
+
 // Moving a recovered rich draft through editing must retain the user's literal
 // content and the exact ranges that identify files in the submitted prompt.
 func TestComposerRichDraftRoundTrip(t *testing.T) {

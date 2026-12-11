@@ -141,7 +141,8 @@ func chatMinimapReplies(rows []chatTurnRow) string {
 				return
 			}
 			switch row.kind {
-			case "worked":
+			case "folded":
+				// Folded rows keep their places between the rows in view.
 				visit(row.members)
 			case "":
 				if row.entry != nil && row.entry.message != nil && row.entry.message.Role == "assistant" && !row.entry.reasoning() {

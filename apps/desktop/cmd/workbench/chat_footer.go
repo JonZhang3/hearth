@@ -100,7 +100,60 @@ func chatTimelineEntries(snapshot *c.ChatThreadSnapshot) []chatTimelineEntry {
 		}
 		return created(entries[i]) < created(entries[j])
 	})
+	settleChatTurnResults(snapshot.Thread, entries)
 	return entries
+}
+
+// chatUnrenderedEntry reports a record that marks Provider progress without a
+// timeline row of its own.
+func chatUnrenderedEntry(e chatTimelineEntry) bool {
+	a := e.activity
+	return a != nil && (a.Kind == "tool-phase" || a.Kind == "retry" || a.Kind == "provider-status")
+}
+
+// settleChatTurnResults keeps each settled Turn's result after its work. A
+// Provider can report work after the result it ends the Turn with, such as a
+// long-running command that stops with the Turn; that work still belongs
+// before the result and in the same group as the work before it.
+func settleChatTurnResults(thread c.ChatThread, entries []chatTimelineEntry) {
+	live := map[string]bool{}
+	if thread.Status == "running" && thread.ActiveTurnID != nil {
+		live[*thread.ActiveTurnID] = true
+	}
+	// While a new Turn starts, the latest Turn can still be the settled one before it.
+	if latest := thread.LatestTurn; latest != nil && (latest.State == "running" ||
+		thread.Status == "running" && (thread.ActiveTurnID == nil || *thread.ActiveTurnID == latest.TurnID)) {
+		live[latest.TurnID] = true
+	}
+	if len(thread.AgentTurn) > 0 && string(thread.AgentTurn) != "null" {
+		var agent struct {
+			LogicalTurnID string `json:"logicalTurnId"`
+		}
+		if json.Unmarshal(thread.AgentTurn, &agent) == nil {
+			live[agent.LogicalTurnID] = true
+		}
+	}
+	// Only the last result of a Turn ends it; earlier replies keep their place.
+	last := map[string]int{}
+	for i, e := range entries {
+		if m := e.message; m != nil && chatTurnResult(m) {
+			last[e.turnID()] = i
+		}
+	}
+	for turn, i := range last {
+		if turn == "" || live[turn] || entries[i].message.Status != "done" {
+			continue
+		}
+		end := i + 1
+		for end < len(entries) && entries[end].turnID() == turn && (entries[end].tool() || entries[end].reasoning() || chatUnrenderedEntry(entries[end])) {
+			end++
+		}
+		if end > i+1 {
+			result := entries[i]
+			copy(entries[i:end-1], entries[i+1:end])
+			entries[end-1] = result
+		}
+	}
 }
 
 func chatBrowserCompletion(m *c.ChatMessage) (title string, pending bool) {

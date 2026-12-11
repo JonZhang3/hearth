@@ -418,6 +418,16 @@ func chatRowBottomPadding(rows []chatTurnRow, index int, last bool) float32 {
 		return chatMarkdownBlockGap
 	case last:
 		return 24
+	case item.kind == "worked" && index+1 < len(rows) && rows[index+1].kind == "folded" && rows[index+1].headed:
+		// The rows it folds open right below it and own the gap after them.
+		return 0
+	case item.kind == "folded":
+		// Right below the header, folded rows own the gap the header gives
+		// up; elsewhere they take no room while their Turn is collapsed.
+		if item.headed {
+			return chatFoldedGap
+		}
+		return 0
 	case item.liveProcess && index+1 < len(rows) && rows[index+1].liveProcess:
 		return chatProcessGap
 	case item.kind == "" && item.entry.message != nil && !item.entry.reasoning():

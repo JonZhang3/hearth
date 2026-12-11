@@ -19,6 +19,9 @@ import (
 // and inside the completed turn disclosure.
 const chatProcessGap = 4
 
+// chatFoldedGap separates a Turn's folded rows from the row after them.
+const chatFoldedGap = 8
+
 type chatTurnRow struct {
 	id, kind, foldTurn                string
 	markdown                          *chatTimelineMarkdownBlock
@@ -32,6 +35,7 @@ type chatTurnRow struct {
 	timed                             bool
 	progress, liveProcess             bool
 	toolLive, phaseOpen, hideThinking bool
+	headed                            bool // folded rows right below their Turn's header
 	phase                             *c.ChatToolPhase
 	waiting                           string
 	integration                       chatToolIntegration
@@ -75,18 +79,28 @@ func projectChatTurnRows(snapshot *c.ChatThreadSnapshot, entries []chatTimelineE
 	var process []chatTurnRow
 	var processPhase *c.ChatToolPhase
 	var processIntegration chatToolIntegration
-	var hasProcessTool bool
+	var hasProcessTool, mixedPhase, mixedIntegration bool
 	flush := func() {
 		if len(process) == 0 {
 			return
 		}
-		if slices.ContainsFunc(process, func(row chatTurnRow) bool { return row.entry.tool() }) {
-			grouped = append(grouped, chatTurnRow{id: "tools:" + process[0].id, kind: "tools", phase: processPhase, integration: processIntegration, members: process, entry: process[0].entry})
+		if hasProcessTool {
+			// Contiguous work in one Turn forms one group, whatever its tools'
+			// Phases or integrations; a shared one still names the group.
+			row := chatTurnRow{id: "tools:" + process[0].id, kind: "tools", members: process, entry: process[0].entry}
+			if !mixedPhase {
+				row.phase = processPhase
+			}
+			if !mixedIntegration {
+				row.integration = processIntegration
+			}
+			grouped = append(grouped, row)
 		} else {
 			grouped = append(grouped, process...)
 		}
 		process = nil
-		processPhase, processIntegration, hasProcessTool = nil, chatToolIntegration{}, false
+		processPhase, processIntegration = nil, chatToolIntegration{}
+		hasProcessTool, mixedPhase, mixedIntegration = false, false, false
 	}
 	// Imports can contain separate start and completion rows for the same
 	// Provider call. Keep its original position and use the terminal payload.
@@ -191,7 +205,6 @@ func projectChatTurnRows(snapshot *c.ChatThreadSnapshot, entries []chatTimelineE
 		if a := entry.activity; a != nil && a.Kind == "tool-phase" {
 			if a.Phase != nil {
 				phaseByTurn[entry.turnID()] = a.Phase
-				flush()
 			}
 			continue
 		}
@@ -245,8 +258,9 @@ func projectChatTurnRows(snapshot *c.ChatThreadSnapshot, entries []chatTimelineE
 					phase = phaseByTurn[entry.turnID()]
 				}
 				integration := chatToolIdentityFor(*entry.activity).integration
-				if len(process) > 0 && (!sameToolPhase(processPhase, phase) || hasProcessTool && processIntegration != integration) {
-					flush()
+				if hasProcessTool {
+					mixedPhase = mixedPhase || !sameToolPhase(processPhase, phase)
+					mixedIntegration = mixedIntegration || processIntegration != integration
 				}
 				processPhase, processIntegration, hasProcessTool = phase, integration, true
 			}
@@ -258,10 +272,18 @@ func projectChatTurnRows(snapshot *c.ChatThreadSnapshot, entries []chatTimelineE
 	}
 	// Only the unclosed process at the tail can still receive this phase's work.
 	openGroup := ""
+	var openPhase *c.ChatToolPhase
 	if len(process) > 0 {
 		openGroup = "tools:" + process[0].id
+		if hasProcessTool && mixedPhase && owned(*process[0].entry) {
+			// Live work spanning Phases is named by the Phase it is in now.
+			openPhase = processPhase
+		}
 	}
 	flush()
+	if openPhase != nil {
+		grouped[len(grouped)-1].phase = openPhase
+	}
 
 	headerIndex := len(grouped)
 	terminals := map[string]int{}
@@ -291,11 +313,8 @@ func projectChatTurnRows(snapshot *c.ChatThreadSnapshot, entries []chatTimelineE
 
 	folds := map[int]chatTurnRow{}
 	hidden := map[int]bool{}
-	type segment struct{ turn, after string }
 	first := map[string]int{}
-	segmentStart := map[segment]int{}
-	work := map[segment][]int{}
-	var segmentAfter string
+	work := map[string][]int{}
 	awaiting := map[string]bool{}
 	for _, activities := range [][]c.ChatActivity{snapshot.PendingInteractions, snapshot.Activities} {
 		for _, a := range activities {
@@ -304,10 +323,32 @@ func projectChatTurnRows(snapshot *c.ChatThreadSnapshot, entries []chatTimelineE
 			}
 		}
 	}
+	// A message sent while its Turn runs stays in view, with the last reply
+	// before it so the reader sees what it answers.
+	context := map[int]bool{}
+	started := map[string]bool{}
+	reply := map[string]int{}
+	for i, row := range grouped {
+		turn := row.entry.turnID()
+		message := row.entry.message
+		switch {
+		case row.kind != "" || message == nil:
+			started[turn] = true
+		case message.Role == "user":
+			if index, ok := reply[turn]; ok && started[turn] {
+				context[index] = true
+			}
+			delete(reply, turn)
+		default:
+			started[turn] = true
+			if message.Role == "assistant" && !row.entry.reasoning() {
+				reply[turn] = i
+			}
+		}
+	}
 	for i, row := range grouped {
 		entry := row.entry
 		if row.kind == "" && entry.message != nil && entry.message.Role == "user" {
-			segmentAfter = entry.message.ID
 			continue
 		}
 		turn := entry.turnID()
@@ -318,14 +359,10 @@ func projectChatTurnRows(snapshot *c.ChatThreadSnapshot, entries []chatTimelineE
 		if !complete || grouped[terminalIndex].entry.message.Status == "streaming" {
 			continue
 		}
-		key := segment{turn: turn, after: segmentAfter}
 		if _, exists := first[turn]; !exists {
 			first[turn] = i
 		}
-		if _, exists := segmentStart[key]; !exists {
-			segmentStart[key] = i
-		}
-		if i == terminalIndex || row.kind == "hook-run" || row.kind == "hook-feedback" {
+		if i == terminalIndex || context[i] || row.kind == "hook-run" || row.kind == "hook-feedback" {
 			continue
 		}
 		if a := entry.activity; row.kind == "" && a != nil && (a.Tool != nil && a.Tool.Standalone || a.EventType == "chat.agent.summary" || a.Kind == "error" || a.Kind == "warning" || a.Kind == "plan" || a.EventType == "chat.turn.stopped" || a.Status == "pending" || a.Status == "running") {
@@ -342,22 +379,11 @@ func projectChatTurnRows(snapshot *c.ChatThreadSnapshot, entries []chatTimelineE
 		})) {
 			continue
 		}
-		work[key] = append(work[key], i)
+		work[turn] = append(work[turn], i)
 	}
-	for key, index := range segmentStart {
-		turn := key.turn
-		if index != first[turn] {
-			if len(work[key]) == 0 {
-				continue
-			}
-			fold := chatTurnRow{id: "turn-segment:" + turn + ":" + key.after, foldTurn: turn, kind: "worked"}
-			for _, member := range work[key] {
-				fold.members = append(fold.members, grouped[member])
-				hidden[member] = true
-			}
-			folds[index] = fold
-			continue
-		}
+	// One fold per Turn: its header leads the Turn, and the rows it hides keep
+	// their places between the rows that stay in view.
+	for turn, index := range first {
 		message := grouped[terminals[turn]].entry.message
 		start, end := users[turn], message.UpdatedAt
 		var timing struct {
@@ -384,7 +410,7 @@ func projectChatTurnRows(snapshot *c.ChatThreadSnapshot, entries []chatTimelineE
 		if timing.DurationMs != nil && *timing.DurationMs >= 0 && *timing.DurationMs <= int64((1<<63-1)/time.Millisecond) {
 			fold.duration, fold.timed = time.Duration(*timing.DurationMs)*time.Millisecond, true
 		}
-		for _, member := range work[key] {
+		for _, member := range work[turn] {
 			fold.members = append(fold.members, grouped[member])
 			hidden[member] = true
 		}
@@ -449,6 +475,14 @@ func projectChatTurnRows(snapshot *c.ChatThreadSnapshot, entries []chatTimelineE
 		}
 		if !hidden[i] {
 			result = append(result, row)
+			continue
+		}
+		turn := row.entry.turnID()
+		if tail := len(result) - 1; tail >= 0 && result[tail].kind == "folded" && result[tail].foldTurn == turn {
+			result[tail].members = append(result[tail].members, row)
+		} else {
+			headed := tail >= 0 && result[tail].kind == "worked" && result[tail].id == "turn:"+turn
+			result = append(result, chatTurnRow{id: "folded:" + row.id, kind: "folded", foldTurn: turn, members: []chatTurnRow{row}, headed: headed})
 		}
 	}
 	if headerIndex == len(grouped) && latestHeader.kind != "" {
@@ -726,11 +760,25 @@ func (d *desktop) renderChatTurnRow(ctx *n.Context, view *chatView, row chatTurn
 				label = tr.ChatResponseDetails()
 			}
 		}
-		d.chatProcessDisclosure(ctx, view, row.id, label, row.kind, len(row.members) > 0, func() {
-			for _, member := range row.members {
-				n.Column(ctx.Key(member.id)).FillWidth().Padding(chatProcessGap/2, 0).Children(func() { d.renderChatTurnRow(ctx, view, member, nil) })
-			}
+		// The rows the header hides render in place, under its expansion.
+		d.chatProcessDisclosure(ctx, view, row.id, label, row.kind, len(row.members) > 0, nil)
+	case "folded":
+		root := n.Column(ctx).Key(row.id).FillWidth()
+		state := n.Local(root, "folded-turn", func() u.AgentDisclosureState { return u.AgentDisclosureState{} })
+		root.Children(func() {
+			t.AgentDisclosureWithOptions(ctx, state, view.expanded["turn:"+row.foldTurn], u.AgentDisclosureOptions{LazyMount: true}, func() {
+				bottom := float32(chatFoldedGap)
+				if row.headed {
+					bottom = 0
+				}
+				n.Column(ctx).FillWidth().Padding(0, 0, bottom, 0).Children(func() {
+					for _, member := range row.members {
+						n.Column(ctx.Key(member.id)).FillWidth().Padding(chatProcessGap/2, 0).Children(func() { d.renderChatTurnRow(ctx, view, member, nil) })
+					}
+				})
+			})
 		})
+		return
 
 	default:
 		entry := row.entry
@@ -859,7 +907,7 @@ func (d *desktop) chatProcessDisclosure(ctx *n.Context, view *chatView, id, labe
 			}
 
 		})
-		if expandable {
+		if expandable && content != nil {
 			t.AgentDisclosureWithOptions(ctx, state, open, u.AgentDisclosureOptions{LazyMount: true}, content)
 		}
 	})
