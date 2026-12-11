@@ -40,7 +40,7 @@ func (t *Theme) PopoverSurface(c *n.Context, panel n.Element, radius float32) {
 }
 
 func (t *Theme) popupSurface(c *n.Context, panel n.Element, radius float32, edge n.Color) {
-	const borderWidth, blur, opacity = 1, 8, .90
+	const borderWidth, blur, opacity = 1, 40, .98
 	surface := t.Tokens.Color("popover")
 	panel.Radius(radius).TextColor(t.Tokens.Color("popover-foreground"))
 	if c.Preferences().ReduceTransparency {
