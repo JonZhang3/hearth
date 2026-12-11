@@ -86,6 +86,7 @@ func runRuntime(ctx context.Context, options runtimeOptions) (err error) {
 	go r.ReapKeptServers()
 	resourceMonitor := r.NewResourceMonitor(ctx, events.Watermark().RuntimeInstanceID, options.desktopPID, storage, resources)
 	defer resourceMonitor.Close()
+	webServers := r.NewWebServerMonitor(options.desktopPID, storage, resources)
 	probeContext, stopProbes := context.WithCancel(ctx)
 	defer stopProbes()
 	environment := func() map[string]string {
@@ -328,6 +329,7 @@ func runRuntime(ctx context.Context, options runtimeOptions) (err error) {
 		snapshots:             snapshots,
 		resources:             resources,
 		resourceMonitor:       resourceMonitor,
+		webServers:            webServers,
 		storage:               storage,
 		queue:                 queue,
 		worktreeUpdates:       worktreeUpdates,

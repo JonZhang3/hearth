@@ -57,6 +57,7 @@ type desktop struct {
 	explorer                    explorerState
 	rightSidebar                rightSidebarState
 	worktreeToolbarMenu         u.ContextMenuState
+	webServers                  webServerWatch
 	downloads                   downloadList
 	downloadHistory             *downloadHistory
 	sourceControl               sourceControlState
@@ -1131,6 +1132,7 @@ func (d *desktop) dialogs(ctx *n.Context) {
 	t, tr := d.theme, d.tr
 	d.projectPalette(ctx)
 	t.ContextMenuExit(ctx, &d.worktreeToolbarMenu)
+	t.ContextMenuExit(ctx, &d.rightSidebar.openMenu)
 	t.DialogContent(ctx, &d.confirmationState, &d.confirmation, u.DialogOptions{Title: tr.ProjectAddConfirmTitle(), Width: 448, HideCloseButton: true, AllowDismiss: func(u.DialogDismissReason) bool { return !d.projectAdding }}, func(n.Element) {
 		t.DialogTitle(ctx, tr.ProjectAddConfirmTitle())
 		t.DialogDescription(ctx, tr.ProjectAddConfirmDescription())

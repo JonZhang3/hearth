@@ -1,8 +1,6 @@
 package main
 
 import (
-	"runtime"
-	"slices"
 	"time"
 
 	"github.com/JonZhang3/hearth/apps/desktop/internal/icons"
@@ -26,39 +24,9 @@ func (d *desktop) worktreeToolbar(ctx *n.Context, budget float32, session *c.Wor
 		u.ContextMenuAction
 		run func()
 	}
-	tool := func(id, label, icon string, disabled bool) toolbarAction {
-		selected := sidebar.Visible && containsTool(sidebar.OpenTools, id)
-		return toolbarAction{
-			ContextMenuAction: u.ContextMenuAction{ID: id, Label: label, Icon: icon, Disabled: disabled, Checked: &selected},
-			run:               func() { d.toggleWorktreeTool(id) },
-		}
-	}
-	// Tools that read or run inside the checkout are disabled while its
-	// directory is missing; Browser and Chat details do not depend on it.
+	// Tools and resources open from the right Sidebar's launcher and menu.
 	missing := !d.worktreeAvailable(session.WorktreeID)
-	actions := []toolbarAction{
-		tool("file-explorer", tr.WorktreeFiles(), "Files01Icon", missing),
-		tool("source-control", tr.WorktreeSourceControl(), "GitMergeIcon", missing || !d.explorerGitEnabled(session.WorktreeID)),
-		{ContextMenuAction: u.ContextMenuAction{ID: "new-terminal", Label: tr.TabsNewTerminal(), Icon: "ComputerTerminal01Icon", Disabled: !d.canCreateTerminal()}, run: d.createTerminal},
-		{ContextMenuAction: u.ContextMenuAction{ID: "new-browser", Label: tr.TabsNewBrowser(), Icon: "Globe02Icon", Disabled: !d.browser.available}, run: d.createBrowser},
-	}
-	if runtime.GOOS == "darwin" {
-		// Like a tool, the Simulator is marked while this view's Sidebar holds
-		// its tab, and closes when clicked while the Sidebar shows it. Closing
-		// ends the preview; the device keeps running.
-		var simulator *c.SimulatorTab
-		for _, tab := range session.Tabs {
-			if tab, ok := tab.(*c.SimulatorTab); ok && slices.Contains(sidebar.TabIDs, tab.ID) {
-				simulator = tab
-			}
-		}
-		simulatorOpen := sidebar.Visible && simulator != nil
-		run := d.openSimulatorTab
-		if simulatorOpen && sidebar.ActiveTabID != nil && *sidebar.ActiveTabID == simulator.ID {
-			run = func() { d.closeSimulatorTab(simulator) }
-		}
-		actions = append(actions, toolbarAction{ContextMenuAction: u.ContextMenuAction{ID: "ios-simulator", Label: tr.SimulatorTitle(), Icon: "AppleIcon", Disabled: d.worktreeBusy(session.WorktreeID), Checked: &simulatorOpen}, run: run})
-	}
+	var actions []toolbarAction
 
 	d.watchCommandRuns()
 	project := d.projectForWorktree(session.WorktreeID)
@@ -99,7 +67,7 @@ func (d *desktop) worktreeToolbar(ctx *n.Context, budget float32, session *c.Wor
 		toggleSlots = 1
 	}
 	visible, slots := len(actions), len(actions)+toggleSlots
-	hasMore := float32(widthFor(slots)) > budget
+	hasMore := len(actions) > 0 && float32(widthFor(slots)) > budget
 	if hasMore {
 		visible = max(0, min(len(actions)-1, int((budget-float32(widthFor(1+toggleSlots)))/stride)))
 		slots = visible + 1 + toggleSlots
@@ -120,7 +88,7 @@ func (d *desktop) worktreeToolbar(ctx *n.Context, budget float32, session *c.Wor
 			}
 			if menuWasOpen || state.focused == "more" {
 				focus = "more"
-				if !hasMore {
+				if !hasMore && len(actions) > 0 {
 					focus = actions[0].ID
 				}
 			}
@@ -255,10 +223,9 @@ func (d *desktop) rightSidebarToggle(ctx *n.Context, session *c.WorktreeSession,
 	if sidebar.Visible {
 		label, icon = d.tr.WorktreeHideSidebar(), "PanelRightCloseIcon"
 	}
-	// A shown Sidebar can always be hidden.
-	disabled := !sidebar.Visible && len(sidebar.OpenTools) == 0 && len(sidebar.TabIDs) == 0
+	// An empty Sidebar shows what it can open.
 	toggle := t.Button(control, u.ButtonOptions{
-		Label: label, Variant: u.ButtonGhost, Size: "icon-sm", Disabled: disabled,
+		Label: label, Variant: u.ButtonGhost, Size: "icon-sm",
 		Children: func() { n.Icon(control, icons.Get(icon, false)).Size(16, 16).AccessHidden(true) },
 	}).Radius(u.RadiusLG).Expanded(sidebar.Visible)
 	// Keyboard focus follows the toggle to its other place.
@@ -270,7 +237,7 @@ func (d *desktop) rightSidebarToggle(ctx *n.Context, session *c.WorktreeSession,
 			toggle.Focus()
 		}
 	}
-	if !disabled && (toggle.Hovered() || toggle.FocusVisible()) {
+	if toggle.Hovered() || toggle.FocusVisible() {
 		toggle.Background(t.Tokens.Color("background"))
 	} else {
 		toggle.TextColor(t.Tokens.Color("muted-foreground"))

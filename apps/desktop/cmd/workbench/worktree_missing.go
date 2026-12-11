@@ -11,6 +11,7 @@ import (
 
 	u "github.com/JonZhang3/hearth/apps/desktop/internal/ui"
 	c "github.com/JonZhang3/hearth/internal/contracts"
+	"github.com/JonZhang3/hearth/internal/core"
 	"github.com/egoist/mygo"
 )
 
@@ -130,7 +131,7 @@ func (d *desktop) closeMissingCheckoutTools(session *c.WorktreeSession) {
 		var err error
 		for _, tool := range checkoutTools {
 			if err == nil && containsTool(current.Sidebar.OpenTools, tool) {
-				current, err = closeWorktreeTool(current, tool)
+				current, err = core.CloseWorktreeSidebarTool(current, tool)
 			}
 		}
 		return current, err

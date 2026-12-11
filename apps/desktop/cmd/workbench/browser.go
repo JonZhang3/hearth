@@ -1238,6 +1238,7 @@ func (d *desktop) openBrowserExternal(address string) {
 func (d *desktop) browserRecent(ctx *n.Context, page *browserPage) {
 	t, tr := d.theme, d.tr
 	entries := d.data.Session.Browser.RecentEntries
+	servers := d.webServersFor(page.tab.WorktreeID)
 	if len(entries) == 0 {
 		n.Column(ctx).Fill().MinWidth(0).Center().Padding(24).Gap(12).Children(func() {
 			n.Row(ctx).Size(40, 40).Center().Radius(u.RadiusLG).Background(t.Tokens.Color("well")).Children(func() {
@@ -1253,11 +1254,18 @@ func (d *desktop) browserRecent(ctx *n.Context, page *browserPage) {
 					d.navigateBrowser(page, resolveBrowserAddress(page.blankAddress))
 				}
 			}).MaxWidth(576).Height(40)
+			if len(servers) > 0 {
+				n.Box(ctx).Height(12).Shrink(0)
+				d.browserServers(ctx, page, servers)
+			}
 		})
 		return
 	}
 	n.Scroll(ctx).Fill().MinHeight(0).Children(func() {
-		n.Column(ctx).FillWidth().AlignItems(n.Center).Padding(32, 20).Children(func() {
+		n.Column(ctx).FillWidth().AlignItems(n.Center).Padding(32, 20).Gap(32).Children(func() {
+			if len(servers) > 0 {
+				d.browserServers(ctx, page, servers)
+			}
 			n.Column(ctx).FillWidth().MaxWidth(576).Gap(12).Children(func() {
 				n.Row(ctx).Gap(8).AlignItems(n.Center).TextColor(t.Tokens.Color("muted-foreground")).Children(func() {
 					n.Icon(ctx, icons.Get("Globe02Icon", false)).Size(16, 16)

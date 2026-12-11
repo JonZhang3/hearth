@@ -218,6 +218,6 @@ func NormalizeWorktreeSidebar(s *WorktreeSidebarState) {
 	if activeTab == nil && activeTool == nil && len(s.TabIDs) > 0 {
 		activeTab = &s.TabIDs[0]
 	}
+	// A shown Sidebar with no tools or Tabs presents its launcher.
 	s.ItemOrder, s.OpenTools, s.TabIDs, s.ActiveTool, s.ActiveTabID = order, tools, tabs, activeTool, activeTab
-	s.Visible = s.Visible && (len(tools) > 0 || len(tabs) > 0)
 }

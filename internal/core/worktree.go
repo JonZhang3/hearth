@@ -301,6 +301,7 @@ func RemoveWorktreeTabFromSession(s *c.WorktreeSession, id string) (*c.WorktreeS
 		}
 	}
 	n.Tabs = slices.DeleteFunc(n.Tabs, func(t c.WorktreeTab) bool { return t.TabIdentity().ID == id })
+	hideEmptiedSidebar(s, n)
 	return finishWorktree(n)
 }
 func collapseWorktreeGroup(s *c.WorktreeSession, id string) {
@@ -439,7 +440,16 @@ func MoveWorktreeTab(s *c.WorktreeSession, id string, target WorktreeTabMoveTarg
 		}
 		n.Sidebar.ItemOrder = slices.Insert(n.Sidebar.ItemOrder, index, id)
 	}
+	hideEmptiedSidebar(s, n)
 	return finishWorktree(n)
+}
+
+// hideEmptiedSidebar hides the Sidebar when the change took away its last
+// tool or Tab. A Sidebar shown while already empty keeps its launcher.
+func hideEmptiedSidebar(before, after *c.WorktreeSession) {
+	if len(before.Sidebar.OpenTools)+len(before.Sidebar.TabIDs) > 0 && len(after.Sidebar.OpenTools)+len(after.Sidebar.TabIDs) == 0 {
+		after.Sidebar.Visible = false
+	}
 }
 
 func validOrder(current, ordered []string) bool {
@@ -559,6 +569,7 @@ func CloseWorktreeSidebarTool(s *c.WorktreeSession, tool string) (*c.WorktreeSes
 			n.Sidebar.ActiveTabID = stringRef(neighbor)
 		}
 	}
+	hideEmptiedSidebar(s, n)
 	return finishWorktree(n)
 }
 func SetWorktreeSplitRatio(s *c.WorktreeSession, path []string, ratio float64) (*c.WorktreeSession, error) {

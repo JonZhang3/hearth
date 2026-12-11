@@ -40,6 +40,8 @@ type rightSidebarState struct {
 	// expanded marks the views whose shown Sidebar fills the main area. The
 	// saved width stays as it was, so restoring returns to it.
 	expanded map[string]bool
+	// openMenu lists what the header's add button opens in the Sidebar.
+	openMenu u.ContextMenuState
 	// filling marks that the presented Sidebar reached the expanded width,
 	// from which it follows the row in layout rather than by animation.
 	// fills and canExpand are the last build's expansion and whether the
@@ -165,39 +167,6 @@ func (d *desktop) openWorktreeTool(worktree, tool string) {
 		d.changeWorktreeSession(worktree, func(session *c.WorktreeSession) (*c.WorktreeSession, error) {
 			return core.OpenWorktreeSidebarTool(session, tool)
 		})
-	}
-}
-
-func closeWorktreeTool(session *c.WorktreeSession, tool string) (*c.WorktreeSession, error) {
-	next, err := core.CloseWorktreeSidebarTool(session, tool)
-	if err == nil && next != session && len(next.Sidebar.ItemOrder) == 0 {
-		next.Sidebar.Visible = false
-	}
-	return next, err
-}
-
-func (d *desktop) toggleWorktreeTool(tool string) {
-	session := d.presentedWorktreeSession()
-	if session == nil || d.worktreeBusy(session.WorktreeID) {
-		return
-	}
-	// Capture the action represented by the control at click time. Replaying
-	// a toggle against a newer session could reverse a pending click.
-	closing := session.Sidebar.Visible && session.Sidebar.ActiveTabID == nil && containsTool(session.Sidebar.OpenTools, tool)
-	d.changeWorktreeSession(session.WorktreeID, func(current *c.WorktreeSession) (*c.WorktreeSession, error) {
-		if closing {
-			return closeWorktreeTool(current, tool)
-		}
-		if !d.worktreeAvailable(current.WorktreeID) {
-			return current, nil
-		}
-		if current.Sidebar.Visible && current.Sidebar.ActiveTabID == nil && current.Sidebar.ActiveTool != nil && *current.Sidebar.ActiveTool == tool {
-			return current, nil
-		}
-		return core.OpenWorktreeSidebarTool(current, tool)
-	})
-	if !closing {
-		d.focusSidebarTool(session.WorktreeID, tool)
 	}
 }
 
@@ -403,7 +372,7 @@ func (d *desktop) rightSidebarTools(ctx *n.Context, v *explorerView) {
 		}
 		if !d.worktreeBusy(worktree) {
 			d.changeWorktreeSession(worktree, func(current *c.WorktreeSession) (*c.WorktreeSession, error) {
-				return closeWorktreeTool(current, id)
+				return core.CloseWorktreeSidebarTool(current, id)
 			})
 		}
 	}}, EndContent: func(ctx *n.Context, _ float32) {
@@ -415,7 +384,42 @@ func (d *desktop) rightSidebarTools(ctx *n.Context, v *explorerView) {
 			d.rightSidebarExpandToggle(ctx, tip).Absolute().Width(buttonWidth).Top(top).Right(padding + buttonWidth + gap)
 			d.rightSidebarToggle(ctx, d.presentedWorktreeSession(), tip).Absolute().Width(buttonWidth).Top(top).Right(padding)
 		})
+	}, TabEndContent: func(ctx *n.Context) {
+		// Follows the last tool or Tab, one rail gap after it.
+		d.rightSidebarOpenMenu(ctx, d.presentedWorktreeSession()).Width(28)
+	}, EmptyContent: func(ctx *n.Context) {
+		d.sidebarLauncher(ctx, d.presentedWorktreeSession())
 	}, StyleRoot: func(e n.Element) { e.Radius(0) }})
+}
+
+// rightSidebarOpenMenu opens another tool or resource in the shown Sidebar.
+func (d *desktop) rightSidebarOpenMenu(ctx *n.Context, session *c.WorktreeSession) n.Element {
+	t, menu := d.theme, &d.rightSidebar.openMenu
+	control := ctx.Key("sidebar-open")
+	label := d.tr.WorktreeOpenInSidebar()
+	button := t.Button(control, u.ButtonOptions{
+		Label: label, Variant: u.ButtonGhost, Size: "icon-sm", Popup: n.PopupMenu, Expanded: menu.Open,
+		Children: func() { n.Icon(control, icons.Get("Add01Icon", false)).Size(16, 16).AccessHidden(true) },
+	}).Radius(u.RadiusLG)
+	if button.Hovered() || button.FocusVisible() || menu.Open {
+		button.Background(t.Tokens.Color("background"))
+	} else {
+		button.TextColor(t.Tokens.Color("muted-foreground"))
+	}
+	// The menu opens under the button, which sits at the start of the rail.
+	menu.AlignEnd = false
+	// Entries reflect availability when the menu opens.
+	if id := t.ContextMenuDynamic(control, menu, button, func(bool) []u.ContextMenuAction {
+		items := d.sidebarShortcuts(session)
+		actions := make([]u.ContextMenuAction, len(items))
+		for i, item := range items {
+			actions[i] = item.ContextMenuAction
+		}
+		return actions
+	}); id != "" {
+		runSidebarShortcut(d.sidebarShortcuts(session), id)
+	}
+	return button
 }
 
 // rightSidebarExpandToggle lets the shown Sidebar fill the main area, and

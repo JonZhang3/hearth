@@ -283,6 +283,32 @@ func TestWorktreeSidebarToolPreservesNeighborResource(t *testing.T) {
 	}
 }
 
+// A Sidebar the user shows while empty presents its launcher across restore,
+// and closing the last tool or Tab in a Sidebar still hides it.
+func TestWorktreeSidebarShownEmptyUntilEmptied(t *testing.T) {
+	s := worktreeFixture(t)
+	s.Sidebar.Visible = true
+	shown, err := finishWorktree(cloneWorktree(s))
+	s = requireWorktree(t, shown, err)
+	if !s.Sidebar.Visible {
+		t.Fatal("an empty Sidebar the user showed was hidden")
+	}
+	n, err := OpenWorktreeSidebarTool(s, "file-explorer")
+	s = requireWorktree(t, n, err)
+	n, err = CloseWorktreeSidebarTool(s, "file-explorer")
+	s = requireWorktree(t, n, err)
+	if s.Sidebar.Visible {
+		t.Fatal("closing the last tool left the Sidebar shown")
+	}
+	n, err = InsertWorktreeSidebarTab(s, fileFixture("file"))
+	s = requireWorktree(t, n, err)
+	n, err = RemoveWorktreeTabFromSession(s, "file")
+	s = requireWorktree(t, n, err)
+	if s.Sidebar.Visible {
+		t.Fatal("closing the last Tab left the Sidebar shown")
+	}
+}
+
 // Future placeholders are deliberately recoverable. A native read/write must
 // retain their opaque payload instead of silently dropping unknown resource data.
 func TestWorktreePlaceholderRoundTripPreservesRecovery(t *testing.T) {

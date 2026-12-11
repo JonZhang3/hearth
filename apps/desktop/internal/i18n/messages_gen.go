@@ -7664,6 +7664,9 @@ func (t Translator) WorktreeNoActiveDescription() string {
 func (t Translator) WorktreeNoActiveTitle() string {
 	return catalog.Format(t.Locale, "worktree.noActiveTitle", map[string]any{})
 }
+func (t Translator) WorktreeOpenInSidebar() string {
+	return catalog.Format(t.Locale, "worktree.openInSidebar", map[string]any{})
+}
 func (t Translator) WorktreePinTab() string {
 	return catalog.Format(t.Locale, "worktree.pinTab", map[string]any{})
 }

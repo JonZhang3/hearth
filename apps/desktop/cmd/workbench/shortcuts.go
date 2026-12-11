@@ -634,11 +634,11 @@ func (d *desktop) closeActiveTab() {
 			// The tool shown in its place takes over, so repeated Close Tab
 			// keeps closing the Sidebar as it does for Sidebar Tabs.
 			d.rightSidebar.focusedTool = focusedSidebarTool{}
-			if next, err := closeWorktreeTool(session, tool); err == nil && next.Sidebar.ActiveTabID == nil && next.Sidebar.ActiveTool != nil {
+			if next, err := core.CloseWorktreeSidebarTool(session, tool); err == nil && next.Sidebar.ActiveTabID == nil && next.Sidebar.ActiveTool != nil {
 				d.rightSidebar.focusedTool = focusedSidebarTool{view: session.ViewID, tool: *next.Sidebar.ActiveTool, activeTab: optionalID(session.ActiveTabID)}
 			}
 			d.changeWorktreeSession(session.WorktreeID, func(current *c.WorktreeSession) (*c.WorktreeSession, error) {
-				return closeWorktreeTool(current, tool)
+				return core.CloseWorktreeSidebarTool(current, tool)
 			})
 		}
 		return

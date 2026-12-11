@@ -46,6 +46,7 @@ type runtimeRequests struct {
 	snapshots             *r.SessionSnapshotStore
 	resources             *r.WorktreeResources
 	resourceMonitor       *r.ResourceMonitor
+	webServers            *r.WebServerMonitor
 	storage               *r.SQLiteStorage
 	queue                 *r.KeyedOperationQueue
 	worktreeUpdates       *r.WorktreeUpdateService
@@ -133,6 +134,12 @@ func (rpc *runtimeRequests) handle(ctx context.Context, request c.Request) (any,
 			return nil, &c.RuntimeError{Code: "INVALID_REQUEST", Message: "Invalid resource usage request."}
 		}
 		return rpc.resourceMonitor.Snapshot(ctx, input)
+	case "worktree.webServers":
+		var input c.WorktreeWebServersRequest
+		if len(request.Host) != 0 || json.Unmarshal(request.Params, &input) != nil {
+			return nil, &c.RuntimeError{Code: "INVALID_REQUEST", Message: "Web servers are detected on the local host."}
+		}
+		return rpc.webServers.Servers(ctx, input)
 	case "provider.skills.list", "provider.skills.read", "provider.skills.resolveNativeTarget", "provider.skills.setEnabled":
 		return rpc.skills.Handle(ctx, request)
 	case "plugins.list":

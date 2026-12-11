@@ -941,7 +941,7 @@ func TestCloseTabClosesTheSidebarToolTheUserSelected(t *testing.T) {
 		}
 		d.worktreeWrites = nil
 	}
-	d.toggleWorktreeTool("file-explorer")
+	d.openWorktreeTool(session.WorktreeID, "file-explorer")
 	commit()
 	d.closeActiveTab()
 	commit()
@@ -951,8 +951,8 @@ func TestCloseTabClosesTheSidebarToolTheUserSelected(t *testing.T) {
 	if !worktreeHasTab(d.data.Session, terminal.ID) {
 		t.Fatal("Close Tab ended the Terminal hidden behind Files")
 	}
-	d.toggleWorktreeTool("source-control")
-	d.toggleWorktreeTool("file-explorer")
+	d.openWorktreeTool(session.WorktreeID, "source-control")
+	d.openWorktreeTool(session.WorktreeID, "file-explorer")
 	commit()
 	d.closeActiveTab()
 	commit()
@@ -961,7 +961,7 @@ func TestCloseTabClosesTheSidebarToolTheUserSelected(t *testing.T) {
 	if sidebar := d.data.Session.Sidebar; containsTool(sidebar.OpenTools, "file-explorer") || containsTool(sidebar.OpenTools, "source-control") {
 		t.Fatal("repeated Close Tab stopped at the tool shown in place of the closed one")
 	}
-	d.toggleWorktreeTool("file-explorer")
+	d.openWorktreeTool(session.WorktreeID, "file-explorer")
 	commit()
 	file := &c.FileTab{WorktreeTabBase: c.WorktreeTabBase{ID: "file", Kind: "file", Title: "main.go", Status: "ready", CreatedAt: now}, WorktreeID: "worktree", RelativePath: "main.go", ViewMode: "preview"}
 	if d.data.Session, err = core.InsertWorktreeTab(d.data.Session, file, d.data.Session.FocusedGroupID); err != nil {

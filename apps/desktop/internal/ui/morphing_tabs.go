@@ -352,7 +352,7 @@ func (t *Theme) MorphingTabs(c *native.Context, v *MorphingTabsView, o MorphingT
 						}
 					}
 					if o.TabEndContent != nil {
-						end := native.Box(c.Key("tab-end")).Absolute().Left(0).Top(0).Width(morphingTabEndWidth).FillHeight().PaddingX(8).Center().ZIndex(40)
+						end := native.Row(c.Key("tab-end")).Absolute().Left(0).Top(0).Width(morphingTabEndWidth).FillHeight().AlignItems(native.Center).Justify(native.Start).ZIndex(40)
 						end.Translate(end.Spring("left", layout.EndLeft+railInsets, tabsGlide), 0).Children(func() { o.TabEndContent(c) })
 					}
 				})
