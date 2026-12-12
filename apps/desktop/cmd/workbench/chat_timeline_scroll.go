@@ -502,14 +502,17 @@ func (v *chatView) updateTimelineFollow(ctx *n.Context, list n.Element, g chatTi
 		s.advancing = false
 	}
 	s.tailID, s.source, s.parsed, s.active = id, source, parsed, active
-	// Keep the reading anchor until completed layout shows real overflow.
-	// A parse update can arrive while the previous layout still has space.
+	// ListReading keeps the reader's place while a row is held or the
+	// pointer selects. Otherwise, a reader following the end keeps
+	// following it as rows below the first visible one grow: estimated
+	// heights measured, Markdown parsed, media loaded.
 	if !follow || s.pointerDown {
 		return
 	}
 	if s.followAfterReveal != "" && g.ready && v.revealOversizedTurnOutcome(ctx, g, p) {
 		return
 	}
+	v.reading.FollowTail = true
 	if s.advancing && gap > 1 {
 		// Revealing the start of an oversized prompt leaves MyGo away from
 		// the end. The first overflowing reply takes over that position.
@@ -517,7 +520,7 @@ func (v *chatView) updateTimelineFollow(ctx *n.Context, list n.Element, g chatTi
 			s.followAfterReveal = ""
 			v.timeline.ScrollToEnd()
 		}
-		v.reading.FollowTail = true
+		// What the Turn appends glides to the end; other growth snaps.
 		v.timeline.FollowAnimation = &chatFollowAnimation
 		clock := n.Local(list, "scroll-clock", func() chatScrollClock { return chatScrollClock{} })
 		clock.advance(ctx.Now())
