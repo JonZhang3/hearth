@@ -776,6 +776,27 @@ func TestTerminalBelongsToItsChat(t *testing.T) {
 		default:
 		}
 	}
+
+	// Closing an agent Terminal session ends it at once: the Chat list read
+	// right after the close no longer offers a session that cannot open.
+	if _, err := sessions.OpenTerminalView("worktree", "agent", testTerminalTab("agent")); err != nil {
+		t.Fatal(err)
+	}
+	run("agent")
+	terminals.mu.Lock()
+	err = terminals.retireLocalTerminal(terminalKey{worktree: "worktree", tab: "agent"})
+	terminals.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if listed, err := storage.readTerminalChat(context.Background(), "agent"); err != nil || listed != nil {
+		t.Fatal("a closed agent Terminal session stayed listed", listed, err)
+	}
+	// A restart right after the close reopens the Worktree on its new-chat
+	// page, not on another Chat's view.
+	if _, opened, err := storage.ListChatViews("worktree"); err != nil || opened != "worktree" {
+		t.Fatal("the Worktree reopens on another view after closing its Terminal session", opened, err)
+	}
 }
 
 func TestBrowserAgentTabBelongsToTheRequestingView(t *testing.T) {

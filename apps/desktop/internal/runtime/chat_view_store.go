@@ -715,7 +715,7 @@ func (s *ChatViewStore) OpenTerminalView(worktree, tabID string, created *c.Term
 			return s.activateLocked(owner)
 		}
 		if created == nil {
-			return nil, &c.RuntimeError{Code: "TERMINAL_TARGET_UNAVAILABLE", Message: "The Terminal is no longer open."}
+			return nil, &c.RuntimeError{Code: "TERMINAL_SESSION_NOT_FOUND", Message: "The Terminal is no longer open."}
 		}
 		terminal := created
 		if err := s.storage.CreateTerminalChat(worktree, terminal); err != nil {
@@ -945,7 +945,13 @@ func (s *ChatViewStore) updateLocked(session *c.ChatView) (*c.ChatView, error) {
 		return item.TabIdentity().ID == tab
 	}) {
 		s.forgetViewsLocked([]string{session.ViewID}, false)
-		return s.getWorktreeLocked(session.WorktreeID)
+		// Resolving the Worktree first creates the blank view it opens on.
+		presented, err := s.getWorktreeLocked(session.WorktreeID)
+		if err != nil {
+			return nil, err
+		}
+		s.persistViewRemovalLocked(session.WorktreeID, session.ViewID)
+		return presented, nil
 	}
 	s.notifyLocked(session.WorktreeID)
 	return s.hydrateLocked(session)
@@ -1374,6 +1380,34 @@ func (s *ChatViewStore) flushLocked() error {
 	s.dirtyFiles = map[fileRef]bool{}
 	s.applicationDirty = false
 	return nil
+}
+
+// persistViewRemovalLocked writes a removed view at once, together with the
+// view its Worktree opens on in its place: a Chat list read right after the
+// removal must not list it again, and a restart must not reopen the Worktree
+// on another Chat's view. Everything else waits for the scheduled flush, which
+// also retries this write if it fails.
+func (s *ChatViewStore) persistViewRemovalLocked(worktree, removed string) {
+	values := []*c.ChatView{}
+	active := map[string]string{}
+	if view := s.active[worktree]; s.activeDirty[worktree] && view != "" {
+		// The Worktree records the view it opened on that view's row.
+		if value := s.views[view]; value != nil {
+			copy, err := cloneSession(value)
+			if err != nil {
+				return
+			}
+			values = append(values, copy)
+		}
+		active[worktree] = view
+	}
+	if err := s.storage.SaveChatViews(values, []string{removed}, active, nil); err != nil {
+		return
+	}
+	delete(s.removed, removed)
+	if len(active) > 0 {
+		delete(s.activeDirty, worktree)
+	}
 }
 
 // Flush persists pending snapshots; errors leave their dirty ownership intact.
