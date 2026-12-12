@@ -97,7 +97,7 @@ func (s *SQLiteStorage) mirrorRemoteProjectProjectionLocked(binding c.ProjectHos
 	worktrees := []c.Worktree{}
 	for _, value := range remote.Worktrees {
 		var hidden int
-		readErr := s.conn.QueryRowContext(ctx, `SELECT 1 FROM detached_remote_worktrees WHERE binding_id=? AND path=?`, binding.ID, value.Path).Scan(&hidden)
+		readErr := s.conn.QueryRowContext(ctx, `SELECT 1 FROM worktrees WHERE binding_id=? AND path=? AND availability='detached'`, binding.ID, value.Path).Scan(&hidden)
 		if readErr == nil {
 			continue
 		}

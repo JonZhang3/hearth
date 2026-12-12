@@ -81,23 +81,23 @@ func (d *desktop) openExplorerFileAt(v *explorerView, p string, line, column int
 	}
 	// Every Chat's view names this file's Tab the same way, so they share its
 	// editor and unsaved draft.
-	tab := &c.FileTab{WorktreeTabBase: c.WorktreeTabBase{ID: core.FileTabID(v.worktree, p), Kind: "file", Title: path.Base(p), CreatedAt: time.Now().UTC().Format(time.RFC3339Nano), Status: "ready"}, WorktreeID: v.worktree, RelativePath: p, ViewMode: "preview"}
+	tab := &c.FileTab{ViewTabBase: c.ViewTabBase{ID: core.FileTabID(v.worktree, p), Kind: "file", Title: path.Base(p), CreatedAt: time.Now().UTC().Format(time.RFC3339Nano), Status: "ready"}, WorktreeID: v.worktree, RelativePath: p, ViewMode: "preview"}
 	if line > 0 {
 		tab.ViewMode = "source"
 	}
 	// Resolve the path again in the queue so two opens share one file tab.
 	var opened *c.FileTab
-	d.worktreeWrites = append(d.worktreeWrites, worktreeWrite{
+	d.worktreeWrites = append(d.worktreeWrites, viewWrite{
 		worktreeID: v.worktree,
-		transform: func(current *c.WorktreeSession) (*c.WorktreeSession, error) {
+		transform: func(current *c.ChatView) (*c.ChatView, error) {
 			for _, item := range current.Tabs {
 				if file, ok := item.(*c.FileTab); ok && file.RelativePath == p && file.ExternalPath == nil {
 					opened = file
-					return core.ActivateWorktreeTab(current, file.ID)
+					return core.ActivateViewTab(current, file.ID)
 				}
 			}
 			opened = tab
-			return core.InsertWorktreeTab(current, tab, "")
+			return core.InsertViewTab(current, tab, "")
 		},
 		settled: func(err error) {
 			if err != nil {

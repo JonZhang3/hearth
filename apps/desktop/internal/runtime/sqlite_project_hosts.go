@@ -120,7 +120,7 @@ func (s *SQLiteStorage) getWorktreeLocked(id string) (*c.Worktree, error) {
 	var project, path, availability string
 	var binding, branch, head, display any
 	var main int
-	err := s.conn.QueryRowContext(context.Background(), `SELECT project_id,binding_id,path,branch,head,is_main_worktree,availability,display_name FROM worktrees WHERE id=?`, id).Scan(&project, &binding, &path, &branch, &head, &main, &availability, &display)
+	err := s.conn.QueryRowContext(context.Background(), `SELECT project_id,binding_id,path,branch,head,is_main_worktree,`+presentedAvailability+`,display_name FROM worktrees WHERE id=?`, id).Scan(&project, &binding, &path, &branch, &head, &main, &availability, &display)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -183,3 +183,8 @@ func (s *SQLiteStorage) UpdateWorktreeDisplayName(id, name string) (*c.Worktree,
 	}
 	return s.getWorktreeLocked(id)
 }
+
+// presentedAvailability reads a Worktree's availability as Hearth presents it.
+// A checkout the user hid from the Sidebar is detached only in storage, so
+// adding it again revives it; everywhere else it is removed.
+const presentedAvailability = `CASE availability WHEN 'detached' THEN 'removed' ELSE availability END`

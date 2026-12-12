@@ -172,3 +172,70 @@ func Load(raw map[string][]StoredBinding) Overrides {
 	}
 	return out
 }
+
+// keyNames spells stored keys that cannot stand between "+" separators.
+var keyNames = map[string]string{" ": "Space", "+": "Plus"}
+
+// FormatStored writes a stored chord as the readable text of keybindings.json,
+// such as "cmd+shift+p". Super is "cmd" on macOS and "super" elsewhere.
+func FormatStored(b StoredBinding, p Platform) string {
+	parts := make([]string, 0, len(b.Modifiers)+1)
+	// The usual order: Cmd or Super, Ctrl, Alt, Shift.
+	order := []string{"meta", "ctrl", "alt", "shift"}
+	mods := slices.Clone(b.Modifiers)
+	slices.SortFunc(mods, func(x, y string) int { return slices.Index(order, x) - slices.Index(order, y) })
+	for _, m := range mods {
+		if m == "meta" {
+			m = "super"
+			if p == Darwin {
+				m = "cmd"
+			}
+		}
+		parts = append(parts, m)
+	}
+	key := b.Key
+	if name, ok := keyNames[key]; ok {
+		key = name
+	}
+	return strings.Join(append(parts, strings.ToLower(key)), "+")
+}
+
+// ParseStored reads FormatStored text, ignoring case and accepting the usual
+// modifier aliases. The result still needs Load to check the key.
+func ParseStored(text string) (StoredBinding, bool) {
+	parts := strings.Split(strings.TrimSpace(text), "+")
+	key := parts[len(parts)-1]
+	if key == "" {
+		return StoredBinding{}, false
+	}
+	stored := StoredBinding{Type: "keyboard", Key: key, Modifiers: []string{}}
+	for stored, name := range keyNames {
+		if strings.EqualFold(key, name) {
+			key = stored
+		}
+	}
+	found := false
+	for _, info := range keyTable {
+		if strings.EqualFold(info.stored, key) && info.key != KeyDigit {
+			stored.Key, found = info.stored, true
+		}
+	}
+	if !found {
+		return StoredBinding{}, false
+	}
+	aliases := map[string]string{"ctrl": "ctrl", "control": "ctrl", "alt": "alt", "option": "alt", "opt": "alt", "shift": "shift",
+		"cmd": "meta", "command": "meta", "super": "meta", "meta": "meta", "win": "meta"}
+	for _, m := range parts[:len(parts)-1] {
+		name, ok := aliases[strings.ToLower(strings.TrimSpace(m))]
+		if !ok || slices.Contains(stored.Modifiers, name) {
+			return StoredBinding{}, false
+		}
+		stored.Modifiers = append(stored.Modifiers, name)
+	}
+	// Keep the stored modifier order so the same chord always reads the same.
+	slices.SortFunc(stored.Modifiers, func(a, b string) int {
+		return slices.IndexFunc(modifiers[:], func(m modifier) bool { return m.stored == a }) -
+			slices.IndexFunc(modifiers[:], func(m modifier) bool { return m.stored == b })
+	})
+	return stored, true
+}

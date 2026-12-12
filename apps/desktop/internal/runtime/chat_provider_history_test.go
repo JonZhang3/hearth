@@ -301,6 +301,7 @@ done
 			if err = db.UpsertProvider(config); err != nil {
 				t.Fatal(err)
 			}
+			disableOtherDefaultProviders(t, db, config.InstanceID)
 		}
 		registry, err := NewProviderRegistryState(db, []c.ProviderInstanceConfig{config}, "en")
 		if err != nil {
@@ -316,7 +317,7 @@ done
 		if _, err = registry.ProbeTasks().Probe(ctx, adapter); err != nil {
 			t.Fatal(err)
 		}
-		sessions, err := NewSessionSnapshotStore(db, func(err error) { t.Error(err) })
+		sessions, err := NewChatViewStore(db, func(err error) { t.Error(err) })
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -441,7 +442,7 @@ done
 			request := input
 			request.TabID = tabID
 			result, err := service.importProviderHistory(ctx, request)
-			if err == nil && (result.Snapshot.Thread.ID != id || len(result.WorktreeSession.Tabs) != 1) {
+			if err == nil && (result.Snapshot.Thread.ID != id || len(result.ChatView.Tabs) != 1) {
 				err = errors.New("concurrent restore changed thread or tab ownership")
 			}
 			races <- err
@@ -467,7 +468,7 @@ done
 	if err != nil {
 		t.Fatal(err)
 	}
-	if repeated.Snapshot.Thread.ID != id || repeated.Snapshot.Thread.Draft != "Retained draft" || len(repeated.Snapshot.Messages) != 3 || len(repeated.WorktreeSession.Tabs) != 1 {
+	if repeated.Snapshot.Thread.ID != id || repeated.Snapshot.Thread.Draft != "Retained draft" || len(repeated.Snapshot.Messages) != 3 || len(repeated.ChatView.Tabs) != 1 {
 		t.Fatal("repeat import lost the original Chat or draft")
 	}
 	if model := repeated.Snapshot.Thread.LastAcceptedModelID; model == nil || *model != "external-model" || *repeated.Snapshot.Thread.ModelID != "fixture" {
@@ -911,7 +912,7 @@ done
 	write("thread.json", map[string]any{"thread": map[string]any{"id": "native-chat", "cwd": cwd, "turns": []any{}}})
 	input.SessionKey, input.TabID = (historyKey{ID: "native-chat"}).encode(), "stale-import"
 	reopened, err := service.importProviderHistory(ctx, input)
-	if err != nil || reopened.Snapshot.Thread.ID != ordinaryID || chatTabForThread(reopened.WorktreeSession, ordinaryID) == nil {
+	if err != nil || reopened.Snapshot.Thread.ID != ordinaryID || chatTabForThread(reopened.ChatView, ordinaryID) == nil {
 		t.Fatalf("stale import did not reuse the original Chat: %+v, %v", reopened, err)
 	}
 
@@ -924,10 +925,10 @@ done
 		t.Fatal(err)
 	}
 	kept, err := service.Manage(ctx, c.ChatManageInput{ThreadID: id, Action: c.ChatMirrorArchive})
-	if err != nil || kept.Thread.ArchivedAt != nil || kept.WorktreeSession != nil {
+	if err != nil || kept.Thread.ArchivedAt != nil || kept.ChatView != nil {
 		t.Fatalf("navigation archived a restored session: %+v, %v", kept, err)
 	}
-	if view, err := db.GetWorktreeSession(id); err != nil || view == nil {
+	if view, err := db.GetChatView(id); err != nil || view == nil {
 		t.Fatalf("navigation removed the restored Chat's view: %v", err)
 	}
 
@@ -2579,7 +2580,7 @@ for line in sys.stdin:
 				t.Fatal(err)
 			}
 			bus, _ := NewRuntimeEventBus("direct-fixture")
-			sessions, err := NewSessionSnapshotStore(db, func(err error) { t.Error(err) })
+			sessions, err := NewChatViewStore(db, func(err error) { t.Error(err) })
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -87,6 +87,7 @@ func (d *desktop) notificationRows() []settingRow {
 					}, OnValueCommit: func(values []float64) {
 						if len(values) > 0 {
 							d.preferences.Update(func(p *app.Preferences) { p.Notifications.SoundVolume = int(values[0]) })
+							d.preferences.Commit()
 						}
 					}})
 				})

@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -644,7 +645,7 @@ func TestProviderAccountSnapshotsUseLiveOwnedCredentialState(t *testing.T) {
 	t.Parallel()
 	storage, _ := sqliteFixture(t)
 	root := t.TempDir()
-	config, err := c.ParseProviderInstanceConfig([]byte(`{"instanceId":"snapshot-provider","kind":"codex","displayName":"Snapshot","enabled":false,"binaryPath":"codex"}`))
+	config, err := c.ParseProviderInstanceConfig([]byte(`{"instanceId":"snapshot-provider","kind":"codex","displayName":"Snapshot","enabled":false,"binaryPath":"codex","homePath":"~/.codex-snapshot"}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -997,7 +998,7 @@ func TestAccountReauthenticationPreservesIdentityAndRollback(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = storage.Close() }()
-	parsed, err := c.ParseProviderInstanceConfig([]byte(`{"instanceId":"reauth","kind":"codex","displayName":"Reauth","binaryPath":"codex","enabled":false}`))
+	parsed, err := c.ParseProviderInstanceConfig([]byte(`{"instanceId":"reauth","kind":"codex","displayName":"Reauth","binaryPath":"codex","homePath":"~/.codex-reauth","enabled":false}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1130,6 +1131,8 @@ func TestAccountReauthenticationPreservesIdentityAndRollback(t *testing.T) {
 	// stored auth paths even while deleting their stale database records.
 	other := *parsed
 	other.InstanceID = "other-provider"
+	otherHome := "~/.codex-other-provider"
+	other.HomePath = &otherHome
 	if err := storage.UpsertProvider(other); err != nil {
 		t.Fatal(err)
 	}
@@ -1205,7 +1208,7 @@ func TestAccountLoginCommandScopesCredentialsAndPersistsIdentity(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer func() { _ = storage.Close() }()
-			raw, _ := json.Marshal(map[string]any{"instanceId": "login", "kind": kind, "displayName": "Login", "binaryPath": "fixture-cli", "enabled": false})
+			raw, _ := json.Marshal(map[string]any{"instanceId": "login", "kind": kind, "displayName": "Login", "binaryPath": "fixture-cli", "homePath": "~/.login-" + kind, "enabled": false})
 			config, err := c.ParseProviderInstanceConfig(raw)
 			if err != nil {
 				t.Fatal(err)
@@ -1494,6 +1497,7 @@ done
 	if err := storage.UpsertProvider(config); err != nil {
 		t.Fatal(err)
 	}
+	disableOtherDefaultProviders(t, storage, config.InstanceID)
 	if account != nil {
 		if err := os.WriteFile(filepath.Join(home, managedProviderAccountMarker), []byte(config.InstanceID+"\n"+*account+"\n"), 0600); err != nil {
 			t.Fatal(err)
@@ -1591,4 +1595,20 @@ func TestCodexResetAttemptSurvivesUnrelatedTransactionRollback(t *testing.T) {
 
 func (f quotaTestTransport) RoundTrip(request *http.Request) (*http.Response, error) {
 	return f(request)
+}
+
+// disableOtherDefaultProviders turns off the default instances a test does not
+// install, since every default instance exists whether or not it is written.
+func disableOtherDefaultProviders(t *testing.T, storage *SQLiteStorage, keep ...string) {
+	t.Helper()
+	for _, entry := range providerDefaultInstances {
+		if slices.Contains(keep, entry.ID) {
+			continue
+		}
+		config, _ := storage.ProviderSettings().Instance(entry.ID)
+		config.Enabled = false
+		if err := storage.UpsertProvider(config); err != nil {
+			t.Fatal(err)
+		}
+	}
 }

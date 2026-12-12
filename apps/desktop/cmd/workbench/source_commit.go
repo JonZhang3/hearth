@@ -245,6 +245,11 @@ func (d *desktop) sourceGenerationSettingsRows() []settingRow {
 					Outline:   true,
 					Label:     tr.SettingsGitSourceControlCommitMessageModel(),
 					Load:      d.loadChatCatalog,
+					// Without a choice commit messages use the first available model.
+					Default: &modelPickerDefault{
+						Label: tr.SettingsModelsAutomatic(), OtherLabel: tr.SettingsProvidersChooseOtherTitleModel(),
+						Unavailable: tr.SettingsProvidersTitleModelUnavailable, Select: func() { d.saveSourceSettings("commitMessageModel", nil) },
+					},
 					Choose: func(entry c.ChatConfigurationProvider, model c.ProviderModel) {
 						d.saveSourceSettings("commitMessageModel", core.NormalizeModelSelection(c.ModelSelection{InstanceID: entry.InstanceID, Model: model.ID}, model))
 					},

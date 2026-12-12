@@ -138,16 +138,16 @@ func (d *desktop) commandAction(stop bool, worktree string, script c.ScriptDefin
 func (d *desktop) openCommandOutput(worktree string, run c.ScriptRun) {
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	tab := &c.TerminalTab{
-		WorktreeTabBase: c.WorktreeTabBase{ID: run.TabID, Kind: "terminal", Title: run.Name, CreatedAt: now},
-		ActivePaneID:    c.ScriptRunPaneID,
-		Layout:          c.TerminalLayoutNode{Kind: "leaf", PaneID: c.ScriptRunPaneID},
-		Panes:           []c.TerminalPaneConfig{{ID: c.ScriptRunPaneID, Target: c.TerminalExecutionTarget{Kind: "local"}, Cwd: c.TerminalCwd{Kind: "worktree"}, CreatedAt: now}},
+		ViewTabBase:  c.ViewTabBase{ID: run.TabID, Kind: "terminal", Title: run.Name, CreatedAt: now},
+		ActivePaneID: c.ScriptRunPaneID,
+		Layout:       c.TerminalLayoutNode{Kind: "leaf", PaneID: c.ScriptRunPaneID},
+		Panes:        []c.TerminalPaneConfig{{ID: c.ScriptRunPaneID, Target: c.TerminalExecutionTarget{Kind: "local"}, Cwd: c.TerminalCwd{Kind: "worktree"}, CreatedAt: now}},
 	}
-	d.changeWorktreeSession(worktree, func(current *c.WorktreeSession) (*c.WorktreeSession, error) {
-		if worktreeHasTab(current, tab.ID) {
-			return core.ActivateWorktreeTab(current, tab.ID)
+	d.changeChatView(worktree, func(current *c.ChatView) (*c.ChatView, error) {
+		if viewHasTab(current, tab.ID) {
+			return core.ActivateViewTab(current, tab.ID)
 		}
-		return core.InsertWorktreeTab(current, tab, "")
+		return core.InsertViewTab(current, tab, "")
 	})
 }
 

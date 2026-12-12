@@ -84,7 +84,7 @@ func (s *ChatService) readThreadTool(ctx context.Context, caller string, raw jso
 	// Resolve the scope from stored ownership, independently of the requested ID or cursor.
 	err := db.conn.QueryRowContext(ctx, `SELECT json_extract(t.snapshot_json,'$.title'),json_extract(t.snapshot_json,'$.status'),
 	CASE WHEN json_extract(c.snapshot_json,'$.createdBy')='side' THEN 'frozen' ELSE 'live' END
-	FROM chat_threads c JOIN chat_threads t ON t.worktree_id=c.worktree_id
+	FROM chat_threads c JOIN chat_threads t ON (SELECT worktree_id FROM chats WHERE id=t.chat_id)=(SELECT worktree_id FROM chats WHERE id=c.chat_id)
 	WHERE c.thread_id=? AND t.thread_id=? AND (
 	(json_extract(c.snapshot_json,'$.createdBy')='side' AND json_extract(c.snapshot_json,'$.parentThreadId')=t.thread_id
 	AND EXISTS(SELECT 1 FROM chat_side_references r WHERE r.command_id=? AND r.thread_id=c.thread_id AND r.parent_id=t.thread_id))

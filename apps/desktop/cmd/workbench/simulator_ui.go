@@ -1451,10 +1451,10 @@ func (d *desktop) closeSimulatorTab(tab *c.SimulatorTab) {
 	state.closed = true
 	state.cancelRefresh()
 	state.disconnect()
-	d.worktreeWrites = append(d.worktreeWrites, worktreeWrite{
+	d.worktreeWrites = append(d.worktreeWrites, viewWrite{
 		worktreeID: tab.WorktreeID,
-		transform: func(current *c.WorktreeSession) (*c.WorktreeSession, error) {
-			return core.RemoveWorktreeTabFromSession(current, tab.ID)
+		transform: func(current *c.ChatView) (*c.ChatView, error) {
+			return core.RemoveViewTab(current, tab.ID)
 		},
 		settled: func(err error) {
 			if err != nil {

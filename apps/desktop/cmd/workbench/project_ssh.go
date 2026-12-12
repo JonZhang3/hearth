@@ -247,6 +247,6 @@ func (d *desktop) replaceSSHProject(s *sshProjectState, project c.ProjectWithWor
 		d.invalidateSidebarHistory(worktree.ID)
 	}
 	d.sidebarChats.snapshotDirty = true
-	d.loadSidebarAgentSnapshot()
+	d.loadSidebarChatSnapshot()
 	d.updateSSHAuthenticationScope()
 }

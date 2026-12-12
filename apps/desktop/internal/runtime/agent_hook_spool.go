@@ -29,7 +29,7 @@ func (h *AgentHooks) registerPane(kind string, key terminalKey, instance string,
 			return "", nil, err
 		}
 	}
-	h.bindings[token].spool = path
+	h.bindings[token].spool, h.bindings[token].tab = path, key.tab
 	return token, append(env, hookPrefix+"SPOOL_DIR="+path), nil
 }
 

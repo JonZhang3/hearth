@@ -796,6 +796,9 @@ func (t Translator) ChatCopyMessage() string {
 func (t Translator) ChatCreateOrCheckoutBranch() string {
 	return catalog.Format(t.Locale, "chat.createOrCheckoutBranch", map[string]any{})
 }
+func (t Translator) ChatDraftFilesDirty() string {
+	return catalog.Format(t.Locale, "chat.draftFilesDirty", map[string]any{})
+}
 func (t Translator) ChatElapsedHours(count int) string {
 	return catalog.Format(t.Locale, "chat.elapsed.hours", map[string]any{"count": count})
 }
@@ -1119,6 +1122,12 @@ func (t Translator) ChatWorkedFor(duration string) string {
 }
 func (t Translator) ChatWorkingFor(duration string) string {
 	return catalog.Format(t.Locale, "chat.workingFor", map[string]any{"duration": duration})
+}
+func (t Translator) ChatWorktreeMissingDescription() string {
+	return catalog.Format(t.Locale, "chat.worktreeMissingDescription", map[string]any{})
+}
+func (t Translator) ChatWorktreeMissingTitle() string {
+	return catalog.Format(t.Locale, "chat.worktreeMissingTitle", map[string]any{})
 }
 func (t Translator) ChatWorktreeMoveBlocked() string {
 	return catalog.Format(t.Locale, "chat.worktreeMoveBlocked", map[string]any{})
@@ -2395,6 +2404,18 @@ func (t Translator) EditorSplitView() string {
 func (t Translator) EditorWholeWord() string {
 	return catalog.Format(t.Locale, "editor.wholeWord", map[string]any{})
 }
+func (t Translator) ErrorsGeneric() string {
+	return catalog.Format(t.Locale, "errors.generic", map[string]any{})
+}
+func (t Translator) FileErrorsDiskFull() string {
+	return catalog.Format(t.Locale, "fileErrors.diskFull", map[string]any{})
+}
+func (t Translator) FileErrorsMissing() string {
+	return catalog.Format(t.Locale, "fileErrors.missing", map[string]any{})
+}
+func (t Translator) FileErrorsPermissionDenied() string {
+	return catalog.Format(t.Locale, "fileErrors.permissionDenied", map[string]any{})
+}
 func (t Translator) FileExplorerCollapseAll() string {
 	return catalog.Format(t.Locale, "fileExplorer.collapseAll", map[string]any{})
 }
@@ -3610,6 +3631,15 @@ func (t Translator) ProjectSettingsWorktreeActions() string {
 func (t Translator) ProjectSettingsWorktrees() string {
 	return catalog.Format(t.Locale, "projectSettings.worktrees", map[string]any{})
 }
+func (t Translator) ProviderErrorsDisabled() string {
+	return catalog.Format(t.Locale, "providerErrors.disabled", map[string]any{})
+}
+func (t Translator) ProviderErrorsMissing() string {
+	return catalog.Format(t.Locale, "providerErrors.missing", map[string]any{})
+}
+func (t Translator) ProviderErrorsUnavailable() string {
+	return catalog.Format(t.Locale, "providerErrors.unavailable", map[string]any{})
+}
 func (t Translator) ProviderHistoryAgentFilter() string {
 	return catalog.Format(t.Locale, "providerHistory.agentFilter", map[string]any{})
 }
@@ -4417,6 +4447,9 @@ func (t Translator) SettingsColorsTheme() string {
 func (t Translator) SettingsColorsThemeDescription() string {
 	return catalog.Format(t.Locale, "settings.colors.themeDescription", map[string]any{})
 }
+func (t Translator) SettingsConfigProblems() string {
+	return catalog.Format(t.Locale, "settings.configProblems", map[string]any{})
+}
 func (t Translator) SettingsDefaultOpenApplicationDescription() string {
 	return catalog.Format(t.Locale, "settings.defaultOpenApplication.description", map[string]any{})
 }
@@ -4750,6 +4783,9 @@ func (t Translator) SettingsMcpKey() string {
 func (t Translator) SettingsMcpLoading() string {
 	return catalog.Format(t.Locale, "settings.mcp.loading", map[string]any{})
 }
+func (t Translator) SettingsMcpLocalKeyStorage() string {
+	return catalog.Format(t.Locale, "settings.mcp.localKeyStorage", map[string]any{})
+}
 func (t Translator) SettingsMcpManaged() string {
 	return catalog.Format(t.Locale, "settings.mcp.managed", map[string]any{})
 }
@@ -4878,6 +4914,9 @@ func (t Translator) SettingsMcpValue() string {
 }
 func (t Translator) SettingsMcpVariableName() string {
 	return catalog.Format(t.Locale, "settings.mcp.variableName", map[string]any{})
+}
+func (t Translator) SettingsModelsAutomatic() string {
+	return catalog.Format(t.Locale, "settings.models.automatic", map[string]any{})
 }
 func (t Translator) SettingsNotificationsAlways() string {
 	return catalog.Format(t.Locale, "settings.notifications.always", map[string]any{})
@@ -5922,18 +5961,6 @@ func (t Translator) ShortcutsCommandsViewToggleSidebar() string {
 }
 func (t Translator) ShortcutsCommandsViewToggleSidebars() string {
 	return catalog.Format(t.Locale, "shortcuts.commands.view_toggleSidebars", map[string]any{})
-}
-func (t Translator) ShortcutsCommandsWorktreeIndex() string {
-	return catalog.Format(t.Locale, "shortcuts.commands.worktree_index", map[string]any{})
-}
-func (t Translator) ShortcutsCommandsWorktreeNew() string {
-	return catalog.Format(t.Locale, "shortcuts.commands.worktree_new", map[string]any{})
-}
-func (t Translator) ShortcutsCommandsWorktreeNext() string {
-	return catalog.Format(t.Locale, "shortcuts.commands.worktree_next", map[string]any{})
-}
-func (t Translator) ShortcutsCommandsWorktreePrevious() string {
-	return catalog.Format(t.Locale, "shortcuts.commands.worktree_previous", map[string]any{})
 }
 func (t Translator) ShortcutsConflict() string {
 	return catalog.Format(t.Locale, "shortcuts.conflict", map[string]any{})
@@ -7297,8 +7324,14 @@ func (t Translator) TerminalOpenInSystem() string {
 func (t Translator) TerminalOpenLink() string {
 	return catalog.Format(t.Locale, "terminal.openLink", map[string]any{})
 }
+func (t Translator) TerminalOpenNew() string {
+	return catalog.Format(t.Locale, "terminal.openNew", map[string]any{})
+}
 func (t Translator) TerminalOpenWithSystemBrowser() string {
 	return catalog.Format(t.Locale, "terminal.openWithSystemBrowser", map[string]any{})
+}
+func (t Translator) TerminalOutsideChatWorktree() string {
+	return catalog.Format(t.Locale, "terminal.outsideChatWorktree", map[string]any{})
 }
 func (t Translator) TerminalPathUnavailable() string {
 	return catalog.Format(t.Locale, "terminal.pathUnavailable", map[string]any{})
@@ -7326,6 +7359,45 @@ func (t Translator) TerminalSwitchWorktree() string {
 }
 func (t Translator) TerminalTitle() string {
 	return catalog.Format(t.Locale, "terminal.title", map[string]any{})
+}
+func (t Translator) TerminalErrorsClearFailed() string {
+	return catalog.Format(t.Locale, "terminalErrors.clearFailed", map[string]any{})
+}
+func (t Translator) TerminalErrorsClipboardFailed() string {
+	return catalog.Format(t.Locale, "terminalErrors.clipboardFailed", map[string]any{})
+}
+func (t Translator) TerminalErrorsConnectFailed() string {
+	return catalog.Format(t.Locale, "terminalErrors.connectFailed", map[string]any{})
+}
+func (t Translator) TerminalErrorsDirectoryUnavailable() string {
+	return catalog.Format(t.Locale, "terminalErrors.directoryUnavailable", map[string]any{})
+}
+func (t Translator) TerminalErrorsDisplayFailed() string {
+	return catalog.Format(t.Locale, "terminalErrors.displayFailed", map[string]any{})
+}
+func (t Translator) TerminalErrorsInputFailed() string {
+	return catalog.Format(t.Locale, "terminalErrors.inputFailed", map[string]any{})
+}
+func (t Translator) TerminalErrorsNotWritable() string {
+	return catalog.Format(t.Locale, "terminalErrors.notWritable", map[string]any{})
+}
+func (t Translator) TerminalErrorsResizeFailed() string {
+	return catalog.Format(t.Locale, "terminalErrors.resizeFailed", map[string]any{})
+}
+func (t Translator) TerminalErrorsSessionMissing() string {
+	return catalog.Format(t.Locale, "terminalErrors.sessionMissing", map[string]any{})
+}
+func (t Translator) TerminalErrorsSnapshotTooLarge() string {
+	return catalog.Format(t.Locale, "terminalErrors.snapshotTooLarge", map[string]any{})
+}
+func (t Translator) TerminalErrorsStartFailed() string {
+	return catalog.Format(t.Locale, "terminalErrors.startFailed", map[string]any{})
+}
+func (t Translator) TerminalErrorsTargetUnavailable() string {
+	return catalog.Format(t.Locale, "terminalErrors.targetUnavailable", map[string]any{})
+}
+func (t Translator) TerminalErrorsUnavailable() string {
+	return catalog.Format(t.Locale, "terminalErrors.unavailable", map[string]any{})
 }
 func (t Translator) ToolAllowForTurn() string {
 	return catalog.Format(t.Locale, "tool.allowForTurn", map[string]any{})
@@ -7541,6 +7613,114 @@ func (t Translator) UserErrorsSsh() string {
 func (t Translator) UserErrorsStale() string {
 	return catalog.Format(t.Locale, "userErrors.stale", map[string]any{})
 }
+func (t Translator) ViewBrowser() string {
+	return catalog.Format(t.Locale, "view.browser", map[string]any{})
+}
+func (t Translator) ViewChat() string { return catalog.Format(t.Locale, "view.chat", map[string]any{}) }
+func (t Translator) ViewCloseTab() string {
+	return catalog.Format(t.Locale, "view.closeTab", map[string]any{})
+}
+func (t Translator) ViewDiscard() string {
+	return catalog.Format(t.Locale, "view.discard", map[string]any{})
+}
+func (t Translator) ViewEmptyDescription() string {
+	return catalog.Format(t.Locale, "view.emptyDescription", map[string]any{})
+}
+func (t Translator) ViewEmptyTitle() string {
+	return catalog.Format(t.Locale, "view.emptyTitle", map[string]any{})
+}
+func (t Translator) ViewExpandSidebar() string {
+	return catalog.Format(t.Locale, "view.expandSidebar", map[string]any{})
+}
+func (t Translator) ViewFileEditing() string {
+	return catalog.Format(t.Locale, "view.fileEditing", map[string]any{})
+}
+func (t Translator) ViewFiles() string {
+	return catalog.Format(t.Locale, "view.files", map[string]any{})
+}
+func (t Translator) ViewHideSidebar() string {
+	return catalog.Format(t.Locale, "view.hideSidebar", map[string]any{})
+}
+func (t Translator) ViewLoadingDescription() string {
+	return catalog.Format(t.Locale, "view.loadingDescription", map[string]any{})
+}
+func (t Translator) ViewLoadingTitle() string {
+	return catalog.Format(t.Locale, "view.loadingTitle", map[string]any{})
+}
+func (t Translator) ViewMoveToMain() string {
+	return catalog.Format(t.Locale, "view.moveToMain", map[string]any{})
+}
+func (t Translator) ViewMoveToSidebar() string {
+	return catalog.Format(t.Locale, "view.moveToSidebar", map[string]any{})
+}
+func (t Translator) ViewMoveToSplit() string {
+	return catalog.Format(t.Locale, "view.moveToSplit", map[string]any{})
+}
+func (t Translator) ViewNoActiveDescription() string {
+	return catalog.Format(t.Locale, "view.noActiveDescription", map[string]any{})
+}
+func (t Translator) ViewNoActiveTitle() string {
+	return catalog.Format(t.Locale, "view.noActiveTitle", map[string]any{})
+}
+func (t Translator) ViewOpenInSidebar() string {
+	return catalog.Format(t.Locale, "view.openInSidebar", map[string]any{})
+}
+func (t Translator) ViewPinTab() string {
+	return catalog.Format(t.Locale, "view.pinTab", map[string]any{})
+}
+func (t Translator) ViewPlaceholderDescription(resource string) string {
+	return catalog.Format(t.Locale, "view.placeholderDescription", map[string]any{"resource": resource})
+}
+func (t Translator) ViewResizeTools() string {
+	return catalog.Format(t.Locale, "view.resizeTools", map[string]any{})
+}
+func (t Translator) ViewRestoreSidebar() string {
+	return catalog.Format(t.Locale, "view.restoreSidebar", map[string]any{})
+}
+func (t Translator) ViewSave() string { return catalog.Format(t.Locale, "view.save", map[string]any{}) }
+func (t Translator) ViewShowSidebar() string {
+	return catalog.Format(t.Locale, "view.showSidebar", map[string]any{})
+}
+func (t Translator) ViewSourceControl() string {
+	return catalog.Format(t.Locale, "view.sourceControl", map[string]any{})
+}
+func (t Translator) ViewSourceControlUnavailable() string {
+	return catalog.Format(t.Locale, "view.sourceControlUnavailable", map[string]any{})
+}
+func (t Translator) ViewSourceControlUnavailableDescription() string {
+	return catalog.Format(t.Locale, "view.sourceControlUnavailableDescription", map[string]any{})
+}
+func (t Translator) ViewSourceControlUnavailableReason() string {
+	return catalog.Format(t.Locale, "view.sourceControlUnavailableReason", map[string]any{})
+}
+func (t Translator) ViewSplitDown() string {
+	return catalog.Format(t.Locale, "view.splitDown", map[string]any{})
+}
+func (t Translator) ViewSplitLeft() string {
+	return catalog.Format(t.Locale, "view.splitLeft", map[string]any{})
+}
+func (t Translator) ViewSplitRight() string {
+	return catalog.Format(t.Locale, "view.splitRight", map[string]any{})
+}
+func (t Translator) ViewSplitUp() string {
+	return catalog.Format(t.Locale, "view.splitUp", map[string]any{})
+}
+func (t Translator) ViewTabs() string { return catalog.Format(t.Locale, "view.tabs", map[string]any{}) }
+func (t Translator) ViewToolReserved() string {
+	return catalog.Format(t.Locale, "view.toolReserved", map[string]any{})
+}
+func (t Translator) ViewTools() string {
+	return catalog.Format(t.Locale, "view.tools", map[string]any{})
+}
+func (t Translator) ViewUnsavedApplicationDescription() string {
+	return catalog.Format(t.Locale, "view.unsavedApplicationDescription", map[string]any{})
+}
+func (t Translator) ViewUnsavedTabDescription() string {
+	return catalog.Format(t.Locale, "view.unsavedTabDescription", map[string]any{})
+}
+func (t Translator) ViewUnsavedTitle() string {
+	return catalog.Format(t.Locale, "view.unsavedTitle", map[string]any{})
+}
 func (t Translator) WindowHeaderApplicationMenu() string {
 	return catalog.Format(t.Locale, "windowHeader.applicationMenu", map[string]any{})
 }
@@ -7613,122 +7793,8 @@ func (t Translator) WindowHeaderView() string {
 func (t Translator) WindowHeaderWindow() string {
 	return catalog.Format(t.Locale, "windowHeader.window", map[string]any{})
 }
-func (t Translator) WorktreeBrowser() string {
-	return catalog.Format(t.Locale, "worktree.browser", map[string]any{})
-}
-func (t Translator) WorktreeChat() string {
-	return catalog.Format(t.Locale, "worktree.chat", map[string]any{})
-}
-func (t Translator) WorktreeCloseTab() string {
-	return catalog.Format(t.Locale, "worktree.closeTab", map[string]any{})
-}
-func (t Translator) WorktreeDiscard() string {
-	return catalog.Format(t.Locale, "worktree.discard", map[string]any{})
-}
-func (t Translator) WorktreeEmptyDescription() string {
-	return catalog.Format(t.Locale, "worktree.emptyDescription", map[string]any{})
-}
-func (t Translator) WorktreeEmptyTitle() string {
-	return catalog.Format(t.Locale, "worktree.emptyTitle", map[string]any{})
-}
-func (t Translator) WorktreeExpandSidebar() string {
-	return catalog.Format(t.Locale, "worktree.expandSidebar", map[string]any{})
-}
-func (t Translator) WorktreeFileEditing() string {
-	return catalog.Format(t.Locale, "worktree.fileEditing", map[string]any{})
-}
-func (t Translator) WorktreeFiles() string {
-	return catalog.Format(t.Locale, "worktree.files", map[string]any{})
-}
-func (t Translator) WorktreeHideSidebar() string {
-	return catalog.Format(t.Locale, "worktree.hideSidebar", map[string]any{})
-}
-func (t Translator) WorktreeLoadingDescription() string {
-	return catalog.Format(t.Locale, "worktree.loadingDescription", map[string]any{})
-}
-func (t Translator) WorktreeLoadingTitle() string {
-	return catalog.Format(t.Locale, "worktree.loadingTitle", map[string]any{})
-}
 func (t Translator) WorktreeMissingTerminalsClosed(count int) string {
 	return catalog.Format(t.Locale, "worktree.missingTerminalsClosed", map[string]any{"count": count})
-}
-func (t Translator) WorktreeMoveToMain() string {
-	return catalog.Format(t.Locale, "worktree.moveToMain", map[string]any{})
-}
-func (t Translator) WorktreeMoveToSidebar() string {
-	return catalog.Format(t.Locale, "worktree.moveToSidebar", map[string]any{})
-}
-func (t Translator) WorktreeMoveToSplit() string {
-	return catalog.Format(t.Locale, "worktree.moveToSplit", map[string]any{})
-}
-func (t Translator) WorktreeNoActiveDescription() string {
-	return catalog.Format(t.Locale, "worktree.noActiveDescription", map[string]any{})
-}
-func (t Translator) WorktreeNoActiveTitle() string {
-	return catalog.Format(t.Locale, "worktree.noActiveTitle", map[string]any{})
-}
-func (t Translator) WorktreeOpenInSidebar() string {
-	return catalog.Format(t.Locale, "worktree.openInSidebar", map[string]any{})
-}
-func (t Translator) WorktreePinTab() string {
-	return catalog.Format(t.Locale, "worktree.pinTab", map[string]any{})
-}
-func (t Translator) WorktreePlaceholderDescription(resource string) string {
-	return catalog.Format(t.Locale, "worktree.placeholderDescription", map[string]any{"resource": resource})
-}
-func (t Translator) WorktreeResizeTools() string {
-	return catalog.Format(t.Locale, "worktree.resizeTools", map[string]any{})
-}
-func (t Translator) WorktreeRestoreSidebar() string {
-	return catalog.Format(t.Locale, "worktree.restoreSidebar", map[string]any{})
-}
-func (t Translator) WorktreeSave() string {
-	return catalog.Format(t.Locale, "worktree.save", map[string]any{})
-}
-func (t Translator) WorktreeShowSidebar() string {
-	return catalog.Format(t.Locale, "worktree.showSidebar", map[string]any{})
-}
-func (t Translator) WorktreeSourceControl() string {
-	return catalog.Format(t.Locale, "worktree.sourceControl", map[string]any{})
-}
-func (t Translator) WorktreeSourceControlUnavailable() string {
-	return catalog.Format(t.Locale, "worktree.sourceControlUnavailable", map[string]any{})
-}
-func (t Translator) WorktreeSourceControlUnavailableDescription() string {
-	return catalog.Format(t.Locale, "worktree.sourceControlUnavailableDescription", map[string]any{})
-}
-func (t Translator) WorktreeSourceControlUnavailableReason() string {
-	return catalog.Format(t.Locale, "worktree.sourceControlUnavailableReason", map[string]any{})
-}
-func (t Translator) WorktreeSplitDown() string {
-	return catalog.Format(t.Locale, "worktree.splitDown", map[string]any{})
-}
-func (t Translator) WorktreeSplitLeft() string {
-	return catalog.Format(t.Locale, "worktree.splitLeft", map[string]any{})
-}
-func (t Translator) WorktreeSplitRight() string {
-	return catalog.Format(t.Locale, "worktree.splitRight", map[string]any{})
-}
-func (t Translator) WorktreeSplitUp() string {
-	return catalog.Format(t.Locale, "worktree.splitUp", map[string]any{})
-}
-func (t Translator) WorktreeTabs() string {
-	return catalog.Format(t.Locale, "worktree.tabs", map[string]any{})
-}
-func (t Translator) WorktreeToolReserved() string {
-	return catalog.Format(t.Locale, "worktree.toolReserved", map[string]any{})
-}
-func (t Translator) WorktreeTools() string {
-	return catalog.Format(t.Locale, "worktree.tools", map[string]any{})
-}
-func (t Translator) WorktreeUnsavedApplicationDescription() string {
-	return catalog.Format(t.Locale, "worktree.unsavedApplicationDescription", map[string]any{})
-}
-func (t Translator) WorktreeUnsavedTabDescription() string {
-	return catalog.Format(t.Locale, "worktree.unsavedTabDescription", map[string]any{})
-}
-func (t Translator) WorktreeUnsavedTitle() string {
-	return catalog.Format(t.Locale, "worktree.unsavedTitle", map[string]any{})
 }
 func (t Translator) WorktreeCreateAddSsh() string {
 	return catalog.Format(t.Locale, "worktreeCreate.addSsh", map[string]any{})
@@ -7742,66 +7808,6 @@ func (t Translator) WorktreeCreateRunOn() string {
 func (t Translator) WorktreeCreateSource() string {
 	return catalog.Format(t.Locale, "worktreeCreate.source", map[string]any{})
 }
-func (t Translator) WorktreeErrorsDiskFull() string {
-	return catalog.Format(t.Locale, "worktreeErrors.diskFull", map[string]any{})
-}
-func (t Translator) WorktreeErrorsFileMissing() string {
-	return catalog.Format(t.Locale, "worktreeErrors.fileMissing", map[string]any{})
-}
-func (t Translator) WorktreeErrorsGeneric() string {
-	return catalog.Format(t.Locale, "worktreeErrors.generic", map[string]any{})
-}
-func (t Translator) WorktreeErrorsPermissionDenied() string {
-	return catalog.Format(t.Locale, "worktreeErrors.permissionDenied", map[string]any{})
-}
-func (t Translator) WorktreeErrorsProviderDisabled() string {
-	return catalog.Format(t.Locale, "worktreeErrors.providerDisabled", map[string]any{})
-}
-func (t Translator) WorktreeErrorsProviderMissing() string {
-	return catalog.Format(t.Locale, "worktreeErrors.providerMissing", map[string]any{})
-}
-func (t Translator) WorktreeErrorsProviderUnavailable() string {
-	return catalog.Format(t.Locale, "worktreeErrors.providerUnavailable", map[string]any{})
-}
-func (t Translator) WorktreeErrorsTerminalClearFailed() string {
-	return catalog.Format(t.Locale, "worktreeErrors.terminalClearFailed", map[string]any{})
-}
-func (t Translator) WorktreeErrorsTerminalClipboardFailed() string {
-	return catalog.Format(t.Locale, "worktreeErrors.terminalClipboardFailed", map[string]any{})
-}
-func (t Translator) WorktreeErrorsTerminalConnectFailed() string {
-	return catalog.Format(t.Locale, "worktreeErrors.terminalConnectFailed", map[string]any{})
-}
-func (t Translator) WorktreeErrorsTerminalDirectoryUnavailable() string {
-	return catalog.Format(t.Locale, "worktreeErrors.terminalDirectoryUnavailable", map[string]any{})
-}
-func (t Translator) WorktreeErrorsTerminalDisplayFailed() string {
-	return catalog.Format(t.Locale, "worktreeErrors.terminalDisplayFailed", map[string]any{})
-}
-func (t Translator) WorktreeErrorsTerminalInputFailed() string {
-	return catalog.Format(t.Locale, "worktreeErrors.terminalInputFailed", map[string]any{})
-}
-func (t Translator) WorktreeErrorsTerminalNotWritable() string {
-	return catalog.Format(t.Locale, "worktreeErrors.terminalNotWritable", map[string]any{})
-}
-func (t Translator) WorktreeErrorsTerminalResizeFailed() string {
-	return catalog.Format(t.Locale, "worktreeErrors.terminalResizeFailed", map[string]any{})
-}
-func (t Translator) WorktreeErrorsTerminalSessionMissing() string {
-	return catalog.Format(t.Locale, "worktreeErrors.terminalSessionMissing", map[string]any{})
-}
-func (t Translator) WorktreeErrorsTerminalSnapshotTooLarge() string {
-	return catalog.Format(t.Locale, "worktreeErrors.terminalSnapshotTooLarge", map[string]any{})
-}
-func (t Translator) WorktreeErrorsTerminalStartFailed() string {
-	return catalog.Format(t.Locale, "worktreeErrors.terminalStartFailed", map[string]any{})
-}
-func (t Translator) WorktreeErrorsTerminalTargetUnavailable() string {
-	return catalog.Format(t.Locale, "worktreeErrors.terminalTargetUnavailable", map[string]any{})
-}
-func (t Translator) WorktreeErrorsTerminalUnavailable() string {
-	return catalog.Format(t.Locale, "worktreeErrors.terminalUnavailable", map[string]any{})
-}
-func (t Translator) WorktreeErrorsWorktreeUnavailable() string {
-	return catalog.Format(t.Locale, "worktreeErrors.worktreeUnavailable", map[string]any{})
+func (t Translator) WorktreeErrorsUnavailable() string {
+	return catalog.Format(t.Locale, "worktreeErrors.unavailable", map[string]any{})
 }

@@ -17,7 +17,7 @@ import (
 )
 
 func (d *desktop) mainChatDetails() (*c.ChatTab, *chatView) {
-	session := d.presentedWorktreeSession()
+	session := d.presentedChatView()
 	// The new-chat page is an unsent Chat with no Tab in the view; it has
 	// details like any Chat.
 	if d.chatLandingVisible(session) {
@@ -28,7 +28,7 @@ func (d *desktop) mainChatDetails() (*c.ChatTab, *chatView) {
 		}
 		return nil, nil
 	}
-	active := mainWorktreeActiveTab(session)
+	active := mainViewActiveTab(session)
 	if active != nil {
 		for _, item := range session.Tabs {
 			if tab, ok := item.(*c.ChatTab); ok && tab.ID == *active && d.projectForWorktree(tab.WorktreeID) != nil {
@@ -246,7 +246,7 @@ func (d *desktop) chatDetailsGitRows(ctx *n.Context, worktree string, p chatDeta
 		if d.data.Session == nil || d.data.Session.WorktreeID != worktree {
 			return
 		}
-		d.openWorktreeTool(worktree, "source-control")
+		d.openViewTool(worktree, "source-control")
 	}
 	branch := tr.SourceControlDetachedHead()
 	if s.status.Branch != nil {

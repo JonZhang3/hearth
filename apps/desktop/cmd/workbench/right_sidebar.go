@@ -91,7 +91,7 @@ func (d *desktop) syncRightSidebarView() {
 	d.rightSidebar.toggleFocus = nil
 	// A view whose Sidebar was hidden in the background shows it again at
 	// its saved width.
-	if session := d.presentedWorktreeSession(); session == nil || !session.Sidebar.Visible {
+	if session := d.presentedChatView(); session == nil || !session.Sidebar.Visible {
 		delete(d.rightSidebar.expanded, key)
 	}
 	// A drag on the previous view's edge does not resize this one.
@@ -107,7 +107,7 @@ func (d *desktop) rightSidebarVisible() bool {
 	if d.data == nil {
 		return false
 	}
-	session := d.presentedWorktreeSession()
+	session := d.presentedChatView()
 	return session != nil && session.Sidebar.Visible
 }
 func (d *desktop) rightSidebarWidth() float32 {
@@ -131,7 +131,7 @@ type focusedSidebarTool struct{ view, tool, activeTab string }
 // focusSidebarTool records the tool as the target of tab.close until another
 // Tab is activated in the presented view.
 func (d *desktop) focusSidebarTool(worktree, tool string) {
-	if session := d.presentedWorktreeSession(); session != nil && session.WorktreeID == worktree {
+	if session := d.presentedChatView(); session != nil && session.WorktreeID == worktree {
 		d.rightSidebar.focusedTool = focusedSidebarTool{view: session.ViewID, tool: tool, activeTab: optionalID(session.ActiveTabID)}
 	}
 }
@@ -146,7 +146,7 @@ func optionalID(id *string) string {
 // activeSidebarTool returns the tool tab.close should close in the presented
 // view: one the user selected after the last Tab activation, or one shown in
 // place of the Sidebar Tab that is still recorded as active.
-func activeSidebarTool(session *c.WorktreeSession, focused focusedSidebarTool) string {
+func activeSidebarTool(session *c.ChatView, focused focusedSidebarTool) string {
 	sidebar := session.Sidebar
 	if !sidebar.Visible || sidebar.ActiveTabID != nil || sidebar.ActiveTool == nil {
 		return ""
@@ -161,21 +161,21 @@ func activeSidebarTool(session *c.WorktreeSession, focused focusedSidebarTool) s
 	return ""
 }
 
-func (d *desktop) openWorktreeTool(worktree, tool string) {
+func (d *desktop) openViewTool(worktree, tool string) {
 	if !d.worktreeBusy(worktree) && d.worktreeAvailable(worktree) {
 		d.focusSidebarTool(worktree, tool)
-		d.changeWorktreeSession(worktree, func(session *c.WorktreeSession) (*c.WorktreeSession, error) {
-			return core.OpenWorktreeSidebarTool(session, tool)
+		d.changeChatView(worktree, func(session *c.ChatView) (*c.ChatView, error) {
+			return core.OpenViewSidebarTool(session, tool)
 		})
 	}
 }
 
-// setWorktreeSidebarVisibility reports whether the change was requested.
-func (d *desktop) setWorktreeSidebarVisibility(worktree string, visible bool) bool {
+// setViewSidebarVisibility reports whether the change was requested.
+func (d *desktop) setViewSidebarVisibility(worktree string, visible bool) bool {
 	if d.worktreeBusy(worktree) {
 		return false
 	}
-	d.changeWorktreeSession(worktree, func(current *c.WorktreeSession) (*c.WorktreeSession, error) {
+	d.changeChatView(worktree, func(current *c.ChatView) (*c.ChatView, error) {
 		if current.Sidebar.Visible == visible {
 			return current, nil
 		}
@@ -311,12 +311,12 @@ func (d *desktop) rightSidebarTools(ctx *n.Context, v *explorerView) {
 		d.rightSidebar.tools = &u.MorphingTabsView{}
 	}
 	worktree := d.data.Session.WorktreeID
-	sidebar := d.presentedWorktreeSession().Sidebar
+	sidebar := d.presentedChatView().Sidebar
 	active := sidebar.ActiveTabID
 	if active == nil {
 		active = sidebar.ActiveTool
 	}
-	resources := make(map[string]c.WorktreeTab, len(sidebar.TabIDs))
+	resources := make(map[string]c.ViewTab, len(sidebar.TabIDs))
 	for _, tab := range d.data.Session.Tabs {
 		if id := tab.TabIdentity().ID; containsTool(sidebar.TabIDs, id) {
 			resources[id] = tab
@@ -326,14 +326,14 @@ func (d *desktop) rightSidebarTools(ctx *n.Context, v *explorerView) {
 	for _, id := range sidebar.ItemOrder {
 		switch id {
 		case "file-explorer":
-			items = append(items, u.MorphingTabsItem{MorphingTab: u.MorphingTab{ID: id, Label: d.tr.WorktreeFiles(), Title: d.tr.WorktreeFiles()}, Icon: func(ctx *n.Context) { n.Icon(ctx, icons.Get("Files01Icon", false)).Size(16, 16) }})
+			items = append(items, u.MorphingTabsItem{MorphingTab: u.MorphingTab{ID: id, Label: d.tr.ViewFiles(), Title: d.tr.ViewFiles()}, Icon: func(ctx *n.Context) { n.Icon(ctx, icons.Get("Files01Icon", false)).Size(16, 16) }})
 		case "source-control":
-			items = append(items, u.MorphingTabsItem{MorphingTab: u.MorphingTab{ID: id, Label: d.tr.WorktreeSourceControl(), Title: d.tr.WorktreeSourceControl()}, Icon: func(ctx *n.Context) { n.Icon(ctx, icons.Get("GitMergeIcon", false)).Size(16, 16) }})
+			items = append(items, u.MorphingTabsItem{MorphingTab: u.MorphingTab{ID: id, Label: d.tr.ViewSourceControl(), Title: d.tr.ViewSourceControl()}, Icon: func(ctx *n.Context) { n.Icon(ctx, icons.Get("GitMergeIcon", false)).Size(16, 16) }})
 		default:
 			if tab := resources[id]; tab != nil {
-				item := d.worktreeResourceTab(d.data.Session.WorktreeID, tab)
+				item := d.viewResourceTab(d.data.Session.WorktreeID, tab)
 				// The view's own agent Terminal closes from its Sidebar row.
-				item.Unclosable = item.Unclosable || id == worktreeOwningChatTab(d.presentedWorktreeSession())
+				item.Unclosable = item.Unclosable || id == viewOwningChatTab(d.presentedChatView())
 				items = append(items, item)
 			}
 		}
@@ -349,17 +349,17 @@ func (d *desktop) rightSidebarTools(ctx *n.Context, v *explorerView) {
 			d.sourcePanel(ctx.Key("source-control"), v.worktree)
 		}
 	}
-	d.theme.MorphingTabs(ctx, d.rightSidebar.tools, u.MorphingTabsOptions{Items: items, Value: active, AriaLabel: d.tr.WorktreeTools(), PanelOverlay: renderActiveTool, Callbacks: u.MorphingTabsCallbacks{OnValueChange: func(id string) {
+	d.theme.MorphingTabs(ctx, d.rightSidebar.tools, u.MorphingTabsOptions{Items: items, Value: active, AriaLabel: d.tr.ViewTools(), PanelOverlay: renderActiveTool, Callbacks: u.MorphingTabsCallbacks{OnValueChange: func(id string) {
 		if resources[id] != nil {
 			d.activateChatTab(id)
 			return
 		}
-		d.openWorktreeTool(worktree, id)
+		d.openViewTool(worktree, id)
 	}, OnOrderChange: func(ids []string, _ string) {
 		if !d.worktreeBusy(worktree) {
 			requested := slices.Clone(ids)
-			d.changeWorktreeSession(worktree, func(current *c.WorktreeSession) (*c.WorktreeSession, error) {
-				return core.ReorderWorktreeSidebarTabs(current, rebaseTabOrder(current.Sidebar.ItemOrder, requested))
+			d.changeChatView(worktree, func(current *c.ChatView) (*c.ChatView, error) {
+				return core.ReorderViewSidebarTabs(current, rebaseTabOrder(current.Sidebar.ItemOrder, requested))
 			})
 		}
 	}, OnClose: func(id string) {
@@ -368,8 +368,8 @@ func (d *desktop) rightSidebarTools(ctx *n.Context, v *explorerView) {
 			return
 		}
 		if !d.worktreeBusy(worktree) {
-			d.changeWorktreeSession(worktree, func(current *c.WorktreeSession) (*c.WorktreeSession, error) {
-				return core.CloseWorktreeSidebarTool(current, id)
+			d.changeChatView(worktree, func(current *c.ChatView) (*c.ChatView, error) {
+				return core.CloseViewSidebarTool(current, id)
 			})
 		}
 	}}, EndContent: func(ctx *n.Context, _ float32) {
@@ -379,21 +379,21 @@ func (d *desktop) rightSidebarTools(ctx *n.Context, v *explorerView) {
 		end := n.Box(ctx.Key("sidebar-end")).Size(2*buttonWidth+gap+2*padding, u.MorphingTabsHeaderHeight).Shrink(0)
 		end.Children(func() {
 			d.rightSidebarExpandToggle(ctx, tip).Absolute().Width(buttonWidth).Top(top).Right(padding + buttonWidth + gap)
-			d.rightSidebarToggle(ctx, d.presentedWorktreeSession(), tip).Absolute().Width(buttonWidth).Top(top).Right(padding)
+			d.rightSidebarToggle(ctx, d.presentedChatView(), tip).Absolute().Width(buttonWidth).Top(top).Right(padding)
 		})
 	}, TabEndContent: func(ctx *n.Context) {
 		// Follows the last tool or Tab, one rail gap after it.
-		d.rightSidebarOpenMenu(ctx, d.presentedWorktreeSession()).Width(28)
+		d.rightSidebarOpenMenu(ctx, d.presentedChatView()).Width(28)
 	}, EmptyContent: func(ctx *n.Context) {
-		d.sidebarLauncher(ctx, d.presentedWorktreeSession())
+		d.sidebarLauncher(ctx, d.presentedChatView())
 	}, StyleRoot: func(e n.Element) { e.Radius(0) }})
 }
 
 // rightSidebarOpenMenu opens another tool or resource in the shown Sidebar.
-func (d *desktop) rightSidebarOpenMenu(ctx *n.Context, session *c.WorktreeSession) n.Element {
+func (d *desktop) rightSidebarOpenMenu(ctx *n.Context, session *c.ChatView) n.Element {
 	t, menu := d.theme, &d.rightSidebar.openMenu
 	control := ctx.Key("sidebar-open")
-	label := d.tr.WorktreeOpenInSidebar()
+	label := d.tr.ViewOpenInSidebar()
 	button := t.Button(control, u.ButtonOptions{
 		Label: label, Variant: u.ButtonGhost, Size: "icon-sm", Popup: n.PopupMenu, Expanded: menu.Open,
 		Children: func() { n.Icon(control, icons.Get("Add01Icon", false)).Size(16, 16).AccessHidden(true) },
@@ -425,9 +425,9 @@ func (d *desktop) rightSidebarExpandToggle(ctx *n.Context, tip u.TooltipOptions)
 	t := d.theme
 	control := ctx.Key("sidebar-expand")
 	expanded := d.rightSidebar.fills
-	label, icon := d.tr.WorktreeExpandSidebar(), "SquareArrowExpand01Icon"
+	label, icon := d.tr.ViewExpandSidebar(), "SquareArrowExpand01Icon"
 	if expanded {
-		label, icon = d.tr.WorktreeRestoreSidebar(), "SquareArrowShrink02Icon"
+		label, icon = d.tr.ViewRestoreSidebar(), "SquareArrowShrink02Icon"
 	}
 	disabled := !expanded && !d.rightSidebar.canExpand
 	button := t.Button(control, u.ButtonOptions{
@@ -450,7 +450,7 @@ func (d *desktop) rightSidebarExpandToggle(ctx *n.Context, tip u.TooltipOptions)
 func (d *desktop) resizeRightSidebar(ctx *n.Context, widths app.ShellWidths, shown float32) {
 	// Keep the hit target inside the tools pane so the adjacent scrollbar can be dragged.
 	const handleWidth = 8
-	handle := n.Box(ctx).Key("worktree-tools-resize").Absolute().Right(shown-handleWidth).Top(0).Bottom(0).Width(handleWidth).ZIndex(50).Role(n.RoleSeparator).Label(d.tr.WorktreeResizeTools()).Orientation(n.Vertical).Range(240, float64(widths.MaxTools), float64(widths.Tools)).Focusable().Cursor(n.CursorResizeColumn)
+	handle := n.Box(ctx).Key("worktree-tools-resize").Absolute().Right(shown-handleWidth).Top(0).Bottom(0).Width(handleWidth).ZIndex(50).Role(n.RoleSeparator).Label(d.tr.ViewResizeTools()).Orientation(n.Vertical).Range(240, float64(widths.MaxTools), float64(widths.Tools)).Focusable().Cursor(n.CursorResizeColumn)
 	// The handle keeps its key across views, so a drag begun on another view's
 	// edge still reports as dragging here; it resizes nothing until released.
 	if dx, _, down := handle.Dragged(); down {
@@ -499,8 +499,8 @@ func (d *desktop) setRightSidebarWidth(width int) {
 	}
 	intent := &width
 	d.rightSidebar.widthIntents[worktree] = intent
-	d.enqueueWorktreeOperation(worktree, func(ctx context.Context) (*c.WorktreeSession, error) {
-		return d.persistWorktreeChange(ctx, worktree, func(current *c.WorktreeSession) (*c.WorktreeSession, error) {
+	d.enqueueWorktreeOperation(worktree, func(ctx context.Context) (*c.ChatView, error) {
+		return d.persistWorktreeChange(ctx, worktree, func(current *c.ChatView) (*c.ChatView, error) {
 			next := *current
 			next.Sidebar.Width = width
 			return &next, nil

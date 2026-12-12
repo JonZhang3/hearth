@@ -9,6 +9,7 @@ import (
 	goruntime "runtime"
 	"strings"
 	"sync"
+	"time"
 
 	r "github.com/JonZhang3/hearth/apps/desktop/internal/runtime"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/runtime/ownership"
@@ -29,7 +30,7 @@ func runRuntime(ctx context.Context, options runtimeOptions) (err error) {
 	if cleanupErr := storage.RecoverChatAttachments(); cleanupErr != nil {
 		log.Printf("Incomplete Chat attachment cleanup: %v", cleanupErr)
 	}
-	snapshots, err := r.NewOwnedSessionSnapshotStore(storage, func(err error) { log.Print(err) })
+	snapshots, err := r.NewOwnedChatViewStore(storage, func(err error) { log.Print(err) })
 	if err != nil {
 		return err
 	}
@@ -143,7 +144,12 @@ func runRuntime(ctx context.Context, options runtimeOptions) (err error) {
 	backgroundPolicy := r.NewProviderBackgroundPolicy(nil)
 	backgroundScheduler := r.NewProviderBackgroundScheduler(r.ProviderBackgroundRegistry{
 		ListAdapters: registry.BackgroundAdapters, IsAuthoritative: registry.OwnsAdapter,
-		BeginProbe: registry.ProbeTasks().Begin, GetApplicationSettings: storage.GetProviderApplicationSettings,
+		BeginProbe: registry.ProbeTasks().Begin,
+		GetApplicationSettings: func() (*c.ProviderApplicationSettings, error) {
+			// Each periodic pass also picks up edits made to config.toml elsewhere.
+			_, _ = storage.ProviderSettings().Refresh()
+			return storage.GetProviderApplicationSettings()
+		},
 		RefreshMaintenance: func() error { return maintenance.Refresh("", false) },
 		StopBackground:     registry.StopBackground, BackgroundStopped: registry.BackgroundStopped,
 	}, backgroundPolicy)
@@ -168,6 +174,8 @@ func runRuntime(ctx context.Context, options runtimeOptions) (err error) {
 		<-startupProbes
 	}()
 	chats := r.NewChatService(storage, snapshots, events, registry, resources)
+	// The Desktop this Runtime serves reads omitted tool outputs back.
+	chats.OmitToolOutput()
 	terminals.AttachChats(chats)
 	chats.AttachMcpSettings(mcp)
 	if bridge := mcphost.BrowserFromInheritedFiles(options.browserHostPipe); bridge != nil {
@@ -217,7 +225,7 @@ func runRuntime(ctx context.Context, options runtimeOptions) (err error) {
 	if err = chats.RecoverStartup(); err != nil {
 		return runtimeStorageFailure(err)
 	}
-	navigation, err := r.NewAgentNavigation(chats)
+	navigation, err := r.NewChatNavigation(chats)
 	if err != nil {
 		return err
 	}
@@ -229,6 +237,11 @@ func runRuntime(ctx context.Context, options runtimeOptions) (err error) {
 	}
 	defer agentHooks.Close()
 	agentHooks.Discover(storage, home)
+	agentHooks.OnTerminalChatEvent(func(tab string, event r.TerminalChatEvent, at time.Time) {
+		if err := navigation.RecordTerminalChatEvent(tab, event, at); err != nil {
+			log.Printf("Terminal Chat order: %v", err)
+		}
+	})
 	terminals.AttachAgentHooks(agentHooks)
 	hooksReady := make(chan struct{})
 	go func() {
@@ -248,6 +261,19 @@ func runRuntime(ctx context.Context, options runtimeOptions) (err error) {
 		stopBackground()
 		<-hooksReady
 	}()
+	providerConfiguration.WatchSettingsFile(func(previous, next c.ProviderApplicationSettings) {
+		if previous.AgentStatusHooksEnabled != next.AgentStatusHooksEnabled {
+			if err := agentHooks.SetEnabled(probeContext, next.AgentStatusHooksEnabled); err != nil {
+				log.Printf("Agent hook reconciliation: %v", err)
+			}
+			if !next.AgentStatusHooksEnabled {
+				agentHooks.Suspend()
+			}
+		}
+		if !previous.CheckForUpdates && next.CheckForUpdates {
+			_ = maintenance.Refresh("", true)
+		}
+	})
 	providerSettings := r.NewProviderSettingsService(storage, r.ProviderSettingsEffects{
 		KnownSelection: func(selection c.ModelSelection, validateEffort bool) bool {
 			view, err := registry.Capture()
@@ -277,7 +303,7 @@ func runRuntime(ctx context.Context, options runtimeOptions) (err error) {
 	defer remoteHosts.Close()
 	bindings := r.NewRemoteProjectBindings(storage, remoteHosts, queue, snapshots, resources)
 	remoteHosts.AttachBindings(bindings)
-	remoteHosts.AttachAgentNavigation(navigation)
+	remoteHosts.AttachChatNavigation(navigation)
 	scripts.AttachRelay(remoteHosts.Relay)
 	scripts.AttachRuns(terminals, events)
 	worktreeUpdates := r.NewWorktreeUpdateService(storage, r.NewRemoteWorktreeUpdateRouter(storage, remoteHosts.Relay, r.NewRemoteWorktreeStatus(events)), queue)

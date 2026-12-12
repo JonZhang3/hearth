@@ -42,7 +42,7 @@ func (s *ScriptService) handleRun(ctx context.Context, request c.Request) (any, 
 	}
 	switch request.Method {
 	case "script.run.list", "script.run.stopAll":
-		id, err := c.ParseWorktreeSessionGetInput(request.Params)
+		id, err := c.ParseChatViewGetInput(request.Params)
 		if err != nil {
 			return nil, err
 		}

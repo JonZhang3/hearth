@@ -149,7 +149,7 @@ func (d *desktop) projectSettingsPage(ctx *n.Context, id string, width float32) 
 				})
 				name := strings.TrimSpace(s.name)
 				changed := name != project.Project.Name || s.icon != project.Project.IconPreference
-				save := d.settingButton(ctx, u.ButtonOptions{Label: tr.WorktreeSave(), Disabled: busy || !changed || name == ""}).Clicked()
+				save := d.settingButton(ctx, u.ButtonOptions{Label: tr.ViewSave(), Disabled: busy || !changed || name == ""}).Clicked()
 				if (save || input.Submitted()) && !busy && changed && name != "" {
 					d.saveProjectSettings(project.Project.ID)
 				}

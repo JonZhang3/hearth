@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"modernc.org/sqlite"
 	sqlitelib "modernc.org/sqlite/lib"
@@ -26,6 +27,8 @@ import (
 var sqliteSchemaV1 string
 
 const (
+	// sqliteVersion is the version sqlite_schema_v1.sql creates; sqliteMigrations
+	// upgrade it to sqliteCurrentVersion.
 	sqliteVersion       = 1
 	sqliteApplicationID = 0x48525448 // HRTH
 )
@@ -64,7 +67,7 @@ func sqliteWriteErrorCode(err error) string {
 }
 
 // SQLiteStorage owns a single connection so Runtime transactions stay serialized.
-// Close the SessionSnapshotStore first.
+// Close the ChatViewStore first.
 // This currently implements snapshot persistence, not the entire RuntimeStorage API.
 type SQLiteStorage struct {
 	mu     sync.Mutex
@@ -72,6 +75,10 @@ type SQLiteStorage struct {
 	conn   *sql.Conn
 	closed bool
 	path   string
+	// providers and providerCache keep Provider configuration and probe
+	// results in files beside the database.
+	providers     *ProviderSettingsStore
+	providerCache *providerSnapshotCacheFiles
 }
 
 var _ SessionStorage = (*SQLiteStorage)(nil)
@@ -84,6 +91,7 @@ func OpenSQLiteStorage(path string) (_ *SQLiteStorage, openErr error) {
 		return nil, fmt.Errorf("SQLite path is required")
 	}
 	dsn := path
+	stored := sqliteVersion
 	if path != ":memory:" {
 		absolute, err := filepath.Abs(path)
 		if err != nil {
@@ -106,7 +114,7 @@ func OpenSQLiteStorage(path string) (_ *SQLiteStorage, openErr error) {
 		if !info.Mode().IsRegular() || info.Size() == 0 {
 			return nil, ErrStorageCorrupt
 		}
-		if err := validateExistingSchema(sqliteFileURL(path, "ro")); err != nil {
+		if stored, err = validateExistingSchema(sqliteFileURL(path, "ro")); err != nil {
 			return nil, err
 		}
 		dsn = sqliteFileURL(path, "rw")
@@ -121,6 +129,17 @@ func OpenSQLiteStorage(path string) (_ *SQLiteStorage, openErr error) {
 		err = s.installSchema(sqliteSchemaV1)
 	}
 	if err == nil {
+		err = s.migrateSQLite(ctx, stored)
+	}
+	if err == nil {
+		err = s.refreshChatsTriggers(ctx)
+	}
+	var exportErr error
+	if err == nil {
+		// A failed retry keeps the tables for the next start.
+		exportErr = s.finishProviderSettingsExport(ctx, func() (func(), error) { return func() {}, nil })
+	}
+	if err == nil {
 		_, err = s.conn.ExecContext(ctx, sideReferenceSchema())
 	}
 	if err == nil {
@@ -132,14 +151,42 @@ func OpenSQLiteStorage(path string) (_ *SQLiteStorage, openErr error) {
 			WHERE json_extract(snapshot_json,'$.createdBy')='agent' AND length(json_extract(snapshot_json,'$.branchRequestKey'))>0`)
 	}
 	if err == nil {
-		// Open-tab filtering remains connection-local.
-		_, err = s.conn.ExecContext(ctx, "CREATE TEMP TABLE IF NOT EXISTS chat_navigation_open (thread_id TEXT PRIMARY KEY, worktree_id TEXT NOT NULL); CREATE INDEX IF NOT EXISTS temp.chat_navigation_open_worktree ON chat_navigation_open(worktree_id);")
+		// An agent Terminal session listed just before its view was first
+		// saved ended with the process that listed it.
+		_, err = s.conn.ExecContext(ctx, `DELETE FROM chats WHERE kind = 'terminal' AND NOT EXISTS (SELECT 1 FROM chat_views WHERE chat_views.chat_id = chats.id)`)
 	}
 	if err != nil {
 		_ = s.Close()
 		return nil, err
 	}
+	s.openProviderFiles()
+	if exportErr != nil {
+		s.providers.setExportError(exportErr, func() error {
+			return s.finishProviderSettingsExport(context.Background(), func() (func(), error) {
+				s.mu.Lock()
+				if s.closed {
+					s.mu.Unlock()
+					return nil, errors.New("storage closed")
+				}
+				return s.mu.Unlock, nil
+			})
+		})
+	}
 	return s, nil
+}
+
+// openProviderFiles places config.toml and the probe caches in the database's
+// directory; an in-memory database keeps them in memory too.
+func (s *SQLiteStorage) openProviderFiles() {
+	if s.path == ":memory:" || s.path == "" {
+		s.providers = newProviderSettingsStore("", "")
+		s.providerCache = newProviderSnapshotCacheFiles("")
+		return
+	}
+	home, _ := os.UserHomeDir()
+	root := filepath.Dir(s.path)
+	s.providers = newProviderSettingsStore(filepath.Join(root, "config.toml"), home)
+	s.providerCache = newProviderSnapshotCacheFiles(filepath.Join(root, "caches", "providers"))
 }
 
 func sqliteFileURL(path, mode string) string {
@@ -205,6 +252,9 @@ func createSQLiteDatabase(path, schema string) error {
 	if _, err = s.conn.ExecContext(context.Background(), "PRAGMA journal_mode = DELETE; PRAGMA synchronous = FULL; PRAGMA foreign_keys = ON;"); err == nil {
 		err = s.installSchema(schema)
 	}
+	if err == nil {
+		err = s.migrateSQLite(context.Background(), sqliteVersion)
+	}
 	if err = errors.Join(err, s.Close()); err != nil {
 		return err
 	}
@@ -269,21 +319,22 @@ func (s *SQLiteStorage) transaction(fn func() error) (err error) {
 	return err
 }
 
-// Verify an existing database before changing its journal mode or opening it for writes.
-func validateExistingSchema(dsn string) error {
+// Verify an existing database before changing its journal mode or opening it
+// for writes, and report the version migrateSQLite upgrades it from.
+func validateExistingSchema(dsn string) (int, error) {
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	defer func() { _ = db.Close() }()
 	ctx := context.Background()
-	var applicationID, storedVersion int
-	err = db.QueryRowContext(ctx, "SELECT application_id,user_version FROM pragma_application_id(),pragma_user_version()").Scan(&applicationID, &storedVersion)
+	var applicationID, stored int
+	err = db.QueryRowContext(ctx, "SELECT application_id,user_version FROM pragma_application_id(),pragma_user_version()").Scan(&applicationID, &stored)
 	if err != nil {
-		return err
+		return 0, err
 	}
-	if applicationID != sqliteApplicationID || storedVersion != sqliteVersion {
-		return fmt.Errorf("%w: application %#x, version %d", ErrStorageVersion, applicationID, storedVersion)
+	if applicationID != sqliteApplicationID || stored < sqliteVersion || stored > sqliteCurrentVersion() {
+		return 0, fmt.Errorf("%w: application %#x, version %d", ErrStorageVersion, applicationID, stored)
 	}
 	var evidenceColumns int
 	err = db.QueryRowContext(ctx, `SELECT count(*)
@@ -293,26 +344,30 @@ func validateExistingSchema(dsn string) error {
 			OR (t.name = 'chat_turn_evidence_blobs' AND col.name COLLATE NOCASE IN ('hash','bytes','raw_size'))
 		)`).Scan(&evidenceColumns)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	if evidenceColumns != 8 {
-		return ErrStorageCorrupt
+		return 0, ErrStorageCorrupt
 	}
+	if stored != sqliteVersion {
+		return stored, nil
+	}
+	// Version 1 databases also carry the navigation index's own version.
 	var hasVersion bool
 	if err := db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM pragma_table_info('chat_navigation_schema') WHERE name='version' COLLATE NOCASE)").Scan(&hasVersion); err != nil {
-		return err
+		return 0, err
 	}
 	if !hasVersion {
-		return ErrStorageCorrupt
+		return 0, ErrStorageCorrupt
 	}
 	var navigation int
 	if err = db.QueryRowContext(ctx, "SELECT count(*) FROM chat_navigation_schema WHERE version = 2").Scan(&navigation); err != nil {
-		return err
+		return 0, err
 	}
 	if navigation != 1 {
-		return ErrStorageCorrupt
+		return 0, ErrStorageCorrupt
 	}
-	return nil
+	return stored, nil
 }
 
 func (s *SQLiteStorage) installSchema(schema string) error {
@@ -322,45 +377,44 @@ func (s *SQLiteStorage) installSchema(schema string) error {
 	})
 }
 
-// ListWorktreeViews returns a Worktree's views and its active view ID.
+// ListChatViews returns a Worktree's views and the one it opened last.
 // Invalid snapshots are reported, so corrupted drafts cannot be silently
 // overwritten by an empty view.
-func (s *SQLiteStorage) ListWorktreeViews(id string) ([]*c.WorktreeSession, string, error) {
+func (s *SQLiteStorage) ListChatViews(id string) ([]*c.ChatView, string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	ctx := context.Background()
-	views, err := s.scanWorktreeViewsLocked(ctx, true, "SELECT view_id, snapshot_json FROM worktree_views WHERE worktree_id = ? ORDER BY view_id", id)
+	views, err := s.scanChatViewsLocked(ctx, true, "SELECT view_id, snapshot_json FROM chat_views WHERE worktree_id = ? ORDER BY view_id", id)
 	if err != nil {
 		return nil, "", err
 	}
-	var active string
-	err = s.conn.QueryRowContext(ctx, "SELECT view_id FROM worktree_active_views WHERE worktree_id = ?", id).Scan(&active)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+	active, err := s.openedChatViewLocked(ctx, id)
+	if err != nil {
 		return nil, "", err
 	}
 	return views, active, nil
 }
 
-// ListAllWorktreeViews skips invalid snapshots. ListWorktreeViews reports them.
-func (s *SQLiteStorage) ListAllWorktreeViews() ([]*c.WorktreeSession, error) {
+// ListAllChatViews skips invalid snapshots. ListChatViews reports them.
+func (s *SQLiteStorage) ListAllChatViews() ([]*c.ChatView, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.scanWorktreeViewsLocked(context.Background(), false, "SELECT view_id, snapshot_json FROM worktree_views ORDER BY worktree_id, view_id")
+	return s.scanChatViewsLocked(context.Background(), false, "SELECT view_id, snapshot_json FROM chat_views ORDER BY worktree_id, view_id")
 }
 
-func (s *SQLiteStorage) scanWorktreeViewsLocked(ctx context.Context, strict bool, query string, args ...any) ([]*c.WorktreeSession, error) {
+func (s *SQLiteStorage) scanChatViewsLocked(ctx context.Context, strict bool, query string, args ...any) ([]*c.ChatView, error) {
 	rows, err := s.conn.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
-	result := []*c.WorktreeSession{}
+	result := []*c.ChatView{}
 	for rows.Next() {
 		var id, raw string
 		if err := rows.Scan(&id, &raw); err != nil {
 			return nil, err
 		}
-		session, err := c.ParseWorktreeSession([]byte(raw))
+		session, err := c.ParseChatView([]byte(raw))
 		if err != nil {
 			if strict {
 				return nil, fmt.Errorf("worktree view %s is invalid: %w", id, err)
@@ -396,10 +450,10 @@ func (s *SQLiteStorage) ListWorktreeFiles(id string) ([]*c.FileTab, error) {
 	return result, rows.Err()
 }
 
-// SaveWorktreeViews commits views, removals, active views, shared File Tabs
+// SaveChatViews commits views, removals, active views, shared File Tabs
 // and closed-empty-Chat pruning together. A failure in any part rolls back
 // the entire batch.
-func (s *SQLiteStorage) SaveWorktreeViews(sessions []*c.WorktreeSession, removed []string, active map[string]string, files []worktreeFileWrite) error {
+func (s *SQLiteStorage) SaveChatViews(sessions []*c.ChatView, removed []string, active map[string]string, files []worktreeFileWrite) error {
 	if len(sessions) == 0 && len(removed) == 0 && len(active) == 0 && len(files) == 0 {
 		return nil
 	}
@@ -413,22 +467,23 @@ func (s *SQLiteStorage) SaveWorktreeViews(sessions []*c.WorktreeSession, removed
 			if err != nil {
 				return err
 			}
-			value, err := c.ParseWorktreeSession(raw)
+			value, err := c.ParseChatView(raw)
 			if err != nil {
 				return err
 			}
-			if err = s.writeWorktreeSessionLocked(ctx, value, value.UpdatedAt); err != nil {
+			if err = s.writeChatViewLocked(ctx, value, value.UpdatedAt); err != nil {
 				return err
 			}
 			if !slices.Contains(worktrees, value.WorktreeID) {
 				worktrees = append(worktrees, value.WorktreeID)
 			}
 		}
-		if err := s.deleteWorktreeViewsLocked(ctx, removed); err != nil {
+		if err := s.deleteChatViewsLocked(ctx, removed); err != nil {
 			return err
 		}
+		opened := time.Now().UTC().Format("2006-01-02T15:04:05.000Z")
 		for worktree, view := range active {
-			if err := s.setActiveWorktreeViewLocked(ctx, worktree, view); err != nil {
+			if err := s.openChatViewLocked(ctx, worktree, view, opened); err != nil {
 				return err
 			}
 		}
@@ -446,26 +501,35 @@ func (s *SQLiteStorage) SaveWorktreeViews(sessions []*c.WorktreeSession, removed
 	})
 }
 
-// writeWorktreeSessionLocked upserts one view inside the caller's
+// writeChatViewLocked upserts one view inside the caller's
 // transaction. Runtime-owned changes, such as Chat Tab rebinding that ordinary
 // session updates reject, use it directly; updatedAt is the row timestamp.
 //
 // A File Tab's draft is stored once, with the Worktree's shared File Tabs,
 // so the view keeps the Tab without it.
-func (s *SQLiteStorage) writeWorktreeSessionLocked(ctx context.Context, session *c.WorktreeSession, updatedAt string) error {
+func (s *SQLiteStorage) writeChatViewLocked(ctx context.Context, session *c.ChatView, updatedAt string) error {
 	raw, err := json.Marshal(withoutFileDrafts(session))
 	if err != nil {
 		return err
 	}
-	if _, err = s.conn.ExecContext(ctx, `INSERT INTO worktree_views(view_id,worktree_id,schema_version,snapshot_json,updated_at) VALUES(?,?,?,?,?) ON CONFLICT(view_id) DO UPDATE SET worktree_id=excluded.worktree_id,schema_version=excluded.schema_version,snapshot_json=excluded.snapshot_json,updated_at=excluded.updated_at`, session.ViewID, session.WorktreeID, session.SchemaVersion, string(raw), updatedAt); err != nil {
+	if _, err = s.conn.ExecContext(ctx, `INSERT INTO chat_views(view_id,chat_id,worktree_id,schema_version,snapshot_json,updated_at) VALUES(?1,`+chatSQL(chatOfView, "?1")+`,?2,?3,?4,?5)
+		ON CONFLICT(view_id) DO UPDATE SET chat_id=excluded.chat_id,worktree_id=excluded.worktree_id,schema_version=excluded.schema_version,snapshot_json=excluded.snapshot_json,updated_at=excluded.updated_at`,
+		session.ViewID, session.WorktreeID, session.SchemaVersion, string(raw), updatedAt); err != nil {
 		return err
 	}
-	if _, err = s.conn.ExecContext(ctx, `DELETE FROM worktree_view_threads WHERE view_id=?`, session.ViewID); err != nil {
+	if _, err = s.conn.ExecContext(ctx, `DELETE FROM chat_view_threads WHERE view_id=?`, session.ViewID); err != nil {
 		return err
 	}
 	for _, thread := range presentedThreads(session) {
-		if _, err = s.conn.ExecContext(ctx, `INSERT OR IGNORE INTO worktree_view_threads(view_id,worktree_id,thread_id) VALUES(?,?,?)`, session.ViewID, session.WorktreeID, thread); err != nil {
+		if _, err = s.conn.ExecContext(ctx, `INSERT OR IGNORE INTO chat_view_threads(view_id,thread_id) VALUES(?,?)`, session.ViewID, thread); err != nil {
 			return err
+		}
+	}
+	if own, ok := session.TerminalViewTab(); ok {
+		for _, item := range session.Tabs {
+			if tab, terminal := item.(*c.TerminalTab); terminal && tab.ID == own {
+				return s.saveTerminalChatTitleLocked(ctx, tab)
+			}
 		}
 	}
 	return nil
@@ -487,7 +551,7 @@ func (s *SQLiteStorage) writeWorktreeFileLocked(ctx context.Context, file worktr
 }
 
 // presentedThreads lists the Chats and simulators a view presents.
-func presentedThreads(session *c.WorktreeSession) []string {
+func presentedThreads(session *c.ChatView) []string {
 	var threads []string
 	for _, tab := range session.Tabs {
 		switch tab := tab.(type) {
@@ -502,29 +566,26 @@ func presentedThreads(session *c.WorktreeSession) []string {
 	return threads
 }
 
-// deleteWorktreeViewsLocked removes views inside the caller's transaction,
+// deleteChatViewsLocked removes views inside the caller's transaction,
 // such as an archived Chat's.
-func (s *SQLiteStorage) deleteWorktreeViewsLocked(ctx context.Context, ids []string) error {
+func (s *SQLiteStorage) deleteChatViewsLocked(ctx context.Context, ids []string) error {
 	for _, id := range ids {
-		if _, err := s.conn.ExecContext(ctx, `DELETE FROM worktree_views WHERE view_id=?`, id); err != nil {
+		if _, err := s.conn.ExecContext(ctx, `DELETE FROM chat_views WHERE view_id=?`, id); err != nil {
 			return err
 		}
-		if _, err := s.conn.ExecContext(ctx, `UPDATE worktree_active_views SET view_id=worktree_id WHERE view_id=?`, id); err != nil {
-			return err
+		// An agent Terminal session ends with its own view.
+		if tab, ok := (&c.ChatView{ViewID: id}).TerminalViewTab(); ok {
+			if err := s.deleteTerminalChatLocked(ctx, tab); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
 }
 
-// setActiveWorktreeViewLocked records the view a Worktree presents.
-func (s *SQLiteStorage) setActiveWorktreeViewLocked(ctx context.Context, worktree, view string) error {
-	_, err := s.conn.ExecContext(ctx, `INSERT INTO worktree_active_views(worktree_id,view_id) VALUES(?,?) ON CONFLICT(worktree_id) DO UPDATE SET view_id=excluded.view_id`, worktree, view)
-	return err
-}
-
 func (s *SQLiteStorage) pruneClosedEmptyChatThreads(worktreeID string) error {
 	_, err := s.conn.ExecContext(context.Background(), `DELETE FROM chat_threads
- WHERE worktree_id = ? AND json_extract(snapshot_json, '$.messageCount') = 0
+ WHERE chat_id IN (SELECT id FROM chats WHERE worktree_id = ?) AND json_extract(snapshot_json, '$.messageCount') = 0
  AND COALESCE(json_extract(snapshot_json, '$.createdBy'), 'user') NOT IN ('agent', 'side')
  AND COALESCE(json_extract(snapshot_json, '$.placedElsewhere'), 0) = 0
  AND NOT EXISTS (SELECT 1 FROM chat_threads child WHERE json_extract(child.snapshot_json,'$.parentThreadId')=chat_threads.thread_id AND json_extract(child.snapshot_json,'$.createdBy')='agent')
@@ -535,12 +596,8 @@ func (s *SQLiteStorage) pruneClosedEmptyChatThreads(worktreeID string) error {
  AND json_extract(snapshot_json, '$.activeTurnId') IS NULL
  AND NOT EXISTS (SELECT 1 FROM chat_messages WHERE chat_messages.thread_id = chat_threads.thread_id)
  AND NOT EXISTS (SELECT 1 FROM chat_provider_agents WHERE chat_provider_agents.parent_thread_id = chat_threads.thread_id)
- AND NOT EXISTS (
-   SELECT 1 FROM worktree_view_threads
-   WHERE worktree_view_threads.worktree_id = chat_threads.worktree_id
-   AND worktree_view_threads.thread_id = chat_threads.thread_id
- )
- AND NOT EXISTS (SELECT 1 FROM chat_landing WHERE chat_landing.thread_id = chat_threads.thread_id)`, worktreeID)
+ AND NOT EXISTS (SELECT 1 FROM chat_view_threads WHERE chat_view_threads.thread_id = chat_threads.thread_id)
+ AND NOT EXISTS (SELECT 1 FROM chat_draft WHERE chat_draft.thread_id = chat_threads.thread_id)`, worktreeID)
 	return err
 }
 

@@ -36,7 +36,7 @@ func (d *desktop) closeMissingWorktreeResources() {
 	if d.data == nil {
 		return
 	}
-	sessions := map[string]*c.WorktreeSession{}
+	sessions := map[string]*c.ChatView{}
 	for id, publication := range d.worktreePublications {
 		if publication.session != nil {
 			sessions[id] = publication.session
@@ -46,11 +46,11 @@ func (d *desktop) closeMissingWorktreeResources() {
 		sessions[session.WorktreeID] = session
 	}
 	for _, session := range sessions {
-		d.closeMissingWorktreeSession(session)
+		d.closeMissingWorktreeViews(session)
 	}
 }
 
-func (d *desktop) closeMissingWorktreeSession(session *c.WorktreeSession) {
+func (d *desktop) closeMissingWorktreeViews(session *c.ChatView) {
 	worktree := session.WorktreeID
 	if d.terminalShutdownStarted || d.terminalShutdownDone || d.worktreeBusy(worktree) || !d.worktreeDirectoryMissing(worktree) {
 		return
@@ -74,7 +74,7 @@ func (d *desktop) closeMissingWorktreeSession(session *c.WorktreeSession) {
 		if !ok || c.IsScriptRunTab(tab.ID) {
 			continue
 		}
-		key := worktreeTabTarget{worktree, tab.ID}
+		key := viewTabTarget{worktree, tab.ID}
 		if d.retiredTerminalTabs[key] || d.terminatingTerminals[key] || d.closingTerminals[key] {
 			continue
 		}
@@ -85,20 +85,20 @@ func (d *desktop) closeMissingWorktreeSession(session *c.WorktreeSession) {
 		return
 	}
 	if d.terminatingTerminals == nil {
-		d.terminatingTerminals = make(map[worktreeTabTarget]bool)
+		d.terminatingTerminals = make(map[viewTabTarget]bool)
 	}
 	for _, target := range targets {
-		d.terminatingTerminals[worktreeTabTarget{worktree, target.TabID}] = true
+		d.terminatingTerminals[viewTabTarget{worktree, target.TabID}] = true
 	}
 	var results []c.TerminalTermination
-	d.enqueueWorktreeOperation(worktree, func(ctx context.Context) (*c.WorktreeSession, error) {
+	d.enqueueWorktreeOperation(worktree, func(ctx context.Context) (*c.ChatView, error) {
 		requestCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
 		defer cancel()
 		return nil, d.client.Request(requestCtx, "terminal.terminate", c.TerminalRequest{Targets: targets}, &results)
 	}, func(err error) {
 		var retired, failed []string
 		for _, target := range targets {
-			delete(d.terminatingTerminals, worktreeTabTarget{worktree, target.TabID})
+			delete(d.terminatingTerminals, viewTabTarget{worktree, target.TabID})
 			i := slices.IndexFunc(results, func(result c.TerminalTermination) bool { return result.TabID == target.TabID })
 			if err != nil || i < 0 || results[i].Error != "" {
 				failed = append(failed, terminalTerminationName(target))
@@ -123,15 +123,15 @@ func (d *desktop) closeMissingWorktreeSession(session *c.WorktreeSession) {
 
 // Terminals retire first, so closing the last tool can also hide a sidebar
 // that no longer holds anything.
-func (d *desktop) closeMissingCheckoutTools(session *c.WorktreeSession) {
+func (d *desktop) closeMissingCheckoutTools(session *c.ChatView) {
 	if !slices.ContainsFunc(checkoutTools, func(tool string) bool { return containsTool(session.Sidebar.OpenTools, tool) }) {
 		return
 	}
-	d.changeWorktreeSession(session.WorktreeID, func(current *c.WorktreeSession) (*c.WorktreeSession, error) {
+	d.changeChatView(session.WorktreeID, func(current *c.ChatView) (*c.ChatView, error) {
 		var err error
 		for _, tool := range checkoutTools {
 			if err == nil && containsTool(current.Sidebar.OpenTools, tool) {
-				current, err = core.CloseWorktreeSidebarTool(current, tool)
+				current, err = core.CloseViewSidebarTool(current, tool)
 			}
 		}
 		return current, err

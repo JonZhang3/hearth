@@ -134,6 +134,7 @@ func projectChatTurnRows(snapshot *c.ChatThreadSnapshot, entries []chatTimelineE
 							next.BrowserTool = previous.BrowserTool
 						}
 						unique[index].activity = &next
+						unique[index].outputSource = entry.activity.ID
 					} else if previous.Phase == nil && next.Phase != nil ||
 						previous.GroupSummary == nil && next.GroupSummary != nil ||
 						previous.BrowserTool == "" && next.BrowserTool != "" {
@@ -842,7 +843,7 @@ func (d *desktop) renderChatTurnRow(ctx *n.Context, view *chatView, row chatTurn
 			root := n.Column(ctx).Key(entry.activity.ID).FillWidth()
 			root.Children(func() {
 				if entry.tool() {
-					d.chatToolRows(ctx, view, *entry.activity, row.toolLive, false, false)
+					d.chatToolRows(ctx, view, *entry.activity, entry.outputSource, row.toolLive, false, false)
 				} else {
 					if entry.activity.Kind == "plan" && len(chatTaskItems(*entry.activity)) > 0 {
 						d.chatTaskList(ctx, view, *entry.activity, false)

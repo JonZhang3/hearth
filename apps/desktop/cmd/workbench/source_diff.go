@@ -934,10 +934,10 @@ func (d *desktop) writeSourceDiff(v *sourceDiffView) {
 	})
 }
 
-func (d *desktop) releaseClosedDiffs(before, after *c.WorktreeSession) {
+func (d *desktop) releaseClosedDiffs(before, after *c.ChatView) {
 	for _, tab := range before.Tabs {
 		diff, ok := tab.(*c.GitDiffTab)
-		if ok && !slices.ContainsFunc(after.Tabs, func(tab c.WorktreeTab) bool {
+		if ok && !slices.ContainsFunc(after.Tabs, func(tab c.ViewTab) bool {
 			return tab.TabIdentity().ID == diff.ID
 		}) {
 			d.removeSourceDiff(diff.ID)

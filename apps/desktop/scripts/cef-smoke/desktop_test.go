@@ -133,15 +133,15 @@ func seedBrowserSession(t *testing.T, dir string, args []string, url string) {
 		t.Fatal("the test project has no active worktree")
 	}
 	tab := &c.BrowserTab{
-		WorktreeTabBase: c.WorktreeTabBase{ID: uuid.NewString(), Kind: "browser", Title: "CEF verification", Status: "ready", CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)},
-		WorktreeID:      model.Session.WorktreeID, URL: url, ProfileID: "default",
+		ViewTabBase: c.ViewTabBase{ID: uuid.NewString(), Kind: "browser", Title: "CEF verification", Status: "ready", CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)},
+		WorktreeID:  model.Session.WorktreeID, URL: url, ProfileID: "default",
 		Viewport: c.BrowserViewport{Mode: c.BrowserViewportModeDevice, Width: 768, Height: 1024, PresetID: "ipad-mini", ScalePercent: 200}, Zoom: 1, ColorScheme: "system",
 	}
-	session, err := core.InsertWorktreeSidebarTab(model.Session, tab)
+	session, err := core.InsertViewSidebarTab(model.Session, tab)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := rt.UpdateWorktreeSession(ctx, session); err != nil {
+	if _, err := rt.UpdateChatView(ctx, session); err != nil {
 		t.Fatal(err)
 	}
 }

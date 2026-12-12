@@ -21,6 +21,10 @@ import (
 	"github.com/google/uuid"
 )
 
+// terminalKey names a Terminal pane. Its Tab and pane IDs identify it;
+// worktree is where it runs, which its Tab records wherever a view shows it
+// (terminalKeyLocked), except a command's output Terminal, whose Tab ID
+// repeats in each Worktree of a Project.
 type terminalKey struct{ worktree, tab, pane string }
 
 type terminalPane struct {
@@ -72,7 +76,7 @@ type TerminalService struct {
 	chats        *ChatService
 	mu           sync.Mutex
 	storage      *SQLiteStorage
-	sessions     *SessionSnapshotStore
+	sessions     *ChatViewStore
 	retired      *RetiredTerminalTabs
 	hooks        *AgentHooks
 	mcp          *McpSettings
@@ -94,7 +98,7 @@ type TerminalService struct {
 // AttachChats shares the Runtime OpenCode service for terminal title reads.
 func (s *TerminalService) AttachChats(chats *ChatService) { s.chats = chats }
 
-func NewTerminalService(storage *SQLiteStorage, sessions *SessionSnapshotStore, retired *RetiredTerminalTabs) *TerminalService {
+func NewTerminalService(storage *SQLiteStorage, sessions *ChatViewStore, retired *RetiredTerminalTabs) *TerminalService {
 	s := &TerminalService{storage: storage, sessions: sessions, retired: retired, panes: make(map[terminalKey]*terminalPane), commands: make(map[scriptRunKey]*terminalPane)}
 	if sessions != nil {
 		sessions.OnTerminalsReleased(func(tabs []releasedTerminal) { go s.endReleasedTerminals(tabs) })
@@ -153,6 +157,12 @@ func (s *TerminalService) handle(ctx context.Context, request c.Request, in c.Te
 		return nil, errors.New("local terminal cannot target another host")
 	}
 	key := terminalKey{in.WorktreeID, in.TabID, in.PaneID}
+	if !relayShell {
+		var err error
+		if key, err = s.resolveTerminalKey(in.WorktreeID, in.TabID, in.PaneID); err != nil {
+			return nil, err
+		}
+	}
 	if request.Method == "terminal.link.check" {
 		s.mu.Lock()
 		pane := s.paneLocked(key)
@@ -191,11 +201,11 @@ func (s *TerminalService) handle(ctx context.Context, request c.Request, in c.Te
 	case "terminal.attach":
 		return nil, s.attach(ctx, key, in.StreamID, in.Colors, relayShell)
 	case "terminal.close":
-		if err := AssertLocalWorktree(s.storage, in.WorktreeID); err != nil {
+		if err := AssertLocalWorktree(s.storage, key.worktree); err != nil {
 			return nil, err
 		}
 		if !relayShell {
-			if _, err := s.savedTab(key); err != nil && !s.retired.Contains(key.worktree, key.tab) {
+			if _, err := s.savedTab(key); err != nil && !s.retired.Contains(key.tab) {
 				return nil, err
 			}
 		}
@@ -221,13 +231,13 @@ func (s *TerminalService) handle(ctx context.Context, request c.Request, in c.Te
 				return nil, err
 			}
 			s.closeTabPanes(key)
-			s.retired.Record(key.worktree, key.tab)
+			s.retired.Record(key.tab)
 			return result, nil
 		}
 		return result, s.retireLocalTerminal(key)
 	}
 	pane := s.paneLocked(key)
-	if pane == nil && s.retired.Contains(key.worktree, key.tab) {
+	if pane == nil && s.retired.Contains(key.tab) {
 		return nil, sshPromptError("TERMINAL_RETIRED", "The Terminal was closed.")
 	}
 	if pane == nil || pane.stream != in.StreamID || pane.mirror == nil {
@@ -306,7 +316,7 @@ func (s *TerminalService) attach(ctx context.Context, key terminalKey, stream st
 	if s.stopping[terminalKey{worktree: key.worktree, tab: key.tab}] != nil {
 		return errors.New("terminal process has not stopped")
 	}
-	if key.pane == "" || stream == "" || s.retired.Contains(key.worktree, key.tab) {
+	if key.pane == "" || stream == "" || s.retired.Contains(key.tab) {
 		return errors.New("terminal pane is unavailable")
 	}
 	if err := AssertLocalWorktree(s.storage, key.worktree); err != nil {
@@ -661,17 +671,81 @@ func terminalTheme(colors *c.TerminalColors) *terminal.Theme {
 	return theme
 }
 
+// savedTab is a Terminal's Tab, from whichever view shows it.
 func (s *TerminalService) savedTab(key terminalKey) (*c.TerminalTab, error) {
-	session, err := s.sessions.GetWorktree(key.worktree)
+	tab, _, err := s.sessions.TerminalTab(key.tab)
 	if err != nil {
 		return nil, err
 	}
-	for _, item := range session.Tabs {
-		if tab, ok := item.(*c.TerminalTab); ok && tab.ID == key.tab {
-			return tab, nil
+	if tab == nil {
+		return nil, errors.New("terminal tab is unavailable")
+	}
+	return tab, nil
+}
+
+// terminalKeyLocked names a Terminal pane by its Tab and pane. The Worktree it
+// runs in comes from its Tab, or from its running panes once no view holds
+// the Tab; given stands in only for a command's output Terminal and a
+// Terminal Runtime has no record of.
+func (s *TerminalService) terminalKeyLocked(given, tab, pane string) (terminalKey, error) {
+	if c.IsScriptRunTab(tab) || s.sessions == nil {
+		return terminalKey{given, tab, pane}, nil
+	}
+	found, runs, err := s.sessions.TerminalTab(tab)
+	if err != nil {
+		return terminalKey{}, err
+	}
+	if found != nil {
+		return terminalKey{runs, tab, pane}, nil
+	}
+	if key, ok := s.liveTerminalKeyLocked(tab, pane); ok {
+		return key, nil
+	}
+	return terminalKey{given, tab, pane}, nil
+}
+
+// resolveTerminalKey finds where a request's Terminal Tab runs. A Tab with a
+// live process keeps running where it started, so frames and input need no
+// view lookup; the views are read without holding the service lock.
+func (s *TerminalService) resolveTerminalKey(given, tab, pane string) (terminalKey, error) {
+	if c.IsScriptRunTab(tab) || s.sessions == nil {
+		return terminalKey{given, tab, pane}, nil
+	}
+	s.mu.Lock()
+	key, ok := s.liveTerminalKeyLocked(tab, pane)
+	s.mu.Unlock()
+	if ok {
+		return key, nil
+	}
+	found, runs, err := s.sessions.TerminalTab(tab)
+	if err != nil {
+		return terminalKey{}, err
+	}
+	if found != nil {
+		return terminalKey{runs, tab, pane}, nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if key, ok := s.liveTerminalKeyLocked(tab, pane); ok {
+		return key, nil
+	}
+	return terminalKey{given, tab, pane}, nil
+}
+
+// liveTerminalKeyLocked finds the Worktree a Tab's running or stopping
+// process was started in.
+func (s *TerminalService) liveTerminalKeyLocked(tab, pane string) (terminalKey, bool) {
+	for owner := range s.panes {
+		if owner.tab == tab {
+			return terminalKey{owner.worktree, tab, pane}, true
 		}
 	}
-	return nil, errors.New("terminal tab is unavailable")
+	for owner := range s.stopping {
+		if owner.tab == tab {
+			return terminalKey{owner.worktree, tab, pane}, true
+		}
+	}
+	return terminalKey{}, false
 }
 
 func (p *terminalPane) inspectClose(ctx context.Context) (c.TerminalCloseProcess, bool) {

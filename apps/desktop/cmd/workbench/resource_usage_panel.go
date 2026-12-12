@@ -139,7 +139,7 @@ func resourceSourceLabel(tr i18n.Translator, source c.ResourceUsageGroup) string
 	case "main":
 		return tr.ResourcesKindsMain()
 	case "browser":
-		return tr.WorktreeBrowser()
+		return tr.ViewBrowser()
 	case "chat":
 		return tr.ResourcesKindsChat()
 	case "agent":

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"path/filepath"
 	"runtime"
 
 	"github.com/JonZhang3/hearth/apps/desktop/internal/app"
@@ -23,8 +22,7 @@ type desktopPower struct {
 	observeActivity func(n.InputEvent)
 }
 
-func (d *desktop) mountPower(root string) {
-	path := filepath.Join(root, "power-preferences.json")
+func (d *desktop) mountPower() {
 	platformName := "other"
 	switch runtime.GOOS {
 	case "darwin", "linux":
@@ -45,7 +43,26 @@ func (d *desktop) mountPower(root string) {
 		})
 	}
 	lid := platform.NewLidInhibitor(func() { service.LidChanged() })
-	service = app.NewPowerService(app.ReadPowerPreferences(path), platformName, platform.NewSleepAssertion(), lid, func(p c.PowerPreferences) error { return app.WritePowerPreferences(path, p) }, changed)
+	// The service saves from its own goroutine. Preferences belong to the UI
+	// thread; the file is written here, off it. A rejected change is undone so
+	// a later write cannot save it.
+	persist := func(p c.PowerPreferences) error {
+		var previous c.PowerPreferences
+		mygo.RunOnMain(func() {
+			previous = d.preferences.Current.Power
+			d.preferences.Update(func(prefs *app.Preferences) { prefs.Power = p })
+		})
+		err := d.preferences.Flush()
+		if err != nil {
+			mygo.RunOnMain(func() {
+				if d.preferences.Current.Power == p {
+					d.preferences.Update(func(prefs *app.Preferences) { prefs.Power = previous })
+				}
+			})
+		}
+		return err
+	}
+	service = app.NewPowerService(d.preferences.Current.Power, platformName, platform.NewSleepAssertion(), lid, persist, changed)
 	d.power.service = service
 	d.power.status = service.Status()
 	refresh, stop := d.client.ObservePowerAgents(service.SetWorkingCount)

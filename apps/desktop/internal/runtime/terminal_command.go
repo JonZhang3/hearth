@@ -205,11 +205,12 @@ func (s *TerminalService) inspectChatTerminals(ctx context.Context, worktree, th
 		if tab.CustomTitle != nil && *tab.CustomTitle != "" {
 			title = *tab.CustomTitle
 		}
-		item := c.TerminalBusyTab{TerminalTarget: c.TerminalTarget{WorktreeID: worktree, TabID: tab.ID, Title: title}}
+		runs := tab.RunsIn(worktree)
+		item := c.TerminalBusyTab{TerminalTarget: c.TerminalTarget{WorktreeID: runs, TabID: tab.ID, Title: title}}
 		s.mu.Lock()
 		var panes []*terminalPane
 		for key, pane := range s.panes {
-			if key.worktree == worktree && key.tab == tab.ID {
+			if key.worktree == runs && key.tab == tab.ID {
 				panes = append(panes, pane)
 			}
 		}

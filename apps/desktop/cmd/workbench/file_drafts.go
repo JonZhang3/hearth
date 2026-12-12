@@ -32,7 +32,7 @@ func (d *desktop) persistFileDraft(tab *c.FileTab, v *fileView, immediate ...boo
 	v.draft = c.FileDraftUpdateInput{WorktreeID: tab.WorktreeID, TabID: tab.ID, OwnerID: v.draftOwner, Revision: int64(v.draftRevision), DirtyDraftContent: tab.DirtyDraftContent, DiskBaseline: tab.DiskBaseline}
 	v.draftFailure = ""
 	if len(immediate) > 0 && immediate[0] {
-		d.flushWorktreeFileDrafts(tab.WorktreeID)
+		d.flushFileDrafts(tab.WorktreeID)
 		return
 	}
 	if d.explorer.draftTimers == nil {
@@ -44,7 +44,7 @@ func (d *desktop) persistFileDraft(tab *c.FileTab, v *fileView, immediate ...boo
 	timer = time.AfterFunc(400*time.Millisecond, func() {
 		mygo.RunOnMain(func() {
 			if d.explorer.draftTimers[worktree] == timer {
-				d.flushWorktreeFileDrafts(worktree)
+				d.flushFileDrafts(worktree)
 			}
 		})
 	})
@@ -56,7 +56,7 @@ func (d *desktop) stopFileDraftTimer(worktree string) {
 		delete(d.explorer.draftTimers, worktree)
 	}
 }
-func (d *desktop) flushWorktreeFileDrafts(worktree string) {
+func (d *desktop) flushFileDrafts(worktree string) {
 	d.stopFileDraftTimer(worktree)
 	for _, v := range d.explorer.files {
 		if v.draft.WorktreeID == worktree {
@@ -65,7 +65,7 @@ func (d *desktop) flushWorktreeFileDrafts(worktree string) {
 	}
 }
 func (d *desktop) writeFileDraft(v *fileView) {
-	if d.fileClose.pending && d.fileClose.application || d.queuedFileCloses[worktreeTabTarget{v.draft.WorktreeID, v.draft.TabID}] || v.persisting || v.draft.Revision == 0 || v.savedDraftRevision >= v.draftRevision {
+	if d.fileClose.pending && d.fileClose.application || d.queuedFileCloses[viewTabTarget{v.draft.WorktreeID, v.draft.TabID}] || v.persisting || v.draft.Revision == 0 || v.savedDraftRevision >= v.draftRevision {
 		return
 	}
 	input := v.draft
@@ -122,7 +122,7 @@ func (d *desktop) flushFilesBeforeClose() bool {
 		}
 	}
 	for id := range worktrees {
-		d.flushWorktreeFileDrafts(id)
+		d.flushFileDrafts(id)
 	}
 	return true
 }
@@ -131,7 +131,7 @@ func (d *desktop) flushFilesBeforeClose() bool {
 // undo owners throughout a close animation or failed close request.
 // releaseClosedFileViews frees the editors of files the view closed, except
 // those another Chat's view still shows: they keep their editor and draft.
-func (d *desktop) releaseClosedFileViews(previous, next *c.WorktreeSession, shared []string) {
+func (d *desktop) releaseClosedFileViews(previous, next *c.ChatView, shared []string) {
 	if previous == nil || next == nil || previous.WorktreeID != next.WorktreeID {
 		return
 	}

@@ -147,14 +147,14 @@ func (d *desktop) explorerWorktree(id string) (string, bool) {
 func (d *desktop) setMarkdownMode(tab *c.FileTab, v *fileView, mode string) {
 	id := tab.ID
 	v.markdown.editingMode = true
-	d.reconcileWorktreeSession(tab.WorktreeID, func(latest *c.WorktreeSession) *c.WorktreeSession {
+	d.reconcileChatView(tab.WorktreeID, func(latest *c.ChatView) *c.ChatView {
 		if latest == nil {
 			return nil
 		}
 		for i, item := range latest.Tabs {
 			if file, ok := item.(*c.FileTab); ok && file.ID == id && hasFilePreview(file.RelativePath) {
 				next := *latest
-				next.Tabs = append([]c.WorktreeTab(nil), latest.Tabs...)
+				next.Tabs = append([]c.ViewTab(nil), latest.Tabs...)
 				copy := *file
 				copy.ViewMode = mode
 				next.Tabs[i] = &copy

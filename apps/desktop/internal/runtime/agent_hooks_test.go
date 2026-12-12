@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	c "github.com/JonZhang3/hearth/internal/contracts"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -427,6 +428,88 @@ func TestHookReplayRetainsOwnerWithoutAuthorizingInput(t *testing.T) {
 	h.replay(token)
 	if kind, _, _ := h.status(token); kind != "" {
 		t.Fatal("disabled activity returned after reenable")
+	}
+}
+
+// An agent Terminal session is listed by when the user last prompted it. A
+// prompt replayed after its pane reattaches happened before, and must not
+// move it above Chats used since; a prompt as it happens moves it to the top,
+// even one in the same second as another Chat's.
+func TestTerminalChatMovesOnlyWhenItsAgentIsPrompted(t *testing.T) {
+	t.Parallel()
+	storage, _ := sqliteFixture(t)
+	seedSQLiteWorktrees(t, storage, "worktree")
+	for _, tab := range []struct{ id, created string }{{"older", "2026-01-01T00:00:00Z"}, {"newer", "2026-01-02T00:00:00Z"}} {
+		if err := storage.CreateTerminalChat("worktree", &c.TerminalTab{ViewTabBase: c.ViewTabBase{ID: tab.id, Kind: "terminal", CreatedAt: tab.created}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	order := func() []string {
+		t.Helper()
+		rows, err := storage.listChatHistory(t.Context(), c.ChatListRead{ProjectID: "project"}, 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var ids []string
+		for _, row := range rows {
+			ids = append(ids, row.id)
+		}
+		return ids
+	}
+	h, err := NewAgentHooks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(h.Close)
+	recorded := make(chan error, 4)
+	h.OnTerminalChatEvent(func(tab string, event TerminalChatEvent, at time.Time) {
+		_, err := storage.RecordTerminalChatEvent(tab, event, at)
+		recorded <- err
+	})
+	if err = h.SetEnabled(t.Context(), true); err != nil {
+		t.Fatal(err)
+	}
+	account := "account"
+	token, _, err := h.registerPane("claude", terminalKey{"worktree", "older", "pane"}, "instance", &account)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prompt := `{"hook_event_name":"UserPromptSubmit","session_id":"session"}`
+	if err = os.WriteFile(filepath.Join(h.bindings[token].spool, "claude-1"), []byte(prompt), 0600); err != nil {
+		t.Fatal(err)
+	}
+	h.replay(token)
+	if got := order(); !slices.Equal(got, []string{"newer", "older"}) {
+		t.Fatalf("a replayed prompt reordered the Project: %v", got)
+	}
+	var data map[string]any
+	if err = json.Unmarshal([]byte(prompt), &data); err != nil {
+		t.Fatal(err)
+	}
+	h.mu.Lock()
+	h.consumeLocked(h.bindings[token], "claude", data, false)
+	h.mu.Unlock()
+	if err = <-recorded; err != nil {
+		t.Fatal(err)
+	}
+	if got := order(); !slices.Equal(got, []string{"older", "newer"}) {
+		t.Fatalf("a prompt did not move its Terminal session to the top: %v", got)
+	}
+	// Prompts within one second still list the latest first.
+	for _, prompt := range []struct{ tab, at string }{{"newer", "2030-01-01T00:00:05Z"}, {"older", "2030-01-01T00:00:05.1Z"}, {"newer", "2030-01-01T00:00:05.12Z"}} {
+		at, _ := time.Parse(time.RFC3339Nano, prompt.at)
+		if _, err := storage.RecordTerminalChatEvent(prompt.tab, TerminalChatPrompt, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := order(); !slices.Equal(got, []string{"newer", "older"}) {
+		t.Fatalf("prompts within one second listed out of order: %v", got)
+	}
+	// A prompt replayed with its own time, finer than the stored millisecond,
+	// is no new prompt: nothing moves or is published.
+	replayed, _ := time.Parse(time.RFC3339Nano, "2030-01-01T00:00:05.1209Z")
+	if project, err := storage.RecordTerminalChatEvent("newer", TerminalChatPrompt, replayed); err != nil || project != "" {
+		t.Fatal("a replayed prompt was recorded as new", project, err)
 	}
 }
 

@@ -8,7 +8,7 @@ import (
 	n "github.com/egoist/mygo/ui"
 )
 
-func (d *desktop) sidebarVisibleActivity(item c.WorktreeAgentSummary) string {
+func (d *desktop) sidebarVisibleActivity(item c.ChatSummary) string {
 	if item.Activity == "done" && (item.CompletionID == nil || d.sidebarChats.receipts[item.Key()] == *item.CompletionID) {
 		return "idle"
 	}

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"slices"
 	"strings"
 
 	c "github.com/JonZhang3/hearth/internal/contracts"
@@ -38,22 +39,23 @@ func liveTerminalProviderInstance(tab *c.TerminalTab, view *desktopTerminal) *st
 	return terminalProviderInstance(tab)
 }
 
-// Project only retained Terminal views. A saved tab alone does not represent
-// a running session in another Worktree. An agent session stays listed after
-// its agent or shell exits, so its view keeps a way back and a way to close.
-// This only reads state, so navigation can use it without a build.
-func (d *desktop) sidebarTerminalRows(worktree string) []c.WorktreeAgentSummary {
-	var rows []c.WorktreeAgentSummary
+// overlaySidebarTerminals shows the live state of the agent Terminal
+// sessions a Project lists: whether its agent still runs, and its current
+// title. A session this desktop started is listed before its history reload,
+// and while its Project is collapsed.
+func (d *desktop) overlaySidebarTerminals(owned map[string]bool, items map[string]c.ChatSummary) {
 	for _, view := range d.terminals {
 		tab := view.tab
-		if view.worktreeID != worktree || tab == nil || view.failure != nil {
+		if !owned[view.worktreeID] || tab == nil || view.failure != nil {
+			continue
+		}
+		key := c.TerminalChatKey(tab.ID)
+		row, listed := items[key]
+		if !listed && !view.ownView {
 			continue
 		}
 		kind := d.terminalProviderKind(tab, view)
 		instance := liveTerminalProviderInstance(tab, view)
-		if !view.agentSession && kind == "" && instance == nil {
-			continue
-		}
 		activity := view.agentActivity
 		if view.exited {
 			// A finished session no longer runs its Provider.
@@ -63,17 +65,27 @@ func (d *desktop) sidebarTerminalRows(worktree string) []c.WorktreeAgentSummary 
 		} else if activity == "" || activity == "unknown" {
 			activity = "idle"
 		}
-		row := c.WorktreeAgentSummary{
-			Kind: "terminal", WorktreeID: worktree, TabID: &tab.ID, PaneID: tab.ActivePaneID,
-			Title: d.terminalDisplayTitle(tab), ProviderInstanceID: instance, Activity: activity,
-			CreatedAt: tab.CreatedAt, UpdatedAt: tab.CreatedAt, SortAt: tab.CreatedAt,
+		if !listed {
+			row = c.ChatSummary{Kind: "terminal", ChatID: tab.ID, WorktreeID: view.worktreeID, TabID: &tab.ID,
+				CreatedAt: tab.CreatedAt, UpdatedAt: tab.CreatedAt, SortAt: c.ChatSortAt(tab.CreatedAt)}
 		}
+		row.PaneID, row.Title, row.ProviderInstanceID, row.Activity = tab.ActivePaneID, d.terminalDisplayTitle(tab), instance, activity
+		row.ProviderKind = nil
 		if kind != "" {
 			row.ProviderKind = &kind
 		}
-		rows = append(rows, row)
+		items[key] = row
 	}
-	return rows
+}
+
+// forgetSidebarTerminalChat stops listing an agent Terminal session whose
+// Tab closed: it ended with its Terminal.
+func (d *desktop) forgetSidebarTerminalChat(worktree, tab string) {
+	key := c.TerminalChatKey(tab)
+	for _, history := range d.sidebarChats.projects {
+		history.items = slices.DeleteFunc(history.items, func(item c.ChatSummary) bool { return item.Key() == key })
+	}
+	d.invalidateSidebarHistory(worktree)
 }
 
 func (d *desktop) activateSidebarTerminal(id string) {
@@ -83,13 +95,13 @@ func (d *desktop) activateSidebarTerminal(id string) {
 	d.activateChatTab(id)
 }
 
-func (d *desktop) renameSidebarTerminal(item c.WorktreeAgentSummary, title string) {
+func (d *desktop) renameSidebarTerminal(item c.ChatSummary, title string) {
 	title = strings.TrimSpace(title)
 	if item.TabID == nil || title == "" {
 		return
 	}
 	id := *item.TabID
-	d.reconcileWorktreeSession(item.WorktreeID, func(session *c.WorktreeSession) *c.WorktreeSession {
+	d.reconcileChatView(item.WorktreeID, func(session *c.ChatView) *c.ChatView {
 		for i, resource := range session.Tabs {
 			tab, ok := resource.(*c.TerminalTab)
 			if !ok || tab.ID != id {
@@ -97,15 +109,15 @@ func (d *desktop) renameSidebarTerminal(item c.WorktreeAgentSummary, title strin
 			}
 			next, updated := *session, *tab
 			updated.CustomTitle = &title
-			next.Tabs = append([]c.WorktreeTab(nil), session.Tabs...)
+			next.Tabs = append([]c.ViewTab(nil), session.Tabs...)
 			next.Tabs[i] = &updated
 			return &next
 		}
 		return session
-	}, nil)
+	}, func() { d.invalidateSidebarHistory(item.WorktreeID) })
 }
 
-func (d *desktop) updateTerminalTabMetadata(session *c.WorktreeSession) {
+func (d *desktop) updateTerminalTabMetadata(session *c.ChatView) {
 	for _, resource := range session.Tabs {
 		tab, ok := resource.(*c.TerminalTab)
 		if !ok {

@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	c "github.com/JonZhang3/hearth/internal/contracts"
-	"time"
 )
 
 // StoredProviderAccount retains the Runtime-owned path separately from the UI
@@ -80,35 +79,44 @@ func (s *SQLiteStorage) SaveProviderAccount(account StoredProviderAccount) (*Sto
 	}
 	return &StoredProviderAccount{Summary: *summary, AuthPath: account.AuthPath}, nil
 }
+
+// GetProviderAccountSelection returns the instance's selected managed account;
+// nil means the Provider's own sign-in.
 func (s *SQLiteStorage) GetProviderAccountSelection(instanceID string) (*string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	var id sql.NullString
-	err := s.conn.QueryRowContext(context.Background(), `SELECT account_id FROM provider_account_selections WHERE provider_instance_id=?`, instanceID).Scan(&id)
+	var id string
+	err := s.conn.QueryRowContext(context.Background(), `SELECT account_id FROM provider_accounts WHERE provider_instance_id=? AND selected=1`, instanceID).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	if !id.Valid || id.String == "" {
-		return nil, nil
-	}
-	value, err := c.ParseProviderAccountID(id.String)
-	if err != nil {
-		return nil, nil
-	}
-	return &value, nil
+	return &id, nil
 }
+
+// SaveProviderAccountSelection selects one of the instance's accounts, or none
+// to use the Provider's own sign-in. The old selection is cleared first: the
+// index allows one selected account per instance at every step.
 func (s *SQLiteStorage) SaveProviderAccountSelection(instanceID string, accountID *string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	_, err := s.conn.ExecContext(context.Background(), `INSERT INTO provider_account_selections(provider_instance_id,account_id,updated_at) VALUES(?,?,?) ON CONFLICT(provider_instance_id) DO UPDATE SET account_id=excluded.account_id,updated_at=excluded.updated_at`, instanceID, accountID, time.Now().UTC().Format("2006-01-02T15:04:05.000Z"))
-	return err
+	return s.transaction(func() error {
+		ctx := context.Background()
+		if _, err := s.conn.ExecContext(ctx, `UPDATE provider_accounts SET selected=0 WHERE provider_instance_id=? AND selected=1`, instanceID); err != nil {
+			return err
+		}
+		if accountID == nil {
+			return nil
+		}
+		_, err := s.conn.ExecContext(ctx, `UPDATE provider_accounts SET selected=1 WHERE account_id=? AND provider_instance_id=?`, *accountID, instanceID)
+		return err
+	})
 }
 
-// DeleteProviderAccount clears reset attempts first. ProviderAccountService owns
-// credential removal and selection reconciliation.
+// DeleteProviderAccount clears reset attempts first; a selected account takes
+// its selection with it. ProviderAccountService owns credential removal.
 func (s *SQLiteStorage) DeleteProviderAccount(accountID string) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -116,9 +124,6 @@ func (s *SQLiteStorage) DeleteProviderAccount(accountID string) (bool, error) {
 	err := s.transaction(func() error {
 		ctx := context.Background()
 		if _, err := s.conn.ExecContext(ctx, `DELETE FROM provider_codex_reset_attempts WHERE provider_account_id=?`, accountID); err != nil {
-			return err
-		}
-		if _, err := s.conn.ExecContext(ctx, `UPDATE provider_account_selections SET account_id=NULL, updated_at=? WHERE account_id=?`, time.Now().UTC().Format(time.RFC3339Nano), accountID); err != nil {
 			return err
 		}
 		result, err := s.conn.ExecContext(ctx, `DELETE FROM provider_accounts WHERE account_id=?`, accountID)

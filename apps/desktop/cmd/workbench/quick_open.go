@@ -33,7 +33,7 @@ type quickOpenState struct {
 }
 
 type quickOpenChat struct {
-	row     c.WorktreeAgentSummary
+	row     c.ChatSummary
 	project string
 }
 
@@ -230,9 +230,9 @@ func (d *desktop) quickOpenItems(ctx *n.Context, worktree *c.Worktree, project *
 			}
 			commands = append(commands, item)
 		}
-		commands = append(commands, quickOpenItem{id: "command:files", label: tr.WorktreeFiles(), icon: "Files01Icon", keywords: "files explorer sidebar", run: func() { d.quickOpenTool(ctx, "file-explorer") }})
+		commands = append(commands, quickOpenItem{id: "command:files", label: tr.ViewFiles(), icon: "Files01Icon", keywords: "files explorer sidebar", run: func() { d.quickOpenTool(ctx, "file-explorer") }})
 		if project.Project.VCS == "git" {
-			commands = append(commands, quickOpenItem{id: "command:git", label: tr.WorktreeSourceControl(), icon: "GitMergeIcon", keywords: "git source control sidebar", run: func() { d.quickOpenTool(ctx, "source-control") }})
+			commands = append(commands, quickOpenItem{id: "command:git", label: tr.ViewSourceControl(), icon: "GitMergeIcon", keywords: "git source control sidebar", run: func() { d.quickOpenTool(ctx, "source-control") }})
 		}
 	}
 	commands = append(commands,
@@ -286,7 +286,7 @@ func (d *desktop) closeQuickOpenSettings(ctx *n.Context) {
 func (d *desktop) quickOpenTool(ctx *n.Context, tool string) {
 	d.closeQuickOpenSettings(ctx)
 	if d.data.Session != nil {
-		d.openWorktreeTool(d.data.Session.WorktreeID, tool)
+		d.openViewTool(d.data.Session.WorktreeID, tool)
 	}
 }
 
@@ -356,7 +356,7 @@ func (d *desktop) requestQuickOpenFiles(worktree, query string) {
 
 // tabPresentation is a tab's display title, icon and secondary detail, shared
 // by global search and the recent-tab switcher.
-func (d *desktop) tabPresentation(tab c.WorktreeTab) (label, icon, detail string) {
+func (d *desktop) tabPresentation(tab c.ViewTab) (label, icon, detail string) {
 	tr := d.tr
 	label, icon = tab.TabIdentity().Title, "Files01Icon"
 	switch tab := tab.(type) {

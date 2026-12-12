@@ -69,7 +69,7 @@ func run() (err error) {
 		return err
 	}
 	defer func() { err = errors.Join(err, receipts.Close()) }()
-	snapshots, err := r.NewOwnedSessionSnapshotStore(storage, func(err error) { log.Print(err) })
+	snapshots, err := r.NewOwnedChatViewStore(storage, func(err error) { log.Print(err) })
 	if err != nil {
 		return err
 	}
@@ -82,7 +82,7 @@ func run() (err error) {
 		return err
 	}
 	defer archiveEvents.Close()
-	var navigation *r.AgentNavigation
+	var navigation *r.ChatNavigation
 	environment := func() map[string]string {
 		env := map[string]string{}
 		for _, entry := range os.Environ() {
@@ -153,7 +153,7 @@ func run() (err error) {
 		arch = "x64"
 	}
 	var server *r.RemoteRelayServer
-	server, err = r.NewRemoteRelayServer(c.RemoteRelayHello{Kind: "relay.hello", ProtocolVersion: 1, BuildID: buildID, Incarnation: uuid.NewString(), Platform: platform, Arch: arch, HomePath: home, Capabilities: []string{"shell", "shell-reattach", "turn-diffs", "diff-patch-export", "providers", "script-discovery", "projects", "files", "source-control", "worktree-management", "chat-archive", "chat-history", "agent-navigation", r.RemoteChatExecutionCapability, r.RemoteBrowserCapability}}, receipts, func(ctx context.Context, request c.Request) (any, error) {
+	server, err = r.NewRemoteRelayServer(c.RemoteRelayHello{Kind: "relay.hello", ProtocolVersion: 1, BuildID: buildID, Incarnation: uuid.NewString(), Platform: platform, Arch: arch, HomePath: home, Capabilities: []string{"shell", "shell-reattach", "turn-diffs", "diff-patch-export", "providers", "script-discovery", "projects", "files", "source-control", "worktree-management", "chat-archive", "chat-history", "chat-navigation", r.RemoteChatExecutionCapability, r.RemoteBrowserCapability}}, receipts, func(ctx context.Context, request c.Request) (any, error) {
 		if c.IsRemoteTerminalMethod(request.Method) {
 			return terminals.HandleRelayShell(ctx, request)
 		}
@@ -174,10 +174,10 @@ func run() (err error) {
 			return accounts.Handle(request)
 		case "chat.archived.list", "chat.archived.delete", "chat.manage", "chat.thread.get", "chat.attachments.readImageChunk":
 			return chats.Handle(ctx, request)
-		case "worktreeSession.agentSnapshot":
+		case "chatNavigation.getSnapshot":
 			return navigation.Snapshot()
-		case "worktreeSession.agentHistory":
-			var input c.AgentHistoryRead
+		case "chatNavigation.list":
+			var input c.ChatListRead
 			if err := json.Unmarshal(request.Params, &input); err != nil {
 				return nil, err
 			}
@@ -267,7 +267,7 @@ func run() (err error) {
 		return err
 	}
 	server.EnableChatDeltas(chats.ReadChatSnapshotEvent)
-	navigation, err = r.NewHostAgentNavigation(chats, server.Events)
+	navigation, err = r.NewHostChatNavigation(chats, server.Events)
 	if err != nil {
 		return err
 	}

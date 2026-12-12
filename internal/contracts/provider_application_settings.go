@@ -13,6 +13,9 @@ type ProviderApplicationSettings struct {
 	CommitMessagePrompt     string          `json:"commitMessagePrompt"`
 	DisabledPluginIDs       *[]string       `json:"disabledPluginIds,omitempty"`
 	DisabledSkillIDs        []string        `json:"disabledSkillIds"`
+	// ConfigError says why config.toml cannot be used; the settings shown are
+	// the last ones it held validly. It is never saved.
+	ConfigError string `json:"configError,omitempty"`
 }
 
 // MarshalJSON preserves a present empty options object across persistence/RPC.

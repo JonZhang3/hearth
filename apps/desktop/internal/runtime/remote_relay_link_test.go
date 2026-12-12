@@ -351,7 +351,7 @@ func TestRemoteFileFlowsPreserveHostAndResourceOwnership(t *testing.T) {
 	}
 	hostFiles := NewFileService(hostStore, NewWorktreeResources())
 	defer hostFiles.Close()
-	hostSessions, err := NewSessionSnapshotStore(hostStore, func(err error) { t.Error(err) })
+	hostSessions, err := NewChatViewStore(hostStore, func(err error) { t.Error(err) })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -360,7 +360,7 @@ func TestRemoteFileFlowsPreserveHostAndResourceOwnership(t *testing.T) {
 	defer hostEvents.Close()
 	hostChats := NewChatService(hostStore, hostSessions, hostEvents, nil, NewWorktreeResources())
 	defer hostChats.Close()
-	hostNavigation, err := NewAgentNavigation(hostChats)
+	hostNavigation, err := NewChatNavigation(hostChats)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -398,8 +398,8 @@ func TestRemoteFileFlowsPreserveHostAndResourceOwnership(t *testing.T) {
 		switch request.Method {
 		case "chat.archived.list", "chat.archived.delete", "chat.manage", "chat.thread.get", "chat.attachments.readImageChunk":
 			return hostChats.Handle(ctx, request)
-		case "worktreeSession.agentHistory":
-			var input c.AgentHistoryRead
+		case "chatNavigation.list":
+			var input c.ChatListRead
 			if err := json.Unmarshal(request.Params, &input); err != nil {
 				return nil, err
 			}
@@ -433,7 +433,7 @@ func TestRemoteFileFlowsPreserveHostAndResourceOwnership(t *testing.T) {
 	if _, err = client.Ready(ctx); err != nil {
 		t.Fatal(err)
 	}
-	desktopSessions, err := NewSessionSnapshotStore(desktopStore, func(err error) { t.Error(err) })
+	desktopSessions, err := NewChatViewStore(desktopStore, func(err error) { t.Error(err) })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -452,16 +452,16 @@ func TestRemoteFileFlowsPreserveHostAndResourceOwnership(t *testing.T) {
 		}
 		return client, nil
 	})
-	desktopNavigation, err := NewAgentNavigation(desktopChats)
+	desktopNavigation, err := NewChatNavigation(desktopChats)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer desktopNavigation.Close()
-	history, err := archives.ReadHistory(ctx, desktopNavigation, c.AgentHistoryRead{WorktreeID: "worktree"})
+	history, err := archives.ReadHistory(ctx, desktopNavigation, c.ChatListRead{WorktreeID: "worktree"})
 	if err != nil || len(history.Items) != 8 || history.NextCursor == nil || history.RuntimeInstanceID != "archive-desktop" {
 		t.Fatalf("desktop did not read the owning Relay's first history page: %+v, %v", history, err)
 	}
-	older, err := archives.ReadHistory(ctx, desktopNavigation, c.AgentHistoryRead{WorktreeID: "worktree", Cursor: history.NextCursor})
+	older, err := archives.ReadHistory(ctx, desktopNavigation, c.ChatListRead{WorktreeID: "worktree", Cursor: history.NextCursor})
 	if err != nil || len(older.Items) != 1 || older.NextCursor != nil || older.Items[0].ThreadID == history.Items[7].ThreadID {
 		t.Fatalf("remote pagination repeated or lost history: %+v, %v", older, err)
 	}
@@ -476,7 +476,7 @@ func TestRemoteFileFlowsPreserveHostAndResourceOwnership(t *testing.T) {
 		t.Fatalf("could not open the remote Chat: %v", err)
 	}
 	openedChat := chatResult.(*c.ChatTabCreateResult)
-	if len(openedChat.WorktreeSession.Tabs) != 1 || openedChat.WorktreeSession.Tabs[0].TabIdentity().ID != "desktop-history" ||
+	if len(openedChat.ChatView.Tabs) != 1 || openedChat.ChatView.Tabs[0].TabIdentity().ID != "desktop-history" ||
 		openedChat.Snapshot.Execution != c.ChatExecutionHostHistory || sqliteCount(t, desktopStore, `SELECT COUNT(*) FROM chat_threads WHERE thread_id LIKE 'remote-history-%'`) != 0 {
 		t.Fatalf("opening remote history leaked transcript ownership into the desktop: %+v", openedChat)
 	}
@@ -839,7 +839,7 @@ done
 		t.Fatal(err)
 	}
 
-	hostSessions, err := NewSessionSnapshotStore(hostStore, func(err error) { t.Error(err) })
+	hostSessions, err := NewChatViewStore(hostStore, func(err error) { t.Error(err) })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -874,7 +874,7 @@ done
 		t.Fatal(err)
 	}
 
-	desktopSessions, err := NewSessionSnapshotStore(desktopStore, func(err error) { t.Error(err) })
+	desktopSessions, err := NewChatViewStore(desktopStore, func(err error) { t.Error(err) })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1061,7 +1061,7 @@ done
 		t.Fatal("reply fork on the host:", err)
 	}
 	forked := value.(*c.ChatTabCreateResult)
-	if forked.Snapshot.Thread.ID == thread || !slices.ContainsFunc(forked.WorktreeSession.Tabs, func(item c.WorktreeTab) bool {
+	if forked.Snapshot.Thread.ID == thread || !slices.ContainsFunc(forked.ChatView.Tabs, func(item c.ViewTab) bool {
 		chat, ok := item.(*c.ChatTab)
 		return ok && chat.ID == forkTab && chat.ThreadID == forked.Snapshot.Thread.ID
 	}) {

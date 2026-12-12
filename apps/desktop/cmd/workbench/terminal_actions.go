@@ -16,7 +16,7 @@ import (
 )
 
 func (d *desktop) resetTerminalShellProfile(worktree string, tab *c.TerminalTab) {
-	d.reconcileWorktreeSession(worktree, func(session *c.WorktreeSession) *c.WorktreeSession {
+	d.reconcileChatView(worktree, func(session *c.ChatView) *c.ChatView {
 		for i, item := range session.Tabs {
 			current, ok := item.(*c.TerminalTab)
 			if !ok || current.ID != tab.ID {
@@ -57,7 +57,7 @@ func (d *desktop) openTerminalWorktreeTarget(target c.TerminalLink) {
 			}
 			v.dirty = true
 		}
-		d.openWorktreeTool(target.WorktreeID, "file-explorer")
+		d.openViewTool(target.WorktreeID, "file-explorer")
 	}
 }
 
@@ -167,7 +167,7 @@ func (d *desktop) terminateTerminalInventory(targets []c.TerminalTarget) {
 		return
 	}
 	byWorktree := make(map[string][]c.TerminalTarget)
-	d.terminatingTerminals = make(map[worktreeTabTarget]bool)
+	d.terminatingTerminals = make(map[viewTabTarget]bool)
 	var failed []string
 	for _, target := range targets {
 		if d.worktreeBusy(target.WorktreeID) {
@@ -176,11 +176,11 @@ func (d *desktop) terminateTerminalInventory(targets []c.TerminalTarget) {
 		}
 		// The Worktree queue lets an earlier single-tab check finish first.
 		// Batch confirmation still covers its target, including running tasks.
-		d.terminatingTerminals[worktreeTabTarget{target.WorktreeID, target.TabID}] = true
+		d.terminatingTerminals[viewTabTarget{target.WorktreeID, target.TabID}] = true
 		byWorktree[target.WorktreeID] = append(byWorktree[target.WorktreeID], target)
 	}
 	d.terminalClose.queue = slices.DeleteFunc(d.terminalClose.queue, func(request terminalCloseRequest) bool {
-		return d.terminatingTerminals[worktreeTabTarget{request.worktreeID, request.tabID}]
+		return d.terminatingTerminals[viewTabTarget{request.worktreeID, request.tabID}]
 	})
 	pending, count := len(byWorktree), 0
 	showResult := func() {
@@ -195,14 +195,14 @@ func (d *desktop) terminateTerminalInventory(targets []c.TerminalTarget) {
 	}
 	for worktree, owned := range byWorktree {
 		var results []c.TerminalTermination
-		d.enqueueWorktreeOperation(worktree, func(ctx context.Context) (*c.WorktreeSession, error) {
+		d.enqueueWorktreeOperation(worktree, func(ctx context.Context) (*c.ChatView, error) {
 			requestCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
 			defer cancel()
 			return nil, d.client.Request(requestCtx, "terminal.terminate", c.TerminalRequest{Targets: owned}, &results)
 		}, func(error) {
 			var retired []string
 			for _, target := range owned {
-				delete(d.terminatingTerminals, worktreeTabTarget{target.WorktreeID, target.TabID})
+				delete(d.terminatingTerminals, viewTabTarget{target.WorktreeID, target.TabID})
 				i := slices.IndexFunc(results, func(result c.TerminalTermination) bool { return result.TabID == target.TabID })
 				if i < 0 || results[i].Error != "" {
 					failed = append(failed, terminalTerminationName(target))

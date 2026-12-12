@@ -37,9 +37,14 @@ func (s *TerminalService) attachTerminalBrowser(launch *mcpLaunch, config c.Prov
 	lifetime, stop := context.WithCancel(context.Background())
 	for _, tool := range tools {
 		server.AddTool(&mcp.Tool{Name: tool.Name, Description: tool.Description, InputSchema: tool.Schema}, func(ctx context.Context, request *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			// The browser opens in the view that shows the Terminal, which
+			// may belong to another Worktree than the one it runs in.
 			s.chats.sessions.mu.Lock()
-			loadErr := s.chats.sessions.loadWorktreeLocked(key.worktree)
-			view := s.chats.sessions.tabOwnerLocked(key.worktree, key.tab, "")
+			holder, _, loadErr := s.chats.sessions.terminalViewLocked(key.tab, "")
+			var view, worktree string
+			if holder != nil {
+				view, worktree = holder.ViewID, holder.WorktreeID
+			}
 			s.chats.sessions.mu.Unlock()
 			if loadErr != nil || view == "" || lifetime.Err() != nil {
 				return browserToolError("The Terminal Agent is unavailable"), nil
@@ -49,7 +54,7 @@ func (s *TerminalService) attachTerminalBrowser(launch *mcpLaunch, config c.Prov
 			detach := context.AfterFunc(lifetime, cancel)
 			defer detach()
 			return dispatchBrowserTool(call, s.chats.browserHost, c.BrowserAgentRequest{
-				Owner: owner, WorktreeID: key.worktree, ViewID: view, Tool: tool.Name, Arguments: request.Params.Arguments,
+				Owner: owner, WorktreeID: worktree, ViewID: view, Tool: tool.Name, Arguments: request.Params.Arguments,
 			}), nil
 		})
 	}

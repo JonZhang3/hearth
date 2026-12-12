@@ -33,11 +33,6 @@ func (d *desktop) mountSidebarProviderUpdates() func() {
 			if ctx.Err() != nil {
 				return
 			}
-			providers := &d.settings.providers
-			if providers.settings != nil && !providers.saving && providers.settings.DefaultChatModel == nil && event.Payload.ApplicationSettings.DefaultChatModel != nil {
-				// Registry may discover the initial default after Settings opened.
-				providers.settings.DefaultChatModel = event.Payload.ApplicationSettings.DefaultChatModel
-			}
 			d.loadSidebarProviderUpdates(ctx)
 		})
 	})

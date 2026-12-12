@@ -33,13 +33,13 @@ func (d *desktop) terminalLinkVisible(view *desktopTerminal, stream *terminalStr
 	if d.settings.open || d.data != nil && d.data.Application != nil && d.data.Application.CurrentView != "worktree" {
 		return false
 	}
-	session := d.presentedWorktreeSession()
+	session := d.presentedChatView()
 	if session == nil || session.WorktreeID != stream.input.WorktreeID {
 		return false
 	}
 	id := stream.input.TabID
 	return session.Sidebar.Visible && session.Sidebar.ActiveTabID != nil && *session.Sidebar.ActiveTabID == id ||
-		slices.ContainsFunc(session.TabGroups, func(group c.WorktreeTabGroup) bool {
+		slices.ContainsFunc(session.TabGroups, func(group c.ViewTabGroup) bool {
 			return group.ActiveTabID != nil && *group.ActiveTabID == id
 		})
 }
@@ -176,8 +176,8 @@ func (d *desktop) openTerminalExternalFile(view *desktopTerminal, in c.TerminalR
 
 func (d *desktop) openLinkedFile(worktree string, target c.TerminalLink, visible func() bool, grant func(context.Context, string) error) {
 	candidate := &c.FileTab{
-		WorktreeTabBase: c.WorktreeTabBase{ID: uuid.NewString(), Kind: "file", Title: filepath.Base(target.Path), CreatedAt: time.Now().UTC().Format(time.RFC3339Nano), Status: "ready"},
-		WorktreeID:      worktree, RelativePath: filepath.Base(target.Path), ExternalPath: &target.Path, ViewMode: "preview",
+		ViewTabBase: c.ViewTabBase{ID: uuid.NewString(), Kind: "file", Title: filepath.Base(target.Path), CreatedAt: time.Now().UTC().Format(time.RFC3339Nano), Status: "ready"},
+		WorktreeID:  worktree, RelativePath: filepath.Base(target.Path), ExternalPath: &target.Path, ViewMode: "preview",
 	}
 	if target.Line > 0 {
 		candidate.ViewMode = "source"
@@ -191,8 +191,8 @@ func (d *desktop) openLinkedFile(worktree string, target c.TerminalLink, visible
 		})
 		return valid
 	}
-	d.enqueueWorktreeOperation(worktree, func(ctx context.Context) (*c.WorktreeSession, error) {
-		return d.persistWorktreeChange(ctx, worktree, func(current *c.WorktreeSession) (*c.WorktreeSession, error) {
+	d.enqueueWorktreeOperation(worktree, func(ctx context.Context) (*c.ChatView, error) {
+		return d.persistWorktreeChange(ctx, worktree, func(current *c.ChatView) (*c.ChatView, error) {
 			if !currentLink() {
 				return current, nil
 			}
@@ -242,14 +242,14 @@ func (d *desktop) openLinkedFile(worktree string, target c.TerminalLink, visible
 	})
 }
 
-func openExternalFileTab(current *c.WorktreeSession, candidate *c.FileTab) (*c.FileTab, *c.WorktreeSession, error) {
+func openExternalFileTab(current *c.ChatView, candidate *c.FileTab) (*c.FileTab, *c.ChatView, error) {
 	for _, item := range current.Tabs {
 		if file, ok := item.(*c.FileTab); ok && file.ExternalPath != nil && *file.ExternalPath == *candidate.ExternalPath {
-			next, err := core.ActivateWorktreeTab(current, file.ID)
+			next, err := core.ActivateViewTab(current, file.ID)
 			return file, next, err
 		}
 	}
-	next, err := core.InsertWorktreeTab(current, candidate, "")
+	next, err := core.InsertViewTab(current, candidate, "")
 	return candidate, next, err
 }
 

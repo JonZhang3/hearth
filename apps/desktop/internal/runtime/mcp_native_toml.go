@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 
+	"github.com/JonZhang3/hearth/apps/desktop/internal/hearthconfig"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/pelletier/go-toml/v2"
 )
@@ -39,7 +40,7 @@ func hearthNativeEntry(config c.McpConfig, enabled bool) hearthNativeMcpServer {
 func (s *McpSettings) updateNativeMcpCopy(name, provider string, update func(map[string]any) any) error {
 	const retryLimit = 3
 	for attempt := 0; attempt < retryLimit; attempt++ {
-		raw, err := readHearthConfig(s.configPath)
+		raw, err := hearthconfig.Read(s.configPath)
 		if err != nil {
 			return s.managedConfigError("cannot read the configuration file")
 		}
@@ -60,17 +61,15 @@ func (s *McpSettings) updateNativeMcpCopy(name, provider string, update func(map
 		if table == nil && entry == nil {
 			return nil
 		}
-		data, err := editHearthConfigTable(raw, keys, entry)
+		data, err := hearthconfig.EditTable(raw, keys, entry)
 		if err != nil || len(data) > maxMcpDocument || toml.Unmarshal(data, &root) != nil {
 			return s.managedConfigError("cannot safely update the native MCP entry")
 		}
 		if bytes.Equal(raw, data) {
 			return nil
 		}
-		err = writeHearthConfig(s.configPath, raw, data)
-		var conflict *c.RuntimeError
-		if !errors.As(err, &conflict) || conflict.Code != "MCP_EDIT_CONFLICT" {
-			return err
+		if err = hearthconfig.Write(s.configPath, raw, data); !errors.Is(err, hearthconfig.ErrConflict) {
+			return mcpConfigWriteError(err)
 		}
 	}
 	return mcpError("MCP_EDIT_CONFLICT")

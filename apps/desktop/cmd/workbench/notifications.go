@@ -121,7 +121,7 @@ func (d *desktop) receiveNotificationNavigation(envelope c.RuntimeEventEnvelope)
 	gap := d.notifications.navigationSequence > 0 && envelope.Sequence != d.notifications.navigationSequence+1
 	d.notifications.navigationSequence = envelope.Sequence
 	changed := false
-	if event := envelope.Event.AgentNavigation; event != nil {
+	if event := envelope.Event.ChatNavigation; event != nil {
 		changed = d.applyNotificationNavigation(event.Changes, true)
 	}
 	if gap {
@@ -132,7 +132,7 @@ func (d *desktop) receiveNotificationNavigation(envelope c.RuntimeEventEnvelope)
 	return changed
 }
 
-func (d *desktop) applyNotificationNavigation(changes []c.AgentNavigationChange, notify bool) bool {
+func (d *desktop) applyNotificationNavigation(changes []c.ChatNavigationChange, notify bool) bool {
 	changed := false
 	for _, change := range changes {
 		if change.Operation == "remove" {
@@ -186,8 +186,8 @@ func (d *desktop) refreshNotificationNavigation() {
 	d.notifications.navigationCancel = cancel
 	go func() {
 		defer cancel()
-		var snapshot c.AgentNavigationSnapshot
-		err := d.client.Request(ctx, "worktreeSession.agentSnapshot", struct{}{}, &snapshot)
+		var snapshot c.ChatNavigationSnapshot
+		err := d.client.Request(ctx, "chatNavigation.getSnapshot", struct{}{}, &snapshot)
 		mygo.RunOnMain(func() {
 			d.notifications.navigationReading = false
 			if d.notifications.navigationClosed {
@@ -216,8 +216,8 @@ func (d *desktop) refreshNotificationNavigation() {
 			for _, envelope := range pending {
 				if envelope.RuntimeInstanceID == snapshot.RuntimeInstanceID && envelope.Sequence > snapshot.Sequence {
 					d.notifications.navigationSequence = envelope.Sequence
-					if envelope.Event.AgentNavigation != nil {
-						changed = d.applyNotificationNavigation(envelope.Event.AgentNavigation.Changes, true) || changed
+					if envelope.Event.ChatNavigation != nil {
+						changed = d.applyNotificationNavigation(envelope.Event.ChatNavigation.Changes, true) || changed
 					}
 				}
 			}
@@ -247,10 +247,10 @@ func (d *desktop) dispatchChatNotification(observed app.ChatNotificationTransiti
 			if deliveryContext.Err() != nil {
 				return
 			}
-			var session *c.WorktreeSession
+			var session *c.ChatView
 			var readError error
 			if observed.Activity == "done" {
-				session, readError = d.client.GetWorktreeSession(deliveryContext, observed.WorktreeID)
+				session, readError = d.client.GetChatView(deliveryContext, observed.WorktreeID)
 			}
 			mygo.RunOnMain(func() {
 				delete(d.notifications.inFlight, observed.ID)
@@ -269,7 +269,7 @@ func (d *desktop) dispatchChatNotification(observed app.ChatNotificationTransiti
 					if d.data != nil && d.data.Session != nil && d.data.Session.WorktreeID == current.WorktreeID {
 						session = d.data.Session
 					}
-					if !slices.ContainsFunc(session.Tabs, func(tab c.WorktreeTab) bool {
+					if !slices.ContainsFunc(session.Tabs, func(tab c.ViewTab) bool {
 						chat, ok := tab.(*c.ChatTab)
 						return ok && chat.ThreadID == current.ThreadID
 					}) {
@@ -388,7 +388,7 @@ func (d *desktop) openExistingChat(threadID, worktreeID, openMode string) {
 }
 
 func (d *desktop) startExistingChatNavigation(threadID, worktreeID, openMode string) {
-	if session := d.presentedWorktreeSession(); session != nil && session.WorktreeID == worktreeID &&
+	if session := d.presentedChatView(); session != nil && session.WorktreeID == worktreeID &&
 		!d.sidebarNavigating && d.navigationFallback == nil {
 		d.openChatInCurrentWorktree(session, threadID, openMode)
 		return
@@ -417,12 +417,12 @@ func (d *desktop) startExistingChatNavigation(threadID, worktreeID, openMode str
 
 // Runtime validates the Chat and activates its own view in one request. The
 // application's selected Worktree is already committed on this path.
-func (d *desktop) openChatInCurrentWorktree(session *c.WorktreeSession, threadID, openMode string) {
+func (d *desktop) openChatInCurrentWorktree(session *c.ChatView, threadID, openMode string) {
 	current := d.newWorktreeNavigationIntent()
 	worktree := session.WorktreeID
 	input := c.ChatTabOpenInput{WorktreeID: worktree, ThreadID: threadID, TabID: uuid.NewString(), TargetGroupID: session.FocusedGroupID, OpenMode: openMode}
 	var opened *c.ChatTabCreateResult
-	d.enqueueWorktreeViewNavigation(worktree, func(ctx context.Context) (*c.WorktreeSession, error) {
+	d.enqueueChatViewNavigation(worktree, func(ctx context.Context) (*c.ChatView, error) {
 		if !current() {
 			return nil, nil
 		}
@@ -431,7 +431,7 @@ func (d *desktop) openChatInCurrentWorktree(session *c.WorktreeSession, threadID
 		if err != nil {
 			return nil, err
 		}
-		return opened.WorktreeSession, nil
+		return opened.ChatView, nil
 	}, func(err error) {
 		if !current() {
 			return
@@ -440,7 +440,7 @@ func (d *desktop) openChatInCurrentWorktree(session *c.WorktreeSession, threadID
 			d.reportWorktreeError(err, "userErrors.chat")
 			return
 		}
-		if opened == nil || d.data.Session == nil || d.data.Session.WorktreeID != worktree || d.data.Session.ViewID != opened.WorktreeSession.ViewID {
+		if opened == nil || d.data.Session == nil || d.data.Session.WorktreeID != worktree || d.data.Session.ViewID != opened.ChatView.ViewID {
 			return
 		}
 		thread := opened.Snapshot.Thread.ID
@@ -487,13 +487,13 @@ func chatWorktreeMatches(snapshot *c.ChatThreadSnapshot, threadID, worktreeID st
 		thread.WorktreeID != "standalone" && (worktreeID == "" || thread.WorktreeID == worktreeID)
 }
 
-func activateOpenedChat(opened *c.ChatTabCreateResult) (*c.WorktreeSession, error) {
-	for _, tab := range opened.WorktreeSession.Tabs {
+func activateOpenedChat(opened *c.ChatTabCreateResult) (*c.ChatView, error) {
+	for _, tab := range opened.ChatView.Tabs {
 		if chat, ok := tab.(*c.ChatTab); ok && chat.ThreadID == opened.Snapshot.Thread.ID {
-			return core.ActivateWorktreeTab(opened.WorktreeSession, chat.ID)
+			return core.ActivateViewTab(opened.ChatView, chat.ID)
 		}
 	}
-	return opened.WorktreeSession, nil
+	return opened.ChatView, nil
 }
 
 func (d *desktop) openChatInWorktree(threadID, worktreeID, openMode string, current func() bool, resolveMoved bool) {
@@ -501,8 +501,8 @@ func (d *desktop) openChatInWorktree(threadID, worktreeID, openMode string, curr
 	var openedThreadID string
 	var navigationErr error
 	var moved *c.ChatThreadSnapshot
-	d.enqueueWorktreeOperation(worktreeID, func(ctx context.Context) (*c.WorktreeSession, error) {
-		var saved *c.WorktreeSession
+	d.enqueueWorktreeOperation(worktreeID, func(ctx context.Context) (*c.ChatView, error) {
+		var saved *c.ChatView
 		saved, openedThreadID, navigationErr = openWorktreeChatTab(ctx, d.client, threadID, worktreeID, openMode, current)
 		if resolveMoved && saved == nil && current() {
 			moved = readMovedNotificationChat(ctx, d.client.ReadChat, threadID, worktreeID)
@@ -554,10 +554,10 @@ func (d *desktop) startAgentSession(worktreeID, instance, title string) {
 	paneID := uuid.NewString()
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	tab := &c.TerminalTab{
-		WorktreeTabBase: c.WorktreeTabBase{ID: uuid.NewString(), Kind: "terminal", Title: title, CreatedAt: now},
-		ActivePaneID:    paneID,
-		Layout:          c.TerminalLayoutNode{Kind: "leaf", PaneID: paneID},
-		Panes:           []c.TerminalPaneConfig{{ID: paneID, ProviderInstanceID: &instance, Target: c.TerminalExecutionTarget{Kind: "local"}, Cwd: c.TerminalCwd{Kind: "worktree"}, CreatedAt: now}},
+		ViewTabBase:  c.ViewTabBase{ID: uuid.NewString(), Kind: "terminal", Title: title, CreatedAt: now},
+		ActivePaneID: paneID,
+		Layout:       c.TerminalLayoutNode{Kind: "leaf", PaneID: paneID},
+		Panes:        []c.TerminalPaneConfig{{ID: paneID, ProviderInstanceID: &instance, Target: c.TerminalExecutionTarget{Kind: "local"}, Cwd: c.TerminalCwd{Kind: "worktree"}, CreatedAt: now}},
 	}
 	d.presentTerminalView(worktreeID, tab.ID, tab)
 }
@@ -569,7 +569,7 @@ func (d *desktop) presentTerminalView(worktreeID, tabID string, created *c.Termi
 	current := d.beginWorktreeNavigation()
 	var data *app.ActivatedProjects
 	var navigationErr error
-	d.enqueueWorktreeOperation(worktreeID, func(ctx context.Context) (*c.WorktreeSession, error) {
+	d.enqueueWorktreeOperation(worktreeID, func(ctx context.Context) (*c.ChatView, error) {
 		if !current() {
 			return nil, nil
 		}
@@ -589,7 +589,9 @@ func (d *desktop) presentTerminalView(worktreeID, tabID string, created *c.Termi
 		}
 		d.sidebarNavigating = false
 		if navigationErr != nil {
-			d.reportWorktreeError(navigationErr, "worktreeErrors.terminalUnavailable")
+			d.reportWorktreeError(navigationErr, "terminalErrors.unavailable")
+		} else if created != nil {
+			d.invalidateSidebarHistory(worktreeID)
 		}
 		if d.applyNavigation(data) && navigationErr == nil {
 			d.settings.open = false
@@ -608,14 +610,14 @@ func readMovedNotificationChat(ctx context.Context, read func(context.Context, s
 
 type worktreeChatOpener interface {
 	ReadWorktreeChat(context.Context, string, string) (*c.ChatThreadSnapshot, error)
-	GetWorktreeSession(context.Context, string) (*c.WorktreeSession, error)
+	GetChatView(context.Context, string) (*c.ChatView, error)
 	OpenChatTab(context.Context, c.ChatTabOpenInput) (*c.ChatTabCreateResult, error)
-	UpdateWorktreeSession(context.Context, *c.WorktreeSession) (*c.WorktreeSession, error)
+	UpdateChatView(context.Context, *c.ChatView) (*c.ChatView, error)
 }
 
 // Navigation owns the page selection. A committed tab still belongs to its
 // original Worktree after the user chooses another destination.
-func openWorktreeChatTab(ctx context.Context, runtime worktreeChatOpener, threadID, worktreeID, openMode string, current func() bool) (*c.WorktreeSession, string, error) {
+func openWorktreeChatTab(ctx context.Context, runtime worktreeChatOpener, threadID, worktreeID, openMode string, current func() bool) (*c.ChatView, string, error) {
 	if !current() {
 		return nil, "", nil
 	}
@@ -623,7 +625,7 @@ func openWorktreeChatTab(ctx context.Context, runtime worktreeChatOpener, thread
 	if err != nil || !chatWorktreeMatches(snapshot, threadID, worktreeID) {
 		return nil, "", err
 	}
-	session, err := runtime.GetWorktreeSession(ctx, worktreeID)
+	session, err := runtime.GetChatView(ctx, worktreeID)
 	if err != nil || !current() {
 		return nil, "", err
 	}
@@ -631,7 +633,7 @@ func openWorktreeChatTab(ctx context.Context, runtime worktreeChatOpener, thread
 	if err != nil {
 		return nil, "", err
 	}
-	saved, openedThreadID := opened.WorktreeSession, opened.Snapshot.Thread.ID
+	saved, openedThreadID := opened.ChatView, opened.Snapshot.Thread.ID
 	if !current() {
 		return saved, openedThreadID, nil
 	}
@@ -639,7 +641,7 @@ func openWorktreeChatTab(ctx context.Context, runtime worktreeChatOpener, thread
 	if err != nil || next == saved || !current() {
 		return saved, openedThreadID, err
 	}
-	updated, err := runtime.UpdateWorktreeSession(ctx, next)
+	updated, err := runtime.UpdateChatView(ctx, next)
 	if err != nil {
 		return saved, openedThreadID, err
 	}
@@ -855,5 +857,5 @@ func (d *desktop) openNotificationTerminal(worktree, tab string) {
 		d.window.Show()
 		d.window.Focus()
 	}
-	d.selectWorktreeTab(worktree, tab)
+	d.selectViewTab(worktree, tab)
 }

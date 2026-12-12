@@ -35,6 +35,8 @@ import (
 
 type desktop struct {
 	dataRoot                    string
+	preferenceReload            preferenceReloadState
+	mcpVault                    func(string, string) (string, error)
 	historyPreviewDirs          []string
 	visiblePDFs                 []*fileView
 	quitRequest                 *desktopQuitRequest
@@ -47,10 +49,10 @@ type desktop struct {
 	browser                     browserWorktree
 	simulators                  map[string]*simulatorTabView
 	fileClose                   fileCloseState
-	queuedFileCloses            map[worktreeTabTarget]bool
-	worktreeWrites              []worktreeWrite
+	queuedFileCloses            map[viewTabTarget]bool
+	worktreeWrites              []viewWrite
 	worktreeWriting             bool
-	worktreeTabSelection        map[string]*string
+	viewTabSelection            map[string]*string
 	worktreeInFlight            map[string]bool
 	otherWorktreeWritesInFlight int
 	runtimeRecoveryPending      bool
@@ -82,7 +84,7 @@ type desktop struct {
 	captureLightbox             u.ImageLightboxState
 	captureWatches              map[string]context.CancelFunc
 	toastWindow                 *mygo.Window
-	chat                        chatWorktreeState
+	chat                        chatAreaState
 	sshAuth                     sshAuthenticationView
 	sshProject                  *sshProjectState
 	removal                     *projectRemovalState
@@ -95,19 +97,22 @@ type desktop struct {
 	worktreeRemoval             *sidebarWorktreeRemoval
 	worktreeCreate              *sidebarWorktreeCreate
 	// pendingNewChat is the Worktree whose selection should end in a new Chat.
-	pendingNewChat                  string
-	sidebarNavigating               bool
-	worktreeViewNavigations         map[string]int
-	navigationID                    atomic.Uint64
-	navigationFallback              *app.ActivatedProjects
-	navigationReadVersion           uint64
-	worktreePublicationVersion      uint64
-	worktreePublications            map[string]worktreePublication
-	retiredTerminalTabs             map[worktreeTabTarget]bool
-	closingTerminals                map[worktreeTabTarget]bool
-	terminatingTerminals            map[worktreeTabTarget]bool
+	pendingNewChat             string
+	sidebarNavigating          bool
+	chatViewNavigations        map[string]int
+	navigationID               atomic.Uint64
+	navigationFallback         *app.ActivatedProjects
+	navigationReadVersion      uint64
+	worktreePublicationVersion uint64
+	worktreePublications       map[string]viewPublication
+	retiredTerminalTabs        map[viewTabTarget]bool
+	closingTerminals           map[viewTabTarget]bool
+	// replacingTerminals opens a new Terminal in the named view once the
+	// Terminal it replaces has closed.
+	replacingTerminals              map[viewTabTarget]string
+	terminatingTerminals            map[viewTabTarget]bool
 	movingChatWorktrees             map[string]bool
-	closingChats                    map[worktreeTabTarget]bool
+	closingChats                    map[viewTabTarget]bool
 	runtimeRecovering               bool
 	sidebarChats                    sidebarChatState
 	quickOpen                       quickOpenState
@@ -224,7 +229,8 @@ func main() {
 	}
 	var readyBrowserHost atomic.Pointer[desktop]
 	defer readyBrowserHost.Store(nil)
-	client, err := runtimeclient.StartSupervisedWithHosts(*runtimePath, platform.NewMcpVault(*root, mygo.Shell.OpenExternal), func(ctx context.Context, request c.BrowserAgentRequest) c.BrowserAgentResult {
+	vault := platform.NewMcpVault(*root, mygo.Shell.OpenExternal)
+	client, err := runtimeclient.StartSupervisedWithHosts(*runtimePath, vault, func(ctx context.Context, request c.BrowserAgentRequest) c.BrowserAgentResult {
 		if d := readyBrowserHost.Load(); d != nil {
 			return d.callBrowserAgent(ctx, request)
 		}
@@ -238,8 +244,11 @@ func main() {
 		log.Fatal(err)
 	}
 	defer client.Close()
-	d := &desktop{dataRoot: *root, client: client, owner: app.NewProjectActivation(client), theme: u.NewTheme(true, nil), tr: i18n.Translator{Locale: "zh-CN"}, tabs: map[string]*u.MorphingTabsView{}, collapsed: map[string]bool{}}
-	d.preferences = app.OpenPreferences(filepath.Join(*root, "preferences.json"), func(err error) { log.Print(err) })
+	d := &desktop{dataRoot: *root, client: client, mcpVault: vault, owner: app.NewProjectActivation(client), theme: u.NewTheme(true, nil), tr: i18n.Translator{Locale: "zh-CN"}, tabs: map[string]*u.MorphingTabsView{}, collapsed: map[string]bool{}}
+	d.preferences = app.OpenPreferences(*root, func(err error) { log.Print(err) })
+	// A write that kept a hand edit shows the file's value at once.
+	d.preferences.OnExternalEdit(func() { go mygo.RunOnMain(d.reloadPreferences) })
+	defer d.preferences.Close()
 	for id := range d.preferences.Current.SidebarCollapsedProjects {
 		d.collapsed[id] = true
 	}
@@ -273,7 +282,7 @@ func main() {
 	d.mountSSHAuthentication()
 	d.mountNotifications()
 	defer d.notifications.stop()
-	d.mountPower(*root)
+	d.mountPower()
 	d.mountDownloadHistory(*root)
 	defer d.power.stop()
 	d.mountExplorer(*root)
@@ -340,6 +349,7 @@ func main() {
 		d.refreshProjects()
 		d.window.OnFocus(func() {
 			d.setToastWindow(d.window)
+			d.reloadPreferences()
 			d.refreshProjects()
 			if v := d.explorer.views[d.explorer.activeWorktree]; v != nil {
 				d.scheduleExplorerGit(v)
@@ -379,6 +389,8 @@ func main() {
 // beginQuit keeps the pending request, so a quit resumed after its work
 // settles closes the window it was waiting on.
 func (d *desktop) beginQuit() {
+	// A setting changed just before quitting is written now, not after a delay.
+	d.preferences.Close()
 	if d.quitRequest == nil {
 		d.quitRequest = &desktopQuitRequest{}
 	}
@@ -429,7 +441,7 @@ func (d *desktop) handleApplicationClose(e *mygo.CloseEvent) {
 		return
 	}
 	if d.closeOperations > 0 || d.sourceControl.writes > 0 || d.resourceUsage.action.busy || d.explorer.autoSave.busy ||
-		d.otherWorktreeWritesInFlight > 0 || slices.ContainsFunc(d.worktreeWrites, func(write worktreeWrite) bool { return !write.browserSave }) ||
+		d.otherWorktreeWritesInFlight > 0 || slices.ContainsFunc(d.worktreeWrites, func(write viewWrite) bool { return !write.browserSave }) ||
 		len(d.explorer.mutations) > 0 || d.fileClose.open || d.fileClose.pending || d.fileClose.finishing || d.chat.closing || d.explorer.closing {
 		e.PreventDefault()
 		return
@@ -525,7 +537,7 @@ func (d *desktop) applyNavigation(data *app.ActivatedProjects) bool {
 		}
 	}
 	if data != nil {
-		data.Session = d.withoutRetiredTerminals(d.worktreeSessionAfterRead(data.Session, d.navigationReadVersion))
+		data.Session = d.withoutRetiredTerminals(d.chatViewAfterRead(data.Session, d.navigationReadVersion))
 		d.navigationFallback = data
 	}
 	nav := &d.explorer.autoSave
@@ -542,9 +554,9 @@ func (d *desktop) applyNavigation(data *app.ActivatedProjects) bool {
 	d.mergeCurrentFileDrafts(next.Session)
 	d.data = next
 	if next.Session != nil {
-		d.recordWorktreePublication(next.Session.WorktreeID, next.Session)
+		d.recordViewPublication(next.Session.WorktreeID, next.Session)
 		// Restored Terminals of a checkout that vanished while Hearth was away.
-		d.closeMissingWorktreeSession(next.Session)
+		d.closeMissingWorktreeViews(next.Session)
 	}
 	d.updateSSHAuthenticationScope()
 	d.redirectUnavailableLanding()
@@ -587,7 +599,7 @@ func (d *desktop) completeWorktreeSelection(id string) {
 	link, terminal, newChat := d.terminalLink, d.sidebarTerminal, d.pendingNewChat == id
 	d.terminalLink, d.sidebarTerminal, d.pendingNewChat = nil, nil, ""
 	var data *app.ActivatedProjects
-	d.enqueueWorktreeOperation(id, func(ctx context.Context) (*c.WorktreeSession, error) {
+	d.enqueueWorktreeOperation(id, func(ctx context.Context) (*c.ChatView, error) {
 		var err error
 		data, err = d.owner.SelectWhileCurrent(ctx, id, current)
 		if err != nil && current() {
@@ -609,7 +621,7 @@ func (d *desktop) completeWorktreeSelection(id string) {
 			d.openTerminalWorktreeTarget(*link)
 		}
 		// The pending target may be any tab kind when the recent-tab switcher navigates.
-		if terminal != nil && d.data.Session.WorktreeID == terminal.WorktreeID && worktreeHasTab(d.presentedWorktreeSession(), terminal.TabID) {
+		if terminal != nil && d.data.Session.WorktreeID == terminal.WorktreeID && viewHasTab(d.presentedChatView(), terminal.TabID) {
 			d.activateSidebarTerminal(terminal.TabID)
 		}
 		if newChat && d.data.Session.WorktreeID == id {
@@ -693,7 +705,7 @@ func (d *desktop) render(ctx *n.Context) {
 	d.processBrowserEvents()
 	if d.runtimeRecoveryPending && !d.applicationWorkPending() && !d.explorer.autoSave.busy {
 		d.runtimeRecoveryPending = false
-		d.recoverWorktreeRuntime()
+		d.recoverRuntime()
 	}
 	if d.quitRequest == nil && !d.runtimeRecovering && !d.sidebarNavigating && !d.projectAdding && d.notifications.pendingChat.threadID != "" {
 		target := d.notifications.pendingChat
@@ -807,7 +819,7 @@ func (d *desktop) main(ctx *n.Context, widths app.ShellWidths) {
 		if sidebar.fill {
 			content.Grow(0)
 		}
-		content.Children(func() { d.worktreeContent(ctx) })
+		content.Children(func() { d.chatViewContent(ctx) })
 		d.renderRightSidebar(ctx, widths, sidebar)
 	})
 	d.syncExplorerWatch(watch)
@@ -828,7 +840,7 @@ func (d *desktop) sidebar(ctx *n.Context) {
 			}).Clicked() {
 				d.openQuickOpen()
 			}
-			session := d.presentedWorktreeSession()
+			session := d.presentedChatView()
 			disabled := session == nil || d.sidebarNavigating || d.worktreeBusy(session.WorktreeID) || !d.worktreeAvailable(session.WorktreeID)
 			if t.SidebarMenuButton(ctx, tr.TabsNewChat(), false, disabled, func() {
 				n.Icon(ctx, icons.Get("Chat01Icon", false)).Size(16, 16)
@@ -860,7 +872,7 @@ func (d *desktop) sidebar(ctx *n.Context) {
 		})
 	})
 }
-func (d *desktop) worktreeContent(ctx *n.Context) {
+func (d *desktop) chatViewContent(ctx *n.Context) {
 	// Without a Worktree there is no Chat to start yet; the new-chat page
 	// points to a Project until the Composer can choose one itself.
 	if d.data.Application.CurrentView == "standalone-chat" || d.data.Session == nil {
@@ -875,7 +887,7 @@ func (d *desktop) worktreeContent(ctx *n.Context) {
 		return
 	}
 	d.mergeCurrentFileDrafts(d.data.Session)
-	session := d.presentedWorktreeSession()
+	session := d.presentedChatView()
 	rail := d.tabs[session.WorktreeID]
 	if rail == nil {
 		rail = &u.MorphingTabsView{}
@@ -883,10 +895,24 @@ func (d *desktop) worktreeContent(ctx *n.Context) {
 	}
 	// A new worktree's rail is genuinely empty. Never fabricate resources to
 	// make an unimplemented feature look connected, or overwrite restored tabs.
-	chatTabID := worktreeOwningChatTab(session)
-	items := make([]u.MorphingTabsItem, 0, len(session.Tabs))
-	for _, tab := range worktreeMainTabs(session) {
-		item := d.worktreeResourceTab(session.WorktreeID, tab)
+	chatTabID := viewOwningChatTab(session)
+	items := make([]u.MorphingTabsItem, 0, len(session.Tabs)+1)
+	// The draft's page keeps a Tab for its new-chat page while other Tabs
+	// are open, so the page can be shown again.
+	var landingTabID string
+	if l := d.chat.landing[session.WorktreeID]; l != nil && l.ready() && session.IsBlankView() && len(viewMainTabs(session)) > 0 {
+		landingTabID = l.tab.ID
+		thread := l.tab.ThreadID
+		items = append(items, u.MorphingTabsItem{
+			MorphingTab:     u.MorphingTab{ID: landingTabID, Label: d.tr.TabsNewChat(), Fixed: true, Unclosable: true},
+			NoTooltip:       true,
+			ContentIdentity: thread,
+			Icon:            func(ctx *n.Context) { n.Icon(ctx, icons.Get("Chat01Icon", false)).Size(16, 16) },
+			Content:         func(ctx *n.Context) { d.chatLandingContent(ctx, session.WorktreeID) },
+		})
+	}
+	for _, tab := range viewMainTabs(session) {
+		item := d.viewResourceTab(session.WorktreeID, tab)
 		if chat, ok := tab.(*c.ChatTab); ok {
 			if view := d.chat.views[chat.ThreadID]; view != nil && view.snapshot != nil {
 				item.Label = view.snapshot.Thread.Title
@@ -935,32 +961,45 @@ func (d *desktop) worktreeContent(ctx *n.Context) {
 			n.Box(ctx).Width(width).Height(36).Shrink(0).AccessHidden(true)
 		}
 	}
-	activeTab := mainWorktreeActiveTab(session)
+	activeTab := mainViewActiveTab(session)
 	singleTitleID := chatTabID
 	var emptyContentIdentity string
 	if d.chatLandingVisible(session) {
-		// No Tab is selected while the new-chat page covers the main area.
+		// No Tab is selected while the new-chat page covers the main area,
+		// except the page's own.
 		activeTab = nil
+		if landingTabID != "" {
+			activeTab = &landingTabID
+		}
 		singleTitleID = ""
 		if landing := d.chat.landing[session.WorktreeID]; landing != nil && landing.ready() {
 			emptyContentIdentity = landing.tab.ThreadID
 		}
 	}
-	d.theme.MorphingTabs(ctx, rail, u.MorphingTabsOptions{Items: items, Value: activeTab, SingleTitleID: singleTitleID, AriaLabel: d.tr.WorktreeTabs(), CloseLabel: func(title string) string {
-		return d.tr.WorktreeCloseTab() + " · " + title
+	d.theme.MorphingTabs(ctx, rail, u.MorphingTabsOptions{Items: items, Value: activeTab, SingleTitleID: singleTitleID, AriaLabel: d.tr.ViewTabs(), CloseLabel: func(title string) string {
+		return d.tr.ViewCloseTab() + " · " + title
 	}, StartContent: startContent, EndContent: func(ctx *n.Context, budget float32) {
-		d.worktreeToolbar(ctx, budget, session)
+		d.chatToolbar(ctx, budget, session)
 	},
 		Callbacks: u.MorphingTabsCallbacks{
-			OnValueChange: d.activateChatTab,
-			OnClose:       d.closeChatTab,
+			OnValueChange: func(id string) {
+				if id == landingTabID {
+					d.showChatLanding()
+					return
+				}
+				d.activateChatTab(id)
+			},
+			OnClose: d.closeChatTab,
 			OnOrderChange: func(ids []string, moved string) {
 				if d.worktreeBusy(session.WorktreeID) {
 					return
 				}
-				requested := slices.Clone(ids)
-				d.changeWorktreeSession(session.WorktreeID, func(current *c.WorktreeSession) (*c.WorktreeSession, error) {
-					return reorderMainWorktreeTabs(current, requested, moved)
+				requested := slices.DeleteFunc(slices.Clone(ids), func(id string) bool { return id == landingTabID })
+				if moved == landingTabID {
+					return
+				}
+				d.changeChatView(session.WorktreeID, func(current *c.ChatView) (*c.ChatView, error) {
+					return reorderMainViewTabs(current, requested, moved)
 				})
 			},
 		},
@@ -974,7 +1013,7 @@ func (d *desktop) worktreeContent(ctx *n.Context) {
 }
 
 // The focused main group keeps its selection while a sidebar resource owns focus.
-func mainWorktreeActiveTab(session *c.WorktreeSession) *string {
+func mainViewActiveTab(session *c.ChatView) *string {
 	if session == nil {
 		return nil
 	}
@@ -989,9 +1028,9 @@ func mainWorktreeActiveTab(session *c.WorktreeSession) *string {
 	return session.ActiveTabID
 }
 
-// worktreeOwningChatTab returns the Tab a view exists to show: its Chat's, or
+// viewOwningChatTab returns the Tab a view exists to show: its Chat's, or
 // its agent Terminal session's.
-func worktreeOwningChatTab(session *c.WorktreeSession) string {
+func viewOwningChatTab(session *c.ChatView) string {
 	terminalID, terminalView := session.TerminalViewTab()
 	for _, tab := range session.Tabs {
 		if chat, ok := tab.(*c.ChatTab); ok && chat.ThreadID == session.ViewID {
@@ -1004,8 +1043,8 @@ func worktreeOwningChatTab(session *c.WorktreeSession) string {
 	return ""
 }
 
-func reorderMainWorktreeTabs(session *c.WorktreeSession, requested []string, moved string) (*c.WorktreeSession, error) {
-	chatID := worktreeOwningChatTab(session)
+func reorderMainViewTabs(session *c.ChatView, requested []string, moved string) (*c.ChatView, error) {
+	chatID := viewOwningChatTab(session)
 	if moved == chatID {
 		return session, nil
 	}
@@ -1018,18 +1057,18 @@ func reorderMainWorktreeTabs(session *c.WorktreeSession, requested []string, mov
 			copy(order[1:index+1], order[:index])
 			order[0] = chatID
 		}
-		return core.ReorderWorktreeGroupTabs(session, group.ID, order, moved)
+		return core.ReorderViewGroupTabs(session, group.ID, order, moved)
 	}
 	return session, nil
 }
 
 // Group membership and order are persisted independently of resource storage.
-func worktreeMainTabs(session *c.WorktreeSession) []c.WorktreeTab {
-	byID := make(map[string]c.WorktreeTab, len(session.Tabs))
+func viewMainTabs(session *c.ChatView) []c.ViewTab {
+	byID := make(map[string]c.ViewTab, len(session.Tabs))
 	for _, tab := range session.Tabs {
 		byID[tab.TabIdentity().ID] = tab
 	}
-	tabs := make([]c.WorktreeTab, 0, len(session.Tabs))
+	tabs := make([]c.ViewTab, 0, len(session.Tabs))
 	for _, group := range session.TabGroups {
 		for _, id := range group.TabIDs {
 			if tab := byID[id]; tab != nil {
@@ -1039,8 +1078,8 @@ func worktreeMainTabs(session *c.WorktreeSession) []c.WorktreeTab {
 	}
 	// Old sessions can restore the owning Chat after a resource. Keep the
 	// remaining tabs in their stored relative order across all groups.
-	chatID := worktreeOwningChatTab(session)
-	if index := slices.IndexFunc(tabs, func(tab c.WorktreeTab) bool { return tab.TabIdentity().ID == chatID }); index > 0 {
+	chatID := viewOwningChatTab(session)
+	if index := slices.IndexFunc(tabs, func(tab c.ViewTab) bool { return tab.TabIdentity().ID == chatID }); index > 0 {
 		chat := tabs[index]
 		copy(tabs[1:index+1], tabs[:index])
 		tabs[0] = chat
@@ -1048,7 +1087,7 @@ func worktreeMainTabs(session *c.WorktreeSession) []c.WorktreeTab {
 	return tabs
 }
 
-func (d *desktop) worktreeResourceTab(worktree string, tab c.WorktreeTab) u.MorphingTabsItem {
+func (d *desktop) viewResourceTab(worktree string, tab c.ViewTab) u.MorphingTabsItem {
 	id := tab.TabIdentity()
 	item := u.MorphingTabsItem{MorphingTab: u.MorphingTab{ID: id.ID, Label: id.Title, Disabled: true, Unclosable: true}}
 	if agent, ok := tab.(*c.SubagentTab); ok {
@@ -1122,7 +1161,19 @@ func (d *desktop) worktreeResourceTab(worktree string, tab c.WorktreeTab) u.Morp
 	if terminal, ok := tab.(*c.TerminalTab); ok && d.terminalWorktreeAvailable() {
 		item.Disabled, item.Unclosable = false, false
 		item.Label = d.terminalDisplayTitle(terminal)
-		item.Content = func(ctx *n.Context) { d.terminalContent(ctx, worktree, terminal) }
+		// A Terminal that came with the draft from another Worktree keeps
+		// running there.
+		runs := terminal.RunsIn(worktree)
+		item.Content = func(ctx *n.Context) {
+			if runs == worktree {
+				d.terminalContent(ctx, runs, terminal)
+				return
+			}
+			n.Column(ctx).Fill().MinHeight(0).Children(func() {
+				d.terminalElsewhereNotice(ctx, runs, terminal)
+				n.Box(ctx).Grow(1).MinHeight(0).FillWidth().Children(func() { d.terminalContent(ctx, runs, terminal) })
+			})
+		}
 		item.Icon = func(ctx *n.Context) { d.terminalAgentTabIcon(ctx, terminal) }
 	}
 	return item

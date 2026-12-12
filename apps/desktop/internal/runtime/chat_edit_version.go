@@ -16,6 +16,7 @@ import (
 
 	"github.com/JonZhang3/hearth/apps/desktop/internal/runtime/providers/codex"
 	c "github.com/JonZhang3/hearth/internal/contracts"
+	"github.com/JonZhang3/hearth/internal/core"
 	"github.com/google/uuid"
 )
 
@@ -185,10 +186,10 @@ func (service *ChatService) branchEditedMessage(ctx context.Context, input chatE
 			return nil, err
 		}
 		if input.Edit == nil {
-			if !slices.ContainsFunc(worktreeSession.TabGroups, func(group c.WorktreeTabGroup) bool { return group.ID == input.TargetGroupID }) || slices.ContainsFunc(worktreeSession.Tabs, func(tab c.WorktreeTab) bool { return tab.TabIdentity().ID == input.TabID }) {
+			if !slices.ContainsFunc(worktreeSession.TabGroups, func(group c.ViewTabGroup) bool { return group.ID == input.TargetGroupID }) || core.HasViewTab(worktreeSession, input.TabID) {
 				return nil, errors.New("The target Tab Group or Tab is unavailable")
 			}
-		} else if !slices.ContainsFunc(worktreeSession.Tabs, func(tab c.WorktreeTab) bool {
+		} else if !slices.ContainsFunc(worktreeSession.Tabs, func(tab c.ViewTab) bool {
 			chat, ok := tab.(*c.ChatTab)
 			return ok && chat.ID == input.TabID && chat.ThreadID == thread.ID
 		}) {
@@ -479,7 +480,7 @@ func (service *ChatService) commitEditedVersion(ctx context.Context, source c.Ch
 		}
 		child.MessageCount = len(prior)
 		raw, _ := json.Marshal(child)
-		if _, e = s.conn.ExecContext(ctx, `INSERT INTO chat_threads(thread_id,worktree_id,snapshot_json,updated_at) VALUES(?,?,?,?)`, child.ID, child.WorktreeID, raw, now); e != nil {
+		if e = s.insertChatThreadLocked(ctx, &child, string(raw), now); e != nil {
 			return e
 		}
 		for _, item := range prior {
@@ -589,7 +590,7 @@ func (service *ChatService) commitEditedVersion(ctx context.Context, source c.Ch
 			}
 		}
 		if input.Edit == nil {
-			_, e = s.writeChatThreadLocked(&child, "thread.created")
+			_, e = s.writeChatThreadLocked(&child)
 			return e
 		}
 		original := versionBranch(*current)
@@ -603,10 +604,10 @@ func (service *ChatService) commitEditedVersion(ctx context.Context, source c.Ch
 		if _, e = s.conn.ExecContext(ctx, `UPDATE chat_messages SET snapshot_json=? WHERE message_id=? AND thread_id=?`, raw, message.ID, source.ID); e != nil {
 			return e
 		}
-		if _, e = s.writeChatThreadLocked(current, "thread.updated"); e != nil {
+		if _, e = s.writeChatThreadLocked(current); e != nil {
 			return e
 		}
-		_, e = s.writeChatThreadLocked(&child, "thread.created")
+		_, e = s.writeChatThreadLocked(&child)
 		return e
 	})
 	if err != nil && copyingAttachments {
@@ -714,7 +715,7 @@ func (service *ChatService) resumeEditedVersion(ctx context.Context, child c.Cha
 		if err != nil {
 			return nil, err
 		}
-		if !slices.ContainsFunc(worktree.Tabs, func(item c.WorktreeTab) bool {
+		if !slices.ContainsFunc(worktree.Tabs, func(item c.ViewTab) bool {
 			current, ok := item.(*c.ChatTab)
 			return ok && current.ID == tab && (current.ThreadID == saved.SourceThreadID || current.ThreadID == child.ID)
 		}) {
@@ -769,7 +770,7 @@ func (service *ChatService) bindChatVersion(ctx context.Context, worktree, tab, 
 		return nil, err
 	}
 	// A Chat placed elsewhere changes only its Threads; its Tab owner rebinds.
-	var sessionCopy *c.WorktreeSession
+	var sessionCopy *c.ChatView
 	var replacement *c.ChatTab
 	if !source.PlacedElsewhere {
 		session, err := service.sessions.getWorktreeLocked(worktree)
@@ -814,17 +815,17 @@ func (service *ChatService) bindChatVersion(ctx context.Context, worktree, tab, 
 			a.Active, b.Active, b.SelectedAt = false, true, chatNow()
 			origin.Branch, _ = json.Marshal(a)
 			target.Branch, _ = json.Marshal(b)
-			if _, e = s.writeChatThreadLocked(origin, "thread.updated"); e != nil {
+			if _, e = s.writeChatThreadLocked(origin); e != nil {
 				return e
 			}
-			if _, e = s.writeChatThreadLocked(target, "thread.updated"); e != nil {
+			if _, e = s.writeChatThreadLocked(target); e != nil {
 				return e
 			}
 		}
 		if sessionCopy == nil {
 			return nil
 		}
-		return s.writeWorktreeSessionLocked(ctx, sessionCopy, chatNow())
+		return s.writeChatViewLocked(ctx, sessionCopy, chatNow())
 	})
 	s.mu.Unlock()
 	if err != nil {
@@ -834,27 +835,27 @@ func (service *ChatService) bindChatVersion(ctx context.Context, worktree, tab, 
 		service.sessions.commitPersistedLocked(sessionCopy)
 	}
 	snapshot, err := service.storage.ReadChatSnapshot(to, 25, nil)
-	return &c.ChatTabCreateResult{WorktreeSession: sessionCopy, Snapshot: snapshot}, err
+	return &c.ChatTabCreateResult{ChatView: sessionCopy, Snapshot: snapshot}, err
 }
 
 // rebindChatTab returns a copy of session in which a Chat Tab shows Thread to
 // instead of from. tab names the Tab; when empty, the Tab showing from is used.
 // The returned Tab belongs to the copy so the caller can update its title. A
 // Thread may be shown by only one Tab.
-func rebindChatTab(session *c.WorktreeSession, tab, from, to string) (*c.WorktreeSession, *c.ChatTab, error) {
+func rebindChatTab(session *c.ChatView, tab, from, to string) (*c.ChatView, *c.ChatTab, error) {
 	if tab == "" {
 		if source := chatTabForThread(session, from); source != nil {
 			tab = source.ID
 		}
 	}
-	index := slices.IndexFunc(session.Tabs, func(item c.WorktreeTab) bool {
+	index := slices.IndexFunc(session.Tabs, func(item c.ViewTab) bool {
 		chat, ok := item.(*c.ChatTab)
 		return ok && chat.ID == tab && (chat.ThreadID == from || chat.ThreadID == to)
 	})
 	if index < 0 {
 		return nil, nil, errors.New("The Chat Tab is unavailable")
 	}
-	if slices.ContainsFunc(session.Tabs, func(item c.WorktreeTab) bool {
+	if slices.ContainsFunc(session.Tabs, func(item c.ViewTab) bool {
 		chat, ok := item.(*c.ChatTab)
 		return ok && chat.ID != tab && chat.ThreadID == to
 	}) {
@@ -873,7 +874,7 @@ func (s *SQLiteStorage) readChatVersionsLocked(thread c.ChatThread) (json.RawMes
 	if len(branch.Path) == 0 {
 		return nil, nil
 	}
-	rows, err := s.conn.QueryContext(context.Background(), `SELECT snapshot_json FROM chat_threads WHERE worktree_id=? AND json_extract(snapshot_json,'$.branch.rootThreadId')=? ORDER BY json_extract(snapshot_json,'$.createdAt'),thread_id`, thread.WorktreeID, branch.Root)
+	rows, err := s.conn.QueryContext(context.Background(), `SELECT `+chatSQL(chatThreadJSON, "t")+` FROM chat_threads t WHERE `+chatSQL(chatThreadInWorktree, "t")+` AND json_extract(t.snapshot_json,'$.branch.rootThreadId')=? ORDER BY json_extract(t.snapshot_json,'$.createdAt'),t.thread_id`, thread.WorktreeID, branch.Root)
 	if err != nil {
 		return nil, err
 	}

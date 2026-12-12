@@ -310,7 +310,7 @@ func (p *ProjectAdder) CreateWorktree(ctx context.Context, input c.WorktreeCreat
 		// other tools from removing it behind Hearth's back.
 		_, _ = worktreeGit(ctx, project.RootPath, "worktree", "lock", "--reason", hearthWorktreeLock, "--", target)
 		path := canonicalProjectPath(target)
-		if err = p.storage.RestoreLocalWorktree(path); err != nil {
+		if err = p.storage.RetireLocalWorktree(path); err != nil {
 			return nil, err
 		}
 		added, err := p.save(ctx, project.RootPath, "git", p.inspect(ctx, project.RootPath), project)

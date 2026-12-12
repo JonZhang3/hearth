@@ -33,17 +33,17 @@ func browserStartupFixture(t *testing.T) (*desktop, *browserPage, browserKey) {
 	t.Helper()
 	key := browserKey{worktree: "worktree", tab: "browser"}
 	tab := &c.BrowserTab{
-		WorktreeTabBase: c.WorktreeTabBase{
+		ViewTabBase: c.ViewTabBase{
 			ID: key.tab, Kind: "browser", Title: "Saved webpage", Status: "ready", CreatedAt: "2026-11-19T00:00:00Z",
 		},
 		WorktreeID: key.worktree, ProfileID: "default", URL: "https://old.example",
 		Viewport: c.BrowserViewport{Mode: "fill"}, Zoom: 1, ColorScheme: "system",
 	}
-	session, err := core.CreateWorktreeSession(key.worktree)
+	session, err := core.CreateBlankChatView(key.worktree)
 	if err != nil {
 		t.Fatal(err)
 	}
-	session, err = core.InsertWorktreeSidebarTab(session, tab)
+	session, err = core.InsertViewSidebarTab(session, tab)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -303,8 +303,8 @@ func TestApplicationQuitWaitsForDependentWritesAndHonorsCancellation(t *testing.
 
 func TestBrowserTabSurvivesEditsToAnotherChatView(t *testing.T) {
 	d, page, key := browserStartupFixture(t)
-	before := &c.WorktreeSession{WorktreeID: key.worktree, ViewID: "other-chat"}
-	after := &c.WorktreeSession{WorktreeID: key.worktree, ViewID: "other-chat"}
+	before := &c.ChatView{WorktreeID: key.worktree, ViewID: "other-chat"}
+	after := &c.ChatView{WorktreeID: key.worktree, ViewID: "other-chat"}
 	d.releaseClosedBrowsers(before, after)
 	if d.browser.pages[key] != page {
 		t.Fatal("editing another Chat view closed the Agent's Browser tab")

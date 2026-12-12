@@ -189,12 +189,12 @@ func (d *desktop) reconcileExplorerRename(v *explorerView, old, next string, fin
 		copied.path = app.RenameExplorerPath(copied.path, old, next)
 	}
 	v.dirty = true
-	d.reconcileWorktreeSession(v.worktree, func(current *c.WorktreeSession) *c.WorktreeSession {
+	d.reconcileChatView(v.worktree, func(current *c.ChatView) *c.ChatView {
 		if current == nil {
 			return nil
 		}
 		session := *current
-		session.Tabs = append([]c.WorktreeTab{}, session.Tabs...)
+		session.Tabs = append([]c.ViewTab{}, session.Tabs...)
 		changed := false
 		for i, tab := range session.Tabs {
 			switch file := tab.(type) {
@@ -299,7 +299,7 @@ func (d *desktop) explorerTrashDialog(ctx *n.Context, v *explorerView) {
 	})
 }
 func (d *desktop) removeExplorerTabs(v *explorerView, p string, finished func()) {
-	d.reconcileWorktreeSession(v.worktree, func(current *c.WorktreeSession) *c.WorktreeSession {
+	d.reconcileChatView(v.worktree, func(current *c.ChatView) *c.ChatView {
 		if current == nil {
 			return nil
 		}
@@ -308,11 +308,11 @@ func (d *desktop) removeExplorerTabs(v *explorerView, p string, finished func())
 			switch file := tab.(type) {
 			case *c.FileTab:
 				if file.Status == "ready" && file.ExternalPath == nil && explorerPathWithin(file.RelativePath, p) {
-					session, _ = core.RemoveWorktreeTabFromSession(session, file.ID)
+					session, _ = core.RemoveViewTab(session, file.ID)
 				}
 			case *c.GitDiffTab:
 				if file.Status == "ready" && explorerPathWithin(file.Source.Path, p) {
-					session, _ = core.RemoveWorktreeTabFromSession(session, file.ID)
+					session, _ = core.RemoveViewTab(session, file.ID)
 				}
 			}
 		}

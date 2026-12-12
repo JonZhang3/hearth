@@ -115,20 +115,37 @@ func (s *SQLiteStorage) FindLocalWorktreeByPath(path string) (*c.Worktree, error
 	return s.getWorktreeLocked(id)
 }
 
-func (s *SQLiteStorage) IsLocalWorktreeRemoved(project, path string) (bool, error) {
+// IsLocalWorktreeDetached reports whether the user hid the Project's checkout
+// at path from the Sidebar while it stayed on disk.
+func (s *SQLiteStorage) IsLocalWorktreeDetached(project, path string) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var found int
-	err := s.conn.QueryRowContext(context.Background(), `SELECT 1 FROM removed_local_worktrees WHERE project_id=? AND path=?`, project, path).Scan(&found)
+	err := s.conn.QueryRowContext(context.Background(), `SELECT 1 FROM worktrees w JOIN project_host_bindings b ON b.id=w.binding_id
+		WHERE b.host_key='local' AND w.project_id=? AND w.path=? AND w.availability='detached'`, project, path).Scan(&found)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
 	return err == nil, err
 }
-func (s *SQLiteStorage) RestoreLocalWorktree(path string) error {
+
+// ReviveLocalWorktree shows a hidden checkout again under its own identity, so
+// the Chats that ran there run again. The next discovery sets its availability.
+func (s *SQLiteStorage) ReviveLocalWorktree(path string) error {
+	return s.settleDetachedLocalWorktree(path, "unavailable")
+}
+
+// RetireLocalWorktree ends a hidden checkout's identity before a new one is
+// created at its path: the old one is gone, and its Chats stay read-only.
+func (s *SQLiteStorage) RetireLocalWorktree(path string) error {
+	return s.settleDetachedLocalWorktree(path, "removed")
+}
+
+func (s *SQLiteStorage) settleDetachedLocalWorktree(path, availability string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	_, err := s.conn.ExecContext(context.Background(), `DELETE FROM removed_local_worktrees WHERE path=?`, path)
+	_, err := s.conn.ExecContext(context.Background(), `UPDATE worktrees SET availability=? WHERE availability='detached' AND path=?
+		AND binding_id IN (SELECT id FROM project_host_bindings WHERE host_key='local')`, availability, path)
 	return err
 }
 
@@ -157,7 +174,7 @@ func (s *SQLiteStorage) SyncLocalWorktrees(project string, values []c.Worktree) 
 		}
 	}
 	return s.transaction(func() error {
-		if _, err := s.conn.ExecContext(context.Background(), `UPDATE worktrees SET availability='unavailable' WHERE binding_id=? AND availability!='removed'`, binding.ID); err != nil {
+		if _, err := s.conn.ExecContext(context.Background(), `UPDATE worktrees SET availability='unavailable' WHERE binding_id=? AND availability NOT IN ('removed','detached')`, binding.ID); err != nil {
 			return err
 		}
 		for _, v := range values {
@@ -165,7 +182,7 @@ func (s *SQLiteStorage) SyncLocalWorktrees(project string, values []c.Worktree) 
 			if v.DisplayName != nil {
 				display = *v.DisplayName
 			}
-			_, err := s.conn.ExecContext(context.Background(), `INSERT INTO worktrees(id,project_id,binding_id,path,branch,head,is_main_worktree,availability,display_name) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(binding_id,path) WHERE availability!='removed' DO UPDATE SET branch=excluded.branch,head=excluded.head,is_main_worktree=excluded.is_main_worktree,availability=excluded.availability`, v.ID, project, binding.ID, v.Path, v.Branch, v.Head, v.IsMainWorktree, v.Availability, display)
+			_, err := s.conn.ExecContext(context.Background(), `INSERT INTO worktrees(id,project_id,binding_id,path,branch,head,is_main_worktree,availability,display_name) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(binding_id,path) WHERE availability!='removed' DO UPDATE SET branch=excluded.branch,head=excluded.head,is_main_worktree=excluded.is_main_worktree,availability=CASE worktrees.availability WHEN 'detached' THEN 'detached' ELSE excluded.availability END`, v.ID, project, binding.ID, v.Path, v.Branch, v.Head, v.IsMainWorktree, v.Availability, display)
 			if err != nil {
 				return err
 			}

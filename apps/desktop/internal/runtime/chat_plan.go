@@ -184,7 +184,7 @@ func (s *SQLiteStorage) reserveChatPlanLocked(target *c.ChatThread, source *chat
 	}
 	owner.PlanExecution, _ = json.Marshal(chatPlanExecution{TargetThreadID: target.ID, TargetMessageID: messageID})
 	if owner != target {
-		if _, err := s.writeChatThreadLocked(owner, "plan.implementation-started"); err != nil {
+		if _, err := s.writeChatThreadLocked(owner); err != nil {
 			return "", err
 		}
 	}
@@ -224,7 +224,7 @@ func (s *SQLiteStorage) settleChatPlanLocked(target *c.ChatThread, execution *ch
 		target.InteractionMode = "default"
 	}
 	if owner != target {
-		_, err = s.writeChatThreadLocked(owner, "plan.implementation-settled")
+		_, err = s.writeChatThreadLocked(owner)
 	}
 	return err
 }

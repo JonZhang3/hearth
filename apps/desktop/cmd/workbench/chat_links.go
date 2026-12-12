@@ -182,7 +182,7 @@ func (d *desktop) openChatPath(worktree string, target chatPathTarget) {
 // Capture the visible tab before the Runtime lookup. Tab selection may still
 // be waiting for persistence when the user clicks, or change before it returns.
 func (d *desktop) beginChatPathOpen(worktree string, navigate bool) func() bool {
-	origin := d.presentedWorktreeSession()
+	origin := d.presentedChatView()
 	if origin == nil || origin.WorktreeID != worktree || origin.ActiveTabID == nil {
 		return nil
 	}
@@ -192,7 +192,7 @@ func (d *desktop) beginChatPathOpen(worktree string, navigate bool) func() bool 
 	}
 	sequence := d.chat.pathNavigation
 	return func() bool {
-		current := d.presentedWorktreeSession()
+		current := d.presentedChatView()
 		return (!navigate || sequence == d.chat.pathNavigation) && current != nil && current.WorktreeID == worktree && current.ViewID == viewID && optionalID(current.ActiveTabID) == tabID
 	}
 }
@@ -270,7 +270,7 @@ func (d *desktop) openChatPathWithAction(worktree string, target chatPathTarget,
 			}
 			switch file.Kind {
 			case "directory":
-				d.openWorktreeTool(worktree, "file-explorer")
+				d.openViewTool(worktree, "file-explorer")
 				if file.RelativePath != "" {
 					d.revealExplorerPath(d.explorerView(), file.RelativePath, visible)
 				}

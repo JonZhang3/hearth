@@ -34,7 +34,7 @@ func (s *SQLiteStorage) chatAgentsLocked(parent string) ([]c.ChatAgent, error) {
 	rows, err := s.conn.QueryContext(context.Background(), `WITH RECURSIVE children(id) AS (
 	SELECT thread_id FROM chat_threads WHERE json_extract(snapshot_json,'$.parentThreadId')=? AND json_extract(snapshot_json,'$.createdBy')='agent' AND json_extract(snapshot_json,'$.archivedAt') IS NULL
 	UNION SELECT t.thread_id FROM chat_threads t JOIN children c ON json_extract(t.snapshot_json,'$.parentThreadId')=c.id WHERE json_extract(t.snapshot_json,'$.createdBy')='agent' AND json_extract(t.snapshot_json,'$.archivedAt') IS NULL)
-	SELECT 'managed',t.snapshot_json,t.created_at FROM (SELECT thread_id,snapshot_json,json_extract(snapshot_json,'$.createdAt') AS created_at FROM chat_threads) t JOIN children c ON c.id=t.thread_id WHERE t.thread_id!=?
+	SELECT 'managed',t.snapshot_json,t.created_at FROM (SELECT thread_id,`+chatSQL(chatThreadJSON, "chat_threads")+` AS snapshot_json,json_extract(snapshot_json,'$.createdAt') AS created_at FROM chat_threads) t JOIN children c ON c.id=t.thread_id WHERE t.thread_id!=?
 	UNION ALL SELECT 'provider',snapshot_json,created_at FROM chat_provider_agents WHERE parent_thread_id=? ORDER BY 3,2`, parent, parent, parent)
 	if err != nil {
 		return nil, err
@@ -68,12 +68,12 @@ func (s *SQLiteStorage) chatAgentsLocked(parent string) ([]c.ChatAgent, error) {
 }
 
 type chatAgentRequest struct {
-	SubscriptionID                                                       string
-	Direction, Cursor                                                    string
-	Limit                                                                int
-	ParentThreadID, ThreadID, AgentID, Title, Prompt, Action, WorktreeID string
-	ProviderInstanceID, ModelID                                          *string
-	ModelOptions                                                         map[string]any
+	SubscriptionID                                           string
+	Direction, Cursor                                        string
+	Limit                                                    int
+	ParentThreadID, ThreadID, AgentID, Title, Prompt, Action string
+	ProviderInstanceID, ModelID                              *string
+	ModelOptions                                             map[string]any
 }
 
 func (s *ChatService) handleAgent(ctx context.Context, req c.Request) (any, error) {
@@ -242,10 +242,8 @@ func (s *ChatService) createAgent(ctx context.Context, parent c.ChatThread, q ch
 	if title == "" || utf8.RuneCountInString(title) > 160 || prompt == "" || core.ChatMessageTooLong(prompt) {
 		return empty, errors.New("An agent requires a title and a task")
 	}
-	worktree := q.WorktreeID
-	if worktree == "" {
-		worktree = parent.WorktreeID
-	}
+	// An Agent Thread belongs to its parent's Chat, so it runs in its Worktree.
+	worktree := parent.WorktreeID
 	b, err := s.storage.ResolveWorktreeBinding(worktree)
 	if err != nil {
 		return empty, err
@@ -319,7 +317,7 @@ func (s *ChatService) createAgent(ctx context.Context, parent c.ChatThread, q ch
 		if !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
-		_, err = s.storage.conn.ExecContext(ctx, "INSERT INTO chat_threads(thread_id,worktree_id,snapshot_json,updated_at) VALUES(?,?,?,?)", thread.ID, worktree, string(raw), stamp)
+		err = s.storage.insertChatThreadLocked(ctx, &thread, string(raw), stamp)
 		if err != nil {
 			return err
 		}
@@ -421,7 +419,7 @@ func (s *ChatService) agentDetail(ctx context.Context, a c.ChatAgent, agents []c
 	args = append(args, limit+1)
 	s.storage.mu.Lock()
 	defer s.storage.mu.Unlock()
-	if err := s.storage.conn.QueryRowContext(ctx, "SELECT COALESCE(MAX(sequence),0) FROM chat_events WHERE thread_id=?", source).Scan(&d.SnapshotSequence); err != nil {
+	if err := s.storage.conn.QueryRowContext(ctx, chatRevisionOf, source).Scan(&d.SnapshotSequence); err != nil {
 		return nil, err
 	}
 	rows, err := s.storage.conn.QueryContext(ctx, "SELECT ord,ident,snapshot_json FROM ("+statement+") "+where+" ORDER BY ord "+order+",ident "+order+" LIMIT ?", args...)
@@ -479,6 +477,10 @@ func (s *ChatService) agentDetail(ctx context.Context, a c.ChatAgent, agents []c
 			var a c.ChatActivity
 			if err = json.Unmarshal(r.raw, &a); err != nil {
 				return nil, err
+			}
+			// A managed Agent's row is read back whole from its own Chat.
+			if s.omitToolOutput && prefix == "chat_" && len(r.raw) > chatToolOutputInline {
+				omitChatToolOutput(&a)
 			}
 			d.Activities = append(d.Activities, a)
 		}

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"path/filepath"
 	"slices"
@@ -23,7 +24,8 @@ type chatCommandAction c.ChatCommandAction
 
 func chatToolPayload(activity c.ChatActivity) map[string]any {
 	payload := activity.Payload
-	if _, ok := payload["commandActions"]; ok {
+	// A stored command keeps its steps only in its presentation.
+	if _, ok := payload["commandActions"]; ok || payload["type"] == "commandExecution" {
 		return payload
 	}
 	data, _ := payload["data"].(map[string]any)
@@ -158,8 +160,12 @@ func chatToolActionLabel(tr i18n.Translator, action, status string) string {
 	return labels["tool"][phase]()
 }
 
-func (d *desktop) chatToolRows(ctx *n.Context, view *chatView, activity c.ChatActivity, live, tree, last bool) {
+func (d *desktop) chatToolRows(ctx *n.Context, view *chatView, activity c.ChatActivity, source string, live, tree, last bool) {
 	t, tr := d.theme, d.tr
+	if source == "" {
+		source = activity.ID
+	}
+	activity, omitted := wholeChatTool(view, activity, source)
 	item := chatToolPayload(activity)
 	actions := chatCommandActions(activity, item)
 	p := activity.Payload
@@ -240,6 +246,9 @@ func (d *desktop) chatToolRows(ctx *n.Context, view *chatView, activity c.ChatAc
 				}
 			}
 		}
+	}
+	if omitted {
+		commandDetails = d.chatToolOutputPending(view, activity, source)
 	}
 	if len(actions) == 0 {
 		kind, _ := item["type"].(string)
@@ -361,6 +370,9 @@ func (d *desktop) chatToolRows(ctx *n.Context, view *chatView, activity c.ChatAc
 		if action != "run" && (chatToolWebSearch(activity) != nil || len(changes) > 0 || p["input"] != nil || item["arguments"] != nil || item["result"] != nil || item["output"] != nil || item["error"] != nil || detail != "" || activity.Tool != nil && len(activity.Tool.Results) > 0) {
 			details = func(ctx *n.Context) { d.chatNonCommandDetails(ctx, view, activity, changes, detail) }
 		}
+		if omitted {
+			details = commandDetails
+		}
 		if identity.integration.browser {
 			action = "browser"
 		}
@@ -416,9 +428,86 @@ func (d *desktop) chatToolRows(ctx *n.Context, view *chatView, activity c.ChatAc
 			} else if !shell && (p["input"] != nil || p["result"] != nil || item["error"] != nil || detail != "" || activity.Tool != nil && len(activity.Tool.Results) > 0) {
 				details = func(ctx *n.Context) { d.chatNonCommandDetails(ctx, view, activity, nil, detail) }
 			}
+			if omitted {
+				details = commandDetails
+			}
 		}
 		d.chatToolActionRow(ctx, root, view, id, line, action.Type, memberStatus, tree, last && i+1 == len(actions), details)
 	}
+}
+
+// chatToolOutput is the whole form of a tool row whose page omitted its output.
+type chatToolOutput struct {
+	updatedAt string
+	activity  *c.ChatActivity
+	err       error
+	loading   bool
+}
+
+// chatToolOutputCache bounds the whole tool rows a Chat view keeps.
+const chatToolOutputCache = 64
+
+// wholeChatTool returns the activity with the output its page omitted, once
+// read, and whether it is still waiting for it.
+func wholeChatTool(view *chatView, activity c.ChatActivity, source string) (c.ChatActivity, bool) {
+	if !activity.OutputOmitted {
+		return activity, false
+	}
+	entry := view.toolOutputs[source]
+	if entry == nil || entry.updatedAt != activity.UpdatedAt || entry.activity == nil {
+		return activity, true
+	}
+	// Keep what the timeline merged into this row; only the output is read back.
+	whole := *entry.activity
+	activity.Tool, activity.Payload, activity.OutputOmitted = whole.Tool, whole.Payload, false
+	if whole.Detail != "" {
+		activity.Detail = whole.Detail
+	}
+	return activity, false
+}
+
+// chatToolOutputPending stands in for the details of a row whose output is
+// still to be read. It starts the read when the row is first expanded.
+func (d *desktop) chatToolOutputPending(view *chatView, activity c.ChatActivity, source string) func(*n.Context) {
+	return func(ctx *n.Context) {
+		entry := d.readChatToolOutput(view, activity, source)
+		text := d.tr.ChatLoading()
+		if entry.err != nil {
+			text = d.tr.UserError(entry.err, "userErrors.chat")
+		}
+		n.Text(ctx, text).FillWidth().Wrap().FontSize(d.theme.UIFontSize).TextColor(d.theme.Tokens.Color("muted-foreground"))
+	}
+}
+
+func (d *desktop) readChatToolOutput(view *chatView, activity c.ChatActivity, source string) *chatToolOutput {
+	if entry := view.toolOutputs[source]; entry != nil && entry.updatedAt == activity.UpdatedAt {
+		return entry
+	}
+	if view.toolOutputs == nil {
+		view.toolOutputs = map[string]*chatToolOutput{}
+	}
+	// Evict one read output, so the other expanded rows keep theirs.
+	if len(view.toolOutputs) >= chatToolOutputCache {
+		for id, entry := range view.toolOutputs {
+			if !entry.loading {
+				delete(view.toolOutputs, id)
+				break
+			}
+		}
+	}
+	entry := &chatToolOutput{updatedAt: activity.UpdatedAt, loading: true}
+	view.toolOutputs[source] = entry
+	worktree, thread := view.worktreeID, activity.ThreadID
+	go func() {
+		whole, err := d.client.ReadChatActivity(context.Background(), worktree, thread, source)
+		mygo.RunOnMain(func() {
+			entry.loading, entry.activity, entry.err = false, whole, err
+			if view.toolOutputs[source] == entry && d.window != nil {
+				d.window.Invalidate()
+			}
+		})
+	}()
+	return entry
 }
 
 type toolActionLine struct {
@@ -1068,7 +1157,7 @@ func (d *desktop) chatToolGroup(ctx *n.Context, view *chatView, row chatTurnRow)
 					key := ctx.Key(member.id)
 					switch {
 					case member.entry.tool():
-						d.chatToolRows(key, view, *member.entry.activity, member.toolLive, true, last)
+						d.chatToolRows(key, view, *member.entry.activity, member.entry.outputSource, member.toolLive, true, last)
 					case member.entry.reasoning():
 						d.chatGroupedReasoning(key, view, member, last)
 					}

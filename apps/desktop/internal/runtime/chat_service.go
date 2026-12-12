@@ -20,6 +20,7 @@ import (
 // ChatService owns conversation mutations; UI widgets never write SQLite or
 // reconstruct a Thread from whichever Worktree happens to be visible.
 type ChatService struct {
+	omitToolOutput bool
 	watchMu        sync.Mutex
 	watches        map[string]agentWatch
 	agentMu        sync.Mutex
@@ -31,7 +32,7 @@ type ChatService struct {
 	navigationRemove      func(string, string)
 	navigationCompletions sync.Map
 	storage               *SQLiteStorage
-	sessions              *SessionSnapshotStore
+	sessions              *ChatViewStore
 	events                *RuntimeEventBus
 	registry              *ProviderRegistryState
 	remoteProviders       *RemoteProviderRouter
@@ -66,7 +67,7 @@ type ChatService struct {
 	openCodeHosts   openCodeHosts
 }
 
-func NewChatService(storage *SQLiteStorage, sessions *SessionSnapshotStore, events *RuntimeEventBus, registry *ProviderRegistryState, resources *WorktreeResources) *ChatService {
+func NewChatService(storage *SQLiteStorage, sessions *ChatViewStore, events *RuntimeEventBus, registry *ProviderRegistryState, resources *WorktreeResources) *ChatService {
 	if storage == nil || sessions == nil || events == nil || resources == nil {
 		panic("Chat requires persistence, Worktree ownership and events")
 	}
@@ -86,6 +87,11 @@ func (service *ChatService) AttachAccounts(accounts *ProviderAccountExecutions) 
 	service.accounts = accounts
 }
 
+// OmitToolOutput lets transcript pages and updates leave out large finished
+// tool outputs, which the Desktop reads when a row is expanded. A Relay keeps
+// them: an older desktop behind it could not read them back.
+func (service *ChatService) OmitToolOutput() { service.omitToolOutput = true }
+
 // AttachProviderUsage enables account-scoped quotas from live Chat sessions.
 func (service *ChatService) AttachProviderUsage(usage *ProviderUsage) { service.usage = usage }
 
@@ -94,7 +100,7 @@ func (service *ChatService) AttachPathSearch(router *FileHostRouter) { service.p
 
 func (service *ChatService) publish(id string) (*c.ChatThreadSnapshot, error) {
 	service.settleAgentSummary(id)
-	snapshot, err := service.storage.ReadChatSnapshot(id, 25, nil)
+	snapshot, err := service.storage.readChatHistory(c.ChatHistoryRead{ThreadID: id, TurnLimit: 25}, nil, nil, "", service.omitToolOutput)
 	if err != nil {
 		return nil, err
 	}
@@ -252,41 +258,47 @@ func (service *ChatService) createTab(ctx context.Context, input c.ChatTabCreate
 	thread.ProviderAccountID = input.ProviderAccountID
 	thread.AutoAcceptPermissions = input.AutoAcceptPermissions && provider != nil && provider.SupportsAutoAcceptPermissions != nil && *provider.SupportsAutoAcceptPermissions
 	if input.Landing {
-		landing, err := service.reusableLanding(input.WorktreeID)
+		draft, err := service.reusableDraft()
 		if err != nil {
 			return nil, err
 		}
-		if landing != nil {
-			return service.configureLanding(landing, thread)
+		// A draft whose page cannot follow it, to or from another host, away
+		// from a checkout that is gone, or from a page with a changed file
+		// left open, goes alone and keeps what was typed; the page stays with
+		// its files. One that refers to its Worktree's files gives way to a
+		// new draft and stays an unsent Chat.
+		if draft != nil && draft.Snapshot.Thread.WorktreeID != input.WorktreeID &&
+			(!service.draftMovable(draft.Snapshot.Thread.WorktreeID, input.WorktreeID) || service.sessions.DraftPageDirty(draft.Snapshot.Thread.WorktreeID)) {
+			return service.rehomeDraft(draft.Snapshot.Thread.ID, thread)
 		}
-		if err := service.storage.CreateLandingChat(thread); err != nil {
-			return nil, err
+		if draft != nil {
+			if draft.Snapshot.Thread.WorktreeID != input.WorktreeID {
+				thread := draft.Snapshot.Thread
+				return nil, &c.RuntimeError{Code: "CHAT_DRAFT_ELSEWHERE", Message: "The new Chat is open in another Worktree.",
+					Details: map[string]any{"threadId": thread.ID, "worktreeId": thread.WorktreeID}}
+			}
+			return service.configureLanding(draft, thread)
 		}
-		current, err := service.sessions.GetActiveView(input.WorktreeID)
-		if err != nil {
-			return nil, err
-		}
-		snapshot, err := service.publish(thread.ID)
-		return &c.ChatTabCreateResult{WorktreeSession: current, Snapshot: snapshot}, err
+		return service.landOnNewDraft(thread)
 	}
 	// Serialize against all Worktree snapshot mutations, not just Chat creates.
 	service.sessions.mu.Lock()
-	var saved *c.WorktreeSession
+	var saved *c.ChatView
 	err = func() error {
 		all, err := service.sessions.aggregateLocked(input.WorktreeID)
 		if err != nil {
 			return err
 		}
-		if slices.ContainsFunc(all.Tabs, func(tab c.WorktreeTab) bool { return tab.TabIdentity().ID == input.TabID }) {
-			return sshPromptError("WORKTREE_TAB_ALREADY_EXISTS", "The Tab already exists.")
+		if core.HasViewTab(all, input.TabID) {
+			return sshPromptError("VIEW_TAB_ALREADY_EXISTS", "The Tab already exists.")
 		}
 		// A new Chat gets its own view, presented in place of the current one.
 		view, err := service.sessions.newViewLocked(input.WorktreeID, thread.ID)
 		if err != nil {
 			return err
 		}
-		tab := &c.ChatTab{WorktreeTabBase: c.WorktreeTabBase{ID: input.TabID, Kind: "chat", Title: thread.Title, Status: "ready", CreatedAt: now}, WorktreeID: thread.WorktreeID, ThreadID: thread.ID}
-		if view, err = core.InsertWorktreeTab(view, tab, ""); err != nil {
+		tab := &c.ChatTab{ViewTabBase: c.ViewTabBase{ID: input.TabID, Kind: "chat", Title: thread.Title, Status: "ready", CreatedAt: now}, WorktreeID: thread.WorktreeID, ThreadID: thread.ID}
+		if view, err = core.InsertViewTab(view, tab, ""); err != nil {
 			return err
 		}
 		if err = service.storage.CreateChatWithSession(thread, view); err != nil {
@@ -302,7 +314,7 @@ func (service *ChatService) createTab(ctx context.Context, input c.ChatTabCreate
 		return nil, err
 	}
 	snapshot, err := service.publish(thread.ID)
-	return &c.ChatTabCreateResult{WorktreeSession: saved, Snapshot: snapshot}, err
+	return &c.ChatTabCreateResult{ChatView: saved, Snapshot: snapshot}, err
 }
 
 // configureLanding gives a reused new-chat page the selection a new Chat would
@@ -331,10 +343,26 @@ func (service *ChatService) configureLanding(landing *c.ChatTabCreateResult, fre
 	return landing, err
 }
 
-// reusableLanding returns the Worktree's new-chat page while it is still an
-// unsent Chat without a Tab, or nil once it has been used, moved or opened.
-func (service *ChatService) reusableLanding(worktree string) (*c.ChatTabCreateResult, error) {
-	id, err := service.storage.LandingChat(worktree)
+// draftMovable reports whether the draft can move between the Worktrees:
+// both available and on this host.
+func (service *ChatService) draftMovable(source, target string) bool {
+	for _, id := range []string{source, target} {
+		worktree, err := service.storage.GetWorktree(id)
+		if err != nil || worktree == nil || worktree.Availability != "available" {
+			return false
+		}
+		binding, err := service.storage.ResolveWorktreeBinding(id)
+		if err != nil || binding == nil || binding.Host.Kind != "local" {
+			return false
+		}
+	}
+	return true
+}
+
+// reusableDraft returns the draft, the new-chat page, while it is still an
+// unsent Chat without a Tab, or nil once it has been used or opened.
+func (service *ChatService) reusableDraft() (*c.ChatTabCreateResult, error) {
+	id, err := service.storage.DraftChat()
 	if err != nil || id == "" {
 		return nil, err
 	}
@@ -343,7 +371,8 @@ func (service *ChatService) reusableLanding(worktree string) (*c.ChatTabCreateRe
 		return nil, err
 	}
 	t := snapshot.Thread
-	if t.WorktreeID != worktree || t.MessageCount != 0 || t.ArchivedAt != nil || t.ActiveTurnID != nil || len(t.ComposerSubmissions) > 0 {
+	worktree := t.WorktreeID
+	if t.MessageCount != 0 || t.ArchivedAt != nil || t.ActiveTurnID != nil || len(t.ComposerSubmissions) > 0 {
 		return nil, nil
 	}
 	// A Chat some view already presents is no longer an unsent page.
@@ -358,7 +387,7 @@ func (service *ChatService) reusableLanding(worktree string) (*c.ChatTabCreateRe
 	if err != nil {
 		return nil, err
 	}
-	return &c.ChatTabCreateResult{WorktreeSession: session, Snapshot: snapshot}, nil
+	return &c.ChatTabCreateResult{ChatView: session, Snapshot: snapshot}, nil
 }
 
 // Handle exposes migrated Chat RPC methods and the native Composer catalog
@@ -602,18 +631,26 @@ func (service *ChatService) Handle(ctx context.Context, request c.Request) (any,
 			(identity.QuestionsOnly || target != "") && before != nil ||
 			(identity.QuestionsOnly || identity.AtMessageID != "") && activity != nil ||
 			identity.QuestionsOnly && target != "" ||
+			identity.ActivityID != "" && (identity.QuestionsOnly || identity.QuestionsAfter != nil || target != "" || before != nil || activity != nil) ||
 			identity.QuestionsAfter != nil && (!identity.QuestionsOnly || identity.QuestionsAfter.Ordinal < 0 || identity.QuestionsAfter.MessageID == "") {
 			return nil, errors.New("conflicting Chat history selectors")
 		}
-		snapshot, err := service.storage.readChatHistory(identity, before, activity, target)
+		snapshot, err := service.storage.readChatHistory(identity, before, activity, target, service.omitToolOutput)
 		if err == nil && identity.WorktreeID != "" && snapshot.Thread.WorktreeID != identity.WorktreeID {
 			return nil, sshPromptError("WORKTREE_HOST_MISMATCH", "The selected Worktree does not own this Chat.")
 		}
 		if err == nil {
-			if worktree, readErr := service.storage.GetWorktree(snapshot.Thread.WorktreeID); readErr != nil {
+			worktree, readErr := service.storage.GetWorktree(snapshot.Thread.WorktreeID)
+			if readErr != nil {
 				return nil, readErr
-			} else if worktree != nil && worktree.Availability == "removed" {
-				snapshot.Execution = c.ChatExecutionWorktreeRemoved
+			}
+			execution, readErr := worktreeTranscriptExecution(service.storage, worktree)
+			if readErr != nil {
+				return nil, readErr
+			}
+			// A Turn that outlived its checkout can still be stopped.
+			if execution != "" && snapshot.Thread.Status != "running" {
+				snapshot.Execution = execution
 			}
 		}
 		return snapshot, err
@@ -773,7 +810,7 @@ func (s *SQLiteStorage) mutateChatWithDelta(id string, mutate func(*c.ChatThread
 		streaming := delta != nil && write.streaming && thread.ArchivedAt == nil && thread.Status == "running"
 		if streaming {
 			var base int64
-			if err := s.conn.QueryRowContext(context.Background(), "SELECT COALESCE(MAX(sequence),0) FROM chat_events WHERE thread_id=?", id).Scan(&base); err != nil {
+			if err := s.conn.QueryRowContext(context.Background(), chatRevisionOf, id).Scan(&base); err != nil {
 				return err
 			}
 			delta.BaseSequence = &base
@@ -834,7 +871,7 @@ func (s *SQLiteStorage) mutateChatWithDelta(id string, mutate func(*c.ChatThread
 			}
 		}
 		thread.UpdatedAt = chatNow()
-		sequence, err := s.writeChatThreadLocked(thread, "thread.updated")
+		sequence, err := s.writeChatThreadLocked(thread)
 		if streaming && err == nil {
 			delta.Type, delta.EventID, delta.CreatedAt = "chat.updated", uuid.NewString(), thread.UpdatedAt
 			delta.ThreadID, delta.WorktreeID, delta.Sequence = id, thread.WorktreeID, sequence

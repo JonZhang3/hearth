@@ -14,7 +14,6 @@ import (
 
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/JonZhang3/hearth/internal/core"
-	"github.com/google/uuid"
 )
 
 func chatNow() string { return time.Now().UTC().Format(time.RFC3339Nano) }
@@ -43,7 +42,7 @@ func (s *SQLiteStorage) chatThreadWorktree(ctx context.Context, id string) (stri
 // chatThreadWorktreeLocked returns "" when no Thread has the identity.
 func (s *SQLiteStorage) chatThreadWorktreeLocked(ctx context.Context, id string) (string, error) {
 	var worktree string
-	err := s.conn.QueryRowContext(ctx, `SELECT worktree_id FROM chat_threads WHERE thread_id=?`, id).Scan(&worktree)
+	err := s.conn.QueryRowContext(ctx, `SELECT chat.worktree_id FROM chat_threads t JOIN chats chat ON chat.id=t.chat_id WHERE t.thread_id=?`, id).Scan(&worktree)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}
@@ -52,7 +51,7 @@ func (s *SQLiteStorage) chatThreadWorktreeLocked(ctx context.Context, id string)
 
 func (s *SQLiteStorage) chatThreadLocked(id string) (*c.ChatThread, error) {
 	var raw string
-	err := s.conn.QueryRowContext(context.Background(), `SELECT snapshot_json FROM chat_threads WHERE thread_id=?`, id).Scan(&raw)
+	err := s.conn.QueryRowContext(context.Background(), `SELECT `+chatSQL(chatThreadJSON, "t")+` FROM chat_threads t WHERE t.thread_id=?`, id).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, sshPromptError("CHAT_THREAD_NOT_FOUND", "The Chat is unavailable.")
 	}
@@ -92,7 +91,7 @@ func (s *SQLiteStorage) chatThreadLocked(id string) (*c.ChatThread, error) {
 	return &thread, nil
 }
 
-func (s *SQLiteStorage) writeChatThreadLocked(thread *c.ChatThread, event string) (int64, error) {
+func (s *SQLiteStorage) writeChatThreadLocked(thread *c.ChatThread) (int64, error) {
 	for _, submission := range thread.ComposerSubmissions {
 		raw, err := json.Marshal(submission)
 		if err != nil {
@@ -113,24 +112,20 @@ func (s *SQLiteStorage) writeChatThreadLocked(thread *c.ChatThread, event string
 	if err != nil {
 		return 0, err
 	}
-	_, err = s.conn.ExecContext(context.Background(), `UPDATE chat_threads SET snapshot_json=?,updated_at=? WHERE thread_id=? AND worktree_id=?`, string(raw), thread.UpdatedAt, thread.ID, thread.WorktreeID)
+	_, err = s.conn.ExecContext(context.Background(), `UPDATE chat_threads SET snapshot_json=`+storedChatThread+`,updated_at=? WHERE thread_id=? AND `+chatSQL(chatThreadInWorktree, "chat_threads"), string(raw), thread.UpdatedAt, thread.ID, thread.WorktreeID)
 	if err != nil {
 		return 0, err
 	}
-	result, err := s.conn.ExecContext(context.Background(), `INSERT INTO chat_events(event_id,thread_id,event_type,payload_json,created_at) VALUES(?,?,?,'{}',?)`, uuid.NewString(), thread.ID, event, thread.UpdatedAt)
-	if err != nil {
-		return 0, err
-	}
-	return result.LastInsertId()
+	return s.advanceChatRevisionLocked(context.Background(), thread.ID, 0)
 }
 
 // CreateChatWithSession commits both identities together. A failed Tab write
 // cannot leave an orphan conversation or replace an existing resource owner.
-func (s *SQLiteStorage) CreateChatWithSession(thread c.ChatThread, session *c.WorktreeSession) error {
+func (s *SQLiteStorage) CreateChatWithSession(thread c.ChatThread, session *c.ChatView) error {
 	return s.createChatWithSession(thread, session, nil)
 }
 
-func (s *SQLiteStorage) createChatWithSession(thread c.ChatThread, session *c.WorktreeSession, preserveHistory func() error) error {
+func (s *SQLiteStorage) createChatWithSession(thread c.ChatThread, session *c.ChatView, preserveHistory func() error) error {
 	if session == nil || session.WorktreeID != thread.WorktreeID {
 		return errors.New("Chat and Tab Worktree ownership mismatch")
 	}
@@ -138,10 +133,10 @@ func (s *SQLiteStorage) createChatWithSession(thread c.ChatThread, session *c.Wo
 	if err != nil {
 		return err
 	}
-	if _, err = c.ParseWorktreeSession(raw); err != nil {
+	if _, err = c.ParseChatView(raw); err != nil {
 		return err
 	}
-	if !slices.ContainsFunc(session.Tabs, func(tab c.WorktreeTab) bool {
+	if !slices.ContainsFunc(session.Tabs, func(tab c.ViewTab) bool {
 		chat, ok := tab.(*c.ChatTab)
 		return ok && chat.ThreadID == thread.ID && chat.WorktreeID == thread.WorktreeID
 	}) {
@@ -154,13 +149,13 @@ func (s *SQLiteStorage) createChatWithSession(thread c.ChatThread, session *c.Wo
 		if err != nil {
 			return err
 		}
-		if _, err = s.conn.ExecContext(context.Background(), `INSERT INTO chat_threads(thread_id,worktree_id,snapshot_json,updated_at) VALUES(?,?,?,?)`, thread.ID, thread.WorktreeID, string(threadRaw), thread.UpdatedAt); err != nil {
+		if err = s.insertChatThreadLocked(context.Background(), &thread, string(threadRaw), thread.UpdatedAt); err != nil {
 			return err
 		}
-		if _, err = s.writeChatThreadLocked(&thread, "thread.created"); err != nil {
+		if _, err = s.writeChatThreadLocked(&thread); err != nil {
 			return err
 		}
-		if err = s.writeWorktreeSessionLocked(context.Background(), session, session.UpdatedAt); err != nil {
+		if err = s.writeChatViewLocked(context.Background(), session, session.UpdatedAt); err != nil {
 			return err
 		}
 		if preserveHistory != nil {
@@ -169,40 +164,6 @@ func (s *SQLiteStorage) createChatWithSession(thread c.ChatThread, session *c.Wo
 			}
 		}
 		return s.pruneClosedEmptyChatThreads(session.WorktreeID)
-	})
-}
-
-// LandingChat returns the Thread reserved as a Worktree's new-chat page, or
-// "" when it has none.
-func (s *SQLiteStorage) LandingChat(worktree string) (string, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	var id string
-	err := s.conn.QueryRowContext(context.Background(), `SELECT thread_id FROM chat_landing WHERE worktree_id=?`, worktree).Scan(&id)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", nil
-	}
-	return id, err
-}
-
-// CreateLandingChat persists an empty Chat without a Tab and makes it the
-// Worktree's new-chat page, replacing a page that has since been used.
-func (s *SQLiteStorage) CreateLandingChat(thread c.ChatThread) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.transaction(func() error {
-		raw, err := json.Marshal(thread)
-		if err != nil {
-			return err
-		}
-		if _, err = s.conn.ExecContext(context.Background(), `INSERT INTO chat_threads(thread_id,worktree_id,snapshot_json,updated_at) VALUES(?,?,?,?)`, thread.ID, thread.WorktreeID, string(raw), thread.UpdatedAt); err != nil {
-			return err
-		}
-		if _, err = s.writeChatThreadLocked(&thread, "thread.created"); err != nil {
-			return err
-		}
-		_, err = s.conn.ExecContext(context.Background(), `INSERT INTO chat_landing(worktree_id,thread_id) VALUES(?,?) ON CONFLICT(worktree_id) DO UPDATE SET thread_id=excluded.thread_id`, thread.WorktreeID, thread.ID)
-		return err
 	})
 }
 
@@ -246,7 +207,7 @@ func (s *SQLiteStorage) UpdateChatDraft(input c.ChatDraftUpdateInput) (*c.ChatTh
 		thread.Draft, thread.DraftDocument = input.Draft, slices.Clone(input.Document)
 		thread.DraftRevision++
 		thread.UpdatedAt = chatNow()
-		_, err = s.writeChatThreadLocked(thread, "thread.draft-updated")
+		_, err = s.writeChatThreadLocked(thread)
 		saved = thread
 		return err
 	})
@@ -309,7 +270,7 @@ func parseChatActivityCursor(value string) (*chatActivityCursor, error) {
 }
 
 func (s *SQLiteStorage) readChatSnapshotPage(id string, turnLimit int, before *int64, activity *chatActivityCursor) (*c.ChatThreadSnapshot, error) {
-	return s.readChatHistory(c.ChatHistoryRead{ThreadID: id, TurnLimit: turnLimit}, before, activity, "")
+	return s.readChatHistory(c.ChatHistoryRead{ThreadID: id, TurnLimit: turnLimit}, before, activity, "", false)
 }
 
 const (
@@ -318,7 +279,9 @@ const (
 	chatHistoryEnd     = int64(9007199254740991)
 )
 
-func (s *SQLiteStorage) readChatHistory(input c.ChatHistoryRead, before *int64, activity *chatActivityCursor, target string) (*c.ChatThreadSnapshot, error) {
+// A presented page is only for the Desktop: it leaves out large finished tool
+// outputs (see omitChatToolOutput), so it must never be written back.
+func (s *SQLiteStorage) readChatHistory(input c.ChatHistoryRead, before *int64, activity *chatActivityCursor, target string, presented bool) (*c.ChatThreadSnapshot, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	id := input.ThreadID
@@ -338,6 +301,23 @@ func (s *SQLiteStorage) readChatHistory(input c.ChatHistoryRead, before *int64, 
 		return &c.ChatThreadSnapshot{Thread: c.ChatThread{
 			ID: id, WorktreeID: thread.WorktreeID, ArchivedAt: thread.ArchivedAt,
 		}, Questions: index}, nil
+	}
+	if input.ActivityID != "" {
+		var raw string
+		err := s.conn.QueryRowContext(context.Background(), `SELECT snapshot_json FROM chat_activities WHERE thread_id=? AND activity_id=?`, id, input.ActivityID).Scan(&raw)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, sshPromptError("CHAT_ACTIVITY_NOT_FOUND", "This tool call is no longer in the Chat.")
+		}
+		if err != nil {
+			return nil, err
+		}
+		item, err := decodeChatPageActivity(raw)
+		if err != nil {
+			return nil, err
+		}
+		return &c.ChatThreadSnapshot{Thread: c.ChatThread{
+			ID: id, WorktreeID: thread.WorktreeID, ArchivedAt: thread.ArchivedAt,
+		}, Activities: []c.ChatActivity{item}}, nil
 	}
 	if queue := thread.MessageQueue; queue != nil && len(queue.Items) != 0 {
 		if err := s.projectChatQueuePastesLocked(id, queue); err != nil {
@@ -370,7 +350,7 @@ func (s *SQLiteStorage) readChatHistory(input c.ChatHistoryRead, before *int64, 
 	result.Thread.ComposerSubmissions = slices.DeleteFunc(slices.Clone(thread.ComposerSubmissions), func(submission c.ChatComposerSubmission) bool {
 		return submission.Status != "preparing" && submission.Status != "starting" && submission.Status != "queued" && submission.Recovery != "pending"
 	})
-	if err = s.conn.QueryRowContext(context.Background(), `SELECT COALESCE(MAX(sequence),0) FROM chat_events WHERE thread_id=?`, id).Scan(&result.SnapshotSequence); err != nil {
+	if err = s.conn.QueryRowContext(context.Background(), chatRevisionOf, id).Scan(&result.SnapshotSequence); err != nil {
 		return nil, err
 	}
 	turnLimit := max(1, min(100, input.TurnLimit))
@@ -406,7 +386,7 @@ func (s *SQLiteStorage) readChatHistory(input c.ChatHistoryRead, before *int64, 
 		cursor := strconv.FormatInt(upper, 10)
 		result.Page.ActivityPageBeforeCursor = &cursor
 	}
-	if err := s.readChatPageRows(result, lower, upper, activity, 40000); err != nil {
+	if err := s.readChatPageRows(result, lower, upper, activity, 40000, presented); err != nil {
 		return nil, err
 	}
 	// Pending requests are actionable independently of the transcript page.
@@ -542,7 +522,7 @@ func (s *SQLiteStorage) chatQuestionWindowLocked(thread *c.ChatThread, target st
 	return
 }
 
-func (s *SQLiteStorage) readChatPageRows(result *c.ChatThreadSnapshot, lower, upper int64, activity *chatActivityCursor, activityLimit int) error {
+func (s *SQLiteStorage) readChatPageRows(result *c.ChatThreadSnapshot, lower, upper int64, activity *chatActivityCursor, activityLimit int, presented bool) error {
 	const ordinal = `CAST(json_extract(snapshot_json,'$.ordinal') AS INTEGER)`
 	args := []any{result.Thread.ID, lower, upper}
 	if err := queryChatPageRows(s.conn, `SELECT snapshot_json,created_at FROM chat_messages WHERE thread_id=? AND `+ordinal+`>=? AND `+ordinal+`<? ORDER BY `+ordinal+`,created_at,message_id LIMIT 20000`, args, func(raw, _ string) error {
@@ -586,19 +566,12 @@ func (s *SQLiteStorage) readChatPageRows(result *c.ChatThreadSnapshot, lower, up
 			result.Page.BeforeActivityCursor = &cursor
 			return err
 		}
-		var item c.ChatActivity
-		if err := json.Unmarshal([]byte(raw), &item); err != nil {
+		item, err := decodeChatPageActivity(raw)
+		if err != nil {
 			return err
 		}
-		if item.Kind == "tool" && isCodexPhaseTool(item.Payload) {
-			item.Kind, item.Phase, item.Tool, item.ToolCallID = "tool-phase", codexPhaseMarker(item.Payload), nil, ""
-		}
-		if item.Kind == "tool" && (item.Payload["type"] == "hookRun" || item.Payload["type"] == "hookPrompt") {
-			decodeCodexHook(&item, item.Payload)
-		}
-		// Older snapshots persisted the native refusal inside a successful completion.
-		if item.Tool == nil && item.Kind == "tool" && item.Status == "done" && item.Payload["status"] == "declined" && (item.Payload["type"] == "commandExecution" || item.Payload["type"] == "fileChange") {
-			item.Status = string(c.ChatToolDeclined)
+		if presented && len(raw) > chatToolOutputInline {
+			omitChatToolOutput(&item)
 		}
 		result.Activities = append(result.Activities, item)
 		lastCreated = created
@@ -643,6 +616,54 @@ func (s *SQLiteStorage) readChatPageRows(result *c.ChatThreadSnapshot, lower, up
 	return err
 }
 
+// decodeChatPageActivity reads a stored row as the transcript shows it.
+func decodeChatPageActivity(raw string) (c.ChatActivity, error) {
+	var item c.ChatActivity
+	if err := json.Unmarshal([]byte(raw), &item); err != nil {
+		return item, err
+	}
+	if item.Kind == "tool" && isCodexPhaseTool(item.Payload) {
+		item.Kind, item.Phase, item.Tool, item.ToolCallID = "tool-phase", codexPhaseMarker(item.Payload), nil, ""
+	}
+	if item.Kind == "tool" && (item.Payload["type"] == "hookRun" || item.Payload["type"] == "hookPrompt") {
+		decodeCodexHook(&item, item.Payload)
+	}
+	// Older snapshots persisted the native refusal inside a successful completion.
+	if item.Tool == nil && item.Kind == "tool" && item.Status == "done" && item.Payload["status"] == "declined" && (item.Payload["type"] == "commandExecution" || item.Payload["type"] == "fileChange") {
+		item.Status = string(c.ChatToolDeclined)
+	}
+	return item, nil
+}
+
+// chatToolOutputInline is the largest stored tool row a presented page
+// carries whole. Smaller outputs are not worth a second read.
+const chatToolOutputInline = 4 << 10
+
+// omitChatToolOutput leaves a finished tool's output for the Desktop to read
+// when the row is expanded. The collapsed row needs none of it: its command,
+// steps, paths and links stay. Rows that show their results without being
+// expanded, edits, Agents, Browser steps and nested tools stay whole.
+func omitChatToolOutput(a *c.ChatActivity) {
+	tool := a.Tool
+	if a.Kind != "tool" || tool == nil || a.Status != string(c.ChatToolDone) || a.BrowserTool != "" || tool.Standalone ||
+		tool.Action == "agent" || tool.Action == "edit" || len(tool.Changes) != 0 || len(a.Steps) != 0 || a.Payload["nestedTools"] != nil {
+		return
+	}
+	a.Detail, a.OutputOmitted = "", true
+	for i := range tool.Results {
+		result := &tool.Results[i]
+		if result.Kind != "link" {
+			result.Text = ""
+		}
+		if result.Kind == "image" {
+			result.URI = ""
+		}
+	}
+	for _, key := range []string{"result", "output", "detail", "outputDelta", "aggregatedOutput", "contentItems", "functionOutput"} {
+		delete(a.Payload, key)
+	}
+}
+
 func queryChatPageRows(conn *sql.Conn, query string, args []any, accept func(raw, created string) error) error {
 	rows, err := conn.QueryContext(context.Background(), query, args...)
 	if err != nil {
@@ -664,7 +685,7 @@ func queryChatPageRows(conn *sql.Conn, query string, args []any, accept func(raw
 func (s *SQLiteStorage) ListChatThreads(worktreeID string) ([]c.ChatThread, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	rows, err := s.conn.QueryContext(context.Background(), `SELECT snapshot_json FROM chat_threads WHERE worktree_id=? ORDER BY updated_at DESC,thread_id`, worktreeID)
+	rows, err := s.conn.QueryContext(context.Background(), `SELECT `+chatSQL(chatThreadJSON, "t")+` FROM chat_threads t WHERE `+chatSQL(chatThreadInWorktree, "t")+` ORDER BY t.updated_at DESC,t.thread_id`, worktreeID)
 	if err != nil {
 		return nil, err
 	}

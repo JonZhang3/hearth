@@ -33,7 +33,7 @@ func notifiableActivity(activity string) bool {
 }
 
 // Observe follows one Agent navigation upsert for a Terminal pane.
-func (t *TerminalNotificationTracker) Observe(summary c.WorktreeAgentSummary, active, notify bool) (TerminalNotificationTransition, bool) {
+func (t *TerminalNotificationTracker) Observe(summary c.ChatSummary, active, notify bool) (TerminalNotificationTransition, bool) {
 	if summary.Kind != "terminal" || summary.PaneID == "" || summary.TabID == nil || summary.StatusSequence == nil {
 		return TerminalNotificationTransition{}, false
 	}

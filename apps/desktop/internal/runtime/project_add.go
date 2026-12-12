@@ -66,15 +66,15 @@ func (p *ProjectAdder) Add(ctx context.Context, input c.ProjectAddInput) (*c.Pro
 				return nil, err
 			}
 			if existing != nil {
-				removed, err := p.storage.IsLocalWorktreeRemoved(existing.ID, selected)
+				detached, err := p.storage.IsLocalWorktreeDetached(existing.ID, selected)
 				if err != nil {
 					return nil, err
 				}
-				if removed {
+				if detached {
 					if err = p.outsideWorkRoot(root); err != nil {
 						return nil, err
 					}
-					if err = p.storage.RestoreLocalWorktree(selected); err != nil {
+					if err = p.storage.ReviveLocalWorktree(selected); err != nil {
 						return nil, err
 					}
 					return p.save(ctx, records[0].path, "git", records)
@@ -110,7 +110,7 @@ func (p *ProjectAdder) Add(ctx context.Context, input c.ProjectAddInput) (*c.Pro
 	if len(records) == 0 {
 		return &c.ProjectAddResult{Status: "confirmation-required", Path: selected}, nil
 	}
-	if err = p.storage.RestoreLocalWorktree(selected); err != nil {
+	if err = p.storage.ReviveLocalWorktree(selected); err != nil {
 		return nil, err
 	}
 	return p.save(ctx, records[0].path, "git", records)
@@ -277,11 +277,11 @@ func (p *ProjectAdder) save(ctx context.Context, path, vcs string, records []pro
 			availability = "unavailable"
 		}
 		if index != 0 {
-			removed, err := p.storage.IsLocalWorktreeRemoved(project.ID, path)
+			detached, err := p.storage.IsLocalWorktreeDetached(project.ID, path)
 			if err != nil {
 				return nil, err
 			}
-			if removed {
+			if detached {
 				continue
 			}
 		}

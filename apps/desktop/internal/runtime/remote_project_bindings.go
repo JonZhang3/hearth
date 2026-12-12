@@ -21,11 +21,11 @@ type RemoteProjectBindings struct {
 	storage       *SQLiteStorage
 	hosts         RemoteProjectHosts
 	queue         *KeyedOperationQueue
-	sessions      *SessionSnapshotStore
+	sessions      *ChatViewStore
 	resources     *WorktreeResources
 }
 
-func NewRemoteProjectBindings(storage *SQLiteStorage, hosts RemoteProjectHosts, queue *KeyedOperationQueue, sessions *SessionSnapshotStore, resources *WorktreeResources) *RemoteProjectBindings {
+func NewRemoteProjectBindings(storage *SQLiteStorage, hosts RemoteProjectHosts, queue *KeyedOperationQueue, sessions *ChatViewStore, resources *WorktreeResources) *RemoteProjectBindings {
 	if storage == nil || hosts == nil || queue == nil || sessions == nil || resources == nil {
 		panic("remote bindings require storage, authenticated hosts and Project mutation ownership")
 	}

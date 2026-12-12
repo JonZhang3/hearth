@@ -24,12 +24,12 @@ import (
 // A departure requested during a restore must not archive the restored Chat
 // again or navigate to an earlier destination after the user picked another.
 func TestChatNavigationPreservesRestoredSession(t *testing.T) {
-	session, err := core.CreateWorktreeSession("source")
+	session, err := core.CreateBlankChatView("source")
 	if err != nil {
 		t.Fatal(err)
 	}
-	tab := &c.ChatTab{WorktreeTabBase: c.WorktreeTabBase{ID: "tab", Kind: "chat", Title: "Chat", Status: "ready", CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)}, ThreadID: "old", WorktreeID: "source"}
-	session, err = core.InsertWorktreeTab(session, tab, session.FocusedGroupID)
+	tab := &c.ChatTab{ViewTabBase: c.ViewTabBase{ID: "tab", Kind: "chat", Title: "Chat", Status: "ready", CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)}, ThreadID: "old", WorktreeID: "source"}
+	session, err = core.InsertViewTab(session, tab, session.FocusedGroupID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -37,7 +37,7 @@ func TestChatNavigationPreservesRestoredSession(t *testing.T) {
 	view := &chatView{snapshot: &c.ChatThreadSnapshot{}, sessionAccess: "archived", sessionAccessPending: true}
 	d.chat.views = map[string]*chatView{"old": view}
 	d.createChat()
-	d.openSidebarChat(c.WorktreeAgentSummary{Kind: "chat", ThreadID: "other", WorktreeID: "destination"})
+	d.openSidebarChat(c.ChatSummary{Kind: "chat", ThreadID: "other", WorktreeID: "destination"})
 	if view.afterSessionAccess == nil || len(d.worktreeWrites) != 0 {
 		t.Fatal("navigation did not wait for the pending restore")
 	}
@@ -53,7 +53,7 @@ func TestChatNavigationPreservesRestoredSession(t *testing.T) {
 	view.afterArchive = func() { t.Error("opened the first destination") }
 	d.createChat()
 	d.newWorktreeNavigationIntent()
-	d.openSidebarChat(c.WorktreeAgentSummary{Kind: "chat", ThreadID: "last", WorktreeID: "destination"})
+	d.openSidebarChat(c.ChatSummary{Kind: "chat", ThreadID: "last", WorktreeID: "destination"})
 	if len(d.worktreeWrites) != 0 {
 		t.Fatal("navigation ran before the archive completed")
 	}
@@ -628,7 +628,7 @@ func TestComposerRichDraftRoundTrip(t *testing.T) {
 // Selecting an identically named SSH provider must not grant local permissions.
 func TestChatModelSelectionKeepsPermissionsOnTheirHost(t *testing.T) {
 	binding := "remote"
-	d := desktop{preferences: app.OpenPreferences(filepath.Join(t.TempDir(), "preferences.json"), nil)}
+	d := desktop{preferences: app.OpenPreferences(t.TempDir(), nil)}
 	d.data = &app.ActivatedProjects{Projects: []c.ProjectWithWorktrees{{
 		Worktrees:    []c.Worktree{{ID: "local"}, {ID: "ssh", BindingID: &binding}},
 		HostBindings: &[]c.ProjectHostBinding{{ID: binding, Host: c.ExecutionHost{Kind: "ssh"}}},
@@ -649,7 +649,7 @@ func TestChatModelSelectionKeepsPermissionsOnTheirHost(t *testing.T) {
 }
 
 func TestNewChatWaitsForConfigurationBeforeReadingDefaults(t *testing.T) {
-	d := &desktop{preferences: app.OpenPreferences(filepath.Join(t.TempDir(), "preferences.json"), nil)}
+	d := &desktop{preferences: app.OpenPreferences(t.TempDir(), nil)}
 	d.data = &app.ActivatedProjects{Projects: []c.ProjectWithWorktrees{{Worktrees: []c.Worktree{{ID: "worktree"}}}}}
 	provider, model := "codex", "model"
 	before := c.ChatThread{ID: "original", WorktreeID: "worktree", ProviderInstanceID: &provider, ModelID: &model, RuntimeMode: "codex-full-access"}
@@ -680,20 +680,20 @@ func TestNewChatWaitsForConfigurationBeforeReadingDefaults(t *testing.T) {
 // A delayed close must mutate the latest snapshot of its origin Worktree,
 // even if the user now has a different Worktree selected.
 func TestDelayedCloseKeepsWorktreeOwnership(t *testing.T) {
-	origin, err := core.CreateWorktreeSession("origin")
+	origin, err := core.CreateBlankChatView("origin")
 	if err != nil {
 		t.Fatal(err)
 	}
-	other, err := core.CreateWorktreeSession("other")
+	other, err := core.CreateBlankChatView("other")
 	if err != nil {
 		t.Fatal(err)
 	}
-	insertChat := func(session *c.WorktreeSession, id string) *c.WorktreeSession {
+	insertChat := func(session *c.ChatView, id string) *c.ChatView {
 		t.Helper()
-		next, err := core.InsertWorktreeTab(session, &c.ChatTab{
-			WorktreeTabBase: c.WorktreeTabBase{ID: id, Kind: "chat", Title: id, Status: "ready", CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)},
-			WorktreeID:      session.WorktreeID,
-			ThreadID:        id + "-thread",
+		next, err := core.InsertViewTab(session, &c.ChatTab{
+			ViewTabBase: c.ViewTabBase{ID: id, Kind: "chat", Title: id, Status: "ready", CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)},
+			WorktreeID:  session.WorktreeID,
+			ThreadID:    id + "-thread",
 		}, session.FocusedGroupID)
 		if err != nil {
 			t.Fatal(err)
@@ -703,7 +703,7 @@ func TestDelayedCloseKeepsWorktreeOwnership(t *testing.T) {
 	origin = insertChat(origin, "closing")
 	other = insertChat(other, "other-chat")
 	d := &desktop{data: &app.ActivatedProjects{Session: other}, worktreeInFlight: map[string]bool{"origin": true}}
-	d.removeWorktreeTab(origin.WorktreeID, "closing")
+	d.removeViewTab(origin.WorktreeID, "closing")
 	if len(d.worktreeWrites) != 1 || d.worktreeWrites[0].worktreeID != origin.WorktreeID {
 		t.Fatal("close was sent to the wrong Worktree")
 	}
@@ -726,7 +726,7 @@ func TestWorktreeWriteDoesNotBlockUnrelatedWorktree(t *testing.T) {
 	first := func(error) {}
 	d := &desktop{
 		worktreeInFlight: map[string]bool{"first": true},
-		worktreeWrites: []worktreeWrite{
+		worktreeWrites: []viewWrite{
 			{worktreeID: "first", settled: first},
 			{worktreeID: "other"},
 			{worktreeID: "first"},
@@ -745,7 +745,7 @@ func TestWorktreeWriteDoesNotBlockUnrelatedWorktree(t *testing.T) {
 }
 
 func TestQueuedFileCloseRechecksEditorDraft(t *testing.T) {
-	file := &c.FileTab{WorktreeTabBase: c.WorktreeTabBase{ID: "file"}, WorktreeID: "worktree", RelativePath: "draft.txt"}
+	file := &c.FileTab{ViewTabBase: c.ViewTabBase{ID: "file"}, WorktreeID: "worktree", RelativePath: "draft.txt"}
 	buffer := editor.NewBuffer("before")
 	view := &fileView{tab: file, code: &editor.State{Buffer: buffer}, codeVersion: buffer.Version(), draftOwner: "owner"}
 	d := &desktop{worktreeInFlight: map[string]bool{file.WorktreeID: true}}
@@ -771,7 +771,7 @@ func TestQueuedFileCloseRechecksEditorDraft(t *testing.T) {
 
 func TestConfirmedDiscardKeepsEditorLockedAndDraftRecoverable(t *testing.T) {
 	content := "unsaved"
-	file := &c.FileTab{WorktreeTabBase: c.WorktreeTabBase{ID: "file"}, WorktreeID: "worktree", RelativePath: "file.txt", DirtyDraftContent: &content}
+	file := &c.FileTab{ViewTabBase: c.ViewTabBase{ID: "file"}, WorktreeID: "worktree", RelativePath: "file.txt", DirtyDraftContent: &content}
 	view := &fileView{tab: file, code: &editor.State{Buffer: editor.NewBuffer(content)}}
 	d := &desktop{worktreeInFlight: map[string]bool{file.WorktreeID: true}}
 	d.explorer.files = map[string]*fileView{file.ID: view}
@@ -787,7 +787,7 @@ func TestConfirmedDiscardKeepsEditorLockedAndDraftRecoverable(t *testing.T) {
 }
 
 func TestSaveAndCloseExcludesOverlappingExplorerMutations(t *testing.T) {
-	file := &c.FileTab{WorktreeTabBase: c.WorktreeTabBase{ID: "file"}, WorktreeID: "worktree", RelativePath: "folder/file.txt"}
+	file := &c.FileTab{ViewTabBase: c.ViewTabBase{ID: "file"}, WorktreeID: "worktree", RelativePath: "folder/file.txt"}
 	d := &desktop{worktreeInFlight: map[string]bool{file.WorktreeID: true}}
 	d.confirmDirtyFileClose(file)
 	_, rename := d.lockExplorerMutation(file.WorktreeID, "folder")
@@ -823,16 +823,16 @@ func TestSaveAndCloseExcludesOverlappingExplorerMutations(t *testing.T) {
 }
 
 func TestBackgroundChatCloseConfirmationKeepsOriginalTarget(t *testing.T) {
-	current, err := core.CreateWorktreeSession("current")
+	current, err := core.CreateBlankChatView("current")
 	if err != nil {
 		t.Fatal(err)
 	}
-	chat := &c.ChatTab{WorktreeTabBase: c.WorktreeTabBase{ID: "background-chat", Title: "Background Chat"}, WorktreeID: "origin", ThreadID: "original-thread"}
+	chat := &c.ChatTab{ViewTabBase: c.ViewTabBase{ID: "background-chat", Title: "Background Chat"}, WorktreeID: "origin", ThreadID: "original-thread"}
 	d := &desktop{
 		data:             &app.ActivatedProjects{Session: current},
 		worktreeInFlight: map[string]bool{"origin": true},
 		theme:            u.NewTheme(false, nil), tr: i18n.Translator{Locale: "en"},
-		chat: chatWorktreeState{closeQueue: []*chatCloseState{{open: true, tab: chat}}},
+		chat: chatAreaState{closeQueue: []*chatCloseState{{open: true, tab: chat}}},
 	}
 	tester := n.NewTester(func(ctx *n.Context) {
 		d.theme.Apply(ctx)
@@ -848,15 +848,15 @@ func TestBackgroundChatCloseConfirmationKeepsOriginalTarget(t *testing.T) {
 }
 
 func TestQueuedChatCloseChecksVersionBoundAfterEditAndResend(t *testing.T) {
-	session, err := core.CreateWorktreeSession("worktree")
+	session, err := core.CreateBlankChatView("worktree")
 	if err != nil {
 		t.Fatal(err)
 	}
 	tab := &c.ChatTab{
-		WorktreeTabBase: c.WorktreeTabBase{ID: "chat", Kind: "chat", Title: "Chat", Status: "ready", CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)},
-		WorktreeID:      session.WorktreeID, ThreadID: "version-started-by-edit",
+		ViewTabBase: c.ViewTabBase{ID: "chat", Kind: "chat", Title: "Chat", Status: "ready", CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)},
+		WorktreeID:  session.WorktreeID, ThreadID: "version-started-by-edit",
 	}
-	session, err = core.InsertWorktreeTab(session, tab, session.FocusedGroupID)
+	session, err = core.InsertViewTab(session, tab, session.FocusedGroupID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -870,11 +870,11 @@ func TestQueuedChatCloseChecksVersionBoundAfterEditAndResend(t *testing.T) {
 		t.Fatal("running Chat should wait for the user to confirm stop")
 		return nil
 	}
-	next, prompt, err := inspectWorktreeChatClose(t.Context(), session, tab.ID, read, flush)
+	next, prompt, err := inspectViewChatClose(t.Context(), session, tab.ID, read, flush)
 	if err != nil || next != nil || prompt == nil || prompt.unavailable || prompt.tab.ThreadID != tab.ThreadID {
 		t.Fatalf("closing the rebound tab must prompt to stop its running version: %v", err)
 	}
-	next, prompt, err = inspectWorktreeChatClose(t.Context(), session, tab.ID, func(context.Context, string, string) (*c.ChatThreadSnapshot, error) {
+	next, prompt, err = inspectViewChatClose(t.Context(), session, tab.ID, func(context.Context, string, string) (*c.ChatThreadSnapshot, error) {
 		return &c.ChatThreadSnapshot{Thread: c.ChatThread{Status: "idle"}}, nil
 	}, func(_ context.Context, thread string) error {
 		if thread != tab.ThreadID {
@@ -882,7 +882,7 @@ func TestQueuedChatCloseChecksVersionBoundAfterEditAndResend(t *testing.T) {
 		}
 		return nil
 	})
-	if err != nil || next == nil || worktreeHasTab(next, tab.ID) || prompt != nil {
+	if err != nil || next == nil || viewHasTab(next, tab.ID) || prompt != nil {
 		t.Fatalf("idle Chat could not close after flushing its current draft: %v", err)
 	}
 }
@@ -912,19 +912,19 @@ func TestAcceptedArchiveDeletionConsumesItsConfirmation(t *testing.T) {
 func TestCloseTabClosesTheSidebarToolTheUserSelected(t *testing.T) {
 	now := "2026-11-26T00:00:00Z"
 	terminal := &c.TerminalTab{
-		WorktreeTabBase: c.WorktreeTabBase{ID: "shell", Kind: "terminal", Title: "Terminal", Status: "ready", CreatedAt: now},
-		ActivePaneID:    "pane",
-		Layout:          c.TerminalLayoutNode{Kind: "leaf", PaneID: "pane"},
-		Panes:           []c.TerminalPaneConfig{{ID: "pane", Target: c.TerminalExecutionTarget{Kind: "local"}, Cwd: c.TerminalCwd{Kind: "worktree"}, CreatedAt: now}},
+		ViewTabBase:  c.ViewTabBase{ID: "shell", Kind: "terminal", Title: "Terminal", Status: "ready", CreatedAt: now},
+		ActivePaneID: "pane",
+		Layout:       c.TerminalLayoutNode{Kind: "leaf", PaneID: "pane"},
+		Panes:        []c.TerminalPaneConfig{{ID: "pane", Target: c.TerminalExecutionTarget{Kind: "local"}, Cwd: c.TerminalCwd{Kind: "worktree"}, CreatedAt: now}},
 	}
-	session, err := core.CreateWorktreeSession("worktree")
+	session, err := core.CreateBlankChatView("worktree")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if session, err = core.InsertWorktreeSidebarTab(session, terminal); err != nil {
+	if session, err = core.InsertViewSidebarTab(session, terminal); err != nil {
 		t.Fatal(err)
 	}
-	if session, err = core.ActivateWorktreeTab(session, terminal.ID); err != nil {
+	if session, err = core.ActivateViewTab(session, terminal.ID); err != nil {
 		t.Fatal(err)
 	}
 	d := &desktop{
@@ -941,18 +941,18 @@ func TestCloseTabClosesTheSidebarToolTheUserSelected(t *testing.T) {
 		}
 		d.worktreeWrites = nil
 	}
-	d.openWorktreeTool(session.WorktreeID, "file-explorer")
+	d.openViewTool(session.WorktreeID, "file-explorer")
 	commit()
 	d.closeActiveTab()
 	commit()
 	if sidebar := d.data.Session.Sidebar; containsTool(sidebar.OpenTools, "file-explorer") {
 		t.Fatal("Close Tab left the selected Files tool open")
 	}
-	if !worktreeHasTab(d.data.Session, terminal.ID) {
+	if !viewHasTab(d.data.Session, terminal.ID) {
 		t.Fatal("Close Tab ended the Terminal hidden behind Files")
 	}
-	d.openWorktreeTool(session.WorktreeID, "source-control")
-	d.openWorktreeTool(session.WorktreeID, "file-explorer")
+	d.openViewTool(session.WorktreeID, "source-control")
+	d.openViewTool(session.WorktreeID, "file-explorer")
 	commit()
 	d.closeActiveTab()
 	commit()
@@ -961,10 +961,10 @@ func TestCloseTabClosesTheSidebarToolTheUserSelected(t *testing.T) {
 	if sidebar := d.data.Session.Sidebar; containsTool(sidebar.OpenTools, "file-explorer") || containsTool(sidebar.OpenTools, "source-control") {
 		t.Fatal("repeated Close Tab stopped at the tool shown in place of the closed one")
 	}
-	d.openWorktreeTool(session.WorktreeID, "file-explorer")
+	d.openViewTool(session.WorktreeID, "file-explorer")
 	commit()
-	file := &c.FileTab{WorktreeTabBase: c.WorktreeTabBase{ID: "file", Kind: "file", Title: "main.go", Status: "ready", CreatedAt: now}, WorktreeID: "worktree", RelativePath: "main.go", ViewMode: "preview"}
-	if d.data.Session, err = core.InsertWorktreeTab(d.data.Session, file, d.data.Session.FocusedGroupID); err != nil {
+	file := &c.FileTab{ViewTabBase: c.ViewTabBase{ID: "file", Kind: "file", Title: "main.go", Status: "ready", CreatedAt: now}, WorktreeID: "worktree", RelativePath: "main.go", ViewMode: "preview"}
+	if d.data.Session, err = core.InsertViewTab(d.data.Session, file, d.data.Session.FocusedGroupID); err != nil {
 		t.Fatal(err)
 	}
 	if tool := activeSidebarTool(d.data.Session, d.rightSidebar.focusedTool); tool != "" {
@@ -973,7 +973,7 @@ func TestCloseTabClosesTheSidebarToolTheUserSelected(t *testing.T) {
 	if !hasClosableTarget(d.data.Session, d.rightSidebar.focusedTool) {
 		t.Fatal("Close Tab would hide the window over a file it can close")
 	}
-	if blank, _ := core.CreateWorktreeSession("worktree"); hasClosableTarget(blank, focusedSidebarTool{}) {
+	if blank, _ := core.CreateBlankChatView("worktree"); hasClosableTarget(blank, focusedSidebarTool{}) {
 		t.Fatal("Close Tab found something to close on an empty new-chat page instead of hiding the window")
 	}
 }
@@ -1128,7 +1128,7 @@ func TestAgentDetailPresentsChildWorkLikeItsParent(t *testing.T) {
 		{id: "aread-doc", ordinal: 1, activity: &detail.Activities[0]}, {id: "mthinking", ordinal: 2, message: &detail.Messages[0]},
 		{id: "aread-route", ordinal: 3, activity: &detail.Activities[1]}, {id: "manswer", ordinal: 4, message: &detail.Messages[1]},
 	}
-	tab := &c.SubagentTab{WorktreeTabBase: c.WorktreeTabBase{ID: "agents", Kind: "subagent", Title: agent.Title}, WorktreeID: "w", ParentThreadID: "parent", AgentID: agent.ID}
+	tab := &c.SubagentTab{ViewTabBase: c.ViewTabBase{ID: "agents", Kind: "subagent", Title: agent.Title}, WorktreeID: "w", ParentThreadID: "parent", AgentID: agent.ID}
 	pane := &agentPane{tab: *tab, cancel: func() {}}
 	pane.applyPage(detail, rows, false)
 	d.chat.agentPanes = map[string]*agentPane{agentPaneKey(tab): pane}

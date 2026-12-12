@@ -12,7 +12,7 @@ import (
 
 // InspectWorktreeRemoval checks repository safety and live ownership without
 // changing a checkout. The SSH unbind path uses the same inspection as deletion.
-func (p *ProjectAdder) InspectWorktreeRemoval(ctx context.Context, id string, sessions *SessionSnapshotStore, resources *WorktreeResources) (*c.WorktreeRemoveInspection, error) {
+func (p *ProjectAdder) InspectWorktreeRemoval(ctx context.Context, id string, sessions *ChatViewStore, resources *WorktreeResources) (*c.WorktreeRemoveInspection, error) {
 	worktree, err := p.storage.GetWorktree(id)
 	if err != nil {
 		return nil, err

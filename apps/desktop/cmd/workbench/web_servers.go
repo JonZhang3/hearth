@@ -106,7 +106,7 @@ func (d *desktop) webServerDemand() string {
 	if d.window == nil || !d.window.IsVisible() || d.window.IsMinimized() || d.data == nil {
 		return ""
 	}
-	session := d.presentedWorktreeSession()
+	session := d.presentedChatView()
 	if session == nil {
 		return ""
 	}
@@ -144,7 +144,7 @@ func (d *desktop) browserBlank(tab *c.BrowserTab) bool {
 // openWebServer shows the page in the Browser already open on its origin,
 // or in a new Browser.
 func (d *desktop) openWebServer(server c.WorktreeWebServer) {
-	session := d.presentedWorktreeSession()
+	session := d.presentedChatView()
 	if session == nil {
 		return
 	}

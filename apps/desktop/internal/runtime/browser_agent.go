@@ -263,7 +263,7 @@ func (s *ChatService) localChatBrowser(ctx context.Context, request c.BrowserAge
 	return s.browserHost(ctx, request)
 }
 
-func selectedChatBrowserTab(view *c.WorktreeSession) string {
+func selectedChatBrowserTab(view *c.ChatView) string {
 	for _, selected := range []*string{view.ActiveTabID, view.Sidebar.ActiveTabID} {
 		if selected == nil {
 			continue
@@ -277,7 +277,7 @@ func selectedChatBrowserTab(view *c.WorktreeSession) string {
 	return ""
 }
 
-func (s *SessionSnapshotStore) browserAgentTab(input c.BrowserAgentTabInput) (*c.BrowserTab, error) {
+func (s *ChatViewStore) browserAgentTab(input c.BrowserAgentTabInput) (*c.BrowserTab, error) {
 	s.mu.Lock()
 	defer s.drainNotifications()
 	defer s.mu.Unlock()
@@ -298,7 +298,7 @@ func (s *SessionSnapshotStore) browserAgentTab(input c.BrowserAgentTabInput) (*c
 				return nil, err
 			}
 			if input.Close {
-				if next, err = core.RemoveWorktreeTabFromSession(next, input.TabID); err != nil {
+				if next, err = core.RemoveViewTab(next, input.TabID); err != nil {
 					return nil, err
 				}
 				_, err = s.updateLocked(next)
@@ -318,7 +318,7 @@ func (s *SessionSnapshotStore) browserAgentTab(input c.BrowserAgentTabInput) (*c
 			if input.Reveal {
 				// The Chat's own view shows the page even while another view is
 				// presented; the presented view does not change.
-				revealed, err := core.RevealWorktreeSidebarTab(next, input.TabID)
+				revealed, err := core.RevealViewSidebarTab(next, input.TabID)
 				if err != nil {
 					return nil, err
 				}
@@ -347,11 +347,11 @@ func (s *SessionSnapshotStore) browserAgentTab(input c.BrowserAgentTabInput) (*c
 		profile = "default"
 	}
 	tab := &c.BrowserTab{
-		WorktreeTabBase: c.WorktreeTabBase{ID: input.TabID, Kind: "browser", Title: "New Browser", Status: "ready", CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)},
-		WorktreeID:      input.WorktreeID, URL: "about:blank", ProfileID: profile,
+		ViewTabBase: c.ViewTabBase{ID: input.TabID, Kind: "browser", Title: "New Browser", Status: "ready", CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)},
+		WorktreeID:  input.WorktreeID, URL: "about:blank", ProfileID: profile,
 		Viewport: c.BrowserViewport{Mode: "fill"}, Zoom: 1, ColorScheme: "system",
 	}
-	next, err := core.InsertWorktreeSidebarTab(current, tab)
+	next, err := core.InsertViewSidebarTab(current, tab)
 	if err != nil {
 		return nil, err
 	}

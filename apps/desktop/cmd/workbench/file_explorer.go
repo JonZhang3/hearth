@@ -440,7 +440,7 @@ func (d *desktop) projectExplorer(v *explorerView) {
 
 // presentExplorerView shows the expansion the presented Chat view saved. The
 // directories it reopens load like any expanded directory.
-func (d *desktop) presentExplorerView(v *explorerView, session *c.WorktreeSession) {
+func (d *desktop) presentExplorerView(v *explorerView, session *c.ChatView) {
 	if session == nil || v.viewID == session.ViewID {
 		return
 	}
@@ -488,7 +488,7 @@ func (d *desktop) saveExplorerExpanded(v *explorerView) {
 				return
 			}
 			v.expandedTimer = nil
-			d.changeWorktreeSession(worktree, func(current *c.WorktreeSession) (*c.WorktreeSession, error) {
+			d.changeChatView(worktree, func(current *c.ChatView) (*c.ChatView, error) {
 				if current.ViewID != view || slices.Equal(current.Sidebar.ExplorerExpanded, expanded) {
 					return current, nil
 				}
@@ -782,7 +782,7 @@ func (d *desktop) renderFileExplorer(ctx *n.Context, v *explorerView) {
 		listTheme.InactiveAccent = listTheme.Accent
 		listTheme.AccentText = t.Tokens.Color("foreground")
 		ctx.SetTheme(&listTheme)
-		list := n.List(ctx.Key(v.worktree+":file-tree"), &v.list, len(v.rows)).Role(n.RoleTree).Label(tr.WorktreeFiles()).Grow(1).MinHeight(0).FillWidth().Padding(4).RowWidth(d.explorerRowWidth(ctx, v))
+		list := n.List(ctx.Key(v.worktree+":file-tree"), &v.list, len(v.rows)).Role(n.RoleTree).Label(tr.ViewFiles()).Grow(1).MinHeight(0).FillWidth().Padding(4).RowWidth(d.explorerRowWidth(ctx, v))
 		list.Rows(func(r n.ListRow) {
 			row := v.rows[r.Index]
 			rc := r.Context
@@ -1080,7 +1080,7 @@ func (d *desktop) purgeExplorerSubtrees(v *explorerView, roots app.ExplorerSubtr
 // is empty. Automatic rebuilds must not supersede an explicit directory reveal.
 func (d *desktop) revealExplorerPath(v *explorerView, directory string, originVisible func() bool) {
 	relative := ""
-	if session := d.presentedWorktreeSession(); session != nil && session.ActiveTabID != nil {
+	if session := d.presentedChatView(); session != nil && session.ActiveTabID != nil {
 		for _, tab := range session.Tabs {
 			if file, ok := tab.(*c.FileTab); ok && file.ID == *session.ActiveTabID && file.ExternalPath == nil {
 				relative = file.RelativePath
@@ -1105,7 +1105,7 @@ func (d *desktop) revealExplorerPath(v *explorerView, directory string, originVi
 	v.cancelReveal = cancel
 	visibility, viewID := v.visibility, v.viewID
 	current := func() bool {
-		s := d.presentedWorktreeSession()
+		s := d.presentedChatView()
 		return ctx.Err() == nil && (originVisible == nil || originVisible()) && s != nil && s.WorktreeID == v.worktree && s.ViewID == viewID && d.explorer.views[v.worktree] == v && v.revealKey == key && v.viewID == viewID
 	}
 	tr := d.tr

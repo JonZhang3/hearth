@@ -30,10 +30,15 @@ type terminalActivity struct {
 	liveParent            bool
 	title                 nativeAgentTitle
 	sessionFile           string
+	// accepted is the event the last consume applied to the session itself,
+	// or "" when it applied none.
+	accepted string
 }
 
 type hookBinding struct {
-	kind         string
+	kind string
+	// tab is the Terminal Tab of the pane the hooks report on.
+	tab          string
 	spool        string
 	activity     terminalActivity
 	lookup       terminalTitleReader
@@ -55,6 +60,16 @@ type AgentHooks struct {
 	discover       func() []agentHookTarget
 	enabled        bool
 	generation     uint64
+	// onChatEvent learns when the user prompts a Terminal's agent and when
+	// that agent answers, as they happen, not as a pane replays them.
+	onChatEvent func(tab string, event TerminalChatEvent, at time.Time)
+}
+
+// OnTerminalChatEvent must be set before hooks are enabled.
+func (h *AgentHooks) OnTerminalChatEvent(fn func(tab string, event TerminalChatEvent, at time.Time)) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.onChatEvent = fn
 }
 
 func NewAgentHooks(root string) (*AgentHooks, error) {
@@ -183,7 +198,22 @@ func (h *AgentHooks) consumeLocked(binding *hookBinding, kind string, data map[s
 	}
 	priorKind, priorSession, priorFile := binding.activity.kind, binding.activity.session, binding.activity.sessionFile
 	priorTitle := binding.activity.title
+	binding.activity.accepted = ""
 	readTitle := binding.activity.consume(kind, data, replayed)
+	if !replayed && h.onChatEvent != nil && binding.tab != "" {
+		var event TerminalChatEvent
+		switch binding.activity.accepted {
+		case "userpromptsubmit", "beforeagentstart", "agentstart":
+			event = TerminalChatPrompt
+		default:
+			if binding.activity.accepted != "" && binding.activity.parent == "done" {
+				event = TerminalChatResponse
+			}
+		}
+		if event != 0 {
+			go h.onChatEvent(binding.tab, event, time.Now())
+		}
+	}
 	if priorKind != binding.activity.kind || priorSession != binding.activity.session || priorFile != binding.activity.sessionFile ||
 		binding.activity.ended || priorTitle != binding.activity.title && (priorTitle.native || binding.activity.title.native) {
 		binding.stopTitleRead()

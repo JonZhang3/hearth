@@ -192,7 +192,7 @@ func (service *ChatService) commitSideChat(parent c.ChatThread, native chatNativ
 		}
 		child.SideIndex = int(last.Int64) + 1
 		raw, _ := json.Marshal(child)
-		if _, err = s.conn.ExecContext(context.Background(), `INSERT INTO chat_threads(thread_id,worktree_id,snapshot_json,updated_at) VALUES(?,?,?,?)`, child.ID, child.WorktreeID, raw, now); err != nil {
+		if err = s.insertChatThreadLocked(context.Background(), &child, string(raw), now); err != nil {
 			return err
 		}
 		if mode != c.ChatSideModeReadOnly {
@@ -210,7 +210,7 @@ func (service *ChatService) commitSideChat(parent c.ChatThread, native chatNativ
 				return err
 			}
 		}
-		_, err = s.writeChatThreadLocked(&child, "thread.created")
+		_, err = s.writeChatThreadLocked(&child)
 		return err
 	})
 	if err != nil {
@@ -222,7 +222,7 @@ func (service *ChatService) commitSideChat(parent c.ChatThread, native chatNativ
 // chatSideChatsLocked includes archived children and reads message activity
 // independently of draft edits, title changes and other thread updates.
 func (s *SQLiteStorage) chatSideChatsLocked(parent string) ([]c.ChatSideChat, error) {
-	rows, err := s.conn.QueryContext(context.Background(), `SELECT snapshot_json, COALESCE((
+	rows, err := s.conn.QueryContext(context.Background(), `SELECT `+chatSQL(chatThreadJSON, "chat_threads")+`, COALESCE((
    SELECT COALESCE(NULLIF(json_extract(snapshot_json,'$.lastContentAt'),''),created_at)
    FROM chat_messages WHERE thread_id=chat_threads.thread_id
    ORDER BY created_at DESC, message_id DESC LIMIT 1

@@ -32,7 +32,7 @@ type sourceRefs struct {
 	history                              c.SourceControlHistory
 	historyQuery, historyFrom, historyTo string
 	historyAuthors                       []string
-	historySelection                     *c.WorktreeSourceControlState
+	historySelection                     *c.ViewSourceControlState
 	historyContext                       c.SourceControlHistoryContext
 	historyLoading                       bool
 	historyGeneration                    int
@@ -79,11 +79,11 @@ func sourceRead[T any](d *desktop, s *sourceWorktree, method string, in c.Source
 	}()
 }
 
-func (d *desktop) sourcePrefs(s *sourceWorktree, edit func(*c.WorktreeSourceControlState)) {
+func (d *desktop) sourcePrefs(s *sourceWorktree, edit func(*c.ViewSourceControlState)) {
 	if d.data.Session == nil || d.data.Session.WorktreeID != s.id {
 		return
 	}
-	d.changeWorktreeSession(s.id, func(current *c.WorktreeSession) (*c.WorktreeSession, error) {
+	d.changeChatView(s.id, func(current *c.ChatView) (*c.ChatView, error) {
 		next := *current
 		edit(&next.Sidebar.SourceControl)
 		return &next, nil
@@ -154,7 +154,7 @@ func (d *desktop) sourceSection(ctx *n.Context, s *sourceWorktree, id, label str
 				n.Text(ctx, countText).FontSize(t.CaptionFontSize()).FontFeatures("tnum").TextColor(t.Tokens.Color("muted-foreground"))
 			})
 			if trigger.Clicked() {
-				d.sourcePrefs(s, func(p *c.WorktreeSourceControlState) {
+				d.sourcePrefs(s, func(p *c.ViewSourceControlState) {
 					p.CollapsedSections = slices.DeleteFunc(slices.Clone(p.CollapsedSections), func(value string) bool { return value == id })
 					if !collapsed {
 						p.CollapsedSections = append(p.CollapsedSections, id)
@@ -207,7 +207,7 @@ func (d *desktop) sourceSection(ctx *n.Context, s *sourceWorktree, id, label str
 			handle := n.Box(ctx).Key("resize-" + id).Absolute().Top(0).Left(0).Right(0).Height(6).ZIndex(10).Cursor(n.CursorResizeRow).Role(n.RoleSeparator).Label(tr.SourceControlResizeSection(label)).Orientation(n.Horizontal).Focusable()
 			commit := func(height float32) {
 				value := int(max(float32(minimum), min(4096, height)))
-				d.sourcePrefs(s, func(p *c.WorktreeSourceControlState) {
+				d.sourcePrefs(s, func(p *c.ViewSourceControlState) {
 					switch id {
 					case "commits":
 						p.SectionHeights.Commits = &value
@@ -240,7 +240,7 @@ func (d *desktop) sourceSection(ctx *n.Context, s *sourceWorktree, id, label str
 	})
 }
 
-func (d *desktop) sourceHistoryPreferences(s *sourceWorktree) *c.WorktreeSourceControlState {
+func (d *desktop) sourceHistoryPreferences(s *sourceWorktree) *c.ViewSourceControlState {
 	r := &s.refs
 	if r.historySelection == nil {
 		value := d.data.Session.Sidebar.SourceControl
@@ -308,7 +308,7 @@ func (d *desktop) refreshSourceHistory(s *sourceWorktree, appendPage bool) {
 func (d *desktop) setSourceHistoryFilter(s *sourceWorktree, filter c.SourceControlHistoryRefFilter) {
 	p := d.sourceHistoryPreferences(s)
 	p.HistoryRefFilter = filter
-	d.sourcePrefs(s, func(next *c.WorktreeSourceControlState) { next.HistoryRefFilter = filter })
+	d.sourcePrefs(s, func(next *c.ViewSourceControlState) { next.HistoryRefFilter = filter })
 	d.refreshSourceHistory(s, false)
 }
 
@@ -901,7 +901,7 @@ func (d *desktop) sourceHistoryControls(ctx *n.Context, s *sourceWorktree) {
 	if t.Tooltip(ctx, button, label).Clicked() {
 		follow := !p.HistoryFollowComparison
 		p.HistoryFollowComparison = follow
-		d.sourcePrefs(s, func(p *c.WorktreeSourceControlState) { p.HistoryFollowComparison = follow })
+		d.sourcePrefs(s, func(p *c.ViewSourceControlState) { p.HistoryFollowComparison = follow })
 		if s.refs.loaded["commits"] {
 			d.refreshSourceHistory(s, false)
 		}
@@ -916,7 +916,7 @@ func (d *desktop) sourceHistoryControls(ctx *n.Context, s *sourceWorktree) {
 	switch action {
 	case "tree", "list":
 		p.HistoryViewMode = action
-		d.sourcePrefs(s, func(p *c.WorktreeSourceControlState) { p.HistoryViewMode = action })
+		d.sourcePrefs(s, func(p *c.ViewSourceControlState) { p.HistoryViewMode = action })
 	case "refresh":
 		d.refreshSourceHistory(s, false)
 	}

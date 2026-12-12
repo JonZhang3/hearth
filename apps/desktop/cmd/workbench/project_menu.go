@@ -27,7 +27,7 @@ type projectMenuState struct {
 }
 
 func (d *desktop) projectRows(ctx *n.Context) {
-	selection := sidebarSelection(d.presentedWorktreeSession())
+	selection := sidebarSelection(d.presentedChatView())
 	pinned := map[string]bool{}
 	for _, pin := range d.sidebarState.Pins {
 		if pin.Target.Kind == "project" {
@@ -78,7 +78,7 @@ func (d *desktop) projectRows(ctx *n.Context) {
 			} else {
 				n.Text(ctx, d.tr.NavigationAgentListUnavailable()).Grow(1).MinWidth(0).SingleLine()
 				if d.theme.Button(ctx, u.ButtonOptions{Label: d.tr.CommonRefresh(), Variant: u.ButtonGhost, Size: "xs"}).Clicked() {
-					d.loadSidebarAgentSnapshot()
+					d.loadSidebarChatSnapshot()
 				}
 			}
 		})
@@ -223,7 +223,7 @@ func (d *desktop) renderProjectCreateMenu(ctx *n.Context, trigger n.Element, p c
 	case action == "chat":
 		d.createChatInWorktree(worktree.ID)
 	case action == "history":
-		d.openProviderHistoryIn(worktree.ID, core.WorktreeRootGroupID(worktree.ID))
+		d.openProviderHistoryIn(worktree.ID, core.ViewRootGroupID(worktree.ID))
 	case provider:
 		for _, entry := range d.sidebarProviders.entries {
 			if entry.Config.InstanceID == id && entry.TerminalLaunchable {
@@ -349,7 +349,15 @@ func (d *desktop) createChatInWorktree(worktree string) {
 		d.pendingNewChat = worktree
 		d.selectWorktree(worktree)
 	}
-	if !d.archiveBeforeChatNavigation("", open) {
+	// The draft follows to worktree; the page it leaves closes its files.
+	leave := func() {
+		if session := d.presentedChatView(); session != nil && session.WorktreeID != worktree {
+			d.leaveDraftPage(session.WorktreeID, open)
+			return
+		}
 		open()
+	}
+	if !d.archiveBeforeChatNavigation("", leave) {
+		leave()
 	}
 }

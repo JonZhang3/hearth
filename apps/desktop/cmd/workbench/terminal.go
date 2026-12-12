@@ -48,10 +48,12 @@ type desktopTerminal struct {
 	agentKind, agentActivity string
 	agentTitle               string
 	returnedToShell          bool
-	// agentSession marks a Terminal the Sidebar lists as an agent session. It
-	// stays listed after its agent or shell exits, until its Tab closes.
+	// agentSession marks a Terminal that runs, or ran, an agent.
 	agentSession bool
-	title        string
+	// ownView marks an agent Terminal session's own Terminal, which its
+	// Project lists as a Chat until its Tab closes.
+	ownView bool
+	title   string
 	// find owns the search bar over the terminal.
 	find, focusFind, refocus bool
 	query, searched          string
@@ -318,26 +320,26 @@ func (d *desktop) createTerminalInGroup(instance *string, title string, cwd c.Te
 	paneID := uuid.NewString()
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	tab := &c.TerminalTab{
-		WorktreeTabBase: c.WorktreeTabBase{ID: uuid.NewString(), Kind: "terminal", Title: title, CreatedAt: now},
-		ActivePaneID:    paneID,
-		Layout:          c.TerminalLayoutNode{Kind: "leaf", PaneID: paneID},
-		Panes:           []c.TerminalPaneConfig{{ID: paneID, ProviderInstanceID: instance, Target: target, Cwd: cwd, CreatedAt: now}},
+		ViewTabBase:  c.ViewTabBase{ID: uuid.NewString(), Kind: "terminal", Title: title, CreatedAt: now},
+		ActivePaneID: paneID,
+		Layout:       c.TerminalLayoutNode{Kind: "leaf", PaneID: paneID},
+		Panes:        []c.TerminalPaneConfig{{ID: paneID, ProviderInstanceID: instance, Target: target, Cwd: cwd, CreatedAt: now}},
 	}
-	d.changeWorktreeSession(session.WorktreeID, func(current *c.WorktreeSession) (*c.WorktreeSession, error) {
+	d.changeChatView(session.WorktreeID, func(current *c.ChatView) (*c.ChatView, error) {
 		if instance == nil {
-			return core.InsertWorktreeSidebarTab(current, tab)
+			return core.InsertViewSidebarTab(current, tab)
 		}
 		target := group
-		if !slices.ContainsFunc(current.TabGroups, func(g c.WorktreeTabGroup) bool { return g.ID == target }) {
+		if !slices.ContainsFunc(current.TabGroups, func(g c.ViewTabGroup) bool { return g.ID == target }) {
 			target = current.FocusedGroupID
 		}
-		return core.InsertWorktreeTab(current, tab, target)
+		return core.InsertViewTab(current, tab, target)
 	})
 }
 
 func (d *desktop) terminalContent(ctx *n.Context, worktree string, tab *c.TerminalTab) {
 	if len(tab.Panes) != 1 || tab.Layout.Kind != "leaf" {
-		n.Text(ctx, d.tr.WorktreeErrorsTerminalTargetUnavailable())
+		n.Text(ctx, d.tr.TerminalErrorsTargetUnavailable())
 		return
 	}
 	if d.terminals == nil {
@@ -349,14 +351,13 @@ func (d *desktop) terminalContent(ctx *n.Context, worktree string, tab *c.Termin
 			return
 		}
 		view = &desktopTerminal{worktreeID: worktree, tab: tab}
+		if session := d.data.Session; session != nil && session.WorktreeID == worktree {
+			own, _ := session.TerminalViewTab()
+			view.ownView = own == tab.ID
+		}
 		// A saved Provider or the Terminal's own view makes it an agent
 		// session, even when restored after the agent returned to the shell.
-		if terminalProviderInstance(tab) != nil {
-			view.agentSession = true
-		} else if session := d.data.Session; session != nil && session.WorktreeID == worktree {
-			own, _ := session.TerminalViewTab()
-			view.agentSession = own == tab.ID
-		}
+		view.agentSession = view.ownView || terminalProviderInstance(tab) != nil
 		d.terminals[tab.ID] = view
 		d.attachTerminal(worktree, tab, view)
 	}
@@ -364,7 +365,7 @@ func (d *desktop) terminalContent(ctx *n.Context, worktree string, tab *c.Termin
 	switch {
 	case view.failure != nil:
 		n.Column(ctx).Fill().Center().Gap(8).Children(func() {
-			n.Text(ctx, d.tr.UserError(view.failure, "worktreeErrors.terminalStartFailed"))
+			n.Text(ctx, d.tr.UserError(view.failure, "terminalErrors.startFailed"))
 			var failure *c.RuntimeError
 			if errors.As(view.failure, &failure) && failure.Code == "TERMINAL_SHELL_PROFILE_UNAVAILABLE" &&
 				d.theme.Button(ctx, u.ButtonOptions{Label: d.tr.CommonConfirm(), Variant: u.ButtonOutline, Size: "sm", Disabled: d.worktreeBusy(worktree)}).Clicked() {
@@ -411,13 +412,13 @@ func (d *desktop) terminalContent(ctx *n.Context, worktree string, tab *c.Termin
 // presentedTerminalDetails returns the agent Terminal session the presented
 // view exists to show, when its Worktree has details to present.
 func (d *desktop) presentedTerminalDetails() *desktopTerminal {
-	session := d.presentedWorktreeSession()
+	session := d.presentedChatView()
 	if session == nil || d.projectForWorktree(session.WorktreeID) == nil {
 		return nil
 	}
 	id, ok := session.TerminalViewTab()
 	// The card draws over the Terminal, so it must be the shown Tab.
-	if active := mainWorktreeActiveTab(session); !ok || active == nil || *active != id {
+	if active := mainViewActiveTab(session); !ok || active == nil || *active != id {
 		return nil
 	}
 	view := d.terminals[id]
@@ -625,7 +626,7 @@ type terminalCloseState struct {
 	dialog              u.DialogState
 }
 
-func (s *terminalCloseState) awaiting(target worktreeTabTarget) bool {
+func (s *terminalCloseState) awaiting(target viewTabTarget) bool {
 	return s.open && s.worktreeID == target.worktree && s.tabID == target.tab ||
 		slices.ContainsFunc(s.queue, func(request terminalCloseRequest) bool {
 			return request.worktreeID == target.worktree && request.tabID == target.tab
@@ -675,6 +676,14 @@ func (d *desktop) terminalCloseDialog(ctx *n.Context) {
 			}
 		})
 	})
+	// A replacement waits only while its close runs or asks to stop the
+	// running process: a dialog dismissed in any way, or a close that ended
+	// as a terminate, drops it.
+	for target := range d.replacingTerminals {
+		if !d.closingTerminals[target] && !state.awaiting(target) {
+			delete(d.replacingTerminals, target)
+		}
+	}
 }
 
 func (d *desktop) terminalCloseProcessName(worktree, id, name string) string {
@@ -688,14 +697,26 @@ func (d *desktop) terminalCloseProcessName(worktree, id, name string) string {
 }
 
 // closeTerminalTab closes a Terminal, ending its process. A Terminal belongs
-// to the one Chat that shows it.
-func (d *desktop) closeTerminalTab(worktreeID, id string, confirmed bool) {
-	target := worktreeTabTarget{worktreeID, id}
+// to the one Chat that shows it. It reports whether the close started.
+func (d *desktop) closeTerminalTab(worktreeID, id string, confirmed bool) bool {
+	// A Terminal that came with the draft closes where it runs.
+	if session := d.presentedChatView(); session != nil && session.WorktreeID == worktreeID {
+		for _, item := range session.Tabs {
+			if tab, ok := item.(*c.TerminalTab); ok && tab.ID == id {
+				worktreeID = tab.RunsIn(worktreeID)
+			}
+		}
+	}
+	target := viewTabTarget{worktreeID, id}
 	if d.worktreeBusy(worktreeID) || d.closingTerminals[target] || d.terminatingTerminals[target] || !confirmed && d.terminalClose.awaiting(target) || d.terminalTab(worktreeID, id) == nil {
-		return
+		return false
+	}
+	if !confirmed {
+		// A replacement waits only on the close its notice started.
+		delete(d.replacingTerminals, target)
 	}
 	if d.closingTerminals == nil {
-		d.closingTerminals = make(map[worktreeTabTarget]bool)
+		d.closingTerminals = make(map[viewTabTarget]bool)
 	}
 	d.closingTerminals[target] = true
 	profile := ""
@@ -703,7 +724,7 @@ func (d *desktop) closeTerminalTab(worktreeID, id string, confirmed bool) {
 		profile = tab.Panes[0].Target.ConnectionProfileID
 	}
 	var result c.TerminalCloseResult
-	d.enqueueWorktreeOperation(worktreeID, func(ctx context.Context) (*c.WorktreeSession, error) {
+	d.enqueueWorktreeOperation(worktreeID, func(ctx context.Context) (*c.ChatView, error) {
 		requestCtx, cancel := terminalRequestContext(ctx, "close", profile)
 		defer cancel()
 		err := d.client.Request(requestCtx, "terminal.close", c.TerminalRequest{ConnectionProfileID: profile, WorktreeID: worktreeID, TabID: id, ConfirmedRunningProcess: confirmed}, &result)
@@ -711,15 +732,23 @@ func (d *desktop) closeTerminalTab(worktreeID, id string, confirmed bool) {
 	}, func(err error) {
 		delete(d.closingTerminals, target)
 		if err != nil {
-			d.reportWorktreeError(err, "worktreeErrors.terminalUnavailable")
+			delete(d.replacingTerminals, target)
+			d.reportWorktreeError(err, "terminalErrors.unavailable")
 		} else if len(result.Processes) > 0 {
 			if !d.terminatingTerminals[target] {
 				d.terminalClose.queue = append(d.terminalClose.queue, terminalCloseRequest{worktreeID: worktreeID, tabID: id, processes: result.Processes})
 			}
 		} else {
 			d.applyTerminalRetirements(worktreeID, []string{id})
+			if view, ok := d.replacingTerminals[target]; ok {
+				delete(d.replacingTerminals, target)
+				if presented := d.presentedChatView(); presented != nil && presented.ViewID == view && d.canCreateTerminal() {
+					d.createTerminal()
+				}
+			}
 		}
 	})
+	return true
 }
 
 // Acknowledged retirements are final even if the subsequent refresh fails.
@@ -728,38 +757,40 @@ func (d *desktop) applyTerminalRetirements(worktree string, ids []string) {
 		return
 	}
 	previous := d.worktreePublications[worktree].session
-	if current := d.data.Session; current != nil && current.WorktreeID == worktree {
+	if current := d.data.Session; current != nil && (current.WorktreeID == worktree || viewRunsTerminalIn(current, worktree, ids)) {
 		previous = current
 	} else if fallback := d.navigationFallback; fallback != nil && fallback.Session != nil && fallback.Session.WorktreeID == worktree {
 		previous = fallback.Session
 	}
 	if d.retiredTerminalTabs == nil {
-		d.retiredTerminalTabs = make(map[worktreeTabTarget]bool)
+		d.retiredTerminalTabs = make(map[viewTabTarget]bool)
 	}
 	for _, id := range ids {
 		d.releaseTerminalView(id)
+		d.departSidebarTerminal(id)
+		d.forgetSidebarTerminalChat(worktree, id)
 		// A command's output Terminal shows its next run again.
 		if !c.IsScriptRunTab(id) {
-			d.retiredTerminalTabs[worktreeTabTarget{worktree, id}] = true
+			d.retiredTerminalTabs[viewTabTarget{worktree, id}] = true
 		}
 	}
 	next := d.withoutRetiredTerminals(previous)
 	if next != previous {
-		d.publishWorktreeSession(previous, next)
+		d.publishChatView(previous, next)
 	}
-	d.enqueueWorktreeOperation(worktree, func(ctx context.Context) (*c.WorktreeSession, error) {
-		return refreshRetiredTerminalWorktree(ctx, worktree, d.client.GetWorktreeSession)
+	d.enqueueWorktreeOperation(worktree, func(ctx context.Context) (*c.ChatView, error) {
+		return refreshRetiredTerminalWorktree(ctx, worktree, d.client.GetChatView)
 	}, func(error) {})
 }
 
-func (d *desktop) withoutRetiredTerminals(session *c.WorktreeSession) *c.WorktreeSession {
+func (d *desktop) withoutRetiredTerminals(session *c.ChatView) *c.ChatView {
 	if session == nil || len(d.retiredTerminalTabs) == 0 {
 		return session
 	}
 	next := session
 	for _, item := range session.Tabs {
-		if tab, ok := item.(*c.TerminalTab); ok && d.retiredTerminalTabs[worktreeTabTarget{session.WorktreeID, tab.ID}] {
-			if updated, err := core.RemoveWorktreeTabFromSession(next, tab.ID); err == nil {
+		if tab, ok := item.(*c.TerminalTab); ok && d.retiredTerminalTabs[viewTabTarget{tab.RunsIn(session.WorktreeID), tab.ID}] {
+			if updated, err := core.RemoveViewTab(next, tab.ID); err == nil {
 				next = updated
 			}
 		}
@@ -767,7 +798,7 @@ func (d *desktop) withoutRetiredTerminals(session *c.WorktreeSession) *c.Worktre
 	return next
 }
 
-func refreshRetiredTerminalWorktree(ctx context.Context, worktree string, read func(context.Context, string) (*c.WorktreeSession, error)) (*c.WorktreeSession, error) {
+func refreshRetiredTerminalWorktree(ctx context.Context, worktree string, read func(context.Context, string) (*c.ChatView, error)) (*c.ChatView, error) {
 	var err error
 	for range 2 {
 		attempt, cancel := context.WithTimeout(ctx, 3*time.Second)
@@ -785,13 +816,16 @@ func refreshRetiredTerminalWorktree(ctx context.Context, worktree string, read f
 }
 
 func (d *desktop) terminalTab(worktree, id string) *c.TerminalTab {
-	if d.data != nil && d.data.Session != nil && d.data.Session.WorktreeID == worktree {
-		for _, resource := range d.data.Session.Tabs {
-			if tab, ok := resource.(*c.TerminalTab); ok && tab.ID == id {
+	if d.data != nil && d.data.Session != nil {
+		session := d.data.Session
+		for _, resource := range session.Tabs {
+			if tab, ok := resource.(*c.TerminalTab); ok && tab.ID == id && tab.RunsIn(session.WorktreeID) == worktree {
 				return tab
 			}
 		}
-		return nil
+		if session.WorktreeID == worktree {
+			return nil
+		}
 	}
 	if view := d.terminals[id]; view != nil && view.worktreeID == worktree {
 		return view.tab
@@ -803,8 +837,7 @@ func (d *desktop) releaseTerminalView(id string) {
 	if view := d.terminals[id]; view != nil {
 		delete(d.terminals, id)
 		if view.tab != nil {
-			key := c.WorktreeAgentSummary{Kind: "terminal", WorktreeID: view.worktreeID, PaneID: view.tab.ActivePaneID}.Key()
-			delete(d.sidebarChatActions.menus, key)
+			delete(d.sidebarChatActions.menus, c.TerminalChatKey(view.tab.ID))
 		}
 		if view.window != nil {
 			view.window.Close()
@@ -840,4 +873,44 @@ func (d *desktop) terminalAgentTabMark(ctx *n.Context, tab *c.TerminalTab) {
 		return
 	}
 	n.Icon(ctx, icons.Get("ComputerTerminal01Icon", false)).Size(14, 14)
+}
+
+// terminalElsewhereNotice heads a Terminal that runs in another Worktree than
+// the presented view's, as when it came along with the draft. Closing it ends
+// its process; a new Terminal starts in the view's Worktree instead.
+func (d *desktop) terminalElsewhereNotice(ctx *n.Context, runs string, tab *c.TerminalTab) {
+	t, tr := d.theme, d.tr
+	n.Box(ctx.Key("terminal-elsewhere")).FillWidth().Padding(8).Shrink(0).Children(func() {
+		t.Alert(ctx, u.AlertOptions{
+			Icon:    func() { n.Icon(ctx, icons.Get("AlertCircleIcon", false)).Size(16, 16) },
+			Content: func() { t.AlertTitle(ctx, tr.TerminalOutsideChatWorktree()) },
+			Action: func() {
+				busy := d.worktreeBusy(runs)
+				if t.Button(ctx, u.ButtonOptions{Label: tr.CommonClose(), Variant: u.ButtonGhost, Size: "sm", Disabled: busy}).Clicked() {
+					d.closeTerminalTab(runs, tab.ID, false)
+				}
+				if t.Button(ctx, u.ButtonOptions{Label: tr.TerminalOpenNew(), Size: "sm", Disabled: busy || !d.canCreateTerminal()}).Clicked() {
+					// The new Terminal opens only once the old one has closed,
+					// so cancelling its running process keeps just the old one.
+					if view := d.presentedChatView(); view != nil && d.closeTerminalTab(runs, tab.ID, false) {
+						if d.replacingTerminals == nil {
+							d.replacingTerminals = make(map[viewTabTarget]string)
+						}
+						d.replacingTerminals[viewTabTarget{runs, tab.ID}] = view.ViewID
+					}
+				}
+			},
+		})
+	})
+}
+
+// viewRunsTerminalIn reports whether view shows one of the Terminals ids that
+// run in worktree, as the draft's view does after it moved.
+func viewRunsTerminalIn(view *c.ChatView, worktree string, ids []string) bool {
+	for _, item := range view.Tabs {
+		if tab, ok := item.(*c.TerminalTab); ok && slices.Contains(ids, tab.ID) && tab.RunsIn(view.WorktreeID) == worktree {
+			return true
+		}
+	}
+	return false
 }

@@ -126,7 +126,7 @@ func (d *desktop) removeBrowserAgentTab(key browserKey, view string) <-chan erro
 	}
 	input := c.BrowserAgentTabInput{WorktreeID: key.worktree, ViewID: view, TabID: key.tab, Close: true}
 	var failure error
-	d.enqueueWorktreeOperation(key.worktree, func(ctx context.Context) (*c.WorktreeSession, error) {
+	d.enqueueWorktreeOperation(key.worktree, func(ctx context.Context) (*c.ChatView, error) {
 		var removed c.BrowserTab
 		session, err := d.browserAgentViewSession(ctx, input, &removed)
 		failure = err

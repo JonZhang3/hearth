@@ -70,7 +70,7 @@ func (d *desktop) annotationAttached(p *browserPage, s *browserAnnotationSession
 // annotationVisible reports whether the annotation is attached and on screen
 // in the view it was opened in. New annotation work starts only then.
 func (d *desktop) annotationVisible(p *browserPage, s *browserAnnotationSession) bool {
-	view := d.presentedWorktreeSession()
+	view := d.presentedChatView()
 	return d.annotationAttached(p, s) && view != nil && view.ViewIdentity() == s.view && d.browserActive(s.key)
 }
 
@@ -258,7 +258,7 @@ func (d *desktop) toggleAnnotation(p *browserPage) {
 }
 
 func (d *desktop) openAnnotation(p *browserPage, edit *annotationEditRequest) {
-	v := d.presentedWorktreeSession()
+	v := d.presentedChatView()
 	key := browserKey{p.tab.WorktreeID, p.tab.ID}
 	if v == nil || p.page == nil || !d.browserActive(key) {
 		return
@@ -394,18 +394,18 @@ func (d *desktop) annotationAction(p *browserPage, owner, s *browserAnnotationSe
 }
 
 func (d *desktop) annotationOwner(s *browserAnnotationSession, load bool) *chatView {
-	v := d.presentedWorktreeSession()
+	v := d.presentedChatView()
 	if v == nil || v.ViewIdentity() != s.view || v.WorktreeID != s.key.worktree {
 		return nil
 	}
-	return d.worktreeViewChat(v, load)
+	return d.viewChat(v, load)
 }
 
 // annotationReceives reports whether view, the Chat a submission began for,
 // still receives the annotation: the Chat its view presents while that view
 // is on screen, and while it is not, the same Chat as long as it can take it.
 func (d *desktop) annotationReceives(s *browserAnnotationSession, view *chatView) bool {
-	if v := d.presentedWorktreeSession(); v != nil && v.ViewIdentity() == s.view {
+	if v := d.presentedChatView(); v != nil && v.ViewIdentity() == s.view {
 		return d.annotationOwner(s, false) == view
 	}
 	// A Chat archived or deleted meanwhile has released its view.
@@ -414,10 +414,10 @@ func (d *desktop) annotationReceives(s *browserAnnotationSession, view *chatView
 		thread.Thread.WorktreeID == s.key.worktree && thread.Thread.ArchivedAt == nil
 }
 
-// worktreeViewChat is the Chat a Worktree view presents: its own, or the
+// viewChat is the Chat a Worktree view presents: its own, or the
 // one its blank view's new-chat page will start. With load it starts
 // loading what is missing and reports nil until it is ready.
-func (d *desktop) worktreeViewChat(v *c.WorktreeSession, load bool) *chatView {
+func (d *desktop) viewChat(v *c.ChatView, load bool) *chatView {
 	thread := v.ViewID
 	if v.IsBlankView() {
 		l := d.chat.landing[v.WorktreeID]

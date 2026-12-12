@@ -34,7 +34,7 @@ func (client *Client) ObservePowerAgents(report func(int, bool)) (refresh func()
 	go func() {
 		defer close(finished)
 		defer report(0, false)
-		items := map[string]c.WorktreeAgentSummary{}
+		items := map[string]c.ChatSummary{}
 		sequence := uint64(0)
 		instance := ""
 		failed := false
@@ -56,8 +56,8 @@ func (client *Client) ObservePowerAgents(report func(int, bool)) (refresh func()
 			}
 			gap := sequence > 0 && e.Sequence != sequence+1
 			sequence = e.Sequence
-			if e.Event.AgentNavigation != nil {
-				for _, change := range e.Event.AgentNavigation.Changes {
+			if e.Event.ChatNavigation != nil {
+				for _, change := range e.Event.ChatNavigation.Changes {
 					switch change.Operation {
 					case "upsert":
 						if *change.Active {
@@ -104,8 +104,8 @@ func (client *Client) ObservePowerAgents(report func(int, bool)) (refresh func()
 				continue
 			}
 			readCtx, stop := context.WithTimeout(ctx, 10*time.Second)
-			var snapshot c.AgentNavigationSnapshot
-			err := client.Request(readCtx, "worktreeSession.agentSnapshot", struct{}{}, &snapshot)
+			var snapshot c.ChatNavigationSnapshot
+			err := client.Request(readCtx, "chatNavigation.getSnapshot", struct{}{}, &snapshot)
 			stop()
 			if ctx.Err() != nil {
 				return

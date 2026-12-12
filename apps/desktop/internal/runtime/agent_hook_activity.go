@@ -81,7 +81,7 @@ func (a *terminalActivity) consume(kind string, data map[string]any, replayed bo
 		}
 	}
 	a.liveParent = !replayed
-	a.parent = status
+	a.parent, a.accepted = status, event
 	a.ended = event == "sessionend" || event == "sessionshutdown" || event == "sessiondeleted"
 	if a.ended || event == "userpromptsubmit" || event == "beforeagentstart" || event == "interrupt" {
 		clear(a.children)

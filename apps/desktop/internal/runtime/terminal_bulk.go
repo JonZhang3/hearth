@@ -26,15 +26,13 @@ func (s *TerminalService) terminalInventory() ([]c.TerminalTarget, error) {
 	}
 	targets := []c.TerminalTarget{}
 	for _, worktree := range worktrees {
-		if AssertLocalWorktree(s.storage, worktree.WorktreeID) != nil {
-			continue
-		}
 		for _, item := range worktree.Tabs {
 			tab, ok := item.(*c.TerminalTab)
-			if ok && !c.IsScriptRunTab(tab.ID) && !s.retired.Contains(worktree.WorktreeID, tab.ID) &&
-				!slices.ContainsFunc(tab.Panes, func(pane c.TerminalPaneConfig) bool { return pane.Target.Kind != "local" }) {
-				targets = append(targets, c.TerminalTarget{WorktreeID: worktree.WorktreeID, TabID: tab.ID, Title: tab.Title})
+			if !ok || c.IsScriptRunTab(tab.ID) || s.retired.Contains(tab.ID) || AssertLocalWorktree(s.storage, tab.RunsIn(worktree.WorktreeID)) != nil ||
+				slices.ContainsFunc(tab.Panes, func(pane c.TerminalPaneConfig) bool { return pane.Target.Kind != "local" }) {
+				continue
 			}
+			targets = append(targets, c.TerminalTarget{WorktreeID: tab.RunsIn(worktree.WorktreeID), TabID: tab.ID, Title: tab.Title})
 		}
 	}
 	return append(targets, s.commandTargetsLocked()...), nil
@@ -143,7 +141,7 @@ func (s *TerminalService) closeTerminalInventory(ctx context.Context) (c.Termina
 			if !ok || c.IsScriptRunTab(tab.ID) {
 				continue
 			}
-			key := terminalKey{worktree: worktree.WorktreeID, tab: tab.ID}
+			key := terminalKey{worktree: tab.RunsIn(worktree.WorktreeID), tab: tab.ID}
 			if targets[key] != nil {
 				continue
 			}
@@ -344,12 +342,18 @@ func (s *TerminalService) terminateTerminalTargets(ctx context.Context, targets 
 		return nil, errors.New("terminal termination is already in progress")
 	}
 	results := make([]c.TerminalTermination, len(targets))
+	keys := make([]terminalKey, len(targets))
 	pending := make(map[terminalKey]*terminalRetirement)
 	retries := make(map[terminalKey]*terminalRetirement)
 	launch, cancel := context.WithTimeout(ctx, time.Second)
 	for i, target := range targets {
 		results[i].TerminalTarget = target
-		key := terminalKey{worktree: target.WorktreeID, tab: target.TabID}
+		key, err := s.terminalKeyLocked(target.WorktreeID, target.TabID, "")
+		if err != nil {
+			results[i].Error = err.Error()
+			continue
+		}
+		keys[i] = key
 		if err := ctx.Err(); err != nil {
 			results[i].Error = err.Error()
 			continue
@@ -377,7 +381,7 @@ func (s *TerminalService) terminateTerminalTargets(ctx context.Context, targets 
 		if result.Error != "" {
 			continue
 		}
-		key := terminalKey{worktree: result.WorktreeID, tab: result.TabID}
+		key := keys[i]
 		if _, exited := pending[key].confirmed(activeSessions); !exited {
 			results[i].Error = "terminal process has not stopped"
 		} else if err := s.finishTerminalRetirement(key); err != nil {
@@ -391,7 +395,7 @@ func (s *TerminalService) checkTerminalRetirement(key terminalKey) error {
 	if err := AssertLocalWorktree(s.storage, key.worktree); err != nil {
 		return err
 	}
-	if s.retired.Contains(key.worktree, key.tab) {
+	if s.retired.Contains(key.tab) {
 		return nil
 	}
 	tab, err := s.savedTab(key)
@@ -409,7 +413,7 @@ func (s *TerminalService) finishTerminalRetirement(key terminalKey) error {
 		delete(s.stopping, key)
 		return nil
 	}
-	if !s.retired.Contains(key.worktree, key.tab) {
+	if !s.retired.Contains(key.tab) {
 		if err := s.storage.deleteTerminalRecovery(key); err != nil {
 			return err
 		}
@@ -418,9 +422,9 @@ func (s *TerminalService) finishTerminalRetirement(key terminalKey) error {
 				return err
 			}
 		}
-		s.retired.Record(key.worktree, key.tab)
+		s.retired.Record(key.tab)
 	}
-	if err := s.retired.PersistWorktree(s.sessions, key.worktree); err != nil {
+	if err := s.retired.Persist(s.sessions, key.tab); err != nil {
 		return err
 	}
 	delete(s.stopping, key)
@@ -441,7 +445,7 @@ func (s *TerminalService) retireLocalTerminal(key terminalKey) error {
 			return errors.New("terminal process has not stopped")
 		}
 	}
-	if !s.retired.Contains(key.worktree, key.tab) {
+	if !s.retired.Contains(key.tab) {
 		s.closeTabPanes(key)
 	}
 	return s.finishTerminalRetirement(key)

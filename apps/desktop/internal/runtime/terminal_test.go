@@ -196,27 +196,27 @@ exec /bin/sleep 60
 	}); err != nil {
 		t.Fatal(err)
 	}
-	session, err := core.CreateWorktreeSession("terminal-test")
+	session, err := core.CreateBlankChatView("terminal-test")
 	if err != nil {
 		t.Fatal(err)
 	}
 	tabs := []string{"first", "second"}
 	for _, id := range tabs {
 		tab := &c.TerminalTab{
-			WorktreeTabBase: c.WorktreeTabBase{ID: id, Kind: "terminal", Title: id, Status: "ready", CreatedAt: created},
-			ActivePaneID:    id,
-			Layout:          c.TerminalLayoutNode{Kind: "leaf", PaneID: id},
-			Panes:           []c.TerminalPaneConfig{{ID: id, Target: c.TerminalExecutionTarget{Kind: "local"}, Cwd: c.TerminalCwd{Kind: "worktree"}, ProviderInstanceID: &providerID, CreatedAt: created}},
+			ViewTabBase:  c.ViewTabBase{ID: id, Kind: "terminal", Title: id, Status: "ready", CreatedAt: created},
+			ActivePaneID: id,
+			Layout:       c.TerminalLayoutNode{Kind: "leaf", PaneID: id},
+			Panes:        []c.TerminalPaneConfig{{ID: id, Target: c.TerminalExecutionTarget{Kind: "local"}, Cwd: c.TerminalCwd{Kind: "worktree"}, ProviderInstanceID: &providerID, CreatedAt: created}},
 		}
-		session, err = core.InsertWorktreeSidebarTab(session, tab)
+		session, err = core.InsertViewSidebarTab(session, tab)
 		if err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := store.SaveWorktreeSessions([]*c.WorktreeSession{session}); err != nil {
+	if err := store.SaveChatViewSnapshots([]*c.ChatView{session}); err != nil {
 		t.Fatal(err)
 	}
-	snapshots, err := NewSessionSnapshotStore(store, func(err error) { t.Error(err) })
+	snapshots, err := NewChatViewStore(store, func(err error) { t.Error(err) })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -379,7 +379,7 @@ exec /bin/sleep 60
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = reopened.Close() })
-	newSnapshots, err := NewSessionSnapshotStore(reopened, func(err error) { t.Error(err) })
+	newSnapshots, err := NewChatViewStore(reopened, func(err error) { t.Error(err) })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -493,7 +493,7 @@ exec /bin/sleep 60
 	if err := newSnapshots.Flush(); err != nil {
 		t.Fatal(err)
 	}
-	saved, err := reopened.GetWorktreeSession(session.WorktreeID)
+	saved, err := reopened.GetChatView(session.WorktreeID)
 	if err != nil || saved == nil {
 		t.Fatalf("could not reload the saved Shell tab: %v", err)
 	}
@@ -516,11 +516,11 @@ exec /bin/sleep 60
 		t.Fatal(err)
 	}
 	shell := &c.TerminalTab{
-		WorktreeTabBase: c.WorktreeTabBase{ID: "shell", Kind: "terminal", Title: "Shell", Status: "ready", CreatedAt: created},
-		ActivePaneID:    "shell", Layout: c.TerminalLayoutNode{Kind: "leaf", PaneID: "shell"},
+		ViewTabBase:  c.ViewTabBase{ID: "shell", Kind: "terminal", Title: "Shell", Status: "ready", CreatedAt: created},
+		ActivePaneID: "shell", Layout: c.TerminalLayoutNode{Kind: "leaf", PaneID: "shell"},
 		Panes: []c.TerminalPaneConfig{{ID: "shell", Target: c.TerminalExecutionTarget{Kind: "local"}, Cwd: c.TerminalCwd{Kind: "worktree"}, CreatedAt: created}},
 	}
-	current, err = core.InsertWorktreeSidebarTab(current, shell)
+	current, err = core.InsertViewSidebarTab(current, shell)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -591,7 +591,7 @@ func TestTerminalBatchPersistsOnlyConfirmedRetirements(t *testing.T) {
 		t.Fatal(err)
 	}
 	sqliteExec(t, store, "UPDATE project_host_bindings SET snapshot_json=?,root_path=? WHERE id='binding'", string(binding), project)
-	session, err := core.CreateWorktreeSession("batch-worktree")
+	session, err := core.CreateBlankChatView("batch-worktree")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -601,27 +601,27 @@ func TestTerminalBatchPersistsOnlyConfirmedRetirements(t *testing.T) {
 			kind = "wsl"
 		}
 		tab := &c.TerminalTab{
-			WorktreeTabBase: c.WorktreeTabBase{ID: id, Kind: "terminal", Title: id, Status: "ready", CreatedAt: created},
-			ActivePaneID:    id, Layout: c.TerminalLayoutNode{Kind: "leaf", PaneID: id},
+			ViewTabBase:  c.ViewTabBase{ID: id, Kind: "terminal", Title: id, Status: "ready", CreatedAt: created},
+			ActivePaneID: id, Layout: c.TerminalLayoutNode{Kind: "leaf", PaneID: id},
 			Panes: []c.TerminalPaneConfig{{ID: id, Target: c.TerminalExecutionTarget{Kind: kind, Distro: "Fixture"}, Cwd: c.TerminalCwd{Kind: "worktree"}, CreatedAt: created}},
 		}
-		session, err = core.InsertWorktreeTab(session, tab, session.FocusedGroupID)
+		session, err = core.InsertViewTab(session, tab, session.FocusedGroupID)
 		if err != nil {
 			t.Fatal(err)
 		}
 	}
 	file := &c.FileTab{
-		WorktreeTabBase: c.WorktreeTabBase{ID: "file", Kind: "file", Title: "File", Status: "ready", CreatedAt: created},
-		WorktreeID:      session.WorktreeID, RelativePath: "notes.md", ViewMode: "source",
+		ViewTabBase: c.ViewTabBase{ID: "file", Kind: "file", Title: "File", Status: "ready", CreatedAt: created},
+		WorktreeID:  session.WorktreeID, RelativePath: "notes.md", ViewMode: "source",
 	}
-	session, err = core.InsertWorktreeTab(session, file, session.FocusedGroupID)
+	session, err = core.InsertViewTab(session, file, session.FocusedGroupID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := store.SaveWorktreeSessions([]*c.WorktreeSession{session}); err != nil {
+	if err := store.SaveChatViewSnapshots([]*c.ChatView{session}); err != nil {
 		t.Fatal(err)
 	}
-	snapshots, err := NewSessionSnapshotStore(store, func(err error) { t.Error(err) })
+	snapshots, err := NewChatViewStore(store, func(err error) { t.Error(err) })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -651,7 +651,7 @@ func TestTerminalBatchPersistsOnlyConfirmedRetirements(t *testing.T) {
 		len(result.ClosedTabs) != 1 || result.ClosedTabs[0].TabID != "local" {
 		t.Fatalf("batch reported an unsupported, inactive, or unconfirmed terminal as exited: %+v %v", result, err)
 	}
-	saved, err := store.GetWorktreeSession(session.WorktreeID)
+	saved, err := store.GetChatView(session.WorktreeID)
 	if err != nil || len(saved.Tabs) != 3 || saved.Tabs[0].TabIdentity().ID != "wsl" || saved.Tabs[1].TabIdentity().ID != "stopping" || saved.Tabs[2].TabIdentity().ID != "file" {
 		t.Fatalf("batch did not preserve the other tab owners: %+v %v", saved, err)
 	}

@@ -22,7 +22,7 @@ type fileAutoSaveState struct {
 	current           *fileView
 	waitRevision      uint64
 	nextWorktree      string
-	nextSidebarChat   *c.WorktreeAgentSummary
+	nextSidebarChat   *c.ChatSummary
 	pendingNavigation func()
 	restartDeferred   bool
 }
@@ -141,14 +141,14 @@ func (d *desktop) saveAllFiles() {
 		ctx := context.Background()
 		refs, err := d.client.ListDirtyDrafts(ctx)
 		files := map[string]*c.FileTab{}
-		sessions := map[string]*c.WorktreeSession{}
+		sessions := map[string]*c.ChatView{}
 		for _, ref := range refs {
 			if err != nil {
 				break
 			}
 			session := sessions[ref.WorktreeID]
 			if session == nil {
-				session, err = d.client.GetWorktreeTabs(ctx, ref.WorktreeID)
+				session, err = d.client.GetChatViewTabs(ctx, ref.WorktreeID)
 				if err != nil {
 					break
 				}
@@ -251,13 +251,13 @@ func (d *desktop) finishFileSaveBatch() {
 }
 
 func (d *desktop) selectWorktree(id string) {
-	d.selectWorktreeTab(id, "")
+	d.selectViewTab(id, "")
 }
 
-func (d *desktop) selectWorktreeTab(id, tabID string) {
+func (d *desktop) selectViewTab(id, tabID string) {
 	s := &d.explorer.autoSave
 	if len(d.movingChatWorktrees) != 0 {
-		s.pendingNavigation = func() { d.selectWorktreeTab(id, tabID) }
+		s.pendingNavigation = func() { d.selectViewTab(id, tabID) }
 		return
 	}
 	if d.worktreeBusy(id) || d.fileClose.open || d.fileClose.pending {
@@ -270,7 +270,7 @@ func (d *desktop) selectWorktreeTab(id, tabID string) {
 	if tabID != "" {
 		d.terminalLink = nil
 		if d.data != nil && d.data.Session != nil && d.data.Session.WorktreeID == id {
-			if worktreeHasTab(d.presentedWorktreeSession(), tabID) {
+			if viewHasTab(d.presentedChatView(), tabID) {
 				d.keepCurrentSidebarWorktree(id)
 				d.activateSidebarTerminal(tabID)
 			}
@@ -386,7 +386,7 @@ func (d *desktop) runResourceShortcut(command shortcuts.CommandID) {
 	}
 }
 
-func (d *desktop) openSidebarChat(item c.WorktreeAgentSummary) {
+func (d *desktop) openSidebarChat(item c.ChatSummary) {
 	s := &d.explorer.autoSave
 	if len(d.movingChatWorktrees) != 0 {
 		s.pendingNavigation = func() { d.openSidebarChat(item) }
@@ -405,9 +405,9 @@ func (d *desktop) openSidebarChat(item c.WorktreeAgentSummary) {
 		return
 	}
 	d.sidebarTerminal = nil
-	if session := d.presentedWorktreeSession(); item.TabID != nil && session != nil && session.WorktreeID == item.WorktreeID &&
+	if session := d.presentedChatView(); item.TabID != nil && session != nil && session.WorktreeID == item.WorktreeID &&
 		sidebarChatIsPinned(session, item) && !d.sidebarChatActions.changing[item.Key()] &&
-		d.worktreeViewNavigations[item.WorktreeID] == 0 {
+		d.chatViewNavigations[item.WorktreeID] == 0 {
 		d.keepCurrentSidebarWorktree(item.WorktreeID)
 		d.activateChatTab(*item.TabID)
 		return
@@ -430,7 +430,7 @@ func (d *desktop) keepCurrentSidebarWorktree(id string) {
 	}
 }
 
-func sidebarChatIsPinned(session *c.WorktreeSession, item c.WorktreeAgentSummary) bool {
+func sidebarChatIsPinned(session *c.ChatView, item c.ChatSummary) bool {
 	for _, group := range session.TabGroups {
 		if group.PreviewTabID != nil && *group.PreviewTabID == *item.TabID {
 			return false

@@ -14,7 +14,7 @@ type RuntimeEvent struct {
 	McpChanged       *McpAuthorizationResult    `json:"-"`
 	FilesChanged     *FileChangedEvent          `json:"-"`
 	GitChanged       *GitChangedEvent           `json:"-"`
-	AgentNavigation  *AgentNavigationEvent      `json:"-"`
+	ChatNavigation   *ChatNavigationEvent       `json:"-"`
 	ChatUpdated      *ChatUpdatedEvent          `json:"-"`
 	ChatResyncHost   string                     `json:"-"`
 	CloneProgress    *ProjectCloneProgressEvent `json:"-"`
@@ -60,11 +60,11 @@ func (e RuntimeEvent) MarshalJSON() ([]byte, error) {
 		}
 		return json.Marshal(e.GitChanged)
 	}
-	if e.Type == "agent.navigation.changed" {
-		if e.AgentNavigation == nil || e.AgentNavigation.Type != e.Type {
+	if e.Type == "chat.navigation.changed" {
+		if e.ChatNavigation == nil || e.ChatNavigation.Type != e.Type {
 			return nil, fmt.Errorf("Agent event payload/type mismatch")
 		}
-		return json.Marshal(e.AgentNavigation)
+		return json.Marshal(e.ChatNavigation)
 	}
 	if e.Type == "chat.agent.updated" && e.ChatAgentUpdated != nil {
 		return json.Marshal(e.ChatAgentUpdated)
@@ -124,10 +124,10 @@ func ParseRuntimeEvent(data []byte) (RuntimeEvent, error) {
 		value, err := ParseGitChangedEvent(data)
 		o.accept("event", err)
 		event.GitChanged = value
-	} else if event.Type == "agent.navigation.changed" {
-		value, err := ParseAgentNavigationEvent(data)
+	} else if event.Type == "chat.navigation.changed" {
+		value, err := ParseChatNavigationEvent(data)
 		o.accept("event", err)
-		event.AgentNavigation = value
+		event.ChatNavigation = value
 	} else if event.Type == "chat.agent.updated" {
 		var v ChatAgentUpdatedEvent
 		if err := json.Unmarshal(data, &v); err != nil {

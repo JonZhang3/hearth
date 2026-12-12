@@ -156,7 +156,7 @@ func TestRemoteProjectAddRetainsIdentityAndScansOnOwningHost(t *testing.T) {
 	workRoot := t.TempDir()
 	adder := NewProjectAdder(remote, root, workRoot, nil)
 	remoteScripts := NewScriptService(remote)
-	remoteSessions, err := NewSessionSnapshotStore(remote, func(err error) { t.Error(err) })
+	remoteSessions, err := NewChatViewStore(remote, func(err error) { t.Error(err) })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -169,12 +169,12 @@ func TestRemoteProjectAddRetainsIdentityAndScansOnOwningHost(t *testing.T) {
 	}
 	defer func() { _ = receipts.Close() }()
 	hello := relayTestHello()
-	hello.Capabilities = append(hello.Capabilities, "agent-navigation")
+	hello.Capabilities = append(hello.Capabilities, "chat-navigation")
 	snapshotStarted := make(chan struct{})
-	snapshotReply := make(chan c.AgentNavigationSnapshot, 1)
+	snapshotReply := make(chan c.ChatNavigationSnapshot, 1)
 	server, err := NewRemoteRelayServer(hello, receipts, func(ctx context.Context, request c.Request) (any, error) {
 		switch request.Method {
-		case "worktreeSession.agentSnapshot":
+		case "chatNavigation.getSnapshot":
 			close(snapshotStarted)
 			select {
 			case reply := <-snapshotReply:
@@ -235,7 +235,7 @@ func TestRemoteProjectAddRetainsIdentityAndScansOnOwningHost(t *testing.T) {
 		}
 	}()
 	client.SetBuildCompatible(true)
-	snapshots, err := NewSessionSnapshotStore(desktop, func(err error) { t.Error(err) })
+	snapshots, err := NewChatViewStore(desktop, func(err error) { t.Error(err) })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -349,7 +349,7 @@ func TestRemoteProjectAddRetainsIdentityAndScansOnOwningHost(t *testing.T) {
 	}
 	events, _ := NewRuntimeEventBus("remote-navigation")
 	chats := NewChatService(desktop, snapshots, events, nil, NewWorktreeResources())
-	navigation, err := NewAgentNavigation(chats)
+	navigation, err := NewChatNavigation(chats)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -359,8 +359,8 @@ func TestRemoteProjectAddRetainsIdentityAndScansOnOwningHost(t *testing.T) {
 	bindings.forgetAgents = hosts.forgetWorktreeAgents
 	active, seq, tab := true, int64(1), "remote-tab"
 	now := chatNow()
-	event := c.AgentNavigationEvent{Type: "agent.navigation.changed", EventID: uuid.NewString(), CreatedAt: now, Changes: []c.AgentNavigationChange{{
-		Operation: "upsert", Active: &active, Summary: &c.WorktreeAgentSummary{
+	event := c.ChatNavigationEvent{Type: "chat.navigation.changed", EventID: uuid.NewString(), CreatedAt: now, Changes: []c.ChatNavigationChange{{
+		Operation: "upsert", Active: &active, Summary: &c.ChatSummary{
 			Kind: "terminal", ExecutionLive: &active, WorktreeID: created.ID, TabID: &tab, PaneID: "remote-pane",
 			Title: "Remote Terminal", Activity: "working", CreatedAt: now, UpdatedAt: now, StatusSequence: &seq,
 		},
@@ -384,25 +384,25 @@ func TestRemoteProjectAddRetainsIdentityAndScansOnOwningHost(t *testing.T) {
 	// A late snapshot must not resurrect a stopped Agent, even when its tab
 	// still exists in the host's persisted session.
 	refreshed := make(chan error, 1)
-	go func() { refreshed <- hosts.refreshAgentNavigation(t.Context(), target.ID, attachment, client) }()
+	go func() { refreshed <- hosts.refreshChatNavigation(t.Context(), target.ID, attachment, client) }()
 	select {
 	case <-snapshotStarted:
 	case <-time.After(5 * time.Second):
 		t.Fatal("host never received navigation snapshot request")
 	}
 	item := *event.Changes[0].Summary
-	removed := c.AgentNavigationEvent{Type: event.Type, EventID: uuid.NewString(), CreatedAt: now, Changes: []c.AgentNavigationChange{{Operation: "remove", WorktreeID: created.ID, Key: item.Key()}}}
-	if err := hosts.receiveAgentEvent(target.ID, attachment, c.RuntimeEventEnvelope{Sequence: 12, Event: c.RuntimeEvent{AgentNavigation: &removed}}); err != nil {
+	removed := c.ChatNavigationEvent{Type: event.Type, EventID: uuid.NewString(), CreatedAt: now, Changes: []c.ChatNavigationChange{{Operation: "remove", WorktreeID: created.ID, Key: item.Key()}}}
+	if err := hosts.receiveAgentEvent(target.ID, attachment, c.RuntimeEventEnvelope{Sequence: 12, Event: c.RuntimeEvent{ChatNavigation: &removed}}); err != nil {
 		t.Fatal(err)
 	}
-	snapshotReply <- c.AgentNavigationSnapshot{RuntimeInstanceID: hello.Incarnation, Sequence: 11, Items: []c.WorktreeAgentSummary{item}}
+	snapshotReply <- c.ChatNavigationSnapshot{RuntimeInstanceID: hello.Incarnation, Sequence: 11, Items: []c.ChatSummary{item}}
 	if err := <-refreshed; err != nil {
 		t.Fatal(err)
 	}
 	if snapshot, err := navigation.Snapshot(); err != nil || len(snapshot.Items) != 0 {
 		t.Fatal("late snapshot resurrected a stopped Agent", snapshot, err)
 	}
-	if err := hosts.receiveAgentEvent(target.ID, attachment, c.RuntimeEventEnvelope{Sequence: 13, Event: c.RuntimeEvent{AgentNavigation: &event}}); err != nil {
+	if err := hosts.receiveAgentEvent(target.ID, attachment, c.RuntimeEventEnvelope{Sequence: 13, Event: c.RuntimeEvent{ChatNavigation: &event}}); err != nil {
 		t.Fatal(err)
 	}
 	release := remoteResources.RegisterExecution(created.ID, "test-terminal", "terminal")

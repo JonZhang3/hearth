@@ -12,6 +12,7 @@ import (
 	"image"
 	"image/png"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -43,10 +44,11 @@ func TestSQLiteRejectsFutureSchemaWithoutRewritingRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	seedSQLiteWorktrees(t, storage, "worktree")
-	if err := storage.SaveWorktreeSessions([]*c.WorktreeSession{sessionDraft(t, "worktree", "future recovery")}); err != nil {
+	if err := storage.SaveChatViewSnapshots([]*c.ChatView{sessionDraft(t, "worktree", "future recovery")}); err != nil {
 		t.Fatal(err)
 	}
-	sqliteExec(t, storage, "PRAGMA user_version = 2")
+	future := sqliteCurrentVersion() + 1
+	sqliteExec(t, storage, fmt.Sprintf("PRAGMA user_version = %d", future))
 	if err := storage.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -67,8 +69,569 @@ func TestSQLiteRejectsFutureSchemaWithoutRewritingRecovery(t *testing.T) {
 	if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
 		t.Fatal(err)
 	}
-	if content != "future recovery" || version != 2 {
+	if content != "future recovery" || version != future {
 		t.Fatal("failed open changed future recovery or migration ownership")
+	}
+}
+
+// An upgrade must never lose the previous build's data: a failed step leaves
+// the database at its old version with nothing changed, and the copy taken
+// before upgrading still holds the user's unsaved work.
+func TestSQLiteFailedUpgradeKeepsPreviousVersionAndCopy(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "upgrade.sqlite")
+	storage, err := OpenSQLiteStorage(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seedSQLiteWorktrees(t, storage, "worktree")
+	if err := storage.SaveChatViewSnapshots([]*c.ChatView{sessionDraft(t, "worktree", "unsaved work")}); err != nil {
+		t.Fatal(err)
+	}
+	if err := storage.Close(); err != nil {
+		t.Fatal(err)
+	}
+	from := sqliteCurrentVersion()
+	previous := sqliteMigrations
+	t.Cleanup(func() { sqliteMigrations = previous })
+	sqliteMigrations = append(slices.Clone(previous), sqliteMigration{version: from + 1, apply: func(ctx context.Context, s *SQLiteStorage) error {
+		if _, err := s.conn.ExecContext(ctx, "DELETE FROM worktree_file_tabs; CREATE TABLE half_done (id INTEGER)"); err != nil {
+			return err
+		}
+		return errors.New("interrupted upgrade")
+	}})
+	if opened, err := OpenSQLiteStorage(path); err == nil {
+		_ = opened.Close()
+		t.Fatal("a failed upgrade opened the database")
+	}
+	for _, file := range []string{path, fmt.Sprintf("%s.v%d.backup", path, from)} {
+		db, err := sql.Open("sqlite", file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var content string
+		var version, partial int
+		err = db.QueryRow("SELECT json_extract(snapshot_json,'$.dirtyDraftContent') FROM worktree_file_tabs WHERE worktree_id='worktree'").Scan(&content)
+		if err == nil {
+			err = db.QueryRow("SELECT user_version, (SELECT count(*) FROM sqlite_schema WHERE name='half_done') FROM pragma_user_version()").Scan(&version, &partial)
+		}
+		_ = db.Close()
+		if err != nil || content != "unsaved work" || version != from || partial != 0 {
+			t.Fatalf("%s after a failed upgrade: %q version %d partial %d: %v", file, content, version, partial, err)
+		}
+	}
+}
+
+// Upgrading moves Provider configuration to config.toml without losing a
+// choice: instances and settings are written as their differences from the
+// defaults, beside the user's other tables; each instance keeps its selected
+// account; and a skill disabled before the upgrade stays disabled after its
+// hashed ID is replaced by its path. A config.toml that already has Provider
+// tables is the user's and is kept as it is.
+func TestSQLiteUpgradeMovesProviderSettingsToConfigFile(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	skill := filepath.Join(root, "skills", "release", "SKILL.md")
+	if err := os.MkdirAll(filepath.Dir(skill), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(skill, []byte("---\nname: release\n---\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	resolved, err := filepath.EvalSymlinks(skill)
+	if err != nil {
+		t.Fatal(err)
+	}
+	disabledSkill := skillID("path\x00" + resolved)
+	v1 := func(dir string) string {
+		path := filepath.Join(dir, "hearth.sqlite3")
+		storage, err := connectSQLiteStorage(sqliteFileURL(path, "rwc"))
+		if err == nil {
+			err = storage.installSchema(sqliteSchemaV1)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		at := "2026-01-01T00:00:00Z"
+		for id, config := range map[string]string{
+			"codex":      `{"instanceId":"codex","kind":"codex","displayName":"Codex","enabled":false,"binaryPath":"codex","launchArgs":[],"environmentVariables":{}}`,
+			"codex-work": `{"instanceId":"codex-work","kind":"codex","displayName":"Work","enabled":true,"binaryPath":"codex","homePath":"~/.codex-work","launchArgs":[],"environmentVariables":{"TOKEN":"MY_TOKEN"}}`,
+			"pi":         `{"instanceId":"pi","kind":"pi","displayName":"Pi","enabled":true,"binaryPath":"pi","homePath":"/never/read","launchArgs":[],"environmentVariables":{}}`,
+		} {
+			sqliteExec(t, storage, `INSERT INTO provider_instances VALUES (?, ?, ?, 1, ?, ?)`, id, id, id, config, at)
+		}
+		sqliteExec(t, storage, `INSERT INTO provider_application_settings VALUES (1, ?, ?)`, `{"checkForUpdates":false,"defaultChatModel":{"instanceId":"codex-work","model":"gpt","options":{"reasoningEffort":"low"}},"disabledSkillIds":["`+disabledSkill+`","gone"],"disabledPluginIds":["plugin"]}`, at)
+		for _, account := range []struct{ id, instance string }{{"a1", "codex"}, {"a2", "codex-work"}, {"a3", "codex-work"}} {
+			sqliteExec(t, storage, `INSERT INTO provider_accounts VALUES (?, ?, 'codex', '{}', '/auth', ?, ?)`, account.id, account.instance, at, at)
+		}
+		sqliteExec(t, storage, `INSERT INTO provider_account_selections VALUES ('codex-work', 'a3', ?), ('codex', 'a2', ?)`, at, at)
+		sqliteExec(t, storage, `INSERT INTO mcp_associations VALUES ('codex-work', 'target', 'docs', 'group', NULL)`)
+		if err := storage.Close(); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+
+	dir := filepath.Join(root, "data")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	configPath := filepath.Join(dir, "config.toml")
+	mcp := "# MCP\n[mcp.servers.docs]\nurl = 'https://docs.example'\nproviders = { codex-work = true }\n"
+	if err := os.WriteFile(configPath, []byte(mcp), 0600); err != nil {
+		t.Fatal(err)
+	}
+	storage, err := OpenSQLiteStorage(v1(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = storage.Close() }()
+	raw, err := os.ReadFile(configPath)
+	if err != nil || !strings.HasPrefix(string(raw), mcp) {
+		t.Fatal("upgrade changed the user's tables", string(raw), err)
+	}
+	if err := storage.ProviderSettings().Error(); err != nil {
+		t.Fatal("upgraded config.toml does not read back", err, string(raw))
+	}
+	work, _ := storage.ProviderSettings().Instance("codex-work")
+	codex, _ := storage.ProviderSettings().Instance("codex")
+	pi, _ := storage.ProviderSettings().Instance("pi")
+	if work.HomePath == nil || *work.HomePath != "~/.codex-work" || string(work.EnvironmentVariables) != `{"TOKEN":"MY_TOKEN"}` || codex.Enabled || pi.HomePath != nil {
+		t.Fatal("instances changed in the upgrade", work, codex, pi)
+	}
+	settings, err := storage.GetProviderApplicationSettings()
+	if err != nil || settings.CheckForUpdates || settings.DefaultChatModel == nil || settings.DefaultChatModel.InstanceID != "codex-work" ||
+		settings.DefaultChatModel.Options["reasoningEffort"] != "low" || settings.DisabledPluginIDs == nil || !slices.Equal(*settings.DisabledPluginIDs, []string{"plugin"}) ||
+		!slices.Contains(settings.DisabledSkillIDs, disabledSkill) {
+		t.Fatal("settings changed in the upgrade", settings, err)
+	}
+	for instance, want := range map[string]string{"codex-work": "a3", "codex": ""} {
+		selected, err := storage.GetProviderAccountSelection(instance)
+		if err != nil || (selected == nil) != (want == "") || selected != nil && *selected != want {
+			t.Fatalf("%s selects %v after upgrading, want %q: %v", instance, selected, want, err)
+		}
+	}
+	if got := sqliteCount(t, storage, `SELECT count(*) FROM mcp_associations WHERE provider_instance_id='codex-work'`); got != 1 {
+		t.Fatal("upgrade dropped an MCP association")
+	}
+	if got := sqliteCount(t, storage, `SELECT count(*) FROM sqlite_schema WHERE name IN ('provider_instances','provider_application_settings','provider_snapshot_cache','provider_model_catalogs','provider_turns','provider_account_selections')`); got != 0 {
+		t.Fatal("upgrade kept tables the Runtime no longer reads", got)
+	}
+	if err := storage.ProviderSettings().ResolveLegacySkills([]string{resolved}); err != nil {
+		t.Fatal(err)
+	}
+	settings, _ = storage.GetProviderApplicationSettings()
+	raw, _ = os.ReadFile(configPath)
+	if !slices.Contains(settings.DisabledSkillIDs, disabledSkill) || slices.Contains(settings.DisabledSkillIDs, "gone") || strings.Contains(string(raw), "legacy_disabled_ids") {
+		t.Fatal("disabled skill lost when its ID became a path", settings.DisabledSkillIDs, string(raw))
+	}
+
+	kept := filepath.Join(root, "kept")
+	if err := os.MkdirAll(kept, 0700); err != nil {
+		t.Fatal(err)
+	}
+	own := "[providers]\ncheck_for_updates = true\n"
+	if err := os.WriteFile(filepath.Join(kept, "config.toml"), []byte(own), 0600); err != nil {
+		t.Fatal(err)
+	}
+	other, err := OpenSQLiteStorage(v1(kept))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = other.Close() }()
+	if raw, err := os.ReadFile(filepath.Join(kept, "config.toml")); err != nil || string(raw) != own {
+		t.Fatal("upgrade replaced the user's Provider tables", string(raw), err)
+	}
+
+	// Instances that clash with each other, as two sharing a home, still
+	// reach config.toml, where the user can fix them; held in the database,
+	// nothing the user could edit would ever let them out.
+	twins := filepath.Join(root, "twins")
+	if err := os.MkdirAll(twins, 0700); err != nil {
+		t.Fatal(err)
+	}
+	twinsPath := v1(twins)
+	seed, err := connectSQLiteStorage(sqliteFileURL(twinsPath, "rw"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqliteExec(t, seed, `INSERT INTO provider_instances VALUES ('twin', 'twin', 'twin', 1, ?, '2026-01-01T00:00:00Z')`,
+		`{"instanceId":"twin","kind":"codex","displayName":"Twin","enabled":true,"binaryPath":"codex","homePath":"~/.codex-work","launchArgs":[],"environmentVariables":{}}`)
+	if err := seed.Close(); err != nil {
+		t.Fatal(err)
+	}
+	twinned, err := OpenSQLiteStorage(twinsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = twinned.Close() }()
+	raw, _ = os.ReadFile(filepath.Join(twins, "config.toml"))
+	problem := twinned.ProviderSettings().Error()
+	if !strings.Contains(string(raw), "[providers.instances.twin]") || !strings.Contains(string(raw), "[providers.instances.codex-work]") ||
+		problem == nil || strings.Contains(problem.Error(), "previous version") {
+		t.Fatal("clashing instances were held back from the file the user can fix", string(raw), problem)
+	}
+	if got := sqliteCount(t, twinned, `SELECT count(*) FROM sqlite_schema WHERE name = 'provider_instances'`); got != 0 {
+		t.Fatal("exported Provider tables were kept", got)
+	}
+
+	// A config.toml the upgrade cannot use neither stops the database from
+	// opening nor loses the instances: they wait in the database until a
+	// start can add them to the file, beside any the user wrote meanwhile.
+	broken := filepath.Join(root, "broken")
+	if err := os.MkdirAll(broken, 0700); err != nil {
+		t.Fatal(err)
+	}
+	brokenConfig := filepath.Join(broken, "config.toml")
+	if err := os.WriteFile(brokenConfig, []byte("[mcp.servers.docs\nurl = 'x'\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	brokenPath := v1(broken)
+	waiting, err := OpenSQLiteStorage(brokenPath)
+	if err != nil {
+		t.Fatal("an unreadable config.toml stopped the upgrade", err)
+	}
+	if got := sqliteCount(t, waiting, `SELECT count(*) FROM provider_instances`); got != 3 {
+		t.Fatal("upgrade dropped instances it could not export", got)
+	}
+	if err := waiting.Close(); err != nil {
+		t.Fatal(err)
+	}
+	// The user repairs the file and adds an instance of their own whose home
+	// clashes with a waiting one: nothing is dropped, and settings say why.
+	clash := mcp + "\n[providers.instances.mine]\nkind = 'codex'\nname = 'Mine'\ncommand = 'codex'\nhome = '~/.codex-work'\n"
+	if err := os.WriteFile(brokenConfig, []byte(clash), 0600); err != nil {
+		t.Fatal(err)
+	}
+	clashing, err := OpenSQLiteStorage(brokenPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reported, _ := clashing.GetProviderApplicationSettings()
+	if !strings.Contains(reported.ConfigError, "previous version") {
+		t.Fatal("the clash was not reported as the waiting export", reported.ConfigError)
+	}
+	if got := sqliteCount(t, clashing, `SELECT count(*) FROM provider_instances`); got != 3 || reported.ConfigError == "" {
+		t.Fatal("an export that cannot be written dropped instances or went unreported", got, reported.ConfigError)
+	}
+	// Once they fit, the waiting instances join the user's own, without a
+	// restart, and settings stop reporting them.
+	if err := os.WriteFile(brokenConfig, []byte(strings.Replace(clash, "~/.codex-work", "~/.codex-mine", 1)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := clashing.ProviderSettings().Refresh(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = clashing.Close() }()
+	work, _ = clashing.ProviderSettings().Instance("codex-work")
+	mine, _ := clashing.ProviderSettings().Instance("mine")
+	if work.HomePath == nil || *work.HomePath != "~/.codex-work" || mine.HomePath == nil || *mine.HomePath != "~/.codex-mine" {
+		t.Fatal("the waiting instances were not added beside the user's own", work, mine, clashing.ProviderSettings().Error())
+	}
+	if reported, _ := clashing.GetProviderApplicationSettings(); reported.ConfigError != "" {
+		t.Fatal("settings still report an export that was made", reported.ConfigError)
+	}
+	if got := sqliteCount(t, clashing, `SELECT count(*) FROM sqlite_schema WHERE name IN ('provider_instances','provider_application_settings')`); got != 0 {
+		t.Fatal("exported Provider tables were kept", got)
+	}
+}
+
+// Upgrading lists every Chat in its Project as navigation listed it before:
+// a Chat by the version it presents, with its side chats and edit versions
+// inside it, an unsent Chat as a draft, and an agent Terminal session by its
+// name and last use. A lost or reordered Chat would vanish from navigation.
+// Each Worktree still presents the view it presented, which belongs to its
+// Chat, so removing the Chat removes the view. The new-chat page, with what
+// was typed there, becomes the draft. Every Thread still runs in its Chat's
+// Worktree, and new messages still move the Chat up. A Thread keeps its
+// revision, and no later write reuses a number given before, or the Desktop
+// would keep a stale snapshot over the new one.
+func TestSQLiteUpgradeListsEveryChatInItsProject(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "upgrade.sqlite")
+	storage, err := connectSQLiteStorage(sqliteFileURL(path, "rwc"))
+	if err == nil {
+		err = storage.installSchema(sqliteSchemaV1)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	seedSQLiteWorktrees(t, storage, "worktree", "hidden", "deleted")
+	sqliteExec(t, storage, `UPDATE worktrees SET availability='removed' WHERE id IN ('hidden','deleted')`)
+	sqliteExec(t, storage, `INSERT INTO removed_local_worktrees(project_id,path) VALUES ('project','/project/hidden')`)
+	thread := func(id string, fields map[string]any) {
+		snapshot := map[string]any{"id": id, "worktreeId": "worktree", "title": id, "messageCount": 1, "status": "idle", "createdAt": "2026-01-01T00:00:00Z", "updatedAt": "2026-01-01T00:00:00Z"}
+		for key, value := range fields {
+			snapshot[key] = value
+		}
+		raw, _ := json.Marshal(snapshot)
+		sqliteExec(t, storage, `INSERT INTO chat_threads(thread_id,worktree_id,snapshot_json,updated_at) VALUES (?,'worktree',?,'2026-01-01T00:00:00Z')`, id, string(raw))
+	}
+	message := func(thread, at string) {
+		raw, _ := json.Marshal(map[string]any{"id": thread + at, "role": "user", "content": "hello"})
+		sqliteExec(t, storage, `INSERT INTO chat_messages(message_id,thread_id,snapshot_json,created_at,updated_at) VALUES (?,?,?,?,?)`, thread+at, thread, string(raw), at, at)
+	}
+	thread("edited", map[string]any{"branch": map[string]any{"rootThreadId": "edited", "active": false}})
+	message("edited", "2026-01-02T00:00:00Z")
+	thread("edited-version", map[string]any{"parentThreadId": "edited", "branch": map[string]any{"rootThreadId": "edited", "active": true}})
+	message("edited-version", "2026-01-04T00:00:00Z")
+	thread("side", map[string]any{"parentThreadId": "edited-version", "createdBy": "side"})
+	message("side", "2026-01-06T00:00:00Z")
+	thread("plain", nil)
+	message("plain", "2026-01-03T00:00:00Z")
+	for id, activity := range map[string]string{
+		"build": `{"id":"build","threadId":"plain","kind":"tool","status":"done","ordinal":1,"title":"make","detail":"built",
+		  "payload":{"type":"commandExecution","command":"make","commandActions":[{"type":"unknown","command":"make"}]},
+		  "tool":{"action":"run","actions":[{"type":"unknown","command":"make"}]}}`,
+		"lookup": `{"id":"lookup","threadId":"plain","kind":"tool","status":"done","ordinal":2,"title":"search",
+		  "payload":{"type":"mcpToolCall","result":{"content":[{"type":"text","text":"found it"}]}},
+		  "tool":{"action":"tool","results":[{"kind":"text","text":"found it"}]}}`,
+	} {
+		sqliteExec(t, storage, `INSERT INTO chat_activities(activity_id,thread_id,snapshot_json,created_at,updated_at) VALUES (?,'plain',?,'2026-01-03T00:00:00Z','2026-01-03T00:00:00Z')`, id, activity)
+	}
+	event := func(thread string, sequence int) {
+		sqliteExec(t, storage, `INSERT INTO chat_events(sequence,event_id,thread_id,event_type,payload_json,created_at) VALUES (?,?,?,'thread.updated','{}','2026-01-03T00:00:00Z')`, sequence, fmt.Sprint(sequence), thread)
+	}
+	event("plain", 6)
+	event("plain", 7)
+	thread("gone", nil)
+	event("gone", 40)
+	sqliteExec(t, storage, `DELETE FROM chat_threads WHERE thread_id='gone'`)
+	sqliteExec(t, storage, `DELETE FROM chat_events WHERE thread_id='gone'`)
+	thread("unsent", map[string]any{"messageCount": 0, "draft": "half typed"})
+	sqliteExec(t, storage, `INSERT INTO chat_landing(worktree_id,thread_id) VALUES ('worktree','unsent')`)
+	view, _ := json.Marshal(map[string]any{"viewId": "terminal:session", "worktreeId": "worktree", "tabs": []map[string]any{
+		{"id": "session", "kind": "terminal", "title": "Claude", "customTitle": "Deploy", "createdAt": "2026-01-01T00:00:00Z"}}})
+	sqliteExec(t, storage, `INSERT INTO worktree_views(view_id,worktree_id,schema_version,snapshot_json,updated_at) VALUES ('terminal:session','worktree',1,?,'2026-01-01T00:00:00Z')`, string(view))
+	sqliteExec(t, storage, `INSERT INTO worktree_active_views(worktree_id,view_id) VALUES ('worktree','terminal:session')`)
+	sqliteExec(t, storage, `INSERT INTO terminal_agent_recovery(worktree_id,tab_id,pane_id,agent_kind,provider_session_id,cwd,config_json,status,captured_at,updated_at)
+		VALUES ('worktree','session','pane','claude','native','/project/worktree','{}','live','2026-01-05T00:00:00Z','2026-01-05T00:00:00Z')`)
+	if err := storage.Close(); err != nil {
+		t.Fatal(err)
+	}
+	storage, err = OpenSQLiteStorage(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = storage.Close() }()
+	rows, err := storage.listChatHistory(t.Context(), c.ChatListRead{ProjectID: "project"}, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var listed []string
+	for _, row := range rows {
+		at, _ := time.Parse(time.RFC3339Nano, row.sortAt)
+		listed = append(listed, row.id+"="+row.thread.String+row.title.String+"@"+at.Format(time.RFC3339))
+	}
+	want := []string{"session=Deploy@2026-01-05T00:00:00Z", "edited=edited-version@2026-01-04T00:00:00Z", "plain=plain@2026-01-03T00:00:00Z"}
+	if !slices.Equal(listed, want) {
+		t.Fatalf("upgraded Project lists\n %v\nwant\n %v", listed, want)
+	}
+	for path, want := range map[string]bool{"/project/hidden": true, "/project/deleted": false} {
+		if detached, err := storage.IsLocalWorktreeDetached("project", path); err != nil || detached != want {
+			t.Fatalf("upgraded %s reads as hidden=%v, want %v: %v", path, detached, want, err)
+		}
+	}
+	if got := sqliteCount(t, storage, `SELECT count(*) FROM chats WHERE id='unsent' AND state='draft'`); got != 1 {
+		t.Fatal("the unsent Chat was not kept as a draft")
+	}
+	if draft, err := storage.DraftChat(); err != nil || draft != "unsent" {
+		t.Fatalf("the new-chat page is not the draft after upgrading: %q %v", draft, err)
+	}
+	if got := sqliteCount(t, storage, `SELECT count(*) FROM chat_threads WHERE chat_id='edited'`); got != 3 {
+		t.Fatalf("the edited Chat holds %d Threads, not its versions and side chat", got)
+	}
+	storage.mu.Lock()
+	side, err := storage.chatThreadLocked("side")
+	storage.mu.Unlock()
+	if err != nil || side.WorktreeID != "worktree" {
+		t.Fatalf("the side chat runs in %q after upgrading, not its Chat's Worktree: %v", side.WorktreeID, err)
+	}
+	transcript, err := storage.ReadChatSnapshot("plain", 25, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	shown := map[string]string{}
+	for _, a := range transcript.Activities {
+		if a.Tool != nil {
+			shown[a.ID] = a.Detail
+			for _, step := range a.Tool.Actions {
+				shown[a.ID] += " $ " + step.Command
+			}
+			for _, result := range a.Tool.Results {
+				shown[a.ID] += result.Text
+			}
+		}
+	}
+	if !maps.Equal(shown, map[string]string{"build": "built $ make", "lookup": "found it"}) {
+		t.Fatalf("upgraded Codex tools show %v, not their output and steps", shown)
+	}
+	if transcript.SnapshotSequence != 7 {
+		t.Fatalf("the upgraded Chat is at revision %d, not 7", transcript.SnapshotSequence)
+	}
+	if _, err := storage.UpdateChatDraft(c.ChatDraftUpdateInput{ThreadID: "plain", Draft: "next"}); err != nil {
+		t.Fatal(err)
+	}
+	if written, err := storage.ReadChatSnapshot("plain", 25, nil); err != nil || written.SnapshotSequence <= 40 {
+		t.Fatalf("the first write after upgrading is not past every revision given before: %v", err)
+	}
+	message("plain", "2026-01-07T00:00:00Z")
+	if got := sqliteCount(t, storage, `SELECT count(*) FROM chats WHERE id='plain' AND julianday(sort_at)=julianday('2026-01-07T00:00:00Z')`); got != 1 {
+		t.Fatal("a Chat no longer moves up with a new message after upgrading")
+	}
+	if active, err := storage.openedChatViewLocked(t.Context(), "worktree"); err != nil || active != "terminal:session" {
+		t.Fatalf("the Worktree presents %q after upgrading, not its agent Terminal session: %v", active, err)
+	}
+	sqliteExec(t, storage, `DELETE FROM chats WHERE id='session'`)
+	if got := sqliteCount(t, storage, `SELECT count(*) FROM chat_views`); got != 0 {
+		t.Fatal("the agent Terminal session's view outlived its Chat")
+	}
+}
+
+// sqliteV1SideReferences is the side chat schema a version 1 database gained
+// when it was opened.
+func sqliteV1SideReferences() string {
+	schema := `
+CREATE TABLE chat_side_references (
+ command_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL REFERENCES chat_threads ON DELETE CASCADE,
+ parent_id TEXT NOT NULL REFERENCES chat_threads ON DELETE CASCADE, session_id TEXT NOT NULL, assistant_id TEXT NOT NULL, history_ordinal INTEGER NOT NULL, retry_revision INTEGER);
+CREATE INDEX chat_side_references_thread ON chat_side_references(thread_id);
+CREATE TABLE chat_side_cuts (
+ id INTEGER PRIMARY KEY AUTOINCREMENT, command_id TEXT UNIQUE NOT NULL REFERENCES chat_side_references ON UPDATE CASCADE ON DELETE CASCADE,
+ parent_id TEXT NOT NULL REFERENCES chat_threads ON DELETE CASCADE, failed_ids TEXT);
+CREATE INDEX chat_side_cuts_parent ON chat_side_cuts(parent_id,id);
+CREATE TABLE chat_side_versions (
+ parent_id TEXT NOT NULL REFERENCES chat_threads ON DELETE CASCADE, source TEXT NOT NULL, item_id TEXT NOT NULL,
+ first_cut INTEGER NOT NULL, last_cut INTEGER NOT NULL, snapshot_json TEXT,
+ PRIMARY KEY(parent_id,source,item_id,last_cut)) WITHOUT ROWID;
+CREATE TRIGGER chat_side_release_cut AFTER DELETE ON chat_side_cuts BEGIN
+ DELETE FROM chat_side_versions WHERE parent_id=OLD.parent_id AND OLD.id BETWEEN first_cut AND last_cut
+ AND NOT EXISTS (SELECT 1 FROM chat_side_cuts WHERE parent_id=OLD.parent_id AND id BETWEEN first_cut AND last_cut);
+END;`
+	for _, item := range []struct{ table, key string }{{"chat_messages", "message_id"}, {"chat_activities", "activity_id"}} {
+		for _, change := range []struct{ event, timing, row, snapshot string }{
+			{"INSERT", "AFTER", "NEW", "NULL"}, {"UPDATE", "BEFORE", "OLD", "OLD.snapshot_json"}, {"DELETE", "BEFORE", "OLD", "OLD.snapshot_json"},
+		} {
+			schema += strings.NewReplacer("@table", item.table, "@key", item.key, "@event", change.event, "@timing", change.timing, "@row", change.row, "@snapshot", change.snapshot).Replace(`
+CREATE TRIGGER @table_side_@event @timing @event ON @table
+WHEN EXISTS (SELECT 1 FROM chat_side_cuts WHERE parent_id=@row.thread_id)
+BEGIN
+ INSERT INTO chat_side_versions(parent_id,source,item_id,first_cut,last_cut,snapshot_json)
+ SELECT @row.thread_id,'@table',@row.@key,min(id),max(id),@snapshot FROM chat_side_cuts
+ WHERE parent_id=@row.thread_id AND id>coalesce((SELECT max(last_cut) FROM chat_side_versions
+ WHERE parent_id=@row.thread_id AND source='@table' AND item_id=@row.@key),0)
+ HAVING count(*)>0;
+END;`)
+		}
+	}
+	return schema
+}
+
+// A side question queued before upgrading must still answer from the parent
+// history it was asked about, and a child's Turn that already reported to its
+// parent must not report again.
+func TestSQLiteUpgradeKeepsSideQuestionsAndAgentReports(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "upgrade.sqlite")
+	storage, err := connectSQLiteStorage(sqliteFileURL(path, "rwc"))
+	if err == nil {
+		err = storage.installSchema(sqliteSchemaV1)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqliteExec(t, storage, sqliteV1SideReferences())
+	seedSQLiteWorktrees(t, storage, "worktree")
+	thread := func(id string, fields map[string]any) {
+		snapshot := map[string]any{"id": id, "worktreeId": "worktree", "title": id, "messageCount": 1, "status": "idle", "createdAt": "2026-01-01T00:00:00Z", "updatedAt": "2026-01-01T00:00:00Z"}
+		for key, value := range fields {
+			snapshot[key] = value
+		}
+		raw, _ := json.Marshal(snapshot)
+		sqliteExec(t, storage, `INSERT INTO chat_threads(thread_id,worktree_id,snapshot_json,updated_at) VALUES (?,'worktree',?,'2026-01-01T00:00:00Z')`, id, string(raw))
+	}
+	message := func(content string) string {
+		raw, _ := json.Marshal(map[string]any{"id": "reply", "threadId": "parent", "role": "assistant", "ordinal": 1, "content": content})
+		return string(raw)
+	}
+	thread("parent", map[string]any{"activeTurnId": "owner", "status": "running"})
+	thread("side", map[string]any{"parentThreadId": "parent", "createdBy": "side"})
+	thread("child", map[string]any{"parentThreadId": "parent", "createdBy": "agent", "latestTurn": map[string]any{"turnId": "reported", "state": "done"}})
+	sqliteExec(t, storage, `INSERT INTO chat_messages(message_id,thread_id,snapshot_json,created_at,updated_at) VALUES ('reply','parent',?,'2026-01-02T00:00:00Z','2026-01-02T00:00:00Z')`, message("asked about"))
+	// A later question that already settled leaves its cut taken.
+	for _, command := range []string{"queued", "settled"} {
+		sqliteExec(t, storage, `INSERT INTO chat_side_references(command_id,thread_id,parent_id,session_id,assistant_id,history_ordinal) VALUES (?,'side','parent','','',0)`, command)
+		sqliteExec(t, storage, `INSERT INTO chat_side_cuts(command_id,parent_id) VALUES (?,'parent')`, command)
+	}
+	sqliteExec(t, storage, `DELETE FROM chat_side_references WHERE command_id='settled'`)
+	sqliteExec(t, storage, `UPDATE chat_messages SET snapshot_json=? WHERE message_id='reply'`, message("edited before upgrading"))
+	sqliteExec(t, storage, `INSERT INTO chat_agent_commands(command_id,parent_thread_id,thread_id,prompt,status,created_at,updated_at,root_thread_id,root_turn_id,owner_turn_id,kind)
+		VALUES ('task','parent','child','work','running','2026-01-02T00:00:00Z','2026-01-02T00:00:00Z','parent','owner','owner','task')`)
+	sqliteExec(t, storage, `INSERT INTO chat_agent_notifications(notification_key,parent_thread_id,child_thread_id,created_at) VALUES ('child:child:reported','parent','child','2026-01-02T00:00:00Z')`)
+	if err := storage.Close(); err != nil {
+		t.Fatal(err)
+	}
+	storage, err = OpenSQLiteStorage(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = storage.Close() }()
+
+	quoted := func(command string) string {
+		t.Helper()
+		var body string
+		if err := storage.conn.QueryRowContext(t.Context(), `SELECT body FROM (`+frozenReferenceItems+`) WHERE id='message:reply'`, command).Scan(&body); err != nil {
+			t.Fatal(err)
+		}
+		return body
+	}
+	storage.mu.Lock()
+	side, err := storage.chatThreadLocked("side")
+	if err == nil {
+		err = storage.captureSideReferenceLocked(side, c.ChatSendInput{ThreadID: "side", CommandID: "asked-after"})
+	}
+	storage.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := sqliteCount(t, storage, `SELECT count(*) FROM chat_side_references WHERE command_id='asked-after' AND cut>2`); got != 1 {
+		t.Fatal("a question asked after upgrading reuses a cut given before")
+	}
+	sqliteExec(t, storage, `UPDATE chat_messages SET snapshot_json=? WHERE message_id='reply'`, message("edited after upgrading"))
+	if got := quoted("queued"); got != "asked about" {
+		t.Fatalf("the queued question quotes %q, not the history it was asked about", got)
+	}
+	if got := quoted("asked-after"); got != "edited before upgrading" {
+		t.Fatalf("the question asked after upgrading quotes %q", got)
+	}
+	sqliteExec(t, storage, `DELETE FROM chat_side_references WHERE command_id IN ('queued','asked-after')`)
+	if got := sqliteCount(t, storage, `SELECT count(*) FROM chat_side_versions`); got != 0 {
+		t.Fatal("parent history outlived the questions that quoted it")
+	}
+
+	report := func(turn string) int {
+		t.Helper()
+		storage.mu.Lock()
+		defer storage.mu.Unlock()
+		child, err := storage.chatThreadLocked("child")
+		if err == nil {
+			child.LatestTurn = &c.ChatLatestTurn{TurnID: turn, State: "done"}
+			err = storage.enqueueAgentResultLocked(child)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sqliteCount(t, storage, `SELECT count(*) FROM chat_agent_commands WHERE kind='notification' AND status='pending'`)
+	}
+	if report("reported") != 0 {
+		t.Fatal("a child's Turn reported to its parent again after upgrading")
+	}
+	sqliteExec(t, storage, `UPDATE chat_agent_commands SET status='running' WHERE command_id='task'`)
+	if report("next") != 1 {
+		t.Fatal("a child's next Turn did not report to its parent")
+	}
+	sqliteExec(t, storage, `UPDATE chat_agent_commands SET status='running' WHERE command_id='task'`)
+	if report("next") != 1 {
+		t.Fatal("a child's next Turn did not report to its parent exactly once")
 	}
 }
 
@@ -138,7 +701,7 @@ func TestSQLiteInitializationCanRetryAfterProcessExit(t *testing.T) {
 	if got := sqliteCount(t, storage, "PRAGMA application_id"); got != sqliteApplicationID {
 		t.Fatalf("new database has the wrong application identity: %#x", got)
 	}
-	if got := sqliteCount(t, storage, "PRAGMA user_version"); got != 1 {
+	if got := sqliteCount(t, storage, "PRAGMA user_version"); got != sqliteCurrentVersion() {
 		t.Fatalf("new Native database has version %d", got)
 	}
 	if got := sqliteCount(t, storage, "SELECT count(*) FROM sqlite_schema WHERE type='table' AND name='chat_turn_evidence'"); got != 1 {
@@ -156,7 +719,7 @@ func TestSQLitePublishKeepsAnExistingDatabase(t *testing.T) {
 	}
 	seedSQLiteWorktrees(t, storage, "published")
 	draft := sessionDraft(t, "published", "already committed")
-	if err := storage.SaveWorktreeSessions([]*c.WorktreeSession{draft}); err != nil {
+	if err := storage.SaveChatViewSnapshots([]*c.ChatView{draft}); err != nil {
 		t.Fatal(err)
 	}
 	// Resume an opener that observed a missing main before this writer published it.
@@ -184,7 +747,7 @@ func TestSQLitePublishKeepsAnExistingDatabase(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = storage.Close() }()
-	saved, err := storage.GetWorktreeSession("published")
+	saved, err := storage.GetChatView("published")
 	if err != nil || !reflect.DeepEqual(saved, draft) {
 		t.Fatalf("the competing publisher lost acknowledged data: %v", err)
 	}
@@ -362,7 +925,7 @@ func TestChatCreationAndDraftOwnershipSurviveRestart(t *testing.T) {
 	t.Parallel()
 	storage, path := sqliteFixture(t)
 	seedSQLiteWorktrees(t, storage, "chat-worktree")
-	sessions, err := NewSessionSnapshotStore(storage, func(err error) { t.Error(err) })
+	sessions, err := NewChatViewStore(storage, func(err error) { t.Error(err) })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -408,7 +971,7 @@ func TestChatCreationAndDraftOwnershipSurviveRestart(t *testing.T) {
 	if len(threads) != 1 || threads[0].Draft != oversized || threads[0].DraftRevision != 1 || string(threads[0].DraftDocument) != string(document) {
 		t.Fatal("Chat ownership or draft document lost on restart")
 	}
-	stored, err := reopened.GetWorktreeSession(saved.ID)
+	stored, err := reopened.GetChatView(saved.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -422,7 +985,7 @@ func TestChatAttachmentRemainsOwnedByImportingThread(t *testing.T) {
 	t.Parallel()
 	storage, _ := sqliteFixture(t)
 	seedSQLiteWorktrees(t, storage, "attachment-worktree")
-	sessions, err := NewSessionSnapshotStore(storage, func(err error) { t.Error(err) })
+	sessions, err := NewChatViewStore(storage, func(err error) { t.Error(err) })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -659,7 +1222,7 @@ func TestFirstChatTurnFreezesDefaultAccount(t *testing.T) {
 	if err := storage.SaveProviderAccountSelection(config.InstanceID, &account); err != nil {
 		t.Fatal(err)
 	}
-	sessions, err := NewSessionSnapshotStore(storage, func(err error) { t.Error(err) })
+	sessions, err := NewChatViewStore(storage, func(err error) { t.Error(err) })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -725,7 +1288,7 @@ func verifyChatStartupFailureRecovery(t *testing.T, queued bool) {
 	t.Helper()
 	storage, _ := sqliteFixture(t)
 	seedSQLiteWorktrees(t, storage, "startup")
-	sessions, err := NewSessionSnapshotStore(storage, func(err error) { t.Error(err) })
+	sessions, err := NewChatViewStore(storage, func(err error) { t.Error(err) })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -844,7 +1407,7 @@ func TestChatProjectionAndRestartPreserveExecutionOwnership(t *testing.T) {
 	t.Parallel()
 	storage, _ := sqliteFixture(t)
 	seedSQLiteWorktrees(t, storage, "projection")
-	sessions, err := NewSessionSnapshotStore(storage, func(err error) { t.Error(err) })
+	sessions, err := NewChatViewStore(storage, func(err error) { t.Error(err) })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -964,7 +1527,7 @@ func TestChatEvidenceSurvivesProcessExitAtCommitBoundary(t *testing.T) {
 		}
 		defer func() { _ = store.Close() }()
 		if mode == "before" {
-			sqliteExec(t, store, `CREATE TEMP TRIGGER hold_before_commit AFTER INSERT ON chat_events BEGIN SELECT hold_chat_commit(); END`)
+			sqliteExec(t, store, `CREATE TEMP TRIGGER hold_before_commit AFTER UPDATE OF revision ON chat_threads BEGIN SELECT hold_chat_commit(); END`)
 		}
 		if err := writeCrashEvidence(store); err != nil {
 			t.Fatal(err)
@@ -1099,7 +1662,7 @@ func TestChatToolStoragePreservesOutputWithoutPersistingCredentials(t *testing.T
 	seedSQLiteWorktrees(t, storage, "tool-storage")
 	seedSQLiteThread(t, storage, "tool-storage", "thread", nil)
 	bus, _ := NewRuntimeEventBus("tool-storage")
-	sessions, err := NewSessionSnapshotStore(storage, func(err error) { t.Error(err) })
+	sessions, err := NewChatViewStore(storage, func(err error) { t.Error(err) })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1166,6 +1729,110 @@ func TestChatToolStoragePreservesOutputWithoutPersistingCredentials(t *testing.T
 	t.Fatal("reopened Chat lost the completed command")
 }
 
+// The Desktop's transcript may leave out a large finished tool output, but
+// the user can always read all of it back, with every command step. The
+// Runtime's own reads keep it, so nothing it writes back can lose it.
+func TestChatToolOutputLeftOutOfThePageReadsBackWhole(t *testing.T) {
+	t.Parallel()
+	storage, _ := sqliteFixture(t)
+	seedSQLiteWorktrees(t, storage, "tool-output")
+	// The tool rows belong to an Agent, whose own page leaves them out too.
+	seedSQLiteThread(t, storage, "tool-output", "parent", nil)
+	seedSQLiteThread(t, storage, "tool-output", "thread", map[string]any{"parentThreadId": "parent", "createdBy": "agent"})
+	bus, _ := NewRuntimeEventBus("tool-output")
+	sessions, err := NewChatViewStore(storage, func(err error) { t.Error(err) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = sessions.Close() }()
+	service := NewChatService(storage, sessions, bus, nil, NewWorktreeResources())
+	service.OmitToolOutput()
+	defer service.Close()
+	logical := "turn"
+	if err := storage.mutateChat("thread", func(thread *c.ChatThread, _ *chatWrite) error {
+		thread.Status, thread.ActiveTurnID = "running", &logical
+		thread.LatestTurn = &c.ChatLatestTurn{TurnID: logical, State: "running", RequestedAt: chatNow()}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	command := strings.Repeat("build output line\n", 2_000)
+	lookup := strings.Repeat("documentation result\n", 2_000)
+	execution := &chatExecution{logicalTurn: logical, input: c.ChatSendInput{ThreadID: "thread"}}
+	for _, item := range []map[string]any{
+		{"id": "build", "type": "commandExecution", "command": "make", "status": "completed", "aggregatedOutput": command,
+			"commandActions": []any{map[string]any{"type": "unknown", "command": "make"}}},
+		{"id": "lookup", "type": "mcpToolCall", "server": "docs", "tool": "search", "status": "completed",
+			"result": map[string]any{"content": []any{map[string]any{"type": "text", "text": lookup}}}},
+	} {
+		payload, _ := json.Marshal(map[string]any{"threadId": "native", "turnId": "native-turn", "item": item})
+		if err := service.projectCodex(execution, "native", codex.Message{Method: "item/completed", Params: payload}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	output := func(a c.ChatActivity) string {
+		text := a.Detail
+		for _, result := range a.Tool.Results {
+			text += result.Text
+		}
+		return text
+	}
+	read := func(input c.ChatHistoryRead) *c.ChatThreadSnapshot {
+		t.Helper()
+		raw, _ := json.Marshal(input)
+		value, err := service.Handle(t.Context(), c.Request{Method: "chat.thread.get", Params: raw})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return value.(*c.ChatThreadSnapshot)
+	}
+	want := map[string]string{"build": command, "lookup": lookup}
+	page := read(c.ChatHistoryRead{WorktreeID: "tool-output", ThreadID: "thread"})
+	internal, err := storage.ReadChatSnapshot("thread", 25, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(map[string]string{"parentThreadId": "parent", "agentId": "thread"})
+	agent, err := service.Handle(t.Context(), c.Request{Method: "chat.agents.read", Params: raw})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if detail := agent.(*c.ChatAgentDetail); len(detail.Activities) != len(page.Activities) {
+		t.Fatalf("the Agent page lost tool rows: %d of %d", len(detail.Activities), len(page.Activities))
+	} else {
+		for i, shown := range detail.Activities {
+			if want[shown.ItemID] != "" && (!shown.OutputOmitted || output(shown) != "" || shown.ThreadID != "thread") {
+				t.Fatalf("the Agent page carried the whole output of %s or cannot read it back", shown.ItemID)
+			}
+			page.Activities[i] = shown
+		}
+	}
+	for _, shown := range page.Activities {
+		item := shown.ItemID
+		if want[item] == "" {
+			continue
+		}
+		if !shown.OutputOmitted || output(shown) != "" {
+			t.Fatalf("the page carried the whole output of %s", item)
+		}
+		whole := read(c.ChatHistoryRead{WorktreeID: "tool-output", ThreadID: "thread", ActivityID: shown.ID}).Activities[0]
+		if whole.OutputOmitted || output(whole) != want[item] {
+			t.Fatalf("expanding %s did not read its whole output back", item)
+		}
+		if item == "build" && (len(whole.Tool.Actions) != 1 || whole.Tool.Actions[0].Command != "make") {
+			t.Fatalf("expanding the command lost its steps: %+v", whole.Tool.Actions)
+		}
+		kept := slices.IndexFunc(internal.Activities, func(a c.ChatActivity) bool { return a.ID == shown.ID })
+		if kept < 0 || internal.Activities[kept].OutputOmitted || output(internal.Activities[kept]) != want[item] {
+			t.Fatalf("the Runtime's own read of %s lost its output", item)
+		}
+		delete(want, item)
+	}
+	if len(want) != 0 {
+		t.Fatalf("the page lost tool rows: %v", want)
+	}
+}
+
 // A restart must release an abandoned plan implementation without implementing
 // it again or overwriting the user's independent feedback draft.
 func TestChatPlanReservationCannotOutliveRuntime(t *testing.T) {
@@ -1175,7 +1842,7 @@ func TestChatPlanReservationCannotOutliveRuntime(t *testing.T) {
 	binding := c.ProjectHostBinding{ID: "binding", ProjectID: "project", Host: c.ExecutionHost{Kind: "local"}, RootPath: "/project", VCS: "git", State: "ready", PathFlavor: "posix", CreatedAt: chatNow(), UpdatedAt: chatNow()}
 	raw, _ := json.Marshal(binding)
 	sqliteExec(t, storage, `UPDATE project_host_bindings SET snapshot_json=? WHERE id='binding'`, string(raw))
-	sessions, err := NewSessionSnapshotStore(storage, func(err error) { t.Error(err) })
+	sessions, err := NewChatViewStore(storage, func(err error) { t.Error(err) })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1233,7 +1900,7 @@ func TestChatPlanExecutionConsumesDecision(t *testing.T) {
 		t.Run(scenario.name, func(t *testing.T) {
 			storage, _ := sqliteFixture(t)
 			seedSQLiteWorktrees(t, storage, "plan-worktree")
-			sessions, err := NewSessionSnapshotStore(storage, func(err error) { t.Error(err) })
+			sessions, err := NewChatViewStore(storage, func(err error) { t.Error(err) })
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1310,7 +1977,7 @@ func TestChatQueueEditPreservesNewerDraft(t *testing.T) {
 	t.Parallel()
 	storage, _ := sqliteFixture(t)
 	seedSQLiteWorktrees(t, storage, "queue-worktree")
-	sessions, err := NewSessionSnapshotStore(storage, func(err error) { t.Error(err) })
+	sessions, err := NewChatViewStore(storage, func(err error) { t.Error(err) })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1394,7 +2061,7 @@ func TestChatQueueClearPreservesActiveTurnAndDraft(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	sessions, err := NewSessionSnapshotStore(storage, func(err error) { t.Error(err) })
+	sessions, err := NewChatViewStore(storage, func(err error) { t.Error(err) })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1448,7 +2115,7 @@ func TestChatComposerSendRespectsPausedQueue(t *testing.T) {
 		"providerInstanceId": "provider", "modelId": "model", "messageQueue": c.ChatMessageQueue{Items: []c.ChatQueuedMessage{first}},
 	})
 	bus, _ := NewRuntimeEventBus("queue-runtime")
-	sessions, err := NewSessionSnapshotStore(storage, func(err error) { t.Error(err) })
+	sessions, err := NewChatViewStore(storage, func(err error) { t.Error(err) })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1494,7 +2161,7 @@ func TestChatStopRacingCompletionPreservesQueue(t *testing.T) {
 		"messageQueue": c.ChatMessageQueue{Items: []c.ChatQueuedMessage{{CommandID: "queued", MessageID: "next", Content: "pending", CreatedAt: chatNow()}}},
 	})
 	bus, _ := NewRuntimeEventBus("queue-runtime")
-	sessions, err := NewSessionSnapshotStore(storage, func(err error) { t.Error(err) })
+	sessions, err := NewChatViewStore(storage, func(err error) { t.Error(err) })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1543,7 +2210,7 @@ func TestChatAgentResultsContinueTheirTurn(t *testing.T) {
 	t.Parallel()
 	db, _ := sqliteFixture(t)
 	seedSQLiteWorktrees(t, db, "ws")
-	sessions, err := NewSessionSnapshotStore(db, func(err error) { t.Error(err) })
+	sessions, err := NewChatViewStore(db, func(err error) { t.Error(err) })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1716,7 +2383,7 @@ func TestChatStopEndsWaitingAgentTurn(t *testing.T) {
 		t.Run(phase, func(t *testing.T) {
 			db, _ := sqliteFixture(t)
 			seedSQLiteWorktrees(t, db, "ws")
-			sessions, err := NewSessionSnapshotStore(db, func(err error) { t.Error(err) })
+			sessions, err := NewChatViewStore(db, func(err error) { t.Error(err) })
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1846,7 +2513,15 @@ func seedSQLiteThread(t *testing.T, s *SQLiteStorage, worktree, id string, field
 	if err != nil {
 		t.Fatal(err)
 	}
-	sqliteExec(t, s, `INSERT INTO chat_threads(thread_id,worktree_id,snapshot_json,updated_at) VALUES (?,?,?,'2026-01-01T00:00:00Z')`, id, worktree, string(raw))
+	var thread c.ChatThread
+	if err := json.Unmarshal(raw, &thread); err != nil {
+		t.Fatal(err)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.insertChatThreadLocked(context.Background(), &thread, string(raw), "2026-01-01T00:00:00Z"); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // A successful store close must survive a real database reopen with the exact
@@ -1855,7 +2530,7 @@ func TestSQLiteSessionRecoverySurvivesReopen(t *testing.T) {
 	t.Parallel()
 	storage, path := sqliteFixture(t)
 	seedSQLiteWorktrees(t, storage, "worktree")
-	store, err := NewSessionSnapshotStore(storage, func(err error) { t.Error(err) })
+	store, err := NewChatViewStore(storage, func(err error) { t.Error(err) })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1882,7 +2557,7 @@ func TestSQLiteSessionRecoverySurvivesReopen(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = reopened.Close() }()
-	session, err := reopened.GetWorktreeSession("worktree")
+	session, err := reopened.GetChatView("worktree")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1903,32 +2578,32 @@ func TestSQLiteSessionBatchAndPruningAreAtomic(t *testing.T) {
 	storage, _ := sqliteFixture(t)
 	seedSQLiteWorktrees(t, storage, "first", "second")
 	original := sessionDraft(t, "first", "original")
-	if err := storage.SaveWorktreeSessions([]*c.WorktreeSession{original}); err != nil {
+	if err := storage.SaveChatViewSnapshots([]*c.ChatView{original}); err != nil {
 		t.Fatal(err)
 	}
-	sqliteExec(t, storage, `CREATE TRIGGER fail_second BEFORE INSERT ON worktree_views WHEN NEW.worktree_id = 'second' BEGIN SELECT RAISE(ABORT,'injected batch failure'); END;`)
-	if err := storage.SaveWorktreeSessions([]*c.WorktreeSession{sessionDraft(t, "first", "partial"), sessionDraft(t, "second", "partial")}); err == nil {
+	sqliteExec(t, storage, `CREATE TRIGGER fail_second BEFORE INSERT ON chat_views WHEN NEW.worktree_id = 'second' BEGIN SELECT RAISE(ABORT,'injected batch failure'); END;`)
+	if err := storage.SaveChatViewSnapshots([]*c.ChatView{sessionDraft(t, "first", "partial"), sessionDraft(t, "second", "partial")}); err == nil {
 		t.Fatal("partial batch reported success")
 	}
-	restored, err := storage.GetWorktreeSession("first")
+	restored, err := storage.GetChatView("first")
 	if err != nil || *restored.Tabs[0].(*c.FileTab).DirtyDraftContent != "original" {
 		t.Fatal("batch failure overwrote earlier draft")
 	}
-	if absent, err := storage.GetWorktreeSession("second"); err != nil || absent != nil {
+	if absent, err := storage.GetChatView("second"); err != nil || absent != nil {
 		t.Fatal("failed batch left a partial second snapshot")
 	}
 	sqliteExec(t, storage, `DROP TRIGGER fail_second`)
 	seedSQLiteThread(t, storage, "first", "empty", nil)
 	sqliteExec(t, storage, `CREATE TRIGGER fail_pruning BEFORE DELETE ON chat_threads WHEN OLD.thread_id = 'empty' BEGIN SELECT RAISE(ABORT,'injected prune failure'); END;`)
-	if err := storage.SaveWorktreeSessions([]*c.WorktreeSession{sessionDraft(t, "first", "prune partial")}); err == nil {
+	if err := storage.SaveChatViewSnapshots([]*c.ChatView{sessionDraft(t, "first", "prune partial")}); err == nil {
 		t.Fatal("failed pruning reported transaction success")
 	}
-	restored, err = storage.GetWorktreeSession("first")
+	restored, err = storage.GetChatView("first")
 	if err != nil || *restored.Tabs[0].(*c.FileTab).DirtyDraftContent != "original" || sqliteCount(t, storage, "SELECT count(*) FROM chat_threads WHERE thread_id = 'empty'") != 1 {
 		t.Fatal("pruning failure did not roll back recovery snapshot and thread together")
 	}
 	sqliteExec(t, storage, `DROP TRIGGER fail_pruning`)
-	if err := storage.SaveWorktreeSessions([]*c.WorktreeSession{sessionDraft(t, "first", "complete")}); err != nil {
+	if err := storage.SaveChatViewSnapshots([]*c.ChatView{sessionDraft(t, "first", "complete")}); err != nil {
 		t.Fatal(err)
 	}
 	if sqliteCount(t, storage, "SELECT count(*) FROM chat_threads WHERE thread_id = 'empty'") != 0 {
@@ -1936,14 +2611,70 @@ func TestSQLiteSessionBatchAndPruningAreAtomic(t *testing.T) {
 	}
 }
 
-// The new-chat page is an unsent Chat without a Tab. Closed-Chat pruning must
-// not delete it, so a draft typed there survives; it stays out of Sidebar
-// navigation and is reused until its first message makes it an ordinary Chat.
-func TestLandingChatIsReusedUntilItsFirstMessage(t *testing.T) {
+// Opening another Worktree's new-chat page while the draft's page holds a
+// file with unsaved changes must neither fail nor drop them: the draft comes
+// alone with what was typed, and the page keeps the changed file.
+func TestDraftLeavesItsChangedFilesWhenAnotherPageOpens(t *testing.T) {
 	t.Parallel()
 	storage, _ := sqliteFixture(t)
-	seedSQLiteWorktrees(t, storage, "worktree")
-	sessions, err := NewSessionSnapshotStore(storage, func(err error) { t.Error(err) })
+	seedSQLiteWorktrees(t, storage, "worktree", "other")
+	sessions, err := NewChatViewStore(storage, func(err error) { t.Error(err) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = sessions.Close() }()
+	events, _ := NewRuntimeEventBus("landing-dirty")
+	defer events.Close()
+	service := NewChatService(storage, sessions, events, nil, NewWorktreeResources())
+	defer service.Close()
+	first, err := service.CreateTab(c.ChatTabCreateInput{WorktreeID: "worktree", Landing: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, err := sessions.GetActiveView("worktree")
+	if err != nil {
+		t.Fatal(err)
+	}
+	unsaved := "unsaved"
+	file := &c.FileTab{ViewTabBase: c.ViewTabBase{ID: "file", Kind: "file", Title: "draft.ts", Status: "ready", CreatedAt: "2026-01-01T00:00:00Z"}, WorktreeID: "worktree", RelativePath: "draft.ts", ViewMode: "source", DirtyDraftContent: &unsaved}
+	if page, err = core.InsertViewTab(page, file, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = sessions.UpdateWorktree(page); err != nil {
+		t.Fatal(err)
+	}
+	sqliteExec(t, storage, `UPDATE chat_threads SET snapshot_json=json_set(snapshot_json,'$.draft','keep me') WHERE thread_id=?`, first.Snapshot.Thread.ID)
+	opened, err := service.CreateTab(c.ChatTabCreateInput{WorktreeID: "other", Landing: true})
+	if err != nil {
+		t.Fatal("another Worktree's new-chat page failed to open:", err)
+	}
+	if thread := opened.Snapshot.Thread; thread.ID != first.Snapshot.Thread.ID || thread.WorktreeID != "other" || thread.Draft != "keep me" {
+		t.Fatalf("the draft did not come with what was typed: %+v", thread)
+	}
+	left, err := sessions.GetWorktree("worktree")
+	if err != nil || !slices.ContainsFunc(left.Tabs, func(tab c.ViewTab) bool {
+		f, ok := tab.(*c.FileTab)
+		return ok && f.ID == "file" && f.DirtyDraftContent != nil && *f.DirtyDraftContent == unsaved
+	}) {
+		t.Fatal("the page the draft left lost its changed file", err)
+	}
+}
+
+// The new-chat page is the draft: one unsent Chat without a Tab, wherever
+// its Composer points. Closed-Chat pruning must not delete it, so text typed
+// there survives; it stays out of Sidebar navigation, no other Worktree
+// starts a second one, and it is reused until its first message makes it an
+// ordinary Chat.
+//
+// Choosing another Worktree takes the page along with its draft. Its Terminal
+// keeps running in the Worktree it started in, which still finds it, so it is
+// neither lost nor ended; its files close, and a file with unsaved changes
+// refuses the move rather than dropping them.
+func TestDraftChatIsReusedUntilItsFirstMessage(t *testing.T) {
+	t.Parallel()
+	storage, _ := sqliteFixture(t)
+	seedSQLiteWorktrees(t, storage, "worktree", "other")
+	sessions, err := NewChatViewStore(storage, func(err error) { t.Error(err) })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1952,32 +2683,58 @@ func TestLandingChatIsReusedUntilItsFirstMessage(t *testing.T) {
 	defer events.Close()
 	service := NewChatService(storage, sessions, events, nil, NewWorktreeResources())
 	defer service.Close()
-	landing := func() string {
+	landing := func(worktree string) (string, error) {
 		t.Helper()
-		result, err := service.CreateTab(c.ChatTabCreateInput{WorktreeID: "worktree", Landing: true})
+		result, err := service.CreateTab(c.ChatTabCreateInput{WorktreeID: worktree, Landing: true})
 		if err != nil {
-			t.Fatal(err)
+			return "", err
 		}
-		return result.Snapshot.Thread.ID
+		return result.Snapshot.Thread.ID, nil
 	}
-	first := landing()
-	session, err := sessions.GetWorktree("worktree")
-	if err != nil || slices.ContainsFunc(session.Tabs, func(tab c.WorktreeTab) bool { _, ok := tab.(*c.ChatTab); return ok }) {
-		t.Fatalf("the new-chat page opened a Tab: %v", err)
-	}
-	if err := storage.SaveWorktreeSessions([]*c.WorktreeSession{sessionDraft(t, "worktree", "prune")}); err != nil {
+	first, err := landing("worktree")
+	if err != nil {
 		t.Fatal(err)
 	}
-	if landing() != first {
-		t.Fatal("pruning or a second request replaced the unsent new-chat page")
+	session, err := sessions.GetWorktree("worktree")
+	if err != nil || slices.ContainsFunc(session.Tabs, func(tab c.ViewTab) bool { _, ok := tab.(*c.ChatTab); return ok }) {
+		t.Fatalf("the new-chat page opened a Tab: %v", err)
+	}
+	if err := storage.SaveChatViewSnapshots([]*c.ChatView{sessionDraft(t, "worktree", "prune")}); err != nil {
+		t.Fatal(err)
+	}
+	if again, err := landing("worktree"); err != nil || again != first {
+		t.Fatal("pruning or a second request replaced the unsent new-chat page", err)
+	}
+	var elsewhere *c.RuntimeError
+	if _, err := landing("other"); !errors.As(err, &elsewhere) || elsewhere.Code != "CHAT_DRAFT_ELSEWHERE" {
+		t.Fatalf("another Worktree started a second draft: %v", err)
 	}
 	if _, active, err := service.projectAgentSummary(first); err != nil || active {
 		t.Fatalf("the unsent new-chat page joined Sidebar navigation: %v", err)
 	}
-	// Choosing another Worktree moves the page with its draft; the source
-	// then starts a fresh page.
-	seedSQLiteWorktrees(t, storage, "other")
+	page, err := sessions.GetActiveView("worktree")
+	if err != nil {
+		t.Fatal(err)
+	}
+	unsaved := "unsaved"
+	file := &c.FileTab{ViewTabBase: c.ViewTabBase{ID: "file", Kind: "file", Title: "draft.ts", Status: "ready", CreatedAt: "2026-01-01T00:00:00Z"}, WorktreeID: "worktree", RelativePath: "draft.ts", ViewMode: "source", DirtyDraftContent: &unsaved}
+	for _, tab := range []c.ViewTab{testTerminalTab("shell"), file} {
+		if page, err = core.InsertViewTab(page, tab, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err = sessions.UpdateWorktree(page); err != nil {
+		t.Fatal(err)
+	}
 	sqliteExec(t, storage, `UPDATE chat_threads SET snapshot_json=json_set(snapshot_json,'$.draft','keep me') WHERE thread_id=?`, first)
+	var dirty *c.RuntimeError
+	if _, err := service.MoveEmptyTab(c.ChatEmptyTabMoveInput{ThreadID: first, TargetWorktreeID: "other"}); !errors.As(err, &dirty) || dirty.Code != "CHAT_DRAFT_FILES_DIRTY" {
+		t.Fatalf("moving the draft dropped a file's unsaved changes: %v", err)
+	}
+	// Discarding the changes lets the draft move.
+	if _, err := sessions.UpdateFileDraft(&c.FileDraftUpdateInput{WorktreeID: "worktree", TabID: "file", OwnerID: "editor", Revision: 1}); err != nil {
+		t.Fatal(err)
+	}
 	moved, err := service.MoveEmptyTab(c.ChatEmptyTabMoveInput{ThreadID: first, TargetWorktreeID: "other"})
 	if err != nil {
 		t.Fatal(err)
@@ -1985,15 +2742,118 @@ func TestLandingChatIsReusedUntilItsFirstMessage(t *testing.T) {
 	if moved.Snapshot.Thread.WorktreeID != "other" || moved.Snapshot.Thread.Draft != "keep me" {
 		t.Fatalf("the new-chat page lost its Worktree or draft: %+v", moved.Snapshot.Thread)
 	}
-	if page, err := storage.LandingChat("other"); err != nil || page != first {
-		t.Fatalf("the moved Chat is not the target's new-chat page: %q %v", page, err)
+	var terminal *c.TerminalTab
+	for _, tab := range moved.TargetView.Tabs {
+		switch tab := tab.(type) {
+		case *c.TerminalTab:
+			terminal = tab
+		case *c.FileTab:
+			t.Fatal("a file of the Worktree the draft left stayed open")
+		}
 	}
-	if page, err := storage.LandingChat("worktree"); err != nil || page != "" {
-		t.Fatalf("the source kept a moved new-chat page: %q %v", page, err)
+	if terminal == nil || terminal.RunsIn("other") != "worktree" {
+		t.Fatal("the page's Terminal did not move with the draft, still running where it started")
+	}
+	// Runtime finds it by its Tab alone, after a restart too, still running
+	// where it started.
+	if err := sessions.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	restarted, err := NewChatViewStore(storage, func(err error) { t.Error(err) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = restarted.Close() }()
+	for _, store := range []*ChatViewStore{sessions, restarted} {
+		if tab, runs, err := store.TerminalTab("shell"); err != nil || tab == nil || runs != "worktree" {
+			t.Fatalf("the moved Terminal is not found where it runs: %v, %q", err, runs)
+		}
+	}
+	// Closing it where it runs takes it off the draft's page.
+	terminals := NewTerminalService(storage, sessions, &RetiredTerminalTabs{})
+	defer terminals.Close()
+	terminals.mu.Lock()
+	err = terminals.retireLocalTerminal(terminalKey{worktree: "worktree", tab: "shell"})
+	terminals.mu.Unlock()
+	if err != nil {
+		t.Fatal("the moved Terminal could not be closed:", err)
+	}
+	for _, worktree := range []string{"worktree", "other"} {
+		view, err := sessions.GetWorktree(worktree)
+		if err != nil || slices.ContainsFunc(view.Tabs, func(tab c.ViewTab) bool { return tab.TabIdentity().ID == "shell" }) {
+			t.Fatalf("the closed Terminal is still shown in %s: %v", worktree, err)
+		}
+	}
+	if again, err := landing("other"); err != nil || again != first {
+		t.Fatal("the moved draft is not the target's new-chat page", err)
 	}
 	sqliteExec(t, storage, `UPDATE chat_threads SET snapshot_json=json_set(snapshot_json,'$.messageCount',1) WHERE thread_id=?`, first)
-	if result, err := service.CreateTab(c.ChatTabCreateInput{WorktreeID: "other", Landing: true}); err != nil || result.Snapshot.Thread.ID == first {
+	if next, err := landing("worktree"); err != nil || next == first {
 		t.Fatalf("a Chat with a message was reused as the new-chat page: %v", err)
+	}
+}
+
+// Choosing a Worktree on another host, where the page cannot follow, takes
+// the draft alone: what was typed stays and its page keeps its Terminal. A
+// draft that refers to its Worktree's files stays behind as an unsent Chat.
+func TestDraftKeepsItsTextAcrossHosts(t *testing.T) {
+	t.Parallel()
+	storage, _ := sqliteFixture(t)
+	seedSQLiteWorktrees(t, storage, "local")
+	profile := "profile"
+	remote := c.ProjectHostBinding{ID: "remote", ProjectID: "project", Host: c.ExecutionHost{Kind: "ssh", ConnectionProfileID: &profile}, RootPath: "/remote", VCS: "git", State: "ready", PathFlavor: "posix", CreatedAt: chatNow(), UpdatedAt: chatNow()}
+	raw, err := json.Marshal(remote)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqliteExec(t, storage, `INSERT INTO project_host_bindings(id,project_id,host_key,root_path,snapshot_json) VALUES ('remote','project','ssh:profile','/remote',?)`, string(raw))
+	sqliteExec(t, storage, `INSERT INTO worktrees(id,project_id,binding_id,path,is_main_worktree,availability) VALUES ('ssh','project','remote','/remote/ssh',0,'available')`)
+	sessions, err := NewChatViewStore(storage, func(err error) { t.Error(err) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = sessions.Close() }()
+	events, _ := NewRuntimeEventBus("draft-hosts")
+	defer events.Close()
+	service := NewChatService(storage, sessions, events, nil, NewWorktreeResources())
+	defer service.Close()
+	landing := func(worktree string) *c.ChatThread {
+		t.Helper()
+		result, err := service.CreateTab(c.ChatTabCreateInput{WorktreeID: worktree, Landing: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return &result.Snapshot.Thread
+	}
+	first := landing("local")
+	page, err := sessions.GetActiveView("local")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if page, err = core.InsertViewTab(page, testTerminalTab("shell"), ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = sessions.UpdateWorktree(page); err != nil {
+		t.Fatal(err)
+	}
+	sqliteExec(t, storage, `UPDATE chat_threads SET snapshot_json=json_set(snapshot_json,'$.draft','keep me') WHERE thread_id=?`, first.ID)
+	moved := landing("ssh")
+	if moved.ID != first.ID || moved.WorktreeID != "ssh" || moved.Draft != "keep me" {
+		t.Fatalf("the draft lost what was typed on its way to another host: %+v", moved)
+	}
+	left, err := sessions.GetWorktree("local")
+	if err != nil || !slices.ContainsFunc(left.Tabs, func(tab c.ViewTab) bool { return tab.TabIdentity().ID == "shell" }) {
+		t.Fatalf("the page the draft left lost its Terminal: %v", err)
+	}
+	if back := landing("local"); back.ID != first.ID || back.WorktreeID != "local" || back.Draft != "keep me" {
+		t.Fatalf("the draft did not come back with its text: %+v", back)
+	}
+	sqliteExec(t, storage, `UPDATE chat_threads SET snapshot_json=json_set(snapshot_json,'$.draftDocument',json('{"contexts":[{"path":"a.go"}]}')) WHERE thread_id=?`, first.ID)
+	if next := landing("ssh"); next.ID == first.ID {
+		t.Fatal("a draft referring to its Worktree's files moved to another host")
+	}
+	if kept, err := storage.ReadChatSnapshot(first.ID, 1, nil); err != nil || kept.Thread.WorktreeID != "local" || kept.Thread.Draft != "keep me" {
+		t.Fatalf("the draft that could not move lost its text or Worktree: %v", err)
 	}
 }
 
@@ -2002,7 +2862,7 @@ func TestLandingBrowserProfileFollowsTheChat(t *testing.T) {
 	storage, _ := sqliteFixture(t)
 	const worktree = "worktree"
 	seedSQLiteWorktrees(t, storage, worktree)
-	sessions, err := NewSessionSnapshotStore(storage, func(err error) { t.Error(err) })
+	sessions, err := NewChatViewStore(storage, func(err error) { t.Error(err) })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2021,11 +2881,11 @@ func TestLandingBrowserProfileFollowsTheChat(t *testing.T) {
 		t.Fatal(err)
 	}
 	browser := &c.BrowserTab{
-		WorktreeTabBase: c.WorktreeTabBase{ID: "before", Kind: "browser", Title: "Example", Status: "ready", CreatedAt: chatNow()},
-		WorktreeID:      worktree, ProfileID: "default", URL: "https://example.test/", Zoom: 1,
+		ViewTabBase: c.ViewTabBase{ID: "before", Kind: "browser", Title: "Example", Status: "ready", CreatedAt: chatNow()},
+		WorktreeID:  worktree, ProfileID: "default", URL: "https://example.test/", Zoom: 1,
 		Viewport: c.BrowserViewport{Mode: "fill"}, ColorScheme: "system",
 	}
-	blank, err = core.InsertWorktreeSidebarTab(blank, browser)
+	blank, err = core.InsertViewSidebarTab(blank, browser)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2042,7 +2902,7 @@ func TestLandingBrowserProfileFollowsTheChat(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	view := promoted.WorktreeSession
+	view := promoted.ChatView
 	if scope == "" || view.ViewID == blank.ViewID || view.Browser.ProfileScopeID != scope || !slices.Contains(view.Sidebar.TabIDs, browser.ID) {
 		t.Fatal("the Browser Tab or its cookie profile was lost when the new-chat view became a Chat")
 	}
@@ -2066,7 +2926,7 @@ func TestLandingBrowserProfileFollowsTheChat(t *testing.T) {
 	if err := sessions.Flush(); err != nil {
 		t.Fatal(err)
 	}
-	reopened, err := storage.GetWorktreeSession(thread)
+	reopened, err := storage.GetChatView(thread)
 	if err != nil || reopened == nil || reopened.Browser.ProfileScopeID != scope {
 		t.Fatalf("reopening the Chat would use a different cookie profile: %v", err)
 	}
@@ -2093,12 +2953,12 @@ func TestSQLitePruningPreservesEveryLiveOrDurableOwner(t *testing.T) {
 	sqliteExec(t, storage, `INSERT INTO provider_sessions(thread_id,snapshot_json,updated_at) VALUES ('empty','{"status":"ready"}','2026-01-01T00:00:00Z')`)
 	session := sessionChat(t, "worktree", "open")
 	simulatorThread := "simulator"
-	simulator := &c.SimulatorTab{WorktreeTabBase: c.WorktreeTabBase{ID: "simulator-tab", Kind: "simulator", Title: "Simulator", Status: "ready", CreatedAt: "2026-01-01T00:00:00Z"}, WorktreeID: "worktree", ThreadID: &simulatorThread}
-	session, err := core.InsertWorktreeTab(session, simulator, "")
+	simulator := &c.SimulatorTab{ViewTabBase: c.ViewTabBase{ID: "simulator-tab", Kind: "simulator", Title: "Simulator", Status: "ready", CreatedAt: "2026-01-01T00:00:00Z"}, WorktreeID: "worktree", ThreadID: &simulatorThread}
+	session, err := core.InsertViewTab(session, simulator, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = storage.SaveWorktreeSessions([]*c.WorktreeSession{session}); err != nil {
+	if err = storage.SaveChatViewSnapshots([]*c.ChatView{session}); err != nil {
 		t.Fatal(err)
 	}
 	if sqliteCount(t, storage, "SELECT count(*) FROM chat_threads WHERE thread_id = 'empty'") != 0 || sqliteCount(t, storage, "SELECT count(*) FROM provider_sessions WHERE thread_id = 'empty'") != 0 {
@@ -2110,7 +2970,7 @@ func TestSQLitePruningPreservesEveryLiveOrDurableOwner(t *testing.T) {
 		}
 	}
 	sqliteExec(t, storage, "DELETE FROM worktrees WHERE id = 'worktree'")
-	if sqliteCount(t, storage, "SELECT count(*) FROM worktree_views WHERE worktree_id = 'worktree'") != 0 || sqliteCount(t, storage, "SELECT count(*) FROM chat_threads WHERE worktree_id = 'worktree'") != 0 || sqliteCount(t, storage, "SELECT count(*) FROM chat_threads WHERE thread_id = 'other-worktree'") != 1 {
+	if sqliteCount(t, storage, "SELECT count(*) FROM chat_views WHERE worktree_id = 'worktree'") != 0 || sqliteCount(t, storage, "SELECT count(*) FROM chat_threads t JOIN chats chat ON chat.id = t.chat_id WHERE chat.worktree_id = 'worktree'") != 0 || sqliteCount(t, storage, "SELECT count(*) FROM chat_threads WHERE thread_id = 'other-worktree'") != 1 {
 		t.Fatal("worktree removal violated cascade ownership")
 	}
 }
@@ -2121,14 +2981,14 @@ func TestSQLiteInvalidRecoveryRemainsVisibleAndUnmodified(t *testing.T) {
 	t.Parallel()
 	storage, _ := sqliteFixture(t)
 	seedSQLiteWorktrees(t, storage, "bad", "good")
-	if err := storage.SaveWorktreeSessions([]*c.WorktreeSession{sessionDraft(t, "bad", "recover"), sessionDraft(t, "good", "keep")}); err != nil {
+	if err := storage.SaveChatViewSnapshots([]*c.ChatView{sessionDraft(t, "bad", "recover"), sessionDraft(t, "good", "keep")}); err != nil {
 		t.Fatal(err)
 	}
-	sqliteExec(t, storage, `UPDATE worktree_views SET snapshot_json='invalid JSON' WHERE worktree_id='bad'`)
-	if _, err := storage.GetWorktreeSession("bad"); err == nil {
+	sqliteExec(t, storage, `UPDATE chat_views SET snapshot_json='invalid JSON' WHERE worktree_id='bad'`)
+	if _, err := storage.GetChatView("bad"); err == nil {
 		t.Fatal("corrupt recovery became an empty worktree")
 	}
-	list, err := storage.ListWorktreeSessions()
+	list, err := storage.ListChatViewSnapshots()
 	if err != nil || len(list) != 1 || list[0].WorktreeID != "good" {
 		t.Fatal("bounded cleanup did not preserve valid snapshots", err)
 	}
@@ -2137,7 +2997,7 @@ func TestSQLiteInvalidRecoveryRemainsVisibleAndUnmodified(t *testing.T) {
 	if err != nil || app != nil {
 		t.Fatal("optional invalid navigation did not fall back", err)
 	}
-	if sqliteCount(t, storage, `SELECT count(*) FROM worktree_views WHERE worktree_id='bad' AND snapshot_json='invalid JSON'`) != 1 {
+	if sqliteCount(t, storage, `SELECT count(*) FROM chat_views WHERE worktree_id='bad' AND snapshot_json='invalid JSON'`) != 1 {
 		t.Fatal("read path changed recoverable invalid data")
 	}
 }
@@ -2312,13 +3172,13 @@ func TestSQLiteRemoteDetachRecoveryOwnership(t *testing.T) {
 	seedSQLiteWorktrees(t, storage)
 	sqliteExec(t, storage, `INSERT INTO project_host_bindings(id,project_id,host_key,root_path,snapshot_json) VALUES ('other-binding','project','ssh:other','/remote','{}')`)
 	remotePath := `C:\remote\中文\branch`
+	for _, binding := range []string{"binding", "other-binding"} {
+		sqliteExec(t, storage, `INSERT INTO worktrees(id,project_id,binding_id,path,is_main_worktree,availability) VALUES (?,'project',?,?,0,'available')`, binding+"-checkout", binding, remotePath)
+	}
 	for i := 0; i < 2; i++ {
-		if err := storage.DetachRemoteWorktree("binding", remotePath); err != nil {
+		if err := storage.detachSidebarWorktree(t.Context(), "binding-checkout", "binding", remotePath); err != nil {
 			t.Fatal(err)
 		}
-	}
-	if hidden, err := storage.IsRemoteWorktreeDetached("other-binding", remotePath); err != nil || hidden {
-		t.Fatal("hide leaked across binding", err)
 	}
 	if err := storage.Close(); err != nil {
 		t.Fatal(err)
@@ -2328,21 +3188,16 @@ func TestSQLiteRemoteDetachRecoveryOwnership(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = reopened.Close() }()
-	if hidden, err := reopened.IsRemoteWorktreeDetached("binding", remotePath); err != nil || !hidden {
-		t.Fatal("hidden directory resurrected", err)
-	}
-	if err := reopened.RestoreRemoteWorktree("binding", remotePath); err != nil {
+	binding := "binding"
+	if err := reopened.SyncWorktrees("project", []c.Worktree{{ID: "binding-checkout", ProjectID: "project", BindingID: &binding, Path: remotePath, Availability: "available"}}, &binding); err != nil {
 		t.Fatal(err)
 	}
-	if hidden, err := reopened.IsRemoteWorktreeDetached("binding", remotePath); err != nil || hidden {
-		t.Fatal("explicit restore did not clear hide", err)
+	hidden, err := reopened.GetWorktree("binding-checkout")
+	if err != nil || hidden.Availability != "removed" {
+		t.Fatal("hidden directory resurrected", hidden, err)
 	}
-	if err := reopened.DetachRemoteWorktree("binding", remotePath); err != nil {
-		t.Fatal(err)
-	}
-	sqliteExec(t, reopened, `DELETE FROM project_host_bindings WHERE id='binding'`)
-	if hidden, err := reopened.IsRemoteWorktreeDetached("binding", remotePath); err != nil || hidden {
-		t.Fatal("deleted binding retained hidden directory", err)
+	if other, err := reopened.GetWorktree("other-binding-checkout"); err != nil || other.Availability != "available" {
+		t.Fatal("hide leaked across binding", other, err)
 	}
 }
 
@@ -2467,7 +3322,7 @@ func TestSQLiteWorktreeSyncPreservesOwnersAndDrafts(t *testing.T) {
 	if created, err := storage.GetWorktree(input.ID); err != nil || created != nil {
 		t.Fatal("path reconciliation created second owner", created, err)
 	}
-	if sqliteCount(t, storage, `SELECT COUNT(*) FROM chat_threads WHERE worktree_id='original'`) != 1 {
+	if sqliteCount(t, storage, `SELECT COUNT(*) FROM chat_threads t JOIN chats chat ON chat.id=t.chat_id WHERE chat.worktree_id='original'`) != 1 {
 		t.Fatal("history lost its owner")
 	}
 	missing, _ := storage.GetWorktree("missing")
@@ -2544,9 +3399,7 @@ func TestSQLiteRemoteProjectProjectionOwnership(t *testing.T) {
 			if _, err := storage.SaveProjectHostBinding(binding); err != nil {
 				t.Fatal(err)
 			}
-			if err := storage.DetachRemoteWorktree(binding.ID, "/remote/hidden"); err != nil {
-				t.Fatal(err)
-			}
+			sqliteExec(t, storage, `INSERT INTO worktrees(id,project_id,binding_id,path,is_main_worktree,availability) VALUES ('hidden-id','project',?,'/remote/hidden',0,'detached')`, binding.ID)
 			original, err := storage.GetProject("project")
 			if err != nil {
 				t.Fatal(err)
@@ -2571,7 +3424,8 @@ func TestSQLiteRemoteProjectProjectionOwnership(t *testing.T) {
 			if mirrored.Project.RootPath != expectedRoot {
 				t.Fatal("wrong binding changed Project repository facts")
 			}
-			if len(mirrored.Worktrees) != 1 || mirrored.Worktrees[0].ID != "remote-main" || mirrored.Worktrees[0].ProjectID != "project" || *mirrored.Worktrees[0].BindingID != binding.ID {
+			if len(mirrored.Worktrees) != 2 || mirrored.Worktrees[0].ID != "remote-main" || mirrored.Worktrees[0].ProjectID != "project" || *mirrored.Worktrees[0].BindingID != binding.ID ||
+				mirrored.Worktrees[1].ID != "hidden-id" || mirrored.Worktrees[1].Availability != "removed" {
 				t.Fatal("hidden path restored or mirror ownership changed", mirrored.Worktrees)
 			}
 			current, err := storage.GetProjectHostBinding(binding.ID)
@@ -2646,17 +3500,28 @@ func TestSQLiteProviderSettingsPreserveChoices(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(got, value) {
 		t.Fatal("failed save changed preferences", got, err)
 	}
-	// A corrupt record falls back in memory; a mere read must not overwrite it.
-	if _, err = reopened.conn.ExecContext(context.Background(), `UPDATE provider_application_settings SET settings_json='{"checkForUpdates":null}'`); err != nil {
+	// A config.toml the user broke keeps the last valid settings and refuses
+	// writes, so saving from the UI cannot overwrite what the user is editing.
+	configPath := filepath.Join(filepath.Dir(path), "config.toml")
+	broken := []byte("[providers]\ncheck_for_update = false\n")
+	if err = os.WriteFile(configPath, broken, 0600); err != nil {
 		t.Fatal(err)
 	}
-	fallback, err := reopened.GetProviderApplicationSettings()
-	if err != nil || !fallback.CheckForUpdates {
-		t.Fatal("corrupt settings fallback failed", err)
+	if _, err = reopened.ProviderSettings().Refresh(); err == nil {
+		t.Fatal("a misspelt setting was silently ignored")
 	}
-	var raw string
-	if err = reopened.conn.QueryRowContext(context.Background(), `SELECT settings_json FROM provider_application_settings`).Scan(&raw); err != nil || raw != `{"checkForUpdates":null}` {
-		t.Fatal("read rewrote malformed record", raw, err)
+	kept, err := reopened.GetProviderApplicationSettings()
+	if err != nil || !strings.Contains(kept.ConfigError, "providers.check_for_update") || !reflect.DeepEqual(kept.DefaultChatModel, value.DefaultChatModel) {
+		t.Fatal("broken file lost the last valid settings or hid its error", kept, err)
+	}
+	change := *kept
+	change.CommitMessagePrompt = "Overwrite"
+	var runtimeErr *c.RuntimeError
+	if _, err = reopened.SaveProviderApplicationSettings(change); !errors.As(err, &runtimeErr) || runtimeErr.Code != "PROVIDER_CONFIG_INVALID" {
+		t.Fatal("saved over a broken config.toml", err)
+	}
+	if raw, err := os.ReadFile(configPath); err != nil || !bytes.Equal(raw, broken) {
+		t.Fatal("broken config.toml was rewritten", string(raw), err)
 	}
 }
 
@@ -2765,23 +3630,17 @@ func TestProviderSettingsServicePreservesOriginalMutationBoundary(t *testing.T) 
 	}
 }
 
-// Cache entries belong to one configured Provider and must survive restart;
-// malformed updates cannot erase a last-known catalog or leak across instances.
-func TestSQLiteProviderCachesPreserveOwnershipAndRejectInvalidWrites(t *testing.T) {
+// A restart shows each Provider's last probe result while it is checked again.
+// A cache never restores readiness, is never reused for a changed
+// configuration, and an invalid or unreadable cache is simply no cache.
+func TestProviderSnapshotCacheFilesPreserveOwnershipAndRejectInvalidWrites(t *testing.T) {
 	t.Parallel()
 	s, path := sqliteFixture(t)
-	for _, id := range []string{"one", "two"} {
-		sqliteExec(t, s, `INSERT INTO provider_instances VALUES (?, 'codex', ?, 1, '{}', '2026-11-07T00:00:00Z')`, id, id)
-	}
 	snapshot, err := c.ParseProviderSnapshot([]byte(`{"instanceId":"one","kind":"codex","displayName":"One","status":"ready","installed":true,"auth":{"status":"unknown"},"version":null,"models":[{"id":"m","name":"Model"}],"capabilities":{"provider":"codex","resume":true,"features":[]},"checkedAt":"2026-11-07T00:00:00Z"}`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	catalog := c.ProviderModelCatalog{InstanceID: "one", Kind: "codex", ConfigFingerprint: "fingerprint-one", Models: snapshot.Models, DiscoveredAt: snapshot.CheckedAt}
 	cache := c.ProviderSnapshotCache{InstanceID: "one", Kind: "codex", ConfigFingerprint: "fingerprint-one", Snapshot: *snapshot, CheckedAt: snapshot.CheckedAt}
-	if _, err = s.SaveProviderModelCatalog(catalog); err != nil {
-		t.Fatal(err)
-	}
 	if _, err = s.SaveProviderSnapshotCache(cache); err != nil {
 		t.Fatal(err)
 	}
@@ -2793,10 +3652,6 @@ func TestSQLiteProviderCachesPreserveOwnershipAndRejectInvalidWrites(t *testing.
 		t.Fatal(err)
 	}
 	defer func() { _ = reopened.Close() }()
-	got, err := reopened.GetProviderModelCatalog("one")
-	if err != nil || !reflect.DeepEqual(got, &catalog) {
-		t.Fatal("catalog lost on restart", got, err)
-	}
 	cached, err := reopened.GetProviderSnapshotCache("one")
 	if err != nil || !reflect.DeepEqual(cached, &cache) {
 		t.Fatal("snapshot lost on restart", cached, err)
@@ -2814,57 +3669,43 @@ func TestSQLiteProviderCachesPreserveOwnershipAndRejectInvalidWrites(t *testing.
 	if mismatch, err := HydrateProviderSnapshot(reopened, checking, "changed-config"); err != nil || mismatch != nil {
 		t.Fatal("old configuration cache reused", mismatch, err)
 	}
-	invalid := catalog
-	invalid.Models = []c.ProviderModel{}
-	if _, err = reopened.SaveProviderModelCatalog(invalid); err == nil {
-		t.Fatal("empty discovery erased last known models")
-	}
 	invalidCache := cache
 	invalidCache.Snapshot.Capabilities.Resume = false
 	if _, err = reopened.SaveProviderSnapshotCache(invalidCache); err == nil {
 		t.Fatal("invalid capabilities replaced usable cache")
 	}
-	cached, err = reopened.GetProviderSnapshotCache("one")
-	if err != nil || !reflect.DeepEqual(cached, &cache) {
+	if cached, err = reopened.GetProviderSnapshotCache("one"); err != nil || !reflect.DeepEqual(cached, &cache) {
 		t.Fatal("failed write changed snapshot", err)
 	}
-	missing := catalog
-	missing.InstanceID = "unknown"
-	if _, err = reopened.SaveProviderModelCatalog(missing); err == nil {
-		t.Fatal("cache escaped configured Provider ownership")
+	file := filepath.Join(filepath.Dir(path), "caches", "providers", "one.json")
+	if err = os.WriteFile(file, []byte("invalid"), 0600); err != nil {
+		t.Fatal(err)
 	}
-	sqliteExec(t, reopened, `UPDATE provider_snapshot_cache SET snapshot_json='invalid' WHERE instance_id='one'`)
 	if corrupted, err := reopened.GetProviderSnapshotCache("one"); err != nil || corrupted != nil {
 		t.Fatal("corrupt cache not ignored", err)
 	}
-	fallback, err := HydrateProviderSnapshot(reopened, checking, "fingerprint-one")
-	if err != nil || fallback == nil || fallback.Status != "checking" || !reflect.DeepEqual(fallback.Models, catalog.Models) || fallback.CheckedAt != catalog.DiscoveredAt {
-		t.Fatal("valid model catalog fallback lost", fallback, err)
-	}
-	var raw string
-	if err = reopened.conn.QueryRowContext(context.Background(), `SELECT snapshot_json FROM provider_snapshot_cache WHERE instance_id='one'`).Scan(&raw); err != nil || raw != "invalid" {
-		t.Fatal("cache read overwrote corruption", raw, err)
-	}
-	sqliteExec(t, reopened, `DELETE FROM provider_instances WHERE instance_id='one'`)
-	if removed, err := reopened.GetProviderModelCatalog("one"); err != nil || removed != nil {
-		t.Fatal("removed Provider left catalog ownership", err)
+	if fallback, err := HydrateProviderSnapshot(reopened, checking, "fingerprint-one"); err != nil || fallback != nil {
+		t.Fatal("corrupt cache restored models", fallback, err)
 	}
 }
 
-// Real probe completion must persist caches before returning publishable state,
-// choose initial defaults in configured order, and retain explicit user choices.
+// Probe completion persists its result before returning publishable state and
+// never writes model choices: an unset default stays unset, which means the
+// first available model, and a user's choice stays as written.
 func TestProviderProbeTasksCommitSQLiteAndPreservePreferences(t *testing.T) {
 	t.Parallel()
-	storage, _ := sqliteFixture(t)
-	for _, id := range []string{"earlier", "later"} {
-		sqliteExec(t, storage, `INSERT INTO provider_instances VALUES (?, 'codex', ?, 1, '{}', '2026-11-07T00:00:00Z')`, id, id)
-	}
+	storage, path := sqliteFixture(t)
 	settings, err := storage.GetProviderApplicationSettings()
 	if err != nil {
 		t.Fatal(err)
 	}
 	settings.CommitMessageModel = &c.ModelSelection{InstanceID: "user-chosen", Model: "keep"}
 	if _, err = storage.SaveProviderApplicationSettings(*settings); err != nil {
+		t.Fatal(err)
+	}
+	configPath := filepath.Join(filepath.Dir(path), "config.toml")
+	written, err := os.ReadFile(configPath)
+	if err != nil {
 		t.Fatal(err)
 	}
 	view := ProviderSelectionView{{InstanceID: "earlier", Enabled: true}, {InstanceID: "later", Enabled: true}}
@@ -2888,39 +3729,33 @@ func TestProviderProbeTasksCommitSQLiteAndPreservePreferences(t *testing.T) {
 		generation := tasks.ReplaceAuthority(id, adapter)
 		view.find(id).AdapterGeneration = &generation
 	}
-	if _, err := tasks.Probe(context.Background(), adapters["later"]); err != nil {
-		t.Fatal(err)
-	}
-	later := awaitProbeSignal(t, publications)
-	if later.ApplicationSettings.DefaultChatModel != nil {
-		t.Fatal("faster later probe stole initial selection")
-	}
-	if _, err := tasks.Probe(context.Background(), adapters["earlier"]); err != nil {
-		t.Fatal(err)
-	}
-	earlier := awaitProbeSignal(t, publications)
-	if earlier.ApplicationSettings.DefaultChatModel == nil || earlier.ApplicationSettings.DefaultChatModel.InstanceID != "earlier" || earlier.ApplicationSettings.CommitMessageModel.InstanceID != "user-chosen" || !earlier.TerminalLaunchable {
-		t.Fatal("commit changed user choice or ordering", earlier)
-	}
-	for _, id := range []string{"earlier", "later"} {
+	for _, id := range []string{"later", "earlier"} {
+		if _, err := tasks.Probe(context.Background(), adapters[id]); err != nil {
+			t.Fatal(err)
+		}
+		committed := awaitProbeSignal(t, publications)
+		if committed.ApplicationSettings.DefaultChatModel != nil || committed.ApplicationSettings.CommitMessageModel.InstanceID != "user-chosen" || !committed.TerminalLaunchable {
+			t.Fatal("probe changed model choices", committed)
+		}
 		cache, err := storage.GetProviderSnapshotCache(id)
-		if err != nil || cache == nil || cache.Snapshot.Status != "ready" {
+		if err != nil || cache == nil || cache.Snapshot.Status != "ready" || cache.ConfigFingerprint != "fingerprint-"+id {
 			t.Fatal("publication preceded durable snapshot", id, err)
 		}
-		catalog, err := storage.GetProviderModelCatalog(id)
-		if err != nil || catalog == nil || catalog.ConfigFingerprint != "fingerprint-"+id {
-			t.Fatal("catalog lost config ownership", id, err)
-		}
+	}
+	if raw, err := os.ReadFile(configPath); err != nil || !bytes.Equal(raw, written) {
+		t.Fatal("probe wrote the user's config.toml", string(raw), err)
 	}
 }
 
-// Original runProbe commits memory after the model catalog but before full-cache
-// persistence. A later write failure must report failure without inventing rollback.
+// A probe result that cannot be stored reports failure. The in-memory state
+// it already changed stays changed rather than being rolled back.
 func TestProviderProbeCommitPreservesSnapshotWriteFailureBoundary(t *testing.T) {
 	t.Parallel()
-	storage, _ := sqliteFixture(t)
-	sqliteExec(t, storage, `INSERT INTO provider_instances VALUES ('p', 'codex', 'P', 1, '{}', '2026-11-07T00:00:00Z')`)
-	sqliteExec(t, storage, `CREATE TRIGGER reject_snapshot BEFORE INSERT ON provider_snapshot_cache BEGIN SELECT RAISE(FAIL, 'snapshot write failed'); END`)
+	storage, path := sqliteFixture(t)
+	// A file where the cache directory belongs makes every cache write fail.
+	if err := os.WriteFile(filepath.Join(filepath.Dir(path), "caches"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
 	snapshot, err := c.ParseProviderSnapshot([]byte(`{"instanceId":"p","kind":"codex","displayName":"P","status":"ready","installed":true,"auth":{"status":"unknown"},"version":null,"models":[{"id":"m","name":"M"}],"capabilities":{"provider":"codex","resume":true,"features":[]},"checkedAt":"2026-11-07T00:00:00Z"}`))
 	if err != nil {
 		t.Fatal(err)
@@ -2931,34 +3766,65 @@ func TestProviderProbeCommitPreservesSnapshotWriteFailureBoundary(t *testing.T) 
 	if err == nil || result != nil {
 		t.Fatal("failed snapshot write reported publishable success")
 	}
-	catalog, err := storage.GetProviderModelCatalog("p")
-	if err != nil || catalog == nil || view[0].Snapshot == nil || view[0].VerifiedGeneration == nil {
-		t.Fatal("failure boundary unexpectedly rolled back prior work", err)
-	}
-	settings, err := storage.GetProviderApplicationSettings()
-	if err != nil || settings.DefaultChatModel != nil {
-		t.Fatal("failed snapshot write continued into preference initialization", err)
+	if view[0].Snapshot == nil || view[0].VerifiedGeneration == nil {
+		t.Fatal("failure boundary unexpectedly rolled back prior work")
 	}
 }
 
-// Startup defaults must never replace user configuration; explicit edits must
-// invalidate old cache reuse by fingerprint without deleting recoverable data.
-func TestSQLiteProviderConfigDefaultsAndCacheIdentity(t *testing.T) {
+// Provider configuration lives in config.toml beside the database. Hearth
+// writes only what differs from the defaults, keeps the rest of the file as
+// the user wrote it, and an edit that fails leaves the file as it was.
+func TestProviderConfigFileKeepsUserConfigurationAndCacheIdentity(t *testing.T) {
 	t.Parallel()
 	storage, path := sqliteFixture(t)
-	config, err := c.ParseProviderInstanceConfig([]byte(`{"instanceId":"p","kind":"codex","displayName":"Custom","enabled":false,"binaryPath":"custom-provider","terminalLaunchArgs":[],"environmentVariables":{"TOKEN":"MY_TOKEN"}}`))
+	configPath := filepath.Join(filepath.Dir(path), "config.toml")
+	userText := "# My MCP services\n[mcp.servers.docs]\nurl = \"https://docs.example\" # keep\nproviders = { codex = true }\n"
+	if err := os.WriteFile(configPath, []byte(userText), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := storage.ProviderSettings().Refresh(); err != nil {
+		t.Fatal(err)
+	}
+	configs, err := storage.ListProviders()
+	if err != nil || len(configs) != 4 {
+		t.Fatal("default instances missing without Provider tables", configs, err)
+	}
+	config, err := c.ParseProviderInstanceConfig([]byte(`{"instanceId":"codex-work","kind":"codex","displayName":"Work","enabled":false,"binaryPath":"custom-provider","homePath":"~/.codex-work","terminalLaunchArgs":[],"environmentVariables":{"TOKEN":"MY_TOKEN"}}`))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err = storage.UpsertProvider(*config); err != nil {
 		t.Fatal(err)
 	}
-	defaults := *config
-	defaults.DisplayName = "Default"
-	defaults.Enabled = true
-	defaults.BinaryPath = "default-provider"
-	if err = storage.InsertProviderIfMissing(defaults); err != nil {
+	// Saving from Settings sends the whole instance back, Terminal arguments
+	// included; only the field the user changed is written.
+	saveFromSettings := func(id string, patch c.ProviderSettingsPatch) c.ProviderInstanceConfig {
+		t.Helper()
+		current, _ := storage.ProviderSettings().Instance(id)
+		patch["instanceId"], _ = json.Marshal(id)
+		next, err := ApplyProviderSettingsPatch(current, patch)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = storage.UpsertProvider(*next); err != nil {
+			t.Fatal(err)
+		}
+		return *next
+	}
+	claude := saveFromSettings("claude", c.ProviderSettingsPatch{"enabled": json.RawMessage("false")})
+	// Turning a default instance off and on again leaves it at its defaults.
+	saveFromSettings("pi", c.ProviderSettingsPatch{"enabled": json.RawMessage("false")})
+	saveFromSettings("pi", c.ProviderSettingsPatch{"enabled": json.RawMessage("true")})
+	raw, err := os.ReadFile(configPath)
+	if err != nil {
 		t.Fatal(err)
+	}
+	text := string(raw)
+	if !strings.HasPrefix(text, userText) || !strings.Contains(text, `TOKEN = '$MY_TOKEN'`) || strings.Contains(text, "[providers.instances.codex]") || strings.Contains(text, "[providers.instances.pi]") {
+		t.Fatal("Provider write changed the user's tables or wrote defaults", text)
+	}
+	if !strings.Contains(text, "[providers.instances.claude]\nenabled = false\n\n") && !strings.HasSuffix(text, "[providers.instances.claude]\nenabled = false\n") {
+		t.Fatal("default instance change not written as its difference", text)
 	}
 	if err = storage.Close(); err != nil {
 		t.Fatal(err)
@@ -2968,22 +3834,62 @@ func TestSQLiteProviderConfigDefaultsAndCacheIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = reopened.Close() }()
-	configs, err := reopened.ListProviders()
-	if err != nil || len(configs) != 1 || !reflect.DeepEqual(configs[0], *config) {
-		t.Fatal("default seeding replaced custom configuration", configs, err)
+	got, ok := reopened.ProviderSettings().Instance("codex-work")
+	if !ok || !reflect.DeepEqual(got, *config) {
+		t.Fatal("custom instance changed across restart", got, *config)
 	}
-	fingerprint, err := ProviderModelCatalogFingerprint(configs[0])
+	claude.Enabled = true
+	if err = reopened.UpsertProvider(claude); err != nil {
+		t.Fatal(err)
+	}
+	if raw, _ = os.ReadFile(configPath); strings.Contains(string(raw), "[providers.instances.claude]") {
+		t.Fatal("restoring a default left its table", string(raw))
+	}
+	// Turning a shared setting off and on again leaves the file as it was;
+	// a table the user commented keeps its header.
+	toggleUpdates := func() {
+		t.Helper()
+		for _, on := range []bool{false, true} {
+			settings, err := reopened.GetProviderApplicationSettings()
+			if err != nil {
+				t.Fatal(err)
+			}
+			settings.CheckForUpdates = on
+			if _, err = reopened.SaveProviderApplicationSettings(*settings); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	original, _ := os.ReadFile(configPath)
+	toggleUpdates()
+	if raw, _ = os.ReadFile(configPath); string(raw) != string(original) {
+		t.Fatalf("restoring a default setting left\n%s\nwas\n%s", raw, original)
+	}
+	commented := string(original) + "\n[providers]\n# checked by hand\n"
+	if err = os.WriteFile(configPath, []byte(commented), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = reopened.ProviderSettings().Refresh(); err != nil {
+		t.Fatal(err)
+	}
+	toggleUpdates()
+	if raw, _ = os.ReadFile(configPath); string(raw) != commented {
+		t.Fatalf("restoring a default setting removed the user's comment\n%s", raw)
+	}
+
+	fingerprint, err := ProviderModelCatalogFingerprint(got)
 	if err != nil {
 		t.Fatal(err)
 	}
-	model, err := c.ParseProviderModel([]byte(`{"id":"cached","name":"Cached"}`))
+	parsed, err := c.ParseProviderSnapshot([]byte(`{"instanceId":"codex-work","kind":"codex","displayName":"Work","status":"ready","installed":true,"auth":{"status":"unknown"},"version":null,"models":[{"id":"cached","name":"Cached"}],"capabilities":{"provider":"codex","resume":true,"features":[]},"checkedAt":"2026-11-07T00:00:00Z"}`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = reopened.SaveProviderModelCatalog(c.ProviderModelCatalog{InstanceID: "p", Kind: "codex", ConfigFingerprint: fingerprint, Models: []c.ProviderModel{*model}, DiscoveredAt: "2026-11-07T00:00:00Z"}); err != nil {
+	snapshot := *parsed
+	if _, err = reopened.SaveProviderSnapshotCache(c.ProviderSnapshotCache{InstanceID: "codex-work", Kind: "codex", ConfigFingerprint: fingerprint, Snapshot: snapshot, CheckedAt: snapshot.CheckedAt}); err != nil {
 		t.Fatal(err)
 	}
-	changed := *config
+	changed := got
 	changed.BinaryPath = "new-provider"
 	if err = reopened.UpsertProvider(changed); err != nil {
 		t.Fatal(err)
@@ -2992,47 +3898,42 @@ func TestSQLiteProviderConfigDefaultsAndCacheIdentity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	restored, err := HydrateProviderSnapshot(reopened, c.ProviderSnapshot{InstanceID: "p", Kind: "codex", Status: "checking"}, nextFingerprint)
-	if err != nil || restored != nil {
+	if restored, err := HydrateProviderSnapshot(reopened, c.ProviderSnapshot{InstanceID: "codex-work", Kind: "codex", Status: "checking"}, nextFingerprint); err != nil || restored != nil {
 		t.Fatal("changed executable reused old model cache", restored, err)
 	}
-	if retained, err := reopened.GetProviderModelCatalog("p"); err != nil || retained == nil {
-		t.Fatal("config edit destroyed recoverable catalog", err)
-	}
+
+	before, _ := os.ReadFile(configPath)
 	invalid := changed
 	invalid.BinaryPath = ""
 	if err = reopened.UpsertProvider(invalid); err == nil {
 		t.Fatal("invalid config overwrote user settings")
 	}
-	configs, err = reopened.ListProviders()
-	if err != nil || configs[0].BinaryPath != "new-provider" {
-		t.Fatal("failed edit changed persisted config", err)
+	// Two instances of one kind sharing a directory would import the same
+	// sessions twice and overwrite each other's sign-in.
+	shared := changed
+	shared.InstanceID, shared.HomePath = "codex-2", nil
+	var runtimeErr *c.RuntimeError
+	if err = reopened.UpsertProvider(shared); !errors.As(err, &runtimeErr) || runtimeErr.Code != "PROVIDER_HOME_CONFLICT" {
+		t.Fatal("instance shared the default Codex home", err)
 	}
-	removed, err := reopened.DeleteProvider("p")
-	if err != nil || !removed {
+	if after, _ := os.ReadFile(configPath); !bytes.Equal(before, after) {
+		t.Fatal("failed edit changed config.toml", string(after))
+	}
+	if _, err := reopened.deleteProvider("codex"); !errors.As(err, &runtimeErr) || runtimeErr.Code != "PROVIDER_DEFAULT_DELETE" {
+		t.Fatal("default instance deleted", err)
+	}
+	removed, err := reopened.deleteProvider("codex-work")
+	if err != nil || !removed.Removed {
 		t.Fatal(removed, err)
 	}
-	removed, err = reopened.DeleteProvider("p")
-	if err != nil || removed {
-		t.Fatal("missing config reported deleted", removed, err)
+	if again, err := reopened.deleteProvider("codex-work"); err != nil || again.Removed {
+		t.Fatal("missing config reported deleted", again, err)
 	}
-	if retained, err := reopened.GetProviderModelCatalog("p"); err != nil || retained != nil {
-		t.Fatal("deleted config left orphan catalog", err)
+	if cache, err := reopened.GetProviderSnapshotCache("codex-work"); err != nil || cache != nil {
+		t.Fatal("deleted instance left its cache", cache, err)
 	}
-}
-
-// Corrupt authoritative Provider configuration must be visible as a read error;
-// silently skipping it could make a user's account/Provider choice disappear.
-func TestSQLiteProviderConfigCorruptionRemainsVisible(t *testing.T) {
-	t.Parallel()
-	storage, _ := sqliteFixture(t)
-	sqliteExec(t, storage, `INSERT INTO provider_instances VALUES ('broken', 'codex', 'Broken', 1, '{}', '2026-11-07T00:00:00Z')`)
-	if _, err := storage.ListProviders(); err == nil {
-		t.Fatal("corrupt provider was silently skipped")
-	}
-	var raw string
-	if err := storage.conn.QueryRowContext(context.Background(), `SELECT config_json FROM provider_instances WHERE instance_id='broken'`).Scan(&raw); err != nil || raw != "{}" {
-		t.Fatal("read rewrote corrupt config", raw, err)
+	if raw, _ = os.ReadFile(configPath); !strings.HasPrefix(string(raw), userText) {
+		t.Fatal("deletion changed the user's tables", string(raw))
 	}
 }
 
@@ -3043,7 +3944,7 @@ func TestSQLiteProviderAccountRecoveryAndIsolation(t *testing.T) {
 	t.Parallel()
 	storage, path := sqliteFixture(t)
 	for _, id := range []string{"account-provider-a", "account-provider-b"} {
-		raw, _ := json.Marshal(map[string]any{"instanceId": id, "kind": "codex", "displayName": id, "enabled": true, "binaryPath": "codex"})
+		raw, _ := json.Marshal(map[string]any{"instanceId": id, "kind": "codex", "displayName": id, "enabled": true, "binaryPath": "codex", "homePath": "~/." + id})
 		config, err := c.ParseProviderInstanceConfig(raw)
 		if err != nil {
 			t.Fatal(err)
@@ -3106,10 +4007,21 @@ func TestSQLiteProviderAccountRecoveryAndIsolation(t *testing.T) {
 	if err != nil || len(corrupt) != 0 {
 		t.Fatal("list did not isolate corrupt row", err)
 	}
-	sqliteExec(t, reopened, `UPDATE provider_account_selections SET account_id='invalid' WHERE provider_instance_id=?`, "account-provider-a")
-	selected, err = reopened.GetProviderAccountSelection("account-provider-a")
-	if err != nil || selected != nil {
-		t.Fatal("malformed selection exposed as an account", err)
+	// One instance has at most one selected account at any time.
+	third := "32345678-1234-4234-8234-123456789abc"
+	account.Summary.AccountID, account.Summary.ProviderInstanceID, account.AuthPath = third, "account-provider-a", "/isolated/account-a2"
+	if _, err := reopened.SaveProviderAccount(account); err != nil {
+		t.Fatal(err)
+	}
+	if err := reopened.SaveProviderAccountSelection("account-provider-a", &third); err != nil {
+		t.Fatal(err)
+	}
+	var selectedCount int
+	if err := reopened.conn.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM provider_accounts WHERE provider_instance_id=? AND selected=1`, "account-provider-a").Scan(&selectedCount); err != nil || selectedCount != 1 {
+		t.Fatal("instance kept two selected accounts", selectedCount, err)
+	}
+	if err := reopened.SaveProviderAccountSelection("account-provider-a", &first); err != nil {
+		t.Fatal(err)
 	}
 	sqliteExec(t, reopened, `INSERT INTO provider_codex_reset_attempts(provider_instance_id,provider_account_id,request_id,offer_revision,created_at) VALUES(?,?,?,?,?)`, "account-provider-a", first, "request", "offer", timestamp)
 	removed, err := reopened.DeleteProviderAccount(first)
@@ -3122,6 +4034,10 @@ func TestSQLiteProviderAccountRecoveryAndIsolation(t *testing.T) {
 	}
 	if value, err := reopened.GetProviderAccount(first); err != nil || value != nil {
 		t.Fatal("deleted account remains readable", err)
+	} // The selected account took its selection with it: new Chats use the
+	// Provider's own sign-in, not a removed account.
+	if selected, err := reopened.GetProviderAccountSelection("account-provider-a"); err != nil || selected != nil {
+		t.Fatal("deleted account stayed selected", selected, err)
 	}
 }
 
@@ -3166,7 +4082,7 @@ func TestProjectAddConfirmationAndDurableWorktreeOwnership(t *testing.T) {
 		t.Fatal(err)
 	}
 	sqliteExec(t, storage, "UPDATE worktrees SET display_name='My worktree' WHERE id=?", worktreeID)
-	if err := storage.SaveWorktreeSessions([]*c.WorktreeSession{sessionDraft(t, worktreeID, "unsaved work")}); err != nil {
+	if err := storage.SaveChatViewSnapshots([]*c.ChatView{sessionDraft(t, worktreeID, "unsaved work")}); err != nil {
 		t.Fatal(err)
 	}
 	result, err = adder.Add(context.Background(), c.ProjectAddInput{Path: directory, Mode: "folder"})
@@ -3336,7 +4252,7 @@ func TestProjectRemovalKeepsChatsUntilReadded(t *testing.T) {
 	}
 	project, worktree := added.Project.Project.ID, added.Project.Worktrees[0].ID
 	seedSQLiteThread(t, storage, worktree, "kept-chat", nil)
-	snapshots, err := NewSessionSnapshotStore(storage, func(err error) { t.Error(err) })
+	snapshots, err := NewChatViewStore(storage, func(err error) { t.Error(err) })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -3349,7 +4265,7 @@ func TestProjectRemovalKeepsChatsUntilReadded(t *testing.T) {
 	if existing, err := storage.GetProject(project); err != nil || existing != nil {
 		t.Fatalf("removed Project is still active: %v %v", existing, err)
 	}
-	if sqliteCount(t, storage, "SELECT count(*) FROM chat_threads WHERE thread_id='kept-chat' AND worktree_id=?", worktree) != 1 {
+	if sqliteCount(t, storage, "SELECT count(*) FROM chat_threads t JOIN chats chat ON chat.id=t.chat_id WHERE t.thread_id='kept-chat' AND chat.worktree_id=?", worktree) != 1 {
 		t.Fatal("removing the Project deleted its Chat")
 	}
 	again, err := adder.Add(context.Background(), c.ProjectAddInput{Path: root, Mode: "folder"})
@@ -3362,6 +4278,65 @@ func TestProjectRemovalKeepsChatsUntilReadded(t *testing.T) {
 	state, err := storage.ReadSidebar()
 	if err != nil || !slices.Contains(state.ProjectOrder, project) {
 		t.Fatalf("restored Project is missing from the Sidebar: %v %v", state, err)
+	}
+}
+
+// A Chat outlives its checkout: when the Worktree is removed, or its local
+// folder is gone, the Chat stays listed and opens read-only; once the folder
+// is back the Chat runs again.
+func TestChatsOutliveTheirCheckout(t *testing.T) {
+	t.Parallel()
+	storage, _ := sqliteFixture(t)
+	seedSQLiteWorktrees(t, storage, "removed", "missing")
+	seedSQLiteThread(t, storage, "removed", "removed-chat", map[string]any{"messageCount": 1})
+	seedSQLiteThread(t, storage, "missing", "missing-chat", map[string]any{"messageCount": 1})
+	sqliteExec(t, storage, `UPDATE worktrees SET availability='removed' WHERE id='removed'`)
+	sqliteExec(t, storage, `UPDATE worktrees SET availability='unavailable' WHERE id='missing'`)
+	sessions, err := NewChatViewStore(storage, func(err error) { t.Error(err) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = sessions.Close() }()
+	bus, _ := NewRuntimeEventBus("outlive-checkout")
+	service := NewChatService(storage, sessions, bus, nil, NewWorktreeResources())
+	rows, err := storage.listChatHistory(t.Context(), c.ChatListRead{ProjectID: "project"}, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"removed-chat", "missing-chat"} {
+		if !slices.ContainsFunc(rows, func(row chatHistoryRow) bool { return row.id == id }) {
+			t.Fatalf("%s left the Project's Chat list with its checkout", id)
+		}
+	}
+	open := func(worktree, thread string) c.ChatExecution {
+		t.Helper()
+		view, err := sessions.GetWorktree(worktree)
+		if err != nil {
+			t.Fatal(err)
+		}
+		opened, err := service.OpenTab(c.ChatTabOpenInput{WorktreeID: worktree, ThreadID: thread, TabID: "tab-" + thread, TargetGroupID: view.FocusedGroupID, OpenMode: "pinned"})
+		if err != nil {
+			t.Fatalf("%s did not open: %v", thread, err)
+		}
+		raw, _ := json.Marshal(map[string]string{"worktreeId": worktree, "threadId": thread})
+		read, err := service.Handle(t.Context(), c.Request{Method: "chat.thread.get", Params: raw})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if read.(*c.ChatThreadSnapshot).Execution != opened.Snapshot.Execution {
+			t.Fatalf("%s reads as %q but opened as %q", thread, read.(*c.ChatThreadSnapshot).Execution, opened.Snapshot.Execution)
+		}
+		return opened.Snapshot.Execution
+	}
+	if got := open("removed", "removed-chat"); got != c.ChatExecutionWorktreeRemoved {
+		t.Fatalf("a removed Worktree's Chat opened as %q, not read-only", got)
+	}
+	if got := open("missing", "missing-chat"); got != c.ChatExecutionWorktreeMissing {
+		t.Fatalf("a Chat whose folder is gone opened as %q, not read-only", got)
+	}
+	sqliteExec(t, storage, `UPDATE worktrees SET availability='available' WHERE id='missing'`)
+	if got := open("missing", "missing-chat"); got != "" {
+		t.Fatalf("the Chat stayed read-only as %q after its folder came back", got)
 	}
 }
 
@@ -3400,7 +4375,7 @@ func TestProjectRemovalRechecksOwnershipAndRetiresSnapshots(t *testing.T) {
 	}
 	project := added.Project.Project.ID
 	worktree := added.Project.Worktrees[0].ID
-	snapshots, err := NewSessionSnapshotStore(storage, func(err error) { t.Error(err) })
+	snapshots, err := NewChatViewStore(storage, func(err error) { t.Error(err) })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -3428,7 +4403,7 @@ func TestProjectRemovalRechecksOwnershipAndRetiresSnapshots(t *testing.T) {
 	if existing, err := storage.GetProject(project); err != nil || existing == nil {
 		t.Fatal("blocked removal deleted metadata")
 	}
-	clean, err := core.CreateWorktreeSession(worktree)
+	clean, err := core.CreateBlankChatView(worktree)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -3444,7 +4419,7 @@ func TestProjectRemovalRechecksOwnershipAndRetiresSnapshots(t *testing.T) {
 	if err := snapshots.Flush(); err != nil {
 		t.Fatal(err)
 	}
-	if sqliteCount(t, storage, "SELECT count(*) FROM worktree_views WHERE worktree_id=?", worktree) != 0 {
+	if sqliteCount(t, storage, "SELECT count(*) FROM chat_views WHERE worktree_id=?", worktree) != 0 {
 		t.Fatal("queued snapshot resurrected deleted Worktree")
 	}
 }
@@ -3694,7 +4669,7 @@ func TestHearthWorktreeLockGuardsItsCheckout(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(path, "marker")); err != nil {
 		t.Fatal("refused removal lost the checkout", err)
 	}
-	sessions, err := NewSessionSnapshotStore(storage, func(err error) { t.Error(err) })
+	sessions, err := NewChatViewStore(storage, func(err error) { t.Error(err) })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -3712,6 +4687,80 @@ func TestHearthWorktreeLockGuardsItsCheckout(t *testing.T) {
 	}
 	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("Hearth did not delete its own checkout", err)
+	}
+}
+
+// Hiding a Worktree from the Sidebar keeps its checkout on disk. A Git
+// refresh must not show it again, and adding the checkout again must bring
+// back the same Worktree, so its Chat runs again instead of opening read-only.
+func TestHiddenWorktreeKeepsItsChatsUntilReadded(t *testing.T) {
+	t.Parallel()
+	storage, _ := sqliteFixture(t)
+	root := t.TempDir()
+	must := func(args ...string) {
+		t.Helper()
+		if _, err := projectGit(context.Background(), 1024*1024, true, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	must("init", "-b", "main", root)
+	if err := os.WriteFile(filepath.Join(root, "marker"), []byte("initial"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	must("-C", root, "add", ".")
+	must("-C", root, "-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "-m", "fixture")
+	adder := NewProjectAdder(storage, t.TempDir(), canonicalProjectPath(t.TempDir()), nil)
+	added, err := adder.Add(t.Context(), c.ProjectAddInput{Path: root, Mode: "detect"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	project := added.Project.Project.ID
+	created, err := adder.CreateWorktree(t.Context(), c.WorktreeCreateInput{ProjectID: project, Name: "Cedar", BaseRef: "refs/heads/main"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	worktree, checkout := created.Worktree.ID, created.Worktree.Path
+	seedSQLiteThread(t, storage, worktree, "hidden-chat", map[string]any{"messageCount": 1})
+	sessions, err := NewChatViewStore(storage, func(err error) { t.Error(err) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = sessions.Close() }()
+	resources := NewWorktreeResources()
+	if _, err := adder.RemoveWorktree(t.Context(), c.WorktreeRemoveInput{WorktreeID: worktree}, sessions, resources); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(checkout, "marker")); err != nil {
+		t.Fatal("hiding the Worktree deleted its checkout", err)
+	}
+	synced, err := adder.Sync(t.Context(), project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, w := range synced.Worktrees {
+		if w.Path == checkout && (w.ID != worktree || w.Availability != "removed") {
+			t.Fatalf("a Git refresh showed the hidden checkout again: %#v", w)
+		}
+	}
+	again, err := adder.Add(t.Context(), c.ProjectAddInput{Path: checkout, Mode: "detect"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	restored := slices.IndexFunc(again.Project.Worktrees, func(w c.Worktree) bool { return w.Path == checkout && w.Availability == "available" })
+	if again.Project.Project.ID != project || restored < 0 || again.Project.Worktrees[restored].ID != worktree {
+		t.Fatalf("adding the checkout again did not bring back its Worktree: %#v", again.Project.Worktrees)
+	}
+	bus, _ := NewRuntimeEventBus("hidden-worktree")
+	defer bus.Close()
+	service := NewChatService(storage, sessions, bus, nil, resources)
+	defer service.Close()
+	view, err := sessions.GetWorktree(worktree)
+	if err != nil {
+		t.Fatal(err)
+	}
+	opened, err := service.OpenTab(c.ChatTabOpenInput{WorktreeID: worktree, ThreadID: "hidden-chat", TabID: "hidden-tab", TargetGroupID: view.FocusedGroupID, OpenMode: "pinned"})
+	if err != nil || opened.Snapshot.Execution != "" {
+		t.Fatalf("the Chat stayed read-only after its Worktree came back: %v %v", opened, err)
 	}
 }
 
@@ -3751,7 +4800,7 @@ func TestWorktreeRemovalInspectionPreservesHostSafety(t *testing.T) {
 	if id == "" {
 		t.Fatal("linked Worktree missing")
 	}
-	sessions, err := NewSessionSnapshotStore(storage, func(err error) { t.Error(err) })
+	sessions, err := NewChatViewStore(storage, func(err error) { t.Error(err) })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -3817,7 +4866,7 @@ func TestWorktreeRemovalInspectionPreservesHostSafety(t *testing.T) {
 		t.Fatal("inspection modified checkout", err)
 	}
 	release()
-	clean, err := core.CreateWorktreeSession(id)
+	clean, err := core.CreateBlankChatView(id)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -3914,7 +4963,7 @@ func TestChatConfigurationPreservesTurnAndDraftOwnership(t *testing.T) {
 	storage, _ := sqliteFixture(t)
 	seedSQLiteWorktrees(t, storage, "configuration-worktree")
 	config := c.ProviderInstanceConfig{InstanceID: "codex", Kind: "codex", DisplayName: "Codex", Enabled: true, BinaryPath: "codex", LaunchArgs: []string{}, EnvironmentVariables: json.RawMessage(`{}`)}
-	if err := storage.InsertProviderIfMissing(config); err != nil {
+	if err := storage.UpsertProvider(config); err != nil {
 		t.Fatal(err)
 	}
 	registry, err := NewProviderRegistryState(storage, []c.ProviderInstanceConfig{config}, "en")
@@ -3937,7 +4986,7 @@ func TestChatConfigurationPreservesTurnAndDraftOwnership(t *testing.T) {
 	if _, err = registry.ProbeTasks().Probe(context.Background(), adapter); err != nil {
 		t.Fatal(err)
 	}
-	sessions, err := NewSessionSnapshotStore(storage, func(err error) { t.Error(err) })
+	sessions, err := NewChatViewStore(storage, func(err error) { t.Error(err) })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -4081,7 +5130,7 @@ func TestChatOpenKeepsThreadAndWorktreeOwnership(t *testing.T) {
 	t.Parallel()
 	storage, _ := sqliteFixture(t)
 	seedSQLiteWorktrees(t, storage, "owner", "other")
-	sessions, err := NewSessionSnapshotStore(storage, func(err error) { t.Error(err) })
+	sessions, err := NewChatViewStore(storage, func(err error) { t.Error(err) })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -4099,10 +5148,10 @@ func TestChatOpenKeepsThreadAndWorktreeOwnership(t *testing.T) {
 	id := created.Snapshot.Thread.ID
 	input := c.ChatTabOpenInput{WorktreeID: "owner", ThreadID: id, TabID: "unused", TargetGroupID: worktree.FocusedGroupID, OpenMode: "preview"}
 	existing, err := service.OpenTab(input)
-	if err != nil || len(existing.WorktreeSession.Tabs) != 1 || existing.WorktreeSession.Tabs[0].TabIdentity().ID != "original" {
+	if err != nil || len(existing.ChatView.Tabs) != 1 || existing.ChatView.Tabs[0].TabIdentity().ID != "original" {
 		t.Fatal("existing conversation was duplicated", err)
 	}
-	closed, err := core.RemoveWorktreeTabFromSession(existing.WorktreeSession, "original")
+	closed, err := core.RemoveViewTab(existing.ChatView, "original")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -4116,7 +5165,7 @@ func TestChatOpenKeepsThreadAndWorktreeOwnership(t *testing.T) {
 	}
 	input.WorktreeID = "owner"
 	opened, err := service.OpenTab(input)
-	if err != nil || opened.Snapshot.Thread.ID != id || len(opened.WorktreeSession.Tabs) != 1 {
+	if err != nil || opened.Snapshot.Thread.ID != id || len(opened.ChatView.Tabs) != 1 {
 		t.Fatal("closed conversation was not reopened", err)
 	}
 	if count := sqliteCount(t, storage, "SELECT COUNT(*) FROM chat_threads"); count != 1 {
@@ -4153,7 +5202,7 @@ func TestEmptyChatMoveKeepsItsViewAndThreadOwner(t *testing.T) {
 		t.Fatal(err)
 	}
 	sqliteExec(t, storage, `INSERT INTO worktrees(id,project_id,binding_id,path,is_main_worktree,availability) VALUES ('ssh','project','ssh-binding','/remote',1,'available')`)
-	sessions, err := NewSessionSnapshotStore(storage, func(err error) { t.Error(err) })
+	sessions, err := NewChatViewStore(storage, func(err error) { t.Error(err) })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -4175,7 +5224,7 @@ func TestEmptyChatMoveKeepsItsViewAndThreadOwner(t *testing.T) {
 	source, target := create("source", "source-preview"), create("target", "target-preview")
 	thread := source.Snapshot.Thread.ID
 	move := c.ChatEmptyTabMoveInput{
-		ThreadID: thread, TabID: "source-preview", TargetWorktreeID: "target", TargetGroupID: target.WorktreeSession.FocusedGroupID,
+		ThreadID: thread, TabID: "source-preview", TargetWorktreeID: "target", TargetGroupID: target.ChatView.FocusedGroupID,
 	}
 	draft := c.ChatDraftUpdateInput{
 		ThreadID: thread, Draft: "保留草稿 😀", ExpectedDraftRevision: source.Snapshot.Thread.DraftRevision,
@@ -4190,8 +5239,8 @@ func TestEmptyChatMoveKeepsItsViewAndThreadOwner(t *testing.T) {
 		t.Fatalf("Worktree context could move with the source: result=%+v error=%v", result, err)
 	}
 	draft.Document = json.RawMessage(`{"pastedTexts":[{"id":"paste","text":"move this draft"}]}`)
-	paste := &c.PastedTextTab{WorktreeTabBase: c.WorktreeTabBase{ID: "paste-editor", Kind: "pasted-text", Title: "Paste", Status: "ready", CreatedAt: chatNow()}, WorktreeID: "source", ThreadID: thread, PasteID: "paste"}
-	withEditor, err := core.InsertWorktreeTab(source.WorktreeSession, paste, source.WorktreeSession.FocusedGroupID)
+	paste := &c.PastedTextTab{ViewTabBase: c.ViewTabBase{ID: "paste-editor", Kind: "pasted-text", Title: "Paste", Status: "ready", CreatedAt: chatNow()}, WorktreeID: "source", ThreadID: thread, PasteID: "paste"}
+	withEditor, err := core.InsertViewTab(source.ChatView, paste, source.ChatView.FocusedGroupID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -4213,10 +5262,10 @@ func TestEmptyChatMoveKeepsItsViewAndThreadOwner(t *testing.T) {
 	}
 	// A dirty file another view of the target shows must survive the move.
 	file := &c.FileTab{
-		WorktreeTabBase: c.WorktreeTabBase{ID: "target-file", Kind: "file", Title: "notes.txt", Status: "ready", CreatedAt: chatNow()},
-		WorktreeID:      "target", RelativePath: "notes.txt", ViewMode: "source",
+		ViewTabBase: c.ViewTabBase{ID: "target-file", Kind: "file", Title: "notes.txt", Status: "ready", CreatedAt: chatNow()},
+		WorktreeID:  "target", RelativePath: "notes.txt", ViewMode: "source",
 	}
-	withFile, err := core.InsertWorktreeTab(target.WorktreeSession, file, "")
+	withFile, err := core.InsertViewTab(target.ChatView, file, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -4234,9 +5283,9 @@ func TestEmptyChatMoveKeepsItsViewAndThreadOwner(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	moved := result.TargetWorktreeSession
+	moved := result.TargetView
 	if moved.WorktreeID != "target" || len(moved.Tabs) != 1 || moved.Tabs[0].TabIdentity().ID != "source-preview" ||
-		slices.ContainsFunc(result.SourceWorktreeSession.Tabs, func(tab c.WorktreeTab) bool { return tab.TabIdentity().ID == "paste-editor" }) ||
+		slices.ContainsFunc(result.SourceView.Tabs, func(tab c.ViewTab) bool { return tab.TabIdentity().ID == "paste-editor" }) ||
 		result.Snapshot.Thread.ID != thread || result.Snapshot.Thread.WorktreeID != "target" || result.Snapshot.Thread.Draft != draft.Draft || !bytes.Equal(result.Snapshot.Thread.DraftDocument, draft.Document) {
 		t.Fatal("move lost the Chat's view or stable Thread ownership", result)
 	}
@@ -4258,7 +5307,7 @@ func TestChatPendingInteractionsRemainAvailableOutsideTranscriptPage(t *testing.
 	t.Parallel()
 	storage, _ := sqliteFixture(t)
 	seedSQLiteWorktrees(t, storage, "pending-page")
-	sessions, err := NewSessionSnapshotStore(storage, func(err error) { t.Error(err) })
+	sessions, err := NewChatViewStore(storage, func(err error) { t.Error(err) })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -4313,7 +5362,7 @@ func TestChatPendingInteractionsRemainAvailableOutsideTranscriptPage(t *testing.
 	var cursor *chatActivityCursor
 	for range 2 {
 		page := &c.ChatThreadSnapshot{Thread: c.ChatThread{ID: id}, Page: &c.ChatPage{}}
-		if err := storage.readChatPageRows(page, 0, 11, cursor, 2); err != nil {
+		if err := storage.readChatPageRows(page, 0, 11, cursor, 2, false); err != nil {
 			t.Fatal(err)
 		}
 		for _, item := range page.Activities {
@@ -4335,19 +5384,20 @@ func TestChatPendingInteractionsRemainAvailableOutsideTranscriptPage(t *testing.
 // A persisted running flag must never masquerade as a resident execution for
 // power/notification owners. Pending attention supersedes work; a restart must
 // not replay historical completion as a newly finished Agent.
-func TestAgentNavigationUsesResidentOwnershipAndPendingAttention(t *testing.T) {
+func TestChatNavigationUsesResidentOwnershipAndPendingAttention(t *testing.T) {
 	t.Parallel()
 	storage, _ := sqliteFixture(t)
 	seedSQLiteWorktrees(t, storage, "navigation")
-	config := c.ProviderInstanceConfig{InstanceID: "custom-codex", Kind: "codex", DisplayName: "Work Codex", Enabled: true, BinaryPath: "codex", LaunchArgs: []string{}, EnvironmentVariables: json.RawMessage(`{}`)}
-	if err := storage.InsertProviderIfMissing(config); err != nil {
+	workHome := "~/.codex-work"
+	config := c.ProviderInstanceConfig{InstanceID: "custom-codex", Kind: "codex", DisplayName: "Work Codex", Enabled: true, BinaryPath: "codex", HomePath: &workHome, LaunchArgs: []string{}, EnvironmentVariables: json.RawMessage(`{}`)}
+	if err := storage.UpsertProvider(config); err != nil {
 		t.Fatal(err)
 	}
 	registry, err := NewProviderRegistryState(storage, []c.ProviderInstanceConfig{config}, "en")
 	if err != nil {
 		t.Fatal(err)
 	}
-	sessions, err := NewSessionSnapshotStore(storage, func(err error) { t.Error(err) })
+	sessions, err := NewChatViewStore(storage, func(err error) { t.Error(err) })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -4368,12 +5418,12 @@ func TestAgentNavigationUsesResidentOwnershipAndPendingAttention(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	navigation, err := NewAgentNavigation(service)
+	navigation, err := NewChatNavigation(service)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer navigation.Close()
-	readSnapshot := func() c.AgentNavigationSnapshot {
+	readSnapshot := func() c.ChatNavigationSnapshot {
 		t.Helper()
 		snapshot, err := navigation.Snapshot()
 		if err != nil {
@@ -4740,14 +5790,14 @@ func TestSidebarChatArchiveKeepsDraftAndRemovalDoesNotLeaveTabs(t *testing.T) {
 		t.Fatal(err)
 	}
 	sqliteExec(t, storage, `UPDATE project_host_bindings SET snapshot_json=? WHERE id='binding'`, string(raw))
-	sessions, err := NewSessionSnapshotStore(storage, func(err error) { t.Error(err) })
+	sessions, err := NewChatViewStore(storage, func(err error) { t.Error(err) })
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = sessions.Close() }()
 	bus, _ := NewRuntimeEventBus("sidebar-chat")
 	service := NewChatService(storage, sessions, bus, nil, NewWorktreeResources())
-	navigation, err := NewAgentNavigation(service)
+	navigation, err := NewChatNavigation(service)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -4769,15 +5819,15 @@ func TestSidebarChatArchiveKeepsDraftAndRemovalDoesNotLeaveTabs(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	page, err := navigation.History(ctx, c.AgentHistoryRead{WorktreeID: "owner"})
+	page, err := navigation.History(ctx, c.ChatListRead{WorktreeID: "owner"})
 	if err != nil || len(page.Items) != 1 || page.Items[0].ThreadID != id {
 		t.Fatalf("owner cannot find the Chat: %+v, %v", page.Items, err)
 	}
 	archived, err := service.Manage(ctx, c.ChatManageInput{ThreadID: id, Action: "archive"})
-	if err != nil || archived.Thread.ArchivedAt == nil || archived.WorktreeSession == nil || len(archived.WorktreeSession.Tabs) != 0 || archived.WorktreeSession.ViewID != "owner" {
+	if err != nil || archived.Thread.ArchivedAt == nil || archived.ChatView == nil || len(archived.ChatView.Tabs) != 0 || archived.ChatView.ViewID != "owner" {
 		t.Fatalf("archive must close the Chat's view and keep the conversation: %+v, %v", archived, err)
 	}
-	if view, err := storage.GetWorktreeSession(id); err != nil || view != nil {
+	if view, err := storage.GetChatView(id); err != nil || view != nil {
 		t.Fatal("the archived Chat's view outlived it", view, err)
 	}
 	if !slices.Equal(archived.ClosedThreadIDs, []string{id}) {
@@ -4787,7 +5837,7 @@ func TestSidebarChatArchiveKeepsDraftAndRemovalDoesNotLeaveTabs(t *testing.T) {
 	if err != nil || len(archiveList.Items) != 1 || archiveList.Items[0].Thread.ID != id {
 		t.Fatalf("archive must be recoverable: %+v, %v", archiveList.Items, err)
 	}
-	page, err = navigation.History(ctx, c.AgentHistoryRead{WorktreeID: "owner"})
+	page, err = navigation.History(ctx, c.ChatListRead{WorktreeID: "owner"})
 	if err != nil || len(page.Items) != 0 {
 		t.Fatalf("archived Chat remains in recent history: %+v, %v", page.Items, err)
 	}
@@ -4795,7 +5845,7 @@ func TestSidebarChatArchiveKeepsDraftAndRemovalDoesNotLeaveTabs(t *testing.T) {
 	if err != nil || restored.Thread.ArchivedAt != nil || restored.Thread.Draft != "draft to recover after restoring" {
 		t.Fatalf("restore lost the unsent draft: %+v, %v", restored, err)
 	}
-	if restored.WorktreeSession != nil {
+	if restored.ChatView != nil {
 		t.Fatal("restoring an archive must not open or select its Worktree")
 	}
 	stamp := chatNow()
@@ -4863,7 +5913,7 @@ func TestSidebarChatArchiveKeepsDraftAndRemovalDoesNotLeaveTabs(t *testing.T) {
 	}
 	sqliteExec(t, storage, `DROP TRIGGER block_chat_removal`)
 	removed, err := service.Manage(ctx, c.ChatManageInput{ThreadID: id, Action: "remove"})
-	if err != nil || removed.WorktreeSession == nil || len(removed.WorktreeSession.Tabs) != 0 {
+	if err != nil || removed.ChatView == nil || len(removed.ChatView.Tabs) != 0 {
 		t.Fatalf("deletion left a dangling tab: %+v, %v", removed, err)
 	}
 	snapshot, err := navigation.Snapshot()
@@ -4882,7 +5932,7 @@ func TestSideChatsStayWithTheirParent(t *testing.T) {
 	t.Parallel()
 	storage, _ := sqliteFixture(t)
 	seedSQLiteWorktrees(t, storage, "owner")
-	sessions, err := NewSessionSnapshotStore(storage, func(err error) { t.Error(err) })
+	sessions, err := NewChatViewStore(storage, func(err error) { t.Error(err) })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -4963,13 +6013,13 @@ func TestSideChatsStayWithTheirParent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tab := &c.SideChatTab{WorktreeTabBase: c.WorktreeTabBase{ID: "side-tab", Kind: "side-chat", Title: "Side chats", Status: "ready", CreatedAt: chatNow()}, WorktreeID: "owner", ParentThreadID: parentID, ThreadID: "side-1"}
-	parentView, err = core.InsertWorktreeSidebarTab(parentView, tab)
+	tab := &c.SideChatTab{ViewTabBase: c.ViewTabBase{ID: "side-tab", Kind: "side-chat", Title: "Side chats", Status: "ready", CreatedAt: chatNow()}, WorktreeID: "owner", ParentThreadID: parentID, ThreadID: "side-1"}
+	parentView, err = core.InsertViewSidebarTab(parentView, tab)
 	if err != nil {
 		t.Fatal(err)
 	}
-	file := &c.FileTab{WorktreeTabBase: c.WorktreeTabBase{ID: core.FileTabID("owner", "notes.md"), Kind: "file", Title: "notes.md", Status: "ready", CreatedAt: chatNow()}, WorktreeID: "owner", RelativePath: "notes.md", ViewMode: "preview"}
-	parentView, err = core.InsertWorktreeTab(parentView, file, "")
+	file := &c.FileTab{ViewTabBase: c.ViewTabBase{ID: core.FileTabID("owner", "notes.md"), Kind: "file", Title: "notes.md", Status: "ready", CreatedAt: chatNow()}, WorktreeID: "owner", RelativePath: "notes.md", ViewMode: "preview"}
+	parentView, err = core.InsertViewTab(parentView, file, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -4982,7 +6032,7 @@ func TestSideChatsStayWithTheirParent(t *testing.T) {
 	}
 	source := *file
 	source.ViewMode = "source"
-	other, err = core.InsertWorktreeTab(other, &source, "")
+	other, err = core.InsertViewTab(other, &source, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -4997,13 +6047,13 @@ func TestSideChatsStayWithTheirParent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Contains(parentView.SharedTabIDs, file.ID) || !slices.ContainsFunc(parentView.Tabs, func(tab c.WorktreeTab) bool {
+	if !slices.Contains(parentView.SharedTabIDs, file.ID) || !slices.ContainsFunc(parentView.Tabs, func(tab c.ViewTab) bool {
 		f, ok := tab.(*c.FileTab)
 		return ok && f.ID == file.ID && f.ViewMode == "source"
 	}) {
 		t.Fatal("archiving the side chat overwrote the shared Markdown view mode")
 	}
-	if !slices.ContainsFunc(parentView.Tabs, func(item c.WorktreeTab) bool {
+	if !slices.ContainsFunc(parentView.Tabs, func(item c.ViewTab) bool {
 		side, ok := item.(*c.SideChatTab)
 		return ok && side.ID == tab.ID && side.ThreadID == ""
 	}) {
@@ -5058,11 +6108,13 @@ func TestClaudeSideChatNeverResumesItsParentSession(t *testing.T) {
 
 // A detached side chat is a Chat of its own: it leaves its parent's list and
 // outlives the parent. A read-only side chat stays attached to its reference.
+// An Agent Thread outlives its removed parent as a Chat of its own, still
+// flagged while it waits for an approval, or the Agent would wait unseen.
 func TestDetachedSideChatOutlivesItsParent(t *testing.T) {
 	t.Parallel()
 	storage, _ := sqliteFixture(t)
 	seedSQLiteWorktrees(t, storage, "owner")
-	sessions, err := NewSessionSnapshotStore(storage, func(err error) { t.Error(err) })
+	sessions, err := NewChatViewStore(storage, func(err error) { t.Error(err) })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -5072,6 +6124,9 @@ func TestDetachedSideChatOutlivesItsParent(t *testing.T) {
 	seedSQLiteThread(t, storage, "owner", "parent", map[string]any{"messageCount": 2, "createdBy": "user"})
 	seedSQLiteThread(t, storage, "owner", "full", map[string]any{"messageCount": 2, "createdBy": c.ChatCreatedBySide, "parentThreadId": "parent", "sideMode": c.ChatSideModeFull, "sideIndex": 1})
 	seedSQLiteThread(t, storage, "owner", "question", map[string]any{"messageCount": 2, "createdBy": c.ChatCreatedBySide, "parentThreadId": "parent", "sideMode": c.ChatSideModeReadOnly, "sideIndex": 2})
+	seedSQLiteThread(t, storage, "owner", "agent", map[string]any{"messageCount": 1, "createdBy": "agent", "parentThreadId": "parent"})
+	sqliteExec(t, storage, `INSERT INTO chat_activities(activity_id,thread_id,snapshot_json,created_at,updated_at) VALUES ('approval','agent',?,'2026-01-02T00:00:00Z','2026-01-02T00:00:00Z')`,
+		`{"id":"approval","kind":"approval","status":"pending"}`)
 	if _, err := service.DetachSideChat("question"); err == nil {
 		t.Fatal("a read-only side chat detached")
 	}
@@ -5088,6 +6143,9 @@ func TestDetachedSideChatOutlivesItsParent(t *testing.T) {
 	}
 	if sqliteCount(t, storage, `SELECT COUNT(*) FROM chat_threads WHERE thread_id='full'`) != 1 || sqliteCount(t, storage, `SELECT COUNT(*) FROM chat_threads WHERE thread_id='question'`) != 0 {
 		t.Fatal("removing the former parent took the detached Chat or kept its side chat")
+	}
+	if sqliteCount(t, storage, `SELECT COUNT(*) FROM chats WHERE id='agent' AND active_thread_id='agent' AND attention=1`) != 1 {
+		t.Fatal("the Agent waiting for an approval lost its flag when its parent was removed")
 	}
 }
 
@@ -5125,7 +6183,7 @@ func TestChatEditReplayUsesProviderAcknowledgement(t *testing.T) {
 	t.Parallel()
 	storage, _ := sqliteFixture(t)
 	seedSQLiteWorktrees(t, storage, "versions")
-	sessions, err := NewSessionSnapshotStore(storage, func(err error) { t.Error(err) })
+	sessions, err := NewChatViewStore(storage, func(err error) { t.Error(err) })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -5194,7 +6252,7 @@ func TestChatVersionSwitchPreservesIndependentDrafts(t *testing.T) {
 	t.Parallel()
 	storage, _ := sqliteFixture(t)
 	seedSQLiteWorktrees(t, storage, "versions")
-	sessions, err := NewSessionSnapshotStore(storage, func(err error) { t.Error(err) })
+	sessions, err := NewChatViewStore(storage, func(err error) { t.Error(err) })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -5242,7 +6300,7 @@ func TestChatVersionSwitchPreservesIndependentDrafts(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		tab, ok := result.WorktreeSession.Tabs[0].(*c.ChatTab)
+		tab, ok := result.ChatView.Tabs[0].(*c.ChatTab)
 		if !ok || tab.ID != "versions-tab" || tab.ThreadID != choice[1] || result.Snapshot.Thread.Draft != choice[2] || len(result.Snapshot.Versions) == 0 {
 			t.Fatalf("incorrect durable version result: %#v", result.Snapshot.Thread)
 		}
@@ -5257,7 +6315,7 @@ func TestUserStopPersistsInterruptedTurn(t *testing.T) {
 		t.Run(scenario, func(t *testing.T) {
 			storage, _ := sqliteFixture(t)
 			seedSQLiteWorktrees(t, storage, "stop")
-			sessions, err := NewSessionSnapshotStore(storage, func(err error) { t.Error(err) })
+			sessions, err := NewChatViewStore(storage, func(err error) { t.Error(err) })
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -5440,7 +6498,7 @@ func TestQueuedBrowserAnnotationRetainsComposer(t *testing.T) {
 	store, _ := sqliteFixture(t)
 	seedSQLiteWorktrees(t, store, "work")
 	seedSQLiteThread(t, store, "work", "notes", map[string]any{"providerInstanceId": "provider", "modelId": "model", "status": "running"})
-	sessions, err := NewSessionSnapshotStore(store, func(err error) { t.Error(err) })
+	sessions, err := NewChatViewStore(store, func(err error) { t.Error(err) })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -5481,7 +6539,7 @@ func TestPiEditSessionOwnershipAtCommit(t *testing.T) {
 	db, _ := sqliteFixture(t)
 	seedSQLiteWorktrees(t, db, "worktree")
 	seedSQLiteThread(t, db, "worktree", "source", nil)
-	sessions, err := NewSessionSnapshotStore(db, func(err error) { t.Error(err) })
+	sessions, err := NewChatViewStore(db, func(err error) { t.Error(err) })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -5574,7 +6632,7 @@ func TestProviderAgentIdentityIsScopedToAnnouncingParent(t *testing.T) {
 	t.Parallel()
 	storage, _ := sqliteFixture(t)
 	seedSQLiteWorktrees(t, storage, "ws")
-	sessions, err := NewSessionSnapshotStore(storage, func(err error) { t.Error(err) })
+	sessions, err := NewChatViewStore(storage, func(err error) { t.Error(err) })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -6450,7 +7508,7 @@ func TestChatDirectSubmissionOwnsDispatchBeforeQueueCommit(t *testing.T) {
 				"messageQueue": c.ChatMessageQueue{Items: []c.ChatQueuedMessage{item}},
 			})
 			bus, _ := NewRuntimeEventBus("dispatch")
-			sessions, err := NewSessionSnapshotStore(storage, func(err error) { t.Error(err) })
+			sessions, err := NewChatViewStore(storage, func(err error) { t.Error(err) })
 			if err != nil {
 				t.Fatal(err)
 			}

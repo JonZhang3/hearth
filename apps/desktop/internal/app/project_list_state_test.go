@@ -91,15 +91,15 @@ func TestProjectListMutationReconcilesSelectionAndSessionOwnership(t *testing.T)
 		t.Run(scenario, func(t *testing.T) {
 			state := NewProjectListState()
 			project := projectListFixture("p", "Project")
-			sessions := map[string]*c.WorktreeSession{}
+			sessions := map[string]*c.ChatView{}
 			for _, id := range []string{"active", "pending", "other"} {
 				project.Worktrees = append(project.Worktrees, c.Worktree{ID: id, ProjectID: "p", Path: "/p/" + id, Availability: "available"})
-				session, err := core.CreateWorktreeSession(id)
+				session, err := core.CreateBlankChatView(id)
 				if err != nil {
 					t.Fatal(err)
 				}
 				draft := "unsaved " + id
-				session, err = core.InsertWorktreeTab(session, &c.FileTab{WorktreeTabBase: c.WorktreeTabBase{ID: "file-" + id, Kind: "file", Title: "draft", Status: "ready", CreatedAt: "2026-01-01T00:00:00Z"}, WorktreeID: id, RelativePath: "draft.ts", ViewMode: "source", DirtyDraftContent: &draft}, session.FocusedGroupID)
+				session, err = core.InsertViewTab(session, &c.FileTab{ViewTabBase: c.ViewTabBase{ID: "file-" + id, Kind: "file", Title: "draft", Status: "ready", CreatedAt: "2026-01-01T00:00:00Z"}, WorktreeID: id, RelativePath: "draft.ts", ViewMode: "source", DirtyDraftContent: &draft}, session.FocusedGroupID)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -109,7 +109,7 @@ func TestProjectListMutationReconcilesSelectionAndSessionOwnership(t *testing.T)
 			application := core.CreateApplicationSession()
 			application.CurrentProjectID = &projectID
 			application.CurrentWorktreeID = &active
-			navigation := ProjectNavigationState{Application: application, SelectingWorktreeID: &pending, SelectedWorktreeSessionID: &active, WorktreeSessions: sessions, WorktreeMutationGeneration: 10}
+			navigation := ProjectNavigationState{Application: application, SelectingWorktreeID: &pending, SelectedChatViewID: &active, ChatViews: sessions, WorktreeMutationGeneration: 10}
 			if err := state.SetInitial([]c.ProjectWithWorktrees{project}); err != nil {
 				t.Fatal(err)
 			}
@@ -139,19 +139,19 @@ func TestProjectListMutationReconcilesSelectionAndSessionOwnership(t *testing.T)
 				t.Fatal("generation did not advance once")
 			}
 			if scenario == "active" {
-				if nav.Application.CurrentProjectID != nil || nav.Application.CurrentWorktreeID != nil || nav.Application.CurrentView != "standalone-chat" || nav.SelectedWorktreeSessionID != nil {
+				if nav.Application.CurrentProjectID != nil || nav.Application.CurrentWorktreeID != nil || nav.Application.CurrentView != "standalone-chat" || nav.SelectedChatViewID != nil {
 					t.Fatal("removed active selection retained")
 				}
-			} else if nav.Application.CurrentWorktreeID == nil || *nav.Application.CurrentWorktreeID != "active" || nav.SelectedWorktreeSessionID == nil {
+			} else if nav.Application.CurrentWorktreeID == nil || *nav.Application.CurrentWorktreeID != "active" || nav.SelectedChatViewID == nil {
 				t.Fatal("surviving active selection lost")
 			}
 			if (nav.SelectingWorktreeID == nil) != (scenario == "pending") {
 				t.Fatal("wrong pending-selection cleanup")
 			}
-			if scenario != "offline" && nav.WorktreeSessions[scenario] != nil {
+			if scenario != "offline" && nav.ChatViews[scenario] != nil {
 				t.Fatal("removed worktree session survived")
 			}
-			for id, session := range nav.WorktreeSessions {
+			for id, session := range nav.ChatViews {
 				file := session.Tabs[0].(*c.FileTab)
 				if file.DirtyDraftContent == nil || *file.DirtyDraftContent != "unsaved "+id {
 					t.Fatal("surviving draft changed")
@@ -165,12 +165,12 @@ func TestProjectListMutationReconcilesSelectionAndSessionOwnership(t *testing.T)
 				}
 			}
 			again := state.SnapshotWithNavigation()
-			for id, session := range again.Navigation.WorktreeSessions {
+			for id, session := range again.Navigation.ChatViews {
 				if *session.Tabs[0].(*c.FileTab).DirtyDraftContent != "unsaved "+id {
 					t.Fatal("snapshot mutated stored draft")
 				}
 			}
-			if len(snapshot.Projects[0].Worktrees) != len(again.Navigation.WorktreeSessions) {
+			if len(snapshot.Projects[0].Worktrees) != len(again.Navigation.ChatViews) {
 				t.Fatal("list and session cleanup were inconsistent")
 			}
 		})

@@ -292,14 +292,14 @@ func (d *desktop) openSimulatorTab() {
 	if d.worktreeBusy(session.WorktreeID) {
 		return
 	}
-	d.changeWorktreeSession(session.WorktreeID, func(current *c.WorktreeSession) (*c.WorktreeSession, error) {
+	d.changeChatView(session.WorktreeID, func(current *c.ChatView) (*c.ChatView, error) {
 		var thread *string
 		for _, tab := range current.Tabs {
 			if sim, ok := tab.(*c.SimulatorTab); ok {
 				if !slices.Contains(current.Sidebar.TabIDs, sim.ID) {
-					return core.MoveWorktreeTab(current, sim.ID, core.WorktreeTabMoveTarget{Kind: "sidebar"})
+					return core.MoveViewTab(current, sim.ID, core.ViewTabMoveTarget{Kind: "sidebar"})
 				}
-				return core.ActivateWorktreeTab(current, sim.ID)
+				return core.ActivateViewTab(current, sim.ID)
 			}
 			if chat, ok := tab.(*c.ChatTab); ok {
 				thread = &chat.ThreadID
@@ -310,10 +310,10 @@ func (d *desktop) openSimulatorTab() {
 			view += "/" + *thread
 		}
 		tab := &c.SimulatorTab{
-			WorktreeTabBase: c.WorktreeTabBase{ID: uuid.NewSHA1(uuid.NameSpaceOID, []byte("ios-simulator/"+view)).String(), Kind: "simulator", Title: "iOS Simulator", Status: "ready", CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)},
-			WorktreeID:      current.WorktreeID, ThreadID: thread,
+			ViewTabBase: c.ViewTabBase{ID: uuid.NewSHA1(uuid.NameSpaceOID, []byte("ios-simulator/"+view)).String(), Kind: "simulator", Title: "iOS Simulator", Status: "ready", CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)},
+			WorktreeID:  current.WorktreeID, ThreadID: thread,
 		}
-		return core.InsertWorktreeSidebarTab(current, tab)
+		return core.InsertViewSidebarTab(current, tab)
 	})
 }
 
@@ -499,9 +499,9 @@ func (d *desktop) rememberSimulatorDevice(state *simulatorTabView, id string) {
 	worktree, tab, client := state.worktreeID, state.tabID, d.client
 	// The tab's view may be a Chat in the background, so the Runtime writes
 	// the view that holds the tab rather than the presented one.
-	d.worktreeWrites = append(d.worktreeWrites, worktreeWrite{
+	d.worktreeWrites = append(d.worktreeWrites, viewWrite{
 		worktreeID: worktree,
-		run: func(ctx context.Context) (*c.WorktreeSession, error) {
+		run: func(ctx context.Context) (*c.ChatView, error) {
 			return client.SetSimulatorDevice(ctx, worktree, tab, id)
 		},
 		settled: func(err error) {

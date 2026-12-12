@@ -22,12 +22,12 @@ type ProjectRemovalOwners interface {
 
 type ProjectRemoval struct {
 	storage  *SQLiteStorage
-	sessions *SessionSnapshotStore
+	sessions *ChatViewStore
 	owners   ProjectRemovalOwners
 	queue    *KeyedOperationQueue
 }
 
-func NewProjectRemoval(storage *SQLiteStorage, sessions *SessionSnapshotStore, owners ProjectRemovalOwners, queue *KeyedOperationQueue) *ProjectRemoval {
+func NewProjectRemoval(storage *SQLiteStorage, sessions *ChatViewStore, owners ProjectRemovalOwners, queue *KeyedOperationQueue) *ProjectRemoval {
 	if storage == nil || sessions == nil || owners == nil || queue == nil {
 		panic("project removal requires all lifecycle owners")
 	}

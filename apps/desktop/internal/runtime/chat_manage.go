@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -17,7 +18,6 @@ import (
 	"github.com/JonZhang3/hearth/apps/desktop/internal/runtime/providers/codex"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/JonZhang3/hearth/internal/core"
-	"github.com/google/uuid"
 )
 
 // Manage commits archive and deletion together with the owning tab state.
@@ -129,8 +129,8 @@ func (s *ChatService) manage(ctx context.Context, input c.ChatManageInput, archi
 		for _, member := range members {
 			owners[member.ID] = true
 		}
-		var next *c.WorktreeSession
-		var changedViews []*c.WorktreeSession
+		var next *c.ChatView
+		var changedViews []*c.ChatView
 		// An archived or removed Chat takes its own view with it.
 		doomed := []string{}
 		if archive || input.Action == "remove" {
@@ -143,7 +143,7 @@ func (s *ChatService) manage(ctx context.Context, input c.ChatManageInput, archi
 				return nil, err
 			}
 			for _, view := range views {
-				if slices.ContainsFunc(view.Tabs, func(item c.WorktreeTab) bool { tab, ok := item.(*c.ChatTab); return ok && owners[tab.ThreadID] }) {
+				if slices.ContainsFunc(view.Tabs, func(item c.ViewTab) bool { tab, ok := item.(*c.ChatTab); return ok && owners[tab.ThreadID] }) {
 					doomed = append(doomed, view.ViewID)
 					continue
 				}
@@ -193,7 +193,7 @@ func (s *ChatService) manage(ctx context.Context, input c.ChatManageInput, archi
 					removed = append(removed, side.ID)
 				}
 			}
-			for _, member := range members {
+			for _, member := range chatRemovalOrder(members, input.Action) {
 				switch input.Action {
 				case "rename":
 					member.Title, member.ManualTitle = title, true
@@ -222,13 +222,16 @@ func (s *ChatService) manage(ctx context.Context, input c.ChatManageInput, archi
 							return err
 						}
 					}
+					if err := store.rehomeChatThreadsLocked(ctx, member.ID); err != nil {
+						return err
+					}
 					if _, err := store.conn.ExecContext(ctx, `DELETE FROM chat_threads WHERE thread_id=?`, member.ID); err != nil {
 						return err
 					}
 					removed = append(removed, member.ID)
 					continue
 				}
-				if _, err := store.writeChatThreadLocked(&member, "thread."+input.Action); err != nil {
+				if _, err := store.writeChatThreadLocked(&member); err != nil {
 					return err
 				}
 				if member.ID == thread.ID {
@@ -238,16 +241,15 @@ func (s *ChatService) manage(ctx context.Context, input c.ChatManageInput, archi
 			// The parent owns the list. Advance its revision in the same
 			// transaction so an earlier read cannot resurrect a removed row.
 			if thread.IsSideChat() && input.Action != "rename" {
-				_, err := store.conn.ExecContext(ctx, `INSERT INTO chat_events(event_id,thread_id,event_type,payload_json,created_at) VALUES(?,?,'side-chats.changed','{}',?)`, uuid.NewString(), *thread.ParentThreadID, now)
-				if err != nil {
+				if _, err := store.advanceChatRevisionLocked(ctx, *thread.ParentThreadID, 0); err != nil {
 					return err
 				}
 			}
-			if err := store.deleteWorktreeViewsLocked(ctx, doomed); err != nil {
+			if err := store.deleteChatViewsLocked(ctx, doomed); err != nil {
 				return err
 			}
 			for _, view := range changedViews {
-				if err := store.writeWorktreeSessionLocked(ctx, view, now); err != nil {
+				if err := store.writeChatViewLocked(ctx, view, now); err != nil {
 					return err
 				}
 			}
@@ -276,7 +278,7 @@ func (s *ChatService) manage(ctx context.Context, input c.ChatManageInput, archi
 				return nil, err
 			}
 		}
-		result := &c.ChatManageResult{Thread: thread, WorktreeSession: next}
+		result := &c.ChatManageResult{Thread: thread, ChatView: next}
 		if archive {
 			for _, group := range [][]c.ChatThread{members, sides} {
 				for _, closed := range group {
@@ -333,7 +335,7 @@ func (s *ChatService) manage(ctx context.Context, input c.ChatManageInput, archi
 }
 
 // viewAfterChatRemovalLocked resets the selected child while retaining its parent's Tab.
-func (s *SessionSnapshotStore) viewAfterChatRemovalLocked(view *c.WorktreeSession, owners map[string]bool, permanent bool) (*c.WorktreeSession, error) {
+func (s *ChatViewStore) viewAfterChatRemovalLocked(view *c.ChatView, owners map[string]bool, permanent bool) (*c.ChatView, error) {
 	var remove []string
 	var reset []int
 	for i, item := range view.Tabs {
@@ -375,7 +377,7 @@ func (s *SessionSnapshotStore) viewAfterChatRemovalLocked(view *c.WorktreeSessio
 		next.Tabs[i].(*c.SideChatTab).ThreadID = ""
 	}
 	for _, id := range remove {
-		next, err = core.RemoveWorktreeTabFromSession(next, id)
+		next, err = core.RemoveViewTab(next, id)
 		if err != nil {
 			return nil, err
 		}
@@ -398,9 +400,9 @@ func (s *ChatService) Archived(ctx context.Context) (c.ArchivedChatListResult, e
 	store := s.storage
 	store.mu.Lock()
 	defer store.mu.Unlock()
-	rows, err := store.conn.QueryContext(ctx, `SELECT thread.snapshot_json, COALESCE(p.id,thread.worktree_id), COALESCE(p.name,''),
+	rows, err := store.conn.QueryContext(ctx, `SELECT `+chatSQL(chatThreadJSON, "thread")+`, COALESCE(p.id,chat.worktree_id), COALESCE(p.name,''),
 		COALESCE(w.branch,w.path,'')
-		FROM chat_threads thread LEFT JOIN worktrees w ON w.id=thread.worktree_id
+		FROM chat_threads thread JOIN chats chat ON chat.id=thread.chat_id LEFT JOIN worktrees w ON w.id=chat.worktree_id
 		LEFT JOIN projects p ON p.id=w.project_id
 		LEFT JOIN project_host_bindings b ON b.id=w.binding_id
 		WHERE json_extract(thread.snapshot_json,'$.archivedAt') IS NOT NULL
@@ -702,4 +704,25 @@ func chatBranchMembers(storage *SQLiteStorage, thread c.ChatThread) ([]c.ChatThr
 		}
 	}
 	return members, nil
+}
+
+// chatRemovalOrder removes a Chat's own Thread last: removing it removes the
+// Chat and every Thread still in it, before the other versions' Agent Threads
+// could leave.
+func chatRemovalOrder(members []c.ChatThread, action string) []c.ChatThread {
+	if action != "remove" {
+		return members
+	}
+	ordered := slices.Clone(members)
+	slices.SortStableFunc(ordered, func(a, b c.ChatThread) int {
+		return cmp.Compare(boolRank(versionBranch(a).Root == a.ID), boolRank(versionBranch(b).Root == b.ID))
+	})
+	return ordered
+}
+
+func boolRank(value bool) int {
+	if value {
+		return 1
+	}
+	return 0
 }

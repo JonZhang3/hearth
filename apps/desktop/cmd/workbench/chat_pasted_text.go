@@ -121,17 +121,17 @@ func (d *desktop) composerPasteCard(ctx *n.Context, view *chatView, paste compos
 		})
 		if editable && (open.Clicked() || open.Focused() && (open.Shortcut(0, n.KeyEnter) || open.Shortcut(0, n.KeySpace))) {
 			thread := view.snapshot.Thread
-			d.changeWorktreeSession(thread.WorktreeID, func(s *c.WorktreeSession) (*c.WorktreeSession, error) {
+			d.changeChatView(thread.WorktreeID, func(s *c.ChatView) (*c.ChatView, error) {
 				for _, tab := range s.Tabs {
 					if p, ok := tab.(*c.PastedTextTab); ok && p.ThreadID == thread.ID && p.PasteID == paste.ID {
 						if !slices.Contains(s.Sidebar.TabIDs, p.ID) {
-							return core.MoveWorktreeTab(s, p.ID, core.WorktreeTabMoveTarget{Kind: "sidebar"})
+							return core.MoveViewTab(s, p.ID, core.ViewTabMoveTarget{Kind: "sidebar"})
 						}
-						return core.ActivateWorktreeTab(s, p.ID)
+						return core.ActivateViewTab(s, p.ID)
 					}
 				}
-				tab := &c.PastedTextTab{WorktreeTabBase: c.WorktreeTabBase{ID: uuid.NewString(), Kind: "pasted-text", Title: label + ".txt", Status: "ready", CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)}, WorktreeID: thread.WorktreeID, ThreadID: thread.ID, PasteID: paste.ID}
-				return core.InsertWorktreeSidebarTab(s, tab)
+				tab := &c.PastedTextTab{ViewTabBase: c.ViewTabBase{ID: uuid.NewString(), Kind: "pasted-text", Title: label + ".txt", Status: "ready", CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)}, WorktreeID: thread.WorktreeID, ThreadID: thread.ID, PasteID: paste.ID}
+				return core.InsertViewSidebarTab(s, tab)
 			})
 		}
 		if editable {

@@ -86,7 +86,7 @@ func (d *desktop) startDownload(worktree, relativePath string, target downloadDe
 		d.window.Invalidate()
 		return
 	}
-	source := d.tr.WorktreeFiles()
+	source := d.tr.ViewFiles()
 	if project, work := d.worktreeByID(worktree); work != nil {
 		source = composerWorktreeName(*project, *work)
 		if name := project.Project.Name; name != "" && name != source {

@@ -60,7 +60,7 @@ func (t *ChatNotificationTracker) UpdateTranscript(event c.ChatUpdatedEvent) {
 
 // ObserveSummary follows the canonical Runtime navigation upsert. Initial
 // snapshots seed presentation silently; only active status transitions notify.
-func (t *ChatNotificationTracker) ObserveSummary(summary c.WorktreeAgentSummary, active, notify bool) (ChatNotificationTransition, bool) {
+func (t *ChatNotificationTracker) ObserveSummary(summary c.ChatSummary, active, notify bool) (ChatNotificationTransition, bool) {
 	if summary.Kind != "chat" || summary.Sequence == nil {
 		return ChatNotificationTransition{}, false
 	}

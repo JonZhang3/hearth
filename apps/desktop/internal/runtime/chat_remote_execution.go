@@ -71,20 +71,20 @@ func (service *ChatService) AdoptRemoteThread(input c.ChatRemoteAdoptInput) (*c.
 }
 
 func newChatTab(id string, thread c.ChatThread) *c.ChatTab {
-	return &c.ChatTab{WorktreeTabBase: c.WorktreeTabBase{ID: id, Kind: "chat", Title: thread.Title, Status: "ready", CreatedAt: thread.CreatedAt}, WorktreeID: thread.WorktreeID, ThreadID: thread.ID}
+	return &c.ChatTab{ViewTabBase: c.ViewTabBase{ID: id, Kind: "chat", Title: thread.Title, Status: "ready", CreatedAt: thread.CreatedAt}, WorktreeID: thread.WorktreeID, ThreadID: thread.ID}
 }
 
 // chatTabForThread returns the Tab placing a Chat in a Worktree session.
 // readyChatTabForThread is a Thread's Chat Tab once it is ready, not one
 // still being created.
-func readyChatTabForThread(session *c.WorktreeSession, thread string) *c.ChatTab {
+func readyChatTabForThread(session *c.ChatView, thread string) *c.ChatTab {
 	if chat := chatTabForThread(session, thread); chat != nil && chat.Status == "ready" {
 		return chat
 	}
 	return nil
 }
 
-func chatTabForThread(session *c.WorktreeSession, thread string) *c.ChatTab {
+func chatTabForThread(session *c.ChatView, thread string) *c.ChatTab {
 	for _, item := range session.Tabs {
 		if chat, ok := item.(*c.ChatTab); ok && chat.ThreadID == thread {
 			return chat
@@ -113,11 +113,10 @@ func (s *SQLiteStorage) AdoptChatThread(thread c.ChatThread, sequence int64) err
 			if err != nil {
 				return err
 			}
-			if _, err = s.conn.ExecContext(ctx, `INSERT INTO chat_threads(thread_id,worktree_id,snapshot_json,updated_at) VALUES(?,?,?,?)`, thread.ID, thread.WorktreeID, string(raw), thread.UpdatedAt); err != nil {
+			if err = s.insertChatThreadLocked(ctx, &thread, string(raw), thread.UpdatedAt); err != nil {
 				return err
 			}
-			if _, err = s.conn.ExecContext(ctx, `INSERT INTO chat_events(sequence,event_id,thread_id,event_type,payload_json,created_at)
- VALUES(MAX(?+1,(SELECT COALESCE(MAX(sequence),0)+1 FROM chat_events)),?,?,'thread.adopted','{}',?)`, sequence, uuid.NewString(), thread.ID, thread.UpdatedAt); err != nil {
+			if _, err = s.advanceChatRevisionLocked(ctx, thread.ID, sequence+1); err != nil {
 				return err
 			}
 		}
@@ -144,7 +143,7 @@ func (s *SQLiteStorage) releaseAdoptedChatThread(id, worktree string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.transaction(func() error {
-		_, err := s.conn.ExecContext(context.Background(), `DELETE FROM chat_threads WHERE thread_id=? AND worktree_id=?
+		_, err := s.conn.ExecContext(context.Background(), `DELETE FROM chat_threads WHERE thread_id=? AND chat_id IN (SELECT id FROM chats WHERE worktree_id=?)
  AND NOT EXISTS (SELECT 1 FROM chat_messages WHERE chat_messages.thread_id=chat_threads.thread_id)`, id, worktree)
 		return err
 	})
@@ -308,7 +307,7 @@ func (e *RemoteChatExecution) manage(ctx context.Context, request c.Request, own
 	if result.Thread.ID != thread || result.Thread.WorktreeID != owner.worktree {
 		return nil, sshPromptError("WORKTREE_HOST_MISMATCH", "The SSH host returned a different Chat.")
 	}
-	result.WorktreeSession = nil
+	result.ChatView = nil
 	mirroredArchive := input.Action == c.ChatMirrorArchive && result.Thread.ArchivedAt != nil
 	if input.Action != "archive" && input.Action != "remove" && !mirroredArchive {
 		return result, nil
@@ -323,7 +322,7 @@ func (e *RemoteChatExecution) manage(ctx context.Context, request c.Request, own
 	} else if view != nil {
 		e.local.storage.mu.Lock()
 		err = e.local.storage.transaction(func() error {
-			return e.local.storage.deleteWorktreeViewsLocked(ctx, []string{view.ViewID})
+			return e.local.storage.deleteChatViewsLocked(ctx, []string{view.ViewID})
 		})
 		e.local.storage.mu.Unlock()
 		if err != nil {
@@ -335,7 +334,7 @@ func (e *RemoteChatExecution) manage(ctx context.Context, request c.Request, own
 	if err != nil {
 		return nil, err
 	}
-	result.WorktreeSession = session
+	result.ChatView = session
 	next := session
 	for _, tab := range session.Tabs {
 		match := false
@@ -346,7 +345,7 @@ func (e *RemoteChatExecution) manage(ctx context.Context, request c.Request, own
 			match = tab.ParentThreadID == thread
 		}
 		if match {
-			if next, err = core.RemoveWorktreeTabFromSession(next, tab.TabIdentity().ID); err != nil {
+			if next, err = core.RemoveViewTab(next, tab.TabIdentity().ID); err != nil {
 				return nil, err
 			}
 		}
@@ -356,14 +355,14 @@ func (e *RemoteChatExecution) manage(ctx context.Context, request c.Request, own
 	}
 	e.local.storage.mu.Lock()
 	err = e.local.storage.transaction(func() error {
-		return e.local.storage.writeWorktreeSessionLocked(ctx, next, next.UpdatedAt)
+		return e.local.storage.writeChatViewLocked(ctx, next, next.UpdatedAt)
 	})
 	e.local.storage.mu.Unlock()
 	if err != nil {
 		return nil, err
 	}
 	sessions.commitPersistedLocked(next)
-	result.WorktreeSession = next
+	result.ChatView = next
 	return result, nil
 }
 
@@ -383,7 +382,7 @@ func (e *RemoteChatExecution) changeVersion(ctx context.Context, request c.Reque
 	if request.Method == "chat.version.select" {
 		target = input.VariantThreadID
 	}
-	plan := func(session *c.WorktreeSession, thread c.ChatThread) (*c.WorktreeSession, error) {
+	plan := func(session *c.ChatView, thread c.ChatThread) (*c.ChatView, error) {
 		return planVersionTab(session, fork, input.TabID, input.TargetGroupID, source, thread)
 	}
 	session, err := e.local.sessions.GetWorktree(owner.worktree)
@@ -393,7 +392,7 @@ func (e *RemoteChatExecution) changeVersion(ctx context.Context, request c.Reque
 	// The host has not created the result yet; a valid placeholder checks placement.
 	// A fork is a new Chat with its own view, so only its Tab identity is checked.
 	if fork {
-		if chatTabForThread(session, target) == nil && slices.ContainsFunc(session.Tabs, func(tab c.WorktreeTab) bool { return tab.TabIdentity().ID == input.TabID }) {
+		if chatTabForThread(session, target) == nil && core.HasViewTab(session, input.TabID) {
 			return nil, errors.New("The target Tab Group or Tab is unavailable")
 		}
 	} else if _, err := plan(session, c.ChatThread{ID: target, WorktreeID: owner.worktree, Title: c.DefaultChatTitle, CreatedAt: chatNow()}); err != nil {
@@ -431,7 +430,7 @@ func (e *RemoteChatExecution) changeVersion(ctx context.Context, request c.Reque
 			}
 			sessions.putViewLocked(view)
 		}
-		if result.WorktreeSession, err = sessions.activateLocked(view); err != nil {
+		if result.ChatView, err = sessions.activateLocked(view); err != nil {
 			return nil, err
 		}
 		return result, nil
@@ -443,7 +442,7 @@ func (e *RemoteChatExecution) changeVersion(ctx context.Context, request c.Reque
 	if next != nil {
 		e.local.storage.mu.Lock()
 		err = e.local.storage.transaction(func() error {
-			return e.local.storage.writeWorktreeSessionLocked(ctx, next, chatNow())
+			return e.local.storage.writeChatViewLocked(ctx, next, chatNow())
 		})
 		e.local.storage.mu.Unlock()
 		if err != nil {
@@ -452,21 +451,21 @@ func (e *RemoteChatExecution) changeVersion(ctx context.Context, request c.Reque
 		sessions.commitPersistedLocked(next)
 		current = next
 	}
-	result.WorktreeSession = current
+	result.ChatView = current
 	return result, nil
 }
 
 // planVersionTab returns the desktop session that shows target after a version
 // change, or nil when a retried operation already shows it. A fork opens a new
 // Tab in group; an edit or version switch rebinds the Tab showing source.
-func planVersionTab(session *c.WorktreeSession, fork bool, tab, group, source string, target c.ChatThread) (*c.WorktreeSession, error) {
+func planVersionTab(session *c.ChatView, fork bool, tab, group, source string, target c.ChatThread) (*c.ChatView, error) {
 	if shown := chatTabForThread(session, target.ID); shown != nil {
 		if fork || chatTabForThread(session, source) == nil && (tab == "" || shown.ID == tab) {
 			return nil, nil
 		}
 	}
 	if fork {
-		next, err := core.InsertWorktreeTab(session, newChatTab(tab, target), group)
+		next, err := core.InsertViewTab(session, newChatTab(tab, target), group)
 		if err == nil && next == session {
 			err = errors.New("The target Tab Group or Tab is unavailable")
 		}

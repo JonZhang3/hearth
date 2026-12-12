@@ -60,7 +60,7 @@ Current tables:
 - `chat_threads`;
 - `chat_messages`;
 - `chat_activities`;
-- `chat_events`;
+- `chat_revision`;
 - `provider_sessions`;
 - `provider_turns`.
 

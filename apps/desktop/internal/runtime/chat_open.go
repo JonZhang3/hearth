@@ -21,9 +21,13 @@ func (service *ChatService) OpenTab(input c.ChatTabOpenInput) (*c.ChatTabCreateR
 	if err != nil {
 		return nil, err
 	}
-	// A removed Worktree keeps its Chats readable but never runnable.
-	removed := worktree != nil && worktree.Availability == "removed"
-	if worktree == nil || worktree.Availability != "available" && !removed {
+	// A removed Worktree, or a local one whose checkout is gone, keeps its
+	// Chats readable but not runnable.
+	execution, err := worktreeTranscriptExecution(service.storage, worktree)
+	if err != nil {
+		return nil, err
+	}
+	if worktree == nil || worktree.Availability != "available" && execution == "" {
 		return nil, sshPromptError("WORKTREE_NOT_AVAILABLE", "The selected Worktree is unavailable.")
 	}
 	service.sessions.mu.Lock()
@@ -60,8 +64,8 @@ func (service *ChatService) OpenTab(input c.ChatTabOpenInput) (*c.ChatTabCreateR
 	if snapshot.Thread.WorktreeID != input.WorktreeID || snapshot.Thread.ArchivedAt != nil {
 		return nil, errors.New("Chat is no longer available in this Worktree")
 	}
-	if removed {
-		snapshot.Execution = c.ChatExecutionWorktreeRemoved
+	if execution != "" && snapshot.Thread.Status != "running" {
+		snapshot.Execution = execution
 	}
 	return service.openChatSnapshotLocked(input, snapshot)
 }
@@ -86,8 +90,8 @@ func (service *ChatService) openChatSnapshotLocked(input c.ChatTabOpenInput, sna
 		}
 		next := current
 		if chat := readyChatTabForThread(current, input.ThreadID); chat != nil {
-			if next, err = core.ActivateWorktreeTab(next, chat.ID); err == nil {
-				next, err = core.PinWorktreeTab(next, chat.ID)
+			if next, err = core.ActivateViewTab(next, chat.ID); err == nil {
+				next, err = core.PinViewTab(next, chat.ID)
 			}
 		}
 		if err != nil {
@@ -102,21 +106,21 @@ func (service *ChatService) openChatSnapshotLocked(input c.ChatTabOpenInput, sna
 		if err != nil {
 			return nil, err
 		}
-		return &c.ChatTabCreateResult{WorktreeSession: saved, Snapshot: snapshot}, nil
+		return &c.ChatTabCreateResult{ChatView: saved, Snapshot: snapshot}, nil
 	}
 	all, err := sessions.aggregateLocked(input.WorktreeID)
 	if err != nil {
 		return nil, err
 	}
-	if slices.ContainsFunc(all.Tabs, func(tab c.WorktreeTab) bool { return tab.TabIdentity().ID == input.TabID }) {
+	if core.HasViewTab(all, input.TabID) {
 		return nil, errors.New("Tab identity already exists")
 	}
-	tab := &c.ChatTab{WorktreeTabBase: c.WorktreeTabBase{ID: input.TabID, Kind: "chat", Title: snapshot.Thread.Title, Status: "ready", CreatedAt: chatNow()}, WorktreeID: input.WorktreeID, ThreadID: input.ThreadID}
-	landing, err := service.storage.LandingChat(input.WorktreeID)
+	tab := &c.ChatTab{ViewTabBase: c.ViewTabBase{ID: input.TabID, Kind: "chat", Title: snapshot.Thread.Title, Status: "ready", CreatedAt: chatNow()}, WorktreeID: input.WorktreeID, ThreadID: input.ThreadID}
+	landing, err := service.storage.DraftChat()
 	if err != nil {
 		return nil, err
 	}
-	var next *c.WorktreeSession
+	var next *c.ChatView
 	if active.IsBlankView() && landing == input.ThreadID {
 		next = active
 		// The browser profile belongs to this view even when its routing ID changes.
@@ -133,20 +137,40 @@ func (service *ChatService) openChatSnapshotLocked(input c.ChatTabOpenInput, sna
 	if err != nil {
 		return nil, err
 	}
-	return &c.ChatTabCreateResult{WorktreeSession: saved, Snapshot: snapshot}, nil
+	return &c.ChatTabCreateResult{ChatView: saved, Snapshot: snapshot}, nil
 }
 
 // insertChatTabFirst places a Chat's Tab first in its view's focused group.
-func insertChatTabFirst(view *c.WorktreeSession, tab *c.ChatTab) (*c.WorktreeSession, error) {
-	next, err := core.InsertWorktreeTab(view, tab, "")
+func insertChatTabFirst(view *c.ChatView, tab *c.ChatTab) (*c.ChatView, error) {
+	next, err := core.InsertViewTab(view, tab, "")
 	if err != nil {
 		return nil, err
 	}
 	for _, group := range next.TabGroups {
 		if group.ID == next.FocusedGroupID && len(group.TabIDs) > 1 {
 			order := append([]string{tab.ID}, slices.DeleteFunc(slices.Clone(group.TabIDs), func(id string) bool { return id == tab.ID })...)
-			return core.ReorderWorktreeGroupTabs(next, group.ID, order, "")
+			return core.ReorderViewGroupTabs(next, group.ID, order, "")
 		}
 	}
 	return next, nil
+}
+
+// worktreeTranscriptExecution names why a Worktree's Chats can only be read:
+// it was removed, or it is local and its checkout is gone. An SSH Worktree
+// that is unavailable while its host is offline is not read this way.
+func worktreeTranscriptExecution(storage *SQLiteStorage, worktree *c.Worktree) (c.ChatExecution, error) {
+	if worktree == nil {
+		return "", nil
+	}
+	switch worktree.Availability {
+	case "removed":
+		return c.ChatExecutionWorktreeRemoved, nil
+	case "unavailable":
+		binding, err := storage.ResolveWorktreeBinding(worktree.ID)
+		if err != nil || binding == nil || binding.Host.Kind != "local" {
+			return "", err
+		}
+		return c.ChatExecutionWorktreeMissing, nil
+	}
+	return "", nil
 }

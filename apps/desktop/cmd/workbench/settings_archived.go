@@ -455,12 +455,12 @@ func (d *desktop) restoreArchivedChat(item c.ArchivedChat) {
 		return
 	}
 	release := d.authorizeArchive(rows)
-	d.enqueueWorktreeOperation(item.Thread.WorktreeID, func(ctx context.Context) (*c.WorktreeSession, error) {
+	d.enqueueWorktreeOperation(item.Thread.WorktreeID, func(ctx context.Context) (*c.ChatView, error) {
 		result, err := d.client.ManageChat(ctx, c.ChatManageInput{Action: "restore", ThreadID: item.Thread.ID})
 		if err != nil {
 			return nil, err
 		}
-		return result.WorktreeSession, nil
+		return result.ChatView, nil
 	}, func(err error) {
 		release()
 		delete(s.pending, item.Thread.ID)

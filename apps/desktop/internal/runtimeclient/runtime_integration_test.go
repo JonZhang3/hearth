@@ -95,8 +95,8 @@ func TestRuntimeOwnsHostPolicyProtocol(t *testing.T) {
 	if err = client.Request(ctx, "provider.hostPower.update", map[string]any{"locked": "invalid"}, nil); err == nil {
 		t.Fatal("production host policy accepted an invalid constraint envelope")
 	}
-	var snapshot c.AgentNavigationSnapshot
-	if err = client.Request(ctx, "worktreeSession.agentSnapshot", struct{}{}, &snapshot); err != nil {
+	var snapshot c.ChatNavigationSnapshot
+	if err = client.Request(ctx, "chatNavigation.getSnapshot", struct{}{}, &snapshot); err != nil {
 		t.Fatal(err)
 	}
 	// The regular workbench account and quota clients must reach their
@@ -663,7 +663,7 @@ activated:
 	}
 	move.TargetGroupID = result.Session.FocusedGroupID
 	moved, err := client.MoveEmptyChat(ctx, move)
-	if err != nil || moved.Snapshot.Thread.WorktreeID != selected || moved.Snapshot.Thread.Draft != draftText || len(moved.SourceWorktreeSession.Tabs) != 0 {
+	if err != nil || moved.Snapshot.Thread.WorktreeID != selected || moved.Snapshot.Thread.Draft != draftText || len(moved.SourceView.Tabs) != 0 {
 		t.Fatal("moving the preview lost source or draft state", err)
 	}
 	input := c.WorktreeRemoveInput{WorktreeID: linked.Worktree.ID, DeleteWorktree: true, DeleteBranch: true}
@@ -689,7 +689,7 @@ activated:
 	if err := client.Request(ctx, "worktree.remove", input, &removed); err != nil || removed.DeletedBranch == nil || *removed.DeletedBranch != "review" {
 		t.Fatal("confirmed worktree and branch removal did not complete", err)
 	}
-	if _, err := client.UpdateWorktreeSession(ctx, linkedSelection.Session); err == nil {
+	if _, err := client.UpdateChatView(ctx, linkedSelection.Session); err == nil {
 		t.Fatal("a late desktop write recreated the removed Worktree session")
 	}
 	fallback, err := owner.AfterWorktreeRemoval(ctx, linked.Worktree.ID, *linkedSelection.Application)
@@ -753,22 +753,22 @@ func verifyNavigationRetainsResources(t *testing.T, ctx context.Context, client 
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	pty := c.TerminalRequest{WorktreeID: start, TabID: uuid.NewString(), PaneID: uuid.NewString(), StreamID: uuid.NewString()}
 	terminal := &c.TerminalTab{
-		WorktreeTabBase: c.WorktreeTabBase{ID: pty.TabID, Kind: "terminal", Title: "Worktree verification", Status: "ready", CreatedAt: now},
-		ActivePaneID:    pty.PaneID, Layout: c.TerminalLayoutNode{Kind: "leaf", PaneID: pty.PaneID},
+		ViewTabBase:  c.ViewTabBase{ID: pty.TabID, Kind: "terminal", Title: "Worktree verification", Status: "ready", CreatedAt: now},
+		ActivePaneID: pty.PaneID, Layout: c.TerminalLayoutNode{Kind: "leaf", PaneID: pty.PaneID},
 		Panes: []c.TerminalPaneConfig{{ID: pty.PaneID, Target: c.TerminalExecutionTarget{Kind: "local"}, Cwd: c.TerminalCwd{Kind: "worktree"}, CreatedAt: now}},
 	}
 	browser := &c.BrowserTab{
-		WorktreeTabBase: c.WorktreeTabBase{ID: uuid.NewString(), Kind: "browser", Title: "Browser", Status: "ready", CreatedAt: now},
-		WorktreeID:      start, URL: "https://example.test/worktree-a", ProfileID: "default", Viewport: c.BrowserViewport{Mode: "fill"}, ColorScheme: "system", Zoom: 1,
+		ViewTabBase: c.ViewTabBase{ID: uuid.NewString(), Kind: "browser", Title: "Browser", Status: "ready", CreatedAt: now},
+		WorktreeID:  start, URL: "https://example.test/worktree-a", ProfileID: "default", Viewport: c.BrowserViewport{Mode: "fill"}, ColorScheme: "system", Zoom: 1,
 	}
-	next, err := core.InsertWorktreeSidebarTab(first.Session, terminal)
+	next, err := core.InsertViewSidebarTab(first.Session, terminal)
 	if err == nil {
-		next, err = core.InsertWorktreeSidebarTab(next, browser)
+		next, err = core.InsertViewSidebarTab(next, browser)
 	}
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = client.UpdateWorktreeSession(ctx, next); err != nil {
+	if _, err = client.UpdateChatView(ctx, next); err != nil {
 		t.Fatal(err)
 	}
 	chat, err := client.CreateChatTab(ctx, c.ChatTabCreateInput{WorktreeID: start, TabID: uuid.NewString(), TargetGroupID: next.FocusedGroupID, OpenMode: "pinned"})

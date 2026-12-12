@@ -23,6 +23,9 @@ type chatTimelineEntry struct {
 	message    *c.ChatMessage
 	activity   *c.ChatActivity
 	sendFailed bool
+	// outputSource is the stored row holding an omitted tool output, when
+	// a later duplicate took over an earlier row's identity.
+	outputSource string
 }
 
 func (e chatTimelineEntry) key() string {

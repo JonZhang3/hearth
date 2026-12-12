@@ -1,0 +1,164 @@
+package runtime
+
+import (
+	"context"
+	"encoding/json"
+	"time"
+
+	c "github.com/JonZhang3/hearth/internal/contracts"
+	"github.com/google/uuid"
+)
+
+func (h *RemoteHosts) requestAgentRefresh(host string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if a := h.attachments[host]; a != nil {
+		select {
+		case a.refresh <- struct{}{}:
+		default:
+		}
+	}
+}
+
+func (h *RemoteHosts) forgetWorktreeAgents(ids []string) {
+	h.agentMu.Lock()
+	defer h.agentMu.Unlock()
+	for _, id := range ids {
+		for _, rows := range h.remoteRows {
+			for key, w := range rows {
+				if w.WorktreeID == id {
+					delete(rows, key)
+				}
+			}
+		}
+		if h.navigation != nil {
+			h.navigation.ForgetWorktree(id)
+		}
+	}
+}
+
+func (h *RemoteHosts) currentAttachment(host string, a *hostAttachment) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return !h.closed && h.attachments[host] == a
+}
+
+func (h *RemoteHosts) receiveAgentEvent(host string, a *hostAttachment, e c.RuntimeEventEnvelope) error {
+	h.agentMu.Lock()
+	defer h.agentMu.Unlock()
+	if !h.currentAttachment(host, a) || e.Sequence <= a.snapshotSequence {
+		return nil
+	}
+	if a.reading {
+		a.duringRead = append(a.duringRead, e)
+	}
+	return h.projectAgentEvent(host, e.Event.ChatNavigation)
+}
+
+// A snapshot can arrive after newer events on the same channel. Fold those
+// changes into the active set before replacing this host's projection.
+func (h *RemoteHosts) refreshChatNavigation(ctx context.Context, host string, a *hostAttachment, client *RemoteRPCClient) error {
+	h.agentMu.Lock()
+	a.reading = true
+	h.agentMu.Unlock()
+	value, err := client.Request(ctx, "chatNavigation.getSnapshot", json.RawMessage(`{}`), RemoteRPCOptions{})
+	h.agentMu.Lock()
+	defer h.agentMu.Unlock()
+	newer := a.duringRead
+	a.reading = false
+	a.duringRead = nil
+	if err != nil || !h.currentAttachment(host, a) {
+		return err
+	}
+	snapshot := value.(*c.ChatNavigationSnapshot)
+	if snapshot.RuntimeInstanceID != client.Hello().Incarnation {
+		return sshPromptError("REMOTE_PROTOCOL_ERROR", "The Agent snapshot belongs to another Relay.")
+	}
+	items := map[string]c.ChatSummary{}
+	for _, item := range snapshot.Items {
+		items[item.Key()] = item
+	}
+	for _, event := range newer {
+		if event.Sequence <= snapshot.Sequence {
+			continue
+		}
+		applyHostAgentChanges(items, event.Event.ChatNavigation.Changes)
+	}
+	changes := []c.ChatNavigationChange{}
+	active := true
+	for key, w := range h.remoteRows[host] {
+		if _, ok := items[key]; !ok {
+			changes = append(changes, c.ChatNavigationChange{Operation: "remove", Key: key, WorktreeID: w.WorktreeID})
+		}
+	}
+	for _, item := range items {
+		changes = append(changes, c.ChatNavigationChange{Operation: "upsert", Summary: &item, Active: &active})
+	}
+	if err := h.projectAgentEvent(host, &c.ChatNavigationEvent{Type: "chat.navigation.changed", EventID: uuid.NewString(), CreatedAt: chatNow(), Changes: changes}); err != nil {
+		return err
+	}
+	a.snapshotSequence = snapshot.Sequence
+	return nil
+}
+
+func (h *RemoteHosts) watchChatNavigation(host string, a *hostAttachment, client *RemoteRPCClient) {
+	defer h.workers.Done()
+	ctx, cancel := context.WithCancel(h.ctx)
+	defer cancel()
+	detach := client.OnClose(cancel)
+	defer detach()
+	for !client.IsClosed() && ctx.Err() == nil {
+		if err := h.refreshChatNavigation(ctx, host, a, client); err != nil {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(5 * time.Second):
+			case <-a.refresh:
+			}
+			continue
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-a.refresh:
+		}
+	}
+}
+
+func applyHostAgentChanges(items map[string]c.ChatSummary, changes []c.ChatNavigationChange) {
+	for _, change := range changes {
+		switch change.Operation {
+		case "upsert":
+			if *change.Active {
+				items[change.Summary.Key()] = *change.Summary
+			} else {
+				delete(items, change.Summary.Key())
+			}
+		case "remove":
+			if items[change.Key].WorktreeID == change.WorktreeID {
+				delete(items, change.Key)
+			}
+		case "invalidate":
+			for key, item := range items {
+				if item.WorktreeID == change.WorktreeID {
+					delete(items, key)
+				}
+			}
+		}
+	}
+}
+
+// A dropped channel cannot attest that a previously observed execution is still live.
+func (h *RemoteHosts) unconfirmHostAgents(host string) {
+	active, live := true, false
+	changes := []c.ChatNavigationChange{}
+	for _, item := range h.remoteRows[host] {
+		if item.ExecutionLive != nil && *item.ExecutionLive {
+			item.ExecutionLive = &live
+			changes = append(changes, c.ChatNavigationChange{Operation: "upsert", Active: &active, Summary: &item})
+		}
+	}
+	if len(changes) > 0 {
+		_ = h.projectAgentEvent(host, &c.ChatNavigationEvent{Type: "chat.navigation.changed", EventID: uuid.NewString(), CreatedAt: chatNow(), Changes: changes})
+	}
+}

@@ -1,9 +1,6 @@
 package app
 
 import (
-	"encoding/json"
-	"os"
-	"path/filepath"
 	"slices"
 
 	"github.com/JonZhang3/hearth/apps/desktop/internal/design"
@@ -11,9 +8,11 @@ import (
 	c "github.com/JonZhang3/hearth/internal/contracts"
 )
 
-// Preferences owns Renderer preferences independently of Runtime/session data.
-// System-derived appearance and locale are resolved at render time, never saved
-// as an explicit user choice.
+// Preferences owns Desktop preferences independently of Runtime/session data.
+// The settings a user edits live in config.toml and keybindings.json; what the
+// Desktop remembers for the user lives in desktop-state.json. System-derived
+// appearance and locale are resolved at render time, never saved as an explicit
+// user choice.
 type Preferences struct {
 	LastChatProvider string                             `json:"lastChatProvider,omitempty"`
 	ChatSelections   map[string]ChatSelectionPreference `json:"chatSelections,omitempty"`
@@ -33,6 +32,7 @@ type Preferences struct {
 	DefaultExternalApplicationID *string                            `json:"defaultExternalApplicationId"`
 	SidebarCollapsedProjects     map[string]bool                    `json:"sidebarCollapsedProjects,omitempty"`
 	Notifications                NotificationPreferences            `json:"notifications"`
+	Power                        c.PowerPreferences                 `json:"-"`
 	// Shortcuts keeps overrides per platform so a synced file never applies
 	// macOS bindings on Windows or Linux.
 	Shortcuts map[shortcuts.Platform]map[string][]shortcuts.StoredBinding `json:"shortcuts,omitempty"`
@@ -70,38 +70,11 @@ type DiffSelection struct {
 	Start, End int
 }
 
-type PreferenceStore struct {
-	Current Preferences
-	path    string
-	report  func(error)
-}
-
-// OpenPreferences recovers usable fields without making storage a UI prerequisite.
-func OpenPreferences(path string, report func(error)) *PreferenceStore {
-	if !filepath.IsAbs(path) {
-		panic("absolute preference path required")
-	}
-	value := Preferences{Theme: "system", Language: "system", Appearance: design.DefaultAppearance(), Typography: design.DefaultTypography(), PointerCursor: true, AutoSaveMode: "off", AutoSaveDelay: 1000, Notifications: DefaultNotificationPreferences()}
-	if raw, err := os.ReadFile(path); err == nil {
-		// Read each property independently: one damaged field cannot erase another
-		// explicit setting, including theme overrides and ordered fallback fonts.
-		var fields map[string]json.RawMessage
-		if json.Unmarshal(raw, &fields) == nil {
-			for key, target := range map[string]any{"lastChatProvider": &value.LastChatProvider, "chatSelections": &value.ChatSelections, "providerModels": &value.ProviderModels, "theme": &value.Theme, "language": &value.Language, "browserCookiePolicy": &value.BrowserCookiePolicy, "typography": &value.Typography, "pointerCursor": &value.PointerCursor, "defaultDiffLayout": &value.DefaultDiffLayout, "sourceCommitDrafts": &value.SourceCommitDrafts, "sourceDiffTabs": &value.SourceDiffTabs, "autoSaveMode": &value.AutoSaveMode, "autoSaveDelayMs": &value.AutoSaveDelay, "defaultExternalApplicationId": &value.DefaultExternalApplicationID, "sidebarCollapsedProjects": &value.SidebarCollapsedProjects, "shortcuts": &value.Shortcuts} {
-				_ = json.Unmarshal(fields[key], target)
-			}
-			value.Appearance = design.ReadAppearance(fields["appearance"])
-			// Restore each notification setting independently of malformed siblings.
-			var notifications map[string]json.RawMessage
-			if json.Unmarshal(fields["notifications"], &notifications) == nil {
-				for key, target := range map[string]any{"timing": &value.Notifications.Timing, "permissionEnabled": &value.Notifications.PermissionEnabled, "questionEnabled": &value.Notifications.QuestionEnabled, "sound": &value.Notifications.Sound, "soundVolume": &value.Notifications.SoundVolume} {
-					_ = json.Unmarshal(notifications[key], target)
-				}
-			}
-		}
-	}
-	normalizePreferences(&value)
-	return &PreferenceStore{Current: value, path: path, report: report}
+// defaultPreferences are the values a fresh installation shows.
+func defaultPreferences() Preferences {
+	p := Preferences{Theme: "system", Language: "system", Appearance: design.DefaultAppearance(), Typography: design.DefaultTypography(), PointerCursor: true, AutoSaveMode: "off", AutoSaveDelay: 1000, Notifications: DefaultNotificationPreferences()}
+	normalizePreferences(&p)
+	return p
 }
 
 func normalizePreferences(p *Preferences) {
@@ -137,47 +110,6 @@ func normalizePreferences(p *Preferences) {
 	}
 	if p.DefaultExternalApplicationID != nil && !c.IsExternalApplicationID(*p.DefaultExternalApplicationID) {
 		p.DefaultExternalApplicationID = nil
-	}
-}
-
-// Update publishes the selected preference even if persistence is unavailable,
-// while reporting the failure. Atomic replacement never leaves half a document.
-func (s *PreferenceStore) Update(edit func(*Preferences)) {
-	s.UpdateChecked(edit, nil)
-}
-
-// UpdateChecked is Update for settings whose page reports a failed save, as
-// the original keymap does. The edit stays published for this session.
-func (s *PreferenceStore) UpdateChecked(edit func(*Preferences), failed func(error)) {
-	edit(&s.Current)
-	normalizePreferences(&s.Current)
-	err := func() error {
-		raw, err := json.Marshal(s.Current)
-		if err != nil {
-			return err
-		}
-		if err = os.MkdirAll(filepath.Dir(s.path), 0700); err != nil {
-			return err
-		}
-		file, err := os.CreateTemp(filepath.Dir(s.path), ".preferences-*")
-		if err != nil {
-			return err
-		}
-		defer func() { _ = os.Remove(file.Name()) }()
-		if _, err = file.Write(raw); err != nil {
-			_ = file.Close()
-			return err
-		}
-		if err = file.Close(); err != nil {
-			return err
-		}
-		return os.Rename(file.Name(), s.path)
-	}()
-	if err != nil && s.report != nil {
-		s.report(err)
-	}
-	if err != nil && failed != nil {
-		failed(err)
 	}
 }
 

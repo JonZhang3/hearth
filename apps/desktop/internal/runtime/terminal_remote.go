@@ -47,7 +47,7 @@ func (s *TerminalService) HandleHost(ctx context.Context, req c.Request, relay f
 			return nil, errors.New("invalid SSH shell configuration")
 		}
 		key.pane = pane.ID
-		if req.Method == "terminal.attach" && s.retired.Contains(key.worktree, key.tab) {
+		if req.Method == "terminal.attach" && s.retired.Contains(key.tab) {
 			return nil, sshPromptError("TERMINAL_RETIRED", "The Terminal was closed.")
 		}
 		client, err = relay(ctx, in.ConnectionProfileID)
@@ -86,8 +86,8 @@ func (s *TerminalService) HandleHost(ctx context.Context, req c.Request, relay f
 	case "terminal.close":
 		if len(value.(*c.TerminalCloseResult).Processes) == 0 {
 			s.remoteStreams.Delete(key)
-			s.retired.Record(in.WorktreeID, in.TabID)
-			if err := s.retired.PersistWorktree(s.sessions, in.WorktreeID); err != nil {
+			s.retired.Record(in.TabID)
+			if err := s.retired.Persist(s.sessions, in.TabID); err != nil {
 				return nil, err
 			}
 		}

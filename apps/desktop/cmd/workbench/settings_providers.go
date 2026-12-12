@@ -148,10 +148,14 @@ func (d *desktop) providerSettingsPage(ctx *n.Context, width float32) {
 			d.refreshProviderSettings("")
 		}
 	})
+	d.settingsFileProblems(ctx, "providers")
 	for _, err := range []error{s.err, s.refreshError, d.sidebarProviders.err} {
 		if err != nil {
 			t.FieldError(ctx, tr.UserError(err, "userErrors.settings"))
 		}
+	}
+	if s.settings != nil && s.settings.ConfigError != "" {
+		t.FieldError(ctx, s.settings.ConfigError)
 	}
 	if s.settings == nil && s.err != nil {
 		if d.settingButton(ctx, u.ButtonOptions{Label: tr.CommonRefresh(), Variant: u.ButtonGhost, Disabled: s.loading}).Clicked() {
@@ -252,7 +256,11 @@ func (d *desktop) providerDefaultModel(ctx *n.Context, title bool) {
 		return
 	}
 	key, label, current := "defaultChatModel", tr.SettingsProvidersDefaultChatModel(), s.settings.DefaultChatModel
-	var fallback *modelPickerDefault
+	// Without a choice the default Chat model is the first available one.
+	fallback := &modelPickerDefault{
+		Label: tr.SettingsModelsAutomatic(), OtherLabel: tr.SettingsProvidersChooseOtherTitleModel(),
+		Unavailable: tr.SettingsProvidersTitleModelUnavailable, Select: func() { d.saveProviderSetting(key, nil) },
+	}
 	if title {
 		key, label, current = "chatTitleModel", tr.SettingsProvidersChatTitleModel(), s.settings.ChatTitleModel
 		fallback = &modelPickerDefault{

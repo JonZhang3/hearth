@@ -82,7 +82,7 @@ func (s *SQLiteStorage) syncWorktreesLocked(projectID string, worktrees []c.Work
 			}
 		}
 	}()
-	if _, err = s.conn.ExecContext(ctx, `UPDATE worktrees SET availability='unavailable' WHERE binding_id=? AND availability!='removed'`, binding.ID); err != nil {
+	if _, err = s.conn.ExecContext(ctx, `UPDATE worktrees SET availability='unavailable' WHERE binding_id=? AND availability NOT IN ('removed','detached')`, binding.ID); err != nil {
 		return err
 	}
 	for _, value := range values {
@@ -95,7 +95,7 @@ func (s *SQLiteStorage) syncWorktreesLocked(projectID string, worktrees []c.Work
 		if value.DisplayName != nil {
 			display = *value.DisplayName
 		}
-		_, err = s.conn.ExecContext(ctx, `INSERT INTO worktrees(id,project_id,binding_id,path,branch,head,is_main_worktree,availability,display_name) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(binding_id,path) WHERE availability!='removed' DO UPDATE SET branch=excluded.branch,head=excluded.head,is_main_worktree=excluded.is_main_worktree,availability=excluded.availability`, value.ID, value.ProjectID, binding.ID, value.Path, value.Branch, value.Head, value.IsMainWorktree, value.Availability, display)
+		_, err = s.conn.ExecContext(ctx, `INSERT INTO worktrees(id,project_id,binding_id,path,branch,head,is_main_worktree,availability,display_name) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(binding_id,path) WHERE availability!='removed' DO UPDATE SET branch=excluded.branch,head=excluded.head,is_main_worktree=excluded.is_main_worktree,availability=CASE worktrees.availability WHEN 'detached' THEN 'detached' ELSE excluded.availability END`, value.ID, value.ProjectID, binding.ID, value.Path, value.Branch, value.Head, value.IsMainWorktree, value.Availability, display)
 		if err != nil {
 			return err
 		}

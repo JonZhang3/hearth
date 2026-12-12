@@ -37,9 +37,9 @@ type RemoteHosts struct {
 	events      *RuntimeEventBus
 	attachments map[string]*hostAttachment
 	bindings    *RemoteProjectBindings
-	navigation  *AgentNavigation
+	navigation  *ChatNavigation
 	agentMu     sync.Mutex
-	remoteRows  map[string]map[string]c.WorktreeAgentSummary
+	remoteRows  map[string]map[string]c.ChatSummary
 	chats       *RemoteChatExecution
 }
 
@@ -51,13 +51,13 @@ func (h *RemoteHosts) AttachChatExecution(execution *RemoteChatExecution) {
 	h.mu.Unlock()
 }
 
-func (h *RemoteHosts) AttachAgentNavigation(navigation *AgentNavigation) {
+func (h *RemoteHosts) AttachChatNavigation(navigation *ChatNavigation) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.navigation = navigation
 }
 
-func (h *RemoteHosts) projectAgentEvent(host string, event *c.AgentNavigationEvent) error {
+func (h *RemoteHosts) projectAgentEvent(host string, event *c.ChatNavigationEvent) error {
 	h.mu.Lock()
 	navigation := h.navigation
 	attachment := h.attachments[host]
@@ -104,10 +104,10 @@ func (h *RemoteHosts) projectAgentEvent(host string, event *c.AgentNavigationEve
 		return err
 	}
 	if h.remoteRows == nil {
-		h.remoteRows = make(map[string]map[string]c.WorktreeAgentSummary)
+		h.remoteRows = make(map[string]map[string]c.ChatSummary)
 	}
 	if h.remoteRows[host] == nil {
-		h.remoteRows[host] = make(map[string]c.WorktreeAgentSummary)
+		h.remoteRows[host] = make(map[string]c.ChatSummary)
 	}
 	applyHostAgentChanges(h.remoteRows[host], filtered.Changes)
 	return nil
@@ -221,7 +221,7 @@ func (h *RemoteHosts) attach(id string, attachment *hostAttachment, expected SSH
 				value.Host = &c.ExecutionHost{Kind: "ssh", ConnectionProfileID: &id}
 				event.CloneProgress = &value
 			}
-			if event.AgentNavigation != nil {
+			if event.ChatNavigation != nil {
 				if err := h.receiveAgentEvent(id, attachment, envelope); err != nil {
 					return err
 				}
@@ -276,9 +276,9 @@ func (h *RemoteHosts) attach(id string, attachment *hostAttachment, expected SSH
 	}
 	attachment.client = client
 	attachment.err = err
-	if err == nil && !h.closed && slices.Contains(client.Hello().Capabilities, "agent-navigation") {
+	if err == nil && !h.closed && slices.Contains(client.Hello().Capabilities, "chat-navigation") {
 		h.workers.Add(1)
-		go h.watchAgentNavigation(id, attachment, client)
+		go h.watchChatNavigation(id, attachment, client)
 	}
 	close(attachment.done)
 	h.mu.Unlock()

@@ -13,6 +13,7 @@ import (
 	u "github.com/JonZhang3/hearth/apps/desktop/internal/ui"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/JonZhang3/hearth/internal/core"
+	"github.com/egoist/mygo"
 	n "github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 )
@@ -278,14 +279,14 @@ func (d *desktop) runWindowShortcut(ctx *n.Context, id shortcuts.CommandID, inde
 	if d.settings.open || d.palette || d.quickOpen.open || d.theme.ModalPresent() {
 		return
 	}
-	session := d.presentedWorktreeSession()
+	session := d.presentedChatView()
 	switch id {
 	case shortcuts.ToggleSidebar:
 		d.quickOpen.toggleSidebar = true
 	case shortcuts.ToggleSidebars:
 		d.quickOpen.toggleSidebar = true
 		if session != nil {
-			d.setWorktreeSidebarVisibility(session.WorktreeID, !session.Sidebar.Visible)
+			d.setViewSidebarVisibility(session.WorktreeID, !session.Sidebar.Visible)
 		}
 	case shortcuts.TabNew:
 		// Opens the presented Project's menu for starting a conversation.
@@ -303,11 +304,11 @@ func (d *desktop) runWindowShortcut(ctx *n.Context, id shortcuts.CommandID, inde
 	case shortcuts.TabPin:
 		if session != nil && session.ActiveTabID != nil && !d.worktreeBusy(session.WorktreeID) {
 			id := *session.ActiveTabID
-			d.changeWorktreeSession(session.WorktreeID, func(current *c.WorktreeSession) (*c.WorktreeSession, error) {
-				if !worktreeHasTab(current, id) {
+			d.changeChatView(session.WorktreeID, func(current *c.ChatView) (*c.ChatView, error) {
+				if !viewHasTab(current, id) {
 					return current, nil
 				}
-				return core.PinWorktreeTab(current, id)
+				return core.PinViewTab(current, id)
 			})
 		}
 	case shortcuts.ProjectOpen:
@@ -324,7 +325,7 @@ func (d *desktop) runWindowShortcut(ctx *n.Context, id shortcuts.CommandID, inde
 		d.beginTabSwitch(ctx, direction)
 	case shortcuts.ToggleRightSidebar, shortcuts.ToggleRightSidebarAlt:
 		if session != nil {
-			d.setWorktreeSidebarVisibility(session.WorktreeID, !session.Sidebar.Visible)
+			d.setViewSidebarVisibility(session.WorktreeID, !session.Sidebar.Visible)
 		}
 	case shortcuts.ViewFiles, shortcuts.ViewSourceControl:
 		if session != nil {
@@ -335,8 +336,8 @@ func (d *desktop) runWindowShortcut(ctx *n.Context, id shortcuts.CommandID, inde
 					return
 				}
 			}
-			d.openWorktreeTool(session.WorktreeID, tool)
-			d.setWorktreeSidebarVisibility(session.WorktreeID, true)
+			d.openViewTool(session.WorktreeID, tool)
+			d.setViewSidebarVisibility(session.WorktreeID, true)
 		}
 	}
 }
@@ -348,7 +349,7 @@ func (d *desktop) cycleSidebarChat(id shortcuts.CommandID, index int) {
 	if len(rows) == 0 {
 		return
 	}
-	selection := sidebarSelection(d.presentedWorktreeSession())
+	selection := sidebarSelection(d.presentedChatView())
 	current := slices.IndexFunc(rows, selection.matches)
 	target := index
 	if id != shortcuts.ChatIndex {
@@ -363,7 +364,7 @@ func (d *desktop) cycleSidebarChat(id shortcuts.CommandID, index int) {
 	}
 }
 
-func (d *desktop) cycleTab(session *c.WorktreeSession, id shortcuts.CommandID, index int) {
+func (d *desktop) cycleTab(session *c.ChatView, id shortcuts.CommandID, index int) {
 	if session == nil || session.ActiveTabID == nil {
 		return
 	}
@@ -401,28 +402,40 @@ func (d *desktop) updateShortcutMenus() {
 }
 
 // writeShortcutOverrides persists one platform's keymap. It refuses a keymap
-// the storage boundary would alter, so the page never shows an unsaved state.
+// the storage boundary would alter. The keymap applies at once and is written
+// off the UI thread; a failed write restores the previous keymap, unless the
+// keymap changed again meanwhile, so the page never keeps an unsaved state.
 func (d *desktop) writeShortcutOverrides(next shortcuts.Overrides) bool {
 	p := shortcuts.Current()
 	if len(shortcuts.Sanitize(next, p)) != len(next) {
 		d.toasts.Show(u.ToastError, d.tr.ShortcutsFailed(), u.ToastOptions{})
 		return false
 	}
-	failed := false
 	previous := d.preferences.Current.Shortcuts[p]
-	d.preferences.UpdateChecked(func(prefs *app.Preferences) {
+	stored := shortcuts.Store(next)
+	d.preferences.Update(func(prefs *app.Preferences) {
 		if prefs.Shortcuts == nil {
 			prefs.Shortcuts = map[shortcuts.Platform]map[string][]shortcuts.StoredBinding{}
 		}
-		prefs.Shortcuts[p] = shortcuts.Store(next)
-	}, func(error) { failed = true })
-	if failed {
-		// A failed write never pretends to have saved the keymap.
-		d.preferences.Current.Shortcuts[p] = previous
-		d.toasts.Show(u.ToastError, d.tr.ShortcutsFailed(), u.ToastOptions{})
-	}
+		prefs.Shortcuts[p] = stored
+	})
 	d.syncShortcutPreferences()
-	return !failed
+	go func() {
+		if err := d.preferences.Flush(); err == nil {
+			return
+		}
+		mygo.RunOnMain(func() {
+			if maps.EqualFunc(d.preferences.Current.Shortcuts[p], stored, storedChordEqual) {
+				d.preferences.Update(func(prefs *app.Preferences) { prefs.Shortcuts[p] = previous })
+				d.syncShortcutPreferences()
+			}
+			d.toasts.Show(u.ToastError, d.tr.ShortcutsFailed(), u.ToastOptions{})
+			if d.window != nil {
+				d.window.Invalidate()
+			}
+		})
+	}()
+	return true
 }
 
 func (d *desktop) shortcutConflictText(ids []shortcuts.CommandID) string {
@@ -447,6 +460,7 @@ func (d *desktop) settingsShortcutsPage(ctx *n.Context, width float32) {
 				d.writeShortcutOverrides(shortcuts.Overrides{})
 			}
 		})
+		d.settingsFileProblems(ctx, "shortcuts")
 		label := tr.ShortcutsSearch()
 		t.InputGroup(ctx, u.InputGroupOptions{Label: label}, func(g *u.InputGroupContent) {
 			g.Addon(u.InlineStart, func() { n.Icon(ctx, icons.Get("Search01Icon", false)).Size(16, 16).AccessHidden(true) }).PaddingStart(12)
@@ -624,7 +638,7 @@ func (d *desktop) closeActiveTab() {
 	if d.settings.open || d.theme.ModalPresent() {
 		return
 	}
-	session := d.presentedWorktreeSession()
+	session := d.presentedChatView()
 	if session == nil || !hasClosableTarget(session, d.rightSidebar.focusedTool) {
 		d.hideMainWindow()
 		return
@@ -634,11 +648,11 @@ func (d *desktop) closeActiveTab() {
 			// The tool shown in its place takes over, so repeated Close Tab
 			// keeps closing the Sidebar as it does for Sidebar Tabs.
 			d.rightSidebar.focusedTool = focusedSidebarTool{}
-			if next, err := core.CloseWorktreeSidebarTool(session, tool); err == nil && next.Sidebar.ActiveTabID == nil && next.Sidebar.ActiveTool != nil {
+			if next, err := core.CloseViewSidebarTool(session, tool); err == nil && next.Sidebar.ActiveTabID == nil && next.Sidebar.ActiveTool != nil {
 				d.rightSidebar.focusedTool = focusedSidebarTool{view: session.ViewID, tool: *next.Sidebar.ActiveTool, activeTab: optionalID(session.ActiveTabID)}
 			}
-			d.changeWorktreeSession(session.WorktreeID, func(current *c.WorktreeSession) (*c.WorktreeSession, error) {
-				return core.CloseWorktreeSidebarTool(current, tool)
+			d.changeChatView(session.WorktreeID, func(current *c.ChatView) (*c.ChatView, error) {
+				return core.CloseViewSidebarTool(current, tool)
 			})
 		}
 		return
@@ -651,14 +665,14 @@ func (d *desktop) closeActiveTab() {
 // hasClosableTarget reports whether tab.close has a Tab or tool to close. A
 // Chat, or an agent Terminal in its own view, is what its view presents and
 // never closes there.
-func hasClosableTarget(session *c.WorktreeSession, focused focusedSidebarTool) bool {
+func hasClosableTarget(session *c.ChatView, focused focusedSidebarTool) bool {
 	if activeSidebarTool(session, focused) != "" {
 		return true
 	}
 	if session.ActiveTabID == nil {
 		return false
 	}
-	if owner := worktreeOwningChatTab(session); owner != "" && *session.ActiveTabID == owner {
+	if owner := viewOwningChatTab(session); owner != "" && *session.ActiveTabID == owner {
 		return false
 	}
 	for _, tab := range session.Tabs {

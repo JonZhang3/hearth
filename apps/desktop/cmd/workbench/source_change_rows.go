@@ -215,7 +215,7 @@ func (d *desktop) sourceChangeProjection(s *sourceWorktree) ([]sourceChangeRow, 
 	return rows, tree
 }
 
-func projectSourceChangeRows(p c.WorktreeSourceControlState, changes []c.SourceControlChange, allDirectories bool) []sourceChangeRow {
+func projectSourceChangeRows(p c.ViewSourceControlState, changes []c.SourceControlChange, allDirectories bool) []sourceChangeRow {
 	var rows []sourceChangeRow
 	closed := make(map[string]bool, len(p.CollapsedBranchPaths))
 	for _, key := range p.CollapsedBranchPaths {
@@ -251,7 +251,7 @@ func projectSourceChangeRows(p c.WorktreeSourceControlState, changes []c.SourceC
 
 // Keep a visible file visible when Git moves it, and keep expanded parents
 // expanded when a change causes a directory chain to be compacted.
-func reconcileSourceChangeDisclosure(p *c.WorktreeSourceControlState, previous []sourceChangeRow, entries []c.SourceControlChange) bool {
+func reconcileSourceChangeDisclosure(p *c.ViewSourceControlState, previous []sourceChangeRow, entries []c.SourceControlChange) bool {
 	keys := make(map[string]bool, len(entries))
 	for _, entry := range entries {
 		keys[sourceChangeKey(entry)] = true
@@ -300,9 +300,9 @@ func reconcileSourceChangeDisclosure(p *c.WorktreeSourceControlState, previous [
 	return changed
 }
 
-func (d *desktop) saveSourceChangeDisclosure(s *sourceWorktree, prefs c.WorktreeSourceControlState) {
+func (d *desktop) saveSourceChangeDisclosure(s *sourceWorktree, prefs c.ViewSourceControlState) {
 	s.changeDisclosure = &prefs
-	d.reconcileWorktreeSession(s.id, func(current *c.WorktreeSession) *c.WorktreeSession {
+	d.reconcileChatView(s.id, func(current *c.ChatView) *c.ChatView {
 		if current == nil {
 			return nil
 		}

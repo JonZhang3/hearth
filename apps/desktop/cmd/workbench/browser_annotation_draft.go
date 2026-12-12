@@ -69,13 +69,13 @@ func (d *desktop) saveAnnotationDrawing(ctx context.Context, s *browserAnnotatio
 }
 
 func (d *desktop) editDraftAnnotation(view *chatView, item c.ChatFileContext) {
-	session := d.presentedWorktreeSession()
+	session := d.presentedChatView()
 	a := item.BrowserAnnotation
 	if session == nil || view.snapshot == nil || a == nil {
 		return
 	}
 	tab := a.SourceTabID
-	sourceAvailable := worktreeHasTab(session, tab)
+	sourceAvailable := viewHasTab(session, tab)
 	if sourceAvailable && a.ImageID == "" {
 		if page := d.browser.pages[browserKey{view.worktreeID, tab}]; page != nil {
 			sourceAvailable = annotationPageURL(page.tab.URL) == a.PageURL
@@ -101,7 +101,7 @@ func (d *desktop) editDraftAnnotation(view *chatView, item c.ChatFileContext) {
 
 func (d *desktop) openPendingAnnotation(p *browserPage) {
 	req := d.browser.edit
-	v := d.presentedWorktreeSession()
+	v := d.presentedChatView()
 	if req == nil || v == nil {
 		return
 	}

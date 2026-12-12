@@ -1,10 +1,7 @@
 package app
 
 import (
-	"encoding/json"
 	"errors"
-	"os"
-	"path/filepath"
 	"sync"
 	"time"
 
@@ -48,43 +45,6 @@ type PowerService struct {
 	syncFailed, disposed bool
 	retryAt              time.Time
 	retry                func()
-}
-
-func ReadPowerPreferences(path string) c.PowerPreferences {
-	raw, err := os.ReadFile(path)
-	if err == nil {
-		if preferences, err := c.ParsePowerPreferences(raw); err == nil {
-			return *preferences
-		}
-	}
-	return c.PowerPreferences{}
-}
-
-// WritePowerPreferences atomically commits both flags before OS policy changes.
-func WritePowerPreferences(path string, value c.PowerPreferences) error {
-	if !filepath.IsAbs(path) {
-		return errors.New("absolute power preference path required")
-	}
-	raw, err := json.Marshal(value)
-	if err != nil {
-		return err
-	}
-	if err = os.MkdirAll(filepath.Dir(path), 0700); err != nil {
-		return err
-	}
-	file, err := os.CreateTemp(filepath.Dir(path), ".power-preferences-*")
-	if err != nil {
-		return err
-	}
-	defer func() { _ = os.Remove(file.Name()) }()
-	if _, err = file.Write(raw); err != nil {
-		_ = file.Close()
-		return err
-	}
-	if err = file.Close(); err != nil {
-		return err
-	}
-	return os.Rename(file.Name(), path)
 }
 
 func NewPowerService(preferences c.PowerPreferences, platform string, blocker SleepAssertion, lid LidInhibitor, persist func(c.PowerPreferences) error, changed func()) *PowerService {

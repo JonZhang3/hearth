@@ -2058,7 +2058,7 @@ func TestOpenCodeDirectReplySurvivesEarlierAssistantCompletion(t *testing.T) {
 	seedSQLiteWorktrees(t, db, "ws")
 	seedSQLiteThread(t, db, "ws", "chat", map[string]any{"status": "running", "latestTurn": map[string]string{"turnId": "turn", "state": "running"}, "activeTurnId": "turn", "providerInstanceId": "opencode", "modelId": "provider/model"})
 	bus, _ := NewRuntimeEventBus("fixture")
-	sessions, err := NewSessionSnapshotStore(db, func(err error) { t.Error(err) })
+	sessions, err := NewChatViewStore(db, func(err error) { t.Error(err) })
 	if err != nil {
 		t.Fatal(err)
 	}

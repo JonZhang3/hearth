@@ -176,9 +176,9 @@ func (d *desktop) changeChatVersion(view *chatView, method string, params any) {
 	}
 	view.messageEdit.busy = true
 	var result c.ChatTabCreateResult
-	d.enqueueWorktreeOperation(worktree, func(ctx context.Context) (*c.WorktreeSession, error) {
+	d.enqueueWorktreeOperation(worktree, func(ctx context.Context) (*c.ChatView, error) {
 		err := d.client.Request(ctx, method, params, &result)
-		return result.WorktreeSession, err
+		return result.ChatView, err
 	}, func(err error) {
 		view.messageEdit.busy = false
 		if err != nil {
@@ -187,7 +187,7 @@ func (d *desktop) changeChatVersion(view *chatView, method string, params any) {
 				view.messageEdit.operation = ""
 			}
 			d.showChatError(err)
-		} else if result.WorktreeSession != nil {
+		} else if result.ChatView != nil {
 			view.messageEdit = messageEditState{}
 			if result.Snapshot != nil {
 				if target := d.chat.views[result.Snapshot.Thread.ID]; target != nil {

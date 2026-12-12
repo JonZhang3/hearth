@@ -94,3 +94,5 @@ func mcpKeychainPath() string {
 	}
 	return ""
 }
+
+func mcpKeyringPresent() error { return nil }

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"math"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/JonZhang3/hearth/apps/desktop/internal/icons"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/platform"
 	u "github.com/JonZhang3/hearth/apps/desktop/internal/ui"
+	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/egoist/mygo"
 	n "github.com/egoist/mygo/ui"
 	"golang.org/x/text/unicode/norm"
@@ -114,14 +116,62 @@ func (d *desktop) applyPreferences() {
 	}
 }
 
+// preferenceReloadState runs one background read of the preference files at
+// a time; a request during one runs another after it.
+type preferenceReloadState struct {
+	running, again bool
+}
+
+// reloadPreferences applies edits made to config.toml or keybindings.json
+// outside Hearth: on focus, when Settings opens and when a write kept a hand
+// edit. The files are read off the UI thread.
+func (d *desktop) reloadPreferences() {
+	if d.preferences == nil {
+		return
+	}
+	state := &d.preferenceReload
+	if state.running {
+		state.again = true
+		return
+	}
+	state.running = true
+	go func() {
+		read := d.preferences.LoadFiles()
+		mygo.RunOnMain(func() {
+			state.running = false
+			changed, again := d.preferences.ApplyReload(read)
+			if changed {
+				d.applyReloadedPreferences()
+			}
+			if again || state.again {
+				state.again = false
+				d.reloadPreferences()
+			}
+		})
+	}()
+}
+
+func (d *desktop) applyReloadedPreferences() {
+	d.syncShortcutPreferences()
+	if power := d.preferences.Current.Power; d.power.service != nil && power != d.power.status.Preferences {
+		d.updatePower(c.PowerPreferencesPatch{PreventSleep: &power.PreventSleep, KeepAwakeOnLidClose: &power.KeepAwakeOnLidClose})
+	}
+	if d.window != nil {
+		d.window.Invalidate()
+	}
+}
+
 func (d *desktop) showSettings(ctx *n.Context) {
 	if d.settings.open {
 		return
 	}
+	d.reloadPreferences()
 	d.settings.focus = ctx.SaveFocus()
 	d.settings.open = true
 	d.external.initialized = false
 	d.settings.ssh.loaded = false
+	// Provider settings may have been edited in config.toml meanwhile.
+	d.loadProviderSettings()
 	if d.settings.section == "notifications" {
 		d.settings.notificationInitialized = false
 	}
@@ -346,6 +396,7 @@ func (d *desktop) settingsPage(ctx *n.Context) {
 								return
 							}
 							n.Text(ctx, d.settingsSectionLabel(state.section)).FillWidth().FontSize(t.UIFontSize * 2).FixedLineHeight(t.UIFontSize * 2 * 1.2).FontWeight(600).LetterSpacing(-.025 * t.UIFontSize * 2).Role(n.RoleHeading).Level(1)
+							d.settingsFileProblems(ctx, state.section)
 							groups := []string{}
 							for _, row := range rows {
 								if !row.searchOnly && row.section == state.section && (len(groups) == 0 || groups[len(groups)-1] != row.group) {
@@ -559,6 +610,53 @@ func normalizeSearch(value string) string {
 
 // settingsPageTitle is the heading of a custom settings page; it takes the
 // focus when settings search reveals revealID.
+// settingsFileProblems lists what config.toml or keybindings.json holds that
+// Hearth cannot use and the section's settings read, so a hand edit that did
+// not apply is not silent. A file that cannot be read concerns each section
+// with settings in it.
+func (d *desktop) settingsFileProblems(ctx *n.Context, section string) {
+	if d.preferences == nil {
+		return
+	}
+	var problems []string
+	for _, problem := range d.preferences.Problems() {
+		if slices.Contains(preferenceProblemSections(problem), section) {
+			problems = append(problems, problem.Text())
+		}
+	}
+	if len(problems) == 0 {
+		return
+	}
+	t := d.theme
+	n.Column(ctx.Key("settings-file-problems")).FillWidth().Gap(4).Role(n.RoleStatus).Children(func() {
+		n.Text(ctx, d.tr.SettingsConfigProblems()).FillWidth().FontSize(t.UIFontSize).TextColor(t.Tokens.Color("destructive"))
+		for i, problem := range problems {
+			n.Text(ctx.Key(i), problem).FillWidth().Wrap().FontSize(t.UIFontSize).TextColor(t.Tokens.Color("muted-foreground"))
+		}
+	})
+}
+
+// preferenceProblemSections names the Settings sections that show a setting
+// of the problem's table.
+func preferenceProblemSections(problem app.PreferenceProblem) []string {
+	if problem.File == "keybindings.json" {
+		return []string{"shortcuts"}
+	}
+	table, _, _ := strings.Cut(problem.Key, ".")
+	switch table {
+	case "":
+		return []string{"general", "appearance", "notifications", "git", "providers"}
+	case "appearance", "notifications":
+		return []string{table}
+	case "diff":
+		return []string{"git"}
+	case "model_picker":
+		return []string{"providers"}
+	default: // general, editor, open_in, power, browser
+		return []string{"general"}
+	}
+}
+
 func (d *desktop) settingsPageTitle(ctx *n.Context, text, revealID string) n.Element {
 	t := d.theme
 	title := n.Text(ctx, text).FontSize(t.UIFontSize * 2).FixedLineHeight(t.UIFontSize * 2 * 1.2).FontWeight(600).LetterSpacing(-.025 * t.UIFontSize * 2).Role(n.RoleHeading).Level(1)
@@ -793,6 +891,7 @@ func (d *desktop) settingFontSize(ctx *n.Context, code bool, label string) {
 				next := design.ClampFontSize(number, minimum, maximum)
 				*draft = strconv.Itoa(next)
 				apply(next)
+				d.preferences.Commit()
 			}
 			if input.FocusLeft() {
 				commit()
@@ -852,7 +951,13 @@ func (d *desktop) settingColor(ctx *n.Context, field, label string) {
 						if anchor.Clicked() {
 							*open = !*open
 						}
-						d.colorPickerPopover(ctx, anchor, open, label, value, apply)
+						d.colorPickerPopover(ctx, anchor, open, label, value, apply, d.preferences.Commit)
+						// Closing the picker ends an adjustment made from the keyboard too.
+						wasOpen := n.Local(anchor, "was-open", func() bool { return false })
+						if *wasOpen && !*open {
+							d.preferences.Commit()
+						}
+						*wasOpen = *open
 					})
 					input := g.Input(draft, u.FieldOptions{Label: label + " HEX"}).FontSize(d.theme.UIFontSize).MaxLength(7)
 					commit := func() {
@@ -860,6 +965,7 @@ func (d *desktop) settingColor(ctx *n.Context, field, label string) {
 						if next != "" && next != value {
 							apply(next)
 						}
+						d.preferences.Commit()
 						if next == "" {
 							*draft = value
 						} else {

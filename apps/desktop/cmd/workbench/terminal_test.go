@@ -21,10 +21,10 @@ func TestExternalMarkdownCannotUseTheWorktreeGrant(t *testing.T) {
 
 func TestTerminalBulkIncludesTargetStillInCloseInspection(t *testing.T) {
 	target := c.TerminalTarget{WorktreeID: "worktree", TabID: "terminal", Title: "Shell"}
-	key := worktreeTabTarget{target.WorktreeID, target.TabID}
+	key := viewTabTarget{target.WorktreeID, target.TabID}
 	d := &desktop{
 		worktreeInFlight: map[string]bool{target.WorktreeID: true},
-		closingTerminals: map[worktreeTabTarget]bool{key: true},
+		closingTerminals: map[viewTabTarget]bool{key: true},
 		terminalClose:    terminalCloseState{queue: []terminalCloseRequest{{worktreeID: target.WorktreeID, tabID: target.TabID}}},
 	}
 	d.terminateTerminalInventory([]c.TerminalTarget{target})

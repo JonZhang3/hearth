@@ -10,8 +10,8 @@ import (
 type ProjectNavigationState struct {
 	Application                *c.ApplicationSession
 	SelectingWorktreeID        *string
-	WorktreeSessions           map[string]*c.WorktreeSession
-	SelectedWorktreeSessionID  *string
+	ChatViews                  map[string]*c.ChatView
+	SelectedChatViewID         *string
 	WorktreeMutationGeneration uint64
 }
 type ProjectStateSnapshot struct {
@@ -36,21 +36,21 @@ func cloneNavigation(input ProjectNavigationState) (ProjectNavigationState, erro
 		id := *input.SelectingWorktreeID
 		output.SelectingWorktreeID = &id
 	}
-	if input.SelectedWorktreeSessionID != nil {
-		id := *input.SelectedWorktreeSessionID
-		output.SelectedWorktreeSessionID = &id
+	if input.SelectedChatViewID != nil {
+		id := *input.SelectedChatViewID
+		output.SelectedChatViewID = &id
 	}
-	output.WorktreeSessions = map[string]*c.WorktreeSession{}
-	for id, session := range input.WorktreeSessions {
+	output.ChatViews = map[string]*c.ChatView{}
+	for id, session := range input.ChatViews {
 		raw, err := json.Marshal(session)
 		if err != nil {
 			return output, err
 		}
-		value, err := c.ParseWorktreeSession(raw)
+		value, err := c.ParseChatView(raw)
 		if err != nil {
 			return output, err
 		}
-		output.WorktreeSessions[id] = value
+		output.ChatViews[id] = value
 	}
 	return output, nil
 }
@@ -83,15 +83,6 @@ func (s *ProjectListState) SnapshotWithNavigation() ProjectStateSnapshot {
 	return ProjectStateSnapshot{Projects: projects, Refreshing: s.refreshing, Navigation: navigation}
 }
 
-// BeginWorktreeRestore matches initializeWorktree's generation advance and
-// selectingWorktreeId reset before Provider discovery and snapshot loading.
-func (s *ProjectListState) BeginWorktreeRestore() uint64 {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.navigation.WorktreeMutationGeneration++
-	s.navigation.SelectingWorktreeID = nil
-	return s.navigation.WorktreeMutationGeneration
-}
 func (s *ProjectListState) IsWorktreeGeneration(generation uint64) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -100,12 +91,12 @@ func (s *ProjectListState) IsWorktreeGeneration(generation uint64) bool {
 
 // CommitWorktreeRestore prevents a late read from reviving a removed selection.
 // The true result authorizes the controller's original Chat hydration follow-up.
-func (s *ProjectListState) CommitWorktreeRestore(generation uint64, session *c.WorktreeSession) (bool, error) {
+func (s *ProjectListState) CommitWorktreeRestore(generation uint64, session *c.ChatView) (bool, error) {
 	raw, err := json.Marshal(session)
 	if err != nil {
 		return false, err
 	}
-	owned, err := c.ParseWorktreeSession(raw)
+	owned, err := c.ParseChatView(raw)
 	if err != nil {
 		return false, err
 	}
@@ -114,8 +105,8 @@ func (s *ProjectListState) CommitWorktreeRestore(generation uint64, session *c.W
 	if generation != s.navigation.WorktreeMutationGeneration {
 		return false, nil
 	}
-	s.navigation.WorktreeSessions[owned.WorktreeID] = owned
+	s.navigation.ChatViews[owned.WorktreeID] = owned
 	id := owned.WorktreeID
-	s.navigation.SelectedWorktreeSessionID = &id
+	s.navigation.SelectedChatViewID = &id
 	return true, nil
 }

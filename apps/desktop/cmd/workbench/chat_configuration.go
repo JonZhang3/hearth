@@ -180,7 +180,7 @@ func (d *desktop) finishChatConfiguration(view *chatView, input *c.ChatThreadCon
 	}
 }
 
-func (s *chatWorktreeState) afterConfiguration(create func()) {
+func (s *chatAreaState) afterConfiguration(create func()) {
 	if s.pendingConfigurations > 0 {
 		s.createAfterConfiguration = append(s.createAfterConfiguration, create)
 		return

@@ -218,13 +218,6 @@ func (s *SQLiteStorage) enqueueAgentResultLocked(child *c.ChatThread) error {
 	}
 	stamp := chatNow()
 	turn := child.LatestTurn.TurnID
-	result, err := s.conn.ExecContext(ctx, `INSERT OR IGNORE INTO chat_agent_notifications(notification_key,parent_thread_id,child_thread_id,created_at) VALUES(?,?,?,?)`, "child:"+child.ID+":"+turn, parent, child.ID, stamp)
-	if err != nil {
-		return err
-	}
-	if n, err := result.RowsAffected(); err != nil || n == 0 {
-		return err
-	}
 	var report string
 	err = s.conn.QueryRowContext(ctx, `SELECT substr(json_extract(snapshot_json,'$.content'),1,2000) FROM chat_messages WHERE thread_id=?
 		AND json_extract(snapshot_json,'$.logicalTurnId')=? AND json_extract(snapshot_json,'$.role')='assistant'
@@ -241,8 +234,9 @@ func (s *SQLiteStorage) enqueueAgentResultLocked(child *c.ChatThread) error {
 	if err != nil {
 		return err
 	}
-	_, err = s.conn.ExecContext(ctx, `INSERT INTO chat_agent_commands(command_id,parent_thread_id,thread_id,prompt,status,created_at,updated_at,root_thread_id,root_turn_id,owner_turn_id,kind)
-		VALUES(?,?,?,?,'pending',?,?,?,?,?,'notification')`, uuid.NewString(), parent, parent, text, stamp, stamp, parent, owner, owner)
+	// The child's Turn names the notification, so it reaches the parent once.
+	_, err = s.conn.ExecContext(ctx, `INSERT OR IGNORE INTO chat_agent_commands(command_id,parent_thread_id,thread_id,prompt,status,created_at,updated_at,root_thread_id,root_turn_id,owner_turn_id,kind)
+		VALUES(?,?,?,?,'pending',?,?,?,?,?,'notification')`, "child:"+child.ID+":"+turn, parent, parent, text, stamp, stamp, parent, owner, owner)
 	return err
 }
 

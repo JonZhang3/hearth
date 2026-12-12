@@ -64,7 +64,7 @@ func (s *SQLiteStorage) ListProjects() ([]c.ProjectWithWorktrees, error) {
 	return projects, nil
 }
 func (s *SQLiteStorage) listProjectWorktreesLocked(projectID string) ([]c.Worktree, error) {
-	rows, err := s.conn.QueryContext(context.Background(), `SELECT id,project_id,binding_id,path,branch,head,is_main_worktree,availability,display_name FROM worktrees WHERE project_id=? ORDER BY is_main_worktree DESC,path`, projectID)
+	rows, err := s.conn.QueryContext(context.Background(), `SELECT id,project_id,binding_id,path,branch,head,is_main_worktree,`+presentedAvailability+`,display_name FROM worktrees WHERE project_id=? ORDER BY is_main_worktree DESC,path`, projectID)
 	if err != nil {
 		return nil, err
 	}

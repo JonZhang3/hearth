@@ -18,7 +18,7 @@ type fileDraftState struct {
 // UpdateFileDraft rebases recovery data under the same lock as Worktree writes.
 // A delayed editor cannot overwrite navigation, recreate a closed Tab, change
 // file identity, or replace a more recent draft accepted from its owner.
-func (s *SessionSnapshotStore) UpdateFileDraft(input *c.FileDraftUpdateInput) (*c.FileDraftUpdateResult, error) {
+func (s *ChatViewStore) UpdateFileDraft(input *c.FileDraftUpdateInput) (*c.FileDraftUpdateResult, error) {
 	copy := *input
 	if input.DirtyDraftContent != nil {
 		value := *input.DirtyDraftContent
@@ -88,7 +88,7 @@ func (s *SessionSnapshotStore) UpdateFileDraft(input *c.FileDraftUpdateInput) (*
 
 // pruneFilesLocked forgets the File Tabs, and their drafts, that no view of
 // the Worktree still shows.
-func (s *SessionSnapshotStore) pruneFilesLocked(worktree string) {
+func (s *ChatViewStore) pruneFilesLocked(worktree string) {
 	present := map[string]bool{}
 	for _, id := range s.worktreeViews[worktree] {
 		if view := s.views[id]; view != nil {

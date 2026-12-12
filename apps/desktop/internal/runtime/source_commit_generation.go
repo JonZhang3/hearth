@@ -78,17 +78,29 @@ func (s *SourceCommitGeneration) generate(ctx context.Context, req c.Request, wo
 	if err != nil {
 		return "", err
 	}
-	if settings.CommitMessageModel == nil {
-		return "", sshPromptError("MODEL_NOT_FOUND", "Select an available commit-message model in Settings.")
+	// An unset or unavailable choice uses the first available model, as a new
+	// Chat does; the setting stays as written for when its model returns.
+	resolve := func(choice c.ModelSelection) (*c.ProviderInstanceConfig, *c.ModelSelection, error) {
+		config, err := s.Registry.Config(choice.InstanceID)
+		if err != nil || config == nil || !config.Enabled {
+			return nil, nil, err
+		}
+		return config, view.resolveChatLaunch(choice, config.Kind), nil
 	}
-	config, err := s.Registry.Config(settings.CommitMessageModel.InstanceID)
-	if err != nil {
-		return "", err
+	var config *c.ProviderInstanceConfig
+	var selection *c.ModelSelection
+	if settings.CommitMessageModel != nil {
+		if config, selection, err = resolve(*settings.CommitMessageModel); err != nil {
+			return "", err
+		}
 	}
-	if config == nil || !config.Enabled {
-		return "", sshPromptError("PROVIDER_NOT_READY", "The selected Provider is disabled or unavailable.")
+	if selection == nil {
+		if first := view.FirstOperationalSelection(false); first != nil {
+			if config, selection, err = resolve(*first); err != nil {
+				return "", err
+			}
+		}
 	}
-	selection := view.resolveChatLaunch(*settings.CommitMessageModel, config.Kind)
 	if selection == nil {
 		return "", sshPromptError("MODEL_NOT_FOUND", "Select an available commit-message model in Settings.")
 	}

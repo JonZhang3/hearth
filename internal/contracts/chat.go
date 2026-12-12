@@ -250,6 +250,9 @@ type ChatActivity struct {
 	Steps         json.RawMessage `json:"steps,omitempty"`
 	CreatedAt     string          `json:"createdAt"`
 	UpdatedAt     string          `json:"updatedAt"`
+	// OutputOmitted marks a finished tool whose transcript page left out its
+	// output. Reading the activity alone returns all of it.
+	OutputOmitted bool `json:"outputOmitted,omitempty"`
 }
 
 // IsTurnDiff marks the durable file summary shared by all Chat providers.
@@ -335,6 +338,8 @@ type ChatHistoryRead struct {
 	QuestionsAfter       *ChatQuestionCursor `json:"questionsAfter,omitempty"`
 	AtMessageID          string              `json:"atMessageId,omitempty"`
 	FromMessageID        string              `json:"fromMessageId,omitempty"`
+	// ActivityID reads that one activity with its output, and no transcript page.
+	ActivityID string `json:"activityId,omitempty"`
 }
 
 // ChatExecution places a Chat the desktop does not hold.
@@ -348,11 +353,14 @@ const (
 	// ChatExecutionWorktreeRemoved is a read-only transcript whose Worktree
 	// has been removed; the Chat outlives its checkout.
 	ChatExecutionWorktreeRemoved ChatExecution = "worktree-removed"
+	// ChatExecutionWorktreeMissing is a read-only transcript whose local
+	// checkout is gone from disk; the Chat runs again once it returns.
+	ChatExecutionWorktreeMissing ChatExecution = "worktree-missing"
 )
 
 // TranscriptOnly reports whether the desktop may only read the Chat.
 func (e ChatExecution) TranscriptOnly() bool {
-	return e == ChatExecutionHostHistory || e == ChatExecutionWorktreeRemoved
+	return e == ChatExecutionHostHistory || e == ChatExecutionWorktreeRemoved || e == ChatExecutionWorktreeMissing
 }
 
 type ChatPage struct {
@@ -381,8 +389,8 @@ type ChatTabCreateInput struct {
 	Landing bool `json:"landing,omitempty"`
 }
 type ChatTabCreateResult struct {
-	WorktreeSession *WorktreeSession    `json:"worktreeSession"`
-	Snapshot        *ChatThreadSnapshot `json:"snapshot"`
+	ChatView *ChatView           `json:"worktreeSession"`
+	Snapshot *ChatThreadSnapshot `json:"snapshot"`
 }
 type ChatEmptyTabMoveInput struct {
 	ThreadID         string `json:"threadId"`
@@ -391,10 +399,10 @@ type ChatEmptyTabMoveInput struct {
 	TargetGroupID    string `json:"targetGroupId"`
 }
 type ChatEmptyTabMoveResult struct {
-	SourceWorktreeSession *WorktreeSession    `json:"sourceWorktreeSession"`
-	TargetWorktreeSession *WorktreeSession    `json:"targetWorktreeSession"`
-	Snapshot              *ChatThreadSnapshot `json:"snapshot"`
-	ReplacedTargetTabID   *string             `json:"replacedTargetTabId,omitempty"`
+	SourceView          *ChatView           `json:"sourceChatView"`
+	TargetView          *ChatView           `json:"targetChatView"`
+	Snapshot            *ChatThreadSnapshot `json:"snapshot"`
+	ReplacedTargetTabID *string             `json:"replacedTargetTabId,omitempty"`
 }
 type ChatMessageEditDraft struct {
 	MessageID string          `json:"messageId"`
@@ -528,8 +536,8 @@ type ChatManageInput struct {
 }
 
 type ChatManageResult struct {
-	Thread          ChatThread       `json:"thread"`
-	WorktreeSession *WorktreeSession `json:"worktreeSession"`
+	Thread   ChatThread `json:"thread"`
+	ChatView *ChatView  `json:"worktreeSession"`
 	// ClosedThreadIDs includes versions and side Chats closed by archive or removal.
 	ClosedThreadIDs []string `json:"closedThreadIds,omitempty"`
 }

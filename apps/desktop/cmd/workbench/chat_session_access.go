@@ -253,11 +253,11 @@ func (view *chatView) providerSessionGone() bool {
 
 // providerSessionAgent identifies the Chat for the shared navigation actions,
 // preferring the navigation summary so its tab binding stays current.
-func (d *desktop) providerSessionAgent(view *chatView, tab *c.ChatTab) c.WorktreeAgentSummary {
+func (d *desktop) providerSessionAgent(view *chatView, tab *c.ChatTab) c.ChatSummary {
 	thread := view.snapshot.Thread
 	item, ok := d.sidebarChats.active["chat:"+thread.ID]
 	if !ok {
-		item = c.WorktreeAgentSummary{Kind: "chat", WorktreeID: thread.WorktreeID, ThreadID: thread.ID, Title: thread.Title}
+		item = c.ChatSummary{Kind: "chat", WorktreeID: thread.WorktreeID, ThreadID: thread.ID, Title: thread.Title}
 	}
 	if tab != nil {
 		item.WorktreeID, item.TabID = tab.WorktreeID, &tab.ID

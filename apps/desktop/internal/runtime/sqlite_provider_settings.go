@@ -1,90 +1,21 @@
 package runtime
 
-import (
-	"context"
-	"database/sql"
-	"encoding/json"
-	"errors"
-	c "github.com/JonZhang3/hearth/internal/contracts"
-	"time"
-)
+import c "github.com/JonZhang3/hearth/internal/contracts"
 
-// GetProviderApplicationSettings falls back to defaults for malformed documents.
 func (s *SQLiteStorage) GetProviderApplicationSettings() (*c.ProviderApplicationSettings, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.getProviderApplicationSettingsLocked()
-}
-
-func (s *SQLiteStorage) getProviderApplicationSettingsLocked() (*c.ProviderApplicationSettings, error) {
-	var raw string
-	err := s.conn.QueryRowContext(context.Background(), "SELECT settings_json FROM provider_application_settings WHERE singleton_id = 1").Scan(&raw)
-	if errors.Is(err, sql.ErrNoRows) {
-		return c.ParseProviderApplicationSettings([]byte(`{}`))
+	settings := s.providers.Settings()
+	if err := s.providers.Error(); err != nil {
+		settings.ConfigError = err.Error()
 	}
-	if err != nil {
-		return nil, err
-	}
-	value, err := c.ParseProviderApplicationSettings([]byte(raw))
-	if err != nil {
-		return c.ParseProviderApplicationSettings([]byte(`{}`))
-	}
-	return value, nil
-}
-
-// patchProviderApplicationSettings merges under the same lock as probe defaults.
-func (s *SQLiteStorage) patchProviderApplicationSettings(patch c.ProviderApplicationSettingsPatch) (previous, saved *c.ProviderApplicationSettings, err error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	previous, err = s.getProviderApplicationSettingsLocked()
-	if err != nil {
-		return nil, nil, err
-	}
-	next, err := c.ApplyProviderApplicationSettingsPatch(*previous, patch)
-	if err != nil {
-		return nil, nil, err
-	}
-	saved, err = s.saveProviderApplicationSettingsLocked(*next)
-	return
-}
-
-func (s *SQLiteStorage) seedProviderModelSelections(selection *c.ModelSelection) (*c.ProviderApplicationSettings, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	current, err := s.getProviderApplicationSettingsLocked()
-	if err != nil || selection == nil || current.DefaultChatModel != nil && current.CommitMessageModel != nil {
-		return current, err
-	}
-	if current.DefaultChatModel == nil {
-		current.DefaultChatModel = selection
-	}
-	if current.CommitMessageModel == nil {
-		current.CommitMessageModel = selection
-	}
-	return s.saveProviderApplicationSettingsLocked(*current)
+	return &settings, nil
 }
 
 func (s *SQLiteStorage) SaveProviderApplicationSettings(value c.ProviderApplicationSettings) (*c.ProviderApplicationSettings, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.saveProviderApplicationSettingsLocked(value)
+	return s.providers.SaveSettings(value)
 }
-func (s *SQLiteStorage) saveProviderApplicationSettingsLocked(value c.ProviderApplicationSettings) (*c.ProviderApplicationSettings, error) {
-	raw, err := json.Marshal(value)
-	if err != nil {
-		return nil, err
-	}
-	normalized, err := c.ParseProviderApplicationSettings(raw)
-	if err != nil {
-		return nil, err
-	}
-	raw, err = json.Marshal(normalized)
-	if err != nil {
-		return nil, err
-	}
-	_, err = s.conn.ExecContext(context.Background(), `INSERT INTO provider_application_settings(singleton_id, settings_json, updated_at) VALUES (1, ?, ?) ON CONFLICT(singleton_id) DO UPDATE SET settings_json=excluded.settings_json, updated_at=excluded.updated_at`, string(raw), time.Now().UTC().Format("2006-01-02T15:04:05.000Z"))
-	if err != nil {
-		return nil, err
-	}
-	return normalized, nil
+
+// patchProviderApplicationSettings applies a patch to the settings the file
+// holds when it is written, so edits made elsewhere to other keys survive.
+func (s *SQLiteStorage) patchProviderApplicationSettings(patch c.ProviderApplicationSettingsPatch) (previous, saved *c.ProviderApplicationSettings, err error) {
+	return s.providers.PatchSettings(patch)
 }

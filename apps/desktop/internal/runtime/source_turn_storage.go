@@ -115,7 +115,7 @@ func (s *SQLiteStorage) readStoredTurnEvidence(ctx context.Context, worktree str
 	var owned bool
 	err := s.conn.QueryRowContext(ctx, `SELECT EXISTS(
 		SELECT 1 FROM chat_turn_evidence e JOIN chat_threads t ON t.thread_id=e.thread_id
-		WHERE e.thread_id=? AND e.turn_id=? AND t.worktree_id=?)`, src.ThreadID, *src.TurnID, worktree).Scan(&owned)
+		WHERE e.thread_id=? AND e.turn_id=? AND t.chat_id IN (SELECT id FROM chats WHERE worktree_id=?))`, src.ThreadID, *src.TurnID, worktree).Scan(&owned)
 	if err != nil || !owned {
 		s.mu.Unlock()
 		return nil, false, err

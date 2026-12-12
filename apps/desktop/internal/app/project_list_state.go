@@ -24,7 +24,7 @@ type ProjectListState struct {
 }
 
 func NewProjectListState() *ProjectListState {
-	return &ProjectListState{projects: []c.ProjectWithWorktrees{}, versions: map[string]uint64{}, navigation: ProjectNavigationState{WorktreeSessions: map[string]*c.WorktreeSession{}}, now: time.Now}
+	return &ProjectListState{projects: []c.ProjectWithWorktrees{}, versions: map[string]uint64{}, navigation: ProjectNavigationState{ChatViews: map[string]*c.ChatView{}}, now: time.Now}
 }
 func cloneProjects(projects []c.ProjectWithWorktrees) ([]c.ProjectWithWorktrees, error) {
 	raw, err := json.Marshal(projects)
@@ -124,13 +124,13 @@ func (s *ProjectListState) ApplyProjectListMutation(projects []c.ProjectWithWork
 	if selectionRemoved {
 		s.navigation.SelectingWorktreeID = nil
 	}
-	for id := range s.navigation.WorktreeSessions {
+	for id := range s.navigation.ChatViews {
 		if !live[id] {
-			delete(s.navigation.WorktreeSessions, id)
+			delete(s.navigation.ChatViews, id)
 		}
 	}
-	if s.navigation.SelectedWorktreeSessionID != nil && !live[*s.navigation.SelectedWorktreeSessionID] {
-		s.navigation.SelectedWorktreeSessionID = nil
+	if s.navigation.SelectedChatViewID != nil && !live[*s.navigation.SelectedChatViewID] {
+		s.navigation.SelectedChatViewID = nil
 	}
 	s.projects = owned
 	return nil

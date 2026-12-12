@@ -19,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/JonZhang3/hearth/apps/desktop/internal/hearthconfig"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/runtime/providers/codex"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/pelletier/go-toml/v2"
@@ -307,7 +308,7 @@ func TestMcpOversizeSavePreservesReadableSharedConfig(t *testing.T) {
 	if mcpErrorCode(err) != "MCP_LIMIT_EXCEEDED" {
 		t.Fatalf("oversized edit was not rejected: %v", err)
 	}
-	current, err := readHearthConfig(s.configPath)
+	current, err := hearthconfig.Read(s.configPath)
 	if err != nil || !bytes.Equal(current, original) {
 		t.Fatalf("oversized edit changed or corrupted the original: %v", err)
 	}
@@ -919,8 +920,11 @@ func TestClaudeBrowserLaunchPreservesUserMcpName(t *testing.T) {
 func TestNativeMcpCopiesFollowSettings(t *testing.T) {
 	t.Parallel()
 	home := t.TempDir()
-	s := mcpFixture(t, home, c.ProviderInstanceConfig{Kind: "pi", InstanceID: "pi.local", DisplayName: "Pi", BinaryPath: "pi", Enabled: true})
-	const original = "# Settings outside MCP\n[chat]\nenabled = true\n"
+	// Pi's own default directory under this test's home, apart from the
+	// default Pi instance's directory under the real home.
+	piLocalDir := filepath.Join(home, ".pi", "agent")
+	s := mcpFixture(t, home, c.ProviderInstanceConfig{Kind: "pi", InstanceID: "pi-local", DisplayName: "Pi", BinaryPath: "pi", AgentDir: &piLocalDir, Enabled: true})
+	const original = "# Settings outside MCP\n[editor]\nwrap = true\n"
 	if err := os.WriteFile(s.configPath, []byte(original), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -938,11 +942,11 @@ func TestNativeMcpCopiesFollowSettings(t *testing.T) {
 		if err := toml.Unmarshal(raw, &root); err != nil {
 			t.Fatal(err)
 		}
-		return root.MCP.NativeServers[name]["pi.local"]
+		return root.MCP.NativeServers[name]["pi-local"]
 	}
 	add := func(name string, config c.McpConfig) {
 		t.Helper()
-		mcpFixtureCall(t, s, "add", map[string]any{"providerInstanceId": "pi.local", "name": name, "management": "native", "config": config})
+		mcpFixtureCall(t, s, "add", map[string]any{"providerInstanceId": "pi-local", "name": name, "management": "native", "config": config})
 	}
 	httpConfig := c.McpConfig{Type: "http", URL: "https://example.com/mcp", Bearer: "MCP_TOKEN", EnvHeads: map[string]string{"X-Tenant": "MCP_TENANT"}}
 	add("docs", httpConfig)
@@ -957,11 +961,11 @@ func TestNativeMcpCopiesFollowSettings(t *testing.T) {
 	if raw, err := os.ReadFile(filepath.Join(home, ".pi", "agent", "mcp.json")); err != nil || !bytes.Contains(raw, []byte("Bearer ${MCP_TOKEN}")) {
 		t.Fatalf("Provider lost its own native configuration: %v", err)
 	}
-	if revisions := s.launchRevisions("pi.local"); len(revisions) > 0 {
+	if revisions := s.launchRevisions("pi-local"); len(revisions) > 0 {
 		t.Fatalf("native entries affected managed launch: %v", revisions)
 	}
-	mcpFixtureCall(t, s, "setEnabled", map[string]any{"providerInstanceId": "pi.local", "name": "docs", "enabled": false})
-	target := map[string]any{"providerInstanceId": "pi.local", "name": "docs"}
+	mcpFixtureCall(t, s, "setEnabled", map[string]any{"providerInstanceId": "pi-local", "name": "docs", "enabled": false})
+	target := map[string]any{"providerInstanceId": "pi-local", "name": "docs"}
 	snapshot := mcpFixtureCall(t, s, "editRead", target).(c.McpEditSnapshot)
 	httpConfig.URL = "https://docs.example.com/new-mcp"
 	updated := mcpFixtureCall(t, s, "editUpdate", map[string]any{"editId": snapshot.EditID, "config": httpConfig}).(c.McpEditResult)
@@ -980,7 +984,7 @@ func TestManagedMcpTOMLSettingsAndManualEdits(t *testing.T) {
 	dir := t.TempDir()
 	s := mcpFixture(t, dir, c.ProviderInstanceConfig{Kind: "codex", InstanceID: "codex", DisplayName: "Codex", BinaryPath: "codex", Enabled: true},
 		c.ProviderInstanceConfig{Kind: "claude", InstanceID: "claude", DisplayName: "Claude", BinaryPath: "claude", Enabled: true})
-	const other = "# Keep this feature's comment.\n[chat]\nsetting = true\n"
+	const other = "# Keep this feature's comment.\n[editor]\nsetting = true\n"
 	const manual = "\n[mcp.servers.docs]\nname = \"docs\"\nurl = \"https://docs.example.com/mcp\"\n\n[mcp.servers.docs.providers]\ncodex = true\nclaude = false\n"
 	write := func(raw string) {
 		t.Helper()
@@ -1062,7 +1066,7 @@ func TestManagedMcpSealsLegacyOAuthClientBeforeRemovingPlaintext(t *testing.T) {
 	t.Parallel()
 	s := mcpFixture(t, t.TempDir())
 	const secret = "old-test-secret"
-	const config = "# Other settings\n[chat]\nvalue = true\n\n[mcp.servers.docs]\nurl = 'https://example.com/mcp'\nproviders = { codex = true }\n[mcp.servers.docs.oauth]\nclient_id = 'manual-app'\nclient_secret = '" + secret + "'\n"
+	const config = "# Other settings\n[editor]\nvalue = true\n\n[mcp.servers.docs]\nurl = 'https://example.com/mcp'\nproviders = { codex = true }\n[mcp.servers.docs.oauth]\nclient_id = 'manual-app'\nclient_secret = '" + secret + "'\n"
 	if err := os.WriteFile(s.configPath, []byte(config), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -1097,7 +1101,7 @@ func TestManagedMcpSealsLegacyOAuthClientBeforeRemovingPlaintext(t *testing.T) {
 	if err := s.readManaged(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if raw, err := os.ReadFile(s.configPath); err != nil || bytes.Contains(raw, []byte(secret)) || !bytes.HasPrefix(raw, []byte("# Other settings\n[chat]")) {
+	if raw, err := os.ReadFile(s.configPath); err != nil || bytes.Contains(raw, []byte(secret)) || !bytes.HasPrefix(raw, []byte("# Other settings\n[editor]")) {
 		t.Fatalf("plaintext remained or migration changed unrelated settings: %v", err)
 	}
 	reopened := NewMcpSettings(s.registry, s.storage, s.home, s.environment, s.changed)
@@ -1204,13 +1208,13 @@ func TestManagedMcpHeaderSourcesHaveExplicitPrecedence(t *testing.T) {
 func TestManagedMcpTOMLInlineEditPreservesOtherConfiguration(t *testing.T) {
 	t.Parallel()
 	s := mcpFixture(t, t.TempDir(), c.ProviderInstanceConfig{Kind: "codex", InstanceID: "codex", DisplayName: "Codex", BinaryPath: "codex", Enabled: true})
-	const raw = "mcp = { servers = { docs = { name = 'docs', url = 'https://docs.example.com/mcp', providers = { codex = true } }, extra = { name = 'extra', url = 'https://extra.example.com/mcp', providers = { codex = false } } } } # inline comment\n\n[chat]\noption = true\n"
+	const raw = "mcp = { servers = { docs = { name = 'docs', url = 'https://docs.example.com/mcp', providers = { codex = true } }, extra = { name = 'extra', url = 'https://extra.example.com/mcp', providers = { codex = false } } } } # inline comment\n\n[editor]\noption = true\n"
 	if err := os.WriteFile(s.configPath, []byte(raw), 0600); err != nil {
 		t.Fatal(err)
 	}
 	mcpFixtureCall(t, s, "setEnabled", map[string]any{"providerInstanceId": "codex", "managedId": "docs", "name": "docs", "enabled": false})
 	actual, err := os.ReadFile(s.configPath)
-	if err != nil || !bytes.Contains(actual, []byte("# inline comment\n\n[chat]\noption = true")) ||
+	if err != nil || !bytes.Contains(actual, []byte("# inline comment\n\n[editor]\noption = true")) ||
 		s.managed["docs"].Providers["codex"] || s.managed["extra"].Config.URL != "https://extra.example.com/mcp" {
 		t.Fatalf("updating an inline service lost configuration: %v", err)
 	}

@@ -96,8 +96,8 @@ func (o *schemaObject) dateTime(key string) string {
 	}
 	return v
 }
-func (o *schemaObject) tabBase(kind string, ready bool) WorktreeTabBase {
-	b := WorktreeTabBase{ID: o.text("id", 1, -1), Kind: o.oneOf("kind", kind), Title: o.text("title", 1, -1), CreatedAt: o.dateTime("createdAt")}
+func (o *schemaObject) tabBase(kind string, ready bool) ViewTabBase {
+	b := ViewTabBase{ID: o.text("id", 1, -1), Kind: o.oneOf("kind", kind), Title: o.text("title", 1, -1), CreatedAt: o.dateTime("createdAt")}
 	if ready {
 		b.Status = o.oneOf("status", "ready")
 	}
@@ -135,7 +135,7 @@ var absoluteFilesystemPath = regexp.MustCompile(`^(?:/|[A-Za-z]:[\\/]|\\\\)`)
 // never be resolved through relativePath; this parser does not authorize IO.
 func ParseFileTab(data []byte) (*FileTab, error) {
 	o := readSchemaObject(data)
-	t := &FileTab{WorktreeTabBase: o.tabBase("file", true), WorktreeID: o.text("worktreeId", 1, -1), RelativePath: o.text("relativePath", 1, 4096), ExternalPath: o.optionalText("externalPath", 1, 32768), ViewMode: o.oneOf("viewMode", "source", "preview", "split"), DirtyDraftContent: o.optionalText("dirtyDraftContent", 0, -1), DiskBaseline: o.diskBaseline()}
+	t := &FileTab{ViewTabBase: o.tabBase("file", true), WorktreeID: o.text("worktreeId", 1, -1), RelativePath: o.text("relativePath", 1, 4096), ExternalPath: o.optionalText("externalPath", 1, 32768), ViewMode: o.oneOf("viewMode", "source", "preview", "split"), DirtyDraftContent: o.optionalText("dirtyDraftContent", 0, -1), DiskBaseline: o.diskBaseline()}
 	if t.ExternalPath != nil && (strings.ContainsRune(*t.ExternalPath, 0) || !absoluteFilesystemPath.MatchString(*t.ExternalPath)) {
 		o.fail("externalPath", "expected absolute filesystem identity without NUL")
 	}
@@ -148,7 +148,7 @@ func ParseFileTab(data []byte) (*FileTab, error) {
 // ParseGitDiffTab reads a read-only Diff tab and ignores obsolete draft fields.
 func ParseGitDiffTab(data []byte) (*GitDiffTab, error) {
 	o := readSchemaObject(data)
-	t := &GitDiffTab{WorktreeTabBase: o.tabBase("git-diff", true), WorktreeID: o.text("worktreeId", 1, -1), FocusRequest: o.optionalText("focusRequest", 0, -1)}
+	t := &GitDiffTab{ViewTabBase: o.tabBase("git-diff", true), WorktreeID: o.text("worktreeId", 1, -1), FocusRequest: o.optionalText("focusRequest", 0, -1)}
 	if _, exists := o.fields["collection"]; exists {
 		v := o.oneOf("collection", "uncommitted", "commit", "turn")
 		t.Collection = &v
@@ -183,10 +183,11 @@ func ParseGitDiffTab(data []byte) (*GitDiffTab, error) {
 // custom title. Pane/layout ownership is a separate core normalization invariant.
 func ParseTerminalTab(data []byte) (*TerminalTab, error) {
 	o := readSchemaObject(data)
-	t := &TerminalTab{WorktreeTabBase: o.tabBase("terminal", false), ActivePaneID: o.text("activePaneId", 1, -1)}
+	t := &TerminalTab{ViewTabBase: o.tabBase("terminal", false), ActivePaneID: o.text("activePaneId", 1, -1)}
 	if raw, exists := o.fields["customTitle"]; exists && !bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
 		t.CustomTitle = o.optionalText("customTitle", 1, -1)
 	}
+	t.WorktreeID = o.optionalText("worktreeId", 1, -1)
 	layout, err := parseTerminalLayout(o.fields["layout"])
 	t.Layout = layout
 	o.accept("layout", err)

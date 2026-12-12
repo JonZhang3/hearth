@@ -2,7 +2,6 @@ package runtime
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"slices"
 
@@ -57,20 +56,25 @@ func (service *ChatService) MoveEmptyTab(input c.ChatEmptyTabMoveInput) (*c.Chat
 		if err != nil {
 			return nil, err
 		}
-		// Without a Tab, the Chat must be the source Worktree's new-chat page;
-		// it moves as the target's page so its draft follows the choice.
+		// Without a Tab, the Chat must be the draft, the new-chat page; its
+		// page moves with it.
 		landing := input.TabID == ""
+		var page, left *c.ChatView
 		if landing {
-			id, err := service.storage.LandingChat(thread.WorktreeID)
+			id, err := service.storage.DraftChat()
 			if err != nil {
 				return nil, err
 			}
 			if id != thread.ID {
 				return nil, sshPromptError("CHAT_TAB_NOT_FOUND", "The Chat Tab is unavailable.")
 			}
+			if left, page, err = service.sessions.moveDraftPageLocked(thread.WorktreeID, input.TargetWorktreeID); err != nil {
+				return nil, err
+			}
+			target = page
 		}
 		var replaced *string
-		var moved *c.WorktreeSession
+		var moved *c.ChatView
 		if !landing {
 			// An unsent Chat's view moves with it. Files it opened beside the
 			// Chat stay with the source Worktree; its Terminals run there, so
@@ -95,7 +99,7 @@ func (service *ChatService) MoveEmptyTab(input c.ChatEmptyTabMoveInput) (*c.Chat
 			if err != nil {
 				return nil, err
 			}
-			if slices.ContainsFunc(all.Tabs, func(tab c.WorktreeTab) bool { return tab.TabIdentity().ID == input.TabID }) {
+			if core.HasViewTab(all, input.TabID) {
 				return nil, errors.New("invalid target Tab")
 			}
 			owned.WorktreeID = input.TargetWorktreeID
@@ -109,8 +113,9 @@ func (service *ChatService) MoveEmptyTab(input c.ChatEmptyTabMoveInput) (*c.Chat
 			if moved, err = insertChatTabFirst(moved, owned); err != nil {
 				return nil, err
 			}
-			service.sessions.forgetViewsLocked([]string{view.ViewID}, true)
-			if source, err = service.sessions.getWorktreeLocked(thread.WorktreeID); err != nil {
+			// The old view is forgotten, ending its Terminals, only once the
+			// move commits; a failed move keeps it as it was.
+			if source, err = service.sessions.presentedWithoutLocked(thread.WorktreeID, view.ViewID); err != nil {
 				return nil, err
 			}
 			target = moved
@@ -119,28 +124,22 @@ func (service *ChatService) MoveEmptyTab(input c.ChatEmptyTabMoveInput) (*c.Chat
 		thread.UpdatedAt = chatNow()
 		service.storage.mu.Lock()
 		err = service.storage.transaction(func() error {
-			raw, err := json.Marshal(thread)
-			if err != nil {
+			if err := service.storage.moveChatLocked(context.Background(), thread.ID, thread.WorktreeID); err != nil {
 				return err
 			}
-			if _, err = service.storage.conn.ExecContext(context.Background(), `UPDATE chat_threads SET worktree_id=?,snapshot_json=?,updated_at=? WHERE thread_id=?`, thread.WorktreeID, string(raw), thread.UpdatedAt, thread.ID); err != nil {
+			if _, err := service.storage.writeChatThreadLocked(&thread); err != nil {
 				return err
 			}
-			if _, err = service.storage.writeChatThreadLocked(&thread, "thread.worktree-moved"); err != nil {
-				return err
-			}
-			if landing {
-				// The target's previous unsent page is no longer reserved and is
-				// pruned like any closed empty Chat.
-				if _, err = service.storage.conn.ExecContext(context.Background(), `DELETE FROM chat_landing WHERE thread_id=?`, thread.ID); err != nil {
-					return err
-				}
-				if _, err = service.storage.conn.ExecContext(context.Background(), `INSERT INTO chat_landing(worktree_id,thread_id) VALUES(?,?) ON CONFLICT(worktree_id) DO UPDATE SET thread_id=excluded.thread_id`, thread.WorktreeID, thread.ID); err != nil {
+			if left != nil {
+				if err := service.storage.deleteChatViewsLocked(context.Background(), []string{left.ViewID}); err != nil {
 					return err
 				}
 			}
-			for _, session := range []*c.WorktreeSession{source, target} {
-				if err := service.storage.writeWorktreeSessionLocked(context.Background(), session, session.UpdatedAt); err != nil {
+			for _, session := range []*c.ChatView{source, target} {
+				if left != nil && session.ViewID == left.ViewID {
+					continue
+				}
+				if err := service.storage.writeChatViewLocked(context.Background(), session, session.UpdatedAt); err != nil {
 					return err
 				}
 			}
@@ -150,15 +149,32 @@ func (service *ChatService) MoveEmptyTab(input c.ChatEmptyTabMoveInput) (*c.Chat
 		if err != nil {
 			return nil, err
 		}
-		for _, session := range []*c.WorktreeSession{source, target} {
-			service.sessions.commitPersistedLocked(session)
+		if moved != nil {
+			// The moved view keeps the old one's ID, so the old one goes first.
+			service.sessions.forgetViewsLocked([]string{moved.ViewID}, true)
+		}
+		for _, session := range []*c.ChatView{source, target} {
+			if left == nil || session.ViewID != left.ViewID {
+				service.sessions.commitPersistedLocked(session)
+			}
+		}
+		if left != nil {
+			service.sessions.forgetViewsLocked([]string{left.ViewID}, true)
+			if source, err = service.sessions.getWorktreeLocked(left.WorktreeID); err != nil {
+				return nil, err
+			}
+		}
+		if page != nil {
+			if target, err = service.sessions.activateLocked(service.sessions.views[page.ViewID]); err != nil {
+				return nil, err
+			}
 		}
 		if moved != nil {
 			if target, err = service.sessions.activateLocked(moved); err != nil {
 				return nil, err
 			}
 		}
-		return &c.ChatEmptyTabMoveResult{SourceWorktreeSession: source, TargetWorktreeSession: target, ReplacedTargetTabID: replaced}, nil
+		return &c.ChatEmptyTabMoveResult{SourceView: source, TargetView: target, ReplacedTargetTabID: replaced}, nil
 	}()
 	service.sessions.mu.Unlock()
 	service.sessions.drainNotifications()
@@ -167,4 +183,178 @@ func (service *ChatService) MoveEmptyTab(input c.ChatEmptyTabMoveInput) (*c.Chat
 	}
 	result.Snapshot, err = service.publish(input.ThreadID)
 	return result, err
+}
+
+// DraftPageDirty reports whether the page a draft would leave in source holds
+// a changed file no other view shows. Such a page cannot follow the draft.
+func (s *ChatViewStore) DraftPageDirty(source string) bool {
+	if s == nil {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	left := s.views[source]
+	if left == nil {
+		return false
+	}
+	return slices.ContainsFunc(left.Tabs, func(item c.ViewTab) bool {
+		tab, ok := item.(*c.FileTab)
+		return ok && s.dirtyUnsharedFileLocked(left, tab.ID)
+	})
+}
+
+// dirtyUnsharedFileLocked reports whether a File Tab of a view holds a change
+// no other view of its Worktree shows.
+func (s *ChatViewStore) dirtyUnsharedFileLocked(view *c.ChatView, tabID string) bool {
+	shared := s.files[fileRef{view.WorktreeID, tabID}]
+	return shared != nil && shared.DirtyDraftContent != nil && !s.shownElsewhereLocked(view.WorktreeID, view.ViewID, tabID)
+}
+
+// moveDraftPageLocked builds the new-chat page the draft takes to target:
+// the target's own page with the Terminals, browsers and simulators of the
+// page it leaves, which is returned as left when there is one. File and Diff
+// Tabs show the Worktree the draft leaves, so they close; the desktop has
+// already saved or discarded their changes, and a file still changed refuses
+// the move. Terminals keep running where they started.
+func (s *ChatViewStore) moveDraftPageLocked(source, target string) (left, page *c.ChatView, err error) {
+	if _, err = s.getWorktreeLocked(target); err != nil {
+		return nil, nil, err
+	}
+	if page = s.views[target]; page != nil {
+		if page, err = s.hydrateLocked(page); err != nil {
+			return nil, nil, err
+		}
+	} else if page, err = core.CreateBlankChatView(target); err != nil {
+		return nil, nil, err
+	}
+	if stored := s.views[source]; stored != nil {
+		if left, err = cloneSession(stored); err != nil {
+			return nil, nil, err
+		}
+	}
+	if left == nil {
+		return nil, page, nil
+	}
+	for _, item := range left.Tabs {
+		var carried c.ViewTab
+		switch tab := item.(type) {
+		case *c.FileTab:
+			if s.dirtyUnsharedFileLocked(left, tab.ID) {
+				return nil, nil, &c.RuntimeError{Code: "CHAT_DRAFT_FILES_DIRTY", Message: "Save or discard the changed files before choosing another Worktree."}
+			}
+		case *c.TerminalTab:
+			if c.IsScriptRunTab(tab.ID) {
+				continue
+			}
+			copy := *tab
+			copy.WorktreeID = nil
+			if runs := tab.RunsIn(source); runs != target {
+				copy.WorktreeID = &runs
+			}
+			carried = &copy
+		case *c.BrowserTab:
+			copy := *tab
+			copy.WorktreeID = target
+			carried = &copy
+		case *c.SimulatorTab:
+			copy := *tab
+			copy.WorktreeID = target
+			carried = &copy
+		}
+		if carried == nil || core.HasViewTab(page, carried.TabIdentity().ID) {
+			continue
+		}
+		if slices.Contains(left.Sidebar.TabIDs, carried.TabIdentity().ID) {
+			page, err = core.InsertViewSidebarTab(page, carried)
+		} else {
+			page, err = core.InsertViewTab(page, carried, "")
+		}
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+	// The page keeps its right Sidebar as the user arranged it: open, as
+	// wide and with the same tools. File explorer expansion and Source
+	// Control state describe a Worktree, so the target's own stay.
+	sidebar := left.Sidebar
+	sidebar.TabIDs, sidebar.ActiveTabID = page.Sidebar.TabIDs, page.Sidebar.ActiveTabID
+	if active := left.Sidebar.ActiveTabID; active != nil && slices.Contains(sidebar.TabIDs, *active) {
+		sidebar.ActiveTabID = active
+	}
+	sidebar.SourceControl, sidebar.ExplorerExpanded = page.Sidebar.SourceControl, page.Sidebar.ExplorerExpanded
+	page.Sidebar = sidebar
+	// The browsers keep their sign-ins.
+	if page.Browser.ProfileScopeID == "" {
+		page.Browser.ProfileScopeID = left.Browser.ProfileScopeID
+	}
+	if page, err = normalizeSession(page); err != nil {
+		return nil, nil, err
+	}
+	return left, page, nil
+}
+
+// rehomeDraft moves the draft alone to fresh's Worktree, where its page cannot
+// follow: what was typed stays, the model is the one chosen for the target's
+// host, and the page it leaves keeps its Tabs. A draft that refers to its
+// Worktree's files, or that was sent meanwhile, stays where it is as an
+// unsent Chat, and fresh becomes the draft.
+func (service *ChatService) rehomeDraft(id string, fresh c.ChatThread) (*c.ChatTabCreateResult, error) {
+	if native, err := service.storage.readChatNativeSession(id); err != nil {
+		return nil, err
+	} else if native != nil {
+		return service.landOnNewDraft(fresh)
+	}
+	storage := service.storage
+	moved := false
+	storage.mu.Lock()
+	err := storage.transaction(func() error {
+		thread, err := storage.chatThreadLocked(id)
+		if err != nil {
+			return err
+		}
+		if thread.MessageCount != 0 || thread.ArchivedAt != nil || thread.ActiveTurnID != nil || thread.Status != "idle" ||
+			len(thread.ComposerSubmissions) > 0 || core.ChatDraftWorktreeBound(thread.DraftDocument) {
+			return nil
+		}
+		thread.WorktreeID = fresh.WorktreeID
+		thread.ProviderInstanceID, thread.ModelID, thread.ModelOptions = fresh.ProviderInstanceID, fresh.ModelID, fresh.ModelOptions
+		thread.ProviderAccountID = fresh.ProviderAccountID
+		thread.RuntimeMode, thread.InteractionMode = fresh.RuntimeMode, fresh.InteractionMode
+		thread.AutoAcceptPermissions = fresh.AutoAcceptPermissions
+		thread.UpdatedAt = chatNow()
+		if err := storage.moveChatLocked(context.Background(), thread.ID, thread.WorktreeID); err != nil {
+			return err
+		}
+		if _, err := storage.writeChatThreadLocked(thread); err != nil {
+			return err
+		}
+		moved = true
+		return nil
+	})
+	storage.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	if !moved {
+		return service.landOnNewDraft(fresh)
+	}
+	current, err := service.sessions.GetActiveView(fresh.WorktreeID)
+	if err != nil {
+		return nil, err
+	}
+	snapshot, err := service.publish(id)
+	return &c.ChatTabCreateResult{ChatView: current, Snapshot: snapshot}, err
+}
+
+// landOnNewDraft makes fresh the draft, on its Worktree's new-chat page.
+func (service *ChatService) landOnNewDraft(fresh c.ChatThread) (*c.ChatTabCreateResult, error) {
+	if err := service.storage.CreateDraftChat(fresh); err != nil {
+		return nil, err
+	}
+	current, err := service.sessions.GetActiveView(fresh.WorktreeID)
+	if err != nil {
+		return nil, err
+	}
+	snapshot, err := service.publish(fresh.ID)
+	return &c.ChatTabCreateResult{ChatView: current, Snapshot: snapshot}, err
 }

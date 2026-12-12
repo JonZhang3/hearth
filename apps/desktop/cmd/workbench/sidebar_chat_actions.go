@@ -14,10 +14,13 @@ import (
 )
 
 type sidebarChatActions struct {
-	menus              map[string]*u.ContextMenuState
-	pending            map[string]*sidebarChatDeparture
+	menus   map[string]*u.ContextMenuState
+	pending map[string]*sidebarChatDeparture
+	// closingTerminals holds the rows of Terminal agents closed from the
+	// Sidebar until their Terminal retires and they leave like a removed Chat.
+	closingTerminals   map[string]*sidebarChatDeparture
 	changing           map[string]bool
-	rename             c.WorktreeAgentSummary
+	rename             c.ChatSummary
 	renameOpen, saving bool
 	title              string
 	err                error
@@ -26,7 +29,7 @@ type sidebarChatActions struct {
 }
 
 type sidebarChatDeparture struct {
-	item             c.WorktreeAgentSummary
+	item             c.ChatSummary
 	kind, title      string
 	rect             n.Rect
 	began, settled   time.Time
@@ -34,11 +37,11 @@ type sidebarChatDeparture struct {
 	selected         bool
 }
 
-func (d *desktop) sidebarChatMenu(ctx *n.Context, anchor n.Element, item c.WorktreeAgentSummary, bounds n.Rect, archive bool) {
+func (d *desktop) sidebarChatMenu(ctx *n.Context, anchor n.Element, item c.ChatSummary, bounds n.Rect, archive bool) {
 	d.chatRowMenu(ctx, anchor, item, &bounds, archive, item.Key(), true)
 }
 
-func (d *desktop) chatRowMenu(ctx *n.Context, anchor n.Element, item c.WorktreeAgentSummary, bounds *n.Rect, archive bool, key string, showClose bool) {
+func (d *desktop) chatRowMenu(ctx *n.Context, anchor n.Element, item c.ChatSummary, bounds *n.Rect, archive bool, key string, showClose bool) {
 	s, t, tr := &d.sidebarChatActions, d.theme, d.tr
 	if s.menus == nil {
 		s.menus = map[string]*u.ContextMenuState{}
@@ -71,7 +74,7 @@ func (d *desktop) chatRowMenu(ctx *n.Context, anchor n.Element, item c.WorktreeA
 	d.applyChatMenuAction(ctx, item, action, bounds)
 }
 
-func (d *desktop) applyChatMenuAction(ctx *n.Context, item c.WorktreeAgentSummary, action string, bounds *n.Rect) {
+func (d *desktop) applyChatMenuAction(ctx *n.Context, item c.ChatSummary, action string, bounds *n.Rect) {
 	s := &d.sidebarChatActions
 	switch action {
 	case "rename":
@@ -81,19 +84,29 @@ func (d *desktop) applyChatMenuAction(ctx *n.Context, item c.WorktreeAgentSummar
 		d.endingChatTerminals(item.WorktreeID, item.ThreadID, func() { d.runSidebarChatActionThen(item, action, "", bounds, reduced, nil) })
 	case "close":
 		if item.Kind == "terminal" {
+			if bounds != nil && bounds.W > 0 {
+				if s.closingTerminals == nil {
+					s.closingTerminals = map[string]*sidebarChatDeparture{}
+				}
+				fx := &sidebarChatDeparture{item: item, kind: "remove", title: item.Title, rect: *bounds, reduced: ctx.Preferences().ReduceMotion}
+				if session := d.data.Session; session != nil && session.ActiveTabID != nil {
+					fx.selected = *session.ActiveTabID == *item.TabID
+				}
+				s.closingTerminals[*item.TabID] = fx
+			}
 			d.closeTerminalTab(item.WorktreeID, *item.TabID, false)
 			return
 		}
-		d.inspectChatClose(&c.ChatTab{WorktreeTabBase: c.WorktreeTabBase{ID: *item.TabID, Title: item.Title}, WorktreeID: item.WorktreeID, ThreadID: item.ThreadID})
+		d.inspectChatClose(&c.ChatTab{ViewTabBase: c.ViewTabBase{ID: *item.TabID, Title: item.Title}, WorktreeID: item.WorktreeID, ThreadID: item.ThreadID})
 	}
 }
 
-func (d *desktop) sidebarAgentActionPending(item c.WorktreeAgentSummary) bool {
+func (d *desktop) sidebarAgentActionPending(item c.ChatSummary) bool {
 	if d.worktreeBusy(item.WorktreeID) || d.sidebarChatActions.changing[item.Key()] || d.sidebarChatActions.pending[item.Key()] != nil {
 		return true
 	}
 	if item.TabID != nil {
-		target := worktreeTabTarget{item.WorktreeID, *item.TabID}
+		target := viewTabTarget{item.WorktreeID, *item.TabID}
 		if item.Kind == "terminal" {
 			return d.closingTerminals[target] || d.terminatingTerminals[target] || d.terminalClose.awaiting(target)
 		}
@@ -103,13 +116,13 @@ func (d *desktop) sidebarAgentActionPending(item c.WorktreeAgentSummary) bool {
 	return false
 }
 
-func (d *desktop) runSidebarChatAction(item c.WorktreeAgentSummary, action, title string, bounds n.Rect, reduced bool) {
+func (d *desktop) runSidebarChatAction(item c.ChatSummary, action, title string, bounds n.Rect, reduced bool) {
 	d.runSidebarChatActionThen(item, action, title, &bounds, reduced, nil)
 }
 
 // runSidebarChatActionThen runs a Chat action and, when set, calls done on the
 // UI thread after the action's own completion handling.
-func (d *desktop) runSidebarChatActionThen(item c.WorktreeAgentSummary, action, title string, bounds *n.Rect, reduced bool, done func(error)) {
+func (d *desktop) runSidebarChatActionThen(item c.ChatSummary, action, title string, bounds *n.Rect, reduced bool, done func(error)) {
 	s := &d.sidebarChatActions
 	if d.sidebarAgentActionPending(item) {
 		return
@@ -142,7 +155,7 @@ func (d *desktop) runSidebarChatActionThen(item c.WorktreeAgentSummary, action, 
 	if view := d.chat.views[item.ThreadID]; view != nil {
 		draft = view.draft
 	}
-	d.enqueueWorktreeOperation(item.WorktreeID, func(ctx context.Context) (*c.WorktreeSession, error) {
+	d.enqueueWorktreeOperation(item.WorktreeID, func(ctx context.Context) (*c.ChatView, error) {
 		if action == "archive" {
 			if err := d.flushChatTabDrafts(ctx, item.ThreadID); err != nil {
 				return nil, err
@@ -176,7 +189,7 @@ func (d *desktop) runSidebarChatActionThen(item c.WorktreeAgentSummary, action, 
 				_ = d.flushChatTabDrafts(ctx, id)
 			}
 		}
-		return result.WorktreeSession, nil
+		return result.ChatView, nil
 	}, func(err error) {
 		delete(s.changing, item.Key())
 		if action == "rename" {
@@ -207,11 +220,11 @@ func (d *desktop) runSidebarChatActionThen(item c.WorktreeAgentSummary, action, 
 				delete(d.sidebarChats.active, item.Key())
 				delete(d.notifications.unread, item.ThreadID)
 				if h := d.sidebarChats.projects[d.sidebarProjectID(item.WorktreeID)]; h != nil {
-					h.items = slices.DeleteFunc(h.items, func(i c.WorktreeAgentSummary) bool { return i.Key() == item.Key() })
+					h.items = slices.DeleteFunc(h.items, func(i c.ChatSummary) bool { return i.Key() == item.Key() })
 				}
 				d.invalidateSidebarHistory(item.WorktreeID)
 				d.releaseDepartedChatViews(closedThreads, action == "archive")
-				if !d.sidebarNavigating && d.data.Session != nil && d.data.Session.WorktreeID == item.WorktreeID && d.worktreeTabSelection[item.WorktreeID] == nil {
+				if !d.sidebarNavigating && d.data.Session != nil && d.data.Session.WorktreeID == item.WorktreeID && d.viewTabSelection[item.WorktreeID] == nil {
 					d.projectMenu.focusProject = d.sidebarProjectID(item.WorktreeID)
 				}
 			}
@@ -310,8 +323,43 @@ func (d *desktop) sidebarChatDialogs(ctx *n.Context) {
 	})
 }
 
+// departSidebarTerminal starts the removal of a Terminal agent's row once its
+// Terminal has retired, when the Sidebar closed it.
+func (d *desktop) departSidebarTerminal(tab string) {
+	s := &d.sidebarChatActions
+	fx := s.closingTerminals[tab]
+	if fx == nil {
+		return
+	}
+	delete(s.closingTerminals, tab)
+	if s.pending == nil {
+		s.pending = map[string]*sidebarChatDeparture{}
+	}
+	fx.began = time.Now()
+	fx.settled, fx.success = fx.began, true
+	s.pending[fx.item.Key()] = fx
+}
+
+// A close that was cancelled, failed or never started leaves its row in place.
+func (d *desktop) forgetUnclosedSidebarTerminals() {
+	for tab := range d.sidebarChatActions.closingTerminals {
+		closing := d.terminalClose.open && d.terminalClose.tabID == tab ||
+			slices.ContainsFunc(d.terminalClose.queue, func(r terminalCloseRequest) bool { return r.tabID == tab })
+		for target := range d.closingTerminals {
+			closing = closing || target.tab == tab
+		}
+		for target := range d.terminatingTerminals {
+			closing = closing || target.tab == tab
+		}
+		if !closing {
+			delete(d.sidebarChatActions.closingTerminals, tab)
+		}
+	}
+}
+
 func (d *desktop) sidebarChatDepartureLayer(ctx *n.Context) {
 	s, t := &d.sidebarChatActions, d.theme
+	d.forgetUnclosedSidebarTerminals()
 	if len(s.pending) == 0 {
 		return
 	}

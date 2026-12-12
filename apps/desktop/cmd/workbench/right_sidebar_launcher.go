@@ -19,19 +19,19 @@ type sidebarShortcut struct {
 // sidebarShortcuts lists what the right Sidebar opens, in the order people
 // reach for it: reviewing the Agent's changes first, then browsing the
 // checkout, running commands, and previewing the result.
-func (d *desktop) sidebarShortcuts(session *c.WorktreeSession) []sidebarShortcut {
+func (d *desktop) sidebarShortcuts(session *c.ChatView) []sidebarShortcut {
 	tr, worktree := d.tr, session.WorktreeID
 	hint := func(id shortcuts.CommandID) string {
 		return shortcuts.FormatCommand(id, shortcuts.Current(), d.keymap.overrides)
 	}
-	tool := func(id string) func() { return func() { d.openWorktreeTool(worktree, id) } }
+	tool := func(id string) func() { return func() { d.openViewTool(worktree, id) } }
 	// Tools that read the checkout are unavailable while its directory is
 	// missing, and nothing opens while the Worktree is busy.
 	busy := d.worktreeBusy(worktree)
 	missing := busy || !d.worktreeAvailable(worktree)
 	items := []sidebarShortcut{
-		{u.ContextMenuAction{ID: "source-control", Label: tr.WorktreeSourceControl(), Icon: "GitMergeIcon", Hint: hint(shortcuts.ViewSourceControl), Disabled: missing || !d.explorerGitEnabled(worktree)}, tool("source-control")},
-		{u.ContextMenuAction{ID: "file-explorer", Label: tr.WorktreeFiles(), Icon: "Files01Icon", Hint: hint(shortcuts.ViewFiles), Disabled: missing}, tool("file-explorer")},
+		{u.ContextMenuAction{ID: "source-control", Label: tr.ViewSourceControl(), Icon: "GitMergeIcon", Hint: hint(shortcuts.ViewSourceControl), Disabled: missing || !d.explorerGitEnabled(worktree)}, tool("source-control")},
+		{u.ContextMenuAction{ID: "file-explorer", Label: tr.ViewFiles(), Icon: "Files01Icon", Hint: hint(shortcuts.ViewFiles), Disabled: missing}, tool("file-explorer")},
 		{u.ContextMenuAction{ID: "new-terminal", Label: tr.TabsNewTerminal(), Icon: "ComputerTerminal01Icon", Hint: hint(shortcuts.NewTerminal), Disabled: busy || !d.canCreateTerminal()}, d.createTerminal},
 		{u.ContextMenuAction{ID: "new-browser", Label: tr.TabsNewBrowser(), Icon: "Globe02Icon", Hint: hint(shortcuts.NewBrowser), Disabled: busy || !d.browser.available}, d.createBrowser},
 	}
@@ -51,7 +51,7 @@ func runSidebarShortcut(items []sidebarShortcut, id string) {
 }
 
 // sidebarLauncher fills a shown Sidebar that holds no tool or Tab.
-func (d *desktop) sidebarLauncher(ctx *n.Context, session *c.WorktreeSession) {
+func (d *desktop) sidebarLauncher(ctx *n.Context, session *c.ChatView) {
 	t := d.theme
 	items := d.sidebarShortcuts(session)
 	// A bordered card centered in the panel, no wider than a menu needs.
@@ -60,7 +60,7 @@ func (d *desktop) sidebarLauncher(ctx *n.Context, session *c.WorktreeSession) {
 	area.Children(func() {
 		n.Column(ctx.Key("sidebar-launcher-cards")).FillWidth().MaxWidth(320).MinWidth(0).Gap(12).Children(func() {
 			list := n.Column(ctx.Key("sidebar-launcher")).FillWidth().MinWidth(0).Padding(6).Gap(2).
-				Radius(u.RadiusXL).Border(1, t.Tokens.Color("edge")).Label(d.tr.WorktreeOpenInSidebar())
+				Radius(u.RadiusXL).Border(1, t.Tokens.Color("edge")).Label(d.tr.ViewOpenInSidebar())
 			list.Children(func() {
 				for _, item := range items {
 					key := ctx.Key(item.ID)

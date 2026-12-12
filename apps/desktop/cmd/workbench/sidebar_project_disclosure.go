@@ -19,14 +19,14 @@ type sidebarProjectLayer struct {
 }
 
 type sidebarProjectMark struct {
-	item         c.WorktreeAgentSummary
+	item         c.ChatSummary
 	icon, button n.Element
 	selected     bool
 }
 
 func (l *sidebarProjectLayer) interactive() bool { return l == nil || l.active }
 
-func (l *sidebarProjectLayer) capture(item c.WorktreeAgentSummary, icon, button n.Element, selected bool) {
+func (l *sidebarProjectLayer) capture(item c.ChatSummary, icon, button n.Element, selected bool) {
 	if l != nil && item.Kind == "chat" {
 		l.marks = append(l.marks, sidebarProjectMark{item: item, icon: icon, button: button, selected: selected})
 	}

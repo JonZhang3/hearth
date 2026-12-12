@@ -245,11 +245,11 @@ func (d *desktop) callBrowserAgent(ctx context.Context, req c.BrowserAgentReques
 // browserAgentViewSession applies an Agent's tab change to the view that owns
 // the tab. It returns that view's session only when it is the presented view;
 // any other presented view did not change, and the desktop keeps presenting it.
-func (d *desktop) browserAgentViewSession(ctx context.Context, input c.BrowserAgentTabInput, tab *c.BrowserTab) (*c.WorktreeSession, error) {
-	if err := d.client.Request(ctx, "worktreeSession.browserAgentTab", input, tab); err != nil {
+func (d *desktop) browserAgentViewSession(ctx context.Context, input c.BrowserAgentTabInput, tab *c.BrowserTab) (*c.ChatView, error) {
+	if err := d.client.Request(ctx, "chatView.browserAgentTab", input, tab); err != nil {
 		return nil, err
 	}
-	session, _ := d.client.GetWorktreeSession(ctx, input.WorktreeID)
+	session, _ := d.client.GetChatView(ctx, input.WorktreeID)
 	if session == nil || session.ViewID != input.ViewID {
 		return nil, nil
 	}
@@ -285,7 +285,7 @@ func browserAgentChangesPage(tool string, args browserAgentArguments) bool {
 }
 
 func (d *desktop) browserAgentViewPresented(lease *browserAgentLease) bool {
-	session := d.presentedWorktreeSession()
+	session := d.presentedChatView()
 	return session != nil && session.ViewID == lease.view && session.WorktreeID == lease.key.worktree
 }
 
@@ -297,17 +297,17 @@ func (d *desktop) resolveBrowserAgentTab(ctx context.Context, input c.BrowserAge
 	// Changes to a view are ordered with the desktop's own writes to it.
 	if !input.Create && !input.Reveal {
 		var tab c.BrowserTab
-		err := d.client.Request(ctx, "worktreeSession.browserAgentTab", input, &tab)
+		err := d.client.Request(ctx, "chatView.browserAgentTab", input, &tab)
 		return tab, err
 	}
 	ch := make(chan resolution, 1)
 	_, err := browserOnMain(ctx, func() (bool, error) {
 		var output resolution
-		d.enqueueWorktreeOperation(input.WorktreeID, func(context.Context) (*c.WorktreeSession, error) {
+		d.enqueueWorktreeOperation(input.WorktreeID, func(context.Context) (*c.ChatView, error) {
 			if output.err = ctx.Err(); output.err != nil {
 				return nil, nil
 			}
-			var session *c.WorktreeSession
+			var session *c.ChatView
 			session, output.err = d.browserAgentViewSession(ctx, input, &output.tab)
 			return session, nil
 		}, func(error) {

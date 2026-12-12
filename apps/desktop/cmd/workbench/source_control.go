@@ -37,7 +37,7 @@ type sourceWorktree struct {
 	message                       string
 	changes                       sourceChangeList
 	changeStatus                  *c.SourceControlStatus
-	changeDisclosure              *c.WorktreeSourceControlState
+	changeDisclosure              *c.ViewSourceControlState
 	amend, signoff                bool
 	rangeAnchor                   string
 	commitDialog                  u.DialogState
@@ -274,14 +274,14 @@ func (d *desktop) sourceOpenDiffWithExpansion(worktree string, src c.GitDiffSour
 		collection = "turn"
 	}
 	focus := uuid.NewString()
-	tab := &c.GitDiffTab{WorktreeTabBase: c.WorktreeTabBase{ID: uuid.NewString(), Kind: "git-diff", Title: path.Base(src.Path), Status: "ready", CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)}, WorktreeID: worktree, Source: src, FocusRequest: &focus}
+	tab := &c.GitDiffTab{ViewTabBase: c.ViewTabBase{ID: uuid.NewString(), Kind: "git-diff", Title: path.Base(src.Path), Status: "ready", CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)}, WorktreeID: worktree, Source: src, FocusRequest: &focus}
 	if expandAll {
 		tab.ExpandAll = &expandAll
 	}
 	if collection != "" {
 		tab.Collection = &collection
 	}
-	d.changeWorktreeSession(worktree, func(current *c.WorktreeSession) (*c.WorktreeSession, error) {
+	d.changeChatView(worktree, func(current *c.ChatView) (*c.ChatView, error) {
 		for _, item := range current.Tabs {
 			tab, ok := item.(*c.GitDiffTab)
 			if !ok || tab.WorktreeID != worktree || tab.Source.Kind != src.Kind {
@@ -301,7 +301,7 @@ func (d *desktop) sourceOpenDiffWithExpansion(worktree string, src c.GitDiffSour
 			if !same {
 				continue
 			}
-			next, err := core.ActivateWorktreeTab(current, tab.ID)
+			next, err := core.ActivateViewTab(current, tab.ID)
 			if err != nil {
 				return nil, err
 			}
@@ -319,7 +319,7 @@ func (d *desktop) sourceOpenDiffWithExpansion(worktree string, src c.GitDiffSour
 			}
 			return next, nil
 		}
-		return core.InsertWorktreeTab(current, tab, "")
+		return core.InsertViewTab(current, tab, "")
 	})
 }
 

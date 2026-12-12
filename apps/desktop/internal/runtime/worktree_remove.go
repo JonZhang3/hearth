@@ -13,7 +13,7 @@ import (
 
 // RemoveWorktree repeats the ownership and safety inspection after admission
 // to the Project mutation queue. Git itself performs the final clean check.
-func (p *ProjectAdder) RemoveWorktree(ctx context.Context, input c.WorktreeRemoveInput, sessions *SessionSnapshotStore, resources *WorktreeResources) (*c.WorktreeRemoveResult, error) {
+func (p *ProjectAdder) RemoveWorktree(ctx context.Context, input c.WorktreeRemoveInput, sessions *ChatViewStore, resources *WorktreeResources) (*c.WorktreeRemoveResult, error) {
 	if input.DeleteBranch && !input.DeleteWorktree {
 		return nil, sshPromptError("WORKTREE_REMOVE_BLOCKED", "Remove the worktree before deleting its branch.")
 	}
@@ -98,12 +98,12 @@ func (s *SQLiteStorage) removeLocalWorktree(ctx context.Context, w c.Worktree, p
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.transaction(func() error {
+		// A checkout kept on disk is only hidden: adding it again revives it.
+		availability := "removed"
 		if preserve {
-			if _, err := s.conn.ExecContext(ctx, `INSERT OR IGNORE INTO removed_local_worktrees(project_id,path) VALUES(?,?)`, w.ProjectID, w.Path); err != nil {
-				return err
-			}
+			availability = "detached"
 		}
-		result, err := s.conn.ExecContext(ctx, `UPDATE worktrees SET availability='removed' WHERE id=? AND project_id=? AND is_main_worktree=0 AND availability!='removed'`, w.ID, w.ProjectID)
+		result, err := s.conn.ExecContext(ctx, `UPDATE worktrees SET availability=? WHERE id=? AND project_id=? AND is_main_worktree=0 AND availability NOT IN ('removed','detached')`, availability, w.ID, w.ProjectID)
 		if err != nil {
 			return err
 		}

@@ -56,11 +56,11 @@ func (d *desktop) captureTray(ctx *n.Context) {
 
 // captureChat is the Chat whose Composer takes captures: the presented view's.
 func (d *desktop) captureChat() *chatView {
-	v := d.presentedWorktreeSession()
+	v := d.presentedChatView()
 	if v == nil {
 		return nil
 	}
-	view := d.worktreeViewChat(v, false)
+	view := d.viewChat(v, false)
 	if view == nil || view.sending || view.queueBusy || view.movingWorktree || view.composerMenu.importing || view.snapshot.Thread.SideMode == c.ChatSideModeReadOnly {
 		return nil
 	}

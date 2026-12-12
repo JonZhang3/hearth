@@ -8,10 +8,10 @@ import (
 	c "github.com/JonZhang3/hearth/internal/contracts"
 )
 
-// SaveWorktreeSessions saves views, as tests that predate per-Chat views do.
+// SaveChatViewSnapshots saves views, as tests that predate per-Chat views do.
 // Each File Tab's draft goes to the Worktree's shared File Tabs, as the
 // session store saves it.
-func (s *SQLiteStorage) SaveWorktreeSessions(sessions []*c.WorktreeSession) error {
+func (s *SQLiteStorage) SaveChatViewSnapshots(sessions []*c.ChatView) error {
 	files := []worktreeFileWrite{}
 	for _, session := range sessions {
 		for _, tab := range session.Tabs {
@@ -20,15 +20,15 @@ func (s *SQLiteStorage) SaveWorktreeSessions(sessions []*c.WorktreeSession) erro
 			}
 		}
 	}
-	return s.SaveWorktreeViews(sessions, nil, nil, files)
+	return s.SaveChatViews(sessions, nil, nil, files)
 }
 
-// GetWorktreeSession reads a Worktree's blank view, whose ID is the
+// GetChatView reads a Worktree's blank view, whose ID is the
 // Worktree's, with its File Tabs' shared state, drafts included.
-func (s *SQLiteStorage) GetWorktreeSession(id string) (*c.WorktreeSession, error) {
+func (s *SQLiteStorage) GetChatView(id string) (*c.ChatView, error) {
 	s.mu.Lock()
 	var raw string
-	err := s.conn.QueryRowContext(context.Background(), "SELECT snapshot_json FROM worktree_views WHERE view_id = ?", id).Scan(&raw)
+	err := s.conn.QueryRowContext(context.Background(), "SELECT snapshot_json FROM chat_views WHERE view_id = ?", id).Scan(&raw)
 	s.mu.Unlock()
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
@@ -36,7 +36,7 @@ func (s *SQLiteStorage) GetWorktreeSession(id string) (*c.WorktreeSession, error
 	if err != nil {
 		return nil, err
 	}
-	session, err := c.ParseWorktreeSession([]byte(raw))
+	session, err := c.ParseChatView([]byte(raw))
 	if err != nil {
 		return nil, err
 	}
@@ -49,7 +49,7 @@ func (s *SQLiteStorage) GetWorktreeSession(id string) (*c.WorktreeSession, error
 }
 
 // withSharedFiles gives a stored view its File Tabs' shared state.
-func withSharedFiles(session *c.WorktreeSession, files []*c.FileTab) {
+func withSharedFiles(session *c.ChatView, files []*c.FileTab) {
 	for i, tab := range session.Tabs {
 		if file, ok := tab.(*c.FileTab); ok {
 			for _, shared := range files {
@@ -61,7 +61,7 @@ func withSharedFiles(session *c.WorktreeSession, files []*c.FileTab) {
 	}
 }
 
-// ListWorktreeSessions lists every valid view.
-func (s *SQLiteStorage) ListWorktreeSessions() ([]*c.WorktreeSession, error) {
-	return s.ListAllWorktreeViews()
+// ListChatViewSnapshots lists every valid view.
+func (s *SQLiteStorage) ListChatViewSnapshots() ([]*c.ChatView, error) {
+	return s.ListAllChatViews()
 }

@@ -40,10 +40,10 @@ type runtimeRequests struct {
 	maintenance           *r.ProviderMaintenance
 	providerSettings      *r.ProviderSettingsService
 	background            *r.ProviderBackgroundService
-	navigation            *r.AgentNavigation
+	navigation            *r.ChatNavigation
 	bindings              *r.RemoteProjectBindings
 	projects              *r.ProjectAdder
-	snapshots             *r.SessionSnapshotStore
+	snapshots             *r.ChatViewStore
 	resources             *r.WorktreeResources
 	resourceMonitor       *r.ResourceMonitor
 	webServers            *r.WebServerMonitor
@@ -179,16 +179,20 @@ func (rpc *runtimeRequests) handle(ctx context.Context, request c.Request) (any,
 	case "provider.maintenance.prepare", "provider.maintenance.execute", c.ProviderMaintenanceExecuteBatchMethod:
 		return rpc.maintenance.Handle(ctx, request)
 	case "provider.applicationSettings.get", "provider.applicationSettings.update":
+		if request.Method == "provider.applicationSettings.get" {
+			// Opening Settings picks up edits made to config.toml elsewhere.
+			_, _ = rpc.storage.ProviderSettings().Refresh()
+		}
 		return rpc.providerSettings.Handle(ctx, request)
 	case "provider.backgroundActivity.report", "provider.hostPower.update":
 		return rpc.background.Handle(ctx, request)
-	case "worktreeSession.agentHistory":
-		var input c.AgentHistoryRead
+	case "chatNavigation.list":
+		var input c.ChatListRead
 		if err := json.Unmarshal(request.Params, &input); err != nil {
 			return nil, err
 		}
 		return rpc.archives.ReadHistory(ctx, rpc.navigation, input)
-	case "worktreeSession.agentSnapshot":
+	case "chatNavigation.getSnapshot":
 		return rpc.navigation.Snapshot()
 	case "worktree.createOptions", "worktree.references.search", "worktree.create":
 		return rpc.bindings.HandleWorktreeCreation(ctx, request, rpc.projects)
@@ -410,7 +414,7 @@ func (rpc *runtimeRequests) handle(ctx context.Context, request c.Request) (any,
 				log.Printf("clone progress: %v", err)
 			}
 		})
-	case "worktreeSession.get", "worktreeSession.update", "worktreeSession.activate", "worktreeSession.openTerminal", "worktreeSession.browserAgentTab", "worktreeSession.simulatorDevice", "worktreeSession.updateFileDraft", "applicationSession.get", "applicationSession.update", "worktreeSession.listDirtyDrafts":
+	case "chatView.get", "chatView.update", "chatView.activate", "chatView.openTerminal", "chatView.browserAgentTab", "chatView.simulatorDevice", "fileDraft.update", "applicationSession.get", "applicationSession.update", "fileDraft.listDirty":
 		return rpc.sessions.Handle(request)
 	default:
 		return nil, fmt.Errorf("unsupported native method: %s", request.Method)

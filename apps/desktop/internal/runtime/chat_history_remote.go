@@ -47,39 +47,45 @@ func (a *RemoteChatArchive) confirmOwner(owner archiveOwner) error {
 	return nil
 }
 
-// ReadHistory keeps remote cursors opaque and checks that every row belongs to
-// the same Worktree before admitting it to desktop navigation.
-func (a *RemoteChatArchive) ReadHistory(ctx context.Context, navigation *AgentNavigation, input c.AgentHistoryRead) (c.AgentHistoryResult, error) {
+// ReadHistory keeps remote cursors opaque and checks that every row of an SSH
+// Worktree's history belongs to that Worktree before admitting it to desktop
+// navigation.
+func (a *RemoteChatArchive) ReadHistory(ctx context.Context, navigation *ChatNavigation, input c.ChatListRead) (c.ChatListResult, error) {
 	if !input.Valid() {
-		return c.AgentHistoryResult{}, errors.New("invalid Worktree history cursor")
+		return c.ChatListResult{}, errors.New("invalid Chat history cursor")
+	}
+	// A Project's history lists the Chats this desktop keeps; an SSH host
+	// keeps those of the Worktrees it runs.
+	if input.ProjectID != "" {
+		return navigation.History(ctx, input)
 	}
 	owner, err := a.historyOwner(input.WorktreeID)
 	if err != nil {
-		return c.AgentHistoryResult{}, err
+		return c.ChatListResult{}, err
 	}
 	if owner.host == "" {
 		return navigation.History(ctx, input)
 	}
 	params, _ := json.Marshal(input)
-	raw, err := a.requestHistory(ctx, owner, "worktreeSession.agentHistory", params)
+	raw, err := a.requestHistory(ctx, owner, "chatNavigation.list", params)
 	if err != nil {
-		return c.AgentHistoryResult{}, err
+		return c.ChatListResult{}, err
 	}
-	result := raw.(*c.AgentHistoryResult)
-	next := c.AgentHistoryRead{WorktreeID: result.WorktreeID, Cursor: result.NextCursor}
+	result := raw.(*c.ChatListResult)
+	next := c.ChatListRead{WorktreeID: result.WorktreeID, Cursor: result.NextCursor}
 	if result.WorktreeID != owner.worktree || !next.Valid() {
-		return c.AgentHistoryResult{}, errors.New("SSH Relay returned a different Worktree or invalid history cursor")
+		return c.ChatListResult{}, errors.New("SSH Relay returned a different Worktree or invalid history cursor")
 	}
 	session, err := a.local.sessions.GetWorktree(owner.worktree)
 	if err != nil {
-		return c.AgentHistoryResult{}, err
+		return c.ChatListResult{}, err
 	}
 	client, err := a.relay(ctx, owner.host)
 	hostRun := err == nil && relaySupports(client, RemoteChatExecutionCapability)
 	for i := range result.Items {
 		item := &result.Items[i]
 		if item.WorktreeID != owner.worktree || item.Kind != "chat" || item.ThreadID == "" {
-			return c.AgentHistoryResult{}, errors.New("SSH Relay returned a Chat belonging to another Worktree")
+			return c.ChatListResult{}, errors.New("SSH Relay returned a Chat belonging to another Worktree")
 		}
 		projectRemoteHistoryChat(item, session, hostRun)
 	}
@@ -93,7 +99,7 @@ func (a *RemoteChatArchive) ReadHistory(ctx context.Context, navigation *AgentNa
 // The Relay owns transcript history. The desktop owns tab placement. A Relay
 // that runs Chats keeps its archive and edit actions; older Relays only serve
 // read-only history.
-func projectRemoteHistoryChat(item *c.WorktreeAgentSummary, session *c.WorktreeSession, hostRun bool) {
+func projectRemoteHistoryChat(item *c.ChatSummary, session *c.ChatView, hostRun bool) {
 	if !hostRun {
 		item.CanArchive = nil
 		item.ReadOnly = true

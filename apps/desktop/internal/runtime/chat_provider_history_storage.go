@@ -82,7 +82,7 @@ func (s *SQLiteStorage) historyBindingForThread(threadID string) (*historyBindin
 func (s *SQLiteStorage) historyBindingForThreadLocked(threadID string) (*historyBinding, error) {
 	binding := &historyBinding{threadID: threadID}
 	var activated *string
-	err := s.conn.QueryRowContext(context.Background(), `SELECT h.provider_instance_id,h.provider_account_id,h.native_session_id,h.activated_at,t.worktree_id FROM provider_history_imports h JOIN chat_threads t ON t.thread_id=h.thread_id WHERE h.thread_id=?`, threadID).Scan(&binding.instance, &binding.scope, &binding.id, &activated, &binding.worktree)
+	err := s.conn.QueryRowContext(context.Background(), `SELECT h.provider_instance_id,h.provider_account_id,h.native_session_id,h.activated_at,chat.worktree_id FROM provider_history_imports h JOIN chat_threads t ON t.thread_id=h.thread_id JOIN chats chat ON chat.id=t.chat_id WHERE h.thread_id=?`, threadID).Scan(&binding.instance, &binding.scope, &binding.id, &activated, &binding.worktree)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -151,7 +151,7 @@ func (s *ChatService) importProviderHistory(ctx context.Context, input c.Provide
 		}
 		return s.openChatSnapshotLocked(c.ChatTabOpenInput{ThreadID: threadID, WorktreeID: worktree.ID, TabID: input.TabID, TargetGroupID: input.TargetGroupID, OpenMode: "pinned"}, snapshot)
 	}
-	if slices.ContainsFunc(current.Tabs, func(tab c.WorktreeTab) bool { return tab.TabIdentity().ID == input.TabID }) {
+	if core.HasViewTab(current, input.TabID) {
 		return nil, errors.New("Tab identity already exists.")
 	}
 	model, mode, err := s.historyModel(*config, history.session.ModelID)
@@ -167,7 +167,7 @@ func (s *ChatService) importProviderHistory(ctx context.Context, input c.Provide
 	if history.lastUsedModelID != "" {
 		thread.LastAcceptedModelID = &history.lastUsedModelID
 	}
-	tab := &c.ChatTab{WorktreeTabBase: c.WorktreeTabBase{ID: input.TabID, Kind: "chat", Status: "ready", Title: thread.Title, CreatedAt: now}, WorktreeID: worktree.ID, ThreadID: thread.ID}
+	tab := &c.ChatTab{ViewTabBase: c.ViewTabBase{ID: input.TabID, Kind: "chat", Status: "ready", Title: thread.Title, CreatedAt: now}, WorktreeID: worktree.ID, ThreadID: thread.ID}
 	// The imported conversation opens in its own view, like any Chat.
 	next, err := s.sessions.newViewLocked(worktree.ID, thread.ID)
 	if err != nil {
@@ -211,7 +211,7 @@ func (s *ChatService) importProviderHistory(ctx context.Context, input c.Provide
 		return nil, err
 	}
 	snapshot, err := s.storage.ReadChatSnapshot(thread.ID, 25, nil)
-	return &c.ChatTabCreateResult{WorktreeSession: next, Snapshot: snapshot}, err
+	return &c.ChatTabCreateResult{ChatView: next, Snapshot: snapshot}, err
 }
 
 func (s *ChatService) historyModel(config c.ProviderInstanceConfig, nativeModel string) (c.ModelSelection, string, error) {
@@ -440,7 +440,7 @@ func (s *SQLiteStorage) refreshDormantHistory(id string, history historyTranscri
 		}
 		thread.MessageCount, thread.NextOrdinal = len(history.messages), history.nextOrdinal
 		thread.UpdatedAt = chatNow()
-		if _, err = s.writeChatThreadLocked(thread, "thread.history-synchronized"); err != nil {
+		if _, err = s.writeChatThreadLocked(thread); err != nil {
 			return err
 		}
 		_, err = s.conn.ExecContext(ctx, `UPDATE provider_history_imports SET synchronized_at=?,native_updated_at=?,last_sync_error=NULL WHERE thread_id=?`, thread.UpdatedAt, history.session.UpdatedAt, id)

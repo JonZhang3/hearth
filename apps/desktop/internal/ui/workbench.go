@@ -10,7 +10,7 @@ import (
 
 // WorkbenchSlots keep mounted feature owners outside the shell. In particular,
 // resizing or collapsing navigation must never reconstruct editors or sessions.
-// Main owns the original WorktreeTabLayout, including the right tools area.
+// Main owns the original ViewTabLayout, including the right tools area.
 type WorkbenchSlots struct {
 	Sidebar func()
 	Main    func(app.ShellWidths)

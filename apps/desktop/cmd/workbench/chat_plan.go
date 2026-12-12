@@ -376,7 +376,7 @@ func (d *desktop) chatPlanDecision(ctx *n.Context, view *chatView, activity *c.C
 }
 
 func (d *desktop) focusFailedPlanSource(source c.ChatThread, target string) {
-	worktree := d.presentedWorktreeSession()
+	worktree := d.presentedChatView()
 	if worktree == nil || worktree.ActiveTabID == nil || worktree.WorktreeID != source.WorktreeID {
 		return
 	}
@@ -411,14 +411,14 @@ func (d *desktop) submitChatPlan(view *chatView, requestID, action string) {
 	var source, next *c.ChatThreadSnapshot
 	var dispatchErr error
 	target := thread.ID
-	d.enqueueWorktreeOperation(thread.WorktreeID, func(ctx context.Context) (*c.WorktreeSession, error) {
+	d.enqueueWorktreeOperation(thread.WorktreeID, func(ctx context.Context) (*c.ChatView, error) {
 		var err error
-		var saved *c.WorktreeSession
+		var saved *c.ChatView
 		if action != "dismiss" {
-			saved, err = d.persistWorktreeChange(ctx, thread.WorktreeID, func(current *c.WorktreeSession) (*c.WorktreeSession, error) {
+			saved, err = d.persistWorktreeChange(ctx, thread.WorktreeID, func(current *c.ChatView) (*c.ChatView, error) {
 				for _, item := range current.Tabs {
 					if tab, ok := item.(*c.ChatTab); ok && tab.ThreadID == thread.ID {
-						return core.PinWorktreeTab(current, tab.ID)
+						return core.PinViewTab(current, tab.ID)
 					}
 				}
 				return current, nil
@@ -432,7 +432,7 @@ func (d *desktop) submitChatPlan(view *chatView, requestID, action string) {
 			created, err = d.client.CreateChatTab(ctx, c.ChatTabCreateInput{WorktreeID: thread.WorktreeID, TargetGroupID: worktree.FocusedGroupID, TabID: uuid.NewString(), OpenMode: "pinned", ProviderInstanceID: thread.ProviderInstanceID, ProviderAccountID: thread.ProviderAccountID, ModelID: thread.ModelID, ModelOptions: thread.ModelOptions, RuntimeMode: thread.RuntimeMode, InteractionMode: "default"})
 			if err == nil {
 				target = created.Snapshot.Thread.ID
-				saved = created.WorktreeSession
+				saved = created.ChatView
 			}
 		}
 		if err == nil && action == "dismiss" {

@@ -31,18 +31,18 @@ func (d *desktop) openAgentsTab(worktree, parent, agent, title, group string) {
 		}
 		d.chat.agentListFocus[parent] = group
 	}
-	d.changeWorktreeSession(worktree, func(s *c.WorktreeSession) (*c.WorktreeSession, error) {
+	d.changeChatView(worktree, func(s *c.ChatView) (*c.ChatView, error) {
 		for _, item := range s.Tabs {
 			if t, ok := item.(*c.SubagentTab); ok && t.ParentThreadID == parent {
 				t.AgentID, t.Title = agent, title
 				if !slices.Contains(s.Sidebar.TabIDs, t.ID) {
-					return core.MoveWorktreeTab(s, t.ID, core.WorktreeTabMoveTarget{Kind: "sidebar"})
+					return core.MoveViewTab(s, t.ID, core.ViewTabMoveTarget{Kind: "sidebar"})
 				}
-				return core.ActivateWorktreeTab(s, t.ID)
+				return core.ActivateViewTab(s, t.ID)
 			}
 		}
-		tab := &c.SubagentTab{WorktreeTabBase: c.WorktreeTabBase{ID: uuid.NewString(), Kind: "subagent", Title: title, Status: "ready", CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)}, WorktreeID: worktree, ParentThreadID: parent, AgentID: agent}
-		return core.InsertWorktreeSidebarTab(s, tab)
+		tab := &c.SubagentTab{ViewTabBase: c.ViewTabBase{ID: uuid.NewString(), Kind: "subagent", Title: title, Status: "ready", CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)}, WorktreeID: worktree, ParentThreadID: parent, AgentID: agent}
+		return core.InsertViewSidebarTab(s, tab)
 	})
 }
 

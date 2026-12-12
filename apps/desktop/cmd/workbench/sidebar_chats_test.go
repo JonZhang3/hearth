@@ -29,11 +29,12 @@ func TestCommittedArchiveReleasesClosedChatViewsAndKeepsUnsavedEdits(t *testing.
 	}
 }
 
-// A Project lists the Chats of all its Worktrees as one history. Paging it
-// must show every Chat exactly once and newest first, even when Worktrees
-// interleave in time; a skipped Chat would vanish from navigation.
-func TestProjectHistoryPagesEveryWorktreeChatOnce(t *testing.T) {
-	stored := map[string][]c.WorktreeAgentSummary{}
+// A Project lists its local Chats and those its SSH host keeps as one
+// history. Paging it must show every Chat exactly once and newest first, even
+// when the sources interleave in time; a skipped Chat would vanish from
+// navigation.
+func TestProjectHistoryPagesEveryChatOnce(t *testing.T) {
+	stored := map[string][]c.ChatSummary{}
 	var want []string
 	for index := range 29 {
 		worktree := "main"
@@ -42,36 +43,36 @@ func TestProjectHistoryPagesEveryWorktreeChatOnce(t *testing.T) {
 		}
 		id := fmt.Sprintf("thread-%02d", index)
 		stamp := time.Date(2026, 1, 1, 0, 0, index/2, 0, time.UTC).Format(time.RFC3339Nano)
-		stored[worktree] = append(stored[worktree], c.WorktreeAgentSummary{Kind: "chat", WorktreeID: worktree, ThreadID: id, SortAt: stamp})
+		stored[worktree] = append(stored[worktree], c.ChatSummary{Kind: "chat", WorktreeID: worktree, ThreadID: id, SortAt: stamp})
 		want = append(want, id)
 	}
-	// Runtime returns one keyset page per Worktree, ordered by (sortAt, threadId).
-	read := func(worktree string, cursor *c.AgentHistoryCursor) c.AgentHistoryResult {
+	// Each source returns one keyset page, ordered by (sortAt, chatId).
+	read := func(worktree string, cursor *c.ChatListCursor) c.ChatListResult {
 		items := slices.Clone(stored[worktree])
 		slices.SortFunc(items, compareSidebarHistory)
 		if cursor != nil {
-			items = slices.DeleteFunc(items, func(item c.WorktreeAgentSummary) bool {
-				return compareSidebarHistory(item, c.WorktreeAgentSummary{SortAt: cursor.SortAt, ThreadID: cursor.ThreadID}) <= 0
+			items = slices.DeleteFunc(items, func(item c.ChatSummary) bool {
+				return compareSidebarHistory(item, c.ChatSummary{SortAt: cursor.SortAt, ChatID: cursor.ChatID}) <= 0
 			})
 		}
-		result := c.AgentHistoryResult{WorktreeID: worktree}
+		result := c.ChatListResult{WorktreeID: worktree}
 		if len(items) > sidebarHistoryPage {
 			last := items[sidebarHistoryPage-1]
-			result.NextCursor = &c.AgentHistoryCursor{SortAt: last.SortAt, ThreadID: last.ThreadID}
+			result.NextCursor = &c.ChatListCursor{SortAt: last.SortAt, ChatID: sidebarChatID(last)}
 			items = items[:sidebarHistoryPage]
 		}
 		result.Items = items
 		return result
 	}
-	streams := []*sidebarHistoryStream{{source: sidebarHistorySource{worktree: "main"}}, {source: sidebarHistorySource{worktree: "linked"}}}
+	streams := []*sidebarHistoryStream{{source: sidebarHistorySource{project: "main"}}, {source: sidebarHistorySource{worktree: "linked"}}}
 	refill := func(empty []*sidebarHistoryStream) error {
 		for _, stream := range empty {
-			result := read(stream.source.worktree, stream.cursor)
+			result := read(stream.source.project+stream.source.worktree, stream.cursor)
 			stream.buffer, stream.cursor, stream.done = result.Items, result.NextCursor, result.NextCursor == nil
 		}
 		return nil
 	}
-	var got []c.WorktreeAgentSummary
+	var got []c.ChatSummary
 	for page := 0; slices.ContainsFunc(streams, (*sidebarHistoryStream).more); page++ {
 		if page > 10 {
 			t.Fatal("history paging did not finish")

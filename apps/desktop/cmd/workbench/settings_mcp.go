@@ -28,6 +28,7 @@ type mcpSettingsView struct {
 	authStates                              map[string]string
 	authPending                             map[string]bool
 	oauthPrompt                             mcpOAuthPrompt
+	keyStorage                              string
 }
 
 type mcpRowMember struct {
@@ -98,6 +99,10 @@ func (d *desktop) loadSettingsMcp(force bool) {
 				}
 			}
 		}
+		keyStorage := ""
+		if d.mcpVault != nil {
+			keyStorage, _ = d.mcpVault("status", "")
+		}
 		results := make(chan mcpProviderResult, len(providers))
 		for _, provider := range providers {
 			go func(id string) {
@@ -116,7 +121,7 @@ func (d *desktop) loadSettingsMcp(force bool) {
 			}
 		}
 		mygo.RunOnMain(func() {
-			s.loading, s.initialized, s.err = false, true, err
+			s.loading, s.initialized, s.err, s.keyStorage = false, true, err, keyStorage
 			if err == nil && revision == s.inventoryRevision && len(s.toggling) == 0 {
 				for id := range failures {
 					if cached, ok := s.inventory[id]; ok {
@@ -224,6 +229,9 @@ func (d *desktop) settingsMcpPage(ctx *n.Context) {
 		})
 		if s.err != nil {
 			d.mcpLoadError(ctx, "", d.mcpErrorLabel(s.err), busy)
+		}
+		if s.keyStorage == "local" {
+			n.Text(ctx.Key("key-storage"), tr.SettingsMcpLocalKeyStorage()).FillWidth().Role(n.RoleStatus).TextColor(t.Tokens.Color("muted-foreground"))
 		}
 		for _, provider := range s.providers {
 			if message := s.inventory[provider.Config.InstanceID].ConfigError; message != "" {

@@ -64,7 +64,7 @@ func (s *ScriptService) Handle(ctx context.Context, request c.Request) (any, err
 		}
 		return s.storage.CreateScripts(*input)
 	case "script.discover":
-		id, err := c.ParseWorktreeSessionGetInput(request.Params)
+		id, err := c.ParseChatViewGetInput(request.Params)
 		if err != nil {
 			return nil, err
 		}

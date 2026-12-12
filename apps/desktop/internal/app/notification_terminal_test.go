@@ -6,9 +6,9 @@ import (
 	c "github.com/JonZhang3/hearth/internal/contracts"
 )
 
-func terminalSummary(activity string, sequence int64) c.WorktreeAgentSummary {
+func terminalSummary(activity string, sequence int64) c.ChatSummary {
 	tab := "tab-1"
-	return c.WorktreeAgentSummary{Kind: "terminal", WorktreeID: "ws", PaneID: "pane:1", TabID: &tab, Activity: activity, StatusSequence: &sequence}
+	return c.ChatSummary{Kind: "terminal", WorktreeID: "ws", PaneID: "pane:1", TabID: &tab, Activity: activity, StatusSequence: &sequence}
 }
 
 // A Terminal Agent must notify once per real status change: a startup

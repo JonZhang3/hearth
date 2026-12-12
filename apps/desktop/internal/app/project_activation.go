@@ -14,7 +14,7 @@ type ProjectActivationRuntime interface {
 	AddProject(context.Context, c.ProjectAddInput) (*c.ProjectAddResult, error)
 	GetApplicationSession(context.Context) (*c.ApplicationSession, error)
 	UpdateApplicationSession(context.Context, *c.ApplicationSession) (*c.ApplicationSession, error)
-	GetWorktreeSession(context.Context, string) (*c.WorktreeSession, error)
+	GetChatView(context.Context, string) (*c.ChatView, error)
 }
 
 // ProjectActivation serializes navigation commits, keeping failed reads from
@@ -27,7 +27,7 @@ type ProjectActivation struct {
 type ActivatedProjects struct {
 	Projects    []c.ProjectWithWorktrees
 	Application *c.ApplicationSession
-	Session     *c.WorktreeSession
+	Session     *c.ChatView
 }
 
 func NewProjectActivation(runtime ProjectActivationRuntime) *ProjectActivation {
@@ -52,7 +52,7 @@ func (a *ProjectActivation) load(ctx context.Context) (*ActivatedProjects, error
 		for _, p := range projects {
 			for _, w := range p.Worktrees {
 				if w.ID == *application.CurrentWorktreeID {
-					result.Session, err = a.runtime.GetWorktreeSession(ctx, w.ID)
+					result.Session, err = a.runtime.GetChatView(ctx, w.ID)
 					return result, err
 				}
 			}
@@ -121,7 +121,7 @@ func (a *ProjectActivation) SelectWhileCurrent(ctx context.Context, id string, c
 			if worktree.ID != id {
 				continue
 			}
-			session, err := a.runtime.GetWorktreeSession(ctx, id)
+			session, err := a.runtime.GetChatView(ctx, id)
 			if err != nil {
 				return nil, err
 			}
@@ -134,14 +134,14 @@ func (a *ProjectActivation) SelectWhileCurrent(ctx context.Context, id string, c
 }
 
 func (a *ProjectActivation) activateWhileCurrent(ctx context.Context, projects []c.ProjectWithWorktrees, w c.Worktree, current func() bool) (*ActivatedProjects, error) {
-	session, err := a.runtime.GetWorktreeSession(ctx, w.ID)
+	session, err := a.runtime.GetChatView(ctx, w.ID)
 	if err != nil {
 		return nil, err
 	}
 	return a.persistActivation(ctx, projects, w, session, current)
 }
 
-func (a *ProjectActivation) persistActivation(ctx context.Context, projects []c.ProjectWithWorktrees, w c.Worktree, session *c.WorktreeSession, current func() bool) (*ActivatedProjects, error) {
+func (a *ProjectActivation) persistActivation(ctx context.Context, projects []c.ProjectWithWorktrees, w c.Worktree, session *c.ChatView, current func() bool) (*ActivatedProjects, error) {
 	if !current() {
 		return nil, nil
 	}
@@ -211,7 +211,7 @@ func (a *ProjectActivation) selectRemovalFallback(ctx context.Context, preferred
 		for _, project := range projects {
 			for _, worktree := range project.Worktrees {
 				if worktree.ID == *application.CurrentWorktreeID {
-					session, err := a.runtime.GetWorktreeSession(ctx, worktree.ID)
+					session, err := a.runtime.GetChatView(ctx, worktree.ID)
 					return &ActivatedProjects{Projects: projects, Application: application, Session: session}, err
 				}
 			}

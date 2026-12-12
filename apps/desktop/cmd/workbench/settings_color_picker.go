@@ -12,6 +12,7 @@ import (
 )
 
 type settingPickerState struct {
+	pressing                    bool
 	color, initial              n.Color
 	hue, saturation, brightness float64
 	format                      int
@@ -62,11 +63,12 @@ func hsvColor(h, s, v float64) n.Color {
 }
 func pickerHex(color n.Color) string { return fmt.Sprintf("#%02x%02x%02x", color.R, color.G, color.B) }
 
-func (d *desktop) colorPickerPopover(ctx *n.Context, anchor n.Element, open *bool, label, value string, change func(string)) {
+// release, when set, runs when the pointer lets go of the well or hue slider.
+func (d *desktop) colorPickerPopover(ctx *n.Context, anchor n.Element, open *bool, label, value string, change func(string), release func()) {
 	const width = 232
 	motion := n.Local(anchor, "color-picker-popover", func() u.MorphPopoverState { return u.MorphPopoverState{} })
 	d.theme.MorphPopover(ctx, motion, anchor, open, width, label, func() {
-		d.settingColorPicker(ctx, value, change, func() {
+		d.settingColorPicker(ctx, value, change, release, func() {
 			*open = false
 			ctx.Invalidate()
 		})
@@ -75,7 +77,7 @@ func (d *desktop) colorPickerPopover(ctx *n.Context, anchor n.Element, open *boo
 
 // settingColorPicker replaces Chromium's RGB/HSL/HEX chooser with native drawing.
 // Only opaque colors are published.
-func (d *desktop) settingColorPicker(ctx *n.Context, value string, change func(string), closePicker func()) {
+func (d *desktop) settingColorPicker(ctx *n.Context, value string, change func(string), release, closePicker func()) {
 	t, tr := d.theme, d.tr
 	root := n.Column(ctx).FillWidth().Height(250).MinWidth(0).Gap(0).FontWeight(400).FontSize(t.UIFontSize).FixedLineHeight(t.UIFontSize * 1.5).TextColor(t.Tokens.Color("popover-foreground"))
 	state := n.Local(root, "color-picker", func() settingPickerState {
@@ -111,6 +113,7 @@ func (d *desktop) settingColorPicker(ctx *n.Context, value string, change func(s
 	root.Children(func() {
 		well := n.Box(ctx).FillWidth().Height(137).Focusable().AutoFocus().Role(n.RoleSlider).Label(tr.ColorPickerLabel("well")).Range(0, 232*137, math.Round((1-state.brightness)*136)*231+math.Round(state.saturation*231)).Value(fmt.Sprintf("X: %.0f, Y: %.0f", state.saturation*231, (1-state.brightness)*136)).Cursor(n.CursorCrosshair)
 		well.Dragged()
+		pressing := well.Pressed()
 		if well.Pressed() {
 			x, y, _ := well.PointerPosition()
 			r := well.Bounds()
@@ -148,6 +151,7 @@ func (d *desktop) settingColorPicker(ctx *n.Context, value string, change func(s
 			n.Box(ctx).Size(32, 32).Radius(32/2.0).Background(state.color).Border(1, t.Tokens.Color("edge"))
 			hue := n.Box(ctx).Width(167).Height(32).Focusable().Role(n.RoleSlider).Label(tr.ColorPickerLabel("hueSlider")).Range(0, 359, state.hue)
 			hue.Dragged()
+			pressing = pressing || hue.Pressed()
 			if hue.Pressed() {
 				x, _, _ := hue.PointerPosition()
 				setHSV(min(359, max(0, float64(x)/166*360)), state.saturation, state.brightness)
@@ -171,6 +175,10 @@ func (d *desktop) settingColorPicker(ctx *n.Context, value string, change func(s
 			})
 		})
 		d.settingPickerChannels(ctx, state, publish)
+		if state.pressing && !pressing && release != nil {
+			release()
+		}
+		state.pressing = pressing
 	})
 	if root.OverlayShortcut(0, n.KeyEscape) {
 		if state.color != state.initial {

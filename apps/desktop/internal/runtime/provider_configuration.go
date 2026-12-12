@@ -54,47 +54,8 @@ func (s ProviderConfiguration) Update(ctx context.Context, request c.Request) (a
 		if err != nil {
 			return nil, err
 		}
-		previous, err := ProviderModelCatalogFingerprint(*current)
-		if err != nil {
+		if err := s.apply(ctx, *current, *next, func() error { return s.Storage.UpsertProvider(*next) }); err != nil {
 			return nil, err
-		}
-		updated, err := ProviderModelCatalogFingerprint(*next)
-		if err != nil {
-			return nil, err
-		}
-		switchAdapter := current.Enabled != next.Enabled || previous != updated
-		var adapter *ProviderProbeAdapter
-		if switchAdapter && next.Enabled {
-			adapter, err = s.Factory(*next)
-			if err != nil {
-				return nil, err
-			}
-		}
-		if err = s.Storage.UpsertProvider(*next); err != nil {
-			return nil, err
-		}
-		if switchAdapter || !next.Enabled {
-			if err := s.Registry.ReplaceAdapter(*next, adapter, nil); err != nil {
-				return nil, err
-			}
-		} else if err := s.Registry.UpdatePresentation(*next); err != nil {
-			return nil, err
-		}
-		if switchAdapter {
-			if s.Usage != nil {
-				s.Usage.Invalidate(id)
-			}
-			s.Maintenance.Invalidate(id)
-			// A local OpenCode service drains running turns before adopting new launch settings.
-			drainOpenCode := current.Kind == "opencode" && next.Kind == "opencode" && next.Enabled && current.ServerURL == nil && next.ServerURL == nil
-			if !drainOpenCode {
-				s.Chats.cancelProviderExecutions(id)
-			}
-			if adapter != nil {
-				if _, err := s.Registry.Refresh(ctx, id); err != nil {
-					return nil, err
-				}
-			}
 		}
 		entries, err := s.Registry.ListNativeSettings()
 		if err != nil {
@@ -107,6 +68,55 @@ func (s ProviderConfiguration) Update(ctx context.Context, request c.Request) (a
 		}
 		return nil, errors.New("updated Provider missing from Registry")
 	})
+}
+
+// apply moves the Registry from current to next. persist saves next once its
+// adapter exists, so a factory failure leaves the saved configuration as it was.
+func (s ProviderConfiguration) apply(ctx context.Context, current, next c.ProviderInstanceConfig, persist func() error) error {
+	id := next.InstanceID
+	previous, err := ProviderModelCatalogFingerprint(current)
+	if err != nil {
+		return err
+	}
+	updated, err := ProviderModelCatalogFingerprint(next)
+	if err != nil {
+		return err
+	}
+	switchAdapter := current.Enabled != next.Enabled || previous != updated
+	var adapter *ProviderProbeAdapter
+	if switchAdapter && next.Enabled {
+		adapter, err = s.Factory(next)
+		if err != nil {
+			return err
+		}
+	}
+	if err = persist(); err != nil {
+		return err
+	}
+	if switchAdapter || !next.Enabled {
+		if err := s.Registry.ReplaceAdapter(next, adapter, nil); err != nil {
+			return err
+		}
+	} else if err := s.Registry.UpdatePresentation(next); err != nil {
+		return err
+	}
+	if switchAdapter {
+		if s.Usage != nil {
+			s.Usage.Invalidate(id)
+		}
+		s.Maintenance.Invalidate(id)
+		// A local OpenCode service drains running turns before adopting new launch settings.
+		drainOpenCode := current.Kind == "opencode" && next.Kind == "opencode" && next.Enabled && current.ServerURL == nil && next.ServerURL == nil
+		if !drainOpenCode {
+			s.Chats.cancelProviderExecutions(id)
+		}
+		if adapter != nil {
+			if _, err := s.Registry.Refresh(ctx, id); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // Delete removes an instance after checking that the native host owns all of
@@ -169,11 +179,7 @@ func (s ProviderConfiguration) Delete(request c.Request) (any, error) {
 		}
 		s.Maintenance.Invalidate(id)
 		s.Chats.cancelProviderExecutions(id)
-		fallback, err := s.Registry.FirstOperationalSelection()
-		if err != nil {
-			return nil, err
-		}
-		result, err := s.Storage.deleteProvider(id, fallback)
+		result, err := s.Storage.deleteProvider(id)
 		if err != nil {
 			if config.Enabled {
 				if adapter, createErr := s.Factory(*config); createErr == nil {

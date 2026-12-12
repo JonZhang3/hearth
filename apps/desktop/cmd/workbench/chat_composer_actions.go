@@ -224,7 +224,7 @@ func (d *desktop) finishComposerImport(view *chatView, thread c.ChatThread, comm
 		return commit
 	}
 	session := d.data.Session
-	if active := mainWorktreeActiveTab(session); active != nil {
+	if active := mainViewActiveTab(session); active != nil {
 		for _, tab := range session.Tabs {
 			if chat, ok := tab.(*c.ChatTab); ok && chat.ID == *active && chat.ThreadID == thread.ID {
 				view.focusComposer = true

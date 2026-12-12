@@ -157,7 +157,7 @@ func (d *desktop) selectSourceComparison(s *sourceWorktree, target string) {
 	}
 	s.refs.comparisonTarget, s.refs.comparison = target, nil
 	s.refs.comparisonFailure = ""
-	d.sourcePrefs(s, func(p *c.WorktreeSourceControlState) { p.TargetBranch = &target })
+	d.sourcePrefs(s, func(p *c.ViewSourceControlState) { p.TargetBranch = &target })
 	d.loadSourceComparison(s, target)
 }
 
@@ -175,9 +175,9 @@ func (d *desktop) sourceChangeMenu(ctx *n.Context, s *sourceWorktree) {
 		{ID: "discard", Label: tr.SourceControlDiscardAllChanges(), Icon: "Delete02Icon", Disabled: s.busy || !sourceHasArea(s, "unstaged") && !sourceHasArea(s, "untracked"), Destructive: true},
 	}) {
 	case "tree":
-		d.sourcePrefs(s, func(p *c.WorktreeSourceControlState) { p.ViewMode = "tree" })
+		d.sourcePrefs(s, func(p *c.ViewSourceControlState) { p.ViewMode = "tree" })
 	case "list":
-		d.sourcePrefs(s, func(p *c.WorktreeSourceControlState) { p.ViewMode = "list" })
+		d.sourcePrefs(s, func(p *c.ViewSourceControlState) { p.ViewMode = "list" })
 	case "refresh":
 		s.failure = ""
 		d.sourceChanged(s.id, true)
@@ -386,7 +386,7 @@ func (d *desktop) applySourceRemoteChange(change *c.SourceControlRemoteChange) {
 				}
 			}
 		}
-		d.changeWorktreeSession(id, func(current *c.WorktreeSession) (*c.WorktreeSession, error) {
+		d.changeChatView(id, func(current *c.ChatView) (*c.ChatView, error) {
 			next := *current
 			p := &next.Sidebar.SourceControl
 			changed := false

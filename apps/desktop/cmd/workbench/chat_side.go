@@ -128,9 +128,9 @@ func (d *desktop) openSideChatTab(worktree, parent, side string) {
 	}
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	listTitle := d.tr.ChatSideListTitle()
-	d.changeWorktreeSession(worktree, func(s *c.WorktreeSession) (*c.WorktreeSession, error) {
+	d.changeChatView(worktree, func(s *c.ChatView) (*c.ChatView, error) {
 		// A queued navigation must not install a Tab into another Chat's view.
-		if !slices.ContainsFunc(s.Tabs, func(item c.WorktreeTab) bool { t, ok := item.(*c.ChatTab); return ok && t.ThreadID == parent }) {
+		if !slices.ContainsFunc(s.Tabs, func(item c.ViewTab) bool { t, ok := item.(*c.ChatTab); return ok && t.ThreadID == parent }) {
 			return nil, nil
 		}
 		if side != "" {
@@ -143,13 +143,13 @@ func (d *desktop) openSideChatTab(worktree, parent, side string) {
 			if t, ok := item.(*c.SideChatTab); ok && t.ParentThreadID == parent {
 				t.ThreadID, t.Title = side, listTitle
 				if !containsTool(s.Sidebar.TabIDs, t.ID) {
-					return core.MoveWorktreeTab(s, t.ID, core.WorktreeTabMoveTarget{Kind: "sidebar"})
+					return core.MoveViewTab(s, t.ID, core.ViewTabMoveTarget{Kind: "sidebar"})
 				}
-				return core.ActivateWorktreeTab(s, t.ID)
+				return core.ActivateViewTab(s, t.ID)
 			}
 		}
-		tab := &c.SideChatTab{WorktreeTabBase: c.WorktreeTabBase{ID: uuid.NewString(), Kind: "side-chat", Title: listTitle, Status: "ready", CreatedAt: now}, WorktreeID: worktree, ParentThreadID: parent, ThreadID: side}
-		return core.InsertWorktreeSidebarTab(s, tab)
+		tab := &c.SideChatTab{ViewTabBase: c.ViewTabBase{ID: uuid.NewString(), Kind: "side-chat", Title: listTitle, Status: "ready", CreatedAt: now}, WorktreeID: worktree, ParentThreadID: parent, ThreadID: side}
+		return core.InsertViewSidebarTab(s, tab)
 	})
 }
 
@@ -165,7 +165,7 @@ func (d *desktop) toggleSideChat(view *chatView) {
 		d.openExistingChat(*thread.ParentThreadID, thread.WorktreeID, "pinned")
 		return
 	}
-	if session := d.presentedWorktreeSession(); session != nil {
+	if session := d.presentedChatView(); session != nil {
 		for i := len(session.Tabs) - 1; i >= 0; i-- {
 			if t, ok := session.Tabs[i].(*c.SideChatTab); ok && t.ParentThreadID == thread.ID {
 				d.openSideChatTab(t.WorktreeID, t.ParentThreadID, t.ThreadID)
@@ -276,7 +276,7 @@ func (d *desktop) sideChatHeader(ctx *n.Context, tab *c.SideChatTab) {
 		}
 		n.Text(ctx, name).Grow(1).MinWidth(0).SingleLine()
 		more := t.Button(ctx.Key("more"), u.ButtonOptions{Label: tr.CommonMoreActions(), Variant: u.ButtonGhost, Size: "icon-sm", Popup: n.PopupMenu, Expanded: menu.Open, Children: func() { n.Icon(ctx, icons.Get("MoreHorizontalIcon", false)).Size(16, 16).AccessHidden(true) }})
-		item := c.WorktreeAgentSummary{Kind: "chat", ThreadID: tab.ThreadID, WorktreeID: tab.WorktreeID, Title: name}
+		item := c.ChatSummary{Kind: "chat", ThreadID: tab.ThreadID, WorktreeID: tab.WorktreeID, Title: name}
 		action := t.ContextMenuDynamic(ctx, menu, more, func(bool) []u.ContextMenuAction {
 			view := d.chat.views[tab.ThreadID]
 			busy := d.sidebarAgentActionPending(item)
@@ -290,7 +290,7 @@ func (d *desktop) sideChatHeader(ctx *n.Context, tab *c.SideChatTab) {
 			}
 		})
 		if action == "close" {
-			d.removeWorktreeTab(tab.WorktreeID, tab.ID)
+			d.removeViewTab(tab.WorktreeID, tab.ID)
 		} else if action != "" {
 			d.applyChatMenuAction(ctx, item, action, nil)
 		}
@@ -324,7 +324,7 @@ func (d *desktop) sideChatConversation(ctx *n.Context, tab *c.SideChatTab) {
 	if d.elementShortcut(frame, shortcuts.ChatSide) && !ctx.ShortcutRepeated() {
 		d.toggleSideChat(view)
 	}
-	session := d.presentedWorktreeSession()
+	session := d.presentedChatView()
 	focused := session != nil && session.ActiveTabID != nil && *session.ActiveTabID == tab.ID
 	if focused {
 		if d.chat.side.seen == nil {
@@ -371,7 +371,7 @@ func (d *desktop) sideChatConversation(ctx *n.Context, tab *c.SideChatTab) {
 
 // A parent snapshot or a new committed session invalidates the list order.
 type sideChatOrder struct {
-	session *c.WorktreeSession
+	session *c.ChatView
 	rows    []c.ChatSideChat
 	ready   bool
 }
@@ -382,7 +382,7 @@ func (d *desktop) sortedSideChats(view *chatView) []c.ChatSideChat {
 		return nil
 	}
 	var opened map[string]string
-	var session *c.WorktreeSession
+	var session *c.ChatView
 	if d.data != nil {
 		session = d.data.Session
 	}
@@ -475,7 +475,7 @@ func (d *desktop) sideChatRow(ctx *n.Context, worktree, parent string, side c.Ch
 	name := d.sideChatName(side.Title, side.SideIndex)
 	full := surface == "list"
 	canArchive := side.Status != "running"
-	item := c.WorktreeAgentSummary{Kind: "chat", ThreadID: side.ThreadID, WorktreeID: worktree, Title: name, CanArchive: &canArchive}
+	item := c.ChatSummary{Kind: "chat", ThreadID: side.ThreadID, WorktreeID: worktree, Title: name, CanArchive: &canArchive}
 	// The 14-point inset keeps the icon in the column of the card's other rows.
 	row := n.Row(ctx.Key(side.ThreadID)).FillWidth().Height(chatDetailsRowHeight).Gap(6).AlignItems(n.Center)
 	showArchive := full && canArchive && (row.Hovered() || row.FocusWithin())
@@ -541,7 +541,7 @@ func (d *desktop) sideChatUnread(id string, count int, status string) bool {
 
 // sideChatTabUnread reports an unread side chat whose Tab is not active.
 func (d *desktop) sideChatTabUnread(tab *c.SideChatTab) bool {
-	if session := d.presentedWorktreeSession(); session != nil && session.ActiveTabID != nil && *session.ActiveTabID == tab.ID {
+	if session := d.presentedChatView(); session != nil && session.ActiveTabID != nil && *session.ActiveTabID == tab.ID {
 		return false
 	}
 	if view := d.chat.views[tab.ThreadID]; view != nil && view.snapshot != nil {

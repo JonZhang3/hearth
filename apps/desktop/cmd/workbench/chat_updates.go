@@ -154,11 +154,11 @@ func (d *desktop) chatUpdateNeedsFrame(id string, before, after *c.ChatThreadSna
 	if d.settings.open || d.data == nil || before == after && !loadChanged {
 		return false
 	}
-	session := d.presentedWorktreeSession()
+	session := d.presentedChatView()
 	if session == nil {
 		return false
 	}
-	main := mainWorktreeActiveTab(session)
+	main := mainViewActiveTab(session)
 	if landing := d.chat.landing[session.WorktreeID]; landing != nil && landing.tab.ThreadID == id && d.chatLandingVisible(session) {
 		return loadChanged || !sameChatPresentation(before, after)
 	}

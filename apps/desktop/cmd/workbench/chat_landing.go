@@ -10,6 +10,7 @@ import (
 	"github.com/JonZhang3/hearth/apps/desktop/internal/icons"
 	u "github.com/JonZhang3/hearth/apps/desktop/internal/ui"
 	c "github.com/JonZhang3/hearth/internal/contracts"
+	"github.com/JonZhang3/hearth/internal/core"
 	"github.com/egoist/mygo"
 	n "github.com/egoist/mygo/ui"
 )
@@ -38,26 +39,26 @@ func (d *desktop) isChatLanding(tab *c.ChatTab) bool {
 
 // chatLandingVisible reports whether the main area shows the new-chat page:
 // always when it has no Tabs, otherwise until another Tab is activated.
-func (d *desktop) chatLandingVisible(session *c.WorktreeSession) bool {
+func (d *desktop) chatLandingVisible(session *c.ChatView) bool {
 	if session == nil {
 		return false
 	}
-	if len(worktreeMainTabs(session)) == 0 {
+	if len(viewMainTabs(session)) == 0 {
 		return true
 	}
 	shown, ok := d.chat.landingShown[session.WorktreeID]
 	return ok && shown == chatLandingActiveKey(session)
 }
 
-func chatLandingActiveKey(session *c.WorktreeSession) string {
-	if active := mainWorktreeActiveTab(session); active != nil {
+func chatLandingActiveKey(session *c.ChatView) string {
+	if active := mainViewActiveTab(session); active != nil {
 		return *active
 	}
 	return ""
 }
 
 func (d *desktop) showChatLanding() {
-	if session := d.presentedWorktreeSession(); session != nil {
+	if session := d.presentedChatView(); session != nil {
 		d.showChatLandingIn(session.WorktreeID)
 	}
 }
@@ -65,7 +66,7 @@ func (d *desktop) showChatLanding() {
 // showChatLandingIn opens worktree's new-chat page, navigating there first
 // when another Worktree is presented.
 func (d *desktop) showChatLandingIn(worktree string) {
-	session := d.presentedWorktreeSession()
+	session := d.presentedChatView()
 	if session == nil || session.WorktreeID != worktree {
 		d.pendingNewChat = worktree
 		d.selectWorktree(worktree)
@@ -74,12 +75,12 @@ func (d *desktop) showChatLandingIn(worktree string) {
 	current := d.newWorktreeNavigationIntent()
 	// An earlier Chat open can already be changing Runtime's view, even if
 	// the blank view is still on screen. Queue activation behind that write.
-	if !session.IsBlankView() || d.worktreeViewNavigations[worktree] != 0 {
-		d.enqueueWorktreeViewNavigation(worktree, func(ctx context.Context) (*c.WorktreeSession, error) {
+	if !session.IsBlankView() || d.chatViewNavigations[worktree] != 0 {
+		d.enqueueChatViewNavigation(worktree, func(ctx context.Context) (*c.ChatView, error) {
 			if !current() {
 				return nil, nil
 			}
-			return d.client.ActivateWorktreeView(ctx, worktree, worktree)
+			return d.client.ActivateChatView(ctx, worktree, worktree)
 		}, func(err error) {
 			if !current() {
 				return
@@ -88,7 +89,7 @@ func (d *desktop) showChatLandingIn(worktree string) {
 				d.reportWorktreeError(err, "userErrors.chat")
 				return
 			}
-			if current := d.presentedWorktreeSession(); current != nil && current.WorktreeID == worktree && current.IsBlankView() {
+			if current := d.presentedChatView(); current != nil && current.WorktreeID == worktree && current.IsBlankView() {
 				d.presentChatLanding(current)
 			}
 		})
@@ -97,7 +98,7 @@ func (d *desktop) showChatLandingIn(worktree string) {
 	d.presentChatLanding(session)
 }
 
-func (d *desktop) presentChatLanding(session *c.WorktreeSession) {
+func (d *desktop) presentChatLanding(session *c.ChatView) {
 	worktree := session.WorktreeID
 	if d.chat.landingShown == nil {
 		d.chat.landingShown = map[string]string{}
@@ -119,8 +120,8 @@ func (d *desktop) presentChatLanding(session *c.WorktreeSession) {
 // Worktree's Chat is the usual way here. It runs on state changes, never
 // during a build.
 func (d *desktop) redirectUnavailableLanding() {
-	session := d.presentedWorktreeSession()
-	if session == nil || d.sidebarNavigating || d.worktreeAvailable(session.WorktreeID) || len(worktreeMainTabs(session)) > 0 {
+	session := d.presentedChatView()
+	if session == nil || d.sidebarNavigating || d.worktreeAvailable(session.WorktreeID) || len(viewMainTabs(session)) > 0 {
 		return
 	}
 	project := d.projectForWorktree(session.WorktreeID)
@@ -236,7 +237,27 @@ func (d *desktop) loadChatLanding(worktree string, l *chatLanding) {
 		if input.ModelID != nil && errors.As(err, &failure) && failure.Code == "PROVIDER_MODEL_UNAVAILABLE" {
 			result, err = d.client.CreateChatTab(ctx, fallback)
 		}
+		// The draft is the one new-chat page: one open in another Worktree
+		// comes here, closing the files of the page it leaves.
+		var moved *c.ChatEmptyTabMoveResult
+		var source string
+		if errors.As(err, &failure) && failure.Code == "CHAT_DRAFT_ELSEWHERE" {
+			thread, _ := failure.Details["threadId"].(string)
+			source, _ = failure.Details["worktreeId"].(string)
+			var target *c.ChatView
+			if target, err = d.client.GetChatView(ctx, worktree); err == nil {
+				moved, err = d.client.MoveEmptyChat(ctx, c.ChatEmptyTabMoveInput{ThreadID: thread, TargetWorktreeID: worktree, TargetGroupID: target.FocusedGroupID})
+			}
+			if moved != nil {
+				result = &c.ChatTabCreateResult{ChatView: moved.TargetView, Snapshot: moved.Snapshot}
+			}
+		}
 		mygo.RunOnMain(func() {
+			if moved != nil {
+				delete(d.chat.landing, source)
+				d.publishChatView(nil, moved.SourceView)
+				d.publishChatView(nil, moved.TargetView)
+			}
 			l.loading = false
 			if d.chat.landing[worktree] != l {
 				return
@@ -249,13 +270,25 @@ func (d *desktop) loadChatLanding(worktree string, l *chatLanding) {
 				d.window.Invalidate()
 				return
 			}
+			if result.Snapshot.Thread.WorktreeID != worktree {
+				l.failed = true
+				d.window.Invalidate()
+				return
+			}
 			thread := result.Snapshot.Thread
-			l.tab = c.ChatTab{WorktreeTabBase: c.WorktreeTabBase{ID: chatLandingTabPrefix + thread.ID, Kind: "chat", Title: thread.Title, Status: "ready", CreatedAt: thread.CreatedAt}, WorktreeID: worktree, ThreadID: thread.ID}
+			// A draft that came alone from another host left its page there.
+			for id, other := range d.chat.landing {
+				if other != l && other.tab.ThreadID == thread.ID {
+					delete(d.chat.landing, id)
+				}
+			}
+			l.tab = c.ChatTab{ViewTabBase: c.ViewTabBase{ID: chatLandingTabPrefix + thread.ID, Kind: "chat", Title: thread.Title, Status: "ready", CreatedAt: thread.CreatedAt}, WorktreeID: worktree, ThreadID: thread.ID}
 			view := d.chat.views[thread.ID]
 			if view == nil {
 				view = &chatView{worktreeID: worktree}
 				d.chat.views[thread.ID] = view
 			}
+			view.worktreeID = worktree
 			d.acceptChat(view, result.Snapshot)
 			view.focusComposer = true
 			d.window.Invalidate()
@@ -278,7 +311,7 @@ func (d *desktop) promoteChatLanding(thread string) {
 		return
 	}
 	l.promoting = true
-	d.enqueueWorktreeOperation(worktree, func(ctx context.Context) (*c.WorktreeSession, error) {
+	d.enqueueWorktreeOperation(worktree, func(ctx context.Context) (*c.ChatView, error) {
 		saved, _, err := openWorktreeChatTab(ctx, d.client, thread, worktree, "pinned", func() bool { return true })
 		return saved, err
 	}, func(err error) {
@@ -463,4 +496,100 @@ func (d *desktop) unboundChatView() *chatView {
 		}
 	}
 	return view
+}
+
+// draftLeave is the draft's move to another Worktree, waiting for its page's
+// files to close.
+type draftLeave struct {
+	worktree string
+	then     func()
+}
+
+// leaveDraftPage closes the File and Diff Tabs of the presented draft page in
+// worktree, which show the Worktree the draft is leaving, then runs then.
+// A file with unsaved changes asks to save or discard them first; cancelling
+// keeps the draft where it is.
+func (d *desktop) leaveDraftPage(worktree string, then func()) {
+	d.chat.leavingDraft = nil
+	session := d.presentedChatView()
+	if l := d.chat.landing[worktree]; l == nil || !l.ready() || session == nil || session.WorktreeID != worktree || !session.IsBlankView() {
+		then()
+		return
+	}
+	var files []*c.FileTab
+	var diffs []string
+	for _, item := range session.Tabs {
+		switch tab := item.(type) {
+		case *c.FileTab:
+			files = append(files, tab)
+		case *c.GitDiffTab:
+			diffs = append(diffs, tab.ID)
+		}
+	}
+	if len(files) == 0 && len(diffs) == 0 {
+		then()
+		return
+	}
+	d.chat.leavingDraft = &draftLeave{worktree: worktree, then: then}
+	if len(diffs) > 0 {
+		d.changeChatView(worktree, func(current *c.ChatView) (*c.ChatView, error) {
+			next := current
+			for _, id := range diffs {
+				if viewHasTab(next, id) {
+					var err error
+					if next, err = core.RemoveViewTab(next, id); err != nil {
+						return nil, err
+					}
+				}
+			}
+			return next, nil
+		})
+	}
+	for _, file := range files {
+		d.closeFileTab(file)
+	}
+	d.continueDraftLeave()
+}
+
+// continueDraftLeave moves the draft once its page has no files left open,
+// and waits while a file asks to save or discard its changes. It runs again
+// as each of the Worktree's writes finishes, since the move waits for them.
+func (d *desktop) continueDraftLeave() {
+	leave := d.chat.leavingDraft
+	if leave == nil || d.fileClose.open || d.fileClose.pending || d.worktreeWritePending(leave.worktree) {
+		return
+	}
+	session := d.presentedChatView()
+	if session == nil || session.WorktreeID != leave.worktree || !session.IsBlankView() {
+		d.chat.leavingDraft = nil
+		return
+	}
+	var open []*c.FileTab
+	for _, item := range session.Tabs {
+		switch tab := item.(type) {
+		case *c.FileTab:
+			open = append(open, tab)
+		case *c.GitDiffTab:
+			return
+		}
+	}
+	if len(open) == 0 {
+		d.chat.leavingDraft = nil
+		leave.then()
+		return
+	}
+	// The dialog asks about one file at a time; the next changed file asks
+	// once it is closed. A file that failed to close stops the move.
+	for _, file := range open {
+		if d.fileCloseQueued(file) {
+			return
+		}
+	}
+	for _, file := range open {
+		if d.fileHasDraft(file) {
+			d.closeFileTab(file)
+			return
+		}
+	}
+	d.chat.leavingDraft = nil
 }

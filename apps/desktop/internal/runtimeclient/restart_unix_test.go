@@ -51,7 +51,7 @@ func TestManagedRuntimeFixture(t *testing.T) {
 	if err != nil {
 		os.Exit(3)
 	}
-	sessions, err := hearthruntime.NewSessionSnapshotStore(storage, func(error) { os.Exit(4) })
+	sessions, err := hearthruntime.NewChatViewStore(storage, func(error) { os.Exit(4) })
 	if err != nil {
 		os.Exit(5)
 	}

@@ -24,8 +24,8 @@ func (client *Client) MoveEmptyChat(ctx context.Context, input c.ChatEmptyTabMov
 	if err := client.Request(ctx, "chat.tab.moveEmpty", input, &result); err != nil {
 		return nil, err
 	}
-	if result.SourceWorktreeSession == nil || result.TargetWorktreeSession == nil || result.Snapshot == nil ||
-		result.TargetWorktreeSession.WorktreeID != input.TargetWorktreeID ||
+	if result.SourceView == nil || result.TargetView == nil || result.Snapshot == nil ||
+		result.TargetView.WorktreeID != input.TargetWorktreeID ||
 		result.Snapshot.Thread.ID != input.ThreadID || result.Snapshot.Thread.WorktreeID != input.TargetWorktreeID {
 		return nil, errors.New("invalid Chat move acknowledgement")
 	}
@@ -49,6 +49,19 @@ func (client *Client) ReadWorktreeChat(ctx context.Context, worktree, id string)
 // ReadEarlierChat reads transcript rows before the cursor owned by this thread.
 func (client *Client) ReadEarlierChat(ctx context.Context, worktree, id string, before, activity *string) (*c.ChatThreadSnapshot, error) {
 	return client.readChatHistory(ctx, c.ChatHistoryRead{WorktreeID: worktree, ThreadID: id, BeforeCursor: before, BeforeActivityCursor: activity})
+}
+
+// ReadChatActivity reads one activity whole, including the output a
+// transcript page omitted.
+func (client *Client) ReadChatActivity(ctx context.Context, worktree, id, activity string) (*c.ChatActivity, error) {
+	result, err := client.readChatHistory(ctx, c.ChatHistoryRead{WorktreeID: worktree, ThreadID: id, ActivityID: activity})
+	if err != nil {
+		return nil, err
+	}
+	if result.Thread.ID != id || len(result.Activities) != 1 || result.Activities[0].ID != activity || result.Activities[0].OutputOmitted {
+		return nil, errors.New("Chat activity changed identity")
+	}
+	return &result.Activities[0], nil
 }
 
 // ReadChatQuestions reads only the prompt index and thread identity.
@@ -203,17 +216,17 @@ func (client *Client) OpenChatTab(ctx context.Context, input c.ChatTabOpenInput)
 	return &result, err
 }
 
-// AgentHistory reads a stable page from the Worktree that owns the conversations.
-func (client *Client) AgentHistory(ctx context.Context, input c.AgentHistoryRead) (c.AgentHistoryResult, error) {
-	var result c.AgentHistoryResult
-	err := client.Request(ctx, "worktreeSession.agentHistory", input, &result)
+// ChatList reads a stable page from the Worktree that owns the conversations.
+func (client *Client) ChatList(ctx context.Context, input c.ChatListRead) (c.ChatListResult, error) {
+	var result c.ChatListResult
+	err := client.Request(ctx, "chatNavigation.list", input, &result)
 	return result, err
 }
 
-// AgentSnapshot seeds the active projection independently of history pagination.
-func (client *Client) AgentSnapshot(ctx context.Context) (c.AgentNavigationSnapshot, error) {
-	var result c.AgentNavigationSnapshot
-	err := client.Request(ctx, "worktreeSession.agentSnapshot", struct{}{}, &result)
+// ChatNavigationSnapshot seeds the active projection independently of history pagination.
+func (client *Client) ChatNavigationSnapshot(ctx context.Context) (c.ChatNavigationSnapshot, error) {
+	var result c.ChatNavigationSnapshot
+	err := client.Request(ctx, "chatNavigation.getSnapshot", struct{}{}, &result)
 	return result, err
 }
 

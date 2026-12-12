@@ -41,7 +41,7 @@ func (s *ChatService) readCodexHistoryPart(ctx context.Context, in c.CodexHistor
 	var message c.ChatMessage
 	var raw string
 	s.storage.mu.Lock()
-	err = s.storage.conn.QueryRowContext(ctx, `SELECT m.snapshot_json FROM chat_messages m JOIN chat_threads t ON t.thread_id=m.thread_id WHERE m.message_id=? AND m.thread_id=? AND t.worktree_id=?`, in.MessageID, in.ThreadID, in.WorktreeID).Scan(&raw)
+	err = s.storage.conn.QueryRowContext(ctx, `SELECT m.snapshot_json FROM chat_messages m JOIN chat_threads t ON t.thread_id=m.thread_id WHERE m.message_id=? AND m.thread_id=? AND t.chat_id IN (SELECT id FROM chats WHERE worktree_id=?)`, in.MessageID, in.ThreadID, in.WorktreeID).Scan(&raw)
 	var origin codexRolloutOrigin
 	if err == nil {
 		err = json.Unmarshal([]byte(raw), &message)
@@ -120,7 +120,7 @@ func (s *SQLiteStorage) codexRolloutOriginLocked(ctx context.Context, m c.ChatMe
 	err := s.conn.QueryRowContext(ctx, `SELECT h.provider_instance_id,h.provider_account_id
  FROM provider_history_items i JOIN provider_history_imports h USING(provider_instance_id,provider_account_id,native_session_id)
  JOIN chat_threads t ON t.thread_id=h.thread_id
- WHERE t.worktree_id=? AND h.native_session_id=? AND i.projection_kind='message' AND i.projection_id=? AND i.native_item_key=?`, worktree, refs.SessionID, projection, "message\x00"+m.TurnID+"\x00"+m.ItemID).Scan(&origin.Instance, &origin.Account)
+ WHERE t.chat_id IN (SELECT id FROM chats WHERE worktree_id=?) AND h.native_session_id=? AND i.projection_kind='message' AND i.projection_id=? AND i.native_item_key=?`, worktree, refs.SessionID, projection, "message\x00"+m.TurnID+"\x00"+m.ItemID).Scan(&origin.Instance, &origin.Account)
 	return origin, err
 }
 
@@ -350,7 +350,7 @@ func (s *ChatService) readCodexToolImage(ctx context.Context, in c.ChatToolImage
  CASE WHEN json_extract(p.snapshot_json,'$.resumeCursor.provider')='codex' THEN NULLIF(json_extract(p.snapshot_json,'$.resumeCursor.threadId'),'') END),
  json_extract(p.snapshot_json,'$.providerInstanceId'), coalesce(json_extract(p.snapshot_json,'$.providerAccountId'),'')
 	FROM chat_activities a JOIN chat_threads t USING(thread_id) JOIN provider_sessions p USING(thread_id)
-	WHERE a.activity_id=? AND t.thread_id=? AND t.worktree_id=? AND json_extract(p.snapshot_json,'$.provider')='codex'`, in.ActivityID, in.ThreadID, in.WorktreeID).Scan(&turn, &item, &origin.Session, &origin.Instance, &origin.Account)
+	WHERE a.activity_id=? AND t.thread_id=? AND t.chat_id IN (SELECT id FROM chats WHERE worktree_id=?) AND json_extract(p.snapshot_json,'$.provider')='codex'`, in.ActivityID, in.ThreadID, in.WorktreeID).Scan(&turn, &item, &origin.Session, &origin.Instance, &origin.Account)
 	s.storage.mu.Unlock()
 	if err != nil {
 		return nil, err

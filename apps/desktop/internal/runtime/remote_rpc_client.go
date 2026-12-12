@@ -105,7 +105,7 @@ func relayRecoveryMethod(method string) bool {
 	switch method {
 	case "terminal.reattach", "terminal.close", "terminal.frame", "terminal.input", "terminal.resize", "terminal.signal":
 		return true
-	case "sshRelay.stop", "sshRelay.status", "sshRelay.stopIfIdle", "worktreeSession.agentSnapshot", "files.read", "files.writeTextConditional", "chat.thread.get", "worktreeSession.agentHistory", "worktree.remove.inspect":
+	case "sshRelay.stop", "sshRelay.status", "sshRelay.stopIfIdle", "chatNavigation.getSnapshot", "files.read", "files.writeTextConditional", "chat.thread.get", "chatNavigation.list", "worktree.remove.inspect":
 		return true
 	}
 	return false
@@ -135,11 +135,11 @@ func (RelayRPCCodec) checkRelayMethod(method string, params json.RawMessage, com
 		capability = "projects"
 	case strings.HasPrefix(method, "worktree."):
 		capability = "worktree-management"
-	case method == "worktreeSession.agentSnapshot":
-		capability = "agent-navigation"
+	case method == "chatNavigation.getSnapshot":
+		capability = "chat-navigation"
 	case c.IsRemoteChatExecutionMethod(method):
 		capability = RemoteChatExecutionCapability
-	case method == "chat.thread.get" || method == "chat.attachments.readImageChunk" || method == "worktreeSession.agentHistory":
+	case method == "chat.thread.get" || method == "chat.attachments.readImageChunk" || method == "chatNavigation.list":
 		capability = "chat-history"
 	case strings.HasPrefix(method, "chat."):
 		capability = "chat-archive"

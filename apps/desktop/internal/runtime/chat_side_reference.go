@@ -11,25 +11,24 @@ import (
 
 // Each accepted question owns a frozen view until dispatch settles. Entries
 // live outside the public timeline and queued questions survive a restart.
+// A question's cut numbers it among the questions of its parent; versions
+// name the range of cuts that saw them.
 const sideReferenceTables = `
 CREATE TABLE IF NOT EXISTS chat_side_references (
- command_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL REFERENCES chat_threads ON DELETE CASCADE,
- parent_id TEXT NOT NULL REFERENCES chat_threads ON DELETE CASCADE, session_id TEXT NOT NULL, assistant_id TEXT NOT NULL, history_ordinal INTEGER NOT NULL, retry_revision INTEGER
+ cut INTEGER PRIMARY KEY AUTOINCREMENT, command_id TEXT UNIQUE NOT NULL,
+ thread_id TEXT NOT NULL REFERENCES chat_threads ON DELETE CASCADE,
+ parent_id TEXT NOT NULL REFERENCES chat_threads ON DELETE CASCADE, failed_ids TEXT, retry_revision INTEGER
 );
 CREATE INDEX IF NOT EXISTS chat_side_references_thread ON chat_side_references(thread_id);
-CREATE TABLE IF NOT EXISTS chat_side_cuts (
- id INTEGER PRIMARY KEY AUTOINCREMENT, command_id TEXT UNIQUE NOT NULL REFERENCES chat_side_references ON UPDATE CASCADE ON DELETE CASCADE,
- parent_id TEXT NOT NULL REFERENCES chat_threads ON DELETE CASCADE, failed_ids TEXT
-);
-CREATE INDEX IF NOT EXISTS chat_side_cuts_parent ON chat_side_cuts(parent_id,id);
+CREATE INDEX IF NOT EXISTS chat_side_references_parent ON chat_side_references(parent_id,cut);
 CREATE TABLE IF NOT EXISTS chat_side_versions (
  parent_id TEXT NOT NULL REFERENCES chat_threads ON DELETE CASCADE, source TEXT NOT NULL, item_id TEXT NOT NULL,
  first_cut INTEGER NOT NULL, last_cut INTEGER NOT NULL, snapshot_json TEXT,
  PRIMARY KEY(parent_id,source,item_id,last_cut)
 ) WITHOUT ROWID;
-CREATE TRIGGER IF NOT EXISTS chat_side_release_cut AFTER DELETE ON chat_side_cuts BEGIN
- DELETE FROM chat_side_versions WHERE parent_id=OLD.parent_id AND OLD.id BETWEEN first_cut AND last_cut
- AND NOT EXISTS (SELECT 1 FROM chat_side_cuts WHERE parent_id=OLD.parent_id AND id BETWEEN first_cut AND last_cut);
+CREATE TRIGGER IF NOT EXISTS chat_side_release_cut AFTER DELETE ON chat_side_references BEGIN
+ DELETE FROM chat_side_versions WHERE parent_id=OLD.parent_id AND OLD.cut BETWEEN first_cut AND last_cut
+ AND NOT EXISTS (SELECT 1 FROM chat_side_references WHERE parent_id=OLD.parent_id AND cut BETWEEN first_cut AND last_cut);
 END;`
 
 // Preserve an item's previous value only on its first mutation after a question.
@@ -44,11 +43,11 @@ func sideReferenceSchema() string {
 			sql := strings.NewReplacer("@table", item.table, "@key", item.key, "@event", change.event, "@timing", change.timing, "@row", change.row, "@snapshot", change.snapshot)
 			schema += sql.Replace(`
 CREATE TRIGGER IF NOT EXISTS @table_side_@event @timing @event ON @table
-WHEN EXISTS (SELECT 1 FROM chat_side_cuts WHERE parent_id=@row.thread_id)
+WHEN EXISTS (SELECT 1 FROM chat_side_references WHERE parent_id=@row.thread_id)
 BEGIN
  INSERT INTO chat_side_versions(parent_id,source,item_id,first_cut,last_cut,snapshot_json)
- SELECT @row.thread_id,'@table',@row.@key,min(id),max(id),@snapshot FROM chat_side_cuts
- WHERE parent_id=@row.thread_id AND id>coalesce((SELECT max(last_cut) FROM chat_side_versions
+ SELECT @row.thread_id,'@table',@row.@key,min(cut),max(cut),@snapshot FROM chat_side_references
+ WHERE parent_id=@row.thread_id AND cut>coalesce((SELECT max(last_cut) FROM chat_side_versions
  WHERE parent_id=@row.thread_id AND source='@table' AND item_id=@row.@key),0)
  HAVING count(*)>0;
 END;`)
@@ -79,11 +78,8 @@ func (s *SQLiteStorage) captureSideReferenceLocked(thread *c.ChatThread, input c
 			return err
 		}
 	}
-	if _, err := s.conn.ExecContext(ctx, `INSERT INTO chat_side_references(command_id,thread_id,parent_id,session_id,assistant_id,history_ordinal) VALUES(?,?,?,'','',0)`, command, thread.ID, parent); err != nil {
-		return err
-	}
-	_, err := s.conn.ExecContext(ctx, `INSERT INTO chat_side_cuts(command_id,parent_id,failed_ids)
- SELECT ?,thread_id,json_extract(snapshot_json,'$.failedComposerMessageIds') FROM chat_threads WHERE thread_id=?`, command, parent)
+	_, err := s.conn.ExecContext(ctx, `INSERT INTO chat_side_references(command_id,thread_id,parent_id,failed_ids)
+ SELECT ?,?,thread_id,json_extract(snapshot_json,'$.failedComposerMessageIds') FROM chat_threads WHERE thread_id=?`, command, thread.ID, parent)
 	return err
 }
 
@@ -99,7 +95,7 @@ func frozenReferenceSource(table, key string) string {
  UNION ALL SELECT item_id,snapshot_json FROM versions WHERE source='%[1]s' AND snapshot_json IS NOT NULL`, table, key)
 }
 
-var frozenReferenceItems = `WITH boundary AS (SELECT id,parent_id,failed_ids FROM chat_side_cuts WHERE command_id=?),
+var frozenReferenceItems = `WITH boundary AS (SELECT cut AS id,parent_id,failed_ids FROM chat_side_references WHERE command_id=?),
 versions AS NOT MATERIALIZED (SELECT v.* FROM chat_side_versions v JOIN boundary b ON v.parent_id=b.parent_id AND b.id BETWEEN first_cut AND last_cut),
 messages AS (` + frozenReferenceSource("chat_messages", "message_id") + `),
 activities AS (` + frozenReferenceSource("chat_activities", "activity_id") + `) ` + referenceProjection
@@ -129,7 +125,9 @@ const referenceProjection = `SELECT 'message:' || message_id AS id, CAST(json_ex
 	             json_extract(snapshot_json,'$.payload.outputDelta'), json_extract(snapshot_json,'$.payload.aggregatedOutput'),
 	             json_extract(snapshot_json,'$.payload.data.item.aggregatedOutput'),
 	             json_extract(snapshot_json,'$.payload.data.params.item.aggregatedOutput')),
-	    coalesce(json_extract(snapshot_json,'$.payload.result'),json_extract(snapshot_json,'$.payload.output')),
+	    CASE WHEN json_extract(snapshot_json,'$.payload.type') IN ('mcpToolCall','dynamicToolCall') AND json_array_length(snapshot_json,'$.tool.results')>0
+	         THEN (SELECT group_concat(coalesce(nullif(json_extract(value,'$.text'),''),json_extract(value,'$.uri')),char(10)) FROM json_each(snapshot_json,'$.tool.results'))
+	         ELSE coalesce(json_extract(snapshot_json,'$.payload.result'),json_extract(snapshot_json,'$.payload.output')) END,
 	    json_extract(snapshot_json,'$.payload.error'), json_extract(snapshot_json,'$.payload.decision'),
 	    CASE WHEN json_extract(snapshot_json,'$.payload.exitCode') IS NOT NULL
 	         THEN 'Exit code: ' || json_extract(snapshot_json,'$.payload.exitCode') END))
@@ -140,7 +138,7 @@ func (s *SQLiteStorage) checkSideReference(thread c.ChatThread, command string) 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var one int
-	return s.conn.QueryRowContext(context.Background(), `SELECT 1 FROM chat_side_references r JOIN chat_side_cuts c USING(command_id,parent_id) WHERE r.thread_id=? AND r.command_id=? AND r.parent_id=?`, thread.ID, command, *thread.ParentThreadID).Scan(&one)
+	return s.conn.QueryRowContext(context.Background(), `SELECT 1 FROM chat_side_references WHERE thread_id=? AND command_id=? AND parent_id=?`, thread.ID, command, *thread.ParentThreadID).Scan(&one)
 }
 
 // Preserve the native message boundary for main-chat edits.

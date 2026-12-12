@@ -90,7 +90,7 @@ func (d *desktop) removeProject(s *projectRemovalState) {
 			if removed {
 				d.data.Projects = next
 				if activated != nil && d.data.Application.CurrentProjectID != nil && *d.data.Application.CurrentProjectID == s.project.Project.ID {
-					activated.Session = d.withoutRetiredTerminals(d.worktreeSessionAfterRead(activated.Session, readVersion))
+					activated.Session = d.withoutRetiredTerminals(d.chatViewAfterRead(activated.Session, readVersion))
 					if d.sidebarNavigating {
 						d.navigationFallback = activated
 					} else {
@@ -101,7 +101,7 @@ func (d *desktop) removeProject(s *projectRemovalState) {
 					d.sidebarState = sidebar
 				}
 				for _, worktree := range s.project.Worktrees {
-					d.releaseRemovedWorktreeViews(worktree.ID)
+					d.releaseRemovedChatViews(worktree.ID)
 				}
 				delete(d.collapsed, s.project.Project.ID)
 				delete(d.projectIcons, s.project.Project.ID)

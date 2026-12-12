@@ -117,10 +117,9 @@ func (s *SQLiteStorage) findRemoteProjectAtCheckout(profile, path string) (*c.Pr
 		SELECT b.id FROM project_host_bindings b
 		WHERE b.ssh_target_id=? AND (
 			EXISTS (SELECT 1 FROM worktrees w WHERE w.binding_id=b.id AND w.path=? AND w.availability!='removed')
-			OR EXISTS (SELECT 1 FROM detached_remote_worktrees d WHERE d.binding_id=b.id AND d.path=?)
 		)
-		ORDER BY EXISTS (SELECT 1 FROM worktrees w WHERE w.binding_id=b.id AND w.path=? AND w.availability!='removed') DESC, b.id
-		LIMIT 1`, profile, path, path, path).Scan(&id)
+		ORDER BY EXISTS (SELECT 1 FROM worktrees w WHERE w.binding_id=b.id AND w.path=? AND w.availability NOT IN ('removed','detached')) DESC, b.id
+		LIMIT 1`, profile, path, path).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -160,7 +159,8 @@ func (s *SQLiteStorage) importRemoteProject(binding c.ProjectHostBinding, remote
 		if err != nil {
 			return err
 		}
-		if _, err := s.conn.ExecContext(ctx, `DELETE FROM detached_remote_worktrees WHERE binding_id=? AND path=?`, saved.ID, selectedPath); err != nil {
+		// Adding a hidden checkout again revives it; the projection below sets its availability.
+		if _, err := s.conn.ExecContext(ctx, `UPDATE worktrees SET availability='unavailable' WHERE binding_id=? AND path=? AND availability='detached'`, saved.ID, selectedPath); err != nil {
 			return err
 		}
 		result, err = s.mirrorRemoteProjectProjectionLocked(*saved, remote)

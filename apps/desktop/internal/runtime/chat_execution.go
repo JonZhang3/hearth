@@ -218,12 +218,8 @@ func (service *ChatService) startTurn(input c.ChatSendInput, browserRoute c.Brow
 			return sshPromptError("PROVIDER_MODEL_UNAVAILABLE", "Select an available Provider and model before sending.")
 		}
 		if chatDraftNativeCommand(input) != "" {
-			var stored []byte
-			if err := service.storage.conn.QueryRowContext(context.Background(), `SELECT config_json FROM provider_instances WHERE instance_id=?`, *thread.ProviderInstanceID).Scan(&stored); err != nil {
-				return err
-			}
-			var config c.ProviderInstanceConfig
-			if json.Unmarshal(stored, &config) != nil || !config.Enabled || config.Kind != "opencode" && config.Kind != "pi" && config.Kind != "claude" {
+			config, ok := service.storage.providers.Instance(*thread.ProviderInstanceID)
+			if !ok || !config.Enabled || config.Kind != "opencode" && config.Kind != "pi" && config.Kind != "claude" {
 				return sshPromptError("CHAT_COMMAND_UNSUPPORTED", "This Provider cannot run the selected command in Native Chat.")
 			}
 		}
@@ -1141,9 +1137,7 @@ func chatDraftNativeCommand(input c.ChatSendInput) string {
 // turn. A legacy thread with existing turns keeps its previously used account.
 func (s *SQLiteStorage) bindDefaultChatAccount(thread *c.ChatThread) error {
 	var id string
-	err := s.conn.QueryRowContext(context.Background(), `SELECT a.account_id FROM provider_account_selections s
-		JOIN provider_accounts a ON a.account_id=s.account_id AND a.provider_instance_id=s.provider_instance_id
-		WHERE s.provider_instance_id=?`, *thread.ProviderInstanceID).Scan(&id)
+	err := s.conn.QueryRowContext(context.Background(), `SELECT account_id FROM provider_accounts WHERE provider_instance_id=? AND selected=1`, *thread.ProviderInstanceID).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		thread.ProviderAccountID = json.RawMessage("null")
 		return nil

@@ -49,23 +49,10 @@ func (o *ProviderAccountExecutions) SetRemoving(id string, value bool) {
 }
 func (o *ProviderAccountExecutions) active(instanceID string) (*string, error) {
 	selected, err := o.storage.GetProviderAccountSelection(instanceID)
-	if err != nil || selected == nil {
-		return selected, err
-	}
-	if o.removing[*selected] {
-		return nil, nil
-	}
-	account, err := o.storage.GetProviderAccount(*selected)
-	if err != nil {
+	if err != nil || selected == nil || o.removing[*selected] {
 		return nil, err
 	}
-	if account != nil && account.Summary.ProviderInstanceID == instanceID {
-		return selected, nil
-	}
-	if err := o.storage.SaveProviderAccountSelection(instanceID, nil); err != nil {
-		return nil, err
-	}
-	return nil, nil
+	return selected, nil
 }
 func (o *ProviderAccountExecutions) ActiveAccountID(instanceID string) (*string, error) {
 	o.mu.Lock()

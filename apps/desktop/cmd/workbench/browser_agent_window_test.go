@@ -123,21 +123,21 @@ func verifyBrowserAgentWindow() error {
 	}
 	for _, id := range []string{"target", "front"} {
 		tab := &c.BrowserTab{
-			WorktreeTabBase: c.WorktreeTabBase{ID: id, Kind: "browser", Title: id, Status: "ready", CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)},
-			WorktreeID:      model.Session.WorktreeID, URL: site.URL + "/" + id, ProfileID: "default", Zoom: 1,
+			ViewTabBase: c.ViewTabBase{ID: id, Kind: "browser", Title: id, Status: "ready", CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)},
+			WorktreeID:  model.Session.WorktreeID, URL: site.URL + "/" + id, ProfileID: "default", Zoom: 1,
 			Viewport: c.BrowserViewport{Mode: "fill"}, ColorScheme: "system",
 		}
-		model.Session, err = core.InsertWorktreeSidebarTab(model.Session, tab)
+		model.Session, err = core.InsertViewSidebarTab(model.Session, tab)
 		if err != nil {
 			return err
 		}
 	}
-	model.Session, err = client.UpdateWorktreeSession(ctx, model.Session)
+	model.Session, err = client.UpdateChatView(ctx, model.Session)
 	if err != nil {
 		return err
 	}
 	d := &desktop{client: client, data: model, theme: u.NewTheme(false, nil)}
-	d.preferences = app.OpenPreferences(filepath.Join(root, "preferences.json"), nil)
+	d.preferences = app.OpenPreferences(root, nil)
 	d.browser.downloadsDirectory = filepath.Join(root, "Downloads")
 	var engine b.Engine
 	outcome := make(chan error, 1)
@@ -236,7 +236,7 @@ func checkBrowserClearDataBeforeStartup(ctx context.Context, window *mygo.Window
 	if err := b.WriteProfileVersions(root, map[string]string{sharedBrowserProfile: previous, chat: previous, other: previous}); err != nil {
 		return err
 	}
-	d := &desktop{window: window, preferences: app.OpenPreferences(filepath.Join(root, "preferences.json"), nil)}
+	d := &desktop{window: window, preferences: app.OpenPreferences(root, nil)}
 	if _, err := browserOnMain(ctx, func() (bool, error) {
 		d.mountBrowser(root)
 		return true, nil
@@ -785,7 +785,7 @@ func checkBrowserAgentTabTools(ctx context.Context, d *desktop, worktree, view, 
 	// The tab leaves the Chat's own view, which need not be presented.
 	closed := browserPoll(ctx, func() bool {
 		var remaining c.BrowserTab
-		err := d.client.Request(ctx, "worktreeSession.browserAgentTab",
+		err := d.client.Request(ctx, "chatView.browserAgentTab",
 			c.BrowserAgentTabInput{WorktreeID: worktree, ViewID: view, TabID: tab}, &remaining)
 		return err != nil
 	})
@@ -882,7 +882,7 @@ func checkBrowserClickRevalidation(ctx context.Context, d *desktop, worktree str
 }
 
 // Cookies and site storage must follow the selected Chat scope on real guests.
-func checkBrowserCookiePolicies(ctx context.Context, d *desktop, blank *c.WorktreeSession, address string) error {
+func checkBrowserCookiePolicies(ctx context.Context, d *desktop, blank *c.ChatView, address string) error {
 	worktree := blank.WorktreeID
 	keys := []browserKey{{worktree, "cookie-first"}, {worktree, "cookie-sibling"}, {worktree, "cookie-other-chat"}}
 	_, err := browserOnMain(ctx, func() (bool, error) {
@@ -891,7 +891,7 @@ func checkBrowserCookiePolicies(ctx context.Context, d *desktop, blank *c.Worktr
 			if i == 2 {
 				owner += "-other"
 			}
-			tab := &c.BrowserTab{WorktreeTabBase: c.WorktreeTabBase{ID: key.tab}, WorktreeID: worktree, ProfileID: "default", URL: address, Zoom: 1}
+			tab := &c.BrowserTab{ViewTabBase: c.ViewTabBase{ID: key.tab}, WorktreeID: worktree, ProfileID: "default", URL: address, Zoom: 1}
 			page := d.browserView(tab)
 			page.profileScopeID = owner
 			d.openBrowserGuest(key, page, address)
@@ -947,7 +947,7 @@ func checkBrowserCookiePolicies(ctx context.Context, d *desktop, blank *c.Worktr
 			if err != nil {
 				return err
 			}
-			view := promoted.WorktreeSession
+			view := promoted.ChatView
 			arguments, _ := json.Marshal(map[string]string{"action": "new", "url": address})
 			reply := d.callBrowserAgent(ctx, c.BrowserAgentRequest{
 				Tool: "browser_open", Arguments: arguments, WorktreeID: worktree, Owner: thread,

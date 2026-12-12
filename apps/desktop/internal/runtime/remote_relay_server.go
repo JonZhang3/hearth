@@ -115,7 +115,7 @@ func relayEphemeral(method string) bool {
 	if c.IsRemoteTerminalMethod(method) {
 		return true
 	}
-	for _, suffix := range []string{".list", ".get", ".read", ".getSnapshot", ".agentSnapshot", ".agentHistory", ".createOptions", ".search", ".inspect", ".inspectClose", ".status", ".resolveReference", ".resolveReferences"} {
+	for _, suffix := range []string{".list", ".get", ".read", ".getSnapshot", ".createOptions", ".search", ".inspect", ".inspectClose", ".status", ".resolveReference", ".resolveReferences"} {
 		if strings.HasSuffix(method, suffix) {
 			return true
 		}

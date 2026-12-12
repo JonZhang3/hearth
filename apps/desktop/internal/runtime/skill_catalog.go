@@ -157,6 +157,17 @@ func (s *SkillCatalog) collect(ctx context.Context, force bool) (c.SkillInventor
 			records[id] = existing
 		}
 	}
+	if len(inventory.Failures) == 0 {
+		// A complete discovery can name the skills that hashed IDs carried
+		// over from the database stand for.
+		var paths []string
+		for _, record := range records {
+			if record.path != "" {
+				paths = append(paths, record.path)
+			}
+		}
+		_ = s.storage.providers.ResolveLegacySkills(paths)
+	}
 	lock := readSkillSources(s.home, env)
 	slices.SortStableFunc(ids, func(a, b string) int {
 		left, right := records[a], records[b]
@@ -262,7 +273,7 @@ func (s *SkillCatalog) Handle(ctx context.Context, req c.Request) (any, error) {
 		if input.Enabled == nil || !item.Manageable || skillPath(item.path) != item.path {
 			return nil, skillError("SKILL_NOT_MANAGEABLE", "This Skill cannot be enabled or disabled.")
 		}
-		err = s.storage.setSkillEnabled(input.SkillID, *input.Enabled)
+		err = s.storage.providers.SetSkillDisabled(input.SkillID, item.path, !*input.Enabled)
 		if err != nil {
 			return nil, err
 		}
@@ -273,31 +284,11 @@ func (s *SkillCatalog) Handle(ctx context.Context, req c.Request) (any, error) {
 	return nil, skillError("METHOD_NOT_FOUND", "Unknown Skill operation.")
 }
 
-func (s *SQLiteStorage) setSkillEnabled(id string, enabled bool) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	settings, err := s.getProviderApplicationSettingsLocked()
-	if err != nil {
-		return err
-	}
-	settings.DisabledSkillIDs = slices.DeleteFunc(settings.DisabledSkillIDs, func(value string) bool { return value == id })
-	if !enabled {
-		settings.DisabledSkillIDs = append(settings.DisabledSkillIDs, id)
-	}
-	_, err = s.saveProviderApplicationSettingsLocked(*settings)
-	return err
-}
-
-// SaveDisabledPlugins updates only the plugin preference under the storage lock.
+// SaveDisabledPlugins updates only the plugin preference.
 func (s *SQLiteStorage) SaveDisabledPlugins(ids []string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	settings, err := s.getProviderApplicationSettingsLocked()
-	if err != nil {
-		return err
-	}
+	settings := s.providers.Settings()
 	saved := append([]string{}, ids...)
 	settings.DisabledPluginIDs = &saved
-	_, err = s.saveProviderApplicationSettingsLocked(*settings)
+	_, err := s.providers.SaveSettings(settings)
 	return err
 }

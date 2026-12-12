@@ -214,7 +214,7 @@ func (d *desktop) browserAnnotationToolbar(ctx *n.Context, p *browserPage, viewp
 							d.colorPickerPopover(ctx, color, &t.pickingColor, tr.AnnotationColor(), t.color, func(value string) {
 								t.color = value
 								d.brushCommand(s, t.tool)
-							})
+							}, nil)
 							width := button("width", tr.AnnotationWidth(), "", false)
 							var widths []u.ContextMenuAction
 							for _, option := range []struct {

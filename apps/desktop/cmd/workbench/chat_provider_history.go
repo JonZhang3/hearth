@@ -171,13 +171,13 @@ func (d *desktop) importSelectedProviderHistory(row c.ProviderHistorySession) {
 	input := c.ProviderHistoryRequest{WorktreeID: state.worktree, ProviderInstanceID: row.ProviderInstanceID,
 		SessionKey: row.SessionKey, TargetGroupID: state.group, TabID: uuid.NewString()}
 	var result c.ChatTabCreateResult
-	d.enqueueWorktreeOperation(state.worktree, func(ctx context.Context) (*c.WorktreeSession, error) {
+	d.enqueueWorktreeOperation(state.worktree, func(ctx context.Context) (*c.ChatView, error) {
 		// The import creates a Chat. A local timeout bounds only dispatch, so a
 		// slow import that commits is still presented instead of reported failed.
 		ctx, cancel := context.WithTimeout(ctx, 40*time.Second)
 		defer cancel()
 		err := d.client.RequestWrite(ctx, "chat.providerHistory.import", input, &result)
-		return result.WorktreeSession, err
+		return result.ChatView, err
 	}, func(err error) {
 		state.importing, state.importingKey, state.err = false, "", err
 		if err == nil {
@@ -190,7 +190,7 @@ func (d *desktop) importSelectedProviderHistory(row c.ProviderHistorySession) {
 			d.acceptChat(view, result.Snapshot)
 			// Resumed from a Project's menu, the Chat may belong to a
 			// Worktree that is not shown yet.
-			if current := d.presentedWorktreeSession(); current == nil || current.WorktreeID != input.WorktreeID {
+			if current := d.presentedChatView(); current == nil || current.WorktreeID != input.WorktreeID {
 				d.selectWorktree(input.WorktreeID)
 			}
 		}

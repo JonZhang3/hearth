@@ -19,7 +19,7 @@ import (
 	n "github.com/egoist/mygo/ui"
 )
 
-const sidebarHistoryPage = c.AgentHistoryPageSize
+const sidebarHistoryPage = c.ChatListPageSize
 
 type sidebarChatState struct {
 	scroll             n.ScrollState
@@ -30,7 +30,7 @@ type sidebarChatState struct {
 	focused            string
 	// projects holds merged Chat history keyed by Project ID.
 	projects           map[string]*sidebarChatHistory
-	active             map[string]c.WorktreeAgentSummary
+	active             map[string]c.ChatSummary
 	activeSeq          map[string]uint64
 	receipts           map[string]string
 	lifetime           context.Context
@@ -113,7 +113,7 @@ func (d *desktop) sidebarBlock(ctx *n.Context, element n.Element, key string, mi
 }
 
 type sidebarChatHistory struct {
-	items []c.WorktreeAgentSummary
+	items []c.ChatSummary
 	// streams continue each Worktree's history where the shown rows end.
 	streams                []*sidebarHistoryStream
 	loaded, loading, stale bool
@@ -126,18 +126,18 @@ type sidebarChatHistory struct {
 
 func (d *desktop) mountSidebarChats() func() {
 	s := &d.sidebarChats
-	s.active = map[string]c.WorktreeAgentSummary{}
+	s.active = map[string]c.ChatSummary{}
 	s.activeSeq = map[string]uint64{}
 	s.projects = map[string]*sidebarChatHistory{}
 	ctx, cancel := context.WithCancel(context.Background())
 	s.lifetime = ctx
 	s.receipts = map[string]string{}
 	unsubscribe := d.subscribeWorkbenchEventBatches(func(envelope c.RuntimeEventEnvelope) bool {
-		return envelope.Event.AgentNavigation != nil
+		return envelope.Event.ChatNavigation != nil
 	}, func(batch []c.RuntimeEventEnvelope) {
 		changed := false
 		for _, envelope := range batch {
-			for _, change := range envelope.Event.AgentNavigation.Changes {
+			for _, change := range envelope.Event.ChatNavigation.Changes {
 				if d.applySidebarAgentChange(envelope.Sequence, change) {
 					changed = true
 				}
@@ -147,7 +147,7 @@ func (d *desktop) mountSidebarChats() func() {
 			d.window.Invalidate()
 		}
 	})
-	d.loadSidebarAgentSnapshot()
+	d.loadSidebarChatSnapshot()
 	return func() {
 		cancel()
 		unsubscribe()
@@ -159,7 +159,7 @@ func (d *desktop) mountSidebarChats() func() {
 	}
 }
 
-func (d *desktop) applySidebarAgentChange(sequence uint64, change c.AgentNavigationChange) bool {
+func (d *desktop) applySidebarAgentChange(sequence uint64, change c.ChatNavigationChange) bool {
 	s := &d.sidebarChats
 	switch change.Operation {
 	case "upsert":
@@ -183,14 +183,14 @@ func (d *desktop) applySidebarAgentChange(sequence uint64, change c.AgentNavigat
 		delete(s.active, change.Key)
 		delete(s.receipts, change.Key)
 		for _, history := range s.projects {
-			history.items = slices.DeleteFunc(history.items, func(item c.WorktreeAgentSummary) bool {
+			history.items = slices.DeleteFunc(history.items, func(item c.ChatSummary) bool {
 				return item.Key() == change.Key
 			})
 		}
 		d.invalidateSidebarHistory(change.WorktreeID)
 	case "invalidate":
 		s.snapshotDirty = true
-		d.loadSidebarAgentSnapshot()
+		d.loadSidebarChatSnapshot()
 		for key, item := range s.active {
 			if item.WorktreeID == change.WorktreeID {
 				s.activeSeq[key] = sequence
@@ -205,7 +205,7 @@ func (d *desktop) applySidebarAgentChange(sequence uint64, change c.AgentNavigat
 
 // The Chat row uses SortAt and LastResponseAt for its position and age.
 // Keep the latest revision for merging history even when the row looks the same.
-func sameSidebarChatPresentation(before, after c.WorktreeAgentSummary) bool {
+func sameSidebarChatPresentation(before, after c.ChatSummary) bool {
 	if before.Kind != "chat" || after.Kind != "chat" {
 		return false
 	}
@@ -214,7 +214,7 @@ func sameSidebarChatPresentation(before, after c.WorktreeAgentSummary) bool {
 	return reflect.DeepEqual(before, after)
 }
 
-func (d *desktop) loadSidebarAgentSnapshot() {
+func (d *desktop) loadSidebarChatSnapshot() {
 	s := &d.sidebarChats
 	if s.snapshotLoading || s.lifetime == nil {
 		return
@@ -222,7 +222,7 @@ func (d *desktop) loadSidebarAgentSnapshot() {
 	s.snapshotLoading, s.snapshotDirty, s.snapshotErr = true, false, nil
 	generation := s.snapshotGeneration
 	go func() {
-		snapshot, err := d.client.AgentSnapshot(s.lifetime)
+		snapshot, err := d.client.ChatNavigationSnapshot(s.lifetime)
 		mygo.RunOnMain(func() {
 			if s.lifetime.Err() != nil || s.snapshotGeneration != generation {
 				return
@@ -245,7 +245,7 @@ func (d *desktop) loadSidebarAgentSnapshot() {
 				}
 			}
 			if s.snapshotDirty {
-				d.loadSidebarAgentSnapshot()
+				d.loadSidebarChatSnapshot()
 			}
 			if d.window != nil {
 				d.window.Invalidate()
@@ -257,7 +257,7 @@ func (d *desktop) loadSidebarAgentSnapshot() {
 func (d *desktop) forgetSidebarWorktreeAgents(worktree string) {
 	state := &d.sidebarChats
 	for _, history := range state.projects {
-		history.items = slices.DeleteFunc(history.items, func(item c.WorktreeAgentSummary) bool { return item.WorktreeID == worktree })
+		history.items = slices.DeleteFunc(history.items, func(item c.ChatSummary) bool { return item.WorktreeID == worktree })
 	}
 	for key, summary := range state.active {
 		if summary.WorktreeID == worktree {
@@ -301,63 +301,72 @@ func (d *desktop) invalidateSidebarProjectHistory(project string) {
 	}
 }
 
-// sidebarHistorySource is one Worktree whose durable Chat history feeds a
-// Project's merged list.
+// sidebarHistorySource feeds a Project's merged Chat list: the Project's
+// own Chats, or those of one Worktree on an SSH host, which keeps them.
 type sidebarHistorySource struct {
-	worktree string
-	remote   bool
+	project, worktree string
 }
+
+func (s sidebarHistorySource) remote() bool { return s.worktree != "" }
 
 func (d *desktop) sidebarHistorySources(project string) []sidebarHistorySource {
 	if d.data == nil {
 		return nil
 	}
 	for _, p := range d.data.Projects {
-		if p.Project.ID != project {
-			continue
+		if p.Project.ID == project {
+			return d.projectHistorySources(p)
 		}
-		var sources []sidebarHistorySource
-		for _, w := range p.Worktrees {
-			if source, ok := d.sidebarHistorySource(p, w); ok {
-				sources = append(sources, source)
-			}
-		}
-		return sources
 	}
 	return nil
 }
 
-// sidebarHistorySource reads a Worktree's history unless it is on an SSH host
-// and not the presented one, which would open a connection for the Sidebar.
-func (d *desktop) sidebarHistorySource(project c.ProjectWithWorktrees, worktree c.Worktree) (sidebarHistorySource, bool) {
-	binding := worktreeBinding(project, worktree)
-	remote := binding != nil && binding.Host.Kind == "ssh"
-	presented := d.data.Session != nil && d.data.Session.WorktreeID == worktree.ID
-	return sidebarHistorySource{worktree: worktree.ID, remote: remote}, !remote || presented
+// projectHistorySources reads the Project's local Chats, and the history of
+// its presented Worktree when an SSH host runs it. Reading another SSH
+// Worktree would open a connection for the Sidebar.
+func (d *desktop) projectHistorySources(project c.ProjectWithWorktrees) []sidebarHistorySource {
+	var sources []sidebarHistorySource
+	local := false
+	for _, w := range project.Worktrees {
+		binding := worktreeBinding(project, w)
+		if binding == nil || binding.Host.Kind != "ssh" {
+			local = true
+		} else if d.data.Session != nil && d.data.Session.WorktreeID == w.ID {
+			sources = append(sources, sidebarHistorySource{worktree: w.ID})
+		}
+	}
+	if local {
+		sources = append([]sidebarHistorySource{{project: project.Project.ID}}, sources...)
+	}
+	return sources
 }
 
-// hasSidebarHistory reports whether any of a Project's Worktrees has history
-// the Sidebar can read, without building the source list.
+// hasSidebarHistory reports whether a Project has history the Sidebar can read.
 func (d *desktop) hasSidebarHistory(project c.ProjectWithWorktrees) bool {
-	return d.data != nil && slices.ContainsFunc(project.Worktrees, func(w c.Worktree) bool {
-		_, ok := d.sidebarHistorySource(project, w)
-		return ok
-	})
+	return d.data != nil && len(d.projectHistorySources(project)) > 0
 }
 
-func compareSidebarHistory(a, b c.WorktreeAgentSummary) int {
+func compareSidebarHistory(a, b c.ChatSummary) int {
 	if cmp := strings.Compare(b.SortAt, a.SortAt); cmp != 0 {
 		return cmp
 	}
-	return strings.Compare(b.ThreadID, a.ThreadID)
+	return strings.Compare(sidebarChatID(b), sidebarChatID(a))
 }
 
-// sidebarHistoryStream reads one Worktree's history in order: rows read
+// sidebarChatID is the Chat a history row lists, as its history orders it.
+func sidebarChatID(item c.ChatSummary) string {
+	if item.ChatID != "" {
+		return item.ChatID
+	}
+	return item.ThreadID
+}
+
+// sidebarHistoryStream reads one source's history in order: rows read
 // but not yet shown wait in buffer, and cursor continues after them.
 type sidebarHistoryStream struct {
 	source sidebarHistorySource
-	cursor *c.AgentHistoryCursor
-	buffer []c.WorktreeAgentSummary
+	cursor *c.ChatListCursor
+	buffer []c.ChatSummary
 	done   bool
 }
 
@@ -375,11 +384,11 @@ func cloneSidebarHistoryStreams(streams []*sidebarHistoryStream) []*sidebarHisto
 }
 
 // mergeSidebarHistory takes the next want Chats of a Project, newest first,
-// from its Worktrees' streams. Each Worktree orders history by (sortAt,
-// threadId), so the newest row waiting in any stream is the Project's next;
+// from its sources' streams. Each source orders history by (sortAt, chatId),
+// so the newest row waiting in any stream is the Project's next;
 // a stream is read again only when it runs out, never re-reading a row.
-func mergeSidebarHistory(streams []*sidebarHistoryStream, want int, refill func([]*sidebarHistoryStream) error) ([]c.WorktreeAgentSummary, error) {
-	var items []c.WorktreeAgentSummary
+func mergeSidebarHistory(streams []*sidebarHistoryStream, want int, refill func([]*sidebarHistoryStream) error) ([]c.ChatSummary, error) {
+	var items []c.ChatSummary
 	for len(items) < want {
 		var empty []*sidebarHistoryStream
 		for _, stream := range streams {
@@ -412,18 +421,18 @@ func mergeSidebarHistory(streams []*sidebarHistoryStream, want int, refill func(
 // host does not hide local history; a local failure fails the read. The
 // last SSH failure is kept in remoteErr, for a read no source answered.
 func (d *desktop) refillSidebarHistory(ctx context.Context, streams []*sidebarHistoryStream, limit int, answered *bool, remoteErr *error) error {
-	results := make([]c.AgentHistoryResult, len(streams))
+	results := make([]c.ChatListResult, len(streams))
 	errs := make([]error, len(streams))
 	var wait sync.WaitGroup
 	for i, stream := range streams {
 		wait.Go(func() {
-			results[i], errs[i] = d.client.AgentHistory(ctx, c.AgentHistoryRead{WorktreeID: stream.source.worktree, Cursor: stream.cursor, Limit: limit})
+			results[i], errs[i] = d.client.ChatList(ctx, c.ChatListRead{ProjectID: stream.source.project, WorktreeID: stream.source.worktree, Cursor: stream.cursor, Limit: limit})
 		})
 	}
 	wait.Wait()
 	for i, stream := range streams {
 		if err := errs[i]; err != nil {
-			if !stream.source.remote {
+			if !stream.source.remote() {
 				return err
 			}
 			stream.done, *remoteErr = true, err
@@ -443,9 +452,9 @@ func (d *desktop) loadSidebarHistory(project string, h *sidebarChatHistory, appe
 	appendPage = appendPage && !h.stale && h.streams != nil
 	h.loading, h.stale, h.err = true, false, nil
 	limit := h.limit
-	// A reload reads the rows already shown in one request per Worktree; a
+	// A reload reads the rows already shown in one request per source; a
 	// further page continues the streams where they stopped.
-	want, batch := limit, min(max(limit, sidebarHistoryPage), c.MaxAgentHistoryLimit)
+	want, batch := limit, min(max(limit, sidebarHistoryPage), c.MaxChatListLimit)
 	var streams []*sidebarHistoryStream
 	if appendPage {
 		want, batch = sidebarHistoryPage, sidebarHistoryPage
@@ -595,11 +604,11 @@ func (d *desktop) projectChatRows(ctx *n.Context, project c.ProjectWithWorktrees
 
 // sidebarNavigationRows lists every Sidebar row in its displayed order:
 // pinned Projects first, then the Project list, each newest first.
-func (d *desktop) sidebarNavigationRows() []c.WorktreeAgentSummary {
+func (d *desktop) sidebarNavigationRows() []c.ChatSummary {
 	if d.data == nil || d.sidebarState == nil {
 		return nil
 	}
-	var rows []c.WorktreeAgentSummary
+	var rows []c.ChatSummary
 	for _, region := range []string{"pins", "tree"} {
 		for _, target := range app.SidebarSiblings(d.data.Projects, *d.sidebarState, region) {
 			i := slices.IndexFunc(d.data.Projects, func(p c.ProjectWithWorktrees) bool { return p.Project.ID == target.ID })
@@ -614,13 +623,13 @@ func (d *desktop) sidebarNavigationRows() []c.WorktreeAgentSummary {
 // sidebarProjectRows lists a Project's Sidebar rows newest first: loaded
 // history while expanded, plus live Chats, Terminal agents and rows still
 // animating out. It reads state only, so navigation can use it without a build.
-func (d *desktop) sidebarProjectRows(project c.ProjectWithWorktrees, h *sidebarChatHistory, expanded bool) []c.WorktreeAgentSummary {
+func (d *desktop) sidebarProjectRows(project c.ProjectWithWorktrees, h *sidebarChatHistory, expanded bool) []c.ChatSummary {
 	s := &d.sidebarChats
 	owned := make(map[string]bool, len(project.Worktrees))
 	for _, w := range project.Worktrees {
 		owned[w.ID] = true
 	}
-	items := map[string]c.WorktreeAgentSummary{}
+	items := map[string]c.ChatSummary{}
 	if expanded && h != nil {
 		for i, item := range h.items {
 			if i >= h.limit {
@@ -639,17 +648,13 @@ func (d *desktop) sidebarProjectRows(project c.ProjectWithWorktrees, h *sidebarC
 			}
 		}
 	}
-	for _, w := range project.Worktrees {
-		for _, item := range d.sidebarTerminalRows(w.ID) {
-			items[item.Key()] = item
-		}
-	}
+	d.overlaySidebarTerminals(owned, items)
 	for key, fx := range d.sidebarChatActions.pending {
 		if owned[fx.item.WorktreeID] && (expanded || fx.item.TabID != nil) && (fx.settled.IsZero() || fx.success) {
 			items[key] = fx.item
 		}
 	}
-	rows := make([]c.WorktreeAgentSummary, 0, len(items))
+	rows := make([]c.ChatSummary, 0, len(items))
 	for _, item := range items {
 		if item.ReadOnly && d.data != nil && d.data.Session != nil && d.data.Session.WorktreeID == item.WorktreeID {
 			item.TabID = nil
@@ -662,7 +667,7 @@ func (d *desktop) sidebarProjectRows(project c.ProjectWithWorktrees, h *sidebarC
 		}
 		rows = append(rows, item)
 	}
-	slices.SortFunc(rows, func(a, b c.WorktreeAgentSummary) int {
+	slices.SortFunc(rows, func(a, b c.ChatSummary) int {
 		if cmp := strings.Compare(b.SortAt, a.SortAt); cmp != 0 {
 			return cmp
 		}
@@ -671,7 +676,7 @@ func (d *desktop) sidebarProjectRows(project c.ProjectWithWorktrees, h *sidebarC
 	return rows
 }
 
-func (d *desktop) sidebarChatRow(ctx *n.Context, item c.WorktreeAgentSummary, compact, keepDepartureSlot, selected bool, layer *sidebarProjectLayer) {
+func (d *desktop) sidebarChatRow(ctx *n.Context, item c.ChatSummary, compact, keepDepartureSlot, selected bool, layer *sidebarProjectLayer) {
 	t := d.theme
 	row := n.Row(ctx).Key(item.Key()).FillWidth().Height(28).Radius(u.RadiusLG).AlignItems(n.Center)
 	if fx := d.sidebarChatActions.pending[item.Key()]; fx != nil {
@@ -775,7 +780,8 @@ func (d *desktop) sidebarChatRow(ctx *n.Context, item c.WorktreeAgentSummary, co
 		}
 		d.sidebarChatMenu(ctx, button, item, row.Bounds(), archive)
 		if closeTerminal && !d.sidebarAgentActionPending(item) {
-			d.applyChatMenuAction(ctx, item, "close", nil)
+			bounds := row.Bounds()
+			d.applyChatMenuAction(ctx, item, "close", &bounds)
 		}
 		card := n.Local(row, "chat-details", func() u.HoverCardState { return u.HoverCardState{} })
 		d.sidebarChatDetails(ctx, card, row, item)
@@ -819,7 +825,7 @@ func (d *desktop) sidebarChatOrigin(worktree string) string {
 
 // virtualSidebarChatRows shares the main Sidebar viewport; invisible history
 // uses spans so scrolling a Worktree never introduces a nested scroll area.
-func (d *desktop) virtualSidebarChatRows(ctx *n.Context, list n.Element, rows []c.WorktreeAgentSummary, keepDepartureSlot bool, selection sidebarAgentSelection, layer *sidebarProjectLayer) {
+func (d *desktop) virtualSidebarChatRows(ctx *n.Context, list n.Element, rows []c.ChatSummary, keepDepartureSlot bool, selection sidebarAgentSelection, layer *sidebarProjectLayer) {
 	s := &d.sidebarChats
 	bounds, view := list.Bounds(), s.viewport
 	prior := n.Local(list, "history-anchor", func() sidebarHistoryAnchor { return sidebarHistoryAnchor{} })
@@ -865,7 +871,7 @@ type sidebarAgentSelection struct{ worktree, tab, kind, thread string }
 // sidebarSelection names the Chat or Terminal session the presented view
 // belongs to, whichever of its Tabs is active. It is resolved once so sorting
 // and painting rows can share it.
-func sidebarSelection(session *c.WorktreeSession) sidebarAgentSelection {
+func sidebarSelection(session *c.ChatView) sidebarAgentSelection {
 	if session == nil || session.IsBlankView() {
 		return sidebarAgentSelection{}
 	}
@@ -885,12 +891,12 @@ func sidebarSelection(session *c.WorktreeSession) sidebarAgentSelection {
 	return sidebarAgentSelection{}
 }
 
-func (s sidebarAgentSelection) matches(item c.WorktreeAgentSummary) bool {
+func (s sidebarAgentSelection) matches(item c.ChatSummary) bool {
 	return s.kind != "" && s.worktree == item.WorktreeID && item.TabID != nil && s.tab == *item.TabID &&
 		s.kind == item.Kind && (s.kind == "terminal" || s.thread == item.ThreadID)
 }
 
-func (d *desktop) sidebarChatMark(ctx *n.Context, item c.WorktreeAgentSummary, showSource bool) n.Element {
+func (d *desktop) sidebarChatMark(ctx *n.Context, item c.ChatSummary, showSource bool) n.Element {
 	base := func() n.Element { return n.Icon(ctx, icons.Get("AiBrain03Icon", false)) }
 	if item.Kind == "terminal" {
 		base = func() n.Element { return n.Icon(ctx, icons.Get("ComputerTerminal01Icon", false)) }
@@ -919,13 +925,13 @@ type sidebarCompactGroups struct {
 	selectedChat string
 }
 
-func (d *desktop) compactSidebarChats(ctx *n.Context, rows []c.WorktreeAgentSummary, selection sidebarAgentSelection, layer *sidebarProjectLayer) {
+func (d *desktop) compactSidebarChats(ctx *n.Context, rows []c.ChatSummary, selection sidebarAgentSelection, layer *sidebarProjectLayer) {
 	if len(rows) == 0 {
 		return
 	}
 	t := d.theme
 	ordered := slices.Clone(rows)
-	slices.SortStableFunc(ordered, func(a, b c.WorktreeAgentSummary) int {
+	slices.SortStableFunc(ordered, func(a, b c.ChatSummary) int {
 		selected := selection.matches(a)
 		if selected == selection.matches(b) {
 			return 0
@@ -936,7 +942,7 @@ func (d *desktop) compactSidebarChats(ctx *n.Context, rows []c.WorktreeAgentSumm
 		return 1
 	})
 	current := map[string][]string{}
-	byKey := make(map[string]c.WorktreeAgentSummary, len(rows))
+	byKey := make(map[string]c.ChatSummary, len(rows))
 	selectedChat := ""
 	for _, item := range ordered {
 		activity := d.sidebarVisibleActivity(item)
@@ -984,7 +990,7 @@ func (d *desktop) compactSidebarChats(ctx *n.Context, rows []c.WorktreeAgentSumm
 	scroll.Children(func() {
 		n.Row(ctx).Gap(6).Padding(2, 0, 6, 16).AlignItems(n.Center).Children(func() {
 			for _, activity := range sidebarActivityPriority {
-				var entries []c.WorktreeAgentSummary
+				var entries []c.ChatSummary
 				for _, key := range state.keys[activity] {
 					if item, ok := byKey[key]; ok {
 						entries = append(entries, item)
@@ -995,7 +1001,7 @@ func (d *desktop) compactSidebarChats(ctx *n.Context, rows []c.WorktreeAgentSumm
 				}
 				indicator := "idle"
 				for _, status := range sidebarActivityPriority {
-					if slices.ContainsFunc(entries, func(item c.WorktreeAgentSummary) bool { return d.sidebarVisibleActivity(item) == status }) {
+					if slices.ContainsFunc(entries, func(item c.ChatSummary) bool { return d.sidebarVisibleActivity(item) == status }) {
 						indicator = status
 						break
 					}
@@ -1060,7 +1066,7 @@ func (d *desktop) compactSidebarChats(ctx *n.Context, rows []c.WorktreeAgentSumm
 	})
 }
 
-func (d *desktop) sidebarChatDetails(ctx *n.Context, state *u.HoverCardState, anchor n.Element, item c.WorktreeAgentSummary) {
+func (d *desktop) sidebarChatDetails(ctx *n.Context, state *u.HoverCardState, anchor n.Element, item c.ChatSummary) {
 	t, tr := d.theme, d.tr
 	source, sourceIcon := tr.NavigationAgentSourceChat(), "Chat01Icon"
 	if item.Kind == "terminal" {
@@ -1143,7 +1149,7 @@ const sidebarChatMetaGap float32 = 8
 const sidebarChatArchiveSlot float32 = 22
 
 // Status changes replace the icon immediately. Only archive hover/focus fades the metadata.
-func (d *desktop) sidebarChatMeta(ctx *n.Context, item c.WorktreeAgentSummary, showArchive bool) {
+func (d *desktop) sidebarChatMeta(ctx *n.Context, item c.ChatSummary, showArchive bool) {
 	t := d.theme
 	activity := d.sidebarVisibleActivity(item)
 	stamp := ""

@@ -39,8 +39,8 @@ func ParseMigratedRelayRequest(data []byte) (Request, error) {
 		return value, o.err
 	}
 	switch value.Method {
-	case "worktreeSession.agentHistory":
-		var input AgentHistoryRead
+	case "chatNavigation.list":
+		var input ChatListRead
 		err := json.Unmarshal(o.fields["params"], &input)
 		o.accept("params", err)
 		if err == nil && !input.Valid() {
@@ -76,7 +76,7 @@ func ParseMigratedRelayRequest(data []byte) (Request, error) {
 		o.accept("params", ParseProjectListInput(o.fields["params"]))
 		value.Params = json.RawMessage(`{}`)
 	case "worktree.remove.inspect":
-		id, err := ParseWorktreeSessionGetInput(o.fields["params"])
+		id, err := ParseChatViewGetInput(o.fields["params"])
 		o.accept("params", err)
 		if err == nil {
 			value.Params, _ = json.Marshal(map[string]string{"worktreeId": id})
@@ -97,7 +97,7 @@ func ParseMigratedRelayRequest(data []byte) (Request, error) {
 		o.accept("params", err)
 		value.Params, _ = json.Marshal(input)
 	case "script.discover":
-		id, err := ParseWorktreeSessionGetInput(o.fields["params"])
+		id, err := ParseChatViewGetInput(o.fields["params"])
 		o.accept("params", err)
 		value.Params, _ = json.Marshal(map[string]string{"worktreeId": id})
 	case "project.clone":
@@ -168,7 +168,7 @@ func ParseMigratedRelayRequest(data []byte) (Request, error) {
 		if err == nil {
 			value.Params, _ = json.Marshal(policy)
 		}
-	case "worktreeSession.agentSnapshot", "provider.list", "provider.accounts.list", "sshRelay.status", "sshRelay.stop", "sshRelay.stopIfIdle":
+	case "chatNavigation.getSnapshot", "provider.list", "provider.accounts.list", "sshRelay.status", "sshRelay.stop", "sshRelay.stopIfIdle":
 		o.accept("params", ParseEmptySessionInput(o.fields["params"]))
 		value.Params = json.RawMessage(`{}`)
 	default:
@@ -223,8 +223,8 @@ func ParseMigratedRelayResult(method string, data []byte) (any, error) {
 			err = errors.New("missing SSH Terminal close acknowledgement")
 		}
 		return result, err
-	case "worktreeSession.agentSnapshot":
-		var result AgentNavigationSnapshot
+	case "chatNavigation.getSnapshot":
+		var result ChatNavigationSnapshot
 		if err := json.Unmarshal(data, &result); err != nil {
 			return nil, err
 		}
@@ -237,8 +237,8 @@ func ParseMigratedRelayResult(method string, data []byte) (any, error) {
 			}
 		}
 		return &result, nil
-	case "worktreeSession.agentHistory":
-		var result AgentHistoryResult
+	case "chatNavigation.list":
+		var result ChatListResult
 		err := json.Unmarshal(data, &result)
 		return &result, err
 	case "chat.thread.get":
@@ -301,9 +301,9 @@ func ParseMigratedRelayResult(method string, data []byte) (any, error) {
 	case "provider.accounts.list":
 		return ParseProviderAccountList(data)
 	case "worktree.createOptions":
-		return parseWorktreeSidebarResponse[WorktreeCreateOptions](data)
+		return parseWorktreeRelayResponse[WorktreeCreateOptions](data)
 	case "worktree.references.search":
-		return parseWorktreeSidebarResponse[WorktreeReferenceResult](data)
+		return parseWorktreeRelayResponse[WorktreeReferenceResult](data)
 	case "worktree.create":
 		var result WorktreeCreateResult
 		if err := json.Unmarshal(data, &result); err != nil {
@@ -354,7 +354,7 @@ func ParseMigratedRelayResult(method string, data []byte) (any, error) {
 	}
 }
 
-func parseWorktreeSidebarResponse[T any](data []byte) (*T, error) {
+func parseWorktreeRelayResponse[T any](data []byte) (*T, error) {
 	var result T
 	err := json.Unmarshal(data, &result)
 	return &result, err

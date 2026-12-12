@@ -49,7 +49,7 @@ func TestSkillCatalogSharedOwnershipAndPersistence(t *testing.T) {
 	defer func() { _ = storage.Close() }()
 	for _, kind := range []string{"claude", "opencode", "codex", "pi"} {
 		cfg := c.ProviderInstanceConfig{InstanceID: kind, Kind: kind, DisplayName: kind, Enabled: true, BinaryPath: filepath.Join(home, "missing-"+kind), LaunchArgs: []string{}, EnvironmentVariables: json.RawMessage(`{}`)}
-		if err = storage.InsertProviderIfMissing(cfg); err != nil {
+		if err = storage.UpsertProvider(cfg); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -102,7 +102,7 @@ func TestSkillCatalogSharedOwnershipAndPersistence(t *testing.T) {
 	privateHome := filepath.Join(home, "private-account")
 	claude.HomePath = &privateHome
 	write("private-account/.claude/skills", "private", "---\nname: private\n---\n")
-	if err = storage.InsertProviderIfMissing(claude); err != nil {
+	if err = storage.UpsertProvider(claude); err != nil {
 		t.Fatal(err)
 	}
 	if !slices.ContainsFunc(get().Skills, func(item c.DiscoveredSkill) bool {

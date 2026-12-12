@@ -26,7 +26,7 @@ type tabSwitcherState struct {
 	// release are the modifiers whose release commits the selection.
 	release    n.Modifiers
 	focus      n.FocusBookmark
-	metadata   map[string]*c.WorktreeSession
+	metadata   map[string]*c.ChatView
 	refreshing bool
 	// pending is the cross-worktree target awaiting navigation, so the
 	// intermediate default tab is not recorded; it expires at pendingUntil
@@ -37,7 +37,7 @@ type tabSwitcherState struct {
 
 type switcherEntry struct {
 	worktreeID, projectName, worktreeName string
-	tab                                   c.WorktreeTab
+	tab                                   c.ViewTab
 }
 
 func switcherKey(worktree, tab string) string { return worktree + "\x00" + tab }
@@ -82,7 +82,7 @@ func cycleIndex(index, direction, count int) int {
 // switch navigation is in flight.
 func (d *desktop) observeTabVisit() {
 	s := &d.keymap.switcher
-	session := d.presentedWorktreeSession()
+	session := d.presentedChatView()
 	if session == nil || session.ActiveTabID == nil || s.open {
 		return
 	}
@@ -106,7 +106,7 @@ func (d *desktop) switcherCandidates() []switcherEntry {
 	if d.data == nil {
 		return nil
 	}
-	current := d.presentedWorktreeSession()
+	current := d.presentedChatView()
 	var out []switcherEntry
 	for _, project := range d.data.Projects {
 		for _, worktree := range project.Worktrees {
@@ -120,7 +120,7 @@ func (d *desktop) switcherCandidates() []switcherEntry {
 			if session == nil {
 				continue
 			}
-			for _, tab := range worktreeSwitchableTabs(session) {
+			for _, tab := range viewSwitchableTabs(session) {
 				out = append(out, switcherEntry{worktree.ID, project.Project.Name, worktreeName(worktree), tab})
 			}
 		}
@@ -128,9 +128,9 @@ func (d *desktop) switcherCandidates() []switcherEntry {
 	return out
 }
 
-// worktreeSwitchableTabs lists main-group tabs and then the right sidebar's.
-func worktreeSwitchableTabs(session *c.WorktreeSession) []c.WorktreeTab {
-	tabs := worktreeMainTabs(session)
+// viewSwitchableTabs lists main-group tabs and then the right sidebar's.
+func viewSwitchableTabs(session *c.ChatView) []c.ViewTab {
+	tabs := viewMainTabs(session)
 	for _, id := range session.Sidebar.TabIDs {
 		for _, tab := range session.Tabs {
 			if tab.TabIdentity().ID == id {
@@ -161,7 +161,7 @@ func (d *desktop) refreshSwitcherMetadata() {
 	go func() {
 		// A bounded, timed fan-out keeps one slow SSH host from holding back
 		// every other Worktree's tabs.
-		found := map[string]*c.WorktreeSession{}
+		found := map[string]*c.ChatView{}
 		var mu sync.Mutex
 		var wg sync.WaitGroup
 		limit := make(chan struct{}, 4)
@@ -173,7 +173,7 @@ func (d *desktop) refreshSwitcherMetadata() {
 				defer func() { <-limit }()
 				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 				defer cancel()
-				if session, err := client.GetWorktreeSession(ctx, id); err == nil {
+				if session, err := client.GetChatView(ctx, id); err == nil {
 					mu.Lock()
 					found[id] = session
 					mu.Unlock()
@@ -201,7 +201,7 @@ func (d *desktop) beginTabSwitch(ctx *n.Context, direction int) {
 		s.selected = cycleIndex(s.selected, direction, len(s.entries))
 		return
 	}
-	session := d.presentedWorktreeSession()
+	session := d.presentedChatView()
 	if session != nil && session.ActiveTabID != nil {
 		s.recordVisit(switcherKey(session.WorktreeID, *session.ActiveTabID))
 	}
@@ -305,15 +305,15 @@ func (d *desktop) commitTabSwitch(index int) {
 		return
 	}
 	s.pending = ""
-	if session := d.presentedWorktreeSession(); session == nil || session.WorktreeID != target.worktreeID {
+	if session := d.presentedChatView(); session == nil || session.WorktreeID != target.worktreeID {
 		s.pending, s.pendingUntil = target.key(), time.Now().Add(10*time.Second)
 		if chat, ok := target.tab.(*c.ChatTab); ok && d.archiveBeforeChatNavigation(chat.ThreadID, func() {
-			d.selectWorktreeTab(target.worktreeID, chat.ID)
+			d.selectViewTab(target.worktreeID, chat.ID)
 		}) {
 			return
 		}
 	}
-	d.selectWorktreeTab(target.worktreeID, target.tab.TabIdentity().ID)
+	d.selectViewTab(target.worktreeID, target.tab.TabIdentity().ID)
 }
 
 // tabSwitcherOverlay renders the listbox. It holds focus

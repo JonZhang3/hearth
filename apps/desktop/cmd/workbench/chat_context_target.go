@@ -68,7 +68,7 @@ func (d *desktop) chatContextDialog(ctx *n.Context) {
 					d.showChatError(err)
 					return
 				}
-				for _, raw := range result.WorktreeSession.Tabs {
+				for _, raw := range result.ChatView.Tabs {
 					if tab, ok := raw.(*c.ChatTab); ok && tab.ThreadID == result.Snapshot.Thread.ID {
 						p.target = tab.ThreadID
 						d.attachResourceContext(p, tab.ThreadID, tab.ID)

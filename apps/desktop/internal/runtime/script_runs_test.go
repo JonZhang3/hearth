@@ -20,7 +20,7 @@ func TestScriptRunIsSharedPerWorktreeAndStops(t *testing.T) {
 	seedSQLiteWorktrees(t, storage, "commands")
 	root := t.TempDir()
 	sqliteExec(t, storage, "UPDATE worktrees SET path=? WHERE id='commands'", root)
-	sessions, err := NewOwnedSessionSnapshotStore(storage, func(err error) { t.Error(err) })
+	sessions, err := NewOwnedChatViewStore(storage, func(err error) { t.Error(err) })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,7 +52,7 @@ func TestScriptRunIsSharedPerWorktreeAndStops(t *testing.T) {
 	if err != nil || again.StartedAt != first.StartedAt {
 		t.Fatal("running a live command started a second process", again, err)
 	}
-	output := &c.TerminalTab{WorktreeTabBase: c.WorktreeTabBase{ID: first.TabID, Kind: "terminal", Title: "server", Status: "ready", CreatedAt: "2026-01-01T00:00:00Z"}, ActivePaneID: c.ScriptRunPaneID, Layout: c.TerminalLayoutNode{Kind: "leaf", PaneID: c.ScriptRunPaneID}, Panes: []c.TerminalPaneConfig{{ID: c.ScriptRunPaneID, Target: c.TerminalExecutionTarget{Kind: "local"}, Cwd: c.TerminalCwd{Kind: "worktree"}, CreatedAt: "2026-01-01T00:00:00Z"}}}
+	output := &c.TerminalTab{ViewTabBase: c.ViewTabBase{ID: first.TabID, Kind: "terminal", Title: "server", Status: "ready", CreatedAt: "2026-01-01T00:00:00Z"}, ActivePaneID: c.ScriptRunPaneID, Layout: c.TerminalLayoutNode{Kind: "leaf", PaneID: c.ScriptRunPaneID}, Panes: []c.TerminalPaneConfig{{ID: c.ScriptRunPaneID, Target: c.TerminalExecutionTarget{Kind: "local"}, Cwd: c.TerminalCwd{Kind: "worktree"}, CreatedAt: "2026-01-01T00:00:00Z"}}}
 	for _, chat := range []string{"first-chat", "second-chat"} {
 		sessions.mu.Lock()
 		view, err := sessions.newViewLocked("commands", chat)
@@ -61,7 +61,7 @@ func TestScriptRunIsSharedPerWorktreeAndStops(t *testing.T) {
 		}
 		sessions.mu.Unlock()
 		if err == nil {
-			view, err = core.InsertWorktreeTab(view, output, "")
+			view, err = core.InsertViewTab(view, output, "")
 		}
 		if err == nil {
 			_, err = sessions.UpdateWorktree(view)

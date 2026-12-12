@@ -157,12 +157,12 @@ func (d *desktop) createBrowserAt(address string) string {
 	}
 	session := d.data.Session
 	tab := &c.BrowserTab{
-		WorktreeTabBase: c.WorktreeTabBase{ID: uuid.NewString(), Kind: "browser", Title: "New Browser", Status: "ready", CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)},
-		WorktreeID:      session.WorktreeID, URL: address, ProfileID: "default",
+		ViewTabBase: c.ViewTabBase{ID: uuid.NewString(), Kind: "browser", Title: "New Browser", Status: "ready", CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)},
+		WorktreeID:  session.WorktreeID, URL: address, ProfileID: "default",
 		Viewport: c.BrowserViewport{Mode: "fill"}, Zoom: 1, ColorScheme: "system",
 	}
-	d.changeWorktreeSession(session.WorktreeID, func(current *c.WorktreeSession) (*c.WorktreeSession, error) {
-		return core.InsertWorktreeSidebarTab(current, tab)
+	d.changeChatView(session.WorktreeID, func(current *c.ChatView) (*c.ChatView, error) {
+		return core.InsertViewSidebarTab(current, tab)
 	})
 	return tab.ID
 }
@@ -420,10 +420,10 @@ func (d *desktop) closeBrowserTab(tab *c.BrowserTab) {
 	if !d.beginClosingBrowserTab(key) {
 		return
 	}
-	d.worktreeWrites = append(d.worktreeWrites, worktreeWrite{
+	d.worktreeWrites = append(d.worktreeWrites, viewWrite{
 		worktreeID: key.worktree,
-		transform: func(current *c.WorktreeSession) (*c.WorktreeSession, error) {
-			return core.RemoveWorktreeTabFromSession(current, key.tab)
+		transform: func(current *c.ChatView) (*c.ChatView, error) {
+			return core.RemoveViewTab(current, key.tab)
 		},
 		finished: func() { delete(d.browser.closingTabs, key) },
 	})
@@ -465,14 +465,14 @@ func (d *desktop) releaseBrowserPage(key browserKey, page *browserPage) {
 	delete(d.browser.pages, key)
 }
 
-func (d *desktop) releaseClosedBrowsers(before, after *c.WorktreeSession) {
+func (d *desktop) releaseClosedBrowsers(before, after *c.ChatView) {
 	if before == nil || after == nil || before.WorktreeID != after.WorktreeID {
 		return
 	}
 	for key, page := range d.browser.pages {
 		if key.worktree == before.WorktreeID &&
-			slices.ContainsFunc(before.Tabs, func(tab c.WorktreeTab) bool { return tab.TabIdentity().ID == key.tab }) &&
-			!slices.ContainsFunc(after.Tabs, func(tab c.WorktreeTab) bool { return tab.TabIdentity().ID == key.tab }) {
+			slices.ContainsFunc(before.Tabs, func(tab c.ViewTab) bool { return tab.TabIdentity().ID == key.tab }) &&
+			!slices.ContainsFunc(after.Tabs, func(tab c.ViewTab) bool { return tab.TabIdentity().ID == key.tab }) {
 			d.releaseBrowserPage(key, page)
 		}
 	}
@@ -689,11 +689,11 @@ func (d *desktop) refreshBrowserRendererUsage() {
 }
 
 func (d *desktop) browserActive(key browserKey) bool {
-	s := d.presentedWorktreeSession()
+	s := d.presentedChatView()
 	if d.settings.open || s == nil || s.WorktreeID != key.worktree {
 		return false
 	}
-	active := mainWorktreeActiveTab(s)
+	active := mainViewActiveTab(s)
 	if containsTool(s.Sidebar.TabIDs, key.tab) {
 		if !s.Sidebar.Visible {
 			return false
@@ -748,22 +748,22 @@ func (d *desktop) saveBrowser(page *browserPage) {
 	}
 	if agent := d.browser.agents[page.agentOwner]; agent != nil && (!agent.existingTab || !d.browserAgentViewPresented(agent)) {
 		view := agent.view
-		d.worktreeWrites = append(d.worktreeWrites, worktreeWrite{worktreeID: browser.WorktreeID, browserSave: true, run: func(ctx context.Context) (*c.WorktreeSession, error) {
+		d.worktreeWrites = append(d.worktreeWrites, viewWrite{worktreeID: browser.WorktreeID, browserSave: true, run: func(ctx context.Context) (*c.ChatView, error) {
 			request := c.BrowserAgentTabInput{WorktreeID: browser.WorktreeID, ViewID: view, TabID: browser.ID,
 				Metadata: &c.BrowserAgentTabMetadata{URL: browser.URL, Title: browser.Title, FaviconURL: browser.FaviconURL, Zoom: &browser.Zoom, Viewport: &browser.Viewport}}
 			var saved c.BrowserTab
-			err := d.client.Request(ctx, "worktreeSession.browserAgentTab", request, &saved)
+			err := d.client.Request(ctx, "chatView.browserAgentTab", request, &saved)
 			if err != nil {
 				return nil, nil
 			}
-			return d.client.GetWorktreeSession(ctx, browser.WorktreeID)
+			return d.client.GetChatView(ctx, browser.WorktreeID)
 		}})
 		d.flushWorktreeWrites()
 		return
 	}
-	d.worktreeWrites = append(d.worktreeWrites, worktreeWrite{
+	d.worktreeWrites = append(d.worktreeWrites, viewWrite{
 		worktreeID: browser.WorktreeID, browserSave: true,
-		transform: func(previous *c.WorktreeSession) (*c.WorktreeSession, error) {
+		transform: func(previous *c.ChatView) (*c.ChatView, error) {
 			next := *previous
 			for i, item := range previous.Tabs {
 				if current, ok := item.(*c.BrowserTab); ok && current.ID == browser.ID {
@@ -960,7 +960,7 @@ func (d *desktop) browserContent(ctx *n.Context, tab *c.BrowserTab) {
 		return
 	}
 	page := d.browserView(tab)
-	if session := d.presentedWorktreeSession(); session != nil && session.WorktreeID == tab.WorktreeID {
+	if session := d.presentedChatView(); session != nil && session.WorktreeID == tab.WorktreeID {
 		page.profileScopeID = session.Browser.ProfileScopeID
 	}
 	key := browserKey{tab.WorktreeID, tab.ID}
@@ -1306,7 +1306,7 @@ func (d *desktop) browserRecent(ctx *n.Context, page *browserPage) {
 								n.Icon(removeCtx, icons.Get("Cancel01Icon", false)).Size(16, 16)
 							}}).Absolute().Right(actionInset).Top((rowHeight-actionSize)/2).Size(actionSize, actionSize)
 							if remove.Clicked() {
-								d.reconcileWorktreeSession(page.tab.WorktreeID, func(previous *c.WorktreeSession) *c.WorktreeSession {
+								d.reconcileChatView(page.tab.WorktreeID, func(previous *c.ChatView) *c.ChatView {
 									next := *previous
 									next.Browser.RecentEntries = slices.DeleteFunc(slices.Clone(previous.Browser.RecentEntries), func(e c.BrowserRecentEntry) bool { return e.URL == entry.URL })
 									return &next

@@ -235,7 +235,7 @@ func (a *RemoteChatArchive) Handle(ctx context.Context, request c.Request) (any,
 			return nil, true, sshPromptError("WORKTREE_HOST_MISMATCH", "The SSH host returned a different Chat.")
 		}
 		// Only the remote Runtime owns the Worktree session.
-		result.WorktreeSession = nil
+		result.ChatView = nil
 		if err := a.syncMirror(owner, result.Thread, false); err != nil {
 			return nil, true, err
 		}
@@ -343,7 +343,7 @@ func (a *RemoteChatArchive) syncMirror(owner archiveOwner, thread c.ChatThread, 
 	s.mu.Lock()
 	var removed []string
 	err := s.transaction(func() error {
-		where := `worktree_id=? AND worktree_id IN (SELECT w.id FROM worktrees w JOIN project_host_bindings b ON b.id=w.binding_id WHERE b.ssh_target_id=?)`
+		where := `chat_id IN (SELECT chat.id FROM chats chat JOIN worktrees w ON w.id=chat.worktree_id JOIN project_host_bindings b ON b.id=w.binding_id WHERE chat.worktree_id=? AND b.ssh_target_id=?)`
 		root := thread.ID
 		if mirror, err := s.chatThreadLocked(thread.ID); err == nil && mirror.WorktreeID == owner.worktree {
 			var branch struct {

@@ -31,7 +31,7 @@ func TestWorktreeRenamePreservesOwnership(t *testing.T) {
 	if err != nil || renamed.DisplayName == nil || *renamed.DisplayName == nil || **renamed.DisplayName != "新名称" || renamed.Path != "/project/worktree" || renamed.ID != "worktree" {
 		t.Fatal(renamed, err)
 	}
-	if sqliteCount(t, storage, `SELECT COUNT(*) FROM chat_threads WHERE worktree_id='worktree'`) != 1 {
+	if sqliteCount(t, storage, `SELECT COUNT(*) FROM chat_threads t JOIN chats chat ON chat.id=t.chat_id WHERE chat.worktree_id='worktree'`) != 1 {
 		t.Fatal("rename replaced history owner")
 	}
 	if _, err := service.Handle(context.Background(), c.Request{Method: "worktree.update", Params: json.RawMessage(`{"worktreeId":"worktree","displayName":"   "}`)}); err == nil {

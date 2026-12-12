@@ -44,7 +44,7 @@ func (client *Client) ReadEditorFile(ctx context.Context, worktree, path string,
 // UpdateFileDraft changes only one editor's recovery fields in the Runtime store.
 func (client *Client) UpdateFileDraft(ctx context.Context, input c.FileDraftUpdateInput) (*c.FileDraftUpdateResult, error) {
 	var result c.FileDraftUpdateResult
-	err := client.Request(ctx, "worktreeSession.updateFileDraft", input, &result)
+	err := client.Request(ctx, "fileDraft.update", input, &result)
 	return &result, err
 }
 

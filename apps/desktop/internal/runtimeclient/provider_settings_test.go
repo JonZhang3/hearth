@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -96,16 +97,12 @@ func TestProviderSettingsRuntimeChild(t *testing.T) {
 	background := r.NewProviderBackgroundService(backgroundPolicy, func() bool { return false }, func(c.ProviderBackgroundActivity) error {
 		return errors.New("usage owner must not be started by activity")
 	})
-	configuration := r.NewProviderConfigurationService(storage, &inactiveConfigurationFixture{storage: storage})
 	err = r.ServeContext(context.Background(), os.Stdin, os.Stdout, func(ctx context.Context, request c.Request) (any, error) {
 		if request.Method == "provider.backgroundActivity.report" || request.Method == "provider.hostPower.update" {
 			return background.Handle(ctx, request)
 		}
 		if request.Method == "test.background.shouldRefresh" {
 			return backgroundPolicy.ShouldRefresh(), nil
-		}
-		if request.Method == "provider.update" || request.Method == "provider.delete" {
-			return configuration.Handle(ctx, request)
 		}
 		if request.Method == "provider.maintenance.prepare" || request.Method == "provider.maintenance.execute" {
 			return maintenance.Handle(ctx, request)
@@ -203,8 +200,11 @@ func TestProviderListRPCPreservesPersistedAccountBoundary(t *testing.T) {
 	defer func() { _ = storage.Close() }()
 	t.Setenv("PRIVATE_PROVIDER_KEY", "secret-never-for-ui")
 	for _, raw := range []string{
-		`{"instanceId":"a-custom","kind":"codex","displayName":"Custom","enabled":false,"binaryPath":"codex","environmentVariables":{"API_KEY":"PRIVATE_PROVIDER_KEY"}}`,
+		`{"instanceId":"a-custom","kind":"codex","displayName":"Custom","enabled":false,"binaryPath":"codex","homePath":"~/.codex-custom","environmentVariables":{"API_KEY":"PRIVATE_PROVIDER_KEY"}}`,
 		`{"instanceId":"pi","kind":"pi","displayName":"Pi","enabled":false,"binaryPath":"pi"}`,
+		`{"instanceId":"codex","kind":"codex","displayName":"Codex","enabled":false,"binaryPath":"codex"}`,
+		`{"instanceId":"claude","kind":"claude","displayName":"Claude Code","enabled":false,"binaryPath":"claude"}`,
+		`{"instanceId":"opencode","kind":"opencode","displayName":"OpenCode","enabled":false,"binaryPath":"opencode"}`,
 	} {
 		config, err := c.ParseProviderInstanceConfig([]byte(raw))
 		if err != nil {
@@ -226,19 +226,23 @@ func TestProviderListRPCPreservesPersistedAccountBoundary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(entries) != 2 || entries[0].Config.InstanceID != "pi" || entries[1].Config.InstanceID != "a-custom" {
-		t.Fatal("persisted account order lost", entries)
+	var order []string
+	for _, entry := range entries {
+		order = append(order, entry.Config.InstanceID)
+	}
+	if !slices.Equal(order, []string{"codex", "claude", "opencode", "pi", "a-custom"}) {
+		t.Fatal("persisted account order lost", order)
 	}
 	for _, entry := range entries {
 		if entry.Snapshot != nil || entry.TerminalLaunchable {
 			t.Fatal("disabled account became launchable", entry)
 		}
 	}
-	bindings := entries[1].Config.EnvironmentBindings
+	bindings := entries[4].Config.EnvironmentBindings
 	if len(bindings) != 1 || bindings[0].SourceName != "PRIVATE_PROVIDER_KEY" {
 		t.Fatal("binding ownership lost", bindings)
 	}
-	if !entries[0].IsDefault || entries[1].IsDefault {
+	if !entries[3].IsDefault || entries[4].IsDefault {
 		t.Fatal("custom account acquired default ownership")
 	}
 	var reply json.RawMessage
@@ -260,7 +264,7 @@ func TestProviderMaintenanceRPCConfirmationAndReconciliation(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, id := range []string{"installed", "failed", "missing-cli"} {
-		raw, _ := json.Marshal(map[string]any{"instanceId": id, "kind": "codex", "displayName": id, "binaryPath": "codex", "enabled": true})
+		raw, _ := json.Marshal(map[string]any{"instanceId": id, "kind": "codex", "displayName": id, "binaryPath": "codex", "homePath": "~/.codex-" + id, "enabled": true})
 		config, err := c.ParseProviderInstanceConfig(raw)
 		if err != nil {
 			t.Fatal(err)
@@ -326,115 +330,6 @@ func TestProviderMaintenanceRPCConfirmationAndReconciliation(t *testing.T) {
 
 // This child fixture has no active adapters, MCP sessions or accounts. Enabling
 // an adapter is explicitly rejected rather than simulating real readiness.
-type inactiveConfigurationFixture struct{ storage *r.SQLiteStorage }
-
-func (f *inactiveConfigurationFixture) HasAdapter(string) bool { return false }
-func (f *inactiveConfigurationFixture) UpdateAdapterPresentation(c.ProviderInstanceConfig) error {
-	return errors.New("no active adapter")
-}
-func (f *inactiveConfigurationFixture) RequireSettingsEntry(id string) (*c.ProviderSettingsEntry, error) {
-	configs, err := f.storage.ListProviders()
-	if err != nil {
-		return nil, err
-	}
-	for _, config := range configs {
-		if config.InstanceID == id {
-			return r.ProviderSettingsEntryProjection(config, r.ProviderSelectionEntry{InstanceID: id, Enabled: config.Enabled}, nil, func(c.ProviderInstanceConfig, *string) (c.ProviderMaintenanceInfo, error) {
-				return c.ProviderMaintenanceInfo{Methods: []c.ProviderMaintenanceMethod{}}, nil
-			})
-		}
-	}
-	return nil, errors.New("missing fixture Provider")
-}
-func (f *inactiveConfigurationFixture) InvalidateProbe(string)       {}
-func (f *inactiveConfigurationFixture) InvalidateMaintenance(string) {}
-func (f *inactiveConfigurationFixture) DisposeAdapter(string) error {
-	return errors.New("no active adapter")
-}
-func (f *inactiveConfigurationFixture) DisposeAccountAdapters(string) error { return nil }
-func (f *inactiveConfigurationFixture) RemoveAdapterState(string)           {}
-func (f *inactiveConfigurationFixture) AdvanceAdapterGeneration(string)     {}
-func (f *inactiveConfigurationFixture) InstallAdapter(c.ProviderInstanceConfig) error {
-	return errors.New("fixture cannot enable adapters")
-}
-func (f *inactiveConfigurationFixture) ReplaceUnavailableCommitSelection(string) error { return nil }
-func (f *inactiveConfigurationFixture) DetachMCPProvider(string) error                 { return nil }
-func (f *inactiveConfigurationFixture) RemoveAccounts(string) error                    { return nil }
-func (f *inactiveConfigurationFixture) InstanceRemoved(string) error                   { return nil }
-func (f *inactiveConfigurationFixture) FirstOperationalSelection() (*c.ModelSelection, error) {
-	return nil, nil
-}
-
-// A settings mutation must reach the intended persisted instance across a real
-// child-process boundary; deletion must retain its guard and reconciled result.
-func TestProviderConfigurationRPCPersistenceAndDeleteGuard(t *testing.T) {
-	executable, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	path := filepath.Join(t.TempDir(), "configuration.sqlite")
-	storage, err := r.OpenSQLiteStorage(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	config, err := c.ParseProviderInstanceConfig([]byte(`{"instanceId":"custom","kind":"codex","displayName":"Original","enabled":false,"binaryPath":"owned"}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = storage.UpsertProvider(*config); err != nil {
-		t.Fatal(err)
-	}
-	if err = storage.Close(); err != nil {
-		t.Fatal(err)
-	}
-	start := func() *Client {
-		t.Helper()
-		client, err := Start(executable, "-test.run=^TestProviderSettingsRuntimeChild$", "--", path, "runtime-provider-settings-child")
-		if err != nil {
-			t.Fatal(err)
-		}
-		return client
-	}
-	client := start()
-	defer func() { client.Close() }()
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-	patch, err := c.ParseProviderSettingsPatch([]byte(`{"instanceId":"custom","displayName":"Changed","binaryPath":"new-owned"}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	entry, err := client.UpdateProviderSettings(ctx, patch)
-	if err != nil || entry == nil {
-		t.Fatal(entry, err)
-	}
-	var runtimeErr *c.RuntimeError
-	if _, err = client.DeleteProviderSettings(ctx, "codex"); !errors.As(err, &runtimeErr) || runtimeErr.Code != "PROVIDER_DEFAULT_DELETE" {
-		t.Fatal("default delete guard lost", err)
-	}
-	client.Close()
-	client = start()
-	// Wait for the new child to finish initializing SQLite before independently
-	// opening the same database to verify that the mutation survived restart.
-	if _, err := client.ListProviders(ctx); err != nil {
-		t.Fatal("restarted runtime did not become ready", err)
-	}
-	storage, err = r.OpenSQLiteStorage(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	configs, err := storage.ListProviders()
-	if err = errors.Join(err, storage.Close()); err != nil || len(configs) != 1 || configs[0].DisplayName != "Changed" || configs[0].BinaryPath != "new-owned" {
-		t.Fatal("mutation lost across restart", configs, err)
-	}
-	result, err := client.DeleteProviderSettings(ctx, "custom")
-	if err != nil || result == nil || !result.Removed || result.Settings == nil {
-		t.Fatal("delete result lost", result, err)
-	}
-	result, err = client.DeleteProviderSettings(ctx, "custom")
-	if err != nil || result.Removed {
-		t.Fatal("absent custom deletion misreported", result, err)
-	}
-}
 
 // A stale Runtime must not replace current model availability, and one consumer
 // must not mutate another consumer's Provider snapshot.
@@ -466,8 +361,8 @@ func TestProviderEventsPreserveRuntimeAndSnapshotOwnership(t *testing.T) {
 	owner.notifyProviderChanged(current, event)
 }
 
-var _ app.WorktreeProviderAPI = (*Connection)(nil)
-var _ app.WorktreeProviderAPI = (*Client)(nil)
+var _ app.HostProviderAPI = (*Connection)(nil)
+var _ app.HostProviderAPI = (*Client)(nil)
 
 func TestProviderHostRuntimeChild(t *testing.T) {
 	if os.Args[len(os.Args)-1] != "runtime-provider-host-child" {
@@ -632,7 +527,7 @@ func TestProviderHostRPCPreservesOwnership(t *testing.T) {
 
 	remote, binding := "worktree-host", "worktree-binding"
 	worktree := c.Worktree{ID: "worktree", ProjectID: "project", BindingID: &binding}
-	state := app.NewWorktreeProviderState(ctx, owner, func() []c.ProjectWithWorktrees {
+	state := app.NewHostProviderState(ctx, owner, func() []c.ProjectWithWorktrees {
 		return []c.ProjectWithWorktrees{{Project: c.Project{ID: "project"}, Worktrees: []c.Worktree{worktree}, HostBindings: &[]c.ProjectHostBinding{{ID: binding, Host: c.ExecutionHost{Kind: "ssh", ConnectionProfileID: &remote}}}}}
 	})
 	if err := state.Load(ctx, worktree); err != nil {
@@ -818,5 +713,3 @@ printf '%s' '{"email":"rpc-login@example.com","account_id":"rpc-worktree"}' > "$
 		t.Fatal("deleted account directory remains", err)
 	}
 }
-
-func (f *inactiveConfigurationFixture) ForgetConfiguration(string) error { return nil }

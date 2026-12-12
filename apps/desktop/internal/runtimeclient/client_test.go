@@ -20,7 +20,6 @@ import (
 
 // The production binding supplies the complete controller API, including restart.
 var _ app.SidebarPreferencesAPI = (*Connection)(nil)
-var _ app.WorktreeRestoreAPI = (*Connection)(nil)
 
 func TestRuntimeWriteKeepsWaitingAfterDispatchDeadline(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
@@ -409,8 +408,8 @@ func TestRuntimePowerAgentChild(t *testing.T) {
 	threadSequence := int64(0)
 	activity := "idle"
 	fail := false
-	summary := func() contracts.WorktreeAgentSummary {
-		return contracts.WorktreeAgentSummary{Kind: "chat", WorktreeID: "worktree", ThreadID: "thread", Title: "Owned Agent", ExecutionLive: &live, Activity: activity, CreatedAt: "2026-11-10T00:00:00Z", UpdatedAt: "2026-11-10T00:00:00Z", SortAt: "2026-11-10T00:00:00Z", Sequence: &threadSequence}
+	summary := func() contracts.ChatSummary {
+		return contracts.ChatSummary{Kind: "chat", WorktreeID: "worktree", ThreadID: "thread", Title: "Owned Agent", ExecutionLive: &live, Activity: activity, CreatedAt: "2026-11-10T00:00:00Z", UpdatedAt: "2026-11-10T00:00:00Z", SortAt: "2026-11-10T00:00:00Z", Sequence: &threadSequence}
 	}
 	for {
 		var request contracts.Request
@@ -419,12 +418,12 @@ func TestRuntimePowerAgentChild(t *testing.T) {
 		}
 		var result any = struct{}{}
 		switch request.Method {
-		case "worktreeSession.agentSnapshot":
+		case "chatNavigation.getSnapshot":
 			if fail {
 				_ = encoder.Encode(contracts.Response{Kind: "response", ID: request.ID, OK: false, Error: &contracts.RuntimeError{Code: "FIXTURE_UNAVAILABLE", Message: "snapshot unavailable"}})
 				continue
 			}
-			result = contracts.AgentNavigationSnapshot{RuntimeInstanceID: "power-child", Sequence: sequence, Items: []contracts.WorktreeAgentSummary{summary()}}
+			result = contracts.ChatNavigationSnapshot{RuntimeInstanceID: "power-child", Sequence: sequence, Items: []contracts.ChatSummary{summary()}}
 		case "fixture.start", "fixture.wait", "fixture.gap", "fixture.recover":
 			sequence++
 			threadSequence++
@@ -445,7 +444,7 @@ func TestRuntimePowerAgentChild(t *testing.T) {
 			}
 			item := summary()
 			active := true
-			_ = encoder.Encode(contracts.RuntimeEventEnvelope{Kind: "event", RuntimeInstanceID: "power-child", Sequence: sequence, Event: contracts.RuntimeEvent{Type: "agent.navigation.changed", AgentNavigation: &contracts.AgentNavigationEvent{Type: "agent.navigation.changed", EventID: fmt.Sprint(sequence), CreatedAt: "2026-11-10T00:00:00Z", Changes: []contracts.AgentNavigationChange{{Operation: "upsert", Summary: &item, Active: &active}}}}})
+			_ = encoder.Encode(contracts.RuntimeEventEnvelope{Kind: "event", RuntimeInstanceID: "power-child", Sequence: sequence, Event: contracts.RuntimeEvent{Type: "chat.navigation.changed", ChatNavigation: &contracts.ChatNavigationEvent{Type: "chat.navigation.changed", EventID: fmt.Sprint(sequence), CreatedAt: "2026-11-10T00:00:00Z", Changes: []contracts.ChatNavigationChange{{Operation: "upsert", Summary: &item, Active: &active}}}}})
 		case "fixture.fail":
 			fail = true
 		}

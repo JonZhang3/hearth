@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/JonZhang3/hearth/apps/desktop/internal/hearthconfig"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/google/uuid"
 )
@@ -73,7 +74,7 @@ func (s *McpSettings) Close() {
 }
 
 func (s *McpSettings) readManaged(ctx context.Context) error {
-	raw, err := readHearthConfig(s.configPath)
+	raw, err := hearthconfig.Read(s.configPath)
 	if err != nil {
 		s.managedErr = s.managedConfigError(err.Error())
 		return s.managedErr
@@ -125,7 +126,7 @@ func (s *McpSettings) migrateManagedClients(ctx context.Context, raw []byte, rec
 	if err != nil {
 		return nil, nil, err
 	}
-	if err = writeHearthConfig(s.configPath, raw, data); err != nil {
+	if err = mcpConfigWriteError(hearthconfig.Write(s.configPath, raw, data)); err != nil {
 		return nil, nil, err
 	}
 	for id, legacy := range records {

@@ -2,7 +2,6 @@ package runtime
 
 import (
 	"context"
-	"encoding/json"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"time"
 )
@@ -17,16 +16,11 @@ type HostProviders struct {
 // OpenHostProviders uses only the owning host's configuration and environment.
 // The caller controls when probing starts and when background work stops.
 func OpenHostProviders(probeContext context.Context, storage *SQLiteStorage, events *RuntimeEventBus, home string, environment func() map[string]string) (*HostProviders, error) {
-	// Seed the same default identities without overwriting saved configuration.
-	for _, provider := range []struct{ ID, Name string }{{"codex", "Codex"}, {"claude", "Claude Code"}, {"opencode", "OpenCode"}, {"pi", "Pi"}} {
-		if err := storage.InsertProviderIfMissing(c.ProviderInstanceConfig{InstanceID: provider.ID, Kind: provider.ID, DisplayName: provider.Name, Enabled: true, BinaryPath: provider.ID, LaunchArgs: []string{}, EnvironmentVariables: json.RawMessage(`{}`)}); err != nil {
-			return nil, err
-		}
-	}
 	configs, err := storage.ListProviders()
 	if err != nil {
 		return nil, err
 	}
+	storage.providerCache.Prune(configs)
 	var maintenance *ProviderMaintenance
 	registry, err := NewPublishingProviderRegistryState(storage, configs, "zh-CN", events, func(config c.ProviderInstanceConfig, version *string) (*c.ProviderMaintenanceInfo, error) {
 		return maintenance.Info(config, version)

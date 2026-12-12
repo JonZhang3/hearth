@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
@@ -122,8 +123,8 @@ func TestProviderRegistryStateOwnsProbeGenerationAndSnapshots(t *testing.T) {
 	if runtime.GOOS != "darwin" {
 		t.Skip("Registry locale collation is currently macOS-only")
 	}
-	storage, _ := sqliteFixture(t)
-	config, err := c.ParseProviderInstanceConfig([]byte(`{"instanceId":"p","kind":"codex","displayName":"P","enabled":true,"binaryPath":"owned"}`))
+	storage, databasePath := sqliteFixture(t)
+	config, err := c.ParseProviderInstanceConfig([]byte(`{"instanceId":"p","kind":"codex","displayName":"P","enabled":true,"binaryPath":"owned","homePath":"~/.codex-p"}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -224,12 +225,25 @@ func TestProviderRegistryStateOwnsProbeGenerationAndSnapshots(t *testing.T) {
 	if err != nil || cache == nil || cache.Snapshot.Models[0].ID != "fresh" {
 		t.Fatal("old probe replaced durable catalog", cache, err)
 	}
-	sqliteExec(t, storage, `CREATE TRIGGER reject_registry_snapshot BEFORE INSERT ON provider_snapshot_cache BEGIN SELECT RAISE(FAIL, 'snapshot write failed'); END`)
+	// A file where the cache directory belongs makes the snapshot write fail.
+	cacheDir := filepath.Join(filepath.Dir(databasePath), "caches", "providers")
+	if err = os.Rename(cacheDir, cacheDir+".aside"); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(cacheDir, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
 	if _, err = state.ProbeTasks().Probe(ctx, fresh); err == nil {
 		t.Fatal("failed snapshot write reported successful probe")
 	}
 	if bus.Watermark().Sequence != 1 {
 		t.Fatal("failed persistence published readiness", bus.Watermark())
+	}
+	if err = os.Remove(cacheDir); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Rename(cacheDir+".aside", cacheDir); err != nil {
+		t.Fatal(err)
 	}
 	if event.Event.ProviderChanged.Payload.Snapshot.Models[0].ID != "fresh" {
 		t.Fatal("event aliased later state")
@@ -316,7 +330,7 @@ func TestRegistrySettingsListUsesOwnedCapturedState(t *testing.T) {
 	}
 	storage, _ := sqliteFixture(t)
 	configs := []c.ProviderInstanceConfig{}
-	for _, raw := range []string{`{"instanceId":"custom","kind":"codex","displayName":"Custom","enabled":true,"binaryPath":"owned","environmentVariables":{"API_KEY":"PRIVATE_SOURCE"}}`, `{"instanceId":"codex","kind":"codex","displayName":"Default","enabled":false,"binaryPath":"disabled"}`} {
+	for _, raw := range []string{`{"instanceId":"custom","kind":"codex","displayName":"Custom","enabled":true,"binaryPath":"owned","homePath":"~/.codex-custom","environmentVariables":{"API_KEY":"PRIVATE_SOURCE"}}`, `{"instanceId":"codex","kind":"codex","displayName":"Default","enabled":false,"binaryPath":"disabled"}`} {
 		config, err := c.ParseProviderInstanceConfig([]byte(raw))
 		if err != nil {
 			t.Fatal(err)
@@ -397,7 +411,7 @@ func TestRegistryDeleteRecreateRevokesOldInstanceAuthority(t *testing.T) {
 		t.Skip("Registry locale collation is currently macOS-only")
 	}
 	storage, _ := sqliteFixture(t)
-	config, err := c.ParseProviderInstanceConfig([]byte(`{"instanceId":"custom","kind":"codex","displayName":"Old","enabled":true,"binaryPath":"owned"}`))
+	config, err := c.ParseProviderInstanceConfig([]byte(`{"instanceId":"custom","kind":"codex","displayName":"Old","enabled":true,"binaryPath":"owned","homePath":"~/.codex-custom"}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -448,7 +462,7 @@ func TestRegistryDeleteRecreateRevokesOldInstanceAuthority(t *testing.T) {
 	if err != nil || retained == nil {
 		t.Fatal("revoking session deleted persistent identity prematurely", retained, err)
 	}
-	if _, err = storage.DeleteProvider("custom"); err != nil {
+	if _, err = storage.deleteProvider("custom"); err != nil {
 		t.Fatal(err)
 	}
 	if err = state.ForgetConfiguration("custom"); err != nil {
@@ -510,7 +524,7 @@ func TestRegistryStopBackgroundRejectsLateProbeCommit(t *testing.T) {
 		t.Skip("Registry locale collation is currently macOS-only")
 	}
 	storage, _ := sqliteFixture(t)
-	config, err := c.ParseProviderInstanceConfig([]byte(`{"instanceId":"p","kind":"codex","displayName":"P","enabled":true,"binaryPath":"owned"}`))
+	config, err := c.ParseProviderInstanceConfig([]byte(`{"instanceId":"p","kind":"codex","displayName":"P","enabled":true,"binaryPath":"owned","homePath":"~/.codex-p"}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -579,8 +593,8 @@ func TestRegistryStopBackgroundRejectsLateProbeCommit(t *testing.T) {
 		t.Fatal("shutdown erased established proof", selection, err)
 	}
 	settings, err := storage.GetProviderApplicationSettings()
-	if err != nil || settings.DefaultChatModel == nil || settings.DefaultChatModel.Model != "verified" {
-		t.Fatal("shutdown changed default selection", settings, err)
+	if err != nil || settings.DefaultChatModel != nil {
+		t.Fatal("a probe wrote the default model", settings, err)
 	}
 }
 
@@ -590,7 +604,7 @@ func TestRegistryStopBackgroundRejectsLateProbeCommit(t *testing.T) {
 func TestRegistryInstallerKeepsCachePresentationAndLiveProofSeparate(t *testing.T) {
 	t.Parallel()
 	storage, _ := sqliteFixture(t)
-	config, err := c.ParseProviderInstanceConfig([]byte(`{"instanceId":"install","kind":"codex","displayName":"Current","enabled":true,"binaryPath":"codex"}`))
+	config, err := c.ParseProviderInstanceConfig([]byte(`{"instanceId":"install","kind":"codex","displayName":"Current","enabled":true,"binaryPath":"codex","homePath":"~/.codex-install"}`))
 	if err != nil {
 		t.Fatal(err)
 	}

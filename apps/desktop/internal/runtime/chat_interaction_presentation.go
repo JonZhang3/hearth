@@ -264,10 +264,46 @@ func marshalChatActivity(activity c.ChatActivity) ([]byte, error) {
 	if output, ok := payload["aggregatedOutput"].(string); ok && output == activity.Detail {
 		delete(payload, "aggregatedOutput")
 	}
+	omitDecodedCodexTool(activity.Tool, payload)
 	removeSecretChatQuestionDefaults(payload)
 	activity.Payload = payload
 	return json.Marshal(activity)
 }
+
+// A Codex item keeps its command steps and result blocks once: in the tool
+// presentation decoded from it, which readers prefer. The live item is
+// decoded again in memory, never from this stored copy.
+func omitDecodedCodexTool(tool *c.ChatToolPresentation, payload map[string]any) {
+	if tool == nil {
+		return
+	}
+	switch payload["type"] {
+	case "commandExecution":
+		// Steps the presentation does not show are kept with the item.
+		if actions, ok := payload["commandActions"]; ok && len(historyRows(actions)) == len(tool.Actions) {
+			delete(payload, "commandActions")
+		}
+	case "mcpToolCall", "dynamicToolCall":
+		if len(tool.Results) == 0 {
+			return
+		}
+		if result, ok := payload["result"].(map[string]any); ok {
+			delete(result, "content")
+			delete(result, "structuredContent")
+		}
+		delete(payload, "contentItems")
+		delete(payload, "functionOutput")
+	}
+}
+
+// codexToolCopies is omitDecodedCodexTool for stored rows.
+const codexToolCopies = `CASE
+  WHEN json_extract(snapshot_json, '$.payload.type') = 'commandExecution' AND json_type(snapshot_json, '$.tool') IS NOT NULL
+    AND json_array_length(snapshot_json, '$.payload.commandActions') = coalesce(json_array_length(snapshot_json, '$.tool.actions'), 0)
+  THEN json_remove(snapshot_json, '$.payload.commandActions')
+  WHEN json_extract(snapshot_json, '$.payload.type') IN ('mcpToolCall', 'dynamicToolCall') AND json_array_length(snapshot_json, '$.tool.results') > 0
+  THEN json_remove(snapshot_json, '$.payload.result.content', '$.payload.result.structuredContent', '$.payload.contentItems', '$.payload.functionOutput')
+  ELSE snapshot_json END`
 
 var chatCredentialKey = strings.NewReplacer("_", "", "-", "")
 

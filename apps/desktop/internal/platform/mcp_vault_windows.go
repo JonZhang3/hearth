@@ -76,3 +76,5 @@ func mcpDPAPI(input, entropy []byte, protect bool) ([]byte, error) {
 	clear(value)
 	return out, nil
 }
+
+func mcpKeyringPresent() error { return nil }

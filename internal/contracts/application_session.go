@@ -20,9 +20,9 @@ func ParseApplicationSession(data []byte) (*ApplicationSession, error) {
 	return s, nil
 }
 
-// WorktreeDirtyDraftRef identifies a recoverable editor without transferring
+// FileDraftRef identifies a recoverable editor without transferring
 // the potentially large content or granting write ownership to read-only views.
-type WorktreeDirtyDraftRef struct {
+type FileDraftRef struct {
 	WorktreeID   string            `json:"worktreeId"`
 	TabID        string            `json:"tabId"`
 	Owner        string            `json:"owner"`
