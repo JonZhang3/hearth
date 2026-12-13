@@ -23,8 +23,11 @@ type providerSettingsView struct {
 	loading, saving bool
 	// pending holds changes made while settings load or save; the latest
 	// value per key is sent once that request finishes.
-	pending           c.ProviderApplicationSettingsPatch
-	refreshing        *string
+	pending    c.ProviderApplicationSettingsPatch
+	refreshing *string
+	// queuedRefresh is a refresh asked for while another ran, such as after
+	// a models.json save; an empty ID refreshes every instance.
+	queuedRefresh     *string
 	err, refreshError error
 	cards             map[string]*providerSettingsCard
 	// selected is the Provider instance whose detail page is open; empty
@@ -37,6 +40,7 @@ type providerSettingsCard struct {
 	account              string
 	envTarget, envSource string
 	showHiddenModels     bool
+	piModels             piModelsSettings
 	modelsList           n.ListState
 	sortModel            string
 	deleteDialog         u.DialogState
@@ -108,9 +112,18 @@ func (d *desktop) flushProviderSettings() {
 func (d *desktop) refreshProviderSettings(id string) {
 	s := &d.settings.providers
 	if s.refreshing != nil {
+		// The running refresh may have read files from before this request.
+		queued := id
+		if s.queuedRefresh != nil && *s.queuedRefresh != id {
+			queued = ""
+		}
+		s.queuedRefresh = &queued
 		return
 	}
 	s.refreshing, s.refreshError = &id, nil
+	if id != "" {
+		d.providerCard(id).piModels.stale = true
+	}
 	go func() {
 		var instanceID *string
 		if id != "" {
@@ -120,6 +133,10 @@ func (d *desktop) refreshProviderSettings(id string) {
 		mygo.RunOnMain(func() {
 			s.refreshing, s.refreshError = nil, err
 			d.loadSidebarProviderUpdates(context.Background())
+			if queued := s.queuedRefresh; queued != nil {
+				s.queuedRefresh = nil
+				d.refreshProviderSettings(*queued)
+			}
 			d.window.Invalidate()
 		})
 	}()
@@ -128,12 +145,23 @@ func (d *desktop) refreshProviderSettings(id string) {
 // providerSettingsSection draws a titled panel; an empty title leaves the
 // panel alone. The panel clips, so hovered rows keep its rounded corners.
 func (d *desktop) providerSettingsSection(ctx *n.Context, title string, content func()) n.Element {
+	return d.providerSettingsDescribedSection(ctx, title, "", content)
+}
+
+// providerSettingsDescribedSection adds a description under the title, aligned
+// with the title text and outside the panel.
+func (d *desktop) providerSettingsDescribedSection(ctx *n.Context, title, description string, content func()) n.Element {
 	root := n.Column(ctx).FillWidth().Gap(10).Label(title)
 	root.Children(func() {
 		if title != "" {
-			n.Row(ctx).AlignItems(n.Center).Gap(8).PaddingX(4).Children(func() {
-				n.Box(ctx).Size(12, 1).Background(d.theme.Tokens.Color("edge")).AccessHidden(true)
-				n.Text(ctx, title).TextColor(d.theme.Tokens.Color("muted-foreground")).Role(n.RoleHeading).Level(2)
+			n.Column(ctx).FillWidth().MinWidth(0).Gap(2).Children(func() {
+				n.Row(ctx).AlignItems(n.Center).Gap(8).PaddingX(4).Children(func() {
+					n.Box(ctx).Size(12, 1).Background(d.theme.Tokens.Color("edge")).AccessHidden(true)
+					n.Text(ctx, title).TextColor(d.theme.Tokens.Color("muted-foreground")).Role(n.RoleHeading).Level(2)
+				})
+				if description != "" {
+					n.Text(ctx, description).Wrap().PaddingStart(24).TextColor(d.theme.Tokens.Color("faint-foreground")).FontFeatures("tnum")
+				}
 			})
 		}
 		panel := n.Column(ctx).FillWidth().Radius(u.RadiusXL).Border(1, d.theme.Tokens.Color("edge")).Clip()

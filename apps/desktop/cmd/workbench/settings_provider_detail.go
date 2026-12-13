@@ -383,8 +383,11 @@ func (d *desktop) providerDetailPage(ctx *n.Context, entry c.ProviderSettingsEnt
 		}
 		tabs = append(tabs,
 			u.TabItem{Value: providerTabModels, Label: tr.SettingsProvidersModels(), Content: func(ctx *n.Context) {
-				d.providerSettingsSection(ctx, "", func() {
+				n.Column(ctx).FillWidth().Gap(24).Children(func() {
 					d.settingsProviderModels(ctx, entry, card, width)
+					if entry.Config.Kind == "pi" {
+						d.settingsPiModels(ctx.Key("pi-models"), entry, card)
+					}
 				})
 			}},
 			u.TabItem{Value: providerTabConfiguration, Label: tr.SettingsProvidersConfiguration(), Content: func(ctx *n.Context) {

@@ -22,7 +22,7 @@ type piProcess struct {
 func (service *ChatService) piLaunchFingerprint(config c.ProviderInstanceConfig, cwd string, env map[string]string, home string) string {
 	dir := hookTarget("pi", env, home, cwd).Directory
 	return service.providerLaunchFingerprint(config, cwd, env,
-		filepath.Join(dir, "settings.json"), filepath.Join(dir, "auth.json"),
+		filepath.Join(dir, "settings.json"), filepath.Join(dir, "auth.json"), filepath.Join(dir, "models.json"),
 		filepath.Join(cwd, ".pi", "settings.json"))
 }
 

@@ -97,10 +97,9 @@ func (d *desktop) settingsProviderModels(ctx *n.Context, entry c.ProviderSetting
 	if entry.Snapshot != nil && entry.Snapshot.ModelsStale != nil && *entry.Snapshot.ModelsStale && len(available) > 0 {
 		count = tr.ProviderModelsCachedCount(len(available))
 	}
-	padding := settingRowPadding(width)
-	d.settingRow(ctx, settingRow{id: "provider-" + instance + "-models", label: tr.SettingsProvidersModels(), description: count, stacked: true, edgeToEdgeControl: len(available) > 0, control: func(ctx *n.Context) {
+	section := d.providerSettingsDescribedSection(ctx.Key("catalog"), tr.SettingsProvidersModels(), count, func() {
 		if len(available) == 0 {
-			n.Text(ctx, tr.SettingsProvidersNoModels()).TextColor(t.Tokens.Color("muted-foreground")).Role(n.RoleStatus)
+			n.Text(ctx, tr.SettingsProvidersNoModels()).Padding(14, 16).TextColor(t.Tokens.Color("muted-foreground")).Role(n.RoleStatus)
 			return
 		}
 		rows := len(visible)
@@ -110,10 +109,10 @@ func (d *desktop) settingsProviderModels(ctx *n.Context, entry c.ProviderSetting
 		if card.showHiddenModels {
 			rows += len(hidden)
 		}
-		const rowHeight = 36
-		// Keep the rows aligned with the heading while the overlay scrollbar
-		// uses the full list viewport and stays clear of the row actions.
-		n.List(ctx, &card.modelsList, rows).FillWidth().PaddingX(padding).Height(float32(min(rows, 8) * rowHeight)).Role(n.RoleList).Label(tr.SettingsProvidersModels()).
+		const rowHeight = 44
+		// Rows span the panel and keep their own padding, divided like the
+		// Agent list.
+		n.List(ctx, &card.modelsList, rows).FillWidth().Height(float32(min(rows, 8) * rowHeight)).Role(n.RoleList).Label(tr.SettingsProvidersModels()).
 			ItemKey(func(i int) any {
 				switch {
 				case i < len(visible):
@@ -125,113 +124,124 @@ func (d *desktop) settingsProviderModels(ctx *n.Context, entry c.ProviderSetting
 				}
 			}).Rows(func(item n.ListRow) {
 			i := item.Index
-			row := n.Row(ctx).FillWidth().Height(rowHeight).MinWidth(0).PaddingX(4).Gap(6).AlignItems(n.Center).Radius(u.RadiusMD)
-			if i == len(visible) {
-				row.Children(func() {
+			n.Column(ctx).FillWidth().Height(rowHeight).MinWidth(0).Children(func() {
+				if i > 0 {
+					d.providerSettingsDivider(ctx)
+				}
+				row := n.Row(ctx).FillWidth().Grow(1).MinWidth(0).PaddingX(16).Gap(6).AlignItems(n.Center)
+				if i == len(visible) {
 					label := tr.ProviderModelsHidden(len(hidden))
-					button := d.settingButton(ctx, u.ButtonOptions{Label: label, Variant: u.ButtonGhost, Expanded: card.showHiddenModels, Children: func() {
-						n.Text(ctx, label).Grow(1).MinWidth(0)
-						glyph := n.Icon(ctx, icons.Get("ArrowDown01Icon", false)).Size(16, 16)
+					row.Role(n.RoleButton).Label(label).Focusable().Expanded(card.showHiddenModels).Cursor(t.ActionCursor(false))
+					if row.Hovered() {
+						row.Background(t.Tokens.Color("state-hover"))
+					}
+					row.Children(func() {
+						n.Text(ctx, label).Grow(1).MinWidth(0).SingleLine()
+						glyph := n.Icon(ctx, icons.Get("ArrowDown01Icon", false)).Size(16, 16).Shrink(0).TextColor(t.Tokens.Color("muted-foreground")).AccessHidden(true)
 						var angle float32
 						if card.showHiddenModels {
 							angle = 180
 						}
 						glyph.Rotate(glyph.AnimateTo("angle", angle, t.Tokens.Animation("motion-base", "easing-standard")))
-					}}).FillWidth()
-					if button.Clicked() {
+					})
+					if row.Clicked() || row.Focused() && (row.Shortcut(0, n.KeyEnter) || row.Shortcut(0, n.KeySpace)) {
 						card.showHiddenModels = !card.showHiddenModels
 					}
-				})
-				return
-			}
-			isHidden := i > len(visible)
-			var model c.ProviderModel
-			if isHidden {
-				model = hidden[i-len(visible)-1]
-				row.Background(t.Tokens.Color("well"))
-			} else {
-				model = visible[i]
-			}
-			if row.Hovered() {
-				row.Background(t.Tokens.Color("state-hover"))
-			}
-			if !isHidden {
-				if data, over := n.DragOver[providerModelDrag](row); over && data.instance == instance && data.model != model.ID {
-					row.Background(t.Tokens.Color("state-selected"))
+					return
 				}
-				if data, drop := n.Drop[providerModelDrag](row); drop && data.instance == instance {
-					d.reorderProviderModel(instance, visible, data.model, i)
-				}
-			}
-			row.Children(func() {
-				n.Row(ctx).Grow(1).MinWidth(0).AlignItems(n.Center).Gap(4).Children(func() {
-					n.Text(ctx, model.Name).MinWidth(0).SingleLine()
-					information := d.settingButton(ctx, u.ButtonOptions{Label: tr.ProviderModelsDetails(), Variant: u.ButtonGhost, Size: "icon", Children: func() {
-						n.Icon(ctx, icons.Get("InformationCircleIcon", false)).Size(14, 14).AccessHidden(true)
-					}}).TextColor(t.Tokens.Color("muted-foreground"))
-					d.providerModelTooltip(ctx, information, model)
-				})
-				if !isHidden {
-					label := tr.ProviderModelsReorder()
-					handle := d.settingButton(ctx, u.ButtonOptions{Label: label, Variant: u.ButtonToggle, Size: "icon", Selected: card.sortModel == model.ID, Children: func() {
-						n.Icon(ctx, icons.Get("DragDropVerticalIcon", false)).Size(16, 16).AccessHidden(true)
-					}}).Drag(providerModelDrag{instance, model.ID})
-					bounds := row.Bounds()
-					handle.DragPreview(bounds, func(p *n.Painter, preview n.Rect) {
-						// Reordering is vertical, so the preview stays aligned with the list.
-						preview.X = bounds.X
-						d.drawProviderModelDragPreview(p, preview, model.Name)
-					})
-					if handle.Clicked() || handle.Focused() && handle.Shortcut(0, n.KeySpace) {
-						if card.sortModel == model.ID {
-							card.sortModel = ""
-						} else {
-							card.sortModel = model.ID
-							handle.Focus()
-						}
-					}
-					t.Tooltip(ctx, handle, label)
-					if card.sortModel == model.ID && handle.Focused() {
-						switch {
-						case handle.Shortcut(0, n.KeyEscape), handle.Shortcut(0, n.KeyEnter):
-							card.sortModel = ""
-						case handle.Shortcut(0, n.KeyUp):
-							d.reorderProviderModel(instance, visible, model.ID, i-1)
-						case handle.Shortcut(0, n.KeyDown):
-							d.reorderProviderModel(instance, visible, model.ID, i+1)
-						}
-					}
-				}
-				label, icon := tr.SettingsProvidersHide(), "ViewOffIcon"
+				isHidden := i > len(visible)
+				var model c.ProviderModel
 				if isHidden {
-					label, icon = tr.ProviderModelsShow(), "ViewIcon"
+					model = hidden[i-len(visible)-1]
+					row.Background(t.Tokens.Color("well"))
+				} else {
+					model = visible[i]
 				}
-				button := d.settingButton(ctx, u.ButtonOptions{Label: label, Variant: u.ButtonGhost, Size: "icon", Children: func() {
-					n.Icon(ctx, icons.Get(icon, false)).Size(16, 16).AccessHidden(true)
-				}})
-				if t.Tooltip(ctx, button, label).Clicked() {
-					d.updateModelPreference(instance, func(p *app.ProviderModelPreference) {
-						if !isHidden {
-							p.Hidden = append(p.Hidden, model.ID)
-							return
-						}
-						p.Hidden = slices.DeleteFunc(slices.Clone(p.Hidden), func(id string) bool { return id == model.ID })
-						ordered := make([]string, 0, len(p.Ordered)+1)
-						for _, m := range visible {
-							ordered = append(ordered, m.ID)
-						}
-						ordered = append(ordered, model.ID)
-						for _, id := range p.Ordered {
-							if !slices.Contains(ordered, id) {
-								ordered = append(ordered, id)
+				if row.Hovered() {
+					row.Background(t.Tokens.Color("state-hover"))
+				}
+				if !isHidden {
+					if data, over := n.DragOver[providerModelDrag](row); over && data.instance == instance && data.model != model.ID {
+						row.Background(t.Tokens.Color("state-selected"))
+					}
+					if data, drop := n.Drop[providerModelDrag](row); drop && data.instance == instance {
+						d.reorderProviderModel(instance, visible, data.model, i)
+					}
+				}
+				row.Children(func() {
+					n.Row(ctx).Grow(1).MinWidth(0).AlignItems(n.Center).Gap(4).Children(func() {
+						n.Text(ctx, model.Name).MinWidth(0).SingleLine()
+						information := d.settingButton(ctx, u.ButtonOptions{Label: tr.ProviderModelsDetails(), Variant: u.ButtonGhost, Size: "icon", Children: func() {
+							n.Icon(ctx, icons.Get("InformationCircleIcon", false)).Size(14, 14).AccessHidden(true)
+						}}).TextColor(t.Tokens.Color("muted-foreground"))
+						d.providerModelTooltip(ctx, information, model)
+					})
+					if !isHidden {
+						label := tr.ProviderModelsReorder()
+						handle := d.settingButton(ctx, u.ButtonOptions{Label: label, Variant: u.ButtonToggle, Size: "icon", Selected: card.sortModel == model.ID, Children: func() {
+							n.Icon(ctx, icons.Get("DragDropVerticalIcon", false)).Size(16, 16).AccessHidden(true)
+						}}).Drag(providerModelDrag{instance, model.ID})
+						bounds := row.Bounds()
+						handle.DragPreview(bounds, func(p *n.Painter, preview n.Rect) {
+							// Reordering is vertical, so the preview stays aligned with the list.
+							preview.X = bounds.X
+							d.drawProviderModelDragPreview(p, preview, model.Name)
+						})
+						if handle.Clicked() || handle.Focused() && handle.Shortcut(0, n.KeySpace) {
+							if card.sortModel == model.ID {
+								card.sortModel = ""
+							} else {
+								card.sortModel = model.ID
+								handle.Focus()
 							}
 						}
-						p.Ordered = ordered
-					})
-				}
+						t.Tooltip(ctx, handle, label)
+						if card.sortModel == model.ID && handle.Focused() {
+							switch {
+							case handle.Shortcut(0, n.KeyEscape), handle.Shortcut(0, n.KeyEnter):
+								card.sortModel = ""
+							case handle.Shortcut(0, n.KeyUp):
+								d.reorderProviderModel(instance, visible, model.ID, i-1)
+							case handle.Shortcut(0, n.KeyDown):
+								d.reorderProviderModel(instance, visible, model.ID, i+1)
+							}
+						}
+					}
+					label, icon := tr.SettingsProvidersHide(), "ViewOffIcon"
+					if isHidden {
+						label, icon = tr.ProviderModelsShow(), "ViewIcon"
+					}
+					button := d.settingButton(ctx, u.ButtonOptions{Label: label, Variant: u.ButtonGhost, Size: "icon", Children: func() {
+						n.Icon(ctx, icons.Get(icon, false)).Size(16, 16).AccessHidden(true)
+					}})
+					if t.Tooltip(ctx, button, label).Clicked() {
+						d.updateModelPreference(instance, func(p *app.ProviderModelPreference) {
+							if !isHidden {
+								p.Hidden = append(p.Hidden, model.ID)
+								return
+							}
+							p.Hidden = slices.DeleteFunc(slices.Clone(p.Hidden), func(id string) bool { return id == model.ID })
+							ordered := make([]string, 0, len(p.Ordered)+1)
+							for _, m := range visible {
+								ordered = append(ordered, m.ID)
+							}
+							ordered = append(ordered, model.ID)
+							for _, id := range p.Ordered {
+								if !slices.Contains(ordered, id) {
+									ordered = append(ordered, id)
+								}
+							}
+							p.Ordered = ordered
+						})
+					}
+				})
 			})
 		})
-	}}, width)
+	}).TabStop(false)
+	if d.settings.reveal == "provider-"+instance+"-models" {
+		section.Focus().ScrollIntoView(n.ScrollIntoViewOptions{Block: n.ScrollCenter})
+		d.settings.reveal = ""
+	}
 }
 
 func (d *desktop) providerModelTooltip(ctx *n.Context, anchor n.Element, model c.ProviderModel) {
