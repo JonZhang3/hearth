@@ -54,18 +54,18 @@ func runSidebarShortcut(items []sidebarShortcut, id string) {
 func (d *desktop) sidebarLauncher(ctx *n.Context, session *c.ChatView) {
 	t := d.theme
 	items := d.sidebarShortcuts(session)
-	// A bordered card centered in the panel, no wider than a menu needs.
+	// Separate filled rows centered in the panel, no wider than a menu needs.
 	area := n.Box(ctx.Key("sidebar-launcher-area")).Fill().MinWidth(0).Padding(16).Center()
 	servers := d.webServersFor(session.WorktreeID)
 	area.Children(func() {
 		n.Column(ctx.Key("sidebar-launcher-cards")).FillWidth().MaxWidth(320).MinWidth(0).Gap(12).Children(func() {
-			list := n.Column(ctx.Key("sidebar-launcher")).FillWidth().MinWidth(0).Padding(6).Gap(2).
-				Radius(u.RadiusXL).Border(1, t.Tokens.Color("edge")).Label(d.tr.ViewOpenInSidebar())
+			list := n.Column(ctx.Key("sidebar-launcher")).FillWidth().MinWidth(0).Gap(6).Label(d.tr.ViewOpenInSidebar())
 			list.Children(func() {
 				for _, item := range items {
 					key := ctx.Key(item.ID)
-					row := t.ButtonBase(key, item.Disabled).Label(item.Label).FillWidth().MinWidth(0).Height(36).PaddingX(10).Gap(10).
+					row := t.ButtonBase(key, item.Disabled).Label(item.Label).FillWidth().MinWidth(0).Height(40).PaddingX(12).Gap(10).
 						Radius(u.RadiusLG).Row().AlignItems(n.Center).Justify(n.Start).DimDisabled(false).
+						Background(t.Tokens.Color("well")).
 						FocusRing(true).FocusRingColor(t.Tokens.Color("ring"))
 					if item.Disabled {
 						row.Opacity(.4)
@@ -79,7 +79,9 @@ func (d *desktop) sidebarLauncher(ctx *n.Context, session *c.ChatView) {
 							d.sidebarLauncherChanges(key, session.WorktreeID)
 						}
 						if item.Hint != "" {
-							n.Text(key, item.Hint).SingleLine().Shrink(0).FontSize(t.SmallFontSize()).TextColor(t.Tokens.Color("faint-foreground")).AccessHidden(true)
+							n.Row(key).Height(22).Shrink(0).Center().PaddingX(6).Radius(u.RadiusMD).Background(t.Tokens.Color("state-hover")).AccessHidden(true).Children(func() {
+								n.Text(key, item.Hint).SingleLine().FontSize(t.SmallFontSize()).TextColor(t.Tokens.Color("muted-foreground"))
+							})
 						}
 					})
 					if row.Clicked() && !item.Disabled {
