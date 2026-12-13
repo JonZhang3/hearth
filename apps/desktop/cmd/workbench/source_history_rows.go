@@ -240,7 +240,15 @@ func (d *desktop) sourceHistoryCommitRow(ctx *n.Context, s *sourceWorktree, grap
 		}
 	})
 	if !menu.Open {
-		t.TooltipWithOptions(ctx, line, fmt.Sprintf("%s\n%s <%s>\n%s\n%s", commit.ID, commit.Author, commit.AuthorEmail, date, commit.Subject), u.TooltipOptions{Side: n.AnchorLeft})
+		description := fmt.Sprintf("%s\n%s <%s>\n%s\n%s", sourceShortCommitID(commit.ID), commit.Author, commit.AuthorEmail, date, commit.Subject)
+		t.TooltipContent(ctx, line, description, u.TooltipOptions{Side: n.AnchorLeft}, func() {
+			n.Column(ctx).Gap(2).Children(func() {
+				n.Text(ctx, sourceShortCommitID(commit.ID)).Font(t.UIMonospaceFont)
+				d.sourceCommitAuthor(ctx, repositoryURL, commit, u.AvatarXSmall)
+				n.Text(ctx, date)
+				n.Text(ctx, commit.Subject)
+			})
+		})
 	}
 	actions := []u.ContextMenuAction{
 		{ID: "hash", Label: tr.SourceControlCopyCommitHash(), Icon: "Copy01Icon"},
@@ -249,17 +257,16 @@ func (d *desktop) sourceHistoryCommitRow(ctx *n.Context, s *sourceWorktree, grap
 		{ID: "tag", Label: tr.SourceControlCreateTag(), Icon: "Tag01Icon", Disabled: s.busy},
 	}
 	if repositoryURL != "" && githubCommitID.MatchString(commit.ID) {
-		actions = append(actions, u.ContextMenuAction{ID: "github", Label: tr.SourceControlOpenOnGitHub(), Icon: "LinkSquare01Icon"})
+		actions = append(actions, u.ContextMenuAction{ID: "github", Label: tr.SourceControlOpenOnGitHub(), Icon: "GithubIcon"})
 	}
 	switch t.SecondaryContextMenuWithHeader(ctx, menu, line, actions, func() {
 		n.Column(ctx).Padding(8, 10).Gap(4).FontSize(t.UIFontSize).Children(func() {
 			n.Text(ctx, commit.Subject).FontWeight(500)
-			n.Row(ctx).AlignItems(n.Center).Gap(6).Children(func() {
-				t.Avatar(ctx, u.AvatarOptions{Image: d.sourceGitHubAuthorAvatar(commit.AuthorEmail), Alt: commit.Author, Fallback: sourceAuthorInitials(commit.Author), Size: u.AvatarSmall})
-				n.Text(ctx, fmt.Sprintf("%s <%s>", commit.Author, commit.AuthorEmail)).MinWidth(0).SingleLine().TextColor(t.Tokens.Color("muted-foreground"))
+			d.sourceCommitAuthor(ctx, repositoryURL, commit, u.AvatarSmall).TextColor(t.Tokens.Color("muted-foreground"))
+			n.Row(ctx).FillWidth().AlignItems(n.Center).Justify(n.SpaceBetween).Gap(8).Children(func() {
+				n.Text(ctx, date).MinWidth(0).SingleLine().TextColor(t.Tokens.Color("muted-foreground"))
+				n.Text(ctx, sourceShortCommitID(commit.ID)).Shrink(0).Font(t.UIMonospaceFont).TextColor(t.Tokens.Color("faint-foreground"))
 			})
-			n.Text(ctx, date).TextColor(t.Tokens.Color("muted-foreground"))
-			n.Text(ctx, commit.ID).Font(t.UIMonospaceFont).TextColor(t.Tokens.Color("muted-foreground"))
 		})
 	}) {
 	case "hash":
@@ -279,6 +286,20 @@ func (d *desktop) sourceHistoryCommitRow(ctx *n.Context, s *sourceWorktree, grap
 			d.toasts.Show(u.ToastError, tr.UserError(err, "userErrors.git"), u.ToastOptions{})
 		}
 	}
+}
+
+// sourceCommitAuthor shows a commit's author with their avatar, wherever the
+// commit's details appear.
+func (d *desktop) sourceCommitAuthor(ctx *n.Context, repositoryURL string, commit c.SourceControlCommit, size u.AvatarSize) n.Element {
+	t := d.theme
+	gap := float32(6)
+	if size == u.AvatarXSmall {
+		gap = 4
+	}
+	return n.Row(ctx).AlignItems(n.Center).Gap(gap).Children(func() {
+		t.Avatar(ctx, u.AvatarOptions{Image: d.sourceGitHubAuthorAvatar(repositoryURL, commit.ID, commit.AuthorEmail), Alt: commit.Author, Fallback: sourceAuthorInitials(commit.Author), Size: size})
+		n.Text(ctx, fmt.Sprintf("%s <%s>", commit.Author, commit.AuthorEmail)).MinWidth(0).SingleLine()
+	})
 }
 
 func sourceAuthorInitials(author string) string {

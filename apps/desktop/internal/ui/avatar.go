@@ -10,11 +10,14 @@ type AvatarSize string
 const (
 	AvatarDefault AvatarSize = "default"
 	AvatarSmall   AvatarSize = "sm"
+	AvatarXSmall  AvatarSize = "xs"
 	AvatarLarge   AvatarSize = "lg"
 )
 
 func avatarSize(size AvatarSize) float32 {
 	switch size {
+	case AvatarXSmall:
+		return 16
 	case AvatarSmall:
 		return 24
 	case AvatarLarge:
@@ -63,7 +66,7 @@ func (t *Theme) Avatar(ctx *n.Context, o AvatarOptions) n.Element {
 		n.Box(ctx).Absolute().Fill().Radius(size/2).Border(1, t.Tokens.Color("edge")).IgnoreInput(true).AccessHidden(true)
 		if o.Badge != nil {
 			t.AvatarBadge(ctx, o.Size).Children(func() {
-				if o.Size != AvatarSmall {
+				if o.Size != AvatarSmall && o.Size != AvatarXSmall {
 					o.Badge()
 				}
 			})
@@ -76,8 +79,11 @@ func (t *Theme) AvatarImage(ctx *n.Context, source n.ImageSource, alt string) n.
 }
 func (t *Theme) AvatarFallback(ctx *n.Context, size AvatarSize, text string) n.Element {
 	font := t.UIFontSize
-	if size == AvatarSmall {
+	switch size {
+	case AvatarSmall:
 		font -= 2
+	case AvatarXSmall:
+		font = max(8, font-5)
 	}
 	return n.Box(ctx).Fill().Radius(avatarSize(size) / 2).Background(t.Tokens.Color("sunken")).TextColor(t.Tokens.Color("muted-foreground")).FontSize(font).Center().Children(func() {
 		if text != "" {
@@ -88,6 +94,8 @@ func (t *Theme) AvatarFallback(ctx *n.Context, size AvatarSize, text string) n.E
 func (t *Theme) AvatarBadge(ctx *n.Context, size AvatarSize) n.Element {
 	diameter := float32(10)
 	switch size {
+	case AvatarXSmall:
+		diameter = 6
 	case AvatarSmall:
 		diameter = 8
 	case AvatarLarge:
