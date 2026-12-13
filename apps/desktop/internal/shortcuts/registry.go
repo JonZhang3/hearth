@@ -57,6 +57,7 @@ const (
 	ToggleRightSidebarAlt    CommandID = "view.toggleRightSidebarAlt"
 	ViewFiles                CommandID = "view.files"
 	ViewSourceControl        CommandID = "view.sourceControl"
+	ViewSimulator            CommandID = "view.simulator"
 	ToggleSidebar            CommandID = "view.toggleSidebar"
 	FileSaveAll              CommandID = "file.saveAll"
 	QuickOpen                CommandID = "navigation.quickOpen"
@@ -119,6 +120,8 @@ type Command struct {
 	ID       CommandID
 	Scope    Scope
 	Editable bool
+	// only limits the command to one platform; empty means every platform.
+	only     Platform
 	defaults map[Platform]Binding
 	pointer  map[Platform]PointerBinding
 }
@@ -175,6 +178,7 @@ var commands = []Command{
 	{ID: ToggleRightSidebarAlt, Scope: Workbench, Editable: true, defaults: same(key(ui.KeyBackquote, ModCtrl))},
 	{ID: ViewFiles, Scope: Workbench, Editable: true, defaults: primary(ui.KeyE, ModShift)},
 	{ID: ViewSourceControl, Scope: Workbench, Editable: true, defaults: primary(ui.KeyG, ModShift)},
+	{ID: ViewSimulator, Scope: Workbench, Editable: true, only: Darwin, defaults: map[Platform]Binding{Darwin: key(ui.KeyI, ModMeta, ModShift)}},
 	{ID: FileSaveAll, Scope: Workbench, Editable: true, defaults: same(Binding{})},
 	{ID: FileSave, Scope: Editor, Editable: true, defaults: primary(ui.KeyS)},
 	{ID: EditorFind, Scope: Editor, Editable: true, defaults: primary(ui.KeyF)},
@@ -207,8 +211,14 @@ var commands = []Command{
 	{ID: BrowserFind, Scope: Browser, Editable: true, defaults: primary(ui.KeyF)},
 }
 
-// Commands returns the registry in settings display order.
-func Commands() []Command { return commands }
+// currentCommands leaves out commands of other platforms. Lookup still knows
+// them, so a synced keybindings file keeps their overrides valid everywhere.
+var currentCommands = slices.DeleteFunc(slices.Clone(commands), func(c Command) bool {
+	return c.only != "" && c.only != Current()
+})
+
+// Commands returns this platform's commands in settings display order.
+func Commands() []Command { return currentCommands }
 
 // commandIndex makes Lookup constant time; dispatch and conflict checks call
 // it for every command.
@@ -318,7 +328,7 @@ func Conflicts(id CommandID, b Binding, p Platform, o Overrides) []CommandID {
 	with[id] = b
 	var out []CommandID
 	for _, other := range commands {
-		if other.ID == id || other.Scope == TerminalLink || !self.Editable && !other.Editable {
+		if other.ID == id || other.Scope == TerminalLink || other.only != "" && other.only != p || !self.Editable && !other.Editable {
 			continue
 		}
 		related := scopesOverlap(self.Scope, other.Scope) || slices.Contains(clipboardCommands, other.ID) || slices.Contains(clipboardCommands, id)

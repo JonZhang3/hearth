@@ -339,6 +339,11 @@ func (d *desktop) runWindowShortcut(ctx *n.Context, id shortcuts.CommandID, inde
 			d.openViewTool(session.WorktreeID, tool)
 			d.setViewSidebarVisibility(session.WorktreeID, true)
 		}
+	case shortcuts.ViewSimulator:
+		if session != nil && !d.worktreeBusy(session.WorktreeID) {
+			d.openSimulatorTab()
+			d.setViewSidebarVisibility(session.WorktreeID, true)
+		}
 	}
 }
 

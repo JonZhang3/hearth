@@ -36,7 +36,7 @@ func (d *desktop) sidebarShortcuts(session *c.ChatView) []sidebarShortcut {
 		{u.ContextMenuAction{ID: "new-browser", Label: tr.TabsNewBrowser(), Icon: "Globe02Icon", Hint: hint(shortcuts.NewBrowser), Disabled: busy || !d.browser.available}, d.createBrowser},
 	}
 	if runtime.GOOS == "darwin" {
-		items = append(items, sidebarShortcut{u.ContextMenuAction{ID: "ios-simulator", Label: tr.SimulatorTitle(), Icon: "AppleIcon", Disabled: busy}, d.openSimulatorTab})
+		items = append(items, sidebarShortcut{u.ContextMenuAction{ID: "ios-simulator", Label: tr.SimulatorTitle(), Icon: "AppleIcon", Hint: hint(shortcuts.ViewSimulator), Disabled: busy}, d.openSimulatorTab})
 	}
 	return items
 }

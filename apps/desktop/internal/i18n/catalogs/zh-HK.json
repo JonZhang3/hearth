@@ -1977,6 +1977,7 @@
   "shortcuts.commands.theme_cycle": "循環主題",
   "shortcuts.commands.view_files": "開啟 Files",
   "shortcuts.commands.view_sourceControl": "開啟 Source Control",
+  "shortcuts.commands.view_simulator": "開啟 iOS 模擬器",
   "shortcuts.commands.view_toggleRightSidebar": "切換右側欄",
   "shortcuts.commands.view_toggleRightSidebarAlt": "切換右側欄（附加鍵位）",
   "shortcuts.commands.view_toggleSidebar": "切換左側欄",

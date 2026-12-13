@@ -1977,6 +1977,7 @@
   "shortcuts.commands.theme_cycle": "テーマを切り替え",
   "shortcuts.commands.view_files": "ファイルを表示",
   "shortcuts.commands.view_sourceControl": "ソース管理を表示",
+  "shortcuts.commands.view_simulator": "iOS シミュレータを表示",
   "shortcuts.commands.view_toggleRightSidebar": "右サイドバーを切り替え",
   "shortcuts.commands.view_toggleRightSidebarAlt": "右サイドバーを切り替え（代替キー）",
   "shortcuts.commands.view_toggleSidebar": "左サイドバーを切り替え",

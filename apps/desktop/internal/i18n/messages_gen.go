@@ -5947,6 +5947,9 @@ func (t Translator) ShortcutsCommandsThemeCycle() string {
 func (t Translator) ShortcutsCommandsViewFiles() string {
 	return catalog.Format(t.Locale, "shortcuts.commands.view_files", map[string]any{})
 }
+func (t Translator) ShortcutsCommandsViewSimulator() string {
+	return catalog.Format(t.Locale, "shortcuts.commands.view_simulator", map[string]any{})
+}
 func (t Translator) ShortcutsCommandsViewSourceControl() string {
 	return catalog.Format(t.Locale, "shortcuts.commands.view_sourceControl", map[string]any{})
 }

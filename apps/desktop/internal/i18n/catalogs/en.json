@@ -1977,6 +1977,7 @@
   "shortcuts.commands.theme_cycle": "Cycle theme",
   "shortcuts.commands.view_files": "Show files",
   "shortcuts.commands.view_sourceControl": "Show source control",
+  "shortcuts.commands.view_simulator": "Show iOS Simulator",
   "shortcuts.commands.view_toggleRightSidebar": "Toggle right sidebar",
   "shortcuts.commands.view_toggleRightSidebarAlt": "Toggle right sidebar (alternate)",
   "shortcuts.commands.view_toggleSidebar": "Toggle left sidebar",
