@@ -117,7 +117,7 @@ go build ./...
 ```
 
 Before pushing, verify all retained Go code with the race detector, without
-opening windows. The `pre-push` hook runs this:
+opening windows:
 
 ```sh
 go test -race ./...
@@ -131,15 +131,14 @@ golangci-lint config verify
 golangci-lint run ./...
 ```
 
-Enable the pre-commit and pre-push hooks from the repository root for the current worktree:
+Enable the pre-commit hook from the repository root for the current worktree:
 
 ```sh
 git config --worktree core.hooksPath .githooks
 ```
 
 The hook runs `golangci-lint run ./...` against the staged snapshot and blocks
-the commit if lint fails or the executable is missing from `PATH`. The
-`pre-push` hook runs `go test -race ./...` and blocks the push if it fails.
+the commit if lint fails or the executable is missing from `PATH`.
 
 Run incremental lint from the physical repository root. If you entered the
 repository through a symlink, golangci-lint can miss diagnostics when matching
