@@ -13,8 +13,17 @@ import (
 const beamSize = 36
 
 var agentAvatarColors = [2][5]string{
-	{"#eee9df", "#d6c7b5", "#c98563", "#7d8d79", "#4d625e"},
-	{"#343330", "#585149", "#ad7458", "#758572", "#c8b9a6"},
+	{"#e0d4c4", "#d6c7b5", "#c98563", "#7d8d79", "#4d625e"},
+	// Dark shades stay well above dark surfaces so no avatar sinks into its card.
+	{"#6e6356", "#8c7d6b", "#c98563", "#8a9c86", "#c8b9a6"},
+}
+
+// agentAvatarEdge outlines each avatar so it reads against any surface.
+func (t *Theme) agentAvatarEdge() n.Color {
+	if t.Tokens.Dark {
+		return t.Tokens.Color("foreground").Alpha(.12)
+	}
+	return t.Tokens.Color("foreground").Alpha(.08)
 }
 
 type beamFace struct {
@@ -136,8 +145,9 @@ func (b beamPath) roundRect(x, y, w, h, rx, ry float64) {
 	b.p.Close()
 }
 
-// PaintAgentAvatar draws one Agent's beam avatar, clipped to a circle, into r.
-func PaintAgentAvatar(p *n.Painter, r n.Rect, seed string, dark bool) {
+// PaintAgentAvatar draws one Agent's beam avatar, clipped to a circle and
+// outlined in edge, into r.
+func PaintAgentAvatar(p *n.Painter, r n.Rect, seed string, dark bool, edge n.Color) {
 	palette := agentAvatarColors[0]
 	if dark {
 		palette = agentAvatarColors[1]
@@ -184,6 +194,8 @@ func PaintAgentAvatar(p *n.Painter, r n.Rect, seed string, dark bool) {
 		eyes.roundRect(20+f.eyeSpread, 14, 1.5, 2, 1, 1)
 		p.FillPath(eyes.p, ink)
 	})
+	d := float32(unit * beamSize)
+	p.Stroke(n.Rect{X: r.X, Y: r.Y, W: d, H: d}, edge, d/2, 1)
 }
 
 // AgentAvatarSeed keeps an Agent's look stable wherever it appears.
@@ -209,8 +221,9 @@ func (t *Theme) AgentAvatar(ctx *n.Context, seed string, size float32, status st
 	dark := t.Tokens.Dark
 	ring := t.Tokens.Color("background")
 	dot := t.AgentStatusColor(status)
+	edge := t.agentAvatarEdge()
 	return n.Box(ctx).Size(size, size).Shrink(0).AccessHidden(true).Draw(func(p *n.Painter, r n.Rect) {
-		PaintAgentAvatar(p, r, seed, dark)
+		PaintAgentAvatar(p, r, seed, dark, edge)
 		if status == "" {
 			return
 		}
@@ -227,6 +240,7 @@ func (t *Theme) AgentAvatarStack(ctx *n.Context, seeds []string, size float32) n
 	shown := seeds[:count]
 	dark := t.Tokens.Dark
 	ring := t.Tokens.Color("background")
+	edge := t.agentAvatarEdge()
 	width := float32(count)*size - float32(max(count-1, 0))*overlap
 	return n.Box(ctx).Size(width, size).Shrink(0).AccessHidden(true).Draw(func(p *n.Painter, r n.Rect) {
 		for i, seed := range shown {
@@ -235,7 +249,7 @@ func (t *Theme) AgentAvatarStack(ctx *n.Context, seeds []string, size float32) n
 			if i > 0 {
 				p.Fill(n.Rect{X: x - outline, Y: r.Y - outline, W: size + 2*outline, H: size + 2*outline}, ring, size/2+outline)
 			}
-			PaintAgentAvatar(p, n.Rect{X: x, Y: r.Y, W: size, H: size}, seed, dark)
+			PaintAgentAvatar(p, n.Rect{X: x, Y: r.Y, W: size, H: size}, seed, dark, edge)
 		}
 	})
 }
