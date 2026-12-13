@@ -8,7 +8,6 @@ import (
 	"time"
 	"unicode/utf16"
 
-	"github.com/JonZhang3/hearth/apps/desktop/internal/assets"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/icons"
 	u "github.com/JonZhang3/hearth/apps/desktop/internal/ui"
 	c "github.com/JonZhang3/hearth/internal/contracts"
@@ -28,21 +27,23 @@ type providerSettingsView struct {
 	refreshing        *string
 	err, refreshError error
 	cards             map[string]*providerSettingsCard
+	// selected is the Provider instance whose detail page is open; empty
+	// shows the list. tab is that page's section.
+	selected, tab string
 }
 
 type providerSettingsCard struct {
-	expanded, revealAccount bool
-	account                 string
-	envTarget, envSource    string
-	showHiddenModels        bool
-	modelsList              n.ListState
-	sortModel               string
-	disclosure              u.DisclosureState
-	deleteDialog            u.DialogState
-	deleteOpen, deleting    bool
-	pending                 []c.ProviderSettingsPatch
-	saving                  bool
-	err                     error
+	revealAccount        bool
+	account              string
+	envTarget, envSource string
+	showHiddenModels     bool
+	modelsList           n.ListState
+	sortModel            string
+	deleteDialog         u.DialogState
+	deleteOpen, deleting bool
+	pending              []c.ProviderSettingsPatch
+	saving               bool
+	err                  error
 }
 
 func (d *desktop) loadProviderSettings() {
@@ -124,90 +125,21 @@ func (d *desktop) refreshProviderSettings(id string) {
 	}()
 }
 
-func (d *desktop) providerSettingsPage(ctx *n.Context, width float32) {
-	s, t, tr := &d.settings.providers, d.theme, d.tr
-	if s.settings == nil && s.err == nil {
-		d.loadProviderSettings()
-	}
-	if s.cards == nil {
-		s.cards = make(map[string]*providerSettingsCard)
-	}
-	entries := d.sidebarProviders.entries
-	n.Row(ctx).FillWidth().Gap(8).AlignItems(n.Center).Children(func() {
-		n.Text(ctx, tr.SettingsSectionsProviders()).Grow(1).MinWidth(0).FontSize(t.UIFontSize * 2).FixedLineHeight(t.UIFontSize * 2 * 1.2).FontWeight(600).LetterSpacing(-.025 * t.UIFontSize * 2).Role(n.RoleHeading).Level(1)
-		lastChecked := ""
-		for _, entry := range entries {
-			if entry.Snapshot != nil && entry.Snapshot.Status != "checking" && entry.Snapshot.CheckedAt > lastChecked {
-				lastChecked = entry.Snapshot.CheckedAt
-			}
-		}
-		if checked, err := time.Parse(time.RFC3339, lastChecked); err == nil {
-			n.Text(ctx, tr.SettingsProvidersLastChecked(checked.Local().Format("15:04"))).MinWidth(0).TextColor(t.Tokens.Color("muted-foreground"))
-		}
-		if d.providerRefreshButton(ctx, tr.SettingsProvidersRefreshAll(), "icon", s.refreshing != nil && *s.refreshing == "", s.refreshing != nil) {
-			d.refreshProviderSettings("")
-		}
-	})
-	d.settingsFileProblems(ctx, "providers")
-	for _, err := range []error{s.err, s.refreshError, d.sidebarProviders.err} {
-		if err != nil {
-			t.FieldError(ctx, tr.UserError(err, "userErrors.settings"))
-		}
-	}
-	if s.settings != nil && s.settings.ConfigError != "" {
-		t.FieldError(ctx, s.settings.ConfigError)
-	}
-	if s.settings == nil && s.err != nil {
-		if d.settingButton(ctx, u.ButtonOptions{Label: tr.CommonRefresh(), Variant: u.ButtonGhost, Disabled: s.loading}).Clicked() {
-			d.loadProviderSettings()
-		}
-	}
-	d.providerSettingsSection(ctx, tr.SettingsProvidersGeneral(), func() {
-		for i, row := range d.providerGeneralRows() {
-			if i > 0 {
-				d.providerSettingsDivider(ctx.Key(row.id + "-edge"))
-			}
-			d.settingRow(ctx, row, width)
-		}
-	})
-	d.providerSettingsSection(ctx, tr.SettingsSectionsProviders(), func() {
-		if len(entries) == 0 {
-			label := tr.SettingsProvidersEmpty()
-			if d.sidebarProviders.loading {
-				label = tr.SettingsProvidersLoading()
-			}
-			n.Text(ctx, label).Padding(16).Role(n.RoleStatus)
-		}
-		for i, entry := range entries {
-			if i > 0 {
-				d.providerSettingsDivider(ctx.Key(entry.Config.InstanceID + "-edge"))
-			}
-			d.providerSettingsCard(ctx, entry, width)
-		}
-	})
-	n.Column(ctx.Key("provider-accounts-section")).FillWidth().Children(func() {
-		section := n.Box(ctx).FillWidth().MinWidth(0).TabStop(false).Label(tr.SettingsProviderAccountsTitle())
-		if d.settings.reveal == "provider-accounts" {
-			section.Focus().ScrollIntoView(n.ScrollIntoViewOptions{Block: n.ScrollCenter})
-			d.settings.reveal = ""
-		}
-		section.Children(func() {
-			d.providerSettingsSection(ctx, tr.SettingsProviderAccountsTitle(), func() {
-				d.providerAccountsSettings(ctx, entries)
+// providerSettingsSection draws a titled panel; an empty title leaves the
+// panel alone. The panel clips, so hovered rows keep its rounded corners.
+func (d *desktop) providerSettingsSection(ctx *n.Context, title string, content func()) n.Element {
+	root := n.Column(ctx).FillWidth().Gap(10).Label(title)
+	root.Children(func() {
+		if title != "" {
+			n.Row(ctx).AlignItems(n.Center).Gap(8).PaddingX(4).Children(func() {
+				n.Box(ctx).Size(12, 1).Background(d.theme.Tokens.Color("edge")).AccessHidden(true)
+				n.Text(ctx, title).TextColor(d.theme.Tokens.Color("muted-foreground")).Role(n.RoleHeading).Level(2)
 			})
-		})
-	})
-}
-
-func (d *desktop) providerSettingsSection(ctx *n.Context, title string, content func()) {
-	n.Column(ctx).FillWidth().Gap(10).Children(func() {
-		n.Row(ctx).AlignItems(n.Center).Gap(8).PaddingX(4).Children(func() {
-			n.Box(ctx).Size(12, 1).Background(d.theme.Tokens.Color("edge")).AccessHidden(true)
-			n.Text(ctx, title).TextColor(d.theme.Tokens.Color("muted-foreground")).Role(n.RoleHeading).Level(2)
-		})
-		panel := n.Column(ctx).FillWidth().Radius(u.RadiusXL).Border(1, d.theme.Tokens.Color("edge"))
+		}
+		panel := n.Column(ctx).FillWidth().Radius(u.RadiusXL).Border(1, d.theme.Tokens.Color("edge")).Clip()
 		panel.Children(content)
 	})
+	return root
 }
 
 func (d *desktop) providerSettingsDivider(ctx *n.Context) {
@@ -297,154 +229,6 @@ func (d *desktop) providerDefaultModel(ctx *n.Context, title bool) {
 				d.saveProviderSetting(key, core.NormalizeModelSelection(c.ModelSelection{InstanceID: entry.InstanceID, Model: model.ID}, model))
 			},
 			Change: func(next c.ModelSelection) { d.saveProviderSetting(key, next) },
-		})
-	})
-}
-
-func (d *desktop) providerSettingsSearchRows() []settingRow {
-	rows := d.providerGeneralRows()
-	rows = append(rows, settingRow{id: "provider-accounts", section: "providers", label: d.tr.SettingsProviderAccountsTitle(), description: d.tr.SettingsProviderAccountsDescription(), searchOnly: true})
-	for _, entry := range d.sidebarProviders.entries {
-		id := "provider-" + entry.Config.InstanceID
-		keywords := []string{entry.Config.DisplayName, entry.Config.Kind}
-		rows = append(rows,
-			settingRow{id: id + "-status", section: "providers", label: d.tr.SettingsProvidersAvailability(), keywords: keywords, searchOnly: true},
-			settingRow{id: id + "-models", section: "providers", label: d.tr.SettingsProvidersModels(), keywords: keywords, searchOnly: true},
-		)
-		rows = append(rows, settingRow{id: id + "-environment", section: "providers", label: d.tr.SettingsProvidersEnvironment(), description: d.tr.SettingsProvidersEnvironmentDescription(), keywords: keywords, searchOnly: true})
-
-		for _, field := range d.providerConfigFields(entry.Config) {
-			rows = append(rows, settingRow{id: id + "-" + field.key, section: "providers", label: field.label, description: field.description, keywords: keywords, searchOnly: true})
-		}
-	}
-	return rows
-}
-
-func (d *desktop) providerSettingsCard(ctx *n.Context, entry c.ProviderSettingsEntry, width float32) {
-	s, t, tr := &d.settings.providers, d.theme, d.tr
-	id := "provider-" + entry.Config.InstanceID
-	card := s.cards[id]
-	if card == nil {
-		card = &providerSettingsCard{}
-		s.cards[id] = card
-	}
-	if strings.HasPrefix(d.settings.reveal, id+"-") && d.settings.reveal != id+"-status" {
-		card.expanded = true
-	}
-	n.Column(ctx.Key(id)).FillWidth().MinWidth(0).Children(func() {
-		header := n.Row(ctx).FillWidth().Padding(14, 20).Gap(12).AlignItems(n.Center).TabStop(false).Label(entry.Config.DisplayName)
-		if d.settings.reveal == id+"-status" {
-			header.Focus().ScrollIntoView(n.ScrollIntoViewOptions{Block: n.ScrollCenter})
-			d.settings.reveal = ""
-		}
-		action := ""
-		if entry.Config.Enabled && entry.Snapshot != nil && entry.Snapshot.Status != "checking" {
-			if !entry.Snapshot.Installed {
-				action = "install"
-			} else if entry.Maintenance.UpdateAvailable {
-				action = "update"
-			}
-		}
-		method := preferredProviderMaintenanceMethod(entry, action)
-		status, glyph, detail := d.providerSettingsStatus(entry)
-		color := t.Tokens.Color("muted-foreground")
-		dot := t.Tokens.Color("faint-foreground")
-		switch glyph {
-		case "CheckmarkCircle02Icon":
-			dot = t.Tokens.Color("success")
-		case "AlertCircleIcon", "CancelCircleIcon":
-			dot, color = t.Tokens.Color("destructive"), t.Tokens.Color("destructive")
-		}
-		header.Children(func() {
-			// The dot and logo share the title line, so they stay centered on it
-			// whatever height its buttons give it; the status line starts under the name.
-			n.Column(ctx).Grow(1).MinWidth(0).Gap(4).Children(func() {
-				n.Row(ctx).FillWidth().MinWidth(0).AlignItems(n.Center).Gap(6).Children(func() {
-					n.Box(ctx).Size(12, 12).Shrink(0).AlignItems(n.Center).Justify(n.Center).Children(func() {
-						n.Box(ctx).Size(8, 8).Radius(u.RadiusXS).Background(dot).AccessHidden(true)
-					})
-					assets.ProviderLogo(ctx, entry.Config.Kind, t.Tokens.Dark).Size(16, 16).Margin(0, 6, 0, 6).Shrink(0)
-					if d.settingButton(ctx.Key("name"), u.ButtonOptions{Label: entry.Config.DisplayName, Variant: u.ButtonGhost, Expanded: card.expanded}).MinWidth(0).Padding(0).Radius(u.RadiusXS).Background(n.Transparent).Expanded(card.expanded).Clicked() {
-						card.expanded = !card.expanded
-					}
-					if entry.Snapshot != nil && entry.Snapshot.Version != nil {
-						n.Text(ctx, providerVersionLabel(*entry.Snapshot.Version)).SingleLine().TextColor(t.Tokens.Color("muted-foreground"))
-						if action == "update" && entry.Maintenance.LatestVersion != nil {
-							n.Icon(ctx, icons.Get("ArrowRight02Icon", true)).Size(12, 12).TextColor(t.Tokens.Color("faint-foreground")).AccessHidden(true)
-							n.Text(ctx, providerVersionLabel(*entry.Maintenance.LatestVersion)).SingleLine().TextColor(t.Tokens.Color("muted-foreground"))
-						}
-					}
-					if action == "update" && method != nil {
-						d.providerMaintenanceControl(ctx, entry, action, *method)
-					}
-				})
-				n.Row(ctx).MinWidth(0).Padding(0, 0, 0, 12+6+6+16+6+6).AlignItems(n.Center).Gap(6).Wrap().Children(func() {
-					n.Icon(ctx, icons.Get(glyph, false)).Size(14, 14).TextColor(color).Shrink(0).AccessHidden(true)
-					n.Text(ctx, status).SingleLine().TextColor(color).Role(n.RoleStatus)
-					if detail != "" {
-						d.settingInlineCodeText(ctx, detail).MinWidth(0).Wrap().TextColor(t.Tokens.Color("muted-foreground"))
-					}
-					if entry.Snapshot != nil && entry.Config.Enabled && entry.Snapshot.Status != "checking" {
-						d.providerAccountStatus(ctx, card, entry.Snapshot.Auth)
-					} else {
-						card.account, card.revealAccount = "", false
-					}
-				})
-			})
-			if action == "install" && method != nil {
-				d.providerMaintenanceControl(ctx, entry, action, *method)
-			}
-			pending := s.refreshing != nil && (*s.refreshing == "" || *s.refreshing == entry.Config.InstanceID)
-			if d.providerRefreshButton(ctx.Key("refresh"), tr.SettingsProvidersRefresh(), "icon", pending, s.refreshing != nil || !entry.Config.Enabled) {
-				d.refreshProviderSettings(entry.Config.InstanceID)
-			}
-			enabled := entry.Config.Enabled
-			if t.Switch(ctx.Key("enabled"), &enabled, u.SwitchOptions{Label: tr.SettingsProvidersEnabled(), Disabled: card.saving}).Changed() {
-				d.saveProviderConfig(entry.Config.InstanceID, "enabled", enabled)
-			}
-			label := tr.SettingsProvidersExpand()
-			if card.expanded {
-				label = tr.SettingsProvidersCollapse()
-			}
-			button := d.settingButton(ctx.Key("disclosure"), u.ButtonOptions{Label: label, Variant: u.ButtonGhost, Size: "icon", Expanded: card.expanded, Children: func() {
-				chevron := n.Icon(ctx, icons.Get("ArrowDown01Icon", false)).Size(14, 14)
-				angle := float32(0)
-				if card.expanded {
-					angle = 180
-				}
-				chevron.Rotate(chevron.AnimateTo("expanded", angle, t.Tokens.Animation("motion-base", "easing-standard")))
-			}})
-			if t.Tooltip(ctx, button, label).Clicked() {
-				card.expanded = !card.expanded
-			}
-		})
-		if card.err != nil {
-			t.FieldError(ctx, tr.UserError(card.err, "userErrors.settings"))
-		}
-		t.Disclosure(ctx, &card.disclosure, card.expanded, func() {
-			n.Column(ctx).FillWidth().Background(t.Tokens.Color("sunken")).Radius(u.RadiusLG).Children(func() {
-				for i, field := range d.providerConfigFields(entry.Config) {
-					if i > 0 {
-						d.providerSettingsDivider(ctx.Key(field.key + "-edge"))
-					}
-					d.providerConfigRow(ctx, entry.Config, field, width)
-				}
-
-				d.providerSettingsDivider(ctx.Key("environment-edge"))
-				d.providerEnvironmentSettings(ctx, entry.Config, card, width)
-				if action == "update" && method != nil && !method.Direct && method.CommandPreview != nil {
-					n.Column(ctx).Padding(12, 16).Gap(6).FillWidth().Children(func() {
-						n.Text(ctx, tr.SettingsProvidersManualUpdateDescription()).Wrap()
-						n.Text(ctx, *method.CommandPreview).Wrap().Selectable().Font(t.CodeFont).FontSize(t.CodeFontSize)
-					})
-				}
-				d.providerSettingsDivider(ctx.Key("models-edge"))
-				d.settingsProviderModels(ctx, entry, card, width)
-				if !entry.IsDefault {
-					d.providerSettingsDivider(ctx.Key("delete-edge"))
-					d.providerDeleteControl(ctx, entry, card)
-				}
-			})
 		})
 	})
 }

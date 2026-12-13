@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/JonZhang3/hearth/apps/desktop/internal/assets"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/icons"
 	u "github.com/JonZhang3/hearth/apps/desktop/internal/ui"
 	c "github.com/JonZhang3/hearth/internal/contracts"
@@ -80,48 +79,39 @@ func (d *desktop) applyProviderAccount(state *c.ProviderAccountState) {
 	}
 }
 
-func (d *desktop) providerAccountsSettings(ctx *n.Context, entries []c.ProviderSettingsEntry) {
-	view, tr, t := &d.settings.providers.accounts, d.tr, d.theme
+// providerAccountState returns the accounts of one Provider instance, loading
+// them on first use.
+func (d *desktop) providerAccountState(id string) (c.ProviderAccountState, bool) {
+	view := &d.settings.providers.accounts
 	if view.values == nil && view.err == nil {
 		d.loadProviderAccounts()
 	}
+	index := slices.IndexFunc(view.values, func(value c.ProviderAccountState) bool { return value.ProviderInstanceID == id })
+	if index < 0 {
+		return c.ProviderAccountState{}, false
+	}
+	return view.values[index], true
+}
+
+func (d *desktop) providerAccountRowFor(id string) *providerAccountRow {
+	view := &d.settings.providers.accounts
 	if view.rows == nil {
 		view.rows = make(map[string]*providerAccountRow)
 	}
-	n.Text(ctx, tr.SettingsProviderAccountsDescription()).Padding(14, 20).Wrap().TextColor(t.Tokens.Color("muted-foreground"))
-	if view.err != nil {
-		t.FieldError(ctx, tr.UserError(view.err, "userErrors.settings"))
-		if t.Button(ctx, u.ButtonOptions{Label: tr.CommonRefresh(), Variant: u.ButtonGhost, Disabled: view.loading}).Clicked() {
-			d.loadProviderAccounts()
-		}
+	row := view.rows[id]
+	if row == nil {
+		row = &providerAccountRow{revealed: make(map[string]bool)}
+		view.rows[id] = row
 	}
-	for _, entry := range entries {
-		id := entry.Config.InstanceID
-		index := slices.IndexFunc(view.values, func(value c.ProviderAccountState) bool { return value.ProviderInstanceID == id })
-		if index < 0 {
-			continue
-		}
-		row := view.rows[id]
-		if row == nil {
-			row = &providerAccountRow{revealed: make(map[string]bool)}
-			view.rows[id] = row
-		}
-		state := view.values[index]
-		n.Box(ctx.Key(id + "-separator")).FillWidth().Height(1).Background(t.Tokens.Color("edge")).AccessHidden(true)
-		d.providerAccountsGroup(ctx.Key(id), entry.Config, state, row)
-	}
+	return row
 }
 
-func (d *desktop) providerAccountsGroup(ctx *n.Context, config c.ProviderSettingsConfig, state c.ProviderAccountState, row *providerAccountRow) {
+func (d *desktop) providerAccountsGroup(ctx *n.Context, state c.ProviderAccountState, row *providerAccountRow) {
 	tr, t := d.tr, d.theme
 	instance := state.ProviderInstanceID
-	n.Column(ctx).FillWidth().Padding(20).Gap(12).Children(func() {
+	n.Column(ctx).FillWidth().Padding(16).Gap(12).Children(func() {
 		n.Row(ctx).FillWidth().Gap(12).AlignItems(n.Center).Children(func() {
-			assets.ProviderLogo(ctx, config.Kind, t.Tokens.Dark).Size(20, 20).Shrink(0).AccessHidden(true)
-			n.Column(ctx).Grow(1).MinWidth(0).Children(func() {
-				n.Text(ctx, config.DisplayName).SingleLine().FontWeight(500)
-				n.Text(ctx, tr.SettingsProviderAccountsAccountCount(len(state.Accounts))).TextColor(t.Tokens.Color("muted-foreground"))
-			})
+			n.Text(ctx, tr.SettingsProviderAccountsDescription()).Grow(1).MinWidth(0).Wrap().FontSize(t.CaptionFontSize()).TextColor(t.Tokens.Color("muted-foreground"))
 			label := tr.SettingsProviderAccountsAdd()
 			if t.Button(ctx, u.ButtonOptions{Label: label, Variant: u.ButtonOutline, Disabled: row.busy, InlineStart: true, Children: func() {
 				n.Icon(ctx, icons.Get("Add01Icon", false)).Size(16, 16).AccessHidden(true)

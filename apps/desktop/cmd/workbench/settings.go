@@ -336,16 +336,21 @@ func (d *desktop) settingsPage(ctx *n.Context) {
 			}
 			panel.Children(func() {
 				n.Box(ctx).Height(52).Shrink(0).FillWidth().DragWindow()
-				scroll := state.scroll[state.section]
+				// Each Provider detail page keeps its own scroll position.
+				scrollKey := state.section
+				if state.section == "providers" && state.providers.selected != "" {
+					scrollKey += "/" + state.providers.selected
+				}
+				scroll := state.scroll[scrollKey]
 				if scroll == nil {
 					scroll = &n.ScrollState{}
-					state.scroll[state.section] = scroll
+					state.scroll[scrollKey] = scroll
 				}
 				padding := float32(24)
 				if width >= 640 {
 					padding = 32
 				}
-				n.Scroll(ctx.Key(state.section)).Grow(1).MinHeight(0).FillWidth().TrackScroll(scroll).Children(func() {
+				n.Scroll(ctx.Key(scrollKey)).Grow(1).MinHeight(0).FillWidth().TrackScroll(scroll).Children(func() {
 					n.Column(ctx).FillWidth().Padding(padding, padding, 80, padding).AlignItems(n.Center).Children(func() {
 						n.Column(ctx).FillWidth().MaxWidth(768).Gap(32).Children(func() {
 							if state.section == "skills" || state.section == "plugins" {
@@ -592,6 +597,10 @@ func (d *desktop) selectSettingsSection(section, reveal string) {
 		state.ssh.loaded = false
 		state.ssh.mode = ""
 		state.ssh.message = ""
+	}
+	if section == "providers" && reveal == "" {
+		// Choosing Agents from the navigation returns to the list.
+		state.providers.selected = ""
 	}
 	state.section, state.query, state.reveal = section, "", reveal
 	if id, ok := settingsProjectID(section); ok {

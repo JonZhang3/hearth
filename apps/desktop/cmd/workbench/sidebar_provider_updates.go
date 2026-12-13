@@ -229,6 +229,9 @@ func (d *desktop) providerUpdateRow(ctx *n.Context, entry c.ProviderSettingsEntr
 				d.showSettings(ctx)
 				d.settings.section = "providers"
 				d.settings.query, d.settings.reveal = "", ""
+				d.openProviderDetail(entry.Config.InstanceID)
+				// The manual update command is on the Overview tab.
+				d.settings.providers.tab = providerTabOverview
 			}
 		}
 	})

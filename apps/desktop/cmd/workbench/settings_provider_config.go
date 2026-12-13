@@ -16,7 +16,7 @@ import (
 )
 
 func (d *desktop) saveProviderConfig(id, field string, value any) {
-	card := d.settings.providers.cards["provider-"+id]
+	card := d.providerCard(id)
 	raw, err := json.Marshal(value)
 	if err != nil {
 		card.err = err
@@ -323,6 +323,7 @@ func (d *desktop) providerDeleteControl(ctx *n.Context, entry c.ProviderSettings
 						card.deleting, card.err = false, err
 						if err == nil {
 							card.deleteOpen = false
+							d.settings.providers.selected = ""
 							d.settings.providers.settings = result.Settings
 							d.loadSidebarProviderUpdates(context.Background())
 						}

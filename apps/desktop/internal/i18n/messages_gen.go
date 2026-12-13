@@ -5179,6 +5179,9 @@ func (t Translator) SettingsProviderStatusUnavailable() string {
 func (t Translator) SettingsProviderStatusUpdateTo(version string) string {
 	return catalog.Format(t.Locale, "settings.providerStatus.updateTo", map[string]any{"version": version})
 }
+func (t Translator) SettingsProvidersAccounts() string {
+	return catalog.Format(t.Locale, "settings.providers.accounts", map[string]any{})
+}
 func (t Translator) SettingsProvidersAgentDir() string {
 	return catalog.Format(t.Locale, "settings.providers.agentDir", map[string]any{})
 }
@@ -5206,8 +5209,8 @@ func (t Translator) SettingsProvidersChatTitleModelDescription() string {
 func (t Translator) SettingsProvidersChooseOtherTitleModel() string {
 	return catalog.Format(t.Locale, "settings.providers.chooseOtherTitleModel", map[string]any{})
 }
-func (t Translator) SettingsProvidersCollapse() string {
-	return catalog.Format(t.Locale, "settings.providers.collapse", map[string]any{})
+func (t Translator) SettingsProvidersConfiguration() string {
+	return catalog.Format(t.Locale, "settings.providers.configuration", map[string]any{})
 }
 func (t Translator) SettingsProvidersDefaultChatModel() string {
 	return catalog.Format(t.Locale, "settings.providers.defaultChatModel", map[string]any{})
@@ -5241,9 +5244,6 @@ func (t Translator) SettingsProvidersEnvironment() string {
 }
 func (t Translator) SettingsProvidersEnvironmentDescription() string {
 	return catalog.Format(t.Locale, "settings.providers.environmentDescription", map[string]any{})
-}
-func (t Translator) SettingsProvidersExpand() string {
-	return catalog.Format(t.Locale, "settings.providers.expand", map[string]any{})
 }
 func (t Translator) SettingsProvidersFavorite() string {
 	return catalog.Format(t.Locale, "settings.providers.favorite", map[string]any{})
@@ -5313,6 +5313,12 @@ func (t Translator) SettingsProvidersNoModels() string {
 }
 func (t Translator) SettingsProvidersNoVersion() string {
 	return catalog.Format(t.Locale, "settings.providers.noVersion", map[string]any{})
+}
+func (t Translator) SettingsProvidersOpenDetails(name string) string {
+	return catalog.Format(t.Locale, "settings.providers.openDetails", map[string]any{"name": name})
+}
+func (t Translator) SettingsProvidersOverview() string {
+	return catalog.Format(t.Locale, "settings.providers.overview", map[string]any{})
 }
 func (t Translator) SettingsProvidersReasoning() string {
 	return catalog.Format(t.Locale, "settings.providers.reasoning", map[string]any{})

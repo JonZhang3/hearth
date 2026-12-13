@@ -322,7 +322,7 @@ func (d *desktop) providerQuotaGroup(ctx *n.Context, entry c.ProviderSettingsEnt
 			}
 		})
 		n.Column(ctx).FillWidth().PaddingEnd(6).Gap(14).Children(func() {
-			d.providerQuotaDetails(ctx, id, active, value, row.busy)
+			d.providerQuotaDetails(ctx, id, active, value, row.busy, true)
 		})
 	})
 }
@@ -394,27 +394,15 @@ func (d *desktop) providerQuotaAccountPicker(ctx *n.Context, state c.ProviderAcc
 	})
 }
 
-func (d *desktop) providerQuotaDetails(ctx *n.Context, instance string, account *string, value c.ProviderAccountUsage, selecting bool) {
+// providerQuotaDetails draws each limit window of an account. offer adds
+// the Codex reset-credit offer, whose confirmation the status bar owns.
+func (d *desktop) providerQuotaDetails(ctx *n.Context, instance string, account *string, value c.ProviderAccountUsage, selecting, offer bool) {
 	t, tr, view := d.theme, d.tr, &d.providerUsage
 	for i, window := range []*c.ProviderUsageWindow{value.Session, value.Weekly} {
 		if window == nil {
 			continue
 		}
-		var name string
-		switch minutes := window.WindowMinutes; {
-		case minutes == 300:
-			name = tr.ProviderUsageSessionLimit()
-		case minutes == 10080:
-			name = tr.ProviderUsageWeeklyLimit()
-		case minutes > 0 && minutes%1440 == 0:
-			name = tr.ProviderUsageWindowDays(minutes / 1440)
-		case minutes > 0:
-			name = tr.ProviderUsageWindowHours(int(math.Round(float64(minutes) / 60)))
-		case i == 0:
-			name = tr.ProviderUsageSessionLimit()
-		default:
-			name = tr.ProviderUsageWeeklyLimit()
-		}
+		name := providerUsageWindowName(tr, window, i == 0)
 		n.Column(ctx.Key(i)).FillWidth().Gap(8).Children(func() {
 			n.Row(ctx).FillWidth().AlignItems(n.Center).Gap(10).Children(func() {
 				n.Text(ctx, name).Grow(1).MinWidth(0).Wrap()
@@ -443,7 +431,7 @@ func (d *desktop) providerQuotaDetails(ctx *n.Context, instance string, account 
 			n.Text(ctx, tr.ProviderUsageUnavailable()).Wrap().Role(n.RoleStatus).TextColor(t.Tokens.Color("muted-foreground"))
 		}
 	}
-	if credits := value.ResetCredits; credits != nil && credits.AvailableCount > 0 {
+	if credits := value.ResetCredits; offer && credits != nil && credits.AvailableCount > 0 {
 		n.Row(ctx.Key("credits")).FillWidth().MinWidth(0).Padding(10, 12).Gap(12).AlignItems(n.Center).
 			Radius(u.RadiusLG).Background(t.Tokens.Color("well")).Border(1, t.Tokens.Color("edge")).Children(func() {
 			n.Column(ctx).Grow(1).MinWidth(0).Gap(3).Children(func() {
@@ -557,6 +545,25 @@ func (d *desktop) providerEntryUsage(entry c.ProviderSettingsEntry, now time.Tim
 		}
 	}
 	return d.providerUsageFor(id, account, now)
+}
+
+// providerUsageWindowName names a limit window by its length; session tells
+// an unsized window apart.
+func providerUsageWindowName(tr i18n.Translator, window *c.ProviderUsageWindow, session bool) string {
+	switch minutes := window.WindowMinutes; {
+	case minutes == 300:
+		return tr.ProviderUsageSessionLimit()
+	case minutes == 10080:
+		return tr.ProviderUsageWeeklyLimit()
+	case minutes > 0 && minutes%1440 == 0:
+		return tr.ProviderUsageWindowDays(minutes / 1440)
+	case minutes > 0:
+		return tr.ProviderUsageWindowHours(int(math.Round(float64(minutes) / 60)))
+	case session:
+		return tr.ProviderUsageSessionLimit()
+	default:
+		return tr.ProviderUsageWeeklyLimit()
+	}
 }
 
 func tightestProviderUsageWindow(value c.ProviderAccountUsage) *c.ProviderUsageWindow {
