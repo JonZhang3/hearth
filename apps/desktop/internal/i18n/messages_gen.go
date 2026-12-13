@@ -6907,6 +6907,9 @@ func (t Translator) SourceControlNotificationsSyncUnchanged() string {
 func (t Translator) SourceControlNotificationsUpdatedBranches(count int, formattedCount string) string {
 	return catalog.Format(t.Locale, "sourceControl.notifications.updatedBranches", map[string]any{"count": count, "formattedCount": formattedCount})
 }
+func (t Translator) SourceControlOpenChanges() string {
+	return catalog.Format(t.Locale, "sourceControl.openChanges", map[string]any{})
+}
 func (t Translator) SourceControlOpenOnGitHub() string {
 	return catalog.Format(t.Locale, "sourceControl.openOnGitHub", map[string]any{})
 }

@@ -2304,6 +2304,7 @@
   "sourceControl.notifications.syncFailed": "同期が完了しませんでした",
   "sourceControl.notifications.syncUnchanged": "ローカルとリモートは最新の状態です",
   "sourceControl.notifications.updatedBranches": "{formattedCount} 個のリモートブランチを更新しました",
+  "sourceControl.openChanges": "変更を表示",
   "sourceControl.openOnGitHub": "GitHub で開く",
   "sourceControl.operationActive": "{operation} を実行中",
   "sourceControl.publishBranch": "ブランチを公開",

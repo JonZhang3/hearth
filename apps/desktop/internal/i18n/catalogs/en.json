@@ -2304,6 +2304,7 @@
   "sourceControl.notifications.syncFailed": "Sync incomplete",
   "sourceControl.notifications.syncUnchanged": "Local and remote are up to date.",
   "sourceControl.notifications.updatedBranches": "{count, plural, one {Updated {formattedCount} remote branch} other {Updated {formattedCount} remote branches}}",
+  "sourceControl.openChanges": "Open Changes",
   "sourceControl.openOnGitHub": "Open on GitHub",
   "sourceControl.operationActive": "{operation} is in progress",
   "sourceControl.publishBranch": "Publish Branch",

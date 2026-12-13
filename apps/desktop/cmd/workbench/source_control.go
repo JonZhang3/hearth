@@ -532,17 +532,17 @@ func (d *desktop) sourceChanges(ctx *n.Context, s *sourceWorktree) {
 				}
 			}
 			menu := n.Local(button, "source-file-menu", func() u.ContextMenuState { return u.ContextMenuState{} })
-			action, label := "stage", tr.SourceControlStageChanges()
+			action, label, icon := "stage", tr.SourceControlStageChanges(), "Add01Icon"
 			if e.Area == "staged" {
-				action, label = "unstage", tr.SourceControlUnstageChanges()
+				action, label, icon = "unstage", tr.SourceControlUnstageChanges(), "MinusSignIcon"
 			}
 			discard := e.Area == "unstaged" || e.Area == "untracked"
 			switch t.SecondaryContextMenu(ctx, menu, button, []u.ContextMenuAction{
-				{ID: "diff", Label: tr.SourceControlChanges()},
-				{ID: "open", Label: tr.SourceControlDiffToolbarOpenFile(), Disabled: e.Status == "deleted"},
-				{ID: "copy", Label: tr.DiffViewerCopyPath()},
-				{ID: "change", Label: label, Disabled: s.busy || e.Area == "committed"},
-				{ID: "discard", Label: tr.SourceControlDiscardChanges(), Destructive: true, Disabled: !discard || s.busy},
+				{ID: "diff", Label: tr.SourceControlOpenChanges(), Icon: "ViewIcon"},
+				{ID: "open", Label: tr.SourceControlDiffToolbarOpenFile(), Icon: "File01Icon", Disabled: e.Status == "deleted"},
+				{ID: "copy", Label: tr.DiffViewerCopyPath(), Icon: "CopyLinkIcon"},
+				{ID: "change", Label: label, Icon: icon, Disabled: s.busy || e.Area == "committed"},
+				{ID: "discard", Label: tr.SourceControlDiscardChanges(), Icon: "Undo02Icon", Destructive: true, Disabled: !discard || s.busy},
 			}) {
 			case "diff":
 				d.sourceOpenDiff(s.id, src)

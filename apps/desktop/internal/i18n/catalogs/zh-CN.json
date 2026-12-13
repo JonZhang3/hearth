@@ -2304,6 +2304,7 @@
   "sourceControl.notifications.syncFailed": "同步未完成",
   "sourceControl.notifications.syncUnchanged": "本地与远程已同步，无需更新",
   "sourceControl.notifications.updatedBranches": "更新了 {formattedCount} 个远程分支",
+  "sourceControl.openChanges": "查看更改",
   "sourceControl.openOnGitHub": "在 GitHub 上打开",
   "sourceControl.operationActive": "正在进行 {operation}",
   "sourceControl.publishBranch": "发布分支",
