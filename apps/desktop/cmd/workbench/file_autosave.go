@@ -305,6 +305,14 @@ func (d *desktop) installFileMenu() {
 		items = menu.Items()
 	}
 	for i, item := range items {
+		if item.Role == mygo.RoleViewMenu {
+			// Reload and page zoom act only on web content: in this native
+			// window they did nothing, yet took Command-R, Command-+ and
+			// Command-- from the panels that use them.
+			items[i] = &mygo.MenuItem{Role: mygo.RoleViewMenu, Submenu: []*mygo.MenuItem{{Role: mygo.RoleToggleDevTools}, mygo.Separator(), {Role: mygo.RoleToggleFullScreen}}}
+		}
+	}
+	for i, item := range items {
 		if item.Role != mygo.RoleFileMenu {
 			continue
 		}

@@ -62,6 +62,13 @@ type simulatorTabView struct {
 	screenLayout                     simulatorFrameLayout
 	// screenBounds is the screen element's box in the window, last frame.
 	screenBounds n.Rect
+	// scaleLong is the long side of the video that scale was worked out
+	// for: a stream rescaled without geometry keeps the scale it had.
+	scaleLong float64
+	// screenFocused is whether the screen had the keyboard in the last
+	// build. Fitting and zooming build the screen in different containers,
+	// a new element, so refocusScreen hands the focus to it.
+	screenFocused, refocusScreen bool
 	// recordPrompt is a recording's file sheet being shown.
 	recordPrompt bool
 	// screenshotPrompt is a screenshot's Save As sheet being shown.
@@ -763,7 +770,7 @@ func (s *simulatorTabView) disconnect() {
 	s.turns, s.extraTurns = 0, 0
 	s.geometryPending = false
 	s.duoDisplay = simulatorDuoDisplay{}
-	s.width, s.height, s.scale = 0, 0, 0
+	s.width, s.height, s.scale, s.scaleLong = 0, 0, 0, 0
 	s.touch, s.inputReady = false, false
 	s.touchGesture, s.touchPair = "", false
 }
@@ -1253,6 +1260,7 @@ func (d *desktop) updateSimulatorGeometry(state *simulatorTabView, geometry *c.S
 			screenWidth = max(geometry.Width, geometry.Height)
 		}
 		scale = state.width / screenWidth * geometry.Scale
+		state.scaleLong = max(state.width, state.height)
 		if geometry.QuarterTurns != nil {
 			pending = geometry.Transitioning || (geometry.Width > geometry.Height) != (state.width > state.height)
 			if state.bezel.duo {

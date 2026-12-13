@@ -54,12 +54,18 @@ func (d *desktop) simulatorContent(ctx *n.Context, tab *c.SimulatorTab) {
 		// A panel that moved builds again before the old one unmounts.
 		if state.builds == build {
 			state.mounted = false
+			state.screenFocused, state.refocusScreen = false, false
 			state.stopDeviceWatch()
 			if state.connection == connection {
 				d.hideSimulatorPreview(state)
 			}
 		}
 	})
+	// Clicking anywhere in the panel gives it the keyboard, so its menu keys
+	// work there and nowhere else.
+	panel.TabStop(false).FocusRing(false)
+	d.simulatorShortcuts(ctx, panel, state)
+	screenBuilt := false
 	panel.Children(func() {
 		d.simulatorMenuBar(ctx, state)
 		n.Box(ctx.Key("simulator-viewport")).Fill().Grow(1).MinWidth(0).MinHeight(0).Children(func() {
@@ -67,6 +73,7 @@ func (d *desktop) simulatorContent(ctx *n.Context, tab *c.SimulatorTab) {
 				d.simulatorEmpty(ctx, state)
 			} else {
 				d.simulatorScreen(ctx, state.recordingOwner, state)
+				screenBuilt = true
 			}
 			if state.isBooted(state.selected) {
 				n.Column(ctx.Key("simulator-toolbar")).Absolute().Top(0).Left(0).Right(0).ZIndex(1).
@@ -76,6 +83,10 @@ func (d *desktop) simulatorContent(ctx *n.Context, tab *c.SimulatorTab) {
 			}
 		})
 	})
+	if !screenBuilt {
+		// A screen gone before it took the focus back must not take it later.
+		state.screenFocused, state.refocusScreen = false, false
+	}
 }
 
 // simulatorHiddenLimit is how long a hidden tab keeps its preview open.
@@ -340,6 +351,30 @@ func (d *desktop) simulatorMenu(ctx *n.Context, menu *u.ContextMenuState, label 
 	}
 }
 
+// simulatorShortcuts runs the menus' key equivalents while the focus is in
+// the panel.
+func (d *desktop) simulatorShortcuts(ctx *n.Context, panel n.Element, state *simulatorTabView) {
+	actions := append(d.simulatorCaptureActions(state.recordingOwner, state), d.simulatorEditActions(state)...)
+	actions = append(actions, d.simulatorViewActions(state)...)
+	for _, action := range actions {
+		// Backspace is typing on the device screen, not a panel key.
+		if action.key == n.KeyUnknown || action.mods == 0 {
+			continue
+		}
+		pressed := panel.Shortcut(action.mods, action.key)
+		if action.ID == "zoom-in" && panel.Shortcut(action.mods|n.Shift, action.key) {
+			pressed = true
+		}
+		if !pressed || action.Disabled || action.run == nil {
+			continue
+		}
+		if ctx.ShortcutRepeated() && action.ID != "zoom-in" && action.ID != "zoom-out" && action.ID != "undo" && action.ID != "redo" {
+			continue
+		}
+		action.run()
+	}
+}
+
 func (d *desktop) simulatorPicker(ctx *n.Context, state *simulatorTabView) {
 	t, tr := d.theme, d.tr
 	name, version := tr.SimulatorSelectDevice(), ""
@@ -483,6 +518,9 @@ func (d *desktop) simulatorViewActions(state *simulatorTabView) []simulatorActio
 	makeAction := func(id, label, icon, hint string, key n.Key, scale float64) simulatorAction {
 		return simulatorAction{ContextMenuAction: u.ContextMenuAction{ID: id, Label: label, Icon: icon, Hint: hint, Disabled: state.bitmap == nil}, mods: n.Super, key: key, run: func() {
 			d.releaseSimulatorTouch(state)
+			if (state.zoom[state.selected] == 0) != (scale == 0) && state.screenFocused {
+				state.refocusScreen = true
+			}
 			state.zoom[state.selected] = scale
 			d.window.Invalidate()
 		}}
@@ -602,6 +640,11 @@ func (d *desktop) simulatorScreen(ctx *n.Context, owner string, state *simulator
 		screen := func(element n.Element) {
 			state.screenBounds = element.Bounds()
 			element.Focusable().Label(d.tr.SimulatorScreen())
+			if state.refocusScreen {
+				state.refocusScreen = false
+				element.Focus()
+			}
+			state.screenFocused = element.Focused()
 			pressed := ""
 			element.Children(func() {
 				pressed = d.simulatorSideButtons(ctx, state)
@@ -800,6 +843,12 @@ func (d *desktop) simulatorScreen(ctx *n.Context, owner string, state *simulator
 			// with the turn it shows rather than ahead of it.
 			frameWidth, frameHeight = float64(state.paintedSize.X), float64(state.paintedSize.Y)
 			turns, extra = state.paintedTurns, state.paintedExtra
+			// A stream rescaled to follow the zoom brings a new pixel scale
+			// before its first picture paints: the picture on screen keeps
+			// the scale it came at, or the box would jump for a frame.
+			if state.scaleLong > 0 {
+				pixelScale *= max(frameWidth, frameHeight) / state.scaleLong
+			}
 		}
 		if state.bezel.duo && state.paintedSize.X != 0 {
 			turns, extra = state.paintedTurns, state.paintedExtra
@@ -829,9 +878,12 @@ func (d *desktop) simulatorScreen(ctx *n.Context, owner string, state *simulator
 		}
 		view.centerX, view.centerY = centerX, centerY
 		n.Scroll(ctx).Fill().TrackScroll(&view.y).Children(func() {
-			n.Column(ctx).FillWidth().Padding(toolbarInset, 0, 0, 0).Children(func() {
-				n.ScrollHorizontal(ctx).FillWidth().Height(contentHeight).TrackScroll(&view.x).Children(func() {
-					n.Box(ctx).Size(max(width, size.W), contentHeight).Center().Children(func() {
+			n.Column(ctx).FillWidth().Children(func() {
+				// The toolbar's inset is inside the horizontal scroller, which
+				// clips: a device moving to a new zoom passes under the toolbar
+				// rather than being cut off at its lower edge.
+				n.ScrollHorizontal(ctx).FillWidth().Height(toolbarInset + contentHeight).TrackScroll(&view.x).Children(func() {
+					n.Box(ctx).Size(max(width, size.W), toolbarInset+contentHeight).Padding(toolbarInset, 0, 0, 0).Center().Children(func() {
 						screen(n.Box(ctx.Key(state.selected)).Size(width, height).Shrink(0))
 					})
 				})
@@ -876,13 +928,10 @@ func (d *desktop) simulatorSideButtons(ctx *n.Context, state *simulatorTabView) 
 func (d *desktop) simulatorScreenInput(state *simulatorTabView, owner string, event n.InputEvent, width, height float32) bool {
 	switch event.Kind {
 	case n.InputKeyDown:
-		actions := append(d.simulatorCaptureActions(owner, state), d.simulatorEditActions(state)...)
-		actions = append(actions, d.simulatorViewActions(state)...)
-		for _, action := range actions {
-			if !action.Disabled && action.key != n.KeyUnknown && action.key == event.Key && (action.mods == event.Mods || action.ID == "zoom-in" && event.Mods == (action.mods|n.Shift)) {
-				action.run()
-				return true
-			}
+		// The panel's shortcuts take the menu keys (simulatorShortcuts).
+		if event.Key == n.KeyBackspace && event.Mods == 0 && state.inputReady {
+			d.simulatorEdit(state, "delete")
+			return true
 		}
 		key, supported := simulatorNavigationKeys[event.Key]
 		if state.inputReady && event.Mods == 0 && supported {
