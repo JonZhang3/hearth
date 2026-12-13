@@ -300,6 +300,8 @@ func openCodexHistory(ctx context.Context, config c.ProviderInstanceConfig, env 
 	}, nil
 }
 
+const codexHistoryTurnPage = 10
+
 func readCodexHistoryTurns(ctx context.Context, client *codex.Client, id string) ([]any, map[string]any, error) {
 	var reply struct{ Thread map[string]any }
 	if err := client.Request(ctx, "thread/read", map[string]any{"threadId": id}, &reply); err != nil {
@@ -328,7 +330,10 @@ func readCodexHistoryTurns(ctx context.Context, client *codex.Client, id string)
 			Data       []any
 			NextCursor string
 		}
-		request := map[string]any{"threadId": id, "itemsView": "full", "sortDirection": "asc", "limit": 100}
+		// Full items carry every tool result, so a page of busy turns can be
+		// tens of megabytes. Keep pages small enough to stay well inside the
+		// Codex client's frame limit, which ends the connection when exceeded.
+		request := map[string]any{"threadId": id, "itemsView": "full", "sortDirection": "asc", "limit": codexHistoryTurnPage}
 		if cursor != "" {
 			request["cursor"] = cursor
 		}
