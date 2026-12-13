@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -87,11 +88,22 @@ func (s *ProviderUsage) readCodexUsage(ctx context.Context, execution *ProviderA
 	return nil
 }
 
+// codexQuotaWindows places Codex's short window in the session slot and its
+// long window in the weekly slot. Plans differ in window length: ChatGPT Free
+// reports a single 30-day primary window. A window of another length prefers
+// the session slot when shorter than a week and the weekly slot otherwise, and
+// takes the other slot when its preferred one is filled, so no reported window
+// is dropped. WindowMinutes keeps its real length for the label.
 func codexQuotaWindows(limits map[string]any) (session, weekly *c.ProviderUsageWindow) {
+	type reported struct {
+		window  map[string]any
+		minutes float64
+	}
+	var other []reported
 	for _, key := range []string{"primary", "secondary"} {
 		window := accountObject(limits[key])
 		duration, ok := usageNumber(window["windowDurationMins"])
-		if !ok {
+		if !ok || duration <= 0 {
 			continue
 		}
 		switch {
@@ -99,7 +111,26 @@ func codexQuotaWindows(limits map[string]any) (session, weekly *c.ProviderUsageW
 			session = usageWindow(window["usedPercent"], window["resetsAt"], 300)
 		case math.Abs(duration-10080) <= 1:
 			weekly = usageWindow(window["usedPercent"], window["resetsAt"], 10080)
+		default:
+			other = append(other, reported{window, duration})
 		}
+	}
+	slices.SortStableFunc(other, func(a, b reported) int { return cmp.Compare(a.minutes, b.minutes) })
+	for _, item := range other {
+		value := usageWindow(item.window["usedPercent"], item.window["resetsAt"], int(math.Round(item.minutes)))
+		preferred, fallback := &weekly, &session
+		if item.minutes < 10080 {
+			preferred, fallback = &session, &weekly
+		}
+		if *preferred == nil {
+			*preferred = value
+		} else if *fallback == nil {
+			*fallback = value
+		}
+	}
+	// The panel lists the session slot first, so keep the shorter window there.
+	if session != nil && weekly != nil && session.WindowMinutes > weekly.WindowMinutes {
+		session, weekly = weekly, session
 	}
 	return session, weekly
 }
@@ -187,7 +218,26 @@ func (s *ProviderUsage) readClaudeUsage(ctx context.Context, execution *Provider
 		return usageWindow(used, window["resets_at"], duration)
 	}
 	result.Session, result.Weekly = parseWindow("five_hour", 300), parseWindow("seven_day", 10080)
+	result.PlanType = claudePlanType(oauth)
 	return nil
+}
+
+// claudePlanType reads the subscription Claude Code stored with its sign-in.
+// Max reports its 5x or 20x tier only through rateLimitTier.
+func claudePlanType(oauth map[string]any) *string {
+	plan := accountString(oauth, "subscriptionType")
+	if plan == nil || !strings.EqualFold(*plan, "max") {
+		return plan
+	}
+	if tier := accountString(oauth, "rateLimitTier"); tier != nil {
+		for _, size := range []string{"20x", "5x"} {
+			if strings.Contains(strings.ToLower(*tier), size) {
+				value := "max" + strings.TrimSuffix(size, "x")
+				return &value
+			}
+		}
+	}
+	return plan
 }
 
 func usageNumber(value any) (float64, bool) {

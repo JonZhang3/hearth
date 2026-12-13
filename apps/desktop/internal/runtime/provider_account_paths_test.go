@@ -1309,6 +1309,27 @@ func TestAccountLoginResultPreservesCancellationAndRefreshBoundary(t *testing.T)
 	}
 }
 
+// Codex plans report different window lengths. A ChatGPT Free account has a
+// single 30-day window; dropping it would report the quota as unavailable.
+func TestCodexQuotaKeepsEveryPlanWindow(t *testing.T) {
+	t.Parallel()
+	window := func(used, minutes float64) map[string]any {
+		return map[string]any{"usedPercent": used, "windowDurationMins": minutes, "resetsAt": float64(1799726434)}
+	}
+	session, weekly := codexQuotaWindows(map[string]any{"primary": window(12, 43200), "secondary": nil})
+	if session != nil || weekly == nil || weekly.WindowMinutes != 43200 || weekly.UsedPercent != 12 || weekly.ResetsAt == nil {
+		t.Fatalf("Free plan window lost: session=%+v weekly=%+v", session, weekly)
+	}
+	session, weekly = codexQuotaWindows(map[string]any{"primary": window(30, 300), "secondary": window(60, 10080)})
+	if session == nil || session.WindowMinutes != 300 || session.UsedPercent != 30 || weekly == nil || weekly.WindowMinutes != 10080 || weekly.UsedPercent != 60 {
+		t.Fatalf("paid plan windows misplaced: session=%+v weekly=%+v", session, weekly)
+	}
+	session, weekly = codexQuotaWindows(map[string]any{"primary": window(5, 1440), "secondary": window(40, 4320)})
+	if session == nil || session.WindowMinutes != 1440 || weekly == nil || weekly.WindowMinutes != 4320 || weekly.UsedPercent != 40 {
+		t.Fatalf("second unmatched window dropped: session=%+v weekly=%+v", session, weekly)
+	}
+}
+
 // A timed-out redemption already sent to Codex may have succeeded. Retrying
 // after a Runtime restart must replay its ID, including repeated confirmation.
 func TestCodexQuotaResetReplaysUncertainRequestAfterRestart(t *testing.T) {

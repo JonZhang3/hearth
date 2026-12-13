@@ -106,6 +106,34 @@ func (d *desktop) providerUsageFor(instance string, account *string, now time.Ti
 	return c.ProviderAccountUsage{}
 }
 
+// providerPlanName gives the short subscription name shown beside a Provider's
+// quota. Product names stay untranslated; an unreported plan shows nothing.
+func providerPlanName(kind string, plan *string) string {
+	if plan == nil {
+		return ""
+	}
+	value := strings.ToLower(strings.TrimSpace(*plan))
+	names := map[string]string{
+		"free": "Free", "go": "Go", "plus": "Plus", "pro": "Pro", "team": "Team",
+		"business": "Business", "enterprise": "Enterprise", "edu": "Edu",
+	}
+	switch kind {
+	case "codex":
+		names["pro"], names["prolite"] = "Pro 20x", "Pro 5x"
+		names["self_serve_business_usage_based"] = "Business"
+		names["enterprise_cbp_usage_based"] = "Enterprise"
+	case "claude":
+		names["max"], names["max5"], names["max20"] = "Max", "Max 5x", "Max 20x"
+	}
+	if name, ok := names[value]; ok {
+		return name
+	}
+	if value == "" || value == "unknown" || strings.ContainsAny(value, "_ ") {
+		return ""
+	}
+	return strings.ToUpper(value[:1]) + value[1:]
+}
+
 // providerUsageCurrent clears windows that reset since the last reading: their
 // usage starts over, and the Runtime refreshes them shortly after the reset.
 // Until then a Claude window shows as not started, since its next window only
@@ -287,7 +315,7 @@ func (d *desktop) providerQuotaGroup(ctx *n.Context, entry c.ProviderSettingsEnt
 			assets.ProviderLogo(ctx, entry.Config.Kind, t.Tokens.Dark).Size(16, 16).MarginEnd(4).Shrink(0).AccessHidden(true)
 			n.Text(ctx, entry.Config.DisplayName).Shrink(0).SingleLine().FontWeight(500)
 			n.Row(ctx).Grow(1).MinWidth(0).Children(func() {
-				d.providerQuotaAccountPicker(ctx.Key("account"), state, row, view.resetting)
+				d.providerQuotaAccountPicker(ctx.Key("account"), state, row, providerPlanName(entry.Config.Kind, value.PlanType), view.resetting)
 			})
 			if d.providerRefreshButton(ctx, tr.ProviderUsageRefreshProvider(entry.Config.DisplayName), "icon-sm", value.Status == "fetching", view.resetting || view.refreshing || value.Status == "fetching") {
 				d.requestProviderUsage(c.ProviderUsageRefresh{ProviderInstanceID: &id, AccountID: &active}, false)
@@ -299,7 +327,9 @@ func (d *desktop) providerQuotaGroup(ctx *n.Context, entry c.ProviderSettingsEnt
 	})
 }
 
-func (d *desktop) providerQuotaAccountPicker(ctx *n.Context, state c.ProviderAccountState, row *providerAccountRow, resetting bool) {
+// providerQuotaAccountPicker shows the selected account's plan beside its name,
+// so the plan reads as that account's, not the Provider's.
+func (d *desktop) providerQuotaAccountPicker(ctx *n.Context, state c.ProviderAccountState, row *providerAccountRow, plan string, resetting bool) {
 	t, tr := d.theme, d.tr
 	const systemAccount = "system"
 	selected := systemAccount
@@ -332,7 +362,18 @@ func (d *desktop) providerQuotaAccountPicker(ctx *n.Context, state c.ProviderAcc
 			if !ok {
 				name = providerAccountName{label: label, name: label}
 			}
-			providerAccountNameText(ctx, name).TextColor(t.Tokens.Color("muted-foreground"))
+			// Name and plan share one row so the plan sits right after the name.
+			n.Row(ctx).Grow(1).MinWidth(0).Gap(6).AlignItems(n.Center).TextColor(t.Tokens.Color("muted-foreground")).Children(func() {
+				if name.name != "" {
+					n.Text(ctx, name.name).MinWidth(0).SingleLine()
+				}
+				if name.masked != "" {
+					n.Text(ctx, name.masked).MinWidth(0).SingleLine().Blur(2).AccessHidden(true)
+				}
+				if plan != "" {
+					t.Badge(ctx.Key("plan"), u.BadgeOptions{Label: plan, Variant: u.ButtonSecondary})
+				}
+			})
 		},
 		Disabled: row.busy || resetting, Controlled: true, OnValueChange: func(next []string) {
 			if len(next) == 0 || next[0] == selected {
@@ -359,8 +400,19 @@ func (d *desktop) providerQuotaDetails(ctx *n.Context, instance string, account 
 		if window == nil {
 			continue
 		}
-		name := tr.ProviderUsageSessionLimit()
-		if i == 1 {
+		var name string
+		switch minutes := window.WindowMinutes; {
+		case minutes == 300:
+			name = tr.ProviderUsageSessionLimit()
+		case minutes == 10080:
+			name = tr.ProviderUsageWeeklyLimit()
+		case minutes > 0 && minutes%1440 == 0:
+			name = tr.ProviderUsageWindowDays(minutes / 1440)
+		case minutes > 0:
+			name = tr.ProviderUsageWindowHours(int(math.Round(float64(minutes) / 60)))
+		case i == 0:
+			name = tr.ProviderUsageSessionLimit()
+		default:
 			name = tr.ProviderUsageWeeklyLimit()
 		}
 		n.Column(ctx.Key(i)).FillWidth().Gap(8).Children(func() {
