@@ -7,12 +7,10 @@ import (
 	"time"
 
 	c "github.com/JonZhang3/hearth/internal/contracts"
-	"github.com/JonZhang3/hearth/internal/core"
 )
 
 // A Worktree runs each command once at a time, with no view open: running it
-// again returns the live run instead of a second process, and every Chat may
-// show its output. Deleting the saved command leaves that run going until it
+// again returns the live run instead of a second process. Deleting the saved command leaves that run going until it
 // is stopped, and a finished run keeps its exit code.
 func TestScriptRunIsSharedPerWorktreeAndStops(t *testing.T) {
 	t.Parallel()
@@ -51,24 +49,6 @@ func TestScriptRunIsSharedPerWorktreeAndStops(t *testing.T) {
 	again, err := call("script.run.start", server)
 	if err != nil || again.StartedAt != first.StartedAt {
 		t.Fatal("running a live command started a second process", again, err)
-	}
-	output := &c.TerminalTab{ViewTabBase: c.ViewTabBase{ID: first.TabID, Kind: "terminal", Title: "server", Status: "ready", CreatedAt: "2026-01-01T00:00:00Z"}, ActivePaneID: c.ScriptRunPaneID, Layout: c.TerminalLayoutNode{Kind: "leaf", PaneID: c.ScriptRunPaneID}, Panes: []c.TerminalPaneConfig{{ID: c.ScriptRunPaneID, Target: c.TerminalExecutionTarget{Kind: "local"}, Cwd: c.TerminalCwd{Kind: "worktree"}, CreatedAt: "2026-01-01T00:00:00Z"}}}
-	for _, chat := range []string{"first-chat", "second-chat"} {
-		sessions.mu.Lock()
-		view, err := sessions.newViewLocked("commands", chat)
-		if err == nil {
-			sessions.putViewLocked(view)
-		}
-		sessions.mu.Unlock()
-		if err == nil {
-			view, err = core.InsertViewTab(view, output, "")
-		}
-		if err == nil {
-			_, err = sessions.UpdateWorktree(view)
-		}
-		if err != nil {
-			t.Fatal("a Chat could not show a command's output another Chat shows", err)
-		}
 	}
 	running := func() int {
 		terminals.mu.Lock()

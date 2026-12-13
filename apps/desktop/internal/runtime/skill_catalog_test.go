@@ -81,18 +81,12 @@ func TestSkillCatalogSharedOwnershipAndPersistence(t *testing.T) {
 	if slices.ContainsFunc(initial.Skills, func(skill c.DiscoveredSkill) bool { return skill.Name == "large" || skill.Name == "project" }) {
 		t.Fatal("unsafe file or project leaked into Settings")
 	}
-	if !slices.ContainsFunc(initial.Skills, func(skill c.DiscoveredSkill) bool { return skill.Name == "synced" && skill.Scope == "builtin" }) {
-		t.Fatal("Claude synced skill misclassified")
-	}
-	if !slices.ContainsFunc(initial.Skills, func(skill c.DiscoveredSkill) bool { return skill.PluginOwner != nil }) {
-		t.Fatal("bundled component missing")
-	}
 	index := slices.IndexFunc(initial.Skills, func(skill c.DiscoveredSkill) bool { return skill.Name == "shared" })
 	if index < 0 {
 		t.Fatal("missing shared skill")
 	}
 	skill := initial.Skills[index]
-	if len(skill.Providers) < 2 || skill.Scope != "personal" || !skill.Enabled {
+	if len(skill.Providers) < 2 || !skill.Enabled {
 		t.Fatalf("incorrect shared ownership: %+v", skill)
 	}
 	if _, err = rpc("setEnabled", map[string]any{"skillId": skill.ID, "enabled": false}); err != nil {

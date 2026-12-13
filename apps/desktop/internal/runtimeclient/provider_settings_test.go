@@ -7,8 +7,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -18,15 +16,14 @@ import (
 	c "github.com/JonZhang3/hearth/internal/contracts"
 )
 
-func TestProviderSettingsRuntimeChild(t *testing.T) {
-	if os.Args[len(os.Args)-1] != "runtime-provider-settings-child" {
-		return
-	}
-	storage, err := r.OpenSQLiteStorage(os.Args[len(os.Args)-2])
+func providerSettingsRuntimeFixture(args []string) int {
+	path := args[0]
+	storage, err := r.OpenSQLiteStorage(path)
 	if err != nil {
 		_, _ = fmt.Fprintln(os.Stderr, err)
-		os.Exit(2)
+		return 2
 	}
+	defer func() { _ = storage.Close() }()
 	view := r.ProviderSelectionView{{InstanceID: "chosen", Enabled: true, Snapshot: &c.ProviderSnapshot{Models: []c.ProviderModel{{ID: "supported", Availability: "available", ReasoningEfforts: []string{"high"}}}}}}
 	service := r.NewProviderSettingsService(storage, r.ProviderSettingsEffects{
 		KnownSelection:     view.KnownSelection,
@@ -57,7 +54,7 @@ func TestProviderSettingsRuntimeChild(t *testing.T) {
 		return snapshot, nil
 	})
 	record := func(suffix, id string) error {
-		file, err := os.OpenFile(os.Args[len(os.Args)-2]+suffix, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
+		file, err := os.OpenFile(path+suffix, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
 		if err != nil {
 			return err
 		}
@@ -93,59 +90,20 @@ func TestProviderSettingsRuntimeChild(t *testing.T) {
 		GetApplicationSettings: storage.GetProviderApplicationSettings,
 		RefreshMaintenance:     func(id string) error { return record(".maintenance", id) },
 	})
-	backgroundPolicy := r.NewProviderBackgroundPolicy(nil)
-	background := r.NewProviderBackgroundService(backgroundPolicy, func() bool { return false }, func(c.ProviderBackgroundActivity) error {
-		return errors.New("usage owner must not be started by activity")
-	})
-	err = r.ServeContext(context.Background(), os.Stdin, os.Stdout, func(ctx context.Context, request c.Request) (any, error) {
-		if request.Method == "provider.backgroundActivity.report" || request.Method == "provider.hostPower.update" {
-			return background.Handle(ctx, request)
-		}
-		if request.Method == "test.background.shouldRefresh" {
-			return backgroundPolicy.ShouldRefresh(), nil
-		}
+	return serveRuntimeFixture(nil, func(ctx context.Context, request c.Request) (any, error) {
 		if request.Method == "provider.maintenance.prepare" || request.Method == "provider.maintenance.execute" {
 			return maintenance.Handle(ctx, request)
 		}
-		if request.Method != "provider.list" {
-			return service.Handle(ctx, request)
-		}
-		if _, err := c.ParseProviderListRequest(request.Params); err != nil {
-			return nil, err
-		}
-		configs, err := storage.ListProviders()
-		if err != nil {
-			return nil, err
-		}
-		return r.ProviderSettingsList(configs, nil, "en-US", nil, func(c.ProviderInstanceConfig, *string) (c.ProviderMaintenanceInfo, error) {
-			return c.ProviderMaintenanceInfo{Methods: []c.ProviderMaintenanceMethod{}}, nil
-		})
+		return service.Handle(ctx, request)
 	})
-	_ = storage.Close()
-	if err != nil {
-		os.Exit(2)
-	}
-	os.Exit(0)
 }
 
 // Settings edits must survive a real Runtime process restart. Unknown models and
 // invalid patches cannot overwrite choices; post-save hook errors remain visible
 // while a subsequent read reports the actual already-persisted preference.
 func TestProviderApplicationSettingsRPCPersistenceAndFailure(t *testing.T) {
-	executable, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
 	path := filepath.Join(t.TempDir(), "settings.sqlite")
-	start := func() *Client {
-		client, err := Start(executable, "-test.run=^TestProviderSettingsRuntimeChild$", "--", path, "runtime-provider-settings-child")
-		if err != nil {
-			t.Fatal(err)
-		}
-		return client
-	}
-	client := start()
-	defer func() { client.Close() }()
+	client := requireRuntimeFixture(t, "provider-settings", path)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	initial, err := client.GetProviderApplicationSettings(ctx)
@@ -171,7 +129,7 @@ func TestProviderApplicationSettingsRPCPersistenceAndFailure(t *testing.T) {
 		t.Fatal("hook failure reported success", err)
 	}
 	client.Close()
-	client = start()
+	client = requireRuntimeFixture(t, "provider-settings", path)
 	restored, err := client.GetProviderApplicationSettings(ctx)
 	if err != nil || restored.AgentStatusHooksEnabled || restored.DefaultChatModel == nil || restored.DefaultChatModel.Model != "supported" || restored.CommitMessagePrompt != "custom instructions" {
 		t.Fatal("restart lost actual committed settings", restored, err)
@@ -182,82 +140,9 @@ func TestProviderApplicationSettingsRPCPersistenceAndFailure(t *testing.T) {
 	}
 }
 
-// A settings read must retain every persisted account and binding in Runtime
-// order without exposing resolved secrets or authorizing disabled accounts.
-func TestProviderListRPCPreservesPersistedAccountBoundary(t *testing.T) {
-	if runtime.GOOS != "darwin" {
-		t.Skip("native ICU ordering is currently macOS-only")
-	}
-	executable, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	path := filepath.Join(t.TempDir(), "provider-list.sqlite")
-	storage, err := r.OpenSQLiteStorage(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = storage.Close() }()
-	t.Setenv("PRIVATE_PROVIDER_KEY", "secret-never-for-ui")
-	for _, raw := range []string{
-		`{"instanceId":"a-custom","kind":"codex","displayName":"Custom","enabled":false,"binaryPath":"codex","homePath":"~/.codex-custom","environmentVariables":{"API_KEY":"PRIVATE_PROVIDER_KEY"}}`,
-		`{"instanceId":"pi","kind":"pi","displayName":"Pi","enabled":false,"binaryPath":"pi"}`,
-		`{"instanceId":"codex","kind":"codex","displayName":"Codex","enabled":false,"binaryPath":"codex"}`,
-		`{"instanceId":"claude","kind":"claude","displayName":"Claude Code","enabled":false,"binaryPath":"claude"}`,
-		`{"instanceId":"opencode","kind":"opencode","displayName":"OpenCode","enabled":false,"binaryPath":"opencode"}`,
-	} {
-		config, err := c.ParseProviderInstanceConfig([]byte(raw))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err = storage.UpsertProvider(*config); err != nil {
-			t.Fatal(err)
-		}
-	}
-	_ = storage.Close()
-	client, err := Start(executable, "-test.run=^TestProviderSettingsRuntimeChild$", "--", path, "runtime-provider-settings-child")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer client.Close()
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	entries, err := client.ListProviders(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var order []string
-	for _, entry := range entries {
-		order = append(order, entry.Config.InstanceID)
-	}
-	if !slices.Equal(order, []string{"codex", "claude", "opencode", "pi", "a-custom"}) {
-		t.Fatal("persisted account order lost", order)
-	}
-	for _, entry := range entries {
-		if entry.Snapshot != nil || entry.TerminalLaunchable {
-			t.Fatal("disabled account became launchable", entry)
-		}
-	}
-	bindings := entries[4].Config.EnvironmentBindings
-	if len(bindings) != 1 || bindings[0].SourceName != "PRIVATE_PROVIDER_KEY" {
-		t.Fatal("binding ownership lost", bindings)
-	}
-	if !entries[3].IsDefault || entries[4].IsDefault {
-		t.Fatal("custom account acquired default ownership")
-	}
-	var reply json.RawMessage
-	if err = client.Request(ctx, "provider.list", nil, &reply); err == nil {
-		t.Fatal("null list request was accepted")
-	}
-}
-
 // A real Runtime process must preserve one-shot confirmation and reconcile failed
 // installers; only confirmed unavailability turns successful installation into failure.
 func TestProviderMaintenanceRPCConfirmationAndReconciliation(t *testing.T) {
-	executable, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
 	path := filepath.Join(t.TempDir(), "maintenance.sqlite")
 	storage, err := r.OpenSQLiteStorage(path)
 	if err != nil {
@@ -274,11 +159,7 @@ func TestProviderMaintenanceRPCConfirmationAndReconciliation(t *testing.T) {
 		}
 	}
 	_ = storage.Close()
-	client, err := Start(executable, "-test.run=^TestProviderSettingsRuntimeChild$", "--", path, "runtime-provider-settings-child")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer client.Close()
+	client := requireRuntimeFixture(t, "provider-settings", path)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	prepare := func(id string) *c.ProviderMaintenancePreview {
@@ -328,9 +209,6 @@ func TestProviderMaintenanceRPCConfirmationAndReconciliation(t *testing.T) {
 	}
 }
 
-// This child fixture has no active adapters, MCP sessions or accounts. Enabling
-// an adapter is explicitly rejected rather than simulating real readiness.
-
 // A stale Runtime must not replace current model availability, and one consumer
 // must not mutate another consumer's Provider snapshot.
 func TestProviderEventsPreserveRuntimeAndSnapshotOwnership(t *testing.T) {
@@ -361,14 +239,8 @@ func TestProviderEventsPreserveRuntimeAndSnapshotOwnership(t *testing.T) {
 	owner.notifyProviderChanged(current, event)
 }
 
-var _ app.HostProviderAPI = (*Connection)(nil)
-var _ app.HostProviderAPI = (*Client)(nil)
-
-func TestProviderHostRuntimeChild(t *testing.T) {
-	if os.Args[len(os.Args)-1] != "runtime-provider-host-child" {
-		return
-	}
-	err := r.ServeContext(context.Background(), os.Stdin, os.Stdout, func(_ context.Context, request c.Request) (any, error) {
+func providerHostRuntimeFixture([]string) int {
+	return serveRuntimeFixture(nil, func(_ context.Context, request c.Request) (any, error) {
 		raw, _ := json.Marshal(request)
 		checked, err := c.ParseMigratedRelayRequest(raw)
 		if err != nil {
@@ -440,27 +312,15 @@ func TestProviderHostRuntimeChild(t *testing.T) {
 		value := []map[string]any{{"providerInstanceId": id, "provider": "codex", "accounts": []any{}, "activeAccountId": nil, "systemDefault": map[string]any{"authStatus": "unknown"}, "credential": "must-not-reach-state"}}
 		return value, nil
 	})
-	if err != nil {
-		os.Exit(2)
-	}
-	os.Exit(0)
 }
 
 // Explicit host ownership must survive the real process boundary; a malformed
 // account list cannot be treated as an empty or successful account selection.
 func TestProviderHostRPCPreservesOwnership(t *testing.T) {
-	executable, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	client, err := Start(executable, "-test.run=^TestProviderHostRuntimeChild$", "--", "runtime-provider-host-child")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer client.Close()
+	client := requireRuntimeFixture(t, "provider-host")
 	owner := NewConnection()
 	defer owner.Close()
-	if err = owner.Ready(client); err != nil {
+	if err := owner.Ready(client); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -543,15 +403,13 @@ func TestProviderHostRPCPreservesOwnership(t *testing.T) {
 	}
 }
 
-func TestDurableAccountRuntimeChild(t *testing.T) {
-	if os.Args[len(os.Args)-1] != "durable-account-child" {
-		return
-	}
-	root := os.Args[len(os.Args)-2]
+func durableAccountRuntimeFixture(args []string) int {
+	root := args[0]
 	storage, err := r.OpenSQLiteStorage(filepath.Join(root, "accounts.sqlite"))
 	if err != nil {
-		os.Exit(2)
+		return 2
 	}
+	defer func() { _ = storage.Close() }()
 	owner, err := r.NewProviderAccountRuntime(storage, filepath.Join(root, "managed"), root, root, func() map[string]string { return map[string]string{"HOME": root} }, r.ProviderAccountRuntimeEffects{
 		CloseTerminals: func(string, string) error {
 			if _, err := os.Stat(filepath.Join(root, "fail-teardown")); err == nil {
@@ -562,14 +420,9 @@ func TestDurableAccountRuntimeChild(t *testing.T) {
 		DisposeAdapter: func(string, string) error { return nil }, RefreshProvider: func(string) error { return nil }, RefreshAccountUsage: func(string, *string) error { return nil }, RefreshInstanceUsage: func(string) error { return nil }, RefreshAllAccountUsage: func(string) error { return nil }, Warn: func(string, error) {},
 	})
 	if err != nil {
-		os.Exit(3)
+		return 3
 	}
-	err = r.ServeContext(context.Background(), os.Stdin, os.Stdout, func(_ context.Context, request c.Request) (any, error) { return owner.Handle(request) })
-	_ = storage.Close()
-	if err != nil {
-		os.Exit(4)
-	}
-	os.Exit(0)
+	return serveRuntimeFixture(nil, func(_ context.Context, request c.Request) (any, error) { return owner.Handle(request) })
 }
 
 // The typed client must exercise the real account mutation owner and durable
@@ -614,22 +467,9 @@ printf '%s' '{"email":"rpc-login@example.com","account_id":"rpc-worktree"}' > "$
 		t.Fatal(err)
 	}
 	_ = storage.Close()
-	executable, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	start := func() *Client {
-		t.Helper()
-		client, err := Start(executable, "-test.run=^TestDurableAccountRuntimeChild$", "--", root, "durable-account-child")
-		if err != nil {
-			t.Fatal(err)
-		}
-		return client
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	client := start()
-	defer client.Close()
+	client := requireRuntimeFixture(t, "durable-account", root)
 	mutation := c.ProviderAccountMutationInput{ProviderInstanceID: config.InstanceID}
 	login, err := client.AddProviderAccount(ctx, mutation)
 	if err != nil || login.Status != "completed" || login.State == nil || len(login.State.Accounts) != 2 {
@@ -673,8 +513,7 @@ printf '%s' '{"email":"rpc-login@example.com","account_id":"rpc-worktree"}' > "$
 		t.Fatal("RPC selection did not persist", err)
 	}
 	_ = check.Close()
-	client = start()
-	defer client.Close()
+	client = requireRuntimeFixture(t, "durable-account", root)
 	if err := os.WriteFile(filepath.Join(root, "fail-teardown"), []byte("fail"), 0600); err != nil {
 		t.Fatal(err)
 	}

@@ -3,7 +3,6 @@ package runtimeclient
 import (
 	"context"
 	"errors"
-	"os"
 	"sync"
 	"testing"
 	"time"
@@ -56,36 +55,20 @@ func (sshRPCHosts) ConnectHost(_ context.Context, id string) error {
 	}
 	return nil
 }
-func TestSSHConnectionRuntimeChild(t *testing.T) {
-	if os.Args[len(os.Args)-1] != "runtime-ssh-connections-child" {
-		return
-	}
+func sshConnectionRuntimeFixture([]string) int {
 	bus, _ := r.NewRuntimeEventBus("ssh-connections-child")
+	defer bus.Close()
 	manager := r.NewSSHConnectionManager(sshRPCTargets{}, bus, "unused", func(context.Context, r.SSHExecutionTarget, c.SSHResolvedConfig, string, func(context.Context, r.SSHQuestion) (string, error)) (r.SSHTransport, error) {
 		return &sshRPCTransport{}, nil
 	})
-	service := r.NewSSHConnectionService(manager, sshRPCHosts{})
-	err := r.ServeContextWithEvents(context.Background(), os.Stdin, os.Stdout, bus, service.Handle)
-	manager.Close()
-	bus.Close()
-	if err != nil {
-		os.Exit(2)
-	}
-	os.Exit(0)
+	defer manager.Close()
+	return serveRuntimeFixture(bus, r.NewSSHConnectionService(manager, sshRPCHosts{}).Handle)
 }
 
 // The typed process boundary must preserve one generation across repeated
 // connects, detach on request, and propagate attachment errors as RPC failures.
 func TestSSHConnectionRPCStateOwnership(t *testing.T) {
-	executable, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	client, err := Start(executable, "-test.run=^TestSSHConnectionRuntimeChild$", "--", "runtime-ssh-connections-child")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer client.Close()
+	client := requireRuntimeFixture(t, "ssh-connections")
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	initial, err := client.ListSSHConnections(ctx)

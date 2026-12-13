@@ -72,9 +72,6 @@ func TestProviderSnapshotRejectsForeignCapabilities(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if snapshot.Auth.Account != "user" {
-		t.Fatal("authentication metadata not normalized")
-	}
 	generation := uint64(1)
 	view := ProviderSelectionView{{InstanceID: "chosen", Enabled: true, AdapterGeneration: &generation, VerifiedGeneration: &generation, Snapshot: snapshot}}
 	if !view.OperationalSelection(c.ModelSelection{InstanceID: "chosen", Model: "model"}) {

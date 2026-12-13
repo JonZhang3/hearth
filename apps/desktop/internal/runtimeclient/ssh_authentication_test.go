@@ -3,16 +3,11 @@ package runtimeclient
 import (
 	"context"
 	"errors"
-	"github.com/JonZhang3/hearth/apps/desktop/internal/app"
 	hearthruntime "github.com/JonZhang3/hearth/apps/desktop/internal/runtime"
 	c "github.com/JonZhang3/hearth/internal/contracts"
-	"os"
 	"testing"
 	"time"
 )
-
-var _ app.SSHAuthenticationAPI = (*Connection)(nil)
-var _ app.SSHAuthenticationAPI = (*Client)(nil)
 
 // Replaced Runtime events must not close or replace authentication owned by the
 // new Runtime, even when an old event callback was already queued.
@@ -32,15 +27,14 @@ func TestSSHConnectionRejectsReplacedRuntimeEvents(t *testing.T) {
 	}
 }
 
-func TestSSHAuthenticationRuntimeChild(t *testing.T) {
-	if os.Args[len(os.Args)-1] != "runtime-ssh-authentication-child" {
-		return
-	}
+func sshAuthenticationRuntimeFixture([]string) int {
 	bus, _ := hearthruntime.NewRuntimeEventBus("ssh-child")
+	defer bus.Close()
 	manager := hearthruntime.NewSSHPromptManager(bus)
+	defer manager.Close()
 	scope, _ := manager.NewScope("host")
 	var answer <-chan hearthruntime.SSHAnswerResult
-	err := hearthruntime.ServeContextWithEvents(context.Background(), os.Stdin, os.Stdout, bus, func(_ context.Context, request c.Request) (any, error) {
+	return serveRuntimeFixture(bus, func(_ context.Context, request c.Request) (any, error) {
 		switch request.Method {
 		case "fixture.ask":
 			var err error
@@ -53,33 +47,19 @@ func TestSSHAuthenticationRuntimeChild(t *testing.T) {
 			return manager.Handle(request)
 		}
 	})
-	manager.Close()
-	bus.Close()
-	if err != nil {
-		os.Exit(2)
-	}
-	os.Exit(0)
 }
 
 // The native typed client must preserve generation rejection and closed-event
 // delivery across a real process boundary, without consuming the valid prompt.
 func TestSSHAuthenticationRPCPreservesPromptOwnership(t *testing.T) {
-	executable, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	client, err := Start(executable, "-test.run=^TestSSHAuthenticationRuntimeChild$", "--", "runtime-ssh-authentication-child")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer client.Close()
+	client := requireRuntimeFixture(t, "ssh-authentication")
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	events := make(chan c.SSHConnectionEvent, 4)
 	stop := client.OnSSHConnectionEvent(func(event c.SSHConnectionEvent) { events <- event })
 	defer stop()
 	var ignored any
-	if err = client.Request(ctx, "fixture.ask", struct{}{}, &ignored); err != nil {
+	if err := client.Request(ctx, "fixture.ask", struct{}{}, &ignored); err != nil {
 		t.Fatal(err)
 	}
 	var prompt *c.SSHPrompt
@@ -92,7 +72,7 @@ func TestSSHAuthenticationRPCPreservesPromptOwnership(t *testing.T) {
 	if prompt == nil {
 		t.Fatal("missing authentication prompt")
 	}
-	err = client.AnswerSSHPrompt(ctx, c.SSHPromptAnswer{ID: prompt.ID, Generation: "00000000-0000-0000-0000-000000000000", Accepted: true})
+	err := client.AnswerSSHPrompt(ctx, c.SSHPromptAnswer{ID: prompt.ID, Generation: "00000000-0000-0000-0000-000000000000", Accepted: true})
 	var runtimeError *c.RuntimeError
 	if !errors.As(err, &runtimeError) || runtimeError.Code != "SSH_PROMPT_EXPIRED" {
 		t.Fatalf("lost typed expiration: %v", err)

@@ -13,6 +13,14 @@ import (
 // Recovery can exceed an ordinary RPC deadline on larger databases.
 const runtimeReadinessTimeout = time.Minute
 
+// supervisorTiming bounds how long the supervisor waits for a child to become
+// ready and how it backs off between replacement attempts.
+type supervisorTiming struct {
+	readiness, firstRetry, maxRetry time.Duration
+}
+
+var productionSupervisorTiming = supervisorTiming{readiness: runtimeReadinessTimeout, firstRetry: time.Second, maxRetry: 30 * time.Second}
+
 // Allow shutdown and reconnect backoff in addition to the replacement's full readiness window.
 const manualRestartTimeout = 35*time.Second + runtimeReadinessTimeout
 
@@ -120,14 +128,14 @@ func (c *Client) restartRuntime(ctx context.Context, beforeStop func() error) (R
 func StartSupervisedWithMcpHost(executable string, host func(string, string) (string, error), args ...string) (*Client, error) {
 	return startSupervisedClient(func() (*Client, error) {
 		return StartWithMcpHost(executable, host, args...)
-	}, runtimeReadinessTimeout)
+	}, productionSupervisorTiming)
 }
 
 // StartSupervisedWithHosts gives the Runtime independent private host channels.
 func StartSupervisedWithHosts(executable string, vault func(string, string) (string, error), browser c.BrowserAgentHost, args ...string) (*Client, error) {
 	return startSupervisedClient(func() (*Client, error) {
 		return start(executable, vault, browser, args...)
-	}, runtimeReadinessTimeout)
+	}, productionSupervisorTiming)
 }
 
 // Give initialization its own deadline so a stalled child cannot block recovery.
@@ -166,12 +174,12 @@ func runtimeStorageStartupFailure(err error) *c.RuntimeError {
 	}
 }
 
-func startSupervisedClient(start func() (*Client, error), readinessTimeout time.Duration) (*Client, error) {
+func startSupervisedClient(start func() (*Client, error), timing supervisorTiming) (*Client, error) {
 	child, err := start()
 	if err != nil {
 		return nil, err
 	}
-	if err := waitRuntimeReady(context.Background(), child, readinessTimeout); err != nil {
+	if err := waitRuntimeReady(context.Background(), child, timing.readiness); err != nil {
 		return nil, err
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -193,7 +201,7 @@ func startSupervisedClient(start func() (*Client, error), readinessTimeout time.
 	detach, _ := bind(child)
 	go func() {
 		defer close(client.done)
-		retryDelay := time.Second
+		retryDelay := timing.firstRetry
 		reportFailure := func(err error) bool {
 			failure := runtimeStorageStartupFailure(err)
 			if failure == nil {
@@ -225,13 +233,13 @@ func startSupervisedClient(start func() (*Client, error), readinessTimeout time.
 				}
 				replacement, err := start()
 				if err == nil {
-					err = waitRuntimeReady(ctx, replacement, readinessTimeout)
+					err = waitRuntimeReady(ctx, replacement, timing.readiness)
 				}
 				if err != nil {
 					if reportFailure(err) {
 						return
 					}
-					retryDelay = min(retryDelay*2, 30*time.Second)
+					retryDelay = min(retryDelay*2, timing.maxRetry)
 					continue
 				}
 				detach, err = bind(replacement)
@@ -241,7 +249,7 @@ func startSupervisedClient(start func() (*Client, error), readinessTimeout time.
 					continue
 				}
 				child = replacement
-				retryDelay = time.Second
+				retryDelay = timing.firstRetry
 				break
 			}
 		}

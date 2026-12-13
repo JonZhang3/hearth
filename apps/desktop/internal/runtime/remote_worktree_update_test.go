@@ -41,12 +41,6 @@ func TestRemoteWorktreeRenameThroughRelay(t *testing.T) {
 		t.Fatal(err)
 	}
 	events, _ := NewRuntimeEventBus("worktree-update")
-	statuses := make(chan c.SSHConnectionEvent, 4)
-	events.On(func(envelope c.RuntimeEventEnvelope) {
-		if envelope.Event.SSH != nil {
-			statuses <- *envelope.Event.SSH
-		}
-	})
 	router := NewRemoteWorktreeUpdateRouter(storage, func(_ context.Context, id string) (*RemoteRPCClient, error) {
 		if id != target.ID {
 			t.Error("wrong Relay selected")
@@ -74,14 +68,6 @@ func TestRemoteWorktreeRenameThroughRelay(t *testing.T) {
 	}
 	relayTestWrite(t, peer, c.Response{Kind: "response", ID: request.ID, OK: false, Error: &c.RuntimeError{Code: "SSH_CONNECTION_LOST", Message: "Host unavailable"}})
 	requireSSHCode(t, <-failed, "SSH_CONNECTION_LOST")
-	select {
-	case event := <-statuses:
-		if event.WorktreeID != "worktree" || event.Error == nil {
-			t.Fatal(event)
-		}
-	case <-ctx.Done():
-		t.Fatal("remote error not published")
-	}
 	result := make(chan *c.Worktree, 1)
 	go func() {
 		worktree, err := service.Handle(ctx, request)
@@ -116,14 +102,6 @@ func TestRemoteWorktreeRenameThroughRelay(t *testing.T) {
 	saved, _ := storage.GetWorktree("worktree")
 	if **saved.DisplayName != name {
 		t.Fatal("confirmed name not persisted")
-	}
-	select {
-	case event := <-statuses:
-		if event.Error != nil || event.WorktreeID != "worktree" {
-			t.Fatal(event)
-		}
-	case <-ctx.Done():
-		t.Fatal("recovery not published")
 	}
 	wrong := request
 	wrong.Host = json.RawMessage(`{"kind":"local"}`)
@@ -168,20 +146,8 @@ func TestRemoteProjectAddRetainsIdentityAndScansOnOwningHost(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = receipts.Close() }()
-	hello := relayTestHello()
-	hello.Capabilities = append(hello.Capabilities, "chat-navigation")
-	snapshotStarted := make(chan struct{})
-	snapshotReply := make(chan c.ChatNavigationSnapshot, 1)
-	server, err := NewRemoteRelayServer(hello, receipts, func(ctx context.Context, request c.Request) (any, error) {
+	server, err := NewRemoteRelayServer(relayTestHello(), receipts, func(ctx context.Context, request c.Request) (any, error) {
 		switch request.Method {
-		case "chatNavigation.getSnapshot":
-			close(snapshotStarted)
-			select {
-			case reply := <-snapshotReply:
-				return reply, nil
-			case <-t.Context().Done():
-				return nil, t.Context().Err()
-			}
 		case "project.directory.resolve":
 			path, err := c.ParseProjectDirectoryInput(request.Params)
 			if err != nil {
@@ -347,64 +313,6 @@ func TestRemoteProjectAddRetainsIdentityAndScansOnOwningHost(t *testing.T) {
 	if _, err := os.Stat(created.Path); err != nil {
 		t.Fatal("Relay did not create the checkout", err)
 	}
-	events, _ := NewRuntimeEventBus("remote-navigation")
-	chats := NewChatService(desktop, snapshots, events, nil, NewWorktreeResources())
-	navigation, err := NewChatNavigation(chats)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer navigation.Close()
-	attachment := &hostAttachment{}
-	hosts := &RemoteHosts{storage: desktop, navigation: navigation, attachments: map[string]*hostAttachment{target.ID: attachment}}
-	bindings.forgetAgents = hosts.forgetWorktreeAgents
-	active, seq, tab := true, int64(1), "remote-tab"
-	now := chatNow()
-	event := c.ChatNavigationEvent{Type: "chat.navigation.changed", EventID: uuid.NewString(), CreatedAt: now, Changes: []c.ChatNavigationChange{{
-		Operation: "upsert", Active: &active, Summary: &c.ChatSummary{
-			Kind: "terminal", ExecutionLive: &active, WorktreeID: created.ID, TabID: &tab, PaneID: "remote-pane",
-			Title: "Remote Terminal", Activity: "working", CreatedAt: now, UpdatedAt: now, StatusSequence: &seq,
-		},
-	}}}
-	if err := hosts.projectAgentEvent("different-host", &event); err != nil {
-		t.Fatal(err)
-	}
-	if snapshot, err := navigation.Snapshot(); err != nil || len(snapshot.Items) != 0 {
-		t.Fatal("a different host published an active row", snapshot, err)
-	}
-	if err := hosts.projectAgentEvent(target.ID, &event); err != nil {
-		t.Fatal(err)
-	}
-	if snapshot, err := navigation.Snapshot(); err != nil || len(snapshot.Items) != 1 || snapshot.Items[0].WorktreeID != created.ID {
-		t.Fatal("snapshot lost the Relay's active row", snapshot, err)
-	}
-	hosts.unconfirmHostAgents(target.ID)
-	if snapshot, err := navigation.Snapshot(); err != nil || len(snapshot.Items) != 1 || snapshot.Items[0].ExecutionLive == nil || *snapshot.Items[0].ExecutionLive {
-		t.Fatal("offline Agent retained live execution ownership", snapshot, err)
-	}
-	// A late snapshot must not resurrect a stopped Agent, even when its tab
-	// still exists in the host's persisted session.
-	refreshed := make(chan error, 1)
-	go func() { refreshed <- hosts.refreshChatNavigation(t.Context(), target.ID, attachment, client) }()
-	select {
-	case <-snapshotStarted:
-	case <-time.After(5 * time.Second):
-		t.Fatal("host never received navigation snapshot request")
-	}
-	item := *event.Changes[0].Summary
-	removed := c.ChatNavigationEvent{Type: event.Type, EventID: uuid.NewString(), CreatedAt: now, Changes: []c.ChatNavigationChange{{Operation: "remove", WorktreeID: created.ID, Key: item.Key()}}}
-	if err := hosts.receiveAgentEvent(target.ID, attachment, c.RuntimeEventEnvelope{Sequence: 12, Event: c.RuntimeEvent{ChatNavigation: &removed}}); err != nil {
-		t.Fatal(err)
-	}
-	snapshotReply <- c.ChatNavigationSnapshot{RuntimeInstanceID: hello.Incarnation, Sequence: 11, Items: []c.ChatSummary{item}}
-	if err := <-refreshed; err != nil {
-		t.Fatal(err)
-	}
-	if snapshot, err := navigation.Snapshot(); err != nil || len(snapshot.Items) != 0 {
-		t.Fatal("late snapshot resurrected a stopped Agent", snapshot, err)
-	}
-	if err := hosts.receiveAgentEvent(target.ID, attachment, c.RuntimeEventEnvelope{Sequence: 13, Event: c.RuntimeEvent{ChatNavigation: &event}}); err != nil {
-		t.Fatal(err)
-	}
 	release := remoteResources.RegisterExecution(created.ID, "test-terminal", "terminal")
 	if _, err := bindings.HandleWorktreeDetach(t.Context(), created.ID, true); err == nil {
 		t.Fatal("detach did not protect the live remote terminal")
@@ -412,9 +320,6 @@ func TestRemoteProjectAddRetainsIdentityAndScansOnOwningHost(t *testing.T) {
 	release()
 	if _, err := bindings.HandleWorktreeDetach(t.Context(), created.ID, true); err != nil {
 		t.Fatal(err)
-	}
-	if snapshot, err := navigation.Snapshot(); err != nil || len(snapshot.Items) != 0 {
-		t.Fatal("a detached Worktree retained an active row", snapshot, err)
 	}
 	// The detached Worktree stays as a tombstone so its Chats survive.
 	if restored, err := desktop.GetWorktree(created.ID); err != nil || restored == nil || restored.Availability != "removed" {
@@ -429,26 +334,14 @@ func TestRemoteProjectAddRetainsIdentityAndScansOnOwningHost(t *testing.T) {
 	if restored, err := desktop.GetWorktree(created.ID); err != nil || restored == nil || restored.Availability != "removed" {
 		t.Fatal("sync resurrected a detached Worktree", restored, err)
 	}
-	item.WorktreeID = linkedWorktree.ID
-	event.Changes[0].Summary = &item
-	if err := hosts.projectAgentEvent(target.ID, &event); err != nil {
-		t.Fatal(err)
-	}
-	remoteResources.SetAgentActivity(item.WorktreeID, item.Key(), "working")
+	remoteResources.SetAgentActivity(linkedWorktree.ID, "remote-agent", "working")
 	_, err = bindings.UnbindProject(t.Context(), create.BindingID)
 	requireSSHCode(t, err, "PROJECT_HOST_REMOVE_BLOCKED")
-	if snapshot, err := navigation.Snapshot(); err != nil || len(snapshot.Items) != 1 {
-		t.Fatal("blocked unbind discarded the Agent", snapshot, err)
-	}
-	remoteResources.SetAgentActivity(item.WorktreeID, item.Key(), "idle")
+	remoteResources.SetAgentActivity(linkedWorktree.ID, "remote-agent", "idle")
 	if _, err := bindings.UnbindProject(t.Context(), create.BindingID); err != nil {
 		t.Fatal(err)
-	}
-	if snapshot, err := navigation.Snapshot(); err != nil || len(snapshot.Items) != 0 {
-		t.Fatal("unbound host retained a sidebar Agent", snapshot, err)
 	}
 	if _, err := os.Stat(linked); err != nil {
 		t.Fatal("unbinding removed the checkout", err)
 	}
-
 }

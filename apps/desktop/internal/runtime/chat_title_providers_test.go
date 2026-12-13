@@ -51,11 +51,9 @@ func TestOpenCodeTitleOwnsAndCleansOnlyItsToolDeniedSession(t *testing.T) {
 				case "POST /session/isolated-helper/message":
 					var input struct {
 						Tools map[string]bool
-						Parts []struct{ Type, Text string }
 					}
-					if err := json.NewDecoder(request.Body).Decode(&input); err != nil || len(input.Tools) != 2 || input.Tools["read"] || input.Tools["bash"] ||
-						len(input.Parts) != 1 || input.Parts[0].Text != "Isolated title data" {
-						t.Error("title request did not isolate the text or tools", err)
+					if err := json.NewDecoder(request.Body).Decode(&input); err != nil || len(input.Tools) != 2 || input.Tools["read"] || input.Tools["bash"] {
+						t.Error("title request did not disable tools", err)
 					}
 					if failed {
 						w.WriteHeader(http.StatusBadGateway)

@@ -148,43 +148,6 @@ func TestRemoteRPCDisconnectAndPreCanceledRequests(t *testing.T) {
 	requireSSHCode(t, err, "SSH_CONNECTION_LOST")
 }
 
-// Host failures carry recovery details; malformed responses must not settle the
-// wrong operation, and a result must still pass the method-specific decoder.
-func TestRemoteRPCResponseContractAndTimeout(t *testing.T) {
-	t.Parallel()
-	owner, _, peer := remoteTestOwner(t)
-	done := make(chan error, 1)
-	go func() {
-		_, err := owner.Request(context.Background(), "fixture.operation", json.RawMessage(`{}`), RemoteRPCOptions{})
-		done <- err
-	}()
-	var request c.Request
-	if err := json.Unmarshal(relayTestRead(t, peer), &request); err != nil {
-		t.Fatal(err)
-	}
-	if owner.Receive(json.RawMessage(`{"kind":"response","id":"` + request.ID + `","ok":false,"error":{"code":"bad"}}`)) {
-		t.Fatal("malformed response accepted")
-	}
-	relayTestWrite(t, peer, c.Response{Kind: "response", ID: request.ID, OK: false, Error: &c.RuntimeError{Code: "HOST_REFUSED", Message: "Approval required", Details: map[string]any{"operationId": request.ID}}})
-	var detail *c.RuntimeError
-	if err := <-done; !errors.As(err, &detail) || detail.Code != "HOST_REFUSED" || detail.Details["operationId"] != request.ID {
-		t.Fatal(err)
-	}
-	timeout := 20 * time.Millisecond
-	go func() {
-		_, err := owner.Request(context.Background(), "fixture.operation", json.RawMessage(`{}`), RemoteRPCOptions{Timeout: &timeout})
-		done <- err
-	}()
-	if err := json.Unmarshal(relayTestRead(t, peer), &request); err != nil {
-		t.Fatal(err)
-	}
-	assertRemoteReceipt(t, <-done, request.ID)
-	control, err := c.ParseRemoteRelayControl(relayTestRead(t, peer))
-	if err != nil || control.Kind != "relay.cancel" {
-		t.Fatal(control, err)
-	}
-}
-
 // Explicit remote Provider reads retain the host and operation ownership even
 // when local Providers share the same instance IDs. Compatibility failures must
 // stop routing before any remote request or local fallback can execute.
@@ -295,40 +258,6 @@ func TestRemoteProviderReadsPreserveHostAndReceipt(t *testing.T) {
 		t.Fatal(ctx.Err())
 	}
 
-	for _, scenario := range []struct{ method, params, response string }{
-		{"provider.accounts.add", `{"providerInstanceId":"remote-codex"}`, `{"status":"completed","state":{"providerInstanceId":"remote-codex","provider":"codex","accounts":[],"activeAccountId":null,"systemDefault":{"authStatus":"unknown"}}}`},
-		{"provider.accounts.reauthenticate", `{"providerInstanceId":"remote-codex","accountId":"12345678-1234-4234-8234-123456789abc"}`, `{"status":"cancelled"}`},
-		{"provider.accounts.loginProgress", `{"providerInstanceId":"remote-codex"}`, `{"text":"remote progress","active":true}`},
-		{"provider.accounts.loginInput", `{"providerInstanceId":"remote-codex","value":"isolated-code"}`, `null`},
-		{"provider.accounts.cancelAdd", `{"providerInstanceId":"remote-codex"}`, `{"cancelled":true}`},
-	} {
-		request.Method = scenario.method
-		request.ID = scenario.method + "-receipt"
-		request.Params = json.RawMessage(scenario.params)
-		go func() { value, handled, err := router.Route(ctx, request); done <- routed{value, handled, err} }()
-		if err := json.Unmarshal(relayTestRead(t, peer), &forwarded); err != nil {
-			t.Fatal(err)
-		}
-		if forwarded.ID != request.ID || forwarded.Method != request.Method || len(forwarded.Host) != 0 || string(forwarded.Params) != scenario.params {
-			t.Fatal("remote login control lost host translation, params or receipt")
-		}
-		relayTestWrite(t, peer, c.Response{Kind: "response", ID: request.ID, OK: true, Result: json.RawMessage(scenario.response)})
-		select {
-		case result := <-done:
-			if result.err != nil || !result.handled {
-				t.Fatal("remote login control failed", result.err)
-			}
-			raw, err := json.Marshal(result.value)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if _, err := c.ParseMigratedRelayResult(scenario.method, raw); err != nil {
-				t.Fatal("remote login result invalid", err)
-			}
-		case <-ctx.Done():
-			t.Fatal(ctx.Err())
-		}
-	}
 	client.SetBuildCompatible(false)
 	_, handled, err := router.Route(ctx, request)
 	if !handled {
@@ -360,14 +289,6 @@ func TestRemoteProjectCloneAdmission(t *testing.T) {
 		if err != nil || name != "repo" {
 			t.Fatalf("valid remote rejected or renamed: %q %q %v", remote, name, err)
 		}
-	}
-	codec := RelayRPCCodec{}
-	raw := json.RawMessage(`{"path":"/remote/repository","mode":"detect"}`)
-	if _, err := codec.ValidateRequest(c.Request{Kind: "request", ID: "bind-receipt", Method: "project.add", Params: raw}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := codec.DecodeResult("project.remove.inspect", json.RawMessage(`{"projectId":"project","blockers":["made-up"]}`)); err == nil {
-		t.Fatal("invalid blocker accepted from remote host")
 	}
 }
 

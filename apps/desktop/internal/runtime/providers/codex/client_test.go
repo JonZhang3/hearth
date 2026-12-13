@@ -25,18 +25,6 @@ func runFixture() {
 		}
 	}
 	var accountResponse = json.RawMessage(`{}`)
-	var discoveryMode string
-	var pendingModel, pendingAccount *Message
-	completePair := func() {
-		if pendingModel == nil || pendingAccount == nil {
-			return
-		}
-		send(Message{ID: pendingModel.ID, Result: json.RawMessage(`{"data":[{"id":"paired-model"}]}`)})
-		send(Message{ID: pendingAccount.ID, Result: accountResponse})
-		pendingModel = nil
-		pendingAccount = nil
-	}
-
 	var delayed *Message
 	var delayedTurn *Message
 	for scanner.Scan() {
@@ -48,35 +36,8 @@ func runFixture() {
 		case "fixture/account":
 			accountResponse = append(json.RawMessage{}, message.Params...)
 			send(Message{ID: message.ID, Result: json.RawMessage(`{}`)})
-		case "fixture/discovery":
-			if err := json.Unmarshal(message.Params, &discoveryMode); err != nil {
-				os.Exit(2)
-			}
-			pendingModel = nil
-			pendingAccount = nil
-			send(Message{ID: message.ID, Result: json.RawMessage(`{}`)})
-		case "model/list":
-			switch discoveryMode {
-			case "paired":
-				copy := message
-				pendingModel = &copy
-				completePair()
-			case "slow-model", "hang":
-			case "failed-model":
-				send(Message{ID: message.ID, Error: &RPCError{Code: -32000, Message: "catalog unavailable"}})
-			default:
-				send(Message{ID: message.ID, Result: json.RawMessage(`{"data":[{"id":"live-model"}]}`)})
-			}
 		case "account/read":
-			switch discoveryMode {
-			case "paired":
-				copy := message
-				pendingAccount = &copy
-				completePair()
-			case "slow-account", "hang":
-			default:
-				send(Message{ID: message.ID, Result: accountResponse})
-			}
+			send(Message{ID: message.ID, Result: accountResponse})
 
 		case "thread/start", "thread/resume", "turn/start", "turn/interrupt":
 			send(Message{Method: "fixture/request", Params: message.Params})

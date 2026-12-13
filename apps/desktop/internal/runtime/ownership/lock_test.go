@@ -27,6 +27,18 @@ func TestOwnershipChild(t *testing.T) {
 	_, _ = io.Copy(io.Discard, os.Stdin)
 }
 
+// requireInUse fails unless another owner holds path.
+func requireInUse(t *testing.T, path, failure string) {
+	t.Helper()
+	lock, err := Acquire(path)
+	if lock != nil {
+		_ = lock.Close()
+	}
+	if !errors.Is(err, ErrInUse) {
+		t.Fatal(failure, err)
+	}
+}
+
 // Multiple runtimes must never own the same history, including through a path
 // alias. Releasing ownership must not replace the lock inode another process sees.
 func TestExclusiveOwnershipAndReopen(t *testing.T) {
@@ -37,13 +49,7 @@ func TestExclusiveOwnershipAndReopen(t *testing.T) {
 	}
 	defer func() { _ = first.Close() }()
 	for _, candidate := range []string{path, filepath.Join(path, ".")} {
-		second, err := Acquire(candidate)
-		if second != nil {
-			_ = second.Close()
-		}
-		if !errors.Is(err, ErrInUse) {
-			t.Fatalf("duplicate Runtime accepted: %v", err)
-		}
+		requireInUse(t, candidate, "duplicate Runtime accepted")
 	}
 	if err := first.Close(); err != nil {
 		t.Fatal(err)
@@ -56,13 +62,7 @@ func TestExclusiveOwnershipAndReopen(t *testing.T) {
 	if err := first.Close(); err != nil {
 		t.Fatal(err)
 	}
-	third, err := Acquire(path)
-	if third != nil {
-		_ = third.Close()
-	}
-	if !errors.Is(err, ErrInUse) {
-		t.Fatal("old owner's repeated Close released new owner", err)
-	}
+	requireInUse(t, path, "old owner's repeated Close released new owner")
 }
 
 // A crash must release kernel ownership without deleting a stale file or relying
@@ -95,13 +95,7 @@ func TestProcessDeathReleasesOwnership(t *testing.T) {
 	if err != nil || line != "owned\n" {
 		t.Fatalf("child owner missing: %q %v", line, err)
 	}
-	duplicate, err := Acquire(path)
-	if duplicate != nil {
-		_ = duplicate.Close()
-	}
-	if !errors.Is(err, ErrInUse) {
-		t.Fatal("concurrent processes acquired same root", err)
-	}
+	requireInUse(t, path, "concurrent processes acquired same root")
 	if err := command.Process.Kill(); err != nil {
 		t.Fatal(err)
 	}

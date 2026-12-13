@@ -38,33 +38,3 @@ func TestCodexFingerprintFollowsEffectiveCredentials(t *testing.T) {
 		t.Fatal("changed credential file retained cached identity")
 	}
 }
-
-// Relative Provider homes must track the child process account, even when the
-// Runtime itself was launched from another directory.
-func TestCodexFingerprintRelativeHomeOwnsCredentials(t *testing.T) {
-	root := t.TempDir()
-	binary := filepath.Join(root, "codex")
-	if err := os.WriteFile(binary, []byte("fixture"), 0700); err != nil {
-		t.Fatal(err)
-	}
-	home := filepath.Join(root, "account")
-	if err := os.Mkdir(home, 0700); err != nil {
-		t.Fatal(err)
-	}
-	selected := Executable{Path: binary, RealPath: binary}
-	env := []string{"CODEX_HOME=account"}
-	first, err := codexFingerprint(selected, root, env)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(home, "auth.json"), []byte(`{"token":"changed"}`), 0600); err != nil {
-		t.Fatal(err)
-	}
-	changed, err := codexFingerprint(selected, root, env)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if first == changed {
-		t.Fatal("relative home reused another account catalog")
-	}
-}

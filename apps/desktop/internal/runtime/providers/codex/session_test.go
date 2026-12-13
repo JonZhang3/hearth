@@ -35,13 +35,38 @@ func sessionEvent(t *testing.T, s *Session, method string) Message {
 func turnOptions() TurnOptions {
 	return TurnOptions{RuntimeMode: "codex-default", Input: []TurnInput{{Type: "text", Text: "owned work"}}}
 }
+func sessionContext(t *testing.T) context.Context {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	t.Cleanup(cancel)
+	return ctx
+}
+
+// startedSession returns a root session whose "owned-turn" is acknowledged.
+func startedSession(t *testing.T) (*Client, *Session, context.Context) {
+	t.Helper()
+	client, session := sessionFixture(t, "root")
+	ctx := sessionContext(t)
+	if _, err := session.Start(ctx, turnOptions()); err != nil {
+		t.Fatal(err)
+	}
+	return client, session, ctx
+}
+
+// serverRequest has the Provider send message and waits until the session sees it.
+func serverRequest(t *testing.T, ctx context.Context, client *Client, s *Session, message Message) {
+	t.Helper()
+	if err := client.Request(ctx, "fixture/approval", message, nil); err != nil {
+		t.Fatal(err)
+	}
+	sessionEvent(t, s, message.Method)
+}
 
 // A completion arriving before the start acknowledgement must not allow another
 // turn until that acknowledgement establishes which operation completed.
 func TestSessionCorrelatesEarlyCompletion(t *testing.T) {
 	client, session := sessionFixture(t, "early-complete")
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
+	ctx := sessionContext(t)
 	started := make(chan error, 1)
 	go func() { _, err := session.Start(ctx, turnOptions()); started <- err }()
 	sessionEvent(t, session, "turn/completed")
@@ -69,8 +94,7 @@ func TestSessionCorrelatesEarlyCompletion(t *testing.T) {
 // execution. An interrupt acknowledgement alone also does not prove completion.
 func TestSessionCompletionAndStopOwnership(t *testing.T) {
 	client, session := sessionFixture(t, "root")
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
+	ctx := sessionContext(t)
 	result, err := session.Start(ctx, turnOptions())
 	if err != nil {
 		t.Fatal(err)
@@ -112,8 +136,7 @@ func TestSessionCompletionAndStopOwnership(t *testing.T) {
 // refuse to reuse that session for a later Chat action.
 func TestSessionStopsBeforeAcknowledgement(t *testing.T) {
 	_, session := sessionFixture(t, "unacknowledged")
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
+	ctx := sessionContext(t)
 	result := make(chan error, 1)
 	go func() { _, err := session.Start(ctx, turnOptions()); result <- err }()
 	sessionEvent(t, session, "fixture/request")
@@ -143,16 +166,19 @@ func (c *acknowledgedTransport) StartTurn(ctx context.Context, options TurnOptio
 	}
 	return result, err
 }
-
-// If acknowledgement wins the cancellation race, Stop must interrupt its exact
-// turn instead of assuming context cancellation already terminated execution.
-func TestSessionStopAfterRPCBeforeStatePublication(t *testing.T) {
+func acknowledgedSession(t *testing.T) (*Client, *acknowledgedTransport, *Session) {
 	client := fixture(t)
 	transport := &acknowledgedTransport{Client: client, acknowledged: make(chan struct{})}
 	session := newSession(transport, "root")
 	t.Cleanup(session.Close)
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
+	return client, transport, session
+}
+
+// If acknowledgement wins the cancellation race, Stop must interrupt its exact
+// turn instead of assuming context cancellation already terminated execution.
+func TestSessionStopAfterRPCBeforeStatePublication(t *testing.T) {
+	_, transport, session := acknowledgedSession(t)
+	ctx := sessionContext(t)
 	started := make(chan error, 1)
 	go func() { _, err := session.Start(ctx, turnOptions()); started <- err }()
 	select {
@@ -181,19 +207,11 @@ func TestSessionStopAfterRPCBeforeStatePublication(t *testing.T) {
 // identity. Stale/child requests, unavailable choices and conflicting retries
 // cannot authorize execution; once Stop is requested, approvals stay retired.
 func TestSessionApprovalDecisionOwnership(t *testing.T) {
-	client, session := sessionFixture(t, "root")
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	if _, err := session.Start(ctx, turnOptions()); err != nil {
-		t.Fatal(err)
-	}
+	client, session, ctx := startedSession(t)
 	inject := func(id, thread, turn string, choices any) {
 		t.Helper()
 		params, _ := json.Marshal(map[string]any{"threadId": thread, "turnId": turn, "itemId": "tool", "command": "printf test", "availableDecisions": choices, "additionalPermissions": map[string]any{"network": true}})
-		if err := client.Request(ctx, "fixture/approval", Message{ID: json.RawMessage(id), Method: "item/commandExecution/requestApproval", Params: params}, nil); err != nil {
-			t.Fatal(err)
-		}
-		sessionEvent(t, session, "item/commandExecution/requestApproval")
+		serverRequest(t, ctx, client, session, Message{ID: json.RawMessage(id), Method: "item/commandExecution/requestApproval", Params: params})
 	}
 	inject(`"child"`, "child", "owned-turn", nil)
 	inject(`"old"`, "root", "old-turn", nil)
@@ -246,17 +264,9 @@ func TestSessionApprovalDecisionOwnership(t *testing.T) {
 // A write whose delivery cannot be established must never be replayed as a fresh
 // grant, even when the transport itself could retry the same server request.
 func TestSessionApprovalUncertainDeliveryCannotResend(t *testing.T) {
-	client, session := sessionFixture(t, "root")
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	if _, err := session.Start(ctx, turnOptions()); err != nil {
-		t.Fatal(err)
-	}
+	client, session, ctx := startedSession(t)
 	request := Message{ID: json.RawMessage(`"uncertain"`), Method: "item/fileChange/requestApproval", Params: json.RawMessage(`{"threadId":"root","turnId":"owned-turn","itemId":"patch","grantRoot":"/review-this-scope"}`)}
-	if err := client.Request(ctx, "fixture/approval", request, nil); err != nil {
-		t.Fatal(err)
-	}
-	sessionEvent(t, session, "item/fileChange/requestApproval")
+	serverRequest(t, ctx, client, session, request)
 	canceled, stop := context.WithCancel(ctx)
 	stop()
 	first, err := session.DecideApproval(canceled, `"uncertain"`, "owned-turn", "accept")
@@ -275,12 +285,8 @@ func TestSessionApprovalUncertainDeliveryCannotResend(t *testing.T) {
 // A request arriving before turn/start acknowledgement cannot be authorized by
 // guessing its turn identity, even when the Provider has already created it.
 func TestInteractiveRequestsWaitForTurnAcknowledgement(t *testing.T) {
-	client := fixture(t)
-	transport := &acknowledgedTransport{Client: client, acknowledged: make(chan struct{})}
-	session := newSession(transport, "root")
-	t.Cleanup(session.Close)
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
+	client, transport, session := acknowledgedSession(t)
+	ctx := sessionContext(t)
 	startCtx, release := context.WithCancel(ctx)
 	defer release()
 	started := make(chan error, 1)
@@ -291,10 +297,7 @@ func TestInteractiveRequestsWaitForTurnAcknowledgement(t *testing.T) {
 		t.Fatal(ctx.Err())
 	}
 	request := Message{ID: json.RawMessage(`"early"`), Method: "item/commandExecution/requestApproval", Params: json.RawMessage(`{"threadId":"root","turnId":"owned-turn","itemId":"command","command":"printf test"}`)}
-	if err := client.Request(ctx, "fixture/approval", request, nil); err != nil {
-		t.Fatal(err)
-	}
-	sessionEvent(t, session, "item/commandExecution/requestApproval")
+	serverRequest(t, ctx, client, session, request)
 	if len(session.PendingApprovals()) != 0 {
 		t.Fatal("unacknowledged turn exposed approval")
 	}
@@ -302,10 +305,7 @@ func TestInteractiveRequestsWaitForTurnAcknowledgement(t *testing.T) {
 		t.Fatal("guessed turn authorized execution")
 	}
 	question := Message{ID: json.RawMessage(`"early-question"`), Method: "item/tool/requestUserInput", Params: json.RawMessage(`{"threadId":"root","turnId":"owned-turn","itemId":"question","isBlocking":true,"questions":[{"id":"q","header":"H","question":"Choose"}]}`)}
-	if err := client.Request(ctx, "fixture/approval", question, nil); err != nil {
-		t.Fatal(err)
-	}
-	sessionEvent(t, session, "item/tool/requestUserInput")
+	serverRequest(t, ctx, client, session, question)
 	if len(session.PendingUserInputs()) != 0 {
 		t.Fatal("unacknowledged turn exposed question")
 	}
@@ -327,26 +327,18 @@ func TestInteractiveRequestsWaitForTurnAcknowledgement(t *testing.T) {
 // A question answer must reach only its acknowledged root turn, retain the exact
 // user text, and never be changed or sent twice after a lost acknowledgement.
 func TestSessionUserInputOwnershipAndImmutableAnswers(t *testing.T) {
-	client, session := sessionFixture(t, "root")
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	if _, err := session.Start(ctx, turnOptions()); err != nil {
-		t.Fatal(err)
-	}
+	client, session, ctx := startedSession(t)
 	inject := func(id, thread, turn string) {
 		t.Helper()
 		params, _ := json.Marshal(map[string]any{"threadId": thread, "turnId": turn, "itemId": "questions", "isBlocking": false, "questions": []any{map[string]any{"id": "choice", "header": "Pick", "question": "Which option?", "isOther": true, "options": []any{map[string]string{"label": "A", "description": "first"}}}, map[string]any{"id": "secret", "header": "Secret", "question": "Enter secret", "isSecret": true}}})
-		if err := client.Request(ctx, "fixture/approval", Message{ID: json.RawMessage(id), Method: "item/tool/requestUserInput", Params: params}, nil); err != nil {
-			t.Fatal(err)
-		}
-		sessionEvent(t, session, "item/tool/requestUserInput")
+		serverRequest(t, ctx, client, session, Message{ID: json.RawMessage(id), Method: "item/tool/requestUserInput", Params: params})
 	}
 	inject(`"child-question"`, "child", "owned-turn")
 	inject(`"stale-question"`, "root", "other-turn")
 	inject(`42`, "root", "owned-turn")
 	pending := session.PendingUserInputs()
-	if len(pending) != 1 || pending[0].ID != "42" || pending[0].IsBlocking || !pending[0].Questions[1].IsSecret {
-		t.Fatal("question ownership or rendering hints lost")
+	if len(pending) != 1 || pending[0].ID != "42" || !pending[0].Questions[1].IsSecret {
+		t.Fatal("question ownership or secret marking lost")
 	}
 	pending[0].Questions[0].Options[0].Label = "mutated"
 	pending[0].Details[0] = '!'
@@ -396,33 +388,21 @@ func TestSessionUserInputOwnershipAndImmutableAnswers(t *testing.T) {
 // Provider-side resolution and uncertain delivery both retire a question. Neither
 // permits new answers, and resolving a foreign thread cannot retire root requests.
 func TestSessionResolvedRequestsAndUncertainAnswers(t *testing.T) {
-	client, session := sessionFixture(t, "root")
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	if _, err := session.Start(ctx, turnOptions()); err != nil {
-		t.Fatal(err)
-	}
-	inject := func(message Message) {
-		t.Helper()
-		if err := client.Request(ctx, "fixture/approval", message, nil); err != nil {
-			t.Fatal(err)
-		}
-		sessionEvent(t, session, message.Method)
-	}
+	client, session, ctx := startedSession(t)
 	params := json.RawMessage(`{"threadId":"root","turnId":"owned-turn","itemId":"questions","isBlocking":true,"questions":[{"id":"q","header":"H","question":"Choose"}]}`)
-	inject(Message{ID: json.RawMessage(`"question"`), Method: "item/tool/requestUserInput", Params: params})
-	inject(Message{Method: "serverRequest/resolved", Params: json.RawMessage(`{"threadId":"child","requestId":"question"}`)})
+	serverRequest(t, ctx, client, session, Message{ID: json.RawMessage(`"question"`), Method: "item/tool/requestUserInput", Params: params})
+	serverRequest(t, ctx, client, session, Message{Method: "serverRequest/resolved", Params: json.RawMessage(`{"threadId":"child","requestId":"question"}`)})
 	if len(session.PendingUserInputs()) != 1 {
 		t.Fatal("child resolved root question")
 	}
-	inject(Message{Method: "serverRequest/resolved", Params: json.RawMessage(`{"threadId":"root","requestId":"question"}`)})
+	serverRequest(t, ctx, client, session, Message{Method: "serverRequest/resolved", Params: json.RawMessage(`{"threadId":"root","requestId":"question"}`)})
 	if len(session.PendingUserInputs()) != 0 {
 		t.Fatal("resolved question remained pending")
 	}
 	if _, err := session.AnswerUserInput(ctx, `"question"`, "owned-turn", UserInputResponse{}); err == nil {
 		t.Fatal("provider-resolved question accepted answer")
 	}
-	inject(Message{ID: json.RawMessage(`"uncertain-input"`), Method: "item/tool/requestUserInput", Params: params})
+	serverRequest(t, ctx, client, session, Message{ID: json.RawMessage(`"uncertain-input"`), Method: "item/tool/requestUserInput", Params: params})
 	canceled, stop := context.WithCancel(ctx)
 	stop()
 	first, err := session.AnswerUserInput(canceled, `"uncertain-input"`, "owned-turn", UserInputResponse{Answers: map[string]UserInputAnswer{"q": {Answers: []string{"A"}}}})
@@ -433,8 +413,8 @@ func TestSessionResolvedRequestsAndUncertainAnswers(t *testing.T) {
 	if err != nil || replay.Status != "unknown" || len(session.PendingUserInputs()) != 0 {
 		t.Fatal("uncertain answer retried as fresh input")
 	}
-	inject(Message{ID: json.RawMessage(`"approval-resolved"`), Method: "item/fileChange/requestApproval", Params: json.RawMessage(`{"threadId":"root","turnId":"owned-turn","itemId":"patch"}`)})
-	inject(Message{Method: "serverRequest/resolved", Params: json.RawMessage(`{"threadId":"root","requestId":"approval-resolved"}`)})
+	serverRequest(t, ctx, client, session, Message{ID: json.RawMessage(`"approval-resolved"`), Method: "item/fileChange/requestApproval", Params: json.RawMessage(`{"threadId":"root","turnId":"owned-turn","itemId":"patch"}`)})
+	serverRequest(t, ctx, client, session, Message{Method: "serverRequest/resolved", Params: json.RawMessage(`{"threadId":"root","requestId":"approval-resolved"}`)})
 	if len(session.PendingApprovals()) != 0 {
 		t.Fatal("resolved approval remained actionable")
 	}
@@ -446,18 +426,10 @@ func TestSessionResolvedRequestsAndUncertainAnswers(t *testing.T) {
 // A scoped approval must deliver exactly the policy proposal the Provider offered;
 // replacing it with a blanket accept would authorize a different action.
 func TestSessionScopedApprovalRetainsExactProposal(t *testing.T) {
-	client, session := sessionFixture(t, "root")
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	if _, err := session.Start(ctx, turnOptions()); err != nil {
-		t.Fatal(err)
-	}
+	client, session, ctx := startedSession(t)
 	proposal := json.RawMessage(`{"acceptWithExecpolicyAmendment":{"execpolicy_amendment":["git","fetch","origin"]}}`)
 	params, _ := json.Marshal(map[string]any{"threadId": "root", "turnId": "owned-turn", "itemId": "tool", "availableDecisions": []any{proposal, "decline"}})
-	if err := client.Request(ctx, "fixture/approval", Message{ID: json.RawMessage(`"scoped"`), Method: "item/commandExecution/requestApproval", Params: params}, nil); err != nil {
-		t.Fatal(err)
-	}
-	sessionEvent(t, session, "item/commandExecution/requestApproval")
+	serverRequest(t, ctx, client, session, Message{ID: json.RawMessage(`"scoped"`), Method: "item/commandExecution/requestApproval", Params: params})
 	if _, err := session.DecideApproval(ctx, `"scoped"`, "owned-turn", "acceptForSession"); err == nil {
 		t.Fatal("unoffered session grant accepted")
 	}
@@ -482,18 +454,10 @@ func TestSessionScopedApprovalRetainsExactProposal(t *testing.T) {
 // An MCP server asking for consent must receive an MCP action, and Hearth must
 // never accept a form it did not fill in on the user's behalf.
 func TestSessionMcpConsentAnswersOnlyWhatWasAsked(t *testing.T) {
-	client, session := sessionFixture(t, "root")
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	if _, err := session.Start(ctx, turnOptions()); err != nil {
-		t.Fatal(err)
-	}
+	client, session, ctx := startedSession(t)
 	ask := func(id, schema string) {
 		params := json.RawMessage(`{"threadId":"root","turnId":null,"serverName":"docs","mode":"form","message":"Allow?","requestedSchema":` + schema + `}`)
-		if err := client.Request(ctx, "fixture/approval", Message{ID: json.RawMessage(id), Method: "mcpServer/elicitation/request", Params: params}, nil); err != nil {
-			t.Fatal(err)
-		}
-		sessionEvent(t, session, "mcpServer/elicitation/request")
+		serverRequest(t, ctx, client, session, Message{ID: json.RawMessage(id), Method: "mcpServer/elicitation/request", Params: params})
 	}
 	ask(`"form"`, `{"type":"object","properties":{"token":{"type":"string"}}}`)
 	if _, err := session.DecideApproval(ctx, `"form"`, "", "accept"); err == nil {
@@ -522,22 +486,15 @@ func TestSessionAnswersItsSubAgentsApprovals(t *testing.T) {
 	client := fixture(t)
 	session := startSession(client, "root", true)
 	t.Cleanup(session.Close)
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
+	ctx := sessionContext(t)
 	if _, err := session.Start(ctx, turnOptions()); err != nil {
 		t.Fatal(err)
 	}
 	// A sub-agent's malformed request must not end the Chat's Turn.
 	broken, _ := json.Marshal(map[string]any{"threadId": "child", "itemId": "command"})
-	if err := client.Request(ctx, "fixture/approval", Message{ID: json.RawMessage(`"broken"`), Method: "item/commandExecution/requestApproval", Params: broken}, nil); err != nil {
-		t.Fatal(err)
-	}
-	sessionEvent(t, session, "item/commandExecution/requestApproval")
+	serverRequest(t, ctx, client, session, Message{ID: json.RawMessage(`"broken"`), Method: "item/commandExecution/requestApproval", Params: broken})
 	params, _ := json.Marshal(map[string]any{"threadId": "child", "turnId": "child-turn", "itemId": "command"})
-	if err := client.Request(ctx, "fixture/approval", Message{ID: json.RawMessage(`"child"`), Method: "item/commandExecution/requestApproval", Params: params}, nil); err != nil {
-		t.Fatal(err)
-	}
-	sessionEvent(t, session, "item/commandExecution/requestApproval")
+	serverRequest(t, ctx, client, session, Message{ID: json.RawMessage(`"child"`), Method: "item/commandExecution/requestApproval", Params: params})
 	if _, err := session.DecideApproval(ctx, `"child"`, "child-turn", "accept"); err != nil {
 		t.Fatalf("the sub-agent's approval could not be answered: %v", err)
 	}
@@ -550,19 +507,11 @@ func TestSessionAnswersItsSubAgentsApprovals(t *testing.T) {
 
 // The approval response grants only the requested profile for the selected lifetime.
 func TestPermissionRequestCannotBroadenOrReplayGrant(t *testing.T) {
-	client, session := sessionFixture(t, "root")
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	if _, err := session.Start(ctx, turnOptions()); err != nil {
-		t.Fatal(err)
-	}
+	client, session, ctx := startedSession(t)
 	for _, decision := range []string{"accept", "acceptForSession", "decline"} {
 		id := json.RawMessage(`"` + decision + `"`)
 		params := json.RawMessage(`{"threadId":"root","turnId":"owned-turn","itemId":"permission","permissions":{"network":null,"fileSystem":{"read":["/allowed"],"write":null}}}`)
-		if err := client.Request(ctx, "fixture/approval", Message{ID: id, Method: "item/permissions/requestApproval", Params: params}, nil); err != nil {
-			t.Fatal(err)
-		}
-		sessionEvent(t, session, "item/permissions/requestApproval")
+		serverRequest(t, ctx, client, session, Message{ID: id, Method: "item/permissions/requestApproval", Params: params})
 		if _, err := session.DecideApproval(ctx, string(id), "other-turn", decision); err == nil {
 			t.Fatal("foreign turn granted permission")
 		}

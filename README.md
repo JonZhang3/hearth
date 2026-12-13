@@ -15,7 +15,8 @@ requires CMake and the system C++ toolchain.
 | --- | --- |
 | Generate Desktop resources | `go generate ./...` |
 | Build | `go build ./...` |
-| Test with the race detector | `go test -race ./...` |
+| Test the changed package while editing | `go test ./<package> -run <Test>` |
+| Test with the race detector before pushing | `go test -race ./...` |
 | Lint | `golangci-lint run ./...` |
 | Build the development bundle | `go run ./apps/desktop/scripts dev --build-only` |
 | Build signed release artifacts | `go run ./apps/desktop/scripts release` |

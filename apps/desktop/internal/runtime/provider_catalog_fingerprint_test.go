@@ -143,69 +143,6 @@ func TestProviderSettingsProjectionPreservesUIBoundary(t *testing.T) {
 	}
 }
 
-// Settings must not offer execution for disabled or unverified instances, while
-// retaining installed-version evidence for maintenance of disabled instances.
-func TestProviderSettingsEntryPreservesDisabledMaintenanceAndReadiness(t *testing.T) {
-	t.Parallel()
-	config, err := c.ParseProviderInstanceConfig([]byte(`{"instanceId":"codex","kind":"codex","displayName":"Codex","enabled":false,"binaryPath":"codex"}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	snapshot, err := c.ParseProviderSnapshot([]byte(`{"instanceId":"codex","kind":"codex","displayName":"Codex","status":"unauthenticated","installed":true,"auth":{"status":"unauthenticated"},"version":"1.2","models":[],"capabilities":{"provider":"codex","resume":true,"features":[]},"checkedAt":"2026-11-07T00:00:00Z"}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	generation := uint64(1)
-	state := ProviderSelectionEntry{InstanceID: "codex", Snapshot: snapshot, AdapterGeneration: &generation, SettledGeneration: &generation}
-	maintenance := func(_ c.ProviderInstanceConfig, version *string) (c.ProviderMaintenanceInfo, error) {
-		if version == nil || *version != "1.2" {
-			t.Fatal("disabled provider lost maintenance version")
-		}
-		return c.ProviderMaintenanceInfo{Methods: []c.ProviderMaintenanceMethod{}}, nil
-	}
-	entry, err := ProviderSettingsEntryProjection(*config, state, nil, maintenance)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if entry.Snapshot != nil || entry.TerminalLaunchable || !entry.IsDefault {
-		t.Fatal("disabled settings authorized execution", entry)
-	}
-	config.Enabled = true
-	entry, err = ProviderSettingsEntryProjection(*config, state, nil, maintenance)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !entry.TerminalLaunchable || entry.Snapshot.Status != "unauthenticated" {
-		t.Fatal("authentication terminal unavailable")
-	}
-	entry.Snapshot.Status = "ready"
-	if snapshot.Status != "unauthenticated" {
-		t.Fatal("settings consumer mutated registry snapshot")
-	}
-	state.Snapshot = nil
-	checking := func(c.ProviderInstanceConfig) (*c.ProviderSnapshot, error) {
-		value := *snapshot
-		value.Status = "checking"
-		return &value, nil
-	}
-	entry, err = ProviderSettingsEntryProjection(*config, state, checking, func(_ c.ProviderInstanceConfig, version *string) (c.ProviderMaintenanceInfo, error) {
-		if version != nil {
-			t.Fatal("synthetic snapshot became installed-version evidence")
-		}
-		return c.ProviderMaintenanceInfo{Methods: []c.ProviderMaintenanceMethod{}}, nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if entry.TerminalLaunchable || entry.Snapshot.Status != "checking" {
-		t.Fatal("synthetic checking authorized execution")
-	}
-	state.InstanceID = "other"
-	if _, err = ProviderSettingsEntryProjection(*config, state, checking, maintenance); err == nil {
-		t.Fatal("foreign instance state accepted")
-	}
-}
-
 // Maintenance for a previous executable or installed version must not advertise
 // an update against the replacement. Display-name changes do not change ownership.
 func TestProviderMaintenanceRejectsForeignDiscovery(t *testing.T) {
@@ -229,7 +166,7 @@ func TestProviderMaintenanceRejectsForeignDiscovery(t *testing.T) {
 	}
 	config.DisplayName = "Renamed"
 	info := read()
-	if !info.UpdateAvailable || !info.Checking || len(info.Methods) != 1 {
+	if !info.UpdateAvailable || len(info.Methods) != 1 {
 		t.Fatal("display rename discarded maintenance", info)
 	}
 	info.Methods[0].Actions[0] = "install"

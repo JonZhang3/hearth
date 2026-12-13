@@ -50,8 +50,32 @@ func (m *memoryTransport) response(id string) (*RPCError, bool) {
 	return answer, ok
 }
 
+func hostFixture(t *testing.T, pendingTTL time.Duration) (*memoryTransport, *Host) {
+	t.Helper()
+	transport := newMemoryTransport()
+	host := newHost(transport, pendingTTL)
+	t.Cleanup(host.Close)
+	return transport, host
+}
+
+func subscribe(t *testing.T, host *Host, root string) *Subscription {
+	t.Helper()
+	s, err := host.Subscribe(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
 func threadEvent(method, thread string, extra string) Message {
 	return Message{Method: method, Params: json.RawMessage(fmt.Sprintf(`{"threadId":%q%s}`, thread, extra))}
+}
+
+// requestEvent is a server request: a thread event that awaits an answer.
+func requestEvent(method, thread, id, extra string) Message {
+	m := threadEvent(method, thread, extra)
+	m.ID = json.RawMessage(id)
+	return m
 }
 
 func received(t *testing.T, s *Subscription, want int) []Message {
@@ -85,17 +109,9 @@ func quiet(t *testing.T, s *Subscription) {
 // and server requests, in order. A crossed event would write one Chat's turn,
 // approval or tool call into another Chat.
 func TestHostKeepsEachChatsEventsApart(t *testing.T) {
-	transport := newMemoryTransport()
-	host := newHost(transport, time.Minute)
-	defer host.Close()
-	a, err := host.Subscribe("chat-a")
-	if err != nil {
-		t.Fatal(err)
-	}
-	b, err := host.Subscribe("chat-b")
-	if err != nil {
-		t.Fatal(err)
-	}
+	transport, host := hostFixture(t, time.Minute)
+	a := subscribe(t, host, "chat-a")
+	b := subscribe(t, host, "chat-b")
 	if _, err := host.Subscribe("chat-a"); err == nil {
 		t.Fatal("a second Chat took over an owned thread")
 	}
@@ -103,9 +119,7 @@ func TestHostKeepsEachChatsEventsApart(t *testing.T) {
 		transport.events <- threadEvent("item/agentMessage/delta", "chat-a", fmt.Sprintf(`,"n":%d`, i))
 		transport.events <- threadEvent("item/agentMessage/delta", "chat-b", fmt.Sprintf(`,"n":%d`, i))
 	}
-	approval := threadEvent("item/commandExecution/requestApproval", "chat-b", "")
-	approval.ID = json.RawMessage(`"approval-b"`)
-	transport.events <- approval
+	transport.events <- requestEvent("item/commandExecution/requestApproval", "chat-b", `"approval-b"`, "")
 	transport.events <- Message{Method: "account/rateLimits/updated", Params: json.RawMessage(`{}`)}
 	for _, s := range []*Subscription{a, b} {
 		events := received(t, s, 5)
@@ -136,22 +150,12 @@ func TestHostKeepsEachChatsEventsApart(t *testing.T) {
 // A Codex sub-agent works for the Chat that started it. Its events, including
 // those that arrive before the parent announces it, belong to that Chat only.
 func TestHostRoutesSubAgentsToTheirChat(t *testing.T) {
-	transport := newMemoryTransport()
-	host := newHost(transport, time.Minute)
-	defer host.Close()
-	parent, err := host.Subscribe("parent")
-	if err != nil {
-		t.Fatal(err)
-	}
-	other, err := host.Subscribe("other")
-	if err != nil {
-		t.Fatal(err)
-	}
+	transport, host := hostFixture(t, time.Minute)
+	parent := subscribe(t, host, "parent")
+	other := subscribe(t, host, "other")
 	transport.events <- threadEvent("thread/status/changed", "child", "")
 	transport.events <- threadEvent("item/started", "parent", `,"item":{"type":"subAgentActivity","agentThreadId":"child"}`)
-	call := threadEvent("item/tool/call", "child", `,"tool":"create_agent"`)
-	call.ID = json.RawMessage(`"tool-call"`)
-	transport.events <- call
+	transport.events <- requestEvent("item/tool/call", "child", `"tool-call"`, `,"tool":"create_agent"`)
 	transport.events <- threadEvent("item/started", "child", `,"item":{"type":"collabAgentToolCall","receiverThreadIds":["grandchild"]}`)
 	transport.events <- threadEvent("turn/completed", "grandchild", `,"turn":{"id":"t","status":"completed"}`)
 	events := received(t, parent, 5)
@@ -170,17 +174,9 @@ func TestHostRoutesSubAgentsToTheirChat(t *testing.T) {
 // A burst for one Chat must preserve its entire reply and completion without
 // delaying another Chat on the same app-server.
 func TestHostIsolatesAStalledChat(t *testing.T) {
-	transport := newMemoryTransport()
-	host := newHost(transport, time.Minute)
-	defer host.Close()
-	stalled, err := host.Subscribe("stalled")
-	if err != nil {
-		t.Fatal(err)
-	}
-	healthy, err := host.Subscribe("healthy")
-	if err != nil {
-		t.Fatal(err)
-	}
+	transport, host := hostFixture(t, time.Minute)
+	stalled := subscribe(t, host, "stalled")
+	healthy := subscribe(t, host, "healthy")
 	defer stalled.Close()
 	defer healthy.Close()
 	const fragments = 1500
@@ -218,12 +214,8 @@ func TestHostIsolatesAStalledChat(t *testing.T) {
 // A server request for a thread no Chat owns must be answered once it is
 // abandoned; otherwise the shared app-server would wait on it forever.
 func TestHostAnswersRequestsNoChatOwns(t *testing.T) {
-	transport := newMemoryTransport()
-	host := newHost(transport, 50*time.Millisecond)
-	defer host.Close()
-	request := threadEvent("item/tool/call", "unknown", "")
-	request.ID = json.RawMessage(`"orphan"`)
-	transport.events <- request
+	transport, _ := hostFixture(t, 50*time.Millisecond)
+	transport.events <- requestEvent("item/tool/call", "unknown", `"orphan"`, "")
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
 		if answer, ok := transport.response(`"orphan"`); ok {
@@ -241,13 +233,8 @@ func TestHostAnswersRequestsNoChatOwns(t *testing.T) {
 // can, the rest belongs to that operation. Handing a late turn/completed to
 // the Chat's next Turn would report that Turn finished before it ran.
 func TestHostNeverHandsAnOperationsEndToTheNextOne(t *testing.T) {
-	transport := newMemoryTransport()
-	host := newHost(transport, time.Minute)
-	defer host.Close()
-	compaction, err := host.Subscribe("chat")
-	if err != nil {
-		t.Fatal(err)
-	}
+	transport, host := hostFixture(t, time.Minute)
+	compaction := subscribe(t, host, "chat")
 	transport.events <- threadEvent("item/completed", "chat", `,"item":{"type":"contextCompaction"}`)
 	received(t, compaction, 1)
 	compaction.Close()
@@ -259,10 +246,7 @@ func TestHostNeverHandsAnOperationsEndToTheNextOne(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("router stalled")
 	}
-	turn, err := host.Subscribe("chat")
-	if err != nil {
-		t.Fatal(err)
-	}
+	turn := subscribe(t, host, "chat")
 	quiet(t, turn)
 	transport.events <- threadEvent("turn/started", "chat", `,"turn":{"id":"next"}`)
 	if m := received(t, turn, 1)[0]; m.Method != "turn/started" {
@@ -275,23 +259,13 @@ func TestHostNeverHandsAnOperationsEndToTheNextOne(t *testing.T) {
 // again still belongs to that Chat: dropping it would lose its output and
 // refuse its approval requests.
 func TestHostKeepsASubAgentWithItsChatAcrossTurns(t *testing.T) {
-	transport := newMemoryTransport()
-	host := newHost(transport, time.Minute)
-	defer host.Close()
-	first, err := host.Subscribe("parent")
-	if err != nil {
-		t.Fatal(err)
-	}
+	transport, host := hostFixture(t, time.Minute)
+	first := subscribe(t, host, "parent")
 	transport.events <- threadEvent("item/started", "parent", `,"item":{"type":"subAgentActivity","agentThreadId":"child"}`)
 	received(t, first, 1)
 	first.Close()
-	next, err := host.Subscribe("parent")
-	if err != nil {
-		t.Fatal(err)
-	}
-	approval := threadEvent("item/commandExecution/requestApproval", "child", "")
-	approval.ID = json.RawMessage(`"child-approval"`)
-	transport.events <- approval
+	next := subscribe(t, host, "parent")
+	transport.events <- requestEvent("item/commandExecution/requestApproval", "child", `"child-approval"`, "")
 	if m := received(t, next, 1)[0]; string(m.ID) != `"child-approval"` {
 		t.Fatalf("the sub-agent's request reached the next Turn as %+v", m)
 	}

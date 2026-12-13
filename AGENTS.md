@@ -13,7 +13,8 @@ Hearth desktop coding workspace built with Go and MyGo.
 | Task                  | Command |
 | --------------------- | ------- |
 | Develop               | `go run ./apps/desktop/scripts dev` |
-| Test                  | `go test -race ./...` |
+| Test while editing    | `go test ./<changed-package> -run <Test>` |
+| Test before pushing   | `go test -race ./...` |
 | Build                 | `go build ./...` |
 | Lint                  | `golangci-lint run ./...` |
 | Build the dev bundle  | `go run ./apps/desktop/scripts dev --build-only` |
@@ -61,7 +62,7 @@ Hearth desktop coding workspace built with Go and MyGo.
 - Delete tests of copied constants, static configuration, exact copy, source-code spelling, component structure, layout, animation, focus choreography, and helper implementation details. Do not preserve these by renaming them as behavior tests. A mock call count alone does not prove a product assumption.
 - Prefer the smallest test layer that proves the behavior; avoid repeating the same scenario across layers unless the integration adds a distinct failure mode. Run relevant existing checks and disclose unverified behavior.
 - Prefer deletion when a scenario has no clear product assumption or repeats an assumption already proved at a smaller layer. Do not add tests merely to restore coverage numbers.
-- For routine Desktop changes, run relevant non-window Go tests and build checks. Keep packaging and network-boundary verification opt-in and visible windows out of the default test command. Visible validation checks require `HEARTH_RUN_WINDOW_TESTS=1` before side effects. Keep manual demos separate from pass/fail suites. [Desktop verification](apps/desktop/README.md)
+- For routine Desktop changes, run the changed packages' non-window Go tests without `-race`, plus build checks. Run the race-detector suite before pushing; the `pre-push` hook does this. Keep packaging and network-boundary verification opt-in and visible windows out of the default test command. Visible validation checks require `HEARTH_RUN_WINDOW_TESTS=1` before side effects. Keep manual demos separate from pass/fail suites. [Desktop verification](apps/desktop/README.md)
 
 ## UI Design Principles
 

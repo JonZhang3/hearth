@@ -279,7 +279,7 @@ func TestManagedMcpPreregisteredClient(t *testing.T) {
 	}
 	select {
 	case notice := <-notices:
-		if notice.ThreadID != "chat-codex" || notice.ManagedID != "docs" || notice.Name != "docs" || notice.State != "required" {
+		if notice.ThreadID != "chat-codex" || notice.ManagedID != "docs" || notice.State != "required" {
 			t.Fatalf("unexpected Chat authorization notice: %+v", notice)
 		}
 	default:

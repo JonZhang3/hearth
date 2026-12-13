@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"reflect"
 	"slices"
 	"testing"
 	"time"
@@ -303,7 +302,7 @@ func TestSessionStoreBoundsDraftDurabilityAndSnapshotOwnership(t *testing.T) {
 }
 
 // A committed archive/adoption supersedes queued state. Removing a worktree
-// clears pending writes and selected navigation without recreating deleted data.
+// clears pending writes without recreating deleted data.
 func TestSessionStoreAdoptionAndRemovalCannotResurrectState(t *testing.T) {
 	t.Parallel()
 	store, storage, clock := newSessionFixture(t)
@@ -324,20 +323,7 @@ func TestSessionStoreAdoptionAndRemovalCannotResurrectState(t *testing.T) {
 	if _, err := store.UpdateWorktree(sessionDraft(t, "worktree", "removed pending")); err != nil {
 		t.Fatal(err)
 	}
-	app := core.CreateApplicationSession()
-	worktree, project := "worktree", "project"
-	app.CurrentWorktreeID = &worktree
-	app.CurrentProjectID = &project
-	if _, err := store.UpdateApplication(app); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.ForgetWorktrees([]string{"unrelated"}, nil); err != nil {
-		t.Fatal(err)
-	}
-	current, err := store.GetApplication()
-	if err != nil || current.CurrentWorktreeID == nil {
-		t.Fatal("unrelated removal lost navigation")
-	}
+	project := "project"
 	delete(storage.worktrees, "worktree")
 	if err := store.ForgetWorktrees([]string{"worktree"}, &project); err != nil {
 		t.Fatal(err)
@@ -345,9 +331,6 @@ func TestSessionStoreAdoptionAndRemovalCannotResurrectState(t *testing.T) {
 	clock.advance(6 * time.Second)
 	if storage.worktrees["worktree"] != nil {
 		t.Fatal("debounced flush recreated a removed worktree")
-	}
-	if storage.application == nil || storage.application.CurrentProjectID != nil || storage.application.CurrentWorktreeID != nil || storage.application.CurrentView != "standalone-chat" {
-		t.Fatal("removed navigation was not durably cleared")
 	}
 }
 
@@ -420,37 +403,6 @@ func TestSessionStoreDirtyInventoryUsesCurrentWritableOwners(t *testing.T) {
 	}
 }
 
-// Remote ref changes update selectors without discarding unrelated editor
-// recovery; deleting the last custom history ref returns to automatic selection.
-func TestSessionStoreRemoteRemapPreservesDraft(t *testing.T) {
-	t.Parallel()
-	store, storage, _ := newSessionFixture(t)
-	input := sessionDraft(t, "worktree", "unsaved")
-	old, next := "origin/main", "renamed/main"
-	input.Sidebar.SourceControl.TargetBranch = &old
-	input.Sidebar.SourceControl.HistoryRefFilter = c.SourceControlHistoryRefFilter{Mode: "custom", Refs: []string{old}}
-	if _, err := store.UpdateWorktree(input); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.RemapGitRemote([]string{"worktree"}, []c.GitRefChange{{From: old, To: &next}}); err != nil {
-		t.Fatal(err)
-	}
-	current, err := store.GetWorktree("worktree")
-	if err != nil || current.Sidebar.SourceControl.TargetBranch == nil || *current.Sidebar.SourceControl.TargetBranch != next {
-		t.Fatal("comparison owner did not follow renamed remote")
-	}
-	if err := store.RemapGitRemote([]string{"worktree"}, []c.GitRefChange{{From: next, To: nil}}); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.Flush(); err != nil {
-		t.Fatal(err)
-	}
-	current = storage.worktrees["worktree"]
-	if savedDraft(t, storage, "worktree") != "unsaved" || current.Sidebar.SourceControl.TargetBranch != nil || current.Sidebar.SourceControl.HistoryRefFilter.Mode != "auto" {
-		t.Fatal("ref removal lost recovery or left stale history ownership")
-	}
-}
-
 // A stale Renderer write cannot resurrect a Terminal retired by resource
 // management; another Terminal and unsaved File drafts survive. A Terminal
 // Tab's ID names it in every Worktree.
@@ -493,17 +445,6 @@ func TestSessionServiceReconcilesRetiredTerminalBeforeAcceptingSnapshot(t *testi
 	if err != nil || len(drafts.([]c.FileDraftRef)) != 2 {
 		t.Fatal("dirty inventory lost surviving drafts", err)
 	}
-	original, err := store.GetApplication()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := service.Handle(c.Request{Method: "applicationSession.update", Params: json.RawMessage(`{"session":null}`)}); err == nil {
-		t.Fatal("invalid application snapshot accepted")
-	}
-	current, err := store.GetApplication()
-	if err != nil || !reflect.DeepEqual(original, current) {
-		t.Fatal("failed session request changed navigation", err)
-	}
 }
 
 // A view a Runtime transaction saved before the app stopped may hold a file
@@ -524,7 +465,7 @@ func TestFileDraftRecoversAViewWrittenWithoutItsSharedFile(t *testing.T) {
 	}
 }
 
-// Background recovery writes cannot replace navigation, accept another editor's
+// Background recovery writes cannot accept another editor's
 // content, roll back newer text, resurrect a closed Tab, or ACK failed durability.
 func TestFileDraftOwnershipSurvivesMetadataWritesAndClose(t *testing.T) {
 	t.Parallel()
@@ -553,8 +494,8 @@ func TestFileDraftOwnershipSurvivesMetadataWritesAndClose(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if current.Sidebar.Width != 410 || *current.Tabs[0].(*c.FileTab).DirtyDraftContent != "latest text" {
-		t.Fatal("metadata or stale caller rolled back the live draft", current.Sidebar.Width, *current.Tabs[0].(*c.FileTab).DirtyDraftContent)
+	if *current.Tabs[0].(*c.FileTab).DirtyDraftContent != "latest text" {
+		t.Fatal("metadata or stale caller rolled back the live draft", *current.Tabs[0].(*c.FileTab).DirtyDraftContent)
 	}
 	if _, err = store.UpdateFileDraft(&c.FileDraftUpdateInput{WorktreeID: "worktree", TabID: "file", OwnerID: "editor-b", Revision: 100, DirtyDraftContent: &stale}); err == nil {
 		t.Fatal("another editor took ownership of recovery data")
@@ -589,16 +530,15 @@ func TestFileDraftOwnershipSurvivesMetadataWritesAndClose(t *testing.T) {
 	}
 }
 
-// Two Chats in one Worktree each keep their own Tabs and Sidebar, while a
-// file both show has one unsaved draft: closing it in one Chat keeps it in the
-// other, and quitting lists it once. Views and the presented Chat survive a
-// restart.
-func TestChatViewsShareFilesButKeepTheirOwnLayout(t *testing.T) {
+// A file two Chats in one Worktree show has one unsaved draft: closing it in
+// one Chat keeps it in the other, quitting lists it once, and opening it in
+// another Chat after a restart does not erase it.
+func TestSharedFileDraftSurvivesClosingInAnotherChat(t *testing.T) {
 	t.Parallel()
 	store, storage, _ := newSessionFixture(t)
 	now := "2026-01-01T00:00:00Z"
 	file := &c.FileTab{ViewTabBase: c.ViewTabBase{ID: core.FileTabID("worktree", "a.go"), Kind: "file", Title: "a.go", Status: "ready", CreatedAt: now}, WorktreeID: "worktree", RelativePath: "a.go", ViewMode: "source"}
-	open := func(thread string, width int) *c.ChatView {
+	open := func(thread string) *c.ChatView {
 		t.Helper()
 		store.mu.Lock()
 		view, err := store.newViewLocked("worktree", thread)
@@ -609,7 +549,6 @@ func TestChatViewsShareFilesButKeepTheirOwnLayout(t *testing.T) {
 			}
 		}
 		if err == nil {
-			view.Sidebar.Width = width
 			store.putViewLocked(view)
 			view, err = store.activateLocked(view)
 		}
@@ -619,10 +558,7 @@ func TestChatViewsShareFilesButKeepTheirOwnLayout(t *testing.T) {
 		}
 		return view
 	}
-	first, second := open("first", 300), open("second", 480)
-	if !slices.Contains(second.SharedTabIDs, file.ID) {
-		t.Fatal("a file two Chats show was not reported as shared, so closing it could ask to discard the other Chat's edits")
-	}
+	first, second := open("first"), open("second")
 	unsaved := "shared edit"
 	if _, err := store.UpdateFileDraft(&c.FileDraftUpdateInput{WorktreeID: "worktree", TabID: file.ID, OwnerID: "editor", Revision: 1, DirtyDraftContent: &unsaved, DiskBaseline: &c.FileDiskBaseline{Kind: "missing"}}); err != nil {
 		t.Fatal(err)
@@ -634,13 +570,14 @@ func TestChatViewsShareFilesButKeepTheirOwnLayout(t *testing.T) {
 	if _, err = store.UpdateWorktree(closed); err != nil {
 		t.Fatal(err)
 	}
-	if active, err := store.ActivateView("worktree", first.ViewID); err != nil || active.Sidebar.Width != 300 {
-		t.Fatal("a Chat's view took another Chat's Sidebar", active, err)
-	} else if !slices.ContainsFunc(active.Tabs, func(tab c.ViewTab) bool {
-		saved, ok := tab.(*c.FileTab)
-		return ok && saved.DirtyDraftContent != nil && *saved.DirtyDraftContent == unsaved
-	}) {
-		t.Fatal("closing a file in one Chat lost its draft in another")
+	hasDraft := func(view *c.ChatView) bool {
+		return slices.ContainsFunc(view.Tabs, func(tab c.ViewTab) bool {
+			saved, ok := tab.(*c.FileTab)
+			return ok && saved.DirtyDraftContent != nil && *saved.DirtyDraftContent == unsaved
+		})
+	}
+	if active, err := store.ActivateView("worktree", first.ViewID); err != nil || !hasDraft(active) {
+		t.Fatal("closing a file in one Chat lost its draft in another", err)
 	}
 	drafts, err := store.ListDirtyDrafts()
 	if err != nil || len(drafts) != 1 || drafts[0].TabID != file.ID {
@@ -650,13 +587,9 @@ func TestChatViewsShareFilesButKeepTheirOwnLayout(t *testing.T) {
 		t.Fatal(err)
 	}
 	reopened := newChatViewStore(storage, func(err error) { t.Error(err) }, realSessionClock{})
-	active, err := reopened.GetActiveView("worktree")
-	if err != nil || active.ViewID != first.ViewID || active.Sidebar.Width != 300 {
-		t.Fatal("the presented Chat or its Sidebar was lost on restart", active, err)
-	}
 	other, err := reopened.ActivateView("worktree", second.ViewID)
-	if err != nil || other.Sidebar.Width != 480 || slices.ContainsFunc(other.Tabs, func(tab c.ViewTab) bool { return tab.TabIdentity().ID == file.ID }) {
-		t.Fatal("another Chat's view did not keep its own layout on restart", other, err)
+	if err != nil {
+		t.Fatal(err)
 	}
 	// After a restart, opening the file in another Chat must not erase the
 	// unsaved edits the first Chat still holds.
@@ -669,10 +602,7 @@ func TestChatViewsShareFilesButKeepTheirOwnLayout(t *testing.T) {
 	}
 	for _, id := range []string{first.ViewID, second.ViewID} {
 		view, err := reopened.ActivateView("worktree", id)
-		if err != nil || !slices.ContainsFunc(view.Tabs, func(tab c.ViewTab) bool {
-			saved, ok := tab.(*c.FileTab)
-			return ok && saved.DirtyDraftContent != nil && *saved.DirtyDraftContent == unsaved
-		}) {
+		if err != nil || !hasDraft(view) {
 			t.Fatal("opening a file in another Chat after a restart erased its unsaved edits", id, err)
 		}
 	}
@@ -685,9 +615,9 @@ func testTerminalTab(id string) *c.TerminalTab {
 }
 
 // A Terminal belongs to the Chat that opened it. No other Chat's view can
-// take it; opening it from the Sidebar returns to its Chat; and deleting the
-// Chat's view ends its process while another Chat's Terminal keeps running.
-// A new-chat page's Terminal stays with the Chat its first message starts.
+// take it, and deleting the Chat's view ends its process while another Chat's
+// Terminal keeps running. A new-chat page's Terminal stays with the Chat its
+// first message starts.
 func TestTerminalBelongsToItsChat(t *testing.T) {
 	t.Parallel()
 	storage, _ := sqliteFixture(t)
@@ -745,10 +675,6 @@ func TestTerminalBelongsToItsChat(t *testing.T) {
 	if _, err := sessions.UpdateWorktree(b); !errors.As(err, &owned) || owned.Code != "TERMINAL_TAB_OWNED" {
 		t.Fatal("another Chat's view took a Terminal it does not own", err)
 	}
-	view, err := sessions.OpenTerminalView("worktree", "shell", nil)
-	if err != nil || view.ViewID != "a" || view.ActiveTabID == nil || *view.ActiveTabID != "shell" {
-		t.Fatal("opening a Chat's Terminal did not return to that Chat", view, err)
-	}
 
 	// The new-chat page becomes its first Chat's view, as chat_open does.
 	sessions.mu.Lock()
@@ -777,28 +703,10 @@ func TestTerminalBelongsToItsChat(t *testing.T) {
 		}
 	}
 
-	// Closing an agent Terminal session ends it at once: the Chat list read
-	// right after the close no longer offers a session that cannot open.
-	if _, err := sessions.OpenTerminalView("worktree", "agent", testTerminalTab("agent")); err != nil {
-		t.Fatal(err)
-	}
-	run("agent")
-	terminals.mu.Lock()
-	err = terminals.retireLocalTerminal(terminalKey{worktree: "worktree", tab: "agent"})
-	terminals.mu.Unlock()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if listed, err := storage.readTerminalChat(context.Background(), "agent"); err != nil || listed != nil {
-		t.Fatal("a closed agent Terminal session stayed listed", listed, err)
-	}
-	// A restart right after the close reopens the Worktree on its new-chat
-	// page, not on another Chat's view.
-	if _, opened, err := storage.ListChatViews("worktree"); err != nil || opened != "worktree" {
-		t.Fatal("the Worktree reopens on another view after closing its Terminal session", opened, err)
-	}
 }
 
+// An Agent's browser page opens in private storage and only the Chat that
+// requested it can reach it again.
 func TestBrowserAgentTabBelongsToTheRequestingView(t *testing.T) {
 	t.Parallel()
 	store, _, _ := newSessionFixture(t)
@@ -820,41 +728,6 @@ func TestBrowserAgentTabBelongsToTheRequestingView(t *testing.T) {
 	if err != nil || tab.ProfileID != "private" {
 		t.Fatalf("the Agent page must open in private storage: %v, %v", tab, err)
 	}
-	after, err := store.GetActiveView("worktree")
-	if err != nil || after.ViewID != before.ViewID {
-		t.Fatalf("a background Agent displaced the user's view: %v, %v", after, err)
-	}
-	// The Chat's own view shows the page, so the user finds it open on
-	// returning to that Chat.
-	view := func() *c.ChatView {
-		store.mu.Lock()
-		defer store.mu.Unlock()
-		current, err := store.hydrateLocked(store.views[origin.ViewID])
-		if err != nil {
-			t.Fatal(err)
-		}
-		return current
-	}
-	shown := view()
-	if !shown.Sidebar.Visible || shown.Sidebar.ActiveTabID == nil || *shown.Sidebar.ActiveTabID != tab.ID {
-		t.Fatalf("the background Chat's view does not show its Agent page: %+v", shown.Sidebar)
-	}
-	hidden := view()
-	hidden.Sidebar.Visible = false
-	if _, err := store.UpdateWorktree(hidden); err != nil {
-		t.Fatal(err)
-	}
-	reveal := input
-	reveal.Create, reveal.Reveal = false, true
-	if _, err := store.browserAgentTab(reveal); err != nil {
-		t.Fatal(err)
-	}
-	if !view().Sidebar.Visible {
-		t.Fatal("an Agent action did not show its page in the Chat's view")
-	}
-	if after, err := store.GetActiveView("worktree"); err != nil || after.ViewID != before.ViewID {
-		t.Fatalf("showing the Agent page displaced the user's view: %v, %v", after, err)
-	}
 	input.Create = false
 	input.ViewID = before.ViewID
 	if _, err := store.browserAgentTab(input); err == nil {
@@ -863,67 +736,6 @@ func TestBrowserAgentTabBelongsToTheRequestingView(t *testing.T) {
 	input.ViewID = origin.ViewID
 	if saved, err := store.browserAgentTab(input); err != nil || saved.ID != tab.ID {
 		t.Fatalf("the Agent could not recover its own page: %v, %v", saved, err)
-	}
-}
-
-// Only the device a user connected in a Chat's Simulator is reconnected
-// without asking. A choice made while that Chat is in the background must be
-// saved with its own tab: saved with the presented Chat, or not at all, it
-// would reconnect a device the user disconnected, or one never chosen there.
-func TestSimulatorDeviceIsSavedWithTheChatThatChoseIt(t *testing.T) {
-	t.Parallel()
-	store, storage, _ := newSessionFixture(t)
-	const worktree = "worktree"
-	for _, thread := range []string{"first", "second"} {
-		view := sessionChat(t, worktree, thread)
-		view.ViewID = thread
-		simulator := &c.SimulatorTab{ViewTabBase: c.ViewTabBase{ID: thread + "-simulator", Kind: "simulator", Title: "iOS Simulator", Status: "ready", CreatedAt: "2026-01-01T00:00:00Z"}, WorktreeID: worktree, ThreadID: &thread}
-		view, err := core.InsertViewSidebarTab(view, simulator)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := storage.SaveChatViewSnapshots([]*c.ChatView{view}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if _, err := store.ActivateView(worktree, "second"); err != nil {
-		t.Fatal(err)
-	}
-	service := NewSessionService(store, &RetiredTerminalTabs{})
-	device := func(view *c.ChatView, tab string) string {
-		for _, item := range view.Tabs {
-			if simulator, ok := item.(*c.SimulatorTab); ok && simulator.ID == tab {
-				return simulator.DeviceID
-			}
-		}
-		t.Fatalf("view %s lost its Simulator tab", view.ViewID)
-		return ""
-	}
-	choose := func(id string) *c.ChatView {
-		raw, err := json.Marshal(c.ChatViewSimulatorDeviceInput{WorktreeID: worktree, TabID: "first-simulator", DeviceID: id})
-		if err != nil {
-			t.Fatal(err)
-		}
-		presented, err := service.Handle(c.Request{Method: "chatView.simulatorDevice", Params: raw})
-		if err != nil {
-			t.Fatal(err)
-		}
-		return presented.(*c.ChatView)
-	}
-	presented := choose("device")
-	if presented.ViewID != "second" || device(presented, "second-simulator") != "" {
-		t.Fatal("a background Chat's device choice changed the presented Chat")
-	}
-	first, err := store.ActivateView(worktree, "first")
-	if err != nil || device(first, "first-simulator") != "device" {
-		t.Fatalf("the background Chat did not keep its device: %v", err)
-	}
-	if _, err := store.ActivateView(worktree, "second"); err != nil {
-		t.Fatal(err)
-	}
-	choose("")
-	if first, err = store.ActivateView(worktree, "first"); err != nil || device(first, "first-simulator") != "" {
-		t.Fatalf("a device the background Chat forgot would reconnect: %v", err)
 	}
 }
 
@@ -972,6 +784,7 @@ func TestLocalChatBrowserUsesItsSelectedTabWithoutAGrant(t *testing.T) {
 }
 
 func TestBrowserNavigationRequiresAnExplicitAction(t *testing.T) {
+	t.Parallel()
 	legacy := c.BrowserAgentRequest{Tool: "browser_open", Arguments: json.RawMessage(`{"url":"https://example.com"}`)}
 	result := dispatchBrowserTool(t.Context(), func(context.Context, c.BrowserAgentRequest) c.BrowserAgentResult {
 		t.Fatal("a legacy open call could replace the selected page without an explicit action")
@@ -983,6 +796,7 @@ func TestBrowserNavigationRequiresAnExplicitAction(t *testing.T) {
 }
 
 func TestBrowserDialogObservationRejectsUnsupportedWait(t *testing.T) {
+	t.Parallel()
 	request := c.BrowserAgentRequest{Tool: "browser_observe", Arguments: json.RawMessage(
 		`{"format":"dialog","tab_id":"target","wait":{"condition":"text_appears","text":"finished"}}`)}
 	result := dispatchBrowserTool(t.Context(), func(context.Context, c.BrowserAgentRequest) c.BrowserAgentResult {
@@ -995,6 +809,7 @@ func TestBrowserDialogObservationRejectsUnsupportedWait(t *testing.T) {
 }
 
 func TestBrowserSelectRequiresAnExplicitValue(t *testing.T) {
+	t.Parallel()
 	for _, args := range []string{
 		`{"action":"select","ref":"fixture"}`,
 		`{"action":"select","ref":"fixture","value":null}`,

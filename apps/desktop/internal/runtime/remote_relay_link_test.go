@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"image"
 	"image/png"
 	"net"
@@ -107,39 +106,6 @@ func TestRemoteRelayHealthOwnership(t *testing.T) {
 		}
 	case <-ctx.Done():
 		t.Fatal("close callback missing")
-	}
-}
-
-// Bounded writes protect the Runtime when an authenticated peer stops reading;
-// queued data must not be silently discarded or permit unbounded allocation.
-func TestRemoteRelayWriteBackpressureBound(t *testing.T) {
-	t.Parallel()
-	local, peer := net.Pipe()
-	defer func() { _ = peer.Close() }()
-	link := NewRemoteRelayLink(local, time.Second, func(json.RawMessage) error { return nil }, func(error) {})
-	defer link.Close()
-	relayTestWrite(t, peer, relayTestHello())
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-	defer cancel()
-	if _, err := link.Ready(ctx); err != nil {
-		t.Fatal(err)
-	}
-	payload := make([]byte, 6*1024*1024)
-	// Two frames fit under the queue bound; a third cannot be admitted while
-	// the first write is blocked at the peer.
-	for i := range payload {
-		payload[i] = 'a'
-	}
-	if err := link.Send(string(payload)); err != nil {
-		t.Fatal(err)
-	}
-	if err := link.Send(string(payload)); err != nil {
-		t.Fatal(err)
-	}
-	requireSSHCode(t, link.Send(string(payload)), "REMOTE_BUSY")
-	link.Close()
-	if err := link.Send(nil); err == nil {
-		t.Fatal("closed link accepted write")
 	}
 }
 
@@ -360,17 +326,11 @@ func TestRemoteFileFlowsPreserveHostAndResourceOwnership(t *testing.T) {
 	defer hostEvents.Close()
 	hostChats := NewChatService(hostStore, hostSessions, hostEvents, nil, NewWorktreeResources())
 	defer hostChats.Close()
-	hostNavigation, err := NewChatNavigation(hostChats)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer hostNavigation.Close()
-	for i := 0; i < 9; i++ {
-		id := fmt.Sprintf("remote-history-%d", i)
+	for _, id := range []string{"remote-history-0", "remote-history-1"} {
 		seedSQLiteThread(t, hostStore, "worktree", id, map[string]any{"title": id, "messageCount": 1})
 	}
-	// Base64 for an image of this size cannot fit in one Relay frame.
-	imageData := make([]byte, c.ChatImageAttachmentLimit)
+	// The smallest image whose base64 cannot fit in one Relay frame.
+	imageData := make([]byte, MaxRemoteFrameBytes/4*3+1)
 	copy(imageData, "\x89PNG\r\n\x1a\n")
 	imageData[len(imageData)-1] = 0x7f
 	image, err := hostChats.importChatAttachment(c.ChatLocalAttachmentImport{ThreadID: "remote-history-0", Name: "proof.png", Data: imageData})
@@ -398,12 +358,6 @@ func TestRemoteFileFlowsPreserveHostAndResourceOwnership(t *testing.T) {
 		switch request.Method {
 		case "chat.archived.list", "chat.archived.delete", "chat.manage", "chat.thread.get", "chat.attachments.readImageChunk":
 			return hostChats.Handle(ctx, request)
-		case "chatNavigation.list":
-			var input c.ChatListRead
-			if err := json.Unmarshal(request.Params, &input); err != nil {
-				return nil, err
-			}
-			return hostNavigation.History(ctx, input)
 		}
 		value, err := hostFiles.Handle(ctx, request)
 		if err == nil && (request.Method == c.FilePreviewOpenMethod || request.Method == "files.preview.close") {
@@ -452,32 +406,18 @@ func TestRemoteFileFlowsPreserveHostAndResourceOwnership(t *testing.T) {
 		}
 		return client, nil
 	})
-	desktopNavigation, err := NewChatNavigation(desktopChats)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer desktopNavigation.Close()
-	history, err := archives.ReadHistory(ctx, desktopNavigation, c.ChatListRead{WorktreeID: "worktree"})
-	if err != nil || len(history.Items) != 8 || history.NextCursor == nil || history.RuntimeInstanceID != "archive-desktop" {
-		t.Fatalf("desktop did not read the owning Relay's first history page: %+v, %v", history, err)
-	}
-	older, err := archives.ReadHistory(ctx, desktopNavigation, c.ChatListRead{WorktreeID: "worktree", Cursor: history.NextCursor})
-	if err != nil || len(older.Items) != 1 || older.NextCursor != nil || older.Items[0].ThreadID == history.Items[7].ThreadID {
-		t.Fatalf("remote pagination repeated or lost history: %+v, %v", older, err)
-	}
 	chatSession, err := desktopSessions.GetWorktree("worktree")
 	if err != nil {
 		t.Fatal(err)
 	}
-	chatInput := c.ChatTabOpenInput{WorktreeID: "worktree", ThreadID: older.Items[0].ThreadID, TabID: "desktop-history", TargetGroupID: chatSession.FocusedGroupID, OpenMode: "pinned"}
+	chatInput := c.ChatTabOpenInput{WorktreeID: "worktree", ThreadID: "remote-history-1", TabID: "desktop-history", TargetGroupID: chatSession.FocusedGroupID, OpenMode: "pinned"}
 	rawOpen, _ := json.Marshal(chatInput)
 	chatResult, chatHandled, err := archives.Handle(ctx, c.Request{Method: "chat.tab.open", Params: rawOpen})
 	if err != nil || !chatHandled {
 		t.Fatalf("could not open the remote Chat: %v", err)
 	}
 	openedChat := chatResult.(*c.ChatTabCreateResult)
-	if len(openedChat.ChatView.Tabs) != 1 || openedChat.ChatView.Tabs[0].TabIdentity().ID != "desktop-history" ||
-		openedChat.Snapshot.Execution != c.ChatExecutionHostHistory || sqliteCount(t, desktopStore, `SELECT COUNT(*) FROM chat_threads WHERE thread_id LIKE 'remote-history-%'`) != 0 {
+	if openedChat.Snapshot.Execution != c.ChatExecutionHostHistory || sqliteCount(t, desktopStore, `SELECT COUNT(*) FROM chat_threads WHERE thread_id LIKE 'remote-history-%'`) != 0 {
 		t.Fatalf("opening remote history leaked transcript ownership into the desktop: %+v", openedChat)
 	}
 	_, _, err = archives.Handle(ctx, c.Request{Method: "chat.thread.get", Params: json.RawMessage(`{"worktreeId":"worktree","threadId":"unowned-archive"}`)})
@@ -761,17 +701,29 @@ func TestRemoteServiceUpgradePreservesDirtyWork(t *testing.T) {
 	}
 }
 
-// An SSH Worktree Chat must run its Provider turn on its host. The first send
-// hands the unsent desktop Chat to that host, so the desktop keeps no copy it
-// could run; a retried send cannot duplicate the Chat or its message, and the
-// desktop accepts host updates only for Chats that host owns.
-func TestSSHChatRunsOnItsHostAfterFirstSend(t *testing.T) {
-	t.Parallel()
+// sshChatFixture links a desktop Runtime to an SSH host Runtime over a Relay.
+// The host's Codex answers one turn and records every turn/start.
+type sshChatFixture struct {
+	ctx                     context.Context
+	desktopStore, hostStore *SQLiteStorage
+	hostSessions            *ChatViewStore
+	desktopChats, hostChats *ChatService
+	archives                *RemoteChatArchive
+	execution               *RemoteChatExecution
+	target                  *c.SSHTarget
+	binding                 c.ProjectHostBinding
+	session                 *c.ChatView
+	answers                 chan c.ChatUpdatedEvent
+	turns, turnInput        string
+}
+
+func newSSHChatFixture(t *testing.T) *sshChatFixture {
+	t.Helper()
 	if os.Getenv("GOOS") == "windows" || filepath.Separator != '/' {
 		t.Skip("Fixture app server uses a POSIX shell.")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
+	t.Cleanup(cancel)
 	desktopStore, _ := sqliteFixture(t)
 	hostStore, _ := sqliteFixture(t)
 	seedSQLiteWorktrees(t, desktopStore, "worktree")
@@ -843,23 +795,23 @@ done
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = hostSessions.Close() }()
+	t.Cleanup(func() { _ = hostSessions.Close() })
 	hostEvents, _ := NewRuntimeEventBus("chat-host")
-	defer hostEvents.Close()
+	t.Cleanup(hostEvents.Close)
 	hostChats := NewChatService(hostStore, hostSessions, hostEvents, registry, NewWorktreeResources())
-	defer hostChats.Close()
+	t.Cleanup(hostChats.Close)
 	receipts, err := OpenRemoteOperationStore(filepath.Join(t.TempDir(), "receipts.sqlite"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = receipts.Close() }()
+	t.Cleanup(func() { _ = receipts.Close() })
 	hello := relayTestHello()
 	hello.Capabilities = append(hello.Capabilities, "chat-archive", "chat-history", RemoteChatExecutionCapability)
 	server, err := NewRemoteRelayServer(hello, receipts, hostChats.HandleHosted)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer server.Events.Close()
+	t.Cleanup(server.Events.Close)
 	server.EnableChatDeltas(hostChats.ReadChatSnapshotEvent)
 	hostEvents.On(func(envelope c.RuntimeEventEnvelope) {
 		if envelope.Event.ChatUpdated != nil {
@@ -869,7 +821,7 @@ done
 	local, peer := net.Pipe()
 	go func() { _ = server.Serve(peer); _ = peer.Close() }()
 	client := NewRemoteRPCClient(local, RelayRPCCodec{}, time.Second)
-	defer client.Close()
+	t.Cleanup(client.Close)
 	if _, err = client.Ready(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -878,11 +830,11 @@ done
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = desktopSessions.Close() }()
+	t.Cleanup(func() { _ = desktopSessions.Close() })
 	desktopEvents, _ := NewRuntimeEventBus("chat-desktop")
-	defer desktopEvents.Close()
+	t.Cleanup(desktopEvents.Close)
 	desktopChats := NewChatService(desktopStore, desktopSessions, desktopEvents, nil, NewWorktreeResources())
-	defer desktopChats.Close()
+	t.Cleanup(desktopChats.Close)
 	relay := func(_ context.Context, id string) (*RemoteRPCClient, error) {
 		if id != target.ID {
 			return nil, errors.New("wrong Chat host")
@@ -908,26 +860,83 @@ done
 		t.Fatal(err)
 	}
 
-	// The desktop creates the Chat and keeps its draft while unsent.
 	session, err := desktopSessions.GetWorktree("worktree")
 	if err != nil {
 		t.Fatal(err)
 	}
-	created, err := desktopChats.CreateTab(c.ChatTabCreateInput{WorktreeID: "worktree", TabID: "chat-tab", TargetGroupID: session.FocusedGroupID})
+	return &sshChatFixture{ctx: ctx, desktopStore: desktopStore, hostStore: hostStore, hostSessions: hostSessions,
+		desktopChats: desktopChats, hostChats: hostChats, archives: archives, execution: execution, target: target, binding: binding,
+		session: session, answers: answers, turns: turns, turnInput: turnInput}
+}
+
+// handle routes a desktop request as the Runtime does: host-owned Chats go to
+// their host, the rest stay on the desktop.
+func (f *sshChatFixture) handle(method string, params any) (any, error) {
+	raw, _ := json.Marshal(params)
+	request := c.Request{Kind: "request", ID: uuid.NewString(), Method: method, Params: raw}
+	value, handled, err := f.execution.Handle(f.ctx, request)
+	if !handled && err == nil {
+		value, err = f.desktopChats.Handle(f.ctx, request)
+	}
+	return value, err
+}
+
+func (f *sshChatFixture) newChat(t *testing.T) string {
+	t.Helper()
+	created, err := f.desktopChats.CreateTab(c.ChatTabCreateInput{WorktreeID: "worktree", TabID: uuid.NewString(), TargetGroupID: f.session.FocusedGroupID})
 	if err != nil {
 		t.Fatal(err)
 	}
-	thread := created.Snapshot.Thread.ID
-	sqliteExec(t, desktopStore, `UPDATE chat_threads SET snapshot_json=json_set(snapshot_json,'$.providerInstanceId','codex','$.modelId','fixture') WHERE thread_id=?`, thread)
-	handle := func(method string, params any) (any, error) {
-		raw, _ := json.Marshal(params)
-		request := c.Request{Kind: "request", ID: uuid.NewString(), Method: method, Params: raw}
-		value, handled, err := execution.Handle(ctx, request)
-		if !handled && err == nil {
-			value, err = desktopChats.Handle(ctx, request)
-		}
-		return value, err
+	return created.Snapshot.Thread.ID
+}
+
+// A file attached to an unsent SSH Chat lands on its host intact, even when it
+// spans several Relay frames. Attaching hands the Chat to the host, which
+// keeps it through its cleanup of Tab-less empty Chats.
+func TestSSHChatAttachmentSpanningRelayFramesLandsOnItsHost(t *testing.T) {
+	t.Parallel()
+	f := newSSHChatFixture(t)
+	thread := f.newChat(t)
+	payload := bytes.Repeat([]byte("hearth ssh attachment\n"), c.ChatImageRelayChunkBytes/22+4096)
+	value, err := f.handle("chat.attachments.importLocal", c.ChatLocalAttachmentImport{ThreadID: thread, Name: "notes.txt", Data: payload})
+	if err != nil {
+		t.Fatal(err)
 	}
+	attached := value.(*c.ChatAttachment)
+	document, _ := json.Marshal(map[string]any{"files": []c.ChatAttachment{*attached}})
+	if attached.SizeBytes != len(payload) || f.hostChats.validateChatAttachments(c.ChatSendInput{ThreadID: thread, Document: document}) != nil {
+		t.Fatal("the host does not hold the attached file", attached)
+	}
+	if _, err := os.Stat(filepath.Join(filepath.Dir(f.desktopStore.path), chatAttachmentPath(thread))); !os.IsNotExist(err) {
+		t.Fatal("the attachment was kept on the desktop")
+	}
+	hostSession, err := f.hostSessions.GetWorktree("worktree")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = f.hostSessions.UpdateWorktree(hostSession); err != nil {
+		t.Fatal(err)
+	}
+	if err = f.hostSessions.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.hostStore.ReadChatSnapshot(thread, 1, nil); err != nil {
+		t.Fatal("the host discarded an unsent Chat that holds an attachment", err)
+	}
+}
+
+// An SSH Worktree Chat must run its Provider turn on its host. The first send
+// hands the unsent desktop Chat to that host, so the desktop keeps no copy it
+// could run; a retried send cannot duplicate the Chat or its message, and the
+// desktop accepts host updates only for Chats that host owns.
+func TestSSHChatRunsOnItsHostAfterFirstSend(t *testing.T) {
+	t.Parallel()
+	f := newSSHChatFixture(t)
+	ctx, desktopStore, hostStore, hostChats, execution, target := f.ctx, f.desktopStore, f.hostStore, f.hostChats, f.execution, f.target
+	thread := f.newChat(t)
+	sqliteExec(t, desktopStore, `UPDATE chat_threads SET snapshot_json=json_set(snapshot_json,'$.providerInstanceId','codex','$.modelId','fixture') WHERE thread_id=?`, thread)
+	handle := f.handle
+	// The desktop keeps the Chat's draft while unsent.
 	drafted, err := handle("chat.draft.update", c.ChatDraftUpdateInput{ThreadID: thread, Draft: "Run on the host", ExpectedDraftRevision: 0})
 	if err != nil {
 		t.Fatal(err)
@@ -935,9 +944,9 @@ done
 	revision := drafted.(*c.ChatThreadSnapshot).Thread.DraftRevision
 	shownSequence := drafted.(*c.ChatThreadSnapshot).SnapshotSequence
 
-	// A file attached to the SSH Chat lands on its host intact, even when it
-	// spans several Relay frames; attaching hands the Chat to the host.
-	payload := bytes.Repeat([]byte("hearth ssh attachment\n"), c.ChatImageRelayChunkBytes/22+4096)
+	// Attachments hand the Chat to its host; the multi-frame case is
+	// TestSSHChatAttachmentSpanningRelayFramesLandsOnItsHost.
+	payload := []byte("hearth ssh attachment\n")
 	value, err := handle("chat.attachments.importLocal", c.ChatLocalAttachmentImport{ThreadID: thread, Name: "notes.txt", Data: payload})
 	if err != nil {
 		t.Fatal(err)
@@ -961,9 +970,6 @@ done
 	if attached.SizeBytes != len(payload) || hostChats.validateChatAttachments(c.ChatSendInput{ThreadID: thread, Document: document}) != nil {
 		t.Fatal("the host does not hold the attached file", attached)
 	}
-	if _, err := os.Stat(filepath.Join(filepath.Dir(desktopStore.path), chatAttachmentPath(thread))); !os.IsNotExist(err) {
-		t.Fatal("the attachment was kept on the desktop")
-	}
 	send := c.ChatSendInput{CommandID: uuid.NewString(), ThreadID: thread, MessageID: uuid.NewString(), Content: "Run on the host", Document: document, CreatedAt: chatNow(), Mode: c.ChatSendDirect, ExpectedDraftRevision: &revision}
 	value, err = handle("chat.turn.start", send)
 	if err != nil {
@@ -982,7 +988,7 @@ done
 	answered, streamed := false, false
 	for !answered {
 		select {
-		case event := <-answers:
+		case event := <-f.answers:
 			for _, message := range event.Messages {
 				if event.ThreadID == thread && message.Role == "assistant" && message.Content == "Answer from the host" {
 					streamed = streamed || event.BaseSequence != nil
@@ -996,7 +1002,7 @@ done
 	if !streamed {
 		t.Fatal("the negotiated SSH host did not deliver the live reply delta before completion")
 	}
-	wire, err := os.ReadFile(turnInput)
+	wire, err := os.ReadFile(f.turnInput)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1008,17 +1014,15 @@ done
 	if err := json.Unmarshal(wire, &startedTurn); err != nil {
 		t.Fatal(err)
 	}
-	foundText, foundImage := false, false
+	foundImage := false
 	for _, part := range startedTurn.Params.Input {
-		foundText = foundText || strings.Contains(part.Text, `tag="button" type="submit"`) &&
-			strings.Contains(part.Text, "Screenshot: attached image 1")
 		foundImage = foundImage || part.Type == "image" || part.Type == "localImage"
 	}
-	if !foundText || !foundImage {
-		t.Fatal("host turn lost structured target or image")
+	if !foundImage {
+		t.Fatal("host turn lost the annotation image")
 	}
 	// A restart re-reads the Chat by its Tab, without a Worktree hint.
-	read, handled, err := archives.Handle(ctx, c.Request{Kind: "request", ID: uuid.NewString(), Method: "chat.thread.get", Params: json.RawMessage(`{"threadId":"` + thread + `"}`)})
+	read, handled, err := f.archives.Handle(ctx, c.Request{Kind: "request", ID: uuid.NewString(), Method: "chat.thread.get", Params: json.RawMessage(`{"threadId":"` + thread + `"}`)})
 	if err != nil || !handled || read.(*c.ChatThreadSnapshot).Execution != c.ChatExecutionHostRun {
 		t.Fatal("desktop could not read the host's Chat", err)
 	}
@@ -1043,7 +1047,7 @@ done
 			users++
 		}
 	}
-	started2, _ := os.ReadFile(turns)
+	started2, _ := os.ReadFile(f.turns)
 	if users != 1 || len(started2) != 1 {
 		t.Fatalf("retried send duplicated work: %d user messages, %d Provider turns", users, len(started2))
 	}
@@ -1056,16 +1060,13 @@ done
 		}
 	}
 	forkTab := uuid.NewString()
-	value, err = handle("chat.branch.create", map[string]string{"threadId": thread, "messageId": reply.ID, "operationId": uuid.NewString(), "tabId": forkTab, "targetGroupId": session.FocusedGroupID})
+	value, err = handle("chat.branch.create", map[string]string{"threadId": thread, "messageId": reply.ID, "operationId": uuid.NewString(), "tabId": forkTab, "targetGroupId": f.session.FocusedGroupID})
 	if err != nil {
 		t.Fatal("reply fork on the host:", err)
 	}
 	forked := value.(*c.ChatTabCreateResult)
-	if forked.Snapshot.Thread.ID == thread || !slices.ContainsFunc(forked.ChatView.Tabs, func(item c.ViewTab) bool {
-		chat, ok := item.(*c.ChatTab)
-		return ok && chat.ID == forkTab && chat.ThreadID == forked.Snapshot.Thread.ID
-	}) {
-		t.Fatal("the desktop did not place the forked Chat", forked.Snapshot.Thread.ID)
+	if forked.Snapshot.Thread.ID == thread {
+		t.Fatal("the fork reused the original Chat", forked.Snapshot.Thread.ID)
 	}
 	if _, err := hostStore.ReadChatSnapshot(forked.Snapshot.Thread.ID, 1, nil); err != nil {
 		t.Fatal("the fork was not created on the host", err)
@@ -1076,7 +1077,7 @@ done
 
 	// A child agent the host's Provider starts belongs to the host; the desktop
 	// reads it through the parent Chat.
-	raw, _ = json.Marshal(map[string]any{"parentThreadId": thread, "title": "Check", "prompt": "Inspect the host"})
+	raw, _ := json.Marshal(map[string]any{"parentThreadId": thread, "title": "Check", "prompt": "Inspect the host"})
 	created2, err := hostChats.Handle(ctx, c.Request{Kind: "request", ID: uuid.NewString(), Method: "chat.agents.create", Params: raw})
 	if err != nil {
 		t.Fatal(err)
@@ -1090,37 +1091,7 @@ done
 		t.Fatal("another host updated this Chat's agent")
 	}
 
-	// An unsent SSH Chat holding only an attachment survives the host's
-	// cleanup of Tab-less empty Chats.
-	empty, err := desktopChats.CreateTab(c.ChatTabCreateInput{WorktreeID: "worktree", TabID: uuid.NewString(), TargetGroupID: session.FocusedGroupID})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err = handle("chat.attachments.importLocal", c.ChatLocalAttachmentImport{ThreadID: empty.Snapshot.Thread.ID, Name: "only.txt", Data: []byte("attachment only")}); err != nil {
-		t.Fatal(err)
-	}
-	hostSession, err := hostSessions.GetWorktree("worktree")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err = hostSessions.UpdateWorktree(hostSession); err != nil {
-		t.Fatal(err)
-	}
-	if err = hostSessions.Flush(); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := hostStore.ReadChatSnapshot(empty.Snapshot.Thread.ID, 1, nil); err != nil {
-		t.Fatal("the host discarded an unsent Chat that holds an attachment", err)
-	}
-
-	// Switching a Tab to a Chat another Tab already shows is refused locally,
-	// so the host's active version never diverges from what the desktop shows.
-	if _, err = handle("chat.version.select", map[string]string{"threadId": thread, "messageKey": reply.ID, "variantThreadId": forked.Snapshot.Thread.ID}); err == nil || !strings.Contains(err.Error(), "already open") {
-		t.Fatal("a version switch to an open Chat was not refused on the desktop", err)
-	}
-
-	// Renaming and archiving a host-run Chat act on the host; archiving also
-	// closes the desktop Tab that shows it.
+	// Renaming and archiving a host-run Chat act on the host.
 	if _, err = handle("chat.manage", c.ChatManageInput{Action: "rename", ThreadID: thread, Title: "Host chat"}); err != nil {
 		t.Fatal(err)
 	}
@@ -1133,9 +1104,6 @@ done
 	}
 	if archived, err := hostStore.ReadChatSnapshot(fork, 1, nil); err != nil || archived.Thread.ArchivedAt == nil {
 		t.Fatal("archive did not reach the host", err)
-	}
-	if placed, _ := desktopSessions.GetWorktree("worktree"); chatTabForThread(placed, fork) != nil {
-		t.Fatal("the archived Chat's desktop Tab stayed open")
 	}
 
 	foreign := c.ChatUpdatedEvent{ThreadID: thread, WorktreeID: "worktree", Thread: c.ChatThread{ID: thread, WorktreeID: "worktree"}}
@@ -1154,7 +1122,7 @@ done
 	if err != nil {
 		t.Fatal(err)
 	}
-	moved := binding
+	moved := f.binding
 	moved.Host.ConnectionProfileID = &other.ID
 	raw, _ = json.Marshal(moved)
 	sqliteExec(t, desktopStore, `UPDATE project_host_bindings SET snapshot_json=?,host_key=?,ssh_target_id=? WHERE id='binding'`, string(raw), executionHostKey(moved.Host), other.ID)

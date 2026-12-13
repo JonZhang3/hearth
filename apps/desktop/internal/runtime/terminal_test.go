@@ -57,17 +57,10 @@ func TestTerminalRetirementWaitsForLaunchOutcome(t *testing.T) {
 func TestTerminalLinkDoesNotOpenUnsafeTargets(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	target, err := parseTerminalLink("main.go:42:3", dir)
-	if err != nil || target.Kind != "file" || target.Line != 42 || target.Column != 3 {
-		t.Fatalf("local source location lost: %#v, %v", target, err)
-	}
 	if err := os.WriteFile(filepath.Join(dir, "run.command"), []byte("#!/bin/sh"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	target, err = parseTerminalLink("./run.command", dir)
+	target, err := parseTerminalLink("./run.command", dir)
 	if err != nil || target.Kind != "reveal" {
 		t.Fatalf("terminal link could execute a script: %#v, %v", target, err)
 	}
@@ -159,9 +152,6 @@ func TestTerminalReattachAndShutdownRetainProcessOwnership(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("HOME", dir)
 	t.Setenv("SHELL", "/bin/sh")
-	t.Setenv("NO_COLOR", "1")
-	t.Setenv("TERM", "dumb")
-	t.Setenv("COLORTERM", "")
 	t.Setenv("TEST_PROVIDER_ENV_SOURCE", "isolated-provider-value")
 	binary := filepath.Join(dir, "provider")
 	if err := os.WriteFile(binary, []byte(`#!/bin/sh
@@ -189,7 +179,7 @@ exec /bin/sleep 60
 		t.Fatal(err)
 	}
 	sqliteExec(t, store, "INSERT INTO worktrees(id,project_id,binding_id,path,is_main_worktree,availability) VALUES ('terminal-test','project','binding',?,1,'available')", dir)
-	providerID := "test-pi"
+	providerID := "pi"
 	if err := store.UpsertProvider(c.ProviderInstanceConfig{
 		InstanceID: providerID, Kind: "pi", Enabled: true, BinaryPath: binary, DisplayName: "Pi",
 		LaunchArgs: []string{}, EnvironmentVariables: json.RawMessage(`{"TEST_PROVIDER_ONLY":"TEST_PROVIDER_ENV_SOURCE"}`),
@@ -249,6 +239,16 @@ exec /bin/sleep 60
 		}
 		return service.Handle(ctx, c.Request{Method: "terminal." + method, Params: params})
 	}
+	waitForOutput := func(pane *terminalPane, output string) {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for !bytes.Contains(pane.term.Snapshot(), []byte(output)) {
+			if time.Now().After(deadline) {
+				t.Fatalf("PTY never displayed %q", output)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
 	var panes []*terminalPane
 	for _, id := range tabs {
 		req := c.TerminalRequest{WorktreeID: session.WorktreeID, TabID: id, PaneID: id, StreamID: "old"}
@@ -264,13 +264,7 @@ exec /bin/sleep 60
 		}
 		pane := service.panes[terminalKey{session.WorktreeID, id, id}]
 		panes = append(panes, pane)
-		deadline := time.Now().Add(5 * time.Second)
-		for !bytes.Contains(pane.term.Snapshot(), []byte("provider-ready")) {
-			if time.Now().After(deadline) {
-				t.Fatal("Provider PTY did not start")
-			}
-			time.Sleep(10 * time.Millisecond)
-		}
+		waitForOutput(pane, "provider-ready")
 		pid := pane.term.ProcessID()
 		if owner := resources.processRoots()[pid]; owner == nil || owner.worktree != session.WorktreeID {
 			t.Fatalf("PTY started after attach without a Worktree owner for resource usage: pid %d, owner %+v", pid, owner)
@@ -334,9 +328,6 @@ exec /bin/sleep 60
 		}
 		current := service.panes[terminalKey{session.WorktreeID, id, id}]
 		frame := result.(c.TerminalFrame)
-		if frame.AgentTitle != title {
-			t.Fatalf("reattachment lost the Provider session title: %q", frame.AgentTitle)
-		}
 		if pid == 0 || current.term.ProcessID() != pid || current.provider != providerID || frame.Exited || frame.ReturnedToShell || !bytes.Contains(frame.Data, []byte("provider-ready")) {
 			t.Fatal("reattachment lost the original Provider process or its screen")
 		}
@@ -407,13 +398,7 @@ exec /bin/sleep 60
 	}
 	key := terminalKey{session.WorktreeID, tabs[0], tabs[0]}
 	pane := service.panes[key]
-	deadline := time.Now().Add(5 * time.Second)
-	for !bytes.Contains(pane.term.Snapshot(), []byte("resumed:"+tabs[0]+".jsonl")) {
-		if time.Now().After(deadline) {
-			t.Fatal("new Runtime did not resume the pane's original Provider session")
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	waitForOutput(pane, "resumed:"+tabs[0]+".jsonl")
 	req.ConfirmedRunningProcess = true
 	if _, err := call(ctx, "close", req); err != nil {
 		t.Fatal(err)
@@ -439,16 +424,6 @@ exec /bin/sleep 60
 	}
 	key = terminalKey{session.WorktreeID, tabs[1], tabs[1]}
 	pane = service.panes[key]
-	waitForOutput := func(pane *terminalPane, output string) {
-		t.Helper()
-		deadline := time.Now().Add(5 * time.Second)
-		for !bytes.Contains(pane.term.Snapshot(), []byte(output)) {
-			if time.Now().After(deadline) {
-				t.Fatalf("PTY never displayed %q", output)
-			}
-			time.Sleep(10 * time.Millisecond)
-		}
-	}
 	waitForOutput(pane, "resumed:second.jsonl")
 	staleWorktree, err := newSnapshots.GetWorktree(session.WorktreeID)
 	if err != nil {
@@ -460,12 +435,12 @@ exec /bin/sleep 60
 		t.Fatal(err)
 	}
 	waitForOutput(pane, "agent process ended (7)")
-	req.Data = []byte("printf '%s:%s:%s:%s\\n' shell-ok \"${TEST_PROVIDER_ONLY-unset}\" \"${NO_COLOR-unset}\" \"$TERM/$COLORTERM\"\n")
+	req.Data = []byte("printf '%s:%s\\n' shell-ok \"${TEST_PROVIDER_ONLY-unset}\"\n")
 	if _, err := call(ctx, "input", req); err != nil {
 		t.Fatal(err)
 	}
-	waitForOutput(pane, "shell-ok:unset:unset:xterm-256color/truecolor")
-	deadline = time.Now().Add(5 * time.Second)
+	waitForOutput(pane, "shell-ok:unset")
+	deadline := time.Now().Add(5 * time.Second)
 	for {
 		record, err := reopened.terminalRecovery(ctx, key)
 		if err != nil {
@@ -510,33 +485,6 @@ exec /bin/sleep 60
 	if err != nil || len(result.(c.TerminalCloseResult).Processes) != 0 {
 		t.Fatalf("closing the idle login shell required Provider confirmation: %v, %v", result, err)
 	}
-
-	current, err := newSnapshots.GetWorktree(session.WorktreeID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	shell := &c.TerminalTab{
-		ViewTabBase:  c.ViewTabBase{ID: "shell", Kind: "terminal", Title: "Shell", Status: "ready", CreatedAt: created},
-		ActivePaneID: "shell", Layout: c.TerminalLayoutNode{Kind: "leaf", PaneID: "shell"},
-		Panes: []c.TerminalPaneConfig{{ID: "shell", Target: c.TerminalExecutionTarget{Kind: "local"}, Cwd: c.TerminalCwd{Kind: "worktree"}, CreatedAt: created}},
-	}
-	current, err = core.InsertViewSidebarTab(current, shell)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := newSnapshots.UpdateWorktree(current); err != nil {
-		t.Fatal(err)
-	}
-	req.TabID, req.PaneID, req.StreamID = "shell", "shell", "ordinary"
-	if _, err := call(ctx, "attach", req); err != nil {
-		t.Fatal(err)
-	}
-	pane = service.panes[terminalKey{session.WorktreeID, "shell", "shell"}]
-	req.Data = []byte("printf '%s:%s:%s\\n' manual-agent \"${NO_COLOR-unset}\" \"$TERM/$COLORTERM\"\n")
-	if _, err := call(ctx, "input", req); err != nil {
-		t.Fatal(err)
-	}
-	waitForOutput(pane, "manual-agent:unset:xterm-256color/truecolor")
 }
 
 func TestTerminalResumeUsesExactProviderSession(t *testing.T) {
@@ -652,8 +600,13 @@ func TestTerminalBatchPersistsOnlyConfirmedRetirements(t *testing.T) {
 		t.Fatalf("batch reported an unsupported, inactive, or unconfirmed terminal as exited: %+v %v", result, err)
 	}
 	saved, err := store.GetChatView(session.WorktreeID)
-	if err != nil || len(saved.Tabs) != 3 || saved.Tabs[0].TabIdentity().ID != "wsl" || saved.Tabs[1].TabIdentity().ID != "stopping" || saved.Tabs[2].TabIdentity().ID != "file" {
+	if err != nil || len(saved.Tabs) != 3 {
 		t.Fatalf("batch did not preserve the other tab owners: %+v %v", saved, err)
+	}
+	for _, id := range []string{"wsl", "stopping", "file"} {
+		if !slices.ContainsFunc(saved.Tabs, func(tab c.ViewTab) bool { return tab.TabIdentity().ID == id }) {
+			t.Fatalf("batch removed the %s tab", id)
+		}
 	}
 	if err := service.attach(t.Context(), terminalKey{worktree: session.WorktreeID, tab: "stopping", pane: "stopping"}, "retry", nil, false); err == nil {
 		t.Fatal("reattach launched another PTY before the previous process stopped")

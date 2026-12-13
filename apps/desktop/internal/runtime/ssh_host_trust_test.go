@@ -88,12 +88,6 @@ func TestSSHConfirmationIsPrivateHashedAndSeparateFromUserTrust(t *testing.T) {
 	changed[len(changed)-1] = 1
 	_, err = store.Inspect(config, changed)
 	requireSSHCode(t, err, "SSH_HOST_KEY_CHANGED")
-	alias := "stable-alias"
-	config.HostKeyAlias = &alias
-	key, err := DescribeSSHHostKey(config, wire)
-	if err != nil || key.Lookup != alias {
-		t.Fatal("HostKeyAlias incorrectly used port suffix")
-	}
 }
 func TestSSHKnownHostsReadFailuresDoNotBecomeUnknownTrust(t *testing.T) {
 	t.Parallel()

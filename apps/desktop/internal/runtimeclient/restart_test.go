@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"os"
-	"os/exec"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -325,10 +324,7 @@ func TestRuntimeForceKillUnixTimesAndSignalFailures(t *testing.T) {
 	}
 }
 
-func TestRuntimeOwnedSleeper(t *testing.T) {
-	if os.Args[len(os.Args)-1] != "native-owned-sleeper" {
-		return
-	}
+func ownedSleeperFixture([]string) int {
 	for {
 		time.Sleep(time.Hour)
 	}
@@ -337,11 +333,7 @@ func TestRuntimeOwnedSleeper(t *testing.T) {
 // A real owned process must be found through OS creation identity and terminated
 // through the same verified force path; cleanup never targets a user's process.
 func TestRuntimeSystemForceKillOwnedProcess(t *testing.T) {
-	executable, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	child := exec.Command(executable, "-test.run=^TestRuntimeOwnedSleeper$", "--", "native-owned-sleeper")
+	child := runtimeFixtureCommand("owned-sleeper")
 	if err := child.Start(); err != nil {
 		t.Fatal(err)
 	}

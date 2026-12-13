@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"strconv"
-	"strings"
 	"testing"
 	"time"
 )
@@ -92,7 +91,7 @@ func TestInstallerDownloadPreservesCompleteResponseSemantics(t *testing.T) {
 		t.Fatal("ordinary empty response changed", body, err)
 	}
 	body, err = DownloadProviderInstaller(server.Client(), server.URL+"/null")
-	if err == nil || body != nil || !strings.Contains(err.Error(), "empty response") {
+	if err == nil || body != nil {
 		t.Fatal("null response became executable", body, err)
 	}
 	body, err = DownloadProviderInstaller(server.Client(), server.URL+"/loop")

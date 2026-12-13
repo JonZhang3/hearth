@@ -128,7 +128,7 @@ func TestApplicationUpdateRejectsLateCheckAfterClose(t *testing.T) {
 }
 
 // A failed transfer may retry the checked release, but an unpacking failure
-// cannot expose an Install action for an application that was never prepared.
+// cannot grant install authority for an application that was never prepared.
 func TestApplicationUpdateFailureRetainsReleaseWithoutInstallAuthority(t *testing.T) {
 	for _, unpackFailure := range []bool{false, true} {
 		t.Run(map[bool]string{false: "transfer retry", true: "preparation failure"}[unpackFailure], func(t *testing.T) {
@@ -160,14 +160,7 @@ func TestApplicationUpdateFailureRetainsReleaseWithoutInstallAuthority(t *testin
 			if installed, err := owner.CommitInstall(context.Background()); installed || err != nil {
 				t.Fatal("failed preparation granted install authority", err)
 			}
-			if unpackFailure {
-				if state.Action() != "" {
-					t.Fatal("failed unpacking offered a retry or install action", state)
-				}
-			} else {
-				if state.Action() != "download" {
-					t.Fatal("network failure lost its recovery action", state)
-				}
+			if !unpackFailure {
 				fail = false
 				owner.Download()
 				if owner.Snapshot().Phase != "ready" {

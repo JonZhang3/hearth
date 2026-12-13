@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"strconv"
@@ -23,20 +22,23 @@ import (
 	c "github.com/JonZhang3/hearth/internal/contracts"
 )
 
+func init() {
+	runtimeFixtures["managed"] = managedRuntimeFixture
+	runtimeFixtures["owned-tree-root"] = ownedTreeRootFixture
+	runtimeFixtures["owned-tree-middle"] = ownedTreeMiddleFixture
+}
+
 // This is a protocol fixture with real storage and process ownership, not an
 // application entry. No Terminal, Provider or UI subsystem is represented here.
-func TestManagedRuntimeFixture(t *testing.T) {
-	if len(os.Args) < 3 || os.Args[len(os.Args)-2] != "managed-runtime-fixture" {
-		return
-	}
-	root := os.Args[len(os.Args)-1]
+func managedRuntimeFixture(args []string) int {
+	root := args[0]
 	if _, err := os.Stat(filepath.Join(root, "storage-unavailable")); err == nil {
-		os.Exit(c.RuntimeExitStorageUnavailable)
+		return c.RuntimeExitStorageUnavailable
 	}
 	gate := filepath.Join(root, "startup-gate")
 	if _, err := os.Stat(gate); err == nil {
 		if err := os.WriteFile(filepath.Join(root, "startup-pid"), []byte(strconv.Itoa(os.Getpid())), 0600); err != nil {
-			t.Fatal(err)
+			return 8
 		}
 		for err == nil {
 			time.Sleep(10 * time.Millisecond)
@@ -45,15 +47,15 @@ func TestManagedRuntimeFixture(t *testing.T) {
 	}
 	lock, err := ownership.Acquire(root)
 	if err != nil {
-		os.Exit(2)
+		return 2
 	}
 	storage, err := hearthruntime.OpenSQLiteStorage(filepath.Join(root, "hearth.sqlite3"))
 	if err != nil {
-		os.Exit(3)
+		return 3
 	}
 	sessions, err := hearthruntime.NewChatViewStore(storage, func(error) { os.Exit(4) })
 	if err != nil {
-		os.Exit(5)
+		return 5
 	}
 	// Model the original fixture's Main-owned signal boundary without changing
 	// signal handling of the parent test process.
@@ -108,29 +110,22 @@ func TestManagedRuntimeFixture(t *testing.T) {
 	stop()
 	signal.Stop(interrupt)
 	if err != nil && !errors.Is(err, context.Canceled) {
-		os.Exit(6)
+		return 6
 	}
 	if sessions.Close() != nil || storage.Close() != nil || lock.Close() != nil {
-		os.Exit(7)
+		return 7
 	}
-	os.Exit(0)
+	return 0
 }
 
 func TestSupervisedResourceRestartReplacesOnlyItsOwnedRuntime(t *testing.T) {
-	executable, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	start := func(root string) (*Client, error) {
-		return Start(executable, "-test.run=^TestManagedRuntimeFixture$", "--", "managed-runtime-fixture", root)
-	}
-	unrelated, err := start(t.TempDir())
+	unrelated, err := startRuntimeFixture("managed", t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer unrelated.Close()
 	root := t.TempDir()
-	client, err := startSupervisedClient(func() (*Client, error) { return start(root) }, runtimeReadinessTimeout)
+	client, err := startSupervisedClient(func() (*Client, error) { return startRuntimeFixture("managed", root) }, fastSupervisorTiming)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -199,14 +194,10 @@ func TestSupervisedResourceRestartReplacesOnlyItsOwnedRuntime(t *testing.T) {
 // A crash after accepting a mutation must not dispatch that mutation to the
 // next child. The same desktop client still needs to read the durable state.
 func TestSupervisedRuntimeRecoversNavigationWithoutReplayingMutation(t *testing.T) {
-	executable, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
 	root := t.TempDir()
 	client, err := startSupervisedClient(func() (*Client, error) {
-		return Start(executable, "-test.run=^TestManagedRuntimeFixture$", "--", "managed-runtime-fixture", root)
-	}, runtimeReadinessTimeout)
+		return startRuntimeFixture("managed", root)
+	}, fastSupervisorTiming)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -272,11 +263,17 @@ func TestSupervisedRuntimeWaitsForSlowStartup(t *testing.T) {
 		client *Client
 		err    error
 	}
+	// Hold the child past the 2s request frame deadline but inside its
+	// readiness budget: only the readiness timeout may end the wait.
+	timing := supervisorTiming{readiness: 4 * time.Second, firstRetry: time.Second, maxRetry: 30 * time.Second}
+	hold := 3 * time.Second
 	started := make(chan result)
 	testDone := make(chan struct{})
 	defer close(testDone)
 	go func() {
-		client, err := StartSupervisedWithMcpHost(os.Args[0], nil, "-test.run=^TestManagedRuntimeFixture$", "--", "managed-runtime-fixture", root)
+		client, err := startSupervisedClient(func() (*Client, error) {
+			return startRuntimeFixture("managed", root)
+		}, timing)
 		select {
 		case started <- result{client, err}:
 		case <-testDone:
@@ -308,7 +305,7 @@ func TestSupervisedRuntimeWaitsForSlowStartup(t *testing.T) {
 			run.client.Close()
 		}
 		t.Fatalf("supervisor stopped waiting for a healthy child: %v", run.err)
-	case <-time.After(11 * time.Second):
+	case <-time.After(hold):
 	}
 	if err := os.Remove(gate); err != nil {
 		t.Fatal(err)
@@ -347,12 +344,12 @@ func TestSupervisedRuntimeReapsUnresponsiveReplacementAndRetries(t *testing.T) {
 				return nil, err
 			}
 		}
-		child, err := Start(os.Args[0], "-test.run=^TestManagedRuntimeFixture$", "--", "managed-runtime-fixture", root)
+		child, err := startRuntimeFixture("managed", root)
 		if err == nil && attempt <= 3 {
 			children <- child
 		}
 		return child, err
-	}, 2*time.Second)
+	}, supervisorTiming{readiness: 2 * time.Second, firstRetry: 50 * time.Millisecond, maxRetry: 200 * time.Millisecond})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -383,7 +380,9 @@ func TestSupervisedRuntimeReapsUnresponsiveReplacementAndRetries(t *testing.T) {
 // directory must bring the same desktop client back without restarting it.
 func TestSupervisedRuntimeRetriesTemporaryStorageFailure(t *testing.T) {
 	root := t.TempDir()
-	client, err := StartSupervisedWithMcpHost(os.Args[0], nil, "-test.run=^TestManagedRuntimeFixture$", "--", "managed-runtime-fixture", root)
+	client, err := startSupervisedClient(func() (*Client, error) {
+		return startRuntimeFixture("managed", root)
+	}, fastSupervisorTiming)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -429,14 +428,8 @@ func TestSupervisedRuntimeRetriesTemporaryStorageFailure(t *testing.T) {
 // exits, and see navigation flushed before shutdown. SIGINT cannot tear down the
 // old Runtime behind Main's unsaved-content confirmation boundary.
 func TestManagedRestartRealProcessPreservesFlushedStorage(t *testing.T) {
-	executable, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
 	root := t.TempDir()
-	start := func() (*Client, error) {
-		return Start(executable, "-test.run=^TestManagedRuntimeFixture$", "--", "managed-runtime-fixture", root)
-	}
+	start := func() (*Client, error) { return startRuntimeFixture("managed", root) }
 	first, err := start()
 	if err != nil {
 		t.Fatal(err)
@@ -507,45 +500,38 @@ func TestManagedRestartRealProcessPreservesFlushedStorage(t *testing.T) {
 	}
 }
 
-func TestOwnedRuntimeTreeFixture(t *testing.T) {
-	mode := os.Args[len(os.Args)-1]
-	if mode != "owned-tree-root" && mode != "owned-tree-middle" {
-		return
+func ownedTreeMiddleFixture([]string) int {
+	child := runtimeFixtureCommand("owned-sleeper")
+	if child.Start() != nil {
+		return 3
 	}
-	executable, err := os.Executable()
-	if err != nil {
-		os.Exit(2)
-	}
-	if mode == "owned-tree-middle" {
-		child := exec.Command(executable, "-test.run=^TestRuntimeOwnedSleeper$", "--", "native-owned-sleeper")
-		if child.Start() != nil {
-			os.Exit(3)
-		}
-		fmt.Println(child.Process.Pid)
-		_, _ = io.Copy(io.Discard, os.Stdin)
-		os.Exit(0)
-	}
-	middle := exec.Command(executable, "-test.run=^TestOwnedRuntimeTreeFixture$", "--", "owned-tree-middle")
+	fmt.Println(child.Process.Pid)
+	_, _ = io.Copy(io.Discard, os.Stdin)
+	return 0
+}
+
+func ownedTreeRootFixture([]string) int {
+	middle := runtimeFixtureCommand("owned-tree-middle")
 	control, err := middle.StdinPipe()
 	if err != nil {
-		os.Exit(4)
+		return 4
 	}
 	output, err := middle.StdoutPipe()
 	if err != nil || middle.Start() != nil {
-		os.Exit(5)
+		return 5
 	}
 	scanner := bufio.NewScanner(output)
 	if !scanner.Scan() {
-		os.Exit(6)
+		return 6
 	}
 	fmt.Println(scanner.Text())
 	commands := bufio.NewScanner(os.Stdin)
 	if !commands.Scan() {
-		os.Exit(7)
+		return 7
 	}
 	_ = control.Close()
 	if middle.Wait() != nil {
-		os.Exit(8)
+		return 8
 	}
 	fmt.Println("detached")
 	for {
@@ -557,11 +543,7 @@ func TestOwnedRuntimeTreeFixture(t *testing.T) {
 // sweep must still remove that exact service lifetime without touching any new
 // process that later reuses its PID.
 func TestSystemForceKillFindsRealReparentedDescendant(t *testing.T) {
-	executable, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	root := exec.Command(executable, "-test.run=^TestOwnedRuntimeTreeFixture$", "--", "owned-tree-root")
+	root := runtimeFixtureCommand("owned-tree-root")
 	input, err := root.StdinPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -681,3 +663,7 @@ func TestSystemForceKillFindsRealReparentedDescendant(t *testing.T) {
 		}
 	}
 }
+
+// fastSupervisorTiming keeps the production readiness budget but retries
+// replacements quickly, so recovery tests do not wait on real backoff.
+var fastSupervisorTiming = supervisorTiming{readiness: runtimeReadinessTimeout, firstRetry: 50 * time.Millisecond, maxRetry: 200 * time.Millisecond}

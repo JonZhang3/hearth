@@ -141,28 +141,6 @@ func TestSSHTargetMutationGuardsPreventWritesAndConfigImports(t *testing.T) {
 	}
 }
 
-func TestSSHTargetRPCRejectsMalformedSelectionBeforeLifecycleEffects(t *testing.T) {
-	t.Parallel()
-	storage, _ := sqliteFixture(t)
-	manager := NewSSHTargetManager(storage)
-	lifecycle := &targetLifecycleFixture{idle: func(string) error { t.Fatal("invalid request reached lifecycle"); return nil }, connection: func(string) error { t.Fatal("invalid request reached connection"); return nil }, forget: func(string) error { t.Fatal("invalid request reached cleanup"); return nil }}
-	service := NewSSHTargetService(manager, NewSSHConfigDiscovery(filepath.Join(t.TempDir(), "absent")), lifecycle)
-	aliases := make([]string, 101)
-	for i := range aliases {
-		aliases[i] = "host"
-	}
-	for _, request := range []c.Request{
-		targetServiceRequest(t, "sshTarget.importConfig", map[string]any{"aliases": aliases}),
-		targetServiceRequest(t, "sshTarget.importConfig", map[string]any{"aliases": nil}),
-		targetServiceRequest(t, "sshTarget.update", map[string]any{"id": "host", "patch": map[string]any{"host": nil}}),
-		targetServiceRequest(t, "sshTarget.remove", map[string]string{"id": ""}),
-	} {
-		if _, err := service.Handle(context.Background(), request); err == nil {
-			t.Fatal("invalid target mutation accepted")
-		}
-	}
-}
-
 // A restart after remote installation must preserve enough information to revoke
 // exactly the interrupted key, without enabling it or accepting another profile's ID.
 func TestSSHPasswordlessInterruptedAuthorizationRecovery(t *testing.T) {

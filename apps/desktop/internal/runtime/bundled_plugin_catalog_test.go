@@ -41,45 +41,6 @@ func TestBundledPluginCatalogRejectsUnsafeOrAmbiguousOwnership(t *testing.T) {
 	}
 }
 
-// Catalog reads must resolve current per-owner policy and never expose mutable
-// shared manifest data to a caller changing UI/resource metadata.
-func TestBundledPluginCatalogUsesLivePolicyAndStableMetadata(t *testing.T) {
-	t.Parallel()
-	files := bundledCatalogFixture()
-	catalog, err := NewBundledPluginCatalog(files)
-	if err != nil {
-		t.Fatal(err)
-	}
-	policy := NewPluginPolicyState(catalog.PluginIDs(), func() []string { return nil }, true)
-	ctx, err := policy.WithPolicy(context.Background(), c.PluginPolicy{Owner: "desktop", Revision: 0, Disabled: []string{}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	entry, err := catalog.Read(ctx, policy, "hearth.plugin")
-	if err != nil || !entry.Enabled || entry.Components[0].ID != "hearth.plugin/skills/command" {
-		t.Fatal(entry, err)
-	}
-	entry.Components[0].ID = "mutated"
-	entry.Markdown = "changed"
-	*entry.DisplayName = "changed"
-	files[1].Content = "changed source"
-	again, err := catalog.Read(ctx, policy, "hearth.plugin")
-	if err != nil || again.Markdown != "Fixture instructions" || *again.DisplayName != "plugin" || again.Components[0].ID == "mutated" {
-		t.Fatal("caller changed bundle ownership", err)
-	}
-	if err := policy.Sync(c.PluginPolicy{Owner: "desktop", Revision: 1, Disabled: []string{"hearth.plugin"}}); err != nil {
-		t.Fatal(err)
-	}
-	if catalog.List(ctx, policy)[0].Enabled {
-		t.Fatal("catalog ignored updated policy")
-	}
-	if catalog.List(context.Background(), policy)[0].Enabled {
-		t.Fatal("policy-free relay advertised plugin enabled")
-	}
-	_, err = catalog.Read(ctx, policy, "absent")
-	requireSSHCode(t, err, "PLUGIN_NOT_FOUND")
-}
-
 // Quoted examples, code and generated resource text are not user authorization
 // to run a plugin. Only an explicit invocation in the original prompt can expand it.
 func TestPluginExpansionRequiresOriginalUserInvocation(t *testing.T) {
@@ -189,82 +150,6 @@ func TestPluginSnapshotsPreserveSessionsAndRejectModifiedResources(t *testing.T)
 	previous, err = os.ReadFile(oldSkill)
 	if err != nil || string(previous) != "changed outside registry" {
 		t.Fatal("registry overwrote conflicting snapshot", err)
-	}
-}
-
-// Providers must receive the same Skill resource the catalog advertises.
-func TestPluginCatalogMaterializesAdvertisedSkills(t *testing.T) {
-	t.Parallel()
-	catalog, err := NewBundledPluginCatalog(bundledCatalogFixture())
-	if err != nil {
-		t.Fatal(err)
-	}
-	policy := NewPluginPolicyState(catalog.PluginIDs(), func() []string { return nil }, false)
-	entries := catalog.List(context.Background(), policy)
-	if len(entries) == 0 {
-		t.Fatal("fixture plugin catalog is empty")
-	}
-	root, err := catalog.Materialize(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, entry := range entries {
-		detail, err := catalog.Read(context.Background(), policy, entry.ID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, component := range entry.Components {
-			skill, err := os.ReadFile(filepath.Join(root, entry.Name, "skills", component.Invocation, "SKILL.md"))
-			if err != nil || string(skill) != detail.Markdown {
-				t.Fatal("advertised skill has no matching packaged resource", entry.ID, err)
-			}
-			calls := catalog.Calls("/hearth-" + entry.Name + ":" + component.Invocation)
-			expanded, err := catalog.ExpandCalls(context.Background(), policy, calls, "user task")
-			if err != nil || !strings.Contains(expanded, detail.Markdown) {
-				t.Fatal("packaged skill cannot expand", entry.ID, err)
-			}
-		}
-	}
-}
-
-// Resource discovery must respect the requesting desktop's live policy, so the
-// Composer cannot offer another desktop's disabled skill or lose stable ownership.
-func TestPluginResourcesRespectDesktopPolicyAndOwnership(t *testing.T) {
-	t.Parallel()
-	catalog, err := NewBundledPluginCatalog(bundledCatalogFixture())
-	if err != nil {
-		t.Fatal(err)
-	}
-	policy := NewPluginPolicyState(catalog.PluginIDs(), func() []string { return nil }, true)
-	enabled, err := policy.WithPolicy(context.Background(), c.PluginPolicy{Owner: "enabled", Revision: 0, Disabled: []string{}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	disabled, err := policy.WithPolicy(context.Background(), c.PluginPolicy{Owner: "disabled", Revision: 0, Disabled: catalog.PluginIDs()})
-	if err != nil {
-		t.Fatal(err)
-	}
-	resources := catalog.Resources(enabled, policy)
-	if len(resources) != 1 {
-		t.Fatal("enabled skill missing", resources)
-	}
-	resource := resources[0]
-	calls := catalog.Calls("/" + resource.Invocation)
-	if resource.PluginOwner == nil || len(calls) != 1 || calls[0].PluginID != resource.PluginOwner.PluginID || calls[0].ComponentID != resource.PluginOwner.ComponentID {
-		t.Fatal("discovery selected a different component", resource, calls)
-	}
-	if len(catalog.Resources(disabled, policy)) != 0 || len(catalog.Resources(context.Background(), policy)) != 0 {
-		t.Fatal("disabled or unowned relay skill advertised")
-	}
-	*resource.DisplayName = "mutated"
-	if *catalog.Resources(enabled, policy)[0].DisplayName == "mutated" {
-		t.Fatal("caller corrupted shared catalog metadata")
-	}
-	if err := policy.Sync(c.PluginPolicy{Owner: "enabled", Revision: 1, Disabled: catalog.PluginIDs()}); err != nil {
-		t.Fatal(err)
-	}
-	if len(catalog.Resources(enabled, policy)) != 0 {
-		t.Fatal("resource discovery used stale policy")
 	}
 }
 

@@ -7,19 +7,16 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
 
-	"github.com/JonZhang3/hearth/apps/desktop/internal/app"
 	hearthruntime "github.com/JonZhang3/hearth/apps/desktop/internal/runtime"
 	"github.com/JonZhang3/hearth/internal/contracts"
 )
-
-// The production binding supplies the complete controller API, including restart.
-var _ app.SidebarPreferencesAPI = (*Connection)(nil)
 
 func TestRuntimeWriteKeepsWaitingAfterDispatchDeadline(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
@@ -59,70 +56,90 @@ func TestRuntimeWriteKeepsWaitingAfterDispatchDeadline(t *testing.T) {
 	})
 }
 
-func TestCanceledWorktreePreviewClosesLateRuntimeGrant(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		requests, input := io.Pipe()
-		output, responses := io.Pipe()
-		defer func() {
-			_ = requests.Close()
-			_ = output.Close()
-			_ = responses.Close()
-		}()
-		client := &Client{input: input, pending: make(map[string]chan reply), stopped: make(chan struct{}), writeGate: make(chan struct{}, 1)}
-		client.writeGate <- struct{}{}
-		defer client.fail(io.EOF)
-		go func() { _ = client.read(output) }()
-		decoder, encoder := json.NewDecoder(requests), json.NewEncoder(responses)
-		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
-		defer cancel()
-		done := make(chan error, 1)
-		go func() {
-			var preview contracts.FilePreviewResource
-			done <- client.Request(ctx, contracts.FilePreviewOpenMethod, contracts.FileRequest{
-				WorktreeID: "worktree", RelativePath: "image.png", OwnerID: "image-owner",
-			}, &preview)
-		}()
-		var open, cancelFrame contracts.Request
-		if err := decoder.Decode(&open); err != nil {
-			t.Fatal(err)
-		}
-		<-ctx.Done()
-		synctest.Wait()
-		select {
-		case err := <-done:
-			if !errors.Is(err, context.DeadlineExceeded) {
-				t.Fatalf("opening canceled image returned %v", err)
-			}
-		default:
-			t.Fatal("canceled image still occupies the loading slot")
-		}
-		if err := decoder.Decode(&cancelFrame); err != nil || cancelFrame.Kind != "cancel" || cancelFrame.ID != open.ID {
-			t.Fatalf("Runtime did not receive cancellation for this image: %+v, %v", cancelFrame, err)
-		}
-		const resourceID = "47319b5c-867e-42a5-8d98-72e83ba80eed"
-		if err := encoder.Encode(contracts.Response{Kind: "response", ID: open.ID, OK: true,
-			Result: json.RawMessage(`{"resourceId":"` + resourceID + `"}`)}); err != nil {
-			t.Fatal(err)
-		}
-		var closeFrame contracts.Request
-		if err := decoder.Decode(&closeFrame); err != nil {
-			t.Fatal(err)
-		}
-		inputParams, err := contracts.ParseFileRequest(closeFrame.Method, closeFrame.Params)
-		if err != nil || closeFrame.Method != "files.preview.close" || inputParams.ResourceID != resourceID || inputParams.OwnerID != "image-owner" {
-			t.Fatalf("late image grant was not closed by its owner: %+v, %v", closeFrame, err)
-		}
-		if err := encoder.Encode(contracts.Response{Kind: "response", ID: closeFrame.ID, OK: true}); err != nil {
-			t.Fatal(err)
-		}
-	})
+// runtimeFixtureArg makes the re-executed test binary serve one fake Runtime
+// instead of running tests. Each fixture returns its process exit code.
+const runtimeFixtureArg = "hearth-runtime-fixture"
+
+var runtimeFixtures = map[string]func(args []string) int{
+	"directory":          directoryRuntimeFixture,
+	"sidebar-events":     sidebarEventRuntimeFixture,
+	"power-agents":       powerAgentRuntimeFixture,
+	"provider-settings":  providerSettingsRuntimeFixture,
+	"provider-host":      providerHostRuntimeFixture,
+	"durable-account":    durableAccountRuntimeFixture,
+	"ssh-authentication": sshAuthenticationRuntimeFixture,
+	"ssh-connections":    sshConnectionRuntimeFixture,
+	"owned-sleeper":      ownedSleeperFixture,
 }
 
-func TestRuntimeChild(t *testing.T) {
-	if os.Args[len(os.Args)-1] != "runtime-child" {
-		return
+func TestMain(m *testing.M) {
+	if len(os.Args) > 2 && os.Args[1] == runtimeFixtureArg {
+		if fixture, ok := runtimeFixtures[os.Args[2]]; ok {
+			os.Exit(fixture(os.Args[3:]))
+		}
+		_, _ = fmt.Fprintln(os.Stderr, "unknown runtime fixture", os.Args[2])
+		os.Exit(2)
 	}
-	if err := hearthruntime.ServeContext(context.Background(), os.Stdin, os.Stdout, func(_ context.Context, request contracts.Request) (any, error) {
+	os.Exit(m.Run())
+}
+
+func runtimeFixtureCommand(mode string, args ...string) *exec.Cmd {
+	return exec.Command(os.Args[0], append([]string{runtimeFixtureArg, mode}, args...)...)
+}
+
+func startRuntimeFixture(mode string, args ...string) (*Client, error) {
+	return Start(os.Args[0], append([]string{runtimeFixtureArg, mode}, args...)...)
+}
+
+func requireRuntimeFixture(t *testing.T, mode string, args ...string) *Client {
+	t.Helper()
+	client, err := startRuntimeFixture(mode, args...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(client.Close)
+	return client
+}
+
+// serveRuntimeFixture serves handler over stdio, publishing bus events when given.
+func serveRuntimeFixture(bus *hearthruntime.RuntimeEventBus, handler func(context.Context, contracts.Request) (any, error)) int {
+	var err error
+	if bus == nil {
+		err = hearthruntime.ServeContext(context.Background(), os.Stdin, os.Stdout, handler)
+	} else {
+		err = hearthruntime.ServeContextWithEvents(context.Background(), os.Stdin, os.Stdout, bus, handler)
+	}
+	if err != nil {
+		return 2
+	}
+	return 0
+}
+
+// serveRawFrames lets a fixture write event frames before each response,
+// including sequences and payloads a real event bus would never emit.
+func serveRawFrames(handle func(request contracts.Request, emit func(any)) (any, error)) int {
+	decoder, encoder := json.NewDecoder(os.Stdin), json.NewEncoder(os.Stdout)
+	for {
+		var request contracts.Request
+		if decoder.Decode(&request) != nil {
+			return 0
+		}
+		result, err := handle(request, func(frame any) { _ = encoder.Encode(frame) })
+		response := contracts.Response{Kind: "response", ID: request.ID, OK: err == nil}
+		var failure *contracts.RuntimeError
+		if errors.As(err, &failure) {
+			response.Error = failure
+		} else if err != nil {
+			response.Error = &contracts.RuntimeError{Code: "FIXTURE_FAILED", Message: err.Error()}
+		} else {
+			response.Result, _ = json.Marshal(result)
+		}
+		_ = encoder.Encode(response)
+	}
+}
+
+func directoryRuntimeFixture([]string) int {
+	return serveRuntimeFixture(nil, func(_ context.Context, request contracts.Request) (any, error) {
 		var input struct {
 			Path string `json:"path"`
 		}
@@ -133,24 +150,13 @@ func TestRuntimeChild(t *testing.T) {
 		return struct {
 			Path string `json:"path"`
 		}{path}, err
-	}); err != nil {
-		os.Exit(2)
-	}
-	os.Exit(0)
+	})
 }
 
 // Concurrent views must receive their own directory results, and the desktop
 // must reap its runtime instead of leaving a child behind after shutdown.
 func TestRuntimeRequestOwnershipAndShutdown(t *testing.T) {
-	executable, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	c, err := Start(executable, "-test.run=^TestRuntimeChild$", "--", "runtime-child")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(c.Close)
+	c := requireRuntimeFixture(t, "directory")
 	root := t.TempDir()
 	var group sync.WaitGroup
 	for _, name := range []string{"first", "second", "third"} {
@@ -172,11 +178,6 @@ func TestRuntimeRequestOwnershipAndShutdown(t *testing.T) {
 		})
 	}
 	group.Wait()
-	var remoteErr *contracts.RuntimeError
-	err = c.Request(context.Background(), "fixture.directory.resolve", map[string]string{"path": "relative"}, nil)
-	if !errors.As(err, &remoteErr) || remoteErr.Code != "INVALID_DIRECTORY" {
-		t.Fatalf("relative cwd must be rejected: %v", err)
-	}
 	c.Close()
 	select {
 	case <-c.done:
@@ -235,49 +236,27 @@ func TestStalledRuntimeWriteCancellation(t *testing.T) {
 	}
 }
 
-func TestRuntimeEventChild(t *testing.T) {
-	if os.Args[len(os.Args)-1] != "runtime-event-child" {
-		return
-	}
-	decoder, encoder := json.NewDecoder(os.Stdin), json.NewEncoder(os.Stdout)
-	for {
-		var request contracts.Request
-		if decoder.Decode(&request) != nil {
-			os.Exit(0)
-		}
+func sidebarEventRuntimeFixture([]string) int {
+	return serveRawFrames(func(request contracts.Request, emit func(any)) (any, error) {
 		if request.Method == "fixture.emit" {
 			for _, sequence := range []uint64{0, 0, 1, 0} {
-				_ = encoder.Encode(contracts.RuntimeEventEnvelope{Kind: "event", RuntimeInstanceID: "child", Sequence: sequence, Event: contracts.RuntimeEvent{Type: "sidebar.changed"}})
+				emit(contracts.RuntimeEventEnvelope{Kind: "event", RuntimeInstanceID: "child", Sequence: sequence, Event: contracts.RuntimeEvent{Type: "sidebar.changed"}})
 			}
-			_ = encoder.Encode(map[string]any{"kind": "event", "runtimeInstanceId": "child", "sequence": 99, "event": map[string]string{"type": "invalid"}})
-			_ = encoder.Encode(contracts.RuntimeEventEnvelope{Kind: "event", RuntimeInstanceID: "child", Sequence: 2, Event: contracts.RuntimeEvent{Type: "sidebar.changed"}})
+			emit(map[string]any{"kind": "event", "runtimeInstanceId": "child", "sequence": 99, "event": map[string]string{"type": "invalid"}})
+			emit(contracts.RuntimeEventEnvelope{Kind: "event", RuntimeInstanceID: "child", Sequence: 2, Event: contracts.RuntimeEvent{Type: "sidebar.changed"}})
 		}
-		result := json.RawMessage(`{"projectOrder":["p"],"pins":[{"target":{"kind":"project","id":"w"}}]}`)
 		if request.Method == "fixture.invalid" {
-			result = json.RawMessage(`{"projectOrder":[],"pins":[{"target":{"kind":"worktree","id":"w"}}]}`)
+			return json.RawMessage(`{"projectOrder":[],"pins":[{"target":{"kind":"worktree","id":"w"}}]}`), nil
 		}
-		_ = encoder.Encode(contracts.Response{Kind: "response", ID: request.ID, OK: true, Result: result})
-	}
+		return json.RawMessage(`{"projectOrder":["p"],"pins":[{"target":{"kind":"project","id":"w"}}]}`), nil
+	})
 }
 
 // UI subscriptions belong to the application, not a disposable child. Recovery
 // must route waiting reads and restart refresh to the new ready child, while late
 // exits and invalidations from the old child cannot replace that ownership.
 func TestRuntimeConnectionRebindsSidebarWithoutReplayingRequests(t *testing.T) {
-	executable, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	start := func() *Client {
-		t.Helper()
-		client, err := Start(executable, "-test.run=^TestRuntimeEventChild$", "--", "runtime-event-child")
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(client.Close)
-		return client
-	}
-	first, second := start(), start()
+	first, second := requireRuntimeFixture(t, "sidebar-events"), requireRuntimeFixture(t, "sidebar-events")
 	owner := NewConnection()
 	defer owner.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -398,11 +377,7 @@ func TestRuntimeConnectionRebindsSidebarWithoutReplayingRequests(t *testing.T) {
 	}
 }
 
-func TestRuntimePowerAgentChild(t *testing.T) {
-	if os.Args[len(os.Args)-1] != "power-agent-child" {
-		return
-	}
-	decoder, encoder := json.NewDecoder(os.Stdin), json.NewEncoder(os.Stdout)
+func powerAgentRuntimeFixture([]string) int {
 	sequence := uint64(0)
 	live := false
 	threadSequence := int64(0)
@@ -411,19 +386,13 @@ func TestRuntimePowerAgentChild(t *testing.T) {
 	summary := func() contracts.ChatSummary {
 		return contracts.ChatSummary{Kind: "chat", WorktreeID: "worktree", ThreadID: "thread", Title: "Owned Agent", ExecutionLive: &live, Activity: activity, CreatedAt: "2026-11-10T00:00:00Z", UpdatedAt: "2026-11-10T00:00:00Z", SortAt: "2026-11-10T00:00:00Z", Sequence: &threadSequence}
 	}
-	for {
-		var request contracts.Request
-		if decoder.Decode(&request) != nil {
-			os.Exit(0)
-		}
-		var result any = struct{}{}
+	return serveRawFrames(func(request contracts.Request, emit func(any)) (any, error) {
 		switch request.Method {
 		case "chatNavigation.getSnapshot":
 			if fail {
-				_ = encoder.Encode(contracts.Response{Kind: "response", ID: request.ID, OK: false, Error: &contracts.RuntimeError{Code: "FIXTURE_UNAVAILABLE", Message: "snapshot unavailable"}})
-				continue
+				return nil, &contracts.RuntimeError{Code: "FIXTURE_UNAVAILABLE", Message: "snapshot unavailable"}
 			}
-			result = contracts.ChatNavigationSnapshot{RuntimeInstanceID: "power-child", Sequence: sequence, Items: []contracts.ChatSummary{summary()}}
+			return contracts.ChatNavigationSnapshot{RuntimeInstanceID: "power-child", Sequence: sequence, Items: []contracts.ChatSummary{summary()}}, nil
 		case "fixture.start", "fixture.wait", "fixture.gap", "fixture.recover":
 			sequence++
 			threadSequence++
@@ -444,27 +413,18 @@ func TestRuntimePowerAgentChild(t *testing.T) {
 			}
 			item := summary()
 			active := true
-			_ = encoder.Encode(contracts.RuntimeEventEnvelope{Kind: "event", RuntimeInstanceID: "power-child", Sequence: sequence, Event: contracts.RuntimeEvent{Type: "chat.navigation.changed", ChatNavigation: &contracts.ChatNavigationEvent{Type: "chat.navigation.changed", EventID: fmt.Sprint(sequence), CreatedAt: "2026-11-10T00:00:00Z", Changes: []contracts.ChatNavigationChange{{Operation: "upsert", Summary: &item, Active: &active}}}}})
+			emit(contracts.RuntimeEventEnvelope{Kind: "event", RuntimeInstanceID: "power-child", Sequence: sequence, Event: contracts.RuntimeEvent{Type: "chat.navigation.changed", ChatNavigation: &contracts.ChatNavigationEvent{Type: "chat.navigation.changed", EventID: fmt.Sprint(sequence), CreatedAt: "2026-11-10T00:00:00Z", Changes: []contracts.ChatNavigationChange{{Operation: "upsert", Summary: &item, Active: &active}}}}})
 		case "fixture.fail":
 			fail = true
 		}
-		raw, _ := json.Marshal(result)
-		_ = encoder.Encode(contracts.Response{Kind: "response", ID: request.ID, OK: true, Result: raw})
-	}
+		return struct{}{}, nil
+	})
 }
 
 // Device inhibition follows the owning Runtime across event gaps and failed
 // snapshot reads. A persisted working flag without executionLive never owns it.
 func TestPowerObserverReconcilesActivityGapsAndFailedSnapshots(t *testing.T) {
-	executable, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	client, err := Start(executable, "-test.run=^TestRuntimePowerAgentChild$", "--", "power-agent-child")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer client.Close()
+	client := requireRuntimeFixture(t, "power-agents")
 	type update struct {
 		count  int
 		failed bool

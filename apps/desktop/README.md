@@ -109,11 +109,18 @@ temporary browser profile and use an in-memory Keychain for cookie encryption.
 The test launcher sets this per process. A regular Hearth Dev launch uses the
 login Keychain.
 
-From the repository root, verify retained Go code without opening windows:
+While editing, test only the packages you changed, without the race detector:
+
+```sh
+go test ./apps/desktop/internal/runtime -run TestChatQueue
+go build ./...
+```
+
+Before pushing, verify all retained Go code with the race detector, without
+opening windows. The `pre-push` hook runs this:
 
 ```sh
 go test -race ./...
-go build ./...
 ```
 
 Install the [golangci-lint v2.15.0 release](https://github.com/golangci/golangci-lint/releases/tag/v2.15.0)
@@ -124,14 +131,15 @@ golangci-lint config verify
 golangci-lint run ./...
 ```
 
-Enable the pre-commit hook from the repository root for the current worktree:
+Enable the pre-commit and pre-push hooks from the repository root for the current worktree:
 
 ```sh
 git config --worktree core.hooksPath .githooks
 ```
 
 The hook runs `golangci-lint run ./...` against the staged snapshot and blocks
-the commit if lint fails or the executable is missing from `PATH`.
+the commit if lint fails or the executable is missing from `PATH`. The
+`pre-push` hook runs `go test -race ./...` and blocks the push if it fails.
 
 Run incremental lint from the physical repository root. If you entered the
 repository through a symlink, golangci-lint can miss diagnostics when matching
