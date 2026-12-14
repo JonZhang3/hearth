@@ -18,7 +18,6 @@ type projectCommandsView struct {
 	open   bool
 	// menus hold each command row's edit and delete menu; deleting is the
 	// command awaiting confirmation.
-	menus         map[string]*u.ContextMenuState
 	deleting      *c.ScriptDefinition
 	deleteOpen    bool
 	deleteBusy    bool
@@ -84,38 +83,35 @@ func (d *desktop) projectCommandRow(ctx *n.Context, item c.ScriptDefinition) {
 				n.Text(ctx, dir).MinWidth(0).SingleLine().FontSize(t.CaptionFontSize()).TextColor(t.Tokens.Color("faint-foreground"))
 			})
 		}
-		d.projectCommandMenu(ctx, item)
+		d.projectCommandActions(ctx, item)
 	})
 }
 
-// projectCommandMenu offers editing and deleting a saved command.
-func (d *desktop) projectCommandMenu(ctx *n.Context, item c.ScriptDefinition) {
+// projectCommandActions offers editing and deleting a saved command.
+func (d *desktop) projectCommandActions(ctx *n.Context, item c.ScriptDefinition) {
 	view, t, tr := &d.projectCommandsView, d.theme, d.tr
-	if view.menus == nil {
-		view.menus = map[string]*u.ContextMenuState{}
-	}
-	menu := view.menus[item.ID]
-	if menu == nil {
-		menu = &u.ContextMenuState{FitContent: true}
-		view.menus[item.ID] = menu
-	}
 	busy := d.projectMutationPending(view.project.Project.ID)
-	trigger := t.Button(ctx.Key("actions"), u.ButtonOptions{Label: tr.CommonMoreActions(), Variant: u.ButtonGhost, Size: "icon-sm", Popup: n.PopupMenu, Expanded: menu.Open, Children: func() {
-		n.Icon(ctx, icons.Get("MoreHorizontalIcon", false)).Size(16, 16)
-	}})
-	switch t.ContextMenu(ctx, menu, trigger, []u.ContextMenuAction{
-		{ID: "edit", Label: tr.ScriptsEdit(), Icon: "Edit02Icon", Disabled: busy},
-		{},
-		{ID: "delete", Label: tr.ScriptsDelete(), Icon: "Delete02Icon", Destructive: true, Disabled: busy},
-	}) {
-	case "edit":
-		view.open = false
-		d.editScript(view.project, item)
-		d.scriptEditor.returnToCommands = true
-	case "delete":
-		deleting := item
-		view.deleting, view.deleteOpen, view.deleteFailure = &deleting, true, ""
+	button := func(key, icon, label string, color string) bool {
+		b := t.Button(ctx.Key(key), u.ButtonOptions{Label: label, Variant: u.ButtonGhost, Size: "icon-sm", Disabled: busy, Children: func() {
+			glyph := n.Icon(ctx, icons.Get(icon, false)).Size(16, 16)
+			if color != "" {
+				glyph.TextColor(t.Tokens.Color(color))
+			}
+		}}).Shrink(0)
+		t.Tooltip(ctx, b, label)
+		return b.Clicked()
 	}
+	n.Row(ctx).Shrink(0).Gap(2).AlignItems(n.Center).Children(func() {
+		if button("edit", "Edit02Icon", tr.ScriptsEdit(), "") {
+			view.open = false
+			d.editScript(view.project, item)
+			d.scriptEditor.returnToCommands = true
+		}
+		if button("delete", "Delete02Icon", tr.ScriptsDelete(), "destructive") {
+			deleting := item
+			view.deleting, view.deleteOpen, view.deleteFailure = &deleting, true, ""
+		}
+	})
 }
 
 // commandRunning reports a live run of the command in any Worktree.

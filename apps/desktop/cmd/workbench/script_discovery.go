@@ -21,7 +21,7 @@ func checked(value bool) n.CheckState {
 func (d *desktop) scriptDiscoveryPanel(ctx *n.Context, s *scriptEditorState) {
 	t, tr, scan := d.theme, d.tr, &s.discovery
 	projectID := s.project.Project.ID
-	n.Column(ctx).FillWidth().Gap(12).Children(func() {
+	n.Column(ctx).FillWidth().Padding(16, 0, 0, 0).Gap(12).Children(func() {
 		n.Row(ctx).FillWidth().Gap(8).AlignItems(n.Center).Children(func() {
 			before := s.search
 			t.Input(ctx, &s.search, u.FieldOptions{Label: tr.ScriptsSearchCommands(), Placeholder: tr.ScriptsSearchCommands(), Disabled: scan.WorktreeID == ""}).Grow(1).Width(0)
@@ -240,7 +240,10 @@ func (d *desktop) scriptCandidate(ctx *n.Context, s *scriptEditorState, original
 			n.Column(ctx).Grow(1).Width(0).Gap(4).Children(func() {
 				label := t.FieldLabel(ctx, candidate.Name, u.LabelOptions{}).MaxLines(1)
 				control.LabelledBy(label)
-				n.Text(ctx, candidate.Command).AlignSelf(n.Start).MaxWidthPercent(100).SingleLine().Font(t.UIMonospaceFont).FontSize(t.UIFontSize).FontWeight(500).Padding(t.UIFontSize*.125, t.UIFontSize*.375).Radius(t.UIFontSize * .375).Background(t.Tokens.Color("muted"))
+				// Shown as chat Markdown shows inline code.
+				n.Text(ctx, "").FillWidth().MinWidth(0).SingleLine().Children(func() {
+					n.RichText(ctx, t.InlineCodeSpan(candidate.Command))
+				})
 				n.Row(ctx).FillWidth().Gap(8).AlignItems(n.Center).Children(func() {
 					n.Text(ctx, candidate.Ecosystem).FontSize(t.CaptionFontSize()).LineHeight((t.UIFontSize + 2) / (t.UIFontSize - 2)).TextColor(t.Tokens.Color("muted-foreground"))
 					n.Box(ctx).Size(1, 12).Background(t.Tokens.Color("edge"))
@@ -280,13 +283,22 @@ func (d *desktop) scriptCandidate(ctx *n.Context, s *scriptEditorState, original
 	})
 }
 func (d *desktop) scriptCandidateDetails(ctx *n.Context, s *scriptEditorState, draft *app.ScriptDiscoveryDraft) {
-	t, tr := d.theme, d.tr
-	candidate := &draft.Candidate
+	t := d.theme
 	background := t.Tokens.Color("sunken")
 	if t.Tokens.Dark {
 		background = t.Tokens.Color("panel")
 	}
-	details := n.Column(ctx).FillWidth().Margin(0, 12, 8, 40).Padding(8, 12).Radius(u.RadiusLG).BorderWidth(1, 0, 1, 0).BorderColor(t.Tokens.Color("edge")).Background(background)
+	// The inset is the parent's padding: margins on a full-width child would
+	// push it past the list's edge.
+	n.Column(ctx).FillWidth().MinWidth(0).Padding(0, 12, 8, 40).Children(func() {
+		d.scriptCandidateDetailsBody(ctx, s, draft, background)
+	})
+}
+
+func (d *desktop) scriptCandidateDetailsBody(ctx *n.Context, s *scriptEditorState, draft *app.ScriptDiscoveryDraft, background n.Color) {
+	t, tr := d.theme, d.tr
+	candidate := &draft.Candidate
+	details := n.Column(ctx).FillWidth().MinWidth(0).Padding(8, 12).Radius(u.RadiusLG).BorderWidth(1, 0, 1, 0).BorderColor(t.Tokens.Color("edge")).Background(background)
 	t.EnterDetails(ctx, details)
 	details.Children(func() {
 		for _, note := range candidate.Notes {

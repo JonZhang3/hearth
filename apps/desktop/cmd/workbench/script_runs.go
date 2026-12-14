@@ -186,60 +186,100 @@ func (d *desktop) commandsMenu(ctx *n.Context, trigger n.Element, project c.Proj
 	}, u.MorphPopoverOptions{AlignEnd: true, Radius: u.RadiusXL, CollisionPadding: 8, Unpadded: true})
 }
 
+// commandRow presses as a whole: it starts or restarts the command, or shows
+// the output of a live run. Its trailing buttons sit above that press.
 func (d *desktop) commandRow(ctx *n.Context, worktree string, script c.ScriptDefinition, local bool) {
 	t, tr := d.theme, d.tr
 	run, ran := d.commandRuns.runs[worktree][script.ID]
 	busy := d.commandRuns.busy[worktree+":"+script.ID]
-	n.Row(ctx.Key(script.ID)).FillWidth().MinHeight(40).PaddingX(10).Gap(10).Radius(u.RadiusLG).AlignItems(n.Center).Children(func() {
-		dot := t.Tokens.Color("faint-foreground")
-		status := ""
-		switch {
-		case ran && (run.State == "running" || run.State == "starting"):
-			dot, status = t.Tokens.Color("git-added"), tr.ScriptsStateRunning()
-		case ran && run.State == "stopping":
-			dot, status = t.Tokens.Color("warning"), tr.ScriptsStateStopping()
-		case ran && run.Stopped:
-			status = tr.ScriptsStateStopped()
-		case ran && run.ExitCode != nil:
-			status = tr.ScriptsStateExited(fmt.Sprint(*run.ExitCode))
-			if *run.ExitCode != 0 {
-				dot = t.Tokens.Color("destructive")
+	live := ran && run.State != "exited"
+	dot := t.Tokens.Color("faint-foreground")
+	status := ""
+	switch {
+	case ran && (run.State == "running" || run.State == "starting"):
+		dot, status = t.Tokens.Color("git-added"), tr.ScriptsStateRunning()
+	case ran && run.State == "stopping":
+		dot, status = t.Tokens.Color("warning"), tr.ScriptsStateStopping()
+	case ran && run.Stopped:
+		status = tr.ScriptsStateStopped()
+	case ran && run.ExitCode != nil:
+		status = tr.ScriptsStateExited(fmt.Sprint(*run.ExitCode))
+		if *run.ExitCode != 0 {
+			dot = t.Tokens.Color("destructive")
+		}
+	}
+	detail := script.Command
+	if status != "" {
+		detail = status + " · " + strings.TrimSpace(script.Command)
+	}
+	label, disabled := tr.ScriptsRun(script.Name), busy || !local
+	switch {
+	case live:
+		label, disabled = tr.ScriptsShowOutput(script.Name), false
+	case ran:
+		label = tr.ScriptsRestart(script.Name)
+	}
+	buttons := 1
+	if ran {
+		buttons = 2
+	}
+	const buttonSize, buttonGap, inset = 28, 2, 10
+	n.Box(ctx.Key(script.ID)).FillWidth().Children(func() {
+		row := t.ButtonBase(ctx.Key("row"), disabled).Label(label).Description(detail).DimDisabled(false).
+			FillWidth().MinHeight(40).Padding(4, float32(inset+buttons*buttonSize+(buttons-1)*buttonGap+10), 4, inset).
+			Gap(10).Radius(u.RadiusLG).Justify(n.Start).AlignItems(n.Center).
+			FocusRing(true).FocusRingOffset(-2).FocusRingColor(t.Tokens.Color("ring"))
+		if !disabled {
+			if row.Pressed() {
+				row.Background(t.Tokens.Color("state-active"))
+			} else if row.Hovered() || row.FocusVisible() {
+				row.Background(t.Tokens.Color("state-hover"))
 			}
 		}
-		n.Box(ctx).Size(8, 8).Shrink(0).Radius(8 / 2.0).Background(dot).AccessHidden(true)
-		n.Column(ctx).Grow(1).MinWidth(0).Children(func() {
-			n.Text(ctx, script.Name).SingleLine().MinWidth(0)
-			detail := script.Command
-			if status != "" {
-				detail = status + " · " + strings.TrimSpace(script.Command)
-			}
-			n.Text(ctx, detail).SingleLine().MinWidth(0).FontSize(t.CaptionFontSize()).TextColor(t.Tokens.Color("muted-foreground"))
+		row.Children(func() {
+			n.Box(ctx).Size(8, 8).Shrink(0).Radius(8 / 2.0).Background(dot).AccessHidden(true)
+			n.Column(ctx).Grow(1).MinWidth(0).Children(func() {
+				n.Text(ctx, script.Name).SingleLine().MinWidth(0)
+				n.Text(ctx, detail).SingleLine().MinWidth(0).FontSize(t.CaptionFontSize()).TextColor(t.Tokens.Color("muted-foreground"))
+			})
 		})
-		button := func(key, icon, label string, disabled bool) bool {
-			b := t.Button(ctx.Key(key), u.ButtonOptions{Label: label, Variant: u.ButtonGhost, Size: "icon-sm", Disabled: disabled, Children: func() {
-				n.Icon(ctx, icons.Get(icon, false)).Size(16, 16)
-			}})
-			t.Tooltip(ctx, b, label)
-			return b.Clicked()
-		}
-		live := ran && run.State != "exited"
-		if ran && button("output", "ComputerTerminal01Icon", tr.ScriptsShowOutput(script.Name), false) {
-			d.commandRuns.open = false
-			d.openCommandOutput(worktree, run)
-		}
-		switch {
-		case live:
-			if button("stop", "StopIcon", tr.ScriptsStop(script.Name), busy || run.State == "stopping") {
-				d.commandAction(true, worktree, script)
-			}
-		case ran:
-			if button("restart", "ReloadIcon", tr.ScriptsRestart(script.Name), busy || !local) {
-				d.commandAction(false, worktree, script)
-			}
-		default:
-			if button("run", "PlayIcon", tr.ScriptsRun(script.Name), busy || !local) {
+		if row.Clicked() {
+			if live {
+				d.commandRuns.open = false
+				d.openCommandOutput(worktree, run)
+			} else {
 				d.commandAction(false, worktree, script)
 			}
 		}
+		n.Row(ctx).Absolute().Top(0).Bottom(0).Right(inset).ZIndex(1).Gap(buttonGap).AlignItems(n.Center).Children(func() {
+			button := func(key, label string, disabled bool, icon *n.SVG, color ...string) bool {
+				b := t.Button(ctx.Key(key), u.ButtonOptions{Label: label, Variant: u.ButtonGhost, Size: "icon-sm", Disabled: disabled, Children: func() {
+					glyph := n.Icon(ctx, icon).Size(16, 16)
+					if len(color) > 0 {
+						glyph.TextColor(t.Tokens.Color(color[0]))
+					}
+				}})
+				t.Tooltip(ctx, b, label)
+				return b.Clicked()
+			}
+			if ran && button("output", tr.ScriptsShowOutput(script.Name), false, icons.Get("ComputerTerminal01Icon", false)) {
+				d.commandRuns.open = false
+				d.openCommandOutput(worktree, run)
+			}
+			switch {
+			case live:
+				if button("stop", tr.ScriptsStop(script.Name), busy || run.State == "stopping", icons.Filled("StopIcon"), "destructive") {
+					d.commandAction(true, worktree, script)
+				}
+			case ran:
+				if button("restart", tr.ScriptsRestart(script.Name), busy || !local, icons.Get("ReloadIcon", false)) {
+					d.commandAction(false, worktree, script)
+				}
+			default:
+				if button("run", tr.ScriptsRun(script.Name), busy || !local, icons.Get("PlayIcon", false)) {
+					d.commandAction(false, worktree, script)
+				}
+			}
+		})
 	})
 }
