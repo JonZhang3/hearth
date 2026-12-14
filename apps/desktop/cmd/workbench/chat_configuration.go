@@ -419,9 +419,12 @@ type modelPickerOptions struct {
 	// Default, when set, offers "no explicit model" above the model controls,
 	// as the Chat title model does. An empty Selection means it is chosen.
 	Default *modelPickerDefault
-	Load    func()
-	Choose  func(c.ChatConfigurationProvider, c.ProviderModel)
-	Change  func(c.ModelSelection)
+	// Narrow leaves the model's Provider out of the trigger, as a narrow
+	// Composer shortens its other footer controls.
+	Narrow bool
+	Load   func()
+	Choose func(c.ChatConfigurationProvider, c.ProviderModel)
+	Change func(c.ModelSelection)
 }
 
 // modelPickerDefault describes a picker's "no explicit model" choice and the
@@ -434,7 +437,7 @@ type modelPickerDefault struct {
 	Select      func()
 }
 
-func (d *desktop) chatModelPicker(ctx *n.Context, view *chatView) {
+func (d *desktop) chatModelPicker(ctx *n.Context, view *chatView, narrow bool) {
 	state := &view.configuration
 	input := chatConfigurationInput(view)
 	// A selection still saving stays enabled: newer choices queue behind it,
@@ -448,6 +451,7 @@ func (d *desktop) chatModelPicker(ctx *n.Context, view *chatView) {
 		Entries:   d.chatCatalogEntries(view),
 		Selection: c.ModelSelection{InstanceID: input.ProviderInstanceID, Model: input.ModelID, Options: input.ModelOptions},
 		Disabled:  !resolved,
+		Narrow:    narrow,
 		Loading:   catalogLoading,
 		Error:     catalogError,
 		Load:      func() { d.loadWorktreeChatCatalog(view, host) },
@@ -476,6 +480,12 @@ func (d *desktop) modelPicker(ctx *n.Context, state *modelPickerState, opts mode
 	}
 	// The trigger shows the model name and, muted, its effort or variant.
 	name, effort := tr.ChatComposerSelectModel(), ""
+	// An Agent serving several Providers names the model's Provider too,
+	// unless the trigger is narrow.
+	source := ""
+	if !opts.Narrow && model != nil && selected != nil && selected.Snapshot != nil && providerModelsMixed(selected.Snapshot.Models) {
+		source = providerModelSource(*model)
+	}
 	switch {
 	case model != nil:
 		name = model.Name
@@ -520,6 +530,9 @@ func (d *desktop) modelPicker(ctx *n.Context, state *modelPickerState, opts mode
 				if selected == nil {
 					text.TextColor(t.Tokens.Color("muted-foreground"))
 				}
+				if source != "" {
+					n.Text(ctx, "· "+source).MinWidth(0).SingleLine().TextColor(t.Tokens.Color("muted-foreground"))
+				}
 				if effort != "" {
 					n.Text(ctx, effort).Shrink(0).SingleLine().TextColor(t.Tokens.Color("muted-foreground"))
 				}
@@ -530,6 +543,9 @@ func (d *desktop) modelPicker(ctx *n.Context, state *modelPickerState, opts mode
 			t.SelectChevron(ctx, trigger, state.open, 0)
 		})
 	} else {
+		if source != "" {
+			name += " · " + source
+		}
 		if effort != "" {
 			name += " " + effort
 		}
@@ -626,7 +642,11 @@ func (d *desktop) modelPicker(ctx *n.Context, state *modelPickerState, opts mode
 							if selected != nil {
 								n.Row(ctx).MinWidth(0).MaxWidthPercent(100).Gap(4).AlignItems(n.Center).Children(func() {
 									assets.ProviderLogo(ctx, selected.Kind, t.Tokens.Dark).Size(14, 14).Shrink(0)
-									n.Text(ctx, selected.DisplayName).MinWidth(0).SingleLine().FixedLineHeight(lineHeight).FontSize(t.UIFontSize).FontWeight(400).TextColor(t.Tokens.Color("muted-foreground"))
+									agent := selected.DisplayName
+									if source != "" {
+										agent += " · " + source
+									}
+									n.Text(ctx, agent).MinWidth(0).SingleLine().FixedLineHeight(lineHeight).FontSize(t.UIFontSize).FontWeight(400).TextColor(t.Tokens.Color("muted-foreground"))
 								})
 							}
 						})
@@ -809,7 +829,10 @@ func (d *desktop) modelPickerList(ctx *n.Context, state *modelPickerState, opts 
 				state.revealModelCursor = true
 			}
 		}
-		visible := rankedChatModels(models, state.query, entry.DisplayName)
+		// Models of several Providers are grouped under each Provider's name,
+		// since the same model may come from more than one.
+		groups := groupProviderModels(rankedChatModels(models, state.query, entry.DisplayName))
+		visible := flattenProviderModelGroups(groups)
 		cursor := max(0, min(len(visible)-1, state.cursor))
 		if !inert && state.cursor != cursor {
 			state.cursor = cursor
@@ -876,42 +899,49 @@ func (d *desktop) modelPickerList(ctx *n.Context, state *modelPickerState, opts 
 		list.Children(func() {
 			n.Column(ctx).FillWidth().Padding(8).Gap(2).Children(func() {
 				lineHeight := t.UIFontSize * 1.5
-				for i, model := range visible {
-					selected := entry.InstanceID == current.InstanceID && model.ID == current.Model
-					row := t.Button(ctx.Key(model.ID), u.ButtonOptions{Label: model.Name, Variant: u.ButtonGhost, Children: func() {
-						n.Text(ctx, model.Name).Grow(1).MinWidth(0).SingleLine().FixedLineHeight(lineHeight)
-						if selected {
-							n.Icon(ctx, icons.Get("Tick02Icon", false)).Size(16, 16).Shrink(0)
+				i := -1
+				for _, group := range groups {
+					if group.name != "" {
+						n.Text(ctx.Key("group:"+group.id), group.name).Role(n.RoleHeading).Padding(8, 12, 4).FontSize(t.CaptionFontSize()).FixedLineHeight(t.UIFontSize + 2).FontWeight(500).TextColor(t.Tokens.Color("muted-foreground"))
+					}
+					for _, model := range group.models {
+						i++
+						selected := entry.InstanceID == current.InstanceID && model.ID == current.Model
+						row := t.Button(ctx.Key(model.ID), u.ButtonOptions{Label: model.Name, Variant: u.ButtonGhost, Children: func() {
+							n.Text(ctx, model.Name).Grow(1).MinWidth(0).SingleLine().FixedLineHeight(lineHeight)
+							if selected {
+								n.Icon(ctx, icons.Get("Tick02Icon", false)).Size(16, 16).Shrink(0)
+							}
+						}}).Role(n.RoleOption).AccessSelected(selected).TabStop(false).FillWidth().Height(lineHeight+20).Padding(10, 12).Radius(u.RadiusLG).FontSize(t.UIFontSize).FontWeight(400).LetterSpacing(0).FocusRingOffset(-2)
+						hovered := !inert && row.Hovered()
+						wasHovered := n.Local(row, "picker-hover", func() bool { return false })
+						if hovered && !*wasHovered && state.cursor != i {
+							// Pointer navigation updates the active option without scrolling it.
+							state.cursor = i
+							ctx.AnimationFrame()
 						}
-					}}).Role(n.RoleOption).AccessSelected(selected).TabStop(false).FillWidth().Height(lineHeight+20).Padding(10, 12).Radius(u.RadiusLG).FontSize(t.UIFontSize).FontWeight(400).LetterSpacing(0).FocusRingOffset(-2)
-					hovered := !inert && row.Hovered()
-					wasHovered := n.Local(row, "picker-hover", func() bool { return false })
-					if hovered && !*wasHovered && state.cursor != i {
-						// Pointer navigation updates the active option without scrolling it.
-						state.cursor = i
-						ctx.AnimationFrame()
-					}
-					*wasHovered = hovered
-					active := keyboardFocus && cursor == i
-					switch {
-					case selected && (active || hovered):
-						row.Background(t.Tokens.Color("state-active"))
-					case selected:
-						row.Background(t.Tokens.Color("state-selected"))
-					case active:
-						row.Background(t.Tokens.Color("state-hover"))
-					}
-					if cursor == i && keyboardFocus {
-						list.ActiveDescendant(row)
-						if len(models) > 10 {
-							search.ActiveDescendant(row)
+						*wasHovered = hovered
+						active := keyboardFocus && cursor == i
+						switch {
+						case selected && (active || hovered):
+							row.Background(t.Tokens.Color("state-active"))
+						case selected:
+							row.Background(t.Tokens.Color("state-selected"))
+						case active:
+							row.Background(t.Tokens.Color("state-hover"))
 						}
-					}
-					if cursor == i && revealCursor {
-						row.ScrollIntoView()
-					}
-					if row.Clicked() {
-						choose(*entry, model)
+						if cursor == i && keyboardFocus {
+							list.ActiveDescendant(row)
+							if len(models) > 10 {
+								search.ActiveDescendant(row)
+							}
+						}
+						if cursor == i && revealCursor {
+							row.ScrollIntoView()
+						}
+						if row.Clicked() {
+							choose(*entry, model)
+						}
 					}
 				}
 				if len(visible) == 0 {
@@ -1235,7 +1265,7 @@ func rankedChatModels(models []c.ProviderModel, query, provider string) []c.Prov
 	matches := []match{}
 	for _, model := range models {
 		score := 1000
-		for i, field := range []string{model.Name, model.ID, provider} {
+		for i, field := range []string{model.Name, model.ID, provider, providerModelSource(model)} {
 			field = strings.ToLower(field)
 			switch {
 			case field == query:

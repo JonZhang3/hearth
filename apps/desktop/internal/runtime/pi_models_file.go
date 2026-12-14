@@ -75,6 +75,24 @@ func (f PiModelsFile) Handle(ctx context.Context, request c.Request) (any, error
 			return nil, err
 		}
 		return testPiModelsProvider(ctx, *config, f.Environment(), f.Home, input.Provider)
+	case c.PiModelsCatalogMethod:
+		input, err := c.ParsePiModelsGetRequest(request.Params)
+		if err != nil {
+			return nil, err
+		}
+		config, err := f.config(input.InstanceID)
+		if err != nil {
+			return nil, err
+		}
+		env, err := BuildProviderEnvironment(*config, f.Environment(), nil, f.Home, f.Home)
+		if err != nil {
+			return nil, err
+		}
+		choices, err := readPiBuiltinProviders(ctx, config.BinaryPath, f.Home, probeEnvironmentEntries(env))
+		if err != nil {
+			return nil, &c.RuntimeError{Code: "PI_PROVIDERS_UNAVAILABLE", Message: err.Error()}
+		}
+		return &c.PiModelsCatalog{Providers: choices}, nil
 	}
 	return nil, &c.RuntimeError{Code: "INVALID_REQUEST", Message: "Unsupported Pi models request."}
 }
@@ -142,7 +160,7 @@ func readPiModelsFile(path string) (*c.PiModelsDocument, error) {
 	if err != nil {
 		return nil, err
 	}
-	document := &c.PiModelsDocument{Path: path, Revision: piModelsRevision(data), Providers: []c.PiModelsProvider{}}
+	document := &c.PiModelsDocument{Path: path, Revision: piModelsRevision(data), Providers: []c.CustomProvider{}}
 	if len(bytes.TrimSpace(data)) == 0 {
 		return document, nil
 	}
@@ -159,7 +177,7 @@ func readPiModelsFile(path string) (*c.PiModelsDocument, error) {
 		if err != nil {
 			return nil, piModelsInvalidFile(path)
 		}
-		provider := c.PiModelsProvider{ID: id, Name: entry.text("name"), BaseURL: entry.text("baseUrl"), API: entry.text("api"), APIKey: entry.text("apiKey"), Models: []c.PiModelsModel{}, Raw: providers.values[id]}
+		provider := c.CustomProvider{ID: id, Name: entry.text("name"), BaseURL: entry.text("baseUrl"), API: entry.text("api"), APIKey: entry.text("apiKey"), Models: []c.CustomProviderModel{}, Raw: providers.values[id]}
 		var models []json.RawMessage
 		if raw, ok := entry.values["models"]; ok && json.Unmarshal(raw, &models) != nil {
 			return nil, piModelsInvalidFile(path)
@@ -169,7 +187,7 @@ func readPiModelsFile(path string) (*c.PiModelsDocument, error) {
 			if err != nil {
 				return nil, piModelsInvalidFile(path)
 			}
-			model := c.PiModelsModel{ID: item.text("id"), Name: item.text("name"), Raw: raw}
+			model := c.CustomProviderModel{ID: item.text("id"), Name: item.text("name"), Raw: raw}
 			_ = json.Unmarshal(item.values["reasoning"], &model.Reasoning)
 			model.ContextWindow = piModelsTokenCount(item.values["contextWindow"])
 			model.MaxTokens = piModelsTokenCount(item.values["maxTokens"])
@@ -185,7 +203,7 @@ func readPiModelsFile(path string) (*c.PiModelsDocument, error) {
 
 // writePiModelsFile refuses to write over content other than revision, so an
 // edit made outside Hearth since the read is never lost.
-func writePiModelsFile(path, revision string, providers []c.PiModelsProvider) error {
+func writePiModelsFile(path, revision string, providers []c.CustomProvider) error {
 	data, err := readPiModelsBytes(path)
 	if err != nil {
 		return err
@@ -226,7 +244,7 @@ func writePiModelsFile(path, revision string, providers []c.PiModelsProvider) er
 	return writeFileAtomically(path, out.Bytes())
 }
 
-func mergePiModelsProvider(provider c.PiModelsProvider) (json.RawMessage, error) {
+func mergePiModelsProvider(provider c.CustomProvider) (json.RawMessage, error) {
 	entry := newOrderedObject()
 	if len(provider.Raw) > 0 {
 		var err error

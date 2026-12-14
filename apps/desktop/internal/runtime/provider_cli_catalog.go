@@ -233,6 +233,7 @@ func readPiCatalog(parent context.Context, config c.ProviderInstanceConfig, opti
 		return nil, err
 	}
 	models := make([]c.ProviderModel, 0, len(available.Models))
+	names := piProviderNames(parent, config.BinaryPath, options)
 	for _, item := range available.Models {
 		if item.Provider == "" || item.ID == "" {
 			continue
@@ -252,6 +253,9 @@ func readPiCatalog(parent context.Context, config c.ProviderInstanceConfig, opti
 			ID: item.Provider + "/" + item.ID, Name: item.Name, Provider: &item.Provider,
 			IsDefault: defaultModel, Reasoning: &reasoning, ReasoningEfforts: efforts,
 			ServiceTiers: []string{}, Availability: "available",
+		}
+		if name, ok := names[item.Provider]; ok {
+			model.ProviderName = &name
 		}
 		if item.Input != nil {
 			images := slices.Contains(item.Input, "image")
@@ -277,7 +281,9 @@ func readPiCatalog(parent context.Context, config c.ProviderInstanceConfig, opti
 	return models, nil
 }
 
-func readOpenCodeCatalog(parent context.Context, config c.ProviderInstanceConfig, options providers.ProbeCommandOptions) ([]c.ProviderModel, error) {
+// fetchOpenCodeProviders decodes OpenCode's /provider response into out,
+// from the configured server or one started for the request.
+func fetchOpenCodeProviders(parent context.Context, config c.ProviderInstanceConfig, options providers.ProbeCommandOptions, out any) error {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	base := ""
@@ -287,7 +293,7 @@ func readOpenCodeCatalog(parent context.Context, config c.ProviderInstanceConfig
 	if base == "" {
 		cmd, input, output, err := startCatalogCommand(ctx, config.BinaryPath, []string{"serve", "--hostname=127.0.0.1", "--port=0"}, options)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		defer func() { cancel(); _ = input.Close(); _ = cmd.Wait() }()
 		for output.Scan() {
@@ -306,7 +312,7 @@ func readOpenCodeCatalog(parent context.Context, config c.ProviderInstanceConfig
 			}
 		}
 		if base == "" {
-			return nil, errors.New("OpenCode server did not report a loopback address")
+			return errors.New("OpenCode server did not report a loopback address")
 		}
 		// Keep draining the child so its logging cannot block the catalog request.
 		go func() {
@@ -316,11 +322,11 @@ func readOpenCodeCatalog(parent context.Context, config c.ProviderInstanceConfig
 	}
 	baseURL, err := url.Parse(base)
 	if err != nil || baseURL.Host == "" || baseURL.User != nil || baseURL.Scheme != "http" && baseURL.Scheme != "https" {
-		return nil, errors.New("OpenCode requires a valid HTTP server URL")
+		return errors.New("OpenCode requires a valid HTTP server URL")
 	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL.JoinPath("provider").String(), nil)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	for _, entry := range options.Env {
 		name, value, ok := strings.Cut(entry, "=")
@@ -335,14 +341,18 @@ func readOpenCodeCatalog(parent context.Context, config c.ProviderInstanceConfig
 	response, err := client.Do(request)
 	if err != nil {
 		if ctx.Err() != nil {
-			return nil, ctx.Err()
+			return ctx.Err()
 		}
-		return nil, errors.New("Could not connect to the OpenCode server")
+		return errors.New("Could not connect to the OpenCode server")
 	}
 	defer func() { _ = response.Body.Close() }()
 	if response.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("OpenCode provider catalog returned HTTP %d", response.StatusCode)
+		return fmt.Errorf("OpenCode provider catalog returned HTTP %d", response.StatusCode)
 	}
+	return json.NewDecoder(io.LimitReader(response.Body, 16<<20)).Decode(out)
+}
+
+func readOpenCodeCatalog(parent context.Context, config c.ProviderInstanceConfig, options providers.ProbeCommandOptions) ([]c.ProviderModel, error) {
 	var catalog struct {
 		Connected []string
 		All       []struct {
@@ -358,13 +368,17 @@ func readOpenCodeCatalog(parent context.Context, config c.ProviderInstanceConfig
 			}
 		}
 	}
-	if err := json.NewDecoder(io.LimitReader(response.Body, 16<<20)).Decode(&catalog); err != nil {
+	if err := fetchOpenCodeProviders(parent, config, options, &catalog); err != nil {
 		return nil, err
 	}
 	models := []c.ProviderModel{}
 	for _, provider := range catalog.All {
 		if provider.ID == "" || catalog.Connected != nil && !slices.Contains(catalog.Connected, provider.ID) {
 			continue
+		}
+		providerName := provider.Name
+		if providerName == "" {
+			providerName = provider.ID
 		}
 		for id, item := range provider.Models {
 			name, description := item.Name, provider.Name
@@ -397,7 +411,7 @@ func readOpenCodeCatalog(parent context.Context, config c.ProviderInstanceConfig
 				}
 				return strings.Compare(a, b)
 			})
-			model := c.ProviderModel{ID: provider.ID + "/" + id, Name: name, Description: &description, Provider: &provider.ID, Reasoning: &item.Reasoning, ReasoningEfforts: []string{}, ServiceTiers: []string{}, VariantOptions: variants, Availability: "available"}
+			model := c.ProviderModel{ID: provider.ID + "/" + id, Name: name, Description: &description, Provider: &provider.ID, ProviderName: &providerName, Reasoning: &item.Reasoning, ReasoningEfforts: []string{}, ServiceTiers: []string{}, VariantOptions: variants, Availability: "available"}
 			if item.Modalities.Input != nil {
 				images := slices.Contains(item.Modalities.Input, "image")
 				model.SupportsImages = &images

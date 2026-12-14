@@ -139,7 +139,14 @@ func patchMcpDocument(raw []byte, jsonc bool, field, name string, value json.Raw
 		key, _ := json.Marshal(name)
 		entry := append(append(key, ':', ' '), value...)
 		if len(children) > 0 {
-			entry = append([]byte(",\n  "), entry...)
+			// Line the new entry up with the entry before it.
+			indent := []byte("  ")
+			last := group.value + children[len(children)-1].start
+			line := bytes.LastIndexByte(raw[:last], '\n') + 1
+			if len(bytes.Trim(raw[line:last], " \t")) == 0 {
+				indent = raw[line:last]
+			}
+			entry = append(append([]byte(",\n"), indent...), entry...)
 			pos := group.value + children[len(children)-1].end
 			return validateMcpPatch(replace(pos, pos, entry), jsonc)
 		}

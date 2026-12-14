@@ -412,7 +412,7 @@ func (d *desktop) chatComposerShell(ctx *n.Context, hint string) {
 		if d.chatConfigurationLoading(view) {
 			d.chatConfigurationSkeletons(ctx)
 		} else {
-			d.chatModelPicker(ctx, view)
+			d.chatModelPicker(ctx, view, composerNarrow(width))
 			d.chatModePicker(ctx, view, composerNarrow(width))
 		}
 	})

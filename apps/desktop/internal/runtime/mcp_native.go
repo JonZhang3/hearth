@@ -414,16 +414,41 @@ func readMcpDocument(path, key string, jsonc bool) (mcpDocument, error) {
 }
 
 func (d mcpDocument) write(name string, next json.RawMessage) error {
+	return d.writeAll(mcpEdit{name, next})
+}
+
+// mcpEdit sets one entry of a document; a nil value removes it.
+type mcpEdit struct {
+	name  string
+	value json.RawMessage
+}
+
+// writeAll applies edits in order and saves the result in one write, so a
+// conflict leaves the file as it was read.
+func (d mcpDocument) writeAll(edits ...mcpEdit) error {
 	var data []byte
 	var err error
 	if d.raw == nil {
-		if next == nil {
+		entries := mcpEntries{}
+		for _, edit := range edits {
+			if edit.value == nil {
+				delete(entries, edit.name)
+			} else {
+				entries[edit.name] = edit.value
+			}
+		}
+		if len(entries) == 0 {
 			return nil
 		}
-		data, err = json.MarshalIndent(map[string]any{d.key: mcpEntries{name: next}}, "", "  ")
+		data, err = json.MarshalIndent(map[string]any{d.key: entries}, "", "  ")
 		data = append(data, '\n')
 	} else {
-		data, err = patchMcpDocument(d.raw, d.jsonc, d.key, name, next)
+		data = d.raw
+		for _, edit := range edits {
+			if data, err = patchMcpDocument(data, d.jsonc, d.key, edit.name, edit.value); err != nil {
+				break
+			}
+		}
 	}
 	if err != nil {
 		return err

@@ -5212,6 +5212,144 @@ func (t Translator) SettingsProvidersChooseOtherTitleModel() string {
 func (t Translator) SettingsProvidersConfiguration() string {
 	return catalog.Format(t.Locale, "settings.providers.configuration", map[string]any{})
 }
+func (t Translator) SettingsProvidersCustomProvidersAdd() string {
+	return catalog.Format(t.Locale, "settings.providers.customProviders.add", map[string]any{})
+}
+func (t Translator) SettingsProvidersCustomProvidersAddModel() string {
+	return catalog.Format(t.Locale, "settings.providers.customProviders.addModel", map[string]any{})
+}
+func (t Translator) SettingsProvidersCustomProvidersApi() string {
+	return catalog.Format(t.Locale, "settings.providers.customProviders.api", map[string]any{})
+}
+func (t Translator) SettingsProvidersCustomProvidersApiDefault() string {
+	return catalog.Format(t.Locale, "settings.providers.customProviders.apiDefault", map[string]any{})
+}
+func (t Translator) SettingsProvidersCustomProvidersApiKey() string {
+	return catalog.Format(t.Locale, "settings.providers.customProviders.apiKey", map[string]any{})
+}
+func (t Translator) SettingsProvidersCustomProvidersBaseUrl() string {
+	return catalog.Format(t.Locale, "settings.providers.customProviders.baseUrl", map[string]any{})
+}
+func (t Translator) SettingsProvidersCustomProvidersBuiltin() string {
+	return catalog.Format(t.Locale, "settings.providers.customProviders.builtin", map[string]any{})
+}
+func (t Translator) SettingsProvidersCustomProvidersContextWindow() string {
+	return catalog.Format(t.Locale, "settings.providers.customProviders.contextWindow", map[string]any{})
+}
+func (t Translator) SettingsProvidersCustomProvidersDuplicateId() string {
+	return catalog.Format(t.Locale, "settings.providers.customProviders.duplicateId", map[string]any{})
+}
+func (t Translator) SettingsProvidersCustomProvidersEditTitle(id string) string {
+	return catalog.Format(t.Locale, "settings.providers.customProviders.editTitle", map[string]any{"id": id})
+}
+func (t Translator) SettingsProvidersCustomProvidersImages() string {
+	return catalog.Format(t.Locale, "settings.providers.customProviders.images", map[string]any{})
+}
+func (t Translator) SettingsProvidersCustomProvidersInvalidBaseUrl() string {
+	return catalog.Format(t.Locale, "settings.providers.customProviders.invalidBaseUrl", map[string]any{})
+}
+func (t Translator) SettingsProvidersCustomProvidersInvalidId() string {
+	return catalog.Format(t.Locale, "settings.providers.customProviders.invalidId", map[string]any{})
+}
+func (t Translator) SettingsProvidersCustomProvidersInvalidNumber() string {
+	return catalog.Format(t.Locale, "settings.providers.customProviders.invalidNumber", map[string]any{})
+}
+func (t Translator) SettingsProvidersCustomProvidersMaxTokens() string {
+	return catalog.Format(t.Locale, "settings.providers.customProviders.maxTokens", map[string]any{})
+}
+func (t Translator) SettingsProvidersCustomProvidersModelCount(count int) string {
+	return catalog.Format(t.Locale, "settings.providers.customProviders.modelCount", map[string]any{"count": count})
+}
+func (t Translator) SettingsProvidersCustomProvidersModelId() string {
+	return catalog.Format(t.Locale, "settings.providers.customProviders.modelId", map[string]any{})
+}
+func (t Translator) SettingsProvidersCustomProvidersModelIdDuplicate() string {
+	return catalog.Format(t.Locale, "settings.providers.customProviders.modelIdDuplicate", map[string]any{})
+}
+func (t Translator) SettingsProvidersCustomProvidersModelIdRequired() string {
+	return catalog.Format(t.Locale, "settings.providers.customProviders.modelIdRequired", map[string]any{})
+}
+func (t Translator) SettingsProvidersCustomProvidersModelName() string {
+	return catalog.Format(t.Locale, "settings.providers.customProviders.modelName", map[string]any{})
+}
+func (t Translator) SettingsProvidersCustomProvidersModelRequired() string {
+	return catalog.Format(t.Locale, "settings.providers.customProviders.modelRequired", map[string]any{})
+}
+func (t Translator) SettingsProvidersCustomProvidersModels() string {
+	return catalog.Format(t.Locale, "settings.providers.customProviders.models", map[string]any{})
+}
+func (t Translator) SettingsProvidersCustomProvidersName() string {
+	return catalog.Format(t.Locale, "settings.providers.customProviders.name", map[string]any{})
+}
+func (t Translator) SettingsProvidersCustomProvidersPreset() string {
+	return catalog.Format(t.Locale, "settings.providers.customProviders.preset", map[string]any{})
+}
+func (t Translator) SettingsProvidersCustomProvidersPresetAnthropic() string {
+	return catalog.Format(t.Locale, "settings.providers.customProviders.presetAnthropic", map[string]any{})
+}
+func (t Translator) SettingsProvidersCustomProvidersPresetBuiltin() string {
+	return catalog.Format(t.Locale, "settings.providers.customProviders.presetBuiltin", map[string]any{})
+}
+func (t Translator) SettingsProvidersCustomProvidersPresetOpenAI() string {
+	return catalog.Format(t.Locale, "settings.providers.customProviders.presetOpenAI", map[string]any{})
+}
+func (t Translator) SettingsProvidersCustomProvidersProviderChoose() string {
+	return catalog.Format(t.Locale, "settings.providers.customProviders.providerChoose", map[string]any{})
+}
+func (t Translator) SettingsProvidersCustomProvidersProviderEmpty() string {
+	return catalog.Format(t.Locale, "settings.providers.customProviders.providerEmpty", map[string]any{})
+}
+func (t Translator) SettingsProvidersCustomProvidersProviderId() string {
+	return catalog.Format(t.Locale, "settings.providers.customProviders.providerId", map[string]any{})
+}
+func (t Translator) SettingsProvidersCustomProvidersProviderSearch() string {
+	return catalog.Format(t.Locale, "settings.providers.customProviders.providerSearch", map[string]any{})
+}
+func (t Translator) SettingsProvidersCustomProvidersReasoning() string {
+	return catalog.Format(t.Locale, "settings.providers.customProviders.reasoning", map[string]any{})
+}
+func (t Translator) SettingsProvidersCustomProvidersRemove() string {
+	return catalog.Format(t.Locale, "settings.providers.customProviders.remove", map[string]any{})
+}
+func (t Translator) SettingsProvidersCustomProvidersRemoveModel() string {
+	return catalog.Format(t.Locale, "settings.providers.customProviders.removeModel", map[string]any{})
+}
+func (t Translator) SettingsProvidersCustomProvidersRemoveTitle(id string) string {
+	return catalog.Format(t.Locale, "settings.providers.customProviders.removeTitle", map[string]any{"id": id})
+}
+func (t Translator) SettingsProvidersCustomProvidersSaving() string {
+	return catalog.Format(t.Locale, "settings.providers.customProviders.saving", map[string]any{})
+}
+func (t Translator) SettingsProvidersCustomProvidersTest() string {
+	return catalog.Format(t.Locale, "settings.providers.customProviders.test", map[string]any{})
+}
+func (t Translator) SettingsProvidersCustomProvidersTestFailed(model string) string {
+	return catalog.Format(t.Locale, "settings.providers.customProviders.testFailed", map[string]any{"model": model})
+}
+func (t Translator) SettingsProvidersCustomProvidersTestFailedTitle() string {
+	return catalog.Format(t.Locale, "settings.providers.customProviders.testFailedTitle", map[string]any{})
+}
+func (t Translator) SettingsProvidersCustomProvidersTestOk(model string, seconds string) string {
+	return catalog.Format(t.Locale, "settings.providers.customProviders.testOk", map[string]any{"model": model, "seconds": seconds})
+}
+func (t Translator) SettingsProvidersCustomProvidersTestOkTitle() string {
+	return catalog.Format(t.Locale, "settings.providers.customProviders.testOkTitle", map[string]any{})
+}
+func (t Translator) SettingsProvidersCustomProvidersTesting() string {
+	return catalog.Format(t.Locale, "settings.providers.customProviders.testing", map[string]any{})
+}
+func (t Translator) SettingsProvidersCustomProvidersTitle() string {
+	return catalog.Format(t.Locale, "settings.providers.customProviders.title", map[string]any{})
+}
+func (t Translator) SettingsProvidersCustomProvidersUnit() string {
+	return catalog.Format(t.Locale, "settings.providers.customProviders.unit", map[string]any{})
+}
+func (t Translator) SettingsProvidersCustomProvidersUnitTokens() string {
+	return catalog.Format(t.Locale, "settings.providers.customProviders.unitTokens", map[string]any{})
+}
+func (t Translator) SettingsProvidersCustomProvidersUnreadable(path string) string {
+	return catalog.Format(t.Locale, "settings.providers.customProviders.unreadable", map[string]any{"path": path})
+}
 func (t Translator) SettingsProvidersDefaultChatModel() string {
 	return catalog.Format(t.Locale, "settings.providers.defaultChatModel", map[string]any{})
 }
@@ -5314,155 +5452,53 @@ func (t Translator) SettingsProvidersNoModels() string {
 func (t Translator) SettingsProvidersNoVersion() string {
 	return catalog.Format(t.Locale, "settings.providers.noVersion", map[string]any{})
 }
+func (t Translator) SettingsProvidersOpenCodeProvidersConflict() string {
+	return catalog.Format(t.Locale, "settings.providers.openCodeProviders.conflict", map[string]any{})
+}
+func (t Translator) SettingsProvidersOpenCodeProvidersLimitsPaired() string {
+	return catalog.Format(t.Locale, "settings.providers.openCodeProviders.limitsPaired", map[string]any{})
+}
+func (t Translator) SettingsProvidersOpenCodeProvidersRelativeConfig() string {
+	return catalog.Format(t.Locale, "settings.providers.openCodeProviders.relativeConfig", map[string]any{})
+}
+func (t Translator) SettingsProvidersOpenCodeProvidersRemoveDescription() string {
+	return catalog.Format(t.Locale, "settings.providers.openCodeProviders.removeDescription", map[string]any{})
+}
+func (t Translator) SettingsProvidersOpenCodeProvidersShared() string {
+	return catalog.Format(t.Locale, "settings.providers.openCodeProviders.shared", map[string]any{})
+}
+func (t Translator) SettingsProvidersOpenCodeProvidersTestNoModel() string {
+	return catalog.Format(t.Locale, "settings.providers.openCodeProviders.testNoModel", map[string]any{})
+}
+func (t Translator) SettingsProvidersOpenCodeProvidersTestTimeout() string {
+	return catalog.Format(t.Locale, "settings.providers.openCodeProviders.testTimeout", map[string]any{})
+}
+func (t Translator) SettingsProvidersOpenCodeProvidersVersion2(version string) string {
+	return catalog.Format(t.Locale, "settings.providers.openCodeProviders.version2", map[string]any{"version": version})
+}
 func (t Translator) SettingsProvidersOpenDetails(name string) string {
 	return catalog.Format(t.Locale, "settings.providers.openDetails", map[string]any{"name": name})
 }
 func (t Translator) SettingsProvidersOverview() string {
 	return catalog.Format(t.Locale, "settings.providers.overview", map[string]any{})
 }
-func (t Translator) SettingsProvidersPiModelsAdd() string {
-	return catalog.Format(t.Locale, "settings.providers.piModels.add", map[string]any{})
-}
-func (t Translator) SettingsProvidersPiModelsAddModel() string {
-	return catalog.Format(t.Locale, "settings.providers.piModels.addModel", map[string]any{})
-}
 func (t Translator) SettingsProvidersPiModelsAnthropicVersionPath() string {
 	return catalog.Format(t.Locale, "settings.providers.piModels.anthropicVersionPath", map[string]any{})
-}
-func (t Translator) SettingsProvidersPiModelsApi() string {
-	return catalog.Format(t.Locale, "settings.providers.piModels.api", map[string]any{})
-}
-func (t Translator) SettingsProvidersPiModelsApiKey() string {
-	return catalog.Format(t.Locale, "settings.providers.piModels.apiKey", map[string]any{})
-}
-func (t Translator) SettingsProvidersPiModelsBaseUrl() string {
-	return catalog.Format(t.Locale, "settings.providers.piModels.baseUrl", map[string]any{})
-}
-func (t Translator) SettingsProvidersPiModelsBuiltin() string {
-	return catalog.Format(t.Locale, "settings.providers.piModels.builtin", map[string]any{})
 }
 func (t Translator) SettingsProvidersPiModelsConflict() string {
 	return catalog.Format(t.Locale, "settings.providers.piModels.conflict", map[string]any{})
 }
-func (t Translator) SettingsProvidersPiModelsContextWindow() string {
-	return catalog.Format(t.Locale, "settings.providers.piModels.contextWindow", map[string]any{})
-}
-func (t Translator) SettingsProvidersPiModelsDuplicateId() string {
-	return catalog.Format(t.Locale, "settings.providers.piModels.duplicateId", map[string]any{})
-}
-func (t Translator) SettingsProvidersPiModelsEditTitle(id string) string {
-	return catalog.Format(t.Locale, "settings.providers.piModels.editTitle", map[string]any{"id": id})
-}
-func (t Translator) SettingsProvidersPiModelsImages() string {
-	return catalog.Format(t.Locale, "settings.providers.piModels.images", map[string]any{})
-}
-func (t Translator) SettingsProvidersPiModelsInvalidBaseUrl() string {
-	return catalog.Format(t.Locale, "settings.providers.piModels.invalidBaseUrl", map[string]any{})
-}
-func (t Translator) SettingsProvidersPiModelsInvalidId() string {
-	return catalog.Format(t.Locale, "settings.providers.piModels.invalidId", map[string]any{})
-}
-func (t Translator) SettingsProvidersPiModelsInvalidNumber() string {
-	return catalog.Format(t.Locale, "settings.providers.piModels.invalidNumber", map[string]any{})
-}
-func (t Translator) SettingsProvidersPiModelsMaxTokens() string {
-	return catalog.Format(t.Locale, "settings.providers.piModels.maxTokens", map[string]any{})
-}
-func (t Translator) SettingsProvidersPiModelsModelCount(count int) string {
-	return catalog.Format(t.Locale, "settings.providers.piModels.modelCount", map[string]any{"count": count})
-}
-func (t Translator) SettingsProvidersPiModelsModelId() string {
-	return catalog.Format(t.Locale, "settings.providers.piModels.modelId", map[string]any{})
-}
-func (t Translator) SettingsProvidersPiModelsModelIdDuplicate() string {
-	return catalog.Format(t.Locale, "settings.providers.piModels.modelIdDuplicate", map[string]any{})
-}
-func (t Translator) SettingsProvidersPiModelsModelIdRequired() string {
-	return catalog.Format(t.Locale, "settings.providers.piModels.modelIdRequired", map[string]any{})
-}
-func (t Translator) SettingsProvidersPiModelsModelName() string {
-	return catalog.Format(t.Locale, "settings.providers.piModels.modelName", map[string]any{})
-}
-func (t Translator) SettingsProvidersPiModelsModelRequired() string {
-	return catalog.Format(t.Locale, "settings.providers.piModels.modelRequired", map[string]any{})
-}
-func (t Translator) SettingsProvidersPiModelsModels() string {
-	return catalog.Format(t.Locale, "settings.providers.piModels.models", map[string]any{})
-}
-func (t Translator) SettingsProvidersPiModelsName() string {
-	return catalog.Format(t.Locale, "settings.providers.piModels.name", map[string]any{})
-}
-func (t Translator) SettingsProvidersPiModelsPreset() string {
-	return catalog.Format(t.Locale, "settings.providers.piModels.preset", map[string]any{})
-}
-func (t Translator) SettingsProvidersPiModelsPresetAnthropic() string {
-	return catalog.Format(t.Locale, "settings.providers.piModels.presetAnthropic", map[string]any{})
-}
-func (t Translator) SettingsProvidersPiModelsPresetBuiltin() string {
-	return catalog.Format(t.Locale, "settings.providers.piModels.presetBuiltin", map[string]any{})
-}
-func (t Translator) SettingsProvidersPiModelsPresetOpenAI() string {
-	return catalog.Format(t.Locale, "settings.providers.piModels.presetOpenAI", map[string]any{})
-}
-func (t Translator) SettingsProvidersPiModelsProviderId() string {
-	return catalog.Format(t.Locale, "settings.providers.piModels.providerId", map[string]any{})
-}
-func (t Translator) SettingsProvidersPiModelsReasoning() string {
-	return catalog.Format(t.Locale, "settings.providers.piModels.reasoning", map[string]any{})
-}
 func (t Translator) SettingsProvidersPiModelsRelativeAgentDir() string {
 	return catalog.Format(t.Locale, "settings.providers.piModels.relativeAgentDir", map[string]any{})
-}
-func (t Translator) SettingsProvidersPiModelsRemove() string {
-	return catalog.Format(t.Locale, "settings.providers.piModels.remove", map[string]any{})
 }
 func (t Translator) SettingsProvidersPiModelsRemoveDescription() string {
 	return catalog.Format(t.Locale, "settings.providers.piModels.removeDescription", map[string]any{})
 }
-func (t Translator) SettingsProvidersPiModelsRemoveModel() string {
-	return catalog.Format(t.Locale, "settings.providers.piModels.removeModel", map[string]any{})
-}
-func (t Translator) SettingsProvidersPiModelsRemoveTitle(id string) string {
-	return catalog.Format(t.Locale, "settings.providers.piModels.removeTitle", map[string]any{"id": id})
-}
-func (t Translator) SettingsProvidersPiModelsSaving() string {
-	return catalog.Format(t.Locale, "settings.providers.piModels.saving", map[string]any{})
-}
-func (t Translator) SettingsProvidersPiModelsTest() string {
-	return catalog.Format(t.Locale, "settings.providers.piModels.test", map[string]any{})
-}
-func (t Translator) SettingsProvidersPiModelsTestFailed(model string) string {
-	return catalog.Format(t.Locale, "settings.providers.piModels.testFailed", map[string]any{"model": model})
-}
-func (t Translator) SettingsProvidersPiModelsTestFailedTitle() string {
-	return catalog.Format(t.Locale, "settings.providers.piModels.testFailedTitle", map[string]any{})
-}
 func (t Translator) SettingsProvidersPiModelsTestNoModel() string {
 	return catalog.Format(t.Locale, "settings.providers.piModels.testNoModel", map[string]any{})
 }
-func (t Translator) SettingsProvidersPiModelsTestOk(model string, seconds string) string {
-	return catalog.Format(t.Locale, "settings.providers.piModels.testOk", map[string]any{"model": model, "seconds": seconds})
-}
-func (t Translator) SettingsProvidersPiModelsTestOkTitle() string {
-	return catalog.Format(t.Locale, "settings.providers.piModels.testOkTitle", map[string]any{})
-}
 func (t Translator) SettingsProvidersPiModelsTestTimeout() string {
 	return catalog.Format(t.Locale, "settings.providers.piModels.testTimeout", map[string]any{})
-}
-func (t Translator) SettingsProvidersPiModelsTesting() string {
-	return catalog.Format(t.Locale, "settings.providers.piModels.testing", map[string]any{})
-}
-func (t Translator) SettingsProvidersPiModelsTitle() string {
-	return catalog.Format(t.Locale, "settings.providers.piModels.title", map[string]any{})
-}
-func (t Translator) SettingsProvidersPiModelsUnit() string {
-	return catalog.Format(t.Locale, "settings.providers.piModels.unit", map[string]any{})
-}
-func (t Translator) SettingsProvidersPiModelsUnitTokens() string {
-	return catalog.Format(t.Locale, "settings.providers.piModels.unitTokens", map[string]any{})
-}
-func (t Translator) SettingsProvidersPiModelsUnreadable(path string) string {
-	return catalog.Format(t.Locale, "settings.providers.piModels.unreadable", map[string]any{"path": path})
 }
 func (t Translator) SettingsProvidersReasoning() string {
 	return catalog.Format(t.Locale, "settings.providers.reasoning", map[string]any{})

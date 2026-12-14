@@ -46,7 +46,7 @@ func TestPiModelsSaveKeepsWhatHearthDoesNotEdit(t *testing.T) {
 	providers := document.Providers
 	providers[0].Name = "Gateway"
 	providers[0].Models[0].MaxTokens = 32000
-	providers = append(providers, c.PiModelsProvider{ID: "deepseek", APIKey: "sk-test"})
+	providers = append(providers, c.CustomProvider{ID: "deepseek", APIKey: "sk-test"})
 	if err := writePiModelsFile(path, document.Revision, providers); err != nil {
 		t.Fatal(err)
 	}
@@ -153,7 +153,7 @@ func TestPiModelsConnectionTestUsesOnlyTheFormKey(t *testing.T) {
 	config := fakePiBinary(t, `echo "401: shell=${OPENAI_API_KEY:-none} $(cat "$PI_CODING_AGENT_DIR/models.json")" >&2; exit 1`)
 	config.EnvironmentVariables = json.RawMessage(`{"OPENAI_API_KEY":"OPENAI_API_KEY"}`)
 	source := map[string]string{"PATH": os.Getenv("PATH"), "HOME": home, "OPENAI_API_KEY": "sk-shell-key"}
-	provider := c.PiModelsProvider{ID: "gw", BaseURL: "https://gw.example.com/v1", API: "openai-completions", APIKey: "sk-form-secret", Models: []c.PiModelsModel{{ID: "m"}}}
+	provider := c.CustomProvider{ID: "gw", BaseURL: "https://gw.example.com/v1", API: "openai-completions", APIKey: "sk-form-secret", Models: []c.CustomProviderModel{{ID: "m"}}}
 	result, err := testPiModelsProvider(context.Background(), config, source, home, provider)
 	if err != nil {
 		t.Fatal(err)
@@ -181,7 +181,7 @@ func TestPiModelsConnectionTestStopsAtTimeout(t *testing.T) {
 	home := t.TempDir()
 	config := fakePiBinary(t, `exec sleep 30`)
 	source := map[string]string{"PATH": os.Getenv("PATH"), "HOME": home}
-	provider := c.PiModelsProvider{ID: "gw", BaseURL: "https://gw.example.com/v1", API: "openai-completions", APIKey: "k", Models: []c.PiModelsModel{{ID: "m"}}}
+	provider := c.CustomProvider{ID: "gw", BaseURL: "https://gw.example.com/v1", API: "openai-completions", APIKey: "k", Models: []c.CustomProviderModel{{ID: "m"}}}
 	started := time.Now()
 	result, err := testPiModelsProvider(context.Background(), config, source, home, provider)
 	if err != nil {
@@ -208,7 +208,7 @@ func TestPiModelsSaveKeepsTokenLimitsInAnyNotation(t *testing.T) {
 	if got := document.Providers[0].Models[0].ContextWindow; got != 128000 {
 		t.Fatalf("1.28e5 read as %d", got)
 	}
-	providers := append(document.Providers, c.PiModelsProvider{ID: "deepseek", APIKey: "k"})
+	providers := append(document.Providers, c.CustomProvider{ID: "deepseek", APIKey: "k"})
 	if err := writePiModelsFile(path, document.Revision, providers); err != nil {
 		t.Fatal(err)
 	}
@@ -231,7 +231,7 @@ func TestPiModelsSaveAcceptsEntriesTheFormWouldRefuse(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	providers := append(document.Providers, c.PiModelsProvider{ID: "deepseek", APIKey: "k"})
+	providers := append(document.Providers, c.CustomProvider{ID: "deepseek", APIKey: "k"})
 	request, _ := json.Marshal(c.PiModelsSaveParams{InstanceID: "pi", Revision: document.Revision, Providers: providers})
 	input, err := c.ParsePiModelsSaveRequest(request)
 	if err != nil {

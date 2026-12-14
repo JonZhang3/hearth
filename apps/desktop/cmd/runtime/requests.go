@@ -37,6 +37,7 @@ type runtimeRequests struct {
 	usage                 *r.ProviderUsage
 	providerConfiguration r.ProviderConfiguration
 	piModels              r.PiModelsFile
+	openCodeProviders     r.OpenCodeProvidersFile
 	providerRefresh       *r.ProviderRefreshService
 	maintenance           *r.ProviderMaintenance
 	providerSettings      *r.ProviderSettingsService
@@ -177,8 +178,10 @@ func (rpc *runtimeRequests) handle(ctx context.Context, request c.Request) (any,
 		return rpc.providerConfiguration.Update(rpc.probeContext, request)
 	case "provider.refresh":
 		return rpc.providerRefresh.Handle(ctx, request)
-	case c.PiModelsGetMethod, c.PiModelsSaveMethod, c.PiModelsTestMethod:
+	case c.PiModelsGetMethod, c.PiModelsSaveMethod, c.PiModelsTestMethod, c.PiModelsCatalogMethod:
 		return rpc.piModels.Handle(ctx, request)
+	case c.OpenCodeProvidersGetMethod, c.OpenCodeProvidersSaveMethod, c.OpenCodeProvidersTestMethod, c.OpenCodeProvidersCatalogMethod:
+		return rpc.openCodeProviders.Handle(ctx, request)
 	case "provider.maintenance.prepare", "provider.maintenance.execute", c.ProviderMaintenanceExecuteBatchMethod:
 		return rpc.maintenance.Handle(ctx, request)
 	case "provider.applicationSettings.get", "provider.applicationSettings.update":

@@ -370,7 +370,7 @@ func (d *desktop) chatPlanDecision(ctx *n.Context, view *chatView, activity *c.C
 	})
 	if interactive {
 		n.Row(ctx.Key("plan-model")).FillWidth().Padding(6, 4, 0, 4).Children(func() {
-			d.chatModelPicker(ctx, view)
+			d.chatModelPicker(ctx, view, false)
 		})
 	}
 }

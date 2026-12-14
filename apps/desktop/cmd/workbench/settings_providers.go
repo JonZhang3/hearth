@@ -40,7 +40,7 @@ type providerSettingsCard struct {
 	account              string
 	envTarget, envSource string
 	showHiddenModels     bool
-	piModels             piModelsSettings
+	customProviders      customProvidersSettings
 	modelsList           n.ListState
 	sortModel            string
 	deleteDialog         u.DialogState
@@ -122,7 +122,7 @@ func (d *desktop) refreshProviderSettings(id string) {
 	}
 	s.refreshing, s.refreshError = &id, nil
 	if id != "" {
-		d.providerCard(id).piModels.stale = true
+		d.providerCard(id).customProviders.stale = true
 	}
 	go func() {
 		var instanceID *string

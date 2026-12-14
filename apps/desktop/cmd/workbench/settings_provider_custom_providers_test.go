@@ -14,13 +14,13 @@ import (
 // Provider, not on whichever entry now sits at its old position.
 func TestPiModelsSaveListActsOnTheEditedProvider(t *testing.T) {
 	// "a" was deleted elsewhere: "b", opened at position 1, is now first.
-	current := []c.PiModelsProvider{{ID: "b"}, {ID: "c"}}
-	edited := c.PiModelsProvider{ID: "b", Name: "Edited"}
-	saved := piModelsSaveList(current, "b", &edited)
+	current := []c.CustomProvider{{ID: "b"}, {ID: "c"}}
+	edited := c.CustomProvider{ID: "b", Name: "Edited"}
+	saved := customProvidersSaveList(current, "b", &edited)
 	if len(saved) != 2 || saved[0].Name != "Edited" || saved[1].ID != "c" || saved[1].Name != "" {
 		t.Fatalf("Saving changed the wrong Provider: %+v", saved)
 	}
-	if removed := piModelsSaveList(current, "b", nil); !slices.EqualFunc(removed, []c.PiModelsProvider{{ID: "c"}}, func(a, b c.PiModelsProvider) bool { return a.ID == b.ID }) {
+	if removed := customProvidersSaveList(current, "b", nil); !slices.EqualFunc(removed, []c.CustomProvider{{ID: "c"}}, func(a, b c.CustomProvider) bool { return a.ID == b.ID }) {
 		t.Fatalf("Deleting removed the wrong Provider: %+v", removed)
 	}
 	if current[0].Name != "" {
@@ -33,15 +33,15 @@ func TestPiModelsSaveListActsOnTheEditedProvider(t *testing.T) {
 // them in models.json.
 func TestPiModelsBuiltinEntryKeepsHiddenFields(t *testing.T) {
 	d := &desktop{tr: i18n.Translator{Locale: "en"}}
-	document := &c.PiModelsDocument{Revision: "r", Providers: []c.PiModelsProvider{{ID: "openai", Name: "Work OpenAI", API: "openai-responses", APIKey: "old", Models: []c.PiModelsModel{}, Raw: json.RawMessage(`{"name":"Work OpenAI","api":"openai-responses","apiKey":"old"}`)}}}
-	card := &providerSettingsCard{piModels: piModelsSettings{document: document}}
-	d.openPiModelsEditor(card, 0)
-	e := &card.piModels.editor
+	document := &customProvidersDocument{revision: "r", providers: []c.CustomProvider{{ID: "openai", Name: "Work OpenAI", API: "openai-responses", APIKey: "old", Models: []c.CustomProviderModel{}, Raw: json.RawMessage(`{"name":"Work OpenAI","api":"openai-responses","apiKey":"old"}`)}}}
+	card := &providerSettingsCard{customProviders: customProvidersSettings{backend: d.piModelsBackend("pi"), document: document}}
+	d.openCustomProvidersEditor(card, 0)
+	e := &card.customProviders.editor
 	if e.preset != "builtin" {
 		t.Fatalf("A key-only entry opened as %q", e.preset)
 	}
 	e.apiKey.value = "new"
-	provider, problems := d.piModelsEditorProvider(e)
+	provider, problems := d.customProvidersEditorProvider(e)
 	if len(problems) > 0 {
 		t.Fatalf("Saving a new key was refused: %v", problems)
 	}

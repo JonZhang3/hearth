@@ -346,6 +346,7 @@ func runRuntime(ctx context.Context, options runtimeOptions) (err error) {
 		usage:                 usage,
 		providerConfiguration: providerConfiguration,
 		piModels:              r.PiModelsFile{Registry: registry, Queue: queue, Home: home, Environment: environment},
+		openCodeProviders:     r.OpenCodeProvidersFile{Registry: registry, Queue: queue, Home: home, Environment: environment},
 		providerRefresh:       providerRefresh,
 		maintenance:           maintenance,
 		providerSettings:      providerSettings,

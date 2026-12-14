@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/JonZhang3/hearth/apps/desktop/internal/runtime/providers"
 	c "github.com/JonZhang3/hearth/internal/contracts"
@@ -23,13 +24,13 @@ var piModelsTestTimeout = 30 * time.Second
 // models.json and auth.json are neither read nor changed, and credentials the
 // instance binds from the environment are removed so only the key in the form
 // is tried.
-func testPiModelsProvider(ctx context.Context, config c.ProviderInstanceConfig, source map[string]string, home string, provider c.PiModelsProvider) (*c.PiModelsTestResult, error) {
+func testPiModelsProvider(ctx context.Context, config c.ProviderInstanceConfig, source map[string]string, home string, provider c.CustomProvider) (*c.ProviderConnectionTestResult, error) {
 	dir, err := os.MkdirTemp("", "hearth-pi-test-")
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = os.RemoveAll(dir) }()
-	if err := writePiModelsFile(filepath.Join(dir, "models.json"), "", []c.PiModelsProvider{provider}); err != nil {
+	if err := writePiModelsFile(filepath.Join(dir, "models.json"), "", []c.CustomProvider{provider}); err != nil {
 		return nil, err
 	}
 	env, err := BuildProviderEnvironment(config, source, nil, home, dir)
@@ -51,13 +52,13 @@ func testPiModelsProvider(ctx context.Context, config c.ProviderInstanceConfig, 
 	ctx, cancel := context.WithTimeout(ctx, piModelsTestTimeout)
 	defer cancel()
 	started := time.Now()
-	result := &c.PiModelsTestResult{Reason: "failed"}
-	finish := func(message string) *c.PiModelsTestResult {
+	result := &c.ProviderConnectionTestResult{Reason: "failed"}
+	finish := func(message string) *c.ProviderConnectionTestResult {
 		result.DurationMs = time.Since(started).Milliseconds()
 		if ctx.Err() == context.DeadlineExceeded {
 			result.OK, result.Reason, message = false, "timeout", ""
 		}
-		result.Message = maskPiModelsSecrets(message, secrets)
+		result.Message = connectionTestMessage(message, secrets)
 		return result
 	}
 	options := providers.ProbeCommandOptions{Cwd: dir, Env: probeEnvironmentEntries(env), Kind: "pi"}
@@ -100,9 +101,6 @@ func testPiModelsProvider(ctx context.Context, config c.ProviderInstanceConfig, 
 	if message == "" || !errors.As(err, &exit) {
 		message = strings.TrimSpace(err.Error() + "\n" + message)
 	}
-	if len(message) > 600 {
-		message = message[len(message)-600:]
-	}
 	return finish(message), nil
 }
 
@@ -122,6 +120,21 @@ func piModelsCredentialVariable(key string) bool {
 		}
 	}
 	return key == "GOOGLE_APPLICATION_CREDENTIALS" || key == "AWS_PROFILE"
+}
+
+// connectionTestMessage keeps the end of a failure, where the cause is,
+// after masking keys: a cut made first could leave part of a key unmasked.
+func connectionTestMessage(message string, secrets []string) string {
+	message = maskPiModelsSecrets(message, secrets)
+	const limit = 600
+	if len(message) <= limit {
+		return message
+	}
+	start := len(message) - limit
+	for start < len(message) && !utf8.RuneStart(message[start]) {
+		start++
+	}
+	return message[start:]
 }
 
 // maskPiModelsSecrets hides keys that a server may echo in its error.
