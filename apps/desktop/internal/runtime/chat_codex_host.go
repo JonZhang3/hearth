@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"maps"
 	"os"
 	"path/filepath"
@@ -58,6 +59,7 @@ type codexHost struct {
 	mu        sync.Mutex
 	loaded    map[string]*codexLoadedThread
 	unloading map[string]chan struct{} // Threads being unloaded now.
+	loading   map[string]chan struct{} // Threads being loaded now.
 	threadTTL time.Duration
 	users     int  // Turns and other operations holding the app-server.
 	stale     bool // Its launch settings changed; it ends once unused.
@@ -206,7 +208,7 @@ func (service *ChatService) startCodexHost(ctx context.Context, key codexHostKey
 		ownProviderPIDs.Delete(pid)
 		return nil, err
 	}
-	h := &codexHost{key: key, host: codex.NewHost(client), fingerprint: fingerprint, loaded: map[string]*codexLoadedThread{}, unloading: map[string]chan struct{}{}, threadTTL: codexThreadIdleTTL, drained: make(chan struct{}), hosts: &service.codexHosts, home: codexHome(launch.env, launch.home)}
+	h := &codexHost{key: key, host: codex.NewHost(client), fingerprint: fingerprint, loaded: map[string]*codexLoadedThread{}, unloading: map[string]chan struct{}{}, loading: map[string]chan struct{}{}, threadTTL: codexThreadIdleTTL, drained: make(chan struct{}), hosts: &service.codexHosts, home: codexHome(launch.env, launch.home)}
 	// Chats of several Worktrees share it, so it counts toward Hearth itself.
 	label := launch.config.DisplayName
 	if label == "" {
@@ -290,18 +292,20 @@ func (h *codexHost) closeIfIdle() {
 
 // openCodexThread loads a Chat's thread into host, starting a new one when
 // options.ResumeID is empty, with the Chat's own MCP servers and agent tools.
-// A thread already loaded there is used as it is.
+// A thread already loaded there is used as it is, and one another operation is
+// loading, such as a prewarm, is used once that finishes.
 func (service *ChatService) openCodexThread(ctx context.Context, h *codexHost, launch codexHostLaunch, owner c.ChatThread, options codex.ThreadOptions) (codex.ThreadResult, error) {
 	var result codex.ThreadResult
 	if options.ResumeID != "" {
-		loaded, err := h.use(ctx, options.ResumeID)
+		finish, err := h.beginLoad(ctx, options.ResumeID)
 		if err != nil {
 			return result, err
 		}
-		if loaded {
+		if finish == nil {
 			result.Thread.ID = options.ResumeID
 			return result, nil
 		}
+		defer finish()
 		reportChatTurnStage(ctx, c.ChatTurnStageResuming)
 	} else {
 		reportChatTurnStage(ctx, c.ChatTurnStageOpening)
@@ -309,11 +313,12 @@ func (service *ChatService) openCodexThread(ctx context.Context, h *codexHost, l
 	if options.Ephemeral {
 		owner = c.ChatThread{}
 	}
-	mcp, err := service.prepareCodexThreadMCP(ctx, launch, options.CWD, owner)
+	settings := h.readThreadSettings(ctx, options.CWD)
+	mcp, err := service.prepareCodexThreadMCP(ctx, launch, options.CWD, owner, settings)
 	if err != nil {
 		return result, err
 	}
-	options.Config = codexThreadConfig(mcp)
+	options.Config = codexThreadConfig(mcp, settings)
 	options.DeveloperInstructions = mcp.browserPolicy
 	if options.ResumeID == "" {
 		// Codex keeps a thread's tools with it, so only a new one needs them.
@@ -340,7 +345,7 @@ func (service *ChatService) openCodexThread(ctx context.Context, h *codexHost, l
 }
 
 // codexThreadConfig is a thread's own settings in a shared app-server.
-func codexThreadConfig(mcp mcpLaunch) map[string]any {
+func codexThreadConfig(mcp mcpLaunch, settings codexThreadSettings) map[string]any {
 	config := maps.Clone(mcp.codexConfig)
 	if config == nil {
 		config = map[string]any{}
@@ -348,18 +353,63 @@ func codexThreadConfig(mcp mcpLaunch) map[string]any {
 	// Hearth decides when an idle thread unloads. Once it lets go, Codex
 	// unloads at once, so the thread never outlives its MCP bindings.
 	config["thread_unload_delay_secs"] = 0
+	if settings.err == nil && settings.summary == "" {
+		// Without summaries a long stretch of reasoning shows nothing at all.
+		config["model_reasoning_summary"] = "auto"
+	}
 	return config
 }
 
+// codexThreadSettings is what Hearth needs to know of the user's own Codex
+// settings to add its own to a thread without replacing them.
+type codexThreadSettings struct {
+	servers map[string]bool // MCP servers the settings define.
+	summary string          // The reasoning summary they ask for, if any.
+	err     error
+}
+
+// readThreadSettings asks the running app-server for the settings in effect in
+// cwd. Listing MCP servers with the Codex CLI instead starts a process that
+// takes seconds, which every Chat would wait for as its thread loads.
+func (h *codexHost) readThreadSettings(ctx context.Context, cwd string) codexThreadSettings {
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	var reply struct {
+		Config *struct {
+			Servers mcpEntries `json:"mcp_servers"`
+			Summary string     `json:"model_reasoning_summary"`
+		} `json:"config"`
+	}
+	if err := h.host.Client().Request(ctx, "config/read", map[string]any{"cwd": cwd, "includeLayers": false}, &reply); err != nil {
+		err = codexRequestError("config/read", err)
+		log.Printf("Codex settings are unavailable: %v", err)
+		return codexThreadSettings{err: err}
+	}
+	if reply.Config == nil {
+		return codexThreadSettings{err: errors.New("Codex returned no settings")}
+	}
+	settings := codexThreadSettings{servers: map[string]bool{}, summary: reply.Config.Summary}
+	for name := range reply.Config.Servers {
+		settings.servers[name] = true
+	}
+	return settings
+}
+
 // prepareCodexThreadMCP binds the managed MCP servers one thread uses.
-func (service *ChatService) prepareCodexThreadMCP(ctx context.Context, launch codexHostLaunch, cwd string, owner c.ChatThread) (mcpLaunch, error) {
+func (service *ChatService) prepareCodexThreadMCP(ctx context.Context, launch codexHostLaunch, cwd string, owner c.ChatThread, settings codexThreadSettings) (mcpLaunch, error) {
+	names := func() (mcpNativeNames, error) {
+		if settings.err != nil {
+			return mcpNativeNames{}, mcpError("MCP_INTERFACE_UNAVAILABLE")
+		}
+		return mcpNativeNames{configured: settings.servers, plugins: codexPluginServers(codexHome(launch.env, launch.home))}, nil
+	}
 	if owner.ID != "" {
-		return service.prepareAgentLaunch(ctx, launch.config, cwd, maps.Clone(launch.env), nil, owner)
+		return service.prepareNamedAgentLaunch(ctx, launch.config, cwd, maps.Clone(launch.env), nil, owner, names)
 	}
 	if service.mcp == nil {
 		return mcpLaunch{cleanup: func() {}}, nil
 	}
-	return service.mcp.prepareLaunch(ctx, launch.config, cwd, maps.Clone(launch.env), nil)
+	return service.mcp.prepareLaunchScoped(ctx, launch.config, cwd, maps.Clone(launch.env), nil, nil, mcpLaunchScope{}, names)
 }
 
 // holds reports whether thread is loaded here, without counting as a use.
@@ -388,13 +438,50 @@ func (h *codexHost) use(ctx context.Context, thread string) (bool, error) {
 			// Load it again, so its next Turn continues from what is on disk.
 			h.mu.Unlock()
 			h.unload(thread)
-			return false, nil
+			continue
 		}
 		if entry != nil {
 			h.touchLocked(thread, entry)
 		}
 		h.mu.Unlock()
 		return entry != nil, nil
+	}
+}
+
+// beginLoad gives one operation at a time the loading of thread. It returns
+// nil when the thread is loaded, or else a function to call once the caller
+// has loaded it or failed to. Loading a thread twice would leave it with the
+// first load's MCP servers, whose endpoints the second load's record releases.
+func (h *codexHost) beginLoad(ctx context.Context, thread string) (func(), error) {
+	for {
+		loaded, err := h.use(ctx, thread)
+		if err != nil || loaded {
+			return nil, err
+		}
+		h.mu.Lock()
+		if h.loaded[thread] != nil || h.unloading[thread] != nil {
+			h.mu.Unlock()
+			continue
+		}
+		loading := h.loading[thread]
+		if loading == nil {
+			done := make(chan struct{})
+			h.loading[thread] = done
+			h.mu.Unlock()
+			return sync.OnceFunc(func() {
+				h.mu.Lock()
+				delete(h.loading, thread)
+				h.mu.Unlock()
+				close(done)
+			}), nil
+		}
+		h.mu.Unlock()
+		reportChatTurnStage(ctx, c.ChatTurnStageResuming)
+		select {
+		case <-loading:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
 	}
 }
 

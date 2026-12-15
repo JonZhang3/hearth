@@ -72,20 +72,20 @@ func (s *ChatService) callAgentTool(ctx context.Context, parent string, t agentT
 	return string(data), err
 }
 
-func (launch mcpLaunch) browserServerName(ctx context.Context, cfg c.ProviderInstanceConfig, cwd string, env map[string]string, args []string) (string, error) {
+func (launch mcpLaunch) browserServerName(ctx context.Context, cfg c.ProviderInstanceConfig, cwd string, env map[string]string, args []string, source mcpNameSource) (string, error) {
 	names := launch.nativeNames
 	if names == nil {
 		probeCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 		defer cancel()
-		var err error
-		names, err = mcpLaunchNames(probeCtx, cfg, cwd, env, args)
+		native, err := source.read(probeCtx, cfg, cwd, env, args)
 		if err != nil {
 			return "", err
 		}
+		names = &native
 	}
 	name := c.HearthBrowserMCPServer
 	for suffix := 2; ; suffix++ {
-		if _, bound := launch.expected[name]; !bound && !names[name] {
+		if _, bound := launch.expected[name]; !bound && !names.taken(name) {
 			return name, nil
 		}
 		name = fmt.Sprintf("%s_%d", c.HearthBrowserMCPServer, suffix)
@@ -95,13 +95,17 @@ func (launch mcpLaunch) browserServerName(ctx context.Context, cfg c.ProviderIns
 // Each listener belongs to one Chat execution. The provider cannot select the
 // parent, worktree, account or permissions by supplying tool arguments.
 func (s *ChatService) prepareAgentLaunch(ctx context.Context, cfg c.ProviderInstanceConfig, cwd string, env map[string]string, args []string, thread c.ChatThread) (mcpLaunch, error) {
+	return s.prepareNamedAgentLaunch(ctx, cfg, cwd, env, args, thread, nil)
+}
+
+func (s *ChatService) prepareNamedAgentLaunch(ctx context.Context, cfg c.ProviderInstanceConfig, cwd string, env map[string]string, args []string, thread c.ChatThread, source mcpNameSource) (mcpLaunch, error) {
 	parent, side := thread.ID, thread.IsSideChat()
 	launch := mcpLaunch{arguments: args, cleanup: func() {}}
 	var err error
 	if side && cfg.Kind == "claude" {
 		launch.arguments = nil // Only the isolated reader MCP server may be loaded.
 	} else if cfg.Kind != "opencode" || cfg.ServerURL != nil {
-		launch, err = s.mcp.prepareLaunchScoped(ctx, cfg, cwd, env, args, nil, mcpLaunchScope{threadID: thread.ID})
+		launch, err = s.mcp.prepareLaunchScoped(ctx, cfg, cwd, env, args, nil, mcpLaunchScope{threadID: thread.ID}, source)
 		if err != nil {
 			return launch, err
 		}
@@ -112,7 +116,7 @@ func (s *ChatService) prepareAgentLaunch(ctx context.Context, cfg c.ProviderInst
 	launch.browserPolicy = s.browserPolicy(thread)
 	browserName := c.HearthBrowserMCPServer
 	if launch.browserPolicy == browserRoutingInstruction && (cfg.Kind == "codex" || cfg.Kind == "claude") {
-		browserName, err = launch.browserServerName(ctx, cfg, cwd, env, args)
+		browserName, err = launch.browserServerName(ctx, cfg, cwd, env, args, source)
 		if err != nil {
 			if ctx.Err() != nil {
 				launch.cleanup()

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log"
 	"maps"
 	"net/url"
@@ -35,7 +36,7 @@ type mcpLaunch struct {
 	codexConfig   map[string]any
 	cleanup       func()
 	expected      map[string]mcpLaunchEndpoint
-	nativeNames   map[string]bool
+	nativeNames   *mcpNativeNames
 	browserPolicy string
 	browserSource browserToolSource
 }
@@ -77,12 +78,7 @@ func (expected mcpLaunchEndpoint) verifyCodexStatus(ctx context.Context, client 
 		}
 	}
 	if err := client.Request(ctx, "mcpServerStatus/list", map[string]string{"threadId": thread, "serverName": alias, "detail": "toolsAndAuthOnly"}, &page); err != nil {
-		var rpcErr *codex.RPCError
-		if errors.As(err, &rpcErr) {
-			// Provider error text can include endpoint URLs or credentials.
-			return fmt.Errorf("mcpServerStatus/list returned RPC error %d", rpcErr.Code)
-		}
-		return fmt.Errorf("mcpServerStatus/list failed: %w", err)
+		return codexRequestError("mcpServerStatus/list", err)
 	}
 	found := false
 	for _, row := range page.Data {
@@ -116,6 +112,16 @@ func (expected mcpLaunchEndpoint) verifyCodexStatus(ctx context.Context, client 
 	return nil
 }
 
+// codexRequestError describes a failed request without the Provider's own
+// text, which can include endpoint URLs or credentials.
+func codexRequestError(method string, err error) error {
+	var rpcErr *codex.RPCError
+	if errors.As(err, &rpcErr) {
+		return fmt.Errorf("%s returned RPC error %d", method, rpcErr.Code)
+	}
+	return fmt.Errorf("%s failed: %w", method, err)
+}
+
 func missingBrowserTools(expected map[string]bool, tools map[string]json.RawMessage) []string {
 	var missing []string
 	for name := range expected {
@@ -144,7 +150,7 @@ func (launch mcpLaunch) verifyEndpoints(servers mcpEntries) error {
 }
 
 func (s *McpSettings) prepareLaunch(parent context.Context, cfg c.ProviderInstanceConfig, cwd string, env map[string]string, args []string) (mcpLaunch, error) {
-	return s.prepareLaunchScoped(parent, cfg, cwd, env, args, nil, mcpLaunchScope{})
+	return s.prepareLaunchScoped(parent, cfg, cwd, env, args, nil, mcpLaunchScope{}, nil)
 }
 
 type mcpLaunchScope struct {
@@ -152,7 +158,33 @@ type mcpLaunchScope struct {
 	sharedProvider bool // OpenCode loads MCP before a particular Chat uses its server.
 }
 
-func (s *McpSettings) prepareLaunchScoped(parent context.Context, cfg c.ProviderInstanceConfig, cwd string, env map[string]string, args []string, reserved map[string]bool, scope mcpLaunchScope) (mcpLaunch, error) {
+// mcpNameSource reads the names of a Provider's own servers. Where it is nil,
+// the Provider's CLI lists them.
+type mcpNameSource func() (mcpNativeNames, error)
+
+// mcpNativeNames holds the names a Provider's own MCP servers take.
+type mcpNativeNames struct {
+	// configured servers have a full entry in the Provider's settings, so a
+	// launch can turn one off by name.
+	configured map[string]bool
+	// plugins may supply these. Codex rejects settings that only turn one
+	// off, so a launch just leaves their names alone.
+	plugins map[string]bool
+}
+
+func (names mcpNativeNames) taken(name string) bool {
+	return names.configured[name] || names.plugins[name]
+}
+
+func (source mcpNameSource) read(ctx context.Context, cfg c.ProviderInstanceConfig, cwd string, env map[string]string, args []string) (mcpNativeNames, error) {
+	if source != nil {
+		return source()
+	}
+	configured, err := mcpLaunchNames(ctx, cfg, cwd, env, args)
+	return mcpNativeNames{configured: configured}, err
+}
+
+func (s *McpSettings) prepareLaunchScoped(parent context.Context, cfg c.ProviderInstanceConfig, cwd string, env map[string]string, args []string, reserved map[string]bool, scope mcpLaunchScope, source mcpNameSource) (mcpLaunch, error) {
 	launch := mcpLaunch{arguments: slices.Clone(args), cleanup: func() {}}
 	if s == nil {
 		return launch, nil
@@ -187,11 +219,12 @@ func (s *McpSettings) prepareLaunchScoped(parent context.Context, cfg c.Provider
 	if cfg.Kind == "opencode" && (cfg.ServerURL != nil || slices.Contains(args, "attach")) {
 		return launch, mcpError("MCP_INTERFACE_UNAVAILABLE")
 	}
-	names, err := mcpLaunchNames(ctx, cfg, cwd, env, args)
+	native, err := source.read(ctx, cfg, cwd, env, args)
 	if err != nil {
 		return launch, err
 	}
-	launch.nativeNames = names
+	launch.nativeNames = &native
+	names := native.configured
 	for _, name := range slices.Sorted(maps.Keys(names)) {
 		if mcpAliasInvalid.MatchString(name) {
 			for _, record := range records {
@@ -233,7 +266,9 @@ func (s *McpSettings) prepareLaunchScoped(parent context.Context, cfg c.Provider
 			proxy.release(key)
 		}
 	}()
-	occupied := maps.Clone(names)
+	occupied := map[string]bool{}
+	maps.Copy(occupied, names)
+	maps.Copy(occupied, native.plugins)
 	maps.Copy(occupied, reserved)
 	allocateMcpAliases(bindings, occupied)
 	launch.expected = map[string]mcpLaunchEndpoint{}
@@ -632,3 +667,51 @@ export default createMcpExtension({
 }
 
 var mcpPiVersion = regexp.MustCompile(`^(?:1\.(?:[2-9]|[1-9][0-9]+)|[2-9][0-9]*\.[0-9]+|1[0-9]+\.[0-9]+)\.[0-9]+`)
+
+// codexPluginServers names the MCP servers that plugins installed in a Codex
+// home declare. It includes plugins that are turned off, as avoiding one name
+// too many costs nothing. Codex itself cannot load a plugin whose files are
+// unreadable, so those are skipped.
+func codexPluginServers(home string) map[string]bool {
+	names := map[string]bool{}
+	add := func(servers map[string]any) {
+		for name := range servers {
+			names[name] = true
+		}
+	}
+	read := func(path string) map[string]any {
+		info, err := os.Stat(path)
+		if err != nil || !info.Mode().IsRegular() || info.Size() > maxMcpDocument {
+			return nil
+		}
+		raw, err := os.ReadFile(path)
+		var document map[string]any
+		if err != nil || json.Unmarshal(raw, &document) != nil {
+			return nil
+		}
+		return document
+	}
+	addFile := func(path string) {
+		document := read(path)
+		if servers, ok := document["mcpServers"].(map[string]any); ok {
+			document = servers
+		}
+		add(document)
+	}
+	// Plugins are kept as cache/<marketplace>/<plugin>/<version>.
+	cache := filepath.Join(home, "plugins", "cache")
+	roots, _ := fs.Glob(os.DirFS(cache), "*/*/*")
+	for _, root := range roots {
+		root = filepath.Join(cache, root)
+		addFile(filepath.Join(root, ".mcp.json"))
+		switch servers := read(filepath.Join(root, ".codex-plugin", "plugin.json"))["mcpServers"].(type) {
+		case string:
+			if filepath.IsLocal(servers) {
+				addFile(filepath.Join(root, servers))
+			}
+		case map[string]any:
+			add(servers)
+		}
+	}
+	return names
+}

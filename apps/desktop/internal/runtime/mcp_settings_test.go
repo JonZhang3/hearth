@@ -837,7 +837,7 @@ func checkInstalledCodexBrowserBindings(t *testing.T, binary string, occupied []
 			t.Fatal(err)
 		}
 		defer launch.cleanup()
-		opened, err := client.OpenThread(ctx, codex.ThreadOptions{CWD: home, RuntimeMode: "codex-default", Ephemeral: true, Config: codexThreadConfig(launch)})
+		opened, err := client.OpenThread(ctx, codex.ThreadOptions{CWD: home, RuntimeMode: "codex-default", Ephemeral: true, Config: codexThreadConfig(launch, codexThreadSettings{})})
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -10,11 +10,22 @@ import (
 const (
 	codexContentFlushInterval = 80 * time.Millisecond
 	codexContentBatchSize     = 2048
+	// Each update of a command's output stores and publishes all of it so far,
+	// so a command that prints constantly updates less often, in larger parts.
+	codexOutputFlushInterval = 200 * time.Millisecond
+	codexOutputBatchSize     = 64 << 10
 )
 
 type codexContentKey struct {
 	method, thread, turn, item string
 	contentIndex, summaryIndex int
+}
+
+func (key codexContentKey) batch() (time.Duration, int) {
+	if key.method == "item/commandExecution/outputDelta" {
+		return codexOutputFlushInterval, codexOutputBatchSize
+	}
+	return codexContentFlushInterval, codexContentBatchSize
 }
 
 type codexContentDelta struct {
@@ -31,7 +42,8 @@ func codexTextDelta(event codex.Message) (delta codexContentDelta, ok bool) {
 		return delta, false
 	}
 	switch event.Method {
-	case "item/agentMessage/delta", "item/reasoning/textDelta", "item/reasoning/summaryTextDelta", "item/plan/delta":
+	case "item/agentMessage/delta", "item/reasoning/textDelta", "item/reasoning/summaryTextDelta", "item/plan/delta",
+		"item/commandExecution/outputDelta":
 		err := json.Unmarshal(event.Params, &delta)
 		return delta, err == nil && delta.ItemID != "" && delta.Delta != ""
 	default:
@@ -39,7 +51,8 @@ func codexTextDelta(event codex.Message) (delta codexContentDelta, ok bool) {
 	}
 }
 
-// projectCodexStream projects the first fragment of each text stream promptly.
+// projectCodexStream projects the first fragment of each text stream and
+// command output promptly.
 // Only adjacent fragments can join a batch, so text reaches storage before a
 // later approval, item snapshot, or terminal event takes effect.
 func projectCodexStream(events <-chan codex.Message, project func(codex.Message) error) error {
@@ -103,13 +116,14 @@ func projectCodexStream(events <-chan codex.Message, project func(codex.Message)
 				}
 				continue
 			}
+			interval, size := next.batch()
 			if len(text) == 0 {
 				key, delta = next, part
-				timer.Reset(codexContentFlushInterval)
+				timer.Reset(interval)
 				due = timer.C
 			}
 			text = append(text, part.Delta...)
-			if len(text) >= codexContentBatchSize {
+			if len(text) >= size {
 				if err := flush(); err != nil {
 					return err
 				}

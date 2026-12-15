@@ -30,12 +30,13 @@ func (service *ChatService) createCodexSideChat(ctx context.Context, parent c.Ch
 	}
 	// The fork keeps its parent's agent tools but gets its own MCP bindings,
 	// released with it rather than with the parent.
-	mcp, err := service.prepareCodexThreadMCP(ctx, launch, cwd, c.ChatThread{ID: id, CreatedBy: c.ChatCreatedBySide, ParentThreadID: &parent.ID})
+	settings := host.readThreadSettings(ctx, cwd)
+	mcp, err := service.prepareCodexThreadMCP(ctx, launch, cwd, c.ChatThread{ID: id, CreatedBy: c.ChatCreatedBySide, ParentThreadID: &parent.ID}, settings)
 	if err != nil {
 		return nil, err
 	}
 	client := host.host.Client()
-	forked, err := client.ForkSide(ctx, codex.SideForkOptions{ThreadID: source.Thread.ID, CWD: cwd, RuntimeMode: parent.RuntimeMode, Selection: native.ModelSelection, Config: codexThreadConfig(mcp), Policy: sideChatBoundary + "\n\n" + sideReadInstruction(parent.ID), Boundary: "Side chat begins here (main-chat reference: read_thread, threadId `" + parent.ID + "`)."})
+	forked, err := client.ForkSide(ctx, codex.SideForkOptions{ThreadID: source.Thread.ID, CWD: cwd, RuntimeMode: parent.RuntimeMode, Selection: native.ModelSelection, Config: codexThreadConfig(mcp, settings), Policy: sideChatBoundary + "\n\n" + sideReadInstruction(parent.ID), Boundary: "Side chat begins here (main-chat reference: read_thread, threadId `" + parent.ID + "`)."})
 	if err != nil {
 		mcp.cleanup()
 		return nil, err

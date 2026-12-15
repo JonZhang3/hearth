@@ -942,6 +942,10 @@ while IFS= read -r line; do
 			printf '{"id":%%s,"result":{"turn":{"id":"turn","status":"inProgress"}}}\n' "$id";;
 		*'"method":"fixture/finish"'*)
 			printf '%%s\n' '{"method":"item/agentMessage/delta","params":{"threadId":"native","turnId":"turn","itemId":"reply","delta":" end"}}'
+			printf '%%s\n' '{"method":"item/started","params":{"threadId":"native","turnId":"turn","item":{"id":"build","type":"commandExecution","command":"build","status":"inProgress"}}}'
+			for part in one two three; do
+				printf '%%s\n' '{"method":"item/commandExecution/outputDelta","params":{"threadId":"native","turnId":"turn","itemId":"build","delta":"'"$part"' "}}'
+			done
 			printf '%%s\n' '{"method":"turn/completed","params":{"threadId":"native","turn":{"id":"turn","status":"completed"}}}'
 			exit 0;;
 	esac
@@ -1044,6 +1048,11 @@ waitForStreaming:
 	if snapshot.Thread.LatestTurn == nil || snapshot.Thread.LatestTurn.State != "done" ||
 		len(snapshot.Messages) != 1 || snapshot.Messages[0].Content != text+" end" || snapshot.Messages[0].Status != "done" {
 		t.Fatal("the completed Chat did not retain the entire streamed reply")
+	}
+	// The Turn ended before the command did, so its streamed output is all
+	// the user will ever see of it.
+	if len(snapshot.Activities) != 1 || snapshot.Activities[0].Detail != "one two three " {
+		t.Fatalf("the completed Chat lost output of a command that was still running: %+v", snapshot.Activities)
 	}
 }
 
@@ -1342,6 +1351,142 @@ done
 	write(settings, "[model_providers.b]\nname = \"b\"\n")
 	if loaded() {
 		t.Fatal("the next Turn would run with settings Codex read before they changed")
+	}
+}
+
+// codexLoadFixture runs a stand-in app-server that takes a moment to resume a
+// thread and answers config/read with settings. It returns a load of the
+// Chat's thread, and the parameters of each resume the app-server received.
+func codexLoadFixture(t *testing.T, codexHome, settings string) (load func() error, resumes func() []map[string]any) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("the stand-in app-server uses a POSIX shell")
+	}
+	root := t.TempDir()
+	binary := filepath.Join(root, "codex")
+	requests := filepath.Join(root, "requests")
+	fixture := `#!/bin/sh
+while IFS= read -r line; do
+	id=${line#*'"id":'}
+	id=${id%%,*}
+	case "$line" in
+		*'"method":"config/read"'*)
+			printf '{"id":%s,"result":{"config":` + settings + `}}\n' "$id";;
+		*'"method":"thread/resume"'*)
+			printf '%s\n' "$line" >> "` + requests + `"
+			sleep 0.5
+			printf '{"id":%s,"result":{"thread":{"id":"thread"}}}\n' "$id";;
+		*'"id":'*)
+			printf '{"id":%s,"result":{}}\n' "$id";;
+	esac
+done
+`
+	if err := os.WriteFile(binary, []byte(fixture), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	service := &ChatService{resources: NewWorktreeResources(), remoteBrowserTools: true}
+	t.Cleanup(service.shutdownCodexHosts)
+	config := c.ProviderInstanceConfig{InstanceID: "codex", Kind: "codex", Enabled: true, BinaryPath: binary}
+	launch := codexHostLaunch{config: config, usageConfig: config, env: map[string]string{"CODEX_HOME": codexHome, "PATH": os.Getenv("PATH")}, home: root}
+	load = func() error {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		host, err := service.acquireCodexHost(ctx, launch)
+		if err != nil {
+			return err
+		}
+		defer host.release()
+		opened, err := service.openCodexThread(ctx, host, launch, c.ChatThread{ID: "chat"}, codex.ThreadOptions{CWD: root, ResumeID: "thread", RuntimeMode: "codex-default"})
+		if err == nil && opened.Thread.ID != "thread" {
+			err = fmt.Errorf("loaded thread %q", opened.Thread.ID)
+		}
+		return err
+	}
+	resumes = func() []map[string]any {
+		t.Helper()
+		raw, err := os.ReadFile(requests)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var received []map[string]any
+		for line := range strings.Lines(string(raw)) {
+			var request struct{ Params map[string]any }
+			if err := json.Unmarshal([]byte(line), &request); err != nil {
+				t.Fatal(err)
+			}
+			received = append(received, request.Params)
+		}
+		return received
+	}
+	return load, resumes
+}
+
+// Typing loads a Chat's thread ahead of the Turn. A message sent before that
+// finishes must use the same load: a second one would end the endpoints the
+// thread was loaded with, and every Hearth tool call in the Chat would fail.
+func TestSendDuringCodexPrewarmKeepsHearthTools(t *testing.T) {
+	t.Parallel()
+	load, resumes := codexLoadFixture(t, t.TempDir(), `{}`)
+	prewarm := make(chan error, 1)
+	go func() { prewarm <- load() }()
+	time.Sleep(200 * time.Millisecond)
+	if err := load(); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-prewarm; err != nil {
+		t.Fatal(err)
+	}
+	received := resumes()
+	if len(received) != 1 {
+		t.Fatalf("the thread was loaded %d times, so its tools may point at released endpoints", len(received))
+	}
+	endpoints := 0
+	for name, value := range received[0]["config"].(map[string]any) {
+		server, _ := value.(map[string]any)
+		address, _ := server["url"].(string)
+		if address == "" {
+			continue
+		}
+		endpoints++
+		response, err := http.Get(address)
+		if err != nil {
+			t.Fatalf("%s is unreachable for the loaded thread: %v", name, err)
+		}
+		_ = response.Body.Close()
+	}
+	if endpoints == 0 {
+		t.Fatal("the thread was loaded without Hearth's tools")
+	}
+}
+
+// Hearth adds its own settings to each thread. Those must not replace a
+// plugin's MCP server that has the same name, nor what the user chose for
+// reasoning summaries.
+func TestCodexThreadKeepsUserPluginsAndSummaryChoice(t *testing.T) {
+	t.Parallel()
+	codexHome := t.TempDir()
+	plugin := filepath.Join(codexHome, "plugins", "cache", "market", "tools", "1.0.0")
+	if err := os.MkdirAll(plugin, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(plugin, ".mcp.json"), []byte(`{"mcpServers":{"hearth_browser":{"command":"tool"}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	load, resumes := codexLoadFixture(t, codexHome, `{"model_reasoning_summary":"none","mcp_servers":{"hearth_browser_2":{"command":"tool"}}}`)
+	if err := load(); err != nil {
+		t.Fatal(err)
+	}
+	config := resumes()[0]["config"].(map[string]any)
+	for key := range config {
+		if key == "mcp_servers."+c.HearthBrowserMCPServer || strings.HasPrefix(key, "mcp_servers."+c.HearthBrowserMCPServer+"_2") {
+			t.Fatalf("Hearth's browser took the user's server name: %s", key)
+		}
+	}
+	if config["mcp_servers."+c.HearthBrowserMCPServer+"_3"] == nil {
+		t.Fatalf("Hearth's browser was not offered under a free name: %v", config)
+	}
+	if summary, ok := config["model_reasoning_summary"]; ok {
+		t.Fatalf("Hearth replaced the user's summary choice with %v", summary)
 	}
 }
 
