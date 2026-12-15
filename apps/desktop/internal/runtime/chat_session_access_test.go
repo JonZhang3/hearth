@@ -2063,6 +2063,94 @@ func TestOpenCodeStreamCompletesWithOversizedHistory(t *testing.T) {
 	}
 }
 
+// OpenCode reports a context overflow and then compacts on its own. Ending the
+// turn there would present it as failed while the agent still edits files. An
+// overflow nothing recovers from must still fail instead of waiting forever.
+func TestOpenCodeContextOverflowSettlesWithItsRecovery(t *testing.T) {
+	t.Parallel()
+	for _, recovers := range []bool{true, false} {
+		t.Run(fmt.Sprintf("recovers=%t", recovers), func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+			defer cancel()
+			db, _ := sqliteFixture(t)
+			seedSQLiteWorktrees(t, db, "ws")
+			seedSQLiteThread(t, db, "ws", "chat", map[string]any{"status": "running", "latestTurn": map[string]any{"turnId": "turn", "state": "running", "requestedAt": chatNow()}})
+			bus, _ := NewRuntimeEventBus("overflow")
+			s := &ChatService{storage: db, events: bus, resources: NewWorktreeResources()}
+			sent := make(chan string, 1)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/session":
+					_, _ = fmt.Fprint(w, `{"id":"owned"}`)
+				case "/session/status":
+					_, _ = fmt.Fprint(w, `{}`)
+				case "/session/owned/message", "/permission", "/question":
+					_, _ = fmt.Fprint(w, `[]`)
+				case "/session/owned/prompt_async":
+					var prompt struct{ MessageID string }
+					if err := json.NewDecoder(r.Body).Decode(&prompt); err != nil {
+						t.Error(err)
+					}
+					sent <- prompt.MessageID
+				case "/event":
+					w.WriteHeader(http.StatusOK)
+					w.(http.Flusher).Flush()
+					var outbound string
+					select {
+					case outbound = <-sent:
+					case <-r.Context().Done():
+						return
+					}
+					event := func(kind string, properties map[string]any) {
+						properties["sessionID"] = "owned"
+						raw, _ := json.Marshal(map[string]any{"type": kind, "properties": properties})
+						_, _ = fmt.Fprintf(w, "data: %s\n\n", raw)
+					}
+					info := func(id, role, parent string, fields map[string]any) {
+						fields["id"], fields["role"], fields["parentID"], fields["sessionID"] = id, role, parent, "owned"
+						event("message.updated", map[string]any{"info": fields})
+					}
+					info("cut", "assistant", outbound, map[string]any{})
+					event("session.error", map[string]any{"error": map[string]any{"name": "ContextOverflowError", "data": map[string]string{"message": "prompt is too long"}}})
+					if recovers {
+						done := map[string]int{"completed": 1}
+						event("message.part.updated", map[string]any{"part": map[string]any{"sessionID": "owned", "messageID": "marker", "id": "compact", "type": "compaction", "auto": true, "overflow": true}})
+						info("summary", "assistant", "marker", map[string]any{"summary": true, "finish": "stop", "time": done})
+						event("message.part.updated", map[string]any{"part": map[string]any{"sessionID": "owned", "messageID": "continue", "type": "text", "synthetic": true, "metadata": map[string]bool{"compaction_continue": true}}})
+						event("session.compacted", map[string]any{})
+						info("reply", "assistant", "continue", map[string]any{})
+						event("message.part.updated", map[string]any{"part": map[string]any{"sessionID": "owned", "messageID": "reply", "id": "text", "type": "text", "text": "recovered"}})
+						info("reply", "assistant", "continue", map[string]any{"finish": "stop", "time": done})
+					} else {
+						event("session.idle", map[string]any{})
+					}
+					w.(http.Flusher).Flush()
+					<-r.Context().Done()
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer server.Close()
+			cfg := c.ProviderInstanceConfig{Kind: "opencode", InstanceID: "fixture", ServerURL: &server.URL}
+			p := chatProviderTurn{service: s, execution: &chatExecution{logicalTurn: "turn", input: c.ChatSendInput{ThreadID: "chat"}, messages: map[string]*c.ChatMessage{}, activities: map[string]*c.ChatActivity{}}, thread: c.ChatThread{ID: "chat"}, config: cfg, worktree: t.TempDir(), selection: &c.ModelSelection{Model: "local/mock"}, nativeID: "chat"}
+			err := p.runOpenCode(ctx)
+			if !recovers {
+				if err == nil || !strings.Contains(err.Error(), "prompt is too long") {
+					t.Fatalf("unrecovered overflow settled as %v", err)
+				}
+				return
+			}
+			if !errors.Is(err, errChatTurnComplete) {
+				t.Fatal(err)
+			}
+			snap, err := db.ReadChatSnapshot("chat", 20, nil)
+			if err != nil || snap.Thread.LatestTurn.State != "done" || !slices.ContainsFunc(snap.Messages, func(m c.ChatMessage) bool { return m.Content == "recovered" }) {
+				t.Fatalf("the reply after compaction was lost: %+v %v", snap, err)
+			}
+		})
+	}
+}
+
 // Persisted overflow recovery owns the provider replay, even when the summary
 // completed before any of the continuation's SSE events reached Hearth.
 func TestOpenCodeRecoveryKeepsOverflowReplayWithOriginalTurn(t *testing.T) {

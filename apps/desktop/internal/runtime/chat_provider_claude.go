@@ -22,7 +22,7 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 	claudeLaunchEnvironment(p.env)
 	fingerprint := p.service.claudeLaunchFingerprint(p.config, p.worktree, p.env, p.home)
 	// A fork starts from its own launch arguments; otherwise a kept process of
-	// this session serves the turn after switching model and permission mode.
+	// this session serves the turn after switching its model settings and permission mode.
 	var process *claudeProcess
 	adopted := p.execution.directProcess != nil
 	if adopted {
@@ -32,7 +32,7 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 		process, _ = p.service.providerProcesses.checkout(ctx, p.thread.ID, fingerprint).(*claudeProcess)
 		// A command added since the process started is missing from its
 		// catalog; a fresh launch reads the current one.
-		if process != nil && (process.sessionID != p.resume || p.command != "" && !process.hasCommand(p.command) || process.configure(ctx, p.selection.Model, mode) != nil) {
+		if process != nil && (process.sessionID != p.resume || p.command != "" && !process.hasCommand(p.command) || process.configure(ctx, p.selection, mode) != nil) {
 			go process.close()
 			process = nil
 		}
@@ -47,7 +47,7 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 			launch, cancelLaunch = context.WithTimeout(ctx, 45*time.Second)
 			defer cancelLaunch()
 		}
-		process, err = p.service.startClaudeProcess(launch, p.thread, p.config, p.worktree, p.env, p.selection.Model, mode, claudeResumeArgs(p.claudeFork, p.resume))
+		process, err = p.service.startClaudeProcess(launch, p.thread, p.config, p.worktree, p.env, p.selection, mode, claudeResumeArgs(p.claudeFork, p.resume))
 		if err != nil {
 			return err
 		}
@@ -123,6 +123,14 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 	agentAliases := map[string]string{}
 	// UserPromptSubmit can finish before init identifies the process session.
 	earlyNotices := map[string][]*c.ChatActivity{}
+	retrying := false
+	retry := func(item map[string]any) error {
+		if item == nil && !retrying {
+			return nil
+		}
+		retrying = item != nil
+		return p.emit("provider.retry", map[string]any{"itemId": "claude:retry", "item": item}, "")
+	}
 	emitNotice := func(a *c.ChatActivity) error { return p.emit("claude.notice", map[string]any{"notice": a}, "") }
 	for {
 		var line []byte
@@ -253,10 +261,22 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 		if err = p.claudeAgent(event, agentAliases); err != nil {
 			return err
 		}
+		if event["parent_tool_use_id"] == nil && (kind == "stream_event" || kind == "assistant" || kind == "result") {
+			if err = retry(nil); err != nil {
+				return err
+			}
+		}
 		switch chatProviderString(event, "type") {
 		case "commands_changed", "system":
 			if promptSent && p.boundSessionID != "" && event["session_id"] == p.boundSessionID && event["parent_tool_use_id"] == nil {
 				switch event["subtype"] {
+				case "api_retry":
+					delay, _ := event["retry_delay_ms"].(float64)
+					detail := chatProviderString(event, "error")
+					if status, ok := event["error_status"].(float64); ok {
+						detail = strings.TrimSpace(fmt.Sprintf("%d %s", int(status), detail))
+					}
+					err = retry(map[string]any{"type": "retry", "attempt": event["attempt"], "maxAttempts": event["max_retries"], "next": time.Now().UnixMilli() + int64(delay), "message": detail})
 				case "status":
 					switch {
 					case event["status"] == "compacting":
@@ -321,7 +341,10 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 				case "text_delta":
 					err = p.emit("item/agentMessage/delta", map[string]any{"itemId": id, "delta": chatProviderString(delta, "text")}, "")
 				case "thinking_delta":
-					err = p.emit("item/reasoning/textDelta", map[string]any{"itemId": id, "delta": chatProviderString(delta, "thinking")}, "")
+					// Claude reports thinking it does not summarize as empty text.
+					if text := chatProviderString(delta, "thinking"); text != "" {
+						err = p.emit("item/reasoning/textDelta", map[string]any{"itemId": id, "delta": text}, "")
+					}
 				}
 			}
 		case "assistant":

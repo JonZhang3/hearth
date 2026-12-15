@@ -217,6 +217,8 @@ for line in sys.stdin:
         if os.environ.get('REJECT_PROMPT'):
             emit({'type':'response','success':False,'id':req['id'],'error':'rejected'})
             continue
+        if level!='high':
+            sys.exit(3)  # The reply would use an effort the user did not choose.
         message={'role':'user','timestamp':123}
         with open(path,'a') as f:
             for id,parent in [('abandoned','old'),('current','old')]:
@@ -236,7 +238,11 @@ for line in sys.stdin:
         emit({'type':'agent_settled','aborted':False})
     elif kind=='get_session_stats':
         continue  # An optional statistics request must never hold the completed turn.
-    elif kind!='set_model':
+    elif kind=='set_model':
+        level='medium'  # Pi resets the level with the model.
+    elif kind=='set_thinking_level':
+        level=req['level']
+    else:
         sys.exit(2)
     emit({'type':'response','success':True,'id':req['id'],'data':data})
 `
@@ -254,7 +260,7 @@ for line in sys.stdin:
 	}
 	bus, _ := NewRuntimeEventBus("fixture")
 	service := &ChatService{storage: db, events: bus, resources: NewWorktreeResources()}
-	p := chatProviderTurn{service: service, execution: &chatExecution{logicalTurn: "turn", input: c.ChatSendInput{ThreadID: "chat", MessageID: "user", Content: "request"}}, thread: c.ChatThread{ID: "chat"}, config: c.ProviderInstanceConfig{InstanceID: "pi", Kind: "pi", BinaryPath: fixture}, worktree: root, env: map[string]string{"PATH": os.Getenv("PATH")}, selection: &c.ModelSelection{Model: "provider/model"}, resume: journal, input: []codex.TurnInput{{Type: "text", Text: "request"}}}
+	p := chatProviderTurn{service: service, execution: &chatExecution{logicalTurn: "turn", input: c.ChatSendInput{ThreadID: "chat", MessageID: "user", Content: "request"}}, thread: c.ChatThread{ID: "chat"}, config: c.ProviderInstanceConfig{InstanceID: "pi", Kind: "pi", BinaryPath: fixture}, worktree: root, env: map[string]string{"PATH": os.Getenv("PATH")}, selection: &c.ModelSelection{Model: "provider/model", Options: map[string]any{"reasoningEffort": "high"}}, resume: journal, input: []codex.TurnInput{{Type: "text", Text: "request"}}}
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	p.env["REJECT_PROMPT"] = "1"
@@ -453,9 +459,10 @@ assert args[args.index('--session-id')+1] == 'child'
 assert args[args.index('--resume')+1] == 'parent' and '--fork-session' in args
 assert args[args.index('--resume-session-at')+1] == 'previous-assistant'
 assert args[args.index('--permission-mode')+1] == 'acceptEdits'
-init = json.loads(input())
-print(json.dumps({'type':'control_response','response':{'request_id':init['request_id'],'subtype':'success','response':{'commands':[{'name':'fix'}]}}}),flush=True)
 user = json.loads(input())
+while user['type'] == 'control_request':
+    print(json.dumps({'type':'control_response','response':{'request_id':user['request_id'],'subtype':'success','response':{'commands':[{'name':'fix'}]}}}),flush=True)
+    user = json.loads(input())
 assert user['session_id']=='child' and user['message']['content'][0]['text']=='/fix repo'
 print(json.dumps({'type':'system','subtype':'init','session_id':'child'}),flush=True)
 if os.environ.get('REJECT_PROMPT'):
@@ -494,8 +501,9 @@ print(json.dumps({'type':'result','subtype':'success'}),flush=True)
 }
 
 // A kept Claude process serves the Chat's next turn without relaunching, and
-// a model chosen between turns reaches that process before the prompt does;
-// otherwise the reply would come from the previous model. A command added
+// the model and its options chosen between turns reach that process before the
+// prompt does; otherwise the reply would come from the previous model, effort,
+// or a paid speed the user turned off. A command added
 // after the process started must not be rejected as unavailable.
 func TestClaudeNextTurnReusesProcessWithSelectedModel(t *testing.T) {
 	t.Parallel()
@@ -515,16 +523,23 @@ func TestClaudeNextTurnReusesProcessWithSelectedModel(t *testing.T) {
 open(os.environ['LAUNCHES'], 'a').write('launch\n')
 args = sys.argv[1:]
 model = args[args.index('--model')+1]
+# Launch arguments turned fast mode on, and the Chat's choice must win.
+options = {'effortLevel': args[args.index('--effort')+1] if '--effort' in args else 'default', 'fastMode': True}
+thinking = 'on'
 for line in sys.stdin:
     event = json.loads(line)
     if event['type'] == 'control_request':
         request = event['request']
         if request['subtype'] == 'set_model':
             model = request['model']
+        elif request['subtype'] == 'apply_flag_settings':
+            options.update(request['settings'])
+        elif request['subtype'] == 'set_max_thinking_tokens':
+            thinking = 'off' if request['max_thinking_tokens'] == 0 else 'on'
         commands = [{'name': name} for name in open(os.environ['COMMANDS']).read().split()]
-        print(json.dumps({'type':'control_response','response':{'request_id':event['request_id'],'subtype':'success','response':{'commands':commands}}}),flush=True)
+        print(json.dumps({'type':'control_response','response':{'request_id':event['request_id'],'subtype':'success','response':{'commands':commands,'fast_mode_state':'on'}}}),flush=True)
     elif event['type'] == 'user':
-        open(os.environ['MODELS'], 'a').write(model + '\n')
+        open(os.environ['MODELS'], 'a').write(' '.join([model, options['effortLevel'], 'fast' if options['fastMode'] else 'standard', thinking]) + '\n')
         print(json.dumps({'type':'system','subtype':'init','session_id':'session'}),flush=True)
         for name,failed in [('Read',False),('Write',True),('Edit',False),('probeC',False),('probeD',False)]:
             print(json.dumps({'type':'assistant','message':{'content':[{'type':'tool_use','name':name,'id':name,'input':{'file_path':name+'.txt'}}]}}),flush=True)
@@ -560,7 +575,7 @@ for line in sys.stdin:
 	service := &ChatService{storage: db, events: bus, resources: NewWorktreeResources()}
 	t.Cleanup(service.providerProcesses.closeAll)
 	seedSQLiteThread(t, db, "ws", "chat", map[string]any{"status": "idle", "providerInstanceId": "claude", "placedElsewhere": true})
-	turn := func(chatID, id, resume, model, command string) {
+	turn := func(chatID, id, resume, model, command string, options map[string]any) {
 		if err := db.mutateChat(chatID, func(thread *c.ChatThread, write *chatWrite) error {
 			thread.ModelID = &model
 			beginChatTurnConfiguration(thread)
@@ -573,21 +588,21 @@ for line in sys.stdin:
 			t.Fatal(err)
 		}
 		env := map[string]string{"PATH": os.Getenv("PATH"), "CLAUDE_CONFIG_DIR": claudeDir, "LAUNCHES": launches, "MODELS": models, "COMMANDS": commands}
-		p := chatProviderTurn{command: command, service: service, execution: &chatExecution{logicalTurn: id, input: c.ChatSendInput{ThreadID: chatID, MessageID: "user-" + id, Content: "hello"}}, thread: c.ChatThread{ID: chatID, ModelID: &model, RuntimeMode: "claude-default"}, nativeID: "chat", config: c.ProviderInstanceConfig{Kind: "claude", InstanceID: "claude", BinaryPath: fixture}, worktree: root, env: env, selection: &c.ModelSelection{Model: model}, input: []codex.TurnInput{{Type: "text", Text: "hello"}}, resume: resume, replies: map[string]chatProviderReply{}, requestIDs: map[string]string{}}
+		p := chatProviderTurn{command: command, service: service, execution: &chatExecution{logicalTurn: id, input: c.ChatSendInput{ThreadID: chatID, MessageID: "user-" + id, Content: "hello"}}, thread: c.ChatThread{ID: chatID, ModelID: &model, RuntimeMode: "claude-default"}, nativeID: "chat", config: c.ProviderInstanceConfig{Kind: "claude", InstanceID: "claude", BinaryPath: fixture}, worktree: root, env: env, selection: &c.ModelSelection{Model: model, Options: options}, input: []codex.TurnInput{{Type: "text", Text: "hello"}}, resume: resume, replies: map[string]chatProviderReply{}, requestIDs: map[string]string{}}
 		ctx := service.withChatTurnStage(t.Context(), chatID, id)
 		if err := p.runClaude(ctx); err != nil && !errors.Is(err, errChatTurnComplete) {
 			t.Fatal(err)
 		}
 	}
-	turn("chat", "first", "", "fixture-1", "")
-	turn("chat", "second", "session", "fixture-2", "")
+	turn("chat", "first", "", "fixture-1", "", map[string]any{"reasoningEffort": "low"})
+	turn("chat", "second", "session", "fixture-2", "", map[string]any{"reasoningEffort": "max", "fastMode": "fast"})
 	started, _ := os.ReadFile(launches)
 	used, _ := os.ReadFile(models)
 	if got := strings.Count(string(started), "launch"); got != 1 {
 		t.Fatalf("Claude launched %d times for two consecutive turns", got)
 	}
-	if string(used) != "fixture-1\nfixture-2\n" {
-		t.Fatalf("turns ran on models %q", used)
+	if string(used) != "fixture-1 low standard on\nfixture-2 max fast on\n" {
+		t.Fatalf("turns ran with %q", used)
 	}
 	snapshot, err := db.ReadChatSnapshot("chat", 25, nil)
 	if err != nil {
@@ -633,9 +648,16 @@ for line in sys.stdin:
 	if err := os.WriteFile(commands, []byte("fix"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	turn("chat", "third", "session", "fixture-2", "fix")
+	turn("chat", "third", "session", "fixture-2", "fix", map[string]any{"reasoningEffort": "off"})
 	if started, _ := os.ReadFile(launches); strings.Count(string(started), "launch") != 2 {
 		t.Fatal("a command added after launch did not relaunch Claude")
+	}
+	turn("chat", "fourth", "session", "fixture-2", "", map[string]any{"reasoningEffort": "high"})
+	// Claude cannot drop an effort while running; the turn must not keep it.
+	turn("chat", "fifth", "session", "fixture-2", "", nil)
+	used, _ = os.ReadFile(models)
+	if want := "fixture-2 default standard off\nfixture-2 high standard on\nfixture-2 default standard on\n"; !strings.HasSuffix(string(used), want) {
+		t.Fatalf("turns ran with %q", used)
 	}
 }
 

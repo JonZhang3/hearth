@@ -16,6 +16,7 @@ import (
 	"github.com/JonZhang3/hearth/apps/desktop/internal/runtime/providers"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/runtime/providers/codex"
 	c "github.com/JonZhang3/hearth/internal/contracts"
+	"github.com/JonZhang3/hearth/internal/core"
 	"github.com/google/uuid"
 )
 
@@ -76,7 +77,8 @@ func (p *chatProviderTurn) runPi(parent context.Context) (result error) {
 	abort := context.AfterFunc(ctx, func() { go process.close() })
 	defer abort()
 	send := process.send
-	stateID, modelID, promptID, commandID := uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()
+	stateID, modelID, effortID, promptID, commandID := uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()
+	effort := core.GetReasoningEffort(p.selection)
 	command := p.command
 	if !adopted {
 		err = send(map[string]any{"type": "get_state", "id": stateID})
@@ -403,7 +405,7 @@ func (p *chatProviderTurn) runPi(parent context.Context) (result error) {
 				}
 				continue
 			}
-			if id != stateID && id != modelID && id != promptID && id != commandID {
+			if id != stateID && id != modelID && id != effortID && id != promptID && id != commandID {
 				continue
 			}
 			if event["success"] != true {
@@ -418,7 +420,10 @@ func (p *chatProviderTurn) runPi(parent context.Context) (result error) {
 				if err = bindSession(cursor, chatProviderString(data, "sessionId")); err == nil {
 					err = send(map[string]any{"type": "set_model", "id": modelID, "provider": modelProvider, "modelId": model})
 				}
-			} else if id == modelID {
+			} else if id == modelID && effort != "" {
+				// Choosing a model resets Pi to its configured thinking level.
+				err = send(map[string]any{"type": "set_thinking_level", "id": effortID, "level": effort})
+			} else if id == modelID || id == effortID {
 				if command != "" {
 					err = send(map[string]any{"type": "get_commands", "id": commandID})
 				} else {

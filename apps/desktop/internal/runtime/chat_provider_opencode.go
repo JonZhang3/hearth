@@ -692,6 +692,14 @@ func (p *chatProviderTurn) runOpenCode(parent context.Context) (turnErr error) {
 		}
 		return false, nil
 	}
+	sessionIdle := func() bool {
+		var statuses map[string]map[string]any
+		return call(http.MethodGet, "/session/status", nil, &statuses) == nil && (statuses[session] == nil || statuses[session]["type"] == "idle")
+	}
+	// A prompt that exceeds the context reports an error and then compacts.
+	// The error stands only if the session goes idle without a new compaction.
+	var overflow error
+	overflowCompaction := ""
 	retrying := false
 	updateRetry := func(status map[string]any) error {
 		waiting := status["type"] == "retry"
@@ -786,14 +794,11 @@ func (p *chatProviderTurn) runOpenCode(parent context.Context) (turnErr error) {
 			if p.execution.stopped() {
 				continue
 			}
-			if assistantObserved {
-				var statuses map[string]map[string]any
-				if call(http.MethodGet, "/session/status", nil, &statuses) == nil && (statuses[session] == nil || statuses[session]["type"] == "idle") {
-					// A session prompt would start a new OpenCode run. Let the
-					// prior result settle before dispatching this message.
-					wake = nil
-					continue
-				}
+			if assistantObserved && sessionIdle() {
+				// A session prompt would start a new OpenCode run. Let the
+				// prior result settle before dispatching this message.
+				wake = nil
+				continue
 			}
 			if err := p.service.markDirectSent(send, false); err != nil {
 				return err
@@ -831,8 +836,7 @@ func (p *chatProviderTurn) runOpenCode(parent context.Context) (turnErr error) {
 			if id == "" {
 				continue
 			}
-			var statuses map[string]map[string]any
-			if call(http.MethodGet, "/session/status", nil, &statuses) != nil || statuses[session] != nil && statuses[session]["type"] != "idle" {
+			if !sessionIdle() {
 				receiptTimer.Reset(20 * time.Second)
 				receiptTimeout = receiptTimer.C
 				continue
@@ -880,6 +884,10 @@ func (p *chatProviderTurn) runOpenCode(parent context.Context) (turnErr error) {
 			settled, err := recoverTurn()
 			if err != nil || settled {
 				return err
+			}
+			// The idle event may have been lost with the previous connection.
+			if overflow != nil && p.autoCompactID == overflowCompaction && (idle || sessionIdle()) {
+				return overflow
 			}
 			// A plugin can disable automatic continuation. In that case the
 			// summary is the last message and idle confirms the turn is over.
@@ -996,6 +1004,10 @@ func (p *chatProviderTurn) runOpenCode(parent context.Context) (turnErr error) {
 			failure := openCodeResponseError(props["error"])
 			if errors.Is(failure, errOpenCodeAborted) {
 				return p.complete("interrupted")
+			}
+			if chatProviderString(chatProviderObject(props, "error"), "name") == "ContextOverflowError" {
+				overflow, overflowCompaction = failure, p.autoCompactID
+				continue
 			}
 			return failure
 		case "message.part.updated":

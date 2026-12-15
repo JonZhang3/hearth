@@ -196,7 +196,7 @@ func mapClaudeCatalog(raw []claudeCatalogModel) []c.ProviderModel {
 		defaultEffort := ""
 		if item.SupportsEffort {
 			for _, effort := range item.SupportedEffortLevels {
-				if slices.Contains([]string{"low", "medium", "high", "xhigh", "max"}, effort) {
+				if slices.Contains(claudeEffortLevels, effort) {
 					efforts = append(efforts, effort)
 				}
 			}

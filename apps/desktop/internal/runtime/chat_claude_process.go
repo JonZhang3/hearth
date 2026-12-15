@@ -8,8 +8,11 @@ import (
 	"fmt"
 	"log"
 	"path/filepath"
+	"slices"
+	"strings"
 
 	c "github.com/JonZhang3/hearth/internal/contracts"
+	"github.com/JonZhang3/hearth/internal/core"
 	"github.com/google/uuid"
 )
 
@@ -26,6 +29,27 @@ type claudeProcess struct {
 	sessionID string
 	model     string
 	mode      string
+	options   claudeModelOptions
+}
+
+// claudeEffortLevels are the efforts Claude Code accepts.
+var claudeEffortLevels = []string{"low", "medium", "high", "xhigh", "max"}
+
+// claudeModelOptions are the model options a Chat selects for Claude. An empty
+// effort leaves the choice to the user's own Claude settings.
+type claudeModelOptions struct {
+	effort            string
+	thinkingOff, fast bool
+}
+
+func claudeSelectedOptions(selection *c.ModelSelection) claudeModelOptions {
+	effort := core.GetReasoningEffort(selection)
+	options := claudeModelOptions{fast: core.GetFastMode(selection) != ""}
+	if slices.Contains(claudeEffortLevels, effort) {
+		options.effort = effort
+	}
+	options.thinkingOff = effort == core.ReasoningEffortOff && !core.GetReasoningAuto(selection)
+	return options
 }
 
 // claudePermissionMode maps a Chat's runtime and interaction modes to Claude's.
@@ -111,7 +135,7 @@ func (service *ChatService) prewarmClaude(thread c.ChatThread, target *chatLaunc
 	}
 	fingerprint := service.claudeLaunchFingerprint(target.config, cwd, target.env, target.home)
 	service.prewarmProvider(thread, target, fingerprint, func(ctx context.Context) (providerProcess, string, error) {
-		process, err := service.startClaudeProcess(ctx, thread, target.config, cwd, target.env, target.selection.Model, mode, claudeResumeArgs(nil, resume))
+		process, err := service.startClaudeProcess(ctx, thread, target.config, cwd, target.env, target.selection, mode, claudeResumeArgs(nil, resume))
 		if err != nil {
 			return nil, "", err
 		}
@@ -121,18 +145,29 @@ func (service *ChatService) prewarmClaude(thread c.ChatThread, target *chatLaunc
 }
 
 // startClaudeProcess launches Claude for a Chat and completes initialization.
-// resumeArgs selects the session; model and mode are the starting settings.
-func (service *ChatService) startClaudeProcess(ctx context.Context, thread c.ChatThread, config c.ProviderInstanceConfig, cwd string, env map[string]string, model, mode string, resumeArgs []string) (*claudeProcess, error) {
+// resumeArgs selects the session; selection and mode are the starting settings.
+func (service *ChatService) startClaudeProcess(ctx context.Context, thread c.ChatThread, config c.ProviderInstanceConfig, cwd string, env map[string]string, selection *c.ModelSelection, mode string, resumeArgs []string) (*claudeProcess, error) {
 	launch, err := service.prepareAgentLaunch(ctx, config, cwd, env, config.LaunchArgs, thread)
 	if err != nil {
 		return nil, err
 	}
-	args := append(append([]string{}, launch.arguments...), "--print", "--verbose", "--input-format", "stream-json", "--output-format", "stream-json", "--include-partial-messages", "--permission-prompt-tool", "stdio", "--permission-mode", mode, "--model", model)
-	// Older installations accept the scoped hook environment switches. Request
-	// the full lifecycle stream on CLI versions verified to support the flag.
-	if !thread.IsSideChat() && service.registry != nil {
+	args := append(append([]string{}, launch.arguments...), "--print", "--verbose", "--input-format", "stream-json", "--output-format", "stream-json", "--include-partial-messages", "--permission-prompt-tool", "stdio", "--permission-mode", mode, "--model", selection.Model)
+	options := claudeSelectedOptions(selection)
+	if options.effort != "" {
+		args = append(args, "--effort", options.effort)
+	}
+	// Claude exits on a flag it does not know. Pass newer ones only to CLI
+	// versions verified to support them.
+	if service.registry != nil {
 		if snap := service.registry.Snapshot(config.InstanceID); snap != nil && snap.Version != nil && compareMaintenanceVersions(*snap.Version, "2.1.334") >= 0 {
-			args = append(args, "--include-hook-events")
+			// Claude streams empty thinking text unless summaries are requested.
+			if !slices.ContainsFunc(launch.arguments, func(arg string) bool { return strings.HasPrefix(arg, "--thinking-display") }) {
+				args = append(args, "--thinking-display", "summarized")
+			}
+			// Older installations accept the scoped hook environment switches.
+			if !thread.IsSideChat() {
+				args = append(args, "--include-hook-events")
+			}
 		}
 	}
 	if thread.IsSideChat() {
@@ -146,7 +181,7 @@ func (service *ChatService) startClaudeProcess(ctx context.Context, thread c.Cha
 	if err != nil {
 		return nil, err
 	}
-	p := &claudeProcess{service: service, threadID: thread.ID, lineProcess: base, model: model, mode: mode}
+	p := &claudeProcess{service: service, threadID: thread.ID, lineProcess: base, model: selection.Model, mode: mode, options: claudeModelOptions{effort: options.effort}}
 	response, err := p.control(ctx, map[string]any{"subtype": "initialize"})
 	if err != nil {
 		p.close()
@@ -162,6 +197,13 @@ func (service *ChatService) startClaudeProcess(ctx context.Context, thread c.Cha
 		return nil, fmt.Errorf("Claude CLI initialization failed: %w", err)
 	}
 	p.init = response
+	// The instance's launch arguments can turn fast mode on by themselves.
+	state := chatProviderString(response, "fast_mode_state")
+	p.options.fast = state != "" && state != "off"
+	if err = p.applyOptions(ctx, options); err != nil {
+		p.close()
+		return nil, fmt.Errorf("Claude CLI did not accept the model options: %w", err)
+	}
 	return p, nil
 }
 
@@ -213,8 +255,13 @@ func (p *claudeProcess) hasCommand(name string) bool {
 	return false
 }
 
-// configure switches the model and permission mode for the next turn.
-func (p *claudeProcess) configure(ctx context.Context, model, mode string) error {
+// configure switches the model, its options, and the permission mode for the
+// next turn. An error means the turn needs a new process.
+func (p *claudeProcess) configure(ctx context.Context, selection *c.ModelSelection, mode string) error {
+	model, options := selection.Model, claudeSelectedOptions(selection)
+	if p.options.effort != "" && options.effort == "" {
+		return errors.New("Claude restores its default effort only at launch")
+	}
 	if p.model != model {
 		if _, err := p.control(ctx, map[string]any{"subtype": "set_model", "model": model}); err != nil {
 			return err
@@ -227,6 +274,33 @@ func (p *claudeProcess) configure(ctx context.Context, model, mode string) error
 		}
 		p.mode = mode
 	}
+	return p.applyOptions(ctx, options)
+}
+
+func (p *claudeProcess) applyOptions(ctx context.Context, next claudeModelOptions) error {
+	settings := map[string]any{}
+	if next.effort != p.options.effort {
+		settings["effortLevel"] = next.effort
+	}
+	if next.fast != p.options.fast {
+		settings["fastMode"] = next.fast
+	}
+	if len(settings) > 0 {
+		if _, err := p.control(ctx, map[string]any{"subtype": "apply_flag_settings", "settings": settings}); err != nil {
+			return err
+		}
+	}
+	if next.thinkingOff != p.options.thinkingOff {
+		// Zero turns thinking off. Null restores the model's own thinking.
+		var limit any
+		if next.thinkingOff {
+			limit = 0
+		}
+		if _, err := p.control(ctx, map[string]any{"subtype": "set_max_thinking_tokens", "max_thinking_tokens": limit}); err != nil {
+			return err
+		}
+	}
+	p.options = next
 	return nil
 }
 
