@@ -52,6 +52,29 @@ func (client *Client) ListScriptRuns(ctx context.Context, worktreeID string) ([]
 	return result, err
 }
 
+// ScriptAvailability reads which of a Worktree's Project commands can start
+// there. A Worktree that cannot run commands reports none.
+func (client *Client) ScriptAvailability(ctx context.Context, worktreeID string) ([]c.ScriptAvailability, error) {
+	var result []c.ScriptAvailability
+	err := client.Request(ctx, "script.availability", map[string]string{"worktreeId": worktreeID}, &result)
+	return result, err
+}
+
+// ScriptDirectoryMissing reports whether a command could not start in the
+// Worktree's directory because it has no such directory.
+func (client *Client) ScriptDirectoryMissing(ctx context.Context, input c.ScriptDirectoryInput) (bool, error) {
+	var result c.ScriptDirectoryResult
+	err := client.Request(ctx, "script.directory.check", input, &result)
+	return result.Missing, err
+}
+
+// ScriptRunPorts reads the ports each command running in a Worktree listens on.
+func (client *Client) ScriptRunPorts(ctx context.Context, worktreeID string) ([]c.ScriptRunPorts, error) {
+	var result []c.ScriptRunPorts
+	err := client.Request(ctx, "script.run.ports", map[string]string{"worktreeId": worktreeID}, &result)
+	return result, err
+}
+
 // StartScriptRun runs a command in a Worktree, or returns its live run.
 func (client *Client) StartScriptRun(ctx context.Context, input c.ScriptRunInput) (*c.ScriptRun, error) {
 	var result *c.ScriptRun

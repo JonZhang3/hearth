@@ -7,6 +7,9 @@ import (
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/egoist/mygo"
 	n "github.com/egoist/mygo/ui"
+	"path"
+	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -28,30 +31,32 @@ type scriptEditorState struct {
 	search                            string
 	searchChanged                     time.Time
 	filters                           bool
+	// worktreeID is the Worktree the dialog reads: discovery scans it and the
+	// working directory is checked against it. Commands are still saved to
+	// the Project.
+	worktreeID       string
+	directoryChanged time.Time
+	directoryCheck   scriptDirectoryCheck
 }
 
-func (d *desktop) openScriptEditor(project c.ProjectWithWorktrees) {
+// scriptDirectoryCheck is the last answer to whether the working directory
+// exists in the reference Worktree, keyed by Worktree and directory.
+type scriptDirectoryCheck struct {
+	key, pending string
+	missing      bool
+}
+
+// openScriptEditor adds commands to a Project, reading the preferred
+// Worktree when it is available.
+func (d *desktop) openScriptEditor(project c.ProjectWithWorktrees, preferred string) {
 	if d.scriptEditor != nil && d.scriptEditor.scanCancel != nil {
 		d.scriptEditor.scanCancel()
 	}
 	s := &scriptEditorState{open: true, project: project}
+	s.worktreeID = d.scriptReferenceWorktree(project, preferred)
 	d.scriptEditor = s
-	var chosen *c.Worktree
-	for i := range project.Worktrees {
-		w := &project.Worktrees[i]
-		if w.Availability != "available" {
-			continue
-		}
-		if chosen == nil || w.IsMainWorktree {
-			chosen = w
-		}
-		if d.data.Application.CurrentWorktreeID != nil && w.ID == *d.data.Application.CurrentWorktreeID {
-			chosen = w
-			break
-		}
-	}
-	if chosen != nil {
-		d.scanCommands(s, chosen.ID)
+	if s.worktreeID != "" {
+		d.scanCommands(s, s.worktreeID)
 	}
 	// Discovery marks commands already saved; it reads the shared list.
 	d.reloadProjectScripts(project.Project.ID)
@@ -64,7 +69,116 @@ func (d *desktop) editScript(project c.ProjectWithWorktrees, script c.ScriptDefi
 		d.scriptEditor.scanCancel()
 	}
 	edited := script
-	d.scriptEditor = &scriptEditorState{open: true, project: project, mode: 1, editing: &edited, name: script.Name, command: script.Command, directory: script.WorkingDirectory}
+	d.scriptEditor = &scriptEditorState{open: true, project: project, mode: 1, editing: &edited, name: script.Name, command: script.Command, directory: script.WorkingDirectory, worktreeID: d.scriptReferenceWorktree(project, "")}
+}
+
+// scriptReferenceWorktree picks the available Worktree the dialog reads: the
+// preferred one, else the current one, else the main one, else the first.
+func (d *desktop) scriptReferenceWorktree(project c.ProjectWithWorktrees, preferred string) string {
+	if preferred == "" && d.data.Application.CurrentWorktreeID != nil {
+		preferred = *d.data.Application.CurrentWorktreeID
+	}
+	chosen := ""
+	for _, w := range project.Worktrees {
+		if w.Availability != "available" {
+			continue
+		}
+		if w.ID == preferred {
+			return w.ID
+		}
+		if chosen == "" || w.IsMainWorktree {
+			chosen = w.ID
+		}
+	}
+	return chosen
+}
+
+// scriptWorktreeOptions lists the Worktrees the dialog can read.
+func (d *desktop) scriptWorktreeOptions(s *scriptEditorState) []u.SelectOption {
+	options := []u.SelectOption{}
+	for _, w := range s.project.Worktrees {
+		if w.Availability != "available" {
+			continue
+		}
+		// Named as the Composer names it, with its checked-out branch below.
+		name, description := composerWorktreeName(s.project, w), ""
+		if w.Branch != nil && *w.Branch != name {
+			description = *w.Branch
+		}
+		options = append(options, u.SelectOption{Value: w.ID, Label: name, Description: description})
+	}
+	return options
+}
+
+// scriptWorktreePicker shows which Worktree the dialog reads and lets people
+// change it when there is a choice. Changing it rescans for new commands.
+func (d *desktop) scriptWorktreePicker(ctx *n.Context, s *scriptEditorState, options []u.SelectOption) {
+	t, tr := d.theme, d.tr
+	value := func(ctx *n.Context, text string) {
+		n.Row(ctx).Grow(1).MinWidth(0).Gap(6).AlignItems(n.Center).Children(func() {
+			drawWorktreeIcon(ctx, s.project.Project.VCS == "git")
+			n.Text(ctx, text).Grow(1).MinWidth(0).SingleLine()
+		})
+	}
+	if len(options) == 1 {
+		n.Row(ctx).Height(32).MaxWidth(240).PaddingX(10).AlignItems(n.Center).TextColor(t.Tokens.Color("muted-foreground")).Role(n.RoleGroup).Label(tr.ScriptsScanWorktree() + ": " + options[0].Label).Children(func() { value(ctx, options[0].Label) })
+		return
+	}
+	old := s.worktreeID
+	t.SelectChoiceWithOptions(ctx, &s.worktreeID, options, u.SelectChoiceOptions{Label: tr.ScriptsScanWorktree(), Disabled: s.busy, Ghost: true, Inline: true, AlignEnd: s.editing == nil, PanelWidth: 280, ChevronSize: 14, RenderValue: value})
+	if old != s.worktreeID && s.editing == nil {
+		d.scanCommands(s, s.worktreeID)
+	}
+}
+
+// scriptWorktreeRoot names the reference Worktree's directory, which the
+// working directory is relative to.
+func (d *desktop) scriptWorktreeRoot(s *scriptEditorState) string {
+	for _, w := range s.project.Worktrees {
+		if w.ID == s.worktreeID {
+			return filepath.Base(w.Path)
+		}
+	}
+	return ""
+}
+
+// scriptDirectoryMissing reports whether the working directory is absent from
+// the reference Worktree. It checks local Worktrees once typing pauses, and
+// does not block saving: the directory may exist on another branch.
+func (d *desktop) scriptDirectoryMissing(ctx *n.Context, s *scriptEditorState) bool {
+	dir := path.Clean(strings.Trim(strings.TrimSpace(s.directory), "/"))
+	if dir == "." || s.worktreeID == "" || !d.chatWorktreeIsLocal(s.worktreeID) {
+		return false
+	}
+	key := s.worktreeID + "\x00" + dir
+	if s.directoryCheck.key == key {
+		return s.directoryCheck.missing
+	}
+	if wait := 300*time.Millisecond - ctx.Now().Sub(s.directoryChanged); wait > 0 {
+		ctx.After(wait)
+		return false
+	}
+	if s.directoryCheck.pending == key {
+		return false
+	}
+	s.directoryCheck.pending = key
+	worktree := s.worktreeID
+	go func() {
+		request, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		missing, err := d.client.ScriptDirectoryMissing(request, c.ScriptDirectoryInput{WorktreeID: worktree, Directory: dir})
+		mygo.RunOnMain(func() {
+			if d.scriptEditor != s || s.directoryCheck.pending != key {
+				return
+			}
+			// A failed check says nothing about the directory.
+			s.directoryCheck = scriptDirectoryCheck{key: key, missing: missing && err == nil}
+			if s.directoryCheck.missing {
+				d.window.Invalidate()
+			}
+		})
+	}()
+	return false
 }
 
 func (d *desktop) scanCommands(s *scriptEditorState, worktreeID string) {
@@ -160,11 +274,22 @@ func (d *desktop) scriptDialog(ctx *n.Context) {
 	t.DialogContent(ctx, &s.dialog, &s.open, u.DialogOptions{Title: title, Description: description, Width: 672, Scrollable: !discovering, FlushBody: discovering, CloseLabel: tr.CommonClose(), AllowDismiss: func(u.DialogDismissReason) bool { return !s.busy }}, func(panel n.Element) {
 		_, height := ctx.Size()
 		panel.MaxHeight(height * .9).LineHeight(1.5)
+		worktrees := d.scriptWorktreeOptions(s)
 		n.Column(ctx).FillWidth().Shrink(0).Gap(16).Children(func() {
 			t.DialogHeader(ctx).Children(func() { t.DialogTitle(ctx, title); t.DialogDescription(ctx, description) })
-			// Editing changes one saved command, so there is nothing to discover.
-			if s.editing == nil {
-				t.SegmentedChoice(ctx, &s.mode, tr.ScriptsAdd(), s.busy, tr.ScriptsDiscover(), tr.ScriptsManual())
+			// One Worktree serves both modes, so it sits beside the mode
+			// switch rather than inside either form.
+			if s.editing == nil || len(worktrees) > 0 {
+				n.Row(ctx).FillWidth().Gap(12).AlignItems(n.Center).Children(func() {
+					// Editing changes one saved command, so there is nothing to discover.
+					if s.editing == nil {
+						t.SegmentedChoice(ctx, &s.mode, tr.ScriptsAdd(), s.busy, tr.ScriptsDiscover(), tr.ScriptsManual()).AlignSelf(n.Center)
+						n.Box(ctx).Grow(1)
+					}
+					if len(worktrees) > 0 {
+						d.scriptWorktreePicker(ctx, s, worktrees)
+					}
+				})
 			}
 		})
 		if discovering {
@@ -185,7 +310,22 @@ func (d *desktop) scriptDialog(ctx *n.Context) {
 						label = t.FieldLabel(ctx, tr.ScriptsWorkingDirectory(), u.LabelOptions{})
 						description = t.FieldDescription(ctx, tr.ScriptsWorkingDirectoryDescription()).FontSize(t.UIFontSize * 12 / 14)
 					})
-					t.Input(ctx, &s.directory, u.FieldOptions{Label: tr.ScriptsWorkingDirectory(), Placeholder: ".", Disabled: s.busy}).LabelledBy(label).DescribedBy(description).MaxLength(1024)
+					before := s.directory
+					root := d.scriptWorktreeRoot(s)
+					t.InputGroup(ctx, u.InputGroupOptions{Label: tr.ScriptsWorkingDirectory(), Disabled: s.busy}, func(g *u.InputGroupContent) {
+						if root != "" {
+							g.Addon(u.InlineStart, func() {
+								n.Text(ctx, root+" /").MaxWidth(200).SingleLine().FontWeight(400).TextColor(t.Tokens.Color("faint-foreground"))
+							}).PaddingStart(12)
+						}
+						g.Input(&s.directory, u.FieldOptions{Label: tr.ScriptsWorkingDirectory(), Placeholder: ".", Disabled: s.busy}).LabelledBy(label).DescribedBy(description).MaxLength(1024)
+					})
+					if before != s.directory {
+						s.directoryChanged = ctx.Now()
+					}
+					if d.scriptDirectoryMissing(ctx, s) {
+						t.FieldError(ctx, tr.ScriptsDirectoryMissing())
+					}
 				})
 			})
 			if s.failure != "" {
@@ -213,6 +353,8 @@ func (d *desktop) scriptDialog(ctx *n.Context) {
 		s.returnToCommands = false
 		if view := &d.projectCommandsView; view.project.Project.ID == s.project.Project.ID && d.data.Session != nil && d.data.Session.WorktreeID == view.worktreeID {
 			view.open = true
+			// A saved or edited command may point at another directory.
+			d.loadScriptAvailability(view.worktreeID)
 		}
 	}
 }

@@ -4081,6 +4081,9 @@ func (t Translator) ScriptsAdditionStatusSelected() string {
 func (t Translator) ScriptsAllEcosystems() string {
 	return catalog.Format(t.Locale, "scripts.allEcosystems", map[string]any{})
 }
+func (t Translator) ScriptsAllPorts(count int) string {
+	return catalog.Format(t.Locale, "scripts.allPorts", map[string]any{"count": count})
+}
 func (t Translator) ScriptsAlreadyAdded() string {
 	return catalog.Format(t.Locale, "scripts.alreadyAdded", map[string]any{})
 }
@@ -4095,6 +4098,9 @@ func (t Translator) ScriptsClearFilters() string {
 }
 func (t Translator) ScriptsCommand() string {
 	return catalog.Format(t.Locale, "scripts.command", map[string]any{})
+}
+func (t Translator) ScriptsCopyPort(address string) string {
+	return catalog.Format(t.Locale, "scripts.copyPort", map[string]any{"address": address})
 }
 func (t Translator) ScriptsDefinedCommand() string {
 	return catalog.Format(t.Locale, "scripts.definedCommand", map[string]any{})
@@ -4113,6 +4119,12 @@ func (t Translator) ScriptsDeleteTitle(name string) string {
 }
 func (t Translator) ScriptsDetails() string {
 	return catalog.Format(t.Locale, "scripts.details", map[string]any{})
+}
+func (t Translator) ScriptsDirectoryMissing() string {
+	return catalog.Format(t.Locale, "scripts.directoryMissing", map[string]any{})
+}
+func (t Translator) ScriptsDirectoryUnavailable(directory string) string {
+	return catalog.Format(t.Locale, "scripts.directoryUnavailable", map[string]any{"directory": directory})
 }
 func (t Translator) ScriptsDiscover() string {
 	return catalog.Format(t.Locale, "scripts.discover", map[string]any{})
@@ -4201,8 +4213,14 @@ func (t Translator) ScriptsNoMatchingCommands() string {
 func (t Translator) ScriptsNoWorktree() string {
 	return catalog.Format(t.Locale, "scripts.noWorktree", map[string]any{})
 }
+func (t Translator) ScriptsOpenPort(address string) string {
+	return catalog.Format(t.Locale, "scripts.openPort", map[string]any{"address": address})
+}
 func (t Translator) ScriptsPackageManager() string {
 	return catalog.Format(t.Locale, "scripts.packageManager", map[string]any{})
+}
+func (t Translator) ScriptsPortCopied(address string) string {
+	return catalog.Format(t.Locale, "scripts.portCopied", map[string]any{"address": address})
 }
 func (t Translator) ScriptsRefresh() string {
 	return catalog.Format(t.Locale, "scripts.refresh", map[string]any{})
@@ -4266,6 +4284,9 @@ func (t Translator) ScriptsStateStopping() string {
 }
 func (t Translator) ScriptsStop(name string) string {
 	return catalog.Format(t.Locale, "scripts.stop", map[string]any{"name": name})
+}
+func (t Translator) ScriptsStopAll() string {
+	return catalog.Format(t.Locale, "scripts.stopAll", map[string]any{})
 }
 func (t Translator) ScriptsStopTimeout() string {
 	return catalog.Format(t.Locale, "scripts.stopTimeout", map[string]any{})

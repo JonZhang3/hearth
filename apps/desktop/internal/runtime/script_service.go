@@ -12,7 +12,11 @@ type ScriptService struct {
 	storage *SQLiteStorage
 	relay   func(context.Context, string) (*RemoteRPCClient, error)
 	runs    *scriptRuns
+	ports   *WebServerMonitor
 }
+
+// AttachPorts lets the service report the ports running commands listen on.
+func (s *ScriptService) AttachPorts(ports *WebServerMonitor) { s.ports = ports }
 
 // AttachRelay routes read-only discovery to the Worktree's owning host.
 func (s *ScriptService) AttachRelay(relay func(context.Context, string) (*RemoteRPCClient, error)) {
@@ -29,6 +33,27 @@ func (s *ScriptService) Handle(ctx context.Context, request c.Request) (any, err
 	switch request.Method {
 	case "script.run.list", "script.run.start", "script.run.stop", "script.run.stopAll":
 		return s.handleRun(ctx, request)
+	case "script.run.ports":
+		id, err := c.ParseChatViewGetInput(request.Params)
+		if err != nil {
+			return nil, err
+		}
+		if s.runs == nil || s.ports == nil {
+			return []c.ScriptRunPorts{}, nil
+		}
+		return s.ports.CommandPorts(ctx, id, s.runs.terminals.commandProcesses(id))
+	case "script.availability":
+		id, err := c.ParseChatViewGetInput(request.Params)
+		if err != nil {
+			return nil, err
+		}
+		return s.availability(id)
+	case "script.directory.check":
+		var input c.ScriptDirectoryInput
+		if err := json.Unmarshal(request.Params, &input); err != nil {
+			return nil, err
+		}
+		return s.checkDirectory(input)
 	case "script.list":
 		var input struct {
 			ProjectID string `json:"projectId"`

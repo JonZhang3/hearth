@@ -34,7 +34,7 @@ func command(ctx context.Context, name string, args []string, limit int, env ...
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, name, args...)
-	configureCommand(cmd)
+	ConfigureCommand(cmd)
 	cmd.Env = append(append(cmd.Environ(), "LC_ALL=C", "LANG=C"), env...)
 	output := &limitedOutput{limit: limit, cancel: cancel}
 	cmd.Stdout = output

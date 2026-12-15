@@ -4,4 +4,5 @@ package processes
 
 import "os/exec"
 
-func configureCommand(*exec.Cmd) {}
+// ConfigureCommand keeps a background command from showing a console window.
+func ConfigureCommand(*exec.Cmd) {}

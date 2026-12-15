@@ -34,8 +34,9 @@ type ScriptDiscovery struct {
 func (s *ScriptDiscovery) Begin(worktreeID string) uint64 {
 	s.generation++
 	if s.completedWorktree != worktreeID {
-		s.Result = nil
-		s.Drafts = map[string]*ScriptDiscoveryDraft{}
+		// Another Worktree's results stay on screen, inert, until this scan
+		// replaces them, so the dialog keeps its height. Nothing chosen there
+		// carries over.
 		s.Selected = map[string]bool{}
 		s.selectionOrder = nil
 		s.Expanded = ""
@@ -60,12 +61,16 @@ func (s *ScriptDiscovery) Complete(generation uint64, result *c.ScriptDiscoverRe
 		return false
 	}
 	s.Loading = false
+	// Results kept from another Worktree must not stay selectable here.
+	if (err != nil || result == nil) && s.completedWorktree != s.WorktreeID {
+		s.Result, s.Drafts = nil, map[string]*ScriptDiscoveryDraft{}
+	}
 	if err != nil {
 		s.Error = err.Error()
 		return true
 	}
 	if result == nil {
-		return false
+		return true
 	}
 	previous := map[string]c.ScriptDiscoveryCandidate{}
 	if s.completedWorktree == s.WorktreeID && s.Result != nil {

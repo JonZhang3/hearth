@@ -431,7 +431,7 @@ func (m *ResourceMonitor) summarize(at time.Time, rows []processes.Sample, proje
 	orderedShared := slices.SortedFunc(maps.Keys(sharedSources), func(a, b *worktreeProcess) int { return cmp.Compare(a.sequence, b.sequence) })
 	for _, source := range orderedShared {
 		snapshot.SharedGroups = append(snapshot.SharedGroups, c.ResourceUsageGroup{
-			ID: strconv.FormatUint(source.sequence, 10), Kind: source.kind, Label: source.label, ResourceUsage: sharedSources[source].usage(),
+			ID: source.groupID(), Kind: source.kind, Label: source.label, ResourceUsage: sharedSources[source].usage(),
 		})
 	}
 	orderedSources := make([]*worktreeProcess, 0, len(sources))
@@ -441,7 +441,7 @@ func (m *ResourceMonitor) summarize(at time.Time, rows []processes.Sample, proje
 	slices.SortFunc(orderedSources, func(a, b *worktreeProcess) int { return cmp.Compare(a.sequence, b.sequence) })
 	byWorktree := make(map[string][]c.ResourceUsageGroup)
 	for _, source := range orderedSources {
-		id := strconv.FormatUint(source.sequence, 10)
+		id := source.groupID()
 		if source.kind == "browser" {
 			id = "browser"
 		}

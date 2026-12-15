@@ -53,6 +53,7 @@ func (d *desktop) openProjectCommands(project c.ProjectWithWorktrees, worktree s
 	view := &d.projectCommandsView
 	view.open, view.project, view.worktreeID = true, project, worktree
 	d.reloadProjectScripts(project.Project.ID)
+	d.loadScriptAvailability(worktree)
 }
 
 func (d *desktop) updateProjectCommands(project c.ProjectWithWorktrees) {
@@ -78,10 +79,22 @@ func (d *desktop) projectCommandRow(ctx *n.Context, item c.ScriptDefinition) {
 			n.Text(ctx, item.Command).FillWidth().SingleLine().Font(t.CodeFont).FontSize(t.CaptionFontSize()).TextColor(t.Tokens.Color("muted-foreground"))
 		})
 		if dir := strings.TrimSpace(item.WorkingDirectory); dir != "" && dir != "." {
-			n.Row(ctx).Shrink(1).MinWidth(0).MaxWidth(160).Gap(4).AlignItems(n.Center).Children(func() {
-				n.Icon(ctx, icons.Get("Folder01Icon", false)).Size(14, 14).Shrink(0).TextColor(t.Tokens.Color("faint-foreground"))
-				n.Text(ctx, dir).MinWidth(0).SingleLine().FontSize(t.CaptionFontSize()).TextColor(t.Tokens.Color("faint-foreground"))
+			// The directory is marked when this Worktree lacks it; the command
+			// stays editable, since another Worktree may have it.
+			missing := d.commandRuns.missing[d.projectCommandsView.worktreeID][item.ID]
+			color, icon := t.Tokens.Color("faint-foreground"), "Folder01Icon"
+			if missing {
+				color, icon = t.Tokens.Color("warning"), "FolderRemoveIcon"
+			}
+			chip := n.Row(ctx).Shrink(1).MinWidth(0).MaxWidth(160).Gap(4).AlignItems(n.Center).TextColor(color).Children(func() {
+				n.Icon(ctx, icons.Get(icon, false)).Size(14, 14).Shrink(0)
+				n.Text(ctx, dir).MinWidth(0).SingleLine().FontSize(t.CaptionFontSize())
 			})
+			if missing {
+				label := d.tr.ScriptsDirectoryUnavailable(dir)
+				chip.Label(label)
+				t.Tooltip(ctx, chip, label)
+			}
 		}
 		d.projectCommandActions(ctx, item)
 	})
@@ -214,7 +227,7 @@ func (d *desktop) projectCommandsDialog(ctx *n.Context) {
 		t.DialogFooter(ctx).Children(func() {
 			if t.Button(ctx, u.ButtonOptions{Label: tr.ScriptsAdd(), Disabled: d.projectMutationPending(view.project.Project.ID)}).Clicked() {
 				view.open = false
-				d.openScriptEditor(view.project)
+				d.openScriptEditor(view.project, view.worktreeID)
 				d.scriptEditor.returnToCommands = true
 			}
 		})

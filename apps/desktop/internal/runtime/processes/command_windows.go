@@ -5,4 +5,5 @@ import (
 	"syscall"
 )
 
-func configureCommand(cmd *exec.Cmd) { cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true} }
+// ConfigureCommand keeps a background command from showing a console window.
+func ConfigureCommand(cmd *exec.Cmd) { cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true} }

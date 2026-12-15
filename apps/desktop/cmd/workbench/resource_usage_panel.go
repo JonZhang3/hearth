@@ -111,7 +111,7 @@ func (d *desktop) resourceUsagePanel(ctx *n.Context, height float32) {
 							d.resourceMetricRow(ctx.Key(worktree.WorktreeID), 12, branch, worktree.WorktreeName, marker, worktree.ResourceUsage)
 							t.SidebarDisclosure(ctx.Key("worktree-body-"+worktree.WorktreeID), &branch.motion, branch.open, func() {
 								for _, source := range worktree.Sources {
-									d.resourceMetricRow(ctx.Key(source.ID), 34, nil, resourceSourceLabel(tr, source), "", source.ResourceUsage)
+									d.resourceMetricRow(ctx.Key(source.ID), 34, nil, resourceSourceLabel(tr, source), "", source.ResourceUsage, v.ports[source.ID]...)
 								}
 							})
 						}
@@ -153,15 +153,15 @@ func resourceSourceLabel(tr i18n.Translator, source c.ResourceUsageGroup) string
 	}
 }
 
-func (d *desktop) resourceMetricRow(ctx *n.Context, indent float32, branch *resourceDisclosure, name, marker string, usage c.ResourceUsage) {
+func (d *desktop) resourceMetricRow(ctx *n.Context, indent float32, branch *resourceDisclosure, name, marker string, usage c.ResourceUsage, ports ...c.ListeningPort) {
 	cpu := d.resourceMetricText(usage.CPU, formatResourceCPU)
 	memory := d.resourceMetricText(usage.Memory, formatResourceMemory)
-	d.resourceRow(ctx, indent, branch, name, marker, cpu, memory, &usage, false)
+	d.resourceRow(ctx, indent, branch, name, marker, cpu, memory, &usage, false, ports...)
 }
 
 // resourceRow renders measured cells from usage when it is set, and the
 // cpu and memory strings as plain text otherwise (headings and groups).
-func (d *desktop) resourceRow(ctx *n.Context, indent float32, branch *resourceDisclosure, name, marker, cpu, memory string, usage *c.ResourceUsage, header bool) {
+func (d *desktop) resourceRow(ctx *n.Context, indent float32, branch *resourceDisclosure, name, marker, cpu, memory string, usage *c.ResourceUsage, header bool, ports ...c.ListeningPort) {
 	t := d.theme
 	var row n.Element
 	if branch != nil {
@@ -200,6 +200,11 @@ func (d *desktop) resourceRow(ctx *n.Context, indent float32, branch *resourceDi
 		n.Text(ctx, name).Grow(1).MinWidth(0).SingleLine()
 		if marker != "" {
 			n.Text(ctx, marker).SingleLine().Shrink(0).TextColor(t.Tokens.Color("faint-foreground"))
+		}
+		if len(ports) > 0 {
+			n.Row(ctx.Key("ports")).Shrink(0).Gap(2).AlignItems(n.Center).Children(func() {
+				d.portChips(ctx, ports, func() { d.resourceUsage.open = false })
+			})
 		}
 		cpuWidth, memoryWidth := t.UIFontSize*4.5, t.UIFontSize*6.2
 		if usage == nil {

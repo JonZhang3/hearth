@@ -33,27 +33,6 @@ func (d *desktop) scriptDiscoveryPanel(ctx *n.Context, s *scriptEditorState) {
 			} else {
 				ctx.After(wait)
 			}
-			options := []u.SelectOption{}
-			for _, w := range s.project.Worktrees {
-				if w.Availability == "available" {
-					options = append(options, u.SelectOption{Value: w.ID, Label: scriptWorktreeName(w)})
-				}
-			}
-			if len(options) > 0 {
-				n.Box(ctx).WidthPercent(30).Children(func() {
-					old := scan.WorktreeID
-					t.SelectChoice(ctx, &scan.WorktreeID, tr.ScriptsScanWorktree(), s.busy, options)
-					if old != scan.WorktreeID {
-						d.scanCommands(s, scan.WorktreeID)
-					}
-				})
-			} else {
-				label := s.project.Project.Name
-				if len(options) == 1 {
-					label = options[0].Label
-				}
-				n.Text(ctx, label).MaxWidthPercent(30).SingleLine().TextColor(t.Tokens.Color("muted-foreground"))
-			}
 			variant := u.ButtonGhost
 			if scan.Ecosystem != "all" && scan.Ecosystem != "" || scan.Status != "all" && scan.Status != "" {
 				variant = u.ButtonSecondary
@@ -89,7 +68,10 @@ func (d *desktop) scriptDiscoveryPanel(ctx *n.Context, s *scriptEditorState) {
 			label := t.FieldLabel(ctx, tr.ScriptsSelectFiltered(), u.LabelOptions{Disabled: len(selectable) == 0 || scan.Loading || s.busy})
 			control.LabelledBy(label)
 			n.Box(ctx).Grow(1)
-			n.Text(ctx, fmt.Sprint(len(visible))).TextColor(t.Tokens.Color("muted-foreground"))
+			count := n.Text(ctx, fmt.Sprint(len(visible))).FontFeatures("tnum").TextColor(t.Tokens.Color("muted-foreground"))
+			if scan.Loading {
+				count.Opacity(.5)
+			}
 			if before != state {
 				for _, id := range selectable {
 					scan.Select(id, state == n.CheckOn)
@@ -377,15 +359,6 @@ func (d *desktop) scriptCandidateDetailsBody(ctx *n.Context, s *scriptEditorStat
 	})
 }
 
-func scriptWorktreeName(w c.Worktree) string {
-	if w.DisplayName != nil && *w.DisplayName != nil {
-		return **w.DisplayName
-	}
-	if w.Branch != nil {
-		return *w.Branch
-	}
-	return w.Path
-}
 func scriptSaveLabel(d *desktop, s *scriptEditorState, count int) string {
 	if s.busy {
 		return d.tr.ScriptsAddingCommands()

@@ -176,7 +176,15 @@ func (d *desktop) chatToolbar(ctx *n.Context, budget float32, session *c.ChatVie
 					button.TextColor(t.Tokens.Color("git-added"))
 				}
 				button.Expanded(d.commandRuns.open)
-				if t.TooltipWithOptions(control, button, action.Label, tip).Clicked() {
+				// Hovering reads the running commands' ports for the tooltip.
+				label := action.Label
+				if button.Hovered() {
+					d.refreshCommandPorts(session.WorktreeID)
+				}
+				if ports := d.commandPortsSummary(session.WorktreeID); ports != "" {
+					label += " · " + ports
+				}
+				if t.TooltipWithOptions(control, button, label, tip).Clicked() {
 					d.commandRuns.open = !d.commandRuns.open
 					if d.commandRuns.open {
 						d.loadCommandRuns(project.Project.ID, session.WorktreeID)

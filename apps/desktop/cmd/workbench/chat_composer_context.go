@@ -70,6 +70,17 @@ func composerWorktreeName(project c.ProjectWithWorktrees, w c.Worktree) string {
 	return filepath.Base(w.Path)
 }
 
+// drawWorktreeIcon is the Worktree glyph wherever a Worktree is named: a
+// split for a Git checkout, a folder otherwise.
+func drawWorktreeIcon(ctx *n.Context, git bool) {
+	worktreeIcon, rotation := "Folder01Icon", float32(0)
+	if git {
+		// The stock split points up; orient it from left to right.
+		worktreeIcon, rotation = "SplitIcon", 90
+	}
+	n.Icon(ctx, icons.Get(worktreeIcon, false)).Size(14, 14).Shrink(0).Rotate(rotation).AccessHidden(true)
+}
+
 // chatComposerContextPickers shows the Chat's Project and Worktree under the
 // Composer's left edge. They change it only before the first message.
 // width is the Composer's; narrower lanes shorten the names, then show only
@@ -295,14 +306,6 @@ func (d *desktop) chatWorktreePicker(ctx *n.Context, view *chatView, project c.P
 	git := project.Project.VCS == "git"
 	if git && worktree.Branch != nil {
 		branch = *worktree.Branch
-	}
-	drawWorktreeIcon := func(ctx *n.Context, git bool) {
-		worktreeIcon, rotation := "Folder01Icon", float32(0)
-		if git {
-			// The stock split points up; orient it from left to right.
-			worktreeIcon, rotation = "SplitIcon", 90
-		}
-		n.Icon(ctx, icons.Get(worktreeIcon, false)).Size(14, 14).Shrink(0).Rotate(rotation).AccessHidden(true)
 	}
 	d.chatContextPicker(ctx, view, editable, chatContextPickerOptions{
 		key: "worktree", label: tr.ChatChooseWorktree(), text: composerWorktreeName(project, worktree), branch: branch, textWidth: textWidth,

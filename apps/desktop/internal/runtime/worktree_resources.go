@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"maps"
+	"strconv"
 	"sync"
 
 	c "github.com/JonZhang3/hearth/internal/contracts"
@@ -33,6 +34,9 @@ type worktreeProcess struct {
 	sequence              uint64
 	pid                   func() int
 }
+
+// groupID names the process's source in resource usage and its ports.
+func (p *worktreeProcess) groupID() string { return strconv.FormatUint(p.sequence, 10) }
 
 // observeProcess records a local process until its owner releases it. PTYs can
 // provide their PID once the underlying process starts after attach. A process

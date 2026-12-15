@@ -346,7 +346,7 @@ func (d *desktop) projectSettingsScripts(ctx *n.Context, project c.ProjectWithWo
 				n.Icon(ctx, icons.Get("Add01Icon", false)).Size(14, 14)
 				n.Text(ctx, tr.ScriptsAdd())
 			}}).Clicked() {
-				d.openScriptEditor(project)
+				d.openScriptEditor(project, "")
 			}
 		})
 	}

@@ -3,6 +3,8 @@ package runtime
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -108,5 +110,77 @@ func TestScriptRunIsSharedPerWorktreeAndStops(t *testing.T) {
 	}
 	if run := exited(); run == nil || run.Stopped || run.ExitCode == nil || *run.ExitCode != 3 {
 		t.Fatal("a finished command was not reported with its exit code", run)
+	}
+}
+
+// One saved command is shared by every Worktree of its Project, but only a
+// Worktree that has its working directory can run it. The menu marks a
+// command unavailable exactly when starting it there would be refused, so it
+// never offers a command that cannot run, nor hides one that can.
+func TestScriptAvailabilityMatchesStartPerWorktree(t *testing.T) {
+	t.Parallel()
+	storage, _ := sqliteFixture(t)
+	seedSQLiteWorktrees(t, storage, "with", "without")
+	with, without := t.TempDir(), t.TempDir()
+	if err := os.Mkdir(filepath.Join(with, "web"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	sqliteExec(t, storage, "UPDATE worktrees SET path=? WHERE id='with'", with)
+	sqliteExec(t, storage, "UPDATE worktrees SET path=? WHERE id='without'", without)
+	sessions, err := NewOwnedChatViewStore(storage, func(err error) { t.Error(err) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = sessions.Close() }()
+	terminals := NewTerminalService(storage, sessions, &RetiredTerminalTabs{})
+	defer terminals.Close()
+	scripts := NewScriptService(storage)
+	scripts.AttachRuns(terminals, nil)
+	web, err := storage.CreateScript(c.ScriptCreateInput{ProjectID: "project", Name: "web", Command: "sleep 30", WorkingDirectory: "web"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	missing := func(worktree string) bool {
+		t.Helper()
+		params, _ := json.Marshal(map[string]string{"worktreeId": worktree})
+		value, err := scripts.Handle(context.Background(), c.Request{Method: "script.availability", Params: params})
+		list, _ := value.([]c.ScriptAvailability)
+		if err != nil || len(list) != 1 || list[0].ScriptID != web.ID {
+			t.Fatal("availability did not cover the Project's command", list, err)
+		}
+		return list[0].DirectoryMissing
+	}
+	// The command editor warns about a directory exactly when starting there
+	// would fail: one reached through a link outside the checkout works.
+	if err := os.Symlink(t.TempDir(), filepath.Join(with, "linked")); err != nil {
+		t.Fatal(err)
+	}
+	for directory, want := range map[string]bool{"web": false, "linked": false, "absent": true, "../": true} {
+		params, _ := json.Marshal(c.ScriptDirectoryInput{WorktreeID: "with", Directory: directory})
+		value, err := scripts.Handle(context.Background(), c.Request{Method: "script.directory.check", Params: params})
+		if result, _ := value.(c.ScriptDirectoryResult); err != nil || result.Missing != want {
+			t.Fatalf("directory %q was reported missing: %v, want %v (%v)", directory, result.Missing, want, err)
+		}
+	}
+	call := func(method, worktree string) (*c.ScriptRun, error) {
+		params, _ := json.Marshal(c.ScriptRunInput{WorktreeID: worktree, ScriptID: web.ID})
+		value, err := scripts.Handle(context.Background(), c.Request{Method: method, Params: params})
+		run, _ := value.(*c.ScriptRun)
+		return run, err
+	}
+	if !missing("without") {
+		t.Fatal("a Worktree without the working directory offered the command")
+	}
+	if _, err := call("script.run.start", "without"); err == nil {
+		t.Fatal("a command started in a Worktree without its working directory")
+	}
+	if missing("with") {
+		t.Fatal("a Worktree with the working directory hid the command")
+	}
+	if run, err := call("script.run.start", "with"); err != nil || run == nil || run.State != "running" {
+		t.Fatal("an available command did not start", run, err)
+	}
+	if _, err := call("script.run.stop", "with"); err != nil {
+		t.Fatal(err)
 	}
 }

@@ -269,7 +269,7 @@ func (d *desktop) renderProjectMenu(ctx *n.Context, trigger n.Element, p c.Proje
 	case "remove":
 		d.openProjectRemoval(p)
 	case "script":
-		d.openScriptEditor(p)
+		d.openScriptEditor(p, "")
 	case "edit":
 		d.openProjectSettings(ctx, p.Project.ID)
 	}

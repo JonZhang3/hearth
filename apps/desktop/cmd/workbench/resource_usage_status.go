@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"math"
 	"os"
 	"slices"
@@ -41,6 +42,50 @@ type resourceUsageView struct {
 	worktree                    string
 	action                      resourceActionView
 	browserFallback             bool
+	// ports are read only while the panel is open, apart from usage so that
+	// finding them never delays a sample. portsCancel is set during a read.
+	ports           c.ResourcePorts
+	portsCancel     context.CancelFunc
+	portsGeneration uint64
+}
+
+// clearPorts drops the ports and any read in flight: source IDs belong to one
+// Runtime, and ports read before the panel closed may be gone.
+func (v *resourceUsageView) clearPorts() {
+	v.portsGeneration++
+	v.ports = nil
+	if v.portsCancel != nil {
+		v.portsCancel()
+		v.portsCancel = nil
+	}
+}
+
+func (d *desktop) refreshResourcePorts() {
+	v := &d.resourceUsage
+	if !v.open || v.portsCancel != nil || d.client == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	v.portsCancel = cancel
+	generation := v.portsGeneration
+	go func() {
+		var ports c.ResourcePorts
+		err := d.client.Request(ctx, "resources.ports", struct{}{}, &ports)
+		cancel()
+		mygo.RunOnMain(func() {
+			if generation != v.portsGeneration {
+				return
+			}
+			v.portsCancel = nil
+			if err != nil || maps.EqualFunc(v.ports, ports, slices.Equal) {
+				return
+			}
+			v.ports = ports
+			if v.open {
+				d.window.Invalidate()
+			}
+		})
+	}()
 }
 
 func (v *resourceUsageView) pollInterval() time.Duration {
@@ -143,6 +188,7 @@ func (v *resourceUsageView) markStale(now time.Time) bool {
 func (d *desktop) resetResourceUsage() {
 	v := &d.resourceUsage
 	v.snapshot = c.ResourceUsageSnapshot{}
+	v.clearPorts()
 	v.interrupt()
 	d.pollResourceUsage()
 }
@@ -152,6 +198,7 @@ func (d *desktop) pollResourceUsage() {
 	if !v.visible || v.cancel != nil {
 		return
 	}
+	d.refreshResourcePorts()
 	started := time.Now()
 	generation := v.generation
 	completePoll := func(snapshot c.ResourceUsageSnapshot, err error, resample bool) {
@@ -389,6 +436,7 @@ func (d *desktop) resourceUsageSummary(ctx *n.Context) {
 		d.resourceUsagePanel(ctx.Key("panel"), min(560, height*.6))
 	}, u.MorphPopoverOptions{Radius: u.RadiusXL, CollisionPadding: 8, Above: true, AlignEnd: true, Unpadded: true})
 	if wasOpen != v.open {
+		v.clearPorts()
 		d.refreshResourceUsage()
 	}
 	d.resourceActionDialog(ctx.Key("resource-action"))

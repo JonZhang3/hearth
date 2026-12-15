@@ -109,6 +109,41 @@ func (s *ScriptService) startRun(input c.ScriptRunInput) (*c.ScriptRun, error) {
 	return run, nil
 }
 
+// availability reports, for each of the Project's commands, whether its
+// working directory exists in the Worktree, using the same check as starting
+// it. A Worktree that cannot run commands, being unavailable or remote,
+// reports none.
+func (s *ScriptService) availability(worktreeID string) ([]c.ScriptAvailability, error) {
+	result := []c.ScriptAvailability{}
+	worktree, err := s.storage.GetWorktree(worktreeID)
+	if err != nil {
+		return nil, err
+	}
+	if worktree == nil || worktree.Availability != "available" || AssertLocalWorktree(s.storage, worktreeID) != nil {
+		return result, nil
+	}
+	scripts, err := s.storage.ListScripts(worktree.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	for _, script := range scripts {
+		_, missing := scriptDirectory(worktree.Path, script.WorkingDirectory)
+		result = append(result, c.ScriptAvailability{ScriptID: script.ID, DirectoryMissing: missing != nil})
+	}
+	return result, nil
+}
+
+// checkDirectory reports whether a command could not start in a directory of
+// the Worktree, using the same check as starting one.
+func (s *ScriptService) checkDirectory(input c.ScriptDirectoryInput) (c.ScriptDirectoryResult, error) {
+	worktree, err := s.storage.GetWorktree(input.WorktreeID)
+	if err != nil || worktree == nil || worktree.Availability != "available" || AssertLocalWorktree(s.storage, input.WorktreeID) != nil {
+		return c.ScriptDirectoryResult{}, err
+	}
+	_, missing := scriptDirectory(worktree.Path, input.Directory)
+	return c.ScriptDirectoryResult{Missing: missing != nil}, nil
+}
+
 // scriptDirectory resolves a command's working directory inside the
 // checkout; one that leaves it, or is missing, is refused.
 func scriptDirectory(root, relative string) (string, error) {

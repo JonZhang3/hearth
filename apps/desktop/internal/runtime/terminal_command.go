@@ -159,6 +159,27 @@ func (s *TerminalService) endReleasedTerminals(tabs []releasedTerminal) {
 
 // commandTargetsLocked lists live command processes for the list shown
 // before quitting.
+// commandProcesses maps the process of each command running in the
+// Worktree to that command.
+func (s *TerminalService) commandProcesses(worktree string) map[int]string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	processes := map[int]string{}
+	for key, pane := range s.commands {
+		if key.worktree != worktree {
+			continue
+		}
+		select {
+		case <-pane.term.Done():
+		default:
+			if pid := pane.term.ProcessID(); pid > 0 {
+				processes[pid] = key.script
+			}
+		}
+	}
+	return processes
+}
+
 func (s *TerminalService) commandTargetsLocked() []c.TerminalTarget {
 	targets := []c.TerminalTarget{}
 	for key, pane := range s.commands {

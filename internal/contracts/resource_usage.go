@@ -51,6 +51,10 @@ type ResourceUsageGroup struct {
 	ResourceUsage
 }
 
+// ResourcePorts lists the ports each Worktree source's processes listen on,
+// by ResourceUsageGroup ID. Sources that listen on none are absent.
+type ResourcePorts map[string][]ListeningPort
+
 type WorktreeResourceSummary struct {
 	WorktreeID   string               `json:"worktreeId"`
 	WorktreeName string               `json:"worktreeName"`

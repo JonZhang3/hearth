@@ -1,7 +1,6 @@
 package runtime
 
 import (
-	"bufio"
 	"cmp"
 	"context"
 	"crypto/tls"
@@ -9,7 +8,6 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	goruntime "runtime"
 	"slices"
@@ -18,7 +16,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/JonZhang3/hearth/apps/desktop/internal/runtime/processes"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 )
 
@@ -42,9 +39,10 @@ type webListener struct {
 // webProbeKey identifies a server for as long as its process lives, so each
 // server is asked once whether it serves a page.
 type webProbeKey struct {
-	pid   int
-	start int64
-	port  int
+	pid       int
+	start     int64
+	container string
+	port      int
 }
 
 type webProbe struct {
@@ -59,6 +57,16 @@ type webOwnedListener struct {
 	webListener
 	worktree, name string
 	start          int64
+	// container is set instead of the process for a port the container
+	// engine publishes.
+	container string
+	// ancestors is the listening process and its parents up to the Runtime,
+	// so a listener can be traced to the command that started it.
+	ancestors []int
+}
+
+func (l webOwnedListener) probeKey() webProbeKey {
+	return webProbeKey{pid: l.pid, start: l.start, container: l.container, port: l.port}
 }
 
 type webScan struct {
@@ -67,8 +75,9 @@ type webScan struct {
 }
 
 // WebServerMonitor finds the web pages each local Worktree serves: listening
-// sockets of processes started from the Worktree or working inside it that
-// answer HTTP with HTML. It sweeps only when asked.
+// sockets of processes started from the Worktree or working inside it, and
+// ports of its Docker Compose containers, that answer HTTP with HTML. It
+// sweeps only when asked.
 type WebServerMonitor struct {
 	projects func() ([]c.ProjectWithWorktrees, error)
 	roots    func() map[int]*worktreeProcess
@@ -77,6 +86,7 @@ type WebServerMonitor struct {
 	runtimePID, desktopPID int
 	now                    func() time.Time
 	probe                  func(ctx context.Context, host string, port int) webProbeResult
+	compose                composeEngine
 
 	mu       sync.Mutex
 	scan     *webScan
@@ -112,7 +122,7 @@ func (m *WebServerMonitor) Servers(ctx context.Context, input c.WorktreeWebServe
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for _, listener := range owned {
-		probe := m.probes[webProbeKey{listener.pid, listener.start, listener.port}]
+		probe := m.probes[listener.probeKey()]
 		if probe == nil || !probe.html {
 			continue
 		}
@@ -164,7 +174,7 @@ func (m *WebServerMonitor) sweep(ctx context.Context) (*webScan, error) {
 func (m *WebServerMonitor) forgetProbes(listeners []webOwnedListener) {
 	live := make(map[webProbeKey]bool, len(listeners))
 	for _, l := range listeners {
-		live[webProbeKey{l.pid, l.start, l.port}] = true
+		live[l.probeKey()] = true
 	}
 	for key := range m.probes {
 		if !live[key] {
@@ -175,11 +185,12 @@ func (m *WebServerMonitor) forgetProbes(listeners []webOwnedListener) {
 
 // collect attributes the host's listening sockets to local Worktrees.
 func (m *WebServerMonitor) collect(ctx context.Context) ([]webOwnedListener, error) {
-	if goruntime.GOOS != "darwin" {
-		return nil, nil
-	}
-	listeners, err := lsofListeners(ctx)
-	if err != nil || len(listeners) == 0 {
+	var containers []composeContainer
+	var wait sync.WaitGroup
+	wait.Go(func() { containers = m.compose.containers(ctx) })
+	listeners, err := listeningSockets(ctx)
+	wait.Wait()
+	if err != nil || len(listeners) == 0 && len(containers) == 0 {
 		return nil, err
 	}
 	table, ok := processTable()
@@ -213,22 +224,32 @@ func (m *WebServerMonitor) collect(ctx context.Context) ([]webOwnedListener, err
 		}
 	}
 	if len(unowned) > 0 {
-		for pid, cwd := range lsofDirectories(ctx, unowned) {
+		for pid, cwd := range processDirectories(ctx, unowned) {
 			owners[pid] = containingWorktree(cwd, worktrees)
 		}
 	}
+	localhostFirst(listeners)
 	var owned []webOwnedListener
 	seen := map[[2]int]bool{}
 	for _, listener := range listeners {
 		worktree := owners[listener.pid]
-		// One server listening on IPv4 and IPv6 is one page.
+		// One server listening on several addresses is one page.
 		if worktree == "" || seen[[2]int{listener.pid, listener.port}] {
 			continue
 		}
 		seen[[2]int{listener.pid, listener.port}] = true
 		row := rows[listener.pid]
-		start, _ := processes.StartMicros(listener.pid)
-		owned = append(owned, webOwnedListener{webListener: listener, worktree: worktree, name: webServerName(row.exe, row.args), start: start})
+		// A process table without arguments (Windows) reads them for the few
+		// processes that listen.
+		if len(row.args) <= 1 {
+			if args := listenerArguments(listener.pid); len(args) > 0 {
+				row.args = args
+			}
+		}
+		owned = append(owned, webOwnedListener{webListener: listener, worktree: worktree, name: webServerName(row.exe, row.args), start: processStartMicros(listener.pid), ancestors: processAncestors(listener.pid, rows, m.runtimePID)})
+	}
+	if len(containers) > 0 {
+		owned = append(owned, composeListeners(containers, m.composeRuns(ctx, rows, roots), worktrees)...)
 	}
 	return owned, nil
 }
@@ -251,11 +272,7 @@ func (m *WebServerMonitor) localWorktreePaths() (map[string]string, error) {
 			if worktree.BindingID != nil && !local[*worktree.BindingID] {
 				continue
 			}
-			path := filepath.Clean(worktree.Path)
-			if resolved, err := filepath.EvalSymlinks(path); err == nil {
-				path = resolved
-			}
-			paths[worktree.ID] = path
+			paths[worktree.ID] = resolvedPath(worktree.Path)
 		}
 	}
 	return paths, nil
@@ -277,8 +294,107 @@ func launchingWorktree(pid int, rows map[int]processRow, roots map[int]*worktree
 	return ""
 }
 
+// processAncestors returns pid and its parents, nearest first, stopping
+// before the Runtime or launchd.
+func processAncestors(pid int, rows map[int]processRow, runtimePID int) []int {
+	var chain []int
+	for range 64 {
+		if pid <= 1 || pid == runtimePID {
+			break
+		}
+		chain = append(chain, pid)
+		row, ok := rows[pid]
+		if !ok {
+			break
+		}
+		pid = row.ppid
+	}
+	return chain
+}
+
+// listenerOwner names the owner of the nearest process among the listener's
+// ancestors, or nothing when no owner started it.
+func listenerOwner(ancestors []int, owners map[int]string) string {
+	for _, pid := range ancestors {
+		if owner, ok := owners[pid]; ok {
+			return owner
+		}
+	}
+	return ""
+}
+
+// CommandPorts lists the ports each running command of the Worktree listens
+// on. commands maps each command's process to the command.
+func (m *WebServerMonitor) CommandPorts(ctx context.Context, worktree string, commands map[int]string) ([]c.ScriptRunPorts, error) {
+	result := []c.ScriptRunPorts{}
+	byScript, err := m.ownedPorts(ctx, commands, func(listener webOwnedListener) bool { return listener.worktree == worktree })
+	for script, ports := range byScript {
+		result = append(result, c.ScriptRunPorts{ScriptID: script, Ports: ports})
+	}
+	slices.SortFunc(result, func(a, b c.ScriptRunPorts) int { return cmp.Compare(a.ScriptID, b.ScriptID) })
+	return result, err
+}
+
+// SourcePorts lists the ports of every Worktree source resource usage shows:
+// its Terminals, commands, and Agents.
+func (m *WebServerMonitor) SourcePorts(ctx context.Context) (c.ResourcePorts, error) {
+	sources := map[int]string{}
+	for pid, root := range m.roots() {
+		if root.worktree != "" {
+			sources[pid] = root.groupID()
+		}
+	}
+	return m.ownedPorts(ctx, sources, func(webOwnedListener) bool { return true })
+}
+
+// ownedPorts groups listening ports by the owner whose process, or a
+// descendant of it, listens. A port that serves a web page carries its URL.
+func (m *WebServerMonitor) ownedPorts(ctx context.Context, owners map[int]string, include func(webOwnedListener) bool) (map[string][]c.ListeningPort, error) {
+	result := map[string][]c.ListeningPort{}
+	if len(owners) == 0 {
+		return result, nil
+	}
+	scan, err := m.sweep(ctx)
+	if err != nil || scan == nil {
+		return result, err
+	}
+	var owned []webOwnedListener
+	var names []string
+	for _, listener := range scan.listeners {
+		if owner := listenerOwner(listener.ancestors, owners); owner != "" && include(listener) {
+			owned, names = append(owned, listener), append(names, owner)
+		}
+	}
+	m.probeListeners(ctx, owned)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for i, listener := range owned {
+		ports := result[names[i]]
+		if slices.ContainsFunc(ports, func(p c.ListeningPort) bool { return p.Port == listener.port }) {
+			continue
+		}
+		port := c.ListeningPort{Port: listener.port, Host: webDisplayHost(listener.host)}
+		if probe := m.probes[listener.probeKey()]; probe != nil && probe.html {
+			port.URL = probe.scheme + "://" + net.JoinHostPort(webDisplayHost(listener.host), strconv.Itoa(listener.port))
+		}
+		result[names[i]] = append(ports, port)
+	}
+	for _, ports := range result {
+		slices.SortFunc(ports, func(a, b c.ListeningPort) int { return cmp.Compare(a.Port, b.Port) })
+	}
+	return result, nil
+}
+
 // containingWorktree returns the Worktree with the longest path holding dir.
+// Windows paths compare without case, as its file system does.
 func containingWorktree(dir string, worktrees map[string]string) string {
+	if goruntime.GOOS == "windows" {
+		lowered := make(map[string]string, len(worktrees))
+		for id, path := range worktrees {
+			lowered[id] = strings.ToLower(path)
+		}
+		dir, worktrees = strings.ToLower(dir), lowered
+	}
 	best, length := "", -1
 	for id, path := range worktrees {
 		if (dir == path || strings.HasPrefix(dir, path+string(filepath.Separator))) && len(path) > length {
@@ -369,6 +485,18 @@ func webDisplayHost(host string) string {
 	return strings.Trim(host, "[]")
 }
 
+// localhostFirst orders listeners so that a server reachable as localhost,
+// among its other addresses, is presented as localhost.
+func localhostFirst(listeners []webListener) {
+	rank := func(l webListener) int {
+		if webDisplayHost(l.host) == "localhost" {
+			return 0
+		}
+		return 1
+	}
+	slices.SortStableFunc(listeners, func(a, b webListener) int { return cmp.Compare(rank(a), rank(b)) })
+}
+
 // probeListeners asks each server, in parallel, whether it serves HTML until
 // it answers. A server that has answered is not asked again while it lives.
 func (m *WebServerMonitor) probeListeners(ctx context.Context, listeners []webOwnedListener) {
@@ -376,7 +504,7 @@ func (m *WebServerMonitor) probeListeners(ctx context.Context, listeners []webOw
 	now := m.now()
 	m.mu.Lock()
 	for _, listener := range listeners {
-		key := webProbeKey{listener.pid, listener.start, listener.port}
+		key := listener.probeKey()
 		probe := m.probes[key]
 		if probe == nil {
 			probe = &webProbe{}
@@ -499,69 +627,4 @@ var webClient = &http.Client{
 func timedOut(err error) bool {
 	var netErr net.Error
 	return errors.Is(err, context.DeadlineExceeded) || errors.As(err, &netErr) && netErr.Timeout()
-}
-
-// lsofListeners lists every listening TCP socket with its process.
-func lsofListeners(ctx context.Context) ([]webListener, error) {
-	query, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	out, err := exec.CommandContext(query, "/usr/sbin/lsof", "-nP", "-iTCP", "-sTCP:LISTEN", "-Fpn").Output()
-	// lsof exits 1 when nothing listens.
-	if err != nil && len(out) == 0 {
-		var exit *exec.ExitError
-		if errors.As(err, &exit) {
-			return nil, nil
-		}
-		return nil, err
-	}
-	return parseLsofListeners(string(out)), nil
-}
-
-func parseLsofListeners(out string) []webListener {
-	var listeners []webListener
-	pid := 0
-	scanner := bufio.NewScanner(strings.NewReader(out))
-	for scanner.Scan() {
-		line := scanner.Text()
-		if line == "" {
-			continue
-		}
-		switch line[0] {
-		case 'p':
-			pid, _ = strconv.Atoi(line[1:])
-		case 'n':
-			at := strings.LastIndexByte(line, ':')
-			if at < 0 || pid <= 0 {
-				continue
-			}
-			port, err := strconv.Atoi(line[at+1:])
-			if err != nil || port <= 0 {
-				continue
-			}
-			listeners = append(listeners, webListener{pid: pid, host: line[1:at], port: port})
-		}
-	}
-	return listeners
-}
-
-// lsofDirectories returns the working directory of each process.
-func lsofDirectories(ctx context.Context, pids []int) map[int]string {
-	query, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	list := make([]string, len(pids))
-	for i, pid := range pids {
-		list[i] = strconv.Itoa(pid)
-	}
-	out, _ := exec.CommandContext(query, "/usr/sbin/lsof", "-a", "-d", "cwd", "-p", strings.Join(list, ","), "-Fpn").Output()
-	dirs := map[int]string{}
-	pid := 0
-	for line := range strings.SplitSeq(string(out), "\n") {
-		switch {
-		case strings.HasPrefix(line, "p"):
-			pid, _ = strconv.Atoi(line[1:])
-		case strings.HasPrefix(line, "n/") && pid > 0:
-			dirs[pid] = line[1:]
-		}
-	}
-	return dirs
 }

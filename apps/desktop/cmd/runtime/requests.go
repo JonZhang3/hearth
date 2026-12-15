@@ -136,6 +136,11 @@ func (rpc *runtimeRequests) handle(ctx context.Context, request c.Request) (any,
 			return nil, &c.RuntimeError{Code: "INVALID_REQUEST", Message: "Invalid resource usage request."}
 		}
 		return rpc.resourceMonitor.Snapshot(ctx, input)
+	case "resources.ports":
+		if len(request.Host) != 0 {
+			return nil, &c.RuntimeError{Code: "INVALID_REQUEST", Message: "Ports are read on the local host."}
+		}
+		return rpc.webServers.SourcePorts(ctx)
 	case "worktree.webServers":
 		var input c.WorktreeWebServersRequest
 		if len(request.Host) != 0 || json.Unmarshal(request.Params, &input) != nil {
@@ -384,7 +389,7 @@ func (rpc *runtimeRequests) handle(ctx context.Context, request c.Request) (any,
 
 	case "sidebar.get", "sidebar.pin", "sidebar.move":
 		return rpc.sidebar.Handle(request)
-	case "script.list", "script.create", "script.update", "script.delete", "script.createMany", "script.discover", "script.run.list", "script.run.start", "script.run.stop", "script.run.stopAll":
+	case "script.list", "script.create", "script.update", "script.delete", "script.createMany", "script.discover", "script.availability", "script.directory.check", "script.run.ports", "script.run.list", "script.run.start", "script.run.stop", "script.run.stopAll":
 		return rpc.scripts.Handle(ctx, request)
 	case "project.remove.inspect", "project.remove":
 		return rpc.removal.Handle(ctx, request)
