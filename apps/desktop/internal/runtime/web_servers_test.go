@@ -177,7 +177,14 @@ func TestComposePortsBelongToTheRunThatStartedThem(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(one, "compose.yml"), []byte("name: app\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	one = resolvedPath(one)
+	elsewhere := filepath.Join(one, "elsewhere")
+	if err := os.MkdirAll(elsewhere, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(elsewhere, ".env"), []byte("COMPOSE_FILE=../../two/compose.yml\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	one, elsewhere = resolvedPath(one), resolvedPath(elsewhere)
 	two := filepath.Join(filepath.Dir(one), "two")
 	worktrees := map[string]string{"one": one, "two": two}
 	ps := strings.Join([]string{
@@ -186,6 +193,9 @@ func TestComposePortsBelongToTheRunThatStartedThem(t *testing.T) {
 		"c\tapp\tmail\t" + one + "\t\t0.0.0.0:8025->8025/tcp",
 		"f\ttest\tweb\t" + one + "\t\t0.0.0.0:8100->80/tcp",
 		"d\ttwo\tweb\t" + two + "\t\t0.0.0.0:4000->80/tcp",
+		// Asking thousands of ports for a page would exhaust the file
+		// descriptors Terminals and storage need.
+		"g\tapp\tmedia\t" + one + "\t\t0.0.0.0:10000-20000->10000-20000/tcp",
 		"e\telse\tweb\t" + filepath.Dir(one) + "\t\t0.0.0.0:7000->80/tcp",
 	}, "\n") + "\n"
 	run := func(pid int, command, cwd string, environment ...string) composeRun {
@@ -209,6 +219,8 @@ func TestComposePortsBelongToTheRunThatStartedThem(t *testing.T) {
 		{"two projects of one directory", []composeRun{run(7, "docker compose up", one), run(8, "docker compose -p test up", one)}, map[int]int{3000: 7, 3001: 7, 5432: 7, 8025: 7, 8100: 8}},
 		{"a project named by the environment", []composeRun{run(7, "docker compose up", one, "COMPOSE_PROJECT_NAME=test")}, map[int]int{8100: 7}},
 		{"a project not running", []composeRun{run(7, "docker compose -p absent up", one)}, nil},
+		{"a project joined to its option", []composeRun{run(7, "docker compose -ptest up -dt5", one)}, map[int]int{8100: 7}},
+		{"a file the .env file names", []composeRun{run(7, "docker compose up", elsewhere)}, map[int]int{4000: 7}},
 		{"a file elsewhere", []composeRun{run(7, "docker compose -f ../two/compose.yml up", one)}, map[int]int{4000: 7}},
 	} {
 		owners, pids := map[int]string{}, map[int]int{}
@@ -219,7 +231,7 @@ func TestComposePortsBelongToTheRunThatStartedThem(t *testing.T) {
 			}
 		}
 		want := inOne
-		if test.name == "a file elsewhere" {
+		if test.name == "a file elsewhere" || test.name == "a file the .env file names" {
 			want = map[int]string{3000: "one", 3001: "one", 5432: "one", 8025: "one", 8100: "one", 4000: "one"}
 		}
 		if !reflect.DeepEqual(owners, want) {

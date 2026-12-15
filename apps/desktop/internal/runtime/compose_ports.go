@@ -23,6 +23,9 @@ const (
 	// composeRetryDelay spaces queries while Docker is missing, stopped, or
 	// on another host, and is how long its known endpoint is trusted.
 	composeRetryDelay = 15 * time.Second
+	// composePortRange is the longest published range offered port by port. A
+	// longer one, as media servers publish, is no list of servers to open.
+	composePortRange = 32
 )
 
 // composeContainer is a running container Docker Compose created, with the
@@ -30,6 +33,8 @@ const (
 // process of the Worktree, listens on them.
 type composeContainer struct {
 	id, project, service string
+	// started is when it last started. A restart keeps the container's id.
+	started string
 	// directory is the Compose project's directory.
 	directory string
 	dependsOn []string
@@ -96,12 +101,39 @@ func (e *composeEngine) containers(ctx context.Context) []composeContainer {
 	if err != nil {
 		return giveUp()
 	}
-	return parseComposeContainers(out)
+	containers := parseComposeContainers(out)
+	readContainerStarts(query, containers)
+	return containers
+}
+
+// readContainerStarts fills in when each container started. One that ended
+// meanwhile is left out of the answer, and docker then reports an error.
+func readContainerStarts(ctx context.Context, containers []composeContainer) {
+	var ids []string
+	for _, container := range containers {
+		if len(container.ports) > 0 {
+			ids = append(ids, container.id)
+		}
+	}
+	if len(ids) == 0 {
+		return
+	}
+	out, _ := dockerOutput(ctx, append([]string{"inspect", "--type", "container", "--format", "{{.Id}}\t{{.State.StartedAt}}"}, ids...)...)
+	started := map[string]string{}
+	for line := range strings.Lines(out) {
+		id, at, _ := strings.Cut(strings.TrimSpace(line), "\t")
+		started[id] = at
+	}
+	for i := range containers {
+		containers[i].started = started[containers[i].id]
+	}
 }
 
 func dockerOutput(ctx context.Context, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, "docker", args...)
 	processes.ConfigureCommand(cmd)
+	// docker may be a script whose own child outlives it holding the output.
+	cmd.WaitDelay = time.Second
 	out, err := cmd.Output()
 	return string(out), err
 }
@@ -161,7 +193,7 @@ func parsePublishedPorts(value string) []webListener {
 		if err == nil && ranged {
 			last, err = strconv.Atoi(high)
 		}
-		if err != nil || first <= 0 || last > 65535 {
+		if err != nil || first <= 0 || last > 65535 || last-first >= composePortRange {
 			continue
 		}
 		for port := first; port <= last; port++ {
@@ -192,7 +224,7 @@ func composeListeners(containers []composeContainer, runs []composeRun, worktree
 			continue
 		}
 		for _, port := range container.ports {
-			owned = append(owned, webOwnedListener{webListener: port, container: container.id, worktree: worktree, name: container.service, ancestors: ancestors})
+			owned = append(owned, webOwnedListener{webListener: port, container: container.id + "@" + container.started, worktree: worktree, name: container.service, ancestors: ancestors})
 		}
 	}
 	return owned
@@ -339,12 +371,26 @@ func parseComposeUp(args []string, cwd string, environment []string) (composeInv
 			run.envFiles = append(run.envFiles, absolute(flag[1]))
 		}
 	}
+	// Compose reads the .env file where it starts looking, then the project's.
+	start := cwd
+	if run.directory != "" {
+		start = run.directory
+	} else if len(run.files) > 0 {
+		start = filepath.Dir(run.files[0])
+	}
 	if len(run.files) == 0 {
-		start := cwd
-		if run.directory != "" {
-			start = run.directory
+		values := run.variables(environment, start)
+		if files := values["COMPOSE_FILE"]; files != "" {
+			separator := values["COMPOSE_PATH_SEPARATOR"]
+			if separator == "" {
+				separator = string(os.PathListSeparator)
+			}
+			for file := range strings.SplitSeq(files, separator) {
+				run.files = append(run.files, absolute(file))
+			}
+		} else {
+			run.files = defaultComposeFiles(start)
 		}
-		run.files = defaultComposeFiles(start)
 	}
 	if run.directory == "" {
 		run.directory = cwd
@@ -353,7 +399,7 @@ func parseComposeUp(args []string, cwd string, environment []string) (composeInv
 		}
 	}
 	if run.project == "" {
-		run.project = run.projectName(environment)
+		run.project = run.projectName(run.variables(environment, start, run.directory))
 	}
 	run.directory = resolvedPath(run.directory)
 	for rest = rest[1:]; len(rest) > 0; rest = rest[1:] {
@@ -366,10 +412,17 @@ func parseComposeUp(args []string, cwd string, environment []string) (composeInv
 }
 
 // leadingFlags splits the options args starts with, as name and value, from
-// the rest.
+// the rest. One-letter options may be joined, the last with its value: -dt5.
 func leadingFlags(args, withValue []string) (flags [][2]string, rest []string) {
 	for len(args) > 0 && strings.HasPrefix(args[0], "-") {
 		name, value, joined := strings.Cut(args[0], "=")
+		if letters := args[0][1:]; letters != "" && letters[0] != '-' {
+			for len(letters) > 1 && !slices.Contains(withValue, "-"+letters[:1]) {
+				flags = append(flags, [2]string{"-" + letters[:1], ""})
+				letters = letters[1:]
+			}
+			name, value, joined = "-"+letters[:1], strings.TrimPrefix(letters[1:], "="), len(letters) > 1
+		}
 		args = args[1:]
 		if !joined && slices.Contains(withValue, name) && len(args) > 0 {
 			value, args = args[0], args[1:]
@@ -404,14 +457,16 @@ func defaultComposeFiles(dir string) []string {
 	return nil
 }
 
-// projectName is the name docker compose gives a project the command line
-// does not name: COMPOSE_PROJECT_NAME from the environment or the project's
-// .env file, the Compose files' own name, or the directory's.
-func (r *composeInvocation) projectName(environment []string) string {
+// variables are those docker compose reads its settings from: environment,
+// then the env files the command line names, or else the .env file of each
+// directory. The earlier one wins.
+func (r *composeInvocation) variables(environment []string, directories ...string) map[string]string {
 	values := map[string]string{}
 	envFiles := r.envFiles
 	if len(envFiles) == 0 {
-		envFiles = []string{filepath.Join(r.directory, ".env")}
+		for _, directory := range slices.Backward(directories) {
+			envFiles = append(envFiles, filepath.Join(directory, ".env"))
+		}
 	}
 	for _, path := range envFiles {
 		if data, err := os.ReadFile(path); err == nil {
@@ -423,6 +478,13 @@ func (r *composeInvocation) projectName(environment []string) string {
 			values[name] = value
 		}
 	}
+	return values
+}
+
+// projectName is the name docker compose gives a project the command line
+// does not name: COMPOSE_PROJECT_NAME, the Compose files' own name, or the
+// directory's.
+func (r *composeInvocation) projectName(values map[string]string) string {
 	if name := values["COMPOSE_PROJECT_NAME"]; name != "" {
 		return normalizedProjectName(name)
 	}

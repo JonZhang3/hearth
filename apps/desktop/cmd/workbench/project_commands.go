@@ -117,7 +117,7 @@ func (d *desktop) projectCommandActions(ctx *n.Context, item c.ScriptDefinition)
 	n.Row(ctx).Shrink(0).Gap(2).AlignItems(n.Center).Children(func() {
 		if button("edit", "Edit02Icon", tr.ScriptsEdit(), "") {
 			view.open = false
-			d.editScript(view.project, item)
+			d.editScript(view.project, item, view.worktreeID)
 			d.scriptEditor.returnToCommands = true
 		}
 		if button("delete", "Delete02Icon", tr.ScriptsDelete(), "destructive") {

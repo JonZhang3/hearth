@@ -7,7 +7,6 @@ import (
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/egoist/mygo"
 	n "github.com/egoist/mygo/ui"
-	"path"
 	"path/filepath"
 	"strings"
 	"time"
@@ -63,13 +62,13 @@ func (d *desktop) openScriptEditor(project c.ProjectWithWorktrees, preferred str
 }
 
 // editScript opens the manual form on a saved command, to change its name,
-// command line or directory.
-func (d *desktop) editScript(project c.ProjectWithWorktrees, script c.ScriptDefinition) {
+// command line or directory. It reads the preferred Worktree when available.
+func (d *desktop) editScript(project c.ProjectWithWorktrees, script c.ScriptDefinition, preferred string) {
 	if d.scriptEditor != nil && d.scriptEditor.scanCancel != nil {
 		d.scriptEditor.scanCancel()
 	}
 	edited := script
-	d.scriptEditor = &scriptEditorState{open: true, project: project, mode: 1, editing: &edited, name: script.Name, command: script.Command, directory: script.WorkingDirectory, worktreeID: d.scriptReferenceWorktree(project, "")}
+	d.scriptEditor = &scriptEditorState{open: true, project: project, mode: 1, editing: &edited, name: script.Name, command: script.Command, directory: script.WorkingDirectory, worktreeID: d.scriptReferenceWorktree(project, preferred)}
 }
 
 // scriptReferenceWorktree picks the available Worktree the dialog reads: the
@@ -146,8 +145,8 @@ func (d *desktop) scriptWorktreeRoot(s *scriptEditorState) string {
 // the reference Worktree. It checks local Worktrees once typing pauses, and
 // does not block saving: the directory may exist on another branch.
 func (d *desktop) scriptDirectoryMissing(ctx *n.Context, s *scriptEditorState) bool {
-	dir := path.Clean(strings.Trim(strings.TrimSpace(s.directory), "/"))
-	if dir == "." || s.worktreeID == "" || !d.chatWorktreeIsLocal(s.worktreeID) {
+	dir, err := c.NormalizeScriptWorkingDirectory(strings.TrimSpace(s.directory))
+	if err != nil || dir == "." || s.worktreeID == "" || !d.chatWorktreeIsLocal(s.worktreeID) {
 		return false
 	}
 	key := s.worktreeID + "\x00" + dir
@@ -331,7 +330,7 @@ func (d *desktop) scriptDialog(ctx *n.Context) {
 			if s.failure != "" {
 				t.FieldError(ctx, s.failure)
 			}
-			input := c.ScriptCreateInput{ProjectID: s.project.Project.ID, Name: s.name, Command: s.command, WorkingDirectory: s.directory}
+			input := c.ScriptCreateInput{ProjectID: s.project.Project.ID, Name: s.name, Command: s.command, WorkingDirectory: strings.TrimSpace(s.directory)}
 			t.DialogFooter(ctx).Children(func() {
 				if t.Button(ctx, u.ButtonOptions{Label: tr.ScriptsCancel(), Variant: u.ButtonOutline, Disabled: s.busy}).Clicked() {
 					s.open = false

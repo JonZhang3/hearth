@@ -27,6 +27,8 @@ const (
 	// webProbeBackoff caps how often an undecided server, such as one still
 	// starting or compiling its first page, is asked again.
 	webProbeBackoff = 30 * time.Second
+	// webProbeLimit is how many servers one request asks at a time.
+	webProbeLimit = 16
 )
 
 // webListener is one listening TCP socket and the process that owns it.
@@ -58,7 +60,7 @@ type webOwnedListener struct {
 	worktree, name string
 	start          int64
 	// container is set instead of the process for a port the container
-	// engine publishes.
+	// engine publishes. It changes when the container restarts.
 	container string
 	// ancestors is the listening process and its parents up to the Runtime,
 	// so a listener can be traced to the command that started it.
@@ -126,8 +128,13 @@ func (m *WebServerMonitor) Servers(ctx context.Context, input c.WorktreeWebServe
 		if probe == nil || !probe.html {
 			continue
 		}
+		address := probe.scheme + "://" + net.JoinHostPort(webDisplayHost(listener.host), strconv.Itoa(listener.port))
+		// Workers forked from one server all hold its listening socket.
+		if slices.ContainsFunc(result.Servers, func(s c.WorktreeWebServer) bool { return s.URL == address }) {
+			continue
+		}
 		result.Servers = append(result.Servers, c.WorktreeWebServer{
-			URL:  probe.scheme + "://" + net.JoinHostPort(webDisplayHost(listener.host), strconv.Itoa(listener.port)),
+			URL:  address,
 			Port: listener.port, Name: listener.name, PID: listener.pid,
 		})
 	}
@@ -501,6 +508,7 @@ func localhostFirst(listeners []webListener) {
 // it answers. A server that has answered is not asked again while it lives.
 func (m *WebServerMonitor) probeListeners(ctx context.Context, listeners []webOwnedListener) {
 	var wait sync.WaitGroup
+	slots := make(chan struct{}, webProbeLimit)
 	now := m.now()
 	m.mu.Lock()
 	for _, listener := range listeners {
@@ -515,6 +523,8 @@ func (m *WebServerMonitor) probeListeners(ctx context.Context, listeners []webOw
 		}
 		probe.running = true
 		wait.Go(func() {
+			slots <- struct{}{}
+			defer func() { <-slots }()
 			result := m.probe(ctx, webDisplayHost(listener.host), listener.port)
 			m.mu.Lock()
 			defer m.mu.Unlock()
