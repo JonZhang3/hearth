@@ -1067,11 +1067,12 @@ for line in sys.stdin:
 // with that reason, as Pi quits without the answer.
 func TestPiQuestionBeforeTheMessageReachesTheUser(t *testing.T) {
 	t.Parallel()
-	for _, starting := range []bool{false, true} {
-		t.Run(fmt.Sprint("while starting ", starting), func(t *testing.T) {
+	for _, scenario := range []string{"ready", "starting", "starting with status"} {
+		t.Run(scenario, func(t *testing.T) {
 			t.Parallel()
+			starting := scenario != "ready"
 			session := uuid.NewString()
-			service, storage, _ := fixtureChatService(t, "pi", session, `import json, os, sys
+			service, storage, _ := fixtureChatService(t, "pi", session, `import json, os, sys, time
 root = os.path.dirname(os.path.realpath(__file__))
 if '--version' in sys.argv:
     print('1.10.0'); sys.exit(0)
@@ -1079,8 +1080,13 @@ session, journal = `+strconv.Quote(session)+`, os.path.join(root, 'session.jsonl
 open(journal, 'a').write('{}\n')
 def out(**event): print(json.dumps(event), flush=True)
 def ask(): out(type='extension_ui_request', id='ask', method='confirm', title='Switch model?', message='')
-if `+map[bool]string{true: "True", false: "False"}[starting]+`:
-    ask(); sys.exit(0)
+scenario = `+strconv.Quote(scenario)+`
+if scenario != 'ready':
+    ask()
+    while scenario == 'starting with status':
+        out(type='extension_ui_request', id=str(time.time()), method='setStatus', statusKey='sync', statusText='working')
+        time.sleep(0.1)
+    sys.exit(0)
 for line in sys.stdin:
     event = json.loads(line)
     kind = event['type']
@@ -1096,6 +1102,9 @@ for line in sys.stdin:
         out(type='message_end', message={'role':'assistant','timestamp':1,'content':[{'type':'text','text':'confirmed' if confirmed else 'refused'}]})
         out(type='agent_settled')
 `)
+			if starting {
+				service.piStepLimit = time.Second
+			}
 			sendFixtureMessage(t, service, "first")
 			if starting {
 				failed := awaitChat(t, storage, "its failure", func(snapshot *c.ChatThreadSnapshot) bool { return snapshot.Thread.Status == "failed" })

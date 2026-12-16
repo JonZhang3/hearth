@@ -675,7 +675,8 @@ func (p *chatProviderTurn) runPi(parent context.Context) (result error) {
 			// An extension can ask before the message is sent, such as when the
 			// model changes, and holds Pi until it is answered.
 			if !promptSent {
-				if err = p.handlePiQuestion(ctx, event, send); err == nil && p.awaitingReply() {
+				asked := p.asksPiQuestion(event)
+				if err = p.handlePiQuestion(ctx, event, send); err == nil && asked {
 					questionOpen = true
 					if !stateKnown {
 						startupQuestion = chatProviderString(event, "title")
@@ -818,6 +819,19 @@ func (p *chatProviderTurn) expirePiQuestions() {
 	for _, providerID := range ids {
 		_ = p.expire(providerID)
 	}
+}
+
+// asksPiQuestion tells whether event is a question not asked before. Extensions
+// report their status and notices the same way.
+func (p *chatProviderTurn) asksPiQuestion(event map[string]any) bool {
+	id := chatProviderString(event, "id")
+	switch event["method"] {
+	case "select", "confirm", "input", "editor":
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		return id != "" && p.requestIDs[id] == ""
+	}
+	return false
 }
 
 func (p *chatProviderTurn) handlePiQuestion(ctx context.Context, event map[string]any, send func(map[string]any) error) error {
