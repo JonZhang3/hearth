@@ -397,7 +397,7 @@ func (d *desktop) sourceHistoryRefBadges(ctx *n.Context, graph sourceGraphRow, r
 }
 
 func (d *desktop) sourceRowChevron(ctx *n.Context, expanded bool, size float32) {
-	chevron := n.Icon(ctx, icons.Get("ArrowDown01Icon", true)).Size(size, size).Shrink(0).AccessHidden(true).TextColor(d.theme.Tokens.Color("muted-foreground"))
+	chevron := n.Icon(ctx, icons.Get("ArrowDown01Icon", true)).Size(size, size).Shrink(0).AccessHidden(true).TextColor(d.theme.Tokens.Color("icon"))
 	angle := float32(-90)
 	if expanded {
 		angle = 0
@@ -428,7 +428,7 @@ func (d *desktop) sourceHistoryFileRow(ctx *n.Context, s *sourceWorktree, row so
 				if file.expanded {
 					icon = "FolderOpenIcon"
 				}
-				n.Icon(ctx, icons.Get(icon, false)).Size(16, 16).Shrink(0).TextColor(t.Tokens.Color("muted-foreground"))
+				n.Icon(ctx, icons.Get(icon, false)).Size(16, 16).Shrink(0).TextColor(t.Tokens.Color("icon"))
 			} else {
 				size := float32(16)
 				if !tree {

@@ -196,7 +196,7 @@ func (d *desktop) settingsCustomProviders(ctx *n.Context, entry c.ProviderSettin
 		label := tr.SettingsProvidersCustomProvidersAdd()
 		if d.customProvidersListRow(ctx.Key("add"), label, 44, s.document == nil || s.editor.saving, func() {
 			muted := t.Tokens.Color("muted-foreground")
-			n.Icon(ctx, icons.Get("Add01Icon", false)).Size(16, 16).Shrink(0).TextColor(muted).AccessHidden(true)
+			n.Icon(ctx, icons.Get("Add01Icon", false)).Size(16, 16).Shrink(0).TextColor(t.Tokens.Color("icon")).AccessHidden(true)
 			n.Text(ctx, label).Grow(1).MinWidth(0).SingleLine().TextColor(muted)
 		}) {
 			d.openCustomProvidersEditor(card, -1)
@@ -234,7 +234,7 @@ func (d *desktop) customProvidersProviderRow(ctx *n.Context, card *providerSetti
 			n.Text(ctx, detail).MinWidth(0).SingleLine().TextColor(t.Tokens.Color("muted-foreground"))
 		})
 		if locked == "" {
-			n.Icon(ctx, icons.Get("ArrowRight01Icon", false)).Size(16, 16).Shrink(0).TextColor(t.Tokens.Color("muted-foreground")).AccessHidden(true)
+			n.Icon(ctx, icons.Get("ArrowRight01Icon", false)).Size(16, 16).Shrink(0).TextColor(t.Tokens.Color("icon")).AccessHidden(true)
 		}
 	}) {
 		d.openCustomProvidersEditor(card, index)

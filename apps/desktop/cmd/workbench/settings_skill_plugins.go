@@ -140,7 +140,7 @@ func (d *desktop) pluginIcon(ctx *n.Context, p c.PluginSummary) {
 		}
 	}
 	n.Box(ctx).Size(48, 48).Shrink(0).Radius(u.RadiusXL).Center().Background(t.Tokens.Color("muted")).Border(1, t.Tokens.Color("edge")).AccessHidden(true).Children(func() {
-		n.Icon(ctx, icons.Get("PuzzleIcon", false)).Size(24, 24).TextColor(t.Tokens.Color("muted-foreground"))
+		n.Icon(ctx, icons.Get("PuzzleIcon", false)).Size(24, 24).TextColor(t.Tokens.Color("icon"))
 	})
 }
 

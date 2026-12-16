@@ -236,7 +236,7 @@ func (d *desktop) projectPalette(ctx *n.Context) {
 			{tr.ProjectAddSourceCreateTitle(), tr.ProjectAddSourceCreateDescription(), "Add01Icon", "create new project git repository"},
 		} {
 			items = append(items, u.CommandItem{ID: item.icon, Value: item.title + " " + item.description, Keywords: strings.Fields(item.keywords), Group: tr.ProjectAddSources(), Label: item.title, Disabled: d.projectAdding, Content: func() {
-				n.Icon(ctx, icons.Get(item.icon, false)).Size(20, 20).TextColor(t.Tokens.Color("muted-foreground"))
+				n.Icon(ctx, icons.Get(item.icon, false)).Size(20, 20).TextColor(t.Tokens.Color("icon"))
 				n.Column(ctx).MinWidth(0).Children(func() {
 					n.Text(ctx, item.title).FontWeight(500)
 					n.Text(ctx, item.description).FontSize(t.CaptionFontSize()).FixedLineHeight(t.UIFontSize + 2).TextColor(t.Tokens.Color("muted-foreground"))

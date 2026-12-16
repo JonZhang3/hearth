@@ -205,7 +205,7 @@ func (d *desktop) fileNotebook(ctx *n.Context, tab *c.FileTab, v *fileView) {
 	local := d.chatWorktreeIsLocal(tab.WorktreeID)
 	t := d.theme
 	n.Row(ctx).FillWidth().AlignItems(n.Center).Gap(8).Padding(4, 14).BorderWidth(0, 0, 1, 0).BorderColor(t.Tokens.Color("edge")).Children(func() {
-		n.Icon(ctx, icons.Get("Notebook01Icon", false)).Size(16, 16).TextColor(t.Tokens.Color("muted-foreground"))
+		n.Icon(ctx, icons.Get("Notebook01Icon", false)).Size(16, 16).TextColor(t.Tokens.Color("icon"))
 		count := fmt.Sprintf("%d cells", len(doc.Cells))
 		if strings.HasPrefix(d.tr.Locale, "zh") {
 			count = fmt.Sprintf("%d 个单元格", len(doc.Cells))

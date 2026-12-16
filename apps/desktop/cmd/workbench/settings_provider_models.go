@@ -279,7 +279,7 @@ func (d *desktop) settingsProviderModels(ctx *n.Context, entry c.ProviderSetting
 					}
 					row.Children(func() {
 						n.Text(ctx, label).Grow(1).MinWidth(0).SingleLine()
-						glyph := n.Icon(ctx, icons.Get("ArrowDown01Icon", false)).Size(16, 16).Shrink(0).TextColor(t.Tokens.Color("muted-foreground")).AccessHidden(true)
+						glyph := n.Icon(ctx, icons.Get("ArrowDown01Icon", false)).Size(16, 16).Shrink(0).TextColor(t.Tokens.Color("icon")).AccessHidden(true)
 						var angle float32
 						if card.showHiddenModels {
 							angle = 180

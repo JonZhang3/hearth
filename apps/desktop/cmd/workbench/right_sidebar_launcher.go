@@ -73,7 +73,7 @@ func (d *desktop) sidebarLauncher(ctx *n.Context, session *c.ChatView) {
 						row.Background(t.Tokens.Color("state-hover"))
 					}
 					row.Children(func() {
-						n.Icon(key, icons.Get(item.Icon, false)).Size(16, 16).Shrink(0).TextColor(t.Tokens.Color("muted-foreground")).AccessHidden(true)
+						n.Icon(key, icons.Get(item.Icon, false)).Size(16, 16).Shrink(0).TextColor(t.Tokens.Color("icon")).AccessHidden(true)
 						n.Text(key, item.Label).SingleLine().Grow(1).MinWidth(0).FontSize(t.UIFontSize).TextColor(t.Tokens.Color("foreground"))
 						if item.ID == "source-control" && !item.Disabled {
 							d.sidebarLauncherChanges(key, session.WorktreeID)

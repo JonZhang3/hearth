@@ -247,7 +247,7 @@ func (d *desktop) chatChangeFileRow(rc *n.Context, state *chatTurnChangesState, 
 		if file := row.file; file != nil {
 			if file.Status == "missing" {
 				if compact {
-					icon := n.Icon(rc, icons.Get("UnavailableIcon", false)).Size(14, 14).Shrink(0).Label(tr.DiffViewerUnavailable()).TextColor(t.Tokens.Color("muted-foreground"))
+					icon := n.Icon(rc, icons.Get("UnavailableIcon", false)).Size(14, 14).Shrink(0).Label(tr.DiffViewerUnavailable()).TextColor(t.Tokens.Color("icon"))
 					t.Tooltip(rc, icon, tr.DiffViewerUnavailable())
 				} else {
 					n.Text(rc, tr.DiffViewerUnavailable()).SingleLine().FontSize(t.CaptionFontSize()).TextColor(t.Tokens.Color("muted-foreground"))

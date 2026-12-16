@@ -203,7 +203,7 @@ func (d *desktop) agentRow(ctx *n.Context, worktree string, a c.ChatAgent, o age
 		if hovered {
 			opacity = 1
 		}
-		n.Icon(ctx, icons.Get("ArrowRight01Icon", false)).Size(14, 14).Shrink(0).AccessHidden(true).TextColor(muted).Opacity(opacity)
+		n.Icon(ctx, icons.Get("ArrowRight01Icon", false)).Size(14, 14).Shrink(0).AccessHidden(true).TextColor(t.Tokens.Color("icon")).Opacity(opacity)
 		if a.Kind == "managed" {
 			d.agentMenu(ctx, a, hovered, nil)
 		}

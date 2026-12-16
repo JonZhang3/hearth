@@ -357,7 +357,7 @@ func (d *desktop) chatInteraction(ctx *n.Context, view *chatView, activity *c.Ch
 			if allowCustom {
 				n.Row(ctx).FillWidth().MinWidth(0).AlignItems(n.End).Gap(8).Padding(6, 10).Radius(u.RadiusXL).Background(t.Tokens.Color("sunken")).Children(func() {
 					n.Box(ctx).Size(24, 24).Shrink(0).AlignSelf(n.Start).Margin(4, 0, 0, 0).Center().Radius(24/2.0).Border(1, t.Tokens.Color("border")).Background(t.Tokens.Color("background")).AccessHidden(true).Children(func() {
-						n.Icon(ctx, icons.Get("Edit02Icon", false)).Size(14, 14).TextColor(t.Tokens.Color("muted-foreground"))
+						n.Icon(ctx, icons.Get("Edit02Icon", false)).Size(14, 14).TextColor(t.Tokens.Color("icon"))
 					})
 					custom := state.custom[q.ID]
 					field := u.FieldOptions{Label: tr.ChatResponseCustomAnswer(), Placeholder: toolText(q.Placeholder, tr.ChatResponseCustomAnswer()), Bare: true, ReadOnly: busy}
@@ -473,7 +473,7 @@ func (d *desktop) chatQuestionHistory(ctx *n.Context, view *chatView, activity c
 	root.Children(func() {
 		line := func(icon, label string) {
 			n.Row(ctx).Gap(8).AlignItems(n.Center).Children(func() {
-				n.Icon(ctx, icons.Get(icon, false)).Size(16, 16).TextColor(t.Tokens.Color("muted-foreground"))
+				n.Icon(ctx, icons.Get(icon, false)).Size(16, 16).TextColor(t.Tokens.Color("icon"))
 				n.Text(ctx, label).FontSize(t.UIFontSize).TextColor(t.Tokens.Color("muted-foreground"))
 			})
 		}
@@ -543,7 +543,7 @@ func (d *desktop) chatQuestionHistory(ctx *n.Context, view *chatView, activity c
 								}
 							}
 							n.Row(ctx).FillWidth().Gap(answerGap).AlignItems(n.Start).Children(func() {
-								n.Icon(ctx, icons.Get("Tick02Icon", false)).Size(answerIconSize, answerIconSize).Shrink(0).Margin(2, 0, 0, 0).AccessHidden(true).TextColor(muted)
+								n.Icon(ctx, icons.Get("Tick02Icon", false)).Size(answerIconSize, answerIconSize).Shrink(0).Margin(2, 0, 0, 0).AccessHidden(true).TextColor(t.Tokens.Color("icon"))
 								n.Column(ctx).Grow(1).MinWidth(0).Gap(4).Children(func() {
 									n.Text(ctx, title).FillWidth().Wrap().FontSize(t.UIFontSize)
 									if description != "" {

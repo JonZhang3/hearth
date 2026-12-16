@@ -227,7 +227,7 @@ func (d *desktop) providerHistoryControls(ctx *n.Context, state *nativeProviderH
 				state.focusSearch = false
 			}
 			n.Box(ctx).Absolute().Left(12).Top(8).IgnoreInput(true).Children(func() {
-				n.Icon(ctx, icons.Get("Search01Icon", false)).Size(16, 16).TextColor(t.Tokens.Color("muted-foreground")).AccessHidden(true)
+				n.Icon(ctx, icons.Get("Search01Icon", false)).Size(16, 16).TextColor(t.Tokens.Color("icon")).AccessHidden(true)
 			})
 		})
 		options := []u.SelectOption{{Value: "all", Label: tr.ProviderHistoryAllAgents()}}
@@ -318,7 +318,7 @@ func (d *desktop) providerHistoryListStatus(ctx *n.Context, label string, loadin
 		if loading {
 			t.Spinner(ctx, label).Size(16, 16).AccessHidden(true)
 		} else {
-			n.Icon(ctx, icons.Get("Chat01Icon", false)).Size(20, 20).TextColor(t.Tokens.Color("muted-foreground")).AccessHidden(true)
+			n.Icon(ctx, icons.Get("Chat01Icon", false)).Size(20, 20).TextColor(t.Tokens.Color("icon")).AccessHidden(true)
 		}
 		n.Text(ctx, label).TextColor(t.Tokens.Color("muted-foreground"))
 	})
@@ -368,7 +368,7 @@ func (d *desktop) providerHistoryRow(ctx *n.Context, state *nativeProviderHistor
 				if expanded {
 					angle = 90
 				}
-				arrow := n.Icon(ctx, icons.Get("ArrowRight01Icon", false)).Size(16, 16).Shrink(0).TextColor(t.Tokens.Color("muted-foreground")).AccessHidden(true)
+				arrow := n.Icon(ctx, icons.Get("ArrowRight01Icon", false)).Size(16, 16).Shrink(0).TextColor(t.Tokens.Color("icon")).AccessHidden(true)
 				arrow.Rotate(arrow.AnimateTo("disclosure", angle, t.Tokens.Animation("motion-fast", "easing-standard")))
 			}}).Expanded(expanded).Grow(1).MinWidth(0).Height(t.UIFontSize*2 + 34).Padding(12).Gap(12).Radius(u.RadiusMD).Justify(n.Start).Background(n.Transparent)
 			if toggle.Clicked() {

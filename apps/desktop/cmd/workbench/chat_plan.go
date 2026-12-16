@@ -330,7 +330,7 @@ func (d *desktop) chatPlanDecision(ctx *n.Context, view *chatView, activity *c.C
 		n.Row(ctx).FillWidth().AlignItems(n.End).Padding(6, 10).Gap(8).Radius(u.RadiusXL).Background(t.Tokens.Color("sunken")).Children(func() {
 			n.Column(ctx).AlignSelf(n.Start).Padding(4, 0, 0, 0).Children(func() {
 				n.Row(ctx).Size(24, 24).AlignItems(n.Center).Justify(n.Center).Radius(24/2.0).Border(1, t.Tokens.Color("edge")).Background(t.Tokens.Color("canvas")).Children(func() {
-					n.Icon(ctx, icons.Get("Edit02Icon", false)).Size(14, 14).TextColor(t.Tokens.Color("muted-foreground"))
+					n.Icon(ctx, icons.Get("Edit02Icon", false)).Size(14, 14).TextColor(t.Tokens.Color("icon"))
 				})
 			})
 			input := t.Textarea(ctx.Key("feedback"), &view.input, u.FieldOptions{Label: tr.PlanUiFeedbackPlaceholder(), Placeholder: tr.PlanUiFeedbackPlaceholder(), Bare: true, ReadOnly: busy}).Grow(1).MinWidth(0).MinHeight(32).Lines(1, 8).Padding(6, 4).FontSize(t.UIFontSize)

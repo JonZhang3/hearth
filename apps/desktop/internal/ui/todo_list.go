@@ -359,7 +359,7 @@ func (t *Theme) todoHeaderIcon(ctx *n.Context, complete bool) {
 	check := root.AnimateTo("check", target, n.Animation{Duration: 240 * time.Millisecond, Ease: n.CubicBezier(.16, 1, .3, 1)})
 	root.Children(func() {
 		n.Box(ctx).Absolute().Size(24, 24).Center().Opacity(1-amount).Scale(1-.28*amount, 1-.28*amount).Children(func() {
-			n.Icon(ctx, icons.Get("ListViewIcon", false)).Size(16, 16).TextColor(t.Tokens.Color("muted-foreground"))
+			n.Icon(ctx, icons.Get("ListViewIcon", false)).Size(16, 16).TextColor(t.Tokens.Color("icon"))
 		})
 		n.Box(ctx).Absolute().Size(24, 24).Center().Opacity(amount).Scale(.8+.2*amount, .8+.2*amount).Children(func() {
 			n.Box(ctx).Size(22, 22).Draw(func(p *n.Painter, r n.Rect) {

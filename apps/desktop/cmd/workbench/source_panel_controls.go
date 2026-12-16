@@ -54,7 +54,7 @@ func (d *desktop) sourceSummary(ctx *n.Context, s *sourceWorktree) {
 		refs := n.Row(ctx).Grow(1).MinWidth(0).FillHeight().Gap(8).AlignItems(n.Center)
 		revealed := refs.Hovered() || refs.FocusWithin() || r.comparisonOpen || !ctx.Preferences().Hover()
 		refs.Children(func() {
-			n.Icon(ctx, icons.Get("GitCompareIcon", false)).Size(16, 16).Shrink(0).TextColor(tokens.Color("muted-foreground"))
+			n.Icon(ctx, icons.Get("GitCompareIcon", false)).Size(16, 16).Shrink(0).TextColor(tokens.Color("icon"))
 			current := n.Text(ctx, branch).SingleLine().MinWidth(0).Focusable()
 			t.TooltipIfTruncated(ctx, current, current, branch)
 			if revealed {
@@ -82,10 +82,10 @@ func (d *desktop) sourceSummary(ctx *n.Context, s *sourceWorktree) {
 			alpha := reveal.AnimateTo("comparison-reveal", phase, n.Animation{Duration: duration, Ease: n.CubicBezier(.2, 0, 0, 1)})
 			reveal.MaxWidth(max(0, refs.Bounds().W-32) * alpha).Opacity(alpha).AccessHidden(!revealed).IgnoreInput(!revealed)
 			reveal.Children(func() {
-				n.Icon(ctx, icons.Get("ArrowRight01Icon", false)).Size(14, 14).Shrink(0).TextColor(tokens.Color("muted-foreground"))
+				n.Icon(ctx, icons.Get("ArrowRight01Icon", false)).Size(14, 14).Shrink(0).TextColor(tokens.Color("icon"))
 				trigger := t.Button(ctx, u.ButtonOptions{Label: tr.SourceControlSelectTarget(), Variant: u.ButtonGhost, Size: "sm", Popup: n.PopupDialog, Expanded: r.comparisonOpen, Children: func() {
 					n.Text(ctx, target).SingleLine().MinWidth(0).FontWeight(400)
-					n.Icon(ctx, icons.Get("ArrowDown01Icon", false)).Size(14, 14).Shrink(0).TextColor(tokens.Color("muted-foreground"))
+					n.Icon(ctx, icons.Get("ArrowDown01Icon", false)).Size(14, 14).Shrink(0).TextColor(tokens.Color("icon"))
 				}}).PaddingX(6).MinWidth(0)
 				if trigger.Clicked() {
 					r.comparisonOpen = !r.comparisonOpen

@@ -48,7 +48,7 @@ func (d *desktop) sourceChangeGroupRow(ctx *n.Context, s *sourceWorktree, row so
 				if row.expanded {
 					icon = "FolderOpenIcon"
 				}
-				n.Icon(ctx, icons.Get(icon, false)).Size(16, 16).Shrink(0).TextColor(t.Tokens.Color("muted-foreground"))
+				n.Icon(ctx, icons.Get(icon, false)).Size(16, 16).Shrink(0).TextColor(t.Tokens.Color("icon"))
 			}
 			name := n.Text(ctx, row.label).SingleLine().MinWidth(0).FontWeight(400)
 			n.Text(ctx, fmt.Sprint(len(row.children))).FontFeatures("tnum").FontSize(t.CaptionFontSize()).

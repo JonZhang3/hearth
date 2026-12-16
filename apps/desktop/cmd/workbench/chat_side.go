@@ -444,7 +444,7 @@ func (d *desktop) sideChatDetails(ctx *n.Context, worktree string, view *chatVie
 	group.Children(func() {
 		header := t.Button(ctx.Key("side-header"), u.ButtonOptions{Label: label, Variant: u.ButtonGhost, Children: func() {
 			n.Text(ctx, label).SingleLine().Grow(1).MinWidth(0)
-			n.Icon(ctx, icons.Get("ArrowDown01Icon", true)).Size(14, 14).Shrink(0).AccessHidden(true).TextColor(muted).Rotate(-90 * (1 - progress))
+			n.Icon(ctx, icons.Get("ArrowDown01Icon", true)).Size(14, 14).Shrink(0).AccessHidden(true).TextColor(t.Tokens.Color("icon")).Rotate(-90 * (1 - progress))
 		}}).FillWidth().Height(chatDetailsRowHeight).Radius(u.RadiusLG).FontWeight(400).TextColor(muted).Expanded(!view.sideChatsCollapsed)
 		if header.Clicked() {
 			view.sideChatsCollapsed = !view.sideChatsCollapsed

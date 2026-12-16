@@ -746,7 +746,7 @@ func (d *desktop) modelPickerDefault(ctx *n.Context, state *modelPickerState, op
 		}
 		other := t.Button(ctx.Key("other"), u.ButtonOptions{Label: opts.Default.OtherLabel, Variant: u.ButtonGhost, Children: func() {
 			n.Text(ctx, opts.Default.OtherLabel).Grow(1).MinWidth(0).SingleLine()
-			n.Icon(ctx, icons.Get("ArrowRight01Icon", false)).Size(16, 16).Shrink(0).TextColor(t.Tokens.Color("muted-foreground"))
+			n.Icon(ctx, icons.Get("ArrowRight01Icon", false)).Size(16, 16).Shrink(0).TextColor(t.Tokens.Color("icon"))
 		}}).FillWidth().Height(36).PaddingX(12).Radius(u.RadiusLG).FontSize(t.UIFontSize).FontWeight(400).LetterSpacing(0)
 		if other.Clicked() {
 			openModels()
@@ -777,7 +777,7 @@ func (d *desktop) modelPickerProviders(ctx *n.Context, state *modelPickerState, 
 						assets.ProviderLogo(ctx, entry.Kind, t.Tokens.Dark).Size(16, 16).Shrink(0)
 						n.Text(ctx, entry.DisplayName).Grow(1).MinWidth(0).SingleLine().FixedLineHeight(lineHeight)
 						n.Text(ctx, tr.ChatComposerModelCount(count)).Shrink(0).FixedLineHeight(lineHeight).FontFeatures("tnum").TextColor(t.Tokens.Color("muted-foreground"))
-						n.Icon(ctx, icons.Get("ArrowRight01Icon", false)).Size(14, 14).Shrink(0).TextColor(t.Tokens.Color("muted-foreground"))
+						n.Icon(ctx, icons.Get("ArrowRight01Icon", false)).Size(14, 14).Shrink(0).TextColor(t.Tokens.Color("icon"))
 					}}).FillWidth().Height(lineHeight+20).Padding(10, 12).Border(0, n.Transparent).Gap(8).Radius(u.RadiusLG).FontWeight(400).LetterSpacing(0)
 					if entry.InstanceID == opts.Selection.InstanceID {
 						row.Background(t.Tokens.Color("state-selected"))

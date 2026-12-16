@@ -684,7 +684,7 @@ func (d *desktop) popoverFooterAction(ctx *n.Context, key, icon, label string) b
 		action.Background(t.Tokens.Color("state-hover"))
 	}
 	action.Children(func() {
-		n.Icon(ctx, icons.Get(icon, false)).Size(16, 16).Shrink(0).TextColor(t.Tokens.Color("muted-foreground"))
+		n.Icon(ctx, icons.Get(icon, false)).Size(16, 16).Shrink(0).TextColor(t.Tokens.Color("icon"))
 		n.Text(ctx, label).Grow(1).MinWidth(0).SingleLine()
 	})
 	return action.Clicked()

@@ -825,7 +825,7 @@ func (d *desktop) renderFileExplorer(ctx *n.Context, v *explorerView) {
 							if v.expanded[row.Key] {
 								rotation = 0
 							}
-							n.Icon(rc, icons.Get("ArrowDown01Icon", true)).Size(16, 16).Rotate(rotation).TextColor(t.Tokens.Color("muted-foreground"))
+							n.Icon(rc, icons.Get("ArrowDown01Icon", true)).Size(16, 16).Rotate(rotation).TextColor(t.Tokens.Color("icon"))
 						}
 					})
 				}
@@ -834,13 +834,13 @@ func (d *desktop) renderFileExplorer(ctx *n.Context, v *explorerView) {
 					if v.expanded[row.Key] {
 						icon = "FolderOpenIcon"
 					}
-					iconColor := t.Tokens.Color("muted-foreground")
+					iconColor := t.Tokens.Color("icon")
 					if row.Entry.Ignored {
 						iconColor = t.Tokens.Color("faint-foreground")
 					}
 					n.Icon(rc, icons.Get(icon, false)).Size(16, 16).Shrink(0).TextColor(iconColor)
 				} else if editing {
-					n.Icon(rc, icons.Get("File01Icon", false)).Size(16, 16).Shrink(0).TextColor(t.Tokens.Color("muted-foreground"))
+					n.Icon(rc, icons.Get("File01Icon", false)).Size(16, 16).Shrink(0).TextColor(t.Tokens.Color("icon"))
 				} else {
 					fileicons.Draw(rc, row.Key, t.Tokens.Dark)
 				}

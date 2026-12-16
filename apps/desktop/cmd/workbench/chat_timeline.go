@@ -581,7 +581,7 @@ func (d *desktop) chatActivity(ctx *n.Context, view *chatView, activity c.ChatAc
 		}
 		n.Row(ctx).FillWidth().MinHeight(32).Gap(8).AlignItems(n.Center).Role(n.RoleStatus).Label(label).Children(func() {
 			divider()
-			n.Icon(ctx, icons.Get("PackageIcon", false)).Size(14, 14).Shrink(0).TextColor(muted).AccessHidden(true)
+			n.Icon(ctx, icons.Get("PackageIcon", false)).Size(14, 14).Shrink(0).TextColor(t.Tokens.Color("icon")).AccessHidden(true)
 			n.Text(ctx, label).FontSize(t.UIFontSize).MinWidth(0).TextColor(muted)
 			divider()
 		})

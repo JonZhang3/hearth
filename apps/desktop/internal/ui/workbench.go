@@ -141,7 +141,7 @@ func (t *Theme) Workbench(c *native.Context, state *WorkbenchState, o WorkbenchO
 					icon = "PanelLeftOpenIcon"
 				}
 				e := t.Button(c, ButtonOptions{Label: o.Translate.NavigationToggleSidebar(), Variant: ButtonGhost, Size: "icon-sm", Children: func() {
-					native.Icon(c, icons.Get(icon, false)).Size(16, 16).TextColor(t.Tokens.Color("muted-foreground"))
+					native.Icon(c, icons.Get(icon, false)).Size(16, 16).TextColor(t.Tokens.Color("icon"))
 				}})
 				if e.Clicked() {
 					toggle()

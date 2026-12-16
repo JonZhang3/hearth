@@ -20,6 +20,8 @@ const (
 )
 
 // Palette preserves UI endpoints, explicit primary text, syntax and ANSI colors.
+// Tokens holds a family's own surface tokens. They apply while its background and
+// foreground endpoints are the family's own, because they were chosen for them.
 type Palette struct {
 	Syntax     string            `json:"syntax"`
 	Accent     string            `json:"accent"`
@@ -27,6 +29,7 @@ type Palette struct {
 	Background string            `json:"background"`
 	Foreground string            `json:"foreground"`
 	ANSI       map[string]string `json:"ansi"`
+	Tokens     map[string]string `json:"tokens,omitempty"`
 }
 
 // ThemeSeries is one original paired color family.
@@ -72,6 +75,8 @@ func ThemeFamilies() []ThemeSeries {
 func copySeries(t ThemeSeries) ThemeSeries {
 	t.Light.ANSI = maps.Clone(t.Light.ANSI)
 	t.Dark.ANSI = maps.Clone(t.Dark.ANSI)
+	t.Light.Tokens = maps.Clone(t.Light.Tokens)
+	t.Dark.Tokens = maps.Clone(t.Dark.Tokens)
 	return t
 }
 
@@ -258,6 +263,10 @@ func ResolveAppearance(p AppearancePreferences, mode ColorMode) ResolvedAppearan
 		for _, key := range []string{"muted-foreground", "skill-foreground", "context-fill"} {
 			applied[key] = tokens[key]
 		}
+	}
+	if overrides["background"] == "" && overrides["foreground"] == "" {
+		// Family tokens reference var(--primary), so a custom accent still flows through.
+		maps.Copy(applied, colors.Tokens)
 	}
 	return ResolvedAppearance{colors, tokens, custom, applied}
 }

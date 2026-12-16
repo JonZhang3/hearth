@@ -72,7 +72,7 @@ func (d *desktop) projectCommandRow(ctx *n.Context, item c.ScriptDefinition) {
 	t := d.theme
 	n.Row(ctx.Key(item.ID)).FillWidth().MinWidth(0).Padding(10, 12).Gap(12).AlignItems(n.Center).Children(func() {
 		n.Box(ctx).Size(28, 28).Shrink(0).Radius(u.RadiusMD).Background(t.Tokens.Color("muted")).Center().AccessHidden(true).Children(func() {
-			n.Icon(ctx, icons.Get("ComputerTerminal01Icon", false)).Size(16, 16).TextColor(t.Tokens.Color("muted-foreground"))
+			n.Icon(ctx, icons.Get("ComputerTerminal01Icon", false)).Size(16, 16).TextColor(t.Tokens.Color("icon"))
 		})
 		n.Column(ctx).Grow(1).MinWidth(0).Gap(2).Children(func() {
 			n.Text(ctx, item.Name).FillWidth().SingleLine().FontWeight(500)

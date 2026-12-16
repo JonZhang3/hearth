@@ -157,7 +157,7 @@ func (d *desktop) quickOpenItems(ctx *n.Context, worktree *c.Worktree, project *
 				if candidate.drawIcon != nil {
 					candidate.drawIcon()
 				} else {
-					n.Icon(ctx, icons.Get(candidate.icon, false)).Size(16, 16).Shrink(0).TextColor(t.Tokens.Color("muted-foreground"))
+					n.Icon(ctx, icons.Get(candidate.icon, false)).Size(16, 16).Shrink(0).TextColor(t.Tokens.Color("icon"))
 				}
 				n.Column(ctx).Grow(1).MinWidth(0).Children(func() {
 					n.Text(ctx, candidate.label).SingleLine()

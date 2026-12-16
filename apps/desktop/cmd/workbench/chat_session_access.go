@@ -144,7 +144,7 @@ func (d *desktop) chatNoticeCard(ctx *n.Context, icon, title, description string
 	n.Row(ctx).FillWidth().MinWidth(0).AlignItems(n.Center).Gap(16).Padding(16, 20).
 		Margin(0, 0, chatComposerReplacementMargin, 0).
 		Radius(u.Radius2XL).Border(1, t.Tokens.Color("edge")).Background(t.Tokens.Color("background")).Role(n.RoleStatus).Busy(busy).Children(func() {
-		n.Icon(ctx, icons.Get(icon, false)).Size(20, 20).Shrink(0).TextColor(t.Tokens.Color("muted-foreground")).AccessHidden(true)
+		n.Icon(ctx, icons.Get(icon, false)).Size(20, 20).Shrink(0).TextColor(t.Tokens.Color("icon")).AccessHidden(true)
 		n.Column(ctx).Grow(1).MinWidth(0).Gap(4).Children(func() {
 			n.Text(ctx, title).FontSize(t.UIFontSize).FontWeight(500).Wrap()
 			n.Text(ctx, description).FontSize(t.UIFontSize).TextColor(t.Tokens.Color("muted-foreground")).Wrap()

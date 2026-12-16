@@ -788,7 +788,7 @@ func (d *desktop) sourceRemotesPanel(ctx *n.Context, s *sourceWorktree) {
 		button := t.Button(ctx, u.ButtonOptions{Label: label, Variant: u.ButtonGhost, Size: "sm", Popup: n.PopupMenu, Children: func() {
 			if branch != "" {
 				n.Box(ctx).Width(12).Shrink(0)
-				n.Icon(ctx, icons.Get("GitBranchIcon", false)).Size(14, 14).Shrink(0).TextColor(t.Tokens.Color("muted-foreground"))
+				n.Icon(ctx, icons.Get("GitBranchIcon", false)).Size(14, 14).Shrink(0).TextColor(t.Tokens.Color("icon"))
 				n.Text(ctx, branch).SingleLine().MinWidth(0).FontWeight(400)
 				return
 			}

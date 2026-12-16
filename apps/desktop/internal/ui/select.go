@@ -465,7 +465,7 @@ func (t *Theme) SelectChevron(c *n.Context, trigger n.Element, open bool, size f
 	if size <= 0 {
 		size = 16
 	}
-	icon := n.Icon(c, icons.Get("ArrowDown01Icon", false)).Size(size, size).TextColor(t.Tokens.Color("muted-foreground"))
+	icon := n.Icon(c, icons.Get("ArrowDown01Icon", false)).Size(size, size).TextColor(t.Tokens.Color("icon"))
 	angle := float32(0)
 	if open {
 		angle = 180

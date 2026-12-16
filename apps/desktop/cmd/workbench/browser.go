@@ -1289,7 +1289,7 @@ func (d *desktop) browserRecent(ctx *n.Context, page *browserPage) {
 						row.Children(func() {
 							openCtx := rowCtx.Key("open")
 							open := t.Button(openCtx, u.ButtonOptions{Label: label, Variant: u.ButtonGhost, Size: "sm", Grouped: true, Children: func() {
-								n.Icon(openCtx, icons.Get("Globe02Icon", false)).Size(20, 20).TextColor(t.Tokens.Color("muted-foreground"))
+								n.Icon(openCtx, icons.Get("Globe02Icon", false)).Size(20, 20).TextColor(t.Tokens.Color("icon"))
 								n.Column(openCtx).Grow(1).MinWidth(0).AlignItems(n.Start).Children(func() {
 									n.Text(openCtx, label).SingleLine().FontWeight(500)
 									n.Text(openCtx, entry.URL).SingleLine().FontSize(t.CaptionFontSize()).TextColor(t.Tokens.Color("muted-foreground"))
