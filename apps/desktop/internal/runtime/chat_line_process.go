@@ -31,6 +31,10 @@ type lineProcess struct {
 	// running process must not pass it off as launched with newer settings.
 	fingerprint string
 
+	// Owned by whoever reads lines.
+	held     [][]byte // Output a turn must read before the stream.
+	replying bool     // The held output includes part of a reply.
+
 	closeOnce  sync.Once
 	terminated atomic.Bool
 }
@@ -179,3 +183,13 @@ func (p *lineProcess) idle(stop <-chan struct{}, activity func()) bool {
 }
 
 func (p *lineProcess) working() bool { return false }
+
+// takeHeld hands the held output to the turn that reads the process next.
+func (p *lineProcess) takeHeld() chan []byte {
+	held := make(chan []byte, len(p.held))
+	for _, line := range p.held {
+		held <- line
+	}
+	p.held, p.replying = nil, false
+	return held
+}

@@ -32,12 +32,16 @@ type claudeProcess struct {
 	model     string
 	mode      string
 	options   claudeModelOptions
-	held      [][]byte // Output a turn must read before the stream.
-	replying  bool     // The held output includes part of a reply.
-	finished  string   // What Claude reported about the background work that ended last.
-	ownWakes  bool     // Replies Claude begins on its own get a turn.
+	finished  string // What Claude reported about the background work that ended last.
+	ownWakes  bool   // Replies Claude begins on its own get a turn.
+	// Claude reports which message each run answers, or that it answers none.
+	reportsRuns bool
+	// Tasks set for a time run inside this process and are lost with it.
+	scheduleCalls map[string]string    // Calls that change them, by tool call ID.
+	schedules     map[string]time.Time // When Claude will have run or dropped each.
 
 	backgroundTasks atomic.Int32
+	scheduledUntil  atomic.Int64 // The latest of schedules, in Unix milliseconds.
 }
 
 // claudeEffortLevels are the efforts Claude Code accepts.
@@ -284,7 +288,7 @@ const claudeStopGrace = 2 * time.Second
 // to rest, with the session ready for the next turn.
 func (p *claudeProcess) stopTurn() bool {
 	id := uuid.NewString()
-	if p.send(map[string]any{"type": "control_request", "request_id": id, "request": map[string]any{"subtype": "interrupt"}}) != nil {
+	if p.send(map[string]any{"type": "control_request", "request_id": id, "request": map[string]any{"subtype": "interrupt", "cancel_loop_wakeups": true}}) != nil {
 		return false
 	}
 	deadline := time.After(claudeStopGrace)
@@ -308,9 +312,13 @@ func (p *claudeProcess) stopTurn() bool {
 				ended = true
 			case event["type"] == "control_response" && response["request_id"] == id:
 				// A message still queued would start another reply.
-				queued, _ := chatProviderObject(response, "response")["still_queued"].([]any)
+				receipt := chatProviderObject(response, "response")
+				queued, _ := receipt["still_queued"].([]any)
 				if response["subtype"] != "success" || len(queued) > 0 {
 					return false
+				}
+				if receipt["cancelled_loop_wakeups"] != nil {
+					p.schedule(claudeLoopWakeup, time.Time{})
 				}
 				confirmed = true
 			}
@@ -318,9 +326,10 @@ func (p *claudeProcess) stopTurn() bool {
 			return false
 		}
 	}
-	// Background commands keep running past an interrupt. They end only with
-	// the process, and a stopped Chat must not go on working.
-	return !p.working()
+	// Background commands keep running past an interrupt, and older versions
+	// keep a loop going. They end only with the process, and a stopped Chat must
+	// not go on working. A task the user set for a time is not part of the turn.
+	return p.backgroundTasks.Load() == 0 && !time.Now().Before(p.schedules[claudeLoopWakeup])
 }
 
 // hasCommand tells whether the catalog the process reported at launch has name.
@@ -421,6 +430,8 @@ func (p *claudeProcess) background(event map[string]any) error {
 // track follows the background work Claude reports. Each report lists all of
 // it, so a missed one cannot leave the count wrong.
 func (p *claudeProcess) track(event map[string]any) {
+	p.trackSchedules(event)
+	p.reportsRuns = p.reportsRuns || event["type"] == "command_lifecycle"
 	if event["type"] != "system" || event["parent_tool_use_id"] != nil {
 		return
 	}
@@ -434,7 +445,101 @@ func (p *claudeProcess) track(event map[string]any) {
 	}
 }
 
-func (p *claudeProcess) working() bool { return p.backgroundTasks.Load() > 0 }
+// claudeLoopWakeup stands for the next round of a /loop that paces itself.
+const claudeLoopWakeup = "loop"
+
+// claudeScheduleLife is how long Claude keeps a recurring task.
+const claudeScheduleLife = 30 * 24 * time.Hour
+
+// trackSchedules follows the tasks Claude sets for a time, which it reports
+// only in the results of the tools that change them.
+func (p *claudeProcess) trackSchedules(event map[string]any) {
+	for _, item := range historyBlocks(chatProviderObject(event, "message")["content"]) {
+		name := chatProviderString(item, "name")
+		switch {
+		case event["type"] == "assistant" && item["type"] == "tool_use":
+			switch name {
+			case "CronCreate", "CronDelete", "CronList", "ScheduleWakeup":
+				if p.scheduleCalls == nil {
+					p.scheduleCalls = map[string]string{}
+				}
+				p.scheduleCalls[chatProviderString(item, "id")] = name
+			}
+		case event["type"] == "user" && item["type"] == "tool_result":
+			id := chatProviderString(item, "tool_use_id")
+			name = p.scheduleCalls[id]
+			delete(p.scheduleCalls, id)
+			if result := chatProviderObject(event, "tool_use_result"); name != "" && result != nil && item["is_error"] != true {
+				p.applySchedule(name, result)
+			}
+		}
+	}
+}
+
+func (p *claudeProcess) applySchedule(name string, result map[string]any) {
+	// A task set for one time is gone soon after it.
+	at := func(value any) time.Time {
+		stamp, _ := value.(float64)
+		return time.UnixMilli(int64(stamp)).Add(providerKeepTTL)
+	}
+	job := func(job map[string]any) {
+		id := chatProviderString(job, "id")
+		switch {
+		case job["recurring"] != true:
+			p.schedule(id, at(job["nextFireAt"]))
+		case p.schedules[id].IsZero():
+			p.schedule(id, time.Now().Add(claudeScheduleLife))
+		}
+	}
+	switch name {
+	case "CronCreate":
+		job(result)
+	case "CronDelete":
+		p.schedule(chatProviderString(result, "id"), time.Time{})
+	case "CronList":
+		jobs, ok := result["jobs"].([]any)
+		if !ok {
+			return
+		}
+		// The list is complete, except that it does not tell which is a loop's.
+		known := p.schedules
+		p.schedules = map[string]time.Time{}
+		p.schedule(claudeLoopWakeup, known[claudeLoopWakeup])
+		for _, raw := range jobs {
+			item := accountObject(raw)
+			id := chatProviderString(item, "id")
+			p.schedule(id, known[id])
+			job(item)
+		}
+	case "ScheduleWakeup":
+		if stamp, _ := result["scheduledFor"].(float64); stamp > 0 {
+			p.schedule(claudeLoopWakeup, at(stamp))
+		} else if result["stopped"] == true {
+			p.schedule(claudeLoopWakeup, time.Time{})
+		}
+	}
+}
+
+// schedule records when a task will be over. A zero time forgets it.
+func (p *claudeProcess) schedule(id string, over time.Time) {
+	if p.schedules == nil {
+		p.schedules = map[string]time.Time{}
+	}
+	if over.IsZero() {
+		delete(p.schedules, id)
+	} else {
+		p.schedules[id] = over
+	}
+	latest := int64(0)
+	for _, over := range p.schedules {
+		latest = max(latest, over.UnixMilli())
+	}
+	p.scheduledUntil.Store(latest)
+}
+
+func (p *claudeProcess) working() bool {
+	return p.backgroundTasks.Load() > 0 || time.Now().UnixMilli() < p.scheduledUntil.Load()
+}
 
 func (p *claudeProcess) idle(stop <-chan struct{}, activity func()) bool {
 	p.finished = ""
@@ -461,8 +566,8 @@ func (p *claudeProcess) idle(stop <-chan struct{}, activity func()) bool {
 }
 
 // hold keeps what Claude reports from the start of a run it began on its own,
-// such as after background work finishes, and tells when that run has
-// something to show. A run that ends before then leaves nothing to read.
+// such as after background work finishes or at a set time, and tells when that
+// run has something to show. A run that ends before then leaves nothing to read.
 func (p *claudeProcess) hold(event map[string]any, line []byte) bool {
 	if event["parent_tool_use_id"] != nil || event["session_id"] != nil && event["session_id"] != p.sessionID {
 		return false
@@ -482,78 +587,4 @@ func (p *claudeProcess) hold(event map[string]any, line []byte) bool {
 	p.replying = p.replying || kind == "assistant" || kind == "control_request" || kind == "system" && subtype == "api_retry" ||
 		kind == "stream_event" && chatProviderObject(event, "event")["type"] == "message_start"
 	return p.replying
-}
-
-// takeHeld hands the held output to the turn that reads the process next.
-func (p *claudeProcess) takeHeld() chan []byte {
-	held := make(chan []byte, len(p.held))
-	for _, line := range p.held {
-		held <- line
-	}
-	p.held, p.replying = nil, false
-	return held
-}
-
-// startClaudeWake gives a reply Claude began on its own a turn of its own, as
-// no message of the user's waits for it.
-func (s *ChatService) startClaudeWake(p *pooledProcess) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.startClaudeWakeLocked(p)
-}
-
-func (s *ChatService) startClaudeWakeLocked(p *pooledProcess) {
-	process, ok := p.process.(*claudeProcess)
-	if !ok {
-		return
-	}
-	id := p.threadID
-	// A live turn takes the process and reads the reply. If it ends without
-	// doing so, releaseExecution comes back here.
-	if s.closed || s.live[id] != nil || !s.providerProcesses.claim(p) {
-		return
-	}
-	notice := map[string]string{"kind": "background-work"}
-	if process.finished != "" {
-		notice["summary"] = process.finished
-	}
-	content, err := c.FormatChatSystemMessage(notice)
-	input := c.ChatSendInput{ThreadID: id, CommandID: uuid.NewString(), MessageID: uuid.NewString(), Content: content, CreatedAt: chatNow(), Source: "agent-notification"}
-	turn := uuid.NewString()
-	if err == nil {
-		err = s.storage.mutateChat(id, func(thread *c.ChatThread, write *chatWrite) error {
-			if thread.ArchivedAt != nil || thread.ProviderInstanceID == nil {
-				return errors.New("the Chat is unavailable")
-			}
-			if agent, waiting := thread.AgentTurnState(); waiting && agent.Phase == c.ChatAgentTurnWaiting {
-				// The reply belongs to the Turn kept open for the Chat's Agents.
-				turn = agent.LogicalTurnID
-				setChatAgentTurn(thread, turn, c.ChatAgentTurnContinuing)
-			} else if thread.Status == "running" {
-				return errors.New("the Chat has another turn")
-			} else {
-				thread.LatestTurn = &c.ChatLatestTurn{TurnID: turn, State: "running", RequestedAt: input.CreatedAt}
-			}
-			beginDirectTurnConfiguration(thread, true)
-			thread.Status, thread.ActiveTurnID = "running", &turn
-			write.Messages = append(write.Messages, c.ChatMessage{ID: input.MessageID, ThreadID: id, Ordinal: thread.NextOrdinal, LogicalTurnID: turn, Role: "user", Source: input.Source, Stream: "assistant", Content: content, InteractionMode: thread.InteractionMode, Status: "pending", CreatedAt: input.CreatedAt, UpdatedAt: input.CreatedAt})
-			thread.NextOrdinal++
-			thread.MessageCount++
-			return nil
-		})
-	}
-	var snapshot *c.ChatThreadSnapshot
-	if err == nil {
-		snapshot, err = s.publish(id)
-	}
-	if err != nil {
-		log.Printf("Claude reply after background work has no turn in Chat %s: %v", id, err)
-		go process.close()
-		return
-	}
-	thread := directAdoptedThread(snapshot.Thread)
-	ctx, cancel := context.WithCancel(context.Background())
-	e := &chatExecution{directProcess: &chatDirectProcess{claude: process}, input: input, managedChild: thread.CreatedBy == "agent", cancel: cancel, done: make(chan struct{}), logicalTurn: turn, worktreeID: thread.WorktreeID, providerInstanceID: *thread.ProviderInstanceID, timing: newChatTurnTiming(id)}
-	_ = json.Unmarshal(thread.ProviderAccountID, &e.providerAccountID)
-	s.launchChatExecutionLocked(ctx, e, thread)
 }

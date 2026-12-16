@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"maps"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	c "github.com/JonZhang3/hearth/internal/contracts"
+	"github.com/google/uuid"
 )
 
 // A Chat's Provider process can outlive a turn, or start before one while the
@@ -48,7 +50,8 @@ type providerProcess interface {
 	// process began a reply on its own, which then needs a turn to read it.
 	idle(stop <-chan struct{}, activity func()) bool
 	// working tells whether work the Chat started still runs in the process
-	// after its turn ended, such as a build in the background.
+	// after its turn ended, such as a build in the background, or will run in
+	// it later, such as a task set for a time.
 	working() bool
 }
 
@@ -462,4 +465,72 @@ func (service *ChatService) providerLaunchFingerprint(config c.ProviderInstanceC
 	}{config, cwd, probeEnvironmentEntries(env), mcp, settings})
 	sum := sha256.Sum256(raw)
 	return hex.EncodeToString(sum[:])
+}
+
+// startProviderWake gives a reply the Provider began on its own a turn of its own, as
+// no message of the user's waits for it.
+func (s *ChatService) startProviderWake(p *pooledProcess) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.startProviderWakeLocked(p)
+}
+
+func (s *ChatService) startProviderWakeLocked(p *pooledProcess) {
+	notice, direct := map[string]string{"kind": "background-work"}, &chatDirectProcess{}
+	switch process := p.process.(type) {
+	case *claudeProcess:
+		direct.claude = process
+		if process.finished != "" {
+			notice["summary"] = process.finished
+		}
+	case *piProcess:
+		direct.pi = process
+	default:
+		return
+	}
+	id := p.threadID
+	// A live turn takes the process and reads the reply. If it ends without
+	// doing so, releaseExecution comes back here.
+	if s.closed || s.live[id] != nil || !s.providerProcesses.claim(p) {
+		return
+	}
+	content, err := c.FormatChatSystemMessage(notice)
+	input := c.ChatSendInput{ThreadID: id, CommandID: uuid.NewString(), MessageID: uuid.NewString(), Content: content, CreatedAt: chatNow(), Source: "agent-notification"}
+	turn := uuid.NewString()
+	if err == nil {
+		err = s.storage.mutateChat(id, func(thread *c.ChatThread, write *chatWrite) error {
+			if thread.ArchivedAt != nil || thread.ProviderInstanceID == nil {
+				return errors.New("the Chat is unavailable")
+			}
+			if agent, waiting := thread.AgentTurnState(); waiting && agent.Phase == c.ChatAgentTurnWaiting {
+				// The reply belongs to the Turn kept open for the Chat's Agents.
+				turn = agent.LogicalTurnID
+				setChatAgentTurn(thread, turn, c.ChatAgentTurnContinuing)
+			} else if thread.Status == "running" {
+				return errors.New("the Chat has another turn")
+			} else {
+				thread.LatestTurn = &c.ChatLatestTurn{TurnID: turn, State: "running", RequestedAt: input.CreatedAt}
+			}
+			beginDirectTurnConfiguration(thread, true)
+			thread.Status, thread.ActiveTurnID = "running", &turn
+			write.Messages = append(write.Messages, c.ChatMessage{ID: input.MessageID, ThreadID: id, Ordinal: thread.NextOrdinal, LogicalTurnID: turn, Role: "user", Source: input.Source, Stream: "assistant", Content: content, InteractionMode: thread.InteractionMode, Status: "pending", CreatedAt: input.CreatedAt, UpdatedAt: input.CreatedAt})
+			thread.NextOrdinal++
+			thread.MessageCount++
+			return nil
+		})
+	}
+	var snapshot *c.ChatThreadSnapshot
+	if err == nil {
+		snapshot, err = s.publish(id)
+	}
+	if err != nil {
+		log.Printf("The reply a Provider began on its own has no turn in Chat %s: %v", id, err)
+		direct.close()
+		return
+	}
+	thread := directAdoptedThread(snapshot.Thread)
+	ctx, cancel := context.WithCancel(context.Background())
+	e := &chatExecution{directProcess: direct, input: input, managedChild: thread.CreatedBy == "agent", cancel: cancel, done: make(chan struct{}), logicalTurn: turn, worktreeID: thread.WorktreeID, providerInstanceID: *thread.ProviderInstanceID, timing: newChatTurnTiming(id)}
+	_ = json.Unmarshal(thread.ProviderAccountID, &e.providerAccountID)
+	s.launchChatExecutionLocked(ctx, e, thread)
 }

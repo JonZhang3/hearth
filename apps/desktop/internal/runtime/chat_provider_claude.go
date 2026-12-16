@@ -167,8 +167,9 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 		return p.emit("provider.retry", map[string]any{"itemId": "claude:retry", "item": item}, "")
 	}
 	emitNotice := func(a *c.ChatActivity) error { return p.emit("claude.notice", map[string]any{"notice": a}, "") }
-	// Claude can be replying to finished background work when the message
-	// arrives, and answers the message in a later run unless it read it here.
+	// Claude can be replying to finished background work, or running a task set
+	// for this time, when the message arrives. It answers the message in a later
+	// run unless it read it here.
 	held, read := process.takeHeld(), adopted
 	// Until Claude reads the message, output belongs to such a reply and does
 	// not confirm the message. Newer versions report when the message is queued
@@ -248,7 +249,8 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 				read = true
 			}
 		}
-		if kind == "result" && !read && event["parent_tool_use_id"] == nil && chatProviderObject(event, "origin")["kind"] == "task-notification" {
+		// Only a reply to background work names its origin.
+		if kind == "result" && !read && event["parent_tool_use_id"] == nil && (chatProviderObject(event, "origin")["kind"] == "task-notification" || waiting && process.reportsRuns) {
 			waiting = reportsQueue
 			continue
 		}
@@ -598,6 +600,9 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 				}
 			}
 			if event["is_error"] == true || chatProviderString(event, "subtype") != "success" {
+				// Claude rests after a failed reply too. Ending it would also
+				// end the work the Chat still has in it.
+				rested = steering == nil && process.working()
 				if reason := chatProviderString(event, "result"); reason != "" {
 					return fmt.Errorf("Claude Code: %s", reason)
 				}

@@ -74,7 +74,7 @@ func NewChatService(storage *SQLiteStorage, sessions *ChatViewStore, events *Run
 		panic("Chat requires persistence, Worktree ownership and events")
 	}
 	service := &ChatService{codexImageReads: make(chan struct{}, 2), providerProcesses: providerProcessPool{pressure: systemMemoryPressure}, storage: storage, sessions: sessions, events: events, registry: registry, resources: resources, live: map[string]*chatExecution{}, titles: map[string]*nativeChatTitleTask{}}
-	service.providerProcesses.woke = service.startClaudeWake
+	service.providerProcesses.woke = service.startProviderWake
 	resources.mu.Lock()
 	resources.releaseChats = func(ids []string) {
 		service.providerProcesses.discard(func(p *pooledProcess) bool { return slices.Contains(ids, p.worktreeID) })

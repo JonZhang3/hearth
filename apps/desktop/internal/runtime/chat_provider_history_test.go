@@ -1452,6 +1452,114 @@ for line in sys.stdin:
 	}
 }
 
+// A task the user has Claude run at a set time exists only inside Claude's
+// process. The process must outlive its usual keeping time until the task is
+// over, what the task reports must reach the Chat, and a message sent meanwhile
+// must get its own answer. Stopping the Chat ends a loop, or the process when
+// Claude cannot end it, but not a task set for a time.
+func TestClaudeScheduledTasksOutliveTheTurnThatSetThem(t *testing.T) {
+	t.Parallel()
+	const fixture = `import json, os, sys, threading, time
+root = os.path.dirname(os.path.realpath(__file__))
+scenario, session = SCENARIO, SESSION
+replied = threading.Event()
+def out(**event): print(json.dumps({'session_id': session, **event}), flush=True)
+def text(value, **owner): out(type='assistant', uuid=value, message={'id':value,'content':[{'type':'text','text':value}]}, **owner)
+def use(name, result):
+    out(type='assistant', uuid=name, message={'id':name,'content':[{'type':'tool_use','id':name,'name':name,'input':{}}]})
+    out(type='user', tool_use_result=result, message={'content':[{'type':'tool_result','tool_use_id':name,'content':'done'}]})
+def fire():
+    while not os.path.exists(os.path.join(root, 'fire')): time.sleep(.005)
+    out(type='command_lifecycle', command_uuid='task', state='started')
+    out(type='system', subtype='init')
+    text('checked')
+    if scenario == 'message during run': replied.wait()
+    if scenario == 'fails': out(type='result', subtype='error_during_execution', is_error=True, errors=['overloaded'])
+    else: out(type='result', subtype='success')
+sent = 0
+for line in sys.stdin:
+    event = json.loads(line)
+    if event['type'] == 'control_request':
+        interrupt, receipt = event['request']['subtype'] == 'interrupt', {}
+        if interrupt and 'old' not in scenario and event['request'].get('cancel_loop_wakeups'): receipt = {'cancelled_loop_wakeups':1}
+        out(type='control_response', response={'request_id':event['request_id'],'subtype':'success','response':receipt})
+        if interrupt: out(type='result', subtype='error_during_execution', is_error=True, errors=['aborted'])
+    elif event['type'] == 'user':
+        sent += 1
+        owner = {'user_message_uuids':[event['uuid']]}
+        if sent == 1:
+            out(type='system', subtype='init')
+            hour = time.time() * 1000 + 3600000
+            if 'loop' in scenario: use('ScheduleWakeup', {'scheduledFor':hour - 7200000 if 'ended' in scenario else hour})
+            if scenario == 'over': use('CronCreate', {'id':'task','recurring':False,'nextFireAt':hour - 7200000})
+            elif 'loop' not in scenario or 'task' in scenario: use('CronCreate', {'id':'task','recurring':True,'nextFireAt':hour})
+            if scenario == 'deleted': use('CronDelete', {'id':'task'})
+            text('set', **owner)
+            if 'stopped' not in scenario:
+                out(type='result', subtype='success', **owner)
+                threading.Thread(target=fire, daemon=True).start()
+            continue
+        out(type='command_lifecycle', command_uuid=event['uuid'], state='queued')
+        replied.set()
+        time.sleep(.1)
+        out(type='command_lifecycle', command_uuid=event['uuid'], state='started')
+        out(type='system', subtype='init')
+        text('four', **owner)
+        out(type='result', subtype='success', **owner)
+`
+	for scenario, stays := range map[string]bool{"fires": true, "fails": true, "message during run": true, "over": false, "deleted": false, "task and loop stopped": true, "task and ended old loop stopped": true, "loop stopped": false, "old loop stopped": false} {
+		t.Run(scenario, func(t *testing.T) {
+			t.Parallel()
+			session := uuid.NewString()
+			service, storage, root := fixtureChatService(t, "claude", session, strings.NewReplacer("SCENARIO", strconv.Quote(scenario), "SESSION", strconv.Quote(session)).Replace(fixture))
+			if scenario == "message during run" {
+				service.providerProcesses.woke = nil // The message wins the process.
+			}
+			sendFixtureMessage(t, service, "first")
+			if strings.HasSuffix(scenario, "stopped") {
+				awaitChat(t, storage, "its reply", func(snapshot *c.ChatThreadSnapshot) bool {
+					return slices.Equal(assistantReplies(snapshot), []string{"set"})
+				})
+				if err := service.Interrupt(t.Context(), "chat"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			settledReplies(t, service, storage, "set")
+			process := keptProcess(service)
+			outlives := func() bool {
+				if process == nil {
+					return false
+				}
+				service.providerProcesses.expire(process)
+				return process.process.alive() && keptProcess(service) != nil
+			}
+			if scenario == "old loop stopped" && process != nil {
+				t.Fatal("a stopped Chat kept a loop going")
+			}
+			if outlives() != stays {
+				t.Fatalf("the process outlives its keeping time: %v, want %v", !stays, stays)
+			}
+			if !stays || strings.HasSuffix(scenario, "stopped") {
+				return
+			}
+			if err := os.WriteFile(filepath.Join(root, "fire"), nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if scenario == "message during run" {
+				<-process.idled
+				sendFixtureMessage(t, service, "second")
+				settledReplies(t, service, storage, "set", "checked", "four")
+			} else {
+				settledReplies(t, service, storage, "set", "checked")
+			}
+			process = keptProcess(service)
+			if !outlives() {
+				t.Fatal("the task was lost after it ran once")
+			}
+		})
+	}
+}
+
 // Stopping Claude must leave nothing of the turn running when the next message
 // opens the same session: two processes would write it at once. Claude keeps its
 // process once at rest. One that ignores the request, or still runs a command in
