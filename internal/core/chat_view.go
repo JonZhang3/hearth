@@ -540,6 +540,18 @@ func RevealViewSidebarTab(s *c.ChatView, id string) (*c.ChatView, error) {
 	n.Sidebar.Visible = true
 	return finishView(n)
 }
+
+// ResizeViewSidebar keeps the width chosen for the right Sidebar's Tabs, or
+// for its tools and launcher.
+func ResizeViewSidebar(s *c.ChatView, content bool, width int) (*c.ChatView, error) {
+	n := cloneView(s)
+	if content {
+		n.Sidebar.ContentWidth = &width
+	} else {
+		n.Sidebar.Width = width
+	}
+	return finishView(n)
+}
 func OpenViewSidebarTool(s *c.ChatView, tool string) (*c.ChatView, error) {
 	if tool != "file-explorer" && tool != "source-control" {
 		return nil, fmt.Errorf("invalid sidebar tool")

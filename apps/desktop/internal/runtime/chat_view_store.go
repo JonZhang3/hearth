@@ -91,9 +91,9 @@ type ChatViewStore struct {
 	// in order; a Worktree already waiting is not queued twice.
 	notifications []string
 	notifying     bool
-	// sidebarWidth is the right Sidebar width last saved by any view; a new
-	// Chat's view starts with it.
-	sidebarWidth int
+	// sidebarWidth and sidebarContentWidth are the right Sidebar widths last
+	// chosen in any view; a new Chat's view starts with them.
+	sidebarWidth, sidebarContentWidth chosenWidth
 	// released holds Terminal Tabs whose view was deleted. Those no view
 	// holds once the change settles are ended through onTerminalsReleased.
 	released            []releasedTerminal
@@ -102,6 +102,19 @@ type ChatViewStore struct {
 	// their drafts. Views keep where a File Tab sits but not its state.
 	files      map[fileRef]*c.FileTab
 	dirtyFiles map[fileRef]bool
+}
+
+// chosenWidth is a width the person chose and when its view was saved. Views
+// load one Worktree at a time, so an older view may load after a newer choice.
+type chosenWidth struct {
+	width *int
+	at    string
+}
+
+func (w *chosenWidth) offer(width *int, at string) {
+	if width != nil && at >= w.at {
+		w.width, w.at = width, at
+	}
 }
 
 // worktreeFileWrite saves a shared File Tab, or deletes it when tab is nil.
@@ -245,10 +258,16 @@ func (s *ChatViewStore) cacheLocked(session *c.ChatView) {
 		s.worktreeViews[session.WorktreeID] = append(s.worktreeViews[session.WorktreeID], session.ViewID)
 	}
 	session = withoutFileDrafts(session)
-	s.views[session.ViewID] = session
-	if session.Sidebar.Width >= c.MinViewSidebarWidth {
-		s.sidebarWidth = session.Sidebar.Width
+	// Saving a view for another reason does not choose its widths again.
+	if previous := s.views[session.ViewID]; previous != nil {
+		if width := session.Sidebar.Width; width != previous.Sidebar.Width {
+			s.sidebarWidth.offer(&width, session.UpdatedAt)
+		}
+		if width, before := session.Sidebar.ContentWidth, previous.Sidebar.ContentWidth; width != nil && (before == nil || *width != *before) {
+			s.sidebarContentWidth.offer(width, session.UpdatedAt)
+		}
 	}
+	s.views[session.ViewID] = session
 }
 
 // markDirtyLocked queues a view's write, which supersedes a queued removal.
@@ -308,6 +327,8 @@ func (s *ChatViewStore) loadWorktreeLocked(id string) error {
 			return err
 		}
 		s.cacheLocked(session)
+		s.sidebarWidth.offer(&session.Sidebar.Width, value.UpdatedAt)
+		s.sidebarContentWidth.offer(session.Sidebar.ContentWidth, value.UpdatedAt)
 		if !sameSessionJSON(value, session) {
 			s.markDirtyLocked(session.ViewID)
 			s.scheduleLocked()
@@ -650,13 +671,18 @@ func (s *ChatViewStore) viewForThreadLocked(worktree, thread string) (*c.ChatVie
 	return nil, nil
 }
 
-// newViewLocked starts a Chat's view with the Sidebar width last chosen.
+// newViewLocked starts a Chat's view with the Sidebar widths last chosen.
 func (s *ChatViewStore) newViewLocked(worktree, viewID string) (*c.ChatView, error) {
-	width := s.sidebarWidth
-	if width == 0 {
-		width = core.DefaultViewSidebarWidth
+	width := core.DefaultViewSidebarWidth
+	if s.sidebarWidth.width != nil {
+		width = *s.sidebarWidth.width
 	}
-	return core.CreateChatView(worktree, viewID, width)
+	view, err := core.CreateChatView(worktree, viewID, width)
+	if err != nil {
+		return nil, err
+	}
+	view.Sidebar.ContentWidth = s.sidebarContentWidth.width
+	return view, nil
 }
 
 // ActivateView presents one of a Worktree's views, or its blank new-chat view

@@ -29,7 +29,7 @@ type WorkbenchOptions struct {
 	Layout          *app.ShellLayout
 	Translate       i18n.Translator
 	ToolsVisible    bool
-	ToolsWidth      float32
+	ToolsWidth      app.ToolsWidth
 	Mac, FullScreen bool
 	// Shortcut handling belongs to the application dispatcher so Settings and
 	// modal scopes can suppress worktree commands without losing shell state.

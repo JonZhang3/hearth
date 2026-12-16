@@ -106,7 +106,7 @@ func (service *ChatService) MoveEmptyTab(input c.ChatEmptyTabMoveInput) (*c.Chat
 			if moved, err = service.sessions.newViewLocked(input.TargetWorktreeID, view.ViewID); err != nil {
 				return nil, err
 			}
-			moved.Sidebar.Width, moved.Sidebar.Visible = view.Sidebar.Width, false
+			moved.Sidebar.Width, moved.Sidebar.ContentWidth, moved.Sidebar.Visible = view.Sidebar.Width, view.Sidebar.ContentWidth, false
 			moved.Sidebar.SourceControl.ViewMode = view.Sidebar.SourceControl.ViewMode
 			moved.Sidebar.SourceControl.HistoryViewMode = view.Sidebar.SourceControl.HistoryViewMode
 			moved.Sidebar.SourceControl.SectionHeights = view.Sidebar.SourceControl.SectionHeights

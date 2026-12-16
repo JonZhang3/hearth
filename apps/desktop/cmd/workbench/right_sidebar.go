@@ -16,15 +16,22 @@ import (
 // rightSidebarState is the desktop-owned presentation of the presented view's
 // right Sidebar. Visibility, width, and tools are per view in the session.
 type rightSidebarState struct {
+	// content marks that the Sidebar shows a Tab, which has its own width,
+	// rather than a tool or the launcher. regrouped marks the build that
+	// first shows the other kind.
+	content, regrouped bool
 	// resizing holds the pointer width until the drag ends and is persisted.
 	resizing bool
 	width    float32
 	// panelWidth keeps the expanded width while the Sidebar animates closed.
 	panelWidth float32
 	tools      *u.MorphingTabsView
-	// widthIntents is the width most recently requested per Worktree, shown
-	// until Runtime acknowledges it.
-	widthIntents map[string]*int
+	// cause and target are what the last build resolved the width from and to.
+	cause  sidebarWidthCause
+	target float32
+	// widthIntents are the widths most recently requested per Worktree,
+	// shown until Runtime acknowledges them.
+	widthIntents map[sidebarWidthKey]*int
 	focusedTool  focusedSidebarTool
 	// presented names the view the Sidebar showed in the last build, and
 	// switched marks the build that first shows another one. Only a
@@ -32,8 +39,8 @@ type rightSidebarState struct {
 	// Sidebar appears as that view left it.
 	presented string
 	switched  bool
-	// dragView is the view whose edge the current pointer drag started on.
-	dragView string
+	// drag is the edge the current pointer drag started on.
+	drag sidebarEdge
 	// toggleFocus asks the visibility toggle, activated from the keyboard,
 	// to take focus in its new place.
 	toggleFocus *sidebarToggleFocus
@@ -47,6 +54,27 @@ type rightSidebarState struct {
 	// fills and canExpand are the last build's expansion and whether the
 	// row is wider than the saved width.
 	filling, fills, canExpand bool
+}
+
+// sidebarWidthKey names one of the two widths a Worktree's presented view keeps.
+type sidebarWidthKey struct {
+	worktree string
+	content  bool
+}
+
+// sidebarEdge is the resizable edge of one view's tools or Tabs. The zero
+// value is no edge.
+type sidebarEdge struct {
+	view    string
+	content bool
+}
+
+// sidebarWidthCause is what the person decides about the shown width. A width
+// that changes without it follows the window.
+type sidebarWidthCause struct {
+	edge                       sidebarEdge
+	open, expanded, navigation bool
+	width                      float32
 }
 
 // sidebarToggleFocus expires so that a change the Worktree refused or
@@ -78,11 +106,19 @@ func (d *desktop) toggleRightSidebarExpanded() {
 }
 
 // syncRightSidebarView runs before the shell resolves the Sidebar width, so
-// the first build of another view already lays out that view's width.
+// the first build of another view or kind of content already lays out its width.
 func (d *desktop) syncRightSidebarView() {
 	var key string
 	if d.data != nil && d.data.Session != nil {
 		key = d.data.Session.ViewIdentity()
+	}
+	session := d.presentedChatView()
+	content := session != nil && session.Sidebar.ActiveTabID != nil
+	d.rightSidebar.regrouped = content != d.rightSidebar.content
+	if d.rightSidebar.regrouped {
+		d.rightSidebar.content = content
+		// A drag on the previous content's edge does not resize this one.
+		d.rightSidebar.resizing = false
 	}
 	if key == d.rightSidebar.presented {
 		return
@@ -91,7 +127,7 @@ func (d *desktop) syncRightSidebarView() {
 	d.rightSidebar.toggleFocus = nil
 	// A view whose Sidebar was hidden in the background shows it again at
 	// its saved width.
-	if session := d.presentedChatView(); session == nil || !session.Sidebar.Visible {
+	if session == nil || !session.Sidebar.Visible {
 		delete(d.rightSidebar.expanded, key)
 	}
 	// A drag on the previous view's edge does not resize this one.
@@ -110,17 +146,35 @@ func (d *desktop) rightSidebarVisible() bool {
 	session := d.presentedChatView()
 	return session != nil && session.Sidebar.Visible
 }
-func (d *desktop) rightSidebarWidth() float32 {
+
+// rightSidebarWidth is the width asked for what the Sidebar shows: tools stay
+// narrow, and Tabs take half of the main area until one is resized.
+func (d *desktop) rightSidebarWidth() app.ToolsWidth {
+	content := d.rightSidebar.content
+	width := app.ToolsWidth{Min: c.MinViewSidebarWidth, Max: c.MaxViewSidebarWidth}
+	if content {
+		width = app.ToolsWidth{Min: c.MinViewSidebarContentWidth}
+	}
 	if d.rightSidebar.resizing {
-		return d.rightSidebar.width
+		// The pointer may overshoot the edge, even to zero, which asks for half.
+		width.Width = max(width.Min, d.rightSidebar.width)
+		return width
 	}
-	if d.data.Session == nil {
-		return 320
+	if d.data == nil || d.data.Session == nil {
+		return width
 	}
-	if width := d.rightSidebar.widthIntents[d.data.Session.WorktreeID]; width != nil {
-		return float32(*width)
+	if intent := d.rightSidebar.widthIntents[sidebarWidthKey{d.data.Session.WorktreeID, content}]; intent != nil {
+		width.Width = float32(*intent)
+	} else if sidebar := d.data.Session.Sidebar; !content {
+		width.Width = float32(sidebar.Width)
+	} else if sidebar.ContentWidth != nil {
+		width.Width = float32(*sidebar.ContentWidth)
 	}
-	return float32(d.data.Session.Sidebar.Width)
+	return width
+}
+
+func (d *desktop) rightSidebarEdge() sidebarEdge {
+	return sidebarEdge{d.rightSidebar.presented, d.rightSidebar.content}
 }
 
 // focusedSidebarTool remembers which Tab was active when the tool was
@@ -242,10 +296,15 @@ func (d *desktop) layoutRightSidebar(row n.Element, widths app.ShellWidths) righ
 		// A row no wider than the saved width leaves nothing to expand.
 		delete(d.rightSidebar.expanded, view)
 	}
+	// Half of the main area changes with the window, which a resize must not
+	// animate behind. Toggling the navigation animates both Sidebars together.
+	cause := sidebarWidthCause{edge: d.rightSidebarEdge(), open: f.open, expanded: f.expanded, navigation: d.layout.Open, width: d.rightSidebarWidth().Width}
+	follows := !f.expanded && cause == d.rightSidebar.cause && target != d.rightSidebar.target
+	d.rightSidebar.cause, d.rightSidebar.target = cause, target
 	switch {
 	case d.data == nil || d.data.Session == nil:
 		f.shown = row.Jump("tools-width", 0)
-	case switched || f.open && d.rightSidebar.resizing || f.expanded && d.rightSidebar.filling:
+	case switched || follows || f.open && d.rightSidebar.resizing || f.expanded && d.rightSidebar.filling:
 		// Once expanded, the Sidebar follows window resizes without delay;
 		// the channel keeps its width for restoring to animate from.
 		f.shown = row.Jump("tools-width", target)
@@ -386,7 +445,9 @@ func (d *desktop) rightSidebarTools(ctx *n.Context, v *explorerView) {
 		d.rightSidebarOpenMenu(ctx, d.presentedChatView()).Width(28)
 	}, EmptyContent: func(ctx *n.Context) {
 		d.sidebarLauncher(ctx, d.presentedChatView())
-	}, StyleRoot: func(e n.Element) { e.Radius(0) }})
+	}, StyleRoot: func(e n.Element) { e.Radius(0) },
+		// A Terminal fading out would resize with every step towards the tools' width.
+		SkipExit: d.rightSidebar.regrouped})
 }
 
 // rightSidebarOpenMenu opens another tool or resource in the shown Sidebar.
@@ -450,24 +511,26 @@ func (d *desktop) rightSidebarExpandToggle(ctx *n.Context, tip u.TooltipOptions)
 func (d *desktop) resizeRightSidebar(ctx *n.Context, widths app.ShellWidths, shown float32) {
 	// Keep the hit target inside the tools pane so the adjacent scrollbar can be dragged.
 	const handleWidth = 8
-	handle := n.Box(ctx).Key("worktree-tools-resize").Absolute().Right(shown-handleWidth).Top(0).Bottom(0).Width(handleWidth).ZIndex(50).Role(n.RoleSeparator).Label(d.tr.ViewResizeTools()).Orientation(n.Vertical).Range(240, float64(widths.MaxTools), float64(widths.Tools)).Focusable().Cursor(n.CursorResizeColumn)
-	// The handle keeps its key across views, so a drag begun on another view's
-	// edge still reports as dragging here; it resizes nothing until released.
+	handle := n.Box(ctx).Key("worktree-tools-resize").Absolute().Right(shown-handleWidth).Top(0).Bottom(0).Width(handleWidth).ZIndex(50).Role(n.RoleSeparator).Label(d.tr.ViewResizeTools()).Orientation(n.Vertical).Range(float64(widths.MinTools), float64(widths.MaxTools), float64(widths.Tools)).Focusable().Cursor(n.CursorResizeColumn)
+	// The handle keeps its key across views and their content, so a drag begun
+	// on another edge still reports as dragging here; it resizes nothing until
+	// released. A press that does not move keeps the width as it was chosen.
+	edge := d.rightSidebarEdge()
 	if dx, _, down := handle.Dragged(); down {
-		if d.rightSidebar.dragView == "" {
-			d.rightSidebar.dragView = d.rightSidebar.presented
+		if d.rightSidebar.drag == (sidebarEdge{}) {
+			d.rightSidebar.drag = edge
 		}
-		if d.rightSidebar.dragView == d.rightSidebar.presented {
+		if d.rightSidebar.drag == edge && (d.rightSidebar.resizing || dx != 0) {
 			if !d.rightSidebar.resizing {
-				d.rightSidebar.width = max(240, min(shown, widths.MaxTools))
+				d.rightSidebar.width = max(widths.MinTools, min(shown, widths.MaxTools))
 				d.rightSidebar.resizing = true
 			}
 			d.rightSidebar.width -= dx
 			ctx.Invalidate()
 		}
-	} else if d.rightSidebar.dragView = ""; d.rightSidebar.resizing {
+	} else if d.rightSidebar.drag = (sidebarEdge{}); d.rightSidebar.resizing {
 		d.rightSidebar.resizing = false
-		d.setRightSidebarWidth(int(max(240, min(d.rightSidebar.width, widths.MaxTools))))
+		d.setRightSidebarWidth(d.rightSidebar.width, widths)
 		ctx.Invalidate()
 	}
 	// Match the left sidebar's line, one point inside the tools pane edge.
@@ -481,33 +544,35 @@ func (d *desktop) resizeRightSidebar(ctx *n.Context, widths app.ShellWidths, sho
 			case n.KeyRight:
 				w -= 8
 			case n.KeyHome:
-				w = 240
+				w = widths.MinTools
 			case n.KeyEnd:
 				w = widths.MaxTools
 			}
-			d.setRightSidebarWidth(int(max(240, min(w, widths.MaxTools))))
+			d.setRightSidebarWidth(w, widths)
 		}
 	}
 }
-func (d *desktop) setRightSidebarWidth(width int) {
-	worktree := d.data.Session.WorktreeID
-	if d.worktreeBusy(worktree) {
+
+// setRightSidebarWidth saves the width chosen for the kind of content shown.
+// A window with no room to choose leaves the saved width alone.
+func (d *desktop) setRightSidebarWidth(chosen float32, widths app.ShellWidths) {
+	worktree, content := d.data.Session.WorktreeID, d.rightSidebar.content
+	if d.worktreeBusy(worktree) || widths.MinTools >= widths.MaxTools {
 		return
 	}
+	width := int(max(widths.MinTools, min(chosen, widths.MaxTools)))
 	if d.rightSidebar.widthIntents == nil {
-		d.rightSidebar.widthIntents = make(map[string]*int)
+		d.rightSidebar.widthIntents = make(map[sidebarWidthKey]*int)
 	}
-	intent := &width
-	d.rightSidebar.widthIntents[worktree] = intent
+	intent, key := &width, sidebarWidthKey{worktree, content}
+	d.rightSidebar.widthIntents[key] = intent
 	d.enqueueWorktreeOperation(worktree, func(ctx context.Context) (*c.ChatView, error) {
 		return d.persistWorktreeChange(ctx, worktree, func(current *c.ChatView) (*c.ChatView, error) {
-			next := *current
-			next.Sidebar.Width = width
-			return &next, nil
+			return core.ResizeViewSidebar(current, content, width)
 		})
 	}, func(err error) {
-		if d.rightSidebar.widthIntents[worktree] == intent {
-			delete(d.rightSidebar.widthIntents, worktree)
+		if d.rightSidebar.widthIntents[key] == intent {
+			delete(d.rightSidebar.widthIntents, key)
 		}
 		if err != nil {
 			d.reportWorktreeError(err, "worktree.errors.generic")

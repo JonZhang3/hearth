@@ -241,8 +241,12 @@ type ViewSourceControlState struct {
 // ViewSidebarState is one Chat view's right Sidebar: what it shows, how
 // wide it is, and how its tools are arranged, independently of other Chats.
 type ViewSidebarState struct {
-	Visible       bool                   `json:"visible"`
-	Width         int                    `json:"width"`
+	Visible bool `json:"visible"`
+	// Width is the width of the tools and the empty launcher.
+	Width int `json:"width"`
+	// ContentWidth is the width of the Tabs, or nil for half of the main
+	// area until the person resizes one.
+	ContentWidth  *int                   `json:"contentWidth"`
 	OpenTools     []string               `json:"openTools"`
 	ItemOrder     []string               `json:"itemOrder"`
 	ActiveTool    *string                `json:"activeTool"`

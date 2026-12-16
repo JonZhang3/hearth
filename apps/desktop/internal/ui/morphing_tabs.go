@@ -29,14 +29,17 @@ type MorphingTabsItem struct {
 // MorphingTabsOptions provides the original composition boundaries. Style hooks
 // replace caller class overrides without inserting product logic into the rail.
 type MorphingTabsOptions struct {
-	Items                                                                         []MorphingTabsItem
-	Value, DefaultValue                                                           *string
-	Callbacks                                                                     MorphingTabsCallbacks
-	AriaLabel                                                                     string
-	CloseLabel                                                                    func(string) string
-	EmptyContentIdentity                                                          string
-	SingleTitleID                                                                 string // Shows a passive title when this is the only active tab.
-	StartContent, TabEndContent, EmptyContent, PanelOverlay                       func(*native.Context)
+	Items                                                   []MorphingTabsItem
+	Value, DefaultValue                                     *string
+	Callbacks                                               MorphingTabsCallbacks
+	AriaLabel                                               string
+	CloseLabel                                              func(string) string
+	EmptyContentIdentity                                    string
+	SingleTitleID                                           string // Shows a passive title when this is the only active tab.
+	StartContent, TabEndContent, EmptyContent, PanelOverlay func(*native.Context)
+	// SkipExit drops the panel that stops being active in this build at once,
+	// so its content never lays out at a width meant for the next one.
+	SkipExit                                                                      bool
 	EndContent                                                                    func(*native.Context, float32)
 	RenderTab                                                                     func(MorphingTabsItem, func())
 	Insertion                                                                     *MorphingTabsInsertion
@@ -419,7 +422,7 @@ func (t *Theme) MorphingTabs(c *native.Context, v *MorphingTabsView, o MorphingT
 				// would trap retained editors behind the transient content surface.
 				o.PanelOverlay(c)
 			}
-			v.renderPanels(c, items, active, o.EmptyContent, o.EmptyContentIdentity)
+			v.renderPanels(c, items, active, o)
 		})
 	})
 	return root
@@ -535,7 +538,7 @@ func (v *MorphingTabsView) Unmount(onInsertionRect func(*MorphingTabsInsertionRe
 	v.insertion = nil
 }
 
-func (v *MorphingTabsView) renderPanels(c *native.Context, items map[string]MorphingTabsItem, active string, empty func(*native.Context), emptyIdentity string) {
+func (v *MorphingTabsView) renderPanels(c *native.Context, items map[string]MorphingTabsItem, active string, o MorphingTabsOptions) {
 	if v.panels == nil {
 		v.panels = make(map[string]*morphingPanel)
 	}
@@ -551,7 +554,7 @@ func (v *MorphingTabsView) renderPanels(c *native.Context, items map[string]Morp
 		}
 	}
 	_, previousExists := items[v.previousActive]
-	removed := v.previousActive != "" && !previousExists
+	removed := o.SkipExit || v.previousActive != "" && !previousExists
 	if !v.initialized || active != v.previousActive {
 		if v.underlay != nil && *v.underlay != active && *v.underlay != v.previousActive {
 			delete(v.panels, *v.underlay)
@@ -572,7 +575,7 @@ func (v *MorphingTabsView) renderPanels(c *native.Context, items map[string]Morp
 		}
 	}
 	if !exists {
-		item = MorphingTabsItem{Content: empty, ContentIdentity: emptyIdentity}
+		item = MorphingTabsItem{Content: o.EmptyContent, ContentIdentity: o.EmptyContentIdentity}
 	}
 	if item.Content == nil {
 		delete(v.panels, active)

@@ -130,13 +130,19 @@ func parseViewSidebar(data []byte) (ViewSidebarState, error) {
 	for _, key := range []string{"openTools", "itemOrder", "tabIds", "explorerExpanded"} {
 		o.defaultValue(key, `[]`)
 	}
-	for _, key := range []string{"activeTool", "activeTabId"} {
+	for _, key := range []string{"activeTool", "activeTabId", "contentWidth"} {
 		o.defaultValue(key, `null`)
 	}
 	s := ViewSidebarState{Visible: o.boolean("visible"), Width: int(o.number("width", MinViewSidebarWidth, 9007199254740991, true)), OpenTools: o.stringArray("openTools", 2, 1, -1, "file-explorer", "source-control"), ItemOrder: o.stringArray("itemOrder", -1, 1, -1), TabIDs: o.stringArray("tabIds", -1, 1, -1), ActiveTabID: o.nullableText("activeTabId", 1, -1), ExplorerExpanded: o.stringArray("explorerExpanded", MaxExplorerExpanded, 1, 4096)}
 	if !o.isNull("activeTool") {
 		tool := o.oneOf("activeTool", "file-explorer", "source-control")
 		s.ActiveTool = &tool
+	}
+	// Tools and Tabs once shared one width, which may be wider than tools use.
+	s.Width = min(s.Width, MaxViewSidebarWidth)
+	if !o.isNull("contentWidth") {
+		width := int(o.number("contentWidth", MinViewSidebarContentWidth, 9007199254740991, true))
+		s.ContentWidth = &width
 	}
 	o.defaultValue("sourceControl", `{"viewMode":"tree","historyViewMode":"tree","collapsedSections":["commits","branches","remotes"],"collapsedChangeAreas":[],"sectionHeights":{"commits":null,"branches":null,"remotes":null},"targetBranch":null,"historyFollowComparison":true,"historyRefFilter":{"mode":"auto"},"collapsedBranchPaths":[]}`)
 	var err error
@@ -152,8 +158,13 @@ func parseViewSidebar(data []byte) (ViewSidebarState, error) {
 // MaxExplorerExpanded bounds the directories one view remembers expanding.
 const MaxExplorerExpanded = 1000
 
-// MinViewSidebarWidth is the narrowest a right Sidebar is kept.
-const MinViewSidebarWidth = 240
+// MinViewSidebarWidth and MaxViewSidebarWidth bound a right Sidebar that shows
+// a tool. MinViewSidebarContentWidth is the narrowest one kept for a Tab.
+const (
+	MinViewSidebarWidth        = 240
+	MaxViewSidebarWidth        = 600
+	MinViewSidebarContentWidth = 420
+)
 
 func parseSourceControl(data []byte) (ViewSourceControlState, error) {
 	o := readSchemaObject(data)

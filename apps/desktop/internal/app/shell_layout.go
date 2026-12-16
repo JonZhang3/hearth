@@ -36,11 +36,17 @@ func (s *ShellLayout) CommitWidth(width, maximum float32) {
 }
 
 type ShellWidths struct {
-	Sidebar, Tools, MaxSidebar, MaxTools float32
+	Sidebar, Tools, MaxSidebar, MinTools, MaxTools float32
+}
+
+// ToolsWidth is the width asked of the right Sidebar. A zero Width takes half
+// of the main area, and a zero Max leaves only the main area's minimum.
+type ToolsWidth struct {
+	Width, Min, Max float32
 }
 
 // Resolve applies the minimum content width and both resize limits.
-func (s *ShellLayout) Resolve(container float32, toolsVisible bool, toolsWidth float32) ShellWidths {
+func (s *ShellLayout) Resolve(container float32, toolsVisible bool, tools ToolsWidth) ShellWidths {
 	padding := float32(8)
 	if !s.Open {
 		padding += 8
@@ -57,10 +63,16 @@ func (s *ShellLayout) Resolve(container float32, toolsVisible bool, toolsWidth f
 	}
 	if toolsVisible {
 		w.MaxTools = max(240, available-360-w.Sidebar)
-		if math.IsNaN(float64(toolsWidth)) || math.IsInf(float64(toolsWidth), 0) {
-			toolsWidth = 320
+		if tools.Max > 0 {
+			w.MaxTools = min(w.MaxTools, tools.Max)
 		}
-		w.Tools = min(max(240, toolsWidth), w.MaxTools)
+		// The main area's minimum comes before the one asked for.
+		w.MinTools = min(max(240, tools.Min), w.MaxTools)
+		width := tools.Width
+		if width == 0 {
+			width = float32(math.Round(float64(available-w.Sidebar) / 2))
+		}
+		w.Tools = min(max(w.MinTools, width), w.MaxTools)
 	}
 	if s.Open {
 		w.MaxSidebar = max(208, min(420, available-360-w.Tools))
