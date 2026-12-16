@@ -294,6 +294,22 @@ func TestSkillRemovalKeepsEverythingElse(t *testing.T) {
 	if err := os.Symlink(checkout, filepath.Join(home, ".claude", "skills", "my-skill")); err != nil {
 		t.Fatal(err)
 	}
+	// Other applications link to the same Skill, and keep things of their own.
+	windsurf, kiro := filepath.Join(home, ".codeium", "windsurf", "skills"), filepath.Join(home, ".kiro", "skills")
+	for link, target := range map[string]string{
+		filepath.Join(windsurf, "off-skill"):  dir,
+		filepath.Join(kiro, "off-skill"):      filepath.Join("..", "..", ".codeium", "windsurf", "skills", "off-skill"),
+		filepath.Join(kiro, "kept-skill"):     filepath.Join("..", "..", ".agents", "skills", "kept-skill"),
+		filepath.Join(windsurf, "my-skill"):   checkout,
+		filepath.Join(windsurf, "own", "ref"): dir,
+	} {
+		if err := os.MkdirAll(filepath.Dir(link), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(target, link); err != nil {
+			t.Fatal(err)
+		}
+	}
 	lock := filepath.Join(home, ".agents", ".skill-lock.json")
 	const others = `{
   "version": 3,
@@ -328,6 +344,9 @@ func TestSkillRemovalKeepsEverythingElse(t *testing.T) {
 	if _, err := rpc("prepareRemoval", map[string]any{"skillId": skill.ID, "removal": c.SkillRemoval{Directories: []string{"~/.claude/skills/off-skill"}}}); err == nil {
 		t.Fatal("a directory the user was not asked about was released for deletion")
 	}
+	if want := []string{"~/.claude/skills/off-skill-link", "~/.codeium/windsurf/skills/off-skill", "~/.kiro/skills/off-skill"}; !slices.Equal(skill.Removal.Links, want) {
+		t.Fatalf("asks about the links %q", skill.Removal.Links)
+	}
 	prepared, err := rpc("prepareRemoval", map[string]any{"skillId": skill.ID, "removal": skill.Removal})
 	if err != nil {
 		t.Fatal(err)
@@ -352,8 +371,15 @@ func TestSkillRemovalKeepsEverythingElse(t *testing.T) {
 	if listedSkill(t, value, err, "off-skill").ID != "" {
 		t.Fatal("the deleted Skill is still listed")
 	}
-	if _, err := os.Lstat(link); !os.IsNotExist(err) {
-		t.Fatalf("a link to the deleted Skill is left: %v", err)
+	for _, link := range []string{link, filepath.Join(windsurf, "off-skill"), filepath.Join(kiro, "off-skill")} {
+		if _, err := os.Lstat(link); !os.IsNotExist(err) {
+			t.Fatalf("a link to the deleted Skill is left: %v", err)
+		}
+	}
+	for _, link := range []string{filepath.Join(kiro, "kept-skill"), filepath.Join(windsurf, "my-skill"), filepath.Join(windsurf, "own", "ref")} {
+		if _, err := os.Readlink(link); err != nil {
+			t.Fatalf("another application's link was touched: %v", err)
+		}
 	}
 	for _, name := range []string{"kept-skill", "my-skill"} {
 		if _, err := os.Stat(filepath.Join(home, ".claude", "skills", name, "SKILL.md")); err != nil {
@@ -403,11 +429,11 @@ func TestSkillRemovalReportsNestedAndKeptSkills(t *testing.T) {
 	}
 	value, err := rpc("list", nil)
 	skill := listedSkill(t, value, err, "bundle")
-	want := &c.SkillRemoval{Directories: []string{"~/.agents/skills/bundle"}, Includes: []string{"qa"}, Keeps: []string{"~/src/bundle"}}
+	want := &c.SkillRemoval{Directories: []string{"~/.agents/skills/bundle"}, Links: []string{"~/.claude/skills/bundle", "~/.claude/skills/qa", "~/.codex/skills/bundle"}, Includes: []string{"qa"}, Keeps: []string{"~/src/bundle"}}
 	if !reflect.DeepEqual(skill.Removal, want) {
 		t.Fatalf("the user is told %+v, want %+v", skill.Removal, want)
 	}
-	if _, err := rpc("prepareRemoval", map[string]any{"skillId": skill.ID, "removal": c.SkillRemoval{Directories: want.Directories}}); err == nil {
+	if _, err := rpc("prepareRemoval", map[string]any{"skillId": skill.ID, "removal": c.SkillRemoval{Directories: want.Directories, Links: want.Links}}); err == nil {
 		t.Fatal("a Skill inside the directory was released for deletion unseen")
 	}
 	prepared, err := rpc("prepareRemoval", map[string]any{"skillId": skill.ID, "removal": skill.Removal})
@@ -432,6 +458,346 @@ func TestSkillRemovalReportsNestedAndKeptSkills(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(claude, "bundle-dev", "SKILL.md")); err != nil {
 		t.Fatalf("the copy that stays was touched: %v", err)
+	}
+}
+
+// skillUpdateOrigin makes a repository for installed Skills, with helpers to
+// run Git in it and to write and read files.
+func skillUpdateOrigin(t *testing.T, service *ChatService, origin string) (git func(...string) string, write func(path, text string), read func(string) string) {
+	t.Helper()
+	git = func(args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", origin, "-c", "user.name=t", "-c", "user.email=t@localhost", "-c", "commit.gpgsign=false"}, args...)...)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %q: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	write = func(path, text string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(text), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	read = func(path string) string {
+		t.Helper()
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(raw)
+	}
+	if err := os.MkdirAll(origin, 0700); err != nil {
+		t.Fatal(err)
+	}
+	git("init", "-q")
+	git("config", "uploadpack.allowFilter", "true")
+	git("config", "uploadpack.allowAnySHA1InWant", "true")
+	service.skills.updates.origin = "file://" + filepath.ToSlash(filepath.Dir(filepath.Dir(origin))) + "/"
+	return git, write, read
+}
+
+// The skills CLI copies what a link in the repository leads to and, from the
+// root of some repositories, SKILL.md alone. An update must install the same,
+// or it reports changes nobody made and brings files nobody installed. One
+// that fails must leave every copy and the record as they were.
+func TestSkillUpdateMatchesTheInstaller(t *testing.T) {
+	t.Parallel()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip(err)
+	}
+	service, storage, off, env := disabledSkillFixture(t)
+	rpc := skillCatalogRequests(t, service, storage)
+	home, dir := env["HOME"], filepath.Dir(off)
+	origin := filepath.Join(home, "origin", "a", "b.git")
+	git, write, read := skillUpdateOrigin(t, service, origin)
+	const first, second, kept = "---\nname: off-skill\n---\none\n", "---\nname: off-skill\n---\ntwo\n", "---\nname: kept-skill\n---\n"
+	write(filepath.Join(origin, "SKILL.md"), kept+"one\n")
+	write(filepath.Join(origin, "docs", "guide", "a.md"), "guide\n")
+	write(filepath.Join(origin, "docs", "b.md"), "shared\n")
+	write(filepath.Join(origin, "skills", "off", "SKILL.md"), first)
+	for link, target := range map[string]string{
+		"shared.md": "../../docs/b.md", "guide": "../../docs/guide", "loop": ".", "gone.md": "missing.md", "evil.md": filepath.Join(home, "secret"),
+	} {
+		if err := os.Symlink(filepath.FromSlash(target), filepath.Join(origin, "skills", "off", link)); err != nil {
+			t.Skip(err)
+		}
+	}
+	commit := func() {
+		t.Helper()
+		git("add", "-A")
+		git("commit", "-q", "-m", "x")
+	}
+	commit()
+	root, shared := filepath.Join(home, ".agents", "skills", "kept-skill"), filepath.Join(dir, "shared.md")
+	lock := filepath.Join(home, ".agents", ".skill-lock.json")
+	write(lock, `{"version":3,"skills":{
+		"off-skill":{"source":"a/b","sourceType":"github","skillPath":"skills/off/SKILL.md","skillFolderHash":"`+git("rev-parse", "HEAD:skills/off")+`"},
+		"kept-skill":{"source":"a/b","sourceType":"github","skillPath":"SKILL.md","skillFolderHash":"`+git("rev-parse", "HEAD^{tree}")+`"}}}`)
+	other := filepath.Join(home, ".codex", "skills", "off-skill")
+	for _, dir := range []string{dir, other} {
+		write(filepath.Join(dir, "SKILL.md"), first)
+		write(filepath.Join(dir, "shared.md"), "shared\n")
+		write(filepath.Join(dir, "guide", "a.md"), "guide\n")
+	}
+	write(filepath.Join(root, "SKILL.md"), kept+"one\n")
+	check := func(name string) c.DiscoveredSkill {
+		t.Helper()
+		value, err := rpc("checkUpdates", map[string]any{"forceReload": true})
+		skill := listedSkill(t, value, err, name)
+		if skill.Update == nil {
+			t.Fatalf("%s has no update status", name)
+		}
+		return skill
+	}
+
+	write(filepath.Join(origin, "skills", "off", "SKILL.md"), second)
+	write(filepath.Join(origin, "src", "main.go"), "package main\n")
+	commit()
+	if skill := check("kept-skill"); skill.Update.Status != "current" {
+		t.Fatalf("files that are not installed count as an update: %+v", skill.Update)
+	}
+	skill := check("off-skill")
+	if skill.Update.Status != "available" || len(skill.Update.Modified) != 0 || skill.Update.Unverified {
+		t.Fatalf("linked files count as local changes: %+v", skill.Update)
+	}
+	write(filepath.Join(dir, "node_modules", "x", "1.js"), "1\n")
+	write(filepath.Join(dir, "node_modules", "y", "2.js"), "2\n")
+	write(filepath.Join(dir, "guide", "a.md"), "mine\n")
+	if skill = check("off-skill"); !slices.Equal(skill.Update.Modified, []string{"~/.agents/skills/off-skill/node_modules"}) || !skill.Update.Unverified {
+		t.Fatalf("a file whose old version is unknown, and a directory of the user's: %+v", skill.Update)
+	}
+
+	if runtime.GOOS != "windows" && os.Geteuid() != 0 {
+		// The first copy can be replaced, and the second cannot.
+		if err := os.Chmod(filepath.Dir(other), 0500); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(filepath.Dir(other), 0700) })
+		before := read(lock)
+		if _, err := rpc("update", map[string]any{"skillId": skill.ID, "update": skill.Update}); err == nil {
+			t.Fatal("an update that could not finish succeeded")
+		}
+		if read(off) != first || read(filepath.Join(dir, "guide", "a.md")) != "mine\n" || read(filepath.Join(other, "SKILL.md")) != first || read(lock) != before {
+			t.Fatal("a failed update changed the Skill")
+		}
+		if err := os.Chmod(filepath.Dir(other), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	value, err := rpc("update", map[string]any{"skillId": skill.ID, "update": skill.Update})
+	if skill = listedSkill(t, value, err, "off-skill"); skill.Update.Status != "current" {
+		t.Fatalf("after the update: %+v", skill.Update)
+	}
+	for _, dir := range []string{dir, other} {
+		if read(filepath.Join(dir, "SKILL.md")) != second || read(filepath.Join(dir, "shared.md")) != "shared\n" || read(filepath.Join(dir, "guide", "a.md")) != "guide\n" {
+			t.Fatal("the new version is not complete")
+		}
+		if entries, err := os.ReadDir(dir); err != nil || len(entries) != 3 {
+			t.Fatalf("installed more than the installer does: %v %v", entries, err)
+		}
+	}
+	if info, err := os.Lstat(shared); err != nil || !info.Mode().IsRegular() {
+		t.Fatalf("a link was installed: %v", err)
+	}
+	for _, left := range []string{".agents", ".codex"} {
+		if left, _ := filepath.Glob(filepath.Join(home, left, ".hearth-skill-*")); len(left) != 0 {
+			t.Fatalf("left behind: %q", left)
+		}
+	}
+
+	write(filepath.Join(origin, "SKILL.md"), kept+"two\n")
+	commit()
+	skill = check("kept-skill")
+	if skill.Update.Status != "available" || len(skill.Update.Modified) != 0 {
+		t.Fatalf("a newer version at the root: %+v", skill.Update)
+	}
+	if _, err := rpc("update", map[string]any{"skillId": skill.ID, "update": skill.Update}); err != nil {
+		t.Fatal(err)
+	}
+	if entries, err := os.ReadDir(root); err != nil || len(entries) != 1 || read(filepath.Join(root, "SKILL.md")) != kept+"two\n" {
+		t.Fatalf("installed the repository into the Skill: %v %v", entries, err)
+	}
+
+	// The user deletes a Skill while the repositories are read.
+	environment, calls := service.skills.environment, 0
+	service.skills.environment = func() map[string]string {
+		if calls++; calls == 2 {
+			if err := os.RemoveAll(dir); err != nil {
+				t.Error(err)
+			}
+			if err := os.RemoveAll(other); err != nil {
+				t.Error(err)
+			}
+		}
+		return environment()
+	}
+	value, err = rpc("checkUpdates", map[string]any{"forceReload": true})
+	if skill := listedSkill(t, value, err, "off-skill"); calls < 2 || skill.ID != "" {
+		t.Fatalf("a deleted Skill came back: %+v", skill)
+	}
+}
+
+// An update replaces files the user may have changed. It must install exactly
+// the repository's version, never overwrite a change the user was not asked
+// about, and keep the Skill and everything else as it is when it fails.
+func TestSkillUpdateKeepsLocalChanges(t *testing.T) {
+	t.Parallel()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip(err)
+	}
+	service, storage, off, env := disabledSkillFixture(t)
+	rpc := skillCatalogRequests(t, service, storage)
+	home, dir := env["HOME"], filepath.Dir(off)
+	origin := filepath.Join(home, "origin", "a", "b.git")
+	git, write, read := skillUpdateOrigin(t, service, origin)
+	const first, second = "---\nname: off-skill\n---\none\n", "---\nname: off-skill\n---\ntwo\n"
+	write(filepath.Join(origin, "skills", "off", "SKILL.md"), first)
+	write(filepath.Join(origin, "skills", "off", "old.md"), "old\n")
+	commit := func() {
+		t.Helper()
+		git("add", "-A")
+		git("commit", "-q", "-m", "x")
+	}
+	commit()
+	installed := git("rev-parse", "HEAD:skills/off")
+	lock := filepath.Join(home, ".agents", ".skill-lock.json")
+	write(lock, `{"version":3,"skills":{"off-skill":{"source":"a/b","sourceType":"github","skillPath":"skills/off/SKILL.md","skillFolderHash":"`+installed+`","extra":1},"gone":{"source":"a/b","sourceType":"github"}}}`)
+	write(off, first)
+	write(filepath.Join(dir, "old.md"), "old\n")
+	check := func() c.DiscoveredSkill {
+		t.Helper()
+		value, err := rpc("checkUpdates", map[string]any{"forceReload": true})
+		skill := listedSkill(t, value, err, "off-skill")
+		if skill.Update == nil {
+			t.Fatal("the installed Skill has no update status")
+		}
+		return skill
+	}
+	if skill := check(); skill.Update.Status != "current" {
+		t.Fatalf("the installed version is the latest: %+v", skill.Update)
+	}
+
+	write(filepath.Join(origin, "skills", "off", "SKILL.md"), second)
+	write(filepath.Join(origin, "skills", "off", "scripts", "run.sh"), "run\n")
+	if err := os.Chmod(filepath.Join(origin, "skills", "off", "scripts", "run.sh"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(origin, "skills", "off", "old.md")); err != nil {
+		t.Fatal(err)
+	}
+	commit()
+	skill := check()
+	if skill.Update.Status != "available" || len(skill.Update.Modified) != 0 || skill.Update.Unverified {
+		t.Fatalf("a newer version without local changes: %+v", skill.Update)
+	}
+	// Another installer brought the same version without Hearth's record. Those
+	// files are not the user's changes.
+	write(off, second)
+	write(filepath.Join(dir, "scripts", "run.sh"), "run\n")
+	if err := os.Remove(filepath.Join(dir, "old.md")); err != nil {
+		t.Fatal(err)
+	}
+	if skill := check(); skill.Update.Status != "current" {
+		t.Fatalf("the files are the latest version: %+v", skill.Update)
+	}
+	write(off, first)
+	if err := os.RemoveAll(filepath.Join(dir, "scripts")); err != nil {
+		t.Fatal(err)
+	}
+	if skill = check(); skill.Update.Status != "available" {
+		t.Fatalf("the files are an older version: %+v", skill.Update)
+	}
+	// The user edits the Skill after the check that found no changes.
+	write(filepath.Join(dir, "old.md"), "mine\n")
+	write(filepath.Join(dir, "notes.md"), "mine\n")
+	if _, err := rpc("update", map[string]any{"skillId": skill.ID, "update": skill.Update}); err == nil {
+		t.Fatal("overwrote a change the user was not asked about")
+	}
+	if read(off) != first || read(filepath.Join(dir, "notes.md")) != "mine\n" {
+		t.Fatal("a refused update changed the Skill")
+	}
+	value, err := rpc("list", nil)
+	skill = listedSkill(t, value, err, "off-skill")
+	if !slices.Equal(skill.Update.Modified, []string{"~/.agents/skills/off-skill/notes.md", "~/.agents/skills/off-skill/old.md"}) {
+		t.Fatalf("local changes: %+v", skill.Update)
+	}
+	// A link in the repository could lead to any file on this computer.
+	evil := filepath.Join(origin, "skills", "off", "evil.md")
+	if err := os.Symlink(filepath.Join(home, "secret"), evil); err != nil {
+		t.Fatal(err)
+	}
+	commit()
+	// Codex is turned off, but the installer's record covers its copy as well.
+	other := filepath.Join(home, ".codex", "skills", "off-skill", "SKILL.md")
+	write(other, first)
+	value, err = rpc("update", map[string]any{"skillId": skill.ID, "update": skill.Update})
+	skill = listedSkill(t, value, err, "off-skill")
+	if skill.Update.Status != "current" || skill.Enabled {
+		t.Fatalf("after the update: enabled %v, %+v", skill.Enabled, skill.Update)
+	}
+	if read(off) != second || read(other) != second {
+		t.Fatal("the new version was not installed")
+	}
+	if info, err := os.Stat(filepath.Join(dir, "scripts", "run.sh")); err != nil || runtime.GOOS != "windows" && info.Mode()&0100 == 0 {
+		t.Fatalf("a script cannot run: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "old.md")); !os.IsNotExist(err) {
+		t.Fatal("a file the new version dropped is left")
+	}
+	if _, err := os.Lstat(filepath.Join(dir, "evil.md")); !os.IsNotExist(err) {
+		t.Fatalf("installed a link out of the Skill: %v", err)
+	}
+	var record struct {
+		Skills map[string]struct {
+			SkillFolderHash string
+			Extra           int
+		}
+	}
+	if err := json.Unmarshal([]byte(read(lock)), &record); err != nil {
+		t.Fatal(err)
+	}
+	if got := record.Skills["off-skill"]; got.SkillFolderHash != git("rev-parse", "HEAD:skills/off") || got.Extra != 1 || len(record.Skills) != 2 {
+		t.Fatalf("install record: %s", read(lock))
+	}
+	if left, _ := filepath.Glob(filepath.Join(home, ".agents", ".hearth-skill-*")); len(left) != 0 {
+		t.Fatalf("left behind: %q", left)
+	}
+
+	// Without a recorded version nobody knows what the user changed.
+	write(lock, strings.Replace(read(lock), record.Skills["off-skill"].SkillFolderHash, "", 1))
+	if skill := check(); skill.Update.Status != "current" {
+		t.Fatalf("the files are the latest version: %+v", skill.Update)
+	}
+	if err := os.RemoveAll(filepath.Dir(other)); err != nil {
+		t.Fatal(err)
+	}
+	write(off, first)
+	if skill := check(); skill.Update.Status != "available" || !skill.Update.Unverified {
+		t.Fatalf("unknown local changes: %+v", skill.Update)
+	}
+	// A Skill moved within its repository has no update, but is not current.
+	write(lock, strings.Replace(read(lock), "skills/off/", "moved/", 1))
+	if skill := check(); skill.Update.Status != "error" || skill.Update.Reason != skillRemotePathMissing {
+		t.Fatalf("a moved Skill: %+v", skill.Update)
+	}
+	// The directory leads to a checkout the user works in.
+	write(lock, strings.Replace(read(lock), "moved/", "skills/off/", 1))
+	checkout := filepath.Join(home, "src", "off-skill")
+	write(filepath.Join(checkout, "SKILL.md"), first)
+	if err := os.RemoveAll(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(checkout, dir); err != nil {
+		t.Fatal(err)
+	}
+	skill = check()
+	if _, err := rpc("update", map[string]any{"skillId": skill.ID, "update": skill.Update}); err == nil || skill.Update.Status != "unsupported" || read(filepath.Join(checkout, "SKILL.md")) != first {
+		t.Fatalf("replaced the user's checkout: %v %+v", err, skill.Update)
 	}
 }
 

@@ -17,6 +17,7 @@ import (
 	"github.com/JonZhang3/hearth/apps/desktop/internal/icons"
 	u "github.com/JonZhang3/hearth/apps/desktop/internal/ui"
 	c "github.com/JonZhang3/hearth/internal/contracts"
+	"github.com/JonZhang3/hearth/internal/core"
 	"github.com/egoist/mygo"
 	intl "github.com/egoist/mygo/i18n"
 	n "github.com/egoist/mygo/ui"
@@ -38,6 +39,14 @@ type skillSettingsView struct {
 	removeChanged              bool // The dialog shows other items than before.
 	removeErr                  error
 	remove                     u.DialogState
+	checking, outdated         bool            // Looking for updates; show only Skills that have one.
+	checkedAt                  time.Time       // When the last look for updates ended.
+	updating                   map[string]bool // Being updated, by Skill ID.
+	confirming                 *c.DiscoveredSkill
+	confirmOpen                bool
+	confirmChanged             bool // The dialog shows other changes than before.
+	confirm                    u.DialogState
+	confirmList                n.ListState
 	more                       u.ContextMenuState
 	detailVersion              uint64
 	detail                     u.DialogState
@@ -103,6 +112,9 @@ func (d *desktop) settingsSkillsPage(ctx *n.Context, width float32) {
 	if (s.inventory == nil && s.err == nil || s.dirty) && !s.loading {
 		d.loadSettingsSkills(false)
 	}
+	if s.inventory != nil && !s.checking && ctx.Now().Sub(s.checkedAt) > skillUpdateInterval {
+		d.checkSkillUpdates(false)
+	}
 	if s.scope == "" {
 		s.scope = "all"
 	}
@@ -117,6 +129,15 @@ func (d *desktop) settingsSkillsPage(ctx *n.Context, width float32) {
 	if s.inventory != nil {
 		skills = slices.Clone(s.inventory.Skills)
 		unused = s.unused && s.inventory.UsageReady
+	}
+	outdated := 0
+	for _, skill := range skills {
+		if skillOutdated(skill) {
+			outdated++
+		}
+	}
+	if outdated == 0 {
+		s.outdated = false
 	}
 	for i := range skills {
 		if enabled, ok := s.pending[skills[i].ID]; ok {
@@ -136,7 +157,7 @@ func (d *desktop) settingsSkillsPage(ctx *n.Context, width float32) {
 		s.provider = "all"
 	}
 	for _, skill := range skills {
-		if unused && !skillUnused(skill, now) {
+		if unused && !skillUnused(skill, now) || s.outdated && !skillOutdated(skill) {
 			continue
 		}
 		match := s.provider == "all"
@@ -163,6 +184,15 @@ func (d *desktop) settingsSkillsPage(ctx *n.Context, width float32) {
 				g.Addon(u.InlineStart, func() { n.Icon(ctx, icons.Get("Search01Icon", false)).Size(16, 16).AccessHidden(true) }).PaddingStart(12)
 				g.Input(&s.query, u.FieldOptions{Label: label, Placeholder: label})
 			}).Grow(1).Width(256).MinWidth(min(width, 160))
+			label = tr.SettingsSkillsUpdatesCheck()
+			if t.Button(ctx, u.ButtonOptions{Label: label, Variant: u.ButtonOutline, Disabled: s.checking || s.inventory == nil, InlineStart: s.checking, Children: func() {
+				if s.checking {
+					t.Spinner(ctx, tr.SettingsSkillsUpdatesChecking()).Size(14, 14).AccessHidden(true)
+				}
+				n.Text(ctx, label).SingleLine()
+			}}).Busy(s.checking).Clicked() {
+				d.checkSkillUpdates(true)
+			}
 			if d.providerRefreshButton(ctx, tr.SettingsSkillsRefresh(), "icon", s.loading, s.loading) {
 				d.loadSettingsSkills(true)
 			}
@@ -219,6 +249,13 @@ func (d *desktop) settingsSkillsPage(ctx *n.Context, width float32) {
 			}
 			trailing := n.Row(ctx).Gap(8).Wrap().AlignItems(n.Center)
 			trailing.Children(func() {
+				if outdated > 0 {
+					label := tr.SettingsSkillsUpdatesStatusAvailable()
+					t.Toggle(ctx.Key("outdated"), &s.outdated, u.ToggleOptions{Label: label, Children: func() {
+						n.Text(ctx, label).FontWeight(400).SingleLine()
+						n.Text(ctx, strconv.Itoa(outdated)).FontWeight(400).FontFeatures("tnum").TextColor(t.Tokens.Color("muted-foreground"))
+					}})
+				}
 				label := tr.SettingsSkillsFiltersUnused()
 				// Until every session is read, a Skill in use could look unused.
 				t.Toggle(ctx, &s.unused, u.ToggleOptions{Label: label, Disabled: s.inventory == nil || !s.inventory.UsageReady, Children: func() {
@@ -303,6 +340,7 @@ func (d *desktop) settingsSkillsPage(ctx *n.Context, width float32) {
 	}
 	d.skillDialogs(ctx, skills)
 	d.skillRemoveDialog(ctx)
+	d.skillUpdateDialog(ctx)
 }
 
 // skillSourceGroup identifies the source a Skill shares with others of its
@@ -407,6 +445,9 @@ func (d *desktop) skillRow(ctx *n.Context, skill c.DiscoveredSkill, group, switc
 			open.Focus()
 			d.openSkillDetail(skill)
 		}
+		if skillOutdated(skill) {
+			d.skillUpdateButton(ctx, skill).MarginEnd(12)
+		}
 		if skill.Manageable {
 			enabled := skill.Enabled
 			_, busy := s.pending[skill.ID]
@@ -489,7 +530,11 @@ func (d *desktop) skillDialogs(ctx *n.Context, skills []c.DiscoveredSkill) {
 						n.Icon(ctx, icons.Get("BookOpen02Icon", false)).Size(20, 20)
 					})
 					n.Column(ctx).Grow(1).MinWidth(0).Gap(8).Children(func() {
-						n.Row(ctx).FillWidth().PaddingEnd(96).Gap(8).AlignItems(n.Baseline).Children(func() {
+						actions := float32(96)
+						if skillOutdated(skill) {
+							actions += 72
+						}
+						n.Row(ctx).FillWidth().PaddingEnd(actions).Gap(8).AlignItems(n.Baseline).Children(func() {
 							t.DialogTitle(ctx, skill.Name).FontSize(t.UIFontSize).FixedLineHeight(t.UIFontSize + 6).Shrink(1).SingleLine()
 							n.Text(ctx, "Skill").TextColor(t.Tokens.Color("muted-foreground"))
 						})
@@ -498,12 +543,18 @@ func (d *desktop) skillDialogs(ctx *n.Context, skills []c.DiscoveredSkill) {
 							desc = tr.SettingsSkillsNoDescription()
 						}
 						t.DialogDescription(ctx, desc)
+						if core.UTF16Length(skill.Description) > claudeSkillDescription && slices.ContainsFunc(skill.Providers, func(p c.SkillProvider) bool { return p.Kind == "claude" }) {
+							n.Text(ctx, tr.SettingsSkillsDescriptionLimit(intl.FormatNumber(tr.Locale, claudeSkillDescription, intl.NumberOptions{}))).FillWidth().FontFeatures("tnum").TextColor(t.Tokens.Color("warning-foreground"))
+						}
 						d.skillProviderBadges(ctx, skill)
 					})
 				})
 				d.skillMetadata(ctx, skill)
 			})
 			n.Row(ctx).Absolute().Top(8).Right(48).Height(32).AlignItems(n.Center).Gap(4).Children(func() {
+				if skillOutdated(skill) {
+					d.skillUpdateButton(ctx, skill).MarginEnd(8)
+				}
 				if skill.Manageable {
 					enabled := skill.Enabled
 					_, busy := s.pending[skill.ID]
@@ -663,11 +714,19 @@ func (d *desktop) skillMetadata(ctx *n.Context, skill c.DiscoveredSkill) {
 			} else if skill.Manageable && s.inventory != nil && s.inventory.UsageReady {
 				dates = append(dates, struct{ label, value string }{tr.SettingsSkillsLastUsed(), tr.SettingsSkillsNeverUsed()})
 			}
+			status := ""
+			if update := skill.Update; update != nil {
+				status = d.skillUpdateStatus(*update)
+				addDate(tr.SettingsSkillsUpdatesLabelsCheckedAt(), update.CheckedAt)
+			}
 			measure := func(text string) float32 {
 				width, _ := ctx.MeasureText(0, n.Span{Text: text, Font: t.UIFont, Size: t.UIFontSize, Weight: 400})
 				return width
 			}
 			labelWidth := measure(sourceLabel)
+			if status != "" {
+				labelWidth = max(labelWidth, measure(tr.SettingsSkillsUpdatesLabelsStatus()))
+			}
 			for _, date := range dates {
 				labelWidth = max(labelWidth, measure(date.label))
 			}
@@ -681,10 +740,173 @@ func (d *desktop) skillMetadata(ctx *n.Context, skill c.DiscoveredSkill) {
 				row(sourceLabel, func() {
 					n.Column(ctx).FillWidth().PaddingEnd(40).Children(func() { renderSource(false) })
 				})
+				if status != "" {
+					row(tr.SettingsSkillsUpdatesLabelsStatus(), func() { n.Text(ctx, status).FillWidth() })
+				}
 				for _, date := range dates {
 					row(date.label, func() { n.Text(ctx, date.value).FillWidth().FontFeatures("tnum") })
 				}
 			})
+		})
+	})
+}
+
+// skillUpdateInterval is how often an open page looks for updates by itself.
+// The Runtime keeps recent results, so this rarely reaches a repository.
+const skillUpdateInterval = time.Hour
+
+// claudeSkillDescription is how much of a description Claude gives the model,
+// in UTF-16 units. The other Agents pass it on whole or not at all.
+const claudeSkillDescription = 1536
+
+func skillOutdated(skill c.DiscoveredSkill) bool {
+	return skill.Update != nil && skill.Update.Status == "available"
+}
+
+func (d *desktop) skillUpdateStatus(update c.SkillUpdate) string {
+	tr := d.tr
+	switch update.Status {
+	case "available":
+		return tr.SettingsSkillsUpdatesStatusAvailable()
+	case "current":
+		return tr.SettingsSkillsUpdatesStatusCurrent()
+	case "error", "unsupported":
+		return d.skillUpdateReason(update.Reason)
+	}
+	return tr.SettingsSkillsUpdatesStatusIdle()
+}
+
+func (d *desktop) skillUpdateReason(reason string) string {
+	tr := d.tr
+	switch reason {
+	case "unsupportedSource":
+		return tr.SettingsSkillsUpdatesReasonsUnsupportedSource()
+	case "missingVersion":
+		return tr.SettingsSkillsUpdatesReasonsMissingVersion()
+	case "independentCopy":
+		return tr.SettingsSkillsUpdatesReasonsIndependentCopy()
+	case "repositoryUnavailable":
+		return tr.SettingsSkillsUpdatesReasonsRepositoryUnavailable()
+	case "remotePathMissing":
+		return tr.SettingsSkillsUpdatesReasonsRemotePathMissing()
+	case "installationFailed":
+		return tr.SettingsSkillsUpdatesReasonsInstallationFailed()
+	}
+	return tr.SettingsSkillsUpdatesReasonsNetwork()
+}
+
+func (d *desktop) checkSkillUpdates(force bool) {
+	s := &d.settings.skills
+	if d.client == nil {
+		return
+	}
+	s.checking = true
+	go func() {
+		var inventory c.SkillInventory
+		err := d.client.Request(context.Background(), "provider.skills.checkUpdates", map[string]bool{"forceReload": force}, &inventory)
+		mygo.RunOnMain(func() {
+			s.checking, s.checkedAt = false, time.Now()
+			if err == nil {
+				s.inventory = &inventory
+			} else if force {
+				d.toasts.Show(u.ToastError, d.tr.UserError(err, "userErrors.settings"), u.ToastOptions{})
+			}
+			d.window.Invalidate()
+		})
+	}()
+}
+
+func (d *desktop) skillUpdateButton(ctx *n.Context, skill c.DiscoveredSkill) n.Element {
+	s, t, label := &d.settings.skills, d.theme, d.tr.SettingsSkillsUpdatesUpdate()
+	busy := s.updating[skill.ID]
+	button := t.Button(ctx.Key("update"), u.ButtonOptions{Label: label, Variant: u.ButtonOutline, Size: "sm", Disabled: busy, InlineStart: busy, Children: func() {
+		if busy {
+			t.Spinner(ctx, label).Size(12, 12).AccessHidden(true)
+		}
+		n.Text(ctx, label).SingleLine()
+	}}).Shrink(0).Busy(busy).Description(skill.Name)
+	if button.Clicked() {
+		if len(skill.Update.Modified) > 0 || skill.Update.Unverified {
+			s.confirming, s.confirmOpen, s.confirmChanged = &skill, true, false
+		} else {
+			d.updateSkill(skill)
+		}
+	}
+	return button
+}
+
+// updateSkill installs the new version over the local changes that skill
+// lists. If there are others by now, it asks about those instead.
+func (d *desktop) updateSkill(skill c.DiscoveredSkill) {
+	s := &d.settings.skills
+	if s.updating == nil {
+		s.updating = map[string]bool{}
+	}
+	s.updating[skill.ID] = true
+	d.runCloseWork(func() {
+		ctx := context.Background()
+		var inventory c.SkillInventory
+		err := d.client.Request(ctx, "provider.skills.update", map[string]any{"skillId": skill.ID, "update": skill.Update}, &inventory)
+		loaded := err == nil
+		var failure *c.RuntimeError
+		_ = errors.As(err, &failure)
+		if failure != nil && failure.Code == "SKILL_CHANGED" {
+			loaded = d.client.Request(ctx, "provider.skills.list", map[string]bool{"forceReload": false}, &inventory) == nil
+		}
+		mygo.RunOnMain(func() {
+			delete(s.updating, skill.ID)
+			if loaded {
+				s.inventory = &inventory
+			}
+			current := slices.IndexFunc(inventory.Skills, func(item c.DiscoveredSkill) bool { return item.ID == skill.ID && skillOutdated(item) })
+			switch {
+			case err == nil:
+				d.toasts.Show(u.ToastSuccess, d.tr.SettingsSkillsUpdatesUpdated(skill.Name), u.ToastOptions{})
+			case failure != nil && failure.Code == "SKILL_CHANGED" && current >= 0 && d.settings.open && !s.confirmOpen && !s.removeOpen:
+				s.confirming, s.confirmOpen, s.confirmChanged = &inventory.Skills[current], true, true
+			case failure != nil && failure.Code == "SKILL_CHANGED":
+				// Never replace a question the user may be about to answer.
+				d.toasts.Show(u.ToastError, d.tr.SettingsSkillsUpdatesFailed(skill.Name), u.ToastOptions{Description: d.tr.SettingsSkillsUpdatesConfirmChanged()})
+			case failure != nil && failure.Code == "SKILL_UPDATE_FAILED":
+				d.toasts.Show(u.ToastError, d.tr.SettingsSkillsUpdatesFailed(skill.Name), u.ToastOptions{Description: d.skillUpdateReason(failure.Message)})
+			default:
+				d.toasts.Show(u.ToastError, d.tr.SettingsSkillsUpdatesFailed(skill.Name), u.ToastOptions{Description: d.tr.UserError(err, "userErrors.settings")})
+			}
+			d.window.Invalidate()
+		})
+	})
+}
+
+func (d *desktop) skillUpdateDialog(ctx *n.Context) {
+	s, t, tr := &d.settings.skills, d.theme, d.tr
+	if s.confirming == nil || s.confirming.Update == nil {
+		return
+	}
+	skill := *s.confirming
+	title, description := tr.SettingsSkillsUpdatesConfirmTitle(skill.Name), tr.SettingsSkillsUpdatesConfirmModified()
+	if skill.Update.Unverified {
+		description = tr.SettingsSkillsUpdatesConfirmUnverified()
+	}
+	t.AlertDialogContent(ctx, &s.confirm, &s.confirmOpen, u.AlertDialogOptions{Title: title, Description: description}, func(n.Element) {
+		t.AlertDialogTitle(ctx, title)
+		t.AlertDialogDescription(ctx, description)
+		if len(skill.Update.Modified) > 0 {
+			modified := skill.Update.Modified
+			n.List(ctx.Key(skill.ID), &s.confirmList, len(modified)).FillWidth().MaxHeight(240).ItemKey(func(i int) any { return modified[i] }).Rows(func(row n.ListRow) {
+				n.Text(row.Context, modified[row.Index]).FillWidth().PaddingY(2)
+			})
+		}
+		if s.confirmChanged {
+			t.FieldError(ctx, tr.SettingsSkillsUpdatesConfirmChanged())
+		}
+		t.DialogFooter(ctx).Children(func() {
+			if t.Button(ctx, u.ButtonOptions{Label: tr.CommonCancel(), Variant: u.ButtonOutline}).Clicked() {
+				s.confirmOpen = false
+			}
+			if t.Button(ctx, u.ButtonOptions{Label: tr.SettingsSkillsUpdatesUpdate(), Variant: u.ButtonDestructive}).Clicked() {
+				s.confirmOpen = false
+				d.updateSkill(skill)
+			}
 		})
 	})
 }
@@ -730,6 +952,7 @@ func (d *desktop) skillRemoveDialog(ctx *n.Context) {
 	}{
 		{tr.SettingsSkillsRemoveDescription(), skill.Removal.Directories},
 		{tr.SettingsSkillsRemoveIncludes(), skill.Removal.Includes},
+		{tr.SettingsSkillsRemoveLinks(), skill.Removal.Links},
 		{tr.SettingsSkillsRemoveKeeps(), skill.Removal.Keeps},
 	}
 	var spoken []string
@@ -740,17 +963,22 @@ func (d *desktop) skillRemoveDialog(ctx *n.Context) {
 	}
 	t.AlertDialogContent(ctx, &s.remove, &s.removeOpen, u.AlertDialogOptions{Title: title, Description: strings.Join(spoken, " "), AllowDismiss: func(u.DialogDismissReason) bool { return !s.removeBusy }}, func(n.Element) {
 		t.AlertDialogTitle(ctx, title)
-		for _, part := range parts {
-			if len(part.items) == 0 {
-				continue
-			}
-			n.Column(ctx.Key(part.label)).FillWidth().Gap(4).Children(func() {
-				t.AlertDialogDescription(ctx, part.label)
-				for _, item := range part.items {
-					n.Text(ctx.Key(item), item).FillWidth()
+		// Many applications can link to one Skill.
+		n.Scroll(ctx).FillWidth().MaxHeight(320).Children(func() {
+			n.Column(ctx).FillWidth().Gap(16).Children(func() {
+				for _, part := range parts {
+					if len(part.items) == 0 {
+						continue
+					}
+					n.Column(ctx.Key(part.label)).FillWidth().Gap(4).Children(func() {
+						t.AlertDialogDescription(ctx, part.label)
+						for _, item := range part.items {
+							n.Text(ctx.Key(item), item).FillWidth()
+						}
+					})
 				}
 			})
-		}
+		})
 		if s.removeChanged {
 			t.FieldError(ctx, tr.SettingsSkillsRemoveChanged())
 		} else if s.removeErr != nil {

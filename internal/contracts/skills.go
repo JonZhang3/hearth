@@ -43,13 +43,27 @@ type DiscoveredSkill struct {
 	// installer recorded it.
 	AddedAt    string `json:"addedAt,omitempty"`
 	LastUsedAt string `json:"lastUsedAt,omitempty"`
+	// Update is nil for a Skill without an installer's record.
+	Update *SkillUpdate `json:"update,omitempty"`
 	// Removal is nil for a Skill that Hearth cannot delete.
 	Removal *SkillRemoval `json:"removal,omitempty"`
+}
+
+// SkillUpdate compares an installed Skill with its repository.
+type SkillUpdate struct {
+	Status    string `json:"status"` // idle, current, available, error, unsupported
+	Reason    string `json:"reason,omitempty"`
+	CheckedAt string `json:"checkedAt,omitempty"`
+	// Modified lists the local changes an update overwrites. Unverified
+	// reports that it is not known whether there are any.
+	Modified   []string `json:"modified,omitempty"`
+	Unverified bool     `json:"unverified,omitempty"`
 }
 
 // SkillRemoval is what deleting a Skill does.
 type SkillRemoval struct {
 	Directories []string `json:"directories"`        // Moved to the Trash.
+	Links       []string `json:"links,omitempty"`    // Deleted, as they lead there.
 	Includes    []string `json:"includes,omitempty"` // Other Skills inside them.
 	Keeps       []string `json:"keeps,omitempty"`    // Copies that stay installed.
 }

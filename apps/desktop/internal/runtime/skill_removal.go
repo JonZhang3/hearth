@@ -145,7 +145,7 @@ func removalPaths(roots []string, records map[string]skillRecord, name string) [
 }
 
 // skillRemoval describes what deleting a row does, for the user to confirm.
-func (s *SkillCatalog) skillRemoval(roots []string, records map[string]skillRecord, name string) *c.SkillRemoval {
+func (s *SkillCatalog) skillRemoval(roots []string, links []skillLink, records map[string]skillRecord, name string) *c.SkillRemoval {
 	paths := removalPaths(roots, records, name)
 	if len(paths) == 0 {
 		return nil
@@ -153,6 +153,9 @@ func (s *SkillCatalog) skillRemoval(roots []string, records map[string]skillReco
 	removal := &c.SkillRemoval{}
 	for _, path := range paths {
 		removal.Directories = append(removal.Directories, abbreviateHome(path, s.home))
+	}
+	for _, link := range skillLinksTo(links, paths) {
+		removal.Links = append(removal.Links, abbreviateHome(link, s.home))
 	}
 	for _, record := range records {
 		gone := record.path != "" && slices.ContainsFunc(paths, func(path string) bool { return containsPath(path, record.path) })
@@ -176,19 +179,20 @@ func (s *SkillCatalog) skillRemoval(roots []string, records map[string]skillReco
 // it asked the user about, so nothing that changed since is deleted unseen.
 func (s *SkillCatalog) prepareRemoval(found *skillDiscovery, records map[string]skillRecord, item skillRecord, confirmed c.SkillRemoval) (any, error) {
 	roots := s.personalSkillRoots(found.all, found.env)
-	removal := s.skillRemoval(roots, records, item.Name)
+	removal := s.skillRemoval(roots, s.skillLinks(roots), records, item.Name)
 	if removal == nil {
 		return nil, skillError("SKILL_NOT_REMOVABLE", "This Skill cannot be deleted.")
 	}
-	if !slices.Equal(removal.Directories, confirmed.Directories) || !slices.Equal(removal.Includes, confirmed.Includes) || !slices.Equal(removal.Keeps, confirmed.Keeps) {
+	if !slices.Equal(removal.Directories, confirmed.Directories) || !slices.Equal(removal.Links, confirmed.Links) ||
+		!slices.Equal(removal.Includes, confirmed.Includes) || !slices.Equal(removal.Keeps, confirmed.Keeps) {
 		return nil, skillError("SKILL_CHANGED", "This Skill changed. Review it and try again.")
 	}
 	return map[string][]string{"paths": removalPaths(roots, records, item.Name)}, nil
 }
 
 // finishRemoval clears what still refers to Skills the desktop moved to the
-// Trash: links from other Agents' directories, the installer's record, and
-// Hearth's own setting.
+// Trash: links from other directories, the installer's record, and Hearth's
+// own setting.
 func (s *SkillCatalog) finishRemoval(ctx context.Context, paths []string) (any, error) {
 	s.writes.Lock()
 	defer s.writes.Unlock()
@@ -210,7 +214,18 @@ func (s *SkillCatalog) finishRemoval(ctx context.Context, paths []string) (any, 
 			return nil, skillError("SKILL_NOT_REMOVED", "This Skill is still installed.")
 		}
 	}
-	gone, failures := removeSkillLinks(roots, paths)
+	gone := slices.Clone(paths)
+	var failures []error
+	for _, link := range skillLinksTo(s.skillLinks(roots), paths) {
+		if err := os.Remove(link); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			failures = append(failures, err)
+		}
+		// Another application can use the name for something else. The record
+		// is about the Agents' directories.
+		if slices.Contains(roots, filepath.Dir(link)) {
+			gone = append(gone, link)
+		}
+	}
 	failures = append(failures, s.forgetInstalledSkills(env, roots, gone), s.storage.providers.ForgetSkills(paths))
 	s.changed()
 	if err := errors.Join(failures...); err != nil {
@@ -220,35 +235,64 @@ func (s *SkillCatalog) finishRemoval(ctx context.Context, paths []string) (any, 
 	return inventory, err
 }
 
-// removeSkillLinks removes the links in roots that led to the deleted paths,
-// also through another link. It returns the paths and links that are gone.
-func removeSkillLinks(roots, paths []string) (gone []string, failures []error) {
-	gone = slices.Clone(paths)
+// skillLink is a link in a Skills directory and what it leads to.
+type skillLink struct{ path, target string }
+
+// skillLinks lists the links in the Agents' directories and in those of other
+// applications, which the skills CLI links to the same Skills.
+func (s *SkillCatalog) skillLinks(roots []string) []skillLink {
+	roots = slices.Clone(roots)
+	add := func(path string) {
+		if resolved, err := filepath.EvalSymlinks(path); err == nil && !slices.Contains(roots, resolved) {
+			roots = append(roots, resolved)
+		}
+	}
+	// Such as ~/.kiro/skills and ~/.codeium/windsurf/skills.
+	entries, _ := os.ReadDir(s.home)
+	for _, entry := range entries {
+		if !strings.HasPrefix(entry.Name(), ".") || entry.Name() == ".Trash" {
+			continue
+		}
+		dir := filepath.Join(s.home, entry.Name())
+		add(filepath.Join(dir, "skills"))
+		children, _ := os.ReadDir(dir)
+		for _, child := range children {
+			add(filepath.Join(dir, child.Name(), "skills"))
+		}
+	}
+	var links []skillLink
+	for _, root := range roots {
+		entries, _ := os.ReadDir(root)
+		for _, entry := range entries {
+			link := filepath.Join(root, entry.Name())
+			target, err := os.Readlink(link)
+			if err != nil {
+				continue
+			}
+			if !filepath.IsAbs(target) {
+				target = filepath.Join(root, target)
+			}
+			links = append(links, skillLink{link, resolveExisting(target)})
+		}
+	}
+	return links
+}
+
+// skillLinksTo returns the links that lead into paths, also through another
+// link, which no longer resolves once the Skill is gone.
+func skillLinksTo(links []skillLink, paths []string) []string {
+	gone := slices.Clone(paths)
 	for again := true; again; {
 		again = false
-		for _, root := range roots {
-			entries, _ := os.ReadDir(root)
-			for _, entry := range entries {
-				link := filepath.Join(root, entry.Name())
-				target, err := os.Readlink(link)
-				if err != nil || slices.Contains(gone, link) {
-					continue
-				}
-				if !filepath.IsAbs(target) {
-					target = filepath.Join(root, target)
-				}
-				target = resolveExisting(target)
-				if !slices.ContainsFunc(gone, func(path string) bool { return containsPath(path, target) }) {
-					continue
-				}
-				if err := os.Remove(link); err != nil {
-					failures = append(failures, err)
-				}
-				gone, again = append(gone, link), true
+		for _, link := range links {
+			if !slices.Contains(gone, link.path) && slices.ContainsFunc(gone, func(path string) bool { return containsPath(path, link.target) }) {
+				gone, again = append(gone, link.path), true
 			}
 		}
 	}
-	return gone, failures
+	found := gone[len(paths):]
+	slices.Sort(found)
+	return found
 }
 
 // resolveExisting resolves the links in the part of path that exists.
@@ -278,6 +322,20 @@ func (s *SkillCatalog) forgetInstalledSkills(env map[string]string, roots, paths
 			return err == nil
 		})
 	}
+	return s.editSkillLock(env, func(skills *orderedObject) (bool, error) {
+		count := len(skills.keys)
+		for _, key := range slices.Clone(skills.keys) {
+			if gone[skillLockDirectory(key)] {
+				skills.remove(key)
+			}
+		}
+		return len(skills.keys) != count, nil
+	})
+}
+
+// editSkillLock changes the skills CLI's record and leaves the rest of the
+// file as it is. It does nothing without a record Hearth can read.
+func (s *SkillCatalog) editSkillLock(env map[string]string, edit func(skills *orderedObject) (bool, error)) error {
 	file := skillLockFile(s.home, env)
 	raw, err := os.ReadFile(file)
 	if err != nil || readSkillSources(s.home, env) == nil {
@@ -291,14 +349,9 @@ func (s *SkillCatalog) forgetInstalledSkills(env map[string]string, roots, paths
 	if err != nil {
 		return nil
 	}
-	count := len(skills.keys)
-	for _, key := range slices.Clone(skills.keys) {
-		if gone[skillLockDirectory(key)] {
-			skills.remove(key)
-		}
-	}
-	if len(skills.keys) == count {
-		return nil
+	changed, err := edit(skills)
+	if err != nil || !changed {
+		return err
 	}
 	encoded, err := skills.MarshalJSON()
 	if err != nil {

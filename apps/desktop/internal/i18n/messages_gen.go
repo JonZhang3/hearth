@@ -5707,6 +5707,9 @@ func (t Translator) SettingsSkillsCreateTitle() string {
 func (t Translator) SettingsSkillsDescription() string {
 	return catalog.Format(t.Locale, "settings.skills.description", map[string]any{})
 }
+func (t Translator) SettingsSkillsDescriptionLimit(limit string) string {
+	return catalog.Format(t.Locale, "settings.skills.descriptionLimit", map[string]any{"limit": limit})
+}
 func (t Translator) SettingsSkillsDisabled() string {
 	return catalog.Format(t.Locale, "settings.skills.disabled", map[string]any{})
 }
@@ -5821,6 +5824,9 @@ func (t Translator) SettingsSkillsRemoveIncludes() string {
 func (t Translator) SettingsSkillsRemoveKeeps() string {
 	return catalog.Format(t.Locale, "settings.skills.removeKeeps", map[string]any{})
 }
+func (t Translator) SettingsSkillsRemoveLinks() string {
+	return catalog.Format(t.Locale, "settings.skills.removeLinks", map[string]any{})
+}
 func (t Translator) SettingsSkillsReveal() string {
 	return catalog.Format(t.Locale, "settings.skills.reveal", map[string]any{})
 }
@@ -5845,11 +5851,23 @@ func (t Translator) SettingsSkillsUpdatesChecking() string {
 func (t Translator) SettingsSkillsUpdatesCollapseDetails() string {
 	return catalog.Format(t.Locale, "settings.skills.updates.collapseDetails", map[string]any{})
 }
-func (t Translator) SettingsSkillsUpdatesDiagnostics() string {
-	return catalog.Format(t.Locale, "settings.skills.updates.diagnostics", map[string]any{})
+func (t Translator) SettingsSkillsUpdatesConfirmChanged() string {
+	return catalog.Format(t.Locale, "settings.skills.updates.confirmChanged", map[string]any{})
+}
+func (t Translator) SettingsSkillsUpdatesConfirmModified() string {
+	return catalog.Format(t.Locale, "settings.skills.updates.confirmModified", map[string]any{})
+}
+func (t Translator) SettingsSkillsUpdatesConfirmTitle(name string) string {
+	return catalog.Format(t.Locale, "settings.skills.updates.confirmTitle", map[string]any{"name": name})
+}
+func (t Translator) SettingsSkillsUpdatesConfirmUnverified() string {
+	return catalog.Format(t.Locale, "settings.skills.updates.confirmUnverified", map[string]any{})
 }
 func (t Translator) SettingsSkillsUpdatesExpandDetails() string {
 	return catalog.Format(t.Locale, "settings.skills.updates.expandDetails", map[string]any{})
+}
+func (t Translator) SettingsSkillsUpdatesFailed(name string) string {
+	return catalog.Format(t.Locale, "settings.skills.updates.failed", map[string]any{"name": name})
 }
 func (t Translator) SettingsSkillsUpdatesLabelsCheckedAt() string {
 	return catalog.Format(t.Locale, "settings.skills.updates.labels.checkedAt", map[string]any{})
@@ -5866,17 +5884,11 @@ func (t Translator) SettingsSkillsUpdatesLabelsStatus() string {
 func (t Translator) SettingsSkillsUpdatesLabelsUpdatedAt() string {
 	return catalog.Format(t.Locale, "settings.skills.updates.labels.updatedAt", map[string]any{})
 }
-func (t Translator) SettingsSkillsUpdatesReasonsIncompleteResponse() string {
-	return catalog.Format(t.Locale, "settings.skills.updates.reasons.incompleteResponse", map[string]any{})
-}
 func (t Translator) SettingsSkillsUpdatesReasonsIndependentCopy() string {
 	return catalog.Format(t.Locale, "settings.skills.updates.reasons.independentCopy", map[string]any{})
 }
 func (t Translator) SettingsSkillsUpdatesReasonsInstallationFailed() string {
 	return catalog.Format(t.Locale, "settings.skills.updates.reasons.installationFailed", map[string]any{})
-}
-func (t Translator) SettingsSkillsUpdatesReasonsInterrupted() string {
-	return catalog.Format(t.Locale, "settings.skills.updates.reasons.interrupted", map[string]any{})
 }
 func (t Translator) SettingsSkillsUpdatesReasonsMissingVersion() string {
 	return catalog.Format(t.Locale, "settings.skills.updates.reasons.missingVersion", map[string]any{})
@@ -5884,41 +5896,17 @@ func (t Translator) SettingsSkillsUpdatesReasonsMissingVersion() string {
 func (t Translator) SettingsSkillsUpdatesReasonsNetwork() string {
 	return catalog.Format(t.Locale, "settings.skills.updates.reasons.network", map[string]any{})
 }
-func (t Translator) SettingsSkillsUpdatesReasonsProviderManaged() string {
-	return catalog.Format(t.Locale, "settings.skills.updates.reasons.providerManaged", map[string]any{})
-}
-func (t Translator) SettingsSkillsUpdatesReasonsRateLimitedOrDenied() string {
-	return catalog.Format(t.Locale, "settings.skills.updates.reasons.rateLimitedOrDenied", map[string]any{})
-}
 func (t Translator) SettingsSkillsUpdatesReasonsRemotePathMissing() string {
 	return catalog.Format(t.Locale, "settings.skills.updates.reasons.remotePathMissing", map[string]any{})
 }
 func (t Translator) SettingsSkillsUpdatesReasonsRepositoryUnavailable() string {
 	return catalog.Format(t.Locale, "settings.skills.updates.reasons.repositoryUnavailable", map[string]any{})
 }
-func (t Translator) SettingsSkillsUpdatesReasonsSourceChanged() string {
-	return catalog.Format(t.Locale, "settings.skills.updates.reasons.sourceChanged", map[string]any{})
-}
-func (t Translator) SettingsSkillsUpdatesReasonsUnknownSource() string {
-	return catalog.Format(t.Locale, "settings.skills.updates.reasons.unknownSource", map[string]any{})
-}
-func (t Translator) SettingsSkillsUpdatesReasonsUnsupportedName() string {
-	return catalog.Format(t.Locale, "settings.skills.updates.reasons.unsupportedName", map[string]any{})
-}
 func (t Translator) SettingsSkillsUpdatesReasonsUnsupportedSource() string {
 	return catalog.Format(t.Locale, "settings.skills.updates.reasons.unsupportedSource", map[string]any{})
 }
-func (t Translator) SettingsSkillsUpdatesReinstallDescription() string {
-	return catalog.Format(t.Locale, "settings.skills.updates.reinstallDescription", map[string]any{})
-}
-func (t Translator) SettingsSkillsUpdatesRetry() string {
-	return catalog.Format(t.Locale, "settings.skills.updates.retry", map[string]any{})
-}
 func (t Translator) SettingsSkillsUpdatesStatusAvailable() string {
 	return catalog.Format(t.Locale, "settings.skills.updates.status.available", map[string]any{})
-}
-func (t Translator) SettingsSkillsUpdatesStatusChecking() string {
-	return catalog.Format(t.Locale, "settings.skills.updates.status.checking", map[string]any{})
 }
 func (t Translator) SettingsSkillsUpdatesStatusCurrent() string {
 	return catalog.Format(t.Locale, "settings.skills.updates.status.current", map[string]any{})
@@ -5932,17 +5920,14 @@ func (t Translator) SettingsSkillsUpdatesStatusIdle() string {
 func (t Translator) SettingsSkillsUpdatesStatusUnsupported() string {
 	return catalog.Format(t.Locale, "settings.skills.updates.status.unsupported", map[string]any{})
 }
-func (t Translator) SettingsSkillsUpdatesStatusUpdating() string {
-	return catalog.Format(t.Locale, "settings.skills.updates.status.updating", map[string]any{})
-}
 func (t Translator) SettingsSkillsUpdatesUnknownSource() string {
 	return catalog.Format(t.Locale, "settings.skills.updates.unknownSource", map[string]any{})
 }
 func (t Translator) SettingsSkillsUpdatesUpdate() string {
 	return catalog.Format(t.Locale, "settings.skills.updates.update", map[string]any{})
 }
-func (t Translator) SettingsSkillsUpdatesUpdated() string {
-	return catalog.Format(t.Locale, "settings.skills.updates.updated", map[string]any{})
+func (t Translator) SettingsSkillsUpdatesUpdated(name string) string {
+	return catalog.Format(t.Locale, "settings.skills.updates.updated", map[string]any{"name": name})
 }
 func (t Translator) SettingsThemeDark() string {
 	return catalog.Format(t.Locale, "settings.theme.dark", map[string]any{})

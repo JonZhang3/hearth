@@ -18,6 +18,9 @@ import (
 type skillRecord struct {
 	c.DiscoveredSkill
 	path string
+	// The installer's record of the Skill, if lockKey is set.
+	lockKey string
+	lock    skillLockEntry
 }
 
 type SkillCatalog struct {
@@ -33,7 +36,8 @@ type SkillCatalog struct {
 	legacyMu sync.Mutex
 	legacy   map[string][]string // Disabled Skills found by an earlier version's ID.
 
-	usage *skillUsage // Nil until TrackUsage.
+	usage   *skillUsage // Nil until TrackUsage.
+	updates skillUpdates
 }
 
 func NewSkillCatalog(storage *SQLiteStorage, home string, environment func() map[string]string, plugins *BundledPluginCatalog, policy *PluginPolicyState, changed func()) *SkillCatalog {
@@ -217,7 +221,11 @@ func (s *SkillCatalog) assemble(ctx context.Context, found *skillDiscovery) (c.S
 			return strings.Compare(strings.ToLower(a.DisplayName), strings.ToLower(b.DisplayName))
 		})
 		if item.Scope == "personal" {
-			item.Source, item.SourceName = skillProvenance(s.home, env, lock, item)
+			if source, key := skillProvenance(s.home, env, lock, item); key != "" {
+				item.Source, item.SourceName = source, source.Repository
+				item.lockKey, item.lock = key, lock[key]
+				item.Update = s.updates.status(key, item.lock)
+			}
 		}
 		item.AddedAt, item.LastUsedAt = skillAddedAt(item, installed[item.path]), skillLastUsed(used, item, installed[item.path].names)
 		records[id] = item
@@ -232,6 +240,9 @@ func (s *SkillCatalog) assemble(ctx context.Context, found *skillDiscovery) (c.S
 		// One row stands for every copy of a Skill, and so does its switch.
 		row := &inventory.Skills[shown]
 		row.Enabled = row.Enabled || item.Enabled && item.Manageable
+		if row.Update == nil {
+			row.Update = item.Update
+		}
 		row.AddedAt, row.LastUsedAt = max(row.AddedAt, item.AddedAt), max(row.LastUsedAt, item.LastUsedAt)
 		for _, p := range item.Providers {
 			i := slices.IndexFunc(row.Providers, func(other c.SkillProvider) bool { return other.InstanceID == p.InstanceID })
@@ -242,8 +253,9 @@ func (s *SkillCatalog) assemble(ctx context.Context, found *skillDiscovery) (c.S
 			}
 		}
 	}
+	links := s.skillLinks(roots)
 	for i := range inventory.Skills {
-		inventory.Skills[i].Removal = s.skillRemoval(roots, records, inventory.Skills[i].Name)
+		inventory.Skills[i].Removal = s.skillRemoval(roots, links, records, inventory.Skills[i].Name)
 	}
 	if len(configs) > 0 && s.plugins != nil {
 		for _, plugin := range s.plugins.List(ctx, s.policy) {
@@ -272,6 +284,7 @@ func (s *SkillCatalog) Handle(ctx context.Context, req c.Request) (any, error) {
 		SkillID     string
 		SkillIDs    []string
 		Removal     c.SkillRemoval
+		Update      c.SkillUpdate
 		Paths       []string
 		Enabled     *bool
 		ForceReload bool
@@ -289,11 +302,16 @@ func (s *SkillCatalog) Handle(ctx context.Context, req c.Request) (any, error) {
 			input.SkillIDs = append(input.SkillIDs, input.SkillID)
 		}
 		return s.setEnabled(ctx, input.SkillIDs, input.Enabled)
+	case "provider.skills.checkUpdates":
+		return s.checkUpdates(ctx, input.ForceReload)
 	case "provider.skills.finishRemoval":
 		return s.finishRemoval(ctx, input.Paths)
 	}
 	if input.SkillID == "" {
 		return nil, skillError("INVALID_REQUEST", "Missing Skill ID.")
+	}
+	if req.Method == "provider.skills.update" {
+		return s.updateSkill(ctx, input.SkillID, input.Update)
 	}
 	found, err := s.discover(ctx, false)
 	if err != nil {

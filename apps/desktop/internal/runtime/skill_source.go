@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -32,7 +33,10 @@ func readSkillRootFile(root *os.Root, name string) ([]byte, error) {
 	return raw, err
 }
 
-type skillLockEntry struct{ Source, SourceType, InstalledAt, UpdatedAt string }
+type skillLockEntry struct {
+	Source, SourceType, InstalledAt, UpdatedAt string
+	SkillPath, SkillFolderHash, Ref            string
+}
 
 var skillInstallName = regexp.MustCompile(`[^a-z0-9._]+`)
 
@@ -80,31 +84,24 @@ func readSkillSources(home string, env map[string]string) map[string]skillLockEn
 	return lock.Skills
 }
 
+// skillProvenance finds the installer's record of a Skill, and its key there.
 func skillProvenance(home string, env map[string]string, lock map[string]skillLockEntry, item skillRecord) (*c.SkillSource, string) {
 	if item.path == "" {
-		return nil, item.SourceName
+		return nil, ""
 	}
 	name := filepath.Base(filepath.Dir(item.path))
 	var entry skillLockEntry
-	count := 0
+	found, count := "", 0
 	for key, candidate := range lock {
 		if candidate.Source != "" && candidate.SourceType != "" && skillLockDirectory(key) == name {
-			entry = candidate
+			found, entry = key, candidate
 			count++
 		}
 	}
-	if count != 1 {
-		return nil, item.SourceName
-	}
-	found := false
-	for _, root := range sharedSkillRoots(home, env) {
-		if skillPath(filepath.Join(root, name, "SKILL.md")) == item.path {
-			found = true
-			break
-		}
-	}
-	if !found {
-		return nil, item.SourceName
+	if count != 1 || !slices.ContainsFunc(sharedSkillRoots(home, env), func(root string) bool {
+		return skillPath(filepath.Join(root, name, "SKILL.md")) == item.path
+	}) {
+		return nil, ""
 	}
 	source := &c.SkillSource{Repository: entry.SourceType}
 	if entry.SourceType == "github" && skillRepository.MatchString(entry.Source) && !strings.Contains(entry.Source, "..") {
@@ -117,7 +114,7 @@ func skillProvenance(home string, env map[string]string, lock map[string]skillLo
 	if timestamp, err := time.Parse(time.RFC3339, entry.UpdatedAt); err == nil {
 		source.UpdatedAt = timestamp.UTC().Format(time.RFC3339)
 	}
-	return source, source.Repository
+	return source, found
 }
 
 // sharedSkillRoots are the directories the skills CLI installs into for the
