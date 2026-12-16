@@ -1732,12 +1732,13 @@ for line in sys.stdin:
 
 // Stopping Claude must leave nothing of the turn running when the next message
 // opens the same session: two processes would write it at once. Claude keeps its
-// process once at rest. One that ignores the request, or still runs a command in
-// the background, is ended before the stop returns, also when the configured CLI
-// is a script that runs Claude as its child.
+// process once at rest, and with it the tasks set for a time, so a command in the
+// background is stopped by itself. A process that ignores a request is ended
+// before the stop returns, also when the configured CLI is a script that runs
+// Claude as its child.
 func TestClaudeStopNeverOverlapsTheNextMessage(t *testing.T) {
 	t.Parallel()
-	for _, scenario := range []string{"obeys", "ignores", "background", "ignores in wrapper"} {
+	for _, scenario := range []string{"obeys", "ignores", "background", "ignores in background", "ignores in wrapper"} {
 		t.Run(scenario, func(t *testing.T) {
 			t.Parallel()
 			session := uuid.NewString()
@@ -1760,7 +1761,11 @@ for line in sys.stdin:
     event = json.loads(line)
     if event['type'] == 'control_request':
         interrupt = event['request']['subtype'] == 'interrupt'
-        if interrupt and scenario.startswith('ignores'): continue
+        if interrupt and scenario in ('ignores', 'ignores in wrapper'): continue
+        if event['request']['subtype'] == 'stop_task':
+            if scenario == 'ignores in background': continue
+            assert event['request']['task_id'] == 'build'
+            out(type='system', subtype='background_tasks_changed', tasks=[])
         out(type='control_response', response={'request_id':event['request_id'],'subtype':'success','response':{'still_queued':[]} if interrupt else {}})
         if interrupt:
             reply('late')
@@ -1770,7 +1775,7 @@ for line in sys.stdin:
         if os.path.exists(os.path.join(root, 'resumed')):
             reply('four'); out(type='result', subtype='success')
         else:
-            if scenario == 'background': out(type='system', subtype='background_tasks_changed', tasks=[{'task_id':'build'}])
+            if scenario.endswith('background'): out(type='system', subtype='background_tasks_changed', tasks=[{'task_id':'build'}])
             reply('working')
 `)
 			sendFixtureMessage(t, service, "first")
@@ -1780,7 +1785,7 @@ for line in sys.stdin:
 			if err := service.Interrupt(t.Context(), "chat"); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := os.Stat(filepath.Join(root, "alive")); (err == nil) != (scenario == "obeys") {
+			if _, err := os.Stat(filepath.Join(root, "alive")); (err == nil) != (scenario == "obeys" || scenario == "background") {
 				t.Fatalf("the stop returned with its process running=%v", err == nil)
 			}
 			if stopped := settledReplies(t, service, storage, "working"); stopped.Thread.LatestTurn.State != "interrupted" {
@@ -1792,8 +1797,61 @@ for line in sys.stdin:
 			sendFixtureMessage(t, service, "second")
 			settledReplies(t, service, storage, "working", "four")
 			launches, _ := os.ReadFile(filepath.Join(root, "launches"))
-			if want := map[bool]string{true: "launch ", false: "launch launch "}[scenario == "obeys"]; string(launches) != want {
+			if want := map[bool]string{true: "launch ", false: "launch launch "}[scenario == "obeys" || scenario == "background"]; string(launches) != want {
 				t.Fatalf("Claude launched %q, want %q", launches, want)
+			}
+		})
+	}
+}
+
+// A message sent while Claude waits for a long command is often about that
+// command. Claude must read it then, not once the command ends, and the command
+// must go on. One of a sub-agent does not hold Claude up and stays as it is.
+func TestClaudeReadsMessageDuringLongCommand(t *testing.T) {
+	t.Parallel()
+	for _, reported := range []string{"before", "after"} {
+		t.Run("command reported "+reported+" the message", func(t *testing.T) {
+			t.Parallel()
+			session := uuid.NewString()
+			service, storage, root := fixtureChatService(t, "claude", session, `import json, os, sys
+root, reported, session = os.path.dirname(os.path.realpath(__file__)), `+strconv.Quote(reported)+", "+strconv.Quote(session)+`
+def out(**event): print(json.dumps({'session_id': session, **event}), flush=True)
+def started():
+    out(type='system', subtype='task_started', task_id='inner', tool_use_id='theirs', task_type='local_bash', is_backgrounded=False, owned_by_subagent=True)
+    out(type='system', subtype='task_started', task_id='job', tool_use_id='build', task_type='local_bash', is_backgrounded=False)
+message = None
+for line in sys.stdin:
+    event = json.loads(line)
+    if event['type'] == 'control_request':
+        request = event['request']
+        moved = request['subtype'] == 'background_tasks'
+        out(type='control_response', response={'request_id':event['request_id'],'subtype':'success','response':{'backgrounded':True} if moved else {}})
+        if not moved: continue
+        open(os.path.join(root, 'moved'), 'a').write(request['tool_use_id']+' ')
+        out(type='system', subtype='background_tasks_changed', tasks=[{'task_id':'job'}])
+        out(type='user', message={'content':[{'type':'tool_result','tool_use_id':'build','content':'moved'}]}, tool_use_result={'backgroundTaskId':'job'})
+        out(type='assistant', uuid='reply', user_message_uuids=[message], message={'id':'reply','content':[{'type':'text','text':'read it'}]})
+        out(type='result', subtype='success', user_message_uuids=[message])
+    elif event['type'] == 'user' and message is None:
+        message = event['uuid']
+        out(type='system', subtype='init')
+        out(type='assistant', uuid='call', message={'id':'call','content':[{'type':'tool_use','name':'Bash','id':'build','input':{'command':'make'}}]})
+        if reported == 'before': started()
+    elif event['type'] == 'user':
+        message = event['uuid']
+        if reported == 'after': started()
+`)
+			sendFixtureMessage(t, service, "first")
+			awaitChat(t, storage, "a running command", func(snapshot *c.ChatThreadSnapshot) bool {
+				return slices.ContainsFunc(snapshot.Activities, func(a c.ChatActivity) bool { return a.ToolCallID == "build" })
+			})
+			if _, err := service.StartTurn(c.ChatSendInput{ThreadID: "chat", CommandID: "direct", MessageID: "direct", Content: "stop waiting", Mode: c.ChatSendDirect, CreatedAt: chatNow()}); err != nil {
+				t.Fatal(err)
+			}
+			snapshot := settledReplies(t, service, storage, "read it")
+			command := snapshot.Activities[slices.IndexFunc(snapshot.Activities, func(a c.ChatActivity) bool { return a.ToolCallID == "build" })]
+			if moved, _ := os.ReadFile(filepath.Join(root, "moved")); string(moved) != "build " || command.Payload["backgroundStatus"] != "running" {
+				t.Fatalf("moved %q, the command shows %v", moved, command.Payload["backgroundStatus"])
 			}
 		})
 	}

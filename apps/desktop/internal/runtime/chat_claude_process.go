@@ -40,6 +40,7 @@ type claudeProcess struct {
 	scheduleCalls map[string]string    // Calls that change them, by tool call ID.
 	schedules     map[string]time.Time // When Claude will have run or dropped each.
 
+	tasks           []string // The background work Claude last reported, by ID.
 	backgroundTasks atomic.Int32
 	scheduledUntil  atomic.Int64 // The latest of schedules, in Unix milliseconds.
 }
@@ -278,6 +279,10 @@ var errClaudeSessionMissing = errors.New("Claude Code no longer has this convers
 // process ends.
 const claudeStopGrace = 2 * time.Second
 
+// claudeTranscriptDelay covers the 100 ms Claude takes to write what happened
+// to the transcript.
+const claudeTranscriptDelay = 250 * time.Millisecond
+
 // stopTurn interrupts the turn Claude is running and reports whether it came
 // to rest, with the session ready for the next turn.
 func (p *claudeProcess) stopTurn() bool {
@@ -287,7 +292,18 @@ func (p *claudeProcess) stopTurn() bool {
 	}
 	deadline := time.After(claudeStopGrace)
 	confirmed, ended := false, false
-	for !confirmed || !ended {
+	stopID := ""
+	for !confirmed || !ended || p.backgroundTasks.Load() > 0 {
+		if confirmed && ended && stopID == "" {
+			// Background work runs on past an interrupt, and a stopped Chat must
+			// not go on working.
+			stopID = uuid.NewString()
+			for _, task := range p.tasks {
+				if p.send(map[string]any{"type": "control_request", "request_id": stopID, "request": map[string]any{"subtype": "stop_task", "task_id": task}}) != nil {
+					return false
+				}
+			}
+		}
 		select {
 		case line, ok := <-p.lines:
 			if !ok {
@@ -302,6 +318,8 @@ func (p *claudeProcess) stopTurn() bool {
 			}
 			response := chatProviderObject(event, "response")
 			switch {
+			case stopID != "" && response["request_id"] == stopID && response["subtype"] != "success":
+				return false
 			case event["type"] == "result" && event["parent_tool_use_id"] == nil:
 				ended = true
 			case event["type"] == "control_response" && response["request_id"] == id:
@@ -320,10 +338,14 @@ func (p *claudeProcess) stopTurn() bool {
 			return false
 		}
 	}
-	// Background commands keep running past an interrupt, and older versions
-	// keep a loop going. They end only with the process, and a stopped Chat must
-	// not go on working. A task the user set for a time is not part of the turn.
-	return p.backgroundTasks.Load() == 0 && !time.Now().Before(p.schedules[claudeLoopWakeup])
+	if stopID != "" {
+		// Claude notes the stopped work without reporting it. A change after the
+		// process rests would read as another client's and retire the process.
+		time.Sleep(claudeTranscriptDelay)
+	}
+	// Older versions keep a loop going, which ends only with the process. A task
+	// the user set for a time is not part of the turn.
+	return !time.Now().Before(p.schedules[claudeLoopWakeup])
 }
 
 // hasCommand tells whether the catalog the process reported at launch has name.
@@ -432,6 +454,10 @@ func (p *claudeProcess) track(event map[string]any) {
 	switch event["subtype"] {
 	case "background_tasks_changed":
 		if tasks, ok := event["tasks"].([]any); ok {
+			p.tasks = p.tasks[:0]
+			for _, task := range tasks {
+				p.tasks = append(p.tasks, chatProviderString(accountObject(task), "task_id"))
+			}
 			p.backgroundTasks.Store(int32(len(tasks)))
 		}
 	case "task_notification":

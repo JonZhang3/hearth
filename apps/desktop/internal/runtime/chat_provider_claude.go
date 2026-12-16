@@ -11,6 +11,7 @@ import (
 
 	"github.com/JonZhang3/hearth/apps/desktop/internal/runtime/providers/codex"
 	c "github.com/JonZhang3/hearth/internal/contracts"
+	"github.com/google/uuid"
 )
 
 func (p *chatProviderTurn) runClaude(parent context.Context) error {
@@ -170,6 +171,25 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 		retrying = item != nil
 		return p.emit("provider.retry", map[string]any{"itemId": "claude:retry", "item": item}, "")
 	}
+	// Claude reads a message sent to a working turn once its command ends, which
+	// can take long. Commands it reports as still in the foreground can go on in
+	// the background instead. An older version does not report them.
+	foreground := map[string]bool{}
+	release := func() error {
+		if steering == nil || pickup {
+			return nil
+		}
+		for call := range foreground {
+			delete(foreground, call)
+			if projectedTools[call] {
+				continue
+			}
+			if err := send(map[string]any{"type": "control_request", "request_id": uuid.NewString(), "request": map[string]any{"subtype": "background_tasks", "tool_use_id": call}}); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
 	emitNotice := func(a *c.ChatActivity) error { return p.emit("claude.notice", map[string]any{"notice": a}, "") }
 	// Claude can be replying to finished background work, or running a task set
 	// for this time, when the message arrives. It answers the message in a later
@@ -226,6 +246,9 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 			}
 			steering, pickup = &item, false
 			if err := send(map[string]any{"type": "user", "uuid": item.input.MessageID, "session_id": p.boundSessionID, "parent_tool_use_id": nil, "priority": "next", "client_composed": true, "origin": map[string]any{"kind": "human"}, "message": map[string]any{"role": "user", "content": blocks}}); err != nil {
+				return err
+			}
+			if err := release(); err != nil {
 				return err
 			}
 			continue
@@ -350,6 +373,11 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 		case "commands_changed", "system":
 			if promptSent && p.boundSessionID != "" && event["session_id"] == p.boundSessionID && event["parent_tool_use_id"] == nil {
 				switch event["subtype"] {
+				case "task_started":
+					if event["task_type"] == "local_bash" && event["is_backgrounded"] == false && event["owned_by_subagent"] != true {
+						foreground[chatProviderString(event, "tool_use_id")] = true
+						err = release()
+					}
 				case "api_retry":
 					delay, _ := event["retry_delay_ms"].(float64)
 					detail := chatProviderString(event, "error")
