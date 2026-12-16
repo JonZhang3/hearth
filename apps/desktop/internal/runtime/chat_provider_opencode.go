@@ -248,7 +248,7 @@ func openCodeEvents(ctx context.Context, initial *http.Response, request openCod
 		defer func() { _ = stream.Body.Close() }()
 		var cursor openCodeEventCursor
 		var lastPayload [sha256.Size]byte
-		attempt := 0
+		attempt, reconnected := 0, false
 		for {
 			scan := bufio.NewScanner(stream.Body)
 			scan.Buffer(make([]byte, 4096), 16<<20)
@@ -266,9 +266,14 @@ func openCodeEvents(ctx context.Context, initial *http.Response, request openCod
 					if len(data) > 0 {
 						payload := strings.Join(data, "\n")
 						digest := sha256.Sum256([]byte(payload))
-						replay := attempt > 0 && first && eventID != "" && string(cursor) == eventID && digest == lastPayload
+						replay := reconnected && first && eventID != "" && string(cursor) == eventID && digest == lastPayload
 						if !replay && !yield(payload, nil) {
 							return
+						}
+						// Every stream opens with a greeting. Anything more
+						// shows that the service has recovered.
+						if !first {
+							attempt = 0
 						}
 						first = false
 						lastPayload = digest
@@ -304,7 +309,7 @@ func openCodeEvents(ctx context.Context, initial *http.Response, request openCod
 				yield("", errors.Join(errOpenCodeDisconnected, err))
 				return
 			}
-			stream = next
+			stream, reconnected = next, true
 			if onReconnect != nil {
 				if err := onReconnect(); err != nil {
 					yield("", err)

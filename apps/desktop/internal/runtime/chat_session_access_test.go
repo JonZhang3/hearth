@@ -370,6 +370,36 @@ func TestOpenCodeResubscriptionPreservesPromptAndDeltaOwnership(t *testing.T) {
 	}
 }
 
+// A long turn can outlast many short disconnects. Each one OpenCode recovers
+// from must leave the turn running; one it does not recover from must end it.
+func TestOpenCodeTurnOutlastsRecoveredDisconnects(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		stream := func(body string) *http.Response { return &http.Response{Body: io.NopCloser(strings.NewReader(body))} }
+		connects, down := 0, false
+		request := func(context.Context, string, string, any, any) (*http.Response, error) {
+			connects++
+			if down {
+				return stream("data: greeting\n\n"), nil
+			}
+			return stream(fmt.Sprintf("data: greeting\n\ndata: %d\n\n", connects)), nil
+		}
+		last, failure := "", error(nil)
+		for event, err := range openCodeEvents(t.Context(), stream("data: greeting\n\n"), request, nil) {
+			if failure = err; err != nil {
+				break
+			}
+			if event != "greeting" {
+				last = event
+			}
+			down = last == "8"
+		}
+		if last != "8" || !errors.Is(failure, errOpenCodeDisconnected) || connects != 11 {
+			t.Fatalf("followed until event %q after %d connects: %v", last, connects, failure)
+		}
+	})
+}
+
 // Shared MCP credentials identify the server, not a Chat. Neither an
 // overlapping foreign invocation nor a replay may execute an owner's action.
 func TestOpenCodeAgentCallRequiresOwnedRunningPart(t *testing.T) {
