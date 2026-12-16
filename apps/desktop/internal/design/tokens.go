@@ -170,6 +170,8 @@ type Shadow struct {
 }
 
 // Elevate applies all layers, instead of substituting the platform widget shadow.
+// "whisper" may draw a hairline that stands in for a border; a surface with its
+// own border takes "raised" instead, so that its edge is not drawn twice.
 func (t *Tokens) Elevate(e ui.Element, name string) {
 	e.NoShadow()
 	layers, ok := t.shadows[name]

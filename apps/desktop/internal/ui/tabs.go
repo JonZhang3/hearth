@@ -56,7 +56,7 @@ func (t *Theme) Tabs(c *n.Context, value *string, items []TabItem, o TabsOptions
 			selected := i == *index
 			trigger.Border(1, n.Transparent)
 			if selected {
-				t.styleTabFill(trigger, t.Tokens.Color("raised"), "whisper")
+				t.styleTabFill(trigger, t.Tokens.Color("raised"), "raised")
 			}
 			t.styleTabTrigger(trigger, selected, o.Disabled, trigger.Hovered())
 			t.focus(trigger, false)
@@ -78,7 +78,11 @@ func (t *Theme) styleTabTrack(e n.Element) n.Element {
 }
 
 func (t *Theme) styleTabFill(e n.Element, fill n.Color, elevation string) {
-	e.Radius(RadiusMD).Background(fill).Border(1, t.Tokens.Color("edge"))
+	edge := "edge"
+	if elevation == "floating" {
+		edge = "edge-strong"
+	}
+	e.Radius(RadiusMD).Background(fill).Border(1, t.Tokens.Color(edge))
 	t.Tokens.Elevate(e, elevation)
 }
 

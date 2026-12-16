@@ -548,7 +548,7 @@ func (d *desktop) chatComposerActionDrawer(ctx *n.Context, view *chatView, compo
 	// The Composer's own border box determines the drawer width, even as the lane resizes.
 	panel := n.Column(ctx.Key("action-drawer")).Absolute().Left(22).Right(22).BottomPercent(100).
 		Margin(0, 0, -overlap, 0).ZIndex(-2).MinWidth(0).Radius(u.RadiusXL, u.RadiusXL, 0, 0).BorderWidth(1, 1, 0, 1).
-		BorderColor(t.Tokens.Color("edge")).Clip().
+		BorderColor(t.Tokens.Color("edge-strong")).Clip().
 		Transition(n.ElementTransition{Height: true, Position: true, Duration: 200 * time.Millisecond, Ease: n.EaseOut}).
 		IgnoreInput(!open).AccessHidden(!open).Opacity(pose).Translate(0, 8*(1-pose))
 	t.Tokens.Elevate(panel, "floating")

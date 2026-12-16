@@ -541,7 +541,7 @@ func (d *desktop) chatTaskList(ctx *n.Context, view *chatView, activity c.ChatAc
 	key := ctx.Key(activity.ID)
 	list := n.Column(key).FillWidth().MinWidth(0).Clip().Radius(u.RadiusXL).Border(1, t.Tokens.Color("edge")).Role(n.RoleRegion).Label(tr.ChatResponseTasks())
 	if docked {
-		list.Background(t.Tokens.Color("popover")).Padding(0, 0, 16, 0)
+		list.Background(t.Tokens.Color("popover")).BorderColor(t.Tokens.Color("edge-strong")).Padding(0, 0, 16, 0)
 		t.Tokens.Elevate(list, "floating")
 	}
 	panel := n.Local(list, "tasks", func() u.AgentDisclosureState { return u.AgentDisclosureState{} })

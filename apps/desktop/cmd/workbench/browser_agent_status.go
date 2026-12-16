@@ -80,7 +80,7 @@ func (d *desktop) browserAgentStatusBadge(ctx *n.Context, page *browserPage) {
 	t := d.theme
 	label := d.tr.BrowserAgentStatus(page.agentStatus.status)
 	badge := n.Row(ctx.Key("browser-agent-status")).Absolute().Left(8).Bottom(8).MaxWidthPercent(90).MinWidth(0).ZIndex(30).
-		Gap(6).Padding(4, 10, 4, 8).AlignItems(n.Center).Radius(u.RadiusLG).
+		Gap(6).Padding(4, 10, 4, 8).AlignItems(n.Center).Radius(u.RadiusLG).Border(1, t.Tokens.Color("edge-strong")).
 		Background(t.Tokens.Color("popover")).TextColor(t.Tokens.Color("popover-foreground")).
 		IgnoreInput(true).Role(n.RoleStatus).Label(label)
 	t.Tokens.Elevate(badge, "floating")

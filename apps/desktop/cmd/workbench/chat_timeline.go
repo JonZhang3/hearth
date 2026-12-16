@@ -404,8 +404,7 @@ func (d *desktop) chatScrollButton(ctx *n.Context, responding bool) n.Element {
 		if button.Hovered() {
 			p.Fill(r, t.Tokens.Color("state-hover"), round)
 		}
-		// The hairline lies just outside, over the one that some themes' floating
-		// shadow draws there, so that the two never read as a thick border.
+		// The hairline lies just outside, so the glass keeps its full size.
 		const line = .5
 		p.Stroke(n.Rect{X: r.X - line, Y: r.Y - line, W: r.W + 2*line, H: r.H + 2*line}, t.Tokens.Color("edge-strong"), round+line, line)
 	})

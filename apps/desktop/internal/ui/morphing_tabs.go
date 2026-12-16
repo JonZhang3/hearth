@@ -237,7 +237,7 @@ func (t *Theme) MorphingTabs(c *native.Context, v *MorphingTabsView, o MorphingT
 							hovered := wrapper.Hovered() && !reordering
 							wrapper.Children(func() {
 								if selected {
-									elevation := "whisper"
+									elevation := "raised"
 									if isDragging {
 										elevation = "floating"
 									}

@@ -36,7 +36,7 @@ func PaintGlass(p *n.Painter, bounds n.Rect, clip float32, radii [4]float32, blu
 
 // PopoverSurface applies the shared popup material and its edge.
 func (t *Theme) PopoverSurface(c *n.Context, panel n.Element, radius float32) {
-	t.popupSurface(c, panel, radius, t.Tokens.Color("edge"))
+	t.popupSurface(c, panel, radius, t.Tokens.Color("edge-strong"))
 }
 
 func (t *Theme) popupSurface(c *n.Context, panel n.Element, radius float32, edge n.Color) {

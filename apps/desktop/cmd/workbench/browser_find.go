@@ -14,7 +14,7 @@ func (d *desktop) browserFindBar(ctx *n.Context, page *browserPage) {
 	t, tr := d.theme, d.tr
 	label := tr.ShortcutCommand(string(shortcuts.BrowserFind))
 	panel := n.Column(ctx.Key("browser-find")).Absolute().Top(8).Right(8).Width(360).MaxWidthPercent(96).MinWidth(0).ZIndex(30).
-		Radius(u.RadiusLG).Background(t.Tokens.Color("popover")).
+		Radius(u.RadiusLG).Border(1, t.Tokens.Color("edge-strong")).Background(t.Tokens.Color("popover")).
 		TextColor(t.Tokens.Color("popover-foreground")).Role(n.RoleSearch).Label(label)
 	t.Tokens.Elevate(panel, "floating")
 

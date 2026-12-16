@@ -181,7 +181,7 @@ func (t *Theme) dialogSurface(c *native.Context, s *DialogState, open *bool, o D
 			if styled {
 				panel.Width(max(0, width)).MinWidth(0).Gap(gap).Padding(dialogInset).Radius(RadiusXL).FontSize(t.UIFontSize).FixedLineHeight(t.UIFontSize + 6).TextColor(t.Tokens.Color("popover-foreground")).Background(background)
 				t.Tokens.Elevate(panel, "overlay")
-				outerBorder(panel, RadiusXL, 1, t.Tokens.Color("edge"))
+				outerBorder(panel, RadiusXL, 1, t.Tokens.Color("edge-strong"))
 				panel.Opacity(s.progress).Scale(.95+.05*s.progress, .95+.05*s.progress)
 			}
 			// Consume empty panel clicks so they cannot dismiss through the backdrop.

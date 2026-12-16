@@ -131,7 +131,7 @@ func (t *Theme) HoverCardContent(ctx *n.Context, anchor n.Element, o HoverCardOp
 	if offset == 0 {
 		offset = 4
 	}
-	panel := n.Column(ctx).Absolute().Width(width).Padding(10).Radius(o.radius()).Background(t.Tokens.Color("popover")).TextColor(t.Tokens.Color("popover-foreground")).FontSize(t.UIFontSize).Border(1, t.Tokens.Color("edge")).Role(n.RoleGroup).Label(o.Label)
+	panel := n.Column(ctx).Absolute().Width(width).Padding(10).Radius(o.radius()).Background(t.Tokens.Color("popover")).TextColor(t.Tokens.Color("popover-foreground")).FontSize(t.UIFontSize).Border(1, t.Tokens.Color("edge-strong")).Role(n.RoleGroup).Label(o.Label)
 	switch o.Side {
 	case SheetLeft:
 		panel.AttachTo(anchor, n.AnchorLeft, n.AnchorRight).MarginEnd(offset)

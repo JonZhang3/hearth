@@ -332,7 +332,7 @@ func (d *desktop) tabSwitcherOverlay(ctx *n.Context) {
 		}
 		_, height := ctx.Size()
 		backdrop.Padding(height*.12, 16, 16, 16).Children(func() {
-			panel := n.Column(ctx).Width(560).MaxWidthPercent(100).Radius(u.RadiusXL).Border(1, t.Tokens.Color("edge")).Background(t.Tokens.Color("panel")).Clip().
+			panel := n.Column(ctx).Width(560).MaxWidthPercent(100).Radius(u.RadiusXL).Border(1, t.Tokens.Color("edge-strong")).Background(t.Tokens.Color("panel")).Clip().
 				Role(n.RoleListBox).Label(tr.TabSwitcherTitle()).TabStop(false).Focus()
 			t.Tokens.Elevate(panel, "floating")
 			panel.HandleInput(func(ev n.InputEvent) bool {

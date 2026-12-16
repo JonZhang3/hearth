@@ -157,7 +157,7 @@ func (d *desktop) sidebarDragPreview(ctx *n.Context, source, row n.Element, titl
 	n.Overlay(ctx, func() {
 		preview := n.Row(ctx.Key("sidebar-drag-preview")).Absolute().Left(x+12).Top(y+12).ZIndex(1).
 			MaxWidth(240).Height(32).PaddingX(12).Gap(8).Radius(u.RadiusXL).AlignItems(n.Center).
-			Background(t.Tokens.Color("raised")).Border(1, t.Tokens.Color("edge")).
+			Background(t.Tokens.Color("raised")).Border(1, t.Tokens.Color("edge-strong")).
 			TextColor(t.Tokens.Color("foreground")).FontSize(t.UIFontSize).IgnoreInput(true).AccessHidden(true)
 		t.Tokens.Elevate(preview, "floating")
 		preview.Children(func() {

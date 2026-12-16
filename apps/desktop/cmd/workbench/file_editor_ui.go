@@ -40,7 +40,7 @@ func (d *desktop) fileFindBar(ctx *n.Context, bar n.Element, f *editor.FindBar, 
 	const actionsWidth = 180
 	wide := width >= 360
 	inlineOptions := width >= 220
-	bar.Width(width).Padding(6).Background(t.Tokens.Color("popover")).Border(1, t.Tokens.Color("edge")).Radius(u.RadiusLG)
+	bar.Width(width).Padding(6).Background(t.Tokens.Color("popover")).Border(1, t.Tokens.Color("edge-strong")).Radius(u.RadiusLG)
 	t.Tokens.Elevate(bar, "floating")
 	button := func(key, label, glyph, icon string, checked *bool, disabled bool) bool {
 		opt := u.ButtonOptions{Label: label, Variant: u.ButtonGhost, Size: "icon-xs", Disabled: disabled, Children: func() {
