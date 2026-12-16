@@ -336,7 +336,7 @@ func (d *desktop) chatAttachmentRemove(ctx *n.Context, view *chatView, card n.El
 	case "images":
 		// Reserve room in the scrolling strip for the button outside narrow thumbnails.
 		card.Margin(0, 6, 0, 4)
-		visible := card.Hovered() || button.Hovered() || button.FocusVisible()
+		visible := !ctx.Preferences().Hover() || card.Hovered() || button.Hovered() || button.FocusVisible()
 		button.Size(18, 18).Absolute().Top(-4).Right(-9).ZIndex(1).
 			HitTest(func(float32, float32, n.Rect) bool { return visible })
 		if !visible {
@@ -345,7 +345,7 @@ func (d *desktop) chatAttachmentRemove(ctx *n.Context, view *chatView, card n.El
 	case "contexts":
 	default:
 		target := float32(0)
-		if card.Hovered() || card.FocusWithin() {
+		if !ctx.Preferences().Hover() || card.Hovered() || button.FocusVisible() {
 			target = 1
 		}
 		button.Absolute().Top(4).Right(4).HitTest(func(float32, float32, n.Rect) bool { return target > 0 }).

@@ -52,14 +52,11 @@ func (d *desktop) sourceSummary(ctx *n.Context, s *sourceWorktree) {
 		BorderWidth(0, 0, 1, 0).BorderColor(tokens.Color("edge"))
 	row.Children(func() {
 		refs := n.Row(ctx).Grow(1).MinWidth(0).FillHeight().Gap(8).AlignItems(n.Center)
-		revealed := refs.Hovered() || refs.FocusWithin() || r.comparisonOpen || !ctx.Preferences().Hover()
+		revealed := refs.Hovered() || r.comparisonOpen || !ctx.Preferences().Hover()
 		refs.Children(func() {
 			n.Icon(ctx, icons.Get("GitCompareIcon", false)).Size(16, 16).Shrink(0).TextColor(tokens.Color("icon"))
 			current := n.Text(ctx, branch).SingleLine().MinWidth(0).Focusable()
 			t.TooltipIfTruncated(ctx, current, current, branch)
-			if revealed {
-				current.MaxWidth(max(32, refs.Bounds().W*.4))
-			}
 			target := tr.SourceControlSelectTarget()
 			for _, choice := range r.branches {
 				if choice.FullName == r.comparisonTarget {
@@ -71,22 +68,15 @@ func (d *desktop) sourceSummary(ctx *n.Context, s *sourceWorktree) {
 				target = r.comparisonTarget
 			}
 			reveal := n.Row(ctx).Gap(4).MinWidth(0).AlignItems(n.Center).Clip()
-			phase := float32(0)
-			if revealed {
-				phase = 1
-			}
-			duration := 150 * time.Millisecond
-			if revealed {
-				duration = 200 * time.Millisecond
-			}
-			alpha := reveal.AnimateTo("comparison-reveal", phase, n.Animation{Duration: duration, Ease: n.CubicBezier(.2, 0, 0, 1)})
-			reveal.MaxWidth(max(0, refs.Bounds().W-32) * alpha).Opacity(alpha).AccessHidden(!revealed).IgnoreInput(!revealed)
 			reveal.Children(func() {
 				n.Icon(ctx, icons.Get("ArrowRight01Icon", false)).Size(14, 14).Shrink(0).TextColor(tokens.Color("icon"))
 				trigger := t.Button(ctx, u.ButtonOptions{Label: tr.SourceControlSelectTarget(), Variant: u.ButtonGhost, Size: "sm", Popup: n.PopupDialog, Expanded: r.comparisonOpen, Children: func() {
 					n.Text(ctx, target).SingleLine().MinWidth(0).FontWeight(400)
 					n.Icon(ctx, icons.Get("ArrowDown01Icon", false)).Size(14, 14).Shrink(0).TextColor(tokens.Color("icon"))
 				}}).PaddingX(6).MinWidth(0)
+				// A click leaves the focus on the branch or the trigger, so only
+				// focus from the keyboard keeps the target shown without hover.
+				revealed = revealed || current.FocusVisible() || trigger.FocusVisible()
 				if trigger.Clicked() {
 					r.comparisonOpen = !r.comparisonOpen
 					r.comparisonQuery = ""
@@ -122,6 +112,16 @@ func (d *desktop) sourceSummary(ctx *n.Context, s *sourceWorktree) {
 					}
 				})
 			})
+			phase, duration := float32(0), 150*time.Millisecond
+			if revealed {
+				phase, duration = 1, 200*time.Millisecond
+				current.MaxWidth(max(32, refs.Bounds().W*.4))
+			}
+			alpha := reveal.AnimateTo("comparison-reveal", phase, n.Animation{Duration: duration, Ease: n.CubicBezier(.2, 0, 0, 1)})
+			// Ignoring input would drop the focus that closing the popover returns
+			// to the trigger, and with it the place the next Tab continues from.
+			inert := !revealed && !reveal.FocusWithin()
+			reveal.MaxWidth(max(0, refs.Bounds().W-32) * alpha).Opacity(alpha).AccessHidden(inert).IgnoreInput(inert)
 		})
 		if cmp := r.comparison; cmp != nil {
 			type metric struct{ value, color string }

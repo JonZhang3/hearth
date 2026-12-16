@@ -179,7 +179,6 @@ func (d *desktop) agentRow(ctx *n.Context, worktree string, a c.ChatAgent, o age
 	}
 	meta := joinAgentMeta(a.Subtitle, status, a.Progress)
 	row := n.Row(ctx.Key(a.ID)).FillWidth().MinHeight(44).Padding(6, 4, 6, 8+float32(o.depth)*14).Gap(8).AlignItems(n.Center)
-	hovered := row.Hovered() || row.FocusWithin()
 	if !o.readOnly && d.chatPressableRow(row, agentTitle(a)) {
 		d.openChatAgent(worktree, a)
 	}
@@ -199,13 +198,15 @@ func (d *desktop) agentRow(ctx *n.Context, worktree string, a c.ChatAgent, o age
 		if o.readOnly {
 			return
 		}
-		opacity := float32(0)
-		if hovered {
-			opacity = 1
-		}
-		n.Icon(ctx, icons.Get("ArrowRight01Icon", false)).Size(14, 14).Shrink(0).AccessHidden(true).TextColor(t.Tokens.Color("icon")).Opacity(opacity)
+		// A click leaves the focus on the row, so only focus from the keyboard
+		// shows these without hover.
+		shown := !ctx.Preferences().Hover() || row.Hovered() || row.FocusVisible()
+		arrow := n.Icon(ctx, icons.Get("ArrowRight01Icon", false)).Size(14, 14).Shrink(0).AccessHidden(true).TextColor(t.Tokens.Color("icon"))
 		if a.Kind == "managed" {
-			d.agentMenu(ctx, a, hovered, nil)
+			shown = d.agentMenu(ctx, a, shown, nil)
+		}
+		if !shown {
+			arrow.Opacity(0)
 		}
 	})
 }
@@ -219,8 +220,9 @@ type agentConfirmation struct {
 
 // agentMenu offers a managed Agent's actions; after leaves its open view. A
 // row shows the button on hover but keeps building it, so an open menu or
-// confirmation survives the pointer leaving the row.
-func (d *desktop) agentMenu(ctx *n.Context, a c.ChatAgent, shown bool, after func()) {
+// confirmation survives the pointer leaving the row. It reports whether the
+// button shows, as it also does for its open menu and for keyboard focus.
+func (d *desktop) agentMenu(ctx *n.Context, a c.ChatAgent, shown bool, after func()) bool {
 	t, tr := d.theme, d.tr
 	anchor := n.Box(ctx.Key("actions")).Shrink(0)
 	menu := n.Local(anchor, "menu", func() u.ContextMenuState { return u.ContextMenuState{AlignEnd: true} })
@@ -230,7 +232,8 @@ func (d *desktop) agentMenu(ctx *n.Context, a c.ChatAgent, shown bool, after fun
 		more := t.Button(ctx.Key("more"), u.ButtonOptions{Label: tr.ChatAgentsActions(), Variant: u.ButtonGhost, Size: "icon-sm", Popup: n.PopupMenu, Expanded: menu.Open, Disabled: busy, Children: func() {
 			n.Icon(ctx, icons.Get("MoreHorizontalIcon", false)).Size(16, 16).AccessHidden(true)
 		}})
-		if !shown && !menu.Open && !more.Focused() {
+		shown = shown || menu.Open || more.FocusVisible()
+		if !shown {
 			more.Opacity(0)
 		}
 		action := t.ContextMenuDynamic(ctx, menu, more, func(bool) []u.ContextMenuAction {
@@ -252,7 +255,7 @@ func (d *desktop) agentMenu(ctx *n.Context, a c.ChatAgent, shown bool, after fun
 		}
 	})
 	if confirm.action == "" {
-		return
+		return shown
 	}
 	running := a.Status == "running" || a.Status == "pending" || a.Status == "waiting"
 	options := u.AlertDialogOptions{Title: tr.ChatAgentsDetachTitle(), Description: tr.ChatAgentsDetachDescription(a.Title)}
@@ -276,6 +279,7 @@ func (d *desktop) agentMenu(ctx *n.Context, a c.ChatAgent, shown bool, after fun
 			}
 		})
 	})
+	return shown
 }
 
 func (d *desktop) agentAction(a c.ChatAgent, action string, after func()) {

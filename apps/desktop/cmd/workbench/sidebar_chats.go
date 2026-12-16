@@ -712,7 +712,13 @@ func (d *desktop) sidebarChatRow(ctx *n.Context, item c.ChatSummary, compact, ke
 		canArchive := !compact && item.CanArchive != nil && *item.CanArchive
 		// A Terminal agent offers Close where a Chat offers Archive.
 		canClose := !compact && !canArchive && item.Kind == "terminal" && item.TabID != nil
-		showArchive := (canArchive || canClose) && (row.Hovered() || row.FocusWithin())
+		// A click leaves the focus on the row, so only focus from the keyboard
+		// shows the button without hover. The row reads it before its buttons are
+		// built, as the previous build saw it. Without a pointer that hovers, a
+		// tap shows the button, which covers the Chat's activity.
+		keyboard := n.Local(row, "keyboard-focus", func() bool { return false })
+		revealed := row.Hovered() || !ctx.Preferences().Hover() && row.FocusWithin()
+		showArchive := (canArchive || canClose) && (revealed || *keyboard)
 		origin, label := "", item.Title
 		if !compact {
 			origin = d.sidebarChatOrigin(item.WorktreeID)
@@ -751,6 +757,7 @@ func (d *desktop) sidebarChatRow(ctx *n.Context, item c.ChatSummary, compact, ke
 		}
 		layer.capture(item, icon, button, selected)
 		archive, closeTerminal := false, false
+		focused := button.FocusVisible()
 		if canArchive || canClose {
 			label, glyph := d.tr.NavigationArchiveChat(), "Archive02Icon"
 			if canClose {
@@ -759,7 +766,8 @@ func (d *desktop) sidebarChatRow(ctx *n.Context, item c.ChatSummary, compact, ke
 			quickButton := t.Button(ctx, u.ButtonOptions{Label: label, Variant: u.ButtonGhost, Size: "icon", Disabled: d.sidebarAgentActionPending(item), Children: func() {
 				n.Icon(ctx, icons.Get(glyph, false)).Size(14, 14)
 			}}).Absolute().Right(4).Top(2).Size(24, 24)
-			visible := showArchive || quickButton.FocusVisible()
+			focused = focused || quickButton.FocusVisible()
+			visible := revealed || focused
 			target := float32(0)
 			if visible {
 				target = 1
@@ -774,6 +782,10 @@ func (d *desktop) sidebarChatRow(ctx *n.Context, item c.ChatSummary, compact, ke
 			} else {
 				archive = quickButton.Clicked()
 			}
+		}
+		if *keyboard != focused {
+			*keyboard = focused
+			ctx.AnimationFrame()
 		}
 		if !layer.interactive() {
 			return

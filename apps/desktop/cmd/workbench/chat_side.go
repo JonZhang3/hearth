@@ -478,12 +478,7 @@ func (d *desktop) sideChatRow(ctx *n.Context, worktree, parent string, side c.Ch
 	item := c.ChatSummary{Kind: "chat", ThreadID: side.ThreadID, WorktreeID: worktree, Title: name, CanArchive: &canArchive}
 	// The 14-point inset keeps the icon in the column of the card's other rows.
 	row := n.Row(ctx.Key(side.ThreadID)).FillWidth().Height(chatDetailsRowHeight).Gap(6).AlignItems(n.Center)
-	showArchive := full && canArchive && (row.Hovered() || row.FocusWithin())
-	right := float32(14)
-	if showArchive {
-		right = 4
-	}
-	row.Padding(0, right, 0, 14)
+	row.Padding(0, 14)
 	if d.chatPressableRow(row, name) {
 		d.openSideChatTab(worktree, parent, side.ThreadID)
 	}
@@ -498,10 +493,18 @@ func (d *desktop) sideChatRow(ctx *n.Context, worktree, parent string, side c.Ch
 		} else if d.sideChatUnread(side.ThreadID, side.MessageCount, side.Status) {
 			n.Box(ctx).Size(6, 6).Radius(6 / 2.0).Background(t.Tokens.Color("primary")).Role(n.RoleStatus).Label(tr.ChatSideUnread())
 		}
-		if showArchive {
+		if full && canArchive {
 			button := t.Button(ctx.Key("archive"), u.ButtonOptions{Label: tr.NavigationArchiveChat(), Variant: u.ButtonGhost, Size: "icon-sm", Disabled: d.sidebarAgentActionPending(item), Children: func() {
 				n.Icon(ctx, icons.Get("Archive02Icon", false)).Size(14, 14).AccessHidden(true)
 			}})
+			// A click leaves the focus on the row, so only focus from the keyboard
+			// shows the button without hover. Hidden, it takes no room but stays
+			// in the Tab order.
+			if !ctx.Preferences().Hover() || row.Hovered() || row.FocusVisible() || button.FocusVisible() {
+				row.Padding(0, 4, 0, 14)
+			} else {
+				button.Absolute().Right(4).Opacity(0).HitTest(func(float32, float32, n.Rect) bool { return false })
+			}
 			t.Tooltip(ctx, button, tr.NavigationArchiveChat())
 			archive = button.Clicked()
 		}

@@ -587,7 +587,12 @@ func (d *desktop) simulatorToolbar(ctx *n.Context, owner string, state *simulato
 			if state.bezel.duo && action.ID == "screenshot" {
 				hinge := n.Column(ctx.Key("hinge-controls")).AlignItems(n.Center)
 				held := n.Local(hinge, "slider-held", func() bool { return false })
-				visible := *held || hinge.Hovered() || hinge.FocusWithin() || !ctx.Preferences().Hover()
+				// A click leaves the focus on a preset, so there only focus from the
+				// keyboard keeps the drawer open without hover; the slider keeps it
+				// open while focused. It is read before the controls are built, as
+				// the previous build saw it.
+				active := n.Local(hinge, "active", func() bool { return false })
+				visible := *held || hinge.Hovered() || *active || !ctx.Preferences().Hover()
 				target := float32(0)
 				if visible {
 					target = 1
@@ -595,12 +600,17 @@ func (d *desktop) simulatorToolbar(ctx *n.Context, owner string, state *simulato
 				reveal := hinge.AnimateTo("reveal", target, n.Animation{
 					Duration: tokens.Duration("motion-fast"), Ease: tokens.Easing("easing-emphasized"),
 				})
+				focused := false
 				hinge.Children(func() {
 					n.Row(ctx).Height(simulatorToolbarHeight).AlignItems(n.Center).Gap(4).Children(func() {
-						d.simulatorHingeButtons(ctx, state)
+						focused = d.simulatorHingeButtons(ctx, state)
 					})
-					d.simulatorHingeSlider(ctx, state, visible, reveal, held)
+					focused = d.simulatorHingeSlider(ctx, state, visible, reveal, held) || focused
 				})
+				if *active != focused {
+					*active = focused
+					ctx.AnimationFrame()
+				}
 			}
 			if action.ID == "screenshotAs" || action.ID == "recordAs" {
 				continue

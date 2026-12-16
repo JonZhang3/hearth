@@ -42,7 +42,9 @@ func (d *desktop) chatMessageEditBusy(view *chatView) bool {
 		thread.MessageQueue != nil && len(thread.MessageQueue.Items) > 0 || len(view.snapshot.PendingInteractions) > 0
 }
 
-func (d *desktop) chatUserMessageActions(ctx *n.Context, view *chatView, msg c.ChatMessage) {
+// chatUserMessageActions reports whether one of the actions has the focus from
+// the keyboard, which shows them without hover.
+func (d *desktop) chatUserMessageActions(ctx *n.Context, view *chatView, msg c.ChatMessage) (focused bool) {
 	t, tr := d.theme, d.tr
 	busy := d.chatMessageEditBusy(view)
 	latest := slices.IndexFunc(view.snapshot.Messages, func(m c.ChatMessage) bool { return m.ID == msg.ID })
@@ -56,8 +58,10 @@ func (d *desktop) chatUserMessageActions(ctx *n.Context, view *chatView, msg c.C
 		if busy {
 			label = tr.ChatBranchingStopFirst()
 		}
-		if t.Tooltip(ctx, t.Button(ctx, u.ButtonOptions{Label: label, Variant: u.ButtonGhost, Size: "icon-xs", Disabled: busy || len(msg.EditBoundary) == 0,
-			Children: func() { n.Icon(ctx, icons.Get("PencilEdit01Icon", false)).Size(14, 14) }}), label).Clicked() {
+		edit := t.Tooltip(ctx, t.Button(ctx, u.ButtonOptions{Label: label, Variant: u.ButtonGhost, Size: "icon-xs", Disabled: busy || len(msg.EditBoundary) == 0,
+			Children: func() { n.Icon(ctx, icons.Get("PencilEdit01Icon", false)).Size(14, 14) }}), label)
+		focused = edit.FocusVisible()
+		if edit.Clicked() {
 			body, _, _ := core.ChatUserContent(msg.Content)
 			raw := msg.Document
 			view.messageEdit = messageEditState{draft: c.ChatMessageEditDraft{MessageID: msg.ID, Content: body, Document: raw}, focus: true}
@@ -90,13 +94,16 @@ func (d *desktop) chatUserMessageActions(ctx *n.Context, view *chatView, msg c.C
 				label, glyph = tr.ChatBranchingNext(), "ArrowRight01Icon"
 			}
 			index := at + delta
-			if t.Tooltip(ctx, t.Button(ctx, u.ButtonOptions{Label: label, Variant: u.ButtonGhost, Size: "icon-xs",
+			step := t.Tooltip(ctx, t.Button(ctx, u.ButtonOptions{Label: label, Variant: u.ButtonGhost, Size: "icon-xs",
 				Disabled: busy || view.messageEdit.draft.MessageID != "" || index < 0 || index >= len(v.Choices),
-				Children: func() { n.Icon(ctx, icons.Get(glyph, false)).Size(14, 14) }}), label).Clicked() {
+				Children: func() { n.Icon(ctx, icons.Get(glyph, false)).Size(14, 14) }}), label)
+			focused = focused || step.FocusVisible()
+			if step.Clicked() {
 				d.changeChatVersion(view, "chat.version.select", map[string]string{"threadId": msg.ThreadID, "variantThreadId": v.Choices[index], "messageKey": key})
 			}
 		}
 	}
+	return focused
 }
 
 func chatDraftConflict(err error) bool {

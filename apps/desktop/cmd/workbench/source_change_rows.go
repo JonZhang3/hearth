@@ -138,21 +138,16 @@ func (d *desktop) sourceChangeActions(ctx *n.Context, s *sourceWorktree, line n.
 	}
 	t, tr := d.theme, d.tr
 	overlay := n.Row(ctx).Absolute().Right(8).Top(0).Bottom(0).PaddingX(4).Radius(u.RadiusLG).AlignItems(n.Center)
-	visible := !ctx.Preferences().Hover() || line.Hovered() || overlay.FocusWithin()
-	opacity := float32(0)
-	if visible {
-		opacity = 1
-	}
-	if !ctx.Preferences().ReduceMotion {
-		opacity = overlay.AnimateTo("source-change-actions", opacity, t.Tokens.Animation("motion-base", "easing-standard"))
-	}
-	overlay.Background(t.Tokens.Color("state-hover-solid")).Opacity(opacity).IgnoreInput(!visible)
+	// A click leaves the focus on its button, so only focus from the keyboard
+	// keeps the actions shown without hover.
+	visible := !ctx.Preferences().Hover() || line.Hovered()
 	overlay.Children(func() {
 		render := func(label, icon string) bool {
 			button := t.Button(ctx, u.ButtonOptions{Label: label, Variant: u.ButtonGhost, Size: "icon-xs", Disabled: s.busy, Children: func() {
 				n.Icon(ctx, icons.Get(icon, false)).Size(14, 14)
 			}})
 			t.TooltipWithOptions(ctx, button, label, u.TooltipOptions{Side: n.AnchorBottom})
+			visible = visible || button.FocusVisible()
 			return button.Clicked()
 		}
 		if area == "unstaged" || area == "untracked" {
@@ -176,6 +171,16 @@ func (d *desktop) sourceChangeActions(ctx *n.Context, s *sourceWorktree, line n.
 			d.sourceAction(s, "git.change", c.SourceControlRequest{Action: action, Area: area, Paths: paths()})
 		}
 	})
+	opacity := float32(0)
+	if visible {
+		opacity = 1
+	}
+	if !ctx.Preferences().ReduceMotion {
+		opacity = overlay.AnimateTo("source-change-actions", opacity, t.Tokens.Animation("motion-base", "easing-standard"))
+	}
+	// Ignoring input would drop the focus a click left here, and with it the
+	// place the next Tab continues from.
+	overlay.Background(t.Tokens.Color("state-hover-solid")).Opacity(opacity).IgnoreInput(!visible && !overlay.FocusWithin())
 }
 
 type sourceChangeRow struct {

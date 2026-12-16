@@ -111,7 +111,9 @@ func (conn *simulatorConnection) clearHinge() {
 const simulatorDuoHalfOpen = 130
 
 // The hinge drawer extends under the presets with a linear angle track.
-func (d *desktop) simulatorHingeSlider(ctx *n.Context, state *simulatorTabView, visible bool, reveal float32, held *bool) {
+// It reports whether the track has the focus, also from a click, as the arrow
+// keys then adjust the angle while the pointer is over the device.
+func (d *desktop) simulatorHingeSlider(ctx *n.Context, state *simulatorTabView, visible bool, reveal float32, held *bool) (active bool) {
 	t := d.theme
 	tokens := t.Tokens
 	percent := math.Round(state.displayedHinge() / 1.8)
@@ -194,6 +196,7 @@ func (d *desktop) simulatorHingeSlider(ctx *n.Context, state *simulatorTabView, 
 			root.Cursor(n.CursorGrabbing)
 			thumb.Cursor(n.CursorGrabbing)
 		}
+		active = root.FocusWithin()
 		focused := thumb.FocusVisible()
 		pointer := tokens.Color("foreground")
 		thumb.Draw(func(p *n.Painter, r n.Rect) {
@@ -232,9 +235,11 @@ func (d *desktop) simulatorHingeSlider(ctx *n.Context, state *simulatorTabView, 
 			})
 		}
 	})
+	return active
 }
 
-func (d *desktop) simulatorHingeButtons(ctx *n.Context, state *simulatorTabView) {
+// simulatorHingeButtons reports whether a preset has the focus from the keyboard.
+func (d *desktop) simulatorHingeButtons(ctx *n.Context, state *simulatorTabView) (focused bool) {
 	t, tr := d.theme, d.tr
 	angle := state.displayedHinge()
 	for _, preset := range [...]struct {
@@ -251,10 +256,12 @@ func (d *desktop) simulatorHingeButtons(ctx *n.Context, state *simulatorTabView)
 			Selected: math.Abs(angle-preset.angle) < 1.8,
 			Children: func() { n.Icon(key, icons.Get(preset.icon, false)).Size(16, 16) },
 		}).FocusRingOffset(-2)
+		focused = focused || button.FocusVisible()
 		if t.Tooltip(key, button, preset.label).Clicked() {
 			d.setSimulatorHinge(state, preset.angle)
 		}
 	}
+	return focused
 }
 
 // The two Duo panels are close in aspect ratio (1398:2034 and 2007:2853).

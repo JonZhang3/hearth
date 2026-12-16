@@ -301,17 +301,18 @@ func (d *desktop) chatMessageFooter(ctx *n.Context, view *chatView, root n.Eleme
 	if message.Role == "user" {
 		footer.AlignSelf(n.End)
 	}
-	alpha := float32(1)
-	if ctx.Preferences().Hover() && !root.Hovered() && !root.FocusWithin() {
-		alpha = 0
-	}
+	// A click leaves the focus on the message's text or on an action, so only
+	// focus from the keyboard keeps the actions shown without hover.
+	visible := !ctx.Preferences().Hover() || root.Hovered()
 	renderActions := func() {
 		defer func() {
 			if message.Role == "user" && !view.snapshot.Execution.TranscriptOnly() {
-				d.chatUserMessageActions(ctx, view, message)
+				visible = d.chatUserMessageActions(ctx, view, message) || visible
 			} else if message.Role == "assistant" && message.Status == "done" && !message.Interrupted && !view.snapshot.Execution.TranscriptOnly() && d.data.Session != nil {
 				label := tr.ChatBranchingFork()
-				if t.Tooltip(ctx, t.Button(ctx, u.ButtonOptions{Label: label, Variant: u.ButtonGhost, Size: "icon-sm", Disabled: d.chatMessageEditBusy(view) || view.messageEdit.draft.MessageID != "", Children: func() { n.Icon(ctx, icons.Get("GitBranchIcon", false)).Size(14, 14) }}), label).Clicked() {
+				fork := t.Tooltip(ctx, t.Button(ctx, u.ButtonOptions{Label: label, Variant: u.ButtonGhost, Size: "icon-sm", Disabled: d.chatMessageEditBusy(view) || view.messageEdit.draft.MessageID != "", Children: func() { n.Icon(ctx, icons.Get("GitBranchIcon", false)).Size(14, 14) }}), label)
+				visible = visible || fork.FocusVisible()
+				if fork.Clicked() {
 					if view.messageEdit.signature != message.ID || view.messageEdit.operation == "" {
 						view.messageEdit.signature, view.messageEdit.operation = message.ID, uuid.NewString()
 					}
@@ -331,7 +332,9 @@ func (d *desktop) chatMessageFooter(ctx *n.Context, view *chatView, root n.Eleme
 		if strings.TrimSpace(message.Content) == "" {
 			return
 		}
-		if t.Tooltip(ctx, t.Button(ctx, u.ButtonOptions{Label: tr.ChatCopyMessage(), Variant: u.ButtonGhost, Size: "icon-xs", Children: func() { n.Icon(ctx, icons.Get(icon, false)).Size(14, 14) }}), tr.ChatCopyMessage()).Clicked() {
+		copy := t.Tooltip(ctx, t.Button(ctx, u.ButtonOptions{Label: tr.ChatCopyMessage(), Variant: u.ButtonGhost, Size: "icon-xs", Children: func() { n.Icon(ctx, icons.Get(icon, false)).Size(14, 14) }}), tr.ChatCopyMessage())
+		visible = visible || copy.FocusVisible()
+		if copy.Clicked() {
 			if err := mygo.Clipboard.Write(transfer.TextData(message.Content)); err != nil {
 				d.toasts.Show(u.ToastError, tr.UserError(err, "userErrors.copy"), u.ToastOptions{})
 				return
@@ -350,9 +353,12 @@ func (d *desktop) chatMessageFooter(ctx *n.Context, view *chatView, root n.Eleme
 		}
 	}
 	footer.Children(func() {
-		n.Row(ctx.Key("actions")).AlignItems(n.Center).Gap(4).
-			AnimatePose(n.Pose{Fade: 1 - alpha}, n.Animation{Duration: 150 * time.Millisecond, NonMotion: true}).
-			Children(renderActions)
+		actions := n.Row(ctx.Key("actions")).AlignItems(n.Center).Gap(4).Children(renderActions)
+		fade := float32(1)
+		if visible {
+			fade = 0
+		}
+		actions.AnimatePose(n.Pose{Fade: fade}, n.Animation{Duration: 150 * time.Millisecond, NonMotion: true})
 		if message.Role == "user" && message.Direct {
 			status := ""
 			switch {
