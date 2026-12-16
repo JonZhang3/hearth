@@ -53,7 +53,8 @@ type ProviderUsage struct {
 	workers         sync.WaitGroup
 	closed          bool
 	cache           map[providerUsageKey]c.ProviderAccountUsage
-	changed         chan struct{} // wakes the scheduler after the cache changes
+	codexLimits     map[providerUsageKey]map[string]any // What Codex last reported, as it did.
+	changed         chan struct{}                       // wakes the scheduler after the cache changes
 	running         map[providerUsageKey]*providerUsageFetch
 	completed       map[providerUsageKey]providerResetCompletion
 }
@@ -62,7 +63,7 @@ func NewProviderUsage(ctx context.Context, storage *SQLiteStorage, accounts *Pro
 	lifetime, cancel := context.WithCancel(ctx)
 	return &ProviderUsage{ctx: lifetime, cancel: cancel, storage: storage, accounts: accounts, events: events, policy: policy,
 		http:       &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
-		collectors: make(chan struct{}, 4), changed: make(chan struct{}, 1), cache: map[providerUsageKey]c.ProviderAccountUsage{}, running: map[providerUsageKey]*providerUsageFetch{}, completed: map[providerUsageKey]providerResetCompletion{}}
+		collectors: make(chan struct{}, 4), changed: make(chan struct{}, 1), cache: map[providerUsageKey]c.ProviderAccountUsage{}, codexLimits: map[providerUsageKey]map[string]any{}, running: map[providerUsageKey]*providerUsageFetch{}, completed: map[providerUsageKey]providerResetCompletion{}}
 }
 
 func (s *ProviderUsage) Start() {
@@ -197,6 +198,7 @@ func (s *ProviderUsage) Invalidate(instance string) {
 		return true
 	})
 	maps.DeleteFunc(s.cache, func(key providerUsageKey, _ c.ProviderAccountUsage) bool { return key.instance == instance })
+	maps.DeleteFunc(s.codexLimits, func(key providerUsageKey, _ map[string]any) bool { return key.instance == instance })
 }
 
 // RemoveAccount stops collection against a credential before the account owner
@@ -210,6 +212,7 @@ func (s *ProviderUsage) RemoveAccount(instance, account string) {
 		delete(s.running, key)
 	}
 	delete(s.cache, key)
+	delete(s.codexLimits, key)
 	delete(s.completed, key)
 }
 
@@ -305,6 +308,7 @@ func (s *ProviderUsage) values() ([]c.ProviderAccountUsage, error) {
 	defer s.mu.Unlock()
 	maps.DeleteFunc(s.completed, func(key providerUsageKey, _ providerResetCompletion) bool { return !available[key] })
 	maps.DeleteFunc(s.cache, func(key providerUsageKey, _ c.ProviderAccountUsage) bool { return !available[key] })
+	maps.DeleteFunc(s.codexLimits, func(key providerUsageKey, _ map[string]any) bool { return !available[key] })
 	values := make([]c.ProviderAccountUsage, 0, len(s.cache))
 	for _, target := range targets {
 		if value, ok := s.cache[target.key]; ok {
@@ -366,10 +370,11 @@ func (s *ProviderUsage) beginFetch(target providerUsageTarget, age time.Duration
 	s.workers.Go(func() {
 		defer cancel()
 		var value c.ProviderAccountUsage
+		var limits map[string]any
 		var transient bool
 		select {
 		case s.collectors <- struct{}{}:
-			value, transient = s.fetch(fetchContext, target)
+			value, limits, transient = s.fetch(fetchContext, target)
 			<-s.collectors
 		case <-fetchContext.Done():
 		}
@@ -398,6 +403,8 @@ func (s *ProviderUsage) beginFetch(target providerUsageTarget, age time.Duration
 				current.ResetCredits = withQuotaOffer(*value.ResetCredits, current.Session, current.Weekly)
 			}
 			value = current
+		} else if limits != nil {
+			s.codexLimits[target.key] = limits
 		}
 		s.publish(value)
 	})
@@ -422,8 +429,8 @@ func (s *ProviderUsage) ingestCodexLimits(config c.ProviderInstanceConfig, accou
 	if json.Unmarshal(raw, &params) != nil || params.RateLimits == nil {
 		return
 	}
-	session, weekly := codexQuotaWindows(params.RateLimits)
-	if session == nil && weekly == nil {
+	// Some models have limits of their own, which are not the account's.
+	if id := chatProviderString(params.RateLimits, "limitId"); id != "" && id != "codex" {
 		return
 	}
 	key := providerQuotaKey(config.InstanceID, account)
@@ -432,6 +439,12 @@ func (s *ProviderUsage) ingestCodexLimits(config c.ProviderInstanceConfig, accou
 	if s.closed || !s.targetStillOwned(providerUsageTarget{key, config, account}) {
 		return
 	}
+	limits := mergeCodexLimits(s.codexLimits[key], params.RateLimits)
+	session, weekly := codexQuotaWindows(limits)
+	if session == nil && weekly == nil {
+		return
+	}
+	s.codexLimits[key] = limits
 	value := s.cache[key]
 	value.ProviderInstanceID, value.Provider, value.AccountID = key.instance, config.Kind, account
 	value.Session, value.Weekly = session, weekly
@@ -465,16 +478,18 @@ func (s *ProviderUsage) targetStillOwned(target providerUsageTarget) bool {
 	return err == nil && account != nil && account.Summary.ProviderInstanceID == target.key.instance
 }
 
-// fetch reads one account's quota and reports whether a failure was transient.
-func (s *ProviderUsage) fetch(parent context.Context, target providerUsageTarget) (c.ProviderAccountUsage, bool) {
+// fetch reads one account's quota, with the limits as Codex reported them, and
+// tells whether a failure was transient.
+func (s *ProviderUsage) fetch(parent context.Context, target providerUsageTarget) (c.ProviderAccountUsage, map[string]any, bool) {
 	value := c.ProviderAccountUsage{ProviderInstanceID: target.key.instance, Provider: target.config.Kind, AccountID: target.account, UpdatedAt: time.Now().UTC(), Status: "ok"}
 	ctx, cancel := context.WithTimeout(parent, 40*time.Second)
 	defer cancel()
+	var limits map[string]any
 	execution, err := s.accounts.ResolveExecution(target.config, &target.account)
 	if err == nil {
 		switch target.config.Kind {
 		case "codex":
-			err = s.readCodexUsage(ctx, execution, &value)
+			limits, err = s.readCodexUsage(ctx, execution, &value)
 		case "claude":
 			err = s.readClaudeUsage(ctx, execution, &value)
 		}
@@ -487,7 +502,7 @@ func (s *ProviderUsage) fetch(parent context.Context, target providerUsageTarget
 		message := strings.TrimSpace(err.Error())
 		value.Error = &message
 	}
-	return value, err != nil && providerUsageTransient(err)
+	return value, limits, err != nil && providerUsageTransient(err)
 }
 
 var errProviderUsageUnavailable = errors.New("Provider account quota is unavailable.")

@@ -71,6 +71,9 @@ func readClaudeInitialization(parent context.Context, config c.ProviderInstanceC
 	return init, err
 }
 
+// errClaudeControlRejected also means a Claude Code too old for the request.
+var errClaudeControlRejected = errors.New("Claude rejected the metadata request")
+
 func readClaudeControl(parent context.Context, config c.ProviderInstanceConfig, options providers.ProbeCommandOptions, subtype string, result any) error {
 	return withClaudeControls(parent, config, options, "user,project,local", func(request func(string, any) error) error {
 		if subtype != "initialize" {
@@ -112,7 +115,7 @@ func withClaudeControls(parent context.Context, config c.ProviderInstanceConfig,
 				continue
 			}
 			if msg.Response.Subtype != "success" {
-				return errors.New("Claude rejected the metadata request")
+				return errClaudeControlRejected
 			}
 			if dest != nil {
 				return json.Unmarshal(msg.Response.Response, dest)

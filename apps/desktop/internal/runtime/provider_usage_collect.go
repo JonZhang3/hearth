@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math"
 	"net/http"
 	"os"
@@ -23,7 +24,6 @@ import (
 	c "github.com/JonZhang3/hearth/internal/contracts"
 )
 
-const claudeUsageURL = "https://api.anthropic.com/api/oauth/usage"
 const codexResetURL = "https://chatgpt.com/backend-api/wham/rate-limit-reset-credits"
 
 func (s *ProviderUsage) executionEnvironment(execution *ProviderAccountExecution) (map[string]string, error) {
@@ -31,11 +31,13 @@ func (s *ProviderUsage) executionEnvironment(execution *ProviderAccountExecution
 	return BuildProviderEnvironment(execution.Config, owner.environment(), execution.EnvironmentOverrides, owner.home, owner.cwd)
 }
 
-func (s *ProviderUsage) readCodexUsage(ctx context.Context, execution *ProviderAccountExecution, result *c.ProviderAccountUsage) error {
+// readCodexUsage also returns the limits as Codex reported them, which later
+// updates are merged into.
+func (s *ProviderUsage) readCodexUsage(ctx context.Context, execution *ProviderAccountExecution, result *c.ProviderAccountUsage) (map[string]any, error) {
 	config := execution.Config
 	env, err := s.executionEnvironment(execution)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	home := s.codexHome(env)
 	credentials := readCodexResetCredentials(home)
@@ -48,7 +50,7 @@ func (s *ProviderUsage) readCodexUsage(ctx context.Context, execution *ProviderA
 		return startErr
 	})
 	if err != nil {
-		return errProviderUsageUnavailable
+		return nil, errProviderUsageUnavailable
 	}
 	stop := context.AfterFunc(ctx, client.Close)
 	defer func() { stop(); client.Close() }()
@@ -57,13 +59,17 @@ func (s *ProviderUsage) readCodexUsage(ctx context.Context, execution *ProviderA
 		}
 	}()
 	if client.Initialize(ctx) != nil {
-		return errors.New("Codex quota connection failed.")
+		return nil, errors.New("Codex quota connection failed.")
 	}
 	var limits map[string]any
 	if client.Request(ctx, "account/rateLimits/read", nil, &limits) != nil {
-		return errors.New("Codex quota request failed.")
+		return nil, errors.New("Codex quota request failed.")
 	}
-	result.Session, result.Weekly = codexQuotaWindows(accountObject(limits["rateLimits"]))
+	snapshot := accountObject(accountObject(limits["rateLimitsByLimitId"])["codex"])
+	if snapshot == nil {
+		snapshot = accountObject(limits["rateLimits"])
+	}
+	result.Session, result.Weekly = codexQuotaWindows(snapshot)
 	var identity map[string]any
 	if client.Request(ctx, "account/read", struct{}{}, &identity) == nil {
 		result.PlanType = firstAccountString(accountString(identity, "planType"), accountString(accountObject(identity["account"]), "planType"))
@@ -71,7 +77,7 @@ func (s *ProviderUsage) readCodexUsage(ctx context.Context, execution *ProviderA
 	credits := parseQuotaCredits(accountObject(limits["rateLimitResetCredits"]), false)
 	current := readCodexResetCredentials(home)
 	if current.identity != credentials.identity {
-		return errors.New("Codex account changed while reading quota.")
+		return nil, errors.New("Codex account changed while reading quota.")
 	}
 	if current.identity != "" && (credits == nil || (credits.AvailableCount > 0 && (len(credits.AvailableCredits) < credits.AvailableCount || credits.NextExpiresAt == nil))) {
 		if data, err := s.codexResetRequest(ctx, current, ""); err == nil {
@@ -83,9 +89,35 @@ func (s *ProviderUsage) readCodexUsage(ctx context.Context, execution *ProviderA
 		result.ResetCredits = withQuotaOffer(*credits, result.Session, result.Weekly)
 	}
 	if result.Session == nil && result.Weekly == nil && result.ResetCredits == nil {
-		return errProviderUsageUnavailable
+		return nil, errProviderUsageUnavailable
 	}
-	return nil
+	return snapshot, nil
+}
+
+// mergeCodexLimits adds an update to the last known limits. Codex leaves out of
+// an update what it has no news of, also by sending null.
+func mergeCodexLimits(known, update map[string]any) map[string]any {
+	merged := maps.Clone(known)
+	if merged == nil {
+		merged = map[string]any{}
+	}
+	for _, key := range []string{"primary", "secondary"} {
+		window := accountObject(update[key])
+		if window == nil {
+			continue
+		}
+		next := maps.Clone(accountObject(merged[key]))
+		if next == nil {
+			next = map[string]any{}
+		}
+		for name, value := range window {
+			if value != nil {
+				next[name] = value
+			}
+		}
+		merged[key] = next
+	}
+	return merged
 }
 
 // codexQuotaWindows places Codex's short window in the session slot and its
@@ -164,80 +196,62 @@ func (s *ProviderUsage) home(env map[string]string) string {
 	return s.accounts.executions.home
 }
 
+// readClaudeUsage asks Claude Code itself, which renews its own sign-in. The
+// process serves only this question, so it must not run the user's hooks or
+// start their MCP servers. Claude keeps only the last --settings.
 func (s *ProviderUsage) readClaudeUsage(ctx context.Context, execution *ProviderAccountExecution, result *c.ProviderAccountUsage) error {
 	env, err := s.executionEnvironment(execution)
 	if err != nil {
 		return err
 	}
-	path := env["CLAUDE_CONFIG_DIR"]
-	relocated := filepath.IsAbs(path)
-	if !relocated {
-		path = filepath.Join(s.home(env), ".claude")
+	claudeLaunchEnvironment(env)
+	config := execution.Config
+	options := providers.ProbeCommandOptions{Cwd: s.accounts.executions.cwd, Kind: config.Kind, Env: probeEnvironmentEntries(env)}
+	config.LaunchArgs = append(slices.Clone(config.LaunchArgs), "--strict-mcp-config", "--settings", `{"disableAllHooks":true}`)
+	var usage struct {
+		Plan      *string        `json:"subscription_type"`
+		Available bool           `json:"rate_limits_available"`
+		Limits    map[string]any `json:"rate_limits"`
 	}
-	credentials := readClaudeStateObject(filepath.Join(path, ".credentials.json"))
-	if credentials == nil {
-		keychain := s.accounts.removal.keychain
-		var scoped *string
-		if relocated {
-			scoped = keychain.ReadManaged(path)
-		} else if keychain.platform == "darwin" {
-			found := keychain.run([]string{"find-generic-password", "-s", legacyClaudeKeychainService, "-a", keychain.username(), "-w"}, nil)
-			if found.status == 0 {
-				scoped = &found.stdout
-			}
+	if err := readClaudeControl(ctx, config, options, "get_usage", &usage); err != nil {
+		switch {
+		case errors.Is(err, errClaudeControlRejected):
+			return errors.New("Update Claude Code to see its usage.")
+		case ctx.Err() != nil:
+			return ctx.Err()
 		}
-		if scoped != nil {
-			_ = json.Unmarshal([]byte(*scoped), &credentials)
-		}
+		return errClaudeUsageUnread
 	}
-	oauth := accountObject(credentials["claudeAiOauth"])
-	token := accountString(oauth, "accessToken")
-	if token == nil {
+	if !usage.Available {
 		return errProviderUsageUnavailable
 	}
-	if expires, ok := usageNumber(oauth["expiresAt"]); ok && float64(time.Now().UnixMilli()) >= expires {
-		return errors.New("Claude Code sign-in has expired.")
-	}
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, claudeUsageURL, nil)
-	if err != nil {
-		return err
-	}
-	request.Header.Set("Authorization", "Bearer "+*token)
-	request.Header.Set("anthropic-beta", "oauth-2025-04-20")
-	request.Header.Set("User-Agent", "claude-code/2.1.0")
-	data, err := s.requestQuotaJSON(request)
-	if err != nil {
-		return err
+	if usage.Limits == nil {
+		// Claude Code is signed in but got no answer from Anthropic.
+		return errProviderQuotaConnection
 	}
 	parseWindow := func(name string, duration int) *c.ProviderUsageWindow {
-		window := accountObject(data[name])
-		used := window["utilization"]
-		if used == nil {
-			used = window["used_percentage"]
-		}
-		return usageWindow(used, window["resets_at"], duration)
+		window := accountObject(usage.Limits[name])
+		return usageWindow(window["utilization"], window["resets_at"], duration)
 	}
 	result.Session, result.Weekly = parseWindow("five_hour", 300), parseWindow("seven_day", 10080)
-	result.PlanType = claudePlanType(oauth)
+	if result.PlanType = usage.Plan; usage.Plan != nil && strings.EqualFold(*usage.Plan, "max") {
+		// Only the sign-in status tells Max 5x from 20x.
+		var status struct{ PlanTier string }
+		if output, err := providers.RunProbeCommandResult(ctx, config.BinaryPath, []string{"auth", "status", "--json"}, options); err == nil && json.Unmarshal([]byte(output.Stdout), &status) == nil {
+			result.PlanType = claudePlanType(*usage.Plan, status.PlanTier)
+		}
+	}
 	return nil
 }
 
-// claudePlanType reads the subscription Claude Code stored with its sign-in.
-// Max reports its 5x or 20x tier only through rateLimitTier.
-func claudePlanType(oauth map[string]any) *string {
-	plan := accountString(oauth, "subscriptionType")
-	if plan == nil || !strings.EqualFold(*plan, "max") {
-		return plan
-	}
-	if tier := accountString(oauth, "rateLimitTier"); tier != nil {
-		for _, size := range []string{"20x", "5x"} {
-			if strings.Contains(strings.ToLower(*tier), size) {
-				value := "max" + strings.TrimSuffix(size, "x")
-				return &value
-			}
+func claudePlanType(plan, tier string) *string {
+	for _, size := range []string{"20", "5"} {
+		if strings.Contains(strings.ToLower(tier), size+"x") {
+			plan = "max" + size
+			break
 		}
 	}
-	return plan
+	return &plan
 }
 
 func usageNumber(value any) (float64, bool) {
@@ -320,6 +334,9 @@ func parseQuotaCredits(value map[string]any, backend bool) *c.CodexResetCredits 
 	return out
 }
 
+// errClaudeUsageUnread is a Claude Code that did not run or ended early, such as
+// while it updates.
+var errClaudeUsageUnread = errors.New("Claude Code could not be asked for its usage.")
 var errProviderQuotaConnection = errors.New("Provider quota connection failed.")
 
 type providerQuotaHTTPError int
@@ -332,7 +349,7 @@ func providerUsageTransient(err error) bool {
 	if errors.As(err, &status) {
 		return status == 429 || status >= 500
 	}
-	return errors.Is(err, errProviderQuotaConnection) || errors.Is(err, context.DeadlineExceeded)
+	return errors.Is(err, errProviderQuotaConnection) || errors.Is(err, errClaudeUsageUnread) || errors.Is(err, context.DeadlineExceeded)
 }
 
 func (e providerQuotaHTTPError) Error() string {

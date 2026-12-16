@@ -528,28 +528,42 @@ func TestClaudeAccountExecutionUsesOwnedCredentialsAndSharedState(t *testing.T) 
 			if err != nil || string(credential) != "managed-credential" {
 				t.Fatal("execution imported system credentials", err)
 			}
-			fixture := `{"claudeAiOauth":{"accessToken":"managed-test-token","expiresAt":4102444800000}}`
-			if err := os.WriteFile(filepath.Join(owned, ".credentials.json"), []byte(fixture), 0600); err != nil {
+			// The quota belongs to the account whose sign-in Claude Code was
+			// started with, and asking for it must not start a conversation.
+			result.Config.BinaryPath = filepath.Join(root, "claude")
+			// Claude keeps the last --settings, so the user's own must not bring
+			// their hooks back. A Claude that cannot run now keeps the last reading.
+			result.Config.LaunchArgs = []string{"--settings", "team.json"}
+			script := `#!/bin/sh
+[ "$CLAUDE_CONFIG_DIR" = "` + owned + `" ] || exit 1
+if [ "$1" = auth ]; then echo '{"loggedIn":true,"planTier":"max_20x"}'; exit; fi
+for last; do :; done
+[ "$last" = '{"disableAllHooks":true}' ] || exit 1
+while IFS= read -r line; do
+	id=${line#*'"request_id":"'}; id=${id%%'"'*}
+	case "$line" in
+		*'"subtype":"initialize"'*) response='{}';;
+		*'"subtype":"get_usage"'*) response='{"subscription_type":"max","rate_limits_available":true,"rate_limits":{"five_hour":{"utilization":25},"seven_day":{"utilization":47}}}';;
+		*) exit 1;;
+	esac
+	printf '{"type":"control_response","response":{"subtype":"success","request_id":"%s","response":%s}}\n' "$id" "$response"
+done
+`
+			if err := os.WriteFile(result.Config.BinaryPath, []byte(script), 0700); err != nil {
 				t.Fatal(err)
 			}
-			usage := &ProviderUsage{accounts: &ProviderAccountRuntime{executions: owner}, http: &http.Client{
-				Transport: quotaTestTransport(func(request *http.Request) (*http.Response, error) {
-					if request.Method != http.MethodGet || request.URL.String() != claudeUsageURL || request.Header.Get("Authorization") != "Bearer managed-test-token" {
-						t.Fatal("Claude quota request used the wrong credential scope or endpoint")
-					}
-					return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"five_hour":{"utilization":25},"seven_day":{"utilization":47}}`))}, nil
-				}),
-			}}
+			usage := &ProviderUsage{accounts: &ProviderAccountRuntime{executions: owner}}
 			var quota c.ProviderAccountUsage
 			if err := usage.readClaudeUsage(context.Background(), result, &quota); err != nil || quota.Session == nil || quota.Weekly == nil ||
-				quota.Session.UsedPercent != 25 || quota.Weekly.UsedPercent != 47 {
-				t.Fatal("Claude returned unusable account quota", err)
+				quota.Session.UsedPercent != 25 || quota.Weekly.UsedPercent != 47 || quota.PlanType == nil || *quota.PlanType != "max20" {
+				t.Fatalf("Claude returned unusable account quota: %+v, %v", quota, err)
 			}
-			raw, err = os.ReadFile(filepath.Join(owned, ".credentials.json"))
-			if err != nil || string(raw) != fixture {
-				t.Fatal("quota query rewrote Claude's credential", err)
+			if err := os.WriteFile(result.Config.BinaryPath, []byte("#!/bin/sh\nexit 1\n"), 0700); err != nil {
+				t.Fatal(err)
 			}
-
+			if err := usage.readClaudeUsage(context.Background(), result, &quota); err == nil || !providerUsageTransient(err) {
+				t.Fatalf("a Claude that did not run counts as an answer: %v", err)
+			}
 		})
 	}
 }
@@ -1327,6 +1341,43 @@ func TestCodexQuotaKeepsEveryPlanWindow(t *testing.T) {
 	session, weekly = codexQuotaWindows(map[string]any{"primary": window(5, 1440), "secondary": window(40, 4320)})
 	if session == nil || session.WindowMinutes != 1440 || weekly == nil || weekly.WindowMinutes != 4320 || weekly.UsedPercent != 40 {
 		t.Fatalf("second unmatched window dropped: session=%+v weekly=%+v", session, weekly)
+	}
+}
+
+// Codex updates carry only the limits it has news of. Reading one as complete
+// would hide a nearly used up week, and a model's own limit is not the account's.
+func TestCodexLimitUpdatesKeepWhatTheyLeaveOut(t *testing.T) {
+	t.Parallel()
+	storage, _ := sqliteFixture(t)
+	configs, err := storage.ListProviders()
+	if err != nil {
+		t.Fatal(err)
+	}
+	config := configs[slices.IndexFunc(configs, func(config c.ProviderInstanceConfig) bool { return config.InstanceID == "codex" })]
+	config.Enabled = true
+	if err := storage.UpsertProvider(config); err != nil {
+		t.Fatal(err)
+	}
+	bus, err := NewRuntimeEventBus("limits")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(bus.Close)
+	usage := NewProviderUsage(context.Background(), storage, nil, bus, NewProviderBackgroundPolicy(nil))
+	t.Cleanup(usage.Close)
+	for _, update := range []string{
+		`{"limitId":"codex","primary":{"usedPercent":10,"windowDurationMins":300,"resetsAt":1799726434},"secondary":{"usedPercent":91,"windowDurationMins":10080,"resetsAt":1799726434}}`,
+		`{"limitId":"codex","primary":{"usedPercent":12,"windowDurationMins":null},"secondary":null}`,
+		`{"limitId":"codex_other","primary":{"usedPercent":100,"windowDurationMins":300}}`,
+	} {
+		usage.ingestCodexLimits(config, nil, json.RawMessage(`{"rateLimits":`+update+`}`))
+	}
+	value := usage.cache[providerQuotaKey("codex", nil)]
+	if value.Session == nil || value.Session.UsedPercent != 12 || value.Session.WindowMinutes != 300 || value.Session.ResetsAt == nil {
+		t.Fatalf("partial update misread the short window: %+v", value.Session)
+	}
+	if value.Weekly == nil || value.Weekly.UsedPercent != 91 {
+		t.Fatalf("partial update dropped the week: %+v", value.Weekly)
 	}
 }
 
