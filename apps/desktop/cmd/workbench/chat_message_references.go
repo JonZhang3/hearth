@@ -112,7 +112,7 @@ func (d *desktop) markdownText(ctx *n.Context, state *chatMarkdownState, part ch
 			if file.Kind == "file" {
 				if target, ok := resolveChatPath(file.Label, state.worktreePath, false); ok {
 					label := path.Base(file.Label)
-					d.chatInlineFile(ctx, state.worktree, label, target, true, file.PathKind == "directory" || strings.HasSuffix(file.Label, "/"))
+					d.chatInlineFile(ctx, state, label, target, true, file.PathKind == "directory" || strings.HasSuffix(file.Label, "/"))
 					return
 				}
 			}
@@ -120,7 +120,7 @@ func (d *desktop) markdownText(ctx *n.Context, state *chatMarkdownState, part ch
 			return
 		}
 		t := d.theme
-		token := d.composerInlineObject(ref.skill, composerSkillIcon(ref.skill), nil, t.Tokens.Color("skill-foreground"), 30*t.UIFontSize*.6, true)
+		token := d.composerInlineObject(ref.skill, composerSkillIcon(ref.skill), nil, t.Tokens.Color("user-bubble-foreground"), 30*t.UIFontSize*.6, t.Tokens.Color("user-bubble-chip"))
 		n.RichText(ctx, n.Span{Text: "\uFFFC", ObjectWidth: token.Width, ObjectHeight: token.Height - token.Descent, ObjectDescent: token.Descent}).
 			Label(ref.skill).DrawObjects(func(p *n.Painter, _ int, r n.Rect) { token.Draw(p, r, r.Y+r.H-token.Descent) })
 	})

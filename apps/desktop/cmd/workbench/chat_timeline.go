@@ -502,8 +502,8 @@ func (d *desktop) chatMessagePart(ctx *n.Context, view *chatView, message c.Chat
 			if (message.Role != "user" && !hasAssistantImage) || strings.TrimSpace(message.Content) != "" {
 				t.MessageBubble(ctx, scope, "").Children(func() {
 					variant := u.BubbleGhost
-					if message.Role == "user" && message.Source != "agent-notification" {
-						variant = u.BubbleSoft
+					if chatMessageInBubble(message) {
+						variant = u.BubbleUser
 					}
 					t.MessageBubbleContent(ctx, scope, u.MessageBubbleOptions{Variant: variant}, func() {
 						body := func() { d.chatMarkdownPart(ctx, view, message, block) }

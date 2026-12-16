@@ -15,7 +15,7 @@ type MessageBubbleState struct {
 	measured    bool
 }
 
-// MessageBubbleCollapsible is the four-line measured message preview used by Chat.
+// MessageBubbleCollapsible is the four-line measured preview of a long user message.
 func (t *Theme) MessageBubbleCollapsible(ctx *n.Context, state *MessageBubbleState, more, less string, hold func(n.Element), content func()) {
 	n.Column(ctx).FillWidth().Children(func() {
 		frame := n.Column(ctx).FillWidth().Clip()
@@ -58,7 +58,7 @@ func (t *Theme) MessageBubbleCollapsible(ctx *n.Context, state *MessageBubbleSta
 			label = less
 		}
 		button := t.Button(ctx, ButtonOptions{Label: label, Variant: ButtonGhost, Size: "sm", Children: func() {
-			n.Text(ctx, label).FontSize(t.UIFontSize * 12 / 14).FontWeight(500).TextColor(t.Tokens.Color("muted-foreground"))
+			n.Text(ctx, label).FontSize(t.UIFontSize * 12 / 14).FontWeight(500).TextColor(t.Tokens.Color("user-bubble-foreground"))
 			angle := float32(0)
 			if state.Open {
 				angle = 180

@@ -23,6 +23,7 @@ import (
 type chatMarkdownState struct {
 	reading                  *n.ListReading
 	compact, streaming       bool
+	bubble                   bool // the text sits in the user's tinted bubble
 	scroll                   map[int]*n.ScrollState
 	wanted, parsed           string
 	content                  *chatMarkdownContent
@@ -49,6 +50,29 @@ type chatMarkdownState struct {
 	fade                     chatStreamFade
 }
 
+// chatMessageInBubble reports whether the user wrote message. Notifications of
+// background agents share the user's role but read as plain text.
+func chatMessageInBubble(message c.ChatMessage) bool {
+	return message.Role == "user" && message.Source != "agent-notification"
+}
+
+// chatTextColor is the color of a message's prose, in the user's bubble or outside.
+func chatTextColor(t *u.Theme, bubble bool) n.Color {
+	if bubble {
+		return t.Tokens.Color("user-bubble-foreground")
+	}
+	return t.Tokens.Color("foreground")
+}
+
+// chatCodeSpan is inline code on the surface of the message around it.
+func chatCodeSpan(t *u.Theme, bubble bool, value string) n.Span {
+	span := t.InlineCodeSpan(value)
+	if bubble {
+		span.Background = t.Tokens.Color("user-bubble-chip")
+	}
+	return span
+}
+
 func (d *desktop) chatMarkdown(ctx *n.Context, view *chatView, message c.ChatMessage) {
 	d.chatMarkdownPart(ctx, view, message, nil)
 }
@@ -72,6 +96,7 @@ func (d *desktop) chatMarkdownPart(ctx *n.Context, view *chatView, message c.Cha
 
 	state.reading = &view.reading
 	state.compact = message.Role == "user"
+	state.bubble = chatMessageInBubble(message)
 	state.streaming = message.Status == "streaming"
 	state.worktree = view.snapshot.Thread.WorktreeID
 	state.worktreePath = d.chatWorktreePath(state.worktree)
@@ -450,7 +475,11 @@ func (d *desktop) markdownList(ctx *n.Context, state *chatMarkdownState, part ch
 						marker = "☑"
 					}
 				}
-				n.Text(ctx, marker).Width(markerWidth).TextAlign(n.End).FontSize(t.UIFontSize).LineHeight(24 / t.UIFontSize).TextColor(t.Tokens.Color("muted-foreground"))
+				markerColor := t.Tokens.Color("muted-foreground")
+				if state.bubble {
+					markerColor = chatTextColor(t, true)
+				}
+				n.Text(ctx, marker).Width(markerWidth).TextAlign(n.End).FontSize(t.UIFontSize).LineHeight(24 / t.UIFontSize).TextColor(markerColor)
 				n.Column(ctx).Grow(1).MinWidth(0).Gap(8 * unit).Children(func() {
 					for child := range item.Children() {
 						d.markdownBlock(ctx, state, part, child, false, false)
@@ -532,19 +561,19 @@ func (d *desktop) markdownInlineRange(ctx *n.Context, state *chatMarkdownState, 
 			value := part.doc.CodeSpan(v)
 			if !linked && chatInlineLooksLikePath(value, state.worktreePath) {
 				if target, ok := resolveChatPath(value, state.worktreePath, true); ok {
-					d.chatInlineFile(ctx, state.worktree, value, target, true, strings.HasSuffix(value, "/"))
+					d.chatInlineFile(ctx, state, value, target, true, strings.HasSuffix(value, "/"))
 					continue
 				}
 			}
 			e := n.Text(ctx, "")
 			if !linked && chatDirectoryCandidate.MatchString(value) {
 				if target, ok := resolveChatPath(value, state.worktreePath, true); ok && d.chatPathKind(ctx, e, state.worktree, target) == "directory" {
-					d.chatInlineFileLabel(ctx, e, state.worktree, value, target, true, true, "directory")
+					d.chatInlineFileLabel(ctx, e, state.worktree, value, target, true, true, "directory", state.bubble)
 					continue
 				}
 			}
 			e.Children(func() {
-				n.RichText(ctx, t.InlineCodeSpan(value))
+				n.RichText(ctx, chatCodeSpan(t, state.bubble, value))
 			})
 		case *ast.RawHTML:
 			n.Text(ctx, part.doc.RawHTML(v))
@@ -574,7 +603,7 @@ func (d *desktop) markdownLink(ctx *n.Context, state *chatMarkdownState, href, l
 		return
 	}
 	if target, ok := resolveChatPath(href, state.worktreePath, true); ok {
-		d.chatInlineFile(ctx, state.worktree, label, target, false, strings.HasSuffix(href, "/"))
+		d.chatInlineFile(ctx, state, label, target, false, strings.HasSuffix(href, "/"))
 	} else {
 		n.Text(ctx, label)
 	}
@@ -681,7 +710,8 @@ func (d *desktop) markdownCode(ctx *n.Context, state *chatMarkdownState, part ch
 	if state.compact {
 		radius = u.RadiusLG
 	}
-	block := u.CodeBlock(ctx.Key(key), t.Tokens.Color("sunken"), radius)
+	// Code keeps its neutral surface and text inside a tinted user bubble.
+	block := u.CodeBlock(ctx.Key(key), t.Tokens.Color("sunken"), radius).TextColor(t.Tokens.Color("foreground"))
 	var diagram *chatMarkdownMediaEntry
 	if strings.EqualFold(language, "mermaid") && !state.streaming && state.media != nil {
 		mediaKey := chatMarkdownMediaKey{mermaid: true, source: value, theme: d.markdownDiagramTheme()}

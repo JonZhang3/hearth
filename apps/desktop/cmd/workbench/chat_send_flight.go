@@ -513,7 +513,7 @@ func (d *desktop) chatSendCopy(ctx *n.Context, view *chatView, frame n.Element) 
 		}
 		ghost.Opacity(0)
 	}
-	fill := t.Tokens.Color("muted")
+	fill := t.Tokens.Color("user-bubble")
 	ghost.Children(func() {
 		if len(f.images) > 0 {
 			count := float32(len(f.images))
@@ -538,7 +538,7 @@ func (d *desktop) chatSendCopy(ctx *n.Context, view *chatView, frame n.Element) 
 		if !f.hasBubble {
 			return
 		}
-		bubble := t.MessageBubbleText(n.Column(ctx.Key("bubble")))
+		bubble := t.MessageBubbleText(n.Column(ctx.Key("bubble"))).TextColor(t.Tokens.Color("user-bubble-foreground"))
 		if f.phase == chatSendLaunching {
 			f.bubble = bubble.LayoutBounds()
 		}

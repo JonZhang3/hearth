@@ -275,7 +275,7 @@ func (d *desktop) chatMarkdownFormula(ctx *n.Context, state *chatMarkdownState, 
 		}
 		figure := entry.figure
 		size := t.UIFontSize
-		color := t.Tokens.Color("foreground")
+		color := chatTextColor(t, state.bubble)
 		width, height := figure.Width*size, figure.Height*size
 		if width <= 0 || height <= 0 || math.IsNaN(float64(width+height)) || math.IsInf(float64(width+height), 0) {
 			fallback()

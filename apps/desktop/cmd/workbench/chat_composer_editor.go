@@ -355,17 +355,18 @@ func (d *desktop) composerEditorOptions(state *composerEditor, label, placeholde
 				if label == "" {
 					label = d.tr.ChatResponsePreviewImage()
 				}
-				shape := d.composerInlineObject(label, "Image01Icon", nil, t.Tokens.Color("primary"), 300, false)
+				shape := d.composerInlineObject(label, "Image01Icon", nil, t.Tokens.Color("primary"), 300, ui.Transparent)
 				return shape.Width, shape.Height, shape.drawInEditor
 			}
 			ref, ok := data.(composerReference)
 			if !ok {
 				return 0, 0, nil
 			}
-			label, icon, color := ref.skill, composerSkillIcon(ref.skill), t.Tokens.Color("skill-foreground")
+			label, icon, color, pill := ref.skill, composerSkillIcon(ref.skill), t.Tokens.Color("skill-foreground"), t.Tokens.Color("skill-surface")
 			var artwork *ui.SVG
 			if ref.file.ID != "" {
 				label, icon, color = path.Base(ref.file.Label), "", t.Tokens.Color("primary")
+				pill = ui.Transparent
 				if ref.file.Kind == "browser" {
 					label, icon = ref.file.Label, "Globe02Icon"
 				} else if ref.file.PathKind == "directory" {
@@ -374,7 +375,7 @@ func (d *desktop) composerEditorOptions(state *composerEditor, label, placeholde
 					artwork, color = fileicons.Artwork(ref.file.Label, t.Tokens.Dark)
 				}
 			}
-			shape := d.composerInlineObject(label, icon, artwork, color, 300, ref.skill != "")
+			shape := d.composerInlineObject(label, icon, artwork, color, 300, pill)
 			return shape.Width, shape.Height, shape.drawInEditor
 		},
 	}

@@ -437,18 +437,18 @@ func (d *desktop) chatPathKind(ctx *n.Context, e n.Element, worktree string, tar
 	return ""
 }
 
-func (d *desktop) chatInlineFile(ctx *n.Context, worktree, label string, target chatPathTarget, mono, directory bool) {
+func (d *desktop) chatInlineFile(ctx *n.Context, state *chatMarkdownState, label string, target chatPathTarget, mono, directory bool) {
 	e := n.Text(ctx, "")
-	d.chatInlineFileLabel(ctx, e, worktree, label, target, mono, directory, d.chatPathKind(ctx, e, worktree, target))
+	d.chatInlineFileLabel(ctx, e, state.worktree, label, target, mono, directory, d.chatPathKind(ctx, e, state.worktree, target), state.bubble)
 }
 
-func (d *desktop) chatInlineFileLabel(ctx *n.Context, e n.Element, worktree, label string, target chatPathTarget, mono, directory bool, kind string) {
+func (d *desktop) chatInlineFileLabel(ctx *n.Context, e n.Element, worktree, label string, target chatPathTarget, mono, directory bool, kind string, bubble bool) {
 	directory = directory || kind == "directory"
 	unavailable := kind == "missing" || directory && !target.inside
 	d.styleChatInlineLink(ctx, e, chatLinkLocation(target))
 	if mono && unavailable {
-		e.Label(label).TextColor(d.theme.Tokens.Color("foreground")).Children(func() {
-			n.RichText(ctx, d.theme.InlineCodeSpan(label))
+		e.Label(label).TextColor(chatTextColor(d.theme, bubble)).Children(func() {
+			n.RichText(ctx, chatCodeSpan(d.theme, bubble, label))
 		})
 	} else {
 		if mono {

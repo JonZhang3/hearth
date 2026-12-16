@@ -1231,7 +1231,7 @@ func (d *desktop) chatPathChip(ctx *n.Context, worktree, value, action string) {
 		// on inline spans but resolves a paragraph-level underline as solid.
 		n.Text(ctx, "").SingleLine().MinWidth(0).Children(func() {
 			link := n.Text(ctx, "")
-			d.chatInlineFileLabel(ctx, link, worktree, display, target, true, directory, "")
+			d.chatInlineFileLabel(ctx, link, worktree, display, target, true, directory, "", false)
 			link.Label(tr.ChatResponseOpenFilePath(target.full))
 		})
 		copy := t.Button(ctx, u.ButtonOptions{Label: tr.ChatResponseCopyFilePath(target.full), Variant: u.ButtonGhost, Size: "icon-xs", Children: func() {

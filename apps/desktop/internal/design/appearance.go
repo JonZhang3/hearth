@@ -232,10 +232,21 @@ func ResolveAppearance(p AppearancePreferences, mode ColorMode) ResolvedAppearan
 	}
 	surfaces := []string{bg, canvas, hover, raised}
 	mutedText := readableColor(secondaryText, fg, surfaces, 4.5)
+	// The user's messages sit on a tint of the accent. A tint too faint to see,
+	// from a custom accent close to the background, moves toward the foreground.
+	tint := .1
+	if mode == Dark {
+		tint = .16
+	}
+	bubble := readableColor(mixHex(bg, accent, tint), fg, []string{bg}, 1.06)
+	bubbleText := tintedText(bubble, fg, accent)
 	// Primary used as text, such as links and selected toggles, must stay readable
 	// when a family's accent is too light or too dark for its background.
 	toggle, toggleHover := mixHex(bg, accent, .16), mixHex(bg, accent, .24)
-	primaryText := readableColor(accent, fg, []string{bg, canvas}, 4.5)
+	primaryText := readableColor(accent, fg, []string{bg, canvas, bubble}, 4.5)
+	if contrast(primaryText, bubble) < 4.5 {
+		primaryText = readableColor(accent, accentText(bubble), []string{bg, canvas, bubble}, 4.5)
+	}
 	toggleText := readableColor(accent, fg, []string{toggle, toggleHover}, 4.5)
 	// Selection keeps its tint visible even when the accent is close to the background.
 	selectionTint := accent
@@ -257,6 +268,7 @@ func ResolveAppearance(p AppearancePreferences, mode ColorMode) ResolvedAppearan
 		"context-fill":      readableColor(bg, fg, surfaces, 3),
 		"primary-text":      primaryText,
 		"toggle-foreground": toggleText,
+		"user-bubble":       bubble, "user-bubble-foreground": bubbleText,
 	}
 	if theme.ID != "hearth" {
 		tokens["primary-hover"] = mixHex(accent, accentText(primaryForeground), .08)
@@ -283,7 +295,7 @@ func ResolveAppearance(p AppearancePreferences, mode ColorMode) ResolvedAppearan
 	}
 	// Readability corrections apply to every family, including Hearth's defaults;
 	// Hearth's own family tokens below still take precedence where it sets them.
-	for _, key := range []string{"muted-foreground", "faint-foreground", "context-fill", "primary-text", "toggle-foreground", "primary-foreground"} {
+	for _, key := range []string{"muted-foreground", "faint-foreground", "context-fill", "primary-text", "toggle-foreground", "primary-foreground", "user-bubble", "user-bubble-foreground"} {
 		applied[key] = tokens[key]
 	}
 	if mode == Light {
@@ -313,6 +325,30 @@ func hexChannels(color string) [3]float64 {
 func mixHex(background, foreground string, amount float64) string {
 	a, b := hexChannels(background), hexChannels(foreground)
 	return fmt.Sprintf("#%02x%02x%02x", int(math.Floor(a[0]+(b[0]-a[0])*amount+.5)), int(math.Floor(a[1]+(b[1]-a[1])*amount+.5)), int(math.Floor(a[2]+(b[2]-a[2])*amount+.5)))
+}
+
+// tintedText is a deep or pale shade of accent for prose on surface, a tint of
+// the same accent. The foreground gives only its lightness, since its own hue can
+// cancel the accent's. Both gain contrast toward black or white before they mix,
+// which would otherwise wash the hue out.
+func tintedText(surface, fg, accent string) string {
+	ink, on := accentText(surface), []string{surface}
+	c := hexChannels(fg)
+	gray := int(math.Floor(c[0]*.2126 + c[1]*.7152 + c[2]*.0722 + .5))
+	plain := readableColor(fmt.Sprintf("#%02x%02x%02x", gray, gray, gray), ink, on, 7)
+	hue := readableColor(accent, ink, on, 7)
+	text := hue
+	// A muted accent takes a larger share, until its hue shows.
+	for share := 4; share < 10; share++ {
+		mixed := mixHex(plain, hue, float64(share)/10)
+		if c := hexChannels(mixed); max(c[0], c[1], c[2])-min(c[0], c[1], c[2]) >= 20 {
+			text = mixed
+			break
+		}
+	}
+	text = readableColor(text, ink, on, 7)
+	// user-bubble-chip, under inline code and skills.
+	return readableColor(text, ink, []string{surface, mixHex(surface, fg, .08)}, 4.5)
 }
 func luminance(color string) float64 {
 	c := hexChannels(color)

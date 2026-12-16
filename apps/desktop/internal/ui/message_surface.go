@@ -11,6 +11,7 @@ type MessageBubbleVariant string
 const (
 	BubbleSolid   MessageBubbleVariant = "solid"
 	BubbleSoft    MessageBubbleVariant = "soft"
+	BubbleUser    MessageBubbleVariant = "user"
 	BubbleTint    MessageBubbleVariant = "tint"
 	BubbleOutline MessageBubbleVariant = "outline"
 	BubbleGhost   MessageBubbleVariant = "ghost"
@@ -73,6 +74,9 @@ func (t *Theme) MessageBubbleContent(ctx *n.Context, scope MessageContext, o Mes
 			case BubbleSolid:
 				fill = t.Tokens.Color("foreground")
 				root.TextColor(t.Tokens.Color("background"))
+			case BubbleUser:
+				fill = t.Tokens.Color("user-bubble")
+				root.TextColor(t.Tokens.Color("user-bubble-foreground"))
 			case BubbleTint:
 				fill = t.Tokens.Color("primary").Alpha(.1)
 			case BubbleOutline:

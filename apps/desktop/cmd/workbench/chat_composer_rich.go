@@ -98,8 +98,11 @@ func (a composerObjectArt) drawInEditor(p *n.Painter, r n.Rect) {
 	a.Draw(p, r, r.Y+r.H)
 }
 
-func (d *desktop) composerInlineObject(label, icon string, svg *n.SVG, color n.Color, maxWidth float32, skill bool) composerObjectArt {
+// composerInlineObject draws a file or image reference, or a skill on a pill of
+// the given color, with its label in the icon's color. Files pass no pill.
+func (d *desktop) composerInlineObject(label, icon string, svg *n.SVG, color n.Color, maxWidth float32, pill n.Color) composerObjectArt {
 	t := d.theme
+	skill := pill != n.Transparent
 	size := t.UIFontSize
 	iconSize := size
 	if svg == nil && icon != "" {
@@ -117,7 +120,7 @@ func (d *desktop) composerInlineObject(label, icon string, svg *n.SVG, color n.C
 		iconGap = 5
 		maxWidth = min(maxWidth, 30*size*.6)
 		labelFont = bodyFont
-		labelColor = t.Tokens.Color("skill-foreground")
+		labelColor = color
 	}
 	available := maxWidth - 2*padX
 	if svg != nil {
@@ -163,7 +166,7 @@ func (d *desktop) composerInlineObject(label, icon string, svg *n.SVG, color n.C
 		labelY := baseline - labelBaseline
 		if skill {
 			r.Y = center - r.H/2
-			p.Fill(r, t.Tokens.Color("skill-surface"), 6)
+			p.Fill(r, pill, 6)
 			// Optically center the label while keeping a common baseline across skill names.
 			labelY -= size / 10
 		} else {
