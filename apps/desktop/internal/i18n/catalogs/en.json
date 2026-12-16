@@ -517,6 +517,7 @@
   "chatQueue.title": "Pending messages",
   "chatResponse.accept": "Allow once",
   "chatResponse.acceptAlways": "Allow always",
+  "chatResponse.acceptEditsForSession": "Allow all edits for this session",
   "chatResponse.acceptForSession": "Allow for this session",
   "chatResponse.accountRemoved": "The agent account used by this conversation was removed. Choose another account or agent to continue in a new session.",
   "chatResponse.actions.edit.active": "Editing",

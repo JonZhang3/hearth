@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -41,22 +42,7 @@ type chatProviderTurn struct {
 	mu                         sync.Mutex
 	replies                    map[string]chatProviderReply
 	requestIDs                 map[string]string
-}
-
-func (p *chatProviderTurn) emit(method string, fields map[string]any, request string) error {
-	if fields == nil {
-		fields = map[string]any{}
-	}
-	fields["threadId"], fields["turnId"] = p.nativeID, p.execution.logicalTurn
-	data, err := json.Marshal(fields)
-	if err != nil {
-		return err
-	}
-	var id json.RawMessage
-	if request != "" {
-		id = json.RawMessage(request)
-	}
-	return p.service.projectProviderTurn(p.execution, p.config.Kind, p.nativeID, p.boundSessionID, codex.Message{Method: method, Params: data, ID: id})
+	stream                     providerStream
 }
 
 // Some providers repeat the start signal and others only report the boundary.
@@ -176,7 +162,7 @@ func (p *chatProviderTurn) started() error {
 
 // keep hands a process whose turn settled to the pool for the Chat's next turn.
 func (p *chatProviderTurn) keep(process providerProcess, fingerprint, sessionFile string) {
-	p.service.providerProcesses.checkin(&pooledProcess{threadID: p.thread.ID, instanceID: p.config.InstanceID, accountID: p.execution.providerAccountID, fingerprint: fingerprint, sessionFile: sessionFile, process: process}, providerKeepTTL)
+	p.service.providerProcesses.checkin(&pooledProcess{threadID: p.thread.ID, worktreeID: p.thread.WorktreeID, instanceID: p.config.InstanceID, accountID: p.execution.providerAccountID, fingerprint: fingerprint, sessionFile: sessionFile, process: process}, providerKeepTTL)
 }
 
 func (p *chatProviderTurn) complete(status string) error {
@@ -293,13 +279,15 @@ func (service *ChatService) runOtherChatProvider(ctx context.Context, execution 
 	}
 	switch config.Kind {
 	case "claude":
-		return p.runClaude(ctx)
+		err = p.runClaude(ctx)
 	case "pi":
-		return p.runPi(ctx)
+		err = p.runPi(ctx)
 	case "opencode":
-		return p.runOpenCode(ctx)
+		err = p.runOpenCode(ctx)
+	default:
+		return errors.New("Unsupported Chat Provider")
 	}
-	return errors.New("Unsupported Chat Provider")
+	return cmp.Or(err, p.closeStream())
 }
 
 func (p *chatProviderTurn) text() string {

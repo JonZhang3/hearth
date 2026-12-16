@@ -51,6 +51,9 @@ func projectChatInteraction(activity c.ChatActivity, provider string) json.RawMe
 				}
 			}
 			option := map[string]any{"id": id, "label": label}
+			if scope := chatProviderString(value, "scope"); scope != "" {
+				option["scope"] = scope
+			}
 			for _, key := range []string{"applyNetworkPolicyAmendment", "acceptWithNetworkPolicyAmendment"} {
 				if value[key] == nil {
 					continue

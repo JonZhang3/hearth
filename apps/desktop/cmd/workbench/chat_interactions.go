@@ -56,6 +56,8 @@ func (d *desktop) chatApprovalLabel(value string) string {
 		return tr.ChatResponseAcceptAlways()
 	case "acceptForSession":
 		return tr.ChatResponseAcceptForSession()
+	case "acceptEditsForSession":
+		return tr.ChatResponseAcceptEditsForSession()
 	case "allowRule":
 		return tr.ChatResponseAllowRule()
 	case "denyNetwork":

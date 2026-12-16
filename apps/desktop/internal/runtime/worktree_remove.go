@@ -62,6 +62,8 @@ func (p *ProjectAdder) RemoveWorktree(ctx context.Context, input c.WorktreeRemov
 		}
 	}
 	if input.DeleteWorktree && recordIndex >= 0 {
+		// A command still writing to the checkout would make Git fail midway.
+		resources.ReleaseChats(ids)
 		if out, err := worktreeGit(ctx, project.RootPath, "worktree", "remove", "--", w.Path); err != nil {
 			if ownLock {
 				_, _ = worktreeGit(ctx, project.RootPath, "worktree", "lock", "--reason", hearthWorktreeLock, "--", w.Path)

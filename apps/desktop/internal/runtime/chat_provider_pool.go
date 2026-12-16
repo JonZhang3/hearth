@@ -44,8 +44,12 @@ type providerProcess interface {
 	// released before another client opens it.
 	close()
 	// idle consumes output while no turn owns the process, until stop closes.
-	// activity reports output from the process itself.
-	idle(stop <-chan struct{}, activity func())
+	// activity reports output from the process itself. It returns true when the
+	// process began a reply on its own, which then needs a turn to read it.
+	idle(stop <-chan struct{}, activity func()) bool
+	// working tells whether work the Chat started still runs in the process
+	// after its turn ended, such as a build in the background.
+	working() bool
 }
 
 // sessionFileStamp identifies the session file content an idle process last saw.
@@ -66,6 +70,7 @@ func statSessionFile(path string) (sessionFileStamp, bool) {
 // sessionFile is set, a change another client makes to it retires the process.
 type pooledProcess struct {
 	threadID    string
+	worktreeID  string
 	instanceID  string
 	accountID   string
 	fingerprint string
@@ -78,6 +83,7 @@ type pooledProcess struct {
 	timer     *time.Timer
 	stopIdle  chan struct{}
 	idled     chan struct{}
+	replying  bool // The process began a reply on its own; read once idled closes.
 }
 
 type providerProcessPool struct {
@@ -88,6 +94,54 @@ type providerProcessPool struct {
 	watching bool
 	// pressure reports system memory pressure; idle processes yield to it.
 	pressure func() bool
+	// woke receives an idle process that began a reply on its own.
+	woke func(*pooledProcess)
+}
+
+// working tells whether closing an idle process would end work the Chat
+// started. Without a reader nothing can report that the work finished, so a
+// process no one reads counts as resting.
+func (p *pooledProcess) working() bool {
+	select {
+	case <-p.idled:
+		return false
+	default:
+		return p.process.working()
+	}
+}
+
+// restingLocked lists the idle processes that may be closed to make room.
+func (pool *providerProcessPool) restingLocked() []*pooledProcess {
+	return slices.DeleteFunc(slices.Collect(maps.Values(pool.idle)), (*pooledProcess).working)
+}
+
+// claim takes p out of the pool for a caller that already holds it.
+func (pool *providerProcessPool) claim(p *pooledProcess) bool {
+	pool.mu.Lock()
+	defer pool.mu.Unlock()
+	if pool.idle[p.threadID] != p {
+		return false
+	}
+	delete(pool.idle, p.threadID)
+	p.timer.Stop()
+	return true
+}
+
+// unread returns a Chat's idle process when it began a reply on its own that
+// no turn has taken yet.
+func (pool *providerProcessPool) unread(threadID string) *pooledProcess {
+	pool.mu.Lock()
+	defer pool.mu.Unlock()
+	if p := pool.idle[threadID]; p != nil {
+		select {
+		case <-p.idled:
+			if p.replying {
+				return p
+			}
+		default:
+		}
+	}
+	return nil
 }
 
 // touch keeps a Chat's idle process at least ttl longer, as a draft is still
@@ -111,7 +165,7 @@ func (pool *providerProcessPool) canWarm(threadID string) bool {
 
 func (pool *providerProcessPool) canWarmLocked(threadID string) bool {
 	return !pool.closed && pool.idle[threadID] == nil && pool.warming[threadID] == nil &&
-		len(pool.idle)+len(pool.warming) < providerIdleLimit && !pool.underPressure()
+		len(pool.restingLocked())+len(pool.warming) < providerIdleLimit && !pool.underPressure()
 }
 
 // reserveWarm claims the right to start a process for a Chat before its send.
@@ -172,7 +226,7 @@ func (pool *providerProcessPool) checkout(ctx context.Context, threadID, fingerp
 		reason = "process exited"
 	case p.fingerprint != fingerprint:
 		reason = "launch changed"
-	case p.sessionFile != "":
+	case p.sessionFile != "" && !p.replying:
 		if stamp, ok := statSessionFile(p.sessionFile); !ok || stamp != p.stamp {
 			reason = "session changed"
 		}
@@ -185,12 +239,13 @@ func (pool *providerProcessPool) checkout(ctx context.Context, threadID, fingerp
 	return p.process
 }
 
-// checkin keeps a process until ttl passes without a turn taking it.
+// checkin keeps a process until ttl passes without a turn taking it, or longer
+// while work the Chat started still runs in it.
 func (pool *providerProcessPool) checkin(p *pooledProcess, ttl time.Duration) {
 	stamp, stamped := statSessionFile(p.sessionFile)
 	alive := p.process.alive()
 	pool.mu.Lock()
-	if pool.closed || p.sessionFile != "" && !stamped || !alive || pool.underPressure() {
+	if pool.closed || p.sessionFile != "" && !stamped || !alive || pool.underPressure() && !p.process.working() {
 		pool.mu.Unlock()
 		p.process.close()
 		return
@@ -206,10 +261,10 @@ func (pool *providerProcessPool) checkin(p *pooledProcess, ttl time.Duration) {
 	}
 	p.stamp, p.idleSince, p.expires = stamp, time.Now(), time.Now().Add(ttl)
 	p.stopIdle, p.idled = make(chan struct{}), make(chan struct{})
-	p.timer = time.AfterFunc(ttl, func() { pool.retire(p) })
+	p.timer = time.AfterFunc(ttl, func() { pool.expire(p) })
 	pool.idle[p.threadID] = p
-	for len(pool.idle) > providerIdleLimit {
-		oldest := slices.MinFunc(slices.Collect(maps.Values(pool.idle)), func(a, b *pooledProcess) int { return a.idleSince.Compare(b.idleSince) })
+	for resting := pool.restingLocked(); len(resting) > providerIdleLimit; resting = pool.restingLocked() {
+		oldest := slices.MinFunc(resting, func(a, b *pooledProcess) int { return a.idleSince.Compare(b.idleSince) })
 		delete(pool.idle, oldest.threadID)
 		oldest.timer.Stop()
 		evicted = append(evicted, oldest)
@@ -230,8 +285,7 @@ func (pool *providerProcessPool) checkin(p *pooledProcess, ttl time.Duration) {
 // may write its session file, so it refreshes the stamp rather than reading
 // as another client's change.
 func (pool *providerProcessPool) runIdle(p *pooledProcess) {
-	defer close(p.idled)
-	p.process.idle(p.stopIdle, func() {
+	p.replying = p.process.idle(p.stopIdle, func() {
 		if p.sessionFile == "" {
 			return
 		}
@@ -243,25 +297,35 @@ func (pool *providerProcessPool) runIdle(p *pooledProcess) {
 			pool.mu.Unlock()
 		}
 	})
+	close(p.idled)
+	if p.replying && pool.woke != nil {
+		pool.woke(p)
+	}
 }
 
-func (pool *providerProcessPool) retire(p *pooledProcess) {
+// expire closes a process no turn took in time, unless it is still working.
+func (pool *providerProcessPool) expire(p *pooledProcess) {
 	pool.mu.Lock()
-	owned := pool.idle[p.threadID] == p
-	if owned {
-		delete(pool.idle, p.threadID)
+	if pool.idle[p.threadID] != p {
+		pool.mu.Unlock()
+		return
 	}
+	if p.working() {
+		p.expires = time.Now().Add(providerKeepTTL)
+		p.timer.Reset(providerKeepTTL)
+		pool.mu.Unlock()
+		return
+	}
+	delete(pool.idle, p.threadID)
 	pool.mu.Unlock()
-	if owned {
-		p.process.close()
-	}
+	p.process.close()
 }
 
 func (pool *providerProcessPool) underPressure() bool {
 	return pool.pressure != nil && pool.pressure()
 }
 
-// watchPressure releases every idle process while the system is short of
+// watchPressure releases every resting process while the system is short of
 // memory. It runs only while something is idle.
 func (pool *providerProcessPool) watchPressure() {
 	for {
@@ -275,7 +339,7 @@ func (pool *providerProcessPool) watchPressure() {
 		pool.mu.Unlock()
 		if pool.underPressure() {
 			log.Printf("Releasing idle Provider processes under memory pressure")
-			pool.discard(func(*pooledProcess) bool { return true })
+			pool.discard(func(p *pooledProcess) bool { return !p.working() })
 		}
 	}
 }
@@ -369,7 +433,7 @@ func (service *ChatService) prewarmProvider(thread c.ChatThread, target *chatLau
 		log.Printf("%s warm-up for Chat %s: %v", target.config.Kind, thread.ID, err)
 		return
 	}
-	service.providerProcesses.checkin(&pooledProcess{threadID: thread.ID, instanceID: target.config.InstanceID, accountID: target.accountID, fingerprint: fingerprint, sessionFile: sessionFile, process: process}, providerWarmTTL)
+	service.providerProcesses.checkin(&pooledProcess{threadID: thread.ID, worktreeID: thread.WorktreeID, instanceID: target.config.InstanceID, accountID: target.accountID, fingerprint: fingerprint, sessionFile: sessionFile, process: process}, providerWarmTTL)
 }
 
 // providerLaunchFingerprint captures every input a fresh Provider process

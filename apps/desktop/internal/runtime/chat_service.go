@@ -71,7 +71,14 @@ func NewChatService(storage *SQLiteStorage, sessions *ChatViewStore, events *Run
 	if storage == nil || sessions == nil || events == nil || resources == nil {
 		panic("Chat requires persistence, Worktree ownership and events")
 	}
-	return &ChatService{codexImageReads: make(chan struct{}, 2), providerProcesses: providerProcessPool{pressure: systemMemoryPressure}, storage: storage, sessions: sessions, events: events, registry: registry, resources: resources, live: map[string]*chatExecution{}, titles: map[string]*nativeChatTitleTask{}}
+	service := &ChatService{codexImageReads: make(chan struct{}, 2), providerProcesses: providerProcessPool{pressure: systemMemoryPressure}, storage: storage, sessions: sessions, events: events, registry: registry, resources: resources, live: map[string]*chatExecution{}, titles: map[string]*nativeChatTitleTask{}}
+	service.providerProcesses.woke = service.startClaudeWake
+	resources.mu.Lock()
+	resources.releaseChats = func(ids []string) {
+		service.providerProcesses.discard(func(p *pooledProcess) bool { return slices.Contains(ids, p.worktreeID) })
+	}
+	resources.mu.Unlock()
+	return service
 }
 
 // AttachSkills connects the desktop's shared Skill catalog before serving RPC.

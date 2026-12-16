@@ -54,6 +54,9 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 		reportChatTurnStage(ctx, "")
 		p.execution.timing.mark("launch")
 	}
+	if process.fingerprint == "" {
+		process.fingerprint = fingerprint
+	}
 	p.execution.browserSource = process.launch.browserSource
 	// Only a turn that settles cleanly hands the process back for reuse,
 	// bound to the session it now holds.
@@ -72,7 +75,7 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 			return
 		}
 		process.sessionID = p.boundSessionID
-		p.keep(process, fingerprint, file)
+		p.keep(process, process.fingerprint, file)
 	}()
 	abort := context.AfterFunc(ctx, func() { go process.close() })
 	defer abort()
@@ -132,11 +135,22 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 		return p.emit("provider.retry", map[string]any{"itemId": "claude:retry", "item": item}, "")
 	}
 	emitNotice := func(a *c.ChatActivity) error { return p.emit("claude.notice", map[string]any{"notice": a}, "") }
+	// Claude can be replying to finished background work when the message
+	// arrives, and answers the message in a later run unless it read it here.
+	held, read := process.takeHeld(), adopted
+	// Until Claude reads the message, output belongs to such a reply and does
+	// not confirm the message. Newer versions report when the message is queued
+	// and when its run starts.
+	waiting, reportsQueue := len(held) > 0, false
 	for {
 		var line []byte
 		var open bool
+		lines := process.lines
+		if len(held) > 0 {
+			lines = held
+		}
 		select {
-		case line, open = <-process.lines:
+		case line, open = <-lines:
 			if !open {
 				if err := ctx.Err(); err != nil {
 					return err
@@ -185,13 +199,27 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 		if err = json.Unmarshal(line, &event); err != nil {
 			return err
 		}
+		process.track(event)
 		kind := chatProviderString(event, "type")
+		if id := p.execution.input.MessageID; claudeAnswersMessage(event, id) {
+			read = true
+		} else if kind == "command_lifecycle" && event["command_uuid"] == id {
+			if event["state"] == "queued" {
+				waiting, reportsQueue = true, true
+			} else {
+				read = true
+			}
+		}
+		if kind == "result" && !read && event["parent_tool_use_id"] == nil && chatProviderObject(event, "origin")["kind"] == "task-notification" {
+			waiting = reportsQueue
+			continue
+		}
 		// Initialization identifies the session. A root turn event confirms that
 		// Claude actually accepted the prompt in that session.
 		turnEvent := kind == "assistant" && event["error"] == nil || kind == "stream_event" && chatProviderObject(event, "event")["type"] == "message_start" ||
 			kind == "control_request" && chatProviderObject(event, "request")["subtype"] == "can_use_tool" ||
 			kind == "result" && event["subtype"] == "success" && event["is_error"] != true
-		if !accepted && event["parent_tool_use_id"] == nil && turnEvent {
+		if !accepted && (read || !waiting || kind == "result") && event["parent_tool_use_id"] == nil && turnEvent {
 			if !promptSent || p.boundSessionID == "" || (event["session_id"] != nil && event["session_id"] != p.boundSessionID) {
 				return errors.New("Claude did not confirm the selected session")
 			}
@@ -502,9 +530,17 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 					return controls(id, map[string]any{"behavior": "allow", "updatedInput": input})
 				})
 			default:
-				err = p.request("provider.approval", id, map[string]any{"command": claudeApprovalCommand(request, input), "path": chatProviderString(request, "blocked_path"), "itemId": request["tool_use_id"], "message": chatProviderString(request, "decision_reason")}, func(_ context.Context, decision string, _ map[string][]string) error {
-					if decision == "accept" {
+				payload := map[string]any{"command": claudeApprovalCommand(request, input), "path": chatProviderString(request, "blocked_path"), "itemId": request["tool_use_id"], "message": chatProviderString(request, "decision_reason")}
+				grant, choice := claudeSessionGrant(request["permission_suggestions"], p.worktree, mode == "default")
+				if grant != nil {
+					payload["availableDecisions"] = []any{"accept", choice, "decline"}
+				}
+				err = p.request("provider.approval", id, payload, func(_ context.Context, decision string, _ map[string][]string) error {
+					switch decision {
+					case "accept":
 						return controls(id, map[string]any{"behavior": "allow", "updatedInput": input})
+					case "acceptForSession":
+						return controls(id, map[string]any{"behavior": "allow", "updatedInput": input, "updatedPermissions": grant})
 					}
 					return controls(id, map[string]any{"behavior": "deny", "message": "Declined by user."})
 				})

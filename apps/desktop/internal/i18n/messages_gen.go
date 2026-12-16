@@ -1537,6 +1537,9 @@ func (t Translator) ChatResponseAccept() string {
 func (t Translator) ChatResponseAcceptAlways() string {
 	return catalog.Format(t.Locale, "chatResponse.acceptAlways", map[string]any{})
 }
+func (t Translator) ChatResponseAcceptEditsForSession() string {
+	return catalog.Format(t.Locale, "chatResponse.acceptEditsForSession", map[string]any{})
+}
 func (t Translator) ChatResponseAcceptForSession() string {
 	return catalog.Format(t.Locale, "chatResponse.acceptForSession", map[string]any{})
 }

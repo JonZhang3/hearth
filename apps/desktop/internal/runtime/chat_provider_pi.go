@@ -53,6 +53,9 @@ func (p *chatProviderTurn) runPi(parent context.Context) (result error) {
 		reportChatTurnStage(ctx, "")
 		p.execution.timing.mark("launch")
 	}
+	if process.fingerprint == "" {
+		process.fingerprint = fingerprint
+	}
 	p.execution.browserSource = process.launch.browserSource
 	var sessionFile string
 	bindSession := func(file, id string) error {
@@ -62,19 +65,32 @@ func (p *chatProviderTurn) runPi(parent context.Context) (result error) {
 		p.piFiles.Unlock()
 		return p.bind(file, id)
 	}
-	var transferred, discardProcess bool
+	var transferred, discardProcess, rested bool
 	defer func() {
 		if transferred {
 			return
 		}
-		if p.settled && !discardProcess && ctx.Err() == nil && sessionFile != "" {
+		if (p.settled && ctx.Err() == nil || rested) && !discardProcess && sessionFile != "" {
 			process.session = sessionFile
-			p.keep(process, fingerprint, sessionFile)
+			p.keep(process, process.fingerprint, sessionFile)
 		} else {
 			go process.close()
 		}
 	}()
-	abort := context.AfterFunc(ctx, func() { go process.close() })
+	returned := make(chan struct{})
+	defer close(returned)
+	abort := context.AfterFunc(ctx, func() {
+		if p.execution.stopped() {
+			// The turn asks Pi to stop and keeps its process. Ending it
+			// here only frees a turn that cannot ask.
+			select {
+			case <-returned:
+				return
+			case <-time.After(piStopGrace + time.Second):
+			}
+		}
+		process.close()
+	})
 	defer abort()
 	send := process.send
 	stateID, modelID, effortID, promptID, commandID := uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()
@@ -302,6 +318,10 @@ func (p *chatProviderTurn) runPi(parent context.Context) (result error) {
 		case <-steerTimeout:
 			return errChatDirectUnconfirmed
 		case <-ctx.Done():
+			// Agents run inside Pi and end only with its process.
+			if p.execution.stopped() && promptAccepted && steering == nil && !p.startedAgents() {
+				rested = process.stopTurn()
+			}
 			return ctx.Err()
 		}
 		var event map[string]any
@@ -683,6 +703,16 @@ func (p *chatProviderTurn) runPi(parent context.Context) (result error) {
 			return err
 		}
 	}
+}
+
+// startedAgents tells whether the turn's Provider began any Agent of its own.
+func (p *chatProviderTurn) startedAgents() bool {
+	storage := p.service.storage
+	storage.mu.Lock()
+	defer storage.mu.Unlock()
+	started := true
+	err := storage.conn.QueryRowContext(context.Background(), `SELECT EXISTS(SELECT 1 FROM chat_provider_agents WHERE parent_thread_id=? AND json_extract(snapshot_json,'$.originTurnId')=?)`, p.thread.ID, p.execution.logicalTurn).Scan(&started)
+	return err != nil || started
 }
 
 func piChatImages(input []codex.TurnInput) ([]map[string]string, error) {

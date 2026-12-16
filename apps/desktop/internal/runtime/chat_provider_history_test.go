@@ -24,6 +24,7 @@ import (
 
 	"github.com/JonZhang3/hearth/apps/desktop/internal/runtime/providers/codex"
 	c "github.com/JonZhang3/hearth/internal/contracts"
+	"github.com/google/uuid"
 )
 
 func TestProviderHistoryUsesClaudeHomeAndImportsReadOnlyPlan(t *testing.T) {
@@ -658,6 +659,402 @@ for line in sys.stdin:
 	used, _ = os.ReadFile(models)
 	if want := "fixture-2 default standard off\nfixture-2 high standard on\nfixture-2 default standard on\n"; !strings.HasSuffix(string(used), want) {
 		t.Fatalf("turns ran with %q", used)
+	}
+}
+
+// fixtureChatService runs Chats of one Provider against a Python stand-in for
+// its CLI, with a Chat named "chat" whose transcript already exists.
+func fixtureChatService(t *testing.T, kind, session, script string) (*ChatService, *SQLiteStorage, string) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix protocol fixture")
+	}
+	python, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("Python fixture unavailable")
+	}
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	binary, home := filepath.Join(root, "fixture"), filepath.Join(root, "home")
+	if err := os.WriteFile(binary, []byte("#!"+python+"\n"+script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	transcript := filepath.Join(home, ".claude", "projects", "worktree", session+".jsonl")
+	if err := os.MkdirAll(filepath.Dir(transcript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(transcript, []byte("{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	storage, _ := sqliteFixture(t)
+	seedSQLiteWorktrees(t, storage, "ws")
+	sqliteExec(t, storage, "UPDATE worktrees SET path=? WHERE id='ws'", root)
+	config := c.ProviderInstanceConfig{InstanceID: kind, Kind: kind, DisplayName: kind, Enabled: true, BinaryPath: binary, LaunchArgs: []string{}, EnvironmentVariables: json.RawMessage(`{"CLAUDE_CONFIG_DIR":"HEARTH_FIXTURE_UNSET"}`)}
+	mode, model := "provider-default", "fixture/model"
+	if kind == "claude" {
+		config.HomePath, mode, model = &home, "claude-default", "model"
+	} else {
+		config.AgentDir = &home
+	}
+	if err := storage.UpsertProvider(config); err != nil {
+		t.Fatal(err)
+	}
+	registry, err := NewProviderRegistryState(storage, []c.ProviderInstanceConfig{config}, "en")
+	if err != nil {
+		t.Fatal(err)
+	}
+	checking := c.ProviderSnapshot{InstanceID: kind, Kind: kind, DisplayName: kind, Status: "unavailable", Auth: c.ProviderAuth{Status: "unknown"}, Models: []c.ProviderModel{}, Capabilities: c.ProviderCapabilities{Provider: kind, Resume: true, Features: []string{}}, CheckedAt: "2026-01-01T00:00:00.000Z"}
+	ready := checking
+	ready.Status, ready.Installed, ready.Auth.Status = "ready", true, "authenticated"
+	ready.Models = []c.ProviderModel{{ID: model, Name: "Model", IsDefault: true, Availability: "available", ReasoningEfforts: []string{}, ServiceTiers: []string{}}}
+	adapter := &ProviderProbeAdapter{InstanceID: kind, Checking: func() c.ProviderSnapshot { return checking }, Probe: func(context.Context) (c.ProviderSnapshot, error) { return ready, nil }}
+	if err := registry.ReplaceAdapter(config, adapter, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := registry.ProbeTasks().Probe(t.Context(), adapter); err != nil {
+		t.Fatal(err)
+	}
+	service := sqliteChatServiceWith(t, storage, sqliteChatViews(t, storage), registry, NewWorktreeResources())
+	service.providerProcesses.pressure = nil
+	seedSQLiteThread(t, storage, "ws", "chat", map[string]any{"providerInstanceId": kind, "modelId": model, "runtimeMode": mode})
+	return service, storage, root
+}
+
+func sendFixtureMessage(t *testing.T, service *ChatService, id string) {
+	t.Helper()
+	if _, err := service.StartTurn(c.ChatSendInput{ThreadID: "chat", CommandID: "command-" + id, MessageID: id, Content: "hello", CreatedAt: chatNow()}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// awaitChat polls the stored Chat until it satisfies done.
+func awaitChat(t *testing.T, storage *SQLiteStorage, want string, done func(*c.ChatThreadSnapshot) bool) *c.ChatThreadSnapshot {
+	t.Helper()
+	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		snapshot, err := storage.ReadChatSnapshot("chat", 25, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if done(snapshot) {
+			return snapshot
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the Chat never reached %s: %s, replies %q, activities %+v", want, snapshot.Thread.Status, assistantReplies(snapshot), snapshot.Activities)
+		}
+	}
+}
+
+func assistantReplies(snapshot *c.ChatThreadSnapshot) []string {
+	var replies []string
+	for _, message := range snapshot.Messages {
+		if message.Role == "assistant" {
+			replies = append(replies, message.Content)
+		}
+	}
+	return replies
+}
+
+// settledReplies waits until no turn runs and the Chat holds these replies.
+func settledReplies(t *testing.T, service *ChatService, storage *SQLiteStorage, replies ...string) *c.ChatThreadSnapshot {
+	t.Helper()
+	return awaitChat(t, storage, fmt.Sprintf("the settled replies %q", replies), func(snapshot *c.ChatThreadSnapshot) bool {
+		service.mu.Lock()
+		live := service.live["chat"] != nil
+		service.mu.Unlock()
+		return !live && snapshot.Thread.Status != "running" && slices.Equal(assistantReplies(snapshot), replies)
+	})
+}
+
+func keptProcess(service *ChatService) *pooledProcess {
+	service.providerProcesses.mu.Lock()
+	defer service.providerProcesses.mu.Unlock()
+	return service.providerProcesses.idle["chat"]
+}
+
+// Work Claude leaves running in the background belongs to the Chat: keeping
+// the process idle must not end it, and the reply Claude begins when it
+// finishes must reach the Chat, even right as a turn ends. The process
+// must not serve another message once the settings it launched with changed.
+// A message sent during that reply gets its own answer, or fails if Claude quits
+// before reading it. Removing the Project ends the work.
+func TestClaudeBackgroundWorkOutlivesItsTurnAndReports(t *testing.T) {
+	t.Parallel()
+	for _, scenario := range []string{"reports", "message during reply", "quits during reply", "project removed"} {
+		t.Run(scenario, func(t *testing.T) {
+			t.Parallel()
+			finish, session := filepath.Join(t.TempDir(), "finish"), uuid.NewString() // Parallel runs must not share a writer lock.
+			service, storage, root := fixtureChatService(t, "claude", session, `import json, os, signal, sys, threading, time
+finish, session = `+strconv.Quote(finish)+", "+strconv.Quote(session)+"\nquits = "+map[bool]string{true: "True", false: "False"}[scenario == "quits during reply"]+"\nbusy = "+map[bool]string{true: "True", false: "False"}[strings.HasSuffix(scenario, "during reply")]+`
+queued, replied = threading.Event(), threading.Event()
+def stop(*_):
+    # Like Claude, end the background work when asked to stop.
+    if not os.path.exists(finish): open(finish + '.ended', 'w').close()
+    os._exit(0)
+signal.signal(signal.SIGTERM, stop)
+def out(**event):
+    event['session_id'] = session
+    print(json.dumps(event), flush=True)
+def text(name, value, **owner):
+    out(type='stream_event', event={'type':'message_start','message':{'id':name}}, **owner)
+    out(type='assistant', uuid=name, message={'id':name,'content':[{'type':'text','text':value}]}, **owner)
+def work():
+    while not os.path.exists(finish): time.sleep(.005)
+    out(type='system', subtype='task_notification', task_id='job', status='completed', summary='build finished')
+    out(type='system', subtype='background_tasks_changed', tasks=[])
+    out(type='system', subtype='init')
+    text('wake', 'the build passed')
+    if busy: queued.wait()
+    out(type='result', subtype='success', origin={'kind':'task-notification'})
+    replied.set()
+sent = 0
+for line in sys.stdin:
+    event = json.loads(line)
+    if event['type'] == 'control_request':
+        print(json.dumps({'type':'control_response','response':{'request_id':event['request_id'],'subtype':'success','response':{}}}), flush=True)
+    elif event['type'] == 'user':
+        sent += 1
+        owner = {'user_message_uuids':[event['uuid']]}
+        if sent == 1:
+            out(type='system', subtype='init')
+            out(type='system', subtype='background_tasks_changed', tasks=[{'task_id':'job'}])
+            text('first', 'started', **owner)
+            out(type='result', subtype='success', **owner)
+            threading.Thread(target=work, daemon=True).start()
+            continue
+        out(type='command_lifecycle', command_uuid=event['uuid'], state='queued')
+        queued.set()
+        replied.wait()
+        if quits:
+            out(type='system', subtype='init')
+            text('another', 'the tests passed')
+            os._exit(1)
+        out(type='command_lifecycle', command_uuid=event['uuid'], state='started')
+        out(type='system', subtype='init')
+        text('second', 'four', **owner)
+        out(type='result', subtype='success', **owner)
+# Claude stays up while its background work runs.
+while not os.path.exists(finish): time.sleep(.005)
+`)
+			if strings.HasSuffix(scenario, "during reply") {
+				// The message wins the process before the reply gets its own turn.
+				service.providerProcesses.woke = nil
+			}
+			if scenario == "reports" {
+				// The reply begins while a turn that does not read it is ending.
+				wake := service.providerProcesses.woke
+				service.providerProcesses.woke = func(p *pooledProcess) {
+					ending := &chatExecution{worktreeID: "ws"}
+					service.mu.Lock()
+					if service.live["chat"] == nil {
+						service.live["chat"] = ending
+					}
+					service.mu.Unlock()
+					wake(p)
+					service.releaseExecution("chat", ending)
+				}
+			}
+			kept := func() *pooledProcess {
+				t.Helper()
+				p := keptProcess(service)
+				if p == nil {
+					t.Fatal("the idle Claude process was not kept")
+				}
+				return p
+			}
+			sendFixtureMessage(t, service, "first")
+			settledReplies(t, service, storage, "started")
+			process := kept()
+			service.providerProcesses.expire(process)
+			service.providerProcesses.discard(func(p *pooledProcess) bool { return !p.working() })
+			if kept() != process || !process.process.alive() {
+				t.Fatal("keeping time ran out on a process with work in the background")
+			}
+			if scenario == "project removed" {
+				removal := NewProjectRemoval(storage, service.sessions, service.resources, &KeyedOperationQueue{})
+				if _, err := removal.Handle(t.Context(), c.Request{Method: "project.remove", Params: json.RawMessage(`{"projectId":"project"}`)}); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := os.Stat(finish + ".ended"); err != nil || process.process.alive() {
+					t.Fatal("background work went on in a removed Project")
+				}
+				return
+			}
+			if scenario == "reports" {
+				if err := os.WriteFile(filepath.Join(root, "home", ".claude", "settings.json"), []byte(`{"permissions":{"deny":["Bash"]}}`), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.WriteFile(finish, nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			switch scenario {
+			case "message during reply":
+				<-process.idled
+				sendFixtureMessage(t, service, "second")
+				settledReplies(t, service, storage, "started", "the build passed", "four")
+				return
+			case "quits during reply":
+				<-process.idled
+				sendFixtureMessage(t, service, "second")
+				failed := awaitChat(t, storage, "its failure", func(snapshot *c.ChatThreadSnapshot) bool { return snapshot.Thread.Status == "failed" })
+				for _, message := range failed.Messages {
+					if message.ID == "second" && message.Status != "failed" {
+						t.Fatalf("a message Claude never read is %s", message.Status)
+					}
+				}
+				return
+			}
+			snapshot := settledReplies(t, service, storage, "started", "the build passed")
+			reply := snapshot.Messages[len(snapshot.Messages)-1]
+			if reply.TurnID == "" || reply.TurnID == snapshot.Messages[1].TurnID || snapshot.Thread.LatestTurn.TurnID != reply.TurnID {
+				t.Fatalf("the reply after background work has no turn of its own: %+v", snapshot.Messages)
+			}
+			// A new process answers, and reports its own work again.
+			sendFixtureMessage(t, service, "second")
+			settledReplies(t, service, storage, "started", "the build passed", "started", "the build passed")
+			if process.process.alive() {
+				t.Fatal("a process launched before the settings changed was kept")
+			}
+			process = kept()
+			service.providerProcesses.expire(process)
+			if process.process.alive() {
+				t.Fatal("a process whose work finished outlived its keeping time")
+			}
+		})
+	}
+}
+
+// Streamed text is stored in batches. A turn that stops for approval must show
+// all of the text leading up to it, and a turn that fails mid-reply must
+// keep the text already sent. Allowing a command for the
+// session must grant that command only, though Claude also suggests accepting
+// every edit, and must stay out of the user's settings files.
+func TestClaudeBatchedReplyAndSessionApproval(t *testing.T) {
+	t.Parallel()
+	answer, session := filepath.Join(t.TempDir(), "answer"), uuid.NewString()
+	service, storage, _ := fixtureChatService(t, "claude", session, `import json, sys
+answer, session = `+strconv.Quote(answer)+", "+strconv.Quote(session)+`
+def out(**event):
+    event['session_id'] = session
+    print(json.dumps(event), flush=True)
+def stream(count):
+    for _ in range(count):
+        out(type='stream_event', event={'type':'content_block_delta','index':0,'delta':{'type':'text_delta','text':'x'}})
+for line in sys.stdin:
+    event = json.loads(line)
+    if event['type'] == 'user':
+        out(type='system', subtype='init')
+        out(type='stream_event', event={'type':'message_start','message':{'id':'reply'}})
+        out(type='stream_event', event={'type':'content_block_start','index':0,'content_block':{'type':'text'}})
+        stream(50)
+        out(type='control_request', request_id='ask', request={'subtype':'can_use_tool','tool_name':'Bash','tool_use_id':'call','input':{'command':'touch a'},'permission_suggestions':[
+            {'type':'addRules','rules':[{'toolName':'Bash','ruleContent':'touch a'}],'behavior':'allow','destination':'localSettings'},
+            {'type':'addRules','rules':[{'toolName':'Bash'}],'behavior':'allow','destination':'localSettings'},
+            {'type':'setMode','mode':'acceptEdits','destination':'session'}]})
+    elif event['type'] == 'control_response':
+        open(answer, 'w').write(json.dumps(event['response']['response']))
+        stream(50)
+        out(type='result', subtype='error_during_execution', is_error=True, errors=['gone'])
+    else:
+        print(json.dumps({'type':'control_response','response':{'request_id':event['request_id'],'subtype':'success','response':{}}}), flush=True)
+`)
+	sendFixtureMessage(t, service, "first")
+	waiting := awaitChat(t, storage, "its approval", func(snapshot *c.ChatThreadSnapshot) bool { return len(snapshot.PendingInteractions) == 1 })
+	if replies := assistantReplies(waiting); !slices.Equal(replies, []string{strings.Repeat("x", 50)}) {
+		t.Fatalf("the approval appeared before the text leading up to it: %q", replies)
+	}
+	request := waiting.PendingInteractions[0]
+	var offered struct{ Options []struct{ ID, Scope string } }
+	if err := json.Unmarshal(request.Interaction, &offered); err != nil || len(offered.Options) != 3 || offered.Options[1].ID != "acceptForSession" || offered.Options[1].Scope != "Bash(touch a)" {
+		t.Fatalf("the approval does not offer exactly what Claude would remember: %s %v", request.Interaction, err)
+	}
+	service.mu.Lock()
+	reply := service.live["chat"].providerReply
+	service.mu.Unlock()
+	if err := reply(t.Context(), request.RequestID, "acceptForSession", nil); err != nil {
+		t.Fatal(err)
+	}
+	failed := awaitChat(t, storage, "its failure", func(snapshot *c.ChatThreadSnapshot) bool { return snapshot.Thread.Status == "failed" })
+	if replies := assistantReplies(failed); !slices.Equal(replies, []string{strings.Repeat("x", 100)}) {
+		t.Fatalf("the failed turn settled without all of its text: %q", replies)
+	}
+	raw, err := os.ReadFile(answer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sent struct {
+		Behavior           string
+		UpdatedPermissions []map[string]any
+	}
+	if err := json.Unmarshal(raw, &sent); err != nil || sent.Behavior != "allow" || len(sent.UpdatedPermissions) != 1 {
+		t.Fatalf("allowing one command granted more than it: %s %v", raw, err)
+	}
+	if grant, _ := json.Marshal(sent.UpdatedPermissions[0]); string(grant) != `{"behavior":"allow","destination":"session","rules":[{"ruleContent":"touch a","toolName":"Bash"}],"type":"addRules"}` {
+		t.Fatalf("the session grant is not the approved command alone: %s", grant)
+	}
+}
+
+// Stopping Pi must settle the turn as stopped, keep what it had written, and
+// leave nothing of it running in the process that serves the next message. A
+// Pi that does not stop when asked is ended instead.
+func TestPiStopKeepsProcessOnlyOnceAtRest(t *testing.T) {
+	t.Parallel()
+	for _, obeys := range []bool{true, false} {
+		t.Run(fmt.Sprint("stops when asked ", obeys), func(t *testing.T) {
+			t.Parallel()
+			session := uuid.NewString()
+			service, storage, root := fixtureChatService(t, "pi", session, `import json, os, sys
+root = os.path.dirname(os.path.realpath(__file__))
+if '--version' in sys.argv:
+    print('1.10.0'); sys.exit(0)
+open(os.path.join(root, 'launches'), 'a').write('launch ')
+session, journal = `+strconv.Quote(session)+", os.path.join(root, 'session.jsonl')\nobeys = "+map[bool]string{true: "True", false: "False"}[obeys]+`
+open(journal, 'a').write('{}\n')
+def out(**event): print(json.dumps(event), flush=True)
+def text(body, stamp):
+    out(type='message_start', message={'role':'assistant','timestamp':stamp})
+    out(type='message_update', message={'role':'assistant','timestamp':stamp}, assistantMessageEvent={'type':'text_delta','contentIndex':0,'delta':body})
+sent = 0
+for line in sys.stdin:
+    event = json.loads(line)
+    kind = event['type']
+    if kind == 'abort' and not obeys: continue
+    if kind == 'abort':
+        out(type='message_update', message={'role':'assistant','timestamp':1}, assistantMessageEvent={'type':'text_delta','contentIndex':0,'delta':' late'})
+        out(type='agent_settled', aborted=True)
+    data = {'sessionFile':journal,'sessionId':session,'isStreaming':False} if kind == 'get_state' else {}
+    out(type='response', id=event.get('id'), command=kind, success=True, data=data)
+    if kind == 'prompt':
+        sent += 1
+        text('working' if 'resumed' not in os.listdir(root) and sent == 1 else 'four', sent)
+        if os.path.exists(os.path.join(root, 'resumed')): out(type='agent_settled')
+`)
+			sendFixtureMessage(t, service, "first")
+			awaitChat(t, storage, "a partial reply", func(snapshot *c.ChatThreadSnapshot) bool {
+				return slices.Equal(assistantReplies(snapshot), []string{"working"})
+			})
+			if err := service.Interrupt(t.Context(), "chat"); err != nil {
+				t.Fatal(err)
+			}
+			stopped := settledReplies(t, service, storage, "working")
+			if stopped.Thread.LatestTurn.State != "interrupted" {
+				t.Fatalf("the stopped turn settled as %s", stopped.Thread.LatestTurn.State)
+			}
+			if kept := keptProcess(service) != nil; kept != obeys {
+				t.Fatalf("process kept=%v after a Pi that stops when asked=%v", kept, obeys)
+			}
+			if err := os.WriteFile(filepath.Join(root, "resumed"), nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			sendFixtureMessage(t, service, "second")
+			settledReplies(t, service, storage, "working", "four")
+			launches, _ := os.ReadFile(filepath.Join(root, "launches"))
+			if want := map[bool]int{true: 1, false: 2}[obeys]; strings.Count(string(launches), "launch") != want {
+				t.Fatalf("Pi launched %q, want %d", launches, want)
+			}
+		})
 	}
 }
 

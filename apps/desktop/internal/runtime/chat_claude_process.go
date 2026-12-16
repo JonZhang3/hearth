@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/JonZhang3/hearth/internal/core"
@@ -30,6 +31,12 @@ type claudeProcess struct {
 	model     string
 	mode      string
 	options   claudeModelOptions
+	held      [][]byte // Output a turn must read before the stream.
+	replying  bool     // The held output includes part of a reply.
+	finished  string   // What Claude reported about the background work that ended last.
+	ownWakes  bool     // Replies Claude begins on its own get a turn.
+
+	backgroundTasks atomic.Int32
 }
 
 // claudeEffortLevels are the efforts Claude Code accepts.
@@ -78,12 +85,21 @@ func claudeLaunchEnvironment(env map[string]string) {
 	env["CLAUDE_CODE_EMIT_STOP_HOOK_EVENTS"] = "1"
 }
 
+// claudeConfigDir is where a Claude process launched with env keeps its
+// settings, credentials and transcripts. An instance can have its own home.
+func claudeConfigDir(env map[string]string, home, cwd string) string {
+	if env["HOME"] != "" {
+		home = env["HOME"]
+	}
+	return hookTarget("claude", env, home, cwd).Directory
+}
+
 // claudeSessionFile finds the transcript Claude keeps for a session.
 func claudeSessionFile(env map[string]string, home, cwd, sessionID string) string {
 	if sessionID == "" || filepath.Base(sessionID) != sessionID {
 		return ""
 	}
-	matches, _ := filepath.Glob(filepath.Join(hookTarget("claude", env, home, cwd).Directory, "projects", "*", sessionID+".jsonl"))
+	matches, _ := filepath.Glob(filepath.Join(claudeConfigDir(env, home, cwd), "projects", "*", sessionID+".jsonl"))
 	if len(matches) != 1 {
 		return ""
 	}
@@ -107,7 +123,7 @@ func claudeResumeArgs(fork *chatEditBoundary, resume string) []string {
 
 // claudeLaunchFingerprint covers what a Claude process reads at launch.
 func (service *ChatService) claudeLaunchFingerprint(config c.ProviderInstanceConfig, cwd string, env map[string]string, home string) string {
-	dir := hookTarget("claude", env, home, cwd).Directory
+	dir := claudeConfigDir(env, home, cwd)
 	return service.providerLaunchFingerprint(config, cwd, env,
 		filepath.Join(dir, "settings.json"), filepath.Join(dir, ".credentials.json"),
 		filepath.Join(cwd, ".mcp.json"),
@@ -158,16 +174,14 @@ func (service *ChatService) startClaudeProcess(ctx context.Context, thread c.Cha
 	}
 	// Claude exits on a flag it does not know. Pass newer ones only to CLI
 	// versions verified to support them.
-	if service.registry != nil {
-		if snap := service.registry.Snapshot(config.InstanceID); snap != nil && snap.Version != nil && compareMaintenanceVersions(*snap.Version, "2.1.334") >= 0 {
-			// Claude streams empty thinking text unless summaries are requested.
-			if !slices.ContainsFunc(launch.arguments, func(arg string) bool { return strings.HasPrefix(arg, "--thinking-display") }) {
-				args = append(args, "--thinking-display", "summarized")
-			}
-			// Older installations accept the scoped hook environment switches.
-			if !thread.IsSideChat() {
-				args = append(args, "--include-hook-events")
-			}
+	if service.providerVersionAtLeast(config.InstanceID, "2.1.334") {
+		// Claude streams empty thinking text unless summaries are requested.
+		if !slices.ContainsFunc(launch.arguments, func(arg string) bool { return strings.HasPrefix(arg, "--thinking-display") }) {
+			args = append(args, "--thinking-display", "summarized")
+		}
+		// Older installations accept the scoped hook environment switches.
+		if !thread.IsSideChat() {
+			args = append(args, "--include-hook-events")
 		}
 	}
 	if thread.IsSideChat() {
@@ -181,7 +195,7 @@ func (service *ChatService) startClaudeProcess(ctx context.Context, thread c.Cha
 	if err != nil {
 		return nil, err
 	}
-	p := &claudeProcess{service: service, threadID: thread.ID, lineProcess: base, model: selection.Model, mode: mode, options: claudeModelOptions{effort: options.effort}}
+	p := &claudeProcess{service: service, threadID: thread.ID, lineProcess: base, model: selection.Model, mode: mode, options: claudeModelOptions{effort: options.effort}, ownWakes: !thread.IsSideChat()}
 	response, err := p.control(ctx, map[string]any{"subtype": "initialize"})
 	if err != nil {
 		p.close()
@@ -230,6 +244,9 @@ func (p *claudeProcess) control(ctx context.Context, request map[string]any) (ma
 				return nil, err
 			}
 			if chatProviderString(event, "type") != "control_response" {
+				if p.ownWakes {
+					p.hold(event, line)
+				}
 				continue
 			}
 			response := chatProviderObject(event, "response")
@@ -307,6 +324,7 @@ func (p *claudeProcess) applyOptions(ctx context.Context, next claudeModelOption
 // The pool hands the stream to exactly one reader. Completions can arrive while
 // idle, during a control exchange, or while the next user turn is running.
 func (p *claudeProcess) background(event map[string]any) error {
+	p.track(event)
 	status := claudeBackgroundStatus(event)
 	task := chatProviderString(event, "task_id")
 	if status == "" || task == "" || p.sessionID == "" || event["session_id"] != p.sessionID {
@@ -338,22 +356,142 @@ func (p *claudeProcess) background(event map[string]any) error {
 	return err
 }
 
-func (p *claudeProcess) idle(stop <-chan struct{}, activity func()) {
+// track follows the background work Claude reports. Each report lists all of
+// it, so a missed one cannot leave the count wrong.
+func (p *claudeProcess) track(event map[string]any) {
+	if event["type"] != "system" || event["parent_tool_use_id"] != nil {
+		return
+	}
+	switch event["subtype"] {
+	case "background_tasks_changed":
+		if tasks, ok := event["tasks"].([]any); ok {
+			p.backgroundTasks.Store(int32(len(tasks)))
+		}
+	case "task_notification":
+		p.finished = chatProviderString(event, "summary")
+	}
+}
+
+func (p *claudeProcess) working() bool { return p.backgroundTasks.Load() > 0 }
+
+func (p *claudeProcess) idle(stop <-chan struct{}, activity func()) bool {
+	p.finished = ""
 	for {
 		select {
 		case <-stop:
-			return
+			return false
 		case line, ok := <-p.lines:
 			if !ok {
-				return
+				return false
 			}
 			var event map[string]any
 			if json.Unmarshal(line, &event) == nil {
 				if err := p.background(event); err != nil {
 					log.Printf("Claude background completion could not be recorded: %v", err)
 				}
+				if p.ownWakes && p.hold(event, line) {
+					return true
+				}
 			}
 			activity()
 		}
 	}
+}
+
+// hold keeps what Claude reports from the start of a run it began on its own,
+// such as after background work finishes, and tells when that run has
+// something to show. A run that ends before then leaves nothing to read.
+func (p *claudeProcess) hold(event map[string]any, line []byte) bool {
+	if event["parent_tool_use_id"] != nil || event["session_id"] != nil && event["session_id"] != p.sessionID {
+		return false
+	}
+	kind, subtype := event["type"], event["subtype"]
+	switch {
+	case kind == "system" && subtype == "init":
+		p.held = [][]byte{line}
+		return false
+	case kind == "result" && !p.replying:
+		p.held = nil
+	}
+	if len(p.held) == 0 {
+		return false
+	}
+	p.held = append(p.held, line)
+	p.replying = p.replying || kind == "assistant" || kind == "control_request" || kind == "system" && subtype == "api_retry" ||
+		kind == "stream_event" && chatProviderObject(event, "event")["type"] == "message_start"
+	return p.replying
+}
+
+// takeHeld hands the held output to the turn that reads the process next.
+func (p *claudeProcess) takeHeld() chan []byte {
+	held := make(chan []byte, len(p.held))
+	for _, line := range p.held {
+		held <- line
+	}
+	p.held, p.replying = nil, false
+	return held
+}
+
+// startClaudeWake gives a reply Claude began on its own a turn of its own, as
+// no message of the user's waits for it.
+func (s *ChatService) startClaudeWake(p *pooledProcess) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.startClaudeWakeLocked(p)
+}
+
+func (s *ChatService) startClaudeWakeLocked(p *pooledProcess) {
+	process, ok := p.process.(*claudeProcess)
+	if !ok {
+		return
+	}
+	id := p.threadID
+	// A live turn takes the process and reads the reply. If it ends without
+	// doing so, releaseExecution comes back here.
+	if s.closed || s.live[id] != nil || !s.providerProcesses.claim(p) {
+		return
+	}
+	notice := map[string]string{"kind": "background-work"}
+	if process.finished != "" {
+		notice["summary"] = process.finished
+	}
+	content, err := c.FormatChatSystemMessage(notice)
+	input := c.ChatSendInput{ThreadID: id, CommandID: uuid.NewString(), MessageID: uuid.NewString(), Content: content, CreatedAt: chatNow(), Source: "agent-notification"}
+	turn := uuid.NewString()
+	if err == nil {
+		err = s.storage.mutateChat(id, func(thread *c.ChatThread, write *chatWrite) error {
+			if thread.ArchivedAt != nil || thread.ProviderInstanceID == nil {
+				return errors.New("the Chat is unavailable")
+			}
+			if agent, waiting := thread.AgentTurnState(); waiting && agent.Phase == c.ChatAgentTurnWaiting {
+				// The reply belongs to the Turn kept open for the Chat's Agents.
+				turn = agent.LogicalTurnID
+				setChatAgentTurn(thread, turn, c.ChatAgentTurnContinuing)
+			} else if thread.Status == "running" {
+				return errors.New("the Chat has another turn")
+			} else {
+				thread.LatestTurn = &c.ChatLatestTurn{TurnID: turn, State: "running", RequestedAt: input.CreatedAt}
+			}
+			beginDirectTurnConfiguration(thread, true)
+			thread.Status, thread.ActiveTurnID = "running", &turn
+			write.Messages = append(write.Messages, c.ChatMessage{ID: input.MessageID, ThreadID: id, Ordinal: thread.NextOrdinal, LogicalTurnID: turn, Role: "user", Source: input.Source, Stream: "assistant", Content: content, InteractionMode: thread.InteractionMode, Status: "pending", CreatedAt: input.CreatedAt, UpdatedAt: input.CreatedAt})
+			thread.NextOrdinal++
+			thread.MessageCount++
+			return nil
+		})
+	}
+	var snapshot *c.ChatThreadSnapshot
+	if err == nil {
+		snapshot, err = s.publish(id)
+	}
+	if err != nil {
+		log.Printf("Claude reply after background work has no turn in Chat %s: %v", id, err)
+		go process.close()
+		return
+	}
+	thread := directAdoptedThread(snapshot.Thread)
+	ctx, cancel := context.WithCancel(context.Background())
+	e := &chatExecution{directProcess: &chatDirectProcess{claude: process}, input: input, managedChild: thread.CreatedBy == "agent", cancel: cancel, done: make(chan struct{}), logicalTurn: turn, worktreeID: thread.WorktreeID, providerInstanceID: *thread.ProviderInstanceID, timing: newChatTurnTiming(id)}
+	_ = json.Unmarshal(thread.ProviderAccountID, &e.providerAccountID)
+	s.launchChatExecutionLocked(ctx, e, thread)
 }

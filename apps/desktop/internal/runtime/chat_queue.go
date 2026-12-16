@@ -59,6 +59,12 @@ func (service *ChatService) releaseExecution(id string, execution *chatExecution
 		if !execution.abandonDirect || stopped {
 			service.dispatchQueuedLocked(id, stopped)
 		}
+		// Claude can begin a reply of its own while this turn is still ending.
+		if service.live[id] == nil {
+			if p := service.providerProcesses.unread(id); p != nil {
+				service.startClaudeWakeLocked(p)
+			}
+		}
 	}
 }
 

@@ -6,6 +6,7 @@ import (
 	"io"
 	"os/exec"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/JonZhang3/hearth/apps/desktop/internal/runtime/providers"
@@ -24,6 +25,9 @@ type lineProcess struct {
 	exited  chan struct{}
 	launch  mcpLaunch
 	release func()
+	// fingerprint is the launch the process runs with. A turn that adopts a
+	// running process must not pass it off as launched with newer settings.
+	fingerprint string
 
 	closeOnce sync.Once
 }
@@ -83,10 +87,17 @@ func (p *lineProcess) close() {
 		select {
 		case <-p.exited:
 		case <-time.After(2 * time.Second):
-			p.stop()
+			// Claude stays up while its background commands run. It ends them
+			// when asked to stop, but a killed Claude leaves them running.
+			_ = p.cmd.Process.Signal(syscall.SIGTERM)
 			select {
 			case <-p.exited:
 			case <-time.After(3 * time.Second):
+				p.stop()
+				select {
+				case <-p.exited:
+				case <-time.After(3 * time.Second):
+				}
 			}
 		}
 		p.stop()
@@ -97,16 +108,18 @@ func (p *lineProcess) close() {
 }
 
 // idle consumes output between turns, such as session status updates.
-func (p *lineProcess) idle(stop <-chan struct{}, activity func()) {
+func (p *lineProcess) idle(stop <-chan struct{}, activity func()) bool {
 	for {
 		select {
 		case <-stop:
-			return
+			return false
 		case _, ok := <-p.lines:
 			if !ok {
-				return
+				return false
 			}
 			activity()
 		}
 	}
 }
+
+func (p *lineProcess) working() bool { return false }

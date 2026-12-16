@@ -517,6 +517,7 @@
   "chatQueue.title": "待发送",
   "chatResponse.accept": "允许本次",
   "chatResponse.acceptAlways": "始终允许",
+  "chatResponse.acceptEditsForSession": "在本会话中允许所有编辑",
   "chatResponse.acceptForSession": "在本会话中允许",
   "chatResponse.accountRemoved": "此对话使用的智能体账户已被移除。选择其他账户或智能体后，可在新会话中继续。",
   "chatResponse.actions.edit.active": "正在编辑",

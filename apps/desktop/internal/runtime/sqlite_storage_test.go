@@ -4238,11 +4238,21 @@ func TestHearthWorktreeLockGuardsItsCheckout(t *testing.T) {
 	if slices.Contains(inspection.Blockers, "locked") {
 		t.Fatal("Hearth's own lock blocked its removal", inspection.Blockers)
 	}
+	// What a Chat left running there must end while the checkout still exists.
+	released := false
+	resources.releaseChats = func(ids []string) {
+		if _, err := os.Stat(path); err == nil {
+			released = slices.Equal(ids, []string{created.Worktree.ID})
+		}
+	}
 	if _, err := adder.RemoveWorktree(t.Context(), c.WorktreeRemoveInput{WorktreeID: created.Worktree.ID, DeleteWorktree: true}, sessions, resources); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("Hearth did not delete its own checkout", err)
+	}
+	if !released {
+		t.Fatal("the checkout was deleted under work still running in it")
 	}
 }
 

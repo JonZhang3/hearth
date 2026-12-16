@@ -517,6 +517,7 @@
   "chatQueue.title": "送信待ち",
   "chatResponse.accept": "今回のみ許可",
   "chatResponse.acceptAlways": "常に許可",
+  "chatResponse.acceptEditsForSession": "このセッションですべての編集を許可",
   "chatResponse.acceptForSession": "このセッションで許可",
   "chatResponse.accountRemoved": "この会話で使用していたエージェントアカウントは削除されました。別のアカウントまたはエージェントを選択すると、新しいセッションで続行できます。",
   "chatResponse.actions.edit.active": "編集中",

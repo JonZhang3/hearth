@@ -3,6 +3,7 @@ package runtime
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	c "github.com/JonZhang3/hearth/internal/contracts"
@@ -317,6 +318,63 @@ func claudeApprovalCommand(request, input map[string]any) string {
 		}
 	}
 	return name
+}
+
+// claudeSessionGrant picks what "allow for this session" grants from what
+// Claude suggests for a request, and the choice that offers it. Claude can
+// suggest a rule for this command together with accepting every edit; the rule
+// alone answers the request. acceptEdits tells whether the Chat's mode leaves
+// room for accepting edits, unlike planning. Claude forgets session grants when its process
+// ends, and none of them reach the user's settings files.
+func claudeSessionGrant(suggestions any, worktree string, acceptEdits bool) (grant []any, choice map[string]any) {
+	var rules, directories []string
+	var edits bool
+	for _, raw := range historyRows(suggestions) {
+		suggestion := accountObject(raw)
+		switch suggestion["type"] {
+		case "addRules":
+			if suggestion["behavior"] != "allow" {
+				continue
+			}
+			var allowed []any
+			for _, raw := range historyRows(suggestion["rules"]) {
+				rule := accountObject(raw)
+				tool, content := chatProviderString(rule, "toolName"), chatProviderString(rule, "ruleContent")
+				if tool == "" || content == "" && (tool == "Bash" || tool == "PowerShell") {
+					continue // Never every command.
+				}
+				allowed = append(allowed, rule)
+				if content != "" {
+					tool += "(" + content + ")"
+				}
+				rules = append(rules, tool)
+			}
+			if len(allowed) > 0 {
+				grant = append(grant, map[string]any{"type": "addRules", "rules": allowed, "behavior": "allow", "destination": "session"})
+			}
+		case "addDirectories":
+			for _, raw := range historyRows(suggestion["directories"]) {
+				if directory, ok := raw.(string); ok && directory != "" && !sameHistoryPath(directory, worktree) {
+					directories = append(directories, directory)
+				}
+			}
+		case "setMode":
+			edits = edits || acceptEdits && suggestion["mode"] == "acceptEdits"
+		}
+	}
+	label := "acceptForSession"
+	if len(rules) == 0 {
+		if !edits {
+			return nil, nil
+		}
+		label = "acceptEditsForSession"
+		grant = append(grant, map[string]any{"type": "setMode", "mode": "acceptEdits", "destination": "session"})
+	}
+	if len(directories) > 0 {
+		grant = append(grant, map[string]any{"type": "addDirectories", "directories": directories, "destination": "session"})
+	}
+	scope := slices.Concat(rules, directories)
+	return grant, map[string]any{"id": "acceptForSession", "label": label, "scope": strings.Join(scope, "\n")}
 }
 
 // The native result can include the whole original document. Only the fields

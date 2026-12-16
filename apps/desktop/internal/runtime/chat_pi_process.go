@@ -2,11 +2,14 @@ package runtime
 
 import (
 	"context"
+	"encoding/json"
 	"path/filepath"
+	"time"
 
 	"github.com/JonZhang3/hearth/apps/desktop/internal/runtime/providers"
 
 	c "github.com/JonZhang3/hearth/internal/contracts"
+	"github.com/google/uuid"
 )
 
 // piProcess is a Pi RPC process bound to the session file it opened.
@@ -43,13 +46,58 @@ func (service *ChatService) startPiProcess(ctx context.Context, thread c.ChatThr
 		args = append(args, "--session", session)
 	}
 	// Pi added the agent_settled RPC event in 0.80.4. An unknown version
-	// keeps the safer settlement requirement.
-	version, _ := providers.ProbeVersion(ctx, providers.Executable{Path: config.BinaryPath}, cwd, probeEnvironmentEntries(env))
+	// keeps the safer settlement requirement. Asking Pi itself costs a launch,
+	// so only an older installation, which may have been updated since, is asked.
+	legacy := false
+	if !service.providerVersionAtLeast(config.InstanceID, "0.80.4") {
+		version, _ := providers.ProbeVersion(ctx, providers.Executable{Path: config.BinaryPath}, cwd, probeEnvironmentEntries(env))
+		legacy = version != "" && compareMaintenanceVersions(version, "0.80.4") < 0
+	}
 	base, err := service.startLineProcess(thread, config, cwd, env, args, launch)
 	if err != nil {
 		return nil, err
 	}
-	return &piProcess{lineProcess: base, session: session, side: thread.IsSideChat(), legacySettlement: version != "" && compareMaintenanceVersions(version, "0.80.4") < 0}, nil
+	return &piProcess{lineProcess: base, session: session, side: thread.IsSideChat(), legacySettlement: legacy}, nil
+}
+
+// providerVersionAtLeast reports what the last check of an installation found.
+func (service *ChatService) providerVersionAtLeast(instanceID, version string) bool {
+	if service.registry == nil {
+		return false
+	}
+	snap := service.registry.Snapshot(instanceID)
+	return snap != nil && snap.Version != nil && compareMaintenanceVersions(*snap.Version, version) >= 0
+}
+
+// piStopGrace is how long Pi may take to stop a turn before its process ends.
+const piStopGrace = 2 * time.Second
+
+// stopTurn asks Pi to abandon its turn and reports whether it came to rest,
+// with the session ready for the next turn.
+func (p *piProcess) stopTurn() bool {
+	id := uuid.NewString()
+	if p.send(map[string]any{"type": "abort", "id": id}) != nil {
+		return false
+	}
+	deadline := time.After(piStopGrace)
+	for {
+		select {
+		case line, ok := <-p.lines:
+			if !ok {
+				return false
+			}
+			var response struct {
+				Type, ID string
+				Success  bool
+			}
+			// Pi answers once the turn and its tools have ended.
+			if json.Unmarshal(line, &response) == nil && response.Type == "response" && response.ID == id {
+				return response.Success
+			}
+		case <-deadline:
+			return false
+		}
+	}
 }
 
 func (service *ChatService) prewarmPi(thread c.ChatThread, target *chatLaunchTarget) {

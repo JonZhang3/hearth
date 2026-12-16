@@ -717,7 +717,8 @@ func (p *holderProcess) close() {
 		ownProviderPIDs.Delete(p.client.PID())
 	})
 }
-func (p *holderProcess) idle(stop <-chan struct{}, _ func()) { <-stop }
+func (p *holderProcess) idle(stop <-chan struct{}, _ func()) bool { <-stop; return false }
+func (p *holderProcess) working() bool                            { return false }
 
 // A kept Provider process holds the session as it last loaded it. Once another
 // client writes the session file, or the launch inputs change, reusing it would

@@ -310,6 +310,7 @@ func (service *ChatService) projectProviderTurn(execution *chatExecution, provid
 				return nil
 			}
 			nested[key] = privateChatPayload(params.Item)
+			write.streaming = a.Status == "running"
 			a.UpdatedAt = now
 			write.Activities = append(write.Activities, *a)
 		case "provider.retry":
@@ -596,6 +597,8 @@ func (service *ChatService) projectProviderTurn(execution *chatExecution, provid
 				}
 			}
 			activity := execution.activities[params.ItemID]
+			// A tool that was running and still is only refreshes its own row.
+			write.streaming = provider != "codex" && event.Method == "item/started" && activity != nil && activity.Status == "running" && activity.Tool != nil
 			if provider == "codex" && isCodexPhaseTool(params.Item) {
 				if phase := codexPhaseMarker(params.Item); phase != nil {
 					if activity != nil {

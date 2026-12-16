@@ -27,6 +27,9 @@ type WorktreeResources struct {
 	processes  map[uint64]*worktreeProcess
 	processSeq uint64
 	remote     RemoteProjectRemoval
+	// releaseChats ends the Provider processes idle Chats keep in Worktrees,
+	// with any work still running in them.
+	releaseChats func(ids []string)
 }
 
 type worktreeProcess struct {
@@ -219,8 +222,23 @@ func (r *WorktreeResources) CloseWorktreeFiles(ctx context.Context, ids []string
 			r.ReleaseFile(file.worktree, file.id)
 		}
 	}
-	return errors.Join(failures...)
+	if err := errors.Join(failures...); err != nil {
+		return err
+	}
+	r.ReleaseChats(ids)
+	return nil
 }
+
+// ReleaseChats ends what idle Chats still run in Worktrees being removed.
+func (r *WorktreeResources) ReleaseChats(ids []string) {
+	r.mu.Lock()
+	release := r.releaseChats
+	r.mu.Unlock()
+	if release != nil {
+		release(ids)
+	}
+}
+
 func (r *WorktreeResources) ForgetNavigation(ids []string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
