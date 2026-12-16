@@ -467,6 +467,15 @@ func (d *desktop) providerSettingsStatus(entry c.ProviderSettingsEntry) (label, 
 	if snapshot.Message != nil {
 		detail = *snapshot.Message
 	}
+	update := ""
+	if needed := snapshot.NeededVersion; needed != nil {
+		if update = tr.SettingsProviderStatusDetailsUpdateForFeatures("v" + *needed); snapshot.Status == "incompatible" {
+			update = tr.SettingsProviderStatusDetailsUpdateToUse("v" + *needed)
+		}
+		if snapshot.Status == "incompatible" || snapshot.Status == "ready" {
+			detail = update
+		}
+	}
 	switch {
 	case !snapshot.Installed:
 		return tr.SettingsProviderStatusNotFound(), "CancelCircleIcon", detail
@@ -480,7 +489,7 @@ func (d *desktop) providerSettingsStatus(entry c.ProviderSettingsEntry) (label, 
 	case snapshot.Status == "error" || snapshot.Status == "unavailable":
 		return tr.SettingsProviderStatusUnavailable(), "CancelCircleIcon", detail
 	case snapshot.Auth.Status == "authenticated":
-		return tr.SettingsProviderStatusAuthenticated(), "CheckmarkCircle02Icon", ""
+		return tr.SettingsProviderStatusAuthenticated(), "CheckmarkCircle02Icon", update
 	default:
 		if snapshot.Auth.Status != "not_required" && detail == "" {
 			detail = tr.SettingsProviderStatusDetailsUnknownAuth()

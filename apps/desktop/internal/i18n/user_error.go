@@ -55,6 +55,7 @@ var userErrorRules = []userErrorRule{
 	{regexp.MustCompile(`\bREMOTE_RELAY_UPGRADE_REQUIRED\b`), "ssh.relayMessages.REMOTE_RELAY_UPGRADE_REQUIRED"},
 	{regexp.MustCompile(`\bREMOTE_HANDSHAKE_TIMEOUT\b`), "ssh.relayMessages.REMOTE_HANDSHAKE_TIMEOUT"},
 	{regexp.MustCompile(`\bPROVIDER_NOT_READY\b`), "providerErrors.unavailable"},
+	{regexp.MustCompile(`\bPROVIDER_OUTDATED\b`), "providerErrors.outdated"},
 	{regexp.MustCompile(`\bPROVIDER_DISABLED\b`), "providerErrors.disabled"},
 	{regexp.MustCompile(`\bPROVIDER_NOT_FOUND\b`), "providerErrors.missing"},
 	{regexp.MustCompile(`\bPROVIDER_ACCOUNT_REMOVED\b`), "chatResponse.accountRemoved"},

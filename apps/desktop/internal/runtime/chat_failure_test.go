@@ -129,6 +129,35 @@ func TestCodexRetryNoticeEndsOnceTheReplyGoesOn(t *testing.T) {
 	}
 }
 
+// Pi before 0.80 names its version on stderr and never reports that it settled.
+// Waiting for that report would leave the Chat running forever.
+func TestOlderPiReplyEnds(t *testing.T) {
+	t.Parallel()
+	service, storage, _ := fixtureChatService(t, "pi", uuid.NewString(), `import json, os, sys
+if '--version' in sys.argv:
+    print('requires node >=22.19.0\n0.78.0', file=sys.stderr); sys.exit(0)
+def out(**event): print(json.dumps(event), flush=True)
+journal = os.path.join(os.path.dirname(os.path.realpath(__file__)), 'session.jsonl')
+open(journal, 'w').write('{}\n')
+for line in sys.stdin:
+    event = json.loads(line)
+    kind = event['type']
+    out(type='response', id=event.get('id'), command=kind, success=True, data={'sessionFile':journal,'sessionId':'session','isStreaming':False} if kind == 'get_state' else {})
+    if kind != 'prompt': continue
+    out(type='agent_start')
+    for role, text in (('user', event['message']), ('assistant', 'reply')):
+        message = {'role':role,'timestamp':1,'content':[{'type':'text','text':text}]}
+        out(type='message_start', message={**message, 'content':[]})
+        out(type='message_end', message=message)
+    out(type='agent_end', messages=[], willRetry=False)
+`)
+	id := uuid.NewString()
+	if _, err := service.StartTurn(c.ChatSendInput{ThreadID: "chat", CommandID: "command", MessageID: id, Content: "hello", CreatedAt: chatNow()}); err != nil {
+		t.Fatal(err)
+	}
+	settledReplies(t, service, storage, "reply")
+}
+
 // The limit's end is kept under the quota's lock, whose holders also read
 // storage. Asking for it while storage is locked can stop the whole Runtime.
 func TestCodexLimitIsReadOutsideStorage(t *testing.T) {

@@ -83,6 +83,13 @@ func runCodexProbe(ctx context.Context, config c.ProviderInstanceConfig, home, c
 		return fail(err)
 	}
 	snapshot.Installed = true
+	text := providers.PrintedVersion(version.Stdout, version.Stderr)
+	if text != "" {
+		snapshot.Version = &text
+	}
+	if !checkProviderVersion(&snapshot) {
+		return snapshot
+	}
 	clientEnv, err := BuildProviderEnvironment(config, source, overrides, home, cwd)
 	if err != nil {
 		return fail(err)
@@ -129,13 +136,6 @@ func runCodexProbe(ctx context.Context, config c.ProviderInstanceConfig, home, c
 	snapshot.Status = "ready"
 	if auth.Status == "unauthenticated" {
 		snapshot.Status = "unauthenticated"
-	}
-	text := trimAccountText(version.Stdout)
-	if text == "" {
-		text = trimAccountText(version.Stderr)
-	}
-	if text != "" {
-		snapshot.Version = &text
 	}
 	if codexProbeAutoReview(text) {
 		modes := []string{"codex-default", "codex-auto-review", "codex-full-access"}

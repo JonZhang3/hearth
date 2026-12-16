@@ -3655,6 +3655,9 @@ func (t Translator) ProviderErrorsDisabled() string {
 func (t Translator) ProviderErrorsMissing() string {
 	return catalog.Format(t.Locale, "providerErrors.missing", map[string]any{})
 }
+func (t Translator) ProviderErrorsOutdated() string {
+	return catalog.Format(t.Locale, "providerErrors.outdated", map[string]any{})
+}
 func (t Translator) ProviderErrorsUnavailable() string {
 	return catalog.Format(t.Locale, "providerErrors.unavailable", map[string]any{})
 }
@@ -5193,6 +5196,12 @@ func (t Translator) SettingsProviderStatusDetailsLogin(command string) string {
 }
 func (t Translator) SettingsProviderStatusDetailsUnknownAuth() string {
 	return catalog.Format(t.Locale, "settings.providerStatus.details.unknownAuth", map[string]any{})
+}
+func (t Translator) SettingsProviderStatusDetailsUpdateForFeatures(version string) string {
+	return catalog.Format(t.Locale, "settings.providerStatus.details.updateForFeatures", map[string]any{"version": version})
+}
+func (t Translator) SettingsProviderStatusDetailsUpdateToUse(version string) string {
+	return catalog.Format(t.Locale, "settings.providerStatus.details.updateToUse", map[string]any{"version": version})
 }
 func (t Translator) SettingsProviderStatusDisabled() string {
 	return catalog.Format(t.Locale, "settings.providerStatus.disabled", map[string]any{})

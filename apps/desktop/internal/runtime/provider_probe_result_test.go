@@ -699,7 +699,11 @@ func TestMain(m *testing.M) {
 				fmt.Fprint(os.Stderr, "version unavailable")
 				os.Exit(7)
 			}
-			if _, err := fmt.Fprint(os.Stdout, "codex-cli 0.115.0"); err != nil {
+			version := "codex-cli 0.145.0"
+			if mode == "outdated" {
+				version = "codex-cli 0.144.6"
+			}
+			if _, err := fmt.Fprint(os.Stdout, version); err != nil {
 				os.Exit(3)
 			}
 			os.Exit(0)
@@ -758,7 +762,7 @@ func TestCodexProbeComposesRealCommandAndRPC(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, mode := range []string{"ready", "fallback", "incompatible", "version-failure"} {
+	for _, mode := range []string{"ready", "fallback", "incompatible", "outdated", "version-failure"} {
 		t.Run(mode, func(t *testing.T) {
 			root := t.TempDir()
 			raw, _ := json.Marshal(map[string]any{"instanceId": "native-codex", "kind": "codex", "displayName": "Native Codex", "enabled": true, "binaryPath": binary, "homePath": root, "environmentVariables": map[string]string{"HEARTH_CODEX_PROBE_FIXTURE": "FIXTURE_FLAG", "PROBE_MODE": "FIXTURE_MODE"}})
@@ -795,8 +799,13 @@ func TestCodexProbeComposesRealCommandAndRPC(t *testing.T) {
 					t.Fatal("login-status fallback lost discovery evidence", snapshot)
 				}
 			case "incompatible":
-				if snapshot.Status != "incompatible" || !snapshot.Installed || snapshot.Version != nil || len(snapshot.Models) != 0 {
+				if snapshot.Status != "incompatible" || !snapshot.Installed || snapshot.NeededVersion != nil || len(snapshot.Models) != 0 {
 					t.Fatal("installed incompatible CLI reported missing/ready", snapshot)
+				}
+			case "outdated":
+				// This version starts, but an edited message keeps the replies it replaces.
+				if snapshot.Status != "incompatible" || snapshot.Version == nil || snapshot.NeededVersion == nil || *snapshot.NeededVersion != "0.145.0" {
+					t.Fatal("a Codex that cannot fork at a message was accepted", snapshot)
 				}
 			case "version-failure":
 				if snapshot.Status != "unavailable" || snapshot.Installed || snapshot.Message == nil {
@@ -804,5 +813,33 @@ func TestCodexProbeComposesRealCommandAndRPC(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A Provider is usable or not by the version its CLI prints, which can come with
+// its name. Read wrongly, a working CLI is refused, or one that loses replies is
+// used. A CLI whose version is unknown is not refused.
+func TestProviderVersionDecidesWhatItCanDo(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct{ kind, printed, status, needed string }{
+		{"codex", "codex-cli 0.144.6", "incompatible", "0.145.0"},
+		{"codex", "codex-cli 0.145.0-alpha.2", "ready", ""},
+		{"claude", "2.1.196 (Claude Code)", "incompatible", "2.1.197"},
+		{"claude", "2.1.333 (Claude Code)", "ready", "2.1.334"},
+		{"claude", "2.1.348 (Claude Code)", "ready", ""},
+		{"pi", "0.80.3", "ready", "0.80.4"},
+		{"pi", "1.10.0", "ready", ""},
+		{"opencode", "1.1.65", "ready", ""},
+		{"codex", "codex-cli dev", "ready", ""},
+		{"codex", "codex-cli 0.0.0", "ready", ""}, // Built from source.
+	} {
+		snapshot := c.ProviderSnapshot{Kind: test.kind, Version: &test.printed, Status: "ready"}
+		usable, needed := checkProviderVersion(&snapshot), ""
+		if snapshot.NeededVersion != nil {
+			needed = *snapshot.NeededVersion
+		}
+		if snapshot.Status != test.status || needed != test.needed || usable != (test.status == "ready") {
+			t.Errorf("%s: %s %q", test.printed, snapshot.Status, needed)
+		}
 	}
 }

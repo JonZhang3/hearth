@@ -86,12 +86,12 @@ func NewCatalogProbe(config c.ProviderInstanceConfig, home, cwd string, environm
 					return fail(err)
 				}
 				snapshot.Installed = true
-				text := strings.TrimSpace(version.Stdout)
-				if text == "" {
-					text = strings.TrimSpace(version.Stderr)
-				}
+				text := providers.PrintedVersion(version.Stdout, version.Stderr)
 				if text != "" {
 					snapshot.Version = &text
+				}
+				if !checkProviderVersion(&snapshot) {
+					return snapshot, nil
 				}
 			}
 			var models []c.ProviderModel

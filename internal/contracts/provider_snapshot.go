@@ -8,14 +8,17 @@ type ProviderCapabilities struct {
 	Features []string `json:"features"`
 }
 type ProviderSnapshot struct {
-	InstanceID                    string               `json:"instanceId"`
-	Kind                          string               `json:"kind"`
-	DisplayName                   string               `json:"displayName"`
-	Status                        string               `json:"status"`
-	Installed                     bool                 `json:"installed"`
-	Auth                          ProviderAuth         `json:"auth"`
-	Version                       *string              `json:"version"`
-	Message                       *string              `json:"message,omitempty"`
+	InstanceID  string       `json:"instanceId"`
+	Kind        string       `json:"kind"`
+	DisplayName string       `json:"displayName"`
+	Status      string       `json:"status"`
+	Installed   bool         `json:"installed"`
+	Auth        ProviderAuth `json:"auth"`
+	Version     *string      `json:"version"`
+	Message     *string      `json:"message,omitempty"`
+	// NeededVersion is the version to update to: for a Chat to work when Status is
+	// incompatible, otherwise for all features.
+	NeededVersion                 *string              `json:"neededVersion,omitempty"`
 	Models                        []ProviderModel      `json:"models"`
 	ModelsStale                   *bool                `json:"modelsStale,omitempty"`
 	Capabilities                  ProviderCapabilities `json:"capabilities"`
@@ -65,7 +68,7 @@ func ParseProviderAuth(data []byte) (*ProviderAuth, error) {
 }
 func ParseProviderSnapshot(data []byte) (*ProviderSnapshot, error) {
 	o := readSchemaObject(data)
-	value := &ProviderSnapshot{InstanceID: o.text("instanceId", 1, -1), Kind: o.oneOf("kind", "codex", "claude", "opencode", "pi"), DisplayName: o.text("displayName", 1, -1), Status: o.oneOf("status", "checking", "ready", "unavailable", "unauthenticated", "incompatible", "error"), Installed: o.boolean("installed"), Version: o.nullableText("version", 0, -1), Message: o.optionalText("message", 0, -1), Models: []ProviderModel{}, DefaultRuntimeMode: o.optionalEnum("defaultRuntimeMode", providerRuntimeModeValues...), CheckedAt: o.dateTime("checkedAt")}
+	value := &ProviderSnapshot{InstanceID: o.text("instanceId", 1, -1), Kind: o.oneOf("kind", "codex", "claude", "opencode", "pi"), DisplayName: o.text("displayName", 1, -1), Status: o.oneOf("status", "checking", "ready", "unavailable", "unauthenticated", "incompatible", "error"), Installed: o.boolean("installed"), Version: o.nullableText("version", 0, -1), Message: o.optionalText("message", 0, -1), NeededVersion: o.optionalText("neededVersion", 1, -1), Models: []ProviderModel{}, DefaultRuntimeMode: o.optionalEnum("defaultRuntimeMode", providerRuntimeModeValues...), CheckedAt: o.dateTime("checkedAt")}
 	auth, err := ParseProviderAuth(o.fields["auth"])
 	o.accept("auth", err)
 	value.Auth = *auth

@@ -521,6 +521,9 @@ func (service *ChatService) resolveChatLaunch(thread c.ChatThread) (*chatLaunchT
 	}
 	target.selection = view.resolveChatLaunch(c.ModelSelection{InstanceID: *thread.ProviderInstanceID, Model: *thread.ModelID, Options: thread.ModelOptions}, config.Kind)
 	if target.selection == nil {
+		if entry := view.find(*thread.ProviderInstanceID); entry != nil && entry.Snapshot != nil && entry.Snapshot.Status == "incompatible" && entry.Snapshot.NeededVersion != nil {
+			return nil, sshPromptError("PROVIDER_OUTDATED", "This Chat requires "+config.DisplayName+" "+*entry.Snapshot.NeededVersion+" or later.")
+		}
 		return nil, sshPromptError("PROVIDER_MODEL_UNAVAILABLE", "The selected Provider or model is not ready.")
 	}
 	target.config, target.env, target.home, err = service.chatLaunchEnvironment(thread, *config, worktree.Path)

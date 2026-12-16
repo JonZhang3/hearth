@@ -68,7 +68,7 @@ func (service *ChatService) providerVersionAtLeast(instanceID, version string) b
 		return false
 	}
 	snap := service.registry.Snapshot(instanceID)
-	return snap != nil && snap.Version != nil && compareMaintenanceVersions(*snap.Version, version) >= 0
+	return snap != nil && versionAtLeast(snap.Version, version)
 }
 
 // idle keeps a reply of a process no turn has used yet for the first message: a

@@ -36,6 +36,14 @@ func TestProviderSelectionRequiresCurrentExecutionProof(t *testing.T) {
 	if !view[0].TerminalLaunchable() || view.FirstOperationalSelection(false) != nil {
 		t.Fatal("authentication Terminal readiness became Chat readiness")
 	}
+	// A CLI too old for Chats runs by itself. One whose check failed may not.
+	needed := "2.0.0"
+	view[0].Snapshot.NeededVersion = &needed
+	for status, launchable := range map[string]bool{"incompatible": true, "error": false} {
+		if view[0].Snapshot.Status = status; view[0].TerminalLaunchable() != launchable {
+			t.Fatalf("an older CLI with status %s: launchable=%v", status, !launchable)
+		}
+	}
 }
 
 // A malformed or duplicate discovery entry must not overwrite the first valid

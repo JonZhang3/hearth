@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -120,6 +119,20 @@ func environment(env []string, key string) string {
 
 var versionPattern = regexp.MustCompile(`\b\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?`)
 
+var versionLine = regexp.MustCompile(`(?m)^\s*(v?\d+\.\d+\.\d+\S*)\s*$`)
+
+// PrintedVersion is what a CLI answered to --version. Pi before 0.80 answers on
+// stderr, where warnings of Node or a wrapper can name other versions.
+func PrintedVersion(stdout, stderr string) string {
+	if text := strings.TrimSpace(stdout); text != "" {
+		return text
+	}
+	if lines := versionLine.FindAllStringSubmatch(stderr, -1); len(lines) > 0 {
+		return lines[len(lines)-1][1]
+	}
+	return strings.TrimSpace(stderr)
+}
+
 // ProbeVersion executes the selected CLI directly. It does not start a shell,
 // inject a Node runtime, authenticate an account, or infer model availability.
 func ProbeVersion(ctx context.Context, selected Executable, cwd string, env []string) (string, error) {
@@ -136,16 +149,15 @@ func ProbeVersion(ctx context.Context, selected Executable, cwd string, env []st
 	command.Dir = cwd
 	command.Env = env
 	command.WaitDelay = time.Second
-	output := &limitedOutput{remaining: 64 * 1024}
-	command.Stdout = output
-	command.Stderr = io.Discard
+	output, diagnostics := &limitedOutput{remaining: 64 * 1024}, &OutputTail{}
+	command.Stdout, command.Stderr = output, diagnostics
 	if err := command.Run(); err != nil {
 		if ctx.Err() != nil {
 			return "", ctx.Err()
 		}
 		return "", fmt.Errorf("provider version probe failed: %w", err)
 	}
-	version := versionPattern.FindString(output.value.String())
+	version := versionPattern.FindString(PrintedVersion(output.value.String(), diagnostics.String()))
 	if version == "" {
 		return "", errors.New("provider returned no recognized version")
 	}

@@ -127,7 +127,8 @@ func (view ProviderSelectionView) FirstOperationalSelection(requireSettled bool)
 }
 
 // TerminalLaunchable also allows authentication, but only after the active
-// adapter generation has settled. This does not imply Chat execution readiness.
+// adapter generation has settled. This does not imply Chat execution readiness:
+// a CLI too old for Chats still runs by itself.
 func (entry ProviderSelectionEntry) TerminalLaunchable() bool {
-	return entry.Snapshot != nil && entry.Snapshot.Installed && (entry.Snapshot.Status == "ready" || entry.Snapshot.Status == "unauthenticated") && entry.settled()
+	return entry.Snapshot != nil && entry.Snapshot.Installed && (entry.Snapshot.Status == "ready" || entry.Snapshot.Status == "unauthenticated" || entry.Snapshot.Status == "incompatible" && entry.Snapshot.NeededVersion != nil) && entry.settled()
 }
