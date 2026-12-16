@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -14,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode"
 
@@ -73,6 +75,29 @@ func (e *chatExecution) stopped() bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return !e.stoppedAt.IsZero()
+}
+
+func (e *chatExecution) stopFailure() error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.stopErr
+}
+
+// reportStopFailure makes a stop the user asked for fail when the Provider
+// turned out to still be working, instead of showing the turn as stopped.
+func (e *chatExecution) reportStopFailure(err error) {
+	e.mu.Lock()
+	stopDone := e.stopDone
+	e.mu.Unlock()
+	if stopDone == nil || !errors.Is(err, codex.ErrTurnNotStopped) {
+		return
+	}
+	<-stopDone
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.stopErr == nil {
+		e.stopErr = err
+	}
 }
 
 func (e *chatExecution) confirmVersionStart() {
@@ -495,6 +520,10 @@ func (service *ChatService) resolveChatLaunch(thread c.ChatThread) (*chatLaunchT
 	return target, nil
 }
 
+// codexAbandonGrace bounds stopping a Codex turn whose Chat no longer runs it,
+// including the wait for Codex to acknowledge one it was just sent.
+const codexAbandonGrace = 20 * time.Second
+
 func (service *ChatService) runTurn(ctx context.Context, execution *chatExecution, thread c.ChatThread) {
 	defer close(execution.done)
 	defer service.releaseExecution(thread.ID, execution)
@@ -636,7 +665,21 @@ func (service *ChatService) runTurn(ctx context.Context, execution *chatExecutio
 	execution.mu.Lock()
 	execution.client = client
 	execution.mu.Unlock()
-	abort := context.AfterFunc(ctx, subscription.Drain)
+	// The app-server outlives this Chat's Turn, so a Turn abandoned here has
+	// to be stopped there. Events keep arriving until it has.
+	stopTurn := sync.OnceFunc(func() {
+		stop, cancel := context.WithTimeout(context.WithoutCancel(ctx), codexAbandonGrace)
+		defer cancel()
+		if err := session.Stop(stop); err != nil {
+			log.Printf("Codex turn of Chat %s was not confirmed stopped: %v", thread.ID, err)
+			execution.reportStopFailure(err)
+		}
+		subscription.Drain()
+	})
+	// Once a failure of Hearth's own ends the Turn, the interruption it causes
+	// must not be recorded in its place.
+	var failed atomic.Bool
+	abort := context.AfterFunc(ctx, stopTurn)
 	defer abort()
 	// The Session keeps accepting events while Start resolves. Project them
 	// only after its acknowledgement identifies the root Turn.
@@ -657,6 +700,9 @@ func (service *ChatService) runTurn(ctx context.Context, execution *chatExecutio
 				go service.answerCodexToolCall(ctx, session, thread.ID, event)
 				return nil
 			}
+			if failed.Load() {
+				return nil
+			}
 			return service.projectCodex(execution, opened.Thread.ID, event)
 		})
 		if err == nil {
@@ -672,6 +718,12 @@ func (service *ChatService) runTurn(ctx context.Context, execution *chatExecutio
 		subscription.Drain()
 		for range projected {
 		}
+	}
+	fail := func(err error) {
+		failed.Store(true)
+		stopTurn()
+		stopProjection()
+		finish(err)
 	}
 	providerDocument, annotationImages, panels := service.prepareAnnotationImages(execution.input)
 	prompt, err := chatProviderPrompt(providerDocument, panels)
@@ -697,6 +749,7 @@ func (service *ChatService) runTurn(ctx context.Context, execution *chatExecutio
 	}
 	result, err := session.Start(ctx, codex.TurnOptions{ThreadID: opened.Thread.ID, RuntimeMode: thread.RuntimeMode, Selection: selection, InteractionMode: thread.InteractionMode, Input: turnInput})
 	if err != nil {
+		execution.reportStopFailure(err)
 		stopProjection()
 		finish(err)
 		return
@@ -743,8 +796,7 @@ func (service *ChatService) runTurn(ctx context.Context, execution *chatExecutio
 		return nil
 	})
 	if err != nil {
-		stopProjection()
-		finish(err)
+		fail(err)
 		return
 	}
 	execution.confirmVersionStart()
@@ -782,7 +834,7 @@ func (service *ChatService) runTurn(ctx context.Context, execution *chatExecutio
 			default:
 			}
 			if err := service.markDirectSent(send, false); err != nil {
-				finish(err)
+				fail(err)
 				return
 			}
 			var ack struct {
@@ -819,11 +871,12 @@ func (service *ChatService) runTurn(ctx context.Context, execution *chatExecutio
 			finish(err)
 			return
 		case <-ctx.Done():
+			stopTurn()
 			stopProjection()
 			if steering != nil {
 				service.reconcileCodexDirect(client, opened.Thread.ID, *steering, execution.logicalTurn)
 			}
-			finish(ctx.Err())
+			finish(cmp.Or(execution.stopFailure(), ctx.Err()))
 			return
 		}
 	}
@@ -897,8 +950,19 @@ func (service *ChatService) Close() {
 	}
 	service.mu.Unlock()
 	service.openCodeHosts.stop("")
+	// A Codex turn is stopped before its app-server ends, unless that takes
+	// longer than the desktop waits for this Runtime.
+	shutdown := make(chan struct{})
+	overdue := time.AfterFunc(500*time.Millisecond, func() {
+		defer close(shutdown)
+		service.shutdownCodexHosts()
+	})
 	for _, execution := range values {
 		<-execution.done
+	}
+	if !overdue.Stop() {
+		// It may still be ending tools that ignore the request to stop.
+		<-shutdown
 	}
 	service.providerProcesses.closeAll()
 	service.shutdownCodexHosts()
@@ -1016,8 +1080,8 @@ func (service *ChatService) Interrupt(ctx context.Context, id string) error {
 	}
 	select {
 	case <-stopDone:
-		if execution.stopErr != nil {
-			return execution.stopErr
+		if err := execution.stopFailure(); err != nil {
+			return err
 		}
 	case <-ctx.Done():
 		return ctx.Err()
@@ -1025,8 +1089,9 @@ func (service *ChatService) Interrupt(ctx context.Context, id string) error {
 
 	select {
 	case <-execution.done:
-		stopped = true
-		return nil
+		err := execution.stopFailure()
+		stopped = err == nil
+		return err
 	case <-ctx.Done():
 		return ctx.Err()
 	}

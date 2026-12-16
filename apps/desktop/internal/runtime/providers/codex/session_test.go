@@ -3,6 +3,9 @@ package codex
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 )
@@ -31,6 +34,14 @@ func sessionEvent(t *testing.T, s *Session, method string) Message {
 			t.Fatalf("missing %s", method)
 		}
 	}
+}
+func interruptAttempts(t *testing.T, ctx context.Context, client *Client) int {
+	t.Helper()
+	var attempts int
+	if err := client.Request(ctx, "fixture/interrupts", nil, &attempts); err != nil {
+		t.Fatal(err)
+	}
+	return attempts
 }
 func turnOptions() TurnOptions {
 	return TurnOptions{RuntimeMode: "codex-default", Input: []TurnInput{{Type: "text", Text: "owned work"}}}
@@ -132,10 +143,11 @@ func TestSessionCompletionAndStopOwnership(t *testing.T) {
 	}
 }
 
-// Stop must cancel an unknown submission, wait for its process retirement, and
-// refuse to reuse that session for a later Chat action.
+// Stop must end a submission Codex never acknowledges by retiring its process,
+// and refuse to reuse that session for a later Chat action.
 func TestSessionStopsBeforeAcknowledgement(t *testing.T) {
-	_, session := sessionFixture(t, "unacknowledged")
+	client, session := sessionFixture(t, "unacknowledged")
+	client.stopGrace = 200 * time.Millisecond
 	ctx := sessionContext(t)
 	result := make(chan error, 1)
 	go func() { _, err := session.Start(ctx, turnOptions()); result <- err }()
@@ -148,6 +160,82 @@ func TestSessionStopsBeforeAcknowledgement(t *testing.T) {
 	}
 	if _, err := session.Start(ctx, turnOptions()); err == nil {
 		t.Fatal("retired session reused")
+	}
+}
+
+// A turn Codex accepted but has not begun to run cannot be interrupted yet. Stop
+// must not report it stopped, and must still interrupt it once it runs, or it
+// would go on editing files with no Chat watching.
+func TestSessionStopReportsTurnStillToStart(t *testing.T) {
+	client := fixture(t)
+	client.stopGrace = 120 * time.Millisecond
+	host := NewHost(client)
+	t.Cleanup(host.Close)
+	session := NewHostSession(subscribe(t, host, "stuck-start"))
+	t.Cleanup(session.Close)
+	ctx := sessionContext(t)
+	result := make(chan error, 1)
+	go func() { _, err := session.Start(ctx, turnOptions()); result <- err }()
+	sessionEvent(t, session, "fixture/request")
+	time.AfterFunc(50*time.Millisecond, func() { _ = client.Notify(ctx, "fixture/release-turn", nil) })
+	if err := session.Stop(ctx); !errors.Is(err, ErrTurnNotStopped) {
+		t.Fatalf("stop of a turn that may still run reported %v", err)
+	}
+	if err := <-result; err == nil {
+		t.Fatal("stopped submission reported success")
+	}
+	select {
+	case <-client.Done():
+		t.Fatal("one Chat's stop ended the shared app-server")
+	default:
+	}
+	// The fixture accepts the eighth attempt, long after Stop gave up.
+	for attempts := 0; attempts < 8; attempts = interruptAttempts(t, ctx, client) {
+		if ctx.Err() != nil {
+			t.Fatalf("the turn was left to run after %d attempts", attempts)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// A turn whose final message cannot be read has still ended. Its Chat must
+// learn that, or it shows the agent working forever.
+func TestSessionEndsTurnWithOversizedResult(t *testing.T) {
+	client, session, ctx := startedSession(t)
+	if err := client.Request(ctx, "fixture/oversized", `{"method":"turn/completed","params":{"threadId":"root","turn":{"id":"owned-turn","items":[{"id":"other","text":"`, nil); err != nil {
+		t.Fatalf("one large message ended the shared app-server: %v", err)
+	}
+	var params struct {
+		ThreadID string
+		Turn     struct{ ID, Status string }
+	}
+	if err := json.Unmarshal(sessionEvent(t, session, "turn/completed").Params, &params); err != nil {
+		t.Fatal(err)
+	}
+	if params.ThreadID != "root" || params.Turn.ID != "owned-turn" || params.Turn.Status != "failed" {
+		t.Fatalf("the turn ended as %+v", params)
+	}
+	if _, err := session.Start(ctx, turnOptions()); err != nil {
+		t.Fatalf("the Chat cannot continue: %v", err)
+	}
+}
+
+// Codex can settle a request Hearth does not support before the refusal is
+// sent. That must not fail the Chat's running turn.
+func TestSessionSurvivesUnsupportedRequestCodexSettled(t *testing.T) {
+	client, session, ctx := startedSession(t)
+	var raw strings.Builder
+	for id := range 100 {
+		fmt.Fprintf(&raw, `{"id":%d,"method":"future/request","params":{"threadId":"root"}}`+"\n"+`{"method":"serverRequest/resolved","params":{"threadId":"root","requestId":%d}}`+"\n", 5000+id, 5000+id)
+	}
+	if err := client.Request(ctx, "fixture/raw", raw.String(), nil); err != nil {
+		t.Fatal(err)
+	}
+	for range 100 {
+		sessionEvent(t, session, "serverRequest/resolved")
+	}
+	if err := session.Err(); err != nil {
+		t.Fatalf("a settled request failed the turn: %v", err)
 	}
 }
 

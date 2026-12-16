@@ -47,6 +47,7 @@ type submission struct {
 	started        chan struct{}
 	earlyCompleted map[string]bool
 	terminal       bool
+	startErr       error // Why Start failed.
 	stopping       bool
 	stop           *stopOperation
 }
@@ -83,7 +84,9 @@ func (s *Session) pump() {
 				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 				err := s.client.Respond(ctx, message.ID, nil, &RPCError{Code: -32601, Message: "Unsupported Hearth request: " + message.Method})
 				cancel()
-				if err != nil {
+				// Codex can settle a request, as when its turn ends, before
+				// the refusal is sent.
+				if err != nil && !errors.Is(err, errRequestSettled) {
 					s.fail(err)
 					s.client.Close()
 					return
@@ -222,7 +225,7 @@ func (s *Session) Start(ctx context.Context, options TurnOptions) (TurnResult, e
 		if !active.stopping {
 			s.active = nil
 		}
-		active.terminal = true
+		active.terminal, active.startErr = true, err
 	} else {
 		active.id = result.Turn.ID
 		active.terminal = active.earlyCompleted[active.id] || terminalStatus(result.Turn.Status)
@@ -236,7 +239,7 @@ func (s *Session) Start(ctx context.Context, options TurnOptions) (TurnResult, e
 }
 
 // Stop cannot race a new submission into the old stop operation. Before an
-// acknowledgement it cancels Start (which retires uncertain execution); after
+// acknowledgement it cancels Start, which ends whatever Codex started; after
 // acknowledgement it interrupts the exact turn and retains the active slot until completion.
 func (s *Session) Stop(ctx context.Context) error {
 	s.mu.Lock()
@@ -276,11 +279,20 @@ func (s *Session) Stop(ctx context.Context) error {
 			if !active.terminal {
 				id = active.id
 			}
+			if errors.Is(active.startErr, ErrTurnNotStopped) {
+				err = active.startErr
+			}
 			s.mu.Unlock()
 		}
 	}
 	if err == nil && id != "" {
-		err = s.client.InterruptTurn(ctx, s.threadID, id)
+		stop, cancel := context.WithTimeout(ctx, turnStopGrace)
+		err = interruptStarted(stop, s.client.InterruptTurn, s.threadID, id, func() bool {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			return active.terminal
+		})
+		cancel()
 	}
 	if err != nil {
 		s.fail(err)

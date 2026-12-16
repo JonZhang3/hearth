@@ -707,9 +707,11 @@ func (service *ChatService) closeCodexHosts(match func(codexHostKey) bool) {
 		}
 	}
 	hosts.mu.Unlock()
+	var wait sync.WaitGroup
 	for _, h := range closing {
-		h.host.Close()
+		wait.Go(h.host.Close)
 	}
+	wait.Wait()
 }
 
 // shutdownCodexHosts ends every app-server and refuses new ones.

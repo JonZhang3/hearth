@@ -3,6 +3,7 @@ package codex
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"testing"
 	"time"
 
@@ -111,10 +112,43 @@ func TestResumeIdentityAndInvalidExecutionChoices(t *testing.T) {
 	}
 }
 
-// A stop while submission is unacknowledged must not leave an untracked tool
-// running, and must not close another Chat's Provider process.
+// Chats share an app-server, so stopping a turn Codex has not acknowledged yet
+// must interrupt that turn and leave the other Chats' process running. Codex
+// refuses to interrupt a turn it acknowledged but has not begun to run.
+func TestCanceledSubmissionStopsOnlyItsTurn(t *testing.T) {
+	client := fixture(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	result := make(chan error, 1)
+	go func() {
+		_, err := client.StartTurn(ctx, TurnOptions{ThreadID: "late-start", RuntimeMode: "codex-default", Input: []TurnInput{{Type: "text", Text: "work"}}})
+		result <- err
+	}()
+	receivedParams(t, client)
+	cancel()
+	live, stop := context.WithTimeout(context.Background(), 5*time.Second)
+	defer stop()
+	if err := client.Notify(live, "fixture/release-turn", nil); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 { // The first interrupt is refused.
+		if stopped := receivedParams(t, client); stopped["threadId"] != "late-start" || stopped["turnId"] != "owned-turn" {
+			t.Fatalf("canceled submission interrupted %v", stopped)
+		}
+	}
+	if err := <-result; !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled submission reported %v", err)
+	}
+	if _, err := client.OpenThread(live, ThreadOptions{CWD: t.TempDir(), RuntimeMode: "codex-default"}); err != nil {
+		t.Fatalf("stopping one Chat ended the shared app-server: %v", err)
+	}
+}
+
+// A stop that Codex never answers must not leave an untracked tool running, and
+// must not close another account's Provider process.
 func TestCanceledSubmissionRetiresOnlyOwningProcess(t *testing.T) {
 	client := fixture(t)
+	client.stopGrace = 200 * time.Millisecond
 	other := fixture(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

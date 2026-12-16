@@ -2,11 +2,13 @@
 package codex
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -51,6 +53,8 @@ type Client struct {
 	mu             sync.Mutex
 	pending        map[string]chan answer
 	serverRequests map[string]bool
+	starting       map[string]*turnStart // Unacknowledged turns by thread.
+	stopGrace      time.Duration
 	failure        error
 	next           atomic.Uint64
 	closeOnce      sync.Once
@@ -89,7 +93,7 @@ func Start(binary, cwd string, environment []string, overrides []string) (*Clien
 		return nil, err
 	}
 	_ = writer.Close()
-	c := &Client{pid: cmd.Process.Pid, input: input, events: newEventQueue(), done: make(chan struct{}), stopped: make(chan struct{}), gate: make(chan struct{}, 1), pending: make(map[string]chan answer), serverRequests: make(map[string]bool)}
+	c := &Client{pid: cmd.Process.Pid, input: input, events: newEventQueue(), done: make(chan struct{}), stopped: make(chan struct{}), gate: make(chan struct{}, 1), pending: make(map[string]chan answer), serverRequests: make(map[string]bool), starting: make(map[string]*turnStart), stopGrace: turnStopGrace}
 	c.gate <- struct{}{}
 	cleanupDone := make(chan struct{})
 	exited := make(chan struct{})
@@ -149,59 +153,204 @@ func (c *Client) fail(err error) {
 	}
 	clear(c.serverRequests)
 }
+
+// Every Chat of an account shares this connection, so output that is not a
+// message, such as a wrapper script's warning, costs only itself. A stream
+// with nothing else in it still ends the connection.
+const maxStrayFrames = 100
+
+// maxServerRequests bounds the requests that can await an answer at once.
+const maxServerRequests = 256
+
 func (c *Client) read(input io.Reader) error {
 	reader := jsonlines.NewReader(input, 16*1024*1024)
+	stray := 0
 	for {
 		frame, err := reader.ReadFrame()
 		if err == io.EOF {
 			return nil
 		}
-		if err != nil {
+		var oversized *jsonlines.FrameTooLargeError
+		if errors.As(err, &oversized) {
+			if frame, err = c.replaceOversized(oversized.Head); err != nil {
+				return err
+			}
+			if frame == nil {
+				stray = 0
+				continue
+			}
+		} else if err != nil {
 			return err
-		}
-		if len(frame) == 0 {
+		} else if len(frame) == 0 {
 			continue
 		}
 		var message Message
-		if err := json.Unmarshal(frame, &message); err != nil {
-			return fmt.Errorf("invalid Codex frame: %w", err)
-		}
-		if message.Method != "" {
-			if len(message.ID) > 0 {
-				if !validID(message.ID) {
-					return errors.New("invalid server request identity")
-				}
-				c.mu.Lock()
-				_, duplicate := c.serverRequests[string(message.ID)]
-				tooMany := len(c.serverRequests) >= 256
-				c.serverRequests[string(message.ID)] = true
-				c.mu.Unlock()
-				if duplicate || tooMany {
-					return errors.New("duplicate Codex server request")
-				}
+		if json.Unmarshal(frame, &message) != nil || !validEnvelope(message) {
+			if stray++; stray > maxStrayFrames {
+				return errors.New("Codex output is not app-server protocol")
 			}
-			select {
-			case <-c.stopped:
-				return nil
-			default:
-			}
-			if err := c.events.push(message); err != nil {
-				return err
+			if stray == 1 {
+				log.Print("Skipped Codex app-server output that is not a message")
 			}
 			continue
 		}
-		if !validID(message.ID) || (message.Error == nil && len(message.Result) == 0) {
-			return errors.New("invalid Codex response envelope")
+		stray = 0
+		if message.Method == "" {
+			c.answer(message.ID, answer{message: message})
+			continue
 		}
-		c.mu.Lock()
-		ch := c.pending[string(message.ID)]
-		delete(c.pending, string(message.ID))
-		c.mu.Unlock()
-		if ch != nil {
-			ch <- answer{message: message}
+		c.observeTurn(message)
+		if len(message.ID) > 0 {
+			id := string(message.ID)
+			c.mu.Lock()
+			_, duplicate := c.serverRequests[id]
+			full := len(c.serverRequests) >= maxServerRequests
+			if !duplicate && !full {
+				c.serverRequests[id] = true
+			}
+			c.mu.Unlock()
+			if duplicate {
+				return errors.New("duplicate Codex server request")
+			}
+			if full {
+				c.reject(message.ID, "Too many requests await an answer")
+				continue
+			}
+		} else if message.Method == "serverRequest/resolved" {
+			// Codex settles a request itself, for example when its turn ends.
+			var params struct {
+				RequestID json.RawMessage `json:"requestId"`
+			}
+			if json.Unmarshal(message.Params, &params) == nil {
+				c.mu.Lock()
+				delete(c.serverRequests, string(params.RequestID))
+				c.mu.Unlock()
+			}
+		}
+		select {
+		case <-c.stopped:
+			return nil
+		default:
+		}
+		if err := c.events.push(message); err != nil {
+			return err
 		}
 	}
 }
+
+// validEnvelope tells a request, a notification or a response from other JSON.
+func validEnvelope(message Message) bool {
+	if message.Method != "" {
+		return len(message.ID) == 0 || validID(message.ID)
+	}
+	return validID(message.ID) && (message.Error != nil || len(message.Result) > 0)
+}
+
+func (c *Client) answer(id json.RawMessage, reply answer) {
+	c.mu.Lock()
+	ch := c.pending[string(id)]
+	delete(c.pending, string(id))
+	c.mu.Unlock()
+	if ch != nil {
+		ch <- reply
+	}
+}
+
+// reject refuses a server request that no one will see.
+func (c *Client) reject(id json.RawMessage, reason string) {
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = c.write(ctx, Message{ID: id, Error: &RPCError{Code: -32000, Message: reason}})
+	}()
+}
+
+// replaceOversized drops a message over the frame limit. Whoever waits for it,
+// here or in Codex, gets an error instead. A turn's end must still reach its
+// Chat, which would otherwise wait forever, so it returns a frame that fails the
+// turn. Output that is not a message comes back as it is, and nil means the
+// message is dealt with.
+func (c *Client) replaceOversized(head []byte) ([]byte, error) {
+	fields := frameHead(head)
+	id, method := json.RawMessage(fields["id"]), ""
+	_ = json.Unmarshal(fields["method"], &method)
+	if !validID(id) {
+		id = nil
+	}
+	switch {
+	case method == "" && id == nil:
+		return head, nil
+	case method == "":
+		c.answer(id, answer{err: errors.New("Codex response exceeds the message limit")})
+	case id != nil:
+		c.reject(id, "Request exceeds the message limit")
+	case method == "turn/completed":
+		thread, turn := fields["params.threadId"], fields["params.turn.id"]
+		if thread == nil || turn == nil {
+			return nil, errors.New("Codex turn result exceeds the message limit")
+		}
+		return json.Marshal(map[string]any{"method": method, "params": map[string]any{"threadId": thread, "turn": map[string]any{
+			"id": turn, "status": "failed", "error": map[string]string{"message": "Codex ended the turn with a result that exceeds the message limit"}}}})
+	}
+	log.Printf("Skipped an oversized Codex app-server message %s", method)
+	return nil, nil
+}
+
+// frameHead reads the plain values in the beginning of a JSON object, keyed by
+// their path, up to where it was cut off. Array contents are left out.
+func frameHead(head []byte) map[string]json.RawMessage {
+	fields := map[string]json.RawMessage{}
+	decoder := json.NewDecoder(bytes.NewReader(head))
+	decoder.UseNumber()
+	var object func(prefix string) bool
+	array := func() bool {
+		for depth := 1; depth > 0; {
+			token, err := decoder.Token()
+			if err != nil {
+				return false
+			}
+			switch token {
+			case json.Delim('['), json.Delim('{'):
+				depth++
+			case json.Delim(']'), json.Delim('}'):
+				depth--
+			}
+		}
+		return true
+	}
+	object = func(prefix string) bool {
+		for decoder.More() {
+			key, err := decoder.Token()
+			if err != nil {
+				return false
+			}
+			path := prefix + fmt.Sprint(key)
+			value, err := decoder.Token()
+			if err != nil {
+				return false
+			}
+			switch value {
+			case json.Delim('{'):
+				if !object(path + ".") {
+					return false
+				}
+			case json.Delim('['):
+				if !array() {
+					return false
+				}
+			default:
+				fields[path], _ = json.Marshal(value)
+			}
+		}
+		_, err := decoder.Token()
+		return err == nil
+	}
+	if token, err := decoder.Token(); err == nil && token == json.Delim('{') {
+		object("")
+	}
+	return fields
+}
+
 func validID(id json.RawMessage) bool {
 	if len(id) == 0 || string(id) == "null" {
 		return false
@@ -284,6 +433,9 @@ func (c *Client) Notify(ctx context.Context, method string, params any) error {
 	return c.write(ctx, Message{Method: method, Params: payload})
 }
 
+// errRequestSettled reports a server request that no longer awaits an answer.
+var errRequestSettled = errors.New("Codex server request is no longer owned")
+
 // Respond accepts only an outstanding server request owned by this process.
 func (c *Client) Respond(ctx context.Context, id json.RawMessage, result any, rpcError *RPCError) error {
 	payload, err := json.Marshal(result)
@@ -297,7 +449,7 @@ func (c *Client) Respond(ctx context.Context, id json.RawMessage, result any, rp
 	}
 	c.mu.Unlock()
 	if !owned {
-		return errors.New("Codex server request is no longer owned")
+		return errRequestSettled
 	}
 	if rpcError != nil {
 		payload = nil
@@ -306,7 +458,7 @@ func (c *Client) Respond(ctx context.Context, id json.RawMessage, result any, rp
 	c.mu.Lock()
 	if err == nil || c.failure != nil {
 		delete(c.serverRequests, string(id))
-	} else {
+	} else if _, unresolved := c.serverRequests[string(id)]; unresolved {
 		c.serverRequests[string(id)] = true
 	}
 	c.mu.Unlock()

@@ -1188,6 +1188,51 @@ done
 	withMcp.release()
 }
 
+// Quitting must not leave a Codex tool running. One that ignores the request to
+// stop is killed, and closing has to wait for that: the Runtime exits next.
+func TestCloseWaitsForCodexToolsToEnd(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("the stand-in app-server uses a POSIX shell")
+	}
+	root := t.TempDir()
+	binary := filepath.Join(root, "codex")
+	fixture := `#!/bin/sh
+trap '' TERM
+while IFS= read -r line; do
+	case "$line" in
+		*'"method":"initialize"'*)
+			id=${line#*'"id":'}
+			id=${id%%,*}
+			printf '{"id":%s,"result":{}}\n' "$id";;
+	esac
+done
+sleep 30
+`
+	if err := os.WriteFile(binary, []byte(fixture), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	service := &ChatService{resources: NewWorktreeResources(), live: map[string]*chatExecution{}}
+	config := c.ProviderInstanceConfig{InstanceID: "codex", Kind: "codex", Enabled: true, BinaryPath: binary}
+	launch := codexHostLaunch{config: config, usageConfig: config, env: map[string]string{"CODEX_HOME": filepath.Join(root, "codex-home"), "PATH": os.Getenv("PATH")}, home: root}
+	host, err := service.acquireCodexHost(t.Context(), launch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer host.release()
+	// A turn whose interrupt is never answered ends only with the app-server.
+	execution := &chatExecution{cancel: func() {}, done: make(chan struct{})}
+	service.live["chat"] = execution
+	go func() {
+		defer close(execution.done)
+		_ = host.host.Client().Request(context.Background(), "turn/interrupt", nil, nil)
+	}()
+	service.Close()
+	if process, err := os.FindProcess(host.host.Client().PID()); err == nil && process.Signal(syscall.Signal(0)) == nil {
+		t.Fatal("closing returned with the app-server's tools still running")
+	}
+}
+
 // An app-server serving many Chats unloads the threads they stopped using.
 // Unloading one while its Turn runs would cut that Turn off, and keeping its
 // MCP bindings after it is gone would leave Hearth's proxy open to nobody's

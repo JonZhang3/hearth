@@ -935,7 +935,7 @@ func (service *ChatService) finishExecution(execution *chatExecution, id string,
 	if stopped {
 		// A rejected interrupt is a real failure, even if it closes the transport.
 		<-stopDone
-		stopped = execution.stopErr == nil
+		stopped = execution.stopFailure() == nil
 	}
 	err := service.storage.mutateChat(id, func(thread *c.ChatThread, write *chatWrite) error {
 		if thread.LatestTurn == nil || thread.LatestTurn.TurnID != execution.logicalTurn || thread.LatestTurn.State != "running" {

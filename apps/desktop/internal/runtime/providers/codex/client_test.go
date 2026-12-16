@@ -4,7 +4,10 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -27,6 +30,7 @@ func runFixture() {
 	var accountResponse = json.RawMessage(`{}`)
 	var delayed *Message
 	var delayedTurn *Message
+	lateInterrupts := 0
 	for scanner.Scan() {
 		var message Message
 		if json.Unmarshal(scanner.Bytes(), &message) != nil {
@@ -43,6 +47,12 @@ func runFixture() {
 			send(Message{Method: "fixture/request", Params: message.Params})
 			result := json.RawMessage(`{}`)
 			switch message.Method {
+			case "turn/interrupt":
+				lateInterrupts++
+				if lateInterrupts == 1 && strings.Contains(string(message.Params), "late-start") || lateInterrupts < 8 && strings.Contains(string(message.Params), "stuck-start") {
+					send(Message{ID: message.ID, Error: &RPCError{Code: -32600, Message: "no active turn to interrupt"}})
+					continue
+				}
 			case "thread/start":
 				result = json.RawMessage(`{"thread":{"id":"new-thread"},"model":"fixture-model"}`)
 			case "thread/resume":
@@ -69,6 +79,11 @@ func runFixture() {
 					delayedTurn = &copy
 					continue
 				}
+				if params.ThreadID == "late-start" || params.ThreadID == "stuck-start" {
+					copy := message
+					delayedTurn = &copy
+					continue
+				}
 				if params.ThreadID == "unacknowledged" {
 					continue
 				}
@@ -88,6 +103,28 @@ func runFixture() {
 				send(Message{ID: delayedTurn.ID, Result: json.RawMessage(`{"turn":{"id":"owned-turn","status":"inProgress"}}`)})
 				delayedTurn = nil
 			}
+		case "fixture/interrupts":
+			send(Message{ID: message.ID, Result: json.RawMessage(strconv.Itoa(lateInterrupts))})
+		case "fixture/raw":
+			// Output of something other than the app-server, such as a wrapper.
+			var raw string
+			if json.Unmarshal(message.Params, &raw) != nil {
+				os.Exit(4)
+			}
+			_, _ = os.Stdout.WriteString(raw)
+			send(Message{ID: message.ID, Result: json.RawMessage(`{}`)})
+		case "fixture/oversized":
+			// Without a parameter to begin the message with, the reply is it.
+			var head string
+			if json.Unmarshal(message.Params, &head) != nil {
+				os.Exit(4)
+			}
+			if head != "" {
+				_, _ = os.Stdout.WriteString(head + strings.Repeat("x", 17<<20) + "\"}}}\n")
+				send(Message{ID: message.ID, Result: json.RawMessage(`{}`)})
+				continue
+			}
+			_, _ = os.Stdout.WriteString(`{"id":` + string(message.ID) + `,"result":"` + strings.Repeat("x", 17<<20) + "\"}\n")
 		case "fixture/approval":
 			var request Message
 			if json.Unmarshal(message.Params, &request) != nil {
@@ -208,6 +245,40 @@ func TestBidirectionalOwnershipAndCorrelation(t *testing.T) {
 	case <-client.Done():
 	default:
 		t.Fatal("Codex process survived close")
+	}
+}
+
+// Every Chat of an account shares this connection. Output that is not a
+// message, one message over the limit, and requests Codex settled itself must
+// not end it for all of them.
+func TestUnusableOutputKeepsTheSharedConnection(t *testing.T) {
+	client := fixture(t)
+	go func() {
+		for range client.Events() {
+		}
+	}()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if err := client.Request(ctx, "fixture/raw", "warning: wrapper is outdated\n[1,2]\n{\"level\":\"info\"}\n", nil); err != nil {
+		t.Fatalf("stray output ended the connection: %v", err)
+	}
+	var rejected *RPCError
+	if err := client.Request(ctx, "fixture/oversized", nil, nil); err == nil || errors.As(err, &rejected) || ctx.Err() != nil {
+		t.Fatalf("oversized reply left its request waiting: %v", err)
+	}
+	for i := range maxServerRequests + 10 {
+		id := strconv.Itoa(1000 + i)
+		request := Message{ID: json.RawMessage(id), Method: "item/commandExecution/requestApproval", Params: json.RawMessage(`{"threadId":"owned"}`)}
+		if err := client.Request(ctx, "fixture/approval", request, nil); err != nil {
+			t.Fatal(err)
+		}
+		resolved := Message{Method: "serverRequest/resolved", Params: json.RawMessage(`{"threadId":"owned","requestId":` + id + `}`)}
+		if err := client.Request(ctx, "fixture/approval", resolved, nil); err != nil {
+			t.Fatalf("settled requests ended the connection: %v", err)
+		}
+	}
+	if err := client.Request(ctx, "fixture/raw", strings.Repeat("noise\n", maxStrayFrames+1), nil); err == nil {
+		t.Fatal("a stream of only noise passed for an app-server")
 	}
 }
 

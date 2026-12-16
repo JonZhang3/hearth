@@ -693,9 +693,12 @@ func fixtureChatService(t *testing.T, kind, session, script string) (*ChatServic
 	sqliteExec(t, storage, "UPDATE worktrees SET path=? WHERE id='ws'", root)
 	config := c.ProviderInstanceConfig{InstanceID: kind, Kind: kind, DisplayName: kind, Enabled: true, BinaryPath: binary, LaunchArgs: []string{}, EnvironmentVariables: json.RawMessage(`{"CLAUDE_CONFIG_DIR":"HEARTH_FIXTURE_UNSET"}`)}
 	mode, model := "provider-default", "fixture/model"
-	if kind == "claude" {
+	switch kind {
+	case "claude":
 		config.HomePath, mode, model = &home, "claude-default", "model"
-	} else {
+	case "codex":
+		config.HomePath, mode = &home, "codex-default"
+	default:
 		config.AgentDir = &home
 	}
 	if err := storage.UpsertProvider(config); err != nil {
@@ -1055,6 +1058,38 @@ for line in sys.stdin:
 				t.Fatalf("Pi launched %q, want %d", launches, want)
 			}
 		})
+	}
+}
+
+// When Hearth cannot record a Codex turn it stops that turn. The Chat must show
+// the failure, not claim that the user stopped it.
+func TestCodexTurnHearthCannotRecordShowsTheFailure(t *testing.T) {
+	t.Parallel()
+	service, storage, root := fixtureChatService(t, "codex", uuid.NewString(), `import json, os, sys, time
+def out(**event): print(json.dumps(event), flush=True)
+for line in sys.stdin:
+    event = json.loads(line)
+    if 'id' not in event or 'method' not in event: continue
+    method, result = event['method'], {}
+    if method == 'thread/start': result = {'thread':{'id':'native'},'model':'fixture/model'}
+    if method == 'turn/start': result = {'turn':{'id':'turn','status':'inProgress'}}
+    if method == 'turn/interrupt':
+        open(os.path.join(os.path.dirname(os.path.realpath(__file__)), 'interrupted'), 'w').close()
+        out(method='turn/completed', params={'threadId':'native','turn':{'id':'turn','status':'interrupted'}})
+        time.sleep(0.3) # The Chat sees the turn end before the stop is confirmed.
+    out(id=event['id'], result=result)
+`)
+	t.Cleanup(service.shutdownCodexHosts)
+	sqliteExec(t, storage, "CREATE TRIGGER unwritable BEFORE UPDATE ON chat_messages WHEN json_extract(NEW.snapshot_json,'$.editBoundary') IS NOT NULL BEGIN SELECT RAISE(ABORT,'disk trouble'); END")
+	sendFixtureMessage(t, service, "first")
+	failed := awaitChat(t, storage, "its end", func(snapshot *c.ChatThreadSnapshot) bool { return snapshot.Thread.Status != "running" })
+	if failed.Thread.Status != "failed" || !slices.ContainsFunc(failed.Activities, func(a c.ChatActivity) bool {
+		return a.EventType == "turn.failed" && strings.Contains(a.Title, "disk trouble")
+	}) {
+		t.Fatalf("the Chat ended as %s: %+v", failed.Thread.Status, failed.Activities)
+	}
+	if _, err := os.Stat(filepath.Join(root, "interrupted")); err != nil {
+		t.Fatalf("Codex was left running the turn: %v", err)
 	}
 }
 

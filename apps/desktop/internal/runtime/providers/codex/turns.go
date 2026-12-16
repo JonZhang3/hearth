@@ -2,9 +2,13 @@ package codex
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"log"
 	"maps"
 	"path/filepath"
+	"strings"
+	"time"
 
 	"github.com/JonZhang3/hearth/internal/contracts"
 )
@@ -281,9 +285,19 @@ func (c *Client) StartTurn(ctx context.Context, options TurnOptions) (TurnResult
 	}
 	params["threadId"] = options.ThreadID
 	params["input"] = options.Input
-	if err := c.Request(ctx, "turn/start", params, &result); err != nil {
-		// Cancellation or a malformed/lost response cannot establish whether the
-		// server started work. Retire this owned process before returning; retrying
+	if err := ctx.Err(); err != nil {
+		return result, err
+	}
+	// Other Chats share this process, so stopping a turn before Codex answers
+	// waits for its identity and interrupts exactly that turn.
+	start := c.watchStart(options.ThreadID)
+	defer c.forgetStart(options.ThreadID, start)
+	request, abandon := context.WithCancel(context.WithoutCancel(ctx))
+	defer abandon()
+	defer context.AfterFunc(ctx, func() { time.AfterFunc(c.stopGrace, abandon) })()
+	if err := c.Request(request, "turn/start", params, &result); err != nil {
+		// A malformed or lost response cannot establish whether the server
+		// started work. Retire this owned process before returning; retrying
 		// on the same session could otherwise duplicate an untracked action.
 		var rejected *RPCError
 		if !errors.As(err, &rejected) {
@@ -296,7 +310,119 @@ func (c *Client) StartTurn(ctx context.Context, options TurnOptions) (TurnResult
 		c.retire(err)
 		return TurnResult{}, err
 	}
+	if err := ctx.Err(); err != nil {
+		stop, cancel := context.WithTimeout(context.WithoutCancel(ctx), c.stopGrace)
+		defer cancel()
+		failure := interruptStarted(stop, c.InterruptTurn, options.ThreadID, result.Turn.ID, func() bool { return c.startEnded(start, result.Turn.ID) })
+		// A refusal comes from a working process, which the other Chats keep.
+		var rejected *RPCError
+		switch {
+		case errors.Is(failure, ErrTurnNotStopped):
+			return TurnResult{}, failure
+		case failure != nil && !errors.As(failure, &rejected):
+			c.retire(failure)
+		}
+		return TurnResult{}, err
+	}
 	return result, nil
+}
+
+// turnStopGrace is how long Codex may take to answer for a turn being stopped.
+const turnStopGrace = 10 * time.Second
+
+// turnStopPursuit is how long a turn that could not be stopped in time is
+// still interrupted, should Codex begin to run it after all.
+const turnStopPursuit = 5 * time.Minute
+
+// ErrTurnNotStopped reports a turn Codex accepted but has not begun to run, and
+// so refused to interrupt. Its interruption is still pursued.
+var ErrTurnNotStopped = errors.New("Codex has not confirmed that the turn stopped, so it may still run")
+
+// turnStart collects the turns of a thread that end while the response naming
+// the started one is still on its way.
+type turnStart struct{ ended map[string]bool }
+
+func (c *Client) watchStart(thread string) *turnStart {
+	start := &turnStart{ended: map[string]bool{}}
+	c.mu.Lock()
+	c.starting[thread] = start
+	c.mu.Unlock()
+	return start
+}
+
+func (c *Client) forgetStart(thread string, start *turnStart) {
+	c.mu.Lock()
+	if c.starting[thread] == start {
+		delete(c.starting, thread)
+	}
+	c.mu.Unlock()
+}
+
+func (c *Client) startEnded(start *turnStart, turn string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return start.ended[turn]
+}
+
+func (c *Client) observeTurn(message Message) {
+	if message.Method != "turn/completed" {
+		return
+	}
+	var params struct {
+		ThreadID string `json:"threadId"`
+		Turn     struct {
+			ID string `json:"id"`
+		} `json:"turn"`
+	}
+	if json.Unmarshal(message.Params, &params) != nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if start := c.starting[params.ThreadID]; start != nil {
+		start.ended[params.Turn.ID] = true
+	}
+}
+
+// interruptStarted interrupts a turn Codex has acknowledged. Codex can answer
+// turn/start before the turn runs and refuses to interrupt it until it does,
+// so a refusal is repeated until the turn runs or has ended. If ctx ends first,
+// the attempts go on without the caller, who must not report the turn stopped.
+func interruptStarted(ctx context.Context, interrupt func(context.Context, string, string) error, thread, turn string, ended func() bool) error {
+	err := interruptOnceRunning(ctx, 50*time.Millisecond, interrupt, thread, turn, ended)
+	if errors.Is(err, ErrTurnNotStopped) {
+		go func() {
+			pursuit, cancel := context.WithTimeout(context.WithoutCancel(ctx), turnStopPursuit)
+			defer cancel()
+			if err := interruptOnceRunning(pursuit, 200*time.Millisecond, interrupt, thread, turn, ended); err != nil {
+				log.Printf("Codex turn %s was never confirmed stopped: %v", turn, err)
+			}
+		}()
+	}
+	return err
+}
+
+func interruptOnceRunning(ctx context.Context, pause time.Duration, interrupt func(context.Context, string, string) error, thread, turn string, ended func() bool) error {
+	refused := false
+	for {
+		err := interrupt(ctx, thread, turn)
+		var rejected *RPCError
+		if err == nil || ended() {
+			return nil
+		}
+		if !errors.As(err, &rejected) || !strings.Contains(strings.ToLower(rejected.Message), "no active turn") {
+			if refused && ctx.Err() != nil {
+				return ErrTurnNotStopped
+			}
+			return err
+		}
+		refused = true
+		select {
+		case <-ctx.Done():
+			return ErrTurnNotStopped
+		case <-time.After(pause):
+		}
+	}
 }
 
 // InterruptTurn targets the exact Provider turn, never the most recently visible Chat.
