@@ -368,13 +368,8 @@ func (d *desktop) chatTimeline(ctx *n.Context, view *chatView, detailsWidth, com
 					d.loadNewerChatPage(view, window)
 				}
 			}
-			// While the agent responds, the button shows the Sidebar's working
-			// motion, telling a reader scrolled away that more is coming below.
 			responding := window == nil && (view.sending || view.snapshot != nil && view.snapshot.Thread.Status == "running")
-			button := t.ButtonBase(ctx.Key("scroll-to-bottom"), false).Size(32, 32).Center().Radius(32 / 2.0).
-				Label(tr.ChatScrollToBottom()).
-				TextColor(t.Tokens.Color("foreground"))
-			t.Tokens.Elevate(button, "floating")
+			button := d.chatScrollButton(ctx.Key("scroll-to-bottom"), responding)
 			// The button sits over the timeline but outside the List, so the
 			// wheel would stop at it; hand the List what is scrolled over it.
 			button.HandleInput(func(event n.InputEvent) bool {
@@ -386,27 +381,44 @@ func (d *desktop) chatTimeline(ctx *n.Context, view *chatView, detailsWidth, com
 				d.maybeLoadNewerChat(view, window, direction)
 				return true
 			})
-			button.Draw(func(p *n.Painter, r n.Rect) {
-				round := r.H / 2
-				u.PaintGlass(p, r, round, [4]float32{round, round, round, round}, 12, t.Tokens.Color("popover"), .72)
-				if button.Hovered() {
-					p.Fill(r, t.Tokens.Color("state-hover"), round)
-				}
-				p.Stroke(r, t.Tokens.Color("edge-strong"), round, 1)
-			})
-			button.Children(func() {
-				if responding {
-					sidebarRoutineActivity(ctx, "working", d.agentActivityColor("working"))
-					return
-				}
-				n.Icon(ctx, icons.Get("ArrowDown01Icon", false)).Size(16, 16).AccessHidden(true)
-			})
 			if button.Clicked() {
 				view.returnToLatest()
 				view.timeline.Focus(ctx)
 			}
 		})
 	})
+}
+
+// chatScrollButton returns to the end of the timeline. While the agent responds
+// it shows the Sidebar's working motion, telling a reader scrolled away that more
+// is coming below, and its arrow again once the pointer or keyboard reaches it.
+func (d *desktop) chatScrollButton(ctx *n.Context, responding bool) n.Element {
+	t := d.theme
+	button := t.ButtonBase(ctx, false).Size(32, 32).Center().Radius(32 / 2.0).
+		Label(d.tr.ChatScrollToBottom()).
+		TextColor(t.Tokens.Color("foreground"))
+	t.Tokens.Elevate(button, "floating")
+	button.Draw(func(p *n.Painter, r n.Rect) {
+		round := r.H / 2
+		u.PaintGlass(p, r, round, [4]float32{round, round, round, round}, 12, t.Tokens.Color("popover"), .72)
+		if button.Hovered() {
+			p.Fill(r, t.Tokens.Color("state-hover"), round)
+		}
+		// The hairline lies just outside, over the one that some themes' floating
+		// shadow draws there, so that the two never read as a thick border.
+		const line = .5
+		p.Stroke(n.Rect{X: r.X - line, Y: r.Y - line, W: r.W + 2*line, H: r.H + 2*line}, t.Tokens.Color("edge-strong"), round+line, line)
+	})
+	button.Children(func() {
+		value, content := "arrow", u.SwapContent{Icon: "ArrowDown01Icon"}
+		if responding && !button.Hovered() && !button.FocusVisible() {
+			value, content = "working", u.SwapContent{Render: func(ctx *n.Context) {
+				sidebarRoutineActivity(ctx, "working", d.agentActivityColor("working"))
+			}}
+		}
+		t.ActionSwapIcon(ctx, u.ActionSwapOptions{Value: value, Content: content})
+	})
+	return button
 }
 
 // chatRowBottomPadding is the space below a row, last when no row follows it.
