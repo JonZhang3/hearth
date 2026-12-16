@@ -18,23 +18,17 @@ import (
 // Only the rehearsal sets localFeed and uses an ephemeral signing key.
 type releaseBuild struct {
 	version, out, publicKey, localFeed string
-	profile                            bool
 }
 
 func runRelease(root string, args []string) error {
-	profile := len(args) == 1 && args[0] == "--profile"
-	if len(args) != 0 && !profile {
-		return errors.New("usage: release [--profile]")
+	if len(args) != 0 {
+		return errors.New("usage: release")
 	}
 	version, err := desktopVersion(root)
 	if err != nil {
 		return err
 	}
-	out := "release"
-	if profile {
-		out = "release-profile"
-	}
-	return buildRelease(root, releaseBuild{version: version, out: filepath.Join(root, ".build", out), publicKey: os.Getenv("HEARTH_UPDATE_PUBLIC_KEY"), profile: profile})
+	return buildRelease(root, releaseBuild{version: version, out: filepath.Join(root, ".build", "release"), publicKey: os.Getenv("HEARTH_UPDATE_PUBLIC_KEY")})
 }
 
 func buildRelease(root string, r releaseBuild) error {
@@ -146,14 +140,9 @@ func buildRelease(root string, r releaseBuild) error {
 	if err := packReleaseRelays(filepath.Join(resources, "relay"), identity); err != nil {
 		return err
 	}
-	const profileFlag = " -X github.com/JonZhang3/hearth/apps/desktop/internal/perfprofile.enabledByDefault=1"
 	for _, name := range []string{"hearth-runtime", "hearth-ssh-askpass"} {
 		path := filepath.Join(bin, executable(name))
-		ldflags := "-s -w"
-		if r.profile && name == "hearth-runtime" {
-			ldflags += profileFlag
-		}
-		if err := command(root, "go", "build", "-trimpath", "-ldflags="+ldflags, "-o", path, desktopCommandPackage(name)).Run(); err != nil {
+		if err := command(root, "go", "build", "-trimpath", "-ldflags=-s -w", "-o", path, desktopCommandPackage(name)).Run(); err != nil {
 			return err
 		}
 		if runtime.GOOS == "darwin" {
@@ -188,11 +177,7 @@ func buildRelease(root string, r releaseBuild) error {
 	}
 	args = append(args, project)
 	cmd := command(root, "go", args...)
-	ldflags := "-X github.com/JonZhang3/hearth/apps/desktop/internal/platform.releaseRepository=" + repository
-	if r.profile {
-		ldflags += profileFlag
-	}
-	cmd.Env = append(os.Environ(), "MYGO_LDFLAGS="+ldflags)
+	cmd.Env = append(os.Environ(), "MYGO_LDFLAGS=-X github.com/JonZhang3/hearth/apps/desktop/internal/platform.releaseRepository="+repository)
 	if runtime.GOOS == "darwin" {
 		// MyGo builds without cgo by default, which would swap the Simulator
 		// decoder, notifications, and the MCP keychain vault for stubs.
