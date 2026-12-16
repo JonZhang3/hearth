@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"strings"
 	"time"
 
@@ -24,6 +25,7 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 	// A fork starts from its own launch arguments; otherwise a kept process of
 	// this session serves the turn after switching its model settings and permission mode.
 	var process *claudeProcess
+	recovered := "" // The Chat's earlier messages, for a session that lost them.
 	adopted := p.execution.directProcess != nil
 	if adopted {
 		process = p.execution.directProcess.claude
@@ -47,7 +49,21 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 			launch, cancelLaunch = context.WithTimeout(ctx, 45*time.Second)
 			defer cancelLaunch()
 		}
-		process, err = p.service.startClaudeProcess(launch, p.thread, p.config, p.worktree, p.env, p.selection, mode, claudeResumeArgs(p.claudeFork, p.resume))
+		start := func() {
+			process, err = p.service.startClaudeProcess(launch, p.thread, p.config, p.worktree, p.env, p.selection, mode, claudeResumeArgs(p.claudeFork, p.resume))
+		}
+		start()
+		if errors.Is(err, errClaudeSessionMissing) && p.claudeFork == nil && p.resume != "" && !p.thread.IsSideChat() {
+			// The Chat's own record outlives Claude's. Continue from it in a new
+			// session, or every later message would fail the same way.
+			history, readErr := p.service.storage.earlierConversation(ctx, p.thread.ID, p.execution.input.MessageID)
+			if readErr != nil {
+				return readErr
+			}
+			log.Printf("Claude session of Chat %s is gone; continuing from the Chat's own history", p.thread.ID)
+			p.resume, p.priorAssistant, recovered = "", "", history
+			start()
+		}
 		if err != nil {
 			return err
 		}
@@ -58,26 +74,39 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 		process.fingerprint = fingerprint
 	}
 	p.execution.browserSource = process.launch.browserSource
-	// Only a turn that settles cleanly hands the process back for reuse,
-	// bound to the session it now holds.
-	transferred := false
+	// Only a turn that settles cleanly, or stops at rest, hands the process
+	// back for reuse, bound to the session it now holds. Any other process ends
+	// before the turn does, as the next message opens the same session.
+	transferred, rested := false, false
 	defer func() {
 		if transferred {
 			return
 		}
-		if !p.settled || ctx.Err() != nil || p.boundSessionID == "" {
-			go process.close()
-			return
+		file := ""
+		if (p.settled && ctx.Err() == nil || rested) && p.boundSessionID != "" {
+			file = claudeSessionFile(p.env, p.home, p.worktree, p.boundSessionID)
 		}
-		file := claudeSessionFile(p.env, p.home, p.worktree, p.boundSessionID)
 		if file == "" {
-			go process.close()
+			process.end()
 			return
 		}
 		process.sessionID = p.boundSessionID
 		p.keep(process, process.fingerprint, file)
 	}()
-	abort := context.AfterFunc(ctx, func() { go process.close() })
+	returned := make(chan struct{})
+	defer close(returned)
+	abort := context.AfterFunc(ctx, func() {
+		if p.execution.stopped() {
+			// The turn asks Claude to stop and keeps its process. Ending it
+			// here only frees a turn that cannot ask.
+			select {
+			case <-returned:
+				return
+			case <-time.After(claudeStopGrace + time.Second):
+			}
+		}
+		process.end()
+	})
 	defer abort()
 	send := process.send
 	controls := func(id string, response map[string]any) error {
@@ -95,6 +124,9 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 		blocks, err := claudeChatInput(p.input)
 		if err != nil {
 			return err
+		}
+		if recovered != "" {
+			blocks = append([]map[string]any{{"type": "text", "text": recovered}}, blocks...)
 		}
 		if err := p.service.commitChatDispatch(p.execution); err != nil {
 			return err
@@ -193,6 +225,12 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 			}
 			continue
 		case <-ctx.Done():
+			// A reply to other work, or a message Claude has yet to read, would
+			// go on after an interrupt.
+			if p.execution.stopped() && accepted && (read || !waiting) && steering == nil {
+				process.sessionID = p.boundSessionID
+				rested = process.stopTurn()
+			}
 			return ctx.Err()
 		}
 		var event map[string]any

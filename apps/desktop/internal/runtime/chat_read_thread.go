@@ -9,6 +9,7 @@ import (
 	"errors"
 	"math"
 	"slices"
+	"strings"
 )
 
 func threadReaderTool() agentTool {
@@ -146,6 +147,49 @@ func (s *ChatService) readThreadTool(ctx context.Context, caller string, raw jso
 
 	b, err := json.Marshal(out)
 	return string(b), err
+}
+
+// Bounds on the history a new native session is given. The newest messages win.
+const (
+	earlierConversationLimit = 60_000
+	earlierMessageLimit      = 8_000
+)
+
+// earlierConversation renders a Chat's messages before one it is about to send,
+// for a Provider that lost its own record of them.
+func (s *SQLiteStorage) earlierConversation(ctx context.Context, thread, message string) (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rows, err := s.conn.QueryContext(ctx, `WITH entries AS (`+liveReferenceItems+`)
+		SELECT kind,substr(body,1,?),length(body) FROM entries WHERE kind IN ('user','assistant') AND body<>''
+		AND ordinal<coalesce((SELECT CAST(json_extract(snapshot_json,'$.ordinal') AS INTEGER) FROM chat_messages WHERE message_id=?),?)
+		ORDER BY ordinal DESC,id DESC`, thread, earlierMessageLimit, message, math.MaxInt64)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = rows.Close() }()
+	var entries []string
+	for size := 0; rows.Next(); {
+		var kind, body string
+		var length int
+		if err := rows.Scan(&kind, &body, &length); err != nil {
+			return "", err
+		}
+		if length > earlierMessageLimit {
+			body += "\n[message shortened]"
+		}
+		if size += len(body); size > earlierConversationLimit && len(entries) > 0 {
+			entries = append(entries, "[older messages omitted]")
+			break
+		}
+		entries = append(entries, map[string]string{"user": "User", "assistant": "Assistant"}[kind]+": "+body)
+	}
+	if err := rows.Err(); err != nil || len(entries) == 0 {
+		return "", err
+	}
+	slices.Reverse(entries)
+	return "This conversation continues from an earlier session that is no longer available. Its messages are below, oldest first, as reference. Tool results are not included. The user's new message follows them.\n\n<earlier_conversation>\n" +
+		strings.Join(entries, "\n\n") + "\n</earlier_conversation>", nil
 }
 
 type threadPageReader struct {

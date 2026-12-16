@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"os"
 	"os/exec"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -29,14 +31,32 @@ type lineProcess struct {
 	// running process must not pass it off as launched with newer settings.
 	fingerprint string
 
-	closeOnce sync.Once
+	closeOnce  sync.Once
+	terminated atomic.Bool
 }
 
 // startLineProcess launches a Provider CLI whose lifetime is its own rather
 // than the turn's. It takes ownership of launch.
 func (service *ChatService) startLineProcess(thread c.ChatThread, config c.ProviderInstanceConfig, cwd string, env map[string]string, args []string, launch mcpLaunch) (*lineProcess, error) {
 	processCtx, stop := context.WithCancel(context.Background())
-	cmd, in, out, err := startCatalogCommand(processCtx, config.BinaryPath, args, providers.ProbeCommandOptions{Cwd: cwd, Env: probeEnvironmentEntries(env), Kind: config.Kind})
+	// The command's own pipe closes as soon as the process exits, which drops
+	// output not read yet, such as the reason a CLI gives before it quits.
+	var written *os.File
+	cmd, in, out, err := startProviderCommand(processCtx, config.BinaryPath, args, providers.ProbeCommandOptions{Cwd: cwd, Env: probeEnvironmentEntries(env), Kind: config.Kind}, func(cmd *exec.Cmd) (io.ReadCloser, error) {
+		if written != nil {
+			_ = written.Close() // An earlier attempt to launch failed.
+		}
+		ownProcessGroup(cmd)
+		read, write, err := os.Pipe()
+		if err != nil {
+			return nil, err
+		}
+		cmd.Stdout, written = write, write
+		return read, nil
+	})
+	if written != nil {
+		_ = written.Close()
+	}
 	if err != nil {
 		stop()
 		launch.cleanup()
@@ -45,10 +65,13 @@ func (service *ChatService) startLineProcess(thread c.ChatThread, config c.Provi
 	p := &lineProcess{cmd: cmd, stop: stop, in: in, lines: make(chan []byte, 1024), exited: make(chan struct{}), launch: launch}
 	ownProviderPIDs.Store(cmd.Process.Pid, struct{}{})
 	p.release = service.resources.observeProcess(thread.WorktreeID, "chat", thread.Title, func() int { return cmd.Process.Pid })
+	drained := make(chan struct{})
 	go func() {
+		defer close(drained)
 		defer close(p.lines)
-		for out.Scan() {
-			line := append([]byte(nil), out.Bytes()...)
+		lines := providerLines(out)
+		for lines.Scan() {
+			line := append([]byte(nil), lines.Bytes()...)
 			select {
 			case p.lines <- line:
 			case <-processCtx.Done():
@@ -59,6 +82,12 @@ func (service *ChatService) startLineProcess(thread c.ChatThread, config c.Provi
 	go func() {
 		_ = cmd.Wait()
 		close(p.exited)
+		// A process it left behind can hold the output open.
+		select {
+		case <-drained:
+		case <-time.After(time.Second):
+		}
+		_ = out.Close()
 	}()
 	return p, nil
 }
@@ -84,20 +113,13 @@ func (p *lineProcess) send(message map[string]any) error {
 func (p *lineProcess) close() {
 	p.closeOnce.Do(func() {
 		_ = p.in.Close()
-		select {
-		case <-p.exited:
-		case <-time.After(2 * time.Second):
+		if !p.gone(2 * time.Second) {
 			// Claude stays up while its background commands run. It ends them
 			// when asked to stop, but a killed Claude leaves them running.
-			_ = p.cmd.Process.Signal(syscall.SIGTERM)
-			select {
-			case <-p.exited:
-			case <-time.After(3 * time.Second):
-				p.stop()
-				select {
-				case <-p.exited:
-				case <-time.After(3 * time.Second):
-				}
+			p.terminate()
+			if !p.gone(3 * time.Second) {
+				signalProcessGroup(p.cmd, syscall.SIGKILL)
+				p.gone(3 * time.Second)
 			}
 		}
 		p.stop()
@@ -105,6 +127,40 @@ func (p *lineProcess) close() {
 		p.release()
 		p.launch.cleanup()
 	})
+}
+
+// end stops the CLI without letting it finish what it is doing, and waits until
+// it exits, so nothing it started can overlap the next process of its session.
+func (p *lineProcess) end() {
+	if p.alive() {
+		p.terminate()
+	}
+	p.close()
+}
+
+func (p *lineProcess) terminate() {
+	p.terminated.Store(true)
+	signalProcessGroup(p.cmd, syscall.SIGTERM)
+}
+
+// gone waits until the process has exited. One that was told to stop is gone
+// only once everything in its group is, as a wrapper script exits before the
+// CLI it runs. What a process leaves behind when it exits by itself may stay.
+func (p *lineProcess) gone(limit time.Duration) bool {
+	deadline := time.NewTimer(limit)
+	defer deadline.Stop()
+	tick := time.NewTicker(10 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		if !p.alive() && (!p.terminated.Load() || processGroupGone(p.cmd)) {
+			return true
+		}
+		select {
+		case <-deadline.C:
+			return false
+		case <-tick.C:
+		}
+	}
 }
 
 // idle consumes output between turns, such as session status updates.

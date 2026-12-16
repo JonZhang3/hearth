@@ -143,6 +143,22 @@ func claudeRuntimeModes(env map[string]string) ([]string, string) {
 }
 
 func startCatalogCommand(ctx context.Context, binary string, args []string, options providers.ProbeCommandOptions) (*exec.Cmd, io.WriteCloser, *bufio.Scanner, error) {
+	cmd, input, output, err := startProviderCommand(ctx, binary, args, options, (*exec.Cmd).StdoutPipe)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	return cmd, input, providerLines(output), nil
+}
+
+func providerLines(output io.Reader) *bufio.Scanner {
+	reader := bufio.NewScanner(output)
+	reader.Buffer(make([]byte, 4096), 16<<20)
+	return reader
+}
+
+// startProviderCommand launches a Provider CLI with piped input and the output
+// that openOutput attaches to it.
+func startProviderCommand(ctx context.Context, binary string, args []string, options providers.ProbeCommandOptions, openOutput func(*exec.Cmd) (io.ReadCloser, error)) (*exec.Cmd, io.WriteCloser, io.ReadCloser, error) {
 	var cmd *exec.Cmd
 	var input io.WriteCloser
 	var output io.ReadCloser
@@ -154,7 +170,7 @@ func startCatalogCommand(ctx context.Context, binary string, args []string, opti
 		if err != nil {
 			return err
 		}
-		output, err = cmd.StdoutPipe()
+		output, err = openOutput(cmd)
 		if err != nil {
 			_ = input.Close()
 			return err
@@ -174,9 +190,7 @@ func startCatalogCommand(ctx context.Context, binary string, args []string, opti
 	pid := cmd.Process.Pid
 	ownProviderPIDs.Store(pid, struct{}{})
 	context.AfterFunc(ctx, func() { ownProviderPIDs.Delete(pid) })
-	reader := bufio.NewScanner(output)
-	reader.Buffer(make([]byte, 4096), 16<<20)
-	return cmd, input, reader, nil
+	return cmd, input, output, nil
 }
 
 type piCatalogModel struct {

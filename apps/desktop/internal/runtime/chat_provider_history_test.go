@@ -1093,6 +1093,138 @@ for line in sys.stdin:
 	}
 }
 
+// Stopping Claude must leave nothing of the turn running when the next message
+// opens the same session: two processes would write it at once. Claude keeps its
+// process once at rest. One that ignores the request, or still runs a command in
+// the background, is ended before the stop returns, also when the configured CLI
+// is a script that runs Claude as its child.
+func TestClaudeStopNeverOverlapsTheNextMessage(t *testing.T) {
+	t.Parallel()
+	for _, scenario := range []string{"obeys", "ignores", "background", "ignores in wrapper"} {
+		t.Run(scenario, func(t *testing.T) {
+			t.Parallel()
+			session := uuid.NewString()
+			service, storage, root := fixtureChatService(t, "claude", session, `import json, os, signal, subprocess, sys, time
+if `+map[bool]string{true: "True", false: "False"}[strings.HasSuffix(scenario, "wrapper")]+` and 'WRAPPED' not in os.environ:
+    sys.exit(subprocess.call([sys.executable]+sys.argv, env={**os.environ, 'WRAPPED': '1'}))
+root, scenario, session = os.path.dirname(os.path.realpath(__file__)), `+strconv.Quote(scenario)+", "+strconv.Quote(session)+`
+alive = os.path.join(root, 'alive')
+open(os.path.join(root, 'launches'), 'a').write('overlap ' if os.path.exists(alive) else 'launch ')
+open(alive, 'w').close()
+def stop(*_):
+    time.sleep(0.4)
+    os.remove(alive)
+    os._exit(143)
+signal.signal(signal.SIGTERM, stop)
+def out(**event): print(json.dumps({'session_id': session, **event}), flush=True)
+def reply(body):
+    out(type='assistant', uuid=body, message={'id':body,'content':[{'type':'text','text':body}]})
+for line in sys.stdin:
+    event = json.loads(line)
+    if event['type'] == 'control_request':
+        interrupt = event['request']['subtype'] == 'interrupt'
+        if interrupt and scenario.startswith('ignores'): continue
+        out(type='control_response', response={'request_id':event['request_id'],'subtype':'success','response':{'still_queued':[]} if interrupt else {}})
+        if interrupt:
+            reply('late')
+            out(type='result', subtype='error_during_execution', is_error=True, errors=['aborted'])
+    elif event['type'] == 'user':
+        out(type='system', subtype='init')
+        if os.path.exists(os.path.join(root, 'resumed')):
+            reply('four'); out(type='result', subtype='success')
+        else:
+            if scenario == 'background': out(type='system', subtype='background_tasks_changed', tasks=[{'task_id':'build'}])
+            reply('working')
+`)
+			sendFixtureMessage(t, service, "first")
+			awaitChat(t, storage, "a partial reply", func(snapshot *c.ChatThreadSnapshot) bool {
+				return slices.Equal(assistantReplies(snapshot), []string{"working"})
+			})
+			if err := service.Interrupt(t.Context(), "chat"); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.Stat(filepath.Join(root, "alive")); (err == nil) != (scenario == "obeys") {
+				t.Fatalf("the stop returned with its process running=%v", err == nil)
+			}
+			if stopped := settledReplies(t, service, storage, "working"); stopped.Thread.LatestTurn.State != "interrupted" {
+				t.Fatalf("the stopped turn settled as %s", stopped.Thread.LatestTurn.State)
+			}
+			if err := os.WriteFile(filepath.Join(root, "resumed"), nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			sendFixtureMessage(t, service, "second")
+			settledReplies(t, service, storage, "working", "four")
+			launches, _ := os.ReadFile(filepath.Join(root, "launches"))
+			if want := map[bool]string{true: "launch ", false: "launch launch "}[scenario == "obeys"]; string(launches) != want {
+				t.Fatalf("Claude launched %q, want %q", launches, want)
+			}
+		})
+	}
+}
+
+// Claude deletes old transcripts on its own. The Chat must then continue from
+// what Hearth stored instead of failing every message, and the messages the
+// user sees must not change.
+func TestClaudeContinuesChatWhoseSessionIsGone(t *testing.T) {
+	t.Parallel()
+	lost, fresh := uuid.NewString(), uuid.NewString()
+	service, storage, root := fixtureChatService(t, "claude", lost, `import json, os, sys
+root, lost, fresh = os.path.dirname(os.path.realpath(__file__)), `+strconv.Quote(lost)+", "+strconv.Quote(fresh)+`
+projects, gone = os.path.join(root, 'home', '.claude', 'projects', 'worktree'), os.path.join(root, 'gone')
+resume = sys.argv[sys.argv.index('--resume')+1] if '--resume' in sys.argv else None
+session = resume or (fresh if os.path.exists(gone) else lost)
+def out(**event): print(json.dumps({'session_id': session, **event}), flush=True)
+if resume and not os.path.exists(os.path.join(projects, resume+'.jsonl')):
+    out(type='result', subtype='error_during_execution', is_error=True, errors=['No conversation found with session ID: '+resume])
+    sys.exit(1)
+for line in sys.stdin:
+    event = json.loads(line)
+    if event['type'] == 'control_request':
+        out(type='control_response', response={'request_id':event['request_id'],'subtype':'success','response':{}})
+    elif event['type'] == 'user':
+        open(os.path.join(projects, session+'.jsonl'), 'a').write('{}\n')
+        with open(os.path.join(root, 'prompts'), 'a') as f: f.write(json.dumps([b['text'] for b in event['message']['content']])+'\n')
+        out(type='system', subtype='init')
+        out(type='assistant', uuid=event['uuid'], message={'id':event['uuid'],'content':[{'type':'text','text':'reply to '+event['uuid']}]})
+        out(type='result', subtype='success')
+`)
+	sendFixtureMessage(t, service, "first")
+	settledReplies(t, service, storage, "reply to first")
+	if err := os.WriteFile(filepath.Join(root, "gone"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(root, "home", ".claude", "projects", "worktree", lost+".jsonl")); err != nil {
+		t.Fatal(err)
+	}
+	sendFixtureMessage(t, service, "second")
+	settledReplies(t, service, storage, "reply to first", "reply to second")
+	sendFixtureMessage(t, service, "third")
+	chat := settledReplies(t, service, storage, "reply to first", "reply to second", "reply to third")
+	raw, err := os.ReadFile(filepath.Join(root, "prompts"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var prompts [][]string
+	for line := range strings.Lines(string(raw)) {
+		var prompt []string
+		if err := json.Unmarshal([]byte(line), &prompt); err != nil {
+			t.Fatal(err)
+		}
+		prompts = append(prompts, prompt)
+	}
+	if len(prompts) != 3 || len(prompts[1]) != 2 || !strings.Contains(prompts[1][0], "User: hello\n\nAssistant: reply to first") || strings.Count(prompts[1][0], "hello") != 1 || prompts[1][1] != "hello" || len(prompts[2]) != 1 {
+		t.Fatalf("the new session did not continue the Chat: %q", prompts)
+	}
+	for _, message := range chat.Messages {
+		if message.Role == "user" && message.Content != "hello" {
+			t.Fatalf("the user's message shows %q", message.Content)
+		}
+	}
+	if native, err := storage.readChatNativeSession("chat"); err != nil || native.ResumeCursor.ThreadID != fresh {
+		t.Fatalf("the Chat still points at the lost session: %+v %v", native, err)
+	}
+}
+
 // An unrelated session's compaction event must not settle this Chat's activity.
 func TestOpenCodeComposerCompactionRequiresOwnedCompletion(t *testing.T) {
 	t.Parallel()

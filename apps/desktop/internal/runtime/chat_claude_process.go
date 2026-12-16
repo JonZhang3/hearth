@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/JonZhang3/hearth/internal/core"
@@ -228,17 +229,27 @@ func (p *claudeProcess) control(ctx context.Context, request map[string]any) (ma
 	if err := p.send(map[string]any{"type": "control_request", "request_id": id, "request": request}); err != nil {
 		return nil, err
 	}
+	failure := errors.New("Claude Code disconnected")
 	for {
 		select {
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		case line, ok := <-p.lines:
 			if !ok {
-				return nil, errors.New("Claude Code disconnected")
+				return nil, failure
 			}
 			var event map[string]any
 			if json.Unmarshal(line, &event) != nil {
 				continue
+			}
+			// Claude says why it cannot start in a result and then exits.
+			if event["type"] == "result" && event["is_error"] == true {
+				for _, reason := range historyRows(event["errors"]) {
+					failure = fmt.Errorf("Claude Code: %v", reason)
+					if strings.HasPrefix(fmt.Sprint(reason), "No conversation found with session ID") {
+						failure = errClaudeSessionMissing
+					}
+				}
 			}
 			if err := p.background(event); err != nil {
 				return nil, err
@@ -259,6 +270,57 @@ func (p *claudeProcess) control(ctx context.Context, request map[string]any) (ma
 			return chatProviderObject(response, "response"), nil
 		}
 	}
+}
+
+// errClaudeSessionMissing means Claude no longer has the session to resume. It
+// deletes old transcripts on its own, and the user can.
+var errClaudeSessionMissing = errors.New("Claude Code no longer has this conversation")
+
+// claudeStopGrace is how long Claude may take to stop a turn before its
+// process ends.
+const claudeStopGrace = 2 * time.Second
+
+// stopTurn interrupts the turn Claude is running and reports whether it came
+// to rest, with the session ready for the next turn.
+func (p *claudeProcess) stopTurn() bool {
+	id := uuid.NewString()
+	if p.send(map[string]any{"type": "control_request", "request_id": id, "request": map[string]any{"subtype": "interrupt"}}) != nil {
+		return false
+	}
+	deadline := time.After(claudeStopGrace)
+	confirmed, ended := false, false
+	for !confirmed || !ended {
+		select {
+		case line, ok := <-p.lines:
+			if !ok {
+				return false
+			}
+			var event map[string]any
+			if json.Unmarshal(line, &event) != nil {
+				continue
+			}
+			if err := p.background(event); err != nil {
+				return false
+			}
+			response := chatProviderObject(event, "response")
+			switch {
+			case event["type"] == "result" && event["parent_tool_use_id"] == nil:
+				ended = true
+			case event["type"] == "control_response" && response["request_id"] == id:
+				// A message still queued would start another reply.
+				queued, _ := chatProviderObject(response, "response")["still_queued"].([]any)
+				if response["subtype"] != "success" || len(queued) > 0 {
+					return false
+				}
+				confirmed = true
+			}
+		case <-deadline:
+			return false
+		}
+	}
+	// Background commands keep running past an interrupt. They end only with
+	// the process, and a stopped Chat must not go on working.
+	return !p.working()
 }
 
 // hasCommand tells whether the catalog the process reported at launch has name.
