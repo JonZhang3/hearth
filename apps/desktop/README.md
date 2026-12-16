@@ -107,8 +107,8 @@ file paths against the Git diff. Use one of these commands:
 # Review working-tree changes.
 cd -P . && golangci-lint run --new-from-rev=HEAD ./...
 
-# Review the branch against the target ref (origin/master in this example).
-cd -P . && golangci-lint run --new-from-merge-base=origin/master ./...
+# Review the branch against the target ref (origin/main in this example).
+cd -P . && golangci-lint run --new-from-merge-base=origin/main ./...
 ```
 
 `golangci-lint fmt` applies the configured Go formatting.
