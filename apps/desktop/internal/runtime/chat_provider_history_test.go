@@ -1382,10 +1382,11 @@ for line in sys.stdin:
 
 // Codex keeps the Fast tier of a Chat's last turn. A turn sent with Fast off must
 // name the standard tier, or the Chat goes on paying for Fast. A tier the user
-// set in Codex for another reason, such as a cheaper one, stays in effect.
+// set in Codex for another reason, such as a cheaper one, stays in effect, also
+// when Codex did not tell its settings.
 func TestCodexTurnWithoutFastLeavesTheFastTier(t *testing.T) {
 	t.Parallel()
-	for configured, want := range map[string]string{"": "default", "fast": "default", "flex": "flex"} {
+	for configured, want := range map[string]string{"": "default", "fast": "default", "flex": "flex", "unreadable": "None"} {
 		t.Run("configured "+configured, func(t *testing.T) {
 			t.Parallel()
 			native := uuid.NewString()
@@ -1396,7 +1397,11 @@ for line in sys.stdin:
     event = json.loads(line)
     if 'id' not in event or 'method' not in event: continue
     method, result = event['method'], {}
-    if method == 'config/read': result = {'config':{'service_tier':`+strconv.Quote(configured)+` or None}}
+    if method == 'config/read':
+        if `+strconv.Quote(configured)+` == 'unreadable':
+            out(id=event['id'], error={'code':-32000,'message':'unavailable'})
+            continue
+        result = {'config':{'service_tier':`+strconv.Quote(configured)+` or None}}
     if method == 'thread/start': result = {'thread':{'id':native},'model':'fixture/model'}
     if method == 'turn/start':
         open(os.path.join(os.path.dirname(os.path.realpath(__file__)), 'tier'), 'w').write(str(event['params'].get('serviceTier')))

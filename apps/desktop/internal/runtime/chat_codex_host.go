@@ -392,8 +392,11 @@ type codexThreadSettings struct {
 }
 
 // standardTier is the service tier of a Chat without Fast. A tier of the
-// user's own, such as a cheaper one, stays in effect.
+// user's own, such as a cheaper one, stays in effect, also when it is unknown.
 func (settings codexThreadSettings) standardTier() string {
+	if settings.err != nil {
+		return ""
+	}
 	switch settings.tier {
 	case "", "fast", "priority":
 		return "default"
