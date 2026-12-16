@@ -57,8 +57,8 @@ func (t *Theme) MessageBubbleCollapsible(ctx *n.Context, state *MessageBubbleSta
 		if state.Open {
 			label = less
 		}
-		button := t.Button(ctx, ButtonOptions{Label: label, Variant: ButtonGhost, Size: "sm", Children: func() {
-			n.Text(ctx, label).FontSize(t.UIFontSize * 12 / 14).FontWeight(500).TextColor(t.Tokens.Color("user-bubble-foreground"))
+		button := t.Button(ctx, ButtonOptions{Label: label, Variant: ButtonGhost, Size: "xs", Children: func() {
+			n.Text(ctx, label).TextColor(t.Tokens.Color("user-bubble-foreground"))
 			angle := float32(0)
 			if state.Open {
 				angle = 180
@@ -68,7 +68,7 @@ func (t *Theme) MessageBubbleCollapsible(ctx *n.Context, state *MessageBubbleSta
 				swap = n.Animation{}
 			}
 			n.Icon(ctx, icons.Get("ArrowDown01Icon", false)).Size(14, 14).Rotate(frame.AnimateTo("arrow", angle, swap))
-		}}).Height(16).Padding(0, 8).Gap(4).Radius(RadiusSM).Margin(8, 0, 0, 0).AlignSelf(n.Start).Controls(frame).Expanded(state.Open)
+		}}).Radius(RadiusMD).Margin(8, 0, 0, 0).AlignSelf(n.Start).Controls(frame).Expanded(state.Open)
 		if button.Clicked() {
 			hold(button)
 			state.Open = !state.Open
