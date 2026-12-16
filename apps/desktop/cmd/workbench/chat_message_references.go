@@ -116,7 +116,7 @@ func (d *desktop) markdownText(ctx *n.Context, state *chatMarkdownState, part ch
 					return
 				}
 			}
-			n.Text(ctx, file.Label).Font(d.theme.UIMonospaceFont).TextColor(d.theme.Tokens.Color("primary"))
+			n.Text(ctx, file.Label).Font(d.theme.UIMonospaceFont).TextColor(d.theme.Tokens.Color("primary-text"))
 			return
 		}
 		t := d.theme

@@ -594,7 +594,7 @@ func (d *desktop) sourceBranchesPanel(ctx *n.Context, s *sourceWorktree) {
 				n.Icon(ctx, icons.Get("GitBranchIcon", false)).Size(14, 14).Shrink(0)
 				name := n.Text(ctx, b.Name).SingleLine().MinWidth(0).Grow(1).FontWeight(400)
 				if b.Current {
-					name.FontWeight(500).TextColor(t.Tokens.Color("primary"))
+					name.FontWeight(500).TextColor(t.Tokens.Color("primary-text"))
 				}
 				d.sourceBranchStatus(ctx, b)
 			}}).FillWidth().MinWidth(0).Height(32).Radius(u.RadiusLG).Gap(8).PaddingX(8).Justify(n.Start).FocusRingOffset(-2)

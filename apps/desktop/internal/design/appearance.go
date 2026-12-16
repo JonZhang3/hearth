@@ -217,32 +217,54 @@ func ResolveAppearance(p AppearancePreferences, mode ColorMode) ResolvedAppearan
 	}
 	card, muted, hover := mixHex(bg, fg, .03), mixHex(bg, fg, .06), mixHex(bg, fg, .08)
 	border, secondaryText := mixHex(bg, fg, .14), mixHex(bg, fg, .6)
+	// The window canvas and Sidebar must read as a separate plane from the panel,
+	// however close a family's background and foreground are.
+	canvas := readableColor(mixHex(bg, fg, .03), fg, []string{bg}, 1.08)
 	lift, amount := fg, .04
 	if luminance(bg) > luminance(fg) {
 		lift, amount = "#ffffff", .4
 	}
 	popover := readableColor(mixHex(bg, lift, amount), bg, []string{fg}, math.Min(4.5, contrast(bg, fg)))
+	// Secondary text sits on the panel, the canvas, hover fills and raised inputs.
+	raised := mixHex(bg, "#ffffff", .4)
+	if mode == Dark {
+		raised = mixHex(canvas, fg, .11)
+	}
+	surfaces := []string{bg, canvas, hover, raised}
+	mutedText := readableColor(secondaryText, fg, surfaces, 4.5)
+	// Primary used as text, such as links and selected toggles, must stay readable
+	// when a family's accent is too light or too dark for its background.
+	toggle, toggleHover := mixHex(bg, accent, .16), mixHex(bg, accent, .24)
+	primaryText := readableColor(accent, fg, []string{bg, canvas}, 4.5)
+	toggleText := readableColor(accent, fg, []string{toggle, toggleHover}, 4.5)
+	// Selection keeps its tint visible even when the accent is close to the background.
+	selectionTint := accent
+	if contrast(accent, bg) < 3 {
+		selectionTint = readableColor(accent, fg, []string{bg}, 3)
+	}
 	selection, inactive := .4, .24
 	if mode == Dark {
 		selection, inactive = .56, .32
 	}
 	tokens := map[string]string{
 		"background": bg, "foreground": fg, "card": card, "card-foreground": fg, "popover": popover, "popover-foreground": fg,
-		"primary": accent, "primary-foreground": primaryForeground, "secondary": muted, "secondary-foreground": fg, "muted": muted, "muted-foreground": secondaryText,
+		"primary": accent, "primary-foreground": primaryForeground, "secondary": muted, "secondary-foreground": fg, "muted": muted, "muted-foreground": mutedText,
 		"accent": hover, "accent-foreground": fg, "border": border, "input": border, "ring": accent,
-		"sidebar": card, "sidebar-foreground": secondaryText, "sidebar-primary": accent, "sidebar-primary-foreground": primaryForeground,
-		"sidebar-accent": hover, "sidebar-hover": muted, "sidebar-accent-foreground": fg, "sidebar-border": border, "sidebar-ring": accent,
-		"selection": mixHex(bg, accent, selection), "selection-inactive": mixHex(bg, accent, inactive),
+		"sidebar": canvas, "sidebar-foreground": fg, "sidebar-primary": accent, "sidebar-primary-foreground": primaryForeground,
+		"sidebar-accent": mixHex(canvas, fg, .09), "sidebar-hover": mixHex(canvas, fg, .05), "sidebar-accent-foreground": fg, "sidebar-border": border, "sidebar-ring": accent,
+		"selection": mixHex(bg, selectionTint, selection), "selection-inactive": mixHex(bg, selectionTint, inactive),
+		"faint-foreground":  readableColor(mixHex(mutedText, bg, .35), fg, surfaces, 3),
+		"context-fill":      readableColor(bg, fg, surfaces, 3),
+		"primary-text":      primaryText,
+		"toggle-foreground": toggleText,
 	}
 	if theme.ID != "hearth" {
 		tokens["primary-hover"] = mixHex(accent, accentText(primaryForeground), .08)
 	}
 	if mode == Light {
-		surfaces := []string{bg, mixHex(bg, fg, .08), mixHex(bg, "#ffffff", .4)}
-		tokens["muted-foreground"] = readableColor(secondaryText, fg, surfaces, 4.5)
 		tokens["skill-foreground"] = readableColor(accent, fg, []string{mixHex(bg, accent, .1)}, 4.5)
-		tokens["context-fill"] = readableColor(bg, fg, surfaces, 3)
 	}
+	maps.Copy(tokens, statusTokens(colors.ANSI, bg, fg))
 	custom := len(overrides) > 0
 	applied := map[string]string{}
 	if p.Series != "hearth" || custom {
@@ -259,10 +281,13 @@ func ResolveAppearance(p AppearancePreferences, mode ColorMode) ResolvedAppearan
 			}
 		}
 	}
+	// Readability corrections apply to every family, including Hearth's defaults;
+	// Hearth's own family tokens below still take precedence where it sets them.
+	for _, key := range []string{"muted-foreground", "faint-foreground", "context-fill", "primary-text", "toggle-foreground", "primary-foreground"} {
+		applied[key] = tokens[key]
+	}
 	if mode == Light {
-		for _, key := range []string{"muted-foreground", "skill-foreground", "context-fill"} {
-			applied[key] = tokens[key]
-		}
+		applied["skill-foreground"] = tokens["skill-foreground"]
 	}
 	if overrides["background"] == "" && overrides["foreground"] == "" {
 		// Family tokens reference var(--primary), so a custom accent still flows through.
@@ -311,6 +336,38 @@ func accentText(color string) string {
 	}
 	return "#ffffff"
 }
+
+// statusTokens takes danger, success, warning, info and Git colors from a family's
+// own terminal palette, so they match its hues, then makes them readable on its
+// background. Error text sits on tinted fills, so it is checked against those too.
+func statusTokens(ansi map[string]string, bg, fg string) map[string]string {
+	pick := func(name string) string {
+		normal, bright := ansi[name], ansi["bright"+strings.ToUpper(name[:1])+name[1:]]
+		if normal == "" {
+			return bright
+		}
+		if bright != "" && contrast(bright, bg) > contrast(normal, bg) {
+			return bright
+		}
+		return normal
+	}
+	red, green, yellow, blue := pick("red"), pick("green"), pick("yellow"), pick("blue")
+	if red == "" || green == "" || yellow == "" || blue == "" {
+		return nil
+	}
+	text := func(c string, surfaces ...string) string {
+		return readableColor(c, fg, append([]string{bg}, surfaces...), 4.5)
+	}
+	mark := func(c string) string { return readableColor(c, fg, []string{bg}, 3) }
+	danger := text(red, mixHex(bg, red, .15))
+	return map[string]string{
+		"destructive": danger, "danger-foreground": danger,
+		"success": mark(green), "warning": mark(yellow), "warning-foreground": text(yellow),
+		"info": text(blue), "git-added": text(green), "git-deleted": text(red), "git-conflict": text(red),
+		"git-modified": text(yellow), "git-renamed": text(blue),
+	}
+}
+
 func readableColor(start, endpoint string, surfaces []string, minimum float64) string {
 	for step := 0; step <= 100; step++ {
 		candidate := mixHex(start, endpoint, float64(step)/100)

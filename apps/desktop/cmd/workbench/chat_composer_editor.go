@@ -336,7 +336,7 @@ func (d *desktop) composerEditorOptions(state *composerEditor, label, placeholde
 		Font: ui.Font{Family: t.UIFont, Size: t.UIFontSize, LineHeight: 1.5},
 		Theme: &rt.Theme{
 			Text: t.Tokens.Color("foreground"), Muted: t.Tokens.Color("muted-foreground"),
-			Caret: t.Tokens.Color("primary"), Link: t.Tokens.Color("primary"),
+			Caret: t.Tokens.Color("primary"), Link: t.Tokens.Color("primary-text"),
 			Selection: t.Tokens.Color("primary").Alpha(.25),
 			CodeFont:  t.UIMonospaceFont, CodeSize: 1, CodeBackground: t.Tokens.Color("muted"),
 			CodeBlockBackground: t.Tokens.Color("muted"), CodeBlockRadius: .85, CodeBlockPadding: [2]float32{.8, .55},

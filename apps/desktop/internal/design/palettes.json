@@ -6,6 +6,7 @@
       "light": {
         "syntax": "github-light",
         "accent": "#ca3500",
+        "onPrimary": "#fff7ed",
         "background": "#faf9f5",
         "foreground": "#181b19",
         "ansi": {
@@ -81,6 +82,7 @@
       "dark": {
         "syntax": "github-dark",
         "accent": "#d97757",
+        "onPrimary": "#141413",
         "background": "#1e1f1f",
         "foreground": "#e8e9e9",
         "ansi": {
@@ -120,7 +122,7 @@
           "icon": "#7e7f7e",
           "input": "#393a3a",
           "muted": "#252726",
-          "muted-foreground": "#8e8f8f",
+          "muted-foreground": "#929393",
           "popover": "#252726",
           "popover-foreground": "var(--foreground)",
           "raised": "#2a2d2b",
@@ -431,7 +433,7 @@
         "syntax": "solarized-light",
         "accent": "#268bd2",
         "onPrimary": "#001e26",
-        "background": "#FDF6E3",
+        "background": "#fdf6e3",
         "foreground": "#536870",
         "ansi": {
           "black": "#073642",
@@ -456,7 +458,7 @@
         "syntax": "solarized-dark",
         "accent": "#268bd2",
         "onPrimary": "#001e26",
-        "background": "#002B36",
+        "background": "#002b36",
         "foreground": "#839496",
         "ansi": {
           "black": "#073642",
@@ -539,8 +541,8 @@
         "syntax": "one-light",
         "accent": "#3268dd",
         "onPrimary": "#fafafa",
-        "background": "#FAFAFA",
-        "foreground": "#383A42",
+        "background": "#fafafa",
+        "foreground": "#383a42",
         "ansi": {
           "black": "#383a42",
           "red": "#e45649",
@@ -647,25 +649,25 @@
         "syntax": "night-owl-light",
         "accent": "#416bc8",
         "onPrimary": "#fbfbfb",
-        "background": "#FBFBFB",
+        "background": "#fbfbfb",
         "foreground": "#403f53",
         "ansi": {
           "black": "#403f53",
           "red": "#de3d3b",
           "green": "#08916a",
-          "yellow": "#E0AF02",
+          "yellow": "#e0af02",
           "blue": "#288ed7",
           "magenta": "#d6438a",
-          "cyan": "#2AA298",
-          "white": "#93A1A1",
+          "cyan": "#2aa298",
+          "white": "#93a1a1",
           "brightBlack": "#403f53",
           "brightRed": "#de3d3b",
           "brightGreen": "#08916a",
           "brightYellow": "#daaa01",
           "brightBlue": "#288ed7",
           "brightMagenta": "#d6438a",
-          "brightCyan": "#2AA298",
-          "brightWhite": "#93A1A1"
+          "brightCyan": "#2aa298",
+          "brightWhite": "#93a1a1"
         }
       },
       "dark": {
@@ -676,19 +678,19 @@
         "foreground": "#d6deeb",
         "ansi": {
           "black": "#011627",
-          "red": "#EF5350",
+          "red": "#ef5350",
           "green": "#22da6e",
           "yellow": "#c5e478",
-          "blue": "#82AAFF",
-          "magenta": "#C792EA",
+          "blue": "#82aaff",
+          "magenta": "#c792ea",
           "cyan": "#21c7a8",
           "white": "#ffffff",
           "brightBlack": "#575656",
-          "brightRed": "#EF5350",
+          "brightRed": "#ef5350",
           "brightGreen": "#22da6e",
           "brightYellow": "#ffeb95",
-          "brightBlue": "#82AAFF",
-          "brightMagenta": "#C792EA",
+          "brightBlue": "#82aaff",
+          "brightMagenta": "#c792ea",
           "brightCyan": "#7fdbca",
           "brightWhite": "#ffffff"
         }

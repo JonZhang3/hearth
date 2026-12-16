@@ -471,7 +471,7 @@ func (d *desktop) skillMetadata(ctx *n.Context, skill c.DiscoveredSkill) {
 					return
 				}
 				link := d.theme.ButtonBase(ctx, false).Label(sourceName).Role(n.RoleLink).MinWidth(0).
-					Justify(n.Start).TextColor(t.Tokens.Color("primary"))
+					Justify(n.Start).TextColor(t.Tokens.Color("primary-text"))
 				if singleLine {
 					link.Grow(1)
 				}

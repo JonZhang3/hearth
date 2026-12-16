@@ -349,7 +349,7 @@ func (d *desktop) chatWebsiteLinkBody(ctx *n.Context, worktree, href, label stri
 
 func (d *desktop) styleChatInlineLink(ctx *n.Context, e n.Element, title string) {
 	t := d.theme
-	e.Role(n.RoleLink).Focusable().Cursor(t.ActionCursor(false)).TextColor(t.Tokens.Color("primary"))
+	e.Role(n.RoleLink).Focusable().Cursor(t.ActionCursor(false)).TextColor(t.Tokens.Color("primary-text"))
 	if e.Hovered() || e.FocusVisible() {
 		e.DottedUnderline().UnderlineOffset(t.UIFontSize * .16)
 	}

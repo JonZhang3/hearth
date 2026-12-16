@@ -107,7 +107,7 @@ func (d *desktop) composerInlineObject(label, icon string, svg *n.SVG, color n.C
 	}
 	bodyFont := n.Font{Family: t.UIFont, Size: size}
 	labelFont := n.Font{Family: t.UIMonospaceFont, Size: size}
-	labelColor := t.Tokens.Color("primary")
+	labelColor := t.Tokens.Color("primary-text")
 	padX := float32(0)
 	height := size
 	iconGap := float32(3)

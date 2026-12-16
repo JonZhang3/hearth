@@ -230,7 +230,7 @@ func (d *desktop) applicationUpdateRow() settingRow {
 				if releaseURL != "" {
 					notes := tr.AppUpdatesReleaseNotes()
 					link := t.ButtonBase(ctx, false).Label(notes).Role(n.RoleLink).FontSize(t.CaptionFontSize()).
-						TextColor(t.Tokens.Color("primary"))
+						TextColor(t.Tokens.Color("primary-text"))
 					link.Children(func() { n.Text(ctx, notes).FixedLineHeight(20).Underline() })
 					if link.Clicked() {
 						ctx.OpenURLThen(releaseURL, func(err error) {

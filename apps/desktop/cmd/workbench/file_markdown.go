@@ -284,7 +284,7 @@ func (d *desktop) fileMarkdownPreview(ctx *n.Context, tab *c.FileTab, v *fileVie
 	opts.Anchor, opts.AnchorVersion = m.anchor, m.anchorVersion
 	theme := md.DefaultTheme(ctx.Theme())
 	theme.FontSize, theme.Font, theme.CodeFont = t.UIFontSize, t.UIFont, t.CodeFont
-	theme.Text, theme.Muted, theme.Link = p.Color("foreground"), p.Color("muted-foreground"), p.Color("primary")
+	theme.Text, theme.Muted, theme.Link = p.Color("foreground"), p.Color("muted-foreground"), p.Color("primary-text")
 	theme.CodeSize = 1
 	theme.TableRowRules = true
 	theme.CodeBlockSize = t.CodeFontSize / t.UIFontSize
