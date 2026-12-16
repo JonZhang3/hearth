@@ -44,6 +44,8 @@ type codexLoadedThread struct {
 	settings string
 	// skills is the disabledRevision the thread loaded with.
 	skills string
+	// standardTier is the service tier of the thread's turns without Fast.
+	standardTier string
 }
 
 // codexHostKey is the account an app-server signs in with. Chats of one
@@ -79,6 +81,18 @@ type codexHosts struct {
 	hosts    map[codexHostKey]*codexHost
 	starting map[codexHostKey]chan struct{} // Accounts whose app-server is starting.
 	closed   bool
+}
+
+// working returns the app-server where sub-agents of a Chat's thread work.
+func (hosts *codexHosts) working(thread string) *codex.Host {
+	hosts.mu.Lock()
+	defer hosts.mu.Unlock()
+	for _, host := range hosts.hosts {
+		if host.host.Working(thread) {
+			return host.host
+		}
+	}
+	return nil
 }
 
 // codexHostLaunch is what an app-server for an account reads at launch.
@@ -323,6 +337,7 @@ func (service *ChatService) openCodexThread(ctx context.Context, h *codexHost, l
 	}
 	options.Config = codexThreadConfig(mcp, settings)
 	options.DeveloperInstructions = mcp.browserPolicy
+	options.StandardTier = settings.standardTier()
 	if options.ResumeID == "" {
 		// Codex keeps a thread's tools with it, so only a new one needs them.
 		options.Tools = codexAgentTools()
@@ -343,7 +358,7 @@ func (service *ChatService) openCodexThread(ctx context.Context, h *codexHost, l
 		mcp.cleanup()
 		return codex.ThreadResult{}, err
 	}
-	h.markLoaded(result.Thread.ID, mcp.cleanup, result.Thread.Path, mcp.browserSource, mcp.skills)
+	h.markLoaded(result.Thread.ID, mcp.cleanup, result.Thread.Path, mcp.browserSource, mcp.skills, options.StandardTier)
 	return result, nil
 }
 
@@ -368,7 +383,18 @@ func codexThreadConfig(mcp mcpLaunch, settings codexThreadSettings) map[string]a
 type codexThreadSettings struct {
 	servers map[string]bool // MCP servers the settings define.
 	summary string          // The reasoning summary they ask for, if any.
+	tier    string          // The service tier they ask for, if any.
 	err     error
+}
+
+// standardTier is the service tier of a Chat without Fast. A tier of the
+// user's own, such as a cheaper one, stays in effect.
+func (settings codexThreadSettings) standardTier() string {
+	switch settings.tier {
+	case "", "fast", "priority":
+		return "default"
+	}
+	return settings.tier
 }
 
 // readThreadSettings asks the running app-server for the settings in effect in
@@ -381,6 +407,7 @@ func (h *codexHost) readThreadSettings(ctx context.Context, cwd string) codexThr
 		Config *struct {
 			Servers mcpEntries `json:"mcp_servers"`
 			Summary string     `json:"model_reasoning_summary"`
+			Tier    string     `json:"service_tier"`
 		} `json:"config"`
 	}
 	if err := h.host.Client().Request(ctx, "config/read", map[string]any{"cwd": cwd, "includeLayers": false}, &reply); err != nil {
@@ -391,7 +418,7 @@ func (h *codexHost) readThreadSettings(ctx context.Context, cwd string) codexThr
 	if reply.Config == nil {
 		return codexThreadSettings{err: errors.New("Codex returned no settings")}
 	}
-	settings := codexThreadSettings{servers: map[string]bool{}, summary: reply.Config.Summary}
+	settings := codexThreadSettings{servers: map[string]bool{}, summary: reply.Config.Summary, tier: reply.Config.Tier}
 	for name := range reply.Config.Servers {
 		settings.servers[name] = true
 	}
@@ -590,8 +617,8 @@ func (h *codexHost) unloadIfIdle(thread string) {
 // markLoaded records thread as loaded here, with the release of its MCP
 // resources, its transcript's path as Codex reported it, and the disabled
 // Skills it was told about.
-func (h *codexHost) markLoaded(thread string, cleanup func(), rollout string, browser browserToolSource, skills string) {
-	entry := &codexLoadedThread{browser: browser, cleanup: cleanup, settings: codexSettingsStamp(filepath.Join(h.home, "config.toml")), rollout: rollout, skills: skills}
+func (h *codexHost) markLoaded(thread string, cleanup func(), rollout string, browser browserToolSource, skills, standardTier string) {
+	entry := &codexLoadedThread{browser: browser, cleanup: cleanup, settings: codexSettingsStamp(filepath.Join(h.home, "config.toml")), rollout: rollout, skills: skills, standardTier: standardTier}
 	if rollout != "" {
 		// A new thread's transcript appears with its first Turn.
 		entry.written = fileStamp(rollout)
@@ -613,6 +640,16 @@ func (h *codexHost) browserSource(thread string) browserToolSource {
 		return loaded.browser
 	}
 	return browserToolSource{}
+}
+
+// standardTier is the service tier of thread's turns without Fast.
+func (h *codexHost) standardTier(thread string) string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if loaded := h.loaded[thread]; loaded != nil {
+		return loaded.standardTier
+	}
+	return ""
 }
 
 func (entry *codexLoadedThread) release() {

@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -16,6 +18,7 @@ type memoryTransport struct {
 	closeOnce sync.Once
 	mu        sync.Mutex
 	responses map[string]*RPCError
+	actions   []string
 	closed    bool
 }
 
@@ -25,9 +28,23 @@ func newMemoryTransport() *memoryTransport {
 func (m *memoryTransport) Events() <-chan Message { return m.events }
 func (m *memoryTransport) Done() <-chan struct{}  { return m.done }
 func (m *memoryTransport) StartTurn(context.Context, TurnOptions) (TurnResult, error) {
-	return TurnResult{}, nil
+	var result TurnResult
+	result.Turn.ID = "turn"
+	return result, nil
 }
-func (m *memoryTransport) InterruptTurn(context.Context, string, string) error { return nil }
+func (m *memoryTransport) InterruptTurn(_ context.Context, thread, turn string) error {
+	m.record("interrupt " + thread + " " + turn)
+	return nil
+}
+func (m *memoryTransport) EndBackgroundCommands(_ context.Context, thread string) error {
+	m.record("clean " + thread)
+	return nil
+}
+func (m *memoryTransport) record(action string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.actions = append(m.actions, action)
+}
 func (m *memoryTransport) Respond(_ context.Context, id json.RawMessage, _ any, rpcError *RPCError) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -271,5 +288,115 @@ func TestHostKeepsASubAgentWithItsChatAcrossTurns(t *testing.T) {
 	}
 	if answer, answered := transport.response(`"child-approval"`); answered {
 		t.Fatalf("the sub-agent's request was refused: %+v", answer)
+	}
+}
+
+// A sub-agent can finish between two Turns, when no operation receives events.
+// Its result still belongs to the Chat and must reach the next Turn, however
+// late that comes, whatever else the sub-agent wrote, and though the Chat
+// compacted its context in between. What it asks must be answered in time.
+func TestHostKeepsSubAgentResultsForTheNextTurn(t *testing.T) {
+	transport, host := hostFixture(t, 50*time.Millisecond)
+	first := subscribe(t, host, "parent")
+	transport.events <- threadEvent("item/started", "parent", `,"item":{"type":"subAgentActivity","agentThreadId":"child"}`)
+	transport.events <- threadEvent("turn/started", "child", `,"turn":{"id":"work"}`)
+	received(t, first, 2)
+	first.Close()
+	for range eventQueueMaxEvents + 1 {
+		transport.events <- threadEvent("item/agentMessage/delta", "child", `,"delta":"r"`)
+	}
+	for range eventQueueMaxEvents + 1 {
+		transport.events <- threadEvent("item/completed", "child", `,"item":{"type":"commandExecution"}`)
+	}
+	transport.events <- requestEvent("item/tool/requestUserInput", "child", `"ask"`, "")
+	transport.events <- threadEvent("item/completed", "child", `,"item":{"type":"agentMessage","text":"result"}`)
+	transport.events <- threadEvent("turn/completed", "child", `,"turn":{"id":"work","status":"completed"}`)
+	transport.events <- Message{Method: "account/rateLimits/updated", Params: json.RawMessage(`{}`)}
+	<-host.Global()
+	compaction, err := host.SubscribeAlone("parent")
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(200 * time.Millisecond)
+	quiet(t, compaction)
+	compaction.Close()
+	if answer, _ := transport.response(`"ask"`); answer == nil {
+		t.Fatal("the sub-agent waits for an answer no one can give")
+	}
+	turn := subscribe(t, host, "parent")
+	for before := ""; ; {
+		m := received(t, turn, 1)[0]
+		if m.Method == "turn/completed" {
+			if !strings.Contains(before, `"result"`) {
+				t.Fatalf("the next Turn received %s before the end", before)
+			}
+			return
+		}
+		before = string(m.Params)
+	}
+}
+
+// A sub-agent can ask for approval just as its Chat's Turn ends for another
+// message. The next Turn must be able to answer, or the sub-agent waits forever
+// and that Turn with it. What was answered already must not be asked again.
+func TestSessionHandsOpenRequestsToTheNextTurn(t *testing.T) {
+	transport, host := hostFixture(t, time.Minute)
+	first := NewHostSession(subscribe(t, host, "parent"))
+	defer first.Close()
+	if _, err := first.Start(t.Context(), TurnOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	ask := func(id string) Message {
+		return requestEvent("item/commandExecution/requestApproval", "child", id, `,"turnId":"work","itemId":"command"`)
+	}
+	transport.events <- threadEvent("item/started", "parent", `,"item":{"type":"subAgentActivity","agentThreadId":"child"}`)
+	for _, id := range []string{`"answered"`, `"shown"`, `"unread"`} {
+		transport.events <- ask(id)
+	}
+	for range 3 {
+		<-first.Events()
+	}
+	for deadline := time.Now().Add(2 * time.Second); len(first.PendingApprovals()) < 3; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("the sub-agent's requests are %+v", first.PendingApprovals())
+		}
+	}
+	if _, err := first.DecideApproval(t.Context(), `"answered"`, "work", "accept"); err != nil {
+		t.Fatal(err)
+	}
+	first.HandBack()
+	first.Close()
+	next := subscribe(t, host, "parent")
+	if asked := received(t, next, 2); string(asked[0].ID) != `"shown"` || string(asked[1].ID) != `"unread"` {
+		t.Fatalf("the next Turn is asked %+v", asked)
+	}
+	quiet(t, next)
+	if _, answered := transport.response(`"shown"`); answered {
+		t.Fatal("a request was refused as its Turn ended")
+	}
+}
+
+// A sub-agent just started can begin its turn after its Chat was stopped. It
+// must be ended too, or it goes on changing files that no one watches.
+func TestHostStopsASubAgentThatStartsLate(t *testing.T) {
+	transport, host := hostFixture(t, time.Minute)
+	chat := subscribe(t, host, "parent")
+	transport.events <- threadEvent("item/started", "parent", `,"item":{"type":"subAgentActivity","agentThreadId":"child"}`)
+	received(t, chat, 1)
+	if err := chat.StopAgents(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	chat.Close()
+	transport.events <- threadEvent("turn/started", "child", `,"turn":{"id":"late"}`)
+	for deadline := time.Now().Add(2 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		transport.mu.Lock()
+		actions := slices.Clone(transport.actions)
+		transport.mu.Unlock()
+		if i := slices.Index(actions, "interrupt child late"); i >= 0 && slices.Contains(actions[i:], "clean child") {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the late sub-agent was left running: %q", actions)
+		}
 	}
 }

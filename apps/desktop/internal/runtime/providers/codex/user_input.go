@@ -35,6 +35,7 @@ type pendingUserInput struct {
 	request  UserInputRequest
 	response *UserInputReceipt
 	resolved bool
+	message  Message
 }
 
 func cloneUserInputResponse(value UserInputResponse) UserInputResponse {
@@ -87,7 +88,7 @@ func (s *Session) observeUserInput(message Message) error {
 	if _, exists := s.userInputs[request.ID]; exists {
 		return errors.New("user input request identity reused")
 	}
-	s.userInputs[request.ID] = &pendingUserInput{request: request}
+	s.userInputs[request.ID] = &pendingUserInput{request: request, message: message}
 	return nil
 }
 
@@ -97,9 +98,6 @@ func (s *Session) PendingUserInputs() []UserInputRequest {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	result := []UserInputRequest{}
-	if s.failure != nil || s.active == nil || s.active.terminal || s.active.stop != nil || s.active.id == "" {
-		return result
-	}
 	for _, pending := range s.userInputs {
 		if pending.resolved || pending.response != nil || !s.actionableLocked(pending.request.ThreadID, pending.request.TurnID) {
 			continue
@@ -142,7 +140,7 @@ func (s *Session) AnswerUserInput(ctx context.Context, id, turnID string, respon
 		}
 		return result, nil
 	}
-	if pending.resolved || s.failure != nil || s.active == nil || s.active.terminal || s.active.stop != nil || !s.actionableLocked(pending.request.ThreadID, turnID) {
+	if pending.resolved || !s.actionableLocked(pending.request.ThreadID, turnID) {
 		s.mu.Unlock()
 		return UserInputReceipt{}, errors.New("user input is no longer actionable")
 	}

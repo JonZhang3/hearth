@@ -272,6 +272,26 @@ func codexAgentTitle(item map[string]any) string {
 	return ""
 }
 
+// codexAgentIDs lists the sub-agents Codex announced in a Chat.
+func (s *SQLiteStorage) codexAgentIDs(thread string) (map[string]bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rows, err := s.conn.QueryContext(context.Background(), `SELECT agent_id FROM chat_provider_agents WHERE parent_thread_id=? AND json_extract(snapshot_json,'$.providerKind')='codex'`, thread)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	ids := map[string]bool{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids[id] = true
+	}
+	return ids, rows.Err()
+}
+
 func (s *ChatService) codexAgents(e *chatExecution, root, source, method, itemID, delta, turnStatus string, item map[string]any) error {
 	if source != root && !e.providerAgents[source] {
 		return nil

@@ -1199,6 +1199,259 @@ for line in sys.stdin:
 	}
 }
 
+// Codex ends the Chat's own turn while sub-agents it started still work. Their
+// results must reach the Chat, also when the user sends another message
+// meanwhile, and what they ask must stay answerable then. The Chat looks
+// finished only if they are, or another message goes on with it. Once the user
+// stops the Chat or its turn fails, nothing it started may go on changing files:
+// no sub-agent, and no command in the background.
+func TestCodexSubAgentsOutliveTheTurnUntilItIsStopped(t *testing.T) {
+	t.Parallel()
+	const fixture = `import json, os, sys, threading, time
+root = os.path.dirname(os.path.realpath(__file__))
+scenario, native = SCENARIO, NATIVE
+lock = threading.Lock()
+def out(**event):
+    with lock: print(json.dumps(event), flush=True)
+def note(method, thread, turn, **params): out(method=method, params={'threadId':thread,'turnId':turn,**params})
+def ended(thread, turn, status): out(method='turn/completed', params={'threadId':thread,'turn':{'id':turn,'status':status}})
+def record(line): open(os.path.join(root, 'ended'), 'a').write(line + '\n')
+def child():
+    if scenario == 'message while it asks':
+        out(id='ask', method='item/commandExecution/requestApproval', params={'threadId':'child','turnId':'child-turn','itemId':'command','command':'ls'})
+        if answered.wait(20) and answer[0] != 'accept': return
+    while not os.path.exists(os.path.join(root, 'finish')):
+        if stopped.is_set(): return
+        time.sleep(0.01)
+    note('item/completed', 'child', 'child-turn', item={'id':'report','type':'agentMessage','text':'late report'})
+    ended('child', 'child-turn', 'completed')
+stopped, answered, answer, turns = threading.Event(), threading.Event(), [], 0
+def finish(turn):
+    while scenario == 'message withdrawn' and not os.path.exists(os.path.join(root, 'answered')): time.sleep(0.01)
+    ended(native, turn, 'failed' if scenario == 'fails' else 'completed')
+for line in sys.stdin:
+    event = json.loads(line)
+    if event.get('id') == 'ask' and 'method' not in event:
+        answer.append((event.get('result') or {}).get('decision')); answered.set()
+    if 'id' not in event or 'method' not in event: continue
+    method, params, result = event['method'], event.get('params') or {}, {}
+    if method == 'thread/start': result = {'thread':{'id':native},'model':'fixture/model'}
+    if method == 'turn/start':
+        turns += 1
+        turn = 'turn-%d' % turns
+        result = {'turn':{'id':turn,'status':'inProgress'}}
+    if method == 'turn/interrupt':
+        record('interrupt ' + params['threadId'] + ' ' + params['turnId'])
+        if params['threadId'] == 'child': stopped.set()
+    if method == 'thread/backgroundTerminals/clean': record('clean ' + params['threadId'])
+    if method == 'turn/start' and turns == 2 and scenario == 'stopped at next message':
+        open(os.path.join(root, 'starting'), 'w').close()
+        time.sleep(0.3)
+    out(id=event['id'], result=result)
+    if method == 'turn/interrupt':
+        time.sleep(0.2)
+        ended(params['threadId'], params['turnId'], 'interrupted')
+    if method == 'turn/start':
+        out(method='turn/started', params={'threadId':native,'turn':{'id':turn}})
+        if turns == 1:
+            note('item/started', native, turn, item={'id':'spawn','type':'subAgentActivity','kind':'started','agentThreadId':'child','agentPath':'/root/helper'})
+            out(method='turn/started', params={'threadId':'child','turn':{'id':'child-turn'}})
+            threading.Thread(target=child, daemon=True).start()
+        if turns == 2 and scenario == 'stopped at next message': continue
+        note('item/completed', native, turn, item={'id':'answer-' + turn,'type':'agentMessage','text':'answer %d' % turns})
+        if scenario != 'stopped while answering': threading.Thread(target=finish, args=(turn,), daemon=True).start()
+`
+	for _, scenario := range []string{"reports", "message meanwhile", "message while it asks", "message in side chat", "message withdrawn", "stopped", "stopped while answering", "stopped at next message", "fails", "next message fails"} {
+		t.Run(scenario, func(t *testing.T) {
+			t.Parallel()
+			native := uuid.NewString()
+			service, storage, root := fixtureChatService(t, "codex", native, strings.NewReplacer("SCENARIO", strconv.Quote(scenario), "NATIVE", strconv.Quote(native)).Replace(fixture))
+			t.Cleanup(service.shutdownCodexHosts)
+			helper := func() (c.ChatAgent, string) {
+				storage.mu.Lock()
+				defer storage.mu.Unlock()
+				agents, err := storage.chatAgentsLocked("chat")
+				if err != nil || len(agents) != 1 {
+					t.Fatalf("the sub-agent is not shown: %+v %v", agents, err)
+				}
+				var report string
+				_ = storage.conn.QueryRowContext(t.Context(), "SELECT json_extract(snapshot_json,'$.content') FROM chat_provider_agent_messages WHERE parent_thread_id='chat' AND message_id='report'").Scan(&report)
+				return agents[0], report
+			}
+			send := func(mode c.ChatSendMode) {
+				t.Helper()
+				if _, err := service.StartTurn(c.ChatSendInput{ThreadID: "chat", CommandID: "command-second", MessageID: "second", Content: "hello", Mode: mode, CreatedAt: chatNow()}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if scenario == "message in side chat" {
+				seedSQLiteThread(t, storage, "ws", "main", map[string]any{"providerInstanceId": "codex", "modelId": "fixture/model", "runtimeMode": "codex-default"})
+				sqliteExec(t, storage, "UPDATE chat_threads SET snapshot_json=json_set(snapshot_json,'$.createdBy','side','$.parentThreadId','main') WHERE thread_id='chat'")
+			}
+			sendFixtureMessage(t, service, "first")
+			if scenario != "fails" {
+				awaitChat(t, storage, "the answer", func(snapshot *c.ChatThreadSnapshot) bool {
+					return slices.Equal(assistantReplies(snapshot), []string{"answer 1"})
+				})
+				if scenario == "message withdrawn" {
+					send(c.ChatSendQueue)
+					if _, err := service.queueAction("chat", "clear", "", nil); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.WriteFile(filepath.Join(root, "answered"), nil, 0o600); err != nil {
+						t.Fatal(err)
+					}
+				}
+				time.Sleep(200 * time.Millisecond)
+				if snapshot, err := storage.ReadChatSnapshot("chat", 25, nil); err != nil || snapshot.Thread.Status != "running" {
+					t.Fatalf("the Chat looks finished while its sub-agent works: %v", err)
+				}
+			}
+			replies, state, status, report := []string{"answer 1"}, "idle", "completed", "late report"
+			switch scenario {
+			case "message meanwhile", "message in side chat", "message while it asks":
+				asks := scenario == "message while it asks"
+				if asks {
+					awaitChat(t, storage, "the question", func(snapshot *c.ChatThreadSnapshot) bool { return len(snapshot.PendingInteractions) == 1 })
+				}
+				if scenario == "message in side chat" {
+					send(c.ChatSendDirect)
+				} else {
+					send(c.ChatSendQueue)
+				}
+				replies = append(replies, "answer 2")
+				awaitChat(t, storage, "the second answer", func(snapshot *c.ChatThreadSnapshot) bool { return slices.Equal(assistantReplies(snapshot), replies) })
+				if asks {
+					waiting := awaitChat(t, storage, "the question again", func(snapshot *c.ChatThreadSnapshot) bool { return len(snapshot.PendingInteractions) == 1 })
+					params, _ := json.Marshal(map[string]any{"threadId": "chat", "requestId": waiting.PendingInteractions[0].RequestID, "decision": "accept"})
+					if _, err := service.respondInteraction(t.Context(), c.Request{Method: "chat.approval.respond", Params: params}); err != nil {
+						t.Fatal(err)
+					}
+				}
+			case "stopped", "stopped while answering", "stopped at next message":
+				state = "interrupted"
+				if scenario == "stopped at next message" {
+					send(c.ChatSendQueue)
+					awaitChat(t, storage, "its next turn", func(*c.ChatThreadSnapshot) bool {
+						_, err := os.Stat(filepath.Join(root, "starting"))
+						return err == nil
+					})
+				}
+				if err := service.Interrupt(t.Context(), "chat"); err != nil {
+					t.Fatal(err)
+				}
+			case "next message fails":
+				sqliteExec(t, storage, "UPDATE provider_sessions SET snapshot_json=json_set(snapshot_json,'$.cwd','elsewhere')")
+				send(c.ChatSendQueue)
+				state = "failed"
+			case "fails":
+				state = "failed"
+			}
+			if state != "idle" {
+				status, report = "canceled", ""
+			} else if err := os.WriteFile(filepath.Join(root, "finish"), nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if settled := settledReplies(t, service, storage, replies...); settled.Thread.Status != state {
+				t.Fatalf("the Chat ended as %s, want %s", settled.Thread.Status, state)
+			}
+			if agent, said := helper(); agent.Status != status || said != report {
+				t.Fatalf("the sub-agent is shown as %s saying %q, want %s saying %q", agent.Status, said, status, report)
+			}
+			ended, _ := os.ReadFile(filepath.Join(root, "ended"))
+			want := state != "idle"
+			for _, action := range []string{"interrupt child child-turn", "clean child", "clean " + native} {
+				if strings.Contains(string(ended), action+"\n") != want {
+					t.Fatalf("%q was sent: %v, want %v; all: %q", action, !want, want, ended)
+				}
+			}
+		})
+	}
+}
+
+// Codex keeps the Fast tier of a Chat's last turn. A turn sent with Fast off must
+// name the standard tier, or the Chat goes on paying for Fast. A tier the user
+// set in Codex for another reason, such as a cheaper one, stays in effect.
+func TestCodexTurnWithoutFastLeavesTheFastTier(t *testing.T) {
+	t.Parallel()
+	for configured, want := range map[string]string{"": "default", "fast": "default", "flex": "flex"} {
+		t.Run("configured "+configured, func(t *testing.T) {
+			t.Parallel()
+			native := uuid.NewString()
+			service, storage, root := fixtureChatService(t, "codex", native, `import json, os, sys
+native = `+strconv.Quote(native)+`
+def out(**event): print(json.dumps(event), flush=True)
+for line in sys.stdin:
+    event = json.loads(line)
+    if 'id' not in event or 'method' not in event: continue
+    method, result = event['method'], {}
+    if method == 'config/read': result = {'config':{'service_tier':`+strconv.Quote(configured)+` or None}}
+    if method == 'thread/start': result = {'thread':{'id':native},'model':'fixture/model'}
+    if method == 'turn/start':
+        open(os.path.join(os.path.dirname(os.path.realpath(__file__)), 'tier'), 'w').write(str(event['params'].get('serviceTier')))
+        result = {'turn':{'id':'turn','status':'inProgress'}}
+    out(id=event['id'], result=result)
+    if method == 'turn/start': out(method='turn/completed', params={'threadId':native,'turn':{'id':'turn','status':'completed'}})
+`)
+			t.Cleanup(service.shutdownCodexHosts)
+			sendFixtureMessage(t, service, "first")
+			settledReplies(t, service, storage)
+			if tier, err := os.ReadFile(filepath.Join(root, "tier")); err != nil || string(tier) != want {
+				t.Fatalf("the turn asked for tier %q, want %q: %v", tier, want, err)
+			}
+		})
+	}
+}
+
+// A compaction rewrites the Chat's Codex thread. Cancelling it must end it in
+// Codex before the Chat takes another message, and one that Codex does not end
+// must not be shown as cancelled.
+func TestCodexCompactionCancelEndsItInCodex(t *testing.T) {
+	t.Parallel()
+	native := uuid.NewString()
+	service, storage, root := fixtureChatService(t, "codex", native, `import json, os, sys, time
+native = `+strconv.Quote(native)+`
+root = os.path.dirname(os.path.realpath(__file__))
+def out(**event): print(json.dumps(event), flush=True)
+def turn(method, id, status): out(method=method, params={'threadId':native,'turn':{'id':id,'status':status}})
+for line in sys.stdin:
+    event = json.loads(line)
+    if 'id' not in event or 'method' not in event: continue
+    method, result = event['method'], {}
+    if method in ('thread/start', 'thread/resume'): result = {'thread':{'id':native},'model':'fixture/model'}
+    if method == 'turn/start': result = {'turn':{'id':'turn','status':'inProgress'}}
+    if method == 'turn/interrupt': assert event['params']['turnId'] == 'compaction'
+    out(id=event['id'], result=result)
+    if method == 'turn/start': turn('turn/completed', 'turn', 'completed')
+    if method == 'thread/compact/start':
+        open(os.path.join(root, 'compacting'), 'w').close()
+        time.sleep(0.3)
+        turn('turn/started', 'compaction', 'inProgress')
+    if method == 'turn/interrupt':
+        time.sleep(0.3)
+        os.remove(os.path.join(root, 'compacting'))
+        turn('turn/completed', 'compaction', 'interrupted')
+`)
+	t.Cleanup(service.shutdownCodexHosts)
+	sendFixtureMessage(t, service, "first")
+	settledReplies(t, service, storage)
+	if _, err := service.startComposerCompaction("chat"); err != nil {
+		t.Fatal(err)
+	}
+	compacting := func() bool { _, err := os.Stat(filepath.Join(root, "compacting")); return err == nil }
+	awaitChat(t, storage, "its compaction", func(*c.ChatThreadSnapshot) bool { return compacting() })
+	if err := service.Interrupt(t.Context(), "chat"); err != nil {
+		t.Fatal(err)
+	}
+	if compacting() {
+		t.Fatal("the Chat takes messages while Codex still compacts its thread")
+	}
+	settled := settledReplies(t, service, storage)
+	if !slices.ContainsFunc(settled.Activities, func(a c.ChatActivity) bool { return a.Kind == "compaction" && a.Status == "interrupted" }) {
+		t.Fatalf("the cancelled compaction is shown as %+v", settled.Activities)
+	}
+}
+
 // Stopping Claude must leave nothing of the turn running when the next message
 // opens the same session: two processes would write it at once. Claude keeps its
 // process once at rest. One that ignores the request, or still runs a command in

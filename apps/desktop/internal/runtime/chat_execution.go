@@ -64,6 +64,7 @@ type chatExecution struct {
 	turnRoot           string
 	toolPhase          *c.ChatToolPhase
 	nativeTurnID       string
+	codexEnd           *codexTurnEnd // Protected by mu.
 	turnHasDiff        bool
 	turnEdited         map[string]string
 
@@ -81,6 +82,17 @@ func (e *chatExecution) stopFailure() error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return e.stopErr
+}
+
+// awaitStop waits until a stop the user asked for has ended the Provider's
+// work, so the Chat's next turn cannot start in the middle of it.
+func (e *chatExecution) awaitStop() {
+	e.mu.Lock()
+	stopDone := e.stopDone
+	e.mu.Unlock()
+	if stopDone != nil {
+		<-stopDone
+	}
 }
 
 // reportStopFailure makes a stop the user asked for fail when the Provider
@@ -370,6 +382,9 @@ func (service *ChatService) startTurn(input c.ChatSendInput, browserRoute c.Brow
 	if !queued && !replayed && !deferred {
 		service.resources.SetAgentActivity(worktreeID, input.ThreadID, "connecting")
 	}
+	if queued && !replayed {
+		service.yieldToMessageLocked(input.ThreadID)
+	}
 	if deferred && !replayed {
 		service.enqueueDirectLocked(chatDirectInput{input: input, browserRoute: browserRoute})
 	}
@@ -545,7 +560,18 @@ func (service *ChatService) runTurn(ctx context.Context, execution *chatExecutio
 	execution.browserContext = browserCtx
 	service.mu.Unlock()
 	var client *codex.Client
+	// Sub-agents an earlier Turn left working are this one's to stop, also when
+	// it ends before it receives what they send.
+	subscribed := false
+	stopAgents := sync.OnceFunc(func() {
+		if !subscribed {
+			service.stopCodexAgents(execution, thread.ID)
+		}
+	})
 	finish := func(err error) {
+		if execution.stopped() {
+			stopAgents()
+		}
 		if errors.Is(err, errChatDispatchYield) {
 			return
 		}
@@ -554,6 +580,7 @@ func (service *ChatService) runTurn(ctx context.Context, execution *chatExecutio
 				return
 			}
 		}
+		stopAgents()
 		service.finishExecution(execution, thread.ID, err)
 	}
 	if thread.IsSideChat() {
@@ -660,10 +687,17 @@ func (service *ChatService) runTurn(ctx context.Context, execution *chatExecutio
 		finish(err)
 		return
 	}
+	subscribed = true
 	session := codex.NewHostSession(subscription)
 	defer session.Close()
+	// Sub-agents an earlier Turn left working belong to this one now.
+	if execution.providerAgents, err = service.storage.codexAgentIDs(thread.ID); err != nil {
+		finish(err)
+		return
+	}
+	end := newCodexTurnEnd(opened.Thread.ID, subscription.AgentTurns())
 	execution.mu.Lock()
-	execution.client = client
+	execution.client, execution.codexEnd = client, end
 	execution.mu.Unlock()
 	// The app-server outlives this Chat's Turn, so a Turn abandoned here has
 	// to be stopped there. Events keep arriving until it has.
@@ -690,9 +724,10 @@ func (service *ChatService) runTurn(ctx context.Context, execution *chatExecutio
 		defer close(projected)
 		<-ready
 		if execution.nativeTurnID == "" {
+			service.settleCodexAgents(execution, opened.Thread.ID, session)
 			return
 		}
-		err := projectCodexStream(session.Events(), func(event codex.Message) error {
+		err := projectCodexStream(session.Events(), end.release, func(event codex.Message) error {
 			if event.Method == "account/rateLimits/updated" {
 				service.usage.ingestCodexLimits(usageConfig, usageAccount, event.Params)
 			}
@@ -703,8 +738,49 @@ func (service *ChatService) runTurn(ctx context.Context, execution *chatExecutio
 			if failed.Load() {
 				return nil
 			}
-			return service.projectCodex(execution, opened.Thread.ID, event)
+			if status := codexTurnEnded(event, opened.Thread.ID, execution.nativeTurnID); status != "" {
+				stopped, working := execution.stopped(), len(end.agents) > 0
+				if stopped || working {
+					end.keep(event, !stopped && status == "completed")
+				}
+				switch {
+				case stopped:
+					go func() { execution.awaitStop(); subscription.Drain() }()
+				case !working:
+					return service.projectCodex(execution, opened.Thread.ID, event)
+				case status != "completed":
+					// A Turn that failed must not go on working unseen.
+					go stopTurn()
+				default:
+					service.yieldToMessage(thread.ID)
+				}
+				return nil
+			}
+			if err := service.projectCodex(execution, opened.Thread.ID, event); err != nil {
+				return err
+			}
+			end.observe(event)
+			if !end.holding() || len(end.agents) > 0 {
+				return nil
+			}
+			if execution.stopped() {
+				go func() { execution.awaitStop(); subscription.Drain() }()
+				return nil
+			}
+			if !end.answer {
+				return nil // The stop still ends what they ran in the background.
+			}
+			return service.projectCodex(execution, opened.Thread.ID, *end.take())
 		})
+		if held := end.take(); err == nil && held != nil && !failed.Load() && (!execution.stopped() || !errors.Is(session.Err(), codex.ErrTurnNotStopped)) {
+			if execution.stopped() && end.answer {
+				held.Params, _ = json.Marshal(map[string]any{"threadId": opened.Thread.ID, "turn": map[string]string{"id": execution.nativeTurnID, "status": "interrupted"}})
+			}
+			err = service.projectCodex(execution, opened.Thread.ID, *held)
+		}
+		if errors.Is(err, errChatTurnComplete) && !execution.stopped() {
+			session.HandBack()
+		}
 		if err == nil {
 			err = session.Err()
 		}
@@ -725,33 +801,38 @@ func (service *ChatService) runTurn(ctx context.Context, execution *chatExecutio
 		stopProjection()
 		finish(err)
 	}
+	// giveUp ends a Turn Codex never began. Sub-agents of an earlier one must not
+	// go on unseen, unless it only makes way for another message.
+	giveUp := func(err error) {
+		if execution.stopped() || !errors.Is(err, errChatDispatchYield) && len(subscription.AgentTurns()) > 0 {
+			stopTurn()
+		}
+		stopProjection()
+		finish(err)
+	}
 	providerDocument, annotationImages, panels := service.prepareAnnotationImages(execution.input)
 	prompt, err := chatProviderPrompt(providerDocument, panels)
 	if err == nil && service.skills != nil {
 		prompt, err = service.expandCodexComposerInput(ctx, *config, worktree.Path, env, execution.input, prompt)
 	}
 	if err != nil {
-		stopProjection()
-		finish(err)
+		giveUp(err)
 		return
 	}
 	turnInput, err := service.resolveChatMedia(providerDocument, prompt, annotationImages)
 	if err != nil {
-		stopProjection()
-		finish(err)
+		giveUp(err)
 		return
 	}
 	execution.timing.mark("prompt")
 	if err := service.commitChatDispatch(execution); err != nil {
-		stopProjection()
-		finish(err)
+		giveUp(err)
 		return
 	}
-	result, err := session.Start(ctx, codex.TurnOptions{ThreadID: opened.Thread.ID, RuntimeMode: thread.RuntimeMode, Selection: selection, InteractionMode: thread.InteractionMode, Input: turnInput})
+	result, err := session.Start(ctx, codex.TurnOptions{ThreadID: opened.Thread.ID, RuntimeMode: thread.RuntimeMode, Selection: selection, InteractionMode: thread.InteractionMode, StandardTier: host.standardTier(opened.Thread.ID), Input: turnInput})
 	if err != nil {
 		execution.reportStopFailure(err)
-		stopProjection()
-		finish(err)
+		giveUp(err)
 		return
 	}
 	execution.nativeTurnID = result.Turn.ID
@@ -808,16 +889,23 @@ func (service *ChatService) runTurn(ctx context.Context, execution *chatExecutio
 		select {
 		case <-wake:
 			if thread.IsSideChat() {
+				service.yieldToMessage(thread.ID)
 				continue
 			}
 			send, ok := service.nextDirect(execution)
-			if !ok || steering != nil && steering.input.CommandID == send.input.CommandID {
+			if !ok {
+				// Such as a command, which only a turn of its own can run.
+				service.yieldToMessage(thread.ID)
+				continue
+			}
+			if steering != nil && steering.input.CommandID == send.input.CommandID {
 				continue
 			}
 			steering = nil
 			parts, prepareErr := service.directMedia(ctx, send.input, *config, worktree.Path, env)
 			if errors.Is(prepareErr, errChatDirectIndependent) {
 				wake = nil
+				service.yieldToMessage(thread.ID)
 				continue
 			}
 			if prepareErr != nil {
@@ -855,6 +943,7 @@ func (service *ChatService) runTurn(ctx context.Context, execution *chatExecutio
 					// terminal event before this submission starts a turn.
 					steering = nil
 					wake = nil
+					service.yieldToMessage(thread.ID)
 					continue
 				}
 				_ = service.settleDirect(send, execution.logicalTurn, steerErr, false)

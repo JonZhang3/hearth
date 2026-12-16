@@ -2,9 +2,11 @@ package runtime
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
+	"log"
 	"slices"
 	"strings"
 	"sync"
@@ -38,10 +40,10 @@ func (session *composerCodexSession) Close() {
 	session.host.release()
 }
 
-// Subscribe receives the events of a thread this action works on. It fails
-// while a Turn of the Chat owns them.
+// Subscribe receives the events of a thread this action works on, without those
+// of its sub-agents. It fails while a Turn of the Chat owns them.
 func (session *composerCodexSession) Subscribe(thread string) (*codex.Subscription, error) {
-	return session.host.host.Subscribe(thread)
+	return session.host.host.SubscribeAlone(thread)
 }
 
 // composerCodexClient acquires the Chat's account app-server for a composer
@@ -325,11 +327,9 @@ func (service *ChatService) startComposerCompaction(id string) (*c.ChatThreadSna
 		defer service.releaseExecution(id, execution)
 		defer cancel()
 		failure := service.runComposerCompaction(ctx, thread, execution)
-		execution.mu.Lock()
-		stopped := !execution.stoppedAt.IsZero()
-		execution.mu.Unlock()
+		execution.reportStopFailure(failure)
 		activity.Status, activity.EventType = "completed", "context.compaction.completed"
-		if stopped {
+		if failure != nil && execution.stopped() && execution.stopFailure() == nil {
 			activity.Status, activity.EventType = "interrupted", "context.compaction.cancelled"
 		} else if failure != nil {
 			activity.Status, activity.EventType, activity.Detail = "failed", "context.compaction.failed", failure.Error()
@@ -414,45 +414,72 @@ func (service *ChatService) runComposerCompaction(ctx context.Context, thread c.
 		return err
 	}
 	defer events.Close()
-	if err := client.Request(ctx, "thread/compact/start", map[string]string{"threadId": id}, nil); err != nil {
+	return compactCodexThread(ctx, client.Client, events)
+}
+
+// compactCodexThread returns once the compaction has ended. The app-server
+// outlives this action, so cancelling ends the compaction there first: the
+// Chat's next Turn must not start while it still rewrites the thread.
+func compactCodexThread(ctx context.Context, client *codex.Client, events *codex.Subscription) error {
+	id := events.ThreadID()
+	request, abandon := context.WithCancel(context.WithoutCancel(ctx))
+	defer abandon()
+	defer context.AfterFunc(ctx, func() { time.AfterFunc(codexAbandonGrace, abandon) })()
+	if err := client.Request(request, "thread/compact/start", map[string]string{"threadId": id}, nil); err != nil {
 		return err
 	}
-	compacted := false
+	compacted, turn := false, ""
+	cancelled := ctx.Done()
+	var overdue <-chan time.Time
+	interrupt := func() {
+		if overdue == nil || turn == "" {
+			return
+		}
+		// A refusal means it ended meanwhile, which its own event reports.
+		if err := client.InterruptTurn(request, id, turn); err != nil {
+			log.Printf("Codex compaction was not interrupted: %v", err)
+		}
+	}
 	for {
 		select {
-		case <-ctx.Done():
-			return ctx.Err()
+		case <-cancelled:
+			cancelled, overdue = nil, time.After(codexAbandonGrace)
+			interrupt()
+		case <-overdue:
+			return codex.ErrTurnNotStopped
 		case event, ok := <-events.Events():
 			if !ok {
 				return errors.New("Codex disconnected during compaction")
 			}
 			if len(event.ID) > 0 && event.Method != "" {
-				// A sub-agent still working may ask for something no one
-				// here can answer; refuse it instead of leaving it waiting.
-				_ = events.Respond(ctx, event.ID, nil, &codex.RPCError{Code: -32000, Message: "The Chat is compacting its context"})
+				// No one here can answer; refuse it instead of leaving it waiting.
+				_ = events.Respond(request, event.ID, nil, &codex.RPCError{Code: -32000, Message: "The Chat is compacting its context"})
 				continue
 			}
-			if event.Method != "item/completed" && event.Method != "turn/completed" {
+			if event.Method != "item/completed" && event.Method != "turn/started" && event.Method != "turn/completed" {
 				continue
 			}
 			var body struct {
 				ThreadID string
 				Item     struct{ Type string }
-				Turn     struct{ Status string }
+				Turn     struct{ ID, Status string }
 			}
 			if json.Unmarshal(event.Params, &body) != nil || body.ThreadID != id {
 				continue
 			}
 			// Compaction runs as a turn of its own. Settle when it ends, so the
 			// Chat's next Turn does not start while it still runs.
-			if event.Method == "item/completed" && body.Item.Type == "contextCompaction" {
+			switch {
+			case event.Method == "turn/started":
+				turn = body.Turn.ID
+				interrupt()
+			case event.Method == "item/completed" && body.Item.Type == "contextCompaction":
 				compacted = true
-			}
-			if event.Method == "turn/completed" {
+			case event.Method == "turn/completed":
 				if compacted || body.Turn.Status == "completed" {
 					return nil
 				}
-				return errors.New("Codex context compaction " + body.Turn.Status)
+				return cmp.Or(ctx.Err(), errors.New("Codex context compaction "+body.Turn.Status))
 			}
 		}
 	}

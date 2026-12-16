@@ -1,6 +1,7 @@
 package codex
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -26,6 +27,8 @@ type ThreadOptions struct {
 	// dotted override keys. A shared app-server gives each thread its own.
 	Config                map[string]any
 	DeveloperInstructions string
+	// StandardTier is the service tier of a thread without Fast.
+	StandardTier string
 	// Tools are client-implemented tools a new thread offers, grouped so
 	// their names cannot collide with Codex's own. Codex stores them with
 	// the thread, so resumed and forked threads keep them.
@@ -92,7 +95,10 @@ type TurnOptions struct {
 	RuntimeMode     string
 	Selection       *contracts.ModelSelection
 	InteractionMode string
-	Input           []TurnInput
+	// StandardTier is the service tier of a turn without Fast. Codex keeps the
+	// tier of the last turn, so turning Fast off has to name another.
+	StandardTier string
+	Input        []TurnInput
 }
 
 func permissionParams(mode string, turn bool) (map[string]any, error) {
@@ -122,7 +128,7 @@ func permissionParams(mode string, turn bool) (map[string]any, error) {
 	return params, nil
 }
 
-func selectionParams(params map[string]any, selection *contracts.ModelSelection) error {
+func selectionParams(params map[string]any, selection *contracts.ModelSelection, standardTier string) error {
 	if selection == nil {
 		return nil
 	}
@@ -133,7 +139,8 @@ func selectionParams(params map[string]any, selection *contracts.ModelSelection)
 	if effort, _ := selection.Options["reasoningEffort"].(string); effort != "" {
 		params["effort"] = effort
 	}
-	if tier, _ := selection.Options["fastMode"].(string); tier != "" {
+	tier, _ := selection.Options["fastMode"].(string)
+	if tier = cmp.Or(tier, standardTier); tier != "" {
 		params["serviceTier"] = tier
 	}
 	return nil
@@ -155,7 +162,7 @@ func (c *Client) OpenThread(ctx context.Context, options ThreadOptions) (ThreadR
 	if err != nil {
 		return result, err
 	}
-	if err := selectionParams(params, options.Selection); err != nil {
+	if err := selectionParams(params, options.Selection, options.StandardTier); err != nil {
 		return result, err
 	}
 	params["cwd"] = options.CWD
@@ -219,7 +226,7 @@ func (c *Client) ForkSide(ctx context.Context, options SideForkOptions) (ThreadR
 	if err != nil {
 		return result, err
 	}
-	if err := selectionParams(params, options.Selection); err != nil {
+	if err := selectionParams(params, options.Selection, ""); err != nil {
 		return result, err
 	}
 	config := map[string]any{"tools.update_plan.enabled": true}
@@ -271,7 +278,7 @@ func (c *Client) StartTurn(ctx context.Context, options TurnOptions) (TurnResult
 	if err != nil {
 		return result, err
 	}
-	if err := selectionParams(params, options.Selection); err != nil {
+	if err := selectionParams(params, options.Selection, options.StandardTier); err != nil {
 		return result, err
 	}
 	if options.InteractionMode != "" {
@@ -423,6 +430,12 @@ func interruptOnceRunning(ctx context.Context, pause time.Duration, interrupt fu
 		case <-time.After(pause):
 		}
 	}
+}
+
+// EndBackgroundCommands ends the commands a thread runs in the background. They
+// outlive its turns, also when a turn is interrupted.
+func (c *Client) EndBackgroundCommands(ctx context.Context, threadID string) error {
+	return c.Request(ctx, "thread/backgroundTerminals/clean", map[string]string{"threadId": threadID}, nil)
 }
 
 // InterruptTurn targets the exact Provider turn, never the most recently visible Chat.

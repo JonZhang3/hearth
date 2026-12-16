@@ -153,6 +153,41 @@ func (service *ChatService) dispatchQueuedLocked(id string, stopped bool) {
 	service.launchChatExecutionLocked(ctx, execution, snapshot.Thread)
 }
 
+// messageWaitingLocked tells whether a message starts the Chat's next turn as soon as
+// the current one ends.
+func (service *ChatService) messageWaitingLocked(id string) bool {
+	if len(service.direct[id]) != 0 {
+		return true
+	}
+	snapshot, err := service.storage.ReadChatSnapshot(id, 1, nil)
+	if err != nil || snapshot == nil {
+		return false
+	}
+	queue := snapshot.Thread.MessageQueue
+	return queue != nil && !queue.Paused && len(queue.Items) > 0
+}
+
+// yieldToMessage lets a turn that only waits for its sub-agents end if a
+// message waits for the next one.
+func (service *ChatService) yieldToMessage(id string) {
+	service.mu.Lock()
+	defer service.mu.Unlock()
+	service.yieldToMessageLocked(id)
+}
+
+func (service *ChatService) yieldToMessageLocked(id string) {
+	execution := service.live[id]
+	if execution == nil {
+		return
+	}
+	execution.mu.Lock()
+	end := execution.codexEnd
+	execution.mu.Unlock()
+	if end != nil && end.holding() && service.messageWaitingLocked(id) {
+		end.yield()
+	}
+}
+
 // commitChatDispatch is the last arbitration before the first Provider prompt.
 func (service *ChatService) commitChatDispatch(execution *chatExecution) error {
 	if execution.queueItem == nil {
@@ -280,6 +315,7 @@ func (service *ChatService) queueAction(id, action, messageID string, revision *
 		}
 	}
 	if action == "resume" {
+		service.yieldToMessageLocked(id)
 		service.dispatchQueuedLocked(id, false)
 	}
 	return service.publish(id)

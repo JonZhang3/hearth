@@ -36,6 +36,7 @@ type pendingApproval struct {
 	resolved bool
 	request  Approval
 	response *ApprovalDecision
+	message  Message
 }
 
 func (s *Session) observeApproval(message Message) error {
@@ -97,19 +98,17 @@ func (s *Session) observeApproval(message Message) error {
 	if _, exists := s.approvals[request.ID]; exists {
 		return errors.New("approval request identity reused")
 	}
-	s.approvals[request.ID] = &pendingApproval{request: request}
+	s.approvals[request.ID] = &pendingApproval{request: request, message: message}
 	return nil
 }
 
-// PendingApprovals exposes only the active, acknowledged root turn. Requests can
-// arrive before turn/start replies, but cannot be authorized before correlation.
+// PendingApprovals exposes only the active, acknowledged root turn and its
+// sub-agents. Requests can arrive before turn/start replies, but cannot be
+// authorized before correlation.
 func (s *Session) PendingApprovals() []Approval {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	result := []Approval{}
-	if s.failure != nil || s.active == nil || s.active.terminal || s.active.stop != nil || s.active.id == "" {
-		return result
-	}
 	for _, pending := range s.approvals {
 		if pending.resolved || pending.response != nil || !s.actionableLocked(pending.request.ThreadID, pending.request.TurnID) {
 			continue
@@ -129,8 +128,8 @@ func (s *Session) PendingApprovals() []Approval {
 func (s *Session) DecideApproval(ctx context.Context, id, turnID, decision string) (ApprovalDecision, error) {
 	s.mu.Lock()
 	pending := s.approvals[id]
-	if pending != nil && pending.request.Kind == elicitationKind && pending.request.TurnID == "" && s.active != nil {
-		pending.request.TurnID = s.active.id
+	if pending != nil && pending.request.Kind == elicitationKind && pending.request.TurnID == "" {
+		pending.request.TurnID = s.turn
 	}
 	if pending != nil && pending.request.Kind == elicitationKind && turnID == "" {
 		turnID = pending.request.TurnID
@@ -147,7 +146,7 @@ func (s *Session) DecideApproval(ctx context.Context, id, turnID, decision strin
 		}
 		return result, nil
 	}
-	if pending.resolved || s.failure != nil || s.active == nil || s.active.terminal || s.active.stop != nil || !s.actionableLocked(pending.request.ThreadID, turnID) || !slices.Contains(pending.request.Choices, decision) {
+	if pending.resolved || !s.actionableLocked(pending.request.ThreadID, turnID) || !slices.Contains(pending.request.Choices, decision) {
 		s.mu.Unlock()
 		return ApprovalDecision{}, errors.New("approval request is no longer actionable or decision is unavailable")
 	}
@@ -236,7 +235,7 @@ func (s *Session) observeElicitation(message Message) error {
 	if _, exists := s.approvals[request.ID]; exists {
 		return errors.New("approval request identity reused")
 	}
-	s.approvals[request.ID] = &pendingApproval{request: request}
+	s.approvals[request.ID] = &pendingApproval{request: request, message: message}
 	return nil
 }
 

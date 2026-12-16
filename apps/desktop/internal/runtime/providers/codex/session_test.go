@@ -567,9 +567,10 @@ func TestSessionMcpConsentAnswersOnlyWhatWasAsked(t *testing.T) {
 }
 
 // A Codex sub-agent asks for approval in its own thread and turn. A Chat on
-// a shared app-server must be able to answer it while its Turn runs, or the
-// sub-agent waits until the Turn ends. A malformed one is the sub-agent's
-// problem and must not end the Chat's Turn.
+// a shared app-server must be able to answer it, also once the Chat's own turn
+// has ended, or the sub-agent waits forever. After a stop no answer may let it
+// go on. A malformed one is the sub-agent's problem and must not end the Chat's
+// Turn.
 func TestSessionAnswersItsSubAgentsApprovals(t *testing.T) {
 	client := fixture(t)
 	session := startSession(client, "root", true)
@@ -590,6 +591,20 @@ func TestSessionAnswersItsSubAgentsApprovals(t *testing.T) {
 	var actual struct{ Decision string }
 	if err := json.Unmarshal(received.Params, &actual); err != nil || actual.Decision != "accept" {
 		t.Fatalf("the sub-agent received %s %v", received.Params, err)
+	}
+	completed, _ := json.Marshal(map[string]any{"threadId": "root", "turn": map[string]string{"id": "owned-turn", "status": "completed"}})
+	serverRequest(t, ctx, client, session, Message{Method: "turn/completed", Params: completed})
+	for _, id := range []string{`"after"`, `"stopped"`} {
+		serverRequest(t, ctx, client, session, Message{ID: json.RawMessage(id), Method: "item/commandExecution/requestApproval", Params: params})
+	}
+	if _, err := session.DecideApproval(ctx, `"after"`, "child-turn", "accept"); err != nil {
+		t.Fatalf("the approval could not be answered after the Chat's own turn: %v", err)
+	}
+	if err := session.Stop(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := session.DecideApproval(ctx, `"stopped"`, "child-turn", "accept"); err == nil {
+		t.Fatal("a stopped Chat let its sub-agent go on")
 	}
 }
 

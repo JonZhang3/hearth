@@ -22,6 +22,8 @@ type Session struct {
 	subAgents bool
 	mu        sync.Mutex
 	active    *submission
+	turn      string // The last turn Codex acknowledged.
+	stopped   bool   // Stop was called since.
 	failure   error
 	events    *eventQueue
 	done      chan struct{}
@@ -207,7 +209,7 @@ func (s *Session) Start(ctx context.Context, options TurnOptions) (TurnResult, e
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	active := &submission{cancel: cancel, started: make(chan struct{}), earlyCompleted: make(map[string]bool)}
-	s.active = active
+	s.active, s.turn, s.stopped = active, "", false
 	s.mu.Unlock()
 	defer cancel()
 	options.ThreadID = s.threadID
@@ -227,7 +229,7 @@ func (s *Session) Start(ctx context.Context, options TurnOptions) (TurnResult, e
 		}
 		active.terminal, active.startErr = true, err
 	} else {
-		active.id = result.Turn.ID
+		active.id, s.turn = result.Turn.ID, result.Turn.ID
 		active.terminal = active.earlyCompleted[active.id] || terminalStatus(result.Turn.Status)
 		if active.terminal && !active.stopping {
 			s.active = nil
@@ -241,7 +243,27 @@ func (s *Session) Start(ctx context.Context, options TurnOptions) (TurnResult, e
 // Stop cannot race a new submission into the old stop operation. Before an
 // acknowledgement it cancels Start, which ends whatever Codex started; after
 // acknowledgement it interrupts the exact turn and retains the active slot until completion.
+// It then ends the sub-agents and background commands that Codex leaves running.
 func (s *Session) Stop(ctx context.Context) error {
+	s.mu.Lock()
+	s.stopped = true
+	s.mu.Unlock()
+	if err := s.stopTurn(ctx); err != nil {
+		return err
+	}
+	transport, ok := s.client.(interface{ StopAgents(context.Context) error })
+	if !ok {
+		return nil
+	}
+	err := transport.StopAgents(ctx)
+	if err != nil {
+		s.fail(err)
+		s.client.Close()
+	}
+	return err
+}
+
+func (s *Session) stopTurn(ctx context.Context) error {
 	s.mu.Lock()
 	active := s.active
 	if active == nil {
@@ -309,6 +331,41 @@ func (s *Session) Stop(ctx context.Context) error {
 	return err
 }
 
+// HandBack ends a Session whose sub-agents go on. What they asked without an
+// answer, and what Events did not deliver yet, waits for the Chat's next Turn.
+func (s *Session) HandBack() {
+	subscription, ok := s.client.(*Subscription)
+	if !ok {
+		return
+	}
+	subscription.Drain()
+	var unread, asked []Message
+	seen := map[string]bool{}
+	for message := range s.Events() {
+		if message.Thread() != s.threadID {
+			unread = append(unread, message)
+			if message.request() {
+				seen[string(message.ID)] = true
+			}
+		}
+	}
+	s.mu.Lock()
+	for id, pending := range s.approvals {
+		if !pending.resolved && pending.response == nil && pending.request.ThreadID != s.threadID && !seen[id] {
+			pending.resolved = true
+			asked = append(asked, pending.message)
+		}
+	}
+	for id, pending := range s.userInputs {
+		if !pending.resolved && pending.response == nil && pending.request.ThreadID != s.threadID && !seen[id] {
+			pending.resolved = true
+			asked = append(asked, pending.message)
+		}
+	}
+	s.mu.Unlock()
+	subscription.host.handBack(s.threadID, append(asked, unread...))
+}
+
 func (s *Session) Close() {
 	s.events.discard()
 	s.fail(errors.New("Codex session closed"))
@@ -340,10 +397,10 @@ func (s *Session) answers(thread string) bool {
 
 // actionableLocked reports whether a request may be answered now. A root
 // request belongs to the active root Turn; a sub-agent's requests come from
-// its own turns, which run within it.
+// its own turns, which can outlast it.
 func (s *Session) actionableLocked(thread, turn string) bool {
-	if s.failure != nil || s.active == nil || s.active.terminal || s.active.stop != nil || s.active.id == "" {
+	if s.failure != nil || s.stopped || s.turn == "" {
 		return false
 	}
-	return thread != s.threadID || turn == s.active.id
+	return thread != s.threadID || s.active != nil && !s.active.terminal && turn == s.turn
 }

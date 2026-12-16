@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 )
@@ -16,6 +18,7 @@ type hostTransport interface {
 	Done() <-chan struct{}
 	StartTurn(context.Context, TurnOptions) (TurnResult, error)
 	InterruptTurn(context.Context, string, string) error
+	EndBackgroundCommands(context.Context, string) error
 	Respond(context.Context, json.RawMessage, any, *RPCError) error
 	Close()
 }
@@ -25,6 +28,11 @@ type hostTransport interface {
 const (
 	hostPendingThreads = 64
 	hostPendingTTL     = 30 * time.Second
+	// A sub-agent's results wait for its Chat's next Turn however long that
+	// takes. Those of all sub-agents fit the queue of the Subscription that
+	// receives them, with room left for what Codex sends meanwhile.
+	hostBacklogEvents = eventQueueMaxEvents / 2
+	hostBacklogBytes  = eventQueueMaxBytes / 2
 	// hostRememberedThreads bounds the threads whose release or sub-agent
 	// lineage a long-running app-server keeps.
 	hostRememberedThreads = 1024
@@ -52,6 +60,11 @@ type Host struct {
 	// it, so a sub-agent that works again in a later Turn reaches that
 	// Chat before the parent announces it anew.
 	lineage map[string]string
+	// turns holds the turn each thread is running.
+	turns map[string]string
+	// stopped Chat threads had their work ended. A sub-agent that begins a
+	// turn after that, such as one just started, is interrupted too.
+	stopped map[string]bool
 	// remembered orders the threads in released and lineage, oldest first,
 	// so they hold at most hostRememberedThreads.
 	remembered []string
@@ -63,11 +76,24 @@ type Host struct {
 }
 
 type pendingThread struct {
-	messages []Message
+	messages []pendingMessage
 	since    time.Time
 	bytes    int
 	overflow bool
 }
+
+type pendingMessage struct {
+	Message
+	since time.Time
+}
+
+// passing tells whether a message loses its worth once time passes: text whose
+// finished item repeats it.
+func (message Message) passing() bool {
+	return len(message.ID) == 0 && strings.HasSuffix(strings.ToLower(message.Method), "delta")
+}
+
+func (message Message) request() bool { return len(message.ID) > 0 && message.Method != "" }
 
 // NewHost takes exclusive consumption of client's events.
 func NewHost(client *Client) *Host {
@@ -77,7 +103,7 @@ func NewHost(client *Client) *Host {
 }
 
 func newHost(transport hostTransport, pendingTTL time.Duration) *Host {
-	h := &Host{transport: transport, pendingTTL: pendingTTL, owners: map[string]*Subscription{}, pending: map[string]*pendingThread{}, released: map[string]bool{}, lineage: map[string]string{}, closing: map[string][]chan struct{}{},
+	h := &Host{transport: transport, pendingTTL: pendingTTL, owners: map[string]*Subscription{}, pending: map[string]*pendingThread{}, released: map[string]bool{}, lineage: map[string]string{}, turns: map[string]string{}, stopped: map[string]bool{}, closing: map[string][]chan struct{}{},
 		global: newEventQueue(), done: make(chan struct{})}
 	go h.route()
 	return h
@@ -102,6 +128,16 @@ func (h *Host) Close() {
 // Subscribe makes thread, and the sub-agent threads it announces, owned by
 // the returned Subscription. Events that arrived before are delivered first.
 func (h *Host) Subscribe(thread string) (*Subscription, error) {
+	return h.subscribe(thread, false)
+}
+
+// SubscribeAlone is Subscribe for an operation that has no use for what the
+// sub-agents report, such as a compaction. It stays for the Chat's next Turn.
+func (h *Host) SubscribeAlone(thread string) (*Subscription, error) {
+	return h.subscribe(thread, true)
+}
+
+func (h *Host) subscribe(thread string, alone bool) (*Subscription, error) {
 	if thread == "" {
 		return nil, errors.New("Provider thread identity required")
 	}
@@ -113,10 +149,17 @@ func (h *Host) Subscribe(thread string) (*Subscription, error) {
 	if h.owners[thread] != nil {
 		return nil, errors.New("Codex thread already belongs to a Chat")
 	}
-	s := &Subscription{host: h, root: thread, events: newEventQueue(), done: make(chan struct{})}
+	s := &Subscription{host: h, root: thread, alone: alone, events: newEventQueue(), done: make(chan struct{})}
 	h.owners[thread] = s
 	delete(h.released, thread)
+	delete(h.stopped, thread)
 	h.flushLocked(thread, s)
+	// Sub-agents of an earlier Turn may have gone on without one.
+	for child := range h.pending {
+		if !alone && h.lineage[child] == thread && h.owners[child] == nil {
+			h.adoptLocked(child, s)
+		}
+	}
 	return s, nil
 }
 
@@ -180,40 +223,105 @@ func (h *Host) dispatch(message Message) {
 		}
 		delete(h.closing, thread)
 	}
+	root := h.lineage[thread]
+	h.trackLocked(thread, root, message)
 	owner := h.owners[thread]
-	if owner == nil {
+	if owner == nil && root != "" && h.owners[root] != nil && !h.owners[root].alone {
 		// A sub-agent from an earlier Turn works for its Chat's current one.
-		if root := h.lineage[thread]; root != "" && h.owners[root] != nil {
-			owner = h.owners[root]
-			h.owners[thread] = owner
-			delete(h.released, thread)
-		}
-	}
-	if owner == nil && h.released[thread] {
-		h.refuse(message)
-		return
+		owner = h.owners[root]
+		h.adoptLocked(thread, owner)
 	}
 	if owner == nil {
+		// A sub-agent left working goes on for its Chat's next Turn.
+		if h.released[thread] && (root == "" || h.stopped[root]) {
+			h.refuse(message)
+			return
+		}
+		if root != "" {
+			h.holdAgentLocked(root, thread, pendingMessage{message, time.Now()})
+			return
+		}
 		h.holdLocked(thread, message)
 		return
 	}
+	h.acceptLocked(thread, owner, message)
+}
+
+// acceptLocked delivers a thread's message to its Chat. A sub-agent is
+// announced on its parent's thread before its own events; it joins the
+// parent's Chat, with whatever it already sent.
+func (h *Host) acceptLocked(thread string, owner *Subscription, message Message) {
 	h.deliverLocked(owner, message)
-	// A sub-agent is announced on its parent's thread before its own events;
-	// it joins the parent's Chat, with whatever it already sent.
 	for _, child := range announcedThreads(message) {
-		if owner.ended {
+		if owner.ended || owner.alone {
 			break
 		}
 		if child != thread && h.owners[child] == nil {
-			h.owners[child] = owner
-			delete(h.released, child)
 			if h.lineage[child] != owner.root {
 				h.lineage[child] = owner.root
 				h.rememberLocked(child)
 			}
-			h.flushLocked(child, owner)
+			h.adoptLocked(child, owner)
 		}
 	}
+}
+
+// adoptLocked gives a sub-agent's thread to its Chat's current operation.
+func (h *Host) adoptLocked(child string, owner *Subscription) {
+	h.owners[child] = owner
+	delete(h.released, child)
+	h.flushLocked(child, owner)
+}
+
+// trackLocked follows which turn a thread is running.
+func (h *Host) trackLocked(thread, root string, message Message) {
+	turn, running, ok := message.ThreadTurn()
+	switch {
+	case !ok:
+	case running:
+		h.turns[thread] = turn
+		if h.stopped[root] {
+			go h.endAgentTurn(thread, turn)
+		}
+	case turn == "" || h.turns[thread] == turn:
+		delete(h.turns, thread)
+	}
+}
+
+// endAgentTurn ends a turn a sub-agent began after its Chat was stopped.
+func (h *Host) endAgentTurn(thread, turn string) {
+	ctx, cancel := context.WithTimeout(context.Background(), turnStopGrace)
+	defer cancel()
+	err := h.transport.InterruptTurn(ctx, thread, turn)
+	if err == nil {
+		err = h.transport.EndBackgroundCommands(ctx, thread)
+	}
+	if err != nil {
+		log.Printf("Codex sub-agent turn %s of a stopped Chat: %v", turn, err)
+	}
+}
+
+// agentsLocked lists the sub-agent threads of a Chat's thread.
+func (h *Host) agentsLocked(root string) []string {
+	var agents []string
+	for child, owner := range h.lineage {
+		if owner == root {
+			agents = append(agents, child)
+		}
+	}
+	return agents
+}
+
+func (h *Host) agentTurns(root string) map[string]string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	turns := map[string]string{}
+	for _, child := range h.agentsLocked(root) {
+		if turn := h.turns[child]; turn != "" {
+			turns[child] = turn
+		}
+	}
+	return turns
 }
 
 // rememberLocked records that thread has release or lineage state, and forgets
@@ -227,6 +335,7 @@ func (h *Host) rememberLocked(thread string) {
 		if !slices.Contains(h.remembered, oldest) {
 			delete(h.released, oldest)
 			delete(h.lineage, oldest)
+			delete(h.stopped, oldest)
 		}
 	}
 }
@@ -234,7 +343,13 @@ func (h *Host) rememberLocked(thread string) {
 func (h *Host) holdLocked(thread string, message Message) {
 	pending := h.pending[thread]
 	if pending == nil {
-		if len(h.pending) >= hostPendingThreads {
+		unclaimed := 0
+		for id := range h.pending {
+			if h.lineage[id] == "" {
+				unclaimed++
+			}
+		}
+		if unclaimed >= hostPendingThreads {
 			h.refuse(message)
 			return
 		}
@@ -247,9 +362,118 @@ func (h *Host) holdLocked(thread string, message Message) {
 		h.refuse(message)
 		return
 	}
+	pending.messages = append(pending.messages, pendingMessage{message, time.Now()})
+	pending.bytes += size
+	h.pendingBytes += size
+}
+
+// holdAgentLocked keeps what a sub-agent sends while its Chat has no Turn. The
+// oldest of it gives way when there is too much: the end of its work tells the
+// Chat most, and losing the rest must not end the Turn that reads it.
+func (h *Host) holdAgentLocked(root, thread string, message pendingMessage) {
+	for _, child := range announcedThreads(message.Message) {
+		if child == thread || child == root || h.lineage[child] != "" {
+			continue
+		}
+		h.lineage[child] = root
+		h.rememberLocked(child)
+		if pending := h.pending[child]; pending != nil && pending.overflow {
+			h.dropLocked(child, func(int, pendingMessage) bool { return true })
+		}
+	}
+	size := eventMessageBytes(message.Message)
+	full := func() (largest string, full bool) {
+		events, bytes, most := 0, 0, 0
+		for id, pending := range h.pending {
+			if h.lineage[id] == "" {
+				continue
+			}
+			events, bytes = events+len(pending.messages), bytes+pending.bytes
+			if pending.bytes > most {
+				largest, most = id, pending.bytes
+			}
+		}
+		return largest, events >= hostBacklogEvents || bytes+size > hostBacklogBytes
+	}
+	if _, over := full(); over {
+		if message.passing() {
+			return
+		}
+		for id := range h.pending {
+			if h.lineage[id] != "" {
+				h.dropLocked(id, func(_ int, held pendingMessage) bool { return held.passing() })
+			}
+		}
+	}
+	for largest, over := full(); over; largest, over = full() {
+		if largest == "" {
+			h.refuse(message.Message)
+			return
+		}
+		oldest := len(h.pending[largest].messages)/4 + 1
+		h.dropLocked(largest, func(i int, _ pendingMessage) bool { return i < oldest })
+	}
+	pending := h.pending[thread]
+	if pending == nil {
+		pending = &pendingThread{since: message.since}
+		h.pending[thread] = pending
+	}
 	pending.messages = append(pending.messages, message)
 	pending.bytes += size
 	h.pendingBytes += size
+}
+
+// dropLocked removes the held messages of thread that match, refusing the
+// requests among them.
+func (h *Host) dropLocked(thread string, match func(int, pendingMessage) bool) {
+	pending := h.pending[thread]
+	kept := pending.messages[:0:0]
+	for i, message := range pending.messages {
+		if !match(i, message) {
+			kept = append(kept, message)
+			continue
+		}
+		size := eventMessageBytes(message.Message)
+		pending.bytes -= size
+		h.pendingBytes -= size
+		h.refuse(message.Message)
+	}
+	if pending.messages = kept; len(kept) == 0 {
+		delete(h.pending, thread)
+	}
+}
+
+// handBack returns messages of root's sub-agents that its Turn ended without
+// settling, ahead of what they sent since, for the Chat's next Turn.
+func (h *Host) handBack(root string, messages []Message) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.closed {
+		return
+	}
+	later := map[string][]pendingMessage{}
+	now := time.Now()
+	for _, message := range messages {
+		thread := messageThread(message)
+		if h.lineage[thread] != root || h.owners[thread] != nil {
+			h.refuse(message)
+			continue
+		}
+		if _, moved := later[thread]; !moved {
+			later[thread] = nil
+			if pending := h.pending[thread]; pending != nil {
+				later[thread] = pending.messages
+				h.pendingBytes -= pending.bytes
+				delete(h.pending, thread)
+			}
+		}
+		h.holdAgentLocked(root, thread, pendingMessage{message, now})
+	}
+	for thread, messages := range later {
+		for _, message := range messages {
+			h.holdAgentLocked(root, thread, message)
+		}
+	}
 }
 
 func (h *Host) flushLocked(thread string, owner *Subscription) {
@@ -260,7 +484,7 @@ func (h *Host) flushLocked(thread string, owner *Subscription) {
 	}
 	h.pendingBytes -= pending.bytes
 	for _, message := range pending.messages {
-		h.deliverLocked(owner, message)
+		h.acceptLocked(thread, owner, message.Message)
 	}
 	if pending.overflow {
 		h.endLocked(owner, errEventQueueOverflow)
@@ -280,7 +504,8 @@ func (h *Host) deliverLocked(owner *Subscription, message Message) {
 }
 
 // expire drops events no Chat claimed in time. A server request among them is
-// answered, so the app-server does not wait on it forever.
+// answered, so the app-server does not wait on it forever. What a sub-agent of
+// a Chat finished stays for the Chat's next Turn.
 func (h *Host) expire(now time.Time) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -288,16 +513,15 @@ func (h *Host) expire(now time.Time) {
 		if now.Sub(pending.since) < h.pendingTTL {
 			continue
 		}
-		delete(h.pending, thread)
-		h.pendingBytes -= pending.bytes
-		for _, message := range pending.messages {
-			h.refuse(message)
-		}
+		agent := h.lineage[thread] != ""
+		h.dropLocked(thread, func(_ int, message pendingMessage) bool {
+			return !agent || (message.request() || message.passing()) && now.Sub(message.since) >= h.pendingTTL
+		})
 	}
 }
 
 func (h *Host) refuse(message Message) {
-	if len(message.ID) == 0 || message.Method == "" {
+	if !message.request() {
 		return
 	}
 	go func() {
@@ -341,6 +565,8 @@ func (h *Host) shutdown() {
 	h.pendingBytes = 0
 	clear(h.released)
 	clear(h.lineage)
+	clear(h.turns)
+	clear(h.stopped)
 	h.remembered = nil
 	h.global.finish()
 	close(h.done)
@@ -351,6 +577,7 @@ func (h *Host) shutdown() {
 type Subscription struct {
 	host   *Host
 	root   string
+	alone  bool // The sub-agents' events are not part of it.
 	events *eventQueue
 	done   chan struct{}
 	ended  bool // Protected by host.mu.
@@ -386,6 +613,63 @@ func (s *Subscription) Respond(ctx context.Context, id json.RawMessage, result a
 	return s.host.transport.Respond(ctx, id, result, rpcError)
 }
 
+// AgentTurns lists the sub-agents of this Chat that are working, with the turn
+// each is running.
+func (s *Subscription) AgentTurns() map[string]string { return s.host.agentTurns(s.root) }
+
+// Working tells whether sub-agents of a Chat's thread are running a turn.
+func (h *Host) Working(thread string) bool { return len(h.agentTurns(thread)) > 0 }
+
+// StopAgents ends what the Chat's own turn leaves behind when it is
+// interrupted: the turns of its sub-agents, and the commands it and they run in
+// the background. It returns ErrTurnNotStopped unless Codex confirms the end.
+func (s *Subscription) StopAgents(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, turnStopGrace)
+	defer cancel()
+	h := s.host
+	h.mu.Lock()
+	h.stopped[s.root] = true
+	h.rememberLocked(s.root)
+	threads := append(h.agentsLocked(s.root), s.root)
+	h.mu.Unlock()
+	tick := time.NewTicker(20 * time.Millisecond)
+	defer tick.Stop()
+	interrupted := map[string]bool{}
+	for {
+		turns := h.agentTurns(s.root)
+		if len(turns) == 0 {
+			break
+		}
+		for thread, turn := range turns {
+			if !interrupted[turn] {
+				interrupted[turn] = h.transport.InterruptTurn(ctx, thread, turn) == nil
+			}
+		}
+		select {
+		case <-h.done:
+			return nil // Everything ended with the app-server.
+		case <-ctx.Done():
+			return ErrTurnNotStopped
+		case <-tick.C:
+		}
+	}
+	for _, thread := range threads {
+		var rejected *RPCError
+		// A refusal comes from a thread that is no longer loaded, or a Codex
+		// that cannot end its background commands.
+		if err := h.transport.EndBackgroundCommands(ctx, thread); err != nil && !errors.As(err, &rejected) {
+			select {
+			case <-h.done:
+				return nil
+			default:
+			}
+			log.Printf("Codex background commands of thread %s: %v", thread, err)
+			return ErrTurnNotStopped
+		}
+	}
+	return nil
+}
+
 // Drain stops routing to this subscription and lets its consumer read the
 // messages already accepted, including any terminal event.
 func (s *Subscription) Drain() { s.host.unsubscribe(s) }
@@ -418,6 +702,32 @@ func messageThread(message Message) string {
 	}
 	return ""
 }
+
+// ThreadTurn tells whether a message begins or ends a turn of its thread. A
+// thread that closes or fails ends whichever turn it ran, and names none.
+func (message Message) ThreadTurn() (turn string, running, ok bool) {
+	switch message.Method {
+	case "turn/started", "turn/completed", "thread/status/changed":
+	case "thread/closed":
+		return "", false, true
+	default:
+		return "", false, false
+	}
+	var params struct {
+		Turn   struct{ ID string }
+		Status struct{ Type string }
+	}
+	if json.Unmarshal(message.Params, &params) != nil {
+		return "", false, false
+	}
+	if message.Method == "thread/status/changed" {
+		return "", false, params.Status.Type == "notLoaded" || params.Status.Type == "systemError"
+	}
+	return params.Turn.ID, message.Method == "turn/started", params.Turn.ID != ""
+}
+
+// Thread is the thread the message belongs to, or empty for none.
+func (message Message) Thread() string { return messageThread(message) }
 
 // announcedThreads lists the sub-agent threads an item introduces.
 func announcedThreads(message Message) []string {
