@@ -608,6 +608,7 @@ func (d *desktop) selectSettingsSection(section, reveal string) {
 	}
 	if section == "skills" && strings.HasPrefix(reveal, "skill-") {
 		state.skills.query, state.skills.scope, state.skills.provider = "", "all", "all"
+		state.skills.unused = false
 	}
 }
 

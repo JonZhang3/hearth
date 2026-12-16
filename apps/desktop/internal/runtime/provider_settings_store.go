@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -268,16 +269,31 @@ func (s *ProviderSettingsStore) PatchSettings(patch c.ProviderApplicationSetting
 	return previous, &settings, nil
 }
 
-// SetSkillDisabled records a skill by its SKILL.md path. Enabling it also
-// drops a hashed ID carried over from the database for the same skill.
-func (s *ProviderSettingsStore) SetSkillDisabled(id, path string, disabled bool) error {
+// SetSkillsDisabled records skills by their SKILL.md paths, given by catalog
+// ID. Enabling them also drops hashed IDs carried over from the database.
+func (s *ProviderSettingsStore) SetSkillsDisabled(skills map[string]string, disabled bool) error {
 	_, err := s.update(func(raw []byte, state providerSettingsState) ([]byte, error) {
-		paths := slices.DeleteFunc(slices.Clone(state.skillPaths), func(value string) bool { return disabledSkillID(value, s.home) == id })
-		legacy := slices.DeleteFunc(slices.Clone(state.legacySkillIDs), func(value string) bool { return value == id })
+		paths := slices.DeleteFunc(slices.Clone(state.skillPaths), func(value string) bool { return skills[disabledSkillID(value, s.home)] != "" })
+		legacy := slices.DeleteFunc(slices.Clone(state.legacySkillIDs), func(value string) bool { return skills[value] != "" })
 		if disabled {
-			paths = append(paths, abbreviateHome(path, s.home))
+			for _, path := range slices.Sorted(maps.Values(skills)) {
+				paths = append(paths, abbreviateHome(path, s.home))
+			}
 		}
 		return editDisabledSkills(raw, state, paths, legacy)
+	})
+	return err
+}
+
+// ForgetSkills drops the skills in deleted directories, so that installing one
+// again starts enabled.
+func (s *ProviderSettingsStore) ForgetSkills(deleted []string) error {
+	_, err := s.update(func(raw []byte, state providerSettingsState) ([]byte, error) {
+		paths := slices.DeleteFunc(slices.Clone(state.skillPaths), func(value string) bool {
+			file := resolveExisting(ExpandProviderHome(value, s.home, s.home))
+			return slices.ContainsFunc(deleted, func(dir string) bool { return containsPath(dir, file) })
+		})
+		return editDisabledSkills(raw, state, paths, state.legacySkillIDs)
 	})
 	return err
 }

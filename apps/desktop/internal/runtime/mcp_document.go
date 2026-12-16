@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"regexp"
-	"slices"
 	"strings"
 )
 
@@ -187,50 +186,4 @@ func openCodeInlineConfig(env map[string]string) []byte {
 		return []byte(text)
 	}
 	return []byte("{}")
-}
-
-// denyOpenCodeSkills adds a rule that denies the named Skills after the user's
-// own rules, as OpenCode applies the last match. The rule has a wildcard key of
-// its own. The user's "skill" rule may be a single word such as "deny", which
-// writing to that key would replace, allowing every other Skill.
-func denyOpenCodeSkills(names []string, env map[string]string) error {
-	if len(names) == 0 {
-		return nil
-	}
-	const key = "skill**"
-	denied := map[string]string{}
-	for _, name := range names {
-		denied[name] = "deny"
-	}
-	rules := json.RawMessage(mcpJSON(denied))
-	// OpenCode merges this variable last, and ignores it unless it is an object.
-	if text := []byte(env["OPENCODE_PERMISSION"]); json.Valid(text) {
-		if spans, end, err := mcpObjectSpans(text); err == nil {
-			entry := mcpJSON(key) + ":" + string(rules)
-			if len(spans) > 0 {
-				entry = "," + entry
-			}
-			env["OPENCODE_PERMISSION"] = string(text[:end]) + entry + string(text[end:])
-			return nil
-		}
-	}
-	inline := openCodeInlineConfig(env)
-	masked := maskMcpJSONC(inline)
-	spans, _, err := mcpObjectSpans(masked)
-	if err != nil {
-		return err
-	}
-	for _, span := range spans {
-		// One word applies to everything. Spell it out to add a rule after it.
-		var word string
-		if span.name == "permission" && json.Unmarshal(masked[span.value:span.end], &word) == nil && word != "" {
-			inline = slices.Concat(inline[:span.value], []byte(mcpJSON(map[string]string{"*": word})), inline[span.end:])
-		}
-	}
-	inline, err = patchMcpDocument(inline, true, "permission", key, rules)
-	if err != nil {
-		return err
-	}
-	env["OPENCODE_CONFIG_CONTENT"] = string(inline)
-	return nil
 }

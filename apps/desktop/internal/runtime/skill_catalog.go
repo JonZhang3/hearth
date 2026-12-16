@@ -32,6 +32,8 @@ type SkillCatalog struct {
 
 	legacyMu sync.Mutex
 	legacy   map[string][]string // Disabled Skills found by an earlier version's ID.
+
+	usage *skillUsage // Nil until TrackUsage.
 }
 
 func NewSkillCatalog(storage *SQLiteStorage, home string, environment func() map[string]string, plugins *BundledPluginCatalog, policy *PluginPolicyState, changed func()) *SkillCatalog {
@@ -61,25 +63,38 @@ func skillPath(path string) string {
 
 var skillScopeOrder = map[string]int{"personal": 1, "plugin": 2, "builtin": 3, "managed": 4}
 
+// skillDiscovery is what the Providers reported, before Hearth's settings apply.
+type skillDiscovery struct {
+	all, configs []c.ProviderInstanceConfig // configs are the enabled ones.
+	results      []providerSkills
+	env          map[string]string
+}
+
+type providerSkills struct {
+	skills []discoveredSkill
+	err    error
+}
+
 func (s *SkillCatalog) collect(ctx context.Context, force bool) (c.SkillInventory, map[string]skillRecord, error) {
-	inventory := c.SkillInventory{Skills: []c.DiscoveredSkill{}, Failures: []c.SkillDiscoveryFailure{}}
-	configs, err := s.storage.ListProviders()
+	found, err := s.discover(ctx, force)
 	if err != nil {
-		return inventory, nil, err
+		return c.SkillInventory{}, nil, err
 	}
-	configs = slices.DeleteFunc(configs, func(cfg c.ProviderInstanceConfig) bool { return !cfg.Enabled })
-	settings, err := s.storage.GetProviderApplicationSettings()
+	return s.assemble(ctx, found)
+}
+
+// discover asks every enabled Provider for its Skills, which can start a
+// process for each.
+func (s *SkillCatalog) discover(ctx context.Context, force bool) (*skillDiscovery, error) {
+	all, err := s.storage.ListProviders()
 	if err != nil {
-		return inventory, nil, err
+		return nil, err
 	}
+	configs := slices.DeleteFunc(slices.Clone(all), func(cfg c.ProviderInstanceConfig) bool { return !cfg.Enabled })
 	env := s.environment()
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	type discovery struct {
-		skills []discoveredSkill
-		err    error
-	}
-	results := make([]discovery, len(configs))
+	results := make([]providerSkills, len(configs))
 	var wg sync.WaitGroup
 	sharedOwner := -1
 	for i, cfg := range configs {
@@ -105,10 +120,20 @@ func (s *SkillCatalog) collect(ctx context.Context, force bool) (c.SkillInventor
 				}
 			}
 			fallback = slices.DeleteFunc(fallback, func(item discoveredSkill) bool { return authoritative[skillPath(item.path)] })
-			results[i] = discovery{append(fallback, found...), err}
+			results[i] = providerSkills{append(fallback, found...), err}
 		})
 	}
 	wg.Wait()
+	return &skillDiscovery{all: all, configs: configs, results: results, env: env}, nil
+}
+
+func (s *SkillCatalog) assemble(ctx context.Context, found *skillDiscovery) (c.SkillInventory, map[string]skillRecord, error) {
+	inventory := c.SkillInventory{Skills: []c.DiscoveredSkill{}, Failures: []c.SkillDiscoveryFailure{}}
+	settings, err := s.storage.GetProviderApplicationSettings()
+	if err != nil {
+		return inventory, nil, err
+	}
+	configs, results, env := found.configs, found.results, found.env
 	records := map[string]skillRecord{}
 	var ids []string
 	provider := func(cfg c.ProviderInstanceConfig, enabled bool) c.SkillProvider {
@@ -179,6 +204,12 @@ func (s *SkillCatalog) collect(ctx context.Context, force bool) (c.SkillInventor
 		}
 		return strings.Compare(strings.ToLower(left.Name), strings.ToLower(right.Name))
 	})
+	roots := s.personalSkillRoots(found.all, env)
+	installed := skillInstallations(roots)
+	var used map[string]int64
+	if s.usage != nil {
+		used, inventory.UsageFailures, inventory.UsageReady = s.usage.snapshot()
+	}
 	names := map[string]int{}
 	for _, id := range ids {
 		item := records[id]
@@ -188,6 +219,7 @@ func (s *SkillCatalog) collect(ctx context.Context, force bool) (c.SkillInventor
 		if item.Scope == "personal" {
 			item.Source, item.SourceName = skillProvenance(s.home, env, lock, item)
 		}
+		item.AddedAt, item.LastUsedAt = skillAddedAt(item, installed[item.path]), skillLastUsed(used, item, installed[item.path].names)
 		records[id] = item
 		key := strings.ToLower(strings.TrimSpace(item.Name))
 		shown, ok := names[key]
@@ -200,6 +232,7 @@ func (s *SkillCatalog) collect(ctx context.Context, force bool) (c.SkillInventor
 		// One row stands for every copy of a Skill, and so does its switch.
 		row := &inventory.Skills[shown]
 		row.Enabled = row.Enabled || item.Enabled && item.Manageable
+		row.AddedAt, row.LastUsedAt = max(row.AddedAt, item.AddedAt), max(row.LastUsedAt, item.LastUsedAt)
 		for _, p := range item.Providers {
 			i := slices.IndexFunc(row.Providers, func(other c.SkillProvider) bool { return other.InstanceID == p.InstanceID })
 			if i < 0 {
@@ -208,6 +241,9 @@ func (s *SkillCatalog) collect(ctx context.Context, force bool) (c.SkillInventor
 				row.Providers[i].Enabled = row.Providers[i].Enabled || p.Enabled
 			}
 		}
+	}
+	for i := range inventory.Skills {
+		inventory.Skills[i].Removal = s.skillRemoval(roots, records, inventory.Skills[i].Name)
 	}
 	if len(configs) > 0 && s.plugins != nil {
 		for _, plugin := range s.plugins.List(ctx, s.policy) {
@@ -234,24 +270,36 @@ func (s *SkillCatalog) collect(ctx context.Context, force bool) (c.SkillInventor
 func (s *SkillCatalog) Handle(ctx context.Context, req c.Request) (any, error) {
 	var input struct {
 		SkillID     string
+		SkillIDs    []string
+		Removal     c.SkillRemoval
+		Paths       []string
 		Enabled     *bool
 		ForceReload bool
 	}
 	if err := json.Unmarshal(req.Params, &input); err != nil {
 		return nil, skillError("INVALID_REQUEST", "Invalid Skill request.")
 	}
-	if req.Method == "provider.skills.list" {
+	switch req.Method {
+	case "provider.skills.list":
+		s.refreshUsage()
 		inventory, _, err := s.collect(ctx, input.ForceReload)
 		return inventory, err
+	case "provider.skills.setEnabled":
+		if input.SkillID != "" {
+			input.SkillIDs = append(input.SkillIDs, input.SkillID)
+		}
+		return s.setEnabled(ctx, input.SkillIDs, input.Enabled)
+	case "provider.skills.finishRemoval":
+		return s.finishRemoval(ctx, input.Paths)
 	}
 	if input.SkillID == "" {
 		return nil, skillError("INVALID_REQUEST", "Missing Skill ID.")
 	}
-	if req.Method == "provider.skills.setEnabled" {
-		s.writes.Lock()
-		defer s.writes.Unlock()
+	found, err := s.discover(ctx, false)
+	if err != nil {
+		return nil, err
 	}
-	_, records, err := s.collect(ctx, false)
+	_, records, err := s.assemble(ctx, found)
 	if err != nil {
 		return nil, err
 	}
@@ -286,25 +334,52 @@ func (s *SkillCatalog) Handle(ctx context.Context, req c.Request) (any, error) {
 			return nil, skillError("SKILL_NOT_FOUND", "This Skill is no longer available.")
 		}
 		return map[string]string{"absolutePath": item.path}, nil
-	case "provider.skills.setEnabled":
-		if input.Enabled == nil || !item.Manageable || skillPath(item.path) != item.path {
-			return nil, skillError("SKILL_NOT_MANAGEABLE", "This Skill cannot be enabled or disabled.")
-		}
-		// The list shows one row for all copies of a Skill. Leaving a copy on
-		// would keep the Skill available to the Providers that load it.
-		for id, other := range records {
-			if !other.Manageable || !strings.EqualFold(strings.TrimSpace(other.Name), strings.TrimSpace(item.Name)) {
-				continue
-			}
-			if err = s.storage.providers.SetSkillDisabled(id, other.path, !*input.Enabled); err != nil {
-				return nil, err
-			}
-		}
-		s.changed()
-		inventory, _, err := s.collect(ctx, true)
-		return inventory, err
+	case "provider.skills.prepareRemoval":
+		return s.prepareRemoval(found, records, item, input.Removal)
 	}
 	return nil, skillError("METHOD_NOT_FOUND", "Unknown Skill operation.")
+}
+
+// setEnabled applies one switch to every listed Skill, or to none of them.
+func (s *SkillCatalog) setEnabled(ctx context.Context, ids []string, enabled *bool) (any, error) {
+	if len(ids) == 0 || enabled == nil {
+		return nil, skillError("INVALID_REQUEST", "Invalid Skill request.")
+	}
+	s.writes.Lock()
+	defer s.writes.Unlock()
+	found, err := s.discover(ctx, false)
+	if err != nil {
+		return nil, err
+	}
+	_, records, err := s.assemble(ctx, found)
+	if err != nil {
+		return nil, err
+	}
+	names := map[string]bool{}
+	for _, id := range ids {
+		item, ok := records[id]
+		if !ok {
+			return nil, skillError("SKILL_NOT_FOUND", "This Skill is no longer available.")
+		}
+		if !item.Manageable || skillPath(item.path) != item.path {
+			return nil, skillError("SKILL_NOT_MANAGEABLE", "This Skill cannot be enabled or disabled.")
+		}
+		names[strings.ToLower(strings.TrimSpace(item.Name))] = true
+	}
+	// The list shows one row for all copies of a Skill. Leaving a copy on
+	// would keep the Skill available to the Providers that load it.
+	paths := map[string]string{}
+	for id, other := range records {
+		if other.Manageable && names[strings.ToLower(strings.TrimSpace(other.Name))] {
+			paths[id] = other.path
+		}
+	}
+	if err = s.storage.providers.SetSkillsDisabled(paths, !*enabled); err != nil {
+		return nil, err
+	}
+	s.changed()
+	inventory, _, err := s.assemble(ctx, found)
+	return inventory, err
 }
 
 // SaveDisabledPlugins updates only the plugin preference.

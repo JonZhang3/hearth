@@ -215,7 +215,7 @@ func (s *ChatService) acquireOpenCodeWorktree(ctx context.Context, cfg c.Provide
 		if err != nil {
 			return nil, nil, err
 		}
-		key.skills = strings.Join(denied, "\x00")
+		key.skills = denied.key()
 		auth, err := os.ReadFile(filepath.Join(key.storage, "auth.json"))
 		if err != nil && !os.IsNotExist(err) {
 			return nil, nil, err
@@ -469,7 +469,7 @@ func (pool *openCodeHosts) release(h *openCodeHost) {
 }
 
 // Keep ownership until the child is reaped and the proxy bindings are gone.
-func (s *ChatService) runOpenCodeHost(ctx context.Context, key openCodeHostKey, h *openCodeHost, cfg c.ProviderInstanceConfig, home string, env map[string]string, denied []string, reserved map[string]bool) {
+func (s *ChatService) runOpenCodeHost(ctx context.Context, key openCodeHostKey, h *openCodeHost, cfg c.ProviderInstanceConfig, home string, env map[string]string, denied openCodeSkillRules, reserved map[string]bool) {
 	pool := &s.openCodeHosts
 	defer func() {
 		pool.mu.Lock()

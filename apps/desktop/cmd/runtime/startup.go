@@ -117,6 +117,7 @@ func runRuntime(ctx context.Context, options runtimeOptions) (err error) {
 		return *settings.DisabledPluginIDs
 	}, storage.SaveDisabledPlugins, func() { publishChange("plugins.changed"); publishChange("provider.skills.changed") }, false)
 	skills := r.NewSkillCatalog(storage, home, environment, pluginCatalog, pluginSettings.Policy(), func() { publishChange("provider.skills.changed") })
+	skills.TrackUsage(ctx, filepath.Join(options.root, "caches", "skill-usage.json"))
 	mcp := r.NewMcpSettings(registry, storage, home, environment, func() { publishChange("provider.mcp.changed") })
 	mcp.SetAuthChanged(func(state c.McpAuthorizationResult) {
 		_, _ = events.Publish(c.RuntimeEvent{Type: "provider.mcp.changed", McpChanged: &state})

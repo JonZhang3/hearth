@@ -1,12 +1,15 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
+	"maps"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -21,16 +24,23 @@ import (
 )
 
 type skillSettingsView struct {
-	inventory                           *c.SkillInventory
-	loading, dirty, subscribed          bool
-	query, scope, provider              string
-	err, detailErr                      error
-	selected, markdown                  string
-	detailOpen, detailLoading, changing bool
-	metadataOpen                        bool
-	more                                u.ContextMenuState
-	detailVersion                       uint64
-	detail                              u.DialogState
+	inventory                  *c.SkillInventory
+	loading, dirty, subscribed bool
+	query, scope, provider     string
+	err, detailErr             error
+	selected, markdown         string
+	detailOpen, detailLoading  bool
+	metadataOpen               bool
+	unused                     bool            // Show only Skills without a recent use.
+	pending                    map[string]bool // Switches being saved, by Skill ID.
+	removing                   *c.DiscoveredSkill
+	removeOpen, removeBusy     bool
+	removeChanged              bool // The dialog shows other items than before.
+	removeErr                  error
+	remove                     u.DialogState
+	more                       u.ContextMenuState
+	detailVersion              uint64
+	detail                     u.DialogState
 }
 
 func (d *desktop) loadSettingsSkills(force bool) {
@@ -103,9 +113,17 @@ func (d *desktop) settingsSkillsPage(ctx *n.Context, width float32) {
 	labels := []string{tr.SettingsSkillsFiltersPersonal(), tr.SettingsSkillsFiltersPlugin(), tr.SettingsSkillsFiltersBuiltin(), tr.SettingsSkillsFiltersManaged()}
 	groupLabels := []func(int) string{tr.SettingsSkillsGroupsPersonal, tr.SettingsSkillsGroupsPlugin, tr.SettingsSkillsGroupsBuiltin, tr.SettingsSkillsGroupsManaged}
 	var skills []c.DiscoveredSkill
+	unused := false
 	if s.inventory != nil {
-		skills = s.inventory.Skills
+		skills = slices.Clone(s.inventory.Skills)
+		unused = s.unused && s.inventory.UsageReady
 	}
+	for i := range skills {
+		if enabled, ok := s.pending[skills[i].ID]; ok {
+			skills[i].Enabled = enabled
+		}
+	}
+	now := ctx.Now()
 	providers := map[string]c.SkillProvider{}
 	groups := map[string][]c.DiscoveredSkill{}
 	query := normalizeSearch(s.query)
@@ -118,6 +136,9 @@ func (d *desktop) settingsSkillsPage(ctx *n.Context, width float32) {
 		s.provider = "all"
 	}
 	for _, skill := range skills {
+		if unused && !skillUnused(skill, now) {
+			continue
+		}
 		match := s.provider == "all"
 		names := []string{skill.Name, skill.Description, d.skillSourceLabel(skill)}
 		for _, p := range skill.Providers {
@@ -196,16 +217,27 @@ func (d *desktop) settingsSkillsPage(ctx *n.Context, width float32) {
 			for _, p := range sorted {
 				options = append(options, providerOption(p.InstanceID, p.DisplayName, p.Kind))
 			}
-			t.SelectChoiceWithOptions(ctx, &s.provider, options, u.SelectChoiceOptions{
-				Label: tr.SettingsSkillsFiltersProvider(), Inline: true, AlignEnd: true, PanelWidth: 256,
-				RenderValue: func(c *n.Context, label string) {
-					providerIcon(c, providers[s.provider].Kind)
-					n.Text(c, label).Grow(1).MinWidth(0).FontWeight(400).SingleLine()
-				},
-			}).PaddingX(12)
+			trailing := n.Row(ctx).Gap(8).Wrap().AlignItems(n.Center)
+			trailing.Children(func() {
+				label := tr.SettingsSkillsFiltersUnused()
+				// Until every session is read, a Skill in use could look unused.
+				t.Toggle(ctx, &s.unused, u.ToggleOptions{Label: label, Disabled: s.inventory == nil || !s.inventory.UsageReady, Children: func() {
+					n.Text(ctx, label).FontWeight(400).FontFeatures("tnum").SingleLine()
+				}})
+				t.SelectChoiceWithOptions(ctx, &s.provider, options, u.SelectChoiceOptions{
+					Label: tr.SettingsSkillsFiltersProvider(), Inline: true, AlignEnd: true, PanelWidth: 256,
+					RenderValue: func(c *n.Context, label string) {
+						providerIcon(c, providers[s.provider].Kind)
+						n.Text(c, label).Grow(1).MinWidth(0).FontWeight(400).SingleLine()
+					},
+				}).PaddingX(12)
+			})
 		})
 		if s.err != nil {
 			t.FieldError(ctx, tr.UserError(s.err, "userErrors.settings"))
+		}
+		if unused && len(s.inventory.UsageFailures) > 0 {
+			n.Text(ctx, tr.SettingsSkillsUnusedIncomplete(strings.Join(s.inventory.UsageFailures, ", "))).FillWidth().TextColor(t.Tokens.Color("muted-foreground")).Role(n.RoleStatus)
 		}
 		if s.inventory != nil && len(s.inventory.Failures) > 0 {
 			var names []string
@@ -245,48 +277,163 @@ func (d *desktop) settingsSkillsPage(ctx *n.Context, width float32) {
 				n.Box(ctx).Width(12).Height(1).Shrink(0).Background(t.Tokens.Color("edge-strong")).AccessHidden(true)
 				n.Text(ctx, groupLabels[i](len(list))).FontWeight(400).FontFeatures("tnum").TextColor(titleColor).Role(n.RoleHeading).Level(2)
 			})
-			card := n.Column(ctx).FillWidth().Radius(u.RadiusXL).Clip().Border(1, t.Tokens.Color("edge")).Background(t.Tokens.Color("card"))
-			card.Children(func() {
-				for j, skill := range list {
-					if j > 0 {
-						t.Separator(ctx, false, true)
-					}
-					row := d.theme.ButtonBase(ctx.Key(skill.ID), false).Column().FillWidth().Padding(14, settingRowPadding(width)).Gap(6).AlignItems(n.Start).Label(skill.Name)
-					if row.Hovered() || row.FocusVisible() {
-						row.Background(t.Tokens.Color("state-hover"))
-					}
-					if !skill.Enabled {
-						row.Opacity(.6)
-					}
-					if d.settings.reveal == "skill-"+skill.ID {
-						row.Focus().ScrollIntoView(n.ScrollIntoViewOptions{Block: n.ScrollCenter})
-						d.settings.reveal = ""
-					}
-					row.Children(func() {
-						n.Row(ctx).FillWidth().Gap(8).AlignItems(n.Center).Children(func() {
-							n.Row(ctx).Grow(1).MinWidth(0).Gap(8).AlignItems(n.Center).Children(func() {
-								n.Text(ctx, skill.Name).MinWidth(0).FontWeight(400).FixedLineHeight(t.UIFontSize * 1.5).SingleLine().Role(n.RoleHeading).Level(3)
-								if !skill.Enabled {
-									n.Text(ctx, tr.SettingsSkillsDisabled()).Shrink(0).Padding(1, 8).Radius(u.RadiusXL).Border(1, t.Tokens.Color("edge")).FontSize(t.UIFontSize * .75)
-								}
-							})
-							n.Text(ctx, d.skillSourceLabel(skill)).MaxWidthPercent(45).Shrink(0).TextAlign(n.End).
-								TextColor(t.Tokens.Color("muted-foreground")).SingleLine()
-						})
-						if skill.Description != "" {
-							n.Text(ctx, skill.Description).FillWidth().MaxLines(2).FontSize(t.CaptionFontSize()).FixedLineHeight(20).TextColor(t.Tokens.Color("muted-foreground"))
-						}
-						d.skillProviderBadges(ctx, skill)
-					})
-					if row.Clicked() {
-						row.Focus()
-						d.openSkillDetail(skill)
-					}
+			// Skills installed from one source share a card and a switch.
+			sources := map[string]int{}
+			for _, skill := range list {
+				sources[d.skillSourceGroup(skill)]++
+			}
+			grouped := map[string][]c.DiscoveredSkill{}
+			for _, skill := range list {
+				source := d.skillSourceGroup(skill)
+				if sources[source] < 2 {
+					source = ""
 				}
-			})
+				grouped[source] = append(grouped[source], skill)
+			}
+			for _, source := range slices.SortedFunc(maps.Keys(grouped), func(a, b string) int {
+				// Skills without a group come last.
+				if (a == "") != (b == "") {
+					return strings.Compare(b, a)
+				}
+				return cmp.Or(strings.Compare(normalizeSearch(a), normalizeSearch(b)), strings.Compare(a, b))
+			}) {
+				d.skillCard(ctx.Key(source), grouped[source], source != "", width, now)
+			}
 		})
 	}
 	d.skillDialogs(ctx, skills)
+	d.skillRemoveDialog(ctx)
+}
+
+// skillSourceGroup identifies the source a Skill shares with others of its
+// scope. It is empty if the source is unknown.
+func (d *desktop) skillSourceGroup(skill c.DiscoveredSkill) string {
+	if skill.SourceName == "" && skill.BuiltinProviderKind == "" {
+		return ""
+	}
+	return skill.Scope + "\x00" + d.skillSourceLabel(skill)
+}
+
+const skillUnusedDays = 45
+
+// skillUnused reports whether the Skill could be cleaned up: no recorded use
+// for 45 days, although it was installed all that time.
+func skillUnused(skill c.DiscoveredSkill, now time.Time) bool {
+	since := now.AddDate(0, 0, -skillUnusedDays).UTC().Format(time.RFC3339)
+	return skill.Manageable && max(skill.LastUsedAt, skill.AddedAt) < since
+}
+
+// skillCard lists Skills. A group's switch covers the Skills the card shows,
+// so it never changes one that a filter hides.
+func (d *desktop) skillCard(ctx *n.Context, list []c.DiscoveredSkill, group bool, width float32, now time.Time) {
+	s, t, tr := &d.settings.skills, d.theme, d.tr
+	padding := settingRowPadding(width)
+	var ids []string
+	enabled, busy := false, false
+	for _, skill := range list {
+		if skill.Manageable {
+			ids = append(ids, skill.ID)
+			enabled = enabled || skill.Enabled
+			_, pending := s.pending[skill.ID]
+			busy = busy || pending
+		}
+	}
+	n.Column(ctx).FillWidth().Radius(u.RadiusXL).Clip().Border(1, t.Tokens.Color("edge")).Background(t.Tokens.Color("card")).Children(func() {
+		if group {
+			source := d.skillSourceLabel(list[0])
+			n.Row(ctx.Key("group")).FillWidth().MinHeight(44).PaddingX(padding).Gap(8).AlignItems(n.Center).Background(t.Tokens.Color("sunken")).Children(func() {
+				n.Text(ctx, source).MinWidth(0).Shrink(1).FontWeight(500).SingleLine().Role(n.RoleHeading).Level(3)
+				n.Text(ctx, strconv.Itoa(len(list))).Grow(1).FontFeatures("tnum").TextColor(t.Tokens.Color("muted-foreground"))
+				if len(ids) > 0 && t.Switch(ctx, &enabled, u.SwitchOptions{Label: tr.SettingsSkillsEnableGroup(source), Disabled: busy}).Changed() {
+					d.setSkillsEnabled(ids, enabled)
+				}
+			})
+			t.Separator(ctx, false, true)
+		}
+		for i, skill := range list {
+			if i > 0 {
+				t.Separator(ctx, false, true)
+			}
+			d.skillRow(ctx.Key(skill.ID), skill, group, len(ids) > 0, padding, now)
+		}
+	})
+}
+
+func (d *desktop) skillRow(ctx *n.Context, skill c.DiscoveredSkill, group, switches bool, padding float32, now time.Time) {
+	s, t, tr := &d.settings.skills, d.theme, d.tr
+	row := n.Row(ctx).FillWidth().AlignItems(n.Center)
+	if switches {
+		row.PaddingEnd(padding)
+	}
+	row.Children(func() {
+		open := t.ButtonBase(ctx, false).Column().Grow(1).MinWidth(0).Padding(14, padding).Gap(6).AlignItems(n.Start).Label(skill.Name)
+		if row.Hovered() || open.FocusVisible() {
+			row.Background(t.Tokens.Color("state-hover"))
+		}
+		if !skill.Enabled {
+			open.Opacity(.6)
+		}
+		if d.settings.reveal == "skill-"+skill.ID {
+			open.Focus().ScrollIntoView(n.ScrollIntoViewOptions{Block: n.ScrollCenter})
+			d.settings.reveal = ""
+		}
+		open.Children(func() {
+			n.Row(ctx).FillWidth().Gap(12).AlignItems(n.Center).Children(func() {
+				n.Row(ctx).Grow(1).MinWidth(0).Gap(8).AlignItems(n.Center).Children(func() {
+					level := 3
+					if group {
+						level = 4
+					}
+					n.Text(ctx, skill.Name).MinWidth(0).FontWeight(400).FixedLineHeight(t.UIFontSize * 1.5).SingleLine().Role(n.RoleHeading).Level(level)
+					if !skill.Enabled && !skill.Manageable {
+						n.Text(ctx, tr.SettingsSkillsDisabled()).Shrink(0).Padding(1, 8).Radius(u.RadiusXL).Border(1, t.Tokens.Color("edge")).FontSize(t.UIFontSize * .75)
+					}
+				})
+				if !group {
+					n.Text(ctx, d.skillSourceLabel(skill)).MaxWidthPercent(45).Shrink(0).TextAlign(n.End).
+						TextColor(t.Tokens.Color("muted-foreground")).SingleLine()
+				}
+				if used, err := time.Parse(time.RFC3339, skill.LastUsedAt); err == nil {
+					label := n.Text(ctx, skillUsedAgo(tr.Locale, used, now)).Shrink(0).FontFeatures("tnum").TextColor(t.Tokens.Color("muted-foreground")).SingleLine()
+					t.Tooltip(ctx, label, tr.SettingsSkillsLastUsed()+" "+intl.FormatDate(tr.Locale, used.Local(), intl.DateOptions{Skeleton: "yMd"}))
+				}
+			})
+			if skill.Description != "" {
+				n.Text(ctx, skill.Description).FillWidth().MaxLines(2).FontSize(t.CaptionFontSize()).FixedLineHeight(20).TextColor(t.Tokens.Color("muted-foreground"))
+			}
+			d.skillProviderBadges(ctx, skill)
+		})
+		if open.Clicked() {
+			open.Focus()
+			d.openSkillDetail(skill)
+		}
+		if skill.Manageable {
+			enabled := skill.Enabled
+			_, busy := s.pending[skill.ID]
+			if t.Switch(ctx, &enabled, u.SwitchOptions{Label: tr.SettingsSkillsEnabled(), Disabled: busy}).Description(skill.Name).Changed() {
+				d.setSkillsEnabled([]string{skill.ID}, enabled)
+			}
+		} else if switches {
+			n.Box(ctx).Width(32).Shrink(0)
+		}
+	})
+}
+
+// skillUsedAgo counts calendar days, so it reads the same all day.
+func skillUsedAgo(locale string, used, now time.Time) string {
+	day := func(at time.Time) time.Time {
+		year, month, date := at.Local().Date()
+		return time.Date(year, month, date, 0, 0, 0, 0, time.UTC)
+	}
+	days := max(0, int(day(now).Sub(day(used)).Hours()/24))
+	value, unit := days, intl.RelativeDay
+	switch {
+	case days >= 365:
+		value, unit = days/365, intl.RelativeYear
+	case days >= 2*skillUnusedDays:
+		value, unit = days/30, intl.RelativeMonth
+	}
+	return intl.FormatRelativeTime(locale, -float64(value), unit, intl.RelativeTimeOptions{Auto: unit == intl.RelativeDay && days < 2})
 }
 
 func (d *desktop) skillProviderBadges(ctx *n.Context, skill c.DiscoveredSkill) {
@@ -359,8 +506,9 @@ func (d *desktop) skillDialogs(ctx *n.Context, skills []c.DiscoveredSkill) {
 			n.Row(ctx).Absolute().Top(8).Right(48).Height(32).AlignItems(n.Center).Gap(4).Children(func() {
 				if skill.Manageable {
 					enabled := skill.Enabled
-					if t.Switch(ctx, &enabled, u.SwitchOptions{Label: tr.SettingsSkillsEnabled(), Disabled: s.changing}).Changed() {
-						d.setSkillEnabled(skill.ID, enabled)
+					_, busy := s.pending[skill.ID]
+					if t.Switch(ctx, &enabled, u.SwitchOptions{Label: tr.SettingsSkillsEnabled(), Disabled: busy}).Changed() {
+						d.setSkillsEnabled([]string{skill.ID}, enabled)
 					}
 				}
 				if skill.Revealable || s.markdown != "" {
@@ -370,6 +518,9 @@ func (d *desktop) skillDialogs(ctx *n.Context, skills []c.DiscoveredSkill) {
 						actions = append(actions, u.ContextMenuAction{ID: "open", Label: tr.SettingsSkillsOpen(), Icon: "BookOpen02Icon"}, u.ContextMenuAction{ID: "reveal", Label: tr.SettingsSkillsReveal(), Icon: "FolderOpenIcon"})
 					}
 					actions = append(actions, u.ContextMenuAction{ID: "copy", Label: tr.SettingsSkillsCopyMarkdown(), Icon: "Copy01Icon", Disabled: s.markdown == ""})
+					if skill.Removal != nil {
+						actions = append(actions, u.ContextMenuAction{}, u.ContextMenuAction{ID: "delete", Label: tr.FileExplorerMoveToTrash(), Icon: "Delete02Icon", Destructive: true})
+					}
 					switch t.ContextMenu(ctx, &s.more, trigger, actions) {
 					case "open":
 						d.openSkillPath(skill.ID, false)
@@ -378,6 +529,9 @@ func (d *desktop) skillDialogs(ctx *n.Context, skills []c.DiscoveredSkill) {
 					case "copy":
 						ctx.WriteClipboard(s.markdown)
 						d.toasts.Show(u.ToastSuccess, tr.SettingsSkillsCopySucceeded(), u.ToastOptions{})
+					case "delete":
+						s.detailOpen = false
+						s.removing, s.removeOpen, s.removeErr, s.removeChanged = &skill, true, nil, false
 					}
 				}
 				if skill.PluginOwner != nil && t.Button(ctx, u.ButtonOptions{Label: tr.SettingsPluginsManageOwner(), Variant: u.ButtonGhost}).Clicked() {
@@ -493,17 +647,21 @@ func (d *desktop) skillMetadata(ctx *n.Context, skill c.DiscoveredSkill) {
 			}
 			sourceLabel := tr.SettingsSkillsUpdatesLabelsSource()
 			dates := []struct{ label, value string }{}
-			if source := skill.Source; source != nil {
-				for _, date := range []struct{ label, raw string }{
-					{tr.SettingsSkillsUpdatesLabelsInstalledAt(), source.InstalledAt},
-					{tr.SettingsSkillsUpdatesLabelsUpdatedAt(), source.UpdatedAt},
-				} {
-					if stamp, err := time.Parse(time.RFC3339Nano, date.raw); err == nil {
-						value := intl.FormatDate(tr.Locale, stamp.Local(), intl.DateOptions{Skeleton: "yMd"}) + " " +
-							intl.FormatDate(tr.Locale, stamp.Local(), intl.DateOptions{Skeleton: "jms"})
-						dates = append(dates, struct{ label, value string }{date.label, value})
-					}
+			addDate := func(label, raw string) {
+				if stamp, err := time.Parse(time.RFC3339Nano, raw); err == nil {
+					value := intl.FormatDate(tr.Locale, stamp.Local(), intl.DateOptions{Skeleton: "yMd"}) + " " +
+						intl.FormatDate(tr.Locale, stamp.Local(), intl.DateOptions{Skeleton: "jms"})
+					dates = append(dates, struct{ label, value string }{label, value})
 				}
+			}
+			if source := skill.Source; source != nil {
+				addDate(tr.SettingsSkillsUpdatesLabelsInstalledAt(), source.InstalledAt)
+				addDate(tr.SettingsSkillsUpdatesLabelsUpdatedAt(), source.UpdatedAt)
+			}
+			if skill.LastUsedAt != "" {
+				addDate(tr.SettingsSkillsLastUsed(), skill.LastUsedAt)
+			} else if skill.Manageable && s.inventory != nil && s.inventory.UsageReady {
+				dates = append(dates, struct{ label, value string }{tr.SettingsSkillsLastUsed(), tr.SettingsSkillsNeverUsed()})
 			}
 			measure := func(text string) float32 {
 				width, _ := ctx.MeasureText(0, n.Span{Text: text, Font: t.UIFont, Size: t.UIFontSize, Weight: 400})
@@ -531,23 +689,150 @@ func (d *desktop) skillMetadata(ctx *n.Context, skill c.DiscoveredSkill) {
 	})
 }
 
-func (d *desktop) setSkillEnabled(id string, enabled bool) {
+// setSkillsEnabled shows the new state at once and returns to the saved one if
+// the change fails.
+func (d *desktop) setSkillsEnabled(ids []string, enabled bool) {
 	s := &d.settings.skills
-	if s.changing {
-		return
+	if s.pending == nil {
+		s.pending = map[string]bool{}
 	}
-	s.changing = true
+	for _, id := range ids {
+		s.pending[id] = enabled
+	}
 	go func() {
 		var inventory c.SkillInventory
-		err := d.client.Request(context.Background(), "provider.skills.setEnabled", map[string]any{"skillId": id, "enabled": enabled}, &inventory)
+		err := d.client.Request(context.Background(), "provider.skills.setEnabled", map[string]any{"skillIds": ids, "enabled": enabled}, &inventory)
 		mygo.RunOnMain(func() {
-			s.changing, s.detailErr = false, err
+			for _, id := range ids {
+				delete(s.pending, id)
+			}
 			if err == nil {
 				s.inventory = &inventory
+			} else {
+				d.toasts.Show(u.ToastError, d.tr.UserError(err, "userErrors.settings"), u.ToastOptions{})
 			}
 			d.window.Invalidate()
 		})
 	}()
+}
+
+func (d *desktop) skillRemoveDialog(ctx *n.Context) {
+	s, t, tr := &d.settings.skills, d.theme, d.tr
+	if s.removing == nil || s.removing.Removal == nil {
+		return
+	}
+	skill := *s.removing
+	title := tr.FileExplorerTrashTitle(skill.Name)
+	// Deleting one directory can remove other Skills, or leave a copy behind.
+	parts := []struct {
+		label string
+		items []string
+	}{
+		{tr.SettingsSkillsRemoveDescription(), skill.Removal.Directories},
+		{tr.SettingsSkillsRemoveIncludes(), skill.Removal.Includes},
+		{tr.SettingsSkillsRemoveKeeps(), skill.Removal.Keeps},
+	}
+	var spoken []string
+	for _, part := range parts {
+		if len(part.items) > 0 {
+			spoken = append(spoken, part.label+" "+strings.Join(part.items, ", "))
+		}
+	}
+	t.AlertDialogContent(ctx, &s.remove, &s.removeOpen, u.AlertDialogOptions{Title: title, Description: strings.Join(spoken, " "), AllowDismiss: func(u.DialogDismissReason) bool { return !s.removeBusy }}, func(n.Element) {
+		t.AlertDialogTitle(ctx, title)
+		for _, part := range parts {
+			if len(part.items) == 0 {
+				continue
+			}
+			n.Column(ctx.Key(part.label)).FillWidth().Gap(4).Children(func() {
+				t.AlertDialogDescription(ctx, part.label)
+				for _, item := range part.items {
+					n.Text(ctx.Key(item), item).FillWidth()
+				}
+			})
+		}
+		if s.removeChanged {
+			t.FieldError(ctx, tr.SettingsSkillsRemoveChanged())
+		} else if s.removeErr != nil {
+			t.FieldError(ctx, tr.UserError(s.removeErr, "userErrors.settings"))
+		}
+		t.DialogFooter(ctx).Children(func() {
+			if t.Button(ctx, u.ButtonOptions{Label: tr.CommonCancel(), Variant: u.ButtonOutline, Disabled: s.removeBusy}).Clicked() {
+				s.removeOpen = false
+			}
+			label := tr.FileExplorerMoveToTrash()
+			if t.Button(ctx, u.ButtonOptions{Label: label, Variant: u.ButtonDestructive, Disabled: s.removeBusy, Children: func() {
+				if s.removeBusy {
+					t.Spinner(ctx, label).Size(14, 14).AccessHidden(true)
+				}
+				n.Text(ctx, label).SingleLine()
+			}}).Busy(s.removeBusy).Clicked() {
+				d.removeSkill(skill)
+			}
+		})
+	})
+}
+
+// removeSkill moves the directories the user confirmed to the Trash. The
+// Runtime chooses them and clears what referred to them.
+func (d *desktop) removeSkill(skill c.DiscoveredSkill) {
+	s := &d.settings.skills
+	s.removeBusy, s.removeErr, s.removeChanged = true, nil, false
+	d.runCloseWork(func() {
+		ctx := context.Background()
+		var target struct{ Paths []string }
+		err := d.client.Request(ctx, "provider.skills.prepareRemoval", map[string]any{"skillId": skill.ID, "removal": skill.Removal}, &target)
+		var moved []string
+		for _, path := range target.Paths {
+			if err = mygo.Shell.TrashItem(path); err != nil {
+				break
+			}
+			moved = append(moved, path)
+		}
+		var inventory *c.SkillInventory
+		if len(moved) > 0 {
+			// Clean up after the directories that did move, even if one did not.
+			var result c.SkillInventory
+			cleanup := d.client.Request(ctx, "provider.skills.finishRemoval", map[string]any{"paths": moved}, &result)
+			if cleanup == nil {
+				inventory = &result
+			}
+			err = errors.Join(err, cleanup)
+		}
+		// Ask again about what the Skill is now, or every retry would fail.
+		var failure *c.RuntimeError
+		changed := errors.As(err, &failure) && failure.Code == "SKILL_CHANGED"
+		if changed {
+			var result c.SkillInventory
+			if d.client.Request(ctx, "provider.skills.list", map[string]bool{"forceReload": false}, &result) == nil {
+				inventory = &result
+			}
+		}
+		mygo.RunOnMain(func() {
+			s.removeBusy = false
+			if inventory != nil {
+				s.inventory = inventory
+			}
+			current := -1
+			if changed && inventory != nil {
+				current = slices.IndexFunc(inventory.Skills, func(item c.DiscoveredSkill) bool { return item.ID == skill.ID && item.Removal != nil })
+			}
+			switch {
+			case current >= 0:
+				s.removing, s.removeChanged = &inventory.Skills[current], true
+			case err != nil && len(moved) == 0 && (!changed || inventory == nil):
+				s.removeErr = err
+			case err != nil:
+				s.removeOpen = false
+				d.toasts.Show(u.ToastError, d.tr.UserError(err, "userErrors.settings"), u.ToastOptions{})
+				d.loadSettingsSkills(true)
+			default:
+				s.removeOpen = false
+				d.toasts.Show(u.ToastSuccess, d.tr.FileExplorerMovedToTrash(), u.ToastOptions{})
+			}
+			d.window.Invalidate()
+		})
+	})
 }
 
 func (d *desktop) openSkillPath(id string, reveal bool) {

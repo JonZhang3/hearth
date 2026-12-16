@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"slices"
 	"strings"
@@ -18,6 +19,7 @@ import (
 	"time"
 
 	c "github.com/JonZhang3/hearth/internal/contracts"
+	"github.com/klauspost/compress/zstd"
 )
 
 // Shared installations must not create separate preferences. A disabled
@@ -213,13 +215,349 @@ func disabledSkillFixture(t *testing.T) (*ChatService, *SQLiteStorage, string, m
 	write(".claude/skills/.trash/off-skill/SKILL.md", "---\nname: off-skill\ndescription: off\n---\n")
 	write(".claude/skills/_disabled/parked/SKILL.md", "---\nname: parked\ndescription: parked\n---\n")
 	for _, path := range []string{off, pluginSkill, synced} {
-		if err := storage.providers.SetSkillDisabled(skillID("path\x00"+path), path, true); err != nil {
+		if err := storage.providers.SetSkillsDisabled(map[string]string{skillID("path\x00" + path): path}, true); err != nil {
 			t.Fatal(err)
 		}
 	}
 	env := map[string]string{"HOME": home, "PATH": os.Getenv("PATH")}
 	service := &ChatService{skills: &SkillCatalog{storage: storage, home: home, environment: func() map[string]string { return env }}}
 	return service, storage, off, env
+}
+
+// skillCatalogRequests serves the fixture's catalog to the Claude instance only,
+// so that no test starts an Agent installed on this computer.
+func skillCatalogRequests(t *testing.T, service *ChatService, storage *SQLiteStorage) func(method string, params any) (any, error) {
+	t.Helper()
+	for _, kind := range []string{"claude", "opencode", "codex", "pi"} {
+		if err := storage.UpsertProvider(c.ProviderInstanceConfig{InstanceID: kind, Kind: kind, DisplayName: kind, Enabled: kind == "claude", BinaryPath: filepath.Join(service.skills.home, "missing"), LaunchArgs: []string{}, EnvironmentVariables: json.RawMessage(`{}`)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	service.skills.changed = func() {}
+	return func(method string, params any) (any, error) {
+		raw, _ := json.Marshal(params)
+		return service.skills.Handle(context.Background(), c.Request{Method: "provider.skills." + method, Params: raw})
+	}
+}
+
+func listedSkill(t *testing.T, value any, err error, name string) c.DiscoveredSkill {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+	skills := value.(c.SkillInventory).Skills
+	index := slices.IndexFunc(skills, func(skill c.DiscoveredSkill) bool { return skill.Name == name })
+	if index < 0 {
+		return c.DiscoveredSkill{}
+	}
+	return skills[index]
+}
+
+// A group's switch must change every Skill it covers or none, and no other.
+func TestSkillGroupSwitchChangesExactlyItsSkills(t *testing.T) {
+	t.Parallel()
+	service, storage, off, env := disabledSkillFixture(t)
+	rpc := skillCatalogRequests(t, service, storage)
+	kept := filepath.Join(env["HOME"], ".agents", "skills", "kept-skill", "SKILL.md")
+	ids := []string{skillID("path\x00" + off), skillID("path\x00" + kept)}
+	if _, err := rpc("setEnabled", map[string]any{"skillIds": append(slices.Clone(ids), "gone"), "enabled": false}); err == nil || service.skills.disabled()(kept) {
+		t.Fatalf("a group with a missing Skill was changed in part: %v", err)
+	}
+	for _, enabled := range []bool{true, false} {
+		if _, err := rpc("setEnabled", map[string]any{"skillIds": ids, "enabled": enabled}); err != nil {
+			t.Fatal(err)
+		}
+		disabled := service.skills.disabled()
+		if disabled(off) == enabled || disabled(kept) == enabled {
+			t.Fatalf("the group was not switched to %v", enabled)
+		}
+	}
+	if disabled, _ := storage.providers.disabledSkills(); len(disabled) != 4 {
+		t.Fatalf("a Skill outside the group changed: %q", disabled)
+	}
+}
+
+// Deleting a Skill takes only its own directory, links and install record. The
+// user's other Skills, and a checkout they only linked, stay.
+func TestSkillRemovalKeepsEverythingElse(t *testing.T) {
+	t.Parallel()
+	service, storage, off, env := disabledSkillFixture(t)
+	rpc := skillCatalogRequests(t, service, storage)
+	home, dir := env["HOME"], filepath.Dir(off)
+	checkout := filepath.Join(home, "src", "my-skill")
+	if err := os.MkdirAll(checkout, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(checkout, "SKILL.md"), []byte("---\nname: my-skill\n---\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(checkout, filepath.Join(home, ".claude", "skills", "my-skill")); err != nil {
+		t.Fatal(err)
+	}
+	lock := filepath.Join(home, ".agents", ".skill-lock.json")
+	const others = `{
+  "version": 3,
+  "skills": {
+    "kept-skill": {
+      "source": "a/b",
+      "sourceType": "github",
+      "extra": [
+        1
+      ]
+    }%s
+  },
+  "dismissed": {
+    "x": true
+  }
+}`
+	if err := os.WriteFile(lock, []byte(strings.Replace(others, "%s", `,
+    "off-skill": {"source": "a/b", "sourceType": "github"}`, 1)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	value, err := rpc("list", nil)
+	for _, name := range []string{"my-skill", "off-synced", "other"} {
+		skill := listedSkill(t, value, err, name)
+		if skill.ID == "" || skill.Removal != nil {
+			t.Fatalf("%s is not the user's installed copy but can be deleted: %+v", name, skill)
+		}
+		if _, err := rpc("prepareRemoval", map[string]any{"skillId": skill.ID}); err == nil {
+			t.Fatalf("%s was released for deletion", name)
+		}
+	}
+	skill := listedSkill(t, value, err, "off-skill")
+	if _, err := rpc("prepareRemoval", map[string]any{"skillId": skill.ID, "removal": c.SkillRemoval{Directories: []string{"~/.claude/skills/off-skill"}}}); err == nil {
+		t.Fatal("a directory the user was not asked about was released for deletion")
+	}
+	prepared, err := rpc("prepareRemoval", map[string]any{"skillId": skill.ID, "removal": skill.Removal})
+	if err != nil {
+		t.Fatal(err)
+	}
+	paths := prepared.(map[string][]string)["paths"]
+	if !slices.Equal(paths, []string{dir}) {
+		t.Fatalf("deletes %q", paths)
+	}
+	for _, path := range []string{dir, filepath.Join(home, "src", "absent"), filepath.Join(home, ".agents", "skills")} {
+		if _, err := rpc("finishRemoval", map[string]any{"paths": []string{path}}); err == nil {
+			t.Fatalf("cleaned up after %s, which was not deleted", path)
+		}
+	}
+	link := filepath.Join(home, ".claude", "skills", "off-skill-link")
+	if _, err := os.Readlink(link); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(dir, filepath.Join(home, "trash")); err != nil {
+		t.Fatal(err)
+	}
+	value, err = rpc("finishRemoval", map[string]any{"paths": paths})
+	if listedSkill(t, value, err, "off-skill").ID != "" {
+		t.Fatal("the deleted Skill is still listed")
+	}
+	if _, err := os.Lstat(link); !os.IsNotExist(err) {
+		t.Fatalf("a link to the deleted Skill is left: %v", err)
+	}
+	for _, name := range []string{"kept-skill", "my-skill"} {
+		if _, err := os.Stat(filepath.Join(home, ".claude", "skills", name, "SKILL.md")); err != nil {
+			t.Fatalf("another Skill was touched: %v", err)
+		}
+	}
+	if raw, err := os.ReadFile(lock); err != nil || string(raw) != strings.Replace(others, "%s", "", 1) {
+		t.Fatalf("install record: %v\n%s", err, raw)
+	}
+	if disabled, _ := storage.providers.disabledSkills(); slices.Contains(disabled, off) || len(disabled) != 2 {
+		t.Fatalf("disabled Skills: %q", disabled)
+	}
+}
+
+// Deleting a directory takes the Skills inside it along, and can leave a copy
+// that Agents still load. The user must be told before confirming, and nothing
+// may keep referring to what is gone.
+func TestSkillRemovalReportsNestedAndKeptSkills(t *testing.T) {
+	t.Parallel()
+	service, storage, _, env := disabledSkillFixture(t)
+	rpc := skillCatalogRequests(t, service, storage)
+	home := env["HOME"]
+	claude, codex, shared := filepath.Join(home, ".claude", "skills"), filepath.Join(home, ".codex", "skills"), filepath.Join(home, ".agents", "skills")
+	checkout := filepath.Join(home, "src", "bundle")
+	for dir, name := range map[string]string{
+		filepath.Join(shared, "bundle"): "bundle", filepath.Join(shared, "bundle", "qa"): "qa", checkout: "bundle",
+	} {
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte("---\nname: "+name+"\n---\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.MkdirAll(codex, 0700); err != nil {
+		t.Fatal(err)
+	}
+	// Claude's link leads to the Skill through the one in Codex's directory.
+	chain := [][2]string{
+		{filepath.Join(shared, "bundle"), filepath.Join(codex, "bundle")}, {filepath.Join(codex, "bundle"), filepath.Join(claude, "bundle")},
+		{filepath.Join(shared, "bundle", "qa"), filepath.Join(claude, "qa")}, {checkout, filepath.Join(claude, "bundle-dev")},
+	}
+	for _, link := range chain {
+		if err := os.Symlink(link[0], link[1]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	value, err := rpc("list", nil)
+	skill := listedSkill(t, value, err, "bundle")
+	want := &c.SkillRemoval{Directories: []string{"~/.agents/skills/bundle"}, Includes: []string{"qa"}, Keeps: []string{"~/src/bundle"}}
+	if !reflect.DeepEqual(skill.Removal, want) {
+		t.Fatalf("the user is told %+v, want %+v", skill.Removal, want)
+	}
+	if _, err := rpc("prepareRemoval", map[string]any{"skillId": skill.ID, "removal": c.SkillRemoval{Directories: want.Directories}}); err == nil {
+		t.Fatal("a Skill inside the directory was released for deletion unseen")
+	}
+	prepared, err := rpc("prepareRemoval", map[string]any{"skillId": skill.ID, "removal": skill.Removal})
+	if err != nil {
+		t.Fatal(err)
+	}
+	paths := prepared.(map[string][]string)["paths"]
+	if len(paths) != 1 {
+		t.Fatalf("deletes %q", paths)
+	}
+	if err := os.Rename(paths[0], filepath.Join(home, "trash")); err != nil {
+		t.Fatal(err)
+	}
+	value, err = rpc("finishRemoval", map[string]any{"paths": paths})
+	if listedSkill(t, value, err, "bundle").ID == "" {
+		t.Fatal("the copy that stays is not listed")
+	}
+	for _, link := range chain[:3] {
+		if _, err := os.Lstat(link[1]); !os.IsNotExist(err) {
+			t.Fatalf("a link to the deleted Skill is left: %s %v", link[1], err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(claude, "bundle-dev", "SKILL.md")); err != nil {
+		t.Fatalf("the copy that stays was touched: %v", err)
+	}
+}
+
+// A Skill offered for cleanup as unused must not have a use that Hearth missed
+// or forgot: Agents append to sessions, and delete old ones.
+func TestSkillUsageSurvivesAppendedAndDeletedSessions(t *testing.T) {
+	t.Parallel()
+	service, storage, off, env := disabledSkillFixture(t)
+	rpc := skillCatalogRequests(t, service, storage)
+	home := env["HOME"]
+	cache := filepath.Join(home, "caches", "skill-usage.json")
+	session := filepath.Join(home, ".claude", "projects", "p", "s.jsonl")
+	rollout := filepath.Join(home, ".codex", "sessions", "2026", "01", "02", "r.jsonl")
+	for _, path := range []string{session, rollout} {
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	appendLine := func(path, text string) {
+		t.Helper()
+		f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = f.Close() }()
+		if _, err = f.WriteString(text); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// restart reads the sessions as a newly started Runtime does.
+	restart := func() func(name string) string {
+		t.Helper()
+		service.skills.TrackUsage(t.Context(), cache)
+		value, err := rpc("list", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for deadline := time.Now().Add(10 * time.Second); !value.(c.SkillInventory).UsageReady; time.Sleep(5 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatal("the sessions were never read")
+			}
+			if value, err = rpc("list", nil); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return func(name string) string { return listedSkill(t, value, nil, name).LastUsedAt }
+	}
+	claude := func(day, name string) string {
+		return `{"type":"assistant","timestamp":"2026-01-` + day + `T00:00:00.000Z","message":{"role":"assistant","content":[{"type":"tool_use","name":"Skill","input":{"skill":"` + name + `"}}]}}`
+	}
+	// Text that shows a call, such as a printed session, is not a use.
+	quoted, _ := json.Marshal(claude("09", "off-synced"))
+	appendLine(session, `{"type":"user","timestamp":"2026-01-09T00:00:00Z","message":{"role":"user","content":[{"type":"tool_result","content":`+string(quoted)+`}]}}`+"\n"+claude("02", "kept-skill")+"\n")
+	used := restart()
+	if used("kept-skill") != "2026-01-02T00:00:00Z" || used("off-synced") != "" {
+		t.Fatalf("first read: kept %q, synced %q", used("kept-skill"), used("off-synced"))
+	}
+	// Claude is still writing the last line when it is first read.
+	line := claude("05", "kept-skill") + "\n"
+	appendLine(session, strings.Repeat("x", maxSkillUseLine+10)+"\n"+line[:40])
+	if used = restart(); used("kept-skill") != "2026-01-02T00:00:00Z" {
+		t.Fatalf("unfinished line: %q", used("kept-skill"))
+	}
+	appendLine(session, line[40:])
+	appendLine(rollout, `{"type":"response_item","timestamp":"2026-01-07T00:00:00Z","payload":{"type":"function_call","name":"exec_command","arguments":"{\"cmd\":\"cat `+off+`\"}"}}`+"\n")
+	if used = restart(); used("kept-skill") != "2026-01-05T00:00:00Z" || used("off-skill") != "2026-01-07T00:00:00Z" {
+		t.Fatalf("appended uses: kept %q, off %q", used("kept-skill"), used("off-skill"))
+	}
+	// Claude records the name of the link a Skill is installed under.
+	appendLine(session, claude("08", "off-skill-link")+"\n")
+	// Codex compresses old sessions. Paths can be quoted or escaped for spaces.
+	spaced := filepath.Join(home, ".claude", "skills", "my spaced")
+	if err := os.MkdirAll(spaced, 0700); err != nil {
+		t.Fatal(err)
+	}
+	spacedFile := filepath.Join(spaced, "SKILL.md")
+	if err := os.WriteFile(spacedFile, []byte("---\nname: spaced\n---\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	// Unpacking a Skill keeps its old date, but it was installed just now.
+	old := time.Now().AddDate(-1, 0, 0)
+	if err := os.Chtimes(spacedFile, old, old); err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS != "windows" {
+		value, err := rpc("list", nil)
+		added, _ := time.Parse(time.RFC3339, listedSkill(t, value, err, "spaced").AddedAt)
+		if time.Since(added) > time.Hour {
+			t.Fatalf("a Skill installed now was added %s", added)
+		}
+	}
+	for _, item := range [][2]string{{"10", `cat '` + spacedFile + `'`}, {"11", "cat " + strings.ReplaceAll(spacedFile, " ", `\ `)}} {
+		day, command := item[0], item[1]
+		arguments, _ := json.Marshal(map[string]string{"cmd": command})
+		line, _ := json.Marshal(map[string]any{"type": "response_item", "timestamp": "2026-01-" + day + "T00:00:00Z", "payload": map[string]string{"type": "function_call", "name": "exec_command", "arguments": string(arguments)}})
+		encoder, _ := zstd.NewWriter(nil)
+		path := filepath.Join(filepath.Dir(rollout), day+".jsonl.zst")
+		if err := os.WriteFile(path, encoder.EncodeAll(append(line, '\n'), nil), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if used = restart(); used("spaced") != "2026-01-"+day+"T00:00:00Z" {
+			t.Fatalf("compressed session with %s: %q", command, used("spaced"))
+		}
+	}
+	if used("off-skill") != "2026-01-08T00:00:00Z" {
+		t.Fatalf("use by its link's name: %q", used("off-skill"))
+	}
+	// A source that can never be read must not hide the rest, but be named.
+	broken := filepath.Join(filepath.Dir(rollout), "broken.jsonl.zst")
+	if err := os.WriteFile(broken, []byte("not compressed"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	used = restart()
+	value, err := rpc("list", nil)
+	if err != nil || used("spaced") == "" || len(value.(c.SkillInventory).UsageFailures) != 1 {
+		t.Fatalf("an unreadable session: %v %+v", err, value.(c.SkillInventory).UsageFailures)
+	}
+	if err := os.Remove(broken); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(session); err != nil {
+		t.Fatal(err)
+	}
+	if used = restart(); used("kept-skill") != "2026-01-05T00:00:00Z" {
+		t.Fatalf("a use was forgotten with its session: %q", used("kept-skill"))
+	}
 }
 
 // A disabled Skill must not reach the model, and turning it off must not
@@ -261,10 +599,17 @@ func TestDisabledSkillsApplyToProviderLaunch(t *testing.T) {
 	}
 	// A settings file is found from the home directory, and what it holds
 	// must not show up in the process list.
-	if err := os.WriteFile(filepath.Join(home, "private.json"), []byte(`{"env":{"ANTHROPIC_API_KEY":"secret"}}`), 0600); err != nil {
+	// Claude resolves some of its paths against the file's directory.
+	conf := filepath.Join(home, "my [conf]")
+	if err := os.Mkdir(conf, 0700); err != nil {
 		t.Fatal(err)
 	}
-	launch := mcpLaunch{arguments: []string{"--settings=~/private.json"}, cleanup: func() {}}
+	private := `{"env":{"ANTHROPIC_API_KEY":"secret"},"permissions":{"deny":["Read(/secret/**)","Edit(//etc/x)","Read(./a)","Bash(/bin/x)"]},` +
+		`"sandbox":{"filesystem":{"denyRead":["keys","/abs","~/h"]},"credentials":{"files":[{"path":"./token","mode":"deny"}]}}}`
+	if err := os.WriteFile(filepath.Join(conf, "private.json"), []byte(private), 0600); err != nil {
+		t.Fatal(err)
+	}
+	launch := mcpLaunch{arguments: []string{"--settings=~/my [conf]/private.json"}, cleanup: func() {}}
 	if err := service.skills.applyDisabled(t.Context(), c.ProviderInstanceConfig{Kind: "claude"}, t.TempDir(), env, &launch); err != nil {
 		t.Fatal(err)
 	}
@@ -278,6 +623,22 @@ func TestDisabledSkillsApplyToProviderLaunch(t *testing.T) {
 	}
 	if settings := readClaude(raw); settings.Env["ANTHROPIC_API_KEY"] != "secret" || settings.SkillOverrides["off-skill-link"] != "off" {
 		t.Fatalf("Claude settings file: %s", raw)
+	}
+	if runtime.GOOS != "windows" {
+		var paths struct {
+			Permissions struct{ Deny []string }
+			Sandbox     struct {
+				Filesystem  struct{ DenyRead []string }
+				Credentials struct{ Files []struct{ Path string } }
+			}
+		}
+		if err := json.Unmarshal(raw, &paths); err != nil {
+			t.Fatal(err)
+		}
+		rules := []string{"Read(/" + home + "/my ?conf?/secret/**)", "Edit(//etc/x)", "Read(./a)", "Bash(/bin/x)"}
+		if !slices.Equal(paths.Permissions.Deny[:4], rules) || !slices.Equal(paths.Sandbox.Filesystem.DenyRead, []string{conf + "/keys", "/abs", "~/h"}) || paths.Sandbox.Credentials.Files[0].Path != conf+"/token" {
+			t.Fatalf("the copy restricts other files than the original: %s", raw)
+		}
 	}
 	if info, err := os.Stat(file); err != nil || runtime.GOOS != "windows" && info.Mode().Perm() != 0600 {
 		t.Fatalf("other users can read the settings: %v %v", info, err)
@@ -293,13 +654,13 @@ func TestDisabledSkillsApplyToProviderLaunch(t *testing.T) {
 	user := "{\n  // mine\n  \"permission\": {\"skill\": \"deny\", \"bash\": {\"git push *\": \"allow\", \"git *\": \"deny\"},},\n}"
 	openCode["OPENCODE_CONFIG_CONTENT"] = user
 	apply("opencode", openCode)
-	denied := `"skill**": {"off-skill":"deny","off-synced":"deny","parked":"deny"}`
-	if got, want := openCode["OPENCODE_CONFIG_CONTENT"], strings.Replace(user, `"deny"},}`, `"deny"},`+"\n  "+denied+`,}`, 1); got != want {
+	denied := `"skill**":{"off-skill":"deny","off-synced":"deny","parked":"deny"}`
+	if got, want := openCode["OPENCODE_CONFIG_CONTENT"], `{"permission":{"skill":"deny","bash":{"git push *": "allow", "git *": "deny"},`+denied+`}}`; strings.ReplaceAll(got, ": ", ":") != strings.ReplaceAll(want, ": ", ":") {
 		t.Fatalf("OpenCode configuration:\n%s\nwant:\n%s", got, want)
 	}
 	openCode["OPENCODE_CONFIG_CONTENT"] = `{"permission":"ask"}`
 	apply("opencode", openCode)
-	if got := openCode["OPENCODE_CONFIG_CONTENT"]; !strings.Contains(got, `{"*":"ask",`) || !strings.Contains(got, denied) {
+	if got := openCode["OPENCODE_CONFIG_CONTENT"]; got != `{"permission":{"*":"ask",`+denied+`}}` {
 		t.Fatalf("OpenCode configuration: %s", got)
 	}
 	openCode["OPENCODE_PERMISSION"] = `{"*":"allow"}`
@@ -308,18 +669,64 @@ func TestDisabledSkillsApplyToProviderLaunch(t *testing.T) {
 		t.Fatalf("a later rule allows the Skill again: %s", got)
 	}
 
-	// OpenCode knows Skills by name. A project's own Skill of that name stays.
+	// An agent's own rules come after the general ones and would allow the
+	// Skill again, wherever the agent is configured.
 	project := t.TempDir()
-	own := filepath.Join(project, ".opencode", "skills", "off-skill")
-	if err := os.MkdirAll(own, 0700); err != nil {
+	write := func(path, text string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(text), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(filepath.Join(project, ".git", "HEAD"), "")
+	write(filepath.Join(project, ".opencode", "agent", "team", "writer.md"), "---\npermission: allow\n---\n")
+	write(filepath.Join(project, "opencode.jsonc"), `{"mode":{"old":{"permission":{"skill":"allow"}}},} // mine`)
+	agents := maps.Clone(env)
+	agents["OPENCODE_CONFIG_CONTENT"] = `{"agent":{"build":{"permission":"allow"}}}`
+	launch = mcpLaunch{cleanup: func() {}}
+	if err := service.skills.applyDisabled(t.Context(), c.ProviderInstanceConfig{Kind: "opencode"}, project, agents, &launch); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(own, "SKILL.md"), []byte("---\nname: off-skill\n---\n"), 0600); err != nil {
-		t.Fatal(err)
+	if got, want := agents["OPENCODE_CONFIG_CONTENT"], `{"agent":{"build":{"permission":{"*":"allow",`+denied+`}},"team/writer":{"permission":{`+denied+`}}},"permission":{`+denied+`},"mode":{"old":{"permission":{`+denied+`}}}}`; got != want {
+		t.Fatalf("OpenCode agents:\n%s\nwant:\n%s", got, want)
 	}
-	names, err := service.skills.openCodeDenied(t.Context(), c.ProviderInstanceConfig{Kind: "opencode"}, project, env)
-	if err != nil || !slices.Equal(names, []string{"off-synced", "parked"}) {
-		t.Fatalf("denied in the project: %q %v", names, err)
+
+	// OpenCode knows Skills by name. An enabled one of that name stays, in any
+	// directory OpenCode loads, and so does one also linked from the trash.
+	deniedIn := func(cwd string) []string {
+		t.Helper()
+		rules, err := service.skills.openCodeDenied(t.Context(), c.ProviderInstanceConfig{Kind: "opencode"}, cwd, env)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rules.denied
+	}
+	const skill = "---\nname: off-skill\n---\n"
+	for _, own := range []string{
+		filepath.Join(project, ".opencode", "skills"), filepath.Join(project, ".claude", "skills"),
+		filepath.Join(home, ".config", "opencode", "skill"), filepath.Join(home, ".opencode", "skills"),
+	} {
+		write(filepath.Join(own, "mine", "SKILL.md"), skill)
+		if names := deniedIn(filepath.Join(project, "sub")); !slices.Equal(names, []string{"off-synced", "parked"}) {
+			t.Fatalf("denied with an enabled copy in %s: %q", own, names)
+		}
+		if err := os.RemoveAll(own); err != nil {
+			t.Fatal(err)
+		}
+	}
+	checkout := filepath.Join(home, "src", "linked")
+	write(filepath.Join(checkout, "SKILL.md"), "---\nname: linked\n---\n")
+	write(filepath.Join(home, ".claude", "skills", ".trash", "2", "note"), "")
+	for _, link := range []string{".trash/2/linked", "linked"} {
+		if err := os.Symlink(checkout, filepath.Join(home, ".claude", "skills", filepath.FromSlash(link))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if names := deniedIn(project); !slices.Equal(names, []string{"off-skill", "off-synced", "parked"}) {
+		t.Fatalf("a Skill linked again after its removal is denied: %q", names)
 	}
 
 	// A kept process still offers the Skill, so a change must replace it. The
@@ -331,7 +738,7 @@ func TestDisabledSkillsApplyToProviderLaunch(t *testing.T) {
 		t.Fatal("an unchanged thread would reload")
 	}
 	before, shared := service.piLaunchFingerprint(cfg, home, env, home), service.codexLaunchFingerprint(cfg, home, env, home)
-	if err := storage.providers.SetSkillDisabled(skillID("path\x00"+off), off, false); err != nil {
+	if err := storage.providers.SetSkillsDisabled(map[string]string{skillID("path\x00" + off): off}, false); err != nil {
 		t.Fatal(err)
 	}
 	if service.piLaunchFingerprint(cfg, home, env, home) == before || !host.changedLocked(thread) {
@@ -428,6 +835,9 @@ func TestInstalledProvidersHideDisabledSkills(t *testing.T) {
 			case "opencode":
 				args = []string{"run", "--model", "fixture/m", "hi"}
 				env["OPENCODE_DISABLE_AUTOUPDATE"], env["OPENCODE_PERMISSION"] = "1", `{"*":"allow"}`
+				if err := os.WriteFile(filepath.Join(cwd, "opencode.json"), []byte(`{"agent":{"build":{"permission":{"skill":"allow"}}}}`), 0600); err != nil {
+					t.Fatal(err)
+				}
 				env["OPENCODE_CONFIG_CONTENT"] = "// mine\n" + mcpJSON(map[string]any{"provider": map[string]any{"fixture": map[string]any{"npm": "@ai-sdk/openai-compatible", "options": map[string]string{"baseURL": model.URL + "/v1", "apiKey": "fixture"}, "models": map[string]any{"m": map[string]string{"name": "m"}}}}})
 			case "pi":
 				args = []string{"--print", "--no-session", "--model", "fixture/m", "hi"}
@@ -529,7 +939,7 @@ func TestDisabledSkillChangeKeepsRunningOpenCode(t *testing.T) {
 	if _, err := running(ctx, "POST", "/session", map[string]string{}, &session); err != nil {
 		t.Fatal(err)
 	}
-	if err := storage.providers.SetSkillDisabled(skillID("path\x00"+off), off, false); err != nil {
+	if err := storage.providers.SetSkillsDisabled(map[string]string{skillID("path\x00" + off): off}, false); err != nil {
 		t.Fatal(err)
 	}
 	next, releaseNext, nextDone := acquire()
@@ -546,7 +956,7 @@ func TestDisabledSkillChangeKeepsRunningOpenCode(t *testing.T) {
 	releaseRunning()
 	releaseNext()
 	// The server that still denies the Skill serves Chats again after the change back.
-	if err := storage.providers.SetSkillDisabled(skillID("path\x00"+off), off, true); err != nil {
+	if err := storage.providers.SetSkillsDisabled(map[string]string{skillID("path\x00" + off): off}, true); err != nil {
 		t.Fatal(err)
 	}
 	_, releaseLast, lastDone := acquire()

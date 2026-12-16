@@ -38,12 +38,29 @@ var skillInstallName = regexp.MustCompile(`[^a-z0-9._]+`)
 
 var skillRepository = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
 
-func readSkillSources(home string, env map[string]string) map[string]skillLockEntry {
-	path := filepath.Join(home, ".agents", ".skill-lock.json")
+// skillLockFile is where the skills CLI records what it installed.
+func skillLockFile(home string, env map[string]string) string {
 	if state := env["XDG_STATE_HOME"]; filepath.IsAbs(state) {
-		path = filepath.Join(state, "skills", ".skill-lock.json")
+		return filepath.Join(state, "skills", ".skill-lock.json")
 	}
-	f, err := os.Open(path)
+	return filepath.Join(home, ".agents", ".skill-lock.json")
+}
+
+// skillLockDirectory is the directory name the skills CLI installs an entry
+// under. It is empty for a key that cannot name one.
+func skillLockDirectory(key string) string {
+	if key == "." || key == ".." || strings.ContainsAny(key, "/\\") {
+		return ""
+	}
+	key = strings.Trim(skillInstallName.ReplaceAllString(strings.ToLower(key), "-"), ".-")
+	if len(key) > 255 {
+		key = key[:255]
+	}
+	return key
+}
+
+func readSkillSources(home string, env map[string]string) map[string]skillLockEntry {
+	f, err := os.Open(skillLockFile(home, env))
 	if err != nil {
 		return nil
 	}
@@ -71,14 +88,7 @@ func skillProvenance(home string, env map[string]string, lock map[string]skillLo
 	var entry skillLockEntry
 	count := 0
 	for key, candidate := range lock {
-		if key == "." || key == ".." || strings.ContainsAny(key, "/\\") || candidate.Source == "" || candidate.SourceType == "" {
-			continue
-		}
-		key = strings.Trim(skillInstallName.ReplaceAllString(strings.ToLower(key), "-"), ".-")
-		if len(key) > 255 {
-			key = key[:255]
-		}
-		if key == name {
+		if candidate.Source != "" && candidate.SourceType != "" && skillLockDirectory(key) == name {
 			entry = candidate
 			count++
 		}
@@ -86,13 +96,8 @@ func skillProvenance(home string, env map[string]string, lock map[string]skillLo
 	if count != 1 {
 		return nil, item.SourceName
 	}
-	config := env["XDG_CONFIG_HOME"]
-	if !filepath.IsAbs(config) {
-		config = filepath.Join(home, ".config")
-	}
-	roots := []string{filepath.Join(home, ".agents", "skills"), filepath.Join(home, ".codex", "skills"), filepath.Join(home, ".claude", "skills"), filepath.Join(home, ".pi", "agent", "skills"), filepath.Join(config, "opencode", "skills"), filepath.Join(home, ".config", "opencode", "skills")}
 	found := false
-	for _, root := range roots {
+	for _, root := range sharedSkillRoots(home, env) {
 		if skillPath(filepath.Join(root, name, "SKILL.md")) == item.path {
 			found = true
 			break
@@ -113,4 +118,14 @@ func skillProvenance(home string, env map[string]string, lock map[string]skillLo
 		source.UpdatedAt = timestamp.UTC().Format(time.RFC3339)
 	}
 	return source, source.Repository
+}
+
+// sharedSkillRoots are the directories the skills CLI installs into for the
+// Agents Hearth runs.
+func sharedSkillRoots(home string, env map[string]string) []string {
+	config := env["XDG_CONFIG_HOME"]
+	if !filepath.IsAbs(config) {
+		config = filepath.Join(home, ".config")
+	}
+	return []string{filepath.Join(home, ".agents", "skills"), filepath.Join(home, ".codex", "skills"), filepath.Join(home, ".claude", "skills"), filepath.Join(home, ".pi", "agent", "skills"), filepath.Join(config, "opencode", "skills"), filepath.Join(home, ".config", "opencode", "skills")}
 }

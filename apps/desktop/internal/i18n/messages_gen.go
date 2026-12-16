@@ -5716,6 +5716,9 @@ func (t Translator) SettingsSkillsDiscovered(count int) string {
 func (t Translator) SettingsSkillsEmpty() string {
 	return catalog.Format(t.Locale, "settings.skills.empty", map[string]any{})
 }
+func (t Translator) SettingsSkillsEnableGroup(source string) string {
+	return catalog.Format(t.Locale, "settings.skills.enableGroup", map[string]any{"source": source})
+}
 func (t Translator) SettingsSkillsEnabled() string {
 	return catalog.Format(t.Locale, "settings.skills.enabled", map[string]any{})
 }
@@ -5746,6 +5749,9 @@ func (t Translator) SettingsSkillsFiltersPlugin() string {
 func (t Translator) SettingsSkillsFiltersProvider() string {
 	return catalog.Format(t.Locale, "settings.skills.filters.provider", map[string]any{})
 }
+func (t Translator) SettingsSkillsFiltersUnused() string {
+	return catalog.Format(t.Locale, "settings.skills.filters.unused", map[string]any{})
+}
 func (t Translator) SettingsSkillsGroupsBuiltin(count int) string {
 	return catalog.Format(t.Locale, "settings.skills.groups.builtin", map[string]any{"count": count})
 }
@@ -5757,6 +5763,9 @@ func (t Translator) SettingsSkillsGroupsPersonal(count int) string {
 }
 func (t Translator) SettingsSkillsGroupsPlugin(count int) string {
 	return catalog.Format(t.Locale, "settings.skills.groups.plugin", map[string]any{"count": count})
+}
+func (t Translator) SettingsSkillsLastUsed() string {
+	return catalog.Format(t.Locale, "settings.skills.lastUsed", map[string]any{})
 }
 func (t Translator) SettingsSkillsLoading() string {
 	return catalog.Format(t.Locale, "settings.skills.loading", map[string]any{})
@@ -5772,6 +5781,9 @@ func (t Translator) SettingsSkillsName() string {
 }
 func (t Translator) SettingsSkillsNamePlaceholder() string {
 	return catalog.Format(t.Locale, "settings.skills.namePlaceholder", map[string]any{})
+}
+func (t Translator) SettingsSkillsNeverUsed() string {
+	return catalog.Format(t.Locale, "settings.skills.neverUsed", map[string]any{})
 }
 func (t Translator) SettingsSkillsNoDescription() string {
 	return catalog.Format(t.Locale, "settings.skills.noDescription", map[string]any{})
@@ -5797,6 +5809,18 @@ func (t Translator) SettingsSkillsProviderDisabled(provider string) string {
 func (t Translator) SettingsSkillsRefresh() string {
 	return catalog.Format(t.Locale, "settings.skills.refresh", map[string]any{})
 }
+func (t Translator) SettingsSkillsRemoveChanged() string {
+	return catalog.Format(t.Locale, "settings.skills.removeChanged", map[string]any{})
+}
+func (t Translator) SettingsSkillsRemoveDescription() string {
+	return catalog.Format(t.Locale, "settings.skills.removeDescription", map[string]any{})
+}
+func (t Translator) SettingsSkillsRemoveIncludes() string {
+	return catalog.Format(t.Locale, "settings.skills.removeIncludes", map[string]any{})
+}
+func (t Translator) SettingsSkillsRemoveKeeps() string {
+	return catalog.Format(t.Locale, "settings.skills.removeKeeps", map[string]any{})
+}
 func (t Translator) SettingsSkillsReveal() string {
 	return catalog.Format(t.Locale, "settings.skills.reveal", map[string]any{})
 }
@@ -5808,6 +5832,9 @@ func (t Translator) SettingsSkillsRevealNamed(name string) string {
 }
 func (t Translator) SettingsSkillsTitle() string {
 	return catalog.Format(t.Locale, "settings.skills.title", map[string]any{})
+}
+func (t Translator) SettingsSkillsUnusedIncomplete(providers string) string {
+	return catalog.Format(t.Locale, "settings.skills.unusedIncomplete", map[string]any{"providers": providers})
 }
 func (t Translator) SettingsSkillsUpdatesCheck() string {
 	return catalog.Format(t.Locale, "settings.skills.updates.check", map[string]any{})

@@ -147,7 +147,7 @@ func (rpc *runtimeRequests) handle(ctx context.Context, request c.Request) (any,
 			return nil, &c.RuntimeError{Code: "INVALID_REQUEST", Message: "Web servers are detected on the local host."}
 		}
 		return rpc.webServers.Servers(ctx, input)
-	case "provider.skills.list", "provider.skills.read", "provider.skills.resolveNativeTarget", "provider.skills.setEnabled":
+	case "provider.skills.list", "provider.skills.read", "provider.skills.resolveNativeTarget", "provider.skills.setEnabled", "provider.skills.prepareRemoval", "provider.skills.finishRemoval":
 		return rpc.skills.Handle(ctx, request)
 	case "plugins.list":
 		return rpc.pluginCatalog.List(ctx, rpc.pluginSettings.Policy()), nil

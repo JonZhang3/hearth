@@ -488,15 +488,22 @@ func readMcpClaudeJSON(value, home, cwd string, missingOK bool) (map[string]any,
 
 // editClaudeSettings changes the settings the arguments pass to Claude, which
 // reads only the last --settings. Settings that came from a file stay in a
-// private one, because they can hold secrets and arguments are public.
+// private one, because they can hold secrets and arguments are public. Paths
+// that Claude reads relative to that file keep their meaning.
 func (launch *mcpLaunch) editClaudeSettings(cwd string, env map[string]string, edit func(map[string]any)) error {
-	args, settings, private, err := readMcpClaudeSettings(launch.arguments, mcpFirst(env["HOME"], env["USERPROFILE"]), cwd)
+	args, settings, file, err := readMcpClaudeSettings(launch.arguments, mcpFirst(env["HOME"], env["USERPROFILE"]), cwd)
 	if err != nil {
 		return err
 	}
+	if file != "" {
+		if file, err = filepath.EvalSymlinks(file); err != nil {
+			return mcpError("MCP_CONFIG_INVALID")
+		}
+		anchorClaudeSettings(settings, filepath.Dir(file))
+	}
 	edit(settings)
 	value := mcpJSON(settings)
-	if private {
+	if file != "" {
 		dir, err := os.MkdirTemp("", "hearth-claude-settings-*")
 		if err != nil {
 			return err
@@ -517,19 +524,73 @@ func (launch *mcpLaunch) editClaudeSettings(cwd string, env map[string]string, e
 	return nil
 }
 
-// readMcpClaudeSettings takes the settings out of args. It also reports
-// whether they came from a file.
-func readMcpClaudeSettings(args []string, home, cwd string) ([]string, map[string]any, bool, error) {
+// claudePathRule is a permission rule whose path starts at the directory of
+// the settings file. Claude checks paths only in Read and Edit rules.
+var claudePathRule = regexp.MustCompile(`^(Read|Edit)\(/(|[^/].*)\)$`)
+
+// anchorClaudeSettings makes the paths that Claude resolves against the
+// settings file's directory absolute, so that a copy elsewhere allows and
+// denies the same files.
+func anchorClaudeSettings(settings map[string]any, dir string) {
+	// A rule writes an absolute path with two slashes, and a drive as /c/.
+	// It is a pattern: a character that means something else there becomes "?".
+	base := filepath.ToSlash(dir)
+	if drive, rest, ok := strings.Cut(base, ":"); ok && len(drive) == 1 {
+		base = "/" + strings.ToLower(drive) + rest
+	}
+	base = "/" + strings.TrimRight(strings.NewReplacer("[", "?", "]", "?", "*", "?", `\`, "?").Replace(base), "/")
+	each := func(owner any, name string, change func(string) string) {
+		group, _ := owner.(map[string]any)
+		list, _ := group[name].([]any)
+		for i, item := range list {
+			if text, ok := item.(string); ok {
+				list[i] = change(text)
+			}
+		}
+	}
+	for _, name := range []string{"allow", "ask", "deny"} {
+		each(settings["permissions"], name, func(rule string) string {
+			if match := claudePathRule.FindStringSubmatch(rule); match != nil {
+				return match[1] + "(" + base + "/" + match[2] + ")"
+			}
+			return rule
+		})
+	}
+	// Sandbox paths are relative unless they start with a slash or the home.
+	absolute := func(path string) string {
+		if path == "" || path[0] == '/' || path[0] == '~' || filepath.IsAbs(path) {
+			return path
+		}
+		return filepath.Join(dir, path)
+	}
+	sandbox, _ := settings["sandbox"].(map[string]any)
+	for _, name := range []string{"allowRead", "denyRead", "allowWrite", "denyWrite"} {
+		each(sandbox["filesystem"], name, absolute)
+	}
+	credentials, _ := sandbox["credentials"].(map[string]any)
+	files, _ := credentials["files"].([]any)
+	for _, item := range files {
+		if file, ok := item.(map[string]any); ok {
+			if path, ok := file["path"].(string); ok {
+				file["path"] = absolute(path)
+			}
+		}
+	}
+}
+
+// readMcpClaudeSettings takes the settings out of args. It also returns the
+// file they came from, if any.
+func readMcpClaudeSettings(args []string, home, cwd string) ([]string, map[string]any, string, error) {
 	result := []string{}
 	settings := map[string]any{}
-	file := false
+	file := ""
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		value, inline := strings.CutPrefix(arg, "--settings=")
 		if arg == "--settings" {
 			i++
 			if i == len(args) {
-				return nil, nil, false, mcpError("MCP_CONFIG_INVALID")
+				return nil, nil, "", mcpError("MCP_CONFIG_INVALID")
 			}
 			value = args[i]
 		} else if !inline {
@@ -539,9 +600,12 @@ func readMcpClaudeSettings(args []string, home, cwd string) ([]string, map[strin
 		var err error
 		settings, err = readMcpClaudeJSON(value, home, cwd, false)
 		if err != nil {
-			return nil, nil, false, err
+			return nil, nil, "", err
 		}
-		file = !strings.HasPrefix(strings.TrimSpace(value), "{")
+		file = ""
+		if !strings.HasPrefix(strings.TrimSpace(value), "{") {
+			file = ExpandProviderHome(value, home, cwd)
+		}
 	}
 	return result, settings, file, nil
 }

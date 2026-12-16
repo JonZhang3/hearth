@@ -39,6 +39,19 @@ type DiscoveredSkill struct {
 	Manageable          bool              `json:"manageable"`
 	Revealable          bool              `json:"revealable"`
 	Providers           []SkillProvider   `json:"providers"`
+	// AddedAt is when the Skill was installed, or last written if no
+	// installer recorded it.
+	AddedAt    string `json:"addedAt,omitempty"`
+	LastUsedAt string `json:"lastUsedAt,omitempty"`
+	// Removal is nil for a Skill that Hearth cannot delete.
+	Removal *SkillRemoval `json:"removal,omitempty"`
+}
+
+// SkillRemoval is what deleting a Skill does.
+type SkillRemoval struct {
+	Directories []string `json:"directories"`        // Moved to the Trash.
+	Includes    []string `json:"includes,omitempty"` // Other Skills inside them.
+	Keeps       []string `json:"keeps,omitempty"`    // Copies that stay installed.
 }
 
 type SkillDiscoveryFailure struct {
@@ -50,4 +63,9 @@ type SkillDiscoveryFailure struct {
 type SkillInventory struct {
 	Skills   []DiscoveredSkill       `json:"skills"`
 	Failures []SkillDiscoveryFailure `json:"failures"`
+	// UsageReady reports that the Agents' sessions on this computer were read,
+	// so a Skill without LastUsedAt has no recorded use. UsageFailures names
+	// the Providers with sessions that could not be read.
+	UsageReady    bool     `json:"usageReady"`
+	UsageFailures []string `json:"usageFailures,omitempty"`
 }

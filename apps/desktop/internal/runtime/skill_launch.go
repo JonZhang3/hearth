@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"log"
-	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -132,33 +131,6 @@ func disableCodexSkills(paths []string, launch *mcpLaunch) {
 	}
 	launch.codexConfig["skills.config"] = rules
 	launch.codex = append(launch.codex, "skills.config=["+strings.Join(inline, ",")+"]")
-}
-
-// openCodeDenied lists the Skills OpenCode must not offer in cwd: those turned
-// off in Settings, and removed ones, which OpenCode loads all the same.
-// OpenCode knows a Skill only by name and may load any of several copies, so a
-// name that also belongs to an enabled Skill stays available.
-func (s *SkillCatalog) openCodeDenied(ctx context.Context, cfg c.ProviderInstanceConfig, cwd string, env map[string]string) ([]string, error) {
-	if s == nil || cfg.ServerURL != nil {
-		return nil, nil // Hearth does not launch an external server.
-	}
-	roots := openCodeSkillRoots(mcpFirst(env["HOME"], s.home), env)
-	for _, dir := range []string{".agents", ".claude", ".opencode"} {
-		roots = append(roots, skillRoot{path: filepath.Join(cwd, dir, "skills")})
-	}
-	off := s.disabled()
-	denied, enabled := map[string]bool{}, map[string]bool{}
-	for _, root := range roots {
-		for _, skill := range scanSkillFiles(ctx, root, true) {
-			if skill.removed || off(skill.path) {
-				denied[skill.name] = true
-			} else {
-				enabled[skill.name] = true
-			}
-		}
-	}
-	maps.DeleteFunc(denied, func(name string, _ bool) bool { return enabled[name] })
-	return slices.Sorted(maps.Keys(denied)), ctx.Err()
 }
 
 // claudeSyncedSkills prefixes the Skills Claude syncs from claude.ai, which

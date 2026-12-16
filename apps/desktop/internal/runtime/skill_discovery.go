@@ -43,6 +43,13 @@ func scanSkillRoot(ctx context.Context, root skillRoot) []discoveredSkill {
 func scanSkillFiles(ctx context.Context, root skillRoot, includeRemoved bool) []discoveredSkill {
 	var result []discoveredSkill
 	visited := map[string]bool{}
+	// A directory can be linked from both an installed and a removed place.
+	// Visiting the installed ones first keeps it from counting as removed.
+	type directory struct {
+		path  string
+		depth int
+	}
+	var later []directory
 	var scan func(string, int, bool)
 	scan = func(path string, depth int, removed bool) {
 		if depth > 10 || ctx.Err() != nil {
@@ -76,12 +83,20 @@ func scanSkillFiles(ctx context.Context, root skillRoot, includeRemoved bool) []
 			if aside && !includeRemoved || entry.Name() == ".git" {
 				continue
 			}
-			if entry.IsDir() || entry.Type()&os.ModeSymlink != 0 {
-				scan(filepath.Join(canonical, entry.Name()), depth+1, removed || aside)
+			if !entry.IsDir() && entry.Type()&os.ModeSymlink == 0 {
+				continue
+			}
+			if child := filepath.Join(canonical, entry.Name()); aside && !removed {
+				later = append(later, directory{child, depth + 1})
+			} else {
+				scan(child, depth+1, removed)
 			}
 		}
 	}
 	scan(root.path, 0, false)
+	for _, dir := range later {
+		scan(dir.path, dir.depth, true)
+	}
 	return result
 }
 
@@ -218,19 +233,15 @@ func claudeManagedSkills(source map[string]string) string {
 
 // openCodeSkillRoots are the directories OpenCode loads in every project.
 func openCodeSkillRoots(userHome string, env map[string]string) []skillRoot {
-	dir := env["OPENCODE_CONFIG_DIR"]
-	if dir == "" {
-		config := env["XDG_CONFIG_HOME"]
-		if config == "" {
-			config = filepath.Join(userHome, ".config")
+	var roots []skillRoot
+	for _, dir := range openCodeConfigDirs(userHome, env) {
+		for _, name := range []string{"skills", "skill"} {
+			roots = append(roots, skillRoot{filepath.Join(dir, name), "personal", ""})
 		}
-		dir = filepath.Join(config, "opencode")
 	}
-	return []skillRoot{
-		{filepath.Join(dir, "skills"), "personal", ""},
-		{filepath.Join(userHome, ".agents", "skills"), "personal", ""},
-		{filepath.Join(userHome, ".claude", "skills"), "personal", ""},
-	}
+	return append(roots,
+		skillRoot{filepath.Join(userHome, ".agents", "skills"), "personal", ""},
+		skillRoot{filepath.Join(userHome, ".claude", "skills"), "personal", ""})
 }
 
 func discoverCodexSkills(ctx context.Context, cfg c.ProviderInstanceConfig, home string, env map[string]string, force, project bool) ([]discoveredSkill, error) {
