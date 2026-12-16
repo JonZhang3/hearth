@@ -66,16 +66,22 @@ func (p *chatProviderTurn) runPi(parent context.Context) (result error) {
 		p.piFiles.Unlock()
 		return p.bind(file, id)
 	}
-	var transferred, discardProcess, rested bool
+	var transferred, discardProcess, rested, moved bool
 	defer func() {
 		if transferred {
 			return
 		}
 		if (p.settled && ctx.Err() == nil || rested) && !discardProcess && sessionFile != "" {
-			process.session = sessionFile
-			p.keep(process, process.fingerprint, sessionFile)
+			process.session, process.directSessionID = sessionFile, p.boundSessionID
+			file := sessionFile
+			if _, exists := statSessionFile(file); moved && !exists {
+				file = "" // Pi creates it with the first message there.
+			}
+			p.keep(process, process.fingerprint, file)
 		} else {
-			go process.close()
+			// The next message opens the same session, so the turn ends only
+			// once this process has.
+			process.end()
 		}
 	}()
 	returned := make(chan struct{})
@@ -144,6 +150,51 @@ func (p *chatProviderTurn) runPi(parent context.Context) (result error) {
 	}()
 	var userTimestamp float64
 	promptSent, promptAccepted, settled := false, false, false
+	// Pi can run before it has the message, or instead of it, as an extension
+	// can begin a run at any time. Such a run is shown too, and delays next.
+	running, handled := false, false
+	var next func() error
+	proceed := func(step func() error) error {
+		if running {
+			next = step
+			return nil
+		}
+		return step()
+	}
+	// An extension's command can move Pi to another session. The Chat goes with
+	// it, or its next message would continue the session the user left.
+	followSession := func() error {
+		id := uuid.NewString()
+		if send(map[string]any{"type": "get_state", "id": id}) != nil {
+			return nil
+		}
+		deadline := time.After(piStopGrace)
+		for {
+			select {
+			case line, ok := <-process.lines:
+				if !ok {
+					return nil
+				}
+				var response struct {
+					ID   string
+					Data struct{ SessionFile, SessionID string }
+				}
+				if json.Unmarshal(line, &response) != nil || response.ID != id {
+					process.hold(line)
+					continue
+				}
+				if file := response.Data.SessionFile; file != "" && !sameHistoryPath(file, sessionFile) {
+					moved = true
+					return bindSession(file, response.Data.SessionID)
+				}
+				return nil
+			case <-deadline:
+				return nil
+			case <-ctx.Done():
+				return nil
+			}
+		}
+	}
 	startPrompt := func() error {
 		images, err := piChatImages(p.input)
 		if err != nil {
@@ -216,6 +267,7 @@ func (p *chatProviderTurn) runPi(parent context.Context) (result error) {
 					}
 				}
 				if json.Unmarshal(line, &response) != nil || response.ID != statsID {
+					process.hold(line)
 					continue
 				}
 				if response.Success {
@@ -281,11 +333,16 @@ func (p *chatProviderTurn) runPi(parent context.Context) (result error) {
 	}
 	startup, questionOpen := time.NewTimer(launchLimit), false
 	defer startup.Stop()
+	held := process.takeHeld()
 	for {
 		var line []byte
 		var open bool
+		lines := process.lines
+		if len(held) > 0 {
+			lines = held
+		}
 		select {
-		case line, open = <-process.lines:
+		case line, open = <-lines:
 			if !open {
 				if err := ctx.Err(); err != nil {
 					return err
@@ -293,7 +350,7 @@ func (p *chatProviderTurn) runPi(parent context.Context) (result error) {
 				return startupError(errors.New("Pi disconnected before the turn settled; its final result is unknown"))
 			}
 		case <-startup.C:
-			if promptSent {
+			if promptSent || running {
 				continue
 			}
 			// The time the user took to answer is not Pi's.
@@ -358,7 +415,7 @@ func (p *chatProviderTurn) runPi(parent context.Context) (result error) {
 		}
 		switch chatProviderString(event, "type") {
 		case "tool_execution_start", "tool_execution_update", "tool_execution_end":
-			if !promptSent || event["sessionId"] != nil && event["sessionId"] != p.boundSessionID {
+			if !promptSent && !running || event["sessionId"] != nil && event["sessionId"] != p.boundSessionID {
 				continue
 			}
 			id := chatProviderString(event, "toolCallId")
@@ -462,10 +519,16 @@ func (p *chatProviderTurn) runPi(parent context.Context) (result error) {
 				data := chatProviderObject(event, "data")
 				cursor := chatProviderString(data, "sessionFile")
 				if p.resume != "" && !sameHistoryPath(cursor, p.resume) {
-					return errors.New("Pi did not resume the selected session file")
+					if process.directSessionID == "" {
+						return errors.New("Pi did not resume the selected session file")
+					}
+					p.resume = cursor // An extension moved Pi since the last turn.
 				}
+				running = running || data["isStreaming"] == true
 				if err = bindSession(cursor, chatProviderString(data, "sessionId")); err == nil {
-					err = send(map[string]any{"type": "set_model", "id": modelID, "provider": modelProvider, "modelId": model})
+					err = proceed(func() error {
+						return send(map[string]any{"type": "set_model", "id": modelID, "provider": modelProvider, "modelId": model})
+					})
 				}
 			} else if id == modelID && effort != "" {
 				// Choosing a model resets Pi to its configured thinking level.
@@ -474,7 +537,7 @@ func (p *chatProviderTurn) runPi(parent context.Context) (result error) {
 				if command != "" {
 					err = send(map[string]any{"type": "get_commands", "id": commandID})
 				} else {
-					err = startPrompt()
+					err = proceed(startPrompt)
 				}
 			} else if id == commandID {
 				commands, _ := chatProviderObject(event, "data")["commands"].([]any)
@@ -489,7 +552,7 @@ func (p *chatProviderTurn) runPi(parent context.Context) (result error) {
 				if !known {
 					return errors.New("The Pi command is unavailable in this Worktree")
 				}
-				err = startPrompt()
+				err = proceed(startPrompt)
 			} else {
 				if !promptSent || promptAccepted {
 					continue
@@ -499,8 +562,13 @@ func (p *chatProviderTurn) runPi(parent context.Context) (result error) {
 				}
 				promptAccepted = true
 				p.service.directSignal(p.execution)
-				if chatProviderObject(event, "data")["disposition"] == "handled" {
-					return p.complete("completed")
+				if handled = chatProviderObject(event, "data")["disposition"] == "handled"; handled && !running {
+					if err = followSession(); err != nil {
+						return err
+					}
+					if !settled {
+						return p.complete("completed")
+					}
 				}
 				if settled {
 					return completeWithUsage()
@@ -516,7 +584,7 @@ func (p *chatProviderTurn) runPi(parent context.Context) (result error) {
 				}
 				firstUserSeen = true
 			}
-			if msg := chatProviderObject(event, "message"); promptSent && msg["role"] == "assistant" {
+			if msg := chatProviderObject(event, "message"); (promptSent || running) && msg["role"] == "assistant" {
 				stamp := fmt.Sprint(msg["timestamp"])
 				if seenMessages[stamp] && stamp != messageStamp {
 					continue
@@ -529,7 +597,7 @@ func (p *chatProviderTurn) runPi(parent context.Context) (result error) {
 				err = retry(nil)
 			}
 		case "message_update":
-			if !promptSent {
+			if !promptSent && !running {
 				continue
 			}
 			msg := chatProviderObject(event, "message")
@@ -570,11 +638,11 @@ func (p *chatProviderTurn) runPi(parent context.Context) (result error) {
 				}
 			}
 		case "message_end":
-			if !promptSent {
+			if !promptSent && !running {
 				continue
 			}
 			msg := chatProviderObject(event, "message")
-			if p.resume != "" && msg["role"] == "user" {
+			if promptSent && p.resume != "" && msg["role"] == "user" {
 				if userTimestamp == 0 {
 					userTimestamp, _ = msg["timestamp"].(float64)
 				} else {
@@ -630,11 +698,11 @@ func (p *chatProviderTurn) runPi(parent context.Context) (result error) {
 				status = "interrupted"
 			}
 		case "summarization_retry_scheduled", "summarization_retry_attempt_start", "summarization_retry_finished":
-			if promptSent && p.autoCompactStatus == "running" {
+			if p.autoCompactStatus == "running" {
 				err = p.emit("pi.compactionRetry", map[string]any{"itemId": "auto-compact:" + p.autoCompactID, "item": map[string]any{"message": event["errorMessage"]}}, "")
 			}
 		case "auto_retry_start":
-			if !promptSent {
+			if !promptSent && !running {
 				continue
 			}
 			delay, _ := event["delayMs"].(float64)
@@ -648,7 +716,7 @@ func (p *chatProviderTurn) runPi(parent context.Context) (result error) {
 				}
 			}
 		case "compaction_start", "compaction_end":
-			if !promptSent || (event["reason"] != "threshold" && event["reason"] != "overflow") {
+			if !promptSent && !running || (event["reason"] != "threshold" && event["reason"] != "overflow") {
 				continue
 			}
 			if event["type"] == "compaction_start" {
@@ -709,13 +777,24 @@ func (p *chatProviderTurn) runPi(parent context.Context) (result error) {
 			if promptSent {
 				err = p.emitPiNotice("pi:error:"+uuid.NewString(), "warning", "done", strings.TrimSpace(chatProviderString(event, "extensionPath")+" · "+chatProviderString(event, "error")))
 			}
+		case "agent_start":
+			running = true
 		case "agent_end", "agent_settled":
 			// Current Pi emits agent_end before automatic compaction and retry.
 			// Its agent_settled event also accounts for in-process children.
 			if event["type"] == "agent_end" && (!process.legacySettlement || awaitChildSettlement || event["willRetry"] == true) {
 				continue
 			}
-			if promptSent {
+			running = false
+			if !promptSent {
+				// How that run ended says nothing about the message.
+				status, responseError, awaitChildSettlement = "completed", "", false
+				startup.Reset(process.stepLimit)
+				if err = retry(nil); err == nil && next != nil {
+					err = next()
+					next = nil
+				}
+			} else {
 				if event["aborted"] == true {
 					status = "interrupted"
 				}
@@ -728,6 +807,11 @@ func (p *chatProviderTurn) runPi(parent context.Context) (result error) {
 				}
 				settled = true
 				if promptAccepted && steering == nil {
+					if handled {
+						if err = followSession(); err != nil {
+							return err
+						}
+					}
 					return completeWithUsage()
 				}
 				if steering != nil && steerAck {

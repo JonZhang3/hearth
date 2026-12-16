@@ -17,7 +17,7 @@ import (
 type piProcess struct {
 	*lineProcess
 	session          string
-	directSessionID  string
+	directSessionID  string // Set once a turn has confirmed which session it has.
 	side             bool
 	legacySettlement bool
 	stepLimit        time.Duration
@@ -69,6 +69,47 @@ func (service *ChatService) providerVersionAtLeast(instanceID, version string) b
 	}
 	snap := service.registry.Snapshot(instanceID)
 	return snap != nil && snap.Version != nil && compareMaintenanceVersions(*snap.Version, version) >= 0
+}
+
+// idle keeps a reply of a process no turn has used yet for the first message: a
+// Chat the user only drafts in must not begin a turn, and its session is unknown.
+func (p *piProcess) idle(stop <-chan struct{}, activity func()) bool {
+	for !p.replying || p.directSessionID == "" {
+		select {
+		case <-stop:
+			return false
+		case line, ok := <-p.lines:
+			if !ok {
+				return false
+			}
+			p.hold(line)
+			activity()
+		}
+	}
+	return true
+}
+
+// hold keeps what Pi reports from the start of a run no turn reads, such as one
+// an extension began. Once the run has something to show, Pi is replying. A run
+// that ends before then leaves nothing to read.
+func (p *piProcess) hold(line []byte) {
+	var event map[string]any
+	if p.side || json.Unmarshal(line, &event) != nil {
+		return
+	}
+	switch kind := event["type"]; {
+	case p.replying:
+	case kind == "agent_start":
+		p.held = nil
+	case len(p.held) == 0:
+		return
+	case kind == "agent_settled" || kind == "agent_end" && p.legacySettlement && event["willRetry"] != true:
+		p.held = nil
+		return
+	case kind == "message_start" && chatProviderObject(event, "message")["role"] == "assistant", kind == "extension_ui_request":
+		p.replying = true
+	}
+	p.held = append(p.held, line)
 }
 
 // piStopGrace is how long Pi may take to stop a turn before its process ends.

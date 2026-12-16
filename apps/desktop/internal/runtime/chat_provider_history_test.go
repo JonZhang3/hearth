@@ -1001,18 +1001,26 @@ for line in sys.stdin:
 
 // Stopping Pi must settle the turn as stopped, keep what it had written, and
 // leave nothing of it running in the process that serves the next message. A
-// Pi that does not stop when asked is ended instead.
+// Pi that does not stop when asked is ended before the stop returns, as the next
+// message opens the same session.
 func TestPiStopKeepsProcessOnlyOnceAtRest(t *testing.T) {
 	t.Parallel()
 	for _, obeys := range []bool{true, false} {
 		t.Run(fmt.Sprint("stops when asked ", obeys), func(t *testing.T) {
 			t.Parallel()
 			session := uuid.NewString()
-			service, storage, root := fixtureChatService(t, "pi", session, `import json, os, sys
+			service, storage, root := fixtureChatService(t, "pi", session, `import json, os, signal, sys, time
 root = os.path.dirname(os.path.realpath(__file__))
 if '--version' in sys.argv:
     print('1.10.0'); sys.exit(0)
 open(os.path.join(root, 'launches'), 'a').write('launch ')
+alive = os.path.join(root, 'alive')
+open(alive, 'w').close()
+def stop(*_):
+    time.sleep(0.4)
+    os.remove(alive)
+    os._exit(143)
+signal.signal(signal.SIGTERM, stop)
 session, journal = `+strconv.Quote(session)+", os.path.join(root, 'session.jsonl')\nobeys = "+map[bool]string{true: "True", false: "False"}[obeys]+`
 open(journal, 'a').write('{}\n')
 def out(**event): print(json.dumps(event), flush=True)
@@ -1040,6 +1048,9 @@ for line in sys.stdin:
 			})
 			if err := service.Interrupt(t.Context(), "chat"); err != nil {
 				t.Fatal(err)
+			}
+			if _, err := os.Stat(filepath.Join(root, "alive")); (err == nil) != obeys {
+				t.Fatalf("the stop returned with its process running=%v", err == nil)
 			}
 			stopped := settledReplies(t, service, storage, "working")
 			if stopped.Thread.LatestTurn.State != "interrupted" {
@@ -1555,6 +1566,165 @@ for line in sys.stdin:
 			process = keptProcess(service)
 			if !outlives() {
 				t.Fatal("the task was lost after it ran once")
+			}
+		})
+	}
+}
+
+// An extension can have Pi reply without a message of the user's, between two
+// turns or just as one is sent. The reply must reach the Chat, and the message
+// must still get its own answer, though Pi takes none while it replies. In a
+// Chat the user only drafts in, it must not begin a turn no one asked for.
+func TestPiRepliesAnExtensionBeginsReachTheChat(t *testing.T) {
+	t.Parallel()
+	for _, scenario := range []string{"between turns", "message during reply", "draft"} {
+		t.Run(scenario, func(t *testing.T) {
+			t.Parallel()
+			during := scenario == "message during reply"
+			session := uuid.NewString()
+			service, storage, root := fixtureChatService(t, "pi", session, `import json, os, sys, threading, time
+root = os.path.dirname(os.path.realpath(__file__))
+if '--version' in sys.argv:
+    print('1.10.0'); sys.exit(0)
+session, journal, during = `+strconv.Quote(session)+", os.path.join(root, 'session.jsonl'), "+map[bool]string{true: "True", false: "False"}[during]+`
+open(journal, 'a').write('{}\n')
+busy, asked, sent = threading.Event(), threading.Event(), 0
+def out(**event): print(json.dumps(event), flush=True)
+def run(prompt, body, stamp, wait):
+    busy.set()
+    out(type='agent_start')
+    for role, value in (('user', prompt), ('assistant', body)):
+        message = {'role':role,'timestamp':stamp,'content':[{'type':'text','text':value}]}
+        out(type='message_start', message={**message, 'content':[]})
+        if role == 'assistant' and wait: asked.wait(); time.sleep(.1)
+        out(type='message_end', message=message)
+    busy.clear()
+    out(type='agent_settled', aborted=False)
+def extension():
+    while not os.path.exists(os.path.join(root, 'extension')): time.sleep(.005)
+    run('continue', 'own', 50, during)
+threading.Thread(target=extension, daemon=True).start()
+for line in sys.stdin:
+    event = json.loads(line)
+    kind = event['type']
+    if kind == 'prompt' and busy.is_set():
+        out(type='response', id=event['id'], command=kind, success=False, error='Agent is already processing.')
+        continue
+    out(type='response', id=event.get('id'), command=kind, success=True, data={'sessionFile':journal,'sessionId':session,'isStreaming':busy.is_set()} if kind == 'get_state' else {})
+    if kind == 'get_state' and busy.is_set(): asked.set()
+    if kind == 'prompt':
+        sent += 1
+        run(event['message'], 'reply %d' % sent, sent, False)
+`)
+			if during {
+				service.providerProcesses.woke = nil // The message wins the process.
+			}
+			if scenario == "draft" {
+				if err := os.WriteFile(filepath.Join(root, "extension"), nil, 0o600); err != nil {
+					t.Fatal(err)
+				}
+				service.prewarmChat("chat")
+				if keptProcess(service) == nil {
+					t.Fatal("Pi was not started for the draft")
+				}
+				time.Sleep(time.Second)
+				if snapshot, err := storage.ReadChatSnapshot("chat", 25, nil); err != nil || len(snapshot.Messages) != 0 || snapshot.Thread.LatestTurn != nil {
+					t.Fatalf("the draft began a turn: %+v %v", snapshot, err)
+				}
+				sendFixtureMessage(t, service, "first")
+				settledReplies(t, service, storage, "own", "reply 1")
+				return
+			}
+			sendFixtureMessage(t, service, "first")
+			settledReplies(t, service, storage, "reply 1")
+			process := keptProcess(service)
+			if err := os.WriteFile(filepath.Join(root, "extension"), nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if during {
+				<-process.idled
+				sendFixtureMessage(t, service, "second")
+				settledReplies(t, service, storage, "reply 1", "own", "reply 2")
+				return
+			}
+			snapshot := settledReplies(t, service, storage, "reply 1", "own")
+			if reply := snapshot.Messages[len(snapshot.Messages)-1]; reply.TurnID == snapshot.Messages[1].TurnID || snapshot.Thread.LatestTurn.TurnID != reply.TurnID {
+				t.Fatalf("the extension's reply has no turn of its own: %+v", snapshot.Messages)
+			}
+			sendFixtureMessage(t, service, "second")
+			settledReplies(t, service, storage, "reply 1", "own", "reply 2")
+		})
+	}
+}
+
+// A command of an extension can move Pi to a new session. The Chat's next
+// message must continue there, also in a new process, instead of failing or
+// going to the session the user left. A Pi that opens another session than the
+// Chat's on its own must not take the Chat along: it would lose its context.
+func TestPiChatFollowsAnExtensionToItsSession(t *testing.T) {
+	t.Parallel()
+	for _, scenario := range []string{"same process", "new process", "moved after the turn", "opens another"} {
+		t.Run(scenario, func(t *testing.T) {
+			t.Parallel()
+			service, storage, root := fixtureChatService(t, "pi", uuid.NewString(), `import json, os, sys
+root, late = os.path.dirname(os.path.realpath(__file__)), `+map[bool]string{true: "True", false: "False"}[scenario == "moved after the turn"]+`
+if '--version' in sys.argv:
+    print('1.10.0'); sys.exit(0)
+old, new = os.path.join(root, 'session.jsonl'), os.path.join(root, 'moved.jsonl')
+journal, asked = sys.argv[sys.argv.index('--session')+1] if '--session' in sys.argv else old, 0
+if os.path.exists(os.path.join(root, 'lost')): journal = new
+def out(**event): print(json.dumps(event), flush=True)
+for line in sys.stdin:
+    event = json.loads(line)
+    kind, data = event['type'], {}
+    if kind == 'get_state': data = {'sessionFile':journal,'sessionId':os.path.basename(journal)}
+    if kind == 'prompt':
+        asked += 1
+        data = {'disposition':'started'}
+        if journal == old and asked == 2:
+            if not late: journal = new
+            data = {'disposition':'handled'}
+    out(type='response', id=event.get('id'), command=kind, success=True, data=data)
+    if late and kind == 'get_state' and asked == 2: journal = new
+    if data.get('disposition') == 'started':
+        open(journal, 'a').write('{}\n')
+        message = {'role':'assistant','timestamp':asked,'content':[{'type':'text','text':os.path.basename(journal)}]}
+        out(type='agent_start')
+        out(type='message_start', message={**message, 'content':[]})
+        out(type='message_end', message=message)
+        out(type='agent_settled', aborted=False)
+`)
+			sendFixtureMessage(t, service, "first")
+			settledReplies(t, service, storage, "session.jsonl")
+			if scenario == "opens another" {
+				if err := os.WriteFile(filepath.Join(root, "lost"), nil, 0o600); err != nil {
+					t.Fatal(err)
+				}
+				service.releaseIdleProvider("chat")
+				service.prewarmChat("chat")
+				if keptProcess(service) == nil {
+					t.Fatal("Pi was not started for the draft")
+				}
+				sendFixtureMessage(t, service, "second")
+				failed := settledReplies(t, service, storage, "session.jsonl")
+				if native, err := storage.readChatNativeSession("chat"); failed.Thread.Status != "failed" || err != nil || filepath.Base(native.ResumeCursor.ThreadID) != "session.jsonl" {
+					t.Fatalf("the Chat ended %s, bound to %+v %v", failed.Thread.Status, native, err)
+				}
+				return
+			}
+			sendFixtureMessage(t, service, "command")
+			settledReplies(t, service, storage, "session.jsonl")
+			process := keptProcess(service)
+			if process == nil {
+				t.Fatal("the moved process, with what its extensions keep, was not kept")
+			}
+			if scenario == "new process" {
+				service.releaseIdleProvider("chat")
+			}
+			sendFixtureMessage(t, service, "second")
+			settledReplies(t, service, storage, "session.jsonl", "moved.jsonl")
+			if native, err := storage.readChatNativeSession("chat"); err != nil || filepath.Base(native.ResumeCursor.ThreadID) != "moved.jsonl" {
+				t.Fatalf("the Chat is bound to %+v %v", native, err)
 			}
 		})
 	}
