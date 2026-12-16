@@ -204,16 +204,10 @@ func (service *ChatService) startClaudeProcess(ctx context.Context, thread c.Cha
 	response, err := p.control(ctx, map[string]any{"subtype": "initialize"})
 	if err != nil {
 		p.close()
-		if thread.IsSideChat() && ctx.Err() == nil {
-			select {
-			case <-p.exited:
-				if state := p.cmd.ProcessState; state != nil && !state.Success() {
-					return nil, fmt.Errorf("Claude CLI initialization failed (%s): %w", state, err)
-				}
-			default:
-			}
+		if errors.Is(err, errClaudeSessionMissing) || ctx.Err() != nil {
+			return nil, fmt.Errorf("Claude CLI initialization failed: %w", err)
 		}
-		return nil, fmt.Errorf("Claude CLI initialization failed: %w", err)
+		return nil, providerStartFailure(fmt.Errorf("Claude CLI initialization failed (%s): %w", p.cmd.ProcessState, err), p.errors)
 	}
 	p.init = response
 	// The instance's launch arguments can turn fast mode on by themselves.

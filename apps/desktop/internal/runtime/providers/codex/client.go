@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/JonZhang3/hearth/apps/desktop/internal/jsonlines"
+	"github.com/JonZhang3/hearth/apps/desktop/internal/runtime/providers"
 )
 
 type RPCError struct {
@@ -45,6 +46,7 @@ type answer struct {
 // Production turns must wait for process-tree ownership and lifecycle integration.
 type Client struct {
 	pid            int
+	diagnostics    *providers.OutputTail
 	input          io.WriteCloser
 	events         *eventQueue
 	done           chan struct{}
@@ -72,7 +74,8 @@ func Start(binary, cwd string, environment []string, overrides []string) (*Clien
 	configureProcess(cmd)
 	cmd.Dir = cwd
 	cmd.Env = environment
-	cmd.Stderr = io.Discard
+	diagnostics := &providers.OutputTail{}
+	cmd.Stderr = diagnostics
 	cmd.WaitDelay = time.Second
 	input, err := cmd.StdinPipe()
 	if err != nil {
@@ -93,7 +96,7 @@ func Start(binary, cwd string, environment []string, overrides []string) (*Clien
 		return nil, err
 	}
 	_ = writer.Close()
-	c := &Client{pid: cmd.Process.Pid, input: input, events: newEventQueue(), done: make(chan struct{}), stopped: make(chan struct{}), gate: make(chan struct{}, 1), pending: make(map[string]chan answer), serverRequests: make(map[string]bool), starting: make(map[string]*turnStart), stopGrace: turnStopGrace}
+	c := &Client{pid: cmd.Process.Pid, diagnostics: diagnostics, input: input, events: newEventQueue(), done: make(chan struct{}), stopped: make(chan struct{}), gate: make(chan struct{}, 1), pending: make(map[string]chan answer), serverRequests: make(map[string]bool), starting: make(map[string]*turnStart), stopGrace: turnStopGrace}
 	c.gate <- struct{}{}
 	cleanupDone := make(chan struct{})
 	exited := make(chan struct{})
@@ -131,6 +134,9 @@ func Start(binary, cwd string, environment []string, overrides []string) (*Clien
 }
 func (c *Client) Events() <-chan Message { return c.events.events }
 func (c *Client) Done() <-chan struct{}  { return c.done }
+
+// Diagnostics is the end of what the app-server wrote to stderr.
+func (c *Client) Diagnostics() *providers.OutputTail { return c.diagnostics }
 
 // Err reports why the Client's transport ended.
 func (c *Client) Err() error {

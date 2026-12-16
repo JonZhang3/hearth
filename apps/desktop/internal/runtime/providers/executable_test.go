@@ -3,6 +3,7 @@ package providers
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -76,5 +77,34 @@ func TestPiBridgeModulesBelongToSelectedInstallation(t *testing.T) {
 	got, err := ResolvePiInstallation(selected)
 	if err != nil || got != root {
 		t.Fatalf("selected installation: %s %v", got, err)
+	}
+}
+
+// What a CLI wrote before it failed is stored in the Chat and shown. It must not
+// carry the user's credentials there, but has to keep what explains the failure.
+func TestProviderOutputLeavesOutCredentials(t *testing.T) {
+	const secret = "Zx81Qw92Er73Ty64Ui55"
+	for _, text := range []string{
+		"Incorrect API key provided: " + secret, "x-api-key: " + secret, "GEMINI_API_KEY=" + secret, `{"access_token":"` + secret + `"}`,
+		"Authorization: Basic " + secret, "invalid key AIza" + secret, "bad gsk_" + secret, "sk-ant-" + secret, "https://user:" + secret + "@proxy.example", "password=" + secret,
+	} {
+		output := &OutputTail{}
+		_, _ = output.Write([]byte("cannot start\n" + text + "\n"))
+		if got := output.String(); strings.Contains(got, secret) || !strings.HasPrefix(got, "cannot start\n") {
+			t.Errorf("%q became %q", text, got)
+		}
+	}
+	// The name of a credential can be in what was dropped.
+	output := &OutputTail{}
+	_, _ = output.Write([]byte("password=" + secret + strings.Repeat(" ", outputTailLimit-len(secret)) + "\ncannot start"))
+	if got := output.String(); got != "cannot start" {
+		t.Errorf("a cut line shows %q", got)
+	}
+	for _, text := range []string{"No API key configured for anthropic", "Unexpected token } in JSON at position 12", "unknown setting \"service_tier\" in config.toml"} {
+		output := &OutputTail{}
+		_, _ = output.Write([]byte(text))
+		if got := output.String(); got != text {
+			t.Errorf("%q became %q", text, got)
+		}
 	}
 }

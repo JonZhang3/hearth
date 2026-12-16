@@ -158,6 +158,10 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 	agentAliases := map[string]string{}
 	// UserPromptSubmit can finish before init identifies the process session.
 	earlyNotices := map[string][]*c.ChatActivity{}
+	var reply, limit map[string]any // Claude's last one, and the limit it is at.
+	// A limit that ends the reply is told by its failure. One that only stopped
+	// other work, such as a sub-agent's, gets its own notice.
+	var limitNotice *c.ChatActivity
 	retrying := false
 	retry := func(item map[string]any) error {
 		if item == nil && !retrying {
@@ -188,7 +192,7 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 				if err := ctx.Err(); err != nil {
 					return err
 				}
-				return errors.New("Claude Code disconnected before the turn settled")
+				return process.ended(errors.New("Claude Code disconnected before the turn settled"))
 			}
 		case <-wake:
 			if !accepted || steering != nil || p.thread.IsSideChat() || p.command != "" {
@@ -298,7 +302,12 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 			}
 		}
 		if session := chatProviderString(event, "session_id"); session != "" && event["parent_tool_use_id"] == nil {
-			if notice := claudeNotice(event); notice != nil {
+			if kind == "rate_limit_event" {
+				limit = chatProviderObject(event, "rate_limit_info")
+				if notice := claudeNotice(event); notice != nil {
+					limitNotice = notice
+				}
+			} else if notice := claudeNotice(event); notice != nil {
 				if p.boundSessionID == "" {
 					earlyNotices[session] = append(earlyNotices[session], notice)
 				} else if session == p.boundSessionID {
@@ -328,6 +337,9 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 		}
 		if err = p.claudeAgent(event, agentAliases); err != nil {
 			return err
+		}
+		if kind == "assistant" && event["parent_tool_use_id"] == nil {
+			reply = event
 		}
 		if event["parent_tool_use_id"] == nil && (kind == "stream_event" || kind == "assistant" || kind == "result") {
 			if err = retry(nil); err != nil {
@@ -603,13 +615,24 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 				// Claude rests after a failed reply too. Ending it would also
 				// end the work the Chat still has in it.
 				rested = steering == nil && process.working()
+				failure := errors.New("Claude Code could not complete the response")
 				if reason := chatProviderString(event, "result"); reason != "" {
-					return fmt.Errorf("Claude Code: %s", reason)
+					failure = fmt.Errorf("Claude Code: %s", reason)
+				} else if details, ok := event["errors"].([]any); ok && len(details) > 0 {
+					failure = fmt.Errorf("Claude Code: %v", details)
 				}
-				if details, ok := event["errors"].([]any); ok && len(details) > 0 {
-					return fmt.Errorf("Claude Code: %v", details)
+				failure = claudeTurnFailure(failure, event, reply, limit)
+				if limitNotice != nil && chatFailurePayload(failure)["reason"] != c.ChatFailureUsageLimit {
+					if err := emitNotice(limitNotice); err != nil {
+						return err
+					}
 				}
-				return errors.New("Claude Code could not complete the response")
+				return failure
+			}
+			if limitNotice != nil {
+				if err = emitNotice(limitNotice); err != nil {
+					return err
+				}
 			}
 			if u := chatProviderObject(chatProviderObject(event, "modelUsage"), p.selection.Model); u != nil && lastUsage >= 0 {
 				if err = p.reportUsage(lastUsage, u["contextWindow"]); err != nil {

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	c "github.com/JonZhang3/hearth/internal/contracts"
 )
@@ -253,6 +254,9 @@ func claudeNotice(event map[string]any) *c.ChatActivity {
 		}
 		a.Kind = "warning"
 		a.Payload["reason"] = "rate-limit"
+		if resets, ok := info["resetsAt"].(float64); ok && resets > 0 {
+			a.Payload["resetsAt"] = time.Unix(int64(resets), 0).UTC().Format(time.RFC3339)
+		}
 		return a
 	}
 	var text, hook string

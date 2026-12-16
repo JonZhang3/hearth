@@ -239,7 +239,7 @@ func (p *chatProviderTurn) runPi(parent context.Context) (result error) {
 	}
 	completeWithUsage := func() error {
 		if status == "failed" && responseError != "" {
-			return errors.New(responseError)
+			return readChatFailure(errors.New(responseError), responseError, time.Now())
 		}
 		result := p.complete(status)
 		if result != nil && !errors.Is(result, errChatTurnComplete) {
@@ -325,6 +325,9 @@ func (p *chatProviderTurn) runPi(parent context.Context) (result error) {
 		if !stateKnown && startupQuestion != "" {
 			return fmt.Errorf("A Pi extension asked %q while Pi was starting, before Pi can receive an answer", startupQuestion)
 		}
+		if !stateKnown {
+			return chatFailure{error: err, reason: c.ChatFailureProviderStart}
+		}
 		return err
 	}
 	launchLimit := process.stepLimit
@@ -347,7 +350,10 @@ func (p *chatProviderTurn) runPi(parent context.Context) (result error) {
 				if err := ctx.Err(); err != nil {
 					return err
 				}
-				return startupError(errors.New("Pi disconnected before the turn settled; its final result is unknown"))
+				if !stateKnown {
+					return startupError(process.ended(errors.New("Pi quit while starting")))
+				}
+				return process.ended(errors.New("Pi disconnected before the turn settled; its final result is unknown"))
 			}
 		case <-startup.C:
 			if promptSent || running {
@@ -511,7 +517,8 @@ func (p *chatProviderTurn) runPi(parent context.Context) (result error) {
 				continue
 			}
 			if event["success"] != true {
-				return fmt.Errorf("Pi %s failed: %s", chatProviderString(event, "command"), chatProviderString(event, "error"))
+				detail := chatProviderString(event, "error")
+				return readChatFailure(fmt.Errorf("Pi %s failed: %s", chatProviderString(event, "command"), detail), detail, time.Now())
 			}
 			startup.Reset(process.stepLimit)
 			if id == stateID {

@@ -698,7 +698,7 @@ func fixtureChatService(t *testing.T, kind, session, script string) (*ChatServic
 		config.HomePath, mode, model = &home, "claude-default", "model"
 	case "codex":
 		config.HomePath, mode = &home, "codex-default"
-	default:
+	case "pi":
 		config.AgentDir = &home
 	}
 	if err := storage.UpsertProvider(config); err != nil {

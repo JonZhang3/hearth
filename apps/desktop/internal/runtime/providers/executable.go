@@ -20,6 +20,8 @@ type Executable struct {
 	RealPath string
 }
 
+var ErrExecutableNotFound = errors.New("provider executable not found")
+
 // ResolveExecutable searches only the supplied environment and working
 // directory. It never falls back to Hearth dependencies or another installation.
 func ResolveExecutable(binary, cwd string, env []string) (Executable, error) {
@@ -67,7 +69,7 @@ func ResolveExecutable(binary, cwd string, env []string) (Executable, error) {
 			return Executable{Path: filepath.Clean(path), RealPath: real}, nil
 		}
 	}
-	return Executable{}, fmt.Errorf("provider executable not found: %s", binary)
+	return Executable{}, fmt.Errorf("%w: %s", ErrExecutableNotFound, binary)
 }
 
 // Executable discovery follows Object.entries precedence on Windows. Other

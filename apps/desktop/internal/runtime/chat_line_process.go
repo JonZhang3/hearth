@@ -27,6 +27,7 @@ type lineProcess struct {
 	exited  chan struct{}
 	launch  mcpLaunch
 	release func()
+	errors  *providers.OutputTail
 	// fingerprint is the launch the process runs with. A turn that adopts a
 	// running process must not pass it off as launched with newer settings.
 	fingerprint string
@@ -45,28 +46,48 @@ func (service *ChatService) startLineProcess(thread c.ChatThread, config c.Provi
 	processCtx, stop := context.WithCancel(context.Background())
 	// The command's own pipe closes as soon as the process exits, which drops
 	// output not read yet, such as the reason a CLI gives before it quits.
-	var written *os.File
+	var written, reported *os.File
+	var diagnostics io.ReadCloser
+	tail := &providers.OutputTail{}
 	cmd, in, out, err := startProviderCommand(processCtx, config.BinaryPath, args, providers.ProbeCommandOptions{Cwd: cwd, Env: probeEnvironmentEntries(env), Kind: config.Kind}, func(cmd *exec.Cmd) (io.ReadCloser, error) {
-		if written != nil {
-			_ = written.Close() // An earlier attempt to launch failed.
+		if written != nil { // An earlier attempt to launch failed.
+			_, _, _ = written.Close(), reported.Close(), diagnostics.Close()
+			written = nil
 		}
 		ownProcessGroup(cmd)
 		read, write, err := os.Pipe()
 		if err != nil {
 			return nil, err
 		}
+		readErrors, writeErrors, err := os.Pipe()
+		if err != nil {
+			_, _ = read.Close(), write.Close()
+			return nil, err
+		}
 		cmd.Stdout, written = write, write
+		cmd.Stderr, reported, diagnostics = writeErrors, writeErrors, readErrors
 		return read, nil
 	})
 	if written != nil {
-		_ = written.Close()
+		_, _ = written.Close(), reported.Close()
 	}
 	if err != nil {
+		if diagnostics != nil {
+			_ = diagnostics.Close()
+		}
 		stop()
 		launch.cleanup()
 		return nil, err
 	}
-	p := &lineProcess{cmd: cmd, stop: stop, in: in, lines: make(chan []byte, 1024), exited: make(chan struct{}), launch: launch}
+	reportedAll := make(chan struct{})
+	go func() {
+		// Read on after the process exits: what it left running can still
+		// write here, and would end if nobody read.
+		_, _ = io.Copy(tail, diagnostics)
+		_ = diagnostics.Close()
+		close(reportedAll)
+	}()
+	p := &lineProcess{cmd: cmd, stop: stop, in: in, lines: make(chan []byte, 1024), exited: make(chan struct{}), launch: launch, errors: tail}
 	ownProviderPIDs.Store(cmd.Process.Pid, struct{}{})
 	p.release = service.resources.observeProcess(thread.WorktreeID, "chat", thread.Title, func() int { return cmd.Process.Pid })
 	drained := make(chan struct{})
@@ -85,6 +106,10 @@ func (service *ChatService) startLineProcess(thread c.ChatThread, config c.Provi
 	}()
 	go func() {
 		_ = cmd.Wait()
+		select {
+		case <-reportedAll:
+		case <-time.After(100 * time.Millisecond):
+		}
 		close(p.exited)
 		// A process it left behind can hold the output open.
 		select {
@@ -105,6 +130,16 @@ func (p *lineProcess) alive() bool {
 	default:
 		return true
 	}
+}
+
+// ended adds what the CLI wrote to stderr to err. It is for a CLI that closed
+// its output, which it does by quitting.
+func (p *lineProcess) ended(err error) error {
+	select {
+	case <-p.exited:
+	case <-time.After(time.Second):
+	}
+	return withProviderOutput(err, p.errors)
 }
 
 func (p *lineProcess) send(message map[string]any) error {

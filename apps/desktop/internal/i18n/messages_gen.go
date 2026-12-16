@@ -829,14 +829,29 @@ func (t Translator) ChatFailureFreeUsageLimit() string {
 func (t Translator) ChatFailureOutcomeUnknown() string {
 	return catalog.Format(t.Locale, "chat.failure.outcomeUnknown", map[string]any{})
 }
+func (t Translator) ChatFailureProviderBusy() string {
+	return catalog.Format(t.Locale, "chat.failure.providerBusy", map[string]any{})
+}
+func (t Translator) ChatFailureProviderStart() string {
+	return catalog.Format(t.Locale, "chat.failure.providerStart", map[string]any{})
+}
 func (t Translator) ChatFailureReply() string {
 	return catalog.Format(t.Locale, "chat.failure.reply", map[string]any{})
+}
+func (t Translator) ChatFailureSessionMissing() string {
+	return catalog.Format(t.Locale, "chat.failure.sessionMissing", map[string]any{})
+}
+func (t Translator) ChatFailureSignIn() string {
+	return catalog.Format(t.Locale, "chat.failure.signIn", map[string]any{})
 }
 func (t Translator) ChatFailureUnsent() string {
 	return catalog.Format(t.Locale, "chat.failure.unsent", map[string]any{})
 }
 func (t Translator) ChatFailureUnsentMark() string {
 	return catalog.Format(t.Locale, "chat.failure.unsentMark", map[string]any{})
+}
+func (t Translator) ChatFailureUsageLimit() string {
+	return catalog.Format(t.Locale, "chat.failure.usageLimit", map[string]any{})
 }
 func (t Translator) ChatFullAccess() string {
 	return catalog.Format(t.Locale, "chat.fullAccess", map[string]any{})

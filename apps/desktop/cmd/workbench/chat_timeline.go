@@ -12,6 +12,7 @@ import (
 
 	core "github.com/JonZhang3/hearth/internal/core"
 
+	"github.com/JonZhang3/hearth/apps/desktop/internal/i18n"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/icons"
 	u "github.com/JonZhang3/hearth/apps/desktop/internal/ui"
 	c "github.com/JonZhang3/hearth/internal/contracts"
@@ -643,6 +644,9 @@ func (d *desktop) chatActivity(ctx *n.Context, view *chatView, activity c.ChatAc
 		}
 		if activity.Payload["reason"] == "rate-limit" {
 			detail = tr.ToolRateLimited()
+			if resets := chatFailureResets(tr, activity.Payload, ctx.Now()); resets != "" {
+				detail += " " + resets
+			}
 		}
 		t.Alert(ctx, u.AlertOptions{Variant: u.AlertWarning, Icon: func() { n.Icon(ctx, icons.Get("AlertCircleIcon", false)).Size(16, 16) }, Content: func() {
 			t.AlertTitle(ctx, tr.ChatResponseWarning())
@@ -709,7 +713,8 @@ func (d *desktop) chatActivity(ctx *n.Context, view *chatView, activity c.ChatAc
 				return
 			}
 		}
-		if activity.EventType == "turn.failed" && sendFailed {
+		cause := chatFailureCause(tr, activity.Payload, ctx.Now())
+		if activity.EventType == "turn.failed" && sendFailed && (cause == "" || view.snapshot != nil && view.snapshot.Thread.SideMode == c.ChatSideModeReadOnly) {
 			if view.snapshot != nil && view.snapshot.Thread.SideMode == c.ChatSideModeReadOnly && detail != "" {
 				n.Text(ctx, detail).FillWidth().FontSize(t.UIFontSize).TextColor(t.Tokens.Color("destructive")).Role(n.RoleAlert).Selectable()
 				return
@@ -722,7 +727,12 @@ func (d *desktop) chatActivity(ctx *n.Context, view *chatView, activity c.ChatAc
 		}
 		if activity.EventType == "turn.failed" {
 			label := tr.ChatFailureReply()
-			if archivedChatFailure(detail) {
+			if sendFailed {
+				label = tr.ChatFailureUnsentMark()
+			}
+			if cause != "" {
+				label += " · " + cause
+			} else if archivedChatFailure(detail) {
 				label += " · " + tr.ChatFailureArchived()
 			}
 			expanded := view.expanded[activity.ID]
@@ -784,6 +794,37 @@ func (d *desktop) chatActivity(ctx *n.Context, view *chatView, activity c.ChatAc
 			n.Text(ctx, detail).FillWidth().Font(t.CodeFont).FontSize(t.CodeFontSize)
 		})
 	})
+}
+
+// chatFailureCause names why a Turn failed, if the Runtime knows, and when a
+// usage limit ends.
+func chatFailureCause(tr i18n.Translator, payload map[string]any, now time.Time) string {
+	switch payload["reason"] {
+	case c.ChatFailureUsageLimit:
+		cause := tr.ChatFailureUsageLimit()
+		if resets := chatFailureResets(tr, payload, now); resets != "" {
+			cause += " · " + resets
+		}
+		return cause
+	case c.ChatFailureSignIn:
+		return tr.ChatFailureSignIn()
+	case c.ChatFailureSessionMissing:
+		return tr.ChatFailureSessionMissing()
+	case c.ChatFailureProviderStart:
+		return tr.ChatFailureProviderStart()
+	case c.ChatFailureProviderBusy:
+		return tr.ChatFailureProviderBusy()
+	}
+	return ""
+}
+
+func chatFailureResets(tr i18n.Translator, payload map[string]any, now time.Time) string {
+	text, _ := payload["resetsAt"].(string)
+	resets, err := time.Parse(time.RFC3339, text)
+	if err != nil || !resets.After(now) {
+		return ""
+	}
+	return providerUsageResetAt(tr, &resets, now)
 }
 
 func archivedChatFailure(detail string) bool {

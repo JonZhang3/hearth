@@ -455,6 +455,30 @@ func (s *ProviderUsage) ingestCodexLimits(config c.ProviderInstanceConfig, accou
 	s.publish(value)
 }
 
+// limitsReset tells when an account that used up its limits can go on. It is
+// zero when that is not known.
+func (s *ProviderUsage) limitsReset(instance string, account *string) time.Time {
+	var resets time.Time
+	if s == nil {
+		return resets
+	}
+	s.mu.Lock()
+	value := s.cache[providerQuotaKey(instance, account)]
+	s.mu.Unlock()
+	for _, window := range []*c.ProviderUsageWindow{value.Session, value.Weekly} {
+		if window == nil || window.UsedPercent < 100 {
+			continue
+		}
+		if window.ResetsAt == nil {
+			return time.Time{}
+		}
+		if window.ResetsAt.After(resets) {
+			resets = *window.ResetsAt
+		}
+	}
+	return resets
+}
+
 func (s *ProviderUsage) refreshAfterClaudeTurn(instance string, account *string) {
 	if s == nil {
 		return

@@ -340,7 +340,7 @@ func (d *desktop) recoverChatSubmission(view *chatView, submission c.ChatCompose
 				// The message returns to the Composer, or stays marked unsent when
 				// newer text already fills it; either way one toast says why.
 				if submission.Status == "failed" {
-					d.showChatSendFailure(submission.CommandID, errors.New(submission.Error))
+					d.showChatSendFailure(submission.CommandID, errors.New(submission.Error), chatSubmissionFailure(snapshot, submission.MessageID))
 				}
 				if !retain {
 					d.focusRecoveredChat(view)
@@ -367,11 +367,43 @@ func (d *desktop) focusRecoveredChat(view *chatView) {
 }
 
 // showChatSendFailure reports a message the Provider never started, in words
-// a user can act on rather than the Provider's raw error.
-func (d *desktop) showChatSendFailure(id string, err error) {
-	if d.toasts != nil {
-		d.toasts.Show(u.ToastError, d.tr.ChatFailureUnsent(), u.ToastOptions{ID: id, Description: d.tr.UserError(err, "userErrors.chatSend")})
+// a user can act on rather than the Provider's raw error. failure is the one
+// the Runtime recorded, if it did.
+func (d *desktop) showChatSendFailure(id string, err error, failure *c.ChatActivity) {
+	if d.toasts == nil {
+		return
 	}
+	description := d.tr.UserError(err, "userErrors.chatSend")
+	if failure != nil {
+		switch failure.Payload["reason"] {
+		case c.ChatFailureSignIn:
+			description = d.tr.UserErrorsAuth()
+		case c.ChatFailureProviderStart:
+			description = d.tr.UserErrorsChatProviderLaunch()
+		case c.ChatFailureUsageLimit, c.ChatFailureProviderBusy:
+			description = chatFailureCause(d.tr, failure.Payload, time.Now())
+		}
+	}
+	d.toasts.Show(u.ToastError, d.tr.ChatFailureUnsent(), u.ToastOptions{ID: id, Description: description})
+}
+
+// chatSubmissionFailure finds why the Turn of a message failed.
+func chatSubmissionFailure(snapshot *c.ChatThreadSnapshot, messageID string) *c.ChatActivity {
+	if snapshot == nil {
+		return nil
+	}
+	for i := range snapshot.Messages {
+		if snapshot.Messages[i].ID != messageID {
+			continue
+		}
+		turn := (chatTimelineEntry{message: &snapshot.Messages[i]}).turnID()
+		for j := range snapshot.Activities {
+			if a := &snapshot.Activities[j]; a.EventType == "turn.failed" && (chatTimelineEntry{activity: a}).turnID() == turn {
+				return a
+			}
+		}
+	}
+	return nil
 }
 
 func (d *desktop) showChatError(err error) {
@@ -1133,7 +1165,7 @@ func (d *desktop) submitChat(view *chatView, mode c.ChatSendMode) {
 					view.invalidateSessionAccess()
 					view.sessionAccess = "occupied"
 				} else {
-					d.showChatSendFailure(commandID, err)
+					d.showChatSendFailure(commandID, err, nil)
 				}
 			}
 			if d.window != nil {

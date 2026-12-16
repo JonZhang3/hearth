@@ -223,7 +223,11 @@ func (service *ChatService) startCodexHost(ctx context.Context, key codexHostKey
 	if err != nil {
 		client.Close()
 		ownProviderPIDs.Delete(pid)
-		return nil, err
+		if ctx.Err() != nil {
+			return nil, err
+		}
+		<-client.Done()
+		return nil, providerStartFailure(fmt.Errorf("Codex did not start: %w", err), client.Diagnostics())
 	}
 	h := &codexHost{key: key, host: codex.NewHost(client), fingerprint: fingerprint, loaded: map[string]*codexLoadedThread{}, unloading: map[string]chan struct{}{}, loading: map[string]chan struct{}{}, threadTTL: codexThreadIdleTTL, drained: make(chan struct{}), hosts: &service.codexHosts, home: codexHome(launch.env, launch.home), skills: service.skills}
 	// Chats of several Worktrees share it, so it counts toward Hearth itself.

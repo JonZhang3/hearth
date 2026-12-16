@@ -14,6 +14,7 @@ import (
 	"maps"
 	"net/http"
 	"net/url"
+	"os/exec"
 	"reflect"
 	"slices"
 	"strings"
@@ -57,10 +58,15 @@ func startOpenCodeWorktree(parent context.Context, config c.ProviderInstanceConf
 	} else {
 		env["OPENCODE_SERVER_PASSWORD"] = uuid.NewString()
 		args := append(append([]string{}, config.LaunchArgs...), "serve", "--hostname", "127.0.0.1", "--port", "0")
-		cmd, in, out, startErr := startCatalogCommand(ctx, config.BinaryPath, args, providers.ProbeCommandOptions{Cwd: worktree, Env: probeEnvironmentEntries(env), Kind: config.Kind})
+		diagnostics := &providers.OutputTail{}
+		cmd, in, output, startErr := startProviderCommand(ctx, config.BinaryPath, args, providers.ProbeCommandOptions{Cwd: worktree, Env: probeEnvironmentEntries(env), Kind: config.Kind}, func(cmd *exec.Cmd) (io.ReadCloser, error) {
+			cmd.Stderr = diagnostics
+			return cmd.StdoutPipe()
+		})
 		if startErr != nil {
 			return nil, nil, startErr
 		}
+		out := providerLines(output)
 		_ = in.Close()
 		drained := make(chan struct{})
 		cleanupChild = func() { cancel(); <-drained; _ = cmd.Wait() }
@@ -91,7 +97,13 @@ func startOpenCodeWorktree(parent context.Context, config c.ProviderInstanceConf
 			}
 		}()
 		select {
-		case value := <-address:
+		case value, ok := <-address:
+			if !ok {
+				// The rest of what it wrote is read once it has exited.
+				cleanupChild()
+				cleanupChild = func() {}
+				return nil, nil, providerStartFailure(errors.New("OpenCode server did not start"), diagnostics)
+			}
 			endpoint, err = url.Parse(value)
 			if err == nil && (endpoint.Scheme != "http" || endpoint.Hostname() != "127.0.0.1") {
 				return nil, nil, errors.New("OpenCode did not start on loopback")
@@ -99,7 +111,7 @@ func startOpenCodeWorktree(parent context.Context, config c.ProviderInstanceConf
 		case <-ctx.Done():
 			return nil, nil, ctx.Err()
 		case <-time.After(15 * time.Second):
-			return nil, nil, errors.New("OpenCode server did not start")
+			return nil, nil, providerStartFailure(errors.New("OpenCode server did not start in time"), diagnostics)
 		}
 	}
 	if err != nil || endpoint == nil || endpoint.Host == "" || endpoint.User != nil || (endpoint.Scheme != "http" && endpoint.Scheme != "https") {
@@ -217,13 +229,19 @@ func openCodeResponseError(value any) error {
 		return errOpenCodeAborted
 	}
 	detail := chatProviderString(chatProviderObject(failure, "data"), "message")
+	err := errors.New("OpenCode could not complete the response")
 	if detail != "" {
-		return fmt.Errorf("OpenCode %s: %s", name, detail)
+		err = fmt.Errorf("OpenCode %s: %s", name, detail)
+	} else if name != "" {
+		err = fmt.Errorf("OpenCode: %s", name)
 	}
-	if name != "" {
-		return fmt.Errorf("OpenCode: %s", name)
+	if name == "ProviderAuthError" {
+		return chatFailure{error: err, reason: c.ChatFailureSignIn}
 	}
-	return errors.New("OpenCode could not complete the response")
+	if status, ok := chatProviderObject(failure, "data")["statusCode"].(float64); ok {
+		detail = fmt.Sprintf("%d %s", int(status), detail)
+	}
+	return readChatFailure(err, detail, time.Now())
 }
 
 func openCodeRetryLimit(status map[string]any) bool {

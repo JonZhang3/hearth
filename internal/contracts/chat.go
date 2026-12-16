@@ -12,6 +12,16 @@ const ChatFailureOpenCodeFreeUsageLimit = "opencode-free-usage-limit"
 // ChatFailureOpenCodeOutcomeUnknown marks a submission whose execution could not be verified.
 const ChatFailureOpenCodeOutcomeUnknown = "opencode-outcome-unknown"
 
+// Causes any Provider can have, as the reason of a turn.failed activity. A
+// usage limit can also carry resetsAt, the time it ends.
+const (
+	ChatFailureUsageLimit     = "usage-limit"
+	ChatFailureSignIn         = "sign-in"
+	ChatFailureSessionMissing = "session-missing"
+	ChatFailureProviderStart  = "provider-start"
+	ChatFailureProviderBusy   = "provider-busy"
+)
+
 const DefaultChatTitle = "New Chat"
 
 type ChatThread struct {

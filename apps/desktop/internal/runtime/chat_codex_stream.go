@@ -5,6 +5,9 @@ import (
 	"encoding/json"
 	"log"
 	"maps"
+	"regexp"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -267,4 +270,47 @@ func (service *ChatService) settleCodexAgents(execution *chatExecution, root str
 			return
 		}
 	}
+}
+
+// codexRetryNotice shows that Codex tries a failed request again. Codex reports
+// each attempt and then goes on without saying that one succeeded.
+type codexRetryNotice struct {
+	thread, turn string
+	shown        bool
+}
+
+// Codex counts its attempts only in the message: "Reconnecting... 2/5".
+var codexRetryAttempt = regexp.MustCompile(`(\d+)/(\d+)\s*$`)
+
+// follow returns what event changes in the notice.
+func (r *codexRetryNotice) follow(event codex.Message) *codex.Message {
+	var params struct {
+		ThreadID  string `json:"threadId"`
+		TurnID    string `json:"turnId"`
+		WillRetry bool   `json:"willRetry"`
+		Error     struct {
+			Message           string `json:"message"`
+			AdditionalDetails string `json:"additionalDetails"`
+		} `json:"error"`
+	}
+	failed := event.Method == "error"
+	if !failed && (!r.shown || !strings.HasPrefix(event.Method, "item/") && event.Method != "turn/completed") {
+		return nil
+	}
+	if json.Unmarshal(event.Params, &params) != nil || params.ThreadID != r.thread || failed && (params.TurnID != r.turn || !params.WillRetry) {
+		return nil
+	}
+	item := map[string]any(nil)
+	if failed {
+		item = map[string]any{"type": "retry", "attempt": 1, "message": params.Error.AdditionalDetails}
+		if attempt := codexRetryAttempt.FindStringSubmatch(params.Error.Message); attempt != nil {
+			item["attempt"], _ = strconv.Atoi(attempt[1])
+			item["maxAttempts"], _ = strconv.Atoi(attempt[2])
+		} else if params.Error.AdditionalDetails == "" {
+			item["message"] = params.Error.Message
+		}
+	}
+	r.shown = failed
+	raw, _ := json.Marshal(map[string]any{"threadId": r.thread, "turnId": r.turn, "itemId": "codex:retry", "item": item})
+	return &codex.Message{Method: "provider.retry", Params: raw}
 }

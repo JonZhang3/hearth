@@ -47,6 +47,7 @@ func (service *ChatService) projectProviderTurn(execution *chatExecution, provid
 			Status string `json:"status"`
 			Error  *struct {
 				Message string `json:"message"`
+				Info    any    `json:"codexErrorInfo"`
 			} `json:"error"`
 		} `json:"turn"`
 	}
@@ -61,6 +62,13 @@ func (service *ChatService) projectProviderTurn(execution *chatExecution, provid
 		if turn != "" && turn != execution.nativeTurnID {
 			return nil
 		}
+	}
+	failureDetail, failurePayload := "", map[string]any{}
+	if failure := params.Turn.Error; failure != nil && event.Method == "turn/completed" && params.Turn.Status == "failed" {
+		// The limit's end is read under the quota's lock, whose holders also read
+		// storage, so it must not wait until storage is locked below.
+		failureDetail = failure.Message
+		failurePayload = chatFailurePayload(codexTurnFailure(failureDetail, failure.Info, execution.codexLimitReset))
 	}
 	// Reviews have their own identity even when several reviews target one command.
 	if provider == "codex" {
@@ -429,14 +437,10 @@ func (service *ChatService) projectProviderTurn(execution *chatExecution, provid
 				}
 			}
 			if state == "failed" {
-				detail := ""
-				if params.Turn.Error != nil {
-					detail = params.Turn.Error.Message
-				}
-				if activeWriterMessage.MatchString(detail) {
+				if activeWriterMessage.MatchString(failureDetail) {
 					thread.ComposerBlock = "active-writer"
 				}
-				write.Activities = append(write.Activities, c.ChatActivity{ID: uuid.NewString(), ThreadID: id, TurnID: execution.logicalTurn, LogicalTurnID: execution.logicalTurn, Ordinal: thread.NextOrdinal, Kind: "error", EventType: "turn.failed", Status: "failed", Title: detail, Payload: map[string]any{}, CreatedAt: now, UpdatedAt: now})
+				write.Activities = append(write.Activities, c.ChatActivity{ID: uuid.NewString(), ThreadID: id, TurnID: execution.logicalTurn, LogicalTurnID: execution.logicalTurn, Ordinal: thread.NextOrdinal, Kind: "error", EventType: "turn.failed", Status: "failed", Title: failureDetail, Payload: failurePayload, CreatedAt: now, UpdatedAt: now})
 				thread.NextOrdinal++
 			}
 			for _, activity := range execution.activities {
@@ -1016,13 +1020,7 @@ func (service *ChatService) finishExecution(execution *chatExecution, id string,
 			if failure != nil {
 				detail = failure.Error()
 			}
-			payload := map[string]any{}
-			if errors.Is(failure, errOpenCodeFreeUsageLimit) {
-				payload["reason"] = c.ChatFailureOpenCodeFreeUsageLimit
-			} else if errors.Is(failure, errOpenCodeOutcomeUnknown) {
-				payload["reason"] = c.ChatFailureOpenCodeOutcomeUnknown
-			}
-			write.Activities = append(write.Activities, c.ChatActivity{ID: uuid.NewString(), ThreadID: id, TurnID: execution.logicalTurn, LogicalTurnID: execution.logicalTurn, Ordinal: thread.NextOrdinal, Kind: "error", EventType: "turn.failed", Status: "failed", Title: detail, Payload: payload, CreatedAt: now, UpdatedAt: now})
+			write.Activities = append(write.Activities, c.ChatActivity{ID: uuid.NewString(), ThreadID: id, TurnID: execution.logicalTurn, LogicalTurnID: execution.logicalTurn, Ordinal: thread.NextOrdinal, Kind: "error", EventType: "turn.failed", Status: "failed", Title: detail, Payload: chatFailurePayload(failure), CreatedAt: now, UpdatedAt: now})
 			thread.NextOrdinal++
 		}
 		// Failed startup stays in the transcript and submission ledger. Recovery

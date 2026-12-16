@@ -54,6 +54,7 @@ type chatExecution struct {
 	stopDone           chan struct{}
 	stopErr            error
 	codexHome          string
+	codexLimitReset    func() time.Time // When the account's used up limits end.
 	hookInstances      map[string]int
 	reasoning          map[string]*codexReasoning
 	messages           map[string]*c.ChatMessage
@@ -653,6 +654,7 @@ func (service *ChatService) runTurn(ctx context.Context, execution *chatExecutio
 	}
 	defer host.release()
 	execution.codexHome = host.home
+	execution.codexLimitReset = func() time.Time { return service.usage.limitsReset(usageConfig.InstanceID, usageAccount) }
 	execution.timing.mark("launch")
 	client = host.host.Client()
 	opened, err := service.openCodexThread(ctx, host, launch, thread, codex.ThreadOptions{CWD: worktree.Path, ResumeID: resume, RuntimeMode: thread.RuntimeMode, Selection: selection})
@@ -727,6 +729,7 @@ func (service *ChatService) runTurn(ctx context.Context, execution *chatExecutio
 			service.settleCodexAgents(execution, opened.Thread.ID, session)
 			return
 		}
+		retry := codexRetryNotice{thread: opened.Thread.ID, turn: execution.nativeTurnID}
 		err := projectCodexStream(session.Events(), end.release, func(event codex.Message) error {
 			if event.Method == "account/rateLimits/updated" {
 				service.usage.ingestCodexLimits(usageConfig, usageAccount, event.Params)
@@ -737,6 +740,11 @@ func (service *ChatService) runTurn(ctx context.Context, execution *chatExecutio
 			}
 			if failed.Load() {
 				return nil
+			}
+			if notice := retry.follow(event); notice != nil {
+				if err := service.projectCodex(execution, opened.Thread.ID, *notice); err != nil {
+					return err
+				}
 			}
 			if status := codexTurnEnded(event, opened.Thread.ID, execution.nativeTurnID); status != "" {
 				stopped, working := execution.stopped(), len(end.agents) > 0
