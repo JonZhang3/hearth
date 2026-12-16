@@ -43,7 +43,8 @@ func (p *chatProviderTurn) runPi(parent context.Context) (result error) {
 		process = nil
 	}
 	var err error
-	if process != nil {
+	launched := process == nil
+	if !launched {
 		p.execution.timing.mark("reuse")
 	} else {
 		reportChatTurnStage(ctx, chatProcessStage(p.resume != ""))
@@ -97,10 +98,8 @@ func (p *chatProviderTurn) runPi(parent context.Context) (result error) {
 	effort := core.GetReasoningEffort(p.selection)
 	command := p.command
 	if !adopted {
-		err = send(map[string]any{"type": "get_state", "id": stateID})
-	}
-	if err != nil {
-		return err
+		// This fails only when Pi has quit, and its output then says why.
+		_ = send(map[string]any{"type": "get_state", "id": stateID})
 	}
 	modelProvider, model, ok := strings.Cut(p.selection.Model, "/")
 	if !ok {
@@ -267,6 +266,21 @@ func (p *chatProviderTurn) runPi(parent context.Context) (result error) {
 	toolInputs := map[string]any{}
 	agentAliases := map[string]string{}
 	awaitChildSettlement := false
+	// Pi reads no input until its extensions have started, so a question one of
+	// them asks by then cannot be answered.
+	stateKnown, startupQuestion := adopted, ""
+	startupError := func(err error) error {
+		if !stateKnown && startupQuestion != "" {
+			return fmt.Errorf("A Pi extension asked %q while Pi was starting, before Pi can receive an answer", startupQuestion)
+		}
+		return err
+	}
+	launchLimit := process.stepLimit
+	if launched {
+		launchLimit = piLaunchLimit
+	}
+	startup, questionOpen := time.NewTimer(launchLimit), false
+	defer startup.Stop()
 	for {
 		var line []byte
 		var open bool
@@ -276,8 +290,19 @@ func (p *chatProviderTurn) runPi(parent context.Context) (result error) {
 				if err := ctx.Err(); err != nil {
 					return err
 				}
-				return errors.New("Pi disconnected before the turn settled; its final result is unknown")
+				return startupError(errors.New("Pi disconnected before the turn settled; its final result is unknown"))
 			}
+		case <-startup.C:
+			if promptSent {
+				continue
+			}
+			// The time the user took to answer is not Pi's.
+			if stateKnown && questionOpen {
+				questionOpen = p.awaitingReply()
+				startup.Reset(process.stepLimit)
+				continue
+			}
+			return startupError(errors.New("Pi did not become ready for the message"))
 		case <-wake:
 			if !promptAccepted || settled || steering != nil || p.thread.IsSideChat() || command != "" {
 				continue
@@ -431,7 +456,9 @@ func (p *chatProviderTurn) runPi(parent context.Context) (result error) {
 			if event["success"] != true {
 				return fmt.Errorf("Pi %s failed: %s", chatProviderString(event, "command"), chatProviderString(event, "error"))
 			}
+			startup.Reset(process.stepLimit)
 			if id == stateID {
+				stateKnown = true
 				data := chatProviderObject(event, "data")
 				cursor := chatProviderString(data, "sessionFile")
 				if p.resume != "" && !sameHistoryPath(cursor, p.resume) {
@@ -645,8 +672,17 @@ func (p *chatProviderTurn) runPi(parent context.Context) (result error) {
 				awaitChildSettlement = true
 				continue
 			}
+			// An extension can ask before the message is sent, such as when the
+			// model changes, and holds Pi until it is answered.
 			if !promptSent {
-				continue
+				if err = p.handlePiQuestion(ctx, event, send); err == nil && p.awaitingReply() {
+					questionOpen = true
+					if !stateKnown {
+						startupQuestion = chatProviderString(event, "title")
+						startup.Reset(process.stepLimit)
+					}
+				}
+				break
 			}
 			switch event["method"] {
 			case "notify":

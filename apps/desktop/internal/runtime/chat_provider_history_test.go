@@ -1061,6 +1061,103 @@ for line in sys.stdin:
 	}
 }
 
+// A Pi extension can ask before the message is sent and holds Pi until it is
+// answered. The question must reach the user and its answer must reach Pi, or
+// the Chat waits forever. One asked before Pi reads input must fail the turn
+// with that reason, as Pi quits without the answer.
+func TestPiQuestionBeforeTheMessageReachesTheUser(t *testing.T) {
+	t.Parallel()
+	for _, starting := range []bool{false, true} {
+		t.Run(fmt.Sprint("while starting ", starting), func(t *testing.T) {
+			t.Parallel()
+			session := uuid.NewString()
+			service, storage, _ := fixtureChatService(t, "pi", session, `import json, os, sys
+root = os.path.dirname(os.path.realpath(__file__))
+if '--version' in sys.argv:
+    print('1.10.0'); sys.exit(0)
+session, journal = `+strconv.Quote(session)+`, os.path.join(root, 'session.jsonl')
+open(journal, 'a').write('{}\n')
+def out(**event): print(json.dumps(event), flush=True)
+def ask(): out(type='extension_ui_request', id='ask', method='confirm', title='Switch model?', message='')
+if `+map[bool]string{true: "True", false: "False"}[starting]+`:
+    ask(); sys.exit(0)
+for line in sys.stdin:
+    event = json.loads(line)
+    kind = event['type']
+    if kind == 'set_model':
+        ask()
+        answer = json.loads(sys.stdin.readline())
+        assert answer['type'] == 'extension_ui_response' and answer['id'] == 'ask'
+        confirmed = answer['confirmed']
+    data = {'sessionFile':journal,'sessionId':session,'isStreaming':False} if kind == 'get_state' else {}
+    out(type='response', id=event.get('id'), command=kind, success=True, data=data)
+    if kind == 'prompt':
+        out(type='message_start', message={'role':'assistant','timestamp':1})
+        out(type='message_end', message={'role':'assistant','timestamp':1,'content':[{'type':'text','text':'confirmed' if confirmed else 'refused'}]})
+        out(type='agent_settled')
+`)
+			sendFixtureMessage(t, service, "first")
+			if starting {
+				failed := awaitChat(t, storage, "its failure", func(snapshot *c.ChatThreadSnapshot) bool { return snapshot.Thread.Status == "failed" })
+				if !slices.ContainsFunc(failed.Activities, func(a c.ChatActivity) bool {
+					return a.EventType == "turn.failed" && strings.Contains(a.Title, "Switch model?")
+				}) {
+					t.Fatalf("the failure does not name the question: %+v", failed.Activities)
+				}
+				return
+			}
+			waiting := awaitChat(t, storage, "its question", func(snapshot *c.ChatThreadSnapshot) bool { return len(snapshot.PendingInteractions) == 1 })
+			var form struct{ Questions []c.ChatQuestion }
+			if err := json.Unmarshal(waiting.PendingInteractions[0].Interaction, &form); err != nil || len(form.Questions) != 1 {
+				t.Fatalf("the question has no form: %s %v", waiting.PendingInteractions[0].Interaction, err)
+			}
+			params, _ := json.Marshal(map[string]any{"threadId": "chat", "requestId": waiting.PendingInteractions[0].RequestID, "answers": map[string][]string{form.Questions[0].ID: {"true"}}})
+			if _, err := service.respondInteraction(t.Context(), c.Request{Method: "chat.userInput.respond", Params: params}); err != nil {
+				t.Fatal(err)
+			}
+			settledReplies(t, service, storage, "confirmed")
+		})
+	}
+}
+
+// A Pi that starts slowly, or is held by a question the user takes long to
+// answer, must still get the message: neither delay means Pi is stuck.
+func TestPiWaitsForSlowStartAndSlowAnswer(t *testing.T) {
+	t.Parallel()
+	session := uuid.NewString()
+	service, storage, _ := fixtureChatService(t, "pi", session, `import json, os, sys, time
+root = os.path.dirname(os.path.realpath(__file__))
+if '--version' in sys.argv:
+    print('1.10.0'); sys.exit(0)
+session, journal = `+strconv.Quote(session)+`, os.path.join(root, 'session.jsonl')
+open(journal, 'a').write('{}\n')
+def out(**event): print(json.dumps(event), flush=True)
+time.sleep(1.5)
+for line in sys.stdin:
+    event = json.loads(line)
+    kind = event['type']
+    if kind == 'set_model':
+        out(type='extension_ui_request', id='ask', method='confirm', title='Switch model?', message='')
+        sys.stdin.readline()
+        time.sleep(0.5)
+    data = {'sessionFile':journal,'sessionId':session,'isStreaming':False} if kind == 'get_state' else {}
+    out(type='response', id=event.get('id'), command=kind, success=True, data=data)
+    if kind == 'prompt':
+        out(type='message_start', message={'role':'assistant','timestamp':1})
+        out(type='message_end', message={'role':'assistant','timestamp':1,'content':[{'type':'text','text':'ready'}]})
+        out(type='agent_settled')
+`)
+	service.piStepLimit = time.Second
+	sendFixtureMessage(t, service, "first")
+	waiting := awaitChat(t, storage, "its question", func(snapshot *c.ChatThreadSnapshot) bool { return len(snapshot.PendingInteractions) == 1 })
+	time.Sleep(700 * time.Millisecond)
+	params, _ := json.Marshal(map[string]any{"threadId": "chat", "requestId": waiting.PendingInteractions[0].RequestID, "answers": map[string][]string{"ask": {"true"}}})
+	if _, err := service.respondInteraction(t.Context(), c.Request{Method: "chat.userInput.respond", Params: params}); err != nil {
+		t.Fatal(err)
+	}
+	settledReplies(t, service, storage, "ready")
+}
+
 // When Hearth cannot record a Codex turn it stops that turn. The Chat must show
 // the failure, not claim that the user stopped it.
 func TestCodexTurnHearthCannotRecordShowsTheFailure(t *testing.T) {

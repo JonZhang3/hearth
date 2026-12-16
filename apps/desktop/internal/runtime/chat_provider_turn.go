@@ -197,6 +197,13 @@ func (p *chatProviderTurn) request(kind, providerID string, payload map[string]a
 	return p.emit(kind, payload, request)
 }
 
+// awaitingReply tells whether the user has a request of this turn to answer.
+func (p *chatProviderTurn) awaitingReply() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return len(p.replies) > 0
+}
+
 func (p *chatProviderTurn) expire(providerID string) error {
 	return p.resolveProviderRequest(providerID, nil, false)
 }

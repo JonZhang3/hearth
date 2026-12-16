@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"path/filepath"
@@ -19,6 +20,7 @@ type piProcess struct {
 	directSessionID  string
 	side             bool
 	legacySettlement bool
+	stepLimit        time.Duration
 }
 
 // piLaunchFingerprint covers what a Pi process reads at launch.
@@ -57,7 +59,7 @@ func (service *ChatService) startPiProcess(ctx context.Context, thread c.ChatThr
 	if err != nil {
 		return nil, err
 	}
-	return &piProcess{lineProcess: base, session: session, side: thread.IsSideChat(), legacySettlement: legacy}, nil
+	return &piProcess{lineProcess: base, session: session, side: thread.IsSideChat(), legacySettlement: legacy, stepLimit: cmp.Or(service.piStepLimit, piStepLimit)}, nil
 }
 
 // providerVersionAtLeast reports what the last check of an installation found.
@@ -71,6 +73,14 @@ func (service *ChatService) providerVersionAtLeast(instanceID, version string) b
 
 // piStopGrace is how long Pi may take to stop a turn before its process ends.
 const piStopGrace = 2 * time.Second
+
+// Limits on what comes before the message. Pi answers nothing until its
+// extensions have loaded, which can include downloading them, and then answers
+// each request at once unless an extension holds it up.
+const (
+	piLaunchLimit = 10 * time.Minute
+	piStepLimit   = time.Minute
+)
 
 // stopTurn asks Pi to abandon its turn and reports whether it came to rest,
 // with the session ready for the next turn.

@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/JonZhang3/hearth/internal/core"
@@ -55,6 +56,7 @@ type ChatService struct {
 	remoteBrowserTools    bool
 	queuedBrowserRoutes   map[string]c.BrowserAgentHost
 	providerProcesses     providerProcessPool
+	piStepLimit           time.Duration            // Zero means the default.
 	versionOperations     map[string]chan struct{} // Protected by mu, keyed by version family.
 	uploads               remoteAttachmentUploads
 	// sideSummaries holds the last side chat summary each parent presented,
