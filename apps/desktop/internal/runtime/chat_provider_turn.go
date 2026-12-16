@@ -20,6 +20,7 @@ type chatProviderTurn struct {
 	autoCompactID              string // Current or most recent automatic compaction in this turn.
 	autoCompactStatus          string
 	openCodeOverflow           bool
+	openCodeStepEnded          bool // The latest reply ended on a tool step.
 	openCodeDirect             map[string]chatDirectInput
 	openCodePending            string
 	openCodePromptDiffs        map[string][]c.SourceControlDiff

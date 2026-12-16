@@ -2197,6 +2197,107 @@ func TestOpenCodeContextOverflowSettlesWithItsRecovery(t *testing.T) {
 	}
 }
 
+// Declining a request ends OpenCode's run without a closing reply, so the Chat
+// would show the agent working forever. A session still working after a tool
+// step must keep its turn, or the rest of its work would go unrecorded.
+func TestOpenCodeDeclinedRequestEndsTurnOnceAtRest(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	db, _ := sqliteFixture(t)
+	seedSQLiteWorktrees(t, db, "ws")
+	seedSQLiteThread(t, db, "ws", "chat", map[string]any{"status": "running", "latestTurn": map[string]any{"turnId": "turn", "state": "running", "requestedAt": chatNow()}})
+	bus, _ := NewRuntimeEventBus("declined")
+	s := &ChatService{storage: db, events: bus, resources: NewWorktreeResources()}
+	sent, probed := make(chan string, 1), make(chan struct{})
+	var outbound atomic.Value
+	var declined atomic.Bool
+	var probe sync.Once
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/session":
+			_, _ = fmt.Fprint(w, `{"id":"owned"}`)
+		case "/session/status":
+			if declined.Load() {
+				_, _ = fmt.Fprint(w, `{}`)
+				return
+			}
+			_, _ = fmt.Fprint(w, `{"owned":{"type":"busy"}}`)
+			if outbound.Load() != nil {
+				probe.Do(func() { close(probed) })
+			}
+		case "/session/owned/message":
+			id, _ := outbound.Load().(string)
+			if id == "" {
+				_, _ = fmt.Fprint(w, `[]`)
+				return
+			}
+			text := "first step"
+			if declined.Load() {
+				text = "declined step"
+			}
+			_ = json.NewEncoder(w).Encode([]any{
+				map[string]any{"info": map[string]any{"id": id, "sessionID": "owned", "role": "user"}},
+				map[string]any{"info": map[string]any{"id": "step", "sessionID": "owned", "parentID": id, "role": "assistant", "finish": "tool-calls", "time": map[string]int{"completed": 1}},
+					"parts": []any{map[string]any{"id": "text", "type": "text", "sessionID": "owned", "messageID": "step", "text": text}}},
+			})
+		case "/permission", "/question":
+			_, _ = fmt.Fprint(w, `[]`)
+		case "/session/owned/prompt_async":
+			var prompt struct{ MessageID string }
+			if err := json.NewDecoder(r.Body).Decode(&prompt); err != nil {
+				t.Error(err)
+			}
+			outbound.Store(prompt.MessageID)
+			sent <- prompt.MessageID
+		case "/event":
+			w.WriteHeader(http.StatusOK)
+			w.(http.Flusher).Flush()
+			idle := func(next <-chan struct{}) bool {
+				select {
+				case <-next:
+				case <-r.Context().Done():
+					return false
+				}
+				_, _ = fmt.Fprint(w, "data: {\"type\":\"session.idle\",\"properties\":{\"sessionID\":\"owned\"}}\n\n")
+				w.(http.Flusher).Flush()
+				return true
+			}
+			select {
+			case <-sent:
+			case <-r.Context().Done():
+				return
+			}
+			ready := make(chan struct{})
+			close(ready)
+			if !idle(ready) { // A late idle of an earlier run.
+				return
+			}
+			select {
+			case <-probed:
+			case <-r.Context().Done():
+				return
+			}
+			declined.Store(true)
+			if idle(ready) {
+				<-r.Context().Done()
+			}
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	cfg := c.ProviderInstanceConfig{Kind: "opencode", InstanceID: "fixture", ServerURL: &server.URL}
+	p := chatProviderTurn{service: s, execution: &chatExecution{logicalTurn: "turn", input: c.ChatSendInput{ThreadID: "chat"}, messages: map[string]*c.ChatMessage{}, activities: map[string]*c.ChatActivity{}}, thread: c.ChatThread{ID: "chat"}, config: cfg, worktree: t.TempDir(), selection: &c.ModelSelection{Model: "local/mock"}, nativeID: "chat"}
+	if err := p.runOpenCode(ctx); !errors.Is(err, errChatTurnComplete) {
+		t.Fatalf("declined turn settled as %v", err)
+	}
+	snap, err := db.ReadChatSnapshot("chat", 20, nil)
+	if err != nil || snap.Thread.LatestTurn.State != "done" || !slices.ContainsFunc(snap.Messages, func(m c.ChatMessage) bool { return m.Content == "declined step" }) {
+		t.Fatalf("turn ended while its session was working: %+v %v", snap, err)
+	}
+}
+
 // Persisted overflow recovery owns the provider replay, even when the summary
 // completed before any of the continuation's SSE events reached Hearth.
 func TestOpenCodeRecoveryKeepsOverflowReplayWithOriginalTurn(t *testing.T) {

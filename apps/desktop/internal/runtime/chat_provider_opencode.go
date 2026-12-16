@@ -696,6 +696,18 @@ func (p *chatProviderTurn) runOpenCode(parent context.Context) (turnErr error) {
 		var statuses map[string]map[string]any
 		return call(http.MethodGet, "/session/status", nil, &statuses) == nil && (statuses[session] == nil || statuses[session]["type"] == "idle")
 	}
+	// Declining a request ends OpenCode's run on the step that asked, without a
+	// closing reply. A session at rest after such a step has ended the turn. The
+	// second read covers a reply that arrived before the session came to rest.
+	settleStopped := func() (bool, error) {
+		if !p.openCodeStepEnded || p.openCodePending != "" || !sessionIdle() {
+			return false, nil
+		}
+		if settled, err := recoverTurn(); err != nil || settled || !p.openCodeStepEnded {
+			return settled, err
+		}
+		return true, p.complete("completed")
+	}
 	// A prompt that exceeds the context reports an error and then compacts.
 	// The error stands only if the session goes idle without a new compaction.
 	var overflow error
@@ -853,6 +865,9 @@ func (p *chatProviderTurn) runOpenCode(parent context.Context) (turnErr error) {
 				if settled, err := recoverTurn(); err != nil || settled {
 					return err
 				}
+				if settled, err := settleStopped(); err != nil || settled {
+					return err
+				}
 			}
 			continue
 		case <-ctx.Done():
@@ -893,6 +908,9 @@ func (p *chatProviderTurn) runOpenCode(parent context.Context) (turnErr error) {
 			// summary is the last message and idle confirms the turn is over.
 			if idle && p.openCodePending == "" && p.autoCompactStatus == "completed" && p.openCodeContinuation == "" && !p.openCodeOverflow {
 				return p.complete("completed")
+			}
+			if settled, err := settleStopped(); err != nil || settled {
+				return err
 			}
 			continue
 		}
@@ -1204,6 +1222,7 @@ func (p *chatProviderTurn) recoverOpenCodeMessages(ctx context.Context, request 
 		}
 	}
 	settled := false
+	p.openCodeStepEnded = false
 	inTurn := false
 	var lastPrompt openCodeMessage
 	var compactionID, continuationID string
@@ -1230,7 +1249,7 @@ func (p *chatProviderTurn) recoverOpenCodeMessages(ctx context.Context, request 
 						return false, err
 					}
 				}
-				settled = false
+				settled, p.openCodeStepEnded = false, false
 				continue
 			}
 			if !inTurn {
@@ -1270,7 +1289,7 @@ func (p *chatProviderTurn) recoverOpenCodeMessages(ctx context.Context, request 
 			if !linked {
 				break
 			}
-			settled = false
+			settled, p.openCodeStepEnded = false, false
 			continue
 		}
 		if info["role"] != "assistant" {
@@ -1326,6 +1345,7 @@ func (p *chatProviderTurn) recoverOpenCodeMessages(ctx context.Context, request 
 			return false, failure
 		}
 		settled = openCodeAssistantFinished(info)
+		p.openCodeStepEnded = !settled && chatProviderObject(info, "time")["completed"] != nil
 	}
 	if settled && p.openCodePending == "" {
 		return true, p.complete("completed")
