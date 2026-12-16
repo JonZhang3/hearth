@@ -10,11 +10,13 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 
 	"github.com/JonZhang3/hearth/apps/desktop/internal/runtime/providers"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/runtime/providers/codex"
 	c "github.com/JonZhang3/hearth/internal/contracts"
+	"go.yaml.in/yaml/v3"
 )
 
 const maxSkillBytes = 256 * 1024
@@ -23,17 +25,26 @@ type discoveredSkill struct {
 	name, description, path, scope, source, invocation string
 	enabled, native                                    bool
 	command                                            bool
+	removed                                            bool // In a directory that holds no installed Skills.
 }
 
 type skillRoot struct{ path, scope, source string }
 
-// Only Provider-owned roots are enumerated. Directory links are resolved and
-// visited once per root, since shared installations commonly use symlinks.
+// scanSkillRoot lists the Skills installed under root. Only Provider-owned
+// roots are enumerated. Directory links are resolved and visited once per
+// root, since shared installations commonly use symlinks.
 func scanSkillRoot(ctx context.Context, root skillRoot) []discoveredSkill {
+	return slices.DeleteFunc(scanSkillFiles(ctx, root, false), func(skill discoveredSkill) bool { return skill.removed })
+}
+
+// scanSkillFiles also reports removed Skills if asked to. Skill managers move
+// what the user removed to a hidden directory such as .trash, and what they
+// turned off to _disabled.
+func scanSkillFiles(ctx context.Context, root skillRoot, includeRemoved bool) []discoveredSkill {
 	var result []discoveredSkill
 	visited := map[string]bool{}
-	var scan func(string, int)
-	scan = func(path string, depth int) {
+	var scan func(string, int, bool)
+	scan = func(path string, depth int, removed bool) {
 		if depth > 10 || ctx.Err() != nil {
 			return
 		}
@@ -53,7 +64,7 @@ func scanSkillRoot(ctx context.Context, root skillRoot) []discoveredSkill {
 			if name == "" {
 				name = filepath.Base(canonical)
 			}
-			result = append(result, discoveredSkill{name: name, description: fields["description"], path: file, scope: root.scope, source: root.source, enabled: true})
+			result = append(result, discoveredSkill{name: name, description: fields["description"], path: file, scope: root.scope, source: root.source, enabled: true, removed: removed})
 			return
 		}
 		entries, err := os.ReadDir(canonical)
@@ -61,41 +72,59 @@ func scanSkillRoot(ctx context.Context, root skillRoot) []discoveredSkill {
 			return
 		}
 		for _, entry := range entries {
-			if depth > 0 && strings.HasPrefix(entry.Name(), ".") {
+			aside := strings.HasPrefix(entry.Name(), ".") || entry.Name() == "_disabled"
+			if aside && !includeRemoved || entry.Name() == ".git" {
 				continue
 			}
 			if entry.IsDir() || entry.Type()&os.ModeSymlink != 0 {
-				scan(filepath.Join(canonical, entry.Name()), depth+1)
+				scan(filepath.Join(canonical, entry.Name()), depth+1, removed || aside)
 			}
 		}
 	}
-	scan(root.path, 0)
+	scan(root.path, 0, false)
 	return result
 }
 
+// skillFrontmatter reads a Skill's name and description. It decodes each field
+// on its own, because files that Providers accept often hold another field, or
+// an unquoted colon, that is not valid YAML.
 func skillFrontmatter(markdown string) map[string]string {
 	fields := map[string]string{}
 	lines := strings.Split(strings.ReplaceAll(markdown, "\r\n", "\n"), "\n")
 	if len(lines) < 2 || strings.TrimRight(lines[0], " \t") != "---" {
 		return fields
 	}
-	for _, line := range lines[1:] {
-		if line == "---" {
-			return fields
-		}
-		key, value, ok := strings.Cut(strings.TrimLeft(line, " \t"), ":")
-		if !ok || (key != "name" && key != "description") {
-			continue
-		}
-		value = strings.TrimSpace(value)
-		if len(value) >= 2 && (value[0] == '\'' || value[0] == '"') && value[0] == value[len(value)-1] {
-			value = strings.TrimSpace(value[1 : len(value)-1])
-		}
-		if _, ok := fields[key]; !ok {
-			fields[key] = value
+	end := slices.Index(lines[1:], "---") + 1
+	if end == 0 {
+		return fields
+	}
+	// The whole block may be indented.
+	indent := -1
+	for _, line := range lines[1:end] {
+		if text := strings.TrimLeft(line, " \t"); text != "" && (indent < 0 || len(line)-len(text) < indent) {
+			indent = len(line) - len(text)
 		}
 	}
-	return map[string]string{}
+	for i := 1; i < end && indent > 0; i++ {
+		lines[i] = lines[i][min(indent, len(lines[i])):]
+	}
+	for i := 1; i < end; {
+		start := i
+		// Indented and blank lines continue the field above them.
+		for i++; i < end && (strings.TrimSpace(lines[i]) == "" || strings.ContainsAny(lines[i][:1], " \t")); i++ {
+		}
+		key, value, ok := strings.Cut(lines[start], ":")
+		if _, seen := fields[key]; !ok || seen || key != "name" && key != "description" {
+			continue
+		}
+		field := append([]string{value}, lines[start+1:i]...)
+		var decoded map[string]yaml.Node
+		if err := yaml.Unmarshal([]byte(strings.Join(lines[start:i], "\n")), &decoded); err == nil && decoded[key].Kind == yaml.ScalarNode {
+			field = []string{decoded[key].Value}
+		}
+		fields[key] = strings.Join(strings.Fields(strings.Join(field, " ")), " ")
+	}
+	return fields
 }
 
 func readSkillFile(path string) ([]byte, error) {
@@ -145,28 +174,9 @@ func discoverSkillsInEnvironment(ctx context.Context, cfg c.ProviderInstanceConf
 		if !filepath.IsAbs(dir) {
 			dir = filepath.Join(userHome, ".claude")
 		}
-		managed := "/etc/claude-code/.claude/skills"
-		switch runtime.GOOS {
-		case "darwin":
-			managed = "/Library/Application Support/ClaudeCode/.claude/skills"
-		case "windows":
-			programData := source["ProgramData"]
-			if programData == "" {
-				programData = `C:\ProgramData`
-			}
-			managed = filepath.Join(programData, "ClaudeCode", ".claude", "skills")
-		}
-		roots = []skillRoot{shared, {filepath.Join(dir, "skills"), "personal", ""}, {filepath.Join(dir, "plugins", "cache"), "plugin", "Claude plugin"}, {managed, "managed", ""}}
+		roots = []skillRoot{shared, {filepath.Join(dir, "skills"), "personal", ""}, {filepath.Join(dir, "plugins", "cache"), "plugin", "Claude plugin"}, {claudeManagedSkills(source), "managed", ""}}
 	case "opencode":
-		dir := env["OPENCODE_CONFIG_DIR"]
-		if dir == "" {
-			config := env["XDG_CONFIG_HOME"]
-			if config == "" {
-				config = filepath.Join(userHome, ".config")
-			}
-			dir = filepath.Join(config, "opencode")
-		}
-		roots = []skillRoot{{filepath.Join(dir, "skills"), "personal", ""}, shared, {filepath.Join(userHome, ".claude", "skills"), "personal", ""}}
+		roots = openCodeSkillRoots(userHome, env)
 	}
 	if project {
 		dir := ".claude"
@@ -190,6 +200,37 @@ func discoverSkillsInEnvironment(ctx context.Context, cfg c.ProviderInstanceConf
 		result = append(result, skills...)
 	}
 	return result, ctx.Err()
+}
+
+func claudeManagedSkills(source map[string]string) string {
+	switch runtime.GOOS {
+	case "darwin":
+		return "/Library/Application Support/ClaudeCode/.claude/skills"
+	case "windows":
+		programData := source["ProgramData"]
+		if programData == "" {
+			programData = `C:\ProgramData`
+		}
+		return filepath.Join(programData, "ClaudeCode", ".claude", "skills")
+	}
+	return "/etc/claude-code/.claude/skills"
+}
+
+// openCodeSkillRoots are the directories OpenCode loads in every project.
+func openCodeSkillRoots(userHome string, env map[string]string) []skillRoot {
+	dir := env["OPENCODE_CONFIG_DIR"]
+	if dir == "" {
+		config := env["XDG_CONFIG_HOME"]
+		if config == "" {
+			config = filepath.Join(userHome, ".config")
+		}
+		dir = filepath.Join(config, "opencode")
+	}
+	return []skillRoot{
+		{filepath.Join(dir, "skills"), "personal", ""},
+		{filepath.Join(userHome, ".agents", "skills"), "personal", ""},
+		{filepath.Join(userHome, ".claude", "skills"), "personal", ""},
+	}
 }
 
 func discoverCodexSkills(ctx context.Context, cfg c.ProviderInstanceConfig, home string, env map[string]string, force, project bool) ([]discoveredSkill, error) {

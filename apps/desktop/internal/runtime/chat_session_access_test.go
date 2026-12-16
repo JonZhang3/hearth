@@ -1229,7 +1229,7 @@ done
 	host.threadTTL = 50 * time.Millisecond
 	host.mu.Unlock()
 	var released atomic.Bool
-	host.markLoaded("thread", func() { released.Store(true) }, "", browserToolSource{})
+	host.markLoaded("thread", func() { released.Store(true) }, "", browserToolSource{}, "")
 	turn, err := host.host.Subscribe("thread")
 	if err != nil {
 		t.Fatal(err)
@@ -1322,7 +1322,7 @@ done
 		return ok
 	}
 
-	host.markLoaded("thread", func() {}, rollout, browserToolSource{})
+	host.markLoaded("thread", func() {}, rollout, browserToolSource{}, "")
 	write(rollout, "{\"hearth\":\"turn\"}\n")
 	host.settle("thread")
 	if !loaded() {
@@ -1343,7 +1343,7 @@ done
 	if loaded() {
 		t.Fatal("the next Turn would continue from history another client has moved past")
 	}
-	host.markLoaded("thread", func() {}, rollout, browserToolSource{})
+	host.markLoaded("thread", func() {}, rollout, browserToolSource{}, "")
 	// Codex trusting another Chat's new Worktree changes no thread's settings.
 	write(settings, "[projects.\"/elsewhere\"]\ntrust_level = \"trusted\"\n")
 	if !loaded() {
@@ -1528,7 +1528,7 @@ done
 		t.Fatal(err)
 	}
 	defer host.release()
-	host.markLoaded("thread", func() {}, "", browserToolSource{})
+	host.markLoaded("thread", func() {}, "", browserToolSource{}, "")
 	started := time.Now()
 	unloaded := make(chan struct{})
 	go func() {

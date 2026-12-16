@@ -29,6 +29,9 @@ type SkillCatalog struct {
 	policy      *PluginPolicyState
 	changed     func()
 	writes      sync.Mutex
+
+	legacyMu sync.Mutex
+	legacy   map[string][]string // Disabled Skills found by an earlier version's ID.
 }
 
 func NewSkillCatalog(storage *SQLiteStorage, home string, environment func() map[string]string, plugins *BundledPluginCatalog, policy *PluginPolicyState, changed func()) *SkillCatalog {
@@ -176,7 +179,7 @@ func (s *SkillCatalog) collect(ctx context.Context, force bool) (c.SkillInventor
 		}
 		return strings.Compare(strings.ToLower(left.Name), strings.ToLower(right.Name))
 	})
-	names := map[string]bool{}
+	names := map[string]int{}
 	for _, id := range ids {
 		item := records[id]
 		slices.SortStableFunc(item.Providers, func(a, b c.SkillProvider) int {
@@ -187,9 +190,23 @@ func (s *SkillCatalog) collect(ctx context.Context, force bool) (c.SkillInventor
 		}
 		records[id] = item
 		key := strings.ToLower(strings.TrimSpace(item.Name))
-		if !names[key] {
-			names[key] = true
+		shown, ok := names[key]
+		if !ok {
+			names[key] = len(inventory.Skills)
+			item.Providers = slices.Clone(item.Providers)
 			inventory.Skills = append(inventory.Skills, item.DiscoveredSkill)
+			continue
+		}
+		// One row stands for every copy of a Skill, and so does its switch.
+		row := &inventory.Skills[shown]
+		row.Enabled = row.Enabled || item.Enabled && item.Manageable
+		for _, p := range item.Providers {
+			i := slices.IndexFunc(row.Providers, func(other c.SkillProvider) bool { return other.InstanceID == p.InstanceID })
+			if i < 0 {
+				row.Providers = append(row.Providers, p)
+			} else {
+				row.Providers[i].Enabled = row.Providers[i].Enabled || p.Enabled
+			}
 		}
 	}
 	if len(configs) > 0 && s.plugins != nil {
@@ -273,9 +290,15 @@ func (s *SkillCatalog) Handle(ctx context.Context, req c.Request) (any, error) {
 		if input.Enabled == nil || !item.Manageable || skillPath(item.path) != item.path {
 			return nil, skillError("SKILL_NOT_MANAGEABLE", "This Skill cannot be enabled or disabled.")
 		}
-		err = s.storage.providers.SetSkillDisabled(input.SkillID, item.path, !*input.Enabled)
-		if err != nil {
-			return nil, err
+		// The list shows one row for all copies of a Skill. Leaving a copy on
+		// would keep the Skill available to the Providers that load it.
+		for id, other := range records {
+			if !other.Manageable || !strings.EqualFold(strings.TrimSpace(other.Name), strings.TrimSpace(item.Name)) {
+				continue
+			}
+			if err = s.storage.providers.SetSkillDisabled(id, other.path, !*input.Enabled); err != nil {
+				return nil, err
+			}
 		}
 		s.changed()
 		inventory, _, err := s.collect(ctx, true)

@@ -116,6 +116,9 @@ func (s *SkillCatalog) composerResourcesFor(ctx context.Context, cfg c.ProviderI
 		path := skillPath(skill.path)
 		if !skill.enabled || path != "" && slices.Contains(settings.DisabledSkillIDs, skillID("path\x00"+path)) {
 			disabled[strings.ToLower(skill.name)] = true
+			if cfg.Kind == "claude" && skill.scope == "plugin" {
+				disabled[strings.ToLower(claudePluginSkill(path))] = true
+			}
 		}
 	}
 	if cfg.Kind == "claude" || cfg.Kind == "opencode" {
@@ -172,6 +175,13 @@ func (s *SkillCatalog) nativeComposerResources(parent context.Context, cfg c.Pro
 	var resources []c.ChatResource
 	if cfg.Kind == "claude" {
 		claudeLaunchEnvironment(env)
+		// List what a Chat can use, which leaves out the disabled Skills.
+		launch := mcpLaunch{arguments: cfg.LaunchArgs, cleanup: func() {}}
+		defer func() { launch.cleanup() }()
+		if err := s.applyDisabled(ctx, cfg, cwd, env, &launch); err != nil {
+			return nil, err
+		}
+		cfg.LaunchArgs = launch.arguments
 		init, err := readClaudeInitialization(ctx, cfg, providers.ProbeCommandOptions{Cwd: cwd, Kind: cfg.Kind, Env: probeEnvironmentEntries(env)})
 		if err != nil {
 			return nil, err

@@ -26,7 +26,7 @@ func (service *ChatService) piLaunchFingerprint(config c.ProviderInstanceConfig,
 	dir := hookTarget("pi", env, home, cwd).Directory
 	return service.providerLaunchFingerprint(config, cwd, env,
 		filepath.Join(dir, "settings.json"), filepath.Join(dir, "auth.json"), filepath.Join(dir, "models.json"),
-		filepath.Join(cwd, ".pi", "settings.json"))
+		filepath.Join(cwd, ".pi", "settings.json")) + ":" + service.skills.disabledRevision()
 }
 
 // startPiProcess launches Pi in RPC mode on a session file, or a new session.

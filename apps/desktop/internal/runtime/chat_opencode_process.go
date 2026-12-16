@@ -18,7 +18,10 @@ import (
 	c "github.com/JonZhang3/hearth/internal/contracts"
 )
 
-type openCodeHostKey struct{ instance, storage, credentials string }
+// openCodeHostKey identifies a shared server. Which Skills it denies is fixed
+// at launch and can differ between Worktrees, so a different list needs a
+// server of its own. Turns on the previous one finish there undisturbed.
+type openCodeHostKey struct{ instance, storage, credentials, skills string }
 type openCodeHosts struct {
 	mu     sync.Mutex
 	hosts  map[openCodeHostKey]*openCodeHost
@@ -30,6 +33,7 @@ type openCodeHost struct {
 	cancel      context.CancelFunc
 	ready, done chan struct{}
 	fingerprint string
+	skills      string // The disabledRevision it started under.
 	projects    map[string]*openCodeProject
 	users       int
 	wasRevoked  bool
@@ -206,6 +210,12 @@ func (s *ChatService) acquireOpenCodeWorktree(ctx context.Context, cfg c.Provide
 	}
 	pool := &s.openCodeHosts
 	for {
+		revision := s.skills.disabledRevision()
+		denied, err := s.skills.openCodeDenied(ctx, cfg, cwd, env)
+		if err != nil {
+			return nil, nil, err
+		}
+		key.skills = strings.Join(denied, "\x00")
 		auth, err := os.ReadFile(filepath.Join(key.storage, "auth.json"))
 		if err != nil && !os.IsNotExist(err) {
 			return nil, nil, err
@@ -233,8 +243,10 @@ func (s *ChatService) acquireOpenCodeWorktree(ctx context.Context, cfg c.Provide
 			if pool.hosts == nil {
 				pool.hosts = map[openCodeHostKey]*openCodeHost{}
 			}
+			h.skills = revision
+			pool.retireOldSkills(key, revision)
 			pool.hosts[key] = h
-			go s.runOpenCodeHost(hostCtx, key, h, cfg, home, env, maps.Clone(pool.reserved[key]))
+			go s.runOpenCodeHost(hostCtx, key, h, cfg, home, env, denied, maps.Clone(pool.reserved[key]))
 		}
 		if h.fingerprint != fp {
 			h.retiring = true
@@ -412,6 +424,18 @@ func (h *openCodeHost) verifyProject(ctx context.Context, cfg c.ProviderInstance
 	return names, h.launch.verifyEndpoints(effective.MCP)
 }
 
+// retireOldSkills ends the unused servers that key's replaces since Skills were
+// turned on or off. It runs under the pool lock.
+func (pool *openCodeHosts) retireOldSkills(key openCodeHostKey, revision string) {
+	for other, h := range pool.hosts {
+		other.skills = key.skills
+		if other == key && h.skills != revision && h.users == 0 && !h.retiring {
+			h.retiring = true
+			h.cancel()
+		}
+	}
+}
+
 // retain runs under the pool lock, including when an idle callback is already queued.
 func (pool *openCodeHosts) retain(h *openCodeHost) {
 	h.users++
@@ -445,7 +469,7 @@ func (pool *openCodeHosts) release(h *openCodeHost) {
 }
 
 // Keep ownership until the child is reaped and the proxy bindings are gone.
-func (s *ChatService) runOpenCodeHost(ctx context.Context, key openCodeHostKey, h *openCodeHost, cfg c.ProviderInstanceConfig, home string, env map[string]string, reserved map[string]bool) {
+func (s *ChatService) runOpenCodeHost(ctx context.Context, key openCodeHostKey, h *openCodeHost, cfg c.ProviderInstanceConfig, home string, env map[string]string, denied []string, reserved map[string]bool) {
 	pool := &s.openCodeHosts
 	defer func() {
 		pool.mu.Lock()
@@ -467,6 +491,9 @@ func (s *ChatService) runOpenCodeHost(ctx context.Context, key openCodeHostKey, 
 	var exited <-chan struct{}
 	if h.err == nil {
 		defer h.launch.cleanup()
+		h.err = denyOpenCodeSkills(denied, env)
+	}
+	if h.err == nil {
 		cfg.LaunchArgs = h.launch.arguments
 		h.connect, closeServer, h.err = startOpenCodeWorktree(ctx, cfg, home, env, func(pid int, end <-chan struct{}) func() {
 			exited = end

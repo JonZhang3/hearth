@@ -516,6 +516,11 @@ func (s *TerminalService) launchProviderTerminal(ctx context.Context, key termin
 			_ = os.RemoveAll(pane.providerLaunchDir)
 		}
 	}()
+	if s.chats != nil {
+		if err := s.chats.skills.applyDisabled(ctx, config, options.Dir, env, &launch); err != nil {
+			return err
+		}
+	}
 	if err := s.attachTerminalBrowser(&launch, config, env, key); err != nil {
 		return err
 	}

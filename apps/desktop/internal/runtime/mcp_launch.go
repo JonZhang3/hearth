@@ -39,6 +39,7 @@ type mcpLaunch struct {
 	nativeNames   *mcpNativeNames
 	browserPolicy string
 	browserSource browserToolSource
+	skills        string // The disabledRevision it applies.
 }
 
 type mcpLaunchEndpoint struct {
@@ -298,49 +299,47 @@ func (s *McpSettings) prepareLaunchScoped(parent context.Context, cfg c.Provider
 			servers[item.alias] = map[string]any{"type": "http", "url": item.address, "headers": mcpSessionHeaders(item)}
 			blocked = append(blocked, map[string]string{"serverName": item.name})
 		}
-		var settings map[string]any
-		launch.arguments, settings, err = readMcpClaudeSettings(args, cwd)
+		launch.arguments = append(launch.arguments, "--mcp-config", mcpJSON(map[string]any{"mcpServers": servers}))
+		err = launch.editClaudeSettings(cwd, env, func(settings map[string]any) {
+			old, _ := settings["deniedMcpServers"].([]any)
+			for _, entry := range blocked {
+				old = append(old, entry)
+			}
+			settings["deniedMcpServers"] = old
+		})
 		if err != nil {
 			return launch, err
 		}
-		old, _ := settings["deniedMcpServers"].([]any)
-		for _, entry := range blocked {
-			old = append(old, entry)
-		}
-		settings["deniedMcpServers"] = old
-		launch.arguments = append(launch.arguments, "--mcp-config", mcpJSON(map[string]any{"mcpServers": servers}), "--settings", mcpJSON(settings))
 	case "opencode":
-		existing := map[string]any{}
-		if text := env["OPENCODE_CONFIG_CONTENT"]; text != "" {
-			if json.Unmarshal([]byte(text), &existing) != nil || existing == nil {
-				err = mcpError("MCP_CONFIG_INVALID")
-				return launch, err
-			}
+		inline := openCodeInlineConfig(env)
+		var existing struct{ MCP map[string]any }
+		if json.Unmarshal(maskMcpJSONC(inline), &existing) != nil {
+			err = mcpError("MCP_CONFIG_INVALID")
+			return launch, err
 		}
-		servers := map[string]any{}
-		if values, ok := existing["mcp"]; ok {
-			servers, _ = values.(map[string]any)
-			if servers == nil {
-				err = mcpError("MCP_CONFIG_INVALID")
-				return launch, err
+		set := func(name string, value map[string]any) {
+			if err == nil {
+				inline, err = patchMcpDocument(inline, true, "mcp", name, json.RawMessage(mcpJSON(value)))
 			}
 		}
 		for _, record := range records {
 			item := bindings[record.Name]
-			old, _ := servers[item.name].(map[string]any)
+			old, _ := existing.MCP[item.name].(map[string]any)
 			if old == nil {
 				old = map[string]any{}
 			}
 			old["enabled"] = false
-			servers[item.name] = old
+			set(item.name, old)
 			if names[item.name] {
 				launch.expected[item.name] = mcpLaunchEndpoint{}
 			}
 			launch.expected[item.alias] = mcpLaunchEndpoint{address: item.address, enabled: record.Providers[cfg.InstanceID]}
-			servers[item.alias] = map[string]any{"type": "remote", "url": item.address, "headers": mcpSessionHeaders(item), "oauth": false, "enabled": record.Providers[cfg.InstanceID]}
+			set(item.alias, map[string]any{"type": "remote", "url": item.address, "headers": mcpSessionHeaders(item), "oauth": false, "enabled": record.Providers[cfg.InstanceID]})
 		}
-		existing["mcp"] = servers
-		env["OPENCODE_CONFIG_CONTENT"] = mcpJSON(existing)
+		if err != nil {
+			return launch, err
+		}
+		env["OPENCODE_CONFIG_CONTENT"] = string(inline)
 		var effective struct{ MCP mcpEntries }
 		raw, probeErr := probeMcpConfig(ctx, cfg, cwd, env, []string{"debug", "config"})
 		if probeErr != nil || json.Unmarshal(raw, &effective) != nil {
@@ -358,7 +357,9 @@ func (s *McpSettings) prepareLaunchScoped(parent context.Context, cfg c.Provider
 		}
 		launch.arguments = append(launch.arguments, "--extension", extension, "--no-mcp")
 	}
+	old := launch.cleanup
 	launch.cleanup = sync.OnceFunc(func() {
+		old()
 		proxy.release(key)
 		if directory != "" {
 			_ = os.RemoveAll(directory)
@@ -460,10 +461,12 @@ func probeMcpConfig(ctx context.Context, cfg c.ProviderInstanceConfig, cwd strin
 	return data, nil
 }
 
-func readMcpClaudeJSON(value, cwd string, missingOK bool) (map[string]any, error) {
+// readMcpClaudeJSON reads value as JSON or as the path of a JSON file, which
+// Claude resolves against the home directory or cwd.
+func readMcpClaudeJSON(value, home, cwd string, missingOK bool) (map[string]any, error) {
 	data := []byte(value)
 	if !strings.HasPrefix(strings.TrimSpace(value), "{") {
-		path := ExpandProviderHome(value, cwd, cwd)
+		path := ExpandProviderHome(value, home, cwd)
 		file, err := os.Stat(path)
 		if missingOK && os.IsNotExist(err) {
 			return map[string]any{}, nil
@@ -483,16 +486,50 @@ func readMcpClaudeJSON(value, cwd string, missingOK bool) (map[string]any, error
 	return result, nil
 }
 
-func readMcpClaudeSettings(args []string, cwd string) ([]string, map[string]any, error) {
+// editClaudeSettings changes the settings the arguments pass to Claude, which
+// reads only the last --settings. Settings that came from a file stay in a
+// private one, because they can hold secrets and arguments are public.
+func (launch *mcpLaunch) editClaudeSettings(cwd string, env map[string]string, edit func(map[string]any)) error {
+	args, settings, private, err := readMcpClaudeSettings(launch.arguments, mcpFirst(env["HOME"], env["USERPROFILE"]), cwd)
+	if err != nil {
+		return err
+	}
+	edit(settings)
+	value := mcpJSON(settings)
+	if private {
+		dir, err := os.MkdirTemp("", "hearth-claude-settings-*")
+		if err != nil {
+			return err
+		}
+		path := filepath.Join(dir, "settings.json")
+		if err := os.WriteFile(path, []byte(value), 0600); err != nil {
+			_ = os.RemoveAll(dir)
+			return err
+		}
+		value = path
+		old := launch.cleanup
+		launch.cleanup = func() {
+			_ = os.RemoveAll(dir)
+			old()
+		}
+	}
+	launch.arguments = append(args, "--settings", value)
+	return nil
+}
+
+// readMcpClaudeSettings takes the settings out of args. It also reports
+// whether they came from a file.
+func readMcpClaudeSettings(args []string, home, cwd string) ([]string, map[string]any, bool, error) {
 	result := []string{}
 	settings := map[string]any{}
+	file := false
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		value, inline := strings.CutPrefix(arg, "--settings=")
 		if arg == "--settings" {
 			i++
 			if i == len(args) {
-				return nil, nil, mcpError("MCP_CONFIG_INVALID")
+				return nil, nil, false, mcpError("MCP_CONFIG_INVALID")
 			}
 			value = args[i]
 		} else if !inline {
@@ -500,12 +537,13 @@ func readMcpClaudeSettings(args []string, cwd string) ([]string, map[string]any,
 			continue
 		}
 		var err error
-		settings, err = readMcpClaudeJSON(value, cwd, false)
+		settings, err = readMcpClaudeJSON(value, home, cwd, false)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, false, err
 		}
+		file = !strings.HasPrefix(strings.TrimSpace(value), "{")
 	}
-	return result, settings, nil
+	return result, settings, file, nil
 }
 
 func readMcpClaudeNames(cwd string, env map[string]string, args []string) (map[string]bool, error) {
@@ -526,7 +564,7 @@ func readMcpClaudeNames(cwd string, env map[string]string, args []string) (map[s
 		managedDir = filepath.Join(mcpFirst(env["ProgramFiles"], `C:\Program Files`), "ClaudeCode")
 	}
 	for _, path := range []string{filepath.Join(configDir, ".claude.json"), filepath.Join(managedDir, "managed-mcp.json")} {
-		config, err := readMcpClaudeJSON(path, cwd, true)
+		config, err := readMcpClaudeJSON(path, home, cwd, true)
 		if err != nil {
 			return nil, err
 		}
@@ -538,7 +576,7 @@ func readMcpClaudeNames(cwd string, env map[string]string, args []string) (map[s
 		}
 	}
 	for path := cwd; ; path = filepath.Dir(path) {
-		if config, err := readMcpClaudeJSON(filepath.Join(path, ".mcp.json"), cwd, true); err == nil {
+		if config, err := readMcpClaudeJSON(filepath.Join(path, ".mcp.json"), home, cwd, true); err == nil {
 			add(config)
 		}
 		if filepath.Dir(path) == path {
@@ -557,7 +595,7 @@ func readMcpClaudeNames(cwd string, env map[string]string, args []string) (map[s
 			}
 		}
 		for _, source := range sources {
-			config, err := readMcpClaudeJSON(source, cwd, false)
+			config, err := readMcpClaudeJSON(source, home, cwd, false)
 			if err != nil {
 				return nil, err
 			}

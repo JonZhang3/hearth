@@ -109,6 +109,10 @@ func (s *ChatService) prepareNamedAgentLaunch(ctx context.Context, cfg c.Provide
 		if err != nil {
 			return launch, err
 		}
+		if err = s.skills.applyDisabled(ctx, cfg, cwd, env, &launch); err != nil {
+			launch.cleanup()
+			return launch, err
+		}
 	}
 	if cfg.Kind == "opencode" {
 		launch.openCodeAgent = &openCodeAgentBinding{}

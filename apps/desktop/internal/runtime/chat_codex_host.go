@@ -42,6 +42,8 @@ type codexLoadedThread struct {
 	// settings stamps config.toml as the thread loaded it. Codex reads its
 	// settings when it loads a thread, so a change needs a reload.
 	settings string
+	// skills is the disabledRevision the thread loaded with.
+	skills string
 }
 
 // codexHostKey is the account an app-server signs in with. Chats of one
@@ -68,6 +70,7 @@ type codexHost struct {
 	idle      *time.Timer
 	hosts     *codexHosts
 	home      string // CODEX_HOME, which holds config.toml and the rollouts.
+	skills    *SkillCatalog
 }
 
 // codexHosts holds the app-servers this Runtime runs, one per account.
@@ -208,7 +211,7 @@ func (service *ChatService) startCodexHost(ctx context.Context, key codexHostKey
 		ownProviderPIDs.Delete(pid)
 		return nil, err
 	}
-	h := &codexHost{key: key, host: codex.NewHost(client), fingerprint: fingerprint, loaded: map[string]*codexLoadedThread{}, unloading: map[string]chan struct{}{}, loading: map[string]chan struct{}{}, threadTTL: codexThreadIdleTTL, drained: make(chan struct{}), hosts: &service.codexHosts, home: codexHome(launch.env, launch.home)}
+	h := &codexHost{key: key, host: codex.NewHost(client), fingerprint: fingerprint, loaded: map[string]*codexLoadedThread{}, unloading: map[string]chan struct{}{}, loading: map[string]chan struct{}{}, threadTTL: codexThreadIdleTTL, drained: make(chan struct{}), hosts: &service.codexHosts, home: codexHome(launch.env, launch.home), skills: service.skills}
 	// Chats of several Worktrees share it, so it counts toward Hearth itself.
 	label := launch.config.DisplayName
 	if label == "" {
@@ -340,7 +343,7 @@ func (service *ChatService) openCodexThread(ctx context.Context, h *codexHost, l
 		mcp.cleanup()
 		return codex.ThreadResult{}, err
 	}
-	h.markLoaded(result.Thread.ID, mcp.cleanup, result.Thread.Path, mcp.browserSource)
+	h.markLoaded(result.Thread.ID, mcp.cleanup, result.Thread.Path, mcp.browserSource, mcp.skills)
 	return result, nil
 }
 
@@ -488,7 +491,7 @@ func (h *codexHost) beginLoad(ctx context.Context, thread string) (func(), error
 // changedLocked reports whether entry's transcript or settings changed since
 // this app-server last had the thread to itself.
 func (h *codexHost) changedLocked(entry *codexLoadedThread) bool {
-	if entry.settings != codexSettingsStamp(filepath.Join(h.home, "config.toml")) {
+	if entry.settings != codexSettingsStamp(filepath.Join(h.home, "config.toml")) || entry.skills != h.skills.disabledRevision() {
 		return true
 	}
 	return entry.rollout != "" && entry.written != fileStamp(entry.rollout)
@@ -585,9 +588,10 @@ func (h *codexHost) unloadIfIdle(thread string) {
 }
 
 // markLoaded records thread as loaded here, with the release of its MCP
-// resources and its transcript's path as Codex reported it.
-func (h *codexHost) markLoaded(thread string, cleanup func(), rollout string, browser browserToolSource) {
-	entry := &codexLoadedThread{browser: browser, cleanup: cleanup, settings: codexSettingsStamp(filepath.Join(h.home, "config.toml")), rollout: rollout}
+// resources, its transcript's path as Codex reported it, and the disabled
+// Skills it was told about.
+func (h *codexHost) markLoaded(thread string, cleanup func(), rollout string, browser browserToolSource, skills string) {
+	entry := &codexLoadedThread{browser: browser, cleanup: cleanup, settings: codexSettingsStamp(filepath.Join(h.home, "config.toml")), rollout: rollout, skills: skills}
 	if rollout != "" {
 		// A new thread's transcript appears with its first Turn.
 		entry.written = fileStamp(rollout)
@@ -781,6 +785,7 @@ func (service *ChatService) codexThreadCall(ctx context.Context, cfg c.ProviderI
 // codexLaunchFingerprint covers what a running Codex app-server keeps from
 // its launch. It leaves out config.toml, which the app-server reads again for
 // each thread it loads and itself writes, as when it trusts a new Worktree.
+// Disabled Skills are likewise given to each thread as it loads.
 // Of auth.json it covers only who is signed in, since the app-server also
 // rewrites the file when it refreshes its tokens.
 func (service *ChatService) codexLaunchFingerprint(config c.ProviderInstanceConfig, cwd string, env map[string]string, home string) string {
