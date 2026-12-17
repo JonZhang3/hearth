@@ -30,6 +30,7 @@ type chatTurnRow struct {
 	hookNotes                         []chatHookNote
 	entry                             *chatTimelineEntry
 	members                           []chatTurnRow
+	images                            []chatTurnRow // the Turn's generated images, below its answer
 	start                             time.Time
 	stage                             string // what a Turn not yet started waits on
 	duration                          time.Duration
@@ -41,6 +42,19 @@ type chatTurnRow struct {
 	retry                             *c.ChatActivity // the Provider retry the live Turn waits on
 	waiting                           string
 	integration                       chatToolIntegration
+}
+
+func (row chatTurnRow) turnID() string {
+	if row.entry != nil {
+		return row.entry.turnID()
+	}
+	if row.foldTurn != "" {
+		return row.foldTurn
+	}
+	if row.kind == "worked" {
+		return strings.TrimPrefix(row.id, "turn:")
+	}
+	return ""
 }
 
 func (e chatTimelineEntry) turnID() string {
@@ -62,6 +76,12 @@ func (e chatTimelineEntry) tool() bool {
 		return false
 	}
 	return a.Kind == "tool" && !a.IsTurnDiff() || a.Kind == "diff" && (a.Title == "fileChange" || a.EventType == "codex.fileChange.updated" || a.Payload["type"] == "fileChange")
+}
+
+// generatedImage reports an image generation of a known Turn, whose images
+// show together at the Turn's end.
+func (e chatTimelineEntry) generatedImage() bool {
+	return e.tool() && e.activity.Tool != nil && e.activity.Tool.Action == "generate-image" && e.turnID() != ""
 }
 
 func (e chatTimelineEntry) reasoning() bool {
@@ -199,6 +219,7 @@ func projectChatTurnRows(snapshot *c.ChatThreadSnapshot, entries []chatTimelineE
 		}
 	}
 	phaseByTurn := map[string]*c.ChatToolPhase{}
+	images := map[string][]chatTurnRow{}
 	hookRows := projectChatHooks(entries)
 	// A live retry takes the thinking row's place instead of a row of its own.
 	var retrying *c.ChatActivity
@@ -258,6 +279,10 @@ func projectChatTurnRows(snapshot *c.ChatThreadSnapshot, entries []chatTimelineE
 		}
 		if a := entry.activity; a != nil && (a.Kind == "hook-feedback" || a.Kind == "hook-run") {
 			row.kind = a.Kind
+		}
+		if entry.generatedImage() {
+			images[entry.turnID()] = append(images[entry.turnID()], row)
+			continue
 		}
 		if entry.reasoning() || entry.tool() && (entry.activity.Tool == nil || !entry.activity.Tool.Standalone) {
 			if len(process) > 0 && process[0].entry.turnID() != entry.turnID() {
@@ -549,7 +574,55 @@ func projectChatTurnRows(snapshot *c.ChatThreadSnapshot, entries []chatTimelineE
 			}
 		}
 	}
-	return placeChatTurnProgress(result, activeTaskTurn, revisions)
+	result = placeChatTurnProgress(result, activeTaskTurn, revisions)
+	for _, entry := range entries {
+		turn := entry.turnID()
+		members := images[turn]
+		if len(members) == 0 || !entry.generatedImage() {
+			continue
+		}
+		delete(images, turn)
+		answer := ""
+		live := running && (turn == active || turn == currentTurn)
+		if index, ok := terminals[turn]; ok && !live {
+			answer = grouped[index].id
+		}
+		result = placeChatTurnImages(result, turn, answer, members)
+	}
+	return result
+}
+
+// placeChatTurnImages puts a Turn's generated images below its answer, above
+// the answer's footer. A Turn still running, or ended without an answer, keeps
+// them in a row of their own after the rest of its rows.
+func placeChatTurnImages(rows []chatTurnRow, turn, answer string, images []chatTurnRow) []chatTurnRow {
+	if answer != "" {
+		if index := slices.IndexFunc(rows, func(row chatTurnRow) bool { return row.id == answer }); index >= 0 {
+			rows[index].images = images
+			return rows
+		}
+	}
+	at := -1
+	for i, row := range rows {
+		if row.turnID() != turn && row.id != "turn:"+turn {
+			continue
+		}
+		// How the Turn ended stays last.
+		if row.entry != nil && row.entry.activity != nil && (row.entry.activity.Kind == "error" || row.entry.activity.EventType == "chat.turn.stopped") {
+			if at < 0 {
+				at = i
+			}
+			continue
+		}
+		at = i + 1
+	}
+	if at < 0 {
+		at = len(rows)
+		for at > 0 && rows[at-1].entry == nil && rows[at-1].turnID() == "" {
+			at-- // what the live Turn waits on
+		}
+	}
+	return slices.Insert(rows, at, chatTurnRow{id: "images:" + turn, kind: "images", entry: images[0].entry, images: images})
 }
 
 // chatTurnPreparing is the stage of a Turn that waits on none of the
@@ -581,20 +654,8 @@ func placeChatTurnProgress(rows []chatTurnRow, active string, revisions map[stri
 	progress := map[string][]chatTurnRow{}
 	last := map[string]int{}
 	owners := map[string]int{}
-	turnFor := func(row chatTurnRow) string {
-		if row.entry != nil {
-			return row.entry.turnID()
-		}
-		if row.foldTurn != "" {
-			return row.foldTurn
-		}
-		if row.kind == "worked" {
-			return strings.TrimPrefix(row.id, "turn:")
-		}
-		return ""
-	}
 	for i, row := range rows {
-		turn := turnFor(row)
+		turn := row.turnID()
 		if turn == "" || turn == active {
 			continue
 		}
@@ -624,7 +685,7 @@ func placeChatTurnProgress(rows []chatTurnRow, active string, revisions map[stri
 	}
 	result := make([]chatTurnRow, 0, len(rows))
 	for i, row := range rows {
-		turn := turnFor(row)
+		turn := row.turnID()
 		group := progress[turn]
 		if len(group) == 0 || !row.progress {
 			if owner, ok := owners[turn]; ok && owner == i && len(group) == 0 {
@@ -721,6 +782,9 @@ func (d *desktop) renderChatTurnRow(ctx *n.Context, view *chatView, row chatTurn
 		return
 	}
 	changes := func() {
+		if len(row.images) > 0 {
+			d.chatGeneratedImages(ctx.Key("generated-images"), view, row.images)
+		}
 		d.chatMessageHooks(ctx, row.hookNotes)
 		if row.changesTurn != "" {
 			d.chatTurnChanges(ctx, view, row.changesTurn, row.changesRevision)
@@ -761,6 +825,7 @@ func (d *desktop) renderChatTurnRow(ctx *n.Context, view *chatView, row chatTurn
 					FontSize(t.UIFontSize).TextColor(t.Tokens.Color("faint-foreground"))
 			}
 		})
+	case "images": // drawn with the changes below
 	case "tools":
 		d.chatToolGroup(ctx, view, row)
 	case "working", "worked":

@@ -194,6 +194,9 @@ type CaptureTrayOptions struct {
 	OnAction func(id string, items []CaptureItem)
 	// Open shows one capture.
 	Open func(CaptureItem)
+	// Away reports whether the capture card shows is in Open's preview now,
+	// which leaves the card's place empty. It is asked in every frame.
+	Away func(item CaptureItem, card n.Element) bool
 	// Hold keeps the tray as it is, expanded or not and undocked, while
 	// something it opened, such as Open's preview, takes the input.
 	Hold bool
@@ -400,6 +403,9 @@ func (t *Theme) captureStack(ctx *n.Context, s *CaptureTrayState, o CaptureTrayO
 				continue
 			}
 			card.Role(n.RoleButton).Focusable()
+			if o.Away != nil && o.Away(entry.CaptureItem, card) {
+				card.Opacity(0)
+			}
 			hovered = hovered || card.Hovered() || card.FocusVisible()
 			if card.Dragging() {
 				card.Opacity(.5)

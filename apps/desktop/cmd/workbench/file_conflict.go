@@ -64,6 +64,9 @@ func (d *desktop) replaceFileFromDisk(v *fileView, read *c.FileReadResult) {
 	if v.pdf.result != nil && v.pdf.result != read {
 		v.closeFilePDF()
 	}
+	if v.video.result != read {
+		v.closeFileVideo()
+	}
 	v.notebook.sourceStale = false
 	v.result, v.content, v.diskMissing = read, read.Content, false
 	if v.code != nil && read.Kind == "text" {

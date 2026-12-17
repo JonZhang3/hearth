@@ -450,7 +450,11 @@ type chatImageCardOptions struct {
 }
 
 // chatAttachmentImageKey identifies a stored attachment's bytes.
-type chatAttachmentImageKey struct{ worktree, thread, id string }
+type chatAttachmentImageKey struct {
+	worktree, thread, id string
+	// large is the decode a generated image shows at, beyond an attachment card's.
+	large bool
+}
 
 const (
 	// Cards show at most 112×64 DIPs; the thumbnail covers them at 2×.
@@ -567,11 +571,7 @@ func (d *desktop) chatImagePreviewCard(ctx *n.Context, view *chatView, item c.Ch
 			if err != nil {
 				return
 			}
-			size, _, err := image.DecodeConfig(bytes.NewReader(data))
-			if err != nil || int64(size.Width)*int64(size.Height) > 24_000_000 {
-				return
-			}
-			bitmap, _ = n.DecodeBitmapScaled(data, chatImageThumbnailSide)
+			bitmap = decodeChatImage(data, chatImageThumbnailSide)
 		}()
 	}
 	if draft && state.requested && state.image == nil && !state.failed {
@@ -610,12 +610,12 @@ func (d *desktop) chatImagePreviewCard(ctx *n.Context, view *chatView, item c.Ch
 		}
 		frame := t.ButtonBase(ctx, state.image == nil).Label(item.Name).DimDisabled(false).
 			Fill().Center().Radius(u.RadiusLG).Clip().Border(1, t.Tokens.Color("edge")).Background(t.Tokens.Color("well"))
+		fit := n.Cover
+		if draft || opts.toolThumbnail {
+			fit = n.ScaleDown
+		}
 		frame.Children(func() {
 			if state.image != nil {
-				fit := n.Cover
-				if draft || opts.toolThumbnail {
-					fit = n.ScaleDown
-				}
 				n.Image(ctx, state.image).Fill().Fit(fit).AccessHidden(true)
 			} else {
 				n.Text(ctx, item.Name).MaxWidthPercent(100).SingleLine().PaddingX(4).FontSize(t.CaptionFontSize()).TextColor(t.Tokens.Color("muted-foreground"))
@@ -624,14 +624,30 @@ func (d *desktop) chatImagePreviewCard(ctx *n.Context, view *chatView, item c.Ch
 		if !draft && !opts.toolThumbnail && !opts.hideTooltip && state.image != nil {
 			t.Tooltip(ctx, frame, item.Name)
 		}
+		if state.image != nil && view != nil {
+			if view.attachmentPreview.Source(ctx, state, frame, state.image, fit, u.RadiusLG) {
+				frame.Opacity(0)
+			}
+		}
 		if (frame.Clicked() || opts.activate) && state.image != nil {
-			d.openImageLightbox(&view.attachmentPreview, item.Name, state.image, load, func() { go d.saveChatAttachmentImage(item, load) }, false)
+			d.openImageLightbox(&view.attachmentPreview, u.ImageLightboxItem{Key: state, Title: item.Name, Thumbnail: state.image, Load: load, Save: func() { go d.saveChatAttachmentImage(item, load) }}, false)
 		}
 		if decoration != nil {
 			decoration(card)
 		}
 	})
 	return true
+}
+
+// decodeChatImage decodes an image no longer than side pixels, or returns nil
+// for one that is unreadable or too large to decode.
+func decodeChatImage(data []byte, side int) *n.Bitmap {
+	size, _, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil || int64(size.Width)*int64(size.Height) > 24_000_000 {
+		return nil
+	}
+	bitmap, _ := n.DecodeBitmapScaled(data, side)
+	return bitmap
 }
 
 func (d *desktop) saveChatAttachmentImage(item c.ChatAttachment, load func() ([]byte, error)) {
@@ -652,5 +668,5 @@ func chatAttachmentCacheKey(worktree, thread string, item c.ChatAttachment) any 
 	if item.ID == "" {
 		return nil
 	}
-	return chatAttachmentImageKey{worktree, thread, item.ID}
+	return chatAttachmentImageKey{worktree: worktree, thread: thread, id: item.ID}
 }

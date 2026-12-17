@@ -495,12 +495,12 @@ func (d *desktop) fileMarkdownLink(tab *c.FileTab, m *fileMarkdownState, dest st
 		}
 		target := filepath.FromSlash(name)
 		if filepath.IsAbs(target) {
-			d.openExternalChatFile(tab.WorktreeID, chatPathTarget{full: target}, "")
+			d.openExternalChatFile(tab.WorktreeID, chatPathTarget{full: target}, "", d.fileInSidebar(tab))
 		}
 		return
 	}
 	target, err := markdownRelative(tab.RelativePath, dest)
 	if err == nil && d.data.Session != nil && d.data.Session.WorktreeID == tab.WorktreeID {
-		d.openExplorerFile(d.explorerView(), target)
+		d.openExplorerFileAt(d.explorerView(), target, 0, 0, d.fileInSidebar(tab))
 	}
 }

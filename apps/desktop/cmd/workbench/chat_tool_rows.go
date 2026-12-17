@@ -211,6 +211,10 @@ func (d *desktop) chatToolRows(ctx *n.Context, view *chatView, activity c.ChatAc
 		}
 		return
 	}
+	if activity.Tool != nil && activity.Tool.Action == "generate-image" {
+		d.chatGeneratedImage(ctx, view, activity, status, nil)
+		return
+	}
 	var commandDetails func(*n.Context)
 	mixedResult := activity.Tool != nil && slices.ContainsFunc(activity.Tool.Results, func(b c.ChatToolResult) bool { return b.Kind != "text" && b.Kind != "terminal" })
 	if command != "" || stdin != "" || detail != "" || hasExitCode || mixedResult || p["nestedTools"] != nil {
@@ -282,8 +286,6 @@ func (d *desktop) chatToolRows(ctx *n.Context, view *chatView, activity c.ChatAc
 		}
 		if tool := activity.Tool; tool != nil {
 			switch tool.Action {
-			case "generate-image":
-				label = tr.ToolGeneratedImage()
 			case "wait":
 				label = tr.ToolWait()
 			case "exit-review":

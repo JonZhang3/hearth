@@ -148,8 +148,7 @@ func (d *desktop) releaseClosedFileViews(previous, next *c.ChatView, shared []st
 				d.releaseTerminalFileAccess(file)
 			}
 			if v := d.explorer.files[file.ID]; v != nil {
-				v.closeFilePDF()
-				v.picture.closeView()
+				v.closePreviews()
 				if v.markdown.cancel != nil {
 					v.markdown.cancel()
 				}

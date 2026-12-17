@@ -104,8 +104,7 @@ func (d *desktop) releaseRemovedChatViews(worktree string) {
 	}
 	for id, file := range d.explorer.files {
 		if file.tab != nil && file.tab.WorktreeID == worktree {
-			file.closeFilePDF()
-			file.picture.closeView()
+			file.closePreviews()
 			if file.markdown.cancel != nil {
 				file.markdown.cancel()
 			}

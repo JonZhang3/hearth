@@ -48,7 +48,14 @@ func (d *desktop) captureTray(ctx *n.Context) {
 				d.captureLightbox.OpenVideo(filepath.Base(item.Path), poster, item.Path)
 				return
 			}
-			d.openImageLightbox(&d.captureLightbox, filepath.Base(item.Path), item.Preview, func() ([]byte, error) { return os.ReadFile(item.Path) }, nil, true)
+			image := u.ImageLightboxItem{Key: item.ID, Title: filepath.Base(item.Path), Load: func() ([]byte, error) { return os.ReadFile(item.Path) }}
+			if item.Preview != nil {
+				image.Thumbnail = item.Preview
+			}
+			d.openImageLightbox(&d.captureLightbox, image, true)
+		},
+		Away: func(item u.CaptureItem, card n.Element) bool {
+			return item.Kind != u.CaptureVideo && item.Preview != nil && d.captureLightbox.Source(ctx, item.ID, card, item.Preview, n.Cover, u.RadiusLG)
 		},
 	})
 	d.imageLightbox(ctx, &d.captureLightbox)

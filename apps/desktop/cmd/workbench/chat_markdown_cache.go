@@ -335,12 +335,14 @@ func (view *chatView) rememberNearbyMarkdown(id string, entry chatMarkdownNearby
 	view.markdownNearby[id] = entry
 }
 
+// clearChatMarkdown releases the parses and media of a Chat leaving the view.
+// The list keeps the reader's place by row and height, so the block rows and
+// measured heights stay for the first frame back, before the parses return.
 func (view *chatView) clearChatMarkdown() {
 	view.markdownFrame = time.Time{}
 	view.markdownWindow = chatMarkdownWindow{}
 	view.markdownNearby = nil
-	view.markdownExtents = nil
-	view.markdownLayout = chatTimelineMarkdownLayout{}
+	view.markdownLayout = chatTimelineMarkdownLayout{plans: view.markdownLayout.plans, returning: true}
 	view.markdownWarmup = chatMarkdownWarmup{}
 	for id, state := range view.markdown {
 		view.releaseChatMarkdown(id, state)

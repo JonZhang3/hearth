@@ -53,29 +53,41 @@ type fileView struct {
 	location                  *editor.Pos
 	pdf                       filePDFState
 	picture                   filePictureState
+	video                     fileVideoState
 }
 
 func formatExplorerCount(n int) string { return fmt.Sprint(n) }
 func (d *desktop) openExplorerFile(v *explorerView, p string) {
-	d.openExplorerFileAt(v, p, 0, 0)
+	d.openExplorerFileAt(v, p, 0, 0, false)
 }
 
-func (d *desktop) openExplorerFileAt(v *explorerView, p string, line, column int) {
+// openExplorerFileAt opens the file in the main area, or with sidebar in the
+// right Sidebar, beside what asked for it. Outside the Sidebar, a file that is
+// already open shows where it is.
+func (d *desktop) openExplorerFileAt(v *explorerView, p string, line, column int, sidebar bool) {
 	if v == nil || d.worktreeBusy(v.worktree) || d.data.Session == nil || d.data.Session.WorktreeID != v.worktree {
 		return
 	}
 	for _, tab := range d.data.Session.Tabs {
 		if file, ok := tab.(*c.FileTab); ok && file.RelativePath == p && file.ExternalPath == nil && !d.fileCloseQueued(file) {
+			show := func() { d.activateChatTab(file.ID) }
+			if sidebar && !containsTool(d.data.Session.Sidebar.TabIDs, file.ID) {
+				show = func() {
+					d.changeChatView(v.worktree, func(current *c.ChatView) (*c.ChatView, error) {
+						return core.OpenViewSidebarTab(current, file)
+					})
+				}
+			}
 			if line > 0 {
 				view := d.fileView(file)
 				view.location = &editor.Pos{Line: line - 1, Col: max(0, column-1)}
 				if file.ViewMode == "preview" && hasFilePreview(p) {
-					d.activateChatTab(file.ID)
+					show()
 					d.setMarkdownMode(file, view, "source")
 					return
 				}
 			}
-			d.activateChatTab(file.ID)
+			show()
 			return
 		}
 	}
@@ -93,10 +105,16 @@ func (d *desktop) openExplorerFileAt(v *explorerView, p string, line, column int
 			for _, item := range current.Tabs {
 				if file, ok := item.(*c.FileTab); ok && file.RelativePath == p && file.ExternalPath == nil {
 					opened = file
+					if sidebar {
+						return core.OpenViewSidebarTab(current, file)
+					}
 					return core.ActivateViewTab(current, file.ID)
 				}
 			}
 			opened = tab
+			if sidebar {
+				return core.InsertViewSidebarTab(current, tab)
+			}
 			return core.InsertViewTab(current, tab, "")
 		},
 		settled: func(err error) {
@@ -113,6 +131,14 @@ func (d *desktop) openExplorerFileAt(v *explorerView, p string, line, column int
 	})
 	d.flushWorktreeWrites()
 }
+
+// fileInSidebar reports whether the file shows in the right Sidebar, where the
+// files it links to open too.
+func (d *desktop) fileInSidebar(tab *c.FileTab) bool {
+	session := d.presentedChatView()
+	return session != nil && containsTool(session.Sidebar.TabIDs, tab.ID)
+}
+
 func (d *desktop) fileHasDraft(tab *c.FileTab) bool {
 	view := d.explorer.files[tab.ID]
 	return tab.DirtyDraftContent != nil || view != nil && view.notebook.dirty
@@ -201,7 +227,7 @@ func (d *desktop) fileContent(ctx *n.Context, tab *c.FileTab) {
 				n.Text(ctx, v.failure).TextColor(t.Tokens.Color("destructive"))
 				if tab.ExternalPath != nil {
 					if d.chatWorktreeIsLocal(tab.WorktreeID) && t.Button(ctx, u.ButtonOptions{Label: d.tr.EditorRetryFile(), Variant: u.ButtonOutline, Size: "sm"}).Clicked() {
-						d.openExternalChatFile(tab.WorktreeID, chatPathTarget{full: *tab.ExternalPath}, "")
+						d.openExternalChatFile(tab.WorktreeID, chatPathTarget{full: *tab.ExternalPath}, "", false)
 					}
 					d.externalFileSystemButton(ctx, tab)
 				}
@@ -380,11 +406,23 @@ func (d *desktop) fileBinaryContent(ctx *n.Context, tab *c.FileTab, v *fileView)
 		d.filePicture(ctx, tab, v)
 		return
 	}
+	if v.result.Kind == "binary-preview" && strings.HasPrefix(v.result.MimeType, "video/") {
+		d.fileVideo(ctx, tab, v)
+		return
+	}
+	d.fileWithoutPreview(ctx, tab, tab.ExternalPath != nil)
+}
+
+// fileWithoutPreview offers the file outside Hearth. explain says why, for a
+// file that was expected to show.
+func (d *desktop) fileWithoutPreview(ctx *n.Context, tab *c.FileTab, explain bool) {
 	n.Column(ctx).Fill().Center().Gap(8).Children(func() {
 		d.fileTabIcon(ctx, tab)
 		n.Text(ctx, tab.Title)
-		if tab.ExternalPath != nil {
+		if explain {
 			n.Text(ctx, d.tr.UserErrorsPreview())
+		}
+		if tab.ExternalPath != nil {
 			d.externalFileSystemButton(ctx, tab)
 			return
 		}

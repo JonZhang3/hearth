@@ -4,9 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
-	"mime"
 	"os"
-	"path"
 	"sync"
 
 	c "github.com/JonZhang3/hearth/internal/contracts"
@@ -41,7 +39,7 @@ func (f *FileService) OpenPreview(id, relative, owner string, download bool) (*c
 		_ = handle.Close()
 		return nil, errors.New("Preview file is unavailable or too large")
 	}
-	mimeType := mime.TypeByExtension(path.Ext(relative))
+	mimeType := fileMimeType(relative)
 	if download {
 		mimeType = "application/octet-stream"
 	}

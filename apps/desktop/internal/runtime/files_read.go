@@ -17,12 +17,28 @@ import (
 	"unicode/utf8"
 )
 
+// videoTypes are the files the desktop offers to play. The system's own table
+// differs by machine, and names TypeScript's .ts as a video.
+var videoTypes = map[string]string{
+	".mp4": "video/mp4", ".m4v": "video/mp4", ".mov": "video/quicktime", ".webm": "video/webm",
+}
+
+func fileMimeType(p string) string {
+	extension := strings.ToLower(path.Ext(p))
+	if video := videoTypes[extension]; video != "" {
+		return video
+	}
+	return mime.TypeByExtension(extension)
+}
+
 func fileResult(p string, info os.FileInfo, raw []byte, recoverText bool) c.FileReadResult {
 	sum := sha256.Sum256(raw)
-	mimeType := mime.TypeByExtension(strings.ToLower(path.Ext(p)))
+	mimeType := fileMimeType(p)
 	kind := "text"
 	binary := bytes.IndexByte(raw, 0) >= 0 || !utf8.Valid(raw)
 	if (strings.HasPrefix(mimeType, "image/") || mimeType == "application/pdf") && (!recoverText || binary) {
+		kind = "binary-preview"
+	} else if binary && videoTypes[strings.ToLower(path.Ext(p))] != "" {
 		kind = "binary-preview"
 	} else if binary {
 		kind = "unsupported-binary"

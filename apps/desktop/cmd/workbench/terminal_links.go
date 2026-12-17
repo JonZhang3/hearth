@@ -167,14 +167,14 @@ func (d *desktop) openTerminalExternalFile(view *desktopTerminal, in c.TerminalR
 	if !d.terminalLinkVisible(view, stream) || generation != d.terminalLinkGeneration {
 		return
 	}
-	d.openLinkedFile(in.WorktreeID, target, func() bool { return generation == d.terminalLinkGeneration && d.terminalLinkVisible(view, stream) }, func(ctx context.Context, id string) error {
+	d.openLinkedFile(in.WorktreeID, target, false, func() bool { return generation == d.terminalLinkGeneration && d.terminalLinkVisible(view, stream) }, func(ctx context.Context, id string) error {
 		request := in
 		request.FileTabID, request.ExpectedPath = id, target.Path
 		return stream.request("link.open", request, nil)
 	})
 }
 
-func (d *desktop) openLinkedFile(worktree string, target c.TerminalLink, visible func() bool, grant func(context.Context, string) error) {
+func (d *desktop) openLinkedFile(worktree string, target c.TerminalLink, sidebar bool, visible func() bool, grant func(context.Context, string) error) {
 	candidate := &c.FileTab{
 		ViewTabBase: c.ViewTabBase{ID: uuid.NewString(), Kind: "file", Title: filepath.Base(target.Path), CreatedAt: time.Now().UTC().Format(time.RFC3339Nano), Status: "ready"},
 		WorktreeID:  worktree, RelativePath: filepath.Base(target.Path), ExternalPath: &target.Path, ViewMode: "preview",
@@ -199,7 +199,7 @@ func (d *desktop) openLinkedFile(worktree string, target c.TerminalLink, visible
 			// Choose the final Tab ID before requesting file access. A queued
 			// duplicate never creates a second authorization or discards the
 			// editor and scroll state already owned by the existing tab.
-			tab, next, err := openExternalFileTab(current, candidate)
+			tab, next, err := openExternalFileTab(current, candidate, sidebar)
 			if err != nil {
 				return nil, err
 			}
@@ -227,8 +227,7 @@ func (d *desktop) openLinkedFile(worktree string, target c.TerminalLink, visible
 			return
 		}
 		if file := d.explorer.files[opened.ID]; file != nil && file.failure != "" {
-			file.closeFilePDF()
-			file.picture.closeView()
+			file.closePreviews()
 			delete(d.explorer.files, opened.ID)
 			d.window.Invalidate()
 		}
@@ -242,12 +241,20 @@ func (d *desktop) openLinkedFile(worktree string, target c.TerminalLink, visible
 	})
 }
 
-func openExternalFileTab(current *c.ChatView, candidate *c.FileTab) (*c.FileTab, *c.ChatView, error) {
+func openExternalFileTab(current *c.ChatView, candidate *c.FileTab, sidebar bool) (*c.FileTab, *c.ChatView, error) {
 	for _, item := range current.Tabs {
 		if file, ok := item.(*c.FileTab); ok && file.ExternalPath != nil && *file.ExternalPath == *candidate.ExternalPath {
+			if sidebar {
+				next, err := core.OpenViewSidebarTab(current, file)
+				return file, next, err
+			}
 			next, err := core.ActivateViewTab(current, file.ID)
 			return file, next, err
 		}
+	}
+	if sidebar {
+		next, err := core.InsertViewSidebarTab(current, candidate)
+		return candidate, next, err
 	}
 	next, err := core.InsertViewTab(current, candidate, "")
 	return candidate, next, err

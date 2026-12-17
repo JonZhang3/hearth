@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"image"
 	"math"
-	"time"
 
 	"github.com/JonZhang3/hearth/apps/desktop/internal/icons"
 	mygo "github.com/egoist/mygo"
@@ -27,9 +26,7 @@ type ImageLightboxState struct {
 	// first picture comes; videoErr is what stopped it from opening.
 	video    *n.VideoPlayer
 	videoErr error
-	// scrubbing holds a video paused while its position is dragged, and
-	// resume whether it played before.
-	scrubbing, resume bool
+	controls VideoControlsState
 	// naturalW and naturalH are the full image's size, which a thumbnail
 	// fills until it decodes; zero until its header is read.
 	naturalW, naturalH float32
@@ -42,23 +39,68 @@ type ImageLightboxState struct {
 	zoom, x, y              float32
 	dragX, dragY            float32
 	dragging, backdropPress bool
+	// items are the images to step through, of which index is shown.
+	items   []ImageLightboxItem
+	index   int
+	changed func()
+	flight  lightboxFlight
+}
+
+// ImageLightboxItem is an image to preview. Its Thumbnail shows at once, and
+// the full image from Load once it decodes off the main thread; without a
+// Thumbnail the preview waits for it. Save offers the image's download, and
+// nil leaves it out.
+type ImageLightboxItem struct {
+	// Key is the one the picture on screen passes to Source.
+	Key       any
+	Title     string
+	Thumbnail n.ImageSource
+	Load      func() ([]byte, error)
+	Save      func()
 }
 
 type ImageLightboxOptions struct {
 	CloseLabel, DownloadLabel                 string
+	PreviousLabel, NextLabel                  string
 	ZoomInLabel, ZoomOutLabel, ResetZoomLabel string
-	PlayLabel, PauseLabel, PositionLabel      string
+	VideoLabels                               VideoLabels
 }
 
-// Open shows thumbnail at once and the full image from load once it
-// decodes off the main thread; changed asks for the frame that shows it.
-// save offers the image's download, and nil leaves it out. fill lets the
+// OpenGallery shows items[index] and steps through the others.
+func (p *ImageLightboxState) OpenGallery(items []ImageLightboxItem, index int, changed func()) {
+	if index < 0 || index >= len(items) {
+		return
+	}
+	p.Open(items[index], false, changed)
+	p.items, p.index, p.changed = items, index, changed
+}
+
+// step shows another image of the gallery where the last one is.
+func (p *ImageLightboxState) step(by int) {
+	if index := p.index + by; index >= 0 && index < len(p.items) {
+		items, changed, flight := p.items, p.changed, p.flight
+		p.show(items[index], false, changed)
+		p.items, p.index, p.changed = items, index, changed
+		flight.key, flight.growing, flight.grows = items[index].Key, false, false
+		p.flight = flight
+	}
+}
+
+// Open flies item's image from its picture on screen to the window's center;
+// changed asks for the frame that shows the full image. fill lets the
 // thumbnail fill the stage until the full image's size is read, for an
 // image larger than the window, such as a screenshot: it then keeps its
 // size. Otherwise the thumbnail shows no larger than itself.
-func (p *ImageLightboxState) Open(title string, thumbnail n.ImageSource, load func() ([]byte, error), save func(), fill bool, changed func()) {
+func (p *ImageLightboxState) Open(item ImageLightboxItem, fill bool, changed func()) {
+	p.show(item, fill, changed)
+	p.flight.launch(item.Key)
+}
+
+func (p *ImageLightboxState) show(item ImageLightboxItem, fill bool, changed func()) {
 	p.closeVideo()
-	p.open, p.title, p.image, p.save, p.fill = true, title, thumbnail, save, fill
+	load := item.Load
+	p.open, p.title, p.image, p.save, p.fill = true, item.Title, item.Thumbnail, item.Save, fill
+	p.items, p.index, p.changed = nil, 0, nil
 	p.naturalW, p.naturalH, p.failed = 0, 0, false
 	p.zoom, p.x, p.y = 1, 0, 0
 	p.dragging, p.backdropPress = false, false
@@ -69,6 +111,7 @@ func (p *ImageLightboxState) Open(title string, thumbnail n.ImageSource, load fu
 			if p.open && p.request == request {
 				// A size whose image will not decode no longer applies.
 				p.failed, p.naturalW, p.naturalH = true, 0, 0
+				p.flight.growing = true
 				if changed != nil {
 					changed()
 				}
@@ -95,6 +138,7 @@ func (p *ImageLightboxState) Open(title string, thumbnail n.ImageSource, load fu
 		mygo.RunOnMain(func() {
 			if p.open && p.request == request {
 				p.naturalW, p.naturalH = float32(size.Width), float32(size.Height)
+				p.flight.growing = true
 				if changed != nil {
 					changed()
 				}
@@ -123,6 +167,8 @@ func (p *ImageLightboxState) Open(title string, thumbnail n.ImageSource, load fu
 func (p *ImageLightboxState) OpenVideo(title string, poster n.ImageSource, path string) {
 	p.closeVideo()
 	p.open, p.title, p.image, p.save, p.fill = true, title, poster, nil, true
+	p.flight.launch(nil)
+	p.items, p.index, p.changed = nil, 0, nil
 	p.naturalW, p.naturalH, p.failed = 0, 0, false
 	p.zoom, p.x, p.y = 1, 0, 0
 	p.dragging, p.backdropPress = false, false
@@ -137,14 +183,17 @@ func (p *ImageLightboxState) closeVideo() {
 	if p.video != nil {
 		p.video.Close()
 	}
-	p.video, p.videoErr, p.scrubbing, p.resume = nil, nil, false, false
+	p.video, p.videoErr, p.controls = nil, nil, VideoControlsState{}
 }
 
 // ImageLightbox shows the image p opened over the window, to zoom and pan,
 // or plays its video.
 func (t *Theme) ImageLightbox(ctx *n.Context, p *ImageLightboxState, o ImageLightboxOptions) {
-	if !p.open {
-		p.image = nil
+	// Every frame offers its pictures again: one may have scrolled away.
+	defer func() { clear(p.flight.sources) }()
+	p.flight.advance(ctx, p.open)
+	if !p.flight.present {
+		p.image, p.items, p.changed = nil, nil, nil
 		p.closeVideo()
 		return
 	}
@@ -166,7 +215,7 @@ func (t *Theme) ImageLightbox(ctx *n.Context, p *ImageLightboxState, o ImageLigh
 		limit = float32(math.Inf(1))
 	}
 	scale := min(limit, min(stageW/max(1, w), stageH/max(1, h)))
-	w, h = w*scale, h*scale
+	w, h = p.flight.grow(ctx, w*scale, h*scale)
 	clamp := func() {
 		x, y := max(0, (w*p.zoom-stageW)/2), max(0, (h*p.zoom-stageH)/2)
 		p.x, p.y = max(-x, min(x, p.x)), max(-y, min(y, p.y))
@@ -180,10 +229,22 @@ func (t *Theme) ImageLightbox(ctx *n.Context, p *ImageLightboxState, o ImageLigh
 		clamp()
 	}
 	clamp()
-	t.DialogSurface(ctx, &p.dialog, &p.open, DialogOptions{Title: p.title}, nil, func(panel n.Element) {
-		panel.Fill().Clip().Background(t.Tokens.Color("media-scrim"))
+	by := 0
+	t.lightboxSurface(ctx, p, func(back n.Element) {
+		if len(p.items) < 2 {
+			return
+		}
+		if back.OverlayShortcut(0, n.KeyLeft) {
+			by = -1
+		} else if back.OverlayShortcut(0, n.KeyRight) {
+			by = 1
+		}
+	}, func(panel n.Element) {
 		stage := n.Box(ctx.Key("image-stage")).Fill().Center()
 		stage.HandleInput(func(event n.InputEvent) bool {
+			if !p.open {
+				return true
+			}
 			x, y := event.X-windowW/2, event.Y-windowH/2
 			onImage := x >= p.x-w*p.zoom/2 && x <= p.x+w*p.zoom/2 && y >= p.y-h*p.zoom/2 && y <= p.y+h*p.zoom/2
 			switch event.Kind {
@@ -227,14 +288,47 @@ func (t *Theme) ImageLightbox(ctx *n.Context, p *ImageLightboxState, o ImageLigh
 			return false
 		})
 		stage.Children(func() {
-			n.Image(ctx, p.image).Size(w, h).Shrink(0).Radius(RadiusLG).Translate(p.x, p.y).Scale(p.zoom, p.zoom).AccessHidden(true)
+			if p.image == nil {
+				waiting := n.Box(ctx).TextColor(t.Tokens.Color("media-control"))
+				waiting.Children(func() {
+					if p.failed {
+						n.Icon(ctx, icons.Get("AlertCircleIcon", false)).Size(24, 24)
+					} else {
+						t.Spinner(ctx, "")
+					}
+				})
+				return
+			}
+			if p.flight.progress < 1 && !p.flight.reduce {
+				to := n.Rect{X: windowW/2 + p.x - w*p.zoom/2, Y: windowH/2 + p.y - h*p.zoom/2, W: w * p.zoom, H: h * p.zoom}
+				at, radius := p.flight.place(to, RadiusLG*p.zoom)
+				// Cover shows as much of the image as its picture did, and all
+				// of it once the box has the image's own shape.
+				n.Image(ctx.Key("image"), p.image).Absolute().Left(at.X).Top(at.Y).Size(at.W, at.H).Fit(n.Cover).Radius(radius).Opacity(p.flight.opacity()).AccessHidden(true)
+				return
+			}
+			n.Image(ctx.Key("image"), p.image).Size(w, h).Shrink(0).Radius(RadiusLG).Translate(p.x, p.y).Scale(p.zoom, p.zoom).Opacity(p.flight.opacity()).AccessHidden(true)
 		})
+		controls := p.flight.controls()
 		iconButton := func(label, icon string, disabled bool) n.Element {
 			return t.Button(ctx, ButtonOptions{Label: label, Variant: ButtonGhost, Size: "icon", Disabled: disabled, Children: func() {
 				n.Icon(ctx, icons.Get(icon, false)).Size(16, 16)
 			}}).Radius(32 / 2.0).TextColor(t.Tokens.Color("media-control-foreground"))
 		}
-		n.Row(ctx).Absolute().Top(16).Right(16).Gap(8).Children(func() {
+		if len(p.items) > 1 {
+			n.Row(ctx).Opacity(controls).Absolute().Top(16).Left(16).Height(32).Padding(0, 12).AlignItems(n.Center).Radius(16).
+				Background(t.Tokens.Color("media-control")).TextColor(t.Tokens.Color("media-control-foreground")).Children(func() {
+				n.Text(ctx, fmt.Sprintf("%d / %d", p.index+1, len(p.items))).FontSize(t.UIFontSize).FontFeatures("tnum").Role(n.RoleStatus)
+			})
+			top := (windowH - 32) / 2
+			if iconButton(o.PreviousLabel, "ArrowLeft01Icon", p.index == 0).Opacity(controls * lightboxEnabled(p.index > 0)).Absolute().Left(8).Top(top).Background(t.Tokens.Color("media-control")).Clicked() {
+				by = -1
+			}
+			if iconButton(o.NextLabel, "ArrowRight01Icon", p.index == len(p.items)-1).Opacity(controls * lightboxEnabled(p.index < len(p.items)-1)).Absolute().Right(8).Top(top).Background(t.Tokens.Color("media-control")).Clicked() {
+				by = 1
+			}
+		}
+		n.Row(ctx).Opacity(controls).Absolute().Top(16).Right(16).Gap(8).Children(func() {
 			if p.save != nil && iconButton(o.DownloadLabel, "Download01Icon", false).Background(t.Tokens.Color("media-control")).Clicked() {
 				p.save()
 			}
@@ -242,7 +336,7 @@ func (t *Theme) ImageLightbox(ctx *n.Context, p *ImageLightboxState, o ImageLigh
 				p.open = false
 			}
 		})
-		n.Row(ctx).Absolute().Bottom(24).LeftPercent(50).TranslatePercent(-50, 0).Padding(4).Gap(4).Radius(RadiusXL).Background(t.Tokens.Color("media-control")).Children(func() {
+		n.Row(ctx).Opacity(controls).Absolute().Bottom(24).LeftPercent(50).TranslatePercent(-50, 0).Padding(4).Gap(4).Radius(RadiusXL).Background(t.Tokens.Color("media-control")).Children(func() {
 			if iconButton(o.ZoomOutLabel, "ZoomOutAreaIcon", p.zoom <= .25).Clicked() {
 				adjust(.8, 0, 0)
 			}
@@ -257,10 +351,36 @@ func (t *Theme) ImageLightbox(ctx *n.Context, p *ImageLightboxState, o ImageLigh
 			}
 		})
 	})
+	if by != 0 && p.open {
+		p.step(by)
+		ctx.Invalidate()
+	}
 }
 
-// Showing reports whether the preview is open.
-func (p *ImageLightboxState) Showing() bool { return p.open }
+// lightboxEnabled is how visible a control is while it can or cannot act.
+func lightboxEnabled(enabled bool) float32 {
+	if enabled {
+		return 1
+	}
+	return .5
+}
+
+// lightboxSurface holds the window until the image is back at its picture,
+// though the preview closes at once for its owner.
+func (t *Theme) lightboxSurface(ctx *n.Context, p *ImageLightboxState, overlay, content func(n.Element)) {
+	held := true
+	t.DialogSurface(ctx, &p.dialog, &held, DialogOptions{Title: p.title}, overlay, func(panel n.Element) {
+		panel.Fill().Clip().Background(t.Tokens.Color("media-scrim").Alpha(p.flight.progress))
+		content(panel)
+	})
+	p.open = p.open && held
+	if p.open != p.flight.target {
+		ctx.AnimationFrame()
+	}
+}
+
+// Showing reports whether the preview covers the window, also as it closes.
+func (p *ImageLightboxState) Showing() bool { return p.flight.present }
 
 // exifOrientation returns the orientation of a JPEG's EXIF data, 1 to 8,
 // or 0 without one. It reads as MyGo's DecodeBitmap does, which keeps its
@@ -340,20 +460,16 @@ func (t *Theme) videoLightbox(ctx *n.Context, p *ImageLightboxState, o ImageLigh
 	if failure == nil && player != nil {
 		failure = player.Err()
 	}
-	toggle := func() {
-		switch {
-		case player == nil:
-		case player.Playing():
-			player.Pause()
-		default:
-			player.Play()
-		}
-	}
 	dark := t.Tokens.Color("media-control-foreground")
-	t.DialogSurface(ctx, &p.dialog, &p.open, DialogOptions{Title: p.title}, nil, func(panel n.Element) {
-		panel.Fill().Clip().Background(t.Tokens.Color("media-scrim"))
-		stage := n.Box(ctx.Key("video-stage")).Fill().Center()
+	if !p.open && player != nil && player.Playing() {
+		player.Pause()
+	}
+	t.lightboxSurface(ctx, p, nil, func(panel n.Element) {
+		stage := n.Box(ctx.Key("video-stage")).Fill().Center().Opacity(p.flight.progress)
 		stage.HandleInput(func(event n.InputEvent) bool {
+			if !p.open {
+				return true
+			}
 			x, y := event.X-windowW/2, event.Y-windowH/2
 			// Until a poster or the video gives its size, the whole stage
 			// stands for the video, so a click there never closes it.
@@ -373,7 +489,7 @@ func (t *Theme) videoLightbox(ctx *n.Context, p *ImageLightboxState, o ImageLigh
 					if p.backdropPress && !onVideo {
 						p.open = false
 					} else if !p.backdropPress && onVideo {
-						toggle()
+						ToggleVideo(player)
 					}
 				}
 				p.backdropPress = false
@@ -394,12 +510,7 @@ func (t *Theme) videoLightbox(ctx *n.Context, p *ImageLightboxState, o ImageLigh
 				n.Text(ctx, failure.Error()).Absolute().MaxWidth(stageW).TextAlign(n.Center).TextColor(t.Tokens.Color("media-control"))
 			}
 		})
-		iconButton := func(label, icon string, disabled bool) n.Element {
-			return t.Button(ctx, ButtonOptions{Label: label, Variant: ButtonGhost, Size: "icon", Disabled: disabled, Children: func() {
-				n.Icon(ctx, icons.Filled(icon)).Size(14, 14)
-			}}).Radius(32 / 2.0).TextColor(dark)
-		}
-		n.Row(ctx).Absolute().Top(16).Right(16).Children(func() {
+		n.Row(ctx).Opacity(p.flight.progress).Absolute().Top(16).Right(16).Children(func() {
 			close := t.Button(ctx, ButtonOptions{Label: o.CloseLabel, Variant: ButtonGhost, Size: "icon", Children: func() {
 				n.Icon(ctx, icons.Get("Cancel01Icon", false)).Size(16, 16)
 			}}).Radius(32 / 2.0).TextColor(dark).Background(t.Tokens.Color("media-control"))
@@ -410,66 +521,6 @@ func (t *Theme) videoLightbox(ctx *n.Context, p *ImageLightboxState, o ImageLigh
 		if player == nil {
 			return
 		}
-		duration, position := player.Duration(), player.Position()
-		n.Row(ctx).Absolute().Bottom(24).LeftPercent(50).TranslatePercent(-50, 0).Width(min(480, windowW-48)).
-			Padding(4).PaddingEnd(14).Gap(10).AlignItems(n.Center).Radius(RadiusXL).Background(t.Tokens.Color("media-control")).Children(func() {
-			label, icon := o.PauseLabel, "PauseIcon"
-			if !player.Playing() {
-				label, icon = o.PlayLabel, "PlayIcon"
-			}
-			if iconButton(label, icon, !ready).Shrink(0).Clicked() {
-				toggle()
-			}
-			n.Box(ctx).Grow(1).MinWidth(0).Children(func() {
-				t.videoScrubber(ctx, p, player, position, duration, o.PositionLabel, !ready || duration <= 0)
-			})
-			n.Text(ctx, FormatMediaTime(position)+" / "+FormatMediaTime(duration)).Shrink(0).
-				FontSize(t.CaptionFontSize()).FontFeatures("tnum").TextColor(dark)
-		})
+		t.VideoControls(ctx, &p.controls, player, o.VideoLabels, OverlayVideoControls).Opacity(p.flight.progress).Absolute().Bottom(24).LeftPercent(50).TranslatePercent(-50, 0).Width(min(480, windowW-48))
 	})
-}
-
-// videoScrubber shows how far the video played, and seeks it where it is
-// pressed or dragged to, holding it paused while dragged.
-func (t *Theme) videoScrubber(ctx *n.Context, p *ImageLightboxState, player *n.VideoPlayer, position, duration time.Duration, label string, disabled bool) {
-	values := []float64{position.Seconds()}
-	seek := func(values []float64) {
-		if len(values) > 0 {
-			player.Seek(time.Duration(values[0] * float64(time.Second)))
-		}
-	}
-	parts := n.MultiSliderBase(ctx, &values, n.MultiSliderOptions{
-		Min: 0, Max: max(duration.Seconds(), .001), Step: .1, Disabled: disabled, Controlled: true, Label: label,
-		OnValueChange: func(values []float64) {
-			if !p.scrubbing {
-				p.scrubbing, p.resume = true, player.Playing()
-				player.Pause()
-			}
-			seek(values)
-		},
-		OnValueCommit: func(values []float64) {
-			seek(values)
-			if p.scrubbing && p.resume {
-				player.Play()
-			}
-			p.scrubbing, p.resume = false, false
-		},
-	})
-	dark := t.Tokens.Color("media-control-foreground")
-	parts.Root.FillWidth().PaddingX(0).DimDisabled(false).Draw(func(painter *n.Painter, r n.Rect) {
-		played := float32(0)
-		if duration > 0 {
-			played = max(0, min(1, float32(position.Seconds()/duration.Seconds())))
-		}
-		track := n.Rect{X: r.X, Y: r.Y + (r.H-4)/2, W: r.W, H: 4}
-		painter.Fill(track, t.Tokens.Color("media-control-track"), 2)
-		painter.Fill(n.Rect{X: track.X, Y: track.Y, W: track.W * played, H: track.H}, dark, 2)
-	})
-	// MultiSliderBase places a 16-point thumb over the track's middle: the
-	// dot is drawn smaller inside it, so it stays centered at every point.
-	for _, thumb := range parts.Thumbs {
-		thumb.Radius(8).FocusRing(true).Center().Children(func() {
-			n.Box(ctx).Size(12, 12).Radius(6).Background(dark)
-		})
-	}
 }

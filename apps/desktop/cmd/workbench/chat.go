@@ -173,6 +173,7 @@ type chatView struct {
 	focusComposer               bool
 	composing                   bool
 	expanded                    map[string]bool
+	imageAspects                map[string]float32         // generated images' width over height, by activity ID
 	toolOutputs                 map[string]*chatToolOutput // by stored activity ID
 	expandedOwners              map[string][]string        // an open disclosure's enclosing disclosures
 	disclosureScope             []string                   // the disclosures whose content is building

@@ -3,10 +3,15 @@ package main
 import (
 	"context"
 	"math"
+	"net/url"
+	"path"
+	"path/filepath"
 	"strings"
 	"time"
 
 	render "github.com/JonZhang3/hearth/apps/desktop/internal/markdownrender"
+	u "github.com/JonZhang3/hearth/apps/desktop/internal/ui"
+	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/egoist/mygo"
 	n "github.com/egoist/mygo/ui"
 	"github.com/yuin/goldmark/v2/ast"
@@ -25,6 +30,7 @@ type chatMarkdownMediaKey struct {
 	pixels           int // zero for vector figures
 	display          bool
 	mermaid          bool
+	local            bool // source is a path on this computer, outside the Worktree
 	theme            render.DiagramTheme
 }
 
@@ -73,7 +79,7 @@ func (m *chatMarkdownMedia) get(d *desktop, state *chatMarkdownState, key chatMa
 		state.mediaKeys = make(map[chatMarkdownMediaKey]struct{})
 	}
 	state.mediaKeys[key] = struct{}{}
-	if entry.blockedWeight > 0 && m.makeRoom(entry.blockedWeight) {
+	if entry.blockedWeight > 0 && m.makeRoomFor(key, entry.blockedWeight) {
 		entry.blockedWeight, entry.done = 0, false
 	}
 	if !entry.done && entry.cancel == nil {
@@ -127,11 +133,51 @@ func (m *chatMarkdownMedia) makeRoom(weight int) bool {
 	return true
 }
 
-func (m *chatMarkdownMedia) publish(entry *chatMarkdownMediaEntry, image n.ImageSource, figure *render.Figure, weight int) {
+// sameImage reports whether two keys decode one image at different sizes.
+func (key chatMarkdownMediaKey) sameImage(other chatMarkdownMediaKey) bool {
+	other.pixels = key.pixels
+	return key.pixels != 0 && key == other
+}
+
+// decoded returns the largest decode at hand of key's image, so a new width
+// never replaces an image on screen with its alternative text. sharp is false
+// when a decode at key's own size would show more detail.
+func (m *chatMarkdownMedia) decoded(key chatMarkdownMediaKey) (found chatMarkdownMediaKey, entry *chatMarkdownMediaEntry, sharp bool) {
+	for other, candidate := range m.entries {
+		if other.pixels != 0 && candidate.image != nil && other.sameImage(key) && (entry == nil || other.pixels > found.pixels) {
+			found, entry = other, candidate
+		}
+	}
+	if entry == nil {
+		return key, nil, false
+	}
+	width, height := n.ImageSize(entry.image)
+	// A decode that its limit did not reduce already has every pixel.
+	return found, entry, found.pixels >= key.pixels || int(max(width, height)) < found.pixels
+}
+
+// makeRoomFor also counts the smaller decodes that key's image replaces.
+func (m *chatMarkdownMedia) makeRoomFor(key chatMarkdownMediaKey, weight int) bool {
+	for other, entry := range m.entries {
+		if other != key && other.sameImage(key) && other.pixels < key.pixels && len(entry.owners) > 0 {
+			weight -= entry.weight
+		}
+	}
+	return m.makeRoom(max(0, weight))
+}
+
+func (m *chatMarkdownMedia) publish(key chatMarkdownMediaKey, entry *chatMarkdownMediaEntry, image n.ImageSource, figure *render.Figure, weight int) {
 	entry.done, entry.cancel = true, nil
-	if !m.makeRoom(weight) {
+	if !m.makeRoomFor(key, weight) {
 		entry.blockedWeight = weight
 		return
+	}
+	if image != nil {
+		for other, smaller := range m.entries {
+			if other.sameImage(key) && other.pixels < key.pixels {
+				m.remove(other, smaller)
+			}
+		}
 	}
 	entry.image, entry.figure, entry.weight, entry.blockedWeight = image, figure, weight, 0
 	m.bytes += weight
@@ -196,7 +242,7 @@ func (m *chatMarkdownMedia) start(d *desktop) {
 			var image n.ImageSource
 			var figure *render.Figure
 			if key.pixels != 0 {
-				image, _ = d.loadChatMarkdownImage(ctx, key.worktree, key.source, key.pixels)
+				image, _ = d.loadChatMarkdownImage(ctx, key.worktree, key.source, key.local, key.pixels)
 			} else if key.mermaid {
 				figure, _ = render.RenderDiagram(ctx, key.source, key.theme)
 			} else {
@@ -226,7 +272,7 @@ func (m *chatMarkdownMedia) start(d *desktop) {
 					return
 				}
 				if m.entries[key] == entry {
-					m.publish(entry, image, figure, size)
+					m.publish(key, entry, image, figure, size)
 					if d.window != nil {
 						d.window.Invalidate()
 					}
@@ -298,14 +344,17 @@ func (d *desktop) chatMarkdownFormula(ctx *n.Context, state *chatMarkdownState, 
 	})
 }
 
-func (d *desktop) chatMarkdownImage(ctx *n.Context, state *chatMarkdownState, part chatMarkdownPart, node *ast.Image, block bool) {
+func (d *desktop) chatMarkdownImage(ctx *n.Context, state *chatMarkdownState, part chatMarkdownPart, node *ast.Image, block, linked bool) {
 	alt := markdownPlain(part, node)
 	if alt == "" {
 		alt = part.doc.ImageSource(node)
 	}
-	d.chatMarkdownImageURL(ctx, state, node.Destination.Value(part.doc.Bytes), alt, block)
+	d.chatMarkdownImageURL(ctx, state, node.Destination.Value(part.doc.Bytes), alt, block, linked)
 }
-func (d *desktop) chatMarkdownImageURL(ctx *n.Context, state *chatMarkdownState, href, alt string, block bool) {
+
+// chatMarkdownImageURL shows an image that opens in the preview, unless a link
+// around it already has the click.
+func (d *desktop) chatMarkdownImageURL(ctx *n.Context, state *chatMarkdownState, href, alt string, block, linked bool) {
 	fallback := func() { n.Text(ctx, alt).TextColor(d.theme.Tokens.Color("muted-foreground")) }
 	if state.media == nil || href == "" || len(href) > 8192 {
 		fallback()
@@ -322,19 +371,24 @@ func (d *desktop) chatMarkdownImageURL(ctx *n.Context, state *chatMarkdownState,
 		available := d.theme.UIFontSize * 8
 		maxHeight := d.theme.UIFontSize * 3
 		if block {
-			available = state.width
-			maxHeight = d.theme.UIFontSize * 28
-			if available <= 0 {
-				available = d.theme.UIFontSize * 40
+			available = d.theme.UIFontSize * 28
+			maxHeight = d.theme.UIFontSize * 14
+			if state.width > 0 {
+				available = min(available, state.width)
 			}
 		}
 		pixels := state.media.imagePixels(d, ctx.Now(), max(available, maxHeight))
-		key := chatMarkdownMediaKey{source: href, worktree: state.worktree, pixels: pixels}
-		entry := state.media.entries[key]
+		source, local := chatMarkdownImageTarget(href, state)
+		key := chatMarkdownMediaKey{source: source, worktree: state.worktree, pixels: pixels, local: local}
+		shown, entry, sharp := state.media.decoded(key)
 		if visible {
-			entry = state.media.get(d, state, key)
+			if entry != nil {
+				state.media.get(d, state, shown)
+			}
+			if !sharp {
+				state.media.get(d, state, key)
+			}
 		}
-
 		if entry == nil || entry.image == nil {
 			fallback()
 			return
@@ -347,11 +401,56 @@ func (d *desktop) chatMarkdownImageURL(ctx *n.Context, state *chatMarkdownState,
 		}
 		scale := min(1, available/width, maxHeight/height)
 		width, height = width*scale, height*scale
+		preview, away := state.preview, false
+		if linked {
+			preview = nil
+		}
+		if preview != nil {
+			button := anchor
+			if block {
+				button = d.theme.ButtonBase(ctx, false).Size(width, height)
+				button.Children(func() { n.Image(ctx, img).Fill().AccessHidden(true) })
+			} else {
+				button.Focusable().Cursor(d.theme.ActionCursor(false))
+			}
+			place := n.Local(button, "preview", func() int { return 0 })
+			if away = preview.Source(ctx, place, button, img, n.Contain, 0); away && block {
+				button.Opacity(0)
+			}
+			if button.Role(n.RoleButton).Label(alt).Clicked() {
+				load := func() ([]byte, error) {
+					ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+					defer cancel()
+					return d.readChatMarkdownImage(ctx, key.worktree, source, local)
+				}
+				item := c.ChatAttachment{Name: chatMarkdownImageName(source)}
+				d.openImageLightbox(preview, u.ImageLightboxItem{Key: place, Title: alt, Thumbnail: img, Load: load, Save: func() { go d.saveChatAttachmentImage(item, load) }}, false)
+			}
+			if block {
+				return
+			}
+		}
 		if block {
 			n.Image(ctx, img).Size(width, height).Role(n.RoleImage).Label(alt)
 		} else {
 			n.RichText(ctx, n.Span{Text: "\uFFFC", ObjectWidth: width, ObjectHeight: height}).
-				Role(n.RoleImage).Label(alt).DrawObjects(func(p *n.Painter, _ int, r n.Rect) { p.Image(img, r, n.FillBox) })
+				Role(n.RoleImage).Label(alt).DrawObjects(func(p *n.Painter, _ int, r n.Rect) {
+				if !away {
+					p.Image(img, r, n.FillBox)
+				}
+			})
 		}
 	})
+}
+
+// chatMarkdownImageName is the file name a saved image starts from.
+func chatMarkdownImageName(source string) string {
+	name := source
+	if target, err := url.Parse(source); err == nil && (target.Path != "" || target.Host != "") {
+		name = target.Path
+	}
+	if name = path.Base(filepath.ToSlash(name)); name == "." || name == "/" {
+		return "image.png"
+	}
+	return name
 }

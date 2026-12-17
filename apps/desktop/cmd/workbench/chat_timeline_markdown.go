@@ -142,6 +142,9 @@ type chatTimelineMarkdownLayout struct {
 	tailID     string
 	tailBlocks bool
 	promoted   bool
+	// returning marks plans kept from before the Chat left the view, whose
+	// messages may have changed since.
+	returning bool
 }
 
 // timelineLayoutProjection expands only the physical rows consumed by MyGo.
@@ -162,12 +165,17 @@ func (view *chatView) timelineLayoutProjection() *chatTimelineProjection {
 			}
 			continue
 		}
+		if plan := layout.plans[message.ID]; layout.returning && plan != nil && !strings.HasPrefix(message.Content, plan.source) {
+			delete(layout.plans, message.ID)
+			layout.dirty = true
+		}
 		if state := view.markdown[message.ID]; state != nil {
 			view.rememberTimelineMarkdown(message, state.content)
 		} else if nearby := view.markdownNearby[message.ID]; nearby.content != nil {
 			view.rememberTimelineMarkdown(message, nearby.content)
 		}
 	}
+	layout.returning = false
 	tailID := ""
 	if len(p.rows) > 0 {
 		tail := p.rows[len(p.rows)-1]

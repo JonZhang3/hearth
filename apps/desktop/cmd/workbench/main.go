@@ -37,7 +37,7 @@ type desktop struct {
 	preferenceReload            preferenceReloadState
 	mcpVault                    func(string, string) (string, error)
 	historyPreviewDirs          []string
-	visiblePDFs                 []*fileView
+	visiblePDFs, visibleVideos  []*fileView
 	quitRequest                 *desktopQuitRequest
 	hideAfterFullScreen         bool
 	quitDialog                  u.DialogState
@@ -81,6 +81,8 @@ type desktop struct {
 	toaster                     u.ToasterState
 	captures                    u.CaptureTrayState
 	captureLightbox             u.ImageLightboxState
+	lightboxShown               bool // an image or video covers the window in this build
+	windowButtonsHidden         bool
 	captureWatches              map[string]context.CancelFunc
 	toastWindow                 *mygo.Window
 	chat                        chatAreaState
@@ -691,12 +693,19 @@ func worktreeName(w c.Worktree) string {
 	return filepath.Base(w.Path)
 }
 func (d *desktop) render(ctx *n.Context) {
-	previous := d.visiblePDFs
-	d.visiblePDFs = nil
+	previous, previousVideos := d.visiblePDFs, d.visibleVideos
+	d.visiblePDFs, d.visibleVideos = nil, nil
+	d.lightboxShown = false
 	defer func() {
+		d.syncWindowButtons()
 		for _, v := range previous {
 			if !slices.Contains(d.visiblePDFs, v) {
 				v.hideFilePDF()
+			}
+		}
+		for _, v := range previousVideos {
+			if !slices.Contains(d.visibleVideos, v) {
+				v.hideFileVideo()
 			}
 		}
 	}()

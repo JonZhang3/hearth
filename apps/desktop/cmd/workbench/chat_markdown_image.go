@@ -8,6 +8,8 @@ import (
 	"io"
 	"math"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -21,9 +23,26 @@ const (
 	chatMarkdownSVGBytes    = 256 << 10
 )
 
-// loadChatMarkdownImage runs on a media worker. Worktree paths use the same
-// descriptor ownership and host routing as file previews.
-func (d *desktop) loadChatMarkdownImage(ctx context.Context, worktreeID, dest string, maxSide int) (n.ImageSource, error) {
+// loadChatMarkdownImage runs on a media worker.
+func (d *desktop) loadChatMarkdownImage(ctx context.Context, worktreeID, dest string, local bool, maxSide int) (n.ImageSource, error) {
+	data, err := d.readChatMarkdownImage(ctx, worktreeID, dest, local)
+	if err != nil {
+		return nil, err
+	}
+	source, err := decodeChatMarkdownImage(data, maxSide)
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	return source, err
+}
+
+// readChatMarkdownImage reads an image chatMarkdownImageTarget resolved.
+// Worktree paths use the same descriptor ownership and host routing as file
+// previews.
+func (d *desktop) readChatMarkdownImage(ctx context.Context, worktreeID, dest string, local bool) ([]byte, error) {
+	if local {
+		return readLocalMarkdownImage(dest)
+	}
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	if len(dest) > 4096 {
@@ -52,14 +71,52 @@ func (d *desktop) loadChatMarkdownImage(ctx context.Context, worktreeID, dest st
 	if err != nil {
 		return nil, err
 	}
-	if err := ctx.Err(); err != nil {
+	return data, ctx.Err()
+}
+
+// chatMarkdownImageTarget turns an absolute image path into one relative to the
+// Worktree, or reports a file elsewhere on this computer. A remote Worktree's
+// Chat never reads this computer's files.
+func chatMarkdownImageTarget(href string, state *chatMarkdownState) (source string, local bool) {
+	if !filepath.IsAbs(href) && !strings.HasPrefix(href, "/") && !strings.HasPrefix(strings.ToLower(href), "file:") {
+		return href, false
+	}
+	target, ok := resolveChatPath(href, state.worktreePath, true)
+	switch {
+	case ok && target.inside:
+		return (&url.URL{Path: target.relative}).String(), false
+	case ok && state.localImages && !networkOrDevicePath(target.full):
+		return target.full, true
+	}
+	return href, false
+}
+
+// networkOrDevicePath reports a Windows path to a share or a device. A reply's
+// images load without a click, and just looking such a path up can sign in to
+// a host the reply chose.
+func networkOrDevicePath(path string) bool {
+	path = strings.ReplaceAll(path, "/", `\`)
+	return strings.HasPrefix(path, `\\`) || strings.HasPrefix(path, `\??\`)
+}
+
+func readLocalMarkdownImage(path string) ([]byte, error) {
+	if networkOrDevicePath(path) {
+		return nil, errors.New("Markdown image is on a network share or device")
+	}
+	// Check first: opening a pipe would block the worker.
+	info, err := os.Stat(path)
+	if err != nil {
 		return nil, err
 	}
-	source, err := decodeChatMarkdownImage(data, maxSide)
-	if ctx.Err() != nil {
-		return nil, ctx.Err()
+	if !info.Mode().IsRegular() || info.Size() > c.MarkdownImageByteLimit {
+		return nil, errors.New("Markdown image is not a readable image file")
 	}
-	return source, err
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = file.Close() }()
+	return io.ReadAll(io.LimitReader(file, c.MarkdownImageByteLimit+1))
 }
 
 func (d *desktop) readPublicMarkdownImage(ctx context.Context, dest string) ([]byte, error) {

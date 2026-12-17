@@ -1468,9 +1468,6 @@ func (t Translator) ChatFileLinkCopyRelativePath() string {
 func (t Translator) ChatFileLinkNotFound() string {
 	return catalog.Format(t.Locale, "chatFileLink.notFound", map[string]any{})
 }
-func (t Translator) ChatFileLinkOpen() string {
-	return catalog.Format(t.Locale, "chatFileLink.open", map[string]any{})
-}
 func (t Translator) ChatFileLinkReadOnly() string {
 	return catalog.Format(t.Locale, "chatFileLink.readOnly", map[string]any{})
 }
@@ -1488,6 +1485,12 @@ func (t Translator) ChatFileLinkViewSource() string {
 }
 func (t Translator) ChatImagePreviewDownload() string {
 	return catalog.Format(t.Locale, "chatImagePreview.download", map[string]any{})
+}
+func (t Translator) ChatImagePreviewNext() string {
+	return catalog.Format(t.Locale, "chatImagePreview.next", map[string]any{})
+}
+func (t Translator) ChatImagePreviewPrevious() string {
+	return catalog.Format(t.Locale, "chatImagePreview.previous", map[string]any{})
 }
 func (t Translator) ChatQueueAttachments(count int) string {
 	return catalog.Format(t.Locale, "chatQueue.attachments", map[string]any{"count": count})
@@ -7666,11 +7669,29 @@ func (t Translator) ToolAllowForTurn() string {
 func (t Translator) ToolApprovalReview() string {
 	return catalog.Format(t.Locale, "tool.approvalReview", map[string]any{})
 }
+func (t Translator) ToolCopyImage() string {
+	return catalog.Format(t.Locale, "tool.copyImage", map[string]any{})
+}
 func (t Translator) ToolGeneratedImage() string {
 	return catalog.Format(t.Locale, "tool.generatedImage", map[string]any{})
 }
+func (t Translator) ToolGeneratingImage() string {
+	return catalog.Format(t.Locale, "tool.generatingImage", map[string]any{})
+}
+func (t Translator) ToolHistoryGap() string {
+	return catalog.Format(t.Locale, "tool.historyGap", map[string]any{})
+}
 func (t Translator) ToolHookFeedback() string {
 	return catalog.Format(t.Locale, "tool.hookFeedback", map[string]any{})
+}
+func (t Translator) ToolImageGenerationFailed() string {
+	return catalog.Format(t.Locale, "tool.imageGenerationFailed", map[string]any{})
+}
+func (t Translator) ToolImageGenerationLimit() string {
+	return catalog.Format(t.Locale, "tool.imageGenerationLimit", map[string]any{})
+}
+func (t Translator) ToolImageGenerationStopped() string {
+	return catalog.Format(t.Locale, "tool.imageGenerationStopped", map[string]any{})
 }
 func (t Translator) ToolLookupActive() string {
 	return catalog.Format(t.Locale, "tool.lookupActive", map[string]any{})

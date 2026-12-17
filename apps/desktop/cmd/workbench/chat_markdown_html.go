@@ -179,7 +179,7 @@ func (d *desktop) chatHTML(ctx *n.Context, state *chatMarkdownState, part chatMa
 		case "a":
 			d.markdownLink(ctx, state, chatHTMLValue(item, "href"), plain(item), true)
 		case "img":
-			d.chatMarkdownImageURL(ctx, state, chatHTMLValue(item, "src"), chatHTMLValue(item, "alt"), !in)
+			d.chatMarkdownImageURL(ctx, state, chatHTMLValue(item, "src"), chatHTMLValue(item, "alt"), !in, false)
 		case "br":
 			n.Text(ctx, "\n")
 		case "p", "pre", "h1", "h2", "h3", "h4", "h5", "h6":

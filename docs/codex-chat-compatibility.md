@@ -19,7 +19,7 @@ Regenerate the protocol inventory with `codex app-server generate-ts --out <temp
 | functionCallOutput | Merge on known invocation identity, otherwise preserve the output as an activity | Stored result | Join by identity within the turn |
 | webSearch | Search, open page, or find in page | Stored query, URL and result | Same native actions |
 | imageView | Consecutive views share a disclosure with file paths | Same grouping | Same grouping |
-| imageGeneration | Independent image result and available file reference | Thread-owned images survive removal of the source | Embedded image, current session's generation directory, or worktree image reference |
+| imageGeneration | Placeholder while generating, then the image; a Turn's images follow its answer, several side by side at one height, with the rest behind a count and all of them in the preview; the file path only when an image cannot load | Thread-owned images survive removal of the source | Embedded image, current session's generation directory, or worktree image reference. Responses over the message limit are read in smaller pages, then item by item; an unreadable item leaves a notice |
 | collabAgentToolCall, subAgentActivity | Existing child Chat detail and run identity; matching announcements share one entry | Stored child record if available | Native child references; no invented child transcript |
 | hookPrompt | Hook feedback marked separately from user prompts | Stored feedback | Native fragments |
 | sleep | Wait activity and duration | Stored duration | Native duration |

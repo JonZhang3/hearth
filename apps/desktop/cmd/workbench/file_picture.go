@@ -8,6 +8,7 @@ import (
 	"image"
 	"time"
 
+	"github.com/JonZhang3/hearth/apps/desktop/internal/icons"
 	u "github.com/JonZhang3/hearth/apps/desktop/internal/ui"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/egoist/mygo"
@@ -15,14 +16,13 @@ import (
 )
 
 type filePictureState struct {
-	result                 *c.FileReadResult
-	view                   *mygo.WebView
-	width, height          float32
-	bitmap                 n.ImageSource
-	ready, expanded        bool
-	zoom                   float32
-	scroll, expandedScroll n.ScrollState
-	dialog                 u.DialogState
+	result        *c.FileReadResult
+	view          *mygo.WebView
+	width, height float32
+	bitmap        n.ImageSource
+	ready         bool
+	zoom          float32
+	scroll        n.ScrollState
 }
 
 // Animated formats and ICO use the system image renderer inside an isolated,
@@ -131,65 +131,50 @@ func (d *desktop) filePicture(ctx *n.Context, tab *c.FileTab, v *fileView) {
 			})
 		}()
 	}
-	panel := func(ctx *n.Context, modal bool) {
+	t := d.theme
+	n.Column(ctx.Key("inline-image")).Fill().MinWidth(0).MinHeight(0).Children(func() {
 		w, h := state.width, state.height
-		n.Row(ctx).FillWidth().AlignItems(n.Center).Padding(4, 8).Gap(4).Children(func() {
-			n.Text(ctx, tab.Title).Grow(1).MinWidth(0).Ellipsis("…").NoWrap()
+		n.Row(ctx).FillWidth().AlignItems(n.Center).Justify(n.End).Padding(4, 8).Gap(2).Children(func() {
 			if w > 0 {
-				n.Text(ctx, fmt.Sprintf("%.0f × %.0f", w, h)).FontFeatures("tnum").TextColor(d.theme.Tokens.Color("muted-foreground"))
+				n.Text(ctx, fmt.Sprintf("%.0f × %.0f", w, h)).Margin(0, 6, 0, 0).MinWidth(0).NoWrap().Ellipsis("…").FontFeatures("tnum").TextColor(t.Tokens.Color("muted-foreground"))
 			}
-			button := func(label string, disabled bool) bool {
-				return d.theme.Button(ctx.Key(label), u.ButtonOptions{Label: label, Variant: u.ButtonGhost, Size: "sm", Disabled: disabled}).Clicked()
+			button := func(icon, label string, disabled bool) bool {
+				control := t.Button(ctx.Key(icon), u.ButtonOptions{Label: label, Variant: u.ButtonGhost, Size: "icon-sm", MutedForeground: true, Disabled: disabled, Children: func() {
+					n.Icon(ctx, icons.Get(icon, false)).Size(16, 16)
+				}}).Shrink(0)
+				return t.Tooltip(ctx, control, label).Clicked()
 			}
-			if button(d.tr.BrowserZoomOut(), w == 0 || state.zoom <= .25) {
+			if button("ZoomOutAreaIcon", d.tr.BrowserZoomOut(), w == 0 || state.zoom <= .25) {
 				state.zoom = max(.25, state.zoom/1.25)
 			}
-			n.Text(ctx, fmt.Sprintf("%.0f%%", 100*state.zoom)).FontFeatures("tnum")
-			if button(d.tr.BrowserZoomIn(), w == 0 || state.zoom >= 8) {
+			// A fixed width keeps the buttons still as the digits change.
+			n.Text(ctx, fmt.Sprintf("%.0f%%", 100*state.zoom)).Width(t.UIFontSize * 3.25).Shrink(0).TextAlign(n.Center).FontFeatures("tnum")
+			if button("ZoomInAreaIcon", d.tr.BrowserZoomIn(), w == 0 || state.zoom >= 8) {
 				state.zoom = min(8, state.zoom*1.25)
 			}
-			if button(d.tr.BrowserResetZoom(), w == 0) {
+			if button("FitToScreenIcon", d.tr.BrowserResetZoom(), w == 0) {
 				state.zoom = 1
-			}
-			if modal {
-				if button(d.tr.CommonClose(), false) {
-					state.expanded = false
-				}
-			} else if button(d.tr.ChatFileLinkOpen(), w == 0) {
-				state.expanded = true
 			}
 		})
 		if !state.ready {
-			d.theme.Skeleton(ctx).FillWidth().Height(32)
+			t.Skeleton(ctx).FillWidth().Height(32)
 			return
 		}
 		if w == 0 {
 			n.Text(ctx, d.tr.ChatResponseImageUnavailable())
 			return
 		}
-		scroll := &state.scroll
-		if modal {
-			scroll = &state.expandedScroll
-		}
-		viewport := n.ScrollBoth(ctx).Fill().MinWidth(0).MinHeight(0).TrackScroll(scroll)
+		viewport := n.ScrollBoth(ctx).Fill().MinWidth(0).MinHeight(0).TrackScroll(&state.scroll)
 		rect := viewport.Bounds()
 		scale := min(max(1, rect.W-16)/w, max(1, rect.H-16)/h) * state.zoom
 		viewport.Children(func() {
 			n.Box(ctx).MinWidth(max(1, rect.W)).MinHeight(max(1, rect.H)).Center().Children(func() {
 				if state.view != nil {
-					if modal == state.expanded {
-						n.WebView(ctx, state.view).Size(w*scale, h*scale).Shrink(0).Label(tab.Title)
-					}
+					n.WebView(ctx, state.view).Size(w*scale, h*scale).Shrink(0).Label(tab.Title)
 				} else {
 					n.Image(ctx, state.bitmap).Size(w*scale, h*scale).Shrink(0).Label(tab.Title)
 				}
 			})
 		})
-	}
-	n.Column(ctx.Key("inline-image")).Fill().MinWidth(0).MinHeight(0).Children(func() { panel(ctx, false) })
-	w, h := ctx.Size()
-	d.theme.DialogContent(ctx, &state.dialog, &state.expanded, u.DialogOptions{Title: tab.Title, Width: w * .95, CloseLabel: d.tr.CommonClose()}, func(box n.Element) {
-		box.Height(h * .93)
-		panel(ctx.Key("expanded-image"), true)
 	})
 }

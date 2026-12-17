@@ -76,7 +76,7 @@ func (d *desktop) openHistoryAttachment(in c.HistoryFileRequest, save bool) {
 				if !save {
 					d.openChatPath(in.WorktreeID, target)
 				} else {
-					d.openExternalChatFile(in.WorktreeID, target, "saveAs")
+					d.openExternalChatFile(in.WorktreeID, target, "saveAs", true)
 				}
 			})
 			return
@@ -123,7 +123,7 @@ func (d *desktop) openHistoryAttachment(in c.HistoryFileRequest, save bool) {
 					return
 				}
 				d.historyPreviewDirs = append(d.historyPreviewDirs, dir)
-				d.openExternalChatFile(in.WorktreeID, chatPathTarget{full: preview}, "openHistoryPreview")
+				d.openExternalChatFile(in.WorktreeID, chatPathTarget{full: preview}, "openHistoryPreview", true)
 			}
 		})
 	}()

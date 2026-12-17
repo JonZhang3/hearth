@@ -38,7 +38,7 @@ func (d *desktop) resetTerminalShellProfile(worktree string, tab *c.TerminalTab)
 
 func (d *desktop) openTerminalWorktreeTarget(target c.TerminalLink) {
 	if target.Kind == "file" {
-		d.openExplorerFileAt(d.explorerView(), target.RelativePath, target.Line, target.Column)
+		d.openExplorerFileAt(d.explorerView(), target.RelativePath, target.Line, target.Column, false)
 		return
 	}
 	if target.Kind == "directory" || target.Kind == "worktree" {

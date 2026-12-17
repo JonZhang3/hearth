@@ -220,7 +220,8 @@ func (d *desktop) chatNonCommandDetails(ctx *n.Context, view *chatView, a c.Chat
 			d.chatToolImage(ctx.Key(i), view, toolText(img["data"]))
 		}
 	}
-	if input == nil && output == "" && structured == nil && web == nil && result == nil && len(item) > 0 {
+	// A tool still running has no result yet; its raw item is not one.
+	if a.Status != "running" && input == nil && output == "" && structured == nil && web == nil && result == nil && len(item) > 0 {
 		d.chatToolJSONSection(ctx, a, d.tr.ToolDetailsResult(), item, toolJSONValue, true)
 	}
 }
@@ -436,6 +437,7 @@ func (d *desktop) chatToolResourceImage(ctx *n.Context, view *chatView, source s
 	box := n.Column(ctx).FillWidth()
 	state := n.Local(box, "tool-media", func() chatMarkdownState { return chatMarkdownState{} })
 	state.media = view.markdownMedia
+	state.preview = &view.attachmentPreview
 	state.worktree = view.worktreeID
 	state.worktreePath = d.chatWorktreePath(view.worktreeID)
 	state.width = box.LayoutBounds().W
@@ -444,7 +446,7 @@ func (d *desktop) chatToolResourceImage(ctx *n.Context, view *chatView, source s
 	}
 	state.mediaFrame++
 	box.OnUnmount(func() { state.media.dropInterest(state, true) })
-	box.Children(func() { d.chatMarkdownImageURL(ctx, state, source, d.tr.ChatResponseImageUnavailable(), true) })
+	box.Children(func() { d.chatMarkdownImageURL(ctx, state, source, d.tr.ChatResponseImageUnavailable(), true, false) })
 	state.media.dropInterest(state, false)
 }
 

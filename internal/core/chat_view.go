@@ -210,6 +210,19 @@ func InsertViewSidebarTab(s *c.ChatView, tab c.ViewTab) (*c.ChatView, error) {
 	return finishView(n)
 }
 
+// OpenViewSidebarTab shows a resource beside the main group: a new one opens in
+// the Sidebar, and one the view already holds moves there.
+func OpenViewSidebarTab(s *c.ChatView, tab c.ViewTab) (*c.ChatView, error) {
+	id := tab.TabIdentity().ID
+	if tabIndex(s, id) < 0 {
+		return InsertViewSidebarTab(s, tab)
+	}
+	if !slices.Contains(s.Sidebar.TabIDs, id) {
+		return MoveViewTab(s, id, ViewTabMoveTarget{Kind: "sidebar"})
+	}
+	return ActivateViewTab(s, id)
+}
+
 // InsertViewPreviewTab replaces only the group's explicit preview. Dirty
 // draft protection/promotion remains in the caller before requesting replacement.
 func InsertViewPreviewTab(s *c.ChatView, tab c.ViewTab, groupID string) (*c.ChatView, error) {

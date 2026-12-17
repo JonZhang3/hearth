@@ -30,6 +30,7 @@ type chatMarkdownState struct {
 	busy                     bool
 	failure                  error
 	worktree, worktreePath   string
+	localImages              bool // images may name files outside the Worktree
 	document, parsedDocument json.RawMessage
 	references               []chatMarkdownReference
 	copyFormulas             map[rune]string
@@ -38,6 +39,7 @@ type chatMarkdownState struct {
 	nextFormula              rune
 	disposed                 bool
 	media                    *chatMarkdownMedia
+	preview                  *u.ImageLightboxState // where images open; nil leaves them still
 	mediaFrame               uint64
 	blockFrame               time.Time
 	blockMounts              int
@@ -93,6 +95,7 @@ func (d *desktop) chatMarkdownPart(ctx *n.Context, view *chatView, message c.Cha
 		view.markdownMedia = &chatMarkdownMedia{}
 	}
 	state.media = view.markdownMedia
+	state.preview = &view.attachmentPreview
 
 	state.reading = &view.reading
 	state.compact = message.Role == "user"
@@ -100,6 +103,7 @@ func (d *desktop) chatMarkdownPart(ctx *n.Context, view *chatView, message c.Cha
 	state.streaming = message.Status == "streaming"
 	state.worktree = view.snapshot.Thread.WorktreeID
 	state.worktreePath = d.chatWorktreePath(state.worktree)
+	state.localImages = d.chatWorktreeIsLocal(state.worktree)
 	state.wanted = source
 	state.document = message.Document
 	if (state.parsed != state.wanted || !bytes.Equal(state.parsedDocument, state.document)) && !state.busy {
@@ -377,7 +381,7 @@ func (d *desktop) markdownBlock(ctx *n.Context, state *chatMarkdownState, part c
 	case *ast.Paragraph, *ast.Heading:
 		if paragraph, ok := node.(*ast.Paragraph); ok && paragraph.ChildCount() == 1 {
 			if image, ok := paragraph.FirstChild().(*ast.Image); ok {
-				d.chatMarkdownImage(ctx.Key(key), state, part, image, true)
+				d.chatMarkdownImage(ctx.Key(key), state, part, image, true, false)
 				return
 			}
 		}
@@ -556,7 +560,7 @@ func (d *desktop) markdownInlineRange(ctx *n.Context, state *chatMarkdownState, 
 				d.markdownLink(ctx, state, v.Destination.Value(part.doc.Bytes), v.Label.Value(part.doc.Bytes), true)
 			}
 		case *ast.Image:
-			d.chatMarkdownImage(ctx.Key(part.offset+part.doc.Offset(v.Pos())), state, part, v, false)
+			d.chatMarkdownImage(ctx.Key(part.offset+part.doc.Offset(v.Pos())), state, part, v, false, linked)
 		case *ast.CodeSpan:
 			value := part.doc.CodeSpan(v)
 			if !linked && chatInlineLooksLikePath(value, state.worktreePath) {

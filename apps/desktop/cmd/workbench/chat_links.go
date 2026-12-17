@@ -175,6 +175,8 @@ func (d *desktop) chatLinkError(err error) {
 	d.window.Invalidate()
 }
 
+// openChatPath opens a path from a Chat in the right Sidebar, so the Chat stays
+// in view.
 func (d *desktop) openChatPath(worktree string, target chatPathTarget) {
 	d.openChatPathWithAction(worktree, target, "openLink")
 }
@@ -208,7 +210,7 @@ func (d *desktop) openChatPathWithAction(worktree string, target chatPathTarget,
 			d.window.Invalidate()
 			return
 		}
-		d.openExternalChatFile(worktree, target, action)
+		d.openExternalChatFile(worktree, target, action, true)
 		return
 	}
 	visible := d.beginChatPathOpen(worktree, action == "openLink")
@@ -275,7 +277,7 @@ func (d *desktop) openChatPathWithAction(worktree string, target chatPathTarget,
 					d.revealExplorerPath(d.explorerView(), file.RelativePath, visible)
 				}
 			case "file", "symlink":
-				d.openExplorerFileAt(d.explorerView(), target.relative, target.line, target.column)
+				d.openExplorerFileAt(d.explorerView(), target.relative, target.line, target.column, true)
 			default:
 				d.toasts.Show(u.ToastError, d.tr.ChatFileLinkNotFound(), u.ToastOptions{})
 				d.window.Invalidate()
@@ -506,7 +508,7 @@ func (d *desktop) chatPathInteraction(ctx *n.Context, e n.Element, worktree stri
 			if target.inside {
 				d.explorerAction(d.explorerView(), &c.DirectoryEntry{RelativePath: target.relative, Kind: "file"}, action)
 			} else {
-				d.openExternalChatFile(worktree, target, action)
+				d.openExternalChatFile(worktree, target, action, true)
 			}
 		}
 	}
@@ -543,12 +545,15 @@ func (d *desktop) chatInlineLinkContent(ctx *n.Context, link n.Element, label st
 	})
 }
 
-func (d *desktop) openExternalChatFile(worktree string, target chatPathTarget, action string) {
+func (d *desktop) openExternalChatFile(worktree string, target chatPathTarget, action string, sidebar bool) {
 	originVisible := d.beginChatPathOpen(worktree, action == "" || action == "openLink")
 	if originVisible == nil {
 		return
 	}
 	visible := func() bool { return originVisible() && !d.worktreeBusy(worktree) }
+	// Choosing a file is enough to show it here. Handing it to another
+	// application or copying it elsewhere asks first.
+	inApp := action == "" || action == "openLink" || action == "openHistoryPreview"
 	tr := d.tr
 	go func() {
 		ctx := context.Background()
@@ -583,7 +588,7 @@ func (d *desktop) openExternalChatFile(worktree string, target chatPathTarget, a
 			abandon()
 			return
 		}
-		if !allowed && action != "openHistoryPreview" {
+		if !allowed && !inApp {
 			result, err := mygo.Dialog.Message(mygo.MessageOptions{Parent: d.window, Type: mygo.MessageWarning, Title: tr.NativeDialogsExternalFileAccessTitle(), Message: tr.NativeDialogsExternalFileAccessMessage(), Detail: strconv.QuoteToGraphic(candidate.Path) + "\n" + strconv.QuoteToGraphic(folder) + "\n\n" + tr.NativeDialogsExternalFileAccessDuration(), Buttons: []string{tr.CommonConfirm(), tr.CommonCancel()}, CancelButton: 1})
 			if err != nil || result.Button != 0 {
 				abandon()
@@ -605,7 +610,7 @@ func (d *desktop) openExternalChatFile(worktree string, target chatPathTarget, a
 			confirm := func(ctx context.Context, id string) error {
 				input.FileTabID = id
 				err := d.client.Request(ctx, "files.external.confirm", input, nil)
-				if err == nil && !allowed && action != "openHistoryPreview" {
+				if err == nil && !allowed && !inApp {
 					mygo.RunOnMain(func() {
 						if !visible() {
 							return
@@ -618,8 +623,8 @@ func (d *desktop) openExternalChatFile(worktree string, target chatPathTarget, a
 				}
 				return err
 			}
-			if action == "" || action == "openLink" || action == "openHistoryPreview" {
-				d.openLinkedFile(worktree, c.TerminalLink{Kind: "file", Path: candidate.Path, Line: target.line, Column: target.column}, visible, confirm)
+			if inApp {
+				d.openLinkedFile(worktree, c.TerminalLink{Kind: "file", Path: candidate.Path, Line: target.line, Column: target.column}, sidebar, visible, confirm)
 				return
 			}
 			go func() {
