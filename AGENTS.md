@@ -18,6 +18,7 @@ Hearth desktop coding workspace built with Go and MyGo.
 | Build                 | `go build ./...` |
 | Lint                  | `golangci-lint run ./...` |
 | Build the dev bundle  | `go run ./apps/desktop/scripts dev --build-only` |
+| Upload a draft release | `go run ./apps/desktop/scripts publish` |
 
 ## Structure
 
@@ -63,6 +64,11 @@ Hearth desktop coding workspace built with Go and MyGo.
 - Prefer the smallest test layer that proves the behavior; avoid repeating the same scenario across layers unless the integration adds a distinct failure mode. Run relevant existing checks and disclose unverified behavior.
 - Prefer deletion when a scenario has no clear product assumption or repeats an assumption already proved at a smaller layer. Do not add tests merely to restore coverage numbers.
 - For routine Desktop changes, run the changed packages' non-window Go tests without `-race`, plus build checks. Run the race-detector suite before pushing. Keep packaging and network-boundary verification opt-in and visible windows out of the default test command. Visible validation checks require `HEARTH_RUN_WINDOW_TESTS=1` before side effects. Keep manual demos separate from pass/fail suites. [Desktop verification](apps/desktop/README.md)
+
+## Releases
+
+- Release from a Mac with the `publish` command. Publish a version or make a draft public only when the user asks. [Release guide](docs/desktop-updates.md)
+- Keep signing keys on the Mac. Do not export Keychain identities, upload keys to GitHub, or enable the release workflow without the user's explicit approval.
 
 ## UI Design Principles
 
