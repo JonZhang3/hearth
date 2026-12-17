@@ -54,9 +54,96 @@ type chatMarkdownMedia struct {
 	closed                 bool
 	scale                  float64
 	scaleAt                time.Time
+	// sizes outlives the decoded images, so a released image keeps its room.
+	sizes map[chatMarkdownMediaKey]chatMarkdownImageSize
+	// nearby owns the images loading ahead of the reader.
+	nearby chatMarkdownState
+}
+
+// chatMarkdownImageSize is how large an image was when last decoded. A zero
+// width marks an image that could not be shown.
+type chatMarkdownImageSize struct {
+	width, height float32
+	pixels        int
+}
+
+const chatMarkdownImageSizeLimit = 1024
+
+func (view *chatView) chatMedia() *chatMarkdownMedia {
+	if view.markdownMedia == nil {
+		if view.markdownImageSizes == nil {
+			view.markdownImageSizes = make(map[chatMarkdownMediaKey]chatMarkdownImageSize)
+		}
+		view.markdownMedia = &chatMarkdownMedia{sizes: view.markdownImageSizes}
+	}
+	return view.markdownMedia
+}
+
+// size returns what is known of key's image from an earlier decode.
+func (m *chatMarkdownMedia) size(key chatMarkdownMediaKey) (chatMarkdownImageSize, bool) {
+	key.pixels = 0
+	size, ok := m.sizes[key]
+	return size, ok
+}
+
+func (m *chatMarkdownMedia) rememberSize(key chatMarkdownMediaKey, image n.ImageSource) {
+	size := chatMarkdownImageSize{pixels: key.pixels}
+	if image != nil {
+		size.width, size.height = n.ImageSize(image)
+	}
+	if size.width <= 0 || size.height <= 0 {
+		if _, shown, _ := m.decoded(key); shown != nil {
+			return
+		}
+		// Forget the room too, so the alternative text shows instead.
+		size = chatMarkdownImageSize{}
+	}
+	key.pixels = 0
+	saved, ok := m.sizes[key]
+	if ok && size.width > 0 && size.pixels < saved.pixels {
+		return
+	}
+	if !ok && len(m.sizes) >= chatMarkdownImageSizeLimit {
+		for other := range m.sizes {
+			delete(m.sizes, other)
+			break
+		}
+	}
+	if m.sizes == nil {
+		m.sizes = make(map[chatMarkdownMediaKey]chatMarkdownImageSize)
+	}
+	m.sizes[key] = size
+}
+
+// onlyNearby reports an image that no row shows yet.
+func (m *chatMarkdownMedia) onlyNearby(entry *chatMarkdownMediaEntry) bool {
+	_, nearby := entry.owners[&m.nearby]
+	return nearby && len(entry.owners) == 1
+}
+
+// loadsAhead reports whether an image still needs loading before it scrolls
+// into view. Once decoded the image has no owner, so the images on screen can
+// take its memory.
+func (m *chatMarkdownMedia) loadsAhead(key chatMarkdownMediaKey) bool {
+	if _, entry, _ := m.decoded(key); entry != nil {
+		return false
+	}
+	// With its room known, an image loads ahead only into free memory. Images
+	// taking turns in a full cache would load without end.
+	size, ok := m.size(key)
+	return !ok || size.width > 0 && m.bytes+key.pixels*key.pixels*8 <= chatMarkdownMediaBudget
 }
 
 func (m *chatMarkdownMedia) get(d *desktop, state *chatMarkdownState, key chatMarkdownMediaKey) *chatMarkdownMediaEntry {
+	entry := m.want(state, key)
+	if entry != nil && !entry.done && entry.cancel == nil {
+		m.start(d)
+	}
+	return entry
+}
+
+// want registers state's interest in key without starting its work.
+func (m *chatMarkdownMedia) want(state *chatMarkdownState, key chatMarkdownMediaKey) *chatMarkdownMediaEntry {
 	if m.closed {
 		return nil
 	}
@@ -81,9 +168,6 @@ func (m *chatMarkdownMedia) get(d *desktop, state *chatMarkdownState, key chatMa
 	state.mediaKeys[key] = struct{}{}
 	if entry.blockedWeight > 0 && m.makeRoomFor(key, entry.blockedWeight) {
 		entry.blockedWeight, entry.done = 0, false
-	}
-	if !entry.done && entry.cancel == nil {
-		m.start(d)
 	}
 	return entry
 }
@@ -218,13 +302,19 @@ func (m *chatMarkdownMedia) start(d *desktop) {
 	for {
 		var chosen chatMarkdownMediaKey
 		var entry *chatMarkdownMediaEntry
+		var ahead bool
 		for key, candidate := range m.entries {
 			if candidate.done || candidate.cancel != nil || len(candidate.owners) == 0 ||
 				(key.pixels != 0 && m.images >= chatMarkdownImageJobs) || (key.pixels == 0 && m.figures != 0) {
 				continue
 			}
-			if entry == nil || candidate.used > entry.used {
-				chosen, entry = key, candidate
+			// Images ahead of the reader leave a worker to those on screen.
+			nearby := m.onlyNearby(candidate)
+			if nearby && m.images >= chatMarkdownImageJobs-1 {
+				continue
+			}
+			if entry == nil || ahead && !nearby || ahead == nearby && candidate.used > entry.used {
+				chosen, entry, ahead = key, candidate, nearby
 			}
 		}
 		if entry == nil {
@@ -272,6 +362,9 @@ func (m *chatMarkdownMedia) start(d *desktop) {
 					return
 				}
 				if m.entries[key] == entry {
+					if key.pixels != 0 {
+						m.rememberSize(key, image)
+					}
 					m.publish(key, entry, image, figure, size)
 					if d.window != nil {
 						d.window.Invalidate()
@@ -292,6 +385,15 @@ func (m *chatMarkdownMedia) imagePixels(d *desktop, now time.Time, width float32
 	}
 	// Stable size buckets avoid reloading an image while dragging the sidebar.
 	return min(2048, max(128, int(math.Ceil(float64(width)*m.scale/128))*128))
+}
+
+// chatMarkdownImageRoom is the largest an image on its own line shows.
+func chatMarkdownImageRoom(font, width float32) (available, maxHeight float32) {
+	available = font * 28
+	if width > 0 {
+		available = min(available, width)
+	}
+	return available, font * 14
 }
 
 func (d *desktop) chatMarkdownFormula(ctx *n.Context, state *chatMarkdownState, source, raw string, display, complete bool) {
@@ -371,11 +473,7 @@ func (d *desktop) chatMarkdownImageURL(ctx *n.Context, state *chatMarkdownState,
 		available := d.theme.UIFontSize * 8
 		maxHeight := d.theme.UIFontSize * 3
 		if block {
-			available = d.theme.UIFontSize * 28
-			maxHeight = d.theme.UIFontSize * 14
-			if state.width > 0 {
-				available = min(available, state.width)
-			}
+			available, maxHeight = chatMarkdownImageRoom(d.theme.UIFontSize, state.width)
 		}
 		pixels := state.media.imagePixels(d, ctx.Now(), max(available, maxHeight))
 		source, local := chatMarkdownImageTarget(href, state)
@@ -390,7 +488,23 @@ func (d *desktop) chatMarkdownImageURL(ctx *n.Context, state *chatMarkdownState,
 			}
 		}
 		if entry == nil || entry.image == nil {
-			fallback()
+			// Hold the image's room, so nothing around it moves as it arrives.
+			size, known := state.media.size(key)
+			switch {
+			case known && size.width <= 0 || !known && !block:
+				fallback()
+			case !known:
+				// Most images are wide enough to fill this height.
+				d.chatMarkdownImagePlaceholder(ctx, alt, available, min(maxHeight, available*9/16))
+			default:
+				scale := min(1, available/size.width, maxHeight/size.height)
+				width, height := size.width*scale, size.height*scale
+				if block {
+					d.chatMarkdownImagePlaceholder(ctx, alt, width, height)
+				} else {
+					n.RichText(ctx, n.Span{Text: "\uFFFC", ObjectWidth: width, ObjectHeight: height}).Role(n.RoleImage).Label(alt)
+				}
+			}
 			return
 		}
 		img := entry.image
@@ -439,6 +553,15 @@ func (d *desktop) chatMarkdownImageURL(ctx *n.Context, state *chatMarkdownState,
 					p.Image(img, r, n.FillBox)
 				}
 			})
+		}
+	})
+}
+
+func (d *desktop) chatMarkdownImagePlaceholder(ctx *n.Context, alt string, width, height float32) {
+	t := d.theme
+	n.Box(ctx).Size(width, height).Center().Clip().Background(t.Tokens.Color("well")).Role(n.RoleImage).Label(alt).Children(func() {
+		if height >= t.UIFontSize*2 {
+			n.Text(ctx, alt).MaxWidthPercent(100).SingleLine().PaddingX(8).FontSize(t.CaptionFontSize()).TextColor(t.Tokens.Color("muted-foreground")).AccessHidden(true)
 		}
 	})
 }

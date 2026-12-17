@@ -361,11 +361,14 @@ func (d *desktop) chatTimeline(ctx *n.Context, view *chatView, detailsWidth, com
 		if view.markdownWindow != previousWindow {
 			d.prepareNearbyReplies(view, rows, historyRows)
 		}
+		if !ctx.WindowHidden() {
+			d.prefetchChatImages(view, geometry, rows, historyRows, frame)
+		}
 		// Visible reflects the previous layout until the prepended rows are measured.
 		if history.restoring {
 			history.restoring = false
 			ctx.AnimationFrame()
-		} else if hasEarlier && first <= 1 && last >= first && !history.failed && (!view.timeline.AtEnd() || window != nil) {
+		} else if hasEarlier && (first <= 1 || geometry.nearStart()) && last >= first && !history.failed && (!view.timeline.AtEnd() || window != nil) {
 			d.loadEarlierChatPage(view, window)
 		}
 		chatTimelineFade(ctx, geometry, composerHeight, detailsWidth, gutter, t.Tokens.Color("background"))

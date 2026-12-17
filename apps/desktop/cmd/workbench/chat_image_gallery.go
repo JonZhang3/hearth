@@ -85,12 +85,7 @@ func (d *desktop) chatImageGallery(ctx *n.Context, view *chatView, root n.Elemen
 			}
 		}
 		if item.state.image != nil {
-			if w, h := n.ImageSize(item.state.image); w > 0 && h > 0 {
-				if view.imageAspects == nil {
-					view.imageAspects = map[string]float32{}
-				}
-				view.imageAspects[id] = w / h
-			}
+			view.rememberImageAspect(id, item.state.image)
 		}
 		item.aspect = 1
 		if aspect := view.imageAspects[id]; aspect > 0 {

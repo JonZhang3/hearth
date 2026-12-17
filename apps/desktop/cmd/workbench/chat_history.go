@@ -246,7 +246,10 @@ func (d *desktop) loadEarlierChatPage(view *chatView, window *chatHistoryWindow)
 				if g := view.scroll.geometry; window == nil && view.minimap.window == nil && g.ready && !view.timeline.AtEnd() {
 					rows := view.scroll.layoutRows
 					index := max(0, g.first-view.scroll.layoutHeader)
-					if index < len(rows) {
+					// MyGo keeps any later row in place by its key, along with
+					// the scrolling under way. The first row also loses its
+					// top padding, and the pagination header has no fixed key.
+					if index < len(rows) && (index == 0 || g.first < view.scroll.layoutHeader) {
 						anchor = rows[index].id
 						top = g.rowTop(index+view.scroll.layoutHeader) - g.offset + chatRowTopPadding(index)
 					}

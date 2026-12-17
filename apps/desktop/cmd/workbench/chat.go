@@ -119,6 +119,7 @@ type chatView struct {
 	markdown                     map[string]*chatMarkdownState
 	markdownInteraction          map[string]chatMarkdownInteraction
 	markdownMedia                *chatMarkdownMedia
+	markdownImageSizes           map[chatMarkdownMediaKey]chatMarkdownImageSize
 	markdownNearby               map[string]chatMarkdownNearby
 	markdownWindow               chatMarkdownWindow
 	markdownExtents              map[string]chatMarkdownExtent

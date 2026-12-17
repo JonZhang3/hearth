@@ -77,6 +77,7 @@ type chatTimelineMarkdownBlock struct {
 	index, start int
 	id           string
 	plain        string
+	images       []chatMarkdownImageRef
 }
 
 func (block *chatTimelineMarkdownBlock) last() bool {
@@ -111,6 +112,7 @@ func (view *chatView) rememberTimelineMarkdown(message *c.ChatMessage, content *
 		}
 		return
 	}
+	images := content.blockImages()
 	plan := &chatTimelineMarkdownPlan{source: content.source, blocks: make([]chatTimelineMarkdownBlock, len(ranges))}
 	for i, span := range ranges {
 		var id string
@@ -123,6 +125,14 @@ func (view *chatView) rememberTimelineMarkdown(message *c.ChatMessage, content *
 			id = "message:" + message.ID + ":markdown:" + strconv.Itoa(span.start)
 		}
 		plan.blocks[i] = chatTimelineMarkdownBlock{plan: plan, index: i, start: span.start, id: id, plain: timelinePlainParagraph(content.parts[span.part], span)}
+		end := len(images)
+		if i+1 < len(ranges) {
+			end = 0
+			for end < len(images) && images[end].offset < ranges[i+1].start {
+				end++
+			}
+		}
+		plan.blocks[i].images, images = images[:end], images[end:]
 	}
 	if layout.plans == nil {
 		layout.plans = make(map[string]*chatTimelineMarkdownPlan)

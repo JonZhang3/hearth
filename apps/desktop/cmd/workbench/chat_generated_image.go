@@ -113,9 +113,17 @@ func (d *desktop) chatGeneratedImage(ctx *n.Context, view *chatView, a c.ChatAct
 	if available := root.LayoutBounds().W; available > 0 {
 		room = min(room, available)
 	}
-	hold := min(chatGeneratedPlaceholderSide, room)
+	holdWidth := min(chatGeneratedPlaceholderSide, room)
+	holdHeight := holdWidth
+	if picture != nil {
+		view.rememberImageAspect(a.ID, picture)
+	} else if aspect := view.imageAspects[a.ID]; aspect > 0 && !state.witnessed {
+		// An image shown before comes back at its own size.
+		holdWidth = min(room, chatGeneratedImageSide*aspect)
+		holdHeight = holdWidth / aspect
+	}
 	// Without an image the placeholder only folds away.
-	width, height := hold, float32(0)
+	width, height := holdWidth, float32(0)
 	if picture != nil {
 		width, height = chatGeneratedImageSize(picture, room)
 	}
@@ -138,7 +146,7 @@ func (d *desktop) chatGeneratedImage(ctx *n.Context, view *chatView, a c.ChatAct
 			})
 		}
 		if settled < 1 || picture != nil {
-			frame := n.Box(ctx.Key("frame")).Size(hold+(width-hold)*settled, hold+(height-hold)*settled).Shrink(0).Radius(u.RadiusLG).Clip()
+			frame := n.Box(ctx.Key("frame")).Size(holdWidth+(width-holdWidth)*settled, holdHeight+(height-holdHeight)*settled).Shrink(0).Radius(u.RadiusLG).Clip()
 			frame.Children(func() {
 				if settled < 1 {
 					if state.witnessed {
@@ -169,6 +177,15 @@ func (d *desktop) chatGeneratedImage(ctx *n.Context, view *chatView, a c.ChatAct
 		label, color := chatGeneratedImageOutcome(tr, status, payload, ctx.Now())
 		n.Text(ctx, label).FillWidth().Wrap().FontSize(t.UIFontSize).TextColor(t.Tokens.Color(color)).Role(n.RoleStatus)
 	})
+}
+
+func (view *chatView) rememberImageAspect(id string, picture *n.Bitmap) {
+	if w, h := n.ImageSize(picture); w > 0 && h > 0 {
+		if view.imageAspects == nil {
+			view.imageAspects = map[string]float32{}
+		}
+		view.imageAspects[id] = w / h
+	}
 }
 
 // findChatGeneratedImageFile looks once for the Provider's own file.

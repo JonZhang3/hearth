@@ -91,10 +91,7 @@ func (d *desktop) chatMarkdownPart(ctx *n.Context, view *chatView, message c.Cha
 		delete(view.markdownNearby, cacheID)
 	}
 	state := view.chatMarkdownState(cacheID, frame)
-	if view.markdownMedia == nil {
-		view.markdownMedia = &chatMarkdownMedia{}
-	}
-	state.media = view.markdownMedia
+	state.media = view.chatMedia()
 	state.preview = &view.attachmentPreview
 
 	state.reading = &view.reading

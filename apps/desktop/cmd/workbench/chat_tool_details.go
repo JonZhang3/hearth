@@ -431,12 +431,9 @@ func (d *desktop) chatViewedImageThumbnail(ctx *n.Context, view *chatView, activ
 }
 
 func (d *desktop) chatToolResourceImage(ctx *n.Context, view *chatView, source string) {
-	if view.markdownMedia == nil {
-		view.markdownMedia = &chatMarkdownMedia{}
-	}
 	box := n.Column(ctx).FillWidth()
 	state := n.Local(box, "tool-media", func() chatMarkdownState { return chatMarkdownState{} })
-	state.media = view.markdownMedia
+	state.media = view.chatMedia()
 	state.preview = &view.attachmentPreview
 	state.worktree = view.worktreeID
 	state.worktreePath = d.chatWorktreePath(view.worktreeID)

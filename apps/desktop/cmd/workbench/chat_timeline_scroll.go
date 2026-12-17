@@ -35,6 +35,15 @@ func (g chatTimelineGeometry) nearEnd(list *n.ListState, slack float64) bool {
 	return list.AtEnd() || g.ready && g.contentGap() <= max(1, slack)
 }
 
+// chatTimelineAhead is how many viewports beyond the reader content loads.
+const chatTimelineAhead = 1.5
+
+// nearStart reports whether the reader is close enough to the first loaded row
+// to read the page before it.
+func (g chatTimelineGeometry) nearStart() bool {
+	return g.ready && g.offset < g.height*chatTimelineAhead
+}
+
 func (g chatTimelineGeometry) contentGap() float64 {
 	if !g.ready {
 		return 0

@@ -39,6 +39,8 @@ type chatMarkdownContent struct {
 	safeAppend      bool
 	timelineIndexed bool
 	timeline        []chatTimelineMarkdownRange
+	imagesIndexed   bool
+	images          []chatMarkdownImageRef
 }
 
 func parseChatMarkdownContent(parser *md.Parser, source string, prior *chatMarkdownContent, streaming bool) (*chatMarkdownContent, error) {
@@ -202,12 +204,16 @@ func (d *desktop) prepareNearbyReplies(view *chatView, rows []chatTurnRow, histo
 			if view.snapshot != snapshot || view.history.page != page || view.minimap.window != window {
 				return
 			}
-			now := time.Now()
+			now, images := time.Now(), false
 			for _, r := range pending {
 				if r.content != nil && view.markdownWindow.near(r.row) && view.markdown[r.id] == nil && view.markdownNearby[r.id].content == nil {
 					r.seen = now
 					view.rememberNearbyMarkdown(r.id, r.chatMarkdownNearby)
+					images = images || len(r.content.blockImages()) > 0
 				}
+			}
+			if images && d.window != nil {
+				d.window.Invalidate() // Their images can load ahead now.
 			}
 		})
 	}()
