@@ -89,7 +89,12 @@ func (service *ChatService) startLineProcess(thread c.ChatThread, config c.Provi
 	}()
 	p := &lineProcess{cmd: cmd, stop: stop, in: in, lines: make(chan []byte, 1024), exited: make(chan struct{}), launch: launch, errors: tail}
 	ownProviderPIDs.Store(cmd.Process.Pid, struct{}{})
-	p.release = service.resources.observeProcess(thread.WorktreeID, "chat", thread.Title, func() int { return cmd.Process.Pid })
+	service.lineProcesses.Store(p, struct{}{})
+	release := service.resources.observeProcess(thread.WorktreeID, "chat", thread.Title, func() int { return cmd.Process.Pid })
+	p.release = func() {
+		service.lineProcesses.Delete(p)
+		release()
+	}
 	drained := make(chan struct{})
 	go func() {
 		defer close(drained)
@@ -175,6 +180,42 @@ func (p *lineProcess) end() {
 		p.terminate()
 	}
 	p.close()
+}
+
+// The desktop kills a closing Runtime after 3 seconds. Stopping each CLI must
+// leave time in that to close everything else.
+const (
+	shutdownTerminate = 500 * time.Millisecond
+	shutdownKill      = 2 * time.Second
+)
+
+// hurryLineProcesses bounds how long the CLIs of a closing service may take to
+// exit. The returned function ends this once none are left.
+func (service *ChatService) hurryLineProcesses() func() {
+	each := func(act func(*lineProcess)) func() {
+		return func() {
+			service.lineProcesses.Range(func(key, _ any) bool {
+				act(key.(*lineProcess))
+				return true
+			})
+		}
+	}
+	// A killed Claude leaves its background commands running, so even an idle
+	// one is asked to stop first.
+	terminate := time.AfterFunc(shutdownTerminate, each(func(p *lineProcess) {
+		if p.alive() {
+			p.terminate()
+		}
+	}))
+	kill := time.AfterFunc(shutdownKill, each(func(p *lineProcess) {
+		if p.alive() || p.terminated.Load() && !processGroupGone(p.cmd) {
+			signalProcessGroup(p.cmd, syscall.SIGKILL)
+		}
+	}))
+	return func() {
+		terminate.Stop()
+		kill.Stop()
+	}
 }
 
 func (p *lineProcess) terminate() {

@@ -19,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -1207,6 +1208,65 @@ for line in sys.stdin:
 				t.Fatal(err)
 			}
 			settledReplies(t, service, storage, "ready")
+		})
+	}
+}
+
+// The desktop kills a closing Runtime after 3 seconds. A CLI that ignores the
+// request to stop must be gone by then, whether a turn uses it or not, or it
+// goes on changing files and the Runtime never closes its database.
+func TestCloseEndsStubbornCLIsBeforeTheDesktopGivesUp(t *testing.T) {
+	t.Parallel()
+	for _, idle := range []bool{false, true} {
+		t.Run(fmt.Sprintf("idle=%t", idle), func(t *testing.T) {
+			t.Parallel()
+			session := uuid.NewString()
+			service, storage, root := fixtureChatService(t, "pi", session, `import json, os, signal, sys, time
+root = os.path.dirname(os.path.realpath(__file__))
+if '--version' in sys.argv:
+    print('1.10.0'); sys.exit(0)
+signal.signal(signal.SIGTERM, signal.SIG_IGN)
+open(os.path.join(root, 'pid'), 'w').write(str(os.getpid()))
+session, journal = `+strconv.Quote(session)+`, os.path.join(root, 'session.jsonl')
+open(journal, 'a').write('{}\n')
+def out(**event): print(json.dumps(event), flush=True)
+for line in sys.stdin:
+    event = json.loads(line)
+    kind = event['type']
+    out(type='response', id=event.get('id'), command=kind, success=True, data={'sessionFile':journal,'sessionId':session,'isStreaming':False} if kind == 'get_state' else {})
+    if kind == 'prompt':
+        out(type='message_start', message={'role':'assistant','timestamp':1})
+        out(type='message_end', message={'role':'assistant','timestamp':1,'content':[{'type':'text','text':'ready'}]})
+        if `+map[bool]string{true: "True", false: "False"}[idle]+`: out(type='agent_settled')
+time.sleep(60)
+`)
+			sendFixtureMessage(t, service, "first")
+			if idle {
+				settledReplies(t, service, storage, "ready")
+				if keptProcess(service) == nil {
+					t.Fatal("the process was not kept")
+				}
+			} else {
+				awaitChat(t, storage, "its reply", func(snapshot *c.ChatThreadSnapshot) bool {
+					return slices.Equal(assistantReplies(snapshot), []string{"ready"})
+				})
+			}
+			data, err := os.ReadFile(filepath.Join(root, "pid"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			pid, err := strconv.Atoi(string(data))
+			if err != nil {
+				t.Fatal(err)
+			}
+			began := time.Now()
+			service.Close()
+			if took := time.Since(began); took >= 3*time.Second {
+				t.Errorf("closing took %s", took)
+			}
+			if process, err := os.FindProcess(pid); err == nil && process.Signal(syscall.Signal(0)) == nil {
+				t.Error("the CLI still runs")
+			}
 		})
 	}
 }

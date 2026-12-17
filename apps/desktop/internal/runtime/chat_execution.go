@@ -1049,6 +1049,7 @@ func (service *ChatService) Close() {
 		execution.cancel()
 	}
 	service.mu.Unlock()
+	defer service.hurryLineProcesses()()
 	service.openCodeHosts.stop("")
 	// A Codex turn is stopped before its app-server ends, unless that takes
 	// longer than the desktop waits for this Runtime.
