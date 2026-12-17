@@ -625,6 +625,11 @@ func providerUsageResetAt(tr i18n.Translator, resetsAt *time.Time, now time.Time
 	if resetsAt == nil {
 		return ""
 	}
+	return tr.ProviderUsageResetsAt(providerUsageResetTime(tr.Locale, *resetsAt, now))
+}
+
+// providerUsageResetTime leaves out the date today and shortens it this week.
+func providerUsageResetTime(locale string, resetsAt, now time.Time) string {
 	stamp := resetsAt.In(now.Location())
 	year, month, day := now.Date()
 	today := time.Date(year, month, day, 0, 0, 0, 0, now.Location())
@@ -634,7 +639,7 @@ func providerUsageResetAt(tr i18n.Translator, resetsAt *time.Time, now time.Time
 	} else if !stamp.Before(today) && stamp.Before(today.AddDate(0, 0, 7)) {
 		skeleton = "E"
 	}
-	return tr.ProviderUsageResetsAt(providerUsageLocalDateTime(tr.Locale, stamp, skeleton))
+	return providerUsageLocalDateTime(locale, stamp, skeleton)
 }
 
 func providerUsageLocalDateTime(locale string, stamp time.Time, dateSkeleton string) string {

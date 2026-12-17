@@ -68,7 +68,7 @@ func (service *ChatService) projectProviderTurn(execution *chatExecution, provid
 		// The limit's end is read under the quota's lock, whose holders also read
 		// storage, so it must not wait until storage is locked below.
 		failureDetail = failure.Message
-		failurePayload = chatFailurePayload(codexTurnFailure(failureDetail, failure.Info, execution.codexLimitReset))
+		failurePayload = chatFailurePayload(codexTurnFailure(failureDetail, failure.Info, execution.codexLimitReset, time.Now()))
 	}
 	// Reviews have their own identity even when several reviews target one command.
 	if provider == "codex" {

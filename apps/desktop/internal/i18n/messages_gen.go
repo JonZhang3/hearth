@@ -826,6 +826,15 @@ func (t Translator) ChatFailureArchived() string {
 func (t Translator) ChatFailureFreeUsageLimit() string {
 	return catalog.Format(t.Locale, "chat.failure.freeUsageLimit", map[string]any{})
 }
+func (t Translator) ChatFailureLimitEndsAt(time string) string {
+	return catalog.Format(t.Locale, "chat.failure.limitEndsAt", map[string]any{"time": time})
+}
+func (t Translator) ChatFailureLimitRetryAt(time string) string {
+	return catalog.Format(t.Locale, "chat.failure.limitRetryAt", map[string]any{"time": time})
+}
+func (t Translator) ChatFailureLimitRetryLater() string {
+	return catalog.Format(t.Locale, "chat.failure.limitRetryLater", map[string]any{})
+}
 func (t Translator) ChatFailureOutcomeUnknown() string {
 	return catalog.Format(t.Locale, "chat.failure.outcomeUnknown", map[string]any{})
 }

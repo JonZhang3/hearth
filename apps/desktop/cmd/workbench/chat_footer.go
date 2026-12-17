@@ -35,38 +35,80 @@ func (e chatTimelineEntry) key() string {
 	return "activity:" + e.activity.ID
 }
 
-func chatTimelineEntries(snapshot *c.ChatThreadSnapshot) []chatTimelineEntry {
-	entries := make([]chatTimelineEntry, 0, len(snapshot.Messages)+len(snapshot.Activities))
-	var recoveredTurns, rejectedTurns map[string]bool
-	var deciding map[string]bool
-	for _, submission := range snapshot.Thread.ComposerSubmissions {
-		if submission.Status == "failed" && submission.Recovery == "pending" && !submission.Dispatched {
-			if deciding == nil {
-				deciding = make(map[string]bool)
-			}
-			deciding[submission.MessageID] = true
-		}
-	}
+// chatUsageLimited reports a Turn that ended because its usage is used up.
+func chatUsageLimited(a *c.ChatActivity) bool {
+	return a.EventType == "turn.failed" && (a.Payload["reason"] == c.ChatFailureUsageLimit || a.Payload["reason"] == c.ChatFailureOpenCodeFreeUsageLimit)
+}
+
+// chatLimitStands reports a limit that ended the latest Turn. Its notice stays
+// when the message goes back to the Composer, until another message is sent.
+func chatLimitStands(thread *c.ChatThread, a *c.ChatActivity) bool {
+	return chatUsageLimited(a) && thread.LatestTurn != nil && thread.LatestTurn.TurnID == (chatTimelineEntry{activity: a}).turnID()
+}
+
+// chatUnsentTurns finds the Turns whose message the Provider never took: those
+// it went back to the Composer from, and those that keep it in the timeline.
+func chatUnsentTurns(snapshot *c.ChatThreadSnapshot) (recovered, rejected map[string]bool) {
+	recovered, rejected = map[string]bool{}, map[string]bool{}
 	for i := range snapshot.Messages {
 		m := &snapshot.Messages[i]
 		if m.Role == "user" && m.Status == "failed" && m.TurnID == "" && m.LogicalTurnID != "" {
-			if rejectedTurns == nil {
-				rejectedTurns = make(map[string]bool)
-			}
-			rejectedTurns[m.LogicalTurnID] = true
+			rejected[m.LogicalTurnID] = true
 		}
-		hidden := slices.Contains(snapshot.Thread.FailedComposerMessageIDs, m.ID)
-		if hidden || deciding[m.ID] {
-			// A rejected submission restored to the composer has no timeline turn.
-			if turn := (chatTimelineEntry{message: m}).turnID(); turn != "" {
-				if recoveredTurns == nil {
-					recoveredTurns = make(map[string]bool)
-				}
-				recoveredTurns[turn] = true
+		if turn := (chatTimelineEntry{message: m}).turnID(); turn != "" && (slices.Contains(snapshot.Thread.FailedComposerMessageIDs, m.ID) || chatRecoveryPending(&snapshot.Thread, m.ID)) {
+			recovered[turn] = true
+		}
+	}
+	return recovered, rejected
+}
+
+func chatRecoveryPending(thread *c.ChatThread, messageID string) bool {
+	return slices.ContainsFunc(thread.ComposerSubmissions, func(s c.ChatComposerSubmission) bool {
+		return s.MessageID == messageID && s.Status == "failed" && s.Recovery == "pending" && !s.Dispatched
+	})
+}
+
+// chatFailureTexts holds what Claude said about the error that ended a Turn. It
+// sends the same words as a reply, which the Turn's failure already shows.
+type chatFailureTexts map[string]string
+
+func chatFailureReplies(snapshot *c.ChatThreadSnapshot, recovered, rejected map[string]bool) chatFailureTexts {
+	var texts chatFailureTexts
+	for i := range snapshot.Activities {
+		a := &snapshot.Activities[i]
+		if a.EventType != "turn.failed" {
+			continue
+		}
+		turn := (chatTimelineEntry{activity: a}).turnID()
+		// An unsent message's failure does not repeat a cause Hearth cannot name,
+		// so the reply is the only place that tells it.
+		if a.Payload["reason"] == nil && (recovered[turn] || rejected[turn] && snapshot.Thread.SideMode != c.ChatSideModeReadOnly) {
+			continue
+		}
+		if text, ok := strings.CutPrefix(a.Title, "Claude Code: "); ok {
+			if texts == nil {
+				texts = make(chatFailureTexts)
 			}
-			if hidden {
-				continue
-			}
+			texts[turn] = strings.TrimSpace(text)
+		}
+	}
+	return texts
+}
+
+func (f chatFailureTexts) repeatedBy(m *c.ChatMessage) bool {
+	text := f[(chatTimelineEntry{message: m}).turnID()]
+	return text != "" && m.Role == "assistant" && strings.TrimSpace(m.Content) == text
+}
+
+func chatTimelineEntries(snapshot *c.ChatThreadSnapshot) []chatTimelineEntry {
+	entries := make([]chatTimelineEntry, 0, len(snapshot.Messages)+len(snapshot.Activities))
+	recoveredTurns, rejectedTurns := chatUnsentTurns(snapshot)
+	failures := chatFailureReplies(snapshot, recoveredTurns, rejectedTurns)
+	for i := range snapshot.Messages {
+		m := &snapshot.Messages[i]
+		// A rejected submission restored to the composer has no timeline turn.
+		if failures.repeatedBy(m) || slices.Contains(snapshot.Thread.FailedComposerMessageIDs, m.ID) {
+			continue
 		}
 		if title, pending := chatBrowserCompletion(m); title != "" || pending {
 			continue
@@ -80,14 +122,15 @@ func chatTimelineEntries(snapshot *c.ChatThreadSnapshot) []chatTimelineEntry {
 	for i := range snapshot.Activities {
 		a := &snapshot.Activities[i]
 		// Composer approvals and turn-card refreshes have no timeline row to host a footer.
-		if a.EventType == "turn.failed" && recoveredTurns[(chatTimelineEntry{activity: a}).turnID()] {
+		recovered := a.EventType == "turn.failed" && recoveredTurns[(chatTimelineEntry{activity: a}).turnID()]
+		if recovered && !chatLimitStands(&snapshot.Thread, a) {
 			continue
 		}
 		if a.IsTurnDiff() || chatAgentToolCall(a) {
 			continue
 		}
 		entry := chatTimelineEntry{ordinal: a.Ordinal, activity: a}
-		entry.sendFailed = a.EventType == "turn.failed" && rejectedTurns[entry.turnID()]
+		entry.sendFailed = a.EventType == "turn.failed" && !recovered && rejectedTurns[entry.turnID()]
 		entries = append(entries, entry)
 	}
 	sort.SliceStable(entries, func(i, j int) bool {

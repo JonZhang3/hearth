@@ -88,13 +88,28 @@ func (view *chatView) emptyTimeline() bool {
 	if s.Thread.Status == "running" {
 		return false
 	}
-	for _, msg := range s.Messages {
-		if !slices.Contains(s.Thread.FailedComposerMessageIDs, msg.ID) {
+	var replies []*c.ChatMessage
+	for i := range s.Messages {
+		msg := &s.Messages[i]
+		if slices.Contains(s.Thread.FailedComposerMessageIDs, msg.ID) {
+			continue
+		}
+		if msg.Role != "assistant" {
+			return false
+		}
+		replies = append(replies, msg)
+	}
+	if len(replies) > 0 {
+		recovered, rejected := chatUnsentTurns(s)
+		failures := chatFailureReplies(s, recovered, rejected)
+		if slices.ContainsFunc(replies, func(m *c.ChatMessage) bool { return !failures.repeatedBy(m) }) {
 			return false
 		}
 	}
 	return len(view.history.messages) == 0 && len(view.history.activities) == 0 &&
-		!slices.ContainsFunc(s.Activities, func(a c.ChatActivity) bool { return a.EventType == c.ChatModelChanged })
+		!slices.ContainsFunc(s.Activities, func(a c.ChatActivity) bool {
+			return a.EventType == c.ChatModelChanged || chatLimitStands(&s.Thread, &a)
+		})
 }
 
 // Snapshots and completed pages are replaced on the main thread. Scrolling only
@@ -563,6 +578,24 @@ func chatUserBubbleCollapses(content string) bool {
 	return len(utf16.Encode([]rune(content))) > 420 || strings.Count(content, "\n") > 5
 }
 
+// chatDividerNotice marks a point in the Chat that is not part of a reply.
+// action can be nil.
+func (d *desktop) chatDividerNotice(ctx *n.Context, glyph, label string, action func()) {
+	t := d.theme
+	divider := func() {
+		n.Box(ctx).Width(0).MinWidth(24).Grow(1).Height(1).Background(t.Tokens.Color("border")).AccessHidden(true)
+	}
+	n.Row(ctx).FillWidth().MinHeight(32).Gap(8).AlignItems(n.Center).Children(func() {
+		divider()
+		n.Icon(ctx, icons.Get(glyph, false)).Size(14, 14).Shrink(0).TextColor(t.Tokens.Color("icon")).AccessHidden(true)
+		n.Text(ctx, label).FontSize(t.UIFontSize).MinWidth(0).TextColor(t.Tokens.Color("muted-foreground")).Role(n.RoleStatus)
+		if action != nil {
+			action()
+		}
+		divider()
+	})
+}
+
 func (d *desktop) chatActivity(ctx *n.Context, view *chatView, activity c.ChatActivity, sendFailed bool) {
 	t, tr := d.theme, d.tr
 	if activity.Kind == "file" && view.snapshot != nil && view.snapshot.ImportedHistory && !view.snapshot.Execution.TranscriptOnly() {
@@ -587,16 +620,7 @@ func (d *desktop) chatActivity(ctx *n.Context, view *chatView, activity c.ChatAc
 			return id
 		}
 		label := tr.ChatModelChanged(name("previous"), name("current"))
-		muted := t.Tokens.Color("muted-foreground")
-		divider := func() {
-			n.Box(ctx).Width(0).Grow(1).Height(1).Background(t.Tokens.Color("border")).AccessHidden(true)
-		}
-		n.Row(ctx).FillWidth().MinHeight(32).Gap(8).AlignItems(n.Center).Role(n.RoleStatus).Label(label).Children(func() {
-			divider()
-			n.Icon(ctx, icons.Get("PackageIcon", false)).Size(14, 14).Shrink(0).TextColor(t.Tokens.Color("icon")).AccessHidden(true)
-			n.Text(ctx, label).FontSize(t.UIFontSize).MinWidth(0).TextColor(muted)
-			divider()
-		})
+		d.chatDividerNotice(ctx, "PackageIcon", label, nil)
 		return
 	}
 	if activity.EventType == "chat.turn.stopped" {
@@ -701,15 +725,32 @@ func (d *desktop) chatActivity(ctx *n.Context, view *chatView, activity c.ChatAc
 			detail = activity.Title
 		}
 		if activity.EventType == "turn.failed" {
-			var alert string
-			switch activity.Payload["reason"] {
-			case c.ChatFailureOpenCodeFreeUsageLimit:
-				alert = tr.ChatFailureFreeUsageLimit()
-			case c.ChatFailureOpenCodeOutcomeUnknown:
-				alert = tr.ChatFailureOutcomeUnknown()
+			if activity.Payload["reason"] == c.ChatFailureOpenCodeOutcomeUnknown {
+				n.Text(ctx, tr.ChatFailureOutcomeUnknown()).FillWidth().FontSize(t.UIFontSize).TextColor(t.Tokens.Color("destructive")).Role(n.RoleAlert)
+				return
 			}
-			if alert != "" {
-				n.Text(ctx, alert).FillWidth().FontSize(t.UIFontSize).TextColor(t.Tokens.Color("destructive")).Role(n.RoleAlert)
+			if chatUsageLimited(&activity) {
+				n.Column(ctx).FillWidth().Gap(6).Children(func() {
+					if sendFailed {
+						n.Text(ctx, tr.ChatFailureUnsentMark()).FontSize(t.UIFontSize).TextColor(t.Tokens.Color("faint-foreground")).Role(n.RoleStatus)
+					}
+					if activity.Payload["reason"] == c.ChatFailureOpenCodeFreeUsageLimit {
+						d.chatDividerNotice(ctx, "AlertCircleIcon", tr.ChatFailureFreeUsageLimit(), nil)
+						return
+					}
+					expanded := view.expanded[activity.ID]
+					d.chatDividerNotice(ctx, "AlertCircleIcon", chatLimitNotice(tr, activity.Payload, ctx.Now()), func() {
+						button := t.Button(ctx, u.ButtonOptions{Label: tr.ChatResponseDetails(), Variant: u.ButtonGhost, Size: "sm"})
+						button.Expanded(expanded).Shrink(0)
+						if button.Clicked() {
+							view.expanded[activity.ID] = !expanded
+						}
+					})
+					// The Provider's own words can name the plan or who to ask.
+					if expanded {
+						n.Text(ctx, detail).FillWidth().Wrap().FontSize(t.UIFontSize).TextColor(t.Tokens.Color("muted-foreground")).Selectable()
+					}
+				})
 				return
 			}
 		}
@@ -818,13 +859,39 @@ func chatFailureCause(tr i18n.Translator, payload map[string]any, now time.Time)
 	return ""
 }
 
+// chatLimitNotice tells what lifts a usage limit. A larger plan does not lift
+// every one.
+func chatLimitNotice(tr i18n.Translator, payload map[string]any, now time.Time) string {
+	resets, beyondPlan := chatFailureResetTime(payload, now), payload["beyondPlan"] == true
+	if resets.IsZero() {
+		if beyondPlan {
+			return tr.ChatFailureUsageLimit()
+		}
+		return tr.ChatFailureLimitRetryLater()
+	}
+	when := providerUsageResetTime(tr.Locale, resets, now)
+	if beyondPlan {
+		return tr.ChatFailureLimitEndsAt(when)
+	}
+	return tr.ChatFailureLimitRetryAt(when)
+}
+
 func chatFailureResets(tr i18n.Translator, payload map[string]any, now time.Time) string {
-	text, _ := payload["resetsAt"].(string)
-	resets, err := time.Parse(time.RFC3339, text)
-	if err != nil || !resets.After(now) {
+	resets := chatFailureResetTime(payload, now)
+	if resets.IsZero() {
 		return ""
 	}
 	return providerUsageResetAt(tr, &resets, now)
+}
+
+// chatFailureResetTime is zero when the end of a limit is unknown or past.
+func chatFailureResetTime(payload map[string]any, now time.Time) time.Time {
+	text, _ := payload["resetsAt"].(string)
+	resets, err := time.Parse(time.RFC3339, text)
+	if err != nil || !resets.After(now) {
+		return time.Time{}
+	}
+	return resets
 }
 
 func archivedChatFailure(detail string) bool {

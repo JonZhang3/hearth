@@ -20,6 +20,10 @@ type chatFailure struct {
 	resetsAt time.Time // When a usage limit ends, if the Provider said so.
 }
 
+// Limits a larger plan does not lift: those of one model, and those an
+// organization sets. The Provider's own words tell what does.
+var chatLimitBeyondPlan = regexp.MustCompile(`(?i)usage limit for |spend (?:cap|limit)|your (?:opus|sonnet|haiku|fable) limit|\b(?:admin|owner|org|organization|workspace)\b`)
+
 func (f chatFailure) Unwrap() error { return f.error }
 
 // providerStartFailure marks err as a CLI that did not start, with what the
@@ -52,6 +56,9 @@ func chatFailurePayload(failure error) map[string]any {
 		payload := map[string]any{"reason": known.reason}
 		if !known.resetsAt.IsZero() {
 			payload["resetsAt"] = known.resetsAt.UTC().Format(time.RFC3339)
+		}
+		if known.reason == c.ChatFailureUsageLimit && chatLimitBeyondPlan.MatchString(known.Error()) {
+			payload["beyondPlan"] = true
 		}
 		return payload
 	case errors.Is(failure, providers.ErrExecutableNotFound), errors.As(failure, &missing), errors.As(failure, &launch) && launch.Op == "fork/exec":
@@ -116,9 +123,28 @@ func claudeTurnFailure(err error, result, reply, limit map[string]any) error {
 	return err
 }
 
+// Codex gives the end of a limit in local time, with the date on another day:
+// "try again at 5:52 AM." or "try again at Dec 23rd, 2026 5:52 AM.".
+var codexRetryTime = regexp.MustCompile(`[Tt]ry again at (?:([A-Z][a-z]{2} \d{1,2})(?:st|nd|rd|th)(, \d{4}) )?(\d{1,2}:\d{2} [AP]M)`)
+
+// codexLimitEnd is zero when Codex gave no time.
+func codexLimitEnd(message string, now time.Time) time.Time {
+	match := codexRetryTime.FindStringSubmatch(message)
+	if match == nil {
+		return time.Time{}
+	}
+	day := match[1] + match[2]
+	if day == "" {
+		day = now.Format("Jan 2, 2006")
+	}
+	end, _ := time.ParseInLocation("Jan 2, 2006 3:04 PM", day+" "+match[3], now.Location())
+	return end
+}
+
 // codexTurnFailure reads the cause Codex gives a failed Turn. info is a name,
-// or an object of one name with the HTTP status.
-func codexTurnFailure(message string, info any, resetsAt func() time.Time) error {
+// or an object of one name with the HTTP status. resetsAt tells when the
+// account's limits end, for a message without a time. It can be nil.
+func codexTurnFailure(message string, info any, resetsAt func() time.Time, now time.Time) error {
 	err := errors.New(message)
 	name, _ := info.(string)
 	status := 0.0
@@ -129,8 +155,8 @@ func codexTurnFailure(message string, info any, resetsAt func() time.Time) error
 	}
 	switch name {
 	case "usageLimitExceeded":
-		failure := chatFailure{error: err, reason: c.ChatFailureUsageLimit}
-		if resetsAt != nil {
+		failure := chatFailure{error: err, reason: c.ChatFailureUsageLimit, resetsAt: codexLimitEnd(message, now)}
+		if failure.resetsAt.IsZero() && resetsAt != nil {
 			failure.resetsAt = resetsAt()
 		}
 		return failure

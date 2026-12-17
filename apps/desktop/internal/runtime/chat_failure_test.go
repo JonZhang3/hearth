@@ -29,7 +29,11 @@ func TestChatFailureCauseFollowsTheProvider(t *testing.T) {
 		return claudeTurnFailure(errors.New("failed"), object(result), object(reply), object(limit))
 	}
 	codexInfo := func(info string, resets time.Time) error {
-		return codexTurnFailure("failed", object(`{"info":` + info + `}`)["info"], func() time.Time { return resets })
+		return codexTurnFailure("failed", object(`{"info":` + info + `}`)["info"], func() time.Time { return resets }, now)
+	}
+	// Codex names the end in local time, which its own limits do not always say.
+	codexSays := func(when string) error {
+		return codexTurnFailure("You’ve hit your usage limit. "+when+".", "usageLimitExceeded", func() time.Time { return time.Time{} }, now.In(time.FixedZone("", 8*60*60)))
 	}
 	text := func(message string) error { return readChatFailure(errors.New(message), message, now) }
 	rejected := `{"status":"rejected","resetsAt":1797443600}`
@@ -46,6 +50,8 @@ func TestChatFailureCauseFollowsTheProvider(t *testing.T) {
 		"Claude error after a limit":    {claude(`{"api_error_status":400}`, `{"error":"unknown"}`, rejected), nil, nil},
 		"Codex limit":                   {codexInfo(`"usageLimitExceeded"`, now), c.ChatFailureUsageLimit, "2026-12-16T16:53:20Z"},
 		"Codex limit of unknown length": {codexInfo(`"usageLimitExceeded"`, time.Time{}), c.ChatFailureUsageLimit, nil},
+		"Codex limit until later today": {codexSays("Visit https://chatgpt.com/settings/usage to purchase more credits or try again at 5:52 AM"), c.ChatFailureUsageLimit, "2026-12-16T21:52:00Z"},
+		"Codex limit until another day": {codexSays("Try again at Dec 23rd, 2026 5:52 PM"), c.ChatFailureUsageLimit, "2026-12-23T09:52:00Z"},
 		"Codex signed out":              {codexInfo(`{"responseTooManyFailedAttempts":{"httpStatusCode":401}}`, now), c.ChatFailureSignIn, nil},
 		"Codex busy":                    {codexInfo(`{"responseStreamDisconnected":{"httpStatusCode":503}}`, now), c.ChatFailureProviderBusy, nil},
 		"Codex other":                   {codexInfo(`"badRequest"`, now), nil, nil},
