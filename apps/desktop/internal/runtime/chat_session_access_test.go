@@ -176,9 +176,10 @@ type openCode2Fixture struct {
 	prompted func(id string) bool
 
 	mu      sync.Mutex
-	answers map[string]string // Bodies by path. Anything else is an empty list.
-	gone    bool              // The session was deleted.
-	sent    map[string]string // The last body each path got.
+	answers map[string]string     // Bodies by path. Anything else is an empty list.
+	gone    bool                  // The session was deleted.
+	refuse  map[string]func() int // Statuses by call, 0 to answer.
+	sent    map[string]string     // The last body each path got.
 	calls   []string
 	events  chan string // A frame, or "" to drop the stream.
 }
@@ -224,6 +225,7 @@ func (f *openCode2Fixture) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		delete(active, id) // Only that session stops.
 		f.answers["/api/session/active"] = mcpJSON(active)
 	}
+	refuse := f.refuse[r.Method+" "+r.URL.Path]
 	gone := f.gone && strings.HasPrefix(r.URL.Path, "/api/session/ses_fixture")
 	answer, ok := f.answers[r.URL.Path]
 	if children := f.answers["parentID="+r.URL.Query().Get("parentID")]; r.Method == http.MethodGet && r.URL.Path == "/api/session" && children != "" {
@@ -231,6 +233,12 @@ func (f *openCode2Fixture) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	f.mu.Unlock()
 	w.Header().Set("Content-Type", "application/json")
+	if refuse != nil {
+		if status := refuse(); status != 0 {
+			http.Error(w, "refused", status)
+			return
+		}
+	}
 	switch call := r.Method + " " + r.URL.Path; {
 	case gone, r.URL.Path == "/api/experimental/migration/v1":
 		http.NotFound(w, r)
@@ -632,6 +640,83 @@ func TestOpenCode2TurnShowsRequestsOfItsOwnWork(t *testing.T) {
 		}
 		if sent := f.body("/api/session/ses_fixture/form/frm_b/reply"); sent != `{"answer":{"mode":"token","token":"abc"}}` {
 			t.Fatalf("The answer was sent as %s", sent)
+		}
+		finish()
+	})
+	t.Run("answers that do not get through", func(t *testing.T) {
+		t.Parallel()
+		f := newOpenCode2Fixture(t)
+		status := http.StatusServiceUnavailable
+		var taken func()
+		refuse := func() int {
+			if taken != nil {
+				taken()
+			}
+			return status
+		}
+		const allow, decline = "POST /api/session/ses_fixture/permission/per_a/reply", "DELETE /api/session/ses_fixture/form/frm_a"
+		f.refuse = map[string]func() int{allow: refuse, decline: refuse, strings.Replace(allow, "per_a", "per_b", 1): refuse, strings.Replace(allow, "per_a", "per_c", 1): refuse, strings.Replace(allow, "per_a", "per_d", 1): refuse, "DELETE /api/session/ses_fixture/form/frm_b": refuse}
+		f.prompted = func(id string) bool {
+			f.event("session.inbox.delivered", fmt.Sprintf(`{"sessionID":"ses_fixture","inboxID":%q}`, id))
+			f.set("/api/session/ses_fixture/message", fmt.Sprintf(`[{"id":%q,"type":"user"}]`, id))
+			for _, id := range []string{"per_a", "per_b", "per_c", "per_d"} {
+				f.event("permission.asked", permission(id, "ses_fixture"))
+			}
+			for _, id := range []string{"frm_a", "frm_b"} {
+				f.event("form.created", fmt.Sprintf(`{"form":{"id":%q,"sessionID":"ses_fixture","fields":[{"key":"name","type":"string"}]}}`, id))
+			}
+			return true
+		}
+		p, finish := start(t, f)
+		waitUntil(t, "the requests show", func() bool { return p.asks("per_a") && p.asks("frm_b") })
+		answer := func(id, decision string) error {
+			p.mu.Lock()
+			request := p.requestIDs[id]
+			p.mu.Unlock()
+			return p.reply(t.Context(), request, decision, nil)
+		}
+		for id, decision := range map[string]string{"per_a": "accept", "frm_a": "decline"} {
+			if err := answer(id, decision); err == nil || !p.asks(id) {
+				t.Fatalf("%s cannot be answered again after %v", id, err)
+			}
+		}
+		// The server took this answer, but its response was lost.
+		taken = func() {
+			f.event("permission.replied", `{"sessionID":"ses_fixture","requestID":"per_b","reply":"once"}`)
+		}
+		if err := answer("per_b", "accept"); err == nil {
+			t.Fatal("a lost response was reported as delivered")
+		}
+		waitUntil(t, "the settled request closes", func() bool { return !p.asks("per_b") })
+		taken, status = nil, http.StatusNotFound
+		if err := answer("per_c", "accept"); err == nil || p.asks("per_c") {
+			t.Fatalf("a request the server dropped still waits after %v", err)
+		}
+		status = http.StatusConflict
+		if err := answer("frm_b", "decline"); err == nil || p.asks("frm_b") {
+			t.Fatalf("a form settled elsewhere still waits after %v", err)
+		}
+		// The answer arrived, but its response and event were both lost, and the
+		// stream is back before the answer fails.
+		status = http.StatusServiceUnavailable
+		f.set("/api/session/ses_fixture/permission", "["+permission("per_a", "ses_fixture")+"]")
+		f.set("/api/session/ses_fixture/form", `[{"id":"frm_a","sessionID":"ses_fixture","fields":[{"key":"name","type":"string"}]}]`)
+		f.set("/api/session/active", `{"ses_fixture":{"type":"running"}}`)
+		taken = func() {
+			f.events <- ""
+			f.event("permission.asked", permission("per_mark", "ses_fixture"))
+			for deadline := time.Now().Add(20 * time.Second); !p.asks("per_mark") && time.Now().Before(deadline); {
+				time.Sleep(10 * time.Millisecond)
+			}
+		}
+		if err := answer("per_d", "accept"); err == nil || p.asks("per_d") {
+			t.Fatalf("a request the server no longer lists waits again after %v", err)
+		}
+		taken, status = nil, 0
+		for id, decision := range map[string]string{"per_a": "accept", "frm_a": "decline"} {
+			if err := answer(id, decision); err != nil || p.asks(id) {
+				t.Fatalf("%s was not answered: %v", id, err)
+			}
 		}
 		finish()
 	})
