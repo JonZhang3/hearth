@@ -295,6 +295,80 @@ func TestAgentHooksPersistHealthyProviderDespiteAnotherProviderFailure(t *testin
 	}
 }
 
+// One plugin file serves every installed OpenCode. Early 1.x calls each export,
+// 2.x takes only an object, and loads the file anew for each directory. A wrong
+// form loses the status of every Terminal Chat; copies that do not share what
+// they know report a sub-agent's end as the end of the turn.
+func TestOpenCodePluginServesEveryVersion(t *testing.T) {
+	t.Parallel()
+	if os.Getenv("HEARTH_RUN_NATIVE_RUNTIME_TESTS") != "1" {
+		t.Skip("opt-in JavaScript runtime")
+	}
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("Node unavailable")
+	}
+	dir := t.TempDir()
+	plugin := "const deliverNativeHook = async (kind, payload) => { globalThis.sent.push(payload.type + \":\" + payload.properties.sessionID); };\n" + string(nativeOpenCodePlugin)
+	if err := os.WriteFile(filepath.Join(dir, "plugin.mjs"), []byte(plugin), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	script := `
+globalThis.sent = [];
+const fail = (why) => { console.log(why); process.exit(1); };
+for (const main of ["/$bunfs/root/src/index.js", "/$bunfs/root/src/cli/cmd/tui/worker.js", "B:\\~BUN\\root\\src\\index.js"]) {
+  globalThis.Bun = { main };
+  const old = await import("./plugin.mjs?" + encodeURIComponent(main));
+  for (const entry of Object.values(old)) {
+    if (typeof entry !== "function" || typeof (await entry({})).event !== "function") fail("1.x cannot call the export under " + main);
+  }
+}
+globalThis.Bun = { main: "/$bunfs/root/opencode" };
+const copies = [];
+for (const directory of ["a", "b"]) {
+  const plugin = (await import("./plugin.mjs?" + directory)).default;
+  if (typeof plugin !== "object" || !plugin.id || typeof plugin.setup !== "function") fail("2.x refuses the export");
+  const queue = []; let wake = () => {};
+  plugin.setup({ event: { subscribe: () => (async function* () { for (;;) { while (queue.length) yield queue.shift(); await new Promise((next) => { wake = next; }); } })() } });
+  copies.push(async (event) => { queue.push(event); wake(); await new Promise((next) => setTimeout(next, 5)); });
+}
+const event = (id, type, data) => ({ id, type, data });
+const turn = [
+  event("1", "session.created", { sessionID: "root" }),
+  event("2", "session.inbox.enqueued", { sessionID: "root", item: { type: "user", payload: { text: "hi" } } }),
+  event("3", "session.text.started", { sessionID: "root" }),
+  event("4", "session.created", { sessionID: "child", parentID: "root" }),
+  event("5", "session.execution.succeeded", { sessionID: "child" }),
+  event("6", "session.execution.succeeded", { sessionID: "root" }),
+];
+// The second copy is a whole event behind, then one turn.
+for (const next of turn.slice(0, 4)) await copies[0](next);
+for (const next of turn.slice(0, 2)) await copies[1](next);
+await copies[1](turn[4]);
+await copies[0](turn[4]);
+await copies[0](turn[5]);
+for (const next of [turn[2], turn[3], turn[5]]) await copies[1](next);
+// Only a refusal ends a run whose server says that it shuts down.
+for (const next of [
+  event("7", "session.execution.started", { sessionID: "root" }),
+  event("8", "session.execution.interrupted", { sessionID: "root", reason: "shutdown" }),
+  event("9", "permission.replied", { sessionID: "root", reply: "reject" }),
+  event("10", "session.execution.interrupted", { sessionID: "root", reason: "shutdown" }),
+]) await copies[0](next);
+console.log(sent.join(" "));
+process.exit(0);
+`
+	if err := os.WriteFile(filepath.Join(dir, "run.mjs"), []byte(script), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	command := exec.CommandContext(t.Context(), node, "run.mjs")
+	command.Dir, command.Env = dir, append(os.Environ(), "HEARTH_AGENT_SESSION_TOKEN=token")
+	output, err := command.CombinedOutput()
+	if want := "session.created:root UserPromptSubmit:root AssistantMessage:root SubagentStart:root SubagentStop:root session.idle:root session.status:root permission.replied:root session.idle:root"; err != nil || strings.TrimSpace(string(output)) != want {
+		t.Fatalf("%v\n got %s\nwant %s", err, output, want)
+	}
+}
+
 func TestTerminalOpenCodeRoutePersistsTheSelectedSession(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -339,6 +413,19 @@ func TestTerminalOpenCodeRoutePersistsTheSelectedSession(t *testing.T) {
 	pane.syncOpenCodeRoute()
 	if saved, err := store.terminalRecovery(t.Context(), key); err != nil || saved != nil {
 		t.Fatalf("returning to the OpenCode home retained a previous session: %v, %v", saved, err)
+	}
+}
+
+// A CLI configuration that says nothing must not take down the Runtime with
+// every Chat and Terminal in it.
+func TestTerminalOpenCode2RouteTakesAnEmptyConfiguration(t *testing.T) {
+	t.Parallel()
+	for _, content := range []string{"null", "{}", ""} {
+		home := t.TempDir()
+		env, err := configureOpenCode2TerminalRoute(t.TempDir(), []string{"HOME=" + home, "OPENCODE_CLI_CONFIG_CONTENT=" + content})
+		if err != nil || !strings.Contains(strings.Join(env, "\n"), "opencode-route") {
+			t.Fatalf("%q: %v, %v", content, env, err)
+		}
 	}
 }
 

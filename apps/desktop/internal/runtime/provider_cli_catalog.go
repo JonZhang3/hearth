@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/url"
 	"os/exec"
@@ -99,7 +98,11 @@ func NewCatalogProbe(config c.ProviderInstanceConfig, home, cwd string, environm
 			case "pi":
 				models, err = readPiCatalog(ctx, config, options)
 			case "opencode":
-				models, err = readOpenCodeCatalog(ctx, config, options)
+				var version string
+				models, version, err = readOpenCodeCatalog(ctx, config, options)
+				if config.ServerURL != nil && version != "" {
+					snapshot.Version = &version
+				}
 			case "claude":
 				snapshot.Auth, models, err = readClaudeCatalog(ctx, config, options)
 			}
@@ -295,95 +298,101 @@ func readPiCatalog(parent context.Context, config c.ProviderInstanceConfig, opti
 	return models, nil
 }
 
-// fetchOpenCodeProviders decodes OpenCode's /provider response into out,
-// from the configured server or one started for the request.
-func fetchOpenCodeProviders(parent context.Context, config c.ProviderInstanceConfig, options providers.ProbeCommandOptions, out any) error {
-	ctx, cancel := context.WithCancel(parent)
-	defer cancel()
-	base := ""
-	if config.ServerURL != nil {
-		base = *config.ServerURL
-	}
-	if base == "" {
-		cmd, input, output, err := startCatalogCommand(ctx, config.BinaryPath, []string{"serve", "--hostname=127.0.0.1", "--port=0"}, options)
-		if err != nil {
-			return err
-		}
-		defer func() { cancel(); _ = input.Close(); _ = cmd.Wait() }()
-		for output.Scan() {
-			line := output.Text()
-			if strings.Contains(line, "opencode server listening") {
-				for _, word := range strings.Fields(line) {
-					u, err := url.Parse(word)
-					if err == nil && u.Scheme == "http" && u.Hostname() == "127.0.0.1" && u.Port() != "" {
-						base = u.String()
-						break
-					}
-				}
-				if base != "" {
-					break
-				}
-			}
-		}
-		if base == "" {
-			return errors.New("OpenCode server did not report a loopback address")
-		}
-		// Keep draining the child so its logging cannot block the catalog request.
-		go func() {
-			for output.Scan() {
-			}
-		}()
-	}
-	baseURL, err := url.Parse(base)
-	if err != nil || baseURL.Host == "" || baseURL.User != nil || baseURL.Scheme != "http" && baseURL.Scheme != "https" {
-		return errors.New("OpenCode requires a valid HTTP server URL")
-	}
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL.JoinPath("provider").String(), nil)
-	if err != nil {
-		return err
-	}
-	for _, entry := range options.Env {
-		name, value, ok := strings.Cut(entry, "=")
-		if ok && name == "OPENCODE_SERVER_PASSWORD" && value != "" {
-			request.SetBasicAuth("opencode", value)
-			break
-		}
-	}
-	transport := &http.Transport{DialContext: (&net.Dialer{Timeout: 5 * time.Second}).DialContext}
-	defer transport.CloseIdleConnections()
-	client := &http.Client{Transport: transport, Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	response, err := client.Do(request)
-	if err != nil {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		return errors.New("Could not connect to the OpenCode server")
-	}
-	defer func() { _ = response.Body.Close() }()
-	if response.StatusCode != http.StatusOK {
-		return fmt.Errorf("OpenCode provider catalog returned HTTP %d", response.StatusCode)
-	}
-	return json.NewDecoder(io.LimitReader(response.Body, 16<<20)).Decode(out)
+// openCodeCatalog is OpenCode's list of Providers and their models.
+type openCodeCatalog struct {
+	// Connected names the Providers with credentials. 2.x lists no others.
+	Connected []string
+	All       []openCodeCatalogProvider
+	version   string // What the server reports, if it was asked.
 }
 
-func readOpenCodeCatalog(parent context.Context, config c.ProviderInstanceConfig, options providers.ProbeCommandOptions) ([]c.ProviderModel, error) {
-	var catalog struct {
-		Connected []string
-		All       []struct {
-			ID     string
-			Name   string
-			Models map[string]struct {
-				Name       string
-				Modalities struct{ Input []string }
-				Family     string
-				Reasoning  bool
-				Limit      struct{ Context float64 }
-				Variants   map[string]struct{ Disabled bool }
-			}
+type openCodeCatalogProvider struct {
+	ID, Name string
+	Models   map[string]openCodeCatalogModel
+}
+
+type openCodeCatalogModel struct {
+	Name       string
+	Modalities struct{ Input []string }
+	Family     string
+	Reasoning  bool
+	Limit      struct{ Context float64 }
+	Variants   map[string]struct{ Disabled bool }
+}
+
+// fetchOpenCodeCatalog asks the configured server, or one started for the
+// request.
+func fetchOpenCodeCatalog(parent context.Context, config c.ProviderInstanceConfig, options providers.ProbeCommandOptions) (*openCodeCatalog, error) {
+	env := map[string]string{}
+	for _, entry := range options.Env {
+		if name, value, ok := strings.Cut(entry, "="); ok {
+			env[name] = value
 		}
 	}
-	if err := fetchOpenCodeProviders(parent, config, options, &catalog); err != nil {
+	config.LaunchArgs = nil
+	// Models do not wait for the history to be converted.
+	connect, closeServer, err := startOpenCodeWorktree(parent, config, options.Cwd, env, nil, nil)
+	if err != nil {
 		return nil, err
+	}
+	defer closeServer()
+	conn := connect(options.Cwd)
+	conn.waitLoaded(parent)
+	catalog := &openCodeCatalog{version: conn.version}
+	if !conn.v2 {
+		if _, err := conn.request(parent, http.MethodGet, "/provider", nil, catalog); err != nil {
+			return nil, openCodeCatalogError(parent, err)
+		}
+		return catalog, nil
+	}
+	rows, err := openCode2Data[[]struct{ ID, Name string }](parent, conn.request, http.MethodGet, "/api/provider", nil)
+	if err != nil {
+		return nil, openCodeCatalogError(parent, err)
+	}
+	models, err := openCode2Data[[]struct {
+		ID, ProviderID, Family, Name string
+		Enabled                      *bool
+		Capabilities                 struct{ Input []string }
+		Variants                     []struct{ ID string }
+		Limit                        struct{ Context float64 }
+	}](parent, conn.request, http.MethodGet, "/api/model", nil)
+	if err != nil {
+		return nil, openCodeCatalogError(parent, err)
+	}
+	for _, row := range rows {
+		provider := openCodeCatalogProvider{ID: row.ID, Name: row.Name, Models: map[string]openCodeCatalogModel{}}
+		for _, item := range models {
+			if item.ProviderID != row.ID || item.Enabled != nil && !*item.Enabled {
+				continue
+			}
+			model := openCodeCatalogModel{Name: item.Name, Family: item.Family, Reasoning: len(item.Variants) > 0, Limit: item.Limit, Variants: map[string]struct{ Disabled bool }{}}
+			model.Modalities.Input = item.Capabilities.Input
+			for _, variant := range item.Variants {
+				model.Variants[variant.ID] = struct{ Disabled bool }{}
+			}
+			provider.Models[item.ID] = model
+		}
+		catalog.All = append(catalog.All, provider)
+	}
+	return catalog, nil
+}
+
+// openCodeCatalogError leaves out the server's address, which can be private.
+func openCodeCatalogError(ctx context.Context, err error) error {
+	var transport *url.Error
+	switch {
+	case ctx.Err() != nil:
+		return ctx.Err()
+	case errors.As(err, &transport):
+		return errors.New("Could not connect to the OpenCode server")
+	}
+	return err
+}
+
+func readOpenCodeCatalog(parent context.Context, config c.ProviderInstanceConfig, options providers.ProbeCommandOptions) ([]c.ProviderModel, string, error) {
+	catalog, err := fetchOpenCodeCatalog(parent, config, options)
+	if err != nil {
+		return nil, "", err
 	}
 	models := []c.ProviderModel{}
 	for _, provider := range catalog.All {
@@ -442,5 +451,5 @@ func readOpenCodeCatalog(parent context.Context, config c.ProviderInstanceConfig
 		}
 		return strings.Compare(a.ID, b.ID)
 	})
-	return models, nil
+	return models, catalog.version, nil
 }

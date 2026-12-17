@@ -1104,6 +1104,12 @@ func (t Translator) ChatSideViewMore() string {
 func (t Translator) ChatStageLaunching() string {
 	return catalog.Format(t.Locale, "chat.stage.launching", map[string]any{})
 }
+func (t Translator) ChatStageMigrating() string {
+	return catalog.Format(t.Locale, "chat.stage.migrating", map[string]any{})
+}
+func (t Translator) ChatStageMigratingProgress(percent string) string {
+	return catalog.Format(t.Locale, "chat.stage.migratingProgress", map[string]any{"percent": percent})
+}
 func (t Translator) ChatStageOpening() string {
 	return catalog.Format(t.Locale, "chat.stage.opening", map[string]any{})
 }
@@ -5526,9 +5532,6 @@ func (t Translator) SettingsProvidersOpenCodeProvidersTestNoModel() string {
 }
 func (t Translator) SettingsProvidersOpenCodeProvidersTestTimeout() string {
 	return catalog.Format(t.Locale, "settings.providers.openCodeProviders.testTimeout", map[string]any{})
-}
-func (t Translator) SettingsProvidersOpenCodeProvidersVersion2(version string) string {
-	return catalog.Format(t.Locale, "settings.providers.openCodeProviders.version2", map[string]any{"version": version})
 }
 func (t Translator) SettingsProvidersOpenDetails(name string) string {
 	return catalog.Format(t.Locale, "settings.providers.openDetails", map[string]any{"name": name})

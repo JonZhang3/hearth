@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"maps"
-	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -118,24 +117,13 @@ func (service *ChatService) forkSideSession(ctx context.Context, config c.Provid
 		// `--fork` reads the source file; the parent's Pi process may keep writing it.
 		return forkPiChat(ctx, config, cwd, env, source, native.NativeSessionID, "", "", nil)
 	}
-	if strings.ContainsAny(source, "/\\?#%") {
-		return "", "", errors.New("Invalid OpenCode session identity")
-	}
-	request, closeServer, err := service.openCodeWorktree(ctx, config, cwd, env)
+	conn, closeServer, err := service.openCodeWorktree(ctx, config, cwd, env)
 	if err != nil {
 		return "", "", err
 	}
 	defer closeServer()
-	var child struct{ ID, ParentID, Directory string }
-	// Without a message ID, OpenCode copies the whole session, including a
-	// Turn that is still running in the parent.
-	if _, err = request(ctx, "POST", "/session/"+source+"/fork", map[string]string{}, &child); err != nil {
-		return "", "", err
-	}
-	if child.ID == "" || child.ID == source || strings.ContainsAny(child.ID, "/\\?#%") || (child.ParentID != "" && child.ParentID != source) || !sameHistoryPath(child.Directory, cwd) {
-		return "", "", errors.New("OpenCode returned an unrelated fork")
-	}
-	return child.ID, child.ID, nil
+	child, err := conn.fork(ctx, source, "", cwd)
+	return child, child, err
 }
 
 // discardSideSession removes a forked session no Chat owns. It is best effort:
@@ -151,8 +139,8 @@ func (service *ChatService) discardSideSession(config c.ProviderInstanceConfig, 
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	if request, closeServer, err := service.openCodeWorktree(ctx, config, cwd, env); err == nil {
-		_, _ = request(ctx, "DELETE", "/session/"+url.PathEscape(cursor), nil, nil)
+	if conn, closeServer, err := service.openCodeWorktree(ctx, config, cwd, env); err == nil {
+		_ = conn.remove(ctx, cursor)
 		closeServer()
 	}
 }

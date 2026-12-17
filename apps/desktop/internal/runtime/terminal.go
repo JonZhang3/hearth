@@ -525,6 +525,13 @@ func (s *TerminalService) launchProviderTerminal(ctx context.Context, key termin
 		return err
 	}
 	args := launch.arguments
+	if launch.openCode2 && !slices.ContainsFunc(args, func(arg string) bool {
+		return arg == "--standalone" || arg == "--server" || strings.HasPrefix(arg, "--server=")
+	}) {
+		// The background service 2.x uses otherwise has none of this Terminal's
+		// settings, and stays after it closes.
+		args = append([]string{"--standalone"}, args...)
+	}
 	for _, override := range launch.codex {
 		args = append(args, "--config", override)
 	}
@@ -553,7 +560,14 @@ func (s *TerminalService) launchProviderTerminal(ctx context.Context, key termin
 	}
 	err = providers.LaunchProviderProcess(config.BinaryPath, options.Dir, providerEnv, func(binary string) error {
 		pane.observeOpenCodeRoute = config.Kind == "opencode" && s.hooks != nil
-		pane.providerLaunchDir, err = prepareTerminalAgent(&options, append([]string{binary}, args...), providerEnv, pane.observeOpenCodeRoute)
+		observed := terminalOpenCodeNone
+		if pane.observeOpenCodeRoute {
+			observed = terminalOpenCode1
+			if launch.openCode2 {
+				observed = terminalOpenCode2
+			}
+		}
+		pane.providerLaunchDir, err = prepareTerminalAgent(&options, append([]string{binary}, args...), providerEnv, observed)
 		if err != nil {
 			return err
 		}

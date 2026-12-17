@@ -231,6 +231,9 @@ func (n mcpNativeConfig) mutate(ctx context.Context, name, mode, revision string
 			}
 			switch mode {
 			case "add", "toggle":
+				if n.config.ServerURL != nil && request == nil {
+					return mcpError("MCP_INTERFACE_UNAVAILABLE")
+				}
 				if n.config.ServerURL != nil {
 					patch := next
 					if mode == "toggle" {
@@ -326,11 +329,20 @@ func (n mcpNativeConfig) mutate(ctx context.Context, name, mode, revision string
 
 func (n mcpNativeConfig) openCode(ctx context.Context, action func(openCodeRequest, mcpEntries, []mcpDocument) error) error {
 	if n.config.ServerURL != nil {
-		request, close, err := openCodeWorktree(ctx, n.config, n.home, n.env)
+		conn, close, err := openCodeWorktree(ctx, n.config, n.home, n.env)
 		if err != nil {
 			return err
 		}
 		defer close()
+		if conn.v2 {
+			entries, err := conn.configuredServers(ctx)
+			if err != nil {
+				return err
+			}
+			// Its settings can be read but not written from outside.
+			return action(nil, entries, nil)
+		}
+		request := conn.request
 		var result struct{ MCP mcpEntries }
 		if _, err = request(ctx, http.MethodGet, "/global/config", nil, &result); err != nil {
 			return err
@@ -375,6 +387,97 @@ type mcpDocument struct {
 	raw       []byte
 	entries   mcpEntries
 	jsonc     bool
+	// native names the entries in OpenCode 2's own "mcp.servers" and
+	// "providers" groups.
+	native map[string]bool
+}
+
+// openCodeServerEntries reads the "mcp" settings of OpenCode. 1.x lists the
+// servers there. 2.x reads those too, and puts its own, which win, in a group
+// named "servers" that says "disabled" instead of "enabled".
+func openCodeServerEntries(group mcpEntries) (mcpEntries, map[string]bool) {
+	entries, native := mcpEntries{}, map[string]bool{}
+	for name, raw := range group {
+		var entry struct{ Type string }
+		typed := json.Unmarshal(raw, &entry) == nil && entry.Type != ""
+		switch {
+		case name == "timeout" && !typed:
+		case name == "servers" && !typed:
+			var servers map[string]map[string]json.RawMessage
+			_ = json.Unmarshal(raw, &servers)
+			for name := range servers {
+				native[name] = true
+			}
+		default:
+			entries[name] = raw
+		}
+	}
+	if len(native) > 0 {
+		var servers map[string]map[string]json.RawMessage
+		_ = json.Unmarshal(group["servers"], &servers)
+		for name, server := range servers {
+			if disabled, ok := server["disabled"]; ok {
+				var off bool
+				_ = json.Unmarshal(disabled, &off)
+				delete(server, "disabled")
+				server["enabled"], _ = json.Marshal(!off)
+			}
+			entries[name], _ = json.Marshal(server)
+		}
+	}
+	return entries, native
+}
+
+// patch sets one entry where the document keeps it.
+func (d mcpDocument) patch(data []byte, name string, value json.RawMessage) ([]byte, error) {
+	if !d.native[name] {
+		return patchMcpDocument(data, d.jsonc, d.key, name, value)
+	}
+	if value == nil && (d.key == "provider" || name != "servers" && name != "timeout") {
+		// An older entry of the name would take the place of the removed one.
+		var err error
+		if data, err = patchMcpDocument(data, d.jsonc, d.key, name, nil); err != nil {
+			return nil, err
+		}
+	}
+	if d.key == "provider" {
+		return patchMcpDocument(data, d.jsonc, "providers", name, value)
+	}
+	if value != nil {
+		var server mcpEntries
+		if err := json.Unmarshal(value, &server); err != nil {
+			return nil, err
+		}
+		if enabled, ok := server["enabled"]; ok {
+			var on bool
+			_ = json.Unmarshal(enabled, &on)
+			delete(server, "enabled")
+			if !on {
+				server["disabled"] = json.RawMessage("true")
+			}
+		}
+		value, _ = json.Marshal(server)
+	}
+	masked := data
+	if d.jsonc {
+		masked = maskMcpJSONC(data)
+	}
+	root, _, err := mcpObjectSpans(masked)
+	if err != nil {
+		return nil, err
+	}
+	for _, group := range root {
+		if group.name != d.key {
+			continue
+		}
+		inner, err := patchMcpDocument(data[group.value:group.end], d.jsonc, "servers", name, value)
+		if err != nil {
+			return nil, err
+		}
+		result := append(bytes.Clone(data[:group.value]), inner...)
+		return validateMcpPatch(append(result, data[group.end:]...), d.jsonc)
+	}
+	return data, nil
 }
 
 const maxMcpDocument = 8 << 20
@@ -409,6 +512,19 @@ func readMcpDocument(path, key string, jsonc bool) (mcpDocument, error) {
 	}
 	if fields[key] != nil && (json.Unmarshal(fields[key], &doc.entries) != nil || doc.entries == nil) {
 		return doc, mcpError("MCP_CONFIG_INVALID")
+	}
+	switch key {
+	case "mcp":
+		doc.entries, doc.native = openCodeServerEntries(doc.entries)
+	case "provider":
+		var native mcpEntries
+		if fields["providers"] != nil && json.Unmarshal(fields["providers"], &native) != nil {
+			return doc, mcpError("MCP_CONFIG_INVALID")
+		}
+		doc.native = map[string]bool{}
+		for name, entry := range native {
+			doc.entries[name], doc.native[name] = entry, true
+		}
 	}
 	return doc, nil
 }
@@ -445,7 +561,7 @@ func (d mcpDocument) writeAll(edits ...mcpEdit) error {
 	} else {
 		data = d.raw
 		for _, edit := range edits {
-			if data, err = patchMcpDocument(data, d.jsonc, d.key, edit.name, edit.value); err != nil {
+			if data, err = d.patch(data, edit.name, edit.value); err != nil {
 				break
 			}
 		}

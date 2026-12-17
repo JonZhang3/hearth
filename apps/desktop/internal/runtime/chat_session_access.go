@@ -211,12 +211,12 @@ func (s *ChatService) checkChatSessionAccess(ctx context.Context, id string, ret
 		// Only an explicit retry acquires the local service. No prompt is sent.
 		probe, cancel := context.WithTimeout(ctx, 20*time.Second)
 		defer cancel()
-		call, closeServer, err := s.openCodeWorktree(probe, *config, native.CWD, env)
+		conn, closeServer, err := s.openCodeWorktree(probe, *config, native.CWD, env)
 		if err != nil {
 			return result, err
 		}
 		defer closeServer()
-		result.Status, err = openCodeWriterAccess(probe, call, native.ResumeCursor.ThreadID, native.CWD)
+		result.Status, err = conn.writerAccess(probe, native.ResumeCursor.ThreadID, native.CWD)
 		return result, err
 	}
 	result.Status = s.confirmSessionAccess(id, s.providerSessionAccess(ctx, *native, *config, env, home))
@@ -276,44 +276,15 @@ func (service *ChatService) providerSessionAccess(parent context.Context, sessio
 		if config.ServerURL == nil {
 			return "unknown"
 		}
-		call, closeClient, err := service.openCodeWorktree(ctx, config, session.CWD, env)
+		conn, closeClient, err := service.openCodeWorktree(ctx, config, session.CWD, env)
 		if err != nil {
 			return "unknown"
 		}
 		defer closeClient()
-		status, _ := openCodeWriterAccess(ctx, call, id, "")
+		status, _ := conn.writerAccess(ctx, id, "")
 		return status
 	}
 	return "unknown"
-}
-
-// A newly launched local server has its own status map. Verify it can read
-// the exact persisted session in this worktree before interpreting an idle status.
-func openCodeWriterAccess(ctx context.Context, call openCodeRequest, id, verifyDirectory string) (string, error) {
-	if verifyDirectory != "" {
-		if id == "" || strings.ContainsAny(id, "/\\?#%") || id == "." || id == ".." {
-			return "unknown", errors.New("Invalid OpenCode session identity")
-		}
-		var session struct{ ID, Directory string }
-		if _, err := call(ctx, "GET", "/session/"+id, nil, &session); err != nil {
-			return "unknown", err
-		}
-		if session.ID != id || !sameHistoryPath(session.Directory, verifyDirectory) {
-			return "unknown", errors.New("OpenCode returned an unrelated session")
-		}
-	}
-	var statuses map[string]struct{ Type string }
-	if _, err := call(ctx, "GET", "/session/status", nil, &statuses); err != nil || statuses == nil {
-		return "unknown", err
-	}
-	switch statuses[id].Type {
-	case "busy", "retry":
-		return "occupied", nil
-	case "", "idle":
-		return "available", nil
-	default:
-		return "unknown", nil
-	}
 }
 
 // processRow is one running process: its PID, parent, executable and argv.

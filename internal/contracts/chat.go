@@ -100,6 +100,9 @@ const (
 	ChatTurnStageLaunching = "launching" // the Provider's process starts
 	ChatTurnStageOpening   = "opening"   // the Provider creates the Chat's session
 	ChatTurnStageResuming  = "resuming"  // the Provider loads the Chat's session
+	// The Provider converts the history of an earlier version, which it does
+	// once. A colon and the percentage done can follow.
+	ChatTurnStageMigrating = "migrating"
 )
 
 type ChatMessage struct {

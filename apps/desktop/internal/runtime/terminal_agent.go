@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 
 	"github.com/egoist/mygo/plugins/terminal"
@@ -15,6 +16,18 @@ import (
 
 //go:embed assets/terminal-opencode-tui.js
 var nativeOpenCodeTerminalTUI []byte
+
+//go:embed assets/terminal-opencode2-tui.js
+var nativeOpenCode2TerminalTUI []byte
+
+// terminalOpenCode tells which OpenCode a Terminal runs, if any.
+type terminalOpenCode int
+
+const (
+	terminalOpenCodeNone terminalOpenCode = iota
+	terminalOpenCode1
+	terminalOpenCode2
+)
 
 // TerminalAgentMode is the private subprocess entry for the Runtime PTY.
 const TerminalAgentMode = "--terminal-agent"
@@ -24,7 +37,7 @@ type terminalAgentLaunch struct {
 	Environment []string
 }
 
-func prepareTerminalAgent(options *terminal.Options, command, env []string, observeOpenCode bool) (string, error) {
+func prepareTerminalAgent(options *terminal.Options, command, env []string, observed terminalOpenCode) (string, error) {
 	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
 		options.Command, options.Env = command, env
 		options.CleanEnv, options.ShellIntegration = true, false
@@ -42,8 +55,11 @@ func prepareTerminalAgent(options *terminal.Options, command, env []string, obse
 	if err != nil {
 		return "", err
 	}
-	if observeOpenCode {
+	switch observed {
+	case terminalOpenCode1:
 		env, err = configureOpenCodeTerminalRoute(dir, env)
+	case terminalOpenCode2:
+		env, err = configureOpenCode2TerminalRoute(dir, env)
 	}
 	if err == nil {
 		var data []byte
@@ -78,6 +94,50 @@ func configureOpenCodeTerminalRoute(dir string, env []string) ([]string, error) 
 		return nil, err
 	}
 	return append(env, configKey+config), nil
+}
+
+// configureOpenCode2TerminalRoute adds the observer to the plugins of the user's
+// own terminal settings, which a list given in the environment replaces.
+func configureOpenCode2TerminalRoute(dir string, env []string) ([]string, error) {
+	const configKey = "OPENCODE_CLI_CONFIG_CONTENT"
+	values := map[string]string{}
+	for _, entry := range env {
+		if name, value, ok := strings.Cut(entry, "="); ok {
+			values[name] = value
+		}
+	}
+	// It loads a directory by the name of its entry, and passes over files.
+	plugin := filepath.Join(dir, "hearth-terminal")
+	if err := os.Mkdir(plugin, 0700); err != nil {
+		return nil, err
+	}
+	if err := os.WriteFile(filepath.Join(plugin, "tui.js"), nativeOpenCode2TerminalTUI, 0600); err != nil {
+		return nil, err
+	}
+	config := map[string]json.RawMessage{}
+	if text := values[configKey]; strings.TrimSpace(text) != "" && json.Unmarshal(maskMcpJSONC([]byte(text)), &config) != nil {
+		return env, nil // OpenCode ignores it too, and an override of ours would not.
+	}
+	if config == nil { // "null" reads as no settings.
+		config = map[string]json.RawMessage{}
+	}
+	listed, ok := config["plugins"]
+	if !ok {
+		var file struct{ Plugins json.RawMessage }
+		raw, err := os.ReadFile(filepath.Join(openCodeGlobalConfigDir(values, values["HOME"]), "cli.json"))
+		if err == nil && json.Unmarshal(maskMcpJSONC(raw), &file) == nil {
+			listed = file.Plugins
+		}
+	}
+	var plugins []json.RawMessage
+	if len(listed) > 0 && json.Unmarshal(listed, &plugins) != nil {
+		return env, nil
+	}
+	entry, _ := json.Marshal(map[string]any{"package": plugin, "options": map[string]string{"route": filepath.Join(dir, "opencode-route")}})
+	config["plugins"], _ = json.Marshal(append(plugins, entry))
+	raw, _ := json.Marshal(config)
+	env = slices.DeleteFunc(slices.Clone(env), func(entry string) bool { return strings.HasPrefix(entry, configKey+"=") })
+	return append(env, configKey+"="+string(raw)), nil
 }
 
 // RunTerminalAgent starts the Provider in the PTY's foreground group

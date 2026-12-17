@@ -15,8 +15,8 @@ import (
 	c "github.com/JonZhang3/hearth/internal/contracts"
 )
 
-// OpenCode registers MCP endpoints per worktree, and tools/call does not carry
-// its source session. Check the server's running tool records before dispatching
+// OpenCode registers MCP endpoints per worktree. 2.x names the source session in
+// tools/call, which 1.x does not. Check the server's running tool records before dispatching
 // a privileged action. An ambiguous or previously consumed call has no authority.
 type openCodeAgentBinding struct {
 	reached      atomic.Bool
@@ -26,6 +26,7 @@ type openCodeAgentBinding struct {
 	mu           sync.Mutex
 	request      openCodeRequest
 	session      string
+	owned        bool // The server names the session of each call.
 	outbound     map[string]bool
 	claimed      map[string]bool
 }
@@ -111,6 +112,13 @@ func (b *openCodeAgentBinding) bind(request openCodeRequest, session, outbound s
 	b.claimed = map[string]bool{}
 }
 
+// bindSession gives the calls of one 2.x session the authority of its Chat.
+func (b *openCodeAgentBinding) bindSession(session string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.session, b.owned = session, true
+}
+
 func (b *openCodeAgentBinding) bindAdditionalPrompt(id string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -122,13 +130,16 @@ func (b *openCodeAgentBinding) bindAdditionalPrompt(id string) {
 func (b *openCodeAgentBinding) revoke() {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.request = nil
+	b.request, b.owned = nil, false
 }
 
-func (b *openCodeAgentBinding) claim(ctx context.Context, tool string, raw json.RawMessage) error {
+func (b *openCodeAgentBinding) claim(ctx context.Context, tool string, meta map[string]any, raw json.RawMessage) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	denied := errors.New("OpenCode tool call does not belong to this Chat turn")
+	if b.owned && b.session != "" && meta["ai.opencode/sessionID"] == b.session {
+		return nil
+	}
 	if b.request == nil {
 		return denied
 	}

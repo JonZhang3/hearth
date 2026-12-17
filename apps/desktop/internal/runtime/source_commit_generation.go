@@ -263,6 +263,19 @@ func generateSourceCommitCLI(ctx context.Context, config c.ProviderInstanceConfi
 			args = append(args, "--effort", effort)
 		}
 	case "opencode":
+		v2, err := openCodeBinaryVersion2(ctx, config, cwd, env)
+		if err != nil {
+			return "", err
+		}
+		if config.ServerURL != nil || v2 {
+			text, v2, err := generateOpenCode2Text(ctx, config, cwd, env, selection, prompt)
+			if v2 && err != nil {
+				return "", sshPromptError("TEXT_GENERATION_FAILED", "The Provider could not generate a commit message.")
+			}
+			if v2 {
+				return text, nil
+			}
+		}
 		args = []string{"run", "--model", selection.Model, "--agent", "plan", "--format", "default"}
 		if variant := core.GetModelVariant(selection); variant != "" {
 			args = append(args, "--variant", variant)
@@ -297,6 +310,26 @@ func generateSourceCommitCLI(ctx context.Context, config c.ProviderInstanceConfi
 		return "", sshPromptError("TEXT_GENERATION_FAILED", "The Provider could not generate a commit message.")
 	}
 	return text, nil
+}
+
+// generateOpenCode2Text answers a prompt without tools or a session, and reports
+// whether the server is a 2.x one, which alone can.
+func generateOpenCode2Text(ctx context.Context, config c.ProviderInstanceConfig, cwd string, env map[string]string, selection *c.ModelSelection, prompt string) (string, bool, error) {
+	provider, model, ok := strings.Cut(selection.Model, "/")
+	if !ok {
+		return "", false, errors.New("OpenCode model identity has no Provider")
+	}
+	config.LaunchArgs = nil
+	conn, closeServer, err := openCodeWorktree(ctx, config, cwd, env)
+	if err != nil {
+		return "", config.ServerURL == nil, err
+	}
+	defer closeServer()
+	if !conn.v2 {
+		return "", false, nil
+	}
+	text, err := conn.generate(ctx, prompt, openCodeModelRef{ProviderID: provider, ID: model, Variant: core.GetModelVariant(selection)})
+	return text, true, err
 }
 
 func runProviderTextCommand(ctx context.Context, executable, cwd string, env map[string]string, args []string, prompt string) (string, error) {

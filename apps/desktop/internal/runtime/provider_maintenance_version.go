@@ -16,7 +16,10 @@ import (
 	c "github.com/JonZhang3/hearth/internal/contracts"
 )
 
-var maintenancePackageNames = map[string]string{"codex": "@openai/codex", "claude": "@anthropic-ai/claude-code", "opencode": "opencode-ai", "pi": "@earendil-works/pi-coding-agent"}
+// openCode2Package holds OpenCode since 2.x. The package of 1.x goes on apart.
+const openCode2Package = "@opencode/cli"
+
+var maintenancePackageNames = map[string]string{"codex": "@openai/codex", "claude": "@anthropic-ai/claude-code", "opencode": openCode2Package, "pi": "@earendil-works/pi-coding-agent"}
 
 // HostMaintenanceDiscoveryEffects connects installation ownership and
 // release discovery. An optional client permits controlled transports; nil uses
@@ -155,7 +158,11 @@ func (r providerVersionReader) latest(config c.ProviderInstanceConfig, command *
 			value := *command.TargetVersion
 			return &value, nil
 		}
-		value, err := r.latestPackage("opencode-ai")
+		// Only a package named by the installation is known to be its own.
+		if command == nil || command.Package == "" {
+			return nil, nil
+		}
+		value, err := r.latestPackage(command.Package)
 		if err != nil {
 			return nil, err
 		}

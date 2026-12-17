@@ -29,7 +29,7 @@ func TestOpenCodeTitleOwnsAndCleansOnlyItsToolDeniedSession(t *testing.T) {
 			root := t.TempDir()
 			var mu sync.Mutex
 			created, deleted := 0, 0
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+			server := httptest.NewServer(openCode1Fixture(func(w http.ResponseWriter, request *http.Request) {
 				mu.Lock()
 				defer mu.Unlock()
 				if request.URL.Query().Get("directory") != root {

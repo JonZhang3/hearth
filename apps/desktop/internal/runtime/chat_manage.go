@@ -5,8 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -530,16 +528,12 @@ func (s *ChatService) syncChatArchive(ctx context.Context, id string, archived b
 	call, cancel := context.WithTimeout(ctx, 25*time.Second)
 	defer cancel()
 	if native.Provider == "opencode" {
-		var request openCodeRequest
+		var conn openCodeConnection
 		var closeServer func()
-		request, closeServer, err = s.openCodeWorktree(call, *cfg, native.CWD, env)
+		conn, closeServer, err = s.openCodeWorktree(call, *cfg, native.CWD, env)
 		if err == nil {
 			defer closeServer()
-			var stamp int64
-			if archived {
-				stamp = time.Now().UnixMilli()
-			}
-			_, err = request(call, http.MethodPatch, "/session/"+url.PathEscape(native.ResumeCursor.ThreadID), map[string]any{"time": map[string]int64{"archived": stamp}}, nil)
+			err = conn.archive(call, native.ResumeCursor.ThreadID, archived)
 		}
 	} else if rollout, status := locateCodexRollout(call, codexHome(env, home), native.ResumeCursor.ThreadID); status == "missing" ||
 		archived && status == "archived" || !archived && rollout != "" {

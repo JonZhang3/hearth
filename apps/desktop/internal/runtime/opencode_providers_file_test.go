@@ -6,6 +6,8 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -106,6 +108,109 @@ func TestOpenCodeProvidersSaveChangesOnlyTheEditedEntry(t *testing.T) {
 	}
 }
 
+// OpenCode 2 writes Providers in a group and a format of its own, and that
+// entry wins over an older one. An edit has to land there with everything
+// Hearth has no form for, or OpenCode goes on with the old settings.
+func TestOpenCodeProvidersSaveKeepsTheEntryOfItsVersion(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "opencode.jsonc")
+	if err := os.WriteFile(path, []byte(`{
+  // mine
+  "provider": { "old": { "npm": "@ai-sdk/openai", "options": { "baseURL": "https://old.example.com/v1" } } },
+  "providers": {
+    "gateway": {
+      "package": "aisdk:@ai-sdk/openai-compatible",
+      "settings": { "baseURL": "https://gateway.example.com/v1", "apiKey": "{env:GATEWAY_KEY}", "timeout": 5 },
+      "headers": { "X-Org": "team" },
+      "models": { "large": { "modelID": "upstream-large", "capabilities": { "tools": true, "input": ["text"], "reasoning": { "supported": true, "field": "thinking" } }, "limit": { "context": 200000, "output": 8192 } } }
+    }
+  }
+}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	set := openCodeConfigDirectory(dir)
+	document, err := readOpenCodeProviders(set)
+	if err != nil || len(document.Providers) != 2 {
+		t.Fatalf("read %+v, %v", document, err)
+	}
+	edited := document.Providers[1].CustomProvider
+	if edited.ID != "gateway" || edited.API != "@ai-sdk/openai-compatible" || edited.APIKey != "{env:GATEWAY_KEY}" || !edited.Models[0].Reasoning || edited.Models[0].MaxTokens != 8192 {
+		t.Fatalf("The entry was misread: %+v", edited)
+	}
+	edited.ID, edited.BaseURL, edited.Models[0].Images = "work", "https://work.example.com/v1", true
+	if err := writeOpenCodeProvider(set, c.OpenCodeProvidersSaveParams{Revision: document.Revision, EditID: "gateway", Provider: &edited}); err != nil {
+		t.Fatal(err)
+	}
+	saved := readOpenCodeConfig(t, path)
+	if old := saved["provider"].(map[string]any); len(old) != 1 || old["old"] == nil {
+		t.Fatalf("The older group changed: %v", old)
+	}
+	native := saved["providers"].(map[string]any)
+	want := map[string]any{"work": map[string]any{
+		"package":  "aisdk:@ai-sdk/openai-compatible",
+		"settings": map[string]any{"baseURL": "https://work.example.com/v1", "apiKey": "{env:GATEWAY_KEY}", "timeout": float64(5)},
+		"headers":  map[string]any{"X-Org": "team"},
+		"models": map[string]any{"large": map[string]any{
+			"modelID":      "upstream-large",
+			"capabilities": map[string]any{"tools": true, "input": []any{"text", "image"}, "reasoning": map[string]any{"supported": true, "field": "thinking"}},
+			"limit":        map[string]any{"context": float64(200000), "output": float64(8192)},
+		}},
+	}}
+	if !reflect.DeepEqual(native, want) {
+		t.Fatalf("saved %v", native)
+	}
+	document, err = readOpenCodeProviders(set)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writeOpenCodeProvider(set, c.OpenCodeProvidersSaveParams{Revision: document.Revision, EditID: "work"}); err != nil {
+		t.Fatal(err)
+	}
+	if left := readOpenCodeConfig(t, path); len(left["providers"].(map[string]any)) != 0 || left["provider"].(map[string]any)["old"] == nil {
+		t.Fatalf("The removal left %v", left)
+	}
+}
+
+// One file can have a Provider for both versions of OpenCode, of which 2.x uses
+// its own. Once that is removed or renamed, the other would come back.
+func TestOpenCodeProvidersRemovalTakesBothVersionsEntries(t *testing.T) {
+	for _, rename := range []bool{false, true} {
+		dir := t.TempDir()
+		path := filepath.Join(dir, "opencode.json")
+		if err := os.WriteFile(path, []byte(`{"provider":{"gateway":{"npm":"@ai-sdk/openai","options":{"baseURL":"https://old.example.com"}},"kept":{"npm":"@ai-sdk/openai"}},"providers":{"gateway":{"package":"aisdk:@ai-sdk/openai","settings":{"baseURL":"https://new.example.com"}}}}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		set := openCodeConfigDirectory(dir)
+		document, err := readOpenCodeProviders(set)
+		if err != nil {
+			t.Fatal(err)
+		}
+		params := c.OpenCodeProvidersSaveParams{Revision: document.Revision, EditID: "gateway"}
+		want := []string{"kept"}
+		if rename {
+			at := slices.IndexFunc(document.Providers, func(entry c.OpenCodeProviderEntry) bool { return entry.ID == "gateway" })
+			renamed := document.Providers[at].CustomProvider
+			renamed.ID = "work"
+			params.Provider, want = &renamed, []string{"kept", "work"}
+		}
+		if err := writeOpenCodeProvider(set, params); err != nil {
+			t.Fatal(err)
+		}
+		document, err = readOpenCodeProviders(set)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var left []string
+		for _, entry := range document.Providers {
+			left = append(left, entry.ID)
+		}
+		slices.Sort(left)
+		if !slices.Equal(left, want) {
+			t.Fatalf("rename %v left %v", rename, left)
+		}
+	}
+}
+
 // An edit made in an editor or by OpenCode after Hearth read the files must
 // not be overwritten by a save based on the older content.
 func TestOpenCodeProvidersSaveRefusesOutsideEdit(t *testing.T) {
@@ -167,7 +272,7 @@ func TestOpenCodeProvidersRefusesEntryDefinedInTwoFiles(t *testing.T) {
 func fakeOpenCodeBinary(t *testing.T, script string) c.ProviderInstanceConfig {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "opencode")
-	if err := os.WriteFile(path, []byte("#!/bin/sh\n"+script+"\n"), 0o755); err != nil {
+	if err := os.WriteFile(path, []byte("#!/bin/sh\n[ \"$1\" = --version ] && echo 1.19.6 && exit\n"+script+"\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	return c.ProviderInstanceConfig{InstanceID: "opencode", Kind: "opencode", DisplayName: "OpenCode", Enabled: true, BinaryPath: path, LaunchArgs: []string{}, EnvironmentVariables: json.RawMessage(`{}`)}

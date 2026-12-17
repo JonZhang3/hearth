@@ -343,6 +343,60 @@ func TestOpenCodeMcpTogglePreservesOwner(t *testing.T) {
 	}
 }
 
+// OpenCode 2 groups its servers under "mcp.servers", next to settings that are
+// not servers. An edit there has to change only the named server.
+func TestOpenCodeMcpEditsKeepTheServersGroup(t *testing.T) {
+	t.Parallel()
+	home := t.TempDir()
+	s := mcpFixture(t, home, c.ProviderInstanceConfig{Kind: "opencode", InstanceID: "opencode", DisplayName: "OpenCode", Enabled: true, BinaryPath: "opencode"})
+	path := filepath.Join(home, ".config", "opencode", "opencode.json")
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(`{"mcp":{"timeout":{"startup":9000},"servers":{"docs":{"type":"remote","url":"http://localhost/docs","codemode":false},"other":{"type":"local","command":["other"]}}}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	inventory := mcpFixtureCall(t, s, "setEnabled", map[string]any{"providerInstanceId": "opencode", "name": "docs", "enabled": false}).(c.McpInventory)
+	if len(inventory.Servers) != 2 {
+		t.Fatalf("listed %+v", inventory.Servers)
+	}
+	var saved struct {
+		MCP map[string]map[string]any
+	}
+	raw, err := os.ReadFile(path)
+	if err == nil {
+		err = json.Unmarshal(raw, &saved)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	docs, _ := saved.MCP["servers"]["docs"].(map[string]any)
+	off := docs["disabled"] == true || docs["enabled"] == false
+	if len(saved.MCP) != 2 || saved.MCP["timeout"]["startup"] != float64(9000) || len(saved.MCP["servers"]) != 2 || !off || docs["codemode"] != false || docs["url"] != "http://localhost/docs" {
+		t.Fatalf("saved %s", raw)
+	}
+}
+
+// 2.x prefers its own entry of a name that 1.x has too. Removing only that one
+// would bring the older server back.
+func TestOpenCodeMcpRemovalTakesBothVersionsEntries(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "opencode.json")
+	if err := os.WriteFile(path, []byte(`{"mcp":{"docs":{"type":"remote","url":"http://old"},"kept":{"type":"remote","url":"http://kept"},"servers":{"docs":{"type":"remote","url":"http://new"}}}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	doc, err := readMcpDocument(path, "mcp", true)
+	if err == nil {
+		err = doc.write("docs", nil)
+	}
+	if err == nil {
+		doc, err = readMcpDocument(path, "mcp", true)
+	}
+	if err != nil || len(doc.entries) != 1 || doc.entries["kept"] == nil {
+		t.Fatalf("left %v, %v", doc.entries, err)
+	}
+}
+
 // Global config reads from an external OpenCode server may contain expanded
 // values. Changing enabled must never send those values back as configuration.
 func TestOpenCodeMcpToggleDoesNotWriteResolvedEnvironment(t *testing.T) {

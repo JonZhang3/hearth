@@ -13,8 +13,10 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
+	"github.com/JonZhang3/hearth/apps/desktop/internal/runtime/providers"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 )
 
@@ -39,7 +41,9 @@ type openCodeHost struct {
 	wasRevoked  bool
 	retiring    bool
 	idle        *time.Timer
-	connect     func(string) openCodeRequest
+	connect     func(string) openCodeConnection
+	binary      string // The installation it started from.
+	stage       atomic.Pointer[string]
 	launch      mcpLaunch
 	err         error
 }
@@ -134,13 +138,13 @@ func (state *ProviderRegistryState) permitsOpenCodeHost(cfg c.ProviderInstanceCo
 		(slot == nil || slot.adapterGeneration == 0 || slot.authority != nil)
 }
 
-func (s *ChatService) openCodeWorktree(ctx context.Context, cfg c.ProviderInstanceConfig, cwd string, env map[string]string) (openCodeRequest, func(), error) {
+func (s *ChatService) openCodeWorktree(ctx context.Context, cfg c.ProviderInstanceConfig, cwd string, env map[string]string) (openCodeConnection, func(), error) {
 	return s.acquireOpenCodeWorktree(ctx, cfg, cwd, env, nil)
 }
 
 // A turn retains the original host lifetime so a broken connection cannot
 // transfer an in-flight session to another process.
-func (s *ChatService) acquireOpenCodeWorktree(ctx context.Context, cfg c.ProviderInstanceConfig, cwd string, env map[string]string, hostDone *<-chan struct{}) (openCodeRequest, func(), error) {
+func (s *ChatService) acquireOpenCodeWorktree(ctx context.Context, cfg c.ProviderInstanceConfig, cwd string, env map[string]string, hostDone *<-chan struct{}) (openCodeConnection, func(), error) {
 	if cfg.ServerURL != nil || s == nil {
 		return openCodeWorktree(ctx, cfg, cwd, env)
 	}
@@ -152,7 +156,7 @@ func (s *ChatService) acquireOpenCodeWorktree(ctx context.Context, cfg c.Provide
 		var err error
 		home, err = os.UserHomeDir()
 		if err != nil {
-			return nil, nil, err
+			return openCodeConnection{}, nil, err
 		}
 	}
 	// Preserve relative launch inputs while starting the shared child from home.
@@ -210,15 +214,16 @@ func (s *ChatService) acquireOpenCodeWorktree(ctx context.Context, cfg c.Provide
 	}
 	pool := &s.openCodeHosts
 	for {
+		binary := openCodeBinaryStamp(cfg.BinaryPath, home, env)
 		revision := s.skills.disabledRevision()
 		denied, err := s.skills.openCodeDenied(ctx, cfg, cwd, env)
 		if err != nil {
-			return nil, nil, err
+			return openCodeConnection{}, nil, err
 		}
 		key.skills = denied.key()
 		auth, err := os.ReadFile(filepath.Join(key.storage, "auth.json"))
 		if err != nil && !os.IsNotExist(err) {
-			return nil, nil, err
+			return openCodeConnection{}, nil, err
 		}
 		fp := s.providerLaunchFingerprint(launch, home, identityEnv) + ":" + openCodeAuthIdentity(auth)
 		for _, path := range configFiles {
@@ -228,18 +233,18 @@ func (s *ChatService) acquireOpenCodeWorktree(ctx context.Context, cfg c.Provide
 		if pool.closed || ctx.Err() != nil {
 			pool.mu.Unlock()
 			if ctx.Err() != nil {
-				return nil, nil, ctx.Err()
+				return openCodeConnection{}, nil, ctx.Err()
 			}
-			return nil, nil, errors.New("Runtime is shutting down")
+			return openCodeConnection{}, nil, errors.New("Runtime is shutting down")
 		}
 		if !s.registry.permitsOpenCodeHost(original) {
 			pool.mu.Unlock()
-			return nil, nil, errors.New("OpenCode configuration is no longer active")
+			return openCodeConnection{}, nil, errors.New("OpenCode configuration is no longer active")
 		}
 		h := pool.hosts[key]
 		if h == nil {
 			hostCtx, cancel := context.WithCancel(context.Background())
-			h = &openCodeHost{cancel: cancel, ready: make(chan struct{}), done: make(chan struct{}), fingerprint: fp, projects: map[string]*openCodeProject{}}
+			h = &openCodeHost{cancel: cancel, ready: make(chan struct{}), done: make(chan struct{}), fingerprint: fp, binary: binary, projects: map[string]*openCodeProject{}}
 			if pool.hosts == nil {
 				pool.hosts = map[openCodeHostKey]*openCodeHost{}
 			}
@@ -248,7 +253,8 @@ func (s *ChatService) acquireOpenCodeWorktree(ctx context.Context, cfg c.Provide
 			pool.hosts[key] = h
 			go s.runOpenCodeHost(hostCtx, key, h, cfg, home, env, denied, maps.Clone(pool.reserved[key]))
 		}
-		if h.fingerprint != fp {
+		// A replaced installation waits for the turns on the server it left.
+		if h.fingerprint != fp || h.binary != binary && h.users == 0 {
 			h.retiring = true
 		}
 		if h.retiring {
@@ -258,11 +264,11 @@ func (s *ChatService) acquireOpenCodeWorktree(ctx context.Context, cfg c.Provide
 			pool.mu.Unlock()
 			select {
 			case <-ctx.Done():
-				return nil, nil, ctx.Err()
+				return openCodeConnection{}, nil, ctx.Err()
 			case <-h.done:
 			}
 			if h.wasRevoked {
-				return nil, nil, errors.New("OpenCode instance was revoked")
+				return openCodeConnection{}, nil, errors.New("OpenCode instance was revoked")
 			}
 			continue
 		}
@@ -275,40 +281,65 @@ func (s *ChatService) acquireOpenCodeWorktree(ctx context.Context, cfg c.Provide
 		default:
 			reportChatTurnStage(ctx, c.ChatTurnStageLaunching)
 		}
-		select {
-		case <-ctx.Done():
+		if err := h.waitReady(ctx); err != nil {
 			release()
-			return nil, nil, ctx.Err()
-		case <-h.ready:
+			return openCodeConnection{}, nil, err
 		}
 		reportChatTurnStage(ctx, "")
 		if h.err != nil {
 			release()
-			return nil, nil, h.err
+			return openCodeConnection{}, nil, h.err
 		}
 		if ctx.Err() != nil {
 			release()
-			return nil, nil, ctx.Err()
+			return openCodeConnection{}, nil, ctx.Err()
 		}
-		request := h.connect(cwd)
-		drop, err := pool.projectLease(ctx, key, h, cfg, cwd, env, request)
+		conn := h.connect(cwd)
+		drop, err := pool.projectLease(ctx, key, h, cfg, cwd, env, conn)
 		if err != nil {
 			release()
 			if errors.Is(err, errOpenCodeReload) {
 				continue
 			}
-			return nil, nil, err
+			return openCodeConnection{}, nil, err
 		}
 		if hostDone != nil {
 			*hostDone = h.done
 		}
-		return request, sync.OnceFunc(func() { drop(); release() }), nil
+		return conn, sync.OnceFunc(func() { drop(); release() }), nil
+	}
+}
+
+// openCodeBinaryStamp changes when another version is installed.
+func openCodeBinaryStamp(binary, cwd string, env map[string]string) string {
+	found, err := providers.ResolveExecutable(binary, cwd, probeEnvironmentEntries(env))
+	if err != nil {
+		return ""
+	}
+	return found.RealPath + ":" + fileStamp(found.RealPath)
+}
+
+// waitReady waits for the server to take requests and shows what it is at.
+func (h *openCodeHost) waitReady(ctx context.Context) error {
+	tick := time.NewTicker(500 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		if stage := h.stage.Load(); stage != nil {
+			reportChatTurnStage(ctx, *stage)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-h.ready:
+			return nil
+		case <-tick.C:
+		}
 	}
 }
 
 var errOpenCodeReload = errors.New("OpenCode project requires a new server")
 
-func (pool *openCodeHosts) projectLease(ctx context.Context, hostKey openCodeHostKey, h *openCodeHost, cfg c.ProviderInstanceConfig, cwd string, env map[string]string, request openCodeRequest) (func(), error) {
+func (pool *openCodeHosts) projectLease(ctx context.Context, hostKey openCodeHostKey, h *openCodeHost, cfg c.ProviderInstanceConfig, cwd string, env map[string]string, conn openCodeConnection) (func(), error) {
 	key := canonicalProjectPath(cwd)
 	for {
 		stamp := openCodeProjectStamp(cwd)
@@ -343,7 +374,7 @@ func (pool *openCodeHosts) projectLease(ctx context.Context, hostKey openCodeHos
 		if refresh || !project.verified {
 			// OpenCode may cache two spellings of one directory separately.
 			// A host restart invalidates both without changing the caller's directory.
-			if refresh && project.aliases {
+			if refresh && project.aliases && !conn.v2 {
 				h.retiring = true
 				pool.mu.Unlock()
 				return nil, errOpenCodeReload
@@ -351,16 +382,18 @@ func (pool *openCodeHosts) projectLease(ctx context.Context, hostKey openCodeHos
 			project.refreshing = make(chan struct{})
 			pool.mu.Unlock()
 			var err error
-			if refresh {
+			// 2.x follows its configuration files by itself.
+			if refresh && !conn.v2 {
 				var disposed bool
-				_, err = request(ctx, "POST", "/instance/dispose", nil, &disposed)
+				_, err = conn.request(ctx, "POST", "/instance/dispose", nil, &disposed)
 				if err != nil || !disposed {
 					err = errOpenCodeReload
 				}
 			}
 			var names map[string]bool
 			if err == nil {
-				names, err = h.verifyProject(ctx, cfg, cwd, env, request)
+				conn.waitLoaded(ctx)
+				names, err = h.verifyProject(ctx, cfg, cwd, env, conn)
 			}
 			pool.mu.Lock()
 			if len(names) > 0 && !h.wasRevoked {
@@ -404,12 +437,22 @@ func (pool *openCodeHosts) projectLease(ctx context.Context, hostKey openCodeHos
 	}
 }
 
-func (h *openCodeHost) verifyProject(ctx context.Context, cfg c.ProviderInstanceConfig, cwd string, env map[string]string, request openCodeRequest) (map[string]bool, error) {
+func (h *openCodeHost) verifyProject(ctx context.Context, cfg c.ProviderInstanceConfig, cwd string, env map[string]string, conn openCodeConnection) (map[string]bool, error) {
 	if len(h.launch.expected) == 0 {
 		return nil, nil
 	}
-	names, err := mcpLaunchNames(ctx, cfg, cwd, env, cfg.LaunchArgs)
-	if err != nil {
+	var names map[string]bool
+	var err error
+	if conn.v2 {
+		names = openCode2ServerNames(mcpFirst(env["HOME"], cwd), cwd, env)
+		// A server the launch did not know is still on. Only a new launch can
+		// replace it with the managed one.
+		for _, name := range h.launch.managed {
+			if _, known := h.launch.expected[name]; names[name] && !known {
+				return names, errOpenCodeReload
+			}
+		}
+	} else if names, err = mcpLaunchNames(ctx, cfg, cwd, env, cfg.LaunchArgs); err != nil {
 		return nil, err
 	}
 	for alias, endpoint := range h.launch.expected {
@@ -417,8 +460,15 @@ func (h *openCodeHost) verifyProject(ctx context.Context, cfg c.ProviderInstance
 			return names, errOpenCodeReload
 		}
 	}
+	if conn.v2 {
+		servers, err := conn.configuredServers(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return names, h.launch.verifyEndpoints(servers)
+	}
 	var effective struct{ MCP mcpEntries }
-	if _, err = request(ctx, "GET", "/config", nil, &effective); err != nil {
+	if _, err = conn.request(ctx, "GET", "/config", nil, &effective); err != nil {
 		return nil, err
 	}
 	return names, h.launch.verifyEndpoints(effective.MCP)
@@ -491,7 +541,7 @@ func (s *ChatService) runOpenCodeHost(ctx context.Context, key openCodeHostKey, 
 	var exited <-chan struct{}
 	if h.err == nil {
 		defer h.launch.cleanup()
-		h.err = denyOpenCodeSkills(denied, env)
+		h.err = denyOpenCodeSkills(denied, env, h.launch.openCode2)
 	}
 	if h.err == nil {
 		cfg.LaunchArgs = h.launch.arguments
@@ -505,7 +555,7 @@ func (s *ChatService) runOpenCodeHost(ctx context.Context, key openCodeHostKey, 
 				ownProviderPIDs.Delete(pid)
 				forgetKeptServer(pid)
 			}
-		})
+		}, func(stage string) { h.stage.Store(&stage) })
 	}
 	close(h.ready)
 	if h.err != nil {

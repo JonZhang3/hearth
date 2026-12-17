@@ -72,28 +72,50 @@ func ResolveProviderUpdateCommand(config c.ProviderInstanceConfig, latestPackage
 	ownership := maintenanceHomebrewPath.FindStringSubmatch(strings.ReplaceAll(executable.RealPath, `\`, "/"))
 	if config.Kind == "opencode" {
 		if ownership != nil && strings.EqualFold(ownership[2], "Cellar") && strings.EqualFold(ownership[3], "opencode") {
-			return brew(ownership, []string{"upgrade", ownership[3]})
+			// Homebrew's only formula moved to 2.x, which converts the history.
+			// Do not take a 1.x installation there under the name of an update.
+			if !strings.Contains(normalized, "/cellar/opencode/1.") {
+				return brew(ownership, []string{"upgrade", ownership[3]})
+			}
+			command := updateSourceCommand("Homebrew", "homebrew", "brew", []string{}, "manual:homebrew")
+			preview := "brew upgrade " + ownership[3]
+			command.ID, command.Direct, command.CommandPreview = "update-manual", false, &preview
+			return command, nil
 		}
-		if manager := maintenanceNodeManager(normalized, "opencode-ai"); manager != "" {
-			return packageUpdateSource(config.Kind, manager, "opencode-ai", ""), nil
+		// Each package stays with its own major version.
+		for _, name := range []string{openCode2Package, "opencode-ai"} {
+			if manager := maintenanceNodeManager(normalized, name); manager != "" {
+				command := packageUpdateSource(config.Kind, manager, name, "")
+				command.Package = name
+				return command, nil
+			}
+		}
+		installed, err := probe(executable.Path, []string{"--version"})
+		if err != nil {
+			return nil, err
+		}
+		name, url := "opencode-ai", "https://opencode.ai/install"
+		if openCodeVersion2(&installed) {
+			name, url = openCode2Package, "https://opencode.ai/v2/install"
 		}
 		if strings.Contains(normalized, "/.opencode/bin/opencode") {
 			if latestPackageVersion == nil {
 				return nil, fmt.Errorf("OpenCode installer discovery requires a package version reader")
 			}
-			version, err := latestPackageVersion("opencode-ai")
+			version, err := latestPackageVersion(name)
 			if err != nil {
 				return nil, err
 			}
 			command := updateSourceCommand("OpenCode installer", "standalone", "bash", []string{"-s", "--", "--version", version, "--no-modify-path"}, "standalone:opencode:"+executable.RealPath)
-			url := "https://opencode.ai/install"
 			preview := "curl -fsSL " + url + " | bash -s -- --version " + version + " --no-modify-path"
 			command.ScriptURL = &url
 			command.CommandPreview = &preview
 			command.TargetVersion = &version
 			return command, nil
 		}
-		return native("upgrade"), nil
+		command := native("upgrade")
+		command.Package = name
+		return command, nil
 	}
 	if config.Kind == "codex" {
 		paths := []string{normalizeMaintenanceCommandPath(executable.Path), normalized}

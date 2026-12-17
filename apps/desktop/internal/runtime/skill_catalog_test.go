@@ -1,7 +1,9 @@
 package runtime
 
 import (
+	"cmp"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"io"
 	"maps"
@@ -866,6 +868,29 @@ func TestSkillUsageSurvivesAppendedAndDeletedSessions(t *testing.T) {
 	if used = restart(); used("kept-skill") != "2026-01-05T00:00:00Z" || used("off-skill") != "2026-01-07T00:00:00Z" {
 		t.Fatalf("appended uses: kept %q, off %q", used("kept-skill"), used("off-skill"))
 	}
+	// OpenCode 2 records the folder, whatever name the Skill gives itself.
+	named := filepath.Join(home, ".agents", "skills", "pdf-tools", "SKILL.md")
+	database := filepath.Join(home, ".local", "share", "opencode", "opencode.db")
+	for _, path := range []string{named, database} {
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(named, []byte("---\nname: pdf\n---\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = db.Exec(`CREATE TABLE session_part(type TEXT, data TEXT, time_created INTEGER, time_updated INTEGER);
+		INSERT INTO session_part VALUES('tool','{"name":"skill","state":{"input":{"id":"pdf-tools"}}}',1767744000000,1767744000000)`)
+	if err = cmp.Or(err, db.Close()); err != nil {
+		t.Fatal(err)
+	}
+	if used = restart(); used("pdf") != "2026-01-07T00:00:00Z" {
+		t.Fatalf("use by its folder's name: %q", used("pdf"))
+	}
 	// Claude records the name of the link a Skill is installed under.
 	appendLine(session, claude("08", "off-skill-link")+"\n")
 	// Codex compresses old sessions. Paths can be quoted or escaped for spaces.
@@ -1157,6 +1182,47 @@ func TestEarlierDisabledSkillsApplyToProviderLaunch(t *testing.T) {
 	}
 }
 
+// OpenCode 2 names a Skill after its folder and lists disabled ones too. One
+// whose own name differs must not come back, nor be offered twice.
+func TestOpenCode2ComposerMatchesSkillsByFolder(t *testing.T) {
+	t.Parallel()
+	if os.Getenv("HEARTH_RUN_NATIVE_RUNTIME_TESTS") != "1" {
+		t.Skip("opt-in loopback Provider protocol check")
+	}
+	service, storage, _, env := disabledSkillFixture(t)
+	service.skills.chats, service.resources = service, NewWorktreeResources()
+	t.Cleanup(func() { service.openCodeHosts.stop("") })
+	for folder, name := range map[string]string{"pdf-tools": "pdf", "secret-tools": "secret"} {
+		path := filepath.Join(env["HOME"], ".agents", "skills", folder, "SKILL.md")
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("---\nname: "+name+"\ndescription: d\n---\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if name == "secret" {
+			if err := storage.providers.SetSkillsDisabled(map[string]string{skillID("path\x00" + path): path}, true); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	f := newOpenCode2Fixture(t)
+	f.set("/api/skill", `[{"id":"pdf-tools","name":"pdf"},{"id":"secret-tools","name":"secret"}]`)
+	listed, err := service.skills.composerResourcesFor(t.Context(), c.ProviderInstanceConfig{Kind: "opencode", InstanceID: "opencode", ServerURL: &f.url}, t.TempDir(), env, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, item := range listed {
+		if strings.HasPrefix(item.Name, "pdf") || strings.HasPrefix(item.Name, "secret") {
+			names = append(names, item.Name)
+		}
+	}
+	if !slices.Equal(names, []string{"pdf-tools"}) {
+		t.Fatalf("offered %v", names)
+	}
+}
+
 // The installed CLIs must leave a disabled Skill out of the request they send.
 func TestInstalledProvidersHideDisabledSkills(t *testing.T) {
 	t.Parallel()
@@ -1185,6 +1251,7 @@ func TestInstalledProvidersHideDisabledSkills(t *testing.T) {
 			}))
 			defer model.Close()
 			var args []string
+			openCode2 := false
 			switch kind {
 			case "claude":
 				args = []string{"--print", "--model", "sonnet", "hi"}
@@ -1200,6 +1267,12 @@ func TestInstalledProvidersHideDisabledSkills(t *testing.T) {
 				}
 			case "opencode":
 				args = []string{"run", "--model", "fixture/m", "hi"}
+				if openCode2, err = openCodeBinaryVersion2(t.Context(), c.ProviderInstanceConfig{Kind: kind, BinaryPath: binary}, cwd, env); err != nil {
+					t.Fatal(err)
+				}
+				if openCode2 {
+					args = []string{"run", "--standalone", "--model", "fixture/m", "hi"}
+				}
 				env["OPENCODE_DISABLE_AUTOUPDATE"], env["OPENCODE_PERMISSION"] = "1", `{"*":"allow"}`
 				if err := os.WriteFile(filepath.Join(cwd, "opencode.json"), []byte(`{"agent":{"build":{"permission":{"skill":"allow"}}}}`), 0600); err != nil {
 					t.Fatal(err)
@@ -1240,7 +1313,7 @@ func TestInstalledProvidersHideDisabledSkills(t *testing.T) {
 			if !strings.Contains(run(env), "off-skill") {
 				t.Fatal("the fixture Skill is not loaded by default")
 			}
-			launch := mcpLaunch{cleanup: func() {}}
+			launch := mcpLaunch{cleanup: func() {}, openCode2: openCode2}
 			if kind == "claude" {
 				launch.arguments = []string{"--settings=~/mine.json"}
 			}
@@ -1257,7 +1330,7 @@ func TestInstalledProvidersHideDisabledSkills(t *testing.T) {
 			}
 			if kind == "claude" {
 				// The Composer must not suggest what the Chat would refuse.
-				listed, err := service.skills.nativeComposerResources(t.Context(), c.ProviderInstanceConfig{Kind: kind, InstanceID: kind, BinaryPath: binary}, cwd, env, nil)
+				listed, _, err := service.skills.nativeComposerResources(t.Context(), c.ProviderInstanceConfig{Kind: kind, InstanceID: kind, BinaryPath: binary}, cwd, env, nil)
 				has := func(name string) bool {
 					return slices.ContainsFunc(listed, func(item c.ChatResource) bool { return item.Name == name })
 				}
@@ -1291,20 +1364,28 @@ func TestDisabledSkillChangeKeepsRunningOpenCode(t *testing.T) {
 	cwd := t.TempDir()
 	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 	defer cancel()
-	acquire := func() (openCodeRequest, func(), <-chan struct{}) {
+	acquire := func() (openCodeConnection, func(), <-chan struct{}) {
 		t.Helper()
 		var done <-chan struct{}
-		request, release, err := service.acquireOpenCodeWorktree(ctx, cfg, cwd, env, &done)
+		conn, release, err := service.acquireOpenCodeWorktree(ctx, cfg, cwd, env, &done)
 		if err != nil {
 			t.Fatal(err)
 		}
-		return request, release, done
+		return conn, release, done
 	}
 	running, releaseRunning, runningDone := acquire()
-	var session struct{ ID string }
-	if _, err := running(ctx, "POST", "/session", map[string]string{}, &session); err != nil {
+	path := "/session"
+	if running.v2 {
+		path = "/api/session"
+	}
+	var session struct {
+		ID   string
+		Data struct{ ID string }
+	}
+	if _, err := running.request(ctx, "POST", path, map[string]any{}, &session); err != nil {
 		t.Fatal(err)
 	}
+	session.ID = mcpFirst(session.ID, session.Data.ID)
 	if err := storage.providers.SetSkillsDisabled(map[string]string{skillID("path\x00" + off): off}, false); err != nil {
 		t.Fatal(err)
 	}
@@ -1312,11 +1393,11 @@ func TestDisabledSkillChangeKeepsRunningOpenCode(t *testing.T) {
 	if nextDone == runningDone {
 		t.Fatal("the change did not reach the next turn")
 	}
-	var same struct{ ID string }
-	if _, err := next(ctx, "GET", "/session/"+session.ID, nil, &same); err != nil || same.ID != session.ID {
+	same, err := next.session(ctx, session.ID)
+	if err != nil || same.ID != session.ID {
 		t.Fatalf("the next turn lost the conversation: %v", err)
 	}
-	if _, err := running(ctx, "GET", "/session/"+session.ID, nil, &same); err != nil {
+	if _, err := running.session(ctx, session.ID); err != nil {
 		t.Fatalf("the change disturbed a running turn: %v", err)
 	}
 	releaseRunning()

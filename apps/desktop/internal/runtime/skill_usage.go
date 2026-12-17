@@ -448,8 +448,24 @@ func readOpenCodeSkillUses(ctx context.Context, path string, since int64, use fu
 		return since, err
 	}
 	defer func() { _ = db.Close() }()
+	last := since
+	// 2.x keeps its replies in a table of its own, next to the one of 1.x.
+	for _, table := range []struct{ name, skill string }{
+		{"part", `data LIKE '%"tool":"skill"%'`},
+		{"session_part", `type = 'tool' AND data LIKE '%"name":"skill"%'`},
+	} {
+		latest, err := readOpenCodeSkillParts(ctx, db, table.name, table.skill, since, use)
+		if err != nil {
+			return since, err
+		}
+		last = max(last, latest)
+	}
+	return last, nil
+}
+
+func readOpenCodeSkillParts(ctx context.Context, db *sql.DB, table, skill string, since int64, use func(string, int64)) (int64, error) {
 	var latest sql.NullInt64
-	if err = db.QueryRowContext(ctx, `SELECT max(time_updated) FROM part`).Scan(&latest); err != nil {
+	if err := db.QueryRowContext(ctx, `SELECT max(time_updated) FROM `+table).Scan(&latest); err != nil {
 		for _, other := range []string{"no such table", "no such column", "file is not a database"} {
 			if strings.Contains(err.Error(), other) {
 				return since, nil // Not a session database this version can have written.
@@ -457,7 +473,7 @@ func readOpenCodeSkillUses(ctx context.Context, path string, since int64, use fu
 		}
 		return since, err
 	}
-	rows, err := db.QueryContext(ctx, `SELECT time_created, data FROM part WHERE time_updated >= ? AND data LIKE '%"tool":"skill"%'`, since)
+	rows, err := db.QueryContext(ctx, `SELECT time_created, data FROM `+table+` WHERE time_updated >= ? AND `+skill, since)
 	if err != nil {
 		return since, err
 	}
@@ -469,18 +485,23 @@ func readOpenCodeSkillUses(ctx context.Context, path string, since int64, use fu
 			return since, err
 		}
 		var part struct {
-			Type, Tool string
-			State      struct{ Input struct{ Name string } }
+			Tool, Name string
+			State      struct{ Input struct{ Name, ID string } }
 		}
-		if json.Unmarshal(raw, &part) == nil && part.Type == "tool" && part.Tool == "skill" && part.State.Input.Name != "" {
-			use("opencode:"+part.State.Input.Name, at/1000)
+		// Arguments still arriving are text, which does not parse here.
+		if json.Unmarshal(raw, &part) != nil || mcpFirst(part.Tool, part.Name) != "skill" {
+			continue
+		}
+		if name := mcpFirst(part.State.Input.Name, part.State.Input.ID); name != "" {
+			use("opencode:"+name, at/1000)
 		}
 	}
 	return max(since, latest.Int64), rows.Err()
 }
 
 // skillLastUsed is when any Agent last used the Skill. names are those of the
-// directories and links it is installed under, by which Claude knows it.
+// directories and links it is installed under, by which Claude and OpenCode 2
+// know it.
 func skillLastUsed(uses map[string]int64, item skillRecord, names []string) string {
 	if item.path == "" || len(uses) == 0 {
 		return ""
@@ -492,9 +513,9 @@ func skillLastUsed(uses map[string]int64, item skillRecord, names []string) stri
 	} else if item.Scope == "plugin" {
 		claude = claudePluginSkill(item.path)
 	}
-	last := max(uses["path:"+item.path], uses["claude:"+claude], uses["opencode:"+item.Name])
+	last := max(uses["path:"+item.path], uses["claude:"+claude], uses["opencode:"+item.Name], uses["opencode:"+directory])
 	for _, name := range names {
-		last = max(last, uses["claude:"+name])
+		last = max(last, uses["claude:"+name], uses["opencode:"+name])
 	}
 	if last == 0 {
 		return ""

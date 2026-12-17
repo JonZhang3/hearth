@@ -76,9 +76,6 @@ type customProvidersBackend struct {
 	// pairedLimits requires a model's context window and max tokens together,
 	// as OpenCode does.
 	pairedLimits bool
-	// unsupported, when set, says why the app cannot edit this Agent's
-	// Providers, as for an OpenCode version with another format.
-	unsupported string
 }
 
 // customProvidersEditor edits one Provider. It finds that Provider by editID and
@@ -165,12 +162,6 @@ func (d *desktop) settingsCustomProviders(ctx *n.Context, entry c.ProviderSettin
 	instance := entry.Config.InstanceID
 	s := &card.customProviders
 	s.instance, s.backend = instance, d.customProvidersBackend(entry)
-	if s.backend.unsupported != "" {
-		d.providerSettingsSection(ctx, tr.SettingsProvidersCustomProvidersTitle(), func() {
-			n.Text(ctx, s.backend.unsupported).Padding(14, 16).Wrap().TextColor(t.Tokens.Color("muted-foreground")).Role(n.RoleStatus)
-		})
-		return
-	}
 	if (s.document == nil && s.err == "" || s.stale) && !s.loading {
 		d.loadCustomProviders(card)
 	}

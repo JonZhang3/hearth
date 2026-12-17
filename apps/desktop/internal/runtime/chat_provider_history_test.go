@@ -2026,7 +2026,7 @@ func TestOpenCodeComposerCompactionRequiresOwnedCompletion(t *testing.T) {
 	}
 	for _, confirmed := range []bool{false, true} {
 		sent := make(chan struct{})
-		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		server := httptest.NewServer(openCode1Fixture(func(w http.ResponseWriter, r *http.Request) {
 			switch r.URL.Path {
 			case "/session/status":
 				_, _ = fmt.Fprint(w, "{}")

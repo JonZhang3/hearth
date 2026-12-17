@@ -15,6 +15,7 @@ import (
 	"github.com/JonZhang3/hearth/apps/desktop/internal/runtime/providers"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/runtime/providers/codex"
 	c "github.com/JonZhang3/hearth/internal/contracts"
+	"github.com/JonZhang3/hearth/internal/core"
 	"github.com/google/uuid"
 )
 
@@ -115,21 +116,20 @@ func (service *ChatService) composerProviderMCPStatus(ctx context.Context, cfg c
 	var rows []server
 	switch cfg.Kind {
 	case "opencode":
-		call, closeClient, err := service.openCodeWorktree(ctx, cfg, cwd, env)
+		conn, closeClient, err := service.openCodeWorktree(ctx, cfg, cwd, env)
 		if err != nil {
 			return nil, err
 		}
 		defer closeClient()
-		var status map[string]server
-		if _, err = call(ctx, "GET", "/mcp", nil, &status); err != nil {
+		status, err := conn.mcpStatus(ctx)
+		if err != nil {
 			return nil, err
 		}
 		for name, row := range status {
 			if isOpenCodeAgentEndpoint(name) {
 				continue
 			}
-			row.Name = name
-			rows = append(rows, row)
+			rows = append(rows, server{name, row.Status, row.Error})
 		}
 	case "claude":
 		var status struct{ MCPServers []server }
@@ -496,18 +496,22 @@ func (service *ChatService) compactProviderSession(ctx context.Context, cfg c.Pr
 		if !ok {
 			return errors.New("Invalid OpenCode model")
 		}
-		call, closeClient, err := service.openCodeWorktree(ctx, cfg, session.CWD, env)
+		conn, closeClient, err := service.openCodeWorktree(ctx, cfg, session.CWD, env)
 		if err != nil {
 			return err
 		}
 		defer closeClient()
-		var statuses map[string]struct{ Type string }
-		if _, err := call(ctx, "GET", "/session/status", nil, &statuses); err != nil {
+		statuses, err := conn.statuses(ctx)
+		if err != nil {
 			return err
 		}
-		if statuses == nil || statuses[cursor].Type != "" && statuses[cursor].Type != "idle" {
+		if statuses[cursor] != "" {
 			return errors.New("OpenCode session is busy")
 		}
+		if conn.v2 {
+			return conn.compact(ctx, cursor, openCodeModelRef{ProviderID: owner, ID: model, Variant: core.GetModelVariant(session.ModelSelection)})
+		}
+		call := conn.request
 		stream, err := call(ctx, "GET", "/event", nil, nil)
 		if err != nil {
 			return err
@@ -519,7 +523,7 @@ func (service *ChatService) compactProviderSession(ctx context.Context, cfg c.Pr
 			defer close(aborted)
 			c, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 			defer cancel()
-			_, _ = call(c, "POST", "/session/"+cursor+"/abort", nil, nil)
+			_ = conn.abort(c, cursor)
 		})
 		defer func() {
 			if !stop() {

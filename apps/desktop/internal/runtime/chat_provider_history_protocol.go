@@ -361,15 +361,16 @@ func readCodexHistoryTurns(ctx context.Context, client *codex.Client, id string)
 }
 
 func (service *ChatService) openOpenCodeHistory(ctx context.Context, config c.ProviderInstanceConfig, env map[string]string, cwd string) (historyAdapter, error) {
-	request, closeClient, err := service.openCodeWorktree(ctx, config, cwd, env)
+	conn, closeClient, err := service.openCodeWorktree(ctx, config, cwd, env)
 	if err != nil {
 		return historyAdapter{}, err
 	}
+	request := conn.request
 	return historyAdapter{
 		close: closeClient,
 		list: func(ctx context.Context) ([]historySession, error) {
-			var reply []map[string]any
-			if _, err := request(ctx, http.MethodGet, "/session", nil, &reply); err != nil {
+			reply, err := conn.sessions(ctx, cwd)
+			if err != nil {
 				return nil, err
 			}
 			result := []historySession{}
@@ -382,12 +383,12 @@ func (service *ChatService) openOpenCodeHistory(ctx context.Context, config c.Pr
 		},
 		read: func(ctx context.Context, session historySession) (historyTranscript, error) {
 			result := historyTranscript{session: session}
-			if strings.ContainsAny(session.id, "/\\?#%") {
+			if !validOpenCodeID(session.id) {
 				return result, errors.New("Invalid OpenCode session identity.")
 			}
 			path := "/session/" + session.id
-			var metadata map[string]any
-			if _, err := request(ctx, http.MethodGet, path, nil, &metadata); err != nil {
+			metadata, err := conn.sessionRow(ctx, session.id)
+			if err != nil {
 				return result, err
 			}
 			owned, ok := openCodeHistorySession(metadata, cwd, config.DisplayName)
@@ -397,9 +398,16 @@ func (service *ChatService) openOpenCodeHistory(ctx context.Context, config c.Pr
 			result.session = owned
 			result.session.ProviderKind = "opencode"
 			var rows []openCodeMessage
+			if conn.v2 {
+				messages, _, err := openCode2Messages(ctx, request, session.id, "")
+				if err != nil {
+					return result, err
+				}
+				rows = openCode2History(session.id, messages)
+			}
 			before := ""
 			seen := map[string]bool{}
-			for {
+			for !conn.v2 {
 				var page []openCodeMessage
 				query := url.Values{"limit": {"1000"}}
 				if before != "" {
@@ -493,7 +501,7 @@ func (t *historyTranscript) appendBlock(role string, part map[string]any, item, 
 var providerToolActions = map[string]map[string]string{
 	"claude":   {"Read": "read", "LS": "listFiles", "Grep": "search", "Glob": "find", "Bash": "run", "PowerShell": "run", "WebFetch": "web-search", "Edit": "edit", "Write": "edit", "MultiEdit": "edit", "NotebookEdit": "edit", "WebSearch": "web-search"},
 	"pi":       {"read": "read", "ls": "listFiles", "grep": "search", "find": "find", "bash": "run", "edit": "edit", "write": "edit"},
-	"opencode": {"read": "read", "list": "listFiles", "grep": "search", "glob": "find", "bash": "run", "edit": "edit", "write": "edit", "apply_patch": "edit", "websearch": "web-search"},
+	"opencode": {"read": "read", "list": "listFiles", "grep": "search", "glob": "find", "bash": "run", "shell": "run", "edit": "edit", "write": "edit", "apply_patch": "edit", "patch": "edit", "websearch": "web-search"},
 }
 
 func setProviderToolAction(payload map[string]any, provider, name string, input any) *c.ChatToolPresentation {

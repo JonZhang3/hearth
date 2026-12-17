@@ -2,23 +2,21 @@
 // Forward only the events the Runtime turns into activity or titles. OpenCode
 // publishes every bus event here, including streaming parts and file changes.
 const forwarded = new Set(["session.created", "session.deleted", "session.status", "session.idle", "session.error", "permission.asked", "permission.updated", "permission.replied", "question.asked", "question.replied", "question.rejected", "tui.session.select"]);
-const messageRoles = new Map();
-const childSessions = new Map();
-const titles = new Map();
-const prompts = new Map();
-const answering = new Map();
+// OpenCode 2 loads this file once for each directory, and every copy gets the
+// events of all of them. Share what they know, so that each event counts once
+// and reports leave in one order.
+const shared = (globalThis[Symbol.for("hearth.agent-session")] ??= { messageRoles: new Map(), childSessions: new Map(), titles: new Map(), prompts: new Map(), answering: new Map(), reported: new Map(), refused: new Map(), queue: Promise.resolve(), queued: 0 });
+const { messageRoles, childSessions, titles, prompts, answering, reported, refused } = shared;
 const remember = (map, key, value, limit = 256) => { if (!key) return; map.delete(key); map.set(key, value); if (map.size > limit) map.delete(map.keys().next().value); };
 const rootSession = (id) => { const seen = new Set(); while (childSessions.has(id) && !seen.has(id)) { seen.add(id); id = childSessions.get(id); } return id; };
 const statusOf = (properties) => typeof properties.status === "string" ? properties.status : properties.status?.type;
 // Deliver in publication order: a late update must not overtake the idle event.
 // A full queue sheds progress reports but never the event that settles a turn.
 const settles = new Set(["session.idle", "session.error", "session.deleted", "SubagentStop"]);
-let queue = Promise.resolve();
-let queued = 0;
 const deliver = (payload) => {
-  if (queued >= 256 && !settles.has(payload.type) && !(payload.type === "session.status" && statusOf(payload.properties) === "idle")) return;
-  queued++;
-  queue = queue.then(() => deliverNativeHook("opencode", payload)).catch(() => {}).finally(() => { queued--; });
+  if (shared.queued >= 256 && !settles.has(payload.type) && !(payload.type === "session.status" && statusOf(payload.properties) === "idle")) return;
+  shared.queued++;
+  shared.queue = shared.queue.then(() => deliverNativeHook("opencode", payload)).catch(() => {}).finally(() => { shared.queued--; });
 };
 const post = (event) => {
   if (!process.env.HEARTH_AGENT_SESSION_TOKEN) return;
@@ -63,5 +61,74 @@ const post = (event) => {
   if (forwarded.has(type)) deliver({ type, properties: { ...properties, ...(sessionID ? { sessionID } : {}) } });
 };
 // Return the queue so a host that awaits its plugins flushes before exiting.
-export const HearthAgentSession = async () => ({ event: async ({ event }) => { post(event); return queue; } });
-export default HearthAgentSession;
+const server = async () => ({ event: async ({ event }) => { post(event); return shared.queue; } });
+// The events of OpenCode 2 say the same things under other names.
+const translate = (event) => {
+  const data = event?.data || {};
+  const sessionID = data.sessionID;
+  switch (event?.type) {
+    case "session.created":
+      return { type: "session.created", properties: { sessionID, info: { id: sessionID, parentID: data.parentID, title: data.title } } };
+    case "session.renamed":
+      return { type: "session.updated", properties: { sessionID, info: { id: sessionID, title: data.title } } };
+    case "session.deleted":
+      return { type: "session.deleted", properties: { sessionID } };
+    case "session.execution.started":
+      return { type: "session.status", properties: { sessionID, status: { type: "busy" } } };
+    case "session.execution.succeeded":
+      return { type: "session.idle", properties: { sessionID } };
+    case "session.execution.interrupted":
+      // A server that shuts down goes on with the work when it is back. Before
+      // 2.4.5 a run that the user's refusal ended gave the same reason.
+      return data.reason === "shutdown" && !refused.has(sessionID) ? undefined : { type: "session.idle", properties: { sessionID } };
+    case "session.execution.failed":
+      return { type: "session.error", properties: { sessionID } };
+    case "permission.asked":
+    case "permission.replied":
+      return { type: event.type, properties: { sessionID } };
+    case "form.created":
+      return { type: "question.asked", properties: { sessionID: data.form?.sessionID } };
+    case "form.replied":
+      return { type: "question.replied", properties: { sessionID } };
+    case "form.cancelled":
+      return { type: "question.rejected", properties: { sessionID } };
+  }
+};
+const post2 = (event) => {
+  if (!event?.id || reported.has(event.id)) return;
+  const { type, data = {} } = event;
+  const child = childSessions.has(data.sessionID);
+  if (type === "session.inbox.enqueued") {
+    const text = data.item?.payload?.text;
+    if (data.item?.type !== "user" || child || typeof text !== "string") return;
+    remember(reported, event.id, true, 1024);
+    answering.delete(data.sessionID);
+    deliver({ type: "UserPromptSubmit", properties: { sessionID: data.sessionID }, prompt: text.slice(0, 4096) });
+    return;
+  }
+  if (type === "session.text.started") {
+    remember(reported, event.id, true, 1024);
+    if (child || answering.has(data.sessionID)) return;
+    remember(answering, data.sessionID, true);
+    deliver({ type: "AssistantMessage", properties: { sessionID: data.sessionID } });
+    return;
+  }
+  const known = translate(event);
+  // A form can belong to an MCP server instead of a session.
+  if (!known?.properties.sessionID || known.properties.sessionID === "global") return;
+  remember(reported, event.id, true, 1024);
+  if (type === "session.execution.started") refused.delete(data.sessionID);
+  if (type === "form.cancelled" || (type === "permission.replied" && data.reply === "reject")) remember(refused, data.sessionID, true);
+  post(known);
+};
+const setup = (context) => {
+  if (!process.env.HEARTH_AGENT_SESSION_TOKEN) return;
+  const events = context.event.subscribe()[Symbol.asyncIterator]();
+  void (async () => {
+    for (let next = await events.next(); !next.done; next = await events.next()) post2(next.value);
+  })().catch(() => {});
+  return async () => { await events.return?.(); await shared.queue; };
+};
+// Early versions of OpenCode 1 call the export itself, and OpenCode 2 takes only
+// an object. The 1.x program runs from its source tree, in its workers too.
+export default /[\\/]src[\\/].+\.[jt]s$/.test(globalThis.Bun?.main ?? "") ? server : { id: "hearth-agent-session", server, setup };

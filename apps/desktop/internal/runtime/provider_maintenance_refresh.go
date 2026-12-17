@@ -24,8 +24,10 @@ type ProviderMaintenanceCommand struct {
 	OwnershipKey              string
 	Environment               json.RawMessage
 	Homebrew                  *ProviderMaintenanceHomebrew
-	Direct                    bool
-	UnavailableReason         *string
+	// Package is the npm package whose releases this installation follows.
+	Package           string
+	Direct            bool
+	UnavailableReason *string
 }
 
 // ProviderMaintenanceHomebrew identifies the discovered Homebrew installation.

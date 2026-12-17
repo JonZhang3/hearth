@@ -708,7 +708,7 @@ func TestOpenCodeComposerPermissionOwnership(t *testing.T) {
 			submitted := make(chan struct{})
 			replies := make(chan string, 4)
 			failNext := tc.fail
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			server := httptest.NewServer(openCode1Fixture(func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
 				case "/command":
 					_, _ = fmt.Fprint(w, `[{"name":"init"},{"source":"skill","name":"review","template":"owned template"}]`)

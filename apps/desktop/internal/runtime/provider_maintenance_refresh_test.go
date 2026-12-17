@@ -508,6 +508,65 @@ func TestUpdateDiscoveryPreservesInstallationOwner(t *testing.T) {
 	}
 }
 
+// OpenCode 2 converts the conversations of 1.x, which a user must not get from
+// something called an update.
+func TestOpenCodeUpdateStaysWithItsMajorVersion(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX installation paths")
+	}
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(root, "bin")
+	t.Setenv("PATH", bin+":/usr/bin:/bin")
+	write := func(path, body string) string {
+		t.Helper()
+		path = filepath.Join(root, path)
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("#!/bin/sh\n"+body+"\n"), 0700); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	write("bin/brew", "printf '%s' '"+root+"/brew'")
+	latest := func(name string) (string, error) {
+		return map[string]string{"opencode-ai": "1.19.9", "@opencode/cli": "2.6.0"}[name], nil
+	}
+	for _, test := range []struct{ path, version, pkg, command string }{
+		{"node/lib/node_modules/opencode-ai/bin/opencode", "1.19.6", "opencode-ai", "opencode-ai@"},
+		{"node/lib/node_modules/@opencode/cli/bin/opencode.exe", "opencode v2.5.1", "@opencode/cli", "@opencode/cli@"},
+		{"one/.opencode/bin/opencode", "1.19.6", "", "https://opencode.ai/install | bash -s -- --version 1.19.9"},
+		{"two/.opencode/bin/opencode", "opencode v2.5.1", "", "https://opencode.ai/v2/install | bash -s -- --version 2.6.0"},
+		{"brew/Cellar/opencode/2.5.1/bin/opencode", "opencode v2.5.1", "", "brew upgrade opencode"},
+		{"brew/Cellar/opencode/1.19.6/bin/opencode", "1.19.6", "", ""},
+	} {
+		config, err := c.ParseProviderInstanceConfig([]byte(mcpJSON(map[string]any{"instanceId": "opencode", "kind": "opencode", "displayName": "OpenCode", "enabled": true, "binaryPath": write(test.path, "echo '"+test.version+"'")})))
+		if err != nil {
+			t.Fatal(err)
+		}
+		command, err := ResolveProviderUpdateCommand(*config, latest)
+		if err != nil || command == nil {
+			t.Fatalf("%s: %+v, %v", test.path, command, err)
+		}
+		if test.command == "" {
+			if command.Direct {
+				t.Fatalf("%s would be replaced by 2.x: %+v", test.path, command)
+			}
+			continue
+		}
+		shown := strings.Join(command.Args, " ")
+		if command.CommandPreview != nil {
+			shown = *command.CommandPreview
+		}
+		if !command.Direct || command.Package != test.pkg || !strings.Contains(shown+"@", test.command) {
+			t.Fatalf("%s updates with %q of %q", test.path, shown, command.Package)
+		}
+	}
+}
+
 type maintenanceTestTransport struct {
 	target *url.URL
 	base   http.RoundTripper

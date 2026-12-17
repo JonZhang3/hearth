@@ -43,8 +43,7 @@ func NewProviderMaintenanceOperations(getConfig func(string) (*c.ProviderInstanc
 }
 
 func providerInstallCommand(kind, methodID string) *ProviderMaintenanceCommand {
-	names := map[string]string{"codex": "@openai/codex", "claude": "@anthropic-ai/claude-code", "opencode": "opencode-ai", "pi": "@earendil-works/pi-coding-agent"}
-	name, ok := names[kind]
+	name, ok := maintenancePackageNames[kind]
 	if !ok {
 		return nil
 	}

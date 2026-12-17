@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"io"
 	"maps"
-	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -169,13 +168,12 @@ func (service *ChatService) providerTerminalTitleReader(config c.ProviderInstanc
 			if !openCodeTitleID.MatchString(id) {
 				return nativeAgentTitle{}
 			}
-			request, cleanup, err := service.openCodeWorktree(ctx, config, cwd, maps.Clone(env))
+			conn, cleanup, err := service.openCodeWorktree(ctx, config, cwd, maps.Clone(env))
 			if err != nil {
 				return nativeAgentTitle{}
 			}
 			defer cleanup()
-			var result struct{ ID, Title string }
-			_, err = request(ctx, http.MethodGet, "/session/"+id, nil, &result)
+			result, err := conn.session(ctx, id)
 			if err != nil || result.ID != id {
 				return nativeAgentTitle{}
 			}

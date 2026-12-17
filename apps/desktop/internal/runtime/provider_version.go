@@ -22,6 +22,9 @@ var providerVersions = map[string]struct{ minimum, full string }{
 // and so can a CLI built from source, which calls itself 0.0.0.
 func checkProviderVersion(snapshot *c.ProviderSnapshot) bool {
 	need := providerVersions[snapshot.Kind]
+	if snapshot.Kind == "opencode" && openCodeVersion2(snapshot.Version) {
+		need.minimum = openCode2Minimum
+	}
 	installed := NormalizeProviderMaintenanceVersion(snapshot.Version)
 	older := func(version string) bool {
 		return version != "" && installed != nil && *installed != "0.0.0" && compareMaintenanceVersions(*installed, version) < 0

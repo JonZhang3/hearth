@@ -155,6 +155,569 @@ func TestCodexSessionAccessReportsExternallyArchivedOrDeletedConversation(t *tes
 	}
 }
 
+// openCode1Fixture is a 1.x server: it tells its version where only 1.x does.
+func openCode1Fixture(handle http.HandlerFunc) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/global/health" {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"healthy":true,"version":"1.19.6"}`)
+			return
+		}
+		handle(w, r)
+	})
+}
+
+// openCode2Fixture is a 2.x server with one session, whose answers and events
+// each scenario sets.
+type openCode2Fixture struct {
+	url string
+	// prompted runs with the turn's message, before its request is answered.
+	// It returns false to lose the answer.
+	prompted func(id string) bool
+
+	mu      sync.Mutex
+	answers map[string]string // Bodies by path. Anything else is an empty list.
+	gone    bool              // The session was deleted.
+	sent    map[string]string // The last body each path got.
+	calls   []string
+	events  chan string // A frame, or "" to drop the stream.
+}
+
+func newOpenCode2Fixture(t *testing.T) *openCode2Fixture {
+	f := &openCode2Fixture{answers: map[string]string{"/api/session/active": `{}`, "/api/plugin": `[{"id":"fixture"}]`}, sent: map[string]string{}, events: make(chan string, 32)}
+	server := httptest.NewServer(f)
+	t.Cleanup(server.Close)
+	f.url = server.URL
+	return f
+}
+
+func (f *openCode2Fixture) set(path, data string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.answers[path] = data
+}
+
+func (f *openCode2Fixture) body(path string) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.sent[path]
+}
+
+func (f *openCode2Fixture) called(call string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Contains(f.calls, call)
+}
+
+func (f *openCode2Fixture) event(kind, data string) {
+	f.events <- fmt.Sprintf(`{"id":"evt_%s","type":%q,"data":%s}`, uuid.NewString(), kind, data)
+}
+
+func (f *openCode2Fixture) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	body, _ := io.ReadAll(r.Body)
+	f.mu.Lock()
+	f.calls = append(f.calls, r.Method+" "+r.URL.Path)
+	f.sent[r.URL.Path] = string(body)
+	if id, stops := strings.CutSuffix(strings.TrimPrefix(r.URL.Path, "/api/session/"), "/interrupt"); stops {
+		active := map[string]any{}
+		_ = json.Unmarshal([]byte(f.answers["/api/session/active"]), &active)
+		delete(active, id) // Only that session stops.
+		f.answers["/api/session/active"] = mcpJSON(active)
+	}
+	gone := f.gone && strings.HasPrefix(r.URL.Path, "/api/session/ses_fixture")
+	answer, ok := f.answers[r.URL.Path]
+	if children := f.answers["parentID="+r.URL.Query().Get("parentID")]; r.Method == http.MethodGet && r.URL.Path == "/api/session" && children != "" {
+		answer, ok = children, true
+	}
+	f.mu.Unlock()
+	w.Header().Set("Content-Type", "application/json")
+	switch call := r.Method + " " + r.URL.Path; {
+	case gone, r.URL.Path == "/api/experimental/migration/v1":
+		http.NotFound(w, r)
+	case r.URL.Path == "/global/health":
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = io.WriteString(w, "<!doctype html>")
+	case r.URL.Path == "/api/info":
+		_, _ = io.WriteString(w, `{"version":"2.5.1"}`)
+	case call == "POST /api/session", call == "GET /api/session/ses_fixture":
+		_, _ = io.WriteString(w, `{"data":{"id":"ses_fixture"}}`)
+	case r.URL.Path == "/api/event":
+		_, _ = io.WriteString(w, "data: {\"type\":\"server.connected\"}\n\n")
+		w.(http.Flusher).Flush()
+		for {
+			select {
+			case frame := <-f.events:
+				if frame == "" {
+					return
+				}
+				_, _ = fmt.Fprintf(w, "data: %s\n\n", frame)
+				w.(http.Flusher).Flush()
+			case <-r.Context().Done():
+				return
+			}
+		}
+	case call == "POST /api/session/ses_fixture/prompt":
+		var prompt struct{ ID string }
+		_ = json.Unmarshal(body, &prompt)
+		if !f.prompted(prompt.ID) {
+			conn, _, err := w.(http.Hijacker).Hijack()
+			if err == nil {
+				_ = conn.Close()
+			}
+			return
+		}
+		_, _ = io.WriteString(w, `{"data":{}}`)
+	case strings.HasPrefix(r.URL.Path, "/api/session/ses_lost"):
+		http.Error(w, "broken", http.StatusInternalServerError)
+	case ok:
+		_, _ = fmt.Fprintf(w, `{"data":%s}`, answer)
+	default:
+		_, _ = io.WriteString(w, `{"data":[]}`)
+	}
+}
+
+// openCode2TurnFixture is a Chat whose turn runs on the server.
+func openCode2TurnFixture(t *testing.T, f *openCode2Fixture) *chatProviderTurn {
+	t.Helper()
+	db, _ := sqliteFixture(t)
+	seedSQLiteWorktrees(t, db, "ws")
+	seedSQLiteThread(t, db, "ws", "chat", map[string]any{"status": "running", "latestTurn": map[string]any{"turnId": "turn", "state": "running", "requestedAt": chatNow()}})
+	bus, _ := NewRuntimeEventBus("turn")
+	service := &ChatService{storage: db, events: bus, resources: NewWorktreeResources()}
+	t.Cleanup(func() { service.openCodeHosts.stop("") })
+	home := t.TempDir()
+	return &chatProviderTurn{service: service, execution: &chatExecution{logicalTurn: "turn", input: c.ChatSendInput{ThreadID: "chat"}, started: make(chan struct{})}, thread: c.ChatThread{ID: "chat", WorktreeID: "ws"}, config: c.ProviderInstanceConfig{Kind: "opencode", InstanceID: "fixture", ServerURL: &f.url}, worktree: home, env: map[string]string{"HOME": home}, selection: &c.ModelSelection{Model: "local/mock"}, nativeID: "chat", replies: map[string]chatProviderReply{}, requestIDs: map[string]string{}}
+}
+
+func (p *chatProviderTurn) asks(id string) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.replies[p.requestIDs[id]] != nil
+}
+
+func waitUntil(t *testing.T, what string, ready func() bool) {
+	t.Helper()
+	for deadline := time.Now().Add(30 * time.Second); !ready(); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("waited in vain until %s", what)
+		}
+	}
+}
+
+// A 2.x server reports how a run ended, not which message it answered. The turn
+// must end with what became of its own message, whatever the stream missed.
+func TestOpenCode2TurnEndsWithItsOwnResult(t *testing.T) {
+	t.Parallel()
+	if os.Getenv("HEARTH_RUN_NATIVE_RUNTIME_TESTS") != "1" {
+		t.Skip("opt-in loopback Provider protocol check")
+	}
+	const session = `{"sessionID":"ses_fixture"}`
+	const failed = `{"sessionID":"ses_fixture","error":{"type":"unknown","message":"The agent is gone"}}`
+	delivered := func(f *openCode2Fixture, id string) {
+		f.event("session.inbox.delivered", fmt.Sprintf(`{"sessionID":"ses_fixture","inboxID":%q}`, id))
+	}
+	transcript := func(id, end string) string { // Newest first.
+		return fmt.Sprintf(`[%s{"id":%q,"type":"user"}]`, end, id)
+	}
+	run := func(t *testing.T, f *openCode2Fixture) (string, error) {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+		defer cancel()
+		p := openCode2TurnFixture(t, f)
+		err := p.runOpenCode(ctx)
+		if ctx.Err() != nil {
+			t.Fatal("the turn never ended")
+		}
+		thread, readErr := p.service.storage.ReadChatSnapshot("chat", 10, nil)
+		if readErr != nil {
+			t.Fatal(readErr)
+		}
+		return thread.Thread.LatestTurn.State, err
+	}
+
+	t.Run("failure before the model has it", func(t *testing.T) {
+		t.Parallel()
+		f := newOpenCode2Fixture(t)
+		var sent string
+		f.prompted = func(id string) bool {
+			sent = id
+			f.set("/api/session/ses_fixture/inbox", fmt.Sprintf(`[{"id":%q}]`, id))
+			f.event("session.execution.started", session)
+			f.event("session.execution.failed", failed)
+			return true
+		}
+		_, err := run(t, f)
+		if err == nil || !strings.Contains(err.Error(), "The agent is gone") {
+			t.Fatalf("ended with %v", err)
+		}
+		if !f.called("DELETE /api/session/ses_fixture/inbox/" + sent) {
+			t.Fatal("The message was left to start with the next one")
+		}
+	})
+	t.Run("failure of an earlier run", func(t *testing.T) {
+		t.Parallel()
+		f := newOpenCode2Fixture(t)
+		f.prompted = func(id string) bool {
+			f.set("/api/session/active", `{"ses_fixture":{"type":"running"}}`)
+			f.event("session.execution.failed", failed)
+			f.event("session.execution.started", session)
+			delivered(f, id)
+			f.event("session.execution.succeeded", session)
+			return true
+		}
+		if state, err := run(t, f); !errors.Is(err, errChatTurnComplete) || state != "done" {
+			t.Fatalf("ended %s with %v", state, err)
+		}
+	})
+	t.Run("server restart", func(t *testing.T) {
+		t.Parallel()
+		f := newOpenCode2Fixture(t)
+		f.prompted = func(id string) bool {
+			f.set("/api/session/ses_fixture/message", transcript(id, `{"id":"msg_end","type":"idle","outcome":"succeeded"},`))
+			delivered(f, id)
+			f.event("session.execution.interrupted", `{"sessionID":"ses_fixture","reason":"shutdown"}`)
+			f.events <- ""
+			return true
+		}
+		if state, err := run(t, f); !errors.Is(err, errChatTurnComplete) || state != "done" {
+			t.Fatalf("ended %s with %v", state, err)
+		}
+	})
+	t.Run("refusal before 2.4.5", func(t *testing.T) {
+		t.Parallel()
+		f := newOpenCode2Fixture(t)
+		var refused time.Time
+		f.prompted = func(id string) bool {
+			delivered(f, id)
+			f.event("permission.asked", `{"id":"per_a","sessionID":"ses_fixture","action":"shell","resources":["ls"]}`)
+			f.event("permission.replied", `{"sessionID":"ses_fixture","requestID":"per_a","reply":"reject"}`)
+			f.event("session.execution.interrupted", `{"sessionID":"ses_fixture","reason":"shutdown"}`)
+			refused = time.Now()
+			return true
+		}
+		if state, err := run(t, f); !errors.Is(err, errChatTurnComplete) || state != "done" || time.Since(refused) > 8*time.Second {
+			t.Fatalf("ended %s with %v after %v", state, err, time.Since(refused))
+		}
+	})
+	t.Run("suspended run that never resumes", func(t *testing.T) {
+		t.Parallel()
+		f := newOpenCode2Fixture(t)
+		f.prompted = func(id string) bool {
+			f.set("/api/session/ses_fixture/message", transcript(id, ""))
+			delivered(f, id)
+			f.event("session.execution.interrupted", `{"sessionID":"ses_fixture","reason":"shutdown"}`)
+			return true
+		}
+		if state, err := run(t, f); !errors.Is(err, errChatTurnComplete) || state != "interrupted" {
+			t.Fatalf("ended %s with %v", state, err)
+		}
+	})
+	t.Run("failure found after a lost answer", func(t *testing.T) {
+		t.Parallel()
+		f := newOpenCode2Fixture(t)
+		f.prompted = func(id string) bool {
+			f.set("/api/session/ses_fixture/message", transcript(id, `{"id":"msg_end","type":"idle","outcome":"failed","error":{"type":"unknown","message":"Out of credit"}},`))
+			return false
+		}
+		if _, err := run(t, f); err == nil || !strings.Contains(err.Error(), "Out of credit") {
+			t.Fatalf("ended with %v", err)
+		}
+	})
+	t.Run("message that never arrived", func(t *testing.T) {
+		t.Parallel()
+		f := newOpenCode2Fixture(t)
+		f.prompted = func(string) bool {
+			f.events <- "" // The server took the request and lost it as it restarted.
+			return true
+		}
+		if state, err := run(t, f); err == nil || errors.Is(err, errChatTurnComplete) {
+			t.Fatalf("ended %s with %v", state, err)
+		}
+	})
+	t.Run("failure in a session deleted since", func(t *testing.T) {
+		t.Parallel()
+		f := newOpenCode2Fixture(t)
+		f.prompted = func(string) bool {
+			f.event("session.execution.started", session)
+			f.event("session.execution.failed", failed)
+			f.mu.Lock()
+			f.gone = true
+			f.mu.Unlock()
+			return true
+		}
+		if _, err := run(t, f); err == nil || !strings.Contains(err.Error(), "The agent is gone") {
+			t.Fatalf("ended with %v", err)
+		}
+	})
+	t.Run("stopped elsewhere after a refusal it went on from", func(t *testing.T) {
+		t.Parallel()
+		f := newOpenCode2Fixture(t)
+		f.prompted = func(id string) bool {
+			delivered(f, id)
+			f.event("permission.asked", `{"id":"per_a","sessionID":"ses_fixture","action":"shell","resources":["ls"]}`)
+			f.event("permission.replied", `{"sessionID":"ses_fixture","requestID":"per_a","reply":"reject"}`)
+			f.event("session.step.started", `{"sessionID":"ses_fixture","assistantMessageID":"msg_b"}`)
+			f.event("session.execution.interrupted", `{"sessionID":"ses_fixture","reason":"user"}`)
+			return true
+		}
+		if state, err := run(t, f); !errors.Is(err, errChatTurnComplete) || state != "interrupted" {
+			t.Fatalf("ended %s with %v", state, err)
+		}
+	})
+	t.Run("step tried again after lost events", func(t *testing.T) {
+		t.Parallel()
+		f := newOpenCode2Fixture(t)
+		const first, second = `{"type":"text","text":"one"}`, `{"type":"text","text":"two"}`
+		reply := func(content string) string {
+			return `{"id":"msg_a","type":"assistant","finish":"error","time":{"completed":1},"content":[` + content + `]},`
+		}
+		f.prompted = func(id string) bool {
+			f.set("/api/session/active", `{"ses_fixture":{"type":"running"}}`)
+			f.set("/api/session/ses_fixture/message", transcript(id, reply(first)))
+			delivered(f, id)
+			f.events <- ""
+			f.events <- ""
+			f.event("session.step.started", `{"sessionID":"ses_fixture","assistantMessageID":"msg_a"}`)
+			f.event("session.text.ended", `{"sessionID":"ses_fixture","assistantMessageID":"msg_a","ordinal":0,"text":"two"}`)
+			f.event("form.created", `{"form":{"id":"frm_mark","sessionID":"ses_fixture","fields":[{"key":"name","type":"string"}]}}`)
+			return true
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+		defer cancel()
+		p := openCode2TurnFixture(t, f)
+		done := make(chan error, 1)
+		go func() { done <- p.runOpenCode(ctx) }()
+		waitUntil(t, "the second try is shown", func() bool { return p.asks("frm_mark") })
+		f.mu.Lock()
+		rows := f.answers["/api/session/ses_fixture/message"]
+		f.answers["/api/session/ses_fixture/message"] = `[{"id":"msg_end","type":"idle","outcome":"succeeded"},` + strings.TrimPrefix(strings.Replace(rows, first, first+","+second, 1), "[")
+		f.answers["/api/session/active"] = `{}`
+		f.mu.Unlock()
+		f.events <- ""
+		if err := <-done; !errors.Is(err, errChatTurnComplete) {
+			t.Fatal(err)
+		}
+		snap, err := p.service.storage.ReadChatSnapshot("chat", 10, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		said := ""
+		for _, m := range snap.Messages {
+			if m.Role == "assistant" {
+				said += m.Content + "|"
+			}
+		}
+		if strings.Count(said, "one") != 1 || strings.Count(said, "two") != 1 {
+			t.Fatalf("The reply reads %q", said)
+		}
+	})
+	t.Run("stop while a sub-agent works in the background", func(t *testing.T) {
+		t.Parallel()
+		f := newOpenCode2Fixture(t)
+		f.set("/api/session/ses_child", `{"id":"ses_child","parentID":"ses_fixture"}`)
+		f.set("/api/session/ses_other", `{"id":"ses_other"}`)
+		f.prompted = func(id string) bool {
+			f.set("/api/experimental/job", `[{"kind":"subagent","sessionID":"ses_fixture","status":"running"}]`)
+			f.set("/api/session/active", `{"ses_child":{"type":"running"},"ses_other":{"type":"running"}}`)
+			delivered(f, id)
+			f.event("session.execution.succeeded", session)
+			return true
+		}
+		ctx, stop := context.WithCancel(t.Context())
+		defer stop()
+		done := make(chan error, 1)
+		p := openCode2TurnFixture(t, f)
+		go func() { done <- p.runOpenCode(ctx) }()
+		waitUntil(t, "the turn waits for the agent", func() bool { return f.called("GET /api/experimental/job") })
+		stop()
+		if err := <-done; err == nil || errors.Is(err, errChatTurnComplete) {
+			t.Fatalf("a stopped turn ended with %v", err)
+		}
+		if !f.called("POST /api/session/ses_child/interrupt") || f.called("POST /api/session/ses_other/interrupt") {
+			t.Fatalf("The stop reached the wrong sessions: %v", f.calls)
+		}
+	})
+	t.Run("stop after a lost answer", func(t *testing.T) {
+		t.Parallel()
+		f := newOpenCode2Fixture(t)
+		f.prompted = func(id string) bool {
+			f.set("/api/session/ses_fixture/message", transcript(id, ""))
+			f.set("/api/session/active", `{"ses_fixture":{"type":"running"}}`)
+			return false
+		}
+		ctx, stop := context.WithCancel(t.Context())
+		defer stop()
+		done := make(chan error, 1)
+		p := openCode2TurnFixture(t, f)
+		go func() { done <- p.runOpenCode(ctx) }()
+		waitUntil(t, "the turn looks for its result", func() bool { return f.called("GET /api/session/active") })
+		stop()
+		select {
+		case err := <-done:
+			if err == nil || errors.Is(err, errChatTurnComplete) {
+				t.Fatalf("a stopped turn ended with %v", err)
+			}
+		case <-time.After(30 * time.Second):
+			t.Fatal("the stop was ignored")
+		}
+		if !f.called("POST /api/session/ses_fixture/interrupt") {
+			t.Fatal("The run went on after the stop")
+		}
+	})
+}
+
+// A request the Chat does not show blocks the run for good, and one of another
+// Chat must not be answered here.
+func TestOpenCode2TurnShowsRequestsOfItsOwnWork(t *testing.T) {
+	t.Parallel()
+	if os.Getenv("HEARTH_RUN_NATIVE_RUNTIME_TESTS") != "1" {
+		t.Skip("opt-in loopback Provider protocol check")
+	}
+	start := func(t *testing.T, f *openCode2Fixture) (*chatProviderTurn, func()) {
+		ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+		t.Cleanup(cancel)
+		p := openCode2TurnFixture(t, f)
+		done := make(chan error, 1)
+		go func() { done <- p.runOpenCode(ctx) }()
+		return p, func() {
+			t.Helper()
+			f.event("session.execution.succeeded", `{"sessionID":"ses_fixture"}`)
+			if err := <-done; !errors.Is(err, errChatTurnComplete) {
+				t.Fatal(err)
+			}
+		}
+	}
+	permission := func(id, session string) string {
+		return fmt.Sprintf(`{"id":%q,"sessionID":%q,"action":"shell","resources":["ls"]}`, id, session)
+	}
+	t.Run("sub-agents that started while disconnected", func(t *testing.T) {
+		t.Parallel()
+		f := newOpenCode2Fixture(t)
+		f.set("/api/session/ses_grandchild", `{"id":"ses_grandchild","parentID":"ses_child"}`)
+		f.set("/api/session/ses_other", `{"id":"ses_other"}`)
+		f.prompted = func(id string) bool {
+			f.set("/api/session/ses_fixture/message", fmt.Sprintf(`[{"id":%q,"type":"user"}]`, id))
+			f.set("/api/session/active", `{"ses_fixture":{"type":"running"},"ses_child":{"type":"running"}}`)
+			f.set("parentID=ses_fixture", `[{"id":"ses_child","parentID":"ses_fixture","title":"Look around"}]`)
+			f.set("/api/session/ses_child/permission", "["+permission("per_child", "ses_child")+"]")
+			f.event("session.inbox.delivered", fmt.Sprintf(`{"sessionID":"ses_fixture","inboxID":%q}`, id))
+			f.events <- ""
+			return true
+		}
+		p, finish := start(t, f)
+		waitUntil(t, "the waiting request shows", func() bool { return p.asks("per_child") })
+		f.event("permission.asked", permission("per_other", "ses_other"))
+		f.event("permission.asked", permission("per_grandchild", "ses_grandchild"))
+		waitUntil(t, "a request of a deeper agent shows", func() bool { return p.asks("per_grandchild") })
+		if p.asks("per_other") {
+			t.Fatal("The request of another Chat was shown")
+		}
+		finish()
+	})
+	t.Run("form whose hidden field decides about another", func(t *testing.T) {
+		t.Parallel()
+		f := newOpenCode2Fixture(t)
+		f.prompted = func(id string) bool {
+			f.event("session.inbox.delivered", fmt.Sprintf(`{"sessionID":"ses_fixture","inboxID":%q}`, id))
+			f.event("form.created", `{"form":{"id":"frm_b","sessionID":"ses_fixture","fields":[{"key":"mode","type":"string","hidden":true,"default":"token"},{"key":"token","type":"string","required":true,"when":[{"key":"mode","op":"eq","value":"token"}]}]}}`)
+			return true
+		}
+		p, finish := start(t, f)
+		waitUntil(t, "the form shows", func() bool { return p.asks("frm_b") })
+		p.mu.Lock()
+		reply := p.replies[p.requestIDs["frm_b"]]
+		p.mu.Unlock()
+		if err := reply(t.Context(), "accept", map[string][]string{"token": {"abc"}}); err != nil {
+			t.Fatal(err)
+		}
+		if sent := f.body("/api/session/ses_fixture/form/frm_b/reply"); sent != `{"answer":{"mode":"token","token":"abc"}}` {
+			t.Fatalf("The answer was sent as %s", sent)
+		}
+		finish()
+	})
+	t.Run("form opened by code beside another Chat", func(t *testing.T) {
+		t.Parallel()
+		f := newOpenCode2Fixture(t)
+		f.set("/api/session/active", `{"ses_fixture":{"type":"running"},"ses_other":{"type":"running"}}`)
+		f.prompted = func(id string) bool {
+			f.event("session.inbox.delivered", fmt.Sprintf(`{"sessionID":"ses_fixture","inboxID":%q}`, id))
+			f.event("session.tool.input.started", `{"sessionID":"ses_fixture","assistantMessageID":"msg_a","id":"call_a","name":"execute"}`)
+			f.event("session.tool.called", `{"sessionID":"ses_fixture","assistantMessageID":"msg_a","id":"call_a","input":{"code":"docs.search()"}}`)
+			f.event("form.created", `{"form":{"id":"frm_a","sessionID":"global","metadata":{"server":"docs"},"fields":[{"key":"name","type":"string"}]}}`)
+			return true
+		}
+		p, finish := start(t, f)
+		waitUntil(t, "the form shows", func() bool { return p.asks("frm_a") })
+		f.event("form.replied", `{"id":"frm_a","sessionID":"global","answer":{"name":"x"}}`)
+		waitUntil(t, "an answer elsewhere withdraws it", func() bool { return !p.asks("frm_a") })
+		finish()
+	})
+}
+
+// A version that could not be read says nothing about the server or the CLI.
+// Taking it for an old one refuses a working installation, or starts 2.x with
+// what only 1.x understands.
+func TestOpenCodeUnreadVersionIsNotAnOldOne(t *testing.T) {
+	t.Parallel()
+	for version, refused := range map[string]bool{"": false, "0.0.0-dev": false, "2.4.0": false, "2.5.1": false, "2.3.2": true} {
+		if err := openCodeUnsupportedVersion(version); (err != nil) != refused {
+			t.Errorf("version %q: %v", version, err)
+		}
+	}
+	if runtime.GOOS == "windows" {
+		return
+	}
+	dir := t.TempDir()
+	cfg := c.ProviderInstanceConfig{Kind: "opencode", BinaryPath: filepath.Join(dir, "opencode")}
+	env := map[string]string{"HOME": dir, "PATH": "/usr/bin:/bin"}
+	script := "#!/bin/sh\n[ -e " + filepath.Join(dir, "stuck") + " ] && exit 1\necho 2.5.1\n"
+	if err := os.WriteFile(cfg.BinaryPath, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	stuck := func(on bool) {
+		t.Helper()
+		var err error
+		if path := filepath.Join(dir, "stuck"); on {
+			err = os.WriteFile(path, nil, 0o600)
+		} else {
+			err = os.Remove(path)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	stuck(true)
+	if v2, err := openCodeBinaryVersion2(t.Context(), cfg, dir, env); err == nil {
+		t.Fatalf("A CLI that did not answer was taken for 2.x: %v", v2)
+	}
+	stuck(false)
+	if v2, err := openCodeBinaryVersion2(t.Context(), cfg, dir, env); err != nil || !v2 {
+		t.Fatal(v2, err)
+	}
+	stuck(true)
+	if v2, err := openCodeBinaryVersion2(t.Context(), cfg, dir, env); err != nil || !v2 {
+		t.Fatalf("The known version was forgotten: %v, %v", v2, err)
+	}
+}
+
+// Checking a session that the server cannot read must not take down the Runtime.
+func TestOpenCode2UnreadableSessionIsAnError(t *testing.T) {
+	t.Parallel()
+	if os.Getenv("HEARTH_RUN_NATIVE_RUNTIME_TESTS") != "1" {
+		t.Skip("opt-in loopback Provider protocol check")
+	}
+	f := newOpenCode2Fixture(t)
+	p := openCode2TurnFixture(t, f)
+	conn, drop, err := p.service.openCodeWorktree(t.Context(), p.config, p.worktree, p.env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer drop()
+	if row, err := conn.sessionRow(t.Context(), "ses_lost"); err == nil {
+		t.Fatalf("read %v", row)
+	}
+}
+
 // Inspection protects a conversation from another writer without obtaining a
 // write lease or conflating a different conversation on the same OpenCode host.
 func TestOpenCodeSessionAccessUsesExactConversationOwnership(t *testing.T) {
@@ -163,7 +726,7 @@ func TestOpenCodeSessionAccessUsesExactConversationOwnership(t *testing.T) {
 		t.Skip("opt-in loopback Provider protocol check")
 	}
 	root := t.TempDir()
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+	server := httptest.NewServer(openCode1Fixture(func(w http.ResponseWriter, request *http.Request) {
 		if request.Method != http.MethodGet || request.URL.Path != "/session/status" || request.URL.Query().Get("directory") != root {
 			t.Error("session access did not use the owning Worktree's read-only status endpoint")
 			w.WriteHeader(http.StatusBadRequest)
@@ -193,7 +756,7 @@ func TestLocalOpenCodeRetryAfterWriterReleases(t *testing.T) {
 	}
 	root := t.TempDir()
 	id := uuid.NewString()
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewServer(openCode1Fixture(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != "GET" || r.URL.Query().Get("directory") != root {
 			http.Error(w, "unexpected worktree request", 400)
 			return
@@ -209,7 +772,7 @@ func TestLocalOpenCodeRetryAfterWriterReleases(t *testing.T) {
 	}))
 	defer server.Close()
 	binary := filepath.Join(root, "opencode")
-	if err := os.WriteFile(binary, []byte("#!/bin/sh\necho 'opencode server listening "+server.URL+"'\nexec /bin/sleep 30\n"), 0700); err != nil {
+	if err := os.WriteFile(binary, []byte("#!/bin/sh\n[ \"$1\" = --version ] && echo 1.19.6 && exit\necho 'opencode server listening "+server.URL+"'\nexec /bin/sleep 30\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
 	db, _ := sqliteFixture(t)
@@ -258,7 +821,7 @@ func TestFirstLocalOpenCodeTurnOwnsPublishedCursor(t *testing.T) {
 	}
 	root, id := t.TempDir(), uuid.NewString()
 	atPrompt, release := make(chan struct{}), make(chan struct{})
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewServer(openCode1Fixture(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/session":
 			_ = json.NewEncoder(w).Encode(map[string]string{"id": id})
@@ -279,7 +842,7 @@ func TestFirstLocalOpenCodeTurnOwnsPublishedCursor(t *testing.T) {
 	}))
 	defer server.Close()
 	binary := filepath.Join(root, "opencode")
-	if err := os.WriteFile(binary, []byte("#!/bin/sh\necho 'opencode server listening "+server.URL+"'\nexec /bin/sleep 30\n"), 0700); err != nil {
+	if err := os.WriteFile(binary, []byte("#!/bin/sh\n[ \"$1\" = --version ] && echo 1.19.6 && exit\necho 'opencode server listening "+server.URL+"'\nexec /bin/sleep 30\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
 	db, _ := sqliteFixture(t)
@@ -328,7 +891,7 @@ func TestOpenCodeResubscriptionPreservesPromptAndDeltaOwnership(t *testing.T) {
 		t.Skip("opt-in loopback Provider protocol check")
 	}
 	root := t.TempDir()
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewServer(openCode1Fixture(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet || r.URL.Path != "/event" || r.URL.Query().Get("directory") != root {
 			t.Errorf("changed request ownership: %s %s", r.Method, r.URL)
 			http.NotFound(w, r)
@@ -351,12 +914,12 @@ func TestOpenCodeResubscriptionPreservesPromptAndDeltaOwnership(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer closeWorktree()
-	initial, err := request(ctx, http.MethodGet, "/event", nil, nil)
+	initial, err := request.request(ctx, http.MethodGet, "/event", nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var events []string
-	for event, err := range openCodeEvents(ctx, initial, request, nil) {
+	for event, err := range openCodeEvents(ctx, initial, request.request, "/event", nil) {
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -385,7 +948,7 @@ func TestOpenCodeTurnOutlastsRecoveredDisconnects(t *testing.T) {
 			return stream(fmt.Sprintf("data: greeting\n\ndata: %d\n\n", connects)), nil
 		}
 		last, failure := "", error(nil)
-		for event, err := range openCodeEvents(t.Context(), stream("data: greeting\n\n"), request, nil) {
+		for event, err := range openCodeEvents(t.Context(), stream("data: greeting\n\n"), request, "/event", nil) {
 			if failure = err; err != nil {
 				break
 			}
@@ -429,7 +992,7 @@ func TestOpenCodeAgentCallRequiresOwnedRunningPart(t *testing.T) {
 		return nil, json.Unmarshal(raw, result)
 	}
 	b.bind(request, "owner", "current")
-	call := func() error { return b.claim(t.Context(), "list_agents", json.RawMessage("{}")) }
+	call := func() error { return b.claim(t.Context(), "list_agents", nil, json.RawMessage("{}")) }
 	if call() == nil {
 		t.Fatal("accepted an earlier turn")
 	}
@@ -533,7 +1096,7 @@ func TestOpenCodeChatDispatchesWhenMCPRegistrationIsForbidden(t *testing.T) {
 	}
 	prompt := make(chan submittedPrompt, 1)
 	registration := make(chan struct{}, 1)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewServer(openCode1Fixture(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/session":
 			_ = json.NewEncoder(w).Encode(map[string]string{"id": id})
@@ -1702,7 +2265,7 @@ func TestOpenCodeReconcilesOnlyItsSubmittedMessage(t *testing.T) {
 			checked := make(chan struct{})
 			idle := make(chan struct{})
 			var probing sync.Once
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			server := httptest.NewServer(openCode1Fixture(func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
 				case "/session":
 					_, _ = fmt.Fprint(w, `{"id":"ses_fixture"}`)
@@ -1834,7 +2397,7 @@ func TestOpenCodeReconcilesOnlyItsSubmittedMessage(t *testing.T) {
 			}))
 			defer server.Close()
 			binary := filepath.Join(home, "opencode")
-			if err := os.WriteFile(binary, []byte("#!/bin/sh\necho 'opencode server listening "+server.URL+"'\nexec /bin/sleep 30\n"), 0700); err != nil {
+			if err := os.WriteFile(binary, []byte("#!/bin/sh\n[ \"$1\" = --version ] && echo 1.19.6 && exit\necho 'opencode server listening "+server.URL+"'\nexec /bin/sleep 30\n"), 0700); err != nil {
 				t.Fatal(err)
 			}
 			cfg := c.ProviderInstanceConfig{Kind: "opencode", InstanceID: "fixture", BinaryPath: binary}
@@ -1923,7 +2486,7 @@ func checkOpenCodeUnverifiedMcp(t *testing.T, failure string) {
 	var mu sync.Mutex
 	registered := map[string]bool{}
 	var commandRequested atomic.Bool
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewServer(openCode1Fixture(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/session":
 			_, _ = fmt.Fprintf(w, `{"id":%q}`, session)
@@ -2039,7 +2602,7 @@ func TestOpenCodeStreamCompletesWithOversizedHistory(t *testing.T) {
 	const session = "ses_large_history"
 	sent := make(chan string, 1)
 	var reads atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewServer(openCode1Fixture(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/session":
 			_, _ = fmt.Fprintf(w, `{"id":%q}`, session)
@@ -2114,7 +2677,7 @@ func TestOpenCodeStreamCompletesWithOversizedHistory(t *testing.T) {
 	}
 	defer release()
 	var history []json.RawMessage
-	if _, err := call(ctx, "GET", "/session/"+session+"/message?limit=64", nil, &history); !errors.Is(err, io.ErrUnexpectedEOF) {
+	if _, err := call.request(ctx, "GET", "/session/"+session+"/message?limit=64", nil, &history); !errors.Is(err, io.ErrUnexpectedEOF) {
 		t.Fatalf("17 MiB history did not hit the read limit: %v", err)
 	}
 	p := chatProviderTurn{service: s, execution: &chatExecution{logicalTurn: "turn", input: c.ChatSendInput{ThreadID: "chat"}, messages: map[string]*c.ChatMessage{}, activities: map[string]*c.ChatActivity{}}, thread: c.ChatThread{ID: "chat"}, config: cfg, worktree: dir, selection: &c.ModelSelection{Model: "local/mock"}, nativeID: "chat"}
@@ -2154,7 +2717,7 @@ func TestOpenCodeContextOverflowSettlesWithItsRecovery(t *testing.T) {
 			bus, _ := NewRuntimeEventBus("overflow")
 			s := &ChatService{storage: db, events: bus, resources: NewWorktreeResources()}
 			sent := make(chan string, 1)
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			server := httptest.NewServer(openCode1Fixture(func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
 				case "/session":
 					_, _ = fmt.Fprint(w, `{"id":"owned"}`)
@@ -2243,7 +2806,7 @@ func TestOpenCodeDeclinedRequestEndsTurnOnceAtRest(t *testing.T) {
 	var outbound atomic.Value
 	var declined atomic.Bool
 	var probe sync.Once
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewServer(openCode1Fixture(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/session":
 			_, _ = fmt.Fprint(w, `{"id":"owned"}`)
@@ -2408,7 +2971,7 @@ func TestOpenCodeDirectReplySurvivesEarlierAssistantCompletion(t *testing.T) {
 	events := make(chan map[string]any, 12)
 	var rowsMu sync.Mutex
 	var rows []openCodeMessage
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewServer(openCode1Fixture(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/session":
 			_ = json.NewEncoder(w).Encode(map[string]string{"id": "session"})

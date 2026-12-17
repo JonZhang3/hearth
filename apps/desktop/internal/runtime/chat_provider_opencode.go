@@ -30,18 +30,22 @@ import (
 
 type openCodeRequest func(context.Context, string, string, any, any) (*http.Response, error)
 
-func openCodeWorktree(parent context.Context, config c.ProviderInstanceConfig, worktree string, env map[string]string) (openCodeRequest, func(), error) {
-	connect, closeServer, err := startOpenCodeWorktree(parent, config, worktree, maps.Clone(env), nil)
+func openCodeWorktree(parent context.Context, config c.ProviderInstanceConfig, worktree string, env map[string]string) (openCodeConnection, func(), error) {
+	connect, closeServer, err := startOpenCodeWorktree(parent, config, worktree, maps.Clone(env), nil, func(stage string) { reportChatTurnStage(parent, stage) })
 	if err != nil {
-		return nil, nil, err
+		return openCodeConnection{}, nil, err
 	}
-	return connect(worktree), closeServer, nil
+	conn := connect(worktree)
+	conn.waitLoaded(parent)
+	return conn, closeServer, nil
 }
 
 // startOpenCodeWorktree connects to the configured server or starts one.
 // register, when set, observes a started server: its PID, and a channel
-// closed once the server exits.
-func startOpenCodeWorktree(parent context.Context, config c.ProviderInstanceConfig, worktree string, env map[string]string, register func(int, <-chan struct{}) func()) (func(string) openCodeRequest, func(), error) {
+// closed once the server exits. report tells the ChatTurnStage* step of a
+// server that has yet to convert its history. Without it the call does not wait
+// for that.
+func startOpenCodeWorktree(parent context.Context, config c.ProviderInstanceConfig, worktree string, env map[string]string, register func(int, <-chan struct{}) func(), report func(string)) (func(string) openCodeConnection, func(), error) {
 	ctx, cancel := context.WithCancel(parent)
 	ready := false
 	cleanupChild := func() {}
@@ -53,10 +57,12 @@ func startOpenCodeWorktree(parent context.Context, config c.ProviderInstanceConf
 	}()
 	var endpoint *url.URL
 	var err error
+	v2 := false
 	if config.ServerURL != nil {
 		endpoint, err = url.Parse(*config.ServerURL)
 	} else {
 		env["OPENCODE_SERVER_PASSWORD"] = uuid.NewString()
+		env["OPENCODE_PASSWORD"] = env["OPENCODE_SERVER_PASSWORD"]
 		args := append(append([]string{}, config.LaunchArgs...), "serve", "--hostname", "127.0.0.1", "--port", "0")
 		diagnostics := &providers.OutputTail{}
 		cmd, in, output, startErr := startProviderCommand(ctx, config.BinaryPath, args, providers.ProbeCommandOptions{Cwd: worktree, Env: probeEnvironmentEntries(env), Kind: config.Kind}, func(cmd *exec.Cmd) (io.ReadCloser, error) {
@@ -78,16 +84,21 @@ func startOpenCodeWorktree(parent context.Context, config c.ProviderInstanceConf
 				closeChild()
 			}
 		}
-		address := make(chan string, 1)
+		// Only 1.x names itself in the line that tells the address.
+		type listening struct {
+			address string
+			v2      bool
+		}
+		address := make(chan listening, 1)
 		go func() {
 			defer close(drained)
 			defer close(address)
 			for out.Scan() {
-				if _, tail, ok := strings.Cut(out.Text(), "opencode server listening"); ok {
+				if head, tail, ok := strings.Cut(out.Text(), "server listening"); ok {
 					for _, field := range strings.Fields(tail) {
 						if strings.HasPrefix(field, "http://") {
 							select {
-							case address <- field:
+							case address <- listening{field, !strings.HasSuffix(head, "opencode ")}:
 							default:
 							}
 							break
@@ -104,7 +115,8 @@ func startOpenCodeWorktree(parent context.Context, config c.ProviderInstanceConf
 				cleanupChild = func() {}
 				return nil, nil, providerStartFailure(errors.New("OpenCode server did not start"), diagnostics)
 			}
-			endpoint, err = url.Parse(value)
+			v2 = value.v2
+			endpoint, err = url.Parse(value.address)
 			if err == nil && (endpoint.Scheme != "http" || endpoint.Hostname() != "127.0.0.1") {
 				return nil, nil, errors.New("OpenCode did not start on loopback")
 			}
@@ -118,15 +130,27 @@ func startOpenCodeWorktree(parent context.Context, config c.ProviderInstanceConf
 		return nil, nil, errors.New("Invalid OpenCode server URL")
 	}
 	// The request outlives this call with a kept server; hold only the credentials.
-	user, password := env["OPENCODE_SERVER_USERNAME"], env["OPENCODE_SERVER_PASSWORD"]
-	if user == "" {
-		user = "opencode"
-	}
 	client := &http.Client{CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }}
+	version := ""
+	if config.ServerURL != nil || v2 {
+		version, v2 = openCodeServerVersion(ctx, endpoint, client, env, v2)
+	}
+	user, password := openCodeCredentials(env, v2)
+	connect := func(directory string) openCodeConnection {
+		return openCodeConnection{newOpenCodeRequest(endpoint, client, user, password, directory, v2), v2, version}
+	}
+	if v2 {
+		if err := openCodeUnsupportedVersion(version); err != nil {
+			return nil, nil, err
+		}
+		if report != nil {
+			if err := waitOpenCodeMigration(ctx, connect(worktree).request, report); err != nil {
+				return nil, nil, err
+			}
+		}
+	}
 	ready = true
-	return func(directory string) openCodeRequest {
-		return newOpenCodeRequest(endpoint, client, user, password, directory)
-	}, func() { cancel(); cleanupChild(); client.CloseIdleConnections() }, nil
+	return connect, func() { cancel(); cleanupChild(); client.CloseIdleConnections() }, nil
 }
 
 type openCodeHTTPError int
@@ -142,7 +166,11 @@ func openCodeDispatchUncertain(err error) bool {
 	return errors.As(err, &transport) || errors.Is(err, errOpenCodeDisconnected) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.As(err, &status) && (status >= 500 || status == http.StatusRequestTimeout)
 }
 
-func newOpenCodeRequest(endpoint *url.URL, client *http.Client, user, password, worktree string) openCodeRequest {
+func newOpenCodeRequest(endpoint *url.URL, client *http.Client, user, password, worktree string, v2 bool) openCodeRequest {
+	events := "/event"
+	if v2 {
+		events = "/api/event"
+	}
 	return func(call context.Context, method, path string, input, result any) (*http.Response, error) {
 		address := *endpoint
 		path, extraQuery, _ := strings.Cut(path, "?")
@@ -157,7 +185,9 @@ func newOpenCodeRequest(endpoint *url.URL, client *http.Client, user, password, 
 				q[key] = values
 			}
 		}
-		if !strings.HasPrefix(path, "/global/") {
+		if v2 {
+			q.Set("location[directory]", worktree)
+		} else if !strings.HasPrefix(path, "/global/") {
 			q.Set("directory", worktree)
 		}
 		address.RawQuery = q.Encode()
@@ -175,7 +205,7 @@ func newOpenCodeRequest(endpoint *url.URL, client *http.Client, user, password, 
 			return nil, err
 		}
 		if resumeStream {
-			if path != "/event" || method != http.MethodGet {
+			if path != events || method != http.MethodGet {
 				return nil, errors.New("Invalid OpenCode event subscription")
 			}
 			if lastEventID != "" {
@@ -192,10 +222,13 @@ func newOpenCodeRequest(endpoint *url.URL, client *http.Client, user, password, 
 			return nil, err
 		}
 		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-			_ = resp.Body.Close()
+			defer func() { _ = resp.Body.Close() }()
+			if v2 {
+				return nil, readOpenCodeAPIError(resp.StatusCode, resp.Body)
+			}
 			return nil, openCodeHTTPError(resp.StatusCode)
 		}
-		if path != "/event" {
+		if path != events {
 			defer func() { _ = resp.Body.Close() }()
 			if result != nil {
 				err = json.NewDecoder(io.LimitReader(resp.Body, 16<<20)).Decode(result)
@@ -230,7 +263,9 @@ func openCodeResponseError(value any) error {
 	}
 	detail := chatProviderString(chatProviderObject(failure, "data"), "message")
 	err := errors.New("OpenCode could not complete the response")
-	if detail != "" {
+	if detail != "" && name == "" {
+		err = fmt.Errorf("OpenCode: %s", detail)
+	} else if detail != "" {
 		err = fmt.Errorf("OpenCode %s: %s", name, detail)
 	} else if name != "" {
 		err = fmt.Errorf("OpenCode: %s", name)
@@ -260,7 +295,7 @@ var errOpenCodeDisconnected = errors.New("OpenCode disconnected before the turn 
 
 // Subscribe again only to the original service. A lost event stream never
 // authorizes a second prompt, session creation, or provider launch.
-func openCodeEvents(ctx context.Context, initial *http.Response, request openCodeRequest, onReconnect func() error) iter.Seq2[string, error] {
+func openCodeEvents(ctx context.Context, initial *http.Response, request openCodeRequest, path string, onReconnect func() error) iter.Seq2[string, error] {
 	return func(yield func(string, error) bool) {
 		stream := initial
 		defer func() { _ = stream.Body.Close() }()
@@ -318,7 +353,7 @@ func openCodeEvents(ctx context.Context, initial *http.Response, request openCod
 				case <-time.After(time.Second << attempt):
 				}
 				attempt++
-				next, err = request(ctx, http.MethodGet, "/event", cursor, nil)
+				next, err = request(ctx, http.MethodGet, path, cursor, nil)
 				if err == nil {
 					break
 				}
@@ -338,24 +373,27 @@ func openCodeEvents(ctx context.Context, initial *http.Response, request openCod
 	}
 }
 
+const sideReaderUnavailable = "The main chat reader is unavailable for this question. If the answer depends on new main-chat activity, tell the user that it cannot be checked."
+
 func (p *chatProviderTurn) runOpenCode(parent context.Context) (turnErr error) {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
-	var request openCodeRequest
-	var err error
 	var firstWriter *ownership.Lock
 	defer func() {
 		if firstWriter != nil {
 			_ = firstWriter.Close()
 		}
 	}()
-	var release func()
 	var hostDone <-chan struct{}
-	request, release, err = p.service.acquireOpenCodeWorktree(ctx, p.config, p.worktree, p.env, &hostDone)
+	conn, release, err := p.service.acquireOpenCodeWorktree(ctx, p.config, p.worktree, p.env, &hostDone)
 	if err != nil {
 		return err
 	}
 	defer release()
+	if conn.v2 {
+		return p.runOpenCode2(parent, conn, release, hostDone)
+	}
+	request := conn.request
 	call := func(method, path string, input, result any) error {
 		requestCtx, stop := context.WithTimeout(ctx, 20*time.Second)
 		defer stop()
@@ -494,7 +532,7 @@ func (p *chatProviderTurn) runOpenCode(parent context.Context) (turnErr error) {
 	if p.thread.IsSideChat() {
 		reference = sideReadInstruction(*p.thread.ParentThreadID)
 		if !readerConnected {
-			reference = "The main chat reader is unavailable for this question. If the answer depends on new main-chat activity, tell the user that it cannot be checked."
+			reference = sideReaderUnavailable
 		}
 		reference = sideChatBoundary + "\n\n" + reference
 		if p.command == "" {
@@ -568,7 +606,8 @@ func (p *chatProviderTurn) runOpenCode(parent context.Context) (turnErr error) {
 	defer func() {
 		if !stopAbort() {
 			<-abortDone
-		} else if errors.Is(turnErr, errOpenCodeFreeUsageLimit) {
+		} else if parent.Err() != nil || errors.Is(turnErr, errOpenCodeFreeUsageLimit) {
+			// The turn can end by the stop before the call above has begun.
 			abortSession()
 		}
 	}()
@@ -602,7 +641,7 @@ func (p *chatProviderTurn) runOpenCode(parent context.Context) (turnErr error) {
 				fresh, drop, err := p.service.openCodeWorktree(check, p.config, p.worktree, p.env)
 				if err == nil {
 					defer drop()
-					reconcile(fresh)
+					reconcile(fresh.request)
 				}
 				return
 			default:
@@ -617,7 +656,7 @@ func (p *chatProviderTurn) runOpenCode(parent context.Context) (turnErr error) {
 				stop()
 			}
 			check, stop := context.WithTimeout(parent, 4*time.Second)
-			state, _ := openCodeWriterAccess(check, request, session, "")
+			state, _ := conn.writerAccess(check, session, "")
 			stop()
 			if state == "available" {
 				if !reconcile(request) && !aborted {
@@ -766,7 +805,7 @@ func (p *chatProviderTurn) runOpenCode(parent context.Context) (turnErr error) {
 		return nil
 	}
 	streamCtx, stopStream := context.WithCancel(ctx)
-	in, streamDone := readOpenCodeEvents(streamCtx, stream, request)
+	in, streamDone := readOpenCodeEvents(streamCtx, stream, request, "/event")
 	defer func() {
 		stopStream()
 		_ = stream.Body.Close()
@@ -1413,7 +1452,7 @@ type openCodeChatFrame struct {
 
 // Keep SSE reads interruptible by direct sends while the turn goroutine alone
 // projects events and rebuilds state after reconnect.
-func readOpenCodeEvents(ctx context.Context, stream *http.Response, request openCodeRequest) (<-chan openCodeChatFrame, <-chan struct{}) {
+func readOpenCodeEvents(ctx context.Context, stream *http.Response, request openCodeRequest, path string) (<-chan openCodeChatFrame, <-chan struct{}) {
 	in := make(chan openCodeChatFrame)
 	done := make(chan struct{})
 	go func() {
@@ -1438,7 +1477,7 @@ func readOpenCodeEvents(ctx context.Context, stream *http.Response, request open
 			}
 			return ctx.Err()
 		}
-		for raw, err := range openCodeEvents(ctx, stream, request, reconnect) {
+		for raw, err := range openCodeEvents(ctx, stream, request, path, reconnect) {
 			if !notify(openCodeChatFrame{raw: raw, err: err}) {
 				return
 			}

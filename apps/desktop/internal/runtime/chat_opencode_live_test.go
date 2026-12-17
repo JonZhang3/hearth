@@ -23,6 +23,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/JonZhang3/hearth/apps/desktop/internal/runtime/providers"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/runtime/providers/codex"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/google/uuid"
@@ -199,6 +200,11 @@ func TestOpenCodeSharedServerResolvesEachWorktree(t *testing.T) {
 	home := t.TempDir()
 	env := map[string]string{"HOME": home, "PATH": os.Getenv("PATH"), "XDG_DATA_HOME": filepath.Join(home, "data"), "XDG_CONFIG_HOME": filepath.Join(home, "config"), "XDG_CACHE_HOME": filepath.Join(home, "cache"), "OPENCODE_DISABLE_MODELS_FETCH": "1", "OPENCODE_DISABLE_AUTOUPDATE": "1"}
 	cfg := c.ProviderInstanceConfig{InstanceID: "local", Kind: "opencode", DisplayName: "OpenCode", BinaryPath: binary}
+	if v2, err := openCodeBinaryVersion2(t.Context(), cfg, home, env); err != nil {
+		t.Fatal(err)
+	} else if v2 {
+		t.Skip("2.x reloads a directory's configuration by itself")
+	}
 	service := &ChatService{resources: NewWorktreeResources()}
 	defer service.openCodeHosts.stop("")
 	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
@@ -221,7 +227,7 @@ func TestOpenCodeSharedServerResolvesEachWorktree(t *testing.T) {
 		results[i] = make(chan lease, 1)
 		go func() {
 			request, release, err := service.openCodeWorktree(ctx, cfg, dir, env)
-			results[i] <- lease{request, release, err}
+			results[i] <- lease{request.request, release, err}
 		}()
 	}
 	var leases []lease
@@ -277,7 +283,7 @@ func TestOpenCodeSharedServerResolvesEachWorktree(t *testing.T) {
 	}
 	defer release()
 	var changed struct{ Username string }
-	if _, err := call(ctx, "GET", "/config", nil, &changed); err != nil || changed.Username != "changed" || pid() != before {
+	if _, err := call.request(ctx, "GET", "/config", nil, &changed); err != nil || changed.Username != "changed" || pid() != before {
 		t.Fatalf("directory refresh affected another project or returned stale configuration: %q, %v", changed.Username, err)
 	}
 	// A launch-level change must wait for both directory leases and reap the
@@ -331,7 +337,7 @@ func TestOpenCodeShutdownOwnsStartingChild(t *testing.T) {
 		t.Run(revoke, func(t *testing.T) {
 			home := t.TempDir()
 			binary := filepath.Join(home, "fixture")
-			if err := os.WriteFile(binary, []byte("#!/bin/sh\necho $$ > child.pid\nexec /bin/sleep 30\n"), 0700); err != nil {
+			if err := os.WriteFile(binary, []byte("#!/bin/sh\n[ \"$1\" = --version ] && echo 1.19.6 && exit\necho $$ > child.pid\nexec /bin/sleep 30\n"), 0700); err != nil {
 				t.Fatal(err)
 			}
 			cfg := c.ProviderInstanceConfig{Kind: "opencode", InstanceID: "fixture", BinaryPath: binary}
@@ -426,12 +432,12 @@ func TestOpenCodeFreeQuotaStopsSessionAndPublishesFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer release()
-	var statuses map[string]map[string]any
-	if _, err := call(ctx, "GET", "/session/status", nil, &statuses); err != nil {
+	statuses, err := call.statuses(ctx)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if status := statuses[p.boundSessionID]; status != nil && status["type"] != "idle" {
-		t.Fatalf("OpenCode continued after the quota failure: %v", status["type"])
+	if status := statuses[p.boundSessionID]; status != "" {
+		t.Fatalf("OpenCode continued after the quota failure: %v", status)
 	}
 }
 
@@ -462,6 +468,14 @@ providers = { opencode = false }
 	env := map[string]string{"HOME": home, "PATH": os.Getenv("PATH"), "XDG_DATA_HOME": filepath.Join(home, "data"), "XDG_CONFIG_HOME": filepath.Join(home, "config"), "XDG_CACHE_HOME": filepath.Join(home, "cache"), "OPENCODE_DISABLE_MODELS_FETCH": "1", "OPENCODE_DISABLE_AUTOUPDATE": "1"}
 	ctx, stop := context.WithTimeout(t.Context(), 60*time.Second)
 	defer stop()
+	// The user's own copy of a managed server has to give way wherever it is set.
+	group := `{"mcp":{"fixture":{"type":"remote","url":"http://127.0.0.1:1/inline"}}}`
+	if v2, err := openCodeBinaryVersion2(ctx, cfg, home, env); err != nil {
+		t.Fatal(err)
+	} else if v2 {
+		group = `{"mcp":{"servers":{"fixture":{"type":"remote","url":"http://127.0.0.1:1/inline"}}}}`
+	}
+	env["OPENCODE_CONFIG_CONTENT"] = group
 	alias := managedMcpAlias("fixture")
 	dirs := []string{t.TempDir(), t.TempDir()}
 	const userURL = "http://127.0.0.1:1/user"
@@ -477,12 +491,19 @@ providers = { opencode = false }
 		t.Fatal(err)
 	}
 	defer releaseFirst()
-	verify := func(request openCodeRequest, user, managed string) string {
+	verify := func(conn openCodeConnection, user, managed string) string {
 		t.Helper()
 		var config struct {
 			MCP map[string]struct{ URL string }
 		}
-		if _, err := request(ctx, "GET", "/config", nil, &config); err != nil {
+		if conn.v2 {
+			servers, err := conn.configuredServers(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw, _ := json.Marshal(servers)
+			_ = json.Unmarshal(raw, &config.MCP)
+		} else if _, err := conn.request(ctx, "GET", "/config", nil, &config); err != nil {
 			t.Fatal(err)
 		}
 		if config.MCP[user].URL != userURL {
@@ -496,7 +517,7 @@ providers = { opencode = false }
 	}
 	verify(first, names[0], alias)
 	type lease struct {
-		request openCodeRequest
+		conn    openCodeConnection
 		release func()
 		done    <-chan struct{}
 		err     error
@@ -504,7 +525,7 @@ providers = { opencode = false }
 	next := make(chan lease, 1)
 	go func() {
 		var l lease
-		l.request, l.release, l.err = service.acquireOpenCodeWorktree(ctx, cfg, dirs[1], env, &l.done)
+		l.conn, l.release, l.err = service.acquireOpenCodeWorktree(ctx, cfg, dirs[1], env, &l.done)
 		next <- l
 	}()
 	for {
@@ -540,7 +561,7 @@ providers = { opencode = false }
 	default:
 		t.Fatal("replacement overlapped original server")
 	}
-	managedURL := verify(second.request, names[1], alias+"_3")
+	managedURL := verify(second.conn, names[1], alias+"_3")
 	var reused <-chan struct{}
 	again, release, err := service.acquireOpenCodeWorktree(ctx, cfg, dirs[0], env, &reused)
 	if err != nil {
@@ -572,6 +593,12 @@ func TestOpenCodeNativeToolOutcomesSurviveImport(t *testing.T) {
 	if err = img.Close(); err != nil {
 		t.Fatal(err)
 	}
+	shell, path := "bash", "filePath"
+	if v2, err := openCodeBinaryVersion2(t.Context(), c.ProviderInstanceConfig{Kind: "opencode", BinaryPath: binary}, root, map[string]string{"HOME": home, "PATH": os.Getenv("PATH")}); err != nil {
+		t.Fatal(err)
+	} else if v2 {
+		shell, path = "shell", "path"
+	}
 	var step atomic.Int32
 	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		delta := map[string]any{"role": "assistant", "content": "Finished checking."}
@@ -584,13 +611,15 @@ func TestOpenCodeNativeToolOutcomesSurviveImport(t *testing.T) {
 			return
 		}
 		n := int32(0)
-		if slices.ContainsFunc(req.Tools, func(x struct{ Function struct{ Name string } }) bool { return x.Function.Name == "bash" }) {
+		if slices.ContainsFunc(req.Tools, func(x struct{ Function struct{ Name string } }) bool {
+			return x.Function.Name == "bash" || x.Function.Name == "shell"
+		}) {
 			n = step.Add(1)
 		}
 		if n > 0 && n <= 2 {
-			name, args := "bash", map[string]any{"command": "echo fixture-output; exit 7", "description": "Check exit status"}
+			name, args := shell, map[string]any{"command": "echo fixture-output; exit 7", "description": "Check exit status"}
 			if n == 2 {
-				name, args = "read", map[string]any{"filePath": filepath.Join(root, "sample.png")}
+				name, args = "read", map[string]any{path: filepath.Join(root, "sample.png")}
 			}
 			input, _ := json.Marshal(args)
 			delta = map[string]any{"role": "assistant", "tool_calls": []any{map[string]any{"index": 0, "id": name, "type": "function", "function": map[string]string{"name": name, "arguments": string(input)}}}}
@@ -628,7 +657,7 @@ func TestOpenCodeNativeToolOutcomesSurviveImport(t *testing.T) {
 			}
 			calls = append(calls, a.Title)
 			switch a.Title {
-			case "bash":
+			case shell:
 				if a.Status != "failed" || a.Payload["exitCode"] != float64(7) || !strings.Contains(a.Detail, "fixture-output") {
 					t.Fatalf("lost command outcome: %+v", a)
 				}
@@ -640,7 +669,7 @@ func TestOpenCodeNativeToolOutcomesSurviveImport(t *testing.T) {
 				}
 			}
 		}
-		if !slices.Equal(calls, []string{"bash", "read"}) {
+		if !slices.Equal(calls, []string{shell, "read"}) {
 			t.Fatalf("unexpected tool order: %v", calls)
 		}
 	}
@@ -670,7 +699,14 @@ func TestOpenCodeNativeToolOutcomesSurviveImport(t *testing.T) {
 	}
 	seedSQLiteThread(t, db, "work", "recover", map[string]any{"status": "running", "latestTurn": map[string]string{"turnId": "local", "state": "running", "requestedAt": chatNow()}})
 	recovery := chatProviderTurn{service: s, execution: &chatExecution{logicalTurn: "local", turnRoot: root, input: c.ChatSendInput{ThreadID: "recover"}}, thread: c.ChatThread{ID: "recover"}, worktree: root, nativeID: "recover", boundSessionID: p.boundSessionID, config: cfg}
-	settled, err := recovery.recoverOpenCodeMessages(ctx, read, p.boundSessionID, h.messages[0].TurnID, map[string][sha256.Size]byte{}, func() error { return nil })
+	var settled bool
+	if read.v2 {
+		lost := newOpenCode2Turn(&recovery, read)
+		lost.session, lost.outbound, lost.started = p.boundSessionID, h.messages[0].TurnID, true
+		settled, err = lost.recover(ctx, false)
+	} else {
+		settled, err = recovery.recoverOpenCodeMessages(ctx, read.request, p.boundSessionID, h.messages[0].TurnID, map[string][sha256.Size]byte{}, func() error { return nil })
+	}
 	if !settled || (err != nil && !errors.Is(err, errChatTurnComplete)) {
 		t.Fatalf("recovery did not settle: %v", err)
 	}
@@ -689,4 +725,454 @@ func TestOpenCodeNativeToolOutcomesSurviveImport(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(snap.Activities, true)
+}
+
+// Everything a user does in one 2.x Chat has to reach the turn that asked for
+// it: a run belongs to a session, and the server reports its end without naming
+// the message it answered.
+func TestOpenCode2ChatTurns(t *testing.T) {
+	if os.Getenv("HEARTH_RUN_NATIVE_RUNTIME_TESTS") != "1" {
+		t.Skip("opt-in OpenCode with a loopback model")
+	}
+	binary, err := exec.LookPath("opencode")
+	if err != nil {
+		t.Skip("OpenCode unavailable")
+	}
+	home, root := t.TempDir(), canonicalProjectPath(t.TempDir())
+	cfg := c.ProviderInstanceConfig{Kind: "opencode", InstanceID: "fixture", BinaryPath: binary}
+	if v2, err := openCodeBinaryVersion2(t.Context(), cfg, root, map[string]string{"HOME": home, "PATH": os.Getenv("PATH")}); err != nil {
+		t.Fatal(err)
+	} else if !v2 {
+		t.Skip("OpenCode 2 unavailable")
+	}
+	slow, child := make(chan struct{}, 1), make(chan struct{}, 1)
+	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Messages []struct {
+				Role    string
+				Content any
+			}
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			http.Error(w, "invalid request", 400)
+			return
+		}
+		last := body.Messages[len(body.Messages)-1]
+		text := fmt.Sprint(last.Content)
+		w.Header().Set("Content-Type", "text/event-stream")
+		send := func(delta map[string]any, finish any) {
+			raw, _ := json.Marshal(map[string]any{"id": "x", "object": "chat.completion.chunk", "model": "mock", "created": 1, "choices": []any{map[string]any{"index": 0, "delta": delta, "finish_reason": finish}}})
+			_, _ = fmt.Fprintf(w, "data: %s\n\n", raw)
+			w.(http.Flusher).Flush()
+		}
+		call := func(name string, args map[string]any) {
+			input, _ := json.Marshal(args)
+			send(map[string]any{"role": "assistant", "tool_calls": []any{map[string]any{"index": 0, "id": "call_" + uuid.NewString(), "type": "function", "function": map[string]string{"name": name, "arguments": string(input)}}}}, nil)
+			send(map[string]any{}, "tool_calls")
+		}
+		switch {
+		case last.Role == "user" && strings.Contains(text, "DO_SHELL"):
+			call("shell", map[string]any{"command": "echo shell-output", "description": "Say hi"})
+		case last.Role == "user" && strings.Contains(text, "DO_WRITE"):
+			call("write", map[string]any{"path": "written.txt", "content": "hello\n"})
+		case last.Role == "user" && strings.Contains(text, "DO_ASK"):
+			call("question", map[string]any{"questions": []any{map[string]any{"question": "Pick one?", "header": "Pick", "options": []any{map[string]string{"label": "A", "description": "a"}, map[string]string{"label": "B", "description": "b"}}}}})
+		case last.Role == "user" && strings.Contains(text, "DO_SKILL"):
+			call("skill", map[string]any{"id": "greeter"})
+		case last.Role == "user" && strings.Contains(text, "DO_AGENT"):
+			prompt := "CHILD_WORK"
+			if strings.Contains(text, "SLOW_CHILD") {
+				prompt = "CHILD_SLOW"
+			}
+			call("subagent", map[string]any{"agent": "general", "description": "Look around", "prompt": prompt})
+		case last.Role == "user" && strings.Contains(text, "CHILD_SLOW"):
+			send(map[string]any{"role": "assistant", "content": "slow "}, nil)
+			select {
+			case child <- struct{}{}:
+			default:
+			}
+			select {
+			case <-r.Context().Done():
+				return
+			case <-time.After(3 * time.Second):
+			}
+			send(map[string]any{}, "stop")
+		case last.Role == "user" && strings.Contains(text, "DO_SLOW"):
+			send(map[string]any{"role": "assistant", "content": "slow "}, nil)
+			select {
+			case slow <- struct{}{}:
+			default:
+			}
+			select {
+			case <-r.Context().Done():
+				return
+			case <-time.After(3 * time.Second):
+			}
+			send(map[string]any{}, "stop")
+		default:
+			send(map[string]any{"role": "assistant", "content": "answer to " + strings.Trim(text, "[]")}, nil)
+			send(map[string]any{}, "stop")
+		}
+		_, _ = io.WriteString(w, "data: [DONE]\n\n")
+	}))
+	defer model.Close()
+	if err := os.MkdirAll(filepath.Join(root, ".opencode", "commands"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, ".opencode", "commands", "greet.md"), []byte("---\ndescription: Greets\n---\nGREETING $ARGUMENTS\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, ".opencode", "skills", "greeter"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, ".opencode", "skills", "greeter", "SKILL.md"), []byte("---\nname: greeter\ndescription: Greets people\n---\nSay hello.\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	settings := fmt.Sprintf(`{"permission":{"bash":"ask"},"provider":{"fixture":{"npm":"@ai-sdk/openai-compatible","options":{"baseURL":%q,"apiKey":"fixture"},"models":{"mock":{"name":"mock","tool_call":true}}}}}`, model.URL+"/v1")
+	env := map[string]string{"HOME": home, "PATH": os.Getenv("PATH"), "XDG_DATA_HOME": filepath.Join(home, "data"), "XDG_CACHE_HOME": filepath.Join(home, "cache"), "XDG_CONFIG_HOME": filepath.Join(home, "config"), "OPENCODE_DISABLE_AUTOUPDATE": "1", "OPENCODE_DISABLE_MODELS_FETCH": "1", "OPENCODE_CONFIG_CONTENT": settings}
+	db, _ := sqliteFixture(t)
+	seedSQLiteWorktrees(t, db, "work")
+	bus, _ := NewRuntimeEventBus("turns")
+	s := &ChatService{storage: db, events: bus, resources: NewWorktreeResources()}
+	defer s.openCodeHosts.stop("")
+	ctx, cancel := context.WithTimeout(t.Context(), 120*time.Second)
+	defer cancel()
+	session := ""
+	// run sends one message and answers its first request, if answer is set.
+	run := func(t *testing.T, text, command, decision string, answers map[string][]string, during func(*chatProviderTurn, context.CancelFunc)) (*c.ChatThreadSnapshot, error) {
+		t.Helper()
+		id := "chat-" + uuid.NewString()
+		seedSQLiteThread(t, db, "work", id, map[string]any{"status": "running", "latestTurn": map[string]string{"turnId": id, "state": "running", "requestedAt": chatNow()}})
+		turnCtx, stop := context.WithCancel(ctx)
+		defer stop()
+		p := &chatProviderTurn{service: s, execution: &chatExecution{logicalTurn: id, turnRoot: root, input: c.ChatSendInput{ThreadID: id, Content: text}, started: make(chan struct{})}, thread: c.ChatThread{ID: id, WorktreeID: "work"}, config: cfg, worktree: root, env: env, nativeID: id, resume: session, command: command, selection: &c.ModelSelection{Model: "fixture/mock"}, input: []codex.TurnInput{{Type: "text", Text: text}}, replies: map[string]chatProviderReply{}, requestIDs: map[string]string{}}
+		done := make(chan error, 1)
+		go func() { done <- p.runOpenCode(turnCtx) }()
+		if during != nil {
+			during(p, stop)
+		}
+		for decision != "" {
+			p.mu.Lock()
+			var reply chatProviderReply
+			for request, candidate := range p.replies {
+				reply = candidate
+				delete(p.replies, request)
+			}
+			p.mu.Unlock()
+			if reply != nil {
+				if err := reply(ctx, decision, answers); err != nil {
+					t.Fatal(err)
+				}
+				break
+			}
+			select {
+			case err := <-done:
+				t.Fatalf("ended before asking: %v", err)
+			case <-time.After(25 * time.Millisecond):
+			}
+		}
+		err := <-done
+		session = p.boundSessionID
+		snap, readErr := db.ReadChatSnapshot(id, 50, nil)
+		if readErr != nil {
+			t.Fatal(readErr)
+		}
+		return snap, err
+	}
+	said := func(snap *c.ChatThreadSnapshot) string {
+		var all []string
+		for _, m := range snap.Messages {
+			if m.Role == "assistant" {
+				all = append(all, m.Content)
+			}
+		}
+		return strings.Join(all, "|")
+	}
+	tool := func(t *testing.T, snap *c.ChatThreadSnapshot, name string) c.ChatActivity {
+		t.Helper()
+		for _, a := range snap.Activities {
+			if a.Tool != nil && a.Title == name {
+				return a
+			}
+		}
+		t.Fatalf("no %s call in %+v", name, snap.Activities)
+		return c.ChatActivity{}
+	}
+	complete := func(t *testing.T, err error) {
+		t.Helper()
+		if err != nil && !errors.Is(err, errChatTurnComplete) {
+			t.Fatal(err)
+		}
+	}
+	t.Run("answers", func(t *testing.T) {
+		snap, err := run(t, "first", "", "", nil, nil)
+		complete(t, err)
+		if said(snap) != "answer to first" {
+			t.Fatalf("reply %q", said(snap))
+		}
+	})
+	t.Run("approved command", func(t *testing.T) {
+		snap, err := run(t, "DO_SHELL one", "", "accept", nil, nil)
+		complete(t, err)
+		if a := tool(t, snap, "shell"); a.Status != "done" || !strings.Contains(a.Detail, "shell-output") || said(snap) == "" {
+			t.Fatalf("%+v, %q", a, said(snap))
+		}
+	})
+	t.Run("declined command", func(t *testing.T) {
+		snap, err := run(t, "DO_SHELL two", "", "decline", nil, nil)
+		complete(t, err)
+		if a := tool(t, snap, "shell"); a.Status != "declined" || strings.Contains(a.Detail, "shell-output") {
+			t.Fatalf("%+v", a)
+		}
+	})
+	t.Run("question", func(t *testing.T) {
+		snap, err := run(t, "DO_ASK", "", "accept", map[string][]string{"q0": {"B"}}, nil)
+		complete(t, err)
+		if !strings.Contains(said(snap), "B") {
+			t.Fatalf("the model did not get the answer: %q", said(snap))
+		}
+	})
+	t.Run("edit", func(t *testing.T) {
+		snap, err := run(t, "DO_WRITE", "", "", nil, nil)
+		complete(t, err)
+		if a := tool(t, snap, "write"); a.Status != "done" || len(a.Tool.Changes) != 1 || !strings.HasSuffix(a.Tool.Changes[0].Path, "written.txt") {
+			t.Fatalf("%+v", a)
+		}
+	})
+	t.Run("command", func(t *testing.T) {
+		snap, err := run(t, "/greet Ada", "greet", "", nil, nil)
+		complete(t, err)
+		if !strings.Contains(said(snap), "GREETING Ada") {
+			t.Fatalf("reply %q", said(snap))
+		}
+	})
+	t.Run("sub-agent", func(t *testing.T) {
+		snap, err := run(t, "DO_AGENT", "", "", nil, nil)
+		complete(t, err)
+		if a := tool(t, snap, "subagent"); a.Status != "done" || a.Payload["agentId"] == nil || said(snap) == "" {
+			t.Fatalf("%+v, %q", a, said(snap))
+		}
+	})
+	t.Run("stopped while a sub-agent works", func(t *testing.T) {
+		_, err := run(t, "DO_AGENT SLOW_CHILD", "", "", nil, func(_ *chatProviderTurn, stop context.CancelFunc) {
+			select {
+			case <-child:
+			case <-ctx.Done():
+			}
+			time.Sleep(time.Second) // The session has told that it waits.
+			stop()
+		})
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("stopped turn ended with %v", err)
+		}
+		conn, release, err := s.openCodeWorktree(ctx, cfg, root, env)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer release()
+		count := func() int {
+			active, err := conn.statuses(ctx)
+			if err != nil || len(active) != 0 {
+				t.Fatalf("still at work: %v, %v", active, err)
+			}
+			rows, _, err := openCode2Messages(ctx, conn.request, session, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			return len(rows)
+		}
+		before := count()
+		time.Sleep(4 * time.Second)
+		if after := count(); after != before {
+			t.Fatalf("the session went on after the stop: %d rows, then %d", before, after)
+		}
+	})
+	t.Run("stopped", func(t *testing.T) {
+		_, err := run(t, "DO_SLOW", "", "", nil, func(_ *chatProviderTurn, stop context.CancelFunc) {
+			select {
+			case <-slow:
+			case <-ctx.Done():
+			}
+			stop()
+		})
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("stopped turn ended with %v", err)
+		}
+		conn, release, err := s.openCodeWorktree(ctx, cfg, root, env)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer release()
+		if status, err := conn.writerAccess(ctx, session, root); err != nil || status != "available" {
+			t.Fatalf("the session still runs: %s, %v", status, err)
+		}
+	})
+	t.Run("history", func(t *testing.T) {
+		adapter, err := s.openOpenCodeHistory(ctx, cfg, env, root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer adapter.close()
+		listed, err := adapter.list(ctx)
+		if err != nil || len(listed) != 1 || listed[0].id != session {
+			t.Fatalf("listed %+v, %v", listed, err)
+		}
+		h, err := adapter.read(ctx, listed[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		var users []string
+		for _, m := range h.messages {
+			if m.Role == "user" {
+				users = append(users, m.Content)
+			}
+		}
+		if len(users) != 9 || users[0] != "first" {
+			t.Fatalf("imported %q", users)
+		}
+	})
+	t.Run("fork", func(t *testing.T) {
+		conn, release, err := s.openCodeWorktree(ctx, cfg, root, env)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer release()
+		rows, _, err := openCode2Messages(ctx, conn.request, session, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var users []string
+		for _, row := range rows {
+			if row["type"] == "user" {
+				users = append(users, chatProviderString(row, "id"))
+			}
+		}
+		child, err := conn.fork(ctx, session, users[1], root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows, _, err = openCode2Messages(ctx, conn.request, child, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		kept := 0
+		for _, row := range rows {
+			if row["type"] == "user" {
+				kept++
+			}
+		}
+		if kept != 1 {
+			t.Fatalf("an edit of the second message kept %d", kept)
+		}
+		if err := conn.compact(ctx, child, openCodeModelRef{ProviderID: "fixture", ID: "mock"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := conn.archive(ctx, child, true); err != nil {
+			t.Fatal(err)
+		}
+		if err := conn.remove(ctx, child); err != nil {
+			t.Fatal(err)
+		}
+		text, err := conn.generate(ctx, "TITLE", openCodeModelRef{ProviderID: "fixture", ID: "mock"})
+		if err != nil || !strings.Contains(text, "TITLE") {
+			t.Fatalf("generated %q, %v", text, err)
+		}
+	})
+	t.Run("models", func(t *testing.T) {
+		models, _, err := readOpenCodeCatalog(ctx, cfg, providers.ProbeCommandOptions{Cwd: root, Env: probeEnvironmentEntries(env), Kind: cfg.Kind})
+		if err != nil || !slices.ContainsFunc(models, func(m c.ProviderModel) bool { return m.ID == "fixture/mock" }) {
+			t.Fatalf("listed %+v, %v", models, err)
+		}
+	})
+	t.Run("skill use", func(t *testing.T) {
+		snap, err := run(t, "DO_SKILL", "", "", nil, nil)
+		complete(t, err)
+		if a := tool(t, snap, "skill"); a.Status != "done" {
+			t.Fatalf("%+v", a)
+		}
+		databases, _ := filepath.Glob(filepath.Join(home, "data", "opencode", "*.db"))
+		var used []string
+		for _, path := range databases {
+			if _, err := readOpenCodeSkillUses(ctx, path, 0, func(name string, _ int64) { used = append(used, name) }); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if !slices.Equal(used, []string{"opencode:greeter"}) {
+			t.Fatalf("counted %v in %v", used, databases)
+		}
+	})
+	t.Run("connection test", func(t *testing.T) {
+		for _, raw := range []string{`{}`, `{"package":"aisdk:@ai-sdk/openai-compatible","settings":{}}`} {
+			provider := c.CustomProvider{ID: "gateway", Name: "Gateway", API: "@ai-sdk/openai-compatible", BaseURL: model.URL + "/v1", APIKey: "fixture", Models: []c.CustomProviderModel{{ID: "mock"}}, Raw: json.RawMessage(raw)}
+			config, err := c.ParseProviderInstanceConfig([]byte(mcpJSON(map[string]any{"instanceId": "fixture", "kind": "opencode", "displayName": "OpenCode", "enabled": true, "binaryPath": binary})))
+			if err != nil {
+				t.Fatal(err)
+			}
+			result, err := testOpenCodeProvider(ctx, *config, env, home, provider)
+			if err != nil || !result.OK {
+				t.Fatalf("%s: %+v, %v", raw, result, err)
+			}
+		}
+	})
+	t.Run("configured server", func(t *testing.T) {
+		serverCtx, stop := context.WithCancel(ctx)
+		serverEnv := maps.Clone(env)
+		serverEnv["OPENCODE_PASSWORD"] = "fixture"
+		cmd := exec.CommandContext(serverCtx, binary, "serve", "--hostname", "127.0.0.1", "--port", "0")
+		cmd.Dir, cmd.Env = root, probeEnvironmentEntries(serverEnv)
+		out, err := cmd.StdoutPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		defer func() { stop(); _ = cmd.Wait() }()
+		address := ""
+		for lines := providerLines(out); address == "" && lines.Scan(); {
+			_, address, _ = strings.Cut(lines.Text(), "listening on ")
+		}
+		local, previous := cfg, session
+		defer func() { cfg, session = local, previous; delete(env, "OPENCODE_PASSWORD") }()
+		cfg.ServerURL, session = &address, ""
+		env["OPENCODE_PASSWORD"] = "fixture"
+		snap, err := run(t, "remote", "", "", nil, nil)
+		complete(t, err)
+		if said(snap) != "answer to remote" {
+			t.Fatalf("reply %q", said(snap))
+		}
+		if _, version, err := readOpenCodeCatalog(ctx, cfg, providers.ProbeCommandOptions{Cwd: root, Env: probeEnvironmentEntries(env), Kind: cfg.Kind}); err != nil || !openCodeVersion2(&version) {
+			t.Fatalf("version %q, %v", version, err)
+		}
+	})
+	t.Run("sent while answering", func(t *testing.T) {
+		for len(slow) > 0 {
+			<-slow
+		}
+		var chat string
+		snap, err := run(t, "DO_SLOW", "", "", nil, func(p *chatProviderTurn, _ context.CancelFunc) {
+			<-slow
+			chat = p.thread.ID
+			send := c.ChatSendInput{ThreadID: chat, CommandID: uuid.NewString(), MessageID: uuid.NewString(), Content: "second thought"}
+			err := db.mutateChat(chat, func(thread *c.ChatThread, write *chatWrite) error {
+				write.Messages = append(write.Messages, c.ChatMessage{ID: send.MessageID, ThreadID: chat, Role: "user", Content: send.Content, Ordinal: thread.NextOrdinal, CreatedAt: chatNow(), UpdatedAt: chatNow()})
+				thread.NextOrdinal++
+				return nil
+			})
+			if err != nil {
+				t.Error(err)
+			}
+			s.mu.Lock()
+			if s.direct == nil {
+				s.direct = map[string][]chatDirectInput{}
+			}
+			s.direct[chat] = append(s.direct[chat], chatDirectInput{input: send})
+			s.mu.Unlock()
+			s.directSignal(p.execution)
+		})
+		complete(t, err)
+		if !strings.Contains(said(snap), "second thought") {
+			t.Fatalf("the message did not reach the turn: %q", said(snap))
+		}
+	})
 }

@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"strconv"
 	"strings"
 
 	c "github.com/JonZhang3/hearth/internal/contracts"
@@ -156,9 +155,6 @@ func (d *desktop) openCodeProvidersBackend(entry c.ProviderSettingsEntry) custom
 		testTimeout:       tr.SettingsProvidersOpenCodeProvidersTestTimeout,
 		testNoModel:       tr.SettingsProvidersOpenCodeProvidersTestNoModel,
 	}
-	if version := openCodeMajorVersion(entry); version >= 2 {
-		backend.unsupported = tr.SettingsProvidersOpenCodeProvidersVersion2(*entry.Snapshot.Version)
-	}
 	return backend
 }
 
@@ -174,19 +170,4 @@ func (d *desktop) openCodeProvidersDocument(document *c.OpenCodeProvidersDocumen
 		}
 	}
 	return result, nil
-}
-
-// openCodeMajorVersion reads the major version the last probe reported, such
-// as 1 for "1.19.6"; 0 means unknown.
-func openCodeMajorVersion(entry c.ProviderSettingsEntry) int {
-	if entry.Snapshot == nil || entry.Snapshot.Version == nil {
-		return 0
-	}
-	text := strings.TrimPrefix(strings.TrimSpace(*entry.Snapshot.Version), "v")
-	major, _, _ := strings.Cut(text, ".")
-	value, err := strconv.Atoi(major)
-	if err != nil {
-		return 0
-	}
-	return value
 }

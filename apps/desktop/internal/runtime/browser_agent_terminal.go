@@ -90,8 +90,11 @@ func (s *TerminalService) attachTerminalBrowser(launch *mcpLaunch, config c.Prov
 			name: map[string]any{"type": "http", "url": address, "headers": auth},
 		}}))
 	case "opencode":
-		server := mcpJSON(map[string]any{"type": "remote", "url": address, "headers": auth, "oauth": false, "enabled": true})
-		inline, err := patchMcpDocument(openCodeInlineConfig(env), true, "mcp", name, json.RawMessage(server))
+		server := map[string]any{"type": "remote", "url": address, "headers": auth, "oauth": false, "enabled": true}
+		if launch.openCode2 {
+			server["codemode"] = false
+		}
+		inline, err := patchMcpDocument(openCodeInlineConfig(env), true, "mcp", name, json.RawMessage(mcpJSON(server)))
 		if err != nil {
 			return errors.New("Invalid OpenCode inline configuration")
 		}

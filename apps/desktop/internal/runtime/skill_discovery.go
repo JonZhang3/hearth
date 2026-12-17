@@ -23,6 +23,7 @@ const maxSkillBytes = 256 * 1024
 
 type discoveredSkill struct {
 	name, description, path, scope, source, invocation string
+	folder                                             string // The last part of the path it was found at, which can be a link.
 	enabled, native                                    bool
 	command                                            bool
 	removed                                            bool // In a directory that holds no installed Skills.
@@ -71,7 +72,7 @@ func scanSkillFiles(ctx context.Context, root skillRoot, includeRemoved bool) []
 			if name == "" {
 				name = filepath.Base(canonical)
 			}
-			result = append(result, discoveredSkill{name: name, description: fields["description"], path: file, scope: root.scope, source: root.source, enabled: true, removed: removed})
+			result = append(result, discoveredSkill{name: name, folder: filepath.Base(path), description: fields["description"], path: file, scope: root.scope, source: root.source, enabled: true, removed: removed})
 			return
 		}
 		entries, err := os.ReadDir(canonical)

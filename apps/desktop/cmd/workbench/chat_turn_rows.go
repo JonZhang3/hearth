@@ -558,7 +558,13 @@ const chatTurnPreparing = "preparing"
 
 // chatTurnStageLabel names what a Turn not yet started waits on.
 func chatTurnStageLabel(tr i18n.Translator, stage string) string {
+	stage, percent, _ := strings.Cut(stage, ":")
 	switch stage {
+	case c.ChatTurnStageMigrating:
+		if percent != "" {
+			return tr.ChatStageMigratingProgress(percent)
+		}
+		return tr.ChatStageMigrating()
 	case c.ChatTurnStageLaunching:
 		return tr.ChatStageLaunching()
 	case c.ChatTurnStageOpening:

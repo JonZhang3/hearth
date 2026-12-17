@@ -109,37 +109,45 @@ func (s *SkillCatalog) composerResourcesFor(ctx context.Context, cfg c.ProviderI
 	if err != nil {
 		return nil, err
 	}
+	var live []c.ChatResource
+	byFolder := false
+	if cfg.Kind == "claude" || cfg.Kind == "opencode" {
+		if live, byFolder, err = s.nativeComposerResources(ctx, cfg, cwd, env, sources); err != nil {
+			return nil, err
+		}
+	}
+	// called is the name the Provider lists a Skill by.
+	called := func(skill discoveredSkill) string {
+		if byFolder && skill.folder != "" {
+			return strings.ToLower(skill.folder)
+		}
+		return strings.ToLower(strings.TrimSpace(skill.name))
+	}
 	names := map[string]bool{}
 	// A disabled file-backed Skill must not reappear under a native invocation of the same name.
 	disabled := map[string]bool{}
 	for _, skill := range discovered {
 		path := skillPath(skill.path)
 		if !skill.enabled || path != "" && slices.Contains(settings.DisabledSkillIDs, skillID("path\x00"+path)) {
-			disabled[strings.ToLower(skill.name)] = true
+			disabled[called(skill)] = true
 			if cfg.Kind == "claude" && skill.scope == "plugin" {
 				disabled[strings.ToLower(claudePluginSkill(path))] = true
 			}
 		}
 	}
-	if cfg.Kind == "claude" || cfg.Kind == "opencode" {
-		live, err := s.nativeComposerResources(ctx, cfg, cwd, env, sources)
-		if err != nil {
-			return nil, err
-		}
-		for _, item := range live {
-			name := strings.ToLower(item.Name)
-			if item.Kind != "agent" {
-				if names[name] || name == "" || core.UTF16Length(name) > 256 || strings.ContainsAny(name, " \t\r\n/") || item.Kind == "skill" && disabled[name] {
-					continue
-				}
-				names[name] = true
+	for _, item := range live {
+		name := strings.ToLower(item.Name)
+		if item.Kind != "agent" {
+			if names[name] || name == "" || core.UTF16Length(name) > 256 || strings.ContainsAny(name, " \t\r\n/") || item.Kind == "skill" && disabled[name] {
+				continue
 			}
-			resources = append(resources, item)
+			names[name] = true
 		}
+		resources = append(resources, item)
 	}
 
 	for _, skill := range discovered {
-		name := strings.ToLower(strings.TrimSpace(skill.name))
+		name := called(skill)
 		path := skillPath(skill.path)
 		if name == "" || names[name] || !skill.enabled || path != "" && slices.Contains(settings.DisabledSkillIDs, skillID("path\x00"+path)) {
 			continue
@@ -169,7 +177,9 @@ func (s *SkillCatalog) composerResourcesFor(ctx context.Context, cfg c.ProviderI
 	return resources, nil
 }
 
-func (s *SkillCatalog) nativeComposerResources(parent context.Context, cfg c.ProviderInstanceConfig, cwd string, env map[string]string, sources map[string]composerSkillSource) ([]c.ChatResource, error) {
+// nativeComposerResources lists what the Provider itself offers. byFolder tells
+// that it names a Skill after its folder, as OpenCode 2 does.
+func (s *SkillCatalog) nativeComposerResources(parent context.Context, cfg c.ProviderInstanceConfig, cwd string, env map[string]string, sources map[string]composerSkillSource) ([]c.ChatResource, bool, error) {
 	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
 	defer cancel()
 	var resources []c.ChatResource
@@ -179,12 +189,12 @@ func (s *SkillCatalog) nativeComposerResources(parent context.Context, cfg c.Pro
 		launch := mcpLaunch{arguments: cfg.LaunchArgs, cleanup: func() {}}
 		defer func() { launch.cleanup() }()
 		if err := s.applyDisabled(ctx, cfg, cwd, env, &launch); err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		cfg.LaunchArgs = launch.arguments
 		init, err := readClaudeInitialization(ctx, cfg, providers.ProbeCommandOptions{Cwd: cwd, Kind: cfg.Kind, Env: probeEnvironmentEntries(env)})
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		for _, cmd := range init.Commands {
 			item := c.ChatResource{Kind: "skill", Execution: "native", Invocation: cmd.Name, Name: cmd.Name, Description: cmd.Description}
@@ -196,26 +206,23 @@ func (s *SkillCatalog) nativeComposerResources(parent context.Context, cfg c.Pro
 			}
 			resources = append(resources, item)
 		}
-		return resources, nil
+		return resources, false, nil
 	}
-	call, closeWorktree, err := s.chats.openCodeWorktree(ctx, cfg, cwd, env)
+	conn, closeWorktree, err := s.chats.openCodeWorktree(ctx, cfg, cwd, env)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	defer closeWorktree()
-	var catalog []struct {
-		Name, Description, Source, Template string
-		Hints                               []string
-	}
-	if _, err := call(ctx, "GET", "/command", nil, &catalog); err != nil {
-		return nil, err
+	catalog, err := conn.commands(ctx)
+	if err != nil {
+		return nil, false, err
 	}
 	for _, cmd := range catalog {
 		item := c.ChatResource{Kind: "command", Name: cmd.Name, Description: cmd.Description}
 		if hint := strings.TrimSpace(strings.Join(cmd.Hints, " ")); hint != "" {
 			item.ArgumentHint = &hint
 		}
-		if cmd.Source == "skill" {
+		if cmd.Skill != "" {
 			if sources != nil {
 				sources[cmd.Name] = composerSkillSource{template: cmd.Template}
 			}
@@ -223,14 +230,14 @@ func (s *SkillCatalog) nativeComposerResources(parent context.Context, cfg c.Pro
 		}
 		resources = append(resources, item)
 	}
-	var agents []struct{ Name string }
-	if _, err := call(ctx, "GET", "/agent", nil, &agents); err != nil {
-		return nil, err
+	agents, err := conn.agents(ctx)
+	if err != nil {
+		return nil, false, err
 	}
 	for _, agent := range agents {
-		resources = append(resources, c.ChatResource{Kind: "agent", Name: agent.Name})
+		resources = append(resources, c.ChatResource{Kind: "agent", Name: agent.ID})
 	}
-	return resources, nil
+	return resources, conn.v2, nil
 }
 
 // Resolve typed and selected invocations against the catalog belonging to this turn.

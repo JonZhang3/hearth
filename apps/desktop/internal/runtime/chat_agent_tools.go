@@ -315,7 +315,7 @@ func chatToolMCPHandler(name, instructions string, tools []agentTool, binding *o
 		}
 		server.AddTool(tool, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 			if binding != nil {
-				if err := binding.claim(ctx, t.Name, req.Params.Arguments); err != nil {
+				if err := binding.claim(ctx, t.Name, req.Params.Meta, req.Params.Arguments); err != nil {
 					return nil, err
 				}
 			}

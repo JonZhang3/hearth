@@ -42,17 +42,18 @@ func openCodeProjectDirs(cwd string) []string {
 
 // openCodeSkillRules is what one OpenCode launch is told about Skills.
 type openCodeSkillRules struct {
-	denied []string
+	denied  []string
+	folders []string // The same for 2.x, which names a Skill after its folder.
 	// Configured agents, and those of the older "mode" field. Their own
 	// permissions come after the general ones, so each needs the rule too.
 	agents, modes []string
 }
 
 func (rules openCodeSkillRules) key() string {
-	if len(rules.denied) == 0 {
+	if len(rules.denied)+len(rules.folders) == 0 {
 		return ""
 	}
-	return mcpJSON([][]string{rules.denied, rules.agents, rules.modes})
+	return mcpJSON([][]string{rules.denied, rules.folders, rules.agents, rules.modes})
 }
 
 // openCodeSettings reads what decides about Skills in the configuration that
@@ -64,19 +65,40 @@ func openCodeSettings(userHome, cwd string, env map[string]string) (rules openCo
 		if json.Unmarshal(maskMcpJSONC(raw), &fields) != nil {
 			return
 		}
-		for name, found := range map[string]map[string]bool{"agent": agents, "mode": modes} {
+		for name, found := range map[string]map[string]bool{"agent": agents, "agents": agents, "mode": modes} {
 			var entries map[string]json.RawMessage
 			_ = json.Unmarshal(fields[name], &entries)
 			for entry := range entries {
 				found[entry] = true
 			}
 		}
+		// 2.x lists them without the object around.
 		var skills struct{ Paths []string }
-		_ = json.Unmarshal(fields["skills"], &skills)
+		if json.Unmarshal(fields["skills"], &skills) != nil {
+			_ = json.Unmarshal(fields["skills"], &skills.Paths)
+		}
 		for _, path := range skills.Paths {
 			skillPaths = append(skillPaths, ExpandProviderHome(path, userHome, cwd))
 		}
 	}
+	for _, raw := range openCodeConfigDocuments(userHome, cwd, env, func(root string) {
+		_ = filepath.WalkDir(root, func(path string, _ fs.DirEntry, err error) error {
+			if name, ok := strings.CutSuffix(path, ".md"); ok && err == nil {
+				name, _ = filepath.Rel(root, name)
+				agents[filepath.ToSlash(name)] = true
+			}
+			return nil
+		})
+	}) {
+		read(raw)
+	}
+	rules.agents, rules.modes = slices.Sorted(maps.Keys(agents)), slices.Sorted(maps.Keys(modes))
+	return rules, skillPaths
+}
+
+// openCodeConfigDocuments reads the configuration that applies in cwd. agents,
+// when set, is called with each directory that can define agents in files.
+func openCodeConfigDocuments(userHome, cwd string, env map[string]string, agents func(root string)) (documents [][]byte) {
 	managed := "/etc/opencode"
 	switch runtime.GOOS {
 	case "darwin":
@@ -98,33 +120,42 @@ func openCodeSettings(userHome, cwd string, env map[string]string) (rules openCo
 		for _, kind := range []string{"agent", "agents", "mode", "modes"} {
 			root, err := filepath.EvalSymlinks(filepath.Join(dir, kind))
 			// A project's own "agents" directory is not configuration.
-			if err != nil || slices.Contains(project, dir) {
+			if err != nil || agents == nil || slices.Contains(project, dir) {
 				continue
 			}
-			_ = filepath.WalkDir(root, func(path string, _ fs.DirEntry, err error) error {
-				if name, ok := strings.CutSuffix(path, ".md"); ok && err == nil {
-					name, _ = filepath.Rel(root, name)
-					agents[filepath.ToSlash(name)] = true
-				}
-				return nil
-			})
+			agents(root)
 		}
 	}
 	for _, file := range files {
 		if info, err := os.Stat(file); err == nil && info.Mode().IsRegular() && info.Size() <= maxMcpDocument {
 			raw, _ := os.ReadFile(file)
-			read(raw)
+			documents = append(documents, raw)
 		}
 	}
-	read(openCodeInlineConfig(env))
-	rules.agents, rules.modes = slices.Sorted(maps.Keys(agents)), slices.Sorted(maps.Keys(modes))
-	return rules, skillPaths
+	return append(documents, openCodeInlineConfig(env))
+}
+
+// openCode2ServerNames lists the MCP servers configured for OpenCode 2 in cwd.
+// Its "debug config" would start a server that stays.
+func openCode2ServerNames(userHome, cwd string, env map[string]string) map[string]bool {
+	names := map[string]bool{}
+	for _, raw := range openCodeConfigDocuments(userHome, cwd, env, nil) {
+		var config struct{ MCP mcpEntries }
+		if json.Unmarshal(maskMcpJSONC(raw), &config) == nil {
+			entries, _ := openCodeServerEntries(config.MCP)
+			for name := range entries {
+				names[name] = true
+			}
+		}
+	}
+	return names
 }
 
 // openCodeDenied lists the Skills OpenCode must not offer in cwd: those turned
 // off in Settings, and removed ones, which OpenCode loads all the same.
-// OpenCode knows a Skill only by name and may load any of several copies, so a
-// name that also belongs to an enabled Skill stays available.
+// OpenCode knows a Skill only by name, 2.x by that of its folder, and may load
+// any of several copies, so a name that also belongs to an enabled Skill stays
+// available.
 func (s *SkillCatalog) openCodeDenied(ctx context.Context, cfg c.ProviderInstanceConfig, cwd string, env map[string]string) (openCodeSkillRules, error) {
 	if s == nil || cfg.ServerURL != nil {
 		return openCodeSkillRules{}, nil // Hearth does not launch an external server.
@@ -142,6 +173,7 @@ func (s *SkillCatalog) openCodeDenied(ctx context.Context, cfg c.ProviderInstanc
 	}
 	off := s.disabled()
 	denied, enabled := map[string]bool{}, map[string]bool{}
+	deniedFolders, enabledFolders := map[string]bool{}, map[string]bool{}
 	scanned := map[string]bool{}
 	for _, root := range roots {
 		if scanned[root.path] {
@@ -150,14 +182,15 @@ func (s *SkillCatalog) openCodeDenied(ctx context.Context, cfg c.ProviderInstanc
 		scanned[root.path] = true
 		for _, skill := range scanSkillFiles(ctx, root, true) {
 			if skill.removed || off(skill.path) {
-				denied[skill.name] = true
+				denied[skill.name], deniedFolders[skill.folder] = true, true
 			} else {
-				enabled[skill.name] = true
+				enabled[skill.name], enabledFolders[skill.folder] = true, true
 			}
 		}
 	}
 	maps.DeleteFunc(denied, func(name string, _ bool) bool { return enabled[name] })
-	rules.denied = slices.Sorted(maps.Keys(denied))
+	maps.DeleteFunc(deniedFolders, func(name string, _ bool) bool { return enabledFolders[name] })
+	rules.denied, rules.folders = slices.Sorted(maps.Keys(denied)), slices.Sorted(maps.Keys(deniedFolders))
 	return rules, ctx.Err()
 }
 
@@ -165,12 +198,16 @@ func (s *SkillCatalog) openCodeDenied(ctx context.Context, cfg c.ProviderInstanc
 // rules, as OpenCode applies the last match. The rule has a wildcard key of
 // its own. The user's "skill" rule may be a single word such as "deny", which
 // writing to that key would replace, allowing every other Skill.
-func denyOpenCodeSkills(rules openCodeSkillRules, env map[string]string) error {
-	if len(rules.denied) == 0 {
+func denyOpenCodeSkills(rules openCodeSkillRules, env map[string]string, v2 bool) error {
+	denied := rules.denied
+	if v2 {
+		denied = rules.folders
+	}
+	if len(denied) == 0 {
 		return nil
 	}
 	names := map[string]string{}
-	for _, name := range rules.denied {
+	for _, name := range denied {
 		names[name] = "deny"
 	}
 	deny := func(owner *orderedObject) error {
@@ -188,9 +225,9 @@ func denyOpenCodeSkills(rules openCodeSkillRules, env map[string]string) error {
 	if err != nil {
 		return err
 	}
-	// OpenCode merges this variable after the configuration, and ignores it
+	// OpenCode 1 merges this variable after the configuration, and ignores it
 	// unless it is an object.
-	if permission, err := parseOrderedObject([]byte(env["OPENCODE_PERMISSION"])); err == nil {
+	if permission, err := parseOrderedObject([]byte(env["OPENCODE_PERMISSION"])); err == nil && !v2 {
 		raw, err := withOpenCodeSkillRule(permission, names).MarshalJSON()
 		if err != nil {
 			return err

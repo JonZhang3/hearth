@@ -61,7 +61,7 @@ func (s *SkillCatalog) applyDisabled(ctx context.Context, cfg c.ProviderInstance
 		if err != nil {
 			return err
 		}
-		return denyOpenCodeSkills(denied, env)
+		return denyOpenCodeSkills(denied, env, launch.openCode2)
 	case "pi":
 		return disablePiSkills(s.disabledPaths(ctx, cfg, cwd, env), launch)
 	}

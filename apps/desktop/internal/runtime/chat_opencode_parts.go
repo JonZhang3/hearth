@@ -38,10 +38,10 @@ func applyOpenCodeTool(a *c.ChatActivity, part map[string]any) {
 		payload["webSearch"] = map[string]any{"operation": "search", "query": input["query"]}
 	case "skill":
 		tool.Action = "use-skill"
-		target = chatProviderString(input, "name")
+		target = chatProviderString(input, "name", "id")
 	case "lsp":
 		target = strings.TrimSpace(chatProviderString(input, "operation") + " " + target)
-	case "task":
+	case "task", "subagent":
 		tool.Action = "agent"
 		target = chatProviderString(input, "description")
 		if id := chatProviderString(meta, "sessionId", "sessionID"); id != "" {
@@ -54,8 +54,9 @@ func applyOpenCodeTool(a *c.ChatActivity, part map[string]any) {
 		payload["target"] = target
 	}
 	output := chatProviderString(state, "output", "error")
-	if name == "bash" {
-		if state["status"] == "running" {
+	shell := name == "bash" || name == "shell"
+	if shell {
+		if state["status"] == "running" && output == "" {
 			output = chatProviderString(meta, "output")
 		}
 		if code, ok := meta["exit"].(float64); ok && state["status"] == "completed" {
@@ -70,7 +71,7 @@ func applyOpenCodeTool(a *c.ChatActivity, part map[string]any) {
 	}
 	a.Detail = output
 	delete(payload, "result")
-	if name == "bash" {
+	if shell {
 		payload["aggregatedOutput"] = output
 	}
 	for _, raw := range historyRows(state["attachments"]) {
@@ -101,7 +102,7 @@ func applyOpenCodeTool(a *c.ChatActivity, part map[string]any) {
 	}
 	if len(tool.Results) > 0 && output != "" {
 		kind := c.ChatToolResultKind("text")
-		if name == "bash" {
+		if shell {
 			kind = "terminal"
 		} else {
 			a.Detail = ""
@@ -113,7 +114,7 @@ func applyOpenCodeTool(a *c.ChatActivity, part map[string]any) {
 	}
 	for _, raw := range historyRows(meta["files"]) {
 		f := accountObject(raw)
-		path := chatProviderString(f, "movePath", "filePath", "relativePath")
+		path := chatProviderString(f, "movePath", "filePath", "relativePath", "file")
 		if path != "" {
 			change := c.ChatToolChange{Path: path, Diff: chatProviderString(f, "patch")}
 			if chatProviderString(f, "movePath") != "" {
@@ -147,13 +148,13 @@ func openCodeEditedParts(part map[string]any) []c.SourceControlDiff {
 	}
 	switch part["tool"] {
 	case "edit", "write":
-		if path := chatProviderString(chatProviderObject(state, "input"), "filePath"); path != "" {
+		if path := chatProviderString(chatProviderObject(state, "input"), "filePath", "path"); path != "" {
 			files = append(files, c.SourceControlDiff{Path: path})
 		}
-	case "apply_patch":
+	case "apply_patch", "patch":
 		for _, v := range historyRows(chatProviderObject(state, "metadata")["files"]) {
 			f := accountObject(v)
-			path := chatProviderString(f, "filePath", "relativePath")
+			path := chatProviderString(f, "filePath", "relativePath", "file")
 			file := c.SourceControlDiff{Path: path}
 			if dst := chatProviderString(f, "movePath"); dst != "" {
 				file.PreviousPath, file.Path = path, dst

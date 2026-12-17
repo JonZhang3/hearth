@@ -40,6 +40,8 @@ type mcpLaunch struct {
 	browserPolicy string
 	browserSource browserToolSource
 	skills        string // The disabledRevision it applies.
+	openCode2     bool   // The CLI to launch is OpenCode 2.
+	managed       []string
 }
 
 type mcpLaunchEndpoint struct {
@@ -187,6 +189,10 @@ func (source mcpNameSource) read(ctx context.Context, cfg c.ProviderInstanceConf
 
 func (s *McpSettings) prepareLaunchScoped(parent context.Context, cfg c.ProviderInstanceConfig, cwd string, env map[string]string, args []string, reserved map[string]bool, scope mcpLaunchScope, source mcpNameSource) (mcpLaunch, error) {
 	launch := mcpLaunch{arguments: slices.Clone(args), cleanup: func() {}}
+	var err error
+	if launch.openCode2, err = openCodeBinaryVersion2(parent, cfg, cwd, env); err != nil {
+		return launch, err
+	}
 	if s == nil {
 		return launch, nil
 	}
@@ -219,6 +225,11 @@ func (s *McpSettings) prepareLaunchScoped(parent context.Context, cfg c.Provider
 	}
 	if cfg.Kind == "opencode" && (cfg.ServerURL != nil || slices.Contains(args, "attach")) {
 		return launch, mcpError("MCP_INTERFACE_UNAVAILABLE")
+	}
+	if launch.openCode2 {
+		source = func() (mcpNativeNames, error) {
+			return mcpNativeNames{configured: openCode2ServerNames(mcpFirst(env["HOME"], s.home), cwd, env)}, nil
+		}
 	}
 	native, err := source.read(ctx, cfg, cwd, env, args)
 	if err != nil {
@@ -312,25 +323,39 @@ func (s *McpSettings) prepareLaunchScoped(parent context.Context, cfg c.Provider
 		}
 	case "opencode":
 		inline := openCodeInlineConfig(env)
-		var existing struct{ MCP map[string]any }
+		var existing struct{ MCP mcpEntries }
 		if json.Unmarshal(maskMcpJSONC(inline), &existing) != nil {
 			err = mcpError("MCP_CONFIG_INVALID")
 			return launch, err
 		}
+		document := mcpDocument{key: "mcp", jsonc: true}
+		if launch.openCode2 {
+			// It prefers the entry in its own group, so change a server there.
+			existing.MCP, document.native = openCodeServerEntries(existing.MCP)
+		}
 		set := func(name string, value map[string]any) {
 			if err == nil {
-				inline, err = patchMcpDocument(inline, true, "mcp", name, json.RawMessage(mcpJSON(value)))
+				inline, err = document.patch(inline, name, json.RawMessage(mcpJSON(value)))
 			}
 		}
 		for _, record := range records {
 			item := bindings[record.Name]
-			old, _ := existing.MCP[item.name].(map[string]any)
-			if old == nil {
+			launch.managed = append(launch.managed, item.name)
+			var old map[string]any
+			if json.Unmarshal(existing.MCP[item.name], &old) != nil || old == nil {
 				old = map[string]any{}
 			}
+			taken := names[item.name] || reserved[item.name]
+			if launch.openCode2 && old["type"] == nil {
+				// 2.x replaces a server's whole entry, and drops one that
+				// only turns it off.
+				old = map[string]any{"type": "remote", "url": item.address}
+			}
 			old["enabled"] = false
-			set(item.name, old)
-			if names[item.name] {
+			if !launch.openCode2 || taken {
+				set(item.name, old)
+			}
+			if names[item.name] || launch.openCode2 && taken {
 				launch.expected[item.name] = mcpLaunchEndpoint{}
 			}
 			launch.expected[item.alias] = mcpLaunchEndpoint{address: item.address, enabled: record.Providers[cfg.InstanceID]}
@@ -340,6 +365,9 @@ func (s *McpSettings) prepareLaunchScoped(parent context.Context, cfg c.Provider
 			return launch, err
 		}
 		env["OPENCODE_CONFIG_CONTENT"] = string(inline)
+		if launch.openCode2 {
+			break // Its server tells the effective settings once it runs.
+		}
 		var effective struct{ MCP mcpEntries }
 		raw, probeErr := probeMcpConfig(ctx, cfg, cwd, env, []string{"debug", "config"})
 		if probeErr != nil || json.Unmarshal(raw, &effective) != nil {

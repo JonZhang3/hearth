@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/JonZhang3/hearth/apps/desktop/internal/icons"
@@ -93,7 +94,7 @@ func (d *desktop) chatApprovalCard(ctx *n.Context, panel n.Element, activity c.C
 			d.showChatError(err)
 		}
 	}
-	if activity.Payload["provider"] == "opencode" {
+	if activity.Payload["provider"] == "opencode" && slices.ContainsFunc(approval.Options, func(choice chatApprovalOption) bool { return choice.ID == "acceptAlways" }) {
 		n.Text(ctx, tr.ChatPermissionOpenCodeScope()).FillWidth().Wrap().FontSize(t.SmallFontSize()).TextColor(t.Tokens.Color("muted-foreground"))
 	}
 

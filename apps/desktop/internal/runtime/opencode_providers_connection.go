@@ -52,7 +52,11 @@ func testOpenCodeProvider(ctx context.Context, config c.ProviderInstanceConfig, 
 	if err != nil {
 		return nil, err
 	}
-	value, err := mergeOpenCodeProvider(provider)
+	merge := mergeOpenCodeProvider
+	if isOpenCode2Provider(provider.Raw) {
+		merge, doc.key = mergeOpenCode2Provider, "providers"
+	}
+	value, err := merge(provider)
 	if err != nil {
 		return nil, err
 	}
@@ -96,13 +100,22 @@ func testOpenCodeProvider(ctx context.Context, config c.ProviderInstanceConfig, 
 			return cmd.Run()
 		})
 	}
+	list, ask := []string{"models", provider.ID}, []string{"run", "--pure"}
+	v2, err := openCodeBinaryVersion2(ctx, config, dir, env)
+	if err != nil {
+		return finish(err.Error()), nil
+	}
+	if v2 {
+		// Without the flag 2.x leaves a server running.
+		list, ask = []string{"models", "--standalone"}, []string{"run", "--standalone"}
+	}
 	model := ""
 	if len(provider.Models) > 0 {
 		model = provider.Models[0].ID
 	} else {
 		// A Provider OpenCode includes lists its models without the form.
 		var stdout, stderr bytes.Buffer
-		if err := run(&stdout, &stderr, "models", provider.ID); err != nil {
+		if err := run(&stdout, &stderr, list...); err != nil {
 			return finish(openCodeFailureMessage(err, stdout.String(), stderr.String())), nil
 		}
 		scanner := bufio.NewScanner(&stdout)
@@ -119,7 +132,7 @@ func testOpenCodeProvider(ctx context.Context, config c.ProviderInstanceConfig, 
 	}
 	result.Model = model
 	var stdout, stderr bytes.Buffer
-	err = run(&stdout, &stderr, "run", "--pure", "--model", provider.ID+"/"+model, "Reply with OK.")
+	err = run(&stdout, &stderr, append(ask, "--model", provider.ID+"/"+model, "Reply with OK.")...)
 	if err == nil {
 		result.OK, result.Reason = true, ""
 		return finish(""), nil

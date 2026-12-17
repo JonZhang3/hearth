@@ -16,7 +16,7 @@ import (
 	c "github.com/JonZhang3/hearth/internal/contracts"
 )
 
-// openCodeConfigFiles are the files OpenCode 1.x merges from a configuration
+// openCodeConfigFiles are the files OpenCode merges from a configuration
 // directory, lowest precedence first.
 var openCodeConfigFiles = []string{"config.json", "opencode.json", "opencode.jsonc"}
 
@@ -85,8 +85,8 @@ func (set openCodeConfigSet) key() string {
 }
 
 // OpenCodeProvidersFile edits the provider entries of a local OpenCode
-// instance's configuration outside projects, in the OpenCode 1.x format. The files stay
-// the only record: Hearth reads them on every request and rewrites only the
+// instance's configuration outside projects. A new entry has the 1.x format, which
+// 2.x reads too; an entry in the format of 2.x keeps it. The files stay the only record: Hearth reads them on every request and rewrites only the
 // entry it was given, keeping comments and every other key as found.
 type OpenCodeProvidersFile struct {
 	Registry    *ProviderRegistryState
@@ -190,10 +190,8 @@ func (f OpenCodeProvidersFile) catalog(ctx context.Context, config c.ProviderIns
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	var response struct {
-		All []struct{ ID, Name string }
-	}
-	if err := fetchOpenCodeProviders(ctx, config, providers.ProbeCommandOptions{Cwd: f.Home, Env: probeEnvironmentEntries(env), Kind: config.Kind}, &response); err != nil {
+	response, err := fetchOpenCodeCatalog(ctx, config, providers.ProbeCommandOptions{Cwd: f.Home, Env: probeEnvironmentEntries(env), Kind: config.Kind})
+	if err != nil {
 		return nil, err
 	}
 	catalog := &c.OpenCodeProvidersCatalog{Providers: []c.CustomProviderChoice{}}
@@ -286,8 +284,15 @@ func readOpenCodeProviders(set openCodeConfigSet) (*c.OpenCodeProvidersDocument,
 		if err != nil {
 			return nil, openCodeProvidersError("OPENCODE_PROVIDERS_UNREADABLE", doc.path+" is not a valid OpenCode configuration.", doc.path)
 		}
+		native, err := root.object("providers")
+		if err != nil {
+			return nil, openCodeProvidersError("OPENCODE_PROVIDERS_UNREADABLE", doc.path+" is not a valid OpenCode configuration.", doc.path)
+		}
+		for _, id := range native.keys {
+			providers.set(id, native.values[id]) // It wins over an older entry of the name.
+		}
 		for _, id := range providers.keys {
-			provider, err := readOpenCodeProvider(id, providers.values[id])
+			provider, err := readOpenCodeProvider(id, providers.values[id], doc.native[id])
 			if err != nil {
 				return nil, openCodeProvidersError("OPENCODE_PROVIDERS_UNREADABLE", doc.path+" is not a valid OpenCode configuration.", doc.path)
 			}
@@ -304,10 +309,13 @@ func readOpenCodeProviders(set openCodeConfigSet) (*c.OpenCodeProvidersDocument,
 	return document, nil
 }
 
-func readOpenCodeProvider(id string, raw json.RawMessage) (c.CustomProvider, error) {
+func readOpenCodeProvider(id string, raw json.RawMessage, native bool) (c.CustomProvider, error) {
 	entry, err := parseOrderedObject(raw)
 	if err != nil {
 		return c.CustomProvider{}, err
+	}
+	if native {
+		return readOpenCode2Provider(id, raw, entry)
 	}
 	options, err := entry.object("options")
 	if err != nil {
@@ -390,7 +398,12 @@ func writeOpenCodeProvider(set openCodeConfigSet, input c.OpenCodeProvidersSaveP
 	if input.Provider.ID != input.EditID && len(owners(input.Provider.ID)) > 0 {
 		return openCodeProvidersError("OPENCODE_PROVIDERS_DUPLICATE", "Another Provider has this ID.", "")
 	}
-	value, err := mergeOpenCodeProvider(*input.Provider)
+	merge := mergeOpenCodeProvider
+	if doc.native[input.EditID] {
+		merge = mergeOpenCode2Provider
+		doc.native[input.Provider.ID] = true
+	}
+	value, err := merge(*input.Provider)
 	if err != nil {
 		return err
 	}
@@ -538,4 +551,135 @@ func (o *orderedObject) setObject(key string, value *orderedObject) error {
 	}
 	o.set(key, encoded)
 	return nil
+}
+
+// openCode2ProviderPackage is how 2.x names a package of the AI SDK.
+const openCode2ProviderPackage = "aisdk:"
+
+// isOpenCode2Provider recognizes an entry in the format of 2.x.
+func isOpenCode2Provider(raw json.RawMessage) bool {
+	var entry map[string]json.RawMessage
+	_ = json.Unmarshal(raw, &entry)
+	return entry["npm"] == nil && entry["options"] == nil && (entry["package"] != nil || entry["settings"] != nil)
+}
+
+func readOpenCode2Provider(id string, raw json.RawMessage, entry *orderedObject) (c.CustomProvider, error) {
+	settings, err := entry.object("settings")
+	if err != nil {
+		return c.CustomProvider{}, err
+	}
+	provider := c.CustomProvider{ID: id, Name: entry.text("name"), API: strings.TrimPrefix(entry.text("package"), openCode2ProviderPackage), BaseURL: settings.text("baseURL"), APIKey: settings.text("apiKey"), Models: []c.CustomProviderModel{}, Raw: raw}
+	models, err := entry.object("models")
+	if err != nil {
+		return c.CustomProvider{}, err
+	}
+	for _, key := range models.keys {
+		var item struct {
+			Name         string
+			Limit        struct{ Context, Output json.RawMessage }
+			Capabilities struct {
+				Input     []string
+				Reasoning struct{ Supported bool }
+			}
+		}
+		if err := json.Unmarshal(models.values[key], &item); err != nil {
+			return c.CustomProvider{}, err
+		}
+		provider.Models = append(provider.Models, c.CustomProviderModel{
+			ID: key, Name: item.Name, Raw: models.values[key], Reasoning: item.Capabilities.Reasoning.Supported,
+			Images:        slices.Contains(item.Capabilities.Input, "image"),
+			ContextWindow: piModelsTokenCount(item.Limit.Context), MaxTokens: piModelsTokenCount(item.Limit.Output),
+		})
+	}
+	return provider, nil
+}
+
+// mergeOpenCode2Provider is mergeOpenCodeProvider for an entry of 2.x.
+func mergeOpenCode2Provider(provider c.CustomProvider) (json.RawMessage, error) {
+	entry := newOrderedObject()
+	var err error
+	if len(provider.Raw) > 0 {
+		if entry, err = parseOrderedObject(provider.Raw); err != nil {
+			return nil, err
+		}
+	}
+	entry.setText("name", provider.Name)
+	if strings.TrimPrefix(entry.text("package"), openCode2ProviderPackage) != provider.API {
+		name := provider.API
+		if name != "" {
+			name = openCode2ProviderPackage + name
+		}
+		entry.setText("package", name)
+	}
+	settings, err := entry.object("settings")
+	if err != nil {
+		return nil, err
+	}
+	settings.setText("baseURL", provider.BaseURL)
+	settings.setText("apiKey", provider.APIKey)
+	if err := entry.setObject("settings", settings); err != nil {
+		return nil, err
+	}
+	current, err := entry.object("models")
+	if err != nil {
+		return nil, err
+	}
+	models := newOrderedObject()
+	for _, model := range provider.Models {
+		item := newOrderedObject()
+		raw := model.Raw
+		if len(raw) == 0 {
+			raw = current.values[model.ID]
+		}
+		if len(raw) > 0 {
+			if item, err = parseOrderedObject(raw); err != nil {
+				return nil, err
+			}
+		}
+		item.setText("name", model.Name)
+		capabilities, err := item.object("capabilities")
+		if err != nil {
+			return nil, err
+		}
+		reasoning, err := capabilities.object("reasoning")
+		if err != nil {
+			return nil, err
+		}
+		if supported := string(reasoning.values["supported"]) == "true"; model.Reasoning && !supported {
+			capabilities.setValue("reasoning", map[string]bool{"supported": true})
+		} else if !model.Reasoning && supported {
+			capabilities.remove("reasoning")
+		}
+		var input []string
+		_ = json.Unmarshal(capabilities.values["input"], &input)
+		if images := slices.Contains(input, "image"); model.Images && !images {
+			if len(input) == 0 {
+				input = []string{"text"}
+			}
+			capabilities.setValue("input", append(input, "image"))
+		} else if !model.Images && images {
+			capabilities.setValue("input", slices.DeleteFunc(input, func(kind string) bool { return kind == "image" }))
+		}
+		if err := item.setObject("capabilities", capabilities); err != nil {
+			return nil, err
+		}
+		limit, err := item.object("limit")
+		if err != nil {
+			return nil, err
+		}
+		limit.setTokenCount("context", model.ContextWindow)
+		limit.setTokenCount("output", model.MaxTokens)
+		if err := item.setObject("limit", limit); err != nil {
+			return nil, err
+		}
+		encoded, err := item.MarshalJSON()
+		if err != nil {
+			return nil, err
+		}
+		models.set(model.ID, encoded)
+	}
+	if err := entry.setObject("models", models); err != nil {
+		return nil, err
+	}
+	return entry.MarshalJSON()
 }

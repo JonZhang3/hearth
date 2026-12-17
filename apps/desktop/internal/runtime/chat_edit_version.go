@@ -287,24 +287,16 @@ func (service *ChatService) branchEditedMessage(ctx context.Context, input chatE
 			session.NativeSessionID = id
 			return service.commitEditedVersion(ctx, thread, *message, session, child, input)
 		}
-		request, closeClient, err := service.openCodeWorktree(ctx, *config, worktree.Path, env)
+		conn, closeClient, err := service.openCodeWorktree(ctx, *config, worktree.Path, env)
 		if err != nil {
 			return nil, err
 		}
 		defer closeClient()
-		var child struct{ ID, ParentID, Directory string }
-		payload := map[string]string{}
-		if boundary.NativeID != "" {
-			payload["messageID"] = boundary.NativeID
-		}
-		_, err = request(ctx, "POST", "/session/"+boundary.SessionID+"/fork", payload, &child)
+		child, err := conn.fork(ctx, boundary.SessionID, boundary.NativeID, worktree.Path)
 		if err != nil {
 			return nil, err
 		}
-		if child.ID == "" || child.ID == boundary.SessionID || strings.ContainsAny(child.ID, "/\\?#%") || (child.ParentID != "" && child.ParentID != boundary.SessionID) || !sameHistoryPath(child.Directory, worktree.Path) {
-			return nil, errors.New("OpenCode returned an unrelated fork")
-		}
-		return service.commitEditedVersion(ctx, thread, *message, session, child.ID, input)
+		return service.commitEditedVersion(ctx, thread, *message, session, child, input)
 	}
 	selection := session.ModelSelection
 	if selection == nil {
