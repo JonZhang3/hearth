@@ -2711,6 +2711,68 @@ func TestOpenCodeDecliningQuestionsKeepsTurnRunning(t *testing.T) {
 	}
 }
 
+// The turn waits for an answer that never arrived, so the user must be able to
+// give it again, but never for a request the server has ended meanwhile.
+func TestOpenCodeAnswerThatFailedToSendCanBeGivenAgain(t *testing.T) {
+	t.Parallel()
+	db, _ := sqliteFixture(t)
+	seedSQLiteWorktrees(t, db, "ws")
+	seedSQLiteThread(t, db, "ws", "chat", map[string]any{"status": "running", "latestTurn": map[string]string{"turnId": "one", "state": "running"}})
+	bus, _ := NewRuntimeEventBus("answers")
+	e := &chatExecution{logicalTurn: "one", input: c.ChatSendInput{ThreadID: "chat"}}
+	p := &chatProviderTurn{service: &ChatService{storage: db, events: bus}, nativeID: "chat", config: c.ProviderInstanceConfig{Kind: "opencode"}, execution: e, requestIDs: map[string]string{}, replies: map[string]chatProviderReply{}}
+	var failure error
+	var meanwhile func() error
+	dispatch := func(context.Context, string, string, any, any) (*http.Response, error) {
+		if meanwhile != nil {
+			if err := meanwhile(); err != nil {
+				t.Error(err)
+			}
+		}
+		return nil, failure
+	}
+	event := func(kind string, props map[string]any) error {
+		return p.openCodeRequestEvent(t.Context(), dispatch, kind, props)
+	}
+	lost := errors.New("connection reset")
+	for _, kind := range []string{"permission", "question"} {
+		for _, test := range []struct {
+			name      string
+			failure   error
+			meanwhile func(id string) error
+			open      bool
+		}{
+			{"lost", lost, nil, true},
+			{"unavailable", openCodeHTTPError(http.StatusServiceUnavailable), nil, true},
+			{"unknown", openCodeHTTPError(http.StatusNotFound), nil, false},
+			{"settled", lost, func(id string) error {
+				return event(kind+".replied", map[string]any{"requestID": id, "reply": "once", "answers": []any{[]any{"a"}}})
+			}, false},
+			{"unlisted", lost, func(string) error { return p.expireUnlisted(map[string]bool{}) }, false},
+		} {
+			id := kind + "-" + test.name
+			if err := event(kind+".asked", map[string]any{"id": id, "permission": "read", "questions": []any{map[string]any{"question": "Choose", "options": []any{map[string]any{"label": "a"}}}}}); err != nil {
+				t.Fatal(err)
+			}
+			failure, meanwhile = test.failure, nil
+			if test.meanwhile != nil {
+				meanwhile = func() error { return test.meanwhile(id) }
+			}
+			if err := p.reply(t.Context(), p.requestIDs[id], "decline", nil); !errors.Is(err, test.failure) {
+				t.Fatalf("%s: the failure was reported as %v", id, err)
+			}
+			if p.asks(id) != test.open {
+				t.Fatalf("%s: can be answered again: %v", id, !test.open)
+			}
+			if failure, meanwhile = nil, nil; test.open {
+				if err := p.reply(t.Context(), p.requestIDs[id], "decline", nil); err != nil || p.asks(id) {
+					t.Fatalf("%s: the second answer failed: %v", id, err)
+				}
+			}
+		}
+	}
+}
+
 // The real Pi subprocess must receive exactly the text the user entered and
 // retire timed-out requests even while other dialogs are still open.
 func TestPiLiveDialogsPreserveAnswersAndExpireIndependently(t *testing.T) {

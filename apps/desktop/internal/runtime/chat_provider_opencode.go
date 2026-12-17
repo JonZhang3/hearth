@@ -739,20 +739,7 @@ func (p *chatProviderTurn) runOpenCode(parent context.Context) (turnErr error) {
 				}
 			}
 		}
-		p.mu.Lock()
-		var expired []string
-		for providerID, id := range p.requestIDs {
-			if !live[providerID] && p.replies[id] != nil {
-				expired = append(expired, providerID)
-			}
-		}
-		p.mu.Unlock()
-		for _, id := range expired {
-			if err := p.expire(id); err != nil {
-				return false, err
-			}
-		}
-		return false, nil
+		return false, p.expireUnlisted(live)
 	}
 	sessionIdle := func() bool {
 		var statuses map[string]map[string]any
@@ -1167,19 +1154,91 @@ func (p *chatProviderTurn) openCodeRequestEvent(ctx context.Context, request ope
 	id := chatProviderString(props, "requestID")
 	switch kind {
 	case "question.replied":
-		return p.resolveRequest(id, props["answers"])
+		return p.closeRequest(id, props["answers"])
 	case "question.rejected":
-		return p.resolveRequest(id, "decline")
+		return p.closeRequest(id, "decline")
 	case "permission.replied":
 		decision := map[string]string{"once": "accept", "always": "acceptAlways", "reject": "decline"}[chatProviderString(props, "reply")]
 		if decision == "" {
-			return p.expire(id)
+			return p.withdrawRequest(id)
 		}
-		return p.resolveRequest(id, decision)
+		return p.closeRequest(id, decision)
 	default:
 		return p.openCodeInteraction(ctx, request, kind, props)
 	}
 }
+
+// retryable keeps a request open when its answer did not get through, as the
+// server still waits. An answer whose response was lost may have arrived: then
+// the server tells that it is settled, or no longer lists or knows the request.
+func (p *chatProviderTurn) retryable(id string, send chatProviderReply) chatProviderReply {
+	var reply chatProviderReply
+	reply = func(call context.Context, decision string, answers map[string][]string) error {
+		err := send(call, decision, answers)
+		if err == nil {
+			return nil
+		}
+		p.mu.Lock()
+		outcome, ended := p.outcomes[id]
+		p.replies[p.requestIDs[id]] = reply
+		p.mu.Unlock()
+		if outcome != nil {
+			return errors.Join(err, p.resolveRequest(id, outcome))
+		}
+		// 2.x refuses a second answer to a form as a conflict.
+		var status openCodeHTTPError
+		if ended || openCodeNotFound(err) || errors.As(err, &status) && status == http.StatusConflict {
+			return errors.Join(err, p.expire(id))
+		}
+		return err
+	}
+	return reply
+}
+
+// endRequest records how the server ended a request, for a reply still under
+// way. An outcome already known stays.
+func (p *chatProviderTurn) endRequest(id string, outcome any) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.outcomes[id] != nil {
+		return
+	}
+	if p.outcomes == nil {
+		p.outcomes = map[string]any{}
+	}
+	p.outcomes[id] = outcome
+}
+
+// closeRequest ends a request the server has an outcome for.
+func (p *chatProviderTurn) closeRequest(id string, outcome any) error {
+	p.endRequest(id, outcome)
+	return p.resolveRequest(id, outcome)
+}
+
+// withdrawRequest ends a request the server no longer waits on.
+func (p *chatProviderTurn) withdrawRequest(id string) error {
+	p.endRequest(id, nil)
+	return p.expire(id)
+}
+
+// expireUnlisted withdraws the requests missing from what the server lists.
+func (p *chatProviderTurn) expireUnlisted(live map[string]bool) error {
+	p.mu.Lock()
+	var gone []string
+	for id := range p.requestIDs {
+		if !live[id] {
+			gone = append(gone, id)
+		}
+	}
+	p.mu.Unlock()
+	for _, id := range gone {
+		if err := p.withdrawRequest(id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (p *chatProviderTurn) openCodeInteraction(ctx context.Context, request openCodeRequest, kind string, props map[string]any) error {
 	switch kind {
 	case "question.asked":
@@ -1190,7 +1249,7 @@ func (p *chatProviderTurn) openCodeInteraction(ctx context.Context, request open
 		}
 		props["itemId"] = chatProviderString(chatProviderObject(props, "tool"), "callID")
 		props["canDecline"] = true
-		return p.request("provider.question", id, props, func(call context.Context, decision string, answers map[string][]string) error {
+		return p.request("provider.question", id, props, p.retryable(id, func(call context.Context, decision string, answers map[string][]string) error {
 			if decision == "decline" {
 				_, err := request(call, "POST", "/question/"+id+"/reject", nil, nil)
 				return err
@@ -1206,7 +1265,7 @@ func (p *chatProviderTurn) openCodeInteraction(ctx context.Context, request open
 			}
 			_, err := request(call, "POST", "/question/"+id+"/reply", map[string]any{"answers": results}, nil)
 			return err
-		})
+		}))
 	case "permission.asked":
 		id := chatProviderString(props, "id")
 		if id == "" || strings.ContainsAny(id, "/\\?#%") {
@@ -1218,7 +1277,7 @@ func (p *chatProviderTurn) openCodeInteraction(ctx context.Context, request open
 				return nil
 			}
 		}
-		return p.request("provider.approval", id, openCodeApprovalPayload(props), func(call context.Context, decision string, _ map[string][]string) error {
+		return p.request("provider.approval", id, openCodeApprovalPayload(props), p.retryable(id, func(call context.Context, decision string, _ map[string][]string) error {
 			var reply string
 			switch decision {
 			case "accept":
@@ -1232,7 +1291,7 @@ func (p *chatProviderTurn) openCodeInteraction(ctx context.Context, request open
 			}
 			_, err := request(call, "POST", "/permission/"+id+"/reply", map[string]any{"reply": reply}, nil)
 			return err
-		})
+		}))
 	}
 	return nil
 }

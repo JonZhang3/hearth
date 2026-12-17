@@ -52,7 +52,6 @@ type openCode2Turn struct {
 	children           map[string]string         // Names of sub-agent calls.
 	asked              map[string]string         // Tool calls by the request they wait on.
 	forms              map[string][]map[string]any
-	answered           map[string]any  // Outcomes by request, nil when the server only stopped listing it. Guarded by p.mu.
 	declined           map[string]bool // Tool calls the user refused.
 	strangers          map[string]bool // Sessions that belong to other Chats.
 	refused            map[string]bool // Sessions whose run the user's refusal ends.
@@ -67,7 +66,7 @@ type openCode2Stall struct {
 }
 
 func newOpenCode2Turn(p *chatProviderTurn, conn openCodeConnection) *openCode2Turn {
-	return &openCode2Turn{p: p, conn: conn, recovered: map[string][sha256.Size]byte{}, tools: map[string]map[string]any{}, toolOrder: map[string]string{}, blocks: map[string]int{}, children: map[string]string{}, asked: map[string]string{}, forms: map[string][]map[string]any{}, answered: map[string]any{}, declined: map[string]bool{}, strangers: map[string]bool{}, refused: map[string]bool{}}
+	return &openCode2Turn{p: p, conn: conn, recovered: map[string][sha256.Size]byte{}, tools: map[string]map[string]any{}, toolOrder: map[string]string{}, blocks: map[string]int{}, children: map[string]string{}, asked: map[string]string{}, forms: map[string][]map[string]any{}, declined: map[string]bool{}, strangers: map[string]bool{}, refused: map[string]bool{}}
 }
 
 func openCode2Error(value any) error {

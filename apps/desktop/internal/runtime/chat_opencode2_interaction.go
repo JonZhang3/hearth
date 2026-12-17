@@ -48,7 +48,7 @@ func (t *openCode2Turn) interaction(ctx context.Context, kind string, props map[
 		// There is nothing the server would remember.
 		payload["availableDecisions"] = []string{"accept", "decline"}
 	}
-	return t.p.request("provider.approval", id, payload, t.retryable(id, func(call context.Context, decision string, _ map[string][]string) error {
+	return t.p.request("provider.approval", id, payload, t.p.retryable(id, func(call context.Context, decision string, _ map[string][]string) error {
 		reply := map[string]string{"accept": "once", "acceptAlways": "always", "decline": "reject"}[decision]
 		if reply == "" {
 			return errors.New("unsupported OpenCode approval decision")
@@ -56,42 +56,6 @@ func (t *openCode2Turn) interaction(ctx context.Context, kind string, props map[
 		_, err := t.connection().request(call, http.MethodPost, path, map[string]string{"decision": reply}, nil)
 		return err
 	}))
-}
-
-// retryable keeps a request open when its answer did not get through, as the
-// server still waits. An answer whose response was lost may have arrived: then
-// the server tells that it is settled, or no longer lists or knows the request.
-func (t *openCode2Turn) retryable(id string, send chatProviderReply) chatProviderReply {
-	var reply chatProviderReply
-	reply = func(call context.Context, decision string, answers map[string][]string) error {
-		err := send(call, decision, answers)
-		if err == nil {
-			return nil
-		}
-		t.p.mu.Lock()
-		outcome, ended := t.answered[id]
-		t.p.replies[t.p.requestIDs[id]] = reply
-		t.p.mu.Unlock()
-		// The server refuses a second answer to a form as a conflict.
-		var status openCodeHTTPError
-		if outcome != nil {
-			return errors.Join(err, t.p.resolveRequest(id, outcome))
-		}
-		if ended || openCodeNotFound(err) || errors.As(err, &status) && status == http.StatusConflict {
-			return errors.Join(err, t.p.expire(id))
-		}
-		return err
-	}
-	return reply
-}
-
-// closeRequest ends a request the server has an outcome for. A reply still
-// under way finds the outcome here.
-func (t *openCode2Turn) closeRequest(id string, outcome any) error {
-	t.p.mu.Lock()
-	t.answered[id] = outcome
-	t.p.mu.Unlock()
-	return t.p.resolveRequest(id, outcome)
 }
 
 func (t *openCode2Turn) form(id, session string, props map[string]any) error {
@@ -129,7 +93,7 @@ func (t *openCode2Turn) form(id, session string, props map[string]any) error {
 		}
 		return err
 	}
-	return t.p.request("provider.question", id, map[string]any{"itemId": tool, "canDecline": true, "questions": questions}, t.retryable(id, reply))
+	return t.p.request("provider.question", id, map[string]any{"itemId": tool, "canDecline": true, "questions": questions}, t.p.retryable(id, reply))
 }
 
 // ownsElicitation tells whether this turn's tool call made an MCP server open a
@@ -323,10 +287,10 @@ func (t *openCode2Turn) resolved(kind string, props map[string]any) error {
 		if decision == "decline" {
 			t.declined[call], t.refused[chatProviderString(props, "sessionID")] = true, true
 		}
-		return t.closeRequest(id, decision)
+		return t.p.closeRequest(id, decision)
 	case "form.cancelled":
 		t.declined[call], t.refused[chatProviderString(props, "sessionID")] = true, true
-		return t.closeRequest(id, "decline")
+		return t.p.closeRequest(id, "decline")
 	}
 	answer := chatProviderObject(props, "answer")
 	ordered := make([][]string, 0, len(t.forms[id]))
@@ -343,7 +307,7 @@ func (t *openCode2Turn) resolved(kind string, props map[string]any) error {
 		}
 		ordered = append(ordered, values)
 	}
-	return t.closeRequest(id, ordered)
+	return t.p.closeRequest(id, ordered)
 }
 
 // pendingInteractions shows what still waits for the user after the event
@@ -387,24 +351,5 @@ func (t *openCode2Turn) pendingInteractions(ctx context.Context) error {
 			}
 		}
 	}
-	t.p.mu.Lock()
-	var expired []string
-	for providerID, id := range t.p.requestIDs {
-		if live[providerID] {
-			continue
-		}
-		if t.p.replies[id] != nil {
-			expired = append(expired, providerID)
-		} else if _, ok := t.answered[providerID]; !ok {
-			// A reply still under way must not open the request again.
-			t.answered[providerID] = nil
-		}
-	}
-	t.p.mu.Unlock()
-	for _, id := range expired {
-		if err := t.p.expire(id); err != nil {
-			return err
-		}
-	}
-	return nil
+	return t.p.expireUnlisted(live)
 }

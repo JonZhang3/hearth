@@ -43,7 +43,10 @@ type chatProviderTurn struct {
 	mu                         sync.Mutex
 	replies                    map[string]chatProviderReply
 	requestIDs                 map[string]string
-	stream                     providerStream
+	// outcomes tells how the Provider ended a request, by its ID there. It is
+	// nil for one that only stopped waiting.
+	outcomes map[string]any
+	stream   providerStream
 }
 
 // Some providers repeat the start signal and others only report the boundary.
