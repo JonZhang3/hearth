@@ -403,7 +403,7 @@ func (d *desktop) providerModelTooltip(ctx *n.Context, anchor n.Element, model c
 	for _, field := range fields {
 		description = append(description, field[0]+": "+field[1])
 	}
-	const maxWidth = 288
+	const maxWidth = 420
 	options := u.TooltipOptions{Side: n.AnchorTop, MaxWidth: maxWidth}
 	if len(fields) == 0 {
 		description = append(description, tr.ProviderModelsNoMetadata())
@@ -427,6 +427,14 @@ func (d *desktop) providerModelTooltip(ctx *n.Context, anchor n.Element, model c
 			}
 			labelColor := t.Tokens.Color("muted-foreground")
 			for _, field := range fields {
+				if measure(field[0])+gap+measure(field[1]) > maxContentWidth {
+					// A value too long to sit beside its label reads better below it.
+					n.Column(ctx).Width(maxContentWidth).MaxWidthPercent(100).Children(func() {
+						n.Text(ctx, field[0]).TextColor(labelColor)
+						n.Text(ctx, field[1]).MinWidth(0)
+					})
+					continue
+				}
 				n.Row(ctx).Width(min(contentWidth, maxContentWidth)).MaxWidthPercent(100).Gap(gap).AlignItems(n.Start).Children(func() {
 					n.Text(ctx, field[0]).MaxWidthPercent(55).TextColor(labelColor)
 					n.Text(ctx, field[1]).Grow(1).MinWidth(0).TextAlign(n.End)
