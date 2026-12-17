@@ -21,6 +21,18 @@ type piProcess struct {
 	side             bool
 	legacySettlement bool
 	stepLimit        time.Duration
+	launched         time.Time
+
+	// Owned by whoever reads lines.
+	answered  bool             // Pi has loaded its extensions and reads its input.
+	questions []piHeldQuestion // Asked while no turn could show them.
+}
+
+// piHeldQuestion is a question an extension asked outside a run. Pi gives up
+// on it at expires, if it has a time limit.
+type piHeldQuestion struct {
+	event   map[string]any
+	expires time.Time
 }
 
 // piLaunchFingerprint covers what a Pi process reads at launch.
@@ -59,7 +71,7 @@ func (service *ChatService) startPiProcess(ctx context.Context, thread c.ChatThr
 	if err != nil {
 		return nil, err
 	}
-	return &piProcess{lineProcess: base, session: session, side: thread.IsSideChat(), legacySettlement: legacy, stepLimit: cmp.Or(service.piStepLimit, piStepLimit)}, nil
+	return &piProcess{lineProcess: base, session: session, side: thread.IsSideChat(), legacySettlement: legacy, stepLimit: cmp.Or(service.piStepLimit, piStepLimit), launched: time.Now()}, nil
 }
 
 // providerVersionAtLeast reports what the last check of an installation found.
@@ -91,10 +103,22 @@ func (p *piProcess) idle(stop <-chan struct{}, activity func()) bool {
 
 // hold keeps what Pi reports from the start of a run no turn reads, such as one
 // an extension began. Once the run has something to show, Pi is replying. A run
-// that ends before then leaves nothing to read.
+// that ends before then leaves nothing to read. A question can hold Pi up
+// without a run, so it waits for the next turn.
 func (p *piProcess) hold(line []byte) {
 	var event map[string]any
-	if p.side || json.Unmarshal(line, &event) != nil {
+	if json.Unmarshal(line, &event) != nil {
+		return
+	}
+	if len(p.held) == 0 && event["type"] == "extension_ui_request" && isPiQuestion(event) {
+		question := piHeldQuestion{event: event}
+		if limit, ok := piQuestionLimit(event); ok {
+			question.expires = time.Now().Add(limit)
+		}
+		p.questions = append(p.questions, question)
+		return
+	}
+	if p.side {
 		return
 	}
 	switch kind := event["type"]; {
@@ -110,6 +134,35 @@ func (p *piProcess) hold(line []byte) {
 		p.replying = true
 	}
 	p.held = append(p.held, line)
+}
+
+// takeHeld puts the questions first, with the time each has left, and leaves
+// out those Pi no longer waits for.
+func (p *piProcess) takeHeld() chan []byte {
+	var lines [][]byte
+	for _, question := range p.questions {
+		if !question.expires.IsZero() {
+			left := time.Until(question.expires)
+			if left <= 0 {
+				continue
+			}
+			question.event["timeout"] = float64(left) / float64(time.Millisecond)
+		}
+		if line, err := json.Marshal(question.event); err == nil {
+			lines = append(lines, line)
+		}
+	}
+	p.questions, p.held = nil, append(lines, p.held...)
+	return p.lineProcess.takeHeld()
+}
+
+// readyLimit is how long Pi may take to answer its next request. One started
+// before the message can still be loading its extensions.
+func (p *piProcess) readyLimit() time.Duration {
+	if p.answered {
+		return p.stepLimit
+	}
+	return max(p.stepLimit, time.Until(p.launched.Add(piLaunchLimit)))
 }
 
 // piStopGrace is how long Pi may take to stop a turn before its process ends.

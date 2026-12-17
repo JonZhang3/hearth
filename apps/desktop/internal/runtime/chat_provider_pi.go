@@ -43,8 +43,7 @@ func (p *chatProviderTurn) runPi(parent context.Context) (result error) {
 		process = nil
 	}
 	var err error
-	launched := process == nil
-	if !launched {
+	if process != nil {
 		p.execution.timing.mark("reuse")
 	} else {
 		reportChatTurnStage(ctx, chatProcessStage(p.resume != ""))
@@ -330,11 +329,7 @@ func (p *chatProviderTurn) runPi(parent context.Context) (result error) {
 		}
 		return err
 	}
-	launchLimit := process.stepLimit
-	if launched {
-		launchLimit = piLaunchLimit
-	}
-	startup, questionOpen := time.NewTimer(launchLimit), false
+	startup, questionOpen := time.NewTimer(process.readyLimit()), false
 	defer startup.Stop()
 	held := process.takeHeld()
 	for {
@@ -522,7 +517,7 @@ func (p *chatProviderTurn) runPi(parent context.Context) (result error) {
 			}
 			startup.Reset(process.stepLimit)
 			if id == stateID {
-				stateKnown = true
+				stateKnown, process.answered = true, true
 				data := chatProviderObject(event, "data")
 				cursor := chatProviderString(data, "sessionFile")
 				if p.resume != "" && !sameHistoryPath(cursor, p.resume) {
@@ -915,26 +910,35 @@ func (p *chatProviderTurn) expirePiQuestions() {
 // asksPiQuestion tells whether event is a question not asked before. Extensions
 // report their status and notices the same way.
 func (p *chatProviderTurn) asksPiQuestion(event map[string]any) bool {
-	id := chatProviderString(event, "id")
+	if !isPiQuestion(event) {
+		return false
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.requestIDs[chatProviderString(event, "id")] == ""
+}
+
+// isPiQuestion tells whether an extension's request waits for an answer.
+func isPiQuestion(event map[string]any) bool {
 	switch event["method"] {
 	case "select", "confirm", "input", "editor":
-		p.mu.Lock()
-		defer p.mu.Unlock()
-		return id != "" && p.requestIDs[id] == ""
+		return chatProviderString(event, "id") != ""
 	}
 	return false
 }
 
+// piQuestionLimit is how long Pi waits for an answer to a question, if not
+// without end.
+func piQuestionLimit(event map[string]any) (time.Duration, bool) {
+	timeout, ok := event["timeout"].(float64)
+	return time.Duration(min(timeout, 86400000*365) * float64(time.Millisecond)), ok && timeout > 0
+}
+
 func (p *chatProviderTurn) handlePiQuestion(ctx context.Context, event map[string]any, send func(map[string]any) error) error {
+	if !isPiQuestion(event) {
+		return nil
+	}
 	operation, id := chatProviderString(event, "method"), chatProviderString(event, "id")
-	if id == "" {
-		return nil
-	}
-	switch operation {
-	case "select", "confirm", "input", "editor":
-	default:
-		return nil
-	}
 	event["operation"] = operation
 	event["canCancel"] = true
 	p.mu.Lock()
@@ -944,8 +948,8 @@ func (p *chatProviderTurn) handlePiQuestion(ctx context.Context, event map[strin
 		return nil
 	}
 	var deadline time.Time
-	if timeout, ok := event["timeout"].(float64); ok && timeout > 0 {
-		deadline = time.Now().Add(time.Duration(min(timeout, 86400000*365)) * time.Millisecond)
+	if limit, ok := piQuestionLimit(event); ok {
+		deadline = time.Now().Add(limit)
 		event["expiresAt"] = deadline.UnixMilli()
 	}
 	if call := chatProviderString(event, "toolCallId"); call != "" {

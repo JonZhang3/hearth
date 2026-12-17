@@ -1078,12 +1078,13 @@ for line in sys.stdin:
 // with that reason, as Pi quits without the answer.
 func TestPiQuestionBeforeTheMessageReachesTheUser(t *testing.T) {
 	t.Parallel()
-	for _, scenario := range []string{"ready", "starting", "starting with status"} {
+	for _, scenario := range []string{"ready", "starting", "starting with status", "drafting", "starting while drafting"} {
 		t.Run(scenario, func(t *testing.T) {
 			t.Parallel()
-			starting := scenario != "ready"
+			starting := strings.HasPrefix(scenario, "starting")
+			drafting := strings.HasSuffix(scenario, "drafting")
 			session := uuid.NewString()
-			service, storage, _ := fixtureChatService(t, "pi", session, `import json, os, sys, time
+			service, storage, root := fixtureChatService(t, "pi", session, `import json, os, sys, time
 root = os.path.dirname(os.path.realpath(__file__))
 if '--version' in sys.argv:
     print('1.10.0'); sys.exit(0)
@@ -1094,18 +1095,27 @@ def ask(): out(type='extension_ui_request', id='ask', method='confirm', title='S
 scenario = `+strconv.Quote(scenario)+`
 if scenario != 'ready':
     ask()
+    open(os.path.join(root, 'asked'), 'w').close()
+if scenario.startswith('starting'):
+    if scenario == 'starting while drafting': time.sleep(60)
     while scenario == 'starting with status':
         out(type='extension_ui_request', id=str(time.time()), method='setStatus', statusKey='sync', statusText='working')
         time.sleep(0.1)
     sys.exit(0)
+confirmed = None
+def answered(event):
+    global confirmed
+    assert event['type'] == 'extension_ui_response' and event['id'] == 'ask'
+    confirmed = event['confirmed']
 for line in sys.stdin:
     event = json.loads(line)
     kind = event['type']
+    if kind == 'extension_ui_response': # The answer can come before the model is chosen.
+        answered(event)
+        continue
     if kind == 'set_model':
-        ask()
-        answer = json.loads(sys.stdin.readline())
-        assert answer['type'] == 'extension_ui_response' and answer['id'] == 'ask'
-        confirmed = answer['confirmed']
+        if scenario == 'ready': ask()
+        if confirmed is None: answered(json.loads(sys.stdin.readline()))
     data = {'sessionFile':journal,'sessionId':session,'isStreaming':False} if kind == 'get_state' else {}
     out(type='response', id=event.get('id'), command=kind, success=True, data=data)
     if kind == 'prompt':
@@ -1115,6 +1125,18 @@ for line in sys.stdin:
 `)
 			if starting {
 				service.piStepLimit = time.Second
+			}
+			if drafting {
+				service.prewarmChat("chat")
+				for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+					if _, err := os.Stat(filepath.Join(root, "asked")); err == nil {
+						break
+					}
+					if time.Now().After(deadline) {
+						t.Fatal("Pi was not started for the draft")
+					}
+				}
+				time.Sleep(100 * time.Millisecond) // The idle process reads the question.
 			}
 			sendFixtureMessage(t, service, "first")
 			if starting {
@@ -1144,8 +1166,11 @@ for line in sys.stdin:
 // answer, must still get the message: neither delay means Pi is stuck.
 func TestPiWaitsForSlowStartAndSlowAnswer(t *testing.T) {
 	t.Parallel()
-	session := uuid.NewString()
-	service, storage, _ := fixtureChatService(t, "pi", session, `import json, os, sys, time
+	for _, drafted := range []bool{false, true} {
+		t.Run(fmt.Sprintf("drafted=%t", drafted), func(t *testing.T) {
+			t.Parallel()
+			session := uuid.NewString()
+			service, storage, _ := fixtureChatService(t, "pi", session, `import json, os, sys, time
 root = os.path.dirname(os.path.realpath(__file__))
 if '--version' in sys.argv:
     print('1.10.0'); sys.exit(0)
@@ -1167,15 +1192,23 @@ for line in sys.stdin:
         out(type='message_end', message={'role':'assistant','timestamp':1,'content':[{'type':'text','text':'ready'}]})
         out(type='agent_settled')
 `)
-	service.piStepLimit = time.Second
-	sendFixtureMessage(t, service, "first")
-	waiting := awaitChat(t, storage, "its question", func(snapshot *c.ChatThreadSnapshot) bool { return len(snapshot.PendingInteractions) == 1 })
-	time.Sleep(700 * time.Millisecond)
-	params, _ := json.Marshal(map[string]any{"threadId": "chat", "requestId": waiting.PendingInteractions[0].RequestID, "answers": map[string][]string{"ask": {"true"}}})
-	if _, err := service.respondInteraction(t.Context(), c.Request{Method: "chat.userInput.respond", Params: params}); err != nil {
-		t.Fatal(err)
+			service.piStepLimit = time.Second
+			if drafted {
+				service.prewarmChat("chat")
+				if keptProcess(service) == nil {
+					t.Fatal("Pi was not started for the draft")
+				}
+			}
+			sendFixtureMessage(t, service, "first")
+			waiting := awaitChat(t, storage, "its question", func(snapshot *c.ChatThreadSnapshot) bool { return len(snapshot.PendingInteractions) == 1 })
+			time.Sleep(700 * time.Millisecond)
+			params, _ := json.Marshal(map[string]any{"threadId": "chat", "requestId": waiting.PendingInteractions[0].RequestID, "answers": map[string][]string{"ask": {"true"}}})
+			if _, err := service.respondInteraction(t.Context(), c.Request{Method: "chat.userInput.respond", Params: params}); err != nil {
+				t.Fatal(err)
+			}
+			settledReplies(t, service, storage, "ready")
+		})
 	}
-	settledReplies(t, service, storage, "ready")
 }
 
 // When Hearth cannot record a Codex turn it stops that turn. The Chat must show
