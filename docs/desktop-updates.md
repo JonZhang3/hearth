@@ -1,13 +1,35 @@
 # Hearth desktop releases
 
-The Release Hearth desktop workflow builds the version in
-`apps/desktop/VERSION` on macOS arm64. Its steps also cover Intel macOS,
-Windows and Linux; add a platform to the build matrix once its signing secrets
-are configured. It uses the MyGo CLI pinned by the root Go module. Release
-binaries discover published, stable GitHub Releases tagged `v<version>`.
-Development bundles use a separate identity and data root.
+Releases are built, signed and notarized on a Mac and cover macOS arm64.
+Release binaries discover published, stable GitHub Releases tagged
+`v<version>`. Development bundles use a separate identity and data root.
 
-## Configure signing
+## Release a version
+
+1. Update `apps/desktop/VERSION`, commit, and push to `main`.
+2. Run `go run ./apps/desktop/scripts publish`. It requires a clean, pushed
+   commit and an unused version. It builds the disk image, full archive and
+   signed deltas, verifies the notarized app, and uploads a draft release.
+3. Add the release notes to the draft, then publish it with the command that
+   step 2 prints. GitHub creates the tag, and installed apps discover the
+   update from this point.
+
+The command reads the update signing pair from
+`~/.config/hearth-native/release/update-keys`, and uses the only valid
+Developer ID Application identity and the notarytool profile `hearth-release`.
+Override these with the variables listed for a local production build below.
+Keep a backup of the private update key: installed apps accept only updates
+signed with it.
+
+## Release from GitHub Actions
+
+The **Release Hearth desktop** workflow is disabled, and its signing values are
+not configured. Use it when releases need platforms beyond macOS arm64. Its
+steps also cover Intel macOS, Windows and Linux; add a platform to the build
+matrix once its signing secrets are configured. It uses the MyGo CLI pinned by
+the root Go module.
+
+### Configure signing
 
 Generate the update signing pair once with `go tool mygo keygen`. Keep the
 private key backed up outside the repository. Set the GitHub Actions variable
@@ -29,7 +51,7 @@ Contents write access there. Local builds accept the same repository variable.
 Otherwise the workflow uses the source repository and its Actions token.
 The configured repository holds the installers, update feed and release notes.
 
-## Release a version
+### Release from a tag
 
 1. Update and commit `apps/desktop/VERSION`.
 2. Push that commit, then push the matching tag `v<VERSION>`. The workflow
@@ -68,8 +90,7 @@ For a local production build, set the same update signing pair, plus
 `HEARTH_SIGN_IDENTITY` and `HEARTH_NOTARY_PROFILE` on macOS, or
 `HEARTH_WINDOWS_CERTIFICATE` (PFX path) and `MYGO_WINDOWS_CERTIFICATE_PASSWORD`
 on Windows. Run `go run ./apps/desktop/scripts release`. Outputs are
-under `.build/release`. This command builds locally; publishing belongs to
-the workflow.
+under `.build/release`. This command builds without uploading.
 
 ## Rehearse both installation paths on macOS
 

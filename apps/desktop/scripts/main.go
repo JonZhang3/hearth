@@ -45,7 +45,7 @@ func main() {
 
 func run(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: go run ./apps/desktop/scripts {dev|release|relay|validate-updates}")
+		return errors.New("usage: go run ./apps/desktop/scripts {dev|release|publish|relay|validate-updates}")
 	}
 	root, err := os.Getwd()
 	if err != nil {
@@ -66,6 +66,8 @@ func run(args []string) error {
 		return runDevelopment(root, args[1:])
 	case "release":
 		return runRelease(root, args[1:])
+	case "publish":
+		return runPublish(root, args[1:])
 	case "relay":
 		return runRelay(root, args[1:])
 	case "rehearse-release":
