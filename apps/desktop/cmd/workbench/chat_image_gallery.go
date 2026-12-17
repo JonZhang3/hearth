@@ -1,22 +1,21 @@
 package main
 
 import (
-	"fmt"
-
 	u "github.com/JonZhang3/hearth/apps/desktop/internal/ui"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	n "github.com/egoist/mygo/ui"
 )
 
 const (
-	chatGalleryHeight = 220
-	// Narrower than chatGalleryNarrow, shorter rows keep images side by side.
-	chatGalleryNarrow      = 480
+	// A row is as tall as its images allow side by side, within these bounds.
+	// At its least height it scrolls.
+	chatGalleryHeight      = 220
 	chatGalleryShortHeight = 140
 	chatGalleryWidth       = 768
-	chatGalleryMinimum     = 96
 	chatGalleryGap         = 8
-	chatGalleryRows        = 2
+	chatGalleryFade        = 16
+	// A narrower image keeps room to be seen and clicked.
+	chatGalleryMinimumAspect = .45
 )
 
 type chatGalleryPicture struct {
@@ -24,12 +23,11 @@ type chatGalleryPicture struct {
 	status   string
 	pending  bool
 	state    *chatGeneratedImageState
-	width    float32
-	height   float32
+	aspect   float32
 }
 
 // chatGeneratedImages shows the images one Turn generated: a single one as it
-// is, several side by side at one height.
+// is, several in a row at one height.
 func (d *desktop) chatGeneratedImages(ctx *n.Context, view *chatView, rows []chatTurnRow) {
 	root := n.Column(ctx).FillWidth().MinWidth(0).Gap(chatGalleryGap)
 	states := *n.Local(root, "images", func() map[string]*chatGeneratedImageState { return map[string]*chatGeneratedImageState{} })
@@ -74,18 +72,18 @@ func (d *desktop) chatImageGallery(ctx *n.Context, view *chatView, root n.Elemen
 	if width := root.LayoutBounds().W; width > 0 {
 		available = min(available, width)
 	}
-	height := float32(chatGalleryHeight)
-	if available < chatGalleryNarrow {
-		height = chatGalleryShortHeight
-	}
-	// Images past the last row stay unread until the preview reaches them.
-	visible, rows, used := 0, 1, float32(0)
+	scroll := n.Local(root, "scroll", func() n.ScrollState { return n.ScrollState{} })
+	// Images more than a view beyond the visible ones stay unread. Those before
+	// them already fill the row at its least height, so its height is settled.
+	aspects, left := float32(0), float32(0)
 	for i := range pictures {
 		item := &pictures[i]
-		if _, load, cache := d.chatGeneratedImageSource(view, item.activity); load != nil {
-			d.loadChatGeneratedImage(item.state, load, cache)
-		}
 		id := item.activity.ID
+		if left < scroll.X+2*available {
+			if _, load, cache := d.chatGeneratedImageSource(view, item.activity); load != nil {
+				d.loadChatGeneratedImage(item.state, load, cache)
+			}
+		}
 		if item.state.image != nil {
 			if w, h := n.ImageSize(item.state.image); w > 0 && h > 0 {
 				if view.imageAspects == nil {
@@ -94,23 +92,15 @@ func (d *desktop) chatImageGallery(ctx *n.Context, view *chatView, root n.Elemen
 				view.imageAspects[id] = w / h
 			}
 		}
-		item.width, item.height = height, height
+		item.aspect = 1
 		if aspect := view.imageAspects[id]; aspect > 0 {
-			item.width = max(chatGalleryMinimum, float32(int(height*aspect)))
+			item.aspect = max(chatGalleryMinimumAspect, aspect)
 		}
-		item.width = min(item.width, available)
-		if used > 0 && used+chatGalleryGap+item.width > available {
-			if rows == chatGalleryRows {
-				break
-			}
-			rows, used = rows+1, 0
-		}
-		if used > 0 {
-			used += chatGalleryGap
-		}
-		used += item.width
-		visible++
+		aspects += item.aspect
+		left += min(chatGalleryShortHeight*item.aspect, available) + chatGalleryGap
 	}
+	height := (available - chatGalleryGap*float32(len(pictures)-1)) / aspects
+	height = float32(int(min(max(height, chatGalleryShortHeight), chatGalleryHeight)))
 	open := func(shown string) {
 		var items []u.ImageLightboxItem
 		index := 0
@@ -134,20 +124,38 @@ func (d *desktop) chatImageGallery(ctx *n.Context, view *chatView, root n.Elemen
 			}
 		})
 	}
-	n.Row(ctx.Key("gallery")).FillWidth().MaxWidth(chatGalleryWidth).MinWidth(0).Wrap().Gap(chatGalleryGap).Children(func() {
-		for i, item := range pictures[:visible] {
-			hidden := 0
-			if i == visible-1 {
-				hidden = len(pictures) - visible
-			}
-			d.chatGalleryTile(ctx.Key(item.activity.ID), view, item, hidden, func() { open(item.activity.ID) })
+	tileWidth := func(item chatGalleryPicture) float32 { return min(float32(int(height*item.aspect)), available) }
+	content := chatGalleryGap * float32(len(pictures)-1)
+	for _, item := range pictures {
+		content += tileWidth(item)
+	}
+	row := n.ScrollHorizontal(ctx.Key("gallery")).FillWidth().MaxWidth(chatGalleryWidth).MinWidth(0).Gap(chatGalleryGap).TrackScroll(scroll)
+	// Each edge fades only while images continue past it.
+	before := max(0, min(chatGalleryFade, scroll.X))
+	after := max(0, min(chatGalleryFade, content-available-scroll.X))
+	if before > 0 || after > 0 {
+		solid := n.RGB(0, 0, 0)
+		from, to := solid, solid
+		if before > 0 {
+			from = n.Transparent
+		}
+		if after > 0 {
+			to = n.Transparent
+		}
+		row.MaskLinearGradient(n.LinearGradient{Angle: 90, Stops: []n.GradientStop{
+			{Color: from, At: 0}, {Color: solid, At: before / available}, {Color: solid, At: 1 - after/available}, {Color: to, At: 1},
+		}})
+	}
+	row.Children(func() {
+		for _, item := range pictures {
+			width := tileWidth(item)
+			d.chatGalleryTile(ctx.Key(item.activity.ID), view, item, width, height, func() { open(item.activity.ID) })
 		}
 	})
 }
 
-// chatGalleryTile shows one image of a gallery. hidden counts the images after
-// it that the gallery has no room for.
-func (d *desktop) chatGalleryTile(ctx *n.Context, view *chatView, item chatGalleryPicture, hidden int, open func()) {
+// chatGalleryTile shows one image of a gallery.
+func (d *desktop) chatGalleryTile(ctx *n.Context, view *chatView, item chatGalleryPicture, width, height float32, open func()) {
 	t, tr := d.theme, d.tr
 	state := item.state
 	if item.pending {
@@ -158,17 +166,18 @@ func (d *desktop) chatGalleryTile(ctx *n.Context, view *chatView, item chatGalle
 	if !item.pending {
 		d.findChatGeneratedImageFile(view, state, saved)
 	}
-	tile := n.Box(ctx).Height(item.height).Shrink(0).Radius(u.RadiusLG).Clip().Background(t.Tokens.Color("well"))
-	width, shown := item.width, float32(0)
+	tile := n.Box(ctx).Shrink(0).Radius(u.RadiusLG).Clip().Background(t.Tokens.Color("well"))
+	shown := float32(0)
 	if state.image != nil {
 		shown = 1
 	}
 	if state.witnessed {
 		motion := n.Animation{Duration: t.Tokens.Duration("motion-slow"), Ease: t.Tokens.Easing("easing-standard")}
 		width = tile.AnimateTo("width", width, motion)
+		height = tile.AnimateTo("height", height, motion)
 		shown = tile.AnimateTo("shown", shown, motion)
 	}
-	tile.Width(width)
+	tile.Size(width, height)
 	if item.pending {
 		tile.Role(n.RoleStatus).Label(tr.ToolGeneratingImage())
 	}
@@ -179,16 +188,7 @@ func (d *desktop) chatGalleryTile(ctx *n.Context, view *chatView, item chatGalle
 		if state.image != nil {
 			attachment, load, _ := d.chatGeneratedImageSource(view, item.activity)
 			label := toolText(payload["revisedPrompt"], tr.ToolGeneratedImage())
-			if hidden > 0 {
-				label = fmt.Sprintf("%s +%d", label, hidden)
-			}
 			d.chatGeneratedImageButton(ctx.Key("image"), &view.attachmentPreview, state, attachment, load, saved, label, shown, open)
-		}
-		if hidden > 0 {
-			n.Box(ctx.Key("hidden")).Absolute().Top(0).Right(0).Bottom(0).Left(0).Center().PassThrough().AccessHidden(true).
-				Background(t.Tokens.Color("media-badge")).Children(func() {
-				n.Text(ctx, fmt.Sprintf("+%d", hidden)).FontSize(t.UIFontSize * 1.5).FontFeatures("tnum").TextColor(t.Tokens.Color("media-badge-foreground"))
-			})
 		}
 	})
 }
