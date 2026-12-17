@@ -41,6 +41,9 @@ type quickOpenItem struct {
 	id, label, detail, keywords, icon string
 	run                               func()
 	drawIcon                          func()
+	// trailingDetail puts detail at the row's end, up to this percentage of its
+	// width, instead of under the label.
+	trailingDetail float32
 }
 
 func (d *desktop) openQuickOpen() {
@@ -159,56 +162,33 @@ func (d *desktop) quickOpenItems(ctx *n.Context, worktree *c.Worktree, project *
 				} else {
 					n.Icon(ctx, icons.Get(candidate.icon, false)).Size(16, 16).Shrink(0).TextColor(t.Tokens.Color("icon"))
 				}
+				detail := func() n.Element {
+					return n.Text(ctx, candidate.detail).SingleLine().FontSize(t.CaptionFontSize()).TextColor(t.Tokens.Color("muted-foreground"))
+				}
 				n.Column(ctx).Grow(1).MinWidth(0).Children(func() {
 					n.Text(ctx, candidate.label).SingleLine()
-					if candidate.detail != "" && candidate.detail != candidate.label {
-						n.Text(ctx, candidate.detail).SingleLine().FontSize(t.CaptionFontSize()).TextColor(t.Tokens.Color("muted-foreground"))
+					if candidate.trailingDetail == 0 && candidate.detail != "" && candidate.detail != candidate.label {
+						detail()
 					}
 				})
+				if candidate.trailingDetail > 0 && candidate.detail != "" {
+					detail().Shrink(0).MaxWidthPercent(candidate.trailingDetail)
+				}
 			}})
 			actions[candidate.id] = candidate.run
 		}
 	}
 	session := d.data.Session
 	if worktree != nil && session != nil && session.WorktreeID == worktree.ID {
-		var tabs, files []quickOpenItem
-		openFiles := map[string]bool{}
-		for _, tab := range session.Tabs {
-			identity := tab.TabIdentity()
-			if d.fileClose.pending && d.fileClose.tabID == identity.ID {
-				continue
-			}
-			label, icon, detail := d.tabPresentation(tab)
-			item := quickOpenItem{id: "tab:" + identity.ID, label: label, icon: icon, detail: detail,
-				run: func() { d.closeQuickOpenSettings(ctx); d.activateChatTab(identity.ID) }}
-			switch tab := tab.(type) {
-			case *c.FileTab:
-				if tab.ExternalPath == nil && identity.Status == "ready" {
-					openFiles[tab.RelativePath] = true
-				}
-				item.drawIcon = func() { d.fileTabIcon(ctx, tab) }
-			case *c.TerminalTab, *c.ChatTab:
-				// Their kind stays searchable but is not shown: the icon already
-				// names it, and an untranslated subtitle reads as debug output.
-				item.keywords = identity.Kind
-			}
-			if session.ActiveTabID != nil && identity.ID == *session.ActiveTabID {
-				tabs = append([]quickOpenItem{item}, tabs...)
-			} else {
-				tabs = append(tabs, item)
-			}
-		}
+		var files []quickOpenItem
 		if query != "" && query == s.requested && worktree.ID == s.worktree {
 			for _, relative := range s.files.Matches {
-				if !openFiles[relative] {
-					files = append(files, quickOpenItem{id: "file:" + relative, label: path.Base(relative), detail: relative,
-						drawIcon: func() { d.fileTabIcon(ctx, &c.FileTab{RelativePath: relative}) },
-						run:      func() { d.closeQuickOpenSettings(ctx); d.openExplorerFile(d.explorerView(), relative) },
-					})
-				}
+				files = append(files, quickOpenItem{id: "file:" + relative, label: path.Base(relative), detail: relative,
+					drawIcon: func() { d.fileTabIcon(ctx, &c.FileTab{RelativePath: relative}) },
+					run:      func() { d.closeQuickOpenSettings(ctx); d.openExplorerFile(d.explorerView(), relative) },
+				})
 			}
 		}
-		appendGroup(tr.QuickSearchGroupsTabs(), tabs, 12, true)
 		appendGroup(tr.QuickSearchGroupsFiles(), files, 40, false)
 	}
 	var commands []quickOpenItem
@@ -247,19 +227,24 @@ func (d *desktop) quickOpenItems(ctx *n.Context, worktree *c.Worktree, project *
 		if title == "" {
 			title = tr.TabsNewChat()
 		}
-		item := quickOpenItem{id: "chat:" + row.Key(), label: title, icon: "AiBrain03Icon", keywords: row.Kind,
+		item := quickOpenItem{id: "chat:" + row.Key(), label: title, detail: chat.project, trailingDetail: 40, keywords: row.Kind,
+			drawIcon: func() {
+				// The Sidebar's mark is smaller than the other rows' icons, so it
+				// is centered in their width to keep the labels aligned.
+				n.Row(ctx).Size(16, 16).Shrink(0).AlignItems(n.Center).Justify(n.Center).TextColor(t.Tokens.Color("icon")).Children(func() {
+					d.sidebarChatMark(ctx, row, true)
+				})
+			},
 			run: func() { d.closeQuickOpenSettings(ctx); d.openSidebarChat(row) }}
-		if row.Kind == "terminal" {
-			item.icon = "ComputerTerminal01Icon"
-		}
-		item.detail = chat.project
 		chats = append(chats, item)
 	}
 	for _, entry := range d.data.Projects {
-		item := quickOpenItem{id: "project:" + entry.Project.ID, label: entry.Project.Name, detail: tr.QuickSearchNoMainWorktree(), keywords: entry.Project.RootPath, icon: "Folder01Icon"}
-		if entry.Project.VCS == "git" {
-			item.icon = "FolderGitTwoIcon"
-		}
+		item := quickOpenItem{id: "project:" + entry.Project.ID, label: entry.Project.Name, detail: tr.QuickSearchNoMainWorktree(), trailingDetail: 70, keywords: entry.Project.RootPath,
+			drawIcon: func() {
+				n.Box(ctx).Size(16, 16).Shrink(0).Center().TextColor(t.Tokens.Color("icon")).Children(func() {
+					d.projectMark(ctx, entry.Project.ID, entry.Project.IconPreference, false)
+				})
+			}}
 		// A Project opens its main checkout, where a new Chat starts by default.
 		for _, candidate := range entry.Worktrees {
 			if candidate.IsMainWorktree && candidate.Availability == "available" {

@@ -3946,9 +3946,6 @@ func (t Translator) QuickSearchGroupsFiles() string {
 func (t Translator) QuickSearchGroupsProjects() string {
 	return catalog.Format(t.Locale, "quickSearch.groups.projects", map[string]any{})
 }
-func (t Translator) QuickSearchGroupsTabs() string {
-	return catalog.Format(t.Locale, "quickSearch.groups.tabs", map[string]any{})
-}
 func (t Translator) QuickSearchNoMainWorktree() string {
 	return catalog.Format(t.Locale, "quickSearch.noMainWorktree", map[string]any{})
 }
