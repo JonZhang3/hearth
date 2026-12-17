@@ -1,8 +1,9 @@
 # Hearth desktop releases
 
 The Release Hearth desktop workflow builds the version in
-`apps/desktop/VERSION` on macOS arm64 and Intel, Windows x64/arm64, and Linux
-arm64 and x64. It uses the MyGo CLI pinned by the root Go module. Release
+`apps/desktop/VERSION` on macOS arm64. Its steps also cover Intel macOS,
+Windows and Linux; add a platform to the build matrix once its signing secrets
+are configured. It uses the MyGo CLI pinned by the root Go module. Release
 binaries discover published, stable GitHub Releases tagged `v<version>`.
 Development bundles use a separate identity and data root.
 
@@ -31,17 +32,23 @@ The configured repository holds the installers, update feed and release notes.
 ## Release a version
 
 1. Update and commit `apps/desktop/VERSION`.
-2. Dispatch **Release Hearth desktop** for that commit. Leave **publish**
-   unchecked to assemble a draft. Each runner builds its installers, full
-   archive and update manifest. MyGo checks the published archives of up to
-   three preceding versions and generates signed deltas when smaller. A
-   first release starts the history with the full archive.
+2. Push that commit, then push the matching tag `v<VERSION>`. The workflow
+   rejects a tag that differs from `VERSION`. It builds the installers, full
+   archive and update manifest, then assembles a draft release. MyGo checks
+   the published archives of up to three preceding versions and generates
+   signed deltas when smaller. A first release starts the history with the
+   full archive.
 3. Review the draft installers, `SHA256SUMS`, and `update-<platform>.json`
-   files. To make the reviewed draft available without rebuilding, publish it
-   with `gh release edit v<VERSION> --draft=false --latest=false` in
-   the public release repository. Dispatching with **publish** checked builds
-   and publishes in one run. Release assets must be publicly downloadable
-   by the installed client. Published versions are immutable in the workflow.
+   files, and add the release notes. Keep the `Source commit:` line: rerunning
+   the workflow refreshes a draft only when that line names the same commit.
+4. Publish the draft with
+   `gh release edit v<VERSION> --draft=false --latest` in the public release
+   repository. Installed apps discover the update from this point. The
+   workflow never changes a published release.
+
+To verify the build, signing and notarization without a release, dispatch
+**Release Hearth desktop** manually. The files stay in the workflow run as
+artifacts, and no tag or draft is created.
 
 The macOS disk image contains the notarized app. The workflow reads the JIT entitlement from the signed CEF Renderer before exercising the browser. Windows ships an installer.
 Linux ships the MyGo tar archive and native distribution packages. Installers

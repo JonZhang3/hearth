@@ -1,11 +1,9 @@
 name: Release Hearth desktop
+# A version tag assembles a draft release. A manual run only builds and verifies.
 on:
+  push:
+    tags: ['v*']
   workflow_dispatch:
-    inputs:
-      publish:
-        description: Make the verified Hearth release public
-        type: boolean
-        default: false
 permissions:
   contents: read
 concurrency:
@@ -19,18 +17,47 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {os: macos-15, target: darwin-arm64}
-          - {os: macos-15-intel, target: darwin-amd64}
-          - {os: windows-2022, target: windows-amd64}
-          - {os: windows-11-arm, target: windows-arm64}
-          - {os: ubuntu-24.04, target: linux-amd64}
-          - {os: ubuntu-24.04-arm, target: linux-arm64}
+          # Add a platform here once its signing secrets are configured. The
+          # steps below already cover Intel macOS, Windows and Linux.
+          - os: xcode-27
+            target: darwin-arm64
+            xcode: /Applications/Xcode_27.2.app/Contents/Developer
     runs-on: ${{ matrix.os }}
+    env:
+      DEVELOPER_DIR: ${{ matrix.xcode }}
     defaults:
       run:
         shell: bash
     steps:
       - uses: actions/checkout@v4
+      - name: Check release version and configuration
+        env:
+          HEARTH_UPDATE_PUBLIC_KEY: ${{ vars.HEARTH_UPDATE_PUBLIC_KEY }}
+          MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
+          MAC_CERTIFICATE_BASE64: ${{ secrets.MAC_CERTIFICATE_BASE64 }}
+          MAC_CERTIFICATE_PASSWORD: ${{ secrets.MAC_CERTIFICATE_PASSWORD }}
+          MAC_SIGN_IDENTITY: ${{ secrets.MAC_SIGN_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+        run: |
+          version=$(cat apps/desktop/VERSION)
+          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match apps/desktop/VERSION ($version)"
+            exit 1
+          fi
+          required=(HEARTH_UPDATE_PUBLIC_KEY MYGO_UPDATER_PRIVATE_KEY)
+          case "$RUNNER_OS" in
+            macOS) required+=(MAC_CERTIFICATE_BASE64 MAC_CERTIFICATE_PASSWORD MAC_SIGN_IDENTITY APPLE_ID APPLE_APP_PASSWORD APPLE_TEAM_ID) ;;
+            Windows) required+=(WIN_CSC_LINK WIN_CSC_KEY_PASSWORD) ;;
+          esac
+          missing=0
+          for name in "${required[@]}"; do
+            if [[ -z "${!name}" ]]; then echo "::error::$name is not configured"; missing=1; fi
+          done
+          exit "$missing"
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
@@ -40,8 +67,6 @@ jobs:
           go build ./...
       - name: Build macOS Simulator helper
         if: runner.os == 'macOS'
-        env:
-          DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
         run: |
           xcodebuild -version
           command -v xcodegen >/dev/null || brew install xcodegen
@@ -51,7 +76,6 @@ jobs:
             *) exit 1 ;;
           esac
           node apps/desktop/native/simulator/build.cjs --from-source
-          echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
       - name: Rehearse delta and full archive installations
         if: matrix.target == 'darwin-arm64'
         env:
@@ -67,7 +91,6 @@ jobs:
           APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
-          test -n "$CERTIFICATE" && test -n "$APPLE_ID" && test -n "$APPLE_TEAM_ID"
           KEYCHAIN="$RUNNER_TEMP/hearth-signing.keychain-db"
           CERT_FILE="$RUNNER_TEMP/hearth-signing.p12"
           KEYCHAIN_PASSWORD="$(openssl rand -hex 24)"
@@ -161,8 +184,9 @@ jobs:
         shell: pwsh
         run: Remove-Item -ErrorAction SilentlyContinue (Join-Path $env:RUNNER_TEMP hearth-release.pfx)
 
-  publish:
+  draft:
     needs: build
+    if: github.event_name == 'push'
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -187,11 +211,10 @@ jobs:
       - name: Create or refresh the draft for this commit
         env:
           GH_TOKEN: ${{ secrets.HEARTH_RELEASE_TOKEN || github.token }}
-          PUBLISH: ${{ inputs.publish }}
         run: |
           export GH_REPO="$HEARTH_RELEASE_REPOSITORY"
-          version=$(cat apps/desktop/VERSION)
-          tag="v$version"
+          tag="$GITHUB_REF_NAME"
+          version="${tag#v}"
           if gh release view "$tag" --json isDraft >/dev/null 2>&1; then
             test "$(gh release view "$tag" --json isDraft --jq .isDraft)" = true
             gh release view "$tag" --json body --jq .body | grep -Fx "Source commit: $GITHUB_SHA"
@@ -203,7 +226,3 @@ jobs:
             gh release create "$tag" --draft --target "$target" --title "Hearth $version" --notes "Source commit: $GITHUB_SHA"
           fi
           gh release upload "$tag" release/* --clobber
-          if [[ "$PUBLISH" == true ]]; then
-            test "$(gh repo view --json visibility --jq .visibility)" = PUBLIC
-            gh release edit "$tag" --draft=false --latest=false
-          fi
