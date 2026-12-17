@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"slices"
@@ -191,33 +192,58 @@ func TestCodexLimitIsReadOutsideStorage(t *testing.T) {
 	}
 }
 
-// A limit can stop a sub-agent while the main reply ends well. The user must
-// learn why work is missing, but not twice when the limit ends the reply.
+// A limit can stop a sub-agent while the main reply goes on. The user must learn
+// why work is missing while they can still act on it, and however the Turn ends,
+// but not twice: not for each sub-agent, nor when the limit ends the reply.
 func TestClaudeLimitIsToldOnce(t *testing.T) {
 	t.Parallel()
-	for _, ends := range []string{"reply", "limit"} {
+	for ends, want := range map[string]string{"reply": "rate-limit", "limit": c.ChatFailureUsageLimit, "working": "rate-limit", "stop": "rate-limit", "disconnect": "rate-limit"} {
 		t.Run("ends with "+ends, func(t *testing.T) {
 			t.Parallel()
 			session := uuid.NewString()
 			service, storage, _ := fixtureChatService(t, "claude", session, `import json, sys
 def out(**event): print(json.dumps({'session_id': '`+session+`', **event}), flush=True)
+def start(id): out(type='stream_event', event={'type':'message_start','message':{'id':id}})
+def limited(id): out(type='rate_limit_event', uuid=id, rate_limit_info={'status':'rejected','resetsAt':1797443600})
+def reply(text): out(type='assistant', uuid=text, message={'id':text,'content':[{'type':'text','text':text}]})
+ends = '`+ends+`'
 for line in sys.stdin:
     event = json.loads(line)
     if event['type'] == 'control_request':
         out(type='control_response', response={'request_id':event['request_id'],'subtype':'success','response':{}})
+        if event['request']['subtype'] == 'interrupt':
+            out(type='result', subtype='error_during_execution', is_error=True)
         continue
     out(type='system', subtype='init')
-    out(type='rate_limit_event', uuid='limit', rate_limit_info={'status':'rejected','resetsAt':1797443600})
-    if '`+ends+`' == 'reply':
-        out(type='assistant', uuid='reply', message={'id':'reply','content':[{'type':'text','text':'done'}]})
+    start('first')
+    limited('one')
+    reply('ready')
+    if ends == 'working':
+        start('second')
+        limited('two')
+        start('third')
+        reply('more')
+    elif ends == 'reply':
         out(type='result', subtype='success')
-    else:
+    elif ends == 'disconnect':
+        sys.exit(0)
+    elif ends == 'limit':
         out(type='assistant', uuid='reply', error='rate_limit', message={'id':'reply','content':[]})
         out(type='result', subtype='success', is_error=True, api_error_status=429, result='limit')
 `)
+			t.Cleanup(func() { _ = service.Interrupt(context.Background(), "chat") })
 			sendFixtureMessage(t, service, "first")
-			snapshot := awaitChat(t, storage, "a finished turn", func(snapshot *c.ChatThreadSnapshot) bool {
-				return snapshot.Thread.Status == "idle" || snapshot.Thread.Status == "failed"
+			if ends == "stop" {
+				awaitChat(t, storage, "a reply", func(snapshot *c.ChatThreadSnapshot) bool { return slices.Contains(assistantReplies(snapshot), "ready") })
+				if err := service.Interrupt(t.Context(), "chat"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			snapshot := awaitChat(t, storage, "its end", func(snapshot *c.ChatThreadSnapshot) bool {
+				if ends == "working" {
+					return slices.Contains(assistantReplies(snapshot), "more")
+				}
+				return snapshot.Thread.Status != "running"
 			})
 			var told []any
 			for _, activity := range snapshot.Activities {
@@ -225,7 +251,7 @@ for line in sys.stdin:
 					told = append(told, activity.Payload["reason"])
 				}
 			}
-			if want := map[string]string{"reply": "rate-limit", "limit": c.ChatFailureUsageLimit}[ends]; len(told) != 1 || told[0] != want {
+			if len(told) != 1 || told[0] != want {
 				t.Fatalf("the limit is told as %v, want one %s", told, want)
 			}
 		})

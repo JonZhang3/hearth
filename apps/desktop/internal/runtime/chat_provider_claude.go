@@ -161,8 +161,21 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 	earlyNotices := map[string][]*c.ChatActivity{}
 	var reply, limit map[string]any // Claude's last one, and the limit it is at.
 	// A limit that ends the reply is told by its failure. One that only stopped
-	// other work, such as a sub-agent's, gets its own notice.
+	// other work, such as a sub-agent's, gets its own notice: once the reply goes
+	// on, or when the turn ends another way. Each sub-agent can report it again.
 	var limitNotice *c.ChatActivity
+	limitsTold := map[any]bool{}
+	emitNotice := func(a *c.ChatActivity) error { return p.emit("claude.notice", map[string]any{"notice": a}, "") }
+	tellLimit := func() error {
+		notice := limitNotice
+		limitNotice = nil
+		if notice == nil || limitsTold[notice.Payload["resetsAt"]] {
+			return nil
+		}
+		limitsTold[notice.Payload["resetsAt"]] = true
+		return emitNotice(notice)
+	}
+	defer func() { _ = tellLimit() }()
 	retrying := false
 	retry := func(item map[string]any) error {
 		if item == nil && !retrying {
@@ -190,7 +203,6 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 		}
 		return nil
 	}
-	emitNotice := func(a *c.ChatActivity) error { return p.emit("claude.notice", map[string]any{"notice": a}, "") }
 	// Claude can be replying to finished background work, or running a task set
 	// for this time, when the message arrives. It answers the message in a later
 	// run unless it read it here.
@@ -438,6 +450,8 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 			switch chatProviderString(part, "type") {
 			case "message_start":
 				messageID = chatProviderString(chatProviderObject(part, "message"), "id")
+				// The limit let this request through.
+				err = tellLimit()
 			case "content_block_start":
 				if index, ok := part["index"].(float64); ok {
 					cursor.starts[messageID] = append(cursor.starts[messageID], int(index))
@@ -650,17 +664,13 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 					failure = fmt.Errorf("Claude Code: %v", details)
 				}
 				failure = claudeTurnFailure(failure, event, reply, limit)
-				if limitNotice != nil && chatFailurePayload(failure)["reason"] != c.ChatFailureUsageLimit {
-					if err := emitNotice(limitNotice); err != nil {
-						return err
-					}
+				if chatFailurePayload(failure)["reason"] == c.ChatFailureUsageLimit {
+					limitNotice = nil
 				}
 				return failure
 			}
-			if limitNotice != nil {
-				if err = emitNotice(limitNotice); err != nil {
-					return err
-				}
+			if err = tellLimit(); err != nil {
+				return err
 			}
 			if u := chatProviderObject(chatProviderObject(event, "modelUsage"), p.selection.Model); u != nil && lastUsage >= 0 {
 				if err = p.reportUsage(lastUsage, u["contextWindow"]); err != nil {
