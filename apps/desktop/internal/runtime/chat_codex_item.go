@@ -198,7 +198,8 @@ func decodeCodexActivity(a *c.ChatActivity, item map[string]any, completed bool)
 			add("text", chatProviderString(item, "fileId"), "")
 		}
 		if failure := accountObject(item["failure"]); failure != nil {
-			add("text", chatProviderString(failure, "message", "reason", "type"), "")
+			// The payload keeps the failure's type, which the Desktop explains.
+			add("text", chatProviderString(failure, "message", "reason"), "")
 			status = c.ChatToolFailed
 		}
 	case "hookRun", "hookPrompt":

@@ -9,7 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-
+	"slices"
 	"strings"
 
 	"github.com/JonZhang3/hearth/apps/desktop/internal/runtime/providers"
@@ -103,35 +103,58 @@ func sameHistoryPath(a, b string) bool {
 	return e == nil && f == nil && left == right
 }
 
+// mergeHistorySessions returns the newest sessions of both lists, each once.
+func mergeHistorySessions(rows, more []historySession) []historySession {
+	seen := make(map[string]bool, len(rows))
+	for _, row := range rows {
+		seen[row.id] = true
+	}
+	for _, row := range more {
+		if !seen[row.id] {
+			seen[row.id] = true
+			rows = append(rows, row)
+		}
+	}
+	slices.SortStableFunc(rows, func(a, b historySession) int { return strings.Compare(b.UpdatedAt, a.UpdatedAt) })
+	return rows[:min(len(rows), 200)]
+}
+
 func openCodexHistory(ctx context.Context, config c.ProviderInstanceConfig, env map[string]string, cwd string) (historyAdapter, error) {
 	userHome, _ := os.UserHomeDir()
 	generationHome := codexHome(env, userHome)
 	entries := probeEnvironmentEntries(env)
-	var client *codex.Client
-	if err := providers.LaunchProviderProcess(config.BinaryPath, cwd, entries, func(path string) error {
-		var err error
-		client, err = codex.Start(path, cwd, entries, nil)
-		return err
-	}); err != nil {
-		return historyAdapter{}, err
-	}
-	stop := context.AfterFunc(ctx, client.Close)
-	closeClient := func() { stop(); client.Close() }
-	go func() {
-		for event := range client.Events() {
-			if len(event.ID) > 0 && event.Method != "" {
-				_ = client.Respond(ctx, event.ID, nil, &codex.RPCError{Code: -32601, Message: "History reader cannot answer " + event.Method})
-			}
+	open := func(ctx context.Context, frameLimit int) (*codex.Client, func(), error) {
+		var client *codex.Client
+		if err := providers.LaunchProviderProcess(config.BinaryPath, cwd, entries, func(path string) error {
+			var err error
+			client, err = codex.StartWithFrameLimit(path, cwd, entries, nil, frameLimit)
+			return err
+		}); err != nil {
+			return nil, nil, err
 		}
-	}()
-	if err := client.Initialize(ctx); err != nil {
-		closeClient()
+		stop := context.AfterFunc(ctx, client.Close)
+		closeClient := func() { stop(); client.Close() }
+		go func() {
+			for event := range client.Events() {
+				if len(event.ID) > 0 && event.Method != "" {
+					_ = client.Respond(ctx, event.ID, nil, &codex.RPCError{Code: -32601, Message: "History reader cannot answer " + event.Method})
+				}
+			}
+		}()
+		if err := client.Initialize(ctx); err != nil {
+			closeClient()
+			return nil, nil, err
+		}
+		return client, closeClient, nil
+	}
+	client, closeClient, err := open(ctx, codex.DefaultFrameLimit)
+	if err != nil {
 		return historyAdapter{}, err
 	}
 	// Codex can list several rollout records with the same resumable thread ID.
 	// The list is newest first, so keep the first matching worktree record.
 	// Duplicates and other directories' records can leave a page short.
-	list := func(ctx context.Context, only string) ([]historySession, error) {
+	listFrom := func(ctx context.Context, only string, index bool) ([]historySession, error) {
 		var rows []historySession
 		seen := map[string]bool{}
 		cursors := map[string]bool{}
@@ -144,6 +167,9 @@ func openCodexHistory(ctx context.Context, config c.ProviderInstanceConfig, env 
 			params := map[string]any{"cwd": cwd, "limit": 200, "archived": false, "sortKey": "updated_at", "cursor": cursor}
 			if only != "" {
 				params["includedThreadIds"] = []string{only}
+			}
+			if index {
+				params["useStateDbOnly"] = true
 			}
 			if err := client.Request(ctx, "thread/list", params, &reply); err != nil {
 				if len(rows) > 0 {
@@ -172,22 +198,52 @@ func openCodexHistory(ctx context.Context, config c.ProviderInstanceConfig, env 
 		}
 		return rows, nil
 	}
+	// By default Codex filters by the directory a thread's file starts with,
+	// which hides a thread that later moved into this Worktree. Its index has
+	// the current directory but can lack older threads, so read both.
+	list := func(ctx context.Context) ([]historySession, error) {
+		rows, err := listFrom(ctx, "", false)
+		if err != nil {
+			return nil, err
+		}
+		indexed, err := listFrom(ctx, "", true)
+		if err != nil {
+			// An older Codex may refuse to list its index alone.
+			return rows, nil
+		}
+		return mergeHistorySessions(rows, indexed), nil
+	}
 	return historyAdapter{
 		close: closeClient,
-		list: func(ctx context.Context) ([]historySession, error) {
-			return list(ctx, "")
-		},
+		list:  list,
 		// An archived thread or another Worktree's thread is not offered.
 		find: func(ctx context.Context, id string) (historySession, bool, error) {
-			rows, err := list(ctx, id)
+			rows, err := listFrom(ctx, id, false)
 			if err != nil || len(rows) == 0 {
 				return historySession{}, false, err
 			}
 			return rows[0], true, nil
 		},
 		read: func(ctx context.Context, session historySession) (historyTranscript, error) {
-			value := historyTranscript{session: session}
-			turns, thread, err := readCodexHistoryTurns(ctx, client, session.id)
+			value := historyTranscript{session: session, codexHome: generationHome}
+			var wide codexHistoryRequest
+			reader := codexHistoryReader{request: client.Request, id: session.id,
+				wide: func(ctx context.Context) (codexHistoryRequest, error) {
+					if wide == nil {
+						// The read's context closes this Client.
+						opened, _, err := open(ctx, codexHistoryFrameLimit)
+						if err != nil {
+							return nil, err
+						}
+						wide = opened.Request
+					}
+					return wide, nil
+				},
+				release: func(item map[string]any) { releaseCodexImage(generationHome, session.id, item) },
+			}
+			reading, done := context.WithCancel(ctx)
+			turns, thread, err := reader.read(reading)
+			done()
 			if err != nil {
 				return value, err
 			}
@@ -261,14 +317,11 @@ func openCodexHistory(ctx context.Context, config c.ProviderInstanceConfig, env 
 					case "reasoning":
 						value.message("assistant", "reasoning", codexReasoningText(item), key, turnID, at, false)
 					case "":
+					case codexHistoryGap:
+						value.activity("warning", key, turnID, at, "done", map[string]any{"reason": "history-gap"})
 					default:
 						value.activity("tool", key, turnID, at, "done", item)
 						last := &value.activities[len(value.activities)-1]
-						if kind == "imageGeneration" && chatProviderString(item, "result") == "" {
-							if raw := codexGeneratedImage(generationHome, session.id, chatProviderString(item, "savedPath")); raw != "" {
-								item["result"] = raw
-							}
-						}
 						last.Phase = phase
 						if explicit := reportedToolPhase(item); explicit != nil {
 							last.Phase = explicit
@@ -298,66 +351,6 @@ func openCodexHistory(ctx context.Context, config c.ProviderInstanceConfig, env 
 			return value, nil
 		},
 	}, nil
-}
-
-const codexHistoryTurnPage = 10
-
-func readCodexHistoryTurns(ctx context.Context, client *codex.Client, id string) ([]any, map[string]any, error) {
-	var reply struct{ Thread map[string]any }
-	if err := client.Request(ctx, "thread/read", map[string]any{"threadId": id}, &reply); err != nil {
-		return nil, nil, err
-	}
-	if reply.Thread == nil || reply.Thread["id"] != id {
-		return nil, nil, errors.New("Invalid Codex history identity.")
-	}
-	if reply.Thread["historyMode"] != "paginated" {
-		err := client.Request(ctx, "thread/read", map[string]any{"threadId": id, "includeTurns": true}, &reply)
-		if err != nil {
-			return nil, nil, err
-		}
-		turns, ok := reply.Thread["turns"].([]any)
-		if !ok || reply.Thread["id"] != id {
-			return nil, nil, errors.New("Invalid Codex history response.")
-		}
-		return turns, reply.Thread, nil
-	}
-	cursors := map[string]bool{}
-	var turns []any
-	positions := map[string]int{}
-	cursor := ""
-	for {
-		var page struct {
-			Data       []any
-			NextCursor string
-		}
-		// Full items carry every tool result, so a page of busy turns can be
-		// tens of megabytes. Keep pages small enough to stay well inside the
-		// Codex client's frame limit, which ends the connection when exceeded.
-		request := map[string]any{"threadId": id, "itemsView": "full", "sortDirection": "asc", "limit": codexHistoryTurnPage}
-		if cursor != "" {
-			request["cursor"] = cursor
-		}
-		if err := client.Request(ctx, "thread/turns/list", request, &page); err != nil {
-			return nil, nil, err
-		}
-		if page.Data == nil || cursors[page.NextCursor] || len(turns)+len(page.Data) > maxHistoryItems {
-			return nil, nil, errors.New("Invalid or oversized Codex history pagination.")
-		}
-		for _, row := range page.Data {
-			id := chatProviderString(accountObject(row), "id")
-			if index, exists := positions[id]; exists && id != "" {
-				turns[index] = row
-				continue
-			}
-			positions[id] = len(turns)
-			turns = append(turns, row)
-		}
-		if page.NextCursor == "" {
-			return turns, reply.Thread, nil
-		}
-		cursor = page.NextCursor
-		cursors[cursor] = true
-	}
 }
 
 func (service *ChatService) openOpenCodeHistory(ctx context.Context, config c.ProviderInstanceConfig, env map[string]string, cwd string) (historyAdapter, error) {

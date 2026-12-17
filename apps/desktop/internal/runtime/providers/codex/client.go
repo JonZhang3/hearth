@@ -62,7 +62,19 @@ type Client struct {
 	closeOnce      sync.Once
 }
 
+// DefaultFrameLimit bounds one app-server message.
+const DefaultFrameLimit = 16 << 20
+
+// ErrResponseTooLarge fails a request whose response exceeds the frame limit.
+// The connection stays usable.
+var ErrResponseTooLarge = errors.New("Codex response exceeds the message limit")
+
 func Start(binary, cwd string, environment []string, overrides []string) (*Client, error) {
+	return StartWithFrameLimit(binary, cwd, environment, overrides, DefaultFrameLimit)
+}
+
+// StartWithFrameLimit starts a Client that accepts messages up to frameLimit.
+func StartWithFrameLimit(binary, cwd string, environment []string, overrides []string, frameLimit int) (*Client, error) {
 	if !filepath.IsAbs(binary) || !filepath.IsAbs(cwd) {
 		return nil, errors.New("Codex executable and cwd must be absolute")
 	}
@@ -113,7 +125,7 @@ func Start(binary, cwd string, environment []string, overrides []string) (*Clien
 		defer close(readDone)
 		defer c.events.finish()
 		defer func() { _ = output.Close() }()
-		if err := c.read(output); err != nil {
+		if err := c.read(output, frameLimit); err != nil {
 			c.fail(err)
 		} else {
 			c.fail(io.EOF)
@@ -168,8 +180,8 @@ const maxStrayFrames = 100
 // maxServerRequests bounds the requests that can await an answer at once.
 const maxServerRequests = 256
 
-func (c *Client) read(input io.Reader) error {
-	reader := jsonlines.NewReader(input, 16*1024*1024)
+func (c *Client) read(input io.Reader, frameLimit int) error {
+	reader := jsonlines.NewReader(input, frameLimit)
 	stray := 0
 	for {
 		frame, err := reader.ReadFrame()
@@ -287,7 +299,7 @@ func (c *Client) replaceOversized(head []byte) ([]byte, error) {
 	case method == "" && id == nil:
 		return head, nil
 	case method == "":
-		c.answer(id, answer{err: errors.New("Codex response exceeds the message limit")})
+		c.answer(id, answer{err: ErrResponseTooLarge})
 	case id != nil:
 		c.reject(id, "Request exceeds the message limit")
 	case method == "turn/completed":

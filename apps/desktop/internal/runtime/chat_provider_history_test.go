@@ -3191,3 +3191,158 @@ for line in sys.stdin:
 		})
 	}
 }
+
+// Importing a thread whose responses exceed the message limit keeps every
+// readable item in order, and says where an item could not be read.
+func TestCodexHistoryKeepsOrderAroundOversizedResponses(t *testing.T) {
+	t.Parallel()
+	type entry struct {
+		id   string
+		size int
+	}
+	turns := [][]entry{
+		{{"a1", 1}, {"a2", 1}},
+		{{"b1", 1}, {"b2", 6}, {"b3", 6}, {"b4", 1}},
+		{{"c1", 1}, {"c2", 20}, {"c3", 1}, {"c4", 1}},
+		{{"d1", 1}},
+	}
+	read := func(pagedItems bool, wideLimit int) string {
+		serve := func(limit int) codexHistoryRequest {
+			return func(_ context.Context, method string, params, result any) error {
+				in := params.(map[string]any)
+				start, size := 0, 0
+				if cursor, _ := in["cursor"].(string); cursor != "" {
+					_, _ = fmt.Sscan(cursor, &start)
+				}
+				reply := map[string]any{}
+				row := func(e entry) map[string]any {
+					size += e.size
+					return map[string]any{"id": e.id, "type": "agentMessage"}
+				}
+				page := func(total int, add func(int) any) {
+					end := min(total, start+in["limit"].(int))
+					data := []any{}
+					for i := start; i < end; i++ {
+						data = append(data, add(i))
+					}
+					reply["data"] = data
+					if end < total {
+						reply["nextCursor"] = fmt.Sprint(end)
+					}
+				}
+				switch method {
+				case "thread/read":
+					reply["thread"] = map[string]any{"id": "thread", "historyMode": "paginated"}
+				case "thread/turns/list":
+					page(len(turns), func(i int) any {
+						items := []any{}
+						for n, e := range turns[i] {
+							if in["itemsView"] == "full" || in["itemsView"] == "summary" && (n == 0 || n == len(turns[i])-1) {
+								items = append(items, row(e))
+							}
+						}
+						return map[string]any{"id": fmt.Sprint("turn", i), "items": items}
+					})
+				case "thread/items/list":
+					if !pagedItems {
+						return &codex.RPCError{Code: -32601, Message: "thread/items/list is not supported yet"}
+					}
+					var turn int
+					_, _ = fmt.Sscanf(in["turnId"].(string), "turn%d", &turn)
+					items := slices.Clone(turns[turn])
+					if in["sortDirection"] == "desc" {
+						slices.Reverse(items)
+					}
+					page(len(items), func(i int) any { return map[string]any{"item": row(items[i])} })
+				}
+				if size > limit {
+					return codex.ErrResponseTooLarge
+				}
+				raw, err := json.Marshal(reply)
+				if err != nil {
+					return err
+				}
+				return json.Unmarshal(raw, result)
+			}
+		}
+		reader := codexHistoryReader{request: serve(10), id: "thread", release: func(map[string]any) {},
+			wide: func(context.Context) (codexHistoryRequest, error) { return serve(wideLimit), nil }}
+		rows, _, err := reader.read(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		var ids []string
+		for _, turn := range rows {
+			for _, item := range historyRows(accountObject(turn)["items"]) {
+				ids = append(ids, chatProviderString(accountObject(item), "id"))
+			}
+		}
+		return strings.Join(ids, " ")
+	}
+	for _, test := range []struct {
+		name, want string
+		pagedItems bool
+		wideLimit  int
+	}{
+		{"item pages", "a1 a2 b1 b2 b3 b4 c1 " + codexHistoryGap + " c3 c4 d1", true, 0},
+		{"older history", "a1 a2 b1 b2 b3 b4 c1 c2 c3 c4 d1", false, 100},
+		{"older history beyond every limit", "a1 a2 b1 b2 b3 b4 c1 " + codexHistoryGap + " c4 d1", false, 15},
+	} {
+		if got := read(test.pagedItems, test.wideLimit); got != test.want {
+			t.Errorf("%s: imported %q, want %q", test.name, got, test.want)
+		}
+	}
+}
+
+// A Codex thread that moved into this Worktree after it began is offered for
+// import, beside one that only its file records.
+func TestCodexHistoryListsThreadsMovedIntoTheWorktree(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("Fixture app server uses a POSIX shell.")
+	}
+	for _, indexed := range []bool{true, false} {
+		cwd := t.TempDir()
+		row := func(id string, updated int) string {
+			raw, _ := json.Marshal(map[string]any{"id": id, "cwd": cwd, "name": id, "updatedAt": updated})
+			return string(raw)
+		}
+		index := `"result":{"data":[` + row("moved", 300) + `,` + row("shared", 200) + `]}`
+		want := "moved shared file"
+		if !indexed {
+			index, want = `"error":{"code":-32602,"message":"unknown field"}`, "shared file"
+		}
+		binary := filepath.Join(t.TempDir(), "codex")
+		script := `#!/bin/sh
+while IFS= read -r line; do
+	case "$line" in *'"id":'*) ;; *) continue;; esac
+	case "$line" in
+		*'"useStateDbOnly":true'*) reply='` + index + `';;
+		*'"method":"thread/list"'*) reply='"result":{"data":[` + row("shared", 200) + `,` + row("file", 100) + `]}';;
+		*) reply='"result":{}';;
+	esac
+	id=${line#*'"id":'}
+	printf '{"id":%s,%s}\n' "${id%%[,\}]*}" "$reply"
+done
+`
+		if err := os.WriteFile(binary, []byte(script), 0700); err != nil {
+			t.Fatal(err)
+		}
+		adapter, err := openCodexHistory(t.Context(), c.ProviderInstanceConfig{Kind: "codex", BinaryPath: binary}, map[string]string{"PATH": os.Getenv("PATH"), "HOME": t.TempDir()}, cwd)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows, err := adapter.list(t.Context())
+		adapter.close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var ids []string
+		for _, row := range rows {
+			ids = append(ids, row.id)
+		}
+		if got := strings.Join(ids, " "); got != want {
+			t.Errorf("index available %v: listed %q, want %q", indexed, got, want)
+		}
+	}
+}

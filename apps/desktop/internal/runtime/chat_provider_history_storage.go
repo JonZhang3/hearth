@@ -329,6 +329,7 @@ func (s *SQLiteStorage) writeHistoryProjectionsLocked(ctx context.Context, bindi
 		}
 	}
 	for _, a := range history.activities {
+		a = history.restoreCodexImage(a)
 		if err := write("activity", a.ItemID, a.TurnID, a.CreatedAt, a.UpdatedAt, &a); err != nil {
 			return err
 		}

@@ -33,6 +33,8 @@ type historyTranscript struct {
 	files               []historyFile
 	images              map[int][]historyImage
 	toolCalls           map[[2]string]int
+	// codexHome holds generated images whose inline data was not kept.
+	codexHome string
 }
 
 // Keep per-turn evidence separate from the session's current model. A turn

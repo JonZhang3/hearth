@@ -216,6 +216,28 @@ func codexGeneratedImage(home, session, path string) string {
 	return base64.StdEncoding.EncodeToString(b)
 }
 
+// restoreCodexImage returns a with the saved image of its generation inline, so
+// that only the activity being stored holds image data.
+func (t *historyTranscript) restoreCodexImage(a c.ChatActivity) c.ChatActivity {
+	if t.codexHome == "" || a.Tool == nil || a.Tool.Action != "generate-image" {
+		return a
+	}
+	path := chatProviderString(a.Payload, "savedPath")
+	index := slices.IndexFunc(a.Tool.Results, func(b c.ChatToolResult) bool { return b.Kind == "image-file" && b.URI == path })
+	if path == "" || index < 0 {
+		return a
+	}
+	raw := codexGeneratedImage(t.codexHome, t.session.id, path)
+	if raw == "" {
+		return a
+	}
+	tool := *a.Tool
+	tool.Results = slices.Replace(slices.Clone(tool.Results), index, index+1,
+		c.ChatToolResult{Kind: "image", URI: raw}, c.ChatToolResult{Kind: "file", URI: path})
+	a.Tool = &tool
+	return a
+}
+
 // Store inline result media as ordinary thread-owned attachments before the
 // activity enters a snapshot. SSH reads these through the existing chunk API.
 func (s *SQLiteStorage) marshalToolActivity(a c.ChatActivity) ([]byte, error) {
