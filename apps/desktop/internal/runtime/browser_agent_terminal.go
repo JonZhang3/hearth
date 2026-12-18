@@ -33,29 +33,31 @@ func (s *TerminalService) attachTerminalBrowser(launch *mcpLaunch, config c.Prov
 	address := "http://" + listener.Addr().String() + "/mcp"
 	auth := map[string]string{"Authorization": "Bearer " + secret}
 	name := c.HearthBrowserMCPServer
-	server := mcp.NewServer(&mcp.Implementation{Name: "hearth-browser", Version: "1"}, nil)
+	server := mcp.NewServer(&mcp.Implementation{Name: "hearth-browser", Version: "1"}, &mcp.ServerOptions{Instructions: terminalBrowserInstruction})
 	lifetime, stop := context.WithCancel(context.Background())
 	for _, tool := range tools {
 		server.AddTool(&mcp.Tool{Name: tool.Name, Description: tool.Description, InputSchema: tool.Schema}, func(ctx context.Context, request *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 			// The browser opens in the view that shows the Terminal, which
 			// may belong to another Worktree than the one it runs in.
-			s.chats.sessions.mu.Lock()
-			holder, _, loadErr := s.chats.sessions.terminalViewLocked(key.tab, "")
-			var view, worktree string
-			if holder != nil {
-				view, worktree = holder.ViewID, holder.WorktreeID
-			}
-			s.chats.sessions.mu.Unlock()
-			if loadErr != nil || view == "" || lifetime.Err() != nil {
-				return browserToolError("The Terminal Agent is unavailable"), nil
-			}
 			call, cancel := context.WithTimeout(ctx, 25*time.Second)
 			defer cancel()
 			detach := context.AfterFunc(lifetime, cancel)
 			defer detach()
-			return dispatchBrowserTool(call, s.chats.browserHost, c.BrowserAgentRequest{
-				Owner: owner, WorktreeID: worktree, ViewID: view, Tool: tool.Name, Arguments: request.Params.Arguments,
-			}), nil
+			return dispatchBrowserTool(call, func(ctx context.Context, req c.BrowserAgentRequest) c.BrowserAgentResult {
+				// Resolve the view after dispatch names the internal tool, so
+				// browser_tabs lists the user's tabs in that view.
+				s.chats.sessions.mu.Lock()
+				holder, _, loadErr := s.chats.sessions.terminalViewLocked(key.tab, "")
+				if holder != nil {
+					req.WorktreeID = holder.WorktreeID
+					localBrowserRequest(holder, &req)
+				}
+				s.chats.sessions.mu.Unlock()
+				if loadErr != nil || holder == nil || lifetime.Err() != nil {
+					return c.BrowserAgentResult{Error: "The Terminal Agent is unavailable"}
+				}
+				return s.chats.browserHost(ctx, req)
+			}, c.BrowserAgentRequest{Owner: owner, Tool: tool.Name, Arguments: request.Params.Arguments}), nil
 		})
 	}
 	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})

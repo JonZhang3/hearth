@@ -15,6 +15,10 @@ import (
 
 const browserRoutingInstruction = "For requests to use Hearth Browser, use Hearth's browser tools. Use browser_tabs to find an already open page by title or URL, then browser_observe with its tab_id. Ask which page if several candidates match. Use browser_open with an explicit action: new creates a tab, navigate changes the specified tab. Use browser_act with refs from that page. If a tool is missing or fails, report its error. Use another browser or desktop automation only if the user asks for it."
 
+// A Terminal Agent has no Hearth system prompt, so its MCP server introduces
+// the browser before routing to it.
+const terminalBrowserInstruction = "This terminal runs inside the Hearth app. These tools control Hearth Browser, Hearth's in-app browser. When the user asks to open, view or use a web page, or mentions the in-app or built-in browser, use these tools instead of shell commands such as open or another browser. " + browserRoutingInstruction
+
 const browserUnavailableInstruction = "The Hearth Browser tools are unavailable in this Chat. If the user asks to use the in-app browser or the current Hearth browser tab, say it is unavailable. Use another browser or desktop automation only if the user asks for it."
 
 // Browser tool ownership comes from the active Provider binding, not its naming convention.
@@ -86,7 +90,7 @@ func browserAgentTools(localFiles bool) []agentTool {
 		makeTool("browser_tabs", "List accessible Hearth Browser tabs with ID, URL, title and selection state (default), or close a tab you opened with action close and its tab_id.", map[string]any{
 			"action": choice("list", "close"), "tab_id": str,
 		}),
-		makeTool("browser_open", "Use new with a URL, navigate with URL and tab_id, or back, forward or reload with tab_id. Use browser_tabs to find existing pages.", map[string]any{
+		makeTool("browser_open", "Call browser_tabs first and reuse an open page that matches by title or URL. Use new with a URL only when no open page fits, navigate with URL and tab_id, or back, forward or reload with tab_id.", map[string]any{
 			"action": choice("new", "navigate", "back", "forward", "reload"), "tab_id": str, "url": str,
 		}, "action"),
 		makeTool("browser_observe", "Read a snapshot of interactive elements (default), the page's visible text, a screenshot or a dialog in a tab. Text returns a chunk with next_offset; pass it as offset to continue. Use scope_ref and wait only with snapshots, text or screenshots. Use mode and since only with snapshots.", map[string]any{
@@ -237,30 +241,37 @@ func (s *ChatService) localChatBrowser(ctx context.Context, request c.BrowserAge
 	s.sessions.mu.Lock()
 	view, err := s.sessions.viewForThreadLocked(request.WorktreeID, request.Owner)
 	if err == nil && view != nil {
-		request.ViewID = view.ViewID
-		request.LocalChat = !request.RemoteNetwork
-		request.ProfileScopeID = ""
-		request.SelectedTabID = ""
-		request.Tabs = nil
-		if request.LocalChat {
-			request.ProfileScopeID = view.Browser.ProfileScopeID
-			request.SelectedTabID = selectedChatBrowserTab(view)
-			if request.Tool == "browser_tabs" {
-				for _, item := range view.Tabs {
-					if tab, ok := item.(*c.BrowserTab); ok {
-						request.Tabs = append(request.Tabs, c.BrowserAgentTab{
-							ID: tab.ID, Title: tab.Title, URL: tab.URL, Selected: tab.ID == request.SelectedTabID,
-						})
-					}
-				}
-			}
-		}
+		localBrowserRequest(view, &request)
 	}
 	s.sessions.mu.Unlock()
 	if err != nil || view == nil {
 		return c.BrowserAgentResult{Error: "This Chat view is unavailable"}
 	}
 	return s.browserHost(ctx, request)
+}
+
+// localBrowserRequest gives a local Agent the browser context of the view it
+// works in: the user's Browser tabs, the selected one and the profile.
+func localBrowserRequest(view *c.ChatView, request *c.BrowserAgentRequest) {
+	request.ViewID = view.ViewID
+	request.LocalChat = !request.RemoteNetwork
+	request.ProfileScopeID = ""
+	request.SelectedTabID = ""
+	request.Tabs = nil
+	if !request.LocalChat {
+		return
+	}
+	request.ProfileScopeID = view.Browser.ProfileScopeID
+	request.SelectedTabID = selectedChatBrowserTab(view)
+	if request.Tool == "browser_tabs" {
+		for _, item := range view.Tabs {
+			if tab, ok := item.(*c.BrowserTab); ok {
+				request.Tabs = append(request.Tabs, c.BrowserAgentTab{
+					ID: tab.ID, Title: tab.Title, URL: tab.URL, Selected: tab.ID == request.SelectedTabID,
+				})
+			}
+		}
+	}
 }
 
 func selectedChatBrowserTab(view *c.ChatView) string {
