@@ -307,7 +307,7 @@ func (d *desktop) commitTabSwitch(index int) {
 	s.pending = ""
 	if session := d.presentedChatView(); session == nil || session.WorktreeID != target.worktreeID {
 		s.pending, s.pendingUntil = target.key(), time.Now().Add(10*time.Second)
-		if chat, ok := target.tab.(*c.ChatTab); ok && d.archiveBeforeChatNavigation(chat.ThreadID, func() {
+		if chat, ok := target.tab.(*c.ChatTab); ok && d.mirrorBeforeChatNavigation(chat.ThreadID, func() {
 			d.selectViewTab(target.worktreeID, chat.ID)
 		}) {
 			return

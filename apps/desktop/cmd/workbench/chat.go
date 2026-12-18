@@ -96,7 +96,7 @@ type chatView struct {
 	sessionAccess                string
 	sessionAccessPending         bool
 	afterSessionAccess           func()
-	afterArchive                 func()
+	afterMirror                  func()
 	sessionAccessGeneration      uint64
 	sessionAccessCheckedAt       time.Time // Last completed inspection, to skip repeated tab activations.
 	sessionAccessActive          bool      // The Chat was the focused tab at the last build.
@@ -677,7 +677,7 @@ func (d *desktop) activateChatTab(id string) {
 	session := d.presentedChatView()
 	for _, raw := range session.Tabs {
 		if target, ok := raw.(*c.ChatTab); ok && target.ID == id {
-			if d.archiveBeforeChatNavigation(target.ThreadID, func() {
+			if d.mirrorBeforeChatNavigation(target.ThreadID, func() {
 				mode := "preview"
 				if sidebarChatIsPinned(session, c.ChatSummary{TabID: &target.ID, ThreadID: target.ThreadID}) {
 					mode = "pinned"

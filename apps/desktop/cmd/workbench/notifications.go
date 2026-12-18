@@ -368,7 +368,7 @@ func (d *desktop) openNotificationChat(target chatNotificationTarget) {
 	open := func() {
 		d.openChatInWorktree(target.threadID, target.worktreeID, "preview", d.beginWorktreeNavigation(), true)
 	}
-	if !d.archiveBeforeChatNavigation(target.threadID, open) {
+	if !d.mirrorBeforeChatNavigation(target.threadID, open) {
 		open()
 	}
 }
@@ -382,7 +382,7 @@ func (d *desktop) openExistingChat(threadID, worktreeID, openMode string) {
 	open := func() {
 		d.startExistingChatNavigation(threadID, worktreeID, openMode)
 	}
-	if !d.archiveBeforeChatNavigation(threadID, open) {
+	if !d.mirrorBeforeChatNavigation(threadID, open) {
 		open()
 	}
 }

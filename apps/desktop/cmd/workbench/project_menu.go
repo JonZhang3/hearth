@@ -357,7 +357,7 @@ func (d *desktop) createChatInWorktree(worktree string) {
 		}
 		open()
 	}
-	if !d.archiveBeforeChatNavigation("", leave) {
+	if !d.mirrorBeforeChatNavigation("", leave) {
 		leave()
 	}
 }

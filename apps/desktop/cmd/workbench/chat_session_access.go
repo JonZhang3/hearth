@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"encoding/json"
+	"slices"
 	"time"
 
 	"github.com/JonZhang3/hearth/apps/desktop/internal/icons"
@@ -62,7 +64,7 @@ func (d *desktop) refreshChatSessionAccess(view *chatView) {
 }
 
 // resumeSessionNavigation runs the latest requested departure after a pending
-// inspection or restore has established whether this Chat is still archived.
+// inspection or restore has established whether this Chat is archived or deleted.
 func (view *chatView) resumeSessionNavigation() {
 	if next := view.afterSessionAccess; next != nil {
 		view.afterSessionAccess = nil
@@ -265,12 +267,13 @@ func (d *desktop) providerSessionAgent(view *chatView, tab *c.ChatTab) c.ChatSum
 	return item
 }
 
-// archiveBeforeChatNavigation lets the archive release the outgoing view before
-// opening the destination. Terminal confirmation and draft flushing belong to
-// the same archive flow used by the notice's Cancel button.
-func (d *desktop) archiveBeforeChatNavigation(targetThread string, navigate func()) bool {
+// mirrorBeforeChatNavigation applies the Provider's archive or deletion to the
+// outgoing Chat and releases its view before opening the destination. Terminal
+// confirmation and draft flushing belong to the same flow used by the notice's
+// Cancel button.
+func (d *desktop) mirrorBeforeChatNavigation(targetThread string, navigate func()) bool {
 	tab, view := d.mainChatDetails()
-	if tab == nil || !view.providerSessionGone() || view.sessionAccess != "archived" {
+	if tab == nil || !view.providerSessionGone() {
 		return false
 	}
 	view.afterSessionAccess = nil
@@ -280,16 +283,19 @@ func (d *desktop) archiveBeforeChatNavigation(targetThread string, navigate func
 			navigate()
 		}
 	}
-	if view.afterArchive != nil {
-		view.afterArchive = latest
+	if view.afterMirror != nil {
+		view.afterMirror = latest
 		return true
 	}
-	if tab.ThreadID == targetThread {
+	// A running Chat or an in-flight edit leaves without mirroring, as closing
+	// its tab does; the notice stays for the next visit.
+	if d.chatHoldsThread(view, targetThread) || view.snapshot.Thread.Status == "running" ||
+		view.messageEdit.busy || view.messageEdit.writeDone != nil {
 		return false
 	}
 	if view.sessionAccessPending {
 		view.afterSessionAccess = func() {
-			if _, active := d.mainChatDetails(); active == view && !d.archiveBeforeChatNavigation(targetThread, navigate) {
+			if _, active := d.mainChatDetails(); active == view && !d.mirrorBeforeChatNavigation(targetThread, navigate) {
 				navigate()
 			}
 		}
@@ -298,14 +304,52 @@ func (d *desktop) archiveBeforeChatNavigation(targetThread string, navigate func
 	if d.chatTerminals.checking[tab.ThreadID] || d.chatTerminals.open || d.sidebarAgentActionPending(d.providerSessionAgent(view, tab)) {
 		return false
 	}
-	view.afterArchive = latest
-	d.mirrorProviderSession(view, tab, false, view.finishArchiveNavigation)
+	view.afterMirror = latest
+	d.mirrorProviderSession(view, tab, false, view.finishMirrorNavigation)
 	return true
 }
 
-func (view *chatView) finishArchiveNavigation(err error) {
-	next := view.afterArchive
-	view.afterArchive = nil
+// chatHoldsThread reports whether id is a Thread the Chat shown by view takes
+// with it when archived or removed: its own, one of its side chats, or another
+// version of it. Opening one must not first archive or remove the Chat.
+func (d *desktop) chatHoldsThread(view *chatView, id string) bool {
+	thread := view.snapshot.Thread
+	chat := chatVersionRoot(thread)
+	if chat == "" {
+		chat = thread.ID
+	}
+	if id == thread.ID || id == chat || slices.ContainsFunc(view.snapshot.SideChats, func(side c.ChatSideChat) bool { return side.ThreadID == id }) {
+		return true
+	}
+	if summary, ok := d.sidebarChats.active["chat:"+id]; ok && summary.ChatID == chat {
+		return true
+	}
+	target := d.chat.views[id]
+	if target == nil || target.snapshot == nil {
+		return false
+	}
+	other := target.snapshot.Thread
+	if other.IsSideChat() && d.chatHoldsThread(view, *other.ParentThreadID) {
+		return true
+	}
+	return chatVersionRoot(other) == chat
+}
+
+// chatVersionRoot names the Thread a version belongs to, or "" when the
+// Thread was never edited into versions.
+func chatVersionRoot(thread c.ChatThread) string {
+	var branch struct {
+		Root string `json:"rootThreadId"`
+	}
+	if json.Unmarshal(thread.Branch, &branch) != nil {
+		return ""
+	}
+	return branch.Root
+}
+
+func (view *chatView) finishMirrorNavigation(err error) {
+	next := view.afterMirror
+	view.afterMirror = nil
 	if err == nil && next != nil {
 		next()
 	}
@@ -328,7 +372,7 @@ func (d *desktop) mirrorProviderSession(view *chatView, tab *c.ChatTab, reduced 
 		// A restore or a new inspection may have superseded the notice while
 		// the terminal check or its confirmation was pending.
 		if !confirmed || view.sessionAccess != status || view.sessionAccessPending || d.sidebarAgentActionPending(item) {
-			view.afterArchive = nil
+			view.afterMirror = nil
 			return
 		}
 		var bounds *n.Rect
