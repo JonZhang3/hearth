@@ -185,7 +185,12 @@ func (d *desktop) openBrowserPopup(opener *browserPage, address string, backgrou
 	}
 	tab := newBrowserTab(session.WorktreeID, address, opener.tab.ProfileID)
 	d.changeChatView(session.WorktreeID, func(current *c.ChatView) (*c.ChatView, error) {
-		return core.InsertViewTabBeside(current, tab, opener.tab.ID, background)
+		next, err := core.InsertViewTabBeside(current, tab, opener.tab.ID, background)
+		if err == nil && !viewHasTab(next, tab.ID) {
+			// The page closed or moved before the write ran.
+			mygo.RunOnMain(func() { d.openBrowserExternal(address) })
+		}
+		return next, err
 	})
 }
 
