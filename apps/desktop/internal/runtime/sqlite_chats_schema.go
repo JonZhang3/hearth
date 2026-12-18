@@ -156,7 +156,9 @@ END;
 CREATE TRIGGER chats_user_update AFTER UPDATE ON chat_messages WHEN json_extract(NEW.snapshot_json, '$.role') = 'user' BEGIN
   ` + chatSQL(sort, "NEW.thread_id") + `
 END;
-CREATE TRIGGER chats_user_delete AFTER DELETE ON chat_messages WHEN json_extract(OLD.snapshot_json, '$.role') = 'user' BEGIN
+-- A message removed with its Thread leaves the Chat's order to that removal.
+CREATE TRIGGER chats_user_delete AFTER DELETE ON chat_messages WHEN json_extract(OLD.snapshot_json, '$.role') = 'user'
+  AND EXISTS (SELECT 1 FROM chat_threads WHERE thread_id = OLD.thread_id) BEGIN
   ` + chatSQL(sort, "OLD.thread_id") + `
 END;
 

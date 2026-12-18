@@ -5475,6 +5475,34 @@ func TestChatVersionSwitchPreservesIndependentDrafts(t *testing.T) {
 	}
 }
 
+// Removing a Chat that was edited into another version must remove every
+// version, even when the version it presents holds the user's messages.
+func TestRemovingAVersionedChatRemovesEveryVersion(t *testing.T) {
+	t.Parallel()
+	storage, sessions, service := sqliteChatFixture(t, "versions")
+	original := sqliteCreateChat(t, service, sessions, "versions", "versions-tab")
+	id := original.Snapshot.Thread.ID
+	seedSQLiteThread(t, storage, "versions", "edited", nil)
+	for _, member := range []string{id, "edited"} {
+		if err := storage.mutateChat(member, func(thread *c.ChatThread, write *chatWrite) error {
+			thread.Branch, _ = json.Marshal(chatVersionBranch{Root: id, Path: map[string]string{"user-message": member}, Active: member == "edited", SelectedAt: chatNow()})
+			at := chatNow()
+			write.Messages = append(write.Messages, c.ChatMessage{ID: member + "-user", ThreadID: member, Role: "user", Status: "complete", Content: "request", CreatedAt: at, UpdatedAt: at})
+			thread.MessageCount = 1
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := service.Manage(t.Context(), c.ChatManageInput{ThreadID: "edited", Action: "remove"}); err != nil {
+		t.Fatal(err)
+	}
+	if sqliteCount(t, storage, `SELECT COUNT(*) FROM chat_threads WHERE thread_id IN (?,?)`, id, "edited") != 0 ||
+		sqliteCount(t, storage, `SELECT COUNT(*) FROM chats WHERE id=?`, id) != 0 {
+		t.Fatal("a version of the removed Chat is still durable")
+	}
+}
+
 // Stopping a response must preserve partial content and queued work without
 // claiming that the submission failed or letting a queue run on its own.
 func TestUserStopPersistsInterruptedTurn(t *testing.T) {
