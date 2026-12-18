@@ -516,7 +516,7 @@ func (p *portablePage) updateAutomationMarker(value string) {
 		if !continuing {
 			from, travel = target, 0
 		}
-		text := n.ShapeText(marker.Label, n.Font{Family: marker.Font, Size: marker.FontSize, Weight: 600}, 0)
+		text := n.ShapeText(marker.Label, n.Font{Family: marker.Font, Size: marker.FontSize, Weight: 400}, 0)
 		w, h := text.Size()
 		p.marker = automationMarker{PointerMarker: marker, created: now, from: from, target: target, text: text, textW: w, textH: h,
 			travel: travel, hold: time.Duration(marker.HoldMS) * time.Millisecond, labelHold: time.Duration(marker.LabelMS) * time.Millisecond,
@@ -553,10 +553,10 @@ func (m automationMarker) paint(p *n.Painter, bounds n.Rect) {
 	y := bounds.Y + min(max(pos.Y, 0), max(0, bounds.H-1))
 	right, bottom := bounds.X+bounds.W, bounds.Y+bounds.H
 	dx, dy := float32(1), float32(1)
-	if x > right-22 {
+	if x > right-16 {
 		dx = -1
 	}
-	if y > bottom-24 {
+	if y > bottom-17 {
 		dy = -1
 	}
 	fill := n.RGB(m.Fill[0], m.Fill[1], m.Fill[2]).Alpha(opacity)
@@ -564,24 +564,24 @@ func (m automationMarker) paint(p *n.Painter, bounds n.Rect) {
 	p.Clip(bounds, 0, func() {
 		if elapsed < m.ripple {
 			progress := float32(elapsed) / float32(m.ripple)
-			radius, alpha := float32(13), opacity
+			radius, alpha := float32(10), opacity
 			if !m.ReduceMotion {
-				radius = 5 + 22*(1-(1-progress)*(1-progress))
+				radius = 4 + 16*(1-(1-progress)*(1-progress))
 				alpha *= 1 - progress
 			}
 			ring := new(n.Path).Circle(x, y, radius)
 			p.FillPath(ring, fill.Alpha(alpha*.18))
-			p.StrokePath(ring, 2.5, fill.Alpha(alpha))
+			p.StrokePath(ring, 2, fill.Alpha(alpha))
 		}
-		cursor := roundedPolygon(2.5, [2]float32{x, y}, [2]float32{x + 20*dx, y + 12*dy},
-			[2]float32{x + 10*dx, y + 14*dy}, [2]float32{x + 6*dx, y + 22*dy})
+		cursor := roundedPolygon(1.8, [2]float32{x, y}, [2]float32{x + 14*dx, y + 8.5*dy},
+			[2]float32{x + 7*dx, y + 10*dy}, [2]float32{x + 4*dx, y + 15.5*dy})
 		p.FillPath(cursor, fill)
-		p.StrokePath(cursor, 1.8, n.RGB(255, 255, 255).Alpha(opacity))
+		p.StrokePath(cursor, 1.4, n.RGB(255, 255, 255).Alpha(opacity))
 		if labelOpacity <= 0 {
 			return
 		}
-		w, h := min(m.textW+16, max(0, bounds.W-8)), m.textH+8
-		labelX, labelY := x+22, y+14
+		w, h := min(m.textW+12, max(0, bounds.W-8)), m.textH+6
+		labelX, labelY := x+16, y+11
 		if labelX+w > right-4 {
 			labelX = x - w - 10
 		}
@@ -590,9 +590,9 @@ func (m automationMarker) paint(p *n.Painter, bounds n.Rect) {
 		}
 		label := n.Rect{X: min(max(labelX, bounds.X+4), max(bounds.X+4, right-w-4)),
 			Y: min(max(labelY, bounds.Y+4), max(bounds.Y+4, bottom-h-4)), W: w, H: h}
-		p.Fill(label, fill.Alpha(labelOpacity), 8)
-		p.Clip(label, 8, func() {
-			p.TextLayout(m.text, label.X+8, label.Y+4, ink.Alpha(labelOpacity))
+		p.Fill(label, fill.Alpha(labelOpacity), 6)
+		p.Clip(label, 6, func() {
+			p.TextLayout(m.text, label.X+6, label.Y+3, ink.Alpha(labelOpacity))
 		})
 	})
 }

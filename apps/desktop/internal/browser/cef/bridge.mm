@@ -180,8 +180,7 @@ static NSBezierPath* HearthRoundedPolygon(const NSPoint* corners, int count, CGF
   NSString* family = [NSString stringWithUTF8String:value->GetString("font").ToString().c_str()];
   CGFloat size = read(value, "fontSize");
   NSFont* font = family.length ? [NSFont fontWithName:family size:size] : nil;
-  font_ = font ? [[NSFontManager sharedFontManager] convertFont:font toHaveTrait:NSBoldFontMask]
-               : [NSFont systemFontOfSize:size weight:NSFontWeightSemibold];
+  font_ = font ?: [NSFont systemFontOfSize:size weight:NSFontWeightRegular];
   self.hidden = NO;
   [self tick];
 }
@@ -195,25 +194,25 @@ static NSBezierPath* HearthRoundedPolygon(const NSPoint* corners, int count, CGF
   CGFloat width = NSWidth(self.bounds), height = NSHeight(self.bounds);
   p.x = std::clamp(p.x, 0.0, std::max(0.0, width - 1));
   p.y = std::clamp(p.y, 0.0, std::max(0.0, height - 1));
-  CGFloat dx = p.x > width - 22 ? -1 : 1, dy = p.y > height - 24 ? -1 : 1;
+  CGFloat dx = p.x > width - 16 ? -1 : 1, dy = p.y > height - 17 ? -1 : 1;
   if (elapsed < ripple_) {
     double progress = elapsed / ripple_;
-    CGFloat radius = reduced_ ? 13 : 5 + 22 * (1 - (1-progress)*(1-progress));
+    CGFloat radius = reduced_ ? 10 : 4 + 16 * (1 - (1-progress)*(1-progress));
     CGFloat alpha = reduced_ ? 1 : 1-progress;
     NSBezierPath* ring = [NSBezierPath bezierPathWithOvalInRect:NSMakeRect(p.x-radius, p.y-radius, 2*radius, 2*radius)];
     [[tint_ colorWithAlphaComponent:alpha * opacity * .18] setFill];
     [ring fill];
     [[tint_ colorWithAlphaComponent:alpha * opacity] setStroke];
-    ring.lineWidth = 2.5;
+    ring.lineWidth = 2;
     [ring stroke];
   }
-  NSPoint corners[] = {p, NSMakePoint(p.x+20*dx, p.y+12*dy), NSMakePoint(p.x+10*dx, p.y+14*dy), NSMakePoint(p.x+6*dx, p.y+22*dy)};
-  NSBezierPath* cursor = HearthRoundedPolygon(corners, 4, 2.5);
+  NSPoint corners[] = {p, NSMakePoint(p.x+14*dx, p.y+8.5*dy), NSMakePoint(p.x+7*dx, p.y+10*dy), NSMakePoint(p.x+4*dx, p.y+15.5*dy)};
+  NSBezierPath* cursor = HearthRoundedPolygon(corners, 4, 1.8);
   cursor.lineJoinStyle = NSLineJoinStyleRound;
   [[tint_ colorWithAlphaComponent:opacity] setFill];
   [cursor fill];
   [[NSColor.whiteColor colorWithAlphaComponent:opacity] setStroke];
-  cursor.lineWidth = 1.8;
+  cursor.lineWidth = 1.4;
   [cursor stroke];
   double labelOpacity = [self opacityAt:elapsed until:travel_ + labelHold_];
   if (labelOpacity <= 0) {
@@ -222,19 +221,19 @@ static NSBezierPath* HearthRoundedPolygon(const NSPoint* corners, int count, CGF
   }
   NSDictionary* attrs = @{NSFontAttributeName: font_, NSForegroundColorAttributeName: [ink_ colorWithAlphaComponent:labelOpacity]};
   NSSize text = [label_ sizeWithAttributes:attrs];
-  CGFloat labelWidth = std::min(text.width + 16, std::max(0.0, width - 8));
-  CGFloat labelHeight = text.height + 8;
-  CGFloat x = p.x + 22;
+  CGFloat labelWidth = std::min(text.width + 12, std::max(0.0, width - 8));
+  CGFloat labelHeight = text.height + 6;
+  CGFloat x = p.x + 16;
   if (x + labelWidth > width - 4) x = p.x - labelWidth - 10;
   x = std::clamp(x, 4.0, std::max(4.0, width - labelWidth - 4));
-  CGFloat y = p.y + 14;
+  CGFloat y = p.y + 11;
   if (y + labelHeight > height - 4) y = p.y - labelHeight - 8;
   y = std::clamp(y, 4.0, std::max(4.0, height - labelHeight - 4));
   NSRect labelRect = NSMakeRect(x, y, labelWidth, labelHeight);
   [[tint_ colorWithAlphaComponent:labelOpacity] setFill];
-  [[NSBezierPath bezierPathWithRoundedRect:labelRect xRadius:8 yRadius:8] fill];
+  [[NSBezierPath bezierPathWithRoundedRect:labelRect xRadius:6 yRadius:6] fill];
   NSRectClip(NSInsetRect(labelRect, 4, 0));
-  [label_ drawAtPoint:NSMakePoint(x+8, y+4) withAttributes:attrs];
+  [label_ drawAtPoint:NSMakePoint(x+6, y+3) withAttributes:attrs];
   [NSGraphicsContext restoreGraphicsState];
 }
 @end

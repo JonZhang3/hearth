@@ -69,7 +69,7 @@ func (d *desktop) showBrowserAgentPointer(ctx context.Context, lease *browserAge
 
 func (d *desktop) sendBrowserAgentPointer(page *browserPage, pointer browserAgentPointer, point *b.PointerPoint, label browserPointerAction, phase int) {
 	fill, ink := d.theme.Tokens.Color("primary"), d.theme.Tokens.Color("primary-foreground")
-	marker := b.PointerMarker{Sequence: pointer.sequence, Label: label(d.tr), LabelMS: 1000, HoldMS: 10000, Font: d.theme.UIFont, FontSize: d.theme.UIFontSize,
+	marker := b.PointerMarker{Sequence: pointer.sequence, Label: label(d.tr), LabelMS: 1000, HoldMS: 10000, Font: d.theme.UIFont, FontSize: d.theme.UIFontSize - 2,
 		Fill: [3]uint8{fill.R, fill.G, fill.B}, Ink: [3]uint8{ink.R, ink.G, ink.B}, ReduceMotion: pointer.reduced}
 	if point != nil {
 		zoom := page.tab.Zoom
