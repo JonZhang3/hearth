@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log"
 	"math"
+	"net"
 	"net/url"
 	"regexp"
 	"slices"
@@ -25,14 +26,19 @@ import (
 	"github.com/egoist/mygo"
 	n "github.com/egoist/mygo/ui"
 	"github.com/google/uuid"
+	"golang.org/x/net/publicsuffix"
 )
 
 const blankBrowserPage = "about:blank"
 
-var loopbackBrowserAddress = regexp.MustCompile(`(?i)^(localhost|127\.0\.0\.1|\[::1\])(:[0-9]+)?(/.*)?$`)
-var bareBrowserAddress = regexp.MustCompile(`^[\w.-]+(:[0-9]+)?(/.*)?$`)
+var loopbackBrowserAddress = regexp.MustCompile(`(?i)^(localhost|127\.0\.0\.1|\[::1\])(:[0-9]+)?([/?#].*)?$`)
+var bareBrowserAddress = regexp.MustCompile(`^([\w-]+(?:\.[\w-]+)*\.?)(:[0-9]+)?([/?#].*)?$`)
 var browserSearchEscapes = strings.NewReplacer("+", "%20", "%21", "!", "%27", "'", "%28", "(", "%29", ")", "%2A", "*")
 
+// resolveBrowserAddress treats address bar input as a URL only when it names
+// a scheme, a loopback or IP host, an explicit port, a host with a public or
+// private-network suffix, or a single-label host followed by a path. Anything
+// else searches Google.
 func resolveBrowserAddress(value string) string {
 	value = strings.TrimSpace(value)
 	switch {
@@ -42,11 +48,36 @@ func resolveBrowserAddress(value string) string {
 		return value
 	case loopbackBrowserAddress.MatchString(value):
 		return "http://" + value
-	case bareBrowserAddress.MatchString(value):
+	case bareBrowserHost(value):
 		return "https://" + value
 	default:
 		return "https://www.google.com/search?q=" + browserSearchEscapes.Replace(url.QueryEscape(value))
 	}
+}
+
+func bareBrowserHost(value string) bool {
+	match := bareBrowserAddress.FindStringSubmatch(value)
+	if match == nil {
+		return false
+	}
+	host := strings.TrimSuffix(strings.ToLower(match[1]), ".")
+	if match[2] != "" || net.ParseIP(host) != nil && strings.Count(host, ".") == 3 {
+		return true
+	}
+	if !strings.Contains(host, ".") {
+		return strings.HasPrefix(match[3], "/") && strings.ContainsAny(host, "abcdefghijklmnopqrstuvwxyz")
+	}
+	// An unlisted suffix comes back as the last label alone, not ICANN-managed.
+	// Hosting suffixes such as github.io are listed but not ICANN-managed.
+	suffix, icann := publicsuffix.PublicSuffix(host)
+	if icann || strings.Contains(suffix, ".") {
+		return true
+	}
+	switch suffix {
+	case "local", "localhost", "internal", "test", "lan", "home", "corp":
+		return true
+	}
+	return false
 }
 
 func validBrowserURL(value string) bool {
