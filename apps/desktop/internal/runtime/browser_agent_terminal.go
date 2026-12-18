@@ -32,7 +32,7 @@ func (s *TerminalService) attachTerminalBrowser(launch *mcpLaunch, config c.Prov
 	secret := uuid.NewString()
 	address := "http://" + listener.Addr().String() + "/mcp"
 	auth := map[string]string{"Authorization": "Bearer " + secret}
-	name := "hearth_browser_" + uuid.NewString()[:8]
+	name := c.HearthBrowserMCPServer
 	server := mcp.NewServer(&mcp.Implementation{Name: "hearth-browser", Version: "1"}, nil)
 	lifetime, stop := context.WithCancel(context.Background())
 	for _, tool := range tools {
