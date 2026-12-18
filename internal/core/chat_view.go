@@ -223,6 +223,45 @@ func OpenViewSidebarTab(s *c.ChatView, tab c.ViewTab) (*c.ChatView, error) {
 	return ActivateViewTab(s, id)
 }
 
+// InsertViewTabBeside opens a new resource right after the Tab that opened it,
+// in the same main group or Sidebar. A background Tab leaves the current
+// selection alone.
+func InsertViewTabBeside(s *c.ChatView, tab c.ViewTab, openerID string, background bool) (*c.ChatView, error) {
+	id := tab.TabIdentity().ID
+	if tabIndex(s, id) >= 0 {
+		return s, nil
+	}
+	i := slices.IndexFunc(s.TabGroups, func(g c.ViewTabGroup) bool { return slices.Contains(g.TabIDs, openerID) })
+	at := slices.Index(s.Sidebar.TabIDs, openerID)
+	if i < 0 && (at < 0 || !CanPlaceViewTabInSidebar(tab)) {
+		return s, nil
+	}
+	n := cloneView(s)
+	n.Tabs = append(n.Tabs, tab)
+	if i >= 0 {
+		g := &n.TabGroups[i]
+		g.TabIDs = slices.Insert(g.TabIDs, slices.Index(g.TabIDs, openerID)+1, id)
+		if background {
+			g.ActivationHistory = append(activationHistory(*g, g.TabIDs, nil), id)
+		} else {
+			g.ActivationHistory = activationHistory(*g, g.TabIDs, stringRef(id))
+			g.ActiveTabID, n.ActiveTabID, n.FocusedGroupID = stringRef(id), stringRef(id), g.ID
+		}
+		return finishView(n)
+	}
+	n.Sidebar.TabIDs = slices.Insert(n.Sidebar.TabIDs, at+1, id)
+	order := slices.Index(n.Sidebar.ItemOrder, openerID)
+	if order < 0 {
+		order = len(n.Sidebar.ItemOrder) - 1
+	}
+	n.Sidebar.ItemOrder = slices.Insert(n.Sidebar.ItemOrder, order+1, id)
+	if !background {
+		n.Sidebar.Visible = true
+		n.Sidebar.ActiveTabID, n.ActiveTabID = stringRef(id), stringRef(id)
+	}
+	return finishView(n)
+}
+
 // InsertViewPreviewTab replaces only the group's explicit preview. Dirty
 // draft protection/promotion remains in the caller before requesting replacement.
 func InsertViewPreviewTab(s *c.ChatView, tab c.ViewTab, groupID string) (*c.ChatView, error) {

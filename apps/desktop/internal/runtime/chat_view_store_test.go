@@ -783,6 +783,53 @@ func TestLocalChatBrowserUsesItsSelectedTabWithoutAGrant(t *testing.T) {
 	}
 }
 
+// A link a page opens in a new window stays in the Chat's view beside that
+// page, and one opened in the background leaves the page being read in front.
+func TestBrowserPopupOpensBesideItsPage(t *testing.T) {
+	t.Parallel()
+	page := func(id string) *c.BrowserTab {
+		return &c.BrowserTab{
+			ViewTabBase: c.ViewTabBase{ID: id, Kind: "browser", Title: "Page", Status: "ready", CreatedAt: "2026-01-01T00:00:00Z"},
+			WorktreeID:  "worktree", URL: "https://example.com", ProfileID: "default", Viewport: c.BrowserViewport{Mode: "fill"}, Zoom: 1, ColorScheme: "system",
+		}
+	}
+	view := sessionChat(t, "worktree", "thread")
+	var err error
+	for _, id := range []string{"reader", "other"} {
+		if view, err = core.InsertViewSidebarTab(view, page(id)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if view, err = core.ActivateViewTab(view, "reader"); err != nil {
+		t.Fatal(err)
+	}
+	background, err := core.InsertViewTabBeside(view, page("background"), "reader", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(background.Sidebar.TabIDs, []string{"reader", "background", "other"}) || *background.Sidebar.ActiveTabID != "reader" {
+		t.Fatalf("a background link moved the reader away from the page: %v, %v", background.Sidebar.TabIDs, *background.Sidebar.ActiveTabID)
+	}
+	front, err := core.InsertViewTabBeside(background, page("front"), "reader", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(front.Sidebar.TabIDs, []string{"reader", "front", "background", "other"}) || *front.Sidebar.ActiveTabID != "front" {
+		t.Fatalf("a link opened in front did not show beside its page: %v, %v", front.Sidebar.TabIDs, *front.Sidebar.ActiveTabID)
+	}
+	view, err = core.MoveViewTab(view, "reader", core.ViewTabMoveTarget{Kind: "group", GroupID: view.FocusedGroupID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	main, err := core.InsertViewTabBeside(view, page("main"), "reader", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(main.Sidebar.TabIDs, "main") || *main.ActiveTabID != "main" {
+		t.Fatalf("a link from a page in the main area opened elsewhere: %v", main.Sidebar.TabIDs)
+	}
+}
+
 func TestBrowserNavigationRequiresAnExplicitAction(t *testing.T) {
 	t.Parallel()
 	legacy := c.BrowserAgentRequest{Tool: "browser_open", Arguments: json.RawMessage(`{"url":"https://example.com"}`)}

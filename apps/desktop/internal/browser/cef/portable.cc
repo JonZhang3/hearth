@@ -307,11 +307,12 @@ class Page final : public CefClient,
   }
   bool OnBeforePopup(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, int,
                      const CefString& url, const CefString&,
-                     CefLifeSpanHandler::WindowOpenDisposition, bool gesture,
+                     CefLifeSpanHandler::WindowOpenDisposition disposition, bool gesture,
                      const CefPopupFeatures&, CefWindowInfo&,
                      CefRefPtr<CefClient>&, CefBrowserSettings&,
                      CefRefPtr<CefDictionaryValue>&, bool*) override {
-    if (automation.CanOpenExternalPopup() && gesture && allowed(url)) text(kPopup, url);
+    if (automation.CanOpenExternalPopup() && gesture && allowed(url))
+      text(kPopup, url, disposition == CEF_WOD_NEW_BACKGROUND_TAB);
     return true;
   }
 

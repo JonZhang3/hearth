@@ -611,11 +611,12 @@ class Client final : public CefClient,
     return true;
   }
   bool OnBeforePopup(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, int,
-                     const CefString& url, const CefString&, WindowOpenDisposition,
+                     const CefString& url, const CefString&, WindowOpenDisposition disposition,
                      bool user_gesture, const CefPopupFeatures&, CefWindowInfo&,
                      CefRefPtr<CefClient>&, CefBrowserSettings&,
                      CefRefPtr<CefDictionaryValue>&, bool*) override {
-    if (automation.CanOpenExternalPopup() && user_gesture && Allowed(url.ToString())) Notify(9, url);
+    if (automation.CanOpenExternalPopup() && user_gesture && Allowed(url.ToString()))
+      Notify(9, url, disposition == CEF_WOD_NEW_BACKGROUND_TAB);
     return true;
   }
   void OnTakeFocus(CefRefPtr<CefBrowser>, bool next) override {

@@ -156,15 +156,32 @@ func (d *desktop) createBrowserAt(address string) string {
 		return ""
 	}
 	session := d.data.Session
-	tab := &c.BrowserTab{
-		ViewTabBase: c.ViewTabBase{ID: uuid.NewString(), Kind: "browser", Title: "New Browser", Status: "ready", CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)},
-		WorktreeID:  session.WorktreeID, URL: address, ProfileID: "default",
-		Viewport: c.BrowserViewport{Mode: "fill"}, Zoom: 1, ColorScheme: "system",
-	}
+	tab := newBrowserTab(session.WorktreeID, address, "default")
 	d.changeChatView(session.WorktreeID, func(current *c.ChatView) (*c.ChatView, error) {
 		return core.InsertViewSidebarTab(current, tab)
 	})
 	return tab.ID
+}
+
+func newBrowserTab(worktree, address, profile string) *c.BrowserTab {
+	return &c.BrowserTab{
+		ViewTabBase: c.ViewTabBase{ID: uuid.NewString(), Kind: "browser", Title: "New Browser", Status: "ready", CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)},
+		WorktreeID:  worktree, URL: address, ProfileID: profile,
+		Viewport: c.BrowserViewport{Mode: "fill"}, Zoom: 1, ColorScheme: "system",
+	}
+}
+
+// openBrowserPopup opens a link the page sent to a new window in a Browser
+// Tab beside the page, with the page's profile.
+func (d *desktop) openBrowserPopup(opener *browserPage, address string, background bool) {
+	session := d.data.Session
+	if session == nil || session.WorktreeID != opener.tab.WorktreeID || d.worktreeBusy(session.WorktreeID) || !validBrowserURL(address) || address == blankBrowserPage {
+		return
+	}
+	tab := newBrowserTab(session.WorktreeID, address, opener.tab.ProfileID)
+	d.changeChatView(session.WorktreeID, func(current *c.ChatView) (*c.ChatView, error) {
+		return core.InsertViewTabBeside(current, tab, opener.tab.ID, background)
+	})
 }
 
 func (d *desktop) browserView(tab *c.BrowserTab) *browserPage {
@@ -621,7 +638,7 @@ func (d *desktop) processBrowserEvents() {
 			}
 		case b.Popup:
 			if d.browserActive(item.key) {
-				d.openBrowserExternal(event.Text)
+				d.openBrowserPopup(page, event.Text, event.A != 0)
 			}
 		case b.Shortcut:
 			if d.browserActive(item.key) {
