@@ -402,7 +402,8 @@ func (s *McpSettings) mutateOne(ctx context.Context, method string, in mcpSettin
 	if !mcpNamePattern.MatchString(in.Name) || in.GroupID != "" && ((in.Management != "hearth" && !mcpUUID(in.GroupID)) || !mcpNamePattern.MatchString(in.GroupID)) {
 		return nil, mcpError("MCP_FORM_INVALID")
 	}
-	if native.config.Kind == "claude" && in.Name == "hearth_agents" || native.config.Kind == "opencode" && strings.HasPrefix(in.Name, "hearth-agents-") {
+	// Terminal Agents register Hearth Browser under this name for every Provider.
+	if in.Name == c.HearthBrowserMCPServer || native.config.Kind == "claude" && in.Name == "hearth_agents" || native.config.Kind == "opencode" && strings.HasPrefix(in.Name, "hearth-agents-") {
 		return nil, mcpError("MCP_NAME_RESERVED")
 	}
 	if in.Management == "hearth" {

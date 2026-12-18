@@ -329,6 +329,9 @@ func (d *desktop) mcpSettingsRow(ctx *n.Context, members []mcpRowMember) {
 					})
 				}
 			})
+			if first.server.Name == c.HearthBrowserMCPServer {
+				n.Text(ctx, tr.SettingsMcpErrorsMCPNAMERESERVED()).FillWidth().FontSize(t.CaptionFontSize()).TextColor(t.Tokens.Color("warning-foreground"))
+			}
 			if slices.ContainsFunc(members, func(m mcpRowMember) bool { return m.server.Pending }) {
 				n.Text(ctx, tr.SettingsMcpSyncPending()).TextColor(t.Tokens.Color("muted-foreground"))
 			}
