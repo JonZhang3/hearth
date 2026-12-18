@@ -83,10 +83,14 @@ func (launch mcpLaunch) browserServerName(ctx context.Context, cfg c.ProviderIns
 		}
 		names = &native
 	}
+	return launch.freeBrowserName(*names), nil
+}
+
+func (launch mcpLaunch) freeBrowserName(names mcpNativeNames) string {
 	name := c.HearthBrowserMCPServer
 	for suffix := 2; ; suffix++ {
-		if _, bound := launch.expected[name]; !bound && !names.taken(name) {
-			return name, nil
+		if _, bound := launch.expected[name]; !bound && !names.taken(name) && (launch.nativeNames == nil || !launch.nativeNames.taken(name)) {
+			return name
 		}
 		name = fmt.Sprintf("%s_%d", c.HearthBrowserMCPServer, suffix)
 	}

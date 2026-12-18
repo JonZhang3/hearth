@@ -75,7 +75,8 @@ func (s *ChatService) manage(ctx context.Context, input c.ChatManageInput, archi
 			return nil, err
 		}
 		thread := snapshot.Thread
-		if mirror && len(thread.ArchiveOperation) != 0 && string(thread.ArchiveOperation) != "null" {
+		// Removal discards an unsettled archive with the Chat.
+		if mirror && input.Action == "archive" && len(thread.ArchiveOperation) != 0 && string(thread.ArchiveOperation) != "null" {
 			return nil, sshPromptError("CHAT_ARCHIVE_PENDING", "Retry the pending archive operation first.")
 		}
 		if archivedOnly && (thread.ArchivedAt == nil || (len(thread.ArchiveOperation) != 0 && string(thread.ArchiveOperation) != "null")) {

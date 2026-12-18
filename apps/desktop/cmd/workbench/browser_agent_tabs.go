@@ -214,14 +214,20 @@ func (d *desktop) reserveBrowserAgentTab(req c.BrowserAgentRequest, args browser
 			return nil, errors.New("Browser tab is unavailable")
 		}
 		key := browserKey{req.WorktreeID, target}
-		for _, current := range d.browser.agents {
-			if current.key == key {
-				return nil, errors.New("Browser tab is already attached to another browser session")
-			}
-		}
 		chosen = &browserAgentLease{
 			id: uuid.NewString(), owner: req.Owner, view: req.ViewID, connection: req.ConnectionID,
 			key: key, existingTab: !create,
+		}
+		if create {
+			chosen.openedBy = req.Owner
+		}
+		for _, current := range d.browser.agents {
+			if current.key == key {
+				if err := d.takeOverBrowserAgentTab(current, chosen); err != nil {
+					return nil, err
+				}
+				break
+			}
 		}
 		d.browser.agents[chosen.id] = chosen
 	}
@@ -231,6 +237,31 @@ func (d *desktop) reserveBrowserAgentTab(req c.BrowserAgentRequest, args browser
 	d.browser.agentUse++
 	chosen.lastUse, chosen.busy = d.browser.agentUse, true
 	return chosen, nil
+}
+
+// takeOverBrowserAgentTab ends another local Agent's idle lease on a tab of the
+// same view. A lease outlives the calls that use it, so waiting for its owner
+// would lock the tab. The owner's refs go stale, so it must observe the page
+// again before acting on it.
+func (d *desktop) takeOverBrowserAgentTab(current, next *browserAgentLease) error {
+	page := d.browser.pages[current.key]
+	if current.connection != next.connection || current.view != next.view || page != nil && page.remoteGuest {
+		return errors.New("Browser tab is already attached to another browser session")
+	}
+	if current.busy {
+		return errors.New("A browser operation is already running in this tab")
+	}
+	next.openedBy = current.openedBy
+	next.existingTab = next.openedBy != next.owner
+	if current.events.dialog != nil {
+		// An open dialog blocks the page from reporting it again.
+		next.events.enabled, next.events.dialog = current.events.enabled, current.events.dialog
+	}
+	if page != nil {
+		d.saveBrowser(page)
+	}
+	d.releaseBrowserAgentLease(current)
+	return nil
 }
 
 type browserAgentNavigationHistory struct {

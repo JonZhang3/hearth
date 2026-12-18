@@ -135,6 +135,11 @@ func (d *desktop) releaseRemovedChatViews(worktree string) {
 			d.releaseBrowserPage(key, page)
 		}
 	}
+	for key := range d.browser.popupProfiles {
+		if key.worktree == worktree {
+			d.releasePrivateProfile(key)
+		}
+	}
 	for id, view := range d.sourceControl.diffs {
 		if view.tab.WorktreeID == worktree {
 			d.removeSourceDiff(id)

@@ -44,14 +44,14 @@ func (d *desktop) browserProfileBase(key browserKey, page *browserPage) string {
 		return page.remoteProxy.Profile()
 	}
 	if page.tab.ProfileID == "private" || page.remoteGuest {
-		return privateBrowserProfile(key)
+		return d.privateTabProfile(key)
 	}
 	switch d.browserCookiePolicy() {
 	case app.BrowserCookiesShared:
 		return sharedBrowserProfile
 	case app.BrowserCookiesUntilExit, app.BrowserCookiesPerChat:
 		if page.profileScopeID == "" {
-			return privateBrowserProfile(key)
+			return d.privateTabProfile(key)
 		}
 		chat := chatBrowserProfile(key.worktree, page.profileScopeID)
 		if d.browserCookiePolicy() == app.BrowserCookiesUntilExit {

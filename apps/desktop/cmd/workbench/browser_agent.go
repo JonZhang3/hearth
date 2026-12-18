@@ -49,6 +49,8 @@ type browserAgentLease struct {
 	view, owner        string
 	epoch, generation  int
 	busy, existingTab  bool
+	// openedBy is the Agent that opened the tab, which alone may close it.
+	openedBy string
 	// revealedTurn names the turn that last showed this tab in its view.
 	revealedTurn                string
 	contextID                   int

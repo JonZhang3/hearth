@@ -5,6 +5,7 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
+	"log"
 	"net"
 	"net/http"
 	"os"
@@ -16,9 +17,63 @@ import (
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/google/uuid"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/pelletier/go-toml/v2"
 )
 
-func (s *TerminalService) attachTerminalBrowser(launch *mcpLaunch, config c.ProviderInstanceConfig, env map[string]string, key terminalKey) error {
+// terminalBrowserName picks a name none of the user's own servers take, since
+// registering theirs again would replace it for the session.
+func (launch mcpLaunch) terminalBrowserName(config c.ProviderInstanceConfig, cwd, home string, env map[string]string) string {
+	names, err := terminalServerNames(config.Kind, cwd, home, env, launch.arguments)
+	if err != nil {
+		log.Printf("Hearth Browser MCP name discovery failed for a %s Terminal: %v", config.Kind, err)
+		return c.HearthBrowserMCPServer + "_" + uuid.NewString()[:8]
+	}
+	return launch.freeBrowserName(names)
+}
+
+// terminalServerNames reads the Provider's settings files. Its CLI can list
+// the servers too, but takes seconds that every Terminal would wait for.
+func terminalServerNames(kind, cwd, home string, env map[string]string, args []string) (mcpNativeNames, error) {
+	switch kind {
+	case "claude":
+		names, err := readMcpClaudeNames(cwd, env, args)
+		return mcpNativeNames{configured: names}, err
+	case "opencode":
+		return mcpNativeNames{configured: openCode2ServerNames(home, cwd, env)}, nil
+	case "codex":
+		root := codexHome(env, home)
+		names := mcpNativeNames{configured: map[string]bool{}, plugins: codexPluginServers(root)}
+		files := []string{"/etc/codex/config.toml", filepath.Join(root, "config.toml")}
+		for dir := cwd; ; dir = filepath.Dir(dir) {
+			files = append(files, filepath.Join(dir, ".codex", "config.toml"))
+			if filepath.Dir(dir) == dir {
+				break
+			}
+		}
+		for _, file := range files {
+			raw, err := os.ReadFile(file)
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			if err != nil {
+				return names, err
+			}
+			var settings struct {
+				Servers map[string]any `toml:"mcp_servers"`
+			}
+			if err := toml.Unmarshal(raw, &settings); err != nil {
+				return names, errors.New("Invalid Codex settings")
+			}
+			for name := range settings.Servers {
+				names.configured[name] = true
+			}
+		}
+		return names, nil
+	}
+	return mcpNativeNames{}, nil
+}
+
+func (s *TerminalService) attachTerminalBrowser(launch *mcpLaunch, config c.ProviderInstanceConfig, cwd, home string, env map[string]string, key terminalKey) error {
 	if s.chats == nil || s.chats.browserHost == nil ||
 		(config.Kind == "opencode" && (config.ServerURL != nil || slices.Contains(launch.arguments, "attach"))) {
 		return nil
@@ -32,7 +87,7 @@ func (s *TerminalService) attachTerminalBrowser(launch *mcpLaunch, config c.Prov
 	secret := uuid.NewString()
 	address := "http://" + listener.Addr().String() + "/mcp"
 	auth := map[string]string{"Authorization": "Bearer " + secret}
-	name := c.HearthBrowserMCPServer
+	name := launch.terminalBrowserName(config, cwd, home, env)
 	server := mcp.NewServer(&mcp.Implementation{Name: "hearth-browser", Version: "1"}, &mcp.ServerOptions{Instructions: terminalBrowserInstruction})
 	lifetime, stop := context.WithCancel(context.Background())
 	for _, tool := range tools {

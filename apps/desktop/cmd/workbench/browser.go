@@ -120,13 +120,16 @@ type browserWorktree struct {
 	clearData               browserClearDataState
 	available               bool
 	pages                   map[browserKey]*browserPage
-	closingTabs             map[browserKey]bool
-	events                  []browserEvent
-	generation              uint64
-	preparing               bool
-	quitRequested           bool
-	closing                 bool
-	redrawPending           bool
+	// popupProfiles names the private profile a new-window Tab shares with the
+	// page that opened it. It lasts as long as that in-memory profile.
+	popupProfiles map[browserKey]string
+	closingTabs   map[browserKey]bool
+	events        []browserEvent
+	generation    uint64
+	preparing     bool
+	quitRequested bool
+	closing       bool
+	redrawPending bool
 }
 
 func (browser *browserWorktree) canOpenLinks() bool {
@@ -215,11 +218,18 @@ func (d *desktop) openBrowserPopup(opener *browserPage, address string, backgrou
 		return
 	}
 	tab := newBrowserTab(session.WorktreeID, address, opener.tab.ProfileID)
+	key := browserKey{tab.WorktreeID, tab.ID}
+	d.sharePrivateProfile(opener, key)
 	d.changeChatView(session.WorktreeID, func(current *c.ChatView) (*c.ChatView, error) {
 		next, err := core.InsertViewTabBeside(current, tab, opener.tab.ID, background)
-		if err == nil && !viewHasTab(next, tab.ID) {
+		if err != nil {
+			mygo.RunOnMain(func() { d.releasePrivateProfile(key) })
+		} else if !viewHasTab(next, tab.ID) {
 			// The page closed or moved before the write ran.
-			mygo.RunOnMain(func() { d.openBrowserExternal(address) })
+			mygo.RunOnMain(func() {
+				d.releasePrivateProfile(key)
+				d.openBrowserExternal(address)
+			})
 		}
 		return next, err
 	})
@@ -238,7 +248,8 @@ func (d *desktop) browserView(tab *c.BrowserTab) *browserPage {
 		page.address = tab.URL
 		// Older private SSH tabs stored the forwarded address without ownership.
 		// Keep it available for explicit entry, but never auto-load a reused port.
-		if tab.ProfileID == "private" {
+		// A link just opened from a live page is not such an address.
+		if _, popup := d.browser.popupProfiles[key]; tab.ProfileID == "private" && !popup {
 			if host, ok := d.chatWorktreeHost(tab.WorktreeID); ok && host.Kind == "ssh" {
 				if address, err := url.Parse(tab.URL); err == nil && address.Hostname() == "127.0.0.1" && address.Port() != "" {
 					page.tab.URL, page.tab.Title, page.tab.FaviconURL = blankBrowserPage, "New Browser", nil
@@ -473,6 +484,49 @@ func privateBrowserProfile(key browserKey) string {
 	return fmt.Sprintf("private-%x", sha256.Sum256([]byte(key.worktree+"\x00"+key.tab)))
 }
 
+// privateTabProfile is the private profile a Tab uses: its own, or that of the
+// page that opened it in a new window.
+func (d *desktop) privateTabProfile(key browserKey) string {
+	if profile := d.browser.popupProfiles[key]; profile != "" {
+		return profile
+	}
+	return privateBrowserProfile(key)
+}
+
+// sharePrivateProfile keeps a new-window Tab signed in where its opener is. An
+// SSH guest's profile belongs to its own network and is not shared.
+func (d *desktop) sharePrivateProfile(opener *browserPage, popup browserKey) {
+	key := browserKey{opener.tab.WorktreeID, opener.tab.ID}
+	profile := d.privateTabProfile(key)
+	if opener.remoteGuest || d.browserProfileBase(key, opener) != profile {
+		return
+	}
+	if d.browser.popupProfiles == nil {
+		d.browser.popupProfiles = make(map[browserKey]string)
+	}
+	d.browser.popupProfiles[popup] = profile
+}
+
+// releasePrivateProfile drops a closed Tab's private profile once no other Tab
+// shares it.
+func (d *desktop) releasePrivateProfile(key browserKey) {
+	profile := d.privateTabProfile(key)
+	delete(d.browser.popupProfiles, key)
+	for other := range d.browser.pages {
+		if other != key && d.privateTabProfile(other) == profile {
+			return
+		}
+	}
+	for _, shared := range d.browser.popupProfiles {
+		if shared == profile {
+			return
+		}
+	}
+	if d.browser.engine != nil {
+		d.browser.engine.ReleasePrivateProfile(profile)
+	}
+}
+
 func (d *desktop) closeBrowserTab(tab *c.BrowserTab) {
 	key := browserKey{tab.WorktreeID, tab.ID}
 	if !d.beginClosingBrowserTab(key) {
@@ -517,9 +571,7 @@ func (d *desktop) releaseBrowserPage(key browserKey, page *browserPage) {
 	}
 	d.closeBrowserGuest(page)
 	// The tab can still own an in-memory context after switching profiles.
-	if d.browser.engine != nil {
-		d.browser.engine.ReleasePrivateProfile(privateBrowserProfile(key))
-	}
+	d.releasePrivateProfile(key)
 	delete(d.browser.pages, key)
 }
 
@@ -527,11 +579,18 @@ func (d *desktop) releaseClosedBrowsers(before, after *c.ChatView) {
 	if before == nil || after == nil || before.WorktreeID != after.WorktreeID {
 		return
 	}
+	closed := func(key browserKey) bool {
+		return key.worktree == before.WorktreeID && viewHasTab(before, key.tab) && !viewHasTab(after, key.tab)
+	}
 	for key, page := range d.browser.pages {
-		if key.worktree == before.WorktreeID &&
-			slices.ContainsFunc(before.Tabs, func(tab c.ViewTab) bool { return tab.TabIdentity().ID == key.tab }) &&
-			!slices.ContainsFunc(after.Tabs, func(tab c.ViewTab) bool { return tab.TabIdentity().ID == key.tab }) {
+		if closed(key) {
 			d.releaseBrowserPage(key, page)
+		}
+	}
+	// A link opened in the background may close before its page is shown.
+	for key := range d.browser.popupProfiles {
+		if closed(key) {
+			d.releasePrivateProfile(key)
 		}
 	}
 }

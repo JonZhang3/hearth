@@ -3159,3 +3159,50 @@ func TestOpenCodeDirectReplySurvivesEarlierAssistantCompletion(t *testing.T) {
 		t.Fatalf("OpenCode lost the additional input or reply: %+v", snapshot.Messages)
 	}
 }
+
+// Removing a Chat whose session was deleted discards an archive that never
+// settled; keeping it would leave a Chat the user can neither use nor remove.
+func TestDeletedSessionRemovesChatWithUnsettledArchive(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
+		t.Skip("Codex rollout inspection uses lsof")
+	}
+	root, home := t.TempDir(), t.TempDir()
+	for _, dir := range []string{"sessions", "archived_sessions"} {
+		if err := os.Mkdir(filepath.Join(home, dir), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	storage := sqliteWorktreeFixture(t, "worktree")
+	stamp := chatNow()
+	host, _ := json.Marshal(c.ProjectHostBinding{ID: "binding", ProjectID: "project", Host: c.ExecutionHost{Kind: "local"}, RootPath: root, VCS: "git",
+		State: "ready", PathFlavor: "posix", CreatedAt: stamp, UpdatedAt: stamp})
+	sqliteExec(t, storage, "UPDATE worktrees SET path=? WHERE id='worktree'", root)
+	sqliteExec(t, storage, "UPDATE project_host_bindings SET snapshot_json=?,root_path=? WHERE id='binding'", string(host), root)
+	config := c.ProviderInstanceConfig{InstanceID: "codex", Kind: "codex", DisplayName: "Codex", Enabled: true, BinaryPath: "codex", HomePath: &home,
+		LaunchArgs: []string{}, EnvironmentVariables: json.RawMessage("{}")}
+	if err := storage.UpsertProvider(config); err != nil {
+		t.Fatal(err)
+	}
+	registry, err := NewProviderRegistryState(storage, []c.ProviderInstanceConfig{config}, "en")
+	if err != nil {
+		t.Fatal(err)
+	}
+	thread := uuid.NewString()
+	seedSQLiteThread(t, storage, "worktree", thread, map[string]any{"messageCount": 1, "providerInstanceId": "codex", "providerAccountId": nil,
+		"archiveOperation": map[string]bool{"archived": true, "nativeDone": true}})
+	sqliteExec(t, storage, `INSERT INTO chat_messages(message_id,thread_id,snapshot_json,created_at,updated_at) VALUES('reply',?,'{"role":"assistant","content":"done"}','now','now')`, thread)
+	session := chatNativeSession{ThreadID: thread, Provider: "codex", ProviderInstanceID: "codex", ProviderAccountID: json.RawMessage("null"), CWD: root, UpdatedAt: stamp}
+	session.ResumeCursor = &struct {
+		Provider string `json:"provider"`
+		ThreadID string `json:"threadId"`
+	}{Provider: "codex", ThreadID: uuid.NewString()}
+	if err := storage.writeChatNativeSession(&session); err != nil {
+		t.Fatal(err)
+	}
+	service := sqliteChatServiceWith(t, storage, sqliteChatViews(t, storage), registry, NewWorktreeResources())
+	result, err := service.Manage(t.Context(), c.ChatManageInput{ThreadID: thread, Action: c.ChatMirrorRemove})
+	if err != nil || !slices.Equal(result.ClosedThreadIDs, []string{thread}) {
+		t.Fatalf("the Chat of a deleted session was not removed: %+v, %v", result, err)
+	}
+}

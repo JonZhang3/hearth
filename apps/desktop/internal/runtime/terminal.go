@@ -521,7 +521,7 @@ func (s *TerminalService) launchProviderTerminal(ctx context.Context, key termin
 			return err
 		}
 	}
-	if err := s.attachTerminalBrowser(&launch, config, env, key); err != nil {
+	if err := s.attachTerminalBrowser(&launch, config, options.Dir, home, env, key); err != nil {
 		return err
 	}
 	args := launch.arguments

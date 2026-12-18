@@ -1289,3 +1289,45 @@ func TestManagedMcpAdoptionKeepsNativeNameAfterRename(t *testing.T) {
 		t.Fatalf("adoption changed the Provider's file: %v", err)
 	}
 }
+
+// A Terminal Agent must keep the user's own servers: Hearth's browser takes a
+// name none of them uses, wherever the Provider reads its settings.
+func TestTerminalBrowserKeepsUserServers(t *testing.T) {
+	t.Parallel()
+	for kind, files := range map[string]map[string]string{
+		"codex": {
+			"home/.codex/config.toml":    "[mcp_servers.hearth_browser]\ncommand = 'tool'\n",
+			"project/.codex/config.toml": "[mcp_servers.hearth_browser_2]\ncommand = 'tool'\n",
+		},
+		"claude": {
+			"home/.claude.json": `{"mcpServers":{"hearth_browser":{"command":"tool"}}}`,
+			"project/.mcp.json": `{"mcpServers":{"hearth_browser_2":{"command":"tool"}}}`,
+		},
+		"opencode": {
+			"home/.config/opencode/opencode.json": `{"mcp":{"hearth_browser":{"type":"local","command":["tool"]}}}`,
+			"project/opencode.json":               `{"mcp":{"hearth_browser_2":{"type":"local","command":["tool"]}}}`,
+		},
+	} {
+		root := t.TempDir()
+		home, project := filepath.Join(root, "home"), filepath.Join(root, "project")
+		env := map[string]string{"HOME": home}
+		name := func() string {
+			return mcpLaunch{}.terminalBrowserName(c.ProviderInstanceConfig{Kind: kind}, project, home, env)
+		}
+		if got := name(); got != c.HearthBrowserMCPServer {
+			t.Fatalf("%s: a free name was not used: %s", kind, got)
+		}
+		for file, content := range files {
+			path := filepath.Join(root, file)
+			if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if got := name(); got != c.HearthBrowserMCPServer+"_3" {
+			t.Fatalf("%s: Hearth's browser replaced a user server: %s", kind, got)
+		}
+	}
+}
