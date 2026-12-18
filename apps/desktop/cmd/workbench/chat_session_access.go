@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/JonZhang3/hearth/apps/desktop/internal/icons"
@@ -254,12 +253,11 @@ func (view *chatView) providerSessionGone() bool {
 		(view.sessionAccess == "archived" || view.sessionAccess == "missing")
 }
 
-// removalDiscardsWork reports unsent composer text or an unsaved message edit
-// that mirroring a deleted session would discard. Such a Chat is removed only
-// from its notice.
-func (view *chatView) removalDiscardsWork() bool {
-	return view.sessionAccess == "missing" && (view.messageEdit.saveError != nil ||
-		view.draft != nil && strings.TrimSpace(view.draft.ViewSnapshot().Text) != "")
+// providerSessionArchived reports a gone session that leaving the Chat may
+// mirror. Archiving can be undone; a deleted session, which a Provider may
+// also prune on its own, removes the Chat only from its notice.
+func (view *chatView) providerSessionArchived() bool {
+	return view.providerSessionGone() && view.sessionAccess == "archived"
 }
 
 // providerSessionAgent identifies the Chat for the shared navigation actions,
@@ -282,7 +280,7 @@ func (d *desktop) providerSessionAgent(view *chatView, tab *c.ChatTab) c.ChatSum
 // Cancel button.
 func (d *desktop) mirrorBeforeChatNavigation(targetThread string, navigate func()) bool {
 	tab, view := d.mainChatDetails()
-	if tab == nil || !view.providerSessionGone() {
+	if tab == nil || !view.providerSessionArchived() {
 		return false
 	}
 	view.afterSessionAccess = nil
@@ -299,7 +297,7 @@ func (d *desktop) mirrorBeforeChatNavigation(targetThread string, navigate func(
 	// A running Chat or an in-flight edit leaves without mirroring, as closing
 	// its tab does; the notice stays for the next visit.
 	if d.chatHoldsThread(view, targetThread) || view.snapshot.Thread.Status == "running" ||
-		view.messageEdit.busy || view.messageEdit.writeDone != nil || view.removalDiscardsWork() {
+		view.messageEdit.busy || view.messageEdit.writeDone != nil {
 		return false
 	}
 	if view.sessionAccessPending {
@@ -356,10 +354,11 @@ func chatVersionRoot(thread c.ChatThread) string {
 	return branch.Root
 }
 
-func (view *chatView) finishMirrorNavigation(err error) {
+func (view *chatView) finishMirrorNavigation(error) {
 	next := view.afterMirror
 	view.afterMirror = nil
-	if err == nil && next != nil {
+	// A failed mirror keeps the Chat and its notice; the user still leaves.
+	if next != nil {
 		next()
 	}
 }

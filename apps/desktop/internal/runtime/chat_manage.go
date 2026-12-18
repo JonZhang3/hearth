@@ -305,7 +305,8 @@ func (s *ChatService) manage(ctx context.Context, input c.ChatManageInput, archi
 			s.mu.Unlock()
 		}()
 	}
-	if mirror && result.Thread.ArchivedAt == nil {
+	// A mirror the current Provider state no longer calls for changed nothing.
+	if mirror && result.Thread.ArchivedAt == nil && len(removed) == 0 {
 		return result, nil
 	}
 	if input.Action == "remove" {

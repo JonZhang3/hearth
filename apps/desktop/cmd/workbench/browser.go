@@ -172,10 +172,15 @@ func newBrowserTab(worktree, address, profile string) *c.BrowserTab {
 }
 
 // openBrowserPopup opens a link the page sent to a new window in a Browser
-// Tab beside the page, with the page's profile.
+// Tab beside the page, with the page's profile. When no Tab can open, the
+// link goes to the system browser rather than being dropped.
 func (d *desktop) openBrowserPopup(opener *browserPage, address string, background bool) {
+	if !validBrowserURL(address) || address == blankBrowserPage {
+		return
+	}
 	session := d.data.Session
-	if session == nil || session.WorktreeID != opener.tab.WorktreeID || d.worktreeBusy(session.WorktreeID) || !validBrowserURL(address) || address == blankBrowserPage {
+	if session == nil || session.WorktreeID != opener.tab.WorktreeID || d.worktreeBusy(session.WorktreeID) || !viewHasTab(session, opener.tab.ID) {
+		d.openBrowserExternal(address)
 		return
 	}
 	tab := newBrowserTab(session.WorktreeID, address, opener.tab.ProfileID)
