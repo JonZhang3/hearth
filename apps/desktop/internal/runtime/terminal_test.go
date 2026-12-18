@@ -6,12 +6,13 @@ import (
 	"encoding/json"
 	"errors"
 	"image"
-	"image/png"
+	"image/jpeg"
 	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -300,15 +301,47 @@ exec /bin/sleep 60
 		}
 		if id == tabs[0] {
 			var screenshot bytes.Buffer
-			if err := png.Encode(&screenshot, image.NewRGBA(image.Rect(0, 0, 1, 1))); err != nil {
+			if err := jpeg.Encode(&screenshot, image.NewRGBA(image.Rect(0, 0, 1, 1)), nil); err != nil {
 				t.Fatal(err)
 			}
 			annotation := req
+			feedback := func(comment, image string) c.ChatFileContext {
+				return c.ChatFileContext{ID: comment, Kind: "browser", BrowserAnnotation: &c.ChatBrowserAnnotation{
+					Version: 2, TargetLabel: "button", Comment: comment, PageURL: "https://example.com/", ImageID: image}}
+			}
 			annotation.Annotation = &c.TerminalAnnotation{
-				Prompt: "Review [[SCREENSHOT_1]]", Screenshots: [][]byte{screenshot.Bytes()},
+				Contexts: []c.ChatFileContext{feedback("selection-only", ""), feedback("with-drawing", "image")},
+				Images:   []c.TerminalAnnotationImage{{ID: "image", Data: screenshot.Bytes()}},
 			}
 			if accepted, err := call(ctx, "stageAnnotation", annotation); err != nil || accepted != true {
 				t.Fatalf("ready Provider rejected Browser feedback: %v, %v", accepted, err)
+			}
+			staged, err := filepath.Glob(filepath.Join(pane.pasteDirectory, "*.jpg"))
+			if err != nil || len(staged) != 1 {
+				t.Fatalf("Browser feedback screenshot was not readable by the agent: %v, %v", staged, err)
+			}
+			// Feedback must not reach an agent that is asking for permission.
+			hooks.mu.Lock()
+			activity := &hooks.bindings[pane.activityHookToken()].activity
+			ready := activity.parent
+			activity.parent = "waiting-permission"
+			hooks.mu.Unlock()
+			before := pane.pasteBytes
+			accepted, err := call(ctx, "stageAnnotation", annotation)
+			var refusal *c.RuntimeError
+			if accepted == true || !errors.As(err, &refusal) || refusal.Code != "TERMINAL_AGENT_NOT_READY" || pane.pasteBytes != before {
+				t.Fatalf("agent awaiting permission received Browser feedback: %v, %v", accepted, err)
+			}
+			hooks.mu.Lock()
+			activity.parent = ready
+			hooks.mu.Unlock()
+			// A long session keeps taking feedback once its images fill the pane.
+			pane.pasted[0].size, pane.pasteBytes = terminalPasteStorage, terminalPasteStorage
+			if accepted, err := call(ctx, "stageAnnotation", annotation); err != nil || accepted != true {
+				t.Fatalf("full image storage refused Browser feedback: %v, %v", accepted, err)
+			}
+			if kept, err := filepath.Glob(filepath.Join(pane.pasteDirectory, "*.jpg")); err != nil || len(kept) != 1 || kept[0] == staged[0] {
+				t.Fatalf("newest Browser feedback screenshot was not kept: %v, %v", kept, err)
 			}
 		}
 		closeResult, err := call(ctx, "close", req)
@@ -784,5 +817,42 @@ func TestRelayShellReconnectRetainsWorkingShell(t *testing.T) {
 	}
 	if got := waitOutput("after"); got != pid+":owned" {
 		t.Fatalf("reconnect replaced the shell: %q", got)
+	}
+}
+
+// Page markup can carry more than the person meant to share, so it needs
+// their choice; and their own comments must survive when it does not fit.
+func TestBrowserFeedbackPageDetails(t *testing.T) {
+	selection, err := json.Marshal([]c.BrowserAnnotationTarget{{
+		Kind: "element", Tag: "a", Selector: "#logo", Class: "logo", Components: []string{"Header", "Logo"},
+		Details: &c.BrowserAnnotationTargetDetails{Styles: []string{"display: block"}, HTML: "<a>" + strings.Repeat("x", 1500) + "</a>"},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	render := func(include bool, limit int) string {
+		t.Helper()
+		var refs []c.ChatFileContext
+		for _, comment := range []string{"first request", "second request"} {
+			refs = append(refs, c.ChatFileContext{ID: comment, Kind: "browser", BrowserAnnotation: &c.ChatBrowserAnnotation{
+				Version: 2, TargetLabel: "a", Comment: comment, PageURL: "https://example.com/", Selection: selection, IncludeDetails: include}})
+		}
+		prompt, err := renderBrowserFeedback(refs, func(c.ChatFileContext) string { return "" }, limit)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(prompt, "first request") || !strings.Contains(prompt, "second request") {
+			t.Fatalf("Browser feedback lost a comment:\n%s", prompt)
+		}
+		return prompt
+	}
+	if prompt := render(false, 64<<10); strings.Contains(prompt, "xxx") || strings.Contains(prompt, "display: block") {
+		t.Fatalf("page details were sent without being asked for:\n%s", prompt)
+	}
+	if prompt := render(true, 64<<10); !strings.Contains(prompt, "xxx") || strings.Contains(prompt, "Omitted") {
+		t.Fatalf("requested page details were not sent:\n%s", prompt)
+	}
+	if prompt := render(true, 2000); len(prompt) > 2000 || strings.Contains(prompt, "xxx") || !strings.Contains(prompt, "Omitted to fit the size limit: HTML.") {
+		t.Fatalf("oversized page details were not dropped openly:\n%s", prompt)
 	}
 }

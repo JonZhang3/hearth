@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
-	"reflect"
 	"slices"
 
 	"strings"
@@ -44,6 +43,7 @@ type browserAnnotationSession struct {
 	retry                    *c.ChatSendInput
 	key                      browserKey
 	view                     string                   // ViewIdentity of the view it was opened in, whose Chat receives it
+	terminal                 string                   // The agent Terminal's Tab when that view is its session, in place of a Chat
 	pending                  *pendingAnnotationAction // An action taken as the page hid, run when it shows.
 	world                    int
 	ctx                      context.Context
@@ -94,23 +94,33 @@ func (d *desktop) syncAnnotationPins(p *browserPage) {
 	if s == nil || s.world == 0 || s.busy || s.pinSync {
 		return
 	}
-	v := d.annotationOwner(s, false)
-	if v == nil {
-		return
-	}
-	draft := v.draft.ViewSnapshot()
-	if draft.DocumentGeneration == s.pinGeneration {
-		return
-	}
-	s.pinGeneration = draft.DocumentGeneration
-	s.pinSync = true
-	items := v.presentedDraft().strip.Contexts
 	order := []string{}
-	for _, v := range items {
-		if v.BrowserAnnotation != nil {
-			order = append(order, v.ID)
+	if s.terminal != "" {
+		list := d.terminalAnnotations[s.terminal]
+		if list == nil || list.generation == s.pinGeneration {
+			return
+		}
+		s.pinGeneration = list.generation
+		for _, v := range list.items {
+			order = append(order, v.context.ID)
+		}
+	} else {
+		v := d.annotationOwner(s, false)
+		if v == nil {
+			return
+		}
+		draft := v.draft.ViewSnapshot()
+		if draft.DocumentGeneration == s.pinGeneration {
+			return
+		}
+		s.pinGeneration = draft.DocumentGeneration
+		for _, v := range v.presentedDraft().strip.Contexts {
+			if v.BrowserAnnotation != nil {
+				order = append(order, v.ID)
+			}
 		}
 	}
+	s.pinSync = true
 	raw, _ := json.Marshal(order)
 	canvas, live := s.canvas, !s.navigated
 	go func() {
@@ -263,14 +273,11 @@ func (d *desktop) openAnnotation(p *browserPage, edit *annotationEditRequest) {
 	if v == nil || p.page == nil || !d.browserActive(key) {
 		return
 	}
-	if _, terminal := v.TerminalViewTab(); terminal {
-		d.toasts.Show(u.ToastWarning, d.tr.AnnotationOwner(), u.ToastOptions{})
-		return
-	}
+	terminal, _ := v.TerminalViewTab()
 	p.closeFind()
 	p.clearBrowserPointer()
 	ctx, cancel := context.WithCancel(context.Background())
-	s := &browserAnnotationSession{key: key, view: v.ViewIdentity(), ctx: ctx, cancel: cancel}
+	s := &browserAnnotationSession{key: key, view: v.ViewIdentity(), terminal: terminal, ctx: ctx, cancel: cancel}
 	s.next()
 	s.toolbar = annotationToolbar{tool: "select", shape: "rect", shapes: u.ContextMenuState{Above: true, FitContent: true, MinWidth: 108}, color: "#ec7051", width: 4}
 	s.toolbar.widths = u.ContextMenuState{Above: true, FitContent: true, MinWidth: 124}
@@ -395,7 +402,7 @@ func (d *desktop) annotationAction(p *browserPage, owner, s *browserAnnotationSe
 
 func (d *desktop) annotationOwner(s *browserAnnotationSession, load bool) *chatView {
 	v := d.presentedChatView()
-	if v == nil || v.ViewIdentity() != s.view || v.WorktreeID != s.key.worktree {
+	if s.terminal != "" || v == nil || v.ViewIdentity() != s.view || v.WorktreeID != s.key.worktree {
 		return nil
 	}
 	return d.viewChat(v, load)
@@ -604,6 +611,7 @@ func (d *desktop) captureAnnotation(ctx context.Context, s *browserAnnotationSes
 		if err = d.presentAnnotationCanvas(ctx, canvas); err != nil {
 			return err
 		}
+		d.readAnnotationComponents(ctx, s)
 		var capture json.RawMessage
 		restoring = true
 		if err = d.annotationEval(ctx, s, "hearthAnnotation.prepareCapture()", &capture); err != nil {
@@ -626,11 +634,69 @@ func (d *desktop) captureAnnotation(ctx context.Context, s *browserAnnotationSes
 
 // Merge the live selection with the retained drawing before showing or submitting it.
 func (d *desktop) syncAnnotationSelection(ctx context.Context, live, canvas *browserAnnotationSession, tool string) error {
+	d.readAnnotationComponents(ctx, live)
 	var record json.RawMessage
 	if err := d.annotationEval(ctx, live, "hearthAnnotation.captureSelection()", &record); err != nil {
 		return err
 	}
 	return d.annotationEval(ctx, canvas, fmt.Sprintf("hearthAnnotation.updateSelection(%s,%q)", record, tool), nil)
+}
+
+// readAnnotationComponents finds the React components of the live selection.
+// The editor's isolated world cannot see them, so each element is handed to
+// the page's own world. They only help an agent, so an annotation goes on
+// without them when the page does not answer.
+func (d *desktop) readAnnotationComponents(ctx context.Context, live *browserAnnotationSession) {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	var count int
+	if d.annotationEval(ctx, live, "hearthAnnotation.probe()", &count) != nil {
+		return
+	}
+	type object struct{ ObjectID string }
+	defer func() {
+		_ = d.annotationCDP(ctx, live, "Runtime.releaseObjectGroup", map[string]any{"objectGroup": "hearth-annotation"}, nil)
+	}()
+	for i := range min(count, 12) {
+		var local struct{ Result object }
+		if d.annotationCDP(ctx, live, "Runtime.evaluate", map[string]any{"contextId": live.world, "expression": fmt.Sprintf("hearthAnnotation.probedElement(%d)", i), "objectGroup": "hearth-annotation"}, &local) != nil || local.Result.ObjectID == "" {
+			return
+		}
+		var node struct{ Node struct{ BackendNodeID int } }
+		if d.annotationCDP(ctx, live, "DOM.describeNode", map[string]any{"objectId": local.Result.ObjectID}, &node) != nil {
+			continue // The element may have left the page.
+		}
+		var page struct{ Object object }
+		if d.annotationCDP(ctx, live, "DOM.resolveNode", map[string]any{"backendNodeId": node.Node.BackendNodeID, "objectGroup": "hearth-annotation"}, &page) != nil {
+			continue // The element may have left the page.
+		}
+		var found struct {
+			Result struct {
+				Value struct {
+					Components []string `json:"components"`
+					Source     *struct {
+						File   string `json:"file"`
+						Line   int    `json:"line"`
+						Column int    `json:"column"`
+					} `json:"source,omitempty"`
+				}
+			}
+		}
+		if d.annotationCDP(ctx, live, "Runtime.callFunctionOn", map[string]any{"objectId": page.Object.ObjectID, "functionDeclaration": b.AnnotationComponents, "returnByValue": true}, &found) != nil {
+			continue
+		}
+		value := found.Result.Value
+		if len(value.Components) > 6 {
+			value.Components = value.Components[len(value.Components)-6:]
+		}
+		for j, name := range value.Components {
+			value.Components[j] = truncateBrowserText(name, 80)
+		}
+		raw, _ := json.Marshal(value)
+		if d.annotationEval(ctx, live, fmt.Sprintf("hearthAnnotation.setComponents(%d,%s)", i, raw), nil) != nil {
+			return
+		}
+	}
 }
 
 type annotationRead struct {
@@ -738,22 +804,17 @@ func (d *desktop) annotationChunks(ctx context.Context, s *browserAnnotationSess
 
 func (d *desktop) submitAnnotation(p *browserPage, direct bool) {
 	s := p.annotation
+	if s.terminal != "" {
+		d.submitTerminalAnnotation(p, direct)
+		return
+	}
 	view := d.annotationOwner(s, true)
 	if s.busy || view == nil || view.sending || view.queueBusy || view.movingWorktree || direct && composerSubmitBlocked(view) {
 		d.toasts.Show(u.ToastWarning, d.tr.ChatComposerDraftBusy(), u.ToastOptions{})
 		return
 	}
-	tab, thread, fallback := p.tab, view.snapshot.Thread.ID, d.tr.BrowserPickElement()
-	drawingLabel := d.tr.AnnotationDrawingLabel()
-	root := ""
-	if project := d.projectForWorktree(s.key.worktree); project != nil {
-		for _, w := range project.Worktrees {
-			if w.ID == s.key.worktree {
-				root = w.Path
-				break
-			}
-		}
-	}
+	thread := view.snapshot.Thread.ID
+	capture := d.newAnnotationCapture(p, s)
 	id := s.id
 	replacement := ""
 	if s.edit != nil {
@@ -762,12 +823,6 @@ func (d *desktop) submitAnnotation(p *browserPage, direct bool) {
 	keepDrawing := s.keepDrawing
 	s.keepDrawing = false
 	owner := view.draft
-	editor := s
-	if s.canvas != nil {
-		editor = s.canvas
-		tab = s.capturedTab
-	}
-	syncSelection := editor != s && !s.showCanvas
 	configurationSaved := view.configuration.saved
 	if direct {
 		view.sending = true
@@ -799,65 +854,31 @@ func (d *desktop) submitAnnotation(p *browserPage, direct bool) {
 		if direct && s.retry != nil {
 			return d.sendSingleAnnotation(ctx, p, s, view, *s.retry)
 		}
-		if syncSelection {
-			if err := d.syncAnnotationSelection(ctx, s, editor, ""); err != nil {
-				return err
+		r, item, err := d.readAnnotation(ctx, p, s, &capture, func(r annotationRead) error {
+			if direct && (r.NeedsImage || r.HasImage) {
+				_, err := browserOnMain(ctx, func() (bool, error) {
+					if !d.annotationImagesSupported(view) {
+						return false, errAnnotationModel
+					}
+					return true, nil
+				})
+				if err != nil {
+					return err
+				}
 			}
-		}
-		var r annotationRead
-		if err := d.annotationEval(ctx, editor, "hearthAnnotation.read()", &r); err != nil {
+			if !direct && replacement == "" && (r.HasImage || r.NeedsImage) {
+				var attachments struct{ Images []c.ChatAttachment }
+				_ = json.Unmarshal(owner.Snapshot().Document, &attachments)
+				if len(attachments.Images) >= c.ChatDraftImageLimit {
+					return errAnnotationImageLimit
+				}
+			}
+			return nil
+		})
+		if err != nil {
 			return err
 		}
-		if len(r.Targets) == 0 && (!r.HasImage || !r.Marked && strings.TrimSpace(r.Comment) == "") {
-			return errAnnotationTarget
-		}
-		if direct && (r.NeedsImage || r.HasImage) {
-			_, err := browserOnMain(ctx, func() (bool, error) {
-				if !d.annotationImagesSupported(view) {
-					return false, errAnnotationModel
-				}
-				return true, nil
-			})
-			if err != nil {
-				return err
-			}
-		}
-		if !direct && replacement == "" && (r.HasImage || r.NeedsImage) {
-			var attachments struct{ Images []c.ChatAttachment }
-			_ = json.Unmarshal(owner.Snapshot().Document, &attachments)
-			if len(attachments.Images) >= c.ChatDraftImageLimit {
-				return errAnnotationImageLimit
-			}
-		}
-		if r.NeedsImage {
-			if err := d.captureAnnotation(ctx, s, "pen"); err != nil {
-				return err
-			}
-			r.HasImage = true
-			child, err := browserOnMain(ctx, func() (*browserAnnotationSession, error) {
-				if p.annotation != s || s.canvas == nil {
-					return nil, context.Canceled
-				}
-				return s.canvas, nil
-			})
-			if err != nil {
-				return err
-			}
-			editor = child
-		}
-		r.Sources = d.annotationSources(ctx, s.key.worktree, root, r.Hints)
-		if s.edit != nil && s.edit.item.BrowserAnnotation.ImageID != "" {
-			previous := s.edit.item.BrowserAnnotation
-			tab.ID, tab.URL, tab.Title = previous.SourceTabID, previous.PageURL, previous.PageTitle
-			if len(r.Sources) == 0 {
-				r.Sources = previous.Sources
-			}
-		}
-		label := fallback
-		if len(r.Targets) == 0 && r.HasImage {
-			label = drawingLabel
-		}
-		item := r.entry(s.id, tab, label)
+		editor := capture.editor
 		var image *c.ChatAttachment
 		if r.HasImage {
 			data, err := d.annotationImage(ctx, editor)
@@ -896,7 +917,9 @@ func (d *desktop) submitAnnotation(p *browserPage, direct bool) {
 			}
 			doc := core.ReadChatDocument(text, raw)
 			prior := doc.Context(item.ID)
-			if !direct && s.edit != nil && (prior == nil || !reflect.DeepEqual(prior.BrowserAnnotation, s.edit.item.BrowserAnnotation)) {
+			// The draft holds the current choice; the edit's copy may be older.
+			item.BrowserAnnotation.IncludeDetails = annotationsIncludeDetails(core.ReadChatDocument("", view.draft.ViewSnapshot().Document).Contexts)
+			if !direct && s.edit != nil && (prior == nil || !sameAnnotation(prior.BrowserAnnotation, s.edit.item.BrowserAnnotation)) {
 				return nil, errAnnotationTarget
 			}
 			if prior != nil && s.edit != nil {
@@ -966,42 +989,128 @@ func (d *desktop) submitAnnotation(p *browserPage, direct bool) {
 		if err = owner.Flush(ctx); err != nil {
 			return err
 		}
-		retired, err := browserOnMain(ctx, func() (bool, error) {
-			s.number = 0
+		return d.completeAnnotation(ctx, p, s, editor, id, keepDrawing, len(r.Targets) > 0, func() int {
+			number := 0
 			for _, v := range core.ReadChatDocument(view.input, view.draft.ViewSnapshot().Document).Contexts {
 				if v.BrowserAnnotation != nil {
-					s.number++
+					number++
 				}
-				if v.ID == s.id {
+				if v.ID == id {
 					break
 				}
 			}
-			keep := keepDrawing && s.canvas != nil && !s.navigated
-			if !keep {
-				d.releaseAnnotationCanvas(s)
-			}
+			return number
+		})
+	})
+}
 
-			s.next()
-			if s.navigated {
-				d.closeAnnotationIfCurrent(p, s)
-				d.window.Invalidate()
-				return true, nil
+// annotationCapture is what reading an annotation needs from the UI thread.
+type annotationCapture struct {
+	tab                          c.BrowserTab
+	root, fallback, drawingLabel string
+	editor                       *browserAnnotationSession
+	syncSelection                bool
+}
+
+func (d *desktop) newAnnotationCapture(p *browserPage, s *browserAnnotationSession) annotationCapture {
+	capture := annotationCapture{tab: p.tab, fallback: d.tr.BrowserPickElement(), drawingLabel: d.tr.AnnotationDrawingLabel(), editor: s}
+	if project := d.projectForWorktree(s.key.worktree); project != nil {
+		for _, w := range project.Worktrees {
+			if w.ID == s.key.worktree {
+				capture.root = w.Path
+				break
 			}
-			return false, nil
+		}
+	}
+	if s.canvas != nil {
+		capture.editor = s.canvas
+		capture.tab = s.capturedTab
+	}
+	capture.syncSelection = capture.editor != s && !s.showCanvas
+	return capture
+}
+
+// readAnnotation reads the annotation being edited, capturing the page first
+// when it needs a screenshot. admit may refuse it before that capture.
+func (d *desktop) readAnnotation(ctx context.Context, p *browserPage, s *browserAnnotationSession, capture *annotationCapture, admit func(annotationRead) error) (annotationRead, c.ChatFileContext, error) {
+	var r annotationRead
+	fail := func(err error) (annotationRead, c.ChatFileContext, error) { return r, c.ChatFileContext{}, err }
+	if capture.syncSelection {
+		if err := d.syncAnnotationSelection(ctx, s, capture.editor, ""); err != nil {
+			return fail(err)
+		}
+	}
+	if capture.editor == s {
+		d.readAnnotationComponents(ctx, s)
+	}
+	if err := d.annotationEval(ctx, capture.editor, "hearthAnnotation.read()", &r); err != nil {
+		return fail(err)
+	}
+	if len(r.Targets) == 0 && (!r.HasImage || !r.Marked && strings.TrimSpace(r.Comment) == "") {
+		return fail(errAnnotationTarget)
+	}
+	if err := admit(r); err != nil {
+		return fail(err)
+	}
+	if r.NeedsImage {
+		if err := d.captureAnnotation(ctx, s, "pen"); err != nil {
+			return fail(err)
+		}
+		r.HasImage = true
+		child, err := browserOnMain(ctx, func() (*browserAnnotationSession, error) {
+			if p.annotation != s || s.canvas == nil {
+				return nil, context.Canceled
+			}
+			return s.canvas, nil
 		})
 		if err != nil {
+			return fail(err)
+		}
+		capture.editor = child
+	}
+	tab := capture.tab
+	r.Sources = d.annotationSources(ctx, s.key.worktree, capture.root, r.Hints)
+	if s.edit != nil && s.edit.item.BrowserAnnotation.ImageID != "" {
+		previous := s.edit.item.BrowserAnnotation
+		tab.ID, tab.URL, tab.Title = previous.SourceTabID, previous.PageURL, previous.PageTitle
+		if len(r.Sources) == 0 {
+			r.Sources = previous.Sources
+		}
+	}
+	label := capture.fallback
+	if len(r.Targets) == 0 && r.HasImage {
+		label = capture.drawingLabel
+	}
+	return r, r.entry(s.id, tab, label), nil
+}
+
+// completeAnnotation readies the page for the next annotation once the one
+// with id was added. number reports its place among those added.
+func (d *desktop) completeAnnotation(ctx context.Context, p *browserPage, s, editor *browserAnnotationSession, id string, keepDrawing, hasTargets bool, number func() int) error {
+	retired, err := browserOnMain(ctx, func() (bool, error) {
+		s.number = number()
+		keep := keepDrawing && s.canvas != nil && !s.navigated
+		if !keep {
+			d.releaseAnnotationCanvas(s)
+		}
+
+		s.next()
+		if s.navigated {
+			d.closeAnnotationIfCurrent(p, s)
+			d.window.Invalidate()
+			return true, nil
+		}
+		return false, nil
+	})
+	if err != nil || retired {
+		return err
+	}
+	if keepDrawing && editor != s {
+		if err := d.annotationEval(ctx, editor, fmt.Sprintf("hearthAnnotation.continueDrawing(%d,%q)", s.number, id), nil); err != nil {
 			return err
 		}
-		if retired {
-			return nil
-		}
-		if keepDrawing && editor != s {
-			if err := d.annotationEval(ctx, editor, fmt.Sprintf("hearthAnnotation.continueDrawing(%d,%q)", s.number, id), nil); err != nil {
-				return err
-			}
-		}
-		return d.annotationEval(ctx, s, fmt.Sprintf("hearthAnnotation.accepted(%d,%q,%t)", s.number, id, len(r.Targets) > 0), nil)
-	})
+	}
+	return d.annotationEval(ctx, s, fmt.Sprintf("hearthAnnotation.accepted(%d,%q,%t)", s.number, id, hasTargets), nil)
 }
 
 func (d *desktop) sendSingleAnnotation(ctx context.Context, p *browserPage, s *browserAnnotationSession, view *chatView, input c.ChatSendInput) error {
@@ -1022,7 +1131,7 @@ func (d *desktop) sendSingleAnnotation(ctx context.Context, p *browserPage, s *b
 		if req := s.edit; req != nil && view.snapshot != nil && view.snapshot.Thread.ID == input.ThreadID {
 			draft := view.draft.Snapshot()
 			original := core.ReadChatDocument(draft.Text, draft.Document).Context(req.item.ID)
-			if original != nil && reflect.DeepEqual(original.BrowserAnnotation, req.item.BrowserAnnotation) {
+			if original != nil && sameAnnotation(original.BrowserAnnotation, req.item.BrowserAnnotation) {
 				if raw := withoutComposerAttachment(draft.Document, "contexts", req.item.ID); raw != nil {
 					d.saveComposerDocument(view, draft.Text, raw)
 					d.flushChat(view)

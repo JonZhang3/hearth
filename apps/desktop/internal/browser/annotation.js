@@ -92,6 +92,7 @@ function openAnnotation(config) {
     () => snapshotMarks !== null,
   );
   drawing.show(false);
+  let probed = [];
   let targets = [],
     stored = [],
     selectionCleared = false,
@@ -345,6 +346,13 @@ function openAnnotation(config) {
           component: name,
         });
     }
+    if (t.react?.source)
+      result.push({
+        ...t.react.source,
+        kind: "element",
+        target: index + 1,
+        tag: e.localName,
+      });
     const props = [...t.edits.keys()].filter((k) => k !== "text");
     if (props.length) {
       let budget = 2048;
@@ -453,6 +461,136 @@ function openAnnotation(config) {
       path: t.path,
       bounds: rect(t),
       quote: t.quote || undefined,
+    };
+  }
+  const secretName =
+    /token|secret|passw|api[-_]?key|session[-_]?id|csrf|xsrf|nonce|credential|authorization|x-amz-/i;
+  const secretValue =
+    /eyJ[\w-]{10,}\.|\b(?:sk|pk|rk|gh[opsu]|github_pat|glpat|xox[abeprs])[-_][\w-]{16,}|\bAKIA[A-Z0-9]{16}\b|(?:token|secret|password|passwd|api[-_]?key|session[-_]?id)["']?\s*[=:]\s*\S/i;
+  const redact = (value) => (secretValue.test(value) ? "[redacted]" : value);
+  // Addresses keep where they lead, without queries, fragments or inline data.
+  function address(value, base) {
+    try {
+      const url = new URL(value, base);
+      if (!["http:", "https:", "file:"].includes(url.protocol))
+        return url.protocol + "…";
+      return redact(
+        (url.origin === new URL(base).origin ? "" : url.origin) + url.pathname,
+      );
+    } catch {
+      return "";
+    }
+  }
+  function attribute(e, name) {
+    const value = e.getAttribute(name);
+    if (!value) return "";
+    if (secretName.test(name)) return "[redacted]";
+    if (/^(href|src|action|formaction|poster|data|xlink:href)$/.test(name))
+      return clean(address(value, e.baseURI), 200);
+    return clean(redact(value), 200);
+  }
+  // A bounded outline of the markup. It never clones the element, which would
+  // load its images again, and leaves out scripts and what the person typed.
+  function markup(e, limit) {
+    const typed = (n) =>
+      n.isContentEditable ||
+      n.closest("textarea,[contenteditable]:not([contenteditable=false])");
+    let out = "";
+    const escape = (s) => s.replace(/[&<>"]/g, (c) =>
+      ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+    const visit = (n, depth) => {
+      if (out.length >= limit) return;
+      if (n.nodeType === 3) {
+        const text = clean(n.data.slice(0, 400), 200);
+        if (text) out += escape(redact(text));
+        return;
+      }
+      if (n.nodeType !== 1 || /^(script|style|noscript|template)$/.test(n.localName))
+        return;
+      out += "<" + n.localName;
+      for (const { name } of [...n.attributes].slice(0, 24)) {
+        if (/^on|^(value|srcset|srcdoc|nonce|integrity)$/.test(name)) continue;
+        const value = attribute(n, name);
+        out += " " + name + (value ? '="' + escape(value) + '"' : "");
+      }
+      out += ">";
+      if (depth < 12 && !typed(n))
+        for (let child = n.firstChild; child && out.length < limit; child = child.nextSibling)
+          visit(child, depth + 1);
+      if (!/^(area|br|col|embed|hr|img|input|link|meta|source|track|wbr)$/.test(n.localName))
+        out += "</" + n.localName + ">";
+    };
+    visit(e, 0);
+    return out.length > limit ? out.slice(0, limit) + "…" : out;
+  }
+  function computedStyles(e) {
+    // A frame that reloaded leaves its old document without a window.
+    const style = e.ownerDocument.defaultView?.getComputedStyle(e);
+    if (!style) return [];
+    const plain = /^(|auto|normal|none|static|0px|rgba\(0, 0, 0, 0\)|0px none .*)$/;
+    return [
+      "display", "position", "width", "height", "margin", "padding", "color",
+      "background-color", "border", "border-radius", "font-family", "font-size",
+      "font-weight", "line-height", "text-align", "z-index",
+    ].flatMap((name) => {
+      const value = clean(style.getPropertyValue(name), 160);
+      return plain.test(value) || (name === "display" && value === "inline")
+        ? [] : [name + ": " + value];
+    });
+  }
+  const step = (n) =>
+    n.localName +
+    (n.id ? "#" + CSS.escape(n.id)
+      : [...n.classList].slice(0, 2).map((v) => "." + CSS.escape(v)).join(""));
+  function domPath(e) {
+    const parts = [];
+    for (let n = e; n && parts.length < 20; n = n.parentElement)
+      parts.unshift(step(n));
+    return clean(redact(parts.join(" > ")), 900);
+  }
+  function siblings(e) {
+    const found = [];
+    let before = e.previousElementSibling, after = e.nextElementSibling;
+    for (let i = 0; i < 24 && found.length < 6 && (before || after); i++) {
+      for (const n of [before, after]) {
+        if (!n || n === host || found.length >= 6) continue;
+        const r = n.getBoundingClientRect();
+        if (!r.width && !r.height) continue;
+        const text = redact(visibleTargetText(n).slice(0, 60));
+        found.push(clean(redact(step(n)) + (text ? " " + JSON.stringify(text) : ""), 160));
+      }
+      before = before?.previousElementSibling;
+      after = after?.nextElementSibling;
+    }
+    return found;
+  }
+  // What a submitted target adds to the description the editor works with.
+  function report(t) {
+    const desc = describe(t);
+    if (!t.el) return desc;
+    try {
+      return { ...desc, ...context(t) };
+    } catch {
+      // The page context only helps; it must not block the annotation.
+      return desc;
+    }
+  }
+  function context(t) {
+    const e = t.el, attributes = {};
+    for (const name of ["id", "data-testid", "href", "src", "placeholder"]) {
+      const value = attribute(e, name);
+      if (value) attributes[name] = value;
+    }
+    return {
+      class: attribute(e, "class") || undefined,
+      attributes,
+      components: t.react?.components,
+      details: {
+        path: domPath(e),
+        siblings: siblings(e),
+        styles: computedStyles(e),
+        html: markup(e, 2000),
+      },
     };
   }
   function anchor(t, r) {
@@ -1333,6 +1471,17 @@ function openAnnotation(config) {
       if (comment.value || targets.length || state.hasDrawing) showCard();
       return state.hasDrawing;
     },
+    // The host reads each probed element's components in the page's world.
+    probe() {
+      probed = targets.filter((t) => t.el && !t.react);
+      return probed.length;
+    },
+    probedElement(i) {
+      return probed[i]?.el;
+    },
+    setComponents(i, react) {
+      if (probed[i]) probed[i].react = react;
+    },
     captureSelection() {
       const mark = (t, number, current) => ({
         id: t.id,
@@ -1365,8 +1514,11 @@ function openAnnotation(config) {
         record.height === archived.height &&
         archived.scroll?.x === record.scroll.x &&
         archived.scroll?.y === record.scroll.y;
+      // Details follow hover and animation; they do not make a new selection.
+      const selected = (list) =>
+        JSON.stringify(list.map(({ details, ...t }) => t));
       const targetsChanged =
-        JSON.stringify(record.targets) !== JSON.stringify(archived.targets);
+        selected(record.targets) !== selected(archived.targets);
       if (sameViewport) snapshotMarks = record.marks;
       if (selectionCleared || record.targets.length) {
         if (sameViewport) {
@@ -1478,7 +1630,7 @@ function openAnnotation(config) {
           marked: drawing.marked,
           needsImage: false,
         };
-      const descriptions = targets.map(describe);
+      const descriptions = targets.map(report);
       const changes = targets.flatMap((t, i) =>
         Array.from(t.edits || [], ([property, a]) => ({
           target: i + 1,

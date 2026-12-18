@@ -27,28 +27,37 @@ type annotationDrawingDraft struct {
 type annotationEditRequest struct {
 	view, thread, tab string
 	item              c.ChatFileContext
+	// drawing is the editing data of an annotation no Chat stores; empty
+	// reads the Chat's own.
+	drawing []byte
 }
 
 func annotationDraftPath(root, thread, id, image string) string {
 	return filepath.Join(root, "annotation-drafts", fmt.Sprintf("%x", sha256.Sum256([]byte(thread+"\x00"+id+"\x00"+image))))
 }
-func (d *desktop) saveAnnotationDrawing(ctx context.Context, s *browserAnnotationSession, thread, id, image string) error {
+
+// packAnnotationDrawing is what restoreAnnotationDrawing edits from.
+func (d *desktop) packAnnotationDrawing(ctx context.Context, s *browserAnnotationSession) ([]byte, error) {
 	var length int
 	if err := d.annotationEval(ctx, s, "hearthAnnotation.pack()", &length); err != nil {
-		return err
+		return nil, err
 	}
 	if length < 2 || length > 8<<20 {
-		return errAnnotationImageLimit
+		return nil, errAnnotationImageLimit
 	}
 	raw, err := d.annotationChunks(ctx, s, length)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	state, err := base64.StdEncoding.DecodeString(raw)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	payload, err := json.Marshal(annotationDrawingDraft{Photo: s.photo, Drawing: json.RawMessage(state)})
+	return json.Marshal(annotationDrawingDraft{Photo: s.photo, Drawing: json.RawMessage(state)})
+}
+
+func (d *desktop) saveAnnotationDrawing(ctx context.Context, s *browserAnnotationSession, thread, id, image string) error {
+	payload, err := d.packAnnotationDrawing(ctx, s)
 	if err != nil {
 		return err
 	}
@@ -69,15 +78,22 @@ func (d *desktop) saveAnnotationDrawing(ctx context.Context, s *browserAnnotatio
 }
 
 func (d *desktop) editDraftAnnotation(view *chatView, item c.ChatFileContext) {
+	if view.snapshot != nil {
+		d.editAnnotation(annotationEditRequest{thread: view.snapshot.Thread.ID, item: item})
+	}
+}
+
+// editAnnotation reopens req's annotation on its page in the presented view.
+func (d *desktop) editAnnotation(req annotationEditRequest) {
 	session := d.presentedChatView()
-	a := item.BrowserAnnotation
-	if session == nil || view.snapshot == nil || a == nil {
+	a := req.item.BrowserAnnotation
+	if session == nil || a == nil {
 		return
 	}
 	tab := a.SourceTabID
 	sourceAvailable := viewHasTab(session, tab)
 	if sourceAvailable && a.ImageID == "" {
-		if page := d.browser.pages[browserKey{view.worktreeID, tab}]; page != nil {
+		if page := d.browser.pages[browserKey{session.WorktreeID, tab}]; page != nil {
 			sourceAvailable = annotationPageURL(page.tab.URL) == a.PageURL
 		}
 	}
@@ -95,7 +111,8 @@ func (d *desktop) editDraftAnnotation(view *chatView, item c.ChatFileContext) {
 			return
 		}
 	}
-	d.browser.edit = &annotationEditRequest{view: session.ViewIdentity(), thread: view.snapshot.Thread.ID, tab: tab, item: item}
+	req.view, req.tab = session.ViewIdentity(), tab
+	d.browser.edit = &req
 	d.window.Invalidate()
 }
 
@@ -130,12 +147,15 @@ func (d *desktop) openPendingAnnotation(p *browserPage) {
 
 func (d *desktop) restoreAnnotationDrawing(ctx context.Context, s *browserAnnotationSession, req *annotationEditRequest) error {
 	a := req.item.BrowserAnnotation
-	raw, err := os.ReadFile(annotationDraftPath(d.browser.root, req.thread, req.item.ID, a.ImageID))
-	if err != nil {
-		return err
+	raw := req.drawing
+	if raw == nil {
+		var err error
+		if raw, err = os.ReadFile(annotationDraftPath(d.browser.root, req.thread, req.item.ID, a.ImageID)); err != nil {
+			return err
+		}
 	}
 	var draft annotationDrawingDraft
-	if err = json.Unmarshal(raw, &draft); err != nil {
+	if err := json.Unmarshal(raw, &draft); err != nil {
 		return err
 	}
 	return d.createAnnotationCanvas(ctx, s, func(canvas *browserAnnotationSession) error {

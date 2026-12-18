@@ -13,3 +13,9 @@ var AnnotationStyles string
 
 //go:embed annotation_drawing.js
 var AnnotationDrawing string
+
+// AnnotationComponents is a function declaration that reports the components
+// that rendered its receiver, for the page's own world.
+//
+//go:embed annotation_components.js
+var AnnotationComponents string

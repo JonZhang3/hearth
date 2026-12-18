@@ -636,18 +636,20 @@ type ChatFileContext struct {
 
 // ChatBrowserAnnotation is the portable part of a Browser selection attached to a draft.
 type ChatBrowserAnnotation struct {
-	CaptureID     string                    `json:"captureId,omitempty"`
-	DrawingLabels []string                  `json:"drawingLabels,omitempty"`
-	Changes       []BrowserAnnotationChange `json:"changes,omitempty"`
-	Sources       []BrowserAnnotationSource `json:"sources,omitempty"`
-	Version       int                       `json:"version,omitempty"`
-	Comment       string                    `json:"comment"`
-	TargetLabel   string                    `json:"targetLabel"`
-	BaseText      string                    `json:"baseText"`
-	ImageID       string                    `json:"imageId,omitempty"`
-	PageURL       string                    `json:"pageUrl,omitempty"`
-	PageTitle     string                    `json:"pageTitle,omitempty"`
-	Viewport      *struct {
+	CaptureID string `json:"captureId,omitempty"`
+	// IncludeDetails sends the targets' Details to the agent.
+	IncludeDetails bool                      `json:"includeDetails,omitempty"`
+	DrawingLabels  []string                  `json:"drawingLabels,omitempty"`
+	Changes        []BrowserAnnotationChange `json:"changes,omitempty"`
+	Sources        []BrowserAnnotationSource `json:"sources,omitempty"`
+	Version        int                       `json:"version,omitempty"`
+	Comment        string                    `json:"comment"`
+	TargetLabel    string                    `json:"targetLabel"`
+	BaseText       string                    `json:"baseText"`
+	ImageID        string                    `json:"imageId,omitempty"`
+	PageURL        string                    `json:"pageUrl,omitempty"`
+	PageTitle      string                    `json:"pageTitle,omitempty"`
+	Viewport       *struct {
 		Width  int `json:"width"`
 		Height int `json:"height"`
 	} `json:"viewport,omitempty"`
@@ -673,6 +675,21 @@ type BrowserAnnotationTarget struct {
 	FrameURL string                            `json:"frameURL,omitempty"`
 	Nearby   string                            `json:"nearby,omitempty"`
 	Bounds   struct{ X, Y, Width, Height int } `json:"bounds"`
+	Class    string                            `json:"class,omitempty"`
+	// Attributes holds the few that help find the element in source.
+	Attributes map[string]string `json:"attributes,omitempty"`
+	// Components names the React components around the element, outermost first.
+	Components []string                        `json:"components,omitempty"`
+	Details    *BrowserAnnotationTargetDetails `json:"details,omitempty"`
+}
+
+// BrowserAnnotationTargetDetails is bulky page context, sent to the agent
+// only for an annotation with IncludeDetails.
+type BrowserAnnotationTargetDetails struct {
+	Path     string   `json:"path,omitempty"`
+	Siblings []string `json:"siblings,omitempty"`
+	Styles   []string `json:"styles,omitempty"`
+	HTML     string   `json:"html,omitempty"`
 }
 
 // BrowserAnnotationChange records the requested preview independently of page content.

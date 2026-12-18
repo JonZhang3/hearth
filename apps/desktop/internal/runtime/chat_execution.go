@@ -1224,10 +1224,8 @@ func chatProviderPrompt(input c.ChatSendInput, panels ...map[string]int) (string
 	for _, reference := range document.Contexts {
 		if reference.Kind == "browser" && reference.BrowserAnnotation != nil {
 			annotation := reference.BrowserAnnotation
-			if annotation.TargetLabel == "" || core.UTF16Length(annotation.TargetLabel) > 512 ||
-				core.UTF16Length(annotation.Comment) > 16_384 || core.UTF16Length(annotation.BaseText) > 64_000 ||
-				core.UTF16Length(reference.Text) > 256*1024 {
-				return "", errors.New("invalid Browser annotation")
+			if err := validateBrowserAnnotation(reference); err != nil {
+				return "", err
 			}
 			if annotation.Version > 0 && annotation.ImageID != "" && !slices.ContainsFunc(document.Images, func(image c.ChatAttachment) bool { return image.ID == annotation.ImageID }) {
 				return "", sshPromptError("CHAT_ATTACHMENT_MISSING", "The annotation image is unavailable.")
@@ -1260,7 +1258,7 @@ func chatProviderPrompt(input c.ChatSendInput, panels ...map[string]int) (string
 		if len(panels) > 0 {
 			imagePanels = panels[0]
 		}
-		feedback, err := renderBrowserFeedback(annotations, document.Images, imagePanels)
+		feedback, err := renderBrowserFeedback(annotations, attachedScreenshots(document.Images, imagePanels), chatAnnotationPromptLimit)
 		if err != nil {
 			return "", err
 		}

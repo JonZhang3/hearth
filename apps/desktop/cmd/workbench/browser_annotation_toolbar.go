@@ -68,6 +68,10 @@ func (d *desktop) browserAnnotationToolbar(ctx *n.Context, p *browserPage, viewp
 	sendLabel := tr.ChatSendShort()
 	sendWidth := float32(math.Ceil(float64(d.theme.SmallButtonLabelWidth(ctx, sendLabel))))
 	size := float32(30)
+	var pending []terminalAnnotation
+	if list := d.terminalAnnotations[s.terminal]; s.terminal != "" && list != nil {
+		pending = list.items
+	}
 	if viewport.W > 0 {
 		// Reserve room for all seven tools, the close button, and the text label.
 		fixedWidth := sendWidth + 4*padding + 7*gap + bridgeWidth + 2*edge
@@ -105,8 +109,22 @@ func (d *desktop) browserAnnotationToolbar(ctx *n.Context, p *browserPage, viewp
 		y = 6 + t.y*spanY
 	}
 	group.Width(w).Left(x).Top(y)
+	dockTop, dockBottom := y, y+h
+	if len(pending) > 0 {
+		// The annotations float above the toolbar, or below it near the top.
+		const chipGap = 6
+		chipY, above := y-chipGap-annotationChipHeight, true
+		if chipY < edge {
+			chipY, above = y+h+chipGap, false
+		}
+		dockTop, dockBottom = min(dockTop, chipY), max(dockBottom, chipY+annotationChipHeight)
+		n.Box(ctx.Key("pending-annotations")).Absolute().Left(x).Top(chipY).Radius(u.RadiusLG).
+			Background(d.theme.Tokens.Color("popover")).Children(func() {
+			d.terminalAnnotationChip(ctx.Key("pending-chip"), s.terminal, above)
+		})
+	}
 	if viewport.W > 0 && viewport.H > 0 && !s.busy && optionsWidth == targetOptionsWidth {
-		bounds := [4]float32{x / viewport.W, y / viewport.H, (x + w) / viewport.W, (y + h) / viewport.H}
+		bounds := [4]float32{x / viewport.W, dockTop / viewport.H, (x + w) / viewport.W, dockBottom / viewport.H}
 		cw := 0
 		if s.canvas != nil {
 			cw = s.canvas.world
@@ -241,11 +259,18 @@ func (d *desktop) browserAnnotationToolbar(ctx *n.Context, p *browserPage, viewp
 				}
 				view := d.annotationOwner(s, false)
 				canSend := view != nil && !s.busy && !composerSubmitBlocked(view) && view.presentedDraft().hasSendableContent()
+				if s.terminal != "" {
+					canSend = len(pending) > 0 && !s.busy && !d.terminalAnnotationsSending(s.terminal)
+				}
 				send := d.theme.Button(ctx.Key("send"), u.ButtonOptions{
 					Label: sendLabel, Variant: u.ButtonDefault, Size: "xs", Disabled: !canSend,
 				}).Width(sendWidth).Shrink(0)
 				if send.Clicked() && canSend {
-					d.sendChat(view)
+					if s.terminal != "" {
+						d.sendTerminalAnnotations(p, s.terminal)
+					} else {
+						d.sendChat(view)
+					}
 				}
 			})
 		})

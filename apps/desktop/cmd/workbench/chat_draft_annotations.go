@@ -1,7 +1,9 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
+	"reflect"
 	"slices"
 	"time"
 
@@ -46,19 +48,130 @@ func groupAnnotationAttachments(strip composerAttachmentStrip) *annotationAttach
 
 func (d *desktop) annotationChip(ctx *n.Context, view *chatView, thread string, g *annotationAttachmentGroup, editable bool, showDetails func(c.ChatFileContext)) {
 	t, tr := d.theme, d.tr
-	label := tr.ChatComposerWebAnnotations(len(g.items))
-	chip := n.Row(ctx).Height(30).PaddingX(4).Gap(2).AlignItems(n.Center).Radius(u.RadiusLG).
+	messageEdit := view.messageEdit.rendering
+	chip := n.Row(ctx)
+	type editor struct {
+		dialog      u.DialogState
+		open        bool
+		id, comment string
+	}
+	state := n.Local(chip, "annotation-comment", func() editor { return editor{} })
+	o := annotationChipOptions{details: showDetails, side: u.SheetTop, image: func(rc *n.Context, a *c.ChatBrowserAnnotation) {
+		im := g.images[a.ImageID]
+		if im.ID == "" {
+			return
+		}
+		if showDetails != nil {
+			d.chatAttachmentImage(rc.Key(im.ID), view, thread, im, false, nil)
+		} else {
+			d.chatPreviewImage(rc.Key(im.ID), view, im, false, func() ([]byte, error) { return d.readChatAttachmentImage(view.worktreeID, thread, im) }, nil, true, chatAttachmentCacheKey(view.worktreeID, thread, im))
+		}
+	}}
+	if editable {
+		o.clear = func() { d.clearDraftAnnotations(view, messageEdit) }
+		o.remove = func(id string) { d.removeChatAttachment(view, "contexts", id) }
+		o.includeDetails = func(include bool) { d.includeDraftAnnotationDetails(view, messageEdit, include) }
+		o.edit = func(item c.ChatFileContext) {
+			if messageEdit {
+				state.id, state.comment, state.open = item.ID, item.BrowserAnnotation.Comment, true
+			} else {
+				d.editDraftAnnotation(view, item)
+			}
+		}
+	}
+	d.annotationListChip(ctx, chip, g.items, o)
+	if messageEdit {
+		c := ctx.Key("edit-comment")
+		t.DialogContent(c, &state.dialog, &state.open, u.DialogOptions{
+			Title: tr.ChatComposerEditAnnotation(), CloseLabel: tr.ChatComposerCancelAnnotationEdit(),
+		}, func(n.Element) {
+			t.Textarea(c.Key(state.id), &state.comment, u.FieldOptions{Label: tr.ChatComposerEditAnnotation()}).FillWidth().Lines(3, 9).MaxLength(16384).AutoFocus()
+			if t.Button(c, u.ButtonOptions{Label: tr.ChatComposerSaveAnnotationEdit(), Size: "sm", Variant: u.ButtonOutline, Disabled: !editable}).Clicked() {
+				d.updateMessageEditAnnotation(view, state.id, state.comment)
+				state.open = false
+			}
+		})
+	}
+}
+
+const annotationChipHeight = 30
+
+// annotationChipOptions is how the owner of a list of annotations shows and
+// changes them. A nil action is not offered.
+type annotationChipOptions struct {
+	side    u.SheetSide
+	image   func(*n.Context, *c.ChatBrowserAnnotation)
+	details func(c.ChatFileContext)
+	edit    func(c.ChatFileContext)
+	remove  func(id string)
+	clear   func()
+	// includeDetails changes whether the agent also gets the page details.
+	includeDetails func(bool)
+}
+
+// annotationsIncludeDetails reports the choice made for a list as a whole,
+// which an annotation added to it follows.
+func annotationsIncludeDetails(items []c.ChatFileContext) bool {
+	return slices.ContainsFunc(items, func(item c.ChatFileContext) bool {
+		return item.BrowserAnnotation != nil && item.BrowserAnnotation.IncludeDetails
+	})
+}
+
+// sameAnnotation ignores the list's own choice, which can change while one
+// of its annotations is edited.
+func sameAnnotation(a, b *c.ChatBrowserAnnotation) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	x, y := *a, *b
+	x.IncludeDetails, y.IncludeDetails = false, false
+	return reflect.DeepEqual(x, y)
+}
+
+func (d *desktop) includeDraftAnnotationDetails(view *chatView, messageEdit, include bool) {
+	raw := view.messageEdit.draft.Document
+	if !messageEdit {
+		raw = view.draft.ViewSnapshot().Document
+	}
+	fields := composerAttachmentDocument(raw)
+	var contexts []map[string]json.RawMessage
+	if json.Unmarshal(fields["contexts"], &contexts) != nil {
+		return
+	}
+	for _, item := range contexts {
+		var annotation map[string]json.RawMessage
+		if json.Unmarshal(item["browserAnnotation"], &annotation) != nil || annotation == nil {
+			continue
+		}
+		delete(annotation, "includeDetails")
+		if include {
+			annotation["includeDetails"] = json.RawMessage("true")
+		}
+		item["browserAnnotation"], _ = json.Marshal(annotation)
+	}
+	fields["contexts"], _ = json.Marshal(contexts)
+	next, _ := json.Marshal(fields)
+	if messageEdit {
+		view.messageEdit.draft.Document = next
+		d.saveMessageEdit(view, false)
+		return
+	}
+	d.saveComposerDocument(view, view.input, next)
+}
+
+// annotationListChip makes chip count annotations and open a card that lists them.
+func (d *desktop) annotationListChip(ctx *n.Context, chip n.Element, items []c.ChatFileContext, o annotationChipOptions) {
+	t, tr := d.theme, d.tr
+	label := tr.ChatComposerWebAnnotations(len(items))
+	chip.Height(annotationChipHeight).PaddingX(4).Gap(2).AlignItems(n.Center).Radius(u.RadiusLG).
 		Background(t.Tokens.Color("raised")).Border(1, t.Tokens.Color("edge"))
 	if chip.Hovered() {
 		chip.Background(t.Tokens.Color("state-hover"))
 	}
-	messageEdit := view.messageEdit.rendering
 	type picker struct {
-		card            u.HoverCardState
-		list            n.ListState
-		open, editing   bool
-		dialog          u.DialogState
-		editID, comment string
+		card u.HoverCardState
+		list n.ListState
+		open bool
 	}
 	state := n.Local(chip, "annotations", func() picker { return picker{} })
 	action := func(rc *n.Context, label, icon string) bool {
@@ -75,7 +188,7 @@ func (d *desktop) annotationChip(ctx *n.Context, view *chatView, thread string, 
 			n.Icon(triggerCtx, icons.Get("CursorMagicSelection04Icon", false)).Size(14, 14)
 			n.Text(triggerCtx, label).SingleLine().FontSize(t.CaptionFontSize()).FontFeatures("tnum")
 		})
-		if editable {
+		if o.clear != nil {
 			clearCtx := ctx.Key("clear")
 			clear := t.ButtonBase(clearCtx, false).Label(tr.ChatComposerRemoveAllAnnotations()).
 				Size(24, 24).Center().Radius(u.RadiusLG).TextColor(t.Tokens.Color("muted-foreground"))
@@ -85,7 +198,7 @@ func (d *desktop) annotationChip(ctx *n.Context, view *chatView, thread string, 
 			clear.Children(func() { n.Icon(clearCtx, icons.Get("Cancel01Icon", false)).Size(14, 14) })
 			if clear.Clicked() {
 				cleared = true
-				d.clearDraftAnnotations(view, messageEdit)
+				o.clear()
 				return
 			}
 		}
@@ -98,22 +211,16 @@ func (d *desktop) annotationChip(ctx *n.Context, view *chatView, thread string, 
 	}
 	width, _ := ctx.Size()
 	t.HoverCard(ctx, &state.card, chip, &state.open, u.HoverCardOptions{
-		Label: label, Width: min(368, width-16), Side: u.SheetTop, AlignStart: true, OpenDelay: 150 * time.Millisecond, CloseDelay: 200 * time.Millisecond,
+		Label: label, Width: min(368, width-16), Side: o.side, AlignStart: true, OpenDelay: 150 * time.Millisecond, CloseDelay: 200 * time.Millisecond,
 		KeepOpen: chip.FocusWithin(),
 	}, func(panel n.Element) {
 		panel.Padding(6)
 		const height = 56
-		n.List(ctx, &state.list, len(g.items)).FillWidth().Height(float32(min(len(g.items), 5) * height)).ItemKey(func(i int) any { return g.items[i].ID }).Rows(func(row n.ListRow) {
-			item, rc := g.items[row.Index], row.Context
+		n.List(ctx, &state.list, len(items)).FillWidth().Height(float32(min(len(items), 5) * height)).ItemKey(func(i int) any { return items[i].ID }).Rows(func(row n.ListRow) {
+			item, rc := items[row.Index], row.Context
 			a := item.BrowserAnnotation
 			n.Row(rc).Height(height).FillWidth().AlignItems(n.Center).PaddingX(6).Gap(4).Children(func() {
-				if im := g.images[a.ImageID]; im.ID != "" {
-					if showDetails != nil {
-						d.chatAttachmentImage(rc.Key(im.ID), view, thread, im, false, nil)
-					} else {
-						d.chatPreviewImage(rc.Key(im.ID), view, im, false, func() ([]byte, error) { return d.readChatAttachmentImage(view.worktreeID, thread, im) }, nil, true, chatAttachmentCacheKey(view.worktreeID, thread, im))
-					}
-				}
+				o.image(rc, a)
 				content := func() {
 					n.Column(rc).MinWidth(0).Grow(1).Gap(6).Children(func() {
 						d.annotationTarget(rc, a)
@@ -122,7 +229,7 @@ func (d *desktop) annotationChip(ctx *n.Context, view *chatView, thread string, 
 						}
 					})
 				}
-				if showDetails != nil {
+				if o.details != nil {
 					details := tr.ChatFileLinkViewPreview()
 					if a.Comment != "" {
 						details = a.Comment
@@ -133,39 +240,33 @@ func (d *desktop) annotationChip(ctx *n.Context, view *chatView, thread string, 
 						AlignItems(n.Center).Radius(u.RadiusLG).Children(content)
 					if trigger.Clicked() {
 						state.open = false
-						showDetails(item)
+						o.details(item)
 					}
 				} else {
 					content()
 				}
-				if editable {
-					if action(rc.Key("edit"), tr.ChatComposerEditAnnotation(), "Edit02Icon") {
-						state.open = false
-						if messageEdit {
-							state.editID, state.comment, state.editing = item.ID, a.Comment, true
-						} else {
-							d.editDraftAnnotation(view, item)
-						}
-					}
-					if action(rc.Key("remove"), tr.ChatComposerRemoveAnnotation(), "Delete02Icon") {
-						d.removeChatAttachment(view, "contexts", item.ID)
-					}
+				if o.edit != nil && action(rc.Key("edit"), tr.ChatComposerEditAnnotation(), "Edit02Icon") {
+					state.open = false
+					o.edit(item)
+				}
+				if o.remove != nil && action(rc.Key("remove"), tr.ChatComposerRemoveAnnotation(), "Delete02Icon") {
+					o.remove(item.ID)
 				}
 			})
 		})
+		if o.includeDetails != nil && slices.ContainsFunc(items, func(item c.ChatFileContext) bool {
+			return bytes.Contains(item.BrowserAnnotation.Selection, []byte(`"details":`))
+		}) {
+			fc := ctx.Key("page-details")
+			n.Row(fc).FillWidth().Height(34).PaddingX(6).Gap(8).AlignItems(n.Center).Children(func() {
+				n.Text(fc, tr.AnnotationPageDetails()).Grow(1).MinWidth(0).SingleLine().FontSize(t.CaptionFontSize())
+				include := annotationsIncludeDetails(items)
+				if t.Switch(fc, &include, u.SwitchOptions{Label: tr.AnnotationPageDetails(), Small: true}).Changed() {
+					o.includeDetails(include)
+				}
+			})
+		}
 	})
-	if messageEdit {
-		c := ctx.Key("edit-comment")
-		t.DialogContent(c, &state.dialog, &state.editing, u.DialogOptions{
-			Title: tr.ChatComposerEditAnnotation(), CloseLabel: tr.ChatComposerCancelAnnotationEdit(),
-		}, func(n.Element) {
-			t.Textarea(c.Key(state.editID), &state.comment, u.FieldOptions{Label: tr.ChatComposerEditAnnotation()}).FillWidth().Lines(3, 9).MaxLength(16384).AutoFocus()
-			if t.Button(c, u.ButtonOptions{Label: tr.ChatComposerSaveAnnotationEdit(), Size: "sm", Variant: u.ButtonOutline, Disabled: !editable}).Clicked() {
-				d.updateMessageEditAnnotation(view, state.editID, state.comment)
-				state.editing = false
-			}
-		})
-	}
 }
 
 func (d *desktop) annotationTarget(ctx *n.Context, a *c.ChatBrowserAnnotation) {

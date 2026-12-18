@@ -1303,7 +1303,11 @@ func (d *desktop) browserMenu(ctx *n.Context, page *browserPage) {
 	actions = append(actions, d.browserCookieActions(page)...)
 	if s := page.annotation; s != nil {
 		view := d.annotationOwner(s, false)
-		actions = append(actions, u.ContextMenuAction{}, u.ContextMenuAction{ID: "annotation-send", Label: tr.AnnotationSend(), Icon: "SentIcon", Disabled: s.busy || view == nil || composerSubmitBlocked(view)})
+		blocked := view == nil || composerSubmitBlocked(view)
+		if s.terminal != "" {
+			blocked = d.terminalAnnotationsSending(s.terminal)
+		}
+		actions = append(actions, u.ContextMenuAction{}, u.ContextMenuAction{ID: "annotation-send", Label: tr.AnnotationSend(), Icon: "SentIcon", Disabled: s.busy || blocked})
 	}
 	switch action := t.ContextMenu(ctx, &page.menu, trigger, actions); action {
 	case "device-toolbar":

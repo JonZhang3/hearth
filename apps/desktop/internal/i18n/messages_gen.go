@@ -16,6 +16,9 @@ func (t Translator) AnnotationAdd() string {
 func (t Translator) AnnotationAdjust() string {
 	return catalog.Format(t.Locale, "annotation.adjust", map[string]any{})
 }
+func (t Translator) AnnotationAgentNotReady() string {
+	return catalog.Format(t.Locale, "annotation.agentNotReady", map[string]any{})
+}
 func (t Translator) AnnotationArrow() string {
 	return catalog.Format(t.Locale, "annotation.arrow", map[string]any{})
 }
@@ -31,6 +34,12 @@ func (t Translator) AnnotationComment() string {
 func (t Translator) AnnotationContinueDrawing() string {
 	return catalog.Format(t.Locale, "annotation.continueDrawing", map[string]any{})
 }
+func (t Translator) AnnotationDiscardDescription(count int) string {
+	return catalog.Format(t.Locale, "annotation.discardDescription", map[string]any{"count": count})
+}
+func (t Translator) AnnotationDiscardTitle() string {
+	return catalog.Format(t.Locale, "annotation.discardTitle", map[string]any{})
+}
 func (t Translator) AnnotationDraft() string {
 	return catalog.Format(t.Locale, "annotation.draft", map[string]any{})
 }
@@ -43,8 +52,14 @@ func (t Translator) AnnotationDrawingLabel() string {
 func (t Translator) AnnotationEditDrawing() string {
 	return catalog.Format(t.Locale, "annotation.editDrawing", map[string]any{})
 }
+func (t Translator) AnnotationEditOpen() string {
+	return catalog.Format(t.Locale, "annotation.editOpen", map[string]any{})
+}
 func (t Translator) AnnotationEllipse() string {
 	return catalog.Format(t.Locale, "annotation.ellipse", map[string]any{})
+}
+func (t Translator) AnnotationHooksRequired() string {
+	return catalog.Format(t.Locale, "annotation.hooksRequired", map[string]any{})
 }
 func (t Translator) AnnotationImageUnsupported() string {
 	return catalog.Format(t.Locale, "annotation.imageUnsupported", map[string]any{})
@@ -67,8 +82,8 @@ func (t Translator) AnnotationNext() string {
 func (t Translator) AnnotationOriginal() string {
 	return catalog.Format(t.Locale, "annotation.original", map[string]any{})
 }
-func (t Translator) AnnotationOwner() string {
-	return catalog.Format(t.Locale, "annotation.owner", map[string]any{})
+func (t Translator) AnnotationPageDetails() string {
+	return catalog.Format(t.Locale, "annotation.pageDetails", map[string]any{})
 }
 func (t Translator) AnnotationPen() string {
 	return catalog.Format(t.Locale, "annotation.pen", map[string]any{})
@@ -180,6 +195,9 @@ func (t Translator) AnnotationText() string {
 }
 func (t Translator) AnnotationTextOnly() string {
 	return catalog.Format(t.Locale, "annotation.textOnly", map[string]any{})
+}
+func (t Translator) AnnotationTooLong() string {
+	return catalog.Format(t.Locale, "annotation.tooLong", map[string]any{})
 }
 func (t Translator) AnnotationTypography() string {
 	return catalog.Format(t.Locale, "annotation.typography", map[string]any{})

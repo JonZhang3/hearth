@@ -127,6 +127,12 @@ func (h *AgentHooks) status(token string) (kind, activity, title string) {
 	return b.activity.kind, b.activity.status(), title
 }
 
+func (h *AgentHooks) active() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.enabled
+}
+
 // annotationAgent requires live foreground evidence before writing into a PTY.
 func (h *AgentHooks) annotationAgent(token string) (kind, activity string) {
 	h.mu.Lock()

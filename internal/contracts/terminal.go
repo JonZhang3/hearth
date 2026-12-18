@@ -34,10 +34,16 @@ type TerminalRequest struct {
 	Annotation              *TerminalAnnotation `json:"annotation,omitempty"`
 }
 
-// TerminalAnnotation is the prompt and ordered PNGs staged for a ready agent.
+// TerminalAnnotation is Browser feedback pasted, but not submitted, into a
+// ready agent. Images hold the screenshots the contexts name by ImageID.
 type TerminalAnnotation struct {
-	Prompt      string   `json:"prompt"`
-	Screenshots [][]byte `json:"screenshots"`
+	Contexts []ChatFileContext         `json:"contexts"`
+	Images   []TerminalAnnotationImage `json:"images,omitempty"`
+}
+
+type TerminalAnnotationImage struct {
+	ID   string `json:"id"`
+	Data []byte `json:"data"`
 }
 
 // TerminalTarget identifies one local Terminal tab in a bulk operation.

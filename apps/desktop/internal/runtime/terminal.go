@@ -49,6 +49,7 @@ type terminalPane struct {
 	cellWidth, cellHeight int
 	pasteDirectory        string
 	pasteBytes            int
+	pasted                []terminalPastedImage // Oldest first.
 }
 
 // TerminalFrameState holds a single ordered mirror frame while it is sent.
@@ -289,7 +290,7 @@ func (s *TerminalService) handle(ctx context.Context, request c.Request, in c.Te
 		}
 		return nil, s.grantTerminalLinkFile(in.WorktreeID, in.FileTabID, target.Path)
 	case "terminal.pasteImage":
-		return pane.stagePasteImage(in.Data)
+		return pane.stagePasteImage(in.Data, 0)
 	case "terminal.stageAnnotation":
 		return pane.stageAnnotation(ctx, in.Annotation)
 	case "terminal.theme":

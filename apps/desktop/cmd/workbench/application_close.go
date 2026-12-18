@@ -23,6 +23,8 @@ type desktopQuitRequest struct {
 	savingSince time.Time
 	asked       bool
 	quitNow     bool
+	// annotationsDiscarded is the choice to quit without sending them.
+	annotationsDiscarded bool
 }
 
 type desktopQuitStep struct {
@@ -73,7 +75,7 @@ func (d *desktop) runQuitStep(work func()) bool {
 
 func (d *desktop) applicationCloseDialog(ctx *n.Context) {
 	request := d.quitRequest
-	closing := request != nil && request.waiting && !d.fileClose.open && !d.terminalClose.open && !d.simulatorSaveClose.open
+	closing := request != nil && request.waiting && !d.fileClose.open && !d.annotationDiscard.open && !d.terminalClose.open && !d.simulatorSaveClose.open
 	label := d.tr.CommonClosing()
 	width := float32(192)
 	t := d.theme
