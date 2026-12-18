@@ -332,7 +332,8 @@ func (d *desktop) tabSwitcherOverlay(ctx *n.Context) {
 		}
 		_, height := ctx.Size()
 		backdrop.Padding(height*.12, 16, 16, 16).Children(func() {
-			panel := n.Column(ctx).Width(560).MaxWidthPercent(100).Radius(u.RadiusXL).Border(1, t.Tokens.Color("edge-strong")).Background(t.Tokens.Color("panel")).Clip().
+			panel := n.Column(ctx).Width(520).MaxWidthPercent(100).Padding(4).Radius(u.RadiusXL).Border(1, t.Tokens.Color("edge-strong")).Background(t.Tokens.Color("popover")).Clip().
+				TextColor(t.Tokens.Color("popover-foreground")).FontSize(t.UIFontSize).FontWeight(400).
 				Role(n.RoleListBox).Label(tr.TabSwitcherTitle()).TabStop(false).Focus()
 			t.Tokens.Elevate(panel, "floating")
 			panel.HandleInput(func(ev n.InputEvent) bool {
@@ -354,12 +355,12 @@ func (d *desktop) tabSwitcherOverlay(ctx *n.Context) {
 				return true
 			})
 			panel.Children(func() {
-				n.Row(ctx).FillWidth().Padding(12, 16, 6, 16).Justify(n.SpaceBetween).FontSize(t.UIFontSize - 1).TextColor(t.Tokens.Color("muted-foreground")).Children(func() {
+				n.Row(ctx).FillWidth().Padding(6, 8).Justify(n.SpaceBetween).FontSize(t.CaptionFontSize()).FixedLineHeight(t.UIFontSize + 2).TextColor(t.Tokens.Color("muted-foreground")).Children(func() {
 					n.Text(ctx, tr.TabSwitcherTitle()).FontWeight(500)
 					n.Text(ctx, strconv.Itoa(s.selected+1)+" / "+strconv.Itoa(len(s.entries))).FontFeatures("tnum").TextColor(t.Tokens.Color("faint-foreground"))
 				})
 				n.Scroll(ctx).FillWidth().MaxHeight(height * .6).Children(func() {
-					n.Column(ctx).FillWidth().Gap(2).Padding(0, 6, 6, 6).Children(func() {
+					n.Column(ctx).FillWidth().Children(func() {
 						for i, entry := range s.entries {
 							d.tabSwitcherRow(ctx, i, entry)
 						}
@@ -373,27 +374,25 @@ func (d *desktop) tabSwitcherOverlay(ctx *n.Context) {
 func (d *desktop) tabSwitcherRow(ctx *n.Context, index int, entry switcherEntry) {
 	s, t, tr := &d.keymap.switcher, d.theme, d.tr
 	selected := s.selected == index
-	row := n.Row(ctx.Key(entry.key())).FillWidth().Padding(6, 12, 6, 6).Gap(12).AlignItems(n.Center).Radius(u.RadiusLG).Role(n.RoleOption).Selected(selected)
+	row := n.Row(ctx.Key(entry.key())).FillWidth().Padding(8, 10).Gap(10).AlignItems(n.Center).Radius(u.RadiusLG).Role(n.RoleOption).AccessSelected(selected)
 	if selected {
-		row.Background(t.Tokens.Color("state-active")).ScrollIntoView(n.ScrollIntoViewOptions{Block: n.ScrollNearest})
+		row.Background(t.Tokens.Color("state-hover")).ScrollIntoView(n.ScrollIntoViewOptions{Block: n.ScrollNearest})
 	} else if row.Hovered() {
-		row.Background(t.Tokens.Color("state-hover"))
+		row.Background(t.Tokens.Color("state-hover").Alpha(.5))
 	}
 	if row.Clicked() {
 		d.commitTabSwitch(index)
 	}
 	title, icon, extra := d.tabPresentation(entry.tab)
+	iconColor := t.Tokens.Color("muted-foreground")
+	if selected {
+		iconColor = t.Tokens.Color("foreground")
+	}
 	row.Label(title).Children(func() {
-		badge := n.Box(ctx).Size(32, 32).Shrink(0).Radius(32 / 2.0).Center().AccessHidden(true)
-		if selected {
-			badge.Background(t.Tokens.Color("raised")).TextColor(t.Tokens.Color("foreground"))
-		} else {
-			badge.Background(t.Tokens.Color("well")).TextColor(t.Tokens.Color("muted-foreground"))
-		}
-		badge.Children(func() { n.Icon(ctx, icons.Get(icon, false)).Size(16, 16) })
-		n.Column(ctx).Grow(1).MinWidth(0).Children(func() {
+		n.Icon(ctx, icons.Get(icon, false)).Size(16, 16).Shrink(0).TextColor(iconColor).AccessHidden(true)
+		n.Column(ctx).Grow(1).MinWidth(0).Gap(2).Children(func() {
 			n.Row(ctx).FillWidth().Gap(6).AlignItems(n.Center).Children(func() {
-				n.Text(ctx, title).MinWidth(0).MaxLines(1)
+				n.Text(ctx, title).MinWidth(0).MaxLines(1).FixedLineHeight(t.UIFontSize + 6).TextColor(t.Tokens.Color("foreground"))
 				if file, ok := entry.tab.(*c.FileTab); ok && d.fileHasDraft(file) {
 					n.Box(ctx).Size(6, 6).Shrink(0).Radius(6 / 2.0).Background(t.Tokens.Color("muted-foreground")).Role(n.RoleImage).Label(tr.TabSwitcherUnsaved())
 				}
@@ -402,7 +401,7 @@ func (d *desktop) tabSwitcherRow(ctx *n.Context, index int, entry switcherEntry)
 			if extra != "" {
 				detail += " · " + extra
 			}
-			n.Text(ctx, detail).FillWidth().MaxLines(1).FontSize(t.UIFontSize - 2).TextColor(t.Tokens.Color("faint-foreground"))
+			n.Text(ctx, detail).FillWidth().MaxLines(1).FontSize(t.CaptionFontSize()).FixedLineHeight(t.UIFontSize + 2).TextColor(t.Tokens.Color("faint-foreground"))
 		})
 	})
 }
