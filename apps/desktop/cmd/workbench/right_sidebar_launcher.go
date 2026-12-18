@@ -31,7 +31,7 @@ func (d *desktop) sidebarShortcuts(session *c.ChatView) []sidebarShortcut {
 	missing := busy || !d.worktreeAvailable(worktree)
 	items := []sidebarShortcut{
 		{u.ContextMenuAction{ID: "source-control", Label: tr.ViewSourceControl(), Icon: "GitMergeIcon", Hint: hint(shortcuts.ViewSourceControl), Disabled: missing || !d.explorerGitEnabled(worktree)}, tool("source-control")},
-		{u.ContextMenuAction{ID: "file-explorer", Label: tr.ViewFiles(), Icon: "Files01Icon", Hint: hint(shortcuts.ViewFiles), Disabled: missing}, tool("file-explorer")},
+		{u.ContextMenuAction{ID: "file-explorer", Label: tr.ViewFiles(), Icon: "FoldersIcon", Hint: hint(shortcuts.ViewFiles), Disabled: missing}, tool("file-explorer")},
 		{u.ContextMenuAction{ID: "new-terminal", Label: tr.TabsNewTerminal(), Icon: "ComputerTerminal01Icon", Hint: hint(shortcuts.NewTerminal), Disabled: busy || !d.canCreateTerminal()}, d.createTerminal},
 		{u.ContextMenuAction{ID: "new-browser", Label: tr.TabsNewBrowser(), Icon: "Globe02Icon", Hint: hint(shortcuts.NewBrowser), Disabled: busy || !d.browser.available}, d.createBrowser},
 	}

@@ -210,7 +210,7 @@ func (d *desktop) quickOpenItems(ctx *n.Context, worktree *c.Worktree, project *
 			}
 			commands = append(commands, item)
 		}
-		commands = append(commands, quickOpenItem{id: "command:files", label: tr.ViewFiles(), icon: "Files01Icon", keywords: "files explorer sidebar", run: func() { d.quickOpenTool(ctx, "file-explorer") }})
+		commands = append(commands, quickOpenItem{id: "command:files", label: tr.ViewFiles(), icon: "FoldersIcon", keywords: "files explorer sidebar", run: func() { d.quickOpenTool(ctx, "file-explorer") }})
 		if project.Project.VCS == "git" {
 			commands = append(commands, quickOpenItem{id: "command:git", label: tr.ViewSourceControl(), icon: "GitMergeIcon", keywords: "git source control sidebar", run: func() { d.quickOpenTool(ctx, "source-control") }})
 		}

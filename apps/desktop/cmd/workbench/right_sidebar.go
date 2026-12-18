@@ -385,7 +385,7 @@ func (d *desktop) rightSidebarTools(ctx *n.Context, v *explorerView) {
 	for _, id := range sidebar.ItemOrder {
 		switch id {
 		case "file-explorer":
-			items = append(items, u.MorphingTabsItem{MorphingTab: u.MorphingTab{ID: id, Label: d.tr.ViewFiles(), Title: d.tr.ViewFiles()}, Icon: func(ctx *n.Context) { n.Icon(ctx, icons.Get("Files01Icon", false)).Size(16, 16) }})
+			items = append(items, u.MorphingTabsItem{MorphingTab: u.MorphingTab{ID: id, Label: d.tr.ViewFiles(), Title: d.tr.ViewFiles()}, Icon: func(ctx *n.Context) { n.Icon(ctx, icons.Get("FoldersIcon", false)).Size(16, 16) }})
 		case "source-control":
 			items = append(items, u.MorphingTabsItem{MorphingTab: u.MorphingTab{ID: id, Label: d.tr.ViewSourceControl(), Title: d.tr.ViewSourceControl()}, Icon: func(ctx *n.Context) { n.Icon(ctx, icons.Get("GitMergeIcon", false)).Size(16, 16) }})
 		default:
