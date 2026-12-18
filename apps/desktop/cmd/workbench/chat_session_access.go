@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/JonZhang3/hearth/apps/desktop/internal/icons"
@@ -253,6 +254,14 @@ func (view *chatView) providerSessionGone() bool {
 		(view.sessionAccess == "archived" || view.sessionAccess == "missing")
 }
 
+// removalDiscardsWork reports unsent composer text or an unsaved message edit
+// that mirroring a deleted session would discard. Such a Chat is removed only
+// from its notice.
+func (view *chatView) removalDiscardsWork() bool {
+	return view.sessionAccess == "missing" && (view.messageEdit.saveError != nil ||
+		view.draft != nil && strings.TrimSpace(view.draft.ViewSnapshot().Text) != "")
+}
+
 // providerSessionAgent identifies the Chat for the shared navigation actions,
 // preferring the navigation summary so its tab binding stays current.
 func (d *desktop) providerSessionAgent(view *chatView, tab *c.ChatTab) c.ChatSummary {
@@ -290,7 +299,7 @@ func (d *desktop) mirrorBeforeChatNavigation(targetThread string, navigate func(
 	// A running Chat or an in-flight edit leaves without mirroring, as closing
 	// its tab does; the notice stays for the next visit.
 	if d.chatHoldsThread(view, targetThread) || view.snapshot.Thread.Status == "running" ||
-		view.messageEdit.busy || view.messageEdit.writeDone != nil {
+		view.messageEdit.busy || view.messageEdit.writeDone != nil || view.removalDiscardsWork() {
 		return false
 	}
 	if view.sessionAccessPending {
@@ -362,7 +371,7 @@ func (d *desktop) mirrorProviderSession(view *chatView, tab *c.ChatTab, reduced 
 	if !view.providerSessionGone() || view.sessionAccessPending {
 		return
 	}
-	action := "remove"
+	action := c.ChatMirrorRemove
 	if view.sessionAccess == "archived" {
 		action = c.ChatMirrorArchive
 	}

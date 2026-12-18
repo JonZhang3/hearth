@@ -5168,6 +5168,12 @@ func TestChatArchiveKeepsDraftAndRemovalIsAtomic(t *testing.T) {
 	if err != nil || restored.Thread.ArchivedAt != nil || restored.Thread.Draft != "draft to recover after restoring" {
 		t.Fatalf("restore lost the unsent draft: %+v, %v", restored, err)
 	}
+	// Leaving a Chat mirrors a deleted Provider session only while the Provider
+	// still reports it deleted; a stale notice must not remove the Chat.
+	kept, err := service.Manage(ctx, c.ChatManageInput{ThreadID: id, Action: c.ChatMirrorRemove})
+	if err != nil || len(kept.ClosedThreadIDs) != 0 || sqliteCount(t, storage, `SELECT COUNT(*) FROM chat_threads WHERE thread_id=?`, id) != 1 {
+		t.Fatalf("a Chat whose Provider session exists was removed: %+v, %v", kept, err)
+	}
 	stamp := chatNow()
 	seedSQLiteThread(t, storage, "owner", "archived-delete", map[string]any{"archivedAt": stamp})
 	seedSQLiteThread(t, storage, "other", "archive-pending", map[string]any{

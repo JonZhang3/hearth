@@ -829,10 +829,10 @@ func (d *desktop) inspectChatClose(tab *c.ChatTab) {
 		return
 	}
 	// Closing a settled Chat whose Provider session is gone mirrors that state
-	// in Hearth. A running Chat or an in-flight edit keeps the normal close
-	// flow, which confirms the stop and waits for the edit.
+	// in Hearth. A running Chat, an in-flight edit or unsent work keeps the
+	// normal close flow, which confirms the stop and waits for the edit.
 	if view := d.chat.views[tab.ThreadID]; view.providerSessionGone() && !view.sessionAccessPending &&
-		view.snapshot.Thread.Status != "running" && !view.messageEdit.busy && view.messageEdit.writeDone == nil {
+		view.snapshot.Thread.Status != "running" && !view.messageEdit.busy && view.messageEdit.writeDone == nil && !view.removalDiscardsWork() {
 		d.mirrorProviderSession(view, tab, false, func(error) {
 			// A restored session or a failed mirror can leave the tab open.
 			if d.data.Session != nil && d.data.Session.WorktreeID == tab.WorktreeID && viewHasTab(d.data.Session, tab.ID) {

@@ -25,9 +25,12 @@ func (s *ChatService) Manage(ctx context.Context, input c.ChatManageInput) (*c.C
 
 // Archived deletion checks the current state under the same lock as restore.
 func (s *ChatService) manage(ctx context.Context, input c.ChatManageInput, archivedOnly bool) (*c.ChatManageResult, error) {
-	mirror := input.Action == c.ChatMirrorArchive
-	if mirror {
-		input.Action = "archive"
+	mirror, gone := false, ""
+	switch input.Action {
+	case c.ChatMirrorArchive:
+		mirror, gone, input.Action = true, "archived", "archive"
+	case c.ChatMirrorRemove:
+		mirror, gone, input.Action = true, "missing", "remove"
 	}
 	if input.ThreadID == "" || !slices.Contains([]string{"rename", "archive", "restore", "remove"}, input.Action) {
 		return nil, errors.New("invalid Chat management input")
@@ -50,13 +53,14 @@ func (s *ChatService) manage(ctx context.Context, input c.ChatManageInput, archi
 	var discardedSides []chatNativeSession
 	result, err := func() (*c.ChatManageResult, error) {
 		// A navigation mirrors the current Provider state. It must never send
-		// thread/archive to a session restored by another client.
+		// thread/archive to a session restored by another client, nor remove a
+		// Chat whose deleted session has come back.
 		if mirror {
 			access, err := s.inspectChatSessionAccess(ctx, input.ThreadID)
 			if err != nil {
 				return nil, err
 			}
-			if access.Status != "archived" {
+			if access.Status != gone {
 				snapshot, err := s.storage.ReadChatSnapshot(input.ThreadID, 1, nil)
 				if err != nil {
 					return nil, err

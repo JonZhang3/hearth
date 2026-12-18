@@ -131,8 +131,11 @@ func (d *desktop) runSidebarChatActionThen(item c.ChatSummary, action, title str
 		s.pending = map[string]*sidebarChatDeparture{}
 	}
 	requestAction := action
-	if action == c.ChatMirrorArchive {
+	switch action {
+	case c.ChatMirrorArchive:
 		action = "archive"
+	case c.ChatMirrorRemove:
+		action = "remove"
 	}
 	var fx *sidebarChatDeparture
 	if bounds != nil && (action == "archive" || action == "remove") {
@@ -169,7 +172,8 @@ func (d *desktop) runSidebarChatActionThen(item c.ChatSummary, action, title str
 		if err != nil {
 			return nil, err
 		}
-		keptActive = requestAction == c.ChatMirrorArchive && result.Thread.ArchivedAt == nil
+		keptActive = requestAction == c.ChatMirrorArchive && result.Thread.ArchivedAt == nil ||
+			requestAction == c.ChatMirrorRemove && len(result.ClosedThreadIDs) == 0
 		closedThreads = []string{item.ThreadID}
 		if len(result.ClosedThreadIDs) > 1 {
 			mygo.RunOnMain(func() {
