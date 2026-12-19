@@ -1,6 +1,7 @@
 # Hearth desktop releases
 
-Releases are built, signed and notarized on a Mac and cover macOS arm64.
+Releases are built, signed and notarized on a Mac and cover Apple silicon
+(`arm64`) and Intel (`amd64`) Macs, each with its own installer and updates.
 Release binaries discover published, stable GitHub Releases tagged
 `v<version>`. Development bundles use a separate identity and data root.
 
@@ -8,11 +9,18 @@ Release binaries discover published, stable GitHub Releases tagged
 
 1. Update `apps/desktop/VERSION`, commit, and push to `main`.
 2. Run `go run ./apps/desktop/scripts publish`. It requires a clean, pushed
-   commit and an unused version. It builds the disk image, full archive and
-   signed deltas, verifies the notarized app, and uploads a draft release.
+   commit and an unused version. For each architecture it builds the disk image,
+   full archive and signed deltas and verifies the notarized app, then uploads
+   one draft release.
 3. Add the release notes to the draft, then publish it with the command that
    step 2 prints. GitHub creates the tag, and installed apps discover the
    update from this point.
+
+Either kind of Mac builds both architectures. The
+Simulator helper has one build per architecture: after changing
+`apps/desktop/native/simulator`, rebuild it with
+`HEARTH_SIMULATOR_ARCH=arm64` and `HEARTH_SIMULATOR_ARCH=x64` set for
+`node apps/desktop/native/simulator/build.cjs --from-source`.
 
 The command reads the update signing pair from
 `~/.config/hearth-native/release/update-keys`, and uses the only valid
@@ -24,7 +32,7 @@ signed with it.
 ## Release from GitHub Actions
 
 The **Release Hearth desktop** workflow is disabled, and its signing values are
-not configured. Use it when releases need platforms beyond macOS arm64. Its
+not configured. Use it when releases need platforms beyond macOS. Its
 steps also cover Intel macOS, Windows and Linux; add a platform to the build
 matrix once its signing secrets are configured. It uses the MyGo CLI pinned by
 the root Go module.
@@ -89,8 +97,8 @@ Linux release builds use `dpkg-deb` to add these Debian maintainer scripts.
 For a local production build, set the same update signing pair, plus
 `HEARTH_SIGN_IDENTITY` and `HEARTH_NOTARY_PROFILE` on macOS, or
 `HEARTH_WINDOWS_CERTIFICATE` (PFX path) and `MYGO_WINDOWS_CERTIFICATE_PASSWORD`
-on Windows. Run `go run ./apps/desktop/scripts release`. Outputs are
-under `.build/release`. This command builds without uploading.
+on Windows. Run `go run ./apps/desktop/scripts release`; on macOS, add
+`arm64` or `amd64` to choose the architecture. Outputs are under `.build/release`. This command builds without uploading.
 
 ## Rehearse both installation paths on macOS
 

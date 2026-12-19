@@ -10,13 +10,13 @@ import (
 	"strings"
 )
 
-func simulatorBundleFiles(root, bin, resources string, required bool) ([]developmentFile, error) {
+func simulatorBundleFiles(root, goarch, bin, resources string, required bool) ([]developmentFile, error) {
 	if runtime.GOOS != "darwin" {
 		return nil, nil
 	}
 	arch := "arm64"
 	nativeArch := arch
-	if runtime.GOARCH == "amd64" {
+	if goarch == "amd64" {
 		arch, nativeArch = "x86_64", "x64"
 	}
 	source := filepath.Join(root, ".native", "simulator", nativeArch)
@@ -26,7 +26,7 @@ func simulatorBundleFiles(root, bin, resources string, required bool) ([]develop
 			return nil, fmt.Errorf("read Simulator helper: %w", err)
 		}
 		if required {
-			return nil, fmt.Errorf("macOS release requires the Simulator helper; run node apps/desktop/native/simulator/build.cjs --from-source: %w", err)
+			return nil, fmt.Errorf("macOS release requires the Simulator helper; run HEARTH_SIMULATOR_ARCH=%s node apps/desktop/native/simulator/build.cjs --from-source: %w", nativeArch, err)
 		}
 		return nil, nil
 	}

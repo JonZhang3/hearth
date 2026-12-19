@@ -153,7 +153,7 @@ func buildDevelopment(root, dataRoot string, update *updateBuild) (string, error
 		}
 	}
 	if runtime.GOOS != "darwin" {
-		if err := packageCEF(root, resources, "", ""); err != nil {
+		if err := packageCEF(root, runtime.GOARCH, resources, "", ""); err != nil {
 			return "", err
 		}
 	}
@@ -204,7 +204,7 @@ func buildDevelopment(root, dataRoot string, update *updateBuild) (string, error
 			destination: filepath.Join(bin, executable(name)), sign: name != "hearth",
 		})
 	}
-	simulatorFiles, err := simulatorBundleFiles(root, bin, resources, false)
+	simulatorFiles, err := simulatorBundleFiles(root, runtime.GOARCH, bin, resources, false)
 	if err != nil {
 		return "", err
 	}

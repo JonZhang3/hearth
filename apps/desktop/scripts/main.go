@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 )
@@ -81,7 +82,7 @@ func run(args []string) error {
 		if err != nil || feed.Scheme != "http" || feed.Hostname() != "127.0.0.1" || feed.Port() == "" || feed.User != nil || feed.Path != "" || feed.RawQuery != "" || feed.Fragment != "" {
 			return errors.New("expected an HTTP feed on the loopback address")
 		}
-		return buildRelease(root, releaseBuild{version: args[1], out: args[2], localFeed: args[3], publicKey: os.Getenv("HEARTH_UPDATE_PUBLIC_KEY")})
+		return buildRelease(root, releaseBuild{version: args[1], out: args[2], arch: runtime.GOARCH, localFeed: args[3], publicKey: os.Getenv("HEARTH_UPDATE_PUBLIC_KEY")})
 	case "validate-updates":
 		if len(args) != 1 {
 			return errors.New("validate-updates takes no arguments")

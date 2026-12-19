@@ -19,9 +19,9 @@ type cefBuild struct {
 	sdk, directory, sdkDigest string
 }
 
-// packageCEF builds the guest against the SDK shipped for the target host.
-func packageCEF(root, contents, identity, identifier string) error {
-	build, err := buildCEF(root)
+// packageCEF builds the guest for arch against the SDK shipped for that target.
+func packageCEF(root, arch, contents, identity, identifier string) error {
+	build, err := buildCEF(root, arch)
 	if err != nil {
 		return err
 	}
@@ -39,7 +39,7 @@ func packageCEF(root, contents, identity, identifier string) error {
 	return nil
 }
 
-func buildCEF(root string) (cefBuild, error) {
+func buildCEF(root, arch string) (cefBuild, error) {
 	type sdkTarget struct{ platform, architecture, digest string }
 	targets := map[string]sdkTarget{
 		"darwin/arm64":  {"macosarm64", "arm64", "840d05646fc88d986c3ce9f8fe87e6388607239180fc3e14e221cefd05c12e87"},
@@ -49,9 +49,9 @@ func buildCEF(root string) (cefBuild, error) {
 		"linux/amd64":   {"linux64", "x86_64", "7b53123d0628fce62c755c090b0ae52b454431d98b53b8d99fb505757f48f43a"},
 		"linux/arm64":   {"linuxarm64", "arm64", "495bed96b81b798adad35f1f8ca442c4081bb3aca22f410209e7f28504256abc"},
 	}
-	t, ok := targets[runtime.GOOS+"/"+runtime.GOARCH]
+	t, ok := targets[runtime.GOOS+"/"+arch]
 	if !ok {
-		return cefBuild{}, fmt.Errorf("unsupported CEF target %s/%s", runtime.GOOS, runtime.GOARCH)
+		return cefBuild{}, fmt.Errorf("unsupported CEF target %s/%s", runtime.GOOS, arch)
 	}
 	platform, architecture, cefDigest := t.platform, t.architecture, t.digest
 	cefDistribution := "cef_binary_" + cefVersion + "_" + platform + "_minimal"
@@ -86,7 +86,7 @@ func buildCEF(root string) (cefBuild, error) {
 	}
 	if runtime.GOOS == "windows" {
 		generatorArch := "x64"
-		if runtime.GOARCH == "arm64" {
+		if arch == "arm64" {
 			generatorArch = "ARM64"
 		}
 		args = append(args, "-A", generatorArch)

@@ -11,24 +11,32 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 )
 
 // releaseBuild also builds both installations used by the loopback rehearsal.
 // Only the rehearsal sets localFeed and uses an ephemeral signing key.
 type releaseBuild struct {
-	version, out, publicKey, localFeed string
+	version, arch, out, publicKey, localFeed string
 }
 
+// macReleaseArchitectures are the Macs a release covers. Either kind of Mac
+// builds both.
+var macReleaseArchitectures = []string{"arm64", "amd64"}
+
 func runRelease(root string, args []string) error {
-	if len(args) != 0 {
-		return errors.New("usage: release")
+	arch := runtime.GOARCH
+	if runtime.GOOS == "darwin" && len(args) == 1 && slices.Contains(macReleaseArchitectures, args[0]) {
+		arch = args[0]
+	} else if len(args) != 0 {
+		return errors.New("usage: release [arm64|amd64], with an architecture only on macOS")
 	}
 	version, err := desktopVersion(root)
 	if err != nil {
 		return err
 	}
-	return buildRelease(root, releaseBuild{version: version, out: filepath.Join(root, ".build", "release"), publicKey: os.Getenv("HEARTH_UPDATE_PUBLIC_KEY")})
+	return buildRelease(root, releaseBuild{version: version, arch: arch, out: filepath.Join(root, ".build", "release"), publicKey: os.Getenv("HEARTH_UPDATE_PUBLIC_KEY")})
 }
 
 func buildRelease(root string, r releaseBuild) error {
@@ -50,7 +58,7 @@ func buildRelease(root string, r releaseBuild) error {
 		return err
 	}
 	if runtime.GOOS != "darwin" {
-		if err := packageCEF(root, resources, "", ""); err != nil {
+		if err := packageCEF(root, r.arch, resources, "", ""); err != nil {
 			return err
 		}
 	}
@@ -119,7 +127,7 @@ func buildRelease(root string, r releaseBuild) error {
 		if err := os.MkdirAll(filepath.Join(contents, "Resources"), 0755); err != nil {
 			return err
 		}
-		if err := packageCEF(root, contents, identity, identifier); err != nil {
+		if err := packageCEF(root, r.arch, contents, identity, identifier); err != nil {
 			return err
 		}
 		dirs := map[string]string{"MacOS": bin}
@@ -142,7 +150,13 @@ func buildRelease(root string, r releaseBuild) error {
 	}
 	for _, name := range []string{"hearth-runtime", "hearth-ssh-askpass"} {
 		path := filepath.Join(bin, executable(name))
-		if err := command(root, "go", "build", "-trimpath", "-ldflags=-s -w", "-o", path, desktopCommandPackage(name)).Run(); err != nil {
+		build := command(root, "go", "build", "-trimpath", "-ldflags=-s -w", "-o", path, desktopCommandPackage(name))
+		build.Env = append(os.Environ(), "GOARCH="+r.arch)
+		if runtime.GOOS == "darwin" {
+			// Go turns cgo off when it builds for another architecture.
+			build.Env = append(build.Env, "CGO_ENABLED=1")
+		}
+		if err := build.Run(); err != nil {
 			return err
 		}
 		if runtime.GOOS == "darwin" {
@@ -152,7 +166,7 @@ func buildRelease(root string, r releaseBuild) error {
 		}
 	}
 	if runtime.GOOS == "darwin" {
-		files, err := simulatorBundleFiles(root, bin, resources, true)
+		files, err := simulatorBundleFiles(root, r.arch, bin, resources, true)
 		if err != nil {
 			return err
 		}
@@ -171,7 +185,7 @@ func buildRelease(root string, r releaseBuild) error {
 	if err := writeJSON(filepath.Join(project, "mygo.json"), config, "  "); err != nil {
 		return err
 	}
-	args := []string{"tool", "mygo", "build"}
+	args := []string{"tool", "mygo", "build", "-platform", runtime.GOOS + "/" + r.arch}
 	if r.localFeed != "" {
 		args = append(args, "-skip-dmg")
 	}
@@ -190,7 +204,7 @@ func buildRelease(root string, r releaseBuild) error {
 		return fmt.Errorf("MyGo release: %w", err)
 	}
 	if runtime.GOOS == "darwin" {
-		if err := verifyCgoDesktop(filepath.Join(r.out, "darwin-"+runtime.GOARCH, "Hearth.app", "Contents", "MacOS", "Hearth")); err != nil {
+		if err := verifyCgoDesktop(filepath.Join(r.out, "darwin-"+r.arch, "Hearth.app", "Contents", "MacOS", "Hearth")); err != nil {
 			return err
 		}
 	}

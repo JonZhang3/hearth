@@ -152,7 +152,7 @@ func replaceRunningExecutable(source, destination string, rename func(string, st
 // stageDevelopmentCEF reports whether the existing bundle was verified whole.
 func stageDevelopmentCEF(root, bundle, identity, identifier, statePath string, bundleChanged bool) (bool, error) {
 	contents := filepath.Join(bundle, "Contents")
-	build, err := buildCEF(root)
+	build, err := buildCEF(root, runtime.GOARCH)
 	if err != nil {
 		return false, err
 	}

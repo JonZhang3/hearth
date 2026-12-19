@@ -9,7 +9,9 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
+	"time"
 )
 
 // runPublish builds the pushed commit on this Mac and uploads it as a draft
@@ -36,33 +38,48 @@ func runPublish(root string, args []string) error {
 	if err := loadSigningEnvironment(root); err != nil {
 		return err
 	}
-	if err := runRelease(root, nil); err != nil {
+	out := filepath.Join(root, ".build", "release")
+	var files, sums []string
+	for _, arch := range macReleaseArchitectures {
+		if err := runRelease(root, []string{arch}); err != nil {
+			return err
+		}
+		target := "darwin-" + arch
+		app := filepath.Join(out, target, "Hearth.app")
+		for _, check := range [][]string{
+			{"codesign", "--verify", "--deep", "--strict", app},
+			{"spctl", "--assess", "--type", "execute", app},
+			{"xcrun", "stapler", "validate", app},
+		} {
+			if err := command(root, check[0], check[1:]...).Run(); err != nil {
+				return fmt.Errorf("verify %s: %w", check[0], err)
+			}
+		}
+		// The next build replaces SHA256SUMS.
+		named, lines, err := releaseFiles(out, target)
+		if err != nil {
+			return err
+		}
+		files, sums = append(files, named...), append(sums, lines...)
+	}
+	files, err = mergeReleaseFiles(out, files, sums)
+	if err != nil {
 		return err
 	}
 	// A release must match the commit it names, even after a long build.
 	if err := requireUnchanged(root, commit); err != nil {
 		return err
 	}
-	out := filepath.Join(root, ".build", "release")
-	target := "darwin-" + runtime.GOARCH
-	app := filepath.Join(out, target, "Hearth.app")
-	for _, check := range [][]string{
-		{"codesign", "--verify", "--deep", "--strict", app},
-		{"spctl", "--assess", "--type", "execute", app},
-		{"xcrun", "stapler", "validate", app},
-	} {
-		if err := command(root, check[0], check[1:]...).Run(); err != nil {
-			return fmt.Errorf("verify %s: %w", check[0], err)
-		}
-	}
-	files, err := releaseFiles(out, target)
-	if err != nil {
-		return err
-	}
 	create := []string{"release", "create", "v" + version, "--repo", repository, "--draft", "--target", commit,
 		"--title", "Hearth " + version, "--notes", "Source commit: " + commit}
-	if err := command(root, "gh", append(create, files...)...).Run(); err != nil {
+	if err := command(root, "gh", create...).Run(); err != nil {
 		return fmt.Errorf("create draft release: %w", err)
+	}
+	// Large parallel uploads time out, so send one file at a time.
+	for _, file := range files {
+		if err := uploadReleaseFile(root, repository, "v"+version, file); err != nil {
+			return err
+		}
 	}
 	fmt.Printf("Draft ready. Add the release notes, then run:\n  gh release edit v%s --repo %s --draft=false --latest\n", version, repository)
 	return nil
@@ -168,25 +185,63 @@ func loadSigningEnvironment(root string) error {
 	return nil
 }
 
-// releaseFiles lists the files named by MyGo after checking their digests.
-func releaseFiles(out, target string) ([]string, error) {
-	sums := filepath.Join(out, "SHA256SUMS")
-	file, err := os.Open(sums)
-	if err != nil {
+func uploadReleaseFile(root, repository, tag, file string) error {
+	var err error
+	for attempt := range 5 {
+		if attempt > 0 {
+			time.Sleep(10 * time.Second)
+		}
+		if err = command(root, "gh", "release", "upload", tag, file, "--repo", repository, "--clobber").Run(); err == nil {
+			return nil
+		}
+	}
+	return fmt.Errorf("upload %s to the draft: %w", filepath.Base(file), err)
+}
+
+// mergeReleaseFiles writes one SHA256SUMS for every architecture and lists
+// each file once. Architectures may share a file only when its bytes match.
+func mergeReleaseFiles(out string, files, sums []string) ([]string, error) {
+	digests := map[string]string{}
+	for _, line := range sums {
+		digest, name, _ := strings.Cut(line, "  ")
+		if previous, ok := digests[name]; ok && previous != digest {
+			return nil, fmt.Errorf("architectures built different contents for %q", name)
+		}
+		digests[name] = digest
+	}
+	slices.Sort(sums)
+	path := filepath.Join(out, "SHA256SUMS")
+	if err := os.WriteFile(path, []byte(strings.Join(slices.Compact(sums), "\n")+"\n"), 0644); err != nil {
 		return nil, err
 	}
+	merged, seen := []string{path}, map[string]bool{}
+	for _, file := range files {
+		if name := filepath.Base(file); !seen[name] {
+			seen[name], merged = true, append(merged, file)
+		}
+	}
+	return merged, nil
+}
+
+// releaseFiles lists the files named by MyGo for target and their SHA256SUMS
+// lines after checking their digests.
+func releaseFiles(out, target string) (files, sums []string, err error) {
+	file, err := os.Open(filepath.Join(out, "SHA256SUMS"))
+	if err != nil {
+		return nil, nil, err
+	}
 	defer func() { _ = file.Close() }()
-	files := []string{sums, filepath.Join(out, target, "update-"+target+".json")}
+	files = []string{filepath.Join(out, target, "update-"+target+".json")}
 	scanner := bufio.NewScanner(file)
 	for scanner.Scan() {
 		digest, name, ok := strings.Cut(scanner.Text(), "  ")
 		path := filepath.Join(out, target, name)
 		if !ok || name != filepath.Base(name) || !verifiedFile(path, digest) {
-			return nil, fmt.Errorf("checksum mismatch for %q", name)
+			return nil, nil, fmt.Errorf("checksum mismatch for %q", name)
 		}
-		files = append(files, path)
+		files, sums = append(files, path), append(sums, scanner.Text())
 	}
-	return files, scanner.Err()
+	return files, sums, scanner.Err()
 }
 
 func output(dir, name string, args ...string) (string, error) {
