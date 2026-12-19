@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/JonZhang3/hearth/apps/desktop/internal/runtimeclient"
+	"github.com/JonZhang3/hearth/apps/desktop/internal/shortcuts"
 	u "github.com/JonZhang3/hearth/apps/desktop/internal/ui"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/JonZhang3/hearth/internal/core"
@@ -835,6 +836,37 @@ func (d *desktop) main(ctx *n.Context, widths app.ShellWidths) {
 	d.syncExplorerWatch(watch)
 }
 
+// sidebarCreateButton opens something in the right Sidebar of the presented
+// view. It sits beside New chat, quieter than it. blocked says why a disabled
+// button cannot open anything, when that does not pass by itself.
+func (d *desktop) sidebarCreateButton(ctx *n.Context, label, icon string, command shortcuts.CommandID, disabled bool, blocked string) bool {
+	t := d.theme
+	tip := label
+	if blocked != "" {
+		tip += " · " + blocked
+	} else if hint := shortcuts.FormatCommand(command, shortcuts.Current(), d.keymap.overrides); hint != "" {
+		tip += "  " + hint
+	}
+	clicked := false
+	slot := n.Box(ctx.Key(icon)).Size(32, 32).Shrink(0)
+	slot.Children(func() {
+		button := t.Button(ctx, u.ButtonOptions{Label: label, Variant: u.ButtonGhost, Size: "icon", Disabled: disabled, Children: func() {
+			n.Icon(ctx, icons.Get(icon, false)).Size(16, 16)
+		}}).Size(32, 32).Radius(u.RadiusLG).FocusRingOffset(-2)
+		if disabled || !button.Hovered() {
+			button.TextColor(t.Tokens.Color("icon"))
+		}
+		clicked = button.Clicked()
+		// A disabled control never reports hover, so its slot shows the tip.
+		anchor := button
+		if disabled {
+			anchor = slot
+		}
+		t.TooltipWithOptions(ctx, anchor, tip, u.TooltipOptions{Side: n.AnchorBottom, HoverDelay: 300 * time.Millisecond})
+	})
+	return clicked
+}
+
 func (d *desktop) sidebar(ctx *n.Context) {
 	ctx.After(time.Minute - time.Duration(ctx.Now().UnixNano())%time.Minute)
 	t, tr := d.theme, d.tr
@@ -851,13 +883,27 @@ func (d *desktop) sidebar(ctx *n.Context) {
 				d.openQuickOpen()
 			}
 			session := d.presentedChatView()
-			disabled := session == nil || d.sidebarNavigating || d.worktreeBusy(session.WorktreeID) || !d.worktreeAvailable(session.WorktreeID)
-			if t.SidebarMenuButton(ctx, tr.TabsNewChat(), false, disabled, func() {
-				n.Icon(ctx, icons.Get("Chat01Icon", false)).Size(16, 16)
-				n.Text(ctx, tr.TabsNewChat()).Grow(1)
-			}).Clicked() {
-				d.createChat()
-			}
+			busy := session == nil || d.sidebarNavigating || d.worktreeBusy(session.WorktreeID)
+			n.Row(ctx.Key("new-resources")).FillWidth().Gap(2).AlignItems(n.Center).Children(func() {
+				if t.SidebarMenuButton(ctx, tr.TabsNewChat(), false, busy || !d.worktreeAvailable(d.newChatWorktree(session.WorktreeID)), func() {
+					n.Icon(ctx, icons.Get("Chat01Icon", false)).Size(16, 16)
+					n.Text(ctx, tr.TabsNewChat()).Grow(1).MinWidth(0).SingleLine()
+				}).Width(0).Grow(1).MinWidth(0).Clicked() {
+					d.createChat()
+				}
+				blocked := ""
+				if session != nil && d.newTerminalWorktree() == "" {
+					if _, w := d.worktreeByID(session.WorktreeID); w != nil && w.Availability != "available" {
+						blocked = d.worktreeUnavailableReason(*w)
+					}
+				}
+				if d.sidebarCreateButton(ctx, tr.TabsNewTerminal(), "ComputerTerminal01Icon", shortcuts.NewTerminal, busy || !d.canCreateTerminal(), blocked) {
+					d.openExpanded(d.createTerminalAt(c.TerminalCwd{Kind: "worktree"}))
+				}
+				if d.sidebarCreateButton(ctx, tr.TabsNewBrowser(), "Globe02Icon", shortcuts.NewBrowser, busy || !d.browser.available, "") {
+					d.openExpanded(d.createBrowserAt(blankBrowserPage))
+				}
+			})
 		})
 		scroll := n.Scroll(ctx).Grow(1).MinHeight(0).FillWidth().Scrollbars(ctx.Preferences().ScrollbarMode != n.ScrollbarDefault).TrackScroll(&d.sidebarChats.scroll)
 		d.sidebarChats.viewport = scroll.Bounds()
@@ -883,11 +929,11 @@ func (d *desktop) sidebar(ctx *n.Context) {
 	})
 }
 func (d *desktop) chatViewContent(ctx *n.Context) {
-	// Without a Worktree there is no Chat to start yet; the new-chat page
-	// points to a Project until the Composer can choose one itself.
+	// A Chat needs no Project, so this only shows when Runtime could not open
+	// a page for one.
 	if d.data.Application.CurrentView == "standalone-chat" || d.data.Session == nil {
 		hint := d.tr.ChatLandingNoProject()
-		if len(d.data.Projects) > 0 {
+		if len(d.namedProjects()) > 0 {
 			hint = d.tr.ChatLandingChooseProject()
 		}
 		n.Column(ctx).Fill().Children(func() {
@@ -1168,14 +1214,15 @@ func (d *desktop) viewResourceTab(worktree string, tab c.ViewTab) u.MorphingTabs
 			}
 		}
 	}
-	if terminal, ok := tab.(*c.TerminalTab); ok && d.terminalWorktreeAvailable() {
+	if terminal, ok := tab.(*c.TerminalTab); ok && (d.terminalWorktreeAvailable(worktree) || d.terminalWorktreeAvailable(terminal.RunsIn(worktree))) {
 		item.Disabled, item.Unclosable = false, false
 		item.Label = d.terminalDisplayTitle(terminal)
 		// A Terminal that came with the draft from another Worktree keeps
-		// running there.
+		// running there. One from the page of a Chat without a Project started
+		// before the Chat had its folder, which needs no notice.
 		runs := terminal.RunsIn(worktree)
 		item.Content = func(ctx *n.Context) {
-			if runs == worktree {
+			if runs == worktree || runs == c.HomeWorktreeID && d.isStandaloneWorktree(worktree) {
 				d.terminalContent(ctx, runs, terminal)
 				return
 			}

@@ -57,13 +57,13 @@ func (d *desktop) openQuickOpen() {
 	if d.data == nil {
 		return
 	}
-	for _, project := range d.data.Projects {
+	for _, project := range d.namedProjects() {
 		for _, w := range project.Worktrees {
 			owners[w.ID] = project.Project.Name
 		}
 	}
 	s.chats = s.chats[:0]
-	for _, row := range d.sidebarNavigationRows() {
+	for _, row := range d.sidebarNavigationRows(true) {
 		s.chats = append(s.chats, quickOpenChat{row: row, project: owners[row.WorktreeID]})
 	}
 }
@@ -81,7 +81,7 @@ func (d *desktop) quickOpenDialog(ctx *n.Context) {
 	}, func(panel n.Element) {
 		panel.Absolute().LeftPercent(50).TopPercent(20).TranslatePercent(-50, 0).Padding(0).Gap(0).Clip()
 		worktreeID := ""
-		if worktree != nil && worktree.Availability == "available" {
+		if worktree != nil && d.worktreeBrowsable(worktree.ID) {
 			worktreeID = worktree.ID
 		}
 		priorQuery := s.query
@@ -210,7 +210,9 @@ func (d *desktop) quickOpenItems(ctx *n.Context, worktree *c.Worktree, project *
 			}
 			commands = append(commands, item)
 		}
-		commands = append(commands, quickOpenItem{id: "command:files", label: tr.ViewFiles(), icon: "FoldersIcon", keywords: "files explorer sidebar", run: func() { d.quickOpenTool(ctx, "file-explorer") }})
+		if d.worktreeBrowsable(worktree.ID) {
+			commands = append(commands, quickOpenItem{id: "command:files", label: tr.ViewFiles(), icon: "FoldersIcon", keywords: "files explorer sidebar", run: func() { d.quickOpenTool(ctx, "file-explorer") }})
+		}
 		if project.Project.VCS == "git" {
 			commands = append(commands, quickOpenItem{id: "command:git", label: tr.ViewSourceControl(), icon: "GitMergeIcon", keywords: "git source control sidebar", run: func() { d.quickOpenTool(ctx, "source-control") }})
 		}
@@ -238,7 +240,7 @@ func (d *desktop) quickOpenItems(ctx *n.Context, worktree *c.Worktree, project *
 			run: func() { d.closeQuickOpenSettings(ctx); d.openSidebarChat(row) }}
 		chats = append(chats, item)
 	}
-	for _, entry := range d.data.Projects {
+	for _, entry := range d.namedProjects() {
 		item := quickOpenItem{id: "project:" + entry.Project.ID, label: entry.Project.Name, detail: tr.QuickSearchNoMainWorktree(), trailingDetail: 70, keywords: entry.Project.RootPath,
 			drawIcon: func() {
 				n.Box(ctx).Size(16, 16).Shrink(0).Center().TextColor(t.Tokens.Color("icon")).Children(func() {

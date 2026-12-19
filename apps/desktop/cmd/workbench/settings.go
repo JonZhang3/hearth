@@ -303,7 +303,7 @@ func (d *desktop) settingsPage(ctx *n.Context) {
 							d.projectSettingsNavigation(ctx)
 						}
 						n.Column(ctx.Key(group.destinations[0].id)).FillWidth().Padding(6, 8).Children(func() {
-							t.SidebarGroupLabel(ctx, group.label(tr)).Height(24).FontSize(t.UIFontSize).FontWeight(400)
+							t.SidebarGroupLabel(ctx, group.label(tr)).Height(24).FontWeight(400)
 							n.Column(ctx).FillWidth().Gap(4).Children(func() {
 								for _, destination := range group.destinations {
 									label := destination.label(tr)

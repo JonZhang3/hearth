@@ -34,7 +34,7 @@ func (d *desktop) chatToolbar(ctx *n.Context, budget float32, session *c.ChatVie
 	if running := d.runningCommands(session.WorktreeID); running > 0 {
 		commandsLabel += " · " + tr.ScriptsRunningCount(running)
 	}
-	if project != nil {
+	if project != nil && !project.Standalone() {
 		// In the overflow menu, the commands open where they are managed.
 		actions = append([]toolbarAction{{
 			ContextMenuAction: u.ContextMenuAction{ID: "project-commands", Label: commandsLabel, Icon: "PlayIcon", Disabled: missing},

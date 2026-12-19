@@ -549,7 +549,12 @@ func (d *desktop) projectChatRows(ctx *n.Context, project c.ProjectWithWorktrees
 			empty = fx.success
 		}
 	}
-	list := n.Column(ctx).FillWidth().Padding(2, 0, 6, 16).Gap(2)
+	// A Project's Chats sit under its name; those without one start at the edge.
+	indent := float32(16)
+	if project.Standalone() {
+		indent = 0
+	}
+	list := n.Column(ctx).FillWidth().Padding(2, 0, 6, indent).Gap(2)
 	if empty {
 		list.Padding(2, 0, 6, 0)
 	}
@@ -603,19 +608,27 @@ func (d *desktop) projectChatRows(ctx *n.Context, project c.ProjectWithWorktrees
 }
 
 // sidebarNavigationRows lists every Sidebar row in its displayed order:
-// pinned Projects first, then the Project list, each newest first.
-func (d *desktop) sidebarNavigationRows() []c.ChatSummary {
+// pinned Projects first, then the Project list, then the Chats without a
+// Project, each newest first. Rows of a collapsed group are included only
+// when hidden is set.
+func (d *desktop) sidebarNavigationRows(hidden bool) []c.ChatSummary {
 	if d.data == nil || d.sidebarState == nil {
 		return nil
 	}
 	var rows []c.ChatSummary
 	for _, region := range []string{"pins", "tree"} {
+		if region == "tree" && !hidden && d.collapsed[sidebarProjectsGroup] {
+			continue
+		}
 		for _, target := range app.SidebarSiblings(d.data.Projects, *d.sidebarState, region) {
 			i := slices.IndexFunc(d.data.Projects, func(p c.ProjectWithWorktrees) bool { return p.Project.ID == target.ID })
 			if i >= 0 {
 				rows = append(rows, d.sidebarProjectRows(d.data.Projects[i], d.sidebarChats.projects[target.ID], !d.collapsed[target.ID])...)
 			}
 		}
+	}
+	if chats := d.standaloneProject(); chats != nil && (hidden || !d.collapsed[chats.Project.ID]) {
+		rows = append(rows, d.sidebarProjectRows(*chats, d.sidebarChats.projects[chats.Project.ID], true)...)
 	}
 	return rows
 }
@@ -812,7 +825,7 @@ func (d *desktop) sidebarChatRow(ctx *n.Context, item c.ChatSummary, compact, ke
 // main Worktree on this computer: a linked Worktree's branch and an SSH host.
 func (d *desktop) sidebarChatOrigin(worktree string) string {
 	project := d.projectForWorktree(worktree)
-	if project == nil {
+	if project == nil || project.Standalone() {
 		return ""
 	}
 	for _, w := range project.Worktrees {

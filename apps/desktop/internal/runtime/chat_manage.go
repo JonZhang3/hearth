@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log"
 	"os"
 	"path/filepath"
 	"slices"
@@ -324,6 +325,9 @@ func (s *ChatService) manage(ctx context.Context, input c.ChatManageInput, archi
 		}
 		if len(discardedSides) > 0 {
 			go s.discardSideChatSessions(discardedSides)
+		}
+		if err := s.releaseChatFolder(result.Thread.WorktreeID); err != nil {
+			log.Printf("Retire Chat folder: %v", err)
 		}
 		if parent := result.Thread.ParentThreadID; result.Thread.IsSideChat() {
 			// The parent lists its side chats; one of them is gone.

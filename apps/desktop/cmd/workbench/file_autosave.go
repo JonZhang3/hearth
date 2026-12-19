@@ -416,6 +416,7 @@ func (d *desktop) openSidebarChat(item c.ChatSummary) {
 	if session := d.presentedChatView(); item.TabID != nil && session != nil && session.WorktreeID == item.WorktreeID &&
 		sidebarChatIsPinned(session, item) && !d.sidebarChatActions.changing[item.Key()] &&
 		d.chatViewNavigations[item.WorktreeID] == 0 {
+		d.revealChat(session)
 		d.keepCurrentSidebarWorktree(item.WorktreeID)
 		d.activateChatTab(*item.TabID)
 		return

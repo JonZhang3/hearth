@@ -782,6 +782,9 @@ func (d *desktop) notificationContextName(worktreeID string) string {
 	for _, project := range d.data.Projects {
 		for _, worktree := range project.Worktrees {
 			if worktree.ID == worktreeID {
+				if project.Standalone() {
+					return d.projectName(project)
+				}
 				name := filepath.Base(worktree.Path)
 				if worktree.Branch != nil && strings.TrimSpace(*worktree.Branch) != "" {
 					name = *worktree.Branch

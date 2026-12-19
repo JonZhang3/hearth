@@ -112,6 +112,9 @@ func (s *ProjectRemoval) Handle(ctx context.Context, request c.Request) (any, er
 	if input.ProjectID == "" {
 		return nil, errors.New("projectId is required")
 	}
+	if input.ProjectID == c.StandaloneProjectID {
+		return nil, &c.RuntimeError{Code: "PROJECT_NOT_FOUND", Message: "The logical Project does not exist."}
+	}
 	local, err := s.storage.GetLocalProjectBinding(input.ProjectID)
 	if err != nil {
 		return nil, err

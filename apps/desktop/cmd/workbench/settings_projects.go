@@ -67,13 +67,13 @@ func (d *desktop) enterProjectSettings(id string) {
 }
 
 func (d *desktop) projectSettingsNavigation(ctx *n.Context) {
-	if d.data == nil || len(d.data.Projects) == 0 {
+	if len(d.namedProjects()) == 0 {
 		return
 	}
 	state, t, tr := &d.settings, d.theme, d.tr
-	projects := app.OrderByIDs(d.data.Projects, d.sidebarState.ProjectOrder, func(p c.ProjectWithWorktrees) string { return p.Project.ID })
+	projects := app.OrderByIDs(d.namedProjects(), d.sidebarState.ProjectOrder, func(p c.ProjectWithWorktrees) string { return p.Project.ID })
 	n.Column(ctx.Key("settings-projects")).FillWidth().Padding(6, 8).Children(func() {
-		t.SidebarGroupLabel(ctx, tr.NavigationProjects()).Height(24).FontSize(t.UIFontSize).FontWeight(400)
+		t.SidebarGroupLabel(ctx, tr.NavigationProjects()).Height(24).FontWeight(400)
 		n.Column(ctx).FillWidth().Gap(4).Children(func() {
 			for _, p := range projects {
 				section := projectSettingsSectionPrefix + p.Project.ID

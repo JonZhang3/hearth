@@ -190,6 +190,9 @@ func (p *ProjectAdder) RefreshLocal(ctx context.Context, id string) (*c.ProjectW
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	if id == c.StandaloneProjectID {
+		return p.refreshStandalone()
+	}
 	binding, err := p.storage.GetLocalProjectBinding(id)
 	if err != nil {
 		return nil, err

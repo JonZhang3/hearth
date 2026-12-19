@@ -235,12 +235,27 @@ func (s *ChatViewStore) moveDraftPageLocked(source, target string) (left, page *
 	if left == nil {
 		return nil, page, nil
 	}
+	if page, err = s.carryViewLocked(left, page, false); err != nil {
+		return nil, nil, err
+	}
+	return left, page, nil
+}
+
+// carryViewLocked adds to page what left takes along when it moves to page's
+// Worktree: its Terminals, browsers, simulators and Chat, and its right Sidebar.
+// With files it also takes the read-only files from outside any Worktree.
+func (s *ChatViewStore) carryViewLocked(left, page *c.ChatView, files bool) (_ *c.ChatView, err error) {
+	source, target := left.WorktreeID, page.WorktreeID
 	for _, item := range left.Tabs {
 		var carried c.ViewTab
 		switch tab := item.(type) {
 		case *c.FileTab:
-			if s.dirtyUnsharedFileLocked(left, tab.ID) {
-				return nil, nil, &c.RuntimeError{Code: "CHAT_DRAFT_FILES_DIRTY", Message: "Save or discard the changed files before choosing another Worktree."}
+			if files && tab.ExternalPath != nil {
+				copy := *tab
+				copy.WorktreeID = target
+				carried = &copy
+			} else if s.dirtyUnsharedFileLocked(left, tab.ID) {
+				return nil, &c.RuntimeError{Code: "CHAT_DRAFT_FILES_DIRTY", Message: "Save or discard the changed files before choosing another Worktree."}
 			}
 		case *c.TerminalTab:
 			if c.IsScriptRunTab(tab.ID) {
@@ -251,6 +266,10 @@ func (s *ChatViewStore) moveDraftPageLocked(source, target string) (left, page *
 			if runs := tab.RunsIn(source); runs != target {
 				copy.WorktreeID = &runs
 			}
+			carried = &copy
+		case *c.ChatTab:
+			copy := *tab
+			copy.WorktreeID = target
 			carried = &copy
 		case *c.BrowserTab:
 			copy := *tab
@@ -270,7 +289,7 @@ func (s *ChatViewStore) moveDraftPageLocked(source, target string) (left, page *
 			page, err = core.InsertViewTab(page, carried, "")
 		}
 		if err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 	}
 	// The page keeps its right Sidebar as the user arranged it: open, as
@@ -283,14 +302,22 @@ func (s *ChatViewStore) moveDraftPageLocked(source, target string) (left, page *
 	}
 	sidebar.SourceControl, sidebar.ExplorerExpanded = page.Sidebar.SourceControl, page.Sidebar.ExplorerExpanded
 	page.Sidebar = sidebar
+	if target == c.HomeWorktreeID {
+		// The home directory is not for browsing, so the file tools close.
+		for _, tool := range []string{"file-explorer", "source-control"} {
+			if page, err = core.CloseViewSidebarTool(page, tool); err != nil {
+				return nil, err
+			}
+		}
+	}
 	// The browsers keep their sign-ins.
 	if page.Browser.ProfileScopeID == "" {
 		page.Browser.ProfileScopeID = left.Browser.ProfileScopeID
 	}
 	if page, err = normalizeSession(page); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	return left, page, nil
+	return page, nil
 }
 
 // rehomeDraft moves the draft alone to fresh's Worktree, where its page cannot

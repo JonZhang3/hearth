@@ -266,16 +266,30 @@ func (s *terminalStream) Close() error {
 }
 
 func (d *desktop) canCreateTerminal() bool {
-	return !d.resourceUsage.action.busy && !d.terminalShutdownStarted && !d.terminalShutdownDone && d.terminalWorktreeAvailable()
+	return !d.resourceUsage.action.busy && !d.terminalShutdownStarted && !d.terminalShutdownDone && d.newTerminalWorktree() != ""
 }
 
-func (d *desktop) terminalWorktreeAvailable() bool {
+// newTerminalWorktree is where a Terminal opened in the presented view runs,
+// or nothing when it has no directory to start in. A Chat without a Project
+// whose folder is gone falls back to the home directory.
+func (d *desktop) newTerminalWorktree() string {
 	if d.data == nil || d.data.Session == nil {
-		return false
+		return ""
 	}
+	worktree := d.data.Session.WorktreeID
+	if d.terminalWorktreeAvailable(worktree) {
+		return worktree
+	}
+	if d.isStandaloneWorktree(worktree) && d.terminalWorktreeAvailable(c.HomeWorktreeID) {
+		return c.HomeWorktreeID
+	}
+	return ""
+}
+
+func (d *desktop) terminalWorktreeAvailable(id string) bool {
 	for _, project := range d.data.Projects {
 		for _, worktree := range project.Worktrees {
-			if worktree.ID != d.data.Session.WorktreeID {
+			if worktree.ID != id {
 				continue
 			}
 			// A removed or missing checkout has no directory to start a shell in.
@@ -301,19 +315,20 @@ func (d *desktop) createTerminal() {
 	d.createTerminalAt(c.TerminalCwd{Kind: "worktree"})
 }
 
-func (d *desktop) createTerminalAt(cwd c.TerminalCwd) {
-	d.createTerminalInGroup(nil, defaultTerminalTitle, cwd, "")
+// createTerminalAt returns the ID of the Tab it opens, or nothing.
+func (d *desktop) createTerminalAt(cwd c.TerminalCwd) string {
+	return d.createTerminalInGroup(nil, defaultTerminalTitle, cwd, "")
 }
 
-func (d *desktop) createTerminalInGroup(instance *string, title string, cwd c.TerminalCwd, group string) {
+func (d *desktop) createTerminalInGroup(instance *string, title string, cwd c.TerminalCwd, group string) string {
 	if !d.canCreateTerminal() || d.worktreeBusy(d.data.Session.WorktreeID) {
-		return
+		return ""
 	}
 	session := d.data.Session
 	target := c.TerminalExecutionTarget{Kind: "local"}
 	if host, ok := d.chatWorktreeHost(session.WorktreeID); ok && host.Kind == "ssh" {
 		if host.ConnectionProfileID == nil || instance != nil || cwd.Kind != "worktree" {
-			return
+			return ""
 		}
 		target = c.TerminalExecutionTarget{Kind: "ssh", ConnectionProfileID: *host.ConnectionProfileID}
 	}
@@ -325,6 +340,9 @@ func (d *desktop) createTerminalInGroup(instance *string, title string, cwd c.Te
 		Layout:       c.TerminalLayoutNode{Kind: "leaf", PaneID: paneID},
 		Panes:        []c.TerminalPaneConfig{{ID: paneID, ProviderInstanceID: instance, Target: target, Cwd: cwd, CreatedAt: now}},
 	}
+	if runs := d.newTerminalWorktree(); runs != session.WorktreeID {
+		tab.WorktreeID = &runs
+	}
 	d.changeChatView(session.WorktreeID, func(current *c.ChatView) (*c.ChatView, error) {
 		if instance == nil {
 			return core.InsertViewSidebarTab(current, tab)
@@ -335,6 +353,7 @@ func (d *desktop) createTerminalInGroup(instance *string, title string, cwd c.Te
 		}
 		return core.InsertViewTab(current, tab, target)
 	})
+	return tab.ID
 }
 
 func (d *desktop) terminalContent(ctx *n.Context, worktree string, tab *c.TerminalTab) {

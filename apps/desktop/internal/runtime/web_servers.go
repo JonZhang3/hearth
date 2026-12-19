@@ -87,6 +87,8 @@ type webScan struct {
 type WebServerMonitor struct {
 	projects func() ([]c.ProjectWithWorktrees, error)
 	roots    func() map[int]*worktreeProcess
+	// terminalView names the Worktree whose view holds a Terminal Tab.
+	terminalView func(tab string) (string, error)
 	// runtimePID launches every Terminal, command, and Agent; desktopPID
 	// also owns Hearth's browser helpers, which never serve project pages.
 	runtimePID, desktopPID int
@@ -108,6 +110,22 @@ func NewWebServerMonitor(desktopPID int, storage *SQLiteStorage, resources *Work
 	}
 }
 
+// AttachViews lets a server started in a Terminal show beside that Terminal,
+// also when its view moved to another Worktree than the shell runs in.
+func (m *WebServerMonitor) AttachViews(views *ChatViewStore) { m.terminalView = views.TerminalTabView }
+
+// presentedIn names the Worktree that offers a listener's page.
+func (m *WebServerMonitor) presentedIn(listener webOwnedListener) (string, error) {
+	if listener.origin.tab == "" || m.terminalView == nil {
+		return listener.worktree, nil
+	}
+	view, err := m.terminalView(listener.origin.tab)
+	if err != nil || view != "" {
+		return view, err
+	}
+	return listener.worktree, nil
+}
+
 // Servers lists the Worktree's web pages, ordered by port.
 func (m *WebServerMonitor) Servers(ctx context.Context, input c.WorktreeWebServersRequest) (c.WorktreeWebServers, error) {
 	result := c.WorktreeWebServers{Servers: []c.WorktreeWebServer{}}
@@ -120,7 +138,11 @@ func (m *WebServerMonitor) Servers(ctx context.Context, input c.WorktreeWebServe
 	}
 	var owned []webOwnedListener
 	for _, listener := range scan.listeners {
-		if listener.worktree == input.WorktreeID {
+		worktree, err := m.presentedIn(listener)
+		if err != nil {
+			return result, err
+		}
+		if worktree == input.WorktreeID {
 			owned = append(owned, listener)
 		}
 	}
@@ -279,13 +301,14 @@ func (m *WebServerMonitor) collect(ctx context.Context) ([]webOwnedListener, err
 	return owned, nil
 }
 
-// localWorktreePaths maps each Worktree on this host to its resolved path.
+// localWorktreePaths maps each Worktree on this host to its resolved path. A
+// Chat's folder that was also added as a Project counts as the Project's.
 func (m *WebServerMonitor) localWorktreePaths() (map[string]string, error) {
 	projects, err := m.projects()
 	if err != nil {
 		return nil, err
 	}
-	paths := map[string]string{}
+	paths, named := map[string]string{}, map[string]bool{}
 	for _, project := range projects {
 		local := map[string]bool{}
 		if project.HostBindings != nil {
@@ -294,10 +317,23 @@ func (m *WebServerMonitor) localWorktreePaths() (map[string]string, error) {
 			}
 		}
 		for _, worktree := range project.Worktrees {
-			if worktree.BindingID != nil && !local[*worktree.BindingID] {
+			// Nearly everything a person runs works under their home directory,
+			// so being there says nothing about who started it.
+			if worktree.ID == c.HomeWorktreeID || worktree.BindingID != nil && !local[*worktree.BindingID] {
 				continue
 			}
-			paths[worktree.ID] = resolvedPath(worktree.Path)
+			path := resolvedPath(worktree.Path)
+			paths[worktree.ID] = path
+			named[path] = named[path] || !project.Standalone()
+		}
+	}
+	for _, project := range projects {
+		if project.Standalone() {
+			for _, worktree := range project.Worktrees {
+				if named[paths[worktree.ID]] {
+					delete(paths, worktree.ID)
+				}
+			}
 		}
 	}
 	return paths, nil

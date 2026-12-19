@@ -49,17 +49,21 @@ type ChatService struct {
 	resources             *WorktreeResources
 	skills                *SkillCatalog
 	pathSearch            *FileHostRouter
-	accounts              *ProviderAccountExecutions
-	usage                 *ProviderUsage
-	mcp                   *McpSettings
-	browserHost           c.BrowserAgentHost
-	remoteBrowserTools    bool
-	queuedBrowserRoutes   map[string]c.BrowserAgentHost
-	providerProcesses     providerProcessPool
-	lineProcesses         sync.Map                 // The running *lineProcess of every Chat.
-	piStepLimit           time.Duration            // Zero means the default.
-	versionOperations     map[string]chan struct{} // Protected by mu, keyed by version family.
-	uploads               remoteAttachmentUploads
+	chatFolders           string // Holds the folders of Chats without a Project.
+	// moveFileAccess lets the files outside a Worktree that a moved view shows
+	// still be read from its new Worktree.
+	moveFileAccess      func(from string, view *c.ChatView)
+	accounts            *ProviderAccountExecutions
+	usage               *ProviderUsage
+	mcp                 *McpSettings
+	browserHost         c.BrowserAgentHost
+	remoteBrowserTools  bool
+	queuedBrowserRoutes map[string]c.BrowserAgentHost
+	providerProcesses   providerProcessPool
+	lineProcesses       sync.Map                 // The running *lineProcess of every Chat.
+	piStepLimit         time.Duration            // Zero means the default.
+	versionOperations   map[string]chan struct{} // Protected by mu, keyed by version family.
+	uploads             remoteAttachmentUploads
 	// sideSummaries holds the last side chat summary each parent presented,
 	// keyed by side chat Thread ID, so streaming does not republish parents.
 	sideSummaries sync.Map

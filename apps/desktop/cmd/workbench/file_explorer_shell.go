@@ -99,7 +99,7 @@ func (d *desktop) syncExplorerWatch(watch *explorerView) {
 	if watch == nil {
 		return
 	}
-	if !d.worktreeAvailable(watch.worktree) {
+	if !d.worktreeBrowsable(watch.worktree) {
 		if watch.watchStarted {
 			d.stopExplorerView(watch)
 		}

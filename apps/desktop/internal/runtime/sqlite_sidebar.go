@@ -20,7 +20,7 @@ func (s *SQLiteStorage) ReadSidebar() (*c.SidebarState, error) {
 }
 func (s *SQLiteStorage) readSidebarLocked() (*c.SidebarState, error) {
 	state := &c.SidebarState{ProjectOrder: []string{}, Pins: []c.SidebarPin{}}
-	rows, err := s.conn.QueryContext(context.Background(), `SELECT p.id FROM projects p LEFT JOIN sidebar_project_order s ON s.id = p.id WHERE p.removed_at IS NULL ORDER BY s.position IS NULL, s.position, p.created_at, p.rowid`)
+	rows, err := s.conn.QueryContext(context.Background(), `SELECT p.id FROM projects p LEFT JOIN sidebar_project_order s ON s.id = p.id WHERE p.removed_at IS NULL AND p.id != ? ORDER BY s.position IS NULL, s.position, p.created_at, p.rowid`, c.StandaloneProjectID)
 	if err != nil {
 		return nil, err
 	}
@@ -63,7 +63,7 @@ func (s *SQLiteStorage) readSidebarLocked() (*c.SidebarState, error) {
 }
 func (s *SQLiteStorage) validateSidebarTarget(target c.SidebarTarget) error {
 	var exists int
-	err := s.conn.QueryRowContext(context.Background(), "SELECT 1 FROM projects WHERE id = ? AND removed_at IS NULL", target.ID).Scan(&exists)
+	err := s.conn.QueryRowContext(context.Background(), "SELECT 1 FROM projects WHERE id = ? AND id != ? AND removed_at IS NULL", target.ID, c.StandaloneProjectID).Scan(&exists)
 	if errors.Is(err, sql.ErrNoRows) {
 		return fmt.Errorf("Project no longer exists.")
 	}

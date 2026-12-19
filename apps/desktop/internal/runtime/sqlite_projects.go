@@ -10,10 +10,11 @@ import (
 
 // ListProjects preserves original creation/rowid order and includes every local
 // and SSH binding. Main-worktree identity comes from storage, never branch name.
+// The hidden Project of Chats without one comes last.
 func (s *SQLiteStorage) ListProjects() ([]c.ProjectWithWorktrees, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	rows, err := s.conn.QueryContext(context.Background(), `SELECT id,name,root_path,vcs,icon_preference_json,automatic_icon_json,created_at,updated_at FROM projects WHERE removed_at IS NULL ORDER BY created_at ASC,rowid ASC`)
+	rows, err := s.conn.QueryContext(context.Background(), `SELECT id,name,root_path,vcs,icon_preference_json,automatic_icon_json,created_at,updated_at FROM projects WHERE removed_at IS NULL ORDER BY id=? ASC,created_at ASC,rowid ASC`, c.StandaloneProjectID)
 	if err != nil {
 		return nil, err
 	}

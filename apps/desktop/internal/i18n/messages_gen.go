@@ -793,6 +793,9 @@ func (t Translator) ChatBranchingVersions() string {
 func (t Translator) ChatBuildMode() string {
 	return catalog.Format(t.Locale, "chat.buildMode", map[string]any{})
 }
+func (t Translator) ChatChangeProject() string {
+	return catalog.Format(t.Locale, "chat.changeProject", map[string]any{})
+}
 func (t Translator) ChatChooseProject() string {
 	return catalog.Format(t.Locale, "chat.chooseProject", map[string]any{})
 }
@@ -886,6 +889,9 @@ func (t Translator) ChatFailureUnsentMark() string {
 func (t Translator) ChatFailureUsageLimit() string {
 	return catalog.Format(t.Locale, "chat.failure.usageLimit", map[string]any{})
 }
+func (t Translator) ChatFolderMissingTitle() string {
+	return catalog.Format(t.Locale, "chat.folderMissingTitle", map[string]any{})
+}
 func (t Translator) ChatFullAccess() string {
 	return catalog.Format(t.Locale, "chat.fullAccess", map[string]any{})
 }
@@ -937,6 +943,9 @@ func (t Translator) ChatModelChanged(previous string, current string) string {
 }
 func (t Translator) ChatMoreControls() string {
 	return catalog.Format(t.Locale, "chat.moreControls", map[string]any{})
+}
+func (t Translator) ChatNoProject() string {
+	return catalog.Format(t.Locale, "chat.noProject", map[string]any{})
 }
 func (t Translator) ChatNoWorktrees() string {
 	return catalog.Format(t.Locale, "chat.noWorktrees", map[string]any{})
@@ -1066,6 +1075,9 @@ func (t Translator) ChatSearchProjects() string {
 }
 func (t Translator) ChatSearchWorktrees() string {
 	return catalog.Format(t.Locale, "chat.searchWorktrees", map[string]any{})
+}
+func (t Translator) ChatSelectProject() string {
+	return catalog.Format(t.Locale, "chat.selectProject", map[string]any{})
 }
 func (t Translator) ChatSend() string { return catalog.Format(t.Locale, "chat.send", map[string]any{}) }
 func (t Translator) ChatSendPending() string {
@@ -7801,6 +7813,9 @@ func (t Translator) UserErrorsCancelled() string {
 }
 func (t Translator) UserErrorsChat() string {
 	return catalog.Format(t.Locale, "userErrors.chat", map[string]any{})
+}
+func (t Translator) UserErrorsChatFolder() string {
+	return catalog.Format(t.Locale, "userErrors.chatFolder", map[string]any{})
 }
 func (t Translator) UserErrorsChatMcp() string {
 	return catalog.Format(t.Locale, "userErrors.chatMcp", map[string]any{})

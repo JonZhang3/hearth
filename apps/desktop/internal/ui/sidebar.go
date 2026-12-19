@@ -31,6 +31,6 @@ func (t *Theme) SidebarMenuButton(c *native.Context, label string, selected, dis
 
 func (t *Theme) SidebarGroupLabel(c *native.Context, label string) native.Element {
 	return native.Row(c).FillWidth().Height(32).PaddingX(8).AlignItems(native.Center).
-		FontSize(t.CaptionFontSize()).FontWeight(500).TextColor(t.Tokens.Color("faint-foreground")).
+		FontSize(t.UIFontSize).FontWeight(500).TextColor(t.Tokens.Color("faint-foreground")).
 		Children(func() { native.Text(c, label) })
 }

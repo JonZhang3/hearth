@@ -53,7 +53,7 @@ func (d *desktop) refreshProjects() {
 					return
 				}
 				if err != nil {
-					d.toasts.Show(u.ToastError, before.Project.Name, u.ToastOptions{Description: d.tr.UserError(err, "userErrors.project")})
+					d.toasts.Show(u.ToastError, d.projectName(before), u.ToastOptions{Description: d.tr.UserError(err, "userErrors.project")})
 					return
 				}
 				if after != nil {

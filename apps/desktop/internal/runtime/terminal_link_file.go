@@ -47,6 +47,20 @@ func (s *TerminalService) grantTerminalLinkFile(worktree, tab, path string) erro
 	return nil
 }
 
+// moveLinkFiles hands the access a view's File Tabs had in from over to the
+// Worktree the view moved to.
+func (s *TerminalService) moveLinkFiles(from string, view *c.ChatView) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, item := range view.Tabs {
+		key := terminalFileKey{from, item.TabIdentity().ID}
+		if file, ok := s.linkFiles[key]; ok {
+			delete(s.linkFiles, key)
+			s.linkFiles[terminalFileKey{view.WorktreeID, key.tab}] = file
+		}
+	}
+}
+
 func (s *TerminalService) handleTerminalLinkFile(method string, in c.TerminalRequest) (any, error) {
 	key := terminalFileKey{in.WorktreeID, in.FileTabID}
 	s.mu.Lock()

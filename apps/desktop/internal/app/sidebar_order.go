@@ -35,6 +35,9 @@ func SidebarSiblings(projects []c.ProjectWithWorktrees, state c.SidebarState, re
 		return result
 	}
 	for _, entry := range OrderByIDs(projects, state.ProjectOrder, func(p c.ProjectWithWorktrees) string { return p.Project.ID }) {
+		if entry.Standalone() {
+			continue
+		}
 		item := c.SidebarTarget{Kind: "project", ID: entry.Project.ID}
 		if !slices.ContainsFunc(state.Pins, func(pin c.SidebarPin) bool { return pin.Target == item }) {
 			result = append(result, item)

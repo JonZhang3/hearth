@@ -60,7 +60,9 @@ func (d *desktop) chatContextDialog(ctx *n.Context) {
 				}
 			})
 		})
-		if t.Button(ctx, u.ButtonOptions{Label: tr.ChatComposerNewChat(), Disabled: p.busy || p.target != "" || d.worktreeBusy(p.worktree)}).FillWidth().Clicked() {
+		// Another Chat without a Project has a folder of its own, where this
+		// context's files are not.
+		if d.newChatWorktree(p.worktree) == p.worktree && t.Button(ctx, u.ButtonOptions{Label: tr.ChatComposerNewChat(), Disabled: p.busy || p.target != "" || d.worktreeBusy(p.worktree)}).FillWidth().Clicked() {
 			p.busy = true
 			d.createChatInGroupWithResult(session.FocusedGroupID, func(result *c.ChatTabCreateResult, err error) {
 				if err != nil {

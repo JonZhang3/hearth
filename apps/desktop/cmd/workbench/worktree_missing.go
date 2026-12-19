@@ -28,10 +28,11 @@ func (d *desktop) worktreeDirectoryMissing(id string) bool {
 	return !d.worktreeAvailable(id)
 }
 
-// closeMissingWorktreeResources retires every Terminal and closes the
-// checkout tools of each known local Worktree whose directory is gone. The
+// closeMissingWorktreeResources retires every Terminal that runs in, and closes
+// the checkout tools of, each known local Worktree whose directory is gone. The
 // shells' working directory no longer exists, so no confirmation is asked;
-// an Agent session can be resumed later through Provider history.
+// an Agent session can be resumed later through Provider history. A Terminal
+// its view holds but which runs in another Worktree keeps running.
 func (d *desktop) closeMissingWorktreeResources() {
 	if d.data == nil {
 		return
@@ -71,7 +72,7 @@ func (d *desktop) closeMissingWorktreeViews(session *c.ChatView) {
 	var targets []c.TerminalTarget
 	for _, item := range session.Tabs {
 		tab, ok := item.(*c.TerminalTab)
-		if !ok || c.IsScriptRunTab(tab.ID) {
+		if !ok || c.IsScriptRunTab(tab.ID) || tab.RunsIn(worktree) != worktree {
 			continue
 		}
 		key := viewTabTarget{worktree, tab.ID}

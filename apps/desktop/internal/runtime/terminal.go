@@ -97,7 +97,9 @@ type TerminalService struct {
 }
 
 // AttachChats shares the Runtime OpenCode service for terminal title reads.
-func (s *TerminalService) AttachChats(chats *ChatService) { s.chats = chats }
+func (s *TerminalService) AttachChats(chats *ChatService) {
+	s.chats, chats.moveFileAccess = chats, s.moveLinkFiles
+}
 
 func NewTerminalService(storage *SQLiteStorage, sessions *ChatViewStore, retired *RetiredTerminalTabs) *TerminalService {
 	s := &TerminalService{storage: storage, sessions: sessions, retired: retired, panes: make(map[terminalKey]*terminalPane), commands: make(map[scriptRunKey]*terminalPane)}

@@ -169,10 +169,7 @@ func (d *desktop) sourceChatDetails(ctx *n.Context, worktree string, p chatDetai
 				n.Text(ctx, *selected.Branch).Grow(1).MinWidth(0).SingleLine()
 			})
 		}
-		status := tr.ChatDetailsUnavailable()
-		if selected.Availability == "removed" {
-			status = tr.ChatDetailsRemoved()
-		}
+		status := d.worktreeUnavailableReason(selected)
 		n.Row(ctx).FillWidth().Height(32).PaddingX(14).Gap(6).AlignItems(n.Center).TextColor(muted).Role(n.RoleStatus).Children(func() {
 			n.Icon(ctx, icons.Get("AlertCircleIcon", false)).Size(16, 16).Shrink(0).AccessHidden(true)
 			n.Text(ctx, status).Grow(1).MinWidth(0).SingleLine()
@@ -357,9 +354,9 @@ func (d *desktop) chatDetailsProjectMenu(ctx *n.Context, project c.ProjectWithWo
 	// Keep the separator with the leaf, so truncating the parent reads
 	// "~/.codex/wor…/hearth" rather than "…cod… hearth".
 	split := max(0, strings.LastIndexAny(displayPath, `/\`))
-	trigger := t.Button(ctx, u.ButtonOptions{Label: project.Project.Name + " · " + w.Path, Variant: u.ButtonGhost, Children: func() {
+	trigger := t.Button(ctx, u.ButtonOptions{Label: d.projectName(project) + " · " + w.Path, Variant: u.ButtonGhost, Children: func() {
 		n.Icon(ctx, icons.Get("Folder01Icon", false)).Size(16, 16).Shrink(0)
-		n.Text(ctx, project.Project.Name).MaxWidthPercent(40).Shrink(0).SingleLine()
+		n.Text(ctx, d.projectName(project)).MaxWidthPercent(40).Shrink(0).SingleLine()
 		n.Row(ctx).Grow(1).MinWidth(0).Justify(n.End).AlignItems(n.Center).Children(func() {
 			tone := t.Tokens.Color("faint-foreground")
 			n.Text(ctx, displayPath[:split]).MinWidth(0).SingleLine().TextColor(tone)
@@ -450,4 +447,13 @@ func (d *desktop) chatPressableRow(row n.Element, label string) bool {
 		row.Background(t.Tokens.Color("state-hover"))
 	}
 	return row.Clicked()
+}
+
+// worktreeUnavailableReason says why nothing can run in a Worktree that is not
+// available.
+func (d *desktop) worktreeUnavailableReason(w c.Worktree) string {
+	if w.Availability == "removed" {
+		return d.tr.ChatDetailsRemoved()
+	}
+	return d.tr.ChatDetailsUnavailable()
 }

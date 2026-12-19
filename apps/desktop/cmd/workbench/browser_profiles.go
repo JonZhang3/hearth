@@ -11,6 +11,7 @@ import (
 	"github.com/JonZhang3/hearth/apps/desktop/internal/app"
 	b "github.com/JonZhang3/hearth/apps/desktop/internal/browser"
 	u "github.com/JonZhang3/hearth/apps/desktop/internal/ui"
+	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/egoist/mygo"
 	n "github.com/egoist/mygo/ui"
 	"github.com/google/uuid"
@@ -53,7 +54,13 @@ func (d *desktop) browserProfileBase(key browserKey, page *browserPage) string {
 		if page.profileScopeID == "" {
 			return d.privateTabProfile(key)
 		}
-		chat := chatBrowserProfile(key.worktree, page.profileScopeID)
+		// A Chat without a Project moves into its folder with its first
+		// message, and its sign-ins stay under the page it began on.
+		worktree := key.worktree
+		if d.isStandaloneWorktree(worktree) {
+			worktree = c.HomeWorktreeID
+		}
+		chat := chatBrowserProfile(worktree, page.profileScopeID)
 		if d.browserCookiePolicy() == app.BrowserCookiesUntilExit {
 			return "private-" + chat
 		}

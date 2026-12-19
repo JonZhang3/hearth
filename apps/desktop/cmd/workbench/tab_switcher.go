@@ -121,7 +121,7 @@ func (d *desktop) switcherCandidates() []switcherEntry {
 				continue
 			}
 			for _, tab := range viewSwitchableTabs(session) {
-				out = append(out, switcherEntry{worktree.ID, project.Project.Name, worktreeName(worktree), tab})
+				out = append(out, switcherEntry{worktree.ID, d.projectName(project), worktreeName(worktree), tab})
 			}
 		}
 	}

@@ -109,6 +109,9 @@ func (d *desktop) finishProjectNavigation(current func() bool, data *app.Activat
 		} else if current() {
 			d.data.Projects[i] = *project
 		}
+		if d.collapsed[sidebarProjectsGroup] {
+			d.toggleSidebarDisclosure(sidebarProjectsGroup)
+		}
 	}
 	if current() {
 		d.sidebarNavigating = false

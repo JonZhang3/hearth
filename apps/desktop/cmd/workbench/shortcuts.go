@@ -293,7 +293,9 @@ func (d *desktop) runWindowShortcut(ctx *n.Context, id shortcuts.CommandID, inde
 		if session == nil {
 			break
 		}
-		if project := d.projectForWorktree(session.WorktreeID); project != nil {
+		if d.isStandaloneWorktree(session.WorktreeID) {
+			d.createChat()
+		} else if project := d.projectForWorktree(session.WorktreeID); project != nil {
 			for _, region := range []string{"pins", "tree"} {
 				if menu := d.projectMenu.createMenus[region+":"+project.Project.ID]; menu != nil {
 					menu.OpenFromKeyboard()
@@ -335,6 +337,8 @@ func (d *desktop) runWindowShortcut(ctx *n.Context, id shortcuts.CommandID, inde
 				if !d.explorerGitEnabled(session.WorktreeID) {
 					return
 				}
+			} else if !d.worktreeBrowsable(session.WorktreeID) {
+				return
 			}
 			d.openViewTool(session.WorktreeID, tool)
 			d.setViewSidebarVisibility(session.WorktreeID, true)
@@ -350,7 +354,7 @@ func (d *desktop) runWindowShortcut(ctx *n.Context, id shortcuts.CommandID, inde
 // cycleSidebarChat moves through the Sidebar's rows in their displayed
 // order: pinned Projects first, then the Project list, each newest first.
 func (d *desktop) cycleSidebarChat(id shortcuts.CommandID, index int) {
-	rows := d.sidebarNavigationRows()
+	rows := d.sidebarNavigationRows(false)
 	if len(rows) == 0 {
 		return
 	}

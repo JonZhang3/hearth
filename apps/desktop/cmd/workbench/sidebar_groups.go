@@ -1,0 +1,69 @@
+package main
+
+import (
+	"github.com/JonZhang3/hearth/apps/desktop/internal/icons"
+	n "github.com/egoist/mygo/ui"
+)
+
+// sidebarProjectsGroup names the Project list among the collapsed Sidebar
+// entries. The Chats without a Project use their hidden Project's ID.
+const sidebarProjectsGroup = "projects"
+
+// sidebarGroupHeader shows a group's title, which collapses the group, and
+// the group's own action at the right.
+func (d *desktop) sidebarGroupHeader(ctx *n.Context, id, label string, action func()) {
+	t := d.theme
+	row := n.Row(ctx.Key("group-header:" + id)).FillWidth().AlignItems(n.Center)
+	// The title stays where it is while the rows below it come and go.
+	d.sidebarChats.captureSidebarAnchor("group:"+id, row.Bounds())
+	row.Children(func() {
+		expanded := !d.collapsed[id]
+		title := t.SidebarMenuButton(ctx, label, false, false, func() {
+			n.Text(ctx, label).SingleLine()
+			arrow := n.Icon(ctx, icons.Get("ArrowDown01Icon", false)).Size(14, 14).Shrink(0).AccessHidden(true)
+			angle := float32(0)
+			if !expanded {
+				angle = -90
+			}
+			if !ctx.Preferences().ReduceMotion {
+				angle = arrow.AnimateTo("disclosure", angle, t.Tokens.Animation("motion-base", "easing-standard"))
+			}
+			arrow.Rotate(angle)
+		}).Width(0).Grow(1).MinWidth(0).Gap(4).FontWeight(500).Background(n.Transparent).Expanded(expanded)
+		if !title.Hovered() && !title.FocusVisible() {
+			title.TextColor(t.Tokens.Color("faint-foreground"))
+		}
+		if title.Clicked() {
+			d.toggleSidebarDisclosure(id)
+			ctx.Invalidate()
+		}
+		action()
+	})
+}
+
+// sidebarGroupContent shows a group's rows while it is expanded, and clips
+// them to a moving height in between.
+func (d *desktop) sidebarGroupContent(ctx *n.Context, id string, rows func()) {
+	expanded := !d.collapsed[id]
+	target := float32(0)
+	if expanded {
+		target = 1
+	}
+	frame := n.Column(ctx.Key("group-content:" + id)).FillWidth().Shrink(0)
+	progress := target
+	if ctx.Preferences().ReduceMotion {
+		frame.Jump("disclosure", target)
+	} else {
+		progress = frame.AnimateTo("disclosure", target, d.theme.Tokens.Animation("motion-base", "easing-standard"))
+	}
+	if progress <= 0 && !expanded {
+		return
+	}
+	frame.Children(func() {
+		content := n.Column(ctx).FillWidth().Shrink(0)
+		if progress != target {
+			frame.Clip().Height(content.Bounds().H * progress).Opacity(progress).IgnoreInput(!expanded).AccessHidden(!expanded)
+		}
+		content.Children(rows)
+	})
+}

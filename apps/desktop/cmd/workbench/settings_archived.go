@@ -178,6 +178,9 @@ func (d *desktop) archiveFilters(ctx *n.Context, windowWidth float32) {
 }
 
 func (d *desktop) archiveProjectName(row c.ArchivedChat) string {
+	if row.ProjectID == c.StandaloneProjectID {
+		return d.tr.NavigationChats()
+	}
 	if row.ProjectName == "" {
 		return d.tr.SettingsArchiveUnknownProject()
 	}

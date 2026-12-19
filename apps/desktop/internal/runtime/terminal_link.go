@@ -58,7 +58,9 @@ func (s *TerminalService) resolveTerminalLink(ctx context.Context, value string,
 	longest := 0
 	for _, project := range projects {
 		for _, worktree := range project.Worktrees {
-			if worktree.Availability != "available" || AssertLocalWorktree(s.storage, worktree.ID) != nil {
+			// Every file of the person is in the home directory; it is no
+			// workspace to open them in.
+			if worktree.ID == c.HomeWorktreeID || worktree.Availability != "available" || AssertLocalWorktree(s.storage, worktree.ID) != nil {
 				continue
 			}
 			root, err := filepath.EvalSymlinks(worktree.Path)

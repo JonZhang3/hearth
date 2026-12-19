@@ -38,6 +38,10 @@ func (service *ChatService) searchWorktreePaths(ctx context.Context, requestID, 
 	if err != nil {
 		return nil, err
 	}
+	if worktreeID == c.HomeWorktreeID {
+		// Nobody works on the home directory itself; never scan it.
+		return []c.ChatPathMatch{}, nil
+	}
 	if worktree == nil || worktree.Availability != "available" {
 		return nil, sshPromptError("WORKTREE_NOT_AVAILABLE", "The selected Worktree is unavailable.")
 	}

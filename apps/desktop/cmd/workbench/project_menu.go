@@ -53,23 +53,25 @@ func (d *desktop) projectRows(ctx *n.Context) {
 		})
 	}
 
-	n.Row(ctx).FillWidth().AlignItems(n.Center).Children(func() {
-		n.Box(ctx).Grow(1).Children(func() { d.theme.SidebarGroupLabel(ctx, d.tr.NavigationProjects()) })
+	d.sidebarGroupHeader(ctx, sidebarProjectsGroup, d.tr.NavigationProjects(), func() {
 		if d.theme.Button(ctx, u.ButtonOptions{Label: d.tr.NavigationAddProject(), Variant: u.ButtonGhost, Size: "icon-sm", Disabled: d.projectAddBlocked(), Children: func() { n.Icon(ctx, icons.Get("FolderAddIcon", false)).Size(16, 16) }}).Clicked() {
 			d.openProject()
 		}
 	})
-	if len(d.data.Projects) == 0 {
-		n.Text(ctx, d.tr.NavigationNoProjects()).Padding(4, 8).TextColor(d.theme.Tokens.Color("muted-foreground"))
-	}
-	// A just-added project can precede the independent Sidebar refresh.
-	projects := app.OrderByIDs(d.data.Projects, d.sidebarState.ProjectOrder, func(p c.ProjectWithWorktrees) string { return p.Project.ID })
-	for _, p := range projects {
-		if pinned[p.Project.ID] {
-			continue
+	d.sidebarGroupContent(ctx, sidebarProjectsGroup, func() {
+		if len(d.namedProjects()) == 0 {
+			n.Text(ctx, d.tr.NavigationNoProjects()).Padding(4, 8).TextColor(d.theme.Tokens.Color("muted-foreground"))
 		}
-		d.projectRow(ctx, p, "tree", selection)
-	}
+		// A just-added project can precede the independent Sidebar refresh.
+		projects := app.OrderByIDs(d.namedProjects(), d.sidebarState.ProjectOrder, func(p c.ProjectWithWorktrees) string { return p.Project.ID })
+		for _, p := range projects {
+			if pinned[p.Project.ID] {
+				continue
+			}
+			d.projectRow(ctx, p, "tree", selection)
+		}
+	})
+	d.standaloneChatRows(ctx, selection)
 	if d.sidebarChats.snapshotLoading || d.sidebarChats.snapshotErr != nil {
 		n.Row(ctx.Key("agent-navigation-status")).Gap(8).Padding(4, 8).AlignItems(n.Center).FillWidth().TextColor(d.theme.Tokens.Color("muted-foreground")).FontSize(d.theme.CaptionFontSize()).Children(func() {
 			if d.sidebarChats.snapshotLoading {
@@ -341,6 +343,7 @@ func (d *desktop) projectChatWorktree(p c.ProjectWithWorktrees) *c.Worktree {
 // createChatInWorktree opens worktree and creates a Chat there once its
 // session is presented.
 func (d *desktop) createChatInWorktree(worktree string) {
+	worktree = d.newChatWorktree(worktree)
 	open := func() {
 		if d.data != nil && d.data.Session != nil && d.data.Session.WorktreeID == worktree && !d.sidebarNavigating {
 			d.showChatLandingIn(worktree)

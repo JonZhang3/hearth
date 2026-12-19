@@ -487,7 +487,10 @@ type ChatTurnStartResult struct {
 	CommandID   string              `json:"commandId"`
 	Sequence    int64               `json:"sequence"`
 	Disposition string              `json:"disposition,omitempty"`
-	Error       string              `json:"error,omitempty"`
+	// WorktreeID is where the Chat runs: the first message of a Chat without
+	// a Project moves it into its own folder.
+	WorktreeID string `json:"worktreeId,omitempty"`
+	Error      string `json:"error,omitempty"`
 }
 
 // ChatThreadConfigurationInput uses the original configuration mutation contract.

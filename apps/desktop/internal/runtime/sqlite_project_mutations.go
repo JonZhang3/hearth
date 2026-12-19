@@ -101,11 +101,13 @@ func (s *SQLiteStorage) SaveLocalProjectMetadata(value c.Project, existing bool)
 	})
 }
 
+// FindLocalWorktreeByPath finds the Project Worktree at path. A Chat's own
+// folder, or the home directory, is no Project and may still be added as one.
 func (s *SQLiteStorage) FindLocalWorktreeByPath(path string) (*c.Worktree, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var id string
-	err := s.conn.QueryRowContext(context.Background(), `SELECT w.id FROM worktrees w JOIN project_host_bindings b ON b.id=w.binding_id WHERE b.host_key='local' AND w.path=? AND w.availability!='removed'`, path).Scan(&id)
+	err := s.conn.QueryRowContext(context.Background(), `SELECT w.id FROM worktrees w JOIN project_host_bindings b ON b.id=w.binding_id WHERE b.host_key='local' AND w.path=? AND w.availability!='removed' AND w.project_id!=?`, path, c.StandaloneProjectID).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -208,7 +210,7 @@ func (s *SQLiteStorage) UpdateProjectPresentation(input c.ProjectUpdateInput) (*
 	if err != nil {
 		return nil, err
 	}
-	if project == nil {
+	if project == nil || project.ID == c.StandaloneProjectID {
 		return nil, sshPromptError("PROJECT_NOT_FOUND", "Project "+value.ProjectID+" does not exist.")
 	}
 	icon := project.IconPreference

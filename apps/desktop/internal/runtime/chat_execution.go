@@ -186,6 +186,11 @@ func (service *ChatService) startTurn(input c.ChatSendInput, browserRoute c.Brow
 	if err := service.synchronizeHistoryBeforeSend(input.ThreadID); err != nil {
 		return nil, err
 	}
+	created, err := service.createChatFolder(input)
+	if err != nil {
+		return nil, err
+	}
+	defer created.release()
 	service.mu.Lock()
 	defer service.mu.Unlock()
 	if service.closed {
@@ -193,6 +198,10 @@ func (service *ChatService) startTurn(input c.ChatSendInput, browserRoute c.Brow
 	}
 	queued, replayed, deferred := false, false, false
 	worktreeID := ""
+	folder, err := created.open(input.ThreadID)
+	if err != nil {
+		return nil, err
+	}
 	logical := uuid.NewString()
 	err = service.storage.mutateChat(input.ThreadID, func(thread *c.ChatThread, write *chatWrite) error {
 		worktreeID = thread.WorktreeID
@@ -375,8 +384,17 @@ func (service *ChatService) startTurn(input c.ChatSendInput, browserRoute c.Brow
 			thread.DraftDocument = nil
 			thread.DraftRevision++
 		}
+		if folder != nil {
+			if err := folder.claimLocked(thread); err != nil {
+				return err
+			}
+			worktreeID = thread.WorktreeID
+		}
 		return nil
 	})
+	if folderErr := folder.finish(err == nil); folderErr != nil {
+		log.Printf("Chat folder view: %v", folderErr)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -425,7 +443,7 @@ func (service *ChatService) startTurn(input c.ChatSendInput, browserRoute c.Brow
 		service.publishPlanOwner(input)
 		go service.runTurn(ctx, execution, snapshot.Thread)
 	}
-	result := &c.ChatTurnStartResult{CommandID: input.CommandID, Sequence: snapshot.SnapshotSequence, Disposition: disposition}
+	result := &c.ChatTurnStartResult{CommandID: input.CommandID, Sequence: snapshot.SnapshotSequence, Disposition: disposition, WorktreeID: snapshot.Thread.WorktreeID}
 	if input.ComposerDraft != nil {
 		result.Snapshot = snapshot
 	}

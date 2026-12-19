@@ -34,7 +34,7 @@ func (d *desktop) terminalLinkVisible(view *desktopTerminal, stream *terminalStr
 		return false
 	}
 	session := d.presentedChatView()
-	if session == nil || session.WorktreeID != stream.input.WorktreeID {
+	if session == nil || !viewHoldsTerminal(session, stream.input) {
 		return false
 	}
 	id := stream.input.TabID
@@ -42,6 +42,28 @@ func (d *desktop) terminalLinkVisible(view *desktopTerminal, stream *terminalStr
 		slices.ContainsFunc(session.TabGroups, func(group c.ViewTabGroup) bool {
 			return group.ActiveTabID != nil && *group.ActiveTabID == id
 		})
+}
+
+// viewHoldsTerminal reports whether a view holds the Terminal of a request. The
+// Terminal may run in another Worktree than the view's.
+func viewHoldsTerminal(view *c.ChatView, in c.TerminalRequest) bool {
+	return slices.ContainsFunc(view.Tabs, func(item c.ViewTab) bool {
+		tab, ok := item.(*c.TerminalTab)
+		return ok && tab.ID == in.TabID && tab.RunsIn(view.WorktreeID) == in.WorktreeID
+	})
+}
+
+// terminalLinkWorktree is the open Worktree a Terminal's links open in: the
+// one that shows the Terminal, or the one it runs in.
+func (d *desktop) terminalLinkWorktree(in c.TerminalRequest) string {
+	if d.data == nil || d.data.Session == nil {
+		return ""
+	}
+	session := d.data.Session
+	if session.WorktreeID == in.WorktreeID || viewHoldsTerminal(session, in) {
+		return session.WorktreeID
+	}
+	return ""
 }
 
 func (d *desktop) invalidateTerminalLinkView(view *desktopTerminal) {
@@ -133,7 +155,7 @@ func (d *desktop) openTerminalLinkTarget(view *desktopTerminal, in c.TerminalReq
 	case "url":
 		// Fall back to the system browser when the in-app engine cannot start.
 		if action != "openSystem" && d.browser.canOpenLinks() {
-			if d.data != nil && d.data.Session != nil && d.data.Session.WorktreeID == in.WorktreeID {
+			if d.terminalLinkWorktree(in) != "" {
 				d.createBrowserAt(target.URL)
 			}
 		} else if err := mygo.Shell.OpenExternal(target.URL); err != nil {
@@ -160,15 +182,21 @@ func (d *desktop) openTerminalLinkTarget(view *desktopTerminal, in c.TerminalReq
 }
 
 func (d *desktop) openTerminalExternalFile(view *desktopTerminal, in c.TerminalRequest, target c.TerminalLink, generation uint64) {
-	if d.worktreeBusy(in.WorktreeID) || d.data == nil || d.data.Session == nil || d.data.Session.WorktreeID != in.WorktreeID {
+	worktree := d.terminalLinkWorktree(in)
+	if worktree == "" || d.worktreeBusy(worktree) {
+		return
+	}
+	// A file on another host cannot open in a Worktree here, or the reverse.
+	if worktree != in.WorktreeID && (!d.chatWorktreeIsLocal(worktree) || !d.chatWorktreeIsLocal(in.WorktreeID)) {
 		return
 	}
 	stream := view.stream
 	if !d.terminalLinkVisible(view, stream) || generation != d.terminalLinkGeneration {
 		return
 	}
-	d.openLinkedFile(in.WorktreeID, target, false, func() bool { return generation == d.terminalLinkGeneration && d.terminalLinkVisible(view, stream) }, func(ctx context.Context, id string) error {
+	d.openLinkedFile(worktree, target, false, func() bool { return generation == d.terminalLinkGeneration && d.terminalLinkVisible(view, stream) }, func(ctx context.Context, id string) error {
 		request := in
+		request.WorktreeID = worktree
 		request.FileTabID, request.ExpectedPath = id, target.Path
 		return stream.request("link.open", request, nil)
 	})

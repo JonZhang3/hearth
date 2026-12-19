@@ -47,6 +47,8 @@ type rightSidebarState struct {
 	// expanded marks the views whose shown Sidebar fills the main area. The
 	// saved width stays as it was, so restoring returns to it.
 	expanded map[string]bool
+	// expandTab is a Tab being opened that expands its view once shown.
+	expandTab string
 	// openMenu lists what the header's add button opens in the Sidebar.
 	openMenu u.ContextMenuState
 	// filling marks that the presented Sidebar reached the expanded width,
@@ -95,14 +97,52 @@ type rightSidebarFrame struct {
 
 func (d *desktop) toggleRightSidebarExpanded() {
 	view := d.rightSidebar.presented
-	if d.rightSidebar.expanded == nil {
-		d.rightSidebar.expanded = make(map[string]bool)
-	}
 	if d.rightSidebar.expanded[view] {
 		delete(d.rightSidebar.expanded, view)
 	} else {
-		d.rightSidebar.expanded[view] = true
+		d.expandRightSidebar(view)
 	}
+}
+
+func (d *desktop) expandRightSidebar(view string) {
+	if d.rightSidebar.expanded == nil {
+		d.rightSidebar.expanded = make(map[string]bool)
+	}
+	d.rightSidebar.expanded[view] = true
+}
+
+// openExpanded lets the Tab being opened fill the main area when that covers
+// nothing. Beside a Chat, a draft or a file it opens at the saved width.
+func (d *desktop) openExpanded(tab string) {
+	d.rightSidebar.expandTab = ""
+	if d.mainAreaEmpty() {
+		d.rightSidebar.expandTab = tab
+	}
+}
+
+// mainAreaEmpty reports whether the main area shows only a new-chat page with
+// nothing typed, attached or sent.
+func (d *desktop) mainAreaEmpty() bool {
+	session := d.presentedChatView()
+	if session == nil || !session.IsBlankView() || !d.chatLandingVisible(session) {
+		return false
+	}
+	l := d.chat.landing[session.WorktreeID]
+	if l == nil || !l.ready() {
+		return true
+	}
+	view := d.chat.views[l.tab.ThreadID]
+	if view == nil || view.draft == nil {
+		return !l.promoting
+	}
+	return !l.promoting && !view.sending && !view.composerMenu.importing && !view.presentedDraft().hasSendableContent()
+}
+
+// revealChat returns the Sidebar of session to its saved width, so choosing
+// the Chat it covers shows that Chat.
+func (d *desktop) revealChat(session *c.ChatView) {
+	d.rightSidebar.expandTab = ""
+	delete(d.rightSidebar.expanded, session.ViewIdentity())
 }
 
 // syncRightSidebarView runs before the shell resolves the Sidebar width, so
@@ -119,6 +159,10 @@ func (d *desktop) syncRightSidebarView() {
 		d.rightSidebar.content = content
 		// A drag on the previous content's edge does not resize this one.
 		d.rightSidebar.resizing = false
+	}
+	if tab := d.rightSidebar.expandTab; content && tab != "" && *session.Sidebar.ActiveTabID == tab {
+		d.rightSidebar.expandTab = ""
+		d.expandRightSidebar(session.ViewIdentity())
 	}
 	if key == d.rightSidebar.presented {
 		return
@@ -216,7 +260,7 @@ func activeSidebarTool(session *c.ChatView, focused focusedSidebarTool) string {
 }
 
 func (d *desktop) openViewTool(worktree, tool string) {
-	if !d.worktreeBusy(worktree) && d.worktreeAvailable(worktree) {
+	if !d.worktreeBusy(worktree) && d.worktreeBrowsable(worktree) {
 		d.focusSidebarTool(worktree, tool)
 		d.changeChatView(worktree, func(session *c.ChatView) (*c.ChatView, error) {
 			return core.OpenViewSidebarTool(session, tool)

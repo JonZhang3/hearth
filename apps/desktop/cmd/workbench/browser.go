@@ -330,6 +330,8 @@ func (d *desktop) openBrowserGuest(key browserKey, page *browserPage, address st
 		guestURL = blankBrowserPage
 	}
 	guest, err := d.browser.engine.Open(d.window, profile, guestURL, func(event b.Event) {
+		// The page may have moved with its Chat since it opened.
+		key := browserKey{page.tab.WorktreeID, page.tab.ID}
 		if event.Kind == b.AutomationReply {
 			if page.generation == generation && event.A == page.device.call {
 				d.finishBrowserDeviceRequest(page, event.A, event.B != 0)

@@ -98,6 +98,9 @@ func (d *desktop) resourceUsagePanel(ctx *n.Context, height float32) {
 		n.Scroll(ctx.Key("resource-list")).FillWidth().MaxHeight(max(64, height)).Children(func() {
 			n.Column(ctx).FillWidth().MinWidth(0).Padding(4, 8, 8, 8).Children(func() {
 				for _, project := range projects {
+					if project.id == c.StandaloneProjectID {
+						project.name = tr.NavigationChats()
+					}
 					branch := resourceBranch(&v.projects, project.id, true)
 					d.resourceRow(ctx.Key("project-"+project.id), 0, branch, project.name, "", "", "", nil, false)
 					t.SidebarDisclosure(ctx.Key("project-body-"+project.id), &branch.motion, branch.open, func() {

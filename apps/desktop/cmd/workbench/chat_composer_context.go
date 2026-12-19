@@ -105,9 +105,13 @@ func (d *desktop) chatComposerContextPickers(ctx *n.Context, view *chatView, wid
 	if width > 0 && width < 420 {
 		projectText = 0
 	}
+	// A Chat without a Project has nothing to show once it has started.
+	if project.Standalone() && view.context.choose == nil {
+		return
+	}
 	n.Row(ctx.Key("composer-context")).Shrink(1).MinWidth(0).Gap(2).AlignItems(n.Center).Children(func() {
 		d.chatProjectPicker(ctx, view, *project, editable, projectText)
-		if worktree != nil {
+		if worktree != nil && !project.Standalone() {
 			d.chatWorktreePicker(ctx, view, *project, *worktree, editable, worktreeText)
 		}
 	})
@@ -191,6 +195,10 @@ type chatContextPickerOptions struct {
 	width        float32
 	fitWidth     func(*composerContextPicker) u.MorphPopoverFitWidth
 	choose       func(id string)
+	// clear, when set, replaces the icon with a button on hover that undoes
+	// the choice. tooltip describes the chip around it, clearLabel the button.
+	clear               func()
+	tooltip, clearLabel string
 }
 
 func (o chatContextPickerOptions) value() string {
@@ -210,13 +218,25 @@ func (d *desktop) chatContextPicker(ctx *n.Context, view *chatView, editable boo
 		state.open = false
 	}
 	anchor.Children(func() {
+		clearing := editable && o.clear != nil && !state.open && anchor.Hovered()
+		if clearing {
+			// Keep the icon's place, so the chip does not change width.
+			o.icon = func() { n.Box(ctx).Size(16, 16).Shrink(0).AccessHidden(true) }
+		}
 		chip := d.chatContextChip(ctx, o, editable, state.open)
-		if o.key == "project" {
-			if !editable && view.context.reason != "" {
-				t.Tooltip(ctx, chip, o.text+"\n"+view.context.reason)
-			} else if o.textWidth == 0 {
-				t.Tooltip(ctx, chip, o.text)
-			}
+		tooltip := ""
+		switch {
+		case o.key != "project":
+		case !editable && view.context.reason != "":
+			tooltip = o.text + "\n" + view.context.reason
+		case o.textWidth == 0:
+			tooltip = o.text
+		default:
+			tooltip = o.tooltip
+		}
+		t.Tooltip(ctx, chip, tooltip)
+		if clearing {
+			d.chatContextClear(ctx, chip, o)
 		}
 		if editable && chip.Clicked() {
 			state.open = !state.open
@@ -244,11 +264,46 @@ func (d *desktop) chatContextPicker(ctx *n.Context, view *chatView, editable boo
 	})
 }
 
+// chatContextClear covers a hovered chip's icon with the button that undoes
+// its choice. The picker offers the same to the keyboard.
+func (d *desktop) chatContextClear(ctx *n.Context, chip n.Element, o chatContextPickerOptions) {
+	t := d.theme
+	if !chip.Hovered() {
+		chip.Background(t.Tokens.Color("state-hover")).TextColor(composerFooterForeground(t, true))
+	}
+	button := t.ButtonBase(ctx, false).Key("clear").Label(o.clearLabel).Absolute().Left(0).Top(0).
+		Size(32, composerFooterControlHeight).Radius(u.RadiusLG).Center().Background(n.Transparent).
+		TextColor(composerFooterForeground(t, false))
+	if button.Hovered() {
+		button.TextColor(composerFooterForeground(t, true))
+	}
+	button.Children(func() { n.Icon(ctx, icons.Get("CancelCircleIcon", false)).Size(16, 16) })
+	t.Tooltip(ctx, button, o.clearLabel)
+	if button.Clicked() {
+		o.clear()
+	}
+}
+
 func (d *desktop) chatProjectPicker(ctx *n.Context, view *chatView, project c.ProjectWithWorktrees, editable bool, textWidth float32) {
 	t, tr := d.theme, d.tr
+	standalone := project.Standalone()
+	name, tooltip := project.Project.Name, tr.ChatChangeProject()
+	var clear func()
+	if standalone {
+		name, tooltip = tr.ChatSelectProject(), ""
+	} else if d.standaloneProject() != nil {
+		clear = func() { view.context.choose(c.HomeWorktreeID) }
+	}
 	d.chatContextPicker(ctx, view, editable, chatContextPickerOptions{
-		key: "project", label: tr.ChatChooseProject(), text: project.Project.Name, textWidth: textWidth, width: 300,
-		icon: func() { d.projectMark(ctx, project.Project.ID, project.Project.IconPreference, false) },
+		key: "project", label: tr.ChatChooseProject(), text: name, textWidth: textWidth, width: 300,
+		clear: clear, tooltip: tooltip, clearLabel: tr.ChatNoProject(),
+		icon: func() {
+			if standalone {
+				n.Icon(ctx, icons.Get("Folder01Icon", false)).Size(16, 16).Shrink(0).AccessHidden(true)
+				return
+			}
+			d.projectMark(ctx, project.Project.ID, project.Project.IconPreference, false)
+		},
 		choose: func(id string) {
 			if id == project.Project.ID {
 				return
@@ -265,7 +320,7 @@ func (d *desktop) chatProjectPicker(ctx *n.Context, view *chatView, project c.Pr
 		if state.open {
 			state.projectID = project.Project.ID
 			state.projects = state.projects[:0]
-			for _, p := range d.data.Projects {
+			for _, p := range d.namedProjects() {
 				if d.projectChatWorktree(p) != nil {
 					state.projects = append(state.projects, p.Project)
 				}
@@ -288,15 +343,27 @@ func (d *desktop) chatProjectPicker(ctx *n.Context, view *chatView, project c.Pr
 				}
 			}})
 		}
-		return t.Command(ctx, &state.command, &state.query, items, u.CommandOptions{
-			Label: tr.ChatChooseProject(), Placeholder: tr.ChatSearchProjects(), Empty: tr.ProjectAddNoMatches(), Inline: true, Loop: true, MaxHeight: 320, PreserveFocus: !state.open,
+		chosen, empty := "", tr.ProjectAddNoMatches()
+		if len(items) == 0 {
+			empty = tr.NavigationNoProjects()
+		}
+		picked := t.Command(ctx, &state.command, &state.query, items, u.CommandOptions{
+			Label: tr.ChatChooseProject(), Placeholder: tr.ChatSearchProjects(), Empty: empty, Inline: true, Loop: true, MaxHeight: 320, PreserveFocus: !state.open,
 			AfterList: func() {
-				if d.popoverFooterAction(ctx, "add-project", "Add01Icon", tr.NavigationAddProject()) && state.open {
+				n.Box(ctx).FillWidth().Height(1).Background(t.Tokens.Color("edge")).AccessHidden(true)
+				if d.standaloneProject() != nil && d.popoverFooterRow(ctx, "no-project", "CancelCircleIcon", tr.ChatNoProject(), state.projectID == c.StandaloneProjectID) && state.open {
+					chosen = c.StandaloneProjectID
+				}
+				if d.popoverFooterRow(ctx, "add-project", "Add01Icon", tr.NavigationAddProject(), false) && state.open {
 					state.open = false
 					d.openProject()
 				}
 			},
 		})
+		if chosen != "" {
+			return chosen
+		}
+		return picked
 	})
 }
 
@@ -676,16 +743,28 @@ func (d *desktop) refreshComposerBranches(key composerRepository, project c.Proj
 // a divider like every footer action, such as adding a Project. It reports a
 // click.
 func (d *desktop) popoverFooterAction(ctx *n.Context, key, icon, label string) bool {
+	n.Box(ctx).FillWidth().Height(1).Background(d.theme.Tokens.Color("edge")).AccessHidden(true)
+	return d.popoverFooterRow(ctx, key, icon, label, false)
+}
+
+// popoverFooterRow is one action under that divider; chosen marks the one in
+// effect.
+func (d *desktop) popoverFooterRow(ctx *n.Context, key, icon, label string, chosen bool) bool {
 	t := d.theme
-	n.Box(ctx).FillWidth().Height(1).Background(t.Tokens.Color("edge")).AccessHidden(true)
-	action := t.ButtonBase(ctx, false).Key(key).Label(label).FillWidth().Height(40).
-		Margin(4).PaddingX(10).Gap(10).Radius(u.RadiusLG).AlignItems(n.Center).Background(n.Transparent)
-	if action.Hovered() || action.FocusVisible() {
-		action.Background(t.Tokens.Color("state-hover"))
-	}
-	action.Children(func() {
-		n.Icon(ctx, icons.Get(icon, false)).Size(16, 16).Shrink(0).TextColor(t.Tokens.Color("icon"))
-		n.Text(ctx, label).Grow(1).MinWidth(0).SingleLine()
+	var action n.Element
+	n.Column(ctx.Key(key)).FillWidth().Padding(4).Children(func() {
+		action = t.ButtonBase(ctx, false).Label(label).FillWidth().Height(40).
+			PaddingX(10).Gap(10).Radius(u.RadiusLG).AlignItems(n.Center).Background(n.Transparent)
+		if action.Hovered() || action.FocusVisible() {
+			action.Background(t.Tokens.Color("state-hover"))
+		}
+		action.Children(func() {
+			n.Icon(ctx, icons.Get(icon, false)).Size(16, 16).Shrink(0).TextColor(t.Tokens.Color("icon"))
+			n.Text(ctx, label).Grow(1).MinWidth(0).SingleLine()
+			if chosen {
+				n.Icon(ctx, icons.Get("Tick02Icon", false)).Size(16, 16).Shrink(0)
+			}
+		})
 	})
 	return action.Clicked()
 }

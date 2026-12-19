@@ -1008,7 +1008,11 @@ func (d *desktop) submitChat(view *chatView, mode c.ChatSendMode) {
 			}
 			view.draft.FinishSubmission(generation, thread, accepted)
 			if accepted {
-				d.promoteChatLanding(threadID)
+				runs := ""
+				if fresh != nil {
+					runs = fresh.Thread.WorktreeID
+				}
+				d.promoteChatLanding(threadID, runs)
 			}
 			if !accepted {
 				view.dropPendingSend()
@@ -1257,7 +1261,11 @@ func (d *desktop) chatContent(ctx *n.Context, tab *c.ChatTab) {
 					return
 				}
 				if view.snapshot.Execution == c.ChatExecutionWorktreeMissing {
-					d.chatNoticeCard(ctx.Key("worktree-missing-notice"), "FolderRemoveIcon", tr.ChatWorktreeMissingTitle(), tr.ChatWorktreeMissingDescription(), false, nil)
+					title := tr.ChatWorktreeMissingTitle()
+					if d.isStandaloneWorktree(view.worktreeID) {
+						title = tr.ChatFolderMissingTitle()
+					}
+					d.chatNoticeCard(ctx.Key("worktree-missing-notice"), "FolderRemoveIcon", title, tr.ChatWorktreeMissingDescription(), false, nil)
 					return
 				}
 				if readOnly {

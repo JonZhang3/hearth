@@ -129,7 +129,7 @@ func (d *desktop) explorerView() *explorerView {
 	}
 	// A missing or removed checkout has nothing to list; reading it would
 	// only surface a failure toast every time its Chat is opened.
-	if d.worktreeAvailable(id) {
+	if d.worktreeBrowsable(id) {
 		d.loadExplorerDirectory(v, "", false)
 	}
 	return v

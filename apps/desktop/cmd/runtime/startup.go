@@ -54,6 +54,9 @@ func runRuntime(ctx context.Context, options runtimeOptions) (err error) {
 		stopPath()
 		<-pathReady
 	}()
+	if err := storage.EnsureStandaloneChats(home); err != nil {
+		return runtimeStorageFailure(err)
+	}
 	projects := r.NewProjectAdder(storage, home, options.workRoot, nil)
 	projects.SetProjectIconRoot(filepath.Join(options.root, "project-icons"))
 	events, err := r.NewRuntimeEventBus(uuid.NewString())
@@ -89,6 +92,7 @@ func runRuntime(ctx context.Context, options runtimeOptions) (err error) {
 	resourceMonitor := r.NewResourceMonitor(ctx, events.Watermark().RuntimeInstanceID, options.desktopPID, storage, resources)
 	defer resourceMonitor.Close()
 	webServers := r.NewWebServerMonitor(options.desktopPID, storage, resources)
+	webServers.AttachViews(snapshots)
 	probeContext, stopProbes := context.WithCancel(ctx)
 	defer stopProbes()
 	environment := func() map[string]string {
@@ -178,6 +182,7 @@ func runRuntime(ctx context.Context, options runtimeOptions) (err error) {
 	chats := r.NewChatService(storage, snapshots, events, registry, resources)
 	// The Desktop this Runtime serves reads omitted tool outputs back.
 	chats.OmitToolOutput()
+	chats.AttachChatFolders(filepath.Join(home, "Documents", "Hearth"))
 	terminals.AttachChats(chats)
 	chats.AttachMcpSettings(mcp)
 	if bridge := mcphost.BrowserFromInheritedFiles(options.browserHostPipe); bridge != nil {

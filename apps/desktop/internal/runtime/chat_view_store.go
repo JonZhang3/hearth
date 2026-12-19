@@ -540,6 +540,18 @@ func (s *ChatViewStore) TerminalTab(tabID string) (*c.TerminalTab, string, error
 	return &copy, tab.RunsIn(view.WorktreeID), nil
 }
 
+// TerminalTabView names the Worktree whose view holds a Terminal Tab, which is
+// not always the one it runs in, or nothing when no view holds it.
+func (s *ChatViewStore) TerminalTabView(tabID string) (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	view, _, err := s.terminalViewLocked(tabID, "")
+	if err != nil || view == nil {
+		return "", err
+	}
+	return view.WorktreeID, nil
+}
+
 // UpdateTerminalView replaces the view that holds a Terminal Tab with change's
 // result; it does nothing when no view holds it.
 func (s *ChatViewStore) UpdateTerminalView(tabID string, change func(*c.ChatView) (*c.ChatView, error)) error {

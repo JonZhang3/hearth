@@ -1007,13 +1007,14 @@ func (d *desktop) submitAnnotation(p *browserPage, direct bool) {
 // annotationCapture is what reading an annotation needs from the UI thread.
 type annotationCapture struct {
 	tab                          c.BrowserTab
+	worktree                     string
 	root, fallback, drawingLabel string
 	editor                       *browserAnnotationSession
 	syncSelection                bool
 }
 
 func (d *desktop) newAnnotationCapture(p *browserPage, s *browserAnnotationSession) annotationCapture {
-	capture := annotationCapture{tab: p.tab, fallback: d.tr.BrowserPickElement(), drawingLabel: d.tr.AnnotationDrawingLabel(), editor: s}
+	capture := annotationCapture{tab: p.tab, worktree: s.key.worktree, fallback: d.tr.BrowserPickElement(), drawingLabel: d.tr.AnnotationDrawingLabel(), editor: s}
 	if project := d.projectForWorktree(s.key.worktree); project != nil {
 		for _, w := range project.Worktrees {
 			if w.ID == s.key.worktree {
@@ -1069,7 +1070,7 @@ func (d *desktop) readAnnotation(ctx context.Context, p *browserPage, s *browser
 		capture.editor = child
 	}
 	tab := capture.tab
-	r.Sources = d.annotationSources(ctx, s.key.worktree, capture.root, r.Hints)
+	r.Sources = d.annotationSources(ctx, capture.worktree, capture.root, r.Hints)
 	if s.edit != nil && s.edit.item.BrowserAnnotation.ImageID != "" {
 		previous := s.edit.item.BrowserAnnotation
 		tab.ID, tab.URL, tab.Title = previous.SourceTabID, previous.PageURL, previous.PageTitle
@@ -1139,7 +1140,7 @@ func (d *desktop) sendSingleAnnotation(ctx context.Context, p *browserPage, s *b
 			}
 		}
 		d.closeAnnotationIfCurrent(p, s)
-		d.promoteChatLanding(input.ThreadID)
+		d.promoteChatLanding(input.ThreadID, result.WorktreeID)
 		d.window.Invalidate()
 	})
 	return nil

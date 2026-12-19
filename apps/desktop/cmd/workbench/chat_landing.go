@@ -66,6 +66,7 @@ func (d *desktop) showChatLanding() {
 // showChatLandingIn opens worktree's new-chat page, navigating there first
 // when another Worktree is presented.
 func (d *desktop) showChatLandingIn(worktree string) {
+	worktree = d.newChatWorktree(worktree)
 	session := d.presentedChatView()
 	if session == nil || session.WorktreeID != worktree {
 		d.pendingNewChat = worktree
@@ -99,6 +100,7 @@ func (d *desktop) showChatLandingIn(worktree string) {
 }
 
 func (d *desktop) presentChatLanding(session *c.ChatView) {
+	d.revealChat(session)
 	worktree := session.WorktreeID
 	if d.chat.landingShown == nil {
 		d.chat.landingShown = map[string]string{}
@@ -117,11 +119,19 @@ func (d *desktop) presentChatLanding(session *c.ChatView) {
 // redirectUnavailableLanding moves an emptied, unavailable Worktree's main area
 // to the new-chat page of its Project's preferred Worktree, since no Chat can
 // start where the checkout is gone. Closing the last Tab of a removed
-// Worktree's Chat is the usual way here. It runs on state changes, never
-// during a build.
+// Worktree's Chat is the usual way here. The folder of a Chat without a
+// Project starts no other Chat either. It runs on state changes, never during
+// a build.
 func (d *desktop) redirectUnavailableLanding() {
 	session := d.presentedChatView()
-	if session == nil || d.sidebarNavigating || d.worktreeAvailable(session.WorktreeID) || len(viewMainTabs(session)) > 0 {
+	if session == nil || d.sidebarNavigating || len(viewMainTabs(session)) > 0 {
+		return
+	}
+	if home := d.newChatWorktree(session.WorktreeID); home != session.WorktreeID {
+		d.showChatLandingIn(home)
+		return
+	}
+	if d.worktreeAvailable(session.WorktreeID) {
 		return
 	}
 	project := d.projectForWorktree(session.WorktreeID)
@@ -156,6 +166,10 @@ func (d *desktop) dismissChatLanding(worktree string) {
 }
 
 func (d *desktop) chatLandingContent(ctx *n.Context, worktree string) {
+	if d.newChatWorktree(worktree) != worktree {
+		// The page opens where a new Chat starts; nothing is drafted here.
+		return
+	}
 	if !d.worktreeAvailable(worktree) {
 		d.chatLandingPlaceholder(ctx, d.tr.ChatLandingUnavailable())
 		return
@@ -298,8 +312,13 @@ func (d *desktop) loadChatLanding(worktree string, l *chatLanding) {
 
 // promoteChatLanding gives the new-chat page's Chat a Tab once its first
 // message is accepted. The page keeps presenting it until the Tab is active,
-// then the Worktree's next new-chat page is a fresh Chat.
-func (d *desktop) promoteChatLanding(thread string) {
+// then the Worktree's next new-chat page is a fresh Chat. runs is where
+// Runtime runs the Chat now, another one when the message gave it a folder.
+func (d *desktop) promoteChatLanding(thread, runs string) {
+	if runs != "" && runs != c.HomeWorktreeID && d.startedAtHome(thread) {
+		d.enterChatFolder(thread, runs)
+		return
+	}
 	var worktree string
 	var l *chatLanding
 	for id, candidate := range d.chat.landing {

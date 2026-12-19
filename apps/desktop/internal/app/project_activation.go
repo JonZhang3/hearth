@@ -47,18 +47,25 @@ func (a *ProjectActivation) load(ctx context.Context) (*ActivatedProjects, error
 	if err != nil {
 		return nil, err
 	}
-	result := &ActivatedProjects{Projects: projects, Application: application}
 	if application.CurrentWorktreeID != nil {
 		for _, p := range projects {
 			for _, w := range p.Worktrees {
 				if w.ID == *application.CurrentWorktreeID {
-					result.Session, err = a.runtime.GetChatView(ctx, w.ID)
-					return result, err
+					session, err := a.runtime.GetChatView(ctx, w.ID)
+					return &ActivatedProjects{Projects: projects, Application: application, Session: session}, err
 				}
 			}
 		}
 	}
-	return result, nil
+	// With nothing selected, a Chat can still start without a Project.
+	for _, p := range projects {
+		for _, w := range p.Worktrees {
+			if w.ID == c.HomeWorktreeID {
+				return a.activateWhileCurrent(ctx, projects, w, func() bool { return true })
+			}
+		}
+	}
+	return &ActivatedProjects{Projects: projects, Application: application}, nil
 }
 func (a *ProjectActivation) Add(ctx context.Context, input c.ProjectAddInput) (*c.ProjectAddResult, *ActivatedProjects, error) {
 	return a.AddWhileCurrent(ctx, input, func() bool { return true })

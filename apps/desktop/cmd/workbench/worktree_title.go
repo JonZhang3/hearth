@@ -34,6 +34,10 @@ func (d *desktop) worktreeTitlePicker(ctx *n.Context, s *worktreeTitleState, onS
 	if project == nil || worktree == nil {
 		return
 	}
+	if project.Standalone() {
+		n.Text(ctx, d.tr.ChatLandingTitle()).FontSize(d.theme.UIFontSize * 30 / 14).FontWeight(400).Role(n.RoleHeading).Level(1)
+		return
+	}
 	if disabled || onSelect == nil {
 		s.projectOpen, s.worktreeOpen, s.openFrames = false, false, 0
 	}
