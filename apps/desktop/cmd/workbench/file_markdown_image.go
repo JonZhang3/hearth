@@ -75,11 +75,16 @@ func (d *desktop) readMarkdownWorktreeImage(ctx context.Context, worktree, targe
 }
 
 func (d *desktop) readWorktreePreview(ctx context.Context, worktree, target, mimePrefix string, limit int64) ([]byte, error) {
+	return d.readPreview(ctx, c.FileRequest{WorktreeID: worktree, RelativePath: target}, mimePrefix, limit)
+}
+
+// readPreview reads the Worktree's file, or the repository version that
+// request.Object names.
+func (d *desktop) readPreview(ctx context.Context, request c.FileRequest, mimePrefix string, limit int64) ([]byte, error) {
 	owner := uuid.NewString()
+	request.OwnerID = owner
 	var resource c.FilePreviewResource
-	err := d.client.Request(ctx, c.FilePreviewOpenMethod, c.FileRequest{
-		WorktreeID: worktree, RelativePath: target, OwnerID: owner,
-	}, &resource)
+	err := d.client.Request(ctx, c.FilePreviewOpenMethod, request, &resource)
 	if err != nil {
 		return nil, err
 	}

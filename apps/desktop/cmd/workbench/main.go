@@ -39,6 +39,7 @@ type desktop struct {
 	mcpVault                    func(string, string) (string, error)
 	historyPreviewDirs          []string
 	visiblePDFs, visibleVideos  []*fileView
+	diffMedia                   diffMediaStore
 	quitRequest                 *desktopQuitRequest
 	hideAfterFullScreen         bool
 	quitDialog                  u.DialogState
@@ -700,11 +701,13 @@ func (d *desktop) render(ctx *n.Context) {
 	previous, previousVideos := d.visiblePDFs, d.visibleVideos
 	d.visiblePDFs, d.visibleVideos = nil, nil
 	d.lightboxShown = false
+	d.diffMedia.beginBuild()
 	defer func() {
 		d.syncWindowButtons()
+		d.diffMedia.endBuild()
 		for _, v := range previous {
 			if !slices.Contains(d.visiblePDFs, v) {
-				v.hideFilePDF()
+				v.pdf.hide()
 			}
 		}
 		for _, v := range previousVideos {

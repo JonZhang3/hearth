@@ -18,6 +18,17 @@ var (
 	InlineVideoControls  = VideoControlsColors{Foreground: "foreground", Track: "edge"}
 )
 
+// MediaPlayer is the video or sound that VideoControls plays and seeks.
+type MediaPlayer interface {
+	Ready() bool
+	Playing() bool
+	Duration() time.Duration
+	Position() time.Duration
+	Play()
+	Pause()
+	Seek(time.Duration)
+}
+
 // VideoControlsState holds a video paused while its position is dragged.
 type VideoControlsState struct {
 	scrubbing bool
@@ -37,7 +48,7 @@ func ToggleVideo(player *n.VideoPlayer) {
 }
 
 // VideoControls is the bar that plays, pauses and seeks player.
-func (t *Theme) VideoControls(ctx *n.Context, s *VideoControlsState, player *n.VideoPlayer, labels VideoLabels, colors VideoControlsColors) n.Element {
+func (t *Theme) VideoControls(ctx *n.Context, s *VideoControlsState, player MediaPlayer, labels VideoLabels, colors VideoControlsColors) n.Element {
 	ready, duration, position := player.Ready(), player.Duration(), player.Position()
 	foreground := t.Tokens.Color(colors.Foreground)
 	bar := n.Row(ctx).Padding(4).PaddingEnd(14).Gap(10).AlignItems(n.Center).Radius(RadiusXL)
@@ -52,7 +63,11 @@ func (t *Theme) VideoControls(ctx *n.Context, s *VideoControlsState, player *n.V
 		if t.Button(ctx, ButtonOptions{Label: label, Variant: ButtonGhost, Size: "icon", Disabled: !ready, Children: func() {
 			n.Icon(ctx, icons.Filled(icon)).Size(14, 14)
 		}}).Radius(32 / 2.0).TextColor(foreground).Shrink(0).Clicked() {
-			ToggleVideo(player)
+			if player.Playing() {
+				player.Pause()
+			} else {
+				player.Play()
+			}
 		}
 		n.Box(ctx).Grow(1).MinWidth(0).Children(func() {
 			t.videoScrubber(ctx, s, player, position, duration, labels.Position, colors, !ready || duration <= 0)
@@ -64,7 +79,7 @@ func (t *Theme) VideoControls(ctx *n.Context, s *VideoControlsState, player *n.V
 
 // videoScrubber shows how far the video played, and seeks it where it is
 // pressed or dragged to, holding it paused while dragged.
-func (t *Theme) videoScrubber(ctx *n.Context, s *VideoControlsState, player *n.VideoPlayer, position, duration time.Duration, label string, colors VideoControlsColors, disabled bool) {
+func (t *Theme) videoScrubber(ctx *n.Context, s *VideoControlsState, player MediaPlayer, position, duration time.Duration, label string, colors VideoControlsColors, disabled bool) {
 	values := []float64{position.Seconds()}
 	seek := func(values []float64) {
 		if len(values) > 0 {

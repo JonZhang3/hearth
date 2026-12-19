@@ -6892,6 +6892,9 @@ func (t Translator) SourceControlDiffBinaryDescription() string {
 func (t Translator) SourceControlDiffBinaryTitle() string {
 	return catalog.Format(t.Locale, "sourceControl.diff.binary.title", map[string]any{})
 }
+func (t Translator) SourceControlDiffLfsMissing() string {
+	return catalog.Format(t.Locale, "sourceControl.diff.lfsMissing", map[string]any{})
+}
 func (t Translator) SourceControlDiffLoadFailedDescription() string {
 	return catalog.Format(t.Locale, "sourceControl.diff.loadFailed.description", map[string]any{})
 }
@@ -6904,11 +6907,44 @@ func (t Translator) SourceControlDiffMissingDescription() string {
 func (t Translator) SourceControlDiffMissingTitle() string {
 	return catalog.Format(t.Locale, "sourceControl.diff.missing.title", map[string]any{})
 }
+func (t Translator) SourceControlDiffNew() string {
+	return catalog.Format(t.Locale, "sourceControl.diff.new", map[string]any{})
+}
+func (t Translator) SourceControlDiffOld() string {
+	return catalog.Format(t.Locale, "sourceControl.diff.old", map[string]any{})
+}
+func (t Translator) SourceControlDiffPages(count int) string {
+	return catalog.Format(t.Locale, "sourceControl.diff.pages", map[string]any{"count": count})
+}
+func (t Translator) SourceControlDiffPreviewTooLarge() string {
+	return catalog.Format(t.Locale, "sourceControl.diff.previewTooLarge", map[string]any{})
+}
+func (t Translator) SourceControlDiffPreviewUnavailable() string {
+	return catalog.Format(t.Locale, "sourceControl.diff.previewUnavailable", map[string]any{})
+}
+func (t Translator) SourceControlDiffShowImage() string {
+	return catalog.Format(t.Locale, "sourceControl.diff.showImage", map[string]any{})
+}
+func (t Translator) SourceControlDiffShowSource() string {
+	return catalog.Format(t.Locale, "sourceControl.diff.showSource", map[string]any{})
+}
+func (t Translator) SourceControlDiffSubmoduleDirty() string {
+	return catalog.Format(t.Locale, "sourceControl.diff.submoduleDirty", map[string]any{})
+}
+func (t Translator) SourceControlDiffSyncScroll() string {
+	return catalog.Format(t.Locale, "sourceControl.diff.syncScroll", map[string]any{})
+}
 func (t Translator) SourceControlDiffTooLargeDescription() string {
 	return catalog.Format(t.Locale, "sourceControl.diff.too-large.description", map[string]any{})
 }
 func (t Translator) SourceControlDiffTooLargeTitle() string {
 	return catalog.Format(t.Locale, "sourceControl.diff.too-large.title", map[string]any{})
+}
+func (t Translator) SourceControlDiffUnsyncScroll() string {
+	return catalog.Format(t.Locale, "sourceControl.diff.unsyncScroll", map[string]any{})
+}
+func (t Translator) SourceControlDiffVersion() string {
+	return catalog.Format(t.Locale, "sourceControl.diff.version", map[string]any{})
 }
 func (t Translator) SourceControlDiffToolbarCommitSource(commit string) string {
 	return catalog.Format(t.Locale, "sourceControl.diffToolbar.commitSource", map[string]any{"commit": commit})

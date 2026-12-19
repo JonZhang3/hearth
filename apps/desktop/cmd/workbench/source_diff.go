@@ -57,6 +57,7 @@ type sourceDiffFile struct {
 	rawStats                          *c.SourceControlLineStats
 	hunkIndex                         int
 	copiedUntil                       time.Time
+	media                             diffMedia
 }
 
 func sourceDiffKey(src c.GitDiffSource) string {
@@ -309,6 +310,7 @@ func (d *desktop) reloadSourceDiff(v *sourceDiffView) {
 				v.applyPendingFocus()
 				for key := range v.files {
 					if !live[key] {
+						v.files[key].media.close()
 						delete(v.files, key)
 					}
 				}
@@ -371,6 +373,7 @@ func (d *desktop) loadSourceDiffFile(v *sourceDiffView, src c.GitDiffSource, f *
 					f.state = editor.DiffState{}
 				}
 				f.result = &result
+				f.media.update(&result)
 				if result.Additions != nil && result.Deletions != nil {
 					f.rawStats = &c.SourceControlLineStats{Additions: *result.Additions, Deletions: *result.Deletions}
 				}
@@ -780,12 +783,21 @@ func (d *desktop) sourceDiff(ctx *n.Context, tab *c.GitDiffTab) {
 					hunks = f.state.Hunks()
 				}
 				// Revealing a hunk opens its file. Only navigate within an expanded diff.
-				disableNavigation := !f.open || len(hunks) == 0
+				disableNavigation := !f.open || len(hunks) == 0 || f.media.picture && sourceDiffPicture(f.result)
 				if d.sourceIcon(ctx, tr.SourceControlDiffToolbarPreviousChange(), "ArrowUp01Icon", disableNavigation).Clicked() {
 					v.moveDiffHunk(key, f, hunks, -1)
 				}
 				if d.sourceIcon(ctx, tr.SourceControlDiffToolbarNextChange(), "ArrowDown01Icon", disableNavigation).Clicked() {
 					v.moveDiffHunk(key, f, hunks, 1)
+				}
+				if f.result != nil && f.result.State == "text" && sourceDiffPicture(f.result) {
+					label, icon := tr.SourceControlDiffShowImage(), "Image01Icon"
+					if f.media.picture {
+						label, icon = tr.SourceControlDiffShowSource(), "SourceCodeIcon"
+					}
+					if d.sourceIcon(ctx, label, icon, !f.open).Clicked() {
+						f.media.picture = !f.media.picture
+					}
 				}
 				copyIcon := "Copy01Icon"
 				if ctx.Now().Before(f.copiedUntil) {
@@ -820,10 +832,14 @@ func (d *desktop) sourceDiff(ctx *n.Context, tab *c.GitDiffTab) {
 					return
 				}
 				if !slices.Contains([]string{"text", "patch"}, f.result.State) {
-					label := map[string]string{"binary": tr.SourceControlDiffBinaryDescription(), "too-large": tr.SourceControlDiffTooLargeDescription(), "missing": tr.SourceControlDiffMissingDescription()}[f.result.State]
-					n.Text(ctx, label).Padding(8)
+					d.sourceDiffContent(ctx.Key("content"), v, src, f)
 					return
 				}
+				if f.media.picture && sourceDiffPicture(f.result) {
+					d.sourceDiffContent(ctx.Key("content"), v, src, f)
+					return
+				}
+				d.sourceDiffEncoding(ctx, f.result)
 				st := &f.state
 				st.Layout = editor.DiffSplit
 				if d.sourceDiffInline(v) || f.result.ChangeType == "added" || f.result.ChangeType == "deleted" {
@@ -947,8 +963,13 @@ func (d *desktop) releaseClosedDiffs(before, after *c.ChatView) {
 
 func (d *desktop) removeSourceDiff(id string) {
 	v := d.sourceControl.diffs[id]
-	if v != nil && v.persist != nil {
-		v.persist.Stop()
+	if v != nil {
+		if v.persist != nil {
+			v.persist.Stop()
+		}
+		for _, file := range v.files {
+			file.media.close()
+		}
 	}
 	delete(d.sourceControl.diffs, id)
 	if d.preferences != nil && d.preferences.Current.SourceDiffTabs[id].Open != nil {

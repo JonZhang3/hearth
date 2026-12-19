@@ -116,6 +116,25 @@ func (d *desktop) chatWebsiteResource(method, key string, load bool) chatWebsite
 	return *entry
 }
 
+// iconImages lists the pictures in an ICO file, each of them a file of its own
+// format.
+func iconImages(data []byte) [][]byte {
+	if len(data) < 6 || !bytes.Equal(data[:4], []byte{0, 0, 1, 0}) {
+		return nil
+	}
+	var images [][]byte
+	count := int(binary.LittleEndian.Uint16(data[4:6]))
+	for i := 0; i < count && 6+16*(i+1) <= len(data); i++ {
+		entry := data[6+16*i : 6+16*(i+1)]
+		length := uint64(binary.LittleEndian.Uint32(entry[8:12]))
+		start := uint64(binary.LittleEndian.Uint32(entry[12:16]))
+		if start+length <= uint64(len(data)) {
+			images = append(images, data[start:start+length])
+		}
+	}
+	return images
+}
+
 func decodeChatFavicon(mime string, data []byte) n.ImageSource {
 	if mime == "image/svg+xml" {
 		// The Native SVG parser is a static renderer with no network loader.
@@ -125,18 +144,9 @@ func decodeChatFavicon(mime string, data []byte) n.ImageSource {
 		return nil
 	}
 	if mime == "image/x-icon" || mime == "image/vnd.microsoft.icon" {
-		if len(data) < 6 || !bytes.Equal(data[:4], []byte{0, 0, 1, 0}) {
-			return nil
-		}
-		count := int(binary.LittleEndian.Uint16(data[4:6]))
-		for i := 0; i < count && 6+16*(i+1) <= len(data); i++ {
-			entry := data[6+16*i : 6+16*(i+1)]
-			length := uint64(binary.LittleEndian.Uint32(entry[8:12]))
-			start := uint64(binary.LittleEndian.Uint32(entry[12:16]))
-			if start+length <= uint64(len(data)) {
-				if decoded := decodeChatFavicon("image/png", data[start:start+length]); decoded != nil {
-					return decoded
-				}
+		for _, entry := range iconImages(data) {
+			if decoded := decodeChatFavicon("image/png", entry); decoded != nil {
+				return decoded
 			}
 		}
 		return nil

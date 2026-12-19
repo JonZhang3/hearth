@@ -64,13 +64,12 @@ type pdfLink struct {
 }
 
 // A hidden tab retains its document and reading state, but owns no page renders.
-func (v *fileView) hideFilePDF() {
-	s := &v.pdf
+func (s *filePDFState) hide() {
 	if s.ctx == nil {
 		return
 	}
 	if s.doc == nil && !s.failed {
-		v.closeFilePDF()
+		s.close()
 		return
 	}
 	s.hidden = true
@@ -87,55 +86,82 @@ func (v *fileView) hideFilePDF() {
 	}
 }
 
+func (s *filePDFState) close() {
+	if s.cancel != nil {
+		s.cancel()
+	}
+	*s = filePDFState{}
+}
+
 func (v *fileView) closeFilePDF() {
-	if v == nil {
+	if v != nil {
+		v.pdf.close()
+	}
+}
+
+// openPDF starts a fresh document from the bytes read returns. Closing s drops
+// a result still on its way.
+func (d *desktop) openPDF(s *filePDFState, read func(context.Context) ([]byte, error)) {
+	s.close()
+	life, cancel := context.WithCancel(context.Background())
+	*s = filePDFState{ctx: life, cancel: cancel, pages: map[int]*pdfPage{}, workers: make(chan struct{}, 2), scale: 1}
+	go func() {
+		limited, stop := context.WithTimeout(life, 45*time.Second)
+		data, err := read(limited)
+		stop()
+		var doc *pdfviewer.Document
+		if err == nil && life.Err() == nil {
+			doc, err = pdfviewer.Open(life, data)
+		}
+		mygo.RunOnMain(func() {
+			if life.Err() != nil {
+				return
+			}
+			s.doc, s.failed = doc, err != nil
+			d.window.Invalidate()
+		})
+	}()
+}
+
+// showPDF resumes what hide stopped.
+func (d *desktop) showPDF(s *filePDFState) {
+	if !s.hidden {
 		return
 	}
-	if v.pdf.cancel != nil {
-		v.pdf.cancel()
+	s.hidden = false
+	if s.pendingSearch {
+		query := s.searched
+		s.searched = ""
+		d.searchPDF(s, query)
 	}
-	v.pdf = filePDFState{}
+}
+
+func (d *desktop) pdfFitWidthLabel() string {
+	if d.tr.Locale == "ja" {
+		return "幅に合わせる"
+	}
+	if strings.HasPrefix(d.tr.Locale, "zh") {
+		return "适应宽度"
+	}
+	return "Fit width"
 }
 
 func (d *desktop) filePDF(ctx *n.Context, tab *c.FileTab, v *fileView) {
 	d.visiblePDFs = append(d.visiblePDFs, v)
 	state := &v.pdf
 	if state.result != v.result || state.ctx == nil {
-		v.closeFilePDF()
-		life, cancel := context.WithCancel(context.Background())
-		*state = filePDFState{result: v.result, ctx: life, cancel: cancel, pages: map[int]*pdfPage{}, workers: make(chan struct{}, 2), scale: 1}
 		file := *tab
-		go func() {
-			read, stop := context.WithTimeout(life, 45*time.Second)
-			var data []byte
-			var err error
+		d.openPDF(state, func(ctx context.Context) ([]byte, error) {
 			if file.ExternalPath != nil {
-				err = d.client.Request(read, "terminal.link.preview", terminalFileRequest(&file), &data)
-			} else {
-				data, err = d.readWorktreePreview(read, file.WorktreeID, file.RelativePath, "application/pdf", 50<<20)
+				var data []byte
+				err := d.client.Request(ctx, "terminal.link.preview", terminalFileRequest(&file), &data)
+				return data, err
 			}
-			stop()
-			var doc *pdfviewer.Document
-			if err == nil && life.Err() == nil {
-				doc, err = pdfviewer.Open(life, data)
-			}
-			mygo.RunOnMain(func() {
-				if life.Err() != nil || d.explorer.files[file.ID] != v {
-					return
-				}
-				state.doc, state.failed = doc, err != nil
-				d.window.Invalidate()
-			})
-		}()
+			return d.readWorktreePreview(ctx, file.WorktreeID, file.RelativePath, "application/pdf", 50<<20)
+		})
+		state.result = v.result
 	}
-	if state.hidden {
-		state.hidden = false
-		if state.pendingSearch {
-			query := state.searched
-			state.searched = ""
-			d.searchPDF(state, query)
-		}
-	}
+	d.showPDF(state)
 	if state.failed {
 		n.Text(ctx, d.tr.UserErrorsPreview()).TextColor(d.theme.Tokens.Color("foreground"))
 		return
@@ -173,13 +199,7 @@ func (d *desktop) filePDF(ctx *n.Context, tab *c.FileTab, v *fileView) {
 			state.zoom = max(0.25, min(5, state.scale*1.25))
 		}
 		n.Box(ctx).Width(1).Height(16).Margin(0, 5).Background(t.Tokens.Color("edge")).Shrink(0)
-		widthLabel := "Fit width"
-		if d.tr.Locale == "ja" {
-			widthLabel = "幅に合わせる"
-		} else if strings.HasPrefix(d.tr.Locale, "zh") {
-			widthLabel = "适应宽度"
-		}
-		if button("ArrowLeftRightIcon", widthLabel) {
+		if button("ArrowLeftRightIcon", d.pdfFitWidthLabel()) {
 			state.fitCurrentPage(0)
 		}
 		if button("ShrinkIcon", d.tr.SimulatorFit()) {
