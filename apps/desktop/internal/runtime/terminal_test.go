@@ -350,6 +350,8 @@ exec /bin/sleep 60
 		}
 		if guard := closeResult.(c.TerminalCloseResult); len(guard.Processes) != 1 {
 			t.Fatal("closing a directly launched Provider skipped confirmation")
+		} else if name := guard.Processes[0].ProcessName; name != "" {
+			t.Fatalf("closing a Provider claimed to stop Hearth's own process %q", name)
 		}
 		req.StreamID = "new"
 		if _, err = call(ctx, "attach", req); err != nil {

@@ -787,6 +787,11 @@ func (p *terminalPane) inspectClose(ctx context.Context) (c.TerminalCloseProcess
 	if !active && p.provider == "" {
 		return c.TerminalCloseProcess{}, false
 	}
+	// The PTY's own process is then Hearth's runner, not the Provider. The Tab
+	// title already names the Provider.
+	if p.provider != "" {
+		processName = ""
+	}
 	cwd := p.term.Dir()
 	if cwd == "" {
 		cwd = p.cwd
