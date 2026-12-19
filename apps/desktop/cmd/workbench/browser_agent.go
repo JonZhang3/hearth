@@ -139,9 +139,15 @@ func (d *desktop) callBrowserAgent(ctx context.Context, req c.BrowserAgentReques
 		_, _ = browserOnMain(ctx, func() (bool, error) {
 			released := false
 			for _, lease := range d.browser.agents {
-				if lease.owner == req.Owner && lease.connection == req.ConnectionID {
+				if lease.connection != req.ConnectionID {
+					continue
+				}
+				if lease.owner == req.Owner {
 					d.releaseBrowserAgentLease(lease)
+					d.returnBrowserAgentTab(lease)
 					released = true
+				} else if lease.openedBy == req.Owner {
+					lease.openedBy = ""
 				}
 			}
 			// A released SSH guest resets its tab to a blank page.

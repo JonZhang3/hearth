@@ -78,17 +78,15 @@ func validateBrowserAgentTarget(req c.BrowserAgentRequest, args browserAgentArgu
 	return nil
 }
 
-// closeBrowserAgentTab closes a tab the requesting Agent opened. Tabs the user
-// opened stay under the user's control.
+// closeBrowserAgentTab closes a tab the requesting Agent opened, also while
+// another Agent of the view holds it idle. Tabs the user opened stay under the
+// user's control.
 func (d *desktop) closeBrowserAgentTab(ctx context.Context, req c.BrowserAgentRequest, tab string) (c.BrowserAgentResult, error) {
 	key := browserKey{req.WorktreeID, tab}
 	removed, err := browserOnMain(ctx, func() (<-chan error, error) {
 		for _, lease := range d.browser.agents {
-			if lease.key != key || !lease.belongsTo(req) {
+			if lease.key != key || lease.openedBy != req.Owner || lease.connection != req.ConnectionID || lease.view != req.ViewID {
 				continue
-			}
-			if lease.existingTab {
-				break
 			}
 			if lease.busy {
 				return nil, errors.New("A browser operation is already running in this tab")
@@ -253,15 +251,34 @@ func (d *desktop) takeOverBrowserAgentTab(current, next *browserAgentLease) erro
 	}
 	next.openedBy = current.openedBy
 	next.existingTab = next.openedBy != next.owner
-	if current.events.dialog != nil {
-		// An open dialog blocks the page from reporting it again.
-		next.events.enabled, next.events.dialog = current.events.enabled, current.events.dialog
-	}
+	next.keepDialog(current)
 	if page != nil {
 		d.saveBrowser(page)
 	}
 	d.releaseBrowserAgentLease(current)
 	return nil
+}
+
+// returnBrowserAgentTab gives a tab back to the Agent that opened it once the
+// Agent that took it over is done, so its opener can still close it.
+func (d *desktop) returnBrowserAgentTab(released *browserAgentLease) {
+	if released.openedBy == "" || released.openedBy == released.owner || d.browser.closingTabs[released.key] {
+		return
+	}
+	lease := &browserAgentLease{
+		id: uuid.NewString(), owner: released.openedBy, openedBy: released.openedBy, view: released.view,
+		connection: released.connection, key: released.key,
+	}
+	lease.keepDialog(released)
+	d.browser.agents[lease.id] = lease
+}
+
+// keepDialog carries an open dialog over to the tab's next lease: it blocks
+// the page from reporting it again.
+func (lease *browserAgentLease) keepDialog(previous *browserAgentLease) {
+	if previous.events.dialog != nil {
+		lease.events.enabled, lease.events.dialog = previous.events.enabled, previous.events.dialog
+	}
 }
 
 type browserAgentNavigationHistory struct {

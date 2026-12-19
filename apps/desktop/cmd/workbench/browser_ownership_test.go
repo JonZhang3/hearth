@@ -89,4 +89,16 @@ func TestAgentsTakeTurnsOnATab(t *testing.T) {
 	if err != nil || again.existingTab {
 		t.Fatalf("the Agent that opened the Tab could not take it back: %+v, %v", again, err)
 	}
+	again.busy = false
+	third, err := d.reserveBrowserAgentTab(terminal, args, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	third.busy = false
+	d.releaseBrowserAgentLease(third)
+	d.returnBrowserAgentTab(third)
+	held, err := d.reserveBrowserAgentTab(chat, args, false)
+	if err != nil || held.existingTab || len(d.browser.agents) != 1 {
+		t.Fatalf("the Tab did not return to the Agent that opened it: %+v, %v", held, err)
+	}
 }
