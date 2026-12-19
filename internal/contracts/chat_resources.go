@@ -25,9 +25,6 @@ type ChatService struct {
 	ID    string          `json:"id"`
 	Name  string          `json:"name"`
 	Ports []ListeningPort `json:"ports"`
-	// Unattributed marks a service of the Worktree whose Chat is unknown.
-	// Closing a Chat leaves it running.
-	Unattributed bool `json:"unattributed,omitempty"`
 	// StartedAt is when a command without ports started, in Unix milliseconds.
 	StartedAt int64 `json:"startedAt,omitempty"`
 }

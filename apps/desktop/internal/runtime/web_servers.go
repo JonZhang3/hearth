@@ -66,8 +66,8 @@ type webOwnedListener struct {
 	// so a listener can be traced to the command that started it.
 	ancestors []int
 	origin    serviceOrigin
-	// provider is an agent process of a Chat itself; agentPart is one the
-	// agent runs for itself, such as an MCP server.
+	// provider is an agent process of a Chat itself; agentPart is an
+	// agent in a Terminal, or what it runs for itself, such as an MCP server.
 	provider, agentPart bool
 }
 
@@ -292,7 +292,7 @@ func (m *WebServerMonitor) collect(ctx context.Context) ([]webOwnedListener, err
 		ancestors := processAncestors(listener.pid, rows, m.runtimePID)
 		owned = append(owned, webOwnedListener{
 			webListener: listener, worktree: worktree, name: webServerName(row.exe, row.args), start: processStartMicros(listener.pid), ancestors: ancestors,
-			origin: origin, provider: ownProvider(listener.pid), agentPart: codexPart(ancestors, rows) || origin.tab != "" && terminalAgentPart(origin, ancestors, rows),
+			origin: origin, provider: ownProvider(listener.pid), agentPart: origin.tab != "" && terminalAgentPart(origin, ancestors, rows),
 		})
 	}
 	if len(containers) > 0 {
@@ -371,14 +371,6 @@ func processAncestors(pid int, rows map[int]processRow, runtimePID int) []int {
 		pid = row.ppid
 	}
 	return chain
-}
-
-// codexPart reports a process a shared Codex app-server started. Codex marks
-// what its shell tool runs, so one without the mark is part of Codex.
-func codexPart(ancestors []int, rows map[int]processRow) bool {
-	return slices.ContainsFunc(ancestors, func(pid int) bool {
-		return ownProvider(pid) && strings.Contains(strings.ToLower(filepath.Base(rows[pid].exe)), "codex")
-	})
 }
 
 // terminalAgentPart reports an agent that runs in a Terminal, or a process

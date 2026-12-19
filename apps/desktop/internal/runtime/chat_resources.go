@@ -102,7 +102,7 @@ func (r *ChatResources) Handle(ctx context.Context, request c.Request) (any, err
 		if err != nil {
 			return nil, err
 		}
-		services, err := r.services(ctx, input.WorktreeID, owner, true)
+		services, err := r.services(ctx, input.WorktreeID, owner)
 		if err != nil {
 			return nil, err
 		}
@@ -224,7 +224,7 @@ func (r *ChatResources) inspectEnding(ctx context.Context, input c.ChatResources
 	if err != nil {
 		return nil, err
 	}
-	if ending.Services, err = r.services(ctx, input.WorktreeID, owner, false); err != nil {
+	if ending.Services, err = r.services(ctx, input.WorktreeID, owner); err != nil {
 		return nil, err
 	}
 	// What is about to lose its Chat counts however briefly it has run.
@@ -236,33 +236,29 @@ func (r *ChatResources) inspectEnding(ctx context.Context, input c.ChatResources
 	return ending, ctx.Err()
 }
 
-// services lists what the Chat started and, with unattributed, also the
-// Worktree's services no Chat, Terminal or command is known to have started.
-func (r *ChatResources) services(ctx context.Context, worktree string, owner chatOwner, unattributed bool) ([]c.ChatService, error) {
+// services lists the servers the Chat started. One whose Chat is unknown is
+// no Chat's: working in the Worktree does not tell who started it.
+func (r *ChatResources) services(ctx context.Context, worktree string, owner chatOwner) ([]c.ChatService, error) {
 	result := []c.ChatService{}
 	if AssertLocalWorktree(r.storage, worktree) != nil {
 		return result, nil
 	}
 	commands := r.terminals.commandProcesses(worktree)
-	found, err := r.web.services(ctx, func(listener webOwnedListener) (bool, bool) {
+	found, err := r.web.services(ctx, func(listener webOwnedListener) bool {
 		if listenerOwner(listener.ancestors, commands) != "" {
-			return false, false
+			return false
 		}
 		origin := listener.origin
 		switch {
 		case origin.tab != "":
-			return !listener.agentPart && owner.tabs[origin.tab], false
+			return !listener.agentPart && owner.tabs[origin.tab]
 		case origin.thread != "":
-			return origin.tool && owner.threads[origin.thread], false
+			return origin.tool && owner.threads[origin.thread]
 		case origin.session != "":
 			thread, err := r.storage.threadOfNativeSession(ctx, origin.session)
-			if err == nil && thread != "" {
-				return owner.threads[thread], false
-			}
-		case listener.agentPart:
-			return false, false
+			return err == nil && thread != "" && owner.threads[thread]
 		}
-		return unattributed && listener.worktree == worktree, true
+		return false
 	})
 	return append(result, found...), err
 }
@@ -493,22 +489,19 @@ func (l webOwnedListener) serviceID() string {
 	return serviceProcess{l.pid, l.start}.id()
 }
 
-// services groups listening processes include accepts by process. include also
-// reports a service whose Chat is unknown.
-func (m *WebServerMonitor) services(ctx context.Context, include func(webOwnedListener) (included, unattributed bool)) ([]c.ChatService, error) {
+// services groups listening processes include accepts by process.
+func (m *WebServerMonitor) services(ctx context.Context, include func(webOwnedListener) bool) ([]c.ChatService, error) {
 	scan, err := m.sweep(ctx)
 	if err != nil || scan == nil {
 		return nil, err
 	}
 	var owned []webOwnedListener
-	unknown := map[string]bool{}
 	for _, listener := range scan.listeners {
 		if listener.container != "" || listener.pid <= 0 || listener.provider {
 			continue
 		}
-		if included, unattributed := include(listener); included {
+		if include(listener) {
 			owned = append(owned, listener)
-			unknown[listener.serviceID()] = unattributed
 		}
 	}
 	m.probeListeners(ctx, owned)
@@ -520,7 +513,7 @@ func (m *WebServerMonitor) services(ctx context.Context, include func(webOwnedLi
 		index := slices.IndexFunc(result, func(s c.ChatService) bool { return s.ID == id })
 		if index < 0 {
 			index = len(result)
-			result = append(result, c.ChatService{ID: id, Name: listener.name, Unattributed: unknown[id]})
+			result = append(result, c.ChatService{ID: id, Name: listener.name})
 		}
 		host := webDisplayHost(listener.host)
 		port := c.ListeningPort{Port: listener.port, Host: host}
@@ -772,7 +765,7 @@ func (r *ChatResources) running(ctx context.Context, worktrees []string) ([]c.Pr
 	}
 	seen := map[string]bool{}
 	for _, worktree := range worktrees {
-		services, err := r.services(ctx, worktree, owner, false)
+		services, err := r.services(ctx, worktree, owner)
 		if err != nil {
 			return nil, err
 		}

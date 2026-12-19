@@ -145,8 +145,7 @@ func (client *Client) CloseChatView(ctx context.Context, input c.ChatResourcesRe
 	return c.ParseChatView(raw)
 }
 
-// ChatServices lists the services a Chat started, and those of its Worktree
-// whose Chat is unknown.
+// ChatServices lists the background tasks a Chat started.
 func (client *Client) ChatServices(ctx context.Context, input c.ChatResourcesRequest) ([]c.ChatService, error) {
 	var result []c.ChatService
 	err := client.Request(ctx, "chatView.services", input, &result)

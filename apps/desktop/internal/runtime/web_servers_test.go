@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"reflect"
 	goruntime "runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -282,7 +283,7 @@ func TestComposePortsOfAnotherComputerAreNotOffered(t *testing.T) {
 
 // Closing a Chat stops the servers that Chat left running, detached ones
 // included, and no one else's: not another Chat's, not an agent's own
-// process, and not one whose Chat is unknown, which is only listed. Removing
+// process, and not one whose Chat is unknown, which no Chat lists. Removing
 // the Project stops nothing the person has not agreed to. A command the agent
 // left running without a port counts as one task with all its processes, and
 // the Chat lists it only once it has run for a while.
@@ -373,18 +374,26 @@ func TestChatServicesBelongToTheChatThatStartedThem(t *testing.T) {
 	var listed map[int]c.ChatService
 	for deadline := time.Now().Add(15 * time.Second); ; time.Sleep(200 * time.Millisecond) {
 		listed = pids(call("chatView.services", chat).([]c.ChatService))
-		if len(listed) == 2 || time.Now().After(deadline) {
+		// Only servers the scan has found can be told apart.
+		scan, err := resources.web.sweep(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		missing := slices.DeleteFunc([]int{mine, other, agent, unknown}, func(pid int) bool {
+			return slices.ContainsFunc(scan.listeners, func(l webOwnedListener) bool { return l.pid == pid })
+		})
+		if len(missing) == 0 && listed[mine].ID != "" {
 			break
 		}
+		if time.Now().After(deadline) {
+			t.Fatalf("servers %v were not found; the Chat lists %+v", missing, listed)
+		}
 	}
-	if service, ok := listed[mine]; !ok || service.Unattributed || len(service.Ports) != 1 {
+	if service, ok := listed[mine]; !ok || len(service.Ports) != 1 {
 		t.Fatalf("the Chat's server is not its own: %+v", listed)
 	}
-	if service, ok := listed[unknown]; !ok || !service.Unattributed {
-		t.Fatalf("a server of unknown origin is not marked as such: %+v", listed)
-	}
-	if len(listed) != 2 {
-		t.Fatalf("the Chat lists processes it does not own (other %d, agent %d): %+v", other, agent, listed)
+	if len(listed) != 1 {
+		t.Fatalf("the Chat lists processes it does not own (other %d, agent %d, unknown %d): %+v", other, agent, unknown, listed)
 	}
 	ending := call("chatView.inspectClose", chat).(*c.ChatEnding)
 	if found := pids(ending.Services); len(ending.Services) != 2 || found[mine].ID == "" || found[task].ID == "" {

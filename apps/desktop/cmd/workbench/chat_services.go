@@ -170,7 +170,7 @@ func (d *desktop) chatTaskElapsed(service c.ChatService, now time.Time) string {
 }
 
 // chatServiceDetails lists the background tasks of the Chat in its details
-// card, and the servers of its Worktree whose Chat is unknown.
+// card.
 func (d *desktop) chatServiceDetails(ctx *n.Context) {
 	d.followChatServices()
 	w, t, tr := &d.chatServices, d.theme, d.tr
