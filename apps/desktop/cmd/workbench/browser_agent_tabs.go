@@ -212,6 +212,10 @@ func (d *desktop) reserveBrowserAgentTab(req c.BrowserAgentRequest, args browser
 			return nil, errors.New("Browser tab is unavailable")
 		}
 		key := browserKey{req.WorktreeID, target}
+		if page := d.browser.pages[key]; page != nil && page.remoteGuest {
+			// Its network belongs to the SSH session it was opened from.
+			return nil, errors.New("Browser tab is already attached to another browser session")
+		}
 		chosen = &browserAgentLease{
 			id: uuid.NewString(), owner: req.Owner, view: req.ViewID, connection: req.ConnectionID,
 			key: key, existingTab: !create,

@@ -1,6 +1,7 @@
 package browser
 
 import (
+	"errors"
 	"net"
 	"os"
 	"testing"
@@ -28,7 +29,7 @@ func TestRemoteBrowserForwardAuthorizesOnlyItsLiteralEndpoint(t *testing.T) {
 		t.Fatal(err)
 	}
 	port := listener.Addr().(*net.TCPAddr).Port
-	p.SetForward(port)
+	p.SetForwards(port)
 	_, number, _ := net.SplitHostPort(listener.Addr().String())
 	if conn, err := client.Dial("tcp", net.JoinHostPort("localhost", number)); err == nil {
 		_ = conn.Close()
@@ -44,7 +45,13 @@ func TestRemoteBrowserForwardAuthorizesOnlyItsLiteralEndpoint(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = peer.Close() }()
-	p.SetForward(0)
+	// A window opened from the page may reach a listener of its own.
+	p.SetForwards(port, port+1)
+	_ = peer.SetReadDeadline(time.Now().Add(200 * time.Millisecond))
+	if _, err := peer.Read(make([]byte, 1)); !errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Fatalf("another listener's grant ended this connection: %v", err)
+	}
+	p.SetForwards(port + 1)
 	_ = peer.SetReadDeadline(time.Now().Add(3 * time.Second))
 	var b [1]byte
 	if _, err := peer.Read(b[:]); err == nil {

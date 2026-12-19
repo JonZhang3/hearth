@@ -647,12 +647,12 @@ func (d *desktop) prepareBrowserNavigation(ctx context.Context, lease *browserAg
 		}
 		page.agentStarting = false
 		if req.RemoteNetwork {
-			page.remoteProxy.SetForward(next.LocalPort)
-			page.page.Send(b.AutomationNetwork, "", float64(next.LocalPort))
 			if page.sshForward.ID != next.ID {
 				d.releasePageForward(page)
 			}
 			page.sshForward = next
+			d.syncRemoteForwards(page.remoteProxy)
+			page.page.Send(b.AutomationNetwork, "", float64(next.LocalPort))
 			page.forwardNavigating = true
 		}
 		return true, nil
@@ -669,6 +669,22 @@ func (d *desktop) removeBrowserForward(id string) {
 	_ = d.client.RequestWrite(ctx, "sshForward.remove", map[string]string{"id": id}, nil)
 }
 
+// syncRemoteForwards lets a proxy reach the SSH listeners of its pages only.
+func (d *desktop) syncRemoteForwards(proxy *b.RemoteProxy) {
+	if proxy == nil {
+		return
+	}
+	var ports []int
+	for _, page := range d.browser.pages {
+		if page.remoteProxy == proxy && page.sshForward.ID != "" {
+			ports = append(ports, page.sshForward.LocalPort)
+		}
+	}
+	proxy.SetForwards(ports...)
+}
+
+// releasePageForward removes a page's forward once no window opened from the
+// page, nor the page that opened it, uses it.
 func (d *desktop) releasePageForward(page *browserPage) {
 	if id := page.sshForward.ID; id != "" {
 		if page.retiredForwardPorts == nil {
@@ -676,6 +692,12 @@ func (d *desktop) releasePageForward(page *browserPage) {
 		}
 		page.retiredForwardPorts[page.sshForward.LocalPort] = true
 		page.sshForward = c.SSHPortForward{}
+		d.syncRemoteForwards(page.remoteProxy)
+		for _, other := range d.browser.pages {
+			if other.sshForward.ID == id {
+				return
+			}
+		}
 		d.runCloseWork(func() { d.removeBrowserForward(id) })
 	}
 }
@@ -687,9 +709,6 @@ func (d *desktop) releaseForwardOutsidePage(page *browserPage, address string) {
 	target, err := url.Parse(address)
 	if err == nil && target.Hostname() == "127.0.0.1" && target.Port() == strconv.Itoa(page.sshForward.LocalPort) {
 		return
-	}
-	if page.remoteProxy != nil {
-		page.remoteProxy.SetForward(0)
 	}
 	if page.page != nil {
 		page.page.Send(b.AutomationNetwork, "", 0)

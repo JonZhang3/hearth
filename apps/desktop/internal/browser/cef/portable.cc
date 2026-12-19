@@ -311,7 +311,7 @@ class Page final : public CefClient,
                      const CefPopupFeatures&, CefWindowInfo&,
                      CefRefPtr<CefClient>&, CefBrowserSettings&,
                      CefRefPtr<CefDictionaryValue>&, bool*) override {
-    if (automation.CanOpenExternalPopup() && gesture && allowed(url))
+    if (automation.CanOpenPopup() && gesture && allowed(url))
       text(kPopup, url, disposition == CEF_WOD_NEW_BACKGROUND_TAB);
     return true;
   }

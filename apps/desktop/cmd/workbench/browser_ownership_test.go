@@ -54,6 +54,54 @@ func TestPrivatePopupSharesItsOpenersProfile(t *testing.T) {
 	}
 }
 
+// A link opened from a page on an SSH host stays in that page's network and
+// session, which last until the last of their Tabs closes. Elsewhere its
+// address would reach this computer instead of the host.
+func TestRemotePopupSharesItsOpenersNetwork(t *testing.T) {
+	t.Parallel()
+	proxy, err := b.NewRemoteProxy()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer proxy.Close()
+	engine := &profileEngine{}
+	d := &desktop{}
+	d.browser.engine = engine
+	d.browser.pages = map[browserKey]*browserPage{}
+	openerKey := browserKey{"w", "opener"}
+	forward := c.SSHPortForward{ID: "forward", LocalPort: 4100}
+	opener := &browserPage{tab: c.BrowserTab{ViewTabBase: c.ViewTabBase{ID: "opener"}, WorktreeID: "w", ProfileID: "private"},
+		remoteGuest: true, remoteProxy: proxy, sshForward: forward}
+	d.browser.pages[openerKey] = opener
+	window := func(address string) (browserKey, *browserPage) {
+		tab := newBrowserTab("w", blankBrowserPage, opener.tab.ProfileID)
+		return browserKey{"w", tab.ID}, d.shareRemoteNetwork(opener, tab, address)
+	}
+	popupKey, popup := window("http://127.0.0.1:4100/next")
+	if popup.guestAddress() != "http://127.0.0.1:4100/next" || popup.sshForward != forward || d.browserProfileBase(popupKey, popup) != proxy.Profile() {
+		t.Fatalf("the window left its opener's network: %+v", popup)
+	}
+	if _, other := window("http://127.0.0.1:9000/"); other.sshForward.ID != "" {
+		t.Fatal("a link to this computer's own port gained a forward")
+	} else {
+		d.releaseBrowserPage(browserKey{"w", other.tab.ID}, other)
+	}
+	if _, err := d.reserveBrowserAgentTab(c.BrowserAgentRequest{Owner: "chat", WorktreeID: "w", ViewID: "view", LocalChat: true},
+		browserAgentArguments{TabID: popupKey.tab}, false); err == nil {
+		t.Fatal("a local Agent took a page of the SSH host")
+	}
+	// Removing the shared forward here would need a Runtime, and panic.
+	d.releaseBrowserPage(openerKey, opener)
+	if slices.Contains(engine.released, proxy.Profile()) || popup.sshForward != forward {
+		t.Fatal("closing the opener cut its window off")
+	}
+	popup.sshForward = c.SSHPortForward{}
+	d.releaseBrowserPage(popupKey, popup)
+	if !slices.Contains(engine.released, proxy.Profile()) {
+		t.Fatal("the session outlived its last Tab")
+	}
+}
+
 // Agents of one view take turns on its Tabs, but never interrupt a running
 // operation, reach another view's Tab, or close a Tab another Agent opened.
 func TestAgentsTakeTurnsOnATab(t *testing.T) {

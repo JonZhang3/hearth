@@ -144,12 +144,15 @@ type browserPage struct {
 	pointerSequence uint64
 	agentStatus     *browserAgentStatus
 	// agentDownload is the Agent waiting for this page's next download.
-	agentDownload                               *browserAgentLease
-	downloadSites                               browserDownloadSites
-	annotation                                  *browserAnnotationSession
-	device                                      browserDeviceState
-	remoteProxy                                 *b.RemoteProxy
-	agentStarting, remoteGuest                  bool
+	agentDownload              *browserAgentLease
+	downloadSites              browserDownloadSites
+	annotation                 *browserAnnotationSession
+	device                     browserDeviceState
+	remoteProxy                *b.RemoteProxy
+	agentStarting, remoteGuest bool
+	// remoteStarting is a window of an SSH page until it leaves the blank page
+	// it starts on, which it must while its network is set up.
+	remoteStarting                              bool
 	sshForward                                  c.SSHPortForward
 	retiredForwardPorts                         map[int]bool
 	forwardNavigating                           bool
@@ -207,32 +210,63 @@ func newBrowserTab(worktree, address, profile string) *c.BrowserTab {
 
 // openBrowserPopup opens a link the page sent to a new window in a Browser
 // Tab beside the page, with the page's profile. When no Tab can open, the
-// link goes to the system browser rather than being dropped.
+// link goes to the system browser rather than being dropped. An SSH page's
+// link means something only in that page's network, so it never leaves it.
 func (d *desktop) openBrowserPopup(opener *browserPage, address string, background bool) {
 	if !validBrowserURL(address) || address == blankBrowserPage {
 		return
 	}
+	remote := opener.remoteGuest
+	unopened := func() {
+		if remote {
+			d.toasts.Show(u.ToastError, d.tr.BrowserActionFailed(), u.ToastOptions{})
+			return
+		}
+		d.openBrowserExternal(address)
+	}
 	session := d.data.Session
 	if session == nil || session.WorktreeID != opener.tab.WorktreeID || d.worktreeBusy(session.WorktreeID) || !viewHasTab(session, opener.tab.ID) {
-		d.openBrowserExternal(address)
+		unopened()
 		return
 	}
 	tab := newBrowserTab(session.WorktreeID, address, opener.tab.ProfileID)
 	key := browserKey{tab.WorktreeID, tab.ID}
-	d.sharePrivateProfile(opener, key)
+	release := func() { d.releasePrivateProfile(key) }
+	if remote {
+		// The address and its network do not outlast this run.
+		tab.URL = blankBrowserPage
+		page := d.shareRemoteNetwork(opener, tab, address)
+		release = func() { d.releaseBrowserPage(key, page) }
+	} else {
+		d.sharePrivateProfile(opener, key)
+	}
 	d.changeChatView(session.WorktreeID, func(current *c.ChatView) (*c.ChatView, error) {
 		next, err := core.InsertViewTabBeside(current, tab, opener.tab.ID, background)
 		if err != nil {
-			mygo.RunOnMain(func() { d.releasePrivateProfile(key) })
+			mygo.RunOnMain(release)
 		} else if !viewHasTab(next, tab.ID) {
 			// The page closed or moved before the write ran.
 			mygo.RunOnMain(func() {
-				d.releasePrivateProfile(key)
-				d.openBrowserExternal(address)
+				release()
+				unopened()
 			})
 		}
 		return next, err
 	})
+}
+
+// shareRemoteNetwork gives a window opened from an SSH page that page's
+// network and session: its proxy, which names their shared profile, and its
+// forward when the link leads there. Both last until the last of them closes.
+func (d *desktop) shareRemoteNetwork(opener *browserPage, tab *c.BrowserTab, address string) *browserPage {
+	page := d.browserView(tab)
+	page.remoteGuest, page.remoteProxy = true, opener.remoteProxy
+	page.tab.URL, page.address, page.pendingAddress, page.focusAddress = address, address, address, false
+	if target, err := url.Parse(address); err == nil && opener.sshForward.ID != "" &&
+		target.Hostname() == "127.0.0.1" && target.Port() == strconv.Itoa(opener.sshForward.LocalPort) {
+		page.sshForward = opener.sshForward
+	}
+	return page
 }
 
 func (d *desktop) browserView(tab *c.BrowserTab) *browserPage {
@@ -290,7 +324,9 @@ func (d *desktop) openBrowserGuest(key browserKey, page *browserPage, address st
 	profile := d.browserStorageProfile(key, page)
 	generation := page.generation
 	guestURL := address
-	if page.agentStarting {
+	// A request made before the guest has its network would be refused.
+	remoteWindow := page.remoteGuest && page.agentOwner == "" && address != blankBrowserPage
+	if page.agentStarting || remoteWindow {
 		guestURL = blankBrowserPage
 	}
 	guest, err := d.browser.engine.Open(d.window, profile, guestURL, func(event b.Event) {
@@ -329,6 +365,11 @@ func (d *desktop) openBrowserGuest(key browserKey, page *browserPage, address st
 	page.failed = false
 	page.page = guest
 	page.storageProfile = profile
+	if remoteWindow {
+		page.remoteStarting = true
+		guest.Send(b.AutomationNetwork, "", float64(page.sshForward.LocalPort))
+		guest.Send(b.Navigate, address, 0)
+	}
 	if !page.visible {
 		guest.Send(b.Visible, "", 0)
 	}
@@ -453,7 +494,8 @@ func (d *desktop) closeBrowserGuest(page *browserPage) {
 	d.closeAnnotation(page)
 	page.closeFind()
 	d.detachBrowserAgent(page)
-	page.retiredForwardPorts = nil
+	d.releasePageForward(page)
+	page.retiredForwardPorts, page.remoteStarting = nil, false
 	d.browser.generation++
 	page.generation = d.browser.generation
 	page.rendererFrames = nil
@@ -465,12 +507,17 @@ func (d *desktop) closeBrowserGuest(page *browserPage) {
 	}
 	page.visible = false
 	if page.remoteGuest {
-		if page.remoteProxy != nil {
+		proxy := page.remoteProxy
+		page.remoteProxy = nil
+		shared := false
+		for _, other := range d.browser.pages {
+			shared = shared || other.remoteProxy == proxy
+		}
+		if proxy != nil && !shared {
 			if d.browser.engine != nil {
-				d.browser.engine.ReleasePrivateProfile(page.remoteProxy.Profile())
+				d.browser.engine.ReleasePrivateProfile(proxy.Profile())
 			}
-			page.remoteProxy.Close()
-			page.remoteProxy = nil
+			proxy.Close()
 		}
 		page.remoteGuest = false
 		page.failed, page.loading, page.back, page.forward = false, false, false, false
@@ -639,10 +686,14 @@ func (d *desktop) processBrowserEvents() {
 			page.trackRendererFrame(item.key.worktree, event)
 		case b.Loading:
 			page.loading, page.back, page.forward = event.A != 0, event.B != 0, event.C != 0
-			if !page.loading && !page.failed {
+			if !page.loading && !page.failed && !page.remoteStarting {
 				page.pendingAddress = ""
 			}
 		case b.Address:
+			if page.remoteStarting && event.Text == blankBrowserPage {
+				continue
+			}
+			page.remoteStarting = false
 			if !page.forwardNavigating {
 				d.releaseForwardOutsidePage(page, event.Text)
 			}

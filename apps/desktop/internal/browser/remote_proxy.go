@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net"
 	"net/netip"
+	"slices"
 	"strconv"
 	"sync"
 	"syscall"
@@ -13,15 +14,20 @@ import (
 	socks "github.com/things-go/go-socks5"
 )
 
-// RemoteProxy owns the TCP connections of a single SSH browser guest.
+// RemoteProxy owns the TCP connections of an SSH browser guest and of the
+// windows opened from it.
 type RemoteProxy struct {
 	listener net.Listener
 	ctx      context.Context
 	cancel   context.CancelFunc
 	mu       sync.Mutex
-	port     int
-	forward  context.Context
-	revoke   context.CancelFunc
+	forwards map[int]proxyForward
+}
+
+// proxyForward lasts as long as the proxy may reach one SSH listener.
+type proxyForward struct {
+	ctx    context.Context
+	revoke context.CancelFunc
 }
 
 // NewRemoteProxy starts a loopback-only SOCKS listener for a private Chromium context.
@@ -31,7 +37,7 @@ func NewRemoteProxy() (*RemoteProxy, error) {
 		return nil, err
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	p := &RemoteProxy{listener: listener, ctx: ctx, cancel: cancel}
+	p := &RemoteProxy{listener: listener, ctx: ctx, cancel: cancel, forwards: map[int]proxyForward{}}
 	server := socks.NewServer(
 		socks.WithRule(&socks.PermitCommand{EnableConnect: true}),
 		socks.WithResolver(deferBrowserDNS{}),
@@ -58,18 +64,23 @@ func (p *RemoteProxy) Profile() string {
 	return "private-ssh-" + strconv.Itoa(p.listener.Addr().(*net.TCPAddr).Port)
 }
 
-// SetForward revokes existing tunnels to the previous SSH listener.
-func (p *RemoteProxy) SetForward(port int) {
+// SetForwards names the SSH listeners the proxy may reach and revokes existing
+// tunnels to any other.
+func (p *RemoteProxy) SetForwards(ports ...int) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.port == port {
-		return
+	for port, forward := range p.forwards {
+		if !slices.Contains(ports, port) {
+			forward.revoke()
+			delete(p.forwards, port)
+		}
 	}
-	if p.revoke != nil {
-		p.revoke()
+	for _, port := range ports {
+		if _, known := p.forwards[port]; !known && port > 0 {
+			ctx, revoke := context.WithCancel(p.ctx)
+			p.forwards[port] = proxyForward{ctx, revoke}
+		}
 	}
-	p.port = port
-	p.forward, p.revoke = context.WithCancel(p.ctx)
 }
 
 // Close retires the listener, pending dials and established streams.
@@ -88,10 +99,11 @@ func (deferBrowserDNS) Resolve(ctx context.Context, _ string) (context.Context, 
 
 func (p *RemoteProxy) dial(_ context.Context, network, address string) (net.Conn, error) {
 	p.mu.Lock()
-	ctx := p.ctx
-	forward := p.port > 0 && address == net.JoinHostPort("127.0.0.1", strconv.Itoa(p.port))
-	if forward {
-		ctx = p.forward
+	ctx, forward := p.ctx, false
+	for port, allowed := range p.forwards {
+		if address == net.JoinHostPort("127.0.0.1", strconv.Itoa(port)) {
+			ctx, forward = allowed.ctx, true
+		}
 	}
 	p.mu.Unlock()
 	d := net.Dialer{Timeout: 20 * time.Second, ControlContext: func(_ context.Context, _, endpoint string, _ syscall.RawConn) error {

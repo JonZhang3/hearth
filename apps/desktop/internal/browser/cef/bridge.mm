@@ -614,7 +614,7 @@ class Client final : public CefClient,
                      bool user_gesture, const CefPopupFeatures&, CefWindowInfo&,
                      CefRefPtr<CefClient>&, CefBrowserSettings&,
                      CefRefPtr<CefDictionaryValue>&, bool*) override {
-    if (automation.CanOpenExternalPopup() && user_gesture && Allowed(url.ToString()))
+    if (automation.CanOpenPopup() && user_gesture && Allowed(url.ToString()))
       Notify(9, url, disposition == CEF_WOD_NEW_BACKGROUND_TAB);
     return true;
   }

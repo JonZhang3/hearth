@@ -161,10 +161,10 @@ class Automation {
         CefString(&parts.port).ToString() == std::to_string(port);
   }
 
-  // Only local user gestures may hand a popup to the system browser. A press
-  // or key the user made after the Agent's last input is the user's own.
-  bool CanOpenExternalPopup() const {
-    if (remote_port_.load() >= 0) return false;
+  // Only the user may open a new window, never the Agent's synthetic input. A
+  // press or key the user made after the Agent's last input is the user's own.
+  // The desktop keeps the new window of an SSH page in that page's network.
+  bool CanOpenPopup() const {
     if (!handler_ || !handler_->InputRecent()) return true;
     const int64_t user = user_input_.load();
     return !handler_->InputPending() && user != 0 && user > handler_->LastInput();
