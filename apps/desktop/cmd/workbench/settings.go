@@ -100,14 +100,7 @@ func (d *desktop) applyPreferences() {
 		d.tr = i18n.Translator{Locale: locale}
 		mygo.App.SetLocale(locale)
 		d.syncBrowserLanguage()
-		for _, item := range d.shortcutMenuItems {
-			item.SetLabel(d.tr.ShortcutCommand(item.ID))
-		}
-		if menu := mygo.App.Menu(); menu != nil {
-			if closeWindow := menu.ItemByID(closeWorkbenchWindowMenuID); closeWindow != nil {
-				closeWindow.SetLabel(d.tr.WindowHeaderCommandsClose())
-			}
-		}
+		d.relabelApplicationMenu()
 		for _, terminal := range d.terminals {
 			if terminal.window != nil && terminal.tab != nil {
 				terminal.window.SetTitle(d.terminalDisplayTitle(terminal.tab))

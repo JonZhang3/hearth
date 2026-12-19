@@ -48,6 +48,7 @@ func (d *desktop) mountApplicationUpdates(root string) {
 					return
 				}
 				d.updates.snapshot = snapshot
+				d.syncApplicationMenu()
 				if d.window != nil {
 					d.window.Invalidate()
 				}
@@ -163,6 +164,32 @@ func (d *desktop) applicationUpdateLabel(snapshot c.AppUpdateSnapshot) string {
 	}
 }
 
+// applicationUpdateBlocked reports an update step that is running, and whether
+// a new one may not start.
+func applicationUpdateBlocked(state c.AppUpdateSnapshot) (busy, disabled bool) {
+	busy = state.Phase == "checking" || state.Phase == "downloading" || state.Phase == "preparing" || state.Phase == "installing"
+	return busy, state.Mode == "disabled" || busy ||
+		state.Phase == "error" && (state.Error == nil || state.Error.RetryAction == nil)
+}
+
+// runApplicationUpdate takes the next step of an update: download, install, or
+// look for one.
+func (d *desktop) runApplicationUpdate() {
+	switch d.updates.snapshot.Action() {
+	case "download":
+		go d.updates.owner.Download()
+	case "install":
+		go d.updates.owner.Install()
+	default:
+		upToDate := d.tr.AppUpdatesUpToDate()
+		go func() {
+			if d.updates.owner.Check().Phase == "up-to-date" {
+				d.toasts.Show(u.ToastSuccess, upToDate, u.ToastOptions{})
+			}
+		}()
+	}
+}
+
 func (d *desktop) applicationUpdateRow() settingRow {
 	state, tr, t := d.updates.snapshot, d.tr, d.theme
 	action := state.Action()
@@ -173,12 +200,10 @@ func (d *desktop) applicationUpdateRow() settingRow {
 	if state.Phase == "available" {
 		label = tr.AppUpdatesDownloadUpdate()
 	}
-	busy := state.Phase == "checking" || state.Phase == "downloading" || state.Phase == "preparing" || state.Phase == "installing"
+	busy, disabled := applicationUpdateBlocked(state)
 	if busy {
 		label = d.applicationUpdateLabel(state)
 	}
-	disabled := state.Mode == "disabled" || busy ||
-		state.Phase == "error" && action == "" && (state.Error == nil || state.Error.RetryAction == nil)
 	row := settingRow{
 		id: "general-app-updates", section: "general", inlineControl: true,
 		label: tr.AppUpdatesTitle(state.CurrentVersion), keywords: []string{"update", "version", "download", "release", tr.AppUpdatesCheck()},
@@ -186,18 +211,7 @@ func (d *desktop) applicationUpdateRow() settingRow {
 			if !d.settingButton(ctx, u.ButtonOptions{Label: label, Variant: variant, Disabled: disabled}).Busy(busy).Clicked() {
 				return
 			}
-			switch action {
-			case "download":
-				go d.updates.owner.Download()
-			case "install":
-				go d.updates.owner.Install()
-			default:
-				go func() {
-					if d.updates.owner.Check().Phase == "up-to-date" {
-						d.toasts.Show(u.ToastSuccess, tr.AppUpdatesUpToDate(), u.ToastOptions{})
-					}
-				}()
-			}
+			d.runApplicationUpdate()
 		},
 	}
 	var availableLabel, announcement string
@@ -302,13 +316,8 @@ func (d *desktop) applicationUpdateButton(ctx *n.Context) {
 		}
 	}})
 	button.Busy(busy)
-	if button.Clicked() {
-		switch action {
-		case "download":
-			go d.updates.owner.Download()
-		case "install":
-			go d.updates.owner.Install()
-		}
+	if button.Clicked() && action != "" {
+		d.runApplicationUpdate()
 	}
 	tooltip := label
 	if state.Phase == "available" {

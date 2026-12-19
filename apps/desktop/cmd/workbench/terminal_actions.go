@@ -316,6 +316,7 @@ func (d *desktop) detachTerminal(tab *c.TerminalTab, view *desktopTerminal) {
 	var toaster u.ToasterState
 	window := mygo.NewWindow(mygo.WindowOptions{Title: d.terminalDisplayTitle(tab), Width: 820, Height: 540, Content: n.View(func(ctx *n.Context) {
 		d.theme.Apply(ctx)
+		d.dispatchDetachedShortcuts(ctx, view)
 		d.renderTerminalView(ctx, tab, view)
 		d.renderToasts(ctx, view.window, &toaster, false)
 	})})

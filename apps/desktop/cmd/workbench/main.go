@@ -122,7 +122,7 @@ type desktop struct {
 	sidebarChats                    sidebarChatState
 	quickOpen                       quickOpenState
 	keymap                          shortcutState
-	shortcutMenuItems               []*mygo.MenuItem
+	menu                            applicationMenu
 	sidebarProviders                sidebarProviderUpdatesState
 	providerUsage                   providerUsageView
 	resourceUsage                   resourceUsageView
@@ -337,7 +337,7 @@ func main() {
 		d.mountHostActivity(*root)
 		d.mountApplicationUpdates(*root)
 		d.applyPreferences()
-		d.installFileMenu()
+		d.installApplicationMenu()
 		d.installSettingsValidationMenu()
 		d.window.OnBlur(func() {
 			for _, view := range d.chat.views {
@@ -737,8 +737,12 @@ func (d *desktop) render(ctx *n.Context) {
 		d.quickOpen.toggleSidebar = false
 		workbenchVisible := !d.settings.open
 		d.syncRightSidebarView()
+		var menuButton func(*n.Context)
+		if runtime.GOOS != "darwin" {
+			menuButton = d.applicationMenuButton
+		}
 		n.Box(ctx).Key("retained-workbench").Fill().Hidden(d.settings.open).ObserveInput(func(ev n.InputEvent) { d.tabSwitcherReleased(ev) }).Children(func() {
-			t.Workbench(ctx, &d.shell, u.WorkbenchOptions{Layout: d.layout, Translate: tr, ToolsVisible: d.rightSidebarVisible(), ToolsWidth: d.rightSidebarWidth(), Mac: true, FullScreen: d.window != nil && d.window.IsFullScreen(), ToggleRequested: toggleSidebar}, u.WorkbenchSlots{
+			t.Workbench(ctx, &d.shell, u.WorkbenchOptions{Layout: d.layout, Translate: tr, ToolsVisible: d.rightSidebarVisible(), ToolsWidth: d.rightSidebarWidth(), Mac: runtime.GOOS == "darwin", MenuButton: menuButton, FullScreen: d.window != nil && d.window.IsFullScreen(), ToggleRequested: toggleSidebar}, u.WorkbenchSlots{
 				Sidebar: func() { d.sidebar(ctx) }, Main: func(widths app.ShellWidths) { d.main(ctx, widths) }, Status: func() { d.workbenchStatus(ctx) },
 			})
 			d.dialogs(ctx)
@@ -782,6 +786,7 @@ func (d *desktop) render(ctx *n.Context) {
 		d.tabSwitcherOverlay(ctx)
 		d.renderToasts(ctx, d.window, &d.toaster, true)
 	})
+	d.syncApplicationMenu()
 }
 
 // Transfer presentation without restarting the remaining lifetime or keeping the old hover pause.
@@ -830,7 +835,7 @@ func (d *desktop) main(ctx *n.Context, widths app.ShellWidths) {
 		if sidebar.fill {
 			content.Grow(0)
 		}
-		content.Children(func() { d.chatViewContent(ctx) })
+		content.Children(func() { d.chatViewContent(ctx, max(0, windowControlsInset(ctx)-sidebar.shown)) })
 		d.renderRightSidebar(ctx, widths, sidebar)
 	})
 	d.syncExplorerWatch(watch)
@@ -928,7 +933,42 @@ func (d *desktop) sidebar(ctx *n.Context) {
 		})
 	})
 }
-func (d *desktop) chatViewContent(ctx *n.Context) {
+
+// windowControlsInset is how far the window buttons reach into the end of the
+// content panel's header, where a hidden title bar draws them over it.
+func windowControlsInset(ctx *n.Context) float32 {
+	width, _ := ctx.Size()
+	return max(0, ctx.TitleBar().Right-u.WorkbenchPanelInset(width))
+}
+
+// windowStartInset is how far the window controls, the application menu button
+// and the Sidebar toggle reach into the start of the content panel's header
+// while navigation is collapsed.
+func (d *desktop) windowStartInset(ctx *n.Context) float32 {
+	switch {
+	case d.layout.Open:
+		return 0
+	case runtime.GOOS != "darwin":
+		return ctx.TitleBar().Left + 72
+	case d.window != nil && d.window.IsFullScreen():
+		return 40
+	}
+	return 112
+}
+
+// headerStartSpace keeps width clear at the start of a Tab header.
+func headerStartSpace(width float32) func(*n.Context) {
+	if width <= 0 {
+		return nil
+	}
+	return func(ctx *n.Context) {
+		n.Box(ctx).Width(width).Height(u.MorphingTabsHeaderHeight).Shrink(0).AccessHidden(true)
+	}
+}
+
+// chatViewContent shows the presented view's Tabs, whose header keeps endInset
+// clear of the window buttons.
+func (d *desktop) chatViewContent(ctx *n.Context, endInset float32) {
 	// A Chat needs no Project, so this only shows when Runtime could not open
 	// a page for one.
 	if d.data.Application.CurrentView == "standalone-chat" || d.data.Session == nil {
@@ -1005,18 +1045,6 @@ func (d *desktop) chatViewContent(ctx *n.Context) {
 		}
 		items = append(items, item)
 	}
-	// Adjust the title bar spacing when navigation collapses,
-	// keeping resource/tab controls clear of traffic lights and the Sidebar toggle.
-	var startContent func(*n.Context)
-	if runtime.GOOS == "darwin" && !d.layout.Open {
-		startContent = func(ctx *n.Context) {
-			width := float32(112)
-			if d.window != nil && d.window.IsFullScreen() {
-				width = 40
-			}
-			n.Box(ctx).Width(width).Height(36).Shrink(0).AccessHidden(true)
-		}
-	}
 	activeTab := mainViewActiveTab(session)
 	singleTitleID := chatTabID
 	var emptyContentIdentity string
@@ -1034,7 +1062,7 @@ func (d *desktop) chatViewContent(ctx *n.Context) {
 	}
 	d.theme.MorphingTabs(ctx, rail, u.MorphingTabsOptions{Items: items, Value: activeTab, SingleTitleID: singleTitleID, AriaLabel: d.tr.ViewTabs(), CloseLabel: func(title string) string {
 		return d.tr.ViewCloseTab() + " · " + title
-	}, StartContent: startContent, EndContent: func(ctx *n.Context, budget float32) {
+	}, StartContent: headerStartSpace(d.windowStartInset(ctx)), EndInset: endInset, EndContent: func(ctx *n.Context, budget float32) {
 		d.chatToolbar(ctx, budget, session)
 	},
 		Callbacks: u.MorphingTabsCallbacks{

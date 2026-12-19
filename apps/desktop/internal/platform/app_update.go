@@ -20,6 +20,12 @@ func ApplicationReleaseURL(version string) string {
 	return "https://github.com/" + releaseRepository + "/releases/tag/v" + url.PathEscape(version)
 }
 
+// ApplicationReleasesURL lists every release with its notes.
+func ApplicationReleasesURL() string { return "https://github.com/" + releaseRepository + "/releases" }
+
+// ApplicationIssuesURL is where users report problems.
+func ApplicationIssuesURL() string { return "https://github.com/" + releaseRepository + "/issues" }
+
 // ApplicationUpdateClient retains the signed SDK release selected by Check.
 // It never constructs an install authority from a UI-provided version or URL.
 type ApplicationUpdateClient struct {

@@ -6,14 +6,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/JonZhang3/hearth/apps/desktop/internal/shortcuts"
 	u "github.com/JonZhang3/hearth/apps/desktop/internal/ui"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/egoist/mygo"
 )
 
 type fileAutoSaveState struct {
-	menu              *mygo.MenuItem
 	mode              string
 	delay             int
 	focused, rendered *fileView
@@ -294,104 +292,6 @@ func (d *desktop) loadSelectedWorktree(id string) {
 		return
 	}
 	d.completeWorktreeSelection(id)
-}
-
-const closeWorkbenchWindowMenuID = "closeWorkbenchWindow"
-
-func (d *desktop) installFileMenu() {
-	menu := mygo.App.Menu()
-	items := []*mygo.MenuItem{{Role: mygo.RoleFileMenu}, {Role: mygo.RoleEditMenu}}
-	if menu != nil {
-		items = menu.Items()
-	}
-	for i, item := range items {
-		if item.Role == mygo.RoleViewMenu {
-			// Reload and page zoom act only on web content: in this native
-			// window they did nothing, yet took Command-R, Command-+ and
-			// Command-- from the panels that use them.
-			items[i] = &mygo.MenuItem{Role: mygo.RoleViewMenu, Submenu: []*mygo.MenuItem{{Role: mygo.RoleToggleDevTools}, mygo.Separator(), {Role: mygo.RoleToggleFullScreen}}}
-		}
-	}
-	for i, item := range items {
-		if item.Role != mygo.RoleFileMenu {
-			continue
-		}
-		d.explorer.autoSave.menu = &mygo.MenuItem{ID: string(shortcuts.FileSaveAll), Label: d.tr.ShortcutsCommandsFileSaveAll(), Accelerator: shortcuts.Accelerator(d.shortcutBinding(shortcuts.FileSaveAll)), Click: func(*mygo.MenuItem, *mygo.Window) {
-			if d.quitRequest == nil {
-				d.saveAllFiles()
-			}
-		}}
-		closeTab := &mygo.MenuItem{ID: string(shortcuts.TabClose), Label: d.tr.ShortcutsCommandsTabClose(), Accelerator: shortcuts.Accelerator(d.shortcutBinding(shortcuts.TabClose)), Click: func(_ *mygo.MenuItem, window *mygo.Window) {
-			switch {
-			case d.quitRequest != nil:
-			case window == d.window:
-				d.closeActiveTab()
-			case window != nil:
-				// A detached Terminal window is a single tab: close it, as
-				// the platform close key did before the keymap owned it.
-				window.Close()
-			}
-		}}
-		fileItems := d.resourceMenuShortcuts()
-		d.shortcutMenuItems = append(slices.Clone(fileItems), closeTab, d.explorer.autoSave.menu)
-		// Close Window has no accelerator so the
-		// keymap's tab.close owns the platform close-tab key.
-		fileItems = append(fileItems, closeTab, mygo.Separator(),
-			d.explorer.autoSave.menu,
-			mygo.Separator(),
-			&mygo.MenuItem{ID: closeWorkbenchWindowMenuID, Label: d.tr.WindowHeaderCommandsClose(), Click: func(_ *mygo.MenuItem, window *mygo.Window) {
-				if window != nil {
-					window.Close()
-				}
-			}},
-		)
-		items[i] = &mygo.MenuItem{Role: mygo.RoleFileMenu, Submenu: fileItems}
-		mygo.App.SetMenu(mygo.NewMenu(items))
-		break
-	}
-}
-
-func (d *desktop) resourceMenuShortcuts() []*mygo.MenuItem {
-	var items []*mygo.MenuItem
-	for _, command := range shortcuts.Commands() {
-		if command.Scope != shortcuts.Workbench {
-			continue
-		}
-		var label string
-		switch command.ID {
-		case shortcuts.NewChat:
-			label = d.tr.ShortcutsCommandsTabChat()
-		case shortcuts.NewTerminal:
-			label = d.tr.ShortcutsCommandsTabTerminal()
-		case shortcuts.NewBrowser:
-			label = d.tr.ShortcutsCommandsTabBrowser()
-		default:
-			continue
-		}
-		items = append(items, &mygo.MenuItem{
-			ID: string(command.ID), Label: label, Accelerator: shortcuts.Accelerator(d.shortcutBinding(command.ID)),
-			Click: func(_ *mygo.MenuItem, window *mygo.Window) {
-				if d.quitRequest == nil && window == d.window {
-					d.runResourceShortcut(command.ID)
-				}
-			},
-		})
-	}
-	return items
-}
-
-func (d *desktop) runResourceShortcut(command shortcuts.CommandID) {
-	if d.settings.open || d.theme.ModalPresent() {
-		return
-	}
-	switch command {
-	case shortcuts.NewChat:
-		d.createChat()
-	case shortcuts.NewTerminal:
-		d.createTerminal()
-	case shortcuts.NewBrowser:
-		d.createBrowser()
-	}
 }
 
 func (d *desktop) openSidebarChat(item c.ChatSummary) {

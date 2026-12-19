@@ -220,6 +220,24 @@ func (t Translator) AnnotationWidthThick() string {
 func (t Translator) AnnotationWidthThin() string {
 	return catalog.Format(t.Locale, "annotation.widthThin", map[string]any{})
 }
+func (t Translator) AppMenuAbout() string {
+	return catalog.Format(t.Locale, "appMenu.about", map[string]any{})
+}
+func (t Translator) AppMenuCheckForUpdates() string {
+	return catalog.Format(t.Locale, "appMenu.checkForUpdates", map[string]any{})
+}
+func (t Translator) AppMenuHelp() string {
+	return catalog.Format(t.Locale, "appMenu.help", map[string]any{})
+}
+func (t Translator) AppMenuKeyboardShortcuts() string {
+	return catalog.Format(t.Locale, "appMenu.keyboardShortcuts", map[string]any{})
+}
+func (t Translator) AppMenuReportIssue() string {
+	return catalog.Format(t.Locale, "appMenu.reportIssue", map[string]any{})
+}
+func (t Translator) AppMenuSettings() string {
+	return catalog.Format(t.Locale, "appMenu.settings", map[string]any{})
+}
 func (t Translator) AppUpdatesActionFailed() string {
 	return catalog.Format(t.Locale, "appUpdates.actionFailed", map[string]any{})
 }

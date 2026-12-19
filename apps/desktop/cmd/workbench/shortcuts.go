@@ -39,6 +39,8 @@ type shortcutState struct {
 	editor       []editor.Binding
 	guestSpec    string
 	pendingGuest []guestShortcut
+	// pendingMenu holds the application menu's commands that need a frame.
+	pendingMenu []func(*n.Context)
 }
 
 type windowCommand struct {
@@ -59,10 +61,6 @@ type shortcutSettings struct {
 	dialog   u.DialogState
 }
 
-// menuOwnedShortcuts are delivered by native menu accelerators, which take
-// keys before the window; dispatching them again would run them twice.
-var menuOwnedShortcuts = []shortcuts.CommandID{shortcuts.NewChat, shortcuts.NewTerminal, shortcuts.NewBrowser, shortcuts.TabClose, shortcuts.FileSaveAll}
-
 // syncShortcutPreferences reloads overrides only when the stored document
 // changed, and keeps native menu accelerators in step with them.
 func (d *desktop) syncShortcutPreferences() {
@@ -80,11 +78,11 @@ func (d *desktop) syncShortcutPreferences() {
 	d.keymap.window = d.keymap.window[:0]
 	for _, command := range shortcuts.Commands() {
 		d.keymap.chords[command.ID] = shortcuts.Keys(shortcuts.Effective(command.ID, p, d.keymap.overrides))
-		if (command.Scope == shortcuts.App || command.Scope == shortcuts.Workbench) && command.Editable && !slices.Contains(menuOwnedShortcuts, command.ID) {
+		if (command.Scope == shortcuts.App || command.Scope == shortcuts.Workbench) && command.Editable && !d.menuOwnsKey(command.ID) {
 			d.keymap.window = append(d.keymap.window, windowCommand{command.ID, shortcuts.AvoidsTerminal(command.ID, p, d.keymap.overrides)})
 		}
 	}
-	d.updateShortcutMenus()
+	d.updateMenuShortcuts()
 	d.syncGuestShortcuts()
 	d.keymap.editor = d.editorShortcutBindings()
 }
@@ -219,8 +217,13 @@ func (d *desktop) dispatchWindowShortcuts(ctx *n.Context) {
 	d.keymap.terminalFocusSeen = false
 	pending := d.keymap.pendingGuest
 	d.keymap.pendingGuest = nil
+	chosen := d.keymap.pendingMenu
+	d.keymap.pendingMenu = nil
 	if d.quitRequest != nil || d.settings.shortcuts.open {
 		return
+	}
+	for _, run := range chosen {
+		run(ctx)
 	}
 	for _, entry := range pending {
 		d.runWindowShortcut(ctx, entry.id, entry.index)
@@ -244,6 +247,9 @@ func (d *desktop) dispatchWindowShortcuts(ctx *n.Context) {
 }
 
 func (d *desktop) runWindowShortcut(ctx *n.Context, id shortcuts.CommandID, index int) {
+	if d.runFileCommand(id) {
+		return
+	}
 	switch id {
 	case shortcuts.QuickOpen:
 		if !d.quickOpen.open && !d.palette {
@@ -400,13 +406,6 @@ func (d *desktop) cycleTab(session *c.ChatView, id shortcuts.CommandID, index in
 	}
 	if target >= 0 && target < len(ids) && ids[target] != active {
 		d.activateChatTab(ids[target])
-	}
-}
-
-// updateShortcutMenus keeps the File menu accelerators equal to the keymap.
-func (d *desktop) updateShortcutMenus() {
-	for _, item := range d.shortcutMenuItems {
-		item.SetAccelerator(shortcuts.Accelerator(d.shortcutBinding(shortcuts.CommandID(item.ID))))
 	}
 }
 

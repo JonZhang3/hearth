@@ -93,6 +93,8 @@ type rightSidebarFrame struct {
 	open, expanded, fill bool
 	shown                float32
 	view                 *explorerView
+	// start is how much of the main area the Sidebar leaves before it.
+	start float32
 }
 
 func (d *desktop) toggleRightSidebarExpanded() {
@@ -356,6 +358,7 @@ func (d *desktop) layoutRightSidebar(row n.Element, widths app.ShellWidths) righ
 		f.shown = row.AnimateTo("tools-width", target, n.Animation{Duration: 200 * time.Millisecond, Ease: n.Linear})
 	}
 	f.fill = f.expanded && f.shown >= target
+	f.start = max(0, rowWidth-f.shown)
 	d.rightSidebar.filling, d.rightSidebar.fills = f.fill, f.expanded
 	if f.open {
 		f.view = d.explorerView()
@@ -402,7 +405,7 @@ func (d *desktop) renderRightSidebar(ctx *n.Context, widths app.ShellWidths, f r
 		} else {
 			tools.Width(d.rightSidebar.panelWidth)
 		}
-		tools.Children(func() { d.rightSidebarTools(ctx, v) })
+		tools.Children(func() { d.rightSidebarTools(ctx, v, max(0, d.windowStartInset(ctx)-f.start)) })
 		// A border, like the tool headers' rules, so both lines render alike.
 		// Opaque, because the sunken fill below it is not the color of the panels
 		// on either side and would tint a translucent edge.
@@ -412,7 +415,9 @@ func (d *desktop) renderRightSidebar(ctx *n.Context, widths app.ShellWidths, f r
 	})
 }
 
-func (d *desktop) rightSidebarTools(ctx *n.Context, v *explorerView) {
+// rightSidebarTools shows the Sidebar's Tabs, whose header keeps startInset
+// clear of the controls at the window's start.
+func (d *desktop) rightSidebarTools(ctx *n.Context, v *explorerView, startInset float32) {
 	if d.rightSidebar.tools == nil {
 		d.rightSidebar.tools = &u.MorphingTabsView{}
 	}
@@ -455,7 +460,7 @@ func (d *desktop) rightSidebarTools(ctx *n.Context, v *explorerView) {
 			d.sourcePanel(ctx.Key("source-control"), v.worktree)
 		}
 	}
-	d.theme.MorphingTabs(ctx, d.rightSidebar.tools, u.MorphingTabsOptions{Items: items, Value: active, AriaLabel: d.tr.ViewTools(), PanelOverlay: renderActiveTool, Callbacks: u.MorphingTabsCallbacks{OnValueChange: func(id string) {
+	d.theme.MorphingTabs(ctx, d.rightSidebar.tools, u.MorphingTabsOptions{Items: items, Value: active, AriaLabel: d.tr.ViewTools(), StartContent: headerStartSpace(startInset), EndInset: windowControlsInset(ctx), PanelOverlay: renderActiveTool, Callbacks: u.MorphingTabsCallbacks{OnValueChange: func(id string) {
 		if resources[id] != nil {
 			d.activateChatTab(id)
 			return

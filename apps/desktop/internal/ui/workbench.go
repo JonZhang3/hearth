@@ -31,6 +31,9 @@ type WorkbenchOptions struct {
 	ToolsVisible    bool
 	ToolsWidth      app.ToolsWidth
 	Mac, FullScreen bool
+	// MenuButton opens the application menu beside the Sidebar toggle, in a
+	// window whose platform shows no menu bar.
+	MenuButton func(*native.Context)
 	// Shortcut handling belongs to the application dispatcher so Settings and
 	// modal scopes can suppress worktree commands without losing shell state.
 	ToggleRequested bool
@@ -43,6 +46,15 @@ const WorkbenchPanelRadius = RadiusMD + morphingTabInset
 // WorkbenchStatusHeight is the status area's height along the window's
 // bottom edge, which floating content stays above.
 const WorkbenchStatusHeight float32 = 32
+
+// WorkbenchPanelInset is the canvas shown around the content panel, which a
+// narrow window leaves out.
+func WorkbenchPanelInset(windowWidth float32) float32 {
+	if windowWidth < 768 {
+		return 0
+	}
+	return 8
+}
 
 // Workbench arranges the canvas, inset and status area around the resize boundary.
 func (t *Theme) Workbench(c *native.Context, state *WorkbenchState, o WorkbenchOptions, slots WorkbenchSlots) {
@@ -102,16 +114,14 @@ func (t *Theme) Workbench(c *native.Context, state *WorkbenchState, o WorkbenchO
 			native.Column(c).Key("sidebar").Width(contentWidth).FillHeight().
 				Hidden(mobile || !o.Layout.Open && shown == 0).Children(slots.Sidebar)
 		})
+		inset := WorkbenchPanelInset(width)
 		start := float32(0)
-		if !mobile && !o.Layout.Open {
-			start = 8
+		if !o.Layout.Open {
+			start = inset
 		}
 		start = root.AnimateTo("inset-start", start, native.Animation{Duration: 200 * time.Millisecond, Ease: native.Linear})
 		native.Column(c).Key("workbench-content").Grow(1).MinWidth(0).FillHeight().Children(func() {
-			spacing := native.Box(c).Key("inset-spacing").Grow(1).MinHeight(0).FillWidth().Padding(8, 8, 0, start)
-			if mobile {
-				spacing.Padding(0)
-			}
+			spacing := native.Box(c).Key("inset-spacing").Grow(1).MinHeight(0).FillWidth().Padding(inset, inset, 0, start)
 			spacing.Children(func() {
 				panel := native.Column(c).Key("worktree-content").Fill().MinWidth(0).MinHeight(0).Radius(WorkbenchPanelRadius).
 					Background(t.Tokens.Color("background")).Clip()
@@ -130,25 +140,28 @@ func (t *Theme) Workbench(c *native.Context, state *WorkbenchState, o WorkbenchO
 		if !mobile && o.Layout.Open {
 			t.shellResize(c, state, o, widths, shown)
 		}
-		if o.Mac {
-			x := float32(88)
-			if o.FullScreen {
-				x = 12
-			}
-			native.Box(c).Key("sidebar-trigger-position").Absolute().Left(x).Top(12).Children(func() {
-				icon := "PanelLeftCloseIcon"
-				if o.Layout.Open {
-					icon = "PanelLeftOpenIcon"
-				}
-				e := t.Button(c, ButtonOptions{Label: o.Translate.NavigationToggleSidebar(), Variant: ButtonGhost, Size: "icon-sm", Children: func() {
-					native.Icon(c, icons.Get(icon, false)).Size(16, 16).TextColor(t.Tokens.Color("icon"))
-				}})
-				if e.Clicked() {
-					toggle()
-					c.Invalidate()
-				}
-			})
+		x := float32(12)
+		if o.Mac && !o.FullScreen {
+			x = 88
+		} else if !o.Mac {
+			x += c.TitleBar().Left
 		}
+		native.Row(c).Key("sidebar-trigger-position").Absolute().Left(x).Top(12).Gap(4).Children(func() {
+			if o.MenuButton != nil {
+				o.MenuButton(c)
+			}
+			icon := "PanelLeftCloseIcon"
+			if o.Layout.Open {
+				icon = "PanelLeftOpenIcon"
+			}
+			e := t.Button(c, ButtonOptions{Label: o.Translate.NavigationToggleSidebar(), Variant: ButtonGhost, Size: "icon-sm", Children: func() {
+				native.Icon(c, icons.Get(icon, false)).Size(16, 16).TextColor(t.Tokens.Color("icon"))
+			}})
+			if e.Clicked() {
+				toggle()
+				c.Invalidate()
+			}
+		})
 		if mobile {
 			t.SheetContent(c, &state.mobileSheet, &state.mobileOpen, SheetOptions{DialogOptions: DialogOptions{Title: o.Translate.NavigationToggleSidebar(), HideCloseButton: true}, Side: SheetLeft, Width: 288}, func(panel native.Element) {
 				panel.Background(t.Tokens.Color("sidebar")).Gap(0).Children(slots.Sidebar)

@@ -1069,13 +1069,7 @@ func (d *desktop) browserGuestShortcut(page *browserPage, command int, repeat bo
 	case definition.Scope == shortcuts.Browser:
 		d.browserCommand(page, entry.id)
 	case repeat && entry.id != shortcuts.TabRecentNext && entry.id != shortcuts.TabRecentPrevious:
-	case slices.Contains(menuOwnedShortcuts, entry.id):
-		// AppKit gave the key to the page, so run the menu item it bypassed.
-		for _, item := range d.shortcutMenuItems {
-			if item.ID == string(entry.id) && item.Click != nil {
-				item.Click(item, d.window)
-			}
-		}
+	case d.runFileCommand(entry.id):
 	default:
 		// Window commands need the frame's context; the host takes the
 		// keyboard back so a held modifier's release reaches the switcher.
