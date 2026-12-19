@@ -23,10 +23,22 @@ var videoTypes = map[string]string{
 	".mp4": "video/mp4", ".m4v": "video/mp4", ".mov": "video/quicktime", ".webm": "video/webm",
 }
 
+// mediaTypes are the image and audio formats whose type the system's table may
+// not know.
+var mediaTypes = map[string]string{
+	".apng": "image/apng", ".bmp": "image/bmp", ".ico": "image/x-icon", ".tif": "image/tiff", ".tiff": "image/tiff",
+	".heic": "image/heic", ".heif": "image/heif", ".jfif": "image/jpeg",
+	".mp3": "audio/mpeg", ".wav": "audio/wav", ".flac": "audio/flac", ".ogg": "audio/ogg", ".oga": "audio/ogg",
+	".m4a": "audio/mp4", ".aac": "audio/aac", ".opus": "audio/ogg", ".aif": "audio/aiff", ".aiff": "audio/aiff",
+}
+
 func fileMimeType(p string) string {
 	extension := strings.ToLower(path.Ext(p))
 	if video := videoTypes[extension]; video != "" {
 		return video
+	}
+	if media := mediaTypes[extension]; media != "" {
+		return media
 	}
 	return mime.TypeByExtension(extension)
 }

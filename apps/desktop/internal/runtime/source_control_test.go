@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"testing"
 
 	c "github.com/JonZhang3/hearth/internal/contracts"
+	"golang.org/x/text/encoding/simplifiedchinese"
 )
 
 func TestSourceControlChangesMoreThanAThousandSelectedPaths(t *testing.T) {
@@ -714,5 +716,164 @@ func TestTurnNetDiffSupersedesAcknowledgedEdits(t *testing.T) {
 	}
 	if w = report(false, c.SourceControlDiff{Path: "after"}); w.EvidenceTurnID != "" {
 		t.Fatal("late acknowledgment restored a reverted edit")
+	}
+}
+
+// Each side of a Diff must open the exact version it names: staged content is
+// neither the commit's nor the Worktree's, and a later edit must not replace it.
+func TestSourceDiffSidesOpenTheVersionTheyName(t *testing.T) {
+	t.Parallel()
+	ctx, root, git, write := sourceTestRepo(t)
+	write("a.png", "\x89PNG\x00committed")
+	git("add", "--", "a.png")
+	git("commit", "-m", "image")
+	write("a.png", "\x89PNG\x00staged")
+	git("add", "--", "a.png")
+	write("a.png", "\x89PNG\x00working")
+	open := func(side *c.SourceControlDiffSide) string {
+		t.Helper()
+		if side == nil {
+			t.Fatal("the Diff has no such version")
+		}
+		if side.Object == "" {
+			data, err := root.ReadFile("a.png")
+			if err != nil {
+				t.Fatal(err)
+			}
+			return string(data)
+		}
+		data, err := sourceObjectContent(ctx, root.Name(), side.Object, filePreviewLimit)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	for area, want := range map[string][2]string{
+		"staged":              {"committed", "staged"},
+		"unstaged":            {"staged", "working"},
+		c.GitDiffAreaCombined: {"committed", "working"},
+	} {
+		diff, err := readSourceDiff(ctx, root, c.GitDiffSource{Kind: "status", Area: area, Path: "a.png"})
+		if err != nil || diff.State != "binary" || diff.Unchanged {
+			t.Fatalf("%s: %#v, %v", area, diff, err)
+		}
+		if old, current := open(diff.Old), open(diff.New); !strings.HasSuffix(old, want[0]) || !strings.HasSuffix(current, want[1]) {
+			t.Fatalf("%s opened %q and %q", area, old, current)
+		}
+	}
+	git("commit", "-m", "staged image")
+	if err := root.Remove("a.png"); err != nil {
+		t.Fatal(err)
+	}
+	diff, err := readSourceDiff(ctx, root, c.GitDiffSource{Kind: "status", Area: "unstaged", Path: "a.png"})
+	if err != nil || diff.New != nil || !strings.HasSuffix(open(diff.Old), "staged") {
+		t.Fatalf("a deleted image lost its last version: %#v, %v", diff, err)
+	}
+}
+
+// A renamed file keeps its old version under the old path, and is not reported
+// as edited when its bytes are the same.
+func TestSourceDiffReportsPureRename(t *testing.T) {
+	t.Parallel()
+	ctx, root, git, write := sourceTestRepo(t)
+	write("old.png", "\x89PNG\x00same")
+	git("add", "--", "old.png")
+	git("commit", "-m", "image")
+	git("mv", "old.png", "new.png")
+	previous := "old.png"
+	for _, area := range []string{"staged", c.GitDiffAreaCombined} {
+		src := c.GitDiffSource{Kind: "status", Area: area, Path: "new.png", PreviousPath: &previous}
+		if diff, err := readSourceDiff(ctx, root, src); err != nil || !diff.Unchanged || diff.Old == nil || diff.New == nil {
+			t.Fatalf("%s: %#v, %v", area, diff, err)
+		}
+	}
+	write("new.png", "\x89PNG\x00edited")
+	if diff, err := readSourceDiff(ctx, root, c.GitDiffSource{Kind: "status", Area: c.GitDiffAreaCombined, Path: "new.png", PreviousPath: &previous}); err != nil || diff.Unchanged {
+		t.Fatalf("an edited rename was reported as unchanged: %#v, %v", diff, err)
+	}
+}
+
+// Text in an older encoding is shown as its characters, and a file that is not
+// text is never shown as if it were.
+func TestSourceDiffReadsLegacyTextAndRejectsBinary(t *testing.T) {
+	t.Parallel()
+	ctx, root, git, write := sourceTestRepo(t)
+	const before, after = "// 计算用户的总金额，并且保存到数据库\n", "// 计算用户的总金额，并且保存到文件\n"
+	legacy, err := simplifiedchinese.GB18030.NewEncoder().String(before)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write("a.c", legacy)
+	write("data.bin", "\xff\x01\x02\xfe")
+	git("add", "-A")
+	git("commit", "-m", "legacy")
+	write("a.c", after)
+	write("data.bin", "\xff\x01\x03\xfe")
+	diff, err := readSourceDiff(ctx, root, c.GitDiffSource{Kind: "status", Area: "unstaged", Path: "a.c"})
+	if err != nil || diff.State != "text" || diff.Original != before || diff.Modified != after || diff.Old.Encoding != "GB18030" || diff.New.Encoding != "" {
+		t.Fatalf("legacy text was misread: %#v, %v", diff, err)
+	}
+	if diff, err := readSourceDiff(ctx, root, c.GitDiffSource{Kind: "status", Area: "unstaged", Path: "data.bin"}); err != nil || diff.State != "binary" {
+		t.Fatalf("binary data was read as text: %#v, %v", diff, err)
+	}
+}
+
+// A Git LFS pointer stands for content: the content is compared when this host
+// has it, and its absence is reported rather than showing the pointer.
+func TestSourceDiffResolvesLFSContent(t *testing.T) {
+	t.Parallel()
+	ctx, root, git, write := sourceTestRepo(t)
+	pointer := func(content string) (string, string) {
+		sum := fmt.Sprintf("%x", sha256.Sum256([]byte(content)))
+		return sum, fmt.Sprintf("version https://git-lfs.github.com/spec/v1\noid sha256:%s\nsize %d\n", sum, len(content))
+	}
+	present, old := pointer("old content\n")
+	_, missing := pointer("content elsewhere\n")
+	folder := filepath.Join(root.Name(), ".git", "lfs", "objects", present[:2], present[2:4])
+	if err := os.MkdirAll(folder, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(folder, present), []byte("old content\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	write("a.txt", old)
+	write("b.txt", missing)
+	git("add", "-A")
+	git("commit", "-m", "lfs")
+	write("a.txt", "new content\n")
+	write("b.txt", "new content\n")
+	diff, err := readSourceDiff(ctx, root, c.GitDiffSource{Kind: "status", Area: "unstaged", Path: "a.txt"})
+	if err != nil || diff.State != "text" || diff.Original != "old content\n" || diff.Modified != "new content\n" {
+		t.Fatalf("LFS content was not compared: %#v, %v", diff, err)
+	}
+	diff, err = readSourceDiff(ctx, root, c.GitDiffSource{Kind: "status", Area: "unstaged", Path: "b.txt"})
+	if err != nil || diff.State != "binary" || !diff.Old.LFSMissing || diff.Old.Size != int64(len("content elsewhere\n")) {
+		t.Fatalf("missing LFS content was not reported: %#v, %v", diff, err)
+	}
+}
+
+// A submodule change is a move between commits, with its own edits reported.
+func TestSourceDiffReportsSubmoduleCommits(t *testing.T) {
+	t.Parallel()
+	ctx, root, git, _ := sourceTestRepo(t)
+	_, module, inner, writeInner := sourceTestRepo(t)
+	first := strings.TrimSpace(inner("rev-parse", "HEAD"))
+	git("-c", "protocol.file.allow=always", "submodule", "add", module.Name(), "lib")
+	git("commit", "-m", "module")
+	writeInner("tracked.txt", "next\n")
+	inner("commit", "-am", "next")
+	second := strings.TrimSpace(inner("rev-parse", "HEAD"))
+	git("-C", "lib", "fetch", "origin")
+	git("-C", "lib", "checkout", "--detach", second)
+	src := c.GitDiffSource{Kind: "status", Area: "unstaged", Path: "lib"}
+	diff, err := readSourceDiff(ctx, root, src)
+	if err != nil || diff.State != "submodule" || diff.Old.Commit != first || diff.New.Commit != second || diff.New.Dirty {
+		t.Fatalf("submodule commits: %#v, %v", diff, err)
+	}
+	if err := root.WriteFile("lib/tracked.txt", []byte("edited\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if diff, err = readSourceDiff(ctx, root, src); err != nil || !diff.New.Dirty {
+		t.Fatalf("submodule edits were not reported: %#v, %v", diff, err)
 	}
 }

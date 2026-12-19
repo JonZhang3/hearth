@@ -119,6 +119,31 @@ type SourceControlDiff struct {
 	Patch        string `json:"patch,omitempty"`
 	Additions    *int   `json:"additions,omitempty"`
 	Deletions    *int   `json:"deletions,omitempty"`
+	// Old and New describe the two file versions. A side that does not exist is
+	// nil, as both are for a past turn, which keeps only its patch.
+	Old *SourceControlDiffSide `json:"old,omitempty"`
+	New *SourceControlDiffSide `json:"new,omitempty"`
+	// Unchanged reports that both sides hold the same bytes, as a pure rename does.
+	Unchanged bool `json:"unchanged,omitempty"`
+}
+
+// SourceControlDiffSide identifies one version of a changed file, so its
+// content can be opened with FilePreviewOpenMethod.
+type SourceControlDiffSide struct {
+	Size     int64  `json:"size"`
+	MimeType string `json:"mimeType,omitempty"`
+	// Object is the content in the repository, or empty for the Worktree's file.
+	Object string `json:"object,omitempty"`
+	// Version changes whenever the content may have.
+	Version string `json:"version"`
+	// Encoding names the encoding the text was converted from, if not UTF-8.
+	Encoding string `json:"encoding,omitempty"`
+	// LFSMissing marks a Git LFS pointer whose content is not on this host.
+	LFSMissing bool `json:"lfsMissing,omitempty"`
+	// Commit is the commit a submodule stands at, and Dirty whether it has
+	// changes of its own.
+	Commit string `json:"commit,omitempty"`
+	Dirty  bool   `json:"dirty,omitempty"`
 }
 
 // SourceControlDiffEntry adds optional summary counts to a Native Diff source.

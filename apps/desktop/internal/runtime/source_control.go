@@ -424,7 +424,7 @@ func sourceWorktreeLineStats(ctx context.Context, root string, status c.SourceCo
 
 func sourceRecreatedLineStats(ctx context.Context, root, base, path string) (c.SourceControlLineStats, bool) {
 	var totals c.SourceControlLineStats
-	original, err := sourceBlob(ctx, root, base+":"+path)
+	original, err := sourceRevisionFile(ctx, root, base, path)
 	if err != nil || !original.exists || original.tooLarge {
 		return totals, false
 	}
@@ -503,34 +503,6 @@ func sourceOperation(ctx context.Context, root string) string {
 	return "none"
 }
 
-type sourceSnapshot struct {
-	data             string
-	exists, tooLarge bool
-}
-
-func sourceBlob(ctx context.Context, root, ref string) (sourceSnapshot, error) {
-	out, err := sourceGit(ctx, root, "cat-file", "-s", ref)
-	if err != nil {
-		if ctx.Err() != nil {
-			return sourceSnapshot{}, ctx.Err()
-		}
-		var exit *exec.ExitError
-		if errors.As(err, &exit) {
-			return sourceSnapshot{}, nil
-		}
-		return sourceSnapshot{}, err
-	}
-	size, err := strconv.Atoi(strings.TrimSpace(out))
-	if err != nil {
-		return sourceSnapshot{}, err
-	}
-	if size > sourceDiffLimit {
-		return sourceSnapshot{exists: true, tooLarge: true}, nil
-	}
-	data, err := sourceGit(ctx, root, "cat-file", "blob", ref)
-	return sourceSnapshot{data: data, exists: err == nil}, err
-}
-
 func sourceWorking(root *os.Root, path string) (sourceSnapshot, error) {
 	info, err := root.Lstat(path)
 	if errors.Is(err, os.ErrNotExist) {
@@ -541,13 +513,13 @@ func sourceWorking(root *os.Root, path string) (sourceSnapshot, error) {
 	}
 	if info.Mode()&os.ModeSymlink != 0 {
 		value, err := root.Readlink(path)
-		return sourceSnapshot{data: value, exists: err == nil}, err
+		return sourceSnapshot{data: value, exists: err == nil, symlink: true, size: int64(len(value)), version: value}, err
 	}
 	if !info.Mode().IsRegular() {
 		return sourceSnapshot{}, errors.New("Git path is not a regular file")
 	}
 	if info.Size() > sourceDiffLimit {
-		return sourceSnapshot{exists: true, tooLarge: true}, nil
+		return sourceSnapshot{exists: true, tooLarge: true, size: info.Size(), version: sourceWorkingVersion(info)}, nil
 	}
 	file, err := root.Open(path)
 	if err != nil {
@@ -562,7 +534,11 @@ func sourceWorking(root *os.Root, path string) (sourceSnapshot, error) {
 		return sourceSnapshot{}, errors.New("Git path is not a regular file")
 	}
 	raw, err := io.ReadAll(io.LimitReader(file, sourceDiffLimit+1))
-	return sourceSnapshot{data: string(raw), exists: err == nil, tooLarge: len(raw) > sourceDiffLimit}, err
+	snapshot := sourceSnapshot{data: string(raw), exists: err == nil, tooLarge: len(raw) > sourceDiffLimit, size: info.Size(), version: sourceWorkingVersion(info)}
+	if snapshot.tooLarge {
+		snapshot.data = ""
+	}
+	return snapshot, err
 }
 
 func sourceCommit(ctx context.Context, root, ref string) (string, error) {
@@ -577,20 +553,6 @@ func sourceRef(ref string) bool {
 	return ref != "" && len(ref) <= 1024 && !strings.HasPrefix(ref, "-") && !strings.ContainsAny(ref, "\x00\r\n")
 }
 
-// sourceTreeBlob resolves a file without trying to read a tree or gitlink as a blob.
-func sourceTreeBlob(ctx context.Context, dir, revision, path string) (string, error) {
-	entry, err := sourceGit(ctx, dir, "ls-tree", "-z", revision, "--", path)
-	if err != nil {
-		return "", err
-	}
-	info, name, _ := strings.Cut(strings.TrimSuffix(entry, "\x00"), "\t")
-	fields := strings.Fields(info)
-	if name == path && len(fields) == 3 && fields[1] == "blob" {
-		return fields[2], nil
-	}
-	return "", nil
-}
-
 func readSourceCommittedSnapshots(ctx context.Context, dir, target string, src c.GitDiffSource, result *c.SourceControlDiff) (left, right sourceSnapshot, err error) {
 	head, err := sourceCommit(ctx, dir, "HEAD")
 	if err != nil {
@@ -603,19 +565,19 @@ func readSourceCommittedSnapshots(ctx context.Context, dir, target string, src c
 	if base == "" {
 		base = target
 	}
-	oldBlob, err := sourceTreeBlob(ctx, dir, base, src.Path)
+	oldEntry, err := sourceRevisionEntry(ctx, dir, base, src.Path)
 	if err != nil {
 		return left, right, err
 	}
-	newBlob := oldBlob
+	newEntry := oldEntry
 	if base != head {
-		newBlob, err = sourceTreeBlob(ctx, dir, head, src.Path)
+		newEntry, err = sourceRevisionEntry(ctx, dir, head, src.Path)
 		if err != nil {
 			return left, right, err
 		}
 		// Resolve renames across the whole tree. A persisted old path may belong
 		// to a different comparison, and a path-limited scan can pair it incorrectly.
-		if newBlob != "" && oldBlob != newBlob && (oldBlob == "" || src.PreviousPath != nil && *src.PreviousPath != src.Path) {
+		if newEntry.exists() && oldEntry != newEntry && (!oldEntry.exists() || src.PreviousPath != nil && *src.PreviousPath != src.Path) {
 			rows, err := sourceGit(ctx, dir, "diff", "--name-status", "-z", "--find-renames", "--diff-filter=R", "--no-ext-diff", "--no-textconv", base, head, "--")
 			if err != nil {
 				return left, right, err
@@ -625,7 +587,7 @@ func readSourceCommittedSnapshots(ctx context.Context, dir, target string, src c
 					continue
 				}
 				result.PreviousPath = change.PreviousPath
-				oldBlob, err = sourceTreeBlob(ctx, dir, base, change.PreviousPath)
+				oldEntry, err = sourceRevisionEntry(ctx, dir, base, change.PreviousPath)
 				if err != nil {
 					return left, right, err
 				}
@@ -633,12 +595,12 @@ func readSourceCommittedSnapshots(ctx context.Context, dir, target string, src c
 			}
 		}
 	}
-	if oldBlob != "" && oldBlob == newBlob {
-		left, err = sourceBlob(ctx, dir, oldBlob)
+	if oldEntry.exists() && oldEntry == newEntry {
+		left, err = readSourceEntry(ctx, dir, oldEntry)
 		result.Additions, result.Deletions = new(int), new(int)
 		return left, left, err
 	}
-	if oldBlob != "" || newBlob != "" {
+	if oldEntry.exists() || newEntry.exists() {
 		args := []string{"diff", "--numstat", "-z", "--no-ext-diff", "--no-textconv"}
 		if result.PreviousPath == "" {
 			args = append(args, "--no-renames", base, head, "--", src.Path)
@@ -653,11 +615,11 @@ func readSourceCommittedSnapshots(ctx context.Context, dir, target string, src c
 			result.Additions, result.Deletions = &counts[0], &counts[1]
 		}
 	}
-	if oldBlob != "" {
-		left, err = sourceBlob(ctx, dir, oldBlob)
+	if oldEntry.exists() {
+		left, err = readSourceEntry(ctx, dir, oldEntry)
 	}
-	if err == nil && newBlob != "" {
-		right, err = sourceBlob(ctx, dir, newBlob)
+	if err == nil && newEntry.exists() {
+		right, err = readSourceEntry(ctx, dir, newEntry)
 	}
 	return left, right, err
 }
@@ -678,24 +640,24 @@ func readSourceDiff(ctx context.Context, root *os.Root, src c.GitDiffSource) (c.
 	case "status":
 		switch src.Area {
 		case c.GitDiffAreaCombined:
-			left, err = sourceBlob(ctx, dir, "HEAD:"+previous)
+			left, err = sourceRevisionFile(ctx, dir, "HEAD", previous)
 			if err == nil {
-				right, err = sourceWorking(root, src.Path)
+				right, err = sourceWorkingFile(ctx, root, src.Path)
 			}
 		case "staged":
-			left, err = sourceBlob(ctx, dir, "HEAD:"+previous)
+			left, err = sourceRevisionFile(ctx, dir, "HEAD", previous)
 			if err == nil {
-				right, err = sourceBlob(ctx, dir, ":"+src.Path)
+				right, err = sourceIndexFile(ctx, dir, "0", src.Path)
 			}
 		case "unstaged", "conflict", "untracked":
 			if src.Area == "unstaged" {
-				left, err = sourceBlob(ctx, dir, ":"+previous)
+				left, err = sourceIndexFile(ctx, dir, "0", previous)
 			}
 			if src.Area == "conflict" {
-				left, err = sourceBlob(ctx, dir, ":1:"+previous)
+				left, err = sourceIndexFile(ctx, dir, "1", previous)
 			}
 			if err == nil {
-				right, err = sourceWorking(root, src.Path)
+				right, err = sourceWorkingFile(ctx, root, src.Path)
 			}
 		default:
 			return result, errors.New("Unknown Git status area")
@@ -712,10 +674,10 @@ func readSourceDiff(ctx context.Context, root *os.Root, src c.GitDiffSource) (c.
 		if src.Kind == "commit" {
 			parent, _ := sourceGit(ctx, dir, "rev-parse", "--verify", oid+"^1")
 			if p := strings.TrimSpace(parent); p != "" {
-				left, err = sourceBlob(ctx, dir, p+":"+previous)
+				left, err = sourceRevisionFile(ctx, dir, p, previous)
 			}
 			if err == nil {
-				right, err = sourceBlob(ctx, dir, oid+":"+src.Path)
+				right, err = sourceRevisionFile(ctx, dir, oid, src.Path)
 			}
 		} else {
 			left, right, err = readSourceCommittedSnapshots(ctx, dir, oid, src, &result)
@@ -734,19 +696,15 @@ func readSourceDiff(ctx context.Context, root *os.Root, src c.GitDiffSource) (c.
 	default:
 		result.ChangeType = "modified"
 	}
-	switch {
-	case left.tooLarge || right.tooLarge || len(left.data)+len(right.data) > sourceDiffLimit:
-		result.State = "too-large"
-	case !left.exists && !right.exists && src.Area != c.GitDiffAreaCombined:
+	if err := describeSourceDiff(ctx, dir, src.Path, previous, &left, &right, &result); err != nil {
+		return result, err
+	}
+	if !left.exists && !right.exists && src.Area != c.GitDiffAreaCombined {
 		result.State = "missing"
-	case strings.ContainsRune(left.data, 0) || strings.ContainsRune(right.data, 0) || !utf8.ValidString(left.data) || !utf8.ValidString(right.data):
-		result.State = "binary"
-	default:
-		result.State, result.Original, result.Modified = "text", left.data, right.data
-		if src.Kind == "commit" || src.Area == c.GitDiffAreaCombined {
-			if stats, ok := sourceSnapshotLineStats(ctx, left.data, right.data); ok {
-				result.Additions, result.Deletions = &stats.Additions, &stats.Deletions
-			}
+	}
+	if result.State == "text" && (src.Kind == "commit" || src.Area == c.GitDiffAreaCombined) {
+		if stats, ok := sourceSnapshotLineStats(ctx, left.data, right.data); ok {
+			result.Additions, result.Deletions = &stats.Additions, &stats.Deletions
 		}
 	}
 	return result, nil

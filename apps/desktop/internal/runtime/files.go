@@ -556,6 +556,9 @@ func (f *FileService) Handle(ctx context.Context, r c.Request) (result any, fail
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
+		if p.Object != "" {
+			return f.openObjectPreview(ctx, p.WorktreeID, p.RelativePath, p.OwnerID, p.Object)
+		}
 		return f.OpenPreview(p.WorktreeID, p.RelativePath, p.OwnerID, p.Download)
 	case "files.preview.read":
 		return f.ReadPreview(ctx, p.OwnerID, p.ResourceID, p.Version, p.Offset, p.Length)

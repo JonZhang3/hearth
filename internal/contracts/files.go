@@ -1,6 +1,7 @@
 package contracts
 
 import (
+	"regexp"
 	"strings"
 	"time"
 	"unicode/utf16"
@@ -44,17 +45,19 @@ type NotebookRunResult struct {
 
 // FileRequest keeps file operations scoped to an existing Worktree identity.
 type FileRequest struct {
-	RecoverText bool              `json:"recoverText,omitempty"`
-	CellID      string            `json:"cellId,omitempty"`
-	ETag        string            `json:"etag,omitempty"`
-	OwnerID     string            `json:"ownerId"`
-	ResourceID  string            `json:"resourceId"`
-	Version     string            `json:"version"`
-	Offset      int64             `json:"offset"`
-	Length      int               `json:"length"`
-	Download    bool              `json:"download"`
-	Content     string            `json:"content"`
-	Baseline    *FileDiskBaseline `json:"baseline"`
+	RecoverText bool   `json:"recoverText,omitempty"`
+	CellID      string `json:"cellId,omitempty"`
+	ETag        string `json:"etag,omitempty"`
+	OwnerID     string `json:"ownerId"`
+	ResourceID  string `json:"resourceId"`
+	Version     string `json:"version"`
+	Offset      int64  `json:"offset"`
+	Length      int    `json:"length"`
+	Download    bool   `json:"download"`
+	// Object previews a version kept in the repository instead of the Worktree's file.
+	Object   string            `json:"object,omitempty"`
+	Content  string            `json:"content"`
+	Baseline *FileDiskBaseline `json:"baseline"`
 
 	WorktreeID                       string `json:"worktreeId"`
 	RelativePath                     string `json:"relativePath"`
@@ -110,6 +113,9 @@ type FileReadResult struct {
 	ETag         string  `json:"etag"`
 }
 
+// repositoryObject is a Git object ID, or the SHA-256 of Git LFS content.
+var repositoryObject = regexp.MustCompile(`^(?:[0-9a-f]{40}|[0-9a-f]{64}|lfs:[0-9a-f]{64})$`)
+
 // ParseFileRequest applies the original path/name admission before host dispatch.
 func ParseFileRequest(method string, raw []byte) (*FileRequest, error) {
 	o := readSchemaObject(raw)
@@ -142,6 +148,12 @@ func ParseFileRequest(method string, raw []byte) (*FileRequest, error) {
 		p.RelativePath = rel("relativePath")
 		if _, ok := o.fields["download"]; ok {
 			p.Download = o.boolean("download")
+		}
+		if _, ok := o.fields["object"]; ok {
+			p.Object = o.text("object", 0, 68)
+			if p.Object != "" && !repositoryObject.MatchString(p.Object) {
+				o.fail("object", "Invalid repository object.")
+			}
 		}
 	case "files.preview.read":
 		p.ResourceID = o.uuid("resourceId")

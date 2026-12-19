@@ -1,22 +1,28 @@
 package runtime
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
 	"os"
 	"sync"
+	"time"
 
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/google/uuid"
 )
+
+const filePreviewLimit = 50 * 1024 * 1024
 
 type filePreview struct {
 	mu                                            sync.Mutex
 	owner, worktree, relative, version, canonical string
 	file                                          *os.File
 	info                                          os.FileInfo
-	closed                                        bool
+	// content is a repository version, which never changes, held in place of a file.
+	content []byte
+	closed  bool
 }
 
 // OpenPreview retains a bounded, owner-scoped descriptor; a UI path is never
@@ -35,7 +41,7 @@ func (f *FileService) OpenPreview(id, relative, owner string, download bool) (*c
 		return nil, err
 	}
 	info, err := handle.Stat()
-	if err != nil || !info.Mode().IsRegular() || info.Size() > 50*1024*1024 {
+	if err != nil || !info.Mode().IsRegular() || info.Size() > filePreviewLimit {
 		_ = handle.Close()
 		return nil, errors.New("Preview file is unavailable or too large")
 	}
@@ -57,19 +63,61 @@ func (f *FileService) OpenPreview(id, relative, owner string, download bool) (*c
 		_ = handle.Close()
 		return nil, err
 	}
+	result, err := f.retainPreview(preview, mimeType)
+	if err != nil {
+		_ = handle.Close()
+	}
+	return result, err
+}
+
+func (f *FileService) retainPreview(preview *filePreview, mimeType string) (*c.FilePreviewResource, error) {
 	f.previewMu.Lock()
 	defer f.previewMu.Unlock()
 	if f.previewsClosed || len(f.previews) >= 128 {
-		_ = handle.Close()
 		return nil, errors.New("Preview resource limit reached")
 	}
-	resource := uuid.NewString()
+	resource, owner := uuid.NewString(), preview.owner
 	f.previews[resource] = preview
 	if f.resources != nil {
-		f.resources.RegisterFile(id, resource, func(context.Context) error { f.ClosePreview(owner, resource); return nil })
+		f.resources.RegisterFile(preview.worktree, resource, func(context.Context) error { f.ClosePreview(owner, resource); return nil })
 	}
-	return &c.FilePreviewResource{ResourceID: resource, Version: preview.version, Size: info.Size(), MimeType: mimeType}, nil
+	return &c.FilePreviewResource{ResourceID: resource, Version: preview.version, Size: preview.size(), MimeType: mimeType}, nil
 }
+
+// openObjectPreview previews one exact version from the Worktree's repository.
+func (f *FileService) openObjectPreview(ctx context.Context, id, relative, owner, object string) (*c.FilePreviewResource, error) {
+	mimeType := fileMimeType(relative)
+	if owner == "" || relative == "" || !safeFileRelative(relative) || mimeType == "" {
+		return nil, errors.New("Invalid preview target")
+	}
+	root, err := f.root(id)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = root.Close() }()
+	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
+	defer cancel()
+	content, err := sourceObjectContent(ctx, root.Name(), object, filePreviewLimit)
+	if err != nil {
+		return nil, err
+	}
+	return f.retainPreview(&filePreview{owner: owner, worktree: id, relative: relative, version: uuid.NewString(), content: content}, mimeType)
+}
+
+func (p *filePreview) size() int64 {
+	if p.file == nil {
+		return int64(len(p.content))
+	}
+	return p.info.Size()
+}
+
+func (p *filePreview) readAt(data []byte, offset int64) (int, error) {
+	if p.file == nil {
+		return bytes.NewReader(p.content).ReadAt(data, offset)
+	}
+	return p.file.ReadAt(data, offset)
+}
+
 func samePreviewVersion(a, b os.FileInfo) bool {
 	return a != nil && b != nil && a.Mode().IsRegular() && b.Mode().IsRegular() && os.SameFile(a, b) && a.Size() == b.Size() && a.ModTime().Equal(b.ModTime()) && fileChangeTime(a) == fileChangeTime(b)
 }
@@ -77,15 +125,18 @@ func (f *FileService) validPreview(p *filePreview) error {
 	if p.closed {
 		return errors.New("Preview resource is unavailable")
 	}
-	opened, err := p.file.Stat()
-	if err != nil {
-		return err
-	}
 	root, err := f.root(p.worktree)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = root.Close() }()
+	if p.file == nil {
+		return nil
+	}
+	opened, err := p.file.Stat()
+	if err != nil {
+		return err
+	}
 	target, err := f.Target(p.worktree, p.relative, "open")
 	if err != nil {
 		return err
@@ -109,7 +160,7 @@ func (f *FileService) ReadPreview(ctx context.Context, owner, resource, version 
 		f.previewMu.Unlock()
 		return nil, errors.New("Preview resource is unavailable")
 	}
-	if offset < 0 || length <= 0 || length > 1024*1024 || offset > p.info.Size()-int64(length) {
+	if offset < 0 || length <= 0 || length > 1024*1024 || offset > p.size()-int64(length) {
 		f.previewMu.Unlock()
 		return nil, errors.New("Invalid preview range")
 	}
@@ -133,10 +184,10 @@ func (f *FileService) ReadPreview(ctx context.Context, owner, resource, version 
 		return nil, err
 	}
 	err := f.validPreview(p)
-	bytes := make([]byte, length)
+	data := make([]byte, length)
 	if err == nil {
 		var count int
-		count, err = p.file.ReadAt(bytes, offset)
+		count, err = p.readAt(data, offset)
 		if err == io.EOF || count != length {
 			err = errors.New("Incomplete preview range")
 		}
@@ -149,7 +200,7 @@ func (f *FileService) ReadPreview(ctx context.Context, owner, resource, version 
 		f.ClosePreview(owner, resource)
 		return nil, err
 	}
-	return bytes, nil
+	return data, nil
 }
 func (f *FileService) ClosePreview(owner, resource string) {
 	f.previewMu.Lock()
@@ -165,7 +216,10 @@ func (f *FileService) ClosePreview(owner, resource string) {
 	}
 	p.mu.Lock()
 	p.closed = true
-	_ = p.file.Close()
+	if p.file != nil {
+		_ = p.file.Close()
+	}
+	p.content = nil
 	p.mu.Unlock()
 }
 func (f *FileService) ClosePreviewOwner(owner string) {
