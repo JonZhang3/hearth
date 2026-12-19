@@ -5,6 +5,7 @@ Hearth desktop coding workspace built with Go and MyGo.
 ## Task Execution
 
 - For routine changes, inspect the relevant production code and run targeted checks.
+- Fix a bug at the rule or data model that allows it, not at the case that exposed it: when a fix needs another special case, heuristic, or exception, remove the wrong assumption behind it instead.
 - Do not start goal mode for desktop migration or parity acceptance.
 - Verify the requested migration flow through its production entry points. Mark criteria complete only when the evidence covers them, and record the evidence still needed for blocked or deferred criteria.
 
