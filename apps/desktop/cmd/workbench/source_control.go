@@ -26,8 +26,10 @@ type sourceControlState struct {
 }
 
 type sourceWorktree struct {
-	id                            string
-	generating                    bool
+	id         string
+	generating bool
+	// sending names the commit or push in flight; busy covers every Git write.
+	sending                       string
 	generationRevision            uint64
 	statusRevision                uint64
 	refs                          sourceRefs
@@ -167,12 +169,30 @@ func (d *desktop) beginSourceWrite(s *sourceWorktree) func() {
 	return func() { d.sourceControl.writes--; d.resumeApplicationClose() }
 }
 
+// sourceSendingAction names the commit or push a Git write performs, or ""
+// for any other write.
+func sourceSendingAction(method, action string) string {
+	switch method {
+	case "git.commit":
+		return "commit"
+	case "git.remote":
+		switch action {
+		case "push", "force-push", "push-to":
+			return "push"
+		case "publish", "sync":
+			return action
+		}
+	}
+	return ""
+}
+
 func (d *desktop) runSourceAction(s *sourceWorktree, method string, in c.SourceControlRequest, fromCommit bool, done func(error)) bool {
 	settled := d.beginSourceWrite(s)
 	if settled == nil {
 		return false
 	}
 	in.WorktreeID = s.id
+	s.sending = sourceSendingAction(method, in.Action)
 	s.failure = ""
 	s.statusRevision++
 	// Invalidate before dispatch: Git can change the index or HEAD even when it returns an error.
@@ -200,7 +220,7 @@ func (d *desktop) runSourceAction(s *sourceWorktree, method string, in c.SourceC
 		var result c.SourceControlMutation
 		err := d.client.RequestWrite(ctx, method, in, &result)
 		mygo.RunOnMain(func() {
-			s.busy = false
+			s.busy, s.sending = false, ""
 			if err != nil {
 				fallback := "sourceControl.notifications.refreshFailed"
 				if method == "git.remote" || method == "git.branch" || method == "git.change" {

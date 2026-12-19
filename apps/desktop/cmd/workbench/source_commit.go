@@ -368,7 +368,7 @@ func (d *desktop) sourceCommitDialog(ctx *n.Context) {
 			disabled := busy || s.statusFailure != "" || s.status.Operation != "none" || count == 0 || (empty && !modelAvailable)
 			button := func(label, icon, followup string, blocked bool) {
 				if t.Button(ctx, u.ButtonOptions{Label: label, Disabled: disabled || blocked, Children: func() {
-					if s.generating {
+					if s.generating || s.sending != "" {
 						t.Spinner(ctx, "").AccessHidden(true)
 					} else {
 						n.Icon(ctx, icons.Get(icon, false)).Size(16, 16).AccessHidden(true)

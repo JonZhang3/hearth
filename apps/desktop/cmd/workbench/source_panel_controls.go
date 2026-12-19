@@ -219,13 +219,32 @@ func (d *desktop) sourceComposer(ctx *n.Context, s *sourceWorktree) {
 	case publish:
 		label, primaryIcon, disabled = tr.SourceControlPublishBranch(), "CloudPublishIcon", !canWrite
 	}
+	// Status can change mid-flight, as between a commit and its push, so the
+	// button names the running action instead of the next one.
+	switch s.sending {
+	case "commit":
+		label = tr.SourceControlCommit()
+		if s.amend {
+			label = tr.SourceControlAmendCommit()
+		}
+	case "push":
+		label = tr.SourceControlPush()
+	case "publish":
+		label = tr.SourceControlPublishBranch()
+	case "sync":
+		label = tr.SourceControlSync()
+	}
 	n.Column(ctx).Padding(8).FillWidth().Gap(8).Children(func() {
 		d.sourceCommitMessageInput(ctx, s, &s.message, tr.SourceControlCommitPlaceholder(), tr.SourceControlCommitPlaceholder(), "auto",
 			len(s.status.Entries) == 0 && (!s.amend || s.status.Head == nil),
 			!s.busy && staged && !hasMessage && d.canGenerateSourceCommit())
 		t.ButtonGroup(ctx, label, false, func(group *u.ButtonGroupContent) {
 			primary := group.Button(u.ButtonOptions{Label: label, Variant: u.ButtonOutline, Size: "sm", Disabled: disabled, Children: func() {
-				n.Icon(ctx, icons.Get(primaryIcon, false)).Size(16, 16)
+				if s.sending != "" {
+					t.Spinner(ctx, "").AccessHidden(true)
+				} else {
+					n.Icon(ctx, icons.Get(primaryIcon, false)).Size(16, 16)
+				}
 				n.Text(ctx, label).SingleLine()
 			}}).Grow(1).MinWidth(0)
 			if disabled {
