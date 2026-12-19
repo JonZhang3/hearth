@@ -512,9 +512,20 @@ func (d *desktop) settingAccentPresets(ctx *n.Context, value string, custom bool
 		}
 	}
 	options = append(options, u.SelectOption{Value: "custom", Label: tr.SettingsColorsCustom()})
-	n.Box(ctx).Width(112).Children(func() {
+	// Fit the widest option beside its swatch and the selected check mark, so
+	// no label truncates in any language or at any UI font size.
+	width := float32(112)
+	for _, option := range options {
+		text, _ := ctx.MeasureText(0, n.Span{Text: option.Label, Font: d.theme.UIFont, Size: d.theme.UIFontSize})
+		if option.Render != nil {
+			text += 12 + 8
+		}
+		// Panel padding and border, option padding, gap, and check mark.
+		width = max(width, float32(math.Ceil(float64(text)))+8+2+20+8+14)
+	}
+	n.Box(ctx).Width(width).Children(func() {
 		before := selected
-		d.theme.SelectChoiceWithOptions(ctx, &selected, options, u.SelectChoiceOptions{Label: label, PanelWidth: 112})
+		d.theme.SelectChoiceWithOptions(ctx, &selected, options, u.SelectChoiceOptions{Label: label, MatchTriggerWidth: true})
 		if selected != before {
 			next := selected
 			if next == "default" {
