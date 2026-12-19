@@ -280,7 +280,7 @@ func ResolveAppearance(p AppearancePreferences, mode ColorMode) ResolvedAppearan
 	if mode == Light {
 		tokens["skill-foreground"] = readableColor(accent, fg, []string{mixHex(bg, accent, .1)}, 4.5)
 	}
-	maps.Copy(tokens, statusTokens(colors.ANSI, bg, fg))
+	maps.Copy(tokens, statusTokens(colors.ANSI, bg))
 	custom := len(overrides) > 0
 	applied := map[string]string{}
 	if p.Series != "hearth" || custom {
@@ -381,7 +381,9 @@ func accentText(color string) string {
 // statusTokens takes danger, success, warning, info and Git colors from a family's
 // own terminal palette, so they match its hues, then makes them readable on its
 // background. Error text sits on tinted fills, so it is checked against those too.
-func statusTokens(ansi map[string]string, bg, fg string) map[string]string {
+// They gain contrast toward black or white: a soft foreground may lack it itself,
+// and moving toward that would turn the color into plain text.
+func statusTokens(ansi map[string]string, bg string) map[string]string {
 	pick := func(name string) string {
 		normal, bright := ansi[name], ansi["bright"+strings.ToUpper(name[:1])+name[1:]]
 		if normal == "" {
@@ -396,10 +398,11 @@ func statusTokens(ansi map[string]string, bg, fg string) map[string]string {
 	if red == "" || green == "" || yellow == "" || blue == "" {
 		return nil
 	}
+	ink := accentText(bg)
 	text := func(c string, surfaces ...string) string {
-		return readableColor(c, fg, append([]string{bg}, surfaces...), 4.5)
+		return readableColor(c, ink, append([]string{bg}, surfaces...), 4.5)
 	}
-	mark := func(c string) string { return readableColor(c, fg, []string{bg}, 3) }
+	mark := func(c string) string { return readableColor(c, ink, []string{bg}, 3) }
 	danger := text(red, mixHex(bg, red, .15))
 	return map[string]string{
 		"destructive": danger, "danger-foreground": danger,
