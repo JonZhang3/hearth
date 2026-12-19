@@ -143,7 +143,7 @@ func main() {
 								case browser.LoadError:
 									if !retried && ev.Text == site.URL+"/private" {
 										retried = true
-										proxy.SetForward(port)
+										proxy.SetForwards(port)
 										go mygo.RunOnMain(func() { page.Send(browser.Navigate, site.URL+"/private", 0) })
 										return
 									}
