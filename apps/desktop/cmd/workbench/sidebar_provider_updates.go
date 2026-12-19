@@ -137,7 +137,7 @@ func (d *desktop) providerUpdatesNotice(ctx *n.Context) {
 		}
 		if s.expanded {
 			n.Row(ctx).FillWidth().Padding(0, 10, 4, 10).Gap(8).AlignItems(n.Center).Children(func() {
-				n.Text(ctx, tr.ProviderUpdatesAvailable(len(available))).Grow(1).MinWidth(0).Wrap().FixedLineHeight(t.UIFontSize * 1.5).TextColor(t.Tokens.Color("muted-foreground"))
+				n.Text(ctx, tr.ProviderUpdatesAvailable(len(available))).Grow(1).MinWidth(0).Wrap().FixedLineHeight(t.UIFontSize * 1.5).TextColor(t.Tokens.Color("update-accent-muted"))
 				if d.providerUpdateButton(ctx.Key("update-all"), u.ButtonOptions{Label: tr.ProviderUpdatesUpdateAll(), Size: "sm", Disabled: len(direct) == 0 || s.updating, InlineStart: s.updating, Children: func() {
 					if s.updating {
 						t.Spinner(ctx, tr.ProviderUpdatesUpdateAll()).Size(14, 14).AccessHidden(true)
@@ -197,11 +197,11 @@ func (d *desktop) providerUpdateRow(ctx *n.Context, entry c.ProviderSettingsEntr
 	}
 	n.Row(ctx).Gap(8).FillWidth().MinWidth(0).Padding(4).AlignItems(n.Center).Children(func() {
 		assets.ProviderLogo(ctx, entry.Config.Kind, t.Tokens.Dark).Size(16, 16).Shrink(0)
-		n.Column(ctx).Grow(1).MinWidth(0).TextColor(t.Tokens.Color("foreground")).Children(func() {
+		n.Column(ctx).Grow(1).MinWidth(0).Children(func() {
 			lineHeight := t.UIFontSize * 1.5
 			n.Text(ctx, entry.Config.DisplayName).SingleLine().FixedLineHeight(lineHeight)
 			if current != "" || latest != "" {
-				n.Row(ctx).MinWidth(0).Gap(4).AlignItems(n.Center).TextColor(t.Tokens.Color("muted-foreground")).Children(func() {
+				n.Row(ctx).MinWidth(0).Gap(4).AlignItems(n.Center).TextColor(t.Tokens.Color("update-accent-muted")).Children(func() {
 					if current != "" {
 						n.Text(ctx, current).MinWidth(0).SingleLine().FixedLineHeight(lineHeight).FontFeatures("tnum")
 					}

@@ -240,6 +240,8 @@ func ResolveAppearance(p AppearancePreferences, mode ColorMode) ResolvedAppearan
 	}
 	bubble := readableColor(mixHex(bg, accent, tint), fg, []string{bg}, 1.06)
 	bubbleText := tintedText(bubble, fg, accent)
+	// The Sidebar's update notice is the same tint, over the Sidebar's own plane.
+	notice := readableColor(mixHex(canvas, accent, tint), fg, []string{canvas}, 1.06)
 	// Primary used as text, such as links and selected toggles, must stay readable
 	// when a family's accent is too light or too dark for its background.
 	toggle, toggleHover := mixHex(bg, accent, .16), mixHex(bg, accent, .24)
@@ -269,6 +271,8 @@ func ResolveAppearance(p AppearancePreferences, mode ColorMode) ResolvedAppearan
 		"primary-text":      primaryText,
 		"toggle-foreground": toggleText,
 		"user-bubble":       bubble, "user-bubble-foreground": bubbleText,
+		"update-accent": notice, "update-accent-foreground": tintedText(notice, fg, accent),
+		"update-accent-muted": readableColor(mutedText, accentText(notice), []string{notice}, 4.5),
 	}
 	if theme.ID != "hearth" {
 		tokens["primary-hover"] = mixHex(accent, accentText(primaryForeground), .08)
@@ -295,7 +299,8 @@ func ResolveAppearance(p AppearancePreferences, mode ColorMode) ResolvedAppearan
 	}
 	// Readability corrections apply to every family, including Hearth's defaults;
 	// Hearth's own family tokens below still take precedence where it sets them.
-	for _, key := range []string{"muted-foreground", "faint-foreground", "context-fill", "primary-text", "toggle-foreground", "primary-foreground", "user-bubble", "user-bubble-foreground"} {
+	for _, key := range []string{"muted-foreground", "faint-foreground", "context-fill", "primary-text", "toggle-foreground", "primary-foreground", "user-bubble", "user-bubble-foreground",
+		"update-accent", "update-accent-foreground", "update-accent-muted"} {
 		applied[key] = tokens[key]
 	}
 	if mode == Light {
