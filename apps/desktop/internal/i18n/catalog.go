@@ -60,6 +60,9 @@ func (t Translator) TurnElapsed(d time.Duration) string {
 	return t.ChatElapsedLabel(t.turnDuration(d))
 }
 
+// Elapsed is a bare duration, in at most two units.
+func (t Translator) Elapsed(d time.Duration) string { return t.turnDuration(max(0, d)) }
+
 func (t Translator) turnDuration(d time.Duration) string {
 	seconds := int(d / time.Second)
 	var major, minor string

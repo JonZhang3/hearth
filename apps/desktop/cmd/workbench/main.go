@@ -93,7 +93,8 @@ type desktop struct {
 	client                      *runtimeclient.Client
 	projectMenu                 projectMenuState
 	commandRuns                 commandRunsState
-	chatTerminals               chatTerminalsConfirm
+	chatEndings                 chatEndings
+	chatServices                chatServicesWatch
 	annotationDiscard           annotationDiscard
 	scriptLists                 map[string]*projectScriptList
 	worktreeRename              worktreeRenameState
@@ -742,9 +743,8 @@ func (d *desktop) render(ctx *n.Context) {
 			d.dialogs(ctx)
 			d.projectDialogs(ctx)
 			d.sidebarChatDialogs(ctx)
-			d.chatTerminalsDialog(ctx)
+			d.chatEndingDialogs(ctx)
 			d.sidebarChatDepartureLayer(ctx)
-			d.chatDialogs(ctx)
 			d.sourceCommitDialog(ctx.Key("source-commit"))
 			d.renderProviderHistoryDialog(ctx.Key("provider-history"))
 			d.chatContextDialog(ctx.Key("chat-context"))

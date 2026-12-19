@@ -11,11 +11,9 @@ const TerminalScrollbackBytes = 16 << 20
 // TerminalRequest identifies a persisted terminal pane. Launch settings
 // are resolved by the Runtime from its Worktree and pane configuration.
 type TerminalRequest struct {
-	ConnectionProfileID string `json:"connectionProfileId,omitempty"`
-	WorktreeID          string `json:"worktreeId"`
-	TabID               string `json:"tabId"`
-	// ThreadID names the Chat whose Terminals terminal.inspectChat reads.
-	ThreadID                string              `json:"threadId,omitempty"`
+	ConnectionProfileID     string              `json:"connectionProfileId,omitempty"`
+	WorktreeID              string              `json:"worktreeId"`
+	TabID                   string              `json:"tabId"`
 	PaneID                  string              `json:"paneId,omitempty"`
 	StreamID                string              `json:"streamId,omitempty"`
 	Data                    []byte              `json:"data,omitempty"`
@@ -57,7 +55,10 @@ type TerminalTarget struct {
 // which end if the Chat's view is deleted.
 type TerminalBusyTab struct {
 	TerminalTarget
-	Processes []TerminalCloseProcess `json:"processes"`
+	// ConnectionProfileID names the SSH host it runs on, whose processes are
+	// not read.
+	ConnectionProfileID string                 `json:"connectionProfileId,omitempty"`
+	Processes           []TerminalCloseProcess `json:"processes"`
 }
 
 // TerminalTermination reports the result for one confirmed target.

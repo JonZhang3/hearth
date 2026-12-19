@@ -732,14 +732,21 @@ func (d *desktop) closeTerminalTab(worktreeID, id string, confirmed bool) bool {
 		// A replacement waits only on the close its notice started.
 		delete(d.replacingTerminals, target)
 	}
-	if d.closingTerminals == nil {
-		d.closingTerminals = make(map[viewTabTarget]bool)
-	}
-	d.closingTerminals[target] = true
 	profile := ""
 	if tab := d.terminalTab(worktreeID, id); len(tab.Panes) == 1 {
 		profile = tab.Panes[0].Target.ConnectionProfileID
 	}
+	d.sendTerminalClose(target, profile, confirmed)
+	return true
+}
+
+// sendTerminalClose closes a Terminal whether or not its view is on screen.
+func (d *desktop) sendTerminalClose(target viewTabTarget, profile string, confirmed bool) {
+	worktreeID, id := target.worktree, target.tab
+	if d.closingTerminals == nil {
+		d.closingTerminals = make(map[viewTabTarget]bool)
+	}
+	d.closingTerminals[target] = true
 	var result c.TerminalCloseResult
 	d.enqueueWorktreeOperation(worktreeID, func(ctx context.Context) (*c.ChatView, error) {
 		requestCtx, cancel := terminalRequestContext(ctx, "close", profile)
@@ -765,7 +772,6 @@ func (d *desktop) closeTerminalTab(worktreeID, id string, confirmed bool) bool {
 			}
 		}
 	})
-	return true
 }
 
 // Acknowledged retirements are final even if the subsequent refresh fails.
@@ -787,6 +793,7 @@ func (d *desktop) applyTerminalRetirements(worktree string, ids []string) {
 		d.departSidebarTerminal(id)
 		d.forgetSidebarTerminalChat(worktree, id)
 		delete(d.terminalAnnotations, id)
+		d.releaseEndedChat(id)
 		// A command's output Terminal shows its next run again.
 		if !c.IsScriptRunTab(id) {
 			d.retiredTerminalTabs[viewTabTarget{worktree, id}] = true

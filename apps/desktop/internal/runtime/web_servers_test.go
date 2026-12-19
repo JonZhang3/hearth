@@ -2,11 +2,15 @@ package runtime
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	goruntime "runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -71,6 +75,20 @@ func TestCommandPortsBelongToTheCommandThatStartedThem(t *testing.T) {
 	for pid, want := range map[int]string{22: "dev", 40: "api", 31: ""} {
 		if got := listenerOwner(processAncestors(pid, rows, 3), commands); got != want {
 			t.Fatalf("the server of process %d was shown for command %q, want %q", pid, got, want)
+		}
+	}
+	// Claude (51) in a Terminal shell (50) runs an MCP server (52) for itself
+	// and a server (53) with its shell tool. Only the second is the Chat's.
+	// The PIDs lie beyond any real process.
+	const base = 1 << 30
+	agent := map[int]processRow{
+		base + 50: {pid: base + 50, ppid: 3, exe: "/bin/zsh"}, base + 51: {pid: base + 51, ppid: base + 50, exe: "/opt/claude/2.1.0", args: []string{"claude", "--resume"}},
+		base + 52: {pid: base + 52, ppid: base + 51, exe: "/opt/mcp"}, base + 53: {pid: base + 53, ppid: base + 51, exe: "/opt/server"},
+	}
+	for pid, want := range map[int]bool{51: true, 52: true, 53: false} {
+		origin := serviceOrigin{tab: "chat", tool: pid == 53}
+		if got := terminalAgentPart(origin, processAncestors(base+pid, agent, 3), agent); got != want {
+			t.Fatalf("process %d counted as part of the agent: %v, want %v", pid, got, want)
 		}
 	}
 }
@@ -258,6 +276,261 @@ func TestComposePortsOfAnotherComputerAreNotOffered(t *testing.T) {
 	} {
 		if got := localDockerHost(endpoint); got != want {
 			t.Errorf("engine %q taken as local: %v", endpoint, got)
+		}
+	}
+}
+
+// Closing a Chat stops the servers that Chat left running, detached ones
+// included, and no one else's: not another Chat's, not an agent's own
+// process, and not one whose Chat is unknown, which is only listed. Removing
+// the Project stops nothing the person has not agreed to. A command the agent
+// left running without a port counts as one task with all its processes, and
+// the Chat lists it only once it has run for a while.
+func TestChatServicesBelongToTheChatThatStartedThem(t *testing.T) {
+	if goruntime.GOOS != "darwin" && goruntime.GOOS != "linux" {
+		t.Skip("reads process environments")
+	}
+	t.Parallel()
+	storage, _ := sqliteFixture(t)
+	seedSQLiteWorktrees(t, storage, "worktree")
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqliteExec(t, storage, "UPDATE worktrees SET path=? WHERE id='worktree'", root)
+	seedSQLiteThread(t, storage, "worktree", "mine", nil)
+	seedSQLiteThread(t, storage, "worktree", "other", nil)
+	seedSQLiteThread(t, storage, "worktree", "shared", nil)
+	sqliteExec(t, storage, `INSERT INTO provider_sessions(thread_id,snapshot_json,updated_at) VALUES('shared','{"status":"ready","resumeCursor":{"provider":"opencode","threadId":"ses_shared"}}',?)`, chatNow())
+	sessions := sqliteChatViews(t, storage)
+	terminals := NewTerminalService(storage, sessions, &RetiredTerminalTabs{})
+	t.Cleanup(terminals.Close)
+	scripts := NewScriptService(storage)
+	scripts.AttachRuns(terminals, nil)
+	processes := NewWorktreeResources()
+	resources := NewChatResources(storage, sessions, terminals, scripts, NewWebServerMonitor(0, storage, processes), nil)
+	start := func(environment ...string) int {
+		t.Helper()
+		// The shell leaves at once, as when an agent detaches a server.
+		command := exec.Command("/bin/sh", "-c", `"$0" >/dev/null 2>&1 & echo $!`, os.Args[0])
+		command.Dir = root
+		command.Env = append([]string{"HEARTH_TEST_SERVICE=1"}, environment...)
+		output, err := command.Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		pid, err := strconv.Atoi(strings.TrimSpace(string(output)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if process, err := os.FindProcess(pid); err == nil {
+				_ = process.Kill()
+			}
+		})
+		return pid
+	}
+	mine := start(chatThreadVariable+"=claude:mine", "CLAUDECODE=1")
+	other := start(chatThreadVariable+"=claude:other", "CLAUDECODE=1")
+	agent := start(chatThreadVariable + "=claude:mine")
+	unknown := start()
+	task := start(chatThreadVariable+"=claude:mine", "CLAUDECODE=1", "HEARTH_TEST_TASK=tree")
+	otherTask := start(chatThreadVariable+"=claude:other", "CLAUDECODE=1", "HEARTH_TEST_TASK=tree")
+	helper := start(chatThreadVariable+"=claude:mine", "HEARTH_TEST_TASK=leaf")
+
+	// OpenCode and Codex serve several Chats from one process and name the
+	// session instead.
+	shared := start("OPENCODE_SESSION_ID=ses_shared")
+	// A sub-agent has a session of its own, and works for its Chat.
+	sqliteExec(t, storage, `INSERT INTO chat_provider_agents(parent_thread_id,agent_id,snapshot_json,created_at,updated_at) VALUES('shared','ses_child','{"id":"ses_child","kind":"provider","parentThreadId":"shared","providerKind":"codex"}',?,?)`, chatNow(), chatNow())
+	child := start("CODEX_THREAD_ID=ses_child")
+	// "exec server" puts the server in the place of its Terminal's shell.
+	replaced := start(terminalTabVariable + "=tab")
+	processes.observeProcess("worktree", "terminal", "Terminal", func() int { return replaced })
+
+	call := func(method string, input c.ChatResourcesRequest) any {
+		t.Helper()
+		params, err := json.Marshal(input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		result, err := resources.Handle(t.Context(), c.Request{Method: method, Params: params})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	pids := func(services []c.ChatService) map[int]c.ChatService {
+		result := map[int]c.ChatService{}
+		for _, service := range services {
+			pid, _, _ := strings.Cut(service.ID, ":")
+			number, _ := strconv.Atoi(pid)
+			result[number] = service
+		}
+		return result
+	}
+	chat := c.ChatResourcesRequest{WorktreeID: "worktree", ThreadID: "mine"}
+	var listed map[int]c.ChatService
+	for deadline := time.Now().Add(15 * time.Second); ; time.Sleep(200 * time.Millisecond) {
+		listed = pids(call("chatView.services", chat).([]c.ChatService))
+		if len(listed) == 2 || time.Now().After(deadline) {
+			break
+		}
+	}
+	if service, ok := listed[mine]; !ok || service.Unattributed || len(service.Ports) != 1 {
+		t.Fatalf("the Chat's server is not its own: %+v", listed)
+	}
+	if service, ok := listed[unknown]; !ok || !service.Unattributed {
+		t.Fatalf("a server of unknown origin is not marked as such: %+v", listed)
+	}
+	if len(listed) != 2 {
+		t.Fatalf("the Chat lists processes it does not own (other %d, agent %d): %+v", other, agent, listed)
+	}
+	ending := call("chatView.inspectClose", chat).(*c.ChatEnding)
+	if found := pids(ending.Services); len(ending.Services) != 2 || found[mine].ID == "" || found[task].ID == "" {
+		t.Fatalf("closing the Chat would stop %+v", ending.Services)
+	}
+	var taskTree []int
+	table, _ := processTable()
+	for _, row := range table {
+		if row.ppid == task {
+			taskTree = append(taskTree, row.pid)
+			for _, inner := range table {
+				if inner.ppid == row.pid {
+					taskTree = append(taskTree, inner.pid)
+				}
+			}
+		}
+	}
+
+	sharedChat := c.ChatResourcesRequest{WorktreeID: "worktree", ThreadID: "shared", Versions: true}
+	sharedEnding := call("chatView.inspectClose", sharedChat).(*c.ChatEnding)
+	if found := pids(sharedEnding.Services); len(sharedEnding.Services) != 2 || found[shared].ID == "" || found[child].ID == "" {
+		t.Fatalf("archiving a Chat of a shared Provider process would stop %+v", sharedEnding.Services)
+	}
+	// What archiving refuses is refused before anything is stopped.
+	refuses := func(reason string, input c.ChatResourcesRequest) {
+		t.Helper()
+		params, err := json.Marshal(input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := resources.Handle(t.Context(), c.Request{Method: "chatView.inspectClose", Params: params}); err == nil {
+			t.Fatalf("services would stop for an archive refused over %s", reason)
+		}
+	}
+	archive := sharedChat
+	archive.Archive = true
+	refuses("an empty Chat", archive)
+	seedSQLiteThread(t, storage, "worktree", "side", map[string]any{"parentThreadId": "shared", "createdBy": c.ChatCreatedBySide, "status": "running"})
+	refuses("a responding side chat", sharedChat)
+	for _, service := range sharedEnding.Services {
+		sharedChat.ServiceIDs = append(sharedChat.ServiceIDs, service.ID)
+	}
+	call("chatView.stopServices", sharedChat)
+
+	terminal := c.ChatResourcesRequest{WorktreeID: "worktree", TabID: "tab"}
+	terminalEnding := call("chatView.inspectClose", terminal).(*c.ChatEnding)
+	if len(terminalEnding.Services) != 1 || pids(terminalEnding.Services)[replaced].ID == "" {
+		t.Fatalf("closing the Terminal session would stop %+v", terminalEnding.Services)
+	}
+	terminal.ServiceIDs = []string{terminalEnding.Services[0].ID}
+	call("chatView.stopServices", terminal)
+	for name, pid := range map[string]int{"the shared process's server": shared, "the sub-agent's server": child, "the server in the shell's place": replaced} {
+		if processStartMicros(pid) != 0 {
+			t.Fatalf("%s still runs", name)
+		}
+	}
+
+	owners := &removalScenarioOwners{}
+	removal := NewProjectRemoval(storage, sessions, owners, &KeyedOperationQueue{})
+	removal.AttachResources(resources)
+	remove := func(stop []string) error {
+		params, err := json.Marshal(map[string]any{"projectId": "project", "stop": stop})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = removal.Handle(t.Context(), c.Request{Method: "project.remove", Params: params})
+		return err
+	}
+	var refused *c.RuntimeError
+	agreed := []string{ending.Services[0].ID, ending.Services[1].ID}
+	if err := remove(agreed); !errors.As(err, &refused) || refused.Code != "PROJECT_REMOVE_RUNNING" {
+		t.Fatal("removing the Project went on past a server nobody agreed to stop", err)
+	}
+	if processStartMicros(mine) == 0 {
+		t.Fatal("a refused removal stopped a server")
+	}
+
+	binding := c.ProjectHostBinding{ID: "remote", ProjectID: "project", Host: c.ExecutionHost{Kind: "ssh", ConnectionProfileID: new("host")}, RootPath: "/remote", VCS: "git", State: "ready", PathFlavor: "posix", CreatedAt: chatNow(), UpdatedAt: chatNow()}
+	raw, err := json.Marshal(binding)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqliteExec(t, storage, `INSERT INTO project_host_bindings(id,project_id,host_key,root_path,snapshot_json) VALUES('remote','project','ssh:host','/remote',?)`, string(raw))
+	everything, err := resources.running(t.Context(), []string{"worktree"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var all []string
+	for _, item := range everything {
+		all = append(all, item.ID)
+	}
+	if err := remove(all); !errors.As(err, &refused) || refused.Code != "PROJECT_HOST_REMOVE_BLOCKED" || processStartMicros(mine) == 0 {
+		t.Fatal("a Project with an SSH repository was not refused before its server stopped", err)
+	}
+	sqliteExec(t, storage, `DELETE FROM project_host_bindings WHERE id='remote'`)
+
+	chat.ServiceIDs = agreed
+	call("chatView.stopServices", chat)
+	if processStartMicros(mine) != 0 {
+		t.Fatal("the Chat's server still runs")
+	}
+	for _, pid := range append(taskTree, task) {
+		if processStartMicros(pid) != 0 {
+			t.Fatal("part of the Chat's command still runs")
+		}
+	}
+	for name, pid := range map[string]int{"another Chat's server": other, "an agent's own process": agent, "an agent's helper": helper, "another Chat's command": otherTask, "a server of unknown origin": unknown} {
+		if processStartMicros(pid) == 0 {
+			t.Fatalf("stopping the Chat's server ended %s", name)
+		}
+	}
+
+	params, _ := json.Marshal(map[string]string{"projectId": "project"})
+	inspected, err := removal.Handle(t.Context(), c.Request{Method: "project.remove.inspect", Params: params})
+	if err != nil {
+		t.Fatal(err)
+	}
+	running := inspected.(*c.ProjectRemoveInspection).Running
+	kinds := map[string]string{}
+	for _, item := range running {
+		kinds[item.Kind] = item.ID
+	}
+	if len(running) != 2 || kinds["service"] == "" || kinds["task"] == "" {
+		t.Fatalf("removing the Project would stop %+v", running)
+	}
+	if err := remove([]string{kinds["service"], kinds["task"]}); err != nil {
+		t.Fatal(err)
+	}
+	if processStartMicros(other) != 0 || processStartMicros(otherTask) != 0 || processStartMicros(unknown) == 0 {
+		t.Fatal("removing the Project did not stop exactly what was agreed to")
+	}
+}
+
+// Stopping a server ends the command that runs it, through the shells that
+// are part of it, but never the shell a person types in or the multiplexer
+// around it: their other work would end too.
+func TestStoppingAServiceSparesTheShellAroundIt(t *testing.T) {
+	t.Parallel()
+	for command, want := range map[string]bool{
+		"/opt/homebrew/bin/tmux new -s work": true, "tmux: server": true, "SCREEN -dmS dev npm run dev": true,
+		"-zsh": true, "bash": true, "/opt/homebrew/bin/fish -l": true, "bash --rcfile /tmp/rc -i": true,
+		"sh -c vite": false, "bash -lc vite": false, "bash -i -c vite": false, "/bin/sh ./dev.sh": false, "fish --command=vite": false, "node vite.js": false,
+	} {
+		args := strings.Fields(command)
+		if got := hostsCommands(processRow{pid: 1 << 30, exe: args[0], args: args}); got != want {
+			t.Errorf("%q taken for something that runs other work: %v", command, got)
 		}
 	}
 }

@@ -19,6 +19,7 @@ import (
 )
 
 func runRuntime(ctx context.Context, options runtimeOptions) (err error) {
+	r.ForgetInheritedChat()
 	storage, closeStorage, err := openRuntimeStorage(options.root)
 	if err != nil {
 		if errors.Is(err, ownership.ErrInUse) {
@@ -311,6 +312,8 @@ func runRuntime(ctx context.Context, options runtimeOptions) (err error) {
 	worktreeUpdates := r.NewWorktreeUpdateService(storage, r.NewRemoteWorktreeUpdateRouter(storage, remoteHosts.Relay, r.NewRemoteWorktreeStatus(events)), queue)
 	resources.AttachRemote(bindings)
 	removal := r.NewProjectRemoval(storage, snapshots, resources, queue)
+	chatResources := r.NewChatResources(storage, snapshots, terminals, scripts, webServers, remoteHosts.Relay)
+	removal.AttachResources(chatResources)
 	connectionService := r.NewSSHConnectionService(connections, remoteHosts)
 	files := r.NewFileService(storage, resources)
 	defer files.Close()
@@ -360,6 +363,7 @@ func runRuntime(ctx context.Context, options runtimeOptions) (err error) {
 		resources:             resources,
 		resourceMonitor:       resourceMonitor,
 		webServers:            webServers,
+		chatResources:         chatResources,
 		storage:               storage,
 		queue:                 queue,
 		worktreeUpdates:       worktreeUpdates,

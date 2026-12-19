@@ -81,20 +81,23 @@ func (d *desktop) applyChatMenuAction(ctx *n.Context, item c.ChatSummary, action
 		s.rename, s.title, s.err, s.renameOpen = item, item.Title, nil, true
 	case "archive", "remove":
 		reduced := ctx.Preferences().ReduceMotion
-		d.endingChatTerminals(item.WorktreeID, item.ThreadID, func() { d.runSidebarChatActionThen(item, action, "", bounds, reduced, nil) })
+		d.endingChat(item.WorktreeID, item.ThreadID, action == "archive", func() { d.runSidebarChatActionThen(item, action, "", bounds, reduced, nil) })
 	case "close":
 		if item.Kind == "terminal" {
-			if bounds != nil && bounds.W > 0 {
+			reduced := ctx.Preferences().ReduceMotion
+			d.closeTerminalChat(item.WorktreeID, *item.TabID, func() {
+				if bounds == nil || bounds.W <= 0 {
+					return
+				}
 				if s.closingTerminals == nil {
 					s.closingTerminals = map[string]*sidebarChatDeparture{}
 				}
-				fx := &sidebarChatDeparture{item: item, kind: "remove", title: item.Title, rect: *bounds, reduced: ctx.Preferences().ReduceMotion}
+				fx := &sidebarChatDeparture{item: item, kind: "remove", title: item.Title, rect: *bounds, reduced: reduced}
 				if session := d.data.Session; session != nil && session.ActiveTabID != nil {
 					fx.selected = *session.ActiveTabID == *item.TabID
 				}
 				s.closingTerminals[*item.TabID] = fx
-			}
-			d.closeTerminalTab(item.WorktreeID, *item.TabID, false)
+			})
 			return
 		}
 		d.inspectChatClose(&c.ChatTab{ViewTabBase: c.ViewTabBase{ID: *item.TabID, Title: item.Title}, WorktreeID: item.WorktreeID, ThreadID: item.ThreadID})
@@ -108,10 +111,10 @@ func (d *desktop) sidebarAgentActionPending(item c.ChatSummary) bool {
 	if item.TabID != nil {
 		target := viewTabTarget{item.WorktreeID, *item.TabID}
 		if item.Kind == "terminal" {
-			return d.closingTerminals[target] || d.terminatingTerminals[target] || d.terminalClose.awaiting(target)
+			return d.closingTerminals[target] || d.terminatingTerminals[target] || d.terminalClose.awaiting(target) || d.chatEndings.pending(*item.TabID)
 		}
 		_, closing := d.closingChats[target]
-		return closing || d.chatCloseConfirmationPending(*item.TabID)
+		return closing || d.chatEndings.pending(item.ThreadID)
 	}
 	return false
 }
@@ -207,6 +210,9 @@ func (d *desktop) runSidebarChatActionThen(item c.ChatSummary, action, title str
 		} else if fx != nil {
 			fx.settled, fx.success = time.Now(), err == nil
 		}
+		if err != nil || keptActive {
+			delete(d.chatEndings.tabs, item.ThreadID)
+		}
 		if err != nil {
 			if action == "rename" {
 				s.err = err
@@ -228,6 +234,7 @@ func (d *desktop) runSidebarChatActionThen(item c.ChatSummary, action, title str
 				}
 				d.invalidateSidebarHistory(item.WorktreeID)
 				d.releaseDepartedChatViews(closedThreads, action == "archive")
+				d.releaseEndedChat(item.ThreadID)
 				if !d.sidebarNavigating && d.data.Session != nil && d.data.Session.WorktreeID == item.WorktreeID && d.viewTabSelection[item.WorktreeID] == nil {
 					d.projectMenu.focusProject = d.sidebarProjectID(item.WorktreeID)
 				}

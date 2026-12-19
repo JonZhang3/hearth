@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -684,6 +686,27 @@ func (f failedInstallCache) GetProviderSnapshotCache(string) (*c.ProviderSnapsho
 }
 
 func TestMain(m *testing.M) {
+	switch os.Getenv("HEARTH_TEST_TASK") {
+	case "tree":
+		// A command that runs its work through a shell, as npm does.
+		command := exec.Command("/bin/sh", "-c", `"$0"; exit 0`, os.Args[0])
+		command.Env = append(os.Environ(), "HEARTH_TEST_TASK=leaf")
+		_ = command.Run()
+		os.Exit(0)
+	case "leaf":
+		time.Sleep(time.Minute)
+		os.Exit(0)
+	}
+	if os.Getenv("HEARTH_TEST_SERVICE") == "1" {
+		listener, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			os.Exit(2)
+		}
+		// A leaked fixture leaves on its own.
+		time.Sleep(time.Minute)
+		_ = listener.Close()
+		os.Exit(0)
+	}
 	if len(os.Args) == 3 && os.Args[1] == TerminalAgentMode {
 		if err := RunTerminalAgent(os.Args[2]); err != nil {
 			fmt.Fprintln(os.Stderr, err)

@@ -308,7 +308,7 @@ func (d *desktop) mirrorBeforeChatNavigation(targetThread string, navigate func(
 		}
 		return true
 	}
-	if d.chatTerminals.checking[tab.ThreadID] || d.chatTerminals.open || d.sidebarAgentActionPending(d.providerSessionAgent(view, tab)) {
+	if d.chatEndings.pending(tab.ThreadID) || d.sidebarAgentActionPending(d.providerSessionAgent(view, tab)) {
 		return false
 	}
 	view.afterMirror = latest
@@ -376,7 +376,11 @@ func (d *desktop) mirrorProviderSession(view *chatView, tab *c.ChatTab, reduced 
 	}
 	item := d.providerSessionAgent(view, tab)
 	status := view.sessionAccess
-	d.checkChatTerminals(item.WorktreeID, item.ThreadID, func(confirmed bool) {
+	d.checkChatEnding(item.WorktreeID, item.ThreadID, action == c.ChatMirrorArchive, func(e *chatEnding, confirmed bool) {
+		if e.failed {
+			view.finishMirrorNavigation(nil)
+			return
+		}
 		// A restore or a new inspection may have superseded the notice while
 		// the terminal check or its confirmation was pending.
 		if !confirmed || view.sessionAccess != status || view.sessionAccessPending || d.sidebarAgentActionPending(item) {

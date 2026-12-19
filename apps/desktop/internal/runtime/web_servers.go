@@ -65,6 +65,10 @@ type webOwnedListener struct {
 	// ancestors is the listening process and its parents up to the Runtime,
 	// so a listener can be traced to the command that started it.
 	ancestors []int
+	origin    serviceOrigin
+	// provider is an agent process of a Chat itself; agentPart is one the
+	// agent runs for itself, such as an MCP server.
+	provider, agentPart bool
 }
 
 func (l webOwnedListener) probeKey() webProbeKey {
@@ -235,13 +239,23 @@ func (m *WebServerMonitor) collect(ctx context.Context) ([]webOwnedListener, err
 			owners[pid] = containingWorktree(cwd, worktrees)
 		}
 	}
+	// A detached server may work outside the Worktree; its environment still
+	// names the Chat that started it.
+	origins := map[int]serviceOrigin{}
+	for _, listener := range listeners {
+		pid := listener.pid
+		if _, read := origins[pid]; !read && (owners[pid] != "" || slices.Contains(unowned, pid)) {
+			origins[pid] = readServiceOrigin(processEnvironment(pid))
+		}
+	}
 	localhostFirst(listeners)
 	var owned []webOwnedListener
 	seen := map[[2]int]bool{}
 	for _, listener := range listeners {
 		worktree := owners[listener.pid]
 		// One server listening on several addresses is one page.
-		if worktree == "" || seen[[2]int{listener.pid, listener.port}] {
+		origin := origins[listener.pid]
+		if worktree == "" && !origin.known() || seen[[2]int{listener.pid, listener.port}] {
 			continue
 		}
 		seen[[2]int{listener.pid, listener.port}] = true
@@ -253,7 +267,11 @@ func (m *WebServerMonitor) collect(ctx context.Context) ([]webOwnedListener, err
 				row.args = args
 			}
 		}
-		owned = append(owned, webOwnedListener{webListener: listener, worktree: worktree, name: webServerName(row.exe, row.args), start: processStartMicros(listener.pid), ancestors: processAncestors(listener.pid, rows, m.runtimePID)})
+		ancestors := processAncestors(listener.pid, rows, m.runtimePID)
+		owned = append(owned, webOwnedListener{
+			webListener: listener, worktree: worktree, name: webServerName(row.exe, row.args), start: processStartMicros(listener.pid), ancestors: ancestors,
+			origin: origin, provider: ownProvider(listener.pid), agentPart: codexPart(ancestors, rows) || origin.tab != "" && terminalAgentPart(origin, ancestors, rows),
+		})
 	}
 	if len(containers) > 0 {
 		owned = append(owned, composeListeners(containers, m.composeRuns(ctx, rows, roots), worktrees)...)
@@ -317,6 +335,26 @@ func processAncestors(pid int, rows map[int]processRow, runtimePID int) []int {
 		pid = row.ppid
 	}
 	return chain
+}
+
+// codexPart reports a process a shared Codex app-server started. Codex marks
+// what its shell tool runs, so one without the mark is part of Codex.
+func codexPart(ancestors []int, rows map[int]processRow) bool {
+	return slices.ContainsFunc(ancestors, func(pid int) bool {
+		return ownProvider(pid) && strings.Contains(strings.ToLower(filepath.Base(rows[pid].exe)), "codex")
+	})
+}
+
+// terminalAgentPart reports an agent that runs in a Terminal, or a process
+// Claude or Codex started for itself there: both mark what their shell tool
+// runs.
+func terminalAgentPart(origin serviceOrigin, ancestors []int, rows map[int]processRow) bool {
+	for i, pid := range ancestors {
+		if name := agentName(rows[pid]); name != "" {
+			return i == 0 || !origin.tool && (name == "claude" || name == "codex")
+		}
+	}
+	return false
 }
 
 // listenerOwner names the owner of the nearest process among the listener's

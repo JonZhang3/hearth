@@ -640,24 +640,6 @@ func (s *ChatViewStore) viewsLocked(worktree string) ([]*c.ChatView, error) {
 }
 
 // viewForThreadLocked finds the view that presents a Chat Thread.
-// ChatTerminals lists the Terminal Tabs a Chat's view holds, which end with
-// the view. A command's output Terminal is not among them.
-func (s *ChatViewStore) ChatTerminals(worktree, thread string) ([]*c.TerminalTab, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	view, err := s.viewForThreadLocked(worktree, thread)
-	if err != nil || view == nil {
-		return nil, err
-	}
-	var tabs []*c.TerminalTab
-	for _, item := range view.Tabs {
-		if tab, ok := chatTerminal(item); ok {
-			tabs = append(tabs, tab)
-		}
-	}
-	return tabs, nil
-}
-
 func (s *ChatViewStore) viewForThreadLocked(worktree, thread string) (*c.ChatView, error) {
 	views, err := s.viewsLocked(worktree)
 	if err != nil {

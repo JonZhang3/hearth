@@ -126,6 +126,11 @@ func (service *ChatService) openChatSnapshotLocked(input c.ChatTabOpenInput, sna
 		// The browser profile belongs to this view even when its routing ID changes.
 		next.ViewID = input.ThreadID
 		sessions.forgetViewsLocked([]string{input.WorktreeID}, false)
+	} else if left := sessions.views[input.ThreadID]; left != nil {
+		// Closing a Chat once left its view behind with the other Tabs.
+		if next, err = sessions.hydrateLocked(left); err != nil {
+			return nil, err
+		}
 	} else if next, err = sessions.newViewLocked(input.WorktreeID, input.ThreadID); err != nil {
 		return nil, err
 	}

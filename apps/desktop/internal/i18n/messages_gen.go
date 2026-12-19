@@ -799,12 +799,6 @@ func (t Translator) ChatChooseProject() string {
 func (t Translator) ChatChooseWorktree() string {
 	return catalog.Format(t.Locale, "chat.chooseWorktree", map[string]any{})
 }
-func (t Translator) ChatCloseDescription() string {
-	return catalog.Format(t.Locale, "chat.closeDescription", map[string]any{})
-}
-func (t Translator) ChatCloseTitle() string {
-	return catalog.Format(t.Locale, "chat.closeTitle", map[string]any{})
-}
 func (t Translator) ChatContextLocked() string {
 	return catalog.Format(t.Locale, "chat.contextLocked", map[string]any{})
 }
@@ -837,6 +831,18 @@ func (t Translator) ChatEmptyDescription() string {
 }
 func (t Translator) ChatEmptyTitle() string {
 	return catalog.Format(t.Locale, "chat.emptyTitle", map[string]any{})
+}
+func (t Translator) ChatEndDescription() string {
+	return catalog.Format(t.Locale, "chat.endDescription", map[string]any{})
+}
+func (t Translator) ChatEndFilesDescription(count int, names string) string {
+	return catalog.Format(t.Locale, "chat.endFilesDescription", map[string]any{"count": count, "names": names})
+}
+func (t Translator) ChatEndResponse() string {
+	return catalog.Format(t.Locale, "chat.endResponse", map[string]any{})
+}
+func (t Translator) ChatEndTitle() string {
+	return catalog.Format(t.Locale, "chat.endTitle", map[string]any{})
 }
 func (t Translator) ChatFailureArchived() string {
 	return catalog.Format(t.Locale, "chat.failure.archived", map[string]any{})
@@ -1135,9 +1141,6 @@ func (t Translator) ChatStageResuming() string {
 	return catalog.Format(t.Locale, "chat.stage.resuming", map[string]any{})
 }
 func (t Translator) ChatStop() string { return catalog.Format(t.Locale, "chat.stop", map[string]any{}) }
-func (t Translator) ChatStopAndClose() string {
-	return catalog.Format(t.Locale, "chat.stopAndClose", map[string]any{})
-}
 func (t Translator) ChatStopLogoAnimation() string {
 	return catalog.Format(t.Locale, "chat.stopLogoAnimation", map[string]any{})
 }
@@ -1149,12 +1152,6 @@ func (t Translator) ChatStopping() string {
 }
 func (t Translator) ChatTerminalsEndConfirm() string {
 	return catalog.Format(t.Locale, "chat.terminalsEndConfirm", map[string]any{})
-}
-func (t Translator) ChatTerminalsEndDescription(count int, names string) string {
-	return catalog.Format(t.Locale, "chat.terminalsEndDescription", map[string]any{"count": count, "names": names})
-}
-func (t Translator) ChatTerminalsEndTitle() string {
-	return catalog.Format(t.Locale, "chat.terminalsEndTitle", map[string]any{})
 }
 func (t Translator) ChatThinking() string {
 	return catalog.Format(t.Locale, "chat.thinking", map[string]any{})
@@ -1449,6 +1446,9 @@ func (t Translator) ChatComposerWebAnnotations(count int) string {
 }
 func (t Translator) ChatDetailsAvailable() string {
 	return catalog.Format(t.Locale, "chatDetails.available", map[string]any{})
+}
+func (t Translator) ChatDetailsBackgroundTasks() string {
+	return catalog.Format(t.Locale, "chatDetails.backgroundTasks", map[string]any{})
 }
 func (t Translator) ChatDetailsChanges() string {
 	return catalog.Format(t.Locale, "chatDetails.changes", map[string]any{})
@@ -3315,6 +3315,9 @@ func (t Translator) NavigationRemoveProject() string {
 }
 func (t Translator) NavigationRemoveProjectDescription(name string) string {
 	return catalog.Format(t.Locale, "navigation.removeProjectDescription", map[string]any{"name": name})
+}
+func (t Translator) NavigationRemoveProjectRunning() string {
+	return catalog.Format(t.Locale, "navigation.removeProjectRunning", map[string]any{})
 }
 func (t Translator) NavigationRemoveWorktree() string {
 	return catalog.Format(t.Locale, "navigation.removeWorktree", map[string]any{})
@@ -7877,11 +7880,17 @@ func (t Translator) UserErrorsPreview() string {
 func (t Translator) UserErrorsProject() string {
 	return catalog.Format(t.Locale, "userErrors.project", map[string]any{})
 }
+func (t Translator) UserErrorsProjectRunningChanged() string {
+	return catalog.Format(t.Locale, "userErrors.projectRunningChanged", map[string]any{})
+}
 func (t Translator) UserErrorsRateLimit() string {
 	return catalog.Format(t.Locale, "userErrors.rateLimit", map[string]any{})
 }
 func (t Translator) UserErrorsScripts() string {
 	return catalog.Format(t.Locale, "userErrors.scripts", map[string]any{})
+}
+func (t Translator) UserErrorsServiceStopTimeout() string {
+	return catalog.Format(t.Locale, "userErrors.serviceStopTimeout", map[string]any{})
 }
 func (t Translator) UserErrorsSettings() string {
 	return catalog.Format(t.Locale, "userErrors.settings", map[string]any{})

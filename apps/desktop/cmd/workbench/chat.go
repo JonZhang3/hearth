@@ -68,14 +68,6 @@ type chatAreaState struct {
 	leavingDraft *draftLeave
 	stop         func()
 	closing      bool
-	close        *chatCloseState
-	closeQueue   []*chatCloseState
-}
-type chatCloseState struct {
-	open, busy, unavailable bool
-	dialog                  u.DialogState
-	tab                     *c.ChatTab
-	failure                 error
 }
 type chatView struct {
 	// unbound marks the Composer shown before any Project exists: it has no
@@ -646,6 +638,7 @@ func (d *desktop) moveEmptyChat(tab *c.ChatTab, view *chatView, id string, done 
 				d.showChatError(err)
 			} else {
 				d.acceptChat(view, result.Snapshot)
+				d.releaseEndedChat(tab.ThreadID)
 				if landing {
 					d.moveChatLanding(tab.WorktreeID, id)
 				}
@@ -815,16 +808,9 @@ func (d *desktop) presentedChatView() *c.ChatView {
 	return session
 }
 
-func (d *desktop) chatCloseConfirmationPending(id string) bool {
-	if state := d.chat.close; state != nil && (state.open || state.busy) && state.tab.ID == id {
-		return true
-	}
-	return slices.ContainsFunc(d.chat.closeQueue, func(state *chatCloseState) bool { return state.tab.ID == id })
-}
-
 func (d *desktop) inspectChatClose(tab *c.ChatTab) {
 	target := viewTabTarget{tab.WorktreeID, tab.ID}
-	if _, closing := d.closingChats[target]; closing || d.worktreeBusy(tab.WorktreeID) || d.chatCloseConfirmationPending(tab.ID) ||
+	if _, closing := d.closingChats[target]; closing || d.worktreeBusy(tab.WorktreeID) || d.chatEndings.pending(tab.ThreadID) ||
 		d.sidebarChatActions.changing["chat:"+tab.ThreadID] || d.sidebarChatActions.departing("chat:"+tab.ThreadID) {
 		return
 	}
@@ -842,42 +828,6 @@ func (d *desktop) inspectChatClose(tab *c.ChatTab) {
 		return
 	}
 	d.beginChatClose(tab)
-}
-
-// beginChatClose closes a Chat tab, asking first when its task is running.
-func (d *desktop) beginChatClose(tab *c.ChatTab) {
-	target := viewTabTarget{tab.WorktreeID, tab.ID}
-	if _, closing := d.closingChats[target]; closing || d.worktreeBusy(tab.WorktreeID) || d.chatCloseConfirmationPending(tab.ID) {
-		return
-	}
-	optimistic := false
-	if view := d.chat.views[tab.ThreadID]; view != nil {
-		optimistic = !view.messageEdit.busy && view.snapshot != nil && view.snapshot.Thread.Status != "running"
-	}
-	if d.closingChats == nil {
-		d.closingChats = make(map[viewTabTarget]bool)
-	}
-	d.closingChats[target] = optimistic
-	var confirmation *chatCloseState
-	d.enqueueWorktreeOperation(target.worktree, func(ctx context.Context) (*c.ChatView, error) {
-		session, err := d.client.GetChatView(ctx, target.worktree)
-		if err != nil {
-			return nil, err
-		}
-		next, prompt, err := inspectViewChatClose(ctx, session, target.tab, d.client.ReadWorktreeChat, d.flushChatTabDrafts)
-		confirmation = prompt
-		if err != nil || next == nil {
-			return nil, err
-		}
-		return d.client.UpdateChatView(ctx, next)
-	}, func(err error) {
-		delete(d.closingChats, target)
-		if confirmation != nil {
-			d.chat.closeQueue = append(d.chat.closeQueue, confirmation)
-		} else if err != nil {
-			d.reportWorktreeError(err, "userErrors.chat")
-		}
-	})
 }
 
 // Worktree operations run off the UI thread. An edit acknowledgement may start
@@ -915,33 +865,6 @@ func (d *desktop) flushChatTabDrafts(ctx context.Context, threadID string) error
 	return nil
 }
 
-// A queued edit can bind the same tab to a new Thread. Resolve the committed
-// binding before checking status, flushing the draft, or offering to stop.
-func inspectViewChatClose(ctx context.Context, session *c.ChatView, tabID string,
-	read func(context.Context, string, string) (*c.ChatThreadSnapshot, error),
-	flushDraft func(context.Context, string) error,
-) (*c.ChatView, *chatCloseState, error) {
-	for _, item := range session.Tabs {
-		tab, ok := item.(*c.ChatTab)
-		if !ok || tab.ID != tabID || tab.WorktreeID != session.WorktreeID {
-			continue
-		}
-		snapshot, err := read(ctx, tab.WorktreeID, tab.ThreadID)
-		if err == nil && snapshot.Thread.Status == "running" && !snapshot.Execution.TranscriptOnly() {
-			return nil, &chatCloseState{open: true, tab: tab}, nil
-		}
-		if err != nil {
-			return nil, &chatCloseState{open: true, unavailable: true, tab: tab}, err
-		}
-		if err := flushDraft(ctx, tab.ThreadID); err != nil {
-			return nil, nil, err
-		}
-		next, err := core.RemoveViewTab(session, tab.ID)
-		return next, nil, err
-	}
-	return nil, nil, nil
-}
-
 func (d *desktop) removeViewTab(worktree, id string) {
 	d.reconcileChatView(worktree, func(previous *c.ChatView) *c.ChatView {
 		next, err := core.RemoveViewTab(previous, id)
@@ -952,67 +875,6 @@ func (d *desktop) removeViewTab(worktree, id string) {
 	}, nil)
 }
 
-func (d *desktop) chatDialogs(ctx *n.Context) {
-	s := d.chat.close
-	for !d.settings.open && (s == nil || !s.open && !s.busy) && len(d.chat.closeQueue) != 0 {
-		next := d.chat.closeQueue[0]
-		d.chat.closeQueue = slices.Delete(d.chat.closeQueue, 0, 1)
-		if current := d.data.Session; current == nil || current.WorktreeID != next.tab.WorktreeID || viewHasTab(current, next.tab.ID) {
-			d.chat.close, s = next, next
-		}
-	}
-	if s == nil {
-		return
-	}
-	tr, t := d.tr, d.theme
-	title, description, action := tr.ChatCloseTitle(), tr.ChatCloseDescription(), tr.ChatStopAndClose()
-	if s.unavailable {
-		title, description, action = tr.ChatCloseUnavailableTitle(), tr.ChatCloseUnavailableDescription(), tr.ChatCloseUnavailableAction()
-	}
-	t.DialogContent(ctx, &s.dialog, &s.open, u.DialogOptions{Title: title, Description: description, CloseLabel: tr.CommonClose(), AllowDismiss: func(u.DialogDismissReason) bool { return !s.busy }}, func(n.Element) {
-		t.DialogHeader(ctx).Children(func() {
-			t.DialogTitle(ctx, title)
-			t.DialogDescription(ctx, description)
-			if current := d.data.Session; (current == nil || current.WorktreeID != s.tab.WorktreeID) && s.tab.Title != "" {
-				t.DialogDescription(ctx, s.tab.Title)
-			}
-		})
-		if s.failure != nil {
-			t.FieldError(ctx, tr.UserError(s.failure, "userErrors.chat"))
-		}
-		t.DialogFooter(ctx).Children(func() {
-			if t.Button(ctx, u.ButtonOptions{Label: tr.CommonCancel(), Variant: u.ButtonOutline, Disabled: s.busy}).Clicked() {
-				s.open = false
-			}
-			if t.Button(ctx, u.ButtonOptions{Label: action, Variant: u.ButtonDestructive, Disabled: s.busy}).Clicked() {
-				s.busy = true
-
-				d.enqueueWorktreeOperation(s.tab.WorktreeID, func(ctx context.Context) (*c.ChatView, error) {
-					return d.persistWorktreeChange(ctx, s.tab.WorktreeID, func(current *c.ChatView) (*c.ChatView, error) {
-						if !slices.ContainsFunc(current.Tabs, func(item c.ViewTab) bool {
-							tab, ok := item.(*c.ChatTab)
-							return ok && tab.ID == s.tab.ID && tab.ThreadID == s.tab.ThreadID
-						}) {
-							return current, nil
-						}
-						if err := d.client.InterruptChat(ctx, s.tab.ThreadID); err != nil {
-							return nil, err
-						}
-						if err := d.flushChatTabDrafts(ctx, s.tab.ThreadID); err != nil {
-							return nil, err
-						}
-						return core.RemoveViewTab(current, s.tab.ID)
-					})
-				}, func(err error) {
-					s.busy, s.failure = false, err
-					if err == nil {
-						s.open = false
-					}
-				})
-			}
-		})
-	})
-}
 func (d *desktop) chatDraftSaveFailed(view *chatView, err error) {
 	if view == nil {
 		return
@@ -1260,7 +1122,7 @@ func (d *desktop) chatContent(ctx *n.Context, tab *c.ChatTab) {
 		// Archive only a ready Chat that navigation reports as archivable.
 		if summary, ok := d.sidebarChats.active["chat:"+tab.ThreadID]; ok && tab.Status == "ready" && summary.CanArchive != nil && *summary.CanArchive {
 			reduced := ctx.Preferences().ReduceMotion
-			d.endingChatTerminals(summary.WorktreeID, summary.ThreadID, func() { d.runSidebarChatAction(summary, "archive", "", n.Rect{}, reduced) })
+			d.endingChat(summary.WorktreeID, summary.ThreadID, true, func() { d.runSidebarChatAction(summary, "archive", "", n.Rect{}, reduced) })
 		}
 	}
 	// A Chat's frame mounts anew when it is presented, with no width on its
@@ -1328,7 +1190,7 @@ func (d *desktop) chatContent(ctx *n.Context, tab *c.ChatTab) {
 					d.leaveDraftPage(tab.WorktreeID, func() { d.moveEmptyChat(tab, view, id, nil) })
 					return
 				}
-				d.endingChatTerminals(tab.WorktreeID, tab.ThreadID, func() { d.moveEmptyChat(tab, view, id, nil) })
+				d.endingChat(tab.WorktreeID, tab.ThreadID, false, func() { d.moveEmptyChat(tab, view, id, nil) })
 			}
 			if view.presentedDraft().worktreeBound {
 				view.context.reason = d.tr.ChatWorktreeMoveBlocked()

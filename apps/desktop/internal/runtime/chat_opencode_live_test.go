@@ -617,7 +617,7 @@ func TestOpenCodeNativeToolOutcomesSurviveImport(t *testing.T) {
 			n = step.Add(1)
 		}
 		if n > 0 && n <= 2 {
-			name, args := shell, map[string]any{"command": "echo fixture-output; exit 7", "description": "Check exit status"}
+			name, args := shell, map[string]any{"command": "echo fixture-output; printenv OPENCODE_SESSION_ID; exit 7", "description": "Check exit status"}
 			if n == 2 {
 				name, args = "read", map[string]any{path: filepath.Join(root, "sample.png")}
 			}
@@ -635,6 +635,9 @@ func TestOpenCodeNativeToolOutcomesSurviveImport(t *testing.T) {
 	defer model.Close()
 	settings := fmt.Sprintf(`{"permission":"allow","provider":{"fixture":{"npm":"@ai-sdk/openai-compatible","options":{"baseURL":%q,"apiKey":"fixture"},"models":{"mock":{"name":"mock","tool_call":true,"modalities":{"input":["text","image"],"output":["text"]}}}}}}`, model.URL+"/v1")
 	env := map[string]string{"HOME": home, "PATH": os.Getenv("PATH"), "XDG_DATA_HOME": filepath.Join(home, "data"), "XDG_CACHE_HOME": filepath.Join(home, "cache"), "XDG_CONFIG_HOME": filepath.Join(home, "config"), "OPENCODE_DISABLE_AUTOUPDATE": "1", "OPENCODE_DISABLE_MODELS_FETCH": "1", "OPENCODE_CONFIG_CONTENT": settings}
+	if err := (&AgentHooks{}).reconcile(hookTarget("opencode", env, home, root), true); err != nil {
+		t.Fatal(err)
+	}
 	cfg := c.ProviderInstanceConfig{Kind: "opencode", InstanceID: "fixture", BinaryPath: binary}
 	db, dbPath := sqliteFixture(t)
 	seedSQLiteWorktrees(t, db, "work")
@@ -642,8 +645,25 @@ func TestOpenCodeNativeToolOutcomesSurviveImport(t *testing.T) {
 	bus, _ := NewRuntimeEventBus("media")
 	s := &ChatService{storage: db, events: bus, resources: NewWorktreeResources()}
 	defer s.openCodeHosts.stop("")
-	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 	defer cancel()
+	// OpenCode 1.x downloads packages the first time it finds a plugin in a
+	// configuration directory, and answers nothing until it has them.
+	for shell == "bash" {
+		host, release, err := s.openCodeWorktree(ctx, cfg, root, env)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var reply any
+		_, err = host.request(ctx, http.MethodGet, "/config", nil, &reply)
+		release()
+		if err == nil {
+			break
+		}
+		if ctx.Err() != nil {
+			t.Fatal(err)
+		}
+	}
 	p := chatProviderTurn{service: s, execution: &chatExecution{logicalTurn: "turn", turnRoot: root, input: c.ChatSendInput{ThreadID: "chat"}, started: make(chan struct{})}, thread: c.ChatThread{ID: "chat", WorktreeID: "work", AutoAcceptPermissions: true}, config: cfg, worktree: root, env: env, nativeID: "chat", selection: &c.ModelSelection{Model: "fixture/mock"}, input: []codex.TurnInput{{Type: "text", Text: "Check the command and image"}}}
 	if err = p.runOpenCode(ctx); !errors.Is(err, errChatTurnComplete) && err != nil {
 		t.Fatal(err)
@@ -660,6 +680,10 @@ func TestOpenCodeNativeToolOutcomesSurviveImport(t *testing.T) {
 			case shell:
 				if a.Status != "failed" || a.Payload["exitCode"] != float64(7) || !strings.Contains(a.Detail, "fixture-output") {
 					t.Fatalf("lost command outcome: %+v", a)
+				}
+				// What the command leaves running is found by this ID.
+				if p.boundSessionID == "" || !strings.Contains(a.Detail, p.boundSessionID) {
+					t.Fatalf("the command does not know its session %q: %+v", p.boundSessionID, a)
 				}
 			case "read":
 				if a.Status != "done" || !slices.ContainsFunc(a.Tool.Results, func(b c.ChatToolResult) bool {
@@ -772,7 +796,7 @@ func TestOpenCode2ChatTurns(t *testing.T) {
 		}
 		switch {
 		case last.Role == "user" && strings.Contains(text, "DO_SHELL"):
-			call("shell", map[string]any{"command": "echo shell-output", "description": "Say hi"})
+			call("shell", map[string]any{"command": "echo shell-output; printenv OPENCODE_SESSION_ID; true", "description": "Say hi"})
 		case last.Role == "user" && strings.Contains(text, "DO_WRITE"):
 			call("write", map[string]any{"path": "written.txt", "content": "hello\n"})
 		case last.Role == "user" && strings.Contains(text, "DO_ASK"):
@@ -916,6 +940,9 @@ func TestOpenCode2ChatTurns(t *testing.T) {
 		complete(t, err)
 		if a := tool(t, snap, "shell"); a.Status != "done" || !strings.Contains(a.Detail, "shell-output") || said(snap) == "" {
 			t.Fatalf("%+v, %q", a, said(snap))
+		} else if session == "" || !strings.Contains(a.Detail, session) {
+			// What the command leaves running is found by this ID.
+			t.Fatalf("the command does not know its session %q: %+v", session, a)
 		}
 	})
 	t.Run("declined command", func(t *testing.T) {

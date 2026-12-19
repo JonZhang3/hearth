@@ -58,9 +58,11 @@ func (client *Client) InspectProjectRemoval(ctx context.Context, id string) (*c.
 }
 
 // RemoveProject waits for Runtime's repeated live checks and lifecycle cleanup.
-func (client *Client) RemoveProject(ctx context.Context, id string) ([]c.ProjectWithWorktrees, error) {
+// stop names the running work the person agreed to end; anything else that
+// runs by then refuses the removal.
+func (client *Client) RemoveProject(ctx context.Context, id string, stop []string) ([]c.ProjectWithWorktrees, error) {
 	var raw json.RawMessage
-	if err := client.Request(ctx, "project.remove", map[string]string{"projectId": id}, &raw); err != nil {
+	if err := client.Request(ctx, "project.remove", map[string]any{"projectId": id, "stop": stop}, &raw); err != nil {
 		return nil, err
 	}
 	return c.ParseProjectList(raw)

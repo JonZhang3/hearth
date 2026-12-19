@@ -126,10 +126,33 @@ func (owner *Connection) ListDirtyDrafts(ctx context.Context) ([]c.FileDraftRef,
 	return client.ListDirtyDrafts(ctx)
 }
 
-// InspectChatTerminals lists a Chat's Terminals that still run processes,
-// which end if the Chat's view goes away.
-func (client *Client) InspectChatTerminals(ctx context.Context, worktreeID, threadID string) ([]c.TerminalBusyTab, error) {
-	var result []c.TerminalBusyTab
-	err := client.Request(ctx, "terminal.inspectChat", c.TerminalRequest{WorktreeID: worktreeID, ThreadID: threadID}, &result)
+// InspectChatEnding lists what goes away when a Chat's view does: unsaved
+// files, running Terminals and the services it started.
+func (client *Client) InspectChatEnding(ctx context.Context, input c.ChatResourcesRequest) (*c.ChatEnding, error) {
+	var result c.ChatEnding
+	if err := client.Request(ctx, "chatView.inspectClose", input, &result); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// CloseChatView closes a Chat and returns the view its Worktree presents.
+func (client *Client) CloseChatView(ctx context.Context, input c.ChatResourcesRequest) (*c.ChatView, error) {
+	raw, err := client.sessionRequest(ctx, "chatView.close", input)
+	if err != nil {
+		return nil, err
+	}
+	return c.ParseChatView(raw)
+}
+
+// ChatServices lists the services a Chat started, and those of its Worktree
+// whose Chat is unknown.
+func (client *Client) ChatServices(ctx context.Context, input c.ChatResourcesRequest) ([]c.ChatService, error) {
+	var result []c.ChatService
+	err := client.Request(ctx, "chatView.services", input, &result)
 	return result, err
+}
+
+func (client *Client) StopChatServices(ctx context.Context, input c.ChatResourcesRequest) error {
+	return client.Request(ctx, "chatView.stopServices", input, nil)
 }

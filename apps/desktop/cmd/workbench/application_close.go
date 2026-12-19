@@ -75,7 +75,7 @@ func (d *desktop) runQuitStep(work func()) bool {
 
 func (d *desktop) applicationCloseDialog(ctx *n.Context) {
 	request := d.quitRequest
-	closing := request != nil && request.waiting && !d.fileClose.open && !d.annotationDiscard.open && !d.terminalClose.open && !d.simulatorSaveClose.open
+	closing := request != nil && request.waiting && !d.fileClose.open && !d.annotationDiscard.open && len(d.chatEndings.list) == 0 && !d.terminalClose.open && !d.simulatorSaveClose.open
 	label := d.tr.CommonClosing()
 	width := float32(192)
 	t := d.theme

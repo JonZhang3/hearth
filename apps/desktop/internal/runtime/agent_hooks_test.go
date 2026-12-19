@@ -323,6 +323,19 @@ for (const main of ["/$bunfs/root/src/index.js", "/$bunfs/root/src/cli/cmd/tui/w
     if (typeof entry !== "function" || typeof (await entry({})).event !== "function") fail("1.x cannot call the export under " + main);
   }
 }
+// A Chat's server has no Terminal to report to, and its commands still need
+// the session of the Chat, which a sub-agent's own session does not name.
+const token = process.env.HEARTH_AGENT_SESSION_TOKEN;
+delete process.env.HEARTH_AGENT_SESSION_TOKEN;
+globalThis.Bun = { main: "/$bunfs/root/src/index.js" };
+const hooks = await (await import("./plugin.mjs?commands")).default({});
+await hooks.event({ event: { type: "session.created", properties: { info: { id: "worker", parentID: "chat" } } } });
+for (const [sessionID, want] of [["chat", "chat"], ["worker", "chat"], [undefined, undefined]]) {
+  const output = { env: {} };
+  await hooks["shell.env"]({ cwd: "/", sessionID }, output);
+  if (output.env.OPENCODE_SESSION_ID !== want) fail("a command of " + sessionID + " got " + output.env.OPENCODE_SESSION_ID);
+}
+process.env.HEARTH_AGENT_SESSION_TOKEN = token;
 globalThis.Bun = { main: "/$bunfs/root/opencode" };
 const copies = [];
 for (const directory of ["a", "b"]) {

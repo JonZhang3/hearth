@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"time"
 
 	c "github.com/JonZhang3/hearth/internal/contracts"
@@ -25,13 +26,19 @@ type ProjectRemoval struct {
 	sessions *ChatViewStore
 	owners   ProjectRemovalOwners
 	queue    *KeyedOperationQueue
+	// resources ends what runs in the Project once the person agrees. Without
+	// it, as on an SSH host, running Terminals block the removal.
+	resources *ChatResources
 }
+
+// AttachResources lets removal stop what still runs in the Project.
+func (s *ProjectRemoval) AttachResources(resources *ChatResources) { s.resources = resources }
 
 func NewProjectRemoval(storage *SQLiteStorage, sessions *ChatViewStore, owners ProjectRemovalOwners, queue *KeyedOperationQueue) *ProjectRemoval {
 	if storage == nil || sessions == nil || owners == nil || queue == nil {
 		panic("project removal requires all lifecycle owners")
 	}
-	return &ProjectRemoval{storage, sessions, owners, queue}
+	return &ProjectRemoval{storage: storage, sessions: sessions, owners: owners, queue: queue}
 }
 func (s *ProjectRemoval) inspect(ctx context.Context, id string, remote bool) (*c.ProjectRemoveInspection, []string, []c.ProjectHostBinding, error) {
 	project, err := s.storage.GetProject(id)
@@ -96,6 +103,8 @@ func (s *ProjectRemoval) inspect(ctx context.Context, id string, remote bool) (*
 func (s *ProjectRemoval) Handle(ctx context.Context, request c.Request) (any, error) {
 	var input struct {
 		ProjectID string `json:"projectId"`
+		// Stop lists the running work the person agreed to end.
+		Stop []string `json:"stop"`
 	}
 	if err := json.Unmarshal(request.Params, &input); err != nil {
 		return nil, err
@@ -108,8 +117,17 @@ func (s *ProjectRemoval) Handle(ctx context.Context, request c.Request) (any, er
 		return nil, err
 	}
 	if request.Method == "project.remove.inspect" {
-		inspection, _, _, err := s.inspect(ctx, input.ProjectID, local == nil)
-		return inspection, err
+		inspection, ids, _, err := s.inspect(ctx, input.ProjectID, local == nil)
+		if err != nil || s.resources == nil {
+			return inspection, err
+		}
+		if inspection.Running, err = s.resources.running(ctx, ids); err != nil {
+			return nil, err
+		}
+		if local != nil || len(inspection.Running) > 0 {
+			inspection.Blockers = slices.DeleteFunc(inspection.Blockers, func(blocker string) bool { return blocker == "running-terminal" })
+		}
+		return inspection, nil
 	}
 	if request.Method != "project.remove" {
 		return nil, errors.New("unsupported project removal method")
@@ -120,15 +138,31 @@ func (s *ProjectRemoval) Handle(ctx context.Context, request c.Request) (any, er
 		if err != nil {
 			return nil, err
 		}
-		inspection, _, bindings, err := s.inspect(ctx, input.ProjectID, local == nil)
+		inspection, worktrees, bindings, err := s.inspect(ctx, input.ProjectID, local == nil)
 		if err != nil {
 			return nil, err
 		}
+		// Nothing is stopped for a removal that something else refuses.
 		if local != nil {
 			for _, binding := range bindings {
 				if binding.Host.Kind == "ssh" {
 					return nil, &c.RuntimeError{Code: "PROJECT_HOST_REMOVE_BLOCKED", Message: "Unbind the SSH repositories before removing this Project."}
 				}
+			}
+		}
+		if s.resources != nil && !slices.ContainsFunc(inspection.Blockers, func(blocker string) bool { return blocker != "running-terminal" }) {
+			running, err := s.resources.running(ctx, worktrees)
+			if err != nil {
+				return nil, err
+			}
+			if slices.ContainsFunc(running, func(item c.ProjectRunning) bool { return !slices.Contains(input.Stop, item.ID) }) {
+				return nil, &c.RuntimeError{Code: "PROJECT_REMOVE_RUNNING", Message: "Something else started running in this Project."}
+			}
+			if err := s.resources.stop(ctx, worktrees, running); err != nil {
+				return nil, err
+			}
+			if inspection, _, bindings, err = s.inspect(ctx, input.ProjectID, local == nil); err != nil {
+				return nil, err
 			}
 		}
 		if len(inspection.Blockers) > 0 {

@@ -703,6 +703,47 @@ func TestTerminalBelongsToItsChat(t *testing.T) {
 		}
 	}
 
+	// Closing a Chat keeps its conversation but ends its Terminals, unless
+	// that would drop file changes nobody decided about.
+	content := "unsaved"
+	const created = "2026-01-01T00:00:00Z"
+	sessions.mu.Lock()
+	closing, err := sessions.hydrateLocked(sessions.views["b"])
+	if err == nil {
+		closing, err = core.InsertViewTab(closing, &c.ChatTab{ViewTabBase: c.ViewTabBase{ID: "chat-tab", Kind: "chat", Title: "Chat", Status: "ready", CreatedAt: created}, WorktreeID: "worktree", ThreadID: "b"}, "")
+	}
+	if err == nil {
+		closing, err = core.InsertViewTab(closing, &c.FileTab{ViewTabBase: c.ViewTabBase{ID: "file", Kind: "file", Title: "a.txt", Status: "ready", CreatedAt: created}, WorktreeID: "worktree", RelativePath: "a.txt", ViewMode: "source", DirtyDraftContent: &content, DiskBaseline: &c.FileDiskBaseline{Kind: "missing"}}, "")
+	}
+	if err == nil {
+		sessions.putViewLocked(closing)
+	}
+	sessions.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var dirty *c.RuntimeError
+	if _, err := sessions.CloseChatView("worktree", "b", false); !errors.As(err, &dirty) || dirty.Code != "CHAT_VIEW_FILES_DIRTY" {
+		t.Fatal("closing a Chat dropped its unsaved file", err)
+	}
+	select {
+	case <-other.Done():
+		t.Fatal("a refused close ended the Chat's Terminal")
+	default:
+	}
+	if _, err := sessions.CloseChatView("worktree", "b", true); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-other.Done():
+	case <-time.After(10 * time.Second):
+		t.Fatal("closing a Chat left its Terminal running")
+	}
+	select {
+	case <-landing.Done():
+		t.Fatal("closing a Chat ended another Chat's Terminal")
+	default:
+	}
 }
 
 // An Agent's browser page opens in private storage and only the Chat that

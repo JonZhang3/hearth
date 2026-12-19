@@ -217,6 +217,9 @@ func (d *desktop) sourceChatDetails(ctx *n.Context, worktree string, p chatDetai
 	if s != nil {
 		d.chatDetailsGitRows(ctx, worktree, p, s, loadingGit)
 	}
+	if !remote {
+		d.chatServiceDetails(ctx.Key("services"))
+	}
 	if !remote && p.chat != nil {
 		d.sideChatDetails(ctx.Key("side-chats"), worktree, p.chat)
 	}

@@ -19,14 +19,14 @@ const deliver = (payload) => {
   shared.queue = shared.queue.then(() => deliverNativeHook("opencode", payload)).catch(() => {}).finally(() => { shared.queued--; });
 };
 const post = (event) => {
-  if (!process.env.HEARTH_AGENT_SESSION_TOKEN) return;
   const type = event?.type;
   const properties = event?.properties || {};
   const part = properties.part;
   const info = properties.info;
   let sessionID = properties.sessionID || properties.sessionId || part?.sessionID || info?.sessionID || (["session.created", "session.updated", "session.deleted"].includes(type) ? info?.id : undefined);
-  if (type === "message.updated" && info?.id) remember(messageRoles, info.id, info.role);
   if (["session.created", "session.updated"].includes(type) && info?.parentID && sessionID) remember(childSessions, sessionID, info.parentID, 1024);
+  if (!process.env.HEARTH_AGENT_SESSION_TOKEN) return;
+  if (type === "message.updated" && info?.id) remember(messageRoles, info.id, info.role);
   if (sessionID && childSessions.has(sessionID)) {
     const childID = sessionID;
     sessionID = rootSession(childID);
@@ -61,7 +61,12 @@ const post = (event) => {
   if (forwarded.has(type)) deliver({ type, properties: { ...properties, ...(sessionID ? { sessionID } : {}) } });
 };
 // Return the queue so a host that awaits its plugins flushes before exiting.
-const server = async () => ({ event: async ({ event }) => { post(event); return shared.queue; } });
+const server = async () => ({
+  event: async ({ event }) => { post(event); return shared.queue; },
+  // OpenCode 2 tells each command its session. Tell it here too, so that what a
+  // command leaves running is found from its Chat, a sub-agent's included.
+  "shell.env": async ({ sessionID }, output) => { if (sessionID) output.env.OPENCODE_SESSION_ID = rootSession(sessionID); },
+});
 // The events of OpenCode 2 say the same things under other names.
 const translate = (event) => {
   const data = event?.data || {};

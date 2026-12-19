@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo"
 	n "github.com/egoist/mygo/ui"
 	"slices"
+	"strconv"
 )
 
 type projectRemovalState struct {
@@ -51,6 +52,21 @@ func (d *desktop) projectRemovalDialog(ctx *n.Context) {
 		t.AlertDialogHeader(ctx, options, nil, func() { t.AlertDialogTitle(ctx, options.Title); t.AlertDialogDescription(ctx, description) })
 		if s.inspection != nil && len(s.inspection.Blockers) > 0 {
 			d.removalBlockers(ctx, s.inspection.Blockers)
+		} else if s.inspection != nil && len(s.inspection.Running) > 0 {
+			n.Text(ctx, tr.NavigationRemoveProjectRunning()).FontSize(t.UIFontSize)
+			rows := make([]runningRow, len(s.inspection.Running))
+			for i, item := range s.inspection.Running {
+				rows[i] = runningRow{"ComputerTerminal01Icon", item.Title, ""}
+				switch item.Kind {
+				case "command":
+					rows[i].icon = "PlayIcon"
+				case "service":
+					rows[i].icon, rows[i].detail = backgroundTaskIcon(true, item.Web), ":"+strconv.Itoa(item.Port)
+				case "task":
+					rows[i].icon = backgroundTaskIcon(false, false)
+				}
+			}
+			d.runningList(ctx, rows)
 		}
 		if s.failure != "" {
 			n.Text(ctx, s.failure).Role(n.RoleAlert).TextColor(t.Tokens.Color("destructive"))
@@ -72,15 +88,24 @@ func (d *desktop) removeProject(s *projectRemovalState) {
 	s.busy = true
 	s.failure = ""
 	release := d.authorizeSSH(projectSSHHosts(s.project))
+	stop := []string{}
+	for _, item := range s.inspection.Running {
+		stop = append(stop, item.ID)
+	}
 	before := *d.data.Application
 	readVersion := d.worktreePublicationVersion
 	d.runCloseWork(func() {
-		next, err := d.client.RemoveProject(context.Background(), s.project.Project.ID)
+		var inspection *c.ProjectRemoveInspection
+		next, err := d.client.RemoveProject(context.Background(), s.project.Project.ID, stop)
 		var activated *app.ActivatedProjects
 		var sidebar *c.SidebarState
 		removed := err == nil
 		if removed {
 			activated, err = d.owner.AfterProjectRemoval(context.Background(), s.project.Project.ID, before)
+		}
+		if !removed {
+			// What runs or blocks may have changed since the dialog opened.
+			inspection, _ = d.client.InspectProjectRemoval(context.Background(), s.project.Project.ID)
 		}
 		if err == nil {
 			sidebar, err = d.client.GetSidebarState(context.Background())
@@ -113,7 +138,10 @@ func (d *desktop) removeProject(s *projectRemovalState) {
 			d.updateSSHAuthenticationScope()
 			s.busy = false
 			if err != nil {
-				s.failure = d.tr.UserErrorsProject()
+				s.failure = d.tr.UserError(err, "userErrors.project")
+				if inspection != nil {
+					s.inspection = inspection
+				}
 			} else {
 				s.open = false
 			}

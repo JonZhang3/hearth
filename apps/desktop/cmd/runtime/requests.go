@@ -49,6 +49,7 @@ type runtimeRequests struct {
 	resources             *r.WorktreeResources
 	resourceMonitor       *r.ResourceMonitor
 	webServers            *r.WebServerMonitor
+	chatResources         *r.ChatResources
 	storage               *r.SQLiteStorage
 	queue                 *r.KeyedOperationQueue
 	worktreeUpdates       *r.WorktreeUpdateService
@@ -425,6 +426,8 @@ func (rpc *runtimeRequests) handle(ctx context.Context, request c.Request) (any,
 				log.Printf("clone progress: %v", err)
 			}
 		})
+	case "chatView.inspectClose", "chatView.close", "chatView.services", "chatView.stopServices":
+		return rpc.chatResources.Handle(ctx, request)
 	case "chatView.get", "chatView.update", "chatView.activate", "chatView.openTerminal", "chatView.browserAgentTab", "chatView.simulatorDevice", "fileDraft.update", "applicationSession.get", "applicationSession.update", "fileDraft.listDirty":
 		return rpc.sessions.Handle(request)
 	default:

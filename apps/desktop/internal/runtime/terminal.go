@@ -137,8 +137,6 @@ func (s *TerminalService) handle(ctx context.Context, request c.Request, in c.Te
 			return s.terminalInventory()
 		case "terminal.terminate":
 			return s.terminateTerminalTargets(ctx, in.Targets)
-		case "terminal.inspectChat":
-			return s.inspectChatTerminals(ctx, in.WorktreeID, in.ThreadID)
 		case "terminal.terminateAll":
 			return s.terminateAllTerminals(ctx)
 		case "terminal.shutdown":
@@ -389,6 +387,7 @@ func (s *TerminalService) attach(ctx context.Context, key terminalKey, stream st
 			ShellIntegration: true, Scrollback: c.TerminalScrollbackBytes,
 			NoClipboardWrite: true, ImageLimit: -1, Theme: theme,
 		}
+		options.Env = append(options.Env, terminalTabVariable+"="+key.tab)
 		pane = &terminalPane{cwd: dir, cellWidth: 8, cellHeight: 16, hooks: s.hooks}
 		if config.ProviderInstanceID == nil {
 			if s.hooks != nil {
@@ -536,7 +535,7 @@ func (s *TerminalService) launchProviderTerminal(ctx context.Context, key termin
 	for _, override := range launch.codex {
 		args = append(args, "--config", override)
 	}
-	providerEnv := probeEnvironmentEntries(env)
+	providerEnv := append(probeEnvironmentEntries(env), terminalTabVariable+"="+key.tab)
 	if s.hooks != nil {
 		if err := s.hooks.prepare(config.Kind, env, home, options.Dir); err != nil {
 			return err

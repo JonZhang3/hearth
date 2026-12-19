@@ -49,7 +49,7 @@ func (service *ChatService) startLineProcess(thread c.ChatThread, config c.Provi
 	var written, reported *os.File
 	var diagnostics io.ReadCloser
 	tail := &providers.OutputTail{}
-	cmd, in, out, err := startProviderCommand(processCtx, config.BinaryPath, args, providers.ProbeCommandOptions{Cwd: cwd, Env: probeEnvironmentEntries(env), Kind: config.Kind}, func(cmd *exec.Cmd) (io.ReadCloser, error) {
+	cmd, in, out, err := startProviderCommand(processCtx, config.BinaryPath, args, providers.ProbeCommandOptions{Cwd: cwd, Env: append(probeEnvironmentEntries(env), chatThreadVariable+"="+config.Kind+":"+thread.ID), Kind: config.Kind}, func(cmd *exec.Cmd) (io.ReadCloser, error) {
 		if written != nil { // An earlier attempt to launch failed.
 			_, _, _ = written.Close(), reported.Close(), diagnostics.Close()
 			written = nil
