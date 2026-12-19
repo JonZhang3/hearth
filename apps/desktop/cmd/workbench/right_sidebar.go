@@ -360,8 +360,11 @@ func (d *desktop) renderRightSidebar(ctx *n.Context, widths app.ShellWidths, f r
 		}
 		tools.Children(func() { d.rightSidebarTools(ctx, v) })
 		// A border, like the tool headers' rules, so both lines render alike.
+		// Opaque, because the sunken fill below it is not the color of the panels
+		// on either side and would tint a translucent edge.
+		edge := d.theme.Tokens.Color("edge").Over(d.theme.Tokens.Color("panel"))
 		n.Box(ctx).Absolute().Left(0).Top(u.MorphingTabsHeaderHeight).Bottom(0).Width(dividerWidth).
-			BorderWidth(0, 0, 0, dividerWidth).BorderColor(d.theme.Tokens.Color("edge")).PassThrough().AccessHidden(true)
+			BorderWidth(0, 0, 0, dividerWidth).BorderColor(edge).PassThrough().AccessHidden(true)
 	})
 }
 
