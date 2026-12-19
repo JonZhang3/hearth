@@ -292,9 +292,9 @@ func (d *desktop) applicationUpdateButton(ctx *n.Context) {
 		} else if busy {
 			t.Spinner(ctx, label).AccessHidden(true)
 		} else {
-			icon := "CircleArrowDown03Icon"
+			icon := "Download01Icon"
 			if action == "install" || state.Phase == "error" && action != "" {
-				icon = "ReloadIcon"
+				icon = "Refresh01Icon"
 			} else if state.Phase == "error" {
 				icon = "AlertCircleIcon"
 			}
