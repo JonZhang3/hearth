@@ -874,9 +874,9 @@ func (d *desktop) settingRows() []settingRow {
 
 func (d *desktop) settingFontSize(ctx *n.Context, code bool, label string) {
 	p := d.preferences.Current.Typography
-	value, minimum, maximum := p.UISize, 11, 16
+	value, minimum, maximum := p.UISize, design.MinUIFontSize, design.MaxUIFontSize
 	if code {
-		value, minimum, maximum = p.CodeSize, 8, 24
+		value, minimum, maximum = p.CodeSize, design.MinCodeFontSize, design.MaxCodeFontSize
 	}
 	owner := n.Row(ctx).Width(128).Gap(12).AlignItems(n.Center).TabStop(false)
 	draft := n.Local(owner, "draft", func() string { return strconv.Itoa(value) })

@@ -1050,7 +1050,7 @@ func (d *desktop) chatModePicker(ctx *n.Context, view *chatView, compact bool) {
 				n.Icon(ctx, icons.Get(chatPermissionIcon(option), false)).Size(18, 18).Margin(2, 0, 0, 0).TextColor(foreground)
 				n.Column(ctx).Grow(1).MinWidth(0).Gap(2).Margin(0, 0, 0, 2).Children(func() {
 					n.Text(ctx, title).FillWidth().FontSize(t.UIFontSize).FontWeight(400).TextColor(foreground)
-					n.Text(ctx, description).FillWidth().FontSize(t.UIFontSize).FontWeight(400).FixedLineHeight(16).TextColor(detail)
+					n.Text(ctx, description).FillWidth().FontSize(t.UIFontSize).FontWeight(400).FixedLineHeight(max(16, t.UIFontSize*16/14)).TextColor(detail)
 				})
 			}})
 		}

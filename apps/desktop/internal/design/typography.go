@@ -9,8 +9,8 @@ import (
 
 const (
 	DefaultUIFontSize     = 14
-	MinUIFontSize         = 11
-	MaxUIFontSize         = 16
+	MinUIFontSize         = 10
+	MaxUIFontSize         = 18
 	DefaultCodeFontSize   = 14
 	MinCodeFontSize       = 8
 	MaxCodeFontSize       = 24
