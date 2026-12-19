@@ -98,7 +98,7 @@ func (t *Theme) NumberInput(c *n.Context, text *string, o NumberFieldOptions) n.
 					button.Background(t.Tokens.Color("state-active"))
 				}
 				button.Children(func() { n.Icon(c, part.glyph).Size(16, 8).TextColor(t.Tokens.Color("foreground")) })
-				held := button.Pressed() && button.PressedInside()
+				held := button.Pressed()
 				wasDown := press.down
 				if held {
 					if !press.down {
