@@ -76,7 +76,7 @@ func (d *desktop) settingFontFamily(ctx *n.Context, code bool, label string) {
 	t.SelectTrigger(ctx, root, u.SelectChoiceOptions{Label: label}, state.open)
 	root.Role(n.RoleGroup).Width(controlWidth).NaturalHeight().MinHeight(32).Padding(1, 6, 1, 10).Gap(4).AlignItems(n.Start)
 	root.Children(func() {
-		n.Row(ctx).Wrap().AlignContent(n.Center).Grow(1).MinWidth(0).Gap(4).MinHeight(28).Role(n.RoleList).Label(label).Children(func() {
+		n.Row(ctx).Wrap().AlignContent(n.Center).Grow(1).MinWidth(0).Gap(4).MinHeight(32).Role(n.RoleList).Label(label).Children(func() {
 			if len(families) == 0 {
 				n.Text(ctx, tr.SettingsFontFamiliesDefault()).Grow(1).MinWidth(0).SingleLine().PaddingStart(4).TextColor(t.Tokens.Color("muted-foreground")).Description(fallback)
 			}
