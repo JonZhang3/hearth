@@ -347,6 +347,13 @@ func (d *desktop) chatMessageFooter(ctx *n.Context, view *chatView, root n.Eleme
 	// A click leaves the focus on the message's text or on an action, so only
 	// focus from the keyboard keeps the actions shown without hover.
 	visible := !ctx.Preferences().Hover() || root.Hovered()
+	renderTime := func() {
+		if value, err := time.Parse(time.RFC3339Nano, completedAt); err == nil {
+			value = value.In(time.Local)
+			stamp := n.Text(ctx, intl.FormatDate(tr.Locale, value, intl.DateOptions{Skeleton: "jm"})).FontSize((t.UIFontSize - 3)).FontFeatures("tnum").TextColor(t.Tokens.Color("muted-foreground"))
+			t.Tooltip(ctx, stamp, intl.FormatDate(tr.Locale, value, intl.DateOptions{Date: intl.MediumStyle, Time: intl.MediumStyle}))
+		}
+	}
 	renderActions := func() {
 		defer func() {
 			if message.Role == "user" && !view.snapshot.Execution.TranscriptOnly() {
@@ -362,11 +369,13 @@ func (d *desktop) chatMessageFooter(ctx *n.Context, view *chatView, root n.Eleme
 					d.changeChatVersion(view, "chat.branch.create", map[string]string{"threadId": message.ThreadID, "messageId": message.ID, "operationId": view.messageEdit.operation, "tabId": uuid.NewString(), "targetGroupId": d.data.Session.FocusedGroupID})
 				}
 			}
+			// A response's time follows its actions; a sent message's leads them.
+			if message.Role != "user" {
+				renderTime()
+			}
 		}()
-		if value, err := time.Parse(time.RFC3339Nano, completedAt); err == nil {
-			value = value.In(time.Local)
-			stamp := n.Text(ctx, intl.FormatDate(tr.Locale, value, intl.DateOptions{Skeleton: "jm"})).FontSize((t.UIFontSize - 3)).FontFeatures("tnum").TextColor(t.Tokens.Color("muted-foreground"))
-			t.Tooltip(ctx, stamp, intl.FormatDate(tr.Locale, value, intl.DateOptions{Date: intl.MediumStyle, Time: intl.MediumStyle}))
+		if message.Role == "user" {
+			renderTime()
 		}
 		icon := "Copy01Icon"
 		if ctx.Now().Before(view.messageCopied[message.ID]) {
