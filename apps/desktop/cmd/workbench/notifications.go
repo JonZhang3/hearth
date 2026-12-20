@@ -421,6 +421,7 @@ func (d *desktop) openChatInCurrentWorktree(session *c.ChatView, threadID, openM
 	current := d.newWorktreeNavigationIntent()
 	worktree := session.WorktreeID
 	input := c.ChatTabOpenInput{WorktreeID: worktree, ThreadID: threadID, TabID: uuid.NewString(), TargetGroupID: session.FocusedGroupID, OpenMode: openMode}
+	release := d.awaitOpenedChat(threadID, worktree)
 	var opened *c.ChatTabCreateResult
 	d.enqueueChatViewNavigation(worktree, func(ctx context.Context) (*c.ChatView, error) {
 		if !current() {
@@ -433,6 +434,7 @@ func (d *desktop) openChatInCurrentWorktree(session *c.ChatView, threadID, openM
 		}
 		return opened.ChatView, nil
 	}, func(err error) {
+		defer release()
 		if !current() {
 			return
 		}
@@ -443,20 +445,43 @@ func (d *desktop) openChatInCurrentWorktree(session *c.ChatView, threadID, openM
 		if opened == nil || d.data.Session == nil || d.data.Session.WorktreeID != worktree || d.data.Session.ViewID != opened.ChatView.ViewID {
 			return
 		}
-		thread := opened.Snapshot.Thread.ID
-		view := d.chat.views[thread]
-		if view == nil {
-			view = &chatView{worktreeID: worktree}
-			d.chat.views[thread] = view
-		}
-		firstSnapshot := view.snapshot == nil
-		d.acceptChat(view, opened.Snapshot)
-		if firstSnapshot {
-			// Catch any updates sent before the Chat was registered for events.
-			d.loadChat(thread, view)
-		}
-		d.finishOpeningChat(threadID, thread)
+		d.acceptOpenedChat(opened.Snapshot)
+		d.finishOpeningChat(threadID, opened.Snapshot.Thread.ID)
 	})
+}
+
+// awaitOpenedChat registers a Chat for updates before its first snapshot is
+// read, so none is missed and the snapshot needs no second read. The returned
+// release drops a registration that received no snapshot.
+func (d *desktop) awaitOpenedChat(thread, worktree string) func() {
+	if d.chat.views[thread] != nil {
+		return func() {}
+	}
+	view := &chatView{worktreeID: worktree, opening: true}
+	d.chat.views[thread] = view
+	return func() {
+		view.opening = false
+		if d.chat.views[thread] == view && view.snapshot == nil && !view.loading {
+			delete(d.chat.views, thread)
+		}
+	}
+}
+
+// acceptOpenedChat presents the snapshot an open request returned.
+func (d *desktop) acceptOpenedChat(snapshot *c.ChatThreadSnapshot) {
+	thread := snapshot.Thread.ID
+	view := d.chat.views[thread]
+	registered := view != nil
+	if !registered {
+		view = &chatView{worktreeID: snapshot.Thread.WorktreeID}
+		d.chat.views[thread] = view
+	}
+	d.acceptChat(view, snapshot)
+	if !registered || view.snapshot.SnapshotSequence < view.wantedSequence {
+		// Catch updates sent before the Chat was registered, or while its
+		// first snapshot was on the way.
+		d.loadChat(thread, view)
+	}
 }
 
 func (d *desktop) finishUnresolvedNotificationNavigation(current func() bool, err error) {
@@ -497,13 +522,14 @@ func activateOpenedChat(opened *c.ChatTabCreateResult) (*c.ChatView, error) {
 }
 
 func (d *desktop) openChatInWorktree(threadID, worktreeID, openMode string, current func() bool, resolveMoved bool) {
+	release := d.awaitOpenedChat(threadID, worktreeID)
 	var data *app.ActivatedProjects
-	var openedThreadID string
+	var opened *c.ChatThreadSnapshot
 	var navigationErr error
 	var moved *c.ChatThreadSnapshot
 	d.enqueueWorktreeOperation(worktreeID, func(ctx context.Context) (*c.ChatView, error) {
 		var saved *c.ChatView
-		saved, openedThreadID, navigationErr = openWorktreeChatTab(ctx, d.client, threadID, worktreeID, openMode, current)
+		saved, opened, navigationErr = openWorktreeChatTab(ctx, d.client, threadID, worktreeID, openMode, current)
 		if resolveMoved && saved == nil && current() {
 			moved = readMovedNotificationChat(ctx, d.client.ReadChat, threadID, worktreeID)
 			if moved != nil {
@@ -521,6 +547,7 @@ func (d *desktop) openChatInWorktree(threadID, worktreeID, openMode string, curr
 		// Publish any acknowledged tab write even if navigation failed.
 		return saved, nil
 	}, func(_ error) {
+		defer release()
 		if !current() {
 			return
 		}
@@ -531,8 +558,11 @@ func (d *desktop) openChatInWorktree(threadID, worktreeID, openMode string, curr
 		if navigationErr != nil {
 			d.reportWorktreeError(navigationErr, "userErrors.chat")
 		}
+		if opened != nil {
+			d.acceptOpenedChat(opened)
+		}
 		if d.applyNavigation(data) && navigationErr == nil {
-			d.finishOpeningChat(threadID, openedThreadID)
+			d.finishOpeningChat(threadID, opened.Thread.ID)
 		}
 	})
 }
@@ -609,7 +639,6 @@ func readMovedNotificationChat(ctx context.Context, read func(context.Context, s
 }
 
 type worktreeChatOpener interface {
-	ReadWorktreeChat(context.Context, string, string) (*c.ChatThreadSnapshot, error)
 	GetChatView(context.Context, string) (*c.ChatView, error)
 	OpenChatTab(context.Context, c.ChatTabOpenInput) (*c.ChatTabCreateResult, error)
 	UpdateChatView(context.Context, *c.ChatView) (*c.ChatView, error)
@@ -617,35 +646,31 @@ type worktreeChatOpener interface {
 
 // Navigation owns the page selection. A committed tab still belongs to its
 // original Worktree after the user chooses another destination.
-func openWorktreeChatTab(ctx context.Context, runtime worktreeChatOpener, threadID, worktreeID, openMode string, current func() bool) (*c.ChatView, string, error) {
+func openWorktreeChatTab(ctx context.Context, runtime worktreeChatOpener, threadID, worktreeID, openMode string, current func() bool) (*c.ChatView, *c.ChatThreadSnapshot, error) {
 	if !current() {
-		return nil, "", nil
-	}
-	snapshot, err := runtime.ReadWorktreeChat(ctx, worktreeID, threadID)
-	if err != nil || !chatWorktreeMatches(snapshot, threadID, worktreeID) {
-		return nil, "", err
+		return nil, nil, nil
 	}
 	session, err := runtime.GetChatView(ctx, worktreeID)
 	if err != nil || !current() {
-		return nil, "", err
+		return nil, nil, err
 	}
 	opened, err := runtime.OpenChatTab(ctx, c.ChatTabOpenInput{WorktreeID: worktreeID, ThreadID: threadID, TabID: uuid.NewString(), TargetGroupID: session.FocusedGroupID, OpenMode: openMode})
 	if err != nil {
-		return nil, "", err
+		return nil, nil, err
 	}
-	saved, openedThreadID := opened.ChatView, opened.Snapshot.Thread.ID
+	saved, snapshot := opened.ChatView, opened.Snapshot
 	if !current() {
-		return saved, openedThreadID, nil
+		return saved, snapshot, nil
 	}
 	next, err := activateOpenedChat(opened)
 	if err != nil || next == saved || !current() {
-		return saved, openedThreadID, err
+		return saved, snapshot, err
 	}
 	updated, err := runtime.UpdateChatView(ctx, next)
 	if err != nil {
-		return saved, openedThreadID, err
+		return saved, snapshot, err
 	}
-	return updated, openedThreadID, nil
+	return updated, snapshot, nil
 }
 
 func (d *desktop) clearVisibleChatNotifications() {

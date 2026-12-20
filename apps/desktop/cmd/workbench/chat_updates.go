@@ -137,8 +137,16 @@ func (d *desktop) applyChatWindowEvent(event c.RuntimeEvent) bool {
 	previous := view.snapshot
 	beforeSend, input := view.beforeSend, view.input
 	view.wantedSequence = max(view.wantedSequence, update.Sequence)
+	if previous == nil {
+		// An update lacks the page, versions and execution state, so only a
+		// read can bring the first snapshot. It catches up to this sequence.
+		if !view.opening {
+			d.loadChat(update.ThreadID, view)
+		}
+		return false
+	}
 	if !d.acceptChatUpdate(view, update) {
-		if update.BaseSequence != nil && (previous == nil || update.Sequence > previous.SnapshotSequence) {
+		if update.BaseSequence != nil && update.Sequence > previous.SnapshotSequence {
 			d.loadChat(update.ThreadID, view)
 		}
 		return false

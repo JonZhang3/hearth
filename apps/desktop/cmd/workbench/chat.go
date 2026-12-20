@@ -144,6 +144,7 @@ type chatView struct {
 	loadFailed                   bool
 	loading, sending, saving     bool
 	resyncAfterLoad              bool
+	opening                      bool // An open request will bring the first snapshot.
 	movingWorktree               bool
 	saveTimer                    *time.Timer
 	reloadTimer                  *time.Timer // Throttles full reloads while a Turn streams.

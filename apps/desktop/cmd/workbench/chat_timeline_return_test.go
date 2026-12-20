@@ -101,3 +101,20 @@ func TestChatReturnsToTheReadersPlace(t *testing.T) {
 		}
 	}
 }
+
+// A Chat that runs on its SSH host still shows as one, with its earlier
+// history, when an update arrives while it is being opened.
+func TestChatUpdatedWhileOpeningKeepsItsHost(t *testing.T) {
+	d := &desktop{}
+	d.chat.views = map[string]*chatView{}
+	release := d.awaitOpenedChat("thread", "worktree")
+	view := d.chat.views["thread"]
+	thread := c.ChatThread{ID: "thread", WorktreeID: "worktree", Status: "running"}
+	d.applyChatWindowEvent(c.RuntimeEvent{ChatUpdated: &c.ChatUpdatedEvent{ThreadID: "thread", WorktreeID: "worktree", Sequence: 5, Thread: thread}})
+	view.loading = true // Stands in for the read that catches up.
+	d.acceptOpenedChat(&c.ChatThreadSnapshot{Thread: thread, SnapshotSequence: 4, Execution: c.ChatExecutionHostRun, Page: &c.ChatPage{HasMore: true}})
+	release()
+	if s := d.chat.views["thread"].snapshot; s == nil || s.Execution != c.ChatExecutionHostRun || s.Page == nil || !s.Page.HasMore {
+		t.Fatalf("the opened Chat lost its host or earlier history: %+v", s)
+	}
+}
