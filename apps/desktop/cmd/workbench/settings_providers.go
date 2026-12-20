@@ -23,7 +23,9 @@ type providerSettingsView struct {
 	loading, saving bool
 	// pending holds changes made while settings load or save; the latest
 	// value per key is sent once that request finishes.
-	pending    c.ProviderApplicationSettingsPatch
+	pending c.ProviderApplicationSettingsPatch
+	// sending holds the changes of the save in flight.
+	sending    c.ProviderApplicationSettingsPatch
 	refreshing *string
 	// queuedRefresh is a refresh asked for while another ran, such as after
 	// a models.json save; an empty ID refreshes every instance.
@@ -88,18 +90,28 @@ func (d *desktop) saveProviderSetting(key string, value any) {
 	d.flushProviderSettings()
 }
 
+// unsavedProviderSetting returns the latest choice for a setting that is not
+// saved yet, so its control shows the choice at once.
+func (s *providerSettingsView) unsavedProviderSetting(key string) (json.RawMessage, bool) {
+	if payload, ok := s.pending[key]; ok {
+		return payload, true
+	}
+	payload, ok := s.sending[key]
+	return payload, ok
+}
+
 func (d *desktop) flushProviderSettings() {
 	s := &d.settings.providers
 	if s.settings == nil || s.saving || s.loading || len(s.pending) == 0 {
 		return
 	}
 	patch := s.pending
-	s.pending = nil
+	s.sending, s.pending = patch, nil
 	s.saving, s.err = true, nil
 	d.runCloseWork(func() {
 		saved, err := d.client.UpdateProviderApplicationSettings(context.Background(), patch)
 		mygo.RunOnMain(func() {
-			s.saving, s.err = false, err
+			s.saving, s.sending, s.err = false, nil, err
 			if err == nil {
 				s.settings = saved
 			}
@@ -188,25 +200,26 @@ func (d *desktop) providerGeneralRows() []settingRow {
 		{id: "provider-default-chat-model", section: "providers", label: tr.SettingsProvidersDefaultChatModel(), description: tr.SettingsProvidersDefaultChatModelDescription(), control: func(ctx *n.Context) { d.providerDefaultModel(ctx, false) }},
 		{id: "provider-chat-title-model", section: "providers", label: tr.SettingsProvidersChatTitleModel(), description: tr.SettingsProvidersChatTitleModelDescription(), control: func(ctx *n.Context) { d.providerDefaultModel(ctx, true) }},
 		{id: "provider-agent-status-hooks", section: "providers", label: tr.SettingsAgentStatusHooksTitle(), description: tr.SettingsAgentStatusHooksDescription(), control: func(ctx *n.Context) {
-			s := &d.settings.providers
-			if s.settings == nil {
-				return
-			}
-			value := s.settings.AgentStatusHooksEnabled
-			if d.theme.Switch(ctx, &value, u.SwitchOptions{Label: tr.SettingsAgentStatusHooksTitle(), Disabled: s.saving || s.loading}).Changed() {
-				d.saveProviderSetting("agentStatusHooksEnabled", value)
-			}
+			d.providerSettingSwitch(ctx, "agentStatusHooksEnabled", tr.SettingsAgentStatusHooksTitle(), func(settings *c.ProviderApplicationSettings) bool { return settings.AgentStatusHooksEnabled })
 		}},
 		{id: "provider-update-checks", section: "providers", label: tr.SettingsProvidersUpdateChecks(), description: tr.SettingsProvidersUpdateChecksDescription(), control: func(ctx *n.Context) {
-			s := &d.settings.providers
-			if s.settings == nil {
-				return
-			}
-			value := s.settings.CheckForUpdates
-			if d.theme.Switch(ctx, &value, u.SwitchOptions{Label: tr.SettingsProvidersUpdateChecks(), Disabled: s.saving || s.loading}).Changed() {
-				d.saveProviderSetting("checkForUpdates", value)
-			}
+			d.providerSettingSwitch(ctx, "checkForUpdates", tr.SettingsProvidersUpdateChecks(), func(settings *c.ProviderApplicationSettings) bool { return settings.CheckForUpdates })
 		}},
+	}
+}
+
+// providerSettingSwitch stays usable while settings save, since changes queue.
+func (d *desktop) providerSettingSwitch(ctx *n.Context, key, label string, saved func(*c.ProviderApplicationSettings) bool) {
+	s := &d.settings.providers
+	if s.settings == nil {
+		return
+	}
+	value := saved(s.settings)
+	if payload, ok := s.unsavedProviderSetting(key); ok {
+		_ = json.Unmarshal(payload, &value)
+	}
+	if d.theme.Switch(ctx, &value, u.SwitchOptions{Label: label}).Changed() {
+		d.saveProviderSetting(key, value)
 	}
 }
 
@@ -234,8 +247,7 @@ func (d *desktop) providerDefaultModel(ctx *n.Context, title bool) {
 			entries = append(entries, chatConfigurationProvider(entry))
 		}
 	}
-	if payload, ok := s.pending[key]; ok {
-		// A queued choice wins over the last saved one.
+	if payload, ok := s.unsavedProviderSetting(key); ok {
 		current = nil
 		_ = json.Unmarshal(payload, &current)
 	}
