@@ -3988,11 +3988,20 @@ func (t Translator) ProviderUsageUnavailable() string {
 func (t Translator) ProviderUsageWeeklyLimit() string {
 	return catalog.Format(t.Locale, "providerUsage.weeklyLimit", map[string]any{})
 }
+func (t Translator) ProviderUsageWeeklyShort() string {
+	return catalog.Format(t.Locale, "providerUsage.weeklyShort", map[string]any{})
+}
 func (t Translator) ProviderUsageWindowDays(count int) string {
 	return catalog.Format(t.Locale, "providerUsage.windowDays", map[string]any{"count": count})
 }
+func (t Translator) ProviderUsageWindowDaysShort(count int) string {
+	return catalog.Format(t.Locale, "providerUsage.windowDaysShort", map[string]any{"count": count})
+}
 func (t Translator) ProviderUsageWindowHours(count int) string {
 	return catalog.Format(t.Locale, "providerUsage.windowHours", map[string]any{"count": count})
+}
+func (t Translator) ProviderUsageWindowHoursShort(count int) string {
+	return catalog.Format(t.Locale, "providerUsage.windowHoursShort", map[string]any{"count": count})
 }
 func (t Translator) QuickSearchCommandsNewBrowser() string {
 	return catalog.Format(t.Locale, "quickSearch.commands.newBrowser", map[string]any{})

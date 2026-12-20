@@ -240,6 +240,7 @@ func (d *desktop) providerUsageStatus(ctx *n.Context, entries []c.ProviderSettin
 	type quotaSummary struct {
 		entry   c.ProviderSettingsEntry
 		window  *c.ProviderUsageWindow
+		name    string
 		percent string
 	}
 	settings := &d.settings.providers
@@ -262,8 +263,8 @@ func (d *desktop) providerUsageStatus(ctx *n.Context, entries []c.ProviderSettin
 			continue
 		}
 		percent := fmt.Sprintf("%d", int(math.Round(100-window.UsedPercent)))
-		summaries = append(summaries, quotaSummary{entry: entry, window: window, percent: percent})
-		descriptions = append(descriptions, entry.Config.DisplayName+" "+tr.ProviderUsageRemainingPercent(percent))
+		summaries = append(summaries, quotaSummary{entry: entry, window: window, name: providerUsageWindowShortName(tr, window, window == value.Session), percent: percent})
+		descriptions = append(descriptions, entry.Config.DisplayName+" "+providerUsageWindowName(tr, window, window == value.Session)+" "+tr.ProviderUsageRemainingPercent(percent))
 	}
 	if len(summaries) == 0 {
 		// Without quota data the bar shows nothing for these providers. Drop a
@@ -282,7 +283,20 @@ func (d *desktop) providerUsageStatus(ctx *n.Context, entries []c.ProviderSettin
 				n.Row(ctx.Key(config.InstanceID)).Gap(5).AlignItems(n.Center).Shrink(0).AccessHidden(true).Children(func() {
 					assets.ProviderLogo(ctx, config.Kind, t.Tokens.Dark).Size(16, 16)
 					if item.window != nil {
-						n.Text(ctx, item.percent+"%").SingleLine().FontFeatures("tnum").TextColor(d.providerUsageTone(item.window))
+						// Four sizes below the small button's own text, but still readable
+						// at the smallest interface size.
+						label := func(text string) {
+							n.Text(ctx, text).SingleLine().FontSize(max(8, t.UIFontSize-5.2)).FontFeatures("tnum").TextColor(t.Tokens.Color("muted-foreground"))
+						}
+						tone := t.Tokens.Color("foreground")
+						if item.window.Low() {
+							tone = d.providerUsageTone(item.window)
+						}
+						n.Row(ctx).Gap(4).AlignItems(n.Baseline).Children(func() {
+							label(item.name)
+							n.Text(ctx, item.percent+"%").SingleLine().FontFeatures("tnum").TextColor(tone)
+							label(tr.ProviderUsageRemaining())
+						})
 					}
 				})
 			}
@@ -613,6 +627,20 @@ func providerUsageWindowName(tr i18n.Translator, window *c.ProviderUsageWindow, 
 		return tr.ProviderUsageSessionLimit()
 	default:
 		return tr.ProviderUsageWeeklyLimit()
+	}
+}
+
+// providerUsageWindowShortName is providerUsageWindowName for the status bar.
+func providerUsageWindowShortName(tr i18n.Translator, window *c.ProviderUsageWindow, session bool) string {
+	switch minutes := window.WindowMinutes; {
+	case minutes == 10080 || minutes <= 0 && !session:
+		return tr.ProviderUsageWeeklyShort()
+	case minutes <= 0:
+		return tr.ProviderUsageWindowHoursShort(5)
+	case minutes%1440 == 0:
+		return tr.ProviderUsageWindowDaysShort(minutes / 1440)
+	default:
+		return tr.ProviderUsageWindowHoursShort(int(math.Round(float64(minutes) / 60)))
 	}
 }
 
