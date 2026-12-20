@@ -1136,3 +1136,36 @@ func TestSSHChatRunsOnItsHostAfterFirstSend(t *testing.T) {
 		t.Fatal("a cached owner sent a draft to the host that no longer owns the Worktree")
 	}
 }
+
+// A read whose result cannot fit in a frame fails alone: ending the channel
+// would also cut off the Terminals and Chats that share it.
+func TestRemoteRelayOversizedResultKeepsChannel(t *testing.T) {
+	t.Parallel()
+	receipts, err := OpenRemoteOperationStore(filepath.Join(t.TempDir(), "receipts.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = receipts.Close() }()
+	server, err := NewRemoteRelayServer(relayTestHello(), receipts, func(context.Context, c.Request) (any, error) {
+		return c.SourceControlDiff{Path: "a", State: "text", ChangeType: "modified", Original: strings.Repeat("a", MaxRemoteFrameBytes)}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	local, peer := net.Pipe()
+	defer func() { _ = peer.Close() }()
+	go func() { _ = server.Serve(local) }()
+	relayTestRead(t, peer)
+	params, _ := json.Marshal(map[string]any{"worktreeId": "worktree", "source": map[string]any{"kind": "status", "area": "unstaged", "path": "a"}})
+	id := uuid.NewString()
+	relayTestWrite(t, peer, c.Request{Kind: "request", ID: id, Method: "git.diff", Params: params})
+	var response c.Response
+	if err := json.Unmarshal(relayTestRead(t, peer), &response); err != nil || response.ID != id || response.OK || response.Error == nil {
+		t.Fatalf("oversized result was not refused: %v, %v", response.Error, err)
+	}
+	ping := uuid.NewString()
+	relayTestWrite(t, peer, c.RemoteRelayControl{Kind: "relay.ping", ID: ping})
+	if pong, err := c.ParseRemoteRelayControl(relayTestRead(t, peer)); err != nil || pong.Kind != "relay.pong" || pong.ID != ping {
+		t.Fatal("the channel did not survive:", pong, err)
+	}
+}

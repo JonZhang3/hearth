@@ -381,6 +381,11 @@ func (s *RemoteRelayServer) Serve(channel io.ReadWriteCloser) error {
 				if err != nil {
 					return relayFailure(request.ID, err)
 				}
+				// One result that does not fit must not end the whole channel.
+				if relayEphemeral(request.Method) && len(raw) > MaxRemoteFrameBytes-relayEnvelopeBytes {
+					closePreview()
+					return relayFailure(request.ID, errors.New("The result exceeds the SSH relay size limit."))
+				}
 				if _, err := c.ParseMigratedRelayResult(request.Method, raw); err != nil {
 					return relayFailure(request.ID, err)
 				}

@@ -11,6 +11,9 @@ import (
 
 const MaxRemoteFrameBytes = 8 * 1024 * 1024
 
+// relayEnvelopeBytes is left in a frame for what surrounds a result.
+const relayEnvelopeBytes = 64 * 1024
+
 // RemoteBytes is the explicit wire representation of a binary RPC result.
 // Only binary-result methods decode it; ordinary JSON keeps its meaning.
 type RemoteBytes []byte
