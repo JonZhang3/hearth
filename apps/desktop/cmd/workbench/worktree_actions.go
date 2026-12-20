@@ -87,7 +87,7 @@ func (d *desktop) releaseRemovedChatViews(worktree string) {
 			delete(d.retiredTerminalTabs, target)
 		}
 	}
-	delete(d.tabs, worktree)
+	d.releaseViewTabs(worktree, "")
 	// The Worktree's Chats outlive it as read-only transcripts; reload them
 	// with their new origin instead of dropping them from the list.
 	d.forgetSidebarWorktreeAgents(worktree)

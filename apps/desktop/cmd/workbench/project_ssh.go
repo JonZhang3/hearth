@@ -222,7 +222,7 @@ func (d *desktop) replaceSSHProject(s *sshProjectState, project c.ProjectWithWor
 	if index := slices.IndexFunc(d.data.Projects, func(value c.ProjectWithWorktrees) bool { return value.Project.ID == project.Project.ID }); index >= 0 {
 		for _, worktree := range d.data.Projects[index].Worktrees {
 			if !live[worktree.ID] {
-				delete(d.tabs, worktree.ID)
+				d.releaseViewTabs(worktree.ID, "")
 				d.forgetSidebarWorktreeAgents(worktree.ID)
 			}
 		}

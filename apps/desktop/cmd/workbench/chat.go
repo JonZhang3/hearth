@@ -625,6 +625,13 @@ func (d *desktop) moveEmptyChat(tab *c.ChatTab, view *chatView, id string, done 
 				result, err = d.client.MoveEmptyChat(ctx, input)
 			}
 		}
+		if err == nil && landing && current() {
+			// The person follows the draft to the target's new-chat page.
+			var page *c.ChatView
+			if page, err = d.client.ActivateChatView(ctx, id, id); err == nil {
+				result.TargetView = page
+			}
+		}
 		if err == nil {
 			data, err = d.owner.SelectWhileCurrent(ctx, id, current)
 		}
@@ -642,7 +649,7 @@ func (d *desktop) moveEmptyChat(tab *c.ChatTab, view *chatView, id string, done 
 				d.acceptChat(view, result.Snapshot)
 				d.releaseEndedChat(tab.ThreadID)
 				if landing {
-					d.moveChatLanding(tab.WorktreeID, id)
+					d.moveChatLanding(tab.WorktreeID, id, current() && d.explorer.autoSave.pendingNavigation == nil)
 				}
 				if err != nil && current() {
 					d.reportWorktreeError(err, "userErrors.project")

@@ -152,10 +152,6 @@ func (d *desktop) enterChatFolder(thread, folder string) {
 			d.dismissChatLanding(c.HomeWorktreeID)
 			if view != nil {
 				d.moveBrowserPages(c.HomeWorktreeID, view)
-				if rail := d.tabs[c.HomeWorktreeID]; rail != nil && current() {
-					d.tabs[folder] = rail
-					delete(d.tabs, c.HomeWorktreeID)
-				}
 			}
 			if home != nil {
 				// What went along keeps its state: home only no longer shows it.

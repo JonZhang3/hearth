@@ -295,6 +295,8 @@ func (d *desktop) releaseEndedChat(key string) {
 	}
 	delete(d.chatEndings.tabs, key)
 	worktree := e.input.WorktreeID
+	d.releaseViewTabs(worktree, key)
+	d.releaseViewTabs(worktree, c.TerminalViewID(key))
 	files := &c.ChatView{WorktreeID: worktree}
 	for _, id := range e.found.TabIDs {
 		if view := d.explorer.files[id]; view != nil && view.tab != nil {

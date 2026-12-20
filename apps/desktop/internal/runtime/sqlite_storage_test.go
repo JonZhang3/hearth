@@ -2617,6 +2617,8 @@ func TestDraftChatIsReusedUntilItsFirstMessage(t *testing.T) {
 	if _, err := service.MoveEmptyTab(c.ChatEmptyTabMoveInput{ThreadID: first, TargetWorktreeID: "other"}); !errors.As(err, &dirty) || dirty.Code != "CHAT_DRAFT_FILES_DIRTY" {
 		t.Fatalf("moving the draft dropped a file's unsaved changes: %v", err)
 	}
+	// The target shows a Chat the person chose, which the move must not cover.
+	chosen := sqliteCreateChat(t, service, sessions, "other", "chosen").ChatView.ViewID
 	// Discarding the changes lets the draft move.
 	if _, err := sessions.UpdateFileDraft(&c.FileDraftUpdateInput{WorktreeID: "worktree", TabID: "file", OwnerID: "editor", Revision: 1}); err != nil {
 		t.Fatal(err)
@@ -2627,6 +2629,9 @@ func TestDraftChatIsReusedUntilItsFirstMessage(t *testing.T) {
 	}
 	if moved.Snapshot.Thread.WorktreeID != "other" || moved.Snapshot.Thread.Draft != "keep me" {
 		t.Fatalf("the new-chat page lost its Worktree or draft: %+v", moved.Snapshot.Thread)
+	}
+	if shown, err := sessions.GetActiveView("other"); err != nil || shown.ViewID != chosen || moved.TargetView.ViewID != chosen {
+		t.Fatalf("moving the draft replaced the Chat shown in the target: %v", err)
 	}
 	// Runtime finds it by its Tab alone, after a restart too, still running
 	// where it started.

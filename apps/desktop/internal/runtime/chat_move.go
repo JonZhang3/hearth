@@ -165,7 +165,9 @@ func (service *ChatService) MoveEmptyTab(input c.ChatEmptyTabMoveInput) (*c.Chat
 			}
 		}
 		if page != nil {
-			if target, err = service.sessions.activateLocked(service.sessions.views[page.ViewID]); err != nil {
+			// Moving the draft presents nothing: the target keeps showing the
+			// Chat the person chose there until they open its new-chat page.
+			if target, err = service.sessions.getWorktreeLocked(input.TargetWorktreeID); err != nil {
 				return nil, err
 			}
 		}

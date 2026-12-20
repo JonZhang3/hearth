@@ -144,20 +144,23 @@ func (d *desktop) redirectUnavailableLanding() {
 }
 
 // moveChatLanding follows Runtime moving a new-chat page to another Worktree:
-// the page now belongs to the target, which shows it, and the source starts a
-// fresh page when next needed.
-func (d *desktop) moveChatLanding(source, target string) {
+// the page now belongs to the target, and the source starts a fresh page when
+// next needed. show opens it there, unless the person went elsewhere.
+func (d *desktop) moveChatLanding(source, target string, show bool) {
 	l := d.chat.landing[source]
 	if l == nil {
 		return
 	}
 	delete(d.chat.landing, source)
+	d.releaseViewTabs(source, source)
 	l.tab.WorktreeID = target
 	d.chat.landing[target] = l
 	if view := d.chat.views[l.tab.ThreadID]; view != nil {
 		view.worktreeID = target
 	}
-	d.showChatLandingIn(target)
+	if show {
+		d.showChatLandingIn(target)
+	}
 }
 
 // dismissChatLanding hands the main area back to the Tab being activated.
@@ -221,6 +224,7 @@ func (d *desktop) chatProvidersReady() bool {
 // with the same Provider selection a new Chat would start with.
 func (d *desktop) loadChatLanding(worktree string, l *chatLanding) {
 	l.loading = true
+	intent := d.navigationID.Load()
 	type selection struct {
 		provider string
 		saved    app.ChatSelectionPreference
@@ -251,63 +255,90 @@ func (d *desktop) loadChatLanding(worktree string, l *chatLanding) {
 		if input.ModelID != nil && errors.As(err, &failure) && failure.Code == "PROVIDER_MODEL_UNAVAILABLE" {
 			result, err = d.client.CreateChatTab(ctx, fallback)
 		}
-		// The draft is the one new-chat page: one open in another Worktree
-		// comes here, closing the files of the page it leaves.
-		var moved *c.ChatEmptyTabMoveResult
-		var source string
-		if errors.As(err, &failure) && failure.Code == "CHAT_DRAFT_ELSEWHERE" {
-			thread, _ := failure.Details["threadId"].(string)
-			source, _ = failure.Details["worktreeId"].(string)
-			var target *c.ChatView
-			if target, err = d.client.GetChatView(ctx, worktree); err == nil {
-				moved, err = d.client.MoveEmptyChat(ctx, c.ChatEmptyTabMoveInput{ThreadID: thread, TargetWorktreeID: worktree, TargetGroupID: target.FocusedGroupID})
-			}
-			if moved != nil {
-				result = &c.ChatTabCreateResult{ChatView: moved.TargetView, Snapshot: moved.Snapshot}
-			}
-		}
 		mygo.RunOnMain(func() {
-			if moved != nil {
-				delete(d.chat.landing, source)
-				d.publishChatView(nil, moved.SourceView)
-				d.publishChatView(nil, moved.TargetView)
-			}
-			l.loading = false
-			if d.chat.landing[worktree] != l {
+			if errors.As(err, &failure) && failure.Code == "CHAT_DRAFT_ELSEWHERE" {
+				thread, _ := failure.Details["threadId"].(string)
+				d.bringChatLanding(worktree, l, thread, func() bool { return d.navigationID.Load() == intent })
 				return
 			}
-			if err != nil || result == nil || result.Snapshot == nil {
-				l.failed = true
-				if err != nil {
-					d.reportWorktreeError(err, "userErrors.chat")
-				}
-				d.window.Invalidate()
-				return
-			}
-			if result.Snapshot.Thread.WorktreeID != worktree {
-				l.failed = true
-				d.window.Invalidate()
-				return
-			}
-			thread := result.Snapshot.Thread
-			// A draft that came alone from another host left its page there.
-			for id, other := range d.chat.landing {
-				if other != l && other.tab.ThreadID == thread.ID {
-					delete(d.chat.landing, id)
-				}
-			}
-			l.tab = c.ChatTab{ViewTabBase: c.ViewTabBase{ID: chatLandingTabPrefix + thread.ID, Kind: "chat", Title: thread.Title, Status: "ready", CreatedAt: thread.CreatedAt}, WorktreeID: worktree, ThreadID: thread.ID}
-			view := d.chat.views[thread.ID]
-			if view == nil {
-				view = &chatView{worktreeID: worktree}
-				d.chat.views[thread.ID] = view
-			}
-			view.worktreeID = worktree
-			d.acceptChat(view, result.Snapshot)
-			view.focusComposer = true
-			d.window.Invalidate()
+			d.finishChatLanding(worktree, l, result, err)
 		})
 	}()
+}
+
+// bringChatLanding moves the draft, the one new-chat page, here from another
+// Worktree, closing the files of the page it leaves. It waits its turn among
+// both Worktrees' view changes, so neither view it reports is out of date. The
+// draft stays where it is when the person went elsewhere meanwhile.
+func (d *desktop) bringChatLanding(worktree string, l *chatLanding, thread string, current func() bool) {
+	var moved *c.ChatEmptyTabMoveResult
+	d.enqueueWorktreeOperation(worktree, func(ctx context.Context) (*c.ChatView, error) {
+		target, err := d.client.GetChatView(ctx, worktree)
+		if err != nil || !current() {
+			return nil, err
+		}
+		moved, err = d.client.MoveEmptyChat(ctx, c.ChatEmptyTabMoveInput{ThreadID: thread, TargetWorktreeID: worktree, TargetGroupID: target.FocusedGroupID})
+		if err != nil {
+			return nil, err
+		}
+		return moved.TargetView, nil
+	}, func(err error) {
+		if err != nil {
+			d.finishChatLanding(worktree, l, nil, err)
+			return
+		}
+		if moved == nil {
+			// The page asks again when it is next shown.
+			l.loading = false
+			return
+		}
+		// The draft may have moved again since Runtime said where it was.
+		source := moved.SourceView.WorktreeID
+		delete(d.chat.landing, source)
+		d.releaseViewTabs(source, source)
+		d.enqueueWorktreeOperation(source, func(ctx context.Context) (*c.ChatView, error) {
+			return d.client.GetChatView(ctx, source)
+		}, nil)
+		d.finishChatLanding(worktree, l, &c.ChatTabCreateResult{ChatView: moved.TargetView, Snapshot: moved.Snapshot}, nil)
+	})
+}
+
+// finishChatLanding presents the new-chat page Runtime returned.
+func (d *desktop) finishChatLanding(worktree string, l *chatLanding, result *c.ChatTabCreateResult, err error) {
+	l.loading = false
+	if d.chat.landing[worktree] != l {
+		return
+	}
+	if err != nil || result == nil || result.Snapshot == nil {
+		l.failed = true
+		if err != nil {
+			d.reportWorktreeError(err, "userErrors.chat")
+		}
+		d.window.Invalidate()
+		return
+	}
+	if result.Snapshot.Thread.WorktreeID != worktree {
+		l.failed = true
+		d.window.Invalidate()
+		return
+	}
+	thread := result.Snapshot.Thread
+	// A draft that came alone from another host left its page there.
+	for id, other := range d.chat.landing {
+		if other != l && other.tab.ThreadID == thread.ID {
+			delete(d.chat.landing, id)
+		}
+	}
+	l.tab = c.ChatTab{ViewTabBase: c.ViewTabBase{ID: chatLandingTabPrefix + thread.ID, Kind: "chat", Title: thread.Title, Status: "ready", CreatedAt: thread.CreatedAt}, WorktreeID: worktree, ThreadID: thread.ID}
+	view := d.chat.views[thread.ID]
+	if view == nil {
+		view = &chatView{worktreeID: worktree}
+		d.chat.views[thread.ID] = view
+	}
+	view.worktreeID = worktree
+	d.acceptChat(view, result.Snapshot)
+	view.focusComposer = true
+	d.window.Invalidate()
 }
 
 // promoteChatLanding gives the new-chat page's Chat a Tab once its first

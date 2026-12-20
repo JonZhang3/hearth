@@ -17,6 +17,7 @@ import (
 	"github.com/JonZhang3/hearth/apps/desktop/internal/platform"
 
 	"log"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -146,7 +147,8 @@ type desktop struct {
 	layout                          *app.ShellLayout
 	shell                           u.WorkbenchState
 	logo                            assets.LogoState
-	tabs                            map[string]*u.MorphingTabsView
+	tabs                            map[string]*viewTabs // by ViewIdentity
+	presentedTabs                   *viewTabs
 	collapsed                       map[string]bool
 	palette, confirmation           bool
 	projectAdding                   bool
@@ -254,7 +256,7 @@ func main() {
 		log.Fatal(err)
 	}
 	defer client.Close()
-	d := &desktop{dataRoot: *root, client: client, mcpVault: vault, owner: app.NewProjectActivation(client), theme: u.NewTheme(true, nil), tr: i18n.Translator{Locale: "zh-CN"}, tabs: map[string]*u.MorphingTabsView{}, collapsed: map[string]bool{}}
+	d := &desktop{dataRoot: *root, client: client, mcpVault: vault, owner: app.NewProjectActivation(client), theme: u.NewTheme(true, nil), tr: i18n.Translator{Locale: "zh-CN"}, tabs: map[string]*viewTabs{}, collapsed: map[string]bool{}}
 	d.preferences = app.OpenPreferences(*root, func(err error) { log.Print(err) })
 	// A write that kept a hand edit shows the file's value at once.
 	d.preferences.OnExternalEdit(func() { go mygo.RunOnMain(d.reloadPreferences) })
@@ -987,6 +989,39 @@ func headerStartSpace(width float32) func(*n.Context) {
 	}
 }
 
+// viewTabs is the Tab rail of one view. It remembers the panel the view showed
+// last, so views never share one.
+type viewTabs struct {
+	rail           u.MorphingTabsView
+	worktree, view string
+}
+
+// presentViewTabs returns the rail of the view being built.
+func (d *desktop) presentViewTabs(session *c.ChatView) *viewTabs {
+	tabs := d.tabs[session.ViewIdentity()]
+	if tabs == nil {
+		tabs = &viewTabs{}
+		d.tabs[session.ViewIdentity()] = tabs
+	}
+	// A blank view takes its first Chat's ID and stays the same view.
+	tabs.worktree, tabs.view = session.WorktreeID, session.ViewID
+	if d.presentedTabs != tabs {
+		if d.presentedTabs != nil {
+			d.presentedTabs.rail.Unmount(nil)
+		}
+		d.presentedTabs = tabs
+	}
+	return tabs
+}
+
+// releaseViewTabs forgets the rails of a Worktree's view that ended, or of all
+// its views when view is empty.
+func (d *desktop) releaseViewTabs(worktree, view string) {
+	maps.DeleteFunc(d.tabs, func(_ string, tabs *viewTabs) bool {
+		return tabs.worktree == worktree && (view == "" || tabs.view == view)
+	})
+}
+
 // chatViewContent shows the presented view's Tabs, whose header keeps endInset
 // clear of the window buttons.
 func (d *desktop) chatViewContent(ctx *n.Context, endInset float32) {
@@ -1005,11 +1040,7 @@ func (d *desktop) chatViewContent(ctx *n.Context, endInset float32) {
 	}
 	d.mergeCurrentFileDrafts(d.data.Session)
 	session := d.presentedChatView()
-	rail := d.tabs[session.WorktreeID]
-	if rail == nil {
-		rail = &u.MorphingTabsView{}
-		d.tabs[session.WorktreeID] = rail
-	}
+	rail := d.presentViewTabs(session)
 	// A new worktree's rail is genuinely empty. Never fabricate resources to
 	// make an unimplemented feature look connected, or overwrite restored tabs.
 	chatTabID := viewOwningChatTab(session)
@@ -1081,7 +1112,7 @@ func (d *desktop) chatViewContent(ctx *n.Context, endInset float32) {
 			emptyContentIdentity = landing.tab.ThreadID
 		}
 	}
-	d.theme.MorphingTabs(ctx, rail, u.MorphingTabsOptions{Items: items, Value: activeTab, SingleTitleID: singleTitleID, AriaLabel: d.tr.ViewTabs(), CloseLabel: func(title string) string {
+	d.theme.MorphingTabs(ctx, &rail.rail, u.MorphingTabsOptions{Items: items, Value: activeTab, SingleTitleID: singleTitleID, AriaLabel: d.tr.ViewTabs(), CloseLabel: func(title string) string {
 		return d.tr.ViewCloseTab() + " · " + title
 	}, StartContent: headerStartSpace(d.windowStartInset(ctx)), EndInset: endInset, EndContent: func(ctx *n.Context, budget float32) {
 		d.chatToolbar(ctx, budget, session)
