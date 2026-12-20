@@ -21,7 +21,14 @@ import (
 type resourceSampleRequest struct {
 	done      chan struct{}
 	renderers []c.BrowserRendererUsage
-	snapshot  c.ResourceUsageSnapshot
+	// services looks for services started since the last sweep.
+	services bool
+	snapshot c.ResourceUsageSnapshot
+}
+
+// answers reports whether the sample also serves a request for input.
+func (r *resourceSampleRequest) answers(renderers []c.BrowserRendererUsage, services bool) bool {
+	return slices.Equal(renderers, r.renderers) && (r.services || !services)
 }
 
 type resourceProcessIdentity struct {
@@ -56,16 +63,24 @@ type ResourceMonitor struct {
 	beginFootprint         func() func(processes.Sample) *float64
 	projects               func() ([]c.ProjectWithWorktrees, error)
 	roots                  func() map[int]*worktreeProcess
-	childStart             func(pid, parent int) int64
-	now                    func() time.Time
-	mu                     sync.Mutex
-	pending                *resourceSampleRequest
-	latest                 c.ResourceUsageSnapshot
-	latestRenderers        []c.BrowserRendererUsage
-	attempted              time.Time
-	baseline               resourceBaseline
-	assigned               map[resourceProcessIdentity]resourceProcessOwner
-	pinned                 map[*worktreeProcess]resourceProcessIdentity
+	// services are the commands Chats' agents started that listen. It looks
+	// for new ones when sweep is set.
+	services func(ctx context.Context, sweep bool) map[int]*worktreeProcess
+	// chatTitle reads a Chat's current title.
+	chatTitle func(thread string) string
+	// command names what a process runs, by its arguments.
+	command         func(pid int) string
+	childStart      func(pid, parent int) int64
+	now             func() time.Time
+	mu              sync.Mutex
+	pending         *resourceSampleRequest
+	latest          c.ResourceUsageSnapshot
+	latestRenderers []c.BrowserRendererUsage
+	latestServices  bool
+	attempted       time.Time
+	baseline        resourceBaseline
+	assigned        map[resourceProcessIdentity]resourceProcessOwner
+	pinned          map[*worktreeProcess]resourceProcessIdentity
 }
 
 // NewResourceMonitor binds sampling to one local Runtime instance.
@@ -76,7 +91,62 @@ func NewResourceMonitor(ctx context.Context, instance string, desktopPID int, st
 		desktopPID: desktopPID, runtimePID: os.Getpid(), read: processes.Read,
 		projects: storage.ListProjects, roots: resources.processRoots, now: time.Now,
 		childStart: processes.ChildStartMicros, beginFootprint: processes.BeginFootprintSweep,
+		chatTitle: storage.chatTitle, command: commandName,
 	}
+}
+
+// AttachServices shows the services Chats started apart from the Chats. Call
+// it before the first sample.
+func (m *ResourceMonitor) AttachServices(web *WebServerMonitor) { m.services = web.knownServices }
+
+// commandName names the command pid runs, or nothing once it ended.
+func commandName(pid int) string {
+	table, _ := processTable()
+	for _, row := range table {
+		if row.pid == pid {
+			return taskName(row)
+		}
+	}
+	return ""
+}
+
+// detached owns what keeps running after the process that started it ended.
+// What a Chat's agent left running is a source of its own, named after its
+// command; it outlives the agent, so it is not the agent's usage. Anything else
+// stays with the Terminal or command it came from.
+func (m *ResourceMonitor) detached(row processes.Sample, previous resourceProcessOwner) resourceProcessOwner {
+	if kind := previous.source.kind; kind != "chat" && kind != "service" {
+		return previous
+	}
+	id := serviceProcess{row.PID, processStartMicros(row.PID)}.id()
+	if previous.source.service == id {
+		return previous
+	}
+	name := row.Name
+	if m.command != nil {
+		name = cmp.Or(m.command(row.PID), name)
+	}
+	previous.source = &worktreeProcess{worktree: previous.worktree, kind: "service", label: name, service: id}
+	return previous
+}
+
+// sourceLabel names a source, a Chat by the title it has now.
+func (m *ResourceMonitor) sourceLabel(source *worktreeProcess) string {
+	if source.thread != "" && m.chatTitle != nil {
+		return cmp.Or(m.chatTitle(source.thread), source.label)
+	}
+	return source.label
+}
+
+// compareSources orders sources as they started, services last.
+func compareSources(a, b *worktreeProcess) int {
+	if (a.service == "") != (b.service == "") {
+		if a.service == "" {
+			return -1
+		}
+		return 1
+	}
+	return cmp.Or(cmp.Compare(a.sequence, b.sequence), cmp.Compare(a.label, b.label), cmp.Compare(a.service, b.service))
 }
 
 // Snapshot shares in-flight and recent samples with matching Browser ownership.
@@ -94,13 +164,13 @@ func (m *ResourceMonitor) Snapshot(ctx context.Context, input c.ResourceUsageReq
 		pending := m.pending
 		if pending == nil {
 			now := m.now()
-			if slices.Equal(renderers, m.latestRenderers) && recentResourceAttempt(now, m.attempted) {
+			if slices.Equal(renderers, m.latestRenderers) && (m.latestServices || !input.Services) && recentResourceAttempt(now, m.attempted) {
 				snapshot := m.latest
 				m.mu.Unlock()
 				return snapshot, nil
 			}
 			m.attempted = now
-			pending = &resourceSampleRequest{done: make(chan struct{}), renderers: renderers}
+			pending = &resourceSampleRequest{done: make(chan struct{}), renderers: renderers, services: input.Services}
 			m.pending = pending
 			go m.sample(pending)
 		}
@@ -111,7 +181,7 @@ func (m *ResourceMonitor) Snapshot(ctx context.Context, input c.ResourceUsageReq
 		case <-m.ctx.Done():
 			return c.ResourceUsageSnapshot{}, m.ctx.Err()
 		case <-pending.done:
-			if slices.Equal(renderers, pending.renderers) {
+			if pending.answers(renderers, input.Services) {
 				return pending.snapshot, nil
 			}
 			// Serialize sweeps because CPU baselines and process assignments
@@ -121,10 +191,10 @@ func (m *ResourceMonitor) Snapshot(ctx context.Context, input c.ResourceUsageReq
 }
 
 func (m *ResourceMonitor) sample(pending *resourceSampleRequest) {
-	snapshot := m.collect(pending.renderers)
+	snapshot := m.collect(pending.renderers, pending.services)
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.latest, m.latestRenderers = snapshot, pending.renderers
+	m.latest, m.latestRenderers, m.latestServices = snapshot, pending.renderers, pending.services
 	pending.snapshot = snapshot
 	m.pending = nil
 	close(pending.done)
@@ -175,11 +245,15 @@ func (m *ResourceMonitor) failed(renderers []c.BrowserRendererUsage) c.ResourceU
 	return m.empty(c.ResourceUsageUnavailable)
 }
 
-func (m *ResourceMonitor) collect(renderers []c.BrowserRendererUsage) c.ResourceUsageSnapshot {
+func (m *ResourceMonitor) collect(renderers []c.BrowserRendererUsage, sweep bool) c.ResourceUsageSnapshot {
 	switch m.platform {
 	case "darwin", "linux", "windows":
 	default:
 		return m.empty(c.ResourceUsageUnsupported)
+	}
+	var services map[int]*worktreeProcess
+	if m.services != nil {
+		services = m.services(m.ctx, sweep)
 	}
 	before := m.roots()
 	var footprint func(processes.Sample) *float64
@@ -195,7 +269,7 @@ func (m *ResourceMonitor) collect(renderers []c.BrowserRendererUsage) c.Resource
 	if err != nil {
 		return m.failed(renderers)
 	}
-	return m.summarize(at, rows, projects, before, m.roots(), renderers, footprint)
+	return m.summarize(at, rows, projects, before, m.roots(), services, renderers, footprint)
 }
 
 type resourceSum struct {
@@ -226,7 +300,7 @@ func (s resourceSum) usage() c.ResourceUsage {
 	return result
 }
 
-func (m *ResourceMonitor) summarize(at time.Time, rows []processes.Sample, projects []c.ProjectWithWorktrees, before, after map[int]*worktreeProcess, renderers []c.BrowserRendererUsage, footprint func(processes.Sample) *float64) c.ResourceUsageSnapshot {
+func (m *ResourceMonitor) summarize(at time.Time, rows []processes.Sample, projects []c.ProjectWithWorktrees, before, after, services map[int]*worktreeProcess, renderers []c.BrowserRendererUsage, footprint func(processes.Sample) *float64) c.ResourceUsageSnapshot {
 	snapshot := m.empty(c.ResourceUsageReady)
 	if footprint != nil {
 		snapshot.MemoryMetric = "physical-footprint"
@@ -328,6 +402,12 @@ func (m *ResourceMonitor) summarize(at time.Time, rows []processes.Sample, proje
 			explicit[pid] = resourceProcessOwner{}
 		}
 	}
+	for pid, service := range services {
+		_, exists := byPID[pid]
+		if _, owned := explicit[pid]; exists && !owned && local[service.worktree] {
+			explicit[pid] = resourceProcessOwner{worktree: service.worktree, source: service, count: true}
+		}
+	}
 	portable := m.portableRendererPIDs(byPID, children, renderers)
 	attributeBrowserRenderers(explicit, browserStarts, portable, worktrees, renderers)
 
@@ -366,7 +446,7 @@ func (m *ResourceMonitor) summarize(at time.Time, rows []processes.Sample, proje
 				if previous, retained := m.assigned[identity]; retained && previous.retainsDetachedProcess() {
 					effective = resourceProcessOwner{}
 					if local[previous.worktree] {
-						effective = previous
+						effective = m.detached(row, previous)
 					}
 				}
 			}
@@ -417,10 +497,52 @@ func (m *ResourceMonitor) summarize(at time.Time, rows []processes.Sample, proje
 	}
 	// A detached child can start descendants of its own. Start at the
 	// retained identities first, to keep those descendants in the same group.
-	for _, row := range byPID {
-		if previous, retained := m.assigned[resourceProcessIdentity{row.PID, row.StartedAt}]; retained && previous.retainsDetachedProcess() && local[previous.worktree] {
-			walk(row.PID, previous)
+	retained := func(pid int) (resourceProcessOwner, bool) {
+		row, exists := byPID[pid]
+		previous, known := m.assigned[resourceProcessIdentity{row.PID, row.StartedAt}]
+		return previous, exists && known && !claimed[pid] && previous.retainsDetachedProcess() && local[previous.worktree]
+	}
+	// serviceUnder finds the service a left-over process leads to.
+	serviceUnder := func(pid int) (found resourceProcessOwner, ok bool) {
+		seen := map[int]bool{}
+		for queue := []int{pid}; len(queue) > 0; queue = queue[1:] {
+			next := queue[0]
+			if seen[next] {
+				continue
+			}
+			seen[next] = true
+			if owner := explicit[next]; owner.source != nil && owner.source.service != "" {
+				if !ok || compareSources(owner.source, found.source) < 0 {
+					found, ok = owner, true
+				}
+				continue
+			}
+			queue = append(queue, children[next]...)
 		}
+		return found, ok
+	}
+	for pid := range byPID {
+		previous, ok := retained(pid)
+		if !ok {
+			continue
+		}
+		// Processes of one command share the source of its first process.
+		for range 64 {
+			parent, ok := retained(byPID[pid].ParentPID)
+			if !ok || parent.source != previous.source {
+				break
+			}
+			pid = byPID[pid].ParentPID
+		}
+		// The shell an agent ran the command in, whose environment macOS
+		// hides, is part of the service it started.
+		if kind := previous.source.kind; kind == "chat" || kind == "service" {
+			if service, ok := serviceUnder(pid); ok {
+				walk(pid, service)
+				continue
+			}
+		}
+		walk(pid, m.detached(byPID[pid], previous))
 	}
 
 	snapshot.Shared = sharedSum.usage()
@@ -428,7 +550,7 @@ func (m *ResourceMonitor) summarize(at time.Time, rows []processes.Sample, proje
 		c.ResourceUsageGroup{ID: "main", Kind: "main", ResourceUsage: mainUsage.usage()},
 		c.ResourceUsageGroup{ID: "other", Kind: "other", ResourceUsage: otherUsage.usage()},
 	)
-	orderedShared := slices.SortedFunc(maps.Keys(sharedSources), func(a, b *worktreeProcess) int { return cmp.Compare(a.sequence, b.sequence) })
+	orderedShared := slices.SortedFunc(maps.Keys(sharedSources), compareSources)
 	for _, source := range orderedShared {
 		snapshot.SharedGroups = append(snapshot.SharedGroups, c.ResourceUsageGroup{
 			ID: source.groupID(), Kind: source.kind, Label: source.label, ResourceUsage: sharedSources[source].usage(),
@@ -438,7 +560,7 @@ func (m *ResourceMonitor) summarize(at time.Time, rows []processes.Sample, proje
 	for source := range sources {
 		orderedSources = append(orderedSources, source)
 	}
-	slices.SortFunc(orderedSources, func(a, b *worktreeProcess) int { return cmp.Compare(a.sequence, b.sequence) })
+	slices.SortFunc(orderedSources, compareSources)
 	byWorktree := make(map[string][]c.ResourceUsageGroup)
 	for _, source := range orderedSources {
 		id := source.groupID()
@@ -446,7 +568,7 @@ func (m *ResourceMonitor) summarize(at time.Time, rows []processes.Sample, proje
 			id = "browser"
 		}
 		byWorktree[source.worktree] = append(byWorktree[source.worktree], c.ResourceUsageGroup{
-			ID: id, Kind: source.kind, Label: source.label, ResourceUsage: sources[source].usage(),
+			ID: id, Kind: source.kind, Label: m.sourceLabel(source), ResourceUsage: sources[source].usage(),
 		})
 	}
 	var total resourceSum

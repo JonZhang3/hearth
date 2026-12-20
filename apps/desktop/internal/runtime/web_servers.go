@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
+	"maps"
 	"net"
 	"net/http"
 	"os"
@@ -78,6 +79,9 @@ func (l webOwnedListener) probeKey() webProbeKey {
 type webScan struct {
 	at        time.Time
 	listeners []webOwnedListener
+	// services maps the first process of each command that a Chat's agent
+	// started and that listens to the command's source in resource usage.
+	services map[int]*worktreeProcess
 }
 
 // WebServerMonitor finds the web pages each local Worktree serves: listening
@@ -96,8 +100,11 @@ type WebServerMonitor struct {
 	probe                  func(ctx context.Context, host string, port int) webProbeResult
 	compose                composeEngine
 
-	mu       sync.Mutex
-	scan     *webScan
+	mu   sync.Mutex
+	scan *webScan
+	// known keeps every service found, until its command ends: stopping one
+	// drops the scan, and a server that restarts briefly does not listen.
+	known    map[int]*worktreeProcess
 	scanning chan struct{}
 	probes   map[webProbeKey]*webProbe
 }
@@ -189,12 +196,16 @@ func (m *WebServerMonitor) sweep(ctx context.Context) (*webScan, error) {
 		done := make(chan struct{})
 		m.scanning = done
 		m.mu.Unlock()
-		listeners, err := m.collect(ctx)
+		listeners, services, err := m.collect(ctx)
 		m.mu.Lock()
 		m.scanning = nil
 		if err == nil {
-			m.scan = &webScan{at: m.now(), listeners: listeners}
+			m.scan = &webScan{at: m.now(), listeners: listeners, services: services}
 			m.forgetProbes(listeners)
+			if m.known == nil {
+				m.known = map[int]*worktreeProcess{}
+			}
+			maps.Copy(m.known, services)
 		}
 		scan := m.scan
 		m.mu.Unlock()
@@ -217,18 +228,18 @@ func (m *WebServerMonitor) forgetProbes(listeners []webOwnedListener) {
 }
 
 // collect attributes the host's listening sockets to local Worktrees.
-func (m *WebServerMonitor) collect(ctx context.Context) ([]webOwnedListener, error) {
+func (m *WebServerMonitor) collect(ctx context.Context) ([]webOwnedListener, map[int]*worktreeProcess, error) {
 	var containers []composeContainer
 	var wait sync.WaitGroup
 	wait.Go(func() { containers = m.compose.containers(ctx) })
 	listeners, err := listeningSockets(ctx)
 	wait.Wait()
 	if err != nil || len(listeners) == 0 && len(containers) == 0 {
-		return nil, err
+		return nil, nil, err
 	}
 	table, ok := processTable()
 	if !ok {
-		return nil, nil
+		return nil, nil, nil
 	}
 	rows := make(map[int]processRow, len(table))
 	for _, row := range table {
@@ -236,7 +247,7 @@ func (m *WebServerMonitor) collect(ctx context.Context) ([]webOwnedListener, err
 	}
 	worktrees, err := m.localWorktreePaths()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	roots := m.roots()
 	owners := map[int]string{}
@@ -295,10 +306,56 @@ func (m *WebServerMonitor) collect(ctx context.Context) ([]webOwnedListener, err
 			origin: origin, provider: ownProvider(listener.pid), agentPart: origin.tab != "" && terminalAgentPart(origin, ancestors, rows),
 		})
 	}
+	services := m.chatServices(owned, rows, roots)
 	if len(containers) > 0 {
 		owned = append(owned, composeListeners(containers, m.composeRuns(ctx, rows, roots), worktrees)...)
 	}
-	return owned, nil
+	return owned, services, nil
+}
+
+// chatServices finds the commands Chats' agents started that listen. An
+// agent's own helpers stay part of the agent, and what runs in a Terminal or a
+// Project command stays part of that. A command listening on several ports is
+// named after the lowest.
+func (m *WebServerMonitor) chatServices(listeners []webOwnedListener, rows map[int]processRow, roots map[int]*worktreeProcess) map[int]*worktreeProcess {
+	services := map[int]*worktreeProcess{}
+	ordered := slices.SortedStableFunc(slices.Values(listeners), func(a, b webOwnedListener) int { return cmp.Compare(a.port, b.port) })
+	for _, listener := range ordered {
+		origin := listener.origin
+		if listener.worktree == "" || listener.provider || origin.tab != "" || !origin.known() || origin.thread != "" && !origin.tool {
+			continue
+		}
+		if slices.ContainsFunc(listener.ancestors, func(pid int) bool { return roots[pid] != nil && roots[pid].kind != "chat" }) {
+			continue
+		}
+		pid := m.serviceCommand(listener.pid, rows, roots)
+		start := processStartMicros(pid)
+		if services[pid] != nil || roots[pid] != nil || start == 0 {
+			continue
+		}
+		services[pid] = &worktreeProcess{worktree: listener.worktree, kind: "service", label: listener.name, service: serviceProcess{pid, start}.id()}
+	}
+	return services
+}
+
+// serviceSweepTimeout bounds how long finding services may delay a sample.
+const serviceSweepTimeout = 2 * time.Second
+
+// knownServices returns the services found so far whose command still runs,
+// after looking for new ones when sweep is set.
+func (m *WebServerMonitor) knownServices(ctx context.Context, sweep bool) map[int]*worktreeProcess {
+	if sweep {
+		ctx, cancel := context.WithTimeout(ctx, serviceSweepTimeout)
+		defer cancel()
+		// Without a new sweep, the services found before still count.
+		_, _ = m.sweep(ctx)
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	maps.DeleteFunc(m.known, func(pid int, service *worktreeProcess) bool {
+		return serviceProcess{pid, processStartMicros(pid)}.id() != service.service
+	})
+	return maps.Clone(m.known)
 }
 
 // localWorktreePaths maps each Worktree on this host to its resolved path. A
@@ -409,12 +466,21 @@ func (m *WebServerMonitor) CommandPorts(ctx context.Context, worktree string, co
 }
 
 // SourcePorts lists the ports of every Worktree source resource usage shows:
-// its Terminals, commands, and Agents.
+// its Terminals, commands, Agents, and the services Agents started.
 func (m *WebServerMonitor) SourcePorts(ctx context.Context) (c.ResourcePorts, error) {
 	sources := map[int]string{}
 	for pid, root := range m.roots() {
 		if root.worktree != "" {
 			sources[pid] = root.groupID()
+		}
+	}
+	scan, err := m.sweep(ctx)
+	if err != nil {
+		return c.ResourcePorts{}, err
+	}
+	if scan != nil {
+		for pid, service := range scan.services {
+			sources[pid] = service.groupID()
 		}
 	}
 	return m.ownedPorts(ctx, sources, func(webOwnedListener) bool { return true })

@@ -241,7 +241,7 @@ func (d *desktop) pollResourceUsage() {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	v.cancel = cancel
-	input := c.ResourceUsageRequest{BrowserRenderers: renderers}
+	input := c.ResourceUsageRequest{BrowserRenderers: renderers, Services: v.open}
 	go func() {
 		var snapshot c.ResourceUsageSnapshot
 		err := d.client.Request(ctx, "resources.getSnapshot", input, &snapshot)

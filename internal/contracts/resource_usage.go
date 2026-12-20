@@ -41,6 +41,9 @@ func CanonicalBrowserRendererUsage(claims []BrowserRendererUsage) []BrowserRende
 
 type ResourceUsageRequest struct {
 	BrowserRenderers []BrowserRendererUsage `json:"browserRenderers,omitempty"`
+	// Services looks for services Chats started since the last sample, so a
+	// view of the sources never counts one as its Chat's.
+	Services bool `json:"services,omitempty"`
 }
 
 // ResourceUsageGroup is one live Worktree source or shared application category.

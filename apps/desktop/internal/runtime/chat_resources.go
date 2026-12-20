@@ -359,6 +359,15 @@ func taskName(row processRow) string {
 	return name
 }
 
+// chatTitle reads a Chat's current title, or nothing when it is gone.
+func (s *SQLiteStorage) chatTitle(thread string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var title string
+	_ = s.conn.QueryRowContext(context.Background(), `SELECT COALESCE(json_extract(snapshot_json,'$.title'),'') FROM chat_threads WHERE thread_id=?`, thread).Scan(&title)
+	return title
+}
+
 // threadOfNativeSession names the Chat Thread a Codex or OpenCode session
 // belongs to. A sub-agent's session is its Chat's.
 func (s *SQLiteStorage) threadOfNativeSession(ctx context.Context, native string) (string, error) {

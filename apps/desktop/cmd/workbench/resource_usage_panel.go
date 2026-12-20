@@ -135,6 +135,9 @@ func (d *desktop) resourceUsagePanel(ctx *n.Context, height float32) {
 }
 
 func resourceSourceLabel(tr i18n.Translator, source c.ResourceUsageGroup) string {
+	if source.Kind == "chat" && source.Label == c.DefaultChatTitle {
+		return tr.TabsNewChat()
+	}
 	if source.Label != "" {
 		return source.Label
 	}

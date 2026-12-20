@@ -34,18 +34,39 @@ type WorktreeResources struct {
 
 type worktreeProcess struct {
 	worktree, kind, label string
-	sequence              uint64
-	pid                   func() int
+	// thread is the Chat a Provider process answers, whose title can change
+	// while the process runs.
+	thread string
+	// service is set instead of sequence for a command a Chat left running. It
+	// names the command's first process, so the command stays one source
+	// whether or not the Chat's own process still runs.
+	service  string
+	sequence uint64
+	pid      func() int
 }
 
 // groupID names the process's source in resource usage and its ports.
-func (p *worktreeProcess) groupID() string { return strconv.FormatUint(p.sequence, 10) }
+func (p *worktreeProcess) groupID() string {
+	if p.service != "" {
+		return "service:" + p.service
+	}
+	return strconv.FormatUint(p.sequence, 10)
+}
 
 // observeProcess records a local process until its owner releases it. PTYs can
 // provide their PID once the underlying process starts after attach. A process
 // without a Worktree, such as an app-server Chats of several Worktrees share,
 // is counted in Hearth's own usage as a group of its own.
 func (r *WorktreeResources) observeProcess(worktree, kind, label string, pid func() int) func() {
+	return r.observe(&worktreeProcess{worktree: worktree, kind: kind, label: label, pid: pid})
+}
+
+// observeChat records the Provider process that answers one Chat.
+func (r *WorktreeResources) observeChat(thread c.ChatThread, pid func() int) func() {
+	return r.observe(&worktreeProcess{worktree: thread.WorktreeID, kind: "chat", label: thread.Title, thread: thread.ID, pid: pid})
+}
+
+func (r *WorktreeResources) observe(process *worktreeProcess) func() {
 	if r == nil {
 		return func() {}
 	}
@@ -55,7 +76,8 @@ func (r *WorktreeResources) observeProcess(worktree, kind, label string, pid fun
 	}
 	r.processSeq++
 	sequence := r.processSeq
-	r.processes[sequence] = &worktreeProcess{worktree: worktree, kind: kind, label: label, sequence: sequence, pid: pid}
+	process.sequence = sequence
+	r.processes[sequence] = process
 	r.mu.Unlock()
 	return func() {
 		r.mu.Lock()

@@ -93,6 +93,7 @@ func runRuntime(ctx context.Context, options runtimeOptions) (err error) {
 	defer resourceMonitor.Close()
 	webServers := r.NewWebServerMonitor(options.desktopPID, storage, resources)
 	webServers.AttachViews(snapshots)
+	resourceMonitor.AttachServices(webServers)
 	probeContext, stopProbes := context.WithCancel(ctx)
 	defer stopProbes()
 	environment := func() map[string]string {

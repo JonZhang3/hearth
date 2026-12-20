@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/JonZhang3/hearth/apps/desktop/internal/runtime/processes"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 )
 
@@ -120,12 +121,82 @@ func TestResourcePortsBelongToTheSourceThatListens(t *testing.T) {
 			{webListener: webListener{pid: 22, host: "*", port: 3001}, worktree: "one", ancestors: []int{22, 21, 20}},
 			{webListener: webListener{pid: 30, host: "192.168.1.5", port: 5432}, worktree: "two", ancestors: []int{30}},
 			{webListener: webListener{pid: 41, host: "*", port: 9000}, worktree: "one", ancestors: []int{41, 40}},
-		}},
+			// A Chat started this one; the process that answered the Chat ended.
+			{webListener: webListener{pid: 51, host: "*", port: 3000}, worktree: "one", ancestors: []int{51, 50}},
+		}, services: map[int]*worktreeProcess{50: {worktree: "one", kind: "service", service: "50:1"}}},
 	}
 	got, err := monitor.SourcePorts(context.Background())
-	want := c.ResourcePorts{"1": {{Port: 3001, Host: "localhost"}, {Port: 5173, Host: "localhost", URL: "http://localhost:5173"}, {Port: 24678, Host: "localhost"}}, "2": {{Port: 5432, Host: "192.168.1.5"}}}
+	want := c.ResourcePorts{"1": {{Port: 3001, Host: "localhost"}, {Port: 5173, Host: "localhost", URL: "http://localhost:5173"}, {Port: 24678, Host: "localhost"}}, "2": {{Port: 5432, Host: "192.168.1.5"}}, "service:50:1": {{Port: 3000, Host: "localhost"}}}
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("ports were shown as %v, want %v (%v)", got, want, err)
+	}
+}
+
+// A server a Chat's agent left running is a source of its own, with its own
+// name, usage and ports, both while the agent runs and after it ended: it is
+// never shown as the Chat. What the agent left running without listening is
+// named after its command, and the Chat shows the title it has now.
+func TestServiceAChatStartedIsItsOwnSource(t *testing.T) {
+	t.Parallel()
+	// The Runtime (base) runs the agent (+1), which runs a helper (+2), the
+	// server's launcher (+3) with the server (+4), and a watcher (+5) with a
+	// child (+6). The server's launcher runs in a shell (+7) that is not known
+	// to be part of the service. The PIDs lie beyond any real process.
+	const base = 1 << 30
+	memory := func(value float64) *float64 { return &value }
+	service := &worktreeProcess{worktree: "one", kind: "service", label: "vite", service: "server"}
+	chat := &worktreeProcess{worktree: "one", kind: "chat", label: c.DefaultChatTitle, thread: "thread", sequence: 1}
+	monitor := &ResourceMonitor{
+		platform: "darwin", runtimePID: base,
+		chatTitle: func(string) string { return "Start the site" },
+		command:   func(int) string { return "tsc --watch" },
+	}
+	projects := []c.ProjectWithWorktrees{{Worktrees: []c.Worktree{{ID: "one", Path: "/one"}}}}
+	usage := func(rows []processes.Sample, roots map[int]*worktreeProcess) map[string]float64 {
+		t.Helper()
+		snapshot := monitor.summarize(time.Now(), rows, projects, roots, roots, map[int]*worktreeProcess{base + 3: service}, nil, nil)
+		result := map[string]float64{}
+		for _, source := range snapshot.Worktrees[0].Sources {
+			if _, duplicate := result[source.Label]; duplicate {
+				t.Fatalf("%q is shown twice", source.Label)
+			}
+			result[source.Label] = *source.Memory
+		}
+		return result
+	}
+	row := func(pid, parent int, value float64) processes.Sample {
+		return processes.Sample{PID: base + pid, ParentPID: parent, StartedAt: "1", Memory: memory(value)}
+	}
+	running := []processes.Sample{row(0, 1, 1), row(1, base, 10), row(2, base+1, 20), row(7, base+1, 5), row(3, base+7, 100), row(4, base+3, 200), row(5, base+1, 1000), row(6, base+5, 2000)}
+	if got, want := usage(running, map[int]*worktreeProcess{base + 1: chat}), map[string]float64{"Start the site": 3035, "vite": 300}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("while the agent runs, usage was shown as %v, want %v", got, want)
+	}
+	left := []processes.Sample{row(0, 1, 1), row(7, 1, 5), row(3, base+7, 100), row(4, base+3, 200), row(5, 1, 1000), row(6, base+5, 2000)}
+	// The second sample after the agent ended knows the sources of the first.
+	for range 2 {
+		if got, want := usage(left, nil), map[string]float64{"vite": 305, "tsc --watch": 3000}; !reflect.DeepEqual(got, want) {
+			t.Fatalf("after the agent ended, usage was shown as %v, want %v", got, want)
+		}
+	}
+
+	// Of what listens, only what the agent's shell tool started is a service.
+	web := &WebServerMonitor{runtimePID: os.Getpid()}
+	self := os.Getpid()
+	for name, test := range map[string]struct {
+		origin serviceOrigin
+		roots  map[int]*worktreeProcess
+		want   bool
+	}{
+		"shell tool":     {origin: serviceOrigin{thread: "thread", tool: true}, want: true},
+		"agent's helper": {origin: serviceOrigin{thread: "thread"}},
+		"Terminal":       {origin: serviceOrigin{tab: "tab", tool: true}},
+		"unknown":        {},
+		"command":        {origin: serviceOrigin{thread: "thread", tool: true}, roots: map[int]*worktreeProcess{7: {kind: "script"}}},
+	} {
+		found := web.chatServices([]webOwnedListener{{webListener: webListener{pid: self, port: 3000}, worktree: "one", name: "vite", ancestors: []int{self, 7}, origin: test.origin}}, nil, test.roots)
+		if (len(found) == 1) != test.want {
+			t.Fatalf("%s: shown as a service: %v, want %v", name, len(found) == 1, test.want)
+		}
 	}
 }
 
