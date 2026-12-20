@@ -400,7 +400,7 @@ func (d *desktop) sourceDiffContent(ctx *n.Context, v *sourceDiffView, src c.Git
 		d.sourceDiffPDF(ctx, m, shown)
 		return
 	}
-	body := n.Column(ctx).FillWidth().MinWidth(0).Padding(12).Gap(16)
+	body := n.Column(ctx).FillWidth().MinWidth(0).Padding(12).Gap(16).AlignItems(n.Center)
 	width := max(1, body.Bounds().W-24)
 	scale := m.pictureScale(shown, width)
 	body.Children(func() {
@@ -409,7 +409,7 @@ func (d *desktop) sourceDiffContent(ctx *n.Context, v *sourceDiffView, src c.Git
 		}
 		for _, i := range shown {
 			side := &m.sides[i]
-			n.Column(ctx.Key(i)).FillWidth().MinWidth(0).Gap(8).Children(func() {
+			n.Column(ctx.Key(i)).FillWidth().MinWidth(0).Gap(8).AlignItems(n.Center).Children(func() {
 				d.sourceDiffSideHeading(ctx, side, i, len(shown) > 1)
 				if media {
 					d.sourceDiffMediaSide(ctx, side, i, scale)
@@ -480,7 +480,7 @@ func (d *desktop) sourceDiffSideHeading(ctx *n.Context, side *diffMediaSide, i i
 		details = append(details, d.tr.SourceControlDiffPages(count))
 	}
 	details = append(details, formatTransferBytes(float64(side.source.Size)))
-	n.Row(ctx).FillWidth().MinWidth(0).Gap(8).AlignItems(n.Center).Children(func() {
+	n.Row(ctx).MinWidth(0).Gap(8).AlignItems(n.Center).Children(func() {
 		if named {
 			n.Text(ctx, d.sourceDiffSideLabel(i)).Shrink(0).FontWeight(500)
 		}
@@ -513,12 +513,12 @@ func (d *desktop) sourceDiffSideProblem(s *diffMediaSide) string {
 func (d *desktop) sourceDiffMediaSide(ctx *n.Context, s *diffMediaSide, i int, scale float32) {
 	t := d.theme
 	if problem := d.sourceDiffSideProblem(s); problem != "" {
-		n.Text(ctx, problem).TextColor(t.Tokens.Color("muted-foreground"))
+		n.Text(ctx, problem).TextAlign(n.Center).TextColor(t.Tokens.Color("muted-foreground"))
 		return
 	}
 	label := d.sourceDiffSideLabel(i)
 	frame := func(children func()) {
-		box := n.Box(ctx).Radius(u.RadiusLG).BorderWidth(1).BorderColor(t.Tokens.Color("edge")).AlignSelf(n.Start).Shrink(0)
+		box := n.Box(ctx).Radius(u.RadiusLG).BorderWidth(1).BorderColor(t.Tokens.Color("edge")).Shrink(0)
 		box.Children(children)
 	}
 	switch s.kind() {
