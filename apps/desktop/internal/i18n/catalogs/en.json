@@ -684,7 +684,6 @@
   "chatResponse.toolSummaryActive.tool": "Tool calls: {count}",
   "chatResponse.toolsLess": "Show fewer tool calls",
   "chatResponse.toolsMore": "{count} previous tool calls",
-  "chatResponse.totalProcessed": "Total processed",
   "chatResponse.truncated": "Output is too long. Showing the latest portion.",
   "chatResponse.unavailable": "This request is unavailable. Stop the turn to continue.",
   "chatResponse.waitingForAnswer": "Waiting for your answer",

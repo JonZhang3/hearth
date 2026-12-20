@@ -684,7 +684,6 @@
   "chatResponse.toolSummaryActive.tool": "呼叫 {count} 個工具",
   "chatResponse.toolsLess": "收起工具呼叫",
   "chatResponse.toolsMore": "之前的 {count} 次工具呼叫",
-  "chatResponse.totalProcessed": "累計處理量",
   "chatResponse.truncated": "輸出過長，僅顯示最後一部分。",
   "chatResponse.unavailable": "此請求已不可用，請停止目前回合。",
   "chatResponse.waitingForAnswer": "正在等待你的回答",

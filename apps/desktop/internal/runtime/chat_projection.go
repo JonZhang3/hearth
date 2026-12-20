@@ -804,9 +804,6 @@ func (service *ChatService) projectProviderTurn(execution *chatExecution, provid
 					if maxTokens, ok := tokenUsage["modelContextWindow"].(float64); ok && maxTokens > 0 {
 						value["maxTokens"] = maxTokens
 					}
-					if total, ok := tokenUsage["total"].(map[string]any); ok {
-						value["totalProcessedTokens"] = total["totalTokens"]
-					}
 					thread.Usage, _ = json.Marshal(value)
 				}
 			}

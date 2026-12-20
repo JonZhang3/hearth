@@ -684,7 +684,6 @@
   "chatResponse.toolSummaryActive.tool": "ツール呼び出し {count} 件",
   "chatResponse.toolsLess": "ツール呼び出しを折りたたむ",
   "chatResponse.toolsMore": "以前のツール呼び出し {count} 件",
-  "chatResponse.totalProcessed": "処理済み合計",
   "chatResponse.truncated": "出力が長すぎるため、末尾部分を表示しています。",
   "chatResponse.unavailable": "このリクエストは利用できません。ターンを停止してください。",
   "chatResponse.waitingForAnswer": "回答を待っています",

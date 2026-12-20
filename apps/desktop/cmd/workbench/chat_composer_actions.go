@@ -24,8 +24,8 @@ import (
 )
 
 type composerUsage struct {
-	ModelID                                     string
-	UsedTokens, MaxTokens, TotalProcessedTokens *int64
+	ModelID               string
+	UsedTokens, MaxTokens *int64
 }
 
 func formatChatTokens(n int64) string {
@@ -74,9 +74,6 @@ func (d *desktop) chatUsageDetails(ctx *n.Context, usage composerUsage) {
 			FillWidth().Height(trackHeight).Radius(trackHeight / 2).Clip().Background(t.Tokens.Color(track)).Children(func() {
 			n.Box(ctx).WidthPercent(float32(bounded)).FillHeight().Radius(trackHeight / 2).Background(t.Tokens.Color("context-fill"))
 		})
-	}
-	if usage.TotalProcessedTokens != nil {
-		row(tr.ChatResponseTotalProcessed(), formatChatTokens(*usage.TotalProcessedTokens))
 	}
 }
 

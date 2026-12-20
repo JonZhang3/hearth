@@ -2020,9 +2020,6 @@ func (t Translator) ChatResponseToolsLess() string {
 func (t Translator) ChatResponseToolsMore(count int) string {
 	return catalog.Format(t.Locale, "chatResponse.toolsMore", map[string]any{"count": count})
 }
-func (t Translator) ChatResponseTotalProcessed() string {
-	return catalog.Format(t.Locale, "chatResponse.totalProcessed", map[string]any{})
-}
 func (t Translator) ChatResponseTruncated() string {
 	return catalog.Format(t.Locale, "chatResponse.truncated", map[string]any{})
 }
