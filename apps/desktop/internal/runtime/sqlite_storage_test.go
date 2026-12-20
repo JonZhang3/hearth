@@ -966,6 +966,16 @@ func TestChatAttachmentRemainsOwnedByImportingThread(t *testing.T) {
 		if err := service.copyVersionAttachments(thread, version, []json.RawMessage{doc}); err != nil {
 			t.Fatal(err)
 		}
+		// The agent of one version is given its copy's path and can change it.
+		if err := os.WriteFile(filepath.Join(service.chatAttachmentDirectory(thread), item.ID, item.Name), []byte("rewritten"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := service.copyVersionAttachments(thread, version, []json.RawMessage{doc}); err != nil {
+			t.Fatal("a finished copy was not kept", err)
+		}
+		if !service.chatAttachmentState(version, *item).Available {
+			t.Fatal("changing one version's file lost the other's")
+		}
 		if err := os.RemoveAll(service.chatAttachmentDirectory(thread)); err != nil {
 			t.Fatal(err)
 		}

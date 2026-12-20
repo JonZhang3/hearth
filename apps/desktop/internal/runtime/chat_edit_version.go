@@ -409,9 +409,19 @@ func (service *ChatService) commitEditedVersion(ctx context.Context, source c.Ch
 		}
 	}
 	s := service.storage
+	// Copy files before the transaction: it holds the database, which must not
+	// wait for a file of any size. It copies what this missed and reports what
+	// cannot be copied.
+	_, statErr := os.Lstat(service.chatAttachmentDirectory(child.ID))
+	copyingAttachments := errors.Is(statErr, os.ErrNotExist)
+	if prior, err := s.versionDocuments(ctx, source, cutoff); err == nil {
+		if input.Edit != nil {
+			prior = append(prior, input.Edit.Document)
+		}
+		_ = service.copyVersionAttachments(source.ID, child.ID, prior)
+	}
 	s.mu.Lock()
 	var documents []json.RawMessage
-	var copyingAttachments bool
 	err := s.transaction(func() error {
 		current, e := s.chatThreadLocked(source.ID)
 		if e != nil {
@@ -533,23 +543,12 @@ func (service *ChatService) commitEditedVersion(ctx context.Context, source c.Ch
 			return e
 		}
 		for _, item := range activities {
-			if item.Tool != nil {
-				var media chatAttachments
-				for _, b := range item.Tool.Results {
-					if b.Image != nil {
-						media.Images = append(media.Images, *b.Image)
-					}
-					if b.File != nil {
-						media.Files = append(media.Files, *b.File)
-					}
-				}
-				if len(media.Images)+len(media.Files) > 0 {
-					doc, err := json.Marshal(media)
-					if err != nil {
-						return err
-					}
-					documents = append(documents, doc)
-				}
+			doc, err := toolAttachments(item)
+			if err != nil {
+				return err
+			}
+			if doc != nil {
+				documents = append(documents, doc)
 			}
 			item.ID, item.ThreadID = uuid.NewString(), child.ID
 			raw, e = marshalChatActivity(item)
@@ -654,6 +653,75 @@ func (s *SQLiteStorage) forkModelBaseline(ctx context.Context, source *c.ChatThr
 	return nil, nil
 }
 
+// toolAttachments lists the files a tool returned, or nothing.
+func toolAttachments(item c.ChatActivity) (json.RawMessage, error) {
+	if item.Tool == nil {
+		return nil, nil
+	}
+	var media chatAttachments
+	for _, b := range item.Tool.Results {
+		if b.Image != nil {
+			media.Images = append(media.Images, *b.Image)
+		}
+		if b.File != nil {
+			media.Files = append(media.Files, *b.File)
+		}
+	}
+	if len(media.Images)+len(media.Files) == 0 {
+		return nil, nil
+	}
+	return json.Marshal(media)
+}
+
+// versionDocuments reads what a version keeps of its source's attachments.
+func (s *SQLiteStorage) versionDocuments(ctx context.Context, source c.ChatThread, cutoff int) ([]json.RawMessage, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var documents []json.RawMessage
+	read := func(query string, add func(raw []byte) error) error {
+		rows, err := s.conn.QueryContext(ctx, query, source.ID, cutoff)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = rows.Close() }()
+		for rows.Next() {
+			var raw []byte
+			if err := rows.Scan(&raw); err != nil {
+				return err
+			}
+			if err := add(raw); err != nil {
+				return err
+			}
+		}
+		return rows.Err()
+	}
+	err := read(`SELECT snapshot_json FROM chat_messages WHERE thread_id=? AND json_extract(snapshot_json,'$.ordinal')<?`, func(raw []byte) error {
+		var item c.ChatMessage
+		err := json.Unmarshal(raw, &item)
+		if !slices.Contains(source.FailedComposerMessageIDs, item.ID) {
+			documents = append(documents, item.Document)
+		}
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	err = read(`SELECT snapshot_json FROM chat_activities WHERE thread_id=? AND json_extract(snapshot_json,'$.ordinal')<? AND json_type(snapshot_json,'$.tool')='object'`, func(raw []byte) error {
+		var item c.ChatActivity
+		if err := json.Unmarshal(raw, &item); err != nil {
+			return err
+		}
+		doc, err := toolAttachments(item)
+		if doc != nil {
+			documents = append(documents, doc)
+		}
+		return err
+	})
+	return documents, err
+}
+
+// copyVersionAttachments gives a version its own copy of each attachment it
+// does not have yet.
 func (service *ChatService) copyVersionAttachments(from, to string, documents []json.RawMessage) error {
 	seen := map[string]bool{}
 	for _, raw := range documents {
@@ -690,10 +758,17 @@ func (service *ChatService) copyVersionAttachment(from, to string, item c.ChatAt
 			return err
 		}
 		defer func() { _ = target.Close() }()
-		if err := target.Mkdir(item.ID, 0700); err != nil {
+		if err := target.Mkdir(item.ID, 0700); err != nil && !errors.Is(err, os.ErrExist) {
 			return err
 		}
+		if copied, err := chatAttachmentReference(target, item.ID); err == nil && copied == source {
+			return nil
+		}
 		return writeAttachmentReference(target, item.ID, source)
+	}
+	target := filepath.Join(service.chatAttachmentDirectory(to), item.ID, item.Name)
+	if info, err := os.Lstat(target); err == nil && info.Mode().IsRegular() && info.Size() == int64(item.SizeBytes) {
+		return nil
 	}
 	file, err := openChatAttachment(root, item, 0)
 	if err != nil {
@@ -704,18 +779,27 @@ func (service *ChatService) copyVersionAttachment(from, to string, item c.ChatAt
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return err
 	}
-	// A stored copy never changes, so both versions share it: the caller holds
-	// the database, which must not wait for a file of any size.
-	target := filepath.Join(dir, item.Name)
-	if os.Link(filepath.Join(root.Name(), item.ID, item.Name), target) == nil {
-		return nil
+	// Agents are given the path of a stored copy and can change the file, so
+	// versions never share one. Only a complete copy gets its name.
+	pending := filepath.Join(dir, "."+uuid.NewString())
+	defer func() { _ = os.Remove(pending) }()
+	if cloneFile(filepath.Join(root.Name(), item.ID, item.Name), pending) != nil {
+		out, err := os.OpenFile(pending, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+		if err != nil {
+			return err
+		}
+		// Linux shares the blocks here where the file system can.
+		_, err = io.Copy(out, file)
+		if err = errors.Join(err, out.Close()); err != nil {
+			return err
+		}
 	}
-	out, err := os.OpenFile(target, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-	if err != nil {
+	if info, err := os.Lstat(pending); err != nil {
 		return err
+	} else if info.Size() != int64(item.SizeBytes) {
+		return errAttachmentChanged
 	}
-	_, err = io.Copy(out, io.LimitReader(file, int64(item.SizeBytes)+1))
-	return errors.Join(err, out.Close())
+	return os.Rename(pending, target)
 }
 
 func (service *ChatService) resumeEditedVersion(ctx context.Context, child c.ChatThread, tab string) (*c.ChatTabCreateResult, error) {
