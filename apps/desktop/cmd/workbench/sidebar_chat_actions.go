@@ -278,6 +278,8 @@ func (d *desktop) releaseChatView(id string) {
 			view.reloadTimer = nil
 		}
 		view.composerMenu.invalidateResources()
+		view.composerMenu.imports.stop()
+		view.messageEdit.imports.stop()
 		view.clearChatMarkdown()
 	}
 	delete(d.chat.views, id)

@@ -106,6 +106,18 @@ func (s *TerminalService) handleTerminalLinkFile(method string, in c.TerminalReq
 		}
 		return data, nil
 	}
+	if method == "terminal.link.previewChunk" {
+		baseline := in.FileBaseline
+		if baseline == nil || baseline.Size == nil || baseline.Mtime == nil || *baseline.Size != info.Size() || *baseline.Mtime != fileMtime(info) {
+			return nil, errors.New("The selected file has changed")
+		}
+		if in.FileOffset < 0 || in.FileLength <= 0 || in.FileLength > 1<<20 || in.FileOffset > info.Size()-int64(in.FileLength) {
+			return nil, errors.New("Invalid preview range")
+		}
+		data := make([]byte, in.FileLength)
+		_, err := file.ReadAt(data, in.FileOffset)
+		return data, err
+	}
 	if method == "terminal.link.preview" {
 		const limit = 50 << 20
 		if info.Size() > limit {

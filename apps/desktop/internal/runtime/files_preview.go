@@ -13,7 +13,8 @@ import (
 	"github.com/google/uuid"
 )
 
-const filePreviewLimit = 50 * 1024 * 1024
+// objectPreviewLimit bounds a repository version, which is held in memory.
+const objectPreviewLimit = 50 * 1024 * 1024
 
 type filePreview struct {
 	mu                                            sync.Mutex
@@ -25,8 +26,9 @@ type filePreview struct {
 	closed  bool
 }
 
-// OpenPreview retains a bounded, owner-scoped descriptor; a UI path is never
-// converted into a local shell read permission, including for downloads.
+// OpenPreview retains an owner-scoped descriptor, read a range at a time, so the
+// reader sets its own size limit. A UI path is never converted into a local
+// shell read permission, including for downloads.
 func (f *FileService) OpenPreview(id, relative, owner string, download bool) (*c.FilePreviewResource, error) {
 	if owner == "" || relative == "" || !safeFileRelative(relative) {
 		return nil, errors.New("Invalid preview target")
@@ -41,9 +43,9 @@ func (f *FileService) OpenPreview(id, relative, owner string, download bool) (*c
 		return nil, err
 	}
 	info, err := handle.Stat()
-	if err != nil || !info.Mode().IsRegular() || info.Size() > filePreviewLimit {
+	if err != nil || !info.Mode().IsRegular() {
 		_ = handle.Close()
-		return nil, errors.New("Preview file is unavailable or too large")
+		return nil, errors.New("Preview file is unavailable")
 	}
 	mimeType := fileMimeType(relative)
 	if download {
@@ -97,7 +99,7 @@ func (f *FileService) openObjectPreview(ctx context.Context, id, relative, owner
 	defer func() { _ = root.Close() }()
 	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
-	content, err := sourceObjectContent(ctx, root.Name(), object, filePreviewLimit)
+	content, err := sourceObjectContent(ctx, root.Name(), object, objectPreviewLimit)
 	if err != nil {
 		return nil, err
 	}

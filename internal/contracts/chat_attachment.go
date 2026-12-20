@@ -1,6 +1,8 @@
 package contracts
 
 const (
+	// ChatFileAttachmentLimit bounds contents carried in a message. A file named
+	// by its path has no limit, since its contents are never held in memory.
 	ChatFileAttachmentLimit  = 50 * 1024 * 1024
 	ChatImageAttachmentLimit = 10 * 1024 * 1024
 	ChatDraftImageLimit      = 8
@@ -15,13 +17,32 @@ type ChatAttachmentBatch struct {
 	Commit   bool   `json:"commit"`
 }
 
+// ChatLocalAttachmentImport attaches Data as a copy that the Chat keeps, or the
+// file at Path. A local Chat only refers to that file, so moving or deleting it
+// makes the attachment unavailable, unless Copy asks for a copy of a file that
+// will not stay. An SSH host always receives a copy.
 type ChatLocalAttachmentImport struct {
 	Replacement     string `json:"replacement,omitempty"`
 	SeparateMessage bool   `json:"separateMessage,omitempty"`
 	BatchID         string `json:"batchId,omitempty"`
 	ThreadID        string `json:"threadId"`
 	Name            string `json:"name"`
-	Data            []byte `json:"data"`
+	Data            []byte `json:"data,omitempty"`
+	Path            string `json:"path,omitempty"`
+	Copy            bool   `json:"copy,omitempty"`
+}
+
+// ChatAttachmentProgressMethod reports how much of a batch's current file was
+// copied, and stops it when asked. The import itself then fails.
+const ChatAttachmentProgressMethod = "chat.attachments.progress"
+
+type ChatAttachmentProgressInput struct {
+	BatchID string `json:"batchId"`
+	Cancel  bool   `json:"cancel,omitempty"`
+}
+
+type ChatAttachmentProgress struct {
+	CopiedBytes int64 `json:"copiedBytes"`
 }
 
 type ChatAttachment struct {
@@ -44,6 +65,17 @@ type ChatToolImageRead struct {
 	WorktreeID string `json:"worktreeId"`
 	ThreadID   string `json:"threadId"`
 	ActivityID string `json:"activityId"`
+}
+
+// ChatAttachmentStateMethod reports whether an attachment of a local Chat can
+// still be read. It takes a ChatImageReadInput, for files as well.
+const ChatAttachmentStateMethod = "chat.attachments.state"
+
+type ChatAttachmentState struct {
+	Available bool `json:"available"`
+	// Version changes with the contents of the person's own file. It is empty
+	// for a copy, which never changes.
+	Version string `json:"version,omitempty"`
 }
 
 type ChatImageReadInput struct {

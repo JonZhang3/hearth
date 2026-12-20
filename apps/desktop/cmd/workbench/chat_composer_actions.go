@@ -7,9 +7,9 @@ import (
 	"fmt"
 	"io"
 	"math"
-	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -137,12 +137,13 @@ func (d *desktop) importComposerAttachments(view *chatView, paths []string, imag
 		return
 	}
 	state.importing = true
+	run := newAttachmentImport()
+	state.imports = run
 	view.focusComposer = false
 	d.window.Invalidate()
 	tr := d.tr
 	thread := view.snapshot.Thread
-	var current struct{ Images, Files []c.ChatAttachment }
-	_ = json.Unmarshal(view.draft.Snapshot().Document, &current)
+	document := view.draft.Snapshot().Document
 	batch := c.ChatAttachmentBatch{ThreadID: thread.ID, BatchID: uuid.NewString()}
 	go func() {
 		var err error
@@ -150,42 +151,9 @@ func (d *desktop) importComposerAttachments(view *chatView, paths []string, imag
 			paths, err = mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: d.window, Title: tr.ChatComposerUploadAttachment(), Multiple: true})
 		}
 		var imported []c.ChatAttachment
-		imageCount, fileCount := len(current.Images), len(current.Files)
-		add := func(name string, data []byte) error {
-			if c.ChatImageAttachment(http.DetectContentType(data)) {
-				imageCount++
-				if imageCount > c.ChatDraftImageLimit || len(data) > c.ChatImageAttachmentLimit {
-					return errors.New(tr.ChatComposerImageLimit())
-				}
-			} else {
-				fileCount++
-				if fileCount > 100 {
-					return errors.New(tr.ChatComposerFileLimit())
-				}
-			}
-			var item c.ChatAttachment
-			// Await the staged write so batch cleanup cannot race a late write.
-			if err := d.client.Request(context.Background(), "chat.attachments.importLocal", c.ChatLocalAttachmentImport{ThreadID: thread.ID, BatchID: batch.BatchID, Name: name, Data: data}, &item); err != nil {
-				return err
-			}
-			imported = append(imported, item)
-			return nil
+		if err == nil {
+			imported, err = d.importAttachments(run, batch, document, paths, image)
 		}
-		if len(image) != 0 {
-			err = add("clipboard.png", image)
-		}
-		for _, path := range paths {
-			if err != nil {
-				break
-			}
-			data, readErr := readComposerAttachment(path)
-			if readErr != nil {
-				err = readErr
-				break
-			}
-			err = add(filepath.Base(path), data)
-		}
-
 		mygo.RunOnMain(func() {
 			owner := d.chat.views[thread.ID] == view && view.snapshot.Thread.WorktreeID == thread.WorktreeID
 			batch.Commit = owner && err == nil && len(imported) > 0
@@ -205,12 +173,16 @@ func (d *desktop) importComposerAttachments(view *chatView, paths []string, imag
 // finishComposerImport reports whether the files joined the Composer.
 func (d *desktop) finishComposerImport(view *chatView, thread c.ChatThread, commit bool, imported []c.ChatAttachment, err error) bool {
 	view.composerMenu.importing = false
+	view.composerMenu.imports.stop()
+	view.composerMenu.imports = nil
 	if d.chat.views[thread.ID] != view || view.snapshot.Thread.WorktreeID != thread.WorktreeID {
 		return false
 	}
 	defer d.window.Invalidate()
 	if err != nil {
-		d.showChatError(err)
+		if !errors.Is(err, context.Canceled) {
+			d.showChatError(err)
+		}
 		return false
 	}
 	if commit {
@@ -235,20 +207,48 @@ func (d *desktop) finishComposerImport(view *chatView, thread c.ChatThread, comm
 	return commit
 }
 
-func readComposerAttachment(path string) ([]byte, error) {
+// composerAttachment describes the file at path and how to attach it. The Chat
+// refers to the file itself, but copies one in a temporary folder of the system,
+// such as a dragged screenshot, which would soon be gone.
+func composerAttachment(path string) (input c.ChatLocalAttachmentImport, header []byte, size int64, err error) {
+	if path, err = filepath.Abs(path); err != nil {
+		return input, nil, 0, err
+	}
 	info, err := os.Stat(path)
 	if err != nil {
-		return nil, err
+		return input, nil, 0, err
 	}
-	if !info.Mode().IsRegular() || info.Size() > c.ChatFileAttachmentLimit {
-		return nil, fmt.Errorf("invalid Chat attachment")
+	if !info.Mode().IsRegular() {
+		return input, nil, 0, errors.New("invalid Chat attachment")
 	}
 	file, err := os.Open(path)
 	if err != nil {
-		return nil, err
+		return input, nil, 0, err
 	}
 	defer func() { _ = file.Close() }()
-	return io.ReadAll(io.LimitReader(file, c.ChatFileAttachmentLimit+1))
+	input = c.ChatLocalAttachmentImport{Name: filepath.Base(path), Path: path, Copy: temporaryFile(path)}
+	header, err = io.ReadAll(io.LimitReader(file, 512))
+	return input, header, info.Size(), err
+}
+
+func temporaryFile(path string) bool {
+	path, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return false
+	}
+	folders := []string{os.TempDir()}
+	if runtime.GOOS != "windows" {
+		// macOS gives each person a folder of their own besides these.
+		folders = append(folders, "/tmp", "/var/tmp")
+	}
+	return slices.ContainsFunc(folders, func(folder string) bool {
+		folder, err := filepath.EvalSymlinks(folder)
+		if err != nil {
+			return false
+		}
+		relative, err := filepath.Rel(folder, path)
+		return err == nil && filepath.IsLocal(relative)
+	})
 }
 
 func mergeComposerAttachments(view *chatView, attachments []c.ChatAttachment) bool {

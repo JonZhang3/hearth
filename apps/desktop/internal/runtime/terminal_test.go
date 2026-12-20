@@ -747,11 +747,24 @@ func TestChatExternalFileGrantRequiresUnchangedFile(t *testing.T) {
 	if end, e := service.handleTerminalLinkFile("terminal.link.downloadChunk", read); e != nil || len(end.([]byte)) != 0 {
 		t.Fatal("export did not finish", e)
 	}
+	current, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	size, mtime := current.Size(), fileMtime(current)
+	video := read
+	video.FileOffset, video.FileLength, video.FileBaseline = 2, 3, &c.FileDiskBaseline{Kind: "existing", Size: &size, Mtime: &mtime}
+	if part, err := service.handleTerminalLinkFile("terminal.link.previewChunk", video); err != nil || string(part.([]byte)) != "con" {
+		t.Fatal("playback lost approved bytes", err)
+	}
 	if err := os.WriteFile(path, []byte("third version"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	if _, e := service.handleTerminalLinkFile("terminal.link.downloadChunk", read); e == nil {
 		t.Fatal("export mixed two versions of a file")
+	}
+	if _, err := service.handleTerminalLinkFile("terminal.link.previewChunk", video); err == nil {
+		t.Fatal("playback mixed two versions of a file")
 	}
 
 }

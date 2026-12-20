@@ -742,7 +742,7 @@ func TestSourceDiffSidesOpenTheVersionTheyName(t *testing.T) {
 			}
 			return string(data)
 		}
-		data, err := sourceObjectContent(ctx, root.Name(), side.Object, filePreviewLimit)
+		data, err := sourceObjectContent(ctx, root.Name(), side.Object, objectPreviewLimit)
 		if err != nil {
 			t.Fatal(err)
 		}

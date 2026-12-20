@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -15,7 +16,10 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"unicode"
 
 	"github.com/JonZhang3/hearth/apps/desktop/internal/runtime/providers/codex"
@@ -50,8 +54,160 @@ func validAttachmentName(name string) bool {
 		!strings.ContainsAny(name, `/\:`) && strings.IndexFunc(name, unicode.IsControl) == -1
 }
 
+// attachmentContent is what an import stores under the attachment's ID. store
+// receives the Thread's directory and the pending directory to fill in it.
+type attachmentContent struct {
+	header []byte
+	size   int64
+	store  func(dir *os.Root, pending string) error
+}
+
+// attachmentCopies tracks the files being copied for a desktop, by batch, so it
+// can follow and stop them.
+type attachmentCopies struct {
+	mu    sync.Mutex
+	items map[string]*attachmentCopy
+}
+
+type attachmentCopy struct {
+	cancel context.CancelFunc
+	copied atomic.Int64
+}
+
+// begin returns a context that ends when the desktop stops the batch. The
+// caller calls done once the file is copied, so finished work is not undone.
+func (copies *attachmentCopies) begin(ctx context.Context, batch string) (_ context.Context, item *attachmentCopy, done func()) {
+	ctx, cancel := context.WithCancel(ctx)
+	item = &attachmentCopy{cancel: cancel}
+	if batch == "" {
+		return ctx, item, cancel
+	}
+	copies.mu.Lock()
+	defer copies.mu.Unlock()
+	if copies.items == nil {
+		copies.items = map[string]*attachmentCopy{}
+	}
+	copies.items[batch] = item
+	return ctx, item, func() {
+		cancel()
+		copies.mu.Lock()
+		defer copies.mu.Unlock()
+		if copies.items[batch] == item {
+			delete(copies.items, batch)
+		}
+	}
+}
+
+func (copies *attachmentCopies) progress(input c.ChatAttachmentProgressInput) c.ChatAttachmentProgress {
+	copies.mu.Lock()
+	defer copies.mu.Unlock()
+	item := copies.items[input.BatchID]
+	if item == nil {
+		return c.ChatAttachmentProgress{}
+	}
+	if input.Cancel {
+		item.cancel()
+	}
+	return c.ChatAttachmentProgress{CopiedBytes: item.copied.Load()}
+}
+
+// copyReader counts what is read and fails once ctx ends.
+type copyReader struct {
+	ctx    context.Context
+	source io.Reader
+	read   func(int)
+}
+
+func (r copyReader) Read(p []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	count, err := r.source.Read(p)
+	r.read(count)
+	return count, err
+}
+
+// importLocalAttachment attaches a file for the desktop, copying one that will
+// not stay where it is.
+func (service *ChatService) importLocalAttachment(ctx context.Context, input c.ChatLocalAttachmentImport) (*c.ChatAttachment, error) {
+	if !input.Copy || input.Path == "" {
+		return service.importChatAttachment(input)
+	}
+	if !filepath.IsAbs(input.Path) || len(input.Data) != 0 {
+		return nil, errors.New("invalid Chat attachment")
+	}
+	file, size, err := openAttachmentSource(input.Path)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = file.Close() }()
+	header, err := attachmentHeader(file, size)
+	if err != nil {
+		return nil, err
+	}
+	ctx, progress, done := service.copies.begin(ctx, input.BatchID)
+	defer done()
+	return service.storeChatAttachment(input, attachmentContent{header: header, size: size, store: func(dir *os.Root, pending string) error {
+		source := copyReader{ctx, io.LimitReader(file, size), func(count int) { progress.copied.Add(int64(count)) }}
+		return copyAttachmentFile(dir, filepath.Join(pending, input.Name), source, size)
+	}})
+}
+
 func (service *ChatService) importChatAttachment(input c.ChatLocalAttachmentImport) (*c.ChatAttachment, error) {
-	if !validAttachmentName(input.Name) || len(input.Data) > c.ChatFileAttachmentLimit {
+	if input.Path != "" {
+		if !filepath.IsAbs(input.Path) || len(input.Data) != 0 {
+			return nil, errors.New("invalid Chat attachment")
+		}
+		file, size, err := openAttachmentSource(input.Path)
+		if err != nil {
+			return nil, err
+		}
+		defer func() { _ = file.Close() }()
+		header, err := attachmentHeader(file, size)
+		if err != nil {
+			return nil, err
+		}
+		return service.storeChatAttachment(input, attachmentContent{header: header, size: size, store: func(dir *os.Root, pending string) error {
+			return writeAttachmentReference(dir, pending, input.Path)
+		}})
+	}
+	if len(input.Data) > c.ChatFileAttachmentLimit {
+		return nil, errors.New("invalid Chat attachment")
+	}
+	return service.storeChatAttachment(input, attachmentContent{header: input.Data, size: int64(len(input.Data)), store: func(dir *os.Root, pending string) error {
+		return writeAttachmentFile(dir, filepath.Join(pending, input.Name), input.Data)
+	}})
+}
+
+// openAttachmentSource opens the file a person picked, following links as the
+// file manager does.
+func openAttachmentSource(path string) (*os.File, int64, error) {
+	file, err := os.OpenFile(path, fileReadFlags(), 0)
+	if err != nil {
+		return nil, 0, err
+	}
+	info, err := file.Stat()
+	if err == nil && !info.Mode().IsRegular() {
+		err = errors.New("the attachment is not a regular file")
+	}
+	if err != nil {
+		_ = file.Close()
+		return nil, 0, err
+	}
+	return file, info.Size(), nil
+}
+
+func attachmentHeader(file io.ReaderAt, size int64) ([]byte, error) {
+	header := make([]byte, min(512, size))
+	_, err := file.ReadAt(header, 0)
+	if len(header) == 0 {
+		err = nil
+	}
+	return header, err
+}
+
+func (service *ChatService) storeChatAttachment(input c.ChatLocalAttachmentImport, content attachmentContent) (*c.ChatAttachment, error) {
+	if !validAttachmentName(input.Name) {
 		return nil, errors.New("invalid Chat attachment")
 	}
 	snapshot, err := service.storage.readChatSnapshotPage(input.ThreadID, 1, nil, nil)
@@ -61,8 +217,8 @@ func (service *ChatService) importChatAttachment(input c.ChatLocalAttachmentImpo
 	if snapshot == nil || snapshot.Thread.ArchivedAt != nil {
 		return nil, errors.New("Chat is unavailable")
 	}
-	mimeType := http.DetectContentType(input.Data)
-	if c.ChatImageAttachment(mimeType) && len(input.Data) > c.ChatImageAttachmentLimit {
+	mimeType := http.DetectContentType(content.header)
+	if c.ChatImageAttachment(mimeType) && content.size > c.ChatImageAttachmentLimit {
 		return nil, errors.New("Chat image exceeds 10 MiB")
 	}
 	if !c.ChatImageAttachment(mimeType) {
@@ -79,7 +235,7 @@ func (service *ChatService) importChatAttachment(input c.ChatLocalAttachmentImpo
 			return nil, errors.New("Chat accepts up to eight images")
 		}
 	}
-	item := &c.ChatAttachment{ID: uuid.NewString(), Name: input.Name, MimeType: mimeType, SizeBytes: len(input.Data)}
+	item := &c.ChatAttachment{ID: uuid.NewString(), Name: input.Name, MimeType: mimeType, SizeBytes: int(content.size)}
 	data, err := os.OpenRoot(filepath.Dir(service.storage.path))
 	if err != nil {
 		return nil, err
@@ -94,7 +250,7 @@ func (service *ChatService) importChatAttachment(input c.ChatLocalAttachmentImpo
 		return nil, err
 	}
 	defer func() { _ = dir.Close() }()
-	destination := dir
+	destination := item.ID
 	if input.BatchID != "" {
 		stage, err := chatImportStage(input.BatchID)
 		if err != nil {
@@ -107,13 +263,9 @@ func (service *ChatService) importChatAttachment(input c.ChatLocalAttachmentImpo
 		if err != nil || !info.IsDir() {
 			return nil, errors.New("invalid attachment stage")
 		}
-		destination, err = dir.OpenRoot(stage)
-		if err != nil {
-			return nil, err
-		}
-		defer func() { _ = destination.Close() }()
+		destination = filepath.Join(stage, item.ID)
 	}
-	if err := writeChatAttachment(data, destination, item, input.Data, syncStorageDirectory); err != nil {
+	if err := publishChatAttachment(data, dir, item.ID, destination, content.store, syncStorageDirectory); err != nil {
 		return nil, err
 	}
 	return item, nil
@@ -204,8 +356,36 @@ func (service *ChatService) finishAttachmentBatch(input c.ChatAttachmentBatch) e
 	return dir.RemoveAll(stage)
 }
 
-func writeChatAttachment(data, dir *os.Root, item *c.ChatAttachment, contents []byte, syncDir func(*os.Root, string) error) (err error) {
-	pending := ".pending-" + item.ID
+func writeChatAttachment(data, dir *os.Root, item *c.ChatAttachment, contents []byte, syncDir func(*os.Root, string) error) error {
+	return publishChatAttachment(data, dir, item.ID, item.ID, func(dir *os.Root, pending string) error {
+		return writeAttachmentFile(dir, filepath.Join(pending, item.Name), contents)
+	}, syncDir)
+}
+
+func writeAttachmentFile(dir *os.Root, path string, contents []byte) error {
+	return copyAttachmentFile(dir, path, bytes.NewReader(contents), int64(len(contents)))
+}
+
+func copyAttachmentFile(dir *os.Root, path string, contents io.Reader, size int64) error {
+	file, err := dir.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		return err
+	}
+	copied, err := io.Copy(file, contents)
+	if err == nil && copied != size {
+		err = errors.New("the attachment changed while it was copied")
+	}
+	if err == nil {
+		err = file.Sync()
+	}
+	return errors.Join(err, file.Close())
+}
+
+// publishChatAttachment fills a pending directory beside destination, a path in
+// dir, then gives it that name.
+func publishChatAttachment(data, dir *os.Root, id, destination string, store func(*os.Root, string) error, syncDir func(*os.Root, string) error) (err error) {
+	parent := filepath.Dir(destination)
+	pending := filepath.Join(parent, ".pending-"+id)
 	if err := dir.Mkdir(pending, 0700); err != nil {
 		return err
 	}
@@ -215,25 +395,17 @@ func writeChatAttachment(data, dir *os.Root, item *c.ChatAttachment, contents []
 			err = errors.Join(err, dir.RemoveAll(cleanup))
 		}
 	}()
-	file, err := dir.OpenFile(filepath.Join(pending, item.Name), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
-	if err != nil {
-		return err
-	}
-	_, err = file.Write(contents)
-	if err == nil {
-		err = file.Sync()
-	}
-	if err = errors.Join(err, file.Close()); err != nil {
+	if err := store(dir, pending); err != nil {
 		return err
 	}
 	if err := syncDir(dir, pending); err != nil {
 		return err
 	}
-	if err := dir.Rename(pending, item.ID); err != nil {
+	if err := dir.Rename(pending, destination); err != nil {
 		return err
 	}
-	cleanup = item.ID
-	if err := syncDir(dir, "."); err != nil {
+	cleanup = destination
+	if err := syncDir(dir, parent); err != nil {
 		return err
 	}
 	for _, parent := range []string{"chat-attachments", "."} {
@@ -242,6 +414,43 @@ func writeChatAttachment(data, dir *os.Root, item *c.ChatAttachment, contents []
 		}
 	}
 	return nil
+}
+
+// An attachment's directory holds its copy under the file's own name, or the
+// path of the file it refers to. A copy is never a directory, so a file that is
+// itself named "source" cannot be taken for a reference.
+const (
+	attachmentSourceDirectory = "source"
+	attachmentSourcePath      = "path"
+)
+
+func writeAttachmentReference(dir *os.Root, attachment, path string) error {
+	source := filepath.Join(attachment, attachmentSourceDirectory)
+	if err := dir.Mkdir(source, 0700); err != nil {
+		return err
+	}
+	if err := writeAttachmentFile(dir, filepath.Join(source, attachmentSourcePath), []byte(path)); err != nil {
+		return err
+	}
+	return syncStorageDirectory(dir, source)
+}
+
+// chatAttachmentReference is the file that the attachment refers to, or "" when
+// the Chat keeps a copy.
+func chatAttachmentReference(root *os.Root, id string) (string, error) {
+	source := filepath.Join(id, attachmentSourceDirectory)
+	if info, err := root.Lstat(source); err != nil || !info.IsDir() {
+		return "", nil
+	}
+	path := filepath.Join(source, attachmentSourcePath)
+	if info, err := root.Lstat(path); err != nil || !info.Mode().IsRegular() {
+		return "", missingChatAttachment()
+	}
+	raw, err := root.ReadFile(path)
+	if err != nil || !filepath.IsAbs(string(raw)) {
+		return "", missingChatAttachment()
+	}
+	return string(raw), nil
 }
 
 // The attachment namespace has no links, even between Threads in the same data root.
@@ -422,14 +631,14 @@ func (service *ChatService) validateChatAttachments(input c.ChatSendInput) error
 		items []c.ChatAttachment
 		limit int64
 		image bool
-	}{{doc.Files, c.ChatFileAttachmentLimit, false}, {doc.Images, c.ChatImageAttachmentLimit, true}} {
+	}{{doc.Files, 0, false}, {doc.Images, c.ChatImageAttachmentLimit, true}} {
 		for _, item := range group.items {
 			file, err := openChatAttachment(root, item, group.limit)
 			if err != nil {
 				return err
 			}
 			if group.image {
-				err = validateChatImageHeader(file, item.SizeBytes)
+				err = validateChatImageHeader(file)
 			}
 			_ = file.Close()
 			if err != nil {
@@ -463,13 +672,23 @@ func (service *ChatService) resolveChatMedia(input c.ChatSendInput, prompt strin
 	defer func() { _ = root.Close() }()
 
 	for _, item := range doc.Files {
-		file, err := openChatAttachment(root, item, c.ChatFileAttachmentLimit)
+		file, err := openChatAttachment(root, item, 0)
 		if err != nil {
 			return nil, err
 		}
+		info, err := file.Stat()
 		_ = file.Close()
-		filePath := filepath.Join(dir, item.ID, item.Name)
-		prompt = strings.TrimSpace(prompt + fmt.Sprintf("\n\nUploaded file: %s\nPath: %s\nMIME: %s\nSize: %d bytes", item.Name, filePath, item.MimeType, item.SizeBytes))
+		if err != nil {
+			return nil, missingChatAttachment()
+		}
+		filePath, err := chatAttachmentReference(root, item.ID)
+		if err != nil {
+			return nil, err
+		}
+		if filePath == "" {
+			filePath = filepath.Join(dir, item.ID, item.Name)
+		}
+		prompt = strings.TrimSpace(prompt + fmt.Sprintf("\n\nUploaded file: %s\nPath: %s\nMIME: %s\nSize: %d bytes", item.Name, filePath, item.MimeType, info.Size()))
 	}
 	var result []codex.TurnInput
 	if prompt != "" {
@@ -489,14 +708,34 @@ func (service *ChatService) resolveChatMedia(input c.ChatSendInput, prompt strin
 	return result, nil
 }
 
+// openChatAttachment opens the stored copy or the file referred to, which may
+// have changed since it was attached. A limit of 0 accepts any size.
 func openChatAttachment(root *os.Root, item c.ChatAttachment, limit int64) (*os.File, error) {
 	id, err := uuid.Parse(item.ID)
-	if err != nil || id.String() != item.ID || !validAttachmentName(item.Name) || item.SizeBytes < 0 || int64(item.SizeBytes) > limit {
+	if err != nil || id.String() != item.ID || !validAttachmentName(item.Name) || item.SizeBytes < 0 {
 		return nil, errors.New("invalid Chat attachment reference")
 	}
 	dir, err := root.Lstat(item.ID)
 	if err != nil || !dir.IsDir() {
 		return nil, missingChatAttachment()
+	}
+	source, err := chatAttachmentReference(root, item.ID)
+	if err != nil {
+		return nil, err
+	}
+	if source != "" {
+		file, size, err := openAttachmentSource(source)
+		if err != nil {
+			return nil, missingChatAttachment()
+		}
+		if limit > 0 && size > limit {
+			_ = file.Close()
+			return nil, errors.New("Chat attachment exceeds its size limit")
+		}
+		return file, nil
+	}
+	if limit > 0 && int64(item.SizeBytes) > limit {
+		return nil, errors.New("invalid Chat attachment reference")
 	}
 	path := filepath.Join(item.ID, item.Name)
 	info, err := root.Lstat(path)
@@ -526,7 +765,7 @@ func readChatImage(root *os.Root, item c.ChatAttachment) ([]byte, string, error)
 		return nil, "", err
 	}
 	mimeType := http.DetectContentType(data)
-	if len(data) != item.SizeBytes || !c.ChatImageAttachment(mimeType) {
+	if len(data) > c.ChatImageAttachmentLimit || !c.ChatImageAttachment(mimeType) {
 		return nil, "", missingChatAttachment()
 	}
 	return data, mimeType, nil
@@ -563,7 +802,7 @@ func (service *ChatService) readChatImageChunk(ctx context.Context, input c.Chat
 		return nil, err
 	}
 	defer func() { _ = file.Close() }()
-	if err := validateChatImageHeader(file, input.Image.SizeBytes); err != nil {
+	if err := validateChatImageHeader(file); err != nil {
 		return nil, err
 	}
 	data := make([]byte, min(c.ChatImageRelayChunkBytes, input.Image.SizeBytes-input.Offset))
@@ -573,10 +812,38 @@ func (service *ChatService) readChatImageChunk(ctx context.Context, input c.Chat
 	return data, nil
 }
 
-func validateChatImageHeader(file *os.File, size int) error {
-	header := make([]byte, min(512, size))
-	if _, err := file.ReadAt(header, 0); err != nil || !c.ChatImageAttachment(http.DetectContentType(header)) {
+func validateChatImageHeader(file *os.File) error {
+	info, err := file.Stat()
+	if err != nil {
+		return missingChatAttachment()
+	}
+	header, err := attachmentHeader(file, info.Size())
+	if err != nil || !c.ChatImageAttachment(http.DetectContentType(header)) {
 		return missingChatAttachment()
 	}
 	return nil
+}
+
+// chatAttachmentState reports whether the attachment can still be read, and
+// which contents of the person's file it would be read with.
+func (service *ChatService) chatAttachmentState(threadID string, item c.ChatAttachment) c.ChatAttachmentState {
+	root, err := service.openChatAttachmentDirectory(threadID)
+	if err != nil {
+		return c.ChatAttachmentState{}
+	}
+	defer func() { _ = root.Close() }()
+	file, err := openChatAttachment(root, item, 0)
+	if err != nil {
+		return c.ChatAttachmentState{}
+	}
+	defer func() { _ = file.Close() }()
+	state := c.ChatAttachmentState{Available: true}
+	if source, err := chatAttachmentReference(root, item.ID); err == nil && source != "" {
+		info, err := file.Stat()
+		if err != nil {
+			return c.ChatAttachmentState{}
+		}
+		state.Version = strconv.FormatInt(info.ModTime().UnixNano(), 10) + ":" + strconv.FormatInt(info.Size(), 10)
+	}
+	return state
 }

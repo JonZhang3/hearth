@@ -7,12 +7,17 @@ import (
 	"errors"
 	"image"
 	"image/png"
+	"io"
+	"io/fs"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -806,7 +811,7 @@ done
 	}
 	t.Cleanup(func() { _ = receipts.Close() })
 	hello := relayTestHello()
-	hello.Capabilities = append(hello.Capabilities, "chat-archive", "chat-history", RemoteChatExecutionCapability)
+	hello.Capabilities = append(hello.Capabilities, "chat-archive", "chat-history", RemoteChatExecutionCapability, RemoteAttachmentFileCapability)
 	server, err := NewRemoteRelayServer(hello, receipts, hostChats.HandleHosted)
 	if err != nil {
 		t.Fatal(err)
@@ -923,6 +928,186 @@ func TestSSHChatAttachmentSpanningRelayFramesLandsOnItsHost(t *testing.T) {
 	if _, err := f.hostStore.ReadChatSnapshot(thread, 1, nil); err != nil {
 		t.Fatal("the host discarded an unsent Chat that holds an attachment", err)
 	}
+}
+
+// localShellTransport runs the host's commands on this machine.
+type localShellTransport struct{ commands atomic.Int32 }
+
+func (*localShellTransport) Kind() string { return "test" }
+func (*localShellTransport) Forward(string, int) (SSHChannel, error) {
+	return nil, errors.New("unused")
+}
+func (*localShellTransport) Close()                {}
+func (*localShellTransport) OnClose(func()) func() { return func() {} }
+func (t *localShellTransport) Exec(command string) (SSHChannel, error) {
+	t.commands.Add(1)
+	cmd := exec.Command("/bin/sh", "-c", command)
+	input, err := cmd.StdinPipe()
+	if err != nil {
+		return nil, err
+	}
+	output, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, err
+	}
+	return &localShellChannel{Reader: output, WriteCloser: input, cmd: cmd}, cmd.Start()
+}
+
+type localShellChannel struct {
+	io.Reader
+	io.WriteCloser
+	cmd *exec.Cmd
+}
+
+func (c *localShellChannel) CloseWrite() error { return c.Close() }
+func (c *localShellChannel) Wait() error       { return c.cmd.Wait() }
+
+// A file too large for the Relay reaches the host whole over its own channel,
+// or not at all, and an interrupted one leaves nothing behind.
+func TestSSHChatLargeAttachmentLandsOnItsHostWhole(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the fixture host is a POSIX shell")
+	}
+	t.Parallel()
+	f := newSSHChatFixture(t)
+	thread := f.newChat(t)
+	source := filepath.Join(t.TempDir(), "it's large.bin")
+	file, err := os.Create(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const size = c.ChatFileAttachmentLimit + 3
+	if _, err = file.WriteAt([]byte("end"), size-3); err != nil {
+		t.Fatal(err)
+	}
+	if err = file.Close(); err != nil {
+		t.Fatal(err)
+	}
+	attach := func() (any, error) {
+		return f.handle("chat.attachments.importLocal", c.ChatLocalAttachmentImport{ThreadID: thread, Name: filepath.Base(source), Path: source})
+	}
+	var failure *c.RuntimeError
+	if _, err := attach(); !errors.As(err, &failure) || failure.Code != "CHAT_ATTACHMENT_UPLOAD_SIZE" {
+		t.Fatal("a host without its own channel accepted the file", err)
+	}
+	transport := &localShellTransport{}
+	f.execution.AttachTransport(func(string) (SSHTransport, error) { return transport, nil })
+	value, err := attach()
+	if err != nil {
+		t.Fatal(err)
+	}
+	item := value.(*c.ChatAttachment)
+	root, err := f.hostChats.openChatAttachmentDirectory(thread)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = root.Close() }()
+	stored, err := openChatAttachment(root, *item, 0)
+	if err != nil || item.SizeBytes != size || transport.commands.Load() != 1 {
+		t.Fatal("the host does not hold the large file", err, item)
+	}
+	tail := make([]byte, 3)
+	_, err = stored.ReadAt(tail, size-3)
+	_ = stored.Close()
+	if err != nil || string(tail) != "end" {
+		t.Fatal("the host holds a damaged file", err)
+	}
+	f.execution.AttachTransport(func(string) (SSHTransport, error) { return interruptedTransport{transport}, nil })
+	if _, err := attach(); !errors.As(err, &failure) || failure.Code != "CHAT_ATTACHMENT_UPLOAD_LOST" {
+		t.Fatal("a partial file was attached", err)
+	}
+	entries, err := fs.ReadDir(root.FS(), ".")
+	if err != nil || len(entries) != 1 {
+		t.Fatal("an interrupted upload left its file on the host", err, entries)
+	}
+	// The person stops a file that the host has ceased to take in.
+	f.execution.AttachTransport(func(string) (SSHTransport, error) { return stuckTransport{transport}, nil })
+	batch, stopped := uuid.NewString(), make(chan error, 1)
+	go func() {
+		_, err := f.handle("chat.attachments.importLocal", c.ChatLocalAttachmentImport{ThreadID: thread, BatchID: batch, Name: "stuck.bin", Path: source})
+		stopped <- err
+	}()
+	for wait := true; wait; {
+		_, err := f.handle(c.ChatAttachmentProgressMethod, c.ChatAttachmentProgressInput{BatchID: batch, Cancel: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case err := <-stopped:
+			if !errors.Is(err, context.Canceled) {
+				t.Fatal("a stopped upload was attached", err)
+			}
+			wait = false
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+	if entries, err = fs.ReadDir(root.FS(), "."); err != nil || len(entries) != 1 {
+		t.Fatal("a stopped upload left its file on the host", err, entries)
+	}
+}
+
+// A desktop that vanished mid-upload must not keep the host from accepting
+// attachments, nor leave its partial files there; one still writing keeps going.
+func TestSSHHostFreesUploadsOfALostDesktop(t *testing.T) {
+	t.Parallel()
+	f := newSSHChatFixture(t)
+	thread := f.newChat(t)
+	if _, err := f.handle("chat.attachments.importLocal", c.ChatLocalAttachmentImport{ThreadID: thread, Name: "first.txt", Data: []byte("first")}); err != nil {
+		t.Fatal(err)
+	}
+	begin := func() (string, error) {
+		target, err := f.hostChats.beginAttachmentUpload(f.ctx, c.ChatAttachmentUploadBegin{ThreadID: thread, UploadID: uuid.NewString(), Size: 10})
+		if err != nil {
+			return "", err
+		}
+		return target.Path, nil
+	}
+	var paths []string
+	for range maxRemoteAttachmentUploads {
+		path, err := begin()
+		if err != nil {
+			t.Fatal(err)
+		}
+		paths = append(paths, path)
+	}
+	if _, err := f.handle("chat.attachments.importLocal", c.ChatLocalAttachmentImport{ThreadID: thread, Name: "small.txt", Data: []byte("small")}); err != nil {
+		t.Fatal("large uploads keep the host from taking a small file", err)
+	}
+	if !f.hostChats.ReceivingAttachments() {
+		t.Fatal("the host may stop while a desktop sends it a file")
+	}
+	lost := time.Now().Add(-2 * attachmentUploadIdle)
+	f.hostChats.uploads.mu.Lock()
+	for _, item := range f.hostChats.uploads.items {
+		item.touched = lost
+	}
+	f.hostChats.uploads.mu.Unlock()
+	for _, path := range paths[1:] {
+		if err := os.Chtimes(path, lost, lost); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.hostChats.sweepAttachmentUploads()
+	for i, path := range paths {
+		if _, err := os.Stat(path); (err == nil) != (i == 0) {
+			t.Fatal("the host kept a lost upload or dropped one being written", i, err)
+		}
+	}
+	if _, err := begin(); err != nil {
+		t.Fatal("lost uploads still block the host", err)
+	}
+}
+
+type stuckTransport struct{ *localShellTransport }
+
+func (t stuckTransport) Exec(string) (SSHChannel, error) {
+	return t.localShellTransport.Exec("sleep 1")
+}
+
+type interruptedTransport struct{ *localShellTransport }
+
+func (t interruptedTransport) Exec(string) (SSHChannel, error) {
+	return t.localShellTransport.Exec("head -c 10 >/dev/null; exit 1")
 }
 
 // An SSH Worktree Chat must run its Provider turn on its host. The first send

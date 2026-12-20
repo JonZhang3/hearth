@@ -66,6 +66,8 @@ var userErrorRules = []userErrorRule{
 	{regexp.MustCompile(`\bCHAT_IMAGE_(?:LIMIT|COUNT|SIZE)\b`), "chatComposer.imageLimit"},
 	{regexp.MustCompile(`\bCHAT_IMAGE_TYPE\b`), "userErrors.imageType"},
 	{regexp.MustCompile(`\bCHAT_FILE_SIZE\b`), "userErrors.fileSize"},
+	{regexp.MustCompile(`\bCHAT_ATTACHMENT_UPLOAD_SIZE\b`), "userErrors.attachmentUploadSize"},
+	{regexp.MustCompile(`\bCHAT_ATTACHMENT_UPLOAD_LOST\b`), "userErrors.attachmentUploadLost"},
 	{regexp.MustCompile(`\bCHAT_ARCHIVE_BUSY\b`), "userErrors.archiveBusy"},
 	{regexp.MustCompile(`\bCHAT_ARCHIVE_SESSION_OCCUPIED\b`), "userErrors.archiveSessionOccupied"},
 	{regexp.MustCompile(`\bSSH_HOST_KEY_REJECTED\b`), "userErrors.hostKey"},

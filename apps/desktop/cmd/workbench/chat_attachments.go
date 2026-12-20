@@ -250,7 +250,7 @@ func (d *desktop) renderChatAttachments(ctx *n.Context, view *chatView, thread s
 			}
 		}
 		for _, item := range doc.Files {
-			d.chatAttachmentFile(ctx.Key(item.ID), view, item, draft, editable)
+			d.chatAttachmentFile(ctx.Key(item.ID), view, thread, item, draft, editable)
 		}
 		if group != nil {
 			d.annotationChip(ctx.Key(thread), view, thread, group, editable, nil)
@@ -262,7 +262,51 @@ func (d *desktop) renderChatAttachments(ctx *n.Context, view *chatView, thread s
 	})
 }
 
-func (d *desktop) chatAttachmentFile(ctx *n.Context, view *chatView, item c.ChatAttachment, draft, editable bool) {
+// attachmentSourceCheck is how long a card trusts what it knows of its file.
+const attachmentSourceCheck = 2 * time.Second
+
+// attachmentSource is what a card knows of the file its attachment refers to.
+type attachmentSource struct {
+	known, missing bool
+	version        string // of the contents; empty for a copy the Chat keeps
+}
+
+// chatAttachmentSource looks at the attachment's file, which the person can
+// move, delete or edit. A mounted card looks again as the window rebuilds.
+func (d *desktop) chatAttachmentSource(card n.Element, worktree, thread string, item c.ChatAttachment) attachmentSource {
+	if item.ID == "" || d.client == nil || !d.chatWorktreeIsLocal(worktree) {
+		return attachmentSource{known: true}
+	}
+	type check struct {
+		at      time.Time
+		running bool
+	}
+	state := n.Local(card, "source", func() check { return check{} })
+	key := chatAttachmentImageKey{worktree: worktree, thread: thread, id: item.ID}
+	if !state.running && time.Since(state.at) > attachmentSourceCheck {
+		state.running = true
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cancel()
+			var file c.ChatAttachmentState
+			err := d.client.Request(ctx, c.ChatAttachmentStateMethod, c.ChatImageReadInput{ThreadID: thread, WorktreeID: worktree, Image: item}, &file)
+			mygo.RunOnMain(func() {
+				state.running, state.at = false, time.Now()
+				next := d.chat.images.sources[key]
+				next.known = true
+				if err == nil {
+					next.missing, next.version = !file.Available, file.Version
+				}
+				if d.chat.images.setSource(key, next) {
+					d.window.Invalidate()
+				}
+			})
+		}()
+	}
+	return d.chat.images.sources[key]
+}
+
+func (d *desktop) chatAttachmentFile(ctx *n.Context, view *chatView, thread string, item c.ChatAttachment, draft, editable bool) {
 	t := d.theme
 	card := n.Row(ctx).Height(48).MaxWidth(288).Shrink(0).PaddingX(12).Gap(8).AlignItems(n.Center).
 		Radius(u.RadiusLG).Border(1, t.Tokens.Color("edge")).Background(t.Tokens.Color("sunken"))
@@ -271,6 +315,19 @@ func (d *desktop) chatAttachmentFile(ctx *n.Context, view *chatView, item c.Chat
 		w, _ := ctx.Size()
 		card.Height(64).Width(min(256, max(100, w-64))).Padding(0, 40, 0, 12).Background(t.Tokens.Color("well"))
 		iconSize = 20
+	}
+	if d.chatAttachmentSource(card, view.worktreeID, thread, item).missing {
+		if !draft {
+			card.Width(160)
+		}
+		card.Label(item.Name)
+		t.Tooltip(ctx, card, item.Name)
+		card.Children(func() {
+			if editable {
+				d.chatAttachmentRemove(ctx, view, card, "files", item.ID, item.Name)
+			}
+		})
+		return
 	}
 	card.Children(func() {
 		fileicons.Draw(ctx, item.Name, t.Tokens.Dark).Size(iconSize, iconSize)
@@ -430,7 +487,10 @@ func (d *desktop) readChatAttachmentImage(worktree, thread string, item c.ChatAt
 
 func (d *desktop) chatAttachmentImage(ctx *n.Context, view *chatView, thread string, item c.ChatAttachment, draft bool, decoration func(n.Element)) bool {
 	worktree := view.worktreeID
-	return d.chatPreviewImage(ctx, view, item, draft, func() ([]byte, error) { return d.readChatAttachmentImage(worktree, thread, item) }, decoration, false, chatAttachmentCacheKey(worktree, thread, item))
+	return d.chatImagePreviewCard(ctx, view, item, draft, func() ([]byte, error) { return d.readChatAttachmentImage(worktree, thread, item) }, decoration, chatImageCardOptions{
+		cache:  chatAttachmentCacheKey(worktree, thread, item),
+		source: func(card n.Element) attachmentSource { return d.chatAttachmentSource(card, worktree, thread, item) },
+	})
 }
 
 // chatPreviewImage reports whether the card participates in the attachment strip.
@@ -447,6 +507,9 @@ type chatImageCardOptions struct {
 	// mounts again reuses the decoded bitmap instead of reading and
 	// decoding the image again. Nil leaves the card uncached.
 	cache any
+	// source reports on the image's file: the card is blank without one and
+	// reads a new version. Nil is for an image that does not depend on a file.
+	source func(card n.Element) attachmentSource
 }
 
 // chatAttachmentImageKey identifies a stored attachment's bytes.
@@ -454,6 +517,8 @@ type chatAttachmentImageKey struct {
 	worktree, thread, id string
 	// large is the decode a generated image shows at, beyond an attachment card's.
 	large bool
+	// version tells the contents of the person's own file apart.
+	version string
 }
 
 const (
@@ -475,6 +540,20 @@ type chatImageCache struct {
 	entries map[any]*chatImageCacheEntry
 	bytes   int
 	clock   uint64
+	// sources outlives the cards, so one mounted again finds its picture.
+	sources map[chatAttachmentImageKey]attachmentSource
+}
+
+// setSource reports whether the attachment's file changed.
+func (cache *chatImageCache) setSource(key chatAttachmentImageKey, source attachmentSource) bool {
+	if cache.sources[key] == source {
+		return false
+	}
+	if cache.sources == nil {
+		cache.sources = map[chatAttachmentImageKey]attachmentSource{}
+	}
+	cache.sources[key] = source
+	return true
 }
 
 func (cache *chatImageCache) get(key any) *n.Bitmap {
@@ -489,6 +568,7 @@ func (cache *chatImageCache) get(key any) *n.Bitmap {
 
 // dropThread releases the thumbnails of a Chat whose view closed.
 func (cache *chatImageCache) dropThread(thread string) {
+	maps.DeleteFunc(cache.sources, func(key chatAttachmentImageKey, _ attachmentSource) bool { return key.thread == thread })
 	for key, entry := range cache.entries {
 		var owner string
 		switch key := key.(type) {
@@ -539,22 +619,47 @@ func (d *desktop) chatImagePreviewCard(ctx *n.Context, view *chatView, item c.Ch
 		image     n.ImageSource
 		requested bool
 		failed    bool
+		missing   bool
+		version   string
 	}
 	state := n.Local(card, "image", func() preview { return preview{} })
 	if opts.toolThumbnail {
 		card.Size(64, 26)
 	}
-	if !state.requested && opts.cache != nil {
+	source := attachmentSource{known: true}
+	if opts.source != nil {
+		source = opts.source(card)
+	}
+	missing := source.missing
+	if key, ok := opts.cache.(chatAttachmentImageKey); ok {
+		key.version = source.version
+		opts.cache = key
+	}
+	if state.version != source.version {
+		// The old picture shows until the new one is read.
+		state.version, state.requested, state.failed = source.version, false, false
+	}
+	if missing {
+		// The file is read again if it comes back.
+		*state = preview{missing: true, version: source.version}
+	} else if state.missing {
+		*state = preview{version: source.version}
+	}
+	if source.known && !missing && !state.requested && opts.cache != nil {
 		if bitmap := d.chat.images.get(opts.cache); bitmap != nil {
 			state.requested, state.image = true, bitmap
 		}
 	}
-	if !state.requested && d.client != nil && (!opts.toolThumbnail || card.InView() && !ctx.WindowHidden()) {
+	if source.known && !missing && !state.requested && d.client != nil && (!opts.toolThumbnail || card.InView() && !ctx.WindowHidden()) {
 		state.requested = true
 		go func() {
 			var bitmap *n.Bitmap
 			defer func() {
 				mygo.RunOnMain(func() {
+					if state.version != source.version {
+						return
+					}
+					state.image = nil
 					if bitmap != nil {
 						state.image = bitmap
 						if opts.cache != nil {
@@ -574,7 +679,7 @@ func (d *desktop) chatImagePreviewCard(ctx *n.Context, view *chatView, item c.Ch
 			bitmap = decodeChatImage(data, chatImageThumbnailSide)
 		}()
 	}
-	if draft && state.requested && state.image == nil && !state.failed {
+	if draft && (state.requested || !source.known) && state.image == nil && !state.failed {
 		card.Hidden(true)
 		return false
 	}
@@ -617,11 +722,11 @@ func (d *desktop) chatImagePreviewCard(ctx *n.Context, view *chatView, item c.Ch
 		frame.Children(func() {
 			if state.image != nil {
 				n.Image(ctx, state.image).Fill().Fit(fit).AccessHidden(true)
-			} else {
+			} else if !missing {
 				n.Text(ctx, item.Name).MaxWidthPercent(100).SingleLine().PaddingX(4).FontSize(t.CaptionFontSize()).TextColor(t.Tokens.Color("muted-foreground"))
 			}
 		})
-		if !draft && !opts.toolThumbnail && !opts.hideTooltip && state.image != nil {
+		if !draft && !opts.toolThumbnail && !opts.hideTooltip && (state.image != nil || missing) {
 			t.Tooltip(ctx, frame, item.Name)
 		}
 		if state.image != nil && view != nil {

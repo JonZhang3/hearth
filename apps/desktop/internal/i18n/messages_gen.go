@@ -2269,6 +2269,9 @@ func (t Translator) DiffViewerMore() string {
 func (t Translator) DiffViewerNoFiles() string {
 	return catalog.Format(t.Locale, "diffViewer.noFiles", map[string]any{})
 }
+func (t Translator) DiffViewerOneAtATime() string {
+	return catalog.Format(t.Locale, "diffViewer.oneAtATime", map[string]any{})
+}
 func (t Translator) DiffViewerOpenTurnDiff() string {
 	return catalog.Format(t.Locale, "diffViewer.openTurnDiff", map[string]any{})
 }
@@ -2929,6 +2932,15 @@ func (t Translator) GithubWebsite() string {
 func (t Translator) GithubWorktree() string {
 	return catalog.Format(t.Locale, "github.worktree", map[string]any{})
 }
+func (t Translator) MediaPreviewExitFullScreen() string {
+	return catalog.Format(t.Locale, "mediaPreview.exitFullScreen", map[string]any{})
+}
+func (t Translator) MediaPreviewFullScreen() string {
+	return catalog.Format(t.Locale, "mediaPreview.fullScreen", map[string]any{})
+}
+func (t Translator) MediaPreviewMute() string {
+	return catalog.Format(t.Locale, "mediaPreview.mute", map[string]any{})
+}
 func (t Translator) MediaPreviewPause() string {
 	return catalog.Format(t.Locale, "mediaPreview.pause", map[string]any{})
 }
@@ -2937,6 +2949,15 @@ func (t Translator) MediaPreviewPlay() string {
 }
 func (t Translator) MediaPreviewPosition() string {
 	return catalog.Format(t.Locale, "mediaPreview.position", map[string]any{})
+}
+func (t Translator) MediaPreviewSpeed() string {
+	return catalog.Format(t.Locale, "mediaPreview.speed", map[string]any{})
+}
+func (t Translator) MediaPreviewUnmute() string {
+	return catalog.Format(t.Locale, "mediaPreview.unmute", map[string]any{})
+}
+func (t Translator) MediaPreviewVolume() string {
+	return catalog.Format(t.Locale, "mediaPreview.volume", map[string]any{})
 }
 func (t Translator) NativeDialogsExternalFileAccessDuration() string {
 	return catalog.Format(t.Locale, "nativeDialogs.externalFileAccess.duration", map[string]any{})
@@ -7855,6 +7876,12 @@ func (t Translator) UserErrorsAttachment() string {
 }
 func (t Translator) UserErrorsAttachmentUnavailable() string {
 	return catalog.Format(t.Locale, "userErrors.attachmentUnavailable", map[string]any{})
+}
+func (t Translator) UserErrorsAttachmentUploadLost() string {
+	return catalog.Format(t.Locale, "userErrors.attachmentUploadLost", map[string]any{})
+}
+func (t Translator) UserErrorsAttachmentUploadSize() string {
+	return catalog.Format(t.Locale, "userErrors.attachmentUploadSize", map[string]any{})
 }
 func (t Translator) UserErrorsAuth() string {
 	return catalog.Format(t.Locale, "userErrors.auth", map[string]any{})

@@ -1,11 +1,18 @@
 package runtime
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
+	"log"
+	"net/http"
+	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -17,6 +24,10 @@ import (
 // RemoteChatExecutionCapability marks a Relay whose Chat service accepts
 // adopted Threads and runs their Provider turns on the SSH host.
 const RemoteChatExecutionCapability = "chat-execution"
+
+// RemoteAttachmentFileCapability marks a Relay that names a staging file for an
+// attachment too large for its own channel.
+const RemoteAttachmentFileCapability = "chat-attachment-files"
 
 // AdoptRemoteThread is the Relay side of the first send from an SSH Worktree.
 // The desktop held the unsent Thread; from here the host owns its transcript and
@@ -157,12 +168,19 @@ type RemoteChatExecution struct {
 	local   *ChatService
 	archive *RemoteChatArchive // Resolves and confirms the owning host.
 	relay   func(context.Context, string) (*RemoteRPCClient, error)
-	mu      sync.Mutex
-	threads map[string]*sync.Mutex
+	// transport opens SSH channels beside the Relay's, for large attachments.
+	transport func(host string) (SSHTransport, error)
+	mu        sync.Mutex
+	threads   map[string]*sync.Mutex
 }
 
 func NewRemoteChatExecution(local *ChatService, archive *RemoteChatArchive, relay func(context.Context, string) (*RemoteRPCClient, error)) *RemoteChatExecution {
 	return &RemoteChatExecution{local: local, archive: archive, relay: relay, threads: map[string]*sync.Mutex{}}
+}
+
+// AttachTransport lets large attachments use SSH channels of their own.
+func (e *RemoteChatExecution) AttachTransport(transport func(host string) (SSHTransport, error)) {
+	e.transport = transport
 }
 
 func (e *RemoteChatExecution) threadLock(id string) *sync.Mutex {
@@ -258,6 +276,10 @@ func (e *RemoteChatExecution) handleDesktopHeld(ctx context.Context, request c.R
 	// Sending, or attaching a file the host must hold, hands the Chat over.
 	if err := e.adopt(ctx, thread, owner); err != nil {
 		return nil, true, err
+	}
+	if request.Method == "chat.attachments.importLocal" {
+		// The host owns the Chat now, and its draft need not wait for the upload.
+		return nil, false, nil
 	}
 	value, err := e.routeAdopted(ctx, request, owner, thread)
 	return value, true, err
@@ -526,11 +548,14 @@ func (e *RemoteChatExecution) adopt(ctx context.Context, id string, owner archiv
 // forward sends one Chat operation to the owning host and admits only results
 // for that Chat in that Worktree.
 func (e *RemoteChatExecution) forward(ctx context.Context, owner archiveOwner, id, method string, params json.RawMessage, thread string) (any, error) {
+	return e.forwardWithin(ctx, 90*time.Second, owner, id, method, params, thread)
+}
+
+func (e *RemoteChatExecution) forwardWithin(ctx context.Context, timeout time.Duration, owner archiveOwner, id, method string, params json.RawMessage, thread string) (any, error) {
 	client, err := e.relay(ctx, owner.host)
 	if err != nil {
 		return nil, err
 	}
-	timeout := 90 * time.Second
 	browserRegistered := false
 	if method == "chat.turn.start" && e.local.browserHost != nil && relaySupports(client, RemoteBrowserCapability) {
 		browserRegistered = client.registerBrowserRoute(id, e.browserRoute(client, owner, thread))
@@ -685,16 +710,115 @@ func chatDocumentHasAttachments(raw json.RawMessage) bool {
 type remoteAttachmentUploads struct {
 	mu    sync.Mutex
 	items map[string]*remoteAttachmentUpload
+	sweep *time.Timer // runs while items holds any
 }
 
 type remoteAttachmentUpload struct {
 	thread  string
 	size    int
 	data    []byte
+	staged  bool // arrives in a staging file rather than in data
 	touched time.Time
 }
 
-const maxRemoteAttachmentUploads = 4
+const (
+	maxRemoteAttachmentUploads = 4 // of each kind; only relayed ones hold memory
+	// A desktop gives up on a file that stops moving for attachmentUploadStall,
+	// so one idle for longer than attachmentUploadIdle has lost its desktop.
+	attachmentUploadStall = 2 * time.Minute
+	attachmentUploadIdle  = 5 * time.Minute
+)
+
+func attachmentUploadLost() error {
+	return sshPromptError("CHAT_ATTACHMENT_UPLOAD_LOST", "The attachment upload was interrupted. Add the file again.")
+}
+
+// reserveAttachmentUploadLocked admits one more upload of the item's kind after
+// dropping abandoned ones.
+func (service *ChatService) reserveAttachmentUploadLocked(id string, item *remoteAttachmentUpload) error {
+	u := &service.uploads
+	service.dropAbandonedUploadsLocked()
+	count := 0
+	for _, other := range u.items {
+		if other.staged == item.staged {
+			count++
+		}
+	}
+	if count >= maxRemoteAttachmentUploads {
+		return sshPromptError("REMOTE_BUSY", "Too many attachments are uploading. Try again shortly.")
+	}
+	if u.items == nil {
+		u.items = map[string]*remoteAttachmentUpload{}
+	}
+	item.touched = time.Now()
+	u.items[id] = item
+	if u.sweep == nil {
+		u.sweep = time.AfterFunc(time.Minute, service.sweepAttachmentUploads)
+	}
+	return nil
+}
+
+// sweepAttachmentUploads frees what lost desktops left until none is uploading.
+func (service *ChatService) sweepAttachmentUploads() {
+	u := &service.uploads
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	service.dropAbandonedUploadsLocked()
+	if len(u.items) == 0 {
+		u.sweep = nil
+		return
+	}
+	u.sweep.Reset(time.Minute)
+}
+
+// ReceivingAttachments reports whether a desktop is sending a file to this
+// host. No request is active while it writes one over its own SSH channel.
+func (service *ChatService) ReceivingAttachments() bool {
+	u := &service.uploads
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	service.dropAbandonedUploadsLocked()
+	return len(u.items) > 0
+}
+
+func (service *ChatService) dropAbandonedUploadsLocked() {
+	for id, item := range service.uploads.items {
+		active := item.touched
+		if item.staged {
+			// The desktop writes the file itself, so only the file shows progress.
+			if written := service.stagedUploadWritten(item.thread, id); written.After(active) {
+				active = written
+			}
+		}
+		if time.Since(active) <= attachmentUploadIdle {
+			continue
+		}
+		delete(service.uploads.items, id)
+		if item.staged {
+			if err := service.removeStagedUpload(item.thread, id); err != nil {
+				log.Printf("Remove an abandoned attachment upload: %v", err)
+			}
+		}
+	}
+}
+
+// stagedUploadWritten is when the upload's file last grew, or zero without one.
+func (service *ChatService) stagedUploadWritten(thread, id string) time.Time {
+	_, path, err := stagedUpload(id)
+	if err != nil {
+		return time.Time{}
+	}
+	dir, err := service.openChatAttachmentDirectory(thread)
+	if err != nil {
+		return time.Time{}
+	}
+	defer func() { _ = dir.Close() }()
+	info, err := dir.Lstat(path)
+	if err != nil {
+		return time.Time{}
+	}
+	return info.ModTime()
+}
 
 func (service *ChatService) uploadAttachmentChunk(input c.ChatAttachmentUploadChunk) error {
 	if !input.Valid() {
@@ -703,72 +827,299 @@ func (service *ChatService) uploadAttachmentChunk(input c.ChatAttachmentUploadCh
 	u := &service.uploads
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	now := time.Now()
-	for id, item := range u.items {
-		if now.Sub(item.touched) > 10*time.Minute {
-			delete(u.items, id)
-		}
-	}
 	item := u.items[input.UploadID]
 	if item == nil {
 		if input.Offset != 0 {
-			return sshPromptError("CHAT_ATTACHMENT_UPLOAD_LOST", "The attachment upload was interrupted. Add the file again.")
-		}
-		if len(u.items) >= maxRemoteAttachmentUploads {
-			return sshPromptError("REMOTE_BUSY", "Too many attachments are uploading. Try again shortly.")
-		}
-		if u.items == nil {
-			u.items = map[string]*remoteAttachmentUpload{}
+			return attachmentUploadLost()
 		}
 		item = &remoteAttachmentUpload{thread: input.ThreadID, size: input.Size}
-		u.items[input.UploadID] = item
+		if err := service.reserveAttachmentUploadLocked(input.UploadID, item); err != nil {
+			return err
+		}
 	}
 	switch {
-	case item.thread != input.ThreadID || item.size != input.Size:
+	case item.thread != input.ThreadID || item.size != input.Size || item.staged:
 		return errors.New("Chat attachment upload ownership mismatch")
 	case input.Offset < len(item.data):
 		// A retried chunk the host already holds.
 	case input.Offset == len(item.data):
 		item.data = append(item.data, input.Data...)
 	default:
-		return sshPromptError("CHAT_ATTACHMENT_UPLOAD_LOST", "The attachment upload was interrupted. Add the file again.")
+		return attachmentUploadLost()
 	}
-	item.touched = now
+	item.touched = time.Now()
 	return nil
+}
+
+// stagedUpload names the file an upload arrives in. A restart removes the
+// directory with the other pending attachments.
+func stagedUpload(id string) (dir, file string, err error) {
+	parsed, err := uuid.Parse(id)
+	if err != nil || parsed.String() != id {
+		return "", "", errors.New("invalid Chat attachment upload")
+	}
+	dir = ".pending-" + id
+	return dir, filepath.Join(dir, "upload"), nil
+}
+
+// beginAttachmentUpload creates the file that the desktop fills over its own
+// SSH channel.
+func (service *ChatService) beginAttachmentUpload(ctx context.Context, input c.ChatAttachmentUploadBegin) (*c.ChatAttachmentUploadTarget, error) {
+	staged, path, err := stagedUpload(input.UploadID)
+	if err != nil || input.Size <= 0 {
+		return nil, errors.New("invalid Chat attachment upload")
+	}
+	if worktree, err := service.storage.chatThreadWorktree(ctx, input.ThreadID); err != nil {
+		return nil, err
+	} else if worktree == "" {
+		return nil, errors.New("Chat is unavailable")
+	}
+	u := &service.uploads
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if u.items[input.UploadID] != nil {
+		return nil, errors.New("invalid Chat attachment upload")
+	}
+	if err := service.reserveAttachmentUploadLocked(input.UploadID, &remoteAttachmentUpload{thread: input.ThreadID, size: input.Size, staged: true}); err != nil {
+		return nil, err
+	}
+	err = func() error {
+		data, err := os.OpenRoot(filepath.Dir(service.storage.path))
+		if err != nil {
+			return err
+		}
+		defer func() { _ = data.Close() }()
+		if err := data.MkdirAll(chatAttachmentPath(input.ThreadID), 0700); err != nil {
+			return err
+		}
+		dir, err := openOwnedAttachmentDirectory(data, chatAttachmentPath(input.ThreadID))
+		if err != nil {
+			return err
+		}
+		defer func() { _ = dir.Close() }()
+		if err := dir.Mkdir(staged, 0700); err != nil {
+			return err
+		}
+		return writeAttachmentFile(dir, path, nil)
+	}()
+	if err != nil {
+		delete(u.items, input.UploadID)
+		return nil, errors.Join(err, service.removeStagedUpload(input.ThreadID, input.UploadID))
+	}
+	return &c.ChatAttachmentUploadTarget{Path: filepath.Join(service.chatAttachmentDirectory(input.ThreadID), path)}, nil
+}
+
+func (service *ChatService) removeStagedUpload(thread, id string) error {
+	staged, _, err := stagedUpload(id)
+	if err != nil {
+		return err
+	}
+	dir, err := service.openChatAttachmentDirectory(thread)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer func() { _ = dir.Close() }()
+	return dir.RemoveAll(staged)
+}
+
+func (service *ChatService) cancelAttachmentUpload(input c.ChatAttachmentUploadBegin) error {
+	u := &service.uploads
+	u.mu.Lock()
+	item := u.items[input.UploadID]
+	if item == nil || item.thread != input.ThreadID {
+		u.mu.Unlock()
+		return nil
+	}
+	delete(u.items, input.UploadID)
+	u.mu.Unlock()
+	if !item.staged {
+		return nil
+	}
+	return service.removeStagedUpload(input.ThreadID, input.UploadID)
 }
 
 func (service *ChatService) commitAttachmentUpload(input c.ChatAttachmentUploadCommit) (*c.ChatAttachment, error) {
 	u := &service.uploads
 	u.mu.Lock()
 	item := u.items[input.UploadID]
-	if item == nil || item.thread != input.ThreadID || len(item.data) != input.Size {
+	if item == nil || item.thread != input.ThreadID || item.size != input.Size || !item.staged && len(item.data) != input.Size {
 		u.mu.Unlock()
-		return nil, sshPromptError("CHAT_ATTACHMENT_UPLOAD_LOST", "The attachment upload was interrupted. Add the file again.")
+		return nil, attachmentUploadLost()
 	}
 	delete(u.items, input.UploadID)
 	u.mu.Unlock()
-	return service.importChatAttachment(c.ChatLocalAttachmentImport{ThreadID: input.ThreadID, BatchID: input.BatchID, Replacement: input.Replacement, SeparateMessage: input.SeparateMessage, Name: input.Name, Data: item.data})
+	imported := c.ChatLocalAttachmentImport{ThreadID: input.ThreadID, BatchID: input.BatchID, Replacement: input.Replacement, SeparateMessage: input.SeparateMessage, Name: input.Name, Data: item.data}
+	if !item.staged {
+		return service.importChatAttachment(imported)
+	}
+	result, err := service.importStagedUpload(imported, input.UploadID, int64(input.Size))
+	return result, errors.Join(err, service.removeStagedUpload(input.ThreadID, input.UploadID))
 }
 
-// uploadAttachment sends one desktop file to the host owning the Chat.
-func (e *RemoteChatExecution) uploadAttachment(ctx context.Context, owner archiveOwner, requestID string, input c.ChatLocalAttachmentImport) (any, error) {
-	if len(input.Data) == 0 || len(input.Data) > c.ChatFileAttachmentLimit {
-		return nil, errors.New("invalid Chat attachment")
-	}
-	upload := uuid.NewString()
-	for offset := 0; offset < len(input.Data); offset += c.ChatImageRelayChunkBytes {
-		end := min(offset+c.ChatImageRelayChunkBytes, len(input.Data))
-		chunk, err := json.Marshal(c.ChatAttachmentUploadChunk{ThreadID: input.ThreadID, UploadID: upload, Offset: offset, Size: len(input.Data), Data: input.Data[offset:end]})
-		if err != nil {
-			return nil, err
-		}
-		if _, err := e.forward(ctx, owner, requestID+":chunk:"+strconv.Itoa(offset), c.ChatAttachmentUploadChunkMethod, chunk, input.ThreadID); err != nil {
-			return nil, err
-		}
-	}
-	commit, err := json.Marshal(c.ChatAttachmentUploadCommit{ThreadID: input.ThreadID, UploadID: upload, BatchID: input.BatchID, Replacement: input.Replacement, SeparateMessage: input.SeparateMessage, Name: input.Name, Size: len(input.Data)})
+func (service *ChatService) importStagedUpload(input c.ChatLocalAttachmentImport, id string, size int64) (*c.ChatAttachment, error) {
+	_, path, err := stagedUpload(id)
 	if err != nil {
 		return nil, err
 	}
-	return e.forward(ctx, owner, requestID, c.ChatAttachmentUploadCommitMethod, commit, input.ThreadID)
+	dir, err := service.openChatAttachmentDirectory(input.ThreadID)
+	if err != nil {
+		return nil, attachmentUploadLost()
+	}
+	defer func() { _ = dir.Close() }()
+	file, err := dir.OpenFile(path, os.O_RDWR, 0)
+	if err != nil {
+		return nil, attachmentUploadLost()
+	}
+	info, err := file.Stat()
+	if err == nil && (!info.Mode().IsRegular() || info.Size() != size) {
+		err = attachmentUploadLost()
+	}
+	var header []byte
+	if err == nil {
+		header, err = attachmentHeader(file, size)
+	}
+	if err == nil {
+		err = file.Sync()
+	}
+	if err = errors.Join(err, file.Close()); err != nil {
+		return nil, err
+	}
+	return service.storeChatAttachment(input, attachmentContent{header: header, size: size, store: func(dir *os.Root, pending string) error {
+		return dir.Rename(path, filepath.Join(pending, input.Name))
+	}})
+}
+
+// uploadAttachment sends one desktop file to the host owning the Chat, which
+// cannot read the desktop's disk and so keeps a copy.
+func (e *RemoteChatExecution) uploadAttachment(ctx context.Context, owner archiveOwner, requestID string, input c.ChatLocalAttachmentImport) (any, error) {
+	var source io.ReaderAt = bytes.NewReader(input.Data)
+	size := int64(len(input.Data))
+	if input.Path != "" {
+		if !filepath.IsAbs(input.Path) || len(input.Data) != 0 {
+			return nil, errors.New("invalid Chat attachment")
+		}
+		file, length, err := openAttachmentSource(input.Path)
+		if err != nil {
+			return nil, err
+		}
+		defer func() { _ = file.Close() }()
+		source, size = file, length
+	}
+	if size <= 0 || !validAttachmentName(input.Name) {
+		return nil, errors.New("invalid Chat attachment")
+	}
+	header, err := attachmentHeader(source, size)
+	if err != nil {
+		return nil, err
+	}
+	if c.ChatImageAttachment(http.DetectContentType(header)) && size > c.ChatImageAttachmentLimit {
+		return nil, errors.New("Chat image exceeds 10 MiB")
+	}
+	upload := uuid.NewString()
+	transfer, progress, done := e.local.copies.begin(ctx, input.BatchID)
+	defer done()
+	if size > c.ChatAttachmentRelayLimit {
+		err = e.streamAttachment(transfer, owner, requestID, input.ThreadID, upload, source, size, progress)
+	} else {
+		err = e.relayAttachment(transfer, owner, requestID, input.ThreadID, upload, source, size, progress)
+	}
+	if err != nil {
+		e.cancelUpload(ctx, owner, requestID, input.ThreadID, upload)
+		if transfer.Err() != nil {
+			err = transfer.Err()
+		}
+		return nil, err
+	}
+	// The whole file has arrived. Stopping now would leave its outcome unknown.
+	done()
+	commit, err := json.Marshal(c.ChatAttachmentUploadCommit{ThreadID: input.ThreadID, UploadID: upload, BatchID: input.BatchID, Replacement: input.Replacement, SeparateMessage: input.SeparateMessage, Name: input.Name, Size: int(size)})
+	if err != nil {
+		return nil, err
+	}
+	// The host writes the file to its disk before it answers.
+	flush := 90*time.Second + time.Duration(size/(10<<20))*time.Second
+	flush = min(flush, time.Duration(c.RemoteRequestMaxTimeoutMS)*time.Millisecond)
+	return e.forwardWithin(ctx, flush, owner, requestID, c.ChatAttachmentUploadCommitMethod, commit, input.ThreadID)
+}
+
+// cancelUpload asks the host to free a failed upload. A host that cannot be
+// reached drops it once it is idle.
+func (e *RemoteChatExecution) cancelUpload(ctx context.Context, owner archiveOwner, requestID, thread, upload string) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	client, err := e.relay(ctx, owner.host)
+	if err != nil || !relaySupports(client, RemoteAttachmentFileCapability) {
+		return
+	}
+	identity, err := json.Marshal(c.ChatAttachmentUploadBegin{ThreadID: thread, UploadID: upload})
+	if err == nil {
+		_, _ = e.forward(ctx, owner, requestID+":cancel", c.ChatAttachmentUploadCancelMethod, identity, thread)
+	}
+}
+
+// relayAttachment sends the file in chunks through the Relay.
+func (e *RemoteChatExecution) relayAttachment(ctx context.Context, owner archiveOwner, requestID, thread, upload string, source io.ReaderAt, size int64, progress *attachmentCopy) error {
+	for offset := int64(0); offset < size; offset += c.ChatImageRelayChunkBytes {
+		data := make([]byte, min(c.ChatImageRelayChunkBytes, size-offset))
+		if _, err := source.ReadAt(data, offset); err != nil && err != io.EOF {
+			return err
+		}
+		chunk, err := json.Marshal(c.ChatAttachmentUploadChunk{ThreadID: thread, UploadID: upload, Offset: int(offset), Size: int(size), Data: data})
+		if err != nil {
+			return err
+		}
+		if _, err := e.forward(ctx, owner, requestID+":chunk:"+strconv.FormatInt(offset, 10), c.ChatAttachmentUploadChunkMethod, chunk, thread); err != nil {
+			return err
+		}
+		progress.copied.Add(int64(len(data)))
+	}
+	return nil
+}
+
+// streamAttachment writes the file to the host over an SSH channel of its own.
+func (e *RemoteChatExecution) streamAttachment(ctx context.Context, owner archiveOwner, requestID, thread, upload string, source io.ReaderAt, size int64, progress *attachmentCopy) error {
+	client, err := e.relay(ctx, owner.host)
+	if err != nil {
+		return err
+	}
+	if e.transport == nil || !relaySupports(client, RemoteAttachmentFileCapability) {
+		return sshPromptError("CHAT_ATTACHMENT_UPLOAD_SIZE", "The file is too large to upload to this SSH host.")
+	}
+	transport, err := e.transport(owner.host)
+	if err != nil {
+		return err
+	}
+	identity, err := json.Marshal(c.ChatAttachmentUploadBegin{ThreadID: thread, UploadID: upload, Size: int(size)})
+	if err != nil {
+		return err
+	}
+	value, err := e.forward(ctx, owner, requestID+":begin", c.ChatAttachmentUploadBeginMethod, identity, thread)
+	if err != nil {
+		return err
+	}
+	target := value.(*c.ChatAttachmentUploadTarget).Path
+	moving, stop := context.WithCancel(ctx)
+	defer stop()
+	stall := time.AfterFunc(attachmentUploadStall, stop)
+	defer stall.Stop()
+	contents := copyReader{moving, io.NewSectionReader(source, 0, size), func(count int) {
+		progress.copied.Add(int64(count))
+		stall.Reset(attachmentUploadStall)
+	}}
+	if _, err = relayCommand(moving, transport, remoteWriteCommand(client.Hello().Platform, target), contents); err != nil && ctx.Err() == nil {
+		log.Printf("Upload attachment over SSH: %v", err)
+		err = attachmentUploadLost()
+	}
+	return err
+}
+
+// remoteWriteCommand replaces path, which the host named, with its input.
+func remoteWriteCommand(platform, path string) string {
+	if platform == "win32" {
+		return powershellCommand(`$file=[IO.File]::Open('` + strings.ReplaceAll(path, "'", "''") + `',[IO.FileMode]::Create);try{[Console]::OpenStandardInput().CopyTo($file)}finally{$file.Dispose()}`)
+	}
+	return "/bin/sh -c " + posixQuote("cat > "+posixQuote(path))
 }

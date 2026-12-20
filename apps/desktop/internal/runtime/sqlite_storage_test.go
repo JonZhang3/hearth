@@ -905,6 +905,74 @@ func TestChatAttachmentRemainsOwnedByImportingThread(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Run("an attached file is read where it is and never removed with the Chat", func(t *testing.T) {
+		thread, version := create("referring-chat"), create("referring-version")
+		source := filepath.Join(t.TempDir(), "source")
+		if err := os.WriteFile(source, []byte("first"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		item, err := service.importChatAttachment(c.ChatLocalAttachmentImport{ThreadID: thread, Name: "source", Path: source})
+		if err != nil {
+			t.Fatal(err)
+		}
+		doc, _ := json.Marshal(chatAttachments{Files: []c.ChatAttachment{*item}})
+		attached := service.chatAttachmentState(thread, *item)
+		if err := os.WriteFile(source, []byte("edited later"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if edited := service.chatAttachmentState(thread, *item); !edited.Available || edited.Version == attached.Version {
+			t.Fatal("an edited file passes for the one that was shown", edited)
+		}
+		if err := service.copyVersionAttachments(thread, version, []json.RawMessage{doc}); err != nil {
+			t.Fatal(err)
+		}
+		for _, owner := range []string{thread, version} {
+			input, err := service.resolveChatAttachments(c.ChatSendInput{ThreadID: owner, Document: doc}, "")
+			if err != nil || len(input) != 1 || !strings.Contains(input[0].Text, "Path: "+source+"\n") || !strings.Contains(input[0].Text, "Size: 12 bytes") {
+				t.Fatalf("the Provider was not pointed at the attached file: %v, %v", input, err)
+			}
+		}
+		if err := os.RemoveAll(service.chatAttachmentDirectory(version)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(source); err != nil {
+			t.Fatal("removing a Chat removed the person's file", err)
+		}
+		if err := os.Rename(source, source+".moved"); err != nil {
+			t.Fatal(err)
+		}
+		var missing *c.RuntimeError
+		if err := service.validateChatAttachments(c.ChatSendInput{ThreadID: thread, Document: doc}); !errors.As(err, &missing) || missing.Code != "CHAT_ATTACHMENT_UNAVAILABLE" || service.chatAttachmentState(thread, *item).Available {
+			t.Fatal("a moved file would be sent", err)
+		}
+		if err := service.copyVersionAttachments(thread, version, []json.RawMessage{doc}); err != nil {
+			t.Fatal("a moved file prevents editing the message", err)
+		}
+	})
+	t.Run("a copied file outlives its source and the version it was attached to", func(t *testing.T) {
+		thread, version := create("copying-chat"), create("copying-version")
+		source := filepath.Join(t.TempDir(), "capture.mov")
+		if err := os.WriteFile(source, []byte("capture"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		item, err := service.importLocalAttachment(t.Context(), c.ChatLocalAttachmentImport{ThreadID: thread, Name: "capture.mov", Path: source, Copy: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Remove(source); err != nil {
+			t.Fatal(err)
+		}
+		doc, _ := json.Marshal(chatAttachments{Files: []c.ChatAttachment{*item}})
+		if err := service.copyVersionAttachments(thread, version, []json.RawMessage{doc}); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.RemoveAll(service.chatAttachmentDirectory(thread)); err != nil {
+			t.Fatal(err)
+		}
+		if stored, err := os.ReadFile(filepath.Join(service.chatAttachmentDirectory(version), item.ID, item.Name)); err != nil || string(stored) != "capture" {
+			t.Fatal("the copy was lost", err)
+		}
+	})
 	t.Run("shared captures retain the original images in history", func(t *testing.T) {
 		thread := create("annotation-history")
 		var contexts []c.ChatFileContext

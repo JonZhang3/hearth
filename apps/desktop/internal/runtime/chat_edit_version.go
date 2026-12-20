@@ -664,33 +664,58 @@ func (service *ChatService) copyVersionAttachments(from, to string, documents []
 				continue
 			}
 			seen[item.ID] = true
-			root, err := os.OpenRoot(service.chatAttachmentDirectory(from))
-			if err != nil {
-				return err
-			}
-			file, err := openChatAttachment(root, item, c.ChatFileAttachmentLimit)
-			_ = root.Close()
-			if err != nil {
-				return err
-			}
-			dir := filepath.Join(service.chatAttachmentDirectory(to), item.ID)
-			if err = os.MkdirAll(dir, 0700); err == nil {
-				var out *os.File
-				out, err = os.OpenFile(filepath.Join(dir, item.Name), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-				if err == nil {
-					_, err = io.Copy(out, io.LimitReader(file, int64(item.SizeBytes)+1))
-					if closeErr := out.Close(); err == nil {
-						err = closeErr
-					}
-				}
-			}
-			_ = file.Close()
-			if err != nil {
+			if err := service.copyVersionAttachment(from, to, item); err != nil {
 				return err
 			}
 		}
 	}
 	return nil
+}
+
+func (service *ChatService) copyVersionAttachment(from, to string, item c.ChatAttachment) error {
+	root, err := os.OpenRoot(service.chatAttachmentDirectory(from))
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
+	if source, err := chatAttachmentReference(root, item.ID); err != nil {
+		return err
+	} else if source != "" {
+		// The new version refers to the same file, whether or not it still exists.
+		if err := os.MkdirAll(service.chatAttachmentDirectory(to), 0700); err != nil {
+			return err
+		}
+		target, err := os.OpenRoot(service.chatAttachmentDirectory(to))
+		if err != nil {
+			return err
+		}
+		defer func() { _ = target.Close() }()
+		if err := target.Mkdir(item.ID, 0700); err != nil {
+			return err
+		}
+		return writeAttachmentReference(target, item.ID, source)
+	}
+	file, err := openChatAttachment(root, item, 0)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = file.Close() }()
+	dir := filepath.Join(service.chatAttachmentDirectory(to), item.ID)
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return err
+	}
+	// A stored copy never changes, so both versions share it: the caller holds
+	// the database, which must not wait for a file of any size.
+	target := filepath.Join(dir, item.Name)
+	if os.Link(filepath.Join(root.Name(), item.ID, item.Name), target) == nil {
+		return nil
+	}
+	out, err := os.OpenFile(target, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(out, io.LimitReader(file, int64(item.SizeBytes)+1))
+	return errors.Join(err, out.Close())
 }
 
 func (service *ChatService) resumeEditedVersion(ctx context.Context, child c.ChatThread, tab string) (*c.ChatTabCreateResult, error) {

@@ -306,6 +306,7 @@ func runRuntime(ctx context.Context, options runtimeOptions) (err error) {
 	chats.AttachRemoteProviders(remoteProviders)
 	archives := r.NewRemoteChatArchive(chats, remoteHosts.Relay)
 	remoteChats := r.NewRemoteChatExecution(chats, archives, remoteHosts.Relay)
+	remoteChats.AttachTransport(connections.RequireTransport)
 	remoteHosts.AttachChatExecution(remoteChats)
 	defer remoteHosts.Close()
 	bindings := r.NewRemoteProjectBindings(storage, remoteHosts, queue, snapshots, resources)

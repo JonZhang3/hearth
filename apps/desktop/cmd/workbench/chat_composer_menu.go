@@ -42,6 +42,7 @@ type chatComposerMenuState struct {
 	pendingInit                       func()
 	caret, selectionEnd               int
 	importing                         bool
+	imports                           *attachmentImport
 	trigger                           rune
 	query                             string
 	start, end                        int

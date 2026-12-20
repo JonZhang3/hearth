@@ -44,7 +44,23 @@ func (input ChatRemoteAdoptInput) Valid() error {
 const (
 	ChatAttachmentUploadChunkMethod  = "chat.attachments.uploadChunk"
 	ChatAttachmentUploadCommitMethod = "chat.attachments.commitUpload"
+	// A file above ChatAttachmentRelayLimit goes over an SSH channel of its own,
+	// into a staging file that the host names, so it neither fills the host's
+	// memory nor holds up the Relay.
+	ChatAttachmentUploadBeginMethod  = "chat.attachments.beginUpload"
+	ChatAttachmentUploadCancelMethod = "chat.attachments.cancelUpload"
+	ChatAttachmentRelayLimit         = 45 * 1024 * 1024
 )
+
+type ChatAttachmentUploadBegin struct {
+	ThreadID string `json:"threadId"`
+	UploadID string `json:"uploadId"`
+	Size     int    `json:"size,omitempty"`
+}
+
+type ChatAttachmentUploadTarget struct {
+	Path string `json:"path"`
+}
 
 type ChatAttachmentUploadChunk struct {
 	ThreadID string `json:"threadId"`
@@ -79,7 +95,8 @@ func IsRemoteChatExecutionMethod(method string) bool {
 		"chat.approval.respond", "chat.userInput.respond", "chat.draft.update",
 		"chat.thread.updateConfiguration", "chat.submission.restore", "chat.plan.dismiss",
 		"chat.sessionAccess.inspect", ChatProviderSessionUnarchiveMethod, "chat.session.retry", "chat.thread.states",
-		ChatAttachmentUploadChunkMethod, ChatAttachmentUploadCommitMethod, "chat.attachments.finishBatch",
+		ChatAttachmentUploadChunkMethod, ChatAttachmentUploadCommitMethod,
+		ChatAttachmentUploadBeginMethod, ChatAttachmentUploadCancelMethod, "chat.attachments.finishBatch",
 		"chat.branch.create", "chat.version.select", "chat.editDraft.update":
 		return true
 	}
@@ -121,7 +138,16 @@ func parseRemoteChatExecutionRequest(method string, raw json.RawMessage) (json.R
 		if err := json.Unmarshal(raw, &input); err != nil {
 			return nil, err
 		}
-		if input.ThreadID == "" || input.UploadID == "" || input.Name == "" || input.Size <= 0 || input.Size > ChatFileAttachmentLimit {
+		if input.ThreadID == "" || input.UploadID == "" || input.Name == "" || input.Size <= 0 {
+			return nil, errors.New("invalid Chat attachment upload")
+		}
+		return json.Marshal(input)
+	case ChatAttachmentUploadBeginMethod, ChatAttachmentUploadCancelMethod:
+		var input ChatAttachmentUploadBegin
+		if err := json.Unmarshal(raw, &input); err != nil {
+			return nil, err
+		}
+		if input.ThreadID == "" || input.UploadID == "" || method == ChatAttachmentUploadBeginMethod && input.Size <= 0 {
 			return nil, errors.New("invalid Chat attachment upload")
 		}
 		return json.Marshal(input)
@@ -171,7 +197,14 @@ func parseRemoteChatExecutionResult(method string, data []byte) (any, error) {
 			err = errors.New("invalid Chat attachment acknowledgement")
 		}
 		return &result, err
-	case "chat.turn.interrupt", ChatAttachmentUploadChunkMethod, "chat.attachments.finishBatch", "chat.agents.unwatch":
+	case ChatAttachmentUploadBeginMethod:
+		var result ChatAttachmentUploadTarget
+		err := json.Unmarshal(data, &result)
+		if err == nil && result.Path == "" {
+			err = errors.New("invalid Chat attachment upload target")
+		}
+		return &result, err
+	case "chat.turn.interrupt", ChatAttachmentUploadChunkMethod, ChatAttachmentUploadCancelMethod, "chat.attachments.finishBatch", "chat.agents.unwatch":
 		if !bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
 			return nil, fmt.Errorf("invalid %s result", method)
 		}

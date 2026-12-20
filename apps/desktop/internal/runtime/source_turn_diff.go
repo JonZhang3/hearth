@@ -54,7 +54,7 @@ func turnPatchFiles(patch string) []c.SourceControlDiff {
 			previous = oldPath
 		}
 		if len(section) > sourceDiffLimit {
-			files = append(files, c.SourceControlDiff{Path: path, PreviousPath: previous, State: "missing"})
+			files = append(files, c.SourceControlDiff{Path: path, PreviousPath: previous, State: "too-large"})
 		} else if strings.Contains(body, "\nGIT binary patch") || strings.HasPrefix(body, "Binary files ") || strings.Contains(body, "\nBinary files ") {
 			files = append(files, c.SourceControlDiff{Path: path, PreviousPath: previous, State: "binary"})
 		} else {

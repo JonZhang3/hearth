@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/google/uuid"
 	"io"
@@ -45,6 +46,8 @@ func fileMimeType(p string) string {
 	return cmp.Or(mediaMimeType(p), mime.TypeByExtension(strings.ToLower(path.Ext(p))))
 }
 
+func fileMtime(info os.FileInfo) float64 { return float64(info.ModTime().UnixNano()) / 1e6 }
+
 func fileResult(p string, info os.FileInfo, raw []byte, recoverText bool) c.FileReadResult {
 	sum := sha256.Sum256(raw)
 	mimeType := fileMimeType(p)
@@ -57,7 +60,7 @@ func fileResult(p string, info os.FileInfo, raw []byte, recoverText bool) c.File
 	} else if binary {
 		kind = "unsupported-binary"
 	}
-	result := c.FileReadResult{Kind: kind, RelativePath: p, Size: info.Size(), Mtime: float64(info.ModTime().UnixNano()) / 1e6, ModifiedAt: info.ModTime().UTC().Format(time.RFC3339Nano), ETag: hex.EncodeToString(sum[:]), MimeType: mimeType}
+	result := c.FileReadResult{Kind: kind, RelativePath: p, Size: info.Size(), Mtime: fileMtime(info), ModifiedAt: info.ModTime().UTC().Format(time.RFC3339Nano), ETag: hex.EncodeToString(sum[:]), MimeType: mimeType}
 	if kind == "text" {
 		result.Content = string(raw)
 	}
@@ -89,6 +92,17 @@ func readFileContent(file *os.File, p string, recoverText bool) (*c.FileReadResu
 	info, err := file.Stat()
 	if err != nil {
 		return nil, err
+	}
+	if info.Mode().IsRegular() && videoTypes[strings.ToLower(path.Ext(p))] != "" {
+		// The player reads a video itself, so only its kind is needed here.
+		head := make([]byte, min(info.Size(), 8<<10))
+		if _, err := file.ReadAt(head, 0); err != nil {
+			return nil, err
+		}
+		if bytes.IndexByte(head, 0) >= 0 {
+			result := fileResult(p, info, fmt.Appendf(head, "\x00%d %d", info.Size(), info.ModTime().UnixNano()), recoverText)
+			return &result, nil
+		}
 	}
 	if !info.Mode().IsRegular() || info.Size() > 50*1024*1024 {
 		return nil, errors.New("File is too large or is not a regular file")

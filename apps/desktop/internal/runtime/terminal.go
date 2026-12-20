@@ -143,7 +143,7 @@ func (s *TerminalService) handle(ctx context.Context, request c.Request, in c.Te
 			return s.terminateAllTerminals(ctx)
 		case "terminal.shutdown":
 			return nil, s.shutdown(ctx)
-		case "terminal.link.read", "terminal.link.close", "terminal.link.system", "terminal.link.preview", "terminal.link.downloadChunk":
+		case "terminal.link.read", "terminal.link.close", "terminal.link.system", "terminal.link.preview", "terminal.link.previewChunk", "terminal.link.downloadChunk":
 			return s.handleTerminalLinkFile(request.Method, in)
 		}
 	}

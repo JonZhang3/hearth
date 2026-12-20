@@ -64,6 +64,7 @@ type ChatService struct {
 	piStepLimit         time.Duration            // Zero means the default.
 	versionOperations   map[string]chan struct{} // Protected by mu, keyed by version family.
 	uploads             remoteAttachmentUploads
+	copies              attachmentCopies
 	// sideSummaries holds the last side chat summary each parent presented,
 	// keyed by side chat Thread ID, so streaming does not republish parents.
 	sideSummaries sync.Map
@@ -451,6 +452,12 @@ func (service *ChatService) Handle(ctx context.Context, request c.Request) (any,
 			return nil, err
 		}
 		return service.readChatImage(input.ThreadID, input.Image)
+	case c.ChatAttachmentStateMethod:
+		var input c.ChatImageReadInput
+		if err := json.Unmarshal(request.Params, &input); err != nil {
+			return nil, err
+		}
+		return service.chatAttachmentState(input.ThreadID, input.Image), nil
 	case "chat.attachments.readImageChunk":
 		var input c.ChatImageChunkInput
 		if err := json.Unmarshal(request.Params, &input); err != nil {
@@ -463,6 +470,18 @@ func (service *ChatService) Handle(ctx context.Context, request c.Request) (any,
 			return nil, err
 		}
 		return nil, service.uploadAttachmentChunk(input)
+	case c.ChatAttachmentUploadBeginMethod:
+		var input c.ChatAttachmentUploadBegin
+		if err := json.Unmarshal(request.Params, &input); err != nil {
+			return nil, err
+		}
+		return service.beginAttachmentUpload(ctx, input)
+	case c.ChatAttachmentUploadCancelMethod:
+		var input c.ChatAttachmentUploadBegin
+		if err := json.Unmarshal(request.Params, &input); err != nil {
+			return nil, err
+		}
+		return nil, service.cancelAttachmentUpload(input)
 	case c.ChatAttachmentUploadCommitMethod:
 		var input c.ChatAttachmentUploadCommit
 		if err := json.Unmarshal(request.Params, &input); err != nil {
@@ -480,7 +499,13 @@ func (service *ChatService) Handle(ctx context.Context, request c.Request) (any,
 		if err := json.Unmarshal(request.Params, &input); err != nil {
 			return nil, err
 		}
-		return service.importChatAttachment(input)
+		return service.importLocalAttachment(ctx, input)
+	case c.ChatAttachmentProgressMethod:
+		var input c.ChatAttachmentProgressInput
+		if err := json.Unmarshal(request.Params, &input); err != nil {
+			return nil, err
+		}
+		return service.copies.progress(input), nil
 	case "chat.skills.list":
 		if service.skills == nil {
 			return []c.ChatResource{}, nil

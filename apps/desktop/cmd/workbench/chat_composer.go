@@ -65,6 +65,9 @@ func (d *desktop) chatComposer(ctx *n.Context, view *chatView, interactive, focu
 			*r = composerRecall{}
 		}
 		d.renderChatAttachments(ctx.Key("draft-attachments"), view, view.snapshot.Thread.ID, presentation.strip, true, !readOnly)
+		if run := view.composerMenu.imports; run != nil && run.name != "" {
+			n.Row(ctx.Key("draft-import")).FillWidth().Padding(12, 12, 0, 12).Children(func() { d.attachmentImportCard(ctx, run) })
+		}
 		options := d.composerEditorOptions(editor, tr.ChatPlaceholder(), tr.ChatPlaceholder(), readOnly)
 		options.OnEdit = func() {
 			if !readOnly && editor.doc == doc {

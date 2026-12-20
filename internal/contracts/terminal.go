@@ -20,6 +20,8 @@ type TerminalRequest struct {
 	Link                    string              `json:"link,omitempty"`
 	FileTabID               string              `json:"fileTabId,omitempty"`
 	FileOffset              int64               `json:"fileOffset,omitempty"`
+	FileLength              int                 `json:"fileLength,omitempty"`
+	FileBaseline            *FileDiskBaseline   `json:"fileBaseline,omitempty"`
 	ExpectedPath            string              `json:"expectedPath,omitempty"`
 	Signal                  string              `json:"signal,omitempty"`
 	Cols                    int                 `json:"cols,omitempty"`

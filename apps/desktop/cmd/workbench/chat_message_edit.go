@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"slices"
 	"strings"
 
@@ -29,6 +28,7 @@ type messageEditState struct {
 	pendingCancel, pendingRun      bool
 	operation, signature           string
 	editor                         composerEditor
+	imports                        *attachmentImport
 }
 
 func chatMessageEditing(view *chatView, message string) bool {
@@ -252,6 +252,7 @@ func (d *desktop) chatUserMessageEditor(ctx *n.Context, view *chatView) {
 		state.rendering = true
 		d.renderChatAttachments(ctx.Key("edit-attachments").Key(state.draft.MessageID), view, view.snapshot.Thread.ID, attachments, false, !state.busy)
 		state.rendering = false
+		d.attachmentImportCard(ctx.Key("edit-import"), state.imports)
 		state.editor.load(state.draft.Content, state.draft.Document)
 		doc := state.editor.doc
 		options := d.composerEditorOptions(&state.editor, tr.ChatBranchingEdit(), "", state.busy)
@@ -350,32 +351,30 @@ func (d *desktop) updateMessageEditAnnotation(view *chatView, id, comment string
 
 func (d *desktop) attachToMessageEdit(view *chatView) {
 	state := &view.messageEdit
-	state.busy = true
-	thread, message := view.snapshot.Thread.ID, state.draft.MessageID
+	run := newAttachmentImport()
+	state.busy, state.imports = true, run
+	thread, message, document := view.snapshot.Thread.ID, state.draft.MessageID, state.draft.Document
+	batch := c.ChatAttachmentBatch{ThreadID: thread, BatchID: uuid.NewString()}
+	owned := func() bool { return d.chat.views[thread] == view && state.draft.MessageID == message }
 	go func() {
 		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: d.window, Title: d.tr.ChatBranchingAttach(), Multiple: true})
 		var imported []c.ChatAttachment
-		for _, path := range paths {
-			if err != nil {
-				break
-			}
-			data, readErr := readComposerAttachment(path)
-			if readErr != nil {
-				err = readErr
-				break
-			}
-			var item c.ChatAttachment
-			err = d.client.Request(context.Background(), "chat.attachments.importLocal", c.ChatLocalAttachmentImport{ThreadID: thread, Name: filepath.Base(path), Data: data}, &item)
+		if err == nil && len(paths) > 0 {
+			imported, err = d.importAttachments(run, batch, document, paths, nil)
 			if err == nil {
-				imported = append(imported, item)
+				batch.Commit, err = browserOnMain(run.ctx, func() (bool, error) { return owned(), nil })
+			}
+			if finishErr := d.client.Request(context.Background(), "chat.attachments.finishBatch", batch, nil); finishErr != nil || !batch.Commit {
+				imported, err = nil, errors.Join(err, finishErr)
 			}
 		}
 		mygo.RunOnMain(func() {
-			if state.draft.MessageID != message {
+			run.cancel()
+			if !owned() {
 				return
 			}
-			state.busy = false
-			if err != nil {
+			state.busy, state.imports = false, nil
+			if err != nil && !errors.Is(err, context.Canceled) {
 				d.showChatError(err)
 			}
 			fields := composerAttachmentDocument(state.draft.Document)
