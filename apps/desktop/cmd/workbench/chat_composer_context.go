@@ -351,12 +351,12 @@ func (d *desktop) chatProjectPicker(ctx *n.Context, view *chatView, project c.Pr
 			Label: tr.ChatChooseProject(), Placeholder: tr.ChatSearchProjects(), Empty: empty, Inline: true, Loop: true, MaxHeight: 320, PreserveFocus: !state.open,
 			AfterList: func() {
 				n.Box(ctx).FillWidth().Height(1).Background(t.Tokens.Color("edge")).AccessHidden(true)
-				if d.standaloneProject() != nil && d.popoverFooterRow(ctx, "no-project", "CancelCircleIcon", tr.ChatNoProject(), state.projectID == c.StandaloneProjectID) && state.open {
-					chosen = c.StandaloneProjectID
-				}
 				if d.popoverFooterRow(ctx, "add-project", "Add01Icon", tr.NavigationAddProject(), false) && state.open {
 					state.open = false
 					d.openProject()
+				}
+				if d.standaloneProject() != nil && d.popoverFooterRow(ctx, "no-project", "CancelCircleIcon", tr.ChatNoProject(), state.projectID == c.StandaloneProjectID) && state.open {
+					chosen = c.StandaloneProjectID
 				}
 			},
 		})
