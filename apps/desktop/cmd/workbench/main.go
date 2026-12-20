@@ -906,12 +906,15 @@ func (d *desktop) sidebar(ctx *n.Context) {
 				d.openQuickOpen()
 			}
 			session := d.presentedChatView()
-			busy := session == nil || d.sidebarNavigating || d.worktreeBusy(session.WorktreeID)
+			busy := session == nil || d.worktreeBusy(session.WorktreeID)
+			// Moving to another Chat only ignores clicks: dimming the row for
+			// that moment would flash it on every switch.
+			navigating := d.sidebarNavigating
 			n.Row(ctx.Key("new-resources")).FillWidth().Gap(2).AlignItems(n.Center).Children(func() {
 				if t.SidebarMenuButton(ctx, tr.TabsNewChat(), false, busy || !d.worktreeAvailable(d.newChatWorktree(session.WorktreeID)), func() {
 					n.Icon(ctx, icons.Get("Chat01Icon", false)).Size(16, 16)
 					n.Text(ctx, tr.TabsNewChat()).Grow(1).MinWidth(0).SingleLine()
-				}).Width(0).Grow(1).MinWidth(0).Clicked() {
+				}).Width(0).Grow(1).MinWidth(0).Clicked() && !navigating {
 					d.createChat()
 				}
 				blocked := ""
@@ -920,10 +923,10 @@ func (d *desktop) sidebar(ctx *n.Context) {
 						blocked = d.worktreeUnavailableReason(*w)
 					}
 				}
-				if d.sidebarCreateButton(ctx, tr.TabsNewTerminal(), "ComputerTerminal01Icon", shortcuts.NewTerminal, busy || !d.canCreateTerminal(), blocked) {
+				if d.sidebarCreateButton(ctx, tr.TabsNewTerminal(), "ComputerTerminal01Icon", shortcuts.NewTerminal, busy || !d.canCreateTerminal(), blocked) && !navigating {
 					d.openExpanded(d.createTerminalAt(c.TerminalCwd{Kind: "worktree"}))
 				}
-				if d.sidebarCreateButton(ctx, tr.TabsNewBrowser(), "Globe02Icon", shortcuts.NewBrowser, busy || !d.browser.available, "") {
+				if d.sidebarCreateButton(ctx, tr.TabsNewBrowser(), "Globe02Icon", shortcuts.NewBrowser, busy || !d.browser.available, "") && !navigating {
 					d.openExpanded(d.createBrowserAt(blankBrowserPage))
 				}
 			})

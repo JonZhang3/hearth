@@ -80,10 +80,10 @@ func (d *desktop) standaloneChatRows(ctx *n.Context, selection sidebarAgentSelec
 	group.Children(func() {
 		d.sidebarGroupHeader(ctx, id, d.tr.NavigationChats(), func() {
 			session := d.presentedChatView()
-			disabled := d.sidebarNavigating || session != nil && d.worktreeBusy(session.WorktreeID) || d.worktreeBusy(c.HomeWorktreeID) || !d.worktreeAvailable(c.HomeWorktreeID)
+			disabled := session != nil && d.worktreeBusy(session.WorktreeID) || d.worktreeBusy(c.HomeWorktreeID) || !d.worktreeAvailable(c.HomeWorktreeID)
 			button := d.theme.Button(ctx, u.ButtonOptions{Label: d.tr.TabsNewChat(), Variant: u.ButtonGhost, Size: "icon-sm", Disabled: disabled, Children: func() { n.Icon(ctx, icons.Get("Add01Icon", false)).Size(16, 16) }})
 			d.theme.Tooltip(ctx, button, d.tr.TabsNewChat())
-			if button.Clicked() {
+			if button.Clicked() && !d.sidebarNavigating {
 				d.createChatInWorktree(c.HomeWorktreeID)
 			}
 		})
