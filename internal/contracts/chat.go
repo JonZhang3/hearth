@@ -353,6 +353,8 @@ type ChatHistoryRead struct {
 	FromMessageID        string              `json:"fromMessageId,omitempty"`
 	// ActivityID reads that one activity with its output, and no transcript page.
 	ActivityID string `json:"activityId,omitempty"`
+	// PastedTextID reads the one message holding that pasted block.
+	PastedTextID string `json:"pastedTextId,omitempty"`
 }
 
 // ChatExecution places a Chat the desktop does not hold.

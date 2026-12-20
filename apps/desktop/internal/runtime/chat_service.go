@@ -671,6 +671,7 @@ func (service *ChatService) Handle(ctx context.Context, request c.Request) (any,
 			(identity.QuestionsOnly || identity.AtMessageID != "") && activity != nil ||
 			identity.QuestionsOnly && target != "" ||
 			identity.ActivityID != "" && (identity.QuestionsOnly || identity.QuestionsAfter != nil || target != "" || before != nil || activity != nil) ||
+			identity.PastedTextID != "" && (identity.ActivityID != "" || identity.QuestionsOnly || identity.QuestionsAfter != nil || target != "" || before != nil || activity != nil) ||
 			identity.QuestionsAfter != nil && (!identity.QuestionsOnly || identity.QuestionsAfter.Ordinal < 0 || identity.QuestionsAfter.MessageID == "") {
 			return nil, errors.New("conflicting Chat history selectors")
 		}

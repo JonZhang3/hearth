@@ -348,6 +348,7 @@ func (view *chatView) clearChatMarkdown() {
 	view.markdownFrame = time.Time{}
 	view.markdownWindow = chatMarkdownWindow{}
 	view.markdownNearby = nil
+	view.sentTexts = nil
 	view.markdownLayout = chatTimelineMarkdownLayout{plans: view.markdownLayout.plans, returning: true}
 	view.markdownWarmup = chatMarkdownWarmup{}
 	for id, state := range view.markdown {

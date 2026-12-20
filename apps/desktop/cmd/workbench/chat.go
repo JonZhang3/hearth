@@ -108,6 +108,7 @@ type chatView struct {
 	composerRich                 chatComposerRich
 	messageCopied                map[string]time.Time
 	bubbles                      map[string]*u.MessageBubbleState
+	sentTexts                    map[string]sentChatText
 	markdown                     map[string]*chatMarkdownState
 	markdownInteraction          map[string]chatMarkdownInteraction
 	markdownMedia                *chatMarkdownMedia

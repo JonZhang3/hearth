@@ -29,7 +29,8 @@ type ChatTab struct {
 	ThreadID   string `json:"threadId"`
 }
 
-// PastedTextTab edits one block of its owning Chat draft.
+// PastedTextTab edits one block of its owning Chat draft, and shows it to read
+// once it was sent.
 type PastedTextTab struct {
 	ViewTabBase
 	WorktreeID string `json:"worktreeId"`

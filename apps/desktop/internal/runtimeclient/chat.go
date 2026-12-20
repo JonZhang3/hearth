@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	c "github.com/JonZhang3/hearth/internal/contracts"
+	"github.com/JonZhang3/hearth/internal/core"
 	"slices"
 )
 
@@ -62,6 +63,23 @@ func (client *Client) ReadChatActivity(ctx context.Context, worktree, id, activi
 		return nil, errors.New("Chat activity changed identity")
 	}
 	return &result.Activities[0], nil
+}
+
+// ReadChatPaste reads the message holding a pasted block, or nil.
+func (client *Client) ReadChatPaste(ctx context.Context, worktree, id, paste string) (*c.ChatMessage, error) {
+	result, err := client.readChatHistory(ctx, c.ChatHistoryRead{WorktreeID: worktree, ThreadID: id, PastedTextID: paste})
+	if err != nil {
+		return nil, err
+	}
+	if result.Thread.ID != id {
+		return nil, errors.New("Chat message changed identity")
+	}
+	for i := range result.Messages {
+		if slices.ContainsFunc(core.ReadChatDocument(result.Messages[i].Content, result.Messages[i].Document).Pasted, func(p core.ChatPastedRange) bool { return p.ID == paste }) {
+			return &result.Messages[i], nil
+		}
+	}
+	return nil, nil
 }
 
 // ReadChatQuestions reads only the prompt index and thread identity.

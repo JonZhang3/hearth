@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	c "github.com/JonZhang3/hearth/internal/contracts"
+	"github.com/JonZhang3/hearth/internal/core"
 	"github.com/google/uuid"
 	"log"
 	"slices"
@@ -289,8 +290,7 @@ func (service *ChatService) queueAction(id, action, messageID string, revision *
 				if thread.ComposerBlock != "" || thread.DraftRevision != *revision || hasChatDraftContent(thread.Draft, thread.DraftDocument) {
 					return sshPromptError("CHAT_DRAFT_BUSY", "Send or clear the current draft before editing a queued message.")
 				}
-				thread.Draft = item.Content
-				thread.DraftDocument = item.Document
+				thread.Draft, thread.DraftDocument = core.FoldChatPastes(item.Content, item.Document)
 				thread.DraftRevision++
 			}
 			cancelled[item.CommandID] = struct{}{}

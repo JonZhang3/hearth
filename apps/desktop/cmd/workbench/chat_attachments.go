@@ -42,6 +42,7 @@ func chatAttachmentType(item c.ChatAttachment) string {
 type composerAttachmentStrip struct {
 	Images, Files              []c.ChatAttachment
 	PastedTexts                []composerPaste
+	sentPastes                 []composerPaste // of a message, in its text
 	Contexts                   []c.ChatFileContext
 	annotationGroup            *annotationAttachmentGroup
 	historyFiles               []c.HistoryFileRequest
@@ -119,6 +120,7 @@ func (view *chatView) presentedDraft() composerDraftPresentation {
 // their attachment envelope. Only projected messages have a native session identity.
 func (d *desktop) chatUserAttachments(ctx *n.Context, view *chatView, message c.ChatMessage, fallback []string) {
 	doc := parseAttachmentStrip(message.Content, message.Document)
+	doc.sentPastes = view.sentText(message).pastes
 	doc.historyNames = message.CodexImageNames
 	if len(fallback) > 0 && len(message.NativeRefs) > 0 {
 		var refs struct{ Provider, SessionID string }
@@ -198,7 +200,7 @@ func (d *desktop) renderChatAttachments(ctx *n.Context, view *chatView, thread s
 			names = append(names, name)
 		}
 	}
-	otherCards := len(doc.Files) + len(doc.Contexts) + len(names) + len(doc.PastedTexts) + len(doc.historyNames) + len(doc.historyFiles)
+	otherCards := len(doc.Files) + len(doc.Contexts) + len(names) + len(doc.PastedTexts) + len(doc.sentPastes) + len(doc.historyNames) + len(doc.historyFiles)
 	if group != nil {
 		otherCards++
 	}
@@ -215,6 +217,9 @@ func (d *desktop) renderChatAttachments(ctx *n.Context, view *chatView, thread s
 		visible := otherCards > 0
 		for _, paste := range doc.PastedTexts {
 			d.composerPasteCard(ctx.Key(paste.ID), view, paste, draft && editable)
+		}
+		for _, paste := range doc.sentPastes {
+			d.sentPasteCard(ctx.Key(paste.ID), view, paste, editable)
 		}
 		for _, f := range doc.historyFiles {
 			d.historyFileCard(ctx.Key(f), f)
@@ -416,6 +421,10 @@ func (d *desktop) chatAttachmentRemove(ctx *n.Context, view *chatView, card n.El
 func (d *desktop) removeChatAttachment(view *chatView, key, id string) {
 	editing := view.messageEdit.draft.MessageID != "" && view.messageEdit.rendering
 	var rawDocument json.RawMessage
+	if editing && key == sentPasteKey {
+		d.removeEditedPaste(view, id)
+		return
+	}
 	if editing {
 		rawDocument = view.messageEdit.draft.Document
 	} else {

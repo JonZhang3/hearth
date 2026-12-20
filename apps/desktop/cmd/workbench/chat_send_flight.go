@@ -51,8 +51,9 @@ type chatSendFlight struct {
 	id             string
 	phase          chatSendPhase
 	begun, started time.Time
-	body           c.ChatMessage // the text the bubble shows, as the message will
+	body           string // the text the bubble shows, without its Markdown
 	hasBubble      bool
+	collapse       u.MessageBubbleState
 	attachments    bool            // the copy waits for the message to show its attachments
 	message        *c.ChatMessage  // set once the Runtime adds it
 	names          []string        // the message's attachment names
@@ -64,6 +65,7 @@ type chatSendFlight struct {
 	dx, dy         float32         // from the bubble at rest to the Composer's text
 	startWidth     float32         // the bubble's width as it leaves the Composer
 	row            n.Rect          // the hidden row while the transcript holds
+	rowParsed      bool            // the row's Markdown has been laid out
 	rowFrom        float64         // the row's top in the transcript's view as the scroll starts
 	rowTo          float32         // where the row comes to rest
 	first          bool            // the Chat's first message, sent from its new-chat page
@@ -112,12 +114,13 @@ func (d *desktop) launchSendFlight(view *chatView, id, body string, document jso
 		view.landSendFlight(time.Now())
 	}
 	s := &view.scroll
-	attachments := hasComposerAttachments(document)
+	sent := splitSentText(body, document)
+	attachments := hasComposerAttachments(document) || len(sent.pastes) > 0
 	images := view.draftImagesOf(body, document)
-	shown, _, wrapped := core.ChatUserContent(body)
+	shown, _, wrapped := core.ChatUserContent(sent.body)
 	if wrapped {
 		// The row names the attachments in its text.
-		document, images = nil, nil
+		images = nil
 	}
 	hasBubble := strings.TrimSpace(shown) != ""
 	// A new Chat's first row lies where the Composer's text column does.
@@ -150,9 +153,7 @@ func (d *desktop) launchSendFlight(view *chatView, id, body string, document jso
 		// Pictures alone fly from the Composer at once; other attachments
 		// wait for the message to show them.
 		images: images, attachments: attachments && images == nil,
-		// The copy parses the text as the message's row will, so the row
-		// takes over the parse and shows the same Markdown.
-		body:   c.ChatMessage{ID: id, Role: "user", Content: shown, Document: document},
+		body:   shown,
 		column: column, text: view.composerText, restBottom: view.composerBox.Y + view.composerSettle() - chatSendRestGap, land: -1,
 		rise:   t.Tokens.Animation("motion-emphasis", "easing-device"),
 		far:    t.Tokens.Animation("motion-device", "easing-device"),
@@ -277,7 +278,7 @@ func (v *chatView) holdsRow(id string, now time.Time) bool {
 // pictures, as body and document send it, flies with, or nil.
 func (v *chatView) draftImagesOf(body string, document json.RawMessage) []chatSendImage {
 	doc := parseAttachmentStrip(body, document)
-	if len(doc.Images) == 0 || len(doc.Files)+len(doc.PastedTexts)+len(doc.Contexts)+len(doc.historyFiles)+len(doc.historyNames) > 0 || groupAnnotationAttachments(doc) != nil {
+	if len(doc.Images) == 0 || len(doc.Files)+len(doc.PastedTexts)+len(doc.Contexts)+len(doc.historyFiles)+len(doc.historyNames) > 0 || groupAnnotationAttachments(doc) != nil || len(core.ReadChatDocument(body, document).Pasted) > 0 {
 		return nil
 	}
 	images := make([]chatSendImage, 0, len(doc.Images))
@@ -444,6 +445,16 @@ func (d *desktop) chatSendFlightRow(ctx *n.Context, view *chatView, root n.Eleme
 		_, f.names, _ = core.ChatUserContent(m.Content)
 		f.message = &m
 	}
+	if !f.rowParsed && f.hasBubble {
+		// Until its Markdown is laid out the row shows nothing to land on.
+		state := view.markdown[f.id]
+		f.rowParsed = state != nil && (state.content != nil || state.failure != nil)
+		if f.rowParsed {
+			ctx.Invalidate()
+		}
+		root.Opacity(0)
+		return
+	}
 	// The row moves with the list until the scroll starts from where it is.
 	if f.phase != chatSendScrolling {
 		if b := root.LayoutBounds(); b.H > 0 {
@@ -467,19 +478,17 @@ func (d *desktop) chatSendCopy(ctx *n.Context, view *chatView, frame n.Element) 
 	}
 	t := d.theme
 	now := ctx.Now()
-	parsed := !f.hasBubble
-	if state := view.markdown[f.id]; state != nil {
-		parsed = state.content != nil || state.failure != nil
-	}
+	// A row already there tells where the copy lands.
+	ready := f.message == nil || f.row.H > 0
 	origin := frame.LayoutBounds()
 	if f.first && f.land < 0 && origin.H > 0 {
 		// The transcript fills the frame; its first row keeps its top padding.
 		f.land = origin.Y + float32(chatRowTopPadding(0))
 	}
-	if f.phase == chatSendLaunching && parsed && f.rest.H > 0 {
+	if f.phase == chatSendLaunching && ready && f.rest.H > 0 {
 		view.makeSendRoom(f)
 	}
-	launched := f.depart(now, parsed)
+	launched := f.depart(now, ready)
 	if launched {
 		ctx.After(f.rise.Duration)
 	}
@@ -503,8 +512,8 @@ func (d *desktop) chatSendCopy(ctx *n.Context, view *chatView, frame n.Element) 
 		}
 	}
 	if f.phase == chatSendLaunching {
-		// The parse wakes the window when it is ready.
-		if parsed {
+		// The row's parse wakes the window when it is ready.
+		if ready {
 			if f.unseen++; f.unseen > chatSendLaunchBuilds {
 				view.revealSendFlight()
 				return
@@ -556,18 +565,20 @@ func (d *desktop) chatSendCopy(ctx *n.Context, view *chatView, frame n.Element) 
 			p.Fill(n.Rect{X: r.X, Y: r.Y, W: w, H: r.H}, fill.Alpha(min(1, e*1.5)), u.Radius2XL)
 		}).Children(func() {
 			body := func() {
-				// The copy lies outside the list: the parse stays the row's.
-				if state := view.markdown[f.id]; state != nil {
-					defer func(row int) { state.row = row }(state.row)
-				}
-				d.chatMarkdownPart(ctx, view, f.body, nil)
+				// The copy is gone too soon to tell its Markdown, and the row
+				// owns the one presentation a message's Markdown has.
+				n.Column(ctx).FillWidth().Gap(chatMarkdownBlockGap).Children(func() {
+					for paragraph := range strings.SplitSeq(strings.TrimSpace(f.body), "\n\n") {
+						n.Text(ctx, paragraph).FillWidth()
+					}
+				})
 			}
-			if !chatUserBubbleCollapses(f.body.Content) {
+			if !chatUserBubbleCollapses(f.body) {
 				body()
 				return
 			}
 			// A long message flies collapsed, as its row will show it.
-			t.MessageBubbleCollapsible(ctx, view.bubbleState(f.id), d.tr.ChatShowFullMessage(), d.tr.ChatShowLess(), func(n.Element) {}, body)
+			t.MessageBubbleCollapsible(ctx, &f.collapse, d.tr.ChatShowFullMessage(), d.tr.ChatShowLess(), func(n.Element) {}, body)
 		})
 	})
 	if len(f.images) > 0 && f.imagesFlying(now) {
@@ -622,10 +633,10 @@ func (f *chatSendFlight) imageRest(i int) n.Rect {
 
 func lerp32(a, b, t float32) float32 { return a + (b-a)*t }
 
-// depart starts the rise once the copy has been parsed and laid out at rest, from the
+// depart starts the rise once the copy is ready and laid out at rest, from the
 // Composer's text, and reports whether it did.
-func (f *chatSendFlight) depart(now time.Time, parsed bool) bool {
-	if f.phase != chatSendLaunching || !parsed || f.rest.H <= 0 || f.hasBubble && f.bubble.W <= 0 {
+func (f *chatSendFlight) depart(now time.Time, ready bool) bool {
+	if f.phase != chatSendLaunching || !ready || f.rest.H <= 0 || f.hasBubble && f.bubble.W <= 0 {
 		return false
 	}
 	// The copy may have been laid out before it was placed: it leaves for

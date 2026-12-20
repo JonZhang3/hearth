@@ -41,6 +41,15 @@ type ChatInline struct {
 	Start      int    `json:"start"`
 	End        int    `json:"end"`
 }
+
+// ChatPastedRange marks text of a message that was pasted as one block, in
+// UTF-16 units. The message's text stays whole for the Provider.
+type ChatPastedRange struct {
+	ID    string `json:"id"`
+	Start int    `json:"start"`
+	End   int    `json:"end"`
+}
+
 type chatReferenceRanges struct {
 	Version int          `json:"version"`
 	Ranges  []ChatInline `json:"ranges"`
@@ -51,6 +60,7 @@ type ChatDocument struct {
 	Fields   map[string]json.RawMessage
 	Contexts []c.ChatFileContext
 	Inline   []ChatInline
+	Pasted   []ChatPastedRange
 }
 
 func ReadChatDocument(text string, raw json.RawMessage) ChatDocument {
@@ -110,7 +120,72 @@ func ReadChatDocument(text string, raw json.RawMessage) ChatDocument {
 		last = s.End
 		return false
 	})
+	_ = json.Unmarshal(d.Fields["pastedRanges"], &d.Pasted)
+	slices.SortStableFunc(d.Pasted, func(a, b ChatPastedRange) int { return a.Start - b.Start })
+	last = 0
+	d.Pasted = slices.DeleteFunc(d.Pasted, func(p ChatPastedRange) bool {
+		if p.ID == "" || p.Start < last || p.End <= p.Start || p.End > len(u) {
+			return true
+		}
+		last = p.End
+		return false
+	})
 	return d
+}
+
+// ChatPastedText is one pasted block of a message.
+type ChatPastedText struct {
+	ID   string `json:"id"`
+	Text string `json:"text"`
+}
+
+// SplitChatPastes separates a message's pasted blocks from what was typed
+// around them, rebasing the document onto the typed text.
+func SplitChatPastes(text string, raw json.RawMessage) (string, json.RawMessage, []ChatPastedText) {
+	if !bytes.Contains(raw, []byte(`"pastedRanges"`)) {
+		return text, raw, nil
+	}
+	doc := ReadChatDocument(text, raw)
+	ranges := doc.Pasted
+	doc.Pasted = nil
+	if len(ranges) == 0 {
+		return text, doc.Encode(), nil
+	}
+	u := utf16.Encode([]rune(text))
+	separator := utf16.Encode([]rune("\n\n"))
+	pastes := make([]ChatPastedText, len(ranges))
+	for i := len(ranges) - 1; i >= 0; i-- {
+		p := ranges[i]
+		pastes[i] = ChatPastedText{ID: p.ID, Text: string(utf16.Decode(u[p.Start:p.End]))}
+		// The blank line that joined the block to the rest goes with it,
+		// unless it belongs to the block before.
+		start, end, floor := p.Start, p.End, 0
+		if i > 0 {
+			floor = ranges[i-1].End
+		}
+		if start-2 >= floor && slices.Equal(u[start-2:start], separator) {
+			start -= 2
+		} else if start == 0 && end+2 <= len(u) && slices.Equal(u[end:end+2], separator) {
+			end += 2
+		}
+		doc.Replace(start, end, 0)
+		u = slices.Delete(u, start, end)
+	}
+	return string(utf16.Decode(u)), doc.Encode(), pastes
+}
+
+// FoldChatPastes turns a message back into a Composer draft, its pasted blocks
+// beside the typed text.
+func FoldChatPastes(text string, raw json.RawMessage) (string, json.RawMessage) {
+	body, document, pastes := SplitChatPastes(text, raw)
+	if len(pastes) == 0 {
+		return body, document
+	}
+	fields := map[string]json.RawMessage{}
+	_ = json.Unmarshal(document, &fields)
+	fields["pastedTexts"], _ = json.Marshal(pastes)
+	document, _ = json.Marshal(fields)
+	return body, document
 }
 
 func (d ChatDocument) Context(id string) *c.ChatFileContext {
@@ -123,7 +198,7 @@ func (d ChatDocument) Context(id string) *c.ChatFileContext {
 }
 
 func (d ChatDocument) Encode() json.RawMessage {
-	if len(d.Fields) == 0 && len(d.Contexts) == 0 && len(d.Inline) == 0 {
+	if len(d.Fields) == 0 && len(d.Contexts) == 0 && len(d.Inline) == 0 && len(d.Pasted) == 0 {
 		return nil
 	}
 	fields := map[string]json.RawMessage{}
@@ -171,6 +246,10 @@ func (d ChatDocument) Encode() json.RawMessage {
 	if len(skills) > 0 {
 		fields["inlineSkills"], _ = json.Marshal(skills)
 	}
+	delete(fields, "pastedRanges")
+	if len(d.Pasted) > 0 {
+		fields["pastedRanges"], _ = json.Marshal(d.Pasted)
+	}
 	out, _ := json.Marshal(fields)
 	return out
 }
@@ -195,13 +274,35 @@ func (d *ChatDocument) Replace(start, end, inserted int) {
 	d.Contexts = slices.DeleteFunc(d.Contexts, func(c c.ChatFileContext) bool {
 		return removed[c.ID] && !slices.ContainsFunc(d.Inline, func(s ChatInline) bool { return s.ContextID == c.ID })
 	})
+	d.replacePasted(start, end, inserted)
 }
 
-// RebaseChatDocument adjusts semantic offsets after a native editor change.
-func RebaseChatDocument(before, after string, raw json.RawMessage) json.RawMessage {
-	if before == after || len(raw) == 0 {
-		return raw
+// replacePasted keeps a block over the text it still holds: an edit inside it
+// stays part of it, and one across its edge leaves it the rest.
+func (d *ChatDocument) replacePasted(start, end, inserted int) {
+	delta := inserted - (end - start)
+	d.Pasted = slices.DeleteFunc(d.Pasted, func(p ChatPastedRange) bool { return start <= p.Start && end >= p.End })
+	for i := range d.Pasted {
+		p := &d.Pasted[i]
+		switch {
+		case start >= p.End:
+		case end <= p.Start:
+			p.Start += delta
+			p.End += delta
+		case start < p.Start:
+			p.Start = start + inserted
+			p.End += delta
+		case end > p.End:
+			p.End = start
+		default:
+			p.End += delta
+		}
 	}
+}
+
+// chatTextChange is the single replacement, in UTF-16 units, that turns before
+// into after.
+func chatTextChange(before, after string) (start, end, inserted int) {
 	a, b := []rune(before), []rune(after)
 	left := 0
 	for left < len(a) && left < len(b) && a[left] == b[left] {
@@ -212,9 +313,17 @@ func RebaseChatDocument(before, after string, raw json.RawMessage) json.RawMessa
 		x--
 		y--
 	}
+	start = UTF16Length(string(a[:left]))
+	return start, start + UTF16Length(string(a[left:x])), UTF16Length(string(b[left:y]))
+}
+
+// RebaseChatDocument adjusts semantic offsets after a native editor change.
+func RebaseChatDocument(before, after string, raw json.RawMessage) json.RawMessage {
+	if before == after || len(raw) == 0 {
+		return raw
+	}
 	d := ReadChatDocument(before, raw)
-	start := UTF16Length(string(a[:left]))
-	d.Replace(start, start+UTF16Length(string(a[left:x])), UTF16Length(string(b[left:y])))
+	d.Replace(chatTextChange(before, after))
 	var command string
 	if json.Unmarshal(d.Fields["nativeCommand"], &command) == nil && after != "/"+command && !strings.HasPrefix(after, "/"+command+" ") {
 		delete(d.Fields, "nativeCommand")

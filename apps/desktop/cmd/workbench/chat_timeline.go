@@ -509,6 +509,7 @@ func (d *desktop) chatMessage(ctx *n.Context, view *chatView, message c.ChatMess
 
 func (d *desktop) chatMessagePart(ctx *n.Context, view *chatView, message c.ChatMessage, footer *chatResponseFooter, changes func(), block *chatTimelineMarkdownBlock) {
 	t, tr := d.theme, d.tr
+	original := message
 	root := t.Message(ctx.Key(message.ID), u.MessageOptions{From: u.MessageFrom(message.Role), Label: message.Role + " message"}, func(root n.Element, scope u.MessageContext) {
 		t.MessageContent(ctx, scope).Children(func() {
 			if message.Role == "user" && !view.snapshot.Execution.TranscriptOnly() && chatMessageEditing(view, message.ID) {
@@ -516,15 +517,15 @@ func (d *desktop) chatMessagePart(ctx *n.Context, view *chatView, message c.Chat
 				d.chatUserMessageActions(ctx, view, message)
 				return
 			}
-			original := message
 			hasAssistantImage := false
 			if block == nil || block.index == 0 {
 				hasAssistantImage = d.chatAssistantImages(ctx, view, message)
 			}
 			if message.Role == "user" {
-				body, names, wrapped := core.ChatUserContent(message.Content)
+				sent := view.sentText(message)
+				body, names, wrapped := core.ChatUserContent(sent.body)
 				d.chatUserAttachments(ctx.Key("message-attachments"), view, message, names)
-				message.Content = body
+				message.Content, message.Document = body, sent.typed
 				if wrapped {
 					message.Document = nil
 				}
@@ -558,11 +559,10 @@ func (d *desktop) chatMessagePart(ctx *n.Context, view *chatView, message c.Chat
 	if b := root.LayoutBounds(); b.W > 0 {
 		view.messageColumn = b
 	}
-	d.chatSendFlightRow(ctx, view, root, message)
+	d.chatSendFlightRow(ctx, view, root, original)
 }
 
-// bubbleState is the collapse of a long user message's bubble, which its
-// row shares with the copy that flies in its place.
+// bubbleState is the collapse of a long user message's bubble.
 func (view *chatView) bubbleState(id string) *u.MessageBubbleState {
 	if view.bubbles == nil {
 		view.bubbles = map[string]*u.MessageBubbleState{}
@@ -570,6 +570,10 @@ func (view *chatView) bubbleState(id string) *u.MessageBubbleState {
 	state := view.bubbles[id]
 	if state == nil {
 		state = &u.MessageBubbleState{}
+		if f := view.flight; f != nil && f.id == id {
+			// The row takes over as tall as its copy.
+			*state = f.collapse
+		}
 		view.bubbles[id] = state
 	}
 	return state

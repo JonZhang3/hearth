@@ -319,6 +319,26 @@ func (s *SQLiteStorage) readChatHistory(input c.ChatHistoryRead, before *int64, 
 			ID: id, WorktreeID: thread.WorktreeID, ArchivedAt: thread.ArchivedAt,
 		}, Activities: []c.ChatActivity{item}}, nil
 	}
+	if input.PastedTextID != "" {
+		result := &c.ChatThreadSnapshot{Thread: c.ChatThread{
+			ID: id, WorktreeID: thread.WorktreeID, ArchivedAt: thread.ArchivedAt,
+		}, Messages: []c.ChatMessage{}}
+		var raw string
+		err := s.conn.QueryRowContext(context.Background(), `SELECT m.snapshot_json FROM chat_messages AS m, json_each(m.snapshot_json,'$.document.pastedRanges') AS p
+			WHERE m.thread_id=? AND json_extract(p.value,'$.id')=? ORDER BY CAST(json_extract(m.snapshot_json,'$.ordinal') AS INTEGER) DESC LIMIT 1`, id, input.PastedTextID).Scan(&raw)
+		if errors.Is(err, sql.ErrNoRows) {
+			return result, nil
+		}
+		var message c.ChatMessage
+		if err == nil {
+			err = json.Unmarshal([]byte(raw), &message)
+		}
+		if err != nil {
+			return nil, err
+		}
+		result.Messages = append(result.Messages, message)
+		return result, nil
+	}
 	if queue := thread.MessageQueue; queue != nil && len(queue.Items) != 0 {
 		if err := s.projectChatQueuePastesLocked(id, queue); err != nil {
 			return nil, err

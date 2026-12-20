@@ -1809,6 +1809,52 @@ func TestChatQueueEditPreservesNewerDraft(t *testing.T) {
 	}
 }
 
+// A pasted block stays one: a queued message taken back into the Composer keeps
+// it apart from the typed text, and a sent one is found by its own ID however
+// old its message is.
+func TestChatPastedBlockKeepsItsIdentity(t *testing.T) {
+	t.Parallel()
+	storage, sessions, service := sqliteChatFixture(t, "paste-worktree")
+	id := sqliteCreateChat(t, service, sessions, "paste-worktree", "paste-tab").Snapshot.Thread.ID
+	const content = "typed\n\nthe block"
+	doc := json.RawMessage(`{"version":1,"pastedRanges":[{"id":"block","start":7,"end":16}]}`)
+	err := storage.mutateChat(id, func(thread *c.ChatThread, write *chatWrite) error {
+		thread.MessageQueue = &c.ChatMessageQueue{Items: []c.ChatQueuedMessage{{CommandID: "command", MessageID: "queued", Content: content, Document: doc, CreatedAt: chatNow()}}, Paused: true, Reason: "stopped"}
+		write.Messages = append(write.Messages,
+			c.ChatMessage{ID: "sent", ThreadID: id, Ordinal: 1, Role: "user", Content: content, Document: doc, Status: "done", CreatedAt: chatNow(), UpdatedAt: chatNow()},
+			c.ChatMessage{ID: "plain", ThreadID: id, Ordinal: 2, Role: "user", Content: "later", Status: "done", CreatedAt: chatNow(), UpdatedAt: chatNow()})
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for paste, want := range map[string]int{"block": 1, "unknown": 0} {
+		found, err := storage.readChatHistory(c.ChatHistoryRead{ThreadID: id, PastedTextID: paste}, nil, nil, "", true)
+		if err != nil || len(found.Messages) != want || want == 1 && found.Messages[0].ID != "sent" {
+			t.Fatalf("%s: %+v, %v", paste, found, err)
+		}
+	}
+	thread, err := storage.ReadChatSnapshot(id, 25, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	revision := thread.Thread.DraftRevision
+	edited, err := service.queueAction(id, "edit", "queued", &revision)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var draft struct {
+		PastedTexts  []struct{ ID, Text string }
+		PastedRanges []any
+	}
+	if err := json.Unmarshal(edited.Thread.DraftDocument, &draft); err != nil {
+		t.Fatal(err)
+	}
+	if edited.Thread.Draft != "typed" || len(draft.PastedRanges) != 0 || len(draft.PastedTexts) != 1 || draft.PastedTexts[0].ID != "block" || draft.PastedTexts[0].Text != "the block" {
+		t.Fatalf("the block is not back in the draft: %q %s", edited.Thread.Draft, edited.Thread.DraftDocument)
+	}
+}
+
 // Clearing pending messages must preserve the active turn and the user's draft.
 func TestChatQueueClearPreservesActiveTurnAndDraft(t *testing.T) {
 	t.Parallel()

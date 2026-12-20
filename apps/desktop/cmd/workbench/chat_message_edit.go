@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -28,7 +29,32 @@ type messageEditState struct {
 	pendingCancel, pendingRun      bool
 	operation, signature           string
 	editor                         composerEditor
+	sent                           sentChatText // draft, apart from its pasted blocks
 	imports                        *attachmentImport
+}
+
+// typed is the draft's own text. Its pasted blocks stay out of the rich editor,
+// which would rewrite their Markdown.
+func (s *messageEditState) typed() sentChatText {
+	if s.sent.content != s.draft.Content || !bytes.Equal(s.sent.document, s.draft.Document) {
+		s.sent = splitSentText(s.draft.Content, s.draft.Document)
+	}
+	return s.sent
+}
+
+func joinSentText(body string, typed json.RawMessage, pastes []composerPaste) (string, json.RawMessage) {
+	if len(pastes) == 0 {
+		return body, typed
+	}
+	return composerSubmissionText(body, withComposerPastes(typed, pastes))
+}
+
+func (d *desktop) removeEditedPaste(view *chatView, id string) {
+	state := &view.messageEdit
+	sent := state.typed()
+	pastes := slices.DeleteFunc(slices.Clone(sent.pastes), func(p composerPaste) bool { return p.ID == id })
+	state.draft.Content, state.draft.Document = joinSentText(sent.body, sent.typed, pastes)
+	d.saveMessageEdit(view, false)
 }
 
 func chatMessageEditing(view *chatView, message string) bool {
@@ -62,8 +88,9 @@ func (d *desktop) chatUserMessageActions(ctx *n.Context, view *chatView, msg c.C
 			Children: func() { n.Icon(ctx, icons.Get("PencilEdit01Icon", false)).Size(14, 14) }}), label)
 		focused = edit.FocusVisible()
 		if edit.Clicked() {
-			body, _, _ := core.ChatUserContent(msg.Content)
-			raw := msg.Document
+			sent := view.sentText(msg)
+			body, _, _ := core.ChatUserContent(sent.body)
+			body, raw := joinSentText(body, sent.typed, sent.pastes)
 			view.messageEdit = messageEditState{draft: c.ChatMessageEditDraft{MessageID: msg.ID, Content: body, Document: raw}, focus: true}
 			d.saveMessageEdit(view, false)
 		}
@@ -249,19 +276,22 @@ func (d *desktop) chatUserMessageEditor(ctx *n.Context, view *chatView) {
 	n.Column(ctx.Key("message-editor")).FillWidth().MinHeight(112).Padding(12).Gap(12).Radius(u.Radius3XL).Background(t.Tokens.Color("state-active")).Children(func() {
 		attachments := parseAttachmentStrip(state.draft.Content, state.draft.Document)
 		attachments.annotationGroup = groupAnnotationAttachments(attachments)
+		attachments.sentPastes = state.typed().pastes
 		state.rendering = true
 		d.renderChatAttachments(ctx.Key("edit-attachments").Key(state.draft.MessageID), view, view.snapshot.Thread.ID, attachments, false, !state.busy)
 		state.rendering = false
 		d.attachmentImportCard(ctx.Key("edit-import"), state.imports)
-		state.editor.load(state.draft.Content, state.draft.Document)
+		sent := state.typed()
+		state.editor.load(sent.body, sent.typed)
 		doc := state.editor.doc
 		options := d.composerEditorOptions(&state.editor, tr.ChatBranchingEdit(), "", state.busy)
 		options.OnEdit = func() {
 			if !state.busy && state.editor.doc == doc {
-				body, raw := composerEditorSnapshot(doc.Text(), state.draft.Content, state.draft.Document)
+				sent := state.typed()
+				body, raw := composerEditorSnapshot(doc.Text(), sent.body, sent.typed)
 				state.editor.saved(body, raw)
-				if body != state.draft.Content || string(raw) != string(state.draft.Document) {
-					state.draft.Content, state.draft.Document = body, raw
+				if body != sent.body || string(raw) != string(sent.typed) {
+					state.draft.Content, state.draft.Document = joinSentText(body, raw, sent.pastes)
 					d.saveMessageEdit(view, false)
 				}
 			}
