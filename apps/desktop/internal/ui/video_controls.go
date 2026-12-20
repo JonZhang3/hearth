@@ -139,6 +139,15 @@ type VideoControlsState struct {
 	waiting                time.Time
 	hovered                bool
 	width                  float32 // of the bar as it was last drawn
+	// buttonFocused is whether the focus is on a button of the bar, or in the
+	// menu of one.
+	buttonFocused bool
+}
+
+// TakesKey reports whether the bar, as just drawn, has a button focused that
+// key presses. A page that takes the player's keys must leave it that one.
+func (s *VideoControlsState) TakesKey(key n.Key) bool {
+	return key == n.KeySpace && s.buttonFocused
 }
 
 // Active reports whether the pointer is using the controls, which then stay.
@@ -229,7 +238,7 @@ func (t *Theme) VideoControls(ctx *n.Context, s *VideoControlsState, player Medi
 	if o.Colors.Background != "" {
 		bar.Background(t.Tokens.Color(o.Colors.Background))
 	}
-	s.hovered = bar.Hovered()
+	s.hovered, s.buttonFocused = bar.Hovered(), false
 	width := s.width
 	bar.Draw(func(_ *n.Painter, r n.Rect) {
 		// The last resize has no build after it to see the room it left.
@@ -241,6 +250,7 @@ func (t *Theme) VideoControls(ctx *n.Context, s *VideoControlsState, player Medi
 	icon := func(key, label string, disabled bool, draw func()) n.Element {
 		button := t.Button(ctx.Key(key), ButtonOptions{Label: label, Variant: ButtonGhost, Size: "icon", Disabled: disabled, Children: draw}).
 			Radius(32 / 2.0).TextColor(foreground).Shrink(0)
+		s.buttonFocused = s.buttonFocused || button.Focused()
 		return t.Tooltip(ctx.Key(key+"-tip"), button, label)
 	}
 	return bar.Children(func() {
@@ -355,6 +365,7 @@ func (t *Theme) mediaRate(ctx *n.Context, s *VideoControlsState, player MediaPla
 	button := t.Button(ctx.Key("rate"), ButtonOptions{Label: label + " " + name(current), Variant: ButtonGhost, Children: func() {
 		n.Text(ctx, name(current)).FontSize(t.CaptionFontSize()).FontFeatures("tnum")
 	}}).Height(32).Width(44).Padding(0).Radius(32 / 2.0).TextColor(foreground).Shrink(0)
+	s.buttonFocused = s.buttonFocused || button.Focused() || s.rates.Open
 	t.TooltipWithOptions(ctx.Key("rate-tip"), button, label, TooltipOptions{Hidden: s.rates.Open})
 	actions := make([]ContextMenuAction, 0, len(mediaRates))
 	for _, rate := range mediaRates {

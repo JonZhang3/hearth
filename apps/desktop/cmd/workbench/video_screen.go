@@ -108,10 +108,12 @@ func (d *desktop) mediaBar(ctx *n.Context, around n.Element, state *u.VideoContr
 		return
 	}
 	options := u.VideoControlsOptions{Labels: d.videoLabels(), Colors: u.InlineVideoControls, Sound: &d.mediaSound, ToggleFullScreen: screen}
-	if u.MediaKeys(ctx, func(key n.Key) bool { return around.Shortcut(0, key) }, media, options, volume) {
+	d.theme.VideoControls(ctx, state, media, options).FillWidth().MaxWidth(u.VideoControlsWidth).Shrink(0)
+	// The keys come after the bar, which knows by then where the focus is: a
+	// key claimed around a focused button never presses it.
+	if u.MediaKeys(ctx, func(key n.Key) bool { return !state.TakesKey(key) && around.Shortcut(0, key) }, media, options, volume) {
 		ctx.AnimationFrame()
 	}
-	d.theme.VideoControls(ctx, state, media, options).FillWidth().MaxWidth(u.VideoControlsWidth).Shrink(0)
 }
 
 func (d *desktop) videoScreenOverlay(ctx *n.Context) {
