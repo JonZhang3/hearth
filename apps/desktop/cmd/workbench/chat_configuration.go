@@ -597,13 +597,73 @@ func (d *desktop) modelPicker(ctx *n.Context, state *modelPickerState, opts mode
 				return
 			}
 			lineHeight := t.UIFontSize * 1.5
-			if opts.Default != nil {
-				d.modelPickerDefault(ctx, state, opts, model != nil, openModels)
-				if model == nil {
-					return
+			hasFastMode := model != nil && core.ModelHasFastMode(model)
+			reasoning := func() {
+				if model != nil && len(model.ReasoningEfforts) > 0 {
+					n.Column(ctx).FillWidth().Padding(2, 8, 4, 8).Gap(8).Children(func() {
+						n.Row(ctx).FillWidth().AlignItems(n.Center).Children(func() {
+							n.Text(ctx, tr.SettingsReasoningEffort()).Grow(1).FixedLineHeight(lineHeight).FontSize(t.UIFontSize).FontWeight(500)
+							if model.SupportsAutoReasoning {
+								auto := core.GetReasoningAuto(&current)
+								n.Row(ctx).Gap(6).AlignItems(n.Center).Children(func() {
+									n.Text(ctx, tr.ChatComposerAutoReasoning()).FontSize(t.UIFontSize).FontWeight(400).TextColor(t.Tokens.Color("muted-foreground"))
+									if t.Switch(ctx, &auto, u.SwitchOptions{Label: tr.SettingsReasoningEffort() + " " + tr.ChatComposerAutoReasoning(), Small: true}).Changed() {
+										change(core.ReasoningAutoOptionID, auto)
+									}
+								})
+							}
+						})
+						choices := make([]u.SegmentedSliderStep, len(model.ReasoningEfforts))
+						for i, value := range model.ReasoningEfforts {
+							choices[i] = u.SegmentedSliderStep{Value: value, Label: tr.ReasoningEffortLabel(value)}
+						}
+						value := core.ResolveReasoningEffort(*model, core.GetReasoningEffort(&current))
+						if next, changed := t.SegmentedSlider(ctx, &state.effort, choices, value, tr.SettingsReasoningEffort(), core.GetReasoningAuto(&current), fastOn, core.ReasoningEffortOff, tr.ChatComposerAutoReasoning()); changed {
+							change(core.ReasoningEffortOptionID, next)
+						}
+					})
+				}
+				if model != nil && len(model.VariantOptions) > 0 {
+					n.Column(ctx).FillWidth().Padding(2, 8, 4, 8).Gap(8).Children(func() {
+						n.Text(ctx, tr.SettingsReasoningEffort()).FixedLineHeight(lineHeight).FontSize(t.UIFontSize).FontWeight(500)
+						choices := []u.SegmentedSliderStep{{Value: "", Label: tr.ChatComposerDefaultVariant()}}
+						for _, value := range model.VariantOptions {
+							choices = append(choices, u.SegmentedSliderStep{Value: value, Label: tr.ReasoningEffortLabel(value)})
+						}
+						if next, changed := t.SegmentedSlider(ctx, &state.variant, choices, core.GetModelVariant(&current), tr.SettingsReasoningEffort(), false, fastOn, "", ""); changed {
+							change(core.ModelVariantOptionID, next)
+						}
+					})
 				}
 			}
-			hasFastMode := model != nil && core.ModelHasFastMode(model)
+			if opts.Default != nil {
+				agent := ""
+				if selected != nil {
+					agent = selected.DisplayName
+					if source != "" {
+						agent += " · " + source
+					}
+				}
+				var options func()
+				if hasFastMode || model != nil && len(model.ReasoningEfforts)+len(model.VariantOptions) > 0 {
+					options = func() {
+						if hasFastMode {
+							n.Row(ctx).FillWidth().Padding(2, 8, 4, 8).Gap(6).AlignItems(n.Center).Children(func() {
+								n.Text(ctx, tr.ChatComposerFastMode()).Grow(1).FixedLineHeight(lineHeight).FontSize(t.UIFontSize).FontWeight(500)
+								on := fastOn
+								toggle := t.Switch(ctx, &on, u.SwitchOptions{Label: tr.ChatComposerFastMode(), Small: true})
+								t.Tooltip(ctx, toggle, tr.ChatComposerFastModeHint())
+								if toggle.Changed() {
+									opts.Change(core.ToggleFastModeSelection(current, *model))
+								}
+							})
+						}
+						reasoning()
+					}
+				}
+				d.modelPickerChoices(ctx, state, opts, modelPickerChoice{Name: name, Agent: agent, Provider: selected}, openModels, options)
+				return
+			}
 			hasModels := false
 			for _, entry := range entries {
 				if len(orderedProviderModels(entry.Snapshot.Models, d.preferences.Current.ProviderModels[entry.InstanceID], false)) > 0 {
@@ -677,42 +737,7 @@ func (d *desktop) modelPicker(ctx *n.Context, state *modelPickerState, opts mode
 					}
 					n.Box(ctx).Grow(1)
 				})
-				if model != nil && len(model.ReasoningEfforts) > 0 {
-					n.Column(ctx).FillWidth().Padding(2, 8, 4, 8).Gap(8).Children(func() {
-						n.Row(ctx).FillWidth().AlignItems(n.Center).Children(func() {
-							n.Text(ctx, tr.SettingsReasoningEffort()).Grow(1).FixedLineHeight(lineHeight).FontSize(t.UIFontSize).FontWeight(500)
-							if model.SupportsAutoReasoning {
-								auto := core.GetReasoningAuto(&current)
-								n.Row(ctx).Gap(6).AlignItems(n.Center).Children(func() {
-									n.Text(ctx, tr.ChatComposerAutoReasoning()).FontSize(t.UIFontSize).FontWeight(400).TextColor(t.Tokens.Color("muted-foreground"))
-									if t.Switch(ctx, &auto, u.SwitchOptions{Label: tr.SettingsReasoningEffort() + " " + tr.ChatComposerAutoReasoning(), Small: true}).Changed() {
-										change(core.ReasoningAutoOptionID, auto)
-									}
-								})
-							}
-						})
-						choices := make([]u.SegmentedSliderStep, len(model.ReasoningEfforts))
-						for i, value := range model.ReasoningEfforts {
-							choices[i] = u.SegmentedSliderStep{Value: value, Label: tr.ReasoningEffortLabel(value)}
-						}
-						value := core.ResolveReasoningEffort(*model, core.GetReasoningEffort(&current))
-						if next, changed := t.SegmentedSlider(ctx, &state.effort, choices, value, tr.SettingsReasoningEffort(), core.GetReasoningAuto(&current), fastOn, core.ReasoningEffortOff, tr.ChatComposerAutoReasoning()); changed {
-							change(core.ReasoningEffortOptionID, next)
-						}
-					})
-				}
-				if model != nil && len(model.VariantOptions) > 0 {
-					n.Column(ctx).FillWidth().Padding(2, 8, 4, 8).Gap(8).Children(func() {
-						n.Text(ctx, tr.SettingsReasoningEffort()).FixedLineHeight(lineHeight).FontSize(t.UIFontSize).FontWeight(500)
-						choices := []u.SegmentedSliderStep{{Value: "", Label: tr.ChatComposerDefaultVariant()}}
-						for _, value := range model.VariantOptions {
-							choices = append(choices, u.SegmentedSliderStep{Value: value, Label: tr.ReasoningEffortLabel(value)})
-						}
-						if next, changed := t.SegmentedSlider(ctx, &state.variant, choices, core.GetModelVariant(&current), tr.SettingsReasoningEffort(), false, fastOn, "", ""); changed {
-							change(core.ModelVariantOptionID, next)
-						}
-					})
-				}
+				reasoning()
 			})
 		}
 		d.chatPickerTransition(ctx, state, draw)
@@ -720,18 +745,37 @@ func (d *desktop) modelPicker(ctx *n.Context, state *modelPickerState, opts mode
 	}, u.MorphPopoverOptions{Radius: u.RadiusXL, CollisionPadding: 12, TrapFocus: true, Unpadded: true})
 }
 
-// modelPickerDefault draws the default choice row and, while no model is
-// chosen, a row that opens the model list.
-func (d *desktop) modelPickerDefault(ctx *n.Context, state *modelPickerState, opts modelPickerOptions, hasModel bool, openModels func()) {
+// modelPickerChoice is the explicit model shown beside a picker's default.
+type modelPickerChoice struct {
+	Name, Agent string
+	Provider    *c.ChatConfigurationProvider
+}
+
+// modelPickerChoices draws the default and the explicit model as two options of
+// one list. The chosen one is filled and ticked, and the model's own options
+// sit inside its fill.
+func (d *desktop) modelPickerChoices(ctx *n.Context, state *modelPickerState, opts modelPickerOptions, choice modelPickerChoice, openModels, options func()) {
 	t := d.theme
+	const padding, tickSize, gap = float32(12), float32(16), float32(8)
+	lineHeight := t.UIFontSize * 1.5
 	isDefault := opts.Selection.Model == ""
-	n.Column(ctx).Key("model-default-screen").FillWidth().Padding(8).Gap(4).Children(func() {
-		row := t.Button(ctx.Key("default"), u.ButtonOptions{Label: opts.Default.Label, Variant: u.ButtonGhost, Children: func() {
-			n.Text(ctx, opts.Default.Label).Grow(1).MinWidth(0).SingleLine()
-			if isDefault {
-				n.Icon(ctx, icons.Get("Tick02Icon", false)).Size(16, 16).Shrink(0)
+	// Both options reserve the tick's column so their text shares one edge.
+	tick := func(selected bool) {
+		n.Box(ctx).Size(tickSize, tickSize).Shrink(0).Children(func() {
+			if selected {
+				n.Icon(ctx, icons.Get("Tick02Icon", false)).Size(tickSize, tickSize)
 			}
-		}}).Role(n.RoleToggleButton).Checked(isDefault).FillWidth().Height(36).PaddingX(12).Radius(u.RadiusLG).FontSize(t.UIFontSize).FontWeight(400).LetterSpacing(0)
+		})
+	}
+	option := func(key, label string, children func()) n.Element {
+		return t.Button(ctx.Key(key), u.ButtonOptions{Label: label, Variant: u.ButtonGhost, Children: children}).
+			FillWidth().Height(lineHeight+20).Padding(0, padding).Gap(gap).Border(0, n.Transparent).Radius(u.RadiusLG).FontSize(t.UIFontSize).FontWeight(400).LetterSpacing(0)
+	}
+	n.Column(ctx).Key("model-choices-screen").FillWidth().Padding(8).Gap(4).Children(func() {
+		row := option("default", opts.Default.Label, func() {
+			tick(isDefault)
+			n.Text(ctx, opts.Default.Label).Grow(1).MinWidth(0).SingleLine()
+		}).Role(n.RoleToggleButton).Checked(isDefault)
 		if isDefault {
 			row.Background(t.Tokens.Color("state-selected"))
 		}
@@ -741,16 +785,42 @@ func (d *desktop) modelPickerDefault(ctx *n.Context, state *modelPickerState, op
 			}
 			state.open = false
 		}
-		if hasModel {
+		if isDefault {
+			other := option("other", opts.Default.OtherLabel, func() {
+				tick(false)
+				n.Text(ctx, opts.Default.OtherLabel).Grow(1).MinWidth(0).SingleLine()
+				n.Icon(ctx, icons.Get("ArrowRight01Icon", false)).Size(16, 16).Shrink(0).TextColor(t.Tokens.Color("icon"))
+			})
+			if other.Clicked() {
+				openModels()
+			}
 			return
 		}
-		other := t.Button(ctx.Key("other"), u.ButtonOptions{Label: opts.Default.OtherLabel, Variant: u.ButtonGhost, Children: func() {
-			n.Text(ctx, opts.Default.OtherLabel).Grow(1).MinWidth(0).SingleLine()
-			n.Icon(ctx, icons.Get("ArrowRight01Icon", false)).Size(16, 16).Shrink(0).TextColor(t.Tokens.Color("icon"))
-		}}).FillWidth().Height(36).PaddingX(12).Radius(u.RadiusLG).FontSize(t.UIFontSize).FontWeight(400).LetterSpacing(0)
-		if other.Clicked() {
-			openModels()
-		}
+		n.Column(ctx).Key("model").FillWidth().Radius(u.RadiusLG).Background(t.Tokens.Color("state-selected")).Children(func() {
+			button := option("chosen", choice.Name, func() {
+				tick(true)
+				n.Column(ctx).Grow(1).MinWidth(0).Gap(2).Children(func() {
+					n.Text(ctx, choice.Name).SingleLine().MaxWidthPercent(100).FixedLineHeight(lineHeight).FontWeight(500)
+					if choice.Provider != nil {
+						n.Row(ctx).MinWidth(0).MaxWidthPercent(100).Gap(4).AlignItems(n.Center).Children(func() {
+							assets.ProviderLogo(ctx, choice.Provider.Kind, t.Tokens.Dark).Size(14, 14).Shrink(0)
+							n.Text(ctx, choice.Agent).MinWidth(0).SingleLine().FixedLineHeight(lineHeight).TextColor(t.Tokens.Color("muted-foreground"))
+						})
+					}
+				})
+				n.Icon(ctx, icons.Get("ArrowRight01Icon", false)).Size(16, 16).Shrink(0).TextColor(t.Tokens.Color("icon"))
+			}).Description(choice.Agent).AccessSelected(true)
+			if choice.Provider != nil {
+				button.Height(2*lineHeight + 2 + 20)
+			}
+			if button.Clicked() {
+				openModels()
+			}
+			// The options carry an 8 DIP inset of their own.
+			if options != nil {
+				n.Column(ctx).FillWidth().Padding(0, padding-8, 8, padding+tickSize+gap-8).Gap(6).Children(options)
+			}
+		})
 	})
 }
 
