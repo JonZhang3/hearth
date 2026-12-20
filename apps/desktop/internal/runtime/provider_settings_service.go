@@ -19,6 +19,7 @@ type ProviderSettingsEffects struct {
 	KnownSelection            func(c.ModelSelection, bool) bool
 	KnownCommitSelection      func(c.ModelSelection, bool) bool
 	RefreshMaintenance        func() error
+	RefreshUsage              func()
 	EnsureAgentBridge         func(context.Context) error
 	SetManagedHooksEnabled    func(context.Context, bool) error
 	SuspendAgentStatusUpdates func()
@@ -96,6 +97,9 @@ func (s *ProviderSettingsService) Update(ctx context.Context, patch c.ProviderAp
 		}
 		if !current.CheckForUpdates && saved.CheckForUpdates {
 			go func() { _ = s.effects.RefreshMaintenance() }()
+		}
+		if !current.AutoRefreshUsage && saved.AutoRefreshUsage && s.effects.RefreshUsage != nil {
+			s.effects.RefreshUsage()
 		}
 		if _, updatesHooks := validated["agentStatusHooksEnabled"]; updatesHooks {
 			if err := s.effects.SetManagedHooksEnabled(ctx, saved.AgentStatusHooksEnabled); err != nil {

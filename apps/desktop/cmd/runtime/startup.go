@@ -281,6 +281,9 @@ func runRuntime(ctx context.Context, options runtimeOptions) (err error) {
 		if !previous.CheckForUpdates && next.CheckForUpdates {
 			_ = maintenance.Refresh("", true)
 		}
+		if !previous.AutoRefreshUsage && next.AutoRefreshUsage {
+			usage.RefreshActive()
+		}
 	})
 	providerSettings := r.NewProviderSettingsService(storage, r.ProviderSettingsEffects{
 		KnownSelection: func(selection c.ModelSelection, validateEffort bool) bool {
@@ -292,6 +295,7 @@ func runRuntime(ctx context.Context, options runtimeOptions) (err error) {
 			return err == nil && view.KnownSelection(selection, validateEffort)
 		},
 		RefreshMaintenance:        func() error { return maintenance.Refresh("", true) },
+		RefreshUsage:              usage.RefreshActive,
 		EnsureAgentBridge:         func(ctx context.Context) error { return ctx.Err() },
 		SetManagedHooksEnabled:    func(_ context.Context, enabled bool) error { return agentHooks.SetEnabled(probeContext, enabled) },
 		SuspendAgentStatusUpdates: agentHooks.Suspend,

@@ -317,6 +317,10 @@ func main() {
 			d.resetResourceUsage()
 			d.providerUsage.loaded, d.providerUsage.lastOpenRefresh, d.providerUsage.values = false, time.Time{}, nil
 			d.settings.providers.accounts.values, d.settings.providers.accounts.err = nil, nil
+			if d.settings.providers.settings == nil {
+				// The stopped Runtime may have failed the load; try again.
+				d.settings.providers.err = nil
+			}
 			if d.window != nil {
 				d.window.Invalidate()
 			}

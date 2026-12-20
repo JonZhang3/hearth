@@ -3877,6 +3877,9 @@ func (t Translator) ProviderUpdatesUpdating(name string) string {
 func (t Translator) ProviderUsageAccount() string {
 	return catalog.Format(t.Locale, "providerUsage.account", map[string]any{})
 }
+func (t Translator) ProviderUsageNotRead() string {
+	return catalog.Format(t.Locale, "providerUsage.notRead", map[string]any{})
+}
 func (t Translator) ProviderUsageNotStarted() string {
 	return catalog.Format(t.Locale, "providerUsage.notStarted", map[string]any{})
 }
@@ -5709,6 +5712,12 @@ func (t Translator) SettingsProvidersUpdateFailed(name string, error string) str
 }
 func (t Translator) SettingsProvidersUpdateSucceeded(name string, version string) string {
 	return catalog.Format(t.Locale, "settings.providers.updateSucceeded", map[string]any{"name": name, "version": version})
+}
+func (t Translator) SettingsProvidersUsageRefresh() string {
+	return catalog.Format(t.Locale, "settings.providers.usageRefresh", map[string]any{})
+}
+func (t Translator) SettingsProvidersUsageRefreshDescription() string {
+	return catalog.Format(t.Locale, "settings.providers.usageRefreshDescription", map[string]any{})
 }
 func (t Translator) SettingsProvidersVersion(version string) string {
 	return catalog.Format(t.Locale, "settings.providers.version", map[string]any{"version": version})

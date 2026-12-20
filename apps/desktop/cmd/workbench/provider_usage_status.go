@@ -21,10 +21,13 @@ type providerUsageView struct {
 	values                                   []c.ProviderAccountUsage
 	open, refreshing, resetting, confirmOpen bool
 	loaded                                   bool
-	lastOpenRefresh                          time.Time
-	popover                                  u.MorphPopoverState
-	confirm                                  u.DialogState
-	offer                                    *c.CodexResetCreditInput
+	// wantRefresh asks for a read for the panel just opened, once no other
+	// request is running.
+	wantRefresh     bool
+	lastOpenRefresh time.Time
+	popover         u.MorphPopoverState
+	confirm         u.DialogState
+	offer           *c.CodexResetCreditInput
 }
 
 func (d *desktop) mountProviderUsage() func() {
@@ -100,7 +103,7 @@ func (d *desktop) applyProviderUsage(value c.ProviderAccountUsage) {
 func (d *desktop) providerUsageFor(instance string, account *string, now time.Time) c.ProviderAccountUsage {
 	for _, value := range d.providerUsage.values {
 		if value.ProviderInstanceID == instance && sameProviderUsageAccount(value.AccountID, account) {
-			return providerUsageCurrent(value, now)
+			return providerUsageCurrent(value, now, d.providerUsageOnRequest())
 		}
 	}
 	return c.ProviderAccountUsage{}
@@ -137,15 +140,24 @@ func providerPlanName(kind string, plan *string) string {
 // providerUsageCurrent clears windows that reset since the last reading: their
 // usage starts over, and the Runtime refreshes them shortly after the reset.
 // Until then a Claude window shows as not started, since its next window only
-// begins with the next message.
-func providerUsageCurrent(value c.ProviderAccountUsage, now time.Time) c.ProviderAccountUsage {
+// begins with the next message. When usage is read only on request, no refresh
+// follows and what was used since the reset is unknown, so the window is dropped.
+func providerUsageCurrent(value c.ProviderAccountUsage, now time.Time, onRequest bool) c.ProviderAccountUsage {
+	expired := false
 	reset := func(window *c.ProviderUsageWindow) *c.ProviderUsageWindow {
 		if window == nil || window.ResetsAt == nil || window.ResetsAt.After(now) {
 			return window
 		}
+		expired = true
+		if onRequest {
+			return nil
+		}
 		return &c.ProviderUsageWindow{WindowMinutes: window.WindowMinutes}
 	}
 	value.Session, value.Weekly = reset(value.Session), reset(value.Weekly)
+	if expired && value.Session == nil && value.Weekly == nil && value.Status == "ok" {
+		value.Status = c.ProviderUsageUnread
+	}
 	return value
 }
 
@@ -153,6 +165,17 @@ func providerUsageCurrent(value c.ProviderAccountUsage, now time.Time) c.Provide
 // Claude reports no reset time until the first message opens the window.
 func providerUsageNotStarted(value c.ProviderAccountUsage, window *c.ProviderUsageWindow) bool {
 	return value.Provider == "claude" && window != nil && window.ResetsAt == nil && window.UsedPercent == 0
+}
+
+// providerUsageUnread reports an account that has no current reading.
+func providerUsageUnread(value c.ProviderAccountUsage) bool {
+	return value.Status == "" || value.Status == c.ProviderUsageUnread
+}
+
+// providerUsageOnRequest reports that automatic refresh is off.
+func (d *desktop) providerUsageOnRequest() bool {
+	settings := d.settings.providers.settings
+	return settings != nil && !settings.AutoRefreshUsage
 }
 
 func (d *desktop) requestProviderUsage(input c.ProviderUsageRefresh, list bool) {
@@ -219,11 +242,23 @@ func (d *desktop) providerUsageStatus(ctx *n.Context, entries []c.ProviderSettin
 		window  *c.ProviderUsageWindow
 		percent string
 	}
+	settings := &d.settings.providers
+	if settings.settings == nil && settings.err == nil {
+		d.loadProviderSettings()
+	}
+	// With automatic refresh off, opening the panel is how a Provider gets a
+	// reading, so it stays in the trigger without one.
+	onRequest, unread := d.providerUsageOnRequest(), false
 	summaries := make([]quotaSummary, 0, len(entries))
 	descriptions := make([]string, 0, len(entries))
 	for _, entry := range entries {
-		window := tightestProviderUsageWindow(d.providerEntryUsage(entry, ctx.Now()))
+		value := d.providerEntryUsage(entry, ctx.Now())
+		unread = unread || providerUsageUnread(value)
+		window := tightestProviderUsageWindow(value)
 		if window == nil {
+			if onRequest {
+				summaries = append(summaries, quotaSummary{entry: entry})
+			}
 			continue
 		}
 		percent := fmt.Sprintf("%d", int(math.Round(100-window.UsedPercent)))
@@ -246,7 +281,9 @@ func (d *desktop) providerUsageStatus(ctx *n.Context, entries []c.ProviderSettin
 				config := item.entry.Config
 				n.Row(ctx.Key(config.InstanceID)).Gap(5).AlignItems(n.Center).Shrink(0).AccessHidden(true).Children(func() {
 					assets.ProviderLogo(ctx, config.Kind, t.Tokens.Dark).Size(16, 16)
-					n.Text(ctx, item.percent+"%").SingleLine().FontFeatures("tnum").TextColor(d.providerUsageTone(item.window))
+					if item.window != nil {
+						n.Text(ctx, item.percent+"%").SingleLine().FontFeatures("tnum").TextColor(d.providerUsageTone(item.window))
+					}
 				})
 			}
 		})
@@ -258,9 +295,18 @@ func (d *desktop) providerUsageStatus(ctx *n.Context, entries []c.ProviderSettin
 	}
 	if anchor.Clicked() {
 		view.open = !view.open
-		if view.open && time.Since(view.lastOpenRefresh) >= time.Minute {
+		view.wantRefresh = view.open
+	}
+	if !view.open {
+		view.wantRefresh = false
+	}
+	if view.wantRefresh && !view.refreshing {
+		view.wantRefresh = false
+		// Opening the panel is a request to see usage, so it reads the active
+		// accounts even with automatic refresh off.
+		if unread || time.Since(view.lastOpenRefresh) >= time.Minute {
 			view.lastOpenRefresh = time.Now()
-			d.requestProviderUsage(c.ProviderUsageRefresh{AllAccounts: true}, false)
+			d.requestProviderUsage(c.ProviderUsageRefresh{}, false)
 		}
 	}
 	if next := providerUsageNextChange(view.values, ctx.Now(), view.open); next > 0 {
@@ -428,7 +474,11 @@ func (d *desktop) providerQuotaDetails(ctx *n.Context, instance string, account 
 			t.Skeleton(ctx.Key("session-loading")).FillWidth().Height(44).AccessHidden(true)
 			t.Skeleton(ctx.Key("weekly-loading")).FillWidth().Height(44).AccessHidden(true)
 		} else {
-			n.Text(ctx, tr.ProviderUsageUnavailable()).Wrap().Role(n.RoleStatus).TextColor(t.Tokens.Color("muted-foreground"))
+			message := tr.ProviderUsageUnavailable()
+			if providerUsageUnread(value) {
+				message = tr.ProviderUsageNotRead()
+			}
+			n.Text(ctx, message).Wrap().Role(n.RoleStatus).TextColor(t.Tokens.Color("muted-foreground"))
 		}
 	}
 	if credits := value.ResetCredits; offer && credits != nil && credits.AvailableCount > 0 {

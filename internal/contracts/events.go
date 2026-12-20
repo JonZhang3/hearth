@@ -187,7 +187,7 @@ func ParseRuntimeEvent(data []byte) (RuntimeEvent, error) {
 		if json.Unmarshal(o.fields["payload"], &payload) != nil || payload.Snapshot == nil ||
 			payload.Snapshot.ProviderInstanceID != o.text("providerInstanceId", 1, -1) || payload.Snapshot.UpdatedAt.IsZero() ||
 			(payload.Snapshot.Provider != "codex" && payload.Snapshot.Provider != "claude") ||
-			!strings.Contains("|fetching|ok|error|unavailable|", "|"+payload.Snapshot.Status+"|") {
+			!strings.Contains("|fetching|ok|error|unavailable|unread|", "|"+payload.Snapshot.Status+"|") {
 			o.fail("payload", "invalid Provider account usage")
 		}
 		event.ProviderUsage = payload.Snapshot

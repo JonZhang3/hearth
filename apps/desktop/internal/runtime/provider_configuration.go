@@ -111,6 +111,9 @@ func (s ProviderConfiguration) apply(ctx context.Context, current, next c.Provid
 			s.Chats.cancelProviderExecutions(id)
 		}
 		if adapter != nil {
+			if s.Usage != nil {
+				s.Usage.RefreshActive()
+			}
 			if _, err := s.Registry.Refresh(ctx, id); err != nil {
 				return err
 			}

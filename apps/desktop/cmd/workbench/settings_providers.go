@@ -205,6 +205,9 @@ func (d *desktop) providerGeneralRows() []settingRow {
 		{id: "provider-update-checks", section: "providers", label: tr.SettingsProvidersUpdateChecks(), description: tr.SettingsProvidersUpdateChecksDescription(), control: func(ctx *n.Context) {
 			d.providerSettingSwitch(ctx, "checkForUpdates", tr.SettingsProvidersUpdateChecks(), func(settings *c.ProviderApplicationSettings) bool { return settings.CheckForUpdates })
 		}},
+		{id: "provider-usage-refresh", section: "providers", label: tr.SettingsProvidersUsageRefresh(), description: tr.SettingsProvidersUsageRefreshDescription(), control: func(ctx *n.Context) {
+			d.providerSettingSwitch(ctx, "autoRefreshUsage", tr.SettingsProvidersUsageRefresh(), func(settings *c.ProviderApplicationSettings) bool { return settings.AutoRefreshUsage })
+		}},
 	}
 }
 

@@ -71,7 +71,7 @@ func (s *ProviderUsage) Start() {
 		return
 	}
 	s.worker(func() {
-		_, _ = s.refresh(s.ctx, c.ProviderUsageRefresh{}, providerUsageInterval)
+		_ = s.autoRefresh(c.ProviderUsageRefresh{}, providerUsageInterval)
 		timer := time.NewTimer(0)
 		defer timer.Stop()
 		// Read the active accounts from storage only when the timer fires; cache
@@ -89,7 +89,7 @@ func (s *ProviderUsage) Start() {
 			case <-timer.C:
 				if s.policy.ShouldRefresh() {
 					// Leave slack so a timer firing on schedule never skips a due entry.
-					_, _ = s.refresh(s.ctx, c.ProviderUsageRefresh{}, interval-providerUsageResetGrace)
+					_ = s.autoRefresh(c.ProviderUsageRefresh{}, interval-providerUsageResetGrace)
 				}
 				keys = s.activeUsageKeys()
 			}
@@ -148,7 +148,7 @@ func (s *ProviderUsage) Started() bool { return s.started.Load() }
 func (s *ProviderUsage) ReportActivity(_ c.ProviderBackgroundActivity) error {
 	active := s.policy.ShouldRefresh()
 	if !s.active.Swap(active) && active {
-		s.worker(func() { _, _ = s.refresh(s.ctx, c.ProviderUsageRefresh{}, 5*time.Minute) })
+		s.worker(func() { _ = s.autoRefresh(c.ProviderUsageRefresh{}, 5*time.Minute) })
 	}
 	return nil
 }
@@ -169,24 +169,42 @@ func (s *ProviderUsage) Close() {
 	s.workers.Wait()
 }
 
-func (s *ProviderUsage) RefreshAccount(instance string, account *string) error {
-	_, err := s.refresh(s.ctx, c.ProviderUsageRefresh{ProviderInstanceID: &instance, AccountID: &account}, 0)
+// autoRefresh is the entry point of every read the user did not ask for, so
+// that turning them off leaves only opening the usage panel and its buttons.
+func (s *ProviderUsage) autoRefresh(input c.ProviderUsageRefresh, age time.Duration) error {
+	settings, err := s.storage.GetProviderApplicationSettings()
+	if err != nil || !settings.AutoRefreshUsage {
+		return err
+	}
+	_, err = s.refresh(s.ctx, input, age)
 	return err
 }
 
+// RefreshActive reads the active accounts whose reading is due. Start makes the
+// first read itself, and an SSH host, which shows no usage, never starts.
+func (s *ProviderUsage) RefreshActive() {
+	if !s.Started() {
+		return
+	}
+	s.worker(func() { _ = s.autoRefresh(c.ProviderUsageRefresh{}, providerUsageInterval) })
+}
+
+func (s *ProviderUsage) RefreshAccount(instance string, account *string) error {
+	return s.autoRefresh(c.ProviderUsageRefresh{ProviderInstanceID: &instance, AccountID: &account}, 0)
+}
+
 func (s *ProviderUsage) RefreshInstance(instance string) error {
-	_, err := s.refresh(s.ctx, c.ProviderUsageRefresh{ProviderInstanceID: &instance}, 0)
-	return err
+	return s.autoRefresh(c.ProviderUsageRefresh{ProviderInstanceID: &instance}, 0)
 }
 
 func (s *ProviderUsage) RefreshAllAccounts(instance string) error {
 	s.Invalidate(instance)
-	_, err := s.refresh(s.ctx, c.ProviderUsageRefresh{ProviderInstanceID: &instance, AllAccounts: true}, 0)
-	return err
+	return s.autoRefresh(c.ProviderUsageRefresh{ProviderInstanceID: &instance, AllAccounts: true}, 0)
 }
 
 // Invalidate drops results from queries that began with an older configuration
-// or older credentials. Waiting callers still receive their task completion.
+// or older credentials, and tells the desktop to drop them, since no new read
+// may follow. Waiting callers still receive their task completion.
 func (s *ProviderUsage) Invalidate(instance string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -197,7 +215,14 @@ func (s *ProviderUsage) Invalidate(instance string) {
 		task.cancel()
 		return true
 	})
-	maps.DeleteFunc(s.cache, func(key providerUsageKey, _ c.ProviderAccountUsage) bool { return key.instance == instance })
+	maps.DeleteFunc(s.cache, func(key providerUsageKey, value c.ProviderAccountUsage) bool {
+		if key.instance != instance {
+			return false
+		}
+		_, _ = s.events.Publish(c.RuntimeEvent{Type: "provider.accountUsage.updated", ProviderUsage: &c.ProviderAccountUsage{
+			ProviderInstanceID: value.ProviderInstanceID, Provider: value.Provider, AccountID: value.AccountID, Status: c.ProviderUsageUnread, UpdatedAt: time.Now().UTC()}})
+		return true
+	})
 	maps.DeleteFunc(s.codexLimits, func(key providerUsageKey, _ map[string]any) bool { return key.instance == instance })
 }
 
@@ -231,7 +256,7 @@ func (s *ProviderUsage) Handle(ctx context.Context, request c.Request) (any, err
 		if err := c.ParseEmptySessionInput(request.Params); err != nil {
 			return nil, err
 		}
-		s.worker(func() { _, _ = s.refresh(s.ctx, c.ProviderUsageRefresh{}, providerUsageInterval) })
+		s.RefreshActive()
 		return s.values()
 	case "provider.accounts.usage.refresh":
 		input, err := c.ParseProviderUsageRefresh(request.Params)
@@ -480,11 +505,12 @@ func (s *ProviderUsage) limitsReset(instance string, account *string) time.Time 
 }
 
 func (s *ProviderUsage) refreshAfterClaudeTurn(instance string, account *string) {
-	if s == nil {
+	// An SSH host never starts its scheduler, and nothing there shows usage.
+	if s == nil || !s.Started() {
 		return
 	}
 	s.worker(func() {
-		_, _ = s.refresh(s.ctx, c.ProviderUsageRefresh{ProviderInstanceID: &instance, AccountID: &account}, 30*time.Second)
+		_ = s.autoRefresh(c.ProviderUsageRefresh{ProviderInstanceID: &instance, AccountID: &account}, 30*time.Second)
 	})
 }
 

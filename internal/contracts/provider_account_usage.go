@@ -28,6 +28,10 @@ type CodexResetCredits struct {
 	OfferRevision    string             `json:"offerRevision"`
 }
 
+// ProviderUsageUnread is the status of an account without a current reading,
+// such as after its sign-in changed.
+const ProviderUsageUnread = "unread"
+
 // ProviderAccountUsage exposes quota data without credentials.
 type ProviderAccountUsage struct {
 	ProviderInstanceID string               `json:"providerInstanceId"`

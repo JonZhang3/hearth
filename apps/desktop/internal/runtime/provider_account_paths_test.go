@@ -1528,6 +1528,84 @@ done
 	}
 }
 
+// Turning automatic refresh off means no Provider is asked for usage until the
+// user opens the usage panel or presses refresh.
+func TestUsageIsReadOnlyOnRequestWhenAutomaticRefreshIsOff(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("test fixture uses POSIX shell")
+	}
+	root := t.TempDir()
+	asked, binary := filepath.Join(root, "asked"), filepath.Join(root, "codex")
+	if err := os.WriteFile(binary, []byte("#!/bin/sh\n: > '"+asked+"'\nexit 1\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	storage, err := OpenSQLiteStorage(filepath.Join(root, "quota.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = storage.Close() }()
+	config := c.ProviderInstanceConfig{InstanceID: "codex", Kind: "codex", DisplayName: "Codex", Enabled: true, BinaryPath: binary, LaunchArgs: []string{}, EnvironmentVariables: json.RawMessage(`{}`)}
+	if err := storage.UpsertProvider(config); err != nil {
+		t.Fatal(err)
+	}
+	disableOtherDefaultProviders(t, storage, config.InstanceID)
+	settings, err := storage.GetProviderApplicationSettings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings.AutoRefreshUsage = false
+	if _, err = storage.SaveProviderApplicationSettings(*settings); err != nil {
+		t.Fatal(err)
+	}
+	owner, err := NewProviderAccountRuntime(storage, filepath.Join(root, "accounts"), root, root, func() map[string]string {
+		return map[string]string{"HOME": root, "PATH": "/usr/bin:/bin"}
+	}, ProviderAccountRuntimeEffects{
+		CloseTerminals: func(string, string) error { return nil }, DisposeAdapter: func(string, string) error { return nil }, RefreshProvider: func(string) error { return nil },
+		RefreshAccountUsage: func(string, *string) error { return nil }, RefreshInstanceUsage: func(string) error { return nil }, RefreshAllAccountUsage: func(string) error { return nil }, Warn: func(string, error) {},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bus, err := NewRuntimeEventBus("automatic")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer bus.Close()
+	usage := NewProviderUsage(context.Background(), storage, owner, bus, NewProviderBackgroundPolicy(nil))
+	defer usage.Close()
+	usage.started.Store(true)
+	usage.refreshAfterClaudeTurn("codex", nil)
+	_ = usage.RefreshAllAccounts("codex")
+	handle := func(method, params string) {
+		t.Helper()
+		if _, err := usage.Handle(context.Background(), c.Request{Method: "provider.accounts.usage." + method, Params: json.RawMessage(params)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	handle("list", `{}`)
+	usage.workers.Wait()
+	if _, err := os.Stat(asked); !os.IsNotExist(err) {
+		t.Fatal("usage was read without a request", err)
+	}
+	handle("refresh", `{}`)
+	if _, err := os.Stat(asked); err != nil {
+		t.Fatal("a requested refresh did not read usage", err)
+	}
+	// A sign-in can replace the account's owner. No read follows, so the
+	// desktop must be told to drop the previous owner's usage.
+	events := bus.Subscribe()
+	if err := usage.RefreshAllAccounts("codex"); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	event, err := events.Next(ctx)
+	if err != nil || event.Event.ProviderUsage == nil || event.Event.ProviderUsage.ProviderInstanceID != "codex" || event.Event.ProviderUsage.Status != c.ProviderUsageUnread {
+		t.Fatalf("the previous owner's usage was not cleared: %+v, %v", event.Event.ProviderUsage, err)
+	}
+}
+
 type quotaTestTransport func(*http.Request) (*http.Response, error)
 
 func TestCodexResetAttemptSurvivesUnrelatedTransactionRollback(t *testing.T) {

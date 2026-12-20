@@ -5,14 +5,16 @@ import "encoding/json"
 // ProviderApplicationSettings retains the original singleton document, including
 // absent plugin preferences and explicit null model selections.
 type ProviderApplicationSettings struct {
-	AgentStatusHooksEnabled bool            `json:"agentStatusHooksEnabled"`
-	CheckForUpdates         bool            `json:"checkForUpdates"`
-	DefaultChatModel        *ModelSelection `json:"defaultChatModel"`
-	ChatTitleModel          *ModelSelection `json:"chatTitleModel"`
-	CommitMessageModel      *ModelSelection `json:"commitMessageModel"`
-	CommitMessagePrompt     string          `json:"commitMessagePrompt"`
-	DisabledPluginIDs       *[]string       `json:"disabledPluginIds,omitempty"`
-	DisabledSkillIDs        []string        `json:"disabledSkillIds"`
+	AgentStatusHooksEnabled bool `json:"agentStatusHooksEnabled"`
+	CheckForUpdates         bool `json:"checkForUpdates"`
+	// AutoRefreshUsage lets Hearth read account usage without being asked.
+	AutoRefreshUsage    bool            `json:"autoRefreshUsage"`
+	DefaultChatModel    *ModelSelection `json:"defaultChatModel"`
+	ChatTitleModel      *ModelSelection `json:"chatTitleModel"`
+	CommitMessageModel  *ModelSelection `json:"commitMessageModel"`
+	CommitMessagePrompt string          `json:"commitMessagePrompt"`
+	DisabledPluginIDs   *[]string       `json:"disabledPluginIds,omitempty"`
+	DisabledSkillIDs    []string        `json:"disabledSkillIds"`
 	// ConfigError says why config.toml cannot be used; the settings shown are
 	// the last ones it held validly. It is never saved.
 	ConfigError string `json:"configError,omitempty"`
@@ -56,9 +58,10 @@ func ParseProviderApplicationSettings(data []byte) (*ProviderApplicationSettings
 	o := readSchemaObject(data)
 	o.defaultValue("agentStatusHooksEnabled", "true")
 	o.defaultValue("checkForUpdates", "true")
+	o.defaultValue("autoRefreshUsage", "true")
 	o.defaultValue("commitMessagePrompt", `""`)
 	o.defaultValue("disabledSkillIds", "[]")
-	value := &ProviderApplicationSettings{AgentStatusHooksEnabled: o.boolean("agentStatusHooksEnabled"), CheckForUpdates: o.boolean("checkForUpdates"), CommitMessagePrompt: o.text("commitMessagePrompt", 0, 4000), DisabledSkillIDs: o.stringArray("disabledSkillIds", 1000, 1, -1)}
+	value := &ProviderApplicationSettings{AgentStatusHooksEnabled: o.boolean("agentStatusHooksEnabled"), CheckForUpdates: o.boolean("checkForUpdates"), AutoRefreshUsage: o.boolean("autoRefreshUsage"), CommitMessagePrompt: o.text("commitMessagePrompt", 0, 4000), DisabledSkillIDs: o.stringArray("disabledSkillIds", 1000, 1, -1)}
 	for key, target := range map[string]**ModelSelection{"defaultChatModel": &value.DefaultChatModel, "chatTitleModel": &value.ChatTitleModel, "commitMessageModel": &value.CommitMessageModel} {
 		o.defaultValue(key, "null")
 		if !o.isNull(key) {
