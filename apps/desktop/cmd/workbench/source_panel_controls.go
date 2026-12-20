@@ -126,12 +126,8 @@ func (d *desktop) sourceSummary(ctx *n.Context, s *sourceWorktree) {
 		if cmp := r.comparison; cmp != nil {
 			type metric struct{ value, color string }
 			var metrics []metric
-			if cmp.Ahead > 0 {
-				metrics = append(metrics, metric{"↑" + d.formatCount(cmp.Ahead), "muted-foreground"})
-			}
-			if cmp.Behind > 0 {
-				metrics = append(metrics, metric{"↓" + d.formatCount(cmp.Behind), "muted-foreground"})
-			}
+			target := strings.TrimPrefix(strings.TrimPrefix(r.comparisonTarget, "refs/heads/"), "refs/remotes/")
+			divergence := d.sourceDivergence(cmp.Ahead, cmp.Behind, target)
 			if stats := cmp.LineStats; stats != nil {
 				if stats.Additions > 0 {
 					metrics = append(metrics, metric{"+" + d.formatCount(stats.Additions), "git-added"})
@@ -140,14 +136,40 @@ func (d *desktop) sourceSummary(ctx *n.Context, s *sourceWorktree) {
 					metrics = append(metrics, metric{"−" + d.formatCount(stats.Deletions), "git-deleted"})
 				}
 			}
-			if len(metrics) > 0 {
+			if len(divergence)+len(metrics) > 0 {
 				n.Row(ctx).Shrink(0).Gap(6).AlignItems(n.Center).Children(func() {
+					for _, item := range divergence {
+						d.sourceDivergenceCount(ctx, item).FontSize(t.CaptionFontSize())
+					}
 					for _, metric := range metrics {
 						n.Text(ctx, metric.value).SingleLine().FontSize(t.CaptionFontSize()).FontFeatures("tnum").TextColor(tokens.Color(metric.color))
 					}
 				})
 			}
 		}
+	})
+}
+
+type sourceDivergenceItem struct{ icon, count, label string }
+
+// sourceDivergence lists the nonzero commit counts ahead of and behind target.
+func (d *desktop) sourceDivergence(ahead, behind int, target string) []sourceDivergenceItem {
+	var items []sourceDivergenceItem
+	if ahead > 0 {
+		count := d.formatCount(ahead)
+		items = append(items, sourceDivergenceItem{"ArrowUp02Icon", count, d.tr.SourceControlBranchAhead(ahead, count, target)})
+	}
+	if behind > 0 {
+		count := d.formatCount(behind)
+		items = append(items, sourceDivergenceItem{"ArrowDown02Icon", count, d.tr.SourceControlBranchBehind(behind, count, target)})
+	}
+	return items
+}
+
+func (d *desktop) sourceDivergenceCount(ctx *n.Context, item sourceDivergenceItem) n.Element {
+	return n.Row(ctx).Shrink(0).Gap(2).AlignItems(n.Center).TextColor(d.theme.Tokens.Color("muted-foreground")).Role(n.RoleImage).Label(item.label).Children(func() {
+		n.Icon(ctx, icons.Get(item.icon, false)).Size(14, 14)
+		n.Text(ctx, item.count).SingleLine().FontFeatures("tnum")
 	})
 }
 

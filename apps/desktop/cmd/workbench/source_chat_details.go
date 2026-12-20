@@ -273,17 +273,18 @@ func (d *desktop) chatDetailsGitRows(ctx *n.Context, worktree string, p chatDeta
 			action()
 		}
 	}
-	var divergence []string
-	if s.status.Ahead > 0 {
-		divergence = append(divergence, "↑"+d.formatCount(s.status.Ahead))
+	upstream := ""
+	if s.status.Upstream != nil {
+		upstream = *s.status.Upstream
 	}
-	if s.status.Behind > 0 {
-		divergence = append(divergence, "↓"+d.formatCount(s.status.Behind))
+	divergence := d.sourceDivergence(s.status.Ahead, s.status.Behind, upstream)
+	branchLabel := branch
+	for _, item := range divergence {
+		branchLabel += ", " + item.label
 	}
-	counts := strings.Join(divergence, " ")
-	row(branch, strings.TrimSpace(branch+" "+counts), "GitBranchIcon", "", false, false, func() {
-		if counts != "" {
-			n.Text(ctx, counts).FontFeatures("tnum").TextColor(t.Tokens.Color("muted-foreground"))
+	row(branch, branchLabel, "GitBranchIcon", "", false, false, func() {
+		for _, item := range divergence {
+			d.sourceDivergenceCount(ctx, item)
 		}
 	}, open)
 	count, added, deleted := sourceChangeTotals(s.status)
