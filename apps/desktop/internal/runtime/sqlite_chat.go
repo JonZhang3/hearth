@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/JonZhang3/hearth/internal/core"
@@ -659,9 +660,24 @@ func decodeChatPageActivity(raw string) (c.ChatActivity, error) {
 // carries whole. Smaller outputs are not worth a second read.
 const chatToolOutputInline = 4 << 10
 
-// omitChatToolOutput leaves a finished tool's output for the Desktop to read
-// when the row is expanded. The collapsed row needs none of it: its command,
-// steps, paths and links stay. Rows that show their results without being
+// chatToolCommandInline is the most of a command a presented page carries.
+const chatToolCommandInline = 1 << 10
+
+// shortChatToolCommand returns the start of a long command.
+func shortChatToolCommand(command string) string {
+	if len(command) <= chatToolCommandInline {
+		return command
+	}
+	end := chatToolCommandInline
+	for !utf8.RuneStart(command[end]) {
+		end--
+	}
+	return command[:end] + "…"
+}
+
+// omitChatToolOutput leaves a finished tool's output, and the rest of a long
+// command, for the Desktop to read when the row is expanded. The collapsed row
+// needs neither: its steps, paths and links stay. Rows that show their results without being
 // expanded, edits, Agents, Browser steps and nested tools stay whole.
 func omitChatToolOutput(a *c.ChatActivity) {
 	tool := a.Tool
@@ -670,6 +686,16 @@ func omitChatToolOutput(a *c.ChatActivity) {
 		return
 	}
 	a.Detail, a.OutputOmitted = "", true
+	a.Title = shortChatToolCommand(a.Title)
+	if command, ok := a.Payload["command"].(string); ok {
+		a.Payload["command"] = shortChatToolCommand(command)
+	}
+	for i := range tool.Actions {
+		// A search row finds its path in the command, so it needs all of it.
+		if action := &tool.Actions[i]; action.Type != "search" {
+			action.Command = shortChatToolCommand(action.Command)
+		}
+	}
 	for i := range tool.Results {
 		result := &tool.Results[i]
 		if result.Kind != "link" {

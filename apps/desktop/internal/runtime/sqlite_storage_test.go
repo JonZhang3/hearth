@@ -1587,8 +1587,8 @@ func TestChatToolStoragePreservesOutputWithoutPersistingCredentials(t *testing.T
 	t.Fatal("reopened Chat lost the completed command")
 }
 
-// A large finished tool output can always be read back whole, with every
-// command step. The Runtime's own reads keep it, so nothing it writes back can
+// A large finished tool output or command can always be read back whole, with
+// every command step. The Runtime's own reads keep it, so nothing it writes back can
 // lose it.
 func TestChatToolOutputLeftOutOfThePageReadsBackWhole(t *testing.T) {
 	t.Parallel()
@@ -1609,10 +1609,13 @@ func TestChatToolOutputLeftOutOfThePageReadsBackWhole(t *testing.T) {
 	}
 	command := strings.Repeat("build output line\n", 2_000)
 	lookup := strings.Repeat("documentation result\n", 2_000)
+	script := "python - <<'EOF'\n" + strings.Repeat("print('数据')\n", 2_000) + "EOF"
 	execution := &chatExecution{logicalTurn: logical, input: c.ChatSendInput{ThreadID: "thread"}}
 	for _, item := range []map[string]any{
 		{"id": "build", "type": "commandExecution", "command": "make", "status": "completed", "aggregatedOutput": command,
 			"commandActions": []any{map[string]any{"type": "unknown", "command": "make"}}},
+		{"id": "script", "type": "commandExecution", "command": script, "status": "completed", "aggregatedOutput": "ok",
+			"commandActions": []any{map[string]any{"type": "unknown", "command": script}}},
 		{"id": "lookup", "type": "mcpToolCall", "server": "docs", "tool": "search", "status": "completed",
 			"result": map[string]any{"content": []any{map[string]any{"type": "text", "text": lookup}}}},
 	} {
@@ -1637,7 +1640,7 @@ func TestChatToolOutputLeftOutOfThePageReadsBackWhole(t *testing.T) {
 		}
 		return value.(*c.ChatThreadSnapshot)
 	}
-	want := map[string]string{"build": command, "lookup": lookup}
+	want := map[string]string{"build": command, "lookup": lookup, "script": "ok"}
 	page := read(c.ChatHistoryRead{WorktreeID: "tool-output", ThreadID: "thread"})
 	internal, err := storage.ReadChatSnapshot("thread", 25, nil)
 	if err != nil {
@@ -1654,6 +1657,14 @@ func TestChatToolOutputLeftOutOfThePageReadsBackWhole(t *testing.T) {
 		}
 		if item == "build" && (len(whole.Tool.Actions) != 1 || whole.Tool.Actions[0].Command != "make") {
 			t.Fatalf("expanding the command lost its steps: %+v", whole.Tool.Actions)
+		}
+		if item == "script" {
+			if !shown.OutputOmitted || len(shown.Tool.Actions) != 1 || len(shown.Tool.Actions[0].Command) >= len(script) {
+				t.Fatal("the page carries a long command without offering the rest")
+			}
+			if len(whole.Tool.Actions) != 1 || whole.Tool.Actions[0].Command != script || whole.Payload["command"] != script {
+				t.Fatal("expanding a long command did not read all of it back")
+			}
 		}
 		kept := slices.IndexFunc(internal.Activities, func(a c.ChatActivity) bool { return a.ID == shown.ID })
 		if kept < 0 || internal.Activities[kept].OutputOmitted || output(internal.Activities[kept]) != want[item] {

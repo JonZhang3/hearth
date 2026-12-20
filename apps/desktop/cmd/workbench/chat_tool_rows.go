@@ -461,7 +461,7 @@ func wholeChatTool(view *chatView, activity c.ChatActivity, source string) (c.Ch
 	}
 	// Keep what the timeline merged into this row; only the output is read back.
 	whole := *entry.activity
-	activity.Tool, activity.Payload, activity.OutputOmitted = whole.Tool, whole.Payload, false
+	activity.Title, activity.Tool, activity.Payload, activity.OutputOmitted = whole.Title, whole.Tool, whole.Payload, false
 	if whole.Detail != "" {
 		activity.Detail = whole.Detail
 	}

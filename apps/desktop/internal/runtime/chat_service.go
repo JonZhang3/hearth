@@ -103,7 +103,7 @@ func (service *ChatService) AttachAccounts(accounts *ProviderAccountExecutions) 
 }
 
 // OmitToolOutput lets transcript pages and updates leave out large finished
-// tool outputs, which the Desktop reads when a row is expanded. A Relay keeps
+// tool outputs and the rest of long commands, which the Desktop reads when a row is expanded. A Relay keeps
 // them: an older desktop behind it could not read them back.
 func (service *ChatService) OmitToolOutput() { service.omitToolOutput = true }
 
@@ -113,9 +113,14 @@ func (service *ChatService) AttachProviderUsage(usage *ProviderUsage) { service.
 // AttachPathSearch routes Composer searches to the Worktree's owning host.
 func (service *ChatService) AttachPathSearch(router *FileHostRouter) { service.pathSearch = router }
 
+// readPresentedChat reads the latest transcript page for the Desktop to show.
+func (service *ChatService) readPresentedChat(id string) (*c.ChatThreadSnapshot, error) {
+	return service.storage.readChatHistory(c.ChatHistoryRead{ThreadID: id, TurnLimit: 25}, nil, nil, "", service.omitToolOutput)
+}
+
 func (service *ChatService) publish(id string) (*c.ChatThreadSnapshot, error) {
 	service.settleAgentSummary(id)
-	snapshot, err := service.storage.readChatHistory(c.ChatHistoryRead{ThreadID: id, TurnLimit: 25}, nil, nil, "", service.omitToolOutput)
+	snapshot, err := service.readPresentedChat(id)
 	if err != nil {
 		return nil, err
 	}

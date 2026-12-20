@@ -264,7 +264,7 @@ type ChatActivity struct {
 	CreatedAt     string          `json:"createdAt"`
 	UpdatedAt     string          `json:"updatedAt"`
 	// OutputOmitted marks a finished tool whose transcript page left out its
-	// output. Reading the activity alone returns all of it.
+	// output and the rest of a long command. Reading the activity alone returns all of it.
 	OutputOmitted bool `json:"outputOmitted,omitempty"`
 }
 

@@ -33,7 +33,7 @@ func (service *ChatService) OpenTab(input c.ChatTabOpenInput) (*c.ChatTabCreateR
 	service.sessions.mu.Lock()
 	defer service.sessions.drainNotifications()
 	defer service.sessions.mu.Unlock()
-	snapshot, err := service.storage.ReadChatSnapshot(input.ThreadID, 25, nil)
+	snapshot, err := service.readPresentedChat(input.ThreadID)
 	if err != nil {
 		return nil, err
 	}
@@ -52,7 +52,7 @@ func (service *ChatService) OpenTab(input c.ChatTabOpenInput) (*c.ChatTabCreateR
 				Active       bool   `json:"active"`
 			}
 			if json.Unmarshal(thread.Branch, &candidate) == nil && candidate.RootThreadID == branch.RootThreadID && candidate.Active {
-				snapshot, err = service.storage.ReadChatSnapshot(thread.ID, 25, nil)
+				snapshot, err = service.readPresentedChat(thread.ID)
 				if err != nil {
 					return nil, err
 				}
