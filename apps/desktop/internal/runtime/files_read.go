@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -23,24 +24,25 @@ var videoTypes = map[string]string{
 	".mp4": "video/mp4", ".m4v": "video/mp4", ".mov": "video/quicktime", ".webm": "video/webm",
 }
 
-// mediaTypes are the image and audio formats whose type the system's table may
-// not know.
+// mediaTypes are the other formats that a Diff shows rather than reads as text.
+// The system's table may not know them, or names other text files as media.
 var mediaTypes = map[string]string{
+	".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp",
+	".avif": "image/avif", ".svg": "image/svg+xml", ".pdf": "application/pdf",
 	".apng": "image/apng", ".bmp": "image/bmp", ".ico": "image/x-icon", ".tif": "image/tiff", ".tiff": "image/tiff",
 	".heic": "image/heic", ".heif": "image/heif", ".jfif": "image/jpeg",
 	".mp3": "audio/mpeg", ".wav": "audio/wav", ".flac": "audio/flac", ".ogg": "audio/ogg", ".oga": "audio/ogg",
 	".m4a": "audio/mp4", ".aac": "audio/aac", ".opus": "audio/ogg", ".aif": "audio/aiff", ".aiff": "audio/aiff",
 }
 
-func fileMimeType(p string) string {
+// mediaMimeType is the type of a file that the desktop can show, or "".
+func mediaMimeType(p string) string {
 	extension := strings.ToLower(path.Ext(p))
-	if video := videoTypes[extension]; video != "" {
-		return video
-	}
-	if media := mediaTypes[extension]; media != "" {
-		return media
-	}
-	return mime.TypeByExtension(extension)
+	return cmp.Or(videoTypes[extension], mediaTypes[extension])
+}
+
+func fileMimeType(p string) string {
+	return cmp.Or(mediaMimeType(p), mime.TypeByExtension(strings.ToLower(path.Ext(p))))
 }
 
 func fileResult(p string, info os.FileInfo, raw []byte, recoverText bool) c.FileReadResult {

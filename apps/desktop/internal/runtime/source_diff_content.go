@@ -166,7 +166,7 @@ func sourceWorkingFile(ctx context.Context, root *os.Root, path string) (sourceS
 	if err != nil && !sourceAbsent(ctx, err) {
 		return sourceSnapshot{}, err
 	}
-	status, err := sourceGit(ctx, dir, "status", "--porcelain", "-z")
+	status, err := sourceGit(ctx, dir, "--no-optional-locks", "status", "--porcelain", "-z")
 	if err != nil {
 		return sourceSnapshot{}, err
 	}
@@ -193,14 +193,15 @@ func describeSourceDiff(ctx context.Context, dir, path, previous string, left, r
 		}
 		mimeType := ""
 		if !s.symlink && s.commit == "" {
-			mimeType = fileMimeType(side.path)
+			mimeType = mediaMimeType(side.path)
 		}
 		*side.out = &c.SourceControlDiffSide{Size: s.size, MimeType: mimeType, Object: s.object, Version: s.version, LFSMissing: s.lfsMissing, Commit: s.commit, Dirty: s.dirty}
 		submodule = submodule || s.commit != ""
 		tooLarge = tooLarge || s.tooLarge
 		unreadable = unreadable || s.lfsMissing
-		// An SVG is also text, which is read first unless it is too long.
-		preview = preview || sourcePreviewType(mimeType) && (s.tooLarge || mimeType != "image/svg+xml")
+		// An SVG is also text, which is read first unless it is too long. A PDF
+		// may look like text, though no one reads it so.
+		preview = preview || mimeType != "" && (s.tooLarge || mimeType != "image/svg+xml")
 	}
 	result.Unchanged = left.same(right)
 	if left.lfs || right.lfs {
@@ -219,7 +220,7 @@ func describeSourceDiff(ctx context.Context, dir, path, previous string, left, r
 		switch {
 		case !ok:
 			result.State = "binary"
-		case len(left.data)+len(right.data) > sourceDiffLimit || len(texts[0])+len(texts[1]) > 2*sourceDiffLimit:
+		case len(left.data)+len(right.data) > sourceDiffLimit || len(texts[0])+len(texts[1]) > sourceDiffLimit:
 			result.State = "too-large"
 		default:
 			left.data, right.data = texts[0], texts[1]
@@ -232,12 +233,6 @@ func describeSourceDiff(ctx context.Context, dir, path, previous string, left, r
 		}
 	}
 	return nil
-}
-
-// sourcePreviewType is whether the desktop shows this type rather than its
-// text. A PDF may look like text, though no one reads it so.
-func sourcePreviewType(mimeType string) bool {
-	return mimeType == "application/pdf" || strings.HasPrefix(mimeType, "image/") || strings.HasPrefix(mimeType, "audio/") || strings.HasPrefix(mimeType, "video/")
 }
 
 // sourceEncodings orders the encodings that fit a text equally well.

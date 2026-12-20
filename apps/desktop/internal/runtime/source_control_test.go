@@ -816,6 +816,20 @@ func TestSourceDiffReadsLegacyTextAndRejectsBinary(t *testing.T) {
 	if diff, err := readSourceDiff(ctx, root, c.GitDiffSource{Kind: "status", Area: "unstaged", Path: "data.bin"}); err != nil || diff.State != "binary" {
 		t.Fatalf("binary data was read as text: %#v, %v", diff, err)
 	}
+	// Systems name .ts a video, yet it is source that must be reviewed by line.
+	write("a.ts", "let a = 1\n")
+	git("add", "--", "a.ts")
+	write("a.ts", "let a = 2\n")
+	if diff, err := readSourceDiff(ctx, root, c.GitDiffSource{Kind: "status", Area: "unstaged", Path: "a.ts"}); err != nil || diff.State != "text" {
+		t.Fatalf("TypeScript was not compared as text: %#v, %v", diff, err)
+	}
+	// Converted text grows, and must still fit what an SSH host can send.
+	write("a.c", strings.Repeat(legacy, 2_900_000/len(legacy)))
+	git("add", "--", "a.c")
+	write("a.c", strings.Repeat(legacy, 2_900_000/len(legacy)+1))
+	if diff, err := readSourceDiff(ctx, root, c.GitDiffSource{Kind: "status", Area: "unstaged", Path: "a.c"}); err != nil || diff.State != "too-large" {
+		t.Fatalf("converted text exceeded the limit: %s, %v", diff.State, err)
+	}
 }
 
 // A Git LFS pointer stands for content: the content is compared when this host
@@ -849,6 +863,21 @@ func TestSourceDiffResolvesLFSContent(t *testing.T) {
 	diff, err = readSourceDiff(ctx, root, c.GitDiffSource{Kind: "status", Area: "unstaged", Path: "b.txt"})
 	if err != nil || diff.State != "binary" || !diff.Old.LFSMissing || diff.Old.Size != int64(len("content elsewhere\n")) {
 		t.Fatalf("missing LFS content was not reported: %#v, %v", diff, err)
+	}
+	base := strings.TrimSpace(git("rev-parse", "HEAD"))
+	next, changed := pointer("old content\nadded\n")
+	folder = filepath.Join(root.Name(), ".git", "lfs", "objects", next[:2], next[2:4])
+	if err := os.MkdirAll(folder, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(folder, next), []byte("old content\nadded\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	write("a.txt", changed)
+	git("commit", "-am", "lfs edit")
+	diff, err = readSourceDiff(ctx, root, c.GitDiffSource{Kind: "committed", Target: base, Path: "a.txt"})
+	if err != nil || diff.State != "text" || diff.Additions == nil || *diff.Additions != 1 || *diff.Deletions != 0 {
+		t.Fatalf("committed LFS lines were not counted: %#v, %v", diff, err)
 	}
 }
 

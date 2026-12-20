@@ -702,7 +702,9 @@ func readSourceDiff(ctx context.Context, root *os.Root, src c.GitDiffSource) (c.
 	if !left.exists && !right.exists && src.Area != c.GitDiffAreaCombined {
 		result.State = "missing"
 	}
-	if result.State == "text" && (src.Kind == "commit" || src.Area == c.GitDiffAreaCombined) {
+	// Git counts no lines for a committed LFS file or UTF-16 text.
+	uncounted := src.Kind == "committed" && (result.Additions == nil || result.Deletions == nil)
+	if result.State == "text" && (src.Kind == "commit" || src.Area == c.GitDiffAreaCombined || uncounted) {
 		if stats, ok := sourceSnapshotLineStats(ctx, left.data, right.data); ok {
 			result.Additions, result.Deletions = &stats.Additions, &stats.Deletions
 		}
