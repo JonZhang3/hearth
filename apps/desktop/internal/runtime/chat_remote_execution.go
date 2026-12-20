@@ -1021,7 +1021,7 @@ func (e *RemoteChatExecution) uploadAttachment(ctx context.Context, owner archiv
 	upload := uuid.NewString()
 	transfer, progress, done := e.local.copies.begin(ctx, input.BatchID)
 	defer done()
-	if size > c.ChatAttachmentRelayLimit {
+	if e.streamsAttachment(transfer, owner.host, size) {
 		err = e.streamAttachment(transfer, owner, requestID, input.ThreadID, upload, source, size, progress)
 	} else {
 		err = e.relayAttachment(transfer, owner, requestID, input.ThreadID, upload, source, size, progress)
@@ -1033,8 +1033,8 @@ func (e *RemoteChatExecution) uploadAttachment(ctx context.Context, owner archiv
 		}
 		return nil, err
 	}
-	// The whole file has arrived. Stopping now would leave its outcome unknown.
-	done()
+	// The whole file has arrived. Stopping now would leave its outcome unknown,
+	// so the commit does not end with the transfer, whose progress stays whole.
 	commit, err := json.Marshal(c.ChatAttachmentUploadCommit{ThreadID: input.ThreadID, UploadID: upload, BatchID: input.BatchID, Replacement: input.Replacement, SeparateMessage: input.SeparateMessage, Name: input.Name, Size: int(size)})
 	if err != nil {
 		return nil, err
@@ -1043,6 +1043,16 @@ func (e *RemoteChatExecution) uploadAttachment(ctx context.Context, owner archiv
 	flush := 90*time.Second + time.Duration(size/(10<<20))*time.Second
 	flush = min(flush, time.Duration(c.RemoteRequestMaxTimeoutMS)*time.Millisecond)
 	return e.forwardWithin(ctx, flush, owner, requestID, c.ChatAttachmentUploadCommitMethod, commit, input.ThreadID)
+}
+
+// streamsAttachment reports whether a file goes over an SSH channel of its own.
+// A host that cannot take one there still takes what fits through its Relay.
+func (e *RemoteChatExecution) streamsAttachment(ctx context.Context, host string, size int64) bool {
+	if size <= c.ChatAttachmentRelayLimit || size > c.ChatFileAttachmentLimit {
+		return size > c.ChatAttachmentRelayLimit
+	}
+	client, err := e.relay(ctx, host)
+	return err != nil || e.transport != nil && relaySupports(client, RemoteAttachmentFileCapability)
 }
 
 // cancelUpload asks the host to free a failed upload. A host that cannot be
@@ -1064,7 +1074,10 @@ func (e *RemoteChatExecution) cancelUpload(ctx context.Context, owner archiveOwn
 func (e *RemoteChatExecution) relayAttachment(ctx context.Context, owner archiveOwner, requestID, thread, upload string, source io.ReaderAt, size int64, progress *attachmentCopy) error {
 	for offset := int64(0); offset < size; offset += c.ChatImageRelayChunkBytes {
 		data := make([]byte, min(c.ChatImageRelayChunkBytes, size-offset))
-		if _, err := source.ReadAt(data, offset); err != nil && err != io.EOF {
+		if count, err := source.ReadAt(data, offset); count < len(data) {
+			if err == io.EOF {
+				err = errAttachmentChanged
+			}
 			return err
 		}
 		chunk, err := json.Marshal(c.ChatAttachmentUploadChunk{ThreadID: thread, UploadID: upload, Offset: int(offset), Size: int(size), Data: data})

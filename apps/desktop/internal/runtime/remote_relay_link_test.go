@@ -928,6 +928,14 @@ func TestSSHChatAttachmentSpanningRelayFramesLandsOnItsHost(t *testing.T) {
 	if _, err := f.hostStore.ReadChatSnapshot(thread, 1, nil); err != nil {
 		t.Fatal("the host discarded an unsent Chat that holds an attachment", err)
 	}
+	// A host without the channel for large files takes every size its Relay can.
+	if f.execution.streamsAttachment(f.ctx, f.target.ID, c.ChatFileAttachmentLimit) {
+		t.Fatal("the host is refused a file that its Relay can take")
+	}
+	// A file that lost its end while it was sent must not be filled up to size.
+	if err := f.execution.relayAttachment(f.ctx, archiveOwner{}, "shrunk", thread, uuid.NewString(), strings.NewReader("short"), 10, &attachmentCopy{}); !errors.Is(err, errAttachmentChanged) {
+		t.Fatal("a shortened file was sent as whole", err)
+	}
 }
 
 // localShellTransport runs the host's commands on this machine.

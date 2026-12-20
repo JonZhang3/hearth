@@ -62,6 +62,8 @@ type attachmentContent struct {
 	store  func(dir *os.Root, pending string) error
 }
 
+var errAttachmentChanged = errors.New("the attachment changed while it was copied")
+
 // attachmentCopies tracks the files being copied for a desktop, by batch, so it
 // can follow and stop them.
 type attachmentCopies struct {
@@ -373,7 +375,7 @@ func copyAttachmentFile(dir *os.Root, path string, contents io.Reader, size int6
 	}
 	copied, err := io.Copy(file, contents)
 	if err == nil && copied != size {
-		err = errors.New("the attachment changed while it was copied")
+		err = errAttachmentChanged
 	}
 	if err == nil {
 		err = file.Sync()
