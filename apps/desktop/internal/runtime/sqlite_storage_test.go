@@ -22,6 +22,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -5237,6 +5238,31 @@ func TestExplorerFileOperationsPreserveWorktreeOwnershipAndExistingData(t *testi
 	if err != nil || string(chunk) != "reco" {
 		t.Fatal("authorized preview failed", string(chunk), err)
 	}
+	// A player that seeks cancels reads the host has not finished. They must
+	// not make the host refuse the read for the new position.
+	held := files.previews[preview.ResourceID]
+	held.mu.Lock()
+	abandoned, abandon := context.WithCancel(ctx)
+	var reads sync.WaitGroup
+	for range 8 {
+		reads.Go(func() { _, _ = files.ReadPreview(abandoned, "window-a", preview.ResourceID, preview.Version, 0, 4) })
+	}
+	time.Sleep(50 * time.Millisecond)
+	abandon()
+	sought := make(chan error, 1)
+	go func() {
+		chunk, err := files.ReadPreview(ctx, "window-a", preview.ResourceID, preview.Version, 4, 4)
+		if err == nil && string(chunk) != "vere" {
+			err = fmt.Errorf("read %q", chunk)
+		}
+		sought <- err
+	}()
+	time.Sleep(50 * time.Millisecond)
+	held.mu.Unlock()
+	if err := <-sought; err != nil {
+		t.Fatal("abandoned reads blocked the new position", err)
+	}
+	reads.Wait()
 	if err = os.Rename(filepath.Join(root, "recovered.txt"), filepath.Join(root, "recovered-original.txt")); err != nil {
 		t.Fatal(err)
 	}

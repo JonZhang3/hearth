@@ -155,6 +155,18 @@ func (f *FileService) validPreview(p *filePreview) error {
 	}
 	return nil
 }
+
+// previewReadLimit is how many ranges one owner reads at a time.
+const previewReadLimit = 4
+
+// previewReadSlots makes further reads of an owner wait rather than fail: a
+// player that seeks cancels reads, which can still run here as it asks for
+// the new position.
+type previewReadSlots struct {
+	slots chan struct{}
+	users int // reads that run or wait
+}
+
 func (f *FileService) ReadPreview(ctx context.Context, owner, resource, version string, offset int64, length int) ([]byte, error) {
 	f.previewMu.Lock()
 	p := f.previews[resource]
@@ -166,20 +178,27 @@ func (f *FileService) ReadPreview(ctx context.Context, owner, resource, version 
 		f.previewMu.Unlock()
 		return nil, errors.New("Invalid preview range")
 	}
-	if f.previewReads[owner] >= 4 {
-		f.previewMu.Unlock()
-		return nil, errors.New("Too many concurrent preview reads")
+	reads := f.previewReads[owner]
+	if reads == nil {
+		reads = &previewReadSlots{slots: make(chan struct{}, previewReadLimit)}
+		f.previewReads[owner] = reads
 	}
-	f.previewReads[owner]++
+	reads.users++
 	f.previewMu.Unlock()
 	defer func() {
 		f.previewMu.Lock()
-		f.previewReads[owner]--
-		if f.previewReads[owner] == 0 {
+		reads.users--
+		if reads.users == 0 {
 			delete(f.previewReads, owner)
 		}
 		f.previewMu.Unlock()
 	}()
+	select {
+	case reads.slots <- struct{}{}:
+		defer func() { <-reads.slots }()
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 	p.mu.Lock()
 	if err := ctx.Err(); err != nil {
 		p.mu.Unlock()

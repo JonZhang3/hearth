@@ -34,7 +34,7 @@ type FileService struct {
 	fileEvents     *RuntimeEventBus
 	previewMu      sync.Mutex
 	previews       map[string]*filePreview
-	previewReads   map[string]int
+	previewReads   map[string]*previewReadSlots
 	previewsClosed bool
 	resources      *WorktreeResources
 	storage        *SQLiteStorage
@@ -43,7 +43,7 @@ type FileService struct {
 
 func NewFileService(storage *SQLiteStorage, resources *WorktreeResources) *FileService {
 	ctx, cancel := context.WithCancel(context.Background())
-	return &FileService{watchContext: ctx, cancelWatches: cancel, watches: map[string]*fileWatchState{}, resources: resources, storage: storage, queue: &KeyedOperationQueue{}, previews: map[string]*filePreview{}, previewReads: map[string]int{}}
+	return &FileService{watchContext: ctx, cancelWatches: cancel, watches: map[string]*fileWatchState{}, resources: resources, storage: storage, queue: &KeyedOperationQueue{}, previews: map[string]*filePreview{}, previewReads: map[string]*previewReadSlots{}}
 }
 
 var fileDrivePrefix = regexp.MustCompile(`^[A-Za-z]:`)
