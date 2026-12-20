@@ -60,7 +60,7 @@ func (d *desktop) openSourceDiffFind(v *sourceDiffView, key string) {
 	if previous := v.files[v.findFile]; previous != nil && v.findFile != key {
 		previous.reveal = nil
 	}
-	v.findFile = key
+	v.findFile, v.focused = key, key
 	v.findInputFocus = true
 	if f := v.files[key]; f != nil {
 		f.open = true
@@ -148,6 +148,7 @@ func (d *desktop) sourceDiffFindBar(ctx *n.Context, v *sourceDiffView) {
 
 func (v *sourceDiffView) requestDiffLine(key string, f *sourceDiffFile, target editor.DiffLineRange) {
 	v.settlingFocus = ""
+	v.focused = key
 	f.reveal, f.revealPrepared = &target, false
 	f.open = true
 	f.state.SetSelectedLines(target, true)

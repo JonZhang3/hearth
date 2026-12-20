@@ -12,7 +12,7 @@ func (d *desktop) imageLightbox(ctx *n.Context, p *u.ImageLightboxState) {
 		CloseLabel: tr.ChatComposerClose(), DownloadLabel: tr.ChatImagePreviewDownload(),
 		PreviousLabel: tr.ChatImagePreviewPrevious(), NextLabel: tr.ChatImagePreviewNext(),
 		ZoomInLabel: tr.BrowserZoomIn(), ZoomOutLabel: tr.BrowserZoomOut(), ResetZoomLabel: tr.BrowserResetZoom(),
-		VideoLabels: d.videoLabels(),
+		VideoLabels: d.videoLabels(), Sound: &d.mediaSound,
 	})
 	d.lightboxShown = d.lightboxShown || p.Showing()
 }
@@ -31,7 +31,12 @@ func (d *desktop) syncWindowButtons() {
 }
 
 func (d *desktop) videoLabels() u.VideoLabels {
-	return u.VideoLabels{Play: d.tr.MediaPreviewPlay(), Pause: d.tr.MediaPreviewPause(), Position: d.tr.MediaPreviewPosition()}
+	tr := d.tr
+	return u.VideoLabels{
+		Play: tr.MediaPreviewPlay(), Pause: tr.MediaPreviewPause(), Position: tr.MediaPreviewPosition(),
+		Volume: tr.MediaPreviewVolume(), Mute: tr.MediaPreviewMute(), Unmute: tr.MediaPreviewUnmute(), Speed: tr.MediaPreviewSpeed(),
+		FullScreen: tr.MediaPreviewFullScreen(), ExitFullScreen: tr.MediaPreviewExitFullScreen(),
+	}
 }
 
 func (d *desktop) openImageLightbox(p *u.ImageLightboxState, item u.ImageLightboxItem, fill bool) {

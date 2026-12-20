@@ -67,7 +67,16 @@ type diffMediaSide struct {
 // diffSound adapts a decoded sound to the shared controls.
 type diffSound struct{ *audio.Player }
 
-func (diffSound) Ready() bool { return true }
+func (diffSound) Ready() bool     { return true }
+func (diffSound) Buffering() bool { return false }
+
+func (s diffSound) ChangeVolume(volume float64) { s.SetVolume(volume) }
+func (s diffSound) Rate() float64               { return s.Speed() }
+
+func (s diffSound) ChangeRate(rate float64) {
+	// Speech keeps its voice at any speed.
+	s.SetPreservesPitch(rate != 1).SetSpeed(rate)
+}
 
 type diffPDFState struct {
 	apart    bool
@@ -147,11 +156,12 @@ func (s *diffMediaStore) show(m *diffMedia) {
 }
 
 // update takes new versions, keeping a side whose content is the same unless
-// reading it failed.
+// reading it failed, which a streamed video only does while it plays.
 func (m *diffMedia) update(result *c.SourceControlDiff) {
 	for i, next := range []*c.SourceControlDiffSide{result.Old, result.New} {
 		side := &m.sides[i]
-		if !side.unread && !side.pdf.unread && side.source != nil && next != nil && side.source.Version == next.Version && side.source.MimeType == next.MimeType {
+		lost := side.unread || side.streams() && side.player != nil && side.player.Err() != nil
+		if !lost && !side.pdf.unread && side.source != nil && next != nil && side.source.Version == next.Version && side.source.MimeType == next.MimeType {
 			side.source = next
 			continue
 		}
@@ -194,7 +204,7 @@ func (s *diffMediaSide) media() u.MediaPlayer {
 	case s.sound != nil:
 		return s.sound
 	case s.player != nil && s.kind() == "video":
-		return s.player
+		return u.VideoMedia{VideoPlayer: s.player}
 	}
 	return nil
 }
@@ -221,6 +231,12 @@ func (s *diffMediaSide) kind() string {
 	return ""
 }
 
+// streams is whether the version plays as it is read. A repository version is
+// unpacked whole first.
+func (s *diffMediaSide) streams() bool { return s.kind() == "video" && s.source.Object == "" }
+
+func (s *diffMediaSide) tooLarge() bool { return !s.streams() && s.source.Size > diffPreviewLimit }
+
 func sourceDiffPicture(result *c.SourceControlDiff) bool {
 	return slices.ContainsFunc([]*c.SourceControlDiffSide{result.Old, result.New}, func(side *c.SourceControlDiffSide) bool {
 		return side != nil && strings.HasPrefix(side.MimeType, "image/")
@@ -230,7 +246,7 @@ func sourceDiffPicture(result *c.SourceControlDiff) bool {
 // loadDiffMedia reads and decodes one version, at most two at a time across
 // every Diff.
 func (d *desktop) loadDiffMedia(worktree, path string, s *diffMediaSide) {
-	if s.cancel != nil || s.failed || s.kind() == "" || s.source.Size > diffPreviewLimit {
+	if s.cancel != nil || s.failed || s.kind() == "" || s.tooLarge() {
 		return
 	}
 	if d.diffMedia.slots == nil {
@@ -262,6 +278,10 @@ func (d *desktop) loadDiffMedia(worktree, path string, s *diffMediaSide) {
 	}
 	life, cancel := context.WithCancel(context.Background())
 	s.cancel = cancel
+	if s.streams() {
+		d.streamDiffVideo(life, worktree, path, s)
+		return
+	}
 	go func() {
 		data, err := read(life)
 		unread := err != nil
@@ -301,6 +321,29 @@ func (d *desktop) loadDiffMedia(worktree, path string, s *diffMediaSide) {
 				player.SetLoop(true)
 			case player != nil:
 				player.Pause()
+			}
+			d.window.Invalidate()
+		})
+	}()
+}
+
+// streamDiffVideo plays the Worktree's file as it is read, until life ends.
+func (d *desktop) streamDiffVideo(life context.Context, worktree, path string, s *diffMediaSide) {
+	go func() {
+		ctx, stop := context.WithTimeout(life, 45*time.Second)
+		defer stop()
+		stream, err := d.openWorktreeVideo(ctx, worktree, path)
+		context.AfterFunc(life, func() { d.videoStreams.close(stream) })
+		mygo.RunOnMain(func() {
+			if life.Err() != nil {
+				return
+			}
+			s.unread = err != nil
+			if err == nil {
+				s.player, err = video.OpenURL(stream.url)
+			}
+			if s.failed = err != nil; !s.failed {
+				s.player.Pause()
 			}
 			d.window.Invalidate()
 		})
@@ -484,10 +527,11 @@ func (d *desktop) sourceDiffContent(ctx *n.Context, v *sourceDiffView, src c.Git
 		}
 		for _, i := range shown {
 			side := &m.sides[i]
-			n.Column(ctx.Key(i)).FillWidth().MinWidth(0).Gap(8).AlignItems(n.Center).Children(func() {
+			column := n.Column(ctx.Key(i)).FillWidth().MinWidth(0).Gap(8).AlignItems(n.Center)
+			column.Children(func() {
 				d.sourceDiffSideHeading(ctx, side, i, len(shown) > 1)
 				if media {
-					d.sourceDiffMediaSide(ctx, side, i, scale)
+					d.sourceDiffMediaSide(ctx, column, m, i, scale)
 				}
 			})
 		}
@@ -557,7 +601,7 @@ func (d *desktop) sourceDiffSideProblem(s *diffMediaSide) string {
 		return d.tr.SourceControlDiffLfsMissing()
 	case s.kind() == "":
 		return ""
-	case s.source.Size > diffPreviewLimit:
+	case s.tooLarge():
 		return d.tr.SourceControlDiffPreviewTooLarge()
 	case s.failed || s.pdf.failed || s.player != nil && s.player.Err() != nil:
 		return d.tr.SourceControlDiffPreviewUnavailable()
@@ -565,8 +609,8 @@ func (d *desktop) sourceDiffSideProblem(s *diffMediaSide) string {
 	return ""
 }
 
-func (d *desktop) sourceDiffMediaSide(ctx *n.Context, s *diffMediaSide, i int, scale float32) {
-	t := d.theme
+func (d *desktop) sourceDiffMediaSide(ctx *n.Context, column n.Element, m *diffMedia, i int, scale float32) {
+	t, s := d.theme, &m.sides[i]
 	if problem := d.sourceDiffSideProblem(s); problem != "" {
 		n.Text(ctx, problem).TextAlign(n.Center).TextColor(t.Tokens.Color("muted-foreground"))
 		return
@@ -593,28 +637,40 @@ func (d *desktop) sourceDiffMediaSide(ctx *n.Context, s *diffMediaSide, i int, s
 			t.Skeleton(ctx).Size(w, h)
 			return
 		}
+		player := s.player
+		screen := func() {
+			d.openVideoScreen(player, &s.controls, label, func() bool {
+				if s.player != player {
+					return false
+				}
+				// Its row may leave the list as the window grows.
+				d.diffMedia.show(m)
+				return true
+			})
+		}
 		frame(func() {
 			if s.picture != nil {
 				n.Image(ctx, s.picture).Size(w, h).Shrink(0).Radius(u.RadiusLG).Label(label)
 				return
 			}
-			view := n.Video(ctx, s.player).Size(w, h).Shrink(0).Fit(n.Contain).Radius(u.RadiusLG).Label(label)
-			if s.kind() == "video" && view.Clicked() {
-				u.ToggleVideo(s.player)
+			if s.kind() == "video" {
+				d.videoPicture(ctx, player, w, h, label, screen)
+				return
 			}
+			n.Video(ctx, player).Size(w, h).Shrink(0).Fit(n.Contain).Radius(u.RadiusLG).Label(label)
 		})
 		if s.kind() == "video" {
-			t.VideoControls(ctx, &s.controls, s.player, d.videoLabels(), u.InlineVideoControls).FillWidth().MaxWidth(480).Shrink(0)
+			d.mediaBar(ctx, column, &s.controls, s.media(), screen, false)
 		}
 	case "pdf":
 		// Only a rename between formats pairs a document with a picture.
 		n.Text(ctx, d.tr.SourceControlDiffPreviewUnavailable()).TextColor(t.Tokens.Color("muted-foreground"))
 	case "audio":
 		if s.sound == nil {
-			t.Skeleton(ctx).Height(40).FillWidth().MaxWidth(480)
+			t.Skeleton(ctx).Height(40).FillWidth().MaxWidth(u.VideoControlsWidth)
 			return
 		}
-		t.VideoControls(ctx, &s.controls, s.sound, d.videoLabels(), u.InlineVideoControls).FillWidth().MaxWidth(480).Shrink(0)
+		d.mediaBar(ctx, column, &s.controls, s.sound, nil, false)
 		// Nothing else builds the window as a sound plays.
 		if s.sound.Playing() && !s.ticking {
 			s.ticking = true

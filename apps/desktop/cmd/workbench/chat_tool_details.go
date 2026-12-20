@@ -33,6 +33,8 @@ func toolText(values ...any) string {
 type chatToolPatchState struct {
 	raw   string
 	valid bool
+	large bool
+	stats c.SourceControlLineStats
 	diff  editor.DiffState
 }
 
@@ -96,17 +98,30 @@ func (d *desktop) chatNonCommandDetails(ctx *n.Context, view *chatView, a c.Chat
 		box := n.Column(key).FillWidth().MinWidth(0)
 		state := n.Local(box, "patch", func() chatToolPatchState { return chatToolPatchState{} })
 		if state.raw != change.patch {
-			state.raw, state.valid = change.patch, false
+			state.raw, state.valid, state.large = change.patch, false, len(change.patch) > diffEditBytes
+			if state.large {
+				size := patchChangeSize(change.patch)
+				state.stats, state.diff = c.SourceControlLineStats{Additions: size.added, Deletions: size.deleted}, editor.DiffState{}
+			}
 			patch := change.patch
 			if strings.HasPrefix(patch, "@@") {
 				patch = "--- a/file\n+++ b/file\n" + patch
 			}
-			if parsed, err := editor.ParsePatch(patch); err == nil && len(parsed) == 1 {
+			if state.large {
+				// Only its line counts are shown.
+			} else if parsed, err := editor.ParsePatch(patch); err == nil && len(parsed) == 1 {
 				state.diff.SetPatch(parsed[0])
 				state.valid = true
 			}
 		}
 		box.Children(func() {
+			if state.large {
+				if state.stats != (c.SourceControlLineStats{}) {
+					n.Row(key).Gap(4).Children(func() { d.sourceDiffStatsText(key, state.stats) })
+				}
+				n.Text(key, d.tr.SourceControlDiffTooLargeDescription()).TextColor(d.theme.Tokens.Color("muted-foreground"))
+				return
+			}
 			if !state.valid {
 				d.chatToolCodeSection(key, d.tr.ToolDetailsOutput(), change.patch, "", change.patch, "")
 				return

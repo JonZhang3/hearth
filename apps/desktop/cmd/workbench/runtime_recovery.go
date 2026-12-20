@@ -46,6 +46,7 @@ func (d *desktop) recoverRuntime() {
 		sidebar, sidebarErr := d.client.GetSidebarState(ctx)
 		mygo.RunOnMain(func() {
 			d.runtimeRecovering = false
+			d.connectionEpoch++
 			if d.runtimeRecoveryPending {
 				d.window.Invalidate()
 				return

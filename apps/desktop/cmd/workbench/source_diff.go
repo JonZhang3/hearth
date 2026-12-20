@@ -58,6 +58,7 @@ type sourceDiffFile struct {
 	hunkIndex                         int
 	copiedUntil                       time.Time
 	media                             diffMedia
+	changedBytes                      int
 }
 
 func sourceDiffKey(src c.GitDiffSource) string {
@@ -298,6 +299,9 @@ func (d *desktop) reloadSourceDiff(v *sourceDiffView) {
 						}
 					}
 				}
+				if v.oneAtATime() {
+					v.keepOneOpen()
+				}
 				if v.restoring {
 					for i, src := range entries {
 						if v.fileKey(src.GitDiffSource) == v.prefs.Anchor {
@@ -358,6 +362,10 @@ func (d *desktop) loadSourceDiffFile(v *sourceDiffView, src c.GitDiffSource, f *
 		defer cancel()
 		var result c.SourceControlDiff
 		err := d.client.Request(ctx, "git.diff", c.SourceControlRequest{WorktreeID: worktree, Source: src}, &result)
+		var size diffChangeSize
+		if err == nil {
+			size = limitSourceDiff(&result)
+		}
 		mygo.RunOnMain(func() {
 			f.loading = false
 			if err != nil {
@@ -369,9 +377,10 @@ func (d *desktop) loadSourceDiffFile(v *sourceDiffView, src c.GitDiffSource, f *
 				f.failure = ""
 				f.rawStats = nil
 				f.hunkIndex = -1
-				if f.result != nil && f.result.State == "patch" && result.State == "text" {
+				if f.result != nil && f.result.State == "patch" && result.State == "text" || result.State == "too-large" {
 					f.state = editor.DiffState{}
 				}
+				f.changedBytes = size.bytes
 				f.result = &result
 				f.media.update(&result)
 				if result.Additions != nil && result.Deletions != nil {
@@ -607,7 +616,7 @@ func (d *desktop) sourceDiffToolbar(ctx *n.Context, v *sourceDiffView) {
 		if allOpen {
 			expandIcon, expandLabel = "UnfoldLessIcon", tr.DiffViewerCollapseAll()
 		}
-		if d.sourceIcon(ctx, expandLabel, expandIcon, len(v.entries) == 0).Clicked() {
+		if d.sourceIcon(ctx, expandLabel, expandIcon, len(v.entries) == 0 || !allOpen && v.oneAtATime()).Clicked() {
 			v.expandAll = !allOpen
 			for _, f := range v.files {
 				f.open = v.expandAll
@@ -683,6 +692,18 @@ func (d *desktop) sourceDiff(ctx *n.Context, tab *c.GitDiffTab) {
 		if len(v.entries) == 0 {
 			n.Text(ctx, tr.DiffViewerEmpty()).Padding(8)
 			return
+		}
+		if v.oneAtATime() {
+			n.Text(ctx, tr.DiffViewerOneAtATime()).FillWidth().Padding(6, 18).FontSize(t.CaptionFontSize()).
+				TextColor(t.Tokens.Color("muted-foreground")).Role(n.RoleStatus)
+			if v.keepOneOpen() {
+				// Closing a file above moves the one just opened.
+				if file := v.files[v.focused]; file != nil && file.open {
+					v.pendingFocus = v.focused
+					v.applyPendingFocus()
+				}
+				d.saveSourceDiff(v)
+			}
 		}
 		if row, inset, ready := v.list.ScrollAnchor(); ready && row < len(v.entries) {
 			key := v.fileKey(v.entries[row].GitDiffSource)

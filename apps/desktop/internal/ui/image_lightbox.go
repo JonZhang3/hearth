@@ -64,6 +64,8 @@ type ImageLightboxOptions struct {
 	PreviousLabel, NextLabel                  string
 	ZoomInLabel, ZoomOutLabel, ResetZoomLabel string
 	VideoLabels                               VideoLabels
+	// Sound is the volume that videos play at.
+	Sound *MediaSound
 }
 
 // OpenGallery shows items[index] and steps through the others.
@@ -488,8 +490,8 @@ func (t *Theme) videoLightbox(ctx *n.Context, p *ImageLightboxState, o ImageLigh
 				if !event.Canceled {
 					if p.backdropPress && !onVideo {
 						p.open = false
-					} else if !p.backdropPress && onVideo {
-						ToggleVideo(player)
+					} else if !p.backdropPress && onVideo && player != nil {
+						ToggleMedia(VideoMedia{player})
 					}
 				}
 				p.backdropPress = false
@@ -521,6 +523,8 @@ func (t *Theme) videoLightbox(ctx *n.Context, p *ImageLightboxState, o ImageLigh
 		if player == nil {
 			return
 		}
-		t.VideoControls(ctx, &p.controls, player, o.VideoLabels, OverlayVideoControls).Opacity(p.flight.progress).Absolute().Bottom(24).LeftPercent(50).TranslatePercent(-50, 0).Width(min(480, windowW-48))
+		media, controls := VideoMedia{player}, VideoControlsOptions{Labels: o.VideoLabels, Colors: OverlayVideoControls, Sound: o.Sound}
+		MediaKeys(func(key n.Key) bool { return panel.OverlayShortcut(0, key) && p.open }, media, controls, true)
+		t.VideoControls(ctx, &p.controls, media, controls).Opacity(p.flight.progress).Absolute().Bottom(24).LeftPercent(50).TranslatePercent(-50, 0).Width(min(VideoControlsWidth, windowW-48))
 	})
 }

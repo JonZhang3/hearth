@@ -39,6 +39,7 @@ type desktop struct {
 	mcpVault                    func(string, string) (string, error)
 	historyPreviewDirs          []string
 	visiblePDFs, visibleVideos  []*fileView
+	videoStreams                videoStreams
 	diffMedia                   diffMediaStore
 	quitRequest                 *desktopQuitRequest
 	hideAfterFullScreen         bool
@@ -84,6 +85,10 @@ type desktop struct {
 	toaster                     u.ToasterState
 	captures                    u.CaptureTrayState
 	captureLightbox             u.ImageLightboxState
+	connectionEpoch             uint64       // grows when the Runtime or an SSH host is back
+	mediaSound                  u.MediaSound // of every player
+	videoScreen                 *videoScreen
+	videoScreenLeaving          bool // the window leaves full screen once it entered
 	lightboxShown               bool // an image or video covers the window in this build
 	windowButtonsHidden         bool
 	captureWatches              map[string]context.CancelFunc
@@ -356,6 +361,8 @@ func main() {
 			d.setToastWindow(d.window)
 			d.reloadPreferences()
 			d.refreshProjects()
+			// Attached files may have moved while another app was in front.
+			d.window.Invalidate()
 			if v := d.explorer.views[d.explorer.activeWorktree]; v != nil {
 				d.scheduleExplorerGit(v)
 			}
@@ -368,6 +375,7 @@ func main() {
 		mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) { d.beginQuit() })
 		mygo.App.OnQuitCanceled(d.dropUnstartedQuit)
 		d.window.OnClose(d.handleApplicationClose)
+		d.watchVideoScreen()
 		// Close Tab and the close button hide the window; the Dock
 		// icon brings it back.
 		mygo.App.OnActivate(func(hasVisibleWindows bool) {
@@ -765,6 +773,7 @@ func (d *desktop) render(ctx *n.Context) {
 				d.settingsPage(ctx)
 			}
 		})
+		d.videoScreenOverlay(ctx.Key("video-screen"))
 		// Project and Worktree dialogs open from both the Sidebar and Project settings.
 		d.worktreeRenameDialog(ctx)
 		d.worktreeRemovalDialog(ctx)

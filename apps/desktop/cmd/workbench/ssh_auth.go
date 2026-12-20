@@ -35,6 +35,9 @@ func (d *desktop) mountSSHAuthentication() {
 		}
 		state := *event.State
 		mygo.RunOnMain(func() {
+			if state.Status == "connected" && d.sshAuth.connections[state.ConnectionProfileID].Status != "connected" {
+				d.connectionEpoch++
+			}
 			d.sshAuth.connections[state.ConnectionProfileID] = state
 			if d.window != nil {
 				d.window.Invalidate()

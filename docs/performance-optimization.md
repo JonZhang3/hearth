@@ -34,7 +34,7 @@ These are internal limits, with no new user settings. Byte values estimate retai
 | Highlight Worker                | Terminate after 5 idle minutes; cancel queued work without consumers                                          |
 | Unused Markdown images          | 100 entries / 64 MiB; images above 8 MiB released after their last consumer; deferred URL revocations counted |
 | Runtime streaming message cache | 32 messages / 16 MiB; sequence-fenced and cleared when a turn settles                                         |
-| Binary resources                | 128 retained handles; reads at most 1 MiB and 4 concurrent reads per window; existing 50 MiB file limit       |
+| Binary resources                | 128 retained handles; reads at most 1 MiB and 4 concurrent reads per window; readers limit the size, and videos play in ranges |
 | Provider processes              | 30-minute idle threshold, 60-second scan of resident sessions only                                            |
 
 ## Measurements
