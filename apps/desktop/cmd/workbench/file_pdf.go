@@ -39,6 +39,9 @@ type filePDFState struct {
 	current         int
 	anchor, head    cera.DocPos
 	dragging        bool
+	// unread is whether it failed before its content arrived, so that reading
+	// it again may succeed.
+	unread bool
 }
 
 type pdfMatch struct {
@@ -106,9 +109,8 @@ func (d *desktop) openPDF(s *filePDFState, read func(context.Context) ([]byte, e
 	life, cancel := context.WithCancel(context.Background())
 	*s = filePDFState{ctx: life, cancel: cancel, pages: map[int]*pdfPage{}, workers: make(chan struct{}, 2), scale: 1}
 	go func() {
-		limited, stop := context.WithTimeout(life, 45*time.Second)
-		data, err := read(limited)
-		stop()
+		data, err := read(life)
+		unread := err != nil
 		var doc *pdfviewer.Document
 		if err == nil && life.Err() == nil {
 			doc, err = pdfviewer.Open(life, data)
@@ -117,7 +119,7 @@ func (d *desktop) openPDF(s *filePDFState, read func(context.Context) ([]byte, e
 			if life.Err() != nil {
 				return
 			}
-			s.doc, s.failed = doc, err != nil
+			s.doc, s.failed, s.unread = doc, err != nil, unread
 			d.window.Invalidate()
 		})
 	}()
@@ -152,6 +154,8 @@ func (d *desktop) filePDF(ctx *n.Context, tab *c.FileTab, v *fileView) {
 	if state.result != v.result || state.ctx == nil {
 		file := *tab
 		d.openPDF(state, func(ctx context.Context) ([]byte, error) {
+			ctx, stop := context.WithTimeout(ctx, 45*time.Second)
+			defer stop()
 			if file.ExternalPath != nil {
 				var data []byte
 				err := d.client.Request(ctx, "terminal.link.preview", terminalFileRequest(&file), &data)

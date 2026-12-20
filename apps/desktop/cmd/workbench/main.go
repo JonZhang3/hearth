@@ -704,7 +704,9 @@ func (d *desktop) render(ctx *n.Context) {
 	d.diffMedia.beginBuild()
 	defer func() {
 		d.syncWindowButtons()
-		d.diffMedia.endBuild()
+		if d.diffMedia.endBuild() {
+			ctx.AnimationFrame()
+		}
 		for _, v := range previous {
 			if !slices.Contains(d.visiblePDFs, v) {
 				v.pdf.hide()

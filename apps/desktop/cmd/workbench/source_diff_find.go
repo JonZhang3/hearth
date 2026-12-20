@@ -64,6 +64,7 @@ func (d *desktop) openSourceDiffFind(v *sourceDiffView, key string) {
 	v.findInputFocus = true
 	if f := v.files[key]; f != nil {
 		f.open = true
+		f.media.picture = false
 	}
 	d.saveSourceDiff(v)
 }

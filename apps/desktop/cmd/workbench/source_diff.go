@@ -797,6 +797,11 @@ func (d *desktop) sourceDiff(ctx *n.Context, tab *c.GitDiffTab) {
 					}
 					if d.sourceIcon(ctx, label, icon, !f.open).Clicked() {
 						f.media.picture = !f.media.picture
+						// Find searches the source, which the image replaces.
+						if f.media.picture && v.findFile == key {
+							v.findFile, f.reveal = "", nil
+							d.saveSourceDiff(v)
+						}
 					}
 				}
 				copyIcon := "Copy01Icon"

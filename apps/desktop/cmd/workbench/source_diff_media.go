@@ -30,8 +30,11 @@ const (
 	// diffMediaRetained bounds the files whose decoded content stays in memory
 	// after they scroll out of view.
 	diffMediaRetained = 6
-	diffPictureHeight = 420
-	diffPDFSplitWidth = 640
+	// diffAnimationPixels bounds the frames of a GIF, which are all decoded at
+	// once to a byte each. A longer one shows its first frame.
+	diffAnimationPixels = 64_000_000
+	diffPictureHeight   = 420
+	diffPDFSplitWidth   = 640
 )
 
 // diffMedia presents the two versions of a file that has no text to compare.
@@ -48,6 +51,7 @@ type diffMediaSide struct {
 	source        *c.SourceControlDiffSide
 	cancel        context.CancelFunc
 	failed        bool
+	unread        bool // failed before its content arrived
 	width, height float32
 
 	picture  n.ImageSource
@@ -86,7 +90,37 @@ func (s *diffMediaStore) beginBuild() {
 	s.previous, s.visible = s.visible, nil
 }
 
-func (s *diffMediaStore) endBuild() {
+// playOne pauses the other media when one starts, and reports whether it did.
+// It needs every visible file, as the one playing may be anywhere among them.
+func (s *diffMediaStore) playOne() bool {
+	var started *diffMediaSide
+	for _, m := range s.visible {
+		for i := range m.sides {
+			side := &m.sides[i]
+			media := side.media()
+			playing := media != nil && media.Playing()
+			if playing && !side.played {
+				started = side
+			}
+			side.played = playing
+		}
+	}
+	paused := false
+	if started != nil {
+		for _, m := range s.visible {
+			for i := range m.sides {
+				if side := &m.sides[i]; side != started && side.played {
+					side.pause()
+					paused = true
+				}
+			}
+		}
+	}
+	return paused
+}
+
+// endBuild reports whether it changed what the build showed.
+func (s *diffMediaStore) endBuild() bool {
 	for _, m := range s.previous {
 		if !slices.Contains(s.visible, m) {
 			m.hide()
@@ -98,6 +132,7 @@ func (s *diffMediaStore) endBuild() {
 		s.recent = s.recent[1:]
 		m.close()
 	}
+	return s.playOne()
 }
 
 func (s *diffMediaStore) show(m *diffMedia) {
@@ -111,11 +146,12 @@ func (s *diffMediaStore) show(m *diffMedia) {
 	s.recent = append(s.recent, m)
 }
 
-// update takes new versions, keeping a side whose content is the same.
+// update takes new versions, keeping a side whose content is the same unless
+// reading it failed.
 func (m *diffMedia) update(result *c.SourceControlDiff) {
 	for i, next := range []*c.SourceControlDiffSide{result.Old, result.New} {
 		side := &m.sides[i]
-		if side.source != nil && next != nil && side.source.Version == next.Version && side.source.MimeType == next.MimeType {
+		if !side.unread && !side.pdf.unread && side.source != nil && next != nil && side.source.Version == next.Version && side.source.MimeType == next.MimeType {
 			side.source = next
 			continue
 		}
@@ -209,6 +245,9 @@ func (d *desktop) loadDiffMedia(worktree, path string, s *diffMediaSide) {
 			return nil, ctx.Err()
 		}
 		defer func() { <-slots }()
+		// Waiting for the other files takes none of this one's time.
+		ctx, stop := context.WithTimeout(ctx, 90*time.Second)
+		defer stop()
 		prefix := kind + "/"
 		if kind == "pdf" {
 			prefix = source.MimeType
@@ -224,9 +263,8 @@ func (d *desktop) loadDiffMedia(worktree, path string, s *diffMediaSide) {
 	life, cancel := context.WithCancel(context.Background())
 	s.cancel = cancel
 	go func() {
-		limited, stop := context.WithTimeout(life, 90*time.Second)
-		defer stop()
-		data, err := read(limited)
+		data, err := read(life)
+		unread := err != nil
 		var picture n.ImageSource
 		var player *n.VideoPlayer
 		var sound *audio.Player
@@ -251,7 +289,7 @@ func (d *desktop) loadDiffMedia(worktree, path string, s *diffMediaSide) {
 				}
 				return
 			}
-			s.failed = err != nil
+			s.failed, s.unread = err != nil, unread
 			s.picture, s.player = picture, player
 			if sound != nil {
 				s.sound = &diffSound{sound}
@@ -281,6 +319,9 @@ func decodeDiffPicture(mimeType string, data []byte) (n.ImageSource, *n.VideoPla
 		// The frames are composed at full size, so the picture limit applies.
 		if size, _, err := image.DecodeConfig(bytes.NewReader(data)); err != nil || size.Width <= 0 || size.Height <= 0 || size.Width > 24_000_000/size.Height {
 			return nil, nil, errors.New("unsupported image")
+		}
+		if mimeType == "image/gif" && gifPixels(data) > diffAnimationPixels {
+			return still(decodePreviewBitmap(data))
 		}
 		decoder, err := open(data)
 		if err != nil {
@@ -325,6 +366,40 @@ func decodeDiffPicture(mimeType string, data []byte) (n.ImageSource, *n.VideoPla
 		return n.NewBitmap(picture), nil, nil
 	}
 	return still(decodePreviewBitmap(data))
+}
+
+// gifPixels counts the pixels of every frame without decoding them.
+func gifPixels(data []byte) int {
+	const header, descriptor = 13, 10
+	if len(data) < header {
+		return 0
+	}
+	table := func(flags byte) int {
+		if flags&0x80 == 0 {
+			return 0
+		}
+		return 3 << (flags&7 + 1)
+	}
+	pixels, at := 0, header+table(data[10])
+	for at < len(data) {
+		switch data[at] {
+		case 0x21: // an extension
+			at += 2
+		case 0x2c: // a frame
+			if at+descriptor > len(data) {
+				return pixels
+			}
+			pixels += int(binary.LittleEndian.Uint16(data[at+5:])) * int(binary.LittleEndian.Uint16(data[at+7:]))
+			at += descriptor + table(data[at+9]) + 1
+		default:
+			return pixels
+		}
+		for at < len(data) && data[at] != 0 {
+			at += 1 + int(data[at])
+		}
+		at++
+	}
+	return pixels
 }
 
 // decodeIconImage decodes one picture of an ICO file: a PNG, or a BMP without
@@ -417,7 +492,6 @@ func (d *desktop) sourceDiffContent(ctx *n.Context, v *sourceDiffView, src c.Git
 			})
 		}
 	})
-	m.playOne(&d.diffMedia)
 }
 
 // shownSides lists the versions to show: one when the other does not exist or
@@ -442,25 +516,6 @@ func (m *diffMedia) pictureScale(shown []int, width float32) float32 {
 		return 1
 	}
 	return min(1, width/w, diffPictureHeight/h)
-}
-
-// playOne pauses the other media when one starts.
-func (m *diffMedia) playOne(store *diffMediaStore) {
-	for i := range m.sides {
-		side := &m.sides[i]
-		media := side.media()
-		playing := media != nil && media.Playing()
-		if playing && !side.played {
-			for _, other := range store.visible {
-				for j := range other.sides {
-					if &other.sides[j] != side {
-						other.sides[j].pause()
-					}
-				}
-			}
-		}
-		side.played = playing
-	}
 }
 
 func (d *desktop) sourceDiffSideLabel(i int) string {
