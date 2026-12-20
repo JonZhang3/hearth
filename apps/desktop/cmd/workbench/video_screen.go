@@ -108,7 +108,7 @@ func (d *desktop) mediaBar(ctx *n.Context, around n.Element, state *u.VideoContr
 		return
 	}
 	options := u.VideoControlsOptions{Labels: d.videoLabels(), Colors: u.InlineVideoControls, Sound: &d.mediaSound, ToggleFullScreen: screen}
-	if u.MediaKeys(func(key n.Key) bool { return around.Shortcut(0, key) }, media, options, volume) {
+	if u.MediaKeys(ctx, func(key n.Key) bool { return around.Shortcut(0, key) }, media, options, volume) {
 		ctx.AnimationFrame()
 	}
 	d.theme.VideoControls(ctx, state, media, options).FillWidth().MaxWidth(u.VideoControlsWidth).Shrink(0)
@@ -138,7 +138,7 @@ func (d *desktop) videoScreenOverlay(ctx *n.Context) {
 				screen.touched = now
 			}
 		})
-		if u.MediaKeys(func(key n.Key) bool { return panel.OverlayShortcut(0, key) }, media, options, true) {
+		if u.MediaKeys(ctx, func(key n.Key) bool { return panel.OverlayShortcut(0, key) }, media, options, true) {
 			screen.touched = now
 			ctx.AnimationFrame()
 		}

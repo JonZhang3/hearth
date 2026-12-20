@@ -524,7 +524,7 @@ func (t *Theme) videoLightbox(ctx *n.Context, p *ImageLightboxState, o ImageLigh
 			return
 		}
 		media, controls := VideoMedia{player}, VideoControlsOptions{Labels: o.VideoLabels, Colors: OverlayVideoControls, Sound: o.Sound}
-		MediaKeys(func(key n.Key) bool { return panel.OverlayShortcut(0, key) && p.open }, media, controls, true)
+		MediaKeys(ctx, func(key n.Key) bool { return panel.OverlayShortcut(0, key) && p.open }, media, controls, true)
 		t.VideoControls(ctx, &p.controls, media, controls).Opacity(p.flight.progress).Absolute().Bottom(24).LeftPercent(50).TranslatePercent(-50, 0).Width(min(VideoControlsWidth, windowW-48))
 	})
 }

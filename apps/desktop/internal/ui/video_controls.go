@@ -31,6 +31,7 @@ const (
 	mediaVolumeStep   = .1
 	mediaBufferDelay  = 300 * time.Millisecond
 	mediaVolumeWidth  = 72
+	mediaTrackHeight  = 32  // as the buttons beside it
 	mediaVolumeMinBar = 420 // narrower, only the mute button remains
 	mediaTimeMinBar   = 280 // narrower, the position gets the room of the times
 )
@@ -68,7 +69,7 @@ type MediaSound struct {
 	muted bool
 	// quiet is how far the volume is turned down, so the zero value is loud.
 	quiet float64
-	// last is quiet as it was before the volume was dragged to nothing.
+	// last is quiet as it was before the volume was turned to nothing.
 	last float64
 }
 
@@ -83,9 +84,26 @@ func (s *MediaSound) volume() float64 {
 
 func (s *MediaSound) set(volume float64) {
 	s.muted, s.quiet = false, 1-max(0, min(1, volume))
+	// Steps add up inexactly, and near silence would not count as silent.
 	if s.quiet < .001 {
 		s.quiet = 0
+	} else if s.quiet > .999 {
+		s.quiet = 1
 	}
+}
+
+// settle keeps the volume as the one to return to from silence. A drag settles
+// only where it ends, so one to nothing returns to where it began.
+func (s *MediaSound) settle() {
+	if s.quiet < 1 {
+		s.last = s.quiet
+	}
+}
+
+func (s *MediaSound) step(by float64) {
+	s.settle()
+	s.set(s.volume() + by)
+	s.settle()
 }
 
 func (s *MediaSound) toggle() {
@@ -155,8 +173,9 @@ func seekMedia(player MediaPlayer, by time.Duration) {
 
 // MediaKeys acts on the keys that pressed reports, and reports whether one was:
 // Space plays, the arrows seek, M mutes and F goes full screen. volume adds the
-// vertical arrows, for a player that does not scroll with a page.
-func MediaKeys(pressed func(n.Key) bool, player MediaPlayer, o VideoControlsOptions, volume bool) bool {
+// vertical arrows, for a player that does not scroll with a page. A key held
+// down goes on seeking and changing the volume, but toggles only once.
+func MediaKeys(ctx *n.Context, pressed func(n.Key) bool, player MediaPlayer, o VideoControlsOptions, volume bool) bool {
 	keys := []n.Key{n.KeySpace, n.KeyLeft, n.KeyRight, n.KeyM}
 	if volume {
 		keys = append(keys, n.KeyUp, n.KeyDown)
@@ -168,6 +187,9 @@ func MediaKeys(pressed func(n.Key) bool, player MediaPlayer, o VideoControlsOpti
 	for _, key := range keys {
 		// Asking for a key is what claims it, so every one is asked for.
 		if !pressed(key) {
+			continue
+		}
+		if ctx.ShortcutRepeated() && (key == n.KeySpace || key == n.KeyM || key == n.KeyF) {
 			continue
 		}
 		acted = true
@@ -183,9 +205,9 @@ func MediaKeys(pressed func(n.Key) bool, player MediaPlayer, o VideoControlsOpti
 		case n.KeyM:
 			o.Sound.toggle()
 		case n.KeyUp:
-			o.Sound.set(o.Sound.volume() + mediaVolumeStep)
+			o.Sound.step(mediaVolumeStep)
 		case n.KeyDown:
-			o.Sound.set(o.Sound.volume() - mediaVolumeStep)
+			o.Sound.step(-mediaVolumeStep)
 		case n.KeyF:
 			o.ToggleFullScreen()
 		}
@@ -301,9 +323,7 @@ func (t *Theme) mediaVolume(ctx *n.Context, s *VideoControlsState, player MediaP
 						OnValueChange: change,
 						OnValueCommit: func(values []float64) {
 							change(values)
-							if sound.quiet < 1 {
-								sound.last = sound.quiet
-							}
+							sound.settle()
 						},
 					})
 					t.mediaTrack(ctx, parts, float32(values[0]), o.Colors)
@@ -365,7 +385,8 @@ func (t *Theme) videoScrubber(ctx *n.Context, s *VideoControlsState, player Medi
 	n.Box(ctx).FillWidth().ObserveInput(func(event n.InputEvent) {
 		switch event.Kind {
 		case n.InputKeyDown:
-			s.keyed = true
+			// A key pressed during a drag, as to mute, leaves it a drag.
+			s.keyed = !s.scrubbing
 		case n.InputPointerDown:
 			s.keyed = false
 		}
@@ -414,7 +435,8 @@ func (t *Theme) videoScrubber(ctx *n.Context, s *VideoControlsState, player Medi
 // mediaTrack draws a slider of the bar, filled up to fraction.
 func (t *Theme) mediaTrack(ctx *n.Context, parts n.MultiSliderParts, fraction float32, colors VideoControlsColors) {
 	foreground := t.Tokens.Color(colors.Foreground)
-	parts.Root.FillWidth().PaddingX(0).DimDisabled(false).Draw(func(painter *n.Painter, r n.Rect) {
+	// The whole height of the bar takes the pointer, not only the thin track.
+	parts.Root.FillWidth().Height(mediaTrackHeight).PaddingX(0).DimDisabled(false).Draw(func(painter *n.Painter, r n.Rect) {
 		// The track ends where the dot does, and fills up to its middle.
 		track := n.Rect{X: r.X + 2, Y: r.Y + (r.H-4)/2, W: r.W - 4, H: 4}
 		painter.Fill(track, t.Tokens.Color(colors.Track), 2)
@@ -423,7 +445,7 @@ func (t *Theme) mediaTrack(ctx *n.Context, parts n.MultiSliderParts, fraction fl
 	// MultiSliderBase places a 16-point thumb over the track's middle: the
 	// dot is drawn smaller inside it, so it stays centered at every point.
 	for _, thumb := range parts.Thumbs {
-		thumb.Radius(8).FocusRing(true).Center().Children(func() {
+		thumb.Top((mediaTrackHeight - 16) / 2).Radius(8).FocusRing(true).Center().Children(func() {
 			n.Box(ctx).Size(12, 12).Radius(6).Background(foreground)
 		})
 	}
