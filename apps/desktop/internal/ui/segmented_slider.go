@@ -4,7 +4,6 @@ import (
 	"math"
 	"time"
 
-	"github.com/JonZhang3/hearth/apps/desktop/internal/icons"
 	n "github.com/egoist/mygo/ui"
 )
 
@@ -99,7 +98,10 @@ func (t *Theme) SegmentedSlider(ctx *n.Context, state *SegmentedSliderState, ste
 	}
 	fraction := float32((state.live - domain) / (float64(last) - domain))
 	tween := t.Tokens.Animation("motion-base", "easing-standard")
-	ratio := slider.AnimateTo("fill", fraction, tween)
+	// The fill, thumb, and label share one critically damped spring so they
+	// glide together and settle without overshooting the rounded caps.
+	glide := n.Animation{Spring: n.SpringOptions{Stiffness: 380, Damping: 36, Mass: .8}}
+	ratio := slider.AnimateTo("fill", fraction, glide)
 	// Interior steps center the thumb on the fill edge. At either endpoint the
 	// thumb centers on the rounded cap, overhanging the track by one point.
 	centerOffset := float32(0)
@@ -108,8 +110,18 @@ func (t *Theme) SegmentedSlider(ctx *n.Context, state *SegmentedSliderState, ste
 	} else if fraction >= 1 {
 		centerOffset = -capRadius
 	}
-	center := width*ratio + slider.AnimateTo("cap-offset", centerOffset, tween)
+	center := width*ratio + slider.AnimateTo("cap-offset", centerOffset, glide)
 
+	// The thumb's brain fills to the selected effort: each step above Off adds
+	// an equal share, so the top step is a full brain.
+	offset := 0
+	if domain == 0 {
+		offset = 1
+	}
+	level := float32(index+1-offset) / float32(max(1, len(steps)-offset))
+	if auto {
+		level = 0
+	}
 	measure, _ := ctx.MeasureText(math.MaxFloat32, n.Span{Text: fillLabel, Font: t.UIFont, Size: t.UIFontSize, Weight: 500})
 	targetFill := width * fraction
 	labelOutside := empty || targetFill < measure+31
@@ -127,15 +139,29 @@ func (t *Theme) SegmentedSlider(ctx *n.Context, state *SegmentedSliderState, ste
 			labelColor = t.Tokens.Color("muted-foreground")
 		}
 	}
-	left := slider.AnimateTo("label-left", labelLeft, tween)
-	right := slider.AnimateTo("label-right", labelRight, tween)
+	left := slider.AnimateTo("label-left", labelLeft, glide)
+	right := slider.AnimateTo("label-right", labelRight, glide)
 	foreground := t.Tokens.Color("foreground")
 	white := n.RGB(255, 255, 255)
 	reduce := ctx.Preferences().ReduceMotion
-	from, to := effortTone(float32(index) / float32(max(1, len(steps)-1)))
+	tonePosition := float32(index) / float32(max(1, len(steps)-1))
 	if len(steps) == 1 {
-		from, to = effortTone(1)
+		tonePosition = 1
 	}
+	// Walk the tone along the effort palette instead of cross-fading two
+	// end colors, so a multi-step jump passes through the hues between them.
+	// Color change is not motion, so it still blends under reduced motion.
+	tone := slider.AnimateTo("tone", tonePosition, n.Animation{
+		Duration: 360 * time.Millisecond, Ease: n.CubicBezier(.2, 0, 0, 1), NonMotion: true,
+	})
+	from, to := effortTone(tone)
+
+	// An underdamped spring lets the surface slosh past the new level and
+	// settle, like liquid poured in or drained.
+	pour := slider.AnimateTo("brain-level", level, n.Animation{Spring: n.SpringOptions{Stiffness: 300, Damping: 13, Mass: .6}})
+	bolt := slider.AnimateTo("bolt", boolFloat(boost && !auto), n.Animation{Spring: n.SpringOptions{Stiffness: 520, Damping: 19, Mass: .6}})
+	brainShown := max(0, min(1, slider.AnimateTo("brain", boolFloat(!auto), tween)))
+	knobLeft := center - thumbRadius
 	slider.Children(func() {
 		track := n.Box(ctx).Absolute().Left(0).Right(0).Top(0).Height(trackHeight).Radius(capRadius).
 			Background(t.Tokens.Color("state-hover")).IgnoreInput(true).AccessHidden(true)
@@ -173,7 +199,7 @@ func (t *Theme) SegmentedSlider(ctx *n.Context, state *SegmentedSliderState, ste
 					}
 					n.Box(ctx).Absolute().Left((-1.5 + 2*p) * fillWidth).Top(0).Width(2 * fillWidth).Height(trackHeight).
 						LinearGradient(n.LinearGradient{Angle: 105, Stops: []n.GradientStop{
-							{Color: n.Transparent, At: .38}, {Color: white.Alpha(.42), At: .5}, {Color: n.Transparent, At: .62},
+							{Color: n.Transparent, At: .38}, {Color: white.Alpha(.3), At: .5}, {Color: n.Transparent, At: .62},
 						}})
 					if !reduce {
 						lines := []struct{ top, seconds, delay float64 }{{.28, 1.05, -.2}, {.52, .85, -.55}, {.72, 1.25, -.9}, {.40, 1.4, -.35}}
@@ -183,7 +209,7 @@ func (t *Theme) SegmentedSlider(ctx *n.Context, state *SegmentedSliderState, ste
 							w := fillWidth * .32
 							n.Box(ctx).Absolute().Left(w * (-1 + 4.6*x)).Top(trackHeight * float32(line.top)).Width(w).Height(1).
 								Opacity(min(1, p/.2, (1-p)/.2)).LinearGradient(n.LinearGradient{Angle: 90, Stops: []n.GradientStop{
-								{Color: n.Transparent, At: 0}, {Color: white.Alpha(.75), At: 1},
+								{Color: n.Transparent, At: 0}, {Color: white.Alpha(.5), At: 1},
 							}})
 						}
 					}
@@ -218,19 +244,19 @@ func (t *Theme) SegmentedSlider(ctx *n.Context, state *SegmentedSliderState, ste
 		})
 		n.Box(ctx).Absolute().Left(0).Right(0).Top(0).Height(trackHeight).Radius(capRadius).
 			Border(1, t.Tokens.Color("edge")).IgnoreInput(true).AccessHidden(true)
-		if boost && !auto {
-			p := sliderSweep(now.Sub(state.started).Seconds(), .7, reduce)
-			const ringOutset = 2
-			n.Box(ctx).Absolute().Left(center-thumbRadius-ringOutset).Top(-ringOutset).
-				Size(thumbSize+2*ringOutset, thumbSize+2*ringOutset).Radius(thumbRadius+ringOutset).
-				Border(1, t.Tokens.Color("fast").Alpha(.55)).
-				IgnoreInput(true).AccessHidden(true).Opacity(.55+.45*p).Scale(1+.18*p, 1+.18*p)
-			if !reduce {
-				ctx.AnimationFrame()
+		// A tone-colored ripple marks each committed step.
+		if age := now.Sub(state.stepAt); !reduce && !auto && !state.stepAt.IsZero() && age < 480*time.Millisecond {
+			p := float32(n.CubicBezier(0, 0, .2, 1)(float32(age) / float32(480*time.Millisecond)))
+			ripple := to
+			if empty {
+				ripple = t.Tokens.Color("faint-foreground")
 			}
+			n.Box(ctx).Absolute().Left(knobLeft).Top(0).Size(thumbSize, thumbSize).Radius(thumbRadius).
+				Background(ripple.Alpha(.32*(1-p))).Scale(1+.75*p, 1+.75*p).IgnoreInput(true).AccessHidden(true)
+			ctx.AnimationFrame()
 		}
-		knob := n.Box(ctx).Absolute().Left(center-thumbRadius).Top(0).Size(thumbSize, thumbSize).Radius(thumbRadius).
-			Background(white).IgnoreInput(true).AccessHidden(true).AlignItems(n.Center).Justify(n.Center)
+		knob := n.Box(ctx).Absolute().Left(knobLeft).Top(0).Size(thumbSize, thumbSize).Radius(thumbRadius).
+			Background(white).IgnoreInput(true).AccessHidden(true)
 		knob.FocusRing(slider.FocusVisible()).FocusRingOffset(2).FocusRingColor(t.Tokens.Color("ring").Alpha(.7))
 		if auto {
 			knob.Background(n.Transparent).Border(2, white.Alpha(.7))
@@ -249,13 +275,113 @@ func (t *Theme) SegmentedSlider(ctx *n.Context, state *SegmentedSliderState, ste
 			}
 			knob.Scale(scale*(1+.22*squash), scale*(1-.16*squash))
 		}
-		bolt := max(0, min(1, slider.AnimateTo("bolt", boolFloat(boost && !auto), tween)))
-		if bolt > 0 {
-			knob.Children(func() {
-				n.Icon(ctx, icons.Filled("ZapIcon")).Size(14, 14).TextColor(t.Tokens.Color("fast")).
-					Opacity(bolt).Scale(bolt, bolt).Rotate(-30 * (1 - bolt))
-			})
+		if !auto {
+			// A hairline in the effort tone ties the white thumb to the fill.
+			knob.Border(1, slider.AnimateColor("knob-edge", to.Alpha(.22), tween))
 		}
+		knob.Children(func() {
+			const size = float32(17)
+			// Absolute children sit inside the thumb's border, so center the
+			// brain in the area the border leaves.
+			edge := float32(1)
+			if auto {
+				edge = 2
+			}
+			inset := (thumbSize-size)/2 - edge
+			// In Fast mode the seam between the hemispheres becomes a bolt: it
+			// pops in on a spring and flickers briefly every few seconds.
+			charge := max(0, min(1, bolt))
+			flicker := float32(0)
+			if boost && !auto && !reduce {
+				if p := math.Mod(now.Sub(state.started).Seconds()/4, 1); p < .14 {
+					flicker = float32(math.Sin(p / .14 * math.Pi))
+				}
+				ctx.AnimationFrame()
+			}
+			seam := func(straight, struck n.Color) {
+				if charge < 1 {
+					n.Icon(ctx, brainSeam).Absolute().Left(0).Top(0).Size(size, size).TextColor(straight).Opacity(1 - charge)
+				}
+				if bolt > .001 {
+					grow := max(0, bolt) * (1 + .1*flicker)
+					n.Icon(ctx, brainBolt).Absolute().Left(0).Top(0).Size(size, size).
+						TextColor(struck.Mix(white, .35*flicker)).Opacity(charge).Scale(grow, grow).Rotate(-20 * (1 - bolt))
+				}
+			}
+			ink, deep := to, from
+			if empty {
+				ink = t.Tokens.Color("faint-foreground")
+				deep = ink
+			}
+			if brainShown > .001 {
+				brain := n.Box(ctx).Absolute().Left(inset).Top(inset).Size(size, size).Opacity(brainShown)
+				brain.Children(func() {
+					// The vessel: a faint tint inside the outline.
+					n.Icon(ctx, brainSolid).Absolute().Left(0).Top(0).Size(size, size).TextColor(ink.Alpha(.1))
+					n.Icon(ctx, brainFolds).Absolute().Left(0).Top(0).Size(size, size).TextColor(ink.Alpha(.6))
+					seam(ink.Alpha(.6), t.Tokens.Color("fast"))
+					surface := max(0, min(1, pour)) * size
+					// The poured part, clipped from the bottom up to the surface:
+					// deep tone below, lit toward the surface, folds in white.
+					n.Box(ctx).Absolute().Left(0).Right(0).Bottom(0).Height(surface).Clip().Children(func() {
+						n.Box(ctx).Absolute().Left(0).Bottom(0).Size(size, size).Children(func() {
+							n.Icon(ctx, brainSolid).Absolute().Left(0).Top(0).Size(size, size).TextColor(deep.Mix(ink, .35))
+						})
+						// White over the white thumb vanishes, so this light
+						// only shows on the liquid.
+						n.Box(ctx).Absolute().Left(0).Right(0).Top(0).Height(min(size, max(4, surface))).
+							LinearGradient(n.LinearGradient{Angle: 180, Stops: []n.GradientStop{
+								{Color: white.Alpha(.38), At: 0}, {Color: white.Alpha(0), At: 1},
+							}})
+						n.Box(ctx).Absolute().Left(0).Bottom(0).Size(size, size).Children(func() {
+							n.Icon(ctx, brainFolds).Absolute().Left(0).Top(0).Size(size, size).TextColor(white.Alpha(.85))
+							seam(white.Alpha(.85), white)
+						})
+						if reduce {
+							return
+						}
+						// Bubbles rise through the liquid as it is poured in.
+						if age := now.Sub(state.stepAt); state.direction > 0 && !state.stepAt.IsZero() && age < 1100*time.Millisecond {
+							bubbles := []struct{ x, d, delay float32 }{{.36, 1.6, 0}, {.6, 1.2, .12}, {.48, 1.4, .26}, {.68, 1, .38}}
+							for _, b := range bubbles {
+								p := (float32(age.Seconds())/1.1 - b.delay) / .62
+								if p <= 0 || p >= 1 {
+									continue
+								}
+								rise := float32(n.CubicBezier(.3, 0, .6, 1)(p))
+								sway := float32(math.Sin(float64(p)*math.Pi*2)) * .6
+								n.Box(ctx).Absolute().Left(size*b.x+sway-b.d/2).Bottom(1+rise*(surface-3)).Size(b.d, b.d).Radius(b.d / 2).
+									Background(white.Alpha(.75 * min(1, (1-p)/.3)))
+							}
+							ctx.AnimationFrame()
+						}
+						// A glint crosses a full brain now and then at the top step.
+						if peak {
+							p := float32(math.Mod(now.Sub(state.started).Seconds()/3.2, 1)) / .45
+							if p < 1 {
+								x := float32(n.CubicBezier(.4, 0, .2, 1)(p))
+								n.Box(ctx).Absolute().Left((-1.2 + 2.4*x) * size).Top(0).Width(size).Height(size).
+									LinearGradient(n.LinearGradient{Angle: 115, Stops: []n.GradientStop{
+										{Color: n.Transparent, At: .38}, {Color: white.Alpha(.6), At: .5}, {Color: n.Transparent, At: .62},
+									}})
+							}
+							ctx.AnimationFrame()
+						}
+					})
+					// The outline stays crisp above the liquid.
+					n.Icon(ctx, brainOutline).Absolute().Left(0).Top(0).Size(size, size).TextColor(ink)
+					// A soft meniscus rides the surface while it settles.
+					if age := now.Sub(state.stepAt); !reduce && !state.stepAt.IsZero() && surface > 1 && surface < size-1 && age < 650*time.Millisecond {
+						p := float32(age) / float32(650*time.Millisecond)
+						n.Box(ctx).Absolute().Left(2).Right(2).Bottom(surface - .5).Height(1).Radius(.5).
+							LinearGradient(n.LinearGradient{Angle: 90, Stops: []n.GradientStop{
+								{Color: white.Alpha(0), At: 0}, {Color: white.Alpha(.9 * (1 - p)), At: .5}, {Color: white.Alpha(0), At: 1},
+							}})
+						ctx.AnimationFrame()
+					}
+				})
+			}
+		})
 	})
 	if state.dirty && !slider.Pressed() {
 		state.dirty = false
@@ -264,6 +390,21 @@ func (t *Theme) SegmentedSlider(ctx *n.Context, state *SegmentedSliderState, ste
 	}
 	return value, false
 }
+
+// brainShape is the closed outline of Hugeicons AiBrain03Icon, so the brain
+// can be both stroked and filled; brainFoldPaths are its folds, apart from
+// the seam between the hemispheres that Fast mode turns into a bolt.
+const brainShape = `M4 16.5C4 18.157 5.343 19.5 7 19.5C7 20.881 8.119 22 9.5 22C10.881 22 12 20.881 12 19.5C12 20.881 13.119 22 14.5 22C15.881 22 17 20.881 17 19.5C18.657 19.5 20 18.157 20 16.5C20 15.931 19.842 15.399 19.567 14.946C20.953 14.681 22 13.463 22 12C22 10.537 20.953 9.318 19.567 9.053C19.842 8.6 20 8.068 20 7.5C20 5.843 18.657 4.5 17 4.5C17 3.119 15.881 2 14.5 2C13.119 2 12 3.119 12 4.5C12 3.119 10.881 2 9.5 2C8.119 2 7 3.119 7 4.5C5.343 4.5 4 5.843 4 7.5C4 8.069 4.158 8.6 4.433 9.053C3.047 9.318 2 10.537 2 12C2 13.463 3.047 14.681 4.433 14.946C4.158 15.399 4 15.931 4 16.5Z`
+
+const brainFoldPaths = `M7.5 9.5C8.88 9.5 9.5 10.4 9.5 11.5M16.5 14.5C15.12 14.5 14.5 13.6 14.5 12.5M7 14.5H9M15 9.5H17`
+
+var (
+	brainOutline = n.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none"><path d="` + brainShape + `" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round"/></svg>`))
+	brainSolid   = n.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="` + brainShape + `" fill="currentColor"/></svg>`))
+	brainSeam    = n.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none"><path d="M12 4.5V19.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>`))
+	brainBolt    = n.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none"><path d="M13.9 3.6L8.1 12.9H11.7L10.1 20.4L15.9 11.1H12.3L13.9 3.6Z" fill="currentColor" stroke="currentColor" stroke-width="1" stroke-linejoin="round"/></svg>`))
+	brainFolds   = n.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none"><path d="` + brainFoldPaths + `" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>`))
+)
 
 // sliderSweep follows a repeating ease-in-out alternate animation.
 func sliderSweep(elapsed, seconds float64, reduce bool) float32 {
