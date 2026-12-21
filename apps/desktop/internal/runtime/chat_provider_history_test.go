@@ -1955,6 +1955,132 @@ for line in sys.stdin:
 	}
 }
 
+// A slash command such as /code-review, or one a plugin added while Claude
+// ran, can run as a forked sub-agent before Claude starts its reply, and for
+// minutes. The Chat must show that agent while it works, with the turn under
+// way rather than pending, and its steps as it takes them, and keep its report.
+// Only this message's command is its work: Claude's own housekeeping, or a fork
+// run by the reply this message waits behind, must not appear as its agent.
+func TestClaudeShowsForkedCommandAgent(t *testing.T) {
+	t.Parallel()
+	for _, scenario := range []string{"own command", "plugin command", "command added later", "housekeeping", "queued behind other work"} {
+		t.Run(scenario, func(t *testing.T) {
+			t.Parallel()
+			session := uuid.NewString()
+			service, storage, root := fixtureChatService(t, "claude", session, `import json, os, sys, time
+root, scenario, session = os.path.dirname(os.path.realpath(__file__)), `+strconv.Quote(scenario)+", "+strconv.Quote(session)+`
+def out(**event): print(json.dumps({'session_id': session, **event}), flush=True)
+# Claude names a plugin's command with its plugin, however it was typed.
+command = '/plug:review' if scenario == 'plugin command' else '/review'
+def fork(task, description): out(type='system', subtype='task_started', task_id=task, description=description, subagent_type='general-purpose', task_type='local_agent', is_backgrounded=False, skip_transcript=True, ambient=True)
+for line in sys.stdin:
+    event = json.loads(line)
+    if event['type'] == 'control_request':
+        catalog = {'commands':[] if scenario == 'command added later' else [{'name':command[1:]}]} if event['request']['subtype'] == 'initialize' else {}
+        out(type='control_response', response={'request_id':event['request_id'],'subtype':'success','response':catalog})
+        continue
+    if event['type'] != 'user': continue
+    if scenario == 'queued behind other work':
+        out(type='command_lifecycle', command_uuid=event['uuid'], state='queued')
+        fork('earlier', command)
+        out(type='system', subtype='task_notification', task_id='earlier', status='completed', summary=command, skip_transcript=True, ambient=True)
+        out(type='result', subtype='success', origin={'kind':'task-notification'})
+    if scenario == 'command added later': out(type='system', subtype='commands_changed', commands=[{'name':command[1:]}])
+    out(type='command_lifecycle', command_uuid=event['uuid'], state='started')
+    if scenario == 'housekeeping': fork('memory', 'Extract memories')
+    fork('fork', command)
+    # Claude writes the fork's transcript as it works, and replays its steps,
+    # but not its last words, only once it ends.
+    agent = os.path.join(root, 'home', '.claude', 'projects', 'worktree', session, 'subagents')
+    os.makedirs(agent, exist_ok=True)
+    step = {'type':'assistant', 'uuid':'step', 'message':{'id':'step','content':[{'type':'tool_use','id':'diff','name':'Bash','input':{'command':'git diff'}}]}}
+    output = {'type':'user', 'uuid':'output', 'message':{'content':[{'type':'tool_result','tool_use_id':'diff','content':'changes'}]}}
+    report = {'type':'assistant', 'uuid':'report', 'message':{'id':'report','content':[{'type':'text','text':'no findings'}]}}
+    def write(row): open(os.path.join(agent, 'agent-fork.jsonl'), 'a').write(json.dumps({'isSidechain':True, 'agentId':'fork', **row})+'\n')
+    write(step)
+    write(output)
+    while not os.path.exists(os.path.join(root, 'finish')): time.sleep(0.01)
+    write(report)
+    out(type='system', subtype='task_notification', task_id='fork', status='completed', summary=command, skip_transcript=True, ambient=True)
+    out(type='system', subtype='init')
+    for row in (step, output): out(parent_tool_use_id='forked-command-review', agent_id='fork', **row)
+    out(type='assistant', uuid='reply', message={'id':'reply','content':[{'type':'text','text':'reviewed'}]})
+    out(type='result', subtype='success', user_message_uuid=event['uuid'])
+`)
+			agents := func() []c.ChatAgent {
+				storage.mu.Lock()
+				defer storage.mu.Unlock()
+				agents, err := storage.chatAgentsLocked("chat")
+				if err != nil {
+					t.Fatal(err)
+				}
+				return agents
+			}
+			if _, err := service.StartTurn(c.ChatSendInput{ThreadID: "chat", CommandID: "command-first", MessageID: "first", Content: "/review the changes", CreatedAt: chatNow()}); err != nil {
+				t.Fatal(err)
+			}
+			awaitChat(t, storage, "the running review agent", func(*c.ChatThreadSnapshot) bool {
+				return slices.ContainsFunc(agents(), func(a c.ChatAgent) bool { return a.Status == "running" })
+			})
+			if running, _ := storage.ReadChatSnapshot("chat", 25, nil); running.Thread.LatestTurn == nil || running.Thread.LatestTurn.StartedAt == nil {
+				t.Fatal("the turn still waits to start while its command runs")
+			}
+			awaitChat(t, storage, "the review step while it runs", func(*c.ChatThreadSnapshot) bool {
+				var status string
+				_ = storage.conn.QueryRowContext(t.Context(), "SELECT json_extract(snapshot_json,'$.status') FROM chat_provider_agent_activities WHERE parent_thread_id='chat' AND agent_id='fork' AND activity_id='diff'").Scan(&status)
+				return status == "done"
+			})
+			if err := os.WriteFile(filepath.Join(root, "finish"), nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			settledReplies(t, service, storage, "reviewed")
+			shown := agents()
+			want := map[bool]string{true: "/plug:review", false: "/review"}[scenario == "plugin command"]
+			if len(shown) != 1 || shown[0].ID != "fork" || shown[0].Title != want || shown[0].Status != "completed" {
+				t.Fatalf("the Chat shows agents %+v, want only the completed %s fork", shown, want)
+			}
+			var tool, report string
+			if err := storage.conn.QueryRowContext(t.Context(), "SELECT json_extract(snapshot_json,'$.status') FROM chat_provider_agent_activities WHERE parent_thread_id='chat' AND agent_id='fork' AND activity_id='diff'").Scan(&tool); err != nil {
+				t.Fatalf("the review step is not kept under its agent: %v", err)
+			}
+			if err := storage.conn.QueryRowContext(t.Context(), "SELECT json_extract(snapshot_json,'$.content') FROM chat_provider_agent_messages WHERE parent_thread_id='chat' AND agent_id='fork'").Scan(&report); err != nil {
+				t.Fatalf("the review report is not kept under its agent: %v", err)
+			}
+			if tool != "done" || report != "no findings" {
+				t.Fatalf("the review agent kept step %q and report %q", tool, report)
+			}
+		})
+	}
+}
+
+// A read-only side chat may answer only once Claude's init confirms its tools.
+// Claude reports running the message before that init, and the report alone
+// must neither start the turn nor fail it.
+func TestClaudeSideChatWaitsForItsInit(t *testing.T) {
+	t.Parallel()
+	session := uuid.NewString()
+	service, storage, _ := fixtureChatService(t, "claude", session, `import json, sys
+session = `+strconv.Quote(session)+`
+def out(**event): print(json.dumps({'session_id': session, **event}), flush=True)
+for line in sys.stdin:
+    event = json.loads(line)
+    if event['type'] == 'control_request':
+        out(type='control_response', response={'request_id':event['request_id'],'subtype':'success','response':{}})
+    elif event['type'] == 'user':
+        out(type='command_lifecycle', command_uuid=event['uuid'], state='started')
+        out(type='system', subtype='init', permissionMode='default', tools=['mcp__hearth_side_chat__read_thread', 'Read'])
+        out(type='assistant', uuid='reply', message={'id':'reply','content':[{'type':'text','text':'answered'}]})
+        out(type='result', subtype='success', user_message_uuid=event['uuid'])
+`)
+	seedSQLiteThread(t, storage, "ws", "main", map[string]any{"providerInstanceId": "claude", "modelId": "model", "runtimeMode": "claude-default"})
+	sqliteExec(t, storage, "UPDATE chat_threads SET snapshot_json=json_set(snapshot_json,'$.createdBy','side','$.parentThreadId','main','$.sideMode','read-only') WHERE thread_id='chat'")
+	sqliteExec(t, storage, "DELETE FROM provider_sessions WHERE thread_id='chat'")
+	sendFixtureMessage(t, service, "first")
+	if chat := settledReplies(t, service, storage, "answered"); chat.Thread.LatestTurn.State != "done" && chat.Thread.LatestTurn.State != "completed" {
+		t.Fatalf("the side chat ended its turn %s", chat.Thread.LatestTurn.State)
+	}
+}
+
 // Claude deletes old transcripts on its own. The Chat must then continue from
 // what Hearth stored instead of failing every message, and the messages the
 // user sees must not change.

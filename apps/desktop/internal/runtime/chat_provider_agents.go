@@ -366,21 +366,41 @@ func (s *ChatService) codexAgents(e *chatExecution, root, source, method, itemID
 	return s.projectAgent(e, "codex", u)
 }
 
-func (p *chatProviderTurn) claudeAgent(event map[string]any, aliases map[string]string) error {
+// forks tells whether a task Claude describes so runs a slash command of this
+// turn's.
+func (p *chatProviderTurn) claudeAgent(event map[string]any, aliases map[string]string, forks func(description string) bool) error {
 	typ := chatProviderString(event, "type")
 	sub := chatProviderString(event, "subtype")
 	id := chatProviderString(event, "tool_use_id")
 	task := chatProviderString(event, "task_id")
 	if typ == "system" && strings.HasPrefix(sub, "task_") {
-		if sub == "task_started" && event["skip_transcript"] != true && id != "" && (event["task_type"] == "local_agent" || event["task_type"] == "local_workflow" || chatProviderString(event, "subagent_type") != "") {
+		agent := event["task_type"] == "local_agent" || event["task_type"] == "local_workflow" || chatProviderString(event, "subagent_type") != ""
+		if sub == "task_started" && task != "" && agent {
+			title := chatProviderString(event, "subagent_type", "description")
+			switch {
+			case id != "" && event["skip_transcript"] != true:
+				// The Agent tool names its run by its call.
+			case id == "" && forks != nil && forks(chatProviderString(event, "description")):
+				// A forked slash command has no call; Claude describes it by the
+				// command it runs.
+				id, title = task, chatProviderString(event, "description")
+			default:
+				// Claude's own housekeeping, or another run's work.
+				return nil
+			}
 			aliases[task] = id
-			return p.service.projectAgent(p.execution, "claude", providerAgentUpdate{id: id, announce: true, title: chatProviderString(event, "subagent_type", "description"), description: chatProviderString(event, "description"), parent: chatProviderString(event, "parent_tool_use_id"), run: task})
+			return p.service.projectAgent(p.execution, "claude", providerAgentUpdate{id: id, announce: true, title: title, description: chatProviderString(event, "description"), parent: chatProviderString(event, "parent_tool_use_id"), run: task})
 		}
 		if canonical := aliases[task]; canonical != "" {
 			return p.service.projectAgent(p.execution, "claude", providerAgentUpdate{id: canonical, status: agentStatus(chatProviderString(event, "status")), progress: chatProviderString(event, "summary", "description")})
 		}
 	}
+	// A sub-agent's messages name the call that started it. A forked command's
+	// name no call Hearth knows, only its task.
 	parent := chatProviderString(event, "parent_tool_use_id")
+	if !p.execution.providerAgents[parent] {
+		parent = aliases[chatProviderString(event, "agent_id")]
+	}
 	if parent == "" || !p.execution.providerAgents[parent] || typ != "assistant" && typ != "user" {
 		return nil
 	}

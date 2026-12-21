@@ -166,6 +166,19 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 	var limitNotice *c.ChatActivity
 	limitsTold := map[any]bool{}
 	emitNotice := func(a *c.ChatActivity) error { return p.emit("claude.notice", map[string]any{"notice": a}, "") }
+	// bindSession records the session Claude names, then what it said there first.
+	bindSession := func(session string) error {
+		if err := p.bind(session, session); err != nil {
+			return err
+		}
+		for _, a := range earlyNotices[session] {
+			if err := emitNotice(a); err != nil {
+				return err
+			}
+		}
+		clear(earlyNotices)
+		return nil
+	}
 	tellLimit := func() error {
 		notice := limitNotice
 		limitNotice = nil
@@ -211,6 +224,19 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 	// not confirm the message. Newer versions report when the message is queued
 	// and when its run starts.
 	waiting, reportsQueue := len(held) > 0, false
+	// Claude reports a forked command's steps only once it ends; its transcript
+	// has them as they happen.
+	transcripts := newClaudeAgentTranscripts(ctx, claudeConfigDir(p.env, p.home, p.worktree))
+	defer transcripts.stop()
+	// The messages this turn sent, and the one Claude runs now. A forked
+	// command's task names its command but not its message, so it is this
+	// turn's work only while Claude runs one of them.
+	own, current := map[string]bool{p.execution.input.MessageID: true}, ""
+	forks := func(description string) bool {
+		ours := own[current] || !process.reportsRuns && (read || !waiting)
+		name, slash := strings.CutPrefix(description, "/")
+		return ours && slash && process.hasCommand(name)
+	}
 	for {
 		var line []byte
 		var open bool
@@ -219,6 +245,11 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 			lines = held
 		}
 		select {
+		case row := <-transcripts.rows:
+			if err := p.claudeAgent(row, agentAliases, nil); err != nil {
+				return err
+			}
+			continue
 		case line, open = <-lines:
 			if !open {
 				if err := ctx.Err(); err != nil {
@@ -257,6 +288,7 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 				return err
 			}
 			steering, pickup = &item, false
+			own[item.input.MessageID] = true
 			if err := send(map[string]any{"type": "user", "uuid": item.input.MessageID, "session_id": p.boundSessionID, "parent_tool_use_id": nil, "priority": "next", "client_composed": true, "origin": map[string]any{"kind": "human"}, "message": map[string]any{"role": "user", "content": blocks}}); err != nil {
 				return err
 			}
@@ -279,6 +311,17 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 		}
 		process.track(event)
 		kind := chatProviderString(event, "type")
+		if kind == "command_lifecycle" {
+			command := chatProviderString(event, "command_uuid")
+			switch event["state"] {
+			case "started":
+				current = command
+			case "completed", "cancelled", "discarded", "refused":
+				if current == command {
+					current = ""
+				}
+			}
+		}
 		if id := p.execution.input.MessageID; claudeAnswersMessage(event, id) {
 			read = true
 		} else if kind == "command_lifecycle" && event["command_uuid"] == id {
@@ -295,7 +338,18 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 		}
 		// Initialization identifies the session. A root turn event confirms that
 		// Claude actually accepted the prompt in that session.
-		turnEvent := kind == "assistant" && event["error"] == nil || kind == "stream_event" && chatProviderObject(event, "event")["type"] == "message_start" ||
+		// Claude can run the message long before it replies, as when its slash
+		// command forks a sub-agent first; the run itself names the session.
+		running := kind == "command_lifecycle" && event["command_uuid"] == p.execution.input.MessageID && event["state"] == "started"
+		if running && promptSent && p.boundSessionID == "" && !p.thread.IsSideChat() {
+			// A side chat's session is confirmed only by its init.
+			if session := chatProviderString(event, "session_id"); session != "" && (p.resume == "" || session == p.resume) {
+				if err = bindSession(session); err != nil {
+					return err
+				}
+			}
+		}
+		turnEvent := running && p.boundSessionID != "" || kind == "assistant" && event["error"] == nil || kind == "stream_event" && chatProviderObject(event, "event")["type"] == "message_start" ||
 			kind == "control_request" && chatProviderObject(event, "request")["subtype"] == "can_use_tool" ||
 			kind == "result" && event["subtype"] == "success" && event["is_error"] != true
 		if !accepted && (read || !waiting || kind == "result") && event["parent_tool_use_id"] == nil && turnEvent {
@@ -310,7 +364,7 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 		}
 		if event["session_id"] != nil && p.boundSessionID != "" && event["session_id"] != p.boundSessionID && (kind != "system" || event["subtype"] != "init") {
 			if (kind == "assistant" || kind == "user") && event["parent_tool_use_id"] != nil {
-				if err = p.claudeAgent(event, agentAliases); err != nil {
+				if err = p.claudeAgent(event, agentAliases, nil); err != nil {
 					return err
 				}
 			}
@@ -370,8 +424,22 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 				return err
 			}
 		}
-		if err = p.claudeAgent(event, agentAliases); err != nil {
+		// Only once Claude runs this message can a fork be its command's.
+		if err = p.claudeAgent(event, agentAliases, forks); err != nil {
 			return err
+		}
+		if task := chatProviderString(event, "task_id"); kind == "system" && task != "" && agentAliases[task] == task {
+			switch event["subtype"] {
+			case "task_started":
+				transcripts.follow(chatProviderString(event, "session_id"), task)
+			case "task_notification":
+				// Its last words are only in the transcript.
+				for row := range transcripts.finish(task) {
+					if err = p.claudeAgent(row, agentAliases, nil); err != nil {
+						return err
+					}
+				}
+			}
 		}
 		if kind == "assistant" && event["parent_tool_use_id"] == nil {
 			reply = event
@@ -432,15 +500,9 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 						return err
 					}
 				}
-				if err = p.bind(sessionID, sessionID); err != nil {
+				if err = bindSession(sessionID); err != nil {
 					return err
 				}
-				for _, a := range earlyNotices[sessionID] {
-					if err = emitNotice(a); err != nil {
-						return err
-					}
-				}
-				clear(earlyNotices)
 			}
 		case "stream_event":
 			if event["parent_tool_use_id"] != nil || event["session_id"] != nil && event["session_id"] != p.boundSessionID {

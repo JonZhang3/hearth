@@ -25,9 +25,11 @@ type claudeProcess struct {
 	*lineProcess
 
 	// Owned by whichever turn or idle reader currently holds the process.
-	service   *ChatService
-	threadID  string
-	init      map[string]any // the initialize response, including the command catalog
+	service  *ChatService
+	threadID string
+	// The commands Claude offers: reported at launch, and again whenever skills
+	// or plugins change while it runs.
+	commands  []any
 	sessionID string
 	model     string
 	mode      string
@@ -210,7 +212,7 @@ func (service *ChatService) startClaudeProcess(ctx context.Context, thread c.Cha
 		}
 		return nil, providerStartFailure(fmt.Errorf("Claude CLI initialization failed (%s): %w", p.cmd.ProcessState, err), p.errors)
 	}
-	p.init = response
+	p.commands, _ = response["commands"].([]any)
 	// The instance's launch arguments can turn fast mode on by themselves.
 	state := chatProviderString(response, "fast_mode_state")
 	p.options.fast = state != "" && state != "off"
@@ -348,10 +350,9 @@ func (p *claudeProcess) stopTurn() bool {
 	return !time.Now().Before(p.schedules[claudeLoopWakeup])
 }
 
-// hasCommand tells whether the catalog the process reported at launch has name.
+// hasCommand tells whether Claude offers the command name now.
 func (p *claudeProcess) hasCommand(name string) bool {
-	rows, _ := p.init["commands"].([]any)
-	for _, row := range rows {
+	for _, row := range p.commands {
 		if item, _ := row.(map[string]any); item["name"] == name {
 			return true
 		}
@@ -452,6 +453,10 @@ func (p *claudeProcess) track(event map[string]any) {
 		return
 	}
 	switch event["subtype"] {
+	case "commands_changed":
+		if commands, ok := event["commands"].([]any); ok {
+			p.commands = commands
+		}
 	case "background_tasks_changed":
 		if tasks, ok := event["tasks"].([]any); ok {
 			p.tasks = p.tasks[:0]
