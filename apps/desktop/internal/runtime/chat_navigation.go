@@ -26,6 +26,9 @@ type ChatNavigation struct {
 	// terminalPanes holds each agent Terminal session's panes that run an
 	// agent, by Tab and pane.
 	terminalPanes map[string]map[string]TerminalAgentStatus
+	// instance tells this Runtime's Terminal completions from those of an
+	// earlier one, whose status sequences started from the same numbers.
+	instance string
 	// terminalRetries holds the sessions waiting to publish again after
 	// their read failed.
 	terminalRetries map[string]bool
@@ -43,7 +46,7 @@ func NewChatNavigation(chats *ChatService) (*ChatNavigation, error) {
 
 // NewHostChatNavigation publishes snapshots and navigation deltas on the same host clock.
 func NewHostChatNavigation(chats *ChatService, events *RuntimeEventBus) (*ChatNavigation, error) {
-	n := &ChatNavigation{chats: chats, events: events, active: map[string]c.ChatSummary{}, terminalPanes: map[string]map[string]TerminalAgentStatus{}, failures: map[string]error{}}
+	n := &ChatNavigation{chats: chats, events: events, active: map[string]c.ChatSummary{}, terminalPanes: map[string]map[string]TerminalAgentStatus{}, failures: map[string]error{}, instance: uuid.NewString()}
 	chats.navigationRefresh = n.refreshThread
 	chats.navigationRemove = n.removeThread
 	n.detach = append(n.detach, chats.events.On(func(e c.RuntimeEventEnvelope) {
@@ -501,7 +504,7 @@ func (n *ChatNavigation) publishTerminalPanes(tab string) error {
 	if shown.Activity == "done" {
 		// Like a Chat's turn, each completion is seen once: it shows until
 		// the user looks at the Terminal.
-		completion := fmt.Sprintf("%s:%d", shown.Pane, shown.Sequence)
+		completion := fmt.Sprintf("%s:%s:%d", n.instance, shown.Pane, shown.Sequence)
 		summary.CompletionID = &completion
 	}
 	if (row == nil || row.title.String == "") && shown.Title != "" {
