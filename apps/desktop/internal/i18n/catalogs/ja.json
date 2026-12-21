@@ -501,7 +501,7 @@
   "chatDetails.openTerminal": "ターミナルで開く",
   "chatDetails.removed": "ワークツリーは削除済みです",
   "chatDetails.running": "{count} 件実行中",
-  "chatDetails.title": "ワークツリー情報",
+  "chatDetails.title": "概要",
   "chatDetails.unavailable": "ワークツリーを利用できません",
   "chatFileLink.accessCancelled": "ファイルへのアクセスをキャンセルしました。",
   "chatFileLink.copyFullPath": "フルパスをコピー",

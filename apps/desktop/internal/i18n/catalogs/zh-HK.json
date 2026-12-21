@@ -501,7 +501,7 @@
   "chatDetails.openTerminal": "在終端機中開啟",
   "chatDetails.removed": "工作樹已刪除",
   "chatDetails.running": "執行中 {count}",
-  "chatDetails.title": "工作樹資訊",
+  "chatDetails.title": "摘要",
   "chatDetails.unavailable": "工作樹無法使用",
   "chatFileLink.accessCancelled": "已取消檔案存取。",
   "chatFileLink.copyFullPath": "複製完整路徑",

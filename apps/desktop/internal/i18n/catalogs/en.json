@@ -501,7 +501,7 @@
   "chatDetails.openTerminal": "Open in Terminal",
   "chatDetails.removed": "Worktree removed",
   "chatDetails.running": "{count} running",
-  "chatDetails.title": "Worktree details",
+  "chatDetails.title": "Summary",
   "chatDetails.unavailable": "Worktree unavailable",
   "chatFileLink.accessCancelled": "File access was cancelled.",
   "chatFileLink.copyFullPath": "Copy full path",

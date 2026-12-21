@@ -501,7 +501,7 @@
   "chatDetails.openTerminal": "在终端中打开",
   "chatDetails.removed": "工作树已删除",
   "chatDetails.running": "运行中 {count}",
-  "chatDetails.title": "工作树信息",
+  "chatDetails.title": "摘要",
   "chatDetails.unavailable": "工作树不可用",
   "chatFileLink.accessCancelled": "已取消文件访问。",
   "chatFileLink.copyFullPath": "复制完整路径",
