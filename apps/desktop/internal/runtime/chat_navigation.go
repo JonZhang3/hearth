@@ -26,10 +26,13 @@ type ChatNavigation struct {
 	// terminalPanes holds each agent Terminal session's panes that run an
 	// agent, by Tab and pane.
 	terminalPanes map[string]map[string]TerminalAgentStatus
-	sequence      uint64
-	detach        []func()
-	closed        bool
-	failures      map[string]error
+	// terminalRetries holds the sessions waiting to publish again after
+	// their read failed.
+	terminalRetries map[string]bool
+	sequence        uint64
+	detach          []func()
+	closed          bool
+	failures        map[string]error
 }
 
 // NewChatNavigation attaches before Chat accepts commands, so lifecycle
@@ -403,12 +406,11 @@ func (n *ChatNavigation) RecordTerminalChatEvent(tab string, event TerminalChatE
 // agent in one of its panes reports, so the desktop learns when it finishes
 // or waits even where no view shows the Terminal. Each pane keeps its own
 // state; the session shows the one that most needs the user.
+//
+// A report is never sent again, so the pane's state is kept before the session
+// is read. When the read fails, the session is published from the panes' state
+// once it can be read.
 func (n *ChatNavigation) SetTerminalAgentStatus(status TerminalAgentStatus) error {
-	row, err := n.chats.storage.readTerminalChat(context.Background(), status.Tab)
-	if err != nil {
-		return err
-	}
-	key := c.TerminalChatKey(status.Tab)
 	n.mu.Lock()
 	panes := n.terminalPanes[status.Tab]
 	if status.Activity == "" {
@@ -423,10 +425,50 @@ func (n *ChatNavigation) SetTerminalAgentStatus(status TerminalAgentStatus) erro
 	if len(panes) == 0 {
 		delete(n.terminalPanes, status.Tab)
 	}
+	n.mu.Unlock()
+	err := n.publishTerminalPanes(status.Tab)
+	if err != nil {
+		n.retryTerminalPanes(status.Tab, time.Second)
+	}
+	return err
+}
+
+// retryTerminalPanes publishes a session whose read failed, later and less
+// often while it keeps failing. One retry waits per session.
+func (n *ChatNavigation) retryTerminalPanes(tab string, delay time.Duration) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.closed || n.terminalRetries[tab] {
+		return
+	}
+	if n.terminalRetries == nil {
+		n.terminalRetries = map[string]bool{}
+	}
+	n.terminalRetries[tab] = true
+	time.AfterFunc(delay, func() {
+		n.mu.Lock()
+		delete(n.terminalRetries, tab)
+		n.mu.Unlock()
+		if n.publishTerminalPanes(tab) != nil {
+			n.retryTerminalPanes(tab, min(2*delay, time.Minute))
+		}
+	})
+}
+
+// publishTerminalPanes publishes an agent Terminal session as its panes'
+// current state shows it.
+func (n *ChatNavigation) publishTerminalPanes(tab string) error {
+	row, err := n.chats.storage.readTerminalChat(context.Background(), tab)
+	if err != nil {
+		return err
+	}
+	key := c.TerminalChatKey(tab)
+	n.mu.Lock()
+	panes := n.terminalPanes[tab]
 	summary, listed := n.active[key]
 	if row == nil {
 		// The session is gone, or was never an agent Terminal session.
-		delete(n.terminalPanes, status.Tab)
+		delete(n.terminalPanes, tab)
 		delete(n.active, key)
 		if !listed {
 			n.mu.Unlock()

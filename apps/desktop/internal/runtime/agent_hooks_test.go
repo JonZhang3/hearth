@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -857,12 +858,23 @@ func TestTerminalChatKeepsEachPanesAgentState(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	var mu sync.Mutex
 	var published []c.ChatNavigationChange
 	events.On(func(e c.RuntimeEventEnvelope) {
 		if e.Event.ChatNavigation != nil {
+			mu.Lock()
 			published = append(published, e.Event.ChatNavigation.Changes...)
+			mu.Unlock()
 		}
 	})
+	latest := func() (c.ChatNavigationChange, bool) {
+		mu.Lock()
+		defer mu.Unlock()
+		if len(published) == 0 {
+			return c.ChatNavigationChange{}, false
+		}
+		return published[len(published)-1], true
+	}
 	n := &ChatNavigation{chats: &ChatService{storage: store}, events: events, active: map[string]c.ChatSummary{}, terminalPanes: map[string]map[string]TerminalAgentStatus{}, failures: map[string]error{}}
 	tracker := app.NewTerminalNotificationTracker()
 	report := func(pane, activity string, sequence int64) (c.ChatNavigationChange, []string) {
@@ -870,10 +882,10 @@ func TestTerminalChatKeepsEachPanesAgentState(t *testing.T) {
 		if err := n.SetTerminalAgentStatus(TerminalAgentStatus{Worktree: "worktree", Tab: "tab", Pane: pane, Kind: "codex", Activity: activity, Sequence: sequence}); err != nil {
 			t.Fatal(err)
 		}
-		if len(published) == 0 {
+		change, ok := latest()
+		if !ok {
 			t.Fatal("nothing published")
 		}
-		change := published[len(published)-1]
 		var notified []string
 		if change.Operation == "upsert" {
 			for _, transition := range tracker.Observe(*change.Summary, *change.Active, true) {
@@ -899,10 +911,27 @@ func TestTerminalChatKeepsEachPanesAgentState(t *testing.T) {
 	if got, _ := report("a", "", 6); *got.Active {
 		t.Fatalf("a session with no agent is still active: %+v", got.Summary)
 	}
-	// A session deleted while its agent ran leaves the list when it ends.
+	// A report is sent once. An agent that ends while the session cannot be
+	// read must not stay listed as working.
 	report("a", "working", 7)
+	sqliteExec(t, store, `ALTER TABLE chats RENAME TO chats_unavailable`)
+	if err := n.SetTerminalAgentStatus(TerminalAgentStatus{Worktree: "worktree", Tab: "tab", Pane: "a", Kind: "codex", Sequence: 8}); err == nil {
+		t.Fatal("the session was read from a missing table")
+	}
+	sqliteExec(t, store, `ALTER TABLE chats_unavailable RENAME TO chats`)
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		if got, _ := latest(); got.Active != nil && !*got.Active {
+			break
+		}
+		if time.Now().After(deadline) {
+			got, _ := latest()
+			t.Fatalf("the ended agent stayed listed: %+v", got.Summary)
+		}
+	}
+	// A session deleted while its agent ran leaves the list when it ends.
+	report("a", "working", 9)
 	sqliteExec(t, store, `DELETE FROM chats WHERE id = 'tab' AND kind = 'terminal'`)
-	if got, _ := report("a", "", 8); got.Operation != "remove" || got.Key != c.TerminalChatKey("tab") {
+	if got, _ := report("a", "", 10); got.Operation != "remove" || got.Key != c.TerminalChatKey("tab") {
 		t.Fatalf("a deleted session came back: %+v", got)
 	}
 }
