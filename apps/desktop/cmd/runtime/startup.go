@@ -257,10 +257,7 @@ func runRuntime(ctx context.Context, options runtimeOptions) (err error) {
 	terminals.AttachAgentHooks(agentHooks)
 	chats.AttachAgentHooks(agentHooks)
 	// Before any Terminal can start, so no launch reports every event twice.
-	// A Provider it cannot clean keeps its old hooks and gets none at launch.
-	if err := agentHooks.RemoveInstalled(probeContext); err != nil {
-		log.Printf("Agent hook cleanup: %v", err)
-	}
+	agentHooks.RemoveInstalled(probeContext)
 	providerConfiguration.WatchSettingsFile(func(previous, next c.ProviderApplicationSettings) {
 		if !previous.CheckForUpdates && next.CheckForUpdates {
 			_ = maintenance.Refresh("", true)

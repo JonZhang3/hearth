@@ -68,57 +68,33 @@ func hookTarget(kind string, env map[string]string, home, cwd string) agentHookT
 }
 
 // RemoveInstalled takes out the hooks earlier releases of this installation
-// wrote into Provider configuration, at every location they recorded, then
-// forgets them: launches now carry their own, and both would report every
-// event. A failed removal is retried at the next start.
-func (h *AgentHooks) RemoveInstalled(ctx context.Context) error {
-	path := filepath.Join(h.root, "targets.json")
-	raw, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
+// wrote into each Provider's own configuration: launches now carry their own,
+// and both would report every event. It looks where each Provider reads its
+// configuration from this environment, and skips what is missing or cannot be
+// read or changed.
+func (h *AgentHooks) RemoveInstalled(ctx context.Context) {
+	home, err := os.UserHomeDir()
 	if err != nil {
-		return err
+		return
 	}
-	var targets []agentHookTarget
-	if err := json.Unmarshal(raw, &targets); err != nil {
-		// It is the only record of where those hooks are: kept, so the user
-		// or a later release can still remove them. Any Provider may still
-		// have them.
-		h.keepInstalled(agentHookKinds...)
-		return fmt.Errorf("unreadable %s: %w", path, err)
-	}
-	var result error
-	for _, target := range targets {
-		if !validHookKind(target.Kind) || !filepath.IsAbs(target.Directory) {
-			continue
-		}
-		err := ctx.Err()
-		if err == nil {
-			err = h.uninstall(target)
-		}
-		if err != nil {
-			h.keepInstalled(target.Kind)
-			result = errors.Join(result, err)
+	env := map[string]string{}
+	for _, entry := range os.Environ() {
+		if key, value, ok := strings.Cut(entry, "="); ok {
+			env[key] = value
 		}
 	}
-	if result != nil {
-		return result
-	}
-	return os.Remove(path)
+	h.removeInstalled(ctx, env, home)
 }
 
-// keepInstalled notes Providers whose hooks this installation could not
-// remove. Their Terminals report through those hooks alone: hooks passed at
-// launch as well would report every event twice.
-func (h *AgentHooks) keepInstalled(kinds ...string) {
-	h.installMu.Lock()
-	defer h.installMu.Unlock()
-	if h.installed == nil {
-		h.installed = map[string]bool{}
-	}
-	for _, kind := range kinds {
-		h.installed[kind] = true
+func (h *AgentHooks) removeInstalled(ctx context.Context, env map[string]string, home string) {
+	// Earlier releases recorded where they installed. That record is no
+	// longer read.
+	_ = os.Remove(filepath.Join(h.root, "targets.json"))
+	for _, kind := range agentHookKinds {
+		if ctx.Err() != nil {
+			return
+		}
+		_ = h.uninstall(hookTarget(kind, env, home, home))
 	}
 }
 

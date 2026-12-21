@@ -54,13 +54,23 @@ func TestAgentHooksRemoveTheirInstallationAndKeepPanesApart(t *testing.T) {
 	if err := writeHookFile(piExtension, []byte("// the user's own\n")); err != nil {
 		t.Fatal(err)
 	}
-	targets, _ := json.Marshal([]agentHookTarget{target, {"opencode", filepath.Join(root, "opencode")}, {"pi", filepath.Join(root, "pi")}})
-	if err := writeHookFile(filepath.Join(hooks.root, "targets.json"), targets); err != nil {
+	// Settings Claude refuses to read stay as they are, and keep nothing else
+	// from being cleaned.
+	claudeSettings := filepath.Join(root, "claude", "settings.json")
+	if err := writeHookFile(claudeSettings, []byte("{not json")); err != nil {
+		t.Fatal(err)
+	}
+	// The record earlier releases kept of where they installed, now unread.
+	if err := writeHookFile(filepath.Join(hooks.root, "targets.json"), []byte("{truncated")); err != nil {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	if err := hooks.RemoveInstalled(ctx); err != nil {
-		t.Fatal(err)
+	hooks.removeInstalled(ctx, map[string]string{
+		"CODEX_HOME": target.Directory, "CLAUDE_CONFIG_DIR": filepath.Join(root, "claude"),
+		"OPENCODE_CONFIG_DIR": filepath.Join(root, "opencode"), "PI_CODING_AGENT_DIR": filepath.Join(root, "pi"),
+	}, root)
+	if raw, err := os.ReadFile(claudeSettings); err != nil || string(raw) != "{not json" {
+		t.Fatalf("cleanup changed settings it could not read: %q, %v", raw, err)
 	}
 	if raw, err := os.ReadFile(config); err != nil || !strings.Contains(string(raw), "user-owned") || strings.Contains(string(raw), hookMarker) {
 		t.Fatalf("removing the installation lost a user hook or kept Hearth's: %s, %v", raw, err)
@@ -69,7 +79,7 @@ func TestAgentHooksRemoveTheirInstallationAndKeepPanesApart(t *testing.T) {
 		t.Fatalf("removing the installation changed the user's Codex trust: %q, %v", raw, err)
 	}
 	if _, err := os.Stat(filepath.Join(hooks.root, "targets.json")); !os.IsNotExist(err) {
-		t.Fatalf("a finished removal is retried at every start: %v", err)
+		t.Fatalf("the unread record was kept: %v", err)
 	}
 	if _, err := os.Stat(openCodePlugin); !os.IsNotExist(err) {
 		t.Fatalf("the OpenCode plugin would report every event twice: %v", err)
@@ -995,41 +1005,6 @@ func TestSettingsPreviewShowsWhereTheStatusHooksGo(t *testing.T) {
 			if !strings.Contains(strings.Join(args, " "), strings.TrimRight(prefix, "[{")) {
 				t.Fatalf("%s: the preview shows %q, the launch carries %q", tc.kind, text, args)
 			}
-		}
-	}
-}
-
-// A Provider whose old global hooks could not be removed still runs them, and
-// they report each event. Hooks passed at launch as well would report every
-// event twice: that Provider's Terminals rely on the old ones until a later
-// start removes them.
-func TestTerminalsKeepOldHooksTheyCouldNotRemove(t *testing.T) {
-	t.Parallel()
-	root := t.TempDir()
-	hooks := &AgentHooks{root: t.TempDir()}
-	claude := filepath.Join(root, "claude")
-	// Settings Claude refuses to read, and Hearth cannot edit either.
-	if err := writeHookFile(filepath.Join(claude, "settings.json"), []byte("{not json")); err != nil {
-		t.Fatal(err)
-	}
-	targets, _ := json.Marshal([]agentHookTarget{{"claude", claude}, {"pi", filepath.Join(root, "pi")}})
-	if err := writeHookFile(filepath.Join(hooks.root, "targets.json"), targets); err != nil {
-		t.Fatal(err)
-	}
-	if err := hooks.RemoveInstalled(t.Context()); err == nil {
-		t.Fatal("unreadable settings were reported removed")
-	}
-	if _, err := os.Stat(filepath.Join(hooks.root, "targets.json")); err != nil {
-		t.Fatalf("the record of the hooks left behind was lost: %v", err)
-	}
-	for kind, wantHooks := range map[string]bool{"claude": false, "pi": true} {
-		launch := mcpLaunch{cleanup: func() {}}
-		if err := hooks.attachLaunch(kind, t.TempDir(), &launch, map[string]string{"HOME": t.TempDir()}); err != nil {
-			t.Fatal(err)
-		}
-		launch.cleanup()
-		if got := len(launch.arguments) > 0; got != wantHooks {
-			t.Fatalf("%s launch hooks = %v, want %v: %q", kind, got, wantHooks, launch.arguments)
 		}
 	}
 }

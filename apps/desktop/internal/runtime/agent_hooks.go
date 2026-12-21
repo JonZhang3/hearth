@@ -59,11 +59,8 @@ type hookBinding struct {
 // AgentHooks owns authenticated loopback delivery of the hooks the Terminal
 // service gives the Provider CLIs it launches.
 type AgentHooks struct {
-	mu        sync.Mutex
-	installMu sync.Mutex
-	// installed holds the Providers that still have this installation's
-	// global hooks, which RemoveInstalled could not remove.
-	installed      map[string]bool
+	mu             sync.Mutex
+	installMu      sync.Mutex
 	root, endpoint string
 	server         *http.Server
 	bindings       map[string]*hookBinding

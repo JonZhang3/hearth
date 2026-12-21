@@ -27,9 +27,6 @@ func (h *AgentHooks) attachLaunch(kind, cwd string, launch *mcpLaunch, env map[s
 	if !h.active() {
 		return nil
 	}
-	if h.keepsInstalled(kind) {
-		return nil
-	}
 	switch kind {
 	case "codex":
 		script, err := h.commandScript(kind)
@@ -58,14 +55,6 @@ func (h *AgentHooks) attachLaunch(kind, cwd string, launch *mcpLaunch, env map[s
 	return nil
 }
 
-// keepsInstalled tells whether the Provider still has this installation's old
-// global hooks, through which its Terminals report instead.
-func (h *AgentHooks) keepsInstalled(kind string) bool {
-	h.installMu.Lock()
-	defer h.installMu.Unlock()
-	return h.installed[kind]
-}
-
 // commandScript is the script Claude and Codex hooks run. Codex trusts a hook
 // by its command, so the script keeps one path.
 func (h *AgentHooks) commandScript(kind string) (string, error) {
@@ -87,9 +76,6 @@ func (h *AgentHooks) pluginAsset(name string, plugin []byte) (string, error) {
 // environment, which it merges with the user's own files. OpenCode 2 loads a
 // package directory by its server.js; 1.x loads the file.
 func (h *AgentHooks) attachOpenCode(env map[string]string, v2 bool) error {
-	if h.keepsInstalled("opencode") {
-		return nil
-	}
 	plugin, err := h.pluginAsset(filepath.Join("opencode", hookMarker, "server.js"), nativeOpenCodePlugin)
 	if err != nil {
 		return err
