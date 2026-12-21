@@ -323,34 +323,33 @@ func (d *desktop) chatNotificationCopy(event app.ChatNotificationTransition) (st
 	}
 	title, fallback := d.agentNotificationHeading(event.WorktreeID, event.Snapshot.Thread.Title, kind, event.Activity)
 	candidate := ""
-	if event.Activity == "done" {
+	switch event.Activity {
+	case "done":
 		for _, message := range slices.Backward(event.Snapshot.Messages) {
 			if message.Role == "assistant" && message.Status == "done" {
 				candidate = message.Content
 				break
 			}
 		}
-	} else {
-		kind := "approval"
-		if event.Activity == "waiting-input" {
-			kind = "user-input"
-		}
+	case "waiting-input":
 		for _, activity := range event.Snapshot.PendingInteractions {
-			if activity.Kind == kind && activity.Status == "pending" {
+			if activity.Kind == "user-input" && activity.Status == "pending" {
 				candidate = app.NotificationInteractionMessage(activity)
 				break
 			}
 		}
 	}
-	return title, d.agentNotificationBody(event.WorktreeID, candidate, fallback)
+	return title, d.agentNotificationBody(event.WorktreeID, event.Activity, candidate, fallback)
 }
 
 // agentNotificationBody says what the agent answered or asks, or the
 // activity's fallback. The title already names the Chat or Terminal, so the
-// body leads with where it runs.
-func (d *desktop) agentNotificationBody(worktreeID, said, fallback string) string {
+// body leads with where it runs. A permission request shows the fallback
+// alone: what it would run may hold secrets, and notifications can show on a
+// locked or shared screen.
+func (d *desktop) agentNotificationBody(worktreeID, activity, said, fallback string) string {
 	text := notificationText(said, 180)
-	if text == "" {
+	if activity == "waiting-permission" || text == "" {
 		text = fallback
 	}
 	return notificationText(d.notificationContextName(worktreeID)+" · "+text, 180)
@@ -862,7 +861,7 @@ func notificationProviderLabel(kind *string, fallback string) string {
 // the agent answered or asks, and where it runs.
 func (d *desktop) terminalNotificationCopy(event app.TerminalNotificationTransition) (string, string) {
 	title, fallback := d.agentNotificationHeading(event.WorktreeID, event.Title, event.ProviderKind, event.Activity)
-	return title, d.agentNotificationBody(event.WorktreeID, event.Message, fallback)
+	return title, d.agentNotificationBody(event.WorktreeID, event.Activity, event.Message, fallback)
 }
 
 // agentNotificationHeading titles a notification by the Chat or Terminal it

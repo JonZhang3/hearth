@@ -813,8 +813,10 @@ func TestCodexTerminalReportsDriveActivity(t *testing.T) {
 		activity, message string
 		sameState         bool
 	}{
+		// What a permission request would run is never reported: a
+		// notification can show on a locked or shared screen.
 		{"idle", "", false}, {"working", "", false}, {"waiting-permission", "", false},
-		{"waiting-permission", "Bash: rm -rf build", true}, {"working", "", false}, {"done", "", false},
+		{"working", "", false}, {"done", "", false},
 		{"done", "Removed the build.", true}, {"working", "", false}, {"idle", "", false}, {"", "", false},
 	}
 	var sequence int64

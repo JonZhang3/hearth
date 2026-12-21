@@ -29,13 +29,6 @@ func hookRequest(data, props map[string]any) string {
 		if text := firstHookNotice(hookText(source, "interactionMessage", "question"), hookQuestions(source), hookQuestions(input)); text != "" {
 			return text
 		}
-		if tool := hookText(source, "tool_name"); tool != "" {
-			preview := hookToolPreview(source["tool_input"])
-			if preview == "" {
-				return hookNoticeText(tool)
-			}
-			return hookNoticeText(tool + ": " + preview)
-		}
 		// Claude's notifications and the permission requests of OpenCode 1
 		// describe themselves.
 		if text := firstHookNotice(hookText(source, "message", "title")); text != "" {
@@ -57,16 +50,6 @@ func hookQuestions(source map[string]any) string {
 		}
 	}
 	return hookNoticeText(strings.Join(parts, " "))
-}
-
-// hookToolPreview shows the common input fields only: other input may hold
-// values a notification must not show.
-func hookToolPreview(value any) string {
-	if text, ok := value.(string); ok {
-		return hookNoticeText(text)
-	}
-	input, _ := value.(map[string]any)
-	return firstHookNotice(hookText(input, "command"), hookText(input, "file_path"), hookText(input, "path"), hookText(input, "query"), hookText(input, "description"), hookText(input, "prompt"))
 }
 
 func firstHookNotice(values ...string) string {
@@ -94,13 +77,12 @@ func hookNoticeText(value string) string {
 }
 
 // notice is what the agent says for its state: its answer once done, and
-// what it asks while it waits.
+// what it asks while it waits for input. A permission request says nothing:
+// what it would run may hold secrets a notification must not show.
 func (a *terminalActivity) notice() string {
 	switch a.status() {
 	case "done":
 		return a.reply
-	case "waiting-permission":
-		return a.request
 	case "waiting-input":
 		if a.request != "" {
 			return a.request

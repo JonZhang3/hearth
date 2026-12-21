@@ -1149,7 +1149,7 @@
   "navigation.worktreeName": "ワークツリー名",
   "notifications.agent.assistant": "アシスタント",
   "notifications.agent.done": "エージェントが現在のターンを完了しました。",
-  "notifications.agent.permission": "エージェントが続行するための許可を必要としています。",
+  "notifications.agent.permission": "操作の承認を待っています。",
   "notifications.agent.question": "エージェントが続行するための入力を必要としています。",
   "notifications.agent.worktree": "ワークツリー",
   "notifications.checkAgain": "再確認",

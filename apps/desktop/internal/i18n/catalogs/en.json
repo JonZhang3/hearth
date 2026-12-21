@@ -1149,7 +1149,7 @@
   "navigation.worktreeName": "Worktree name",
   "notifications.agent.assistant": "Assistant",
   "notifications.agent.done": "The Agent finished its current turn.",
-  "notifications.agent.permission": "The Agent needs permission to continue.",
+  "notifications.agent.permission": "An action is waiting for your approval.",
   "notifications.agent.question": "The Agent needs your input to continue.",
   "notifications.agent.worktree": "Worktree",
   "notifications.checkAgain": "Check again",

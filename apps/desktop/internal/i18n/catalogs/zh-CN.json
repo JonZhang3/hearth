@@ -1149,7 +1149,7 @@
   "navigation.worktreeName": "工作树名称",
   "notifications.agent.assistant": "助手",
   "notifications.agent.done": "智能体已完成当前轮次。",
-  "notifications.agent.permission": "智能体需要授权才能继续。",
+  "notifications.agent.permission": "有一项操作等你批准。",
   "notifications.agent.question": "智能体需要你的输入才能继续。",
   "notifications.agent.worktree": "工作树",
   "notifications.checkAgain": "重新检查",
