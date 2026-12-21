@@ -440,7 +440,7 @@
   "chatComposer.fastMode": "高速モード",
   "chatComposer.fastModeDescription": "対応リクエストで応答を高速化",
   "chatComposer.fastModeHint": "高速モード · より速く応答し、より多くの使用量を消費します",
-  "chatComposer.fastModeShort": "Fast",
+  "chatComposer.fastModeShort": "高速",
   "chatComposer.fileLimit": "1 件のメッセージに添付できるファイルは 100 個までです。",
   "chatComposer.groupCommands": "コマンド",
   "chatComposer.groupPlugins": "プラグイン",

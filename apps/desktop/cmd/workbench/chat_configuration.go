@@ -602,7 +602,7 @@ func (d *desktop) modelPicker(ctx *n.Context, state *modelPickerState, opts mode
 				if model != nil && len(model.ReasoningEfforts) > 0 {
 					n.Column(ctx).FillWidth().Padding(2, 8, 4, 8).Gap(8).Children(func() {
 						n.Row(ctx).FillWidth().AlignItems(n.Center).Children(func() {
-							n.Text(ctx, tr.SettingsReasoningEffort()).Grow(1).FixedLineHeight(lineHeight).FontSize(t.UIFontSize).FontWeight(500)
+							n.Text(ctx, tr.SettingsReasoningEffort()).Grow(1).FixedLineHeight(lineHeight).FontSize(t.UIFontSize).FontWeight(400)
 							if model.SupportsAutoReasoning {
 								auto := core.GetReasoningAuto(&current)
 								n.Row(ctx).Gap(6).AlignItems(n.Center).Children(func() {
@@ -625,7 +625,7 @@ func (d *desktop) modelPicker(ctx *n.Context, state *modelPickerState, opts mode
 				}
 				if model != nil && len(model.VariantOptions) > 0 {
 					n.Column(ctx).FillWidth().Padding(2, 8, 4, 8).Gap(8).Children(func() {
-						n.Text(ctx, tr.SettingsReasoningEffort()).FixedLineHeight(lineHeight).FontSize(t.UIFontSize).FontWeight(500)
+						n.Text(ctx, tr.SettingsReasoningEffort()).FixedLineHeight(lineHeight).FontSize(t.UIFontSize).FontWeight(400)
 						choices := []u.SegmentedSliderStep{{Value: "", Label: tr.ChatComposerDefaultVariant()}}
 						for _, value := range model.VariantOptions {
 							choices = append(choices, u.SegmentedSliderStep{Value: value, Label: tr.ReasoningEffortLabel(value)})

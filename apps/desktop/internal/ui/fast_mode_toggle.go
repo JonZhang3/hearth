@@ -38,7 +38,7 @@ func (t *Theme) FastModeToggle(ctx *n.Context, state *FastModeState, on bool, la
 	t.Tooltip(ctx, e, hint)
 	e.Scale(scale, scale)
 	spring := n.Animation{Spring: n.SpringOptions{Stiffness: 460, Damping: 30, Mass: .55}}
-	width, _ := ctx.MeasureText(10000, n.Span{Text: short, Font: t.UIFont, Size: t.UIFontSize, Weight: 600})
+	width, _ := ctx.MeasureText(10000, n.Span{Text: short, Font: t.UIFont, Size: t.UIFontSize, Weight: 400})
 	width = float32(math.Ceil(float64(width) + float64(utf8.RuneCountInString(short))*.025*float64(t.UIFontSize)))
 	target := float32(0)
 	if on {
@@ -60,7 +60,7 @@ func (t *Theme) FastModeToggle(ctx *n.Context, state *FastModeState, on bool, la
 			ctx.AnimationFrame()
 		}
 		n.Box(ctx).Width(labelWidth).Clip().Opacity(max(0, min(1, alpha))).Children(func() {
-			n.Text(ctx, short).Width(width+6).MinWidth(width+6).Shrink(0).Padding(0, 2, 0, 4).SingleLine().FontSize(t.UIFontSize).FontWeight(600).LetterSpacing(.025 * t.UIFontSize)
+			n.Text(ctx, short).Width(width+6).MinWidth(width+6).Shrink(0).Padding(0, 2, 0, 4).SingleLine().FontSize(t.UIFontSize).FontWeight(400).LetterSpacing(.025 * t.UIFontSize)
 		})
 	})
 	return e

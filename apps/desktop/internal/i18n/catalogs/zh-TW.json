@@ -440,7 +440,7 @@
   "chatComposer.fastMode": "極速模式",
   "chatComposer.fastModeDescription": "部分請求回應更快",
   "chatComposer.fastModeHint": "極速模式 · 回應更快，消耗更多額度",
-  "chatComposer.fastModeShort": "Fast",
+  "chatComposer.fastModeShort": "極速",
   "chatComposer.fileLimit": "每則訊息最多加入 100 個檔案。",
   "chatComposer.groupCommands": "命令",
   "chatComposer.groupPlugins": "外掛程式",
