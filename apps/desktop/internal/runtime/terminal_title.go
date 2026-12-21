@@ -133,7 +133,7 @@ func (h *AgentHooks) readTerminalTitle(b *hookBinding) {
 			}
 			title := reader(ctx, a.session, a.sessionFile)
 			h.mu.Lock()
-			current := b.job == job && ctx.Err() == nil && h.enabled
+			current := b.job == job && ctx.Err() == nil && !h.closed
 			// A newer hook title takes precedence over a read already in flight.
 			if current && (a.title == b.activity.title || !b.activity.title.native) {
 				b.activity.applyTitle(title)

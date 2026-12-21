@@ -7,6 +7,9 @@ const forwarded = new Set(["session.created", "session.deleted", "session.status
 // and reports leave in one order.
 const shared = (globalThis[Symbol.for("hearth.agent-session")] ??= { messageRoles: new Map(), childSessions: new Map(), titles: new Map(), prompts: new Map(), answering: new Map(), reported: new Map(), refused: new Map(), queue: Promise.resolve(), queued: 0 });
 const { messageRoles, childSessions, titles, prompts, answering, reported, refused } = shared;
+// The latest answer of each session, which its notification shows. A copy
+// of an earlier release may have made the shared state without it.
+const replies = (shared.replies ??= new Map());
 const remember = (map, key, value, limit = 256) => { if (!key) return; map.delete(key); map.set(key, value); if (map.size > limit) map.delete(map.keys().next().value); };
 const rootSession = (id) => { const seen = new Set(); while (childSessions.has(id) && !seen.has(id)) { seen.add(id); id = childSessions.get(id); } return id; };
 const statusOf = (properties) => typeof properties.status === "string" ? properties.status : properties.status?.type;
@@ -43,8 +46,12 @@ const post = (event) => {
     if (role === "user" && !prompts.has(part.messageID)) {
       remember(prompts, part.messageID, true);
       answering.delete(sessionID);
+      replies.delete(sessionID);
       deliver({ type: "UserPromptSubmit", properties: { sessionID }, prompt: part.text.slice(0, 4096) });
-    } else if (role === "assistant" && !answering.has(sessionID)) {
+    } else if (role === "assistant") {
+      // A part's text grows as it streams, and arrives whole each time.
+      remember(replies, sessionID, part.text.slice(0, 4096));
+      if (answering.has(sessionID)) return;
       // One report per turn is enough; streamed text repeats this event.
       remember(answering, sessionID, true);
       deliver({ type: "AssistantMessage", properties: { sessionID } });
@@ -57,8 +64,10 @@ const post = (event) => {
     if (sessionID) remember(titles, sessionID, title);
     if (type === "session.updated" && changed && title) deliver({ type, properties: { sessionID, info: { id: sessionID, title } } });
   }
-  if (type === "session.idle" || (type === "session.status" && statusOf(properties) === "idle")) answering.delete(sessionID);
-  if (forwarded.has(type)) deliver({ type, properties: { ...properties, ...(sessionID ? { sessionID } : {}) } });
+  const settled = type === "session.idle" || (type === "session.status" && statusOf(properties) === "idle");
+  if (settled) answering.delete(sessionID);
+  const reply = settled ? replies.get(sessionID) : undefined;
+  if (forwarded.has(type)) deliver({ type, properties: { ...properties, ...(sessionID ? { sessionID } : {}), ...(reply ? { lastAssistantMessage: reply } : {}) } });
 };
 // Return the queue so a host that awaits its plugins flushes before exiting.
 const server = async () => ({
@@ -88,11 +97,19 @@ const translate = (event) => {
       return data.reason === "shutdown" && !refused.has(sessionID) ? undefined : { type: "session.idle", properties: { sessionID } };
     case "session.execution.failed":
       return { type: "session.error", properties: { sessionID } };
-    case "permission.asked":
+    case "permission.asked": {
+      const resources = Array.isArray(data.resources) ? data.resources.filter((value) => typeof value === "string").join(", ") : "";
+      const asked = typeof data.message === "string" && data.message ? data.message : [data.action, resources].filter((value) => typeof value === "string" && value).join(": ");
+      return { type: event.type, properties: { sessionID, ...(asked ? { interactionMessage: asked.slice(0, 4096) } : {}) } };
+    }
     case "permission.replied":
       return { type: event.type, properties: { sessionID } };
-    case "form.created":
-      return { type: "question.asked", properties: { sessionID: data.form?.sessionID } };
+    case "form.created": {
+      const form = data.form || {};
+      const fields = Array.isArray(form.fields) ? form.fields.map((field) => field?.title).filter((value) => typeof value === "string" && value) : [];
+      const asked = [form.title, ...fields].filter((value) => typeof value === "string" && value).join(" ");
+      return { type: "question.asked", properties: { sessionID: form.sessionID, ...(asked ? { interactionMessage: asked.slice(0, 4096) } : {}) } };
+    }
     case "form.replied":
       return { type: "question.replied", properties: { sessionID } };
     case "form.cancelled":
@@ -102,13 +119,25 @@ const translate = (event) => {
 const post2 = (event) => {
   if (!event?.id || reported.has(event.id)) return;
   const { type, data = {} } = event;
+  // A Chat's server has no Terminal to report to. It still learns which
+  // session started which, so a sub-agent's commands name the Chat's session.
+  if (!process.env.HEARTH_AGENT_SESSION_TOKEN) {
+    if (type === "session.created") post(translate(event));
+    return;
+  }
   const child = childSessions.has(data.sessionID);
   if (type === "session.inbox.enqueued") {
     const text = data.item?.payload?.text;
     if (data.item?.type !== "user" || child || typeof text !== "string") return;
     remember(reported, event.id, true, 1024);
     answering.delete(data.sessionID);
+    replies.delete(data.sessionID);
     deliver({ type: "UserPromptSubmit", properties: { sessionID: data.sessionID }, prompt: text.slice(0, 4096) });
+    return;
+  }
+  if (type === "session.text.ended") {
+    remember(reported, event.id, true, 1024);
+    if (!child && typeof data.text === "string" && data.text) remember(replies, data.sessionID, data.text.slice(0, 4096));
     return;
   }
   if (type === "session.text.started") {
@@ -127,7 +156,6 @@ const post2 = (event) => {
   post(known);
 };
 const setup = (context) => {
-  if (!process.env.HEARTH_AGENT_SESSION_TOKEN) return;
   const events = context.event.subscribe()[Symbol.asyncIterator]();
   void (async () => {
     for (let next = await events.next(); !next.done; next = await events.next()) post2(next.value);

@@ -50,6 +50,22 @@ type ChatSummary struct {
 	PaneID             string  `json:"paneId,omitempty"`
 	SessionID          *string `json:"sessionId,omitempty"`
 	StatusSequence     *int64  `json:"statusSequence,omitempty"`
+	// AgentMessage is what a Terminal's agent says for its Activity: its
+	// answer once done, or what it asks while it waits.
+	AgentMessage string `json:"agentMessage,omitempty"`
+	// AgentPanes are the Terminal's panes that run an agent, each with its
+	// own state. The fields above show the one that needs the user most;
+	// notifications follow each pane.
+	AgentPanes []TerminalAgentPane `json:"agentPanes,omitempty"`
+}
+
+// TerminalAgentPane is the state of the agent in one pane of a Terminal.
+type TerminalAgentPane struct {
+	PaneID         string `json:"paneId"`
+	Activity       string `json:"activity"`
+	StatusSequence int64  `json:"statusSequence"`
+	ProviderKind   string `json:"providerKind,omitempty"`
+	AgentMessage   string `json:"agentMessage,omitempty"`
 }
 
 // MarshalJSON retains the required nullable Terminal session field while the
@@ -102,8 +118,13 @@ func (s ChatSummary) Validate() error {
 			return err
 		}
 	case "terminal":
-		if s.TabID == nil || *s.TabID == "" || s.StatusSequence != nil && *s.StatusSequence < 0 {
+		if s.TabID == nil || *s.TabID == "" || s.StatusSequence != nil && *s.StatusSequence < 0 || len(s.AgentMessage) > 16<<10 || len(s.AgentPanes) > 64 {
 			return errors.New("invalid Terminal summary")
+		}
+		for _, pane := range s.AgentPanes {
+			if pane.PaneID == "" || pane.Activity == "" || pane.StatusSequence < 0 || len(pane.AgentMessage) > 16<<10 {
+				return errors.New("invalid Terminal summary")
+			}
 		}
 	default:
 		return errors.New("invalid Agent kind")

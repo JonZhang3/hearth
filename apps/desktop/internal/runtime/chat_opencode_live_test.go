@@ -635,15 +635,13 @@ func TestOpenCodeNativeToolOutcomesSurviveImport(t *testing.T) {
 	defer model.Close()
 	settings := fmt.Sprintf(`{"permission":"allow","provider":{"fixture":{"npm":"@ai-sdk/openai-compatible","options":{"baseURL":%q,"apiKey":"fixture"},"models":{"mock":{"name":"mock","tool_call":true,"modalities":{"input":["text","image"],"output":["text"]}}}}}}`, model.URL+"/v1")
 	env := map[string]string{"HOME": home, "PATH": os.Getenv("PATH"), "XDG_DATA_HOME": filepath.Join(home, "data"), "XDG_CACHE_HOME": filepath.Join(home, "cache"), "XDG_CONFIG_HOME": filepath.Join(home, "config"), "OPENCODE_DISABLE_AUTOUPDATE": "1", "OPENCODE_DISABLE_MODELS_FETCH": "1", "OPENCODE_CONFIG_CONTENT": settings}
-	if err := (&AgentHooks{}).reconcile(hookTarget("opencode", env, home, root), true); err != nil {
-		t.Fatal(err)
-	}
 	cfg := c.ProviderInstanceConfig{Kind: "opencode", InstanceID: "fixture", BinaryPath: binary}
 	db, dbPath := sqliteFixture(t)
 	seedSQLiteWorktrees(t, db, "work")
 	seedSQLiteThread(t, db, "work", "chat", map[string]any{"status": "running", "latestTurn": map[string]string{"turnId": "turn", "state": "running", "requestedAt": chatNow()}})
 	bus, _ := NewRuntimeEventBus("media")
-	s := &ChatService{storage: db, events: bus, resources: NewWorktreeResources()}
+	// The plugin names the session of what the Chat's commands start.
+	s := &ChatService{storage: db, events: bus, resources: NewWorktreeResources(), hooks: &AgentHooks{root: filepath.Join(home, "agent-hooks")}}
 	defer s.openCodeHosts.stop("")
 	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 	defer cancel()

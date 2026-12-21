@@ -73,7 +73,12 @@ type ChatService struct {
 	codexImageReads chan struct{}
 	codexHosts      codexHosts
 	openCodeHosts   openCodeHosts
+	// hooks gives the OpenCode servers of Chats the plugin that names the
+	// session of what their commands start.
+	hooks *AgentHooks
 }
+
+func (s *ChatService) AttachAgentHooks(hooks *AgentHooks) { s.hooks = hooks }
 
 func NewChatService(storage *SQLiteStorage, sessions *ChatViewStore, events *RuntimeEventBus, registry *ProviderRegistryState, resources *WorktreeResources) *ChatService {
 	if storage == nil || sessions == nil || events == nil || resources == nil {

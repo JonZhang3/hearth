@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -13,44 +15,67 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/JonZhang3/hearth/apps/desktop/internal/app"
+	"github.com/JonZhang3/hearth/apps/desktop/internal/runtime/providers"
+	c "github.com/JonZhang3/hearth/internal/contracts"
 )
 
-func TestAgentHooksPreserveOwnershipWhenDisabled(t *testing.T) {
+// An earlier release installed its hooks in the Provider's own configuration.
+// Left there, they would report every event of a launch twice.
+func TestAgentHooksRemoveTheirInstallationAndKeepPanesApart(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	hooks, err := NewAgentHooks(filepath.Join(root, "native"))
+	hooks, err := NewAgentHooks(filepath.Join(root, "agent-hooks"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer hooks.Close()
 	target := agentHookTarget{"codex", filepath.Join(root, "codex")}
-	hooks.discover = func() []agentHookTarget { return []agentHookTarget{target} }
-	if err := os.Mkdir(target.Directory, 0700); err != nil {
-		t.Fatal(err)
-	}
+	installed := hookCommand(filepath.Join(hooks.root, nativeCommandFilename("codex"))) + hookCommandTag
 	config := filepath.Join(target.Directory, "hooks.json")
-	if err := os.WriteFile(config, []byte(`{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"user-owned","timeout":10}]}]}}`), 0600); err != nil {
+	if err := writeHookFile(config, fmt.Appendf(nil, `{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"user-owned","timeout":10}]},{"hooks":[{"type":"command","command":%q,"timeout":10}]}]}}`, installed)); err != nil {
 		t.Fatal(err)
 	}
 	// Codex may persist trust separately after its config editor rewrites TOML.
 	trustConfig := filepath.Join(target.Directory, "config.toml")
-	existingTrust := fmt.Sprintf("[hooks.state.%q]\ntrusted_hash = \"sha256:existing\"\n", config+":stop:1:0")
-	if err := os.WriteFile(trustConfig, []byte(existingTrust), 0600); err != nil {
+	existingTrust := fmt.Sprintf("[hooks.state.%q]\ntrusted_hash = \"sha256:existing\"\n", config+":stop:0:0")
+	managed := fmt.Sprintf("# BEGIN %s\n[hooks.state.%q]\ntrusted_hash = %q\n# END %s\n", hookMarker, config+":stop:1:0", nativeCodexTrustHash("stop", installed, 10), hookMarker)
+	if err := writeHookFile(trustConfig, []byte(existingTrust+managed)); err != nil {
+		t.Fatal(err)
+	}
+	// The plugin it left for OpenCode, and an unrelated file of the same name
+	// where it recorded Pi.
+	openCodePlugin := filepath.Join(root, "opencode", "plugins", hookMarker+".js")
+	piExtension := filepath.Join(root, "pi", "extensions", hookMarker+".ts")
+	if err := writeHookFile(openCodePlugin, []byte("// "+hookMarker+"\nexport default {}\n")); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeHookFile(piExtension, []byte("// the user's own\n")); err != nil {
+		t.Fatal(err)
+	}
+	targets, _ := json.Marshal([]agentHookTarget{target, {"opencode", filepath.Join(root, "opencode")}, {"pi", filepath.Join(root, "pi")}})
+	if err := writeHookFile(filepath.Join(hooks.root, "targets.json"), targets); err != nil {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	for range 2 {
-		if err := hooks.SetEnabled(ctx, true); err != nil {
-			t.Fatal(err)
-		}
-		raw, err := os.ReadFile(trustConfig)
-		if err != nil {
-			t.Fatal(err)
-		}
-		header, _, _ := strings.Cut(existingTrust, "\n")
-		if strings.Count(string(raw), header) != 1 || !strings.Contains(string(raw), existingTrust) {
-			t.Fatal("enabling Hearth hooks duplicated or replaced existing Codex trust")
-		}
+	if err := hooks.RemoveInstalled(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if raw, err := os.ReadFile(config); err != nil || !strings.Contains(string(raw), "user-owned") || strings.Contains(string(raw), hookMarker) {
+		t.Fatalf("removing the installation lost a user hook or kept Hearth's: %s, %v", raw, err)
+	}
+	if raw, err := os.ReadFile(trustConfig); err != nil || string(raw) != existingTrust {
+		t.Fatalf("removing the installation changed the user's Codex trust: %q, %v", raw, err)
+	}
+	if _, err := os.Stat(filepath.Join(hooks.root, "targets.json")); !os.IsNotExist(err) {
+		t.Fatalf("a finished removal is retried at every start: %v", err)
+	}
+	if _, err := os.Stat(openCodePlugin); !os.IsNotExist(err) {
+		t.Fatalf("the OpenCode plugin would report every event twice: %v", err)
+	}
+	if _, err := os.Stat(piExtension); err != nil {
+		t.Fatalf("removal took a file Hearth did not write: %v", err)
 	}
 	a, _, err := hooks.register("codex")
 	if err != nil {
@@ -95,27 +120,16 @@ func TestAgentHooksPreserveOwnershipWhenDisabled(t *testing.T) {
 	if _, got, _ := hooks.status(a); got != "idle" {
 		t.Fatalf("interrupted turn still reports %q", got)
 	}
-	if err := hooks.SetEnabled(ctx, false); err != nil {
-		t.Fatal(err)
-	}
-	_ = post(a, "codex", "Stop")
-	if _, got, _ := hooks.status(a); got != "" {
-		t.Fatalf("late event repopulated disabled activity: %q", got)
-	}
-	raw, err := os.ReadFile(config)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(raw), "user-owned") || strings.Contains(string(raw), hookMarker) {
-		t.Fatal("disable removed a user hook or retained a Hearth hook")
-	}
 	hooks.unregister(a)
 	if code := post(a, "codex", "Stop"); code != http.StatusForbidden {
 		t.Fatalf("closed pane accepted activity: %d", code)
 	}
 }
 
-func TestAgentHooksReplaceDuplicateInstallationEntries(t *testing.T) {
+// Several Hearth installations, such as a release and a development build,
+// share the Providers' configuration. Each still relies on its own hooks until
+// it moves to launch hooks, so removal takes only this installation's.
+func TestAgentHooksRemoveOnlyTheirInstallationsEntries(t *testing.T) {
 	t.Parallel()
 	for kind, configName := range map[string]string{"claude": "settings.json", "codex": "hooks.json"} {
 		t.Run(kind, func(t *testing.T) {
@@ -129,15 +143,16 @@ func TestAgentHooksReplaceDuplicateInstallationEntries(t *testing.T) {
 			previousCommand := hookCommand(filepath.Join(root, "previous-install", "hearth-agent-session-"+kind+".sh"))
 			// An earlier release of this installation registered the same script untagged.
 			legacyCommand := hookCommand(filepath.Join(root, "dev", "agent-hooks", filename))
-			raw := fmt.Appendf(nil, `{"hooks":{"Stop":[{"matcher":"user-matcher","hooks":[{"type":"command","command":"user-owned"},{"type":"command","command":%q},{"type":"command","command":%q}]},{"hooks":[{"type":"command","command":%q}]},{"hooks":[{"type":"command","command":%q}]}]}}`, previousCommand, priorCommand("older"), priorCommand("older's second copy"), legacyCommand)
+			raw := fmt.Appendf(nil, `{"hooks":{"Stop":[{"matcher":"user-matcher","hooks":[{"type":"command","command":"user-owned"},{"type":"command","command":%q},{"type":"command","command":%q}]},{"hooks":[{"type":"command","command":%q}]},{"hooks":[{"type":"command","command":%q}]}]}}`, previousCommand, priorCommand("release"), priorCommand("dev"), legacyCommand)
 			if err := writeHookFile(path, raw); err != nil {
 				t.Fatal(err)
 			}
 			trustPath := filepath.Join(target.Directory, "config.toml")
-			removedHash := nativeCodexTrustHash("stop", priorCommand("older"))
-			legacyHash := nativeCodexTrustHash("stop", legacyCommand)
+			removedHash := nativeCodexTrustHash("stop", priorCommand("dev"), 10)
+			legacyHash := nativeCodexTrustHash("stop", legacyCommand, 10)
+			releaseHash := nativeCodexTrustHash("stop", priorCommand("release"), 10)
 			if kind == "codex" {
-				trust := fmt.Sprintf("[hooks.state.%q]\ntrusted_hash = %q\n\n[hooks.state.%q]\ntrusted_hash = \"sha256:user\"\n\n[hooks.state.%q]\ntrusted_hash = %q\n", path+":stop:1:0", removedHash, path+":stop:0:0", path+":stop:2:0", legacyHash)
+				trust := fmt.Sprintf("[hooks.state.%q]\ntrusted_hash = %q\n\n[hooks.state.%q]\ntrusted_hash = \"sha256:user\"\n\n[hooks.state.%q]\ntrusted_hash = %q\n\n[hooks.state.%q]\ntrusted_hash = %q\n", path+":stop:1:0", removedHash, path+":stop:0:0", path+":stop:2:0", legacyHash, path+":stop:0:2", releaseHash)
 				if err := writeHookFile(trustPath, []byte(trust)); err != nil {
 					t.Fatal(err)
 				}
@@ -159,7 +174,7 @@ func TestAgentHooksReplaceDuplicateInstallationEntries(t *testing.T) {
 				}
 				entries := config.Hooks["Stop"]
 				if len(entries) == 0 || entries[0].Matcher != "user-matcher" {
-					t.Fatal("reconciliation lost the user hook matcher")
+					t.Fatal("removal lost the user hook matcher")
 				}
 				var commands []string
 				for _, entry := range entries {
@@ -171,16 +186,14 @@ func TestAgentHooksReplaceDuplicateInstallationEntries(t *testing.T) {
 					t.Fatalf("Stop commands = %q, want %q", commands, want)
 				}
 			}
-			hooks := &AgentHooks{root: filepath.Join(root, "dev", "agent-hooks"), targets: map[agentHookTarget]bool{target: true}}
-			script := filepath.Join(hooks.root, nativeCommandFilename(kind))
-			newCommand := hookCommand(script) + hookCommandTag
-			wantEnabled := []string{"user-owned", previousCommand, newCommand}
+			hooks := &AgentHooks{root: filepath.Join(root, "dev", "agent-hooks")}
+			want := []string{"user-owned", previousCommand, priorCommand("release")}
 			knownModTime := time.Unix(1700000000, 0)
 			for index := range 2 {
-				if err := hooks.reconcile(target, true); err != nil {
+				if err := hooks.uninstall(target); err != nil {
 					t.Fatal(err)
 				}
-				assertCommands(wantEnabled)
+				assertCommands(want)
 				if index == 0 {
 					if err := os.Chtimes(path, knownModTime, knownModTime); err != nil {
 						t.Fatal(err)
@@ -188,70 +201,44 @@ func TestAgentHooksReplaceDuplicateInstallationEntries(t *testing.T) {
 				} else if info, err := os.Stat(path); err != nil {
 					t.Fatal(err)
 				} else if !info.ModTime().Equal(knownModTime) {
-					t.Fatal("restarting with the same hooks rewrote the shared configuration")
+					t.Fatal("removing nothing rewrote the shared configuration")
 				}
-			}
-			if _, err := os.Stat(script); err != nil {
-				t.Fatal(err)
 			}
 			if kind == "codex" {
 				trust, err := os.ReadFile(trustPath)
-				if err != nil || strings.Contains(string(trust), removedHash) || strings.Contains(string(trust), legacyHash) || !strings.Contains(string(trust), "sha256:user") || !strings.Contains(string(trust), nativeCodexTrustHash("stop", newCommand)) {
-					t.Fatalf("Codex trust did not migrate with the owned command: %v", err)
+				if err != nil || strings.Contains(string(trust), removedHash) || strings.Contains(string(trust), legacyHash) || !strings.Contains(string(trust), "sha256:user") || !strings.Contains(string(trust), releaseHash) {
+					t.Fatalf("Codex trust did not leave with the removed commands: %v", err)
 				}
 			}
-			if err := hooks.SetEnabled(context.Background(), false); err != nil {
-				t.Fatal(err)
-			}
-			assertCommands([]string{"user-owned", previousCommand})
-			if _, err := os.Stat(script); !os.IsNotExist(err) {
-				t.Fatalf("disabled hook script still present or inaccessible: %v", err)
-			}
-			if err := hooks.SetEnabled(context.Background(), true); err != nil {
-				t.Fatal(err)
-			}
-			assertCommands(wantEnabled)
 		})
 	}
 }
 
-func TestAgentHooksRepairIncompleteTrustWithoutLosingSettings(t *testing.T) {
+// A marker left without its end, or one that only appears in a string, must
+// not take the user's settings or trust with it.
+func TestAgentHooksRemovalKeepsSettingsAfterAnOrphanMarker(t *testing.T) {
 	t.Parallel()
 	target := t.TempDir()
 	config := filepath.Join(target, "config.toml")
 	hooks := filepath.Join(target, "hooks.json")
-	key := hooks + ":stop:0:0"
-	trust := fmt.Sprintf("[hooks.state.%q]\ntrusted_hash = \"sha256:existing\"\n", key)
+	trust := fmt.Sprintf("[hooks.state.%q]\ntrusted_hash = \"sha256:existing\"\n", hooks+":stop:0:0")
 	userSettings := "[other]\nnotes = '''\n# BEGIN " + hookMarker + "\nThis is string content.\n'''\n"
-	raw := "# BEGIN " + hookMarker + "\n" + trust + "\n" + userSettings
-	if err := os.WriteFile(config, []byte(raw), 0600); err != nil {
+	if err := os.WriteFile(config, []byte("# BEGIN "+hookMarker+"\n"+trust+"\n"+userSettings), 0600); err != nil {
 		t.Fatal(err)
 	}
-	args := map[string]int{"Stop": 0, "SessionStart": 0}
-	reconcile := func() string {
-		t.Helper()
-		if err := reconcileNativeCodexTrust(config, hooks, "/bin/sh 'hook.sh'", args, nil); err != nil {
+	for range 2 {
+		if err := removeNativeCodexTrust(config, hooks, "/bin/sh 'hook.sh'", nil); err != nil {
 			t.Fatal(err)
 		}
-		repaired, err := os.ReadFile(config)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return string(repaired)
 	}
-	got := reconcile()
-	if !strings.Contains(got, trust) || !strings.Contains(got, userSettings) || strings.Count(got, trust) != 1 {
-		t.Fatal("recovering the orphan marker changed user settings or trust")
-	}
-	if !nativeCodexTrustKeys(got)[hooks+":session_start:0:0"] {
-		t.Fatal("repair omitted the missing managed hook trust entry")
-	}
-	if again := reconcile(); got != again {
-		t.Fatal("reconciling repaired trust on restart changed the file again")
+	got, err := os.ReadFile(config)
+	if err != nil || strings.Count(string(got), trust) != 1 || strings.Count(string(got), userSettings) != 1 {
+		t.Fatalf("removal changed user settings or trust: %q, %v", got, err)
 	}
 }
 
-func TestAgentHooksPersistHealthyProviderDespiteAnotherProviderFailure(t *testing.T) {
+// A resumed Terminal Chat continues the conversation its hook reported.
+func TestClaudeLaunchHookSavesItsSessionForRecovery(t *testing.T) {
 	t.Parallel()
 	if _, err := os.Stat("/bin/sh"); err != nil {
 		t.Skip("command hook requires a POSIX shell")
@@ -262,14 +249,13 @@ func TestAgentHooksPersistHealthyProviderDespiteAnotherProviderFailure(t *testin
 		t.Fatal(err)
 	}
 	t.Cleanup(hooks.Close)
-	broken := agentHookTarget{"codex", filepath.Join(root, "codex")}
-	healthy := agentHookTarget{"claude", filepath.Join(root, "claude")}
-	if err := writeHookFile(filepath.Join(broken.Directory, "hooks.json"), []byte("{")); err != nil {
+	launch := mcpLaunch{}
+	if err := hooks.attachLaunch("claude", root, &launch, map[string]string{}); err != nil {
 		t.Fatal(err)
 	}
-	hooks.discover = func() []agentHookTarget { return []agentHookTarget{broken, healthy} }
-	if err := hooks.SetEnabled(t.Context(), true); err == nil {
-		t.Fatal("isolated Codex configuration error went unreported")
+	script := filepath.Join(hooks.root, "hearth-agent-session-claude.sh")
+	if !strings.Contains(strings.Join(launch.arguments, " "), hookCommand(script)) {
+		t.Fatalf("the launch does not run the hook script: %q", launch.arguments)
 	}
 	store, _ := sqliteFixture(t)
 	seedSQLiteWorktrees(t, store, "worktree")
@@ -283,7 +269,7 @@ func TestAgentHooksPersistHealthyProviderDespiteAnotherProviderFailure(t *testin
 		base: terminalRecovery{kind: "claude", cwd: root,
 			metadata: terminalRecoveryMetadata{ProviderInstanceID: "claude-instance"}},
 	})
-	cmd := exec.Command("/bin/sh", filepath.Join(hooks.root, "hearth-agent-session-claude.sh"))
+	cmd := exec.Command("/bin/sh", script)
 	cmd.Env = env
 	cmd.Stdin = strings.NewReader(`{"hook_event_name":"SessionStart","session_id":"claude-previous-conversation"}`)
 	if err := cmd.Run(); err != nil {
@@ -291,7 +277,7 @@ func TestAgentHooksPersistHealthyProviderDespiteAnotherProviderFailure(t *testin
 	}
 	record, err := store.terminalRecovery(t.Context(), key)
 	if err != nil || record == nil || record.session != "claude-previous-conversation" {
-		t.Fatalf("the working Provider's authenticated hook did not save its session: %v", err)
+		t.Fatalf("the launch's authenticated hook did not save its session: %v", err)
 	}
 }
 
@@ -335,8 +321,18 @@ for (const [sessionID, want] of [["chat", "chat"], ["worker", "chat"], [undefine
   await hooks["shell.env"]({ cwd: "/", sessionID }, output);
   if (output.env.OPENCODE_SESSION_ID !== want) fail("a command of " + sessionID + " got " + output.env.OPENCODE_SESSION_ID);
 }
-process.env.HEARTH_AGENT_SESSION_TOKEN = token;
+// OpenCode 2 tells the plugin of sessions through its events alone.
 globalThis.Bun = { main: "/$bunfs/root/opencode" };
+{
+  const plugin = (await import("./plugin.mjs?chat2")).default;
+  const queue = [{ id: "chat2-created", type: "session.created", data: { sessionID: "worker2", parentID: "chat2" } }];
+  plugin.setup({ event: { subscribe: () => (async function* () { while (queue.length) yield queue.shift(); await new Promise(() => {}); })() } });
+  await new Promise((next) => setTimeout(next, 5));
+  const output = { env: {} };
+  await (await plugin.server({}))["shell.env"]({ cwd: "/", sessionID: "worker2" }, output);
+  if (output.env.OPENCODE_SESSION_ID !== "chat2") fail("a 2.x sub-agent's command got " + output.env.OPENCODE_SESSION_ID);
+}
+process.env.HEARTH_AGENT_SESSION_TOKEN = token;
 const copies = [];
 for (const directory of ["a", "b"]) {
   const plugin = (await import("./plugin.mjs?" + directory)).default;
@@ -390,10 +386,6 @@ func TestTerminalOpenCodeRoutePersistsTheSelectedSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(hooks.Close)
-	hooks.discover = func() []agentHookTarget { return nil }
-	if err := hooks.SetEnabled(t.Context(), true); err != nil {
-		t.Fatal(err)
-	}
 	store, _ := sqliteFixture(t)
 	seedSQLiteWorktrees(t, store, "worktree")
 	token, _, err := hooks.register("opencode")
@@ -453,9 +445,6 @@ func TestHookReplayRetainsOwnerWithoutAuthorizingInput(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(h.Close)
-		if err = h.SetEnabled(t.Context(), true); err != nil {
-			t.Fatal(err)
-		}
 		return h
 	}
 	h := open()
@@ -517,22 +506,11 @@ func TestHookReplayRetainsOwnerWithoutAuthorizingInput(t *testing.T) {
 	if left, err := os.ReadDir(dir); err != nil || len(left) != 0 {
 		t.Fatal("consumed or invalid records retained", err)
 	}
-	put("claude-disabled", `{"hook_event_name":"Stop","session_id":"session"}`)
-	if err := h.SetEnabled(t.Context(), false); err != nil {
-		t.Fatal(err)
-	}
-	if err := h.SetEnabled(t.Context(), true); err != nil {
-		t.Fatal(err)
-	}
-	h.replay(token)
-	if kind, _, _ := h.status(token); kind != "" {
-		t.Fatal("disabled activity returned after reenable")
-	}
 }
 
 // Codex rewrites config.toml when the user trusts a hook and can move the
-// end marker past unrelated tables. Reconciling must keep those settings and
-// the trust decisions Codex recorded itself.
+// end marker past unrelated tables. Removal must keep those settings and the
+// trust decisions Codex recorded itself.
 func TestAgentHooksKeepCodexSettingsAfterTheMarkerMoves(t *testing.T) {
 	t.Parallel()
 	target := t.TempDir()
@@ -545,14 +523,13 @@ func TestAgentHooksKeepCodexSettingsAfterTheMarkerMoves(t *testing.T) {
 	codexTrust := header("interrupt", 1) + "trusted_hash = \"sha256:recorded-by-codex\"\n"
 	userSettings := "[notice]\nhide_rate_limit_model_nudge = true\n\n[projects.\"/work\"]\ntrust_level = \"trusted\"\n"
 	raw := "# BEGIN " + hookMarker + "\n" +
-		header("stop", 0) + fmt.Sprintf("trusted_hash = %q\n", nativeCodexTrustHash("stop", command)) +
+		header("stop", 0) + fmt.Sprintf("trusted_hash = %q\n", nativeCodexTrustHash("stop", command, 10)) +
 		codexTrust + userSettings + "# END " + hookMarker + "\n"
 	if err := os.WriteFile(config, []byte(raw), 0600); err != nil {
 		t.Fatal(err)
 	}
-	positions := map[string]int{"Stop": 0, "Interrupt": 1}
 	for range 2 {
-		if err := reconcileNativeCodexTrust(config, hooks, command, positions, nil); err != nil {
+		if err := removeNativeCodexTrust(config, hooks, command, nil); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -561,9 +538,498 @@ func TestAgentHooksKeepCodexSettingsAfterTheMarkerMoves(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !strings.Contains(string(got), userSettings) || strings.Count(string(got), codexTrust) != 1 {
-		t.Fatalf("reconciling removed Codex settings or trust:\n%s", got)
+		t.Fatalf("removal took Codex settings or trust:\n%s", got)
 	}
-	if strings.Count(string(got), header("stop", 0)) != 1 || strings.Count(string(got), header("interrupt", 1)) != 1 {
-		t.Fatalf("reconciling declared a trust table twice:\n%s", got)
+	if strings.Contains(string(got), header("stop", 0)) {
+		t.Fatalf("removal kept Hearth's trust:\n%s", got)
+	}
+}
+
+// Claude reads only the last --settings, so hooks passed in their own would
+// drop the settings the user launches the Terminal Chat with. Settings from a
+// file may hold secrets: they reach Claude in a private file, never in its
+// arguments, which every local user can read.
+func TestClaudeLaunchHooksKeepTheUserSettings(t *testing.T) {
+	t.Parallel()
+	home, cwd := t.TempDir(), t.TempDir()
+	hooks := &AgentHooks{root: t.TempDir()}
+	user := `{"env":{"API_KEY":"secret-key"},"permissions":{"allow":["Bash"]},"hooks":{"Stop":[{"hooks":[{"type":"command","command":"user-owned"}]}]}}`
+	if err := os.WriteFile(filepath.Join(home, "work.json"), []byte(user), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"--model", "opus", "--settings", user}, {"--settings=~/work.json"}} {
+		launch := mcpLaunch{arguments: slices.Clone(args), cleanup: func() {}}
+		if err := hooks.attachLaunch("claude", cwd, &launch, map[string]string{"HOME": home}); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(launch.cleanup)
+		var passed []string
+		for i, arg := range launch.arguments {
+			if arg == "--settings" {
+				passed = append(passed, launch.arguments[i+1])
+			} else if value, ok := strings.CutPrefix(arg, "--settings="); ok {
+				passed = append(passed, value)
+			}
+		}
+		if len(passed) != 1 {
+			t.Fatalf("Claude would read %d settings values of %q", len(passed), launch.arguments)
+		}
+		raw := []byte(passed[0])
+		if file := !strings.HasPrefix(passed[0], "{"); file != (args[0] != "--model") {
+			t.Fatalf("settings from a file were passed in the arguments: %q", launch.arguments)
+		} else if file {
+			var err error
+			if raw, err = os.ReadFile(passed[0]); err != nil {
+				t.Fatal(err)
+			}
+		}
+		var settings struct {
+			Permissions struct{ Allow []string }
+			Hooks       map[string][]struct{ Hooks []struct{ Command string } }
+		}
+		if err := json.Unmarshal(raw, &settings); err != nil {
+			t.Fatal(err)
+		}
+		var stop []string
+		for _, entry := range settings.Hooks["Stop"] {
+			for _, hook := range entry.Hooks {
+				stop = append(stop, hook.Command)
+			}
+		}
+		script := hookCommand(filepath.Join(hooks.root, nativeCommandFilename("claude")))
+		if !slices.Equal(settings.Permissions.Allow, []string{"Bash"}) || !slices.Equal(stop, []string{"user-owned", script}) || len(settings.Hooks) != len(nativeClaudeEvents) {
+			t.Fatalf("merged settings lost the user's or the status hooks: %s", raw)
+		}
+	}
+}
+
+// OpenCode reads one inline configuration, which also carries the Terminal's
+// browser tools. The plugin must join it rather than replace it.
+func TestOpenCodeLaunchPluginJoinsTheInlineConfiguration(t *testing.T) {
+	t.Parallel()
+	hooks := &AgentHooks{root: t.TempDir()}
+	for _, v2 := range []bool{false, true} {
+		env := map[string]string{"OPENCODE_CONFIG_CONTENT": `{"permission":{"bash":{"rm *":"deny","*":"ask"}},"mcp":{"browser":{"type":"remote"}}, // comment
+"plugin":["user-plugin"],"plugins":[{"package":"user-package"}]}`}
+		if err := hooks.attachLaunch("opencode", t.TempDir(), &mcpLaunch{openCode2: v2}, env); err != nil {
+			t.Fatal(err)
+		}
+		var config struct {
+			Mcp     map[string]any
+			Plugin  []string
+			Plugins []struct{ Package string }
+		}
+		if err := json.Unmarshal([]byte(env["OPENCODE_CONFIG_CONTENT"]), &config); err != nil {
+			t.Fatal(err)
+		}
+		server := filepath.Join(hooks.root, "opencode", hookMarker, "server.js")
+		plugin, packages := []string{"user-plugin"}, []string{"user-package"}
+		if v2 {
+			packages = append(packages, filepath.Dir(server))
+		} else {
+			plugin = append(plugin, server)
+		}
+		var listed []string
+		for _, entry := range config.Plugins {
+			listed = append(listed, entry.Package)
+		}
+		if config.Mcp["browser"] == nil || !slices.Equal(config.Plugin, plugin) || !slices.Equal(listed, packages) {
+			t.Fatalf("v2=%v lost inline settings or the plugin: %s", v2, env["OPENCODE_CONFIG_CONTENT"])
+		}
+		// OpenCode applies permission rules in the order they are written.
+		if !strings.HasPrefix(env["OPENCODE_CONFIG_CONTENT"], `{"permission":{"bash":{"rm *":"deny","*":"ask"}},"mcp"`) {
+			t.Fatalf("v2=%v reordered the inline settings: %s", v2, env["OPENCODE_CONFIG_CONTENT"])
+		}
+		if _, err := os.Stat(server); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// Codex runs a hook only when it trusts it. Its trust key and hash are its own
+// format: a change leaves every Terminal Chat without status, or asks the user
+// to review the hooks before each start.
+func TestCodexTrustsTheLaunchHooks(t *testing.T) {
+	t.Parallel()
+	if os.Getenv("HEARTH_RUN_NATIVE_RUNTIME_TESTS") != "1" {
+		t.Skip("opt-in installed Codex")
+	}
+	binary, err := exec.LookPath("codex")
+	if err != nil {
+		t.Skip("Codex unavailable")
+	}
+	home := t.TempDir()
+	args := []string{"app-server"}
+	for _, override := range codexHookOverrides(hookCommand(filepath.Join(t.TempDir(), "hook.sh"))) {
+		args = append(args, "--config", override)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, binary, args...)
+	cmd.Dir, cmd.Env = home, append(os.Environ(), "CODEX_HOME="+home)
+	diagnostics := &providers.OutputTail{}
+	cmd.Stderr = diagnostics
+	// The server ends at the end of its input, before it answers.
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = stdin.Close(); cancel(); _ = cmd.Wait() }()
+	if _, err := io.WriteString(stdin, `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"clientInfo":{"name":"hearth-test","version":"1"}}}
+{"jsonrpc":"2.0","method":"initialized"}
+{"jsonrpc":"2.0","id":2,"method":"hooks/list","params":{"cwds":[`+mcpJSON(home)+`]}}
+`); err != nil {
+		t.Fatal(err)
+	}
+	decoder := json.NewDecoder(stdout)
+	for {
+		var message struct {
+			ID     int
+			Result struct {
+				Data []struct {
+					Hooks []struct{ Key, TrustStatus string }
+				}
+			}
+		}
+		if err := decoder.Decode(&message); err != nil {
+			t.Fatalf("%v: %s", err, diagnostics)
+		}
+		if message.ID != 2 {
+			continue
+		}
+		if len(message.Result.Data) != 1 || len(message.Result.Data[0].Hooks) != len(codexLaunchEvents) {
+			t.Fatalf("Codex did not load every hook: %+v", message.Result)
+		}
+		for _, hook := range message.Result.Data[0].Hooks {
+			if hook.TrustStatus != "trusted" {
+				t.Fatalf("Codex does not trust %s: %s", hook.Key, hook.TrustStatus)
+			}
+		}
+		break
+	}
+	if entries, err := os.ReadDir(home); err != nil || slices.ContainsFunc(entries, func(entry os.DirEntry) bool {
+		return entry.Name() == "config.toml" || entry.Name() == "hooks.json"
+	}) {
+		t.Fatalf("the launch wrote Codex configuration: %v", err)
+	}
+}
+
+// The Codex TUI reports its state in its output, and starts working before its
+// SessionStart hook arrives. The hook names the session without taking the
+// state back, and each turn orders the Chat once when it starts and ends.
+// Each change of state reaches the desktop once, in order, with its pane, so
+// it can notify when the agent finishes or waits. What the agent answered or
+// asks follows from its hooks and joins the state's report, so the
+// notification shows it.
+func TestCodexTerminalReportsDriveActivity(t *testing.T) {
+	t.Parallel()
+	hooks, err := NewAgentHooks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(hooks.Close)
+	events := make(chan TerminalChatEvent, 8)
+	hooks.OnTerminalChatEvent(func(_ string, event TerminalChatEvent, _ time.Time) { events <- event })
+	statuses := make(chan TerminalAgentStatus, 16)
+	hooks.OnTerminalAgentStatus(func(status TerminalAgentStatus) { statuses <- status })
+	token, _, err := hooks.registerPane("codex", terminalKey{"worktree", "tab", "pane"}, "codex-instance", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hooks.statusFromTerminal(token)
+	expect := func(want string, event TerminalChatEvent) {
+		t.Helper()
+		if _, got, _ := hooks.status(token); got != want {
+			t.Fatalf("status %q, want %q", got, want)
+		}
+		if event == 0 {
+			select {
+			case got := <-events:
+				t.Fatalf("unexpected Chat event %v", got)
+			case <-time.After(20 * time.Millisecond):
+			}
+			return
+		}
+		select {
+		case got := <-events:
+			if got != event {
+				t.Fatalf("Chat event %v, want %v", got, event)
+			}
+		case <-time.After(time.Second):
+			t.Fatalf("no Chat event %v", event)
+		}
+	}
+	hookEvent := func(body string) {
+		req := httptest.NewRequest(http.MethodPost, "/hook/codex", strings.NewReader(body))
+		req.Header.Set("X-Hearth-Agent-Session-Token", token)
+		hooks.handle(httptest.NewRecorder(), req)
+	}
+	hooks.terminalReport(token, "codex", "state=idle:app=codex")
+	hooks.terminalReport(token, "codex", "state=working:app=codex")
+	expect("working", TerminalChatPrompt)
+	hookEvent(`{"hook_event_name":"SessionStart","session_id":"thread-1"}`)
+	expect("working", 0)
+	hooks.terminalReport(token, "codex", "state=blocked:app=codex:kind=permission")
+	expect("waiting-permission", 0)
+	hookEvent(`{"hook_event_name":"PermissionRequest","session_id":"thread-1","tool_name":"Bash","tool_input":{"command":"rm -rf build","secret":"hidden"}}`)
+	expect("waiting-permission", 0)
+	hooks.terminalReport(token, "codex", "state=working:app=codex")
+	expect("working", 0)
+	hooks.terminalReport(token, "codex", "state=done:app=codex")
+	expect("done", TerminalChatResponse)
+	hookEvent(`{"hook_event_name":"Stop","session_id":"thread-1","last_assistant_message":"Removed the\nbuild."}`)
+	expect("done", 0)
+	hookEvent(`{"hook_event_name":"Stop","session_id":"thread-old","last_assistant_message":"Another session's answer."}`)
+	hooks.mu.Lock()
+	session := hooks.bindings[token].activity.session
+	hooks.mu.Unlock()
+	if session != "thread-1" {
+		t.Fatalf("a late event of another session took the pane: %q", session)
+	}
+	// An interrupted turn ends without a response.
+	hooks.terminalReport(token, "codex", "state=working:app=codex")
+	expect("working", TerminalChatPrompt)
+	hooks.terminalReport(token, "codex", "state=idle:app=codex")
+	expect("idle", 0)
+	hooks.terminalReport(token, "codex", "state=clear:app=codex")
+	want := []struct {
+		activity, message string
+		sameState         bool
+	}{
+		{"idle", "", false}, {"working", "", false}, {"waiting-permission", "", false},
+		{"waiting-permission", "Bash: rm -rf build", true}, {"working", "", false}, {"done", "", false},
+		{"done", "Removed the build.", true}, {"working", "", false}, {"idle", "", false}, {"", "", false},
+	}
+	var sequence int64
+	for _, report := range want {
+		select {
+		case got := <-statuses:
+			later := got.Sequence > sequence
+			if report.sameState {
+				later = got.Sequence == sequence
+			}
+			if got.Activity != report.activity || got.Message != report.message || got.Pane != "pane" || got.Tab != "tab" || got.Worktree != "worktree" || !later {
+				t.Fatalf("status report %+v, want %+v for the pane after sequence %d", got, report, sequence)
+			}
+			sequence = got.Sequence
+		case <-time.After(time.Second):
+			t.Fatalf("no status report %+v", report)
+		}
+	}
+	select {
+	case got := <-statuses:
+		t.Fatalf("unexpected status report %+v", got)
+	case <-time.After(20 * time.Millisecond):
+	}
+}
+
+// A Terminal Chat's tab may hold agents in several panes. A pane that
+// finishes while another works must still notify, and one pane's agent ending
+// must not hide another's completion the user has yet to see. The session row
+// shows the pane that needs the user most.
+func TestTerminalChatKeepsEachPanesAgentState(t *testing.T) {
+	t.Parallel()
+	store, _ := sqliteFixture(t)
+	seedSQLiteWorktrees(t, store, "worktree")
+	if err := store.CreateTerminalChat("worktree", &c.TerminalTab{ViewTabBase: c.ViewTabBase{ID: "tab", CreatedAt: chatNow()}}); err != nil {
+		t.Fatal(err)
+	}
+	events, err := NewRuntimeEventBus("runtime")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var published []c.ChatNavigationChange
+	events.On(func(e c.RuntimeEventEnvelope) {
+		if e.Event.ChatNavigation != nil {
+			published = append(published, e.Event.ChatNavigation.Changes...)
+		}
+	})
+	n := &ChatNavigation{chats: &ChatService{storage: store}, events: events, active: map[string]c.ChatSummary{}, terminalPanes: map[string]map[string]TerminalAgentStatus{}, failures: map[string]error{}}
+	tracker := app.NewTerminalNotificationTracker()
+	report := func(pane, activity string, sequence int64) (c.ChatNavigationChange, []string) {
+		t.Helper()
+		if err := n.SetTerminalAgentStatus(TerminalAgentStatus{Worktree: "worktree", Tab: "tab", Pane: pane, Kind: "codex", Activity: activity, Sequence: sequence}); err != nil {
+			t.Fatal(err)
+		}
+		if len(published) == 0 {
+			t.Fatal("nothing published")
+		}
+		change := published[len(published)-1]
+		var notified []string
+		if change.Operation == "upsert" {
+			for _, transition := range tracker.Observe(*change.Summary, *change.Active, true) {
+				notified = append(notified, transition.PaneID+":"+transition.Activity)
+			}
+		}
+		return change, notified
+	}
+	report("a", "working", 1)
+	report("b", "working", 2)
+	got, notified := report("a", "done", 3)
+	if got.Summary.Activity != "working" || !slices.Equal(notified, []string{"a:done"}) {
+		t.Fatalf("a pane that finished while another works was not told: %s, %q", got.Summary.Activity, notified)
+	}
+	got, notified = report("b", "done", 4)
+	if got.Summary.PaneID != "b" || got.Summary.CompletionID == nil || !slices.Equal(notified, []string{"b:done"}) {
+		t.Fatalf("the last completion is not listed: %+v, %q", got.Summary, notified)
+	}
+	got, _ = report("b", "", 5)
+	if !*got.Active || got.Summary.PaneID != "a" || got.Summary.Activity != "done" || got.Summary.CompletionID == nil {
+		t.Fatalf("another pane's agent ending hid an unseen completion: %+v", got.Summary)
+	}
+	if got, _ := report("a", "", 6); *got.Active {
+		t.Fatalf("a session with no agent is still active: %+v", got.Summary)
+	}
+	// A session deleted while its agent ran leaves the list when it ends.
+	report("a", "working", 7)
+	sqliteExec(t, store, `DELETE FROM chats WHERE id = 'tab' AND kind = 'terminal'`)
+	if got, _ := report("a", "", 8); got.Operation != "remove" || got.Key != c.TerminalChatKey("tab") {
+		t.Fatalf("a deleted session came back: %+v", got)
+	}
+}
+
+// Terminal Chats carry their hooks in each launch. Starting one must leave
+// the user's Provider configuration as it was: the global hooks it replaced
+// were what made Hearth own entries in those files.
+func TestTerminalLaunchHooksLeaveProviderConfigurationAlone(t *testing.T) {
+	t.Parallel()
+	home := t.TempDir()
+	files := map[string]string{
+		".codex/config.toml":                   "model = \"o\"\n[features]\nhooks = true\n",
+		".codex/hooks.json":                    `{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"user-owned"}]}]}}`,
+		".claude/settings.json":                `{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"user-owned"}]}]}}`,
+		".config/opencode/opencode.json":       `{"plugin":["user-plugin"]}`,
+		".pi/agent/settings.json":              `{"extensions":[]}`,
+		".config/opencode/plugins/user-own.js": "export default {}\n",
+		".pi/agent/extensions/user-own.ts":     "export default () => {}\n",
+		"work-settings.json":                   `{"permissions":{"allow":["Bash"]}}`,
+	}
+	for name, data := range files {
+		path := filepath.Join(home, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	snapshot := func() map[string]string {
+		found := map[string]string{}
+		err := filepath.WalkDir(home, func(path string, entry os.DirEntry, err error) error {
+			if err != nil || entry.IsDir() {
+				return err
+			}
+			data, err := os.ReadFile(path)
+			found[path] = string(data)
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return found
+	}
+	before := snapshot()
+	hooks := &AgentHooks{root: t.TempDir()}
+	for _, tc := range []struct {
+		kind string
+		args []string
+		v2   bool
+	}{{"codex", nil, false}, {"claude", []string{"--settings=~/work-settings.json"}, false}, {"opencode", nil, false}, {"opencode", nil, true}, {"pi", nil, false}} {
+		launch := mcpLaunch{arguments: tc.args, cleanup: func() {}, openCode2: tc.v2}
+		env := map[string]string{"HOME": home, "CODEX_HOME": filepath.Join(home, ".codex"), "OPENCODE_CONFIG_CONTENT": `{"mcp":{}}`}
+		if err := hooks.attachLaunch(tc.kind, home, &launch, env); err != nil {
+			t.Fatal(err)
+		}
+		launch.cleanup()
+	}
+	if after := snapshot(); !maps.Equal(before, after) {
+		t.Fatalf("a Terminal launch changed the user's Provider files:\nbefore %v\nafter  %v", before, after)
+	}
+}
+
+// Settings previews what a Terminal launch carries besides the user's own
+// arguments. Each Provider's status hooks must be where the preview says.
+func TestSettingsPreviewShowsWhereTheStatusHooksGo(t *testing.T) {
+	t.Parallel()
+	hooks := &AgentHooks{root: t.TempDir()}
+	for _, tc := range []struct {
+		kind string
+		v2   bool
+	}{{"codex", false}, {"claude", false}, {"opencode", false}, {"opencode", true}, {"pi", false}} {
+		launch := mcpLaunch{cleanup: func() {}, openCode2: tc.v2}
+		env := map[string]string{"HOME": t.TempDir()}
+		if err := hooks.attachLaunch(tc.kind, t.TempDir(), &launch, env); err != nil {
+			t.Fatal(err)
+		}
+		launch.cleanup()
+		var args []string
+		for _, override := range launch.codex {
+			args = append(args, "--config", override)
+		}
+		args = append(args, launch.arguments...)
+		var shown []string
+		for _, addition := range terminalLaunchAdditions(tc.kind, tc.v2) {
+			if addition.Purpose == "status" || addition.Purpose == "config" {
+				shown = append(shown, addition.Text)
+			}
+		}
+		if len(shown) == 0 {
+			t.Fatalf("%s v2=%v: the preview shows no status hooks", tc.kind, tc.v2)
+		}
+		for _, text := range shown {
+			if strings.HasPrefix(text, "OPENCODE_CONFIG_CONTENT=") {
+				if env["OPENCODE_CONFIG_CONTENT"] == "" {
+					t.Fatalf("%s v2=%v: the preview shows %q, the launch has no such variable", tc.kind, tc.v2, text)
+				}
+				continue
+			}
+			// Compare up to the first value the preview leaves out.
+			prefix := strings.FieldsFunc(text, func(r rune) bool { return r == '…' })[0]
+			if !strings.Contains(strings.Join(args, " "), strings.TrimRight(prefix, "[{")) {
+				t.Fatalf("%s: the preview shows %q, the launch carries %q", tc.kind, text, args)
+			}
+		}
+	}
+}
+
+// A Provider whose old global hooks could not be removed still runs them, and
+// they report each event. Hooks passed at launch as well would report every
+// event twice: that Provider's Terminals rely on the old ones until a later
+// start removes them.
+func TestTerminalsKeepOldHooksTheyCouldNotRemove(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	hooks := &AgentHooks{root: t.TempDir()}
+	claude := filepath.Join(root, "claude")
+	// Settings Claude refuses to read, and Hearth cannot edit either.
+	if err := writeHookFile(filepath.Join(claude, "settings.json"), []byte("{not json")); err != nil {
+		t.Fatal(err)
+	}
+	targets, _ := json.Marshal([]agentHookTarget{{"claude", claude}, {"pi", filepath.Join(root, "pi")}})
+	if err := writeHookFile(filepath.Join(hooks.root, "targets.json"), targets); err != nil {
+		t.Fatal(err)
+	}
+	if err := hooks.RemoveInstalled(t.Context()); err == nil {
+		t.Fatal("unreadable settings were reported removed")
+	}
+	if _, err := os.Stat(filepath.Join(hooks.root, "targets.json")); err != nil {
+		t.Fatalf("the record of the hooks left behind was lost: %v", err)
+	}
+	for kind, wantHooks := range map[string]bool{"claude": false, "pi": true} {
+		launch := mcpLaunch{cleanup: func() {}}
+		if err := hooks.attachLaunch(kind, t.TempDir(), &launch, map[string]string{"HOME": t.TempDir()}); err != nil {
+			t.Fatal(err)
+		}
+		launch.cleanup()
+		if got := len(launch.arguments) > 0; got != wantHooks {
+			t.Fatalf("%s launch hooks = %v, want %v: %q", kind, got, wantHooks, launch.arguments)
+		}
 	}
 }

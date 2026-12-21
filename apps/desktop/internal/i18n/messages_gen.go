@@ -4420,12 +4420,6 @@ func (t Translator) ScriptsWorkingDirectory() string {
 func (t Translator) ScriptsWorkingDirectoryDescription() string {
 	return catalog.Format(t.Locale, "scripts.workingDirectoryDescription", map[string]any{})
 }
-func (t Translator) SettingsAgentStatusHooksDescription() string {
-	return catalog.Format(t.Locale, "settings.agentStatusHooks.description", map[string]any{})
-}
-func (t Translator) SettingsAgentStatusHooksTitle() string {
-	return catalog.Format(t.Locale, "settings.agentStatusHooks.title", map[string]any{})
-}
 func (t Translator) SettingsAppearanceGroupsFonts() string {
 	return catalog.Format(t.Locale, "settings.appearanceGroups.fonts", map[string]any{})
 }
@@ -5697,6 +5691,15 @@ func (t Translator) SettingsProvidersSystemVariable() string {
 }
 func (t Translator) SettingsProvidersTargetVariable() string {
 	return catalog.Format(t.Locale, "settings.providers.targetVariable", map[string]any{})
+}
+func (t Translator) SettingsProvidersTerminalCommand() string {
+	return catalog.Format(t.Locale, "settings.providers.terminalCommand", map[string]any{})
+}
+func (t Translator) SettingsProvidersTerminalCommandCopied() string {
+	return catalog.Format(t.Locale, "settings.providers.terminalCommandCopied", map[string]any{})
+}
+func (t Translator) SettingsProvidersTerminalCommandCopy() string {
+	return catalog.Format(t.Locale, "settings.providers.terminalCommandCopy", map[string]any{})
 }
 func (t Translator) SettingsProvidersTerminalLaunchArgs() string {
 	return catalog.Format(t.Locale, "settings.providers.terminalLaunchArgs", map[string]any{})

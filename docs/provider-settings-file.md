@@ -44,7 +44,6 @@
 | --- | --- | --- |
 | `checkForUpdates` | 定期检查智能体命令行工具（Codex、Claude Code 等）有没有新版本，界面文案是"自动检查智能体更新"。和 Hearth 应用自身的更新无关，后者由 Desktop 的 `app_update` 单独负责 | 所有 Provider 共用 |
 | `autoRefreshUsage` | 自动查询当前账号的额度。关闭后只有打开额度面板或手动刷新才会查询 | 所有 Provider 共用 |
-| `agentStatusHooksEnabled` | 往智能体命令行工具的配置里安装状态钩子，让 Hearth 显示工作中、等待中、已完成 | 所有 Provider 共用 |
 | `defaultChatModel` | 新建 Chat 时默认选用的模型 | Chat |
 | `chatTitleModel` | Provider 没给标题时，用来生成 Chat 标题的模型；不设置时沿用当前 Chat 的模型 | Chat |
 | `commitMessageModel`、`commitMessagePrompt` | 在源代码管理里生成提交信息时用的模型和提示词 | Git |
@@ -73,7 +72,6 @@ disabled = ["example-plugin"]
 [providers]
 check_for_updates = true
 auto_refresh_usage = true
-status_hooks = true
 
 # 默认实例只写和默认值不同的字段
 [providers.instances.codex]
@@ -173,7 +171,7 @@ enabled = false
 | 新增实例 | 按"新增 Provider"的流程创建并探测 |
 | 实例配置变化 | 按"编辑 Provider"的流程替换并重新探测 |
 | 实例被删除 | 和界面删除做同样的运行时收尾：停止它的 Chat 执行和 Terminal，从 MCP 解除关联，从注册表移除。**不删除**它的账号记录和认证文件；如果之后用同一个 ID 加回来，账号继续可用 |
-| `[chat]`、`[git]`、`[skills]`、`[plugins]`、`[providers]` 共用设置变化 | 直接生效，并通知界面。`status_hooks` 变化时和界面开关一样，安装或移除钩子 |
+| `[chat]`、`[git]`、`[skills]`、`[plugins]`、`[providers]` 共用设置变化 | 直接生效，并通知界面。早期版本写入的 `status_hooks` 不再读取 |
 
 手改删掉一个 Provider 往往只是误操作或临时注释掉，所以只停运行时，不删用户数据。
 

@@ -3,7 +3,6 @@ package runtime
 import (
 	"context"
 	"encoding/json"
-	"errors"
 
 	c "github.com/JonZhang3/hearth/internal/contracts"
 )
@@ -16,13 +15,11 @@ type ProviderApplicationSettingsStorage interface {
 // ProviderSettingsEffects binds the original Provider/agent/Terminal owners.
 // KnownSelection must include the original unavailable-model/effort checks.
 type ProviderSettingsEffects struct {
-	KnownSelection            func(c.ModelSelection, bool) bool
-	KnownCommitSelection      func(c.ModelSelection, bool) bool
-	RefreshMaintenance        func() error
-	RefreshUsage              func()
-	EnsureAgentBridge         func(context.Context) error
-	SetManagedHooksEnabled    func(context.Context, bool) error
-	SuspendAgentStatusUpdates func()
+	KnownSelection       func(c.ModelSelection, bool) bool
+	KnownCommitSelection func(c.ModelSelection, bool) bool
+	RefreshMaintenance   func() error
+	RefreshUsage         func()
+	EnsureAgentBridge    func(context.Context) error
 }
 
 type ProviderSettingsService struct {
@@ -38,8 +35,7 @@ func NewProviderSettingsService(storage ProviderApplicationSettingsStorage, effe
 	return &ProviderSettingsService{storage, effects, queue}
 }
 
-// Update follows the RuntimeHost and ProviderRegistry order. A hook failure after
-// saving remains a failure without rolling back the already persisted preference.
+// Update follows the RuntimeHost and ProviderRegistry order.
 func (s *ProviderSettingsService) Update(ctx context.Context, patch c.ProviderApplicationSettingsPatch) (*c.ProviderApplicationSettings, error) {
 	raw, err := json.Marshal(patch)
 	if err != nil {
@@ -50,11 +46,6 @@ func (s *ProviderSettingsService) Update(ctx context.Context, patch c.ProviderAp
 		return nil, err
 	}
 	value, err := s.queue.Run("provider.applicationSettings", func() (any, error) {
-		if _, changesHooks := validated["agentStatusHooksEnabled"]; changesHooks {
-			if s.effects.EnsureAgentBridge == nil || s.effects.SetManagedHooksEnabled == nil || s.effects.SuspendAgentStatusUpdates == nil {
-				return nil, errors.New("managed Agent status hooks are not available on this host")
-			}
-		}
 		if s.effects.EnsureAgentBridge != nil {
 			if err := s.effects.EnsureAgentBridge(ctx); err != nil {
 				return nil, err
@@ -100,14 +91,6 @@ func (s *ProviderSettingsService) Update(ctx context.Context, patch c.ProviderAp
 		}
 		if !current.AutoRefreshUsage && saved.AutoRefreshUsage && s.effects.RefreshUsage != nil {
 			s.effects.RefreshUsage()
-		}
-		if _, updatesHooks := validated["agentStatusHooksEnabled"]; updatesHooks {
-			if err := s.effects.SetManagedHooksEnabled(ctx, saved.AgentStatusHooksEnabled); err != nil {
-				return nil, err
-			}
-			if !saved.AgentStatusHooksEnabled {
-				s.effects.SuspendAgentStatusUpdates()
-			}
 		}
 		return saved, nil
 	})

@@ -23,13 +23,13 @@ func (h *AgentHooks) registerPane(kind string, key terminalKey, instance string,
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if h.enabled {
+	if !h.closed {
 		if err := os.MkdirAll(path, 0700); err != nil {
 			delete(h.bindings, token)
 			return "", nil, err
 		}
 	}
-	h.bindings[token].spool, h.bindings[token].tab = path, key.tab
+	h.bindings[token].spool, h.bindings[token].key = path, key
 	return token, append(env, hookPrefix+"SPOOL_DIR="+path), nil
 }
 
@@ -41,8 +41,9 @@ func (h *AgentHooks) tabSpool(key terminalKey) string {
 func (h *AgentHooks) replay(token string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if b := h.bindings[token]; h.enabled && b != nil {
+	if b := h.bindings[token]; !h.closed && b != nil {
 		h.replayLocked(b)
+		h.publishStatusLocked(b)
 	}
 }
 

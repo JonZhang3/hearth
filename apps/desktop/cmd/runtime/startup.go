@@ -244,40 +244,24 @@ func runRuntime(ctx context.Context, options runtimeOptions) (err error) {
 		return err
 	}
 	defer agentHooks.Close()
-	agentHooks.Discover(storage, home)
 	agentHooks.OnTerminalChatEvent(func(tab string, event r.TerminalChatEvent, at time.Time) {
 		if err := navigation.RecordTerminalChatEvent(tab, event, at); err != nil {
 			log.Printf("Terminal Chat order: %v", err)
 		}
 	})
+	agentHooks.OnTerminalAgentStatus(func(status r.TerminalAgentStatus) {
+		if err := navigation.SetTerminalAgentStatus(status); err != nil {
+			log.Printf("Terminal Chat status: %v", err)
+		}
+	})
 	terminals.AttachAgentHooks(agentHooks)
-	hooksReady := make(chan struct{})
-	go func() {
-		defer close(hooksReady)
-		select {
-		case <-pathReady:
-		case <-probeContext.Done():
-			return
-		}
-		if settings, settingsErr := storage.GetProviderApplicationSettings(); settingsErr == nil {
-			if hooksErr := agentHooks.SetEnabled(probeContext, settings.AgentStatusHooksEnabled); hooksErr != nil {
-				log.Printf("Agent hook reconciliation: %v", hooksErr)
-			}
-		}
-	}()
-	defer func() {
-		stopBackground()
-		<-hooksReady
-	}()
+	chats.AttachAgentHooks(agentHooks)
+	// Before any Terminal can start, so no launch reports every event twice.
+	// A Provider it cannot clean keeps its old hooks and gets none at launch.
+	if err := agentHooks.RemoveInstalled(probeContext); err != nil {
+		log.Printf("Agent hook cleanup: %v", err)
+	}
 	providerConfiguration.WatchSettingsFile(func(previous, next c.ProviderApplicationSettings) {
-		if previous.AgentStatusHooksEnabled != next.AgentStatusHooksEnabled {
-			if err := agentHooks.SetEnabled(probeContext, next.AgentStatusHooksEnabled); err != nil {
-				log.Printf("Agent hook reconciliation: %v", err)
-			}
-			if !next.AgentStatusHooksEnabled {
-				agentHooks.Suspend()
-			}
-		}
 		if !previous.CheckForUpdates && next.CheckForUpdates {
 			_ = maintenance.Refresh("", true)
 		}
@@ -294,11 +278,9 @@ func runRuntime(ctx context.Context, options runtimeOptions) (err error) {
 			view, err := registry.Capture()
 			return err == nil && view.KnownSelection(selection, validateEffort)
 		},
-		RefreshMaintenance:        func() error { return maintenance.Refresh("", true) },
-		RefreshUsage:              usage.RefreshActive,
-		EnsureAgentBridge:         func(ctx context.Context) error { return ctx.Err() },
-		SetManagedHooksEnabled:    func(_ context.Context, enabled bool) error { return agentHooks.SetEnabled(probeContext, enabled) },
-		SuspendAgentStatusUpdates: agentHooks.Suspend,
+		RefreshMaintenance: func() error { return maintenance.Refresh("", true) },
+		RefreshUsage:       usage.RefreshActive,
+		EnsureAgentBridge:  func(ctx context.Context) error { return ctx.Err() },
 	}, queue)
 	if options.relayAssets == "" {
 		options.relayAssets = filepath.Join(filepath.Dir(executable), "relay")
@@ -341,7 +323,6 @@ func runRuntime(ctx context.Context, options runtimeOptions) (err error) {
 	requests := runtimeRequests{
 		simulator:             simulator,
 		pathReady:             pathReady,
-		hooksReady:            hooksReady,
 		probeContext:          probeContext,
 		commitGeneration:      commitGeneration,
 		sourceControl:         sourceControl,

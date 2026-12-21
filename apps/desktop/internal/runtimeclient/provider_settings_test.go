@@ -29,13 +29,6 @@ func providerSettingsRuntimeFixture(args []string) int {
 		KnownSelection:     view.KnownSelection,
 		RefreshMaintenance: func() error { return nil },
 		EnsureAgentBridge:  func(context.Context) error { return nil },
-		SetManagedHooksEnabled: func(_ context.Context, enabled bool) error {
-			if !enabled {
-				return &c.RuntimeError{Code: "HOOKS_FAILED", Message: "Controlled hook failure"}
-			}
-			return nil
-		},
-		SuspendAgentStatusUpdates: func() {},
 	}, &r.KeyedOperationQueue{})
 
 	operations := r.NewProviderMaintenanceOperations(func(id string) (*c.ProviderInstanceConfig, error) {
@@ -99,15 +92,13 @@ func providerSettingsRuntimeFixture(args []string) int {
 }
 
 // Settings edits must survive a real Runtime process restart. Unknown models and
-// invalid patches cannot overwrite choices; post-save hook errors remain visible
-// while a subsequent read reports the actual already-persisted preference.
+// invalid patches cannot overwrite choices.
 func TestProviderApplicationSettingsRPCPersistenceAndFailure(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "settings.sqlite")
 	client := requireRuntimeFixture(t, "provider-settings", path)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	initial, err := client.GetProviderApplicationSettings(ctx)
-	if err != nil || !initial.AgentStatusHooksEnabled {
+	if initial, err := client.GetProviderApplicationSettings(ctx); err != nil {
 		t.Fatal(initial, err)
 	}
 	patch := c.ProviderApplicationSettingsPatch{"defaultChatModel": json.RawMessage(`{"instanceId":"chosen","model":"supported","options":{"reasoningEffort":"high"}}`), "commitMessagePrompt": json.RawMessage(`"  custom instructions  "`)}
@@ -123,15 +114,10 @@ func TestProviderApplicationSettingsRPCPersistenceAndFailure(t *testing.T) {
 	if _, err = client.UpdateProviderApplicationSettings(ctx, c.ProviderApplicationSettingsPatch{"disabledPluginIds": json.RawMessage(`[]`)}); err == nil {
 		t.Fatal("invalid patch bypassed plugin owner")
 	}
-	_, err = client.UpdateProviderApplicationSettings(ctx, c.ProviderApplicationSettingsPatch{"agentStatusHooksEnabled": json.RawMessage(`false`)})
-	runtimeErr = nil
-	if !errors.As(err, &runtimeErr) || runtimeErr.Code != "HOOKS_FAILED" {
-		t.Fatal("hook failure reported success", err)
-	}
 	client.Close()
 	client = requireRuntimeFixture(t, "provider-settings", path)
 	restored, err := client.GetProviderApplicationSettings(ctx)
-	if err != nil || restored.AgentStatusHooksEnabled || restored.DefaultChatModel == nil || restored.DefaultChatModel.Model != "supported" || restored.CommitMessagePrompt != "custom instructions" {
+	if err != nil || restored.DefaultChatModel == nil || restored.DefaultChatModel.Model != "supported" || restored.CommitMessagePrompt != "custom instructions" {
 		t.Fatal("restart lost actual committed settings", restored, err)
 	}
 	cleared, err := client.UpdateProviderApplicationSettings(ctx, c.ProviderApplicationSettingsPatch{"defaultChatModel": json.RawMessage(`null`)})

@@ -3,20 +3,17 @@ package runtime
 import (
 	"encoding/json"
 	"regexp"
-	"slices"
 	"strings"
 )
 
 var (
-	nativeTOMLTable = regexp.MustCompile(`^\s*\[([^\]]+)\]\s*(?:#.*)?$`)
-	nativeTOMLHooks = regexp.MustCompile(`^(\s*hooks\s*=\s*)(?:true|false)(\s*(?:#.*)?)$`)
 	nativeTOMLTrust = regexp.MustCompile(`^\s*\[\s*hooks\s*\.\s*state\s*\.\s*("(?:\\.|[^"\\])*"|'[^']*')\s*\]\s*(?:#.*)?$`)
 	nativeTrustHash = regexp.MustCompile(`^\s*trusted_hash\s*=\s*"([^"]+)"\s*(?:#.*)?$`)
 )
 
 // Codex rewrites config.toml and can move the end marker past unrelated
-// tables. Between the markers, remove only trust tables whose hash this
-// installation would write; stop at any other content and keep it.
+// tables. Between the markers, remove only trust tables whose hash an
+// installation wrote; stop at any other content and keep it.
 func stripNativeCodexTrustBlocks(content, hooksPath string, owned func(label, hash string) bool) string {
 	if !strings.Contains(content, hookMarker) {
 		return content
@@ -121,81 +118,9 @@ func removeNativeCodexCommandTrust(content, hooksPath string, hashes map[string]
 	return result.String()
 }
 
-func nativeCodexTrustKeys(content string) map[string]bool {
-	keys := make(map[string]bool)
-	var state nativeTOMLScan
-	for _, line := range strings.Split(content, "\n") {
-		if state.multiline == 0 && state.arrayDepth == 0 {
-			if match := nativeTOMLTrust.FindStringSubmatch(line); match != nil {
-				quoted := match[1]
-				var key string
-				if quoted[0] == '\'' {
-					key = quoted[1 : len(quoted)-1]
-				} else {
-					_ = json.Unmarshal([]byte(quoted), &key)
-				}
-				keys[key] = true
-			}
-		}
-		state.scan(line)
-	}
-	return keys
-}
-
 type nativeTOMLScan struct {
 	multiline  byte
 	arrayDepth int
-}
-
-// enableNativeCodexHooksFeature scans structural lines so a
-// header-looking line inside an array or multiline value is never modified.
-func enableNativeCodexHooksFeature(content string) string {
-	eol := "\n"
-	if strings.Contains(content, "\r\n") {
-		eol = "\r\n"
-	}
-	lines := strings.Split(strings.ReplaceAll(content, "\r\n", "\n"), "\n")
-	var state nativeTOMLScan
-	table := ""
-	header, value, end := -1, -1, len(lines)
-	for i, line := range lines {
-		if state.multiline == 0 && state.arrayDepth == 0 {
-			if match := nativeTOMLTable.FindStringSubmatch(line); len(match) > 0 {
-				if table == "features" && end == len(lines) {
-					end = i
-				}
-				table = strings.TrimSpace(match[1])
-				if table == "features" && header < 0 {
-					header = i
-				}
-			} else if nativeTOMLHooks.MatchString(line) {
-				switch table {
-				case "features":
-					if value < 0 {
-						value = i
-					}
-				case "":
-					lines[i] = ""
-				}
-			}
-		}
-		state.scan(line)
-	}
-	switch {
-	case value >= 0:
-		lines[value] = nativeTOMLHooks.ReplaceAllString(lines[value], "${1}true${2}")
-	case header >= 0:
-		lines = slices.Insert(lines, end, "hooks = true")
-	default:
-		for len(lines) > 0 && lines[len(lines)-1] == "" {
-			lines = lines[:len(lines)-1]
-		}
-		if len(lines) > 0 {
-			lines = append(lines, "")
-		}
-		lines = append(lines, "[features]", "hooks = true")
-	}
-	return strings.TrimRight(strings.Join(lines, eol), " \t\r\n") + eol
 }
 
 func (s *nativeTOMLScan) scan(line string) {

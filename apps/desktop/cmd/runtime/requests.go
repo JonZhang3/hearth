@@ -16,7 +16,6 @@ import (
 type runtimeRequests struct {
 	simulator             *r.SimulatorService
 	pathReady             <-chan struct{}
-	hooksReady            <-chan struct{}
 	probeContext          context.Context
 	commitGeneration      *r.SourceCommitGeneration
 	sourceControl         *r.SourceControlService
@@ -435,19 +434,11 @@ func (rpc *runtimeRequests) handle(ctx context.Context, request c.Request) (any,
 	}
 }
 
-// Only requests that depend on startup work wait for its completion. Hook
-// reconciliation must finish before a Terminal prepares hooks or settings change.
+// Only requests that depend on startup work wait for its completion.
 func (rpc *runtimeRequests) waitUntilReady(ctx context.Context, method string) error {
 	if needsStartupPath(method) {
 		select {
 		case <-rpc.pathReady:
-		case <-ctx.Done():
-			return ctx.Err()
-		}
-	}
-	if method == "terminal.attach" || method == "provider.applicationSettings.update" {
-		select {
-		case <-rpc.hooksReady:
 		case <-ctx.Done():
 			return ctx.Err()
 		}

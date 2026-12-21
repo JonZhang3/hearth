@@ -1,0 +1,52 @@
+package runtime
+
+import c "github.com/JonZhang3/hearth/internal/contracts"
+
+// terminalLaunchAdditions lists, in launch order, what launchProviderTerminal
+// adds to a Provider's own launch, so Settings can preview the whole command.
+// Change it with the step it names: McpSettings.prepareLaunch (mcp),
+// SkillCatalog.applyDisabled (skills), attachTerminalBrowser (browser),
+// attachLaunch (status), registerPane (session).
+func terminalLaunchAdditions(kind string, openCode2 bool) []c.TerminalLaunchAddition {
+	add := func(purpose, placement, text string, optional bool) c.TerminalLaunchAddition {
+		return c.TerminalLaunchAddition{Purpose: purpose, Placement: placement, Text: text, Optional: optional}
+	}
+	additions := []c.TerminalLaunchAddition{
+		add("session", "env", terminalTabVariable+"=…", false),
+		add("session", "env", hookPrefix+"ENDPOINT=…", false),
+		add("session", "env", hookPrefix+"TOKEN=…", false),
+		add("session", "env", hookPrefix+"SPOOL_DIR=…", false),
+	}
+	browser := c.HearthBrowserMCPServer
+	switch kind {
+	case "codex":
+		additions = append(additions,
+			add("mcp", "arg", "--config mcp_servers.<name>={enabled=…,url=…,http_headers=…}", true),
+			add("skills", "arg", "--config skills.config=[…]", true),
+			add("browser", "arg", "--config mcp_servers."+browser+"={url=…,http_headers=…}", false))
+		for _, event := range codexLaunchEvents {
+			additions = append(additions, add("status", "arg", "--config hooks."+event[0]+"=[…]", false))
+		}
+		additions = append(additions, add("status", "arg", "--config hooks.state={…}", false))
+	case "claude":
+		additions = append(additions,
+			add("mcp", "arg", "--mcp-config {…}", true),
+			add("browser", "arg", "--mcp-config {\"mcpServers\":{\""+browser+"\":…}}", false),
+			// Skills and hooks join the user's own --settings, which Claude reads once.
+			add("status", "arg", "--settings {…}", false))
+	case "opencode":
+		if openCode2 {
+			additions = append(additions, add("standalone", "prefix", "--standalone", false))
+		}
+		additions = append(additions, add("config", "env", "OPENCODE_CONFIG_CONTENT={…}", false))
+	case "pi":
+		additions = append(additions,
+			add("mcp", "arg", "--extension … --no-mcp", true),
+			add("skills", "arg", "--extension …", true),
+			add("browser", "arg", "--extension …", false),
+			add("status", "arg", "--extension …", false))
+	default:
+		return nil
+	}
+	return additions
+}

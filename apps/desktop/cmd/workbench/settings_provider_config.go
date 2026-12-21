@@ -6,12 +6,14 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/JonZhang3/hearth/apps/desktop/internal/icons"
 	u "github.com/JonZhang3/hearth/apps/desktop/internal/ui"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/transfer"
 	n "github.com/egoist/mygo/ui"
 )
 
@@ -59,6 +61,9 @@ type providerConfigField struct {
 	key, label, description, value, placeholder string
 	required, multiline, nullable, stacked      bool
 	validate                                    func(string) bool
+	// additions are what Hearth adds to the launch the field sets, for its
+	// command preview.
+	additions []c.TerminalLaunchAddition
 }
 
 func (d *desktop) providerConfigFields(config c.ProviderSettingsConfig) []providerConfigField {
@@ -164,8 +169,93 @@ func (d *desktop) providerConfigRow(ctx *n.Context, config c.ProviderSettingsCon
 			if !valid {
 				d.theme.FieldError(ctx, d.tr.SettingsProvidersInvalidValue())
 			}
+			if field.key == "terminalLaunchArgs" {
+				args := parseTerminalArguments(next)
+				if args == nil {
+					args = parseTerminalArguments(field.value)
+				}
+				binary := config.BinaryPath
+				if binary == "" {
+					binary = config.Kind
+				}
+				d.terminalCommandPreview(ctx, binary, args, field.additions)
+			}
 		})
 	}}, width)
+}
+
+// terminalCommandPreview shows the whole command a Terminal runs: the
+// arguments being edited, and what Hearth adds around them in muted text.
+func (d *desktop) terminalCommandPreview(ctx *n.Context, binary string, args []string, additions []c.TerminalLaunchAddition) {
+	if len(additions) == 0 {
+		return
+	}
+	t := d.theme
+	own, added := t.Tokens.Color("foreground"), t.Tokens.Color("muted-foreground")
+	var spans []n.Span
+	piece := func(text string, color n.Color) {
+		if len(spans) > 0 {
+			spans = append(spans, n.Span{Text: " "})
+		}
+		spans = append(spans, n.Span{Text: text, Color: color})
+	}
+	hearth := func(placement string) {
+		for _, addition := range additions {
+			if addition.Placement != placement {
+				continue
+			}
+			if addition.Optional {
+				piece("["+addition.Text+"]", added)
+			} else {
+				piece(addition.Text, added)
+			}
+		}
+	}
+	hearth("env")
+	piece(formatTerminalArguments([]string{binary}), own)
+	hearth("prefix")
+	if len(args) > 0 {
+		piece(formatTerminalArguments(args), own)
+	}
+	hearth("arg")
+	var text strings.Builder
+	for _, span := range spans {
+		text.WriteString(span.Text)
+	}
+	// A little apart from the field it previews.
+	n.Column(ctx.Key("command")).FillWidth().MinWidth(0).Padding(8, 0, 0, 0).Children(func() {
+		d.terminalCommandBlock(ctx, spans, text.String())
+	})
+}
+
+func (d *desktop) terminalCommandBlock(ctx *n.Context, spans []n.Span, command string) {
+	t, tr := d.theme, d.tr
+	block := u.CodeBlock(ctx, t.Tokens.Color("sunken"), u.RadiusLG)
+	copied := n.Local(block, "copied", func() time.Time { return time.Time{} })
+	block.Children(func() {
+		u.CodeBlockHeader(ctx).Children(func() {
+			n.Text(ctx, tr.SettingsProvidersTerminalCommand()).Grow(1).MinWidth(0).SingleLine().FontWeight(500).Unselectable()
+			label, icon := tr.SettingsProvidersTerminalCommandCopy(), "Copy01Icon"
+			if ctx.Now().Before(*copied) {
+				label, icon = tr.SettingsProvidersTerminalCommandCopied(), "Tick02Icon"
+			}
+			if t.Tooltip(ctx, t.Button(ctx, u.ButtonOptions{Label: label, Variant: u.ButtonGhost, Size: "icon-xs", Children: func() { n.Icon(ctx, icons.Get(icon, false)).Size(14, 14).AccessHidden(true) }}), label).Clicked() {
+				if err := mygo.Clipboard.Write(transfer.TextData(command)); err != nil {
+					d.toasts.Show(u.ToastError, tr.UserError(err, "userErrors.copy"), u.ToastOptions{})
+				} else {
+					*copied = ctx.Now().Add(1600 * time.Millisecond)
+					time.AfterFunc(1600*time.Millisecond, func() {
+						mygo.RunOnMain(func() {
+							if d.window != nil {
+								d.window.Invalidate()
+							}
+						})
+					})
+				}
+			}
+		})
+		u.CodeBlockBody(n.RichText(ctx, spans...)).MinWidth(0).Font(t.CodeFont).FontSize(t.CodeFontSize).LineHeight(1.5).Selectable()
+	})
 }
 
 var providerEnvironmentIdentifier = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)

@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -17,14 +19,17 @@ import (
 // Its watermark follows accepted navigation publications, not queued unrelated
 // events whose listeners may not yet have run on another goroutine.
 type ChatNavigation struct {
-	mu       sync.Mutex
-	chats    *ChatService
-	events   *RuntimeEventBus
-	active   map[string]c.ChatSummary
-	sequence uint64
-	detach   []func()
-	closed   bool
-	failures map[string]error
+	mu     sync.Mutex
+	chats  *ChatService
+	events *RuntimeEventBus
+	active map[string]c.ChatSummary
+	// terminalPanes holds each agent Terminal session's panes that run an
+	// agent, by Tab and pane.
+	terminalPanes map[string]map[string]TerminalAgentStatus
+	sequence      uint64
+	detach        []func()
+	closed        bool
+	failures      map[string]error
 }
 
 // NewChatNavigation attaches before Chat accepts commands, so lifecycle
@@ -35,7 +40,7 @@ func NewChatNavigation(chats *ChatService) (*ChatNavigation, error) {
 
 // NewHostChatNavigation publishes snapshots and navigation deltas on the same host clock.
 func NewHostChatNavigation(chats *ChatService, events *RuntimeEventBus) (*ChatNavigation, error) {
-	n := &ChatNavigation{chats: chats, events: events, active: map[string]c.ChatSummary{}, failures: map[string]error{}}
+	n := &ChatNavigation{chats: chats, events: events, active: map[string]c.ChatSummary{}, terminalPanes: map[string]map[string]TerminalAgentStatus{}, failures: map[string]error{}}
 	chats.navigationRefresh = n.refreshThread
 	chats.navigationRemove = n.removeThread
 	n.detach = append(n.detach, chats.events.On(func(e c.RuntimeEventEnvelope) {
@@ -346,9 +351,16 @@ func (n *ChatNavigation) removeThread(worktree, id string) {
 func (n *ChatNavigation) ForgetWorktree(worktree string) {
 	n.mu.Lock()
 	var ids []string
-	for _, item := range n.active {
-		if item.WorktreeID == worktree && item.Kind == "chat" {
+	for key, item := range n.active {
+		if item.WorktreeID != worktree {
+			continue
+		}
+		if item.Kind == "chat" {
 			ids = append(ids, item.ThreadID)
+		} else if item.TabID != nil {
+			// The invalidation below takes its Terminal sessions too.
+			delete(n.active, key)
+			delete(n.terminalPanes, *item.TabID)
 		}
 	}
 	n.mu.Unlock()
@@ -372,15 +384,116 @@ func (n *ChatNavigation) RecordTerminalChatEvent(tab string, event TerminalChatE
 	if err != nil || row == nil {
 		return err
 	}
-	summary, active := row.terminalChatSummary(), false
+	key := c.TerminalChatKey(tab)
 	n.mu.Lock()
+	summary := row.terminalChatSummary()
+	live, active := n.active[key]
+	if active {
+		summary.PaneID, summary.Activity, summary.StatusSequence, summary.ProviderKind = live.PaneID, live.Activity, live.StatusSequence, live.ProviderKind
+		summary.CompletionID, summary.AgentMessage, summary.AgentPanes = live.CompletionID, live.AgentMessage, live.AgentPanes
+		if row.title.String == "" {
+			summary.Title = live.Title
+		}
+		n.active[key] = summary
+	}
+	return n.publishTerminalLocked(summary, active)
+}
+
+// SetTerminalAgentStatus lists an agent Terminal session as active while an
+// agent in one of its panes reports, so the desktop learns when it finishes
+// or waits even where no view shows the Terminal. Each pane keeps its own
+// state; the session shows the one that most needs the user.
+func (n *ChatNavigation) SetTerminalAgentStatus(status TerminalAgentStatus) error {
+	row, err := n.chats.storage.readTerminalChat(context.Background(), status.Tab)
+	if err != nil {
+		return err
+	}
+	key := c.TerminalChatKey(status.Tab)
+	n.mu.Lock()
+	panes := n.terminalPanes[status.Tab]
+	if status.Activity == "" {
+		delete(panes, status.Pane)
+	} else {
+		if panes == nil {
+			panes = map[string]TerminalAgentStatus{}
+			n.terminalPanes[status.Tab] = panes
+		}
+		panes[status.Pane] = status
+	}
+	if len(panes) == 0 {
+		delete(n.terminalPanes, status.Tab)
+	}
+	summary, listed := n.active[key]
+	if row == nil {
+		// The session is gone, or was never an agent Terminal session.
+		delete(n.terminalPanes, status.Tab)
+		delete(n.active, key)
+		if !listed {
+			n.mu.Unlock()
+			return nil
+		}
+		return n.publishTerminalChangeLocked(c.ChatNavigationChange{Operation: "remove", WorktreeID: summary.WorktreeID, Key: key})
+	}
+	summary = row.terminalChatSummary()
+	if len(panes) == 0 {
+		delete(n.active, key)
+		if !listed {
+			n.mu.Unlock()
+			return nil
+		}
+		return n.publishTerminalLocked(summary, false)
+	}
+	var shown TerminalAgentStatus
+	summary.AgentPanes = nil
+	for _, id := range slices.Sorted(maps.Keys(panes)) {
+		pane := panes[id]
+		summary.AgentPanes = append(summary.AgentPanes, c.TerminalAgentPane{PaneID: pane.Pane, Activity: pane.Activity, StatusSequence: pane.Sequence, ProviderKind: pane.Kind, AgentMessage: pane.Message})
+		if shown.Pane == "" || terminalAttention(pane) < terminalAttention(shown) ||
+			terminalAttention(pane) == terminalAttention(shown) && pane.Sequence > shown.Sequence {
+			shown = pane
+		}
+	}
+	sequence, kind := shown.Sequence, shown.Kind
+	summary.PaneID, summary.Activity, summary.StatusSequence, summary.ProviderKind = shown.Pane, shown.Activity, &sequence, &kind
+	summary.AgentMessage, summary.CompletionID = shown.Message, nil
+	if shown.Activity == "done" {
+		// Like a Chat's turn, each completion is seen once: it shows until
+		// the user looks at the Terminal.
+		completion := fmt.Sprintf("%s:%d", shown.Pane, shown.Sequence)
+		summary.CompletionID = &completion
+	}
+	if (row == nil || row.title.String == "") && shown.Title != "" {
+		summary.Title = shown.Title
+	}
+	n.active[key] = summary
+	return n.publishTerminalLocked(summary, true)
+}
+
+// terminalAttention orders the states of a Terminal's panes as the Sidebar
+// orders Chats' states: a lower value first, the latest of equals.
+func terminalAttention(status TerminalAgentStatus) int {
+	order := []string{"waiting-permission", "waiting-input", "failed", "working", "connecting", "done"}
+	if i := slices.Index(order, status.Activity); i >= 0 {
+		return i
+	}
+	return len(order)
+}
+
+// publishTerminalLocked publishes an agent Terminal session and unlocks n.
+func (n *ChatNavigation) publishTerminalLocked(summary c.ChatSummary, active bool) error {
+	return n.publishTerminalChangeLocked(c.ChatNavigationChange{Operation: "upsert", Summary: &summary, Active: &active})
+}
+
+// publishTerminalChangeLocked publishes a change of an agent Terminal session
+// and unlocks n.
+func (n *ChatNavigation) publishTerminalChangeLocked(change c.ChatNavigationChange) error {
 	if n.closed {
 		n.mu.Unlock()
 		return nil
 	}
 	envelope, drain, err := n.events.queue(c.RuntimeEvent{Type: "chat.navigation.changed", ChatNavigation: &c.ChatNavigationEvent{
 		Type: "chat.navigation.changed", EventID: uuid.NewString(), CreatedAt: chatNow(),
-		Changes: []c.ChatNavigationChange{{Operation: "upsert", Summary: &summary, Active: &active}},
+		Changes: []c.ChatNavigationChange{change},
 	}})
 	if err == nil {
 		n.sequence = envelope.Sequence

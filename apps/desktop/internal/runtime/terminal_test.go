@@ -222,9 +222,6 @@ exec /bin/sleep 60
 		t.Fatal(err)
 	}
 	t.Cleanup(hooks.Close)
-	if err := hooks.SetEnabled(t.Context(), true); err != nil {
-		t.Fatal(err)
-	}
 	service.AttachAgentHooks(hooks)
 	resources := NewWorktreeResources()
 	queue := &KeyedOperationQueue{}

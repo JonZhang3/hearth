@@ -48,7 +48,8 @@ func ProviderSettingsEntryProjection(config c.ProviderInstanceConfig, state Prov
 		return nil, err
 	}
 	isDefault := isDefaultProviderInstance(config.InstanceID)
-	entry := c.ProviderSettingsEntry{Config: *safe, Snapshot: snapshot, TerminalLaunchable: config.Enabled && state.TerminalLaunchable(), IsDefault: isDefault, Maintenance: info}
+	entry := c.ProviderSettingsEntry{Config: *safe, Snapshot: snapshot, TerminalLaunchable: config.Enabled && state.TerminalLaunchable(), IsDefault: isDefault, Maintenance: info,
+		TerminalAdditions: terminalLaunchAdditions(config.Kind, config.Kind == "opencode" && openCodeVersion2(version))}
 	// Validate and detach nested state at the same boundary used by settings RPC.
 	raw, err := json.Marshal(entry)
 	if err != nil {

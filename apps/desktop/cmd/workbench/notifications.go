@@ -153,7 +153,7 @@ func (d *desktop) applyNotificationNavigation(changes []c.ChatNavigationChange, 
 			continue
 		}
 		if change.Summary.Kind == "terminal" {
-			if observed, shouldNotify := d.notifications.terminals.Observe(*change.Summary, *change.Active, notify); shouldNotify {
+			for _, observed := range d.notifications.terminals.Observe(*change.Summary, *change.Active, notify) {
 				d.dispatchTerminalNotification(observed)
 			}
 			continue
@@ -342,12 +342,18 @@ func (d *desktop) chatNotificationCopy(event app.ChatNotificationTransition) (st
 			}
 		}
 	}
-	// The title already names the Chat; the body leads with where it runs.
-	text := notificationText(candidate, 180)
+	return title, d.agentNotificationBody(event.WorktreeID, candidate, fallback)
+}
+
+// agentNotificationBody says what the agent answered or asks, or the
+// activity's fallback. The title already names the Chat or Terminal, so the
+// body leads with where it runs.
+func (d *desktop) agentNotificationBody(worktreeID, said, fallback string) string {
+	text := notificationText(said, 180)
 	if text == "" {
 		text = fallback
 	}
-	return title, notificationText(d.notificationContextName(event.WorktreeID)+" · "+text, 180)
+	return notificationText(d.notificationContextName(worktreeID)+" · "+text, 180)
 }
 
 func (d *desktop) openNotificationChat(target chatNotificationTarget) {
@@ -683,12 +689,21 @@ func (d *desktop) clearVisibleChatNotifications() {
 			continue
 		}
 		for _, tab := range session.Tabs {
-			if chat, ok := tab.(*c.ChatTab); ok && chat.ID == *group.ActiveTabID {
-				delete(d.notifications.unread, chat.ThreadID)
-				key := "chat:" + chat.ThreadID
-				if summary, ok := d.sidebarChats.active[key]; ok && summary.CompletionID != nil {
-					d.sidebarChats.receipts[key] = *summary.CompletionID
+			key := ""
+			switch tab := tab.(type) {
+			case *c.ChatTab:
+				if tab.ID == *group.ActiveTabID {
+					delete(d.notifications.unread, tab.ThreadID)
+					key = "chat:" + tab.ThreadID
 				}
+			case *c.TerminalTab:
+				// An agent Terminal's completion is seen as a Chat's is.
+				if tab.ID == *group.ActiveTabID {
+					key = c.TerminalChatKey(tab.ID)
+				}
+			}
+			if summary, ok := d.sidebarChats.active[key]; ok && key != "" && summary.CompletionID != nil {
+				d.sidebarChats.receipts[key] = *summary.CompletionID
 			}
 		}
 	}
@@ -758,6 +773,10 @@ func (d *desktop) deliverSystemNotification(key, id, title, body, group string, 
 // Provider that resumes work right after finishing does not notify.
 const terminalCompletionDelay = 1500 * time.Millisecond
 
+// terminalWaitingDelay lets what the agent asks follow its state: a Provider
+// may report waiting in its output before its hook says what for.
+const terminalWaitingDelay = 500 * time.Millisecond
+
 // dispatchTerminalNotification is the Terminal counterpart of the Chat
 // dispatch: the same timing, category switches, permission and sound rules,
 // with the pane as the click target.
@@ -765,17 +784,17 @@ func (d *desktop) dispatchTerminalNotification(observed app.TerminalNotification
 	if d.notifications.navigationClosed || d.preferences == nil {
 		return
 	}
+	delay := terminalWaitingDelay
 	if observed.Activity == "done" {
-		time.AfterFunc(terminalCompletionDelay, func() {
-			mygo.RunOnMain(func() { d.deliverTerminalNotification(observed) })
-		})
-		return
+		delay = terminalCompletionDelay
 	}
-	d.deliverTerminalNotification(observed)
+	time.AfterFunc(delay, func() {
+		mygo.RunOnMain(func() { d.deliverTerminalNotification(observed) })
+	})
 }
 
 func (d *desktop) deliverTerminalNotification(observed app.TerminalNotificationTransition) {
-	if d.notifications.navigationClosed || !d.notifications.terminals.Current(observed) {
+	if _, current := d.notifications.terminals.Current(observed); d.notifications.navigationClosed || !current {
 		return
 	}
 	if !d.preferences.Current.Notifications.Allows(observed.Activity, mygo.App.IsActive() && mygo.FocusedWindow() != nil) {
@@ -788,13 +807,14 @@ func (d *desktop) deliverTerminalNotification(observed app.TerminalNotificationT
 	platform.ReadNotificationPermission(false, func(permission platform.NotificationPermission) {
 		go mygo.RunOnMain(func() {
 			prefs := d.preferences.Current.Notifications
-			if d.notifications.navigationClosed || !d.notifications.terminals.Current(observed) || !prefs.Allows(observed.Activity, mygo.App.IsActive() && mygo.FocusedWindow() != nil) ||
+			current, valid := d.notifications.terminals.Current(observed)
+			if d.notifications.navigationClosed || !valid || !prefs.Allows(observed.Activity, mygo.App.IsActive() && mygo.FocusedWindow() != nil) ||
 				!notificationsPermitted(permission) {
 				delete(d.notifications.inFlight, observed.ID)
 				return
 			}
-			title, body := d.terminalNotificationCopy(observed)
-			d.deliverSystemNotification(observed.ID, observed.ID, title, body, "agent-status", prefs)
+			title, body := d.terminalNotificationCopy(current)
+			d.deliverSystemNotification(current.ID, current.ID, title, body, "agent-status", prefs)
 		})
 	})
 }
@@ -838,11 +858,11 @@ func notificationProviderLabel(kind *string, fallback string) string {
 	return fallback
 }
 
-// terminalNotificationCopy follows buildAgentNotification. Navigation
-// carries no transcript text, so the body uses the original fallbacks.
+// terminalNotificationCopy is a Chat's notification copy: the body says what
+// the agent answered or asks, and where it runs.
 func (d *desktop) terminalNotificationCopy(event app.TerminalNotificationTransition) (string, string) {
-	title, body := d.agentNotificationHeading(event.WorktreeID, event.Title, event.ProviderKind, event.Activity)
-	return title, notificationText(d.notificationContextName(event.WorktreeID)+" · "+body, 180)
+	title, fallback := d.agentNotificationHeading(event.WorktreeID, event.Title, event.ProviderKind, event.Activity)
+	return title, d.agentNotificationBody(event.WorktreeID, event.Message, fallback)
 }
 
 // agentNotificationHeading titles a notification by the Chat or Terminal it

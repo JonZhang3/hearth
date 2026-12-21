@@ -57,6 +57,11 @@ func (d *desktop) overlaySidebarTerminals(owned map[string]bool, items map[strin
 		kind := d.terminalProviderKind(tab, view)
 		instance := liveTerminalProviderInstance(tab, view)
 		activity := view.agentActivity
+		if listed && row.StatusSequence != nil {
+			// The Runtime's report is what a Chat row shows too, and it
+			// carries the completion the user has yet to see.
+			activity = row.Activity
+		}
 		if view.exited {
 			// A finished session no longer runs its Provider.
 			kind, instance, activity = "", nil, "idle"

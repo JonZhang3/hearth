@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	_ "embed"
 	"encoding/hex"
@@ -12,8 +13,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
-
-	"github.com/JonZhang3/hearth/apps/desktop/internal/runtime/providers"
 )
 
 const hookMarker = "hearth-agent-session"
@@ -68,97 +67,114 @@ func hookTarget(kind string, env map[string]string, home, cwd string) agentHookT
 	return agentHookTarget{kind, filepath.Clean(ExpandProviderHome(value, home, cwd))}
 }
 
-// Discover uses the same resolved environments as Terminal launches. The
-// system targets also cover agents invoked inside a normal shell.
-func (h *AgentHooks) Discover(storage *SQLiteStorage, home string) {
-	h.discover = func() []agentHookTarget {
-		source := environmentMap()
-		var result []agentHookTarget
-		for _, kind := range []string{"codex", "claude", "opencode", "pi"} {
-			if _, err := providers.ResolveExecutable(kind, home, probeEnvironmentEntries(source)); err == nil {
-				result = append(result, hookTarget(kind, source, home, home))
-			}
-		}
-		configs, _ := storage.ListProviders()
-		for _, config := range configs {
-			if !config.Enabled || !validHookKind(config.Kind) {
-				continue
-			}
-			env, err := BuildProviderTerminalEnvironment(config, source, nil, home, home)
-			if err != nil {
-				continue
-			}
-			if _, err = providers.ResolveExecutable(config.BinaryPath, home, probeEnvironmentEntries(env)); err != nil {
-				continue
-			}
-			result = append(result, hookTarget(config.Kind, env, home, home))
-		}
-		return result
+// RemoveInstalled takes out the hooks earlier releases of this installation
+// wrote into Provider configuration, at every location they recorded, then
+// forgets them: launches now carry their own, and both would report every
+// event. A failed removal is retried at the next start.
+func (h *AgentHooks) RemoveInstalled(ctx context.Context) error {
+	path := filepath.Join(h.root, "targets.json")
+	raw, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
 	}
-	// Include prior launch locations even when a Provider has been renamed,
-	// disabled or removed since the last run.
-	if raw, err := os.ReadFile(filepath.Join(h.root, "targets.json")); err == nil {
-		var targets []agentHookTarget
-		if json.Unmarshal(raw, &targets) == nil {
-			for _, target := range targets {
-				if validHookKind(target.Kind) && filepath.IsAbs(target.Directory) {
-					h.targets[target] = true
-				}
-			}
-		}
-	}
-}
-
-func (h *AgentHooks) saveTargets() error {
-	targets := make([]agentHookTarget, 0, len(h.targets))
-	for target := range h.targets {
-		targets = append(targets, target)
-	}
-	raw, err := json.Marshal(targets)
 	if err != nil {
 		return err
 	}
-	return writeHookFile(filepath.Join(h.root, "targets.json"), raw)
+	var targets []agentHookTarget
+	if err := json.Unmarshal(raw, &targets); err != nil {
+		// It is the only record of where those hooks are: kept, so the user
+		// or a later release can still remove them. Any Provider may still
+		// have them.
+		h.keepInstalled(agentHookKinds...)
+		return fmt.Errorf("unreadable %s: %w", path, err)
+	}
+	var result error
+	for _, target := range targets {
+		if !validHookKind(target.Kind) || !filepath.IsAbs(target.Directory) {
+			continue
+		}
+		err := ctx.Err()
+		if err == nil {
+			err = h.uninstall(target)
+		}
+		if err != nil {
+			h.keepInstalled(target.Kind)
+			result = errors.Join(result, err)
+		}
+	}
+	if result != nil {
+		return result
+	}
+	return os.Remove(path)
 }
 
-func (h *AgentHooks) reconcile(target agentHookTarget, enabled bool) error {
+// keepInstalled notes Providers whose hooks this installation could not
+// remove. Their Terminals report through those hooks alone: hooks passed at
+// launch as well would report every event twice.
+func (h *AgentHooks) keepInstalled(kinds ...string) {
+	h.installMu.Lock()
+	defer h.installMu.Unlock()
+	if h.installed == nil {
+		h.installed = map[string]bool{}
+	}
+	for _, kind := range kinds {
+		h.installed[kind] = true
+	}
+}
+
+// uninstall removes what this installation registered where it recorded it.
+// Left there, an OpenCode plugin or Pi extension would load beside the one
+// each launch passes and report every event twice. Those files have one name
+// for every installation: another one that still uses them writes them again
+// when it starts.
+func (h *AgentHooks) uninstall(target agentHookTarget) error {
 	switch target.Kind {
 	case "opencode":
-		return reconcileHookAsset(filepath.Join(target.Directory, "plugins", hookMarker+".js"), "// "+hookMarker+"\n", bytes.Join([][]byte{nativeOpenCodePlugin, hookSpoolWriter}, []byte("\n")), enabled)
+		return removeHookAsset(filepath.Join(target.Directory, "plugins", hookMarker+".js"))
 	case "pi":
-		return reconcileHookAsset(filepath.Join(target.Directory, "extensions", hookMarker+".ts"), "// "+hookMarker+"\n", bytes.Join([][]byte{nativePiExtension, hookSpoolWriter}, []byte("\n")), enabled)
+		return removeHookAsset(filepath.Join(target.Directory, "extensions", hookMarker+".ts"))
 	case "claude", "codex":
-		return h.reconcileCommandHook(target, enabled)
+		return h.removeCommandHooks(target)
 	}
 	return nil
 }
 
-func reconcileHookAsset(path, marker string, data []byte, enabled bool) error {
+// removeHookAsset removes a file Hearth wrote, and leaves one it did not.
+func removeHookAsset(path string) error {
+	info, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return nil
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	if !bytes.HasPrefix(raw, []byte("// "+hookMarker+"\n")) {
+		return nil
+	}
+	return os.Remove(path)
+}
+
+func reconcileHookAsset(path, marker string, data []byte) error {
 	info, err := os.Lstat(path)
 	if err == nil && !info.Mode().IsRegular() {
-		if enabled {
-			return fmt.Errorf("Native hook path already belongs to another integration: %s", path)
-		}
-		return nil
+		return fmt.Errorf("Native hook path already belongs to another integration: %s", path)
 	}
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	raw, err := os.ReadFile(path)
 	if err == nil && !bytes.HasPrefix(raw, []byte(marker)) {
-		if enabled {
-			return fmt.Errorf("Native hook path already belongs to another integration: %s", path)
-		}
-		return nil
+		return fmt.Errorf("Native hook path already belongs to another integration: %s", path)
 	}
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
-	}
-	if !enabled {
-		if errors.Is(err, os.ErrNotExist) {
-			return nil
-		}
-		return os.Remove(path)
 	}
 	if bytes.Equal(raw, data) {
 		return nil
@@ -171,7 +187,10 @@ func reconcileHookAsset(path, marker string, data []byte, enabled bool) error {
 var nativeCodexEvents = [][2]string{{"SessionStart", "session_start"}, {"UserPromptSubmit", "user_prompt_submit"}, {"PermissionRequest", "permission_request"}, {"PreToolUse", "pre_tool_use"}, {"PostToolUse", "post_tool_use"}, {"SubagentStart", "subagent_start"}, {"SubagentStop", "subagent_stop"}, {"Interrupt", "interrupt"}, {"Stop", "stop"}, {"SessionEnd", "session_end"}}
 var nativeClaudeEvents = []string{"SessionStart", "UserPromptSubmit", "PermissionRequest", "PreToolUse", "PostToolUse", "PostToolUseFailure", "Notification", "SubagentStart", "SubagentStop", "Stop", "StopFailure", "SessionEnd"}
 
-func (h *AgentHooks) reconcileCommandHook(target agentHookTarget, enabled bool) error {
+// removeCommandHooks removes the commands this installation registered, with
+// the trust Codex keeps for them. Another installation's commands run its own
+// script, and that installation still relies on them.
+func (h *AgentHooks) removeCommandHooks(target agentHookTarget) error {
 	configFile := "hooks.json"
 	if target.Kind == "claude" {
 		configFile = "settings.json"
@@ -190,32 +209,27 @@ func (h *AgentHooks) reconcileCommandHook(target agentHookTarget, enabled bool) 
 		return fmt.Errorf("Invalid agent hooks map: %s", path)
 	}
 	filename := nativeCommandFilename(target.Kind)
-	script := filepath.Join(h.root, filename)
-	// Earlier Hearth releases registered the same script without the tag.
-	legacyCommand := hookCommand(script)
+	// Earlier releases registered the same script without the tag.
+	legacyCommand := hookCommand(filepath.Join(h.root, filename))
 	command := legacyCommand + hookCommandTag
-	marker := nativeCommandMarker(filename)
-	if enabled {
-		if err := reconcileHookAsset(script, marker, []byte(nativeCommandScript(target.Kind)), true); err != nil {
-			return err
-		}
-	}
+	owned := func(candidate string) bool { return candidate == command || candidate == legacyCommand }
 	events := nativeClaudeEvents
+	labels := map[string]string{}
 	if target.Kind == "codex" {
 		events = make([]string, 0, len(nativeCodexEvents))
 		for _, event := range nativeCodexEvents {
 			events = append(events, event[0])
+			labels[event[0]] = event[1]
 		}
 	}
 	changed := false
-	positions := map[string]int{}
 	removedHashes := map[string]map[string]bool{}
 	for _, event := range events {
 		var entries []json.RawMessage
 		if value := hooks[event]; value != nil && json.Unmarshal(value, &entries) != nil {
 			return fmt.Errorf("Invalid %s agent hook list in %s", event, path)
 		}
-		kept := make([]json.RawMessage, 0, len(entries)+1)
+		kept := make([]json.RawMessage, 0, len(entries))
 		removed := false
 		for _, entry := range entries {
 			var definition map[string]json.RawMessage
@@ -227,96 +241,58 @@ func (h *AgentHooks) reconcileCommandHook(target agentHookTarget, enabled bool) 
 			remaining := make([]json.RawMessage, 0, len(commands))
 			for _, candidate := range commands {
 				var row struct{ Command string }
-				if json.Unmarshal(candidate, &row) == nil && (row.Command == command || row.Command == legacyCommand || isHookCommand(row.Command, filename) || isHookCommand(row.Command, "hearth-agent-session-"+target.Kind+".sh")) {
-					if target.Kind == "codex" && (!enabled || row.Command != command) {
-						for _, codexEvent := range nativeCodexEvents {
-							if codexEvent[0] == event {
-								label := codexEvent[1]
-								if removedHashes[label] == nil {
-									removedHashes[label] = map[string]bool{}
-								}
-								removedHashes[label][nativeCodexTrustHash(label, row.Command)] = true
-								break
-							}
-						}
-					}
-					if _, registered := positions[event]; enabled && !registered && len(commands) == 1 && len(definition) == 1 {
-						positions[event] = len(kept)
-						remaining = append(remaining, commandHook(command))
-						continue
-					}
-					removed = true
+				if json.Unmarshal(candidate, &row) != nil || !owned(row.Command) {
+					remaining = append(remaining, candidate)
 					continue
 				}
-				remaining = append(remaining, candidate)
-			}
-			if len(remaining) == len(commands) {
-				if len(commands) == 1 && !bytes.Equal(remaining[0], commands[0]) {
-					next, _ := json.Marshal(map[string][]json.RawMessage{"hooks": remaining})
-					kept = append(kept, next)
-				} else {
-					kept = append(kept, entry)
+				if label := labels[event]; label != "" {
+					if removedHashes[label] == nil {
+						removedHashes[label] = map[string]bool{}
+					}
+					// Earlier releases registered every event with this timeout.
+					removedHashes[label][nativeCodexTrustHash(label, row.Command, 10)] = true
 				}
-			} else if len(remaining) > 0 {
+			}
+			switch {
+			case len(remaining) == len(commands):
+				kept = append(kept, entry)
+				continue
+			case len(remaining) > 0:
 				definition["hooks"], _ = json.Marshal(remaining)
 				next, _ := json.Marshal(definition)
 				kept = append(kept, next)
 			}
+			removed = true
 		}
-		if _, registered := positions[event]; enabled && !registered {
-			positions[event] = len(kept)
-			entry, _ := json.Marshal(map[string][]json.RawMessage{"hooks": {commandHook(command)}})
-			kept = append(kept, entry)
-		}
-		if !enabled && removed && len(kept) == 0 {
-			// Leave no empty list behind where Hearth was the only hook.
-			if _, present := hooks[event]; present {
-				delete(hooks, event)
-				changed = true
-			}
+		if !removed {
 			continue
 		}
-		if !enabled && !removed {
-			continue
-		}
-		next, _ := json.Marshal(kept)
-		// Compare event entries before formatting the entire shared config.
-		// A healthy registration should not rewrite user formatting on startup.
-		var current bytes.Buffer
-		if json.Compact(&current, hooks[event]) == nil && bytes.Equal(current.Bytes(), next) {
-			continue
-		}
-		hooks[event] = next
 		changed = true
+		if len(kept) == 0 {
+			// Leave no empty list behind where Hearth was the only hook.
+			delete(hooks, event)
+			continue
+		}
+		hooks[event], _ = json.Marshal(kept)
 	}
 	if target.Kind == "codex" {
-		if err := reconcileNativeCodexTrust(filepath.Join(target.Directory, "config.toml"), path, command, positions, removedHashes); err != nil {
+		if err := removeNativeCodexTrust(filepath.Join(target.Directory, "config.toml"), path, command, removedHashes); err != nil {
 			return err
 		}
 	}
-	if changed {
-		if len(hooks) == 0 {
-			delete(config, "hooks")
-		} else {
-			config["hooks"], _ = json.Marshal(hooks)
-		}
-		next, err := json.MarshalIndent(config, "", "  ")
-		if err != nil {
-			return err
-		}
-		next = append(next, '\n')
-		if !bytes.Equal(next, raw) {
-			if err := writeHookFile(path, next); err != nil {
-				return err
-			}
-		}
+	if !changed {
+		return nil
 	}
-	return nil
-}
-
-func commandHook(command string) json.RawMessage {
-	raw, _ := json.Marshal(map[string]any{"type": "command", "command": command, "timeout": 10})
-	return raw
+	if len(hooks) == 0 {
+		delete(config, "hooks")
+	} else {
+		config["hooks"], _ = json.Marshal(hooks)
+	}
+	next, err := json.MarshalIndent(config, "", "  ")
+	if err != nil {
+		return err
+	}
+	return writeHookFile(path, append(next, '\n'))
 }
 
 func nativePowerShellPrefix() string {
@@ -332,31 +308,6 @@ func hookCommand(path string) string {
 		return nativePowerShellPrefix() + path + `"`
 	}
 	return "/bin/sh '" + strings.ReplaceAll(path, "'", "'\"'\"'") + "'"
-}
-
-// Recognize current tagged registrations in another Native data root.
-func isHookCommand(command, filename string) bool {
-	command, tagged := strings.CutSuffix(command, hookCommandTag)
-	if !tagged {
-		return false
-	}
-	prefix, suffix := "/bin/sh '", "'"
-	if filepath.Ext(filename) == ".ps1" {
-		prefix, suffix = nativePowerShellPrefix(), `"`
-	}
-	path, ok := strings.CutPrefix(command, prefix)
-	if !ok || !strings.HasSuffix(path, suffix) {
-		return false
-	}
-	path = strings.TrimSuffix(path, suffix)
-	if suffix == "'" {
-		path = strings.ReplaceAll(path, "'\"'\"'", "'")
-	}
-	dir := filepath.Base(filepath.Dir(path))
-	if !filepath.IsAbs(path) || hookCommand(path) != command {
-		return false
-	}
-	return dir == "agent-hooks" && filepath.Base(path) == filename
 }
 
 func nativeCommandScript(kind string) string {
@@ -394,11 +345,13 @@ exit 0
 `
 }
 
-func nativeCodexTrustHash(event, command string) string {
+// nativeCodexTrustHash is the hash Codex records when the user trusts one
+// command hook, with the timeout Codex enforces for its event.
+func nativeCodexTrustHash(event, command string, timeout int) string {
 	value := struct {
 		Event string           `json:"event_name"`
 		Hooks []map[string]any `json:"hooks"`
-	}{event, []map[string]any{{"async": false, "command": command, "timeout": 10, "type": "command"}}}
+	}{event, []map[string]any{{"async": false, "command": command, "timeout": timeout, "type": "command"}}}
 	var data bytes.Buffer
 	encoder := json.NewEncoder(&data)
 	encoder.SetEscapeHTML(false)
@@ -407,42 +360,20 @@ func nativeCodexTrustHash(event, command string) string {
 	return "sha256:" + hex.EncodeToString(hash[:])
 }
 
-// Only replace this runtime's delimited trust blocks. Other TOML is retained
-// including user trust records. The Codex feature flag follows the source.
-func reconcileNativeCodexTrust(path, hooksPath, command string, positions map[string]int, removedHashes map[string]map[string]bool) error {
+// removeNativeCodexTrust removes the trust records of removed Hearth hooks.
+// Other TOML is retained, including the user's trust records.
+func removeNativeCodexTrust(path, hooksPath, command string, removedHashes map[string]map[string]bool) error {
 	raw, err := os.ReadFile(path)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
 		return err
 	}
 	content := stripNativeCodexTrustBlocks(string(raw), hooksPath, func(label, hash string) bool {
-		return hash == nativeCodexTrustHash(label, command) || removedHashes[label][hash]
+		return hash == nativeCodexTrustHash(label, command, 10) || removedHashes[label][hash]
 	})
 	content = removeNativeCodexCommandTrust(content, hooksPath, removedHashes)
-	if len(positions) > 0 {
-		content = enableNativeCodexHooksFeature(content)
-		var block strings.Builder
-		existing := nativeCodexTrustKeys(content)
-		for _, event := range nativeCodexEvents {
-			index, ok := positions[event[0]]
-			if !ok {
-				continue
-			}
-			key := fmt.Sprintf("%s:%s:%d:0", hooksPath, event[1], index)
-			// Codex can save trust records outside our managed block. Preserve
-			// its decision and avoid declaring the same TOML table twice.
-			if existing[key] {
-				continue
-			}
-			quoted, _ := json.Marshal(key)
-			fmt.Fprintf(&block, "[hooks.state.%s]\ntrusted_hash = %q\n", quoted, nativeCodexTrustHash(event[1], command))
-		}
-		if block.Len() > 0 {
-			if content != "" && !strings.HasSuffix(content, "\n") {
-				content += "\n"
-			}
-			content += "# BEGIN " + hookMarker + "\n" + block.String() + "# END " + hookMarker + "\n"
-		}
-	}
 	if content == string(raw) {
 		return nil
 	}

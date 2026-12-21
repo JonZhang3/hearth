@@ -526,6 +526,11 @@ func (s *TerminalService) launchProviderTerminal(ctx context.Context, key termin
 	if err := s.attachTerminalBrowser(&launch, config, options.Dir, home, env, key); err != nil {
 		return err
 	}
+	if s.hooks != nil {
+		if err := s.hooks.attachLaunch(config.Kind, options.Dir, &launch, env); err != nil {
+			return err
+		}
+	}
 	args := launch.arguments
 	if launch.openCode2 && !slices.ContainsFunc(args, func(arg string) bool {
 		return arg == "--standalone" || arg == "--server" || strings.HasPrefix(arg, "--server=")
@@ -539,9 +544,6 @@ func (s *TerminalService) launchProviderTerminal(ctx context.Context, key termin
 	}
 	providerEnv := append(probeEnvironmentEntries(env), terminalTabVariable+"="+key.tab)
 	if s.hooks != nil {
-		if err := s.hooks.prepare(config.Kind, env, home, options.Dir); err != nil {
-			return err
-		}
 		var hookEnv []string
 		pane.hookToken, hookEnv, err = s.hooks.registerPane(config.Kind, key, id, pane.account)
 		if err != nil {
@@ -559,6 +561,13 @@ func (s *TerminalService) launchProviderTerminal(ctx context.Context, key termin
 				metadata: terminalRecoveryMetadata{ProviderInstanceID: id, ProviderAccountID: pane.account},
 			},
 		})
+		if config.Kind == "codex" {
+			// Codex reports its activity in its output, and its hook the session.
+			token := pane.hookToken
+			s.hooks.statusFromTerminal(token)
+			options.OSC = []int{codexStatusOSC}
+			options.OnOSC = func(_ int, text string) { s.hooks.terminalReport(token, "codex", text) }
+		}
 	}
 	err = providers.LaunchProviderProcess(config.BinaryPath, options.Dir, providerEnv, func(binary string) error {
 		pane.observeOpenCodeRoute = config.Kind == "opencode" && s.hooks != nil

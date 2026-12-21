@@ -1,16 +1,13 @@
 package runtime
 
 import (
-	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"log"
 	"net"
 	"net/http"
-	"os"
-	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -33,12 +30,15 @@ type terminalActivity struct {
 	// accepted is the event the last consume applied to the session itself,
 	// or "" when it applied none.
 	accepted string
+	// reply is the agent's latest answer in this turn, and request what it
+	// asks of the user while it waits.
+	reply, request string
 }
 
 type hookBinding struct {
 	kind string
-	// tab is the Terminal Tab of the pane the hooks report on.
-	tab          string
+	// key is the pane the hooks report on.
+	key          terminalKey
 	spool        string
 	activity     terminalActivity
 	lookup       terminalTitleReader
@@ -46,26 +46,105 @@ type hookBinding struct {
 	recovery     *terminalRecoveryCapture
 	routeKnown   bool
 	routeSession string
+	// terminalStatus marks a pane whose Provider reports its activity in
+	// its output; its hooks only name the session.
+	terminalStatus bool
+	// reported is what was last published for the pane.
+	reported struct {
+		kind, activity, message string
+		sequence                int64
+	}
 }
 
-// AgentHooks owns authenticated loopback delivery and registration of
-// hooks for the CLI processes launched by the native Terminal service.
+// AgentHooks owns authenticated loopback delivery of the hooks the Terminal
+// service gives the Provider CLIs it launches.
 type AgentHooks struct {
-	mu             sync.Mutex
-	installMu      sync.Mutex
+	mu        sync.Mutex
+	installMu sync.Mutex
+	// installed holds the Providers that still have this installation's
+	// global hooks, which RemoveInstalled could not remove.
+	installed      map[string]bool
 	root, endpoint string
 	server         *http.Server
 	bindings       map[string]*hookBinding
-	targets        map[agentHookTarget]bool
-	discover       func() []agentHookTarget
-	enabled        bool
-	generation     uint64
+	closed         bool
 	// onChatEvent learns when the user prompts a Terminal's agent and when
 	// that agent answers, as they happen, not as a pane replays them.
 	onChatEvent func(tab string, event TerminalChatEvent, at time.Time)
+	// onStatus learns each change of a pane's agent state, in order.
+	onStatus   func(TerminalAgentStatus)
+	statuses   []TerminalAgentStatus
+	delivering bool
+	// reports numbers every publication, so a pane's states stay ordered
+	// across the processes that report on it.
+	reports int64
 }
 
-// OnTerminalChatEvent must be set before hooks are enabled.
+// TerminalAgentStatus is the state of the agent a Terminal pane runs. Kind
+// and Activity are empty once no agent reports there. Message is what the
+// agent says for that state: its answer once done, or what it asks while it
+// waits. A later state has a greater Sequence; a Message that arrives after
+// its state keeps the state's.
+type TerminalAgentStatus struct {
+	Worktree, Tab, Pane, Kind, Activity, Title, Message string
+	Sequence                                            int64
+}
+
+// OnTerminalAgentStatus must be set before any Terminal starts.
+func (h *AgentHooks) OnTerminalAgentStatus(fn func(TerminalAgentStatus)) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.onStatus = fn
+}
+
+// publishStatusLocked reports the pane's agent state when it changed. Reports
+// leave one at a time, so they arrive in the order the states changed.
+func (h *AgentHooks) publishStatusLocked(b *hookBinding) {
+	if h.onStatus == nil || b.key.tab == "" {
+		return
+	}
+	kind, activity, title, message := "", "", "", ""
+	if a := &b.activity; !h.closed && !a.ended && a.kind != "" {
+		kind, activity, title, message = a.kind, a.status(), a.title.text, a.notice()
+	}
+	if activity == "" || activity == "unknown" {
+		kind, activity, title, message = "", "", "", ""
+	}
+	r := &b.reported
+	if r.kind == kind && r.activity == activity && r.message == message {
+		return
+	}
+	// What the agent says may arrive after its state, as a Provider's hook
+	// after its output. It belongs to the same report, so the desktop's
+	// pending notification shows it.
+	if r.kind != kind || r.activity != activity {
+		h.reports++
+		r.sequence = h.reports
+	}
+	r.kind, r.activity, r.message = kind, activity, message
+	h.statuses = append(h.statuses, TerminalAgentStatus{Worktree: b.key.worktree, Tab: b.key.tab, Pane: b.key.pane, Kind: kind, Activity: activity, Title: title, Message: message, Sequence: r.sequence})
+	if !h.delivering {
+		h.delivering = true
+		go h.deliverStatuses()
+	}
+}
+
+func (h *AgentHooks) deliverStatuses() {
+	for {
+		h.mu.Lock()
+		if len(h.statuses) == 0 {
+			h.delivering = false
+			h.mu.Unlock()
+			return
+		}
+		next, fn := h.statuses[0], h.onStatus
+		h.statuses = h.statuses[1:]
+		h.mu.Unlock()
+		fn(next)
+	}
+}
+
+// OnTerminalChatEvent must be set before any Terminal starts.
 func (h *AgentHooks) OnTerminalChatEvent(fn func(tab string, event TerminalChatEvent, at time.Time)) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -77,7 +156,7 @@ func NewAgentHooks(root string) (*AgentHooks, error) {
 	if err != nil {
 		return nil, err
 	}
-	h := &AgentHooks{root: root, endpoint: "http://" + listener.Addr().String(), bindings: map[string]*hookBinding{}, targets: map[agentHookTarget]bool{}}
+	h := &AgentHooks{root: root, endpoint: "http://" + listener.Addr().String(), bindings: map[string]*hookBinding{}}
 	h.server = &http.Server{Handler: http.HandlerFunc(h.handle), ReadTimeout: 2 * time.Second, WriteTimeout: 2 * time.Second, IdleTimeout: 2 * time.Second, MaxHeaderBytes: 8 << 10}
 	go func() { _ = h.server.Serve(listener) }()
 	return h, nil
@@ -85,11 +164,12 @@ func NewAgentHooks(root string) (*AgentHooks, error) {
 
 func (h *AgentHooks) Close() {
 	h.mu.Lock()
-	h.enabled = false
-	h.generation++
+	h.closed = true
+	for _, binding := range h.bindings {
+		binding.stopTitleRead()
+	}
 	h.mu.Unlock()
 	_ = h.server.Close()
-	h.Suspend()
 }
 
 func (h *AgentHooks) register(kind string) (string, []string, error) {
@@ -109,6 +189,8 @@ func (h *AgentHooks) unregister(token string) {
 	defer h.mu.Unlock()
 	if binding := h.bindings[token]; binding != nil {
 		binding.stopTitleRead()
+		binding.activity = terminalActivity{}
+		h.publishStatusLocked(binding)
 	}
 	delete(h.bindings, token)
 }
@@ -117,7 +199,7 @@ func (h *AgentHooks) status(token string) (kind, activity, title string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	b := h.bindings[token]
-	if b == nil || !h.enabled {
+	if b == nil || h.closed {
 		return "", "", ""
 	}
 	title = b.activity.title.text
@@ -130,7 +212,7 @@ func (h *AgentHooks) status(token string) (kind, activity, title string) {
 func (h *AgentHooks) active() bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return h.enabled
+	return !h.closed
 }
 
 // annotationAgent requires live foreground evidence before writing into a PTY.
@@ -138,24 +220,13 @@ func (h *AgentHooks) annotationAgent(token string) (kind, activity string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	b := h.bindings[token]
-	if !h.enabled || b == nil || !b.activity.liveParent {
+	if h.closed || b == nil || !b.activity.liveParent {
 		return "", ""
 	}
 	if state := b.activity.status(); state == "idle" || state == "done" {
 		return b.activity.kind, state
 	}
 	return "", ""
-}
-
-// Suspend clears previous reports without disconnecting panes. After reenable,
-// a new hook from an existing process can report using its original token.
-func (h *AgentHooks) Suspend() {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	for _, binding := range h.bindings {
-		binding.stopTitleRead()
-		binding.activity = terminalActivity{}
-	}
 }
 
 func (h *AgentHooks) handle(w http.ResponseWriter, r *http.Request) {
@@ -170,7 +241,6 @@ func (h *AgentHooks) handle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.mu.Lock()
-	generation := h.generation
 	allowed := h.bindings[token] != nil && (h.bindings[token].kind == "" || h.bindings[token].kind == kind)
 	h.mu.Unlock()
 	if !allowed {
@@ -184,7 +254,7 @@ func (h *AgentHooks) handle(w http.ResponseWriter, r *http.Request) {
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if binding := h.bindings[token]; h.enabled && generation == h.generation && binding != nil {
+	if binding := h.bindings[token]; !h.closed && binding != nil {
 		h.replayLocked(binding)
 		h.consumeLocked(binding, kind, data, false)
 	}
@@ -205,8 +275,13 @@ func (h *AgentHooks) consumeLocked(binding *hookBinding, kind string, data map[s
 	priorKind, priorSession, priorFile := binding.activity.kind, binding.activity.session, binding.activity.sessionFile
 	priorTitle := binding.activity.title
 	binding.activity.accepted = ""
-	readTitle := binding.activity.consume(kind, data, replayed)
-	if !replayed && h.onChatEvent != nil && binding.tab != "" {
+	var readTitle bool
+	if binding.terminalStatus {
+		readTitle = binding.activity.identify(kind, data)
+	} else {
+		readTitle = binding.activity.consume(kind, data, replayed)
+	}
+	if !replayed && h.onChatEvent != nil && binding.key.tab != "" {
 		var event TerminalChatEvent
 		switch binding.activity.accepted {
 		case "userpromptsubmit", "beforeagentstart", "agentstart":
@@ -217,7 +292,7 @@ func (h *AgentHooks) consumeLocked(binding *hookBinding, kind string, data map[s
 			}
 		}
 		if event != 0 {
-			go h.onChatEvent(binding.tab, event, time.Now())
+			go h.onChatEvent(binding.key.tab, event, time.Now())
 		}
 	}
 	if priorKind != binding.activity.kind || priorSession != binding.activity.session || priorFile != binding.activity.sessionFile ||
@@ -228,15 +303,88 @@ func (h *AgentHooks) consumeLocked(binding *hookBinding, kind string, data map[s
 		h.readTerminalTitle(binding)
 	}
 	binding.captureRecovery()
+	if !replayed {
+		h.publishStatusLocked(binding)
+	}
+}
+
+// codexStatusOSC is the operating system command in which the Codex TUI
+// reports its state: state=idle, working, blocked (kind=permission or
+// another input), done, or clear as it exits.
+const codexStatusOSC = 7501
+
+func (h *AgentHooks) statusFromTerminal(token string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if b := h.bindings[token]; b != nil {
+		b.terminalStatus = true
+	}
+}
+
+// terminalReport applies a state a Provider reports in its output.
+func (h *AgentHooks) terminalReport(token, kind, text string) {
+	fields := strings.Split(text, ":")
+	state, ok := strings.CutPrefix(fields[0], "state=")
+	if !ok {
+		return
+	}
+	var status string
+	switch state {
+	case "idle", "working", "done":
+		status = state
+	case "blocked":
+		status = "waiting-input"
+		if slices.Contains(fields[1:], "kind=permission") {
+			status = "waiting-permission"
+		}
+	case "clear":
+		status = "unknown"
+	default:
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	b := h.bindings[token]
+	if h.closed || b == nil {
+		return
+	}
+	a := &b.activity
+	if a.kind != kind {
+		*a = terminalActivity{kind: kind, children: make(map[string]string)}
+	}
+	prior := a.parent
+	a.parent, a.liveParent, a.ended = status, true, state == "clear"
+	var event TerminalChatEvent
+	switch {
+	case status == "working" && prior != "working" && prior != "waiting-permission" && prior != "waiting-input":
+		event = TerminalChatPrompt
+		a.reply = ""
+	case status == "done" && prior != "done":
+		event = TerminalChatResponse
+	}
+	if status != "waiting-input" && status != "waiting-permission" {
+		a.request = ""
+	}
+	if event != 0 && h.onChatEvent != nil && b.key.tab != "" {
+		go h.onChatEvent(b.key.tab, event, time.Now())
+	}
+	if a.ended {
+		b.stopTitleRead()
+	} else if status == "done" && a.session != "" {
+		h.readTerminalTitle(b)
+	}
+	b.captureRecovery()
+	h.publishStatusLocked(b)
 }
 
 func (h *AgentHooks) updateOpenCodeTerminalRoute(token, id string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	b := h.bindings[token]
-	if !h.enabled || b == nil || b.kind != "opencode" {
+	if h.closed || b == nil || b.kind != "opencode" {
 		return
 	}
+	defer h.publishStatusLocked(b)
 	if b.routeKnown && b.routeSession == id && (b.activity.ended || b.activity.session == id) {
 		if !b.activity.ended {
 			b.captureRecovery()
@@ -283,6 +431,7 @@ func (h *AgentHooks) setTerminalRecovery(token string, capture *terminalRecovery
 				children: make(map[string]string),
 				title:    nativeAgentTitle{text: normalizeNativeAgentTitle(saved.metadata.Title), native: saved.metadata.TitleSource == "native"},
 			}
+			h.publishStatusLocked(b)
 		}
 	}
 }
@@ -324,85 +473,11 @@ func (h *AgentHooks) settleRecovered(token string) {
 	defer h.mu.Unlock()
 	if b := h.bindings[token]; b != nil && b.activity.parent == "connecting" && !b.activity.ended {
 		b.activity.parent = "idle"
+		h.publishStatusLocked(b)
 	}
 }
 
-func validHookKind(kind string) bool {
-	switch kind {
-	case "codex", "claude", "opencode", "pi":
-		return true
-	}
-	return false
-}
+// agentHookKinds are the Providers whose Terminals report through hooks.
+var agentHookKinds = []string{"codex", "claude", "opencode", "pi"}
 
-// SetEnabled reconciles the configuration before accepting new activity.
-func (h *AgentHooks) SetEnabled(ctx context.Context, enabled bool) error {
-	h.installMu.Lock()
-	defer h.installMu.Unlock()
-	// Reconciliation can fail for one Provider without disabling delivery
-	// from the integrations that are already installed and authenticated.
-	h.mu.Lock()
-	if h.enabled != enabled {
-		h.generation++
-	}
-	h.enabled = enabled
-	var spoolErr error
-	if !enabled {
-		spoolErr = os.RemoveAll(filepath.Join(h.root, "spool"))
-	} else {
-		for _, b := range h.bindings {
-			if b.spool != "" {
-				spoolErr = errors.Join(spoolErr, os.MkdirAll(b.spool, 0700))
-			}
-		}
-	}
-	h.mu.Unlock()
-	if !enabled {
-		h.Suspend()
-	}
-	if h.discover != nil {
-		for _, target := range h.discover() {
-			h.targets[target] = true
-		}
-	}
-	result := errors.Join(spoolErr, h.saveTargets())
-	for target := range h.targets {
-		if err := ctx.Err(); err != nil {
-			return errors.Join(result, err)
-		}
-		result = errors.Join(result, h.reconcile(target, enabled))
-	}
-	if result == nil && !enabled {
-		for _, kind := range []string{"claude", "codex"} {
-			for _, ext := range []string{".sh", ".ps1"} {
-				filename := "hearth-agent-session-" + kind + ext
-				result = errors.Join(result, reconcileHookAsset(filepath.Join(h.root, filename), nativeCommandMarker(filename), nil, false))
-			}
-		}
-	}
-	return result
-}
-
-func (h *AgentHooks) prepare(kind string, env map[string]string, home, cwd string) error {
-	target := hookTarget(kind, env, home, cwd)
-	h.installMu.Lock()
-	defer h.installMu.Unlock()
-	if h.targets[target] {
-		return nil
-	}
-	h.mu.Lock()
-	enabled := h.enabled
-	h.mu.Unlock()
-	h.targets[target] = true
-	if err := h.saveTargets(); err != nil {
-		delete(h.targets, target)
-		return err
-	}
-	if enabled {
-		if err := h.reconcile(target, true); err != nil {
-			delete(h.targets, target)
-			return err
-		}
-	}
-	return nil
-}
+func validHookKind(kind string) bool { return slices.Contains(agentHookKinds, kind) }

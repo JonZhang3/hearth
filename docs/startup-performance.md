@@ -15,7 +15,7 @@ and forwards it to the current Runtime. Optional work starts three seconds later
 
 - One login-shell probe supplies PATH, Agent configuration roots and executable locations. Tool
   requests share this promise; workbench snapshot RPCs do not wait for it. Terminal creation waits
-  for the Bridge before resolving recovery executables, installing hooks or creating a PTY.
+  for the Bridge before resolving recovery executables, writing hook assets or creating a PTY.
 - Initial Provider probes run serially. Background stages are ordered: environment/discovery,
   Bridge, usage, attachment collection, then storage maintenance. A user request can initialize its
   required capability earlier. Shutdown aborts scheduling and joins work before closing storage.

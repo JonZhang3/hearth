@@ -82,12 +82,54 @@ func (a *terminalActivity) consume(kind string, data map[string]any, replayed bo
 	}
 	a.liveParent = !replayed
 	a.parent, a.accepted = status, event
+	a.noteHook(event, status, data, props)
 	a.ended = event == "sessionend" || event == "sessionshutdown" || event == "sessiondeleted"
 	if a.ended || event == "userpromptsubmit" || event == "beforeagentstart" || event == "interrupt" {
 		clear(a.children)
 	}
 	return id != "" && id == a.session &&
 		(status == "done" || start && !a.title.native && (kind != "opencode" || event == "tuisessionselect"))
+}
+
+// identify takes the session a hook names, without the activity, for a pane
+// whose Provider reports its activity in its output. It reports whether to
+// read the session's title.
+func (a *terminalActivity) identify(kind string, data map[string]any) (readTitle bool) {
+	props, ok := data["properties"].(map[string]any)
+	if !ok {
+		props = data
+	}
+	event := hookWord(hookText(data, "hook_event_name", "eventName", "type"))
+	id := hookText(props, "session_id", "sessionID", "sessionId")
+	if id == "" {
+		id = hookText(data, "session_id", "sessionID", "sessionId")
+	}
+	if id == "" || len(id) > 512 || hookText(props, "agent_id") != "" {
+		return false
+	}
+	start := event == "sessionstart"
+	if a.kind != kind || a.session != id {
+		// Late events of a previous session do not take the pane back.
+		if !start && a.kind == kind && a.session != "" {
+			return false
+		}
+		*a = terminalActivity{kind: kind, session: id, parent: a.parent, liveParent: a.liveParent, ended: a.ended, children: make(map[string]string)}
+	}
+	a.applyTitle(hookTitle(kind, event, data, props))
+	file := hookText(props, "transcript_path", "transcriptPath", "session_file")
+	if file == "" {
+		file = hookText(data, "transcript_path", "transcriptPath", "session_file")
+	}
+	if len(file) > 0 && len(file) <= 4096 {
+		a.sessionFile = file
+	}
+	// The output says when the agent waits; its hooks say what for.
+	if status := hookActivity(kind, event, props); status == "waiting-input" || status == "waiting-permission" {
+		a.request = hookRequest(data, props)
+	} else if reply := hookReply(data, props); reply != "" {
+		a.reply = reply
+	}
+	return start && !a.title.native
 }
 
 func (a *terminalActivity) status() string {

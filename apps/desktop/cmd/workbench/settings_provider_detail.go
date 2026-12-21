@@ -470,6 +470,9 @@ func (d *desktop) providerConfigurationTab(ctx *n.Context, entry c.ProviderSetti
 				if i > 0 {
 					d.providerSettingsDivider(ctx.Key(field.key + "-edge"))
 				}
+				if field.key == "terminalLaunchArgs" {
+					field.additions = entry.TerminalAdditions
+				}
 				d.providerConfigRow(ctx, entry.Config, field, width)
 			}
 			d.providerSettingsDivider(ctx.Key("environment-edge"))

@@ -68,6 +68,14 @@ func openCodeBinaryVersion2(ctx context.Context, cfg c.ProviderInstanceConfig, c
 	return v2, nil
 }
 
+// openCodeVersion2Known reads what the CLI last said it is before asking it.
+func openCodeVersion2Known(ctx context.Context, cfg c.ProviderInstanceConfig, cwd string, env map[string]string) (bool, error) {
+	if known, ok := openCodeBinaries.Load(openCodeBinaryStamp(cfg.BinaryPath, cwd, env)); ok {
+		return known.(bool), nil
+	}
+	return openCodeBinaryVersion2(ctx, cfg, cwd, env)
+}
+
 // openCodeCredentials are the name and password a server of the version takes.
 // OpenCode 2 has a fixed name and still reads the older password variable.
 func openCodeCredentials(env map[string]string, v2 bool) (string, string) {

@@ -199,9 +199,6 @@ func (d *desktop) providerGeneralRows() []settingRow {
 	return []settingRow{
 		{id: "provider-default-chat-model", section: "providers", label: tr.SettingsProvidersDefaultChatModel(), description: tr.SettingsProvidersDefaultChatModelDescription(), control: func(ctx *n.Context) { d.providerDefaultModel(ctx, false) }},
 		{id: "provider-chat-title-model", section: "providers", label: tr.SettingsProvidersChatTitleModel(), description: tr.SettingsProvidersChatTitleModelDescription(), control: func(ctx *n.Context) { d.providerDefaultModel(ctx, true) }},
-		{id: "provider-agent-status-hooks", section: "providers", label: tr.SettingsAgentStatusHooksTitle(), description: tr.SettingsAgentStatusHooksDescription(), control: func(ctx *n.Context) {
-			d.providerSettingSwitch(ctx, "agentStatusHooksEnabled", tr.SettingsAgentStatusHooksTitle(), func(settings *c.ProviderApplicationSettings) bool { return settings.AgentStatusHooksEnabled })
-		}},
 		{id: "provider-update-checks", section: "providers", label: tr.SettingsProvidersUpdateChecks(), description: tr.SettingsProvidersUpdateChecksDescription(), control: func(ctx *n.Context) {
 			d.providerSettingSwitch(ctx, "checkForUpdates", tr.SettingsProvidersUpdateChecks(), func(settings *c.ProviderApplicationSettings) bool { return settings.CheckForUpdates })
 		}},

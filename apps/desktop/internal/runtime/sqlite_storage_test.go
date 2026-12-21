@@ -225,13 +225,17 @@ func TestSQLiteUpgradeMovesProviderSettingsToConfigFile(t *testing.T) {
 	if err := os.MkdirAll(kept, 0700); err != nil {
 		t.Fatal(err)
 	}
-	own := "[providers]\ncheck_for_updates = true\n"
+	// status_hooks is a setting earlier releases wrote and no longer read.
+	own := "[providers]\ncheck_for_updates = true\nstatus_hooks = false\n"
 	if err := os.WriteFile(filepath.Join(kept, "config.toml"), []byte(own), 0600); err != nil {
 		t.Fatal(err)
 	}
-	sqliteOpen(t, v1(kept))
+	upgraded := sqliteOpen(t, v1(kept))
 	if raw, err := os.ReadFile(filepath.Join(kept, "config.toml")); err != nil || string(raw) != own {
 		t.Fatal("upgrade replaced the user's Provider tables", string(raw), err)
+	}
+	if problem := upgraded.ProviderSettings().Error(); problem != nil {
+		t.Fatal("a setting an earlier release wrote made the file unusable", problem)
 	}
 
 	// Instances that clash with each other, as two sharing a home, still
@@ -3373,33 +3377,15 @@ func TestProviderSettingsPatchPreservesOmittedChoices(t *testing.T) {
 	}
 }
 
-// Unavailable model choices cannot overwrite preferences. Agent hook failure
-// after persistence must not falsely report success or suspend Terminal tracking.
+// Unavailable model choices cannot overwrite preferences.
 func TestProviderSettingsServicePreservesOriginalMutationBoundary(t *testing.T) {
 	t.Parallel()
 	storage, _ := sqliteFixture(t)
-	var order []string
-	hookFailure := true
 	effects := ProviderSettingsEffects{
 		KnownSelection:       ProviderSelectionView{{InstanceID: "chosen", Enabled: true, Snapshot: &ProviderSelectionSnapshot{Models: []c.ProviderModel{{ID: "available", Availability: "available"}}}}}.KnownSelection,
 		KnownCommitSelection: ProviderSelectionView{{InstanceID: "opencode", Enabled: true, Snapshot: &ProviderSelectionSnapshot{Models: []c.ProviderModel{{ID: "open/model", Availability: "available"}}}}}.KnownSelection,
 		RefreshMaintenance:   func() error { return nil },
-		EnsureAgentBridge:    func(context.Context) error { order = append(order, "bridge"); return nil },
-		SetManagedHooksEnabled: func(_ context.Context, enabled bool) error {
-			got, err := storage.GetProviderApplicationSettings()
-			if err != nil {
-				t.Fatal(err)
-			}
-			if got.AgentStatusHooksEnabled != enabled {
-				t.Fatal("hooks ran before persistence")
-			}
-			order = append(order, "hooks")
-			if hookFailure {
-				return errors.New("hook update failed")
-			}
-			return nil
-		},
-		SuspendAgentStatusUpdates: func() { order = append(order, "suspend") },
+		EnsureAgentBridge:    func(context.Context) error { return nil },
 	}
 	service := NewProviderSettingsService(storage, effects, &KeyedOperationQueue{})
 	patch, _ := c.ParseProviderApplicationSettingsPatch([]byte(`{"defaultChatModel":{"instanceId":"chosen","model":"missing"}}`))
@@ -3412,28 +3398,6 @@ func TestProviderSettingsServicePreservesOriginalMutationBoundary(t *testing.T) 
 	patch, _ = c.ParseProviderApplicationSettingsPatch([]byte(`{"commitMessageModel":{"instanceId":"opencode","model":"open/model"}}`))
 	if got, err = service.Update(context.Background(), patch); err != nil || got.CommitMessageModel == nil || got.CommitMessageModel.InstanceID != "opencode" || got.DefaultChatModel != nil {
 		t.Fatal("saving a non-Codex commit model must not change the default Chat model", err)
-	}
-	order = nil
-	patch, _ = c.ParseProviderApplicationSettingsPatch([]byte(`{"agentStatusHooksEnabled":false}`))
-	if _, err = service.Update(context.Background(), patch); err == nil {
-		t.Fatal("failed hooks reported success")
-	}
-	got, err = storage.GetProviderApplicationSettings()
-	if err != nil || got.AgentStatusHooksEnabled || !reflect.DeepEqual(order, []string{"bridge", "hooks"}) {
-		t.Fatal("post-save failure boundary changed", got, order, err)
-	}
-	hookFailure = false
-	patch, _ = c.ParseProviderApplicationSettingsPatch([]byte(`{"agentStatusHooksEnabled":true}`))
-	if _, err = service.Update(context.Background(), patch); err != nil {
-		t.Fatal(err)
-	}
-	order = nil
-	patch, _ = c.ParseProviderApplicationSettingsPatch([]byte(`{"agentStatusHooksEnabled":false}`))
-	if _, err = service.Update(context.Background(), patch); err != nil {
-		t.Fatal(err)
-	}
-	if !reflect.DeepEqual(order, []string{"bridge", "hooks", "suspend"}) {
-		t.Fatal("terminal suspended before managed hooks", order)
 	}
 }
 

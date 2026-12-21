@@ -21,7 +21,25 @@ type ProviderSettingsEntry struct {
 	TerminalLaunchable bool                    `json:"terminalLaunchable"`
 	IsDefault          bool                    `json:"isDefault"`
 	Maintenance        ProviderMaintenanceInfo `json:"maintenance"`
+	// TerminalAdditions are what Hearth adds to a Terminal launch besides
+	// the arguments the user sets, in launch order.
+	TerminalAdditions []TerminalLaunchAddition `json:"terminalAdditions,omitempty"`
 }
+
+// TerminalLaunchAddition is one piece Hearth adds to a Terminal launch. Text
+// shows it with "…" for values that change with each launch or hold secrets.
+// Placement is "env" for a variable, "prefix" for arguments before the
+// user's, or "arg" for ones after them. Optional pieces are added only while
+// there is something to add, such as MCP servers assigned to the Provider.
+type TerminalLaunchAddition struct {
+	Purpose   string `json:"purpose"`
+	Placement string `json:"placement"`
+	Text      string `json:"text"`
+	Optional  bool   `json:"optional,omitempty"`
+}
+
+// TerminalLaunchPurposes are the purposes a TerminalLaunchAddition has.
+var TerminalLaunchPurposes = []string{"status", "browser", "mcp", "skills", "standalone", "session", "config"}
 
 func ParseProviderMaintenanceInfo(data []byte) (*ProviderMaintenanceInfo, error) {
 	o := readSchemaObject(data)
@@ -53,5 +71,17 @@ func ParseProviderSettingsEntry(data []byte) (*ProviderSettingsEntry, error) {
 	maintenance, err := ParseProviderMaintenanceInfo(o.fields["maintenance"])
 	o.accept("maintenance", err)
 	value.Maintenance = *maintenance
+	// A Runtime from before this field lists none.
+	if _, ok := o.fields["terminalAdditions"]; ok {
+		for _, raw := range o.array("terminalAdditions", 0, 32) {
+			child := readSchemaObject(raw)
+			addition := TerminalLaunchAddition{Purpose: child.oneOf("purpose", TerminalLaunchPurposes...), Placement: child.oneOf("placement", "env", "prefix", "arg"), Text: child.text("text", 1, 512)}
+			if _, ok := child.fields["optional"]; ok {
+				addition.Optional = child.boolean("optional")
+			}
+			value.TerminalAdditions = append(value.TerminalAdditions, addition)
+			o.accept("terminalAdditions", child.err)
+		}
+	}
 	return value, o.err
 }

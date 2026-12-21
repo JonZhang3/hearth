@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"maps"
 	"os"
 	"path/filepath"
@@ -178,6 +179,20 @@ func (s *ChatService) acquireOpenCodeWorktree(ctx context.Context, cfg c.Provide
 			}
 		}
 		env["PATH"] = strings.Join(entries, string(os.PathListSeparator))
+	}
+	if s.hooks != nil {
+		// Commands of a shared server learn their Chat's session from the
+		// plugin, which reports no activity without a Terminal's token.
+		// Chats work without the plugin: a server that cannot have it, as
+		// its version is unknown or its file cannot be written, starts
+		// without it rather than not at all.
+		v2, err := openCodeVersion2Known(ctx, cfg, home, env)
+		if err == nil {
+			err = s.hooks.attachOpenCode(env, v2)
+		}
+		if err != nil {
+			log.Printf("OpenCode session plugin skipped: %v", err)
+		}
 	}
 	data := env["XDG_DATA_HOME"]
 	if !filepath.IsAbs(data) {
