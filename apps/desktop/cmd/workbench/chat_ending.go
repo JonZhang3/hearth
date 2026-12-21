@@ -65,18 +65,19 @@ func (d *desktop) checkChatEnding(worktree, thread string, archive bool, finish 
 		finish: finish,
 	}
 	d.endChat(e, func(ctx context.Context) error {
-		d.readChatResponding(ctx, e)
+		// A Chat that cannot be read, as a draft without a thread or one whose
+		// Worktree is gone, has no response to stop; Runtime decides the rest.
+		_ = d.readChatResponding(ctx, e)
 		return nil
 	})
 }
 
 // readChatResponding notes whether the Chat still responds, which the user is
 // asked about and which is stopped before the Chat ends.
-func (d *desktop) readChatResponding(ctx context.Context, e *chatEnding) {
+func (d *desktop) readChatResponding(ctx context.Context, e *chatEnding) error {
 	snapshot, err := d.client.ReadWorktreeChat(ctx, e.input.WorktreeID, e.input.ThreadID)
-	// A Chat that cannot be read may still be ended knowingly.
-	e.unavailable = err != nil
 	e.responding = err == nil && snapshot.Thread.Status == "running" && !snapshot.Execution.TranscriptOnly()
+	return err
 }
 
 // endChat inspects the Chat and asks what must be asked. prepare, when set,
@@ -467,7 +468,8 @@ func (d *desktop) beginChatClose(tab *c.ChatTab) {
 		}
 	}
 	d.endChat(e, func(ctx context.Context) error {
-		d.readChatResponding(ctx, e)
+		// A Chat that cannot be read may still be closed knowingly.
+		e.unavailable = d.readChatResponding(ctx, e) != nil
 		// Nothing is stopped for a Chat whose own draft cannot be kept.
 		return d.flushChatTabDrafts(ctx, tab.ThreadID)
 	})
