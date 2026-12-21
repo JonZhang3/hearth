@@ -37,6 +37,7 @@ type chatTurnRow struct {
 	timed                             bool
 	progress, liveProcess             bool
 	toolLive, phaseOpen, hideThinking bool
+	thinking                          bool // a settled tool group showing the thinking row in its place
 	headed                            bool // folded rows right below their Turn's header
 	phase                             *c.ChatToolPhase
 	retry                             *c.ChatActivity // the Provider retry the live Turn waits on
@@ -570,7 +571,13 @@ func projectChatTurnRows(snapshot *c.ChatThreadSnapshot, entries []chatTimelineE
 			// A Turn the Provider has yet to start shows what it waits on in
 			// the timer's place instead.
 			if kind != "thinking" || !current || latest.StartedAt != nil {
-				result = append(result, chatTurnRow{id: "thinking:" + currentTurn, kind: kind, liveProcess: true, retry: retrying})
+				// Thinking right after a settled tool group of the live Turn
+				// takes that group's row instead of a row of its own.
+				if tail := len(result) - 1; kind == "thinking" && tail >= 0 && chatToolGroupSettled(result[tail]) && owned(*result[tail].entry) {
+					result[tail].thinking = true
+				} else {
+					result = append(result, chatTurnRow{id: "thinking:" + currentTurn, kind: kind, liveProcess: true, retry: retrying})
+				}
 			}
 		}
 	}
@@ -590,6 +597,27 @@ func projectChatTurnRows(snapshot *c.ChatThreadSnapshot, entries []chatTimelineE
 		result = placeChatTurnImages(result, turn, answer, members)
 	}
 	return result
+}
+
+// chatToolGroupSettled reports a tool group with no tool still running,
+// pending, or waiting on the person.
+func chatToolGroupSettled(row chatTurnRow) bool {
+	if row.kind != "tools" || row.entry == nil {
+		return false
+	}
+	return !slices.ContainsFunc(row.members, func(member chatTurnRow) bool {
+		if member.waiting != "" {
+			return true
+		}
+		if m := member.entry.message; m != nil {
+			return m.Status == "streaming"
+		}
+		switch member.entry.activity.Status {
+		case "pending", "running", "streaming":
+			return true
+		}
+		return false
+	})
 }
 
 // placeChatTurnImages puts a Turn's generated images below its answer, above
@@ -827,7 +855,18 @@ func (d *desktop) renderChatTurnRow(ctx *n.Context, view *chatView, row chatTurn
 		})
 	case "images": // drawn with the changes below
 	case "tools":
+		if row.thinking && !view.expanded[row.id] {
+			n.Row(ctx).Children(func() {
+				t.ThinkingShimmer(ctx, tr.ChatThinking()).Role(n.RoleStatus)
+			})
+			break
+		}
 		d.chatToolGroup(ctx, view, row)
+		if row.thinking {
+			n.Row(ctx).Padding(chatProcessGap, 0, 0, 0).Children(func() {
+				t.ThinkingShimmer(ctx, tr.ChatThinking()).Role(n.RoleStatus)
+			})
+		}
 	case "working", "worked":
 		label := tr.ChatWorked()
 		if row.foldTurn != "" {
