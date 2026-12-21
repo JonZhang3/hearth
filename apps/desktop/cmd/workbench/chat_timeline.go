@@ -431,7 +431,7 @@ func (d *desktop) chatScrollButton(ctx *n.Context, responding bool) n.Element {
 		value, content := "arrow", u.SwapContent{Icon: "ArrowDown01Icon"}
 		if responding && !button.Hovered() && !button.FocusVisible() {
 			value, content = "working", u.SwapContent{Render: func(ctx *n.Context) {
-				sidebarRoutineActivity(ctx, "working", d.agentActivityColor("working"))
+				sidebarRoutineActivity(ctx, d.agentActivityColor("working"))
 			}}
 		}
 		t.ActionSwapIcon(ctx, u.ActionSwapOptions{Value: value, Content: content})

@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/JonZhang3/hearth/apps/desktop/internal/icons"
+	u "github.com/JonZhang3/hearth/apps/desktop/internal/ui"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	n "github.com/egoist/mygo/ui"
 )
@@ -23,8 +24,10 @@ func (d *desktop) sidebarAgentActivity(ctx *n.Context, activity string, showLabe
 	n.Row(ctx.Key(activity)).Shrink(0).Gap(4).AlignItems(n.Center).Role(n.RoleImage).Label(label).TextColor(color).
 		FontSize(d.theme.CaptionFontSize()).Children(func() {
 		switch activity {
-		case "working", "connecting":
-			sidebarRoutineActivity(ctx, activity, color)
+		case "working":
+			sidebarRoutineActivity(ctx, color)
+		case "connecting":
+			u.SpinningIcon(ctx, icons.Get("Loading03Icon", true), time.Second).Size(14, 14).AccessHidden(true)
 		default:
 			icon := "Activity01Icon"
 			switch activity {
@@ -47,10 +50,7 @@ func (d *desktop) sidebarAgentActivity(ctx *n.Context, activity string, showLabe
 	})
 }
 
-var sidebarLoadingIcon = n.MustParseSVG([]byte(`<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18.001 20C16.3295 21.2558 14.2516 22 12 22C6.47715 22 2 17.5228 2 12C2 6.47715 6.47715 2 12 2C17.5228 2 22 6.47715 22 12C22 12.8634 21.8906 13.7011 21.6849 14.5003C21.4617 15.3673 20.5145 15.77 19.6699 15.4728C18.9519 15.2201 18.6221 14.3997 18.802 13.66C18.9314 13.1279 19 12.572 19 12C19 8.13401 15.866 5 12 5C8.13401 5 5 8.13401 5 12C5 15.866 8.13401 19 12 19C13.3197 19 14.554 18.6348 15.6076 18"/></svg>`))
-var sidebarLoadingEaseOut = n.CubicBezier(0, 0, .58, 1)
-
-func sidebarRoutineActivity(ctx *n.Context, activity string, color n.Color) {
+func sidebarRoutineActivity(ctx *n.Context, color n.Color) {
 	reduced := ctx.Preferences().ReduceMotion
 	icon := n.Box(ctx).Size(14, 14).AccessHidden(true)
 	start := n.Local(icon, "status-motion", func() time.Time { return ctx.Now() })
@@ -59,21 +59,6 @@ func sidebarRoutineActivity(ctx *n.Context, activity string, color n.Color) {
 		if !reduced {
 			elapsed = max(0, painter.Now().Sub(*start))
 			painter.AnimationFrameRate(60)
-		}
-		if activity == "connecting" {
-			const halfPulse = 300 * time.Millisecond
-			// Each leg eases out independently, including the return to normal size.
-			pulse := sidebarLoadingEaseOut(float32(elapsed%halfPulse) / float32(halfPulse))
-			if elapsed%(2*halfPulse) >= halfPulse {
-				pulse = 1 - pulse
-			}
-			zoom := 1 + .1*pulse
-			angle := 360 * float32(elapsed%time.Second) / float32(time.Second)
-			transform := n.Scaling(zoom, zoom).Then(n.Rotation(angle))
-			painter.Transform(transform, box.X+box.W/2, box.Y+box.H/2, func() {
-				painter.Icon(sidebarLoadingIcon, box, color)
-			})
-			return
 		}
 		scale := box.W / 24
 		x := func(value float32) float32 { return box.X + value*scale }
