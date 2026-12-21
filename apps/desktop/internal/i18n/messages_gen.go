@@ -4420,6 +4420,12 @@ func (t Translator) ScriptsWorkingDirectory() string {
 func (t Translator) ScriptsWorkingDirectoryDescription() string {
 	return catalog.Format(t.Locale, "scripts.workingDirectoryDescription", map[string]any{})
 }
+func (t Translator) SettingsAgentStatusHooksDescription() string {
+	return catalog.Format(t.Locale, "settings.agentStatusHooks.description", map[string]any{})
+}
+func (t Translator) SettingsAgentStatusHooksTitle() string {
+	return catalog.Format(t.Locale, "settings.agentStatusHooks.title", map[string]any{})
+}
 func (t Translator) SettingsAppearanceGroupsFonts() string {
 	return catalog.Format(t.Locale, "settings.appearanceGroups.fonts", map[string]any{})
 }

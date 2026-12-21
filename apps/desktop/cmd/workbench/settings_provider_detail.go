@@ -472,6 +472,10 @@ func (d *desktop) providerConfigurationTab(ctx *n.Context, entry c.ProviderSetti
 				}
 				if field.key == "terminalLaunchArgs" {
 					field.additions = entry.TerminalAdditions
+					if settings := d.settings.providers.settings; settings != nil && !settings.AgentStatusHooksEnabled {
+						// The launch carries no status hooks while they are off.
+						field.additions = slices.DeleteFunc(slices.Clone(field.additions), func(a c.TerminalLaunchAddition) bool { return a.Purpose == "status" })
+					}
 				}
 				d.providerConfigRow(ctx, entry.Config, field, width)
 			}

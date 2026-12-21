@@ -23,7 +23,7 @@ import (
 //	[git.commit_message]       model, prompt
 //	[skills]                   disabled (SKILL.md paths), legacy_disabled_ids
 //	[plugins]                  disabled
-//	[providers]                check_for_updates, auto_refresh_usage
+//	[providers]                check_for_updates, status_hooks, auto_refresh_usage
 //	[providers.instances.<id>] one Provider instance
 //
 // The Runtime keeps the transport DTOs (ProviderInstanceConfig and
@@ -94,11 +94,10 @@ type providerFileDocument struct {
 		Disabled *[]string `toml:"disabled"`
 	} `toml:"plugins"`
 	Providers *struct {
-		CheckForUpdates  *bool `toml:"check_for_updates"`
-		AutoRefreshUsage *bool `toml:"auto_refresh_usage"`
-		// StatusHooks is what earlier releases wrote; it is no longer read.
-		StatusHooks *bool                           `toml:"status_hooks"`
-		Instances   map[string]providerFileInstance `toml:"instances"`
+		CheckForUpdates  *bool                           `toml:"check_for_updates"`
+		AutoRefreshUsage *bool                           `toml:"auto_refresh_usage"`
+		StatusHooks      *bool                           `toml:"status_hooks"`
+		Instances        map[string]providerFileInstance `toml:"instances"`
 	} `toml:"providers"`
 }
 
@@ -185,8 +184,11 @@ func parseProviderSettings(raw []byte, home string) (providerSettingsState, erro
 		return providerSettingsState{}, err
 	}
 
-	settings := map[string]any{"checkForUpdates": true, "autoRefreshUsage": true, "commitMessagePrompt": ""}
+	settings := map[string]any{"agentStatusHooksEnabled": true, "checkForUpdates": true, "autoRefreshUsage": true, "commitMessagePrompt": ""}
 	if doc.Providers != nil {
+		if doc.Providers.StatusHooks != nil {
+			settings["agentStatusHooksEnabled"] = *doc.Providers.StatusHooks
+		}
 		if doc.Providers.CheckForUpdates != nil {
 			settings["checkForUpdates"] = *doc.Providers.CheckForUpdates
 		}
@@ -501,6 +503,7 @@ func providerSettingsEdits(previous, next c.ProviderApplicationSettings) ([]prov
 	}
 	flag([]string{"providers"}, "check_for_updates", previous.CheckForUpdates, next.CheckForUpdates)
 	flag([]string{"providers"}, "auto_refresh_usage", previous.AutoRefreshUsage, next.AutoRefreshUsage)
+	flag([]string{"providers"}, "status_hooks", previous.AgentStatusHooksEnabled, next.AgentStatusHooksEnabled)
 	model([]string{"chat"}, "default_model", previous.DefaultChatModel, next.DefaultChatModel)
 	model([]string{"chat"}, "title_model", previous.ChatTitleModel, next.ChatTitleModel)
 	model([]string{"git", "commit_message"}, "model", previous.CommitMessageModel, next.CommitMessageModel)

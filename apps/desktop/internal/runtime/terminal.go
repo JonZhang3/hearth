@@ -34,12 +34,15 @@ type terminalPane struct {
 	mirror *terminal.Mirror
 	// settleToken is a resumed session's hook token until its screen is
 	// drawn; only the provider watcher reads it after launch.
-	settleToken           string
-	frame                 TerminalFrameState
-	stream                string
-	provider              string
-	account               *string
-	hooks                 *AgentHooks
+	settleToken string
+	frame       TerminalFrameState
+	stream      string
+	provider    string
+	account     *string
+	hooks       *AgentHooks
+	// statusOff marks a Provider launched without the hooks that report its
+	// activity, as the person chose.
+	statusOff             bool
 	hookToken             string
 	providerHookToken     string
 	providerLaunchDir     string
@@ -526,7 +529,8 @@ func (s *TerminalService) launchProviderTerminal(ctx context.Context, key termin
 	if err := s.attachTerminalBrowser(&launch, config, options.Dir, home, env, key); err != nil {
 		return err
 	}
-	if s.hooks != nil {
+	pane.statusOff = s.hooks != nil && !s.reportsAgentStatus()
+	if s.hooks != nil && !pane.statusOff {
 		if err := s.hooks.attachLaunch(config.Kind, options.Dir, &launch, env); err != nil {
 			return err
 		}
@@ -1006,4 +1010,15 @@ func (s *TerminalService) settleWhenDrawn(pane *terminalPane) {
 	}
 	s.hooks.settleRecovered(pane.settleToken)
 	pane.settleToken = ""
+}
+
+// reportsAgentStatus tells whether a Provider launched now gets the hooks that
+// report its activity. A person can turn them off, as when they clash with the
+// Provider's own hooks; Terminals already running keep what they started with.
+func (s *TerminalService) reportsAgentStatus() bool {
+	if s.storage == nil {
+		return true
+	}
+	settings, err := s.storage.GetProviderApplicationSettings()
+	return err != nil || settings.AgentStatusHooksEnabled
 }

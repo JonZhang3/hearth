@@ -1467,6 +1467,8 @@
   "scripts.title": "命令",
   "scripts.workingDirectory": "工作目錄",
   "scripts.workingDirectoryDescription": "相對於工作樹根目錄",
+  "settings.agentStatusHooks.description": "為終端中啟動的智能體顯示工作中、等待中和完成狀態。對之後開啟的終端生效。",
+  "settings.agentStatusHooks.title": "智能體狀態掛鉤",
   "settings.appearanceGroups.fonts": "字體",
   "settings.appearanceGroups.other": "其他",
   "settings.appearanceGroups.theme": "主題",

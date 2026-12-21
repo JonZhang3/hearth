@@ -144,6 +144,131 @@ func TestTerminalFrameDeliversFinalBytesBeforeExit(t *testing.T) {
 	}
 }
 
+// A person can turn the agent status hooks off, as when they clash with the
+// Provider's own. A Terminal started then must carry none of them, and Browser
+// feedback must say why it cannot reach that agent. Turning them on again
+// gives the next Terminal its hooks.
+func TestTerminalLaunchHonorsTheStatusHooksSetting(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Getenv("MYGO_GHOSTTY_VT") == "" {
+		t.Skip("requires a Unix PTY and MYGO_GHOSTTY_VT pointing to the bundled library")
+	}
+	dir := t.TempDir()
+	t.Setenv("HOME", dir)
+	t.Setenv("SHELL", "/bin/sh")
+	binary := filepath.Join(dir, "provider")
+	if err := os.WriteFile(binary, []byte(`#!/bin/sh
+trap '' HUP
+printf '%s\n' "$@" > "$HOME/args-$HEARTH_TERMINAL_TAB"
+printf 'provider-ready\n'
+exec /bin/sleep 60
+`), 0700); err != nil {
+		t.Fatal(err)
+	}
+	store, _ := sqliteFixture(t)
+	seedSQLiteWorktrees(t, store)
+	sqliteExec(t, store, "DELETE FROM project_host_bindings WHERE id = 'binding'")
+	const created = "2026-01-01T00:00:00.000Z"
+	if _, err := store.SaveProjectHostBinding(c.ProjectHostBinding{
+		ID: "binding", ProjectID: "project", Host: c.ExecutionHost{Kind: "local"},
+		RootPath: dir, VCS: "git", State: "ready", PathFlavor: "posix", CreatedAt: created, UpdatedAt: created,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	sqliteExec(t, store, "INSERT INTO worktrees(id,project_id,binding_id,path,is_main_worktree,availability) VALUES ('terminal-test','project','binding',?,1,'available')", dir)
+	providerID := "pi"
+	if err := store.UpsertProvider(c.ProviderInstanceConfig{
+		InstanceID: providerID, Kind: "pi", Enabled: true, BinaryPath: binary, DisplayName: "Pi",
+		LaunchArgs: []string{}, EnvironmentVariables: json.RawMessage(`{}`),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	session, err := core.CreateBlankChatView("terminal-test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tabs := []string{"off", "on"}
+	for _, id := range tabs {
+		tab := &c.TerminalTab{
+			ViewTabBase:  c.ViewTabBase{ID: id, Kind: "terminal", Title: id, Status: "ready", CreatedAt: created},
+			ActivePaneID: id,
+			Layout:       c.TerminalLayoutNode{Kind: "leaf", PaneID: id},
+			Panes:        []c.TerminalPaneConfig{{ID: id, Target: c.TerminalExecutionTarget{Kind: "local"}, Cwd: c.TerminalCwd{Kind: "worktree"}, ProviderInstanceID: &providerID, CreatedAt: created}},
+		}
+		if session, err = core.InsertViewSidebarTab(session, tab); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := store.SaveChatViewSnapshots([]*c.ChatView{session}); err != nil {
+		t.Fatal(err)
+	}
+	snapshots, err := NewChatViewStore(store, func(err error) { t.Error(err) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := snapshots.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	service := NewTerminalService(store, snapshots, &RetiredTerminalTabs{})
+	hooks, err := NewAgentHooks(filepath.Join(dir, "hooks"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(hooks.Close)
+	service.AttachAgentHooks(hooks)
+	service.AttachWorktreeResources(NewWorktreeResources(), &KeyedOperationQueue{})
+	t.Cleanup(service.Close)
+	call := func(method string, request c.TerminalRequest) (any, error) {
+		t.Helper()
+		params, err := json.Marshal(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return service.Handle(t.Context(), c.Request{Method: "terminal." + method, Params: params})
+	}
+	setHooks := func(enabled bool) {
+		t.Helper()
+		settings, err := store.GetProviderApplicationSettings()
+		if err != nil {
+			t.Fatal(err)
+		}
+		settings.AgentStatusHooksEnabled = enabled
+		if _, err := store.SaveProviderApplicationSettings(*settings); err != nil {
+			t.Fatal(err)
+		}
+	}
+	launched := func(id string) string {
+		t.Helper()
+		req := c.TerminalRequest{WorktreeID: session.WorktreeID, TabID: id, PaneID: id, StreamID: "stream"}
+		if _, err := call("attach", req); err != nil {
+			t.Fatal(err)
+		}
+		for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+			if args, err := os.ReadFile(filepath.Join(dir, "args-"+id)); err == nil {
+				return string(args)
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("the %s Provider never started", id)
+			}
+		}
+	}
+	setHooks(false)
+	if args := launched("off"); strings.Contains(args, hookMarker) {
+		t.Fatalf("a Terminal started with status hooks off carries them: %q", args)
+	}
+	annotation := c.TerminalRequest{WorktreeID: session.WorktreeID, TabID: "off", PaneID: "off", StreamID: "stream", Annotation: &c.TerminalAnnotation{
+		Contexts: []c.ChatFileContext{{ID: "note", Kind: "browser", BrowserAnnotation: &c.ChatBrowserAnnotation{Version: 2, TargetLabel: "button", Comment: "note", PageURL: "https://example.com/"}}}}}
+	var refusal *c.RuntimeError
+	if _, err := call("stageAnnotation", annotation); !errors.As(err, &refusal) || refusal.Code != "TERMINAL_AGENT_HOOKS_DISABLED" {
+		t.Fatalf("Browser feedback to an agent without hooks did not say why: %v", err)
+	}
+	setHooks(true)
+	if args := launched("on"); !strings.Contains(args, hookMarker) {
+		t.Fatalf("a Terminal started with status hooks on carries none: %q", args)
+	}
+}
+
 // Closing or changing the view must preserve running Provider work until
 // confirmed. Application shutdown must wait for both original PTYs to exit.
 func TestTerminalReattachAndShutdownRetainProcessOwnership(t *testing.T) {

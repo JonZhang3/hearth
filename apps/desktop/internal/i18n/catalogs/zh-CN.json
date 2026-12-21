@@ -1467,6 +1467,8 @@
   "scripts.title": "命令",
   "scripts.workingDirectory": "工作目录",
   "scripts.workingDirectoryDescription": "相对于工作树根目录",
+  "settings.agentStatusHooks.description": "为终端中启动的智能体显示工作中、等待中和完成状态。对之后打开的终端生效。",
+  "settings.agentStatusHooks.title": "智能体状态钩子",
   "settings.appearanceGroups.fonts": "字体",
   "settings.appearanceGroups.other": "其他",
   "settings.appearanceGroups.theme": "主题",

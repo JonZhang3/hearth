@@ -225,7 +225,6 @@ func TestSQLiteUpgradeMovesProviderSettingsToConfigFile(t *testing.T) {
 	if err := os.MkdirAll(kept, 0700); err != nil {
 		t.Fatal(err)
 	}
-	// status_hooks is a setting earlier releases wrote and no longer read.
 	own := "[providers]\ncheck_for_updates = true\nstatus_hooks = false\n"
 	if err := os.WriteFile(filepath.Join(kept, "config.toml"), []byte(own), 0600); err != nil {
 		t.Fatal(err)
@@ -235,7 +234,10 @@ func TestSQLiteUpgradeMovesProviderSettingsToConfigFile(t *testing.T) {
 		t.Fatal("upgrade replaced the user's Provider tables", string(raw), err)
 	}
 	if problem := upgraded.ProviderSettings().Error(); problem != nil {
-		t.Fatal("a setting an earlier release wrote made the file unusable", problem)
+		t.Fatal("the user's Provider settings became unusable", problem)
+	}
+	if kept, _ := upgraded.GetProviderApplicationSettings(); kept.AgentStatusHooksEnabled {
+		t.Fatal("upgrade lost the user's choice to turn status hooks off")
 	}
 
 	// Instances that clash with each other, as two sharing a home, still

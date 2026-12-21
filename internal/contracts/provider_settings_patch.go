@@ -8,7 +8,7 @@ type ProviderApplicationSettingsPatch map[string]json.RawMessage
 
 func ParseProviderApplicationSettingsPatch(data []byte) (ProviderApplicationSettingsPatch, error) {
 	o := readSchemaObject(data)
-	allowed := map[string]bool{"checkForUpdates": true, "autoRefreshUsage": true, "defaultChatModel": true, "chatTitleModel": true, "commitMessageModel": true, "commitMessagePrompt": true, "disabledSkillIds": true}
+	allowed := map[string]bool{"agentStatusHooksEnabled": true, "checkForUpdates": true, "autoRefreshUsage": true, "defaultChatModel": true, "chatTitleModel": true, "commitMessageModel": true, "commitMessagePrompt": true, "disabledSkillIds": true}
 	for key := range o.fields {
 		if !allowed[key] {
 			o.fail(key, "unknown settings patch property")
