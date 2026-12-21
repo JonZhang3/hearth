@@ -87,7 +87,7 @@ func (p *terminalPane) dropPasted(i int) {
 // submitting it. Nothing reaches the PTY unless the agent awaits a prompt.
 func (p *terminalPane) stageAnnotation(ctx context.Context, input *c.TerminalAnnotation) (accepted bool, err error) {
 	unavailable := sshPromptError("TERMINAL_AGENT_NOT_READY", "The terminal agent is not ready for Browser feedback.")
-	if p.hooks != nil && (!p.hooks.active() || p.statusOff) {
+	if p.hooks != nil && !p.hooks.active() {
 		return false, sshPromptError("TERMINAL_AGENT_HOOKS_DISABLED", "Agent status hooks are turned off.")
 	}
 	if p.hooks == nil || p.provider == "" {

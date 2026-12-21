@@ -1467,8 +1467,6 @@
   "scripts.title": "コマンド",
   "scripts.workingDirectory": "作業ディレクトリ",
   "scripts.workingDirectoryDescription": "ワークツリーのルートからの相対パス",
-  "settings.agentStatusHooks.description": "ターミナルで起動したエージェントの作業中、待機中、完了の状態を表示します。以降に開くターミナルに適用されます。",
-  "settings.agentStatusHooks.title": "エージェント状態フック",
   "settings.appearanceGroups.fonts": "フォント",
   "settings.appearanceGroups.other": "その他",
   "settings.appearanceGroups.theme": "テーマ",

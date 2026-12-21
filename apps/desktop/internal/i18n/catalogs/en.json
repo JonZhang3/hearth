@@ -1467,8 +1467,6 @@
   "scripts.title": "Commands",
   "scripts.workingDirectory": "Working directory",
   "scripts.workingDirectoryDescription": "Relative to the Worktree root",
-  "settings.agentStatusHooks.description": "Show working, waiting, and done states for agents started in Terminals. Applies to Terminals opened afterward.",
-  "settings.agentStatusHooks.title": "Agent status hooks",
   "settings.appearanceGroups.fonts": "Fonts",
   "settings.appearanceGroups.other": "Other",
   "settings.appearanceGroups.theme": "Theme",
