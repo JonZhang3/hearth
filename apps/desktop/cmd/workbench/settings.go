@@ -862,6 +862,15 @@ func (d *desktop) settingRows() []settingRow {
 			d.preferences.Update(func(p *app.Preferences) { p.PointerCursor = value })
 		}
 	}})
+	rows = append(rows, settingRow{id: "appearance-show-hearthling", section: "appearance", group: tr.SettingsAppearanceGroupsOther(), label: tr.SettingsShowHearthlingTitle(), control: func(ctx *n.Context) {
+		value := d.preferences.Current.ShowHearthling
+		before := value
+		d.theme.Switch(ctx, &value, u.SwitchOptions{Label: tr.SettingsShowHearthlingTitle()})
+		if value != before {
+			d.preferences.Update(func(p *app.Preferences) { p.ShowHearthling = value })
+			d.hearthlingArrives = value
+		}
+	}})
 	return rows
 }
 

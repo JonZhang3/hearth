@@ -8,6 +8,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/JonZhang3/hearth/apps/desktop/internal/assets"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/editorappearance"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/fileicons"
 	u "github.com/JonZhang3/hearth/apps/desktop/internal/ui"
@@ -413,10 +414,18 @@ func (d *desktop) richComposerClipboard(view *chatView, editor *composerEditor, 
 			}
 		}
 	}
-	return composerEditorClipboard(editor, view.snapshot.Thread.WorktreeID, command, writable, func(text string) { d.addComposerPaste(view, editor, text) })
+	return composerEditorClipboard(editor, view.snapshot.Thread.WorktreeID, command, writable,
+		func(text string) { d.addComposerPaste(view, editor, text) },
+		func(text string) {
+			if utf8.RuneCountInString(text) >= hearthlingLongPaste {
+				view.hearthlingCue = assets.HearthlingStartle
+			}
+		})
 }
 
-func composerEditorClipboard(editor *composerEditor, worktree, command string, writable bool, fold func(string)) bool {
+// composerEditorClipboard runs a clipboard command. Fold, if set, takes a long
+// paste in place of the text, and pasted hears of every pasted text.
+func composerEditorClipboard(editor *composerEditor, worktree, command string, writable bool, fold, pasted func(string)) bool {
 	doc := editor.doc
 	switch command {
 	case "copy", "cut":
@@ -442,18 +451,21 @@ func composerEditorClipboard(editor *composerEditor, worktree, command string, w
 		if err != nil {
 			return true
 		}
-		pasteComposerText(doc, data, worktree, command, fold)
+		pasteComposerText(doc, data, worktree, command, fold, pasted)
 		return true
 	}
 	return false
 }
 
-func pasteComposerText(doc *rt.Document, data transfer.Data, worktree, command string, fold func(string)) {
+func pasteComposerText(doc *rt.Document, data transfer.Data, worktree, command string, fold, pasted func(string)) {
 	plain, err := data.Read(transfer.Text)
 	if err != nil || !utf8.Valid(plain) || len(plain) == 0 {
 		return
 	}
 	body := strings.ReplaceAll(strings.ReplaceAll(string(plain), "\r\n", "\n"), "\r", "\n")
+	if pasted != nil {
+		pasted(body)
+	}
 	a, b := doc.Selection()
 	current := doc.Text()
 	if current.ParagraphStyleAt(a).CodeBlock && current.ParagraphStyleAt(b).CodeBlock &&

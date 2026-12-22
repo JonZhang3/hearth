@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/JonZhang3/hearth/apps/desktop/internal/assets"
 	md "github.com/JonZhang3/hearth/apps/desktop/internal/markdown"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/shortcuts"
 	"reflect"
@@ -106,6 +107,8 @@ type chatView struct {
 	composerChrome, composerLine float32 // the Composer's height besides its text and attachments; its text's one line
 	composerMenu                 chatComposerMenuState
 	composerRich                 chatComposerRich
+	composerTyped                bool                 // Text changed since Hearthling last looked.
+	hearthlingCue                assets.HearthlingAct // What it reacts to in the next build.
 	messageCopied                map[string]time.Time
 	bubbles                      map[string]*u.MessageBubbleState
 	sentTexts                    map[string]sentChatText
@@ -946,6 +949,7 @@ func (d *desktop) submitChat(view *chatView, mode c.ChatSendMode) {
 	view.history.recall = composerRecall{}
 	view.draft.Set(view.input, draft.Document)
 	view.sending = true
+	view.hearthlingCue = assets.HearthlingSend
 	messageID := uuid.NewString()
 	view.pendingSendID = messageID
 	thread := view.snapshot.Thread
@@ -1286,6 +1290,7 @@ func (d *desktop) chatContent(ctx *n.Context, tab *c.ChatTab) {
 					d.chatWriterNotice(ctx.Key("writer-notice"), view)
 					return
 				}
+				d.chatHearthling(ctx.Key("hearthling"), view, width-detailsWidth, gutter)
 				if view.sessionAccess == "account_missing" {
 					d.chatMissingAccountNotice(ctx.Key("session-access"), view)
 				}

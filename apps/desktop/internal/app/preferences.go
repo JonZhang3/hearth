@@ -25,6 +25,7 @@ type Preferences struct {
 	Typography                   design.Typography                  `json:"typography"`
 	PointerCursor                bool                               `json:"pointerCursor"`
 	WrapCodeBlocks               bool                               `json:"-"`
+	ShowHearthling               bool                               `json:"-"`
 	SourceDiffTabs               map[string]DiffTabPreference       `json:"sourceDiffTabs,omitempty"`
 	SourceCommitDrafts           map[string]string                  `json:"sourceCommitDrafts,omitempty"`
 	DefaultDiffLayout            string                             `json:"defaultDiffLayout"`
@@ -34,6 +35,9 @@ type Preferences struct {
 	SidebarCollapsedProjects     map[string]bool                    `json:"sidebarCollapsedProjects,omitempty"`
 	Notifications                NotificationPreferences            `json:"notifications"`
 	Power                        c.PowerPreferences                 `json:"-"`
+	// HearthlingPlace is where Hearthling stands on the Composer, from 0 at the
+	// right end to 1 at the left.
+	HearthlingPlace float32 `json:"-"`
 	// Shortcuts keeps overrides per platform so a synced file never applies
 	// macOS bindings on Windows or Linux.
 	Shortcuts map[shortcuts.Platform]map[string][]shortcuts.StoredBinding `json:"shortcuts,omitempty"`
@@ -73,7 +77,7 @@ type DiffSelection struct {
 
 // defaultPreferences are the values a fresh installation shows.
 func defaultPreferences() Preferences {
-	p := Preferences{Theme: "system", Language: "system", Appearance: design.DefaultAppearance(), Typography: design.DefaultTypography(), PointerCursor: true, AutoSaveMode: "off", AutoSaveDelay: 1000, Notifications: DefaultNotificationPreferences()}
+	p := Preferences{Theme: "system", Language: "system", Appearance: design.DefaultAppearance(), Typography: design.DefaultTypography(), PointerCursor: true, ShowHearthling: true, AutoSaveMode: "off", AutoSaveDelay: 1000, Notifications: DefaultNotificationPreferences()}
 	normalizePreferences(&p)
 	return p
 }

@@ -1957,6 +1957,7 @@
   "settings.sections.shortcuts": "鍵盤快速鍵",
   "settings.sections.skills": "Skills",
   "settings.sections.ssh": "SSH 主機",
+  "settings.showHearthling.title": "顯示 Hearthling",
   "settings.skills.add": "新增 Skill",
   "settings.skills.builtinSource": "{provider} 內建",
   "settings.skills.contentUnavailable": "此 Skill 沒有可預覽的 Markdown。",

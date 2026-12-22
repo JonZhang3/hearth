@@ -96,6 +96,7 @@ var uiSettings = func() []uiSetting {
 		}},
 		boolSetting(appearance, "pointer_cursor", func(p *Preferences) *bool { return &p.PointerCursor }),
 		boolSetting(appearance, "wrap_code_blocks", func(p *Preferences) *bool { return &p.WrapCodeBlocks }),
+		boolSetting(appearance, "show_hearthling", func(p *Preferences) *bool { return &p.ShowHearthling }),
 		intSetting(fonts, "ui_size", design.MinUIFontSize, design.MaxUIFontSize, func(p *Preferences) *int { return &p.Typography.UISize }),
 		intSetting(fonts, "code_size", design.MinCodeFontSize, design.MaxCodeFontSize, func(p *Preferences) *int { return &p.Typography.CodeSize }),
 		fontsSetting("ui", func(p *Preferences) *[]string { return &p.Typography.UIFamilies }),

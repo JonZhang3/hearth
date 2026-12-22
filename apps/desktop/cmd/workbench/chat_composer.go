@@ -71,6 +71,7 @@ func (d *desktop) chatComposer(ctx *n.Context, view *chatView, interactive, focu
 		options := d.composerEditorOptions(editor, tr.ChatPlaceholder(), tr.ChatPlaceholder(), readOnly)
 		options.OnEdit = func() {
 			if !readOnly && editor.doc == doc {
+				view.composerTyped = true
 				d.captureRichComposerDraft(view)
 			}
 		}

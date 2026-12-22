@@ -5890,6 +5890,9 @@ func (t Translator) SettingsSectionsSkills() string {
 func (t Translator) SettingsSectionsSsh() string {
 	return catalog.Format(t.Locale, "settings.sections.ssh", map[string]any{})
 }
+func (t Translator) SettingsShowHearthlingTitle() string {
+	return catalog.Format(t.Locale, "settings.showHearthling.title", map[string]any{})
+}
 func (t Translator) SettingsSkillsAdd() string {
 	return catalog.Format(t.Locale, "settings.skills.add", map[string]any{})
 }

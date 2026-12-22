@@ -26,6 +26,10 @@ For a host-only development build or local update rehearsal, set `HEARTH_HOST_ON
 
 Append `--build-only` to build and verify the bundle without opening any window.
 
+For a standalone preview of Hearthling's idle animation on the light and dark
+canvases, run `go run ./apps/desktop/cmd/hearthling-preview`. Resize the window
+to check smaller sizes. The preview respects Reduce Motion and starts no Runtime.
+
 The development bundle stores Hearth-owned data in `~/.hearth-dev`,
 including `hearth.sqlite3` with Chat and historical Diff records, `agent-hooks/`,
 `project-icons/`, `ssh/known_hosts`, preferences, window state, and Browser

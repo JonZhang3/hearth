@@ -1957,6 +1957,7 @@
   "settings.sections.shortcuts": "Keyboard shortcuts",
   "settings.sections.skills": "Skills",
   "settings.sections.ssh": "SSH Hosts",
+  "settings.showHearthling.title": "Show Hearthling",
   "settings.skills.add": "Add Skill",
   "settings.skills.builtinSource": "Built into {provider}",
   "settings.skills.contentUnavailable": "This Skill does not provide previewable Markdown.",

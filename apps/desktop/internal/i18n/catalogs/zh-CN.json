@@ -1957,6 +1957,7 @@
   "settings.sections.shortcuts": "键盘快捷键",
   "settings.sections.skills": "Skills",
   "settings.sections.ssh": "SSH 主机",
+  "settings.showHearthling.title": "显示 Hearthling",
   "settings.skills.add": "添加 Skill",
   "settings.skills.builtinSource": "{provider} 内置",
   "settings.skills.contentUnavailable": "此 Skill 没有可预览的 Markdown。",

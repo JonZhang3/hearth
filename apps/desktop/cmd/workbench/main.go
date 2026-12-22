@@ -147,7 +147,9 @@ type desktop struct {
 	layout                          *app.ShellLayout
 	shell                           u.WorkbenchState
 	logo                            assets.LogoState
-	tabs                            map[string]*viewTabs // by ViewIdentity
+	hearthling                      *assets.HearthlingState // The companion of the Chat presented last.
+	hearthlingArrives               bool                    // Turned on in Settings and not shown since.
+	tabs                            map[string]*viewTabs    // by ViewIdentity
 	presentedTabs                   *viewTabs
 	collapsed                       map[string]bool
 	palette, confirmation           bool

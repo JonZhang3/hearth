@@ -1957,6 +1957,7 @@
   "settings.sections.shortcuts": "キーボードショートカット",
   "settings.sections.skills": "Skills",
   "settings.sections.ssh": "SSH ホスト",
+  "settings.showHearthling.title": "Hearthling を表示",
   "settings.skills.add": "Skill を追加",
   "settings.skills.builtinSource": "{provider} 組み込み",
   "settings.skills.contentUnavailable": "この Skill にはプレビュー可能な Markdown がありません。",
