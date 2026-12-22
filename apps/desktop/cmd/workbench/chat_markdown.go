@@ -95,7 +95,7 @@ func (d *desktop) chatMarkdownPart(ctx *n.Context, view *chatView, message c.Cha
 	state.media = view.chatMedia()
 	state.preview = &view.attachmentPreview
 
-	state.reading, state.hold = &view.reading, view.holdChatTitle
+	state.reading, state.hold = &view.reading, view.holdChatReflow
 	state.compact = message.Role == "user"
 	state.bubble = chatMessageInBubble(message)
 	state.streaming = message.Status == "streaming"

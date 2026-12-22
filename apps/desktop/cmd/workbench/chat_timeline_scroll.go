@@ -271,6 +271,16 @@ func (v *chatView) holdChatTitle(anchor n.Element) {
 	v.reading.Mark(anchor, true)
 }
 
+// holdChatReflow keeps a control in place while a change of presentation
+// reflows the rows around it. A reader following the end keeps following it.
+func (v *chatView) holdChatReflow(anchor n.Element) {
+	s := &v.scroll
+	if !s.held && v.minimap.window == nil && (s.active || s.geometry.nearEnd(&v.timeline, 1)) {
+		return
+	}
+	v.holdChatTitle(anchor)
+}
+
 func (v *chatView) cancelTimelinePosition() {
 	v.cancelTimelineJump()
 	v.scroll.followAfterReveal = ""
