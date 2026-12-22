@@ -19,6 +19,9 @@ import (
 	"github.com/google/uuid"
 )
 
+// messageEditLines is how far the editor of a sent message grows.
+const messageEditLines = 10
+
 type messageEditState struct {
 	draft                          c.ChatMessageEditDraft
 	base                           json.RawMessage
@@ -322,11 +325,16 @@ func (d *desktop) chatUserMessageEditor(ctx *n.Context, view *chatView) {
 			d.runMessageEdit(view)
 			return true
 		}
-		input := rt.EditorBase(ctx.Key("message-edit"), doc, options).FillWidth().Height(max(48, state.editor.height)).FocusRing(false)
-		if state.focus {
-			state.focus = false
-			input.Focus()
-		}
+		// The input follows its content up to ten lines, then scrolls. The box
+		// clips the scrolled lines the editor paints past its bounds.
+		height := max(48, min(state.editor.height, t.UIFontSize*1.5*messageEditLines))
+		n.Box(ctx.Key("message-edit-clip")).FillWidth().MinWidth(0).Height(height).Clip().Children(func() {
+			input := rt.EditorBase(ctx.Key("message-edit"), doc, options).FillWidth().MinWidth(0).Height(height).FocusRing(false)
+			if state.focus {
+				state.focus = false
+				input.Focus()
+			}
+		})
 		n.Row(ctx).FillWidth().Gap(6).AlignItems(n.Center).Children(func() {
 			if t.Button(ctx, u.ButtonOptions{Label: tr.ChatBranchingAttach(), Variant: u.ButtonGhost, Size: "icon-sm", Disabled: state.busy,
 				Children: func() { n.Icon(ctx, icons.Get("Attachment01Icon", false)).Size(16, 16) }}).Clicked() {
