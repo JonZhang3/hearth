@@ -74,6 +74,8 @@ type chatView struct {
 	// unbound marks the Composer shown before any Project exists: it has no
 	// Thread, and its configuration chooses what a new Chat starts with.
 	unbound bool
+	// clearing is set while the new Chat that takes this one's place is made ready.
+	clearing bool
 	// context is rebuilt by each Chat build for the Composer's Project and
 	// Worktree pickers.
 	context     chatComposerContext
@@ -938,6 +940,10 @@ func (d *desktop) submitChat(view *chatView, mode c.ChatSendMode) {
 		return
 	}
 	if strings.TrimSpace(body) == "" && !hasComposerContext(view) && !hasComposerAttachments(document) {
+		return
+	}
+	if !hasComposerAttachments(document) && !hasComposerContext(view) && clearChatCommand(body, d.chatProviderKind(view), view.composerMenu.skills) {
+		d.runClearCommand(view)
 		return
 	}
 	if question, ok := sideChatCommand(body); mode == c.ChatSendDirect && ok && !hasComposerAttachments(document) && d.canOpenSideChat(view) {

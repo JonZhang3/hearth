@@ -49,6 +49,16 @@ func (client *Client) ActivateChatView(ctx context.Context, worktree, view strin
 	return c.ParseChatView(raw)
 }
 
+// ActivateBlankChatView presents the Worktree's new-chat page with the right
+// Sidebar of the view named by sidebarFrom, when that names one.
+func (client *Client) ActivateBlankChatView(ctx context.Context, worktree, sidebarFrom string) (*c.ChatView, error) {
+	raw, err := client.sessionRequest(ctx, "chatView.activate", c.ChatViewActivateInput{WorktreeID: worktree, ViewID: worktree, SidebarFrom: sidebarFrom})
+	if err != nil {
+		return nil, err
+	}
+	return c.ParseChatView(raw)
+}
+
 // SetSimulatorDevice saves the device a Simulator tab connects to in the view
 // that holds the tab, and returns the Worktree's presented view.
 func (client *Client) SetSimulatorDevice(ctx context.Context, worktree, tab, device string) (*c.ChatView, error) {

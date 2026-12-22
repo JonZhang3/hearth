@@ -2774,7 +2774,7 @@ func TestLandingBrowserProfileFollowsTheChat(t *testing.T) {
 	if _, err := sessions.UpdateWorktree(blank); err == nil {
 		t.Fatal("a late blank-view write could make the promoted Chat share its cookie profile")
 	}
-	fresh, err := sessions.ActivateView(worktree, worktree)
+	fresh, err := sessions.ActivateView(worktree, worktree, "")
 	if err != nil || fresh.Browser.ProfileScopeID == "" || fresh.Browser.ProfileScopeID == scope {
 		t.Fatalf("the next blank view did not receive a separate cookie profile: %v", err)
 	}

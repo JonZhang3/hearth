@@ -127,7 +127,7 @@ func (s *SessionService) Handle(request c.Request) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		return s.sessions.ActivateView(input.WorktreeID, input.ViewID)
+		return s.sessions.ActivateView(input.WorktreeID, input.ViewID, input.SidebarFrom)
 	case "chatView.openTerminal":
 		input, err := c.ParseTerminalChatCreateInput(request.Params)
 		if err != nil {

@@ -391,6 +391,9 @@ func (d *desktop) composerActions(view *chatView) []chatComposerAction {
 	if canCompact && view.snapshot.Thread.MessageCount > 0 && view.snapshot.Thread.Status != "running" && !composerCompacting(view) {
 		add(chatComposerAction{id: "compact", label: tr.ChatComposerCompact(), detail: tr.ChatComposerCompactDescription(), icon: "ShrinkIcon", selectItem: func() { finish(""); d.compactComposerChat(view) }}, "compact")
 	}
+	if d.canClearChat(view) {
+		add(chatComposerAction{id: "clear", label: tr.ChatComposerClear(), detail: tr.ChatComposerClearDescription(), icon: "EraserIcon", selectItem: func() { finish(""); d.clearChat(view) }}, "clear", "new", "reset")
+	}
 
 	if model != nil && core.ModelHasFastMode(model) {
 		add(chatComposerAction{id: "fastMode", label: tr.ChatComposerFastMode(), detail: tr.ChatComposerFastModeDescription(), icon: "ZapIcon", selectItem: func() {

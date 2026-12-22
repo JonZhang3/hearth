@@ -680,8 +680,10 @@ func (s *ChatViewStore) newViewLocked(worktree, viewID string) (*c.ChatView, err
 }
 
 // ActivateView presents one of a Worktree's views, or its blank new-chat view
-// when viewID is the Worktree ID.
-func (s *ChatViewStore) ActivateView(worktree, viewID string) (*c.ChatView, error) {
+// when viewID is the Worktree ID. The blank view takes over the right Sidebar
+// of the view named by sidebarFrom, if any, except for the Tabs, which stay in
+// the view that opened them.
+func (s *ChatViewStore) ActivateView(worktree, viewID, sidebarFrom string) (*c.ChatView, error) {
 	s.mu.Lock()
 	result, err := func() (*c.ChatView, error) {
 		if _, err := s.getWorktreeLocked(worktree); err != nil {
@@ -698,6 +700,24 @@ func (s *ChatViewStore) ActivateView(worktree, viewID string) (*c.ChatView, erro
 		}
 		if view == nil || view.WorktreeID != worktree {
 			return nil, &c.RuntimeError{Code: "CHAT_VIEW_NOT_FOUND", Message: "This Chat's view no longer exists."}
+		}
+		if from := s.views[sidebarFrom]; from != nil && from != view && from.WorktreeID == worktree && view.IsBlankView() {
+			next, err := cloneSession(view)
+			if err != nil {
+				return nil, err
+			}
+			next.Sidebar.Visible, next.Sidebar.Width, next.Sidebar.ContentWidth = from.Sidebar.Visible, from.Sidebar.Width, from.Sidebar.ContentWidth
+			if len(next.Sidebar.TabIDs) == 0 {
+				next.Sidebar.OpenTools, next.Sidebar.ActiveTool = slices.Clone(from.Sidebar.OpenTools), from.Sidebar.ActiveTool
+				next.Sidebar.ItemOrder = slices.Clone(from.Sidebar.ItemOrder)
+			}
+			if next, err = normalizeSession(next); err != nil {
+				return nil, err
+			}
+			if _, err = s.updateLocked(next); err != nil {
+				return nil, err
+			}
+			view = s.views[viewID]
 		}
 		return s.activateLocked(view)
 	}()

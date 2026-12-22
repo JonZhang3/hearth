@@ -576,7 +576,7 @@ func TestSharedFileDraftSurvivesClosingInAnotherChat(t *testing.T) {
 			return ok && saved.DirtyDraftContent != nil && *saved.DirtyDraftContent == unsaved
 		})
 	}
-	if active, err := store.ActivateView("worktree", first.ViewID); err != nil || !hasDraft(active) {
+	if active, err := store.ActivateView("worktree", first.ViewID, ""); err != nil || !hasDraft(active) {
 		t.Fatal("closing a file in one Chat lost its draft in another", err)
 	}
 	drafts, err := store.ListDirtyDrafts()
@@ -587,7 +587,7 @@ func TestSharedFileDraftSurvivesClosingInAnotherChat(t *testing.T) {
 		t.Fatal(err)
 	}
 	reopened := newChatViewStore(storage, func(err error) { t.Error(err) }, realSessionClock{})
-	other, err := reopened.ActivateView("worktree", second.ViewID)
+	other, err := reopened.ActivateView("worktree", second.ViewID, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -601,7 +601,7 @@ func TestSharedFileDraftSurvivesClosingInAnotherChat(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, id := range []string{first.ViewID, second.ViewID} {
-		view, err := reopened.ActivateView("worktree", id)
+		view, err := reopened.ActivateView("worktree", id, "")
 		if err != nil || !hasDraft(view) {
 			t.Fatal("opening a file in another Chat after a restart erased its unsaved edits", id, err)
 		}
@@ -746,6 +746,46 @@ func TestTerminalBelongsToItsChat(t *testing.T) {
 	}
 }
 
+// Clearing a Chat opens the new-chat page with the same right Sidebar. The
+// cleared Chat keeps its view, and its Terminals stay in it.
+func TestClearedChatKeepsItsTerminals(t *testing.T) {
+	t.Parallel()
+	store, _, _ := newSessionFixture(t)
+	if _, err := store.GetWorktree("worktree"); err != nil {
+		t.Fatal(err)
+	}
+	hasShell := func(view *c.ChatView) bool {
+		return slices.ContainsFunc(view.Tabs, func(tab c.ViewTab) bool { item, ok := tab.(*c.TerminalTab); return ok && item.ID == "shell" })
+	}
+	store.mu.Lock()
+	view, err := store.newViewLocked("worktree", "chat")
+	if err == nil {
+		view, err = core.InsertViewTab(view, testTerminalTab("shell"), "")
+	}
+	if err == nil {
+		view.Sidebar.Visible, view.Sidebar.Width = true, 512
+		store.putViewLocked(view)
+	}
+	store.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	blank, err := store.ActivateView("worktree", "worktree", "chat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !blank.Sidebar.Visible || blank.Sidebar.Width != 512 || hasShell(blank) {
+		t.Fatal("the new-chat page did not take over only the Sidebar's layout", blank.Sidebar)
+	}
+	kept, err := store.ActivateView("worktree", "chat", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !hasShell(kept) {
+		t.Fatal("clearing a Chat took its Terminal")
+	}
+}
+
 // An Agent's browser page opens in private storage and only the Chat that
 // requested it can reach it again.
 func TestBrowserAgentTabBelongsToTheRequestingView(t *testing.T) {
@@ -803,7 +843,7 @@ func TestLocalChatBrowserUsesItsSelectedTabWithoutAGrant(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := store.ActivateView(worktree, "second"); err != nil {
+	if _, err := store.ActivateView(worktree, "second", ""); err != nil {
 		t.Fatal(err)
 	}
 	chats := &ChatService{sessions: store}

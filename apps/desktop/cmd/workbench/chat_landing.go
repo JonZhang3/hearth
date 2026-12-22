@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"slices"
 	"time"
 
@@ -25,6 +24,17 @@ type chatLanding struct {
 	// reselected records the one retry that gives a page created before any
 	// Provider was ready the model a new Chat would get.
 	reselected bool
+	// defaulted reports that the model asked for was gone.
+	defaulted bool
+	// prepared learns once whether the page being loaded is ready.
+	prepared func(bool)
+}
+
+func (l *chatLanding) settle(ok bool) {
+	if prepared := l.prepared; prepared != nil {
+		l.prepared = nil
+		prepared(ok)
+	}
 }
 
 const chatLandingTabPrefix = "landing:"
@@ -65,7 +75,11 @@ func (d *desktop) showChatLanding() {
 
 // showChatLandingIn opens worktree's new-chat page, navigating there first
 // when another Worktree is presented.
-func (d *desktop) showChatLandingIn(worktree string) {
+func (d *desktop) showChatLandingIn(worktree string) { d.showChatLandingFrom(worktree, "") }
+
+// showChatLandingFrom also keeps the right Sidebar of the view named by from,
+// so replacing that view with the page leaves the window's layout alone.
+func (d *desktop) showChatLandingFrom(worktree, from string) {
 	worktree = d.newChatWorktree(worktree)
 	session := d.presentedChatView()
 	if session == nil || session.WorktreeID != worktree {
@@ -81,7 +95,7 @@ func (d *desktop) showChatLandingIn(worktree string) {
 			if !current() {
 				return nil, nil
 			}
-			return d.client.ActivateChatView(ctx, worktree, worktree)
+			return d.client.ActivateBlankChatView(ctx, worktree, from)
 		}, func(err error) {
 			if !current() {
 				return
@@ -239,31 +253,17 @@ func (d *desktop) loadChatLanding(worktree string, l *chatLanding) {
 		}
 		ready <- pick
 	})
-	go func() {
+	d.requestChatLanding(worktree, l, func(ctx context.Context) (c.ChatTabCreateInput, error) {
 		pick := <-ready
-		ctx := context.Background()
 		input := c.ChatTabCreateInput{WorktreeID: worktree, Landing: true}
-		fallback := input
 		if pick.provider != "" {
 			if len(pick.catalog) == 0 {
 				pick.catalog, _ = d.client.ChatConfigurationCatalog(ctx)
 			}
 			applyNewChatSelection(&input, pick.catalog, pick.provider, pick.saved)
 		}
-		result, err := d.client.CreateChatTab(ctx, input)
-		var failure *c.RuntimeError
-		if input.ModelID != nil && errors.As(err, &failure) && failure.Code == "PROVIDER_MODEL_UNAVAILABLE" {
-			result, err = d.client.CreateChatTab(ctx, fallback)
-		}
-		mygo.RunOnMain(func() {
-			if errors.As(err, &failure) && failure.Code == "CHAT_DRAFT_ELSEWHERE" {
-				thread, _ := failure.Details["threadId"].(string)
-				d.bringChatLanding(worktree, l, thread, func() bool { return d.navigationID.Load() == intent })
-				return
-			}
-			d.finishChatLanding(worktree, l, result, err)
-		})
-	}()
+		return input, nil
+	}, func() bool { return d.navigationID.Load() == intent })
 }
 
 // bringChatLanding moves the draft, the one new-chat page, here from another
@@ -290,6 +290,7 @@ func (d *desktop) bringChatLanding(worktree string, l *chatLanding, thread strin
 		if moved == nil {
 			// The page asks again when it is next shown.
 			l.loading = false
+			l.settle(false)
 			return
 		}
 		// The draft may have moved again since Runtime said where it was.
@@ -306,6 +307,8 @@ func (d *desktop) bringChatLanding(worktree string, l *chatLanding, thread strin
 // finishChatLanding presents the new-chat page Runtime returned.
 func (d *desktop) finishChatLanding(worktree string, l *chatLanding, result *c.ChatTabCreateResult, err error) {
 	l.loading = false
+	ready := false
+	defer func() { l.settle(ready) }()
 	if d.chat.landing[worktree] != l {
 		return
 	}
@@ -338,6 +341,7 @@ func (d *desktop) finishChatLanding(worktree string, l *chatLanding, result *c.C
 	view.worktreeID = worktree
 	d.acceptChat(view, result.Snapshot)
 	view.focusComposer = true
+	ready = true
 	d.window.Invalidate()
 }
 

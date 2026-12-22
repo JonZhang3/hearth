@@ -197,6 +197,11 @@ func (s *SkillCatalog) nativeComposerResources(parent context.Context, cfg c.Pro
 			return nil, false, err
 		}
 		for _, cmd := range init.Commands {
+			if cmd.Name == "clear" {
+				// It would move the Chat's process to a session the Chat does not
+				// own. Hearth starts a new Chat instead.
+				continue
+			}
 			item := c.ChatResource{Kind: "skill", Execution: "native", Invocation: cmd.Name, Name: cmd.Name, Description: cmd.Description}
 			if cmd.ArgumentHint != "" {
 				item.ArgumentHint = &cmd.ArgumentHint

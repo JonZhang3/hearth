@@ -1267,6 +1267,15 @@ func (t Translator) ChatComposerCancelAnnotationEdit() string {
 func (t Translator) ChatComposerChooseProvider() string {
 	return catalog.Format(t.Locale, "chatComposer.chooseProvider", map[string]any{})
 }
+func (t Translator) ChatComposerClear() string {
+	return catalog.Format(t.Locale, "chatComposer.clear", map[string]any{})
+}
+func (t Translator) ChatComposerClearDescription() string {
+	return catalog.Format(t.Locale, "chatComposer.clearDescription", map[string]any{})
+}
+func (t Translator) ChatComposerClearUnavailable() string {
+	return catalog.Format(t.Locale, "chatComposer.clearUnavailable", map[string]any{})
+}
 func (t Translator) ChatComposerClose() string {
 	return catalog.Format(t.Locale, "chatComposer.close", map[string]any{})
 }

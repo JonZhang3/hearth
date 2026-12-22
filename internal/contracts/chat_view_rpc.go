@@ -111,10 +111,16 @@ func ParseTerminalChatCreateInput(data []byte) (TerminalChatCreateInput, error) 
 type ChatViewActivateInput struct {
 	WorktreeID string `json:"worktreeId"`
 	ViewID     string `json:"viewId"`
+	// SidebarFrom names a view of the same Worktree whose right Sidebar the
+	// blank view takes over, or is empty to keep its own.
+	SidebarFrom string `json:"sidebarFrom,omitempty"`
 }
 
 func ParseChatViewActivateInput(data []byte) (ChatViewActivateInput, error) {
 	o := readSchemaObject(data)
 	input := ChatViewActivateInput{WorktreeID: o.text("worktreeId", 1, -1), ViewID: o.text("viewId", 1, -1)}
+	if from := o.optionalText("sidebarFrom", 0, -1); from != nil {
+		input.SidebarFrom = *from
+	}
 	return input, o.err
 }
