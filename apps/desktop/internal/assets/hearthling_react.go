@@ -37,6 +37,7 @@ const (
 	hearthlingSleepAfter = 3 * time.Minute
 	// Its eyes return to the front this long after typing or a pointer move.
 	hearthlingWatchTime = 1800 * time.Millisecond
+	hearthlingSitTime   = 350 * time.Millisecond
 	hearthlingPointTime = 2500 * time.Millisecond
 	// hearthlingNear is how close the pointer draws its eyes, in DIPs.
 	hearthlingNear = 170
@@ -51,6 +52,13 @@ func (s *HearthlingState) React(now time.Time, act HearthlingAct) {
 		return
 	}
 	s.act, s.acted, s.actFrom, s.active = act, now, from, now
+	if act == HearthlingSend {
+		s.watched = time.Time{}
+	}
+	if act == HearthlingCheer || act == HearthlingFail {
+		// Let it put the laptop away before reacting to the result.
+		s.acted = now.Add(time.Duration(s.deskOut * float32(hearthlingSitTime)))
+	}
 }
 
 // Pet answers a click: it laughs, and gets dizzy from too many in a row.
@@ -70,6 +78,9 @@ func (s *HearthlingState) Pet(now time.Time) {
 // Watch turns its eyes to what is typed at the point, in window DIPs.
 func (s *HearthlingState) Watch(now time.Time, at ui.Point) {
 	s.wake(now)
+	if now.Sub(s.watched) >= hearthlingWatchTime {
+		s.watchStart = now
+	}
 	s.watch, s.watched = at, now
 }
 
@@ -85,15 +96,12 @@ func (s *HearthlingState) Hold(now time.Time, held bool, velocity float32) {
 	s.held, s.velocity = held, velocity
 }
 
-// Stand tells it which side has room for the laptop it works on: -1 is the
-// left, 1 the right.
-func (s *HearthlingState) Stand(side float32) { s.side = side }
-
 // Continue returns a state for another place that shows the same companion. It
 // goes on from here, but a drag stays with the place it began in.
 func (s *HearthlingState) Continue() HearthlingState {
 	next := *s
 	next.held, next.velocity = false, 0
+	next.watched = time.Time{}
 	return next
 }
 
@@ -104,10 +112,12 @@ func (s *HearthlingState) wake(now time.Time) {
 	s.active = now
 }
 
-// HearthlingHit reports whether a point of its box is on the body.
-func HearthlingHit(x, y float32, r ui.Rect) bool {
+// Hit follows the lowered head, leaving the Composer and laptop alone.
+func (s *HearthlingState) Hit(x, y float32, r ui.Rect) bool {
 	unit := r.H / 208
-	dx, dy := (x-r.X-r.W/2)/(58*unit), (y-r.Y-112*unit)/(82*unit)
+	bow := smoothstep(s.reach, .2, 1)
+	half := (82 - 27*bow - 9*s.deskOut) * unit
+	dx, dy := (x-r.X-r.W/2)/(58*unit), (y-r.Y-188*unit+half)/half
 	return dx*dx+dy*dy <= 1
 }
 
@@ -133,13 +143,12 @@ func (s *HearthlingState) advance(now time.Time, pointer, eyes ui.Point, acting 
 		return 0
 	}
 	approach(&s.busy, target(acting), dt, .05)
-	approach(&s.work, target(s.working), dt, .35)
 	if asleep := !s.working && !s.held && now.Sub(s.active) > hearthlingSleepAfter; asleep {
 		approach(&s.sleep, 1, dt, .9)
 	} else {
 		approach(&s.sleep, 0, dt, .08)
 	}
-	s.clock = math.Mod(s.clock+float64(dt*(1+.8*s.work-.65*s.sleep)), 600)
+	s.clock = math.Mod(s.clock+float64(dt*(1-.65*s.sleep)), 600)
 
 	look, looking := ui.Point{}, true
 	toward := func(at ui.Point) (ui.Point, float32) {
@@ -147,24 +156,48 @@ func (s *HearthlingState) advance(now time.Time, pointer, eyes ui.Point, acting 
 		d := float32(math.Hypot(float64(dx), float64(dy)))
 		return ui.Point{X: 40 * dx / (d + 30), Y: 30 * dy / (d + 30)}, d
 	}
-	bow, watching := float32(0), s.sleep < .5 && now.Sub(s.watched) < hearthlingWatchTime
-	if watching {
-		// Bend over the edge toward the text, which is below it.
-		bow = 1.2 * min(1, max(-1, (s.watch.X-eyes.X)/50))
+	// Eyes lead for the first 120 ms. Then it turns to the side the caret is
+	// on, and stays with it while the caret is right below.
+	watching := !s.held && s.sleep < .5 && now.Sub(s.watched) < hearthlingWatchTime
+	if s.turn == 0 && s.faces == 0 {
+		s.turn = 1
 	}
-	approach(&s.bow, bow, dt, .13)
-	approach(&s.bowing, target(watching), dt, .13)
+	faces := float32(1)
+	switch {
+	case s.working || s.held || s.deskOut > 0:
+		s.reach = max(0, s.reach-dt/.16)
+		// A brief glance per burst, then back to the screen.
+		watching = watching && now.Sub(s.watchStart) < 420*time.Millisecond && s.working
+	case watching:
+		s.reach = min(1, s.reach+dt/.55)
+		if d := s.watch.X - eyes.X; s.reach < .2 {
+			faces = s.turn
+		} else if faces = s.faces; faces == 0 || d < -12 || d > 12 {
+			faces = 1
+			if d < 0 {
+				faces = -1
+			}
+		}
+	default:
+		duration := float32(.38)
+		if acting && s.act == HearthlingSend {
+			duration = .15
+		}
+		s.reach = max(0, s.reach-dt/duration)
+	}
+	s.faces = faces
+	s.turn += min(dt/.14, max(-dt/.14, faces-s.turn))
+	if s.working && s.deskOut == 1 {
+		s.keystrokes = float32(math.Mod(float64(s.keystrokes+dt), 4.9))
+	}
 	near, distance := toward(s.pointer)
 	switch {
 	case s.sleep > .5:
 		looking = false
 	case watching:
 		look, _ = toward(s.watch)
-	case now.Sub(s.pointed) < hearthlingPointTime && distance < hearthlingNear:
+	case !s.working && now.Sub(s.pointed) < hearthlingPointTime && distance < hearthlingNear:
 		look = near
-	case s.working && math.Mod(s.clock, 9) > 5.5:
-		// A look at the reply being written.
-		look = ui.Point{X: -26, Y: -20}
 	default:
 		looking = false
 	}
@@ -187,22 +220,23 @@ func (s *HearthlingState) follow(now time.Time, settled bool) bool {
 		goal = 1
 	}
 	if settled {
-		s.deskOut, s.deskSide = goal, s.side
-		s.lift, s.sway = 0, 0
+		s.deskOut = goal
+		s.lift, s.sway, s.reach = 0, 0, 0
+		s.turn, s.faces = 1, 1
 		return false
 	}
-	// The laptop goes away on one side before it comes out on the other.
-	if s.deskOut == 0 {
-		s.deskSide = s.side
-	}
 	desk := goal
-	if s.deskSide != s.side {
+	// The send hop has to land first. A queued send during work leaves
+	// the desk in place. Reverse from the current pose on interruption.
+	if s.act == HearthlingSend && now.Sub(s.acted) < hearthlingSitTime && s.deskOut == 0 {
 		desk = 0
 	}
-	approach(&s.deskOut, desk, dt, .11)
-	if math.Abs(float64(s.deskOut-desk)) < .01 {
-		s.deskOut = desk
+	if s.turn < 0 && s.playing {
+		// The laptop opens to the right, so it turns back first.
+		desk = 0
 	}
+	step := dt / float32(hearthlingSitTime.Seconds())
+	s.deskOut += min(step, max(-step, desk-s.deskOut))
 	approach(&s.lift, lift, dt, .05)
 	approach(&s.sway, sway, dt, .08)
 	if !s.held && s.lift < .01 {
@@ -215,6 +249,15 @@ func (s *HearthlingState) follow(now time.Time, settled bool) bool {
 // live lays work, sleep and the gaze over the idle loop.
 func (s *HearthlingState) live() hearthlingPose {
 	pose := idlePose(float32(math.Mod(s.clock, 10)))
+	bow := smoothstep(s.reach, .2, .57)
+	focus := max(bow, smoothstep(s.deskOut, 0, 1))
+	// Keep breathing and blinking, but suppress the idle turns and hops.
+	pose.look *= 1 - focus
+	pose.tilt *= 1 - focus
+	pose.lean *= 1 - focus
+	pose.lift *= 1 - .7*focus
+	pose.open += .78 * pose.smile * focus
+	pose.smile *= 1 - focus
 	wave := func(perSecond float64) float32 { return float32(math.Sin(s.clock * perSecond * 2 * math.Pi)) }
 	awake := 1 - s.sleep
 	// A reaction has the face to itself.
@@ -226,18 +269,11 @@ func (s *HearthlingState) live() hearthlingPose {
 	pose.lean = pose.lean*(1-.6*s.gazing)*awake + .5*s.gaze.X
 	pose.smile *= awake
 	pose.gaze = s.gaze
-	// Close to the text, its eyes are wide and its arms hang.
-	pose.bend, pose.bowed = s.bow, s.bowing
-	pose.gaze.Y += 20 * s.bowing
-	pose.lift -= 22 * s.bowing
-	pose.open *= 1 + .12*s.bowing
-	pose.leftArm -= 10 * s.bowing
-	pose.rightArm -= 10 * s.bowing
-
-	pose.flame.X += s.work * (12*wave(1.1) + 6*wave(1.9))
-	pose.flame.Y -= s.work * (56 + 16*wave(1.6))
-	pose.tip.X += s.work * 8 * wave(1.3)
-	pose.tip.Y -= s.work * (30 + 11*wave(1.8))
+	pose.bowed, pose.turn = bow, float32(math.Sin(float64(s.turn)*math.Pi/2))
+	pose.peek = smoothstep(s.reach, .73, 1)
+	pose.open *= 1 + .025*bow
+	pose.flame.X += 14 * bow * wave(.6)
+	pose.tip.Y += 9 * bow * wave(.9)
 
 	pose.flame.X *= 1 - .6*s.sleep
 	pose.flame.Y += 75 * s.sleep

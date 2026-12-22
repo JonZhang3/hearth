@@ -40,14 +40,12 @@ func (d *desktop) chatHearthling(ctx *n.Context, view *chatView, laneWidth, gutt
 	request := activity != nil || plan != nil
 	shown := !request && !view.composerMenu.opened
 
-	// The clip ends one point behind the border the feet stand on, so the body
-	// never shows through a fading Composer. The headroom leaves space to hop.
-	const headroom = 24
-	// Beside the body there is room to bend over and for the laptop.
-	const beside = 28
+	// Let just the fingertips overlap the top border. Keep the whole strip
+	// transparent to input except for the body's hit area above the edge.
+	const headroom, beside, overlap = 24, 28, 2
 	ground := height * assets.HearthlingFeet
-	slot := n.Box(ctx).Absolute().Top(1-ground-headroom).Size(width+2*beside, ground+headroom).
-		Clip().ZIndex(-1).PassThrough().AccessHidden(true)
+	slot := n.Box(ctx).Absolute().Top(1-ground-headroom).Size(width+2*beside, ground+headroom+overlap).
+		Clip().ZIndex(1).PassThrough().AccessHidden(true)
 	presence := n.Local(slot, "presence", func() assets.HearthlingPresence { return assets.HearthlingPresence{} })
 	// While Tabs change, the Chat that leaves and the one that comes are both
 	// built. Each has its own companion, and the new one goes on from the last.
@@ -97,7 +95,7 @@ func (d *desktop) chatHearthling(ctx *n.Context, view *chatView, laneWidth, gutt
 	if cue != assets.HearthlingNone && shown {
 		companion.React(now, cue)
 	}
-	if typed {
+	if typed && shown && cue != assets.HearthlingSend {
 		if caret, ok := view.composerRich.editor.doc.CaretRect(); ok {
 			companion.Watch(now, n.Point{X: view.composerText.X + caret.X, Y: view.composerText.Y + caret.Y})
 		}
@@ -107,7 +105,7 @@ func (d *desktop) chatHearthling(ctx *n.Context, view *chatView, laneWidth, gutt
 	slot.Children(func() {
 		figure := companion.Render(ctx, assets.HearthlingView{Height: height, Playing: ctx.WindowActive(), Working: running, Presence: presence}).
 			Absolute().Left(beside).Top(headroom).KeepFocus().
-			HitTest(func(x, y float32, r n.Rect) bool { return shown && assets.HearthlingHit(x, y, r) })
+			HitTest(func(x, y float32, r n.Rect) bool { return shown && companion.Hit(x, y, r) })
 		u.DragCursor(figure)
 		if figure.Clicked() && drag.moved <= 3 {
 			companion.Pet(now)
@@ -136,10 +134,5 @@ func (d *desktop) chatHearthling(ctx *n.Context, view *chatView, laneWidth, gutt
 	if drag.lifted() {
 		place = min(1, max(0, drag.place))
 	}
-	side := float32(-1)
-	if place > .5 {
-		side = 1
-	}
-	companion.Stand(side)
 	slot.Right(16 + place*travel - beside)
 }

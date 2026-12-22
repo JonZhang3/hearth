@@ -1,89 +1,123 @@
 package assets
 
-import (
-	"math"
+import "github.com/egoist/mygo/ui"
 
-	"github.com/egoist/mygo/ui"
-)
-
-// hearthlingDesk is the laptop it types on while it works, standing on the
-// ground beside it. Side is -1 on the left and 1 on the right; out is 0 while
-// the laptop is still behind the ground line and 1 when it stands there.
 type hearthlingDesk struct {
-	side, out float32
-	taps      [2]float32 // How far each hand is lifted off the keys.
-	glow      float32
+	out, raise, strike, tap float32
 }
 
-// desk reports the laptop now. Its hands type in bursts while typing is 1.
+// A stroke starts with the near paw drawn back. The weight lands as the
+// paws switch, then the whole figure rebounds with both paws on the keys.
 func (s *HearthlingState) desk(typing float32) hearthlingDesk {
-	d := hearthlingDesk{side: s.deskSide, out: s.deskOut}
-	burst := smoothstep(float32(math.Sin(s.clock*1.3)), -.95, -.75) * typing
-	for i := range d.taps {
-		d.taps[i] = burst * float32(math.Abs(math.Sin((s.clock*1.7+.5*float64(i))*math.Pi)))
+	d := hearthlingDesk{out: smoothstep(s.deskOut, 0, 1)}
+	if d.out == 0 || typing == 0 {
+		return d
 	}
-	d.glow = .8 + .2*float32(math.Sin(s.clock*2.1))*typing
+	t := s.keystrokes
+	switch {
+	case t < 1.6:
+		t *= 3 / float32(1.6)
+	case t >= 1.9 && t < 4.1:
+		t = (t - 1.9) * 4 / 2.2
+	default:
+		return d
+	}
+	t -= float32(int(t))
+	d.raise = beat(t, 0, .16, .26, .49) * typing
+	d.strike = beat(t, .26, .49, .56, .84) * typing
+	d.tap = beat(t, .71, .84, .89, 1) * typing
 	return d
 }
 
-// hearthlingBend curves the body from the feet up, so that its head goes over
-// by angle, in radians. It takes and returns artwork coordinates.
-func hearthlingBend(x, y, angle float32) (float32, float32) {
-	if angle > -.001 && angle < .001 {
-		return x, y
-	}
-	const spine = 620
-	dx, height := x-385.5, 963-y
-	along := min(max(height, 0), spine)
-	sin, cos := math.Sincos(float64(angle * along / spine))
-	s, c := float32(sin), float32(cos)
-	radius := spine / angle
-	// Past the spine and below the feet, the body goes on straight.
-	rest := height - along
-	return 385.5 + radius*(1-c) + rest*s + dx*c, 963 - radius*s - rest*c + dx*s
+func hearthlingMix(a, b ui.Point, t float32) ui.Point {
+	return ui.Point{X: a.X + (b.X-a.X)*t, Y: a.Y + (b.Y-a.Y)*t}
 }
 
-// paint draws the laptop from the side, its lid toward the outside. The point
-// function places artwork coordinates that do not bend with the body.
-func (d hearthlingDesk) paint(p *ui.Painter, path *ui.Path, at func(x, y float32) ui.Point, scale float32) {
-	place := func(x, y float32) ui.Point { return at(385.5+d.side*x, y+(1-d.out)*330) }
-	line := func(a, b ui.Point, width float32, color ui.Color) {
+// The laptop opens to the right, 309 by 208 against the 587-unit seated pose.
+// Only the entrance moves the keyboard.
+func (d hearthlingDesk) paint(p *ui.Painter, path *ui.Path, at func(float32, float32) ui.Point) {
+	place := func(x, y float32) ui.Point { return at(130+(x-130)*d.out, y*d.out) }
+	move := func(x, y float32) { q := place(x, y); path.Reset().MoveTo(q.X, q.Y) }
+	line := func(x, y float32) { q := place(x, y); path.LineTo(q.X, q.Y) }
+	round := func(x, y, u, v float32) { a, b := place(x, y), place(u, v); path.QuadTo(a.X, a.Y, b.X, b.Y) }
+	// The front lip, with the deck on it.
+	move(-1, -26)
+	line(-1, -15)
+	round(0, -2, 17, -2)
+	line(172, 0)
+	line(205, -30)
+	line(180, -60)
+	p.FillPathGradient(path.Close(), hearthlingBase)
+	move(8, -35)
+	round(-7, -22, 14, -21)
+	line(170, -20)
+	round(178, -20, 182, -30)
+	line(200, -79)
+	line(86, -79)
+	round(79, -79, 72, -75)
+	p.FillPath(path.Close(), ui.Hex("#dfe8f7"))
+	// Rows recede to the right. Batch all keys of one color; each shows its
+	// darker front below.
+	for _, front := range []float32{2.6, 0} {
 		path.Reset()
-		path.MoveTo(a.X, a.Y)
-		path.LineTo(b.X, b.Y)
-		p.StrokePath(path, width*scale, color)
-		path.Reset()
-		p.FillPath(path.Circle(a.X, a.Y, width*scale/2).Circle(b.X, b.Y, width*scale/2), color)
+		for _, y := range []float32{-65, -54.5, -44, -33} {
+			for col := range 4 {
+				x := 28 + 1.65*(-33-y) + 35*float32(col)
+				a := place(x-front, y+front)
+				path.MoveTo(a.X, a.Y)
+				line(x+29+front/2, y+front)
+				line(x+42+front, y-7.5)
+				line(x+13-front/2, y-7.5)
+				path.Close()
+			}
+		}
+		color := ui.Hex("#6f89bd")
+		if front == 0 {
+			color = ui.Hex("#f4f8ff")
+		}
+		p.FillPath(path, color)
 	}
-	hinge, top := place(545, 942), place(628, 690)
-	line(place(300, 942), hinge, 34, hearthlingLaptop)
-	line(hinge, top, 30, hearthlingLaptop)
-	line(place(532, 900), place(598, 700), 13, hearthlingScreen.Alpha(d.glow))
+	// From the screen outward: its frame, the lit bezel, the edge, the back.
+	move(169, -31)
+	line(213, -150)
+	round(216, -158, 224, -163)
+	line(284, -199)
+	line(290, -190)
+	line(190, -30)
+	p.FillPath(path.Close(), ui.Hex("#94b2e0"))
+	move(174, -31)
+	line(219, -150)
+	round(222, -157, 229, -161)
+	line(290, -203)
+	round(300, -211, 307, -203)
+	line(245, -150)
+	line(190, -20)
+	p.FillPath(path.Close(), ui.Hex("#e9f3ff"))
+	move(170, -20)
+	round(179, -21, 183, -31)
+	line(231, -146)
+	round(234, -154, 243, -159)
+	line(300, -199)
+	line(250, -140)
+	line(200, -8)
+	line(172, 0)
+	p.FillPath(path.Close(), ui.Hex("#8ba1cf"))
+	move(172, 0)
+	round(187, -4, 191, -17)
+	line(240, -145)
+	round(243, -155, 252, -161)
+	line(305, -203)
+	round(311, -204, 308, -194)
+	line(259, -62)
+	round(254, -48, 243, -40)
+	line(205, -12)
+	round(188, 0, 172, 0)
+	p.FillPathGradient(path.Close(), hearthlingLid)
 }
 
-// paintHands draws both arms from the body to the keys, in front of it.
-func (d hearthlingDesk) paintHands(p *ui.Painter, path *ui.Path, at, body func(x, y float32) ui.Point, scale float32) {
-	// The arms come out as the laptop does.
-	grown := smoothstep(d.out, .15, .6)
-	if grown <= 0 {
-		return
-	}
-	for i, reach := range []float32{455, 372} {
-		shoulder := body(385.5+d.side*[]float32{215, 120}[i], []float32{715, 745}[i])
-		hand := at(385.5+d.side*reach, 900-72*d.taps[i])
-		hand.X = shoulder.X + (hand.X-shoulder.X)*grown
-		hand.Y = shoulder.Y + (hand.Y-shoulder.Y)*grown
-		path.Reset()
-		path.MoveTo(shoulder.X, shoulder.Y)
-		path.QuadTo((shoulder.X+hand.X)/2, min(shoulder.Y, hand.Y)+12*scale, hand.X, hand.Y)
-		p.StrokePath(path, 62*grown*scale, hearthlingArm)
-		path.Reset()
-		p.FillPath(path.Circle(hand.X, hand.Y, 36*grown*scale), hearthlingArm)
-	}
-}
-
-var (
-	hearthlingLaptop = ui.Hex("#8f8c94")
-	hearthlingScreen = ui.Hex("#fef3ea")
-	hearthlingArm    = ui.Hex("#8c4441")
-)
+var hearthlingBase = ui.LinearGradient{Angle: 180, Stops: []ui.GradientStop{
+	{Color: ui.Hex("#8299cb"), At: .5}, {Color: ui.Hex("#5a6b99"), At: 1},
+}}
+var hearthlingLid = ui.LinearGradient{Angle: 160, Stops: []ui.GradientStop{
+	{Color: ui.Hex("#6a80b3"), At: 0}, {Color: ui.Hex("#43557f"), At: 1},
+}}

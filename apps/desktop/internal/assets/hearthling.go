@@ -21,11 +21,11 @@ type HearthlingState struct {
 	from    float32
 	playing bool
 
-	// clock runs the loops in seconds, faster at work and slower asleep.
+	// clock runs the idle loop. Keystrokes use real seconds, independent of it.
 	clock             float64
 	painted, followed time.Time
 	working           bool
-	work, sleep       float32
+	keystrokes, sleep float32
 	busy              float32   // How far a reaction has taken over the face.
 	active            time.Time // The last thing that keeps it awake.
 
@@ -43,11 +43,12 @@ type HearthlingState struct {
 	held                 bool
 	velocity, lift, sway float32
 
-	// bow leans the body toward what is typed, and bowing is how far it has
-	// left its other business for that.
-	bow, bowing       float32
-	side              float32
-	deskOut, deskSide float32
+	// Reach advances once per typing burst.
+	reach float32
+	// Turn is 1 facing right and -1 facing left, and faces is where it goes.
+	turn, faces float32
+	watchStart  time.Time
+	deskOut     float32
 }
 
 // HearthlingView is what the companion shows in one build.
@@ -57,8 +58,8 @@ type HearthlingView struct {
 	// pose and asks for no more frames.
 	Playing bool
 	Working bool
-	// Presence is nil where it always stands on the ground; otherwise the caller
-	// clips what goes below HearthlingFeet.
+	// Presence is nil where it always stands on the ground. While watching,
+	// the paws can reach just below HearthlingFeet.
 	Presence *HearthlingPresence
 }
 
@@ -72,7 +73,7 @@ func (s *HearthlingState) weight(now time.Time) float32 {
 }
 
 // Render draws the companion in its 192 × 208 design frame. Reduced motion
-// keeps the resting pose and only changes the face.
+// keeps a static standing or working pose with facial feedback.
 func (s *HearthlingState) Render(c *ui.Context, v HearthlingView) ui.Element {
 	now, reduced := c.Now(), c.Preferences().ReduceMotion
 	if v.Playing != s.playing {
@@ -84,6 +85,10 @@ func (s *HearthlingState) Render(c *ui.Context, v HearthlingView) ui.Element {
 	}
 	if v.Working != s.working {
 		s.working, s.active = v.Working, now
+		if v.Working {
+			s.keystrokes = 0
+		}
+		s.watched = time.Time{}
 	}
 	box := ui.Box(c).Size(v.Height*192/208, v.Height).AccessHidden(true)
 	path := ui.Local(box, "outline", func() ui.Path { return ui.Path{} })
@@ -111,14 +116,15 @@ func (s *HearthlingState) Render(c *ui.Context, v HearthlingView) ui.Element {
 				s.advance(now, ui.Point{X: bounds.X + x, Y: bounds.Y + y},
 					ui.Point{X: bounds.X + bounds.W/2, Y: bounds.Y + bounds.H*112/208}, acting)
 				pose = s.live().settle(weight)
-				typing = weight * (1 - s.bowing)
+				typing = weight
 				if s.playing && s.sleep > .99 {
 					p.After(hearthlingSleepFrame)
 				} else {
 					p.AnimationFrameRate(30)
 				}
 			}
-			if following := s.follow(now, false); following || moving || acting {
+			reaching := s.playing && (s.reach > 0 && s.reach < 1 || s.turn != s.faces)
+			if following := s.follow(now, false); following || moving || acting || reaching {
 				p.AnimationFrameRate(60)
 			}
 			react.rise += .13 * s.lift
@@ -134,13 +140,14 @@ func (s *HearthlingState) Render(c *ui.Context, v HearthlingView) ui.Element {
 			*v += *added[i]
 		}
 		desk := s.desk(typing)
-		// It leans over the keys and looks at the screen, but for a glance away.
-		attend := desk.out * (1 - pose.bowed)
-		pose.bend += .3 * desk.side * attend
-		pose.gaze.X += 30 * desk.side * attend * (1 - s.gazing)
-		pose.gaze.Y += 14 * attend * (1 - s.gazing)
 		pose.add(sum)
-		pose.paint(p, path, bounds, sum, desk)
+		if motion.rise < 1 {
+			// During a departure even the paws must disappear behind the rim.
+			clip := ui.Rect{X: bounds.X - bounds.W, Y: bounds.Y - bounds.H, W: 3 * bounds.W, H: bounds.H * (1 + HearthlingFeet)}
+			p.Clip(clip, 0, func() { pose.paint(p, path, bounds, sum, desk) })
+		} else {
+			pose.paint(p, path, bounds, sum, desk)
+		}
 	})
 }
 
@@ -150,7 +157,7 @@ type hearthlingPose struct {
 	leftArm, rightArm              float32
 	look, tilt, open, smile, blink float32
 	gaze                           ui.Point
-	bend, bowed                    float32
+	bowed, peek, turn              float32
 }
 
 // hearthlingMotion is laid over the pose. Rise is 1 on the ground and 0 when
@@ -211,6 +218,7 @@ func idlePose(t float32) hearthlingPose {
 	arms := 8*float32(math.Sin(3*phase-.5)+math.Sin(.5)) + 22*pop + 5*rebound + 6*more
 	lean := 33*peek + 12*more - 10*rebound
 	return hearthlingPose{
+		turn: 1,
 		lift: 11*breath + 20*peek - 15*dip - 22*nod + 27*pop + 5*more,
 		lean: lean, spread: 5*breath + 12*nod - 8*pop,
 		flame: ui.Point{
@@ -230,10 +238,10 @@ func idlePose(t float32) hearthlingPose {
 
 // settle scales the pose toward rest, where only the eyes' opening is not zero.
 func (s hearthlingPose) settle(weight float32) hearthlingPose {
-	s.open = 1 + (s.open-1)*weight
+	s.open, s.turn = 1+(s.open-1)*weight, 1+(s.turn-1)*weight
 	for _, v := range []*float32{
 		&s.lift, &s.lean, &s.spread, &s.flame.X, &s.flame.Y, &s.tip.X, &s.tip.Y,
-		&s.leftArm, &s.rightArm, &s.look, &s.tilt, &s.smile, &s.blink, &s.gaze.X, &s.gaze.Y, &s.bend, &s.bowed,
+		&s.leftArm, &s.rightArm, &s.look, &s.tilt, &s.smile, &s.blink, &s.gaze.X, &s.gaze.Y, &s.bowed, &s.peek,
 	} {
 		*v *= weight
 	}
@@ -248,21 +256,46 @@ func (s hearthlingPose) paint(p *ui.Painter, path *ui.Path, bounds ui.Rect, moti
 	ox := bounds.X + bounds.W/2
 	oy := bounds.Y + bounds.H/2 + 84*unit + (1-motion.rise)*188*unit
 	sx, sy := scale*(1-.5*motion.stretch), scale*(1+motion.stretch)
+	// Facing left is the mirror image of facing right. Both meet in a front view
+	// that is symmetric, so the turn has no seam.
+	front, flip := 1-float32(math.Abs(float64(s.turn))), float32(1)
+	if s.turn < 0 {
+		flip = -1
+		for _, v := range []*float32{&s.lean, &s.flame.X, &s.tip.X, &s.look, &s.tilt, &s.gaze.X} {
+			*v = -*v
+		}
+		s.leftArm, s.rightArm = s.rightArm, s.leftArm
+	}
 	at := func(x, y float32) ui.Point {
-		x, y = hearthlingBend(x, y, s.bend)
-		return ui.Point{X: ox + (x-385.5)*sx, Y: oy + (y-963)*sy}
+		return ui.Point{X: ox + flip*(x-385.5)*sx, Y: oy + (y-963)*sy}
 	}
-	// The laptop stays on the ground when the body hops, but hides with it.
+	// The standing artwork is 887 units tall. Register each action drawing
+	// on the same foot midpoint, preserving its authored relative height.
+	key, weight := s.posture(desk)
+	key.face(front)
+	const ratio = float32(887.0 / 660)
 	floor := oy + max(0, motion.rise-1)*188*unit
-	still := func(x, y float32) ui.Point { return ui.Point{X: ox + (x-385.5)*scale, Y: floor + (y-963)*scale} }
-	// The flame keeps rising while the head goes over.
-	s.flame.X -= 150 * s.bend
-	s.tip.X -= 90 * s.bend
-	if desk.out > 0 {
-		desk.paint(p, path, still, scale)
+	art := hearthlingArt{
+		p: p, path: path, scale: scale * ratio, flip: flip,
+		at:    func(x, y float32) ui.Point { return at(385.5+x*ratio, 963+y*ratio) },
+		floor: func(x, y float32) ui.Point { return ui.Point{X: ox + flip*x*scale*ratio, Y: floor + y*scale*ratio} },
 	}
+	bow := s.bowed * (1 - desk.out)
+	art.haunch(&key, bow, 1-front)
 	move := func(a ui.Point) { path.MoveTo(a.X, a.Y) }
 	curve := func(a, b, c ui.Point) { path.CubeTo(a.X, a.Y, b.X, b.Y, c.X, c.Y) }
+	var outline [22][3]ui.Point
+	i := 0
+	segment := func(a, b, c ui.Point) {
+		if weight > 0 {
+			v := key.outline[i]
+			a = hearthlingMix(a, art.at(v[0], v[1]), weight)
+			b = hearthlingMix(b, art.at(v[2], v[3]), weight)
+			c = hearthlingMix(c, art.at(v[4], v[5]), weight)
+		}
+		outline[i] = [3]ui.Point{a, b, c}
+		i++
+	}
 	face := func(x, y float32) ui.Point { return at(x+s.lean-(x-385)*.00034*s.lift, y-s.lift) }
 	flame := func(x, y, k float32) ui.Point { return at(x+s.lean+k*s.flame.X, y-s.lift+k*s.flame.Y) }
 	tip := func(x, y, k float32) ui.Point { return at(x+s.lean+k*s.tip.X, y-s.lift+k*s.tip.Y) }
@@ -273,50 +306,71 @@ func (s hearthlingPose) paint(p *ui.Painter, path *ui.Path, bounds ui.Rect, moti
 		}
 		return at(x+k*(.36*s.lean+out), y-.18*s.lift*k)
 	}
+	// Retract the side contours before the moving paws separate from them.
+	fold := smoothstep(weight, .05, .43)
 	arm := func(x, y, k float32) ui.Point {
 		side, lift := float32(1), s.rightArm
 		if x < 385 {
 			side, lift = -1, s.leftArm
 		}
-		return at(x+s.lean*(.55-.12*k)+side*(s.spread+.54*lift)*k, y-.55*s.lift-k*lift)
+		x += (385.5 + side*266 - x) * fold
+		y -= 30 * fold
+		return at(x+s.lean*(.55-.12*k)+side*(s.spread+.54*lift*(1-fold))*k, y-.55*s.lift-k*lift)
 	}
 
-	// One continuous silhouette keeps both flames, arms and feet seamless.
+	segment(face(156, 529), face(181, 495), face(181, 425))
+	segment(flame(181, 320, .13), flame(249, 221, .43), flame(350, 183, .57))
+	segment(flame(438, 147, .84), flame(518, 168, 1), flame(541, 76, 1))
+	segment(flame(581, 151, 1), flame(552, 247, .72), flame(464, 298, .37))
+	segment(flame(419, 323, .17), face(389, 344), face(389, 383))
+	segment(face(389, 451), face(488, 448), face(489, 388))
+	segment(face(489, 364), face(461, 351), face(439, 363))
+	segment(tip(458, 317, .21), tip(516, 335, .52), tip(550, 310, .76))
+	segment(tip(573, 293, 1), tip(575, 266, 1), tip(562, 243, 1))
+	segment(tip(678, 290, 1), face(615, 401), face(615, 480))
+	segment(face(615, 519), face(632, 561), face(642, 600))
+	segment(face(657, 659), arm(698, 678, 1), arm(698, 721, 1))
+	segment(arm(698, 760, 1), arm(669, 772, .76), belly(640, 736, 1))
+	segment(belly(652, 815, 1), belly(602, 871, .45), at(534, 909))
+	segment(at(539, 946), at(521, 963), at(474, 963))
+	segment(at(442, 963), at(428, 957), at(420, 939))
+	segment(at(407, 910), at(363, 910), at(350, 939))
+	segment(at(343, 957), at(325, 963), at(296, 963))
+	segment(at(250, 963), at(232, 947), at(237, 909))
+	segment(belly(170, 875, .45), belly(124, 813, 1), belly(135, 736, 1))
+	segment(arm(113, 771, .76), arm(77, 761, 1), arm(77, 721, 1))
+	segment(arm(77, 678, 1), face(122, 658), face(137, 600))
+	hearthlingFront(&outline, ox, front)
 	path.Reset()
-	move(face(137, 600))
-	curve(face(156, 529), face(181, 495), face(181, 425))
-	curve(flame(181, 320, .13), flame(249, 221, .43), flame(350, 183, .57))
-	curve(flame(438, 147, .84), flame(518, 168, 1), flame(541, 76, 1))
-	curve(flame(581, 151, 1), flame(552, 247, .72), flame(464, 298, .37))
-	curve(flame(419, 323, .17), face(389, 344), face(389, 383))
-	curve(face(389, 451), face(488, 448), face(489, 388))
-	curve(face(489, 364), face(461, 351), face(439, 363))
-	curve(tip(458, 317, .21), tip(516, 335, .52), tip(550, 310, .76))
-	curve(tip(573, 293, 1), tip(575, 266, 1), tip(562, 243, 1))
-	curve(tip(678, 290, 1), face(615, 401), face(615, 480))
-	curve(face(615, 519), face(632, 561), face(642, 600))
-	curve(face(657, 659), arm(698, 678, 1), arm(698, 721, 1))
-	curve(arm(698, 760, 1), arm(669, 772, .76), belly(640, 736, 1))
-	curve(belly(652, 815, 1), belly(602, 871, .45), at(534, 909))
-	curve(at(539, 946), at(521, 963), at(474, 963))
-	curve(at(442, 963), at(428, 957), at(420, 939))
-	curve(at(407, 910), at(363, 910), at(350, 939))
-	curve(at(343, 957), at(325, 963), at(296, 963))
-	curve(at(250, 963), at(232, 947), at(237, 909))
-	curve(belly(170, 875, .45), belly(124, 813, 1), belly(135, 736, 1))
-	curve(arm(113, 771, .76), arm(77, 761, 1), arm(77, 721, 1))
-	curve(arm(77, 678, 1), face(122, 658), face(137, 600))
+	move(outline[21][2])
+	for _, v := range outline {
+		curve(v[0], v[1], v[2])
+	}
 	p.FillPathGradient(path.Close(), hearthlingGradient)
-	if desk.out > 0 {
-		desk.paintHands(p, path, still, at, scale)
+	if weight > 0 {
+		art.limbs(&key, weight, bow, desk)
 	}
 
 	path.Reset()
-	for _, side := range []float32{-1, 1} {
+	var eyes [2]ui.Point
+	for j, side := range []float32{-1, 1} {
 		cx, cy := 394+74*side+s.lean+s.look+s.gaze.X, 558.5-s.lift-.77*s.look+side*s.tilt+s.gaze.Y
-		rx, ry := 24+4*s.smile+.05*s.look, 37.5*s.open
+		// The drawn eyes already look down to the right. There a paw is close, so
+		// they mostly turn the other way.
+		drawn, track := key.eyes[j], .9*s.gaze.X
+		if track > 0 {
+			track *= .25
+		}
+		cx += (385.5 + ratio*drawn[0] + track - cx) * weight
+		cy += (963 + ratio*drawn[1] + .32*s.gaze.Y - .25*s.lift - cy) * weight
+		eyes[j] = ui.Point{X: cx, Y: cy}
+	}
+	hearthlingPair(&eyes[0], &eyes[1], 385.5, front)
+	for j, center := range eyes {
+		cx, cy, slant := center.X, center.Y, key.eyes[j][2]*weight
+		rx, ry := 24-2.8*weight+4*s.smile+.05*s.look, (37.5-5*weight)*s.open
 		bend := 12*s.smile - 3*s.blink
-		eye := func(x, y float32) ui.Point { return at(cx+x, cy+y+.013*s.tilt*x) }
+		eye := func(x, y float32) ui.Point { return at(cx+x-slant*y, cy+y+.013*s.tilt*x) }
 		move(eye(-rx, bend))
 		curve(eye(-rx, bend-.55*ry), eye(-.55*rx, -ry-bend), eye(0, -ry-bend))
 		curve(eye(.55*rx, -ry-bend), eye(rx, bend-.55*ry), eye(rx, bend))
