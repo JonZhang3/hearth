@@ -740,7 +740,7 @@ func (d *desktop) sidebarChatRow(ctx *n.Context, item c.ChatSummary, compact, ke
 			label += ", " + origin
 		}
 		var icon, title n.Element
-		busy := d.worktreeBusy(item.WorktreeID)
+		busy := d.worktreeBlocked(item.WorktreeID)
 		button := t.SidebarMenuButton(ctx, label, selected, busy, func() {
 			icon = d.sidebarChatMark(ctx, item, true)
 			if !compact {

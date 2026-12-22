@@ -583,8 +583,15 @@ func (d *desktop) applyNavigation(data *app.ActivatedProjects) bool {
 	return data != nil
 }
 
+// worktreeBusy reports whether a Worktree takes no actions right now.
 func (d *desktop) worktreeBusy(id string) bool {
-	if d.runtimeRecovering || d.movingChatWorktrees[id] || d.fileClose.application && (d.fileClose.pending || d.fileClose.finishing || d.fileClose.open) || d.terminalShutdownStarted {
+	return d.movingChatWorktrees[id] || d.worktreeBlocked(id)
+}
+
+// worktreeBlocked is worktreeBusy without the brief move of a Chat between
+// Worktrees. Sidebar rows dim by it, since dimming for a move would flash them.
+func (d *desktop) worktreeBlocked(id string) bool {
+	if d.runtimeRecovering || d.fileClose.application && (d.fileClose.pending || d.fileClose.finishing || d.fileClose.open) || d.terminalShutdownStarted {
 		return true
 	}
 	if state := d.worktreeRemoval; state != nil && state.busy && state.inspection != nil && state.worktree.ID == id {
@@ -913,10 +920,10 @@ func (d *desktop) sidebar(ctx *n.Context) {
 				d.openQuickOpen()
 			}
 			session := d.presentedChatView()
-			busy := session == nil || d.worktreeBusy(session.WorktreeID)
-			// Moving to another Chat only ignores clicks: dimming the row for
-			// that moment would flash it on every switch.
-			navigating := d.sidebarNavigating
+			busy := session == nil || d.worktreeBlocked(session.WorktreeID)
+			// Moving to another Chat, or a draft to another Worktree, only
+			// ignores clicks: dimming the row for that moment would flash it.
+			navigating := d.sidebarNavigating || len(d.movingChatWorktrees) != 0
 			n.Row(ctx.Key("new-resources")).FillWidth().Gap(2).AlignItems(n.Center).Children(func() {
 				if t.SidebarMenuButton(ctx, tr.TabsNewChat(), false, busy || !d.worktreeAvailable(d.newChatWorktree(session.WorktreeID)), func() {
 					n.Icon(ctx, icons.Get("Chat01Icon", false)).Size(16, 16)
