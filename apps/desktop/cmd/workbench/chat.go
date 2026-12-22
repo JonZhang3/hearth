@@ -150,7 +150,7 @@ type chatView struct {
 	loading, sending, saving     bool
 	resyncAfterLoad              bool
 	opening                      bool // An open request will bring the first snapshot.
-	movingWorktree               bool
+	composerHeld                 bool // While the Chat moves or takes a message back.
 	saveTimer                    *time.Timer
 	reloadTimer                  *time.Timer // Throttles full reloads while a Turn streams.
 	prewarmedAt                  time.Time   // Last Provider warm-up request for this draft.
@@ -592,7 +592,7 @@ func canMoveEmptyChat(view *chatView) bool {
 
 func (d *desktop) chatMoveBusy(view *chatView) bool {
 	return d.sidebarNavigating || d.worktreeBusy(view.worktreeID) || d.worktreeWritePending(view.worktreeID) || d.explorer.autoSave.busy || view.saving || view.sending || view.composing ||
-		view.movingWorktree || view.queueBusy || view.configuration.busy || view.composerMenu.importing
+		view.composerHeld || view.queueBusy || view.configuration.busy || view.composerMenu.importing
 }
 
 // moveEmptyChat moves an unsent Chat to another Worktree; done, when set,
@@ -613,7 +613,7 @@ func (d *desktop) moveEmptyChat(tab *c.ChatTab, view *chatView, id string, done 
 	landing := d.isChatLanding(tab)
 	d.movingChatWorktrees = map[string]bool{tab.WorktreeID: true, id: true}
 	current := d.beginWorktreeNavigation()
-	view.movingWorktree = true
+	view.composerHeld = true
 	d.runCloseWork(func() {
 		ctx := context.Background()
 		err := view.draft.Flush(ctx)
@@ -642,7 +642,7 @@ func (d *desktop) moveEmptyChat(tab *c.ChatTab, view *chatView, id string, done 
 		}
 		mygo.RunOnMain(func() {
 			d.movingChatWorktrees = nil
-			view.movingWorktree = false
+			view.composerHeld = false
 			d.finishChatMoveNavigation(current, target, result, data)
 			view.focusComposer = true
 			if done != nil {
@@ -900,7 +900,7 @@ func (d *desktop) chatDraftSaveFailed(view *chatView, err error) {
 }
 
 func (d *desktop) flushChat(view *chatView) {
-	if view.saving || view.sending || view.movingWorktree || view.draft == nil {
+	if view.saving || view.sending || view.composerHeld || view.draft == nil {
 		return
 	}
 	view.saving = true

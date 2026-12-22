@@ -366,7 +366,7 @@ func (d *desktop) pastedTextEditor(ctx *n.Context, tab *c.PastedTextTab) {
 	state.code.Theme = d.fileEditorTheme()
 	title := d.pastedTextTitle()
 	state.code.Label = title
-	state.code.ReadOnly = sent || view.sending || view.movingWorktree
+	state.code.ReadOnly = sent || view.sending || view.composerHeld
 	state.code.SoftWrap = sent
 	root.Children(func() {
 		threadTitle := view.snapshot.Thread.Title

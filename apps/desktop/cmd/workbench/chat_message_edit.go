@@ -66,7 +66,7 @@ func chatMessageEditing(view *chatView, message string) bool {
 
 func (d *desktop) chatMessageEditBusy(view *chatView) bool {
 	thread := view.snapshot.Thread
-	return view.messageEdit.busy || view.sending || view.queueBusy || view.configuration.busy || thread.Status == "running" ||
+	return view.messageEdit.busy || view.composerHeld || view.sending || view.queueBusy || view.configuration.busy || thread.Status == "running" ||
 		thread.ActiveTurnID != nil || thread.BranchOperationID != "" || thread.ComposerBlock != "" ||
 		thread.MessageQueue != nil && len(thread.MessageQueue.Items) > 0 || len(view.snapshot.PendingInteractions) > 0
 }
@@ -91,6 +91,9 @@ func (d *desktop) chatUserMessageActions(ctx *n.Context, view *chatView, msg c.C
 		d.theme.Tooltip(ctx, button, cmp.Or(blocked, label))
 		focused = focused || button.FocusVisible()
 		return button.Clicked()
+	}
+	if action(tr.ChatBranchingRewind(), "Undo02Icon") {
+		d.messageRewind.view, d.messageRewind.message, d.messageRewind.open = view, msg, true
 	}
 	if action(tr.ChatBranchingEdit(), "PencilEdit01Icon") {
 		sent := view.sentText(msg)
@@ -228,6 +231,68 @@ func (d *desktop) runMessageEdit(view *chatView) {
 			*state = messageEditState{}
 		}
 	})
+}
+
+type messageRewindState struct {
+	view    *chatView
+	message c.ChatMessage
+	open    bool
+	dialog  u.DialogState
+}
+
+func (d *desktop) messageRewindDialog(ctx *n.Context) {
+	state, t, tr := &d.messageRewind, d.theme, d.tr
+	title, description := tr.ChatBranchingRewindTitle(), tr.ChatBranchingRewindDescription()
+	t.DialogContent(ctx, &state.dialog, &state.open, u.DialogOptions{Title: title, Description: description, CloseLabel: tr.CommonClose()}, func(n.Element) {
+		t.DialogHeader(ctx).Children(func() {
+			t.DialogTitle(ctx, title)
+			t.DialogDescription(ctx, description)
+		})
+		t.DialogFooter(ctx).Children(func() {
+			if t.Button(ctx, u.ButtonOptions{Label: tr.CommonCancel(), Variant: u.ButtonOutline}).Clicked() {
+				state.open = false
+			}
+			if t.Button(ctx, u.ButtonOptions{Label: tr.ChatBranchingRewindConfirm(), Variant: u.ButtonDestructive}).Clicked() {
+				state.open = false
+				d.rewindToMessage(state.view, state.message)
+			}
+		})
+	})
+}
+
+// rewindToMessage takes a sent message back into the Composer, before what is
+// already written there.
+func (d *desktop) rewindToMessage(view *chatView, msg c.ChatMessage) {
+	if d.chatMessageEditBusy(view) || view.draft == nil {
+		d.toasts.Show(u.ToastWarning, d.tr.ChatBranchingStopFirst(), u.ToastOptions{})
+		return
+	}
+	d.captureChatComposerDraft(view)
+	view.composerHeld = true
+	done := func(err error) {
+		view.composerHeld = false
+		if err == nil {
+			d.focusRecoveredChat(view)
+		}
+	}
+	d.runCloseWork(func() {
+		err := view.draft.Flush(context.Background())
+		mygo.RunOnMain(func() {
+			if err != nil {
+				done(err)
+				d.chatDraftSaveFailed(view, err)
+				d.window.Invalidate()
+				return
+			}
+			draft := view.draft.Snapshot()
+			content, document := core.FoldChatPastes(msg.Content, msg.Document)
+			content, _, _ = core.ChatUserContent(content)
+			content, document = core.PrependChatDraft(content, document, draft.Text, draft.Document)
+			d.rewindChat(view, c.ChatRewindInput{MessageID: msg.ID, OperationID: uuid.NewString(), ExpectedDraftRevision: draft.Revision,
+				Draft: &c.ChatRewindDraft{Content: content, Document: document}}, done)
+		})
+	})
+	d.window.Invalidate()
 }
 
 // rewindChat takes the Chat back to before a message, then calls done on the

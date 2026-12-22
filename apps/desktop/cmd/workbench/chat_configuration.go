@@ -103,7 +103,7 @@ func (d *desktop) chatViewHost(view *chatView) (c.ExecutionHost, bool) {
 // configureChat serializes next-Turn changes and retains the latest intent while
 // an earlier configuration request is in flight. Provider execution remains Runtime-owned.
 func (d *desktop) configureChat(view *chatView, input c.ChatThreadConfigurationInput) {
-	if view.movingWorktree {
+	if view.composerHeld {
 		return
 	}
 	if view.unbound {
@@ -1423,7 +1423,7 @@ func (d *desktop) chatDetailsAccount(ctx *n.Context, view *chatView) bool {
 	}
 	// A started Chat can move to another account of its instance: its next
 	// Turn continues there.
-	disabled := thread.ArchivedAt != nil || view.movingWorktree
+	disabled := thread.ArchivedAt != nil || view.composerHeld
 	return d.detailsAccountChoice(ctx, accounts, value, disabled, "", func(next *string) {
 		input := chatConfigurationInput(view)
 		if input.ProviderInstanceID != accounts.ProviderInstanceID {

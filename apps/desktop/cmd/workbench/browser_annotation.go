@@ -809,7 +809,7 @@ func (d *desktop) submitAnnotation(p *browserPage, direct bool) {
 		return
 	}
 	view := d.annotationOwner(s, true)
-	if s.busy || view == nil || view.sending || view.queueBusy || view.movingWorktree || direct && composerSubmitBlocked(view) {
+	if s.busy || view == nil || view.sending || view.queueBusy || view.composerHeld || direct && composerSubmitBlocked(view) {
 		d.toasts.Show(u.ToastWarning, d.tr.ChatComposerDraftBusy(), u.ToastOptions{})
 		return
 	}

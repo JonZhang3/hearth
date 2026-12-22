@@ -117,7 +117,7 @@ func (d *desktop) attachResourceContext(p *chatContextPicker, thread, tab string
 		}()
 		return
 	}
-	if view.draft == nil || view.snapshot.Thread.WorktreeID != p.worktree || view.snapshot.Thread.ArchivedAt != nil || view.sending || view.movingWorktree || view.queueBusy {
+	if view.draft == nil || view.snapshot.Thread.WorktreeID != p.worktree || view.snapshot.Thread.ArchivedAt != nil || view.sending || view.composerHeld || view.queueBusy {
 		p.busy = false
 		d.toasts.Show(u.ToastError, d.tr.ChatComposerDraftBusy(), u.ToastOptions{})
 		return

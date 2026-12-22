@@ -68,7 +68,7 @@ func (d *desktop) captureChat() *chatView {
 		return nil
 	}
 	view := d.viewChat(v, false)
-	if view == nil || view.sending || view.queueBusy || view.movingWorktree || view.composerMenu.importing || view.snapshot.Thread.SideMode == c.ChatSideModeReadOnly {
+	if view == nil || view.sending || view.queueBusy || view.composerHeld || view.composerMenu.importing || view.snapshot.Thread.SideMode == c.ChatSideModeReadOnly {
 		return nil
 	}
 	return view

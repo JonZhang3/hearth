@@ -70,6 +70,7 @@ type desktop struct {
 	terminalAnnotations         map[string]*terminalAnnotationList // By agent Terminal Tab.
 	appIcon                     applicationIcon
 	terminalClose               terminalCloseState
+	messageRewind               messageRewindState
 	terminalLink                *pendingTerminalLink
 	sidebarTerminal             *c.TerminalTarget
 	terminalLinkGeneration      uint64
@@ -809,6 +810,7 @@ func (d *desktop) render(ctx *n.Context) {
 		d.annotationDiscardDialog(ctx)
 		d.fileCloseDialog(ctx)
 		d.terminalCloseDialog(ctx)
+		d.messageRewindDialog(ctx)
 		d.simulatorSaveCloseDialog(ctx)
 		d.sshAuthenticationDialog(ctx)
 		d.updateFileAutoSave()
