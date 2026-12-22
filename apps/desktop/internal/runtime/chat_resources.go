@@ -78,11 +78,15 @@ type ChatResources struct {
 	scripts   *ScriptService
 	web       *WebServerMonitor
 	relay     func(context.Context, string) (*RemoteRPCClient, error)
+	chats     *ChatService
 }
 
 func NewChatResources(storage *SQLiteStorage, sessions *ChatViewStore, terminals *TerminalService, scripts *ScriptService, web *WebServerMonitor, relay func(context.Context, string) (*RemoteRPCClient, error)) *ChatResources {
 	return &ChatResources{storage: storage, sessions: sessions, terminals: terminals, scripts: scripts, web: web, relay: relay}
 }
+
+// AttachChats tells which Chats have work in progress that is not a Turn.
+func (r *ChatResources) AttachChats(chats *ChatService) { r.chats = chats }
 
 func (r *ChatResources) Handle(ctx context.Context, request c.Request) (any, error) {
 	var input c.ChatResourcesRequest
@@ -133,9 +137,6 @@ func (r *ChatResources) threads(input c.ChatResourcesRequest) ([]string, error) 
 	// Archiving or removing a Chat waits for its response; nothing it runs
 	// may end for an action that is refused.
 	thread := snapshot.Thread
-	if thread.BranchOperationID != "" {
-		return nil, sshPromptError("CHAT_THREAD_BUSY", "Finish changing conversation versions first.")
-	}
 	if input.Archive && thread.ArchivedAt == nil {
 		if thread.MessageCount == 0 && thread.Rewinds == 0 && thread.ParentThreadID == nil {
 			return nil, sshPromptError("CHAT_ARCHIVE_EMPTY", "An empty conversation cannot be archived.")
@@ -154,8 +155,8 @@ func (r *ChatResources) threads(input c.ChatResourcesRequest) ([]string, error) 
 	if err != nil {
 		return nil, err
 	}
-	for i, member := range append(slices.Clone(members), sides...) {
-		if member.Status == "running" || member.ActiveTurnID != nil || i < len(members) && member.BranchOperationID != "" {
+	for _, member := range append(slices.Clone(members), sides...) {
+		if member.Status == "running" || member.ActiveTurnID != nil || r.chats != nil && r.chats.working(member.ID) {
 			return nil, sshPromptError("CHAT_ARCHIVE_BUSY", "Finish the active task before changing this conversation.")
 		}
 	}

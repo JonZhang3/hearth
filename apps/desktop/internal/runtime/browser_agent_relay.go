@@ -27,6 +27,16 @@ func finishBrowserRoute(route c.BrowserAgentHost, thread, worktree string) {
 
 type relayBrowserRouteKey struct{}
 
+// relayStartsTurn tells whether a request starts a Turn, whose browser tools
+// reach the desktop that sent it.
+func relayStartsTurn(method string, params json.RawMessage) bool {
+	if method != c.ChatRewindMethod {
+		return method == "chat.turn.start"
+	}
+	var input c.ChatRewindInput
+	return json.Unmarshal(params, &input) == nil && input.Edit != nil
+}
+
 type relayBrowserFrame struct {
 	Kind    string                 `json:"kind"`
 	ID      string                 `json:"id,omitempty"`

@@ -245,7 +245,7 @@ func (service *ChatService) resendAfterAccountSwitch(execution *chatExecution, t
 	case <-time.After(30 * time.Second):
 	}
 	input := c.ChatSendInput{CommandID: uuid.NewString(), ThreadID: thread, MessageID: next.message, Content: execution.input.Content, Source: execution.input.Source, Document: execution.input.Document, CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)}
-	if _, err := service.startTurn(input, execution.browserRoute, next); err != nil {
+	if _, err := service.startTurn(input, execution.browserRoute, next, nil); err != nil {
 		service.reportResendFailure(execution, input, err)
 	}
 }

@@ -141,7 +141,6 @@ func run() (err error) {
 	chats.AttachAccountLimits(accounts.LimitReached)
 	chats.AttachProviderUsage(usage)
 	terminals.AttachAccounts(accounts.Executions())
-	chats.ResumeRewinds(probeContext)
 	refresh := r.NewProviderRefreshService(r.ProviderRefreshRegistry{GetApplicationSettings: storage.GetProviderApplicationSettings, RefreshMaintenance: providers.Maintenance.Refresh, ListSettings: providers.Registry.ListNativeSettings, Refresh: func(id *string) ([]c.ProviderSnapshot, error) {
 		instance := ""
 		if id != nil {

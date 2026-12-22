@@ -279,7 +279,7 @@
   "chat.branching.fork": "Branch into new chat",
   "chat.branching.rewind": "Rewind to here",
   "chat.branching.rewindConfirm": "Rewind",
-  "chat.branching.rewindDescription": "This message returns to the composer, and it and everything after it are removed from the chat. Files the Agent changed stay as they are.",
+  "chat.branching.rewindDescription": "This message returns to the composer in place of any draft there, and it and everything after it are removed from the chat. Files the Agent changed stay as they are.",
   "chat.branching.rewindTitle": "Rewind to this message?",
   "chat.branching.run": "Send",
   "chat.branching.starting": "Starting…",

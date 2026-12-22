@@ -39,6 +39,7 @@ type chatExecution struct {
 	providerAgents     map[string]bool
 	piTerminalAt       map[string]time.Time
 	actionQuestions    bool // A standalone Composer action routes its dialogs through the owning Chat.
+	rewinding          bool // The Chat is going back to an earlier message and takes no other.
 	mu                 sync.Mutex
 	projectionMu       sync.Mutex
 	client             *codex.Client
@@ -145,14 +146,16 @@ type chatNativeSession struct {
 // StartTurn registers the command durably before slow Provider startup. A retry
 // of an accepted command observes the same submission, never another execution.
 func (service *ChatService) StartTurn(input c.ChatSendInput) (*c.ChatTurnStartResult, error) {
-	return service.startTurn(input, nil, nil)
+	return service.startTurn(input, nil, nil, nil)
 }
 
 // startTurn sends a message. resend is set for a prompt sent again on the next
 // account: it goes before the messages queued behind the Turn that failed,
 // and they follow it as they would have followed that Turn. A plan it carries
-// out is still reserved for it.
-func (service *ChatService) startTurn(input c.ChatSendInput, browserRoute c.BrowserAgentHost, resend *chatAccountSwitch) (*c.ChatTurnStartResult, error) {
+// out is still reserved for it. rewind is set for an edited message: the same
+// write takes the messages it replaces out of the Chat, and its Turn takes over
+// the Chat from the rewind.
+func (service *ChatService) startTurn(input c.ChatSendInput, browserRoute c.BrowserAgentHost, resend *chatAccountSwitch, rewind *chatRewind) (*c.ChatTurnStartResult, error) {
 	trimmed := strings.TrimSpace(input.Content)
 	input.Document = core.TrimChatDocument(input.Content, trimmed, input.Document)
 	input.Content = trimmed
@@ -186,8 +189,10 @@ func (service *ChatService) startTurn(input c.ChatSendInput, browserRoute c.Brow
 	if input.Mode == c.ChatSendDirect {
 		defer service.reserveDirectAdmission(input.ThreadID)()
 	}
-	if err := service.synchronizeHistoryBeforeSend(input.ThreadID); err != nil {
-		return nil, err
+	if rewind == nil {
+		if err := service.synchronizeHistoryBeforeSend(input.ThreadID); err != nil {
+			return nil, err
+		}
 	}
 	created, err := service.createChatFolder(input)
 	if err != nil {
@@ -255,7 +260,16 @@ func (service *ChatService) startTurn(input c.ChatSendInput, browserRoute c.Brow
 		if binding.Host.Kind != "local" {
 			return sshPromptError("REMOTE_EXECUTION_REQUIRED", "This Chat must run on its Worktree host.")
 		}
-		if thread.BranchOperationID != "" && thread.BranchOperationID != input.CommandID {
+		active := service.live[thread.ID]
+		if rewind != nil {
+			if active != rewind.execution {
+				return errors.New("The Chat changed while going back")
+			}
+			active = nil
+			if err := service.storage.takeBackLocked(thread, write, rewind); err != nil {
+				return err
+			}
+		} else if active != nil && active.rewinding {
 			return sshPromptError("CHAT_THREAD_BUSY", "The Chat is going back to an earlier message.")
 		}
 		if thread.ComposerBlock == "active-writer" {
@@ -264,19 +278,9 @@ func (service *ChatService) startTurn(input c.ChatSendInput, browserRoute c.Brow
 		if input.ExpectedDraftRevision != nil && *input.ExpectedDraftRevision != thread.DraftRevision {
 			return sshPromptError("CHAT_DRAFT_REVISION_CONFLICT", "The draft changed before it could be sent.")
 		}
-		if err := service.validateChatAttachments(input); err != nil {
+		if err := service.checkChatSend(thread, input); err != nil {
 			return err
 		}
-		if thread.ProviderInstanceID == nil || thread.ModelID == nil {
-			return sshPromptError("PROVIDER_MODEL_UNAVAILABLE", "Select an available Provider and model before sending.")
-		}
-		if chatDraftNativeCommand(input) != "" {
-			config, ok := service.storage.providers.Instance(*thread.ProviderInstanceID)
-			if !ok || !config.Enabled || config.Kind != "opencode" && config.Kind != "pi" && config.Kind != "claude" {
-				return sshPromptError("CHAT_COMMAND_UNSUPPORTED", "This Provider cannot run the selected command in Native Chat.")
-			}
-		}
-		active := service.live[thread.ID]
 		if agent, waiting := thread.AgentTurnState(); input.Mode == c.ChatSendDirect && active == nil && waiting && agent.Phase == c.ChatAgentTurnWaiting {
 			// No Provider Turn can take the message now; it runs once the Agents finish.
 			input.Mode = c.ChatSendQueue
@@ -384,14 +388,10 @@ func (service *ChatService) startTurn(input c.ChatSendInput, browserRoute c.Brow
 				return err
 			}
 		}
-		if thread.BranchOperationID == input.CommandID {
-			// The replacement is durable, which ends the rewind it belongs to.
-			thread.BranchOperationID, thread.BranchSubmission = "", nil
-		}
 		thread.ComposerSubmissions = append(thread.ComposerSubmissions, submission)
 		write.CommandID = input.CommandID
 		write.Original = &original
-		if input.ComposerDraft != nil {
+		if input.ComposerDraft != nil && rewind == nil {
 			thread.Draft = ""
 			thread.DraftDocument = nil
 			thread.DraftRevision++
@@ -409,6 +409,10 @@ func (service *ChatService) startTurn(input c.ChatSendInput, browserRoute c.Brow
 	}
 	if err != nil {
 		return nil, err
+	}
+	if rewind != nil {
+		// As at the end of any work, the session follows an account chosen meanwhile.
+		service.settleChatAccountLocked(input.ThreadID)
 	}
 	if !queued && !replayed && !deferred {
 		service.resources.SetAgentActivity(worktreeID, input.ThreadID, "connecting")
@@ -457,6 +461,23 @@ func (service *ChatService) startTurn(input c.ChatSendInput, browserRoute c.Brow
 		result.Snapshot = snapshot
 	}
 	return result, nil
+}
+
+// checkChatSend refuses a message the Chat's Provider cannot be sent.
+func (service *ChatService) checkChatSend(thread *c.ChatThread, input c.ChatSendInput) error {
+	if err := service.validateChatAttachments(input); err != nil {
+		return err
+	}
+	if thread.ProviderInstanceID == nil || thread.ModelID == nil {
+		return sshPromptError("PROVIDER_MODEL_UNAVAILABLE", "Select an available Provider and model before sending.")
+	}
+	if chatDraftNativeCommand(input) != "" {
+		config, ok := service.storage.providers.Instance(*thread.ProviderInstanceID)
+		if !ok || !config.Enabled || config.Kind != "opencode" && config.Kind != "pi" && config.Kind != "claude" {
+			return sshPromptError("CHAT_COMMAND_UNSUPPORTED", "This Provider cannot run the selected command in Native Chat.")
+		}
+	}
+	return nil
 }
 
 func environmentMap() map[string]string {

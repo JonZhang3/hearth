@@ -67,7 +67,7 @@ func chatMessageEditing(view *chatView, message string) bool {
 func (d *desktop) chatMessageEditBusy(view *chatView) bool {
 	thread := view.snapshot.Thread
 	return view.messageEdit.busy || view.composerHeld || view.sending || view.queueBusy || view.configuration.busy || thread.Status == "running" ||
-		thread.ActiveTurnID != nil || thread.BranchOperationID != "" || thread.ComposerBlock != "" ||
+		thread.ActiveTurnID != nil || thread.ComposerBlock != "" ||
 		thread.MessageQueue != nil && len(thread.MessageQueue.Items) > 0 || len(view.snapshot.PendingInteractions) > 0
 }
 
@@ -223,11 +223,9 @@ func (d *desktop) runMessageEdit(view *chatView) {
 	}
 	state.busy = true
 	d.rewindChat(view, c.ChatRewindInput{MessageID: state.draft.MessageID, OperationID: state.operation,
-		Edit: &c.ChatRewindDraft{Content: state.draft.Content, Document: state.draft.Document}}, func(err error) {
+		Edit: &c.ChatRewindEdit{Content: state.draft.Content, Document: state.draft.Document}}, func(_ c.ChatThread, err error) {
 		state.busy = false
-		var failed *c.RuntimeError
-		if err == nil || errors.As(err, &failed) && failed.Code == c.ChatRewindSendFailed {
-			// The edited message left the Chat, even if its replacement did not start.
+		if err == nil {
 			*state = messageEditState{}
 		}
 	})
@@ -260,8 +258,8 @@ func (d *desktop) messageRewindDialog(ctx *n.Context) {
 	})
 }
 
-// rewindToMessage takes a sent message back into the Composer, before what is
-// already written there.
+// rewindToMessage takes a sent message back into the Composer, in place of
+// what is written there.
 func (d *desktop) rewindToMessage(view *chatView, msg c.ChatMessage) {
 	if d.chatMessageEditBusy(view) || view.draft == nil {
 		d.toasts.Show(u.ToastWarning, d.tr.ChatBranchingStopFirst(), u.ToastOptions{})
@@ -269,27 +267,18 @@ func (d *desktop) rewindToMessage(view *chatView, msg c.ChatMessage) {
 	}
 	d.captureChatComposerDraft(view)
 	view.composerHeld = true
-	done := func(err error) {
-		view.composerHeld = false
-		if err == nil {
-			d.focusRecoveredChat(view)
-		}
-	}
 	d.runCloseWork(func() {
-		err := view.draft.Flush(context.Background())
+		// A save must not land after the rewind, and the draft stays saved if
+		// the rewind fails.
+		_ = view.draft.Flush(context.Background())
 		mygo.RunOnMain(func() {
-			if err != nil {
-				done(err)
-				d.chatDraftSaveFailed(view, err)
-				d.window.Invalidate()
-				return
-			}
-			draft := view.draft.Snapshot()
-			content, document := core.FoldChatPastes(msg.Content, msg.Document)
-			content, _, _ = core.ChatUserContent(content)
-			content, document = core.PrependChatDraft(content, document, draft.Text, draft.Document)
-			d.rewindChat(view, c.ChatRewindInput{MessageID: msg.ID, OperationID: uuid.NewString(), ExpectedDraftRevision: draft.Revision,
-				Draft: &c.ChatRewindDraft{Content: content, Document: document}}, done)
+			d.rewindChat(view, c.ChatRewindInput{MessageID: msg.ID, OperationID: uuid.NewString()}, func(thread c.ChatThread, err error) {
+				view.composerHeld = false
+				if err == nil {
+					view.draft.Replace(thread)
+					d.focusRecoveredChat(view)
+				}
+			})
 		})
 	})
 	d.window.Invalidate()
@@ -297,13 +286,13 @@ func (d *desktop) rewindToMessage(view *chatView, msg c.ChatMessage) {
 
 // rewindChat takes the Chat back to before a message, then calls done on the
 // main thread, before the Chat shows the result.
-func (d *desktop) rewindChat(view *chatView, input c.ChatRewindInput, done func(error)) {
+func (d *desktop) rewindChat(view *chatView, input c.ChatRewindInput, done func(c.ChatThread, error)) {
 	input.ThreadID = view.snapshot.Thread.ID
 	go func() {
 		var result c.ChatThreadSnapshot
 		err := d.client.Request(context.Background(), c.ChatRewindMethod, input, &result)
 		mygo.RunOnMain(func() {
-			done(err)
+			done(result.Thread, err)
 			if err != nil {
 				d.showChatError(err)
 			} else {

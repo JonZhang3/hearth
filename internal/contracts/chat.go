@@ -57,13 +57,11 @@ type ChatThread struct {
 	ContextAttachmentReferences json.RawMessage `json:"contextAttachmentReferences,omitempty"`
 	Branch                      json.RawMessage `json:"branch,omitempty"`
 	EditDraft                   json.RawMessage `json:"editDraft,omitempty"`
-	BranchOperationID           string          `json:"branchOperationId,omitempty"`
 	HistoryExcludedMessageKeys  []string        `json:"historyExcludedMessageKeys,omitempty"`
 	// Rewinds counts how often the end of the conversation was taken back.
 	// Rows read before a rewind may no longer belong to the Chat.
 	Rewinds                  int                      `json:"rewinds,omitempty"`
 	BranchRequestKey         string                   `json:"branchRequestKey,omitempty"`
-	BranchSubmission         json.RawMessage          `json:"branchSubmission,omitempty"`
 	PendingPlanRequest       json.RawMessage          `json:"pendingPlanRequest,omitempty"`
 	PlanExecution            json.RawMessage          `json:"planExecution,omitempty"`
 	ImplementedPlans         json.RawMessage          `json:"implementedPlans,omitempty"`
@@ -447,25 +445,18 @@ type ChatMessageEditDraft struct {
 // ChatRewindMethod takes a Chat back to before one of the user's messages.
 const ChatRewindMethod = "chat.message.rewind"
 
-// ChatRewindSendFailed tells that the Chat went back, but the edited message
-// that replaces the removed ones could not be sent.
-const ChatRewindSendFailed = "CHAT_EDIT_START_FAILED"
-
 // ChatRewindInput removes a user message and everything after it from the
-// conversation, for the Provider too. Edit sends a replacement for the message;
-// otherwise Draft becomes the Composer's draft, provided the stored one still
-// has ExpectedDraftRevision. A retry with the same OperationID has no further
-// effect.
+// conversation, for the Provider too. Edit is sent in its place; without one
+// the message replaces the Composer's draft. A retry with the same OperationID
+// has no further effect.
 type ChatRewindInput struct {
-	ThreadID              string           `json:"threadId"`
-	MessageID             string           `json:"messageId"`
-	OperationID           string           `json:"operationId"`
-	Edit                  *ChatRewindDraft `json:"edit,omitempty"`
-	Draft                 *ChatRewindDraft `json:"draft,omitempty"`
-	ExpectedDraftRevision int64            `json:"expectedDraftRevision,omitempty"`
+	ThreadID    string          `json:"threadId"`
+	MessageID   string          `json:"messageId"`
+	OperationID string          `json:"operationId"`
+	Edit        *ChatRewindEdit `json:"edit,omitempty"`
 }
 
-type ChatRewindDraft struct {
+type ChatRewindEdit struct {
 	Content  string          `json:"content"`
 	Document json.RawMessage `json:"document,omitempty"`
 }

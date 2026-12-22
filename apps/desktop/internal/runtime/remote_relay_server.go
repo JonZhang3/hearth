@@ -308,7 +308,7 @@ func (s *RemoteRelayServer) Serve(channel io.ReadWriteCloser) error {
 		s.active++
 		s.requests.Add(1)
 		requestCtx := context.Background()
-		if browserEnabled && request.Method == "chat.turn.start" {
+		if browserEnabled && relayStartsTurn(request.Method, request.Params) {
 			route := c.BrowserAgentHost(func(ctx context.Context, req c.BrowserAgentRequest) c.BrowserAgentResult {
 				return browser.call(request.ID, ctx, req)
 			})

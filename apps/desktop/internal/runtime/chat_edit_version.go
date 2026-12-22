@@ -53,7 +53,7 @@ func versionBranch(t c.ChatThread) chatVersionBranch {
 }
 
 func chatVersionBusy(t *c.ChatThread) bool {
-	return t.Status == "running" || t.ActiveTurnID != nil || t.BranchOperationID != "" || t.ComposerBlock != "" ||
+	return t.Status == "running" || t.ActiveTurnID != nil || t.ComposerBlock != "" ||
 		t.MessageQueue != nil && len(t.MessageQueue.Items) > 0
 }
 
@@ -254,18 +254,18 @@ func (service *ChatService) forkReply(ctx context.Context, input chatForkInput) 
 func (service *ChatService) forkPiVersion(ctx context.Context, thread c.ChatThread, cfg c.ProviderInstanceConfig, cwd string, env map[string]string, session chatNativeSession, boundary chatEditBoundary, operation string) (string, string, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	execution := &chatExecution{actionQuestions: true, cancel: cancel, done: make(chan struct{}), input: c.ChatSendInput{ThreadID: thread.ID}, logicalTurn: operation, worktreeID: thread.WorktreeID, providerInstanceID: cfg.InstanceID}
-	questions := service.piActionQuestions(execution, thread, cfg)
-	_ = json.Unmarshal(thread.ProviderAccountID, &execution.providerAccountID)
 	service.mu.Lock()
-	if service.closed || service.live[thread.ID] != nil {
-		service.mu.Unlock()
-		return "", "", errors.New("Chat is busy")
-	}
-	service.live[thread.ID] = execution
+	execution, err := service.holdChatLocked(thread, operation, cancel)
 	service.mu.Unlock()
-	defer close(execution.done)
-	defer service.releaseExecution(thread.ID, execution)
+	if err != nil {
+		return "", "", err
+	}
+	defer service.releaseChat(execution)
+	return service.forkHeldPi(ctx, execution, thread, cfg, cwd, env, session, boundary)
+}
+
+func (service *ChatService) forkHeldPi(ctx context.Context, execution *chatExecution, thread c.ChatThread, cfg c.ProviderInstanceConfig, cwd string, env map[string]string, session chatNativeSession, boundary chatEditBoundary) (string, string, error) {
+	questions := service.piActionQuestions(execution, thread, cfg)
 	defer questions.expirePiQuestions()
 	operationKind := "fork"
 	if boundary.Kind == "clone" {
@@ -280,7 +280,7 @@ func (service *ChatService) commitReplyFork(ctx context.Context, source c.ChatTh
 	child.CreatedBy = "user"
 	child.ID, child.ParentThreadID, child.BranchRequestKey = input.OperationID, &source.ID, message.ID
 	child.CreatedAt, child.UpdatedAt = now, now
-	child.EditDraft, child.BranchSubmission, child.AgentTurn, child.PendingPlanRequest = nil, nil, nil, nil
+	child.EditDraft, child.AgentTurn, child.PendingPlanRequest = nil, nil, nil
 	child.ComposerSubmissions, child.FailedComposerMessageIDs, child.MessageQueue = nil, nil, nil
 	child.ActiveTurnID, child.LatestTurn = nil, nil
 	child.TitleRead, child.TurnConfiguration, child.Usage = nil, nil, nil

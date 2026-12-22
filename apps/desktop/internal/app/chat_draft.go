@@ -101,11 +101,24 @@ func (owner *ChatDraftOwner) RestoreConflict(thread c.ChatThread) bool {
 	if thread.ID != owner.threadID || thread.DraftRevision <= owner.revision || !errors.As(owner.failure, &conflict) || conflict.Code != "CHAT_DRAFT_REVISION_CONFLICT" {
 		return false
 	}
+	owner.replaceLocked(thread)
+	return true
+}
+
+// Replace takes over the stored draft in place of what is written here.
+func (owner *ChatDraftOwner) Replace(thread c.ChatThread) {
+	owner.mu.Lock()
+	defer owner.mu.Unlock()
+	if thread.ID == owner.threadID && thread.DraftRevision >= owner.revision {
+		owner.replaceLocked(thread)
+	}
+}
+
+func (owner *ChatDraftOwner) replaceLocked(thread c.ChatThread) {
 	owner.text, owner.revision = thread.Draft, thread.DraftRevision
 	owner.replaceDocument(thread.DraftDocument)
 	owner.generation++
 	owner.dirty, owner.failure = false, nil
-	return true
 }
 
 func (owner *ChatDraftOwner) Flush(ctx context.Context) error {

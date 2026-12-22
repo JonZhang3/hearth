@@ -312,6 +312,8 @@ func (e *RemoteChatExecution) routeAdopted(ctx context.Context, request c.Reques
 		if !relaySupports(client, RemoteChatRewindCapability) {
 			return nil, sshPromptError("REMOTE_RELAY_UPGRADE_REQUIRED", "Update the SSH service before using this Chat.")
 		}
+		// The Composer waits for the answer, which can take as long as a dialog.
+		return e.forwardWithin(ctx, piRewindLimit+time.Minute, owner, request.ID, request.Method, request.Params, thread)
 	case "chat.manage":
 		return e.manage(ctx, request, owner, thread)
 	}
@@ -501,7 +503,7 @@ func (e *RemoteChatExecution) forwardWithin(ctx context.Context, timeout time.Du
 		return nil, err
 	}
 	browserRegistered := false
-	if method == "chat.turn.start" && e.local.browserHost != nil && relaySupports(client, RemoteBrowserCapability) {
+	if relayStartsTurn(method, params) && e.local.browserHost != nil && relaySupports(client, RemoteBrowserCapability) {
 		browserRegistered = client.registerBrowserRoute(id, e.browserRoute(client, owner, thread))
 	}
 	value, err := client.Request(ctx, method, params, RemoteRPCOptions{Timeout: &timeout, ID: &id})

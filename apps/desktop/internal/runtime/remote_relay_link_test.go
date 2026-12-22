@@ -1268,6 +1268,25 @@ func TestSSHChatRunsOnItsHostAfterFirstSend(t *testing.T) {
 		t.Fatal("the desktop holds a copy of the fork")
 	}
 
+	// Editing a message takes the Chat back on its host, which sends it there.
+	value, err = handle(c.ChatRewindMethod, c.ChatRewindInput{ThreadID: thread, MessageID: send.MessageID, OperationID: uuid.NewString(), Edit: &c.ChatRewindEdit{Content: "Run it again"}})
+	if err != nil {
+		t.Fatal("edit on the host:", err)
+	}
+	if edited := value.(*c.ChatThreadSnapshot); edited.Execution != c.ChatExecutionHostRun || len(edited.Messages) == 0 || edited.Messages[0].Content != "Run it again" {
+		t.Fatalf("the desktop shows the Chat as it was before the edit: %+v", edited)
+	}
+	for running := true; running; time.Sleep(5 * time.Millisecond) {
+		hosted, err := hostStore.ReadChatSnapshot(thread, 25, nil)
+		if err != nil || ctx.Err() != nil {
+			t.Fatal("the edited message was not answered", err, ctx.Err())
+		}
+		running = hosted.Thread.Status == "running"
+	}
+	if sent, _ := os.ReadFile(f.turns); len(sent) != 2 {
+		t.Fatalf("the host's Provider got %d messages", len(sent))
+	}
+
 	// A child agent the host's Provider starts belongs to the host; the desktop
 	// reads it through the parent Chat.
 	raw, _ := json.Marshal(map[string]any{"parentThreadId": thread, "title": "Check", "prompt": "Inspect the host"})

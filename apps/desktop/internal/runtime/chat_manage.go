@@ -95,9 +95,6 @@ func (s *ChatService) manage(ctx context.Context, input c.ChatManageInput, archi
 		if archive && thread.MessageCount == 0 && thread.Rewinds == 0 && thread.ParentThreadID == nil {
 			return nil, sshPromptError("CHAT_ARCHIVE_EMPTY", "An empty conversation cannot be archived.")
 		}
-		if thread.BranchOperationID != "" {
-			return nil, sshPromptError("CHAT_THREAD_BUSY", "Finish changing conversation versions first.")
-		}
 		if input.Action != "rename" && (s.live[thread.ID] != nil || thread.Status == "running" || thread.ActiveTurnID != nil || (archive && slices.ContainsFunc(snapshot.PendingInteractions, func(a c.ChatActivity) bool { return a.Status == "pending" }))) {
 			return nil, sshPromptError("CHAT_ARCHIVE_BUSY", "Finish the active task before changing this conversation.")
 		}
@@ -125,7 +122,7 @@ func (s *ChatService) manage(ctx context.Context, input c.ChatManageInput, archi
 			}
 		}
 		for _, candidate := range members[1:] {
-			if input.Action != "rename" && (s.live[candidate.ID] != nil || candidate.ActiveTurnID != nil || candidate.Status == "running" || candidate.BranchOperationID != "") {
+			if input.Action != "rename" && (s.live[candidate.ID] != nil || candidate.ActiveTurnID != nil || candidate.Status == "running") {
 				return nil, sshPromptError("CHAT_ARCHIVE_BUSY", "Finish the active task before removing this conversation.")
 			}
 		}
@@ -481,7 +478,7 @@ func (s *ChatService) syncChatArchive(ctx context.Context, id string, archived b
 	if archived && thread.MessageCount == 0 && thread.Rewinds == 0 && thread.ParentThreadID == nil {
 		return sshPromptError("CHAT_ARCHIVE_EMPTY", "An empty conversation cannot be archived.")
 	}
-	if s.live[id] != nil || thread.ActiveTurnID != nil || thread.Status == "running" || thread.BranchOperationID != "" ||
+	if s.live[id] != nil || thread.ActiveTurnID != nil || thread.Status == "running" ||
 		archived && slices.ContainsFunc(snapshot.PendingInteractions, func(a c.ChatActivity) bool { return a.Status == "pending" }) {
 		return sshPromptError("CHAT_ARCHIVE_BUSY", "Finish the active task before changing this conversation.")
 	}

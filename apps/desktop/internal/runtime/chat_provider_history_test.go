@@ -3543,6 +3543,7 @@ func newRewindFixture(t *testing.T) rewindFixture {
 root = os.path.dirname(os.path.realpath(__file__))
 if '--version' in sys.argv:
     print('2.1.355 (Claude Code)'); sys.exit(0)
+if os.path.exists(os.path.join(root, 'broken')): sys.exit(1)
 args = sys.argv[1:]
 def value(flag): return args[args.index(flag) + 1] if flag in args else ''
 def log(name, text): open(os.path.join(root, name), 'a').write(text + '\n')
@@ -3579,7 +3580,7 @@ func (f rewindFixture) contents() []string {
 		f.service.mu.Lock()
 		live := f.service.live["chat"] != nil
 		f.service.mu.Unlock()
-		if !live && snapshot.Thread.Status != "running" && snapshot.Thread.BranchOperationID == "" {
+		if !live && snapshot.Thread.Status != "running" {
 			var contents []string
 			for _, message := range snapshot.Messages {
 				contents = append(contents, message.Content)
@@ -3622,7 +3623,7 @@ func TestEditingAnEarlierMessageContinuesFromThere(t *testing.T) {
 	t.Parallel()
 	f := newRewindFixture(t)
 	f.send("one", "two", "three")
-	edit := c.ChatRewindInput{ThreadID: "chat", MessageID: "user-two", OperationID: uuid.NewString(), Edit: &c.ChatRewindDraft{Content: "changed"}}
+	edit := c.ChatRewindInput{ThreadID: "chat", MessageID: "user-two", OperationID: uuid.NewString(), Edit: &c.ChatRewindEdit{Content: "changed"}}
 	for range 2 {
 		if _, err := f.service.RewindChat(t.Context(), edit); err != nil {
 			t.Fatal(err)
@@ -3656,7 +3657,7 @@ func TestFailedRewindKeepsTheConversation(t *testing.T) {
 	if len(transcripts) != 1 || os.WriteFile(transcripts[0], []byte("{}\n"), 0o600) != nil {
 		t.Fatal("transcript is unavailable")
 	}
-	_, err := f.service.RewindChat(t.Context(), c.ChatRewindInput{ThreadID: "chat", MessageID: "user-two", OperationID: uuid.NewString(), Edit: &c.ChatRewindDraft{Content: "changed"}})
+	_, err := f.service.RewindChat(t.Context(), c.ChatRewindInput{ThreadID: "chat", MessageID: "user-two", OperationID: uuid.NewString(), Edit: &c.ChatRewindEdit{Content: "changed"}})
 	requireSSHCode(t, err, "CHAT_EDIT_BOUNDARY_UNAVAILABLE")
 	f.expect(f.contents(), "one", "reply-to-one", "two", "reply-to-two")
 	if thread := mustThread(t, f.storage); len(thread.EditDraft) == 0 || thread.Rewinds != 0 {
@@ -3665,37 +3666,31 @@ func TestFailedRewindKeepsTheConversation(t *testing.T) {
 	f.send("three")
 }
 
-// A Runtime stopped during an edit must finish it on the next start, wherever
-// it stopped, and send the edited message exactly once.
-func TestInterruptedRewindIsFinishedOnce(t *testing.T) {
+// Nothing else may get into a conversation that is going back. A Runtime that
+// stops meanwhile must leave the Chat as it was, open for the next message.
+func TestInterruptedRewindLeavesTheChatUsable(t *testing.T) {
 	t.Parallel()
-	for _, stopped := range []string{"before the Provider", "before sending"} {
-		t.Run(stopped, func(t *testing.T) {
-			t.Parallel()
-			f := newRewindFixture(t)
-			f.send("one", "two", "three")
-			input := c.ChatRewindInput{ThreadID: "chat", MessageID: "user-two", OperationID: uuid.NewString(), Edit: &c.ChatRewindDraft{Content: "changed"}}
-			if err := f.service.beginRewind(input); err != nil {
-				t.Fatal(err)
-			}
-			if _, err := f.service.StartTurn(c.ChatSendInput{ThreadID: "chat", CommandID: uuid.NewString(), MessageID: "other", Content: "other", CreatedAt: chatNow()}); err == nil {
-				t.Fatal("another message was sent into a conversation going back")
-			}
-			if stopped == "before sending" {
-				if err := f.service.rewindProviderAndChat(t.Context(), "chat", input.OperationID); err != nil {
-					t.Fatal(err)
-				}
-			}
-			f.service.ResumeRewinds(t.Context())
-			f.expect(f.contents(), "one", "reply-to-one", "changed", "reply-to-changed")
-			f.expect(f.lines("prompts"), "one", "two", "three", "changed")
-		})
+	f := newRewindFixture(t)
+	f.send("one", "two")
+	stopped := f.service
+	rewind, err := stopped.beginRewind(c.ChatRewindInput{ThreadID: "chat", MessageID: "user-two", OperationID: uuid.NewString()}, nil, func() {})
+	if err != nil {
+		t.Fatal(err)
 	}
+	t.Cleanup(func() { stopped.releaseChat(rewind.execution) })
+	_, err = stopped.StartTurn(c.ChatSendInput{ThreadID: "chat", CommandID: uuid.NewString(), MessageID: "other", Content: "other", CreatedAt: chatNow(), Mode: c.ChatSendDirect})
+	requireSSHCode(t, err, "CHAT_THREAD_BUSY")
+	f.service = sqliteChatServiceWith(t, f.storage, sqliteChatViews(t, f.storage), stopped.registry, NewWorktreeResources())
+	if err := f.service.RecoverStartup(); err != nil {
+		t.Fatal(err)
+	}
+	f.send("three")
+	f.expect(f.contents(), "one", "reply-to-one", "two", "reply-to-two", "three", "reply-to-three")
 }
 
-// Going back returns the message to the Composer without sending it. It must
-// not overwrite a draft the user has changed since, and the Chat stays listed
-// even when its first message was taken back.
+// Going back puts the message in the Composer, in place of the draft there,
+// without sending it. The Chat stays listed even when its first message was
+// taken back.
 func TestRewindReturnsTheMessageToTheComposer(t *testing.T) {
 	t.Parallel()
 	f := newRewindFixture(t)
@@ -3704,17 +3699,12 @@ func TestRewindReturnsTheMessageToTheComposer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	input := c.ChatRewindInput{ThreadID: "chat", MessageID: "user-one", OperationID: uuid.NewString(), Draft: &c.ChatRewindDraft{Content: "one\n\nunsent"}, ExpectedDraftRevision: saved.DraftRevision - 1}
-	_, err = f.service.RewindChat(t.Context(), input)
-	requireSSHCode(t, err, "CHAT_DRAFT_REVISION_CONFLICT")
-	f.expect(f.contents(), "one", "reply-to-one", "two", "reply-to-two")
-	input.ExpectedDraftRevision = saved.DraftRevision
-	snapshot, err := f.service.RewindChat(t.Context(), input)
+	snapshot, err := f.service.RewindChat(t.Context(), c.ChatRewindInput{ThreadID: "chat", MessageID: "user-one", OperationID: uuid.NewString()})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if snapshot.Thread.Draft != "one\n\nunsent" || len(snapshot.Messages) != 0 || snapshot.Thread.Status != "idle" {
-		t.Fatalf("wrong Chat after going back: %+v", snapshot.Thread)
+	if thread := snapshot.Thread; thread.Draft != "one" || thread.DraftRevision <= saved.DraftRevision || len(snapshot.Messages) != 0 || thread.Status != "idle" {
+		t.Fatalf("wrong Chat after going back: %+v", thread)
 	}
 	if sqliteCount(t, f.storage, `SELECT COUNT(*) FROM chats WHERE active_thread_id='chat' AND state='active'`) != 1 {
 		t.Fatal("the Chat left the list")
@@ -3722,6 +3712,91 @@ func TestRewindReturnsTheMessageToTheComposer(t *testing.T) {
 	f.expect(f.lines("prompts"), "one", "two")
 	f.send("again")
 	f.expect(f.lines("launches"), "new", "new")
+}
+
+// The message that carried out a plan must be sent again like any other, both
+// edited and from the Composer, though its plan has been decided.
+func TestRewindTakesBackAPlanDecision(t *testing.T) {
+	t.Parallel()
+	f := newRewindFixture(t)
+	f.send("plan")
+	source := chatPlanSource{ThreadID: "chat", RequestID: "decision"}
+	if err := f.storage.mutateChat("chat", func(thread *c.ChatThread, write *chatWrite) error {
+		messages, err := f.storage.chatMessagesBeforeLocked(t.Context(), "chat", thread.NextOrdinal)
+		if err != nil {
+			return err
+		}
+		plan := messages[len(messages)-1]
+		plan.ProposedPlan, source.MessageID = true, plan.ID
+		thread.PendingPlanRequest, err = json.Marshal(c.ChatPlanRequest{ID: source.RequestID, MessageID: plan.ID, TurnID: plan.LogicalTurnID})
+		write.Messages = append(write.Messages, plan)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	document, _ := json.Marshal(map[string]chatPlanSource{"sourcePlan": source})
+	if _, err := f.service.StartTurn(c.ChatSendInput{ThreadID: "chat", CommandID: uuid.NewString(), MessageID: "decided", Document: document, CreatedAt: chatNow()}); err != nil {
+		t.Fatal(err)
+	}
+	const decided, reply = "Proceed with the plan above.", "reply-to-"
+	f.expect(f.contents(), "plan", reply+"plan", decided, reply+decided)
+	edited, err := f.service.RewindChat(t.Context(), c.ChatRewindInput{ThreadID: "chat", MessageID: "decided", OperationID: uuid.NewString(), Edit: &c.ChatRewindEdit{Content: decided, Document: document}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.expect(f.contents(), "plan", reply+"plan", decided, reply+decided)
+	message := edited.Messages[len(edited.Messages)-1]
+	back, err := f.service.RewindChat(t.Context(), c.ChatRewindInput{ThreadID: "chat", MessageID: message.ID, OperationID: uuid.NewString()})
+	if err != nil || back.Thread.Draft != decided {
+		t.Fatalf("wrong draft after going back: %q %v", back.Thread.Draft, err)
+	}
+	send := c.ChatSendInput{ThreadID: "chat", CommandID: uuid.NewString(), MessageID: "sent-again", Content: decided, Document: back.Thread.DraftDocument, CreatedAt: chatNow(), Mode: c.ChatSendDirect}
+	send.ComposerDraft = &struct {
+		Text     string          `json:"text"`
+		Document json.RawMessage `json:"document,omitempty"`
+	}{decided, back.Thread.DraftDocument}
+	if _, err := f.service.StartTurn(send); err != nil {
+		t.Fatal(err)
+	}
+	f.expect(f.contents(), "plan", reply+"plan", decided, reply+decided)
+}
+
+// An edited message the Provider never got goes back to the Composer, as one
+// sent from there does. A draft written there must survive the edit.
+func TestUnsentEditReturnsToTheComposer(t *testing.T) {
+	t.Parallel()
+	f := newRewindFixture(t)
+	f.send("one", "two")
+	saved, err := f.storage.UpdateChatDraft(c.ChatDraftUpdateInput{ThreadID: "chat", ExpectedDraftRevision: mustThread(t, f.storage).DraftRevision, Draft: "unsent"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(f.root, "broken"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	edit := c.ChatRewindInput{ThreadID: "chat", MessageID: "user-two", OperationID: uuid.NewString(), Edit: &c.ChatRewindEdit{Content: "changed"}}
+	if _, err := f.service.RewindChat(t.Context(), edit); err != nil {
+		t.Fatal(err)
+	}
+	f.expect(f.contents(), "one", "reply-to-one", "changed")
+	if thread := mustThread(t, f.storage); thread.Draft != "unsent" {
+		t.Fatalf("the edit replaced the draft: %q", thread.Draft)
+	}
+	if saved, err = f.storage.UpdateChatDraft(c.ChatDraftUpdateInput{ThreadID: "chat", ExpectedDraftRevision: saved.DraftRevision}); err != nil {
+		t.Fatal(err)
+	}
+	restored, err := f.service.RestoreSubmission("chat", edit.OperationID, saved.DraftRevision, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if restored.Thread.Draft != "changed" || len(restored.Thread.FailedComposerMessageIDs) != 1 {
+		t.Fatalf("the edit did not return to the Composer: %+v", restored.Thread)
+	}
+	if err := os.Remove(filepath.Join(f.root, "broken")); err != nil {
+		t.Fatal(err)
+	}
+	f.send("three")
+	f.expect(f.lines("launches"), "new", "reply-to-one")
 }
 
 // Pi can only copy a session. The Chat must move to the copy and still be able
@@ -3798,7 +3873,7 @@ for line in sys.stdin:
 		return len(files)
 	}
 	rewind := func(message string) error {
-		_, err := service.RewindChat(t.Context(), c.ChatRewindInput{ThreadID: "chat", MessageID: message, OperationID: uuid.NewString(), Draft: &c.ChatRewindDraft{}, ExpectedDraftRevision: mustThread(t, storage).DraftRevision})
+		_, err := service.RewindChat(t.Context(), c.ChatRewindInput{ThreadID: "chat", MessageID: message, OperationID: uuid.NewString()})
 		return err
 	}
 	sqliteExec(t, storage, `CREATE TEMP TRIGGER reject_move BEFORE UPDATE ON provider_sessions BEGIN SELECT RAISE(ABORT,'reject move'); END`)
@@ -3931,10 +4006,22 @@ os.execv(`+strconv.Quote(binary)+`, [`+strconv.Quote(binary)+`] + sys.argv[1:])
 			expect([]string{"one", "two", "three"}, nil)
 			rewind := func(message, text string) {
 				t.Helper()
-				if _, err := service.RewindChat(t.Context(), c.ChatRewindInput{ThreadID: "chat", MessageID: message, OperationID: uuid.NewString(), Edit: &c.ChatRewindDraft{Content: text}}); err != nil {
+				if _, err := service.RewindChat(t.Context(), c.ChatRewindInput{ThreadID: "chat", MessageID: message, OperationID: uuid.NewString(), Edit: &c.ChatRewindEdit{Content: text}}); err != nil {
 					t.Fatal(err)
 				}
 				f.contents()
+			}
+			// A Runtime that stopped after the Provider went back, before the Chat
+			// did, must be able to do it again.
+			interrupted, err := service.beginRewind(c.ChatRewindInput{ThreadID: "chat", MessageID: "user-prompt-two", OperationID: uuid.NewString()}, nil, func() {})
+			if err != nil {
+				t.Fatal(err)
+			}
+			service.releaseIdleProvider("chat")
+			_, err = service.rewindProvider(t.Context(), *interrupted)
+			service.releaseChat(interrupted.execution)
+			if err != nil {
+				t.Fatal(err)
 			}
 			rewind("user-prompt-two", "prompt-changed")
 			expect([]string{"one", "changed"}, []string{"two", "three"})

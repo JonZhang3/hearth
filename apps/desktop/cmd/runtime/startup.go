@@ -277,13 +277,6 @@ func runRuntime(ctx context.Context, options runtimeOptions) (err error) {
 	})
 	terminals.AttachAgentHooks(agentHooks)
 	chats.AttachAgentHooks(agentHooks)
-	go func() {
-		select {
-		case <-pathReady:
-			chats.ResumeRewinds(probeContext)
-		case <-probeContext.Done():
-		}
-	}()
 	// Before any Terminal can start, so no launch reports every event twice.
 	agentHooks.RemoveInstalled(probeContext)
 	providerConfiguration.WatchSettingsFile(func(previous, next c.ProviderApplicationSettings) {
@@ -331,6 +324,7 @@ func runRuntime(ctx context.Context, options runtimeOptions) (err error) {
 	resources.AttachRemote(bindings)
 	removal := r.NewProjectRemoval(storage, snapshots, resources, queue)
 	chatResources := r.NewChatResources(storage, snapshots, terminals, scripts, webServers, remoteHosts.Relay)
+	chatResources.AttachChats(chats)
 	removal.AttachResources(chatResources)
 	connectionService := r.NewSSHConnectionService(connections, remoteHosts)
 	files := r.NewFileService(storage, resources)

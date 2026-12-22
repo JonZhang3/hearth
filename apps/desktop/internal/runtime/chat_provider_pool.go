@@ -400,7 +400,7 @@ func (service *ChatService) prewarmChat(threadID string) {
 	thread := snapshot.Thread
 	// The first message moves this Chat to a folder of its own, which a
 	// process started in the home directory could not serve.
-	if thread.WorktreeID == c.HomeWorktreeID || thread.Status == "running" || thread.ArchivedAt != nil || thread.ComposerBlock != "" || thread.BranchOperationID != "" {
+	if thread.WorktreeID == c.HomeWorktreeID || thread.Status == "running" || thread.ArchivedAt != nil || thread.ComposerBlock != "" {
 		return
 	}
 	target, err := service.resolveChatLaunch(thread)

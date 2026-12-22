@@ -144,6 +144,19 @@ func readChatPlanSource(raw json.RawMessage) (*chatPlanSource, error) {
 	return doc.Source, nil
 }
 
+// withoutChatPlan is the document of a message that no longer carries out the
+// plan it was sent for. That decision was used up; its text still names the plan.
+func withoutChatPlan(raw json.RawMessage) json.RawMessage {
+	if source, err := readChatPlanSource(raw); err != nil || source == nil {
+		return raw
+	}
+	fields := map[string]json.RawMessage{}
+	_ = json.Unmarshal(raw, &fields)
+	delete(fields, "sourcePlan")
+	raw, _ = json.Marshal(fields)
+	return raw
+}
+
 // reserveChatPlanLocked runs in the target's acceptance transaction.
 func (s *SQLiteStorage) reserveChatPlanLocked(target *c.ChatThread, source *chatPlanSource, messageID string) (string, error) {
 	unavailable := func() error {

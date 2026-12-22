@@ -303,7 +303,7 @@ func (service *ChatService) startComposerCompaction(id string) (*c.ChatThreadSna
 	if err != nil {
 		return nil, err
 	}
-	if snapshot == nil || snapshot.Thread.ArchivedAt != nil || snapshot.Thread.Status == "running" || snapshot.Thread.BranchOperationID != "" ||
+	if snapshot == nil || snapshot.Thread.ArchivedAt != nil || snapshot.Thread.Status == "running" ||
 		snapshot.Thread.MessageCount == 0 || snapshot.Thread.ProviderInstanceID == nil {
 		return nil, errors.New("Chat is unavailable for compaction")
 	}

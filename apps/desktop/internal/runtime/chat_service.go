@@ -601,7 +601,7 @@ func (service *ChatService) Handle(ctx context.Context, request c.Request) (any,
 			return nil, err
 		}
 		route, _ := ctx.Value(relayBrowserRouteKey{}).(c.BrowserAgentHost)
-		return service.startTurn(input, route, nil)
+		return service.startTurn(input, route, nil, nil)
 	case "chat.turn.interrupt":
 		if identity.ThreadID == "" {
 			return nil, errors.New("Thread identity required")

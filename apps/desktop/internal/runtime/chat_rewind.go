@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"net/http"
 	"os"
 	"slices"
@@ -15,6 +14,7 @@ import (
 
 	"github.com/JonZhang3/hearth/apps/desktop/internal/runtime/providers/codex"
 	c "github.com/JonZhang3/hearth/internal/contracts"
+	"github.com/JonZhang3/hearth/internal/core"
 	"github.com/google/uuid"
 )
 
@@ -22,15 +22,19 @@ import (
 // before a message.
 const RemoteChatRewindCapability = "chat-rewind"
 
-// chatRewindOperation is what a rewind in progress has to finish. It is stored
-// before the Provider is asked, under the Thread's BranchOperationID, and is
-// gone once the Chat can be used again.
-type chatRewindOperation struct {
-	MessageID     string             `json:"messageId"`
-	Edit          *c.ChatRewindDraft `json:"edit,omitempty"`
-	Draft         *c.ChatRewindDraft `json:"draft,omitempty"`
-	DraftRevision int64              `json:"draftRevision,omitempty"`
-	CreatedAt     string             `json:"createdAt"`
+// piRewindLimit leaves time for Pi's extensions, which can ask the user first.
+const piRewindLimit = 5 * time.Minute
+
+// chatRewind is a Chat going back to before one of its messages.
+type chatRewind struct {
+	operation string
+	thread    c.ChatThread
+	message   c.ChatMessage
+	boundary  chatEditBoundary
+	// execution keeps everything else out of the Chat meanwhile. It is never
+	// stored: a Runtime that stops first leaves the Chat as it was.
+	execution *chatExecution
+	rewound   chatRewound
 }
 
 // chatRewound is where the Provider's conversation stands after a rewind.
@@ -49,10 +53,11 @@ func rewindBoundaryUnavailable() error {
 }
 
 // RewindChat takes a Chat back to before one of the user's messages. The
-// Provider goes back first; the messages leave the Chat only once it has.
+// Provider goes back first. Then the messages leave the Chat in one write,
+// together with the edited message that is sent or the Composer's new draft.
 func (service *ChatService) RewindChat(ctx context.Context, input c.ChatRewindInput) (*c.ChatThreadSnapshot, error) {
 	operation, err := uuid.Parse(input.OperationID)
-	if err != nil || operation.String() != input.OperationID || input.ThreadID == "" || input.MessageID == "" || input.Edit != nil && input.Draft != nil {
+	if err != nil || operation.String() != input.OperationID || input.ThreadID == "" || input.MessageID == "" {
 		return nil, errors.New("invalid Chat rewind")
 	}
 	release, err := service.lockChatVersion(ctx, input.ThreadID)
@@ -60,64 +65,57 @@ func (service *ChatService) RewindChat(ctx context.Context, input c.ChatRewindIn
 		return nil, err
 	}
 	defer release()
-	// A rewind the client gave up on would leave the Provider and the Chat apart.
-	ctx = context.WithoutCancel(ctx)
-	committed, err := service.storage.chatRewindCommitted(input.ThreadID, input.OperationID)
+	done, err := service.storage.chatRewound(input.ThreadID, input.OperationID)
+	if err == nil && !done {
+		// A rewind the client gave up on would leave the Provider and the Chat apart.
+		err = service.rewindChat(context.WithoutCancel(ctx), input)
+	}
 	if err != nil {
 		return nil, err
 	}
-	if !committed {
-		if err := service.beginRewind(input); err != nil {
-			return nil, err
-		}
-		if err := service.rewindProviderAndChat(ctx, input.ThreadID, input.OperationID); err != nil {
-			return nil, errors.Join(err, service.abandonRewind(input.ThreadID, input.OperationID))
-		}
-	}
-	return service.finishRewind(input.ThreadID, input.OperationID)
+	return service.readPresentedChat(input.ThreadID)
 }
 
-// ResumeRewinds finishes the rewinds an earlier Runtime was stopped in.
-func (service *ChatService) ResumeRewinds(ctx context.Context) {
-	service.storage.mu.Lock()
-	rows, err := service.storage.conn.QueryContext(ctx, `SELECT snapshot_json FROM chat_threads WHERE COALESCE(json_extract(snapshot_json,'$.branchOperationId'),'')<>''`)
-	var pending []c.ChatThread
-	if err == nil {
-		for rows.Next() {
-			var raw []byte
-			var thread c.ChatThread
-			if rows.Scan(&raw) == nil && json.Unmarshal(raw, &thread) == nil {
-				pending = append(pending, thread)
-			}
-		}
-		err = errors.Join(rows.Err(), rows.Close())
+func (service *ChatService) rewindChat(ctx context.Context, input c.ChatRewindInput) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var send *c.ChatSendInput
+	if input.Edit != nil {
+		send = editedChatMessage(input)
 	}
-	service.storage.mu.Unlock()
+	rewind, err := service.beginRewind(input, send, cancel)
 	if err != nil {
-		log.Printf("Chat rewinds: %v", err)
+		return err
 	}
-	for _, thread := range pending {
-		var op chatRewindOperation
-		if json.Unmarshal(thread.BranchSubmission, &op) != nil || op.MessageID == "" {
-			continue
+	defer service.releaseChat(rewind.execution)
+	// An idle process has the conversation loaded as it was.
+	service.releaseIdleProvider(input.ThreadID)
+	if rewind.rewound, err = service.rewindProvider(ctx, *rewind); err != nil {
+		return err
+	}
+	if send != nil {
+		route, _ := ctx.Value(relayBrowserRouteKey{}).(c.BrowserAgentHost)
+		_, err = service.startTurn(*send, route, nil, rewind)
+	} else {
+		err = service.returnToComposer(rewind)
+	}
+	if err != nil && rewind.rewound.discard != nil {
+		// Nothing owns the copy if the Chat did not move to it.
+		if moved, unknown := service.storage.chatRewound(input.ThreadID, input.OperationID); unknown == nil && !moved {
+			rewind.rewound.discard()
 		}
-		go func() {
-			input := c.ChatRewindInput{ThreadID: thread.ID, MessageID: op.MessageID, OperationID: thread.BranchOperationID, Edit: op.Edit, Draft: op.Draft, ExpectedDraftRevision: op.DraftRevision}
-			if _, err := service.RewindChat(ctx, input); err != nil {
-				log.Printf("Chat %s did not finish going back: %v", thread.ID, err)
-			}
-		}()
 	}
+	return err
 }
 
-// chatRewindCommitted tells whether the operation already took the messages
-// out of the Chat. It always takes at least the selected one.
-func (s *SQLiteStorage) chatRewindCommitted(thread, operation string) (bool, error) {
+// chatRewound tells whether the operation already took the messages out of the
+// Chat. It always takes at least the selected one.
+func (s *SQLiteStorage) chatRewound(thread, operation string) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	var committed bool
-	err := s.conn.QueryRowContext(context.Background(), `SELECT EXISTS(SELECT 1 FROM chat_replaced_items WHERE thread_id=? AND operation_id=?)`, thread, operation).Scan(&committed)
-	return committed, err
+	var done bool
+	err := s.conn.QueryRowContext(context.Background(), `SELECT EXISTS(SELECT 1 FROM chat_replaced_items WHERE thread_id=? AND operation_id=?)`, thread, operation).Scan(&done)
+	return done, err
 }
 
 // rewindableMessageLocked reads a message the Chat can go back to, with its
@@ -144,125 +142,89 @@ func (s *SQLiteStorage) rewindableMessageLocked(thread *c.ChatThread, id string)
 	return message, boundary, nil
 }
 
-func (service *ChatService) beginRewind(input c.ChatRewindInput) error {
-	op := chatRewindOperation{MessageID: input.MessageID, Edit: input.Edit, Draft: input.Draft, DraftRevision: input.ExpectedDraftRevision, CreatedAt: chatNow()}
-	if input.Edit != nil {
-		send := rewindSubmission(input.ThreadID, input.OperationID, op)
-		if len(input.Edit.Content) > 256*1024 || !hasChatSubmissionContent(input.Edit.Content, input.Edit.Document) {
-			return errors.New("empty or oversized Chat edit")
-		}
-		if _, err := chatProviderPrompt(send); err != nil {
-			return err
-		}
-		if err := service.validateChatAttachments(send); err != nil {
-			return err
-		}
-	}
-	if input.Draft != nil && len(input.Draft.Document) > 0 && !json.Valid(input.Draft.Document) {
-		return errors.New("invalid draft document")
-	}
+// beginRewind keeps the Chat for a rewind it can make. Nothing is taken back
+// for an edited message that could not be sent after.
+func (service *ChatService) beginRewind(input c.ChatRewindInput, send *c.ChatSendInput, cancel context.CancelFunc) (*chatRewind, error) {
 	snapshot, err := service.storage.ReadChatSnapshot(input.ThreadID, 1, nil)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if snapshot.Thread.IsSideChat() {
-		return sshPromptError("CHAT_SIDE_UNSUPPORTED", "Messages in a side chat can't be edited or forked.")
+		return nil, sshPromptError("CHAT_SIDE_UNSUPPORTED", "Messages in a side chat can't be edited or forked.")
 	}
-	if len(snapshot.PendingInteractions) > 0 {
-		return sshPromptError("CHAT_THREAD_BUSY", "Stop the current Turn before editing a message.")
-	}
-	if input.Edit != nil {
-		// Nothing is taken back for a message that could not be sent after.
+	if send != nil {
+		if core.ChatMessageTooLong(send.Content) || !hasChatSubmissionContent(send.Content, send.Document) {
+			return nil, errors.New("empty or oversized Chat edit")
+		}
+		if _, err := chatProviderPrompt(*send); err != nil {
+			return nil, err
+		}
+		if err := service.checkChatSend(&snapshot.Thread, *send); err != nil {
+			return nil, err
+		}
 		if _, err := service.resolveChatLaunch(snapshot.Thread); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	service.mu.Lock()
 	defer service.mu.Unlock()
-	if service.closed {
-		return errors.New("Chat service closed")
-	}
-	err = service.storage.mutateChat(input.ThreadID, func(thread *c.ChatThread, _ *chatWrite) error {
-		if thread.BranchOperationID == input.OperationID {
-			return nil // An earlier attempt was interrupted.
-		}
-		if thread.ArchivedAt != nil {
-			return sshPromptError("CHAT_ARCHIVED", "Restore the Chat before editing it.")
-		}
-		_, waiting := thread.AgentTurnState()
-		if chatVersionBusy(thread) || waiting || service.live[thread.ID] != nil || len(thread.PlanExecution) > 0 || service.storage.resending[thread.ID] != "" {
-			return sshPromptError("CHAT_THREAD_BUSY", "Stop the current Turn before editing a message.")
-		}
-		if input.Draft != nil && thread.DraftRevision != input.ExpectedDraftRevision {
-			return sshPromptError("CHAT_DRAFT_REVISION_CONFLICT", "The draft changed before it could be saved.")
-		}
-		if _, _, err := service.storage.rewindableMessageLocked(thread, input.MessageID); err != nil {
-			return err
-		}
-		thread.BranchOperationID = input.OperationID
-		thread.BranchSubmission, err = json.Marshal(op)
-		return err
-	})
+	service.storage.mu.Lock()
+	defer service.storage.mu.Unlock()
+	thread, err := service.storage.chatThreadLocked(input.ThreadID)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	// An idle process has the conversation loaded as it was.
-	service.releaseIdleProvider(input.ThreadID)
-	return nil
+	if thread.ArchivedAt != nil {
+		return nil, sshPromptError("CHAT_ARCHIVED", "Restore the Chat before editing it.")
+	}
+	_, waiting := thread.AgentTurnState()
+	if chatVersionBusy(thread) || waiting || len(snapshot.PendingInteractions) > 0 || len(thread.PlanExecution) > 0 || service.storage.resending[thread.ID] != "" {
+		return nil, sshPromptError("CHAT_THREAD_BUSY", "Stop the current Turn before editing a message.")
+	}
+	message, boundary, err := service.storage.rewindableMessageLocked(thread, input.MessageID)
+	if err != nil {
+		return nil, err
+	}
+	execution, err := service.holdChatLocked(*thread, input.OperationID, cancel)
+	if err != nil {
+		return nil, err
+	}
+	execution.rewinding = true
+	return &chatRewind{operation: input.OperationID, thread: *thread, message: *message, boundary: boundary, execution: execution}, nil
 }
 
-// abandonRewind makes the unchanged Chat usable again.
-func (service *ChatService) abandonRewind(id, operation string) error {
+// holdChatLocked keeps a Chat for work that is not a Turn, whose dialogs reach
+// the user through the execution. Hand it to releaseChat in the end.
+func (service *ChatService) holdChatLocked(thread c.ChatThread, operation string, cancel context.CancelFunc) (*chatExecution, error) {
+	if service.closed || service.live[thread.ID] != nil {
+		return nil, sshPromptError("CHAT_THREAD_BUSY", "Wait until the Chat finishes its current work.")
+	}
+	execution := &chatExecution{actionQuestions: true, cancel: cancel, done: make(chan struct{}), input: c.ChatSendInput{ThreadID: thread.ID}, logicalTurn: operation, worktreeID: thread.WorktreeID}
+	if thread.ProviderInstanceID != nil {
+		execution.providerInstanceID = *thread.ProviderInstanceID
+	}
+	_ = json.Unmarshal(thread.ProviderAccountID, &execution.providerAccountID)
+	service.live[thread.ID] = execution
+	return execution, nil
+}
+
+// working tells whether anything runs in a Chat, a Turn or other work.
+func (service *ChatService) working(id string) bool {
 	service.mu.Lock()
-	err := service.storage.mutateChat(id, func(thread *c.ChatThread, _ *chatWrite) error {
-		if thread.BranchOperationID == operation {
-			thread.BranchOperationID, thread.BranchSubmission = "", nil
-		}
-		return nil
-	})
-	if err == nil {
-		service.dispatchQueuedLocked(id, false)
-	}
-	service.mu.Unlock()
-	if err == nil {
-		_, err = service.publish(id)
-	}
-	return err
+	defer service.mu.Unlock()
+	return service.live[id] != nil
 }
 
-func (service *ChatService) rewindProviderAndChat(ctx context.Context, id, operation string) error {
-	s := service.storage
-	s.mu.Lock()
-	thread, err := s.chatThreadLocked(id)
-	var op chatRewindOperation
-	var message *c.ChatMessage
-	var boundary chatEditBoundary
-	if err == nil {
-		if err = json.Unmarshal(thread.BranchSubmission, &op); err == nil {
-			message, boundary, err = s.rewindableMessageLocked(thread, op.MessageID)
-		}
-	}
-	s.mu.Unlock()
-	if err != nil {
-		return err
-	}
-	rewound, err := service.rewindProvider(ctx, *thread, *message, boundary, operation)
-	if err != nil {
-		return err
-	}
-	if err := service.commitRewind(ctx, id, operation, op, *message, rewound); err != nil {
-		if rewound.discard != nil {
-			rewound.discard()
-		}
-		return err
-	}
-	service.navigationCompletions.Delete(id)
-	return nil
+// releaseChat ends a hold, unless a Turn has taken its place.
+func (service *ChatService) releaseChat(execution *chatExecution) {
+	service.releaseExecution(execution.input.ThreadID, execution)
+	close(execution.done)
 }
 
 // rewindProvider takes the Provider's conversation back to the boundary, in
 // the same session wherever the Provider can.
-func (service *ChatService) rewindProvider(ctx context.Context, thread c.ChatThread, message c.ChatMessage, boundary chatEditBoundary, operation string) (chatRewound, error) {
+func (service *ChatService) rewindProvider(ctx context.Context, rewind chatRewind) (chatRewound, error) {
+	thread, boundary := rewind.thread, rewind.boundary
 	if boundary.Kind == "empty" {
 		// Nothing comes before the first message, so a new session follows it.
 		return chatRewound{}, nil
@@ -295,7 +257,7 @@ func (service *ChatService) rewindProvider(ctx context.Context, thread c.ChatThr
 	}
 	timeout := 45 * time.Second
 	if boundary.Provider == "pi" {
-		timeout = 5 * time.Minute // Its extensions can ask the user first.
+		timeout = piRewindLimit
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -322,9 +284,9 @@ func (service *ChatService) rewindProvider(ctx context.Context, thread c.ChatThr
 	case "claude":
 		return rewindClaude(*native, boundary, env, home, worktree.Path)
 	case "codex":
-		return service.rewindCodex(ctx, thread, message, *native, boundary)
+		return service.rewindCodex(ctx, thread, *native, boundary)
 	case "pi":
-		cursor, id, err := service.forkPiVersion(ctx, thread, owned, worktree.Path, env, *native, boundary, operation)
+		cursor, id, err := service.forkHeldPi(ctx, rewind.execution, thread, owned, worktree.Path, env, *native, boundary)
 		if err != nil {
 			return chatRewound{}, err
 		}
@@ -370,7 +332,7 @@ func rewindClaude(native chatNativeSession, boundary chatEditBoundary, env map[s
 	return chatRewound{native: &native}, nil
 }
 
-func (service *ChatService) rewindCodex(ctx context.Context, thread c.ChatThread, message c.ChatMessage, native chatNativeSession, boundary chatEditBoundary) (chatRewound, error) {
+func (service *ChatService) rewindCodex(ctx context.Context, thread c.ChatThread, native chatNativeSession, boundary chatEditBoundary) (chatRewound, error) {
 	target, err := service.resolveChatLaunch(thread)
 	if err != nil {
 		return chatRewound{}, err
@@ -484,115 +446,106 @@ func (conn openCodeConnection) revert(ctx context.Context, id, message string) e
 	return err
 }
 
-// commitRewind moves the message and everything after it out of the Chat,
+// takeBackLocked moves the message and everything after it out of the Chat,
 // together with the session change that made the Provider forget them.
-func (service *ChatService) commitRewind(ctx context.Context, id, operation string, op chatRewindOperation, message c.ChatMessage, rewound chatRewound) error {
-	s := service.storage
-	return s.mutateChat(id, func(thread *c.ChatThread, write *chatWrite) error {
-		if thread.BranchOperationID != operation {
-			return errors.New("The Chat changed while going back")
-		}
-		now := chatNow()
-		kept, err := s.chatMessagesBeforeLocked(ctx, id, message.Ordinal)
-		if err != nil {
-			return err
-		}
-		kept = slices.DeleteFunc(kept, func(item c.ChatMessage) bool { return slices.Contains(thread.FailedComposerMessageIDs, item.ID) })
-		if thread.LastAcceptedModelID, err = s.forkModelBaseline(ctx, thread, kept); err != nil {
-			return err
-		}
-		if rewound.copied {
-			for _, item := range kept {
-				if item.Role != "user" || len(item.EditBoundary) == 0 {
-					continue
-				}
-				var old chatEditBoundary
-				_ = json.Unmarshal(item.EditBoundary, &old)
-				item.EditBoundary = nil
-				if next, ok := rewound.boundaries[old.Kind+old.NativeID]; ok {
-					item.EditBoundary, _ = json.Marshal(next)
-				}
-				write.Messages = append(write.Messages, item)
-			}
-		}
-		const replaced = `thread_id=?1 AND CAST(json_extract(snapshot_json,'$.ordinal') AS INTEGER)>=?2`
-		for _, statement := range []string{
-			`INSERT INTO chat_replaced_items(item_id,thread_id,operation_id,kind,snapshot_json,replaced_at)
-			 SELECT 'agent:'||parent_thread_id||':'||agent_id,parent_thread_id,?3,'agent',snapshot_json,?4 FROM chat_provider_agents
-			 WHERE parent_thread_id=?1 AND json_extract(snapshot_json,'$.originTurnId') IN
-			 (SELECT json_extract(snapshot_json,'$.logicalTurnId') FROM chat_messages WHERE ` + replaced + `)
-			 ON CONFLICT(item_id) DO UPDATE SET operation_id=excluded.operation_id,snapshot_json=excluded.snapshot_json,replaced_at=excluded.replaced_at`,
-			`DELETE FROM chat_provider_agents WHERE parent_thread_id=?1 AND EXISTS
-			 (SELECT 1 FROM chat_replaced_items r WHERE r.operation_id=?3 AND r.item_id='agent:'||parent_thread_id||':'||agent_id)`,
-			`INSERT INTO chat_replaced_items(item_id,thread_id,operation_id,kind,snapshot_json,replaced_at)
-			 SELECT message_id,thread_id,?3,'message',snapshot_json,?4 FROM chat_messages WHERE ` + replaced,
-			`INSERT INTO chat_replaced_items(item_id,thread_id,operation_id,kind,snapshot_json,replaced_at)
-			 SELECT activity_id,thread_id,?3,'activity',snapshot_json,?4 FROM chat_activities WHERE ` + replaced,
-			`DELETE FROM chat_messages WHERE ` + replaced,
-			`DELETE FROM chat_activities WHERE ` + replaced,
-			// The Provider's transcript no longer adds to an imported Chat.
-			`UPDATE provider_history_imports SET activated_at=?4 WHERE thread_id=?1 AND activated_at IS NULL`,
-		} {
-			// Each statement uses only some of the numbered values.
-			args := []any{id, message.Ordinal, operation, now}
-			for len(args) > 0 && !strings.Contains(statement, fmt.Sprintf("?%d", len(args))) {
-				args = args[:len(args)-1]
-			}
-			if _, err := s.conn.ExecContext(ctx, statement, args...); err != nil {
-				return err
-			}
-		}
-		removed := func(messageID string) (bool, error) {
-			item, err := s.chatMessageLocked(messageID)
-			return item == nil, err
-		}
-		thread.FailedComposerMessageIDs = slices.DeleteFunc(thread.FailedComposerMessageIDs, func(messageID string) bool {
-			gone, failed := removed(messageID)
-			err = errors.Join(err, failed)
-			return gone
-		})
-		// Their commands stay known, so a late retry is not sent again.
-		for i := range thread.ComposerSubmissions {
-			submission := &thread.ComposerSubmissions[i]
-			gone, failed := removed(submission.MessageID)
-			err = errors.Join(err, failed)
-			if gone && submission.Recovery == "pending" {
-				submission.Recovery = "retained"
-			}
-		}
-		var title nativeChatTitleState
-		if json.Unmarshal(thread.TitleRead, &title) == nil && title.MessageID != "" {
-			gone, failed := removed(title.MessageID)
-			err = errors.Join(err, failed)
-			if gone {
-				thread.TitleRead = nil
-			}
-		}
-		if err != nil {
-			return err
-		}
-		thread.MessageCount = len(kept)
-		thread.Rewinds++
-		thread.Status, thread.ActiveTurnID, thread.LatestTurn = "idle", nil, nil
-		thread.TurnConfiguration, thread.Usage, thread.AgentTurn, thread.PendingPlanRequest = nil, nil, nil, nil
-		thread.EditDraft = nil
-		if op.Draft != nil {
-			thread.Draft, thread.DraftDocument = op.Draft.Content, op.Draft.Document
-			thread.DraftRevision++
-		}
-		if rewound.native == nil {
-			_, err = s.conn.ExecContext(ctx, `DELETE FROM provider_sessions WHERE thread_id=?`, id)
-			return err
-		}
-		native := *rewound.native
-		native.UpdatedAt, native.Status, native.ActiveTurnID, native.LastError = now, "ready", "", ""
-		raw, err := json.Marshal(native)
-		if err != nil {
-			return err
-		}
-		_, err = s.conn.ExecContext(ctx, `UPDATE provider_sessions SET snapshot_json=?,updated_at=? WHERE thread_id=?`, raw, now, id)
+func (s *SQLiteStorage) takeBackLocked(thread *c.ChatThread, write *chatWrite, rewind *chatRewind) error {
+	ctx, id, message, rewound := context.Background(), thread.ID, rewind.message, rewind.rewound
+	now := chatNow()
+	kept, err := s.chatMessagesBeforeLocked(ctx, id, message.Ordinal)
+	if err != nil {
 		return err
+	}
+	kept = slices.DeleteFunc(kept, func(item c.ChatMessage) bool { return slices.Contains(thread.FailedComposerMessageIDs, item.ID) })
+	if thread.LastAcceptedModelID, err = s.forkModelBaseline(ctx, thread, kept); err != nil {
+		return err
+	}
+	if rewound.copied {
+		for _, item := range kept {
+			if item.Role != "user" || len(item.EditBoundary) == 0 {
+				continue
+			}
+			var old chatEditBoundary
+			_ = json.Unmarshal(item.EditBoundary, &old)
+			item.EditBoundary = nil
+			if next, ok := rewound.boundaries[old.Kind+old.NativeID]; ok {
+				item.EditBoundary, _ = json.Marshal(next)
+			}
+			write.Messages = append(write.Messages, item)
+		}
+	}
+	const replaced = `thread_id=?1 AND CAST(json_extract(snapshot_json,'$.ordinal') AS INTEGER)>=?2`
+	for _, statement := range []string{
+		`INSERT INTO chat_replaced_items(item_id,thread_id,operation_id,kind,snapshot_json,replaced_at)
+		 SELECT 'agent:'||parent_thread_id||':'||agent_id,parent_thread_id,?3,'agent',snapshot_json,?4 FROM chat_provider_agents
+		 WHERE parent_thread_id=?1 AND json_extract(snapshot_json,'$.originTurnId') IN
+		 (SELECT json_extract(snapshot_json,'$.logicalTurnId') FROM chat_messages WHERE ` + replaced + `)
+		 ON CONFLICT(item_id) DO UPDATE SET operation_id=excluded.operation_id,snapshot_json=excluded.snapshot_json,replaced_at=excluded.replaced_at`,
+		`DELETE FROM chat_provider_agents WHERE parent_thread_id=?1 AND EXISTS
+		 (SELECT 1 FROM chat_replaced_items r WHERE r.operation_id=?3 AND r.item_id='agent:'||parent_thread_id||':'||agent_id)`,
+		`INSERT INTO chat_replaced_items(item_id,thread_id,operation_id,kind,snapshot_json,replaced_at)
+		 SELECT message_id,thread_id,?3,'message',snapshot_json,?4 FROM chat_messages WHERE ` + replaced,
+		`INSERT INTO chat_replaced_items(item_id,thread_id,operation_id,kind,snapshot_json,replaced_at)
+		 SELECT activity_id,thread_id,?3,'activity',snapshot_json,?4 FROM chat_activities WHERE ` + replaced,
+		`DELETE FROM chat_messages WHERE ` + replaced,
+		`DELETE FROM chat_activities WHERE ` + replaced,
+		// The Provider's transcript no longer adds to an imported Chat.
+		`UPDATE provider_history_imports SET activated_at=?4 WHERE thread_id=?1 AND activated_at IS NULL`,
+	} {
+		// Each statement uses only some of the numbered values.
+		args := []any{id, message.Ordinal, rewind.operation, now}
+		for len(args) > 0 && !strings.Contains(statement, fmt.Sprintf("?%d", len(args))) {
+			args = args[:len(args)-1]
+		}
+		if _, err := s.conn.ExecContext(ctx, statement, args...); err != nil {
+			return err
+		}
+	}
+	removed := func(messageID string) (bool, error) {
+		item, err := s.chatMessageLocked(messageID)
+		return item == nil, err
+	}
+	thread.FailedComposerMessageIDs = slices.DeleteFunc(thread.FailedComposerMessageIDs, func(messageID string) bool {
+		gone, failed := removed(messageID)
+		err = errors.Join(err, failed)
+		return gone
 	})
+	// Their commands stay known, so a late retry is not sent again.
+	for i := range thread.ComposerSubmissions {
+		submission := &thread.ComposerSubmissions[i]
+		gone, failed := removed(submission.MessageID)
+		err = errors.Join(err, failed)
+		if gone && submission.Recovery == "pending" {
+			submission.Recovery = "retained"
+		}
+	}
+	var title nativeChatTitleState
+	if json.Unmarshal(thread.TitleRead, &title) == nil && title.MessageID != "" {
+		gone, failed := removed(title.MessageID)
+		err = errors.Join(err, failed)
+		if gone {
+			thread.TitleRead = nil
+		}
+	}
+	if err != nil {
+		return err
+	}
+	thread.MessageCount = len(kept)
+	thread.Rewinds++
+	thread.Status, thread.ActiveTurnID, thread.LatestTurn = "idle", nil, nil
+	thread.TurnConfiguration, thread.Usage, thread.AgentTurn, thread.PendingPlanRequest = nil, nil, nil, nil
+	thread.EditDraft = nil
+	if rewound.native == nil {
+		_, err = s.conn.ExecContext(ctx, `DELETE FROM provider_sessions WHERE thread_id=?`, id)
+		return err
+	}
+	native := *rewound.native
+	native.UpdatedAt, native.Status, native.ActiveTurnID, native.LastError = now, "ready", "", ""
+	raw, err := json.Marshal(native)
+	if err != nil {
+		return err
+	}
+	_, err = s.conn.ExecContext(ctx, `UPDATE provider_sessions SET snapshot_json=?,updated_at=? WHERE thread_id=?`, raw, now, id)
+	return err
 }
 
 func (s *SQLiteStorage) chatMessagesBeforeLocked(ctx context.Context, thread string, ordinal int) ([]c.ChatMessage, error) {
@@ -616,52 +569,34 @@ func (s *SQLiteStorage) chatMessagesBeforeLocked(ctx context.Context, thread str
 	return messages, rows.Err()
 }
 
-// rewindSubmission is the message an edit sends. Its identity comes from the
-// operation, so finishing twice sends once.
-func rewindSubmission(thread, operation string, op chatRewindOperation) c.ChatSendInput {
-	return c.ChatSendInput{ThreadID: thread, CommandID: operation, MessageID: uuid.NewSHA1(uuid.MustParse(operation), []byte("edited-user-message")).String(),
-		CreatedAt: op.CreatedAt, Content: op.Edit.Content, Document: op.Edit.Document, Mode: c.ChatSendQueue}
+// editedChatMessage is the message an edit sends, an ordinary one in every
+// other way.
+func editedChatMessage(input c.ChatRewindInput) *c.ChatSendInput {
+	content, document := input.Edit.Content, withoutChatPlan(input.Edit.Document)
+	send := &c.ChatSendInput{ThreadID: input.ThreadID, CommandID: input.OperationID, MessageID: uuid.NewString(), CreatedAt: chatNow(), Mode: c.ChatSendDirect}
+	send.Content = strings.TrimSpace(content)
+	send.Document = core.TrimChatDocument(content, send.Content, document)
+	send.ComposerDraft = &struct {
+		Text     string          `json:"text"`
+		Document json.RawMessage `json:"document,omitempty"`
+	}{}
+	send.ComposerDraft.Text, send.ComposerDraft.Document = core.FoldChatPastes(content, document)
+	return send
 }
 
-// finishRewind sends the replacement of an edit, or gives the Chat back.
-func (service *ChatService) finishRewind(id, operation string) (*c.ChatThreadSnapshot, error) {
-	service.storage.mu.Lock()
-	thread, err := service.storage.chatThreadLocked(id)
-	service.storage.mu.Unlock()
-	if err != nil {
-		return nil, err
+// returnToComposer ends a rewind with its message as the Composer's draft.
+func (service *ChatService) returnToComposer(rewind *chatRewind) error {
+	id := rewind.thread.ID
+	text, document := core.FoldChatPastes(rewind.message.Content, withoutChatPlan(rewind.message.Document))
+	text, _, _ = core.ChatUserContent(text)
+	if err := service.storage.mutateChat(id, func(thread *c.ChatThread, write *chatWrite) error {
+		thread.Draft, thread.DraftDocument = text, document
+		thread.DraftRevision++
+		return service.storage.takeBackLocked(thread, write, rewind)
+	}); err != nil {
+		return err
 	}
-	var op chatRewindOperation
-	if thread.BranchOperationID == operation {
-		if err := json.Unmarshal(thread.BranchSubmission, &op); err != nil {
-			return nil, err
-		}
-	}
-	if op.Edit == nil {
-		if err := service.abandonRewind(id, operation); err != nil {
-			return nil, err
-		}
-		return service.readPresentedChat(id)
-	}
-	send := rewindSubmission(id, operation, op)
-	if _, err := service.StartTurn(send); err != nil {
-		// The conversation has gone back, so the new message stays in it.
-		failure := service.storage.mutateChat(id, func(thread *c.ChatThread, write *chatWrite) error {
-			if thread.BranchOperationID != operation {
-				return nil
-			}
-			thread.BranchOperationID, thread.BranchSubmission = "", nil
-			write.Messages = append(write.Messages, c.ChatMessage{ID: send.MessageID, ThreadID: id, Role: "user", Source: "user", Stream: "assistant", Ordinal: thread.NextOrdinal,
-				Content: send.Content, Document: send.Document, Status: "failed", CreatedAt: send.CreatedAt, UpdatedAt: chatNow()})
-			thread.MessageCount++
-			thread.NextOrdinal++
-			return nil
-		})
-		_, published := service.publish(id)
-		if err := errors.Join(failure, published); err != nil {
-			return nil, err
-		}
-		return nil, sshPromptError(c.ChatRewindSendFailed, err.Error())
-	}
-	return service.readPresentedChat(id)
+	service.navigationCompletions.Delete(id)
+	_, err := service.publish(id)
+	return err
 }

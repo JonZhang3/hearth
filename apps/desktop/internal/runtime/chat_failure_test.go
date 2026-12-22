@@ -584,7 +584,7 @@ func TestWorkMovedToTheNextAccountKeepsItsOwners(t *testing.T) {
 		return c.BrowserAgentResult{}
 	}
 	document, _ := json.Marshal(map[string]chatPlanSource{"sourcePlan": plan})
-	if _, err := service.startTurn(c.ChatSendInput{ThreadID: "chat", CommandID: "command", MessageID: "first", Document: document, CreatedAt: now}, route, nil); err != nil {
+	if _, err := service.startTurn(c.ChatSendInput{ThreadID: "chat", CommandID: "command", MessageID: "first", Document: document, CreatedAt: now}, route, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(root, "queued"), nil, 0o600); err != nil {

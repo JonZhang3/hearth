@@ -281,7 +281,7 @@ func composerSubmitBlocked(view *chatView) bool {
 	// A background re-check of a known-available session keeps the composer
 	// usable; the Runtime still rejects a send into an occupied session.
 	return view.sessionAccessPending && view.sessionAccess == "" || view.sessionAccess == "occupied" || view.sessionAccess == "account_missing" || view.composerMenu.importing || view.sending || view.queueBusy || view.composerHeld || (view.configuration.busy && (view.configuration.saved == nil || view.configuration.inFlight != view.configuration.desired)) ||
-		view.messageEdit.draft.MessageID != "" || thread.BranchOperationID != "" ||
+		view.messageEdit.draft.MessageID != "" ||
 		thread.ComposerBlock != "" || thread.ArchivedAt != nil ||
 		thread.ProviderInstanceID == nil || thread.ModelID == nil || composerCompacting(view)
 }

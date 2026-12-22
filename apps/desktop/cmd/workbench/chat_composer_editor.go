@@ -287,7 +287,13 @@ func composerEditorSnapshot(text rt.Text, prior string, raw json.RawMessage) (st
 	}
 	out.WriteString(body)
 	body = out.String()
-	draft.SettleNativeCommand(body)
+	var command string
+	if json.Unmarshal(draft.Fields["nativeCommand"], &command) == nil {
+		value := strings.TrimLeft(body, " \t\n")
+		if value != "/"+command && !strings.HasPrefix(value, "/"+command+" ") {
+			delete(draft.Fields, "nativeCommand")
+		}
+	}
 	return body, draft.Encode()
 }
 

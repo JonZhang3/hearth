@@ -279,7 +279,7 @@
   "chat.branching.fork": "分叉到新聊天",
   "chat.branching.rewind": "回退到此处",
   "chat.branching.rewindConfirm": "回退",
-  "chat.branching.rewindDescription": "这条消息会回到输入框，它和之后的所有内容将从对话中移除。Agent 改过的文件不会还原。",
+  "chat.branching.rewindDescription": "这条消息会回到输入框，取代里面已有的内容；它和之后的所有内容将从对话中移除。Agent 改过的文件不会还原。",
   "chat.branching.rewindTitle": "回退到这条消息？",
   "chat.branching.run": "发送",
   "chat.branching.starting": "正在开始…",
