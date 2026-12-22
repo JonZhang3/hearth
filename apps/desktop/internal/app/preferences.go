@@ -24,6 +24,7 @@ type Preferences struct {
 	Appearance                   design.AppearancePreferences       `json:"appearance"`
 	Typography                   design.Typography                  `json:"typography"`
 	PointerCursor                bool                               `json:"pointerCursor"`
+	WrapCodeBlocks               bool                               `json:"-"`
 	SourceDiffTabs               map[string]DiffTabPreference       `json:"sourceDiffTabs,omitempty"`
 	SourceCommitDrafts           map[string]string                  `json:"sourceCommitDrafts,omitempty"`
 	DefaultDiffLayout            string                             `json:"defaultDiffLayout"`

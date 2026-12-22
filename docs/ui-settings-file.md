@@ -54,6 +54,7 @@ language = "zh-CN"          # system | en | ja | zh-CN | zh-TW | zh-HK
 theme = "dark"              # system | light | dark
 palette = "ayu"
 pointer_cursor = false
+wrap_code_blocks = true     # 聊天代码块自动换行，由代码块上的按钮切换
 
 # 自定义颜色：配色方案 → 浅色或深色 → 颜色名
 [appearance.colors.ayu.dark]

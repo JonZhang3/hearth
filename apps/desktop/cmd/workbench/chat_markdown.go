@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/JonZhang3/hearth/apps/desktop/internal/app"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/icons"
 	u "github.com/JonZhang3/hearth/apps/desktop/internal/ui"
 	c "github.com/JonZhang3/hearth/internal/contracts"
@@ -22,6 +23,7 @@ import (
 
 type chatMarkdownState struct {
 	reading                  *n.ListReading
+	hold                     func(n.Element) // keeps a clicked control in place while rows reflow
 	compact, streaming       bool
 	bubble                   bool // the text sits in the user's tinted bubble
 	scroll                   map[int]*n.ScrollState
@@ -48,7 +50,6 @@ type chatMarkdownState struct {
 	row                      int
 	mediaKeys                map[chatMarkdownMediaKey]struct{}
 	copied                   map[int]time.Time
-	wrap                     map[int]bool
 	fade                     chatStreamFade
 }
 
@@ -94,7 +95,7 @@ func (d *desktop) chatMarkdownPart(ctx *n.Context, view *chatView, message c.Cha
 	state.media = view.chatMedia()
 	state.preview = &view.attachmentPreview
 
-	state.reading = &view.reading
+	state.reading, state.hold = &view.reading, view.holdChatTitle
 	state.compact = message.Role == "user"
 	state.bubble = chatMessageInBubble(message)
 	state.streaming = message.Status == "streaming"
@@ -120,6 +121,7 @@ func (d *desktop) chatMarkdownPart(ctx *n.Context, view *chatView, message c.Cha
 	extentID, layout := cacheID, chatMarkdownLayoutInput{
 		source: source, document: message.Document,
 		width: view.scroll.layoutWidth, font: d.theme.UIFontSize, codeFont: d.theme.CodeFontSize,
+		wrapCode: d.wrapCodeBlocks(),
 	}
 	if block != nil {
 		extentID, layout.source = block.id, block.plan.source
@@ -703,6 +705,12 @@ func (d *desktop) markdownTable(ctx *n.Context, state *chatMarkdownState, part c
 		})
 	})
 }
+
+// wrapCodeBlocks reports whether every chat code block folds its long lines.
+func (d *desktop) wrapCodeBlocks() bool {
+	return d.preferences != nil && d.preferences.Current.WrapCodeBlocks
+}
+
 func (d *desktop) markdownCode(ctx *n.Context, state *chatMarkdownState, part chatMarkdownPart, node *ast.CodeBlock) {
 	t, tr := d.theme, d.tr
 	key := part.offset + part.doc.Offset(node.Pos())
@@ -722,6 +730,7 @@ func (d *desktop) markdownCode(ctx *n.Context, state *chatMarkdownState, part ch
 		}
 	}
 	hasDiagram := diagram != nil && diagram.figure != nil
+	wrap := d.wrapCodeBlocks()
 	block.Children(func() {
 		if !state.compact {
 			u.CodeBlockHeader(ctx).Children(func() {
@@ -732,23 +741,28 @@ func (d *desktop) markdownCode(ctx *n.Context, state *chatMarkdownState, part ch
 				}
 				if !hasDiagram {
 					wrapLabel := tr.SourceControlDiffToolbarEnableWordWrap()
-					if state.wrap[key] {
+					if wrap {
 						wrapLabel = tr.SourceControlDiffToolbarDisableWordWrap()
 					}
-					if t.Button(ctx, u.ButtonOptions{Label: wrapLabel, Variant: u.ButtonToggle, Selected: state.wrap[key], Size: "icon-xs", Children: func() { n.Icon(ctx, icons.Get("TextWrapIcon", false)).Size(14, 14) }}).Clicked() {
-						state.wrap[key] = !state.wrap[key]
-						if scroll := state.scroll[key]; scroll != nil {
-							scroll.X = 0
+					button := t.Button(ctx, u.ButtonOptions{Label: wrapLabel, Variant: u.ButtonToggle, Selected: wrap, Disabled: d.preferences == nil, Size: "icon-xs", Children: func() { n.Icon(ctx, icons.Get("TextWrapIcon", false)).Size(14, 14) }})
+					if t.Tooltip(ctx, button, wrapLabel).Clicked() {
+						// Blocks above this one reflow too.
+						if state.hold != nil {
+							state.hold(button)
 						}
+						d.preferences.Update(func(p *app.Preferences) { p.WrapCodeBlocks = !wrap })
+						d.preferences.Commit()
+						ctx.Invalidate()
 					}
 				}
-				copyLabel := "Copy code"
+				copyLabel := tr.ChatResponseCopy()
 				icon := "Copy01Icon"
 				if until := state.copied[key]; ctx.Now().Before(until) {
 					icon = "Tick02Icon"
-					copyLabel = "Copied"
+					copyLabel = tr.FileExplorerCopied()
 				}
-				if t.Button(ctx, u.ButtonOptions{Label: copyLabel, Variant: u.ButtonGhost, Size: "icon-xs", Children: func() { n.Icon(ctx, icons.Get(icon, false)).Size(14, 14) }}).Clicked() {
+				button := t.Button(ctx, u.ButtonOptions{Label: copyLabel, Variant: u.ButtonGhost, Size: "icon-xs", Children: func() { n.Icon(ctx, icons.Get(icon, false)).Size(14, 14) }})
+				if t.Tooltip(ctx, button, copyLabel).Clicked() {
 					if err := mygo.Clipboard.Write(transfer.TextData(value)); err != nil {
 						d.toasts.Show(u.ToastError, tr.UserError(err, "userErrors.copy"), u.ToastOptions{})
 					} else {
@@ -789,14 +803,15 @@ func (d *desktop) markdownCode(ctx *n.Context, state *chatMarkdownState, part ch
 			state.scroll[key] = scroll
 		}
 		var scroller n.Element
-		if state.wrap[key] {
+		if wrap {
+			scroll.X = 0 // Wrapped lines leave nothing to scroll to sideways.
 			scroller = n.Scroll(ctx)
 		} else {
 			scroller = n.ScrollHorizontal(ctx)
 		}
 		u.CodeBlockBody(scroller.TrackScroll(scroll)).Children(func() {
 			text := n.Text(ctx, value).Font(t.CodeFont).FontSize(t.CodeFontSize).LineHeight((t.CodeFontSize + 8) / t.CodeFontSize).Selectable()
-			if state.wrap[key] {
+			if wrap {
 				text.FillWidth()
 			} else {
 				text.NoWrap()

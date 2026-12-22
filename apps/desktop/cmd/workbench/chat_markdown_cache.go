@@ -124,7 +124,6 @@ func blankBeforeMarkdownBlock(prefix string) bool {
 type chatMarkdownInteraction struct {
 	scroll map[int]*n.ScrollState
 	copied map[int]time.Time
-	wrap   map[int]bool
 }
 
 type chatMarkdownNearby struct {
@@ -243,10 +242,10 @@ func (view *chatView) chatMarkdownState(id string, now time.Time) *chatMarkdownS
 	delete(view.markdownInteraction, id)
 	if interaction.scroll == nil {
 		interaction = chatMarkdownInteraction{
-			scroll: make(map[int]*n.ScrollState), copied: make(map[int]time.Time), wrap: make(map[int]bool),
+			scroll: make(map[int]*n.ScrollState), copied: make(map[int]time.Time),
 		}
 	}
-	state := &chatMarkdownState{scroll: interaction.scroll, copied: interaction.copied, wrap: interaction.wrap, lastSeen: now, row: view.markdownRow}
+	state := &chatMarkdownState{scroll: interaction.scroll, copied: interaction.copied, lastSeen: now, row: view.markdownRow}
 	if nearby, hit := view.markdownNearby[id]; hit {
 		state.content, state.parsed = nearby.content, nearby.content.source
 		state.parsedDocument, state.references = nearby.document, nearby.references
@@ -274,11 +273,6 @@ func (view *chatView) releaseChatMarkdown(id string, state *chatMarkdownState) {
 	state.wanted, state.parsed = "", ""
 	state.document, state.parsedDocument = nil, nil
 	state.references = nil
-	for key, value := range state.wrap {
-		if !value {
-			delete(state.wrap, key)
-		}
-	}
 	for key, scroll := range state.scroll {
 		if scroll == nil || scroll.X == 0 && scroll.Y == 0 {
 			delete(state.scroll, key)
@@ -293,11 +287,11 @@ func (view *chatView) releaseChatMarkdown(id string, state *chatMarkdownState) {
 			delete(state.copied, key)
 		}
 	}
-	if len(state.wrap)+len(state.scroll)+len(state.copied) > 0 {
+	if len(state.scroll)+len(state.copied) > 0 {
 		if view.markdownInteraction == nil {
 			view.markdownInteraction = make(map[string]chatMarkdownInteraction)
 		}
-		view.markdownInteraction[id] = chatMarkdownInteraction{scroll: state.scroll, copied: state.copied, wrap: state.wrap}
+		view.markdownInteraction[id] = chatMarkdownInteraction{scroll: state.scroll, copied: state.copied}
 	}
 }
 
@@ -393,6 +387,7 @@ type chatMarkdownLayoutInput struct {
 	document       []byte
 	width          float32
 	font, codeFont float32
+	wrapCode       bool
 }
 
 // chatMarkdownExtent is the height a timeline row's parsed Markdown last
@@ -401,6 +396,7 @@ type chatMarkdownExtent struct {
 	source, document chatMarkdownFingerprint
 	width            float32
 	font, codeFont   float32
+	wrapCode         bool
 	height           float32
 }
 
@@ -415,7 +411,7 @@ type chatMarkdownPainted struct {
 }
 
 func (e chatMarkdownExtent) matches(input chatMarkdownLayoutInput) bool {
-	return e.width == input.width && e.font == input.font && e.codeFont == input.codeFont &&
+	return e.width == input.width && e.font == input.font && e.codeFont == input.codeFont && e.wrapCode == input.wrapCode &&
 		e.source == markdownFingerprint(input.source) && e.document == markdownFingerprint(input.document)
 }
 
@@ -437,7 +433,7 @@ func (view *chatView) trackMarkdownExtent(surface n.Element, id string) *chatMar
 		}
 		extent := chatMarkdownExtent{
 			source: painted.source, document: painted.document,
-			width: input.width, font: input.font, codeFont: input.codeFont, height: height,
+			width: input.width, font: input.font, codeFont: input.codeFont, wrapCode: input.wrapCode, height: height,
 		}
 		if _, ok := view.markdownExtents[id]; !ok && len(view.markdownExtents) >= chatMarkdownExtentLimit {
 			for key := range view.markdownExtents {
