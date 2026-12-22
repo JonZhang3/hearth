@@ -1,6 +1,7 @@
 package main
 
 import (
+	"math"
 	"slices"
 	"strings"
 
@@ -25,7 +26,14 @@ type fontPickerState struct {
 	command       u.CommandState
 	grabbed       string
 	target        int
+	widths        map[string]float32
 }
+
+const (
+	fontChipHeight float32 = 24
+	fontChipGap    float32 = 4
+	fontListInset  float32 = 4
+)
 
 // Font discovery is demand-driven and ordered fallbacks remain a single owned
 // preference. Late discoveries cannot replace a newer refresh result.
@@ -75,23 +83,36 @@ func (d *desktop) settingFontFamily(ctx *n.Context, code bool, label string) {
 	state := n.Local(root, "picker", func() fontPickerState { return fontPickerState{} })
 	t.SelectTrigger(ctx, root, u.SelectChoiceOptions{Label: label}, state.open)
 	root.Role(n.RoleGroup).Width(controlWidth).NaturalHeight().MinHeight(32).Padding(1, 6, 1, 10).Gap(4).AlignItems(n.Start)
+	if state.widths == nil {
+		state.widths = make(map[string]float32)
+	}
 	root.Children(func() {
-		n.Row(ctx).Wrap().AlignContent(n.Center).Grow(1).MinWidth(0).Gap(4).MinHeight(32).Role(n.RoleList).Label(label).Children(func() {
+		// The inset centers the first line of chips on the 32px buttons beside
+		// the list, however many lines the chips wrap onto.
+		list := n.Row(ctx).Wrap().AlignContent(n.Center).Grow(1).MinWidth(0).Gap(fontChipGap).MinHeight(32).Padding(fontListInset, 0).Role(n.RoleList).Label(label)
+		arranged, dropped := arrangeFonts(root, list, state.widths, families, code)
+		if dropped {
+			change(arranged)
+		}
+		families = arranged
+		slide := t.Tokens.Animation("motion-slow", "easing-standard")
+		list.Children(func() {
 			if len(families) == 0 {
 				n.Text(ctx, tr.SettingsFontFamiliesDefault()).Grow(1).MinWidth(0).SingleLine().PaddingStart(4).TextColor(t.Tokens.Color("muted-foreground")).Description(fallback)
 			}
 			for index, family := range families {
-				chip := n.Row(ctx.Key(family)).MinWidth(0).MaxWidth(268).Gap(2).Padding(2, 4).Radius(u.RadiusMD).Background(t.Tokens.Color("well")).Role(n.RoleListItem).Label(family)
-				if drag, ok := n.Drop[fontDrag](chip); ok && drag.Code == code {
-					if from := slices.Index(families, drag.Name); from >= 0 && from != index {
-						change(moveFont(families, from, index))
-					}
-				}
-				if drag, over := n.DragOver[fontDrag](chip); over && drag.Code == code {
-					chip.Background(t.Tokens.Color("state-hover"))
-				}
+				chip := n.Row(ctx.Key(family)).MinWidth(0).MaxWidth(268).Height(fontChipHeight).Radius(u.RadiusSM).Background(t.Tokens.Color("well")).Role(n.RoleListItem).Label(family)
+				// Chips slide to their new places as one is dragged past them.
+				chip.Transition(n.ElementTransition{Position: true, Animation: &slide})
+				bounds := chip.Bounds()
+				state.widths[family] = bounds.W
 				chip.Children(func() {
-					handle := t.Button(ctx, u.ButtonOptions{Label: tr.SettingsFontFamiliesReorder(family), Variant: u.ButtonGhost, Size: "icon", Children: func() { n.Icon(ctx, icons.Get("DragDropVerticalIcon", false)).Size(12, 12) }}).Drag(fontDrag{code, family}).Description(tr.SettingsFontFamiliesKeyboardInstructions())
+					handle := t.Button(ctx, u.ButtonOptions{Label: tr.SettingsFontFamiliesReorder(family), Variant: u.ButtonGhost, Size: "icon-xs", Children: func() { n.Icon(ctx, icons.Get("DragDropVerticalIcon", false)).Size(12, 12) }}).Radius(u.RadiusSM).Drag(fontDrag{code, family}).Description(tr.SettingsFontFamiliesKeyboardInstructions())
+					u.DragCursor(handle)
+					handle.DragPreview(bounds, func(p *n.Painter, preview n.Rect) { d.drawFontDragPreview(p, preview, family) })
+					if handle.Dragging() {
+						chip.Opacity(.4)
+					}
 					if handle.Shortcut(0, n.KeySpace) || handle.Shortcut(0, n.KeyEnter) {
 						if state.grabbed == family {
 							change(moveFont(families, index, state.target))
@@ -116,8 +137,8 @@ func (d *desktop) settingFontFamily(ctx *n.Context, code bool, label string) {
 							state.target = min(len(families)-1, state.target+1)
 						}
 					}
-					n.Text(ctx, family).MinWidth(0).SingleLine().Unselectable()
-					if d.settingButton(ctx, u.ButtonOptions{Label: tr.SettingsFontFamiliesRemove(family), Variant: u.ButtonGhost, Size: "icon", Children: func() { n.Icon(ctx, icons.Get("Cancel01Icon", false)).Size(12, 12) }}).Clicked() {
+					n.Text(ctx, family).MinWidth(0).SingleLine().FontSize(t.UIFontSize - 1.2).Unselectable()
+					if d.settingButton(ctx, u.ButtonOptions{Label: tr.SettingsFontFamiliesRemove(family), Variant: u.ButtonGhost, Size: "icon-xs", Children: func() { n.Icon(ctx, icons.Get("Cancel01Icon", false)).Size(12, 12) }}).Radius(u.RadiusSM).Clicked() {
 						change(slices.Delete(slices.Clone(families), index, index+1))
 					}
 				})
@@ -184,6 +205,84 @@ func (d *desktop) settingFontFamily(ctx *n.Context, code bool, label string) {
 				change([]string{})
 			}
 		}
+	})
+}
+
+// arrangeFonts is the order the chips show in: with the font being dragged
+// over field where letting go would put it. It reports whether it was let go.
+func arrangeFonts(field, list n.Element, widths map[string]float32, families []string, code bool) ([]string, bool) {
+	drag, over := n.DragOver[fontDrag](field)
+	dropped, drop := n.Drop[fontDrag](field)
+	if drop {
+		drag = dropped
+	}
+	from := slices.Index(families, drag.Name)
+	if !over && !drop || drag.Code != code || from < 0 {
+		return families, false
+	}
+	sizes := make([]float32, len(families))
+	for i, family := range families {
+		sizes[i] = widths[family]
+	}
+	bounds := list.Bounds()
+	x, y, _ := field.PointerPosition()
+	x, y = field.LocalToWindow(x, y)
+	// The pointer holds the chip by the handle at its start.
+	x += (sizes[from] - fontChipHeight) / 2
+	to := fontSlot(sizes, bounds.W, from, x-bounds.X, y-bounds.Y-fontListInset)
+	if to == from {
+		return families, false
+	}
+	return moveFont(families, from, to), drop
+}
+
+// fontSlot is the place whose chip would be centered nearest to x, y in a list
+// width wide, if the chip at from were there. It does not depend on where the
+// chips are now, so making room never changes it.
+func fontSlot(widths []float32, width float32, from int, x, y float32) int {
+	slot, nearest := from, float32(math.MaxFloat32)
+	order := make([]int, len(widths))
+	for i := range order {
+		order[i] = i
+	}
+	for to := range widths {
+		places := slices.Insert(slices.Delete(slices.Clone(order), from, from+1), to, from)
+		var left, top float32
+		for _, i := range places {
+			if left > 0 && left+widths[i] > width+.5 {
+				left, top = 0, top+fontChipHeight+fontChipGap
+			}
+			if i == from {
+				dx, dy := left+widths[i]/2-x, top+fontChipHeight/2-y
+				if distance := dx*dx + dy*dy; distance < nearest {
+					slot, nearest = to, distance
+				}
+				break
+			}
+			left += widths[i] + fontChipGap
+		}
+	}
+	return slot
+}
+
+// drawFontDragPreview draws the chip being dragged, lifted off the field.
+func (d *desktop) drawFontDragPreview(p *n.Painter, bounds n.Rect, family string) {
+	t := d.theme
+	p.Shadow(bounds, u.RadiusSM, 0, 4, 12, 0, n.RGBA(0, 0, 0, 0.2))
+	p.Fill(bounds, t.Tokens.Color("popover"), u.RadiusSM)
+	p.Stroke(bounds, t.Tokens.Color("edge-strong"), u.RadiusSM, 1)
+	const iconSize = 12
+	const inset = (fontChipHeight - iconSize) / 2
+	icon := func(name string, x float32) {
+		p.Icon(icons.Get(name, false), n.Rect{X: x, Y: bounds.Y + inset, W: iconSize, H: iconSize}, t.Tokens.Color("popover-foreground"))
+	}
+	icon("DragDropVerticalIcon", bounds.X+inset)
+	icon("Cancel01Icon", bounds.X+bounds.W-inset-iconSize)
+	label := n.Span{Text: family, Font: t.UIFont, Size: t.UIFontSize - 1.2, Color: t.Tokens.Color("popover-foreground")}
+	_, height := p.MeasureText(0, label)
+	text := n.Rect{X: bounds.X + fontChipHeight, Y: bounds.Y, W: bounds.W - 2*fontChipHeight, H: bounds.H}
+	p.Clip(text, 0, func() {
+		p.RichText(text.X, text.Y+(text.H-height)/2, 0, label)
 	})
 }
 
