@@ -345,12 +345,23 @@ void InstallApplicationProtocol() {
   class_replaceMethod(cls, @selector(sendEvent:), wrapped, "v@:@");
 }
 
-bool Allowed(const std::string& url) {
+bool Website(const std::string& url) {
   if (url.size() > 16384) return false;
   NSURL* parsed = [NSURL URLWithString:[NSString stringWithUTF8String:url.c_str()]];
   NSString* scheme = parsed.scheme.lowercaseString;
-  return url == "about:blank" || (parsed.host.length != 0 &&
-      ([scheme isEqualToString:@"https"] || [scheme isEqualToString:@"http"]));
+  return parsed.host.length != 0 &&
+      ([scheme isEqualToString:@"https"] || [scheme isEqualToString:@"http"]);
+}
+
+// A page is a website or a local HTML file. Chromium keeps websites from
+// navigating to files; other local files never load as a page.
+bool Allowed(const std::string& url) {
+  if (url == "about:blank" || Website(url)) return true;
+  if (url.size() > 16384) return false;
+  NSURL* parsed = [NSURL URLWithString:[NSString stringWithUTF8String:url.c_str()]];
+  NSString* extension = parsed.path.pathExtension.lowercaseString;
+  return [parsed.scheme.lowercaseString isEqualToString:@"file"] && parsed.host.length == 0 &&
+      ([extension isEqualToString:@"html"] || [extension isEqualToString:@"htm"]);
 }
 
 class Client;
@@ -483,7 +494,7 @@ class Client final : public CefClient,
   void OnTitleChange(CefRefPtr<CefBrowser>, const CefString& title) override { Notify(3, title); }
   void OnFaviconURLChange(CefRefPtr<CefBrowser> browser, const std::vector<CefString>& urls) override {
     for (const auto& url : urls) {
-      if (Allowed(url.ToString()) && url != "about:blank") {
+      if (Website(url.ToString())) {
         Notify(4, url);
         browser->GetHost()->DownloadImage(url, true, 32, false,
             new FaviconDownload([](uint64_t id, const std::string& text) {

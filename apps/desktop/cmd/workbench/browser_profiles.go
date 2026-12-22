@@ -124,7 +124,7 @@ func (d *desktop) reopenChangedBrowserProfiles() {
 		if d.browser.closingTabs[key] || page.remoteGuest || page.storageProfile == "" || page.storageProfile == d.browserStorageProfile(key, page) {
 			continue
 		}
-		if page.pendingAddress != "" && !validBrowserURL(page.pendingAddress) {
+		if page.pendingAddress != "" && !page.canShow(page.pendingAddress) {
 			page.pendingAddress = ""
 		}
 		address := page.displayedAddress()

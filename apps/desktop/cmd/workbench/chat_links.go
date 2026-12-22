@@ -178,7 +178,8 @@ func (d *desktop) chatLinkError(err error) {
 // openChatPath opens a path from a Chat in the right Sidebar, so the Chat stays
 // in view.
 func (d *desktop) openChatPath(worktree string, target chatPathTarget) {
-	d.openChatPathWithAction(worktree, target, "openLink")
+	link := c.TerminalLink{Kind: "file", Path: target.full, Line: target.line}
+	d.openChatPathWithAction(worktree, target, d.linkClickAction(link, d.chatWorktreeIsLocal(worktree)))
 }
 
 // Capture the visible tab before the Runtime lookup. Tab selection may still
@@ -213,7 +214,7 @@ func (d *desktop) openChatPathWithAction(worktree string, target chatPathTarget,
 		d.openExternalChatFile(worktree, target, action, true)
 		return
 	}
-	visible := d.beginChatPathOpen(worktree, action == "openLink")
+	visible := d.beginChatPathOpen(worktree, action == "openLink" || action == "openBrowser")
 	if visible == nil {
 		return
 	}
@@ -268,6 +269,10 @@ func (d *desktop) openChatPathWithAction(worktree string, target chatPathTarget,
 					d.toasts.Show(u.ToastError, d.tr.ChatFileLinkNotFound(), u.ToastOptions{})
 					d.window.Invalidate()
 				}
+				return
+			}
+			if page := localPageURL(file.AbsolutePath); action == "openBrowser" && file.Kind == "file" && page != "" {
+				d.createBrowserAt(page)
 				return
 			}
 			switch file.Kind {
@@ -475,10 +480,12 @@ func (d *desktop) chatPathInteraction(ctx *n.Context, e n.Element, worktree stri
 		if directory {
 			kind = "directory"
 		}
-		items := d.terminalLinkActions(c.TerminalLink{Kind: kind, WorktreeID: worktree})
 		local := d.chatWorktreeIsLocal(worktree)
-		items[0].Disabled = unavailable || !target.inside && !local
-		items[1].Disabled = unavailable || !local
+		items := d.terminalLinkActions(c.TerminalLink{Kind: kind, WorktreeID: worktree, Path: target.full, Line: target.line}, local)
+		for i := range items {
+			reachable := local || target.inside && items[i].ID != "openSystem"
+			items[i].Disabled = items[i].Disabled || unavailable || !reachable
+		}
 		if !directory && !unavailable && local {
 			items = append(items, d.explorerOpenInActions()...)
 		}
@@ -491,13 +498,16 @@ func (d *desktop) chatPathInteraction(ctx *n.Context, e n.Element, worktree stri
 		return append(items, u.ContextMenuAction{ID: "absolute", Label: d.tr.ChatFileLinkCopyFullPath(), Icon: "CopyLinkIcon"})
 	})
 	if action == "" && e.Clicked() && !unavailable {
-		action = "openLink"
 		if shortcuts.MatchPointer(shortcuts.TerminalLink, 0, e.ClickModifiers()) == shortcuts.OpenTerminalLinkInSystem {
 			action = "openSystem"
+		} else if directory {
+			action = "openLink"
+		} else {
+			d.openChatPath(worktree, target)
 		}
 	}
 	switch action {
-	case "openLink", "openSystem":
+	case "openLink", "openBrowser", "openSystem":
 		d.openChatPathWithAction(worktree, target, action)
 	case "relative":
 		mygo.Clipboard.WriteText(chatPathDisplay(target))
@@ -546,14 +556,14 @@ func (d *desktop) chatInlineLinkContent(ctx *n.Context, link n.Element, label st
 }
 
 func (d *desktop) openExternalChatFile(worktree string, target chatPathTarget, action string, sidebar bool) {
-	originVisible := d.beginChatPathOpen(worktree, action == "" || action == "openLink")
+	originVisible := d.beginChatPathOpen(worktree, action == "" || action == "openLink" || action == "openBrowser")
 	if originVisible == nil {
 		return
 	}
 	visible := func() bool { return originVisible() && !d.worktreeBusy(worktree) }
 	// Choosing a file is enough to show it here. Handing it to another
 	// application or copying it elsewhere asks first.
-	inApp := action == "" || action == "openLink" || action == "openHistoryPreview"
+	inApp := action == "" || action == "openLink" || action == "openBrowser" || action == "openHistoryPreview"
 	tr := d.tr
 	go func() {
 		ctx := context.Background()
@@ -605,6 +615,11 @@ func (d *desktop) openExternalChatFile(worktree string, target chatPathTarget, a
 		mygo.RunOnMain(func() {
 			if !visible() {
 				go abandon()
+				return
+			}
+			if page := localPageURL(candidate.Path); action == "openBrowser" && page != "" {
+				go abandon()
+				d.createBrowserAt(page)
 				return
 			}
 			confirm := func(ctx context.Context, id string) error {

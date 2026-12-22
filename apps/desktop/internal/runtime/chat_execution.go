@@ -1310,7 +1310,12 @@ func safeChatAnnotationURL(value string) string {
 		return value
 	}
 	u, err := url.Parse(value)
-	if err != nil || u.Hostname() == "" || u.Scheme != "http" && u.Scheme != "https" {
+	if err != nil {
+		return ""
+	}
+	website := u.Hostname() != "" && (u.Scheme == "http" || u.Scheme == "https")
+	localPage := u.Host == "" && u.Scheme == "file" && strings.HasPrefix(u.Path, "/")
+	if !website && !localPage {
 		return ""
 	}
 	u.User, u.RawQuery, u.Fragment, u.RawFragment, u.ForceQuery = nil, "", "", "", false

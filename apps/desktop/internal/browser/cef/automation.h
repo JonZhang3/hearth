@@ -151,6 +151,8 @@ class Automation {
     if (port < 0) return true;
     CefURLParts parts;
     if (!CefParseURL(address, parts)) return true;
+    // An SSH host's Agent can read its pages, so they never load local files.
+    if (CefString(&parts.scheme).ToString() == "file") return false;
     auto host = CefString(&parts.host).ToString();
     if (!host.empty() && host.back() == '.') host.pop_back();
     bool loopback = host == "localhost" || (host.size() > 10 && host.compare(host.size()-10, 10, ".localhost") == 0) ||

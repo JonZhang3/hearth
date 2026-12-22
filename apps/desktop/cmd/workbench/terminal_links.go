@@ -17,6 +17,13 @@ import (
 	"github.com/google/uuid"
 )
 
+// pendingTerminalLink is a link that opens once its Worktree is selected: in the
+// in-app browser when page is set, and otherwise as a file or folder.
+type pendingTerminalLink struct {
+	worktree, page string
+	target         c.TerminalLink
+}
+
 type terminalLinkHover struct {
 	checked            string
 	available, pending bool
@@ -109,7 +116,7 @@ func (d *desktop) clickTerminalLink(view *desktopTerminal, link string, event n.
 	action := "menu"
 	switch shortcuts.MatchPointer(shortcuts.TerminalLink, event.Button, event.Mods) {
 	case shortcuts.OpenTerminalLinkInApp:
-		action = "openLink"
+		action = "click"
 	case shortcuts.OpenTerminalLinkInSystem:
 		action = "openSystem"
 	}
@@ -151,6 +158,21 @@ func (d *desktop) activateTerminalLink(view *desktopTerminal, link, action strin
 }
 
 func (d *desktop) openTerminalLinkTarget(view *desktopTerminal, in c.TerminalRequest, target c.TerminalLink, action string, generation uint64) {
+	if action == "click" {
+		action = d.linkClickAction(target, d.chatWorktreeIsLocal(in.WorktreeID))
+	}
+	if action == "openBrowser" && target.Kind == "file" {
+		link := pendingTerminalLink{worktree: target.WorktreeID, target: target, page: localPageURL(target.Path)}
+		if link.worktree == "" {
+			link.worktree = in.WorktreeID
+		}
+		if d.terminalLinkWorktree(in) != "" {
+			d.createBrowserAt(link.page)
+		} else {
+			d.openTerminalLinkIn(link)
+		}
+		return
+	}
 	switch target.Kind {
 	case "url":
 		// Fall back to the system browser when the in-app engine cannot start.
@@ -174,10 +196,17 @@ func (d *desktop) openTerminalLinkTarget(view *desktopTerminal, in c.TerminalReq
 			d.openTerminalExternalFile(view, in, target, generation)
 		} else if d.data != nil && d.data.Session != nil && d.data.Session.WorktreeID == target.WorktreeID {
 			d.openTerminalWorktreeTarget(target)
-		} else if !d.worktreeBusy(target.WorktreeID) && !d.fileClose.open && !d.fileClose.pending {
-			d.terminalLink = &target
-			d.selectWorktree(target.WorktreeID)
+		} else {
+			d.openTerminalLinkIn(pendingTerminalLink{worktree: target.WorktreeID, target: target})
 		}
+	}
+}
+
+// openTerminalLinkIn selects the link's Worktree and opens the link there.
+func (d *desktop) openTerminalLinkIn(link pendingTerminalLink) {
+	if !d.worktreeBusy(link.worktree) && !d.fileClose.open && !d.fileClose.pending {
+		d.terminalLink = &link
+		d.selectWorktree(link.worktree)
 	}
 }
 
@@ -319,7 +348,24 @@ func (d *desktop) openExternalTerminalFileInSystem(tab *c.FileTab) {
 	}()
 }
 
-func (d *desktop) terminalLinkActions(target c.TerminalLink) []u.ContextMenuAction {
+// localPageLink reports whether a link names a page the in-app browser can show
+// from this computer. A link to a line asks for the source instead.
+func localPageLink(target c.TerminalLink, local bool) bool {
+	return local && target.Kind == "file" && target.Line == 0 && localPageURL(target.Path) != ""
+}
+
+// linkClickAction shows a local page in the in-app browser when it can start,
+// and any other link in Hearth.
+func (d *desktop) linkClickAction(target c.TerminalLink, local bool) string {
+	if localPageLink(target, local) && d.browser.canOpenLinks() {
+		return "openBrowser"
+	}
+	return "openLink"
+}
+
+// terminalLinkActions lists the ways to open a link. local says whether its
+// path is on this computer.
+func (d *desktop) terminalLinkActions(target c.TerminalLink, local bool) []u.ContextMenuAction {
 	inAppKeys := shortcuts.Hint(shortcuts.OpenTerminalLinkInApp)
 	systemKeys := shortcuts.Hint(shortcuts.OpenTerminalLinkInSystem)
 	switch target.Kind {
@@ -329,10 +375,16 @@ func (d *desktop) terminalLinkActions(target c.TerminalLink) []u.ContextMenuActi
 			{ID: "openSystem", Label: d.tr.TerminalLinkSystemBrowser(), Icon: "LinkSquare01Icon", HintKeys: systemKeys},
 		}
 	case "file":
-		return []u.ContextMenuAction{
-			{ID: "openLink", Label: d.tr.TerminalOpenFileInApp(), Icon: "File01Icon", HintKeys: inAppKeys},
-			{ID: "openSystem", Label: d.tr.TerminalOpenFileWithDefaultApp(), Icon: "LinkSquare01Icon", HintKeys: systemKeys},
+		file := u.ContextMenuAction{ID: "openLink", Label: d.tr.TerminalOpenFileInApp(), Icon: "File01Icon", HintKeys: inAppKeys}
+		system := u.ContextMenuAction{ID: "openSystem", Label: d.tr.TerminalOpenFileWithDefaultApp(), Icon: "LinkSquare01Icon", HintKeys: systemKeys}
+		if !localPageLink(target, local) {
+			return []u.ContextMenuAction{file, system}
 		}
+		browser := u.ContextMenuAction{ID: "openBrowser", Label: d.tr.TerminalLinkInAppBrowser(), Icon: "Globe02Icon", Disabled: !d.browser.canOpenLinks()}
+		if !browser.Disabled {
+			browser.HintKeys, file.HintKeys = inAppKeys, nil
+		}
+		return []u.ContextMenuAction{browser, file, system}
 	case "worktree", "directory":
 		inApp := u.ContextMenuAction{ID: "openLink", Label: d.tr.TerminalOpenFileInApp(), Icon: "Folder01Icon", HintKeys: inAppKeys}
 		if target.WorktreeID == "" {

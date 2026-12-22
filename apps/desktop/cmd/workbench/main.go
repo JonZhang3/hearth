@@ -70,7 +70,7 @@ type desktop struct {
 	terminalAnnotations         map[string]*terminalAnnotationList // By agent Terminal Tab.
 	appIcon                     applicationIcon
 	terminalClose               terminalCloseState
-	terminalLink                *c.TerminalLink
+	terminalLink                *pendingTerminalLink
 	sidebarTerminal             *c.TerminalTarget
 	terminalLinkGeneration      uint64
 	terminalShutdownStarted     bool
@@ -636,8 +636,12 @@ func (d *desktop) completeWorktreeSelection(id string) {
 		if !d.applyNavigation(data) || err != nil || d.data.Session == nil {
 			return
 		}
-		if link != nil && d.data.Session.WorktreeID == link.WorktreeID {
-			d.openTerminalWorktreeTarget(*link)
+		if link != nil && d.data.Session.WorktreeID == link.worktree {
+			if link.page != "" {
+				d.createBrowserAt(link.page)
+			} else {
+				d.openTerminalWorktreeTarget(link.target)
+			}
 		}
 		// The pending target may be any tab kind when the recent-tab switcher navigates.
 		if terminal != nil && d.data.Session.WorktreeID == terminal.WorktreeID && viewHasTab(d.presentedChatView(), terminal.TabID) {

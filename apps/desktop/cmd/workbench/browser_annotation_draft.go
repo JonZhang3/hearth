@@ -102,7 +102,7 @@ func (d *desktop) editAnnotation(req annotationEditRequest) {
 	} else {
 		// A saved snapshot can be edited without reopening the original URL.
 		address := blankBrowserPage
-		if a.ImageID == "" && validBrowserURL(a.PageURL) {
+		if a.ImageID == "" && validPageURL(a.PageURL) {
 			address = a.PageURL
 		}
 		tab = d.createBrowserAt(address)

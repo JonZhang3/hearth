@@ -72,7 +72,7 @@ func (d *desktop) terminalMenu(ctx *n.Context, trigger n.Element, tab *c.Termina
 	view.menu.FitContent = true
 	chosen := d.theme.SecondaryContextMenuDynamic(ctx, &view.menu, trigger, func(opening bool) []u.ContextMenuAction {
 		if view.linkTarget.Kind != "" {
-			return d.terminalLinkActions(view.linkTarget)
+			return d.terminalLinkActions(view.linkTarget, d.chatWorktreeIsLocal(view.worktreeID))
 		}
 		if opening {
 			view.menuLink = commands.Link()
@@ -90,7 +90,7 @@ func (d *desktop) terminalMenu(ctx *n.Context, trigger n.Element, tab *c.Termina
 		actions = append(actions, u.ContextMenuAction{})
 		parsed, err := url.Parse(link)
 		if err == nil && parsed.Host != "" && (strings.EqualFold(parsed.Scheme, "http") || strings.EqualFold(parsed.Scheme, "https")) {
-			actions = append(actions, d.terminalLinkActions(c.TerminalLink{Kind: "url"})...)
+			actions = append(actions, d.terminalLinkActions(c.TerminalLink{Kind: "url"}, true)...)
 		} else if link != "" {
 			actions = append(actions, u.ContextMenuAction{ID: "openLink", Label: d.tr.TerminalOpenLink(), Icon: "LinkSquare01Icon"})
 		}

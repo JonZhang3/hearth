@@ -104,12 +104,23 @@ void emit(int id, int kind, int a = 0, int b = 0, int c = 0,
       (size && fwrite(bytes, 1, size, events) != size) || fflush(events))
     std::_Exit(1);
 }
-bool allowed(const std::string& url) {
-  if (url == "about:blank") return true;
+bool website(const std::string& url) {
   CefURLParts p;
   if (!CefParseURL(url, p) || CefString(&p.host).empty()) return false;
   auto scheme = CefString(&p.scheme).ToString();
   return scheme == "https" || scheme == "http";
+}
+// A page is a website or a local HTML file. Chromium keeps websites from
+// navigating to files; other local files never load as a page.
+bool allowed(const std::string& url) {
+  if (url == "about:blank" || website(url)) return true;
+  CefURLParts p;
+  if (!CefParseURL(url, p) || CefString(&p.scheme).ToString() != "file" ||
+      !CefString(&p.host).empty()) return false;
+  auto path = CefString(&p.path).ToString();
+  for (char& c : path)
+    if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
+  return path.ends_with(".html") || path.ends_with(".htm");
 }
 
 class Page;
@@ -243,7 +254,7 @@ class Page final : public CefClient,
   void OnFaviconURLChange(CefRefPtr<CefBrowser> browser,
                           const std::vector<CefString>& urls) override {
     for (auto& u : urls)
-      if (allowed(u)) {
+      if (website(u)) {
         text(kFavicon, u);
         browser->GetHost()->DownloadImage(
             u, true, 32, false,

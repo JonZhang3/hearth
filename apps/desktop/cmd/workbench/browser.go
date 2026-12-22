@@ -10,7 +10,10 @@ import (
 	"math"
 	"net"
 	"net/url"
+	"os"
+	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -31,21 +34,39 @@ import (
 
 const blankBrowserPage = "about:blank"
 
+var browserAddressScheme = regexp.MustCompile(`(?i)^[a-z][a-z0-9+.-]*://`)
 var loopbackBrowserAddress = regexp.MustCompile(`(?i)^(localhost|127\.0\.0\.1|\[::1\])(:[0-9]+)?([/?#].*)?$`)
 var bareBrowserAddress = regexp.MustCompile(`^([\w-]+(?:\.[\w-]+)*\.?)(:[0-9]+)?([/?#].*)?$`)
 var browserSearchEscapes = strings.NewReplacer("+", "%20", "%21", "!", "%27", "'", "%28", "(", "%29", ")", "%2A", "*")
 
 // resolveBrowserAddress treats address bar input as a URL only when it names
-// a scheme, a loopback or IP host, an explicit port, a host with a public or
-// private-network suffix, or a single-label host followed by a path. Anything
-// else searches Google.
+// a scheme, a file, a loopback or IP host, an explicit port, a host with a
+// public or private-network suffix, or a single-label host followed by a path.
+// Anything else searches Google. A file the browser cannot show still counts as
+// an address, so its path is never sent to a search engine.
 func resolveBrowserAddress(value string) string {
 	value = strings.TrimSpace(value)
 	switch {
 	case value == "", value == blankBrowserPage:
 		return blankBrowserPage
-	case strings.HasPrefix(strings.ToLower(value), "http://"), strings.HasPrefix(strings.ToLower(value), "https://"):
+	case len(value) >= 5 && strings.EqualFold(value[:5], "file:"):
+		if parsed, err := url.Parse(value); err == nil {
+			if strings.EqualFold(parsed.Host, "localhost") {
+				parsed.Host = ""
+			}
+			parsed.OmitHost = false
+			return parsed.String()
+		}
 		return value
+	case browserAddressScheme.MatchString(value):
+		return value
+	case strings.HasPrefix(value, "~/"):
+		if home, err := os.UserHomeDir(); err == nil {
+			return fileURL(filepath.Join(home, value[2:]))
+		}
+		return fileURL(value)
+	case filepath.IsAbs(value):
+		return fileURL(value)
 	case loopbackBrowserAddress.MatchString(value):
 		return "http://" + value
 	case bareBrowserHost(value):
@@ -78,6 +99,72 @@ func bareBrowserHost(value string) bool {
 		return true
 	}
 	return false
+}
+
+// validPageURL reports whether a Browser Tab may show an address: a website, a
+// local page, or the blank page. Addresses that come from a website or an Agent
+// must pass validBrowserURL, which leaves out files on this computer.
+func validPageURL(value string) bool {
+	return validBrowserURL(value) || localPagePath(value) != ""
+}
+
+// isLocalPage reports whether a file is a web page, the only kind of file a
+// Browser Tab shows.
+func isLocalPage(path string) bool {
+	extension := strings.ToLower(filepath.Ext(path))
+	return extension == ".html" || extension == ".htm"
+}
+
+func fileURL(path string) string {
+	path = filepath.ToSlash(path)
+	if !strings.HasPrefix(path, "/") {
+		path = "/" + path
+	}
+	return (&url.URL{Scheme: "file", Path: path}).String()
+}
+
+// localPageURL is the address of a web page on this computer, or empty when a
+// Browser Tab cannot show the file, such as one on a network share.
+func localPageURL(path string) string {
+	if address := fileURL(path); localPagePath(address) != "" {
+		return address
+	}
+	return ""
+}
+
+// localPagePath is the file a local page address names, or empty.
+func localPagePath(value string) string {
+	if len(value) > 16_384 {
+		return ""
+	}
+	parsed, err := url.Parse(value)
+	if err != nil || parsed.Scheme != "file" || parsed.Host != "" || parsed.User != nil ||
+		!strings.HasPrefix(parsed.Path, "/") || strings.HasPrefix(parsed.Path, "//") || strings.ContainsRune(parsed.Path, 0) || !isLocalPage(parsed.Path) {
+		return ""
+	}
+	path := parsed.Path
+	if runtime.GOOS == "windows" {
+		path = strings.TrimPrefix(path, "/")
+	}
+	return filepath.FromSlash(path)
+}
+
+// resolveLocalPage follows links to the file a page address names. The system
+// opens a file by what it is, so a link named like a page must not reach a
+// script or an application.
+func resolveLocalPage(path string) (string, error) {
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return "", err
+	}
+	info, err := os.Stat(resolved)
+	if err != nil {
+		return "", err
+	}
+	if !info.Mode().IsRegular() || !isLocalPage(resolved) {
+		return "", errors.New("the file is not a web page")
+	}
+	return resolved, nil
 }
 
 func validBrowserURL(value string) bool {
@@ -189,7 +276,7 @@ func (d *desktop) createBrowser() {
 }
 
 func (d *desktop) createBrowserAt(address string) string {
-	if !d.browser.available || d.data == nil || d.data.Session == nil || d.worktreeBusy(d.data.Session.WorktreeID) || !validBrowserURL(address) {
+	if !d.browser.available || d.data == nil || d.data.Session == nil || d.worktreeBusy(d.data.Session.WorktreeID) || !validPageURL(address) {
 		return ""
 	}
 	session := d.data.Session
@@ -213,7 +300,8 @@ func newBrowserTab(worktree, address, profile string) *c.BrowserTab {
 // link goes to the system browser rather than being dropped. An SSH page's
 // link means something only in that page's network, so it never leaves it.
 func (d *desktop) openBrowserPopup(opener *browserPage, address string, background bool) {
-	if !validBrowserURL(address) || address == blankBrowserPage {
+	// Only a local page may open another one; a website must not reach files.
+	if (!validBrowserURL(address) || address == blankBrowserPage) && (localPagePath(address) == "" || localPagePath(opener.tab.URL) == "") {
 		return
 	}
 	remote := opener.remoteGuest
@@ -297,7 +385,7 @@ func (d *desktop) browserView(tab *c.BrowserTab) *browserPage {
 }
 
 func (d *desktop) openBrowserGuest(key browserKey, page *browserPage, address string) {
-	if d.quitRequest != nil || d.browser.guestStartupBlocked() || d.browser.closingTabs[key] || page.page != nil || (address == blankBrowserPage && (d.browser.edit == nil || d.browser.edit.tab != key.tab)) || !validBrowserURL(address) {
+	if d.quitRequest != nil || d.browser.guestStartupBlocked() || d.browser.closingTabs[key] || page.page != nil || (address == blankBrowserPage && (d.browser.edit == nil || d.browser.edit.tab != key.tab)) || !page.canShow(address) {
 		return
 	}
 	if errors.Is(d.browser.startupError, b.ErrRestartRequired) {
@@ -767,7 +855,7 @@ func (d *desktop) processBrowserEvents() {
 				page.device.resetGuest()
 			}
 			page.failed, page.loading = true, false
-			if event.Kind == b.LoadError && validBrowserURL(event.Text) {
+			if event.Kind == b.LoadError && validPageURL(event.Text) {
 				page.pendingAddress = event.Text
 				page.recordRecent = false
 			}
@@ -943,7 +1031,7 @@ func (d *desktop) saveBrowser(page *browserPage) {
 					copy.Viewport = browser.Viewport
 					next.Tabs = slices.Clone(previous.Tabs)
 					next.Tabs[i] = &copy
-					if recordRecent && browser.URL != blankBrowserPage && validBrowserURL(browser.URL) {
+					if recordRecent && browser.URL != blankBrowserPage && validPageURL(browser.URL) {
 						recent := c.BrowserRecentEntry{URL: browser.URL, FaviconURL: browser.FaviconURL}
 						if browser.Title != "New Browser" {
 							recent.Title = &browser.Title
@@ -1005,7 +1093,7 @@ func (d *desktop) navigateBrowser(page *browserPage, address string) {
 		page.address = ""
 	}
 	page.failed = false
-	if !validBrowserURL(address) {
+	if !page.canShow(address) {
 		page.failed = true
 		return
 	}
@@ -1029,9 +1117,15 @@ func (d *desktop) navigateBrowser(page *browserPage, address string) {
 	}
 }
 
+// canShow reports whether the page may load an address. A page on an SSH host is
+// open to that host's Agent, which must not read files on this computer.
+func (page *browserPage) canShow(address string) bool {
+	return validPageURL(address) && (!page.remoteGuest || localPagePath(address) == "")
+}
+
 func (page *browserPage) guestAddress() string {
 	if page.page == nil && !page.failed {
-		if address := page.displayedAddress(); address != "" && validBrowserURL(address) {
+		if address := page.displayedAddress(); address != "" && page.canShow(address) {
 			return address
 		}
 	}
@@ -1292,7 +1386,7 @@ func (d *desktop) browserAddressBar(ctx *n.Context, page *browserPage) {
 			page.address = page.displayedAddress()
 			page.focusPage = page.page != nil && !page.failed
 		}
-		if display := page.displayedAddress(); !address.Focused() && validBrowserURL(display) {
+		if display := page.displayedAddress(); !address.Focused() && validPageURL(display) {
 			group.Addon(u.InlineEnd, func() {
 				if d.browserButton(ctx, tr.BrowserOpenInSystemBrowser(), "LinkSquare01Icon", false) {
 					d.openBrowserExternal(display)
@@ -1396,10 +1490,24 @@ func (page *browserPage) closeFind() {
 }
 
 func (d *desktop) openBrowserExternal(address string) {
-	if validBrowserURL(address) && address != blankBrowserPage {
-		if err := mygo.Shell.OpenExternal(address); err != nil {
+	report := func(err error) {
+		if err != nil {
 			d.toasts.Show(u.ToastError, d.tr.BrowserActionFailed(), u.ToastOptions{})
+			d.window.Invalidate()
 		}
+	}
+	if path := localPagePath(address); path != "" {
+		go func() {
+			resolved, err := resolveLocalPage(path)
+			mygo.RunOnMain(func() {
+				if err == nil {
+					err = mygo.Shell.OpenPath(resolved)
+				}
+				report(err)
+			})
+		}()
+	} else if validBrowserURL(address) && address != blankBrowserPage {
+		report(mygo.Shell.OpenExternal(address))
 	}
 }
 
