@@ -364,6 +364,13 @@ bool Allowed(const std::string& url) {
       ([extension isEqualToString:@"html"] || [extension isEqualToString:@"htm"]);
 }
 
+// A frame inside a page shows what the page chooses, but of the files on disk
+// only what a page may be: an Agent can see all that the page shows.
+bool AllowedInFrame(const std::string& url) {
+  CefURLParts parts;
+  return !CefParseURL(url, parts) || CefString(&parts.scheme).ToString() != "file" || Allowed(url);
+}
+
 class Client;
 std::map<NSView*, Client*> views;
 
@@ -608,7 +615,8 @@ class Client final : public CefClient,
 
   bool OnBeforeBrowse(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame,
                       CefRefPtr<CefRequest> request, bool, bool) override {
-    return frame->IsMain() && !Allowed(request->GetURL().ToString());
+    const auto url = request->GetURL().ToString();
+    return frame->IsMain() ? !Allowed(url) : !AllowedInFrame(url);
   }
   bool OnRequestMediaAccessPermission(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>,
       const CefString&, uint32_t, CefRefPtr<CefMediaAccessCallback> callback) override {
