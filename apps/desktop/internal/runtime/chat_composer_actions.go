@@ -592,6 +592,7 @@ func (service *ChatService) compactProviderSession(ctx context.Context, cfg c.Pr
 	if err != nil {
 		return err
 	}
+	compacted := false
 	for out.Scan() {
 		var event map[string]any
 		if err := json.Unmarshal(out.Bytes(), &event); err != nil {
@@ -620,19 +621,23 @@ func (service *ChatService) compactProviderSession(ctx context.Context, cfg c.Pr
 			}
 		}
 		if cfg.Kind == "claude" && event["session_id"] == cursor {
-			if event["type"] == "system" && event["subtype"] == "compact_boundary" {
-				if session.ClaudeRewind != "" {
-					return service.storage.settleClaudeRewind(ctx, thread.ID, cursor)
-				}
-				return nil
-			}
+			compacted = compacted || event["type"] == "system" && event["subtype"] == "compact_boundary"
 			if event["type"] == "result" {
-				break
+				// Claude can still be saving the compaction to its session. It is
+				// there once Claude ends by itself.
+				_ = in.Close()
+				time.AfterFunc(10*time.Second, cancel)
 			}
 		}
 	}
-	if err := out.Err(); err != nil {
+	if err := cmp.Or(ctx.Err(), out.Err()); err != nil {
 		return err
 	}
-	return errors.New("Provider did not confirm compaction")
+	if !compacted {
+		return errors.New("Provider did not confirm compaction")
+	}
+	if session.ClaudeRewind != "" {
+		return service.storage.settleClaudeRewind(ctx, thread.ID, cursor)
+	}
+	return nil
 }

@@ -2186,7 +2186,8 @@ func TestOpenCodeComposerCompactionRequiresOwnedCompletion(t *testing.T) {
 }
 
 // A status read may inspect managed servers but must never submit a Chat turn.
-// Compaction, on the other hand, must wait for the resumed session's own boundary.
+// Compaction, on the other hand, must wait for the resumed session's own boundary,
+// and until Claude has saved it: ending Claude earlier loses the compaction.
 func TestClaudeComposerMetadataAndCompactionOwnership(t *testing.T) {
 	t.Parallel()
 	if runtime.GOOS == "windows" {
@@ -2198,7 +2199,7 @@ func TestClaudeComposerMetadataAndCompactionOwnership(t *testing.T) {
 	}
 	dir := t.TempDir()
 	fixture := filepath.Join(dir, "provider")
-	body := "#!" + python + "\n" + `import json,sys
+	body := "#!" + python + "\n" + `import json,sys,time
 def emit(data): print(json.dumps(data),flush=True)
 msg=json.loads(input())
 if '--no-session-persistence' in sys.argv:
@@ -2210,6 +2211,9 @@ else:
  assert '--resume' in sys.argv and sys.argv[sys.argv.index('--resume')+1]=='owned'
  assert msg['message']['content'][0]['text']=='/compact'
  emit({'type':'system','subtype':'compact_boundary','session_id':sys.argv[1]})
+ time.sleep(0.1)
+ open('saved-'+sys.argv[1],'w')
+ emit({'type':'result','subtype':'success','session_id':sys.argv[1]})
 `
 	if err := os.WriteFile(fixture, []byte(body), 0700); err != nil {
 		t.Fatal(err)
@@ -2231,6 +2235,9 @@ else:
 		if (id == "owned") != (err == nil) {
 			t.Fatalf("boundary %s: %v", id, err)
 		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, "saved-owned")); err != nil {
+		t.Fatalf("Claude ended before it saved the compaction: %v", err)
 	}
 }
 
