@@ -323,7 +323,7 @@ func TestProviderHostRPCPreservesOwnership(t *testing.T) {
 
 		host := c.ExecutionHost{Kind: "ssh", ConnectionProfileID: &id}
 		input := c.ProviderAccountMutationInput{ProviderInstanceID: id}
-		login, err := owner.AddHostProviderAccount(ctx, host, input)
+		login, err := owner.AddHostProviderAccount(ctx, host, c.ProviderAccountAddInput{ProviderInstanceID: id})
 		if err != nil || login.Status != "completed" || login.State.ProviderInstanceID != id {
 			t.Fatal("remote login changed host", err)
 		}
@@ -457,7 +457,7 @@ printf '%s' '{"email":"rpc-login@example.com","account_id":"rpc-worktree"}' > "$
 	defer cancel()
 	client := requireRuntimeFixture(t, "durable-account", root)
 	mutation := c.ProviderAccountMutationInput{ProviderInstanceID: config.InstanceID}
-	login, err := client.AddProviderAccount(ctx, mutation)
+	login, err := client.AddProviderAccount(ctx, c.ProviderAccountAddInput{ProviderInstanceID: config.InstanceID})
 	if err != nil || login.Status != "completed" || login.State == nil || len(login.State.Accounts) != 2 {
 		t.Fatal("native RPC login did not persist a new account", err)
 	}

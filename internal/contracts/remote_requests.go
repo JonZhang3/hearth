@@ -121,7 +121,25 @@ func ParseMigratedRelayRequest(data []byte) (Request, error) {
 		_, err := ParseProviderRefreshRequest(value.Method, o.fields["params"])
 		o.accept("params", err)
 		value.Params = o.fields["params"]
-	case "provider.accounts.add", "provider.accounts.cancelAdd", "provider.accounts.loginProgress":
+	case "provider.accounts.add":
+		input, err := ParseProviderAccountAddInput(o.fields["params"])
+		o.accept("params", err)
+		if err == nil {
+			value.Params, _ = json.Marshal(input)
+		}
+	case "provider.accounts.rename":
+		input, err := ParseProviderAccountRenameInput(o.fields["params"])
+		o.accept("params", err)
+		if err == nil {
+			value.Params, _ = json.Marshal(input)
+		}
+	case "provider.accounts.arrange":
+		input, err := ParseProviderAccountRotationInput(o.fields["params"])
+		o.accept("params", err)
+		if err == nil {
+			value.Params, _ = json.Marshal(input)
+		}
+	case "provider.accounts.cancelAdd", "provider.accounts.loginProgress":
 		input, err := ParseProviderAccountMutationInput(o.fields["params"])
 		o.accept("params", err)
 		if err == nil {
@@ -292,7 +310,7 @@ func ParseMigratedRelayResult(method string, data []byte) (any, error) {
 	case "provider.accounts.loginProgress":
 		return ParseProviderAccountLoginProgress(data)
 
-	case "provider.accounts.select", "provider.accounts.remove":
+	case "provider.accounts.select", "provider.accounts.remove", "provider.accounts.rename", "provider.accounts.arrange":
 		return ParseProviderAccountState(data)
 	case "provider.update":
 		return ParseProviderSettingsEntry(data)

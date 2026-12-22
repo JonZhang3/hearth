@@ -777,7 +777,7 @@ done
 		t.Fatal(err)
 	}
 	home := t.TempDir()
-	config := c.ProviderInstanceConfig{InstanceID: "codex", Kind: "codex", DisplayName: "Codex", Enabled: true, BinaryPath: codex, HomePath: &home, EnvironmentVariables: json.RawMessage(`{}`), LaunchArgs: []string{}}
+	config := c.ProviderInstanceConfig{InstanceID: "codex", Kind: "codex", DisplayName: "Codex", Enabled: true, BinaryPath: codex, HomePath: &home, EnvironmentVariables: []c.ProviderEnvironmentVariable{}, LaunchArgs: []string{}}
 	if err := hostStore.UpsertProvider(config); err != nil {
 		t.Fatal(err)
 	}

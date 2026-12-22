@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -44,7 +45,7 @@ var providerDefaultInstances = []providerDefaultInstance{{"codex", "Codex"}, {"c
 func defaultProviderInstance(id string) (c.ProviderInstanceConfig, bool) {
 	for _, entry := range providerDefaultInstances {
 		if entry.ID == id {
-			return c.ProviderInstanceConfig{InstanceID: id, Kind: id, DisplayName: entry.Name, Enabled: true, BinaryPath: id, LaunchArgs: []string{}, EnvironmentVariables: json.RawMessage(`{}`)}, true
+			return c.ProviderInstanceConfig{InstanceID: id, Kind: id, DisplayName: entry.Name, Enabled: true, BinaryPath: id, LaunchArgs: []string{}, EnvironmentVariables: []c.ProviderEnvironmentVariable{}}, true
 		}
 	}
 	return c.ProviderInstanceConfig{}, false
@@ -64,15 +65,20 @@ type providerFileInstance struct {
 	Args         []string          `toml:"args,omitempty"`
 	TerminalArgs *[]string         `toml:"terminal_args,omitempty"`
 	Env          map[string]string `toml:"env,inline,omitempty"`
+	Environment  map[string]any    `toml:"environment,inline,omitempty"`
 	Home         *string           `toml:"home,omitempty"`
-	ShadowHome   *string           `toml:"shadow_home,omitempty"`
-	AgentDir     *string           `toml:"agent_dir,omitempty"`
-	ServerURL    *string           `toml:"server_url,omitempty"`
+	// ShadowHome is what earlier releases called a Codex home that signs in
+	// on its own. It is not applied: the store moves its sign-in into an
+	// account of the instance.
+	ShadowHome       *string `toml:"shadow_home,omitempty"`
+	AgentDir         *string `toml:"agent_dir,omitempty"`
+	ServerURL        *string `toml:"server_url,omitempty"`
+	AccountSwitching string  `toml:"account_switching,omitempty"`
 }
 
 func (f providerFileInstance) empty() bool {
 	return f.Kind == "" && f.Name == "" && f.Enabled == nil && f.Command == "" && len(f.Args) == 0 && f.TerminalArgs == nil &&
-		len(f.Env) == 0 && f.Home == nil && f.ShadowHome == nil && f.AgentDir == nil && f.ServerURL == nil
+		len(f.Env) == 0 && len(f.Environment) == 0 && f.Home == nil && f.ShadowHome == nil && f.AgentDir == nil && f.ServerURL == nil && f.AccountSwitching == ""
 }
 
 type providerFileDocument struct {
@@ -110,6 +116,9 @@ type providerSettingsState struct {
 	// their hashed IDs for the skill catalog.
 	skillPaths     []string
 	legacySkillIDs []string
+	// legacyShadowHomes holds, by instance, the shadow homes earlier releases
+	// signed in from.
+	legacyShadowHomes map[string]string
 }
 
 func (s providerSettingsState) instance(id string) (c.ProviderInstanceConfig, bool) {
@@ -180,6 +189,12 @@ func parseProviderSettings(raw []byte, home string) (providerSettingsState, erro
 			return providerSettingsState{}, fmt.Errorf("providers.instances.%s: %w", id, err)
 		}
 		state.instances = append(state.instances, config)
+		if shadow := instances[id].ShadowHome; shadow != nil && *shadow != "" {
+			if state.legacyShadowHomes == nil {
+				state.legacyShadowHomes = map[string]string{}
+			}
+			state.legacyShadowHomes[id] = *shadow
+		}
 	}
 	if err := checkProviderHomes(state.instances, home); err != nil {
 		return providerSettingsState{}, err
@@ -283,6 +298,21 @@ var providerFileKindFields = []struct {
 	{"shadow_home", []string{"codex"}, func(f providerFileInstance) bool { return f.ShadowHome != nil }},
 	{"agent_dir", []string{"pi"}, func(f providerFileInstance) bool { return f.AgentDir != nil }},
 	{"server_url", []string{"opencode"}, func(f providerFileInstance) bool { return f.ServerURL != nil }},
+	{"account_switching", c.ProviderAccountKinds, func(f providerFileInstance) bool { return f.AccountSwitching != "" }},
+}
+
+// legacyProviderEnvironment reads env, where earlier releases named the
+// Runtime variable each Provider variable was copied from as $SOURCE.
+func legacyProviderEnvironment(file providerFileInstance) ([]orderedStringEntry, error) {
+	var result []orderedStringEntry
+	for _, target := range slices.Sorted(maps.Keys(file.Env)) {
+		source, ok := strings.CutPrefix(file.Env[target], "$")
+		if !ok || !c.ValidEnvironmentName(target) || !c.ValidEnvironmentName(source) {
+			return nil, errors.New("env." + target + " must name a variable as $NAME")
+		}
+		result = append(result, orderedStringEntry{Name: target, Value: source})
+	}
+	return result, nil
 }
 
 func providerInstanceFromFile(id string, file providerFileInstance) (c.ProviderInstanceConfig, error) {
@@ -320,21 +350,41 @@ func providerInstanceFromFile(id string, file providerFileInstance) (c.ProviderI
 	if file.Args != nil {
 		config.LaunchArgs = slices.Clone(file.Args)
 	}
-	config.TerminalLaunchArgs, config.HomePath, config.ShadowHomePath, config.AgentDir, config.ServerURL = file.TerminalArgs, file.Home, file.ShadowHome, file.AgentDir, file.ServerURL
-	env := map[string]string{}
-	for target, source := range file.Env {
-		name, ok := strings.CutPrefix(source, "$")
-		if !ok || name == "" {
-			return c.ProviderInstanceConfig{}, errors.New("env." + target + " must name a variable as $NAME")
-		}
-		env[target] = name
+	config.TerminalLaunchArgs, config.HomePath, config.AgentDir, config.ServerURL = file.TerminalArgs, file.Home, file.AgentDir, file.ServerURL
+	switch file.AccountSwitching {
+	case "", c.ProviderAccountSwitchingManual:
+	case c.ProviderAccountSwitchingAutomatic:
+		config.AccountSwitching = file.AccountSwitching
+	default:
+		return c.ProviderInstanceConfig{}, errors.New("account_switching is manual or automatic")
 	}
-	// Sorted keys keep the configuration fingerprint the same on every read.
-	encodedEnv, err := json.Marshal(env)
+	names := slices.Sorted(maps.Keys(file.Environment))
+	config.EnvironmentVariables = make([]c.ProviderEnvironmentVariable, 0, len(names))
+	for _, name := range names {
+		variable := c.ProviderEnvironmentVariable{Name: name}
+		switch value := file.Environment[name].(type) {
+		case string:
+			variable.Value = value
+		case map[string]any:
+			sealed, ok := value["secret"].(string)
+			if !ok || len(value) != 1 || sealed == "" {
+				return c.ProviderInstanceConfig{}, errors.New("environment." + name + " is a value or { secret = \"...\" }")
+			}
+			variable.Secret = sealed
+		default:
+			return c.ProviderInstanceConfig{}, errors.New("environment." + name + " is a value or { secret = \"...\" }")
+		}
+		config.EnvironmentVariables = append(config.EnvironmentVariables, variable)
+	}
+	legacy, err := legacyProviderEnvironment(file)
 	if err != nil {
 		return c.ProviderInstanceConfig{}, err
 	}
-	config.EnvironmentVariables = encodedEnv
+	for _, reference := range legacy {
+		if _, set := file.Environment[reference.Name]; !set {
+			config.EnvironmentVariables = append(config.EnvironmentVariables, c.ProviderEnvironmentVariable{Name: reference.Name, Source: reference.Value})
+		}
+	}
 	raw, err := json.Marshal(config)
 	if err != nil {
 		return c.ProviderInstanceConfig{}, err
@@ -353,7 +403,7 @@ func providerInstanceToFile(config c.ProviderInstanceConfig) (providerFileInstan
 	if !isDefault {
 		base = c.ProviderInstanceConfig{Kind: config.Kind, Enabled: true}
 	}
-	file := providerFileInstance{Home: config.HomePath, ShadowHome: config.ShadowHomePath, AgentDir: config.AgentDir, ServerURL: config.ServerURL}
+	file := providerFileInstance{Home: config.HomePath, AgentDir: config.AgentDir, ServerURL: config.ServerURL, AccountSwitching: config.AccountSwitching}
 	// Saving from Settings fills in the Terminal arguments the instance
 	// already uses; those are its default and are not written.
 	if config.TerminalLaunchArgs != nil {
@@ -380,23 +430,28 @@ func providerInstanceToFile(config c.ProviderInstanceConfig) (providerFileInstan
 	if len(config.LaunchArgs) > 0 {
 		file.Args = slices.Clone(config.LaunchArgs)
 	}
-	env := map[string]string{}
-	if len(config.EnvironmentVariables) > 0 {
-		if err := json.Unmarshal(config.EnvironmentVariables, &env); err != nil {
-			return providerFileInstance{}, err
+	for _, variable := range config.EnvironmentVariables {
+		if variable.Source != "" {
+			if file.Env == nil {
+				file.Env = map[string]string{}
+			}
+			file.Env[variable.Name] = "$" + variable.Source
+			continue
 		}
-	}
-	if len(env) > 0 {
-		file.Env = map[string]string{}
-		for target, source := range env {
-			file.Env[target] = "$" + source
+		if file.Environment == nil {
+			file.Environment = map[string]any{}
+		}
+		if variable.Secret != "" {
+			file.Environment[variable.Name] = map[string]any{"secret": variable.Secret}
+		} else {
+			file.Environment[variable.Name] = variable.Value
 		}
 	}
 	return file, nil
 }
 
-// providerHomeDir is the directory an instance keeps its sign-in, settings and
-// sessions in; two instances of one kind must not share it.
+// providerHomeDir is the home directory an instance reads its settings and
+// sessions from.
 func providerHomeDir(config c.ProviderInstanceConfig, home string) string {
 	var path string
 	switch config.Kind {
@@ -429,10 +484,10 @@ func resolvedProviderPath(path, home string) string {
 	return path
 }
 
-// checkProviderHomes rejects instances of one kind that would share a
-// directory: they would import the same native sessions twice and overwrite
-// each other's Codex shadow home. OpenCode has no directory setting yet, so it
-// has one instance.
+// checkProviderHomes rejects instances of one kind that would sign in from
+// the same directory. Codex instances may share a home: its history is read
+// once for all of them. OpenCode has no directory setting yet, so it has one
+// instance.
 func checkProviderHomes(configs []c.ProviderInstanceConfig, home string) error {
 	if home == "" {
 		home, _ = os.UserHomeDir()
@@ -455,13 +510,14 @@ func checkProviderHomes(configs []c.ProviderInstanceConfig, home string) error {
 			opencode = config.InstanceID
 			continue
 		}
-		if err := claim(config.Kind, providerHomeDir(config, home), config.InstanceID); err != nil {
-			return err
+		if config.Kind == "codex" {
+			// Codex instances over one home share its sign-in; an account
+			// signs in on its own in a directory of its own.
+			continue
 		}
-		if config.Kind == "codex" && config.ShadowHomePath != nil {
-			if err := claim("codex", resolvedProviderPath(*config.ShadowHomePath, home), config.InstanceID); err != nil {
-				return err
-			}
+		path := providerHomeDir(config, home)
+		if err := claim(config.Kind, path, config.InstanceID); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -541,7 +597,8 @@ func applyProviderSettingsEdits(raw []byte, edits []providerSettingsEdit) ([]byt
 	return raw, nil
 }
 
-// editProviderInstance rewrites one instance table, or removes it.
+// editProviderInstance rewrites one instance table, or removes it. A shadow
+// home whose sign-in has not moved into an account yet stays in the table.
 func editProviderInstance(raw []byte, config *c.ProviderInstanceConfig, id string) ([]byte, error) {
 	prefix := []string{"providers", "instances", id}
 	if config == nil {
@@ -550,6 +607,10 @@ func editProviderInstance(raw []byte, config *c.ProviderInstanceConfig, id strin
 	file, err := providerInstanceToFile(*config)
 	if err != nil {
 		return nil, err
+	}
+	var current providerFileDocument
+	if err := toml.Unmarshal(raw, &current); err == nil && current.Providers != nil {
+		file.ShadowHome = current.Providers.Instances[id].ShadowHome
 	}
 	if file.empty() {
 		return hearthconfig.EditTable(raw, prefix, nil)

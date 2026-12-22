@@ -267,7 +267,6 @@ func (d *desktop) chatComposer(ctx *n.Context, view *chatView, interactive, focu
 			} else {
 				d.chatPlanBadge(ctx, view)
 				d.chatModelPicker(ctx, view, composerNarrow(width))
-				d.chatAccountPicker(ctx.Key("composer-account"), view, interactive)
 				d.chatAutoAcceptPermissions(ctx, view)
 				d.chatModePicker(ctx, view, composerNarrow(width))
 			}

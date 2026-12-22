@@ -94,7 +94,8 @@ func ProviderMaintenanceFingerprint(config c.ProviderInstanceConfig) (string, er
 	appendPluginJSONString(&out, v.Kind)
 	out.WriteByte(',')
 	appendPluginJSONString(&out, v.BinaryPath)
-	for _, value := range []*string{v.HomePath, v.ShadowHomePath, v.AgentDir} {
+	// The second place held a Codex shadow home, which no instance has now.
+	for _, value := range []*string{v.HomePath, nil, v.AgentDir} {
 		out.WriteByte(',')
 		if value == nil {
 			out.WriteString("null")
@@ -102,21 +103,9 @@ func ProviderMaintenanceFingerprint(config c.ProviderInstanceConfig) (string, er
 			appendPluginJSONString(&out, *value)
 		}
 	}
-	out.WriteString(",{")
-
-	bindings, err := providerOrderedBindings(v.EnvironmentVariables)
-	if err != nil {
-		return "", err
-	}
-	for i, b := range bindings {
-		if i > 0 {
-			out.WriteByte(',')
-		}
-		appendPluginJSONString(&out, b.TargetName)
-		out.WriteByte(':')
-		appendPluginJSONString(&out, b.SourceName)
-	}
-	out.WriteString("},")
+	out.WriteByte(',')
+	appendProviderEnvironmentFingerprint(&out, v.EnvironmentVariables)
+	out.WriteByte(',')
 	out.WriteString(strconv.FormatBool(v.Enabled))
 	out.WriteByte(']')
 	return out.String(), nil

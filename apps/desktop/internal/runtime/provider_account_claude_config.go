@@ -3,11 +3,11 @@ package runtime
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
-	"runtime"
+	"regexp"
+	"strings"
 	"sync"
 )
 
@@ -17,9 +17,11 @@ type claudeStateFileSignature struct {
 }
 type claudeStateSignature struct{ shared, managed claudeStateFileSignature }
 
-// ClaudeAccountConfig synchronizes only the original shared MCP/trust fields.
-// Identity files and credentials stay owned by each managed account. The account
-// service resolves shared paths and verifies managed ownership before calling it.
+// ClaudeAccountConfig prepares a managed Claude account's configuration
+// directory: it links the shared configuration and copies the shared choices
+// from Claude's state file into the account's own. Identity files and
+// credentials stay owned by each managed account. The account service resolves
+// shared paths and verifies managed ownership before calling it.
 type ClaudeAccountConfig struct {
 	mu         sync.Mutex
 	signatures map[string]claudeStateSignature
@@ -28,41 +30,54 @@ type ClaudeAccountConfig struct {
 func NewClaudeAccountConfig() *ClaudeAccountConfig {
 	return &ClaudeAccountConfig{signatures: map[string]claudeStateSignature{}}
 }
-func (s *ClaudeAccountConfig) Prepare(sharedConfig, sharedState, managedConfig string) error {
-	if runtime.GOOS == "windows" {
-		return errors.New("Windows managed account junction support is not implemented")
+
+// claudeConversationDirectories hold one entry per conversation, so every
+// account resumes the conversations the others started.
+var claudeConversationDirectories = []string{"projects", "session-env", "file-history", "shell-snapshots", "todos", "paste-cache", "tasks", "plans", "transcripts"}
+
+// claudeRuntimeEntries belong to the configuration directory that wrote them:
+// sign-ins, backups of the state file, the registry of running sessions and
+// their daemons, caches and telemetry. Shared, an account would restore
+// another one's identity or see its running processes.
+var claudeRuntimeEntries = map[string]bool{}
+
+func init() {
+	for _, name := range []string{
+		".credentials.json", ".claude.json", ".claude.json.backup", ".config.json", ".session_ingress_token", "hfi-auth.json",
+		"active-time.json", "antproto.json", "api-dumps", "backups", "bridge-spawn", "cache", "ccr", "ccr-home-seed.json", "chrome",
+		"computer-use.lock", "daemon", "debug", "downloads", "dump-prompts", "feedback", "feedback-bundles", "file-transfers",
+		"gh-pr-status-cache.json", "ide", "image-cache", "jobs", "local", "local-settings", "logs", "loop.md", "mcp-discovery-cache",
+		"mcp-needs-auth-cache.json", "mcp-skill-archives", "policy-limits.json", "project-settings", "remote", "remote-control",
+		"remote-settings.json", "scratch", "seed-admin", "server-sessions.json", "server.lock", "sessions", "shares", "startup-perf",
+		"state", "stats-cache.json", "statsig", "storage-v2", "systemd", "teams", "telemetry", "traces", "uploads", "usage-data",
+	} {
+		claudeRuntimeEntries[name] = true
 	}
+}
+
+// claudeSavedCopy matches backups and interrupted writes, which can hold an
+// earlier sign-in.
+var claudeSavedCopy = regexp.MustCompile(`\.(bak|backup|orig|old)\d*([-_ ~][^.]*)?(\.[\d\-_:tz]+)*$|\.tmp$|~$|\.tmp\.([0-9a-f]{8}|\d+\.[0-9a-f]{12})$|\.json\.(bak|backup|orig|old)\d*(\.[^.]+)*$`)
+
+// claudeAccountHome keeps a Claude account's sign-in, state file and runtime
+// entries in the account's directory and links the rest: settings, memory,
+// skills, plugins and conversations.
+var claudeAccountHome = accountHome{
+	provider: "Claude",
+	signIn:   ".credentials.json",
+	private: func(name string) bool {
+		lower := strings.ToLower(name)
+		return strings.HasPrefix(lower, ".") || strings.HasPrefix(lower, "daemon") || strings.HasPrefix(lower, "agent-memory") || claudeRuntimeEntries[lower] || claudeSavedCopy.MatchString(lower)
+	},
+	created: claudeConversationDirectories,
+	merged:  claudeConversationDirectories,
+}
+
+func (s *ClaudeAccountConfig) Prepare(sharedConfig, sharedState, managedConfig string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	entries, err := os.ReadDir(managedConfig)
-	if err != nil {
+	if err := claudeAccountHome.materialize(sharedConfig, managedConfig); err != nil {
 		return err
-	}
-	for _, entry := range entries {
-		if entry.Type()&os.ModeSymlink == 0 {
-			continue
-		}
-		path := filepath.Join(managedConfig, entry.Name())
-		if _, err := os.Stat(path); err != nil {
-			if err := os.Remove(path); err != nil {
-				return err
-			}
-		}
-	}
-	if _, err := os.Stat(sharedConfig); err == nil {
-		entries, err := os.ReadDir(sharedConfig)
-		if err != nil {
-			return err
-		}
-		for _, entry := range entries {
-			switch entry.Name() {
-			case ".credentials.json", ".claude.json", ".config.json", managedProviderAccountMarker:
-				continue
-			}
-			if err := linkProviderSharedEntry(filepath.Join(sharedConfig, entry.Name()), filepath.Join(managedConfig, entry.Name())); err != nil {
-				return err
-			}
-		}
 	}
 	managedState := filepath.Join(managedConfig, ".claude.json")
 	signature, err := claudeAccountSignature(sharedState, managedState)
@@ -112,6 +127,21 @@ func readClaudeStateObject(path string) map[string]any {
 	}
 	return value
 }
+
+// claudeSharedPreferences are the person's own choices in Claude's state file.
+// An account starts with them and keeps the ones it changes. Everything else in it belongs to the account.
+var claudeSharedPreferences = []string{
+	"installMethod", "autoUpdates", "autoUpdatesProtectedForNative", "theme", "verbose", "preferredNotifChannel",
+	"shiftEnterKeyBindingInstalled", "editorMode", "hasUsedBackslashReturn", "autoCompactEnabled", "autoScrollEnabled",
+	"showTurnDuration", "externalEditorContext", "showMessageTimestamps", "diffTool", "todoFeatureEnabled", "showExpandedTodos",
+	"briefTranscript", "diffSidebarOpen", "messageIdleNotifThresholdMs", "autoConnectIde", "autoInstallIdeExtension",
+	"fileCheckpointingEnabled", "terminalProgressBarEnabled", "showStatusInTerminalTab", "taskCompleteNotifEnabled",
+	"inputNeededNotifEnabled", "agentPushNotifEnabled", "respectGitignore", "claudeInChromeDefaultEnabled",
+	"hasCompletedClaudeInChromeOnboarding", "lspRecommendationDisabled", "lspRecommendationNeverPlugins", "copyFullResponse",
+	"copyOnSelect", "leftArrowOpensAgents", "defaultToAgentsView", "prStatusFooterEnabled", "favoritePlugins",
+	"preferTmuxOverIterm2", "bypassPermissionsModeAccepted",
+}
+
 func writeClaudeAccountSharedState(sharedPath, managedPath string) error {
 	shared, current := readClaudeStateObject(sharedPath), readClaudeStateObject(managedPath)
 	if shared == nil && current == nil {
@@ -120,6 +150,20 @@ func writeClaudeAccountSharedState(sharedPath, managedPath string) error {
 	next := map[string]any{}
 	for key, value := range current {
 		next[key] = value
+	}
+	for _, key := range claudeSharedPreferences {
+		// One the account already has may be its own choice.
+		if _, own := current[key]; own {
+			continue
+		}
+		if value, ok := shared[key]; ok {
+			next[key] = value
+		}
+	}
+	// Without it Claude greets the account with its first-run setup. An
+	// account that ran its own keeps its answer.
+	if _, own := current["hasCompletedOnboarding"]; !own && shared["hasCompletedOnboarding"] == true {
+		next["hasCompletedOnboarding"] = true
 	}
 	if value, ok := shared["mcpServers"]; ok {
 		next["mcpServers"] = value
@@ -144,10 +188,15 @@ func writeClaudeAccountSharedState(sharedPath, managedPath string) error {
 					project[key] = value
 				}
 			}
-			for _, key := range []string{"mcpServers", "enabledMcpjsonServers", "disabledMcpjsonServers", "mcpContextUris", "hasTrustDialogAccepted"} {
+			trusted := project["hasTrustDialogAccepted"] == true
+			for _, key := range []string{"allowedTools", "mcpServers", "enabledMcpjsonServers", "disabledMcpjsonServers", "mcpContextUris", "hasClaudeMdExternalIncludesApproved", "hasTrustDialogAccepted"} {
 				if value, ok := sharedProject[key]; ok {
 					project[key] = value
 				}
+			}
+			if trusted {
+				// A folder the account trusted stays trusted.
+				project["hasTrustDialogAccepted"] = true
 			}
 			projects[path] = project
 		}

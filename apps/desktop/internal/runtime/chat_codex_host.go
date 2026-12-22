@@ -328,6 +328,9 @@ func (service *ChatService) openCodexThread(ctx context.Context, h *codexHost, l
 		}
 		defer finish()
 		reportChatTurnStage(ctx, c.ChatTurnStageResuming)
+		if err := service.evictCodexThread(ctx, h, options.ResumeID); err != nil {
+			return result, err
+		}
 	} else {
 		reportChatTurnStage(ctx, c.ChatTurnStageOpening)
 	}
@@ -454,6 +457,58 @@ func (h *codexHost) holds(thread string) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return h.loaded[thread] != nil
+}
+
+// evict unloads thread if this app-server holds it, and waits until it has
+// let go.
+func (h *codexHost) evict(ctx context.Context, thread string) error {
+	for {
+		h.mu.Lock()
+		waiting := h.unloading[thread]
+		if waiting == nil {
+			waiting = h.loading[thread]
+		}
+		loaded := h.loaded[thread] != nil
+		h.mu.Unlock()
+		switch {
+		case waiting != nil:
+			select {
+			case <-waiting:
+			case <-h.host.Done():
+				return nil
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		case loaded:
+			h.unload(thread)
+		default:
+			return nil
+		}
+	}
+}
+
+// evictCodexThread takes thread from the instance's other app-servers before
+// h loads it: a Chat that moved to another account left it with the previous
+// one, and a thread has one writer.
+func (service *ChatService) evictCodexThread(ctx context.Context, h *codexHost, thread string) error {
+	hosts := &service.codexHosts
+	hosts.mu.Lock()
+	var others []*codexHost
+	for key, other := range hosts.hosts {
+		if key.instance == h.key.instance && other != h {
+			others = append(others, other)
+		}
+	}
+	hosts.mu.Unlock()
+	for _, other := range others {
+		if other.host.Owned(thread) {
+			return errors.New("This conversation is running on another account.")
+		}
+		if err := other.evict(ctx, thread); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // use records a use of thread and reports whether it is still loaded. It

@@ -1,8 +1,6 @@
 package main
 
 import (
-	"fmt"
-	"math"
 	"slices"
 	"strings"
 	"time"
@@ -244,7 +242,7 @@ func (d *desktop) providerListRow(ctx *n.Context, entry c.ProviderSettingsEntry)
 	}
 	row.Children(func() {
 		assets.ProviderLogo(ctx, entry.Config.Kind, t.Tokens.Dark).Size(20, 20).Shrink(0).AccessHidden(true)
-		n.Column(ctx).Grow(1).MinWidth(0).Gap(2).Children(func() {
+		title := func() {
 			n.Row(ctx).FillWidth().MinWidth(0).AlignItems(n.Center).Gap(8).Children(func() {
 				n.Text(ctx, entry.Config.DisplayName).MinWidth(0).SingleLine().FontWeight(500)
 				d.providerVersion(ctx, entry, action)
@@ -252,19 +250,48 @@ func (d *desktop) providerListRow(ctx *n.Context, entry c.ProviderSettingsEntry)
 					d.providerMaintenanceControl(ctx, entry, action, *method)
 				}
 			})
-			n.Row(ctx).FillWidth().MinWidth(0).AlignItems(n.Center).Gap(6).Children(func() {
+		}
+		condition := func() {
+			n.Row(ctx).Shrink(0).Gap(6).AlignItems(n.Center).Children(func() {
 				d.providerStatusDot(ctx, dot)
 				n.Text(ctx, status).Shrink(0).SingleLine().TextColor(color).Role(n.RoleStatus)
-				if entry.Snapshot != nil && entry.Config.Enabled && entry.Snapshot.Status != "checking" {
-					d.providerAccountStatus(ctx, card, entry.Snapshot.Auth)
-				} else {
-					card.account, card.revealAccount = "", false
-				}
+			})
+		}
+		signIn := func() {
+			if entry.Snapshot == nil || !entry.Config.Enabled || entry.Snapshot.Status == "checking" {
+				card.account, card.revealAccount = "", false
+			} else if state, ok := d.providerAccountState(id); ok && len(state.Accounts) > 0 {
+				d.providerDefaultAccountStatus(ctx, entry, card, state)
+			} else {
+				d.providerAccountStatus(ctx, card, entry.Snapshot.Auth)
+			}
+		}
+		var usage func(*n.Context)
+		if entry.Config.Enabled {
+			usage = d.providerListUsage(entry, ctx.Now())
+		}
+		n.Column(ctx).Grow(1).MinWidth(0).Gap(2).Children(func() {
+			if usage != nil {
+				// The limits sit beside the short lines, so the sign-in has
+				// the row's whole width and is never cut short by them.
+				n.Row(ctx).FillWidth().MinWidth(0).Gap(12).AlignItems(n.Center).Children(func() {
+					n.Column(ctx).Grow(1).MinWidth(0).Gap(2).Children(func() {
+						title()
+						condition()
+					})
+					usage(ctx.Key("usage"))
+				})
+				signIn()
+				return
+			}
+			title()
+			// The line wraps rather than cutting any part of it short; the
+			// sign-in's parts move to the next line together.
+			n.Row(ctx).FillWidth().MinWidth(0).Wrap().AlignItems(n.Center).Gap(12).Children(func() {
+				condition()
+				signIn()
 			})
 		})
-		if entry.Config.Enabled {
-			d.providerListUsage(ctx.Key("usage"), entry)
-		}
 		if action == "install" && method != nil {
 			d.providerMaintenanceControl(ctx, entry, action, *method)
 		}
@@ -285,23 +312,63 @@ func (d *desktop) providerListRow(ctx *n.Context, entry c.ProviderSettingsEntry)
 	}
 }
 
-// providerListUsage shows how much of the tightest limit window is left,
-// matching the status bar summary.
-func (d *desktop) providerListUsage(ctx *n.Context, entry c.ProviderSettingsEntry) {
-	t, tr := d.theme, d.tr
-	value := d.providerEntryUsage(entry, ctx.Now())
-	window := tightestProviderUsageWindow(value)
-	if window == nil {
-		return
+// providerListUsage draws how much of the default account's limits is left,
+// as its card on the detail page does; nil when that is unknown.
+func (d *desktop) providerListUsage(entry c.ProviderSettingsEntry, now time.Time) func(*n.Context) {
+	const width = 240
+	tr := d.tr
+	name := entry.Config.DisplayName
+	state, hasAccounts := d.providerAccountState(entry.Config.InstanceID)
+	if until, exhausted := providerAccountsExhausted(entry.Config, state, now); hasAccounts && exhausted {
+		// No account can take over, so nothing is left whatever the default
+		// account's own windows say.
+		tip := tr.ChatAccountsExhaustedUnknown()
+		if until != nil {
+			tip = tr.ChatAccountsExhausted(providerAccountTime(*until))
+		}
+		return func(ctx *n.Context) {
+			n.Row(ctx).Width(width).Shrink(0).Children(func() {
+				d.providerQuotaLine(ctx.Key("exhausted"), "", name+" "+tip, tip, &c.ProviderUsageWindow{UsedPercent: 100})
+			})
+		}
 	}
-	name := providerUsageWindowName(tr, window, window == value.Session)
-	n.Row(ctx).Width(112).Shrink(0).Gap(8).AlignItems(n.Center).Children(func() {
-		n.Box(ctx).Grow(1).MinWidth(0).Children(func() {
-			d.providerQuotaBar(ctx, window, entry.Config.DisplayName+" "+name)
-		})
-		n.Text(ctx, fmt.Sprintf("%d%%", int(math.Round(100-window.UsedPercent)))).SingleLine().Shrink(0).MinWidth(34).TextAlign(n.End).
-			FontSize(t.SmallFontSize()).FontFeatures("tnum").TextColor(d.providerUsageTone(window)).AccessHidden(true)
-	})
+	value := d.providerEntryUsage(entry, now)
+	if tightestProviderUsageWindow(value) == nil {
+		return nil
+	}
+	account := ""
+	if hasAccounts && len(state.Accounts) > 0 {
+		account = d.providerAccountLabel(state, state.ActiveAccountID)
+	}
+	return func(ctx *n.Context) { d.providerQuotaLines(ctx, value, name, account, width) }
+}
+
+// providerAccountsExhausted reports an instance that switches accounts on
+// its own with none left to work on: the default account and every one
+// switching may pick wait for their limits. until is when the first one can
+// work again.
+func providerAccountsExhausted(config c.ProviderSettingsConfig, state c.ProviderAccountState, now time.Time) (*time.Time, bool) {
+	if config.AccountSwitching != c.ProviderAccountSwitchingAutomatic || len(state.Accounts) == 0 {
+		return nil, false
+	}
+	var until *time.Time
+	for _, entry := range providerAccountRotation(state) {
+		if active := entry.AccountID == nil && state.ActiveAccountID == nil || entry.AccountID != nil && state.ActiveAccountID != nil && *entry.AccountID == *state.ActiveAccountID; entry.Paused && !active {
+			// Switching never picks it.
+			continue
+		}
+		if entry.CooldownUntil == nil {
+			return nil, false
+		}
+		at, err := time.Parse(time.RFC3339Nano, *entry.CooldownUntil)
+		if err != nil || !at.After(now) {
+			return nil, false
+		}
+		if until == nil || at.Before(*until) {
+			until = &at
+		}
+	}
+	return until, true
 }
 
 func (d *desktop) providerDetailPage(ctx *n.Context, entry c.ProviderSettingsEntry, width float32) {
@@ -312,7 +379,12 @@ func (d *desktop) providerDetailPage(ctx *n.Context, entry c.ProviderSettingsEnt
 	method := preferredProviderMaintenanceMethod(entry, action)
 	accounts, hasAccounts := d.providerAccountState(id)
 	usage := d.providerUsageFor(id, accounts.ActiveAccountID, ctx.Now())
-	hasUsage := hasAccounts && (usage.Session != nil || usage.Weekly != nil || usage.Status == "fetching")
+	// With more than one account each account's row shows its own usage.
+	hasUsage := hasAccounts && len(accounts.Accounts) == 0 && (usage.Session != nil || usage.Weekly != nil || usage.Status == "fetching")
+	if hasAccounts && len(accounts.Accounts) > 0 && providerAccountUsageKind(entry.Config.Kind) && s.usageRead != id && !d.providerUsage.refreshing {
+		s.usageRead = id
+		d.requestProviderUsage(c.ProviderUsageRefresh{ProviderInstanceID: &id, AllAccounts: true}, false)
+	}
 	manualUpdate := action == "update" && method != nil && !method.Direct && method.CommandPreview != nil
 	n.Column(ctx).FillWidth().Gap(24).Children(func() {
 		// The back button sits outside the trail, nudged left so the trail
@@ -452,8 +524,11 @@ func (d *desktop) providerOverviewTab(ctx *n.Context, entry c.ProviderSettingsEn
 			})
 		}
 		if hasAccounts {
-			section := d.providerSettingsSection(ctx.Key("accounts"), tr.SettingsProvidersAccounts(), func() {
-				d.providerAccountsGroup(ctx, accounts, d.providerAccountRowFor(id))
+			row := d.providerAccountRowFor(id)
+			section := d.providerSettingsDescribedSection(ctx.Key("accounts"), tr.SettingsProvidersAccounts(), "", func() {
+				d.providerAccountAddButton(ctx, accounts, row)
+			}, func() {
+				d.providerAccountsGroup(ctx, entry.Config, accounts, row)
 			}).TabStop(false)
 			if d.settings.reveal == "provider-"+id+"-accounts" {
 				section.Focus().ScrollIntoView(n.ScrollIntoViewOptions{Block: n.ScrollCenter})

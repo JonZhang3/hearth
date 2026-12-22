@@ -384,3 +384,26 @@ func providerSettingsStatesEqual(left, right providerSettingsState) bool {
 	b, errB := json.Marshal([]any{right.instances, right.settings})
 	return errA == nil && errB == nil && bytes.Equal(a, b)
 }
+
+// LegacyShadowHomes returns, by instance, the Codex shadow homes earlier
+// releases signed in from.
+func (s *ProviderSettingsStore) LegacyShadowHomes() map[string]string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.err != nil {
+		return nil
+	}
+	return maps.Clone(s.state.legacyShadowHomes)
+}
+
+// ForgetLegacyShadowHome removes shadow_home from an instance once its
+// sign-in moved into an account. Its directory stays.
+func (s *ProviderSettingsStore) ForgetLegacyShadowHome(id string) error {
+	_, err := s.update(func(raw []byte, state providerSettingsState) ([]byte, error) {
+		if state.legacyShadowHomes[id] == "" {
+			return raw, nil
+		}
+		return hearthconfig.EditValue(raw, []string{"providers", "instances", id}, "shadow_home", nil)
+	})
+	return err
+}

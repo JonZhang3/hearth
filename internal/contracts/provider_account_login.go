@@ -11,6 +11,8 @@ type ProviderAccountLoginInput struct {
 type ProviderAccountLoginProgress struct {
 	Text   string `json:"text"`
 	Active bool   `json:"active"`
+	// Secret is set when what the person answers must not be shown.
+	Secret bool `json:"secret"`
 }
 type ProviderAccountCancelResult struct {
 	Cancelled bool `json:"cancelled"`
@@ -42,7 +44,8 @@ func ParseProviderAccountLoginInput(data []byte) (*ProviderAccountLoginInput, er
 }
 func ParseProviderAccountLoginProgress(data []byte) (*ProviderAccountLoginProgress, error) {
 	o := readSchemaObject(data)
-	result := &ProviderAccountLoginProgress{Text: o.text("text", 0, 32768), Active: o.boolean("active")}
+	o.defaultValue("secret", "true")
+	result := &ProviderAccountLoginProgress{Text: o.text("text", 0, 32768), Active: o.boolean("active"), Secret: o.boolean("secret")}
 	return result, o.err
 }
 func ParseProviderAccountCancelResult(data []byte) (*ProviderAccountCancelResult, error) {

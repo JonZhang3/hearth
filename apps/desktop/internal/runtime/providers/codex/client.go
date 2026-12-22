@@ -79,7 +79,7 @@ func StartWithFrameLimit(binary, cwd string, environment []string, overrides []s
 		return nil, errors.New("Codex executable and cwd must be absolute")
 	}
 	args := []string{"app-server"}
-	for _, override := range overrides {
+	for _, override := range append(HomeOverrides(environmentHome(environment)), overrides...) {
 		args = append(args, "--config", override)
 	}
 	cmd := exec.Command(binary, args...)

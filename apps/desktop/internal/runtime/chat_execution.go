@@ -69,6 +69,10 @@ type chatExecution struct {
 	turnHasDiff        bool
 	turnEdited         map[string]string
 
+	// resending is set once the prompt goes on to another account, which then
+	// owns the browser route.
+	resending atomic.Bool
+
 	timing *chatTurnTiming
 }
 
@@ -146,10 +150,14 @@ type chatNativeSession struct {
 // StartTurn registers the command durably before slow Provider startup. A retry
 // of an accepted command observes the same submission, never another execution.
 func (service *ChatService) StartTurn(input c.ChatSendInput) (*c.ChatTurnStartResult, error) {
-	return service.startTurn(input, nil)
+	return service.startTurn(input, nil, nil)
 }
 
-func (service *ChatService) startTurn(input c.ChatSendInput, browserRoute c.BrowserAgentHost) (*c.ChatTurnStartResult, error) {
+// startTurn sends a message. resend is set for a prompt sent again on the next
+// account: it goes before the messages queued behind the Turn that failed,
+// and they follow it as they would have followed that Turn. A plan it carries
+// out is still reserved for it.
+func (service *ChatService) startTurn(input c.ChatSendInput, browserRoute c.BrowserAgentHost, resend *chatAccountSwitch) (*c.ChatTurnStartResult, error) {
 	trimmed := strings.TrimSpace(input.Content)
 	input.Document = core.TrimChatDocument(input.Content, trimmed, input.Document)
 	input.Content = trimmed
@@ -278,14 +286,19 @@ func (service *ChatService) startTurn(input c.ChatSendInput, browserRoute c.Brow
 		if input.Mode == c.ChatSendDirect && active == nil && thread.Status == "running" {
 			return sshPromptError("CHAT_TURN_RUNNING", "The active Chat turn is unavailable.")
 		}
-		busy := active != nil || thread.Status == "running"
-		backlog := thread.MessageQueue != nil && len(thread.MessageQueue.Items) > 0
+		waiting := resend == nil && service.storage.resending[thread.ID] != ""
+		if waiting && input.Mode == c.ChatSendIndependent && sourcePlan == nil {
+			// The prompt before this one is about to be sent on another account.
+			input.Mode = c.ChatSendQueue
+		}
+		busy := active != nil || thread.Status == "running" || waiting
+		backlog := resend == nil && thread.MessageQueue != nil && len(thread.MessageQueue.Items) > 0
 		deferred = input.Mode == c.ChatSendDirect && busy
 		queued = !deferred && input.Mode != c.ChatSendDirect && (busy || backlog)
 		if queued && (input.Mode != c.ChatSendQueue || sourcePlan != nil) {
 			return sshPromptError("CHAT_TURN_RUNNING", "The Chat already has an active Turn.")
 		}
-		if sourcePlan != nil {
+		if sourcePlan != nil && resend == nil {
 			if input.ComposerDraft != nil || input.ExpectedDraftRevision != nil {
 				return errors.New("Plan implementation cannot consume a Composer draft")
 			}
@@ -293,9 +306,9 @@ func (service *ChatService) startTurn(input c.ChatSendInput, browserRoute c.Brow
 			if err != nil {
 				return err
 			}
-		} else if len(thread.PlanExecution) != 0 {
+		} else if sourcePlan == nil && len(thread.PlanExecution) != 0 {
 			return errors.New("Plan implementation is still running")
-		} else if !queued && !deferred {
+		} else if sourcePlan == nil && !queued && !deferred {
 			thread.PendingPlanRequest = nil
 		}
 		if thread.SideMode == c.ChatSideModeReadOnly && thread.ParentThreadID != nil {
@@ -330,6 +343,9 @@ func (service *ChatService) startTurn(input c.ChatSendInput, browserRoute c.Brow
 			if input.Source == "user" && thread.MessageQueue != nil && len(thread.MessageQueue.Items) == 0 {
 				thread.MessageQueue = nil
 			}
+			if resend != nil && thread.MessageQueue != nil && !resend.queuePaused {
+				thread.MessageQueue.Paused, thread.MessageQueue.Reason = false, ""
+			}
 			if thread.MessageCount == 0 && !thread.ManualTitle && thread.Title == c.DefaultChatTitle {
 				content := input.Content
 				if thread.IsSideChat() {
@@ -356,6 +372,7 @@ func (service *ChatService) startTurn(input c.ChatSendInput, browserRoute c.Brow
 				return err
 			}
 			beginChatTurnConfiguration(thread)
+			delete(service.storage.resending, thread.ID)
 			thread.Status = "running"
 			thread.ActiveTurnID = &logical
 			thread.LatestTurn = &c.ChatLatestTurn{TurnID: logical, State: "running", RequestedAt: input.CreatedAt}
@@ -482,9 +499,10 @@ func (service *ChatService) chatLaunchEnvironment(thread c.ChatThread, config c.
 	if err != nil {
 		return config, nil, "", err
 	}
-	if config.Kind == "pi" {
+	if _, account := overrides["PI_CODING_AGENT_DIR"]; config.Kind == "pi" && !account {
 		env["PI_CODING_AGENT_DIR"] = providerPiAgentDir(config, home, cwd)
 	}
+	setPiAccountSessions(env, overrides, cwd)
 
 	return config, env, home, nil
 }
@@ -551,7 +569,7 @@ func (service *ChatService) resolveChatLaunch(thread c.ChatThread) (*chatLaunchT
 	if target.native, err = service.storage.readChatNativeSession(thread.ID); err != nil {
 		return nil, err
 	}
-	if n := target.native; n != nil && (n.CWD != worktree.Path || n.ProviderInstanceID != target.config.InstanceID || n.Provider != target.config.Kind || !equalChatAccounts(n.ProviderAccountID, thread.ProviderAccountID)) {
+	if n := target.native; n != nil && (n.CWD != worktree.Path || n.ProviderInstanceID != target.config.InstanceID || n.Provider != target.config.Kind) {
 		return nil, errors.New("Provider session ownership mismatch")
 	}
 	return target, nil
@@ -574,7 +592,7 @@ func (service *ChatService) runTurn(ctx context.Context, execution *chatExecutio
 	browserCtx, stopBrowser := context.WithCancel(ctx)
 	defer func() {
 		stopBrowser()
-		if execution.queueItem == nil || execution.queueCommitted {
+		if !execution.resending.Load() && (execution.queueItem == nil || execution.queueCommitted) {
 			finishBrowserRoute(execution.browserRoute, thread.ID, thread.WorktreeID)
 		}
 	}()
@@ -876,7 +894,7 @@ func (service *ChatService) runTurn(ctx context.Context, execution *chatExecutio
 			return err
 		}
 		if message != nil && message.ThreadID == thread.ID {
-			recordAcceptedChatModel(current, write, message, thread.ModelID)
+			service.storage.recordAcceptedChatConfigurationLocked(current, write, message, thread.ModelID, thread.ProviderAccountID)
 			message.Status = "done"
 			if result.Turn.ID != "" && message.Source != "agent-notification" {
 				boundary := chatEditBoundary{Provider: "codex", SourceThreadID: thread.ID, SessionID: opened.Thread.ID, Kind: "before-turn", NativeID: result.Turn.ID}

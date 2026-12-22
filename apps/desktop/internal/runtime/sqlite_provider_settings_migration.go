@@ -3,6 +3,7 @@ package runtime
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -206,12 +207,43 @@ func exportProviderSettings(path string, legacy legacyProviderSettings, merge bo
 		}
 	}
 	var configs []c.ProviderInstanceConfig
+	// The database named each variable's Runtime source. Those references go
+	// to env, which the store moves into environment with their values.
+	references := map[string]map[string]string{}
+	// A shadow home goes to shadow_home, whose sign-in the account owner
+	// moves into an account of the instance.
+	shadows := map[string]string{}
 	for _, stored := range legacy.instances {
-		config, err := c.ParseProviderInstanceConfig([]byte(stored))
+		var fields map[string]json.RawMessage
+		if json.Unmarshal([]byte(stored), &fields) != nil {
+			continue
+		}
+		var bindings map[string]string
+		_ = json.Unmarshal(fields["environmentVariables"], &bindings)
+		delete(fields, "environmentVariables")
+		var shadow string
+		_ = json.Unmarshal(fields["shadowHomePath"], &shadow)
+		delete(fields, "shadowHomePath")
+		raw, err := json.Marshal(fields)
+		if err != nil {
+			continue
+		}
+		config, err := c.ParseProviderInstanceConfig(raw)
 		if err != nil || !providerInstanceIDPattern.MatchString(config.InstanceID) {
 			continue
 		}
 		configs = append(configs, *config)
+		if shadow != "" && config.Kind == "codex" {
+			shadows[config.InstanceID] = shadow
+		}
+		for target, source := range bindings {
+			if c.ValidEnvironmentName(target) && c.ValidEnvironmentName(source) {
+				if references[config.InstanceID] == nil {
+					references[config.InstanceID] = map[string]string{}
+				}
+				references[config.InstanceID][target] = "$" + source
+			}
+		}
 	}
 	var instances []c.ProviderInstanceConfig
 	for _, config := range configs {
@@ -221,8 +253,6 @@ func exportProviderSettings(path string, legacy legacyProviderSettings, merge bo
 				switch field.name {
 				case "home":
 					config.HomePath = nil
-				case "shadow_home":
-					config.ShadowHomePath = nil
 				case "agent_dir":
 					config.AgentDir = nil
 				case "server_url":
@@ -257,8 +287,19 @@ func exportProviderSettings(path string, legacy legacyProviderSettings, merge bo
 	export := func(data []byte) ([]byte, error) {
 		for i := range instances {
 			var err error
-			if data, err = editProviderInstance(data, &instances[i], instances[i].InstanceID); err != nil {
+			id := instances[i].InstanceID
+			if data, err = editProviderInstance(data, &instances[i], id); err != nil {
 				return nil, err
+			}
+			if len(references[id]) > 0 {
+				if data, err = hearthconfig.EditValue(data, []string{"providers", "instances", id}, "env", references[id]); err != nil {
+					return nil, err
+				}
+			}
+			if shadow := shadows[id]; shadow != "" {
+				if data, err = hearthconfig.EditValue(data, []string{"providers", "instances", id}, "shadow_home", shadow); err != nil {
+					return nil, err
+				}
 			}
 		}
 		return applyProviderSettingsEdits(data, edits)

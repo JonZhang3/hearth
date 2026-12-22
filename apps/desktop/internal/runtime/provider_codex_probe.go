@@ -18,7 +18,7 @@ import (
 
 // NewCodexProbe binds the real CLI/app-server discovery sequence. This is
 // a probe adapter only; Chat sessions and Registry event ownership remain separate.
-func NewCodexProbe(config c.ProviderInstanceConfig, home, cwd string, environment func() map[string]string, overrides map[string]*string) (*ProviderProbeAdapter, error) {
+func NewCodexProbe(config c.ProviderInstanceConfig, home, cwd string, environment func() map[string]string, account func() (map[string]*string, error)) (*ProviderProbeAdapter, error) {
 	raw, err := json.Marshal(config)
 	if err != nil {
 		return nil, err
@@ -30,15 +30,6 @@ func NewCodexProbe(config c.ProviderInstanceConfig, home, cwd string, environmen
 	if checked.Kind != "codex" || environment == nil || !filepath.IsAbs(home) || !filepath.IsAbs(cwd) {
 		return nil, errors.New("Codex probe requires Codex config and absolute Runtime paths")
 	}
-	owned := map[string]*string{}
-	for key, value := range overrides {
-		if value == nil {
-			owned[key] = nil
-		} else {
-			copy := *value
-			owned[key] = &copy
-		}
-	}
 	return &ProviderProbeAdapter{InstanceID: checked.InstanceID, Checking: func() c.ProviderSnapshot {
 		snapshot := codexProbeBase(*checked)
 		snapshot.Status = "checking"
@@ -46,7 +37,12 @@ func NewCodexProbe(config c.ProviderInstanceConfig, home, cwd string, environmen
 		snapshot.SupportsAutoAcceptPermissions = &disabled
 		return snapshot
 	}, Probe: func(ctx context.Context) (c.ProviderSnapshot, error) {
-		return runCodexProbe(ctx, *checked, home, cwd, environment(), owned), nil
+		var overrides map[string]*string
+		var accountErr error
+		if account != nil {
+			overrides, accountErr = account()
+		}
+		return runCodexProbe(ctx, *checked, home, cwd, environment(), overrides, accountErr), nil
 	}}, nil
 }
 func codexProbeBase(config c.ProviderInstanceConfig) c.ProviderSnapshot {
@@ -63,7 +59,7 @@ func probeEnvironmentEntries(environment map[string]string) []string {
 	sort.Strings(entries)
 	return entries
 }
-func runCodexProbe(ctx context.Context, config c.ProviderInstanceConfig, home, cwd string, source map[string]string, overrides map[string]*string) c.ProviderSnapshot {
+func runCodexProbe(ctx context.Context, config c.ProviderInstanceConfig, home, cwd string, source map[string]string, overrides map[string]*string, accountErr error) c.ProviderSnapshot {
 	snapshot := codexProbeBase(config)
 	fail := func(err error) c.ProviderSnapshot {
 		if snapshot.Installed {
@@ -73,8 +69,8 @@ func runCodexProbe(ctx context.Context, config c.ProviderInstanceConfig, home, c
 		snapshot.Message = &message
 		return snapshot
 	}
-	env, err := BuildProviderEnvironment(config, source, nil, home, cwd)
-	if err != nil {
+	env, err := BuildProviderEnvironment(config, source, overrides, home, cwd)
+	if err = errors.Join(accountErr, err); err != nil {
 		return fail(err)
 	}
 	commandOptions := providers.ProbeCommandOptions{Cwd: cwd, Env: probeEnvironmentEntries(env), Kind: "codex"}
@@ -90,16 +86,7 @@ func runCodexProbe(ctx context.Context, config c.ProviderInstanceConfig, home, c
 	if !checkProviderVersion(&snapshot) {
 		return snapshot
 	}
-	clientEnv, err := BuildProviderEnvironment(config, source, overrides, home, cwd)
-	if err != nil {
-		return fail(err)
-	}
-	// The original createClient overlays the configured home after environment
-	// preparation, including its literal spelling rather than resolving it again.
-	if config.HomePath != nil && *config.HomePath != "" {
-		clientEnv["CODEX_HOME"] = *config.HomePath
-	}
-	entries := probeEnvironmentEntries(clientEnv)
+	entries := commandOptions.Env
 	var client *codex.Client
 	err = providers.LaunchProviderProcess(config.BinaryPath, cwd, entries, func(path string) error { var err error; client, err = codex.Start(path, cwd, entries, nil); return err })
 	if err != nil {

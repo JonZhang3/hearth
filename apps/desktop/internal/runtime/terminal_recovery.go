@@ -167,6 +167,30 @@ func (r *terminalRecovery) resumeArgs(piRoot, piExplicitFile string) ([]string, 
 	return nil, terminalRecoveryUnavailable()
 }
 
+// terminalConversationWritten reports whether the agent wrote the saved
+// session's conversation where the account it starts on reads it. Pi's
+// session file is checked when its resume arguments are built.
+func terminalConversationWritten(r *terminalRecovery, env map[string]string, home, cwd, directory string) bool {
+	switch r.kind {
+	case "claude":
+		return len(claudeSessionFiles(env, home, cwd, r.session)) > 0
+	case "codex":
+		if !terminalRecoverySessionID.MatchString(r.session) {
+			return true
+		}
+		for _, pattern := range []string{filepath.Join("sessions", "*", "*", "*"), "archived_sessions"} {
+			// Codex compresses the sessions it has not touched for a while.
+			for _, extension := range []string{".jsonl", ".jsonl.zst"} {
+				if matches, _ := filepath.Glob(filepath.Join(directory, pattern, "rollout-*"+r.session+"*"+extension)); len(matches) > 0 {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	return true
+}
+
 func terminalRecoveryUnavailable() error {
 	return sshPromptError("TERMINAL_RECOVERY_UNAVAILABLE", "The saved Provider terminal session is unavailable.")
 }

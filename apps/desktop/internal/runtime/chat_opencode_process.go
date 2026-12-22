@@ -1,7 +1,6 @@
 package runtime
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -135,7 +134,7 @@ func (state *ProviderRegistryState) permitsOpenCodeHost(cfg c.ProviderInstanceCo
 	slot := state.probes.slots[cfg.InstanceID]
 	return ok && current.Enabled && current.Kind == "opencode" && current.ServerURL == nil &&
 		current.BinaryPath == cfg.BinaryPath && slices.Equal(current.LaunchArgs, cfg.LaunchArgs) &&
-		bytes.Equal(current.EnvironmentVariables, cfg.EnvironmentVariables) &&
+		slices.Equal(current.EnvironmentVariables, cfg.EnvironmentVariables) &&
 		(slot == nil || slot.adapterGeneration == 0 || slot.authority != nil)
 }
 
@@ -198,14 +197,16 @@ func (s *ChatService) acquireOpenCodeWorktree(ctx context.Context, cfg c.Provide
 	if !filepath.IsAbs(data) {
 		data = filepath.Join(home, ".local", "share")
 	}
-	// The environment binding identifies the source. A rotation within that
-	// source must drain the old process, even when the secret value changes.
-	var bindings map[string]string
-	_ = json.Unmarshal(cfg.EnvironmentVariables, &bindings)
-	credentials := map[string]string{}
+	// A credential is identified by where it comes from, configured or
+	// inherited, not by its value: a new value drains the old process.
+	configured := map[string]bool{}
+	for _, variable := range cfg.EnvironmentVariables {
+		configured[variable.Name] = true
+	}
+	credentials := map[string]bool{}
 	for name := range env {
 		if strings.HasSuffix(name, "_API_KEY") || strings.HasSuffix(name, "_ACCESS_TOKEN") || name == "OPENCODE_AUTH_CONTENT" {
-			credentials[name] = bindings[name]
+			credentials[name] = configured[name]
 		}
 	}
 	sources, _ := json.Marshal(credentials)

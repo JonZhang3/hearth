@@ -236,11 +236,15 @@ func (p *chatProviderTurn) runPi(parent context.Context) (result error) {
 		promptSent = true
 		return nil
 	}
-	completeWithUsage := func() error {
+	// Why the Turn failed is told however it ends.
+	complete := func() error {
 		if status == "failed" && responseError != "" {
 			return readChatFailure(errors.New(responseError), responseError, time.Now())
 		}
-		result := p.complete(status)
+		return p.complete(status)
+	}
+	completeWithUsage := func() error {
+		result := complete()
 		if result != nil && !errors.Is(result, errChatTurnComplete) {
 			return result
 		}
@@ -502,7 +506,7 @@ func (p *chatProviderTurn) runPi(parent context.Context) (result error) {
 						discardProcess = true
 					}
 					if discardProcess {
-						return p.complete(status)
+						return complete()
 					}
 					return completeWithUsage()
 				}
@@ -818,7 +822,7 @@ func (p *chatProviderTurn) runPi(parent context.Context) (result error) {
 				}
 				if steering != nil && steerAck {
 					discardProcess = true
-					return p.complete(status)
+					return complete()
 				}
 			}
 		}

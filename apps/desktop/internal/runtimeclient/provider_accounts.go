@@ -64,9 +64,9 @@ func (owner *Connection) RemoveProviderAccount(ctx context.Context, input c.Prov
 
 // AddProviderAccount keeps the original 620-second login deadline and never
 // retries a request whose durable outcome is unknown after disconnection.
-func (client *Client) AddProviderAccount(ctx context.Context, input c.ProviderAccountMutationInput) (*c.ProviderAccountLoginResult, error) {
+func (client *Client) AddProviderAccount(ctx context.Context, input c.ProviderAccountAddInput) (*c.ProviderAccountLoginResult, error) {
 	raw, _ := json.Marshal(input)
-	checked, err := c.ParseProviderAccountMutationInput(raw)
+	checked, err := c.ParseProviderAccountAddInput(raw)
 	if err != nil {
 		return nil, err
 	}
@@ -132,7 +132,7 @@ func (client *Client) SendProviderAccountLoginInput(ctx context.Context, input c
 	}
 	return nil
 }
-func (owner *Connection) AddProviderAccount(ctx context.Context, input c.ProviderAccountMutationInput) (*c.ProviderAccountLoginResult, error) {
+func (owner *Connection) AddProviderAccount(ctx context.Context, input c.ProviderAccountAddInput) (*c.ProviderAccountLoginResult, error) {
 	client, err := owner.Require(ctx)
 	if err != nil {
 		return nil, err

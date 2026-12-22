@@ -81,6 +81,9 @@ func (service *ChatService) CreateSideChat(ctx context.Context, input c.ChatSide
 	if native == nil || native.Provider != config.Kind || native.ProviderInstanceID != config.InstanceID || native.ResumeCursor == nil || native.ResumeCursor.ThreadID == "" {
 		return nil, sshPromptError("CHAT_SIDE_NOT_STARTED", "Side chat is available once this Chat starts. Send your first message to start it.")
 	}
+	// A running parent holds its session on the account it started with,
+	// whatever is chosen for its next Turn.
+	thread.ProviderAccountID = native.ProviderAccountID
 	worktree, err := service.historyWorktree(thread.WorktreeID)
 	if err != nil {
 		return nil, err
@@ -151,7 +154,7 @@ func (service *ChatService) commitSideChat(parent c.ChatThread, native chatNativ
 		ID: id, WorktreeID: parent.WorktreeID, ParentThreadID: &parent.ID, CreatedBy: c.ChatCreatedBySide,
 		Title: c.DefaultChatTitle, SideMode: mode,
 		ProviderInstanceID: parent.ProviderInstanceID, ProviderAccountID: parent.ProviderAccountID,
-		ModelID: parent.ModelID, ModelOptions: maps.Clone(parent.ModelOptions), LastAcceptedModelID: parent.LastAcceptedModelID,
+		ModelID: parent.ModelID, ModelOptions: maps.Clone(parent.ModelOptions), LastAcceptedModelID: parent.LastAcceptedModelID, LastAcceptedAccountID: parent.LastAcceptedAccountID,
 		RuntimeMode: parent.RuntimeMode, InteractionMode: "default", AutoAcceptPermissions: parent.AutoAcceptPermissions,
 		// The forked session belongs to the parent's Provider and account.
 		ConfigurationLocked: true, Status: "idle", NextOrdinal: 1, CreatedAt: now, UpdatedAt: now,

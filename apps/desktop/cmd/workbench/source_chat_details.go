@@ -57,6 +57,7 @@ type chatDetailsPanel struct {
 	trigger        *time.Time
 	close          func()
 	chat           *chatView
+	terminal       *desktopTerminal
 }
 
 func (view *chatView) detailsPanel() chatDetailsPanel {
@@ -69,7 +70,7 @@ func (view *chatView) detailsPanel() chatDetailsPanel {
 func (view *desktopTerminal) detailsPanel() chatDetailsPanel {
 	return chatDetailsPanel{
 		open: view.detailsOpen, floating: true, trigger: &view.detailsTriggerFrame,
-		close: func() { view.detailsOpen = false },
+		close: func() { view.detailsOpen = false }, terminal: view,
 	}
 }
 
@@ -143,6 +144,17 @@ func (d *desktop) sourceChatDetails(ctx *n.Context, worktree string, p chatDetai
 			host = *binding.Label
 		}
 		connection = d.sshAuth.connections[*binding.Host.ConnectionProfileID]
+	}
+	// Who the agent runs as heads the card, apart from where it runs.
+	shown := false
+	switch {
+	case p.chat != nil:
+		shown = d.chatDetailsAccount(ctx.Key("account"), p.chat)
+	case p.terminal != nil:
+		shown = d.terminalDetailsAccount(ctx.Key("account"), p.terminal)
+	}
+	if shown {
+		d.chatDetailsSeparator(ctx.Key("account-separator"))
 	}
 	// Match the ghost-button rows below (14 padding, 6 gap) so icons share one column.
 	n.Row(ctx).FillWidth().Height(32).PaddingX(14).Gap(6).AlignItems(n.Center).Children(func() {

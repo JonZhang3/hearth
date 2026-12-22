@@ -218,7 +218,7 @@ func (service *ChatService) composerMCPStatus(ctx context.Context, id string) ([
 		return nil, err
 	}
 	if native != nil && native.ResumeCursor != nil && native.ResumeCursor.ThreadID != "" {
-		if host := service.runningCodexHost(*snapshot.Thread.ProviderInstanceID, chatAccount(snapshot.Thread)); host != nil {
+		if host := service.runningCodexHost(native.ProviderInstanceID, native.account()); host != nil {
 			defer host.release()
 			if host.holds(native.ResumeCursor.ThreadID) {
 				return listCodexComposerMCP(ctx, host.host.Client(), native.ResumeCursor.ThreadID)
@@ -368,7 +368,7 @@ func (service *ChatService) runComposerCompaction(ctx context.Context, thread c.
 		if err != nil {
 			return err
 		}
-		if session == nil || session.ResumeCursor == nil || session.ResumeCursor.ThreadID == "" || session.Provider != cfg.Kind || session.ResumeCursor.Provider != cfg.Kind || session.ProviderInstanceID != cfg.InstanceID || session.CWD != worktree.Path || !equalChatAccounts(session.ProviderAccountID, thread.ProviderAccountID) {
+		if session == nil || session.ResumeCursor == nil || session.ResumeCursor.ThreadID == "" || session.Provider != cfg.Kind || session.ResumeCursor.Provider != cfg.Kind || session.ProviderInstanceID != cfg.InstanceID || session.CWD != worktree.Path {
 			return errors.New("Chat session changed before compaction")
 		}
 		owned, env, home, err := service.chatLaunchEnvironment(thread, *cfg, worktree.Path)

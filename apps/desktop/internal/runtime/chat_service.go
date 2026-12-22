@@ -54,6 +54,7 @@ type ChatService struct {
 	// still be read from its new Worktree.
 	moveFileAccess      func(from string, view *c.ChatView)
 	accounts            *ProviderAccountExecutions
+	accountLimits       func(instance string, account *string, resetsAt *string, backend string) (ProviderAccountLimit, error)
 	usage               *ProviderUsage
 	mcp                 *McpSettings
 	browserHost         c.BrowserAgentHost
@@ -600,7 +601,7 @@ func (service *ChatService) Handle(ctx context.Context, request c.Request) (any,
 			return nil, err
 		}
 		route, _ := ctx.Value(relayBrowserRouteKey{}).(c.BrowserAgentHost)
-		return service.startTurn(input, route)
+		return service.startTurn(input, route, nil)
 	case "chat.turn.interrupt":
 		if identity.ThreadID == "" {
 			return nil, errors.New("Thread identity required")

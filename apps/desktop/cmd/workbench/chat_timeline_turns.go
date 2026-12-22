@@ -138,8 +138,8 @@ func chatTimelineTurnRanges(messages []c.ChatMessage, activities []c.ChatActivit
 	messageTurn := func(row *c.ChatMessage) string { return (chatTimelineEntry{message: row}).turnID() }
 	activityTurn := func(row *c.ChatActivity) string {
 		id := (chatTimelineEntry{activity: row}).turnID()
-		if id == "" && row.EventType == c.ChatModelChanged {
-			// The model notice precedes its accepted prompt at the same ordinal.
+		if id == "" && row.ConfigurationNotice() {
+			// The notice precedes its accepted prompt at the same ordinal.
 			if i, found := slices.BinarySearchFunc(messages, row.Ordinal, func(m c.ChatMessage, ordinal int) int {
 				return cmp.Compare(m.Ordinal, ordinal)
 			}); found {

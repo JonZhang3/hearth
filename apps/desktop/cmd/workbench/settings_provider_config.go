@@ -88,8 +88,7 @@ func (d *desktop) providerConfigFields(config c.ProviderSettingsConfig) []provid
 	switch config.Kind {
 	case "codex":
 		fields = append(fields,
-			providerConfigField{key: "homePath", label: tr.SettingsProvidersHomePath(), value: value(config.HomePath), placeholder: "~/.codex", nullable: true},
-			providerConfigField{key: "shadowHomePath", label: tr.SettingsProvidersShadowHomePath(), description: tr.SettingsProvidersShadowHomePathDescription(), value: value(config.ShadowHomePath), placeholder: "~/.codex-hearth/personal", nullable: true})
+			providerConfigField{key: "homePath", label: tr.SettingsProvidersHomePath(), value: value(config.HomePath), placeholder: "~/.codex", nullable: true})
 	case "claude":
 		fields = append(fields,
 			providerConfigField{key: "homePath", label: tr.SettingsProvidersHomePath(), value: value(config.HomePath), placeholder: "~", nullable: true},
@@ -260,6 +259,18 @@ func (d *desktop) terminalCommandBlock(ctx *n.Context, spans []n.Span, command s
 
 var providerEnvironmentIdentifier = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
+// providerEnvironmentEdits keeps every variable as it is, except the one
+// named skip, which is left out.
+func providerEnvironmentEdits(variables []c.ProviderEnvironmentVariableView, skip string) []c.ProviderEnvironmentVariableEdit {
+	edits := []c.ProviderEnvironmentVariableEdit{}
+	for _, variable := range variables {
+		if variable.Name != skip {
+			edits = append(edits, c.ProviderEnvironmentVariableEdit{Name: variable.Name, Sensitive: variable.Sensitive})
+		}
+	}
+	return edits
+}
+
 func (d *desktop) providerEnvironmentSettings(ctx *n.Context, config c.ProviderSettingsConfig, card *providerSettingsCard, width float32) {
 	t, tr := d.theme, d.tr
 	d.settingRow(ctx, settingRow{id: "provider-" + config.InstanceID + "-environment", label: tr.SettingsProvidersEnvironment(), description: tr.SettingsProvidersEnvironmentDescription(), control: func(ctx *n.Context) {
@@ -267,52 +278,61 @@ func (d *desktop) providerEnvironmentSettings(ctx *n.Context, config c.ProviderS
 		if width < 640 {
 			fields.FillWidth()
 		} else {
-			fields.Width(320)
+			fields.Width(360)
+		}
+		code := func(text string, color n.Color) {
+			n.Text(ctx, text).Grow(1).Width(0).MinWidth(0).SingleLine().Font(t.CodeFont).FontSize(t.CodeFontSize).TextColor(color)
 		}
 		fields.Children(func() {
-			for i, binding := range config.EnvironmentBindings {
-				n.Row(ctx.Key(binding.TargetName)).FillWidth().MinWidth(0).AlignItems(n.Center).Gap(8).Children(func() {
-					n.Text(ctx, binding.TargetName).Grow(1).MinWidth(0).SingleLine().Font(t.CodeFont).FontSize(t.CodeFontSize)
-					n.Icon(ctx, icons.Get("ArrowRight02Icon", false)).Size(16, 16).Shrink(0).AccessHidden(true)
-					n.Text(ctx, binding.SourceName).Grow(1).MinWidth(0).SingleLine().Font(t.CodeFont).FontSize(t.CodeFontSize)
+			for _, variable := range config.EnvironmentVariables {
+				n.Row(ctx.Key(variable.Name)).FillWidth().MinWidth(0).AlignItems(n.Center).Gap(8).Children(func() {
+					code(variable.Name, t.Tokens.Color("foreground"))
+					if variable.Sensitive {
+						code("••••••••", t.Tokens.Color("muted-foreground"))
+					} else {
+						code(variable.Value, t.Tokens.Color("muted-foreground"))
+					}
 					label := tr.CommonDelete()
 					button := d.settingButton(ctx, u.ButtonOptions{Label: label, Variant: u.ButtonGhost, Size: "icon", Disabled: card.saving, Children: func() {
 						n.Icon(ctx, icons.Get("Delete02Icon", false)).Size(16, 16).AccessHidden(true)
 					}})
 					if t.Tooltip(ctx, button, label).Clicked() {
-						next := append([]c.ProviderEnvironmentBinding{}, config.EnvironmentBindings[:i]...)
-						next = append(next, config.EnvironmentBindings[i+1:]...)
-						d.saveProviderConfig(config.InstanceID, "environmentBindings", next)
+						d.saveProviderConfig(config.InstanceID, "environmentVariables", providerEnvironmentEdits(config.EnvironmentVariables, variable.Name))
 					}
 				})
 			}
 			n.Row(ctx).FillWidth().MinWidth(0).AlignItems(n.Center).Gap(8).Children(func() {
-				target, source := strings.TrimSpace(card.envTarget), strings.TrimSpace(card.envSource)
-				valid := providerEnvironmentIdentifier.MatchString(target) && providerEnvironmentIdentifier.MatchString(source)
-				for _, binding := range config.EnvironmentBindings {
-					if binding.TargetName == target {
-						valid = false
-						break
-					}
-				}
-				n.Box(ctx).Grow(1).MinWidth(0).Children(func() {
-					label := tr.SettingsProvidersTargetVariable()
-					t.Input(ctx, &card.envTarget, u.FieldOptions{Label: label, Placeholder: label})
-				})
+				name := strings.TrimSpace(card.envName)
+				valid := providerEnvironmentIdentifier.MatchString(name)
 				submit := false
-				n.Box(ctx).Grow(1).MinWidth(0).Children(func() {
-					label := tr.SettingsProvidersSystemVariable()
-					submit = t.Input(ctx, &card.envSource, u.FieldOptions{Label: label, Placeholder: label}).Submitted()
+				n.Box(ctx).Grow(1).Width(0).MinWidth(0).Children(func() {
+					label := tr.SettingsProvidersVariableName()
+					submit = t.Input(ctx, &card.envName, u.FieldOptions{Label: label, Placeholder: label}).Submitted()
 				})
+				n.Box(ctx).Grow(1).Width(0).MinWidth(0).Children(func() {
+					label := tr.SettingsProvidersVariableValue()
+					input := t.Input(ctx, &card.envValue, u.FieldOptions{Label: label, Placeholder: label})
+					if !card.envPlain {
+						input.Password()
+					}
+					submit = input.Submitted() || submit
+				})
+				sensitive := tr.SettingsProvidersVariableSensitive()
+				toggle := d.settingButton(ctx, u.ButtonOptions{Label: sensitive, Variant: u.ButtonToggle, Selected: !card.envPlain, Size: "icon", Children: func() {
+					n.Icon(ctx, icons.Get("SquareLock01Icon", false)).Size(16, 16).AccessHidden(true)
+				}})
+				if t.Tooltip(ctx, toggle, sensitive).Clicked() {
+					card.envPlain = !card.envPlain
+				}
 				label := tr.CommonAdd()
 				button := d.settingButton(ctx, u.ButtonOptions{Label: label, Variant: u.ButtonOutline, Size: "icon", Disabled: !valid || card.saving, Children: func() {
 					n.Icon(ctx, icons.Get("Add01Icon", false)).Size(16, 16).AccessHidden(true)
 				}})
 				if (t.Tooltip(ctx, button, label).Clicked() || submit) && valid && !card.saving {
-					next := append([]c.ProviderEnvironmentBinding{}, config.EnvironmentBindings...)
-					next = append(next, c.ProviderEnvironmentBinding{TargetName: target, SourceName: source})
-					d.saveProviderConfig(config.InstanceID, "environmentBindings", next)
-					card.envTarget, card.envSource = "", ""
+					value := card.envValue
+					edits := append(providerEnvironmentEdits(config.EnvironmentVariables, name), c.ProviderEnvironmentVariableEdit{Name: name, Value: &value, Sensitive: !card.envPlain})
+					d.saveProviderConfig(config.InstanceID, "environmentVariables", edits)
+					card.envName, card.envValue, card.envPlain = "", "", false
 				}
 			})
 		})

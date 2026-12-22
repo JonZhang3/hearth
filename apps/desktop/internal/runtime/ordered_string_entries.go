@@ -2,15 +2,16 @@ package runtime
 
 import (
 	"encoding/json"
-	c "github.com/JonZhang3/hearth/internal/contracts"
 	"sort"
 	"strconv"
 	"strings"
 )
 
-// providerOrderedBindings preserves Object.entries ordering from a validated
-// Provider config, including canonical numeric keys in legacy records.
-func providerOrderedBindings(raw json.RawMessage) ([]c.ProviderEnvironmentBinding, error) {
+type orderedStringEntry struct{ Name, Value string }
+
+// orderedStringEntries reads a JSON object of strings in Object.entries order,
+// with canonical numeric keys first, so fingerprints of stored records match.
+func orderedStringEntries(raw json.RawMessage) ([]orderedStringEntry, error) {
 	decoder := json.NewDecoder(strings.NewReader(string(raw)))
 	if _, err := decoder.Token(); err != nil {
 		return nil, err
@@ -46,9 +47,9 @@ func providerOrderedBindings(raw json.RawMessage) ([]c.ProviderEnvironmentBindin
 		return l && left < right
 	})
 
-	result := []c.ProviderEnvironmentBinding{}
+	result := []orderedStringEntry{}
 	for _, key := range keys {
-		result = append(result, c.ProviderEnvironmentBinding{TargetName: key, SourceName: values[key]})
+		result = append(result, orderedStringEntry{Name: key, Value: values[key]})
 	}
 	return result, nil
 }

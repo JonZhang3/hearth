@@ -2,15 +2,17 @@ package runtime
 
 import (
 	"encoding/json"
-	c "github.com/JonZhang3/hearth/internal/contracts"
+	"slices"
 	"strings"
 	"testing"
+
+	c "github.com/JonZhang3/hearth/internal/contracts"
 )
 
-// Cache identity must follow execution configuration, not display preferences or
-// resolved secret values. A changed binding or executable cannot reuse old models.
+// Cache identity must follow execution configuration, not display
+// preferences. A changed variable or executable cannot reuse old models.
 func TestProviderCatalogFingerprintTracksExecutionConfig(t *testing.T) {
-	config, err := c.ParseProviderInstanceConfig([]byte(`{"instanceId":"p","kind":"codex","displayName":"P","enabled":true,"binaryPath":"provider","environmentVariables":{"API_KEY":"SOURCE_KEY"}}`))
+	config, err := c.ParseProviderInstanceConfig([]byte(`{"instanceId":"p","kind":"codex","displayName":"P","enabled":true,"binaryPath":"provider","environmentVariables":[{"name":"API_KEY","secret":"sealed-first"}]}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -27,22 +29,15 @@ func TestProviderCatalogFingerprintTracksExecutionConfig(t *testing.T) {
 	if err != nil || got != initial {
 		t.Fatal("display/Terminal preferences invalidated Chat cache", err)
 	}
-	t.Setenv("SOURCE_KEY", "first-secret")
-	first, err := ProviderModelCatalogFingerprint(*config)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("SOURCE_KEY", "second-secret")
-	second, err := ProviderModelCatalogFingerprint(*config)
-	if err != nil || first != second {
-		t.Fatal("fingerprint resolved secret values", err)
-	}
 	for _, change := range []func(*c.ProviderInstanceConfig){
 		func(v *c.ProviderInstanceConfig) { v.BinaryPath = "other" },
 		func(v *c.ProviderInstanceConfig) { home := "/other-account"; v.HomePath = &home },
 		func(v *c.ProviderInstanceConfig) { v.LaunchArgs = []string{"--other"} },
 		func(v *c.ProviderInstanceConfig) {
-			v.EnvironmentVariables = json.RawMessage(`{"API_KEY":"OTHER_SOURCE"}`)
+			v.EnvironmentVariables = []c.ProviderEnvironmentVariable{{Name: "API_KEY", Secret: "sealed-second"}}
+		},
+		func(v *c.ProviderInstanceConfig) {
+			v.EnvironmentVariables = append(v.EnvironmentVariables, c.ProviderEnvironmentVariable{Name: "BASE_URL", Value: "https://gateway"})
 		},
 	} {
 		changed := *config
@@ -53,21 +48,20 @@ func TestProviderCatalogFingerprintTracksExecutionConfig(t *testing.T) {
 		}
 	}
 	invalid := *config
-	invalid.EnvironmentVariables = json.RawMessage(`{"API_KEY":null}`)
+	invalid.EnvironmentVariables = []c.ProviderEnvironmentVariable{{Name: "A=B", Value: "x"}}
 	if _, err := ProviderModelCatalogFingerprint(invalid); err == nil {
-		t.Fatal("malformed bindings admitted into cache identity")
+		t.Fatal("malformed variables admitted into cache identity")
 	}
 }
 
 // Editing Provider settings must preserve Chat/Terminal launch ownership and
 // reject fields belonging to another Provider before any configuration is saved.
-func TestProviderConfigPatchPreservesLaunchAndBindingOwnership(t *testing.T) {
-	t.Parallel()
-	config, err := c.ParseProviderInstanceConfig([]byte(`{"instanceId":"p","kind":"claude","displayName":"P","enabled":true,"binaryPath":"claude","homePath":"/old","launchArgs":["--flag=x"],"environmentVariables":{"TOKEN":"OLD_SOURCE"}}`))
+func TestProviderConfigPatchPreservesLaunchAndVariableOwnership(t *testing.T) {
+	config, err := c.ParseProviderInstanceConfig([]byte(`{"instanceId":"p","kind":"claude","displayName":"P","enabled":true,"binaryPath":"claude","homePath":"/old","launchArgs":["--flag=x"],"environmentVariables":[{"name":"TOKEN","secret":"sealed-old"},{"name":"GONE","value":"x"}]}`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	patch, err := c.ParseProviderSettingsPatch([]byte(`{"instanceId":"p","homePath":null,"terminalLaunchArgs":[],"environmentBindings":[{"targetName":"TOKEN","sourceName":"NEW_SOURCE"}]}`))
+	patch, err := c.ParseProviderSettingsPatch([]byte(`{"instanceId":"p","homePath":null,"terminalLaunchArgs":[],"environmentVariables":[{"name":"TOKEN","sensitive":true},{"name":"BASE_URL","value":"https://gateway","sensitive":false}]}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,17 +72,16 @@ func TestProviderConfigPatchPreservesLaunchAndBindingOwnership(t *testing.T) {
 	if next.HomePath != nil || next.TerminalLaunchArgs == nil || len(*next.TerminalLaunchArgs) != 0 || len(next.LaunchArgs) != 1 || next.LaunchArgs[0] != "--flag=x" {
 		t.Fatal("patch changed wrong launch owner", next)
 	}
-	var bindings map[string]string
-	if err = json.Unmarshal(next.EnvironmentVariables, &bindings); err != nil || bindings["TOKEN"] != "NEW_SOURCE" {
-		t.Fatal("binding replacement lost", bindings, err)
+	want := []c.ProviderEnvironmentVariable{{Name: "TOKEN", Secret: "sealed-old"}, {Name: "BASE_URL", Value: "https://gateway"}}
+	if !slices.Equal(next.EnvironmentVariables, want) {
+		t.Fatal("variable replacement lost", next.EnvironmentVariables)
 	}
 	if config.HomePath == nil || config.TerminalLaunchArgs != nil {
 		t.Fatal("patch mutated stored source config")
 	}
 	for _, input := range []string{
-		`{"instanceId":"p","shadowHomePath":null}`,
 		`{"instanceId":"p","launchArgs":["script.sh"]}`,
-		`{"instanceId":"p","environmentBindings":[{"targetName":"A","sourceName":"X"},{"targetName":"A","sourceName":"Y"}]}`,
+		`{"instanceId":"p","environmentVariables":[{"name":"NEW","sensitive":true}]}`,
 	} {
 		patch, err := c.ParseProviderSettingsPatch([]byte(input))
 		if err != nil {
@@ -97,16 +90,22 @@ func TestProviderConfigPatchPreservesLaunchAndBindingOwnership(t *testing.T) {
 		_, err = ApplyProviderSettingsPatch(*config, patch)
 		requireSSHCode(t, err, "INVALID_PROVIDER_CONFIG")
 	}
+	for _, input := range []string{
+		`{"instanceId":"p","environmentVariables":[{"name":"A","value":"x","sensitive":false},{"name":"A","value":"y","sensitive":false}]}`,
+	} {
+		if patch, err := c.ParseProviderSettingsPatch([]byte(input)); err == nil {
+			t.Fatal("Settings accepted", patch)
+		}
+	}
 	patch, _ = c.ParseProviderSettingsPatch([]byte(`{"instanceId":"another","enabled":false}`))
 	_, err = ApplyProviderSettingsPatch(*config, patch)
 	requireSSHCode(t, err, "PROVIDER_NOT_FOUND")
 }
 
-// Settings UI receives binding names, never resolved environment secrets or a
-// mutable alias of Runtime configuration. Hidden fields are rejected on decoding.
+// Settings receives variable names and plain values, never a sensitive value
+// sealed or opened, nor a mutable alias of Runtime configuration.
 func TestProviderSettingsProjectionPreservesUIBoundary(t *testing.T) {
-	t.Setenv("SOURCE_KEY", "private-value-not-for-ui")
-	config, err := c.ParseProviderInstanceConfig([]byte(`{"instanceId":"p","kind":"codex","displayName":"P","enabled":true,"binaryPath":"provider","homePath":"/account","environmentVariables":{"TOKEN":"SOURCE_KEY"}}`))
+	config, err := c.ParseProviderInstanceConfig([]byte(`{"instanceId":"p","kind":"codex","displayName":"P","enabled":true,"binaryPath":"provider","homePath":"/account","environmentVariables":[{"name":"TOKEN","secret":"sealed-not-for-ui"},{"name":"BASE_URL","value":"https://gateway"}]}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,28 +117,29 @@ func TestProviderSettingsProjectionPreservesUIBoundary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var fields map[string]json.RawMessage
-	if err = json.Unmarshal(raw, &fields); err != nil {
-		t.Fatal(err)
+	if strings.Contains(string(raw), "sealed-not-for-ui") || strings.Contains(string(raw), "secret") {
+		t.Fatal("a sealed value crossed the UI boundary")
 	}
-	if _, exists := fields["environmentVariables"]; exists || strings.Contains(string(raw), "private-value-not-for-ui") {
-		t.Fatal("runtime environment crossed UI boundary")
-	}
-	if len(projected.EnvironmentBindings) != 1 || projected.EnvironmentBindings[0].SourceName != "SOURCE_KEY" {
-		t.Fatal("UI lost editable binding identity")
+	want := []c.ProviderEnvironmentVariableView{{Name: "TOKEN", Sensitive: true}, {Name: "BASE_URL", Value: "https://gateway"}}
+	if !slices.Equal(projected.EnvironmentVariables, want) {
+		t.Fatal("UI lost the variables", projected.EnvironmentVariables)
 	}
 	if _, err = c.ParseProviderSettingsConfig(raw); err != nil {
 		t.Fatal(err)
 	}
 	*projected.HomePath = "changed"
-	projected.EnvironmentBindings[0].SourceName = "changed"
-	if *config.HomePath != "/account" || strings.Contains(string(config.EnvironmentVariables), "changed") {
+	projected.EnvironmentVariables[1].Value = "changed"
+	if *config.HomePath != "/account" || config.EnvironmentVariables[1].Value != "https://gateway" {
 		t.Fatal("UI mutated Runtime config")
 	}
-	fields["environmentVariables"] = json.RawMessage(`{"TOKEN":"hidden"}`)
+	var fields map[string]json.RawMessage
+	if err = json.Unmarshal(raw, &fields); err != nil {
+		t.Fatal(err)
+	}
+	fields["environmentVariables"] = json.RawMessage(`[{"name":"TOKEN","secret":"hidden","sensitive":true}]`)
 	contaminated, _ := json.Marshal(fields)
 	if _, err = c.ParseProviderSettingsConfig(contaminated); err == nil {
-		t.Fatal("UI accepted hidden runtime config field")
+		t.Fatal("UI accepted a sealed value")
 	}
 }
 

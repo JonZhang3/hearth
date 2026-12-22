@@ -217,7 +217,7 @@ func (s *ChatService) historyFiles(ctx context.Context, in c.HistoryFileRequest,
 	if err != nil {
 		return nil, err
 	}
-	if native == nil || json.Unmarshal(native.ProviderAccountID, &account) != nil || historyScope(native.Provider, account) != binding.scope {
+	if native == nil || json.Unmarshal(native.ProviderAccountID, &account) != nil {
 		return nil, errHistoryFileMissing
 	}
 	if native.Provider == "codex" {

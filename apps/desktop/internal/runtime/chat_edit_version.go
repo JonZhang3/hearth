@@ -231,7 +231,7 @@ func (service *ChatService) branchEditedMessage(ctx context.Context, input chatE
 		}
 	}
 	if thread.ProviderInstanceID == nil || session == nil || session.ResumeCursor == nil ||
-		(session.NativeSessionID != boundary.SessionID && (session.NativeSessionID != "" || session.ResumeCursor.ThreadID != boundary.SessionID)) || session.Provider != boundary.Provider || session.ResumeCursor.Provider != session.Provider || !equalChatAccounts(session.ProviderAccountID, thread.ProviderAccountID) || session.ProviderInstanceID != *thread.ProviderInstanceID {
+		(session.NativeSessionID != boundary.SessionID && (session.NativeSessionID != "" || session.ResumeCursor.ThreadID != boundary.SessionID)) || session.Provider != boundary.Provider || session.ResumeCursor.Provider != session.Provider || session.ProviderInstanceID != *thread.ProviderInstanceID {
 		return nil, sshPromptError("CHAT_EDIT_BOUNDARY_UNAVAILABLE", "The edit boundary no longer belongs to this conversation.")
 	}
 	input.sourceCursor = session.ResumeCursor.ThreadID
@@ -435,7 +435,7 @@ func (service *ChatService) commitEditedVersion(ctx context.Context, source c.Ch
 			if err != nil {
 				return err
 			}
-			if owner == nil || owner.ResumeCursor == nil || owner.ResumeCursor.ThreadID != input.sourceCursor || current.ProviderInstanceID == nil || owner.ProviderInstanceID != *current.ProviderInstanceID || !equalChatAccounts(owner.ProviderAccountID, current.ProviderAccountID) {
+			if owner == nil || owner.ResumeCursor == nil || owner.ResumeCursor.ThreadID != input.sourceCursor || current.ProviderInstanceID == nil || owner.ProviderInstanceID != *current.ProviderInstanceID {
 				return errors.New("The source Provider session changed during the fork")
 			}
 		}

@@ -69,7 +69,7 @@ func TestProviderHistoryUsesClaudeHomeAndImportsReadOnlyPlan(t *testing.T) {
 	write(defaultHome, "foreign", records("foreign", "Another account's prompt"))
 	write(configuredHome, "owned", records("owned", "Owned prompt"))
 	config := c.ProviderInstanceConfig{InstanceID: "claude", Kind: "claude", DisplayName: "Claude", BinaryPath: "claude", HomePath: &configuredHome,
-		LaunchArgs: []string{}, EnvironmentVariables: json.RawMessage("{}")}
+		LaunchArgs: []string{}, EnvironmentVariables: []c.ProviderEnvironmentVariable{}}
 	env, err := BuildProviderEnvironment(config, map[string]string{"HOME": defaultHome}, nil, defaultHome, cwd)
 	if err != nil {
 		t.Fatal(err)
@@ -146,44 +146,46 @@ func TestOpenCodeImportKeepsChangesOnTheirOwningPrompt(t *testing.T) {
 	}
 }
 
-// The same Codex cursor in a different account must remain available. Pi
-// ownership uses the transcript path that its existing Chat will resume.
-func TestProviderHistoryOwnersRespectAccountAndResumeCursor(t *testing.T) {
+// A Codex session belongs to the shared home, whichever account or instance
+// over it holds it: a Chat that holds it through any of them owns it, so it
+// is not imported again. Pi ownership uses the transcript path that its
+// existing Chat will resume.
+func TestProviderHistoryOwnersFollowSharedSessions(t *testing.T) {
 	t.Parallel()
 	db, _ := sqliteFixture(t)
 	seedSQLiteWorktrees(t, db, "history")
+	if err := db.UpsertProvider(c.ProviderInstanceConfig{InstanceID: "codex-work", Kind: "codex", DisplayName: "Work", Enabled: true, BinaryPath: "codex", LaunchArgs: []string{}, EnvironmentVariables: []c.ProviderEnvironmentVariable{}}); err != nil {
+		t.Fatal(err)
+	}
 	const account = "a1111111-1111-4111-8111-111111111111"
 	piPath := filepath.Join(t.TempDir(), "session.jsonl")
 	for _, fixture := range []struct {
-		thread, instance, cursor, account string
+		thread, provider, instance, cursor, account string
 	}{
-		{"system-chat", "codex", "same-cursor", "null"},
-		{"managed-chat", "codex", "same-cursor", `"` + account + `"`},
-		{"pi-chat", "pi", piPath, "null"},
+		{"system-chat", "codex", "codex", "system-cursor", "null"},
+		{"managed-chat", "codex", "codex", "managed-cursor", `"` + account + `"`},
+		{"work-chat", "codex", "codex-work", "work-cursor", "null"},
+		{"pi-chat", "pi", "pi", piPath, "null"},
 	} {
 		seedSQLiteThread(t, db, "history", fixture.thread, nil)
 		session := chatNativeSession{
-			ThreadID: fixture.thread, Provider: fixture.instance, ProviderInstanceID: fixture.instance,
+			ThreadID: fixture.thread, Provider: fixture.provider, ProviderInstanceID: fixture.instance,
 			ProviderAccountID: json.RawMessage(fixture.account), UpdatedAt: chatNow(),
 		}
 		session.ResumeCursor = &struct {
 			Provider string `json:"provider"`
 			ThreadID string `json:"threadId"`
-		}{fixture.instance, fixture.cursor}
+		}{fixture.provider, fixture.cursor}
 		if err := db.writeChatNativeSession(&session); err != nil {
 			t.Fatal(err)
 		}
 	}
-	codex := c.ProviderInstanceConfig{InstanceID: "codex", Kind: "codex"}
-	system, err := db.historyOwners(codex, "")
-	if err != nil || system["same-cursor"] != "system-chat" {
-		t.Fatalf("system history lost its account scope: %v %v", system, err)
+	codex, _ := db.providers.Instance("codex")
+	owners, err := db.historyOwners(codex)
+	if err != nil || owners["system-cursor"] != "system-chat" || owners["managed-cursor"] != "managed-chat" || owners["work-cursor"] != "work-chat" {
+		t.Fatalf("a shared Codex session lost its owner: %v %v", owners, err)
 	}
-	managed, err := db.historyOwners(codex, account)
-	if err != nil || managed["same-cursor"] != "managed-chat" {
-		t.Fatalf("managed history lost its account scope: %v %v", managed, err)
-	}
-	pi, err := db.historyOwners(c.ProviderInstanceConfig{InstanceID: "pi", Kind: "pi"}, "")
+	pi, err := db.historyOwners(c.ProviderInstanceConfig{InstanceID: "pi", Kind: "pi"})
 	if err != nil || historyOwner(pi, "pi", historySession{id: "pi-session-id", cursor: piPath}) != "pi-chat" {
 		t.Fatalf("Pi history did not resolve its file resume cursor: %v %v", pi, err)
 	}
@@ -692,7 +694,7 @@ func fixtureChatService(t *testing.T, kind, session, script string) (*ChatServic
 	storage, _ := sqliteFixture(t)
 	seedSQLiteWorktrees(t, storage, "ws")
 	sqliteExec(t, storage, "UPDATE worktrees SET path=? WHERE id='ws'", root)
-	config := c.ProviderInstanceConfig{InstanceID: kind, Kind: kind, DisplayName: kind, Enabled: true, BinaryPath: binary, LaunchArgs: []string{}, EnvironmentVariables: json.RawMessage(`{"CLAUDE_CONFIG_DIR":"HEARTH_FIXTURE_UNSET"}`)}
+	config := c.ProviderInstanceConfig{InstanceID: kind, Kind: kind, DisplayName: kind, Enabled: true, BinaryPath: binary, LaunchArgs: []string{}, EnvironmentVariables: []c.ProviderEnvironmentVariable{}}
 	mode, model := "provider-default", "fixture/model"
 	switch kind {
 	case "claude":

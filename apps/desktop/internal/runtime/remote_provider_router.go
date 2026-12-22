@@ -32,7 +32,19 @@ func (r *RemoteProviderRouter) Route(ctx context.Context, request c.Request) (an
 		if _, err := c.ParseProviderRefreshRequest(request.Method, request.Params); err != nil {
 			return nil, false, err
 		}
-	case "provider.accounts.add", "provider.accounts.cancelAdd", "provider.accounts.loginProgress":
+	case "provider.accounts.add":
+		if _, err := c.ParseProviderAccountAddInput(request.Params); err != nil {
+			return nil, false, err
+		}
+	case "provider.accounts.rename":
+		if _, err := c.ParseProviderAccountRenameInput(request.Params); err != nil {
+			return nil, false, err
+		}
+	case "provider.accounts.arrange":
+		if _, err := c.ParseProviderAccountRotationInput(request.Params); err != nil {
+			return nil, false, err
+		}
+	case "provider.accounts.cancelAdd", "provider.accounts.loginProgress":
 		if _, err := c.ParseProviderAccountMutationInput(request.Params); err != nil {
 			return nil, false, err
 		}

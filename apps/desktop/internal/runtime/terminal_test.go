@@ -153,7 +153,6 @@ func TestTerminalReattachAndShutdownRetainProcessOwnership(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("HOME", dir)
 	t.Setenv("SHELL", "/bin/sh")
-	t.Setenv("TEST_PROVIDER_ENV_SOURCE", "isolated-provider-value")
 	binary := filepath.Join(dir, "provider")
 	if err := os.WriteFile(binary, []byte(`#!/bin/sh
 trap '' HUP
@@ -183,7 +182,7 @@ exec /bin/sleep 60
 	providerID := "pi"
 	if err := store.UpsertProvider(c.ProviderInstanceConfig{
 		InstanceID: providerID, Kind: "pi", Enabled: true, BinaryPath: binary, DisplayName: "Pi",
-		LaunchArgs: []string{}, EnvironmentVariables: json.RawMessage(`{"TEST_PROVIDER_ONLY":"TEST_PROVIDER_ENV_SOURCE"}`),
+		LaunchArgs: []string{}, EnvironmentVariables: []c.ProviderEnvironmentVariable{{Name: "TEST_PROVIDER_ONLY", Value: "isolated-provider-value"}},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -462,6 +461,10 @@ exec /bin/sleep 60
 		t.Fatal(err)
 	}
 	pid := pane.term.ProcessID()
+	// A view types what it was shown.
+	if _, err := call(ctx, "frame", req); err != nil {
+		t.Fatal(err)
+	}
 	req.Data = []byte("leave-agent\n")
 	if _, err := call(ctx, "input", req); err != nil {
 		t.Fatal(err)
@@ -795,6 +798,10 @@ func TestRelayShellReconnectRetainsWorkingShell(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { in.ConfirmedRunningProcess = true; _, _ = call("close", in) }()
+	// A view types what it was shown.
+	if _, err := call("frame", in); err != nil {
+		t.Fatal(err)
+	}
 	in.Data = []byte("HEARTH_MARKER=owned; echo $$ > before\r")
 	if _, err := call("input", in); err != nil {
 		t.Fatal(err)
@@ -822,6 +829,9 @@ func TestRelayShellReconnectRetainsWorkingShell(t *testing.T) {
 	old.Data = []byte("exit\r")
 	if _, err := call("input", old); err == nil {
 		t.Fatal("old attachment could terminate the recovered shell")
+	}
+	if _, err := call("frame", in); err != nil {
+		t.Fatal(err)
 	}
 	in.Data = []byte("echo \"$$:$HEARTH_MARKER\" > after\r")
 	if _, err := call("input", in); err != nil {
@@ -866,5 +876,290 @@ func TestBrowserFeedbackPageDetails(t *testing.T) {
 	}
 	if prompt := render(true, 2000); len(prompt) > 2000 || strings.Contains(prompt, "xxx") || !strings.Contains(prompt, "Omitted to fit the size limit: HTML.") {
 		t.Fatalf("oversized page details were not dropped openly:\n%s", prompt)
+	}
+}
+
+// An agent Terminal moves to another account by restarting its agent there.
+// Accounts of an instance share its sessions, so the agent must resume the
+// session the pane recorded, signed in as the new account, in the view's
+// stream; restarting it in the middle of a Turn would cut that Turn.
+func TestTerminalAgentContinuesItsSessionOnAnotherAccount(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Getenv("MYGO_GHOSTTY_VT") == "" {
+		t.Skip("requires a Unix PTY and MYGO_GHOSTTY_VT pointing to the bundled library")
+	}
+	dir := t.TempDir()
+	t.Setenv("HOME", dir)
+	t.Setenv("SHELL", "/bin/sh")
+	binary := filepath.Join(dir, "provider")
+	if err := os.WriteFile(binary, []byte(`#!/bin/sh
+[ "$1" != --session ] || printf 'resumed:%s\n' "${2##*/}"
+account=${PI_CODING_AGENT_DIR%/auth}
+printf 'account:%s\n' "${account##*/}"
+[ ! -e "${0%/*}/stubborn" ] || trap '' HUP
+printf 'provider-ready\n'
+exec /bin/sleep 60
+`), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	store, _ := sqliteFixture(t)
+	seedSQLiteWorktrees(t, store)
+	sqliteExec(t, store, "UPDATE project_host_bindings SET root_path = ? WHERE id = 'binding'", dir)
+	sqliteExec(t, store, "INSERT INTO worktrees(id,project_id,binding_id,path,is_main_worktree,availability) VALUES ('terminal-test','project','binding',?,1,'available')", dir)
+	instance := "pi"
+	if err := store.UpsertProvider(c.ProviderInstanceConfig{InstanceID: instance, Kind: "pi", Enabled: true, BinaryPath: binary, DisplayName: "Pi", LaunchArgs: []string{}}); err != nil {
+		t.Fatal(err)
+	}
+	const created = "2026-01-01T00:00:00.000Z"
+	session, err := core.CreateBlankChatView("terminal-test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, err = core.InsertViewSidebarTab(session, &c.TerminalTab{
+		ViewTabBase:  c.ViewTabBase{ID: "agent", Kind: "terminal", Title: "agent", Status: "ready", CreatedAt: created},
+		ActivePaneID: "agent",
+		Layout:       c.TerminalLayoutNode{Kind: "leaf", PaneID: "agent"},
+		Panes:        []c.TerminalPaneConfig{{ID: "agent", Target: c.TerminalExecutionTarget{Kind: "local"}, Cwd: c.TerminalCwd{Kind: "worktree"}, ProviderInstanceID: &instance, CreatedAt: created}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SaveChatViewSnapshots([]*c.ChatView{session}); err != nil {
+		t.Fatal(err)
+	}
+	snapshots, err := NewChatViewStore(store, func(err error) { t.Error(err) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = snapshots.Close() })
+	shared := filepath.Join(dir, ".pi", "agent")
+	if err := os.MkdirAll(filepath.Join(shared, "sessions"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	accounts := filepath.Join(dir, "accounts")
+	owner, err := NewProviderAccountRuntime(store, accounts, dir, dir, func() map[string]string { return map[string]string{"HOME": dir} }, ProviderAccountRuntimeEffects{
+		CloseTerminals: func(string, string) error { return nil }, DisposeAdapter: func(string, string) error { return nil }, RefreshProvider: func(string) error { return nil }, RefreshAccountUsage: func(string, *string) error { return nil }, RefreshInstanceUsage: func(string) error { return nil }, RefreshAllAccountUsage: func(string) error { return nil }, Warn: func(string, error) {},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := "12345678-1234-4234-8234-1234567890b2"
+	auth := filepath.Join(accounts, "pi", instance, other, "auth")
+	if err := os.MkdirAll(auth, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(auth, managedProviderAccountMarker), []byte("pi\n"+other+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(auth, "auth.json"), []byte(`{"anthropic":{"type":"api_key","key":"fixture"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.SaveProviderAccount(StoredProviderAccount{AuthPath: auth, Summary: c.ProviderManagedAccountSummary{
+		AccountID: other, ProviderInstanceID: instance, Provider: "pi", Backends: []string{"anthropic"}, AuthStatus: "authenticated", CreatedAt: created, UpdatedAt: created, LastAuthenticatedAt: created,
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	service := NewTerminalService(store, snapshots, &RetiredTerminalTabs{})
+	hooks, err := NewAgentHooks(filepath.Join(dir, "hooks"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(hooks.Close)
+	service.AttachAgentHooks(hooks)
+	service.AttachAccounts(owner.Executions())
+	t.Cleanup(service.Close)
+	ctx := t.Context()
+	call := func(method string, request c.TerminalRequest) error {
+		t.Helper()
+		params, err := json.Marshal(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = service.Handle(ctx, c.Request{Method: "terminal." + method, Params: params})
+		return err
+	}
+	waitForOutput := func(pane *terminalPane, output string) {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for !bytes.Contains(pane.term.Snapshot(), []byte(output)) {
+			if time.Now().After(deadline) {
+				t.Fatalf("PTY never displayed %q: %q", output, pane.term.Snapshot())
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	key := terminalKey{"terminal-test", "agent", "agent"}
+	request := c.TerminalRequest{WorktreeID: key.worktree, TabID: key.tab, PaneID: key.pane, StreamID: "view"}
+	if err := call("attach", request); err != nil {
+		t.Fatal(err)
+	}
+	first := service.panes[key]
+	waitForOutput(first, "provider-ready")
+	if first.account != nil {
+		t.Fatalf("the agent started on account %q instead of the Provider's own sign-in", *first.account)
+	}
+	sessionFile := filepath.Join(shared, "sessions", "conversation.jsonl")
+	if err := os.WriteFile(sessionFile, []byte(`{"type":"session","id":"conversation"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	body, _ := json.Marshal(map[string]string{"eventName": "session_start", "session_id": "conversation", "session_file": sessionFile})
+	event, err := http.NewRequestWithContext(ctx, http.MethodPost, hooks.endpoint+"/hook/pi", bytes.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	event.Header.Set("X-Hearth-Agent-Session-Token", first.activityHookToken())
+	response, err := http.DefaultClient.Do(event)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = response.Body.Close()
+
+	move := request
+	move.ProviderAccountID = &other
+	move.Colors = &c.TerminalColors{}
+	hooks.mu.Lock()
+	hooks.bindings[first.activityHookToken()].activity.parent = "working"
+	hooks.mu.Unlock()
+	var refusal *c.RuntimeError
+	if err := call("agent.continueOnAccount", move); !errors.As(err, &refusal) || refusal.Code != "TERMINAL_AGENT_BUSY" || service.panes[key] != first {
+		t.Fatalf("a working agent was restarted on another account: %v", err)
+	}
+	hooks.mu.Lock()
+	hooks.bindings[first.activityHookToken()].activity.parent = "idle"
+	hooks.mu.Unlock()
+
+	if err := call("agent.continueOnAccount", move); err != nil {
+		t.Fatal(err)
+	}
+	moved := service.panes[key]
+	if moved == first || moved.account == nil || *moved.account != other {
+		t.Fatal("the agent did not move to the account")
+	}
+	select {
+	case <-first.term.Done():
+	default:
+		t.Fatal("the agent kept running on its old account")
+	}
+	waitForOutput(moved, "resumed:conversation.jsonl")
+	waitForOutput(moved, "account:"+other)
+	// The view sent this for the old agent's screen, as the mouse reports of
+	// the modes that agent set, before it had a frame of the new one.
+	stale := request
+	stale.Data = []byte("stale-mouse-report")
+	if err := call("input", stale); err != nil {
+		t.Fatal(err)
+	}
+	if err := call("frame", request); err != nil {
+		t.Fatalf("the view lost its stream: %v", err)
+	}
+	fresh := request
+	fresh.Data = []byte("typed-after-frame")
+	if err := call("input", fresh); err != nil {
+		t.Fatal(err)
+	}
+	waitForOutput(moved, "typed-after-frame")
+	if bytes.Contains(moved.term.Snapshot(), []byte("stale-mouse-report")) {
+		t.Fatal("input meant for the old agent reached the new one")
+	}
+	// A view that comes back to a running agent sends to that agent at once.
+	returned := request
+	returned.StreamID, returned.Colors = "returned", move.Colors
+	if err := call("attach", returned); err != nil {
+		t.Fatal(err)
+	}
+	returned.Data = []byte("typed-on-return")
+	if err := call("input", returned); err != nil {
+		t.Fatal(err)
+	}
+	waitForOutput(moved, "typed-on-return")
+	if err := call("attach", request); err != nil {
+		t.Fatal(err)
+	}
+
+	// An account that cannot start leaves the agent running where it is.
+	missing := "12345678-1234-4234-8234-1234567890c3"
+	gone := move
+	gone.ProviderAccountID = &missing
+	hooks.mu.Lock()
+	hooks.bindings[moved.activityHookToken()].activity.parent = "idle"
+	hooks.mu.Unlock()
+	if err := call("agent.continueOnAccount", gone); err == nil || service.panes[key] != moved {
+		t.Fatalf("a removed account ended the running agent: %v", err)
+	}
+
+	// An agent slow to end holds up only its own Terminal, and one that was
+	// ended is replaced even when the request is given up.
+	idle := func() {
+		hooks.mu.Lock()
+		defer hooks.mu.Unlock()
+		hooks.bindings[service.panes[key].activityHookToken()].activity.parent = "idle"
+	}
+	stubborn := filepath.Join(filepath.Dir(binary), "stubborn")
+	if err := os.WriteFile(stubborn, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	back := move
+	back.ProviderAccountID = nil
+	idle()
+	if err := call("agent.continueOnAccount", back); err != nil {
+		t.Fatal(err)
+	}
+	slow := service.panes[key]
+	waitForOutput(slow, "provider-ready")
+	if err := os.Remove(stubborn); err != nil {
+		t.Fatal(err)
+	}
+	idle()
+	params, _ := json.Marshal(move)
+	abandoned, abandon := context.WithCancel(ctx)
+	finished := make(chan error, 1)
+	go func() {
+		_, err := service.Handle(abandoned, c.Request{Method: "terminal.agent.continueOnAccount", Params: params})
+		finished <- err
+	}()
+	for restarting := false; !restarting; time.Sleep(time.Millisecond) {
+		service.mu.Lock()
+		restarting = slow.restarting != nil
+		service.mu.Unlock()
+	}
+	abandon()
+	if _, err := service.Handle(ctx, c.Request{Method: "terminal.inventory", Params: json.RawMessage(`{}`)}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-finished:
+		t.Fatal("other Terminals waited for this one's agent to end", err)
+	default:
+	}
+	if err := <-finished; err != nil {
+		t.Fatal(err)
+	}
+	if now := service.panes[key]; now == slow || now.account == nil || *now.account != other {
+		t.Fatal("the ended agent was not replaced")
+	}
+	waitForOutput(service.panes[key], "resumed:conversation.jsonl")
+
+	// A restored Terminal goes on with the account it ran on, not the
+	// default one, until that account is removed.
+	restart := func() *terminalPane {
+		t.Helper()
+		service.Close()
+		service = NewTerminalService(store, snapshots, &RetiredTerminalTabs{})
+		service.AttachAgentHooks(hooks)
+		service.AttachAccounts(owner.Executions())
+		t.Cleanup(service.Close)
+		if err := call("attach", request); err != nil {
+			t.Fatal(err)
+		}
+		waitForOutput(service.panes[key], "resumed:conversation.jsonl")
+		return service.panes[key]
+	}
+	if restored := restart(); restored.account == nil || *restored.account != other {
+		t.Fatal("the restored agent left its account", restored.account)
+	}
+	if _, err := store.DeleteProviderAccount(other); err != nil {
+		t.Fatal(err)
+	}
+	if restored := restart(); restored.account != nil {
+		t.Fatal("the agent did not fall back to the default account", *restored.account)
 	}
 }

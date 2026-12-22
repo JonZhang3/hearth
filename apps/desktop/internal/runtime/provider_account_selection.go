@@ -48,8 +48,8 @@ func (s *ProviderAccountSelection) Select(input c.ProviderAccountSelectionInput)
 		if config == nil {
 			return nil, errors.New("Provider instance does not exist.")
 		}
-		if config.Kind != "codex" && config.Kind != "claude" {
-			return nil, errors.New("This Provider does not support managed accounts.")
+		if _, ok := providerAccountLayoutOf(config.Kind); !ok {
+			return nil, unsupportedAccounts()
 		}
 		owner := s.executions
 		owner.mu.Lock()
@@ -84,6 +84,16 @@ func (s *ProviderAccountSelection) Select(input c.ProviderAccountSelectionInput)
 	go func() { _ = s.usage(checked.ProviderInstanceID, checked.AccountID) }()
 	return state, nil
 }
+
+// refreshSelected reads the Provider and its usage again for an account that
+// became the default outside a request.
+func (s *ProviderAccountSelection) refreshSelected(instance string, account *string) {
+	go func() {
+		_ = s.refresh(instance)
+		_ = s.usage(instance, account)
+	}()
+}
+
 func (s *ProviderAccountSelection) Handle(request c.Request) (any, error) {
 	if request.Method != "provider.accounts.select" {
 		return nil, errors.New("unsupported account selection method")

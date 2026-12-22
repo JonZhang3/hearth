@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"regexp"
-	"strings"
 )
 
 // ProviderTerminalLaunchArgs preserves legacy new-Terminal defaults. Resume
@@ -47,20 +46,17 @@ func ApplyProviderSettingsPatch(current c.ProviderInstanceConfig, patch c.Provid
 	if instance != current.InstanceID {
 		return nil, sshPromptError("PROVIDER_NOT_FOUND", "Provider instance "+instance+" is not configured.")
 	}
-	for key, allowed := range map[string]bool{"homePath": current.Kind == "codex" || current.Kind == "claude", "shadowHomePath": current.Kind == "codex", "launchArgs": current.Kind == "claude", "serverUrl": current.Kind == "opencode", "agentDir": current.Kind == "pi"} {
+	for key, allowed := range map[string]bool{"homePath": current.Kind == "codex" || current.Kind == "claude", "launchArgs": current.Kind == "claude", "serverUrl": current.Kind == "opencode", "agentDir": current.Kind == "pi", "accountSwitching": c.ProviderSupportsAccounts(current.Kind)} {
 		if _, present := patch[key]; present && !allowed {
 			return nil, sshPromptError("INVALID_PROVIDER_CONFIG", "Provider settings do not match "+current.Kind+".")
 		}
 	}
-	var bindings []c.ProviderEnvironmentBinding
-	if raw, present := patch["environmentBindings"]; present {
-		_ = json.Unmarshal(raw, &bindings)
-		seen := map[string]bool{}
-		for _, binding := range bindings {
-			if seen[binding.TargetName] {
-				return nil, sshPromptError("INVALID_PROVIDER_CONFIG", "Environment target names must be unique.")
-			}
-			seen[binding.TargetName] = true
+	var variables []c.ProviderEnvironmentVariable
+	if raw, present := patch["environmentVariables"]; present {
+		var edits []c.ProviderEnvironmentVariableEdit
+		_ = json.Unmarshal(raw, &edits)
+		if variables, err = applyProviderEnvironmentEdits(current.EnvironmentVariables, edits); err != nil {
+			return nil, err
 		}
 	}
 	if raw, present := patch["launchArgs"]; present {
@@ -85,7 +81,7 @@ func ApplyProviderSettingsPatch(current c.ProviderInstanceConfig, patch c.Provid
 		return nil, err
 	}
 	for key, value := range patch {
-		if key == "environmentBindings" {
+		if key == "environmentVariables" {
 			continue
 		}
 		if bytes.Equal(value, []byte("null")) {
@@ -94,23 +90,52 @@ func ApplyProviderSettingsPatch(current c.ProviderInstanceConfig, patch c.Provid
 			fields[key] = value
 		}
 	}
-	if _, present := patch["environmentBindings"]; present {
-		var environment strings.Builder
-		environment.WriteByte('{')
-		for i, binding := range bindings {
-			if i > 0 {
-				environment.WriteByte(',')
-			}
-			appendPluginJSONString(&environment, binding.TargetName)
-			environment.WriteByte(':')
-			appendPluginJSONString(&environment, binding.SourceName)
+	if variables != nil {
+		if fields["environmentVariables"], err = json.Marshal(variables); err != nil {
+			return nil, err
 		}
-		environment.WriteByte('}')
-		fields["environmentVariables"] = json.RawMessage(environment.String())
 	}
 	raw, err = json.Marshal(fields)
 	if err != nil {
 		return nil, err
 	}
 	return c.ParseProviderInstanceConfig(raw)
+}
+
+// applyProviderEnvironmentEdits seals the sensitive values Settings sends. A
+// variable sent without a value keeps the one it has; a sensitive value is
+// never turned back into a plain one without being entered again.
+func applyProviderEnvironmentEdits(current []c.ProviderEnvironmentVariable, edits []c.ProviderEnvironmentVariableEdit) ([]c.ProviderEnvironmentVariable, error) {
+	previous := map[string]c.ProviderEnvironmentVariable{}
+	for _, variable := range current {
+		previous[variable.Name] = variable
+	}
+	result := []c.ProviderEnvironmentVariable{}
+	for _, edit := range edits {
+		variable := c.ProviderEnvironmentVariable{Name: edit.Name}
+		value := edit.Value
+		if value == nil {
+			kept, ok := previous[edit.Name]
+			switch {
+			case ok && (kept.Secret != "" || kept.Source != "") == edit.Sensitive:
+				result = append(result, kept)
+				continue
+			case ok && kept.Secret == "" && kept.Source == "":
+				value = &kept.Value
+			default:
+				return nil, sshPromptError("INVALID_PROVIDER_CONFIG", "Enter a value for "+edit.Name+".")
+			}
+		}
+		if edit.Sensitive {
+			sealed, err := sealProviderSecret(*value)
+			if err != nil {
+				return nil, err
+			}
+			variable.Secret = sealed
+		} else {
+			variable.Value = *value
+		}
+		result = append(result, variable)
+	}
+	return result, nil
 }

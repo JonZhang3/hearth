@@ -42,16 +42,14 @@ func (s *SQLiteStorage) forkReplyLocked(thread c.ChatThread, id string) (*c.Chat
 func (service *ChatService) replyForkBoundary(ctx context.Context, thread c.ChatThread, reply c.ChatMessage, native *chatNativeSession) (chatEditBoundary, []c.ChatMessage, error) {
 	var result chatEditBoundary
 	invalid := errors.New("The Provider could not confirm the selected reply boundary")
-	if native == nil || native.ResumeCursor == nil || thread.ProviderInstanceID == nil || native.ProviderInstanceID != *thread.ProviderInstanceID || !equalChatAccounts(native.ProviderAccountID, thread.ProviderAccountID) {
+	if native == nil || native.ResumeCursor == nil || thread.ProviderInstanceID == nil || native.ProviderInstanceID != *thread.ProviderInstanceID {
 		return result, nil, invalid
 	}
 	id := native.NativeSessionID
 	if id == "" {
 		id = native.ResumeCursor.ThreadID
 	}
-	var account *string
-	_ = json.Unmarshal(thread.ProviderAccountID, &account)
-	history, _, _, err := service.readProviderHistorySelection(ctx, c.ProviderHistoryRequest{WorktreeID: thread.WorktreeID, ProviderInstanceID: native.ProviderInstanceID, SessionKey: historyKey{id, account}.encode()}, native)
+	history, _, _, err := service.readProviderHistorySelection(ctx, c.ProviderHistoryRequest{WorktreeID: thread.WorktreeID, ProviderInstanceID: native.ProviderInstanceID, SessionKey: historyKey{id, native.account()}.encode()}, native)
 	if err != nil {
 		return result, nil, err
 	}

@@ -52,8 +52,8 @@ func (s *ProviderAccountRemoval) Remove(instanceID, accountID string) (*c.Provid
 		if config == nil {
 			return nil, errors.New("Provider instance does not exist.")
 		}
-		if config.Kind != "codex" && config.Kind != "claude" {
-			return nil, errors.New("This Provider does not support managed accounts.")
+		if _, ok := providerAccountLayoutOf(config.Kind); !ok {
+			return nil, unsupportedAccounts()
 		}
 		owner := s.executions
 		owner.mu.Lock()

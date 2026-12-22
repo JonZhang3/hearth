@@ -79,6 +79,10 @@ type SQLiteStorage struct {
 	// results in files beside the database.
 	providers     *ProviderSettingsStore
 	providerCache *providerSnapshotCacheFiles
+	// resending names, per Chat whose prompt goes on to the next account, the
+	// message that carries it. Until that Turn starts, the Chat's work counts
+	// as still going on. Protected by mu.
+	resending map[string]string
 }
 
 var _ SessionStorage = (*SQLiteStorage)(nil)

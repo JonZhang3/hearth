@@ -3,15 +3,19 @@ package runtime
 import (
 	"encoding/json"
 	"errors"
-	c "github.com/JonZhang3/hearth/internal/contracts"
-	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"sync"
+	"time"
+
+	c "github.com/JonZhang3/hearth/internal/contracts"
 )
 
 type ProviderAccountSnapshotStorage interface {
 	ListProviders() ([]c.ProviderInstanceConfig, error)
 	ListProviderAccounts(string) ([]StoredProviderAccount, error)
+	ListProviderAccountRotation(string) ([]providerAccountRotationRow, error)
 }
 
 // ProviderAccountSnapshots projects account state without launching Provider
@@ -31,8 +35,9 @@ func NewProviderAccountSnapshots(storage ProviderAccountSnapshotStorage, executi
 	return &ProviderAccountSnapshots{storage, executions, keychain, system}
 }
 func (s *ProviderAccountSnapshots) Snapshot(config c.ProviderInstanceConfig) (*c.ProviderAccountState, error) {
-	if config.Kind != "codex" && config.Kind != "claude" {
-		return nil, errors.New("Provider does not support managed accounts.")
+	layout, ok := providerAccountLayoutOf(config.Kind)
+	if !ok {
+		return nil, unsupportedAccounts()
 	}
 	stored, err := s.storage.ListProviderAccounts(config.InstanceID)
 	if err != nil {
@@ -45,12 +50,13 @@ func (s *ProviderAccountSnapshots) Snapshot(config c.ProviderInstanceConfig) (*c
 			summary := account.Summary
 			summary.AuthStatus = "unavailable"
 			if _, err := AssertOwnedProviderAccountPath(s.executions.root, config, summary.AccountID, account.AuthPath); err == nil {
-				authenticated := false
-				if config.Kind == "codex" {
-					_, err := os.Stat(filepath.Join(account.AuthPath, "auth.json"))
-					authenticated = err == nil
-				} else {
-					authenticated = s.keychain.HasManagedCredential(account.AuthPath)
+				authenticated := layout.signedIn(s.executions, account.AuthPath)
+				if config.Kind == "pi" {
+					// Pi keeps each model provider's credentials in one file
+					// the person may edit outside Hearth.
+					if backends := readPiBackends(filepath.Join(account.AuthPath, "auth.json")); len(backends) > 0 {
+						summary.Backends = backends
+					}
 				}
 				summary.AuthStatus = "reauthentication_required"
 				if authenticated {
@@ -69,12 +75,66 @@ func (s *ProviderAccountSnapshots) Snapshot(config c.ProviderInstanceConfig) (*c
 	if err != nil {
 		return nil, err
 	}
-	state := c.ProviderAccountState{ProviderInstanceID: config.InstanceID, Provider: config.Kind, Accounts: accounts, ActiveAccountID: selected, SystemDefault: system}
+	rotation, err := s.rotation(config.InstanceID, stored)
+	if err != nil {
+		return nil, err
+	}
+	state := c.ProviderAccountState{ProviderInstanceID: config.InstanceID, Provider: config.Kind, Accounts: accounts, ActiveAccountID: selected, SystemDefault: system, Rotation: rotation}
 	raw, err := json.Marshal(state)
 	if err != nil {
 		return nil, err
 	}
 	return c.ParseProviderAccountState(raw)
+}
+
+// rotation lists every account of the instance in the order switching tries
+// them: the stored order first, then the Provider's own sign-in and the
+// accounts added since, oldest first. A cooldown that has passed is left out.
+func (s *ProviderAccountSnapshots) rotation(instance string, accounts []StoredProviderAccount) ([]c.ProviderAccountRotationEntry, error) {
+	rows, err := s.storage.ListProviderAccountRotation(instance)
+	if err != nil {
+		return nil, err
+	}
+	return providerAccountRotation(rows, accounts, time.Now()), nil
+}
+
+func providerAccountRotation(rows []providerAccountRotationRow, accounts []StoredProviderAccount, now time.Time) []c.ProviderAccountRotationEntry {
+	present := map[string]bool{"": true}
+	for _, account := range accounts {
+		present[account.Summary.AccountID] = true
+	}
+	result := []c.ProviderAccountRotationEntry{}
+	placed := map[string]bool{}
+	add := func(key string, paused bool, until *string) {
+		if !present[key] || placed[key] {
+			return
+		}
+		placed[key] = true
+		entry := c.ProviderAccountRotationEntry{Paused: paused}
+		if key != "" {
+			id := key
+			entry.AccountID = &id
+		}
+		if until != nil {
+			if at, err := time.Parse(time.RFC3339Nano, *until); err == nil && at.After(now) {
+				value := *until
+				entry.CooldownUntil = &value
+			}
+		}
+		result = append(result, entry)
+	}
+	for _, row := range rows {
+		add(row.key, row.paused, row.cooldownUntil)
+	}
+	add("", false, nil)
+	added := slices.Clone(accounts)
+	slices.SortStableFunc(added, func(a, b StoredProviderAccount) int {
+		return strings.Compare(a.Summary.CreatedAt, b.Summary.CreatedAt)
+	})
+	for _, account := range added {
+		add(account.Summary.AccountID, false, nil)
+	}
+	return result
 }
 
 // List includes disabled Codex/Claude instances, as the original account service
@@ -86,7 +146,7 @@ func (s *ProviderAccountSnapshots) List() ([]c.ProviderAccountState, error) {
 	}
 	supported := []c.ProviderInstanceConfig{}
 	for _, config := range configs {
-		if config.Kind == "codex" || config.Kind == "claude" {
+		if _, ok := providerAccountLayoutOf(config.Kind); ok {
 			supported = append(supported, config)
 		}
 	}

@@ -123,13 +123,22 @@ func run() (err error) {
 		RefreshAccountUsage:  func(id string, account *string) error { return usage.RefreshAccount(id, account) },
 		RefreshInstanceUsage: func(id string) error { return usage.RefreshInstance(id) }, RefreshAllAccountUsage: func(id string) error { return usage.RefreshAllAccounts(id) },
 		Warn: func(_ string, err error) { log.Print(err) },
+		Changed: func(string) {
+			if _, err := archiveEvents.Publish(c.RuntimeEvent{Type: "provider.accounts.changed"}); err != nil {
+				log.Printf("Provider account change was not announced: %v", err)
+			}
+		},
 	})
 	if err != nil {
 		return err
 	}
 	usage = r.NewProviderUsage(probeContext, storage, accounts, archiveEvents, r.NewProviderBackgroundPolicy(nil))
 	defer usage.Close()
+	accounts.ImportLegacyShadowHomes(storage.ProviderSettings())
+	accounts.PrepareAccounts()
+	providers.AttachAccounts(accounts.Executions())
 	chats.AttachAccounts(accounts.Executions())
+	chats.AttachAccountLimits(accounts.LimitReached)
 	chats.AttachProviderUsage(usage)
 	terminals.AttachAccounts(accounts.Executions())
 	refresh := r.NewProviderRefreshService(r.ProviderRefreshRegistry{GetApplicationSettings: storage.GetProviderApplicationSettings, RefreshMaintenance: providers.Maintenance.Refresh, ListSettings: providers.Registry.ListNativeSettings, Refresh: func(id *string) ([]c.ProviderSnapshot, error) {
@@ -170,7 +179,7 @@ func run() (err error) {
 			return refresh.Handle(ctx, request)
 		case "provider.update":
 			return configuration.Update(ctx, request)
-		case "provider.accounts.list", "provider.accounts.add", "provider.accounts.reauthenticate", "provider.accounts.cancelAdd", "provider.accounts.loginProgress", "provider.accounts.loginInput", "provider.accounts.select", "provider.accounts.remove":
+		case "provider.accounts.list", "provider.accounts.add", "provider.accounts.reauthenticate", "provider.accounts.cancelAdd", "provider.accounts.loginProgress", "provider.accounts.loginInput", "provider.accounts.select", "provider.accounts.rename", "provider.accounts.arrange", "provider.accounts.remove":
 			return accounts.Handle(request)
 		case "chat.archived.list", "chat.archived.delete", "chat.manage", "chat.thread.get", "chat.attachments.readImageChunk":
 			return chats.Handle(ctx, request)

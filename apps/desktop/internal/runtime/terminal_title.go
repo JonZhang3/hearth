@@ -151,14 +151,19 @@ func (service *ChatService) providerTerminalTitleReader(config c.ProviderInstanc
 	directory := hookTarget(config.Kind, env, home, cwd).Directory
 	switch config.Kind {
 	case "codex":
+		// Every account of an instance shares its databases.
+		databases := directory
+		if path := env["CODEX_SQLITE_HOME"]; filepath.IsAbs(path) {
+			databases = path
+		}
 		return func(ctx context.Context, id, _ string) nativeAgentTitle {
-			return readCodexTerminalTitle(ctx, directory, id)
+			return readCodexTerminalTitle(ctx, directory, databases, id)
 		}
 	case "claude", "pi":
 		root := filepath.Join(directory, "projects")
 		var explicitFile string
 		if config.Kind == "pi" {
-			root, explicitFile = providerPiTerminalFiles(directory, home, cwd, args)
+			root, explicitFile = providerPiTerminalFiles(directory, env, home, cwd, args)
 		}
 		return func(_ context.Context, id, file string) nativeAgentTitle {
 			return readTerminalTranscriptTitle(config.Kind, root, explicitFile, file, id)
@@ -183,8 +188,13 @@ func (service *ChatService) providerTerminalTitleReader(config c.ProviderInstanc
 	return nil
 }
 
-func providerPiTerminalFiles(directory, home, cwd string, args []string) (root, explicitFile string) {
+func providerPiTerminalFiles(directory string, env map[string]string, home, cwd string, args []string) (root, explicitFile string) {
+	// Pi writes sessions where its environment says, as an account does
+	// to share them with the Provider's own sign-in, unless a flag says.
 	root = filepath.Join(directory, "sessions")
+	if value := env["PI_CODING_AGENT_SESSION_DIR"]; value != "" {
+		root = ExpandProviderHome(value, home, cwd)
+	}
 	for i, arg := range args {
 		flag, value, equals := strings.Cut(arg, "=")
 		if !equals && i+1 < len(args) {
@@ -205,8 +215,8 @@ func providerPiTerminalFiles(directory, home, cwd string, args []string) (root, 
 
 // readCodexTerminalTitle prioritizes the live SQLite title, including its WAL,
 // and supports older Codex homes whose titles only exist in the JSONL index.
-func readCodexTerminalTitle(ctx context.Context, home, id string) nativeAgentTitle {
-	files, _ := os.ReadDir(home)
+func readCodexTerminalTitle(ctx context.Context, home, databaseHome, id string) nativeAgentTitle {
+	files, _ := os.ReadDir(databaseHome)
 	type versionedDB struct {
 		name    string
 		version int
@@ -223,7 +233,7 @@ func readCodexTerminalTitle(ctx context.Context, home, id string) nativeAgentTit
 	}
 	slices.SortFunc(databases, func(a, b versionedDB) int { return b.version - a.version })
 	for _, file := range databases {
-		path := filepath.ToSlash(filepath.Join(home, file.name))
+		path := filepath.ToSlash(filepath.Join(databaseHome, file.name))
 		location := url.URL{Scheme: "file", Path: "/" + strings.TrimPrefix(path, "/"), RawQuery: "mode=ro"}
 		db, err := sql.Open("sqlite", location.String())
 		if err != nil {

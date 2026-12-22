@@ -59,7 +59,7 @@ func TestSkillCatalogSharedOwnershipAndPersistence(t *testing.T) {
 	}
 	defer func() { _ = storage.Close() }()
 	for _, kind := range []string{"claude", "opencode", "codex", "pi"} {
-		cfg := c.ProviderInstanceConfig{InstanceID: kind, Kind: kind, DisplayName: kind, Enabled: true, BinaryPath: filepath.Join(home, "missing-"+kind), LaunchArgs: []string{}, EnvironmentVariables: json.RawMessage(`{}`)}
+		cfg := c.ProviderInstanceConfig{InstanceID: kind, Kind: kind, DisplayName: kind, Enabled: true, BinaryPath: filepath.Join(home, "missing-"+kind), LaunchArgs: []string{}, EnvironmentVariables: []c.ProviderEnvironmentVariable{}}
 		if err = storage.UpsertProvider(cfg); err != nil {
 			t.Fatal(err)
 		}
@@ -113,7 +113,7 @@ func TestSkillCatalogSharedOwnershipAndPersistence(t *testing.T) {
 	if !catalog.disabled()(shadow) {
 		t.Fatal("a copy the list does not show stayed enabled")
 	}
-	claude := c.ProviderInstanceConfig{InstanceID: "claude-isolated", Kind: "claude", DisplayName: "Isolated Claude", Enabled: true, BinaryPath: "claude", LaunchArgs: []string{}, EnvironmentVariables: json.RawMessage(`{}`)}
+	claude := c.ProviderInstanceConfig{InstanceID: "claude-isolated", Kind: "claude", DisplayName: "Isolated Claude", Enabled: true, BinaryPath: "claude", LaunchArgs: []string{}, EnvironmentVariables: []c.ProviderEnvironmentVariable{}}
 	privateHome := filepath.Join(home, "private-account")
 	claude.HomePath = &privateHome
 	write("private-account/.claude/skills", "private", "---\nname: private\n---\n")
@@ -231,7 +231,7 @@ func disabledSkillFixture(t *testing.T) (*ChatService, *SQLiteStorage, string, m
 func skillCatalogRequests(t *testing.T, service *ChatService, storage *SQLiteStorage) func(method string, params any) (any, error) {
 	t.Helper()
 	for _, kind := range []string{"claude", "opencode", "codex", "pi"} {
-		if err := storage.UpsertProvider(c.ProviderInstanceConfig{InstanceID: kind, Kind: kind, DisplayName: kind, Enabled: kind == "claude", BinaryPath: filepath.Join(service.skills.home, "missing"), LaunchArgs: []string{}, EnvironmentVariables: json.RawMessage(`{}`)}); err != nil {
+		if err := storage.UpsertProvider(c.ProviderInstanceConfig{InstanceID: kind, Kind: kind, DisplayName: kind, Enabled: kind == "claude", BinaryPath: filepath.Join(service.skills.home, "missing"), LaunchArgs: []string{}, EnvironmentVariables: []c.ProviderEnvironmentVariable{}}); err != nil {
 			t.Fatal(err)
 		}
 	}

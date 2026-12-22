@@ -26,11 +26,10 @@ func fileProviderHistory(config c.ProviderInstanceConfig, env map[string]string,
 	root := filepath.Join(directory, "projects", claudeProjectEscape.ReplaceAllString(cwd, "-"))
 	if config.Kind == "pi" {
 		agent := providerPiAgentDir(config, home, cwd)
-		root, _ = providerPiTerminalFiles(agent, home, cwd, config.LaunchArgs)
+		root, _ = providerPiTerminalFiles(agent, env, home, cwd, config.LaunchArgs)
 		defaultDir := filepath.Join(agent, "sessions")
 		if root == defaultDir {
-			key := strings.NewReplacer("/", "-", "\\", "-", ":", "-").Replace(strings.TrimLeft(cwd, "/\\"))
-			root = filepath.Join(root, "--"+key+"--")
+			root = filepath.Join(root, piSessionFolder(cwd))
 		}
 	}
 	return historyAdapter{

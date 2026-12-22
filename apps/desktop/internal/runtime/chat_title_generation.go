@@ -92,7 +92,7 @@ func (s *ChatService) scheduleChatTitle(session chatNativeSession, logicalTurn s
 			if err != nil {
 				return err
 			}
-			if bound == nil || bound.ResumeCursor == nil || bound.ProviderInstanceID != session.ProviderInstanceID || *bound.ResumeCursor != *session.ResumeCursor || string(bound.ProviderAccountID) != string(session.ProviderAccountID) {
+			if bound == nil || bound.ResumeCursor == nil || bound.ProviderInstanceID != session.ProviderInstanceID || *bound.ResumeCursor != *session.ResumeCursor {
 				return errChatTitleNotEligible
 			}
 			switch {
@@ -171,7 +171,7 @@ func (s *ChatService) generateChatTitle(ctx context.Context, task *nativeChatTit
 	if err != nil {
 		return "", err
 	}
-	if config.Kind == "pi" {
+	if _, account := overrides["PI_CODING_AGENT_DIR"]; config.Kind == "pi" && !account {
 		env["PI_CODING_AGENT_DIR"] = providerPiAgentDir(*config, home, cwd)
 	}
 	prompt := nativeChatTitlePrompt(text)

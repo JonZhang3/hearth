@@ -147,7 +147,7 @@ func (p *chatProviderTurn) started() error {
 			return err
 		}
 		if message != nil && message.ThreadID == thread.ID {
-			recordAcceptedChatModel(thread, write, message, p.thread.ModelID)
+			p.service.storage.recordAcceptedChatConfigurationLocked(thread, write, message, p.thread.ModelID, p.thread.ProviderAccountID)
 			message.Status, message.TurnID, message.LogicalTurnID, message.UpdatedAt = "done", p.execution.logicalTurn, p.execution.logicalTurn, chatNow()
 			write.Messages = append(write.Messages, *message)
 		}
@@ -247,7 +247,7 @@ func (service *ChatService) runOtherChatProvider(ctx context.Context, execution 
 	}
 	resume := ""
 	if native != nil {
-		if native.ProviderInstanceID != config.InstanceID || native.CWD != worktree || native.Provider != config.Kind || !equalChatAccounts(native.ProviderAccountID, thread.ProviderAccountID) {
+		if native.ProviderInstanceID != config.InstanceID || native.CWD != worktree || native.Provider != config.Kind {
 			return errors.New("Provider session ownership mismatch")
 		}
 		if native.ResumeCursor != nil {

@@ -35,9 +35,6 @@ func ProviderModelCatalogFingerprint(config c.ProviderInstanceConfig) (string, e
 	if configValue.HomePath != nil {
 		text("homePath", *configValue.HomePath)
 	}
-	if configValue.ShadowHomePath != nil {
-		text("shadowHomePath", *configValue.ShadowHomePath)
-	}
 	field("launchArgs")
 	out.WriteByte('[')
 	for i, arg := range configValue.LaunchArgs {
@@ -54,20 +51,8 @@ func ProviderModelCatalogFingerprint(config c.ProviderInstanceConfig) (string, e
 		text("agentDir", *configValue.AgentDir)
 	}
 	field("environmentVariables")
-	bindings, err := providerOrderedBindings(configValue.EnvironmentVariables)
-	if err != nil {
-		return "", err
-	}
-	out.WriteByte('{')
-	for i, binding := range bindings {
-		if i > 0 {
-			out.WriteByte(',')
-		}
-		appendPluginJSONString(&out, binding.TargetName)
-		out.WriteByte(':')
-		appendPluginJSONString(&out, binding.SourceName)
-	}
-	out.WriteString("}}")
+	appendProviderEnvironmentFingerprint(&out, configValue.EnvironmentVariables)
+	out.WriteByte('}')
 	digest := sha256.Sum256([]byte(out.String()))
 	return hex.EncodeToString(digest[:]), nil
 }

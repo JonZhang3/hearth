@@ -21,27 +21,31 @@ import (
 )
 
 // The instance's resolved backend must not select Claude Auto on a backend
-// that rejects it, even when the local CLI cannot complete discovery.
+// that rejects it, even when the local CLI cannot complete discovery. The
+// backend is what the Provider starts with: inherited, or configured over it.
 func TestClaudeCatalogPermissionDefaultsFollowConfiguredBackend(t *testing.T) {
 	t.Parallel()
 	for _, test := range []struct {
-		name, bindings, flag, defaultMode string
+		name, variables, inherited, defaultMode string
 	}{
-		{"direct", `{}`, "", "claude-auto"},
-		{"bedrock", `{"CLAUDE_CODE_USE_BEDROCK":"HEARTH_TEST_BACKEND"}`, " 1 ", "claude-default"},
-		{"vertex", `{"CLAUDE_CODE_USE_VERTEX":"HEARTH_TEST_BACKEND"}`, "true", "claude-default"},
-		{"explicitly-disabled", `{"CLAUDE_CODE_USE_VERTEX":"HEARTH_TEST_BACKEND"}`, " OFF ", "claude-auto"},
-		{"unbound", `{}`, "1", "claude-auto"},
+		{"direct", `[]`, "", "claude-auto"},
+		{"bedrock", `[{"name":"CLAUDE_CODE_USE_BEDROCK","value":" 1 "}]`, "", "claude-default"},
+		{"vertex", `[{"name":"CLAUDE_CODE_USE_VERTEX","value":"true"}]`, "", "claude-default"},
+		{"explicitly-disabled", `[{"name":"CLAUDE_CODE_USE_VERTEX","value":" OFF "}]`, "1", "claude-auto"},
+		{"inherited", `[]`, "1", "claude-default"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			home := t.TempDir()
-			config, err := c.ParseProviderInstanceConfig(fmt.Appendf(nil, `{"instanceId":"claude","kind":"claude","displayName":"Claude Code","enabled":true,"binaryPath":%q,"environmentVariables":%s}`, home+"/missing-claude", test.bindings))
+			config, err := c.ParseProviderInstanceConfig(fmt.Appendf(nil, `{"instanceId":"claude","kind":"claude","displayName":"Claude Code","enabled":true,"binaryPath":%q,"environmentVariables":%s}`, home+"/missing-claude", test.variables))
 			if err != nil {
 				t.Fatal(err)
 			}
 			adapter, err := NewCatalogProbe(*config, home, home, func() map[string]string {
-				return map[string]string{"HEARTH_TEST_BACKEND": test.flag, "CLAUDE_CODE_USE_VERTEX": "1"}
-			})
+				if test.inherited == "" {
+					return map[string]string{}
+				}
+				return map[string]string{"CLAUDE_CODE_USE_VERTEX": test.inherited}
+			}, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -303,15 +307,15 @@ func TestProviderRegistryStateOwnsProbeGenerationAndSnapshots(t *testing.T) {
 	}
 }
 
-// Settings reads cannot execute a Provider, expose bound secret values, or
-// leak mutable Runtime state.
+// Settings reads cannot execute a Provider, expose sensitive values, or leak
+// mutable Runtime state.
 func TestRegistrySettingsListUsesOwnedCapturedState(t *testing.T) {
 	if runtime.GOOS != "darwin" {
 		t.Skip("Registry locale collation is currently macOS-only")
 	}
 	storage, _ := sqliteFixture(t)
 	configs := []c.ProviderInstanceConfig{}
-	for _, raw := range []string{`{"instanceId":"custom","kind":"codex","displayName":"Custom","enabled":true,"binaryPath":"owned","homePath":"~/.codex-custom","environmentVariables":{"API_KEY":"PRIVATE_SOURCE"}}`, `{"instanceId":"codex","kind":"codex","displayName":"Default","enabled":false,"binaryPath":"disabled"}`} {
+	for _, raw := range []string{`{"instanceId":"custom","kind":"codex","displayName":"Custom","enabled":true,"binaryPath":"owned","homePath":"~/.codex-custom","environmentVariables":[{"name":"API_KEY","secret":"secret-not-for-settings"}]}`, `{"instanceId":"codex","kind":"codex","displayName":"Default","enabled":false,"binaryPath":"disabled"}`} {
 		config, err := c.ParseProviderInstanceConfig([]byte(raw))
 		if err != nil {
 			t.Fatal(err)
@@ -321,7 +325,6 @@ func TestRegistrySettingsListUsesOwnedCapturedState(t *testing.T) {
 		}
 		configs = append(configs, *config)
 	}
-	t.Setenv("PRIVATE_SOURCE", "secret-not-for-settings")
 	checking, err := c.ParseProviderSnapshot([]byte(`{"instanceId":"custom","kind":"codex","displayName":"Custom","status":"checking","installed":false,"auth":{"status":"unknown"},"version":null,"models":[{"id":"known","name":"Known"}],"capabilities":{"provider":"codex","resume":true,"features":[]},"checkedAt":"2026-11-07T00:00:00Z"}`))
 	if err != nil {
 		t.Fatal(err)
@@ -358,17 +361,17 @@ func TestRegistrySettingsListUsesOwnedCapturedState(t *testing.T) {
 		t.Fatal(err)
 	}
 	entries := result.([]c.ProviderSettingsEntry)
-	if len(entries) != 2 || entries[1].Snapshot == nil || len(entries[1].Config.EnvironmentBindings) != 1 {
+	if len(entries) != 2 || entries[1].Snapshot == nil || len(entries[1].Config.EnvironmentVariables) != 1 {
 		t.Fatal("settings lost the configured instance", entries)
 	}
 	raw, err := json.Marshal(entries)
-	if err != nil || strings.Contains(string(raw), "secret-not-for-settings") || strings.Contains(string(raw), "environmentVariables") {
+	if err != nil || strings.Contains(string(raw), "secret-not-for-settings") || strings.Contains(string(raw), `"secret"`) {
 		t.Fatal("settings exposed hidden configuration", string(raw), err)
 	}
 	entries[1].Snapshot.Models[0].ID = "caller-mutated"
-	entries[1].Config.EnvironmentBindings[0].SourceName = "caller-source"
+	entries[1].Config.EnvironmentVariables[0].Name = "CALLER_NAME"
 	again, err := state.ListSettings()
-	if err != nil || again[1].Snapshot.Models[0].ID != "known" || again[1].Config.EnvironmentBindings[0].SourceName != "PRIVATE_SOURCE" {
+	if err != nil || again[1].Snapshot.Models[0].ID != "known" || again[1].Config.EnvironmentVariables[0].Name != "API_KEY" {
 		t.Fatal("returned settings aliased Runtime data", again, err)
 	}
 	if bus.Watermark().Sequence != 0 {
@@ -788,7 +791,7 @@ func TestCodexProbeComposesRealCommandAndRPC(t *testing.T) {
 	for _, mode := range []string{"ready", "fallback", "incompatible", "outdated", "version-failure"} {
 		t.Run(mode, func(t *testing.T) {
 			root := t.TempDir()
-			raw, _ := json.Marshal(map[string]any{"instanceId": "native-codex", "kind": "codex", "displayName": "Native Codex", "enabled": true, "binaryPath": binary, "homePath": root, "environmentVariables": map[string]string{"HEARTH_CODEX_PROBE_FIXTURE": "FIXTURE_FLAG", "PROBE_MODE": "FIXTURE_MODE"}})
+			raw, _ := json.Marshal(map[string]any{"instanceId": "native-codex", "kind": "codex", "displayName": "Native Codex", "enabled": true, "binaryPath": binary, "homePath": root, "environmentVariables": []map[string]string{{"name": "HEARTH_CODEX_PROBE_FIXTURE", "value": "1"}, {"name": "PROBE_MODE", "value": mode}}})
 			config, err := c.ParseProviderInstanceConfig(raw)
 			if err != nil {
 				t.Fatal(err)
@@ -863,6 +866,39 @@ func TestProviderVersionDecidesWhatItCanDo(t *testing.T) {
 		}
 		if snapshot.Status != test.status || needed != test.needed || usable != (test.status == "ready") {
 			t.Errorf("%s: %s %q", test.printed, snapshot.Status, needed)
+		}
+	}
+}
+
+// Pi offers the models of the model providers its account signed in to, and
+// Codex is ready when its account is signed in, so both are read as the
+// account new work starts on.
+func TestProviderIsReadAsItsDefaultAccount(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("test fixture uses POSIX shell")
+	}
+	for kind, variable := range map[string]string{"pi": "PI_CODING_AGENT_DIR", "codex": "CODEX_HOME"} {
+		root := t.TempDir()
+		binary, seen, account := filepath.Join(root, kind), filepath.Join(root, "seen"), filepath.Join(root, "account")
+		if err := os.WriteFile(binary, []byte("#!/bin/sh\nprintf %s \"$"+variable+"\" > '"+seen+"'\nexit 1\n"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		config := c.ProviderInstanceConfig{InstanceID: kind, Kind: kind, DisplayName: kind, Enabled: true, BinaryPath: binary, LaunchArgs: []string{}}
+		environment := func() map[string]string { return map[string]string{"PATH": "/usr/bin:/bin"} }
+		overrides := func() (map[string]*string, error) { return map[string]*string{variable: &account}, nil }
+		adapter, err := NewCatalogProbe(config, root, root, environment, overrides)
+		if kind == "codex" {
+			adapter, err = NewCodexProbe(config, root, root, environment, overrides)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := adapter.Probe(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if raw, _ := os.ReadFile(seen); string(raw) != account {
+			t.Fatalf("%s was read in %q", kind, raw)
 		}
 	}
 }

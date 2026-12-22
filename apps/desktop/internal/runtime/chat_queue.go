@@ -20,6 +20,7 @@ func (service *ChatService) releaseExecution(id string, execution *chatExecution
 		return
 	}
 	delete(service.live, id)
+	service.settleChatAccountLocked(id)
 	service.navigationLive.Delete(id)
 	if service.navigationRefresh != nil {
 		_ = service.navigationRefresh(id)
@@ -48,23 +49,32 @@ func (service *ChatService) releaseExecution(id string, execution *chatExecution
 				log.Printf("Chat agent completion: %v", err)
 			}
 		}
-		if !stopped {
-			service.continueAgentTurnLocked(id)
-			if service.live[id] != nil {
-				return
-			}
-		}
-		if !execution.abandonDirect && !stopped && service.startDirectLocked(id) {
+		if execution.resending.Load() {
+			// The prompt goes on to another account; what waits follows it.
 			return
 		}
-		if !execution.abandonDirect || stopped {
-			service.dispatchQueuedLocked(id, stopped)
+		service.continueChatLocked(id, execution.abandonDirect, stopped)
+	}
+}
+
+// continueChatLocked starts what waits for a Chat's Turn to end.
+func (service *ChatService) continueChatLocked(id string, abandonDirect, stopped bool) {
+	if !stopped {
+		service.continueAgentTurnLocked(id)
+		if service.live[id] != nil {
+			return
 		}
-		// A Provider can begin a reply of its own while this turn is still ending.
-		if service.live[id] == nil {
-			if p := service.providerProcesses.unread(id); p != nil {
-				service.startProviderWakeLocked(p)
-			}
+	}
+	if !abandonDirect && !stopped && service.startDirectLocked(id) {
+		return
+	}
+	if !abandonDirect || stopped {
+		service.dispatchQueuedLocked(id, stopped)
+	}
+	// A Provider can begin a reply of its own while this turn is still ending.
+	if service.live[id] == nil {
+		if p := service.providerProcesses.unread(id); p != nil {
+			service.startProviderWakeLocked(p)
 		}
 	}
 }
@@ -78,6 +88,9 @@ func (service *ChatService) dispatchQueuedLocked(id string, stopped bool) {
 	var paused bool
 	logical := uuid.NewString()
 	err := service.storage.mutateChat(id, func(thread *c.ChatThread, write *chatWrite) error {
+		if service.storage.resending[id] != "" {
+			return nil
+		}
 		queue := thread.MessageQueue
 		// A child can finish after its parent stops, even if nothing is queued yet.
 		if stopped && (queue == nil || !queue.Paused) {

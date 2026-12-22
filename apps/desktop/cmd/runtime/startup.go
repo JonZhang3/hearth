@@ -105,6 +105,13 @@ func runRuntime(ctx context.Context, options runtimeOptions) (err error) {
 		}
 		return env
 	}
+	var vault func(string, string) (string, error)
+	if options.mcpHostPipe != "" {
+		bridge := mcphost.FromInheritedFiles(options.mcpHostPipe)
+		defer bridge.Close()
+		vault = bridge.Call
+		r.SetProviderSecretVault(vault)
+	}
 	hostProviders, err := r.OpenHostProviders(probeContext, storage, events, home, environment)
 	if err != nil {
 		return err
@@ -128,10 +135,8 @@ func runRuntime(ctx context.Context, options runtimeOptions) (err error) {
 	mcp.SetAuthChanged(func(state c.McpAuthorizationResult) {
 		_, _ = events.Publish(c.RuntimeEvent{Type: "provider.mcp.changed", McpChanged: &state})
 	})
-	if options.mcpHostPipe != "" {
-		bridge := mcphost.FromInheritedFiles(options.mcpHostPipe)
-		defer bridge.Close()
-		mcp.SetVault(bridge.Call)
+	if vault != nil {
+		mcp.SetVault(vault)
 	}
 	defer mcp.Close()
 	terminals.AttachMcpSettings(mcp)
@@ -161,11 +166,16 @@ func runRuntime(ctx context.Context, options runtimeOptions) (err error) {
 		StopBackground:     registry.StopBackground, BackgroundStopped: registry.BackgroundStopped,
 	}, backgroundPolicy)
 	startupProbes := make(chan struct{})
+	accountsReady := make(chan struct{}) // Probes run as the default accounts.
 	go func() {
 		defer close(startupProbes)
 		select {
 		case <-pathReady:
-			<-backgroundScheduler.Start(probeContext)
+			select {
+			case <-accountsReady:
+				<-backgroundScheduler.Start(probeContext)
+			case <-probeContext.Done():
+			}
 		case <-probeContext.Done():
 		}
 	}()
@@ -212,6 +222,11 @@ func runRuntime(ctx context.Context, options runtimeOptions) (err error) {
 		RefreshInstanceUsage:   func(instance string) error { return usage.RefreshInstance(instance) },
 		RefreshAllAccountUsage: func(instance string) error { return usage.RefreshAllAccounts(instance) },
 		Warn:                   func(_ string, err error) { log.Print(err) },
+		Changed: func(string) {
+			if _, err := events.Publish(c.RuntimeEvent{Type: "provider.accounts.changed"}); err != nil {
+				log.Printf("Provider account change was not announced: %v", err)
+			}
+		},
 	})
 	if err != nil {
 		return err
@@ -226,7 +241,13 @@ func runRuntime(ctx context.Context, options runtimeOptions) (err error) {
 		case <-probeContext.Done():
 		}
 	}()
+	// A Codex shadow home earlier releases signed in from becomes an account.
+	accounts.ImportLegacyShadowHomes(storage.ProviderSettings())
+	accounts.PrepareAccounts()
+	hostProviders.AttachAccounts(accounts.Executions())
+	close(accountsReady)
 	chats.AttachAccounts(accounts.Executions())
+	chats.AttachAccountLimits(accounts.LimitReached)
 	mcp.AttachAccounts(accounts.Executions())
 	chats.AttachProviderUsage(usage)
 	terminals.AttachAccounts(accounts.Executions())
@@ -310,7 +331,7 @@ func runRuntime(ctx context.Context, options runtimeOptions) (err error) {
 	files.AttachFileEvents(events)
 	websiteMetadata := r.NewWebsiteMetadata()
 	sourceControl := r.NewSourceControlService(files)
-	commitGeneration := &r.SourceCommitGeneration{Git: sourceControl, Registry: registry, Relay: remoteHosts.Relay}
+	commitGeneration := &r.SourceCommitGeneration{Git: sourceControl, Registry: registry, Accounts: accounts.Executions(), Relay: remoteHosts.Relay}
 	fileHosts := r.NewFileHostRouter(storage, files, remoteHosts.Relay)
 	chats.AttachPathSearch(fileHosts)
 	defer fileHosts.Close()

@@ -202,7 +202,7 @@ func ParseRuntimeEvent(data []byte) (RuntimeEvent, error) {
 			}
 			event.McpChanged = &state
 		}
-	} else if event.Type != "sidebar.changed" && event.Type != "provider.skills.changed" && event.Type != "plugins.changed" {
+	} else if event.Type != "sidebar.changed" && event.Type != "provider.skills.changed" && event.Type != "provider.accounts.changed" && event.Type != "plugins.changed" {
 		o.fail("type", "unported or invalid Runtime event")
 	}
 	return event, o.err

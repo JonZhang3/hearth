@@ -655,6 +655,18 @@ func (t Translator) CaptureTrayTrash() string {
 func (t Translator) CaptureTrayTrashFailed(name string) string {
 	return catalog.Format(t.Locale, "captureTray.trashFailed", map[string]any{"name": name})
 }
+func (t Translator) ChatAccountChanged(previous string, current string) string {
+	return catalog.Format(t.Locale, "chat.accountChanged", map[string]any{"previous": previous, "current": current})
+}
+func (t Translator) ChatAccountSwitched(previous string, current string) string {
+	return catalog.Format(t.Locale, "chat.accountSwitched", map[string]any{"previous": previous, "current": current})
+}
+func (t Translator) ChatAccountsExhausted(time string) string {
+	return catalog.Format(t.Locale, "chat.accountsExhausted", map[string]any{"time": time})
+}
+func (t Translator) ChatAccountsExhaustedUnknown() string {
+	return catalog.Format(t.Locale, "chat.accountsExhaustedUnknown", map[string]any{})
+}
 func (t Translator) ChatAgentsActions() string {
 	return catalog.Format(t.Locale, "chat.agents.actions", map[string]any{})
 }
@@ -1233,9 +1245,6 @@ func (t Translator) ChatCloseUnavailableTitle() string {
 }
 func (t Translator) ChatComposerAccount() string {
 	return catalog.Format(t.Locale, "chatComposer.account", map[string]any{})
-}
-func (t Translator) ChatComposerAccountLocked() string {
-	return catalog.Format(t.Locale, "chatComposer.accountLocked", map[string]any{})
 }
 func (t Translator) ChatComposerAccountNeedsSignIn() string {
 	return catalog.Format(t.Locale, "chatComposer.accountNeedsSignIn", map[string]any{})
@@ -5221,17 +5230,89 @@ func (t Translator) SettingsProviderAccountsAdd() string {
 func (t Translator) SettingsProviderAccountsAdded() string {
 	return catalog.Format(t.Locale, "settings.providerAccounts.added", map[string]any{})
 }
+func (t Translator) SettingsProviderAccountsApiKey() string {
+	return catalog.Format(t.Locale, "settings.providerAccounts.apiKey", map[string]any{})
+}
+func (t Translator) SettingsProviderAccountsAutoSwitch() string {
+	return catalog.Format(t.Locale, "settings.providerAccounts.autoSwitch", map[string]any{})
+}
+func (t Translator) SettingsProviderAccountsAutomatic() string {
+	return catalog.Format(t.Locale, "settings.providerAccounts.automatic", map[string]any{})
+}
+func (t Translator) SettingsProviderAccountsAutomaticDescription() string {
+	return catalog.Format(t.Locale, "settings.providerAccounts.automaticDescription", map[string]any{})
+}
+func (t Translator) SettingsProviderAccountsBackend() string {
+	return catalog.Format(t.Locale, "settings.providerAccounts.backend", map[string]any{})
+}
+func (t Translator) SettingsProviderAccountsCooldown(time string) string {
+	return catalog.Format(t.Locale, "settings.providerAccounts.cooldown", map[string]any{"time": time})
+}
+func (t Translator) SettingsProviderAccountsCount(count int) string {
+	return catalog.Format(t.Locale, "settings.providerAccounts.count", map[string]any{"count": count})
+}
 func (t Translator) SettingsProviderAccountsDescription() string {
 	return catalog.Format(t.Locale, "settings.providerAccounts.description", map[string]any{})
 }
 func (t Translator) SettingsProviderAccountsLastAuthenticated(time string) string {
 	return catalog.Format(t.Locale, "settings.providerAccounts.lastAuthenticated", map[string]any{"time": time})
 }
+func (t Translator) SettingsProviderAccountsLoginAnswer() string {
+	return catalog.Format(t.Locale, "settings.providerAccounts.loginAnswer", map[string]any{})
+}
+func (t Translator) SettingsProviderAccountsLoginCancelling() string {
+	return catalog.Format(t.Locale, "settings.providerAccounts.loginCancelling", map[string]any{})
+}
+func (t Translator) SettingsProviderAccountsLoginCode() string {
+	return catalog.Format(t.Locale, "settings.providerAccounts.loginCode", map[string]any{})
+}
+func (t Translator) SettingsProviderAccountsLoginCopied() string {
+	return catalog.Format(t.Locale, "settings.providerAccounts.loginCopied", map[string]any{})
+}
+func (t Translator) SettingsProviderAccountsLoginCopyLink() string {
+	return catalog.Format(t.Locale, "settings.providerAccounts.loginCopyLink", map[string]any{})
+}
+func (t Translator) SettingsProviderAccountsLoginEnterCode() string {
+	return catalog.Format(t.Locale, "settings.providerAccounts.loginEnterCode", map[string]any{})
+}
+func (t Translator) SettingsProviderAccountsLoginHideOutput() string {
+	return catalog.Format(t.Locale, "settings.providerAccounts.loginHideOutput", map[string]any{})
+}
 func (t Translator) SettingsProviderAccountsLoginInput() string {
 	return catalog.Format(t.Locale, "settings.providerAccounts.loginInput", map[string]any{})
 }
+func (t Translator) SettingsProviderAccountsLoginOpen() string {
+	return catalog.Format(t.Locale, "settings.providerAccounts.loginOpen", map[string]any{})
+}
+func (t Translator) SettingsProviderAccountsLoginShowOutput() string {
+	return catalog.Format(t.Locale, "settings.providerAccounts.loginShowOutput", map[string]any{})
+}
+func (t Translator) SettingsProviderAccountsLoginStarting() string {
+	return catalog.Format(t.Locale, "settings.providerAccounts.loginStarting", map[string]any{})
+}
+func (t Translator) SettingsProviderAccountsLoginSubmit() string {
+	return catalog.Format(t.Locale, "settings.providerAccounts.loginSubmit", map[string]any{})
+}
 func (t Translator) SettingsProviderAccountsLoginTimedOut() string {
 	return catalog.Format(t.Locale, "settings.providerAccounts.loginTimedOut", map[string]any{})
+}
+func (t Translator) SettingsProviderAccountsLoginTitle(provider string) string {
+	return catalog.Format(t.Locale, "settings.providerAccounts.loginTitle", map[string]any{"provider": provider})
+}
+func (t Translator) SettingsProviderAccountsLoginWaiting() string {
+	return catalog.Format(t.Locale, "settings.providerAccounts.loginWaiting", map[string]any{})
+}
+func (t Translator) SettingsProviderAccountsLoginWorking() string {
+	return catalog.Format(t.Locale, "settings.providerAccounts.loginWorking", map[string]any{})
+}
+func (t Translator) SettingsProviderAccountsManualOnly() string {
+	return catalog.Format(t.Locale, "settings.providerAccounts.manualOnly", map[string]any{})
+}
+func (t Translator) SettingsProviderAccountsMoreActions() string {
+	return catalog.Format(t.Locale, "settings.providerAccounts.moreActions", map[string]any{})
+}
+func (t Translator) SettingsProviderAccountsName() string {
+	return catalog.Format(t.Locale, "settings.providerAccounts.name", map[string]any{})
 }
 func (t Translator) SettingsProviderAccountsReauthenticate() string {
 	return catalog.Format(t.Locale, "settings.providerAccounts.reauthenticate", map[string]any{})
@@ -5247,6 +5328,15 @@ func (t Translator) SettingsProviderAccountsRemoveDescription(email string) stri
 }
 func (t Translator) SettingsProviderAccountsRemoveTitle() string {
 	return catalog.Format(t.Locale, "settings.providerAccounts.removeTitle", map[string]any{})
+}
+func (t Translator) SettingsProviderAccountsRename() string {
+	return catalog.Format(t.Locale, "settings.providerAccounts.rename", map[string]any{})
+}
+func (t Translator) SettingsProviderAccountsReorder() string {
+	return catalog.Format(t.Locale, "settings.providerAccounts.reorder", map[string]any{})
+}
+func (t Translator) SettingsProviderAccountsSignIn() string {
+	return catalog.Format(t.Locale, "settings.providerAccounts.signIn", map[string]any{})
 }
 func (t Translator) SettingsProviderAccountsSwitched() string {
 	return catalog.Format(t.Locale, "settings.providerAccounts.switched", map[string]any{})
@@ -5656,12 +5746,6 @@ func (t Translator) SettingsProvidersServerUrl() string {
 func (t Translator) SettingsProvidersServerUrlDescription() string {
 	return catalog.Format(t.Locale, "settings.providers.serverUrlDescription", map[string]any{})
 }
-func (t Translator) SettingsProvidersShadowHomePath() string {
-	return catalog.Format(t.Locale, "settings.providers.shadowHomePath", map[string]any{})
-}
-func (t Translator) SettingsProvidersShadowHomePathDescription() string {
-	return catalog.Format(t.Locale, "settings.providers.shadowHomePathDescription", map[string]any{})
-}
 func (t Translator) SettingsProvidersShowHidden(count int) string {
 	return catalog.Format(t.Locale, "settings.providers.showHidden", map[string]any{"count": count})
 }
@@ -5685,12 +5769,6 @@ func (t Translator) SettingsProvidersStatusUnauthenticated() string {
 }
 func (t Translator) SettingsProvidersStatusUnavailable() string {
 	return catalog.Format(t.Locale, "settings.providers.status.unavailable", map[string]any{})
-}
-func (t Translator) SettingsProvidersSystemVariable() string {
-	return catalog.Format(t.Locale, "settings.providers.systemVariable", map[string]any{})
-}
-func (t Translator) SettingsProvidersTargetVariable() string {
-	return catalog.Format(t.Locale, "settings.providers.targetVariable", map[string]any{})
 }
 func (t Translator) SettingsProvidersTerminalCommand() string {
 	return catalog.Format(t.Locale, "settings.providers.terminalCommand", map[string]any{})
@@ -5730,6 +5808,15 @@ func (t Translator) SettingsProvidersUsageRefresh() string {
 }
 func (t Translator) SettingsProvidersUsageRefreshDescription() string {
 	return catalog.Format(t.Locale, "settings.providers.usageRefreshDescription", map[string]any{})
+}
+func (t Translator) SettingsProvidersVariableName() string {
+	return catalog.Format(t.Locale, "settings.providers.variableName", map[string]any{})
+}
+func (t Translator) SettingsProvidersVariableSensitive() string {
+	return catalog.Format(t.Locale, "settings.providers.variableSensitive", map[string]any{})
+}
+func (t Translator) SettingsProvidersVariableValue() string {
+	return catalog.Format(t.Locale, "settings.providers.variableValue", map[string]any{})
 }
 func (t Translator) SettingsProvidersVersion(version string) string {
 	return catalog.Format(t.Locale, "settings.providers.version", map[string]any{"version": version})
@@ -7675,6 +7762,15 @@ func (t Translator) TabsNewTerminal() string {
 func (t Translator) TabsOpenFile() string {
 	return catalog.Format(t.Locale, "tabs.openFile", map[string]any{})
 }
+func (t Translator) TerminalAccountChanged(previous string, current string) string {
+	return catalog.Format(t.Locale, "terminal.accountChanged", map[string]any{"previous": previous, "current": current})
+}
+func (t Translator) TerminalAccountLimited(account string) string {
+	return catalog.Format(t.Locale, "terminal.accountLimited", map[string]any{"account": account})
+}
+func (t Translator) TerminalAccountLimitedNext(account string, next string) string {
+	return catalog.Format(t.Locale, "terminal.accountLimitedNext", map[string]any{"account": account, "next": next})
+}
 func (t Translator) TerminalClearScreen() string {
 	return catalog.Format(t.Locale, "terminal.clearScreen", map[string]any{})
 }
@@ -7683,6 +7779,15 @@ func (t Translator) TerminalCloseDescription() string {
 }
 func (t Translator) TerminalCloseTitle() string {
 	return catalog.Format(t.Locale, "terminal.closeTitle", map[string]any{})
+}
+func (t Translator) TerminalContinueOnAccount(account string) string {
+	return catalog.Format(t.Locale, "terminal.continueOnAccount", map[string]any{"account": account})
+}
+func (t Translator) TerminalContinueOnAccountBusy() string {
+	return catalog.Format(t.Locale, "terminal.continueOnAccountBusy", map[string]any{})
+}
+func (t Translator) TerminalContinueOnAccountFailed() string {
+	return catalog.Format(t.Locale, "terminal.continueOnAccountFailed", map[string]any{})
 }
 func (t Translator) TerminalCopy() string {
 	return catalog.Format(t.Locale, "terminal.copy", map[string]any{})
@@ -7743,6 +7848,9 @@ func (t Translator) TerminalSetTitleDescription() string {
 }
 func (t Translator) TerminalStopAndClose() string {
 	return catalog.Format(t.Locale, "terminal.stopAndClose", map[string]any{})
+}
+func (t Translator) TerminalSwitchAndContinue() string {
+	return catalog.Format(t.Locale, "terminal.switchAndContinue", map[string]any{})
 }
 func (t Translator) TerminalSwitchWorktree() string {
 	return catalog.Format(t.Locale, "terminal.switchWorktree", map[string]any{})
@@ -7996,6 +8104,9 @@ func (t Translator) UserErrorsProject() string {
 }
 func (t Translator) UserErrorsProjectRunningChanged() string {
 	return catalog.Format(t.Locale, "userErrors.projectRunningChanged", map[string]any{})
+}
+func (t Translator) UserErrorsProviderSecretUnavailable() string {
+	return catalog.Format(t.Locale, "userErrors.providerSecretUnavailable", map[string]any{})
 }
 func (t Translator) UserErrorsRateLimit() string {
 	return catalog.Format(t.Locale, "userErrors.rateLimit", map[string]any{})

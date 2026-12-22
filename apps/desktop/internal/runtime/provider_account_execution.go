@@ -2,9 +2,10 @@ package runtime
 
 import (
 	"errors"
-	c "github.com/JonZhang3/hearth/internal/contracts"
-	"path/filepath"
+	"log"
 	"sync"
+
+	c "github.com/JonZhang3/hearth/internal/contracts"
 )
 
 type ProviderAccountExecutionStorage interface {
@@ -27,13 +28,14 @@ type ProviderAccountExecutions struct {
 	environment     func() map[string]string
 	removing        map[string]bool
 	claude          *ClaudeAccountConfig
+	keychain        *ClaudeAccountKeychain
 }
 
 func NewProviderAccountExecutions(storage ProviderAccountExecutionStorage, root, home, cwd string, environment func() map[string]string) *ProviderAccountExecutions {
 	if storage == nil || environment == nil {
 		panic("account execution dependencies are required")
 	}
-	return &ProviderAccountExecutions{storage: storage, root: root, home: home, cwd: cwd, environment: environment, removing: map[string]bool{}, claude: NewClaudeAccountConfig()}
+	return &ProviderAccountExecutions{storage: storage, root: root, home: home, cwd: cwd, environment: environment, removing: map[string]bool{}, claude: NewClaudeAccountConfig(), keychain: NewClaudeAccountKeychain()}
 }
 
 // SetRemoving brackets the account service's removal lifecycle. A temporarily
@@ -60,13 +62,25 @@ func (o *ProviderAccountExecutions) ActiveAccountID(instanceID string) (*string,
 	return o.active(instanceID)
 }
 
+// moveSelection makes to the instance's default if from still is, and reports
+// whether it did.
+func (o *ProviderAccountExecutions) moveSelection(instanceID string, from, to *string) (bool, error) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	selected, err := o.active(instanceID)
+	if err != nil || rotationKey(selected) != rotationKey(from) || to != nil && o.removing[*to] {
+		return false, err
+	}
+	return true, o.storage.SaveProviderAccountSelection(instanceID, to)
+}
+
 // Resolve preserves undefined (nil outer pointer), explicit system default
 // (nil inner pointer), and explicit managed account choices from the original API.
 func (o *ProviderAccountExecutions) Resolve(config c.ProviderInstanceConfig, requested **string) (*ProviderAccountExecution, error) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	result := &ProviderAccountExecution{Config: config, EnvironmentOverrides: map[string]*string{}}
-	if config.Kind != "codex" && config.Kind != "claude" {
+	if _, ok := providerAccountLayoutOf(config.Kind); !ok {
 		return result, nil
 	}
 	var id *string
@@ -104,54 +118,37 @@ func (o *ProviderAccountExecutions) Resolve(config c.ProviderInstanceConfig, req
 	return result, nil
 }
 
+// PrepareAccounts links every account's directory to its instance's shared
+// one. Accounts of earlier releases kept conversations to themselves, and
+// those must be in place before another account continues them.
+func (r *ProviderAccountRuntime) PrepareAccounts() {
+	for _, config := range r.storage.ProviderSettings().Instances() {
+		if _, ok := providerAccountLayoutOf(config.Kind); !ok {
+			continue
+		}
+		accounts, err := r.storage.ListProviderAccounts(config.InstanceID)
+		if err != nil {
+			log.Printf("Provider accounts of %s were not prepared: %v", config.InstanceID, err)
+			continue
+		}
+		for _, account := range accounts {
+			id := &account.Summary.AccountID
+			if _, err := r.executions.Resolve(config, &id); err != nil {
+				log.Printf("Provider account %s was not prepared: %v", *id, err)
+			}
+		}
+	}
+}
+
 // prepareManagedExecution is shared by new-account provisioning and execution
 // selection, so both use the same instance-specific shared configuration.
 func (o *ProviderAccountExecutions) prepareManagedExecution(config c.ProviderInstanceConfig, path string) (*ProviderAccountExecution, error) {
-	result := &ProviderAccountExecution{Config: config}
-	env, err := BuildProviderEnvironment(config, o.environment(), nil, o.home, o.cwd)
-	if err != nil {
+	layout, ok := providerAccountLayoutOf(config.Kind)
+	if !ok {
+		return nil, unsupportedAccounts()
+	}
+	if err := layout.materialize(o, config, path); err != nil {
 		return nil, err
 	}
-	fallback := env["HOME"]
-	if fallback == "" {
-		fallback = env["USERPROFILE"]
-	}
-	if fallback == "" {
-		fallback = o.home
-	}
-	if config.Kind == "codex" {
-		shared := env["CODEX_HOME"]
-		if shared == "" || !filepath.IsAbs(shared) {
-			shared = filepath.Join(fallback, ".codex")
-		}
-		if err := PrepareCodexAccountHome(shared, path); err != nil {
-			return nil, err
-		}
-		result.Config.HomePath = &path
-		result.Config.ShadowHomePath = nil
-		result.EnvironmentOverrides = map[string]*string{"CODEX_HOME": &path, "OPENAI_API_KEY": nil, "CODEX_API_KEY": nil, "CODEX_ACCESS_TOKEN": nil}
-	} else {
-		shared := env["CLAUDE_CONFIG_DIR"]
-		relocated := shared != "" && filepath.IsAbs(shared)
-		if !relocated {
-			shared = filepath.Join(fallback, ".claude")
-		}
-		stateRoot := shared
-		if !relocated {
-			// The state-file helper uses nullish fallback, unlike config-dir truthiness.
-			var ok bool
-			stateRoot, ok = env["HOME"]
-			if !ok {
-				stateRoot, ok = env["USERPROFILE"]
-			}
-			if !ok {
-				stateRoot = o.home
-			}
-		}
-		if err := o.claude.Prepare(shared, filepath.Join(stateRoot, ".claude.json"), path); err != nil {
-			return nil, err
-		}
-		result.EnvironmentOverrides = map[string]*string{"CLAUDE_CONFIG_DIR": &path, "CLAUDE_SECURESTORAGE_CONFIG_DIR": &path, "ANTHROPIC_API_KEY": nil, "ANTHROPIC_AUTH_TOKEN": nil, "CLAUDE_CODE_OAUTH_TOKEN": nil, "AWS_BEARER_TOKEN_BEDROCK": nil}
-	}
-	return result, nil
+	return &ProviderAccountExecution{Config: config, EnvironmentOverrides: o.accountEnvironment(config, path)}, nil
 }

@@ -137,8 +137,8 @@ func chatTimelineEntries(snapshot *c.ChatThreadSnapshot) []chatTimelineEntry {
 		if entries[i].ordinal != entries[j].ordinal {
 			return entries[i].ordinal < entries[j].ordinal
 		}
-		iNotice := entries[i].activity != nil && entries[i].activity.EventType == c.ChatModelChanged
-		jNotice := entries[j].activity != nil && entries[j].activity.EventType == c.ChatModelChanged
+		iNotice := entries[i].activity != nil && entries[i].activity.ConfigurationNotice()
+		jNotice := entries[j].activity != nil && entries[j].activity.ConfigurationNotice()
 		if iNotice != jNotice {
 			return iNotice
 		}
@@ -286,7 +286,7 @@ func chatResponseFooters(snapshot *c.ChatThreadSnapshot, entries []chatTimelineE
 			host = m.ID
 		} else {
 			a := e.activity
-			if e.generatedImage() || a.Kind == "approval" || a.Kind == "tool-phase" || a.Kind == "hook-run" || a.Kind == "hook-feedback" || a.EventType == "chat.turn.stopped" || a.EventType == c.ChatModelChanged {
+			if e.generatedImage() || a.Kind == "approval" || a.Kind == "tool-phase" || a.Kind == "hook-run" || a.Kind == "hook-feedback" || a.EventType == "chat.turn.stopped" || a.EventType == c.ChatModelChanged || a.EventType == c.ChatAccountChanged || a.EventType == c.ChatAccountsExhausted {
 				continue
 			}
 			key = turnKey(a.LogicalTurnID, a.TurnID, segment)

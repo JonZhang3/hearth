@@ -401,27 +401,27 @@ func TestMaintenanceServiceRevokesOldProbe(t *testing.T) {
 	}
 }
 
-// The concrete maintenance runner must preserve explicit bindings/overrides
-// without leaking unrelated startup secrets.
+// The concrete maintenance runner applies the instance's variables and the
+// command's overrides over the Runtime environment.
 func TestMaintenanceCommandUsesOwnedEnvironment(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows launch adapter remains pending")
 	}
-	config, err := c.ParseProviderInstanceConfig([]byte(`{"instanceId":"p","kind":"codex","displayName":"P","enabled":true,"binaryPath":"codex","environmentVariables":{"SELECTED_VALUE":"HEARTH_TEST_SELECTED"}}`))
+	config, err := c.ParseProviderInstanceConfig([]byte(`{"instanceId":"p","kind":"codex","displayName":"P","enabled":true,"binaryPath":"codex","environmentVariables":[{"name":"SELECTED_VALUE","value":"bound-value"}]}`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("HEARTH_TEST_SELECTED", "bound-value")
-	t.Setenv("UNBOUND_VALUE", "private-other-account")
-	command := ProviderMaintenanceCommand{Command: "/bin/sh", Args: []string{"-c", `printf '%s|%s' "$SELECTED_VALUE" "${UNBOUND_VALUE-unset}"; printf diagnostic >&2; exit 7`}}
+	t.Setenv("SELECTED_VALUE", "ambient-value")
+	t.Setenv("INHERITED_VALUE", "inherited")
+	command := ProviderMaintenanceCommand{Command: "/bin/sh", Args: []string{"-c", `printf '%s|%s' "$SELECTED_VALUE" "${INHERITED_VALUE-unset}"; printf diagnostic >&2; exit 7`}}
 	options := ProviderMaintenanceCommandOptions{Timeout: time.Second, MaxBuffer: 1024, WindowsHide: true}
 	output, err := RunProviderMaintenanceCommand(command, *config, options)
-	if err == nil || output.Stdout != "bound-value|unset" {
+	if err == nil || output.Stdout != "bound-value|inherited" {
 		t.Fatal("concrete runner lost environment ownership or reported success", output, err)
 	}
 	command.Environment = json.RawMessage(`{"SELECTED_VALUE":"explicit"}`)
 	output, err = RunProviderMaintenanceCommand(command, *config, options)
-	if err == nil || output.Stdout != "explicit|unset" {
+	if err == nil || output.Stdout != "explicit|inherited" {
 		t.Fatal("Runtime command override lost", output, err)
 	}
 }

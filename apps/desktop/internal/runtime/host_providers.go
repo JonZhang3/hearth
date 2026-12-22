@@ -3,6 +3,7 @@ package runtime
 import (
 	"context"
 	c "github.com/JonZhang3/hearth/internal/contracts"
+	"sync/atomic"
 	"time"
 )
 
@@ -11,6 +12,14 @@ type HostProviders struct {
 	Registry    *ProviderRegistryState
 	Maintenance *ProviderMaintenance
 	NewProbe    func(c.ProviderInstanceConfig) (*ProviderProbeAdapter, error)
+	accounts    *atomic.Pointer[ProviderAccountExecutions]
+}
+
+// AttachAccounts lets probes run as an instance's default account. The
+// accounts need the Registry first, so they come after it; attach them before
+// probing starts.
+func (h *HostProviders) AttachAccounts(accounts *ProviderAccountExecutions) {
+	h.accounts.Store(accounts)
 }
 
 // OpenHostProviders uses only the owning host's configuration and environment.
@@ -28,11 +37,23 @@ func OpenHostProviders(probeContext context.Context, storage *SQLiteStorage, eve
 	if err != nil {
 		return nil, err
 	}
+	accounts := &atomic.Pointer[ProviderAccountExecutions]{}
 	probeFactory := func(config c.ProviderInstanceConfig) (*ProviderProbeAdapter, error) {
-		if config.Kind == "codex" {
-			return NewCodexProbe(config, home, home, environment, nil)
+		account := func() (map[string]*string, error) {
+			owner := accounts.Load()
+			if owner == nil {
+				return nil, nil
+			}
+			execution, err := owner.Resolve(config, nil)
+			if err != nil {
+				return nil, err
+			}
+			return execution.EnvironmentOverrides, nil
 		}
-		return NewCatalogProbe(config, home, home, environment)
+		if config.Kind == "codex" {
+			return NewCodexProbe(config, home, home, environment, account)
+		}
+		return NewCatalogProbe(config, home, home, environment, account)
 	}
 	for _, config := range configs {
 		if !config.Enabled {
@@ -52,7 +73,7 @@ func OpenHostProviders(probeContext context.Context, storage *SQLiteStorage, eve
 		Refresh:                func(id string) ([]c.ProviderSnapshot, error) { return registry.Refresh(probeContext, id) },
 		GetApplicationSettings: storage.GetProviderApplicationSettings,
 	}, registry.ProbeTasks(), nil)
-	return &HostProviders{registry, maintenance, probeFactory}, nil
+	return &HostProviders{registry, maintenance, probeFactory, accounts}, nil
 }
 
 // ListOnDemand probes stale adapters only while a client is reading this host.

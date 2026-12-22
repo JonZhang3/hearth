@@ -58,8 +58,8 @@ func ProviderSettingsEntryProjection(config c.ProviderInstanceConfig, state Prov
 	return c.ParseProviderSettingsEntry(raw)
 }
 
-// ProviderSettingsProjection removes the hidden runtime binding record and
-// retains ordered source-name bindings. It never resolves environment values.
+// ProviderSettingsProjection is what Settings shows of an instance. Sensitive
+// values stay sealed in the Runtime and are shown only as present.
 func ProviderSettingsProjection(config c.ProviderInstanceConfig) (*c.ProviderSettingsConfig, error) {
 	raw, err := json.Marshal(config)
 	if err != nil {
@@ -69,10 +69,10 @@ func ProviderSettingsProjection(config c.ProviderInstanceConfig) (*c.ProviderSet
 	if err != nil {
 		return nil, err
 	}
-	bindings, err := providerOrderedBindings(normalized.EnvironmentVariables)
-	if err != nil {
-		return nil, err
+	variables := make([]c.ProviderEnvironmentVariableView, 0, len(normalized.EnvironmentVariables))
+	for _, variable := range normalized.EnvironmentVariables {
+		variables = append(variables, c.ProviderEnvironmentVariableView{Name: variable.Name, Value: variable.Value, Sensitive: variable.Secret != "" || variable.Source != ""})
 	}
 	terminalArgs := ProviderTerminalLaunchArgs(*normalized)
-	return &c.ProviderSettingsConfig{InstanceID: normalized.InstanceID, Kind: normalized.Kind, DisplayName: normalized.DisplayName, Enabled: normalized.Enabled, BinaryPath: normalized.BinaryPath, HomePath: normalized.HomePath, ShadowHomePath: normalized.ShadowHomePath, LaunchArgs: normalized.LaunchArgs, TerminalLaunchArgs: &terminalArgs, ServerURL: normalized.ServerURL, AgentDir: normalized.AgentDir, EnvironmentBindings: bindings}, nil
+	return &c.ProviderSettingsConfig{InstanceID: normalized.InstanceID, Kind: normalized.Kind, DisplayName: normalized.DisplayName, Enabled: normalized.Enabled, BinaryPath: normalized.BinaryPath, HomePath: normalized.HomePath, AccountSwitching: normalized.AccountSwitching, LaunchArgs: normalized.LaunchArgs, TerminalLaunchArgs: &terminalArgs, ServerURL: normalized.ServerURL, AgentDir: normalized.AgentDir, EnvironmentVariables: variables}, nil
 }

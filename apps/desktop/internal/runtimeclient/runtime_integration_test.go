@@ -103,7 +103,7 @@ func TestRuntimeOwnsHostPolicyProtocol(t *testing.T) {
 	// production owners even when no CLI is installed or authenticated.
 	local := c.ExecutionHost{Kind: "local"}
 	accounts, err := client.ListHostProviderAccounts(ctx, local)
-	if err != nil || len(accounts) != 2 {
+	if err != nil || len(accounts) != len(c.ProviderAccountKinds) {
 		t.Fatalf("production account inventory: %v (%d supported Providers)", err, len(accounts))
 	}
 	state, err := client.SelectHostProviderAccount(ctx, local, c.ProviderAccountSelectionInput{ProviderInstanceID: accounts[0].ProviderInstanceID})
@@ -433,7 +433,7 @@ esac
 		go func() {
 			var value result
 			if account == "" {
-				value.login, value.err = client.AddProviderAccount(ctx, input)
+				value.login, value.err = client.AddProviderAccount(ctx, c.ProviderAccountAddInput{ProviderInstanceID: input.ProviderInstanceID})
 			} else {
 				value.login, value.err = client.ReauthenticateProviderAccount(ctx, c.ProviderAccountTargetInput{ProviderInstanceID: instance, AccountID: account})
 			}

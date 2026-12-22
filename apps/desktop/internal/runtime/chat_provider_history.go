@@ -142,12 +142,7 @@ func (s *ChatService) historyEnvironment(config c.ProviderInstanceConfig, accoun
 		if err != nil {
 			return nil, "", err
 		}
-		// Claude transcripts are shared across its managed accounts. Its
-		// resume cursor still binds the account selected when first imported.
-		if config.Kind == "codex" {
-			config.HomePath, config.ShadowHomePath = &path, nil
-			overrides = map[string]*string{"CODEX_HOME": &path, "OPENAI_API_KEY": nil, "CODEX_API_KEY": nil, "CODEX_ACCESS_TOKEN": nil}
-		}
+		overrides = s.accounts.accountEnvironment(config, path)
 	}
 	env, err := BuildProviderEnvironment(config, environmentMap(), overrides, home, cwd)
 	return env, home, err
@@ -229,6 +224,30 @@ func (s *ChatService) listProviderHistory(ctx context.Context, worktreeID string
 		}
 		return strings.Compare(a.SessionKey, b.SessionKey)
 	})
+	// Codex instances over one shared home list the same sessions. Each is
+	// listed once, under the first of them.
+	groups := map[string]string{}
+	for _, config := range configs {
+		groups[config.InstanceID] = config.InstanceID
+		if config.Kind == "codex" {
+			if home, err := os.UserHomeDir(); err == nil {
+				groups[config.InstanceID] = "codex\x00" + accountPathKey(codexSharedHome(config, environmentMap(), home, home))
+			}
+		}
+	}
+	listed := map[string]bool{}
+	result.Sessions = slices.DeleteFunc(result.Sessions, func(session c.ProviderHistorySession) bool {
+		key, err := parseHistoryKey(session.SessionKey)
+		if err != nil {
+			return false
+		}
+		id := groups[session.ProviderInstanceID] + "\x00" + key.ID
+		if listed[id] {
+			return true
+		}
+		listed[id] = true
+		return false
+	})
 	slices.SortFunc(result.Failures, func(a, b c.ProviderHistoryFailure) int {
 		return strings.Compare(a.ProviderInstanceID, b.ProviderInstanceID)
 	})
@@ -237,7 +256,7 @@ func (s *ChatService) listProviderHistory(ctx context.Context, worktreeID string
 
 func (s *ChatService) listProviderHistoryInstance(ctx context.Context, config c.ProviderInstanceConfig, cwd string) ([]c.ProviderHistorySession, error) {
 	var account *string
-	if s.accounts != nil && (config.Kind == "codex" || config.Kind == "claude") {
+	if s.accounts != nil && c.ProviderSupportsAccounts(config.Kind) {
 		var err error
 		account, err = s.accounts.ActiveAccountID(config.InstanceID)
 		if err != nil {
@@ -253,7 +272,7 @@ func (s *ChatService) listProviderHistoryInstance(ctx context.Context, config c.
 	if err != nil {
 		return nil, err
 	}
-	owners, err := s.storage.historyOwners(config, historyScope(config.Kind, account))
+	owners, err := s.storage.historyOwners(config)
 	if err != nil {
 		return nil, err
 	}
@@ -370,13 +389,6 @@ func (s *ChatService) previewProviderHistory(ctx context.Context, input c.Provid
 		}
 	}
 	return result, nil
-}
-
-func historyScope(kind string, account *string) string {
-	if kind == "codex" && account != nil {
-		return *account
-	}
-	return ""
 }
 
 func limitHistoryText(value string, size int) string {

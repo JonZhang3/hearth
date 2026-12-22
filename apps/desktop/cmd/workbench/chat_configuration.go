@@ -1358,22 +1358,20 @@ func rankedChatModels(models []c.ProviderModel, query, provider string) []c.Prov
 	return result
 }
 
-// chatAccountPicker uses the account catalog of the worktree's execution host.
-func (d *desktop) chatAccountPicker(ctx *n.Context, view *chatView, interactive bool) {
-	input := chatConfigurationInput(view)
-	if input.ProviderInstanceID == "" || d.data == nil {
-		return
-	}
+// chatHostAccounts returns an instance's accounts on the Chat's execution
+// host, and whether they are known. It reads them again once they are older
+// than fresh; zero keeps what was read.
+func (d *desktop) chatHostAccounts(view *chatView, instance string, fresh time.Duration) (c.ProviderAccountState, bool) {
 	host, ok := d.chatViewHost(view)
 	if !ok {
-		return
+		return c.ProviderAccountState{}, false
 	}
 	key := host.Kind
 	if host.ConnectionProfileID != nil {
 		key += ":" + *host.ConnectionProfileID
 	}
 	state := &view.configuration
-	if interactive && !state.accountLoading && (state.accountHost != key || time.Since(state.accountLoaded) > 30*time.Second) {
+	if !state.accountLoading && (state.accountHost != key || fresh > 0 && time.Since(state.accountLoaded) > fresh) {
 		state.accountLoading = true
 		go func() {
 			req, cancel := context.WithTimeout(context.Background(), 120*time.Second)
@@ -1392,27 +1390,66 @@ func (d *desktop) chatAccountPicker(ctx *n.Context, view *chatView, interactive 
 		}()
 	}
 	if state.accountHost != key {
-		return
+		return c.ProviderAccountState{}, false
 	}
-	i := slices.IndexFunc(state.accounts, func(a c.ProviderAccountState) bool {
-		return a.ProviderInstanceID == input.ProviderInstanceID
-	})
+	i := slices.IndexFunc(state.accounts, func(a c.ProviderAccountState) bool { return a.ProviderInstanceID == instance })
 	if i < 0 {
-		return
+		return c.ProviderAccountState{}, false
 	}
-	accounts := state.accounts[i]
+	return state.accounts[i], true
+}
+
+// chatDetailsAccount shows the account the Chat runs on, from the account
+// catalog of its worktree's execution host.
+func (d *desktop) chatDetailsAccount(ctx *n.Context, view *chatView) bool {
+	input := chatConfigurationInput(view)
+	if input.ProviderInstanceID == "" || d.data == nil || view.snapshot.Thread.SideMode == c.ChatSideModeReadOnly || d.chatConfigurationLoading(view) {
+		return false
+	}
+	accounts, ok := d.chatHostAccounts(view, input.ProviderInstanceID, 30*time.Second)
+	if !ok {
+		return false
+	}
 	thread := view.snapshot.Thread
 	locked := thread.ConfigurationLocked || thread.MessageCount > 0
+	var value *string
+	if len(input.ProviderAccountID) > 0 && string(input.ProviderAccountID) != "null" {
+		var id string
+		if json.Unmarshal(input.ProviderAccountID, &id) == nil {
+			value = &id
+		}
+	} else if len(input.ProviderAccountID) == 0 && !locked {
+		value = accounts.ActiveAccountID
+	}
+	// A started Chat can move to another account of its instance: its next
+	// Turn continues there.
+	disabled := thread.ArchivedAt != nil || view.movingWorktree
+	return d.detailsAccountChoice(ctx, accounts, value, disabled, "", func(next *string) {
+		input := chatConfigurationInput(view)
+		if input.ProviderInstanceID != accounts.ProviderInstanceID {
+			return
+		}
+		input.ProviderAccountID = json.RawMessage("null")
+		if next != nil {
+			input.ProviderAccountID, _ = json.Marshal(*next)
+		}
+		d.configureChat(view, input)
+	})
+}
+
+// detailsAccountChoice is the details card's row for the account an agent
+// runs on, nil for the system's own sign-in, and the choice of another. It
+// shows only where the instance has accounts of Hearth's, or runs on one
+// that is gone.
+func (d *desktop) detailsAccountChoice(ctx *n.Context, accounts c.ProviderAccountState, current *string, disabled bool, disabledReason string, choose func(*string)) bool {
 	const systemDefault = "system"
 	value := systemDefault
-	if len(input.ProviderAccountID) > 0 && string(input.ProviderAccountID) != "null" {
-		_ = json.Unmarshal(input.ProviderAccountID, &value)
-	} else if len(input.ProviderAccountID) == 0 && !locked && accounts.ActiveAccountID != nil {
-		value = *accounts.ActiveAccountID
+	if current != nil {
+		value = *current
 	}
-	missing := value != systemDefault && !slices.ContainsFunc(accounts.Accounts, func(a c.ProviderManagedAccountSummary) bool { return a.AccountID == value })
+	missing := current != nil && !slices.ContainsFunc(accounts.Accounts, func(a c.ProviderManagedAccountSummary) bool { return a.AccountID == *current })
 	if len(accounts.Accounts) == 0 && !missing {
-		return
+		return false
 	}
 	t, tr := d.theme, d.tr
 	defaultLabel := tr.SettingsProviderAccountsSystemDefault()
@@ -1440,34 +1477,31 @@ func (d *desktop) chatAccountPicker(ctx *n.Context, view *chatView, interactive 
 	if missing {
 		label = providerAccountName{label: tr.ChatComposerAccountUnavailable(), name: tr.ChatComposerAccountUnavailable()}
 	}
-	render := func(c *n.Context) {
-		n.Icon(c, icons.Get("UserCircleIcon", false)).Size(16, 16).Shrink(0)
-		providerAccountNameText(c, label).FontSize(composerFooterFontSize(t)).FontWeight(400).TextColor(composerFooterForeground(t, false))
-	}
-	if locked && !missing {
-		button := t.Button(ctx, u.ButtonOptions{Label: tr.ChatComposerAccount(), Disabled: true, Size: "sm", Variant: u.ButtonGhost, Children: func() { render(ctx) }}).MaxWidth(150)
-		t.Tooltip(ctx, button, tr.ChatComposerAccountLocked())
-		return
-	}
-	t.SelectChoiceWithOptions(ctx, &value, options, u.SelectChoiceOptions{
-		Label: tr.ChatComposerAccount(), Ghost: true, Small: true, Inline: true, PanelWidth: 288,
-		Disabled: !interactive || thread.Status == "running", Controlled: true,
-		RenderValue: func(c *n.Context, _ string) { render(c) },
-		OnValueChange: func(next []string) {
-			if len(next) != 1 {
-				return
-			}
-			input := chatConfigurationInput(view)
-			if input.ProviderInstanceID != accounts.ProviderInstanceID {
-				return
-			}
-			input.ProviderAccountID = json.RawMessage("null")
-			if next[0] != systemDefault {
-				input.ProviderAccountID, _ = json.Marshal(next[0])
-			}
-			d.configureChat(view, input)
+	choice := t.SelectChoiceWithOptions(ctx.Key("details-account"), &value, options, u.SelectChoiceOptions{
+		Label: tr.ChatComposerAccount(), Ghost: true, MatchTriggerWidth: true, Disabled: disabled, Controlled: true,
+		RenderValue: func(c *n.Context, _ string) {
+			// The gap of the card's other rows, so the icons share one column.
+			n.Row(c).Grow(1).MinWidth(0).Gap(6).AlignItems(n.Center).Children(func() {
+				n.Icon(c, icons.Get("UserCircleIcon", false)).Size(16, 16).Shrink(0).AccessHidden(true)
+				providerAccountNameText(c, label).FontWeight(400)
+			})
 		},
-	}).MaxWidth(150)
+		OnValueChange: func(next []string) {
+			if len(next) != 1 || next[0] == value {
+				return
+			}
+			if next[0] == systemDefault {
+				choose(nil)
+				return
+			}
+			id := next[0]
+			choose(&id)
+		},
+	})
+	if disabled && disabledReason != "" {
+		t.Tooltip(ctx, choice, disabledReason)
+	}
+	return true
 }
 
 // configureUnboundChat applies a choice made before any Chat exists. There is

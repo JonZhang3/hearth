@@ -6,33 +6,72 @@ import (
 	"strings"
 )
 
+// ProviderAccountKinds are the Provider kinds whose instances hold accounts.
+var ProviderAccountKinds = []string{"codex", "claude", "pi"}
+
+// ProviderSupportsAccounts reports a kind whose instances hold accounts.
+func ProviderSupportsAccounts(kind string) bool {
+	for _, candidate := range ProviderAccountKinds {
+		if candidate == kind {
+			return true
+		}
+	}
+	return false
+}
+
+// providerAccountBackend names a model provider an account holds credentials
+// for, as Pi names them.
+var providerAccountBackend = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
+
+// ValidProviderAccountBackend reports a backend name Pi could accept.
+func ValidProviderAccountBackend(name string) bool { return providerAccountBackend.MatchString(name) }
+
 // ProviderManagedAccountSummary contains renderer-safe identity only. Credentials
-// remain owned by Runtime and never belong in this transport contract.
+// remain owned by Runtime and never belong in this transport contract. Email is
+// empty for a Provider that signs in without one, as Pi; Backends then names
+// the model providers the account holds credentials for.
 type ProviderManagedAccountSummary struct {
-	AccountID           string  `json:"accountId"`
-	ProviderInstanceID  string  `json:"providerInstanceId"`
-	Provider            string  `json:"provider"`
-	Email               string  `json:"email"`
-	OrganizationID      *string `json:"organizationId"`
-	OrganizationName    *string `json:"organizationName"`
-	WorkspaceID         *string `json:"workspaceId"`
-	WorkspaceName       *string `json:"workspaceName"`
-	AuthStatus          string  `json:"authStatus"`
-	CreatedAt           string  `json:"createdAt"`
-	UpdatedAt           string  `json:"updatedAt"`
-	LastAuthenticatedAt string  `json:"lastAuthenticatedAt"`
+	AccountID           string   `json:"accountId"`
+	ProviderInstanceID  string   `json:"providerInstanceId"`
+	Provider            string   `json:"provider"`
+	Name                *string  `json:"name"`
+	Email               string   `json:"email"`
+	Backends            []string `json:"backends,omitempty"`
+	OrganizationID      *string  `json:"organizationId"`
+	OrganizationName    *string  `json:"organizationName"`
+	WorkspaceID         *string  `json:"workspaceId"`
+	WorkspaceName       *string  `json:"workspaceName"`
+	AuthStatus          string   `json:"authStatus"`
+	CreatedAt           string   `json:"createdAt"`
+	UpdatedAt           string   `json:"updatedAt"`
+	LastAuthenticatedAt string   `json:"lastAuthenticatedAt"`
 }
 type ProviderSystemAccountSummary struct {
-	AuthStatus string  `json:"authStatus"`
-	Email      *string `json:"email"`
-	Label      *string `json:"label"`
+	AuthStatus string   `json:"authStatus"`
+	Email      *string  `json:"email"`
+	Label      *string  `json:"label"`
+	Backends   []string `json:"backends,omitempty"`
 }
+
+// ProviderAccountRotationEntry is one account in the order the instance moves
+// through them; a nil AccountID is the Provider's own sign-in. CooldownUntil
+// is when an account that reached its limit can be used again.
+type ProviderAccountRotationEntry struct {
+	AccountID     *string `json:"accountId"`
+	Paused        bool    `json:"paused"`
+	CooldownUntil *string `json:"cooldownUntil"`
+}
+
+// ProviderAccountState is an instance's accounts. ActiveAccountID is its
+// default account, the one new work starts on; Rotation lists every account,
+// the Provider's own sign-in included, in the order switching tries them.
 type ProviderAccountState struct {
 	ProviderInstanceID string                          `json:"providerInstanceId"`
 	Provider           string                          `json:"provider"`
 	Accounts           []ProviderManagedAccountSummary `json:"accounts"`
 	ActiveAccountID    *string                         `json:"activeAccountId"`
 	SystemDefault      ProviderSystemAccountSummary    `json:"systemDefault"`
+	Rotation           []ProviderAccountRotationEntry  `json:"rotation,omitempty"`
 }
 
 var providerAccountEmail = regexp.MustCompile(`^[A-Za-z0-9_'+.\-]*[A-Za-z0-9_+\-]@([A-Za-z0-9][A-Za-z0-9\-]*\.)+[A-Za-z]{2,}$`)
@@ -62,7 +101,7 @@ func accountAuthStatus(o *schemaObject) string {
 // does, preventing accidental credential fields from propagating to UI state.
 func ParseProviderAccountState(data []byte) (*ProviderAccountState, error) {
 	o := readSchemaObject(data)
-	result := &ProviderAccountState{ProviderInstanceID: o.text("providerInstanceId", 1, -1), Provider: o.oneOf("provider", "codex", "claude"), Accounts: []ProviderManagedAccountSummary{}}
+	result := &ProviderAccountState{ProviderInstanceID: o.text("providerInstanceId", 1, -1), Provider: o.oneOf("provider", ProviderAccountKinds...), Accounts: []ProviderManagedAccountSummary{}, Rotation: []ProviderAccountRotationEntry{}}
 	if !o.isNull("activeAccountId") {
 		id := o.uuid("activeAccountId")
 		result.ActiveAccountID = &id
@@ -80,8 +119,49 @@ func ParseProviderAccountState(data []byte) (*ProviderAccountState, error) {
 		result.SystemDefault.Email = &email
 	}
 	result.SystemDefault.Label = accountOptionalLabel(system, "label", 160)
+	result.SystemDefault.Backends = accountBackends(system)
 	o.accept("systemDefault", system.err)
+	o.defaultValue("rotation", "[]")
+	seen := map[string]bool{}
+	for i, raw := range o.array("rotation", 0, -1) {
+		entry := readSchemaObject(raw)
+		value := ProviderAccountRotationEntry{Paused: entry.boolean("paused")}
+		entry.defaultValue("accountId", "null")
+		key := ""
+		if !entry.isNull("accountId") {
+			id := entry.uuid("accountId")
+			value.AccountID, key = &id, id
+		}
+		if seen[key] {
+			entry.fail("accountId", "duplicate rotation entry")
+		}
+		seen[key] = true
+		entry.defaultValue("cooldownUntil", "null")
+		if !entry.isNull("cooldownUntil") {
+			until := entry.dateTime("cooldownUntil")
+			value.CooldownUntil = &until
+		}
+		o.acceptIndex("rotation", i, entry.err)
+		result.Rotation = append(result.Rotation, value)
+	}
 	return result, o.err
+}
+
+func accountBackends(o *schemaObject) []string {
+	if _, exists := o.fields["backends"]; !exists {
+		return nil
+	}
+	var backends []string
+	for i, raw := range o.array("backends", 0, 64) {
+		child := &schemaObject{fields: map[string]json.RawMessage{"value": raw}}
+		name := child.text("value", 1, 64)
+		if !providerAccountBackend.MatchString(name) {
+			child.fail("value", "invalid backend name")
+		}
+		o.acceptIndex("backends", i, child.err)
+		backends = append(backends, name)
+	}
+	return backends
 }
 
 // ParseProviderAccountList rejects malformed lists in full; an invalid account
@@ -106,7 +186,20 @@ func ParseProviderAccountList(data []byte) ([]ProviderAccountState, error) {
 // portion of a managed account; its owned authentication path is Runtime-only.
 func ParseProviderManagedAccountSummary(data []byte) (*ProviderManagedAccountSummary, error) {
 	a := readSchemaObject(data)
-	account := ProviderManagedAccountSummary{AccountID: a.uuid("accountId"), ProviderInstanceID: a.text("providerInstanceId", 1, -1), Provider: a.oneOf("provider", "codex", "claude"), Email: accountEmail(a, "email"), OrganizationID: accountOptionalLabel(a, "organizationId", 320), OrganizationName: accountOptionalLabel(a, "organizationName", 160), WorkspaceID: accountOptionalLabel(a, "workspaceId", 320), WorkspaceName: accountOptionalLabel(a, "workspaceName", 160), AuthStatus: accountAuthStatus(a), CreatedAt: a.dateTime("createdAt"), UpdatedAt: a.dateTime("updatedAt"), LastAuthenticatedAt: a.dateTime("lastAuthenticatedAt")}
+	account := ProviderManagedAccountSummary{AccountID: a.uuid("accountId"), ProviderInstanceID: a.text("providerInstanceId", 1, -1), Provider: a.oneOf("provider", ProviderAccountKinds...), Name: accountOptionalLabel(a, "name", 80), Backends: accountBackends(a), OrganizationID: accountOptionalLabel(a, "organizationId", 320), OrganizationName: accountOptionalLabel(a, "organizationName", 160), WorkspaceID: accountOptionalLabel(a, "workspaceId", 320), WorkspaceName: accountOptionalLabel(a, "workspaceName", 160), AuthStatus: accountAuthStatus(a), CreatedAt: a.dateTime("createdAt"), UpdatedAt: a.dateTime("updatedAt"), LastAuthenticatedAt: a.dateTime("lastAuthenticatedAt")}
+	// An account that signs in without an email is known by its backends or by
+	// its name, as one that signed in with an API key.
+	if account.Provider == "pi" || account.Name != nil {
+		a.defaultValue("email", `""`)
+		if account.Email = a.text("email", 0, 320); account.Email != "" {
+			account.Email = accountEmail(a, "email")
+		}
+		if account.Provider == "pi" && len(account.Backends) == 0 {
+			a.fail("backends", "an account without an email names its backends")
+		}
+	} else {
+		account.Email = accountEmail(a, "email")
+	}
 	return &account, a.err
 }
 

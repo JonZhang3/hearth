@@ -32,6 +32,9 @@ type TerminalRequest struct {
 	Colors                  *TerminalColors     `json:"colors,omitempty"`
 	Targets                 []TerminalTarget    `json:"targets,omitempty"`
 	Annotation              *TerminalAnnotation `json:"annotation,omitempty"`
+	// ProviderAccountID is the account an agent Terminal continues on; nil
+	// is the Provider's own sign-in.
+	ProviderAccountID *string `json:"providerAccountId,omitempty"`
 }
 
 // TerminalAnnotation is Browser feedback pasted, but not submitted, into a
@@ -123,6 +126,11 @@ type TerminalFrame struct {
 	AgentActivity   string `json:"agentActivity,omitempty"`
 	AgentTitle      string `json:"agentTitle,omitempty"`
 	ReturnedToShell bool   `json:"returnedToShell,omitempty"`
+	// AgentInstance is the Provider instance the pane's agent runs, and
+	// AgentAccount the account it signed in as; nil is the Provider's own
+	// sign-in.
+	AgentInstance string  `json:"agentInstance,omitempty"`
+	AgentAccount  *string `json:"agentAccount,omitempty"`
 }
 
 // SSH shells expose only the operations owned by the remote terminal.
@@ -143,4 +151,9 @@ func parseRemoteTerminalInput(method string, raw []byte) (TerminalRequest, error
 		return in, errors.New("invalid remote Terminal request")
 	}
 	return in, nil
+}
+
+// TerminalAgentBusy reports an activity that restarting the agent would cut.
+func TerminalAgentBusy(activity string) bool {
+	return activity == "working" || activity == "waiting-input" || activity == "waiting-permission"
 }

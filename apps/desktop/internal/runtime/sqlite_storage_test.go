@@ -153,9 +153,10 @@ func TestSQLiteUpgradeMovesProviderSettingsToConfigFile(t *testing.T) {
 		}
 		at := "2026-01-01T00:00:00Z"
 		for id, config := range map[string]string{
-			"codex":      `{"instanceId":"codex","kind":"codex","displayName":"Codex","enabled":false,"binaryPath":"codex","launchArgs":[],"environmentVariables":{}}`,
-			"codex-work": `{"instanceId":"codex-work","kind":"codex","displayName":"Work","enabled":true,"binaryPath":"codex","homePath":"~/.codex-work","launchArgs":[],"environmentVariables":{"TOKEN":"MY_TOKEN"}}`,
-			"pi":         `{"instanceId":"pi","kind":"pi","displayName":"Pi","enabled":true,"binaryPath":"pi","homePath":"/never/read","launchArgs":[],"environmentVariables":{}}`,
+			"codex":       `{"instanceId":"codex","kind":"codex","displayName":"Codex","enabled":false,"binaryPath":"codex","launchArgs":[],"environmentVariables":{}}`,
+			"codex-work":  `{"instanceId":"codex-work","kind":"codex","displayName":"Work","enabled":true,"binaryPath":"codex","homePath":"~/.codex-work","launchArgs":[],"environmentVariables":{"TOKEN":"MY_TOKEN"}}`,
+			"claude-work": `{"instanceId":"claude-work","kind":"claude","displayName":"Claude Work","enabled":true,"binaryPath":"claude","homePath":"~/.claude-work","launchArgs":[],"environmentVariables":{}}`,
+			"pi":          `{"instanceId":"pi","kind":"pi","displayName":"Pi","enabled":true,"binaryPath":"pi","homePath":"/never/read","launchArgs":[],"environmentVariables":{}}`,
 		} {
 			sqliteExec(t, storage, `INSERT INTO provider_instances VALUES (?, ?, ?, 1, ?, ?)`, id, id, id, config, at)
 		}
@@ -191,8 +192,12 @@ func TestSQLiteUpgradeMovesProviderSettingsToConfigFile(t *testing.T) {
 	work, _ := storage.ProviderSettings().Instance("codex-work")
 	codex, _ := storage.ProviderSettings().Instance("codex")
 	pi, _ := storage.ProviderSettings().Instance("pi")
-	if work.HomePath == nil || *work.HomePath != "~/.codex-work" || string(work.EnvironmentVariables) != `{"TOKEN":"MY_TOKEN"}` || codex.Enabled || pi.HomePath != nil {
+	if work.HomePath == nil || *work.HomePath != "~/.codex-work" || codex.Enabled || pi.HomePath != nil {
 		t.Fatal("instances changed in the upgrade", work, codex, pi)
+	}
+	// The variable's source waits in env until the vault can seal its value.
+	if !slices.Equal(work.EnvironmentVariables, []c.ProviderEnvironmentVariable{{Name: "TOKEN", Source: "MY_TOKEN"}}) {
+		t.Fatal("the upgrade lost a variable's source", work.EnvironmentVariables)
 	}
 	settings, err := storage.GetProviderApplicationSettings()
 	if err != nil || settings.CheckForUpdates || settings.DefaultChatModel == nil || settings.DefaultChatModel.InstanceID != "codex-work" ||
@@ -251,11 +256,11 @@ func TestSQLiteUpgradeMovesProviderSettingsToConfigFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	sqliteExec(t, seed, `INSERT INTO provider_instances VALUES ('twin', 'twin', 'twin', 1, ?, '2026-01-01T00:00:00Z')`,
-		`{"instanceId":"twin","kind":"codex","displayName":"Twin","enabled":true,"binaryPath":"codex","homePath":"~/.codex-work","launchArgs":[],"environmentVariables":{}}`)
+		`{"instanceId":"twin","kind":"claude","displayName":"Twin","enabled":true,"binaryPath":"claude","homePath":"~/.claude-work","launchArgs":[],"environmentVariables":{}}`)
 	twinned := sqliteReopen(t, seed, twinsPath)
 	raw, _ = os.ReadFile(filepath.Join(twins, "config.toml"))
 	problem := twinned.ProviderSettings().Error()
-	if !strings.Contains(string(raw), "[providers.instances.twin]") || !strings.Contains(string(raw), "[providers.instances.codex-work]") ||
+	if !strings.Contains(string(raw), "[providers.instances.twin]") || !strings.Contains(string(raw), "[providers.instances.claude-work]") ||
 		problem == nil {
 		t.Fatal("clashing instances were held back from the file the user can fix", string(raw), problem)
 	}
@@ -279,7 +284,7 @@ func TestSQLiteUpgradeMovesProviderSettingsToConfigFile(t *testing.T) {
 	if err != nil {
 		t.Fatal("an unreadable config.toml stopped the upgrade", err)
 	}
-	if got := sqliteCount(t, waiting, `SELECT count(*) FROM provider_instances`); got != 3 {
+	if got := sqliteCount(t, waiting, `SELECT count(*) FROM provider_instances`); got != 4 {
 		t.Fatal("upgrade dropped instances it could not export", got)
 	}
 	if err := waiting.Close(); err != nil {
@@ -287,7 +292,7 @@ func TestSQLiteUpgradeMovesProviderSettingsToConfigFile(t *testing.T) {
 	}
 	// The user repairs the file and adds an instance of their own whose home
 	// clashes with a waiting one: nothing is dropped, and settings say why.
-	clash := mcp + "\n[providers.instances.mine]\nkind = 'codex'\nname = 'Mine'\ncommand = 'codex'\nhome = '~/.codex-work'\n"
+	clash := mcp + "\n[providers.instances.mine]\nkind = 'claude'\nname = 'Mine'\ncommand = 'claude'\nhome = '~/.claude-work'\n"
 	if err := os.WriteFile(brokenConfig, []byte(clash), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -296,12 +301,12 @@ func TestSQLiteUpgradeMovesProviderSettingsToConfigFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	reported, _ := clashing.GetProviderApplicationSettings()
-	if got := sqliteCount(t, clashing, `SELECT count(*) FROM provider_instances`); got != 3 || reported.ConfigError == "" {
+	if got := sqliteCount(t, clashing, `SELECT count(*) FROM provider_instances`); got != 4 || reported.ConfigError == "" {
 		t.Fatal("an export that cannot be written dropped instances or went unreported", got, reported.ConfigError)
 	}
 	// Once they fit, the waiting instances join the user's own, without a
 	// restart, and settings stop reporting them.
-	if err := os.WriteFile(brokenConfig, []byte(strings.Replace(clash, "~/.codex-work", "~/.codex-mine", 1)), 0600); err != nil {
+	if err := os.WriteFile(brokenConfig, []byte(strings.Replace(clash, "~/.claude-work", "~/.claude-mine", 1)), 0600); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := clashing.ProviderSettings().Refresh(); err != nil {
@@ -310,7 +315,7 @@ func TestSQLiteUpgradeMovesProviderSettingsToConfigFile(t *testing.T) {
 	defer func() { _ = clashing.Close() }()
 	work, _ = clashing.ProviderSettings().Instance("codex-work")
 	mine, _ := clashing.ProviderSettings().Instance("mine")
-	if work.HomePath == nil || *work.HomePath != "~/.codex-work" || mine.HomePath == nil || *mine.HomePath != "~/.codex-mine" {
+	if work.HomePath == nil || *work.HomePath != "~/.codex-work" || mine.HomePath == nil || *mine.HomePath != "~/.claude-mine" {
 		t.Fatal("the waiting instances were not added beside the user's own", work, mine, clashing.ProviderSettings().Error())
 	}
 	if reported, _ := clashing.GetProviderApplicationSettings(); reported.ConfigError != "" {
@@ -1138,7 +1143,7 @@ func TestFirstChatTurnFreezesDefaultAccount(t *testing.T) {
 	t.Parallel()
 	storage := sqliteWorktreeFixture(t, "account-binding")
 	home := t.TempDir()
-	config := c.ProviderInstanceConfig{InstanceID: "codex", Kind: "codex", DisplayName: "Codex", BinaryPath: "codex", LaunchArgs: []string{}, EnvironmentVariables: json.RawMessage("{}")}
+	config := c.ProviderInstanceConfig{InstanceID: "codex", Kind: "codex", DisplayName: "Codex", BinaryPath: "codex", LaunchArgs: []string{}, EnvironmentVariables: []c.ProviderEnvironmentVariable{}}
 	if err := storage.UpsertProvider(config); err != nil {
 		t.Fatal(err)
 	}
@@ -3552,7 +3557,7 @@ func TestProviderConfigFileKeepsUserConfigurationAndCacheIdentity(t *testing.T) 
 	if err != nil || len(configs) != 4 {
 		t.Fatal("default instances missing without Provider tables", configs, err)
 	}
-	config, err := c.ParseProviderInstanceConfig([]byte(`{"instanceId":"codex-work","kind":"codex","displayName":"Work","enabled":false,"binaryPath":"custom-provider","homePath":"~/.codex-work","terminalLaunchArgs":[],"environmentVariables":{"TOKEN":"MY_TOKEN"}}`))
+	config, err := c.ParseProviderInstanceConfig([]byte(`{"instanceId":"codex-work","kind":"codex","displayName":"Work","enabled":false,"binaryPath":"custom-provider","homePath":"~/.codex-work","terminalLaunchArgs":[],"environmentVariables":[{"name":"TOKEN","value":"my-token"}]}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -3583,7 +3588,7 @@ func TestProviderConfigFileKeepsUserConfigurationAndCacheIdentity(t *testing.T) 
 		t.Fatal(err)
 	}
 	text := string(raw)
-	if !strings.HasPrefix(text, userText) || !strings.Contains(text, `TOKEN = '$MY_TOKEN'`) || strings.Contains(text, "[providers.instances.codex]") || strings.Contains(text, "[providers.instances.pi]") {
+	if !strings.HasPrefix(text, userText) || !strings.Contains(text, `environment = {TOKEN = 'my-token'}`) || strings.Contains(text, "[providers.instances.codex]") || strings.Contains(text, "[providers.instances.pi]") {
 		t.Fatal("Provider write changed the user's tables or wrote defaults", text)
 	}
 	if !strings.Contains(text, "[providers.instances.claude]\nenabled = false\n\n") && !strings.HasSuffix(text, "[providers.instances.claude]\nenabled = false\n") {
@@ -3664,13 +3669,13 @@ func TestProviderConfigFileKeepsUserConfigurationAndCacheIdentity(t *testing.T) 
 	if err = reopened.UpsertProvider(invalid); err == nil {
 		t.Fatal("invalid config overwrote user settings")
 	}
-	// Two instances of one kind sharing a directory would import the same
-	// sessions twice and overwrite each other's sign-in.
+	// Two Claude instances signing in from one directory would overwrite
+	// each other's sign-in.
 	shared := changed
-	shared.InstanceID, shared.HomePath = "codex-2", nil
+	shared.InstanceID, shared.Kind, shared.BinaryPath, shared.HomePath = "claude-2", "claude", "claude", nil
 	var runtimeErr *c.RuntimeError
 	if err = reopened.UpsertProvider(shared); !errors.As(err, &runtimeErr) || runtimeErr.Code != "PROVIDER_HOME_CONFLICT" {
-		t.Fatal("instance shared the default Codex home", err)
+		t.Fatal("two instances signed in from one directory", err)
 	}
 	if after, _ := os.ReadFile(configPath); !bytes.Equal(before, after) {
 		t.Fatal("failed edit changed config.toml", string(after))
@@ -4586,7 +4591,7 @@ func TestWorktreeRemovalInspectionPreservesHostSafety(t *testing.T) {
 func TestChatConfigurationPreservesTurnAndDraftOwnership(t *testing.T) {
 	t.Parallel()
 	storage := sqliteWorktreeFixture(t, "configuration-worktree")
-	config := c.ProviderInstanceConfig{InstanceID: "codex", Kind: "codex", DisplayName: "Codex", Enabled: true, BinaryPath: "codex", LaunchArgs: []string{}, EnvironmentVariables: json.RawMessage(`{}`)}
+	config := c.ProviderInstanceConfig{InstanceID: "codex", Kind: "codex", DisplayName: "Codex", Enabled: true, BinaryPath: "codex", LaunchArgs: []string{}, EnvironmentVariables: []c.ProviderEnvironmentVariable{}}
 	if err := storage.UpsertProvider(config); err != nil {
 		t.Fatal(err)
 	}
@@ -4650,7 +4655,7 @@ func TestChatConfigurationPreservesTurnAndDraftOwnership(t *testing.T) {
 	}
 	denied := c.ChatThreadConfigurationInput{ThreadID: id, ProviderInstanceID: "codex", ModelID: "plain", ProviderAccountID: json.RawMessage(`"different-account"`)}
 	if _, err = service.UpdateConfiguration(denied); err == nil {
-		t.Fatal("conversed Thread changed its account owner")
+		t.Fatal("a Chat switched accounts while its Turn ran")
 	}
 	snapshot, err = service.UpdateConfiguration(c.ChatThreadConfigurationInput{ThreadID: id, ProviderInstanceID: "codex", ModelID: "plain", ModelOptions: map[string]any{}})
 	if err != nil {
@@ -4724,6 +4729,41 @@ func TestChatConfigurationPreservesTurnAndDraftOwnership(t *testing.T) {
 	if restored.Thread.Draft != "Continue" || restored.Thread.LastAcceptedModelID == nil || *restored.Thread.LastAcceptedModelID != "first" ||
 		slices.ContainsFunc(restored.Activities, func(a c.ChatActivity) bool { return a.EventType == c.ChatModelChanged }) {
 		t.Fatal("restoring a rejected send changed the model history for a retry")
+	}
+	// Once no Turn runs, a started Chat moves to another account of its
+	// instance and resumes the same conversation there.
+	switchTo := "12345678-1234-4234-8234-1234567890ab"
+	at := "2026-11-07T00:00:00.000Z"
+	if _, err := storage.SaveProviderAccount(StoredProviderAccount{AuthPath: filepath.Join(t.TempDir(), "auth"), Summary: c.ProviderManagedAccountSummary{AccountID: switchTo, ProviderInstanceID: "codex", Provider: "codex", Email: "next@example.com", AuthStatus: "authenticated", CreatedAt: at, UpdatedAt: at, LastAuthenticatedAt: at}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := storage.writeChatNativeSession(&chatNativeSession{ThreadID: id, NativeSessionID: "native", ProviderInstanceID: "codex", Provider: "codex", Status: "ready", UpdatedAt: at}); err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err = service.UpdateConfiguration(c.ChatThreadConfigurationInput{ThreadID: id, ProviderInstanceID: "codex", ModelID: "plain", ProviderAccountID: json.RawMessage(`"` + switchTo + `"`)})
+	if err != nil {
+		t.Fatal("an idle started Chat could not switch accounts", err)
+	}
+	native, err := storage.readChatNativeSession(id)
+	if err != nil || native == nil || string(snapshot.Thread.ProviderAccountID) != `"`+switchTo+`"` || string(native.ProviderAccountID) != `"`+switchTo+`"` || native.NativeSessionID != "native" {
+		t.Fatal("the Chat's conversation would not resume on the new account", string(snapshot.Thread.ProviderAccountID), native, err)
+	}
+	// Compaction occupies the Chat without a Turn. It keeps its account, and
+	// the conversation follows the choice once it ends.
+	compaction := &chatExecution{worktreeID: snapshot.Thread.WorktreeID}
+	service.mu.Lock()
+	service.live[id] = compaction
+	service.mu.Unlock()
+	snapshot, err = service.UpdateConfiguration(c.ChatThreadConfigurationInput{ThreadID: id, ProviderInstanceID: "codex", ModelID: "plain", ProviderAccountID: json.RawMessage("null")})
+	if err != nil || string(snapshot.Thread.ProviderAccountID) != "null" {
+		t.Fatal("an account could not be chosen during compaction", err)
+	}
+	if native, err = storage.readChatNativeSession(id); err != nil || string(native.ProviderAccountID) != `"`+switchTo+`"` {
+		t.Fatal("compaction lost the account it runs on", native, err)
+	}
+	service.releaseExecution(id, compaction)
+	if native, err = storage.readChatNativeSession(id); err != nil || native.account() != nil {
+		t.Fatal("the conversation did not follow the chosen account", native, err)
 	}
 }
 

@@ -26,6 +26,7 @@ var errSourceCommitInputChanged = errors.New("commit message input changed")
 type SourceCommitGeneration struct {
 	Git      *SourceControlService
 	Registry *ProviderRegistryState
+	Accounts *ProviderAccountExecutions
 	Relay    func(context.Context, string) (*RemoteRPCClient, error)
 	mu       sync.Mutex
 	active   map[string]context.CancelFunc
@@ -156,7 +157,11 @@ Additional user instructions:
 	if err != nil {
 		return "", err
 	}
-	env, err := BuildProviderEnvironment(*config, environmentMap(), nil, home, cwd)
+	execution, err := s.Accounts.Resolve(*config, nil)
+	if err != nil {
+		return "", err
+	}
+	env, err := BuildProviderEnvironment(execution.Config, environmentMap(), execution.EnvironmentOverrides, home, cwd)
 	if err != nil {
 		return "", err
 	}

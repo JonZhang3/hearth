@@ -142,7 +142,7 @@ func (s *ChatService) checkChatSessionAccess(ctx context.Context, id string, ret
 		return result, err
 	}
 	thread := snapshot.Thread
-	if thread.ProviderInstanceID == nil || *thread.ProviderInstanceID != native.ProviderInstanceID || !equalChatAccounts(thread.ProviderAccountID, native.ProviderAccountID) {
+	if thread.ProviderInstanceID == nil || *thread.ProviderInstanceID != native.ProviderInstanceID {
 		result.Status = "unknown"
 		return result, nil
 	}
@@ -175,12 +175,7 @@ func (s *ChatService) checkChatSessionAccess(ctx context.Context, id string, ret
 			result.Status = "account_missing"
 			return result, nil
 		}
-		switch config.Kind {
-		case "codex":
-			overrides = map[string]*string{"CODEX_HOME": &path}
-		case "claude":
-			overrides = map[string]*string{"CLAUDE_CONFIG_DIR": &path}
-		}
+		overrides = s.accounts.accountEnvironment(*config, path)
 	}
 	if _, live := s.navigationLive.Load(id); live {
 		return result, nil
@@ -428,7 +423,9 @@ func findNativeCodexRollout(ctx context.Context, root, id string) (found string,
 }
 
 // Subagent rollouts are named "<parent>_<child>.jsonl"; the child ID owns the file.
+// Codex compresses the ones it has not touched for a while.
 func codexRolloutName(name, id string) bool {
+	name = strings.TrimSuffix(name, ".zst")
 	return strings.HasSuffix(name, "-"+id+".jsonl") || strings.HasSuffix(name, "_"+id+".jsonl")
 }
 

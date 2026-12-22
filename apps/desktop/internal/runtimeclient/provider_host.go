@@ -115,12 +115,12 @@ func (owner *Connection) RemoveHostProviderAccount(ctx context.Context, host c.E
 
 // Host-scoped login operations never replay against another host after failure.
 
-func (client *Client) AddHostProviderAccount(ctx context.Context, host c.ExecutionHost, input c.ProviderAccountMutationInput) (*c.ProviderAccountLoginResult, error) {
+func (client *Client) AddHostProviderAccount(ctx context.Context, host c.ExecutionHost, input c.ProviderAccountAddInput) (*c.ProviderAccountLoginResult, error) {
 	raw, err := json.Marshal(input)
 	if err != nil {
 		return nil, err
 	}
-	checked, err := c.ParseProviderAccountMutationInput(raw)
+	checked, err := c.ParseProviderAccountAddInput(raw)
 	if err != nil {
 		return nil, err
 	}
@@ -130,7 +130,7 @@ func (client *Client) AddHostProviderAccount(ctx context.Context, host c.Executi
 	}
 	return c.ParseProviderAccountLoginResult(result)
 }
-func (owner *Connection) AddHostProviderAccount(ctx context.Context, host c.ExecutionHost, input c.ProviderAccountMutationInput) (*c.ProviderAccountLoginResult, error) {
+func (owner *Connection) AddHostProviderAccount(ctx context.Context, host c.ExecutionHost, input c.ProviderAccountAddInput) (*c.ProviderAccountLoginResult, error) {
 	client, err := owner.Require(ctx)
 	if err != nil {
 		return nil, err
@@ -229,4 +229,53 @@ func (owner *Connection) SendHostProviderAccountLoginInput(ctx context.Context, 
 		return err
 	}
 	return client.SendHostProviderAccountLoginInput(ctx, host, input)
+}
+
+// RenameHostProviderAccount names an account on its explicit execution host.
+func (client *Client) RenameHostProviderAccount(ctx context.Context, host c.ExecutionHost, input c.ProviderAccountRenameInput) (*c.ProviderAccountState, error) {
+	raw, err := json.Marshal(input)
+	if err != nil {
+		return nil, err
+	}
+	checked, err := c.ParseProviderAccountRenameInput(raw)
+	if err != nil {
+		return nil, err
+	}
+	result, err := client.RequestHostProvider(ctx, host, "provider.accounts.rename", checked)
+	if err != nil {
+		return nil, err
+	}
+	return c.ParseProviderAccountState(result)
+}
+func (owner *Connection) RenameHostProviderAccount(ctx context.Context, host c.ExecutionHost, input c.ProviderAccountRenameInput) (*c.ProviderAccountState, error) {
+	client, err := owner.Require(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return client.RenameHostProviderAccount(ctx, host, input)
+}
+
+// ArrangeHostProviderAccounts stores the order switching tries an instance's
+// accounts in, and which it skips, on its explicit execution host.
+func (client *Client) ArrangeHostProviderAccounts(ctx context.Context, host c.ExecutionHost, input c.ProviderAccountRotationInput) (*c.ProviderAccountState, error) {
+	raw, err := json.Marshal(input)
+	if err != nil {
+		return nil, err
+	}
+	checked, err := c.ParseProviderAccountRotationInput(raw)
+	if err != nil {
+		return nil, err
+	}
+	result, err := client.RequestHostProvider(ctx, host, "provider.accounts.arrange", checked)
+	if err != nil {
+		return nil, err
+	}
+	return c.ParseProviderAccountState(result)
+}
+func (owner *Connection) ArrangeHostProviderAccounts(ctx context.Context, host c.ExecutionHost, input c.ProviderAccountRotationInput) (*c.ProviderAccountState, error) {
+	client, err := owner.Require(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return client.ArrangeHostProviderAccounts(ctx, host, input)
 }

@@ -48,6 +48,18 @@ type desktopTerminal struct {
 	agentKind, agentActivity string
 	agentTitle               string
 	returnedToShell          bool
+	// agentInstance and agentAccount are the Provider instance and account
+	// the pane's agent signed in as; agentAccount nil is the Provider's own
+	// sign-in.
+	agentInstance string
+	agentAccount  *string
+	// switchingAccount is set while the agent restarts on another account,
+	// and accountError holds why it last could not.
+	switchingAccount bool
+	accountError     error
+	// dismissedAccountNotice names the account notice the person closed; a
+	// notice about another account or another limit shows again.
+	dismissedAccountNotice string
 	// agentSession marks a Terminal that runs, or ran, an agent.
 	agentSession bool
 	// ownView marks an agent Terminal session's own Terminal, which its
@@ -164,6 +176,9 @@ type terminalStream struct {
 	agentKind, agentActivity string
 	agentTitle               string
 	returnedToShell          bool
+	onAccount                func(string, *string)
+	agentInstance            string
+	agentAccount             *string
 	onError                  func(error)
 }
 
@@ -205,6 +220,12 @@ func (s *terminalStream) Read(p []byte) (int, error) {
 			s.agentTitle = frame.AgentTitle
 			s.returnedToShell = frame.ReturnedToShell
 			s.onAgent(frame.AgentKind, frame.AgentActivity, frame.AgentTitle, frame.ReturnedToShell)
+		}
+		if s.agentInstance != frame.AgentInstance || !equalAccountID(s.agentAccount, frame.AgentAccount) {
+			s.agentInstance, s.agentAccount = frame.AgentInstance, frame.AgentAccount
+			if s.onAccount != nil {
+				s.onAccount(frame.AgentInstance, frame.AgentAccount)
+			}
 		}
 		if frame.Exited {
 			s.onExit(frame.ExitCode)
@@ -472,6 +493,9 @@ func (d *desktop) renderTerminalView(ctx *n.Context, tab *c.TerminalTab, view *d
 			n.Text(ctx, d.tr.ChatResponseExitCode()).Padding(4, 8)
 			n.Text(ctx, strconv.Itoa(view.exitCode)).Padding(0, 8, 4, 8)
 		}
+		// Agents take input at the bottom of their screen, so the notice sits
+		// where the person is looking.
+		d.terminalAccountNotice(ctx, view)
 	})
 }
 
@@ -568,6 +592,15 @@ func (d *desktop) attachTerminal(worktree string, tab *c.TerminalTab, view *desk
 			if view.window != nil {
 				view.window.SetTitle(d.terminalDisplayTitle(view.tab))
 			}
+			d.window.Invalidate()
+		})
+	}
+	s.onAccount = func(instance string, account *string) {
+		mygo.RunOnMain(func() {
+			if ctx.Err() != nil || d.terminals[tab.ID] != view {
+				return
+			}
+			view.agentInstance, view.agentAccount = instance, account
 			d.window.Invalidate()
 		})
 	}
@@ -957,4 +990,212 @@ func viewRunsTerminalIn(view *c.ChatView, worktree string, ids []string) bool {
 		}
 	}
 	return false
+}
+
+func equalAccountID(a, b *string) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return *a == *b
+}
+
+// terminalAccountNotice tells that the agent in a Terminal runs on an account
+// other than its instance's default, or on one that reached its limit, and
+// offers to continue its session on the account new work would use.
+func (d *desktop) terminalAccountNotice(ctx *n.Context, view *desktopTerminal) {
+	state, ok := d.terminalAccountState(view)
+	if !ok {
+		return
+	}
+	var text []n.Span
+	notice, target, found := "", (*string)(nil), false
+	t := d.theme
+	if !equalAccountID(state.ActiveAccountID, view.agentAccount) {
+		text = emphasizedSpans(func(names ...string) string { return d.tr.TerminalAccountChanged(names[0], names[1]) }, t.Tokens.Color("foreground"), d.providerAccountLabel(state, view.agentAccount), d.providerAccountLabel(state, state.ActiveAccountID))
+		notice = "default:" + accountKey(view.agentAccount) + ":" + accountKey(state.ActiveAccountID)
+		target, found = state.ActiveAccountID, true
+	} else if until, limited := terminalAccountCooldown(state, view.agentAccount, time.Now()); limited {
+		notice = "limit:" + accountKey(view.agentAccount) + ":" + until
+		target, found = terminalNextAccount(state, view.agentAccount, time.Now())
+		if found {
+			text = emphasizedSpans(func(names ...string) string { return d.tr.TerminalAccountLimitedNext(names[0], names[1]) }, t.Tokens.Color("foreground"), d.providerAccountLabel(state, view.agentAccount), d.providerAccountLabel(state, target))
+		} else {
+			text = emphasizedSpans(func(names ...string) string { return d.tr.TerminalAccountLimited(names[0]) }, t.Tokens.Color("foreground"), d.providerAccountLabel(state, view.agentAccount))
+		}
+	} else {
+		return
+	}
+	if view.dismissedAccountNotice == notice {
+		return
+	}
+	busy := c.TerminalAgentBusy(view.agentActivity)
+	n.Row(ctx.Key("account-notice")).FillWidth().Padding(6, 12).Gap(8).AlignItems(n.Center).Background(t.Tokens.Color("muted")).Role(n.RoleStatus).Children(func() {
+		n.Icon(ctx, icons.Get("UserCircleIcon", false)).Size(14, 14).Shrink(0).AccessHidden(true)
+		n.Column(ctx).Grow(1).MinWidth(0).Gap(2).Children(func() {
+			n.RichText(ctx, text...).FillWidth().MinWidth(0).Wrap().FontSize(t.CaptionFontSize()).TextColor(t.Tokens.Color("muted-foreground"))
+			if view.accountError != nil {
+				n.Text(ctx, d.tr.UserError(view.accountError, "terminal.continueOnAccountFailed")).FillWidth().MinWidth(0).Wrap().
+					FontSize(t.CaptionFontSize()).TextColor(t.Tokens.Color("destructive")).Role(n.RoleAlert)
+			}
+		})
+		if found {
+			// The sentence names the account; the button's spoken name repeats
+			// it so the button alone says where the session goes.
+			button := t.Button(ctx.Key("continue"), u.ButtonOptions{Label: d.tr.TerminalSwitchAndContinue(), Variant: u.ButtonOutline, Size: "xs", Disabled: busy || view.switchingAccount}).Shrink(0).
+				Label(d.tr.TerminalContinueOnAccount(d.providerAccountLabel(state, target)))
+			if busy {
+				t.Tooltip(ctx, button, d.tr.TerminalContinueOnAccountBusy())
+			}
+			if button.Clicked() {
+				d.continueTerminalOnAccount(view, target)
+			}
+		}
+		closeCtx := ctx.Key("close")
+		if t.Button(closeCtx, u.ButtonOptions{Label: d.tr.CommonClose(), Variant: u.ButtonGhost, Size: "icon-xs", MutedForeground: true, Children: func() {
+			n.Icon(closeCtx, icons.Get("Cancel01Icon", false)).Size(14, 14)
+		}}).Shrink(0).Clicked() {
+			view.dismissedAccountNotice, view.accountError = notice, nil
+			d.window.Invalidate()
+		}
+	})
+}
+
+// terminalAccountState is the account catalog of the agent running in a
+// Terminal. The desktop reads this computer's accounts only, so an agent on
+// another host has none here.
+func (d *desktop) terminalAccountState(view *desktopTerminal) (c.ProviderAccountState, bool) {
+	if view.agentInstance == "" || view.exited || view.returnedToShell {
+		return c.ProviderAccountState{}, false
+	}
+	if host, ok := d.chatWorktreeHost(view.worktreeID); !ok || host.ConnectionProfileID != nil {
+		return c.ProviderAccountState{}, false
+	}
+	return d.providerAccountState(view.agentInstance)
+}
+
+// terminalDetailsAccount shows the account the agent in a Terminal runs on;
+// choosing another continues its session there, as the notice's button does.
+func (d *desktop) terminalDetailsAccount(ctx *n.Context, view *desktopTerminal) bool {
+	state, ok := d.terminalAccountState(view)
+	if !ok {
+		return false
+	}
+	busy := c.TerminalAgentBusy(view.agentActivity)
+	reason := ""
+	if busy {
+		reason = d.tr.TerminalContinueOnAccountBusy()
+	}
+	shown := d.detailsAccountChoice(ctx, state, view.agentAccount, busy || view.switchingAccount, reason, func(account *string) {
+		d.continueTerminalOnAccount(view, account)
+	})
+	if shown && view.accountError != nil {
+		d.theme.FieldError(ctx, d.tr.UserError(view.accountError, "terminal.continueOnAccountFailed"))
+	}
+	return shown
+}
+
+// emphasizedSpans formats a message whose values are names and sets the names
+// apart by color and weight. The message is translated whole, with markers in
+// place of the names, so every language keeps its own word order.
+func emphasizedSpans(format func(...string) string, color n.Color, names ...string) []n.Span {
+	markers := make([]string, len(names))
+	for i := range names {
+		markers[i] = "\uE000" + strconv.Itoa(i) + "\uE001"
+	}
+	message := format(markers...)
+	var spans []n.Span
+	for message != "" {
+		at, which := len(message), -1
+		for i, marker := range markers {
+			if index := strings.Index(message, marker); index >= 0 && index < at {
+				at, which = index, i
+			}
+		}
+		if at > 0 {
+			spans = append(spans, n.Span{Text: message[:at]})
+		}
+		if which < 0 {
+			break
+		}
+		spans = append(spans, n.Span{Text: names[which], Color: color, Weight: 500})
+		message = message[at+len(markers[which]):]
+	}
+	return spans
+}
+
+// terminalAccountLimited reports whether the account is waiting for its limit
+// to reset.
+func terminalAccountLimited(state c.ProviderAccountState, account *string, now time.Time) bool {
+	_, limited := terminalAccountCooldown(state, account, now)
+	return limited
+}
+
+// terminalAccountCooldown is when the account's limit resets, if it has not
+// yet.
+func terminalAccountCooldown(state c.ProviderAccountState, account *string, now time.Time) (string, bool) {
+	for _, entry := range state.Rotation {
+		if equalAccountID(entry.AccountID, account) {
+			if entry.CooldownUntil == nil {
+				return "", false
+			}
+			until, err := time.Parse(time.RFC3339Nano, *entry.CooldownUntil)
+			return *entry.CooldownUntil, err == nil && until.After(now)
+		}
+	}
+	return "", false
+}
+
+func accountKey(account *string) string {
+	if account == nil {
+		return ""
+	}
+	return *account
+}
+
+// terminalNextAccount is the first account after the given one, in switching
+// order, that is neither paused, waiting for its limit, nor signed out.
+func terminalNextAccount(state c.ProviderAccountState, account *string, now time.Time) (*string, bool) {
+	rotation := providerAccountRotation(state)
+	start := slices.IndexFunc(rotation, func(entry c.ProviderAccountRotationEntry) bool { return equalAccountID(entry.AccountID, account) })
+	for step := 1; step < len(rotation); step++ {
+		entry := rotation[(start+step+len(rotation))%len(rotation)]
+		if entry.Paused || terminalAccountLimited(state, entry.AccountID, now) {
+			continue
+		}
+		if entry.AccountID == nil {
+			if state.SystemDefault.AuthStatus != "authenticated" {
+				continue
+			}
+		} else if !slices.ContainsFunc(state.Accounts, func(a c.ProviderManagedAccountSummary) bool {
+			return a.AccountID == *entry.AccountID && a.AuthStatus == "authenticated"
+		}) {
+			continue
+		}
+		return entry.AccountID, true
+	}
+	return nil, false
+}
+
+// continueTerminalOnAccount restarts the Terminal's agent on the account,
+// resuming its session. The view keeps its stream, so the new process shows
+// in place.
+func (d *desktop) continueTerminalOnAccount(view *desktopTerminal, account *string) {
+	stream := view.stream
+	if stream == nil {
+		return
+	}
+	view.switchingAccount, view.accountError = true, nil
+	input := stream.input
+	input.Colors = terminalColors(terminalTheme(d.theme))
+	input.ProviderAccountID = account
+	go func() {
+		ctx, cancel := context.WithTimeout(stream.ctx, 30*time.Second)
+		defer cancel()
+		err := stream.client.Request(ctx, "terminal.agent.continueOnAccount", input, nil)
+		mygo.RunOnMain(func() {
+			view.switchingAccount, view.accountError = false, err
+			d.window.Invalidate()
+		})
+	}()
+	d.window.Invalidate()
 }

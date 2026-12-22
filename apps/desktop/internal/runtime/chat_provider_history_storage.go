@@ -15,28 +15,40 @@ import (
 	"github.com/google/uuid"
 )
 
+// historyBinding ties a Chat to the native session it was imported from.
+// Sessions belong to the instance, whichever account reads them, so the
+// imports' provider_account_id is always empty.
 type historyBinding struct {
-	instance, scope, id, threadID, worktree string
-	activated                               bool
+	instance, id, threadID, worktree string
+	activated                        bool
 }
 
-// Include native cursors saved by ordinary Chat execution, including older
-// Threads that never passed through Provider history import.
-func (s *SQLiteStorage) historyOwners(config c.ProviderInstanceConfig, scope string) (map[string]string, error) {
+// historyOwners maps native sessions to the Chats that hold them, across
+// the instances that read the same sessions as config. It includes native
+// cursors saved by ordinary Chat execution, including older Threads that never
+// passed through Provider history import.
+func (s *SQLiteStorage) historyOwners(config c.ProviderInstanceConfig) (map[string]string, error) {
+	ids := historySharers(config, s.providers.Instances())
+	marks := sqlPlaceholders(len(ids))
+	args := []any{}
+	for _, id := range ids {
+		args = append(args, id)
+	}
+	args = append(args, args...)
+	args = append(args, config.Kind)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	rows, err := s.conn.QueryContext(context.Background(), `
 		SELECT native_session_id,thread_id FROM (
 			SELECT native_session_id,thread_id,0 AS priority FROM provider_history_imports
-			WHERE provider_instance_id=? AND provider_account_id=?
+			WHERE provider_instance_id IN (`+marks+`)
 			UNION ALL
 			SELECT json_extract(snapshot_json,'$.resumeCursor.threadId'),thread_id,1 FROM provider_sessions
-			WHERE json_extract(snapshot_json,'$.providerInstanceId')=?
+			WHERE json_extract(snapshot_json,'$.providerInstanceId') IN (`+marks+`)
 			  AND json_extract(snapshot_json,'$.resumeCursor.provider')=?
-			  AND (? <> 'codex' OR COALESCE(json_extract(snapshot_json,'$.providerAccountId'),'')=?)
 			  AND COALESCE(json_extract(snapshot_json,'$.resumeCursor.threadId'),'')<>''
 		)
-		ORDER BY priority,thread_id`, config.InstanceID, scope, config.InstanceID, config.Kind, config.Kind, scope)
+		ORDER BY priority,thread_id`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -53,6 +65,27 @@ func (s *SQLiteStorage) historyOwners(config c.ProviderInstanceConfig, scope str
 		}
 	}
 	return out, rows.Err()
+}
+
+// historySharers are the instances that read the sessions config reads:
+// Codex instances over one shared home see the same sessions.
+func historySharers(config c.ProviderInstanceConfig, all []c.ProviderInstanceConfig) []string {
+	ids := []string{config.InstanceID}
+	if config.Kind != "codex" {
+		return ids
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ids
+	}
+	env := environmentMap()
+	shared := codexSharedHome(config, env, home, home)
+	for _, other := range all {
+		if other.Kind == "codex" && other.InstanceID != config.InstanceID && sameAccountPath(codexSharedHome(other, env, home, home), shared) {
+			ids = append(ids, other.InstanceID)
+		}
+	}
+	return ids
 }
 
 // Pi resumes by transcript path, while imports are indexed by session ID.
@@ -82,7 +115,7 @@ func (s *SQLiteStorage) historyBindingForThread(threadID string) (*historyBindin
 func (s *SQLiteStorage) historyBindingForThreadLocked(threadID string) (*historyBinding, error) {
 	binding := &historyBinding{threadID: threadID}
 	var activated *string
-	err := s.conn.QueryRowContext(context.Background(), `SELECT h.provider_instance_id,h.provider_account_id,h.native_session_id,h.activated_at,chat.worktree_id FROM provider_history_imports h JOIN chat_threads t ON t.thread_id=h.thread_id JOIN chats chat ON chat.id=t.chat_id WHERE h.thread_id=?`, threadID).Scan(&binding.instance, &binding.scope, &binding.id, &activated, &binding.worktree)
+	err := s.conn.QueryRowContext(context.Background(), `SELECT h.provider_instance_id,h.native_session_id,h.activated_at,chat.worktree_id FROM provider_history_imports h JOIN chat_threads t ON t.thread_id=h.thread_id JOIN chats chat ON chat.id=t.chat_id WHERE h.thread_id=?`, threadID).Scan(&binding.instance, &binding.id, &activated, &binding.worktree)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -121,8 +154,7 @@ func (s *ChatService) importProviderHistory(ctx context.Context, input c.Provide
 	if err != nil {
 		return nil, err
 	}
-	scope := historyScope(config.Kind, key.Account)
-	owners, err := s.storage.historyOwners(*config, scope)
+	owners, err := s.storage.historyOwners(*config)
 	if err != nil {
 		return nil, err
 	}
@@ -190,9 +222,9 @@ func (s *ChatService) importProviderHistory(ctx context.Context, input c.Provide
 		if _, err = s.storage.conn.ExecContext(ctx, `INSERT INTO provider_sessions(thread_id,snapshot_json,updated_at) VALUES(?,?,?)`, thread.ID, string(raw), now); err != nil {
 			return err
 		}
-		binding := historyBinding{instance: config.InstanceID, scope: scope, id: key.ID, threadID: thread.ID}
-		if _, err = s.storage.conn.ExecContext(ctx, `INSERT INTO provider_history_imports(provider_instance_id,provider_account_id,native_session_id,thread_id,synchronized_at,native_updated_at) VALUES(?,?,?,?,?,?)`,
-			binding.instance, binding.scope, binding.id, binding.threadID, now, history.session.UpdatedAt); err != nil {
+		binding := historyBinding{instance: config.InstanceID, id: key.ID, threadID: thread.ID}
+		if _, err = s.storage.conn.ExecContext(ctx, `INSERT INTO provider_history_imports(provider_instance_id,provider_account_id,native_session_id,thread_id,synchronized_at,native_updated_at) VALUES(?,'',?,?,?,?)`,
+			binding.instance, binding.id, binding.threadID, now, history.session.UpdatedAt); err != nil {
 			return err
 		}
 		return s.storage.writeHistoryProjectionsLocked(ctx, binding, history)
@@ -273,8 +305,8 @@ func (s *SQLiteStorage) writeHistoryProjectionsLocked(ctx context.Context, bindi
 		if _, err = s.conn.ExecContext(ctx, statement, id, binding.threadID, string(raw), created, updated); err != nil {
 			return err
 		}
-		_, err = s.conn.ExecContext(ctx, `INSERT OR IGNORE INTO provider_history_items(provider_instance_id,provider_account_id,native_session_id,native_item_key,projection_kind,projection_id) VALUES(?,?,?,?,?,?)`,
-			binding.instance, binding.scope, binding.id, nativeKey, kind, id)
+		_, err = s.conn.ExecContext(ctx, `INSERT OR IGNORE INTO provider_history_items(provider_instance_id,provider_account_id,native_session_id,native_item_key,projection_kind,projection_id) VALUES(?,'',?,?,?,?)`,
+			binding.instance, binding.id, nativeKey, kind, id)
 		return err
 	}
 	firstUser := true
@@ -411,15 +443,15 @@ func (s *SQLiteStorage) refreshDormantHistory(id string, history historyTranscri
 		}
 
 		for kind, query := range map[string]string{
-			"message":  `DELETE FROM chat_messages WHERE thread_id=? AND message_id IN (SELECT projection_id FROM provider_history_items WHERE provider_instance_id=? AND provider_account_id=? AND native_session_id=? AND projection_kind=?)`,
-			"activity": `DELETE FROM chat_activities WHERE thread_id=? AND activity_id IN (SELECT projection_id FROM provider_history_items WHERE provider_instance_id=? AND provider_account_id=? AND native_session_id=? AND projection_kind=?)`,
+			"message":  `DELETE FROM chat_messages WHERE thread_id=? AND message_id IN (SELECT projection_id FROM provider_history_items WHERE provider_instance_id=? AND provider_account_id='' AND native_session_id=? AND projection_kind=?)`,
+			"activity": `DELETE FROM chat_activities WHERE thread_id=? AND activity_id IN (SELECT projection_id FROM provider_history_items WHERE provider_instance_id=? AND provider_account_id='' AND native_session_id=? AND projection_kind=?)`,
 		} {
-			if _, err = s.conn.ExecContext(ctx, query, id, binding.instance, binding.scope, binding.id, kind); err != nil {
+			if _, err = s.conn.ExecContext(ctx, query, id, binding.instance, binding.id, kind); err != nil {
 				return err
 			}
 		}
-		if _, err = s.conn.ExecContext(ctx, `DELETE FROM provider_history_items WHERE provider_instance_id=? AND provider_account_id=? AND native_session_id=?`,
-			binding.instance, binding.scope, binding.id); err != nil {
+		if _, err = s.conn.ExecContext(ctx, `DELETE FROM provider_history_items WHERE provider_instance_id=? AND provider_account_id='' AND native_session_id=?`,
+			binding.instance, binding.id); err != nil {
 			return err
 		}
 		if err = s.writeHistoryProjectionsLocked(ctx, *binding, history); err != nil {
@@ -480,12 +512,8 @@ func (s *ChatService) synchronizeHistoryBeforeSend(id string) error {
 	if native.Provider == "pi" && access.Status != "available" {
 		return piSessionOwnershipError()
 	}
-	var account *string
-	if json.Unmarshal(snapshot.Thread.ProviderAccountID, &account) != nil || historyScope(native.Provider, account) != binding.scope {
-		return errors.New("Provider history account changed.")
-	}
 	history, _, _, err := s.readProviderHistorySelection(ctx, c.ProviderHistoryRequest{WorktreeID: snapshot.Thread.WorktreeID,
-		ProviderInstanceID: binding.instance, SessionKey: historyKey{binding.id, account}.encode()}, native)
+		ProviderInstanceID: binding.instance, SessionKey: historyKey{binding.id, native.account()}.encode()}, native)
 	if err != nil {
 		return fmt.Errorf("Could not synchronize Provider history: %w", historyTimeoutError(err))
 	}

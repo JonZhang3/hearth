@@ -20,7 +20,9 @@ import (
 )
 
 // NewCatalogProbe reads real provider metadata without starting a chat.
-func NewCatalogProbe(config c.ProviderInstanceConfig, home, cwd string, environment func() map[string]string) (*ProviderProbeAdapter, error) {
+// account, if given, returns the variables that run the instance as its
+// default account: the models Pi offers depend on who is signed in.
+func NewCatalogProbe(config c.ProviderInstanceConfig, home, cwd string, environment func() map[string]string, account func() (map[string]*string, error)) (*ProviderProbeAdapter, error) {
 	if config.Kind != "pi" && config.Kind != "opencode" && config.Kind != "claude" {
 		return nil, fmt.Errorf("unsupported native catalog: %s", config.Kind)
 	}
@@ -50,7 +52,13 @@ func NewCatalogProbe(config c.ProviderInstanceConfig, home, cwd string, environm
 			return base(env)
 		},
 		Probe: func(ctx context.Context) (c.ProviderSnapshot, error) {
-			env, err := BuildProviderEnvironment(config, environment(), nil, home, cwd)
+			var overrides map[string]*string
+			var accountErr error
+			if config.Kind == "pi" && account != nil {
+				overrides, accountErr = account()
+			}
+			env, err := BuildProviderEnvironment(config, environment(), overrides, home, cwd)
+			err = errors.Join(accountErr, err)
 			snapshot := base(env)
 			fail := func(err error) (c.ProviderSnapshot, error) {
 				snapshot.Status = "unavailable"
@@ -66,11 +74,9 @@ func NewCatalogProbe(config c.ProviderInstanceConfig, home, cwd string, environm
 			}
 			if config.Kind == "pi" {
 				snapshot.Auth.Status = "not_required"
-				agentDir := "~/.pi/agent"
-				if config.AgentDir != nil && *config.AgentDir != "" {
-					agentDir = *config.AgentDir
+				if overrides["PI_CODING_AGENT_DIR"] == nil {
+					env["PI_CODING_AGENT_DIR"] = providerPiAgentDir(config, home, cwd)
 				}
-				env["PI_CODING_AGENT_DIR"] = ExpandProviderHome(agentDir, home, cwd)
 				env["PI_SKIP_VERSION_CHECK"] = "1"
 			}
 			if config.Kind == "claude" {

@@ -290,6 +290,46 @@ func TestClaudeLaunchHookSavesItsSessionForRecovery(t *testing.T) {
 	if err != nil || record == nil || record.session != "claude-previous-conversation" {
 		t.Fatalf("the launch's authenticated hook did not save its session: %v", err)
 	}
+	// Claude names the session before its first message writes it; resuming
+	// it then ends the agent with "No conversation found".
+	config := filepath.Join(root, "claude-config")
+	claudeEnv := map[string]string{"CLAUDE_CONFIG_DIR": config}
+	if terminalConversationWritten(record, claudeEnv, root, root, config) {
+		t.Fatal("a session without a conversation would be resumed")
+	}
+	transcript := filepath.Join(config, "projects", "project", "claude-previous-conversation.jsonl")
+	if err := os.MkdirAll(filepath.Dir(transcript), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(transcript, []byte("{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !terminalConversationWritten(record, claudeEnv, root, root, config) {
+		t.Fatal("a written conversation would start anew")
+	}
+	// One continued from another directory is written there too.
+	second := filepath.Join(config, "projects", "worktree", filepath.Base(transcript))
+	if err := os.MkdirAll(filepath.Dir(second), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(second, []byte("{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !terminalConversationWritten(record, claudeEnv, root, root, config) {
+		t.Fatal("a conversation with two transcripts would start anew")
+	}
+	// Codex compresses a session it has not touched for a while.
+	codex := &terminalRecovery{kind: "codex", session: "019b3001-32ff-7db3-8f8a-e51614c0e229"}
+	day := filepath.Join(root, "codex", "sessions", "2026", "01", "02")
+	if err := os.MkdirAll(day, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(day, "rollout-2026-01-02T03-04-05-"+codex.session+".jsonl.zst"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !terminalConversationWritten(codex, nil, root, root, filepath.Join(root, "codex")) {
+		t.Fatal("a compressed conversation would start anew")
+	}
 }
 
 // One plugin file serves every installed OpenCode. Early 1.x calls each export,

@@ -36,7 +36,7 @@ func mcpFixture(t *testing.T, home string, definitions ...c.ProviderInstanceConf
 	for i := range definitions {
 		config := definitions[i]
 		config.LaunchArgs = []string{}
-		config.EnvironmentVariables = json.RawMessage("{}")
+		config.EnvironmentVariables = []c.ProviderEnvironmentVariable{}
 		definitions[i] = config
 		if err = storage.UpsertProvider(config); err != nil {
 			t.Fatal(err)

@@ -219,7 +219,7 @@ func (d *desktop) settingsProviderModels(ctx *n.Context, entry c.ProviderSetting
 	if entry.Snapshot != nil && entry.Snapshot.ModelsStale != nil && *entry.Snapshot.ModelsStale && len(available) > 0 {
 		count = tr.ProviderModelsCachedCount(len(available))
 	}
-	section := d.providerSettingsDescribedSection(ctx.Key("catalog"), tr.SettingsProvidersModels(), count, func() {
+	section := d.providerSettingsDescribedSection(ctx.Key("catalog"), tr.SettingsProvidersModels(), count, nil, func() {
 		if len(available) == 0 {
 			n.Text(ctx, tr.SettingsProvidersNoModels()).Padding(14, 16).TextColor(t.Tokens.Color("muted-foreground")).Role(n.RoleStatus)
 			return

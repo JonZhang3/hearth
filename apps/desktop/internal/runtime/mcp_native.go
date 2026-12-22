@@ -31,11 +31,7 @@ func (s *McpSettings) native(id string) (mcpNativeConfig, error) {
 	if err != nil || config == nil || !config.Enabled {
 		return mcpNativeConfig{}, mcpError("MCP_PROVIDER_MISSING")
 	}
-	userConfig := *config
-	if userConfig.Kind == "codex" {
-		userConfig.ShadowHomePath = nil
-	}
-	env, err := BuildProviderEnvironment(userConfig, s.environment(), nil, s.home, s.home)
+	env, err := BuildProviderEnvironment(*config, s.environment(), nil, s.home, s.home)
 	if err != nil {
 		return mcpNativeConfig{}, mcpError("MCP_ENV_MISSING")
 	}

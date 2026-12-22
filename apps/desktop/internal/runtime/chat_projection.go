@@ -64,12 +64,21 @@ func (service *ChatService) projectProviderTurn(execution *chatExecution, provid
 		}
 	}
 	failureDetail, failurePayload := "", map[string]any{}
+	var turnFailure error
 	if failure := params.Turn.Error; failure != nil && event.Method == "turn/completed" && params.Turn.Status == "failed" {
 		// The limit's end is read under the quota's lock, whose holders also read
 		// storage, so it must not wait until storage is locked below.
 		failureDetail = failure.Message
-		failurePayload = chatFailurePayload(codexTurnFailure(failureDetail, failure.Info, execution.codexLimitReset, time.Now()))
+		turnFailure = codexTurnFailure(failureDetail, failure.Info, execution.codexLimitReset, time.Now())
+		failurePayload = chatFailurePayload(turnFailure)
 	}
+	// A Turn that ends at its account's limit records it before the failure
+	// is written, so that write can already say what happens next.
+	var limited *chatAccountSwitch
+	if turnFailure != nil {
+		limited = service.accountLimitReached(execution, turnFailure)
+	}
+	resend := false
 	// Reviews have their own identity even when several reviews target one command.
 	if provider == "codex" {
 		switch event.Method {
@@ -430,6 +439,9 @@ func (service *ChatService) projectProviderTurn(execution *chatExecution, provid
 				recordCompletedChatPlan(thread, write.Messages)
 			}
 			if thread.MessageQueue != nil && state != "done" {
+				if limited != nil {
+					limited.queuePaused = thread.MessageQueue.Paused
+				}
 				thread.MessageQueue.Paused = true
 				thread.MessageQueue.Reason = "failed"
 				if state == "interrupted" {
@@ -442,6 +454,12 @@ func (service *ChatService) projectProviderTurn(execution *chatExecution, provid
 				}
 				write.Activities = append(write.Activities, c.ChatActivity{ID: uuid.NewString(), ThreadID: id, TurnID: execution.logicalTurn, LogicalTurnID: execution.logicalTurn, Ordinal: thread.NextOrdinal, Kind: "error", EventType: "turn.failed", Status: "failed", Title: failureDetail, Payload: failurePayload, CreatedAt: now, UpdatedAt: now})
 				thread.NextOrdinal++
+				if limited != nil {
+					var err error
+					if resend, err = limited.applyLocked(service.storage, thread, write, execution); err != nil {
+						return err
+					}
+				}
 			}
 			for _, activity := range execution.activities {
 				if provider == "claude" && activity.Payload["backgroundStatus"] == "running" {
@@ -480,7 +498,7 @@ func (service *ChatService) projectProviderTurn(execution *chatExecution, provid
 				execution.mu.Unlock()
 				recordChatUserStop(thread, write, stoppedAt)
 			}
-			if err := service.storage.settleChatPlanLocked(thread, execution, state == "done"); err != nil {
+			if err := service.storage.settleChatPlanLocked(thread, execution.input, state == "done"); err != nil {
 				return err
 			}
 			terminal = true
@@ -882,6 +900,9 @@ func (service *ChatService) projectProviderTurn(execution *chatExecution, provid
 		return nil
 	}, &delta)
 	if err != nil {
+		if resend {
+			service.storage.endResend(id)
+		}
 		return err
 	}
 	if terminal {
@@ -899,6 +920,10 @@ func (service *ChatService) projectProviderTurn(execution *chatExecution, provid
 		service.publishStreamingAgentWatches(delta.Thread, delta.Sequence)
 	} else if _, err = service.publish(id); err != nil {
 		return err
+	}
+	if resend {
+		execution.resending.Store(true)
+		go service.resendAfterAccountSwitch(execution, id, limited)
 	}
 	if terminal {
 		service.publishPlanOwner(execution.input)
@@ -938,6 +963,11 @@ func (service *ChatService) finishExecution(execution *chatExecution, id string,
 		<-stopDone
 		stopped = execution.stopFailure() == nil
 	}
+	var limited *chatAccountSwitch
+	if !stopped {
+		limited = service.accountLimitReached(execution, failure)
+	}
+	resend := false
 	err := service.storage.mutateChat(id, func(thread *c.ChatThread, write *chatWrite) error {
 		if thread.LatestTurn == nil || thread.LatestTurn.TurnID != execution.logicalTurn || thread.LatestTurn.State != "running" {
 			return nil
@@ -1004,6 +1034,9 @@ func (service *ChatService) finishExecution(execution *chatExecution, id string,
 			}
 		}
 		if thread.MessageQueue != nil {
+			if limited != nil {
+				limited.queuePaused = thread.MessageQueue.Paused
+			}
 			thread.MessageQueue.Paused = true
 			thread.MessageQueue.Reason = "failed"
 			if stopped {
@@ -1019,6 +1052,11 @@ func (service *ChatService) finishExecution(execution *chatExecution, id string,
 			}
 			write.Activities = append(write.Activities, c.ChatActivity{ID: uuid.NewString(), ThreadID: id, TurnID: execution.logicalTurn, LogicalTurnID: execution.logicalTurn, Ordinal: thread.NextOrdinal, Kind: "error", EventType: "turn.failed", Status: "failed", Title: detail, Payload: chatFailurePayload(failure), CreatedAt: now, UpdatedAt: now})
 			thread.NextOrdinal++
+			if limited != nil {
+				if resend, err = limited.applyLocked(service.storage, thread, write, execution); err != nil {
+					return err
+				}
+			}
 		}
 		// Failed startup stays in the transcript and submission ledger. Recovery
 		// into a Composer must use its current draft revision, never overwrite it.
@@ -1050,14 +1088,21 @@ func (service *ChatService) finishExecution(execution *chatExecution, id string,
 				write.Activities = append(write.Activities, *activity)
 			}
 		}
-		return service.storage.settleChatPlanLocked(thread, execution, false)
+		return service.storage.settleChatPlanLocked(thread, execution.input, false)
 	})
 	if err != nil {
+		if resend {
+			service.storage.endResend(id)
+		}
 		fmt.Fprintf(os.Stderr, "Chat projection failed: %v\n", err)
 		return
 	}
 	_, _ = service.publish(id)
 	service.publishPlanOwner(execution.input)
+	if resend {
+		execution.resending.Store(true)
+		go service.resendAfterAccountSwitch(execution, id, limited)
+	}
 }
 
 // codexAgentRequest reports whether method is a Codex server request, or its

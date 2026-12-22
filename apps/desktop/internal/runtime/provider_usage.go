@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log"
 	"maps"
 	"net/http"
 	"reflect"
@@ -57,13 +58,16 @@ type ProviderUsage struct {
 	changed         chan struct{}                       // wakes the scheduler after the cache changes
 	running         map[providerUsageKey]*providerUsageFetch
 	completed       map[providerUsageKey]providerResetCompletion
+	// selected holds accounts that became the default since their last
+	// reading, whose next one may show room that ran out before that.
+	selected map[providerUsageKey]bool
 }
 
 func NewProviderUsage(ctx context.Context, storage *SQLiteStorage, accounts *ProviderAccountRuntime, events *RuntimeEventBus, policy *ProviderBackgroundPolicy) *ProviderUsage {
 	lifetime, cancel := context.WithCancel(ctx)
 	return &ProviderUsage{ctx: lifetime, cancel: cancel, storage: storage, accounts: accounts, events: events, policy: policy,
 		http:       &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
-		collectors: make(chan struct{}, 4), changed: make(chan struct{}, 1), cache: map[providerUsageKey]c.ProviderAccountUsage{}, codexLimits: map[providerUsageKey]map[string]any{}, running: map[providerUsageKey]*providerUsageFetch{}, completed: map[providerUsageKey]providerResetCompletion{}}
+		collectors: make(chan struct{}, 4), changed: make(chan struct{}, 1), cache: map[providerUsageKey]c.ProviderAccountUsage{}, codexLimits: map[providerUsageKey]map[string]any{}, running: map[providerUsageKey]*providerUsageFetch{}, completed: map[providerUsageKey]providerResetCompletion{}, selected: map[providerUsageKey]bool{}}
 }
 
 func (s *ProviderUsage) Start() {
@@ -190,6 +194,9 @@ func (s *ProviderUsage) RefreshActive() {
 }
 
 func (s *ProviderUsage) RefreshAccount(instance string, account *string) error {
+	s.mu.Lock()
+	s.selected[providerQuotaKey(instance, account)] = true
+	s.mu.Unlock()
 	return s.autoRefresh(c.ProviderUsageRefresh{ProviderInstanceID: &instance, AccountID: &account}, 0)
 }
 
@@ -438,12 +445,53 @@ func (s *ProviderUsage) beginFetch(target providerUsageTarget, age time.Duration
 
 // publish requires the quota mutex so event order matches cache order.
 func (s *ProviderUsage) publish(value c.ProviderAccountUsage) {
-	s.cache[providerQuotaKey(value.ProviderInstanceID, value.AccountID)] = value
+	key := providerQuotaKey(value.ProviderInstanceID, value.AccountID)
+	previous := s.cache[key]
+	s.cache[key] = value
 	_, _ = s.events.Publish(c.RuntimeEvent{Type: "provider.accountUsage.updated", ProviderUsage: &value})
+	now := time.Now()
+	resets, exhausted := ProviderUsageExhausted(value, now)
+	reached := providerUsageHadRoom(previous, now) && !s.selected[key]
+	if value.Status == "ok" && value.Error == nil {
+		delete(s.selected, key)
+	}
+	if exhausted && s.accounts != nil {
+		// An account found out of room waits before switching reaches it,
+		// and with automatic switching the default moves on before new work
+		// fails there.
+		go func() {
+			if err := s.accounts.UsageExhausted(value.ProviderInstanceID, value.AccountID, resets, reached); err != nil && !errors.Is(err, errUnsupportedAccounts) {
+				log.Printf("Provider account limit was not recorded: %v", err)
+			}
+		}()
+	} else if value.Status == "ok" && value.Error == nil && s.accounts != nil && providerUsageFull(previous) && !providerUsageFull(value) {
+		// The windows that had run out have room again, as after a reset
+		// credit. Room alone does not lift a limit: a Turn can reach one these
+		// windows do not show.
+		go func() {
+			if err := s.accounts.LimitLifted(value.ProviderInstanceID, value.AccountID); err != nil {
+				log.Printf("Provider account limit was not cleared: %v", err)
+			}
+		}()
+	}
 	select {
 	case s.changed <- struct{}{}:
 	default:
 	}
+}
+
+// providerUsageFull reports a window with no room left.
+func providerUsageFull(value c.ProviderAccountUsage) bool {
+	return slices.ContainsFunc([]*c.ProviderUsageWindow{value.Session, value.Weekly}, func(window *c.ProviderUsageWindow) bool {
+		return window != nil && window.UsedPercent >= 100
+	})
+}
+
+// providerUsageHadRoom reports a reading whose windows all had room left.
+func providerUsageHadRoom(value c.ProviderAccountUsage, now time.Time) bool {
+	value.Status, value.Error = "ok", nil
+	_, exhausted := ProviderUsageExhausted(value, now)
+	return (value.Session != nil || value.Weekly != nil) && !exhausted
 }
 
 func (s *ProviderUsage) ingestCodexLimits(config c.ProviderInstanceConfig, account *string, raw json.RawMessage) {

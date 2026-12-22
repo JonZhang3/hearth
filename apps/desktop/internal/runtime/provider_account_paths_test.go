@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -64,91 +66,11 @@ func TestProviderAccountPathRejectsForeignOwnership(t *testing.T) {
 	}
 }
 
-// Shared configuration changes must remain visible, while history remains
-// account-owned and unique local configuration is not deleted during preparation.
-func TestCodexAccountHomeSeparatesHistoryFromSharedConfiguration(t *testing.T) {
-	t.Parallel()
-	if runtime.GOOS == "windows" {
-		t.Skip("Windows junction implementation pending")
-	}
-	root := t.TempDir()
-	shared, managed := filepath.Join(root, "shared"), filepath.Join(root, "managed")
-	mkdir := func(path string) {
-		t.Helper()
-		if err := os.MkdirAll(path, 0700); err != nil {
-			t.Fatal(err)
-		}
-	}
-	write := func(path, value string) {
-		t.Helper()
-		if err := os.WriteFile(path, []byte(value), 0600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	mkdir(shared)
-	mkdir(managed)
-	mkdir(filepath.Join(shared, "sessions"))
-	mkdir(filepath.Join(shared, "skills"))
-	mkdir(filepath.Join(managed, "skills"))
-	write(filepath.Join(shared, "config.toml"), "shared-config")
-	write(filepath.Join(shared, "sessions", "history.json"), "shared-history")
-	write(filepath.Join(managed, "skills", "unique.md"), "account-only")
-	if err := os.Symlink(filepath.Join(shared, "sessions"), filepath.Join(managed, "sessions")); err != nil {
-		t.Fatal(err)
-	}
-	if err := PrepareCodexAccountHome(shared, managed); err != nil {
-		t.Fatal(err)
-	}
-	info, err := os.Lstat(filepath.Join(managed, "sessions"))
-	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-		t.Fatal("history still points at shared home", err)
-	}
-	if _, err := os.Stat(filepath.Join(managed, "sessions", "history.json")); !os.IsNotExist(err) {
-		t.Fatal("shared history copied into managed account", err)
-	}
-	write(filepath.Join(shared, "config.toml"), "changed-shared-config")
-	content, err := os.ReadFile(filepath.Join(managed, "config.toml"))
-	if err != nil || string(content) != "changed-shared-config" {
-		t.Fatal("configuration edits no longer shared", err)
-	}
-	content, err = os.ReadFile(filepath.Join(managed, "skills", "unique.md"))
-	if err != nil || string(content) != "account-only" {
-		t.Fatal("unique account config deleted", err)
-	}
-	write(filepath.Join(managed, "sessions", "own.json"), "owned-history")
-	if err := os.Remove(filepath.Join(shared, "config.toml")); err != nil {
-		t.Fatal(err)
-	}
-	if err := PrepareCodexAccountHome(shared, managed); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Lstat(filepath.Join(managed, "config.toml")); !os.IsNotExist(err) {
-		t.Fatal("dangling shared config link retained", err)
-	}
-	content, err = os.ReadFile(filepath.Join(managed, "sessions", "own.json"))
-	if err != nil || string(content) != "owned-history" {
-		t.Fatal("preparation replaced account history", err)
-	}
-	if err := os.Remove(filepath.Join(managed, "logs")); err != nil {
-		t.Fatal(err)
-	}
-	write(filepath.Join(managed, "logs"), "conflicting-data")
-	if err := PrepareCodexAccountHome(shared, managed); err == nil {
-		t.Fatal("conflicting account data silently replaced")
-	}
-	content, err = os.ReadFile(filepath.Join(managed, "logs"))
-	if err != nil || string(content) != "conflicting-data" {
-		t.Fatal("conflicting account data lost", err)
-	}
-}
-
-// Synchronizing shared MCP and trust choices must not switch the managed
-// identity, copy shared credentials, or erase account-specific project state.
+// Synchronizing shared choices must not switch the managed identity, share
+// credentials, state backups or running sessions, or erase account-specific
+// project state, and a new account must not start in Claude's first-run setup.
 func TestClaudeAccountConfigPreservesIdentityAndProjectState(t *testing.T) {
 	t.Parallel()
-	if runtime.GOOS == "windows" {
-		t.Skip("Windows junction implementation pending")
-	}
 	root := t.TempDir()
 	shared, managed := filepath.Join(root, "shared"), filepath.Join(root, "managed")
 	for _, path := range []string{shared, managed} {
@@ -164,12 +86,22 @@ func TestClaudeAccountConfigPreservesIdentityAndProjectState(t *testing.T) {
 	}
 	sharedState := filepath.Join(shared, ".claude.json")
 	managedState := filepath.Join(managed, ".claude.json")
-	write(sharedState, `{"oauthAccount":{"email":"shared@example.com"},"mcpServers":{"shared":{"command":"shared-server"}},"projects":{"/repo":{"hasTrustDialogAccepted":true,"mcpServers":{"project":{}},"identityOnly":"wrong"},"/ignored":null}}`)
+	write(sharedState, `{"oauthAccount":{"email":"shared@example.com"},"hasCompletedOnboarding":true,"theme":"dark","mcpServers":{"shared":{"command":"shared-server"}},"projects":{"/repo":{"hasTrustDialogAccepted":true,"mcpServers":{"project":{}},"identityOnly":"wrong"},"/owned":{"hasTrustDialogAccepted":false},"/ignored":null}}`)
 	write(filepath.Join(shared, ".credentials.json"), "shared-credential")
 	write(filepath.Join(shared, ".config.json"), "shared-private-config")
 	write(filepath.Join(shared, "settings.json"), `{"sharedSetting":true}`)
-	write(managedState, `{"oauthAccount":{"email":"managed@example.com"},"accountSecret":"managed-only","projects":{"/repo":{"enabledMcpjsonServers":["keep"],"identityOnly":"owned"},"/private":{"localOnly":true}}}`)
+	for _, name := range []string{"backups", "sessions", "projects"} {
+		if err := os.MkdirAll(filepath.Join(shared, name), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(filepath.Join(shared, "backups", ".claude.json.backup"), `{"oauthAccount":{"email":"shared@example.com"}}`)
+	write(managedState, `{"oauthAccount":{"email":"managed@example.com"},"accountSecret":"managed-only","projects":{"/repo":{"enabledMcpjsonServers":["keep"],"identityOnly":"owned"},"/owned":{"hasTrustDialogAccepted":true},"/private":{"localOnly":true}}}`)
 	write(filepath.Join(managed, ".credentials.json"), "managed-credential")
+	// An earlier layout linked the state backups into the account.
+	if err := os.Symlink(filepath.Join(shared, "backups"), filepath.Join(managed, "backups")); err != nil && runtime.GOOS != "windows" {
+		t.Fatal(err)
+	}
 	owner := NewClaudeAccountConfig()
 	if err := owner.Prepare(shared, sharedState, managed); err != nil {
 		t.Fatal(err)
@@ -178,10 +110,31 @@ func TestClaudeAccountConfigPreservesIdentityAndProjectState(t *testing.T) {
 	if next["oauthAccount"].(map[string]any)["email"] != "managed@example.com" || next["accountSecret"] != "managed-only" {
 		t.Fatal("shared state replaced managed identity")
 	}
+	if next["hasCompletedOnboarding"] != true || next["theme"] != "dark" {
+		t.Fatal("new account starts in Claude's first-run setup", next)
+	}
 	projects := next["projects"].(map[string]any)
 	project := projects["/repo"].(map[string]any)
 	if project["hasTrustDialogAccepted"] != true || project["identityOnly"] != "owned" || project["enabledMcpjsonServers"] == nil || projects["/private"] == nil {
 		t.Fatal("project merge crossed ownership or erased omitted fields", projects)
+	}
+	if projects["/owned"].(map[string]any)["hasTrustDialogAccepted"] != true {
+		t.Fatal("shared state revoked a folder the account trusted")
+	}
+	// The shared directory had only projects: what else a conversation needs,
+	// as the files it can restore, must not stay with one account.
+	for _, name := range claudeConversationDirectories {
+		if target, linked := accountLinkTarget(filepath.Join(managed, name)); !linked || !sameAccountPath(target, filepath.Join(shared, name)) {
+			t.Fatal("a conversation leaves its data with one account", name)
+		}
+	}
+	for _, name := range []string{"backups", "sessions"} {
+		if _, err := os.Lstat(filepath.Join(managed, name)); !os.IsNotExist(err) {
+			t.Fatal("account shares another account's runtime state", name, err)
+		}
+	}
+	if raw, err := os.ReadFile(filepath.Join(managed, "settings.json")); err != nil || string(raw) != `{"sharedSetting":true}` {
+		t.Fatal("account lost shared settings", err)
 	}
 	if projects["/ignored"] != nil {
 		t.Fatal("non-object shared project copied")
@@ -205,34 +158,38 @@ func TestClaudeAccountConfigPreservesIdentityAndProjectState(t *testing.T) {
 		t.Fatal("omitted per-project fields incorrectly removed")
 	}
 	// A login can update identity independently between preparation calls.
-	next["accountSecret"] = "new-login"
+	next["accountSecret"], next["theme"] = "new-login", "light"
 	encoded, err := json.Marshal(next)
 	if err != nil {
 		t.Fatal(err)
 	}
 	write(managedState, string(encoded))
+	write(sharedState, `{"theme":"dark","verbose":true,"projects":{}}`)
 	if err := owner.Prepare(shared, sharedState, managed); err != nil {
 		t.Fatal(err)
 	}
-	if readClaudeStateObject(managedState)["accountSecret"] != "new-login" {
+	next = readClaudeStateObject(managedState)
+	if next["accountSecret"] != "new-login" {
 		t.Fatal("cached synchronization reverted new account identity")
+	}
+	if next["theme"] != "light" || next["verbose"] != true {
+		t.Fatal("a preference chosen in the account was replaced", next)
 	}
 }
 
 // Future executions must honor explicit system-default choice, reject foreign
 // accounts, and remove API-key overrides when a managed identity is selected.
+// A managed account signs in from its own home and shares the instance's
+// sessions: conversations it kept itself move into the shared home.
 func TestProviderAccountExecutionSelectionAndEnvironmentOwnership(t *testing.T) {
 	t.Parallel()
-	if runtime.GOOS == "windows" {
-		t.Skip("Windows junction implementation pending")
-	}
 	storage, _ := sqliteFixture(t)
 	root := t.TempDir()
 	shared := filepath.Join(root, "shared")
 	if err := os.MkdirAll(shared, 0700); err != nil {
 		t.Fatal(err)
 	}
-	raw, _ := json.Marshal(map[string]any{"instanceId": "execution-provider", "kind": "codex", "displayName": "Provider", "enabled": true, "binaryPath": "codex", "homePath": shared, "environmentVariables": map[string]string{"OPENAI_API_KEY": "TEST_TOKEN"}})
+	raw, _ := json.Marshal(map[string]any{"instanceId": "execution-provider", "kind": "codex", "displayName": "Provider", "enabled": true, "binaryPath": "codex", "homePath": shared, "environmentVariables": []map[string]string{{"name": "OPENAI_API_KEY", "value": "isolated-token"}}})
 	config, err := c.ParseProviderInstanceConfig(raw)
 	if err != nil {
 		t.Fatal(err)
@@ -248,6 +205,12 @@ func TestProviderAccountExecutionSelectionAndEnvironmentOwnership(t *testing.T) 
 	if err := os.WriteFile(filepath.Join(owned, managedProviderAccountMarker), []byte(config.InstanceID+"\n"+id+"\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.MkdirAll(filepath.Join(owned, "sessions", "2026"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(owned, "sessions", "2026", "rollout.jsonl"), []byte("account-history"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	timestamp := "2026-11-07T00:00:00Z"
 	account := StoredProviderAccount{Summary: c.ProviderManagedAccountSummary{AccountID: id, ProviderInstanceID: config.InstanceID, Provider: "codex", Email: "managed@example.com", AuthStatus: "authenticated", CreatedAt: timestamp, UpdatedAt: timestamp, LastAuthenticatedAt: timestamp}, AuthPath: owned}
 	if _, err := storage.SaveProviderAccount(account); err != nil {
@@ -256,14 +219,17 @@ func TestProviderAccountExecutionSelectionAndEnvironmentOwnership(t *testing.T) 
 	if err := storage.SaveProviderAccountSelection(config.InstanceID, &id); err != nil {
 		t.Fatal(err)
 	}
-	source := map[string]string{"HOME": root, "TEST_TOKEN": "isolated-token"}
+	source := map[string]string{"HOME": root, "OPENAI_API_KEY": "ambient-token"}
 	owner := NewProviderAccountExecutions(storage, filepath.Join(root, "accounts"), root, root, func() map[string]string { return source })
 	result, err := owner.Resolve(*config, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.AccountID == nil || *result.AccountID != id || result.Config.HomePath == nil || *result.Config.HomePath != owned || result.Config.ShadowHomePath != nil {
+	if result.AccountID == nil || *result.AccountID != id || result.Config.HomePath == nil || *result.Config.HomePath != shared {
 		t.Fatal("managed execution home lost")
+	}
+	if history, err := os.ReadFile(filepath.Join(shared, "sessions", "2026", "rollout.jsonl")); err != nil || string(history) != "account-history" {
+		t.Fatal("the account's conversation did not reach the shared sessions", err)
 	}
 	env, err := BuildProviderEnvironment(result.Config, source, result.EnvironmentOverrides, root, root)
 	if err != nil {
@@ -272,8 +238,8 @@ func TestProviderAccountExecutionSelectionAndEnvironmentOwnership(t *testing.T) 
 	if _, exists := env["OPENAI_API_KEY"]; exists {
 		t.Fatal("managed account inherited instance API key")
 	}
-	if env["CODEX_HOME"] != owned {
-		t.Fatal("managed execution uses a shared home")
+	if env["CODEX_HOME"] != owned || env["CODEX_SQLITE_HOME"] != shared {
+		t.Fatal("managed execution does not sign in from its own home over the shared one")
 	}
 	var system *string
 	result, err = owner.Resolve(*config, &system)
@@ -455,16 +421,15 @@ func TestClaudeAccountExecutionUsesOwnedCredentialsAndSharedState(t *testing.T) 
 			home := filepath.Join(root, "user-home")
 			shared := filepath.Join(home, ".claude")
 			statePath := filepath.Join(home, ".claude.json")
-			bindings := map[string]string{}
-			source := map[string]string{"HOME": root, "TEST_TOKEN": "isolated-token"}
+			variables := []map[string]string{}
+			source := map[string]string{"HOME": root}
 			for _, key := range []string{"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "AWS_BEARER_TOKEN_BEDROCK"} {
-				bindings[key] = "TEST_TOKEN"
+				variables = append(variables, map[string]string{"name": key, "value": "isolated-token"})
 			}
 			if relocated {
 				shared = filepath.Join(root, "relocated")
 				statePath = filepath.Join(shared, ".claude.json")
-				bindings["CLAUDE_CONFIG_DIR"] = "TEST_CONFIG_DIR"
-				source["TEST_CONFIG_DIR"] = shared
+				variables = append(variables, map[string]string{"name": "CLAUDE_CONFIG_DIR", "value": shared})
 			}
 			if err := os.MkdirAll(shared, 0700); err != nil {
 				t.Fatal(err)
@@ -475,7 +440,7 @@ func TestClaudeAccountExecutionUsesOwnedCredentialsAndSharedState(t *testing.T) 
 			if err := os.WriteFile(filepath.Join(shared, ".credentials.json"), []byte("shared-credential"), 0600); err != nil {
 				t.Fatal(err)
 			}
-			raw, _ := json.Marshal(map[string]any{"instanceId": "claude-account", "kind": "claude", "displayName": "Claude", "enabled": true, "binaryPath": "claude", "homePath": home, "environmentVariables": bindings})
+			raw, _ := json.Marshal(map[string]any{"instanceId": "claude-account", "kind": "claude", "displayName": "Claude", "enabled": true, "binaryPath": "claude", "homePath": home, "environmentVariables": variables})
 			config, err := c.ParseProviderInstanceConfig(raw)
 			if err != nil {
 				t.Fatal(err)
@@ -738,13 +703,12 @@ func TestClaudeSystemAccountUsesStatusOnlyScopedKeychain(t *testing.T) {
 			dir := filepath.Join(home, ".claude")
 			statePath := filepath.Join(home, ".claude.json")
 			source := map[string]string{"HOME": home}
-			bindings := map[string]string{}
+			variables := []map[string]string{}
 			expected := legacyClaudeKeychainService
 			if relocated {
 				dir = filepath.Join(home, "custom")
 				statePath = filepath.Join(dir, ".claude.json")
-				source["TEST_CONFIG_DIR"] = dir
-				bindings["CLAUDE_CONFIG_DIR"] = "TEST_CONFIG_DIR"
+				variables = append(variables, map[string]string{"name": "CLAUDE_CONFIG_DIR", "value": dir})
 				expected = claudeAccountKeychainService(dir)
 			}
 			if err := os.MkdirAll(dir, 0700); err != nil {
@@ -753,7 +717,7 @@ func TestClaudeSystemAccountUsesStatusOnlyScopedKeychain(t *testing.T) {
 			if err := os.WriteFile(statePath, []byte(`{"oauthAccount":{"emailAddress":" user@example.com ","organizationName":" Team "}}`), 0600); err != nil {
 				t.Fatal(err)
 			}
-			raw, _ := json.Marshal(map[string]any{"instanceId": "system-claude", "kind": "claude", "displayName": "System", "enabled": true, "binaryPath": "claude", "homePath": home, "environmentVariables": bindings})
+			raw, _ := json.Marshal(map[string]any{"instanceId": "system-claude", "kind": "claude", "displayName": "System", "enabled": true, "binaryPath": "claude", "homePath": home, "environmentVariables": variables})
 			config, err := c.ParseProviderInstanceConfig(raw)
 			if err != nil {
 				t.Fatal(err)
@@ -972,7 +936,7 @@ func TestAccountReauthenticationPreservesIdentityAndRollback(t *testing.T) {
 	var loginErr error
 	credential := "replacement"
 	var loginPath string
-	auth := &accountAuthentication{storage: storage, owner: owner, login: func(_ context.Context, _ c.ProviderInstanceConfig, path string) (providerAccountIdentity, error) {
+	auth := &accountAuthentication{storage: storage, owner: owner, login: func(_ context.Context, _ c.ProviderInstanceConfig, path string, _ accountLoginRequest) (providerAccountIdentity, error) {
 		loginPath = path
 		if err := os.WriteFile(filepath.Join(path, "auth.json"), []byte(credential), 0600); err != nil {
 			return providerAccountIdentity{}, err
@@ -1030,7 +994,7 @@ func TestAccountReauthenticationPreservesIdentityAndRollback(t *testing.T) {
 	owner.snapshots.system = func(c.ProviderInstanceConfig) (c.ProviderSystemAccountSummary, error) {
 		return c.ProviderSystemAccountSummary{AuthStatus: "unknown"}, nil
 	}
-	if _, err := auth.add(config.InstanceID)(); err == nil {
+	if _, err := auth.add(config.InstanceID, accountLoginRequest{})(); err == nil {
 		t.Fatal("duplicate workspace was added")
 	}
 	if _, err := os.Stat(loginPath); !os.IsNotExist(err) {
@@ -1039,7 +1003,7 @@ func TestAccountReauthenticationPreservesIdentityAndRollback(t *testing.T) {
 	unique := "workspace-2"
 	identity.WorkspaceID = &unique
 	identity.Email = "added@example.com"
-	state, err = auth.add(config.InstanceID)()
+	state, err = auth.add(config.InstanceID, accountLoginRequest{})()
 	if err != nil || len(state.Accounts) != 3 || state.ActiveAccountID == nil || *state.ActiveAccountID != ids[0] {
 		t.Fatal("add did not preserve existing account selection", err)
 	}
@@ -1047,7 +1011,7 @@ func TestAccountReauthenticationPreservesIdentityAndRollback(t *testing.T) {
 		t.Fatal("successful add removed its credentials", err)
 	}
 	loginErr = context.Canceled
-	if _, err := auth.add(config.InstanceID)(); !errors.Is(err, context.Canceled) {
+	if _, err := auth.add(config.InstanceID, accountLoginRequest{})(); !errors.Is(err, context.Canceled) {
 		t.Fatal("cancelled add succeeded", err)
 	}
 	if _, err := os.Stat(loginPath); !os.IsNotExist(err) {
@@ -1224,7 +1188,7 @@ func TestAccountLoginCommandScopesCredentialsAndPersistsIdentity(t *testing.T) {
 				return "", nil
 			}
 			owner.authentication.login = command.login
-			state, err := owner.authentication.add(config.InstanceID)()
+			state, err := owner.authentication.add(config.InstanceID, accountLoginRequest{})()
 			if err != nil || len(state.Accounts) != 1 {
 				t.Fatal("login did not persist account", err)
 			}
@@ -1268,7 +1232,7 @@ fi
 				}
 				nativeCommand := &accountLoginCommand{owner: owner, run: providers.RunAccountCommand}
 				owner.authentication.login = nativeCommand.login
-				state, err = owner.authentication.add(config.InstanceID)()
+				state, err = owner.authentication.add(config.InstanceID, accountLoginRequest{})()
 				if err != nil || len(state.Accounts) != 2 {
 					t.Fatal("real CLI process did not persist new account", err)
 				}
@@ -1435,7 +1399,7 @@ done
 	ctx := context.Background()
 	unresolvedHome := filepath.Join(root, "unused-home")
 	config := c.ProviderInstanceConfig{InstanceID: "codex", Kind: "codex", DisplayName: "Codex", Enabled: true, BinaryPath: binary, HomePath: &unresolvedHome, LaunchArgs: []string{},
-		EnvironmentVariables: json.RawMessage(`{"CODEX_HOME":"HEARTH_FIXTURE_CODEX_HOME"}`)}
+		EnvironmentVariables: []c.ProviderEnvironmentVariable{{Name: "CODEX_HOME", Value: systemHome}}}
 	var sent []string
 	newRuntime := func() (*ProviderUsage, *SQLiteStorage) {
 		t.Helper()
@@ -1545,7 +1509,7 @@ func TestUsageIsReadOnlyOnRequestWhenAutomaticRefreshIsOff(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = storage.Close() }()
-	config := c.ProviderInstanceConfig{InstanceID: "codex", Kind: "codex", DisplayName: "Codex", Enabled: true, BinaryPath: binary, LaunchArgs: []string{}, EnvironmentVariables: json.RawMessage(`{}`)}
+	config := c.ProviderInstanceConfig{InstanceID: "codex", Kind: "codex", DisplayName: "Codex", Enabled: true, BinaryPath: binary, LaunchArgs: []string{}, EnvironmentVariables: []c.ProviderEnvironmentVariable{}}
 	if err := storage.UpsertProvider(config); err != nil {
 		t.Fatal(err)
 	}
@@ -1617,7 +1581,7 @@ func TestCodexResetAttemptSurvivesUnrelatedTransactionRollback(t *testing.T) {
 	defer func() { _ = storage.Close() }()
 	key := providerUsageKey{instance: "codex"}
 	if err := storage.UpsertProvider(c.ProviderInstanceConfig{InstanceID: key.instance, Kind: "codex", DisplayName: "Codex", BinaryPath: "codex",
-		LaunchArgs: []string{}, EnvironmentVariables: json.RawMessage("{}")}); err != nil {
+		LaunchArgs: []string{}, EnvironmentVariables: []c.ProviderEnvironmentVariable{}}); err != nil {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
@@ -1670,5 +1634,589 @@ func disableOtherDefaultProviders(t *testing.T, storage *SQLiteStorage, keep ...
 		if err := storage.UpsertProvider(config); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+// When an account reaches its limit, automatic switching moves the work, and
+// the default if it was on that account, to the next account in the
+// rotation that can work: paused accounts, accounts waiting for their own
+// limit and accounts that are not signed in are passed over. With none left
+// the instance stays where it is and says when the first account returns.
+func TestAccountRotationSkipsAccountsThatCannotWork(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	storage, err := OpenSQLiteStorage(filepath.Join(root, "state.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = storage.Close() }()
+	parsed, err := c.ParseProviderInstanceConfig([]byte(`{"instanceId":"rotation","kind":"codex","displayName":"Rotation","binaryPath":"codex","homePath":"~/.codex-rotation","enabled":false,"accountSwitching":"automatic"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	config := *parsed
+	if err := storage.UpsertProvider(config); err != nil {
+		t.Fatal(err)
+	}
+	changes := 0
+	owner, err := NewProviderAccountRuntime(storage, filepath.Join(root, "managed"), root, root, func() map[string]string { return map[string]string{"HOME": root} }, ProviderAccountRuntimeEffects{
+		CloseTerminals: func(string, string) error { return nil }, DisposeAdapter: func(string, string) error { return nil }, RefreshProvider: func(string) error { return nil }, RefreshAccountUsage: func(string, *string) error { return nil }, RefreshInstanceUsage: func(string) error { return nil }, RefreshAllAccountUsage: func(string) error { return nil }, Warn: func(string, error) {},
+		Changed: func(string) { changes++ },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := []string{"12345678-1234-4234-8234-12345678900a", "12345678-1234-4234-8234-12345678900b", "12345678-1234-4234-8234-12345678900c", "12345678-1234-4234-8234-12345678900d"}
+	for i, id := range ids {
+		path := filepath.Join(root, "managed", "codex", config.InstanceID, id, "auth")
+		if err := os.MkdirAll(path, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(path, managedProviderAccountMarker), []byte(config.InstanceID+"\n"+id+"\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		// The third account never finished signing in.
+		if i != 2 {
+			if err := os.WriteFile(filepath.Join(path, "auth.json"), []byte("{}"), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		timestamp := fmt.Sprintf("2026-11-07T00:00:0%d.000Z", i)
+		if _, err := storage.SaveProviderAccount(StoredProviderAccount{AuthPath: path, Summary: c.ProviderManagedAccountSummary{AccountID: id, ProviderInstanceID: config.InstanceID, Provider: "codex", Email: fmt.Sprintf("user%d@example.com", i), AuthStatus: "authenticated", CreatedAt: timestamp, UpdatedAt: timestamp, LastAuthenticatedAt: timestamp}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := storage.SaveProviderAccountSelection(config.InstanceID, &ids[0]); err != nil {
+		t.Fatal(err)
+	}
+	// The system sign-in has no credentials in this home, so it is passed
+	// over too.
+	if _, err := owner.arrange(c.ProviderAccountRotationInput{ProviderInstanceID: config.InstanceID, Entries: []c.ProviderAccountArrangement{
+		{AccountID: &ids[0]}, {AccountID: &ids[1], Paused: true}, {AccountID: nil}, {AccountID: &ids[2]}, {AccountID: &ids[3]},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := (c.RuntimeEvent{Type: "provider.accounts.changed"}).Validate(); err != nil {
+		t.Fatal("the desktop cannot be told of a switch", err)
+	}
+	reset := time.Now().Add(2 * time.Hour).UTC().Format(time.RFC3339)
+	limit, err := owner.LimitReached(config.InstanceID, &ids[0], &reset, "")
+	if err != nil || !limit.Switched || limit.Next == nil || *limit.Next != ids[3] {
+		t.Fatalf("switched to %+v, want the next account that can work: %v", limit, err)
+	}
+	if active, _ := owner.executions.ActiveAccountID(config.InstanceID); active == nil || *active != ids[3] {
+		t.Fatal("new work stays on the limited default account", active)
+	}
+	if changes == 0 {
+		t.Fatal("the desktop was not told the accounts changed")
+	}
+	limit, err = owner.LimitReached(config.InstanceID, &ids[3], nil, "")
+	if err != nil || limit.Switched || !limit.Exhausted || limit.EarliestReset == nil {
+		t.Fatalf("an account that cannot work was used: %+v %v", limit, err)
+	}
+	if at, err := time.Parse(time.RFC3339Nano, *limit.EarliestReset); err != nil || time.Until(at) > 2*time.Hour+time.Minute || time.Until(at) < time.Hour {
+		t.Fatal("the earliest return is not the first account's reset", *limit.EarliestReset, err)
+	}
+	if active, _ := owner.executions.ActiveAccountID(config.InstanceID); active == nil || *active != ids[3] {
+		t.Fatal("an exhausted rotation moved the default", active)
+	}
+	state, err := owner.snapshots.Snapshot(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cooling := 0
+	for _, entry := range state.Rotation {
+		if entry.CooldownUntil != nil {
+			cooling++
+		}
+	}
+	if cooling != 2 {
+		t.Fatal("limits were not shown on the accounts that reached them", state.Rotation)
+	}
+
+	cooldown := func(key string) *string {
+		t.Helper()
+		rows, err := storage.ListProviderAccountRotation(config.InstanceID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, row := range rows {
+			if row.key == key {
+				return row.cooldownUntil
+			}
+		}
+		return nil
+	}
+	// A limit reached after an earlier one ended waits anew, or the account
+	// would be picked again at once.
+	past := time.Now().Add(-time.Hour).UTC().Format("2006-01-02T15:04:05.000Z")
+	if err := storage.SaveProviderAccountCooldown(config.InstanceID, ids[3], &past); err != nil {
+		t.Fatal(err)
+	}
+	// A sign-in waits on the person; work that reached its limit does not.
+	signingIn, signedIn := make(chan struct{}), make(chan struct{})
+	go func() {
+		_, _ = owner.queue.Run(config.InstanceID, func() (any, error) { close(signingIn); <-signedIn; return nil, nil })
+	}()
+	<-signingIn
+	reached := make(chan error, 1)
+	go func() {
+		_, err := owner.LimitReached(config.InstanceID, &ids[3], nil, "")
+		reached <- err
+	}()
+	select {
+	case err := <-reached:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("a limited Chat waited for a sign-in")
+	}
+	close(signedIn)
+	until := cooldown(ids[3])
+	if until == nil || *until <= time.Now().UTC().Format("2006-01-02T15:04:05.000Z") {
+		t.Fatal("an ended limit was taken for the new one", until)
+	}
+	if err := owner.LimitLifted(config.InstanceID, &ids[3]); err != nil || cooldown(ids[3]) != nil {
+		t.Fatal("an account with room again still waits", err)
+	}
+	if _, err := storage.deleteProvider(config.InstanceID); err != nil {
+		t.Fatal(err)
+	}
+	if rows, err := storage.ListProviderAccountRotation(config.InstanceID); err != nil || len(rows) != 0 {
+		t.Fatal("a new instance of this ID would inherit the deleted one's limits", rows, err)
+	}
+}
+
+// A usage reading limits its account only while the window it read runs, and
+// only once: one shown again after a failed read says nothing new.
+func TestUsageReadingLimitsOnlyItsOwnWindow(t *testing.T) {
+	t.Parallel()
+	now := time.Now()
+	ended, running, failed := now.Add(-time.Minute), now.Add(time.Hour), "offline"
+	full := func(reset time.Time) c.ProviderAccountUsage {
+		return c.ProviderAccountUsage{Status: "ok", Session: &c.ProviderUsageWindow{UsedPercent: 100, ResetsAt: &reset}}
+	}
+	if _, exhausted := ProviderUsageExhausted(full(running), now); !exhausted {
+		t.Fatal("a used up window does not limit its account")
+	}
+	if _, exhausted := ProviderUsageExhausted(full(ended), now); exhausted {
+		t.Fatal("a window that has reset limits its account again")
+	}
+	kept := full(running)
+	kept.Error = &failed
+	if _, exhausted := ProviderUsageExhausted(kept, now); exhausted {
+		t.Fatal("a failed read reported a limit")
+	}
+}
+
+// Pi work continues only on an account signed in to its model's provider.
+func TestPiRotationKeepsTheModelProvider(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	storage := sqliteOpen(t, filepath.Join(root, "state.sqlite"))
+	config, _ := storage.ProviderSettings().Instance("pi")
+	agent := filepath.Join(root, "agent")
+	config.AgentDir, config.AccountSwitching = &agent, c.ProviderAccountSwitchingAutomatic
+	if err := storage.UpsertProvider(config); err != nil {
+		t.Fatal(err)
+	}
+	owner, err := NewProviderAccountRuntime(storage, filepath.Join(root, "managed"), root, root, func() map[string]string { return map[string]string{"HOME": root} }, ProviderAccountRuntimeEffects{
+		CloseTerminals: func(string, string) error { return nil }, DisposeAdapter: func(string, string) error { return nil }, RefreshProvider: func(string) error { return nil }, RefreshAccountUsage: func(string, *string) error { return nil }, RefreshInstanceUsage: func(string) error { return nil }, RefreshAllAccountUsage: func(string) error { return nil }, Warn: func(string, error) {},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := []string{"12345678-1234-4234-8234-12345678900a", "12345678-1234-4234-8234-12345678900b", "12345678-1234-4234-8234-12345678900c"}
+	for i, backend := range []string{"anthropic", "deepseek", "anthropic"} {
+		path := filepath.Join(root, "managed", "pi", "pi", ids[i], "auth")
+		if err := os.MkdirAll(path, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(path, managedProviderAccountMarker), []byte("pi\n"+ids[i]+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(path, "auth.json"), []byte(`{"`+backend+`":{"type":"api_key"}}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		at := fmt.Sprintf("2026-11-07T00:00:0%d.000Z", i)
+		if _, err := storage.SaveProviderAccount(StoredProviderAccount{AuthPath: path, Summary: c.ProviderManagedAccountSummary{AccountID: ids[i], ProviderInstanceID: "pi", Provider: "pi", Backends: []string{backend}, AuthStatus: "authenticated", CreatedAt: at, UpdatedAt: at, LastAuthenticatedAt: at}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A model whose key every account shares gains nothing from a switch.
+	if limit, err := owner.LimitReached("pi", &ids[0], nil, "custom"); err != nil || limit.Switched || limit.Exhausted {
+		t.Fatalf("a shared key's limit moved the work: %+v %v", limit, err)
+	}
+	limit, err := owner.LimitReached("pi", &ids[0], nil, "anthropic")
+	if err != nil || !limit.Switched || limit.Next == nil || *limit.Next != ids[2] {
+		t.Fatalf("the work moved to %+v, which cannot run its model: %v", limit, err)
+	}
+}
+
+// An instance that earlier releases signed in from a shadow home keeps that
+// sign-in: it becomes an account of the instance and its default, the
+// setting goes, and the shadow home's directory is left where it is.
+func TestLegacyShadowHomeBecomesDefaultAccount(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	shadow := filepath.Join(root, "shadow")
+	if err := os.MkdirAll(shadow, 0700); err != nil {
+		t.Fatal(err)
+	}
+	credential := `{"email":"shadow@example.com","tokens":{}}`
+	if err := os.WriteFile(filepath.Join(shadow, "auth.json"), []byte(credential), 0600); err != nil {
+		t.Fatal(err)
+	}
+	configPath := filepath.Join(root, "config.toml")
+	own := "[providers.instances.work]\nkind = 'codex'\nname = 'Work'\ncommand = 'codex'\nhome = '~/.codex-work'\nshadow_home = '" + filepath.ToSlash(shadow) + "'\n"
+	if err := os.WriteFile(configPath, []byte(own), 0600); err != nil {
+		t.Fatal(err)
+	}
+	storage := sqliteOpen(t, filepath.Join(root, "hearth.sqlite3"))
+	if problem := storage.ProviderSettings().Error(); problem != nil {
+		t.Fatal("an earlier release's setting made the file unusable", problem)
+	}
+	owner, err := NewProviderAccountRuntime(storage, filepath.Join(root, "managed"), root, root, func() map[string]string { return map[string]string{"HOME": root} }, ProviderAccountRuntimeEffects{
+		CloseTerminals: func(string, string) error { return nil }, DisposeAdapter: func(string, string) error { return nil }, RefreshProvider: func(string) error { return nil }, RefreshAccountUsage: func(string, *string) error { return nil }, RefreshInstanceUsage: func(string) error { return nil }, RefreshAllAccountUsage: func(string) error { return nil }, Warn: func(string, error) {},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		owner.ImportLegacyShadowHomes(storage.ProviderSettings())
+	}
+	accounts, err := storage.ListProviderAccounts("work")
+	if err != nil || len(accounts) != 1 || accounts[0].Summary.Email != "shadow@example.com" {
+		t.Fatal("the shadow home's sign-in did not become one account", accounts, err)
+	}
+	if active, _ := owner.executions.ActiveAccountID("work"); active == nil || *active != accounts[0].Summary.AccountID {
+		t.Fatal("new work does not sign in as the shadow home did", active)
+	}
+	if raw, _ := os.ReadFile(filepath.Join(accounts[0].AuthPath, "auth.json")); string(raw) != credential {
+		t.Fatal("the account lost the shadow home's credential")
+	}
+	if raw, _ := os.ReadFile(configPath); strings.Contains(string(raw), "shadow_home") || !strings.Contains(string(raw), "home = '~/.codex-work'") {
+		t.Fatal("the setting stayed or the instance changed", string(raw))
+	}
+	if raw, _ := os.ReadFile(filepath.Join(shadow, "auth.json")); string(raw) != credential {
+		t.Fatal("the shadow home's own files were touched")
+	}
+}
+
+// A shadow home that signed in with an API key has no email. The key still
+// becomes an account; a sign-in that cannot be read keeps the setting, also
+// when the instance is saved meanwhile.
+func TestLegacyShadowHomeWithoutEmailIsKept(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	shadow := filepath.Join(root, "shadow")
+	if err := os.MkdirAll(shadow, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	write := func(path, value string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(value), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	configPath := filepath.Join(root, "config.toml")
+	write(configPath, "[providers.instances.work]\nkind = 'codex'\nname = 'Work'\ncommand = 'codex'\nhome = '~/.codex-work'\nshadow_home = '"+filepath.ToSlash(shadow)+"'\nenv = { TOKEN = '$MY_TOKEN' }\n")
+	write(filepath.Join(shadow, "auth.json"), "damaged")
+	storage := sqliteOpen(t, filepath.Join(root, "hearth.sqlite3"))
+	owner, err := NewProviderAccountRuntime(storage, filepath.Join(root, "managed"), root, root, func() map[string]string { return map[string]string{"HOME": root} }, ProviderAccountRuntimeEffects{
+		CloseTerminals: func(string, string) error { return nil }, DisposeAdapter: func(string, string) error { return nil }, RefreshProvider: func(string) error { return nil }, RefreshAccountUsage: func(string, *string) error { return nil }, RefreshInstanceUsage: func(string) error { return nil }, RefreshAllAccountUsage: func(string) error { return nil }, Warn: func(string, error) {},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner.ImportLegacyShadowHomes(storage.ProviderSettings())
+	work, _ := storage.ProviderSettings().Instance("work")
+	work.DisplayName = "Renamed"
+	if err := storage.UpsertProvider(work); err != nil {
+		t.Fatal(err)
+	}
+	if raw, _ := os.ReadFile(configPath); !strings.Contains(string(raw), "shadow_home") || !strings.Contains(string(raw), "$MY_TOKEN") || !strings.Contains(string(raw), "Renamed") {
+		t.Fatal("saving the instance dropped what has not moved yet", string(raw))
+	}
+	credential := `{"auth_mode":"apikey","OPENAI_API_KEY":"fixture-key"}`
+	write(filepath.Join(shadow, "auth.json"), credential)
+	owner.ImportLegacyShadowHomes(storage.ProviderSettings())
+	accounts, err := storage.ListProviderAccounts("work")
+	if err != nil || len(accounts) != 1 || accounts[0].Summary.Name == nil {
+		t.Fatal("the API key did not become an account", accounts, err)
+	}
+	if raw, _ := os.ReadFile(filepath.Join(accounts[0].AuthPath, "auth.json")); string(raw) != credential {
+		t.Fatal("the account lost the API key")
+	}
+	if raw, _ := os.ReadFile(configPath); strings.Contains(string(raw), "shadow_home") {
+		t.Fatal("the setting stayed after its sign-in moved", string(raw))
+	}
+}
+
+// An account of an earlier release kept its conversations to itself. They are
+// in the shared home before any account is used, so that a Chat moved to
+// another account finds its own.
+func TestEarlierAccountsShareTheirConversationsAtStartup(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	storage := sqliteOpen(t, filepath.Join(root, "state.sqlite"))
+	home := filepath.Join(root, "codex")
+	config, _ := storage.ProviderSettings().Instance("codex")
+	config.HomePath = &home
+	if err := storage.UpsertProvider(config); err != nil {
+		t.Fatal(err)
+	}
+	owner, err := NewProviderAccountRuntime(storage, filepath.Join(root, "managed"), root, root, func() map[string]string { return map[string]string{"HOME": root} }, ProviderAccountRuntimeEffects{
+		CloseTerminals: func(string, string) error { return nil }, DisposeAdapter: func(string, string) error { return nil }, RefreshProvider: func(string) error { return nil }, RefreshAccountUsage: func(string, *string) error { return nil }, RefreshInstanceUsage: func(string) error { return nil }, RefreshAllAccountUsage: func(string) error { return nil }, Warn: func(string, error) {},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, at := "12345678-1234-4234-8234-12345678900a", "2026-11-07T00:00:00.000Z"
+	path := filepath.Join(root, "managed", "codex", "codex", id, "auth")
+	rollout := filepath.Join("sessions", "2026", "11", "07", "rollout-own.jsonl")
+	for name, value := range map[string]string{managedProviderAccountMarker: "codex\n" + id + "\n", "auth.json": "{}", rollout: "own"} {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(path, name)), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(path, name), []byte(value), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := storage.SaveProviderAccount(StoredProviderAccount{AuthPath: path, Summary: c.ProviderManagedAccountSummary{AccountID: id, ProviderInstanceID: "codex", Provider: "codex", Email: "user@example.com", AuthStatus: "authenticated", CreatedAt: at, UpdatedAt: at, LastAuthenticatedAt: at}}); err != nil {
+		t.Fatal(err)
+	}
+	owner.PrepareAccounts()
+	if raw, _ := os.ReadFile(filepath.Join(home, rollout)); string(raw) != "own" {
+		t.Fatal("the account's conversation is not in the shared home")
+	}
+}
+
+// A sign-in on an SSH host opens no browser there, which Pi takes only for an
+// account: an API key asks for none.
+func TestPiKeySignInRunsOnAnSSHHost(t *testing.T) {
+	t.Parallel()
+	for _, key := range []bool{true, false} {
+		var args []string
+		command := &accountLoginCommand{owner: &ProviderAccountRuntime{logins: newAccountLoginTasks(&KeyedOperationQueue{}), executions: &ProviderAccountExecutions{}}, runTerminal: func(_ context.Context, launched []string, _ string, _ []string, _ time.Duration, _ func(string), _ func(func(string))) error {
+			args = launched
+			return errors.New("ended")
+		}}
+		_, _ = command.loginPi(t.Context(), c.ProviderInstanceConfig{InstanceID: "pi", BinaryPath: "pi"}, t.TempDir(), nil, accountLoginRequest{Backend: "anthropic", APIKey: key}, true)
+		if len(args) == 0 || slices.Contains(args, "--no-browser") == key || slices.Contains(args, "--api-key") != key {
+			t.Fatalf("an SSH host runs %q", args)
+		}
+	}
+}
+
+// A shadow home stood for the instance's own sign-in: work that ran there goes
+// on as its account. The default account the person chose stays, and so does
+// the work of an SSH host, which signs in there.
+func TestLegacyShadowHomeKeepsAccountsOfExistingWork(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	shadow := filepath.Join(root, "shadow")
+	if err := os.MkdirAll(shadow, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(shadow, "auth.json"), []byte(`{"email":"shadow@example.com","tokens":{}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "config.toml"), []byte("[providers.instances.work]\nkind = 'codex'\nname = 'Work'\ncommand = 'codex'\nshadow_home = '"+filepath.ToSlash(shadow)+"'\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	storage := sqliteOpen(t, filepath.Join(root, "hearth.sqlite3"))
+	seedSQLiteWorktrees(t, storage, "local", "remote")
+	sqliteExec(t, storage, `INSERT INTO project_host_bindings(id,project_id,host_key,root_path,snapshot_json) SELECT 'remote-binding',project_id,'ssh:host','/remote',snapshot_json FROM project_host_bindings LIMIT 1`)
+	sqliteExec(t, storage, `UPDATE worktrees SET binding_id='remote-binding' WHERE id='remote'`)
+	owner, err := NewProviderAccountRuntime(storage, filepath.Join(root, "managed"), root, root, func() map[string]string { return map[string]string{"HOME": root} }, ProviderAccountRuntimeEffects{
+		CloseTerminals: func(string, string) error { return nil }, DisposeAdapter: func(string, string) error { return nil }, RefreshProvider: func(string) error { return nil }, RefreshAccountUsage: func(string, *string) error { return nil }, RefreshInstanceUsage: func(string) error { return nil }, RefreshAllAccountUsage: func(string) error { return nil }, Warn: func(string, error) {},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	chosen, at := "12345678-1234-4234-8234-12345678900a", "2026-11-07T00:00:00.000Z"
+	if _, err := storage.SaveProviderAccount(StoredProviderAccount{AuthPath: filepath.Join(root, "managed", "codex", "work", chosen, "auth"), Summary: c.ProviderManagedAccountSummary{AccountID: chosen, ProviderInstanceID: "work", Provider: "codex", Email: "chosen@example.com", AuthStatus: "authenticated", CreatedAt: at, UpdatedAt: at, LastAuthenticatedAt: at}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := storage.SaveProviderAccountSelection("work", &chosen); err != nil {
+		t.Fatal(err)
+	}
+	frozen := map[string]any{"providerInstanceId": "work", "providerAccountId": nil, "modelId": "m"}
+	seedSQLiteThread(t, storage, "local", "started", map[string]any{"providerInstanceId": "work", "messageCount": 1, "turnConfiguration": frozen})
+	seedSQLiteThread(t, storage, "local", "chosen", map[string]any{"providerInstanceId": "work", "providerAccountId": chosen, "messageCount": 1})
+	seedSQLiteThread(t, storage, "local", "other", map[string]any{"providerInstanceId": "codex", "messageCount": 1})
+	seedSQLiteThread(t, storage, "remote", "ssh", map[string]any{"providerInstanceId": "work", "messageCount": 1})
+	if err := storage.writeChatNativeSession(&chatNativeSession{ThreadID: "started", NativeSessionID: "native", ProviderInstanceID: "work", Provider: "codex", Status: "ready", UpdatedAt: at}); err != nil {
+		t.Fatal(err)
+	}
+	terminal := terminalKey{worktree: "local", tab: "tab", pane: "pane"}
+	if err := storage.saveTerminalRecovery(terminal, terminalRecovery{kind: "codex", session: "native", cwd: root, metadata: terminalRecoveryMetadata{ProviderInstanceID: "work"}}); err != nil {
+		t.Fatal(err)
+	}
+	owner.ImportLegacyShadowHomes(storage.ProviderSettings())
+	accounts, err := storage.ListProviderAccounts("work")
+	if err != nil || len(accounts) != 2 {
+		t.Fatal("the shadow home did not become an account", accounts, err)
+	}
+	imported := accounts[0].Summary.AccountID
+	if imported == chosen {
+		imported = accounts[1].Summary.AccountID
+	}
+	if active, _ := owner.executions.ActiveAccountID("work"); active == nil || *active != chosen {
+		t.Fatal("the upgrade changed the default account", active)
+	}
+	for id, want := range map[string]string{"started": imported, "chosen": chosen, "other": "", "ssh": ""} {
+		snapshot, err := storage.ReadChatSnapshot(id, 1, nil)
+		if err != nil || snapshot == nil {
+			t.Fatal(id, err)
+		}
+		var account string
+		_ = json.Unmarshal(snapshot.Thread.ProviderAccountID, &account)
+		if account != want {
+			t.Fatalf("Chat %s runs as %q, want %q", id, account, want)
+		}
+		if id == "started" && !strings.Contains(string(snapshot.Thread.TurnConfiguration), imported) {
+			t.Fatal("the Chat would note a switch nobody made", string(snapshot.Thread.TurnConfiguration))
+		}
+	}
+	if native, err := storage.readChatNativeSession("started"); err != nil || string(native.ProviderAccountID) != strconv.Quote(imported) {
+		t.Fatal("the Chat's session resumes on another account", native, err)
+	}
+	if saved, err := storage.terminalRecovery(t.Context(), terminal); err != nil || saved == nil || saved.metadata.ProviderAccountID == nil || *saved.metadata.ProviderAccountID != imported {
+		t.Fatal("the Terminal resumes on another account", saved, err)
+	}
+}
+
+// Work the person sent to a backend of their own never moves to an account.
+func TestClaudeBackendWorkStaysOffAccounts(t *testing.T) {
+	t.Parallel()
+	account := "account"
+	configured := c.ProviderInstanceConfig{Kind: "claude", EnvironmentVariables: []c.ProviderEnvironmentVariable{{Name: "CLAUDE_CODE_USE_FOUNDRY", Value: "1"}}}
+	for _, test := range []struct {
+		config    c.ProviderInstanceConfig
+		inherited map[string]string
+		account   *string
+		rotates   bool
+	}{
+		{c.ProviderInstanceConfig{Kind: "claude"}, map[string]string{"CLAUDE_CODE_USE_FOUNDRY": "1"}, nil, false},
+		{c.ProviderInstanceConfig{Kind: "claude"}, map[string]string{"ANTHROPIC_BASE_URL": "https://company.example"}, nil, false},
+		{c.ProviderInstanceConfig{Kind: "claude"}, map[string]string{"ANTHROPIC_BASE_URL": "https://company.example"}, &account, true},
+		{configured, nil, &account, false},
+		{c.ProviderInstanceConfig{Kind: "claude"}, nil, nil, true},
+	} {
+		owner := &ProviderAccountRuntime{executions: &ProviderAccountExecutions{environment: func() map[string]string { return test.inherited }}}
+		if got := owner.rotates(test.config, test.account); got != test.rotates {
+			t.Fatalf("work with %v and %v on %v moves: %v", test.config.EnvironmentVariables, test.inherited, test.account, got)
+		}
+	}
+}
+
+// New work leaves the default account when its room runs out, not when the
+// person made an account default whose windows were already full.
+func TestUsageReadingKeepsTheAccountChosenByHand(t *testing.T) {
+	t.Parallel()
+	for _, chosen := range []bool{false, true} {
+		root := t.TempDir()
+		storage := sqliteOpen(t, filepath.Join(root, "state.sqlite"))
+		config, _ := storage.ProviderSettings().Instance("codex")
+		config.AccountSwitching = c.ProviderAccountSwitchingAutomatic
+		if err := storage.UpsertProvider(config); err != nil {
+			t.Fatal(err)
+		}
+		changed := make(chan struct{}, 4)
+		owner, err := NewProviderAccountRuntime(storage, filepath.Join(root, "managed"), root, root, func() map[string]string { return map[string]string{"HOME": root} }, ProviderAccountRuntimeEffects{
+			CloseTerminals: func(string, string) error { return nil }, DisposeAdapter: func(string, string) error { return nil }, RefreshProvider: func(string) error { return nil }, RefreshAccountUsage: func(string, *string) error { return nil }, RefreshInstanceUsage: func(string) error { return nil }, RefreshAllAccountUsage: func(string) error { return nil }, Warn: func(string, error) {},
+			Changed: func(string) { changed <- struct{}{} },
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids := []string{"12345678-1234-4234-8234-12345678900a", "12345678-1234-4234-8234-12345678900b"}
+		for i, id := range ids {
+			path := filepath.Join(root, "managed", "codex", "codex", id, "auth")
+			if err := os.MkdirAll(path, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			for name, value := range map[string]string{managedProviderAccountMarker: "codex\n" + id + "\n", "auth.json": "{}"} {
+				if err := os.WriteFile(filepath.Join(path, name), []byte(value), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			at := fmt.Sprintf("2026-11-07T00:00:0%d.000Z", i)
+			if _, err := storage.SaveProviderAccount(StoredProviderAccount{AuthPath: path, Summary: c.ProviderManagedAccountSummary{AccountID: id, ProviderInstanceID: "codex", Provider: "codex", Email: fmt.Sprintf("user%d@example.com", i), AuthStatus: "authenticated", CreatedAt: at, UpdatedAt: at, LastAuthenticatedAt: at}}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := storage.SaveProviderAccountSelection("codex", &ids[0]); err != nil {
+			t.Fatal(err)
+		}
+		events, err := NewRuntimeEventBus("runtime")
+		if err != nil {
+			t.Fatal(err)
+		}
+		usage := NewProviderUsage(t.Context(), storage, owner, events, nil)
+		reset := time.Now().Add(time.Hour)
+		read := func(percent float64) {
+			usage.mu.Lock()
+			defer usage.mu.Unlock()
+			usage.publish(c.ProviderAccountUsage{ProviderInstanceID: "codex", Provider: "codex", AccountID: &ids[0], Status: "ok", UpdatedAt: time.Now().UTC(), Session: &c.ProviderUsageWindow{UsedPercent: percent, ResetsAt: &reset}})
+		}
+		read(60)
+		if chosen {
+			usage.mu.Lock()
+			usage.selected[providerQuotaKey("codex", &ids[0])] = true
+			usage.mu.Unlock()
+		}
+		read(100)
+		select {
+		case <-changed:
+		case <-time.After(5 * time.Second):
+			t.Fatal("the full account does not wait for its limit")
+		}
+		want := ids[1]
+		if chosen {
+			want = ids[0]
+		}
+		if active, _ := owner.executions.ActiveAccountID("codex"); active == nil || *active != want {
+			t.Fatalf("chosen by hand: %v; the default account is %v, want %s", chosen, active, want)
+		}
+		usage.Close()
+	}
+}
+
+// Pi signs in with the program its other work starts, which the instance's
+// own PATH can name.
+func TestAccountTerminalFindsTheInstancesProgram(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("uses a shell script")
+	}
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "fixture-pi"), []byte("#!/bin/sh\n[ \"$1\" = auth ]\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := runAccountTerminal(t.Context(), []string{"fixture-pi", "auth"}, bin, []string{"PATH=" + bin + ":/usr/bin:/bin"}, 10*time.Second, func(string) {}, func(func(string)) {}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Every account of an instance shares Codex's databases, which name its
+// conversations.
+func TestCodexTerminalOnAnAccountReadsSharedTitles(t *testing.T) {
+	t.Parallel()
+	account, shared := t.TempDir(), t.TempDir()
+	db, err := sql.Open("sqlite", filepath.Join(shared, "state_5.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`CREATE TABLE threads(id TEXT, name TEXT); INSERT INTO threads VALUES('native','Named by Codex')`); err != nil {
+		t.Fatal(err)
+	}
+	_ = db.Close()
+	read := (&ChatService{}).providerTerminalTitleReader(c.ProviderInstanceConfig{Kind: "codex"}, map[string]string{"CODEX_HOME": account, "CODEX_SQLITE_HOME": shared}, account, account, nil)
+	if title := read(t.Context(), "native", ""); title.text != "Named by Codex" {
+		t.Fatalf("the Terminal is titled %q", title.text)
 	}
 }

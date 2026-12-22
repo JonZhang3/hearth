@@ -192,8 +192,8 @@ func (s *SQLiteStorage) reserveChatPlanLocked(target *c.ChatThread, source *chat
 	return content, nil
 }
 
-func (s *SQLiteStorage) settleChatPlanLocked(target *c.ChatThread, execution *chatExecution, success bool) error {
-	source, err := readChatPlanSource(execution.input.Document)
+func (s *SQLiteStorage) settleChatPlanLocked(target *c.ChatThread, input c.ChatSendInput, success bool) error {
+	source, err := readChatPlanSource(input.Document)
 	if err != nil || source == nil {
 		return err
 	}
@@ -208,8 +208,17 @@ func (s *SQLiteStorage) settleChatPlanLocked(target *c.ChatThread, execution *ch
 		}
 	}
 	var running chatPlanExecution
-	if json.Unmarshal(owner.PlanExecution, &running) != nil || running.TargetThreadID != target.ID || running.TargetMessageID != execution.input.MessageID {
+	if json.Unmarshal(owner.PlanExecution, &running) != nil || running.TargetThreadID != target.ID || running.TargetMessageID != input.MessageID {
 		return nil
+	}
+	if message := s.resending[target.ID]; message != "" {
+		// The same work goes on as another message, on the next account.
+		running.TargetMessageID = message
+		owner.PlanExecution, _ = json.Marshal(running)
+		if owner != target {
+			_, err = s.writeChatThreadLocked(owner)
+		}
+		return err
 	}
 	owner.PlanExecution = nil
 	// A confirmed decision is consumed even if its implementation stops or fails.

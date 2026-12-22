@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/JonZhang3/hearth/apps/desktop/internal/runtime/providers"
+	"github.com/JonZhang3/hearth/apps/desktop/internal/runtime/providers/codex"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/egoist/mygo/plugins/terminal"
 	"github.com/egoist/mygo/ui"
@@ -34,9 +35,13 @@ type terminalPane struct {
 	mirror *terminal.Mirror
 	// settleToken is a resumed session's hook token until its screen is
 	// drawn; only the provider watcher reads it after launch.
-	settleToken           string
-	frame                 TerminalFrameState
-	stream                string
+	settleToken string
+	frame       TerminalFrameState
+	stream      string
+	// replaced is set while the stream's view still shows the process this
+	// one took the place of. The view encodes keys and the mouse by the modes
+	// its frames set, so what it sends until the next frame answers that one.
+	replaced              bool
 	provider              string
 	account               *string
 	hooks                 *AgentHooks
@@ -50,6 +55,8 @@ type terminalPane struct {
 	pasteDirectory        string
 	pasteBytes            int
 	pasted                []terminalPastedImage // Oldest first.
+	// restarting closes once the agent that takes the pane over has started.
+	restarting chan struct{}
 }
 
 // TerminalFrameState holds a single ordered mirror frame while it is sent.
@@ -190,12 +197,15 @@ func (s *TerminalService) handle(ctx context.Context, request c.Request, in c.Te
 		return s.projectQueue.Run(worktree.ProjectID, func() (any, error) {
 			s.mu.Lock()
 			defer s.mu.Unlock()
+			if err := s.awaitRestartLocked(ctx, key); err != nil {
+				return nil, err
+			}
 			return nil, s.attach(ctx, key, in.StreamID, in.Colors, relayShell)
 		})
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := ctx.Err(); err != nil {
+	if err := s.awaitRestartLocked(ctx, key); err != nil {
 		return nil, err
 	}
 	switch request.Method {
@@ -254,6 +264,9 @@ func (s *TerminalService) handle(ctx context.Context, request c.Request, in c.Te
 		frame.Cols, frame.Rows = pane.term.Size()
 		frame.CellWidth, frame.CellHeight = pane.cellWidth, pane.cellHeight
 		frame.ReturnedToShell = pane.providerLaunchDir != "" && pane.provider == ""
+		if pane.provider != "" && s.accounts != nil {
+			frame.AgentInstance, frame.AgentAccount = pane.provider, pane.account
+		}
 		if pane.hooks != nil {
 			frame.AgentKind, frame.AgentActivity, frame.AgentTitle = pane.hooks.status(pane.activityHookToken())
 		}
@@ -265,6 +278,7 @@ func (s *TerminalService) handle(ctx context.Context, request c.Request, in c.Te
 		default:
 		}
 		pane.frame.pending = frame
+		pane.replaced = false
 		return pane.frame.next(), nil
 	case "terminal.resize":
 		if in.Cols < 1 || in.Cols > 1000 || in.Rows < 1 || in.Rows > 500 || in.CellWidth < 1 || in.CellWidth > 256 || in.CellHeight < 1 || in.CellHeight > 256 {
@@ -273,7 +287,9 @@ func (s *TerminalService) handle(ctx context.Context, request c.Request, in c.Te
 		pane.cellWidth, pane.cellHeight = in.CellWidth, in.CellHeight
 		pane.term.ResizePixels(in.Cols, in.Rows, in.CellWidth, in.CellHeight)
 	case "terminal.input":
-		pane.term.Send(in.Data)
+		if !pane.replaced {
+			pane.term.Send(in.Data)
+		}
 	case "terminal.signal":
 		return nil, signalTerminalProcess(ctx, pane.term, in.Signal)
 	case "terminal.clear":
@@ -293,6 +309,8 @@ func (s *TerminalService) handle(ctx context.Context, request c.Request, in c.Te
 		return pane.stagePasteImage(in.Data, 0)
 	case "terminal.stageAnnotation":
 		return pane.stageAnnotation(ctx, in.Annotation)
+	case "terminal.agent.continueOnAccount":
+		return nil, s.continueAgentOnAccount(ctx, key, pane, in)
 	case "terminal.theme":
 		if in.Colors == nil {
 			return nil, errors.New("terminal colors are required")
@@ -305,6 +323,14 @@ func (s *TerminalService) handle(ctx context.Context, request c.Request, in c.Te
 }
 
 func (s *TerminalService) attach(ctx context.Context, key terminalKey, stream string, colors *c.TerminalColors, relayShell bool) error {
+	return s.attachPane(ctx, key, stream, colors, relayShell, nil)
+}
+
+// attachPane attaches the view on stream, starting the pane when it has no
+// process. An agent pane starts on account when it is given; otherwise a
+// restored one on the account it ran on, and a new one on its instance's
+// default account.
+func (s *TerminalService) attachPane(ctx context.Context, key terminalKey, stream string, colors *c.TerminalColors, relayShell bool, account **string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -403,7 +429,7 @@ func (s *TerminalService) attach(ctx context.Context, key terminalKey, stream st
 			pane.term, err = terminal.New(options)
 		} else {
 			pane.provider = *config.ProviderInstanceID
-			err = s.launchProviderTerminal(ctx, key, pane, options)
+			err = s.launchProviderTerminal(ctx, key, pane, options, account)
 		}
 		if err != nil {
 			pane.releaseHooks()
@@ -437,11 +463,11 @@ func (s *TerminalService) mirrorPane(pane *terminalPane, stream string) error {
 		pane.mirror.Close()
 	}
 	pane.mirror, pane.stream = mirror, stream
-	pane.frame = TerminalFrameState{}
+	pane.frame, pane.replaced = TerminalFrameState{}, false
 	return nil
 }
 
-func (s *TerminalService) launchProviderTerminal(ctx context.Context, key terminalKey, pane *terminalPane, options terminal.Options) error {
+func (s *TerminalService) launchProviderTerminal(ctx context.Context, key terminalKey, pane *terminalPane, options terminal.Options, account **string) error {
 	id := pane.provider
 	configs, err := s.storage.ListProviders()
 	if err != nil {
@@ -456,26 +482,52 @@ func (s *TerminalService) launchProviderTerminal(ctx context.Context, key termin
 	if err != nil {
 		return err
 	}
-	var requested **string
 	if saved != nil {
 		if saved.kind != config.Kind || saved.metadata.ProviderInstanceID != id ||
 			filepath.Clean(saved.cwd) != filepath.Clean(options.Dir) ||
 			saved.metadata.ProviderAccountID != nil && s.accounts == nil {
 			return terminalRecoveryUnavailable()
 		}
-		requested = &saved.metadata.ProviderAccountID
-	}
-	var overrides map[string]*string
-	if s.accounts != nil {
-		execution, err := s.accounts.Resolve(config, requested)
-		if err != nil {
-			return err
+		if account == nil && s.accounts != nil {
+			// An account removed since leaves the session to the default one.
+			previous := saved.metadata.ProviderAccountID
+			kept := previous == nil
+			if !kept {
+				stored, err := s.storage.GetProviderAccount(*previous)
+				if err != nil {
+					return err
+				}
+				kept = stored != nil && stored.Summary.ProviderInstanceID == id
+			}
+			if kept {
+				account = &previous
+			}
 		}
-		config, overrides, pane.account = execution.Config, execution.EnvironmentOverrides, execution.AccountID
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return err
+	}
+	// A session belongs to its instance, not to the account it ran on: every
+	// account of an instance reads the instance's sessions. Recovery is
+	// scoped by the instance's own home, so a Terminal resumes its session
+	// on whichever account it starts on.
+	ownEnv, err := BuildProviderTerminalEnvironment(config, environmentMap(), nil, home, options.Dir)
+	if err != nil {
+		return err
+	}
+	ownHome := home
+	if path := ownEnv["HOME"]; filepath.IsAbs(path) {
+		ownHome = path
+	}
+	scope := terminalRecoveryConfig(config, hookTarget(config.Kind, ownEnv, ownHome, options.Dir).Directory)
+	var overrides map[string]*string
+	if s.accounts != nil {
+		execution, err := s.accounts.Resolve(config, account)
+		if err != nil {
+			return err
+		}
+		config, overrides, pane.account = execution.Config, execution.EnvironmentOverrides, execution.AccountID
 	}
 	env, err := BuildProviderTerminalEnvironment(config, environmentMap(), overrides, home, options.Dir)
 	if err != nil {
@@ -485,21 +537,38 @@ func (s *TerminalService) launchProviderTerminal(ctx context.Context, key termin
 		home = path
 	}
 	directory := hookTarget(config.Kind, env, home, options.Dir).Directory
-	scope := terminalRecoveryConfig(config, directory)
 	launchArgs := ProviderTerminalLaunchArgs(config)
-	piRoot, piExplicitFile := "", ""
+	piRoot, piExplicitFile, piOwnRoot := "", "", ""
 	if config.Kind == "pi" {
-		piRoot, piExplicitFile = providerPiTerminalFiles(directory, home, options.Dir, launchArgs)
+		piRoot, piExplicitFile = providerPiTerminalFiles(directory, env, home, options.Dir, launchArgs)
+		piOwnRoot, _ = providerPiTerminalFiles(directory, env, home, options.Dir, nil)
+		setPiAccountSessions(env, overrides, options.Dir)
 	}
 	if saved != nil {
-		if !maps.Equal(saved.config, scope) {
+		written := terminalConversationWritten(saved, env, home, options.Dir, directory)
+		// Earlier releases recorded the home of the account a session ran on.
+		// Its conversation is the instance's now, which finding it here proves.
+		moved := written && (config.Kind == "codex" || config.Kind == "claude")
+		if !maps.Equal(saved.config, scope) && !moved {
 			return terminalRecoveryUnavailable()
 		}
+		if !written {
+			// The agent names its session before it writes the conversation,
+			// so one that stopped before the first message left nothing to
+			// resume: it starts anew.
+			if err := s.storage.deleteTerminalRecovery(key); err != nil {
+				return err
+			}
+			saved = nil
+		}
+	}
+	if saved != nil {
 		launchArgs, err = saved.resumeArgs(piRoot, piExplicitFile)
 		if err != nil {
 			return err
 		}
-		if config.Kind == "pi" && piRoot != filepath.Join(directory, "sessions") {
+		if piRoot != piOwnRoot {
+			// Resuming leaves out the instance's arguments, which chose it.
 			launchArgs = append(launchArgs, "--session-dir", piRoot)
 		}
 	}
@@ -539,6 +608,11 @@ func (s *TerminalService) launchProviderTerminal(ctx context.Context, key termin
 		// settings, and stays after it closes.
 		args = append([]string{"--standalone"}, args...)
 	}
+	if config.Kind == "codex" {
+		for _, override := range slices.Backward(codex.HomeOverrides(env["CODEX_HOME"])) {
+			args = append([]string{"--config", override}, args...)
+		}
+	}
 	for _, override := range launch.codex {
 		args = append(args, "--config", override)
 	}
@@ -553,6 +627,13 @@ func (s *TerminalService) launchProviderTerminal(ctx context.Context, key termin
 		s.hooks.setTerminalTitleReader(pane.hookToken, s.chats.providerTerminalTitleReader(config, titleEnv, home, options.Dir, args))
 		if saved != nil {
 			pane.settleToken = pane.hookToken
+		}
+		if saved != nil && (!sameAccountString(saved.metadata.ProviderAccountID, pane.account) || !maps.Equal(saved.config, scope)) {
+			// The session goes on under this account, also after a restart.
+			saved.metadata.ProviderAccountID, saved.config = pane.account, scope
+			if err := s.storage.saveTerminalRecovery(key, *saved); err != nil {
+				return err
+			}
 		}
 		s.hooks.setTerminalRecovery(pane.hookToken, &terminalRecoveryCapture{
 			storage: s.storage, key: key, piRoot: piRoot, piExplicitFile: piExplicitFile, last: saved,
@@ -1006,4 +1087,103 @@ func (s *TerminalService) settleWhenDrawn(pane *terminalPane) {
 	}
 	s.hooks.settleRecovered(pane.settleToken)
 	pane.settleToken = ""
+}
+
+// continueAgentOnAccount restarts the agent in a pane on another account of
+// its instance. Every account of an instance reads the same sessions, so the
+// agent resumes the session the pane recorded; one that recorded none starts
+// anew. The view keeps its stream and sees the new process in place. An
+// agent in the middle of a Turn keeps running: ending it would cut the Turn.
+func (s *TerminalService) continueAgentOnAccount(ctx context.Context, key terminalKey, pane *terminalPane, in c.TerminalRequest) error {
+	if pane.provider == "" || s.accounts == nil {
+		return sshPromptError("TERMINAL_AGENT_UNAVAILABLE", "The Terminal is not running an agent.")
+	}
+	if in.Colors == nil {
+		return errors.New("terminal colors are required")
+	}
+	if pane.hooks != nil {
+		if _, activity, _ := pane.hooks.status(pane.activityHookToken()); c.TerminalAgentBusy(activity) {
+			return sshPromptError("TERMINAL_AGENT_BUSY", "The agent is working.")
+		}
+	}
+	if sameAccountString(pane.account, in.ProviderAccountID) {
+		return nil
+	}
+	account, previous := in.ProviderAccountID, pane.account
+	// An account that cannot start must not cost the person the running agent.
+	if err := s.checkTerminalAccount(pane, &account); err != nil {
+		return err
+	}
+	// From here the agent ends, so another one starts whatever becomes of the
+	// request. Other Terminals go on while it stops; this pane's requests wait.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
+	pane.restarting = make(chan struct{})
+	defer close(pane.restarting)
+	pane.close()
+	s.mu.Unlock()
+	select {
+	case <-pane.term.Done():
+	case <-time.After(terminalRestartGrace):
+		// Closing kills an agent that ignores the hangup; what is left is a
+		// process of its own that keeps the PTY open.
+	}
+	s.mu.Lock()
+	if s.panes[key] != pane {
+		return errors.New("terminal pane is unavailable")
+	}
+	delete(s.panes, key)
+	err := s.attachPane(ctx, key, pane.stream, in.Colors, false, &account)
+	if err != nil {
+		// The failed start may have used up its time.
+		retry, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		defer cancel()
+		if back := s.attachPane(retry, key, pane.stream, in.Colors, false, &previous); back != nil {
+			return errors.Join(err, back)
+		}
+	}
+	if next := s.panes[key]; next != nil {
+		next.replaced = true
+	}
+	return err
+}
+
+// terminalRestartGrace is how long an ended agent may take to leave its PTY.
+const terminalRestartGrace = 5 * time.Second
+
+// awaitRestartLocked waits, without the lock, for a pane's agent to be
+// replaced on another account.
+func (s *TerminalService) awaitRestartLocked(ctx context.Context, key terminalKey) error {
+	for ctx.Err() == nil {
+		pane := s.panes[key]
+		if pane == nil || pane.restarting == nil {
+			return nil
+		}
+		s.mu.Unlock()
+		select {
+		case <-pane.restarting:
+		case <-ctx.Done():
+		}
+		s.mu.Lock()
+	}
+	return ctx.Err()
+}
+
+// checkTerminalAccount prepares an account for the agent of a pane without
+// starting it.
+func (s *TerminalService) checkTerminalAccount(pane *terminalPane, account **string) error {
+	config, ok := s.storage.ProviderSettings().Instance(pane.provider)
+	if !ok || !config.Enabled {
+		return sshPromptError("TERMINAL_AGENT_UNAVAILABLE", "The Terminal is not running an agent.")
+	}
+	execution, err := s.accounts.Resolve(config, account)
+	if err != nil {
+		return err
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return err
+	}
+	_, err = BuildProviderTerminalEnvironment(execution.Config, environmentMap(), execution.EnvironmentOverrides, home, pane.cwd)
+	return err
 }

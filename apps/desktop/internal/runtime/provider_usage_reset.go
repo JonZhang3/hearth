@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"log"
 	"net/http"
 	"strings"
 	"time"
@@ -119,6 +120,11 @@ func (s *ProviderUsage) consumeOwned(input c.CodexResetCreditInput) (*c.CodexRes
 	}
 	if err = s.storage.deleteResetAttempt(ctx, key); err != nil {
 		return nil, err
+	}
+	if outcome == "reset" || outcome == "alreadyRedeemed" {
+		if err := s.accounts.LimitLifted(target.key.instance, target.account); err != nil {
+			log.Printf("Provider account limit was not cleared: %v", err)
+		}
 	}
 	value := s.refreshResetTarget(ctx, target)
 	result := c.CodexResetCreditResult{Status: "completed", Outcome: outcome, Snapshot: &value}

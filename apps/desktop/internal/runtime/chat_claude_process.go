@@ -104,14 +104,21 @@ func claudeConfigDir(env map[string]string, home, cwd string) string {
 
 // claudeSessionFile finds the transcript Claude keeps for a session.
 func claudeSessionFile(env map[string]string, home, cwd, sessionID string) string {
-	if sessionID == "" || filepath.Base(sessionID) != sessionID {
-		return ""
-	}
-	matches, _ := filepath.Glob(filepath.Join(claudeConfigDir(env, home, cwd), "projects", "*", sessionID+".jsonl"))
+	matches := claudeSessionFiles(env, home, cwd, sessionID)
 	if len(matches) != 1 {
 		return ""
 	}
 	return matches[0]
+}
+
+// claudeSessionFiles lists a session's transcripts. One continued from
+// another directory can have more than one.
+func claudeSessionFiles(env map[string]string, home, cwd, sessionID string) []string {
+	if sessionID == "" || filepath.Base(sessionID) != sessionID {
+		return nil
+	}
+	matches, _ := filepath.Glob(filepath.Join(claudeConfigDir(env, home, cwd), "projects", "*", sessionID+".jsonl"))
+	return matches
 }
 
 // claudeResumeArgs selects the session a new Claude process continues: a

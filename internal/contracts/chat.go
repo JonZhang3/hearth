@@ -25,30 +25,33 @@ const (
 const DefaultChatTitle = "New Chat"
 
 type ChatThread struct {
-	ID                          string                   `json:"id"`
-	WorktreeID                  string                   `json:"worktreeId"`
-	ParentThreadID              *string                  `json:"parentThreadId"`
-	CreatedBy                   string                   `json:"createdBy"`
-	Title                       string                   `json:"title"`
-	ManualTitle                 bool                     `json:"manualTitle"`
-	TitleRead                   json.RawMessage          `json:"titleRead,omitempty"`
-	NativeTitle                 bool                     `json:"nativeTitle,omitempty"`
-	ArchivedAt                  *string                  `json:"archivedAt"`
-	ArchiveOperation            json.RawMessage          `json:"archiveOperation"`
-	ProviderInstanceID          *string                  `json:"providerInstanceId"`
-	ProviderAccountID           json.RawMessage          `json:"providerAccountId,omitempty"`
-	ModelID                     *string                  `json:"modelId"`
-	ModelOptions                map[string]any           `json:"modelOptions"`
-	RuntimeMode                 string                   `json:"runtimeMode"`
-	InteractionMode             string                   `json:"interactionMode"`
-	AutoAcceptPermissions       bool                     `json:"autoAcceptPermissions"`
-	MessageCount                int                      `json:"messageCount"`
-	NextOrdinal                 int                      `json:"nextOrdinal"`
-	ConfigurationLocked         bool                     `json:"configurationLocked"`
-	Status                      string                   `json:"status"`
-	ActiveTurnID                *string                  `json:"activeTurnId"`
-	LatestTurn                  *ChatLatestTurn          `json:"latestTurn"`
-	LastAcceptedModelID         *string                  `json:"lastAcceptedModelId,omitempty"`
+	ID                    string          `json:"id"`
+	WorktreeID            string          `json:"worktreeId"`
+	ParentThreadID        *string         `json:"parentThreadId"`
+	CreatedBy             string          `json:"createdBy"`
+	Title                 string          `json:"title"`
+	ManualTitle           bool            `json:"manualTitle"`
+	TitleRead             json.RawMessage `json:"titleRead,omitempty"`
+	NativeTitle           bool            `json:"nativeTitle,omitempty"`
+	ArchivedAt            *string         `json:"archivedAt"`
+	ArchiveOperation      json.RawMessage `json:"archiveOperation"`
+	ProviderInstanceID    *string         `json:"providerInstanceId"`
+	ProviderAccountID     json.RawMessage `json:"providerAccountId,omitempty"`
+	ModelID               *string         `json:"modelId"`
+	ModelOptions          map[string]any  `json:"modelOptions"`
+	RuntimeMode           string          `json:"runtimeMode"`
+	InteractionMode       string          `json:"interactionMode"`
+	AutoAcceptPermissions bool            `json:"autoAcceptPermissions"`
+	MessageCount          int             `json:"messageCount"`
+	NextOrdinal           int             `json:"nextOrdinal"`
+	ConfigurationLocked   bool            `json:"configurationLocked"`
+	Status                string          `json:"status"`
+	ActiveTurnID          *string         `json:"activeTurnId"`
+	LatestTurn            *ChatLatestTurn `json:"latestTurn"`
+	LastAcceptedModelID   *string         `json:"lastAcceptedModelId,omitempty"`
+	// LastAcceptedAccountID is the account of the last accepted message, empty
+	// for the Provider's own sign-in.
+	LastAcceptedAccountID       *string                  `json:"lastAcceptedAccountId,omitempty"`
 	TurnConfiguration           json.RawMessage          `json:"turnConfiguration,omitempty"`
 	AgentTurn                   json.RawMessage          `json:"agentTurn"`
 	ContextAttachmentReferences json.RawMessage          `json:"contextAttachmentReferences,omitempty"`
@@ -141,11 +144,25 @@ type ChatMessage struct {
 
 const ChatModelChanged = "chat.model.changed"
 
+// ChatAccountChanged notes a Chat that moved to another account, "automatic"
+// in its payload when the one it ran on reached its limit;
+// ChatAccountsExhausted notes that no account could take over.
+const (
+	ChatAccountChanged    = "chat.account.changed"
+	ChatAccountsExhausted = "chat.account.exhausted"
+)
+
+// ConfigurationNotice reports a note of what the person changed for the message
+// at its position, rather than of work in the conversation.
+func (a *ChatActivity) ConfigurationNotice() bool {
+	return a.EventType == ChatModelChanged || a.EventType == ChatAccountChanged && a.Payload["automatic"] != true
+}
+
 // HasConversationActivity excludes configuration history when checking whether
 // an unsent Chat has started work with a Provider.
 func (s *ChatThreadSnapshot) HasConversationActivity() bool {
-	for _, activity := range s.Activities {
-		if activity.EventType != ChatModelChanged {
+	for i := range s.Activities {
+		if !s.Activities[i].ConfigurationNotice() {
 			return true
 		}
 	}

@@ -26,10 +26,11 @@ type accountLoginTasks struct {
 	controllers map[string]context.CancelFunc
 	output      map[string]string
 	input       map[string]func(string)
+	secret      map[string]bool // Sign-ins whose answers must not be shown.
 }
 
 func newAccountLoginTasks(queue *KeyedOperationQueue) *accountLoginTasks {
-	return &accountLoginTasks{queue: queue, lifetime: context.Background(), tasks: map[string]*accountLoginTask{}, controllers: map[string]context.CancelFunc{}, output: map[string]string{}, input: map[string]func(string){}}
+	return &accountLoginTasks{queue: queue, lifetime: context.Background(), tasks: map[string]*accountLoginTask{}, controllers: map[string]context.CancelFunc{}, output: map[string]string{}, input: map[string]func(string){}, secret: map[string]bool{}}
 }
 
 func (l *accountLoginTasks) begin(key, instance string, operation func(context.Context) (*c.ProviderAccountState, error)) func() (*c.ProviderAccountState, error) {
@@ -43,7 +44,13 @@ func (l *accountLoginTasks) begin(key, instance string, operation func(context.C
 			l.mu.Lock()
 			l.controllers[instance] = cancel
 			l.mu.Unlock()
-			defer func() { l.mu.Lock(); delete(l.controllers, instance); l.mu.Unlock(); cancel() }()
+			defer func() {
+				l.mu.Lock()
+				delete(l.controllers, instance)
+				delete(l.secret, instance)
+				l.mu.Unlock()
+				cancel()
+			}()
 			return operation(ctx)
 		})
 		go func() {
@@ -84,8 +91,11 @@ func (l *accountLoginTasks) cancel(instance string) bool {
 	return true
 }
 
-func (l *accountLoginTasks) interaction(instance string) (func(string), func(func(string))) {
+// interaction connects a sign-in to its dialog. secret keeps what the person
+// answers off the screen.
+func (l *accountLoginTasks) interaction(instance string, secret bool) (func(string), func(func(string))) {
 	l.mu.Lock()
+	l.secret[instance] = secret
 	delete(l.output, instance)
 	l.mu.Unlock()
 	return func(text string) { l.mu.Lock(); l.output[instance] = sshUTF16Tail(text, 32768); l.mu.Unlock() }, func(write func(string)) {
@@ -99,10 +109,13 @@ func (l *accountLoginTasks) interaction(instance string) (func(string), func(fun
 		}
 	}
 }
-func (l *accountLoginTasks) progress(instance string) (string, bool) {
+func (l *accountLoginTasks) progress(instance string) (text string, active, secret bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return l.output[instance], l.controllers[instance] != nil
+	active = l.controllers[instance] != nil
+	// Until the sign-in says otherwise, its answers are secret.
+	shown, known := l.secret[instance]
+	return l.output[instance], active, !active || !known || shown
 }
 func (l *accountLoginTasks) writeInput(instance, value string) error {
 	l.mu.Lock()

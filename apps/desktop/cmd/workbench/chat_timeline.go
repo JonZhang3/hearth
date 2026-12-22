@@ -108,7 +108,7 @@ func (view *chatView) emptyTimeline() bool {
 	}
 	return len(view.history.messages) == 0 && len(view.history.activities) == 0 &&
 		!slices.ContainsFunc(s.Activities, func(a c.ChatActivity) bool {
-			return a.EventType == c.ChatModelChanged || chatLimitStands(&s.Thread, &a)
+			return a.ConfigurationNotice() || chatLimitStands(&s.Thread, &a)
 		})
 }
 
@@ -630,6 +630,10 @@ func (d *desktop) chatActivity(ctx *n.Context, view *chatView, activity c.ChatAc
 		d.chatDividerNotice(ctx, "PackageIcon", label, nil)
 		return
 	}
+	if activity.EventType == c.ChatAccountChanged || activity.EventType == c.ChatAccountsExhausted {
+		d.chatDividerNotice(ctx, "UserCircleIcon", d.chatAccountNotice(view, &activity), nil)
+		return
+	}
 	if activity.EventType == "chat.turn.stopped" {
 		n.Text(ctx, tr.ChatStoppedAfter(chatTurnDuration(chatStoppedDuration(activity), false))).
 			FillWidth().FontSize(t.UIFontSize).TextColor(t.Tokens.Color("muted-foreground")).Role(n.RoleStatus)
@@ -906,4 +910,38 @@ func chatFailureResetTime(payload map[string]any, now time.Time) time.Time {
 
 func archivedChatFailure(detail string) bool {
 	return strings.Contains(strings.ToLower(detail), " is archived")
+}
+
+// chatAccountNotice says which account a Chat moved to, or that none could
+// take over from one at its limit.
+func (d *desktop) chatAccountNotice(view *chatView, activity *c.ChatActivity) string {
+	tr := d.tr
+	text := func(key string) string { value, _ := activity.Payload[key].(string); return value }
+	if activity.EventType == c.ChatAccountChanged {
+		// Accounts are named as the lists of the Chat's host name them,
+		// while they exist.
+		state, known := d.chatHostAccounts(view, text("provider"), 0)
+		named := func(key, label string) string {
+			id := text(key)
+			if id == "" {
+				return tr.SettingsProviderAccountsSystemDefault()
+			}
+			if name := text(label); name != "" && !slices.ContainsFunc(state.Accounts, func(a c.ProviderManagedAccountSummary) bool { return a.AccountID == id }) {
+				return name
+			}
+			if !known {
+				return tr.ChatComposerAccount()
+			}
+			return d.providerAccountLabel(state, &id)
+		}
+		previous, current := named("previousAccountId", "previous"), named("currentAccountId", "current")
+		if activity.Payload["automatic"] == true {
+			return tr.ChatAccountChanged(previous, current)
+		}
+		return tr.ChatAccountSwitched(previous, current)
+	}
+	if at, err := time.Parse(time.RFC3339Nano, text("resetsAt")); err == nil {
+		return tr.ChatAccountsExhausted(providerAccountTime(at))
+	}
+	return tr.ChatAccountsExhaustedUnknown()
 }

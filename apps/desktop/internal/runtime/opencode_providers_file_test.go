@@ -275,7 +275,7 @@ func fakeOpenCodeBinary(t *testing.T, script string) c.ProviderInstanceConfig {
 	if err := os.WriteFile(path, []byte("#!/bin/sh\n[ \"$1\" = --version ] && echo 1.19.6 && exit\n"+script+"\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	return c.ProviderInstanceConfig{InstanceID: "opencode", Kind: "opencode", DisplayName: "OpenCode", Enabled: true, BinaryPath: path, LaunchArgs: []string{}, EnvironmentVariables: json.RawMessage(`{}`)}
+	return c.ProviderInstanceConfig{InstanceID: "opencode", Kind: "opencode", DisplayName: "OpenCode", Enabled: true, BinaryPath: path, LaunchArgs: []string{}, EnvironmentVariables: []c.ProviderEnvironmentVariable{}}
 }
 
 // A connection test must try the Provider and key typed in the form. A key
@@ -293,7 +293,7 @@ func TestOpenCodeProvidersConnectionTestUsesOnlyTheForm(t *testing.T) {
 		t.Fatal(err)
 	}
 	config := fakeOpenCodeBinary(t, `printf '\033[91mError: \033[0mIncorrect API key: env=%s data=%s %s\n' "${OPENAI_API_KEY:-none}" "$XDG_DATA_HOME" "$(cat "$XDG_CONFIG_HOME/opencode/opencode.json")" >&2; exit 1`)
-	config.EnvironmentVariables = json.RawMessage(`{"OPENAI_API_KEY":"OPENAI_API_KEY"}`)
+	config.EnvironmentVariables = []c.ProviderEnvironmentVariable{{Name: "OPENAI_API_KEY", Value: "sk-shell-key"}}
 	source := map[string]string{"PATH": os.Getenv("PATH"), "HOME": home, "OPENAI_API_KEY": "sk-shell-key"}
 	provider := c.CustomProvider{ID: "gw", BaseURL: "https://gw.example.com/v1", API: "@ai-sdk/openai-compatible", APIKey: "sk-form-secret", Models: []c.CustomProviderModel{{ID: "m"}}}
 	result, err := testOpenCodeProvider(context.Background(), config, source, home, provider)

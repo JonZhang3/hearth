@@ -27,6 +27,64 @@ var sqliteMigrations = []sqliteMigration{
 		}
 		return migrateProviderSettings(ctx, s)
 	}},
+	{version: 3, apply: migrateSharedCodexHistory},
+	{version: 4, apply: migrateProviderAccountRotation},
+}
+
+// migrateProviderAccountRotation lets every account kind be stored, and adds
+// the order accounts are switched in with when each can be used again.
+func migrateProviderAccountRotation(ctx context.Context, s *SQLiteStorage) error {
+	for _, statement := range []string{
+		`CREATE TEMP TABLE provider_accounts_copy AS SELECT account_id, provider_instance_id, provider_kind, snapshot_json, auth_path, created_at, updated_at, selected FROM provider_accounts`,
+		`DROP TABLE provider_accounts`,
+		`CREATE TABLE provider_accounts (
+            account_id TEXT PRIMARY KEY,
+            provider_instance_id TEXT NOT NULL,
+            provider_kind TEXT NOT NULL,
+            snapshot_json TEXT NOT NULL,
+            auth_path TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            selected INTEGER NOT NULL DEFAULT 0 CHECK (selected IN (0, 1))
+          )`,
+		`CREATE INDEX provider_accounts_instance_updated ON provider_accounts(provider_instance_id, updated_at DESC, account_id)`,
+		`CREATE UNIQUE INDEX provider_accounts_selected ON provider_accounts(provider_instance_id) WHERE selected = 1`,
+		`INSERT INTO provider_accounts SELECT * FROM temp.provider_accounts_copy`,
+		`DROP TABLE temp.provider_accounts_copy`,
+		// account_key is the account's ID, or empty for the Provider's own
+		// sign-in, which has no row in provider_accounts.
+		`CREATE TABLE provider_account_rotation (
+            provider_instance_id TEXT NOT NULL,
+            account_key TEXT NOT NULL,
+            position INTEGER NOT NULL,
+            paused INTEGER NOT NULL DEFAULT 0 CHECK (paused IN (0, 1)),
+            cooldown_until TEXT,
+            PRIMARY KEY(provider_instance_id, account_key)
+          )`,
+	} {
+		if _, err := s.conn.ExecContext(ctx, statement); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// migrateSharedCodexHistory files Codex imports under their instance alone.
+// Managed Codex accounts used to keep their own sessions, so imports were
+// filed by account too; the accounts now share the instance's sessions. An
+// import that already exists unscoped keeps that one.
+func migrateSharedCodexHistory(ctx context.Context, s *SQLiteStorage) error {
+	for _, statement := range []string{
+		`UPDATE OR IGNORE provider_history_imports SET provider_account_id='' WHERE provider_account_id<>''`,
+		`DELETE FROM provider_history_imports WHERE provider_account_id<>''`,
+		`UPDATE OR IGNORE provider_history_items SET provider_account_id='' WHERE provider_account_id<>''`,
+		`DELETE FROM provider_history_items WHERE provider_account_id<>''`,
+	} {
+		if _, err := s.conn.ExecContext(ctx, statement); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // sqliteCurrentVersion is the version a fresh database is created at and

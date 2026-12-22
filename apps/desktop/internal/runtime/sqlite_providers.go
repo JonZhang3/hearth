@@ -36,6 +36,7 @@ func (s *SQLiteStorage) deleteProvider(id string) (*c.ProviderConfigurationDelet
 		for _, statement := range []string{
 			`DELETE FROM provider_codex_reset_attempts WHERE provider_instance_id=?`,
 			`DELETE FROM provider_accounts WHERE provider_instance_id=?`,
+			`DELETE FROM provider_account_rotation WHERE provider_instance_id=?`,
 			`DELETE FROM mcp_associations WHERE provider_instance_id=?`,
 		} {
 			if _, err := s.conn.ExecContext(context.Background(), statement, id); err != nil {

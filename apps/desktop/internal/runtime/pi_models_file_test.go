@@ -125,7 +125,7 @@ func TestPiModelsSaveRefusesOutsideEdit(t *testing.T) {
 func TestPiLaunchFingerprintFollowsModelsFile(t *testing.T) {
 	dir := t.TempDir()
 	env := map[string]string{"PI_CODING_AGENT_DIR": dir}
-	config := c.ProviderInstanceConfig{InstanceID: "pi", Kind: "pi", BinaryPath: "pi", LaunchArgs: []string{}, EnvironmentVariables: json.RawMessage(`{}`)}
+	config := c.ProviderInstanceConfig{InstanceID: "pi", Kind: "pi", BinaryPath: "pi", LaunchArgs: []string{}, EnvironmentVariables: []c.ProviderEnvironmentVariable{}}
 	service := &ChatService{}
 	before := service.piLaunchFingerprint(config, dir, env, dir)
 	if err := os.WriteFile(filepath.Join(dir, "models.json"), []byte(piModelsHandWritten), 0o600); err != nil {
@@ -142,7 +142,7 @@ func fakePiBinary(t *testing.T, script string) c.ProviderInstanceConfig {
 	if err := os.WriteFile(path, []byte("#!/bin/sh\n"+script+"\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	return c.ProviderInstanceConfig{InstanceID: "pi", Kind: "pi", DisplayName: "Pi", Enabled: true, BinaryPath: path, LaunchArgs: []string{}, EnvironmentVariables: json.RawMessage(`{}`)}
+	return c.ProviderInstanceConfig{InstanceID: "pi", Kind: "pi", DisplayName: "Pi", Enabled: true, BinaryPath: path, LaunchArgs: []string{}, EnvironmentVariables: []c.ProviderEnvironmentVariable{}}
 }
 
 // A connection test must try the key typed in the form. A key the instance
@@ -151,7 +151,7 @@ func fakePiBinary(t *testing.T, script string) c.ProviderInstanceConfig {
 func TestPiModelsConnectionTestUsesOnlyTheFormKey(t *testing.T) {
 	home := t.TempDir()
 	config := fakePiBinary(t, `echo "401: shell=${OPENAI_API_KEY:-none} $(cat "$PI_CODING_AGENT_DIR/models.json")" >&2; exit 1`)
-	config.EnvironmentVariables = json.RawMessage(`{"OPENAI_API_KEY":"OPENAI_API_KEY"}`)
+	config.EnvironmentVariables = []c.ProviderEnvironmentVariable{{Name: "OPENAI_API_KEY", Value: "sk-shell-key"}}
 	source := map[string]string{"PATH": os.Getenv("PATH"), "HOME": home, "OPENAI_API_KEY": "sk-shell-key"}
 	provider := c.CustomProvider{ID: "gw", BaseURL: "https://gw.example.com/v1", API: "openai-completions", APIKey: "sk-form-secret", Models: []c.CustomProviderModel{{ID: "m"}}}
 	result, err := testPiModelsProvider(context.Background(), config, source, home, provider)

@@ -51,18 +51,18 @@ func maintenanceCommandFingerprint(command ProviderMaintenanceCommand) (string, 
 		if err := json.Unmarshal(command.Environment, &environment); err != nil {
 			return "", err
 		}
-		bindings, err := providerOrderedBindings(command.Environment)
+		entries, err := orderedStringEntries(command.Environment)
 		if err != nil {
 			return "", err
 		}
 		out.WriteByte('{')
-		for i, binding := range bindings {
+		for i, entry := range entries {
 			if i > 0 {
 				out.WriteByte(',')
 			}
-			appendPluginJSONString(&out, binding.TargetName)
+			appendPluginJSONString(&out, entry.Name)
 			out.WriteByte(':')
-			appendPluginJSONString(&out, binding.SourceName)
+			appendPluginJSONString(&out, entry.Value)
 		}
 		out.WriteByte('}')
 	}

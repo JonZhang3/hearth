@@ -6,6 +6,7 @@ import (
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/egoist/mygo"
 	n "github.com/egoist/mygo/ui"
+	"slices"
 	"strings"
 	"time"
 )
@@ -21,6 +22,8 @@ type sshProviderDialog struct {
 	fields                         map[string]*sshBinaryField
 	login, progress, code, message string
 	sending                        bool
+	adding, backend                string // The Pi instance an account is being added to, and its model provider.
+	apiKey, visible                bool   // It signs in with an API key; the sign-in's answers can be shown.
 }
 
 // Each operation retains its originating host, including after a reconnect.
@@ -53,7 +56,7 @@ func (d *desktop) sshProviderRequest(v *sshProviderDialog, method string, input 
 		mygo.RunOnMain(func() {
 			release()
 			s.busy = false
-			v.login, v.progress, v.code = "", "", ""
+			v.login, v.progress, v.code, v.visible = "", "", "", false
 			if err != nil {
 				v.message = d.tr.UserError(err, "userErrors.ssh")
 			} else {
@@ -83,8 +86,8 @@ func (d *desktop) sshProviderProgress(ctx context.Context, v *sshProviderDialog,
 				continue
 			}
 			mygo.RunOnMain(func() {
-				if v.login == id && v.progress != p.Text {
-					v.progress = p.Text
+				if v.login == id && (v.progress != p.Text || v.visible == p.Secret) {
+					v.progress, v.visible = p.Text, !p.Secret
 					d.window.Invalidate()
 				}
 			})
@@ -136,17 +139,47 @@ func (d *desktop) sshProvidersBody(ctx *n.Context, v *sshProviderDialog) {
 							status = *state.SystemDefault.Email
 						}
 						selectAccount(ctx, tr.SettingsProviderAccountsSystemDefault()+" · "+status, nil)
-						for _, a := range state.Accounts {
+						names := d.providerAccountNames(state.Accounts)
+						for i, a := range state.Accounts {
 							n.Row(ctx.Key(a.AccountID)).FillWidth().Gap(8).Children(func() {
-								selectAccount(ctx, a.Email, &a.AccountID)
+								label := names[i].label
+								if a.Name == nil && a.Email != "" {
+									label = a.Email
+								}
+								selectAccount(ctx, label, &a.AccountID)
 								if t.Button(ctx, u.ButtonOptions{Label: tr.SshRemove(), Variant: u.ButtonGhost, Disabled: s.busy}).Clicked() {
 									d.sshProviderRequest(v, "provider.accounts.remove", c.ProviderAccountTargetInput{ProviderInstanceID: id, AccountID: a.AccountID})
 								}
 							})
 						}
-						if t.Button(ctx, u.ButtonOptions{Label: tr.SettingsProviderAccountsAdd(), Variant: u.ButtonOutline, Disabled: s.busy}).Clicked() {
+						signIn := func(add c.ProviderAccountAddInput) {
+							add.ProviderInstanceID = id
 							v.login = id
-							d.sshProviderRequest(v, "provider.accounts.add", c.ProviderAccountMutationInput{ProviderInstanceID: id})
+							d.sshProviderRequest(v, "provider.accounts.add", add)
+						}
+						if v.adding == id {
+							add, submitted := d.accountBackendFields(ctx.Key("backend"), &v.backend, &v.apiKey, s.busy)
+							cancelled := false
+							n.Row(ctx).FillWidth().Gap(8).Justify(n.End).Children(func() {
+								cancelled = t.Button(ctx, u.ButtonOptions{Label: tr.CommonCancel(), Variant: u.ButtonOutline, Disabled: s.busy}).Clicked()
+								if t.Button(ctx, u.ButtonOptions{Label: tr.SettingsProviderAccountsSignIn(), Disabled: s.busy || add == nil}).Clicked() {
+									submitted = true
+								}
+							})
+							submitted = submitted && add != nil && !s.busy
+							if submitted || cancelled {
+								v.adding, v.backend, v.apiKey = "", "", false
+							}
+							if submitted {
+								signIn(*add)
+							}
+						} else if t.Button(ctx, u.ButtonOptions{Label: tr.SettingsProviderAccountsAdd(), Variant: u.ButtonOutline, Disabled: s.busy}).Clicked() {
+							// Pi signs in to one model provider at a time.
+							if conf.Kind == "pi" {
+								v.adding, v.backend, v.apiKey = id, "", false
+							} else {
+								signIn(c.ProviderAccountAddInput{})
+							}
 						}
 						return
 					}
@@ -158,8 +191,16 @@ func (d *desktop) sshProvidersBody(ctx *n.Context, v *sshProviderDialog) {
 					n.Text(ctx, v.progress).Wrap().Selectable().Font(t.CodeFont).FontSize(t.CodeFontSize)
 				}
 				n.Row(ctx).FillWidth().Gap(8).Children(func() {
-					i := t.Input(ctx, &v.code, u.FieldOptions{Label: tr.SshAuthenticationCode()}).Password().Grow(1)
-					if t.Button(ctx, u.ButtonOptions{Label: tr.SshContinue(), Disabled: v.sending || v.code == ""}).Clicked() || i.Submitted() {
+					i := t.Input(ctx, &v.code, u.FieldOptions{Label: tr.SshAuthenticationCode()}).Grow(1)
+					if !v.visible {
+						i.Password()
+					}
+					// A blank answer accepts what Pi proposes.
+					blank := v.progress != "" && slices.ContainsFunc(v.entries, func(entry c.ProviderSettingsEntry) bool {
+						return entry.Config.InstanceID == v.login && entry.Config.Kind == "pi"
+					})
+					answerable := !v.sending && (v.code != "" || blank)
+					if t.Button(ctx, u.ButtonOptions{Label: tr.SshContinue(), Disabled: !answerable}).Clicked() || i.Submitted() && answerable {
 						d.sshProviderLoginControl(v, false)
 					}
 				})

@@ -85,6 +85,10 @@ func (service *ChatService) updateConfiguration(ctx context.Context, input c.Cha
 	if err != nil {
 		return nil, err
 	}
+	// Whether something runs in the Chat must not change until the choice is
+	// saved.
+	service.mu.Lock()
+	switched := false
 	err = service.storage.mutateChat(input.ThreadID, func(thread *c.ChatThread, write *chatWrite) error {
 		if thread.SideMode == c.ChatSideModeReadOnly {
 			return errors.New("This side chat uses its parent’s model and read-only permissions")
@@ -131,8 +135,18 @@ func (service *ChatService) updateConfiguration(ctx context.Context, input c.Cha
 			account = nil
 		}
 		accountID := func(raw json.RawMessage) string { var id string; _ = json.Unmarshal(raw, &id); return id }
-		if (thread.ConfigurationLocked || thread.MessageCount > 0) && (thread.ProviderInstanceID == nil || *thread.ProviderInstanceID != selection.InstanceID || accountID(thread.ProviderAccountID) != accountID(account)) {
+		started := thread.ConfigurationLocked || thread.MessageCount > 0
+		if started && (thread.ProviderInstanceID == nil || *thread.ProviderInstanceID != selection.InstanceID) {
 			return sshPromptError("CHAT_THREAD_CONFIGURATION_LOCKED", "Start a new conversation to change Provider instances or accounts.")
+		}
+		switched = started && accountID(thread.ProviderAccountID) != accountID(account)
+		if switched {
+			// Every account of an instance reads the same conversations, so a
+			// Chat moves to another one and resumes there. A running Turn or
+			// compaction keeps its account; the next Turn takes the new one.
+			if !c.ProviderSupportsAccounts(provider.Kind) {
+				return sshPromptError("CHAT_THREAD_CONFIGURATION_LOCKED", "Start a new conversation to change Provider instances or accounts.")
+			}
 		}
 		if id := accountID(account); id != "" && (id != accountID(thread.ProviderAccountID) || host.Kind == "ssh" && input.ProviderAccountID != nil) {
 			var ownsAccount bool
@@ -176,14 +190,27 @@ func (service *ChatService) updateConfiguration(ctx context.Context, input c.Cha
 		thread.ProviderInstanceID = &selection.InstanceID
 		thread.ModelID = &selection.Model
 		thread.ModelOptions = selection.Options
+		if switched && account == nil {
+			account = json.RawMessage("null")
+		}
 		thread.ProviderAccountID = account
 		thread.RuntimeMode = mode
 		thread.InteractionMode = interaction
 		thread.AutoAcceptPermissions = auto
 		return nil
 	})
+	var previous *chatNativeSession
+	if err == nil && switched && service.live[input.ThreadID] == nil {
+		previous = service.settleChatAccountLocked(input.ThreadID)
+	}
+	service.mu.Unlock()
 	if err != nil {
 		return nil, err
+	}
+	if previous != nil {
+		// An idle Provider process keeps the account it started with.
+		account := rotationKey(previous.account())
+		service.providerProcesses.discard(func(p *pooledProcess) bool { return p.threadID == input.ThreadID && p.accountID == account })
 	}
 	return service.publish(input.ThreadID)
 }
@@ -197,7 +224,37 @@ func beginChatTurnConfiguration(thread *c.ChatThread) {
 		}
 		thread.LastAcceptedModelID = &previous.ModelID
 	}
+	if latest := thread.LatestTurn; thread.LastAcceptedAccountID == nil && latest != nil && (latest.StartedAt != nil || latest.State == "done") {
+		var previous struct{ ProviderInstanceID, ProviderAccountID *string }
+		if json.Unmarshal(thread.TurnConfiguration, &previous) == nil && previous.ProviderInstanceID != nil {
+			account := rotationKey(previous.ProviderAccountID)
+			thread.LastAcceptedAccountID = &account
+		}
+	}
 	freezeChatTurnConfiguration(thread)
+}
+
+// recordAcceptedChatConfigurationLocked notes in the Chat what changed for an
+// accepted message: the model and account its Turn was launched with.
+func (s *SQLiteStorage) recordAcceptedChatConfigurationLocked(thread *c.ChatThread, write *chatWrite, message *c.ChatMessage, model *string, account json.RawMessage) {
+	recordAcceptedChatModel(thread, write, message, model)
+	var current *string
+	_ = json.Unmarshal(account, &current)
+	key := rotationKey(current)
+	if last := thread.LastAcceptedAccountID; last != nil && *last != key {
+		var previous *string
+		if *last != "" {
+			previous = last
+		}
+		now := chatNow()
+		write.Activities = append(write.Activities, c.ChatActivity{
+			ID: uuid.NewString(), ThreadID: thread.ID, Ordinal: message.Ordinal,
+			Kind: "status", EventType: c.ChatAccountChanged, Status: "done", Title: "Account changed",
+			Payload:   s.chatAccountChangeLocked(*thread.ProviderInstanceID, previous, current),
+			CreatedAt: now, UpdatedAt: now,
+		})
+	}
+	thread.LastAcceptedAccountID = &key
 }
 
 // Record the switch with the accepted message, using the launch model even if

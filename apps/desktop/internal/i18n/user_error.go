@@ -45,6 +45,7 @@ var userErrorRules = []userErrorRule{
 	{regexp.MustCompile(`\bCHAT_ATTACHMENT_UNAVAILABLE\b`), "userErrors.attachmentUnavailable"},
 	{regexp.MustCompile(`\bCHAT_MOVE_CONTEXT_BOUND\b`), "chat.worktreeMoveBlocked"},
 	{regexp.MustCompile(`\bCHAT_FOLDER_UNAVAILABLE\b`), "userErrors.chatFolder"},
+	{regexp.MustCompile(`\bPROVIDER_SECRET_UNAVAILABLE\b`), "userErrors.providerSecretUnavailable"},
 	{regexp.MustCompile(`\bCHAT_DRAFT_FILES_DIRTY\b`), "chat.draftFilesDirty"},
 	{regexp.MustCompile(`\bCHAT_VIEW_FILES_DIRTY\b`), "navigation.blockerDirtyDraft"},
 	{regexp.MustCompile(`\bSERVICE_STOP_TIMEOUT\b`), "userErrors.serviceStopTimeout"},

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf16"
@@ -35,12 +36,18 @@ type providerSettingsView struct {
 	// selected is the Provider instance whose detail page is open; empty
 	// shows the list. tab is that page's section.
 	selected, tab string
+	// usageRead is the instance whose every account's usage was read when
+	// its page opened.
+	usageRead string
 }
 
 type providerSettingsCard struct {
-	revealAccount        bool
-	account              string
-	envTarget, envSource string
+	revealAccount bool
+	account       string
+	// envName, envValue and envPlain are the variable being added. A new
+	// variable is sensitive unless marked plain.
+	envName, envValue    string
+	envPlain             bool
 	showHiddenModels     bool
 	customProviders      customProvidersSettings
 	modelsList           n.ListState
@@ -157,19 +164,23 @@ func (d *desktop) refreshProviderSettings(id string) {
 // providerSettingsSection draws a titled panel; an empty title leaves the
 // panel alone. The panel clips, so hovered rows keep its rounded corners.
 func (d *desktop) providerSettingsSection(ctx *n.Context, title string, content func()) n.Element {
-	return d.providerSettingsDescribedSection(ctx, title, "", content)
+	return d.providerSettingsDescribedSection(ctx, title, "", nil, content)
 }
 
 // providerSettingsDescribedSection adds a description under the title, aligned
-// with the title text and outside the panel.
-func (d *desktop) providerSettingsDescribedSection(ctx *n.Context, title, description string, content func()) n.Element {
+// with the title text and outside the panel, and action, if any, at the end
+// of the title's row.
+func (d *desktop) providerSettingsDescribedSection(ctx *n.Context, title, description string, action, content func()) n.Element {
 	root := n.Column(ctx).FillWidth().Gap(10).Label(title)
 	root.Children(func() {
 		if title != "" {
 			n.Column(ctx).FillWidth().MinWidth(0).Gap(2).Children(func() {
-				n.Row(ctx).AlignItems(n.Center).Gap(8).PaddingX(4).Children(func() {
+				n.Row(ctx).FillWidth().AlignItems(n.Center).Gap(8).PaddingStart(4).Children(func() {
 					n.Box(ctx).Size(12, 1).Background(d.theme.Tokens.Color("edge")).AccessHidden(true)
-					n.Text(ctx, title).TextColor(d.theme.Tokens.Color("muted-foreground")).Role(n.RoleHeading).Level(2)
+					n.Text(ctx, title).Grow(1).MinWidth(0).TextColor(d.theme.Tokens.Color("muted-foreground")).Role(n.RoleHeading).Level(2)
+					if action != nil {
+						action()
+					}
 				})
 				if description != "" {
 					n.Text(ctx, description).Wrap().PaddingStart(24).TextColor(d.theme.Tokens.Color("faint-foreground")).FontFeatures("tnum")
@@ -359,25 +370,85 @@ func (d *desktop) providerMaintenanceControl(ctx *n.Context, entry c.ProviderSet
 }
 
 func (d *desktop) providerAccountStatus(ctx *n.Context, card *providerSettingsCard, auth c.ProviderAuth) {
+	d.providerStatusGroup(ctx, d.providerAuthItems(ctx, card, auth))
+}
+
+// providerAuthItems are the parts of the sign-in a Provider's check reads.
+func (d *desktop) providerAuthItems(ctx *n.Context, card *providerSettingsCard, auth c.ProviderAuth) []func() {
 	t, tr := d.theme, d.tr
 	if auth.Account != card.account {
 		card.account, card.revealAccount = auth.Account, false
 	}
-	if auth.Status != "authenticated" || (auth.Account == "" && auth.Label == "") {
-		return
+	if auth.Status != "authenticated" {
+		return nil
 	}
-	divider := func() {
-		n.Box(ctx).Size(1, 14).Background(t.Tokens.Color("edge")).Shrink(0).AccessHidden(true)
-	}
+	muted := t.Tokens.Color("muted-foreground")
+	var items []func()
 	if auth.Account != "" {
-		divider()
-		n.Text(ctx, tr.SettingsProviderStatusConnectedAs()).SingleLine().TextColor(t.Tokens.Color("muted-foreground"))
-		d.providerAccountReveal(ctx, auth.Account, &card.revealAccount)
+		items = append(items, func() {
+			n.Text(ctx, tr.SettingsProviderStatusConnectedAs()).Shrink(0).SingleLine().TextColor(muted)
+			d.providerAccountReveal(ctx, auth.Account, &card.revealAccount).Shrink(0)
+		})
 	}
 	if auth.Label != "" {
-		divider()
-		n.Text(ctx, auth.Label).SingleLine().MinWidth(0).TextColor(t.Tokens.Color("muted-foreground"))
+		items = append(items, func() { n.Text(ctx, auth.Label).Shrink(0).SingleLine().TextColor(muted) })
 	}
+	return items
+}
+
+// providerStatusGroup keeps the parts describing one sign-in on one line,
+// apart from the status before them, so a narrow row moves them together.
+func (d *desktop) providerStatusGroup(ctx *n.Context, items []func()) {
+	if len(items) == 0 {
+		return
+	}
+	t := d.theme
+	n.Row(ctx.Key("sign-in")).Shrink(0).Gap(6).AlignItems(n.Center).Children(func() {
+		for i, item := range items {
+			if i > 0 {
+				n.Box(ctx).Size(1, 14).Background(t.Tokens.Color("edge")).Shrink(0).AccessHidden(true)
+			}
+			item()
+		}
+	})
+}
+
+// providerDefaultAccountStatus describes the account new work signs in as when
+// an instance has accounts of its own: its name, or its email kept blurred,
+// its plan, and how many accounts there are.
+func (d *desktop) providerDefaultAccountStatus(ctx *n.Context, entry c.ProviderSettingsEntry, card *providerSettingsCard, state c.ProviderAccountState) {
+	t, tr := d.theme, d.tr
+	muted := t.Tokens.Color("muted-foreground")
+	var items []func()
+	if state.ActiveAccountID == nil {
+		// The Provider's own sign-in is the one its check reads.
+		items = d.providerAuthItems(ctx, card, entry.Snapshot.Auth)
+	} else if index := slices.IndexFunc(state.Accounts, func(account c.ProviderManagedAccountSummary) bool { return account.AccountID == *state.ActiveAccountID }); index >= 0 {
+		account := state.Accounts[index]
+		if account.Email != card.account {
+			card.account, card.revealAccount = account.Email, false
+		}
+		name := d.providerAccountNames(state.Accounts)[index]
+		items = append(items, func() {
+			n.Text(ctx, tr.SettingsProviderStatusConnectedAs()).Shrink(0).SingleLine().TextColor(muted)
+			switch {
+			case name.name != "":
+				n.Text(ctx, name.name).Shrink(0).SingleLine().TextColor(muted)
+			case account.Email != "":
+				d.providerAccountReveal(ctx, account.Email, &card.revealAccount).Shrink(0)
+			default:
+				n.Text(ctx, name.label).Shrink(0).SingleLine().TextColor(muted)
+			}
+		})
+		usage := d.providerUsageFor(entry.Config.InstanceID, state.ActiveAccountID, ctx.Now())
+		if plan := providerPlanName(entry.Config.Kind, usage.PlanType); plan != "" {
+			items = append(items, func() { n.Text(ctx, plan).Shrink(0).SingleLine().TextColor(muted) })
+		}
+	}
+	items = append(items, func() {
+		n.Text(ctx, tr.SettingsProviderAccountsCount(len(state.Accounts)+1)).Shrink(0).SingleLine().FontFeatures("tnum").TextColor(muted)
+	})
+	d.providerStatusGroup(ctx, items)
 }
 
 // providerAccountReveal shows an account email blurred until the user toggles

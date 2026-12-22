@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"syscall"
 	"time"
@@ -50,17 +51,23 @@ func readClaudeCredentialObservation(path string, keychain *ClaudeAccountKeychai
 type accountLoginCommand struct {
 	owner *ProviderAccountRuntime
 	run   func(string, []string, providers.AccountCommandOptions) (string, error)
+	// runTerminal runs a sign-in that asks its questions only in a terminal.
+	runTerminal func(ctx context.Context, args []string, cwd string, env []string, timeout time.Duration, output func(string), input func(func(string))) error
 }
 
-func (l *accountLoginCommand) login(ctx context.Context, config c.ProviderInstanceConfig, path string) (providerAccountIdentity, error) {
-	source := l.owner.executions.environment()
-	overrides := map[string]*string{"CODEX_HOME": &path, "OPENAI_API_KEY": nil, "CODEX_API_KEY": nil, "CODEX_ACCESS_TOKEN": nil}
-	if config.Kind == "claude" {
-		if ctx.Err() != nil {
-			return providerAccountIdentity{}, &providers.AccountLoginError{Status: "cancelled", Message: "Provider sign-in was cancelled."}
-		}
-		overrides = map[string]*string{"CLAUDE_CONFIG_DIR": &path, "CLAUDE_SECURESTORAGE_CONFIG_DIR": &path, "ANTHROPIC_API_KEY": nil, "ANTHROPIC_AUTH_TOKEN": nil, "CLAUDE_CODE_OAUTH_TOKEN": nil, "AWS_BEARER_TOKEN_BEDROCK": nil}
+// accountLoginRequest is what a sign-in asks of the Provider: for Pi, the
+// model provider to sign in to and whether to save an API key instead.
+type accountLoginRequest struct {
+	Backend string
+	APIKey  bool
+}
+
+func (l *accountLoginCommand) login(ctx context.Context, config c.ProviderInstanceConfig, path string, request accountLoginRequest) (providerAccountIdentity, error) {
+	if ctx.Err() != nil {
+		return providerAccountIdentity{}, &providers.AccountLoginError{Status: "cancelled", Message: "Provider sign-in was cancelled."}
 	}
+	source := l.owner.executions.environment()
+	overrides := l.owner.executions.accountEnvironment(config, path)
 	env, err := BuildProviderEnvironment(config, source, overrides, l.owner.executions.home, l.owner.executions.cwd)
 	if err != nil {
 		return providerAccountIdentity{}, err
@@ -70,8 +77,12 @@ func (l *accountLoginCommand) login(ctx context.Context, config c.ProviderInstan
 		entries = append(entries, name+"="+value)
 	}
 	sort.Strings(entries)
+	remote := source["HEARTH_REMOTE_RELAY"] != ""
+	if config.Kind == "pi" {
+		return l.loginPi(ctx, config, path, entries, request, remote)
+	}
 	options := providers.AccountCommandOptions{Context: ctx, Cwd: l.owner.executions.cwd, Env: entries, Timeout: 10 * time.Minute, Interactive: true, ExitGrace: 5 * time.Second}
-	options.OnOutput, options.OnInput = l.owner.logins.interaction(config.InstanceID)
+	options.OnOutput, options.OnInput = l.owner.logins.interaction(config.InstanceID, true)
 	if config.Kind == "codex" {
 		initial := readAccountCredentialFile(filepath.Join(path, "auth.json"))
 		options.ProbeInterval = 500 * time.Millisecond
@@ -79,7 +90,7 @@ func (l *accountLoginCommand) login(ctx context.Context, config c.ProviderInstan
 			return accountCredentialChanged(initial, readAccountCredentialFile(filepath.Join(path, "auth.json"))), nil
 		}
 		args := []string{"login"}
-		if source["HEARTH_REMOTE_RELAY"] != "" {
+		if remote {
 			args = append(args, "--device-auth")
 		}
 		if _, err := l.run(config.BinaryPath, args, options); err != nil {
@@ -104,6 +115,33 @@ func (l *accountLoginCommand) login(ctx context.Context, config c.ProviderInstan
 		return providerAccountIdentity{}, err
 	}
 	return readClaudeLoginIdentity(status, path)
+}
+
+// loginPi signs a Pi account in to one model provider. Pi asks its questions
+// only in a terminal, so the sign-in runs in one the person answers through
+// the sign-in dialog.
+func (l *accountLoginCommand) loginPi(ctx context.Context, config c.ProviderInstanceConfig, path string, env []string, request accountLoginRequest, remote bool) (providerAccountIdentity, error) {
+	if !c.ValidProviderAccountBackend(request.Backend) {
+		return providerAccountIdentity{}, errors.New("Choose the model provider to sign in to.")
+	}
+	args := []string{config.BinaryPath, "auth", "login", request.Backend}
+	if request.APIKey {
+		args = append(args, "--api-key")
+	} else if remote {
+		args = append(args, "--no-browser")
+	}
+	output, input := l.owner.logins.interaction(config.InstanceID, request.APIKey)
+	if l.runTerminal == nil {
+		return providerAccountIdentity{}, errors.New("Pi sign-in needs a terminal.")
+	}
+	if err := l.runTerminal(ctx, args, l.owner.executions.cwd, env, 10*time.Minute, output, input); err != nil {
+		return providerAccountIdentity{}, err
+	}
+	backends := readPiBackends(filepath.Join(path, "auth.json"))
+	if !slices.Contains(backends, request.Backend) {
+		return providerAccountIdentity{}, errors.New("Pi sign-in ended without saving credentials.")
+	}
+	return providerAccountIdentity{Backends: backends}, nil
 }
 
 func readClaudeLoginIdentity(statusOutput, path string) (providerAccountIdentity, error) {

@@ -148,11 +148,14 @@ func (s *ChatService) settleDirectLocked(send chatDirectInput, turn string, fail
 				sub.Status, sub.Dispatched = "started", true
 				message.Status = "done"
 				message.TurnID, message.LogicalTurnID = turn, turn
-				var active struct{ ModelID *string }
-				if json.Unmarshal(thread.TurnConfiguration, &active) != nil || active.ModelID == nil {
-					active.ModelID = thread.ModelID
+				var active struct {
+					ModelID           *string
+					ProviderAccountID json.RawMessage
 				}
-				recordAcceptedChatModel(thread, write, message, active.ModelID)
+				if json.Unmarshal(thread.TurnConfiguration, &active) != nil || active.ModelID == nil {
+					active.ModelID, active.ProviderAccountID = thread.ModelID, thread.ProviderAccountID
+				}
+				s.storage.recordAcceptedChatConfigurationLocked(thread, write, message, active.ModelID, active.ProviderAccountID)
 			} else {
 				sub.Status, sub.Error = "failed", failure.Error()
 				sub.Dispatched = uncertain

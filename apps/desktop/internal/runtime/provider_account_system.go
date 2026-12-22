@@ -26,6 +26,13 @@ func (o *ProviderAccountExecutions) ReadSystemAccount(config c.ProviderInstanceC
 	if fallback == "" {
 		fallback = o.home
 	}
+	if config.Kind == "pi" {
+		backends := readPiBackends(filepath.Join(providerPiAgentDir(config, o.home, o.cwd), "auth.json"))
+		if len(backends) == 0 {
+			return unknown, nil
+		}
+		return c.ProviderSystemAccountSummary{AuthStatus: "authenticated", Backends: backends}, nil
+	}
 	if config.Kind == "codex" {
 		home := env["CODEX_HOME"]
 		if home == "" || !filepath.IsAbs(home) {

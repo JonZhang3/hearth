@@ -106,7 +106,7 @@ func (s *SQLiteStorage) ownedAgentLocked(parent string, command chatAgentCommand
 	if child.ArchivedAt != nil || child.ParentThreadID == nil || *child.ParentThreadID != parent {
 		return nil, nil
 	}
-	if child.Status == "running" {
+	if child.Status == "running" || s.resending[child.ID] != "" {
 		return child, nil
 	}
 	if command.status == "pending" && child.MessageQueue != nil && !child.MessageQueue.Paused {
@@ -179,7 +179,7 @@ func (s *ChatService) ownedAgents(id string) ([]string, error) {
 // when the parent's Turn that sent it is still open, stores the result for it
 // in the caller's transaction.
 func (s *SQLiteStorage) enqueueAgentResultLocked(child *c.ChatThread) error {
-	if child.CreatedBy != "agent" || child.ArchivedAt != nil || child.ParentThreadID == nil || *child.ParentThreadID == child.ID || child.LatestTurn == nil {
+	if child.CreatedBy != "agent" || child.ArchivedAt != nil || child.ParentThreadID == nil || *child.ParentThreadID == child.ID || child.LatestTurn == nil || s.resending[child.ID] != "" {
 		return nil
 	}
 	status, outcome := "", ""

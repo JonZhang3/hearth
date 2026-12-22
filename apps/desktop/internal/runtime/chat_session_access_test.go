@@ -56,7 +56,7 @@ func TestPiHistoryWithOpaqueWriterRetainsDraft(t *testing.T) {
 		State: "ready", PathFlavor: "posix", CreatedAt: stamp, UpdatedAt: stamp})
 	sqliteExec(t, storage, "UPDATE project_host_bindings SET snapshot_json=?,root_path=? WHERE id='binding'", string(host), root)
 	config := c.ProviderInstanceConfig{InstanceID: instance, Kind: "pi", DisplayName: "Pi", Enabled: true, BinaryPath: binary,
-		LaunchArgs: []string{}, EnvironmentVariables: json.RawMessage("{}")}
+		LaunchArgs: []string{}, EnvironmentVariables: []c.ProviderEnvironmentVariable{}}
 	if err := storage.UpsertProvider(config); err != nil {
 		t.Fatal(err)
 	}
@@ -103,11 +103,12 @@ func TestCodexSessionAccessReportsExternallyArchivedOrDeletedConversation(t *tes
 			t.Fatal(err)
 		}
 	}
-	active, child, stored := uuid.NewString(), uuid.NewString(), uuid.NewString()
+	active, child, stored, compressed := uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()
 	for _, file := range []string{
 		filepath.Join(day, "rollout-2026-11-24T10-00-00-"+active+".jsonl"),
 		filepath.Join(day, "rollout-2026-11-24T10-00-00-"+uuid.NewString()+"_"+child+".jsonl"),
 		filepath.Join(archived, "rollout-2026-11-24T09-00-00-"+stored+".jsonl"),
+		filepath.Join(day, "rollout-2026-11-24T08-00-00-"+compressed+".jsonl.zst"),
 	} {
 		if err := os.WriteFile(file, []byte("{}\n"), 0o600); err != nil {
 			t.Fatal(err)
@@ -115,7 +116,7 @@ func TestCodexSessionAccessReportsExternallyArchivedOrDeletedConversation(t *tes
 	}
 	config := c.ProviderInstanceConfig{Kind: "codex"}
 	env := map[string]string{"CODEX_HOME": home}
-	for id, expected := range map[string]string{active: "available", child: "available", stored: "archived", uuid.NewString(): "missing"} {
+	for id, expected := range map[string]string{active: "available", child: "available", stored: "archived", compressed: "available", uuid.NewString(): "missing"} {
 		session := chatNativeSession{CWD: home}
 		session.ResumeCursor = &struct {
 			Provider string `json:"provider"`
@@ -863,7 +864,7 @@ func TestLocalOpenCodeRetryAfterWriterReleases(t *testing.T) {
 	db, _ := sqliteFixture(t)
 	seedSQLiteWorktrees(t, db, "ws")
 	sqliteExec(t, db, "UPDATE worktrees SET path=? WHERE id='ws'", root)
-	cfg := c.ProviderInstanceConfig{InstanceID: "opencode", Kind: "opencode", Enabled: true, BinaryPath: binary, DisplayName: "OpenCode", LaunchArgs: []string{}, EnvironmentVariables: json.RawMessage("{}")}
+	cfg := c.ProviderInstanceConfig{InstanceID: "opencode", Kind: "opencode", Enabled: true, BinaryPath: binary, DisplayName: "OpenCode", LaunchArgs: []string{}, EnvironmentVariables: []c.ProviderEnvironmentVariable{}}
 	if err := db.UpsertProvider(cfg); err != nil {
 		t.Fatal(err)
 	}
@@ -3180,7 +3181,7 @@ func TestDeletedSessionRemovesChatWithUnsettledArchive(t *testing.T) {
 	sqliteExec(t, storage, "UPDATE worktrees SET path=? WHERE id='worktree'", root)
 	sqliteExec(t, storage, "UPDATE project_host_bindings SET snapshot_json=?,root_path=? WHERE id='binding'", string(host), root)
 	config := c.ProviderInstanceConfig{InstanceID: "codex", Kind: "codex", DisplayName: "Codex", Enabled: true, BinaryPath: "codex", HomePath: &home,
-		LaunchArgs: []string{}, EnvironmentVariables: json.RawMessage("{}")}
+		LaunchArgs: []string{}, EnvironmentVariables: []c.ProviderEnvironmentVariable{}}
 	if err := storage.UpsertProvider(config); err != nil {
 		t.Fatal(err)
 	}
