@@ -3727,8 +3727,8 @@ func TestRewindReturnsTheMessageToTheComposer(t *testing.T) {
 // Pi can only copy a session. The Chat must move to the copy and still be able
 // to go back to the messages it kept, and a copy that was not taken over must
 // not stay behind.
+// Not parallel: any other pi process makes Hearth refuse to resume a Pi session.
 func TestPiRewindContinuesInACopy(t *testing.T) {
-	t.Parallel()
 	session := uuid.NewString()
 	service, storage, root := fixtureChatService(t, "pi", session, `import json, os, sys, uuid
 root = os.path.dirname(os.path.realpath(__file__))
