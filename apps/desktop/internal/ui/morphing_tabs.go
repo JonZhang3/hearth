@@ -266,10 +266,7 @@ func (t *Theme) MorphingTabs(c *native.Context, v *MorphingTabsView, o MorphingT
 									activeButton = button
 								}
 								if !item.Disabled && !item.Fixed {
-									button.Cursor(native.CursorGrab)
-									if isDragging {
-										button.Cursor(native.CursorGrabbing)
-									}
+									DragCursor(button)
 								}
 								styleTabs(button, o.StyleTab, item.StyleTab)
 								if button.FocusVisible() {

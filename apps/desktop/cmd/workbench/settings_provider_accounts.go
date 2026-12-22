@@ -473,6 +473,7 @@ func (d *desktop) providerAccountChoice(ctx *n.Context, row *providerAccountRow,
 		handle := d.settingButton(ctx.Key("reorder"), u.ButtonOptions{Label: label, Variant: u.ButtonToggle, Size: "icon", Selected: row.sorting == sortKey, Disabled: place.count < 2, Children: func() {
 			n.Icon(ctx, icons.Get("DragDropVerticalIcon", false)).Size(16, 16).AccessHidden(true)
 		}}).Shrink(0).TextColor(t.Tokens.Color("muted-foreground")).Drag(providerAccountDrag{instance, key})
+		u.DragCursor(handle)
 		bounds, grip := card.Bounds(), handle.Bounds()
 		handle.DragPreview(bounds, func(p *n.Painter, preview n.Rect) {
 			// Reordering is vertical, so the preview stays aligned with the

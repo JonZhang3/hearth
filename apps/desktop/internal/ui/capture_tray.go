@@ -416,6 +416,7 @@ func (t *Theme) captureStack(ctx *n.Context, s *CaptureTrayState, o CaptureTrayO
 				card.Label(o.ItemLabel(entry.CaptureItem))
 				if entry.Path != "" {
 					card.DragDataFrom(func() transfer.Data { return captureFiles(entry.Path) })
+					DragCursor(card)
 				}
 				if o.Actions != nil {
 					id := t.SecondaryContextMenuDynamic(ctx, &entry.menu, card, func(opening bool) []ContextMenuAction {
@@ -446,6 +447,7 @@ func (t *Theme) captureStack(ctx *n.Context, s *CaptureTrayState, o CaptureTrayO
 				}
 				return captureFiles(paths...)
 			})
+			DragCursor(card)
 			if o.Actions != nil {
 				id := t.SecondaryContextMenuDynamic(ctx, &s.menu, card, func(opening bool) []ContextMenuAction {
 					if opening || s.captured == nil {

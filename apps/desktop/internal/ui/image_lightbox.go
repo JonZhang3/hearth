@@ -289,6 +289,9 @@ func (t *Theme) ImageLightbox(ctx *n.Context, p *ImageLightboxState, o ImageLigh
 			}
 			return false
 		})
+		if p.dragging {
+			stage.Cursor(n.CursorGrabbing)
+		}
 		stage.Children(func() {
 			if p.image == nil {
 				waiting := n.Box(ctx).TextColor(t.Tokens.Color("media-control"))
@@ -309,7 +312,10 @@ func (t *Theme) ImageLightbox(ctx *n.Context, p *ImageLightboxState, o ImageLigh
 				n.Image(ctx.Key("image"), p.image).Absolute().Left(at.X).Top(at.Y).Size(at.W, at.H).Fit(n.Cover).Radius(radius).Opacity(p.flight.opacity()).AccessHidden(true)
 				return
 			}
-			n.Image(ctx.Key("image"), p.image).Size(w, h).Shrink(0).Radius(RadiusLG).Translate(p.x, p.y).Scale(p.zoom, p.zoom).Opacity(p.flight.opacity()).AccessHidden(true)
+			picture := n.Image(ctx.Key("image"), p.image).Size(w, h).Shrink(0).Radius(RadiusLG).Translate(p.x, p.y).Scale(p.zoom, p.zoom).Opacity(p.flight.opacity()).AccessHidden(true)
+			if p.zoom > 1 {
+				picture.Cursor(n.CursorGrab)
+			}
 		})
 		controls := p.flight.controls()
 		iconButton := func(label, icon string, disabled bool) n.Element {

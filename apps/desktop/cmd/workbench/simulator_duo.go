@@ -120,8 +120,6 @@ func (d *desktop) simulatorHingeSlider(ctx *n.Context, state *simulatorTabView, 
 	drawer := n.Column(ctx).FillWidth().Height(simulatorHingeSliderHeight).Shrink(0).Center().Padding(0, 0, 2, 0)
 	if !visible {
 		drawer.IgnoreInput(true).AccessHidden(true)
-	} else if state.inputReady {
-		drawer.Cursor(n.CursorGrabbing)
 	}
 	surface, edge := tokens.Color("popover"), tokens.Color("edge-strong")
 	drawer.Draw(func(p *n.Painter, r n.Rect) {
@@ -193,8 +191,8 @@ func (d *desktop) simulatorHingeSlider(ctx *n.Context, state *simulatorTabView, 
 		valueLabel := strconv.Itoa(int(percent)) + "%"
 		thumb := parts.Thumbs[0].Top(-2).Height(simulatorHingeTrackHeight + 4).FocusRing(false).Description(valueLabel)
 		if !disabled {
-			root.Cursor(n.CursorGrabbing)
-			thumb.Cursor(n.CursorGrabbing)
+			u.DragCursor(root)
+			u.DragCursor(thumb)
 		}
 		active = root.FocusWithin()
 		focused := thumb.FocusVisible()

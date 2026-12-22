@@ -56,13 +56,10 @@ func (t *Theme) SegmentedSlider(ctx *n.Context, state *SegmentedSliderState, ste
 	locked := auto || len(steps) < 2
 	slider := n.SliderBase(ctx.Key(state), &state.live, domain, float64(last)).Step(1).Label(label).
 		FillWidth().Height(trackHeight).Disabled(locked).DimDisabled(false)
-	switch {
-	case locked:
+	if locked {
 		slider.Cursor(n.CursorNotAllowed)
-	case slider.Pressed():
-		slider.Cursor(n.CursorGrabbing)
-	default:
-		slider.Cursor(n.CursorGrab)
+	} else {
+		DragCursor(slider)
 	}
 	if slider.Changed() {
 		state.live = math.Round(max(0, min(float64(len(steps)-1), state.live)))

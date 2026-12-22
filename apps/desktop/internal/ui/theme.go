@@ -35,6 +35,18 @@ func (t *Theme) ActionCursor(disabled bool) native.Cursor {
 	return native.CursorDefault
 }
 
+// DragCursor shows an open hand over an element the pointer can drag, and a
+// closed one from the press until the release, wherever the pointer goes.
+func DragCursor(e native.Element) native.Element {
+	if e.IsDisabled() {
+		return e.Cursor(native.CursorDefault)
+	}
+	if button, pressed := e.PressedButton(); pressed && button == 0 || e.Dragging() {
+		return e.Cursor(native.CursorGrabbing)
+	}
+	return e.Cursor(native.CursorGrab)
+}
+
 // ButtonBase gives custom buttons the same cursor policy as themed buttons.
 func (t *Theme) ButtonBase(c *native.Context, disabled bool) native.Element {
 	return native.ButtonBase(c).Disabled(disabled).Cursor(t.ActionCursor(disabled))

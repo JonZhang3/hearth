@@ -146,6 +146,7 @@ func sidebarDropAnchor(siblings []c.SidebarTarget, source, target c.SidebarTarge
 // Draw the compact overlay with the same icon renderer as the source row.
 func (d *desktop) sidebarDragPreview(ctx *n.Context, source, row n.Element, title string, icon func()) {
 	// Suppress MyGo's duplicate row while the overlay supplies the preview.
+	u.DragCursor(source)
 	source.DragPreview(n.Rect{}, func(*n.Painter, n.Rect) {})
 	if !source.Dragging() {
 		return

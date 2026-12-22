@@ -173,11 +173,8 @@ func (d *desktop) browserAnnotationToolbar(ctx *n.Context, p *browserPage, viewp
 		})
 		bar := n.Row(ctx.Key("tools")).Size(barWidth, h).Shrink(0).Padding(padding).Gap(gap).AlignItems(n.Center)
 		bar.Children(func() {
-			g := button("grip", tr.AnnotationMoveToolbar(), "DragDropVerticalIcon", false).Cursor(n.CursorGrab)
+			g := u.DragCursor(button("grip", tr.AnnotationMoveToolbar(), "DragDropVerticalIcon", false))
 			dx, dy, down := g.Dragged()
-			if down {
-				g.Cursor(n.CursorGrabbing)
-			}
 			if g.Focused() {
 				for _, k := range []struct {
 					key  n.Key

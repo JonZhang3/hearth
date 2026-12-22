@@ -319,6 +319,7 @@ func (d *desktop) settingsProviderModels(ctx *n.Context, entry c.ProviderSetting
 						handle := d.settingButton(ctx, u.ButtonOptions{Label: label, Variant: u.ButtonToggle, Size: "icon", Selected: card.sortModel == model.ID, Children: func() {
 							n.Icon(ctx, icons.Get("DragDropVerticalIcon", false)).Size(16, 16).AccessHidden(true)
 						}}).Drag(providerModelDrag{instance, model.ID})
+						u.DragCursor(handle)
 						bounds := row.Bounds()
 						handle.DragPreview(bounds, func(p *n.Painter, preview n.Rect) {
 							// Reordering is vertical, so the preview stays aligned with the list.
