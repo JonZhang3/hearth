@@ -198,9 +198,7 @@ func (s *SkillCatalog) nativeComposerResources(parent context.Context, cfg c.Pro
 		}
 		for _, cmd := range init.Commands {
 			if cmd.Name == "clear" {
-				// It would move the Chat's process to a session the Chat does not
-				// own. Hearth starts a new Chat instead.
-				continue
+				continue // Hearth has its own.
 			}
 			item := c.ChatResource{Kind: "skill", Execution: "native", Invocation: cmd.Name, Name: cmd.Name, Description: cmd.Description}
 			if cmd.ArgumentHint != "" {
@@ -269,6 +267,10 @@ func (s *SkillCatalog) resolveComposerInvocation(ctx context.Context, cfg c.Prov
 	leading := ""
 	if text := strings.Fields(input.Content); len(text) > 0 && strings.HasPrefix(input.Content, "/") {
 		leading = strings.TrimPrefix(text[0], "/")
+	}
+	if cfg.Kind == "claude" && core.ChatClearCommand(input.Content, cfg.Kind, resources) {
+		// Claude would leave the Chat's session for an empty one.
+		return "", "", sshPromptError("CHAT_COMMAND_UNSUPPORTED", "A message cannot clear a Chat. Start a new Chat instead.")
 	}
 	if s.plugins != nil {
 		if err := s.plugins.AssertAvailable(ctx, s.policy, input.Content); err != nil {

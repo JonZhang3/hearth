@@ -3586,7 +3586,7 @@ if value('--resume'):
 for line in sys.stdin:
     event = json.loads(line)
     if event['type'] == 'control_request':
-        out(type='control_response', response={'request_id': event['request_id'], 'subtype': 'success', 'response': {}})
+        out(type='control_response', response={'request_id': event['request_id'], 'subtype': 'success', 'response': {'commands': [{'name': 'new'}]}})
         if event['request']['subtype'] == 'interrupt': end(subtype='error_during_execution')
     elif event['type'] == 'user':
         text = event['message']['content'][-1]['text']
@@ -3844,6 +3844,25 @@ func TestRewoundChatOutlivesACompactionElsewhere(t *testing.T) {
 	}
 	f.send("three")
 	f.expect(f.contents(), "one", "reply-to-one", "three", "reply-to-three")
+}
+
+// Claude answers its own clear command with an empty session the Chat does not
+// own. Whoever sends it, with whatever attached, it must not get through, while
+// another command that took one of its names must.
+func TestClearCommandNeverReachesClaude(t *testing.T) {
+	t.Parallel()
+	f := newRewindFixture(t)
+	env := map[string]string{"PATH": os.Getenv("PATH"), "HOME": f.root}
+	f.service.skills = NewSkillCatalog(f.storage, f.root, func() map[string]string { return env }, nil, nil, nil)
+	f.send("one", "/clear", "/clear with words", "/reset")
+	message := c.ChatSendInput{ThreadID: "chat", CommandID: uuid.NewString(), MessageID: "attached", Content: "/clear", CreatedAt: chatNow(),
+		Document: json.RawMessage(`{"contexts":[{"id":"file","kind":"file","label":"a.txt","text":"File: a.txt","pathKind":"file"}]}`)}
+	if _, err := f.service.StartTurn(message); err != nil {
+		t.Fatal(err)
+	}
+	f.contents()
+	f.send("/new")
+	f.expect(f.memory(), "one", "one+reply-to-one+/new")
 }
 
 // OpenCode 2 forgets staged messages when it gets the next one. Going back must

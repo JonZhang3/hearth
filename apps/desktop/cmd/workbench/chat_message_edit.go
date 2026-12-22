@@ -214,7 +214,8 @@ func (d *desktop) runMessageEdit(view *chatView) {
 		state.pendingRun = true
 		return
 	}
-	if state.busy || d.chatMessageEditBusy(view) || !hasMessageEditContent(state.draft) {
+	if state.busy || d.chatMessageEditBusy(view) || !hasMessageEditContent(state.draft) ||
+		d.runClearCommand(view, state.typed().body, func() { d.saveMessageEdit(view, true) }) {
 		return
 	}
 	raw, _ := json.Marshal(state.draft)

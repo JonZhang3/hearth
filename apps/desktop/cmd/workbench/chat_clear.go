@@ -5,31 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
-	"slices"
-	"strings"
 
 	u "github.com/JonZhang3/hearth/apps/desktop/internal/ui"
 	c "github.com/JonZhang3/hearth/internal/contracts"
+	"github.com/JonZhang3/hearth/internal/core"
 	"github.com/egoist/mygo"
 )
-
-// clearChatCommand recognizes `/clear` typed in a Composer. Claude Code also
-// calls its own command /new and /reset, unless another command has that name.
-func clearChatCommand(body, provider string, resources []c.ChatResource) bool {
-	name, slash := strings.CutPrefix(strings.TrimSpace(body), "/")
-	if !slash {
-		return false
-	}
-	if name == "clear" {
-		return true
-	}
-	if provider != "claude" {
-		return false
-	}
-	name, _, _ = strings.Cut(strings.ReplaceAll(name, "\n", " "), " ")
-	return name == "clear" || (name == "new" || name == "reset") &&
-		!slices.ContainsFunc(resources, func(item c.ChatResource) bool { return strings.EqualFold(item.Name, name) })
-}
 
 func (d *desktop) chatProviderKind(view *chatView) string {
 	if id := view.snapshot.Thread.ProviderInstanceID; id != nil {
@@ -152,19 +133,26 @@ func (d *desktop) configureClearedChat(l *chatLanding, selection c.ChatThreadCon
 	}()
 }
 
-// runClearCommand clears the Chat for a `/clear` typed in its Composer.
-func (d *desktop) runClearCommand(view *chatView) {
-	if d.canClearChat(view) {
-		d.clearComposer(view)
-		d.clearChat(view)
-		return
+// discardComposerDraft empties the Composer that `/clear` was typed in. The
+// command takes no attachments, so any there go with it.
+func (d *desktop) discardComposerDraft(view *chatView) {
+	view.composerMenu.close()
+	d.saveComposerDocument(view, "", nil)
+}
+
+// runClearCommand clears the Chat when the text to send is `/clear`. discard
+// drops what the command was typed in.
+func (d *desktop) runClearCommand(view *chatView, text string, discard func()) bool {
+	if !core.ChatClearCommand(text, d.chatProviderKind(view), view.composerMenu.skills) {
+		return false
 	}
 	if thread := view.snapshot.Thread; thread.IsSideChat() || thread.CreatedBy == "agent" {
 		d.toasts.Show(u.ToastWarning, d.tr.ChatComposerClearUnavailable(), u.ToastOptions{})
-		return
+		return true
 	}
-	// An empty Chat has nothing to clear but the command itself.
-	d.clearComposer(view)
+	discard()
+	d.clearChat(view) // A Chat without messages has nothing else to clear.
+	return true
 }
 
 // requestChatLanding asks Runtime for the Worktree's reusable new-chat page.

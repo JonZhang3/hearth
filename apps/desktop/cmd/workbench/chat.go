@@ -929,6 +929,9 @@ func (d *desktop) submitChat(view *chatView, mode c.ChatSendMode) {
 	if view.draft == nil || composerSubmitBlocked(view) {
 		return
 	}
+	if d.runClearCommand(view, view.input, func() { d.discardComposerDraft(view) }) {
+		return
+	}
 	draft := view.draft.Snapshot()
 	body, document := composerSubmissionText(view.input, draft.Document)
 	if len(view.presentedDraft().strip.Images) > 0 && !d.annotationImagesSupported(view) {
@@ -940,10 +943,6 @@ func (d *desktop) submitChat(view *chatView, mode c.ChatSendMode) {
 		return
 	}
 	if strings.TrimSpace(body) == "" && !hasComposerContext(view) && !hasComposerAttachments(document) {
-		return
-	}
-	if !hasComposerAttachments(document) && !hasComposerContext(view) && clearChatCommand(body, d.chatProviderKind(view), view.composerMenu.skills) {
-		d.runClearCommand(view)
 		return
 	}
 	if question, ok := sideChatCommand(body); mode == c.ChatSendDirect && ok && !hasComposerAttachments(document) && d.canOpenSideChat(view) {

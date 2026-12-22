@@ -392,7 +392,13 @@ func (d *desktop) composerActions(view *chatView) []chatComposerAction {
 		add(chatComposerAction{id: "compact", label: tr.ChatComposerCompact(), detail: tr.ChatComposerCompactDescription(), icon: "ShrinkIcon", selectItem: func() { finish(""); d.compactComposerChat(view) }}, "compact")
 	}
 	if d.canClearChat(view) {
-		add(chatComposerAction{id: "clear", label: tr.ChatComposerClear(), detail: tr.ChatComposerClearDescription(), icon: "EraserIcon", selectItem: func() { finish(""); d.clearChat(view) }}, "clear", "new", "reset")
+		add(chatComposerAction{id: "clear", label: tr.ChatComposerClear(), detail: tr.ChatComposerClearDescription(), icon: "EraserIcon", selectItem: func() {
+			finish("")
+			if strings.TrimSpace(view.input) == "" {
+				d.discardComposerDraft(view)
+			}
+			d.clearChat(view)
+		}}, "clear", "new", "reset")
 	}
 
 	if model != nil && core.ModelHasFastMode(model) {
