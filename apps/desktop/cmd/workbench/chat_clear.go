@@ -10,6 +10,7 @@ import (
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/JonZhang3/hearth/internal/core"
 	"github.com/egoist/mygo"
+	n "github.com/egoist/mygo/ui"
 )
 
 func (d *desktop) chatProviderKind(view *chatView) string {
@@ -81,6 +82,7 @@ func (d *desktop) clearChat(view *chatView) {
 				if session := d.presentedChatView(); session != nil && session.WorktreeID == worktree {
 					from = session.ViewID
 				}
+				l.cleared = view.snapshot.Thread.ID
 				d.showChatLandingFrom(worktree, from)
 			})
 		}
@@ -153,6 +155,18 @@ func (d *desktop) runClearCommand(view *chatView, text string, discard func()) b
 	discard()
 	d.clearChat(view) // A Chat without messages has nothing else to clear.
 	return true
+}
+
+// undoClearButton goes back to the Chat that a Clear replaced with this page.
+func (d *desktop) undoClearButton(ctx *n.Context, tab *c.ChatTab) {
+	l := d.chat.landing[tab.WorktreeID]
+	if l == nil || l.tab.ID != tab.ID || l.cleared == "" {
+		return
+	}
+	if item, ok := d.sidebarChats.active["chat:"+l.cleared]; ok &&
+		d.theme.Button(ctx, u.ButtonOptions{Label: d.tr.ChatComposerClearUndo(), Variant: u.ButtonSecondary}).Clicked() {
+		d.openSidebarChat(item)
+	}
 }
 
 // requestChatLanding asks Runtime for the Worktree's reusable new-chat page.

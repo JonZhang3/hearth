@@ -431,6 +431,7 @@
   "chatComposer.clear": "Clear chat",
   "chatComposer.clearDescription": "Start over in a new Chat and keep this one",
   "chatComposer.clearUnavailable": "This Chat can''t be cleared",
+  "chatComposer.clearUndo": "Undo clear",
   "chatComposer.compact": "Compact",
   "chatComposer.compactContext": "Compact context",
   "chatComposer.compactDescription": "Compact this Chat''s context",

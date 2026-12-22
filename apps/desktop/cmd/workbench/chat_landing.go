@@ -28,6 +28,9 @@ type chatLanding struct {
 	defaulted bool
 	// prepared learns once whether the page being loaded is ready.
 	prepared func(bool)
+	// cleared is the Chat that a Clear replaced with this page, until the user
+	// asks for a new Chat instead.
+	cleared string
 }
 
 func (l *chatLanding) settle(ok bool) {

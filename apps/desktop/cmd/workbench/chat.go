@@ -1238,6 +1238,7 @@ func (d *desktop) chatContent(ctx *n.Context, tab *c.ChatTab) {
 			landingPage.Children(func() {
 				d.chatLandingLogo(ctx.Key(tab.ThreadID))
 				d.worktreeTitlePicker(ctx, &view.worktreeTitle, nil, false, "")
+				d.undoClearButton(ctx, tab)
 			})
 		} else {
 			d.chatTimeline(ctx, view, detailsWidth, view.composerHeight, gutter)

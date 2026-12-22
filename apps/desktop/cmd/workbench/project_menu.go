@@ -344,6 +344,9 @@ func (d *desktop) projectChatWorktree(p c.ProjectWithWorktrees) *c.Worktree {
 // session is presented.
 func (d *desktop) createChatInWorktree(worktree string) {
 	worktree = d.newChatWorktree(worktree)
+	if l := d.chat.landing[worktree]; l != nil {
+		l.cleared = ""
+	}
 	open := func() {
 		if d.data != nil && d.data.Session != nil && d.data.Session.WorktreeID == worktree && !d.sidebarNavigating {
 			d.showChatLandingIn(worktree)

@@ -431,6 +431,7 @@
   "chatComposer.clear": "チャットをクリア",
   "chatComposer.clearDescription": "新しいチャットでやり直します。このチャットは残ります",
   "chatComposer.clearUnavailable": "このチャットはクリアできません",
+  "chatComposer.clearUndo": "クリアを元に戻す",
   "chatComposer.compact": "圧縮",
   "chatComposer.compactContext": "コンテキストを圧縮",
   "chatComposer.compactDescription": "このチャットのコンテキストを圧縮",
