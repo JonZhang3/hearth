@@ -537,6 +537,9 @@ func boundaryIndex(history historyTranscript, boundary chatEditBoundary) int {
 // providerLacksBoundary tells whether the Provider already took the message
 // back, as when the Runtime stopped before it could record that.
 func (service *ChatService) providerLacksBoundary(ctx context.Context, thread c.ChatThread, native chatNativeSession, boundary chatEditBoundary) bool {
+	// It may have done so just as the time for it ran out.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
 	history, err := service.nativeChatHistory(ctx, thread, native)
 	return err == nil && len(history.messages) > 0 && boundaryIndex(history, boundary) < 0
 }
@@ -547,12 +550,17 @@ func (conn openCodeConnection) revert(ctx context.Context, id, message string) e
 	if !validOpenCodeID(id) {
 		return errors.New("Invalid OpenCode session identity")
 	}
-	path := "/api/session/" + id + "/revert/"
-	if _, err := conn.request(ctx, http.MethodPost, path+"stage", map[string]any{"messageID": message, "files": false}, nil); err != nil {
+	path := "/api/session/" + id + "/revert"
+	if _, err := conn.request(ctx, http.MethodPost, path+"/stage", map[string]any{"messageID": message, "files": false}, nil); err != nil {
+		// Only the answer may be lost. Left staged, the revert would still happen.
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer cancel()
+		_, _ = conn.request(ctx, http.MethodDelete, path, nil, nil)
 		return err
 	}
-	_, err := conn.request(ctx, http.MethodPost, path+"commit", nil, nil)
-	return err
+	// Should this fail, OpenCode commits the revert when the next message comes.
+	_, _ = conn.request(ctx, http.MethodPost, path+"/commit", nil, nil)
+	return nil
 }
 
 // takeBackLocked moves the message and everything after it out of the Chat,

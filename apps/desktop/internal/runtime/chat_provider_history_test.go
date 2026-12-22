@@ -3846,6 +3846,36 @@ func TestRewoundChatOutlivesACompactionElsewhere(t *testing.T) {
 	f.expect(f.contents(), "one", "reply-to-one", "three", "reply-to-three")
 }
 
+// OpenCode 2 forgets staged messages when it gets the next one. Going back must
+// tell the Chat the truth about that, whichever request loses its answer.
+func TestOpenCode2ForgetsOnlyWhatTheChatTakesBack(t *testing.T) {
+	t.Parallel()
+	for _, lost := range []string{"", "/stage", "/commit"} {
+		ctx, stop := context.WithCancel(t.Context())
+		forgets := false
+		conn := openCodeConnection{v2: true, request: func(ctx context.Context, method, path string, _, _ any) (*http.Response, error) {
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			switch strings.TrimPrefix(path, "/api/session/ses/revert") {
+			case "/stage":
+				forgets = true
+			case "":
+				forgets = forgets && method != http.MethodDelete
+			}
+			if lost != "" && strings.HasSuffix(path, lost) {
+				stop()
+				return nil, ctx.Err()
+			}
+			return nil, nil
+		}}
+		if err := conn.revert(ctx, "ses", "message"); (err == nil) != forgets {
+			t.Errorf("lost %q: reported %v, but OpenCode forgets the messages: %v", lost, err, forgets)
+		}
+		stop()
+	}
+}
+
 // The message that carried out a plan must be sent again like any other, both
 // edited and from the Composer, though its plan has been decided.
 func TestRewindTakesBackAPlanDecision(t *testing.T) {
