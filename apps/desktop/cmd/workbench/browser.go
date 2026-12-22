@@ -214,6 +214,9 @@ type browserWorktree struct {
 	events        []browserEvent
 	generation    uint64
 	preparing     bool
+	// warming starts the engine without a page waiting for it.
+	warming       bool
+	warmupFailed  bool
 	quitRequested bool
 	closing       bool
 	redrawPending bool
@@ -516,7 +519,7 @@ func (d *desktop) prepareBrowserEngine() {
 // must not open a page that was cleared, closed, or switched out of view.
 func (d *desktop) finishBrowserPreparation(root string, err error, start func(string) (b.Engine, error)) {
 	defer func() {
-		d.browser.preparing = false
+		d.browser.preparing, d.browser.warming = false, false
 		// Pages skipped here have no guest to report progress. Reactivating
 		// the tab requests the guest again and restores the loading state.
 		for _, page := range d.browser.pages {
@@ -528,20 +531,25 @@ func (d *desktop) finishBrowserPreparation(root string, err error, start func(st
 	pending := func(key browserKey, page *browserPage) bool {
 		return !d.browser.closingTabs[key] && page.pendingAddress != "" && page.guestAddress() != "" && (d.browserActive(key) || page.agentOwner != "")
 	}
+	waiting := false
+	for key, page := range d.browser.pages {
+		waiting = waiting || pending(key, page)
+	}
 	if err == nil && d.quitRequest == nil && !d.browser.guestStartupBlocked() {
-		for key, page := range d.browser.pages {
-			if pending(key, page) {
-				d.browser.engine, err = start(root)
-				// A new engine has no routing table yet.
-				d.keymap.guestSpec = ""
-				d.syncGuestShortcuts()
-				break
-			}
+		if waiting || d.browser.warming {
+			d.browser.engine, err = start(root)
+			// A new engine has no routing table yet.
+			d.keymap.guestSpec = ""
+			d.syncGuestShortcuts()
 		}
 	}
 	// Only an actual engine startup clears a previous failure. Preparation
 	// can finish successfully after its last eligible tab has gone away.
-	if err != nil || d.browser.engine != nil {
+	// A retryable failure no page waited for leaves links and Agents enabled,
+	// so the first real use makes its own attempt.
+	if err != nil && !waiting && !errors.Is(err, b.ErrRestartRequired) {
+		d.browser.warmupFailed = true
+	} else if err != nil || d.browser.engine != nil {
 		d.browser.startupError = err
 	}
 	if d.quitRequest != nil || d.browser.guestStartupBlocked() {

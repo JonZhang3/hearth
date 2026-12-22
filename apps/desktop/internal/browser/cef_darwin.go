@@ -54,6 +54,22 @@ func available() bool {
 	return err == nil && info.Mode().IsRegular()
 }
 
+// preload keeps the libraries mapped for the process; loadEngine and CEF's own
+// loader then reuse them.
+func preload() (bool, error) {
+	path, err := libraryPath()
+	if err != nil {
+		return false, err
+	}
+	const framework = "Chromium Embedded Framework"
+	for _, library := range []string{filepath.Join(filepath.Dir(path), framework+".framework", framework), path} {
+		if _, err := purego.Dlopen(library, purego.RTLD_LAZY|purego.RTLD_LOCAL); err != nil {
+			return false, fmt.Errorf("%w: %v", ErrUnavailable, err)
+		}
+	}
+	return true, nil
+}
+
 // CEF initialization and all bridge calls belong to the AppKit main thread.
 var loadedEngine *cefEngine
 

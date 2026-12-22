@@ -146,6 +146,18 @@ type ShortcutRouter interface{ SetShortcuts(spec string) }
 // Available reports whether the bundled engine is supported without loading it.
 func Available() bool { return available() }
 
+// EngineUsed reports whether the engine has started with this cache directory
+// before. Chromium keeps this file when a profile's data is cleared.
+func EngineUsed(root string) bool {
+	info, err := os.Stat(filepath.Join(root, "Local State"))
+	return err == nil && info.Mode().IsRegular()
+}
+
+// Preload maps the engine's libraries so Start spends less time on the UI
+// thread. Run it off the UI thread. It reports false where the engine runs in
+// its own process, whose startup never holds the UI thread.
+func Preload() (bool, error) { return preload() }
+
 // PrepareDataRoot resolves the CEF cache directory. Run it off the UI thread.
 func PrepareDataRoot(root string) (string, error) {
 	if err := os.MkdirAll(root, 0700); err != nil {

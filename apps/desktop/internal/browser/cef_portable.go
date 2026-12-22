@@ -108,6 +108,8 @@ const (
 	hidePopup
 )
 
+func preload() (bool, error) { return false, nil }
+
 func start(root string, language Language) (Engine, error) {
 	e := &portableEngine{pages: map[int]*portablePage{}, root: root, language: language}
 	if err := e.launch(); err != nil {

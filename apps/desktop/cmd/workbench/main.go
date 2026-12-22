@@ -344,6 +344,7 @@ func main() {
 		})
 		d.setToastWindow(d.window)
 		d.mountBrowser(filepath.Join(*root, "browser"))
+		d.warmBrowserEngine()
 		readyBrowserHost.Store(d)
 		d.mountResourceUsage()
 		d.mountHostActivity(*root)

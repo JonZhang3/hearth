@@ -150,3 +150,41 @@ func TestAgentsTakeTurnsOnATab(t *testing.T) {
 		t.Fatalf("the Tab did not return to the Agent that opened it: %+v, %v", held, err)
 	}
 }
+
+// Warming starts the engine before any page needs it, but never once a quit
+// has begun: teardown would then run beside an engine it did not account for.
+func TestBrowserWarmupStopsAtQuit(t *testing.T) {
+	t.Parallel()
+	for _, quitting := range []bool{false, true} {
+		d := &desktop{}
+		d.browser.warming = true
+		if quitting {
+			d.quitRequest = &desktopQuitRequest{}
+		}
+		started := false
+		d.finishBrowserPreparation("root", nil, func(string) (b.Engine, error) {
+			started = true
+			return &profileEngine{}, nil
+		})
+		if started == quitting || (d.browser.engine != nil) == quitting {
+			t.Fatalf("quitting %v: started %v", quitting, started)
+		}
+	}
+}
+
+// A failed warm-up nobody asked for must not turn links and Agent browsing
+// off, unless the engine can no longer start in this process.
+func TestFailedBrowserWarmupKeepsLinksAvailable(t *testing.T) {
+	t.Parallel()
+	for _, failure := range []error{b.ErrUnavailable, b.ErrRestartRequired} {
+		d := &desktop{}
+		d.browser.available, d.browser.warming = true, true
+		d.finishBrowserPreparation("root", nil, func(string) (b.Engine, error) { return nil, failure })
+		if want := failure == b.ErrUnavailable; d.browser.canOpenLinks() != want {
+			t.Fatalf("%v: links available %v, want %v", failure, !want, want)
+		}
+		if !d.requestBrowserWarmup() {
+			t.Fatalf("%v: warm-up would repeat", failure)
+		}
+	}
+}
