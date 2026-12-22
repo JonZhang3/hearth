@@ -281,6 +281,29 @@ func (v *chatView) holdChatReflow(anchor n.Element) {
 	v.holdChatTitle(anchor)
 }
 
+// holdChatBubble keeps the top of a user message's text in place as the message
+// opens or closes, whatever the attachments above it do. Closing one whose top
+// has scrolled away holds the button instead. The keyboard can reach the button
+// out of view: with neither in view, the message comes into view.
+func (v *chatView) holdChatBubble(frame, button n.Element, opening bool) {
+	g := v.scroll.geometry
+	top := v.timelineTop + min(chatTimelineFadeTop, float32(max(0, g.offset)))
+	bottom := v.timelineTop + float32(g.height)
+	text, control := frame.LayoutBounds().Y, button.LayoutBounds()
+	textShows := text >= top && text < bottom
+	controlShows := control.Y+control.H > top && control.Y < bottom
+	switch {
+	case textShows, opening && controlShows:
+		v.holdChatTitle(frame)
+	case controlShows:
+		v.holdChatTitle(button)
+	default:
+		v.cancelTimelinePosition()
+		v.scroll.held, v.scroll.inputPending = true, false
+		v.timeline.ScrollTo(v.markdownRow-1, n.Start)
+	}
+}
+
 func (v *chatView) cancelTimelinePosition() {
 	v.cancelTimelineJump()
 	v.scroll.followAfterReveal = ""

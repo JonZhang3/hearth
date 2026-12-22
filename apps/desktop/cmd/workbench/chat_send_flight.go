@@ -578,7 +578,7 @@ func (d *desktop) chatSendCopy(ctx *n.Context, view *chatView, frame n.Element) 
 				return
 			}
 			// A long message flies collapsed, as its row will show it.
-			t.MessageBubbleCollapsible(ctx, &f.collapse, d.tr.ChatShowFullMessage(), d.tr.ChatShowLess(), func(n.Element) {}, body)
+			t.MessageBubbleCollapsible(ctx, &f.collapse, d.tr.ChatShowFullMessage(), d.tr.ChatShowLess(), func(_, _ n.Element, _ bool) {}, body)
 		})
 	})
 	if len(f.images) > 0 && f.imagesFlying(now) {

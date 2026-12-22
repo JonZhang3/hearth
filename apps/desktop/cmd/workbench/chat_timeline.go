@@ -539,7 +539,7 @@ func (d *desktop) chatMessagePart(ctx *n.Context, view *chatView, message c.Chat
 					t.MessageBubbleContent(ctx, scope, u.MessageBubbleOptions{Variant: variant}, func() {
 						body := func() { d.chatMarkdownPart(ctx, view, message, block) }
 						if message.Role == "user" && chatUserBubbleCollapses(message.Content) {
-							t.MessageBubbleCollapsible(ctx, view.bubbleState(message.ID), tr.ChatShowFullMessage(), tr.ChatShowLess(), view.holdChatTitle, body)
+							t.MessageBubbleCollapsible(ctx, view.bubbleState(message.ID), tr.ChatShowFullMessage(), tr.ChatShowLess(), view.holdChatBubble, body)
 						} else {
 							body()
 						}
