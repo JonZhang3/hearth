@@ -303,7 +303,7 @@ func (service *ChatService) startComposerCompaction(id string) (*c.ChatThreadSna
 	if err != nil {
 		return nil, err
 	}
-	if snapshot == nil || snapshot.Thread.ArchivedAt != nil || snapshot.Thread.Status == "running" ||
+	if snapshot == nil || snapshot.Thread.ArchivedAt != nil || snapshot.Thread.Status == "running" || snapshot.Thread.BranchOperationID != "" ||
 		snapshot.Thread.MessageCount == 0 || snapshot.Thread.ProviderInstanceID == nil {
 		return nil, errors.New("Chat is unavailable for compaction")
 	}
@@ -565,7 +565,8 @@ func (service *ChatService) compactProviderSession(ctx context.Context, cfg c.Pr
 	switch cfg.Kind {
 	case "claude":
 		claudeLaunchEnvironment(env)
-		args = append(args, "--resume", cursor, "--print", "--verbose", "--input-format", "stream-json", "--output-format", "stream-json", "--allowedTools", "")
+		args = append(args, claudeResumeArgs(nil, cursor, session.ClaudeRewind)...)
+		args = append(args, "--print", "--verbose", "--input-format", "stream-json", "--output-format", "stream-json", "--allowedTools", "")
 	case "pi":
 		args = append(args, "--mode", "rpc", "--session", cursor)
 	default:
@@ -620,6 +621,9 @@ func (service *ChatService) compactProviderSession(ctx context.Context, cfg c.Pr
 		}
 		if cfg.Kind == "claude" && event["session_id"] == cursor {
 			if event["type"] == "system" && event["subtype"] == "compact_boundary" {
+				if session.ClaudeRewind != "" {
+					return service.storage.settleClaudeRewind(ctx, thread.ID, cursor)
+				}
 				return nil
 			}
 			if event["type"] == "result" {

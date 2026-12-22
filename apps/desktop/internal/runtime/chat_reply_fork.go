@@ -9,7 +9,7 @@ import (
 	c "github.com/JonZhang3/hearth/internal/contracts"
 )
 
-func (service *ChatService) openReplyFork(child c.ChatThread, input chatEditVersionInput) (*c.ChatTabCreateResult, error) {
+func (service *ChatService) openReplyFork(child c.ChatThread, input chatForkInput) (*c.ChatTabCreateResult, error) {
 	if child.PlacedElsewhere {
 		// The desktop that placed the source Chat places the fork.
 		snapshot, err := service.storage.ReadChatSnapshot(child.ID, 25, nil)

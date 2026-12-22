@@ -329,7 +329,7 @@ CREATE TABLE project_navigation_versions (
 
 ### 5.5 数据唯一来源
 
-已查明：侧聊有自己的标题、手动标题标记、归档状态和模型，创建时从父线程复制（`chat_side.go`）。编辑版本分支有自己的模型基线（`chat_edit_version.go` 中的 `forkModelBaseline`）。一个线程绑定一个 Provider 会话（`provider_sessions` 以 `thread_id` 为主键），第一条消息后不能更换 Provider 实例或账号。因此这些字段**保留在线程级别**。
+已查明：侧聊有自己的标题、手动标题标记、归档状态和模型，创建时从父线程复制（`chat_side.go`）。从回复分叉出的 Chat 有自己的模型基线（`chat_edit_version.go` 中的 `forkModelBaseline`）。编辑消息和“回退到此处”不再创建版本分支：在原线程内回退，被替换的内容移到 `chat_replaced_items`（`chat_rewind.go`）；旧的编辑版本分支不迁移。一个线程绑定一个 Provider 会话（`provider_sessions` 以 `thread_id` 为主键），第一条消息后不能更换 Provider 实例或账号。因此这些字段**保留在线程级别**。
 
 实际采用（第 7 块后）：
 

@@ -2,10 +2,10 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"slices"
 	"strings"
 
@@ -74,64 +74,30 @@ func (d *desktop) chatMessageEditBusy(view *chatView) bool {
 // chatUserMessageActions reports whether one of the actions has the focus from
 // the keyboard, which shows them without hover.
 func (d *desktop) chatUserMessageActions(ctx *n.Context, view *chatView, msg c.ChatMessage) (focused bool) {
-	t, tr := d.theme, d.tr
-	busy := d.chatMessageEditBusy(view)
-	latest := slices.IndexFunc(view.snapshot.Messages, func(m c.ChatMessage) bool { return m.ID == msg.ID })
-	eligible := latest >= 0 && !slices.ContainsFunc(view.snapshot.Messages[latest+1:], func(m c.ChatMessage) bool {
-		return m.Role == "user" && m.Source != "agent-notification" && (m.Status != "failed" || m.TurnID != "") &&
-			!slices.Contains(view.snapshot.Thread.FailedComposerMessageIDs, m.ID)
-	})
-	if eligible && msg.Source != "agent-notification" && view.snapshot.Thread.ArchivedAt == nil && view.messageEdit.draft.MessageID == "" &&
-		(msg.Status != "failed" || msg.TurnID != "") && !slices.Contains(view.snapshot.Thread.FailedComposerMessageIDs, msg.ID) {
-		label := tr.ChatBranchingEdit()
-		if busy {
-			label = tr.ChatBranchingStopFirst()
-		}
-		edit := t.Tooltip(ctx, t.Button(ctx, u.ButtonOptions{Label: label, Variant: u.ButtonGhost, Size: "icon-xs", Disabled: busy || len(msg.EditBoundary) == 0,
-			Children: func() { n.Icon(ctx, icons.Get("PencilEdit01Icon", false)).Size(14, 14) }}), label)
-		focused = edit.FocusVisible()
-		if edit.Clicked() {
-			sent := view.sentText(msg)
-			body, _, _ := core.ChatUserContent(sent.body)
-			body, raw := joinSentText(body, sent.typed, sent.pastes)
-			view.messageEdit = messageEditState{draft: c.ChatMessageEditDraft{MessageID: msg.ID, Content: body, Document: raw}, focus: true}
-			d.saveMessageEdit(view, false)
-		}
+	thread, tr := view.snapshot.Thread, d.tr
+	if msg.Source == "agent-notification" || thread.ArchivedAt != nil || thread.IsSideChat() || view.messageEdit.draft.MessageID != "" ||
+		msg.Status == "failed" && msg.TurnID == "" || slices.Contains(thread.FailedComposerMessageIDs, msg.ID) {
+		return false
 	}
-	var versions []struct {
-		MessageKey, CurrentThreadID string
-		Choices                     []string
+	blocked := ""
+	if d.chatMessageEditBusy(view) {
+		blocked = tr.ChatBranchingStopFirst()
+	} else if len(msg.EditBoundary) == 0 {
+		blocked = tr.ChatBranchingUnavailable()
 	}
-	_ = json.Unmarshal(view.snapshot.Versions, &versions)
-	key := msg.VersionKey
-	if key == "" {
-		key = msg.ID
+	action := func(label, icon string) bool {
+		button := d.theme.Button(ctx, u.ButtonOptions{Label: label, Variant: u.ButtonGhost, Size: "icon-xs", Disabled: blocked != "",
+			Children: func() { n.Icon(ctx, icons.Get(icon, false)).Size(14, 14) }})
+		d.theme.Tooltip(ctx, button, cmp.Or(blocked, label))
+		focused = focused || button.FocusVisible()
+		return button.Clicked()
 	}
-	for _, v := range versions {
-		if v.MessageKey != key {
-			continue
-		}
-		at := slices.Index(v.Choices, v.CurrentThreadID)
-		if at < 0 {
-			continue
-		}
-		for _, delta := range []int{-1, 1} {
-			if delta == 1 {
-				n.Text(ctx, fmt.Sprintf("%d / %d", at+1, len(v.Choices))).FontFeatures("tnum").FontSize(t.CaptionFontSize())
-			}
-			label, glyph := tr.ChatBranchingPrevious(), "ArrowLeft01Icon"
-			if delta == 1 {
-				label, glyph = tr.ChatBranchingNext(), "ArrowRight01Icon"
-			}
-			index := at + delta
-			step := t.Tooltip(ctx, t.Button(ctx, u.ButtonOptions{Label: label, Variant: u.ButtonGhost, Size: "icon-xs",
-				Disabled: busy || view.messageEdit.draft.MessageID != "" || index < 0 || index >= len(v.Choices),
-				Children: func() { n.Icon(ctx, icons.Get(glyph, false)).Size(14, 14) }}), label)
-			focused = focused || step.FocusVisible()
-			if step.Clicked() {
-				d.changeChatVersion(view, "chat.version.select", map[string]string{"threadId": msg.ThreadID, "variantThreadId": v.Choices[index], "messageKey": key})
-			}
-		}
+	if action(tr.ChatBranchingEdit(), "PencilEdit01Icon") {
+		sent := view.sentText(msg)
+		body, _, _ := core.ChatUserContent(sent.body)
+		body, raw := joinSentText(body, sent.typed, sent.pastes)
+		view.messageEdit = messageEditState{draft: c.ChatMessageEditDraft{MessageID: msg.ID, Content: body, Document: raw}, focus: true}
+		d.saveMessageEdit(view, false)
 	}
 	return focused
 }
@@ -206,7 +172,8 @@ func (d *desktop) saveMessageEdit(view *chatView, cancel bool) {
 	})
 }
 
-func (d *desktop) changeChatVersion(view *chatView, method string, params any) {
+// forkChatReply opens a new Chat that continues from one of the replies.
+func (d *desktop) forkChatReply(view *chatView, params any) {
 	worktree := view.snapshot.Thread.WorktreeID
 	if view.messageEdit.busy || d.worktreeBusy(worktree) {
 		return
@@ -214,15 +181,11 @@ func (d *desktop) changeChatVersion(view *chatView, method string, params any) {
 	view.messageEdit.busy = true
 	var result c.ChatTabCreateResult
 	d.enqueueWorktreeOperation(worktree, func(ctx context.Context) (*c.ChatView, error) {
-		err := d.client.Request(ctx, method, params, &result)
+		err := d.client.Request(ctx, "chat.branch.create", params, &result)
 		return result.ChatView, err
 	}, func(err error) {
 		view.messageEdit.busy = false
 		if err != nil {
-			var rejected *c.RuntimeError
-			if errors.As(err, &rejected) && rejected.Code == "CHAT_EDIT_START_FAILED" {
-				view.messageEdit.operation = ""
-			}
 			d.showChatError(err)
 		} else if result.ChatView != nil {
 			view.messageEdit = messageEditState{}
@@ -248,25 +211,42 @@ func (d *desktop) runMessageEdit(view *chatView) {
 		state.pendingRun = true
 		return
 	}
-	if state.busy || d.chatMessageEditBusy(view) || !hasMessageEditContent(state.draft) || d.data.Session == nil {
-		return
-	}
-	var tab string
-	for _, item := range d.data.Session.Tabs {
-		if chat, ok := item.(*c.ChatTab); ok && chat.ThreadID == view.snapshot.Thread.ID {
-			tab = chat.ID
-			break
-		}
-	}
-	if tab == "" {
+	if state.busy || d.chatMessageEditBusy(view) || !hasMessageEditContent(state.draft) {
 		return
 	}
 	raw, _ := json.Marshal(state.draft)
 	if state.operation == "" || state.signature != string(raw) {
 		state.operation, state.signature = uuid.NewString(), string(raw)
 	}
-	d.changeChatVersion(view, "chat.branch.create", map[string]any{"threadId": view.snapshot.Thread.ID, "messageId": state.draft.MessageID,
-		"operationId": state.operation, "tabId": tab, "edit": state.draft})
+	state.busy = true
+	d.rewindChat(view, c.ChatRewindInput{MessageID: state.draft.MessageID, OperationID: state.operation,
+		Edit: &c.ChatRewindDraft{Content: state.draft.Content, Document: state.draft.Document}}, func(err error) {
+		state.busy = false
+		var failed *c.RuntimeError
+		if err == nil || errors.As(err, &failed) && failed.Code == c.ChatRewindSendFailed {
+			// The edited message left the Chat, even if its replacement did not start.
+			*state = messageEditState{}
+		}
+	})
+}
+
+// rewindChat takes the Chat back to before a message, then calls done on the
+// main thread, before the Chat shows the result.
+func (d *desktop) rewindChat(view *chatView, input c.ChatRewindInput, done func(error)) {
+	input.ThreadID = view.snapshot.Thread.ID
+	go func() {
+		var result c.ChatThreadSnapshot
+		err := d.client.Request(context.Background(), c.ChatRewindMethod, input, &result)
+		mygo.RunOnMain(func() {
+			done(err)
+			if err != nil {
+				d.showChatError(err)
+			} else {
+				d.acceptChat(view, &result)
+			}
+			d.window.Invalidate()
+		})
+	}()
 }
 
 func hasMessageEditContent(draft c.ChatMessageEditDraft) bool {

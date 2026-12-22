@@ -29,6 +29,22 @@ var sqliteMigrations = []sqliteMigration{
 	}},
 	{version: 3, apply: migrateSharedCodexHistory},
 	{version: 4, apply: migrateProviderAccountRotation},
+	{version: 5, apply: migrateChatReplacedItems},
+}
+
+// migrateChatReplacedItems adds where a rewind moves what it takes out of a
+// Chat. Nothing shows these rows; they go with the Chat.
+func migrateChatReplacedItems(ctx context.Context, s *SQLiteStorage) error {
+	_, err := s.conn.ExecContext(ctx, `CREATE TABLE chat_replaced_items (
+  item_id TEXT PRIMARY KEY,
+  thread_id TEXT NOT NULL REFERENCES chat_threads(thread_id) ON DELETE CASCADE,
+  operation_id TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  snapshot_json TEXT NOT NULL,
+  replaced_at TEXT NOT NULL
+);
+CREATE INDEX chat_replaced_items_operation ON chat_replaced_items(thread_id, operation_id);`)
+	return err
 }
 
 // migrateProviderAccountRotation lets every account kind be stored, and adds

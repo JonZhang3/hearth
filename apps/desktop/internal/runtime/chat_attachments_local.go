@@ -481,10 +481,11 @@ func (s *SQLiteStorage) retainedChatAttachments(threadID string) (map[string]boo
 		SELECT snapshot_json FROM chat_threads WHERE thread_id=?
 		UNION ALL SELECT snapshot_json FROM chat_messages WHERE thread_id=?
 		UNION ALL SELECT snapshot_json FROM chat_activities WHERE thread_id=?
+		UNION ALL SELECT snapshot_json FROM chat_replaced_items WHERE thread_id=?
         UNION ALL SELECT snapshot_json FROM chat_composer_submissions WHERE thread_id=?
 	) SELECT DISTINCT j.atom FROM documents, json_tree(doc) j
 	WHERE lower(j.key)='id' AND j.type='text' AND
-	(lower(j.fullkey) GLOB '*.images[[]*].id' OR lower(j.fullkey) GLOB '*.files[[]*].id' OR lower(j.fullkey) GLOB '*.tool.results[[]*].image.id')`, threadID, threadID, threadID, threadID)
+	(lower(j.fullkey) GLOB '*.images[[]*].id' OR lower(j.fullkey) GLOB '*.files[[]*].id' OR lower(j.fullkey) GLOB '*.tool.results[[]*].image.id')`, threadID, threadID, threadID, threadID, threadID)
 	if err != nil {
 		return nil, err
 	}

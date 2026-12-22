@@ -141,6 +141,7 @@ func run() (err error) {
 	chats.AttachAccountLimits(accounts.LimitReached)
 	chats.AttachProviderUsage(usage)
 	terminals.AttachAccounts(accounts.Executions())
+	chats.ResumeRewinds(probeContext)
 	refresh := r.NewProviderRefreshService(r.ProviderRefreshRegistry{GetApplicationSettings: storage.GetProviderApplicationSettings, RefreshMaintenance: providers.Maintenance.Refresh, ListSettings: providers.Registry.ListNativeSettings, Refresh: func(id *string) ([]c.ProviderSnapshot, error) {
 		instance := ""
 		if id != nil {
@@ -162,7 +163,7 @@ func run() (err error) {
 		arch = "x64"
 	}
 	var server *r.RemoteRelayServer
-	server, err = r.NewRemoteRelayServer(c.RemoteRelayHello{Kind: "relay.hello", ProtocolVersion: 1, BuildID: buildID, Incarnation: uuid.NewString(), Platform: platform, Arch: arch, HomePath: home, Capabilities: []string{"shell", "shell-reattach", "turn-diffs", "diff-patch-export", "providers", "script-discovery", "projects", "files", "source-control", "worktree-management", "chat-archive", "chat-history", "chat-navigation", r.RemoteChatExecutionCapability, r.RemoteAttachmentFileCapability, r.RemoteBrowserCapability}}, receipts, func(ctx context.Context, request c.Request) (any, error) {
+	server, err = r.NewRemoteRelayServer(c.RemoteRelayHello{Kind: "relay.hello", ProtocolVersion: 1, BuildID: buildID, Incarnation: uuid.NewString(), Platform: platform, Arch: arch, HomePath: home, Capabilities: []string{"shell", "shell-reattach", "turn-diffs", "diff-patch-export", "providers", "script-discovery", "projects", "files", "source-control", "worktree-management", "chat-archive", "chat-history", "chat-navigation", r.RemoteChatExecutionCapability, r.RemoteChatRewindCapability, r.RemoteAttachmentFileCapability, r.RemoteBrowserCapability}}, receipts, func(ctx context.Context, request c.Request) (any, error) {
 		if c.IsRemoteTerminalMethod(request.Method) {
 			return terminals.HandleRelayShell(ctx, request)
 		}

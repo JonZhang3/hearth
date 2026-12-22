@@ -146,11 +146,16 @@ func (h *chatHistoryState) nextPage(snapshot *c.ChatThreadSnapshot) (before, act
 	return nil, nil
 }
 
+// sameChatHistory tells whether rows read for one belong to the other as well.
+func sameChatHistory(a, b c.ChatThread) bool {
+	return bytes.Equal(a.Branch, b.Branch) && a.Rewinds == b.Rewinds
+}
+
 func (h *chatHistoryState) retainRolledRows(previous, next *c.ChatThreadSnapshot) {
 	if previous == nil {
 		return
 	}
-	if previous.Thread.ID != next.Thread.ID || !bytes.Equal(previous.Thread.Branch, next.Thread.Branch) ||
+	if previous.Thread.ID != next.Thread.ID || !sameChatHistory(previous.Thread, next.Thread) ||
 		!slices.Equal(previous.Thread.HistoryExcludedMessageKeys, next.Thread.HistoryExcludedMessageKeys) {
 		*h = chatHistoryState{generation: h.generation + 1}
 		return

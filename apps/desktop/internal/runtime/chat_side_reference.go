@@ -157,3 +157,13 @@ func (s *SQLiteStorage) recordClaudeHistoryBoundary(ctx context.Context, thread,
 	}
 	return err
 }
+
+// settleClaudeRewind records that the session itself now ends where the Chat
+// went back to, so resuming it needs no cut.
+func (s *SQLiteStorage) settleClaudeRewind(ctx context.Context, thread, session string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, err := s.conn.ExecContext(ctx, `UPDATE provider_sessions SET snapshot_json=json_remove(snapshot_json,'$.claudeRewind')
+ WHERE thread_id=? AND json_extract(snapshot_json,'$.resumeCursor.threadId')=?`, thread, session)
+	return err
+}

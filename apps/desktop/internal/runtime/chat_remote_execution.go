@@ -302,8 +302,16 @@ func (e *RemoteChatExecution) routeAdopted(ctx context.Context, request c.Reques
 			return nil, err
 		}
 		return e.uploadAttachment(ctx, owner, request.ID, input)
-	case "chat.branch.create", "chat.version.select":
-		return e.changeVersion(ctx, request, owner, thread)
+	case "chat.branch.create":
+		return e.forkReply(ctx, request, owner)
+	case c.ChatRewindMethod:
+		client, err := e.relay(ctx, owner.host)
+		if err != nil {
+			return nil, err
+		}
+		if !relaySupports(client, RemoteChatRewindCapability) {
+			return nil, sshPromptError("REMOTE_RELAY_UPGRADE_REQUIRED", "Update the SSH service before using this Chat.")
+		}
 	case "chat.manage":
 		return e.manage(ctx, request, owner, thread)
 	}
@@ -389,37 +397,21 @@ func (e *RemoteChatExecution) manage(ctx context.Context, request c.Request, own
 	return result, nil
 }
 
-// changeVersion runs a message edit, reply fork or version switch on the host,
-// then applies the same Tab change to the desktop, which owns Tab placement.
-// The desktop change is checked before the host changes anything.
-func (e *RemoteChatExecution) changeVersion(ctx context.Context, request c.Request, owner archiveOwner, source string) (any, error) {
-	var input struct {
-		TabID, TargetGroupID, OperationID, VariantThreadID string
-		Edit                                               json.RawMessage
-	}
+// forkReply forks a reply on the host, then opens the new Chat on the desktop,
+// which owns Tab placement. The Tab is checked before the host changes anything.
+func (e *RemoteChatExecution) forkReply(ctx context.Context, request c.Request, owner archiveOwner) (any, error) {
+	var input struct{ TabID, OperationID string }
 	if err := json.Unmarshal(request.Params, &input); err != nil {
 		return nil, err
 	}
-	fork := request.Method == "chat.branch.create" && (len(input.Edit) == 0 || string(input.Edit) == "null")
 	target := input.OperationID
-	if request.Method == "chat.version.select" {
-		target = input.VariantThreadID
-	}
-	plan := func(session *c.ChatView, thread c.ChatThread) (*c.ChatView, error) {
-		return planVersionTab(session, fork, input.TabID, input.TargetGroupID, source, thread)
-	}
 	session, err := e.local.sessions.GetWorktree(owner.worktree)
 	if err != nil {
 		return nil, err
 	}
-	// The host has not created the result yet; a valid placeholder checks placement.
 	// A fork is a new Chat with its own view, so only its Tab identity is checked.
-	if fork {
-		if chatTabForThread(session, target) == nil && core.HasViewTab(session, input.TabID) {
-			return nil, errors.New("The target Tab Group or Tab is unavailable")
-		}
-	} else if _, err := plan(session, c.ChatThread{ID: target, WorktreeID: owner.worktree, Title: c.DefaultChatTitle, CreatedAt: chatNow()}); err != nil {
-		return nil, err
+	if chatTabForThread(session, target) == nil && core.HasViewTab(session, input.TabID) {
+		return nil, errors.New("The target Tab Group or Tab is unavailable")
 	}
 	value, err := e.forward(ctx, owner, request.ID, request.Method, request.Params, "")
 	if err != nil {
@@ -435,71 +427,23 @@ func (e *RemoteChatExecution) changeVersion(ctx context.Context, request c.Reque
 	sessions.mu.Lock()
 	defer sessions.drainNotifications()
 	defer sessions.mu.Unlock()
-	current, err := sessions.getWorktreeLocked(owner.worktree)
+	view, err := sessions.viewForThreadLocked(owner.worktree, target)
 	if err != nil {
 		return nil, err
 	}
-	if fork {
-		view, err := sessions.viewForThreadLocked(owner.worktree, target)
-		if err != nil {
+	if view == nil {
+		if view, err = sessions.newViewLocked(owner.worktree, target); err != nil {
 			return nil, err
 		}
-		if view == nil {
-			if view, err = sessions.newViewLocked(owner.worktree, target); err != nil {
-				return nil, err
-			}
-			if view, err = insertChatTabFirst(view, newChatTab(input.TabID, result.Snapshot.Thread)); err != nil {
-				return nil, err
-			}
-			sessions.putViewLocked(view)
-		}
-		if result.ChatView, err = sessions.activateLocked(view); err != nil {
+		if view, err = insertChatTabFirst(view, newChatTab(input.TabID, result.Snapshot.Thread)); err != nil {
 			return nil, err
 		}
-		return result, nil
+		sessions.putViewLocked(view)
 	}
-	next, err := plan(current, result.Snapshot.Thread)
-	if err != nil {
+	if result.ChatView, err = sessions.activateLocked(view); err != nil {
 		return nil, err
 	}
-	if next != nil {
-		e.local.storage.mu.Lock()
-		err = e.local.storage.transaction(func() error {
-			return e.local.storage.writeChatViewLocked(ctx, next, chatNow())
-		})
-		e.local.storage.mu.Unlock()
-		if err != nil {
-			return nil, err
-		}
-		sessions.commitPersistedLocked(next)
-		current = next
-	}
-	result.ChatView = current
 	return result, nil
-}
-
-// planVersionTab returns the desktop session that shows target after a version
-// change, or nil when a retried operation already shows it. A fork opens a new
-// Tab in group; an edit or version switch rebinds the Tab showing source.
-func planVersionTab(session *c.ChatView, fork bool, tab, group, source string, target c.ChatThread) (*c.ChatView, error) {
-	if shown := chatTabForThread(session, target.ID); shown != nil {
-		if fork || chatTabForThread(session, source) == nil && (tab == "" || shown.ID == tab) {
-			return nil, nil
-		}
-	}
-	if fork {
-		next, err := core.InsertViewTab(session, newChatTab(tab, target), group)
-		if err == nil && next == session {
-			err = errors.New("The target Tab Group or Tab is unavailable")
-		}
-		return next, err
-	}
-	next, rebound, err := rebindChatTab(session, tab, source, target.ID)
-	if err != nil {
-		return nil, err
-	}
-	rebound.Title = target.Title
-	return next, nil
 }
 
 // adopt hands the unsent desktop Chat to its host and releases the local copy.

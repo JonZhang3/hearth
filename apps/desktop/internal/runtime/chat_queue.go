@@ -88,7 +88,7 @@ func (service *ChatService) dispatchQueuedLocked(id string, stopped bool) {
 	var paused bool
 	logical := uuid.NewString()
 	err := service.storage.mutateChat(id, func(thread *c.ChatThread, write *chatWrite) error {
-		if service.storage.resending[id] != "" {
+		if service.storage.resending[id] != "" || thread.BranchOperationID != "" {
 			return nil
 		}
 		queue := thread.MessageQueue

@@ -356,9 +356,7 @@ func (d *desktop) chatMessageFooter(ctx *n.Context, view *chatView, root n.Eleme
 	}
 	renderActions := func() {
 		defer func() {
-			if message.Role == "user" && !view.snapshot.Execution.TranscriptOnly() {
-				visible = d.chatUserMessageActions(ctx, view, message) || visible
-			} else if message.Role == "assistant" && message.Status == "done" && !message.Interrupted && !view.snapshot.Execution.TranscriptOnly() && d.data.Session != nil {
+			if message.Role == "assistant" && message.Status == "done" && !message.Interrupted && !view.snapshot.Execution.TranscriptOnly() && d.data.Session != nil {
 				label := tr.ChatBranchingFork()
 				fork := t.Tooltip(ctx, t.Button(ctx, u.ButtonOptions{Label: label, Variant: u.ButtonGhost, Size: "icon-sm", Disabled: d.chatMessageEditBusy(view) || view.messageEdit.draft.MessageID != "", Children: func() { n.Icon(ctx, icons.Get("GitBranchIcon", false)).Size(14, 14) }}), label)
 				visible = visible || fork.FocusVisible()
@@ -366,7 +364,7 @@ func (d *desktop) chatMessageFooter(ctx *n.Context, view *chatView, root n.Eleme
 					if view.messageEdit.signature != message.ID || view.messageEdit.operation == "" {
 						view.messageEdit.signature, view.messageEdit.operation = message.ID, uuid.NewString()
 					}
-					d.changeChatVersion(view, "chat.branch.create", map[string]string{"threadId": message.ThreadID, "messageId": message.ID, "operationId": view.messageEdit.operation, "tabId": uuid.NewString(), "targetGroupId": d.data.Session.FocusedGroupID})
+					d.forkChatReply(view, map[string]string{"threadId": message.ThreadID, "messageId": message.ID, "operationId": view.messageEdit.operation, "tabId": uuid.NewString(), "targetGroupId": d.data.Session.FocusedGroupID})
 				}
 			}
 			// A response's time follows its actions; a sent message's leads them.
@@ -376,6 +374,9 @@ func (d *desktop) chatMessageFooter(ctx *n.Context, view *chatView, root n.Eleme
 		}()
 		if message.Role == "user" {
 			renderTime()
+			if !view.snapshot.Execution.TranscriptOnly() {
+				visible = d.chatUserMessageActions(ctx, view, message) || visible
+			}
 		}
 		icon := "Copy01Icon"
 		if ctx.Now().Before(view.messageCopied[message.ID]) {

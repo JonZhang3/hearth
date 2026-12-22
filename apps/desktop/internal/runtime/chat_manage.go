@@ -92,7 +92,7 @@ func (s *ChatService) manage(ctx context.Context, input c.ChatManageInput, archi
 		if (archive || input.Action == "restore") && (thread.ArchivedAt != nil) == archive {
 			return &c.ChatManageResult{Thread: thread}, nil
 		}
-		if archive && thread.MessageCount == 0 && thread.ParentThreadID == nil {
+		if archive && thread.MessageCount == 0 && thread.Rewinds == 0 && thread.ParentThreadID == nil {
 			return nil, sshPromptError("CHAT_ARCHIVE_EMPTY", "An empty conversation cannot be archived.")
 		}
 		if thread.BranchOperationID != "" {
@@ -478,7 +478,7 @@ func (s *ChatService) syncChatArchive(ctx context.Context, id string, archived b
 			return err
 		}
 	}
-	if archived && thread.MessageCount == 0 && thread.ParentThreadID == nil {
+	if archived && thread.MessageCount == 0 && thread.Rewinds == 0 && thread.ParentThreadID == nil {
 		return sshPromptError("CHAT_ARCHIVE_EMPTY", "An empty conversation cannot be archived.")
 	}
 	if s.live[id] != nil || thread.ActiveTurnID != nil || thread.Status == "running" || thread.BranchOperationID != "" ||

@@ -137,7 +137,7 @@ func (r *ChatResources) threads(input c.ChatResourcesRequest) ([]string, error) 
 		return nil, sshPromptError("CHAT_THREAD_BUSY", "Finish changing conversation versions first.")
 	}
 	if input.Archive && thread.ArchivedAt == nil {
-		if thread.MessageCount == 0 && thread.ParentThreadID == nil {
+		if thread.MessageCount == 0 && thread.Rewinds == 0 && thread.ParentThreadID == nil {
 			return nil, sshPromptError("CHAT_ARCHIVE_EMPTY", "An empty conversation cannot be archived.")
 		}
 		if slices.ContainsFunc(snapshot.PendingInteractions, func(a c.ChatActivity) bool { return a.Status == "pending" }) {

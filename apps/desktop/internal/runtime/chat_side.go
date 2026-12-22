@@ -193,7 +193,7 @@ func (service *ChatService) commitSideChat(parent c.ChatThread, native chatNativ
 				Provider string `json:"provider"`
 				ThreadID string `json:"threadId"`
 			}{native.ResumeCursor.Provider, cursor}
-			session.ClaudeFork, session.LastAssistantUUID, session.ActiveTurnID, session.LastError = nil, "", "", ""
+			session.ClaudeFork, session.ClaudeRewind, session.LastAssistantUUID, session.ActiveTurnID, session.LastError = nil, "", "", "", ""
 			session.CreatedAt, session.UpdatedAt = now, now
 
 			raw, _ = json.Marshal(session)

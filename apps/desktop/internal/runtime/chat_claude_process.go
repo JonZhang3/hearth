@@ -122,14 +122,17 @@ func claudeSessionFiles(env map[string]string, home, cwd, sessionID string) []st
 }
 
 // claudeResumeArgs selects the session a new Claude process continues: a
-// fork's branch point, the Chat's session, or none for a new session.
-func claudeResumeArgs(fork *chatEditBoundary, resume string) []string {
+// fork's branch point, the Chat's session, cut after the message to rewind to,
+// or none for a new session.
+func claudeResumeArgs(fork *chatEditBoundary, resume, rewind string) []string {
 	switch {
 	case fork != nil && fork.NativeID == "":
 		// A fork without a message cursor inherits the source's latest position.
 		return []string{"--resume", fork.SessionID, "--fork-session", "--session-id", resume}
 	case fork != nil:
 		return []string{"--resume", fork.SessionID, "--resume-session-at", fork.NativeID, "--fork-session", "--session-id", resume}
+	case resume != "" && rewind != "":
+		return []string{"--resume", resume, "--resume-session-at", rewind}
 	case resume != "":
 		return []string{"--resume", resume}
 	}
@@ -156,8 +159,8 @@ func (service *ChatService) prewarmClaude(thread c.ChatThread, target *chatLaunc
 	claudeLaunchEnvironment(target.env)
 	var resume, sessionFile string
 	if native := target.native; native != nil && native.ResumeCursor != nil {
-		if native.ClaudeFork != nil {
-			return // A pending fork launches with its own arguments.
+		if native.ClaudeFork != nil || native.ClaudeRewind != "" {
+			return // A pending fork or rewind launches with its own arguments.
 		}
 		resume = native.ResumeCursor.ThreadID
 		if sessionFile = claudeSessionFile(target.env, target.home, cwd, resume); sessionFile == "" {
@@ -166,7 +169,7 @@ func (service *ChatService) prewarmClaude(thread c.ChatThread, target *chatLaunc
 	}
 	fingerprint := service.claudeLaunchFingerprint(target.config, cwd, target.env, target.home)
 	service.prewarmProvider(thread, target, fingerprint, func(ctx context.Context) (providerProcess, string, error) {
-		process, err := service.startClaudeProcess(ctx, thread, target.config, cwd, target.env, target.selection, mode, claudeResumeArgs(nil, resume))
+		process, err := service.startClaudeProcess(ctx, thread, target.config, cwd, target.env, target.selection, mode, claudeResumeArgs(nil, resume, ""))
 		if err != nil {
 			return nil, "", err
 		}

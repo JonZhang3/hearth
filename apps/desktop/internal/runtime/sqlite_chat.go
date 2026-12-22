@@ -438,11 +438,6 @@ func (s *SQLiteStorage) readChatHistory(input c.ChatHistoryRead, before *int64, 
 	if err != nil {
 		return nil, err
 	}
-	result.Versions, err = s.readChatVersionsLocked(result.Thread)
-	if err != nil {
-		return nil, err
-	}
-
 	return result, nil
 }
 

@@ -590,6 +590,7 @@ func (s *SQLiteStorage) deleteChatViewsLocked(ctx context.Context, ids []string)
 func (s *SQLiteStorage) pruneClosedEmptyChatThreads(worktreeID string) error {
 	_, err := s.conn.ExecContext(context.Background(), `DELETE FROM chat_threads
  WHERE chat_id IN (SELECT id FROM chats WHERE worktree_id = ?) AND json_extract(snapshot_json, '$.messageCount') = 0
+ AND COALESCE(json_extract(snapshot_json, '$.rewinds'), 0) = 0
  AND COALESCE(json_extract(snapshot_json, '$.createdBy'), 'user') NOT IN ('agent', 'side')
  AND COALESCE(json_extract(snapshot_json, '$.placedElsewhere'), 0) = 0
  AND NOT EXISTS (SELECT 1 FROM chat_threads child WHERE json_extract(child.snapshot_json,'$.parentThreadId')=chat_threads.thread_id AND json_extract(child.snapshot_json,'$.createdBy')='agent')

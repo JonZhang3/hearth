@@ -51,7 +51,7 @@ func (view *chatView) settleSendTimeline(snapshot *c.ChatThreadSnapshot) {
 			return
 		}
 	}
-	if (view.beforeSend != nil && !bytes.Equal(view.beforeSend.Thread.Branch, snapshot.Thread.Branch)) || slices.Contains(snapshot.Thread.FailedComposerMessageIDs, id) {
+	if (view.beforeSend != nil && !sameChatHistory(view.beforeSend.Thread, snapshot.Thread)) || slices.Contains(snapshot.Thread.FailedComposerMessageIDs, id) {
 		view.dropPendingSend()
 		return
 	}
@@ -140,7 +140,7 @@ func (view *chatView) timelineProjection() *chatTimelineProjection {
 	}
 	var turns map[string]*chatTimelineTurn
 	if p.window == window && p.snapshot != nil && snapshot != nil &&
-		p.snapshot.Thread.ID == snapshot.Thread.ID && bytes.Equal(p.snapshot.Thread.Branch, snapshot.Thread.Branch) {
+		p.snapshot.Thread.ID == snapshot.Thread.ID && sameChatHistory(p.snapshot.Thread, snapshot.Thread) {
 		turns = p.turns
 	}
 	*p = chatTimelineProjection{snapshot: snapshot, live: live, historyPage: history.page, window: window, stopping: stopping, historyRows: historyRows}
@@ -173,7 +173,7 @@ func sameChatTimelineInputs(before, after *c.ChatThreadSnapshot) bool {
 	left, right := before.Thread, after.Thread
 	return before.Execution == after.Execution && left.ID == right.ID && left.Status == right.Status &&
 		reflect.DeepEqual(left.ActiveTurnID, right.ActiveTurnID) && reflect.DeepEqual(left.LatestTurn, right.LatestTurn) &&
-		bytes.Equal(left.AgentTurn, right.AgentTurn) && bytes.Equal(left.Branch, right.Branch) &&
+		bytes.Equal(left.AgentTurn, right.AgentTurn) && sameChatHistory(left, right) &&
 		slices.Equal(left.HistoryExcludedMessageKeys, right.HistoryExcludedMessageKeys) &&
 		slices.Equal(left.FailedComposerMessageIDs, right.FailedComposerMessageIDs) &&
 		reflect.DeepEqual(left.ComposerSubmissions, right.ComposerSubmissions)

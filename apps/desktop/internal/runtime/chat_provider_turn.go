@@ -31,6 +31,7 @@ type chatProviderTurn struct {
 	command                    string
 	priorAssistant             string
 	claudeFork                 *chatEditBoundary
+	claudeRewind               string // Claude has yet to reply from this message.
 	service                    *ChatService
 	execution                  *chatExecution
 	thread                     c.ChatThread
@@ -96,7 +97,7 @@ func (p *chatProviderTurn) bind(cursor, sessionID string) error {
 		ThreadID string `json:"threadId"`
 	}{p.config.Kind, cursor}
 	if p.config.Kind == "claude" && p.resume == cursor {
-		session.LastAssistantUUID = p.priorAssistant
+		session.LastAssistantUUID, session.ClaudeRewind = p.priorAssistant, p.claudeRewind
 	}
 	if err := p.service.storage.writeChatNativeSession(session); err != nil {
 		return err
@@ -156,7 +157,6 @@ func (p *chatProviderTurn) started() error {
 	if err != nil {
 		return err
 	}
-	p.execution.confirmVersionStart()
 	if err := p.emit("turn/started", nil, ""); err != nil {
 		return err
 	}
@@ -280,7 +280,7 @@ func (service *ChatService) runOtherChatProvider(ctx context.Context, execution 
 	p := &chatProviderTurn{home: home, sharedAgent: launch.openCodeAgent, sharedBrowser: launch.openCodeBrowser, command: command, service: service, execution: execution, thread: thread, config: config, selection: selection, worktree: worktree, nativeID: thread.ID, resume: resume, env: env, input: input, replies: map[string]chatProviderReply{}, requestIDs: map[string]string{}}
 	if native != nil {
 		p.priorAssistant = native.LastAssistantUUID
-		p.claudeFork = native.ClaudeFork
+		p.claudeFork, p.claudeRewind = native.ClaudeFork, native.ClaudeRewind
 	}
 	execution.mu.Lock()
 	execution.providerReply = p.reply

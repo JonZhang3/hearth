@@ -31,6 +31,9 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 	if adopted {
 		process = p.execution.directProcess.claude
 		p.execution.directProcess = nil
+	} else if p.claudeRewind != "" {
+		// A process kept from before still has the messages taken back.
+		p.service.releaseIdleProvider(p.thread.ID)
 	} else if p.claudeFork == nil {
 		process, _ = p.service.providerProcesses.checkout(ctx, p.thread.ID, fingerprint).(*claudeProcess)
 		// A command added since the process started is missing from its
@@ -51,7 +54,7 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 			defer cancelLaunch()
 		}
 		start := func() {
-			process, err = p.service.startClaudeProcess(launch, p.thread, p.config, p.worktree, p.env, p.selection, mode, claudeResumeArgs(p.claudeFork, p.resume))
+			process, err = p.service.startClaudeProcess(launch, p.thread, p.config, p.worktree, p.env, p.selection, mode, claudeResumeArgs(p.claudeFork, p.resume, p.claudeRewind))
 		}
 		start()
 		if errors.Is(err, errClaudeSessionMissing) && p.claudeFork == nil && p.resume != "" && !p.thread.IsSideChat() {
@@ -62,7 +65,7 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 				return readErr
 			}
 			log.Printf("Claude session of Chat %s is gone; continuing from the Chat's own history", p.thread.ID)
-			p.resume, p.priorAssistant, recovered = "", "", history
+			p.resume, p.priorAssistant, p.claudeRewind, recovered = "", "", "", history
 			start()
 		}
 		if err != nil {
@@ -361,6 +364,12 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 			}
 			accepted = true
 			p.service.directSignal(p.execution)
+		}
+		if p.claudeRewind != "" && accepted && event["parent_tool_use_id"] == nil && event["session_id"] == p.boundSessionID && (kind == "assistant" || kind == "stream_event") {
+			if err = p.service.storage.settleClaudeRewind(ctx, p.thread.ID, p.boundSessionID); err != nil {
+				return err
+			}
+			p.claudeRewind = ""
 		}
 		if event["session_id"] != nil && p.boundSessionID != "" && event["session_id"] != p.boundSessionID && (kind != "system" || event["subtype"] != "init") {
 			if (kind == "assistant" || kind == "user") && event["parent_tool_use_id"] != nil {

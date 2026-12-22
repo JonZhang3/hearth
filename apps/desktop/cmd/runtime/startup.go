@@ -277,6 +277,13 @@ func runRuntime(ctx context.Context, options runtimeOptions) (err error) {
 	})
 	terminals.AttachAgentHooks(agentHooks)
 	chats.AttachAgentHooks(agentHooks)
+	go func() {
+		select {
+		case <-pathReady:
+			chats.ResumeRewinds(probeContext)
+		case <-probeContext.Done():
+		}
+	}()
 	// Before any Terminal can start, so no launch reports every event twice.
 	agentHooks.RemoveInstalled(probeContext)
 	providerConfiguration.WatchSettingsFile(func(previous, next c.ProviderApplicationSettings) {

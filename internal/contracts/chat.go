@@ -51,28 +51,31 @@ type ChatThread struct {
 	LastAcceptedModelID   *string         `json:"lastAcceptedModelId,omitempty"`
 	// LastAcceptedAccountID is the account of the last accepted message, empty
 	// for the Provider's own sign-in.
-	LastAcceptedAccountID       *string                  `json:"lastAcceptedAccountId,omitempty"`
-	TurnConfiguration           json.RawMessage          `json:"turnConfiguration,omitempty"`
-	AgentTurn                   json.RawMessage          `json:"agentTurn"`
-	ContextAttachmentReferences json.RawMessage          `json:"contextAttachmentReferences,omitempty"`
-	Branch                      json.RawMessage          `json:"branch,omitempty"`
-	EditDraft                   json.RawMessage          `json:"editDraft,omitempty"`
-	BranchOperationID           string                   `json:"branchOperationId,omitempty"`
-	HistoryExcludedMessageKeys  []string                 `json:"historyExcludedMessageKeys,omitempty"`
-	BranchRequestKey            string                   `json:"branchRequestKey,omitempty"`
-	BranchSubmission            json.RawMessage          `json:"branchSubmission,omitempty"`
-	PendingPlanRequest          json.RawMessage          `json:"pendingPlanRequest,omitempty"`
-	PlanExecution               json.RawMessage          `json:"planExecution,omitempty"`
-	ImplementedPlans            json.RawMessage          `json:"implementedPlans,omitempty"`
-	DismissedPlanMessageIDs     []string                 `json:"dismissedPlanMessageIds,omitempty"`
-	Usage                       json.RawMessage          `json:"usage,omitempty"`
-	Draft                       string                   `json:"draft"`
-	DraftDocument               json.RawMessage          `json:"draftDocument,omitempty"`
-	FailedComposerMessageIDs    []string                 `json:"failedComposerMessageIds,omitempty"`
-	ComposerSubmissions         []ChatComposerSubmission `json:"composerSubmissions,omitempty"`
-	DraftRevision               int64                    `json:"draftRevision"`
-	MessageQueue                *ChatMessageQueue        `json:"messageQueue,omitempty"`
-	ComposerBlock               string                   `json:"composerBlock,omitempty"`
+	LastAcceptedAccountID       *string         `json:"lastAcceptedAccountId,omitempty"`
+	TurnConfiguration           json.RawMessage `json:"turnConfiguration,omitempty"`
+	AgentTurn                   json.RawMessage `json:"agentTurn"`
+	ContextAttachmentReferences json.RawMessage `json:"contextAttachmentReferences,omitempty"`
+	Branch                      json.RawMessage `json:"branch,omitempty"`
+	EditDraft                   json.RawMessage `json:"editDraft,omitempty"`
+	BranchOperationID           string          `json:"branchOperationId,omitempty"`
+	HistoryExcludedMessageKeys  []string        `json:"historyExcludedMessageKeys,omitempty"`
+	// Rewinds counts how often the end of the conversation was taken back.
+	// Rows read before a rewind may no longer belong to the Chat.
+	Rewinds                  int                      `json:"rewinds,omitempty"`
+	BranchRequestKey         string                   `json:"branchRequestKey,omitempty"`
+	BranchSubmission         json.RawMessage          `json:"branchSubmission,omitempty"`
+	PendingPlanRequest       json.RawMessage          `json:"pendingPlanRequest,omitempty"`
+	PlanExecution            json.RawMessage          `json:"planExecution,omitempty"`
+	ImplementedPlans         json.RawMessage          `json:"implementedPlans,omitempty"`
+	DismissedPlanMessageIDs  []string                 `json:"dismissedPlanMessageIds,omitempty"`
+	Usage                    json.RawMessage          `json:"usage,omitempty"`
+	Draft                    string                   `json:"draft"`
+	DraftDocument            json.RawMessage          `json:"draftDocument,omitempty"`
+	FailedComposerMessageIDs []string                 `json:"failedComposerMessageIds,omitempty"`
+	ComposerSubmissions      []ChatComposerSubmission `json:"composerSubmissions,omitempty"`
+	DraftRevision            int64                    `json:"draftRevision"`
+	MessageQueue             *ChatMessageQueue        `json:"messageQueue,omitempty"`
+	ComposerBlock            string                   `json:"composerBlock,omitempty"`
 	// PlacedElsewhere marks a Chat whose Tab placement belongs to another
 	// Runtime: the desktop that handed it to this SSH host. Version operations
 	// change only the Threads; that desktop places their Tabs.
@@ -329,7 +332,6 @@ type ChatThreadSnapshot struct {
 	Activities          []ChatActivity  `json:"activities"`
 	Agents              []ChatAgent     `json:"agents"`
 	SideChats           []ChatSideChat  `json:"sideChats,omitempty"`
-	Versions            json.RawMessage `json:"versions,omitempty"`
 	ActivePlan          *ChatMessage    `json:"activePlan,omitempty"`
 	PendingInteractions []ChatActivity  `json:"pendingInteractions,omitempty"`
 	Capabilities        map[string]bool `json:"capabilities,omitempty"`
@@ -440,6 +442,32 @@ type ChatMessageEditDraft struct {
 	MessageID string          `json:"messageId"`
 	Content   string          `json:"content"`
 	Document  json.RawMessage `json:"document,omitempty"`
+}
+
+// ChatRewindMethod takes a Chat back to before one of the user's messages.
+const ChatRewindMethod = "chat.message.rewind"
+
+// ChatRewindSendFailed tells that the Chat went back, but the edited message
+// that replaces the removed ones could not be sent.
+const ChatRewindSendFailed = "CHAT_EDIT_START_FAILED"
+
+// ChatRewindInput removes a user message and everything after it from the
+// conversation, for the Provider too. Edit sends a replacement for the message;
+// otherwise Draft becomes the Composer's draft, provided the stored one still
+// has ExpectedDraftRevision. A retry with the same OperationID has no further
+// effect.
+type ChatRewindInput struct {
+	ThreadID              string           `json:"threadId"`
+	MessageID             string           `json:"messageId"`
+	OperationID           string           `json:"operationId"`
+	Edit                  *ChatRewindDraft `json:"edit,omitempty"`
+	Draft                 *ChatRewindDraft `json:"draft,omitempty"`
+	ExpectedDraftRevision int64            `json:"expectedDraftRevision,omitempty"`
+}
+
+type ChatRewindDraft struct {
+	Content  string          `json:"content"`
+	Document json.RawMessage `json:"document,omitempty"`
 }
 
 // ExpectedDraft holds the previously persisted edit, or JSON null for a new edit.

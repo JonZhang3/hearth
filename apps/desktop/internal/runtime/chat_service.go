@@ -742,11 +742,11 @@ func (service *ChatService) Handle(ctx context.Context, request c.Request) (any,
 		}
 		return values, nil
 	case "chat.branch.create":
-		var input chatEditVersionInput
+		var input chatForkInput
 		if err := json.Unmarshal(request.Params, &input); err != nil {
 			return nil, err
 		}
-		return service.branchEditedMessage(ctx, input)
+		return service.forkReply(ctx, input)
 	case c.ChatSideCreateMethod:
 		var input c.ChatSideCreateInput
 		if err := json.Unmarshal(request.Params, &input); err != nil {
@@ -758,24 +758,12 @@ func (service *ChatService) Handle(ctx context.Context, request c.Request) (any,
 			return nil, errors.New("side chat identity required")
 		}
 		return service.DetachSideChat(identity.ThreadID)
-	case "chat.version.select":
-		var input struct{ ThreadID, MessageKey, VariantThreadID string }
+	case c.ChatRewindMethod:
+		var input c.ChatRewindInput
 		if err := json.Unmarshal(request.Params, &input); err != nil {
 			return nil, err
 		}
-		if input.MessageKey == "" || input.ThreadID == input.VariantThreadID {
-			return nil, errors.New("Invalid Chat version")
-		}
-		release, err := service.lockChatVersion(ctx, input.ThreadID)
-		if err != nil {
-			return nil, err
-		}
-		defer release()
-		snapshot, err := service.storage.ReadChatSnapshot(input.ThreadID, 1, nil)
-		if err != nil {
-			return nil, err
-		}
-		return service.bindChatVersion(ctx, snapshot.Thread.WorktreeID, "", input.ThreadID, input.VariantThreadID, input.MessageKey)
+		return service.RewindChat(ctx, input)
 	case "chat.editDraft.update":
 		var input c.ChatEditDraftUpdateInput
 		if err := json.Unmarshal(request.Params, &input); err != nil {
@@ -803,14 +791,9 @@ func (service *ChatService) Handle(ctx context.Context, request c.Request) (any,
 				if chatVersionBusy(thread) {
 					return sshPromptError("CHAT_THREAD_BUSY", "Stop the current Turn before editing a message.")
 				}
-				message, err := service.storage.latestEditableMessageLocked(thread, input.Draft.MessageID)
-				if err != nil {
+				if _, _, err := service.storage.rewindableMessageLocked(thread, input.Draft.MessageID); err != nil {
 					return err
 				}
-				if len(message.EditBoundary) == 0 {
-					return sshPromptError("CHAT_EDIT_BOUNDARY_UNAVAILABLE", "The message has no confirmed native edit boundary.")
-				}
-
 				thread.EditDraft, err = json.Marshal(input.Draft)
 				if err != nil {
 					return err

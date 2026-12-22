@@ -141,7 +141,7 @@ func TestOpenCodeLiveConcurrentTurns(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		p := &chatProviderTurn{sharedAgent: launch.openCodeAgent, sharedBrowser: launch.openCodeBrowser, service: s, execution: &chatExecution{logicalTurn: id, input: c.ChatSendInput{ThreadID: id}, started: make(chan struct{})}, thread: c.ChatThread{ID: id, WorktreeID: "work"}, config: cfg, worktree: dir, env: env, nativeID: id, selection: &c.ModelSelection{Model: "fixture/mock"}, replies: map[string]chatProviderReply{}, requestIDs: map[string]string{}}
+		p := &chatProviderTurn{sharedAgent: launch.openCodeAgent, sharedBrowser: launch.openCodeBrowser, service: s, execution: &chatExecution{logicalTurn: id, input: c.ChatSendInput{ThreadID: id}}, thread: c.ChatThread{ID: id, WorktreeID: "work"}, config: cfg, worktree: dir, env: env, nativeID: id, selection: &c.ModelSelection{Model: "fixture/mock"}, replies: map[string]chatProviderReply{}, requestIDs: map[string]string{}}
 		p.input = append(p.input, codex.TurnInput{Type: "text", Text: "CHECK_" + strings.ToUpper(id)})
 		done := make(chan error, 1)
 		go func() { defer launch.cleanup(); done <- p.runOpenCode(turnCtx) }()
@@ -411,7 +411,7 @@ func TestOpenCodeFreeQuotaStopsSessionAndPublishesFailure(t *testing.T) {
 	defer s.openCodeHosts.stop("")
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
-	execution := &chatExecution{logicalTurn: "turn", input: c.ChatSendInput{ThreadID: "chat"}, started: make(chan struct{})}
+	execution := &chatExecution{logicalTurn: "turn", input: c.ChatSendInput{ThreadID: "chat"}}
 	p := chatProviderTurn{service: s, execution: execution, thread: c.ChatThread{ID: "chat", WorktreeID: "work"}, config: cfg, worktree: home, env: env, nativeID: "chat", selection: &c.ModelSelection{Model: "fixture/mock"}, input: []codex.TurnInput{{Type: "text", Text: "test"}}}
 	err = p.runOpenCode(ctx)
 	if !errors.Is(err, errOpenCodeFreeUsageLimit) {
@@ -662,7 +662,7 @@ func TestOpenCodeNativeToolOutcomesSurviveImport(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	p := chatProviderTurn{service: s, execution: &chatExecution{logicalTurn: "turn", turnRoot: root, input: c.ChatSendInput{ThreadID: "chat"}, started: make(chan struct{})}, thread: c.ChatThread{ID: "chat", WorktreeID: "work", AutoAcceptPermissions: true}, config: cfg, worktree: root, env: env, nativeID: "chat", selection: &c.ModelSelection{Model: "fixture/mock"}, input: []codex.TurnInput{{Type: "text", Text: "Check the command and image"}}}
+	p := chatProviderTurn{service: s, execution: &chatExecution{logicalTurn: "turn", turnRoot: root, input: c.ChatSendInput{ThreadID: "chat"}}, thread: c.ChatThread{ID: "chat", WorktreeID: "work", AutoAcceptPermissions: true}, config: cfg, worktree: root, env: env, nativeID: "chat", selection: &c.ModelSelection{Model: "fixture/mock"}, input: []codex.TurnInput{{Type: "text", Text: "Check the command and image"}}}
 	if err = p.runOpenCode(ctx); !errors.Is(err, errChatTurnComplete) && err != nil {
 		t.Fatal(err)
 	}
@@ -867,7 +867,7 @@ func TestOpenCode2ChatTurns(t *testing.T) {
 		seedSQLiteThread(t, db, "work", id, map[string]any{"status": "running", "latestTurn": map[string]string{"turnId": id, "state": "running", "requestedAt": chatNow()}})
 		turnCtx, stop := context.WithCancel(ctx)
 		defer stop()
-		p := &chatProviderTurn{service: s, execution: &chatExecution{logicalTurn: id, turnRoot: root, input: c.ChatSendInput{ThreadID: id, Content: text}, started: make(chan struct{})}, thread: c.ChatThread{ID: id, WorktreeID: "work"}, config: cfg, worktree: root, env: env, nativeID: id, resume: session, command: command, selection: &c.ModelSelection{Model: "fixture/mock"}, input: []codex.TurnInput{{Type: "text", Text: text}}, replies: map[string]chatProviderReply{}, requestIDs: map[string]string{}}
+		p := &chatProviderTurn{service: s, execution: &chatExecution{logicalTurn: id, turnRoot: root, input: c.ChatSendInput{ThreadID: id, Content: text}}, thread: c.ChatThread{ID: id, WorktreeID: "work"}, config: cfg, worktree: root, env: env, nativeID: id, resume: session, command: command, selection: &c.ModelSelection{Model: "fixture/mock"}, input: []codex.TurnInput{{Type: "text", Text: text}}, replies: map[string]chatProviderReply{}, requestIDs: map[string]string{}}
 		done := make(chan error, 1)
 		go func() { done <- p.runOpenCode(turnCtx) }()
 		if during != nil {

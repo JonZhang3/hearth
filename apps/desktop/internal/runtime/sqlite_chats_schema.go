@@ -62,7 +62,7 @@ WHERE depth = (SELECT MAX(depth) FROM walk x WHERE x.thread_id = w.thread_id)`
 // Provider Chat columns computed from the Thread it presents.
 const (
 	chatStateOf = `CASE WHEN json_extract(%[1]s, '$.archivedAt') IS NOT NULL THEN 'archived'
-    WHEN json_extract(%[1]s, '$.messageCount') > 0 THEN 'active' ELSE 'draft' END`
+    WHEN json_extract(%[1]s, '$.messageCount') > 0 OR json_extract(%[1]s, '$.rewinds') > 0 THEN 'active' ELSE 'draft' END`
 	chatSortOf = `COALESCE(
     (SELECT MAX(created_at) FROM chat_messages WHERE thread_id = %[1]s AND json_extract(snapshot_json, '$.role') = 'user'),
     (SELECT COALESCE(json_extract(snapshot_json, '$.updatedAt'), json_extract(snapshot_json, '$.createdAt')) FROM chat_threads WHERE thread_id = %[1]s))`

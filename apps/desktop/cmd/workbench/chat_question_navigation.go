@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"slices"
@@ -230,7 +229,7 @@ func (d *desktop) jumpToChatQuestion(view *chatView, id string) {
 			}
 			m.cancelJump, m.loadingID = nil, ""
 			if err == nil && (result == nil || result.Thread.ID != thread || result.Thread.WorktreeID != view.snapshot.Thread.WorktreeID ||
-				result.Page == nil || result.Page.TargetMessageID != id || !bytes.Equal(result.Thread.Branch, view.snapshot.Thread.Branch) ||
+				result.Page == nil || result.Page.TargetMessageID != id || !sameChatHistory(result.Thread, view.snapshot.Thread) ||
 				!slices.Equal(result.Thread.HistoryExcludedMessageKeys, view.snapshot.Thread.HistoryExcludedMessageKeys)) {
 				err = errors.New("Chat history changed")
 			}
@@ -270,7 +269,7 @@ func (d *desktop) loadNewerChatPage(view *chatView, window *chatHistoryWindow) {
 			window.newerFailed = err != nil || result == nil || result.Thread.ID != thread ||
 				result.Thread.WorktreeID != view.snapshot.Thread.WorktreeID || result.Page == nil ||
 				result.Page.TargetMessageID != id || result.Page.NextMessageID == id ||
-				!bytes.Equal(result.Thread.Branch, view.snapshot.Thread.Branch) ||
+				!sameChatHistory(result.Thread, view.snapshot.Thread) ||
 				!slices.Equal(result.Thread.HistoryExcludedMessageKeys, view.snapshot.Thread.HistoryExcludedMessageKeys)
 			if !window.newerFailed {
 				// Add to the same keyed list so the visible row and any pending

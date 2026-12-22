@@ -46,8 +46,6 @@ type chatExecution struct {
 	providerReply      func(context.Context, string, string, map[string][]string) error
 	cancel             context.CancelFunc
 	done               chan struct{}
-	started            chan struct{} // Closed once the Provider accepts this edited turn.
-	startedOnce        sync.Once
 	logicalTurn        string
 	input              c.ChatSendInput
 	stoppedAt          time.Time
@@ -117,15 +115,12 @@ func (e *chatExecution) reportStopFailure(err error) {
 	}
 }
 
-func (e *chatExecution) confirmVersionStart() {
-	if e.started != nil {
-		e.startedOnce.Do(func() { close(e.started) })
-	}
-}
-
 type chatNativeSession struct {
 	// Claude forks materialize on the child CLI's first launch. Clear the source only after its independent cursor is confirmed.
-	ClaudeFork            *chatEditBoundary `json:"claudeFork,omitempty"`
+	ClaudeFork *chatEditBoundary `json:"claudeFork,omitempty"`
+	// ClaudeRewind is the last message to keep when Claude next resumes the
+	// session, until it has replied from there.
+	ClaudeRewind          string            `json:"claudeRewind,omitempty"`
 	LastAssistantUUID     string            `json:"lastAssistantUuid,omitempty"`
 	NativeSessionID       string            `json:"nativeSessionId,omitempty"`
 	ThreadID              string            `json:"threadId"`
@@ -260,6 +255,9 @@ func (service *ChatService) startTurn(input c.ChatSendInput, browserRoute c.Brow
 		if binding.Host.Kind != "local" {
 			return sshPromptError("REMOTE_EXECUTION_REQUIRED", "This Chat must run on its Worktree host.")
 		}
+		if thread.BranchOperationID != "" && thread.BranchOperationID != input.CommandID {
+			return sshPromptError("CHAT_THREAD_BUSY", "The Chat is going back to an earlier message.")
+		}
 		if thread.ComposerBlock == "active-writer" {
 			return sshPromptError("PROVIDER_SESSION_OCCUPIED", "The Provider session has another writer.")
 		}
@@ -377,14 +375,7 @@ func (service *ChatService) startTurn(input c.ChatSendInput, browserRoute c.Brow
 			thread.ActiveTurnID = &logical
 			thread.LatestTurn = &c.ChatLatestTurn{TurnID: logical, State: "running", RequestedAt: input.CreatedAt}
 			thread.ConfigurationLocked = true
-			versionKey := ""
-			if input.CommandID == thread.ID && len(thread.BranchSubmission) > 0 {
-				var saved chatVersionSubmission
-				if json.Unmarshal(thread.BranchSubmission, &saved) == nil {
-					versionKey = saved.MessageKey
-				}
-			}
-			write.Messages = append(write.Messages, c.ChatMessage{ID: input.MessageID, ThreadID: thread.ID, Ordinal: thread.NextOrdinal, VersionKey: versionKey, LogicalTurnID: logical, Role: "user", Direct: input.Mode == c.ChatSendDirect, Source: input.Source, Stream: "assistant", Content: input.Content, Document: input.Document, InteractionMode: thread.InteractionMode, Status: "pending", CreatedAt: input.CreatedAt, UpdatedAt: chatNow()})
+			write.Messages = append(write.Messages, c.ChatMessage{ID: input.MessageID, ThreadID: thread.ID, Ordinal: thread.NextOrdinal, LogicalTurnID: logical, Role: "user", Direct: input.Mode == c.ChatSendDirect, Source: input.Source, Stream: "assistant", Content: input.Content, Document: input.Document, InteractionMode: thread.InteractionMode, Status: "pending", CreatedAt: input.CreatedAt, UpdatedAt: chatNow()})
 			thread.NextOrdinal++
 			thread.MessageCount++
 		}
@@ -392,6 +383,10 @@ func (service *ChatService) startTurn(input c.ChatSendInput, browserRoute c.Brow
 			if _, err := service.storage.conn.ExecContext(context.Background(), `UPDATE provider_history_imports SET activated_at=? WHERE thread_id=? AND activated_at IS NULL`, chatNow(), thread.ID); err != nil {
 				return err
 			}
+		}
+		if thread.BranchOperationID == input.CommandID {
+			// The replacement is durable, which ends the rewind it belongs to.
+			thread.BranchOperationID, thread.BranchSubmission = "", nil
 		}
 		thread.ComposerSubmissions = append(thread.ComposerSubmissions, submission)
 		write.CommandID = input.CommandID
@@ -447,9 +442,6 @@ func (service *ChatService) startTurn(input c.ChatSendInput, browserRoute c.Brow
 	if !queued && !replayed && !deferred {
 		ctx, cancel := context.WithCancel(context.Background())
 		execution := &chatExecution{browserRoute: browserRoute, managedChild: snapshot.Thread.CreatedBy == "agent", cancel: cancel, done: make(chan struct{}), logicalTurn: logical, input: input, worktreeID: snapshot.Thread.WorktreeID, providerInstanceID: *snapshot.Thread.ProviderInstanceID, timing: newChatTurnTiming(input.ThreadID)}
-		if input.CommandID == input.ThreadID && len(snapshot.Thread.BranchSubmission) > 0 {
-			execution.started = make(chan struct{})
-		}
 		_ = json.Unmarshal(snapshot.Thread.ProviderAccountID, &execution.providerAccountID)
 		service.live[input.ThreadID] = execution
 		service.navigationCompletions.Delete(input.ThreadID)
@@ -927,7 +919,6 @@ func (service *ChatService) runTurn(ctx context.Context, execution *chatExecutio
 		fail(err)
 		return
 	}
-	execution.confirmVersionStart()
 	_, _ = service.publish(thread.ID)
 	service.scheduleChatTitle(*native, execution.logicalTurn, true)
 	var steering *chatDirectInput

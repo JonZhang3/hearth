@@ -295,7 +295,7 @@ func openCode2TurnFixture(t *testing.T, f *openCode2Fixture) *chatProviderTurn {
 	service := &ChatService{storage: db, events: bus, resources: NewWorktreeResources()}
 	t.Cleanup(func() { service.openCodeHosts.stop("") })
 	home := t.TempDir()
-	return &chatProviderTurn{service: service, execution: &chatExecution{logicalTurn: "turn", input: c.ChatSendInput{ThreadID: "chat"}, started: make(chan struct{})}, thread: c.ChatThread{ID: "chat", WorktreeID: "ws"}, config: c.ProviderInstanceConfig{Kind: "opencode", InstanceID: "fixture", ServerURL: &f.url}, worktree: home, env: map[string]string{"HOME": home}, selection: &c.ModelSelection{Model: "local/mock"}, nativeID: "chat", replies: map[string]chatProviderReply{}, requestIDs: map[string]string{}}
+	return &chatProviderTurn{service: service, execution: &chatExecution{logicalTurn: "turn", input: c.ChatSendInput{ThreadID: "chat"}}, thread: c.ChatThread{ID: "chat", WorktreeID: "ws"}, config: c.ProviderInstanceConfig{Kind: "opencode", InstanceID: "fixture", ServerURL: &f.url}, worktree: home, env: map[string]string{"HOME": home}, selection: &c.ModelSelection{Model: "local/mock"}, nativeID: "chat", replies: map[string]chatProviderReply{}, requestIDs: map[string]string{}}
 }
 
 func (p *chatProviderTurn) asks(id string) bool {
@@ -1272,7 +1272,7 @@ func TestOpenCodeRecoveredCommandAcknowledgesDispatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	bus, _ := NewRuntimeEventBus("command")
-	e := &chatExecution{logicalTurn: "turn", started: make(chan struct{}), input: c.ChatSendInput{ThreadID: "root", CommandID: "cmd", MessageID: "user"}}
+	e := &chatExecution{logicalTurn: "turn", input: c.ChatSendInput{ThreadID: "root", CommandID: "cmd", MessageID: "user"}}
 	p := chatProviderTurn{service: &ChatService{storage: db, events: bus}, execution: e, thread: c.ChatThread{ID: "root"}, config: c.ProviderInstanceConfig{Kind: "opencode"}, nativeID: "session"}
 	request := func(ctx context.Context, method, path string, input, output any) (*http.Response, error) {
 		return &http.Response{}, json.Unmarshal([]byte(`[{"info":{"id":"outbound","role":"user","sessionID":"session"}},{"info":{"id":"reply","parentID":"outbound","role":"assistant","sessionID":"session","time":{"completed":1},"finish":"stop"}}]`), output)
@@ -1291,11 +1291,6 @@ func TestOpenCodeRecoveredCommandAcknowledgesDispatch(t *testing.T) {
 	}
 	if len(snap.Messages) != 1 || snap.Messages[0].Status != "done" || len(thread.ComposerSubmissions) != 1 || !thread.ComposerSubmissions[0].Dispatched {
 		t.Fatal("recovered command left pending input", snap)
-	}
-	select {
-	case <-e.started:
-	default:
-		t.Fatal("edit still waiting for an accepted command")
 	}
 }
 
@@ -2490,7 +2485,7 @@ func TestOpenCodeReconcilesOnlyItsSubmittedMessage(t *testing.T) {
 			if strings.HasPrefix(failure, "external ") || strings.HasPrefix(failure, "gateway ") {
 				cfg.ServerURL = &server.URL
 			}
-			p := chatProviderTurn{service: service, execution: &chatExecution{logicalTurn: "turn", input: c.ChatSendInput{ThreadID: "chat"}, started: make(chan struct{})}, thread: c.ChatThread{ID: "chat"}, config: cfg, worktree: home, env: map[string]string{"HOME": home}, selection: &c.ModelSelection{Model: "local/mock"}, nativeID: "chat"}
+			p := chatProviderTurn{service: service, execution: &chatExecution{logicalTurn: "turn", input: c.ChatSendInput{ThreadID: "chat"}}, thread: c.ChatThread{ID: "chat"}, config: cfg, worktree: home, env: map[string]string{"HOME": home}, selection: &c.ModelSelection{Model: "local/mock"}, nativeID: "chat"}
 			if failure == "lost acknowledgement" || failure == "gateway busy" {
 				done := make(chan error, 1)
 				go func() { done <- p.runOpenCode(ctx) }()

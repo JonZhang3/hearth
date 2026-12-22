@@ -802,12 +802,6 @@ func (t Translator) ChatBranchingEdit() string {
 func (t Translator) ChatBranchingFork() string {
 	return catalog.Format(t.Locale, "chat.branching.fork", map[string]any{})
 }
-func (t Translator) ChatBranchingNext() string {
-	return catalog.Format(t.Locale, "chat.branching.next", map[string]any{})
-}
-func (t Translator) ChatBranchingPrevious() string {
-	return catalog.Format(t.Locale, "chat.branching.previous", map[string]any{})
-}
 func (t Translator) ChatBranchingRun() string {
 	return catalog.Format(t.Locale, "chat.branching.run", map[string]any{})
 }
@@ -817,8 +811,8 @@ func (t Translator) ChatBranchingStarting() string {
 func (t Translator) ChatBranchingStopFirst() string {
 	return catalog.Format(t.Locale, "chat.branching.stopFirst", map[string]any{})
 }
-func (t Translator) ChatBranchingVersions() string {
-	return catalog.Format(t.Locale, "chat.branching.versions", map[string]any{})
+func (t Translator) ChatBranchingUnavailable() string {
+	return catalog.Format(t.Locale, "chat.branching.unavailable", map[string]any{})
 }
 func (t Translator) ChatBuildMode() string {
 	return catalog.Format(t.Locale, "chat.buildMode", map[string]any{})

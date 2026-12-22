@@ -97,7 +97,7 @@ func IsRemoteChatExecutionMethod(method string) bool {
 		"chat.sessionAccess.inspect", ChatProviderSessionUnarchiveMethod, "chat.session.retry", "chat.thread.states",
 		ChatAttachmentUploadChunkMethod, ChatAttachmentUploadCommitMethod,
 		ChatAttachmentUploadBeginMethod, ChatAttachmentUploadCancelMethod, "chat.attachments.finishBatch",
-		"chat.branch.create", "chat.version.select", "chat.editDraft.update":
+		"chat.branch.create", ChatRewindMethod, "chat.editDraft.update":
 		return true
 	}
 	return IsRemoteChatAgentMethod(method)
@@ -209,7 +209,7 @@ func parseRemoteChatExecutionResult(method string, data []byte) (any, error) {
 			return nil, fmt.Errorf("invalid %s result", method)
 		}
 		return nil, nil
-	case "chat.branch.create", "chat.version.select":
+	case "chat.branch.create":
 		var result ChatTabCreateResult
 		err := json.Unmarshal(data, &result)
 		if err == nil && (result.Snapshot == nil || result.Snapshot.Thread.ID == "") {

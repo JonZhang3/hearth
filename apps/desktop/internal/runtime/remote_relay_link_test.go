@@ -811,7 +811,7 @@ done
 	}
 	t.Cleanup(func() { _ = receipts.Close() })
 	hello := relayTestHello()
-	hello.Capabilities = append(hello.Capabilities, "chat-archive", "chat-history", RemoteChatExecutionCapability, RemoteAttachmentFileCapability)
+	hello.Capabilities = append(hello.Capabilities, "chat-archive", "chat-history", RemoteChatExecutionCapability, RemoteChatRewindCapability, RemoteAttachmentFileCapability)
 	server, err := NewRemoteRelayServer(hello, receipts, hostChats.HandleHosted)
 	if err != nil {
 		t.Fatal(err)
