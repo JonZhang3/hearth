@@ -177,7 +177,7 @@ func (a hearthlingArt) ball(center ui.Point, rx, ry, show float32) {
 	a.p.FillPath(a.oval(center, rx, ry), hearthlingRim.Alpha(show))
 	center.Y += 2 * a.scale
 	a.p.FillPathGradient(a.oval(center, max(0, rx-3), max(0, ry-2)), ui.LinearGradient{Angle: 180, Stops: []ui.GradientStop{
-		{Color: ui.Hex("#744040").Alpha(show), At: 0}, {Color: ui.Hex("#5d3233").Alpha(show), At: 1},
+		{Color: ui.Hex("#a83735").Alpha(show), At: 0}, {Color: ui.Hex("#8a2b2c").Alpha(show), At: 1},
 	}})
 }
 
@@ -229,7 +229,7 @@ func (a hearthlingArt) limbs(k *hearthlingKey, weight, bow float32, d hearthling
 			a.path.Reset().MoveTo(b.X, b.Y).QuadTo(c.X, c.Y, e.X, e.Y)
 			color := ui.RGB(254, 243, 234)
 			if i >= 2 {
-				color = ui.Hex("#96625e")
+				color = ui.Hex("#c0605a")
 			}
 			a.p.StrokePath(a.path, 6*a.scale, color.Alpha(d.tap*d.out))
 		}
@@ -247,11 +247,11 @@ func (a hearthlingArt) sleeve(points *[12]ui.Point, near bool, show float32) {
 			{Color: shoulder.Alpha(show), At: .04}, {Color: arm.Alpha(show), At: .4}, {Color: paw.Alpha(show), At: 1},
 		}})
 	}
-	body, light, dark := ui.Hex("#7a4240"), ui.Hex("#7c4442"), ui.Hex("#6a3b3b")
+	body, light, dark := ui.Hex("#b23735"), ui.Hex("#b83b38"), ui.Hex("#9c3231")
 	if near {
 		// Clear, as it crosses more of the body's own gradient.
 		body = body.Alpha(0)
-		shade := ui.Hex("#4a2628").Alpha(.35)
+		shade := ui.Hex("#651d20").Alpha(.35)
 		fill(-3, 6, shade.Alpha(0), shade, shade)
 	}
 	fill(1.5, -2, body, hearthlingRim, hearthlingRim)
@@ -264,8 +264,8 @@ var hearthlingTaps = [4][6]float32{
 	{170, -153, 185, -150, 191, -132}, {160, -141, 175, -138, 181, -121},
 }
 
-var hearthlingRim = ui.Hex("#a4625c")
-var hearthlingSole = ui.Hex("#613637")
+var hearthlingRim = ui.Hex("#ea7a68")
+var hearthlingSole = ui.Hex("#852a2b")
 var hearthlingBack = ui.LinearGradient{Angle: 180, Stops: []ui.GradientStop{
-	{Color: ui.Hex("#a44240"), At: 0}, {Color: ui.Hex("#743e3d"), At: .38}, {Color: ui.Hex("#603434"), At: 1},
+	{Color: ui.Hex("#c63a37"), At: 0}, {Color: ui.Hex("#a03231"), At: .38}, {Color: ui.Hex("#852a2b"), At: 1},
 }}

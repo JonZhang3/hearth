@@ -384,12 +384,12 @@ func (s hearthlingPose) paint(p *ui.Painter, path *ui.Path, bounds ui.Rect, moti
 // The flame's glow runs down into a warm ember body, which stands apart from
 // the neutral surfaces of both themes. The feet are a little darker for weight.
 var hearthlingGradient = ui.LinearGradient{Angle: 180, Stops: []ui.GradientStop{
-	{Color: ui.Hex("#feb21d"), At: 0},
-	{Color: ui.Hex("#fe9727"), At: .15},
-	{Color: ui.Hex("#fd6b33"), At: .305},
-	{Color: ui.Hex("#f04640"), At: .407},
-	{Color: ui.Hex("#c8403f"), At: .5},
-	{Color: ui.Hex("#9d4240"), At: .61},
-	{Color: ui.Hex("#7e4341"), At: .76},
-	{Color: ui.Hex("#6b3a38"), At: 1},
+	{Color: ui.Hex("#ffc62b"), At: 0},
+	{Color: ui.Hex("#ffa01f"), At: .15},
+	{Color: ui.Hex("#ff6f2a"), At: .305},
+	{Color: ui.Hex("#fc4a38"), At: .407},
+	{Color: ui.Hex("#e5403a"), At: .5},
+	{Color: ui.Hex("#cb3a37"), At: .61},
+	{Color: ui.Hex("#b03534"), At: .76},
+	{Color: ui.Hex("#963030"), At: 1},
 }}
