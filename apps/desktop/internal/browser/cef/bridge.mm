@@ -21,6 +21,7 @@
 #include "automation.h"
 #include "language.h"
 #include "favicon.h"
+#include "local_page.h"
 #include "notification_switches.h"
 
 // A transparent editing surface must let AppKit hit-test the live page below.
@@ -356,19 +357,13 @@ bool Website(const std::string& url) {
 // A page is a website or a local HTML file. Chromium keeps websites from
 // navigating to files; other local files never load as a page.
 bool Allowed(const std::string& url) {
-  if (url == "about:blank" || Website(url)) return true;
-  if (url.size() > 16384) return false;
-  NSURL* parsed = [NSURL URLWithString:[NSString stringWithUTF8String:url.c_str()]];
-  NSString* extension = parsed.path.pathExtension.lowercaseString;
-  return [parsed.scheme.lowercaseString isEqualToString:@"file"] && parsed.host.length == 0 &&
-      ([extension isEqualToString:@"html"] || [extension isEqualToString:@"htm"]);
+  return url == "about:blank" || Website(url) || LocalPage(url);
 }
 
 // A frame inside a page shows what the page chooses, but of the files on disk
 // only what a page may be: an Agent can see all that the page shows.
 bool AllowedInFrame(const std::string& url) {
-  CefURLParts parts;
-  return !CefParseURL(url, parts) || CefString(&parts.scheme).ToString() != "file" || Allowed(url);
+  return !LocalFile(url) || LocalPage(url);
 }
 
 class Client;

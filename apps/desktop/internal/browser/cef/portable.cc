@@ -9,6 +9,7 @@
 #include <thread>
 
 #include "favicon.h"
+#include "local_page.h"
 #include "notification_switches.h"
 #include "renderer_usage.h"
 #include "automation.h"
@@ -113,20 +114,12 @@ bool website(const std::string& url) {
 // A page is a website or a local HTML file. Chromium keeps websites from
 // navigating to files; other local files never load as a page.
 bool allowed(const std::string& url) {
-  if (url == "about:blank" || website(url)) return true;
-  CefURLParts p;
-  if (!CefParseURL(url, p) || CefString(&p.scheme).ToString() != "file" ||
-      !CefString(&p.host).empty()) return false;
-  auto path = CefString(&p.path).ToString();
-  for (char& c : path)
-    if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
-  return path.ends_with(".html") || path.ends_with(".htm");
+  return url == "about:blank" || website(url) || LocalPage(url);
 }
 // A frame inside a page shows what the page chooses, but of the files on disk
 // only what a page may be: an Agent can see all that the page shows.
 bool allowed_in_frame(const std::string& url) {
-  CefURLParts p;
-  return !CefParseURL(url, p) || CefString(&p.scheme).ToString() != "file" || allowed(url);
+  return !LocalFile(url) || LocalPage(url);
 }
 
 class Page;
