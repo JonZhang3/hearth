@@ -376,7 +376,7 @@ func (d *desktop) chatDetailsProjectMenu(ctx *n.Context, project c.ProjectWithWo
 			n.Text(ctx, displayPath[split:]).MaxWidthPercent(100).Shrink(0).SingleLine().TextColor(tone)
 		})
 	}}).FillWidth().Radius(u.RadiusLG).Justify(n.Start).FontWeight(400)
-	state := n.Local(trigger, "chat-project-menu", func() u.ContextMenuState { return u.ContextMenuState{FitContent: true} })
+	state := n.Local(trigger, "chat-project-menu", func() u.ContextMenuState { return u.ContextMenuState{MatchTriggerWidth: true} })
 	actions := []u.ContextMenuAction{}
 	if w.Availability != "available" {
 		actions = append(actions, u.ContextMenuAction{ID: "copy", Label: tr.FileExplorerCopyPath(), Icon: "CopyLinkIcon"})

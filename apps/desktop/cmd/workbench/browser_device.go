@@ -279,7 +279,6 @@ func (d *desktop) browserDeviceToolbar(ctx *n.Context, page *browserPage) {
 	v := page.tab.Viewport
 	s := &page.device
 	metrics := page.browserDeviceRenderMetrics()
-	s.menu.AlignTriggerStart = true
 	const iconButtonWidth = 28
 	compact := s.areaW < 600
 	fieldWidth, gap, padding := float32(76), float32(4), float32(8)
@@ -373,7 +372,7 @@ func (d *desktop) browserDeviceToolbar(ctx *n.Context, page *browserPage) {
 func (d *desktop) browserDeviceScaleMenu(ctx *n.Context, page *browserPage, metrics b.ViewportMetrics, padding, chevron float32) {
 	t, tr := d.theme, d.tr
 	menu := &page.device.zoomMenu
-	menu.AlignTriggerStart, menu.FitContent, menu.MinWidth = true, true, 136
+	menu.FitContent, menu.MinWidth = true, 136
 	selected := page.tab.Viewport.ScalePercent
 	display := 100
 	if metrics.Scale > 0 {

@@ -82,7 +82,7 @@ func (t *Theme) HoverCard(ctx *n.Context, state *HoverCardState, anchor n.Elemen
 	}
 	motion := &state.motion
 	if *open && !motion.present {
-		motion.start(ctx, false)
+		motion.start(ctx)
 	}
 	if !*open && !motion.measured {
 		motion.present = false

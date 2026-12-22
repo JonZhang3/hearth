@@ -327,7 +327,7 @@ func (d *desktop) simulatorMenuBar(ctx *n.Context, state *simulatorTabView) {
 }
 
 func (d *desktop) simulatorMenu(ctx *n.Context, menu *u.ContextMenuState, label string, actions []simulatorAction) {
-	menu.AlignTriggerStart, menu.FitContent = true, true
+	menu.FitContent = true
 	button := d.theme.Button(ctx, u.ButtonOptions{Label: label, Variant: u.ButtonGhost, Size: "sm", Popup: n.PopupMenu, Expanded: menu.Open}).
 		FontWeight(400).Shrink(0)
 	options := make([]u.ContextMenuAction, 0, len(actions))
@@ -387,7 +387,6 @@ func (d *desktop) simulatorPicker(ctx *n.Context, state *simulatorTabView) {
 	menu := &state.menus.picker
 	menu.AlignEnd = true
 	menu.FitContent = true
-	menu.RevealFromTrigger = true
 	menu.ListMaxHeight = 320
 	disabled := state.booting || state.shuttingDown
 	button := t.ButtonBase(ctx, disabled).Role(n.RolePopUpButton).HasPopup(n.PopupMenu).Expanded(menu.Open)

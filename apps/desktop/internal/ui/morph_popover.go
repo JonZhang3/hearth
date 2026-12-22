@@ -36,7 +36,7 @@ func (t *Theme) MorphPopover(c *native.Context, s *MorphPopoverState, anchor nat
 		option = options[0]
 	}
 	if *open && !s.present {
-		s.start(c, false)
+		s.start(c)
 		s.contentWidth, s.layoutWidth = 0, 0
 	}
 	if !*open && !s.measured {

@@ -323,8 +323,6 @@ func (d *desktop) portChips(ctx *n.Context, ports []c.ListeningPort, dismiss fun
 	if extra == "" {
 		return
 	}
-	// Above attaches the menu to its button, so a press in it stays inside
-	// the popover that holds the row.
 	anchor := n.Box(ctx.Key("all-ports")).Shrink(0)
 	menu := n.Local(anchor, "menu", func() u.ContextMenuState {
 		return u.ContextMenuState{Above: true, FitContent: true, MinWidth: 168, ListMaxHeight: 280}

@@ -8,15 +8,15 @@ import (
 
 // popupMotion owns the shared reveal and exit of a measured transient surface.
 type popupMotion struct {
-	present, target, measured, instant bool
-	started                            time.Time
-	from, progress                     float32
-	bounds                             n.Rect
-	collapsed                          [4]float32
+	present, target, measured bool
+	started                   time.Time
+	from, progress            float32
+	bounds                    n.Rect
+	collapsed                 [4]float32
 }
 
-func (s *popupMotion) start(c *n.Context, instant bool) {
-	*s = popupMotion{present: true, target: true, measured: instant, instant: instant, started: c.Now()}
+func (s *popupMotion) start(c *n.Context) {
+	*s = popupMotion{present: true, target: true, started: c.Now()}
 }
 
 func (s *popupMotion) setCollapseBounds(bounds n.Rect, originX, originY float32) {
@@ -67,9 +67,6 @@ func (t *Theme) advancePopupMotion(c *n.Context, s *popupMotion, open bool) {
 	if c.Preferences().ReduceMotion {
 		duration, ease = t.Tokens.Duration("motion-fast"), t.Tokens.Easing("easing-emphasized")
 	}
-	if s.instant {
-		duration = 0
-	}
 	elapsed := c.Now().Sub(s.started)
 	if elapsed >= duration {
 		s.progress = target
@@ -82,10 +79,6 @@ func (t *Theme) advancePopupMotion(c *n.Context, s *popupMotion, open bool) {
 
 func (t *Theme) paintPopupMotion(c *n.Context, panel, shadow n.Element, s *popupMotion, radius float32, elevation string) {
 	panel.Opacity(s.progress)
-	if s.instant {
-		t.Tokens.Elevate(panel, elevation)
-		return
-	}
 	if !s.measured {
 		return
 	}

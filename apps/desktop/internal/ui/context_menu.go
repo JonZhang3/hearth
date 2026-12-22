@@ -26,29 +26,29 @@ type ContextMenuAction struct {
 
 // ContextMenuState retains the closing surface without retaining input ownership.
 type ContextMenuState struct {
-	Width    float32
-	AlignEnd bool
-	// AlignTriggerStart places a below-trigger menu at the trigger's left edge.
-	AlignTriggerStart bool
-	Above             bool
-	MinWidth          float32
-	FitContent        bool
+	Width      float32
+	AlignEnd   bool
+	Above      bool
+	MinWidth   float32
+	FitContent bool
+	// MatchTriggerWidth makes the menu at least as wide as its trigger and
+	// reveals it from the middle of its own edge, not the trigger's middle.
+	MatchTriggerWidth bool
 	ListMaxHeight     float32
-	// RevealFromTrigger uses the Select reveal for menus opened by a picker.
-	RevealFromTrigger bool
 	Open              bool
 	popupMotion
-	livePopup           n.Element
+	livePopup n.Element
+	// exitBuilt records that the menu's own trigger built its closing surface.
+	exitBuilt           bool
 	originX, originY    float32
 	actions             []ContextMenuAction
 	footer              []ContextMenuAction
 	listScroll          n.ScrollState
-	keyboard            bool
 	triggerOpened       bool
-	pointAnchored       bool
 	keyboardInvocation  bool
 	closeOnTriggerClick bool
 	pointerOpen         bool
+	pointerAnchored     bool
 	pointerX, pointerY  float32
 }
 
@@ -98,18 +98,22 @@ func (t *Theme) drawMenuHighlight(layer n.Element, h menuHighlight) {
 	layer.Left(x).Top(y).Size(h.bounds.W, h.bounds.H).Radius(RadiusLG).Background(fill)
 }
 
-const contextMenuInset = 6
+// Menus share the Select's panel inset and row rhythm.
+const (
+	contextMenuInset = 4
+	contextMenuGap   = 4
+)
 
 func (t *Theme) contextSurface(c *n.Context, panel n.Element, s *ContextMenuState) {
 	t.PopoverSurface(c, panel, RadiusXL)
-	panel.Width(max(224, s.Width)).Padding(contextMenuInset).FontSize(t.SmallFontSize()).FontWeight(400).AttachEdgeMargin(8)
+	panel.Width(max(224, s.Width)).Padding(contextMenuInset).Gap(contextMenuGap).FontSize(t.UIFontSize).FontWeight(400).AttachEdgeMargin(8)
 	if s.ListMaxHeight > 0 {
 		panel.PaddingX(0)
 	}
 }
 
 func (t *Theme) contextMenuContentWidth(c *n.Context, actions []ContextMenuAction, minimum float32) float32 {
-	size := t.UIFontSize - 1
+	size := t.UIFontSize
 	width := minimum
 	if width <= 0 {
 		width = 224
@@ -118,36 +122,33 @@ func (t *Theme) contextMenuContentWidth(c *n.Context, actions []ContextMenuActio
 		label, _ := c.MeasureText(10000, n.Span{Text: action.Label, Font: t.UIFont, Size: size, Weight: 400})
 		// Surface padding, border, row insets, the leading glyph and a pixel
 		// on each side for rounding the measured label.
-		rowWidth := label + 62
+		rowWidth := label + 56
 		// Room for the check whether or not it shows, so that the menu keeps
 		// its width as a row is checked.
 		if action.Checked != nil && !action.OmitIconPlaceholder {
-			rowWidth += 26
+			rowWidth += 24
 		}
 		if action.OmitIconPlaceholder {
 			// Device rows need room for the scroll gutter and only the active check.
 			gutter := (n.ScrollbarStyle{}).Resolve(c.Theme()).TrackWidth
 			rowWidth = label + 2 + contextMenuInset + 20 + gutter + 8
 			if action.Checked != nil && *action.Checked {
-				rowWidth += 26
+				rowWidth += 24
 			}
 		}
 		if action.Hint != "" {
 			hint, _ := c.MeasureText(10000, n.Span{Text: action.Hint, Font: t.UIFont, Size: size, Weight: 400})
-			rowWidth += hint + 16
+			rowWidth += hint + 14
 		}
 		if action.Value != "" {
 			value, _ := c.MeasureText(10000, n.Span{Text: action.Value, Font: t.UIFont, Size: size, Weight: 400})
-			rowWidth += value + 10
+			rowWidth += value + 8
 		}
 		if len(action.Children) > 0 {
 			rowWidth += 22
-			if action.Value == "" {
-				rowWidth += 2
-			}
 		}
 		if len(action.HintKeys) > 0 {
-			rowWidth += 6
+			rowWidth += 4
 		}
 		for _, key := range action.HintKeys {
 			hint, _ := c.MeasureText(10000, n.Span{Text: key, Font: t.UIFont, Size: t.UIFontSize - 2, Weight: 500})
@@ -168,20 +169,21 @@ func (t *Theme) contextItem(c *n.Context, item n.Element, action ContextMenuActi
 	if action.Description != "" {
 		label += ". " + action.Description
 	}
-	item.Cursor(t.ActionCursor(action.Disabled)).Label(label).FillWidth().MinHeight(0).Padding(8, 10).Gap(10).Radius(RadiusLG).Row().AlignItems(n.Center).Justify(n.Start).FontSize(t.SmallFontSize()).LineHeight(1.5).FontWeight(400).Disabled(action.Disabled).DimDisabled(false)
+	item.Cursor(t.ActionCursor(action.Disabled)).Label(label).FillWidth().MinHeight(0).Padding(6, 10).Gap(8).Radius(RadiusLG).Row().AlignItems(n.Center).Justify(n.Start).FontSize(t.UIFontSize).LineHeight(1.5).FontWeight(400).Disabled(action.Disabled).DimDisabled(false)
 	if action.Disabled {
 		item.Opacity(.4)
 	}
 	if action.Destructive {
 		item.TextColor(t.Tokens.Color("destructive"))
 	}
+	fill := n.Transparent
 	if !action.Disabled && item.Highlighted() {
-		fill := t.Tokens.Color("state-hover")
+		fill = t.Tokens.Color("state-hover")
 		if action.Destructive {
 			fill = t.Tokens.Color("destructive").Alpha(.1)
 		}
-		item.Background(fill)
 	}
+	item.Background(t.color(item, "fill", fill, false))
 	// The check takes room at the end of the row only while it shows.
 	checkProgress := float32(0)
 	if action.Checked != nil {
@@ -202,11 +204,11 @@ func (t *Theme) contextItem(c *n.Context, item n.Element, action ContextMenuActi
 			n.Box(c).Size(16, 16).Shrink(0)
 		}
 		if action.Description == "" {
-			n.Text(c, action.Label).Grow(1).MinWidth(0).SingleLine().FontSize(t.SmallFontSize()).FontWeight(400)
+			n.Text(c, action.Label).Grow(1).MinWidth(0).SingleLine()
 		} else {
 			n.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-				n.Text(c, action.Label).FontSize(t.SmallFontSize()).FontWeight(400)
-				n.Text(c, action.Description).FontSize(t.SmallFontSize()).TextColor(t.Tokens.Color("muted-foreground"))
+				n.Text(c, action.Label)
+				n.Text(c, action.Description).FontSize(t.CaptionFontSize()).TextColor(t.Tokens.Color("muted-foreground"))
 			})
 		}
 		if len(action.HintKeys) > 0 {
@@ -415,37 +417,26 @@ func (t *Theme) contextMenu(c *n.Context, s *ContextMenuState, trigger n.Element
 	opening := s.Open && (!wasOpen || !s.target || pointerOpen)
 	if opening {
 		s.listScroll = n.ScrollState{}
-		s.keyboard = s.keyboardInvocation
-		s.triggerOpened = !pointerOpen && (clicked || primary && s.keyboard)
-		s.pointAnchored = s.triggerOpened || pointerOpen
+		s.triggerOpened = !pointerOpen && (clicked || primary && s.keyboardInvocation)
+		s.pointerAnchored = pointerOpen
 		b := trigger.Bounds()
 		x, y, over := trigger.PointerPosition()
 		s.originX, s.originY = b.X+b.W, b.Y+b.H
-		if s.triggerOpened && s.AlignTriggerStart {
-			s.originX = b.X
-		}
-		if over && !s.triggerOpened {
+		if over {
 			s.originX, s.originY = trigger.LocalToWindow(x, y)
 		}
 		if pointerOpen {
-			s.keyboard = false
 			s.originX, s.originY = trigger.LocalToWindow(s.pointerX, s.pointerY)
 		}
-		if s.Above && s.triggerOpened {
-			s.originX, s.originY = b.X+b.W/2, b.Y
-		}
-		s.start(c, s.keyboard && !s.RevealFromTrigger)
+		s.start(c)
 	}
 	var anchor, shadow n.Element
-	if s.Open && (s.pointAnchored || !s.instant) {
+	if s.Open {
 		n.Overlay(c, func() {
-			if s.pointAnchored {
-				// Keep the invocation point stable as the trigger settles.
+			if s.pointerAnchored {
 				anchor = n.Box(c).Key(&s.originX).Absolute().Left(s.originX).Top(s.originY).Size(0, 0).IgnoreInput(true).AccessHidden(true)
 			}
-			if !s.instant {
-				shadow = n.Box(c).Key(&s.collapsed).Absolute().Size(0, 0).IgnoreInput(true).AccessHidden(true)
-			}
+			shadow = n.Box(c).Key(&s.collapsed).Absolute().Size(0, 0).IgnoreInput(true).AccessHidden(true)
 		})
 	}
 	chosen := ""
@@ -457,25 +448,35 @@ func (t *Theme) contextMenu(c *n.Context, s *ContextMenuState, trigger n.Element
 		}
 		t.observeTransientInput(panel)
 		t.contextSurface(c, panel, s)
-		if s.FitContent {
-			width := t.contextMenuContentWidth(c, actions, s.MinWidth)
+		if s.FitContent || s.MatchTriggerWidth {
+			minimum := s.MinWidth
+			if s.MatchTriggerWidth {
+				minimum = max(minimum, trigger.Bounds().W)
+			}
+			width := t.contextMenuContentWidth(c, actions, minimum)
 			panel.Width(t.contextMenuContentWidth(c, footer, width))
 		}
 		if s.Above && s.triggerOpened {
 			panel.AttachTo(trigger, n.AnchorTop, n.AnchorBottom).Margin(0, 0, PopupTriggerGap, 0)
+		} else if s.triggerOpened {
+			at, edge := n.AnchorBottomLeft, n.AnchorTopLeft
+			if s.AlignEnd {
+				at, edge = n.AnchorBottomRight, n.AnchorTopRight
+			}
+			panel.AttachTo(trigger, at, edge).Margin(PopupTriggerGap, 0, 0, 0)
 		} else if anchor.Valid() {
 			edge := n.AnchorTopLeft
 			if s.AlignEnd {
 				edge = n.AnchorTopRight
 			}
-			if s.triggerOpened {
-				panel.AttachTo(anchor, n.AnchorBottomLeft, edge).Margin(PopupTriggerGap, 0, 0, 0)
-			} else {
-				panel.AttachTo(anchor, n.AnchorTopLeft, edge)
-			}
+			panel.AttachTo(anchor, n.AnchorTopLeft, edge)
 		}
-		if s.RevealFromTrigger && s.triggerOpened {
-			s.measureFromTrigger(c, panel.Bounds(), trigger.Bounds())
+		if s.triggerOpened {
+			bounds, from := panel.Bounds(), trigger.Bounds()
+			if s.MatchTriggerWidth {
+				from.X, from.W = bounds.X, bounds.W
+			}
+			s.measureFromTrigger(c, bounds, from)
 		} else {
 			s.measure(c, panel.Bounds(), s.originX, s.originY)
 		}
@@ -519,7 +520,7 @@ func (t *Theme) contextMenu(c *n.Context, s *ContextMenuState, trigger n.Element
 							}
 						}
 						t.PopoverSurface(c, panel, RadiusXL)
-						panel.Width(width).Padding(6)
+						panel.Width(width).Padding(contextMenuInset).Gap(contextMenuGap)
 						t.Tokens.Elevate(panel, "floating")
 						for _, child := range action.Children {
 							entry := m.Item()
@@ -549,6 +550,8 @@ func (t *Theme) contextMenu(c *n.Context, s *ContextMenuState, trigger n.Element
 	t.advancePopupMotion(c, &s.popupMotion, s.Open)
 	if popup.Valid() {
 		t.paintPopupMotion(c, popup, shadow, &s.popupMotion, RadiusXL, "floating")
+	} else {
+		s.exitBuilt = t.contextMenuExit(c, s)
 	}
 	return chosen
 }
@@ -558,12 +561,12 @@ func (t *Theme) contextMenuSections(c *n.Context, s *ContextMenuState, actions, 
 		_, windowHeight := c.Size()
 		reserved := float32(24)
 		if len(footer) > 0 {
-			reserved += 9 + float32(len(footer))*(16+1.5*t.SmallFontSize())
+			reserved += 1 + contextMenuGap + float32(len(footer))*(12+contextMenuGap+1.5*t.UIFontSize)
 		}
 		height := min(s.ListMaxHeight, max(0, windowHeight-reserved))
 		// Extend the viewport to the panel edge while keeping rows clear of the scrollbar.
 		gutter := (n.ScrollbarStyle{}).Resolve(c.Theme()).TrackWidth
-		list := n.Scroll(c).Column().TrackScroll(&s.listScroll).FillWidth().Shrink(0).MaxHeight(height).
+		list := n.Scroll(c).Column().Gap(contextMenuGap).TrackScroll(&s.listScroll).FillWidth().Shrink(0).MaxHeight(height).
 			PaddingStart(contextMenuInset).PaddingEnd(gutter)
 		background := t.Tokens.Color("popover")
 		list.DrawOver(func(p *n.Painter, rect n.Rect) {
@@ -577,8 +580,8 @@ func (t *Theme) contextMenuSections(c *n.Context, s *ContextMenuState, actions, 
 	if len(footer) > 0 {
 		if s.ListMaxHeight > 0 {
 			// The list already ends at its viewport edge, so the separator sits directly below it.
-			n.Column(c).FillWidth().Shrink(0).PaddingX(contextMenuInset).Children(func() {
-				t.contextSeparator(c).Margin(0, -4, 4, -4)
+			n.Column(c).FillWidth().Shrink(0).PaddingX(contextMenuInset).Gap(contextMenuGap).Children(func() {
+				t.contextSeparator(c)
 				render(footer)
 			})
 		} else {
@@ -588,25 +591,36 @@ func (t *Theme) contextMenuSections(c *n.Context, s *ContextMenuState, actions, 
 	}
 }
 
-// ContextMenuExit must be built at the application overlay root even when the
-// source row moved groups. It never holds focus or catches pointer events.
+// ContextMenuExit finishes closing a menu whose trigger may be gone, such as
+// the row of an archived Chat. Build it at the application overlay root. It
+// leaves the exit to the trigger while that is still built.
 func (t *Theme) ContextMenuExit(c *n.Context, s *ContextMenuState) {
+	if s.exitBuilt {
+		s.exitBuilt = false
+		return
+	}
+	t.contextMenuExit(c, s)
+}
+
+// contextMenuExit paints the closing surface and reports whether it did. It
+// never holds focus or catches pointer events.
+func (t *Theme) contextMenuExit(c *n.Context, s *ContextMenuState) bool {
 	// MyGo can dismiss after building the live popup. Its handle is only
 	// valid for that build pass, even when consecutive passes share a clock tick.
 	if s.Open || !s.present || s.livePopup.Valid() {
-		return
+		return false
 	}
 	if !s.measured {
 		s.present, s.target = false, false
-		return
+		return false
 	}
 	t.advancePopupMotion(c, &s.popupMotion, false)
 	if !s.present {
-		return
+		return false
 	}
 	n.Overlay(c, func() {
-		shadow := n.Box(c).Key(&s.collapsed).Absolute().ZIndex(-1).IgnoreInput(true).AccessHidden(true)
-		panel := n.Column(c).Key(s).Absolute().ZIndex(-1).Left(s.bounds.X).Top(s.bounds.Y).IgnoreInput(true).AccessHidden(true)
+		shadow := n.Box(c).Key(&s.collapsed).Absolute().IgnoreInput(true).AccessHidden(true)
+		panel := n.Column(c).Key(s).Absolute().Left(s.bounds.X).Top(s.bounds.Y).IgnoreInput(true).AccessHidden(true)
 		t.contextSurface(c, panel, s)
 		panel.Size(s.bounds.W, s.bounds.H)
 		t.paintPopupMotion(c, panel, shadow, &s.popupMotion, RadiusXL, "floating")
@@ -634,6 +648,7 @@ func (t *Theme) ContextMenuExit(c *n.Context, s *ContextMenuState) {
 			})
 		})
 	})
+	return true
 }
 
 func (t *Theme) contextMenuHeading(c *n.Context, label string) {
@@ -643,5 +658,5 @@ func (t *Theme) contextMenuHeading(c *n.Context, label string) {
 }
 
 func (t *Theme) contextSeparator(c *n.Context) n.Element {
-	return n.Box(c).FillWidth().Height(1).Shrink(0).Margin(4, -4, 4, -4).Background(t.Tokens.Color("edge")).AccessHidden(true)
+	return t.selectSeparator(c)
 }

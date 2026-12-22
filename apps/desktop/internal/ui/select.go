@@ -177,7 +177,7 @@ func (t *Theme) selectChoice(c *n.Context, values []string, options []SelectOpti
 			t.SelectChevron(c, trigger, state.open, o.ChevronSize)
 		})
 		if state.open && !state.present {
-			state.start(c, false)
+			state.start(c)
 			state.scroll = n.ScrollState{}
 		}
 		if !state.open && !state.measured {
@@ -414,7 +414,7 @@ func (t *Theme) selectOption(c *n.Context, item n.Element, option SelectOption, 
 
 // selectSeparator is the same hairline that divides a popover's footer.
 func (t *Theme) selectSeparator(c *n.Context) n.Element {
-	return n.Box(c).FillWidth().Height(1).MarginX(-4).Shrink(0).Background(t.Tokens.Color("edge")).AccessHidden(true)
+	return n.Box(c).AlignSelf(n.Stretch).Height(1).MarginX(-4).Shrink(0).Background(t.Tokens.Color("edge")).AccessHidden(true)
 }
 
 // SelectTrigger gives a ButtonBase the shared Select trigger skin: size,
