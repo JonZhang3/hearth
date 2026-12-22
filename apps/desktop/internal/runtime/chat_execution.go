@@ -585,6 +585,11 @@ func (service *ChatService) resolveChatLaunch(thread c.ChatThread) (*chatLaunchT
 	if n := target.native; n != nil && (n.CWD != worktree.Path || n.ProviderInstanceID != target.config.InstanceID || n.Provider != target.config.Kind) {
 		return nil, errors.New("Provider session ownership mismatch")
 	}
+	if target.native != nil {
+		if err := service.storage.passClaudeRewind(context.Background(), target.native, target.env, target.home); err != nil {
+			return nil, err
+		}
+	}
 	return target, nil
 }
 

@@ -103,7 +103,12 @@ func (p *chatProviderTurn) bind(cursor, sessionID string) error {
 		return err
 	}
 	p.boundSessionID = sessionID
-	if p.config.Kind == "claude" && p.priorAssistant != "" && p.resume == cursor {
+	if p.config.Kind == "claude" && p.resume == cursor {
+		if p.priorAssistant == "" {
+			// Claude has yet to reply to anything. The message's own place in the
+			// session tells what came before it.
+			return p.recordEditBoundary(sessionID, "before-message", p.execution.input.MessageID)
+		}
 		return p.recordEditBoundary(sessionID, "through-message", p.priorAssistant)
 	}
 	if p.resume == "" && sessionID != "" {

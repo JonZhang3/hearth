@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strconv"
@@ -3534,8 +3535,9 @@ done
 	}
 }
 
-// rewindFixture is a Chat whose Claude keeps one transcript line per message
-// and records how it was launched and what it was sent.
+// rewindFixture is a Chat whose Claude remembers, like the real one, what its
+// transcript holds: the branch it ended a turn on last, since the compaction
+// there, or up to the message it resumes at.
 type rewindFixture struct {
 	t       *testing.T
 	service *ChatService
@@ -3553,24 +3555,54 @@ if '--version' in sys.argv:
 if os.path.exists(os.path.join(root, 'broken')): sys.exit(1)
 args = sys.argv[1:]
 def value(flag): return args[args.index(flag) + 1] if flag in args else ''
-def log(name, text): open(os.path.join(root, name), 'a').write(text + '\n')
-first = not os.path.exists(os.path.join(root, 'launches'))
-session = value('--resume') or (`+strconv.Quote(session)+` if first else str(uuid.uuid4()))
-log('launches', value('--resume-session-at') or ('resume' if value('--resume') else 'new'))
-transcript = os.path.join(root, 'home', '.claude', 'projects', 'worktree', session + '.jsonl')
 def out(**event): print(json.dumps(event), flush=True)
+memory = os.path.join(root, 'memory')
+session = value('--resume') or (str(uuid.uuid4()) if os.path.exists(memory) else `+strconv.Quote(session)+`)
+transcript = os.path.join(root, 'home', '.claude', 'projects', 'worktree', session + '.jsonl')
+rows, branch = {}, []
+def add(type, id, text, **more):
+    rows[id] = {'type': type, 'uuid': id, 'parentUuid': branch[-1] if branch else None, 'sessionId': session, 'text': text, **more}
+    branch.append(id)
+    save(rows[id])
+def save(row):
+    with open(transcript, 'a') as f: f.write(json.dumps(row, separators=(',', ':')) + '\n')
+def end(**event):
+    save({'type': 'last-prompt', 'leafUuid': branch[-1], 'sessionId': session})
+    out(type='result', session_id=session, **event)
+if value('--resume'):
+    leaf = None
+    for line in open(transcript):
+        row = json.loads(line)
+        leaf = row.get('leafUuid', leaf)
+        if 'uuid' in row: rows[row['uuid']] = row
+    at = leaf
+    for id in rows:
+        if rows[id]['parentUuid'] == at: at = id
+    while at: branch.insert(0, at); at = rows[at]['parentUuid']
+    cut = value('--resume-session-at')
+    if cut and cut not in branch:
+        out(type='result', subtype='error_during_execution', is_error=True, errors=['No message found with message.uuid of: ' + cut]); sys.exit(1)
+    if cut: del branch[branch.index(cut) + 1:]
 for line in sys.stdin:
     event = json.loads(line)
     if event['type'] == 'control_request':
         out(type='control_response', response={'request_id': event['request_id'], 'subtype': 'success', 'response': {}})
+        if event['request']['subtype'] == 'interrupt': end(subtype='error_during_execution')
     elif event['type'] == 'user':
-        text = event['message']['content'][0]['text']
-        log('prompts', text)
-        reply = 'reply-to-' + text
+        text = event['message']['content'][-1]['text']
+        add('user', event['uuid'], text)
+        with open(memory, 'a') as f: f.write('+'.join(rows[id]['text'] for id in branch if rows[id]['type'] != 'system') + '\n')
         out(type='system', subtype='init', session_id=session)
-        open(transcript, 'a').write(json.dumps({'type': 'assistant', 'uuid': reply}, separators=(',', ':')) + '\n')
+        out(type='command_lifecycle', command_uuid=event['uuid'], state='started', session_id=session)
+        if text == 'unanswered': continue
+        if text == 'compacted':
+            branch.clear()
+            add('system', str(uuid.uuid4()), 'boundary', subtype='compact_boundary')
+            add('user', str(uuid.uuid4()), 'summary')
+        reply = 'reply-to-' + text
+        add('assistant', reply, reply)
         out(type='assistant', uuid=reply, session_id=session, message={'id': reply, 'content': [{'type': 'text', 'text': reply}]})
-        out(type='result', subtype='success', session_id=session)
+        end(subtype='success')
 `)
 	return rewindFixture{t: t, service: service, storage: storage, root: root}
 }
@@ -3601,18 +3633,45 @@ func (f rewindFixture) contents() []string {
 	}
 }
 
+func (f rewindFixture) start(text string) {
+	f.t.Helper()
+	if _, err := f.service.StartTurn(c.ChatSendInput{ThreadID: "chat", CommandID: uuid.NewString(), MessageID: "user-" + text, Content: text, CreatedAt: chatNow()}); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
 func (f rewindFixture) send(texts ...string) {
 	f.t.Helper()
 	for _, text := range texts {
-		if _, err := f.service.StartTurn(c.ChatSendInput{ThreadID: "chat", CommandID: uuid.NewString(), MessageID: "user-" + text, Content: text, CreatedAt: chatNow()}); err != nil {
-			f.t.Fatal(err)
-		}
+		f.start(text)
 		f.contents()
 	}
 }
 
-func (f rewindFixture) lines(name string) []string {
-	raw, _ := os.ReadFile(filepath.Join(f.root, name))
+// edit sends an edited message in place of one the user sent.
+func (f rewindFixture) edit(message, text string) {
+	f.t.Helper()
+	if _, err := f.service.RewindChat(f.t.Context(), c.ChatRewindInput{ThreadID: "chat", MessageID: message, OperationID: uuid.NewString(), Edit: &c.ChatRewindEdit{Content: text}}); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+// stop ends the reply to a message Claude leaves unanswered.
+func (f rewindFixture) stop() {
+	f.t.Helper()
+	awaitChat(f.t, f.storage, "a running reply", func(snapshot *c.ChatThreadSnapshot) bool {
+		last := snapshot.Messages[len(snapshot.Messages)-1]
+		return strings.Contains(last.Content, "unanswered") && last.Status == "done"
+	})
+	if err := f.service.Interrupt(f.t.Context(), "chat"); err != nil {
+		f.t.Fatal(err)
+	}
+	f.contents()
+}
+
+// memory lists what Claude had of the conversation at each message.
+func (f rewindFixture) memory() []string {
+	raw, _ := os.ReadFile(filepath.Join(f.root, "memory"))
 	return strings.Fields(string(raw))
 }
 
@@ -3637,12 +3696,9 @@ func TestEditingAnEarlierMessageContinuesFromThere(t *testing.T) {
 		}
 		f.expect(f.contents(), "one", "reply-to-one", "changed", "reply-to-changed")
 	}
-	f.expect(f.lines("prompts"), "one", "two", "three", "changed")
+	f.service.releaseIdleProvider("chat")
 	f.send("next")
-	f.expect(f.lines("launches"), "new", "reply-to-one")
-	if native, err := f.storage.readChatNativeSession("chat"); err != nil || native.ClaudeRewind != "" {
-		t.Fatalf("a later resume would drop the new messages: %+v %v", native, err)
-	}
+	f.expect(f.memory()[3:], "one+reply-to-one+changed", "one+reply-to-one+changed+reply-to-changed+next")
 	if count := sqliteCount(t, f.storage, `SELECT COUNT(*) FROM chat_replaced_items WHERE thread_id='chat' AND kind='message'`); count != 4 {
 		t.Fatalf("%d replaced messages are stored", count)
 	}
@@ -3716,9 +3772,78 @@ func TestRewindReturnsTheMessageToTheComposer(t *testing.T) {
 	if sqliteCount(t, f.storage, `SELECT COUNT(*) FROM chats WHERE active_thread_id='chat' AND state='active'`) != 1 {
 		t.Fatal("the Chat left the list")
 	}
-	f.expect(f.lines("prompts"), "one", "two")
 	f.send("again")
-	f.expect(f.lines("launches"), "new", "new")
+	f.expect(f.memory(), "one", "one+reply-to-one+two", "again")
+}
+
+// A message stays in the Chat when its reply is stopped, so Claude must keep it
+// too, wherever the Chat goes back to later: as the first message ever, and as
+// the first one after going back.
+func TestRewoundClaudeKeepsAMessageWhoseReplyWasStopped(t *testing.T) {
+	t.Parallel()
+	f := newRewindFixture(t)
+	f.start("unanswered")
+	f.stop()
+	f.send("one")
+	f.edit("user-one", "two")
+	f.expect(f.contents(), "unanswered", "two", "reply-to-two")
+	f.send("three")
+	f.edit("user-three", "unanswered")
+	f.stop()
+	f.send("four")
+	f.edit("user-four", "five")
+	f.expect(f.contents(), "unanswered", "two", "reply-to-two", "unanswered", "five", "reply-to-five")
+	const kept = "unanswered+two+reply-to-two+"
+	f.expect(f.memory(), "unanswered", "unanswered+one", "unanswered+two", kept+"three", kept+"unanswered", kept+"unanswered+four", kept+"unanswered+five")
+}
+
+// Claude cannot resume at a message from before a compaction. Going back there
+// must still give it the conversation up to that message, without what had been
+// taken back by then, and leave the Chat able to continue and to go back again.
+func TestRewindPassesAClaudeCompaction(t *testing.T) {
+	t.Parallel()
+	f := newRewindFixture(t)
+	f.send("one", "gone")
+	f.edit("user-gone", "two")
+	f.contents()
+	f.send("three", "compacted", "four")
+	f.edit("user-four", "five")
+	f.contents()
+	f.edit("user-three", "six")
+	f.expect(f.contents(), "one", "reply-to-one", "two", "reply-to-two", "six", "reply-to-six")
+	f.service.releaseIdleProvider("chat")
+	f.send("seven")
+	f.edit("user-seven", "eight")
+	f.contents()
+	const kept = "one+reply-to-one+two+reply-to-two+six"
+	f.expect(f.memory()[5:], "summary+reply-to-compacted+four", "summary+reply-to-compacted+five", kept, kept+"+reply-to-six+seven", kept+"+reply-to-six+eight")
+}
+
+// Another client can compact the session before the Chat's next message, when
+// Claude has yet to go back. The Chat must continue from its own messages
+// instead of failing each one.
+func TestRewoundChatOutlivesACompactionElsewhere(t *testing.T) {
+	t.Parallel()
+	f := newRewindFixture(t)
+	f.send("one", "two")
+	if _, err := f.service.RewindChat(t.Context(), c.ChatRewindInput{ThreadID: "chat", MessageID: "user-two", OperationID: uuid.NewString()}); err != nil {
+		t.Fatal(err)
+	}
+	transcripts, _ := filepath.Glob(filepath.Join(f.root, "home", ".claude", "projects", "worktree", "*.jsonl"))
+	if len(transcripts) != 1 {
+		t.Fatalf("the Chat left its session: %q", transcripts)
+	}
+	raw, err := os.ReadFile(transcripts[0])
+	if err == nil {
+		err = os.WriteFile(transcripts[0], append(raw, `{"type":"system","subtype":"compact_boundary","uuid":"elsewhere","parentUuid":null,"text":""}
+{"type":"last-prompt","leafUuid":"elsewhere"}
+`...), 0o600)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.send("three")
+	f.expect(f.contents(), "one", "reply-to-one", "three", "reply-to-three")
 }
 
 // The message that carried out a plan must be sent again like any other, both
@@ -3803,7 +3928,7 @@ func TestUnsentEditReturnsToTheComposer(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.send("three")
-	f.expect(f.lines("launches"), "new", "reply-to-one")
+	f.expect(f.memory()[2:], "one+reply-to-one+three")
 }
 
 // Pi can only copy a session. The Chat must move to the copy and still be able
@@ -3905,6 +4030,15 @@ for line in sys.stdin:
 	}
 }
 
+func mustChat(t *testing.T, storage *SQLiteStorage) *c.ChatThreadSnapshot {
+	t.Helper()
+	snapshot, err := storage.ReadChatSnapshot("chat", 25, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return snapshot
+}
+
 func mustThread(t *testing.T, storage *SQLiteStorage) c.ChatThread {
 	t.Helper()
 	snapshot, err := storage.ReadChatSnapshot("chat", 25, nil)
@@ -3930,6 +4064,7 @@ func TestInstalledProvidersForgetReplacedMessages(t *testing.T) {
 			}
 			var mu sync.Mutex
 			var sent []string
+			prompt, ended := regexp.MustCompile(`prompt-(unanswered|zero|one|two|three|changed|four|five|six|seven|eight|nine|ten|fresh)`), make(chan struct{})
 			model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				raw, _ := io.ReadAll(r.Body)
 				mu.Lock()
@@ -3937,6 +4072,16 @@ func TestInstalledProvidersForgetReplacedMessages(t *testing.T) {
 					sent = append(sent, string(raw))
 				}
 				mu.Unlock()
+				reply := "done"
+				if bytes.Contains(raw, []byte("structured summary")) || bytes.Contains(raw, []byte("checkpoint summary")) {
+					reply = "## Objective\n- done" // As OpenCode wants a compaction.
+				} else if texts := prompt.FindAllString(string(raw), -1); len(texts) > 0 && strings.HasPrefix(texts[len(texts)-1], "prompt-unanswered") {
+					select {
+					case <-r.Context().Done():
+					case <-ended:
+					}
+					return
+				}
 				w.Header().Set("Content-Type", "text/event-stream")
 				event := func(kind string, value map[string]any) {
 					value["type"] = kind
@@ -3946,18 +4091,18 @@ func TestInstalledProvidersForgetReplacedMessages(t *testing.T) {
 				case strings.HasSuffix(r.URL.Path, "/messages"):
 					event("message_start", map[string]any{"message": map[string]any{"id": "msg_" + uuid.NewString(), "type": "message", "role": "assistant", "model": "model", "content": []any{}, "usage": map[string]int{"input_tokens": 1, "output_tokens": 1}}})
 					event("content_block_start", map[string]any{"index": 0, "content_block": map[string]string{"type": "text", "text": ""}})
-					event("content_block_delta", map[string]any{"index": 0, "delta": map[string]string{"type": "text_delta", "text": "done"}})
+					event("content_block_delta", map[string]any{"index": 0, "delta": map[string]string{"type": "text_delta", "text": reply}})
 					event("content_block_stop", map[string]any{"index": 0})
 					event("message_delta", map[string]any{"delta": map[string]string{"stop_reason": "end_turn"}, "usage": map[string]int{"output_tokens": 1}})
 					event("message_stop", map[string]any{})
 				case strings.HasSuffix(r.URL.Path, "/responses"):
 					id := "msg_" + uuid.NewString()
-					item := map[string]any{"type": "message", "id": id, "role": "assistant", "status": "completed", "content": []any{map[string]any{"type": "output_text", "text": "done", "annotations": []any{}}}}
+					item := map[string]any{"type": "message", "id": id, "role": "assistant", "status": "completed", "content": []any{map[string]any{"type": "output_text", "text": reply, "annotations": []any{}}}}
 					event("response.created", map[string]any{"response": map[string]any{"id": "resp_" + id}})
 					event("response.output_item.done", map[string]any{"output_index": 0, "item": item})
 					event("response.completed", map[string]any{"response": map[string]any{"id": "resp_" + id, "status": "completed", "output": []any{item}, "usage": map[string]int{"input_tokens": 1, "output_tokens": 1, "total_tokens": 2}}})
 				case strings.HasSuffix(r.URL.Path, "/chat/completions"):
-					for _, choice := range []any{map[string]any{"index": 0, "delta": map[string]string{"role": "assistant", "content": "done"}, "finish_reason": nil}, map[string]any{"index": 0, "delta": map[string]any{}, "finish_reason": "stop"}} {
+					for _, choice := range []any{map[string]any{"index": 0, "delta": map[string]string{"role": "assistant", "content": reply}, "finish_reason": nil}, map[string]any{"index": 0, "delta": map[string]any{}, "finish_reason": "stop"}} {
 						_, _ = fmt.Fprintf(w, "data: %s\n\n", mcpJSON(map[string]any{"id": "chatcmpl", "object": "chat.completion.chunk", "created": 1, "model": "model", "choices": []any{choice}}))
 					}
 					_, _ = io.WriteString(w, "data: [DONE]\n\n")
@@ -3967,6 +4112,7 @@ func TestInstalledProvidersForgetReplacedMessages(t *testing.T) {
 				}
 			}))
 			defer model.Close()
+			defer close(ended)
 			env := map[string]string{"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "ANTHROPIC_BASE_URL": model.URL, "ANTHROPIC_API_KEY": "fixture", "PI_SKIP_VERSION_CHECK": "1", "OPENCODE_DISABLE_AUTOUPDATE": "1", "OPENCODE_DISABLE_MODELS_FETCH": "1",
 				"OPENCODE_CONFIG_CONTENT": mcpJSON(map[string]any{"provider": map[string]any{"fixture": map[string]any{"npm": "@ai-sdk/openai-compatible", "options": map[string]string{"baseURL": model.URL + "/v1", "apiKey": "fixture"}, "models": map[string]any{"model": map[string]string{"name": "model"}}}}})}
 			service, storage, root := fixtureChatService(t, kind, uuid.NewString(), `import json, os, sys
@@ -3977,8 +4123,9 @@ os.execv(`+strconv.Quote(binary)+`, [`+strconv.Quote(binary)+`] + sys.argv[1:])
 `)
 			home := filepath.Join(root, "home")
 			settings := map[string]string{
-				"config.toml": "model_provider = \"fixture\"\n[features]\nenable_request_compression = false\n[model_providers.fixture]\nname = \"fixture\"\nbase_url = " + mcpJSON(model.URL+"/v1") + "\nwire_api = \"responses\"\n",
-				"models.json": mcpJSON(map[string]any{"providers": map[string]any{"fixture": map[string]any{"baseUrl": model.URL + "/v1", "api": "openai-completions", "apiKey": "fixture", "models": []map[string]string{{"id": "model"}}}}}),
+				"config.toml":   "model_provider = \"fixture\"\n[features]\nenable_request_compression = false\n[model_providers.fixture]\nname = \"fixture\"\nbase_url = " + mcpJSON(model.URL+"/v1") + "\nwire_api = \"responses\"\n",
+				"settings.json": `{"compaction":{"keepRecentTokens":1}}`,
+				"models.json":   mcpJSON(map[string]any{"providers": map[string]any{"fixture": map[string]any{"baseUrl": model.URL + "/v1", "api": "openai-completions", "apiKey": "fixture", "models": []map[string]string{{"id": "model"}}}}}),
 			}
 			for name, content := range settings {
 				if err := os.WriteFile(filepath.Join(home, name), []byte(content), 0o600); err != nil {
@@ -4009,15 +4156,25 @@ os.execv(`+strconv.Quote(binary)+`, [`+strconv.Quote(binary)+`] + sys.argv[1:])
 					}
 				}
 			}
-			f.send("prompt-one", "prompt-two", "prompt-three")
-			expect([]string{"one", "two", "three"}, nil)
-			rewind := func(message, text string) {
+			edit := func(message, text string) {
 				t.Helper()
-				if _, err := service.RewindChat(t.Context(), c.ChatRewindInput{ThreadID: "chat", MessageID: message, OperationID: uuid.NewString(), Edit: &c.ChatRewindEdit{Content: text}}); err != nil {
-					t.Fatal(err)
-				}
+				f.edit(message, text)
 				f.contents()
 			}
+			stop := func(text string) {
+				t.Helper()
+				for deadline := time.Now().Add(20 * time.Second); !strings.Contains(last(), text) && time.Now().Before(deadline); {
+					time.Sleep(10 * time.Millisecond)
+				}
+				f.stop()
+			}
+			// The first message, like any other, stays without a reply.
+			f.start("prompt-unanswered-first")
+			stop("prompt-unanswered-first")
+			f.send("prompt-zero")
+			edit("user-prompt-zero", "prompt-one")
+			f.send("prompt-two", "prompt-three")
+			expect([]string{"unanswered-first", "one", "two", "three"}, []string{"zero"})
 			// A Runtime that stopped after the Provider went back, before the Chat
 			// did, must be able to do it again.
 			interrupted, err := service.beginRewind(c.ChatRewindInput{ThreadID: "chat", MessageID: "user-prompt-two", OperationID: uuid.NewString()}, nil, func() {})
@@ -4030,15 +4187,34 @@ os.execv(`+strconv.Quote(binary)+`, [`+strconv.Quote(binary)+`] + sys.argv[1:])
 			if err != nil {
 				t.Fatal(err)
 			}
-			rewind("user-prompt-two", "prompt-changed")
+			edit("user-prompt-two", "prompt-changed")
 			expect([]string{"one", "changed"}, []string{"two", "three"})
 			service.providerProcesses.closeAll()
 			service.providerProcesses.closed = false
 			service.closeCodexHosts(func(codexHostKey) bool { return true })
 			f.send("prompt-four")
 			expect([]string{"one", "changed", "four"}, []string{"two", "three"})
-			rewind("user-prompt-one", "prompt-fresh")
-			expect([]string{"fresh"}, []string{"one", "two", "three", "changed", "four"})
+			f.edit("user-prompt-four", "prompt-unanswered-later")
+			stop("prompt-unanswered-later")
+			f.send("prompt-five")
+			edit("user-prompt-five", "prompt-six")
+			expect([]string{"one", "changed", "unanswered-later", "six"}, []string{"two", "three", "four", "five"})
+			if _, err := service.startComposerCompaction("chat"); err != nil {
+				t.Fatal(err)
+			}
+			f.contents()
+			compacted := mustChat(t, storage)
+			if last := compacted.Activities[len(compacted.Activities)-1]; last.Kind != "compaction" || last.Status != "completed" {
+				t.Fatalf("the Chat was not compacted: %+v", last)
+			}
+			f.send("prompt-seven")
+			edit("user-prompt-seven", "prompt-eight")
+			changed := slices.IndexFunc(compacted.Messages, func(message c.ChatMessage) bool { return message.Content == "prompt-changed" })
+			edit(compacted.Messages[changed].ID, "prompt-nine")
+			f.send("prompt-ten")
+			expect([]string{"unanswered-first", "one", "nine", "ten"}, []string{"two", "three", "changed", "four", "unanswered-later", "five", "six", "seven", "eight"})
+			edit("user-prompt-unanswered-first", "prompt-fresh")
+			expect([]string{"fresh"}, []string{"unanswered-first", "one", "nine", "ten"})
 			f.expect(f.contents(), "prompt-fresh", "done")
 		})
 	}

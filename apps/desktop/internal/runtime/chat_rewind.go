@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -41,11 +42,10 @@ type chatRewind struct {
 type chatRewound struct {
 	// native is nil when the Chat's next message starts a new session.
 	native *chatNativeSession
-	// copied tells that the kept messages now live in another session, where
-	// boundaries has the place of each by its former kind and native ID.
-	copied     bool
-	boundaries map[string]chatEditBoundary
-	discard    func()
+	// moved finds the place of a kept message in the copy of the session where
+	// the Chat continues, if it has one. It is nil in the same session.
+	moved   func(chatEditBoundary) (chatEditBoundary, bool)
+	discard func()
 }
 
 func rewindBoundaryUnavailable() error {
@@ -133,10 +133,9 @@ func (s *SQLiteStorage) rewindableMessageLocked(thread *c.ChatThread, id string)
 	if json.Unmarshal(message.EditBoundary, &boundary) != nil {
 		return nil, boundary, rewindBoundaryUnavailable()
 	}
-	kinds := map[string]string{"codex": "before-turn", "opencode": "before-message", "claude": "through-message", "pi": "before-entry"}
-	expected, known := kinds[boundary.Provider]
-	if !known || boundary.SourceThreadID != thread.ID || boundary.SessionID == "" ||
-		boundary.Kind != "empty" && (boundary.Kind != expected || boundary.NativeID == "") {
+	kinds := map[string][]string{"codex": {"before-turn"}, "opencode": {"before-message"}, "claude": {"through-message", "before-message"}, "pi": {"before-entry"}}[boundary.Provider]
+	if kinds == nil || boundary.SourceThreadID != thread.ID || boundary.SessionID == "" ||
+		boundary.Kind != "empty" && (!slices.Contains(kinds, boundary.Kind) || boundary.NativeID == "") {
 		return nil, boundary, rewindBoundaryUnavailable()
 	}
 	return message, boundary, nil
@@ -282,7 +281,7 @@ func (service *ChatService) rewindProvider(ctx context.Context, rewind chatRewin
 	}
 	switch boundary.Provider {
 	case "claude":
-		return rewindClaude(*native, boundary, env, home, worktree.Path)
+		return rewindClaude(*native, rewind.message.ID, boundary, env, home, worktree.Path)
 	case "codex":
 		return service.rewindCodex(ctx, thread, *native, boundary)
 	case "pi":
@@ -316,20 +315,126 @@ func (service *ChatService) rewindProvider(ctx context.Context, rewind chatRewin
 }
 
 // rewindClaude leaves the session as it is: Claude drops the later messages
-// when it resumes for the next one.
-func rewindClaude(native chatNativeSession, boundary chatEditBoundary, env map[string]string, home, cwd string) (chatRewound, error) {
-	// A session Claude no longer has starts over from the Chat's own messages.
-	if file := claudeSessionFile(env, home, cwd, boundary.SessionID); file != "" {
-		transcript, err := os.ReadFile(file)
-		if err != nil {
-			return chatRewound{}, err
-		}
-		if !bytes.Contains(transcript, []byte(`"uuid":"`+boundary.NativeID+`"`)) {
+// when it resumes for the next one. It cannot find a message from before a
+// compaction then, so the Chat continues in a copy of the session as it was at
+// that message.
+func rewindClaude(native chatNativeSession, message string, boundary chatEditBoundary, env map[string]string, home, cwd string) (chatRewound, error) {
+	reply := boundary.NativeID
+	if boundary.Kind != "through-message" {
+		reply = "" // Claude had yet to reply to anything.
+	}
+	native.ClaudeRewind, native.LastAssistantUUID = reply, reply
+	file := claudeSessionFile(env, home, cwd, boundary.SessionID)
+	if file == "" {
+		if reply == "" {
 			return chatRewound{}, rewindBoundaryUnavailable()
 		}
+		// Claude looks for the reply itself. Without it, or without the session,
+		// the Chat starts over from its own messages.
+		return chatRewound{native: &native}, nil
 	}
-	native.ClaudeRewind, native.LastAssistantUUID = boundary.NativeID, boundary.NativeID
-	return chatRewound{native: &native}, nil
+	transcript, err := os.ReadFile(file)
+	if err != nil {
+		return chatRewound{}, err
+	}
+	kept, end, compacted := claudeEntryBefore(transcript, message, reply)
+	if end == 0 {
+		return chatRewound{}, rewindBoundaryUnavailable()
+	}
+	native.ClaudeRewind = kept
+	if !compacted {
+		return chatRewound{native: &native}, nil
+	}
+	id, cursor := uuid.NewString(), *native.ResumeCursor
+	cursor.ThreadID = id
+	native.NativeSessionID, native.ResumeCursor, native.ClaudeRewind = id, &cursor, ""
+	path := filepath.Join(filepath.Dir(file), id+".jsonl")
+	discard := func() { _ = os.Remove(path) }
+	session := func(id string) []byte { return []byte(`"sessionId":"` + id + `"`) }
+	copied := bytes.ReplaceAll(transcript[:end], session(boundary.SessionID), session(id))
+	// Claude resumes the branch named last, so far one from before this message,
+	// which the Chat may have taken back.
+	copied = fmt.Appendf(copied, `{"type":"last-prompt","leafUuid":%q,"sessionId":%q}`+"\n", kept, id)
+	if err := os.WriteFile(path, copied, 0o600); err != nil {
+		discard()
+		return chatRewound{}, err
+	}
+	moved := func(at chatEditBoundary) (chatEditBoundary, bool) {
+		ours := at.SessionID == boundary.SessionID
+		at.SessionID = id
+		return at, ours
+	}
+	return chatRewound{native: &native, moved: moved, discard: discard}, nil
+}
+
+// claudeEntry is a line of the transcript Claude keeps for a session.
+type claudeEntry struct{ Type, Subtype, UUID, ParentUUID string }
+
+// claudeEntryBefore finds what Claude had last when it got a message: its
+// reply, or a message it was stopped from answering. end is where that entry
+// ends in the transcript, which Claude may have compacted later.
+func claudeEntryBefore(transcript []byte, message, reply string) (kept string, end int, compacted bool) {
+	entries, ends, offset, compaction := map[string]claudeEntry{}, map[string]int{}, 0, 0
+	for line := range bytes.Lines(transcript) {
+		offset += len(line)
+		var entry claudeEntry
+		if json.Unmarshal(line, &entry) != nil || entry.UUID == "" {
+			continue
+		}
+		entries[entry.UUID], ends[entry.UUID] = entry, offset
+		if entry.Subtype == "compact_boundary" {
+			compaction = offset
+		}
+	}
+	kept = reply
+	at := entries[message]
+	for range entries {
+		at = entries[at.ParentUUID]
+		if at.Type == "user" || at.Type == "assistant" {
+			kept = at.UUID
+			break
+		}
+	}
+	return kept, ends[kept], compaction > ends[kept]
+}
+
+// passClaudeRewind lets Claude resume the whole session again once it has a
+// later message of the Chat. Claude saves a message before it replies, so one
+// whose reply was stopped is there too, and going back again would lose it.
+func (s *SQLiteStorage) passClaudeRewind(ctx context.Context, native *chatNativeSession, env map[string]string, home string) error {
+	if native.ClaudeRewind == "" {
+		return nil
+	}
+	file := claudeSessionFile(env, home, native.CWD, native.ResumeCursor.ThreadID)
+	if file == "" {
+		return nil
+	}
+	transcript, err := os.ReadFile(file)
+	if err != nil {
+		return err
+	}
+	var later []string
+	_, transcript, _ = bytes.Cut(transcript, []byte(`"uuid":"`+native.ClaudeRewind+`"`))
+	for line := range bytes.Lines(transcript) {
+		var entry claudeEntry
+		if json.Unmarshal(line, &entry) == nil && entry.Type == "user" {
+			later = append(later, entry.UUID)
+		}
+	}
+	messages, _ := json.Marshal(later)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	result, err := s.conn.ExecContext(ctx, `UPDATE provider_sessions SET snapshot_json=json_remove(snapshot_json,'$.claudeRewind')
+ WHERE thread_id=?1 AND json_extract(snapshot_json,'$.claudeRewind')=?2 AND EXISTS
+ (SELECT 1 FROM chat_messages WHERE thread_id=?1 AND message_id IN (SELECT value FROM json_each(?3)))`, native.ThreadID, native.ClaudeRewind, messages)
+	if err != nil {
+		return err
+	}
+	if passed, err := result.RowsAffected(); err != nil || passed == 0 {
+		return err
+	}
+	native.ClaudeRewind = ""
+	return nil
 }
 
 func (service *ChatService) rewindCodex(ctx context.Context, thread c.ChatThread, native chatNativeSession, boundary chatEditBoundary) (chatRewound, error) {
@@ -394,7 +499,11 @@ func (service *ChatService) rewindCopy(ctx context.Context, thread c.ChatThread,
 		resume.ThreadID = cursor
 		child.ResumeCursor, child.NativeSessionID = &resume, id
 		boundaries, err := service.verifyReplyFork(ctx, thread, child, history.messages[:end])
-		return chatRewound{native: &child, copied: true, boundaries: boundaries, discard: discard}, err
+		moved := func(at chatEditBoundary) (chatEditBoundary, bool) {
+			next, ok := boundaries[at.Kind+at.NativeID]
+			return next, ok
+		}
+		return chatRewound{native: &child, moved: moved, discard: discard}, err
 	}()
 	if err != nil {
 		discard()
@@ -459,15 +568,15 @@ func (s *SQLiteStorage) takeBackLocked(thread *c.ChatThread, write *chatWrite, r
 	if thread.LastAcceptedModelID, err = s.forkModelBaseline(ctx, thread, kept); err != nil {
 		return err
 	}
-	if rewound.copied {
+	if rewound.moved != nil {
 		for _, item := range kept {
 			if item.Role != "user" || len(item.EditBoundary) == 0 {
 				continue
 			}
-			var old chatEditBoundary
-			_ = json.Unmarshal(item.EditBoundary, &old)
+			var at chatEditBoundary
+			_ = json.Unmarshal(item.EditBoundary, &at)
 			item.EditBoundary = nil
-			if next, ok := rewound.boundaries[old.Kind+old.NativeID]; ok {
+			if next, ok := rewound.moved(at); ok {
 				item.EditBoundary, _ = json.Marshal(next)
 			}
 			write.Messages = append(write.Messages, item)

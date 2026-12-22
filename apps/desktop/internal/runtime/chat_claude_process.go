@@ -257,7 +257,7 @@ func (p *claudeProcess) control(ctx context.Context, request map[string]any) (ma
 			if event["type"] == "result" && event["is_error"] == true {
 				for _, reason := range historyRows(event["errors"]) {
 					failure = fmt.Errorf("Claude Code: %v", reason)
-					if strings.HasPrefix(fmt.Sprint(reason), "No conversation found with session ID") {
+					if text := fmt.Sprint(reason); strings.HasPrefix(text, "No conversation found with session ID") || strings.HasPrefix(text, "No message found with message.uuid") {
 						failure = errClaudeSessionMissing
 					}
 				}
@@ -283,8 +283,9 @@ func (p *claudeProcess) control(ctx context.Context, request map[string]any) (ma
 	}
 }
 
-// errClaudeSessionMissing means Claude no longer has the session to resume. It
-// deletes old transcripts on its own, and the user can.
+// errClaudeSessionMissing means Claude no longer has the session to resume, or
+// the message there to go back to. It deletes old transcripts on its own, and
+// the user can.
 var errClaudeSessionMissing = errors.New("Claude Code no longer has this conversation")
 
 // claudeStopGrace is how long Claude may take to stop a turn before its

@@ -379,6 +379,9 @@ func (service *ChatService) runComposerCompaction(ctx context.Context, thread c.
 		if access == "occupied" || cfg.Kind == "pi" && access != "available" {
 			return errors.New("Chat session is unavailable for compaction")
 		}
+		if err := service.storage.passClaudeRewind(ctx, session, env, home); err != nil {
+			return err
+		}
 		var questions *chatProviderTurn
 		if owned.Kind == "pi" {
 			questions = service.piActionQuestions(execution, thread, owned)
