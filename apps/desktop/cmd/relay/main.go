@@ -33,6 +33,9 @@ func run() (err error) {
 	if len(os.Args) == 3 && os.Args[1] == r.TerminalAgentMode {
 		return r.RunTerminalAgent(os.Args[2])
 	}
+	if len(os.Args) == 3 && os.Args[1] == r.FileArchiveMode {
+		return r.RunFileArchive(os.Args[2], os.Stdin, os.Stdout)
+	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return err

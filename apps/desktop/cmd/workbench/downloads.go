@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path"
@@ -41,10 +42,25 @@ type downloadTask struct {
 	stopping                           bool
 	// browser is set for a download a browser page started.
 	browser *browserDownload
+	// folder is set for a download of a whole folder.
+	folder bool
+	// upload lists what goes to the SSH host. relativePath is then the folder
+	// that takes it.
+	upload []string
+}
+
+func (task *downloadTask) title() string {
+	switch len(task.upload) {
+	case 0:
+		return path.Base(task.relativePath)
+	case 1:
+		return filepath.Base(task.upload[0])
+	}
+	return fmt.Sprintf("%s +%d", filepath.Base(task.upload[0]), len(task.upload)-1)
 }
 
 // The desktop owns downloads across Worktree switches and keeps their history for the current launch.
-func (d *desktop) chooseDownloadDestination(worktree, relativePath string, retry *downloadTask) {
+func (d *desktop) chooseDownloadDestination(worktree, relativePath string, folder bool, retry *downloadTask) {
 	if d.quitRequest != nil || d.resourceRestartActive() {
 		return
 	}
@@ -55,8 +71,17 @@ func (d *desktop) chooseDownloadDestination(worktree, relativePath string, retry
 		return
 	}
 	dialog := mygo.SaveDialogOptions{Parent: d.window, DefaultPath: path.Base(relativePath), Title: d.tr.SshDownload()}
+	if folder {
+		dialog.Title = d.tr.SshDownloadFolder()
+	}
 	d.runCloseWork(func() {
-		destination, err := mygo.Dialog.Save(dialog)
+		var destination string
+		var err error
+		if folder {
+			destination, err = chooseDownloadFolder(d.window, path.Base(relativePath), dialog.Title)
+		} else {
+			destination, err = mygo.Dialog.Save(dialog)
+		}
 		var target downloadDestination
 		if err == nil && destination != "" {
 			target, err = resolveDownloadDestination(destination)
@@ -68,24 +93,117 @@ func (d *desktop) chooseDownloadDestination(worktree, relativePath string, retry
 				return
 			}
 			if destination != "" && d.quitRequest == nil && !d.resourceRestartActive() {
-				d.startDownload(worktree, relativePath, target, retry)
+				d.startDownload(worktree, relativePath, folder, target, retry)
 			}
 		})
 	})
 }
 
+// chooseDownloadFolder asks where a folder goes and names it there. A folder
+// never replaces one, so a name that is taken gets a number.
+func chooseDownloadFolder(parent *mygo.Window, name, title string) (string, error) {
+	chosen, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: parent, Title: title, ButtonLabel: title, Directory: true, CreateDirectories: true})
+	if err != nil || len(chosen) == 0 {
+		return "", err
+	}
+	destination := filepath.Join(chosen[0], name)
+	for number := 2; ; number++ {
+		if _, err := os.Lstat(destination); errors.Is(err, os.ErrNotExist) {
+			return destination, nil
+		} else if err != nil {
+			return "", err
+		}
+		destination = filepath.Join(chosen[0], fmt.Sprintf("%s %d", name, number))
+	}
+}
+
 func (v *downloadList) destinationInUse(target downloadDestination) bool {
 	return slices.ContainsFunc(v.tasks, func(task *downloadTask) bool {
-		return task.cancel != nil && task.target.sameFile(target)
+		return task.cancel != nil && task.upload == nil && task.target.sameFile(target)
 	})
 }
 
-func (d *desktop) startDownload(worktree, relativePath string, target downloadDestination, retry *downloadTask) {
+func (d *desktop) startDownload(worktree, relativePath string, folder bool, target downloadDestination, retry *downloadTask) {
 	if d.downloads.destinationInUse(target) {
 		d.toasts.Show(u.ToastError, d.tr.DownloadsDestinationBusy(), u.ToastOptions{})
 		d.window.Invalidate()
 		return
 	}
+	task := &downloadTask{worktree: worktree, relativePath: relativePath, target: target, folder: folder}
+	d.startTransfer(task, retry, func(ctx context.Context, report func(downloadProgress)) error {
+		request := d.client.RequestWithIndependentWrite
+		if folder {
+			return d.transferSSHFiles(ctx, c.FileTransferDownloadMethod, c.FileTransferRequest{ID: task.id, WorktreeID: worktree, RelativePath: relativePath, Destination: target.path}, report)
+		}
+		input := c.FileRequest{WorktreeID: worktree, RelativePath: relativePath, OwnerID: "download:" + task.id, Download: true}
+		return transferSSHDownload(ctx, request, input, target.path, report)
+	})
+}
+
+// chooseUpload asks which files, or which folder, go into a folder of the
+// Worktree's SSH host.
+func (d *desktop) chooseUpload(worktree, relativePath string, folder bool) {
+	if d.quitRequest != nil || d.resourceRestartActive() {
+		return
+	}
+	title := d.tr.SshUploadFiles()
+	if folder {
+		title = d.tr.SshUploadFolder()
+	}
+	dialog := mygo.OpenDialogOptions{Parent: d.window, Title: title, ButtonLabel: title, Directory: folder, Multiple: true}
+	d.runCloseWork(func() {
+		paths, err := mygo.Dialog.Open(dialog)
+		mygo.RunOnMain(func() {
+			if err != nil {
+				d.toasts.Show(u.ToastError, d.tr.DownloadsUploadFailed(), u.ToastOptions{Description: err.Error()})
+				d.window.Invalidate()
+				return
+			}
+			d.startUpload(worktree, relativePath, paths, nil)
+		})
+	})
+}
+
+func (d *desktop) startUpload(worktree, relativePath string, paths []string, retry *downloadTask) {
+	if len(paths) == 0 || d.quitRequest != nil || d.resourceRestartActive() {
+		return
+	}
+	task := &downloadTask{worktree: worktree, relativePath: relativePath, upload: paths}
+	d.startTransfer(task, retry, func(ctx context.Context, report func(downloadProgress)) error {
+		return d.transferSSHFiles(ctx, c.FileTransferUploadMethod, c.FileTransferRequest{ID: task.id, WorktreeID: worktree, RelativePath: relativePath, Paths: paths}, report)
+	})
+}
+
+// transferSSHFiles has the Runtime make a transfer and reports how far it is.
+func (d *desktop) transferSSHFiles(ctx context.Context, method string, input c.FileTransferRequest, report func(downloadProgress)) error {
+	done := make(chan error, 1)
+	var final c.FileTransferProgress
+	go func() { done <- d.client.RequestWithIndependentWrite(ctx, method, input, &final) }()
+	ticker := time.NewTicker(200 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		select {
+		case err := <-done:
+			if err == nil {
+				report(downloadProgress{phase: downloadSaving, written: final.Total, total: final.Total})
+			}
+			return err
+		case <-ticker.C:
+			var now c.FileTransferProgress
+			if err := d.client.RequestWithIndependentWrite(ctx, "fileTransfer.progress", c.FileTransferRequest{ID: input.ID}, &now); err != nil || now.Total == 0 {
+				continue
+			}
+			progress := downloadProgress{phase: downloadTransferring, written: now.Copied, total: now.Total}
+			if now.Copied == now.Total {
+				progress.phase = downloadSaving
+			}
+			report(progress)
+		}
+	}
+}
+
+func (d *desktop) startTransfer(task, retry *downloadTask, transfer func(context.Context, func(downloadProgress)) error) {
+	worktree := task.worktree
 	source := d.tr.ViewFiles()
 	if project, work := d.worktreeByID(worktree); work != nil {
 		source = composerWorktreeName(*project, *work)
@@ -94,19 +212,18 @@ func (d *desktop) startDownload(worktree, relativePath string, target downloadDe
 		}
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	task := &downloadTask{
-		id: uuid.NewString(), worktree: worktree, source: source, relativePath: relativePath,
-		target: target, cancel: cancel, progress: downloadProgress{phase: downloadConnecting},
+	task.id, task.source, task.cancel, task.progress = uuid.NewString(), source, cancel, downloadProgress{phase: downloadConnecting}
+	release := func() {}
+	if host, ok := d.chatWorktreeHost(worktree); ok && host.ConnectionProfileID != nil {
+		release = d.authorizeSSH([]string{*host.ConnectionProfileID})
 	}
 	d.downloads.tasks = slices.DeleteFunc(d.downloads.tasks, func(current *downloadTask) bool { return current == retry })
 	d.downloads.tasks = slices.Insert(d.downloads.tasks, 0, task)
 	d.saveDownloadHistory()
 	d.window.Invalidate()
 
-	request := d.client.RequestWithIndependentWrite
-	input := c.FileRequest{WorktreeID: worktree, RelativePath: relativePath, OwnerID: "download:" + task.id, Download: true}
 	go func() {
-		err := transferSSHDownload(ctx, request, input, target.path, func(progress downloadProgress) {
+		err := transfer(ctx, func(progress downloadProgress) {
 			mygo.RunOnMain(func() {
 				if task.progress == progress {
 					return
@@ -120,7 +237,10 @@ func (d *desktop) startDownload(worktree, relativePath string, target downloadDe
 		})
 		canceled := err != nil && ctx.Err() == context.Canceled
 		cancel()
-		mygo.RunOnMain(func() { d.finishDownload(task, err, canceled) })
+		mygo.RunOnMain(func() {
+			release()
+			d.finishDownload(task, err, canceled)
+		})
 	}()
 }
 
@@ -139,6 +259,9 @@ func (d *desktop) finishDownload(task *downloadTask, err error, canceled bool) {
 		task.progress.phase = downloadComplete
 		if err != nil {
 			task.progress.phase = downloadFailed
+		}
+		if v := d.explorer.views[task.worktree]; v != nil && task.upload != nil && err == nil {
+			d.loadExplorerDirectory(v, task.relativePath, true)
 		}
 		// Finished rows are ordered by settlement time, independently of start time.
 		d.downloads.tasks = slices.Insert(d.downloads.tasks, 0, task)

@@ -2407,6 +2407,18 @@ func (t Translator) DownloadsTabClosed() string {
 func (t Translator) DownloadsTitle() string {
 	return catalog.Format(t.Locale, "downloads.title", map[string]any{})
 }
+func (t Translator) DownloadsTransfers() string {
+	return catalog.Format(t.Locale, "downloads.transfers", map[string]any{})
+}
+func (t Translator) DownloadsUploadFailed() string {
+	return catalog.Format(t.Locale, "downloads.uploadFailed", map[string]any{})
+}
+func (t Translator) DownloadsUploadRetry() string {
+	return catalog.Format(t.Locale, "downloads.uploadRetry", map[string]any{})
+}
+func (t Translator) DownloadsUploading() string {
+	return catalog.Format(t.Locale, "downloads.uploading", map[string]any{})
+}
 func (t Translator) EditorCloseFind() string {
 	return catalog.Format(t.Locale, "editor.closeFind", map[string]any{})
 }
@@ -7621,6 +7633,9 @@ func (t Translator) SshDisconnect() string {
 func (t Translator) SshDownload() string {
 	return catalog.Format(t.Locale, "ssh.download", map[string]any{})
 }
+func (t Translator) SshDownloadFolder() string {
+	return catalog.Format(t.Locale, "ssh.downloadFolder", map[string]any{})
+}
 func (t Translator) SshEdit() string  { return catalog.Format(t.Locale, "ssh.edit", map[string]any{}) }
 func (t Translator) SshEmpty() string { return catalog.Format(t.Locale, "ssh.empty", map[string]any{}) }
 func (t Translator) SshEmptyDescription() string {
@@ -7912,6 +7927,12 @@ func (t Translator) SshTrustTitle() string {
 }
 func (t Translator) SshUnbind() string {
 	return catalog.Format(t.Locale, "ssh.unbind", map[string]any{})
+}
+func (t Translator) SshUploadFiles() string {
+	return catalog.Format(t.Locale, "ssh.uploadFiles", map[string]any{})
+}
+func (t Translator) SshUploadFolder() string {
+	return catalog.Format(t.Locale, "ssh.uploadFolder", map[string]any{})
 }
 func (t Translator) SshUsername() string {
 	return catalog.Format(t.Locale, "ssh.username", map[string]any{})

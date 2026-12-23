@@ -22,6 +22,7 @@ type runtimeRequests struct {
 	remoteHosts           *r.RemoteHosts
 	remoteProviders       *r.RemoteProviderRouter
 	fileHosts             *r.FileHostRouter
+	fileTransfers         *r.FileTransfers
 	terminals             *r.TerminalService
 	archives              *r.RemoteChatArchive
 	remoteChats           *r.RemoteChatExecution
@@ -90,6 +91,9 @@ func (rpc *runtimeRequests) handle(ctx context.Context, request c.Request) (any,
 	}
 	if request.Method == "files.external.prepare" || request.Method == "files.external.confirm" || request.Method == "files.external.cancel" {
 		return rpc.terminals.HandleExternalChatFile(request)
+	}
+	if strings.HasPrefix(request.Method, "fileTransfer.") {
+		return rpc.fileTransfers.Handle(ctx, request)
 	}
 	if strings.HasPrefix(request.Method, "files.") || (request.Method == "git.decorations" || request.Method == "git.watch" || request.Method == "git.unwatch") {
 		return rpc.fileHosts.Handle(ctx, request)

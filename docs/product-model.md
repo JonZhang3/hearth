@@ -42,7 +42,7 @@ Standalone Chat is application-scoped and must not be represented as a synthetic
 | Browser Tab                       | Placeholder     | It has a recoverable tab identity but no live WebView resource.                                                                              |
 | Standalone Chat                   | Placeholder     | Navigation exists, but no application-level Chat resource is created.                                                                        |
 | Agent Chat History                | Placeholder     | The Workspace tool exists but does not expose Provider history.                                                                              |
-| SSH hosts                         | Implemented     | Projects, files, Source Control, Terminals, commands, Chats, browser pages, and port forwards of a host, through the service Hearth installs there. |
+| SSH hosts                         | Implemented     | Projects, files, Source Control, Terminals, commands, Chats, browser pages, file transfers, and saved port forwards of a host, through the service Hearth installs there. Settings restart, stop, or uninstall that service. |
 | WSL Terminal selection UI         | Not implemented | Contracts and Runtime adapters exist, but the UI does not offer WSL targets.                                                                 |
 | Terminal split UI                 | Not implemented | The persisted layout schema supports splits; the current UI creates one leaf.                                                                |
 

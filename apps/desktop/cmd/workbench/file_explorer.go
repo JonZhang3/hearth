@@ -74,14 +74,16 @@ type explorerView struct {
 	toolbarMenu     u.ContextMenuState
 	contextPath     string
 	edit            *explorerEdit
-	trash           *c.DirectoryEntry
-	trashDialog     u.DialogState
-	trashOpen       bool
-	git             map[string]c.ExplorerGitDecoration
-	watchStarted    bool
-	watchFailed     bool // Tried again once watchEpoch is over.
-	watchEpoch      uint64
-	cancel          context.CancelFunc
+	// dropInto is the folder that takes the files dragged over the list.
+	dropInto     *string
+	trash        *c.DirectoryEntry
+	trashDialog  u.DialogState
+	trashOpen    bool
+	git          map[string]c.ExplorerGitDecoration
+	watchStarted bool
+	watchFailed  bool // Tried again once watchEpoch is over.
+	watchEpoch   uint64
+	cancel       context.CancelFunc
 }
 type explorerEdit struct {
 	hadFocus                      bool
@@ -779,6 +781,7 @@ func (d *desktop) renderFileExplorer(ctx *n.Context, v *explorerView) {
 		listTheme.AccentText = t.Tokens.Color("foreground")
 		ctx.SetTheme(&listTheme)
 		list := n.List(ctx.Key(v.worktree+":file-tree"), &v.list, len(v.rows)).Role(n.RoleTree).Label(tr.ViewFiles()).Grow(1).MinHeight(0).FillWidth().Padding(4).RowWidth(d.explorerRowWidth(ctx, v))
+		var dropInto *string
 		list.Rows(func(r n.ListRow) {
 			row := v.rows[r.Index]
 			rc := r.Context
@@ -870,6 +873,19 @@ func (d *desktop) renderFileExplorer(ctx *n.Context, v *explorerView) {
 					d.openExplorerFile(v, row.Key)
 				}
 			}
+			if d.explorerIsRemote(v) {
+				folder := row.Parent
+				if row.Entry.Kind == "directory" && !row.Create {
+					folder = row.Key
+				}
+				if wrapper.FileDragOver() {
+					dropInto = &folder
+				}
+				if v.dropInto != nil && *v.dropInto != "" && (row.Key == *v.dropInto || strings.HasPrefix(row.Key, *v.dropInto+"/")) {
+					e.Background(t.Tokens.Color("state-selected"))
+				}
+				d.startUpload(v.worktree, folder, wrapper.DroppedFiles(), nil)
+			}
 			d.explorerRowContext(rc, v, wrapper, row)
 		})
 		t.Apply(ctx)
@@ -899,6 +915,19 @@ func (d *desktop) renderFileExplorer(ctx *n.Context, v *explorerView) {
 			} else {
 				d.openExplorerFile(v, row.Key)
 			}
+		}
+		if d.explorerIsRemote(v) {
+			if list.FileDragOver() {
+				dropInto = new(string)
+			}
+			if dropInto != nil && *dropInto == "" {
+				list.Border(1, t.Tokens.Color("primary"))
+			}
+			if changed := (dropInto == nil) != (v.dropInto == nil) || dropInto != nil && *dropInto != *v.dropInto; changed {
+				v.dropInto = dropInto
+				ctx.Invalidate()
+			}
+			d.startUpload(v.worktree, "", list.DroppedFiles(), nil)
 		}
 		if action := t.SecondaryContextMenu(ctx, &v.rootMenu, list, d.explorerActions(v, nil)); action != "" {
 			d.explorerAction(v, nil, action)

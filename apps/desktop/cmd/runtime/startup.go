@@ -347,6 +347,7 @@ func runRuntime(ctx context.Context, options runtimeOptions) (err error) {
 	simulator := &r.SimulatorService{}
 	defer simulator.Close()
 	requests := runtimeRequests{
+		fileTransfers:         r.NewFileTransfers(storage, remoteHosts.Relay, connections.RequireTransport),
 		simulator:             simulator,
 		pathReady:             pathReady,
 		probeContext:          probeContext,

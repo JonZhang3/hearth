@@ -15,7 +15,7 @@ import (
 )
 
 func (d *desktop) canDownloadExplorerFile(v *explorerView, entry *c.DirectoryEntry) bool {
-	if entry == nil || entry.Kind != "file" {
+	if entry == nil || entry.Kind != "file" && entry.Kind != "directory" {
 		return false
 	}
 	return d.explorerIsRemote(v)
@@ -50,8 +50,15 @@ func (d *desktop) explorerActions(v *explorerView, entry *c.DirectoryEntry) []u.
 	if mutable || root {
 		actions = append(actions, u.ContextMenuAction{})
 	}
+	if remote && dir {
+		actions = append(actions, u.ContextMenuAction{ID: "upload-files", Label: tr.SshUploadFiles(), Icon: "UploadCircle01Icon"}, u.ContextMenuAction{ID: "upload-folder", Label: tr.SshUploadFolder(), Icon: "UploadCircle01Icon"})
+	}
 	if d.canDownloadExplorerFile(v, entry) {
-		actions = append(actions, u.ContextMenuAction{ID: "download", Label: tr.SshDownload(), Icon: "Download01Icon"})
+		label := tr.SshDownload()
+		if entry.Kind == "directory" {
+			label = tr.SshDownloadFolder()
+		}
+		actions = append(actions, u.ContextMenuAction{ID: "download", Label: label, Icon: "Download01Icon"})
 	}
 	if !root {
 		actions = append(actions, u.ContextMenuAction{ID: "path", Label: tr.FileExplorerCopyPath(), Icon: "CopyLinkIcon"})
@@ -100,8 +107,11 @@ func (d *desktop) explorerAction(v *explorerView, entry *c.DirectoryEntry, actio
 	switch action {
 	case "download":
 		if d.canDownloadExplorerFile(v, entry) {
-			d.chooseDownloadDestination(v.worktree, p, nil)
+			d.chooseDownloadDestination(v.worktree, p, entry.Kind == "directory", nil)
 		}
+		return
+	case "upload-files", "upload-folder":
+		d.chooseUpload(v.worktree, p, action == "upload-folder")
 		return
 	case "new-file":
 		d.startExplorerEdit(v, p, "file", "")

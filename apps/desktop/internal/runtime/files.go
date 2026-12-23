@@ -5,7 +5,6 @@ import (
 	"context"
 
 	"errors"
-	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -373,16 +372,7 @@ func (f *FileService) Copy(ctx context.Context, id, source, destination string) 
 		return nil, errors.New("Cannot copy a folder into itself")
 	}
 	for number := 0; number < 10000; number++ {
-		name := path.Base(source)
-		if number > 0 {
-			ext := path.Ext(name)
-			suffix := " copy"
-			if number > 1 {
-				suffix = fmt.Sprintf(" copy %d", number)
-			}
-			name = strings.TrimSuffix(name, ext) + suffix + ext
-		}
-		target := path.Join(destination, name)
+		target := path.Join(destination, copiedFileName(path.Base(source), number))
 		err = f.copyTree(ctx, root, source, target)
 		if errors.Is(err, os.ErrExist) {
 			continue

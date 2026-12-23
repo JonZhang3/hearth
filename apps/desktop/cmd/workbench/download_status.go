@@ -2,7 +2,6 @@ package main
 
 import (
 	"fmt"
-	"path"
 	"slices"
 	"time"
 
@@ -78,7 +77,7 @@ func (d *desktop) downloadStatusButton(ctx *n.Context) {
 		return
 	}
 	meter := v.meter(false)
-	label := tr.DownloadsTitle()
+	label := tr.DownloadsTransfers()
 	if meter.indeterminate {
 		label += ", " + tr.DownloadsConnecting()
 	} else if meter.active {
@@ -89,7 +88,7 @@ func (d *desktop) downloadStatusButton(ctx *n.Context) {
 		Expanded: v.files.open, Popup: n.PopupDialog,
 		Children: func() { d.downloadRing(ctx, meter, 20, true, "ArrowDown01Icon", 11) },
 	}).Shrink(0)
-	t.TooltipWithOptions(ctx, button, tr.DownloadsTitle(), u.TooltipOptions{Side: n.AnchorTop})
+	t.TooltipWithOptions(ctx, button, tr.DownloadsTransfers(), u.TooltipOptions{Side: n.AnchorTop})
 	d.downloadPopover(ctx, button, false, u.MorphPopoverOptions{Above: true})
 }
 
@@ -116,14 +115,22 @@ func (d *desktop) browserDownloadsButton(ctx *n.Context) {
 	d.downloadPopover(ctx, button, true, u.MorphPopoverOptions{})
 }
 
+// downloadsTitle names the list: only the one of Worktree files has uploads.
+func (d *desktop) downloadsTitle(browser bool) string {
+	if browser {
+		return d.tr.DownloadsTitle()
+	}
+	return d.tr.DownloadsTransfers()
+}
+
 func (d *desktop) downloadPopover(ctx *n.Context, button n.Element, browser bool, options u.MorphPopoverOptions) {
-	view, tr := d.downloads.view(browser), d.tr
+	view := d.downloads.view(browser)
 	if button.Clicked() {
 		view.open = !view.open
 	}
 	width, height := ctx.Size()
 	options.Radius, options.CollisionPadding, options.AlignEnd, options.Unpadded = u.RadiusXL, 8, true, true
-	d.theme.MorphPopover(ctx.Key("popover"), &view.popover, button, &view.open, min(380, max(1, width-24)), tr.DownloadsTitle(), func() {
+	d.theme.MorphPopover(ctx.Key("popover"), &view.popover, button, &view.open, min(380, max(1, width-24)), d.downloadsTitle(browser), func() {
 		d.downloadPanel(ctx.Key("panel"), min(340, max(76, height*.55)), browser)
 	}, options)
 }
@@ -177,7 +184,7 @@ func (d *desktop) downloadPanel(ctx *n.Context, height float32, browser bool) {
 	hasFinished := slices.ContainsFunc(tasks, func(task *downloadTask) bool { return task.cancel == nil })
 	n.Column(ctx).FillWidth().MinWidth(0).Children(func() {
 		n.Row(ctx.Key("header")).FillWidth().MinHeight(44).PaddingX(12).Gap(8).AlignItems(n.Center).Children(func() {
-			n.Text(ctx, tr.DownloadsTitle()).FontWeight(600).Grow(1).MinWidth(0).SingleLine()
+			n.Text(ctx, d.downloadsTitle(browser)).FontWeight(600).Grow(1).MinWidth(0).SingleLine()
 			if hasFinished && t.Button(ctx.Key("clear"), u.ButtonOptions{Label: tr.DownloadsClearFinished(), Size: "sm", Variant: u.ButtonGhost}).Clicked() {
 				v.tasks = slices.DeleteFunc(v.tasks, func(task *downloadTask) bool {
 					return task.cancel == nil && (task.browser != nil) == browser
@@ -215,6 +222,9 @@ func (d *desktop) downloadRow(ctx *n.Context, task *downloadTask, height float32
 	switch task.progress.phase {
 	case downloadTransferring:
 		status = tr.DownloadsInProgress()
+		if task.upload != nil {
+			status = tr.DownloadsUploading()
+		}
 		if task.progress.total <= 0 {
 			// The server did not send a size.
 			detail = formatTransferBytes(float64(task.progress.written))
@@ -231,6 +241,9 @@ func (d *desktop) downloadRow(ctx *n.Context, task *downloadTask, height float32
 		status, detail = tr.DownloadsCompleted(), formatTransferBytes(float64(task.progress.total))
 	case downloadFailed:
 		status, detail = tr.DownloadsFailed(), task.err.Error()
+		if task.upload != nil {
+			status = tr.DownloadsUploadFailed()
+		}
 	}
 	if task.stopping && task.cancel != nil {
 		status = tr.DownloadsCanceling()
@@ -249,7 +262,7 @@ func (d *desktop) downloadRow(ctx *n.Context, task *downloadTask, height float32
 	})
 	row.Children(func() {
 		n.Column(ctx.Key("body")).Grow(1).MinWidth(0).Gap(3).Children(func() {
-			title := path.Base(task.relativePath)
+			title := task.title()
 			n.Text(ctx, title).FillWidth().MinWidth(0).SingleLine().FontWeight(500)
 			n.Text(ctx, task.source).FillWidth().MinWidth(0).SingleLine().FontSize(t.SmallFontSize()).TextColor(t.Tokens.Color("muted-foreground"))
 			tone := "muted-foreground"
@@ -273,10 +286,14 @@ func (d *desktop) downloadRow(ctx *n.Context, task *downloadTask, height float32
 		}
 		if task.progress.phase == downloadFailed {
 			// A page starts its own downloads again.
-			if task.browser == nil && d.downloadRowButton(ctx.Key("retry"), tr.DownloadsRetry(), "ReloadIcon", false) {
-				d.chooseDownloadDestination(task.worktree, task.relativePath, task)
+			if task.upload != nil {
+				if d.downloadRowButton(ctx.Key("retry"), tr.DownloadsUploadRetry(), "ReloadIcon", false) {
+					d.startUpload(task.worktree, task.relativePath, task.upload, task)
+				}
+			} else if task.browser == nil && d.downloadRowButton(ctx.Key("retry"), tr.DownloadsRetry(), "ReloadIcon", false) {
+				d.chooseDownloadDestination(task.worktree, task.relativePath, task.folder, task)
 			}
-		} else if d.downloadRowButton(ctx.Key("reveal"), tr.DownloadsShowInFolder(), "FolderViewIcon", false) {
+		} else if task.upload == nil && d.downloadRowButton(ctx.Key("reveal"), tr.DownloadsShowInFolder(), "FolderViewIcon", false) {
 			mygo.Shell.ShowItemInFolder(task.target.path)
 		}
 		if d.downloadRowButton(ctx.Key("remove"), tr.DownloadsRemove(), "Cancel01Icon", false) {
