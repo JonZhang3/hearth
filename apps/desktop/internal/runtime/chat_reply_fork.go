@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -57,15 +58,19 @@ func (service *ChatService) replyForkBoundary(ctx context.Context, thread c.Chat
 	var raw string
 	err = service.storage.conn.QueryRowContext(ctx, `SELECT snapshot_json FROM chat_messages WHERE thread_id=? AND json_extract(snapshot_json,'$.turnId')=? AND json_extract(snapshot_json,'$.role')='user' ORDER BY json_extract(snapshot_json,'$.ordinal') LIMIT 1`, thread.ID, reply.TurnID).Scan(&raw)
 	service.storage.mu.Unlock()
-	if err != nil {
-		return result, nil, err
-	}
-	var user c.ChatMessage
 	var before chatEditBoundary
-	if json.Unmarshal([]byte(raw), &user) != nil {
-		return result, nil, invalid
+	// A session copied after a compaction can open with a reply. Its turn has
+	// no user message, so only the reply itself can identify it.
+	if !errors.Is(err, sql.ErrNoRows) {
+		if err != nil {
+			return result, nil, err
+		}
+		var user c.ChatMessage
+		if json.Unmarshal([]byte(raw), &user) != nil {
+			return result, nil, invalid
+		}
+		_ = json.Unmarshal(user.EditBoundary, &before)
 	}
-	_ = json.Unmarshal(user.EditBoundary, &before)
 	var refs struct{ Provider, SessionID, ItemID string }
 	_ = json.Unmarshal(reply.NativeRefs, &refs)
 	match := -1
@@ -79,13 +84,15 @@ func (service *ChatService) replyForkBoundary(ctx context.Context, thread c.Chat
 			prompt = &history.messages[i]
 			continue
 		}
-		if prompt == nil || row.Stream != "assistant" || row.Role != "assistant" || strings.TrimSpace(row.Content) != strings.TrimSpace(reply.Content) {
+		if row.Stream != "assistant" || row.Role != "assistant" || strings.TrimSpace(row.Content) != strings.TrimSpace(reply.Content) {
 			continue
 		}
 		var owner chatEditBoundary
-		_ = json.Unmarshal(prompt.EditBoundary, &owner)
+		if prompt != nil {
+			_ = json.Unmarshal(prompt.EditBoundary, &owner)
+		}
 		sameItem := reply.ItemID != "" && reply.ItemID == row.ItemID || refs.Provider == native.Provider && refs.SessionID == id && refs.ItemID == row.ItemID
-		sameTurn := before.Provider == native.Provider && before.SessionID == id && (before.Kind == "empty" && first || before.NativeID != "" && (before.Kind == "before-turn" && before.NativeID == row.TurnID || before.Kind == owner.Kind && before.NativeID == owner.NativeID))
+		sameTurn := prompt != nil && before.Provider == native.Provider && before.SessionID == id && (before.Kind == "empty" && first || before.NativeID != "" && (before.Kind == "before-turn" && before.NativeID == row.TurnID || before.Kind == owner.Kind && before.NativeID == owner.NativeID))
 		if !sameItem && !sameTurn {
 			continue
 		}

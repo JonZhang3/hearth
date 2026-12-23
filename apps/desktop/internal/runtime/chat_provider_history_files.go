@@ -149,6 +149,7 @@ func scanHistoryFile(ctx context.Context, path, cwd string, config c.ProviderIns
 	claudeParents := map[string]string{}
 	claudeChildren := map[string]string{}
 	claudeSummaryParents := map[string]string{}
+	claudeCompactions := map[string]bool{}
 	claudeForked := false
 	var visible, model, id, title, created string
 	timestamp := info.ModTime().UTC().Format("2006-01-02T15:04:05.000Z")
@@ -191,6 +192,12 @@ func scanHistoryFile(ctx context.Context, path, cwd string, config c.ProviderIns
 			if !metadataOnly && !detachedSummary && row["isSidechain"] != true && sessionID == fileSessionID {
 				if uuid := chatProviderString(row, "uuid"); uuid != "" {
 					parent := chatProviderString(row, "parentUuid")
+					// Claude resumes from a compaction, so that row has no parent
+					// and names the message it followed separately.
+					if parent == "" && row["subtype"] == "compact_boundary" {
+						parent = chatProviderString(row, "logicalParentUuid")
+						claudeCompactions[uuid] = true
+					}
 					claudeParents[uuid] = parent
 					// Keep summary UUIDs traversable when another row references
 					// them, but count forks between the surrounding history rows.
@@ -215,6 +222,10 @@ func scanHistoryFile(ctx context.Context, path, cwd string, config c.ProviderIns
 				continue
 			}
 			if sessionID == "" || sessionID != fileSessionID {
+				continue
+			}
+			// Claude wrote this message for itself. The compaction row marks its place.
+			if row["isCompactSummary"] == true {
 				continue
 			}
 			if kind != "tool_use_summary" {
@@ -283,12 +294,19 @@ func scanHistoryFile(ctx context.Context, path, cwd string, config c.ProviderIns
 			}
 		}
 		active := map[string]bool{}
+		compacted := false
 		for leaf != "" {
 			parent, known := claudeParents[leaf]
 			if active[leaf] || !known {
+				// A copy of a compacted session can lack what came before, or
+				// hold the followed message after the compaction instead.
+				if compacted {
+					break
+				}
 				return result, errors.New("Claude history branch is incomplete.")
 			}
 			active[leaf] = true
+			compacted = compacted || claudeCompactions[leaf]
 			leaf = parent
 		}
 		records = slices.DeleteFunc(records, func(row map[string]any) bool {

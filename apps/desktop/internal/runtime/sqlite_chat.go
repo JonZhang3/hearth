@@ -395,6 +395,9 @@ func (s *SQLiteStorage) readChatHistory(input c.ChatHistoryRead, before *int64, 
 	if err = s.conn.QueryRowContext(context.Background(), `SELECT EXISTS(SELECT 1 FROM chat_messages WHERE thread_id=? AND json_extract(snapshot_json,'$.role')='user' AND COALESCE(json_extract(snapshot_json,'$.source'),'user')<>'agent-notification' AND CAST(json_extract(snapshot_json,'$.ordinal') AS INTEGER)<?)`, id, lower).Scan(&hasMore); err != nil {
 		return nil, err
 	}
+	if !hasMore {
+		lower = 0 // An imported Chat can open with a reply or a notice.
+	}
 	result.Page = &c.ChatPage{HasMore: hasMore, ThreadSequence: result.SnapshotSequence, TargetMessageID: target, NextMessageID: next}
 	if hasMore {
 		cursor := strconv.FormatInt(lower, 10)

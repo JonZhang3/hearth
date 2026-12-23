@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"cmp"
 	"encoding/json"
 	"encoding/xml"
 	"fmt"
@@ -62,6 +63,17 @@ func (s *claudeHistoryState) event(t *historyTranscript, row map[string]any, ite
 	if !claudeHistoryEvent(row) {
 		return false
 	}
+	if row["subtype"] == "compact_boundary" {
+		trigger := chatProviderString(chatProviderObject(row, "compactMetadata"), "trigger")
+		if trigger == "" {
+			trigger = chatProviderString(chatProviderObject(row, "compact_metadata"), "trigger")
+		}
+		if trigger == "manual" {
+			turn = "" // The person compacted between turns.
+		}
+		t.activity("compaction", item, turn, stamp, "done", map[string]any{"trigger": cmp.Or(trigger, "auto")})
+		return true
+	}
 	if turn == "" {
 		return true
 	}
@@ -69,8 +81,6 @@ func (s *claudeHistoryState) event(t *historyTranscript, row map[string]any, ite
 		t.activity(a.Kind, item, turn, stamp, a.Status, a.Payload)
 		last := &t.activities[len(t.activities)-1]
 		last.Detail, last.Hook = a.Detail, a.Hook
-	} else if row["subtype"] == "compact_boundary" && chatProviderObject(row, "compactMetadata")["trigger"] != "manual" && chatProviderObject(row, "compact_metadata")["trigger"] != "manual" {
-		t.activity("compaction", item, turn, stamp, "done", map[string]any{"trigger": "auto"})
 	} else if row["type"] == "tool_use_summary" {
 		if summary := claudeGroupSummary(row); summary != nil {
 			for _, id := range summary.CallIDs {

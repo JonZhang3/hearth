@@ -2656,6 +2656,151 @@ func TestClaudeHistoryLateToolSummaryKeepsFinalReply(t *testing.T) {
 	}
 }
 
+// Claude compacts its own context, not the conversation: an import keeps what was
+// said before, without the replaced branch and without presenting Claude's
+// summary as something the person wrote. Earlier messages missing from the file
+// do not cost the ones after it.
+func TestClaudeHistoryKeepsConversationAcrossCompaction(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	message := func(id, parent, role, text string) map[string]any {
+		return map[string]any{"type": role, "uuid": id, "parentUuid": parent, "cwd": root, "sessionId": "session",
+			"message": map[string]any{"role": role, "content": text}}
+	}
+	summary := message("summary", "boundary", "user", "This session is being continued")
+	summary["isCompactSummary"] = true
+	rows := []map[string]any{
+		message("first", "", "user", "First prompt"),
+		message("replaced", "first", "assistant", "Replaced reply"),
+		message("reply", "first", "assistant", "First reply"),
+		message("second", "reply", "user", "Second prompt"),
+		{"type": "system", "subtype": "compact_boundary", "uuid": "boundary", "parentUuid": nil, "logicalParentUuid": "second",
+			"cwd": root, "sessionId": "session", "compactMetadata": map[string]any{"trigger": "auto"}},
+		summary,
+		message("answer", "summary", "assistant", "Second reply"),
+		message("third", "answer", "user", "Third prompt"),
+		message("last", "third", "assistant", "Third reply"),
+	}
+	path := filepath.Join(root, "session.jsonl")
+	read := func(rows []map[string]any) (contents []string, history historyTranscript) {
+		var lines bytes.Buffer
+		for _, row := range rows {
+			if err := json.NewEncoder(&lines).Encode(row); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.WriteFile(path, lines.Bytes(), 0600); err != nil {
+			t.Fatal(err)
+		}
+		history, err := scanHistoryFile(t.Context(), path, root, c.ProviderInstanceConfig{Kind: "claude"}, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range history.messages {
+			contents = append(contents, m.Content)
+		}
+		return contents, history
+	}
+	contents, history := read(rows)
+	if want := []string{"First prompt", "First reply", "Second prompt", "Second reply", "Third prompt", "Third reply"}; !slices.Equal(contents, want) {
+		t.Fatalf("imported %q, want %q", contents, want)
+	}
+	if history.messages[3].TurnID != "second" || len(history.activities) != 1 || history.activities[0].Kind != "compaction" || history.activities[0].TurnID != "second" {
+		t.Fatal("the compaction or the reply after it left the turn it happened in")
+	}
+	if contents, _ = read(rows[1:]); !slices.Equal(contents, []string{"First reply", "Second prompt", "Second reply", "Third prompt", "Third reply"}) {
+		t.Fatalf("a missing earlier message changed the import: %q", contents)
+	}
+}
+
+// Claude can fork a session at any reply it holds, also at one from before a
+// compaction. The Chat shows each of them, even when the session opens with it.
+func TestClaudeReplyForkAcrossCompaction(t *testing.T) {
+	t.Parallel()
+	home, cwd := t.TempDir(), t.TempDir()
+	dir := filepath.Join(home, ".claude", "projects", claudeProjectEscape.ReplaceAllString(cwd, "-"))
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	db, _ := sqliteFixture(t)
+	seedSQLiteWorktrees(t, db, "ws")
+	sqliteExec(t, db, "UPDATE worktrees SET path=? WHERE id='ws'", cwd)
+	cfg := c.ProviderInstanceConfig{InstanceID: "claude", Kind: "claude", DisplayName: "Claude", Enabled: true, BinaryPath: "claude", HomePath: &home,
+		LaunchArgs: []string{}, EnvironmentVariables: []c.ProviderEnvironmentVariable{}}
+	if err := db.UpsertProvider(cfg); err != nil {
+		t.Fatal(err)
+	}
+	registry, err := NewProviderRegistryState(db, []c.ProviderInstanceConfig{cfg}, "en")
+	if err != nil {
+		t.Fatal(err)
+	}
+	service := &ChatService{storage: db, registry: registry}
+	for _, scenario := range []struct {
+		name string
+		rows [][3]string // UUID, parent, role
+	}{
+		{"compacted in place", [][3]string{{"first", "", "user"}, {"early", "first", "assistant"}, {"boundary", "early", ""}, {"summary", "boundary", "user"},
+			{"second", "summary", "user"}, {"late", "second", "assistant"}}},
+		// The copy keeps the reply Claude retained after the compaction, so the
+		// message the compaction followed comes later in the file.
+		{"copied after compaction", [][3]string{{"boundary", "early", ""}, {"summary", "boundary", "user"}, {"early", "summary", "assistant"},
+			{"stale", "early", "assistant"}, {"second", "early", "user"}, {"late", "second", "assistant"}}},
+	} {
+		id, session := uuid.NewString(), uuid.NewString()
+		var lines bytes.Buffer
+		for _, r := range scenario.rows {
+			row := map[string]any{"type": r[2], "uuid": r[0], "parentUuid": r[1], "cwd": cwd, "sessionId": session, "isCompactSummary": r[0] == "summary",
+				"message": map[string]any{"role": r[2], "content": r[0]}}
+			if r[0] == "boundary" {
+				row = map[string]any{"type": "system", "subtype": "compact_boundary", "uuid": r[0], "logicalParentUuid": r[1], "cwd": cwd, "sessionId": session}
+			}
+			if err := json.NewEncoder(&lines).Encode(row); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.WriteFile(filepath.Join(dir, session+".jsonl"), lines.Bytes(), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		history, _, _, err := service.readProviderHistory(t.Context(), c.ProviderHistoryRequest{WorktreeID: "ws", ProviderInstanceID: "claude", SessionKey: historyKey{ID: session}.encode()})
+		if err != nil {
+			t.Fatal(scenario.name, err)
+		}
+		seedSQLiteThread(t, db, "ws", id, map[string]any{"providerInstanceId": "claude"})
+		sqliteExec(t, db, `INSERT INTO provider_history_imports(provider_instance_id,provider_account_id,native_session_id,thread_id,synchronized_at,native_updated_at)
+			VALUES('claude','',?,?,?,?)`, session, id, chatNow(), chatNow())
+		if err := db.transaction(func() error {
+			return db.writeHistoryProjectionsLocked(t.Context(), historyBinding{instance: "claude", id: session, threadID: id}, history)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		snapshot, err := db.ReadChatSnapshot(id, 25, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(snapshot.Activities) != 1 || snapshot.Activities[0].Kind != "compaction" {
+			t.Fatalf("%s: the Chat does not show where it was compacted: %+v", scenario.name, snapshot.Activities)
+		}
+		native := &chatNativeSession{ThreadID: id, NativeSessionID: session, Provider: "claude", ProviderInstanceID: "claude", CWD: cwd}
+		native.ResumeCursor = &struct {
+			Provider string `json:"provider"`
+			ThreadID string `json:"threadId"`
+		}{"claude", session}
+		fork := func(content string) (chatEditBoundary, error) {
+			at := slices.IndexFunc(snapshot.Messages, func(m c.ChatMessage) bool { return m.Role == "assistant" && m.Content == content })
+			if at < 0 {
+				t.Fatalf("%s: reply %q is not shown", scenario.name, content)
+			}
+			boundary, _, err := service.replyForkBoundary(t.Context(), snapshot.Thread, snapshot.Messages[at], native)
+			return boundary, err
+		}
+		for _, reply := range []string{"early", "late"} {
+			if boundary, err := fork(reply); err != nil || boundary.NativeID != reply {
+				t.Fatalf("%s: fork of %q continues from %q: %v", scenario.name, reply, boundary.NativeID, err)
+			}
+		}
+	}
+}
+
 // Claude records the agent's current directory on every row. A session started
 // in the Worktree keeps the turns written after the agent changed directory, and
 // listing a long transcript still reports its latest model.
