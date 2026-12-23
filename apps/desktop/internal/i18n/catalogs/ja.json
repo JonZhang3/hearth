@@ -1439,7 +1439,6 @@
   "scripts.filterAdditionStatus": "追加状況",
   "scripts.filterEcosystem": "技術スタック",
   "scripts.filters": "フィルター",
-  "scripts.localOnly": "現在、コマンドはこのコンピュータのワークツリーでのみ実行できます。",
   "scripts.manage": "コマンドを管理…",
   "scripts.manual": "手動で追加",
   "scripts.name": "名前",

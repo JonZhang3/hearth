@@ -142,11 +142,7 @@ func (rpc *runtimeRequests) handle(ctx context.Context, request c.Request) (any,
 		}
 		return rpc.webServers.SourcePorts(ctx)
 	case "worktree.webServers":
-		var input c.WorktreeWebServersRequest
-		if len(request.Host) != 0 || json.Unmarshal(request.Params, &input) != nil {
-			return nil, &c.RuntimeError{Code: "INVALID_REQUEST", Message: "Web servers are detected on the local host."}
-		}
-		return rpc.webServers.Servers(ctx, input)
+		return rpc.scripts.WebServers(ctx, request)
 	case "provider.skills.list", "provider.skills.read", "provider.skills.resolveNativeTarget", "provider.skills.setEnabled", "provider.skills.prepareRemoval", "provider.skills.finishRemoval", "provider.skills.checkUpdates", "provider.skills.update":
 		return rpc.skills.Handle(ctx, request)
 	case "plugins.list":

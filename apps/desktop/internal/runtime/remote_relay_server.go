@@ -128,7 +128,7 @@ func relayEphemeral(method string) bool {
 	case "chat.attachments.readImageChunk", c.ChatSuggestionCancelMethod:
 		return true
 	case "git.diff", "git.exportPatch", "git.history", "git.historyContext", "git.historyCount", "git.historyAuthors", "git.branchDivergence", "git.turnChanges", "git.commitFiles", "git.branches", "git.compare", "git.remotes", "git.turnDiffFiles",
-		"provider.accounts.loginProgress", "provider.accounts.loginInput", "terminal.ackData", "terminal.ready", "project.directory.resolve", "script.discover", "sshRelay.status", "sshRelay.stopIfIdle", "terminal.write", "terminal.resize", "terminal.setVisibility":
+		"provider.accounts.loginProgress", "provider.accounts.loginInput", "terminal.ackData", "terminal.ready", "project.directory.resolve", "script.discover", "script.run.ports", "script.availability", "script.directory.check", "worktree.webServers", "sshRelay.status", "sshRelay.stopIfIdle", "terminal.write", "terminal.resize", "terminal.setVisibility":
 		return true
 	}
 	return false

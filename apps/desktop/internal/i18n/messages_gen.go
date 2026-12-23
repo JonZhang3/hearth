@@ -4336,9 +4336,6 @@ func (t Translator) ScriptsFilterEcosystem() string {
 func (t Translator) ScriptsFilters() string {
 	return catalog.Format(t.Locale, "scripts.filters", map[string]any{})
 }
-func (t Translator) ScriptsLocalOnly() string {
-	return catalog.Format(t.Locale, "scripts.localOnly", map[string]any{})
-}
 func (t Translator) ScriptsManage() string {
 	return catalog.Format(t.Locale, "scripts.manage", map[string]any{})
 }

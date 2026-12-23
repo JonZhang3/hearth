@@ -101,9 +101,15 @@ func (client *RemoteRPCClient) Request(ctx context.Context, method string, param
 	return client.requests.Request(ctx, method, params, options)
 }
 
+// relayRecoveryMethod lists what an outdated Relay still does. It upgrades once
+// its work ends, so whatever ends or unblocks that work must stay possible.
 func relayRecoveryMethod(method string) bool {
 	switch method {
 	case "terminal.reattach", "terminal.close", "terminal.frame", "terminal.input", "terminal.resize", "terminal.signal":
+		return true
+	case "script.run.list", "script.run.stop", "script.run.stopAll":
+		return true
+	case "chat.turn.interrupt", "chat.approval.respond", "chat.userInput.respond":
 		return true
 	case "sshRelay.stop", "sshRelay.status", "sshRelay.stopIfIdle", "chatNavigation.getSnapshot", "files.read", "files.writeTextConditional", "chat.thread.get", "chatNavigation.list", "worktree.remove.inspect":
 		return true
@@ -127,6 +133,8 @@ func (RelayRPCCodec) checkRelayMethod(method string, params json.RawMessage, com
 		capability = "shell-reattach"
 	case c.IsRemoteTerminalMethod(method):
 		capability = "shell"
+	case c.IsRemoteScriptMethod(method):
+		capability = RemoteScriptRunsCapability
 	case c.IsFileRelayMethod(method):
 		capability = "files"
 	case c.IsSourceControlMethod(method):

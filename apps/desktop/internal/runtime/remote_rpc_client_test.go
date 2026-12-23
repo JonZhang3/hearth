@@ -342,8 +342,9 @@ func TestRemoteProviderEventsPreserveDesktopOwnership(t *testing.T) {
 	}
 }
 
-// A busy old Relay must allow an existing shell to exit before it can upgrade.
-func TestRelayUpgradeCanDrainExistingShell(t *testing.T) {
+// A busy old Relay upgrades once its work ends, so its shells, commands and
+// turns must be able to end, and nothing new may start.
+func TestRelayUpgradeCanDrainExistingWork(t *testing.T) {
 	t.Parallel()
 	codec := RelayRPCCodec{}
 	hello := relayTestHello()
@@ -359,6 +360,15 @@ func TestRelayUpgradeCanDrainExistingShell(t *testing.T) {
 		t.Fatal(err)
 	}
 	requireSSHCode(t, codec.checkRelayMethod("terminal.attach", nil, false, &hello), "REMOTE_RELAY_UPGRADE_PENDING")
+	hello.Capabilities = append(hello.Capabilities, RemoteScriptRunsCapability, RemoteChatExecutionCapability)
+	for _, method := range []string{"script.run.list", "script.run.stop", "chat.turn.interrupt", "chat.approval.respond", "chat.userInput.respond"} {
+		if err := codec.checkRelayMethod(method, nil, false, &hello); err != nil {
+			t.Fatalf("running work could not end via %s: %v", method, err)
+		}
+	}
+	for _, method := range []string{"script.run.start", "chat.turn.start"} {
+		requireSSHCode(t, codec.checkRelayMethod(method, nil, false, &hello), "REMOTE_RELAY_UPGRADE_PENDING")
+	}
 	hello = relayTestHello()
 	requireSSHCode(t, codec.checkRelayMethod("terminal.close", nil, false, &hello), "REMOTE_METHOD_UNAVAILABLE")
 }

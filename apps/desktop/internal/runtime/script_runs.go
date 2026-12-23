@@ -57,38 +57,56 @@ func (s *ScriptService) handleRun(ctx context.Context, request c.Request) (any, 
 	}
 	switch request.Method {
 	case "script.run.start":
-		return s.startRun(input)
+		worktree, script, err := s.runnable(input)
+		if err != nil {
+			return nil, err
+		}
+		return s.startRun(input, worktree, *script)
 	case "script.run.stop":
 		return s.runs.stop(ctx, input)
 	}
 	return nil, sshPromptError("METHOD_NOT_FOUND", "Unknown command method.")
 }
 
-// startRun runs a Project command in a local Worktree, in its working
-// directory inside that checkout. A command already running there is
-// returned as it is rather than started twice.
-func (s *ScriptService) startRun(input c.ScriptRunInput) (*c.ScriptRun, error) {
-	key := scriptRunKey{input.WorktreeID, input.ScriptID}
-	if run := s.runs.get(key); run != nil && run.State != "exited" {
-		return run, nil
-	}
-	worktree, err := s.storage.GetWorktree(input.WorktreeID)
+// runWorktree is a Worktree commands can run in.
+func (s *ScriptService) runWorktree(id string) (*c.Worktree, error) {
+	worktree, err := s.storage.GetWorktree(id)
 	if err != nil {
 		return nil, err
 	}
 	if worktree == nil || worktree.Availability != "available" {
 		return nil, sshPromptError("WORKTREE_NOT_AVAILABLE", "The Worktree is unavailable.")
 	}
-	if err := AssertLocalWorktree(s.storage, input.WorktreeID); err != nil {
-		return nil, sshPromptError("REMOTE_EXECUTION_REQUIRED", "Commands run only in Worktrees on this computer for now.")
+	return worktree, nil
+}
+
+// runnable finds a saved command and the Worktree to run it in.
+func (s *ScriptService) runnable(input c.ScriptRunInput) (*c.Worktree, *c.ScriptCreateInput, error) {
+	worktree, err := s.runWorktree(input.WorktreeID)
+	if err != nil {
+		return nil, nil, err
 	}
 	script, err := s.storage.GetScript(input.ScriptID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	// A command belongs to one Project; another Project's Worktree cannot run it.
 	if script == nil || script.ProjectID != worktree.ProjectID {
-		return nil, sshPromptError("SCRIPT_NOT_FOUND", "The command no longer exists.")
+		return nil, nil, sshPromptError("SCRIPT_NOT_FOUND", "The command no longer exists.")
+	}
+	return worktree, &c.ScriptCreateInput{Name: script.Name, Command: script.Command, WorkingDirectory: script.WorkingDirectory}, nil
+}
+
+// startRun runs a command on this computer, in its working directory inside
+// the checkout. A command already running there is returned as it is rather
+// than started twice.
+func (s *ScriptService) startRun(input c.ScriptRunInput, worktree *c.Worktree, script c.ScriptCreateInput) (*c.ScriptRun, error) {
+	key := scriptRunKey{input.WorktreeID, input.ScriptID}
+	if run := s.runs.get(key); run != nil && run.State != "exited" {
+		return run, nil
+	}
+	if err := AssertLocalWorktree(s.storage, input.WorktreeID); err != nil {
+		return nil, err
 	}
 	dir, err := scriptDirectory(worktree.Path, script.WorkingDirectory)
 	if err != nil {
@@ -110,10 +128,26 @@ func (s *ScriptService) startRun(input c.ScriptRunInput) (*c.ScriptRun, error) {
 }
 
 // availability reports, for each of the Project's commands, whether its
-// working directory exists in the Worktree, using the same check as starting
-// it. A Worktree that cannot run commands, being unavailable or remote,
-// reports none.
+// working directory exists in the Worktree. A Worktree that cannot run
+// commands reports none.
 func (s *ScriptService) availability(worktreeID string) ([]c.ScriptAvailability, error) {
+	worktree, err := s.storage.GetWorktree(worktreeID)
+	if err != nil || worktree == nil {
+		return []c.ScriptAvailability{}, err
+	}
+	scripts, err := s.storage.ListScripts(worktree.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	directories := make([]c.ScriptHostDirectory, 0, len(scripts))
+	for _, script := range scripts {
+		directories = append(directories, c.ScriptHostDirectory{ScriptID: script.ID, Directory: script.WorkingDirectory})
+	}
+	return s.directoriesAvailable(worktreeID, directories)
+}
+
+// directoriesAvailable uses the same check as starting a command.
+func (s *ScriptService) directoriesAvailable(worktreeID string, scripts []c.ScriptHostDirectory) ([]c.ScriptAvailability, error) {
 	result := []c.ScriptAvailability{}
 	worktree, err := s.storage.GetWorktree(worktreeID)
 	if err != nil {
@@ -122,13 +156,9 @@ func (s *ScriptService) availability(worktreeID string) ([]c.ScriptAvailability,
 	if worktree == nil || worktree.Availability != "available" || AssertLocalWorktree(s.storage, worktreeID) != nil {
 		return result, nil
 	}
-	scripts, err := s.storage.ListScripts(worktree.ProjectID)
-	if err != nil {
-		return nil, err
-	}
 	for _, script := range scripts {
-		_, missing := scriptDirectory(worktree.Path, script.WorkingDirectory)
-		result = append(result, c.ScriptAvailability{ScriptID: script.ID, DirectoryMissing: missing != nil})
+		_, missing := scriptDirectory(worktree.Path, script.Directory)
+		result = append(result, c.ScriptAvailability{ScriptID: script.ScriptID, DirectoryMissing: missing != nil})
 	}
 	return result, nil
 }

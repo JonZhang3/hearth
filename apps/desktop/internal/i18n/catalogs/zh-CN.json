@@ -1439,7 +1439,6 @@
   "scripts.filterAdditionStatus": "添加状态",
   "scripts.filterEcosystem": "技术生态",
   "scripts.filters": "筛选",
-  "scripts.localOnly": "目前只能在本机工作树中运行命令。",
   "scripts.manage": "管理命令…",
   "scripts.manual": "手动添加",
   "scripts.name": "名称",

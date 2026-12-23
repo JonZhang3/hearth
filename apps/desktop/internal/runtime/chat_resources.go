@@ -744,10 +744,12 @@ func (r *ChatResources) running(ctx context.Context, worktrees []string) ([]c.Pr
 	result := []c.ProjectRunning{}
 	tabs := map[string]bool{}
 	for _, worktree := range worktrees {
-		for _, run := range r.scripts.runs.list(worktree) {
-			if run.State != "exited" {
-				result = append(result, c.ProjectRunning{ID: worktree + "/" + run.TabID, Kind: "command", WorktreeID: worktree, Title: run.Name})
-			}
+		runs, err := r.scripts.running(ctx, worktree)
+		if err != nil {
+			return nil, err
+		}
+		for _, run := range runs {
+			result = append(result, c.ProjectRunning{ID: worktree + "/" + run.TabID, Kind: "command", WorktreeID: worktree, Title: run.Name})
 		}
 	}
 	terminals, err := r.projectTerminals(worktrees)
@@ -835,7 +837,7 @@ func (r *ChatResources) stop(ctx context.Context, worktrees []string, running []
 		errs = append(errs, r.web.stopServices(ctx, services))
 	}
 	for _, worktree := range worktrees {
-		errs = append(errs, r.scripts.runs.stopAll(ctx, worktree))
+		errs = append(errs, r.scripts.stopAll(ctx, worktree))
 	}
 	terminals, err := r.projectTerminals(worktrees)
 	if err != nil {

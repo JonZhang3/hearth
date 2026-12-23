@@ -31,7 +31,7 @@ type webServerWatch struct {
 // webServersFor returns the pages known for the Worktree, and watches it
 // when it is not already watched.
 func (d *desktop) webServersFor(worktree string) []c.WorktreeWebServer {
-	if host, ok := d.chatWorktreeHost(worktree); !ok || host.Kind != "local" || d.client == nil || d.window == nil {
+	if !d.worktreeReachable(worktree) || d.client == nil || d.window == nil {
 		return nil
 	}
 	w := &d.webServers
@@ -101,7 +101,7 @@ func (d *desktop) fetchWebServers(worktree string) {
 	}()
 }
 
-// webServerDemand names the local Worktree whose pages are on screen now.
+// webServerDemand names the Worktree whose pages are on screen now.
 func (d *desktop) webServerDemand() string {
 	if d.window == nil || !d.window.IsVisible() || d.window.IsMinimized() || d.data == nil {
 		return ""
@@ -110,7 +110,7 @@ func (d *desktop) webServerDemand() string {
 	if session == nil {
 		return ""
 	}
-	if host, ok := d.chatWorktreeHost(session.WorktreeID); !ok || host.Kind != "local" {
+	if !d.worktreeReachable(session.WorktreeID) {
 		return ""
 	}
 	sidebar := session.Sidebar

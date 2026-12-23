@@ -171,6 +171,24 @@ func (h *RemoteHosts) Relay(ctx context.Context, id string) (*RemoteRPCClient, e
 		return attachment.client, attachment.err
 	}
 }
+
+// Connected returns the host's Relay while it is attached, without connecting.
+func (h *RemoteHosts) Connected(id string) *RemoteRPCClient {
+	h.mu.Lock()
+	attachment := h.attachments[id]
+	h.mu.Unlock()
+	if attachment == nil {
+		return nil
+	}
+	select {
+	case <-attachment.done:
+		if attachment.err == nil && attachment.client != nil && !attachment.client.IsClosed() {
+			return attachment.client
+		}
+	default:
+	}
+	return nil
+}
 func (h *RemoteHosts) attach(id string, attachment *hostAttachment, expected SSHTransport) {
 	defer h.workers.Done()
 	var client *RemoteRPCClient

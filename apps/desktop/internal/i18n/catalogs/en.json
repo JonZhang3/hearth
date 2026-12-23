@@ -1439,7 +1439,6 @@
   "scripts.filterAdditionStatus": "Addition status",
   "scripts.filterEcosystem": "Technology ecosystem",
   "scripts.filters": "Filters",
-  "scripts.localOnly": "Commands run only in worktrees on this computer for now.",
   "scripts.manage": "Manage commands…",
   "scripts.manual": "Manual",
   "scripts.name": "Name",

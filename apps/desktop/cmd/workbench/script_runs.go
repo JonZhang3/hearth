@@ -24,6 +24,11 @@ import (
 type commandRunsState struct {
 	runs   map[string]map[string]c.ScriptRun
 	loaded map[string]bool
+	// epochs holds the connection epoch each Worktree's runs were read in; a
+	// host that comes back may have ended some meanwhile.
+	epochs map[string]uint64
+	// failures holds why a Worktree's runs could not be read.
+	failures map[string]error
 	// missing holds, per Worktree, the commands whose working directory that
 	// Worktree lacks, so they cannot start there.
 	missing map[string]map[string]bool
@@ -94,20 +99,34 @@ func (d *desktop) loadCommandRuns(project, worktree string) {
 	s := &d.commandRuns
 	d.watchCommandRuns()
 	d.reloadProjectScripts(project)
+	if !d.worktreeReachable(worktree) {
+		return
+	}
 	d.loadScriptAvailability(worktree)
+	if s.epochs == nil {
+		s.epochs = map[string]uint64{}
+	}
+	s.epochs[worktree] = d.worktreeConnectionEpoch(worktree)
+	known := slices.Collect(maps.Keys(s.runs[worktree]))
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		runs, err := d.client.ListScriptRuns(ctx, worktree)
 		mygo.RunOnMain(func() {
-			if err != nil {
-				d.toasts.Show(u.ToastError, d.tr.UserError(err, "userErrors.scripts"), u.ToastOptions{})
+			if s.loaded == nil {
+				s.loaded, s.failures = map[string]bool{}, map[string]error{}
+			}
+			if s.failures[worktree] = err; err != nil {
+				d.window.Invalidate()
 				return
 			}
-			if s.loaded == nil {
-				s.loaded = map[string]bool{}
-			}
 			s.loaded[worktree] = true
+			// A host can lose its runs while it is out of reach.
+			for _, id := range known {
+				if !slices.ContainsFunc(runs, func(run c.ScriptRun) bool { return run.ScriptID == id }) {
+					delete(s.runs[worktree], id)
+				}
+			}
 			for _, run := range runs {
 				d.acceptCommandRun(run)
 			}
@@ -164,7 +183,7 @@ func (d *desktop) refreshCommandPorts(worktree string) {
 		s.portsTarget = worktree
 		s.stopPortsTimer()
 	}
-	if d.client == nil || s.portsBusy || d.runningCommands(worktree) == 0 || !d.chatWorktreeIsLocal(worktree) {
+	if d.client == nil || s.portsBusy || d.runningCommands(worktree) == 0 || !d.worktreeReachable(worktree) {
 		return
 	}
 	if wait := commandPortsInterval - time.Since(s.portsAt[worktree]); wait > 0 {
@@ -440,11 +459,15 @@ func (d *desktop) stoppableCommands(worktree string) []string {
 // Every view shows the same Terminal; closing it there leaves it running.
 func (d *desktop) openCommandOutput(worktree string, run c.ScriptRun) {
 	now := time.Now().UTC().Format(time.RFC3339Nano)
+	target := c.TerminalExecutionTarget{Kind: "local"}
+	if host := d.worktreeSSHProfile(worktree); host != "" {
+		target = c.TerminalExecutionTarget{Kind: "ssh", ConnectionProfileID: host}
+	}
 	tab := &c.TerminalTab{
 		ViewTabBase:  c.ViewTabBase{ID: run.TabID, Kind: "terminal", Title: run.Name, CreatedAt: now},
 		ActivePaneID: c.ScriptRunPaneID,
 		Layout:       c.TerminalLayoutNode{Kind: "leaf", PaneID: c.ScriptRunPaneID},
-		Panes:        []c.TerminalPaneConfig{{ID: c.ScriptRunPaneID, Target: c.TerminalExecutionTarget{Kind: "local"}, Cwd: c.TerminalCwd{Kind: "worktree"}, CreatedAt: now}},
+		Panes:        []c.TerminalPaneConfig{{ID: c.ScriptRunPaneID, Target: target, Cwd: c.TerminalCwd{Kind: "worktree"}, CreatedAt: now}},
 	}
 	d.changeChatView(worktree, func(current *c.ChatView) (*c.ChatView, error) {
 		if viewHasTab(current, tab.ID) {
@@ -458,8 +481,12 @@ func (d *desktop) openCommandOutput(worktree string, run c.ScriptRun) {
 // Worktree: start, stop, restart and output, then managing the commands.
 func (d *desktop) commandsMenu(ctx *n.Context, trigger n.Element, project c.ProjectWithWorktrees, worktree string) {
 	s, t, tr := &d.commandRuns, d.theme, d.tr
-	local := d.chatWorktreeIsLocal(worktree) && d.worktreeAvailable(worktree)
+	reachable := d.worktreeReachable(worktree)
+	runnable := reachable && d.worktreeAvailable(worktree)
 	if s.open {
+		if reachable && s.epochs[worktree] != d.worktreeConnectionEpoch(worktree) {
+			d.loadCommandRuns(project.Project.ID, worktree)
+		}
 		d.refreshCommandPorts(worktree)
 	}
 	t.MorphPopover(ctx, &s.motion, trigger, &s.open, 360, tr.ScriptsTitle(), func() {
@@ -479,6 +506,13 @@ func (d *desktop) commandsMenu(ctx *n.Context, trigger n.Element, project c.Proj
 			switch {
 			case list.failure != nil && !list.loaded:
 				n.Text(ctx, tr.UserError(list.failure, "userErrors.scripts")).Wrap().Padding(12).FontSize(t.CaptionFontSize()).TextColor(t.Tokens.Color("muted-foreground"))
+			case !reachable:
+				// Also a host that nothing has asked for since Hearth started.
+				if host := d.worktreeSSHProfile(worktree); host != "" {
+					d.sshHostAlert(ctx, host)
+				}
+			case s.failures[worktree] != nil:
+				n.Text(ctx, tr.UserError(s.failures[worktree], "userErrors.scripts")).Wrap().Padding(12).FontSize(t.CaptionFontSize()).TextColor(t.Tokens.Color("muted-foreground"))
 			case !s.loaded[worktree] || !list.loaded:
 				n.Row(ctx).FillWidth().Height(64).Center().Children(func() { t.Spinner(ctx, tr.ScriptsTitle()) })
 			case len(scripts) == 0:
@@ -487,11 +521,8 @@ func (d *desktop) commandsMenu(ctx *n.Context, trigger n.Element, project c.Proj
 					n.Text(ctx, tr.ScriptsEmptyMenuDescription()).Wrap().FontSize(t.CaptionFontSize()).TextColor(t.Tokens.Color("muted-foreground"))
 				})
 			default:
-				if !local {
-					n.Text(ctx, tr.ScriptsLocalOnly()).Wrap().Padding(8, 10).FontSize(t.CaptionFontSize()).TextColor(t.Tokens.Color("muted-foreground"))
-				}
 				for _, script := range scripts {
-					d.commandRow(ctx, worktree, script, local)
+					d.commandRow(ctx, worktree, script, runnable)
 				}
 			}
 		})
@@ -518,7 +549,7 @@ func (d *desktop) stopAllCommands(ctx *n.Context, worktree string) {
 
 // commandRow presses as a whole: it starts or restarts the command, or shows
 // the output of a live run. Its trailing buttons sit above that press.
-func (d *desktop) commandRow(ctx *n.Context, worktree string, script c.ScriptDefinition, local bool) {
+func (d *desktop) commandRow(ctx *n.Context, worktree string, script c.ScriptDefinition, runnable bool) {
 	t, tr := d.theme, d.tr
 	run, ran := d.commandRuns.runs[worktree][script.ID]
 	busy := d.commandRuns.busy[worktree+":"+script.ID]
@@ -547,7 +578,7 @@ func (d *desktop) commandRow(ctx *n.Context, worktree string, script c.ScriptDef
 	if status != "" {
 		detail = status + " · " + detail
 	}
-	label, disabled := tr.ScriptsRun(script.Name), busy || !local || missing
+	label, disabled := tr.ScriptsRun(script.Name), busy || !runnable || missing
 	switch {
 	case live:
 		label, disabled = tr.ScriptsShowOutput(script.Name), false
@@ -633,11 +664,11 @@ func (d *desktop) commandRow(ctx *n.Context, worktree string, script c.ScriptDef
 					d.commandAction(true, worktree, script)
 				}
 			case ran:
-				if button("restart", tr.ScriptsRestart(script.Name), busy || !local || missing, icons.Get("ReloadIcon", false)) {
+				if button("restart", tr.ScriptsRestart(script.Name), busy || !runnable || missing, icons.Get("ReloadIcon", false)) {
 					d.commandAction(false, worktree, script)
 				}
 			default:
-				if button("run", tr.ScriptsRun(script.Name), busy || !local || missing, icons.Get("PlayIcon", false)) {
+				if button("run", tr.ScriptsRun(script.Name), busy || !runnable || missing, icons.Get("PlayIcon", false)) {
 					d.commandAction(false, worktree, script)
 				}
 			}

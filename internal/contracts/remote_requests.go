@@ -38,6 +38,12 @@ func ParseMigratedRelayRequest(data []byte) (Request, error) {
 		value.Params, _ = json.Marshal(in)
 		return value, o.err
 	}
+	if IsRemoteScriptMethod(value.Method) {
+		params, err := parseRemoteScriptRequest(value.Method, o.fields["params"])
+		o.accept("params", err)
+		value.Params = params
+		return value, o.err
+	}
 	switch value.Method {
 	case "chatNavigation.list":
 		var input ChatListRead
@@ -367,6 +373,9 @@ func ParseMigratedRelayResult(method string, data []byte) (any, error) {
 		}
 		if IsFileRelayMethod(method) {
 			return ParseFileResult(method, data)
+		}
+		if IsRemoteScriptMethod(method) {
+			return parseRemoteScriptResult(method, data)
 		}
 		return nil, fmt.Errorf("unported or invalid Relay result method %s", method)
 	}

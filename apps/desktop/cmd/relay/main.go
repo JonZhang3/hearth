@@ -162,12 +162,15 @@ func run() (err error) {
 		arch = "x64"
 	}
 	var server *r.RemoteRelayServer
-	server, err = r.NewRemoteRelayServer(c.RemoteRelayHello{Kind: "relay.hello", ProtocolVersion: 1, BuildID: buildID, Incarnation: uuid.NewString(), Platform: platform, Arch: arch, HomePath: home, Capabilities: []string{"shell", "shell-reattach", "turn-diffs", "diff-patch-export", "providers", "script-discovery", "projects", "files", "source-control", "worktree-management", "chat-archive", "chat-history", "chat-navigation", r.RemoteChatExecutionCapability, r.RemoteChatRewindCapability, r.RemoteChatSuggestionCapability, r.RemoteAttachmentFileCapability, r.RemoteBrowserCapability}}, receipts, func(ctx context.Context, request c.Request) (any, error) {
+	server, err = r.NewRemoteRelayServer(c.RemoteRelayHello{Kind: "relay.hello", ProtocolVersion: 1, BuildID: buildID, Incarnation: uuid.NewString(), Platform: platform, Arch: arch, HomePath: home, Capabilities: []string{"shell", "shell-reattach", "turn-diffs", "diff-patch-export", "providers", "script-discovery", "projects", "files", "source-control", "worktree-management", "chat-archive", "chat-history", "chat-navigation", r.RemoteChatExecutionCapability, r.RemoteChatRewindCapability, r.RemoteChatSuggestionCapability, r.RemoteAttachmentFileCapability, r.RemoteBrowserCapability, r.RemoteScriptRunsCapability}}, receipts, func(ctx context.Context, request c.Request) (any, error) {
 		if c.IsRemoteTerminalMethod(request.Method) {
 			return terminals.HandleRelayShell(ctx, request)
 		}
 		if c.IsRemoteChatExecutionMethod(request.Method) {
 			return chats.HandleHosted(ctx, request)
+		}
+		if c.IsRemoteScriptMethod(request.Method) {
+			return scripts.HandleHosted(ctx, request)
 		}
 		switch request.Method {
 		case "provider.list":
@@ -282,6 +285,8 @@ func run() (err error) {
 	}
 	defer navigation.Close()
 	files.AttachFileEvents(server.Events)
+	scripts.AttachRuns(terminals, server.Events)
+	scripts.AttachPorts(r.NewWebServerMonitor(0, storage, resources))
 	// Chat updates reach the desktop on the Relay event stream so its
 	// windows follow turns that run here.
 	stopChatEvents := archiveEvents.On(func(envelope c.RuntimeEventEnvelope) {

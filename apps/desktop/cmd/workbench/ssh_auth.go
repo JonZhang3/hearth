@@ -128,6 +128,15 @@ func (d *desktop) sshOutOfReach(worktree string) bool {
 	return known && state.Status != "connected"
 }
 
+// worktreeReachable reports whether a Worktree's computer can be asked: this
+// one, or a host that is connected.
+func (d *desktop) worktreeReachable(worktree string) bool {
+	if profile := d.worktreeSSHProfile(worktree); profile != "" {
+		return d.sshAuth.connections[profile].Status == "connected"
+	}
+	return d.chatWorktreeIsLocal(worktree)
+}
+
 // sshHostNotice heads a file or Terminal whose host is out of reach: what it
 // shows may be old, and nothing written reaches the host.
 func (d *desktop) sshHostNotice(ctx *n.Context, worktree string) {
