@@ -409,6 +409,7 @@
   "chat.worked": "Worked",
   "chat.workedFor": "Worked for {duration}",
   "chat.workingFor": "Working for {duration}",
+  "chat.attachmentsMoveBlocked": "Remove the attachments before moving this chat to an SSH host.",
   "chat.worktreeMoveBlocked": "Remove attached Worktree context before changing Project or Worktree.",
   "chat.draftFilesDirty": "Save or discard the changed files before choosing another Worktree.",
   "chat.folderMissingTitle": "This Chat's folder is missing",

@@ -150,6 +150,9 @@ targets separately from the app.
 Each target comes with its terminal library, which the app uploads with the
 Relay, so a host needs no internet access. Linux hosts need glibc.
 
+`apps/desktop/scripts/ssh-lab/lab.sh up` starts disposable SSH hosts in Docker for checking
+SSH by hand; `drop`, `freeze`, `slow` and `rekey` cause the usual failures.
+
 Desktop uses Go Modules. The root `go.mod` pins Hearth's patched MyGo fork and
 `go.sum` records module checksums. Go downloads missing dependencies as needed.
 Maintain MyGo changes on the [Hearth fork branch](https://github.com/JonZhang3/mygo/tree/patches/hearth).

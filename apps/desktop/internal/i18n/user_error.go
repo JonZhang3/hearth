@@ -43,6 +43,7 @@ var chatSendRules = []userErrorRule{
 }
 var userErrorRules = []userErrorRule{
 	{regexp.MustCompile(`\bCHAT_ATTACHMENT_UNAVAILABLE\b`), "userErrors.attachmentUnavailable"},
+	{regexp.MustCompile(`\bCHAT_MOVE_ATTACHMENTS_BOUND\b`), "chat.attachmentsMoveBlocked"},
 	{regexp.MustCompile(`\bCHAT_MOVE_CONTEXT_BOUND\b`), "chat.worktreeMoveBlocked"},
 	{regexp.MustCompile(`\bCHAT_FOLDER_UNAVAILABLE\b`), "userErrors.chatFolder"},
 	{regexp.MustCompile(`\bPROVIDER_SECRET_UNAVAILABLE\b`), "userErrors.providerSecretUnavailable"},

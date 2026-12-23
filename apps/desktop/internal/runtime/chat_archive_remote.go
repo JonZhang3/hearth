@@ -29,6 +29,14 @@ func (a *RemoteChatArchive) remember(thread string, owner archiveOwner) {
 	a.mu.Unlock()
 }
 
+// rememberSideChats records the host of the side chats a host-run Chat lists,
+// which the desktop can open and manage by their identity alone.
+func (a *RemoteChatArchive) rememberSideChats(snapshot *c.ChatThreadSnapshot, owner archiveOwner) {
+	for _, side := range snapshot.SideChats {
+		a.remember(side.ThreadID, owner)
+	}
+}
+
 // threadOwner finds the SSH host of a Chat the desktop does not hold. Without
 // a Worktree, the desktop's Tab placement names it. A cached owner is not
 // re-resolved; callers confirm it with confirmOwner before acting on it.
@@ -48,7 +56,10 @@ func (a *RemoteChatArchive) threadOwner(thread, worktree string) (archiveOwner, 
 			return archiveOwner{}, err
 		}
 		for _, session := range sessions {
-			if chatTabForThread(session, thread) != nil {
+			if chatTabForThread(session, thread) != nil || slices.ContainsFunc(session.Tabs, func(item c.ViewTab) bool {
+				side, ok := item.(*c.SideChatTab)
+				return ok && side.ThreadID == thread
+			}) {
 				worktree = session.WorktreeID
 				break
 			}

@@ -164,6 +164,9 @@ func (RelayRPCCodec) checkRelayMethod(method string, params json.RawMessage, com
 		}
 		return sshPromptError("REMOTE_METHOD_UNAVAILABLE", "The SSH service does not support this operation.")
 	}
+	if c.IsRemoteChatComposerMethod(method) && !slices.Contains(hello.Capabilities, RemoteChatComposerCapability) {
+		return sshPromptError("REMOTE_RELAY_UPGRADE_REQUIRED", "Update the SSH service before using this in a Chat.")
+	}
 	var feature string
 	switch method {
 	case "git.exportPatch":

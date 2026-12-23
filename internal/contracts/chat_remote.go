@@ -108,7 +108,17 @@ func IsRemoteChatExecutionMethod(method string) bool {
 		ChatSuggestionMethod, ChatSuggestionCancelMethod:
 		return true
 	}
-	return IsRemoteChatAgentMethod(method)
+	return IsRemoteChatComposerMethod(method) || IsRemoteChatAgentMethod(method)
+}
+
+// IsRemoteChatComposerMethod lists what a host-run Chat's Composer offers
+// beyond sending: its Skills, side chats, compaction and MCP status.
+func IsRemoteChatComposerMethod(method string) bool {
+	switch method {
+	case ChatSkillsListMethod, ChatSideCreateMethod, ChatSideDetachMethod, "chat.thread.compact", "chat.mcp.status":
+		return true
+	}
+	return false
 }
 
 // IsRemoteChatAgentMethod lists child-agent views of a host-run Chat. They are
@@ -185,12 +195,18 @@ func parseRemoteChatExecutionRequest(method string, raw json.RawMessage) (json.R
 		}
 		return json.Marshal(input)
 	}
+	params := readSchemaObject(raw)
+	if method == ChatSkillsListMethod {
+		// Skills belong to a Worktree and Provider; a new Chat has them too.
+		params.text("worktreeId", 1, -1)
+		params.text("providerInstanceId", 1, -1)
+		return raw, params.err
+	}
 	// Child-agent views are identified by their parent Chat.
 	key := "threadId"
 	if IsRemoteChatAgentMethod(method) {
 		key = "parentThreadId"
 	}
-	params := readSchemaObject(raw)
 	params.text(key, 1, -1)
 	if params.err != nil {
 		return nil, params.err
@@ -251,6 +267,14 @@ func parseRemoteChatExecutionResult(method string, data []byte) (any, error) {
 		return &result, err
 	case "chat.sessionAccess.inspect", ChatProviderSessionUnarchiveMethod:
 		var result ChatSessionAccess
+		err := json.Unmarshal(data, &result)
+		return result, err
+	case ChatSkillsListMethod:
+		var result []ChatResource
+		err := json.Unmarshal(data, &result)
+		return result, err
+	case "chat.mcp.status":
+		var result []ChatComposerMCPServer
 		err := json.Unmarshal(data, &result)
 		return result, err
 	case "chat.thread.states":

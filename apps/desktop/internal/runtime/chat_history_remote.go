@@ -166,6 +166,7 @@ func (a *RemoteChatArchive) handleHistoryChat(ctx context.Context, request c.Req
 		// The host runs this Chat; it is not a read-only transcript.
 		snapshot.Execution = c.ChatExecutionHostRun
 		a.remember(input.ThreadID, owner)
+		a.rememberSideChats(snapshot, owner)
 	} else {
 		snapshot.Execution = c.ChatExecutionHostHistory
 	}

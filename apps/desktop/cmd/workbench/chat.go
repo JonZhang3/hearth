@@ -586,7 +586,8 @@ func canMoveEmptyChat(view *chatView) bool {
 	}
 	s := view.snapshot
 	t := s.Thread
-	return t.MessageCount == 0 && !t.ConfigurationLocked && t.Status == "idle" && t.ActiveTurnID == nil && t.LatestTurn == nil &&
+	// Attaching a file hands an SSH Chat to its host, where it then stays.
+	return s.Execution == "" && t.MessageCount == 0 && !t.ConfigurationLocked && t.Status == "idle" && t.ActiveTurnID == nil && t.LatestTurn == nil &&
 		t.ArchivedAt == nil && (len(t.ArchiveOperation) == 0 || string(t.ArchiveOperation) == "null") &&
 		len(s.Messages) == 0 && !s.HasConversationActivity() && len(t.ComposerSubmissions) == 0 &&
 		(t.MessageQueue == nil || len(t.MessageQueue.Items) == 0)
@@ -654,6 +655,7 @@ func (d *desktop) moveEmptyChat(tab *c.ChatTab, view *chatView, id string, done 
 				d.showChatError(err)
 			} else {
 				d.acceptChat(view, result.Snapshot)
+				d.selectLocalChatModel(view)
 				d.releaseEndedChat(tab.ThreadID)
 				if landing {
 					d.moveChatLanding(tab.WorktreeID, id, current() && d.explorer.autoSave.pendingNavigation == nil)
@@ -1131,10 +1133,7 @@ func (d *desktop) chatContent(ctx *n.Context, tab *c.ChatTab) {
 		})
 		return
 	}
-	if host, ok := d.chatWorktreeHost(view.snapshot.Thread.WorktreeID); ok && host.Kind == "ssh" && host.ConnectionProfileID != nil &&
-		view.configuration.remoteCatalogHost != *host.ConnectionProfileID && view.snapshot.Execution != c.ChatExecutionHostHistory {
-		d.loadWorktreeChatCatalog(view, host)
-	}
+	d.keepRemoteChatCatalog(view)
 	frame := n.Box(ctx).Key(tab.ThreadID).Fill().MinWidth(0).MinHeight(0).Background(t.Tokens.Color("background"))
 	if d.elementShortcut(frame, shortcuts.ChatFocus) && !ctx.ShortcutRepeated() {
 		view.focusComposer = true

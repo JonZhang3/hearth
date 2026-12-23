@@ -83,6 +83,9 @@ type SQLiteStorage struct {
 	// message that carries it. Until that Turn starts, the Chat's work counts
 	// as still going on. Protected by mu.
 	resending map[string]string
+	// handedDraft is the draft last handed to its SSH host, until the
+	// new-chat page has another one. Protected by mu.
+	handedDraft string
 }
 
 var _ SessionStorage = (*SQLiteStorage)(nil)

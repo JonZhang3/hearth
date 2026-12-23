@@ -104,6 +104,7 @@ func run() (err error) {
 	// Chats adopted from the desktop run here, so they use this host's Providers.
 	chats := r.NewChatService(storage, snapshots, archiveEvents, providers.Registry, resources)
 	chats.EnableRemoteBrowserTools()
+	chats.AttachSkills(r.NewSkillCatalog(storage, home, environment, nil, nil, func() {}))
 	defer chats.Close()
 	defer providers.Maintenance.Close()
 	defer providers.Registry.StopBackground()
@@ -165,7 +166,7 @@ func run() (err error) {
 		arch = "x64"
 	}
 	var server *r.RemoteRelayServer
-	server, err = r.NewRemoteRelayServer(c.RemoteRelayHello{Kind: "relay.hello", ProtocolVersion: 1, BuildID: buildID, Incarnation: uuid.NewString(), Platform: platform, Arch: arch, HomePath: home, Capabilities: []string{"shell", "shell-reattach", "turn-diffs", "diff-patch-export", "providers", "script-discovery", "projects", "files", "source-control", "worktree-management", "chat-archive", "chat-history", "chat-navigation", r.RemoteChatExecutionCapability, r.RemoteChatRewindCapability, r.RemoteChatSuggestionCapability, r.RemoteAgentTerminalCapability, r.RemoteTerminalLinkCapability, r.RemoteAttachmentFileCapability, r.RemoteBrowserCapability, r.RemoteScriptRunsCapability}}, receipts, func(ctx context.Context, request c.Request) (any, error) {
+	server, err = r.NewRemoteRelayServer(c.RemoteRelayHello{Kind: "relay.hello", ProtocolVersion: 1, BuildID: buildID, Incarnation: uuid.NewString(), Platform: platform, Arch: arch, HomePath: home, Capabilities: []string{"shell", "shell-reattach", "turn-diffs", "diff-patch-export", "providers", "script-discovery", "projects", "files", "source-control", "worktree-management", "chat-archive", "chat-history", "chat-navigation", r.RemoteChatExecutionCapability, r.RemoteChatRewindCapability, r.RemoteChatSuggestionCapability, r.RemoteChatComposerCapability, r.RemoteAgentTerminalCapability, r.RemoteTerminalLinkCapability, r.RemoteAttachmentFileCapability, r.RemoteBrowserCapability, r.RemoteScriptRunsCapability}}, receipts, func(ctx context.Context, request c.Request) (any, error) {
 		if c.IsRemoteTerminalMethod(request.Method) {
 			return terminals.HandleRelayShell(ctx, request)
 		}

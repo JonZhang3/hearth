@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/JonZhang3/hearth/apps/desktop/internal/app"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/icons"
 	u "github.com/JonZhang3/hearth/apps/desktop/internal/ui"
 	c "github.com/JonZhang3/hearth/internal/contracts"
@@ -215,6 +216,17 @@ func (d *desktop) sshHostAction(ctx *n.Context, label, icon string, variant u.Bu
 	button := d.theme.Button(ctx.Key(label), u.ButtonOptions{Label: label, Variant: variant, Size: "icon", Disabled: disabled, Children: func() { n.Icon(ctx, icons.Get(icon, false)).Size(16, 16).AccessHidden(true) }})
 	return d.theme.Tooltip(ctx, button, label).Clicked()
 }
+
+// forgetHostChatSelections drops the model choices of a host that was removed.
+func (d *desktop) forgetHostChatSelections(id string) {
+	if d.preferences == nil {
+		return
+	}
+	if _, saved := d.preferences.Current.HostChatSelections[id]; saved {
+		d.preferences.Update(func(p *app.Preferences) { delete(p.HostChatSelections, id) })
+	}
+}
+
 func (d *desktop) sshConnectionAction(id string, disconnect bool) {
 	s := &d.settings.ssh
 	s.message = ""
@@ -332,7 +344,13 @@ func (d *desktop) sshSettingsDialog(ctx *n.Context) {
 			case "delete":
 				if t.Button(ctx, u.ButtonOptions{Label: tr.SshRemove(), Variant: u.ButtonDestructive, Disabled: s.busy}).Clicked() {
 					id := s.id
-					d.sshSettingsAction(func(ctx context.Context) error { _, err := d.client.RemoveSSHTarget(ctx, id); return err })
+					d.sshSettingsAction(func(ctx context.Context) error {
+						_, err := d.client.RemoveSSHTarget(ctx, id)
+						if err == nil {
+							mygo.RunOnMain(func() { d.forgetHostChatSelections(id) })
+						}
+						return err
+					})
 				}
 			}
 		})

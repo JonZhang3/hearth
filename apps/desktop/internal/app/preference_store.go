@@ -519,6 +519,7 @@ func sanitizedGroup(group map[string][]shortcuts.StoredBinding, p shortcuts.Plat
 type desktopState struct {
 	LastChatProvider         string                             `json:"lastChatProvider,omitempty"`
 	ChatSelections           map[string]ChatSelectionPreference `json:"chatSelections,omitempty"`
+	HostChatSelections       map[string]HostChatSelections      `json:"hostChatSelections,omitempty"`
 	SourceDiffTabs           map[string]DiffTabPreference       `json:"sourceDiffTabs,omitempty"`
 	SourceCommitDrafts       map[string]string                  `json:"sourceCommitDrafts,omitempty"`
 	SidebarCollapsedProjects map[string]bool                    `json:"sidebarCollapsedProjects,omitempty"`
@@ -526,7 +527,7 @@ type desktopState struct {
 }
 
 func stateBytes(p Preferences) []byte {
-	raw, _ := json.Marshal(desktopState{p.LastChatProvider, p.ChatSelections, p.SourceDiffTabs, p.SourceCommitDrafts, p.SidebarCollapsedProjects, p.HearthlingPlace})
+	raw, _ := json.Marshal(desktopState{p.LastChatProvider, p.ChatSelections, p.HostChatSelections, p.SourceDiffTabs, p.SourceCommitDrafts, p.SidebarCollapsedProjects, p.HearthlingPlace})
 	return raw
 }
 
@@ -542,7 +543,7 @@ func (s *PreferenceStore) loadState() {
 		return
 	}
 	p := &s.Current
-	for key, target := range map[string]any{"lastChatProvider": &p.LastChatProvider, "chatSelections": &p.ChatSelections, "sourceDiffTabs": &p.SourceDiffTabs, "sourceCommitDrafts": &p.SourceCommitDrafts, "sidebarCollapsedProjects": &p.SidebarCollapsedProjects, "hearthlingPlace": &p.HearthlingPlace} {
+	for key, target := range map[string]any{"lastChatProvider": &p.LastChatProvider, "chatSelections": &p.ChatSelections, "hostChatSelections": &p.HostChatSelections, "sourceDiffTabs": &p.SourceDiffTabs, "sourceCommitDrafts": &p.SourceCommitDrafts, "sidebarCollapsedProjects": &p.SidebarCollapsedProjects, "hearthlingPlace": &p.HearthlingPlace} {
 		_ = json.Unmarshal(fields[key], target)
 	}
 	p.HearthlingPlace = min(1, max(0, p.HearthlingPlace))

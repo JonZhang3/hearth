@@ -22,6 +22,7 @@ import (
 	"time"
 
 	c "github.com/JonZhang3/hearth/internal/contracts"
+	"github.com/JonZhang3/hearth/internal/core"
 	"github.com/google/uuid"
 )
 
@@ -865,17 +866,18 @@ done
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = hostSessions.Close() })
-	hostEvents, _ := NewRuntimeEventBus("chat-host")
-	t.Cleanup(hostEvents.Close)
-	hostChats := NewChatService(hostStore, hostSessions, hostEvents, registry, NewWorktreeResources())
-	t.Cleanup(hostChats.Close)
+	// A Turn that is still ending records its events, so the receipts close last.
 	receipts, err := OpenRemoteOperationStore(filepath.Join(t.TempDir(), "receipts.sqlite"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = receipts.Close() })
+	hostEvents, _ := NewRuntimeEventBus("chat-host")
+	t.Cleanup(hostEvents.Close)
+	hostChats := NewChatService(hostStore, hostSessions, hostEvents, registry, NewWorktreeResources())
+	t.Cleanup(hostChats.Close)
 	hello := relayTestHello()
-	hello.Capabilities = append(hello.Capabilities, "chat-archive", "chat-history", RemoteChatExecutionCapability, RemoteChatRewindCapability, RemoteChatSuggestionCapability, RemoteAttachmentFileCapability)
+	hello.Capabilities = append(hello.Capabilities, "chat-archive", "chat-history", RemoteChatExecutionCapability, RemoteChatRewindCapability, RemoteChatSuggestionCapability, RemoteAttachmentFileCapability, RemoteChatComposerCapability)
 	server, err := NewRemoteRelayServer(hello, receipts, hostChats.HandleHosted)
 	if err != nil {
 		t.Fatal(err)
@@ -999,6 +1001,39 @@ func TestSSHChatAttachmentSpanningRelayFramesLandsOnItsHost(t *testing.T) {
 	// A file that lost its end while it was sent must not be filled up to size.
 	if err := f.execution.relayAttachment(f.ctx, archiveOwner{}, "shrunk", thread, uuid.NewString(), strings.NewReader("short"), 10, &attachmentCopy{}); !errors.Is(err, errAttachmentChanged) {
 		t.Fatal("a shortened file was sent as whole", err)
+	}
+}
+
+// What was opened beside the new-chat page belongs to the Chat its first
+// message starts, also when that message hands the Chat to an SSH host.
+// Losing it would leave a running Terminal outside the Chat that opened it.
+func TestSSHChatKeepsTheTerminalsOfItsNewChatPage(t *testing.T) {
+	t.Parallel()
+	f := newSSHChatFixture(t)
+	sessions := f.desktopChats.sessions
+	created, err := f.desktopChats.CreateTab(c.ChatTabCreateInput{WorktreeID: "worktree", Landing: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	thread := created.Snapshot.Thread.ID
+	page, err := core.InsertViewSidebarTab(created.ChatView, testTerminalTab("shell"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if page, err = sessions.UpdateWorktree(page); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.handle("chat.attachments.importLocal", c.ChatLocalAttachmentImport{ThreadID: thread, Name: "notes.txt", Data: []byte("notes")}); err != nil {
+		t.Fatal(err)
+	}
+	open, _ := json.Marshal(c.ChatTabOpenInput{WorktreeID: "worktree", ThreadID: thread, TabID: "chat", TargetGroupID: page.FocusedGroupID, OpenMode: "pinned"})
+	value, handled, err := f.archives.Handle(f.ctx, c.Request{Kind: "request", ID: uuid.NewString(), Method: "chat.tab.open", Params: open})
+	if err != nil || !handled {
+		t.Fatal("the handed-over Chat did not open", handled, err)
+	}
+	view := value.(*c.ChatTabCreateResult).ChatView
+	if view.ViewID != thread || !core.HasViewTab(view, "shell") {
+		t.Fatal("the Terminal stayed behind on the new-chat page", view.ViewID)
 	}
 }
 
@@ -1538,6 +1573,111 @@ func TestFileWatchesOutliveTheirHostService(t *testing.T) {
 	}
 	if watching.Load() != 0 {
 		t.Fatalf("the host keeps %d watches that ended", watching.Load())
+	}
+}
+
+// Skills and side chats of a Chat on an SSH host are the host's. The Composer
+// offers what its Agent there can use, before and after the first message. A
+// side chat forks on the host, stays reachable by its identity alone after the
+// desktop restarts, and closing it leaves the main Chat's view open.
+func TestSSHChatSkillsAndSideChatsBelongToItsHost(t *testing.T) {
+	t.Parallel()
+	f := newSSHChatFixture(t)
+	hostRoot, desktopHome := f.binding.RootPath, t.TempDir()
+	for root, name := range map[string]string{hostRoot: "host-skill", desktopHome: "desktop-skill"} {
+		folder := filepath.Join(root, ".agents", "skills", name)
+		if err := os.MkdirAll(folder, 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(folder, "SKILL.md"), []byte("---\nname: "+name+"\ndescription: Test\n---\nBody\n"), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	environment := func() map[string]string { return map[string]string{"PATH": os.Getenv("PATH")} }
+	f.hostChats.AttachSkills(NewSkillCatalog(f.hostStore, t.TempDir(), environment, nil, nil, func() {}))
+	f.desktopChats.AttachSkills(NewSkillCatalog(f.desktopStore, desktopHome, environment, nil, nil, func() {}))
+	thread := f.newChat(t)
+	sqliteExec(t, f.desktopStore, `UPDATE chat_threads SET snapshot_json=json_set(snapshot_json,'$.providerInstanceId','codex','$.modelId','fixture') WHERE thread_id=?`, thread)
+	offered := func(when string) {
+		t.Helper()
+		value, err := f.handle(c.ChatSkillsListMethod, map[string]string{"worktreeId": "worktree", "providerInstanceId": "codex", "threadId": thread})
+		if err != nil {
+			t.Fatal(when, err)
+		}
+		names := map[string]bool{}
+		for _, item := range value.([]c.ChatResource) {
+			names[item.Name] = true
+		}
+		if !names["host-skill"] || names["desktop-skill"] {
+			t.Fatalf("%s the Composer offers %v", when, names)
+		}
+	}
+	offered("before sending")
+	if _, err := f.handle("chat.turn.start", c.ChatSendInput{CommandID: uuid.NewString(), ThreadID: thread, MessageID: uuid.NewString(), Content: "Run on the host", CreatedAt: chatNow(), Mode: c.ChatSendDirect}); err != nil {
+		t.Fatal(err)
+	}
+	for running := true; running; time.Sleep(5 * time.Millisecond) {
+		hosted, err := f.hostStore.ReadChatSnapshot(thread, 25, nil)
+		if err != nil || f.ctx.Err() != nil {
+			t.Fatal("the host did not answer", err, f.ctx.Err())
+		}
+		running = hosted.Thread.Status == "running"
+	}
+	offered("after sending")
+
+	side := uuid.NewString()
+	value, err := f.handle(c.ChatSideCreateMethod, c.ChatSideCreateInput{ThreadID: thread, OperationID: side})
+	if err != nil {
+		t.Fatal(err)
+	}
+	opened := value.(*c.ChatThreadSnapshot)
+	if !opened.Thread.IsSideChat() || opened.Thread.ID != side || opened.Execution != c.ChatExecutionHostRun {
+		t.Fatalf("side chat: %+v", opened)
+	}
+	if held, _ := f.desktopStore.chatThreadWorktree(f.ctx, side); held != "" {
+		t.Fatal("the desktop holds a copy of the side chat")
+	}
+	sessions := f.desktopChats.sessions
+	sessions.mu.Lock()
+	view, err := sessions.viewForThreadLocked("worktree", thread)
+	sessions.mu.Unlock()
+	if err != nil || view == nil {
+		t.Fatal("the main Chat has no view", err)
+	}
+	tab := &c.SideChatTab{ViewTabBase: c.ViewTabBase{ID: uuid.NewString(), Kind: "side-chat", Title: "Side", Status: "ready", CreatedAt: chatNow()}, WorktreeID: "worktree", ParentThreadID: thread, ThreadID: side}
+	shown, err := core.InsertViewSidebarTab(view, tab)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = sessions.UpdateWorktree(shown); err != nil {
+		t.Fatal(err)
+	}
+	// A restarted desktop knows the side chat only from the Tab that shows it.
+	f.archives.mu.Lock()
+	f.archives.owners = map[string]archiveOwner{}
+	f.archives.mu.Unlock()
+	if _, err = f.handle("chat.draft.update", c.ChatDraftUpdateInput{ThreadID: side, Draft: "Why?", ExpectedDraftRevision: 0}); err != nil {
+		t.Fatal("the side chat lost its host:", err)
+	}
+	if hosted, err := f.hostStore.ReadChatSnapshot(side, 1, nil); err != nil || hosted.Thread.Draft != "Why?" {
+		t.Fatal("the draft did not reach the host", err)
+	}
+	if _, err = f.handle("chat.manage", c.ChatManageInput{Action: "archive", ThreadID: side}); err != nil {
+		t.Fatal(err)
+	}
+	sessions.mu.Lock()
+	view, err = sessions.viewForThreadLocked("worktree", thread)
+	sessions.mu.Unlock()
+	if err != nil || view == nil {
+		t.Fatal("closing the side chat closed the main Chat's view", err)
+	}
+	for _, item := range view.Tabs {
+		if item, ok := item.(*c.SideChatTab); ok && item.ThreadID != "" {
+			t.Fatal("the view still shows the closed side chat")
+		}
+	}
+	if parent, err := f.hostStore.ReadChatSnapshot(thread, 1, nil); err != nil || parent.Thread.ArchivedAt != nil {
+		t.Fatal("closing the side chat archived the main Chat", err)
 	}
 }
 

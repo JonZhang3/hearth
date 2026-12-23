@@ -35,12 +35,22 @@ func (s *SQLiteStorage) draftChatLocked(ctx context.Context) (string, error) {
 	return id, err
 }
 
+// startedAsDraft reports whether the new-chat page holds or last held this
+// Chat. Handing the draft to its SSH host deletes the desktop's copy, but the
+// page still becomes that Chat's view.
+func (s *SQLiteStorage) startedAsDraft(id string) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	draft, err := s.draftChatLocked(context.Background())
+	return err == nil && id != "" && (draft == id || s.handedDraft == id), err
+}
+
 // CreateDraftChat persists an empty Chat without a Tab and makes it the
 // draft, replacing one that has since been sent.
 func (s *SQLiteStorage) CreateDraftChat(thread c.ChatThread) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.transaction(func() error {
+	err := s.transaction(func() error {
 		ctx := context.Background()
 		raw, err := json.Marshal(thread)
 		if err != nil {
@@ -56,4 +66,8 @@ func (s *SQLiteStorage) CreateDraftChat(thread c.ChatThread) error {
 			ON CONFLICT(singleton_id) DO UPDATE SET thread_id = excluded.thread_id`, thread.ID)
 		return err
 	})
+	if err == nil {
+		s.handedDraft = ""
+	}
+	return err
 }

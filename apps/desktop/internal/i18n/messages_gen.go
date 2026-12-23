@@ -787,6 +787,9 @@ func (t Translator) ChatAgentsTitle() string {
 func (t Translator) ChatAttachmentsDeferred() string {
 	return catalog.Format(t.Locale, "chat.attachmentsDeferred", map[string]any{})
 }
+func (t Translator) ChatAttachmentsMoveBlocked() string {
+	return catalog.Format(t.Locale, "chat.attachmentsMoveBlocked", map[string]any{})
+}
 func (t Translator) ChatAutoAcceptPermissions() string {
 	return catalog.Format(t.Locale, "chat.autoAcceptPermissions", map[string]any{})
 }

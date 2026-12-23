@@ -409,6 +409,7 @@
   "chat.worked": "作業完了",
   "chat.workedFor": "{duration} 作業しました",
   "chat.workingFor": "{duration} 作業中",
+  "chat.attachmentsMoveBlocked": "このチャットを SSH ホストに移すには、先に添付ファイルを削除してください。",
   "chat.worktreeMoveBlocked": "プロジェクトまたはワークツリーを変更する前に、追加済みのワークツリーコンテキストを削除してください。",
   "chat.draftFilesDirty": "別のワークツリーを選ぶ前に、変更したファイルを保存または破棄してください。",
   "chat.folderMissingTitle": "このチャットのフォルダが見つかりません",

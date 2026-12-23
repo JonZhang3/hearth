@@ -409,6 +409,7 @@
   "chat.worked": "已完成",
   "chat.workedFor": "工作了 {duration}",
   "chat.workingFor": "處理中，已用時 {duration}",
+  "chat.attachmentsMoveBlocked": "移除附件後才能將此聊天移至 SSH 主機。",
   "chat.worktreeMoveBlocked": "移除已加入的工作樹上下文後才能更改項目或工作樹。",
   "chat.draftFilesDirty": "請先儲存或捨棄已修改的檔案，再選擇其他工作樹。",
   "chat.folderMissingTitle": "此聊天的資料夾不存在",

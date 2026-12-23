@@ -16,6 +16,9 @@ import (
 
 const sideChatBoundary = "Treat inherited main-chat history as reference. Follow the user’s requests in this side chat."
 
+// sideForkLimit bounds copying the parent's Provider session.
+const sideForkLimit = 2 * time.Minute
+
 func sideReadInstruction(parentID string) string {
 	return "When a question depends on the main chat, use read_thread with threadId " + parentID + " to read what was visible when the question was sent."
 }
@@ -43,7 +46,7 @@ func (service *ChatService) CreateSideChat(ctx context.Context, input c.ChatSide
 		return nil, sshPromptError("CHAT_SIDE_NESTED", "A side chat can't open another side chat.")
 	case thread.ArchivedAt != nil:
 		return nil, sshPromptError("CHAT_ARCHIVED", "Restore the Chat before starting a side chat.")
-	case thread.PlacedElsewhere || thread.WorktreeID == "standalone":
+	case thread.WorktreeID == "standalone":
 		return nil, sshPromptError("CHAT_SIDE_UNSUPPORTED", "Side chat isn't available in this Chat yet.")
 	}
 	if err := AssertLocalWorktree(service.storage, thread.WorktreeID); err != nil {
@@ -98,7 +101,7 @@ func (service *ChatService) CreateSideChat(ctx context.Context, input c.ChatSide
 	if native.Provider == "codex" {
 		return service.createCodexSideChat(ctx, thread, *native, *config, owned, env, home, worktree.Path, input.OperationID)
 	}
-	forkCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	forkCtx, cancel := context.WithTimeout(ctx, sideForkLimit)
 	defer cancel()
 	cursor, nativeID, err := service.forkSideSession(forkCtx, owned, worktree.Path, env, *native)
 	if err != nil {
@@ -157,7 +160,7 @@ func (service *ChatService) commitSideChat(parent c.ChatThread, native chatNativ
 		ModelID: parent.ModelID, ModelOptions: maps.Clone(parent.ModelOptions), LastAcceptedModelID: parent.LastAcceptedModelID, LastAcceptedAccountID: parent.LastAcceptedAccountID,
 		RuntimeMode: parent.RuntimeMode, InteractionMode: "default", AutoAcceptPermissions: parent.AutoAcceptPermissions,
 		// The forked session belongs to the parent's Provider and account.
-		ConfigurationLocked: true, Status: "idle", NextOrdinal: 1, CreatedAt: now, UpdatedAt: now,
+		ConfigurationLocked: true, PlacedElsewhere: parent.PlacedElsewhere, Status: "idle", NextOrdinal: 1, CreatedAt: now, UpdatedAt: now,
 	}
 	if child.ModelOptions == nil {
 		child.ModelOptions = map[string]any{}

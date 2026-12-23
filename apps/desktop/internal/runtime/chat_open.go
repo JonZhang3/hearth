@@ -116,12 +116,12 @@ func (service *ChatService) openChatSnapshotLocked(input c.ChatTabOpenInput, sna
 		return nil, errors.New("Tab identity already exists")
 	}
 	tab := &c.ChatTab{ViewTabBase: c.ViewTabBase{ID: input.TabID, Kind: "chat", Title: snapshot.Thread.Title, Status: "ready", CreatedAt: chatNow()}, WorktreeID: input.WorktreeID, ThreadID: input.ThreadID}
-	landing, err := service.storage.DraftChat()
+	fromPage, err := service.storage.startedAsDraft(input.ThreadID)
 	if err != nil {
 		return nil, err
 	}
 	var next *c.ChatView
-	if active.IsBlankView() && landing == input.ThreadID {
+	if active.IsBlankView() && fromPage {
 		next = active
 		// The browser profile belongs to this view even when its routing ID changes.
 		next.ViewID = input.ThreadID

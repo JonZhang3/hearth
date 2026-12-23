@@ -30,6 +30,7 @@
 | `preventSleep`、`keepAwakeOnLidClose` | `power-preferences.json` | 防止休眠 | `config.toml` |
 | `lastChatProvider` | `preferences.json` | 上次新建 Chat 用的 Provider | 状态 |
 | `chatSelections` | 同上 | 每个 Provider 上次成功使用的模型和选项 | 状态 |
+| `hostChatSelections` | 同上 | 每台 SSH 主机上次成功使用的模型、选项和权限 | 状态 |
 | `providerModels` | 同上 | 模型选择器里模型的排序和隐藏 | `config.toml` |
 | `sourceDiffTabs` | 同上 | 每个 Diff Tab 的显示方式、展开、选区、查找 | 状态 |
 | `sourceCommitDrafts` | 同上 | 提交信息草稿 | 状态 |

@@ -25,11 +25,12 @@ func (service *ChatService) MoveEmptyTab(input c.ChatEmptyTabMoveInput) (*c.Chat
 			return nil, sshPromptError("CHAT_MOVE_TARGET_UNCHANGED", "The Chat already belongs to the selected Worktree.")
 		}
 		if thread.MessageCount != 0 || thread.ConfigurationLocked || thread.Status != "idle" || thread.ActiveTurnID != nil || thread.LatestTurn != nil || len(snapshot.Messages) > 0 || snapshot.HasConversationActivity() || thread.ArchivedAt != nil || len(thread.ArchiveOperation) > 0 && string(thread.ArchiveOperation) != "null" || len(thread.ComposerSubmissions) > 0 || thread.MessageQueue != nil && len(thread.MessageQueue.Items) > 0 {
-			return nil, sshPromptError("CHAT_MOVE_NOT_EMPTY", "Only an unsent local Chat can move to another Worktree.")
+			return nil, sshPromptError("CHAT_MOVE_NOT_EMPTY", "Only an unsent Chat can move to another Worktree.")
 		}
 		if core.ChatDraftWorktreeBound(thread.DraftDocument) {
 			return nil, sshPromptError("CHAT_MOVE_CONTEXT_BOUND", "Remove Worktree context before moving this Chat.")
 		}
+		var hosts []string
 		for _, id := range []string{thread.WorktreeID, input.TargetWorktreeID} {
 			worktree, err := service.storage.GetWorktree(id)
 			if err != nil {
@@ -39,8 +40,14 @@ func (service *ChatService) MoveEmptyTab(input c.ChatEmptyTabMoveInput) (*c.Chat
 			if err != nil {
 				return nil, err
 			}
-			if worktree == nil || worktree.Availability != "available" || binding == nil || binding.Host.Kind != "local" {
-				return nil, sshPromptError("WORKTREE_NOT_AVAILABLE", "An available local Worktree is required.")
+			if worktree == nil || worktree.Availability != "available" || binding == nil {
+				return nil, sshPromptError("WORKTREE_NOT_AVAILABLE", "An available Worktree is required.")
+			}
+			hosts = append(hosts, executionHostKey(binding.Host))
+			// The desktop holds an unsent Chat wherever it will run, but its
+			// attachments are files here, which no SSH host can read.
+			if id == input.TargetWorktreeID && binding.Host.Kind != "local" && chatDocumentHasAttachments(thread.DraftDocument) {
+				return nil, sshPromptError("CHAT_MOVE_ATTACHMENTS_BOUND", "Remove the attachments before moving this Chat to an SSH host.")
 			}
 		}
 		if native, err := service.storage.readChatNativeSession(thread.ID); err != nil {
@@ -121,6 +128,13 @@ func (service *ChatService) MoveEmptyTab(input c.ChatEmptyTabMoveInput) (*c.Chat
 			target = moved
 		}
 		thread.WorktreeID = input.TargetWorktreeID
+		if hosts[0] != hosts[1] {
+			// Each host has its own Providers and accounts, and what an Agent may
+			// do there without asking is decided for it alone.
+			thread.ProviderInstanceID, thread.ModelID, thread.ModelOptions = nil, nil, map[string]any{}
+			thread.ProviderAccountID = nil
+			thread.RuntimeMode, thread.AutoAcceptPermissions = "provider-default", false
+		}
 		thread.UpdatedAt = chatNow()
 		service.storage.mu.Lock()
 		err = service.storage.transaction(func() error {
