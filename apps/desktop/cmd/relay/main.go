@@ -18,6 +18,7 @@ import (
 	"runtime"
 	"strings"
 	"syscall"
+	"time"
 )
 
 var buildID = "development"
@@ -59,14 +60,21 @@ func run() (err error) {
 		_, err = io.Copy(os.Stdout, channel)
 		return err
 	}
-	if err := os.MkdirAll(*root, 0700); err != nil {
+	starting, started := context.WithTimeout(context.Background(), 10*time.Second)
+	unlock, err := r.LockRemoteService(starting, *root)
+	started()
+	if err != nil {
 		return err
 	}
+	defer unlock()
 	storage, err := r.OpenSQLiteStorage(filepath.Join(*root, "hearth.sqlite"))
 	if err != nil {
 		return err
 	}
 	defer func() { err = errors.Join(err, storage.Close()) }()
+	if err := r.ResolveStartupPath(context.Background(), home); err != nil {
+		log.Printf("Keeping the PATH of the SSH session: %v", err)
+	}
 	receipts, err := r.OpenRemoteOperationStore(filepath.Join(*root, "operations.sqlite"))
 	if err != nil {
 		return err
@@ -183,6 +191,10 @@ func run() (err error) {
 			}
 			return providers.ListOnDemand(ctx)
 		case "provider.refresh":
+			// A Provider installed since may have added its directory to PATH.
+			if err := r.ResolveStartupPath(ctx, home); err != nil {
+				log.Printf("Keeping the last known PATH: %v", err)
+			}
 			return refresh.Handle(ctx, request)
 		case "provider.update":
 			return configuration.Update(ctx, request)
@@ -226,7 +238,7 @@ func run() (err error) {
 		case "project.create", "project.add", "project.clone":
 			return projects.HandleLocalProjectMutation(ctx, request, func(event c.RuntimeEvent) {
 				if _, err := server.Events.Publish(event); err != nil {
-					panic(err)
+					log.Printf("Project change was not announced: %v", err)
 				}
 			})
 		case "script.discover":

@@ -28,10 +28,10 @@ func OpenRemoteOperationStore(path string) (*RemoteOperationStore, error) {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
+	// Earlier services also kept their events here.
 	_, err = db.Exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;
  CREATE TABLE IF NOT EXISTS operation_receipts(id TEXT PRIMARY KEY,request_hash TEXT NOT NULL,response_json TEXT,created_at INTEGER NOT NULL);
- CREATE TABLE IF NOT EXISTS relay_events(sequence INTEGER PRIMARY KEY,envelope_json TEXT NOT NULL,bytes INTEGER NOT NULL);
- CREATE INDEX IF NOT EXISTS relay_event_cursor ON relay_events(json_extract(envelope_json,'$.runtimeInstanceId'),CAST(json_extract(envelope_json,'$.sequence') AS INTEGER));`)
+ DROP TABLE IF EXISTS relay_events;`)
 	if err != nil {
 		_ = db.Close()
 		return nil, err
@@ -112,54 +112,4 @@ func (s *RemoteOperationStore) Complete(response c.Response) error {
 		return fmt.Errorf("remote operation receipt was not pending")
 	}
 	return nil
-}
-
-// AppendEvent commits an envelope before subscribers can acknowledge its cursor.
-func (s *RemoteOperationStore) AppendEvent(event c.RuntimeEventEnvelope) error {
-	raw, err := json.Marshal(event)
-	if err != nil {
-		return err
-	}
-	if len(raw) > MaxRemoteFrameBytes {
-		return nil
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if _, err := s.db.Exec("INSERT INTO relay_events(envelope_json,bytes) VALUES(?,?)", string(raw), len(raw)); err != nil {
-		return err
-	}
-	for {
-		var count, size int
-		if err := s.db.QueryRow("SELECT count(*),coalesce(sum(bytes),0) FROM relay_events").Scan(&count, &size); err != nil {
-			return err
-		}
-		if count <= 100000 && size <= 64*1024*1024 {
-			return nil
-		}
-		if _, err := s.db.Exec("DELETE FROM relay_events WHERE sequence IN (SELECT sequence FROM relay_events ORDER BY sequence LIMIT 256)"); err != nil {
-			return err
-		}
-	}
-}
-func (s *RemoteOperationStore) ReadEvents(incarnation string, after uint64, limit int) ([]c.RuntimeEventEnvelope, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	rows, err := s.db.Query("SELECT envelope_json FROM relay_events WHERE json_extract(envelope_json,'$.runtimeInstanceId')=? AND CAST(json_extract(envelope_json,'$.sequence') AS INTEGER)>? ORDER BY CAST(json_extract(envelope_json,'$.sequence') AS INTEGER) LIMIT ?", incarnation, after, limit)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-	result := []c.RuntimeEventEnvelope{}
-	for rows.Next() {
-		var raw string
-		if err := rows.Scan(&raw); err != nil {
-			return nil, err
-		}
-		event, err := c.ParseRuntimeEventEnvelope([]byte(raw))
-		if err != nil {
-			return nil, err
-		}
-		result = append(result, event)
-	}
-	return result, rows.Err()
 }

@@ -87,28 +87,88 @@ func relayCommand(ctx context.Context, transport SSHTransport, command string, i
 	return output, errors.Join(err, writeErr, waitErr)
 }
 
-// relayCannotRun is what a host prints when its system cannot start the relay,
-// which on Linux needs glibc.
-const relayCannotRun = "HEARTH_RELAY_CANNOT_RUN"
+// lastRemoteLines returns the last lines a remote command printed. The host's
+// shell may print its own text first, such as a greeting in .bashrc.
+func lastRemoteLines(output []byte, count int) []string {
+	lines := strings.Split(strings.TrimSpace(strings.ReplaceAll(string(output), "\r\n", "\n")), "\n")
+	return lines[max(0, len(lines)-count):]
+}
 
-func (i *RelayInstaller) Connect(ctx context.Context, transport SSHTransport) (*RemoteRPCClient, error) {
-	manifestBytes, err := os.ReadFile(filepath.Join(i.assets, "manifest.json"))
-	if err != nil {
-		return nil, err
+// A host that cannot take the relay prints one of these and the reason.
+const (
+	relayCannotWrite = "HEARTH_RELAY_CANNOT_WRITE:"
+	relayCannotRun   = "HEARTH_RELAY_CANNOT_RUN:"
+)
+
+// relayInstallFailure names what the person can repair on the host.
+func relayInstallFailure(output []byte) error {
+	line := lastRemoteLines(output, 1)[0]
+	reason, writing := strings.CutPrefix(line, relayCannotWrite)
+	if !writing {
+		var running bool
+		if reason, running = strings.CutPrefix(line, relayCannotRun); !running {
+			return nil
+		}
 	}
-	var manifest relayManifest
-	if err := json.Unmarshal(manifestBytes, &manifest); err != nil {
-		return nil, err
+	switch {
+	case diskFull(reason):
+		return sshPromptError("REMOTE_DISK_FULL", "The SSH host's disk is full: "+reason)
+	case writing:
+		return sshPromptError("REMOTE_HOME_UNWRITABLE", "The SSH host cannot store the relay: "+reason)
+	case strings.Contains(reason, "ermission denied"):
+		return sshPromptError("REMOTE_HOME_NOEXEC", "The SSH host does not run programs from the home directory: "+reason)
 	}
-	if !relayDigest.MatchString(manifest.BuildID) {
-		return nil, errors.New("invalid relay build manifest")
+	return sshPromptError("REMOTE_PLATFORM_UNSUPPORTED", "The SSH host cannot run the packaged relay: "+reason)
+}
+
+func diskFull(reason string) bool {
+	for _, known := range []string{"No space left on device", "no space left on device", "quota exceeded", "database or disk is full"} {
+		if strings.Contains(reason, known) {
+			return true
+		}
 	}
+	return false
+}
+
+// relayStreamStart precedes the relay's frames, which the host's shell may put
+// its own text before.
+const relayStreamStart = "HEARTH_RELAY_STREAM:"
+
+// relayStream reads what follows relayStreamStart.
+type relayStream struct {
+	SSHChannel
+	started bool
+	pending []byte
+}
+
+func (s *relayStream) Read(p []byte) (int, error) {
+	for !s.started {
+		buffer := make([]byte, 4096)
+		n, err := s.SSHChannel.Read(buffer)
+		s.pending = append(s.pending, buffer[:n]...)
+		if _, rest, found := bytes.Cut(s.pending, []byte(relayStreamStart)); found {
+			s.started, s.pending = true, rest
+		} else if err != nil {
+			return 0, err
+		} else if len(s.pending) > 1024*1024 {
+			return 0, errors.New("The SSH host's shell printed too much before the relay started.")
+		}
+	}
+	if len(s.pending) > 0 {
+		n := copy(p, s.pending)
+		s.pending = s.pending[n:]
+		return n, nil
+	}
+	return s.SSHChannel.Read(p)
+}
+
+// relayPlatform reports the host's system in the manifest's terms.
+func relayPlatform(ctx context.Context, transport SSHTransport) (platform, arch string, err error) {
 	probe, cancel := context.WithTimeout(ctx, 15*time.Second)
 	output, probeErr := relayCommand(probe, transport, "uname -sm", nil)
 	cancel()
-	platform, arch := "", ""
 	if probeErr == nil {
-		fields := strings.Fields(strings.TrimSpace(string(output)))
+		fields := strings.Fields(lastRemoteLines(output, 1)[0])
 		if len(fields) == 2 {
 			switch strings.ToLower(fields[0]) {
 			case "darwin":
@@ -124,18 +184,37 @@ func (i *RelayInstaller) Connect(ctx context.Context, transport SSHTransport) (*
 			}
 		}
 	}
-	if platform == "" || arch == "" {
-		probe, cancel := context.WithTimeout(ctx, 15*time.Second)
-		output, err = relayCommand(probe, transport, powershellCommand(`[pscustomobject]@{platform='win32';arch=[System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString().ToLowerInvariant()}|ConvertTo-Json -Compress`), nil)
-		cancel()
-		if err != nil {
-			return nil, sshPromptError("REMOTE_PLATFORM_UNSUPPORTED", "The SSH host platform could not be detected.")
-		}
-		var detected struct{ Platform, Arch string }
-		if json.Unmarshal(output, &detected) != nil {
-			return nil, errors.New("invalid host platform response")
-		}
-		platform, arch = detected.Platform, detected.Arch
+	if platform != "" && arch != "" {
+		return platform, arch, nil
+	}
+	probe, cancel = context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	output, err = relayCommand(probe, transport, powershellCommand(`[pscustomobject]@{platform='win32';arch=[System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString().ToLowerInvariant()}|ConvertTo-Json -Compress`), nil)
+	if err != nil {
+		return "", "", sshPromptError("REMOTE_PLATFORM_UNSUPPORTED", "The SSH host platform could not be detected.")
+	}
+	var detected struct{ Platform, Arch string }
+	if json.Unmarshal([]byte(lastRemoteLines(output, 1)[0]), &detected) != nil {
+		return "", "", errors.New("invalid host platform response")
+	}
+	return detected.Platform, detected.Arch, nil
+}
+
+func (i *RelayInstaller) Connect(ctx context.Context, transport SSHTransport) (*RemoteRPCClient, error) {
+	manifestBytes, err := os.ReadFile(filepath.Join(i.assets, "manifest.json"))
+	if err != nil {
+		return nil, err
+	}
+	var manifest relayManifest
+	if err := json.Unmarshal(manifestBytes, &manifest); err != nil {
+		return nil, err
+	}
+	if !relayDigest.MatchString(manifest.BuildID) {
+		return nil, errors.New("invalid relay build manifest")
+	}
+	platform, arch, err := relayPlatform(ctx, transport)
+	if err != nil {
+		return nil, err
 	}
 	// The relay goes last: a host that has it has everything beside it.
 	var files []relayArtifact
@@ -151,7 +230,7 @@ func (i *RelayInstaller) Connect(ctx context.Context, transport SSHTransport) (*
 	var install func(relayArtifact) string
 	attach, start := "", ""
 	if platform == "win32" {
-		prelude := `$root=Join-Path $HOME '.hearth/remote';$dir=Join-Path $root 'bin/` + manifest.BuildID + `';$bin=Join-Path $dir 'hearth-relay.exe';`
+		prelude := windowsRelayPrelude(manifest.BuildID)
 		install = func(artifact relayArtifact) string {
 			target := `$file=$bin;`
 			if artifact.Library != "" {
@@ -159,20 +238,20 @@ func (i *RelayInstaller) Connect(ctx context.Context, transport SSHTransport) (*
 			}
 			return powershellCommand(prelude + target + `New-Item -ItemType Directory -Force $dir|Out-Null;$tmp=$file+'.upload';try{$out=[IO.File]::Open($tmp,[IO.FileMode]::Create);try{[Console]::OpenStandardInput().CopyTo($out)}finally{$out.Dispose()};if((Get-FileHash -Algorithm SHA256 $tmp).Hash.ToLowerInvariant() -ne '` + artifact.SHA256 + `'){throw 'Relay checksum mismatch'};Move-Item -Force $tmp $file}finally{if(Test-Path $tmp){Remove-Item $tmp}}`)
 		}
-		attach = powershellCommand(prelude + `if(Test-Path $bin){& $bin --attach};exit 0`)
+		attach = powershellCommand(prelude + `[Console]::Out.Write('` + relayStreamStart + `');[Console]::Out.Flush();if(Test-Path $bin){& $bin --attach};exit 0`)
 		start = powershellCommand(prelude + `Start-Process -FilePath $bin -ArgumentList @('--data-root',$root) -WindowStyle Hidden -RedirectStandardOutput (Join-Path $root 'service.stdout.log') -RedirectStandardError (Join-Path $root 'service.log')`)
 	} else {
 		prelude := posixRelayPrelude(manifest.BuildID)
 		install = func(artifact relayArtifact) string {
-			target, check := `file="$bin"; `, `"$tmp" -h >/dev/null 2>&1 || { echo '`+relayCannotRun+`'; exit 0; }; `
+			target, check := `file="$bin"; `, `reason=$("$tmp" -h 2>&1) || refuse '`+relayCannotRun+`'; `
 			if artifact.Library != "" {
 				target, check = `file="$dir/`+artifact.Library+`"; `, ""
 			}
-			return "/bin/sh -c " + posixQuote(prelude+target+`mkdir -p "$dir" || exit; tmp="$file.upload.$$"; trap 'rm -f "$tmp"' EXIT HUP INT TERM; cat > "$tmp" || exit; if command -v sha256sum >/dev/null 2>&1; then actual=$(sha256sum "$tmp"); elif command -v shasum >/dev/null 2>&1; then actual=$(shasum -a 256 "$tmp"); else exit 45; fi; actual=${actual%% *}; [ "$actual" = '`+artifact.SHA256+`' ] || exit 46; chmod 700 "$tmp" || exit; `+check+`mv -f "$tmp" "$file"`)
+			return "/bin/sh -c " + posixQuote(prelude+target+`refuse() { printf '%s' "$1"; printf '%s\n' "$reason" | tr '\n' ' '; exit 0; }; reason=$(mkdir -p "$dir" 2>&1) || refuse '`+relayCannotWrite+`'; tmp="$file.upload.$$"; trap 'rm -f "$tmp"' EXIT HUP INT TERM; reason=$( { cat > "$tmp"; } 2>&1) || refuse '`+relayCannotWrite+`'; if command -v sha256sum >/dev/null 2>&1; then actual=$(sha256sum "$tmp"); elif command -v shasum >/dev/null 2>&1; then actual=$(shasum -a 256 "$tmp"); else exit 45; fi; actual=${actual%% *}; [ "$actual" = '`+artifact.SHA256+`' ] || exit 46; chmod 700 "$tmp" || exit; `+check+`mv -f "$tmp" "$file"`)
 		}
 		// A missing binary/service is an expected bootstrap probe, not failed SSH
 		// authentication. Keep the authenticated channel credentials for deployment.
-		attach = "/bin/sh -c " + posixQuote(prelude+`if [ -x "$bin" ]; then "$bin" --attach; fi; exit 0`)
+		attach = "/bin/sh -c " + posixQuote(prelude+`printf '`+relayStreamStart+`'; if [ -x "$bin" ]; then "$bin" --attach; fi; exit 0`)
 		start = "/bin/sh -c " + posixQuote(prelude+posixRelayStart)
 	}
 	attachClient := func() (*RemoteRPCClient, error) {
@@ -180,7 +259,7 @@ func (i *RelayInstaller) Connect(ctx context.Context, transport SSHTransport) (*
 		if err != nil {
 			return nil, err
 		}
-		client := NewRemoteRPCClient(channel, RelayRPCCodec{}, 10*time.Second)
+		client := NewRemoteRPCClient(&relayStream{SSHChannel: channel}, RelayRPCCodec{}, 10*time.Second)
 		ready, cancel := context.WithTimeout(ctx, 10*time.Second)
 		defer cancel()
 		hello, err := client.Ready(ready)
@@ -203,11 +282,12 @@ func (i *RelayInstaller) Connect(ctx context.Context, transport SSHTransport) (*
 			return nil, err
 		}
 		installed, err := uploadRelayFile(ctx, transport, install(artifact), binary)
+		// A host that refuses the file stops reading it, so the upload fails too.
+		if refused := relayInstallFailure(installed); refused != nil {
+			return nil, refused
+		}
 		if err != nil {
 			return nil, err
-		}
-		if strings.TrimSpace(string(installed)) == relayCannotRun {
-			return nil, sshPromptError("REMOTE_PLATFORM_UNSUPPORTED", "The SSH host cannot run the packaged relay.")
 		}
 	}
 	// The new binary can now probe an endpoint even when its build was absent.
@@ -223,7 +303,10 @@ func (i *RelayInstaller) Connect(ctx context.Context, transport SSHTransport) (*
 	if err != nil {
 		return nil, err
 	}
-	deadline := time.Now().Add(15 * time.Second)
+	// The service first waits for one that is stopping and for the login shell.
+	deadline := time.Now().Add(30 * time.Second)
+	control := relayControl{transport, platform}
+	watched := time.Now()
 	for {
 		if client, err := attachClient(); err == nil {
 			return client, nil
@@ -231,8 +314,14 @@ func (i *RelayInstaller) Connect(ctx context.Context, transport SSHTransport) (*
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		if time.Now().After(deadline) {
-			return nil, sshPromptError("REMOTE_SERVICE_UNRESPONSIVE", "The native SSH service did not start.")
+		ended := false
+		if time.Since(watched) > time.Second {
+			running, err := control.running(ctx)
+			ended, watched = err == nil && !running, time.Now()
+		}
+		if ended || time.Now().After(deadline) {
+			output, _ := control.log(ctx)
+			return nil, relayStartFailure(output)
 		}
 		timer := time.NewTimer(100 * time.Millisecond)
 		select {
@@ -244,9 +333,24 @@ func (i *RelayInstaller) Connect(ctx context.Context, transport SSHTransport) (*
 	}
 }
 
+// relayStartFailure says why a service that was started never answered.
+func relayStartFailure(reason string) error {
+	switch {
+	case strings.Contains(reason, ErrStorageVersion.Error()):
+		return sshPromptError("REMOTE_SERVICE_NEWER", "A newer Hearth has updated the data on the SSH host: "+reason)
+	case diskFull(reason):
+		return sshPromptError("REMOTE_DISK_FULL", "The SSH host's disk is full: "+reason)
+	}
+	return sshPromptError("REMOTE_SERVICE_START_FAILED", "The SSH service did not start: "+reason)
+}
+
 // posixRelayPrelude keeps what Hearth installs on a host private to its user.
 func posixRelayPrelude(build string) string {
 	return `mask=$(umask); umask 077; root="$HOME/.hearth/remote"; dir="$root/bin/` + build + `"; bin="$dir/hearth-relay"; `
+}
+
+func windowsRelayPrelude(build string) string {
+	return `$root=Join-Path $HOME '.hearth/remote';$dir=Join-Path $root 'bin/` + build + `';$bin=Join-Path $dir 'hearth-relay.exe';`
 }
 
 // posixRelayStart starts the service with the user's own umask, since its
@@ -307,10 +411,16 @@ func (r progressReader) Read(buffer []byte) (int, error) {
 	return r.source.Read(buffer)
 }
 
-// retainRelay keeps busy and pre-lifecycle incarnations intact. A nil
+// retainRelay keeps busy, newer and pre-lifecycle incarnations intact. A nil
 // result means the old service acknowledged retirement and closed its channel.
 func retainRelay(ctx context.Context, client *RemoteRPCClient) (*RemoteRPCClient, error) {
 	hello := client.Hello()
+	if hello != nil && hello.DataVersion > sqliteCurrentVersion() {
+		// This build cannot open the data, so retiring that service would only
+		// leave the host without one.
+		client.Close()
+		return nil, sshPromptError("REMOTE_SERVICE_NEWER", "A newer Hearth serves this SSH host.")
+	}
 	if client.BuildCompatible() || hello == nil || !slices.Contains(hello.Capabilities, "relay-lifecycle") {
 		return client, nil
 	}
@@ -341,15 +451,15 @@ func retireRelayIfIdle(ctx context.Context, client *RemoteRPCClient) (bool, erro
 	if !status.Stopped {
 		return false, nil
 	}
-	if !client.IsClosed() {
-		wait, cancel := context.WithTimeout(ctx, 5*time.Second)
-		defer cancel()
-		select {
-		case <-closed:
-		case <-wait.Done():
-			client.Close()
-			return false, wait.Err()
-		}
+	// Its owner has let go of the client by then, so the next request attaches
+	// to a new service.
+	wait, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	select {
+	case <-closed:
+		return true, nil
+	case <-wait.Done():
+		client.Close()
+		return false, wait.Err()
 	}
-	return true, nil
 }

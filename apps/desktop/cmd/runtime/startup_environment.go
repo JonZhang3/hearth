@@ -15,5 +15,5 @@ func needsStartupPath(method string) bool {
 		"sshPasswordless.configure", "sshPasswordless.revoke", "sshForward.create", "sshForward.gateway", "project.host.browse", "sshConnection.connect", "sshConnection.trust", "script.discover", "files.renameEntry", "files.searchChatPaths":
 		return true
 	}
-	return strings.HasPrefix(method, "provider.") || strings.HasPrefix(method, "git.")
+	return strings.HasPrefix(method, "provider.") || strings.HasPrefix(method, "git.") || strings.HasPrefix(method, "sshService.")
 }

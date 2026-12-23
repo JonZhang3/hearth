@@ -18,6 +18,7 @@ import (
 
 type sshSettingsView struct {
 	providers                *sshProviderDialog
+	service                  *sshServiceDialog
 	targets                  []c.SSHTarget
 	forwardHost, forwardPort string
 	forwardLocal             string
@@ -197,6 +198,9 @@ func (d *desktop) sshSettingsRow(ctx *n.Context, target c.SSHTarget) {
 				s.dialog = u.DialogState{}
 				d.sshProviderRequest(s.providers, "", nil)
 			}
+			if d.sshHostAction(ctx, tr.SshServiceTitle(), "ServerStack01Icon", u.ButtonGhost, s.busy) {
+				d.openSSHService(target.ID, target.Label)
+			}
 			if d.sshHostAction(ctx, tr.SshPasswordlessManage(), "Key01Icon", u.ButtonGhost, s.busy) {
 				s.profile.edit(target)
 				s.profile.keyOnly = true
@@ -265,6 +269,9 @@ func (d *desktop) sshSettingsDialog(ctx *n.Context) {
 	if s.mode == "providers" {
 		title, desc = s.label+" · "+tr.SettingsProvidersTitle(), tr.SshHostAccountsDescription()
 	}
+	if s.mode == "service" {
+		title, desc = s.label+" · "+tr.SshServiceTitle(), tr.SshServiceDescription()
+	}
 	if s.mode == "delete" {
 		title, desc = tr.SshRemove(), tr.SshPasswordlessRemoveDescription(s.label)
 	}
@@ -277,6 +284,10 @@ func (d *desktop) sshSettingsDialog(ctx *n.Context) {
 		t.DialogHeader(ctx).Children(func() { t.DialogTitle(ctx, title); t.DialogDescription(ctx, desc) })
 		if s.mode == "providers" {
 			d.sshProvidersBody(ctx, s.providers)
+			return
+		}
+		if s.mode == "service" {
+			d.sshServiceBody(ctx, s.service)
 			return
 		}
 		submitted := false

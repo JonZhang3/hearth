@@ -7748,8 +7748,17 @@ func (t Translator) SshProfileDescription() string {
 func (t Translator) SshProviderBinary() string {
 	return catalog.Format(t.Locale, "ssh.providerBinary", map[string]any{})
 }
+func (t Translator) SshRelayMessagesREMOTEDISKFULL() string {
+	return catalog.Format(t.Locale, "ssh.relayMessages.REMOTE_DISK_FULL", map[string]any{})
+}
 func (t Translator) SshRelayMessagesREMOTEHANDSHAKETIMEOUT() string {
 	return catalog.Format(t.Locale, "ssh.relayMessages.REMOTE_HANDSHAKE_TIMEOUT", map[string]any{})
+}
+func (t Translator) SshRelayMessagesREMOTEHOMENOEXEC() string {
+	return catalog.Format(t.Locale, "ssh.relayMessages.REMOTE_HOME_NOEXEC", map[string]any{})
+}
+func (t Translator) SshRelayMessagesREMOTEHOMEUNWRITABLE() string {
+	return catalog.Format(t.Locale, "ssh.relayMessages.REMOTE_HOME_UNWRITABLE", map[string]any{})
 }
 func (t Translator) SshRelayMessagesREMOTEPLATFORMUNSUPPORTED() string {
 	return catalog.Format(t.Locale, "ssh.relayMessages.REMOTE_PLATFORM_UNSUPPORTED", map[string]any{})
@@ -7759,6 +7768,15 @@ func (t Translator) SshRelayMessagesREMOTERELAYUPGRADEPENDING() string {
 }
 func (t Translator) SshRelayMessagesREMOTERELAYUPGRADEREQUIRED() string {
 	return catalog.Format(t.Locale, "ssh.relayMessages.REMOTE_RELAY_UPGRADE_REQUIRED", map[string]any{})
+}
+func (t Translator) SshRelayMessagesREMOTESERVICENEWER() string {
+	return catalog.Format(t.Locale, "ssh.relayMessages.REMOTE_SERVICE_NEWER", map[string]any{})
+}
+func (t Translator) SshRelayMessagesREMOTESERVICESTARTFAILED() string {
+	return catalog.Format(t.Locale, "ssh.relayMessages.REMOTE_SERVICE_START_FAILED", map[string]any{})
+}
+func (t Translator) SshRelayMessagesREMOTESERVICESTOPFAILED() string {
+	return catalog.Format(t.Locale, "ssh.relayMessages.REMOTE_SERVICE_STOP_FAILED", map[string]any{})
 }
 func (t Translator) SshRelayMessagesREMOTESERVICEUNRESPONSIVE() string {
 	return catalog.Format(t.Locale, "ssh.relayMessages.REMOTE_SERVICE_UNRESPONSIVE", map[string]any{})
@@ -7796,6 +7814,54 @@ func (t Translator) SshSecretDescription() string {
 }
 func (t Translator) SshSecretRejected() string {
 	return catalog.Format(t.Locale, "ssh.secretRejected", map[string]any{})
+}
+func (t Translator) SshServiceBlockerUpload() string {
+	return catalog.Format(t.Locale, "ssh.service.blockerUpload", map[string]any{})
+}
+func (t Translator) SshServiceCurrent() string {
+	return catalog.Format(t.Locale, "ssh.service.current", map[string]any{})
+}
+func (t Translator) SshServiceDescription() string {
+	return catalog.Format(t.Locale, "ssh.service.description", map[string]any{})
+}
+func (t Translator) SshServiceEndDescription() string {
+	return catalog.Format(t.Locale, "ssh.service.endDescription", map[string]any{})
+}
+func (t Translator) SshServiceEndTitle(host string) string {
+	return catalog.Format(t.Locale, "ssh.service.endTitle", map[string]any{"host": host})
+}
+func (t Translator) SshServiceFailed() string {
+	return catalog.Format(t.Locale, "ssh.service.failed", map[string]any{})
+}
+func (t Translator) SshServiceLog() string {
+	return catalog.Format(t.Locale, "ssh.service.log", map[string]any{})
+}
+func (t Translator) SshServiceManage() string {
+	return catalog.Format(t.Locale, "ssh.service.manage", map[string]any{})
+}
+func (t Translator) SshServiceOutdated() string {
+	return catalog.Format(t.Locale, "ssh.service.outdated", map[string]any{})
+}
+func (t Translator) SshServiceRestart() string {
+	return catalog.Format(t.Locale, "ssh.service.restart", map[string]any{})
+}
+func (t Translator) SshServiceStop() string {
+	return catalog.Format(t.Locale, "ssh.service.stop", map[string]any{})
+}
+func (t Translator) SshServiceTitle() string {
+	return catalog.Format(t.Locale, "ssh.service.title", map[string]any{})
+}
+func (t Translator) SshServiceUninstall() string {
+	return catalog.Format(t.Locale, "ssh.service.uninstall", map[string]any{})
+}
+func (t Translator) SshServiceUninstallDescription() string {
+	return catalog.Format(t.Locale, "ssh.service.uninstallDescription", map[string]any{})
+}
+func (t Translator) SshServiceUninstallTitle(host string) string {
+	return catalog.Format(t.Locale, "ssh.service.uninstallTitle", map[string]any{"host": host})
+}
+func (t Translator) SshServiceUpdate() string {
+	return catalog.Format(t.Locale, "ssh.service.update", map[string]any{})
 }
 func (t Translator) SshSettingUp() string {
 	return catalog.Format(t.Locale, "ssh.settingUp", map[string]any{})
@@ -8258,6 +8324,15 @@ func (t Translator) UserErrorsSimulatorUnsupported() string {
 }
 func (t Translator) UserErrorsSsh() string {
 	return catalog.Format(t.Locale, "userErrors.ssh", map[string]any{})
+}
+func (t Translator) UserErrorsSshHostUnresolved() string {
+	return catalog.Format(t.Locale, "userErrors.sshHostUnresolved", map[string]any{})
+}
+func (t Translator) UserErrorsSshRefused() string {
+	return catalog.Format(t.Locale, "userErrors.sshRefused", map[string]any{})
+}
+func (t Translator) UserErrorsSshUnreachable() string {
+	return catalog.Format(t.Locale, "userErrors.sshUnreachable", map[string]any{})
 }
 func (t Translator) UserErrorsStale() string {
 	return catalog.Format(t.Locale, "userErrors.stale", map[string]any{})

@@ -29,16 +29,18 @@ type RemoteService struct {
 	endpoint    RelayEndpoint
 	root        string
 	server      *RemoteRelayServer
-	unlock      func()
 	mu          sync.Mutex
 	closed      bool
 	connections map[net.Conn]bool
 	workers     sync.WaitGroup
 }
 
-func StartRemoteService(root string, server *RemoteRelayServer) (*RemoteService, error) {
-	if !filepath.IsAbs(root) || server == nil {
-		return nil, errors.New("remote service requires an absolute private root and a host")
+// LockRemoteService makes this process the only service of a root, waiting for
+// one that is stopping. Hold it before opening the root's data and until that is
+// closed: another build may migrate the data.
+func LockRemoteService(ctx context.Context, root string) (func(), error) {
+	if !filepath.IsAbs(root) {
+		return nil, errors.New("remote service requires an absolute private root")
 	}
 	if err := os.MkdirAll(root, 0700); err != nil {
 		return nil, err
@@ -46,32 +48,42 @@ func StartRemoteService(root string, server *RemoteRelayServer) (*RemoteService,
 	if err := checkRemotePrivatePath(root, true); err != nil {
 		return nil, err
 	}
-	unlock, err := lockRemoteService(filepath.Join(root, "service.lock"))
-	if err != nil {
-		return nil, err
+	for {
+		unlock, err := lockRemoteService(filepath.Join(root, "service.lock"))
+		if err == nil {
+			return unlock, nil
+		}
+		select {
+		case <-ctx.Done():
+			return nil, err
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+}
+
+// StartRemoteService requires the root's lock.
+func StartRemoteService(root string, server *RemoteRelayServer) (*RemoteService, error) {
+	if !filepath.IsAbs(root) || server == nil {
+		return nil, errors.New("remote service requires an absolute private root and a host")
 	}
 	listener, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
-		unlock()
 		return nil, err
 	}
 	token := make([]byte, 32)
 	if _, err := rand.Read(token); err != nil {
 		_ = listener.Close()
-		unlock()
 		return nil, err
 	}
-	service := &RemoteService{listener: listener, endpoint: RelayEndpoint{Address: listener.Addr().String(), Token: hex.EncodeToString(token)}, root: root, server: server, unlock: unlock, connections: map[net.Conn]bool{}}
+	service := &RemoteService{listener: listener, endpoint: RelayEndpoint{Address: listener.Addr().String(), Token: hex.EncodeToString(token)}, root: root, server: server, connections: map[net.Conn]bool{}}
 	raw, err := json.Marshal(service.endpoint)
 	if err != nil {
 		_ = listener.Close()
-		unlock()
 		return nil, err
 	}
 	temporary, err := os.CreateTemp(root, "endpoint-")
 	if err != nil {
 		_ = listener.Close()
-		unlock()
 		return nil, err
 	}
 	name := temporary.Name()
@@ -91,7 +103,6 @@ func StartRemoteService(root string, server *RemoteRelayServer) (*RemoteService,
 	}
 	if err != nil {
 		_ = listener.Close()
-		unlock()
 		return nil, err
 	}
 	service.workers.Add(1)
@@ -183,9 +194,8 @@ func (s *RemoteService) Close() error {
 	s.mu.Unlock()
 	s.workers.Wait()
 	s.server.waitRequests()
-	// The lifetime lock prevents another incarnation replacing this endpoint yet.
+	// The root's lock prevents another incarnation replacing this endpoint yet.
 	removeErr := os.Remove(filepath.Join(s.root, "endpoint.json"))
-	s.unlock()
 	if errors.Is(removeErr, os.ErrNotExist) {
 		removeErr = nil
 	}

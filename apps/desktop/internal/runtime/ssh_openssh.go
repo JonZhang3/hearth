@@ -191,6 +191,12 @@ func openSSHFailure(diagnostic string) error {
 		return sshPromptError("SSH_HOST_KEY_REJECTED", "The SSH host key was not accepted.")
 	case strings.Contains(diagnostic, "Permission denied (") || strings.Contains(diagnostic, "Too many authentication failures"):
 		return sshPromptError("SSH_AUTHENTICATION_FAILED", "The SSH host refused the sign-in.")
+	case strings.Contains(diagnostic, "Could not resolve hostname"):
+		return sshPromptError("SSH_HOST_UNRESOLVED", "The SSH host name could not be resolved.")
+	case strings.Contains(diagnostic, "Connection refused"):
+		return sshPromptError("SSH_CONNECTION_REFUSED", "The SSH host refused the connection.")
+	case strings.Contains(diagnostic, "timed out") || strings.Contains(diagnostic, "No route to host") || strings.Contains(diagnostic, "Network is unreachable") || strings.Contains(diagnostic, "Host is down"):
+		return sshPromptError("SSH_HOST_UNREACHABLE", "The SSH host did not answer.")
 	}
 	return sshPromptError("SSH_CONNECTION_FAILED", "OpenSSH connection failed.")
 }

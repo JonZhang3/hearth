@@ -48,7 +48,7 @@ func runRuntime(ctx context.Context, options runtimeOptions) (err error) {
 	pathReady := make(chan struct{})
 	go func() {
 		defer close(pathReady)
-		resolveStartupPath(pathContext, home)
+		_ = r.ResolveStartupPath(pathContext, home)
 	}()
 	defer func() {
 		stopPath()

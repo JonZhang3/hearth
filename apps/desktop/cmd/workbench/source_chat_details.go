@@ -171,12 +171,12 @@ func (d *desktop) sourceChatDetails(ctx *n.Context, worktree string, p chatDetai
 			n.Text(ctx, d.worktreeSSHStatusLabel(connection.Status)).Shrink(0).Role(n.RoleStatus).TextColor(color)
 		}
 	})
-	note, renews := "", false
+	note, renews, updating := "", false, false
 	switch source := d.sourceControl.worktrees[worktree]; {
 	case connection.Status == "error":
 		note, renews = d.sshHostOwnFailure(*binding.Host.ConnectionProfileID)
 	case connection.Status == "connected" && source != nil && source.hostUpdating:
-		note = tr.SshRelayMessagesREMOTERELAYUPGRADEPENDING()
+		note, updating = tr.SshRelayMessagesREMOTERELAYUPGRADEPENDING(), true
 	}
 	if note != "" {
 		// Lined up with the host's name and closed off from the rows below, so it
@@ -193,6 +193,13 @@ func (d *desktop) sourceChatDetails(ctx *n.Context, worktree string, p chatDetai
 			if renews && t.Button(ctx, u.ButtonOptions{Label: tr.SshTrustAgain(), Variant: u.ButtonSecondary, Size: "sm"}).
 				FontSize(t.CaptionFontSize()).Clicked() {
 				d.connectSSHHost(*binding.Host.ConnectionProfileID, true)
+			}
+			if updating && t.Button(ctx, u.ButtonOptions{Label: tr.SshServiceManage(), Variant: u.ButtonSecondary, Size: "sm"}).
+				FontSize(t.CaptionFontSize()).Clicked() {
+				id := *binding.Host.ConnectionProfileID
+				d.selectSettingsSection("ssh", "")
+				d.showSettings(ctx)
+				d.openSSHService(id, d.sshAuth.targets[id].Label)
 			}
 		})
 		d.chatDetailsSeparator(ctx.Key("host-separator"))

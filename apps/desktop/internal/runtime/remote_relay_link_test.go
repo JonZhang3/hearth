@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"image"
 	"image/png"
 	"io"
@@ -123,6 +124,13 @@ func TestRemoteServiceAuthenticationAndReplay(t *testing.T) {
 	if err := os.Chmod(root, 0700); err != nil {
 		t.Fatal(err)
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	unlock, err := LockRemoteService(ctx, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
 	storage, err := OpenSQLiteStorage(filepath.Join(root, "host.sqlite"))
 	if err != nil {
 		t.Fatal(err)
@@ -174,12 +182,11 @@ func TestRemoteServiceAuthenticationAndReplay(t *testing.T) {
 	if err != nil || len(projects) != 0 {
 		t.Fatal("unauthenticated attachment changed host metadata")
 	}
-	if duplicate, err := StartRemoteService(root, server); err == nil {
-		_ = duplicate.Close()
-		t.Fatal("second service stole the endpoint")
+	taken, stopWaiting := context.WithCancel(ctx)
+	stopWaiting()
+	if _, err := LockRemoteService(taken, root); err == nil {
+		t.Fatal("second service opened the running service's data")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
 	params, _ := json.Marshal(c.ProjectAddInput{Path: projectRoot, Mode: "folder"})
 	id := "reconnect-operation"
 	attach := func() *RemoteRPCClient {
@@ -280,6 +287,54 @@ func TestRelayChatReplayNegotiatesDeltaAndLegacySnapshot(t *testing.T) {
 		}
 		if (update.BaseSequence != nil) != optedIn || len(update.Messages) != wantRows {
 			t.Fatalf("replay delivered an incompatible transcript format: %+v", update)
+		}
+	}
+}
+
+// A host keeps only so many events for desktops that are away. One that comes
+// back later must learn that some are gone, or it would show old state as
+// current, and must still receive the rest.
+func TestRelayTellsAReturningDesktopOfEventsItDropped(t *testing.T) {
+	t.Parallel()
+	receipts, err := OpenRemoteOperationStore(filepath.Join(t.TempDir(), "receipts.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = receipts.Close() }()
+	server, err := NewRemoteRelayServer(relayTestHello(), receipts, func(context.Context, c.Request) (any, error) {
+		return nil, errors.New("unexpected remote request")
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	thread := c.ChatThread{ID: "chat", WorktreeID: "worktree", Status: "running"}
+	server.log.limit = 4096
+	content := strings.Repeat("x", server.log.limit/4)
+	const published = 6
+	for sequence := range int64(published) {
+		if _, err := server.Events.Publish(c.RuntimeEvent{Type: "chat.updated", ChatUpdated: &c.ChatUpdatedEvent{
+			Type: "chat.updated", EventID: fmt.Sprint(sequence), Thread: thread, ThreadID: thread.ID, WorktreeID: thread.WorktreeID,
+			Sequence: sequence, Messages: []c.ChatMessage{{ID: "reply", ThreadID: thread.ID, Role: "assistant", Content: content}},
+		}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	local, peer := net.Pipe()
+	defer func() { _ = peer.Close() }()
+	go func() { _ = server.Serve(local) }()
+	hello, err := c.ParseRemoteRelayHello(relayTestRead(t, peer))
+	if err != nil {
+		t.Fatal(err)
+	}
+	relayTestWrite(t, peer, c.RemoteRelayControl{Kind: "relay.resume", Incarnation: hello.Incarnation, Sequence: 1})
+	gap, err := c.ParseRemoteRelayControl(relayTestRead(t, peer))
+	if err != nil || gap.Kind != "relay.gap" {
+		t.Fatal("dropped events were not reported", gap, err)
+	}
+	for sequence := uint64(gap.Sequence) + 1; sequence <= published; sequence++ {
+		event, err := c.ParseRuntimeEventEnvelope(relayTestRead(t, peer))
+		if err != nil || event.Sequence != sequence {
+			t.Fatal("a kept event was lost", sequence, event.Sequence, err)
 		}
 	}
 }
@@ -768,6 +823,63 @@ func TestRemoteServiceUpgradePreservesDirtyWork(t *testing.T) {
 	case <-suggested:
 	case <-ctx.Done():
 		t.Fatal("the stopped service still waits for a suggestion")
+	}
+}
+
+// A person who was shown an idle service did not agree to end what someone
+// started on it since. The change must wait for them, and the service live on.
+func TestServiceChangeSparesWorkStartedMeanwhile(t *testing.T) {
+	t.Parallel()
+	receipts, err := OpenRemoteOperationStore(filepath.Join(t.TempDir(), "receipts.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = receipts.Close() }()
+	entered, release := make(chan struct{}, 2), make(chan struct{})
+	server, err := NewRemoteRelayServer(relayTestHello(), receipts, func(context.Context, c.Request) (any, error) {
+		entered <- struct{}{}
+		<-release
+		return []c.ProjectWithWorktrees{}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var running atomic.Bool
+	running.Store(true)
+	retired := server.EnableLifecycle(func() ([]string, error) {
+		if running.Load() {
+			return []string{"running-agent"}, nil
+		}
+		return []string{}, nil
+	})
+	left, right := net.Pipe()
+	go func() { _ = server.Serve(right) }()
+	go func() { <-retired; _ = right.Close() }() // As its process would.
+	client := NewRemoteRPCClient(left, RelayRPCCodec{}, time.Second)
+	defer func() { client.Close(); server.waitRequests() }()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if _, err := client.Ready(ctx); err != nil {
+		t.Fatal(err)
+	}
+	requireSSHCode(t, endIdleService(ctx, client), sshServiceBusy)
+	if client.IsClosed() {
+		t.Fatal("the service ended with its work")
+	}
+	// A request in progress is no work to ask about: the change follows it.
+	running.Store(false)
+	listed := make(chan error, 1)
+	go func() {
+		_, err := client.Request(ctx, "project.list", json.RawMessage(`{}`), RemoteRPCOptions{})
+		listed <- err
+	}()
+	<-entered
+	time.AfterFunc(50*time.Millisecond, func() { close(release) })
+	if err := endIdleService(ctx, client); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-listed; err != nil {
+		t.Fatal("the change cut a request off", err)
 	}
 }
 

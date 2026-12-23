@@ -268,7 +268,8 @@ func isSSHCode(err error, codes ...string) bool {
 
 // retryableSSHFailure reports failures that time or the network can repair.
 func retryableSSHFailure(err error) bool {
-	return isSSHCode(err, "SSH_CONNECTION_FAILED", "SSH_CONNECTION_LOST", "SSH_CONNECTION_STALE")
+	return isSSHCode(err, "SSH_CONNECTION_FAILED", "SSH_CONNECTION_LOST", "SSH_CONNECTION_STALE",
+		"SSH_HOST_UNRESOLVED", "SSH_CONNECTION_REFUSED", "SSH_HOST_UNREACHABLE")
 }
 
 // join shares the attempt in progress or starts one. The manager's own attempts

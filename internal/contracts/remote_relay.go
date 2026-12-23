@@ -18,6 +18,9 @@ type RemoteRelayHello struct {
 	Arch            string   `json:"arch"`
 	HomePath        string   `json:"homePath"`
 	Capabilities    []string `json:"capabilities"`
+	// DataVersion orders services by the data they can open. Services from
+	// before it was reported have none.
+	DataVersion int `json:"dataVersion,omitempty"`
 }
 
 func ParseRemoteRelayHello(data []byte) (*RemoteRelayHello, error) {
@@ -27,6 +30,9 @@ func ParseRemoteRelayHello(data []byte) (*RemoteRelayHello, error) {
 		child := readSchemaObject([]byte(`{"value":` + string(raw) + `}`))
 		result.Capabilities = append(result.Capabilities, child.text("value", 1, 128))
 		o.acceptIndex("capabilities", index, child.err)
+	}
+	if _, present := o.fields["dataVersion"]; present {
+		result.DataVersion = int(o.number("dataVersion", 0, 1<<31-1, true))
 	}
 	return result, o.err
 }
@@ -76,6 +82,34 @@ func ParseRemoteRelayControl(data []byte) (*RemoteRelayControl, error) {
 		result.ID = o.text("id", 1, 128)
 	}
 	return result, o.err
+}
+
+// SSHServiceChange restarts, stops or uninstalls Hearth's service on a host.
+type SSHServiceChange struct {
+	ID string `json:"id"`
+	// EndsWork says the person agreed to end what the service runs. Without it
+	// a service that runs something stays.
+	EndsWork bool `json:"endsWork,omitempty"`
+}
+
+func ParseSSHServiceChange(data []byte) (SSHServiceChange, error) {
+	o := readSchemaObject(data)
+	v := SSHServiceChange{ID: o.text("id", 1, -1)}
+	if _, ok := o.fields["endsWork"]; ok {
+		v.EndsWork = o.boolean("endsWork")
+	}
+	return v, o.err
+}
+
+// SSHServiceStatus describes Hearth's service on a connected SSH host.
+type SSHServiceStatus struct {
+	// Outdated marks another build, which this Hearth replaces once its work ends.
+	Outdated bool `json:"outdated"`
+	// Blockers name the work that a restart ends.
+	Blockers []string `json:"blockers"`
+	Log      string   `json:"log"`
+	// Error says why no service answers.
+	Error *SSHError `json:"error,omitempty"`
 }
 
 // RemoteRelayStatus reports blockers before an atomic service upgrade.
