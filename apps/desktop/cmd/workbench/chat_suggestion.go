@@ -128,7 +128,7 @@ func (s *chatSuggestionState) fitComposer(ctx *n.Context, t *u.Theme, width floa
 		return s.fitted // Not laid out yet.
 	}
 	key, _ := ctx.MeasureText(0, n.Span{Text: suggestionKey(), Font: t.UIFont, Size: t.CaptionFontSize(), Weight: 500})
-	room := width - max(20, key+10)
+	room := width - max(22, key+10) // A key drawn as an icon is 22 wide.
 	font := n.Font{Family: t.UIFont, Size: t.UIFontSize, LineHeight: composerLineHeight}
 	place := func(text string) (n.Point, int) {
 		lines := n.ShapeRichTextWith([]n.Span{{Text: text}}, font, n.TextShape{Width: width}).Lines()

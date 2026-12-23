@@ -6,13 +6,14 @@ import (
 	"regexp"
 )
 
-var arrowKeyPattern = regexp.MustCompile(`ArrowUp|ArrowDown|ArrowLeft|ArrowRight|[↑↓←→]`)
+var arrowKeyPattern = regexp.MustCompile(`ArrowUp|ArrowDown|ArrowLeft|ArrowRight|[↑↓←→⇥↵]`)
 var arrowKeyIcons = map[string]string{
 	"ArrowUp": "ArrowUp01Icon", "↑": "ArrowUp01Icon", "ArrowDown": "ArrowDown01Icon", "↓": "ArrowDown01Icon",
 	"ArrowLeft": "ArrowLeft01Icon", "←": "ArrowLeft01Icon", "ArrowRight": "ArrowRight01Icon", "→": "ArrowRight01Icon",
+	"⇥": "ArrowRight03Icon", "↵": "CornerDownLeftIcon",
 }
 
-// Kbd renders direction keys using the original Hugeicons rather than font arrows.
+// Kbd renders direction, Tab and Return keys using the original Hugeicons rather than font arrows.
 // Tooltip context reverses the token colors exactly as the source component does.
 func (t *Theme) Kbd(c *native.Context, keys string, inTooltip bool) native.Element {
 	p := t.Tokens
