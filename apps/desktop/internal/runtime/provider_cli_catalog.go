@@ -184,7 +184,9 @@ func startProviderCommand(ctx context.Context, binary string, args []string, opt
 			_ = input.Close()
 			return err
 		}
-		if err := cmd.Start(); err != nil {
+		// Hearth's own probes and forks must not read as another writer of a
+		// Provider session.
+		if err := startOwnCommand(cmd); err != nil {
 			_ = input.Close()
 			_ = output.Close()
 			return err
@@ -194,11 +196,14 @@ func startProviderCommand(ctx context.Context, binary string, args []string, opt
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	// Hearth's own probes and forks must not read as another writer of a
-	// Provider session. Callers end the process by cancelling ctx.
-	pid := cmd.Process.Pid
-	ownProviderPIDs.Store(pid, struct{}{})
-	context.AfterFunc(ctx, func() { ownProviderPIDs.Delete(pid) })
+	// Callers end the process by cancelling ctx, and then wait for it.
+	pid, started := cmd.Process.Pid, processStartMicros(cmd.Process.Pid)
+	context.AfterFunc(ctx, func() {
+		for deadline := time.Now().Add(5 * time.Second); started != 0 && processStartMicros(pid) == started && time.Now().Before(deadline); {
+			time.Sleep(20 * time.Millisecond)
+		}
+		ownProviderPIDs.Delete(pid)
+	})
 	return cmd, input, output, nil
 }
 

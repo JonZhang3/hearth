@@ -88,7 +88,6 @@ func (service *ChatService) startLineProcess(thread c.ChatThread, config c.Provi
 		close(reportedAll)
 	}()
 	p := &lineProcess{cmd: cmd, stop: stop, in: in, lines: make(chan []byte, 1024), exited: make(chan struct{}), launch: launch, errors: tail}
-	ownProviderPIDs.Store(cmd.Process.Pid, struct{}{})
 	service.lineProcesses.Store(p, struct{}{})
 	release := service.resources.observeChat(thread, func() int { return cmd.Process.Pid })
 	p.release = func() {

@@ -216,7 +216,7 @@ func (p *chatProviderTurn) runPi(parent context.Context) (result error) {
 		}
 		if p.resume != "" {
 			check, cancelCheck := context.WithTimeout(ctx, 3*time.Second)
-			access := fileSessionAccess(check, "pi", p.resume, process.PID())
+			access := fileSessionAccess(check, "pi", p.resume, p.worktree, process.PID())
 			cancelCheck()
 			if access != "available" {
 				return piSessionOwnershipError()

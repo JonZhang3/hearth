@@ -10,6 +10,7 @@ import (
 	"log"
 	"maps"
 	"os"
+	"os/exec"
 	"slices"
 	"sync"
 	"time"
@@ -33,9 +34,48 @@ const (
 // as another client writing the session.
 var ownProviderPIDs sync.Map
 
+// ownProviderStarts makes a start and its entry in ownProviderPIDs one step for
+// whoever lists the running processes.
+var ownProviderStarts sync.RWMutex
+
 func ownProviderPID(pid int) bool {
 	_, ok := ownProviderPIDs.Load(pid)
 	return ok
+}
+
+// startOwnProvider starts a process and enters it in ownProviderPIDs. Its entry
+// may go only once the process has ended.
+func startOwnProvider(start func() (pid int, err error)) error {
+	ownProviderStarts.RLock()
+	defer ownProviderStarts.RUnlock()
+	pid, err := start()
+	if err == nil {
+		ownProviderPIDs.Store(pid, struct{}{})
+	}
+	return err
+}
+
+func startOwnCommand(cmd *exec.Cmd) error {
+	return startOwnProvider(func() (int, error) {
+		if err := cmd.Start(); err != nil {
+			return 0, err
+		}
+		return cmd.Process.Pid, nil
+	})
+}
+
+// ownProvidersDuring runs list, which lists the running processes, and tells
+// which of those are Hearth's, also when they end meanwhile.
+func ownProvidersDuring(list func()) map[int]bool {
+	ownProviderStarts.Lock()
+	defer ownProviderStarts.Unlock()
+	own := map[int]bool{}
+	ownProviderPIDs.Range(func(pid, _ any) bool {
+		own[pid.(int)] = true
+		return true
+	})
+	list()
+	return own
 }
 
 // providerProcess is a Provider process that can serve the next turn of one Chat.

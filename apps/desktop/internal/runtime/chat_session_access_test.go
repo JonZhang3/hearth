@@ -42,6 +42,7 @@ func TestPiHistoryWithOpaqueWriterRetainsDraft(t *testing.T) {
 		t.Fatal(err)
 	}
 	process := exec.Command(binary, "30")
+	process.Dir = root // Where the session belongs.
 	if err := process.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -1580,16 +1581,52 @@ func TestClaudeSessionAccessFindsOtherWriters(t *testing.T) {
 	if line, err := bufio.NewReader(output).ReadString('\n'); err != nil || line != "ready\n" {
 		t.Fatalf("the other Claude did not start: %q %v", line, err)
 	}
-	if status := fileSessionAccess(context.Background(), "claude", session, 0); status != "occupied" {
+	if status := fileSessionAccess(context.Background(), "claude", session, dir, 0); status != "occupied" {
 		t.Fatalf("another client's Claude on the session read as %s, want occupied", status)
 	}
-	if status := fileSessionAccess(context.Background(), "claude", uuid.NewString(), 0); status != "available" {
+	if status := fileSessionAccess(context.Background(), "claude", uuid.NewString(), dir, 0); status != "available" {
 		t.Fatalf("an unrelated session read as %s, want available", status)
 	}
 	ownProviderPIDs.Store(other.Process.Pid, struct{}{})
 	t.Cleanup(func() { ownProviderPIDs.Delete(other.Process.Pid) })
-	if status := fileSessionAccess(context.Background(), "claude", session, 0); status != "available" {
+	if status := fileSessionAccess(context.Background(), "claude", session, dir, 0); status != "available" {
 		t.Fatalf("the Claude process this Runtime keeps read as %s, want available", status)
+	}
+}
+
+// Pi does not show which session it has open. One that runs in the directory a
+// session belongs to may write it, so a send must be refused; one that works
+// elsewhere must not keep the Chat from going on.
+func TestPiInTheSessionsDirectoryMayWriteIt(t *testing.T) {
+	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
+		t.Skip("session writers are read from the process table")
+	}
+	dir, elsewhere := t.TempDir(), t.TempDir()
+	cli := filepath.Join(t.TempDir(), "pi")
+	if err := os.WriteFile(cli, []byte("#!/bin/sh\necho ready\nread _\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	other := exec.Command("/bin/sh", cli)
+	other.Dir = dir
+	input, err := other.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	output, err := other.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := other.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = input.Close(); _ = other.Process.Kill(); _ = other.Wait() })
+	if line, err := bufio.NewReader(output).ReadString('\n'); err != nil || line != "ready\n" {
+		t.Fatalf("the other Pi did not start: %q %v", line, err)
+	}
+	for cwd, want := range map[string]string{dir: "unknown", elsewhere: "available", filepath.Join(dir, "gone"): "unknown"} {
+		if status := fileSessionAccess(t.Context(), "pi", "session.jsonl", cwd, 0); status != want {
+			t.Errorf("a session of %s reads as %s, want %s", cwd, status, want)
+		}
 	}
 }
 

@@ -266,7 +266,7 @@ func (service *ChatService) providerSessionAccess(parent context.Context, sessio
 		}
 		return inspectNativeCodexRollout(ctx, rollout)
 	case "claude", "pi":
-		return fileSessionAccess(ctx, config.Kind, id, 0)
+		return fileSessionAccess(ctx, config.Kind, id, session.CWD, 0)
 	case "opencode":
 		if config.ServerURL == nil {
 			return "unknown"
@@ -309,15 +309,21 @@ func psProcessTable(ctx context.Context) ([]processRow, bool) {
 	return rows, true
 }
 
-func fileSessionAccess(ctx context.Context, kind, id string, ownedPID int) string {
+// fileSessionAccess tells whether a process that is not Hearth's writes the
+// session id, which belongs to the directory cwd.
+func fileSessionAccess(ctx context.Context, kind, id, cwd string, ownedPID int) string {
 	if goruntime.GOOS != "darwin" && goruntime.GOOS != "linux" {
 		return "unknown"
 	}
-	rows, ok := processTable()
-	if !ok {
-		if rows, ok = psProcessTable(ctx); !ok {
-			return "unknown"
+	var rows []processRow
+	var ok bool
+	own := ownProvidersDuring(func() {
+		if rows, ok = processTable(); !ok {
+			rows, ok = psProcessTable(ctx)
 		}
+	})
+	if !ok {
+		return "unknown"
 	}
 	// Pi launchers may retain a shell or node wrapper. Exclude the RPC process
 	// owned by this turn, the processes kept between turns, and their
@@ -330,7 +336,7 @@ func fileSessionAccess(ctx context.Context, kind, id string, ownedPID int) strin
 	for _, row := range rows {
 		owned := false
 		for pid := row.pid; pid > 0 && !owned; pid = parents[pid] {
-			owned = pid == ownedPID || ownProviderPID(pid)
+			owned = pid == ownedPID || own[pid]
 			if parents[pid] == pid {
 				break
 			}
@@ -343,33 +349,50 @@ func fileSessionAccess(ctx context.Context, kind, id string, ownedPID int) strin
 	if kind == "pi" {
 		names = append(names, "pi-coding-agent")
 	}
-	if providerSessionProcessMatch(others, names, id) {
+	others = slices.DeleteFunc(others, func(row processRow) bool { return !providerSessionProcess(row, names) })
+	if providerSessionProcessMatch(others, id) {
 		return "occupied"
 	}
-	if kind == "pi" && providerSessionProcessMatch(others, names, "") {
-		return "unknown"
+	// Pi hides its arguments, so one that runs where the session belongs may
+	// have it open.
+	if kind == "pi" && len(others) > 0 {
+		pids := make([]int, len(others))
+		for i, row := range others {
+			pids[i] = row.pid
+		}
+		dirs := processDirectories(ctx, pids)
+		if slices.ContainsFunc(pids, func(pid int) bool { return !otherDirectory(dirs[pid], cwd) }) {
+			return "unknown"
+		}
 	}
 	return "available"
 }
 
-// providerSessionProcessMatch finds a process of the Provider, named by its
-// executable or one of its first two arguments (a script launcher's), whose
-// arguments carry identity; an empty identity matches any such process.
-func providerSessionProcessMatch(rows []processRow, names []string, identity string) bool {
-	for _, row := range rows {
-		candidates := append([]string{row.exe}, row.args[:min(2, len(row.args))]...)
-		provider := slices.ContainsFunc(candidates, func(executable string) bool {
-			name := strings.ToLower(filepath.Base(executable))
-			return slices.ContainsFunc(names, func(candidate string) bool {
-				return name == candidate || strings.HasPrefix(name, candidate+"-")
-			})
+// otherDirectory tells whether two paths are known to name different directories.
+func otherDirectory(a, b string) bool {
+	first, err := os.Stat(a)
+	if err != nil {
+		return false
+	}
+	second, err := os.Stat(b)
+	return err == nil && !os.SameFile(first, second)
+}
+
+// providerSessionProcess tells whether a process is the Provider's, named by its
+// executable or one of its first two arguments (a script launcher's).
+func providerSessionProcess(row processRow, names []string) bool {
+	candidates := append([]string{row.exe}, row.args[:min(2, len(row.args))]...)
+	return slices.ContainsFunc(candidates, func(executable string) bool {
+		name := strings.ToLower(filepath.Base(executable))
+		return slices.ContainsFunc(names, func(candidate string) bool {
+			return name == candidate || strings.HasPrefix(name, candidate+"-")
 		})
-		if !provider {
-			continue
-		}
-		if identity == "" {
-			return true
-		}
+	})
+}
+
+// providerSessionProcessMatch finds a process whose arguments carry identity.
+func providerSessionProcessMatch(rows []processRow, identity string) bool {
+	for _, row := range rows {
 		for _, arg := range row.args {
 			value := strings.Trim(arg, "\"'")
 			if value == identity || strings.HasSuffix(value, "="+identity) {
@@ -385,7 +408,7 @@ func providerSessionProcessMatch(rows []processRow, names []string, identity str
 }
 
 func piSessionOwnershipError() error {
-	return sshPromptError("PROVIDER_SESSION_OCCUPIED", "Close other Pi processes before resuming this session. Hearth could not confirm it is safe to write.")
+	return sshPromptError("PROVIDER_SESSION_OCCUPIED", "Close Pi where it runs in this folder before resuming this session. Hearth could not confirm it is safe to write.")
 }
 
 // findNativeCodexRollout searches the sessions/YYYY/MM/DD tree newest first.
@@ -475,10 +498,13 @@ func inspectNativeCodexRollout(ctx context.Context, path string) string {
 		return "unknown"
 	}
 	args := []string{"-n", "-Fpc", "--", path}
-	if candidates, ok := codexProcessCandidates(); ok {
+	var candidates []int
+	var ok bool
+	ours := ownProvidersDuring(func() { candidates, ok = codexProcessCandidates() })
+	if ok {
 		var others []string
 		for _, pid := range candidates {
-			if !ownProviderPID(pid) {
+			if !ours[pid] {
 				others = append(others, strconv.Itoa(pid))
 			}
 		}
@@ -502,7 +528,7 @@ func inspectNativeCodexRollout(ctx context.Context, path string) string {
 	for line := range strings.SplitSeq(string(output), "\n") {
 		if pid, ok := strings.CutPrefix(line, "p"); ok {
 			id, _ := strconv.Atoi(pid)
-			own = ownProviderPID(id)
+			own = ours[id] || ownProviderPID(id)
 			continue
 		}
 		if !own && strings.HasPrefix(line, "c") && strings.Contains(strings.ToLower(line[1:]), "codex") {

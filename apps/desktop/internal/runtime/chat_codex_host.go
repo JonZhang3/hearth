@@ -206,15 +206,17 @@ func (service *ChatService) startCodexHost(ctx context.Context, key codexHostKey
 	entries := probeEnvironmentEntries(launch.env)
 	var client *codex.Client
 	err := providers.LaunchProviderProcess(launch.config.BinaryPath, launch.home, entries, func(binary string) error {
-		var err error
-		client, err = codex.Start(binary, launch.home, entries, nil)
-		return err
+		return startOwnProvider(func() (pid int, err error) {
+			if client, err = codex.Start(binary, launch.home, entries, nil); err == nil {
+				pid = client.PID()
+			}
+			return pid, err
+		})
 	})
 	if err != nil {
 		return nil, err
 	}
 	pid := client.PID()
-	ownProviderPIDs.Store(pid, struct{}{})
 	start, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
 	stop := context.AfterFunc(start, client.Close)
