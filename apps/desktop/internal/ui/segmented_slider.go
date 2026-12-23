@@ -25,6 +25,12 @@ type SegmentedSliderState struct {
 	direction   float32
 }
 
+// segmentedSliderTick keys a tick's fade on one side of the thumb.
+type segmentedSliderTick struct {
+	value  string
+	filled bool
+}
+
 // SegmentedSlider commits once on pointer release and once per keyboard step.
 // Its domain preserves the source slider's nonzero first effort and true Off state.
 func (t *Theme) SegmentedSlider(ctx *n.Context, state *SegmentedSliderState, steps []SegmentedSliderStep, value, label string, auto, boost bool, emptyValue, autoLabel string) (string, bool) {
@@ -167,12 +173,27 @@ func (t *Theme) SegmentedSlider(ctx *n.Context, state *SegmentedSliderState, ste
 		track.ClipInset(0, 0, 0, 0, capRadius).
 			MaskLinearGradient(n.LinearGradient{From: white, To: white})
 		track.Children(func() {
-			for i := 0; i < len(steps)-1; i++ {
-				tick := width * float32((float64(i)-domain)/(float64(last)-domain))
-				visible := i > index && (!labelOutside || tick >= labelLeft+measure+6)
-				n.Box(ctx).Absolute().Left(tick).Top(7).Width(1).Height(10).
-					Background(foreground.Alpha(.25)).Opacity(slider.AnimateTo(steps[i], boolFloat(visible), tween))
+			// Ticks keep clear of the label on whichever side of the thumb it sits.
+			// The filled ones live inside the fill, which reveals them as it grows.
+			labelEnd := labelLeft + textInset + measure + 6
+			drawTicks := func(filled bool, color n.Color) {
+				for i := 0; i < len(steps)-1; i++ {
+					tick := width * float32((float64(i)-domain)/(float64(last)-domain))
+					if tick <= 0 {
+						continue
+					}
+					visible := i > index
+					if filled {
+						visible = i < index
+					}
+					if filled != labelOutside {
+						visible = visible && tick >= labelEnd
+					}
+					n.Box(ctx).Absolute().Left(tick).Top(7).Width(1).Height(10).
+						Background(color).Opacity(slider.AnimateTo(segmentedSliderTick{steps[i].Value, filled}, boolFloat(visible), tween))
+				}
 			}
+			drawTicks(false, foreground.Alpha(.25))
 			fill := n.Box(ctx).Absolute().Left(0).Top(0).Bottom(0).WidthPercent(100 * ratio).Clip().
 				LinearGradient(n.LinearGradient{Angle: 100, Stops: []n.GradientStop{{Color: from, At: 0}, {Color: to, At: 1}}})
 			if auto {
@@ -181,6 +202,7 @@ func (t *Theme) SegmentedSlider(ctx *n.Context, state *SegmentedSliderState, ste
 			elapsed := now.Sub(state.started).Seconds()
 			fill.Children(func() {
 				fillWidth := width * ratio
+				drawTicks(true, white.Alpha(.45))
 				if peak && !auto {
 					p := sliderSweep(elapsed, 4, reduce)
 					n.Box(ctx).Absolute().Left(-p * fillWidth).Top(0).Width(2 * fillWidth).Height(trackHeight).
