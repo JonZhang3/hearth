@@ -19,36 +19,36 @@ function setupPicker(picker, preferred) {
   const list = picker.querySelector(".installers");
   const match = preferred && list.querySelector(`[data-arch="${preferred}"]`);
   if (match) {
-    list.prepend(match);
-    bar.prepend(match.cloneNode(true));
+    match.replaceChildren(match.querySelector("svg"), toggle.querySelector("span"));
+    bar.prepend(match);
     toggle.replaceChildren(toggle.querySelector(".download-chevron"));
     toggle.setAttribute("aria-label", "选择其他版本");
   }
 
   toggle.setAttribute("aria-controls", list.id);
   bar.hidden = false;
-  list.hidden = true;
+  list.inert = true;
   function expand(open) {
-    list.hidden = !open;
+    list.inert = !open;
     toggle.setAttribute("aria-expanded", open);
     if (open) {
       const bounds = bar.getBoundingClientRect();
-      const height = list.offsetHeight + 12;
+      const height = list.offsetHeight + 4;
       list.classList.toggle("above", innerHeight - bounds.bottom < height && bounds.top >= height);
     }
   }
-  toggle.addEventListener("click", () => expand(list.hidden));
+  toggle.addEventListener("click", () => expand(list.inert));
   picker.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && !list.hidden) {
+    if (event.key === "Escape" && !list.inert) {
       expand(false);
       toggle.focus();
     }
   });
   document.addEventListener("click", (event) => {
-    if (!list.hidden && !toggle.contains(event.target)) expand(false);
+    if (!list.inert && !toggle.contains(event.target)) expand(false);
   });
   document.addEventListener("focusin", (event) => {
-    if (!list.hidden && !picker.contains(event.target)) expand(false);
+    if (!list.inert && !picker.contains(event.target)) expand(false);
   });
 }
 

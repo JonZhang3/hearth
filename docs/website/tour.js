@@ -188,7 +188,7 @@
     },
     { threshold: 0.15 },
   );
-  all(".agents,.tool-grid article,.hardware,.open-source h2").forEach((node) => appear.observe(node));
+  all(".agents,.tool-grid article,.hardware").forEach((node) => appear.observe(node));
 
   // Interpolate only artwork, leaving the scrollbar, trackpad and nested scrollers native.
   const heroArea = one(".hero");

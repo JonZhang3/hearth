@@ -25,7 +25,6 @@
   const cable = $(".cable");
   const hardware = $(".hardware .art");
   const tools = [...document.querySelectorAll(".sample")];
-  const rest = $(".open-source");
   const faq = $(".pondering");
   const logo = $("#download img");
   const steps = ["compose", "run", "annotate", "review"];
@@ -81,11 +80,12 @@
     if (end.top < line || bottom < 75) {
       return seat("farewell", anchors(logo, 0.5, 1), end.height * tourScale);
     }
-    if (rect(questions).top < line) {
+    const faqTop = rect(questions).top;
+    if (faqTop < line) {
       const b = rect(faq);
       return seat("think", anchors(faq, (294.6 - 120) / 365, 320.7 / 470), (b.width * keyHeight) / 365);
     }
-    if (rect(rest).top < line) return seat("rest", anchors(rest, 0.68, 0), size * 0.87);
+    if (faqTop < vh * 0.76) return seat("rest", anchors(questions, 0.68, 0), size * 0.87);
     if (rect(tools[0]).top < vh * 0.68) {
       // Let the user guide the companion to an active tool, including the stacked phone layout.
       const active = rect(tools[tool]);

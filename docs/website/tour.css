@@ -26,10 +26,6 @@
 .wrap h2 {
   text-wrap: balance;
 }
-.open-source {
-  text-align: center;
-  padding: var(--space) 0;
-}
 .providers,
 .agents,
 .agents button,
@@ -37,8 +33,7 @@
 .task-result,
 .story-controls,
 .sample button,
-.paper-window > div:not(.note),
-.open-source a {
+.paper-window > div:not(.note) {
   display: flex;
   align-items: center;
 }
@@ -228,7 +223,6 @@
   }
 }
 .pitch p,
-.open-source p,
 .tool-grid p {
   font-size: clamp(16px, 1.3vw, 18px);
   color: var(--text);
@@ -330,8 +324,7 @@
 
 /* The steps stay in the document flow. Only the demo is sticky. */
 .walk,
-#tools,
-.open-source {
+#tools {
   border-top: 1px solid var(--line);
   padding: var(--space) 4%;
 }
@@ -1170,25 +1163,6 @@
 .extensions button[aria-checked="true"]:before {
   translate: 1.02em 0;
 }
-.open-source p {
-  margin: 18px auto 30px;
-}
-.open-source div:last-child {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 36px;
-}
-.open-source a {
-  gap: 0.4em;
-}
-.open-source a:hover {
-  color: var(--accent);
-}
-.open-source svg:not(.art) {
-  width: 1em;
-  height: 1em;
-}
 .faq-title {
   position: sticky;
   top: 14vh;
@@ -1207,8 +1181,7 @@
 }
 @media (max-width: 1140px) {
   .walk,
-  #tools,
-  .open-source {
+  #tools {
     padding-inline: 2%;
   }
 }
@@ -1340,12 +1313,6 @@
   .tool-grid h3 {
     margin: 14px 0 2px;
     font-size: 21px;
-  }
-  .open-source div:last-child {
-    gap: 22px;
-  }
-  .open-source a {
-    font-size: 15px;
   }
   .faq-title {
     position: relative;

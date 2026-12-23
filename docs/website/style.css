@@ -140,8 +140,9 @@ nav svg:not(.art) {
   display: none;
 }
 .hero {
-  overflow: hidden;
+  overflow: clip visible;
   position: relative;
+  z-index: 1;
 }
 .intro {
   position: relative;
@@ -199,7 +200,7 @@ a.btn.dark {
   transition: transform 0.25s;
 }
 .btn.secondary:hover svg {
-  transform: translateX(4px);
+  transform: translate(2px, -2px);
 }
 .stage {
   width: 57%;
@@ -445,6 +446,8 @@ details a {
   margin: 0 auto 22px;
 }
 .download-picker {
+  --tray: #30302f;
+  --unfold: 220ms cubic-bezier(0.22, 1, 0.36, 1);
   position: relative;
   width: fit-content;
   white-space: nowrap;
@@ -457,8 +460,12 @@ details a {
 }
 .download-bar.btn:not([hidden]) {
   display: flex;
+  position: relative;
+  z-index: 1;
   padding: 0;
   gap: 0;
+  transform: none;
+  background: #1c1c1b;
 }
 .download-bar > * {
   gap: 0.55em;
@@ -482,9 +489,13 @@ details a {
   height: 48%;
   border-left: 1px solid #fff4;
 }
-.download-bar a + button:hover,
+.download-bar > :hover,
 .download-bar button[aria-expanded="true"] {
-  background: #ffffff14;
+  background: var(--tray);
+}
+.download-bar:has([aria-expanded="true"]) {
+  border-color: var(--tray);
+  box-shadow: inset 0 1px 0 #ffffff24;
 }
 .download-bar.btn svg {
   margin: 0;
@@ -500,40 +511,64 @@ details a {
 .installers {
   display: grid;
   padding: 5px;
-  border: 1px solid var(--line);
-  border-radius: 15px;
-  background: white;
-  box-shadow: 0 9px 28px #2d21131a, 0 2px 5px #2d211309;
   font-size: 14px;
+  color: white;
+  isolation: isolate;
 }
 .download-bar:not([hidden]) + .installers {
   position: absolute;
-  z-index: 1;
-  top: calc(100% + 8px);
-  left: 0;
-  min-width: 100%;
-  animation: arrive 0.16s ease-out;
+  top: calc(100% - 13px);
+  right: 0;
+  width: 100%;
+  padding-top: 18px;
 }
 .download-bar + .installers.above {
   top: auto;
-  bottom: calc(100% + 8px);
+  bottom: calc(100% - 13px);
+  padding-block: 5px 18px;
+}
+/* Unfold the surface from the chevron without stretching the lettering. */
+.installers::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: var(--tray);
+  border-radius: 0 0 13px 13px;
+  box-shadow: 0 9px 24px #22180e20, 0 2px 5px #22180e12;
+  transform-origin: right top;
+  transition: transform var(--unfold);
+}
+.installers.above::before {
+  border-radius: 13px 13px 0 0;
+  transform-origin: right bottom;
 }
 .installers a {
   gap: 10px;
   padding: 0 12px;
-  border-radius: 10px;
+  border-radius: 9px;
   min-height: 44px;
+  transition: opacity 125ms ease-out 90ms, transform var(--unfold) 65ms;
 }
 .installers a:hover,
 .installers a:focus-visible {
-  background: #f6f5f2;
+  background: #ffffff14;
 }
-.installers svg {
-  color: var(--text);
+.installers[inert] {
+  visibility: hidden;
+  transition: visibility 0s 160ms;
 }
-.hero:has(.download-bar [aria-expanded="true"]) {
-  overflow: clip visible;
-  z-index: 2;
+.installers[inert]::before {
+  transform: scale(0.2, 0);
+  transition: transform 160ms cubic-bezier(0.55, 0, 0.8, 0.45);
+}
+.installers[inert] a {
+  transform: translate(10px, -12px);
+  opacity: 0;
+  transition: opacity 80ms, transform 140ms;
+}
+.installers.above[inert] a {
+  transform: translate(10px, 12px);
 }
 
 @media (max-width: 1140px) {
@@ -726,6 +761,12 @@ details a {
   }
   main > section:not(.hero) h2 {
     font-size: 30px;
+  }
+}
+@media (max-width: 359px) {
+  .actions {
+    flex-direction: column;
+    gap: 2px;
   }
 }
 @media (max-width: 600px) {
