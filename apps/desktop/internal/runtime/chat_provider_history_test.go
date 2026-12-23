@@ -2801,6 +2801,50 @@ func TestClaudeReplyForkAcrossCompaction(t *testing.T) {
 	}
 }
 
+// Claude links each result of calls made together to its own call, off the
+// branch that continues the conversation. They all happened, unlike the calls
+// and results of a branch the person replaced.
+func TestClaudeHistoryKeepsParallelToolResults(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	var lines bytes.Buffer
+	add := func(id, parent, role, message string, content any) {
+		if err := json.NewEncoder(&lines).Encode(map[string]any{"type": role, "uuid": id, "parentUuid": parent, "cwd": root, "sessionId": "session",
+			"message": map[string]any{"id": message, "role": role, "content": content}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	call := func(id string) []any {
+		return []any{map[string]any{"type": "tool_use", "id": id, "name": "Read", "input": map[string]any{"file_path": id}}}
+	}
+	result := func(id, content string, failed bool) []any {
+		return []any{map[string]any{"type": "tool_result", "tool_use_id": id, "content": content, "is_error": failed}}
+	}
+	add("prompt", "", "user", "", "Read the files")
+	add("replaced", "prompt", "assistant", "old", call("Old"))
+	add("replaced-result", "replaced", "user", "", result("Old", "old", false))
+	add("a", "prompt", "assistant", "reply", call("A"))
+	add("b", "a", "assistant", "reply", call("B"))
+	add("c", "b", "assistant", "reply", call("C"))
+	add("a-result", "a", "user", "", result("A", "a", false))
+	add("b-replaced", "b", "user", "", result("B", "stopped", true))
+	add("b-result", "b", "user", "", result("B", "b", false))
+	add("c-result", "c", "user", "", result("C", "c", true))
+	add("answer", "b-result", "assistant", "answer", "Done")
+	path := filepath.Join(root, "session.jsonl")
+	if err := os.WriteFile(path, lines.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	history, err := scanHistoryFile(t.Context(), path, root, c.ProviderInstanceConfig{Kind: "claude"}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertStoredCallOrder(t, &c.ChatThreadSnapshot{Activities: history.activities}, "prompt", []string{"A", "B", "C"}, []string{"done", "done", "failed"})
+	if len(history.activities) != 3 || len(history.messages) != 2 {
+		t.Fatalf("a replaced branch returned to the conversation: %+v", history.activities)
+	}
+}
+
 // Claude records the agent's current directory on every row. A session started
 // in the Worktree keeps the turns written after the agent changed directory, and
 // listing a long transcript still reports its latest model.

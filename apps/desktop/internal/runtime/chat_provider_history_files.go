@@ -309,6 +309,7 @@ func scanHistoryFile(ctx context.Context, path, cwd string, config c.ProviderIns
 			compacted = compacted || claudeCompactions[leaf]
 			leaf = parent
 		}
+		keepClaudeParallelCalls(records, active)
 		records = slices.DeleteFunc(records, func(row map[string]any) bool {
 			uuid := chatProviderString(row, "uuid")
 			if row["type"] == "tool_use_summary" {

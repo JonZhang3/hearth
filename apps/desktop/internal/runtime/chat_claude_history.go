@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"encoding/xml"
 	"fmt"
+	"slices"
 
 	c "github.com/JonZhang3/hearth/internal/contracts"
 )
@@ -26,6 +27,51 @@ type claudeHistoryState struct {
 // Detached summaries use call IDs for ownership and do not link history messages.
 func claudeDetachedHistorySummary(row map[string]any) bool {
 	return row["type"] == "tool_use_summary" && (chatProviderString(row, "uuid") == "" || chatProviderString(row, "parentUuid") == "")
+}
+
+// keepClaudeParallelCalls adds the calls one reply made together, and their
+// results, to the active branch. Claude links each result to its own call, so
+// only one of them leads to the message that follows.
+func keepClaudeParallelCalls(records []map[string]any, active map[string]bool) {
+	replies := map[string]bool{}
+	for _, row := range records {
+		if id := chatProviderString(chatProviderObject(row, "message"), "id"); id != "" && row["type"] == "assistant" && active[chatProviderString(row, "uuid")] {
+			replies[id] = true
+		}
+	}
+	calls, answered := map[string]bool{}, map[string]bool{}
+	for _, row := range records {
+		message, id := chatProviderObject(row, "message"), chatProviderString(row, "uuid")
+		blocks := historyBlocks(message["content"])
+		if id != "" && row["type"] == "assistant" && replies[chatProviderString(message, "id")] && len(blocks) > 0 &&
+			!slices.ContainsFunc(blocks, func(b map[string]any) bool { return b["type"] != "tool_use" }) {
+			active[id] = true
+		}
+		if !active[id] {
+			continue
+		}
+		for _, b := range blocks {
+			switch b["type"] {
+			case "tool_use":
+				calls[chatProviderString(b, "id")] = true
+			case "tool_result":
+				answered[chatProviderString(b, "tool_use_id")] = true
+			}
+		}
+	}
+	for _, row := range records {
+		content := chatProviderObject(row, "message")["content"]
+		if row["type"] != "user" || active[chatProviderString(row, "uuid")] || !claudeToolResultOnly(content) {
+			continue
+		}
+		// A call answered on the branch keeps that answer, not a replaced one.
+		if !slices.ContainsFunc(historyBlocks(content), func(b map[string]any) bool {
+			id := chatProviderString(b, "tool_use_id")
+			return !calls[id] || answered[id]
+		}) {
+			active[chatProviderString(row, "uuid")] = true
+		}
+	}
 }
 
 func claudeHistoryEvent(row map[string]any) bool {
