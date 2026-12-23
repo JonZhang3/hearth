@@ -226,9 +226,6 @@ func (d *desktop) sourceChatDetails(ctx *n.Context, worktree string, p chatDetai
 	if s != nil {
 		d.chatDetailsGitRows(ctx, worktree, p, s, loadingGit)
 	}
-	if !remote {
-		d.chatServiceDetails(ctx.Key("services"))
-	}
 	if !remote && p.chat != nil {
 		d.sideChatDetails(ctx.Key("side-chats"), worktree, p.chat)
 	}
@@ -239,6 +236,9 @@ func (d *desktop) sourceChatDetails(ctx *n.Context, worktree string, p chatDetai
 			n.Text(ctx, tr.ChatAgentsTitle()).SingleLine().Grow(1).MinWidth(0).TextColor(t.Tokens.Color("muted-foreground")).Role(n.RoleHeading)
 		})
 		d.chatAgentGroups(ctx.Key("agents"), tab.WorktreeID, main.snapshot.Thread.ID, main.snapshot.Agents)
+	}
+	if !remote {
+		d.chatServiceDetails(ctx.Key("services"))
 	}
 }
 
