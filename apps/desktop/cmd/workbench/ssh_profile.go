@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -13,15 +15,15 @@ import (
 )
 
 type sshProfileForm struct {
-	dialog                                         u.DialogState
-	original                                       c.SSHTarget
-	configurationRequested                         bool
-	selectedKey                                    c.SSHPasswordlessAuthorization
-	keyOnly, keyInitialized, revoke                bool
-	key                                            n.CheckState
-	confirm                                        u.DialogState
-	open, busy, fromConfig                         bool
-	id, label, host, user, port, identity, message string
+	dialog                                               u.DialogState
+	original                                             c.SSHTarget
+	configurationRequested                               bool
+	selectedKey                                          c.SSHPasswordlessAuthorization
+	keyOnly, keyInitialized, revoke                      bool
+	key                                                  n.CheckState
+	confirm                                              u.DialogState
+	open, busy, fromConfig                               bool
+	id, label, host, user, port, identity, jump, message string
 }
 
 func (s *sshProfileForm) edit(target c.SSHTarget) {
@@ -29,6 +31,15 @@ func (s *sshProfileForm) edit(target c.SSHTarget) {
 	if target.IdentityFile != nil {
 		s.identity = *target.IdentityFile
 	}
+	if target.ProxyJump != nil {
+		s.jump = *target.ProxyJump
+	}
+}
+func (s *sshProfileForm) askRevoke(key c.SSHPasswordlessAuthorization) {
+	s.selectedKey, s.revoke, s.confirm = key, true, u.DialogState{}
+}
+func sshKeyAccount(key c.SSHPasswordlessAuthorization) string {
+	return key.Username + "@" + key.Host + ":" + strconv.Itoa(key.Port)
 }
 func (d *desktop) sshProfileDialog(ctx *n.Context, s *sshProfileForm, onSaved func(c.SSHTarget)) {
 	t, tr := d.theme, d.tr
@@ -64,7 +75,7 @@ func (d *desktop) sshProfileDialog(ctx *n.Context, s *sshProfileForm, onSaved fu
 		desc = s.user + "@" + s.host + ":" + s.port
 	}
 	t.DialogContent(ctx, &s.dialog, &s.open, u.DialogOptions{Title: title, Description: desc, Width: 640, Scrollable: true, CloseLabel: tr.SshCancel(), AllowDismiss: func(u.DialogDismissReason) bool { return !s.busy }}, func(panel n.Element) {
-		_, height := ctx.Size()
+		width, height := ctx.Size()
 		panel.MaxHeight(height * .85)
 		t.DialogHeader(ctx).Children(func() { t.DialogTitle(ctx, title); t.DialogDescription(ctx, desc) })
 		submitted := false
@@ -75,13 +86,23 @@ func (d *desktop) sshProfileDialog(ctx *n.Context, s *sshProfileForm, onSaved fu
 					label    string
 					value    *string
 					disabled bool
-				}{{tr.SshLabel(), &s.label, false}, {tr.SshHost(), &s.host, s.fromConfig}, {tr.SshUsername(), &s.user, s.fromConfig}, {tr.SshPort(), &s.port, s.fromConfig}, {tr.SshIdentity(), &s.identity, s.fromConfig}} {
+				}{{tr.SshLabel(), &s.label, false}, {tr.SshHost(), &s.host, s.fromConfig}, {tr.SshUsername(), &s.user, s.fromConfig}, {tr.SshPort(), &s.port, s.fromConfig}, {tr.SshIdentity(), &s.identity, s.fromConfig}, {tr.SshJump(), &s.jump, s.fromConfig}} {
 					t.Field(ctx.Key(field.label), u.FieldLayoutOptions{}).Children(func() {
 						l := t.FieldLabel(ctx, field.label, u.LabelOptions{})
 						options := u.FieldOptions{Label: field.label, Disabled: s.busy || field.disabled}
+						if field.value == &s.jump {
+							options.Placeholder = "user@host:port"
+						}
 						var input n.Element
 						if field.value == &s.port {
 							input = t.NumberInput(ctx, field.value, u.NumberFieldOptions{FieldOptions: options, Min: 1, Max: 65535, Step: 1})
+						} else if field.value == &s.identity {
+							n.Row(ctx).FillWidth().Gap(8).AlignItems(n.Center).Children(func() {
+								input = t.Input(ctx, field.value, options).Grow(1).MinWidth(0)
+								if d.sshHostAction(ctx, tr.SshChooseIdentity(), "FolderOpenIcon", u.ButtonOutline, options.Disabled) {
+									d.chooseSSHIdentity(s)
+								}
+							})
 						} else {
 							input = t.Input(ctx, field.value, options)
 						}
@@ -107,26 +128,29 @@ func (d *desktop) sshProfileDialog(ctx *n.Context, s *sshProfileForm, onSaved fu
 			})
 			for _, key := range keys {
 				n.Column(ctx.Key(key.ID)).FillWidth().Gap(8).Children(func() {
-					n.Row(ctx).Children(func() {
-						t.Badge(ctx, u.BadgeOptions{Label: tr.SSHKeyLabel("status", key.Status), Variant: u.ButtonSecondary})
-					})
-					t.FieldDescription(ctx, key.Username+"@"+key.Host+":"+strconv.Itoa(key.Port)).Wrap()
+					account, fingerprint := sshKeyAccount(key), ""
 					if key.Fingerprint != nil {
-						t.FieldDescription(ctx, *key.Fingerprint).Wrap()
+						fingerprint = *key.Fingerprint
 					}
-					if key.Phase != nil {
-						n.Text(ctx, tr.SSHKeyLabel("phase", *key.Phase)).Role(n.RoleStatus)
+					if account == sshAddress(s.original) {
+						account = ""
 					}
-					if key.RemoteMayContainKey && key.Status != "configured" {
+					d.sshKeyBlock(ctx, account, fingerprint, func() {
+						status := tr.SSHKeyLabel("status", key.Status)
+						if key.Phase != nil {
+							status = tr.SSHKeyLabel("phase", *key.Phase)
+						}
+						n.Text(ctx, status).Grow(1).MinWidth(0).SingleLine().FontWeight(500).Role(n.RoleStatus)
+						// The footer has room for the one key a host normally has.
+						if len(keys) > 1 && t.Button(ctx, u.ButtonOptions{Label: tr.SshPasswordlessRevoke(), Variant: u.ButtonDestructiveGhost, Size: "xs", Disabled: s.busy}).Clicked() {
+							s.askRevoke(key)
+						}
+					})
+					if key.RemoteMayContainKey && key.Status != "configured" && key.OperationID == nil {
 						t.FieldDescription(ctx, tr.SshPasswordlessRemoteWarning()).Wrap()
 					}
-					if key.Error != nil {
+					if key.Error != nil && s.message == "" {
 						d.sshAlert(ctx, tr.UserError(&c.RuntimeError{Code: key.Error.Code, Message: key.Error.Message}, "userErrors.ssh"))
-					}
-					if t.Button(ctx, u.ButtonOptions{Label: tr.SshPasswordlessRevoke(), Variant: u.ButtonDestructiveGhost, Size: "sm", Disabled: s.busy}).Clicked() {
-						s.selectedKey = key
-						s.revoke = true
-						s.confirm = u.DialogState{}
 					}
 				})
 			}
@@ -136,6 +160,17 @@ func (d *desktop) sshProfileDialog(ctx *n.Context, s *sshProfileForm, onSaved fu
 			d.sshAlert(ctx, s.message)
 		}
 		t.DialogFooter(ctx).Children(func() {
+			if len(keys) == 1 {
+				revoke := t.Button(ctx, u.ButtonOptions{Label: tr.SshPasswordlessRevoke(), Variant: u.ButtonDestructiveGhost, Disabled: s.busy})
+				if revoke.Clicked() {
+					s.askRevoke(keys[0])
+				}
+				if width >= 640 {
+					n.Box(ctx).Grow(1).AccessHidden(true)
+				} else {
+					revoke.AlignSelf(n.Start)
+				}
+			}
 			if t.Button(ctx, u.ButtonOptions{Label: tr.SshCancel(), Variant: u.ButtonOutline, Disabled: s.busy && operation == nil}).Clicked() {
 				if s.busy && operation != nil {
 					id := *operation
@@ -160,8 +195,7 @@ func (d *desktop) sshProfileDialog(ctx *n.Context, s *sshProfileForm, onSaved fu
 		})
 	})
 	if s.revoke {
-		key := s.selectedKey
-		host := key.Username + "@" + key.Host + ":" + strconv.Itoa(key.Port)
+		host := sshKeyAccount(s.selectedKey)
 		t.DialogContent(ctx.Key("confirm-revoke"), &s.confirm, &s.revoke, u.DialogOptions{Title: tr.SshPasswordlessRevoke(), Description: tr.SshPasswordlessRevokeDescription(host), Width: 640, CloseLabel: tr.SshCancel(), Scrollable: true}, func(panel n.Element) {
 			t.DialogHeader(ctx).Children(func() {
 				t.DialogTitle(ctx, tr.SshPasswordlessRevoke())
@@ -180,6 +214,25 @@ func (d *desktop) sshProfileDialog(ctx *n.Context, s *sshProfileForm, onSaved fu
 	}
 
 }
+
+// chooseSSHIdentity picks a key file, starting where OpenSSH keeps them.
+func (d *desktop) chooseSSHIdentity(s *sshProfileForm) {
+	go func() {
+		options := mygo.OpenDialogOptions{Parent: d.window, Title: d.tr.SshChooseIdentity(), ShowHiddenFiles: true}
+		if home, err := os.UserHomeDir(); err == nil {
+			options.DefaultPath = filepath.Join(home, ".ssh")
+		}
+		paths, err := mygo.Dialog.Open(options)
+		mygo.RunOnMain(func() {
+			if err != nil {
+				s.message = d.tr.UserError(err, "userErrors.ssh")
+			} else if len(paths) == 1 {
+				s.identity = paths[0]
+			}
+			d.window.Invalidate()
+		})
+	}()
+}
 func (d *desktop) saveSSHProfile(s *sshProfileForm, onSaved func(c.SSHTarget)) {
 	tr := d.tr
 	if s.busy {
@@ -191,6 +244,9 @@ func (d *desktop) saveSSHProfile(s *sshProfileForm, onSaved func(c.SSHTarget)) {
 	if v := strings.TrimSpace(s.identity); v != "" {
 		fields.IdentityFile = &v
 	}
+	if v := strings.TrimSpace(s.jump); v != "" {
+		fields.ProxyJump = &v
+	}
 	raw, _ := json.Marshal(fields)
 	if _, err := c.ParseSSHTargetCreate(raw); err != nil {
 		s.message = tr.SshInvalid()
@@ -199,7 +255,8 @@ func (d *desktop) saveSSHProfile(s *sshProfileForm, onSaved func(c.SSHTarget)) {
 	patch := c.SSHTargetUpdate{Label: &fields.Label}
 	if !s.fromConfig {
 		identity := strings.TrimSpace(s.identity)
-		patch.Host, patch.Port, patch.Username, patch.IdentityFile = &fields.Host, &fields.Port, &fields.Username, &identity
+		jump := strings.TrimSpace(s.jump)
+		patch.Host, patch.Port, patch.Username, patch.IdentityFile, patch.ProxyJump = &fields.Host, &fields.Port, &fields.Username, &identity, &jump
 	}
 	s.busy = true
 	d.runCloseWork(func() {
@@ -258,10 +315,10 @@ func (d *desktop) changeSSHKey(s *sshProfileForm, action string, done func()) {
 		mygo.RunOnMain(func() {
 			release()
 			s.busy = false
-			if err != nil {
-				s.message = d.tr.UserError(err, "userErrors.ssh")
-			} else {
+			if err == nil {
 				done()
+			} else if !sshSignInCanceled(err) {
+				s.message = d.tr.UserError(err, "userErrors.ssh")
 			}
 			d.window.Invalidate()
 		})

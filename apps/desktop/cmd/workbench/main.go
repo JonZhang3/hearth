@@ -87,8 +87,9 @@ type desktop struct {
 	toaster                     u.ToasterState
 	captures                    u.CaptureTrayState
 	captureLightbox             u.ImageLightboxState
-	connectionEpoch             uint64       // grows when the Runtime or an SSH host is back
-	mediaSound                  u.MediaSound // of every player
+	runtimeEpoch                uint64            // grows when the Runtime is back
+	hostEpochs                  map[string]uint64 // each SSH host's, when it or its service is back
+	mediaSound                  u.MediaSound      // of every player
 	videoScreen                 *videoScreen
 	videoScreenLeaving          bool // the window leaves full screen once it entered
 	lightboxShown               bool // an image or video covers the window in this build
@@ -1328,6 +1329,18 @@ func (d *desktop) viewResourceTab(worktree string, tab c.ViewTab) u.MorphingTabs
 			})
 		}
 		item.Icon = func(ctx *n.Context) { d.terminalAgentTabIcon(ctx, terminal) }
+	}
+	switch tab.(type) {
+	case *c.FileTab, *c.GitDiffTab, *c.TerminalTab:
+		if content := item.Content; content != nil && d.worktreeSSHProfile(worktree) != "" {
+			// The notice comes and goes above content that keeps its place.
+			item.Content = func(ctx *n.Context) {
+				n.Column(ctx).Fill().MinWidth(0).MinHeight(0).Children(func() {
+					d.sshHostNotice(ctx, worktree)
+					n.Box(ctx.Key("content")).Grow(1).MinHeight(0).FillWidth().Children(func() { content(ctx) })
+				})
+			}
+		}
 	}
 	return item
 }

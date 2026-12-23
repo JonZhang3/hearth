@@ -105,8 +105,19 @@ func (d *desktop) projectRow(ctx *n.Context, p c.ProjectWithWorktrees, region st
 		restoringFocus := d.projectMenu.focusProject == p.Project.ID
 		row := n.Row(ctx).FillWidth().Height(32).Radius(u.RadiusLG).AlignItems(n.Center)
 		row.Children(func() {
+			badge, status := "", ""
+			main := d.projectChatWorktree(p)
+			if main != nil {
+				if binding := worktreeBinding(p, *main); binding != nil && binding.Host.ConnectionProfileID != nil {
+					badge, status = "remote", d.sshAuth.connections[*binding.Host.ConnectionProfileID].Status
+				}
+			}
 			icon := func() {
-				d.projectMark(ctx, p.Project.ID, p.Project.IconPreference, !d.collapsed[p.Project.ID])
+				d.badgedIcon(ctx, 16, func() n.Element {
+					return n.Box(ctx).Children(func() {
+						d.projectMark(ctx, p.Project.ID, p.Project.IconPreference, !d.collapsed[p.Project.ID])
+					})
+				}, badge, status)
 			}
 			nameButton := t.SidebarMenuButton(ctx, p.Project.Name, false, false, func() {
 				icon()
@@ -116,6 +127,9 @@ func (d *desktop) projectRow(ctx *n.Context, p c.ProjectWithWorktrees, region st
 			// lighter than them; hover and press keep the menu button's accent.
 			if !nameButton.Hovered() && !nameButton.Pressed() {
 				nameButton.TextColor(t.Tokens.Color("foreground"))
+			}
+			if badge == "remote" {
+				nameButton.Description("SSH · " + d.worktreeSSHStatusLabel(status))
 			}
 			d.sidebarDragPreview(ctx, nameButton, row, p.Project.Name, icon)
 			d.sidebarDragScroll(ctx, nameButton)
@@ -137,7 +151,7 @@ func (d *desktop) projectRow(ctx *n.Context, p c.ProjectWithWorktrees, region st
 				}
 				d.renderProjectMenu(ctx, trigger, p, region)
 				t.TooltipWithOptions(ctx, trigger, tr.NavigationProjectActions(), tip)
-				if main := d.projectChatWorktree(p); main != nil {
+				if main != nil {
 					create = t.Button(ctx, u.ButtonOptions{Label: tr.NavigationNewConversation(), Variant: u.ButtonGhost, Size: "icon-sm", Expanded: d.projectCreateMenuOpen(p.Project.ID, region), Popup: n.PopupMenu, Children: func() { n.Icon(ctx, icons.Get("Add01Icon", false)).Size(14, 14) }}).FocusRingOffset(-2)
 					t.TooltipWithOptions(ctx, create, tr.NavigationNewConversation(), tip)
 					d.renderProjectCreateMenu(ctx, create, p, *main, region)

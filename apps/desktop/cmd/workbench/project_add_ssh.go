@@ -41,6 +41,7 @@ func (d *desktop) loadProjectAddHosts(s *projectAddState) {
 				d.failure = d.tr.UserError(err, "userErrors.ssh")
 			} else {
 				s.remote.targets = targets
+				d.setSSHTargets(targets)
 			}
 			d.window.Invalidate()
 		})
@@ -56,7 +57,7 @@ func (d *desktop) projectAddHost(ctx *n.Context, s *projectAddState) {
 			{Value: "local", Label: tr.ProjectAddLocalHost(), Icon: "ComputerIcon"},
 		}
 		for _, host := range s.remote.targets {
-			options = append(options, u.SelectOption{Value: host.ID, Label: host.Label + " · " + d.sshStatusLabel(d.sshAuth.connections[host.ID].Status), Icon: "ServerStack01Icon"})
+			options = append(options, u.SelectOption{Value: host.ID, Label: host.Label, Description: d.sshStatusLabel(d.sshAuth.connections[host.ID].Status), Icon: "ServerStack01Icon"})
 		}
 		before := s.remote.host
 		t.SelectChoiceWithOptions(ctx, &s.remote.host, options, u.SelectChoiceOptions{

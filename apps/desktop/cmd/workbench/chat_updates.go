@@ -90,7 +90,10 @@ func (d *desktop) applyChatWindowEvent(event c.RuntimeEvent) bool {
 				d.resyncChat(id, view)
 			}
 		}
-		return false
+		// Another service may have taken over on the host, which does what the
+		// last one refused while it waited to be replaced.
+		d.hostRestored(event.ChatResyncHost)
+		return true
 	}
 	if state := event.McpChanged; state != nil {
 		return d.applyChatMcpAuthorization(*state)

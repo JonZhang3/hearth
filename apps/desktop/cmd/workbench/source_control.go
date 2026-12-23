@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path"
 	"slices"
@@ -36,6 +37,7 @@ type sourceWorktree struct {
 	status                        *c.SourceControlStatus
 	loading, refreshPending, busy bool
 	failure, statusFailure        string
+	hostUpdating                  bool // The status waits for the host's service to update.
 	message                       string
 	changes                       sourceChangeList
 	changeStatus                  *c.SourceControlStatus
@@ -100,6 +102,8 @@ func (d *desktop) reloadSourceStatus(s *sourceWorktree) {
 				}
 				return
 			}
+			var refused *c.RuntimeError
+			s.hostUpdating = errors.As(err, &refused) && refused.Code == "REMOTE_RELAY_UPGRADE_PENDING"
 			if err != nil {
 				s.statusFailure = d.tr.UserError(err, "sourceControl.notifications.refreshFailed")
 			} else {

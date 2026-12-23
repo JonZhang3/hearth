@@ -7568,9 +7568,6 @@ func (t Translator) SshAdd() string { return catalog.Format(t.Locale, "ssh.add",
 func (t Translator) SshAuthentication() string {
 	return catalog.Format(t.Locale, "ssh.authentication", map[string]any{})
 }
-func (t Translator) SshAuthenticationCode() string {
-	return catalog.Format(t.Locale, "ssh.authenticationCode", map[string]any{})
-}
 func (t Translator) SshBind() string { return catalog.Format(t.Locale, "ssh.bind", map[string]any{}) }
 func (t Translator) SshBindDescription(project string) string {
 	return catalog.Format(t.Locale, "ssh.bindDescription", map[string]any{"project": project})
@@ -7583,6 +7580,9 @@ func (t Translator) SshBindProject() string {
 }
 func (t Translator) SshCancel() string {
 	return catalog.Format(t.Locale, "ssh.cancel", map[string]any{})
+}
+func (t Translator) SshChooseIdentity() string {
+	return catalog.Format(t.Locale, "ssh.chooseIdentity", map[string]any{})
 }
 func (t Translator) SshClone() string { return catalog.Format(t.Locale, "ssh.clone", map[string]any{}) }
 func (t Translator) SshCloneParent() string {
@@ -7614,12 +7614,24 @@ func (t Translator) SshEmptyDescription() string {
 func (t Translator) SshExisting() string {
 	return catalog.Format(t.Locale, "ssh.existing", map[string]any{})
 }
+func (t Translator) SshForwardAdd() string {
+	return catalog.Format(t.Locale, "ssh.forwardAdd", map[string]any{})
+}
+func (t Translator) SshForwardInvalid() string {
+	return catalog.Format(t.Locale, "ssh.forwardInvalid", map[string]any{})
+}
 func (t Translator) SshHost() string { return catalog.Format(t.Locale, "ssh.host", map[string]any{}) }
 func (t Translator) SshHostAccounts() string {
 	return catalog.Format(t.Locale, "ssh.hostAccounts", map[string]any{})
 }
 func (t Translator) SshHostAccountsDescription() string {
 	return catalog.Format(t.Locale, "ssh.hostAccountsDescription", map[string]any{})
+}
+func (t Translator) SshHostLost(host string) string {
+	return catalog.Format(t.Locale, "ssh.hostLost", map[string]any{"host": host})
+}
+func (t Translator) SshHostReconnecting(host string) string {
+	return catalog.Format(t.Locale, "ssh.hostReconnecting", map[string]any{"host": host})
 }
 func (t Translator) SshHostToolsAuthentication() string {
 	return catalog.Format(t.Locale, "ssh.hostToolsAuthentication", map[string]any{})
@@ -7633,8 +7645,24 @@ func (t Translator) SshImport() string {
 func (t Translator) SshInvalid() string {
 	return catalog.Format(t.Locale, "ssh.invalid", map[string]any{})
 }
+func (t Translator) SshJump() string { return catalog.Format(t.Locale, "ssh.jump", map[string]any{}) }
+func (t Translator) SshJumpKeyChanged(jump string) string {
+	return catalog.Format(t.Locale, "ssh.jumpKeyChanged", map[string]any{"jump": jump})
+}
+func (t Translator) SshJumpKeyChangedFile(jump string, file string) string {
+	return catalog.Format(t.Locale, "ssh.jumpKeyChangedFile", map[string]any{"jump": jump, "file": file})
+}
+func (t Translator) SshKeyChanged(host string) string {
+	return catalog.Format(t.Locale, "ssh.keyChanged", map[string]any{"host": host})
+}
+func (t Translator) SshKeyChangedFile(host string, file string) string {
+	return catalog.Format(t.Locale, "ssh.keyChangedFile", map[string]any{"host": host, "file": file})
+}
 func (t Translator) SshLabel() string { return catalog.Format(t.Locale, "ssh.label", map[string]any{}) }
 func (t Translator) SshLocal() string { return catalog.Format(t.Locale, "ssh.local", map[string]any{}) }
+func (t Translator) SshLocalPort() string {
+	return catalog.Format(t.Locale, "ssh.localPort", map[string]any{})
+}
 func (t Translator) SshPasswordlessDescription() string {
 	return catalog.Format(t.Locale, "ssh.passwordless.description", map[string]any{})
 }
@@ -7708,6 +7736,9 @@ func (t Translator) SshProviderBinary() string {
 func (t Translator) SshRelayMessagesREMOTEHANDSHAKETIMEOUT() string {
 	return catalog.Format(t.Locale, "ssh.relayMessages.REMOTE_HANDSHAKE_TIMEOUT", map[string]any{})
 }
+func (t Translator) SshRelayMessagesREMOTEPLATFORMUNSUPPORTED() string {
+	return catalog.Format(t.Locale, "ssh.relayMessages.REMOTE_PLATFORM_UNSUPPORTED", map[string]any{})
+}
 func (t Translator) SshRelayMessagesREMOTERELAYUPGRADEPENDING() string {
 	return catalog.Format(t.Locale, "ssh.relayMessages.REMOTE_RELAY_UPGRADE_PENDING", map[string]any{})
 }
@@ -7748,6 +7779,9 @@ func (t Translator) SshSecretPassword() string {
 func (t Translator) SshSecretDescription() string {
 	return catalog.Format(t.Locale, "ssh.secretDescription", map[string]any{})
 }
+func (t Translator) SshSecretRejected() string {
+	return catalog.Format(t.Locale, "ssh.secretRejected", map[string]any{})
+}
 func (t Translator) SshSettingUp() string {
 	return catalog.Format(t.Locale, "ssh.settingUp", map[string]any{})
 }
@@ -7768,8 +7802,17 @@ func (t Translator) SshTargets() string {
 	return catalog.Format(t.Locale, "ssh.targets", map[string]any{})
 }
 func (t Translator) SshTrust() string { return catalog.Format(t.Locale, "ssh.trust", map[string]any{}) }
+func (t Translator) SshTrustAgain() string {
+	return catalog.Format(t.Locale, "ssh.trustAgain", map[string]any{})
+}
 func (t Translator) SshTrustDescription() string {
 	return catalog.Format(t.Locale, "ssh.trustDescription", map[string]any{})
+}
+func (t Translator) SshTrustNewDescription() string {
+	return catalog.Format(t.Locale, "ssh.trustNewDescription", map[string]any{})
+}
+func (t Translator) SshTrustNewTitle() string {
+	return catalog.Format(t.Locale, "ssh.trustNewTitle", map[string]any{})
 }
 func (t Translator) SshTrustTitle() string {
 	return catalog.Format(t.Locale, "ssh.trustTitle", map[string]any{})
@@ -8084,6 +8127,12 @@ func (t Translator) UserErrorsChatSessionMissing() string {
 func (t Translator) UserErrorsChatSessionOccupied() string {
 	return catalog.Format(t.Locale, "userErrors.chatSessionOccupied", map[string]any{})
 }
+func (t Translator) UserErrorsClone() string {
+	return catalog.Format(t.Locale, "userErrors.clone", map[string]any{})
+}
+func (t Translator) UserErrorsCloneTimeout() string {
+	return catalog.Format(t.Locale, "userErrors.cloneTimeout", map[string]any{})
+}
 func (t Translator) UserErrorsCopy() string {
 	return catalog.Format(t.Locale, "userErrors.copy", map[string]any{})
 }
@@ -8095,6 +8144,9 @@ func (t Translator) UserErrorsFileSize() string {
 }
 func (t Translator) UserErrorsFiles() string {
 	return catalog.Format(t.Locale, "userErrors.files", map[string]any{})
+}
+func (t Translator) UserErrorsForwardPort() string {
+	return catalog.Format(t.Locale, "userErrors.forwardPort", map[string]any{})
 }
 func (t Translator) UserErrorsGit() string {
 	return catalog.Format(t.Locale, "userErrors.git", map[string]any{})
@@ -8108,8 +8160,14 @@ func (t Translator) UserErrorsGitConflict() string {
 func (t Translator) UserErrorsGitIdentity() string {
 	return catalog.Format(t.Locale, "userErrors.gitIdentity", map[string]any{})
 }
+func (t Translator) UserErrorsGitMissing() string {
+	return catalog.Format(t.Locale, "userErrors.gitMissing", map[string]any{})
+}
 func (t Translator) UserErrorsHostKey() string {
 	return catalog.Format(t.Locale, "userErrors.hostKey", map[string]any{})
+}
+func (t Translator) UserErrorsHostKeyChanged() string {
+	return catalog.Format(t.Locale, "userErrors.hostKeyChanged", map[string]any{})
 }
 func (t Translator) UserErrorsImageType() string {
 	return catalog.Format(t.Locale, "userErrors.imageType", map[string]any{})
@@ -8143,6 +8201,9 @@ func (t Translator) UserErrorsProject() string {
 }
 func (t Translator) UserErrorsProjectRunningChanged() string {
 	return catalog.Format(t.Locale, "userErrors.projectRunningChanged", map[string]any{})
+}
+func (t Translator) UserErrorsProjectTarget() string {
+	return catalog.Format(t.Locale, "userErrors.projectTarget", map[string]any{})
 }
 func (t Translator) UserErrorsProviderSecretUnavailable() string {
 	return catalog.Format(t.Locale, "userErrors.providerSecretUnavailable", map[string]any{})

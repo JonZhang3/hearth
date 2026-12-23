@@ -164,11 +164,38 @@ func (d *desktop) sourceChatDetails(ctx *n.Context, worktree string, p chatDetai
 		}
 		n.Text(ctx, host).Grow(1).MinWidth(0).SingleLine()
 		if remote {
-			n.Text(ctx, d.worktreeSSHStatusLabel(connection.Status)).Shrink(0).Role(n.RoleStatus).TextColor(t.Tokens.Color("muted-foreground"))
+			color := t.Tokens.Color("muted-foreground")
+			if connection.Status == "error" {
+				color = t.Tokens.Color("destructive")
+			}
+			n.Text(ctx, d.worktreeSSHStatusLabel(connection.Status)).Shrink(0).Role(n.RoleStatus).TextColor(color)
 		}
 	})
-	if connection.Error != nil {
-		t.FieldError(ctx, connection.Error.Message)
+	note, renews := "", false
+	switch source := d.sourceControl.worktrees[worktree]; {
+	case connection.Status == "error":
+		note, renews = d.sshHostOwnFailure(*binding.Host.ConnectionProfileID)
+	case connection.Status == "connected" && source != nil && source.hostUpdating:
+		note = tr.SshRelayMessagesREMOTERELAYUPGRADEPENDING()
+	}
+	if note != "" {
+		// Lined up with the host's name and closed off from the rows below, so it
+		// reads as the host's and not the Project's. A failed status is already
+		// red, so the reason stays quiet.
+		n.Column(ctx.Key("host-note")).FillWidth().Padding(0, 14, 10, 36).Gap(8).AlignItems(n.Start).Children(func() {
+			role := n.RoleStatus
+			if connection.Status == "error" {
+				role = n.RoleAlert
+			}
+			n.Text(ctx, note).FillWidth().Wrap().Role(role).
+				FontSize(t.CaptionFontSize()).LineHeight(1.5).TextColor(t.Tokens.Color("muted-foreground"))
+			// A compact button, not a row: the rows below are the Project's.
+			if renews && t.Button(ctx, u.ButtonOptions{Label: tr.SshTrustAgain(), Variant: u.ButtonSecondary, Size: "sm"}).
+				FontSize(t.CaptionFontSize()).Clicked() {
+				d.connectSSHHost(*binding.Host.ConnectionProfileID, true)
+			}
+		})
+		d.chatDetailsSeparator(ctx.Key("host-separator"))
 	}
 	if selected.Availability != "available" || remote && connection.Status != "connected" {
 		// Keep the rows of a live Worktree so the card reads the same; only the
@@ -180,6 +207,9 @@ func (d *desktop) sourceChatDetails(ctx *n.Context, worktree string, p chatDetai
 				n.Icon(ctx, icons.Get("GitBranchIcon", false)).Size(16, 16).Shrink(0).AccessHidden(true)
 				n.Text(ctx, *selected.Branch).Grow(1).MinWidth(0).SingleLine()
 			})
+		}
+		if remote && connection.Status != "connected" && selected.Availability != "removed" {
+			return // The host's own row says why.
 		}
 		status := d.worktreeUnavailableReason(selected)
 		n.Row(ctx).FillWidth().Height(32).PaddingX(14).Gap(6).AlignItems(n.Center).TextColor(muted).Role(n.RoleStatus).Children(func() {
@@ -251,7 +281,10 @@ func (d *desktop) chatDetailsGitRows(ctx *n.Context, worktree string, p chatDeta
 		return
 	}
 	if s.status == nil {
-		n.Text(ctx, s.statusFailure).Padding(8).Role(n.RoleStatus)
+		if !s.hostUpdating { // The host's own row says why.
+			n.Text(ctx, s.statusFailure).FillWidth().Padding(6, 14, 8, 14).Wrap().Role(n.RoleStatus).
+				FontSize(t.CaptionFontSize()).LineHeight(1.5).TextColor(t.Tokens.Color("muted-foreground"))
+		}
 		return
 	}
 	open := func() {

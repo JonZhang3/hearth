@@ -14,15 +14,20 @@ var sidebarIconBadges = map[string]*n.SVG{
 
 var badgePulseEase = n.CubicBezier(.4, 0, .6, 1)
 
-// Keep the badge gap transparent so selection and hover paint through it.
 func (d *desktop) sidebarBadgedIcon(ctx *n.Context, base func() n.Element, badge, status string) n.Element {
+	return d.badgedIcon(ctx, 14, base, badge, status)
+}
+
+// badgedIcon keeps the badge gap transparent so selection and hover paint
+// through it.
+func (d *desktop) badgedIcon(ctx *n.Context, size float32, base func() n.Element, badge, status string) n.Element {
 	mark := sidebarIconBadges[badge]
 	if mark == nil {
-		return base().Size(14, 14).Shrink(0).AccessHidden(true)
+		return base().Size(size, size).Shrink(0).AccessHidden(true)
 	}
-	return n.Box(ctx).Size(14, 14).Shrink(0).AccessHidden(true).Children(func() {
-		base().Size(14, 14).MaskRadialGradient(n.RadialGradient{
-			Center: n.Point{X: 12.0 / 14, Y: 12.0 / 14}, Radius: 5.5,
+	return n.Box(ctx).Size(size, size).Shrink(0).AccessHidden(true).Children(func() {
+		base().Size(size, size).MaskRadialGradient(n.RadialGradient{
+			Center: n.Point{X: (size - 2) / size, Y: (size - 2) / size}, Radius: 5.5,
 			Stops: []n.GradientStop{{Color: n.Transparent, At: 5.0 / 5.5}, {Color: n.RGB(255, 255, 255), At: 1}},
 		})
 		if badge == "remote" && status == "connecting" && !ctx.Preferences().ReduceMotion {

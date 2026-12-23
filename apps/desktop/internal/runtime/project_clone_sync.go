@@ -123,6 +123,9 @@ func (p *ProjectAdder) Clone(ctx context.Context, input c.ProjectCloneInput, pro
 	if errors.Is(operation.Err(), context.DeadlineExceeded) {
 		return nil, sshPromptError("PROJECT_CLONE_TIMEOUT", "Git clone timed out.")
 	}
+	if errors.Is(err, exec.ErrNotFound) {
+		return nil, sshPromptError("GIT_UNAVAILABLE", "Git is required to clone a repository.")
+	}
 	if err != nil {
 		return nil, sshPromptError("PROJECT_CLONE_FAILED", "Git could not clone the repository.")
 	}

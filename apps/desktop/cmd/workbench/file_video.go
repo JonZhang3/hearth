@@ -86,7 +86,7 @@ func (v *fileView) closePreviews() {
 func (d *desktop) fileVideo(ctx *n.Context, tab *c.FileTab, v *fileView) {
 	d.visibleVideos = append(d.visibleVideos, v)
 	state := &v.video
-	if state.result == v.result && state.broken() && state.recoverable(d.connectionEpoch) {
+	if state.result == v.result && state.broken() && state.recoverable(d.worktreeConnectionEpoch(tab.WorktreeID)) {
 		v.reopenFileVideo()
 	}
 	if state.result != v.result {
@@ -95,7 +95,7 @@ func (d *desktop) fileVideo(ctx *n.Context, tab *c.FileTab, v *fileView) {
 		}
 		result := v.result
 		life, stop := context.WithCancel(context.Background())
-		state.result, state.epoch, state.close = result, d.connectionEpoch, stop
+		state.result, state.epoch, state.close = result, d.worktreeConnectionEpoch(tab.WorktreeID), stop
 		file := *tab
 		go func() {
 			ctx, cancel := context.WithTimeout(life, 45*time.Second)

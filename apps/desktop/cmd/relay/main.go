@@ -111,7 +111,7 @@ func run() (err error) {
 	terminals.AttachWorktreeResources(resources, queue)
 	var usage *r.ProviderUsage
 	accounts, err := r.NewProviderAccountRuntime(storage, filepath.Join(*root, "provider-accounts"), home, home, environment, r.ProviderAccountRuntimeEffects{
-		Context: probeContext, Queue: queue, CloseTerminals: terminals.CloseAccountTerminals,
+		Context: probeContext, Queue: queue, Remote: true, CloseTerminals: terminals.CloseAccountTerminals,
 		DisposeAdapter: func(id, account string) error {
 			if err := chats.CloseAccountExecutions(id, account); err != nil {
 				return err

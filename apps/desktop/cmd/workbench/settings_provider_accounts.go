@@ -29,24 +29,30 @@ type providerAccountsView struct {
 	err        error
 }
 
+// providerSignIn is a sign-in in progress, on this computer or an SSH host.
+type providerSignIn struct {
+	login, active, cancelling bool
+	prompt, input             string
+	secret                    bool // What the sign-in asks for must not be shown.
+	outputOpen                bool // The sign-in's own output is shown.
+	answered                  bool // The person has sent the sign-in an answer.
+}
+
 type providerAccountRow struct {
-	busy, login, active, cancelling bool
-	prompt, input                   string
-	secret                          bool // What the sign-in asks for must not be shown.
-	outputOpen                      bool // The sign-in's own output is shown.
-	answered                        bool // The person has sent the sign-in an answer.
-	revealed                        map[string]bool
-	menus                           map[string]*u.ContextMenuState
-	renaming, renameText            string                           // The account being renamed and its new name.
-	arranged                        []c.ProviderAccountRotationEntry // The order being saved.
-	heights                         map[string]float32               // The height of each account's card.
-	sorting                         string                           // The account its keyboard handle moves, "" for none.
-	adding, apiKey                  bool                             // The dialog adding a Pi account is open.
-	backend                         string
-	remove                          *c.ProviderManagedAccountSummary
-	removeOpen                      bool
-	dialog, addDialog               u.DialogState
-	err                             error
+	providerSignIn
+	busy                 bool
+	revealed             map[string]bool
+	menus                map[string]*u.ContextMenuState
+	renaming, renameText string                           // The account being renamed and its new name.
+	arranged             []c.ProviderAccountRotationEntry // The order being saved.
+	heights              map[string]float32               // The height of each account's card.
+	sorting              string                           // The account its keyboard handle moves, "" for none.
+	adding, apiKey       bool                             // The dialog adding a Pi account is open.
+	backend              string
+	remove               *c.ProviderManagedAccountSummary
+	removeOpen           bool
+	dialog, addDialog    u.DialogState
+	err                  error
 }
 
 func (d *desktop) loadProviderAccounts() {
@@ -184,7 +190,7 @@ func (d *desktop) providerAccountsGroup(ctx *n.Context, config c.ProviderSetting
 			d.providerAccountError(ctx, row.err)
 		}
 		if row.login && !row.adding {
-			d.providerAccountLoginControls(ctx.Key("login"), state.Provider, instance, row)
+			d.providerAccountLoginControls(ctx.Key("login"), state.Provider, instance, c.ExecutionHost{Kind: "local"}, &row.providerSignIn, row.fail)
 		}
 		n.Row(ctx).FillWidth().Gap(12).AlignItems(n.Center).Children(func() {
 			n.Column(ctx).Grow(1).MinWidth(0).Gap(2).Children(func() {
@@ -319,7 +325,7 @@ func (d *desktop) providerAccountAddDialog(ctx *n.Context, instance string, row 
 			if row.err != nil {
 				d.providerAccountError(ctx, row.err)
 			}
-			d.providerAccountLoginControls(ctx.Key("login"), "pi", instance, row)
+			d.providerAccountLoginControls(ctx.Key("login"), "pi", instance, c.ExecutionHost{Kind: "local"}, &row.providerSignIn, row.fail)
 			return
 		}
 		add, submitted := d.accountBackendFields(ctx.Key("backend"), &row.backend, &row.apiKey, row.busy)
@@ -621,11 +627,14 @@ type providerAccountLoginTimeout struct{}
 
 func (providerAccountLoginTimeout) Error() string { return "Provider sign-in timed out" }
 
+// startedProviderSignIn keeps answers off the screen until the sign-in says
+// they can be shown.
+func startedProviderSignIn() providerSignIn { return providerSignIn{login: true, secret: true} }
+
 // startProviderAccountLogin adds an account, or signs the account reauthenticate
 // names in again.
 func (d *desktop) startProviderAccountLogin(row *providerAccountRow, add c.ProviderAccountAddInput, reauthenticate string) {
-	row.login, row.active, row.cancelling, row.prompt, row.input, row.outputOpen, row.answered = true, false, false, "", "", false, false
-	row.secret = true // Until the sign-in says its answers can be shown.
+	row.providerSignIn = startedProviderSignIn()
 	request := c.ProviderAccountMutationInput{ProviderInstanceID: add.ProviderInstanceID}
 	row.busy, row.err = true, nil
 	// A sign-in waits on the person, so quitting does not wait for it: the
@@ -658,7 +667,7 @@ func (d *desktop) signInProviderAccount(row *providerAccountRow, request c.Provi
 	}
 	stop()
 	mygo.RunOnMain(func() {
-		row.login, row.active, row.cancelling, row.prompt, row.input = false, false, false, "", ""
+		row.providerSignIn = providerSignIn{}
 	})
 	if err != nil {
 		return nil, err
@@ -742,7 +751,11 @@ func providerAccountLoginPrompt(text string) (output, link, code string) {
 	return output, link, code
 }
 
-func (d *desktop) providerAccountLoginControls(ctx *n.Context, kind, instance string, row *providerAccountRow) {
+func (row *providerAccountRow) fail(err error) { row.err = err }
+
+// providerAccountLoginControls lets the person finish or cancel a sign-in
+// that runs on host. fail shows why an action on it failed.
+func (d *desktop) providerAccountLoginControls(ctx *n.Context, kind, instance string, host c.ExecutionHost, row *providerSignIn, fail func(error)) {
 	t, tr := d.theme, d.tr
 	output, link, code := providerAccountLoginPrompt(row.prompt)
 	// Pi asks its questions in its own words; the others only need the page.
@@ -784,7 +797,7 @@ func (d *desktop) providerAccountLoginControls(ctx *n.Context, kind, instance st
 						n.Text(ctx, open)
 					}}).Clicked() {
 						if err := mygo.Shell.OpenExternal(link); err != nil {
-							row.err = err
+							fail(err)
 						}
 					}
 					if d.providerAccountLoginIcon(ctx, tr.SettingsProviderAccountsLoginCopyLink(), "Copy01Icon", u.ButtonOutline, false) {
@@ -794,10 +807,11 @@ func (d *desktop) providerAccountLoginControls(ctx *n.Context, kind, instance st
 				if d.providerAccountLoginIcon(ctx, tr.CommonCancel(), "Cancel01Icon", u.ButtonGhost, !working) {
 					row.cancelling = true
 					go func() {
-						result, err := d.client.CancelProviderAccountLogin(context.Background(), c.ProviderAccountMutationInput{ProviderInstanceID: instance})
+						result, err := d.client.CancelHostProviderAccountLogin(context.Background(), host, c.ProviderAccountMutationInput{ProviderInstanceID: instance})
 						mygo.RunOnMain(func() {
 							if row.login && (err != nil || !result.Cancelled) {
-								row.cancelling, row.err = false, err
+								row.cancelling = false
+								fail(err)
 								d.window.Invalidate()
 							}
 						})
@@ -836,10 +850,10 @@ func (d *desktop) providerAccountLoginControls(ctx *n.Context, kind, instance st
 					input := c.ProviderAccountLoginInput{ProviderInstanceID: instance, Value: value}
 					row.input, row.answered = "", true
 					go func() {
-						if err := d.client.SendProviderAccountLoginInput(context.Background(), input); err != nil {
+						if err := d.client.SendHostProviderAccountLoginInput(context.Background(), host, input); err != nil {
 							mygo.RunOnMain(func() {
 								if row.login {
-									row.err = err
+									fail(err)
 									d.window.Invalidate()
 								}
 							})

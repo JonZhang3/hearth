@@ -1,7 +1,9 @@
 package main
 
 import (
+	"cmp"
 	"context"
+	"github.com/JonZhang3/hearth/apps/desktop/internal/assets"
 	u "github.com/JonZhang3/hearth/apps/desktop/internal/ui"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/egoist/mygo"
@@ -16,14 +18,14 @@ type sshBinaryField struct {
 	focused bool
 }
 type sshProviderDialog struct {
-	host                           c.ExecutionHost
-	entries                        []c.ProviderSettingsEntry
-	accounts                       []c.ProviderAccountState
-	fields                         map[string]*sshBinaryField
-	login, progress, code, message string
-	sending                        bool
-	adding, backend                string // The Pi instance an account is being added to, and its model provider.
-	apiKey, visible                bool   // It signs in with an API key; the sign-in's answers can be shown.
+	host            c.ExecutionHost
+	entries         []c.ProviderSettingsEntry
+	accounts        []c.ProviderAccountState
+	fields          map[string]*sshBinaryField
+	login, message  string // The instance being signed in, and what failed.
+	signIn          providerSignIn
+	adding, backend string // The Pi instance an account is being added to, and its model provider.
+	apiKey          bool   // It signs in with an API key.
 }
 
 // Each operation retains its originating host, including after a reconnect.
@@ -56,10 +58,16 @@ func (d *desktop) sshProviderRequest(v *sshProviderDialog, method string, input 
 		mygo.RunOnMain(func() {
 			release()
 			s.busy = false
-			v.login, v.progress, v.code, v.visible = "", "", "", false
-			if err != nil {
+			v.login, v.signIn = "", providerSignIn{}
+			switch {
+			case sshSignInCanceled(err):
+				// Without signing in to the host the dialog has nothing to show.
+				if v.entries == nil && s.providers == v && s.mode == "providers" {
+					s.mode = ""
+				}
+			case err != nil:
 				v.message = d.tr.UserError(err, "userErrors.ssh")
-			} else {
+			default:
 				v.entries, v.accounts = entries, accounts
 				for _, item := range entries {
 					id := item.Config.InstanceID
@@ -86,13 +94,21 @@ func (d *desktop) sshProviderProgress(ctx context.Context, v *sshProviderDialog,
 				continue
 			}
 			mygo.RunOnMain(func() {
-				if v.login == id && (v.progress != p.Text || v.visible == p.Secret) {
-					v.progress, v.visible = p.Text, !p.Secret
+				state := &v.signIn
+				if v.login == id && (state.prompt != p.Text || state.active != p.Active || state.secret != p.Secret) {
+					state.prompt, state.active, state.secret = p.Text, p.Active, p.Secret
 					d.window.Invalidate()
 				}
 			})
 		}
 	}
+}
+
+func providerMissingRank(entry c.ProviderSettingsEntry) int {
+	if entry.Snapshot != nil && !entry.Snapshot.Installed {
+		return 1
+	}
+	return 0
 }
 
 func (d *desktop) sshProvidersBody(ctx *n.Context, v *sshProviderDialog) {
@@ -102,18 +118,33 @@ func (d *desktop) sshProvidersBody(ctx *n.Context, v *sshProviderDialog) {
 		n.Column(ctx).FillWidth().PaddingX(16).Gap(16).Children(func() {
 			if v.message != "" {
 				t.FieldError(ctx, v.message)
+			} else if v.entries == nil {
+				n.Row(ctx).FillWidth().Height(64).Justify(n.Center).AlignItems(n.Center).TextColor(t.Tokens.Color("muted-foreground")).Children(func() {
+					t.Spinner(ctx, tr.SettingsProvidersLoading()).Size(16, 16)
+				})
 			}
-			for _, entry := range v.entries {
+			// Installed Providers come first; the others only need their path.
+			entries := slices.Clone(v.entries)
+			slices.SortStableFunc(entries, func(a, b c.ProviderSettingsEntry) int {
+				return cmp.Compare(providerMissingRank(a), providerMissingRank(b))
+			})
+			for _, entry := range entries {
 				conf := entry.Config
 				id := conf.InstanceID
 				n.Column(ctx.Key(id)).FillWidth().Radius(u.RadiusMD).Padding(12).Border(1, t.Tokens.Color("edge")).Gap(8).Children(func() {
 					n.Row(ctx).FillWidth().AlignItems(n.Center).Gap(8).Children(func() {
-						n.Text(ctx, conf.DisplayName).Grow(1)
+						assets.ProviderLogo(ctx, conf.Kind, t.Tokens.Dark).Size(16, 16).Shrink(0).AccessHidden(true)
+						n.Text(ctx, conf.DisplayName).MinWidth(0).SingleLine().FontWeight(500)
+						n.Row(ctx).Grow(1).MinWidth(0).Gap(6).AlignItems(n.Center).Children(func() {
+							status, glyph, _ := d.providerSettingsStatus(entry)
+							dot, color := d.providerStatusColors(glyph)
+							d.providerStatusDot(ctx, dot)
+							n.Text(ctx, status).SingleLine().TextColor(color)
+						})
 						if t.Button(ctx, u.ButtonOptions{Label: tr.SshSync(), Variant: u.ButtonOutline, Disabled: s.busy}).Clicked() {
 							d.sshProviderRequest(v, "provider.refresh", map[string]string{"instanceId": id})
 						}
 					})
-					n.Text(ctx, conf.BinaryPath).Wrap().TextColor(t.Tokens.Color("muted-foreground"))
 					f := v.fields[id]
 					input := t.Input(ctx, &f.text, u.FieldOptions{Label: tr.SshProviderBinary(), Disabled: s.busy})
 					focused := input.Focused()
@@ -121,6 +152,18 @@ func (d *desktop) sshProvidersBody(ctx *n.Context, v *sshProviderDialog) {
 						d.sshProviderRequest(v, "provider.update", map[string]any{"patch": map[string]string{"instanceId": id, "binaryPath": strings.TrimSpace(f.text)}})
 					}
 					f.focused = focused
+					if providerMissingRank(entry) != 0 {
+						return
+					}
+					if v.login == id {
+						d.providerAccountLoginControls(ctx.Key("sign-in"), conf.Kind, id, v.host, &v.signIn, func(err error) {
+							v.message = ""
+							if err != nil {
+								v.message = tr.UserError(err, "userErrors.ssh")
+							}
+						})
+						return
+					}
 					for _, state := range v.accounts {
 						if state.ProviderInstanceID != id {
 							continue
@@ -134,11 +177,11 @@ func (d *desktop) sshProvidersBody(ctx *n.Context, v *sshProviderDialog) {
 								d.sshProviderRequest(v, "provider.accounts.select", c.ProviderAccountSelectionInput{ProviderInstanceID: id, AccountID: account})
 							}
 						}
-						status := state.SystemDefault.AuthStatus
+						label := tr.SettingsProviderAccountsSystemDefault()
 						if state.SystemDefault.Email != nil {
-							status = *state.SystemDefault.Email
+							label += " · " + *state.SystemDefault.Email
 						}
-						selectAccount(ctx, tr.SettingsProviderAccountsSystemDefault()+" · "+status, nil)
+						selectAccount(ctx, label, nil)
 						names := d.providerAccountNames(state.Accounts)
 						for i, a := range state.Accounts {
 							n.Row(ctx.Key(a.AccountID)).FillWidth().Gap(8).Children(func() {
@@ -154,7 +197,7 @@ func (d *desktop) sshProvidersBody(ctx *n.Context, v *sshProviderDialog) {
 						}
 						signIn := func(add c.ProviderAccountAddInput) {
 							add.ProviderInstanceID = id
-							v.login = id
+							v.login, v.signIn = id, startedProviderSignIn()
 							d.sshProviderRequest(v, "provider.accounts.add", add)
 						}
 						if v.adding == id {
@@ -186,52 +229,6 @@ func (d *desktop) sshProvidersBody(ctx *n.Context, v *sshProviderDialog) {
 					n.Text(ctx, tr.SshHostToolsAuthentication()).Wrap().TextColor(t.Tokens.Color("muted-foreground"))
 				})
 			}
-			if v.login != "" {
-				if v.progress != "" {
-					n.Text(ctx, v.progress).Wrap().Selectable().Font(t.CodeFont).FontSize(t.CodeFontSize)
-				}
-				n.Row(ctx).FillWidth().Gap(8).Children(func() {
-					i := t.Input(ctx, &v.code, u.FieldOptions{Label: tr.SshAuthenticationCode()}).Grow(1)
-					if !v.visible {
-						i.Password()
-					}
-					// A blank answer accepts what Pi proposes.
-					blank := v.progress != "" && slices.ContainsFunc(v.entries, func(entry c.ProviderSettingsEntry) bool {
-						return entry.Config.InstanceID == v.login && entry.Config.Kind == "pi"
-					})
-					answerable := !v.sending && (v.code != "" || blank)
-					if t.Button(ctx, u.ButtonOptions{Label: tr.SshContinue(), Disabled: !answerable}).Clicked() || i.Submitted() && answerable {
-						d.sshProviderLoginControl(v, false)
-					}
-				})
-				if t.Button(ctx, u.ButtonOptions{Label: tr.SshCancel(), Variant: u.ButtonOutline, Disabled: v.sending}).Clicked() {
-					d.sshProviderLoginControl(v, true)
-				}
-			}
 		})
 	})
-}
-
-func (d *desktop) sshProviderLoginControl(v *sshProviderDialog, cancel bool) {
-	if v.sending {
-		return
-	}
-	id, code := v.login, v.code
-	v.code = ""
-	v.sending = true
-	go func() {
-		var err error
-		if cancel {
-			_, err = d.client.CancelHostProviderAccountLogin(context.Background(), v.host, c.ProviderAccountMutationInput{ProviderInstanceID: id})
-		} else {
-			err = d.client.SendHostProviderAccountLoginInput(context.Background(), v.host, c.ProviderAccountLoginInput{ProviderInstanceID: id, Value: code})
-		}
-		mygo.RunOnMain(func() {
-			v.sending = false
-			if v.login == id && err != nil {
-				v.message = d.tr.UserError(err, "userErrors.ssh")
-			}
-			d.window.Invalidate()
-		})
-	}()
 }
