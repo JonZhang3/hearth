@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo"
 	n "github.com/egoist/mygo/ui"
 	"path"
+	"slices"
 	"strings"
 )
 
@@ -35,8 +36,8 @@ func (d *desktop) explorerActions(v *explorerView, entry *c.DirectoryEntry) []u.
 	dir := root || entry.Kind == "directory"
 	mutable := !root && entry.Kind != "symlink"
 	actions := []u.ContextMenuAction{}
-	if !remote && (root || entry.Kind == "file") {
-		actions = append(actions, d.explorerOpenInActions()...)
+	if root || entry.Kind == "file" {
+		actions = append(actions, d.worktreeOpenInActions(v.worktree)...)
 	}
 	if dir {
 		actions = append(actions, u.ContextMenuAction{ID: "new-file", Label: tr.FileExplorerNewFile(), Icon: "FileAddIcon"}, u.ContextMenuAction{ID: "new-directory", Label: tr.FileExplorerNewFolder(), Icon: "FolderAddIcon"}, u.ContextMenuAction{}, u.ContextMenuAction{ID: "expand", Label: tr.FileExplorerExpandAll(), Icon: "UnfoldMoreIcon"}, u.ContextMenuAction{ID: "collapse", Label: tr.FileExplorerCollapseAll(), Icon: "UnfoldLessIcon"}, u.ContextMenuAction{})
@@ -178,6 +179,10 @@ func (d *desktop) explorerAction(v *explorerView, entry *c.DirectoryEntry, actio
 			mygo.Clipboard.WriteText(path.Join(d.chatWorktreePath(v.worktree), p))
 			v.copied = nil
 			d.toasts.Show(u.ToastSuccess, d.tr.FileExplorerPathCopied(), u.ToastOptions{})
+		default:
+			if application, open := strings.CutPrefix(action, "open:"); open {
+				d.explorerError(d.openRemoteIn(v.worktree, p, application, entry != nil))
+			}
 		}
 		return
 	}
@@ -415,17 +420,52 @@ func (d *desktop) lockExplorerMutation(worktree, p string) ([]<-chan struct{}, f
 	return waits, unlock
 }
 
-func (d *desktop) explorerOpenInActions() []u.ContextMenuAction {
+// remoteEditorURL links to a path of a Worktree on an SSH host.
+func (d *desktop) remoteEditorURL(worktree, relativePath, application string, file bool) string {
+	host, ok := d.chatWorktreeHost(worktree)
+	if !ok || host.ConnectionProfileID == nil {
+		return ""
+	}
+	target, known := d.sshAuth.targets[*host.ConnectionProfileID]
+	if !known {
+		return ""
+	}
+	return platform.RemoteEditorURL(application, target, path.Join(d.chatWorktreePath(worktree), relativePath), file)
+}
+
+func (d *desktop) openRemoteIn(worktree, relativePath, application string, file bool) error {
+	return mygo.Shell.OpenExternal(d.remoteEditorURL(worktree, relativePath, application, file))
+}
+
+// worktreeOpenInActions offers the applications that can open the Worktree's
+// files where they are.
+func (d *desktop) worktreeOpenInActions(worktree string) []u.ContextMenuAction {
+	if d.chatWorktreeIsLocal(worktree) {
+		return d.explorerOpenInActions(nil)
+	}
+	return d.explorerOpenInActions(func(application string) bool {
+		return d.remoteEditorURL(worktree, "", application, false) != ""
+	})
+}
+
+func (d *desktop) explorerOpenInActions(able func(application string) bool) []u.ContextMenuAction {
 	if !d.external.initialized {
 		d.loadExternalApplications()
 	}
 	if d.external.loading || d.external.failed || len(d.external.items) == 0 {
 		return nil
 	}
-	preferred := app.ResolveDefaultExternalApplication(d.preferences.Current.DefaultExternalApplicationID, d.external.items)
+	items := d.external.items
+	if able != nil {
+		items = slices.DeleteFunc(slices.Clone(items), func(item c.AvailableExternalApplication) bool { return !able(item.ID) })
+		if len(items) == 0 {
+			return nil
+		}
+	}
+	preferred := app.ResolveDefaultExternalApplication(d.preferences.Current.DefaultExternalApplicationID, items)
 	children := []u.ContextMenuAction{}
 	var defaultAction u.ContextMenuAction
-	for _, application := range d.external.items {
+	for _, application := range items {
 		application := application
 		action := u.ContextMenuAction{ID: "open:" + application.ID, Label: application.Label, RenderIcon: func(ctx *n.Context) {
 			if image := d.external.icons[application.ID]; image != nil {

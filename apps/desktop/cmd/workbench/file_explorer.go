@@ -751,7 +751,7 @@ func (d *desktop) renderFileExplorer(ctx *n.Context, v *explorerView) {
 			}
 			more := t.Button(ctx, u.ButtonOptions{Label: tr.FileExplorerMoreActions(), Variant: u.ButtonGhost, Size: "icon-sm", Popup: n.PopupMenu, Children: func() { n.Icon(ctx, icons.Get("MoreHorizontalIcon", false)).Size(16, 16) }})
 			actions := []u.ContextMenuAction{{ID: "dotfiles", Label: tr.FileExplorerShowDotfiles(), Checked: &v.visibility.ShowDotfiles}, {ID: "ignored", Label: tr.FileExplorerShowGitIgnoredFiles(), Checked: &v.visibility.ShowIgnoredFiles}, {}, {ID: "refresh", Label: tr.FileExplorerRefresh(), Icon: "Refresh01Icon"}}
-			actions = append(actions[:3], append(d.explorerOpenInActions(), actions[3:]...)...)
+			actions = append(actions[:3], append(d.worktreeOpenInActions(v.worktree), actions[3:]...)...)
 			v.toolbarMenu.Width = 256
 			if action := t.ContextMenu(ctx, &v.toolbarMenu, more, explorerMenuIcons(actions)); action != "" {
 				switch action {

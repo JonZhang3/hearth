@@ -420,8 +420,8 @@ func (d *desktop) chatDetailsProjectMenu(ctx *n.Context, project c.ProjectWithWo
 	actions := []u.ContextMenuAction{}
 	if w.Availability != "available" {
 		actions = append(actions, u.ContextMenuAction{ID: "copy", Label: tr.FileExplorerCopyPath(), Icon: "CopyLinkIcon"})
-	} else if !remote {
-		actions = d.explorerOpenInActions()
+	} else {
+		actions = d.worktreeOpenInActions(w.ID)
 	}
 	if w.Availability == "available" {
 		actions = append(actions,
@@ -441,6 +441,12 @@ func (d *desktop) chatDetailsProjectMenu(ctx *n.Context, project c.ProjectWithWo
 		d.createTerminal()
 	case strings.HasPrefix(action, "open:"):
 		application := strings.TrimPrefix(action, "open:")
+		if remote {
+			if err := d.openRemoteIn(w.ID, "", application, false); err != nil {
+				d.toasts.Show(u.ToastError, tr.UserError(err, "userErrors.project"), u.ToastOptions{})
+			}
+			return
+		}
 		go func() {
 			target, err := d.client.FileTarget(context.Background(), w.ID, "", "open")
 			if err == nil {

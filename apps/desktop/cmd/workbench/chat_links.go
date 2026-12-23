@@ -488,8 +488,8 @@ func (d *desktop) chatPathInteraction(ctx *n.Context, e n.Element, worktree stri
 			reachable := local || target.inside && items[i].ID != "openSystem"
 			items[i].Disabled = items[i].Disabled || unavailable || !reachable
 		}
-		if !directory && !unavailable && local {
-			items = append(items, d.explorerOpenInActions()...)
+		if !directory && !unavailable && (local || target.inside) {
+			items = append(items, d.worktreeOpenInActions(worktree)...)
 		}
 		if items[len(items)-1].ID != "" {
 			items = append(items, u.ContextMenuAction{})
@@ -516,10 +516,10 @@ func (d *desktop) chatPathInteraction(ctx *n.Context, e n.Element, worktree stri
 	case "absolute":
 		mygo.Clipboard.WriteText(target.full)
 	default:
-		if strings.HasPrefix(action, "open:") && d.data != nil && d.data.Session != nil && d.data.Session.WorktreeID == worktree && d.chatWorktreeIsLocal(worktree) {
+		if strings.HasPrefix(action, "open:") && d.data != nil && d.data.Session != nil && d.data.Session.WorktreeID == worktree {
 			if target.inside {
 				d.explorerAction(d.explorerView(), &c.DirectoryEntry{RelativePath: target.relative, Kind: "file"}, action)
-			} else {
+			} else if d.chatWorktreeIsLocal(worktree) {
 				d.openExternalChatFile(worktree, target, action, true)
 			}
 		}
