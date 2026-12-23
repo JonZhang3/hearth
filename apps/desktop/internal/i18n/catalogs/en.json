@@ -1947,6 +1947,7 @@
   "settings.reasoningEffortLevels.medium": "Medium",
   "settings.reasoningEffortLevels.minimal": "Minimal",
   "settings.reasoningEffortLevels.off": "Off",
+  "settings.reasoningEffortLevels.persistent": "Persistent",
   "settings.reasoningEffortLevels.ultra": "Ultra",
   "settings.reasoningEffortLevels.ultracode": "Ultra Code",
   "settings.reasoningEffortLevels.xhigh": "Extra high",

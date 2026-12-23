@@ -5860,6 +5860,9 @@ func (t Translator) SettingsReasoningEffortLevelsMinimal() string {
 func (t Translator) SettingsReasoningEffortLevelsOff() string {
 	return catalog.Format(t.Locale, "settings.reasoningEffortLevels.off", map[string]any{})
 }
+func (t Translator) SettingsReasoningEffortLevelsPersistent() string {
+	return catalog.Format(t.Locale, "settings.reasoningEffortLevels.persistent", map[string]any{})
+}
 func (t Translator) SettingsReasoningEffortLevelsUltra() string {
 	return catalog.Format(t.Locale, "settings.reasoningEffortLevels.ultra", map[string]any{})
 }

@@ -1947,6 +1947,7 @@
   "settings.reasoningEffortLevels.medium": "中",
   "settings.reasoningEffortLevels.minimal": "最低",
   "settings.reasoningEffortLevels.off": "關閉",
+  "settings.reasoningEffortLevels.persistent": "持續",
   "settings.reasoningEffortLevels.ultra": "Ultra",
   "settings.reasoningEffortLevels.ultracode": "Ultra Code",
   "settings.reasoningEffortLevels.xhigh": "超高",
