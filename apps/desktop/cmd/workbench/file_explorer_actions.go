@@ -18,17 +18,24 @@ func (d *desktop) canDownloadExplorerFile(v *explorerView, entry *c.DirectoryEnt
 	if entry == nil || entry.Kind != "file" {
 		return false
 	}
+	return d.explorerIsRemote(v)
+}
+
+// explorerIsRemote reports whether the files are on an SSH host, out of reach
+// of this computer's Finder, Trash, pasteboard and applications.
+func (d *desktop) explorerIsRemote(v *explorerView) bool {
 	host, ok := d.chatWorktreeHost(v.worktree)
 	return ok && host.Kind == "ssh"
 }
 
 func (d *desktop) explorerActions(v *explorerView, entry *c.DirectoryEntry) []u.ContextMenuAction {
 	tr := d.tr
+	remote := d.explorerIsRemote(v)
 	root := entry == nil
 	dir := root || entry.Kind == "directory"
 	mutable := !root && entry.Kind != "symlink"
 	actions := []u.ContextMenuAction{}
-	if root || entry.Kind == "file" {
+	if !remote && (root || entry.Kind == "file") {
 		actions = append(actions, d.explorerOpenInActions()...)
 	}
 	if dir {
@@ -49,9 +56,14 @@ func (d *desktop) explorerActions(v *explorerView, entry *c.DirectoryEntry) []u.
 	if !root {
 		actions = append(actions, u.ContextMenuAction{ID: "path", Label: tr.FileExplorerCopyPath(), Icon: "CopyLinkIcon"})
 	}
-	actions = append(actions, u.ContextMenuAction{ID: "absolute", Label: tr.FileExplorerCopyAbsolutePath(), Icon: "CopyLinkIcon"}, u.ContextMenuAction{ID: "reveal", Label: tr.FileExplorerRevealFinder(), Icon: "FolderViewIcon"})
+	actions = append(actions, u.ContextMenuAction{ID: "absolute", Label: tr.FileExplorerCopyAbsolutePath(), Icon: "CopyLinkIcon"})
+	remove := tr.FileExplorerDelete()
+	if !remote {
+		remove = tr.FileExplorerMoveToTrash()
+		actions = append(actions, u.ContextMenuAction{ID: "reveal", Label: tr.FileExplorerRevealFinder(), Icon: "FolderViewIcon"})
+	}
 	if mutable {
-		actions = append(actions, u.ContextMenuAction{}, u.ContextMenuAction{ID: "rename", Label: tr.FileExplorerRename(), Icon: "PencilEdit01Icon"}, u.ContextMenuAction{ID: "trash", Label: tr.FileExplorerMoveToTrash(), Icon: "Delete02Icon", Destructive: true})
+		actions = append(actions, u.ContextMenuAction{}, u.ContextMenuAction{ID: "rename", Label: tr.FileExplorerRename(), Icon: "PencilEdit01Icon"}, u.ContextMenuAction{ID: "trash", Label: remove, Icon: "Delete02Icon", Destructive: true})
 	}
 	if root {
 		actions = append(actions, u.ContextMenuAction{}, u.ContextMenuAction{ID: "refresh", Label: tr.FileExplorerRefresh(), Icon: "Refresh01Icon"})
@@ -134,7 +146,7 @@ func (d *desktop) explorerAction(v *explorerView, entry *c.DirectoryEntry, actio
 			_, err := d.client.FileMutation(context.Background(), "files.copyEntry", input)
 			mygo.RunOnMain(func() {
 				d.explorer.entryWrites--
-				d.explorerError(v, err)
+				d.explorerError(err)
 				if err == nil {
 					d.toasts.Show(u.ToastSuccess, d.tr.FileExplorerPasted(), u.ToastOptions{})
 					d.loadExplorerDirectory(v, p, true)
@@ -142,6 +154,21 @@ func (d *desktop) explorerAction(v *explorerView, entry *c.DirectoryEntry, actio
 				d.window.Invalidate()
 			})
 		})
+		return
+	}
+	if d.explorerIsRemote(v) {
+		switch action {
+		case "copy":
+			// Only Hearth can paste a remote entry, so the system pasteboard
+			// must not keep offering an older one.
+			mygo.Clipboard.WriteText(p)
+			v.copied = &explorerCopy{worktree: v.worktree, path: p, kind: entry.Kind}
+			d.toasts.Show(u.ToastSuccess, d.tr.FileExplorerCopied(), u.ToastOptions{})
+		case "absolute":
+			mygo.Clipboard.WriteText(path.Join(d.chatWorktreePath(v.worktree), p))
+			v.copied = nil
+			d.toasts.Show(u.ToastSuccess, d.tr.FileExplorerPathCopied(), u.ToastOptions{})
+		}
 		return
 	}
 	purpose := "open"
@@ -155,7 +182,7 @@ func (d *desktop) explorerAction(v *explorerView, entry *c.DirectoryEntry, actio
 		target, err := d.client.FileTarget(context.Background(), v.worktree, p, purpose)
 		mygo.RunOnMain(func() {
 			if err != nil {
-				d.explorerError(v, err)
+				d.explorerError(err)
 				d.window.Invalidate()
 				return
 			}
@@ -175,10 +202,10 @@ func (d *desktop) explorerAction(v *explorerView, entry *c.DirectoryEntry, actio
 			case strings.HasPrefix(action, "open:"):
 				go func() {
 					err := platform.OpenFileWith(context.Background(), target.AbsolutePath, strings.TrimPrefix(action, "open:"))
-					mygo.RunOnMain(func() { d.explorerError(v, err); d.window.Invalidate() })
+					mygo.RunOnMain(func() { d.explorerError(err); d.window.Invalidate() })
 				}()
 			}
-			d.explorerError(v, err)
+			d.explorerError(err)
 			d.window.Invalidate()
 		})
 	}()
@@ -237,7 +264,11 @@ func (d *desktop) explorerTrashDialog(ctx *n.Context, v *explorerView) {
 	}
 	t, tr := d.theme, d.tr
 	entry := v.trash
-	description := tr.FileExplorerTrashDescription()
+	remote := d.explorerIsRemote(v)
+	title, confirm, description := tr.FileExplorerTrashTitle(entry.Name), tr.FileExplorerMoveToTrash(), tr.FileExplorerTrashDescription()
+	if remote {
+		title, confirm, description = tr.FileExplorerDeleteTitle(entry.Name), tr.FileExplorerDelete(), tr.FileExplorerDeleteDescription()
+	}
 	open, dirty := 0, 0
 	if d.data.Session != nil && d.data.Session.WorktreeID == v.worktree {
 		for _, tab := range d.data.Session.Tabs {
@@ -249,19 +280,23 @@ func (d *desktop) explorerTrashDialog(ctx *n.Context, v *explorerView) {
 			}
 		}
 	}
-	if dirty > 0 {
+	if remote && dirty > 0 {
+		description = tr.FileExplorerDeleteDirtyDescription(formatExplorerCount(dirty), formatExplorerCount(open))
+	} else if remote && open > 0 {
+		description = tr.FileExplorerDeleteOpenDescription(open)
+	} else if dirty > 0 {
 		description = tr.FileExplorerTrashDirtyDescription(formatExplorerCount(dirty), formatExplorerCount(open))
 	} else if open > 0 {
 		description = tr.FileExplorerTrashOpenDescription(open)
 	}
-	t.AlertDialogContent(ctx, &v.trashDialog, &v.trashOpen, u.AlertDialogOptions{Title: tr.FileExplorerTrashTitle(entry.Name), Description: description, AllowDismiss: func(u.DialogDismissReason) bool { return !v.trashing }}, func(n.Element) {
-		t.AlertDialogTitle(ctx, tr.FileExplorerTrashTitle(entry.Name))
+	t.AlertDialogContent(ctx, &v.trashDialog, &v.trashOpen, u.AlertDialogOptions{Title: title, Description: description, AllowDismiss: func(u.DialogDismissReason) bool { return !v.trashing }}, func(n.Element) {
+		t.AlertDialogTitle(ctx, title)
 		t.AlertDialogDescription(ctx, description)
 		t.DialogFooter(ctx).Children(func() {
 			if t.Button(ctx, u.ButtonOptions{Label: tr.CommonCancel(), Variant: u.ButtonOutline, Disabled: v.trashing}).Clicked() {
 				v.trashOpen = false
 			}
-			if t.Button(ctx, u.ButtonOptions{Label: tr.FileExplorerMoveToTrash(), Variant: u.ButtonDestructive, Disabled: v.trashing}).Clicked() {
+			if t.Button(ctx, u.ButtonOptions{Label: confirm, Variant: u.ButtonDestructive, Disabled: v.trashing}).Clicked() {
 				waits, unlock := d.lockExplorerMutation(v.worktree, entry.RelativePath)
 				if unlock == nil {
 					return
@@ -271,15 +306,22 @@ func (d *desktop) explorerTrashDialog(ctx *n.Context, v *explorerView) {
 					for _, done := range waits {
 						<-done
 					}
-					target, err := d.client.FileTarget(context.Background(), v.worktree, entry.RelativePath, "trash")
-					if err == nil {
-						err = mygo.Shell.TrashItem(target.AbsolutePath)
+					var err error
+					done := d.tr.FileExplorerMovedToTrash()
+					if remote {
+						done = d.tr.FileExplorerDeleted()
+						_, err = d.client.FileMutation(context.Background(), "files.deleteEntry", c.FileRequest{WorktreeID: v.worktree, RelativePath: entry.RelativePath})
+					} else {
+						var target *c.NativeFileTarget
+						if target, err = d.client.FileTarget(context.Background(), v.worktree, entry.RelativePath, "trash"); err == nil {
+							err = mygo.Shell.TrashItem(target.AbsolutePath)
+						}
 					}
 					mygo.RunOnMain(func() {
 						v.trashing = false
 						if err != nil {
 							unlock()
-							d.explorerError(v, err)
+							d.explorerError(err)
 						} else {
 							v.trashOpen = false
 							app.CollapseExplorerSubtree(v.expanded, entry.RelativePath)
@@ -287,7 +329,7 @@ func (d *desktop) explorerTrashDialog(ctx *n.Context, v *explorerView) {
 								v.copied = nil
 							}
 							d.purgeExplorerSubtrees(v, app.ExplorerSubtrees{entry.RelativePath: true})
-							d.toasts.Show(u.ToastSuccess, d.tr.FileExplorerMovedToTrash(), u.ToastOptions{})
+							d.toasts.Show(u.ToastSuccess, done, u.ToastOptions{})
 							d.removeExplorerTabs(v, entry.RelativePath, unlock)
 							d.refreshExplorer(v)
 						}

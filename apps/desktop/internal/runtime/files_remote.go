@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"sync"
 	"time"
 
 	c "github.com/JonZhang3/hearth/internal/contracts"
+	"github.com/google/uuid"
 )
 
 type remoteFilePreview struct {
@@ -18,6 +20,10 @@ type remoteFileWatch struct {
 	worktree, profile, method string
 	references                int
 	client                    *RemoteRPCClient
+	// incarnation is the host service that watches, and registered how many of
+	// the references it knows.
+	incarnation string
+	registered  int
 }
 
 // FileHostRouter keeps resource capabilities bound to their authenticated host.
@@ -29,11 +35,12 @@ type FileHostRouter struct {
 	relay    func(context.Context, string) (*RemoteRPCClient, error)
 	previews map[string]remoteFilePreview
 	watches  map[string]*remoteFileWatch
+	watching map[string]chan struct{} // Each host's, full while its watches change.
 	closed   bool
 }
 
 func NewFileHostRouter(storage *SQLiteStorage, local *FileService, relay func(context.Context, string) (*RemoteRPCClient, error)) *FileHostRouter {
-	return &FileHostRouter{local: local, storage: storage, relay: relay, previews: map[string]remoteFilePreview{}, watches: map[string]*remoteFileWatch{}}
+	return &FileHostRouter{local: local, storage: storage, relay: relay, previews: map[string]remoteFilePreview{}, watches: map[string]*remoteFileWatch{}, watching: map[string]chan struct{}{}}
 }
 func (r *FileHostRouter) Handle(ctx context.Context, request c.Request) (any, error) {
 	input, err := c.ParseFileRequest(request.Method, request.Params)
@@ -76,6 +83,10 @@ func (r *FileHostRouter) Handle(ctx context.Context, request c.Request) (any, er
 		}
 	}
 	if profile == "" {
+		// This computer has a Trash, so nothing here is deleted for good.
+		if request.Method == "files.deleteEntry" {
+			return nil, errors.New("Local entries move to the Trash")
+		}
 		return r.local.Handle(ctx, request)
 	}
 	r.mu.Lock()
@@ -87,6 +98,23 @@ func (r *FileHostRouter) Handle(ctx context.Context, request c.Request) (any, er
 	client, err := r.relay(ctx, profile)
 	if err != nil {
 		return nil, err
+	}
+	switch request.Method {
+	case "files.watch", "git.watch", "files.unwatch", "git.unwatch":
+		done, err := r.changeWatches(ctx, profile)
+		if err != nil {
+			return nil, err
+		}
+		defer done()
+		key := strings.Replace(request.Method, "unwatch", "watch", 1) + ":" + input.WorktreeID
+		r.mu.Lock()
+		watch := r.watches[key]
+		r.mu.Unlock()
+		if watch != nil && !client.IsClosed() {
+			if err := r.carryWatch(ctx, watch, client); err != nil {
+				return nil, err
+			}
+		}
 	}
 	timeout := 120 * time.Second
 	value, err := client.Request(ctx, request.Method, request.Params, RemoteRPCOptions{ID: &request.ID, Timeout: &timeout, PluginPolicy: request.PluginPolicy})
@@ -161,10 +189,11 @@ func (r *FileHostRouter) Handle(ctx context.Context, request c.Request) (any, er
 		}
 		watch := r.watches[key]
 		if watch == nil {
-			watch = &remoteFileWatch{worktree: input.WorktreeID, profile: profile, method: request.Method, client: client}
+			watch = &remoteFileWatch{worktree: input.WorktreeID, profile: profile, method: request.Method, client: client, incarnation: client.Hello().Incarnation}
 			r.watches[key] = watch
 		}
 		watch.references++
+		watch.registered++
 		first := watch.references == 1
 		r.mu.Unlock()
 		if first && r.local.resources != nil {
@@ -180,6 +209,7 @@ func (r *FileHostRouter) Handle(ctx context.Context, request c.Request) (any, er
 		watch := r.watches[key]
 		if watch != nil {
 			watch.references--
+			watch.registered--
 			if watch.references <= 0 {
 				delete(r.watches, key)
 			}
@@ -191,6 +221,87 @@ func (r *FileHostRouter) Handle(ctx context.Context, request c.Request) (any, er
 		}
 	}
 	return value, nil
+}
+
+// changeWatches admits one change at a time to what a host watches, and returns
+// what ends it.
+func (r *FileHostRouter) changeWatches(ctx context.Context, profile string) (func(), error) {
+	r.mu.Lock()
+	turn := r.watching[profile]
+	if turn == nil {
+		turn = make(chan struct{}, 1)
+		r.watching[profile] = turn
+	}
+	r.mu.Unlock()
+	select {
+	case turn <- struct{}{}:
+		return func() { <-turn }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+// Restore carries a host's watches over to the connection now attached.
+func (r *FileHostRouter) Restore(ctx context.Context, profile string, client *RemoteRPCClient) {
+	done, err := r.changeWatches(ctx, profile)
+	if err != nil {
+		return
+	}
+	defer done()
+	watches := []*remoteFileWatch{}
+	r.mu.Lock()
+	for _, watch := range r.watches {
+		if watch.profile == profile {
+			watches = append(watches, watch)
+		}
+	}
+	r.mu.Unlock()
+	for _, watch := range watches {
+		// An outdated service refuses until it is replaced, which attaches again.
+		_ = r.carryWatch(ctx, watch, client)
+	}
+}
+
+// carryWatch has the host service behind client know every reference to a
+// watch. A new service knows none of them, so it is asked again, and what
+// changed while nothing watched is announced as unknown. The caller holds the
+// host's changeWatches.
+func (r *FileHostRouter) carryWatch(ctx context.Context, watch *remoteFileWatch, client *RemoteRPCClient) error {
+	hello := client.Hello()
+	if hello == nil {
+		return nil
+	}
+	r.mu.Lock()
+	watch.client = client
+	if watch.incarnation != hello.Incarnation {
+		watch.incarnation, watch.registered = hello.Incarnation, 0
+	}
+	missing := watch.references - watch.registered
+	r.mu.Unlock()
+	if missing <= 0 {
+		return nil
+	}
+	params, err := json.Marshal(c.FileRequest{WorktreeID: watch.worktree})
+	if err != nil {
+		return err
+	}
+	for range missing {
+		if _, err := client.Request(ctx, watch.method, params, RemoteRPCOptions{}); err != nil {
+			return err
+		}
+		r.mu.Lock()
+		watch.registered++
+		r.mu.Unlock()
+	}
+	now, origin := time.Now().UTC().Format(time.RFC3339Nano), "watch"
+	event := c.RuntimeEvent{Type: "files.changed", FilesChanged: &c.FileChangedEvent{Type: "files.changed", EventID: uuid.NewString(), CreatedAt: now, WorktreeID: watch.worktree, Origin: &origin, Overflow: true, Changes: []c.FileChange{}}}
+	if watch.method == "git.watch" {
+		event = c.RuntimeEvent{Type: "git.changed", GitChanged: &c.GitChangedEvent{Type: "git.changed", EventID: uuid.NewString(), CreatedAt: now, WorktreeID: watch.worktree, Origin: origin}}
+	}
+	if r.local.fileEvents != nil {
+		_, _ = r.local.fileEvents.Publish(event)
+	}
+	return nil
 }
 
 func closeRemotePreview(client *RemoteRPCClient, owner, resource string) {
@@ -234,13 +345,18 @@ func (r *FileHostRouter) closeOwner(ctx context.Context, owner string) error {
 	return failure
 }
 func (r *FileHostRouter) releaseWatch(ctx context.Context, key string, watch *remoteFileWatch) error {
+	done, err := r.changeWatches(ctx, watch.profile)
+	if err != nil {
+		return err
+	}
+	defer done()
 	r.mu.Lock()
 	if r.watches[key] != watch {
 		r.mu.Unlock()
 		return nil
 	}
 	delete(r.watches, key)
-	count := watch.references
+	count := watch.registered
 	r.mu.Unlock()
 	if !watch.client.IsClosed() {
 		method := "files.unwatch"

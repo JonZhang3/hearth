@@ -119,7 +119,7 @@ func (d *desktop) openExplorerFileAt(v *explorerView, p string, line, column int
 		},
 		settled: func(err error) {
 			if err != nil {
-				d.explorerError(v, err)
+				d.explorerError(err)
 			} else if opened != nil && line > 0 {
 				view := d.fileView(opened)
 				view.location = &editor.Pos{Line: line - 1, Col: max(0, column-1)}

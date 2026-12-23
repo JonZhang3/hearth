@@ -2551,6 +2551,24 @@ func (t Translator) FileExplorerCreate() string {
 func (t Translator) FileExplorerCreateDescription() string {
 	return catalog.Format(t.Locale, "fileExplorer.createDescription", map[string]any{})
 }
+func (t Translator) FileExplorerDelete() string {
+	return catalog.Format(t.Locale, "fileExplorer.delete", map[string]any{})
+}
+func (t Translator) FileExplorerDeleteDescription() string {
+	return catalog.Format(t.Locale, "fileExplorer.deleteDescription", map[string]any{})
+}
+func (t Translator) FileExplorerDeleteDirtyDescription(dirty string, open string) string {
+	return catalog.Format(t.Locale, "fileExplorer.deleteDirtyDescription", map[string]any{"dirty": dirty, "open": open})
+}
+func (t Translator) FileExplorerDeleteOpenDescription(count int) string {
+	return catalog.Format(t.Locale, "fileExplorer.deleteOpenDescription", map[string]any{"count": count})
+}
+func (t Translator) FileExplorerDeleteTitle(name string) string {
+	return catalog.Format(t.Locale, "fileExplorer.deleteTitle", map[string]any{"name": name})
+}
+func (t Translator) FileExplorerDeleted() string {
+	return catalog.Format(t.Locale, "fileExplorer.deleted", map[string]any{})
+}
 func (t Translator) FileExplorerEntryExists() string {
 	return catalog.Format(t.Locale, "fileExplorer.entryExists", map[string]any{})
 }
@@ -2595,9 +2613,6 @@ func (t Translator) FileExplorerOpenInApplication(application string) string {
 }
 func (t Translator) FileExplorerOpenInFailed(application string) string {
 	return catalog.Format(t.Locale, "fileExplorer.openInFailed", map[string]any{"application": application})
-}
-func (t Translator) FileExplorerOperationFailed() string {
-	return catalog.Format(t.Locale, "fileExplorer.operationFailed", map[string]any{})
 }
 func (t Translator) FileExplorerPaste() string {
 	return catalog.Format(t.Locale, "fileExplorer.paste", map[string]any{})

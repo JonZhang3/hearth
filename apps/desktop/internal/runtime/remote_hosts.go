@@ -42,6 +42,14 @@ type RemoteHosts struct {
 	agentMu     sync.Mutex
 	remoteRows  map[string]map[string]c.ChatSummary
 	chats       *RemoteChatExecution
+	files       *FileHostRouter
+}
+
+// AttachFiles keeps the files a host watches watched across its services.
+func (h *RemoteHosts) AttachFiles(files *FileHostRouter) {
+	h.mu.Lock()
+	h.files = files
+	h.mu.Unlock()
 }
 
 // AttachChatExecution admits Relay Chat updates only for Chats that host owns.
@@ -315,9 +323,13 @@ func (h *RemoteHosts) attach(id string, attachment *hostAttachment, expected SSH
 		go h.watchChatNavigation(id, attachment, client)
 	}
 	close(attachment.done)
+	files := h.files
 	h.mu.Unlock()
 	if err == nil && reloadChatsOnAttach {
 		h.resyncHostChats(id)
+	}
+	if err == nil && files != nil {
+		files.Restore(h.ctx, id, client)
 	}
 	if err == nil && !client.BuildCompatible() && slices.Contains(client.Hello().Capabilities, "relay-lifecycle") {
 		h.upgradeWhenIdle(id, attachment, transport)

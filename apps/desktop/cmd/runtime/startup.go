@@ -337,6 +337,7 @@ func runRuntime(ctx context.Context, options runtimeOptions) (err error) {
 	sourceControl := r.NewSourceControlService(files)
 	commitGeneration := &r.SourceCommitGeneration{Git: sourceControl, Registry: registry, Accounts: accounts.Executions(), Relay: remoteHosts.Relay}
 	fileHosts := r.NewFileHostRouter(storage, files, remoteHosts.Relay)
+	remoteHosts.AttachFiles(fileHosts)
 	chats.AttachPathSearch(fileHosts)
 	defer fileHosts.Close()
 

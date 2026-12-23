@@ -188,6 +188,8 @@ func ParseFileRequest(method string, raw []byte) (*FileRequest, error) {
 		p.ParentRelativePath = rel("parentRelativePath")
 		p.Kind = o.oneOf("kind", "file", "directory")
 		p.Name = o.text("name", 1, 255)
+	case "files.deleteEntry":
+		p.RelativePath = rel("relativePath")
 	case "files.renameEntry":
 		p.RelativePath = rel("relativePath")
 		p.Name = o.text("name", 1, 255)

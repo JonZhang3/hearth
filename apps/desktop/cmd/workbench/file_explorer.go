@@ -77,9 +77,10 @@ type explorerView struct {
 	trash           *c.DirectoryEntry
 	trashDialog     u.DialogState
 	trashOpen       bool
-	failure         string
 	git             map[string]c.ExplorerGitDecoration
 	watchStarted    bool
+	watchFailed     bool // Tried again once watchEpoch is over.
+	watchEpoch      uint64
 	cancel          context.CancelFunc
 }
 type explorerEdit struct {
@@ -141,17 +142,15 @@ func (d *desktop) worktreeAvailable(id string) bool {
 	_, w := d.worktreeByID(id)
 	return w == nil || w.Availability == "available"
 }
-func (d *desktop) explorerError(v *explorerView, err error) {
-	if err != nil {
-		v.failure = d.tr.FileExplorerOperationFailed()
-		if strings.Contains(err.Error(), "FILE_ENTRY_EXISTS") {
-			v.failure = d.tr.FileExplorerEntryExists()
-		}
-		if d.toasts != nil {
-			d.toasts.Show(u.ToastError, v.failure, u.ToastOptions{})
-		}
+
+// explorerError replaces the one shown before: one cause often fails several
+// directories at once.
+func (d *desktop) explorerError(err error) {
+	if err != nil && d.toasts != nil {
+		d.toasts.Show(u.ToastError, d.tr.UserError(err, "userErrors.files"), u.ToastOptions{ID: "file-explorer"})
 	}
 }
+
 func (d *desktop) loadExplorerDirectory(v *explorerView, p string, force bool) {
 	if _, exists := v.loading[p]; exists && !force {
 		return
@@ -175,9 +174,8 @@ func (d *desktop) loadExplorerDirectory(v *explorerView, p string, force bool) {
 				return
 			}
 			if err != nil {
-				d.explorerError(v, err)
+				d.explorerError(err)
 			} else if v.loader.Current(p, revision) {
-				v.failure = ""
 				v.dirty = true
 			}
 			d.window.Invalidate()
@@ -314,9 +312,7 @@ func (d *desktop) startExplorerRefresh(v *explorerView) {
 				}
 			}
 			d.purgeExplorerSubtrees(v, purge)
-			if failure != nil {
-				d.explorerError(v, failure)
-			}
+			d.explorerError(failure)
 			if len(v.pendingRefresh) != 0 {
 				d.startExplorerRefresh(v)
 			}
@@ -522,7 +518,7 @@ func (d *desktop) expandExplorer(v *explorerView, p string) {
 			var mu sync.Mutex
 			next := []string{}
 			batch := map[string][]c.DirectoryEntry{}
-			failed := false
+			var failure error
 			jobs := make(chan string)
 			var wg sync.WaitGroup
 			for worker := 0; worker < min(6, len(pending)); worker++ {
@@ -533,7 +529,9 @@ func (d *desktop) expandExplorer(v *explorerView, p string) {
 						})
 						mu.Lock()
 						if err != nil {
-							failed = failed || !errors.Is(err, context.Canceled)
+							if !errors.Is(err, context.Canceled) {
+								failure = err
+							}
 						} else {
 							batch[dir] = entries
 							for _, e := range entries {
@@ -572,9 +570,7 @@ func (d *desktop) expandExplorer(v *explorerView, p string) {
 					}
 				}
 				v.dirty = true
-				if failed {
-					d.explorerError(v, errors.New("directory read failed"))
-				}
+				d.explorerError(failure)
 				d.window.Invalidate()
 			})
 			select {
@@ -666,7 +662,7 @@ func (d *desktop) submitExplorerEdit(v *explorerView) {
 				e.invalid = true
 				e.focus = true
 				e.hadFocus = false
-				d.explorerError(v, err)
+				d.explorerError(err)
 			} else {
 				v.edit = nil
 				v.dirty = true

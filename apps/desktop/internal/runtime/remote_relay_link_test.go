@@ -615,6 +615,44 @@ func TestRemoteFileFlowsPreserveHostAndResourceOwnership(t *testing.T) {
 	if _, err = call("native-target", "files.resolveNativeTarget", c.FileRequest{WorktreeID: "worktree", RelativePath: "owned.txt", Purpose: "open"}); err == nil {
 		t.Fatal("remote absolute path became a desktop shell grant")
 	}
+	// Deleting a remote entry is final, so it happens on its host alone, and a
+	// link is removed itself, never the files outside the Worktree it leads to.
+	outside := filepath.Join(t.TempDir(), "kept.txt")
+	if err := os.WriteFile(outside, []byte("kept"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, root := range []string{desktopRoot, hostRoot} {
+		if err := os.MkdirAll(filepath.Join(root, "old", "nested"), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(filepath.Dir(outside), filepath.Join(root, "old", "nested", "link")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := call("delete", "files.deleteEntry", c.FileRequest{WorktreeID: "worktree", RelativePath: "old"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(filepath.Join(hostRoot, "old")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("the entry is still on its host", err)
+	}
+	if _, err := os.Stat(filepath.Join(desktopRoot, "old", "nested")); err != nil {
+		t.Fatal("deleting a remote entry removed the desktop's own", err)
+	}
+	if _, err := os.Stat(outside); err != nil {
+		t.Fatal("deleting a folder followed a link out of the Worktree", err)
+	}
+	for _, path := range []string{"", ".", "a/..", "../owned.txt"} {
+		if _, err := call("delete-"+path, "files.deleteEntry", c.FileRequest{WorktreeID: "worktree", RelativePath: path}); err == nil {
+			t.Fatalf("deleting %q was accepted", path)
+		}
+	}
+	// Entries on this computer go to its Trash instead.
+	localRouter := NewFileHostRouter(hostStore, hostFiles, nil)
+	defer localRouter.Close()
+	params, _ := json.Marshal(c.FileRequest{WorktreeID: "worktree", RelativePath: "owned.txt"})
+	if _, err := localRouter.Handle(ctx, c.Request{Method: "files.deleteEntry", Params: params}); err == nil {
+		t.Fatal("a local file was deleted for good")
+	}
 	// A busy old Relay must still let the editor save a pending draft to its owning host.
 	client.SetBuildCompatible(false)
 	_, err = call("pending-copy", "files.copyEntry", copyInput)
@@ -1415,6 +1453,91 @@ func TestRemoteRelayOversizedResultKeepsChannel(t *testing.T) {
 	relayTestWrite(t, peer, c.RemoteRelayControl{Kind: "relay.ping", ID: ping})
 	if pong, err := c.ParseRemoteRelayControl(relayTestRead(t, peer)); err != nil || pong.Kind != "relay.pong" || pong.ID != ping {
 		t.Fatal("the channel did not survive:", pong, err)
+	}
+}
+
+// A host service that is replaced, by an update or a restart, forgets what it
+// watched. The files a view shows must keep following the host, or the person
+// edits and commits against a listing that silently went stale.
+func TestFileWatchesOutliveTheirHostService(t *testing.T) {
+	t.Parallel()
+	f := newSSHHostFixture(t)
+	service := func(storage *SQLiteStorage) (*FileService, <-chan c.RuntimeEvent) {
+		bus, err := NewRuntimeEventBus(uuid.NewString())
+		if err != nil {
+			t.Fatal(err)
+		}
+		changes := make(chan c.RuntimeEvent, 64)
+		bus.On(func(envelope c.RuntimeEventEnvelope) {
+			select {
+			case changes <- envelope.Event:
+			default:
+			}
+		})
+		files := NewFileService(storage, NewWorktreeResources())
+		files.AttachFileEvents(bus)
+		t.Cleanup(func() { files.Close(); bus.Close() })
+		return files, changes
+	}
+	await := func(changes <-chan c.RuntimeEvent, why string, match func(*c.FileChangedEvent) bool) {
+		t.Helper()
+		for {
+			select {
+			case event := <-changes:
+				if event.FilesChanged != nil && event.FilesChanged.WorktreeID == "worktree" && match(event.FilesChanged) {
+					return
+				}
+			case <-f.ctx.Done():
+				t.Fatal(why)
+			}
+		}
+	}
+	desktop, announced := service(f.desktopStore)
+	old, _ := service(f.hostStore)
+	client := f.connect(t, "files", old.Handle)
+	router := NewFileHostRouter(f.desktopStore, desktop, func(context.Context, string) (*RemoteRPCClient, error) { return client, nil })
+	defer router.Close()
+	params, _ := json.Marshal(c.FileRequest{WorktreeID: "worktree"})
+	if _, err := router.Handle(f.ctx, c.Request{Kind: "request", ID: uuid.NewString(), Method: "files.watch", Params: params}); err != nil {
+		t.Fatal(err)
+	}
+
+	client.Close()
+	old.Close()
+	replacement, seen := service(f.hostStore)
+	var watching atomic.Int32
+	client = f.connect(t, "files", func(ctx context.Context, request c.Request) (any, error) {
+		value, err := replacement.Handle(ctx, request)
+		if err == nil && request.Method == "files.watch" {
+			watching.Add(1)
+		} else if err == nil && request.Method == "files.unwatch" {
+			watching.Add(-1)
+		}
+		return value, err
+	})
+	// The desktop asks for another watch before the first is carried over. Each
+	// must be known once, or the host would watch on after both ended.
+	if _, err := router.Handle(f.ctx, c.Request{Kind: "request", ID: uuid.NewString(), Method: "files.watch", Params: params}); err != nil {
+		t.Fatal(err)
+	}
+	router.Restore(f.ctx, f.target.ID, client)
+	if watching.Load() != 2 {
+		t.Fatalf("the new host service knows %d watches, want 2", watching.Load())
+	}
+	await(announced, "changes missed during the replacement were not announced", func(event *c.FileChangedEvent) bool { return event.Overflow })
+	if err := os.WriteFile(filepath.Join(f.hostRoot, "later.txt"), []byte("later"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	await(seen, "the new host service does not watch the Worktree", func(event *c.FileChangedEvent) bool {
+		return event.Overflow || slices.ContainsFunc(event.Changes, func(change c.FileChange) bool { return change.RelativePath == "later.txt" })
+	})
+	for range 2 {
+		if _, err := router.Handle(f.ctx, c.Request{Kind: "request", ID: uuid.NewString(), Method: "files.unwatch", Params: params}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if watching.Load() != 0 {
+		t.Fatalf("the host keeps %d watches that ended", watching.Load())
 	}
 }
 
