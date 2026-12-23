@@ -268,6 +268,12 @@ func (rpc *runtimeRequests) handle(ctx context.Context, request c.Request) (any,
 			return nil, err
 		}
 		return rpc.forwards.List(), nil
+	case "sshForward.gateway":
+		id, err := c.ParseSSHConnectionID(request.Params)
+		if err != nil {
+			return nil, err
+		}
+		return rpc.forwards.Gateway(id)
 	case "sshForward.remove":
 		id, err := c.ParseSSHConnectionID(request.Params)
 		if err != nil {
@@ -351,6 +357,7 @@ func (rpc *runtimeRequests) handle(ctx context.Context, request c.Request) (any,
 			_, restoreErr := rpc.storage.SaveSSHTarget(*previous)
 			return nil, errors.Join(err, restoreErr)
 		}
+		rpc.forwards.RemoveHost(input.ID)
 		return c.SSHTargetRemoveResult{Removed: removed}, nil
 	case "sshTarget.add":
 		input, err := c.ParseSSHTargetParams(request.Method, request.Params)

@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"net"
 	"net/url"
 	"reflect"
 	"slices"
@@ -235,15 +234,7 @@ func (d *desktop) callBrowserAgent(ctx context.Context, req c.BrowserAgentReques
 		// Once shown, a tab the user hides stays hidden for the rest of the turn.
 		mygo.RunOnMain(func() { lease.revealedTurn = turn })
 	}
-	var proxy *b.RemoteProxy
-	if create.Create && req.RemoteNetwork {
-		proxy, err = b.NewRemoteProxy()
-		if err != nil {
-			mygo.RunOnMain(func() { d.removeBrowserAgentTab(browserKey{req.WorktreeID, tab.ID}, req.ViewID) })
-			return c.BrowserAgentResult{Error: "Could not start the SSH browser network"}
-		}
-	}
-	result, err := d.executeBrowserAgent(ctx, lease, &tab, req, args, proxy)
+	result, err := d.executeBrowserAgent(ctx, lease, &tab, req, args)
 	if err != nil {
 		result.Error = err.Error()
 	}
@@ -346,7 +337,7 @@ func (d *desktop) resolveBrowserAgentTab(ctx context.Context, input c.BrowserAge
 	}
 }
 
-func (d *desktop) executeBrowserAgent(ctx context.Context, lease *browserAgentLease, tab *c.BrowserTab, req c.BrowserAgentRequest, args browserAgentArguments, proxy *b.RemoteProxy) (c.BrowserAgentResult, error) {
+func (d *desktop) executeBrowserAgent(ctx context.Context, lease *browserAgentLease, tab *c.BrowserTab, req c.BrowserAgentRequest, args browserAgentArguments) (c.BrowserAgentResult, error) {
 	tool := req.Tool
 	result := c.BrowserAgentResult{}
 	_, err := browserOnMain(ctx, func() (bool, error) {
@@ -362,12 +353,6 @@ func (d *desktop) executeBrowserAgent(ctx context.Context, lease *browserAgentLe
 		}
 		lease.generation = int(page.generation)
 		if req.RemoteNetwork {
-			if proxy != nil && page.page == nil && page.remoteProxy == nil {
-				page.remoteProxy, proxy = proxy, nil
-			}
-			if page.remoteProxy == nil {
-				return false, errors.New("SSH browser network is unavailable")
-			}
 			page.remoteGuest = true
 		}
 		if page.agentOwner != "" && page.agentOwner != lease.id {
@@ -391,9 +376,6 @@ func (d *desktop) executeBrowserAgent(ctx context.Context, lease *browserAgentLe
 		d.openBrowserGuest(lease.key, page, address)
 		return true, nil
 	})
-	if proxy != nil {
-		proxy.Close()
-	}
 	if err != nil {
 		return result, err
 	}
@@ -427,19 +409,9 @@ func (d *desktop) executeBrowserAgent(ctx context.Context, lease *browserAgentLe
 	}
 	var expectedDocument string
 	if tool == "browser_open" {
-		address, err := d.prepareBrowserNavigation(ctx, lease, epoch, req, args.URL)
-		if err != nil {
+		if err := d.prepareBrowserNavigation(ctx, lease, epoch, req); err != nil {
 			return result, err
 		}
-		args.URL = address
-		var finalURL string
-		defer mygo.RunOnMain(func() {
-			page := d.browser.pages[lease.key]
-			if page != nil && d.browser.agents[lease.id] == lease {
-				page.forwardNavigating = false
-				d.releaseForwardOutsidePage(page, finalURL)
-			}
-		})
 		// Native guest creation and its first main frame are asynchronous.
 		if err := browserPollAgent(ctx, func() (bool, error) {
 			var tree struct{ FrameTree json.RawMessage }
@@ -477,7 +449,6 @@ func (d *desktop) executeBrowserAgent(ctx context.Context, lease *browserAgentLe
 		if err != nil {
 			return result, errBrowserOutcomeUnknown
 		}
-		finalURL = page.URL
 		return browserJSONResult(map[string]any{"tab_id": lease.key.tab, "title": page.Title, "url": page.URL}), err
 	}
 	switch tool {
@@ -607,113 +578,21 @@ func (d *desktop) executeBrowserAgent(ctx context.Context, lease *browserAgentLe
 	return browserJSONResult(outcome), nil
 }
 
-// Acquire the listener only after resolving the tab. Its ID belongs to this
-// page, so releasing it cannot remove a manual forward.
-func (d *desktop) prepareBrowserNavigation(ctx context.Context, lease *browserAgentLease, epoch int, req c.BrowserAgentRequest, address string) (string, error) {
-	current, err := browserOnMain(ctx, func() (c.SSHPortForward, error) {
-		page := d.browser.pages[lease.key]
-		if d.browser.agents[lease.id] != lease || page == nil || page.page == nil {
-			return c.SSHPortForward{}, errBrowserPageUnavailable
-		}
-		return page.sshForward, nil
-	})
-	if err != nil {
-		return "", err
-	}
-	var next c.SSHPortForward
-	if dest := req.RemoteForward; req.RemoteNetwork && dest != nil {
-		if current.ID != "" && current.SSHForwardInput == *dest {
-			var active []c.SSHPortForward
-			if err := d.client.Request(ctx, "sshForward.list", struct{}{}, &active); err != nil {
-				return "", err
-			}
-			if slices.Contains(active, current) {
-				next = current
-			}
-		}
-		if next.ID == "" {
-			if err := d.client.RequestWrite(ctx, "sshForward.create", *dest, &next); err != nil {
-				return "", err
-			}
-		}
-		target, _ := url.Parse(address) // Validated by callBrowserAgent.
-		target.Host = net.JoinHostPort("127.0.0.1", strconv.Itoa(next.LocalPort))
-		address = target.String()
-	}
-	_, err = browserOnMain(ctx, func() (bool, error) {
+// prepareBrowserNavigation lets the page load once it is restricted to the SSH
+// host of the Agent that navigates it.
+func (d *desktop) prepareBrowserNavigation(ctx context.Context, lease *browserAgentLease, epoch int, req c.BrowserAgentRequest) error {
+	_, err := browserOnMain(ctx, func() (bool, error) {
 		page := d.browser.pages[lease.key]
 		if d.browser.agents[lease.id] != lease || page == nil || page.page == nil || lease.epoch != epoch {
 			return false, errBrowserPageUnavailable
 		}
 		page.agentStarting = false
 		if req.RemoteNetwork {
-			if page.sshForward.ID != next.ID {
-				d.releasePageForward(page)
-			}
-			page.sshForward = next
-			d.syncRemoteForwards(page.remoteProxy)
-			page.page.Send(b.AutomationNetwork, "", float64(next.LocalPort))
-			page.forwardNavigating = true
+			page.page.Send(b.RestrictToHost, "", 0)
 		}
 		return true, nil
 	})
-	if err != nil && next.ID != "" && next.ID != current.ID {
-		d.removeBrowserForward(next.ID)
-	}
-	return address, err
-}
-
-func (d *desktop) removeBrowserForward(id string) {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	_ = d.client.RequestWrite(ctx, "sshForward.remove", map[string]string{"id": id}, nil)
-}
-
-// syncRemoteForwards lets a proxy reach the SSH listeners of its pages only.
-func (d *desktop) syncRemoteForwards(proxy *b.RemoteProxy) {
-	if proxy == nil {
-		return
-	}
-	var ports []int
-	for _, page := range d.browser.pages {
-		if page.remoteProxy == proxy && page.sshForward.ID != "" {
-			ports = append(ports, page.sshForward.LocalPort)
-		}
-	}
-	proxy.SetForwards(ports...)
-}
-
-// releasePageForward removes a page's forward once no window opened from the
-// page, nor the page that opened it, uses it.
-func (d *desktop) releasePageForward(page *browserPage) {
-	if id := page.sshForward.ID; id != "" {
-		if page.retiredForwardPorts == nil {
-			page.retiredForwardPorts = make(map[int]bool)
-		}
-		page.retiredForwardPorts[page.sshForward.LocalPort] = true
-		page.sshForward = c.SSHPortForward{}
-		d.syncRemoteForwards(page.remoteProxy)
-		for _, other := range d.browser.pages {
-			if other.sshForward.ID == id {
-				return
-			}
-		}
-		d.runCloseWork(func() { d.removeBrowserForward(id) })
-	}
-}
-
-func (d *desktop) releaseForwardOutsidePage(page *browserPage, address string) {
-	if page.sshForward.ID == "" {
-		return
-	}
-	target, err := url.Parse(address)
-	if err == nil && target.Hostname() == "127.0.0.1" && target.Port() == strconv.Itoa(page.sshForward.LocalPort) {
-		return
-	}
-	if page.page != nil {
-		page.page.Send(b.AutomationNetwork, "", 0)
-	}
-	d.releasePageForward(page)
+	return err
 }
 
 // browserPollAgent polls until check succeeds, or returns an error waiting
@@ -1162,16 +1041,11 @@ func (d *desktop) detachBrowserAgent(page *browserPage) {
 	delete(d.browser.agents, page.agentOwner)
 	page.agentOwner = ""
 	page.agentStarting = false
-	page.forwardNavigating = false
 	if page.page != nil {
-		if page.remoteGuest {
-			page.page.Send(b.AutomationNetwork, "", 0)
-		}
 		page.page.Send(b.AutomationEpoch, "", 0)
 		page.page.Send(b.BackgroundSurface, "0 0", 0)
 		page.clearBrowserPointer()
 	}
-	d.releasePageForward(page)
 }
 
 func (d *desktop) resetBrowserAgents() {

@@ -328,7 +328,9 @@ func (d *desktop) chatWebsiteLinkBody(ctx *n.Context, worktree, href, label stri
 		}
 	}
 	external := func() {
-		if err := mygo.Shell.OpenExternal(href); err != nil {
+		if website {
+			d.openBrowserExternal(worktree, href)
+		} else if err := mygo.Shell.OpenExternal(href); err != nil {
 			d.chatLinkError(err)
 		}
 	}

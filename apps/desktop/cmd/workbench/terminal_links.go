@@ -180,8 +180,8 @@ func (d *desktop) openTerminalLinkTarget(view *desktopTerminal, in c.TerminalReq
 			if d.terminalLinkWorktree(in) != "" {
 				d.createBrowserAt(target.URL)
 			}
-		} else if err := mygo.Shell.OpenExternal(target.URL); err != nil {
-			d.chatLinkError(err)
+		} else {
+			d.openBrowserExternal(in.WorktreeID, target.URL)
 		}
 	case "reveal":
 		mygo.Shell.ShowItemInFolder(target.Path)

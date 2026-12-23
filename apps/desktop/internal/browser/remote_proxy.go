@@ -5,39 +5,42 @@ import (
 	"errors"
 	"net"
 	"net/netip"
-	"slices"
 	"strconv"
-	"sync"
+	"strings"
 	"syscall"
 	"time"
 
 	socks "github.com/things-go/go-socks5"
+	"golang.org/x/net/proxy"
 )
 
-// RemoteProxy owns the TCP connections of an SSH browser guest and of the
-// windows opened from it.
+// HostGateway is the local endpoint that leads to an SSH host's own ports.
+type HostGateway struct {
+	Port         int
+	User, Secret string
+}
+
+// RemoteProxy is the network of the pages in one SSH host's Worktrees. There,
+// localhost is the host, on any port; every other address is reached from this
+// computer, whose own loopback stays out of reach.
 type RemoteProxy struct {
 	listener net.Listener
 	ctx      context.Context
 	cancel   context.CancelFunc
-	mu       sync.Mutex
-	forwards map[int]proxyForward
+	gateway  func(context.Context) (HostGateway, error)
 }
 
-// proxyForward lasts as long as the proxy may reach one SSH listener.
-type proxyForward struct {
-	ctx    context.Context
-	revoke context.CancelFunc
-}
-
-// NewRemoteProxy starts a loopback-only SOCKS listener for a private Chromium context.
-func NewRemoteProxy() (*RemoteProxy, error) {
+// NewRemoteProxy starts a loopback-only SOCKS listener for Chromium, which can
+// send no credentials to one. Any program on this computer can connect, so only
+// Hearth's own processes are served: the host's ports are not theirs. gateway is
+// asked for each connection, since the Runtime that serves it may restart.
+func NewRemoteProxy(gateway func(context.Context) (HostGateway, error)) (*RemoteProxy, error) {
 	listener, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		return nil, err
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	p := &RemoteProxy{listener: listener, ctx: ctx, cancel: cancel, forwards: map[int]proxyForward{}}
+	p := &RemoteProxy{listener: listener, ctx: ctx, cancel: cancel, gateway: gateway}
 	server := socks.NewServer(
 		socks.WithRule(&socks.PermitCommand{EnableConnect: true}),
 		socks.WithResolver(deferBrowserDNS{}),
@@ -52,6 +55,10 @@ func NewRemoteProxy() (*RemoteProxy, error) {
 			go func() {
 				stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
 				defer stop()
+				if !fromBrowser(conn) {
+					_ = conn.Close()
+					return
+				}
 				_ = server.ServeConn(conn)
 			}()
 		}
@@ -59,28 +66,20 @@ func NewRemoteProxy() (*RemoteProxy, error) {
 	return p, nil
 }
 
-// Profile names a dedicated in-memory request context and its fixed proxy endpoint.
-func (p *RemoteProxy) Profile() string {
-	return "private-ssh-" + strconv.Itoa(p.listener.Addr().(*net.TCPAddr).Port)
+// fromBrowser reports whether Hearth, or a process of its browser, opened conn.
+func fromBrowser(conn net.Conn) bool {
+	from, ok := conn.RemoteAddr().(*net.TCPAddr)
+	to, valid := conn.LocalAddr().(*net.TCPAddr)
+	return ok && valid && browserSocket(from.Port, to.Port)
 }
 
-// SetForwards names the SSH listeners the proxy may reach and revokes existing
-// tunnels to any other.
-func (p *RemoteProxy) SetForwards(ports ...int) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	for port, forward := range p.forwards {
-		if !slices.Contains(ports, port) {
-			forward.revoke()
-			delete(p.forwards, port)
-		}
-	}
-	for _, port := range ports {
-		if _, known := p.forwards[port]; !known && port > 0 {
-			ctx, revoke := context.WithCancel(p.ctx)
-			p.forwards[port] = proxyForward{ctx, revoke}
-		}
-	}
+// remoteProfileMark separates a profile's storage name from its proxy's port,
+// which changes with each run. The CEF bridges read it back.
+const remoteProfileMark = "-via-"
+
+// Profile gives a storage profile this network.
+func (p *RemoteProxy) Profile(storage string) string {
+	return storage + remoteProfileMark + strconv.Itoa(p.listener.Addr().(*net.TCPAddr).Port)
 }
 
 // Close retires the listener, pending dials and established streams.
@@ -97,31 +96,91 @@ func (deferBrowserDNS) Resolve(ctx context.Context, _ string) (context.Context, 
 	return ctx, nil, nil
 }
 
-func (p *RemoteProxy) dial(_ context.Context, network, address string) (net.Conn, error) {
-	p.mu.Lock()
-	ctx, forward := p.ctx, false
-	for port, allowed := range p.forwards {
-		if address == net.JoinHostPort("127.0.0.1", strconv.Itoa(port)) {
-			ctx, forward = allowed.ctx, true
-		}
+var errDesktopLoopback = errors.New("desktop loopback is unavailable")
+
+// HostLoopback names the host's own address that a page asked for.
+func HostLoopback(name string) (string, bool) {
+	name = strings.TrimSuffix(strings.ToLower(name), ".")
+	if name == "localhost" || strings.HasSuffix(name, ".localhost") {
+		return "localhost", true
 	}
-	p.mu.Unlock()
+	ip, err := netip.ParseAddr(name)
+	if err != nil {
+		return "", false
+	}
+	switch ip = ip.Unmap(); {
+	case ip.IsLoopback():
+		return ip.String(), true
+	case ip.IsUnspecified():
+		return "localhost", true
+	}
+	return "", false
+}
+
+func (p *RemoteProxy) dial(_ context.Context, network, address string) (net.Conn, error) {
+	name, port, err := net.SplitHostPort(address)
+	if err != nil {
+		return nil, err
+	}
+	if host, ok := HostLoopback(name); ok {
+		return p.dialHost(network, net.JoinHostPort(host, port))
+	}
 	d := net.Dialer{Timeout: 20 * time.Second, ControlContext: func(_ context.Context, _, endpoint string, _ syscall.RawConn) error {
 		addr, err := netip.ParseAddrPort(endpoint)
 		if err != nil {
 			return err
 		}
-		ip := addr.Addr().Unmap()
-		if ip.IsUnspecified() || ip.IsLoopback() && !forward {
-			return errors.New("desktop loopback is unavailable")
+		if ip := addr.Addr().Unmap(); ip.IsUnspecified() || ip.IsLoopback() {
+			return errDesktopLoopback
 		}
 		return nil
 	}}
-	conn, err := d.DialContext(ctx, network, address)
+	conn, err := d.DialContext(p.ctx, network, address)
+	if errors.Is(err, errDesktopLoopback) {
+		// A development name that resolves to loopback means the host's too.
+		return p.dialHost(network, net.JoinHostPort("localhost", port))
+	}
 	if err != nil {
 		return nil, err
 	}
-	return &remoteBrowserConn{TCPConn: conn.(*net.TCPConn), stop: context.AfterFunc(ctx, func() { _ = conn.Close() })}, nil
+	return p.own(conn), nil
+}
+
+func (p *RemoteProxy) dialHost(network, address string) (net.Conn, error) {
+	ctx, cancel := context.WithTimeout(p.ctx, 40*time.Second)
+	defer cancel()
+	gateway, err := p.gateway(ctx)
+	if err != nil {
+		return nil, err
+	}
+	opened := &gatewayDialer{}
+	dialer, err := proxy.SOCKS5("tcp4", net.JoinHostPort("127.0.0.1", strconv.Itoa(gateway.Port)),
+		&proxy.Auth{User: gateway.User, Password: gateway.Secret}, opened)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := dialer.(proxy.ContextDialer).DialContext(ctx, network, address); err != nil {
+		return nil, err
+	}
+	// Past its handshake the gateway connection is the tunnel itself. Unlike
+	// the client's wrapper it can end one direction at a time.
+	return p.own(opened.conn), nil
+}
+
+type gatewayDialer struct{ conn net.Conn }
+
+func (d *gatewayDialer) Dial(network, address string) (net.Conn, error) {
+	return d.DialContext(context.Background(), network, address)
+}
+
+func (d *gatewayDialer) DialContext(ctx context.Context, network, address string) (net.Conn, error) {
+	conn, err := (&net.Dialer{}).DialContext(ctx, network, address)
+	d.conn = conn
+	return conn, err
+}
+
+func (p *RemoteProxy) own(conn net.Conn) net.Conn {
+	return &remoteBrowserConn{TCPConn: conn.(*net.TCPConn), stop: context.AfterFunc(p.ctx, func() { _ = conn.Close() })}
 }
 
 type remoteBrowserConn struct {

@@ -3,7 +3,9 @@ package runtime
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
+	"net"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -12,6 +14,7 @@ import (
 
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/google/uuid"
+	"golang.org/x/net/proxy"
 )
 
 type connectionTestTargets struct {
@@ -308,6 +311,123 @@ func TestWaitingForADroppedSSHHostLeavesItsRedialsAlone(t *testing.T) {
 	}
 	if _, err := manager.join(t.Context(), id, dropped, nil); err == nil || dials.Load() != 2 || manager.List()[0].Status != "disconnected" {
 		t.Fatal("a late redial brought back a host its user disconnected")
+	}
+}
+
+// Opening a page again must work however many ports are forwarded already.
+func TestSSHForwardIsReusedAtTheLimit(t *testing.T) {
+	t.Parallel()
+	manager := connectionTestManager(&connectionTestTargets{}, func() (SSHTransport, error) {
+		return &connectionTestTransport{kind: "ssh2"}, nil
+	})
+	defer manager.Close()
+	forwards := NewSSHForwards(manager)
+	defer forwards.Close()
+	input := c.SSHForwardInput{ConnectionProfileID: uuid.NewString(), RemoteHost: "localhost", RemotePort: 1}
+	first, err := forwards.Create(t.Context(), input)
+	for err == nil && len(forwards.List()) < 32 {
+		input.RemotePort++
+		_, err = forwards.Create(t.Context(), input)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again, err := forwards.Create(t.Context(), first.SSHForwardInput); err != nil || again.ID != first.ID {
+		t.Fatal("a port that is already forwarded was refused", err)
+	}
+	input.RemotePort++
+	if _, err := forwards.Create(t.Context(), input); !isSSHCode(err, "SSH_FORWARD_UNAVAILABLE") {
+		t.Fatal("the limit on forwards was not kept", err)
+	}
+}
+
+// forwardTestTransport answers each stream with the connection it belongs to
+// and the destination it was asked for.
+type forwardTestTransport struct {
+	connectionTestTransport
+	name string
+}
+
+func (t *forwardTestTransport) Forward(host string, port int) (SSHChannel, error) {
+	return &connectionProbeChannel{strings.NewReader(fmt.Sprintf("%s %s:%d", t.name, host, port))}, nil
+}
+
+// An address given out for a port forward keeps leading to the same host and
+// port after the connection drops, and to nothing while the host is away.
+func TestSSHForwardOutlivesItsConnection(t *testing.T) {
+	t.Parallel()
+	var generation atomic.Int32
+	var current atomic.Pointer[forwardTestTransport]
+	manager := connectionTestManager(&connectionTestTargets{}, func() (SSHTransport, error) {
+		transport := &forwardTestTransport{name: fmt.Sprint("connection-", generation.Add(1)), connectionTestTransport: connectionTestTransport{kind: "ssh2"}}
+		current.Store(transport)
+		return transport, nil
+	})
+	defer manager.Close()
+	manager.redials = []time.Duration{time.Hour}
+	forwards := NewSSHForwards(manager)
+	defer forwards.Close()
+	id := uuid.NewString()
+	forward, err := forwards.Create(t.Context(), c.SSHForwardInput{ConnectionProfileID: id, RemoteHost: "127.0.0.1", RemotePort: 80})
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := func() string {
+		t.Helper()
+		conn, err := net.Dial("tcp4", fmt.Sprint("127.0.0.1:", forward.LocalPort))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = conn.Close() }()
+		_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+		body, _ := io.ReadAll(conn)
+		return string(body)
+	}
+	if got := read(); got != "connection-1 127.0.0.1:80" {
+		t.Fatalf("forward reached %q", got)
+	}
+	current.Load().Close()
+	if got := read(); got != "" {
+		t.Fatalf("a forward answered %q while its host was away", got)
+	}
+	if _, err := manager.Connect(t.Context(), id); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(); got != "connection-2 127.0.0.1:80" {
+		t.Fatalf("after reconnecting, the forward reached %q", got)
+	}
+
+	// The gateway leads only to the host's own ports, and only the desktop
+	// that holds its secret may use it.
+	gateway, err := forwards.Gateway(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dial := func(secret, address string) (string, error) {
+		dialer, err := proxy.SOCKS5("tcp4", fmt.Sprint("127.0.0.1:", gateway.Port), &proxy.Auth{User: c.SSHGatewayUser, Password: secret}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		conn, err := dialer.Dial("tcp4", address)
+		if err != nil {
+			return "", err
+		}
+		defer func() { _ = conn.Close() }()
+		body, _ := io.ReadAll(conn)
+		return string(body), nil
+	}
+	if got, err := dial(gateway.Secret, "localhost:4180"); err != nil || got != "connection-2 localhost:4180" {
+		t.Fatalf("the gateway reached %q, %v", got, err)
+	}
+	if _, err := dial("guess", "localhost:4180"); err == nil {
+		t.Fatal("another program used the gateway")
+	}
+	if _, err := dial(gateway.Secret, "192.0.2.1:80"); err == nil {
+		t.Fatal("the gateway reached beyond the host")
+	}
+	manager.Disconnect(id)
+	if _, err := dial(gateway.Secret, "localhost:4180"); err == nil || manager.List()[0].Status != "disconnected" {
+		t.Fatal("a page reconnected a host its user disconnected")
 	}
 }
 

@@ -6,8 +6,10 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"image"
 	"image/png"
@@ -20,11 +22,13 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/JonZhang3/hearth/apps/desktop/internal/browser"
 	"github.com/egoist/mygo"
 	n "github.com/egoist/mygo/ui"
+	socks "github.com/things-go/go-socks5"
 )
 
 func main() {
@@ -60,13 +64,26 @@ func main() {
 		fmt.Fprint(w, `<!doctype html><body style="background:#238a58">Hearth verification needle<input style="position:absolute;left:20px;top:40px;width:200px;height:90px" onclick="this.dataset.clicked='once'" oninput="if(this.value==='Hearth')document.title='Hearth CEF typed'"><script>localStorage.setItem("hearth-cef","default");function size(){if(innerWidth>100&&innerHeight>100)document.title="Hearth CEF rendered"};onresize=size;size()</script>`)
 	}))
 	defer site.Close()
-	proxy, err := browser.NewRemoteProxy()
+	// The gateway stands in for an SSH host whose localhost serves the site.
+	gateway, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer func() { _ = gateway.Close() }()
+	go func() {
+		_ = socks.NewServer(socks.WithCredential(socks.StaticCredentials{"smoke": "smoke"})).Serve(gateway)
+	}()
+	var retried atomic.Bool
+	proxy, err := browser.NewRemoteProxy(func(context.Context) (browser.HostGateway, error) {
+		if !retried.Load() {
+			return browser.HostGateway{}, errors.New("the SSH host is away")
+		}
+		return browser.HostGateway{Port: gateway.Addr().(*net.TCPAddr).Port, User: "smoke", Secret: "smoke"}, nil
+	})
 	if err != nil {
 		log.Fatal(err)
 	}
 	defer proxy.Close()
-	port := site.Listener.Addr().(*net.TCPAddr).Port
-	retried := false
 	var engine browser.Engine
 	var page *browser.Page
 	typed := make(chan struct{}, 1)
@@ -135,15 +152,14 @@ func main() {
 						mygo.RunOnMain(func() {
 							regular := page
 							regular.Send(browser.Visible, "", 0)
-							page, err = engine.Open(w, proxy.Profile(), "about:blank", func(ev browser.Event) {
+							page, err = engine.Open(w, proxy.Profile("private-smoke"), "about:blank", func(ev browser.Event) {
 								if ev.Kind == browser.Title {
 									fmt.Printf("Private title: %s\n", ev.Text)
 								}
 								switch ev.Kind {
 								case browser.LoadError:
-									if !retried && ev.Text == site.URL+"/private" {
-										retried = true
-										proxy.SetForwards(port)
+									if !retried.Load() && ev.Text == site.URL+"/private" {
+										retried.Store(true)
 										go mygo.RunOnMain(func() { page.Send(browser.Navigate, site.URL+"/private", 0) })
 										return
 									}
@@ -157,16 +173,16 @@ func main() {
 									if ev.Text != "isolated:zh-HK" || passed {
 										return
 									}
-									if !retried {
-										log.Fatal("private guest reached the listener before its forward was granted")
+									if !retried.Load() {
+										log.Fatal("the guest reached this computer instead of its SSH host")
 									}
-									fmt.Println("PASS: remote guest blocked an ungranted listener and recovered on the same guest after grant")
+									fmt.Println("PASS: a page on an SSH host never reached this computer, and recovered on the same guest once the host was back")
 									passed = true
 									go mygo.RunOnMain(func() {
 										page.Close()
 										regular.Close()
 										page = nil
-										engine.ReleasePrivateProfile(proxy.Profile())
+										engine.ReleasePrivateProfile(proxy.Profile("private-smoke"))
 										w.Invalidate()
 										if engine.Drain(mygo.App.Quit) {
 											mygo.App.Quit()
@@ -177,7 +193,7 @@ func main() {
 							if err != nil {
 								log.Fatal(err)
 							}
-							page.Send(browser.AutomationNetwork, "", float64(port))
+							page.Send(browser.RestrictToHost, "", 0)
 							page.Send(browser.Navigate, site.URL+"/private", 0)
 							w.Invalidate()
 						})

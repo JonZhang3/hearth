@@ -20,10 +20,11 @@ type BrowserAgentRequest struct {
 	Tool          string
 	// TurnID names the Chat turn that issued the call, or is empty for a
 	// Terminal Agent.
-	TurnID        string
+	TurnID string
+	// RemoteNetwork marks an Agent on the Worktree's SSH host. It may not
+	// reach files on this computer through a page.
 	RemoteNetwork bool
 	ConnectionID  string
-	RemoteForward *SSHForwardInput
 	Arguments     json.RawMessage
 }
 

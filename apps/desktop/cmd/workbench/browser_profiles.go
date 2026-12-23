@@ -1,8 +1,10 @@
 package main
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"log"
 	"maps"
@@ -17,7 +19,10 @@ import (
 	"github.com/google/uuid"
 )
 
-const sharedBrowserProfile = "default"
+const (
+	sharedBrowserProfile = "default"
+	hostBrowserProfile   = "ssh-"
+)
 
 type browserClearDataState struct {
 	open, busy, failed bool
@@ -41,14 +46,15 @@ func (d *desktop) browserCookiePolicy() app.BrowserCookiePolicy {
 // browserProfileBase derives storage ownership independently of a guest's URL.
 // Terminal, SSH, and existing private tabs retain their per-tab isolation.
 func (d *desktop) browserProfileBase(key browserKey, page *browserPage) string {
-	if page.remoteProxy != nil {
-		return page.remoteProxy.Profile()
-	}
 	if page.tab.ProfileID == "private" || page.remoteGuest {
 		return d.privateTabProfile(key)
 	}
 	switch d.browserCookiePolicy() {
 	case app.BrowserCookiesShared:
+		// Every host answers to localhost, so their cookies stay apart.
+		if host := d.browserHost(key.worktree); host != "" {
+			return fmt.Sprintf("%s%x", hostBrowserProfile, sha256.Sum256([]byte(host)))
+		}
 		return sharedBrowserProfile
 	case app.BrowserCookiesUntilExit, app.BrowserCookiesPerChat:
 		if page.profileScopeID == "" {
@@ -82,6 +88,46 @@ func (d *desktop) browserStorageProfile(key browserKey, page *browserPage) strin
 		return browserProfileName(base, temporary)
 	}
 	return browserProfileName(base, b.ProfileVersion(d.browser.profileVersions, base))
+}
+
+// browserHost names the SSH host a Worktree's pages browse from, or is empty.
+func (d *desktop) browserHost(worktree string) string {
+	if host, ok := d.chatWorktreeHost(worktree); ok && host.Kind == "ssh" && host.ConnectionProfileID != nil {
+		return *host.ConnectionProfileID
+	}
+	return ""
+}
+
+// browserGuestProfile is the profile a guest opens with: its storage, and for a
+// page in an SSH host's Worktree the network where localhost is that host.
+func (d *desktop) browserGuestProfile(key browserKey, page *browserPage) (string, error) {
+	storage := d.browserStorageProfile(key, page)
+	host := d.browserHost(key.worktree)
+	if host == "" {
+		_, worktree := d.worktreeByID(key.worktree)
+		known, ok := d.chatWorktreeHost(key.worktree)
+		if page.remoteGuest || ok && known.Kind != "local" || !ok && worktree != nil {
+			return "", errors.New("the Worktree's host is unknown")
+		}
+		return storage, nil
+	}
+	network := d.browser.networks[host]
+	if network == nil {
+		var err error
+		network, err = b.NewRemoteProxy(func(ctx context.Context) (b.HostGateway, error) {
+			var gateway c.SSHGateway
+			err := d.client.Request(ctx, "sshForward.gateway", map[string]string{"id": host}, &gateway)
+			return b.HostGateway{Port: gateway.Port, User: c.SSHGatewayUser, Secret: gateway.Secret}, err
+		})
+		if err != nil {
+			return "", err
+		}
+		if d.browser.networks == nil {
+			d.browser.networks = make(map[string]*b.RemoteProxy)
+		}
+		d.browser.networks[host] = network
+	}
+	return network.Profile(storage), nil
 }
 
 func (d *desktop) browserCookieActions(page *browserPage) []u.ContextMenuAction {
@@ -168,7 +214,7 @@ func (d *desktop) browserClearDataDialog(ctx *n.Context) {
 	switch {
 	case state.global == n.CheckOn:
 		description = tr.BrowserClearGlobalDataDescription()
-	case state.profile == sharedBrowserProfile:
+	case state.profile == sharedBrowserProfile || strings.HasPrefix(state.profile, hostBrowserProfile):
 		description = tr.BrowserClearSharedDataDescription()
 	case temporary:
 		description = tr.BrowserClearTemporaryDataDescription()
