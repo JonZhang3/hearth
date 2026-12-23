@@ -12,6 +12,7 @@ import (
 	"os/user"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -58,6 +59,19 @@ func TestOpenSSHSecretOwnership(t *testing.T) {
 		if value, _ := cache.ask(ctx, question, ask); value != answer {
 			t.Fatal("non-reusable answer used password cache")
 		}
+	}
+	// OpenSSH asks again in the same process only when it refused the answer.
+	// The person must be told, and the refused one must not be sent again.
+	var asked []bool
+	child := cache.childPrompt(func(_ context.Context, q SSHQuestion) (string, error) {
+		asked = append(asked, q.Rejected)
+		return "retyped", nil
+	})
+	if value, _ := child(ctx, password); value != "replacement" || len(asked) != 0 {
+		t.Fatal("a new channel did not reuse the accepted password", asked)
+	}
+	if value, _ := child(ctx, password); value != "retyped" || !slices.Equal(asked, []bool{true}) {
+		t.Fatal("a refused password was sent again or not reported", value, asked)
 	}
 	cache.childExited(false)
 	started, release, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
@@ -252,11 +266,46 @@ func TestOpenSSHTransportLocalProcessLifecycle(t *testing.T) {
 	}
 }
 
-// One sign-in must serve every channel of a connection, so a host that asks for
-// a one-time code asks once. Losing that sign-in must end the connection rather
-// than let a later channel sign in again on its own.
-func TestOpenSSHChannelsShareOneSignIn(t *testing.T) {
+// A Runtime that crashes closes nothing itself. The process that holds a host's
+// sign-in must end with it, or it stays signed in with no one to end it.
+func TestSSHSignInEndsWithItsRuntime(t *testing.T) {
 	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows OpenSSH keeps no shared sign-in")
+	}
+	if pid := os.Getenv("HEARTH_TEST_SIGN_IN_PID"); pid != "" {
+		// The Runtime: it watches the process, then dies without cleaning up.
+		id, _ := strconv.Atoi(pid)
+		if _, err := endWithRuntime(id); err != nil {
+			t.Fatal(err)
+		}
+		self, _ := os.FindProcess(os.Getpid())
+		_ = self.Kill()
+		select {}
+	}
+	signIn := exec.Command("/bin/sleep", "60")
+	if err := signIn.Start(); err != nil {
+		t.Fatal(err)
+	}
+	ended := make(chan struct{})
+	go func() { _ = signIn.Wait(); close(ended) }()
+	defer func() { _ = signIn.Process.Kill() }()
+	crashing := exec.Command(os.Args[0], "-test.run=^TestSSHSignInEndsWithItsRuntime$")
+	crashing.Env = append(os.Environ(), "HEARTH_TEST_SIGN_IN_PID="+strconv.Itoa(signIn.Process.Pid))
+	if err := crashing.Run(); err == nil {
+		t.Fatal("the Runtime did not crash")
+	}
+	select {
+	case <-ended:
+	case <-time.After(5 * time.Second):
+		t.Fatal("a crashed Runtime left its host signed in")
+	}
+}
+
+// loopbackSSHD runs the system's sshd for one test, with a profile that signs
+// in to it. read returns a file the server uses, such as its log.
+func loopbackSSHD(t *testing.T) (dir string, port int, target SSHExecutionTarget, read func(string) string) {
+	t.Helper()
 	if os.Getenv("HEARTH_RUN_NATIVE_RUNTIME_TESTS") != "1" || runtime.GOOS == "windows" {
 		t.Skip("set HEARTH_RUN_NATIVE_RUNTIME_TESTS=1 to run against a loopback sshd")
 	}
@@ -264,13 +313,13 @@ func TestOpenSSHChannelsShareOneSignIn(t *testing.T) {
 	if _, err := os.Stat(sshd); err != nil || FindSystemSSH() == "" {
 		t.Skip("system OpenSSH server or client unavailable")
 	}
-	dir := t.TempDir()
+	dir = t.TempDir()
 	for _, name := range []string{"host", "client"} {
 		if output, err := exec.Command(keygen, "-q", "-t", "ed25519", "-N", "", "-f", filepath.Join(dir, name)).CombinedOutput(); err != nil {
 			t.Fatal(string(output), err)
 		}
 	}
-	read := func(name string) string {
+	read = func(name string) string {
 		data, err := os.ReadFile(filepath.Join(dir, name))
 		if err != nil {
 			t.Fatal(err)
@@ -281,7 +330,7 @@ func TestOpenSSHChannelsShareOneSignIn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	port := listener.Addr().(*net.TCPAddr).Port
+	port = listener.Addr().(*net.TCPAddr).Port
 	_ = listener.Close()
 	logPath := filepath.Join(dir, "sshd.log")
 	config := strings.Join([]string{
@@ -297,7 +346,7 @@ func TestOpenSSHChannelsShareOneSignIn(t *testing.T) {
 	if err = server.Start(); err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = server.Process.Kill(); _ = server.Wait() }()
+	t.Cleanup(func() { _ = server.Process.Kill(); _ = server.Wait() })
 	for deadline := time.Now().Add(5 * time.Second); ; {
 		if conn, err := net.Dial("tcp4", "127.0.0.1:"+strconv.Itoa(port)); err == nil {
 			_ = conn.Close()
@@ -308,18 +357,27 @@ func TestOpenSSHChannelsShareOneSignIn(t *testing.T) {
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	signIns := func() int { return strings.Count(read("sshd.log"), "Accepted publickey") }
-
-	trust := filepath.Join(dir, "known_hosts")
-	if err = os.WriteFile(trust, []byte("[127.0.0.1]:"+strconv.Itoa(port)+" "+read("host.pub")+"\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
 	account, err := user.Current()
 	if err != nil {
 		t.Fatal(err)
 	}
 	identity, agent := filepath.Join(dir, "client"), "none"
-	target := SSHExecutionTarget{Target: c.SSHTarget{SSHTargetFields: c.SSHTargetFields{Source: "manual", Host: "127.0.0.1", Port: port, Username: account.Username, IdentityFile: &identity, IdentityAgent: &agent}}}
+	target = SSHExecutionTarget{Target: c.SSHTarget{SSHTargetFields: c.SSHTargetFields{Source: "manual", Host: "127.0.0.1", Port: port, Username: account.Username, IdentityFile: &identity, IdentityAgent: &agent}}}
+	return dir, port, target, read
+}
+
+// One sign-in must serve every channel of a connection, so a host that asks for
+// a one-time code asks once. Losing that sign-in must end the connection rather
+// than let a later channel sign in again on its own.
+func TestOpenSSHChannelsShareOneSignIn(t *testing.T) {
+	t.Parallel()
+	dir, port, target, read := loopbackSSHD(t)
+	signIns := func() int { return strings.Count(read("sshd.log"), "Accepted publickey") }
+
+	trust := filepath.Join(dir, "known_hosts")
+	if err := os.WriteFile(trust, []byte("[127.0.0.1]:"+strconv.Itoa(port)+" "+read("host.pub")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	transport, err := NewOpenSSHTransport(target, c.SSHResolvedConfig{}, trust, "/unused-native-askpass", func(context.Context, SSHQuestion) (string, error) {
 		t.Error("a trusted key login asked a question")
 		return "", errors.New("unexpected question")
@@ -392,5 +450,125 @@ func TestOpenSSHChannelsShareOneSignIn(t *testing.T) {
 	time.Sleep(200 * time.Millisecond)
 	if count := signIns(); count != 1 {
 		t.Fatalf("connection signed in again after losing its master: %d", count)
+	}
+
+	// A jump host signs in with the same profile: its key, and the host keys
+	// confirmed for it. The person's own keys and trust are never touched.
+	hop := target.Target.Username + "@127.0.0.1:" + strconv.Itoa(port)
+	route := hop + "," + hop
+	behind := target
+	behind.Target.ProxyJump = &route
+	jumped, err := NewOpenSSHTransport(behind, c.SSHResolvedConfig{}, trust, "/unused-native-askpass", func(_ context.Context, q SSHQuestion) (string, error) {
+		t.Error("a jump host asked about a host that is trusted", q.Message)
+		return "", errors.New("unexpected question")
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer jumped.Close()
+	if err = jumped.Start(ctx); err != nil {
+		t.Fatal("a jump host refused the profile's key", err)
+	}
+	if output, err := relayCommand(ctx, jumped, "echo jumped", nil); err != nil || strings.TrimSpace(string(output)) != "jumped" {
+		t.Fatalf("command behind two jump hosts: %q %v", output, err)
+	}
+}
+
+// Without a shared sign-in, as on Windows, a channel that cannot sign in must say
+// so: only a host that is out of reach is dialed again. What a remote command
+// prints about its own permissions says nothing about the sign-in.
+func TestChannelSigningInByItselfReportsARefusal(t *testing.T) {
+	t.Parallel()
+	dir, port, target, read := loopbackSSHD(t)
+	trust := filepath.Join(dir, "known_hosts")
+	if err := os.WriteFile(trust, []byte("[127.0.0.1]:"+strconv.Itoa(port)+" "+read("host.pub")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	run := func(identity, command string) error {
+		t.Helper()
+		target.Target.IdentityFile = &identity
+		transport, err := NewOpenSSHTransport(target, c.SSHResolvedConfig{}, trust, "/unused-native-askpass", func(context.Context, SSHQuestion) (string, error) {
+			return "", errors.New("unexpected question")
+		}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer transport.Close()
+		_, err = relayCommand(ctx, transport, command, nil) // Not started, so it signs in alone.
+		return err
+	}
+	requireSSHCode(t, run(filepath.Join(dir, "host"), "true"), "SSH_AUTHENTICATION_FAILED")
+	requireSSHCode(t, run(filepath.Join(dir, "client"), "echo 'Permission denied (os error 13)' >&2; exit 1"), "SSH_CONNECTION_FAILED")
+}
+
+// A changed host key can mean that someone impersonates the host. Only a person
+// confirming the key it presents may replace the trusted one, and nothing else
+// Hearth trusts may change with it.
+func TestChangedHostKeyIsReplacedOnlyOnceConfirmed(t *testing.T) {
+	t.Parallel()
+	dir, port, target, read := loopbackSSHD(t)
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	helper := filepath.Join(dir, "askpass")
+	script := "#!/bin/sh\nHEARTH_TEST_PROMPT=\"$1\" exec " + posixQuote(executable) + " '-test.run=^TestSSHAskpassChild$' -- ssh-askpass-child\n"
+	if err = os.WriteFile(helper, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	name := "[127.0.0.1]:" + strconv.Itoa(port)
+	key := func(file string) string { return strings.Join(strings.Fields(read(file))[:2], " ") }
+	other, meanwhile := "other.example "+key("client.pub"), "meanwhile.example "+key("client.pub")
+	trust := filepath.Join(dir, "known_hosts")
+	stale := other + "\n" + name + " " + key("client.pub") + "\n"
+	if err = os.WriteFile(trust, []byte(stale), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	connect := func() error {
+		transport, err := OpenSSHConnector(helper)(ctx, target, c.SSHResolvedConfig{}, trust, func(context.Context, SSHQuestion) (string, error) {
+			t.Error("connecting asked to trust the host")
+			return "", errors.New("unexpected question")
+		})
+		if err == nil {
+			transport.Close()
+		}
+		return err
+	}
+	var change *sshHostKeyChange
+	if err = connect(); !errors.As(err, &change) || change.name != name || !change.renewable(trust) {
+		t.Fatal("a changed key was not refused as one", err)
+	}
+	renew := OpenSSHHostKeyRenewal(helper)
+	canceled := sshPromptError("SSH_AUTHENTICATION_CANCELED", "canceled")
+	err = renew(ctx, target, c.SSHResolvedConfig{}, trust, name, func(context.Context, SSHQuestion) (string, error) { return "", canceled })
+	if !isSSHCode(err, "SSH_AUTHENTICATION_CANCELED") || read("known_hosts") != strings.TrimSpace(stale) {
+		t.Fatal("declining the new key changed what is trusted", err, read("known_hosts"))
+	}
+	presented, err := exec.Command("ssh-keygen", "-lf", filepath.Join(dir, "host.pub")).Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = renew(ctx, target, c.SSHResolvedConfig{}, trust, name, func(_ context.Context, q SSHQuestion) (string, error) {
+		if !q.Changed || q.Fingerprint == nil || !strings.Contains(string(presented), *q.Fingerprint) {
+			t.Error("the person was not shown the key that replaces the trusted one", q)
+		}
+		// Another host is trusted while the person decides.
+		if err := os.WriteFile(trust, []byte(stale+meanwhile+"\n"), 0o600); err != nil {
+			t.Error(err)
+		}
+		return "yes", nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := read("known_hosts"); got != other+"\n"+meanwhile+"\n"+name+" "+key("host.pub") {
+		t.Fatal("replacing one key changed more than that host's trust", got)
+	}
+	if err = connect(); err != nil {
+		t.Fatal("the confirmed key is still refused", err)
 	}
 }

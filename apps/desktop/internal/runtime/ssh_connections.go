@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -41,7 +42,27 @@ type sshManagedConnection struct {
 	done       chan struct{}
 	result     c.SSHConnectionState
 	err        error
+	// automatic is an attempt the manager started by itself. It asks nobody
+	// for credentials, unless a caller joins it.
+	automatic bool
+	// recovering keeps redialing after a connection dropped on its own, until
+	// it is back, someone disconnects it, or it needs a person.
+	recovering bool
+	attempts   int
+	redial     *time.Timer
+	redialed   chan struct{} // Closed once the wait for the next attempt ends.
+	// lookup names the host in known_hosts, and changed is the key of it or of
+	// a jump host that is no longer the trusted one.
+	lookup  string
+	changed *sshHostKeyChange
+	// renews is the refusal this attempt follows, once a person asked to trust
+	// the new key.
+	renews *sshManagedConnection
 }
+
+// sshRedialDelays spaces the attempts to restore a dropped connection. The
+// last one repeats.
+var sshRedialDelays = []time.Duration{time.Second, 2 * time.Second, 5 * time.Second, 10 * time.Second, 20 * time.Second}
 
 // SSHConnectionManager owns generations independently of callers. Canceling an
 // RPC wait does not cancel another caller's shared connection attempt.
@@ -58,14 +79,46 @@ type SSHConnectionManager struct {
 	order       []string
 	effects     []func()
 	delivering  bool
+	restored    func(string)
+	redials     []time.Duration
+	renewal     SSHHostKeyRenewal
 }
 
 func NewSSHConnectionManager(targets SSHConnectionTargets, events *RuntimeEventBus, trustPath string, connector SSHTransportConnector) *SSHConnectionManager {
 	if targets == nil || events == nil || connector == nil {
 		panic("SSH connections require targets, events and a transport connector")
 	}
-	return &SSHConnectionManager{targets: targets, events: events, trustPath: trustPath, connector: connector, prompts: NewSSHPromptManager(events), connections: map[string]*sshManagedConnection{}}
+	return &SSHConnectionManager{targets: targets, events: events, trustPath: trustPath, connector: connector, prompts: NewSSHPromptManager(events), redials: sshRedialDelays, connections: map[string]*sshManagedConnection{}}
 }
+
+// OnRestored receives each host whose dropped connection the manager brought
+// back. Set it before the first connection.
+func (m *SSHConnectionManager) OnRestored(receive func(string)) { m.restored = receive }
+
+// RenewHostKeysWith sets how a changed host key is confirmed. Set it before the
+// first connection.
+func (m *SSHConnectionManager) RenewHostKeysWith(renewal SSHHostKeyRenewal) { m.renewal = renewal }
+
+// AskWhile cancels every question once desktop, the stream its requests come
+// on, ends. Nobody can answer then, and the Runtime exits only after the
+// requests it accepted settle.
+func (m *SSHConnectionManager) AskWhile(desktop io.ReadCloser) io.ReadCloser {
+	return sshAskingInput{desktop, m.prompts.Close}
+}
+
+type sshAskingInput struct {
+	io.ReadCloser
+	ended func()
+}
+
+func (i sshAskingInput) Read(p []byte) (int, error) {
+	n, err := i.ReadCloser.Read(p)
+	if err != nil {
+		i.ended()
+	}
+	return n, err
+}
+
 func copySSHState(state c.SSHConnectionState) c.SSHConnectionState {
 	if state.Error != nil {
 		value := *state.Error
@@ -149,6 +202,80 @@ func (m *SSHConnectionManager) AuthenticationScope(id string) (*SSHAuthenticatio
 	return m.prompts.NewScope(id)
 }
 func (m *SSHConnectionManager) Connect(ctx context.Context, id string) (c.SSHConnectionState, error) {
+	for {
+		state, err := m.join(ctx, id, nil, nil)
+		// The automatic attempt this call joined had already given up on asking.
+		if !isSSHCode(err, sshAuthenticationRequired) {
+			return state, err
+		}
+	}
+}
+
+// TrustChangedKey connects a host that was refused because its key changed. The
+// person confirms the key it presents now before that key replaces the old one.
+func (m *SSHConnectionManager) TrustChangedKey(ctx context.Context, id string) (c.SSHConnectionState, error) {
+	m.mu.Lock()
+	refused := m.connections[id]
+	if refused == nil || refused.state.Status != "error" || refused.changed == nil || m.renewal == nil {
+		refused = nil
+	}
+	m.mu.Unlock()
+	if refused == nil {
+		return m.Connect(ctx, id)
+	}
+	return m.join(ctx, id, nil, refused)
+}
+
+// Await returns the host's transport, waiting for a connection in progress. It
+// connects a host nobody has connected yet, but never one that someone
+// disconnected or that failed, so a page polling in the background cannot. Nor
+// does it hurry a dropped host's redials or have them ask for a sign-in.
+func (m *SSHConnectionManager) Await(ctx context.Context, id string) (SSHTransport, error) {
+	for {
+		m.mu.Lock()
+		conn := m.connections[id]
+		if conn == nil {
+			m.mu.Unlock()
+			if _, err := m.Connect(ctx, id); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		var settled <-chan struct{}
+		if conn.connecting {
+			settled = conn.done
+		} else if conn.state.Status == "connecting" {
+			settled = conn.redialed
+		}
+		m.mu.Unlock()
+		if settled == nil {
+			return m.RequireTransport(id)
+		}
+		select {
+		case <-settled:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+}
+
+const sshAuthenticationRequired = "SSH_AUTHENTICATION_REQUIRED"
+
+func isSSHCode(err error, codes ...string) bool {
+	var failure *c.RuntimeError
+	return errors.As(err, &failure) && slices.Contains(codes, failure.Code)
+}
+
+// retryableSSHFailure reports failures that time or the network can repair.
+func retryableSSHFailure(err error) bool {
+	return isSSHCode(err, "SSH_CONNECTION_FAILED", "SSH_CONNECTION_LOST", "SSH_CONNECTION_STALE")
+}
+
+// join shares the attempt in progress or starts one. The manager's own attempts
+// name the dropped connection they redial, and end once it is no longer waiting
+// for them: someone may disconnect the host just as its redial comes due.
+func (m *SSHConnectionManager) join(ctx context.Context, id string, redials, renews *sshManagedConnection) (c.SSHConnectionState, error) {
+	automatic := redials != nil
 	m.mu.Lock()
 	if m.closed {
 		m.mu.Unlock()
@@ -159,7 +286,12 @@ func (m *SSHConnectionManager) Connect(ctx context.Context, id string) (c.SSHCon
 		return c.SSHConnectionState{}, sshPromptError("SSH_TARGET_REMOVE_BLOCKED", "The SSH target is being updated.")
 	}
 	conn := m.connections[id]
+	if automatic && (!m.currentLocked(redials) || redials.state.Status != "connecting") {
+		m.mu.Unlock()
+		return c.SSHConnectionState{}, staleSSHConnection()
+	}
 	if conn != nil && conn.connecting {
+		conn.automatic = conn.automatic && automatic
 		m.mu.Unlock()
 		return awaitSSHConnection(ctx, conn)
 	}
@@ -178,9 +310,13 @@ func (m *SSHConnectionManager) Connect(ctx context.Context, id string) (c.SSHCon
 		return c.SSHConnectionState{}, err
 	}
 	attempt, cancel := context.WithCancel(context.Background())
-	conn = &sshManagedConnection{ctx: attempt, cancel: cancel, scope: scope, connecting: true, done: make(chan struct{}), state: c.SSHConnectionState{ConnectionProfileID: id, Generation: scope.Generation(), Status: "connecting"}}
-	if m.connections[id] == nil {
+	previous := conn
+	conn = &sshManagedConnection{ctx: attempt, cancel: cancel, scope: scope, connecting: true, automatic: automatic, renews: renews, done: make(chan struct{}), state: c.SSHConnectionState{ConnectionProfileID: id, Generation: scope.Generation(), Status: "connecting"}}
+	if previous == nil {
 		m.order = append(m.order, id)
+	} else if previous.recovering && previous.state.Status == "connecting" {
+		conn.recovering, conn.attempts = true, previous.attempts+1
+		previous.stopRedialLocked()
 	}
 	m.connections[id] = conn
 	m.publishLocked(conn)
@@ -217,9 +353,42 @@ func (m *SSHConnectionManager) connect(conn *sshManagedConnection) {
 			code = runtimeErr.Code
 			message = runtimeErr.Message
 		}
-		conn.state.Status = "error"
-		conn.state.Error = &c.SSHError{Code: code, Message: message}
-		m.publishLocked(conn)
+		switch {
+		case conn.recovering && retryableSSHFailure(err):
+			// Still connecting. Publishing each failed attempt would only flicker.
+			m.redialLaterLocked(conn)
+		case code == "SSH_AUTHENTICATION_CANCELED" && conn.renews != nil && conn.changed == nil:
+			// Not trusting the new key leaves the host refused as before.
+			conn.changed = conn.renews.changed
+			conn.state.Status = "error"
+			conn.state.Error = conn.renews.state.Error
+			m.publishLocked(conn)
+		case code == "SSH_AUTHENTICATION_CANCELED" || code == sshAuthenticationRequired:
+			// Declining to sign in is a choice, not a failure.
+			conn.state.Status = "disconnected"
+			m.publishLocked(conn)
+		default:
+			conn.state.Status = "error"
+			conn.state.Error = &c.SSHError{Code: code, Message: message}
+			if change := (*sshHostKeyChange)(nil); errors.As(err, &change) {
+				if !strings.EqualFold(change.name, conn.lookup) {
+					conn.state.Error.JumpHost = change.name
+				}
+				if change.renewable(m.trustPath) {
+					conn.changed = change
+				} else {
+					conn.state.Error.KnownHosts = change.file
+				}
+			}
+			m.publishLocked(conn)
+		}
+	}
+	if err == nil && conn.recovering && m.currentLocked(conn) {
+		conn.recovering, conn.attempts = false, 0
+		if m.restored != nil {
+			id := conn.state.ConnectionProfileID
+			m.effects = append(m.effects, func() { m.restored(id) })
+		}
 	}
 	// Publish the state before resolving shared callers, as the original Promise
 	// does. Queue settlement too when a reentrant event is already draining.
@@ -234,6 +403,25 @@ func (m *SSHConnectionManager) connect(conn *sshManagedConnection) {
 	m.mu.Unlock()
 	m.drain()
 }
+
+func (m *SSHConnectionManager) redialLaterLocked(conn *sshManagedConnection) {
+	conn.recovering = true
+	delay := m.redials[min(conn.attempts, len(m.redials)-1)]
+	conn.redialed = make(chan struct{})
+	conn.redial = time.AfterFunc(delay, func() {
+		<-conn.done // The failed attempt settles first, or this one would join it.
+		_, _ = m.join(conn.ctx, conn.state.ConnectionProfileID, conn, nil)
+	})
+}
+
+// stopRedialLocked ends the wait for the next attempt, if there is one.
+func (conn *sshManagedConnection) stopRedialLocked() {
+	if conn.redial != nil {
+		conn.redial.Stop()
+		close(conn.redialed)
+		conn.redial = nil
+	}
+}
 func (m *SSHConnectionManager) establish(conn *sshManagedConnection) error {
 	target, config, err := m.targets.ResolveExecutionTarget(conn.ctx, conn.state.ConnectionProfileID)
 	if err != nil {
@@ -242,9 +430,16 @@ func (m *SSHConnectionManager) establish(conn *sshManagedConnection) error {
 	if err = m.current(conn); err != nil {
 		return err
 	}
-	transport, err := m.connector(conn.ctx, target, *config, m.trustPath, func(ctx context.Context, q SSHQuestion) (string, error) {
+	conn.lookup = sshHostLookup(config)
+	ask := func(ctx context.Context, q SSHQuestion) (string, error) {
 		if err := m.current(conn); err != nil {
 			return "", err
+		}
+		m.mu.Lock()
+		automatic := conn.automatic
+		m.mu.Unlock()
+		if automatic {
+			return "", sshPromptError(sshAuthenticationRequired, "Connect the SSH host again to sign in.")
 		}
 		result, err := conn.scope.Ask(q)
 		if err != nil {
@@ -258,7 +453,17 @@ func (m *SSHConnectionManager) establish(conn *sshManagedConnection) error {
 		case <-conn.ctx.Done():
 			return "", staleSSHConnection()
 		}
-	})
+	}
+	if conn.renews != nil {
+		if err := m.renewal(conn.ctx, target, *config, m.trustPath, conn.renews.changed.name, ask); err != nil {
+			return err
+		}
+		if err := m.current(conn); err != nil {
+			return err
+		}
+		conn.renews = nil // The new key is trusted, whatever the sign-in brings.
+	}
+	transport, err := m.connector(conn.ctx, target, *config, m.trustPath, ask)
 	if err != nil {
 		return err
 	}
@@ -273,7 +478,10 @@ func (m *SSHConnectionManager) establish(conn *sshManagedConnection) error {
 	transport.OnClose(func() {
 		m.mu.Lock()
 		if m.currentLocked(conn) && conn.state.Status == "connected" {
-			conn.state.Status = "disconnected"
+			// The host went away by itself, so bring it back.
+			conn.state.Status = "connecting"
+			conn.state.Transport = nil
+			m.redialLaterLocked(conn)
 			m.publishLocked(conn)
 			m.effects = append(m.effects, conn.scope.Close)
 		}
@@ -382,6 +590,7 @@ func (m *SSHConnectionManager) assertRemovableLocked(id string) error {
 func (m *SSHConnectionManager) disconnectLocked(conn *sshManagedConnection) {
 	conn.state.Status = "disconnected"
 	conn.cancel()
+	conn.stopRedialLocked()
 	m.publishLocked(conn)
 	transport := conn.transport
 	m.effects = append(m.effects, func() {

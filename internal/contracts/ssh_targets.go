@@ -136,7 +136,11 @@ func ParseSSHTargetUpdate(data []byte) (SSHTargetUpdate, error) {
 		value.ProxyCommand = &v
 	}
 	if _, ok := o.fields["proxyJump"]; ok {
-		v := o.safeSSHText("proxyJump")
+		// As with the identity, an empty field removes the jump host.
+		v := o.text("proxyJump", 0, 4096)
+		if v != "" {
+			v = o.safeSSHText("proxyJump")
+		}
 		value.ProxyJump = &v
 	}
 	return value, o.err
@@ -191,6 +195,9 @@ func (p SSHTargetUpdate) Apply(current SSHTarget, updatedAt string) (*SSHTarget,
 	}
 	if p.ProxyJump != nil {
 		current.ProxyJump = p.ProxyJump
+		if *p.ProxyJump == "" {
+			current.ProxyJump = nil
+		}
 	}
 	current.UpdatedAt = updatedAt
 	raw, err = json.Marshal(current)

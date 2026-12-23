@@ -10,6 +10,12 @@ import (
 type SSHError struct {
 	Code    string `json:"code"`
 	Message string `json:"message"`
+	// JumpHost names the jump host a changed key belongs to, when it is not the
+	// host itself.
+	JumpHost string `json:"jumpHost,omitempty"`
+	// KnownHosts is the file of the person's own that holds a changed key. Hearth
+	// can replace the key only while this is empty.
+	KnownHosts string `json:"knownHosts,omitempty"`
 }
 type SSHConnectionState struct {
 	ConnectionProfileID string    `json:"connectionProfileId"`
@@ -26,6 +32,10 @@ type SSHPrompt struct {
 	Message             string  `json:"message"`
 	Fingerprint         *string `json:"fingerprint,omitempty"`
 	Algorithm           *string `json:"algorithm,omitempty"`
+	// Rejected marks a question asked again because its last answer was wrong.
+	Rejected bool `json:"rejected,omitempty"`
+	// Changed marks a host key that would replace one trusted before.
+	Changed bool `json:"changed,omitempty"`
 }
 
 // SSHPasswordlessAction scopes a key operation to its profile. Revocation also
@@ -119,6 +129,12 @@ func (o *schemaObject) sshError(key string) *SSHError {
 	}
 	child := o.child(key)
 	value := &SSHError{Code: child.text("code", 0, -1), Message: child.text("message", 0, -1)}
+	if _, ok := child.fields["jumpHost"]; ok {
+		value.JumpHost = child.text("jumpHost", 0, 1024)
+	}
+	if _, ok := child.fields["knownHosts"]; ok {
+		value.KnownHosts = child.text("knownHosts", 0, 4096)
+	}
 	o.accept(key, child.err)
 	return value
 }
@@ -137,6 +153,12 @@ func parseSSHState(data []byte) (*SSHConnectionState, error) {
 func parseSSHPrompt(data []byte) (*SSHPrompt, error) {
 	o := readSchemaObject(data)
 	prompt := &SSHPrompt{ID: o.uuid("id"), ConnectionProfileID: o.text("connectionProfileId", 1, -1), Generation: o.uuid("generation"), Kind: o.oneOf("kind", "host-key", "password", "passphrase", "challenge"), Message: o.text("message", 0, 8192), Fingerprint: o.optionalText("fingerprint", 0, 256), Algorithm: o.optionalText("algorithm", 0, 256)}
+	if _, ok := o.fields["rejected"]; ok {
+		prompt.Rejected = o.boolean("rejected")
+	}
+	if _, ok := o.fields["changed"]; ok {
+		prompt.Changed = o.boolean("changed")
+	}
 	return prompt, o.err
 }
 func parseSSHAuthorization(data []byte) (SSHPasswordlessAuthorization, error) {

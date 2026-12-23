@@ -79,6 +79,7 @@ func runRuntime(ctx context.Context, options runtimeOptions) (err error) {
 		return err
 	}
 	connections := r.NewSSHConnectionManager(targets, events, knownHosts, r.OpenSSHConnector(helper))
+	connections.RenewHostKeysWith(r.OpenSSHHostKeyRenewal(helper))
 	defer connections.Close()
 	keys := r.NewSSHPasswordless(filepath.Join(options.root, "ssh", "managed-keys"), helper, targets, connections)
 	defer keys.Close()
@@ -316,6 +317,7 @@ func runRuntime(ctx context.Context, options runtimeOptions) (err error) {
 	defer remoteHosts.Close()
 	bindings := r.NewRemoteProjectBindings(storage, remoteHosts, queue, snapshots, resources)
 	remoteHosts.AttachBindings(bindings)
+	connections.OnRestored(remoteHosts.RestoreHost)
 	remoteHosts.AttachChatNavigation(navigation)
 	scripts.AttachRelay(remoteHosts.Relay)
 	scripts.AttachRuns(terminals, events)
@@ -389,7 +391,7 @@ func runRuntime(ctx context.Context, options runtimeOptions) (err error) {
 		events:      events,
 		sessions:    sessions,
 	}
-	err = r.ServeContextWithEvents(ctx, os.Stdin, os.Stdout, events, requests.handle)
+	err = r.ServeContextWithEvents(ctx, connections.AskWhile(os.Stdin), os.Stdout, events, requests.handle)
 	stopBackground()
 	if err != nil && ctx.Err() == nil {
 		log.Print(err)

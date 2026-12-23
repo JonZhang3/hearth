@@ -125,11 +125,189 @@ func TestSSHConnectionSharedAttemptAndOwnership(t *testing.T) {
 		t.Fatal(err)
 	}
 	transport.Close()
-	if manager.List()[0].Status != "disconnected" {
+	if manager.List()[0].Status == "connected" {
 		t.Fatal("transport close left worktree connected")
 	}
 	if _, err := manager.RequireTransport(id); err == nil {
 		t.Fatal("disconnected transport exposed")
+	}
+}
+
+// waitSSHStatus follows a connection the manager changes on its own.
+func waitSSHStatus(t *testing.T, manager *SSHConnectionManager, status string) {
+	t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+		if manager.List()[0].Status == status {
+			return
+		}
+	}
+	t.Fatalf("connection stayed %q, want %q", manager.List()[0].Status, status)
+}
+
+// A dropped connection comes back by itself, also after failed attempts. It
+// never asks for a password nobody is waiting to type, and never redials a
+// host someone disconnected.
+func TestDroppedSSHConnectionReturnsUnattended(t *testing.T) {
+	t.Parallel()
+	var mu sync.Mutex
+	var dials int
+	var current *connectionTestTransport
+	outcome := func() error { return nil }
+	events, _ := NewRuntimeEventBus("connections")
+	manager := NewSSHConnectionManager(&connectionTestTargets{}, events, "unused", func(ctx context.Context, _ SSHExecutionTarget, _ c.SSHResolvedConfig, _ string, ask func(context.Context, SSHQuestion) (string, error)) (SSHTransport, error) {
+		mu.Lock()
+		dials++
+		fail := outcome
+		mu.Unlock()
+		if err := fail(); err != nil {
+			if isSSHCode(err, "ASK") {
+				_, err = ask(ctx, SSHQuestion{Kind: "password", Message: "Password:"})
+			}
+			return nil, err
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		current = &connectionTestTransport{kind: "ssh2"}
+		return current, nil
+	})
+	defer manager.Close()
+	// The last delay is never reached: a host that came back starts over.
+	manager.redials = []time.Duration{time.Millisecond, time.Millisecond, time.Millisecond, time.Millisecond, time.Hour}
+	restored := make(chan string, 4)
+	manager.OnRestored(func(id string) { restored <- id })
+	drop := func(next func() error) {
+		mu.Lock()
+		outcome = next
+		transport := current
+		mu.Unlock()
+		transport.Close()
+	}
+	id := uuid.NewString()
+	if _, err := manager.Connect(t.Context(), id); err != nil {
+		t.Fatal(err)
+	}
+	failures := 0
+	drop(func() error {
+		if failures++; failures <= 3 {
+			return sshPromptError("SSH_CONNECTION_FAILED", "unreachable")
+		}
+		return nil
+	})
+	select {
+	case host := <-restored:
+		if host != id {
+			t.Fatal("restored another host")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the dropped connection never came back")
+	}
+	waitSSHStatus(t, manager, "connected")
+
+	drop(func() error { return sshPromptError("ASK", "") })
+	waitSSHStatus(t, manager, "disconnected")
+	if len(manager.ListPrompts()) != 0 {
+		t.Fatal("an unattended attempt asked for a password")
+	}
+
+	mu.Lock()
+	outcome = func() error { return nil }
+	mu.Unlock()
+	if _, err := manager.Connect(t.Context(), id); err != nil {
+		t.Fatal(err)
+	}
+	drop(func() error { return sshPromptError("SSH_CONNECTION_FAILED", "unreachable") })
+	waitSSHStatus(t, manager, "connecting")
+	manager.Disconnect(id)
+	mu.Lock()
+	before := dials
+	mu.Unlock()
+	time.Sleep(50 * time.Millisecond)
+	mu.Lock()
+	defer mu.Unlock()
+	if dials > before+1 || manager.List()[0].Status != "disconnected" {
+		t.Fatalf("redialed a host after its user disconnected it: %d attempts", dials-before)
+	}
+}
+
+// Once a person trusts a host's new key, changing their mind about the password
+// only leaves the host disconnected. It must not claim that the key is still
+// refused, which would have them trust it again.
+func TestCancelingTheSignInKeepsTheTrustedKey(t *testing.T) {
+	t.Parallel()
+	canceled := sshPromptError("SSH_AUTHENTICATION_CANCELED", "canceled")
+	changed := &sshHostKeyChange{error: sshPromptError("SSH_HOST_KEY_CHANGED", "changed"), name: "host", file: "unused"}
+	var refusal error = changed
+	manager := connectionTestManager(&connectionTestTargets{}, func() (SSHTransport, error) { return nil, refusal })
+	defer manager.Close()
+	declined := canceled
+	manager.RenewHostKeysWith(func(context.Context, SSHExecutionTarget, c.SSHResolvedConfig, string, string, func(context.Context, SSHQuestion) (string, error)) error {
+		return declined
+	})
+	id := uuid.NewString()
+	_, err := manager.Connect(t.Context(), id)
+	requireSSHCode(t, err, "SSH_HOST_KEY_CHANGED")
+
+	_, err = manager.TrustChangedKey(t.Context(), id)
+	requireSSHCode(t, err, "SSH_AUTHENTICATION_CANCELED")
+	if state := manager.List()[0]; state.Status != "error" || state.Error == nil || state.Error.Code != "SSH_HOST_KEY_CHANGED" {
+		t.Fatalf("a key nobody trusted no longer shows as changed: %+v", state)
+	}
+
+	declined, refusal = nil, canceled
+	_, err = manager.TrustChangedKey(t.Context(), id)
+	requireSSHCode(t, err, "SSH_AUTHENTICATION_CANCELED")
+	if state := manager.List()[0]; state.Status != "disconnected" || state.Error != nil {
+		t.Fatalf("the trusted key still shows as refused: %+v", state)
+	}
+}
+
+// A page left open keeps asking for its host. While the host is away that must
+// neither hurry the redials nor ask for a password nobody expects, and a redial
+// that comes due as the person disconnects must not bring the host back.
+func TestWaitingForADroppedSSHHostLeavesItsRedialsAlone(t *testing.T) {
+	t.Parallel()
+	var dials atomic.Int32
+	var current atomic.Pointer[connectionTestTransport]
+	manager := connectionTestManager(&connectionTestTargets{}, func() (SSHTransport, error) {
+		dials.Add(1)
+		current.Store(&connectionTestTransport{kind: "ssh2"})
+		return current.Load(), nil
+	})
+	defer manager.Close()
+	manager.redials = []time.Duration{time.Hour}
+	id := uuid.NewString()
+	if _, err := manager.Await(t.Context(), id); err != nil {
+		t.Fatal("a page could not connect its host for the first time", err)
+	}
+	current.Load().Close()
+	hurried, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	if _, err := manager.Await(hurried, id); !errors.Is(err, context.DeadlineExceeded) || dials.Load() != 1 {
+		t.Fatalf("a waiting page made the host be dialed %d times: %v", dials.Load()-1, err)
+	}
+	found := make(chan error, 1)
+	go func() { _, err := manager.Await(t.Context(), id); found <- err }()
+	manager.mu.Lock()
+	dropped := manager.connections[id]
+	manager.mu.Unlock()
+	if _, err := manager.join(t.Context(), id, dropped, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-found; err != nil {
+		t.Fatal("a waiting page did not get the host that came back", err)
+	}
+
+	current.Load().Close()
+	manager.mu.Lock()
+	dropped = manager.connections[id]
+	manager.mu.Unlock()
+	go func() { _, err := manager.Await(t.Context(), id); found <- err }()
+	manager.Disconnect(id)
+	if err := <-found; err == nil {
+		t.Fatal("a page got a host its user disconnected")
+	}
+	if _, err := manager.join(t.Context(), id, dropped, nil); err == nil || dials.Load() != 2 || manager.List()[0].Status != "disconnected" {
+		t.Fatal("a late redial brought back a host its user disconnected")
 	}
 }
 
@@ -215,6 +393,46 @@ func TestSSHConnectionShutdownCancelsOperationPrompts(t *testing.T) {
 	requireSSHCode(t, manager.Answer(c.SSHPromptAnswer{ID: prompt.ID, Generation: prompt.Generation, Accepted: true}), "SSH_PROMPT_EXPIRED")
 	_, err = manager.AuthenticationScope(uuid.NewString())
 	requireSSHCode(t, err, "RUNTIME_CLOSED")
+}
+
+// A Runtime whose desktop is gone must exit, or it keeps the data directory and
+// Hearth cannot start again: nobody is left to answer what SSH asks.
+func TestRuntimeExitsWhenItsDesktopEndsDuringAnSSHQuestion(t *testing.T) {
+	t.Parallel()
+	manager := connectionTestManager(&connectionTestTargets{}, func() (SSHTransport, error) {
+		return nil, errors.New("unused")
+	})
+	defer manager.Close()
+	input, desktop := io.Pipe()
+	asked := make(chan struct{})
+	done := make(chan error, 1)
+	go func() {
+		done <- ServeContext(t.Context(), manager.AskWhile(input), io.Discard, func(context.Context, c.Request) (any, error) {
+			scope, err := manager.AuthenticationScope(uuid.NewString())
+			if err != nil {
+				return nil, err
+			}
+			answer, err := scope.Ask(SSHQuestion{Kind: "password", Message: "Password:"})
+			close(asked)
+			if err != nil {
+				return nil, err
+			}
+			return nil, (<-answer).Err
+		})
+	}()
+	if _, err := io.WriteString(desktop, `{"kind":"request","id":"connect","method":"sshConnection.connect"}`+"\n"); err != nil {
+		t.Fatal(err)
+	}
+	<-asked
+	_ = desktop.Close()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the Runtime still waits for an answer")
+	}
 }
 
 type remoteHostTestConnector func(context.Context, string) error

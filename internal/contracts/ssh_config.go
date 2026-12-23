@@ -20,6 +20,7 @@ type SSHResolvedConfig struct {
 	GlobalKnownHostsFiles []string `json:"globalKnownHostsFiles"`
 	StrictHostKeyChecking string   `json:"strictHostKeyChecking"`
 	HostKeyAlias          *string  `json:"hostKeyAlias,omitempty"`
+	ConnectTimeout        *int     `json:"connectTimeout,omitempty"` // Seconds.
 }
 
 func (o *schemaObject) safeSSHTextArray(key string) []string {
@@ -34,6 +35,10 @@ func (o *schemaObject) safeSSHTextArray(key string) []string {
 func ParseSSHResolvedConfig(data []byte) (*SSHResolvedConfig, error) {
 	o := readSchemaObject(data)
 	value := &SSHResolvedConfig{Hostname: o.safeSSHText("hostname"), User: o.optionalSafeSSHText("user"), Port: int(o.number("port", 1, 65535, true)), IdentityFiles: o.safeSSHTextArray("identityFiles"), IdentityAgent: o.optionalSafeSSHText("identityAgent"), IdentitiesOnly: o.boolean("identitiesOnly"), ForwardAgent: o.boolean("forwardAgent"), GSSAPIAuthentication: o.optionalSSHBool("gssapiAuthentication"), ProxyCommand: o.optionalSafeSSHText("proxyCommand"), ProxyJump: o.optionalSafeSSHText("proxyJump"), ControlMaster: o.text("controlMaster", 0, -1), ControlPath: o.optionalSafeSSHText("controlPath"), ControlPersist: o.text("controlPersist", 0, -1), UserKnownHostsFiles: o.safeSSHTextArray("userKnownHostsFiles"), GlobalKnownHostsFiles: o.safeSSHTextArray("globalKnownHostsFiles"), StrictHostKeyChecking: o.text("strictHostKeyChecking", 0, -1), HostKeyAlias: o.optionalSafeSSHText("hostKeyAlias")}
+	if _, ok := o.fields["connectTimeout"]; ok {
+		seconds := int(o.number("connectTimeout", 0, 1<<31-1, true))
+		value.ConnectTimeout = &seconds
+	}
 	return value, o.err
 }
 

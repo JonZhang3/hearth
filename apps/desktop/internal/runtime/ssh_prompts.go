@@ -14,6 +14,8 @@ import (
 type SSHQuestion struct {
 	Kind, Message          string
 	Fingerprint, Algorithm *string
+	Rejected               bool
+	Changed                bool // The key replaces one trusted before.
 }
 type SSHAnswerResult struct {
 	Value string
@@ -77,7 +79,7 @@ func (s *SSHAuthenticationScope) Ask(question SSHQuestion) (<-chan SSHAnswerResu
 		m.mu.Unlock()
 		return nil, sshPromptError("SSH_PROMPT_LIMIT", "Too many SSH authentication requests.")
 	}
-	prompt := c.SSHPrompt{ID: uuid.NewString(), ConnectionProfileID: s.host, Generation: s.generation, Kind: question.Kind, Message: question.Message, Fingerprint: question.Fingerprint, Algorithm: question.Algorithm}
+	prompt := c.SSHPrompt{ID: uuid.NewString(), ConnectionProfileID: s.host, Generation: s.generation, Kind: question.Kind, Message: question.Message, Fingerprint: question.Fingerprint, Algorithm: question.Algorithm, Rejected: question.Rejected, Changed: question.Changed}
 	raw, err := json.Marshal(c.SSHConnectionEvent{Type: "ssh.prompt", Prompt: &prompt})
 	if err != nil {
 		m.mu.Unlock()

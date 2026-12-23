@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	c "github.com/JonZhang3/hearth/internal/contracts"
+	"log"
 	"slices"
 	"sync"
 	"time"
@@ -132,6 +133,21 @@ func (h *RemoteHosts) AttachBindings(bindings *RemoteProjectBindings) {
 	bindings.refreshAgents = h.requestAgentRefresh
 	bindings.forgetAgents = h.forgetWorktreeAgents
 	h.bindings = bindings
+}
+
+// RestoreHost reattaches a host once its dropped connection is back, so its
+// Chats, files and Terminals continue without a request having to ask first.
+func (h *RemoteHosts) RestoreHost(id string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.closed {
+		return
+	}
+	h.workers.Go(func() {
+		if err := h.ConnectHost(h.ctx, id); err != nil && h.ctx.Err() == nil {
+			log.Printf("Restore SSH host: %v", err)
+		}
+	})
 }
 func (h *RemoteHosts) Label(id string) (string, error) { return h.connections.Label(id) }
 func (h *RemoteHosts) Relay(ctx context.Context, id string) (*RemoteRPCClient, error) {

@@ -53,6 +53,66 @@ func TestOpenSSHChannelTrustPolicy(t *testing.T) {
 	}
 }
 
+// OpenSSH counts the time a person takes to sign in to a jump host as time to
+// connect to the host behind it. Only a host reached directly may be given up on
+// quickly, and a limit the person configured is theirs.
+func TestSigningInToAJumpHostIsNotCutShort(t *testing.T) {
+	t.Parallel()
+	ssh := FindSystemSSH()
+	if ssh == "" {
+		t.Skip("system OpenSSH unavailable")
+	}
+	const signIn = 180 // Seconds a person has to sign in.
+	timeout := func(args []string) int {
+		t.Helper()
+		output, err := exec.Command(ssh, append([]string{"-G"}, args...)...).Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		config, err := ParseSSHGOutput(string(output))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if config.ConnectTimeout == nil {
+			return 0
+		}
+		return *config.ConnectTimeout
+	}
+	manual := func(change func(*c.SSHTargetFields)) []string {
+		fields := c.SSHTargetFields{Source: "manual", Host: "hearth-policy.invalid", Username: "hearth", Port: 22}
+		change(&fields)
+		return OpenSSHLaunchArgs(SSHExecutionTarget{Target: c.SSHTarget{SSHTargetFields: fields}}, c.SSHResolvedConfig{}, "/trust", "", nil, nil)
+	}
+	if direct := timeout(manual(func(*c.SSHTargetFields) {})); direct <= 0 || direct >= 60 {
+		t.Fatalf("a host that does not answer keeps the person waiting %d s", direct)
+	}
+	one, two, command := "a@one.invalid", "a@one.invalid,b@two.invalid", "nc one.invalid 22"
+	for name, args := range map[string][]string{
+		"jump host":     manual(func(f *c.SSHTargetFields) { f.ProxyJump = &one }),
+		"jump hosts":    manual(func(f *c.SSHTargetFields) { f.ProxyJump = &two }),
+		"proxy command": manual(func(f *c.SSHTargetFields) { f.ProxyCommand = &command }),
+		"imported jump": OpenSSHLaunchArgs(SSHExecutionTarget{Target: c.SSHTarget{SSHTargetFields: c.SSHTargetFields{Source: "ssh-config", Host: "hearth-policy.invalid"}}}, c.SSHResolvedConfig{ProxyJump: &one}, "/trust", "", nil, nil),
+	} {
+		if got := timeout(args); got < signIn {
+			t.Errorf("%s: signing in is cut off after %d s", name, got)
+		}
+	}
+	// The second hop waits for the sign-in to the first, which is reached directly.
+	route, err := sshJumpCommand(two, []string{"-F", "none"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	outer, inner, _ := strings.Cut(route, "ProxyCommand=")
+	if !strings.Contains(outer, "ConnectTimeout=900") || !strings.Contains(inner, "ConnectTimeout=15") {
+		t.Fatalf("the hops have the wrong limits: %s", route)
+	}
+	own := 40
+	args := OpenSSHLaunchArgs(SSHExecutionTarget{Target: c.SSHTarget{SSHTargetFields: c.SSHTargetFields{Source: "ssh-config", Host: "hearth-policy.invalid"}}}, c.SSHResolvedConfig{ConnectTimeout: &own}, "/trust", "", nil, nil)
+	if strings.Contains(strings.Join(args, " "), "ConnectTimeout") {
+		t.Fatal("the person's own limit was replaced")
+	}
+}
+
 // Manual profiles must not inherit a user's wildcard destination, proxy or
 // authentication configuration. Managed keys must remain Runtime-only.
 func TestSSHManualResolutionAndManagedIdentityOwnership(t *testing.T) {

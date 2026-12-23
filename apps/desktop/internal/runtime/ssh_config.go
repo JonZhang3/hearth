@@ -191,6 +191,9 @@ func parseSSHGOutput(stdout, home string) (*c.SSHResolvedConfig, error) {
 			value[key] = *pointer
 		}
 	}
+	if timeout := optional("connecttimeout"); timeout != nil {
+		value["connectTimeout"] = sshNumber(*timeout)
+	}
 	raw, err := json.Marshal(value)
 	if err != nil {
 		return nil, err

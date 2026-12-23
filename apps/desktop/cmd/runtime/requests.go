@@ -275,7 +275,7 @@ func (rpc *runtimeRequests) handle(ctx context.Context, request c.Request) (any,
 		}
 		rpc.forwards.Remove(id)
 		return nil, nil
-	case "sshConnection.connect":
+	case "sshConnection.connect", "sshConnection.trust":
 		return rpc.connectionService.Handle(ctx, request)
 	case "project.host.browse":
 		var host struct {

@@ -31,7 +31,7 @@ func (s *SSHConnectionService) Handle(ctx context.Context, request c.Request) (a
 		return s.manager.List(), nil
 	case "sshConnection.prompts", "sshConnection.answer":
 		return s.manager.prompts.Handle(request)
-	case "sshConnection.connect", "sshConnection.disconnect":
+	case "sshConnection.connect", "sshConnection.trust", "sshConnection.disconnect":
 		id, err := c.ParseSSHConnectionID(request.Params)
 		if err != nil {
 			return nil, err
@@ -40,7 +40,11 @@ func (s *SSHConnectionService) Handle(ctx context.Context, request c.Request) (a
 			s.manager.Disconnect(id)
 			return nil, nil
 		}
-		state, err := s.manager.Connect(ctx, id)
+		connect := s.manager.Connect
+		if request.Method == "sshConnection.trust" {
+			connect = s.manager.TrustChangedKey
+		}
+		state, err := connect(ctx, id)
 		if err != nil {
 			return nil, err
 		}

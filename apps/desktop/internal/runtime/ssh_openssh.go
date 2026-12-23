@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -48,6 +49,7 @@ type openSSHMaster struct {
 	dir, socket string
 	command     *exec.Cmd
 	server      *SSHAskpassServer
+	release     func() // Ends the watch endWithRuntime keeps on the process.
 	done        chan struct{}
 	err         error // Published by closing done.
 }
@@ -151,11 +153,12 @@ func (t *OpenSSHTransport) Start(ctx context.Context) error {
 	go func() {
 		// A master never exits successfully while it is still wanted.
 		_ = cmd.Wait()
+		master.release()
 		master.err = server.AuthenticationError()
 		server.Close()
 		_ = os.RemoveAll(dir)
 		if master.err == nil {
-			master.err = sshPromptError("SSH_CONNECTION_FAILED", "OpenSSH connection failed.")
+			master.err = openSSHFailure(diagnostic.String())
 		}
 		close(master.done)
 		// The master carries every channel; its loss ends the connection.
@@ -178,6 +181,20 @@ func (t *OpenSSHTransport) Start(ctx context.Context) error {
 	}
 }
 
+// openSSHFailure tells a host that refuses this sign-in or changed its identity
+// from one that cannot be reached. Only the latter can recover by itself.
+func openSSHFailure(diagnostic string) error {
+	switch {
+	case strings.Contains(diagnostic, "REMOTE HOST IDENTIFICATION HAS CHANGED"):
+		return changedSSHHostKey(diagnostic)
+	case strings.Contains(diagnostic, "Host key verification failed"):
+		return sshPromptError("SSH_HOST_KEY_REJECTED", "The SSH host key was not accepted.")
+	case strings.Contains(diagnostic, "Permission denied (") || strings.Contains(diagnostic, "Too many authentication failures"):
+		return sshPromptError("SSH_AUTHENTICATION_FAILED", "The SSH host refused the sign-in.")
+	}
+	return sshPromptError("SSH_CONNECTION_FAILED", "OpenSSH connection failed.")
+}
+
 // launchMaster starts the master process and publishes it on the transport.
 func (t *OpenSSHTransport) launchMaster(executable string, master *openSSHMaster, diagnostic *sshDiagnosticTail) error {
 	t.mu.Lock()
@@ -192,9 +209,36 @@ func (t *OpenSSHTransport) launchMaster(executable string, master *openSSHMaster
 	if err := cmd.Start(); err != nil {
 		return err
 	}
-	master.command = cmd
+	release, err := endWithRuntime(cmd.Process.Pid)
+	if err != nil {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+		return err
+	}
+	master.command, master.release = cmd, release
 	t.master = master
 	return nil
+}
+
+// endWithRuntime ends a process once this one is gone, however it ended. A
+// master reads no input, so otherwise a crash would leave it signed in to the
+// host for good. release stops the watch after the process has exited.
+func endWithRuntime(pid int) (release func(), err error) {
+	watch := exec.Command("/bin/sh", "-c", `read -r _; kill -TERM "$0"`, strconv.Itoa(pid))
+	configureSSHCommand(watch)
+	// Only this process holds the other end, so it closes when this one ends.
+	input, err := watch.StdinPipe()
+	if err != nil {
+		return nil, err
+	}
+	if err := watch.Start(); err != nil {
+		return nil, err
+	}
+	return func() {
+		_ = watch.Process.Kill()
+		_ = watch.Wait()
+		_ = input.Close()
+	}, nil
 }
 
 // Unix socket paths are limited to about 104 bytes; prefer the private user
@@ -376,6 +420,11 @@ func (t *OpenSSHTransport) launch(remote string, forwarding []string) (*OpenSSHC
 					message = "OpenSSH exited with code " + code + ": " + detail
 				}
 				ch.err = sshPromptError("SSH_CONNECTION_FAILED", message)
+				// This process signed in by itself. ssh exits with 255 for its own
+				// failures; any other code is the remote command's.
+				if server != nil && t.override == nil && cmd.ProcessState.ExitCode() == 255 {
+					ch.err = openSSHFailure(diagnostic.String())
+				}
 			}
 		}
 		t.mu.Lock()
