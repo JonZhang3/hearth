@@ -409,11 +409,13 @@ func (c *Client) write(ctx context.Context, message Message) error {
 	}
 }
 func (c *Client) Request(ctx context.Context, method string, params any, result any) error {
+	return c.request(ctx, strconv.FormatUint(c.next.Add(1), 10), method, params, result)
+}
+func (c *Client) request(ctx context.Context, id, method string, params any, result any) error {
 	payload, err := json.Marshal(params)
 	if err != nil {
 		return err
 	}
-	id := strconv.FormatUint(c.next.Add(1), 10)
 	ch := make(chan answer, 1)
 	c.mu.Lock()
 	if c.failure != nil {

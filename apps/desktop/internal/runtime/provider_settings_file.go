@@ -20,7 +20,8 @@ import (
 // Provider settings live in config.toml beside the database, grouped by the
 // feature that reads them:
 //
-//	[chat]                     default_model, title_model
+//	[chat]                     default_model, title_model, prompt_suggestions,
+//	                           prompt_suggestion_model
 //	[git.commit_message]       model, prompt
 //	[skills]                   disabled (SKILL.md paths), legacy_disabled_ids
 //	[plugins]                  disabled
@@ -83,8 +84,10 @@ func (f providerFileInstance) empty() bool {
 
 type providerFileDocument struct {
 	Chat *struct {
-		DefaultModel *providerFileModel `toml:"default_model"`
-		TitleModel   *providerFileModel `toml:"title_model"`
+		DefaultModel          *providerFileModel `toml:"default_model"`
+		TitleModel            *providerFileModel `toml:"title_model"`
+		PromptSuggestions     *bool              `toml:"prompt_suggestions"`
+		PromptSuggestionModel *providerFileModel `toml:"prompt_suggestion_model"`
 	} `toml:"chat"`
 	Git *struct {
 		CommitMessage *struct {
@@ -212,6 +215,10 @@ func parseProviderSettings(raw []byte, home string) (providerSettingsState, erro
 	if doc.Chat != nil {
 		settings["defaultChatModel"] = doc.Chat.DefaultModel.selection()
 		settings["chatTitleModel"] = doc.Chat.TitleModel.selection()
+		if doc.Chat.PromptSuggestions != nil {
+			settings["promptSuggestions"] = *doc.Chat.PromptSuggestions
+		}
+		settings["promptSuggestionModel"] = doc.Chat.PromptSuggestionModel.selection()
 	}
 	if doc.Git != nil && doc.Git.CommitMessage != nil {
 		settings["commitMessageModel"] = doc.Git.CommitMessage.Model.selection()
@@ -559,6 +566,8 @@ func providerSettingsEdits(previous, next c.ProviderApplicationSettings) ([]prov
 	flag([]string{"providers"}, "auto_refresh_usage", previous.AutoRefreshUsage, next.AutoRefreshUsage)
 	model([]string{"chat"}, "default_model", previous.DefaultChatModel, next.DefaultChatModel)
 	model([]string{"chat"}, "title_model", previous.ChatTitleModel, next.ChatTitleModel)
+	flag([]string{"chat"}, "prompt_suggestions", previous.PromptSuggestions, next.PromptSuggestions)
+	model([]string{"chat"}, "prompt_suggestion_model", previous.PromptSuggestionModel, next.PromptSuggestionModel)
 	model([]string{"git", "commit_message"}, "model", previous.CommitMessageModel, next.CommitMessageModel)
 	if previous.CommitMessagePrompt != next.CommitMessagePrompt {
 		var value any

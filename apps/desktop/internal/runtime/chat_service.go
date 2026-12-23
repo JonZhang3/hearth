@@ -42,8 +42,9 @@ type ChatService struct {
 	direct                map[string][]chatDirectInput
 	directAdmissions      map[string]int
 	closed                bool
-	titles                map[string]*nativeChatTitleTask
-	titleWork             sync.WaitGroup
+	titles                map[string]*providerTextTask
+	suggestions           map[string]*chatSuggestion // By Chat.
+	textWork              sync.WaitGroup             // Titles and suggestions.
 	piTranscriptReaders   map[*chatExecution]context.CancelFunc
 	piTranscriptWork      sync.WaitGroup
 	resources             *WorktreeResources
@@ -85,7 +86,7 @@ func NewChatService(storage *SQLiteStorage, sessions *ChatViewStore, events *Run
 	if storage == nil || sessions == nil || events == nil || resources == nil {
 		panic("Chat requires persistence, Worktree ownership and events")
 	}
-	service := &ChatService{codexImageReads: make(chan struct{}, 2), providerProcesses: providerProcessPool{pressure: systemMemoryPressure}, storage: storage, sessions: sessions, events: events, registry: registry, resources: resources, live: map[string]*chatExecution{}, titles: map[string]*nativeChatTitleTask{}}
+	service := &ChatService{codexImageReads: make(chan struct{}, 2), providerProcesses: providerProcessPool{pressure: systemMemoryPressure}, storage: storage, sessions: sessions, events: events, registry: registry, resources: resources, live: map[string]*chatExecution{}, titles: map[string]*providerTextTask{}, suggestions: map[string]*chatSuggestion{}}
 	service.providerProcesses.woke = service.startProviderWake
 	resources.mu.Lock()
 	resources.releaseChats = func(ids []string) {
@@ -437,6 +438,16 @@ func (service *ChatService) Handle(ctx context.Context, request c.Request) (any,
 		return service.searchComposerPaths(ctx, request.ID, identity.ThreadID, input.Query)
 	case "chat.mcp.status":
 		return service.composerMCPStatus(ctx, identity.ThreadID)
+	case c.ChatSuggestionMethod, c.ChatSuggestionCancelMethod:
+		var input c.ChatSuggestionInput
+		if err := json.Unmarshal(request.Params, &input); err != nil {
+			return nil, err
+		}
+		if request.Method == c.ChatSuggestionCancelMethod {
+			service.cancelSuggestion(input)
+			return nil, nil
+		}
+		return service.suggestMessage(ctx, input)
 	case "chat.thread.compact":
 		return service.startComposerCompaction(identity.ThreadID)
 	case "chat.history.readFile", "chat.history.listFiles":

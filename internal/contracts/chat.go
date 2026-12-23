@@ -78,6 +78,9 @@ type ChatThread struct {
 	// Runtime: the desktop that handed it to this SSH host. Version operations
 	// change only the Threads; that desktop places their Tabs.
 	PlacedElsewhere bool `json:"placedElsewhere,omitempty"`
+	// SuggestionsOff keeps, on an SSH host, that the desktop's user turned
+	// prompt suggestions off, which the host's own settings cannot say.
+	SuggestionsOff bool `json:"suggestionsOff,omitempty"`
 	// SideIndex numbers a side chat among its parent's side chats, from 1.
 	SideIndex int `json:"sideIndex,omitempty"`
 	// SideMode is the ChatSideMode* capability of a side chat's session.

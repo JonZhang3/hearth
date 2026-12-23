@@ -46,6 +46,8 @@
 | `autoRefreshUsage` | 自动查询当前账号的额度。关闭后只有打开额度面板或手动刷新才会查询 | 所有 Provider 共用 |
 | `defaultChatModel` | 新建 Chat 时默认选用的模型 | Chat |
 | `chatTitleModel` | Provider 没给标题时，用来生成 Chat 标题的模型；不设置时沿用当前 Chat 的模型 | Chat |
+| `promptSuggestions` | 一轮对话结束后，在空的输入框里显示建议的下一句。默认打开，对所有 Provider 生效 | Chat |
+| `promptSuggestionModel` | 给自身不提供建议的 Provider 生成建议的模型；不设置时沿用当前 Chat 的模型。只对本机的 Chat 生效，SSH 主机上的 Chat 使用该主机自己的设置 | Chat |
 | `commitMessageModel`、`commitMessagePrompt` | 在源代码管理里生成提交信息时用的模型和提示词 | Git |
 | `disabledSkillIds` | 被关掉的技能。存的是哈希值，手改时无法辨认 | 技能 |
 | `disabledPluginIds` | 被关掉的插件 | 插件 |
@@ -56,6 +58,8 @@
 [chat]
 default_model = { provider = "codex", model = "gpt-6.2-sol", options = { reasoningEffort = "low" } }
 title_model = { provider = "claude", model = "claude-haiku-5-5" }
+prompt_suggestions = true
+prompt_suggestion_model = { provider = "codex", model = "gpt-6.2-sol", options = { reasoningEffort = "low" } }
 
 [git.commit_message]
 model = { provider = "codex", model = "gpt-6.2-sol", options = { reasoningEffort = "low" } }

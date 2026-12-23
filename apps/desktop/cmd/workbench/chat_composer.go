@@ -68,10 +68,17 @@ func (d *desktop) chatComposer(ctx *n.Context, view *chatView, interactive, focu
 		if run := view.composerMenu.imports; run != nil && run.name != "" {
 			n.Row(ctx.Key("draft-import")).FillWidth().Padding(12, 12, 0, 12).Children(func() { d.attachmentImportCard(ctx, run) })
 		}
-		options := d.composerEditorOptions(editor, tr.ChatPlaceholder(), tr.ChatPlaceholder(), readOnly)
+		suggestion, placeholder := "", tr.ChatPlaceholder()
+		if interactive && !readOnly && doc.Text().Len() == 0 && !presentation.hasSendableContent() {
+			if suggestion = d.composerSuggestion(view); suggestion != "" {
+				placeholder = view.suggestion.fitComposer(ctx, t, view.composerText.W)
+			}
+		}
+		options := d.composerEditorOptions(editor, tr.ChatPlaceholder(), placeholder, readOnly)
 		options.OnEdit = func() {
 			if !readOnly && editor.doc == doc {
 				view.composerTyped = true
+				d.dismissSuggestion(view)
 				d.captureRichComposerDraft(view)
 			}
 		}
@@ -133,6 +140,10 @@ func (d *desktop) chatComposer(ctx *n.Context, view *chatView, interactive, focu
 			if mods == 0 && !readOnly && (key == n.KeyUp || key == n.KeyDown) && d.browseComposerHistory(view, key == n.KeyUp) {
 				return true
 			}
+			if suggestion != "" && mods == 0 && (key == n.KeyTab || key == n.KeyRight) && doc.Text().Len() == 0 {
+				doc.InsertText(suggestion)
+				return true
+			}
 			if d.matchesShortcut(shortcuts.ChatMode, mods, key) {
 				return d.toggleChatPlan(view)
 			}
@@ -169,15 +180,18 @@ func (d *desktop) chatComposer(ctx *n.Context, view *chatView, interactive, focu
 		// Attach on the left, send on the right, as in messaging apps. A single
 		// line centers between the buttons; longer input grows upward and the
 		// buttons stay on its last line.
-		line := t.UIFontSize * 1.5
+		line := t.UIFontSize * composerLineHeight
 		const pad, button = float32(6), float32(32)
 		inset := (button - line) / 2
 		// The input follows its content up to 256 points, then scrolls. Growth
 		// applies at once so fast typing never draws past the border; only
-		// shrinking animates.
+		// shrinking animates, and making room for a suggestion nobody typed.
 		want := max(line, min(editor.height, 256))
+		if suggestion != "" {
+			want = max(want, line*float32(view.suggestion.lines))
+		}
 		previous := n.Local(composer, "input-target", func() float32 { return want })
-		if want > *previous {
+		if want > *previous && suggestion == "" {
 			composer.Jump("input-height", want)
 		}
 		*previous = want
@@ -202,6 +216,9 @@ func (d *desktop) chatComposer(ctx *n.Context, view *chatView, interactive, focu
 				clip.Children(func() {
 					input = rt.EditorBase(ctx.Key("composer-input"), doc, options).
 						FillWidth().MinWidth(0).Height(height).FocusRing(false)
+					if suggestion != "" {
+						d.composerSuggestionKey(ctx, view, line)
+					}
 				})
 				if input.FocusLeft() && draft.Dirty {
 					d.flushChat(view)

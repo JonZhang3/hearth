@@ -297,6 +297,9 @@ func composerEditorSnapshot(text rt.Text, prior string, raw json.RawMessage) (st
 	return body, draft.Encode()
 }
 
+// composerLineHeight is the Composer's line height, as a multiple of its font size.
+const composerLineHeight = 1.5
+
 func (d *desktop) composerEditorOptions(state *composerEditor, label, placeholder string, readOnly bool) rt.EditorOptions {
 	t := d.theme
 	var syntax editor.Theme
@@ -334,7 +337,7 @@ func (d *desktop) composerEditorOptions(state *composerEditor, label, placeholde
 			}
 			return spans
 		},
-		Font: ui.Font{Family: t.UIFont, Size: t.UIFontSize, LineHeight: 1.5},
+		Font: ui.Font{Family: t.UIFont, Size: t.UIFontSize, LineHeight: composerLineHeight},
 		Theme: &rt.Theme{
 			Text: t.Tokens.Color("foreground"), Muted: t.Tokens.Color("muted-foreground"),
 			Caret: t.Tokens.Color("primary"), Link: t.Tokens.Color("primary-text"),

@@ -67,6 +67,8 @@ type chatExecution struct {
 	codexEnd           *codexTurnEnd // Protected by mu.
 	turnHasDiff        bool
 	turnEdited         map[string]string
+	claudeSuggestion   *claudeSuggestion // Set by a Claude process that reports suggestions.
+	suggestionDeclined bool              // The user no longer waits for one. Guarded by ChatService.mu.
 
 	// resending is set once the prompt goes on to another account, which then
 	// owns the browser route.
@@ -447,7 +449,7 @@ func (service *ChatService) startTurn(input c.ChatSendInput, browserRoute c.Brow
 		ctx, cancel := context.WithCancel(context.Background())
 		execution := &chatExecution{browserRoute: browserRoute, managedChild: snapshot.Thread.CreatedBy == "agent", cancel: cancel, done: make(chan struct{}), logicalTurn: logical, input: input, worktreeID: snapshot.Thread.WorktreeID, providerInstanceID: *snapshot.Thread.ProviderInstanceID, timing: newChatTurnTiming(input.ThreadID)}
 		_ = json.Unmarshal(snapshot.Thread.ProviderAccountID, &execution.providerAccountID)
-		service.live[input.ThreadID] = execution
+		service.beginWorkLocked(input.ThreadID, execution)
 		service.navigationCompletions.Delete(input.ThreadID)
 		service.navigationLive.Store(input.ThreadID, true)
 		if service.navigationRefresh != nil {
@@ -1093,7 +1095,7 @@ func (service *ChatService) Close() {
 	for _, cancel := range service.piTranscriptReaders {
 		cancel()
 	}
-	for _, task := range service.titles {
+	for task := range service.textTasksLocked() {
 		task.cancel()
 	}
 	values := []*chatExecution{}
@@ -1120,7 +1122,7 @@ func (service *ChatService) Close() {
 	}
 	service.providerProcesses.closeAll()
 	service.shutdownCodexHosts()
-	service.titleWork.Wait()
+	service.textWork.Wait()
 	service.piTranscriptWork.Wait()
 }
 
@@ -1141,7 +1143,7 @@ func (service *ChatService) cancelProviderExecutions(instanceID string) {
 			cancel()
 		}
 	}
-	for _, task := range service.titles {
+	for task := range service.textTasksLocked() {
 		if task.provider == instanceID {
 			task.cancel()
 		}
@@ -1158,7 +1160,7 @@ func (service *ChatService) CloseAccountExecutions(instanceID, accountID string)
 			execution.cancel()
 		}
 	}
-	for _, task := range service.titles {
+	for task := range service.textTasksLocked() {
 		if task.provider == instanceID && task.account == accountID {
 			owned = append(owned, task.done)
 			task.cancel()

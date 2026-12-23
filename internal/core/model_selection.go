@@ -110,3 +110,25 @@ func ToggleFastModeSelection(selection c.ModelSelection, model c.ProviderModel) 
 	selection.Options = options
 	return NormalizeModelSelection(selection, model)
 }
+
+// LightestModelSelection keeps the model for a short request beside the Chat,
+// with the least reasoning it offers and without Fast.
+func LightestModelSelection(selection c.ModelSelection, model c.ProviderModel) c.ModelSelection {
+	options := maps.Clone(selection.Options)
+	if options == nil {
+		options = map[string]any{}
+	}
+	delete(options, FastModeOptionID)
+	delete(options, ReasoningAutoOptionID)
+	for key, offered := range map[string][]string{ReasoningEffortOptionID: model.ReasoningEfforts, ModelVariantOptionID: model.VariantOptions} {
+		delete(options, key) // Without a level known here, the model's default applies.
+		for _, level := range []string{ReasoningEffortOff, "none", "minimal", "low", "medium", "high", "xhigh", "max"} {
+			if slices.Contains(offered, level) {
+				options[key] = level
+				break
+			}
+		}
+	}
+	selection.Options = options
+	return NormalizeModelSelection(selection, model)
+}

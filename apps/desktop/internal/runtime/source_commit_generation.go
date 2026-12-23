@@ -303,10 +303,7 @@ func generateSourceCommitCLI(ctx context.Context, config c.ProviderInstanceConfi
 		}
 		env["OPENCODE_PERMISSION"] = `{"*":"deny"}`
 	case "pi":
-		args = []string{"--print", "--no-session", "--no-tools", "--no-extensions", "--no-skills", "--no-context-files", "--mode", "text", "--model", selection.Model}
-		if effort != "" {
-			args = append(args, "--thinking", effort)
-		}
+		args = piTextArguments(selection)
 	default:
 		return "", errors.New("Provider does not support commit-message generation")
 	}
@@ -349,8 +346,8 @@ func runProviderTextCommand(ctx context.Context, executable, cwd string, env map
 		cmd.Dir, cmd.Env = cwd, entries
 		cmd.Stdin, cmd.Stdout = strings.NewReader(prompt), out
 		cmd.WaitDelay = 2 * time.Second
-		// A title or commit message request is Hearth's own process; it must
-		// not read as another writer of the Chat's Provider session.
+		// A title, suggestion or commit message request is Hearth's own process;
+		// it must not read as another writer of the Chat's Provider session.
 		if err := startOwnCommand(cmd); err != nil {
 			return err
 		}

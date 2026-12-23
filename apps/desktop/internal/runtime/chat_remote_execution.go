@@ -145,7 +145,44 @@ func (service *ChatService) HandleHosted(ctx context.Context, request c.Request)
 		}
 		return service.AdoptRemoteThread(input)
 	}
+	if err := service.keepDesktopChoices(request.Params); err != nil {
+		return nil, err
+	}
 	return service.Handle(ctx, request)
+}
+
+// keepDesktopChoices keeps the desktop's settings with the Chat, so they also
+// govern the messages this host sends by itself.
+func (service *ChatService) keepDesktopChoices(params json.RawMessage) error {
+	var choices c.ChatRemoteChoices
+	if json.Unmarshal(params, &choices) != nil || choices.ThreadID == "" || choices.SuggestionsOff == nil {
+		return nil
+	}
+	service.storage.mu.Lock()
+	thread, err := service.storage.chatThreadLocked(choices.ThreadID)
+	service.storage.mu.Unlock()
+	if err != nil || thread.SuggestionsOff == *choices.SuggestionsOff {
+		return err
+	}
+	if err := service.storage.mutateChat(choices.ThreadID, func(thread *c.ChatThread, _ *chatWrite) error {
+		thread.SuggestionsOff = *choices.SuggestionsOff
+		return nil
+	}); err != nil {
+		return err
+	}
+	_, err = service.publish(choices.ThreadID)
+	return err
+}
+
+// withDesktopChoices adds the desktop's settings to a request that can start a
+// Turn on the host.
+func (e *RemoteChatExecution) withDesktopChoices(params json.RawMessage) (json.RawMessage, error) {
+	var input map[string]json.RawMessage
+	if err := json.Unmarshal(params, &input); err != nil {
+		return nil, err
+	}
+	input["suggestionsOff"] = json.RawMessage(strconv.FormatBool(!e.local.suggestionsEnabled()))
+	return json.Marshal(input)
 }
 
 // releaseAdoptedChatThread removes the desktop copy once its SSH host owns the
@@ -288,6 +325,14 @@ func (e *RemoteChatExecution) handleDesktopHeld(ctx context.Context, request c.R
 // routeAdopted serves a request for a Chat its host owns.
 func (e *RemoteChatExecution) routeAdopted(ctx context.Context, request c.Request, owner archiveOwner, thread string) (any, error) {
 	switch request.Method {
+	case "chat.turn.start", c.ChatRewindMethod, "chat.queue.action", "chat.session.retry":
+		params, err := e.withDesktopChoices(request.Params)
+		if err != nil {
+			return nil, err
+		}
+		request.Params = params
+	}
+	switch request.Method {
 	case "chat.files.search":
 		var input struct {
 			Query string `json:"query"`
@@ -314,6 +359,14 @@ func (e *RemoteChatExecution) routeAdopted(ctx context.Context, request c.Reques
 		}
 		// The Composer waits for the answer, which can take as long as a dialog.
 		return e.forwardWithin(ctx, piRewindLimit+time.Minute, owner, request.ID, request.Method, request.Params, thread)
+	case c.ChatSuggestionMethod, c.ChatSuggestionCancelMethod:
+		client, err := e.relay(ctx, owner.host)
+		if err != nil {
+			return nil, err
+		}
+		if !relaySupports(client, RemoteChatSuggestionCapability) || !e.local.suggestionsEnabled() {
+			return c.ChatSuggestion{}, nil
+		}
 	case "chat.manage":
 		return e.manage(ctx, request, owner, thread)
 	}

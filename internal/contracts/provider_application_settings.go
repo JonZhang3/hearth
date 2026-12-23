@@ -7,13 +7,18 @@ import "encoding/json"
 type ProviderApplicationSettings struct {
 	CheckForUpdates bool `json:"checkForUpdates"`
 	// AutoRefreshUsage lets Hearth read account usage without being asked.
-	AutoRefreshUsage    bool            `json:"autoRefreshUsage"`
-	DefaultChatModel    *ModelSelection `json:"defaultChatModel"`
-	ChatTitleModel      *ModelSelection `json:"chatTitleModel"`
-	CommitMessageModel  *ModelSelection `json:"commitMessageModel"`
-	CommitMessagePrompt string          `json:"commitMessagePrompt"`
-	DisabledPluginIDs   *[]string       `json:"disabledPluginIds,omitempty"`
-	DisabledSkillIDs    []string        `json:"disabledSkillIds"`
+	AutoRefreshUsage bool            `json:"autoRefreshUsage"`
+	DefaultChatModel *ModelSelection `json:"defaultChatModel"`
+	ChatTitleModel   *ModelSelection `json:"chatTitleModel"`
+	// PromptSuggestions shows what the user may send next in an empty Composer.
+	PromptSuggestions bool `json:"promptSuggestions"`
+	// PromptSuggestionModel writes them for Providers that offer none of their
+	// own. Without it the Chat's own model does.
+	PromptSuggestionModel *ModelSelection `json:"promptSuggestionModel"`
+	CommitMessageModel    *ModelSelection `json:"commitMessageModel"`
+	CommitMessagePrompt   string          `json:"commitMessagePrompt"`
+	DisabledPluginIDs     *[]string       `json:"disabledPluginIds,omitempty"`
+	DisabledSkillIDs      []string        `json:"disabledSkillIds"`
 	// ConfigError says why config.toml cannot be used; the settings shown are
 	// the last ones it held validly. It is never saved.
 	ConfigError string `json:"configError,omitempty"`
@@ -57,10 +62,11 @@ func ParseProviderApplicationSettings(data []byte) (*ProviderApplicationSettings
 	o := readSchemaObject(data)
 	o.defaultValue("checkForUpdates", "true")
 	o.defaultValue("autoRefreshUsage", "true")
+	o.defaultValue("promptSuggestions", "true")
 	o.defaultValue("commitMessagePrompt", `""`)
 	o.defaultValue("disabledSkillIds", "[]")
-	value := &ProviderApplicationSettings{CheckForUpdates: o.boolean("checkForUpdates"), AutoRefreshUsage: o.boolean("autoRefreshUsage"), CommitMessagePrompt: o.text("commitMessagePrompt", 0, 4000), DisabledSkillIDs: o.stringArray("disabledSkillIds", 1000, 1, -1)}
-	for key, target := range map[string]**ModelSelection{"defaultChatModel": &value.DefaultChatModel, "chatTitleModel": &value.ChatTitleModel, "commitMessageModel": &value.CommitMessageModel} {
+	value := &ProviderApplicationSettings{CheckForUpdates: o.boolean("checkForUpdates"), AutoRefreshUsage: o.boolean("autoRefreshUsage"), PromptSuggestions: o.boolean("promptSuggestions"), CommitMessagePrompt: o.text("commitMessagePrompt", 0, 4000), DisabledSkillIDs: o.stringArray("disabledSkillIds", 1000, 1, -1)}
+	for key, target := range map[string]**ModelSelection{"defaultChatModel": &value.DefaultChatModel, "chatTitleModel": &value.ChatTitleModel, "promptSuggestionModel": &value.PromptSuggestionModel, "commitMessageModel": &value.CommitMessageModel} {
 		o.defaultValue(key, "null")
 		if !o.isNull(key) {
 			model, err := ParseModelSelection(o.fields[key])

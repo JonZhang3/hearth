@@ -109,6 +109,7 @@ type chatView struct {
 	composerChrome, composerLine float32 // the Composer's height besides its text and attachments; its text's one line
 	composerMenu                 chatComposerMenuState
 	composerRich                 chatComposerRich
+	suggestion                   chatSuggestionState
 	composerTyped                bool                 // Text changed since Hearthling last looked.
 	hearthlingCue                assets.HearthlingAct // What it reacts to in the next build.
 	messageCopied                map[string]time.Time
@@ -286,6 +287,7 @@ func (d *desktop) acceptChat(view *chatView, snapshot *c.ChatThreadSnapshot) {
 		d.releaseUnusedAnnotationDrawings(previous.Thread, snapshot.Thread)
 	}
 	view.snapshot = snapshot
+	view.suggestion.follow(snapshot)
 	if len(view.questions) > 0 {
 		pending := snapshot.PendingInteractions
 		if pending == nil && snapshot.Thread.Status == "running" {

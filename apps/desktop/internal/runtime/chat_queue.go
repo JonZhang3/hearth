@@ -20,6 +20,7 @@ func (service *ChatService) releaseExecution(id string, execution *chatExecution
 		return
 	}
 	delete(service.live, id)
+	service.offerSuggestionLocked(id, execution)
 	service.settleChatAccountLocked(id)
 	service.navigationLive.Delete(id)
 	if service.navigationRefresh != nil {

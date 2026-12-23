@@ -65,6 +65,7 @@ func (s *ProviderSettingsService) Update(ctx context.Context, patch c.ProviderAp
 		}{
 			{"defaultChatModel", "The selected default Chat model or effort is unavailable.", next.DefaultChatModel},
 			{"chatTitleModel", "The selected title model is unavailable.", next.ChatTitleModel},
+			{"promptSuggestionModel", "The selected suggestion model or effort is unavailable.", next.PromptSuggestionModel},
 			{"commitMessageModel", "The selected commit-message model or effort is unavailable.", next.CommitMessageModel},
 		} {
 			known := s.effects.KnownSelection

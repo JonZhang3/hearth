@@ -1198,6 +1198,9 @@ func (t Translator) ChatStoppedAfter(duration string) string {
 func (t Translator) ChatStopping() string {
 	return catalog.Format(t.Locale, "chat.stopping", map[string]any{})
 }
+func (t Translator) ChatSuggestionHint(text string) string {
+	return catalog.Format(t.Locale, "chat.suggestionHint", map[string]any{"text": text})
+}
 func (t Translator) ChatTerminalsEndConfirm() string {
 	return catalog.Format(t.Locale, "chat.terminalsEndConfirm", map[string]any{})
 }
@@ -5742,6 +5745,18 @@ func (t Translator) SettingsProvidersPiModelsTestNoModel() string {
 }
 func (t Translator) SettingsProvidersPiModelsTestTimeout() string {
 	return catalog.Format(t.Locale, "settings.providers.piModels.testTimeout", map[string]any{})
+}
+func (t Translator) SettingsProvidersPromptSuggestionModel() string {
+	return catalog.Format(t.Locale, "settings.providers.promptSuggestionModel", map[string]any{})
+}
+func (t Translator) SettingsProvidersPromptSuggestionModelDescription() string {
+	return catalog.Format(t.Locale, "settings.providers.promptSuggestionModelDescription", map[string]any{})
+}
+func (t Translator) SettingsProvidersPromptSuggestions() string {
+	return catalog.Format(t.Locale, "settings.providers.promptSuggestions", map[string]any{})
+}
+func (t Translator) SettingsProvidersPromptSuggestionsDescription() string {
+	return catalog.Format(t.Locale, "settings.providers.promptSuggestionsDescription", map[string]any{})
 }
 func (t Translator) SettingsProvidersReasoning() string {
 	return catalog.Format(t.Locale, "settings.providers.reasoning", map[string]any{})

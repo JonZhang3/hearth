@@ -22,6 +22,7 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 		return err
 	}
 	claudeLaunchEnvironment(p.env)
+	suggests := p.service.claudeSuggests(p.thread, p.config.InstanceID)
 	fingerprint := p.service.claudeLaunchFingerprint(p.config, p.worktree, p.env, p.home)
 	// A fork starts from its own launch arguments; otherwise a kept process of
 	// this session serves the turn after switching its model settings and permission mode.
@@ -38,7 +39,7 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 		process, _ = p.service.providerProcesses.checkout(ctx, p.thread.ID, fingerprint).(*claudeProcess)
 		// A command added since the process started is missing from its
 		// catalog; a fresh launch reads the current one.
-		if process != nil && (process.sessionID != p.resume || p.command != "" && !process.hasCommand(p.command) || process.configure(ctx, p.selection, mode) != nil) {
+		if process != nil && (process.sessionID != p.resume || p.command != "" && !process.hasCommand(p.command) || process.outdated(suggests) || process.configure(ctx, p.selection, mode) != nil) {
 			go process.close()
 			process = nil
 		}
@@ -54,7 +55,7 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 			defer cancelLaunch()
 		}
 		start := func() {
-			process, err = p.service.startClaudeProcess(launch, p.thread, p.config, p.worktree, p.env, p.selection, mode, claudeResumeArgs(p.claudeFork, p.resume, p.claudeRewind))
+			process, err = p.service.startClaudeProcess(launch, p.thread, p.config, p.worktree, p.env, p.selection, mode, claudeResumeArgs(p.claudeFork, p.resume, p.claudeRewind), suggests)
 		}
 		start()
 		if errors.Is(err, errClaudeSessionMissing) && p.claudeFork == nil && p.resume != "" && !p.thread.IsSideChat() {
@@ -95,6 +96,7 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 			return
 		}
 		process.sessionID = p.boundSessionID
+		p.execution.claudeSuggestion = process.suggestion
 		p.keep(process, process.fingerprint, file)
 	}()
 	returned := make(chan struct{})

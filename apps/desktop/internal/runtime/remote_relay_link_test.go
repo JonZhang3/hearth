@@ -643,7 +643,8 @@ func TestRemoteFileFlowsPreserveHostAndResourceOwnership(t *testing.T) {
 }
 
 // An upgrade must preserve recoverable drafts and cannot admit a new host
-// mutation once the old incarnation has acknowledged retirement.
+// mutation once the old incarnation has acknowledged retirement. A suggestion
+// the desktop waits for is no work to preserve.
 func TestRemoteServiceUpgradePreservesDirtyWork(t *testing.T) {
 	t.Parallel()
 	receipts, err := OpenRemoteOperationStore(filepath.Join(t.TempDir(), "receipts.sqlite"))
@@ -651,7 +652,15 @@ func TestRemoteServiceUpgradePreservesDirtyWork(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = receipts.Close() }()
-	server, err := NewRemoteRelayServer(relayTestHello(), receipts, func(context.Context, c.Request) (any, error) { return []c.ProjectWithWorktrees{}, nil })
+	hello := relayTestHello()
+	hello.Capabilities = append(hello.Capabilities, RemoteChatExecutionCapability)
+	server, err := NewRemoteRelayServer(hello, receipts, func(ctx context.Context, request c.Request) (any, error) {
+		if request.Method == c.ChatSuggestionMethod {
+			<-ctx.Done()
+			return c.ChatSuggestion{}, nil
+		}
+		return []c.ProjectWithWorktrees{}, nil
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -691,6 +700,18 @@ func TestRemoteServiceUpgradePreservesDirtyWork(t *testing.T) {
 	lock.Lock()
 	dirty = false
 	lock.Unlock()
+	suggested := make(chan struct{})
+	go func() {
+		defer close(suggested)
+		if _, err := client.Request(ctx, c.ChatSuggestionMethod, json.RawMessage(`{"threadId":"chat","turnId":"turn"}`), RemoteRPCOptions{}); err != nil {
+			t.Error(err)
+		}
+	}()
+	for waiting := false; !waiting && ctx.Err() == nil; time.Sleep(time.Millisecond) {
+		server.mu.Lock()
+		waiting = server.waiting == 1
+		server.mu.Unlock()
+	}
 	for !stop().Stopped {
 		if ctx.Err() != nil {
 			t.Fatal(ctx.Err())
@@ -703,6 +724,11 @@ func TestRemoteServiceUpgradePreservesDirtyWork(t *testing.T) {
 	}
 	if _, err := client.Request(ctx, "project.list", json.RawMessage(`{}`), RemoteRPCOptions{}); err == nil {
 		t.Fatal("retired incarnation admitted new work")
+	}
+	select {
+	case <-suggested:
+	case <-ctx.Done():
+		t.Fatal("the stopped service still waits for a suggestion")
 	}
 }
 
@@ -811,7 +837,7 @@ done
 	}
 	t.Cleanup(func() { _ = receipts.Close() })
 	hello := relayTestHello()
-	hello.Capabilities = append(hello.Capabilities, "chat-archive", "chat-history", RemoteChatExecutionCapability, RemoteChatRewindCapability, RemoteAttachmentFileCapability)
+	hello.Capabilities = append(hello.Capabilities, "chat-archive", "chat-history", RemoteChatExecutionCapability, RemoteChatRewindCapability, RemoteChatSuggestionCapability, RemoteAttachmentFileCapability)
 	server, err := NewRemoteRelayServer(hello, receipts, hostChats.HandleHosted)
 	if err != nil {
 		t.Fatal(err)
@@ -1269,6 +1295,13 @@ func TestSSHChatRunsOnItsHostAfterFirstSend(t *testing.T) {
 	}
 
 	// Editing a message takes the Chat back on its host, which sends it there.
+	// The user turned suggestions off meanwhile; the host must not pay for one.
+	if hosted.Thread.SuggestionsOff {
+		t.Fatal("the host has suggestions off before the user turned them off")
+	}
+	if _, _, err := desktopStore.patchProviderApplicationSettings(c.ProviderApplicationSettingsPatch{"promptSuggestions": json.RawMessage("false")}); err != nil {
+		t.Fatal(err)
+	}
 	value, err = handle(c.ChatRewindMethod, c.ChatRewindInput{ThreadID: thread, MessageID: send.MessageID, OperationID: uuid.NewString(), Edit: &c.ChatRewindEdit{Content: "Run it again"}})
 	if err != nil {
 		t.Fatal("edit on the host:", err)
@@ -1282,6 +1315,9 @@ func TestSSHChatRunsOnItsHostAfterFirstSend(t *testing.T) {
 			t.Fatal("the edited message was not answered", err, ctx.Err())
 		}
 		running = hosted.Thread.Status == "running"
+		if !hosted.Thread.SuggestionsOff {
+			t.Fatal("the host still suggests messages for the edited Chat")
+		}
 	}
 	if sent, _ := os.ReadFile(f.turns); len(sent) != 2 {
 		t.Fatalf("the host's Provider got %d messages", len(sent))

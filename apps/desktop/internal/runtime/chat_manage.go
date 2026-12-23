@@ -265,6 +265,9 @@ func (s *ChatService) manage(ctx context.Context, input c.ChatManageInput, archi
 				if task := s.titles[member.ID]; task != nil {
 					task.cancel()
 				}
+				if input.Action != "rename" {
+					s.dropSuggestionLocked(member.ID)
+				}
 			}
 		}
 		for _, view := range changedViews {

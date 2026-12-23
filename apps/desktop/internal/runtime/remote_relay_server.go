@@ -18,6 +18,9 @@ type RemoteRelayServer struct {
 	receipts     *RemoteOperationStore
 	handle       func(context.Context, c.Request) (any, error)
 	active       int
+	waiting      int             // The active requests that only wait, which a stop gives up.
+	waits        context.Context // Ends when the service stops.
+	stopWaits    context.CancelFunc
 	requests     sync.WaitGroup
 	draining     bool
 	blockers     func() ([]string, error)
@@ -51,6 +54,7 @@ func NewRemoteRelayServer(hello c.RemoteRelayHello, receipts *RemoteOperationSto
 		return nil, err
 	}
 	server := &RemoteRelayServer{hello: *parsed, receipts: receipts, handle: handle, stopped: make(chan struct{}), Events: events, pumps: map[*int]func(){}}
+	server.waits, server.stopWaits = context.WithCancel(context.Background())
 	events.On(func(event c.RuntimeEventEnvelope) {
 		if err := receipts.AppendEvent(event); err != nil {
 			panic(err)
@@ -79,7 +83,7 @@ func (s *RemoteRelayServer) EnableLifecycle(blockers func() ([]string, error)) <
 // between the final blocker check and retirement. Call host owners unlocked.
 func (s *RemoteRelayServer) lifecycle(method string) (result any, retire bool, err error) {
 	s.mu.Lock()
-	active := s.active - 1
+	active := s.active - s.waiting - 1
 	reserved := method != "sshRelay.status" && !s.draining && active == 0
 	if reserved {
 		s.draining = true
@@ -121,7 +125,7 @@ func relayEphemeral(method string) bool {
 		}
 	}
 	switch method {
-	case "chat.attachments.readImageChunk":
+	case "chat.attachments.readImageChunk", c.ChatSuggestionCancelMethod:
 		return true
 	case "git.diff", "git.exportPatch", "git.history", "git.historyContext", "git.historyCount", "git.historyAuthors", "git.branchDivergence", "git.turnChanges", "git.commitFiles", "git.branches", "git.compare", "git.remotes", "git.turnDiffFiles",
 		"provider.accounts.loginProgress", "provider.accounts.loginInput", "terminal.ackData", "terminal.ready", "project.directory.resolve", "script.discover", "sshRelay.status", "sshRelay.stopIfIdle", "terminal.write", "terminal.resize", "terminal.setVisibility":
@@ -308,6 +312,11 @@ func (s *RemoteRelayServer) Serve(channel io.ReadWriteCloser) error {
 		s.active++
 		s.requests.Add(1)
 		requestCtx := context.Background()
+		waits := request.Method == c.ChatSuggestionMethod
+		if waits {
+			s.waiting++
+			requestCtx = s.waits
+		}
 		if browserEnabled && relayStartsTurn(request.Method, request.Params) {
 			route := c.BrowserAgentHost(func(ctx context.Context, req c.BrowserAgentRequest) c.BrowserAgentResult {
 				return browser.call(request.ID, ctx, req)
@@ -326,6 +335,9 @@ func (s *RemoteRelayServer) Serve(channel io.ReadWriteCloser) error {
 			defer func() {
 				s.mu.Lock()
 				s.active--
+				if waits {
+					s.waiting--
+				}
 				s.mu.Unlock()
 				channelMu.Lock()
 				active--
@@ -393,6 +405,7 @@ func (s *RemoteRelayServer) Serve(channel io.ReadWriteCloser) error {
 			}
 			response := execute()
 			if retire {
+				s.stopWaits()
 				defer close(s.stopped)
 			}
 			if began {

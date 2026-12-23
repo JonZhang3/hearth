@@ -321,7 +321,7 @@ func (service *ChatService) startComposerCompaction(id string) (*c.ChatThreadSna
 		cancel()
 		return nil, err
 	}
-	service.live[id] = execution
+	service.beginWorkLocked(id, execution)
 	go func() {
 		defer close(execution.done)
 		defer service.releaseExecution(id, execution)

@@ -295,7 +295,7 @@ func directAdoptedThread(thread c.ChatThread) c.ChatThread {
 }
 
 func (s *ChatService) launchChatExecutionLocked(ctx context.Context, e *chatExecution, thread c.ChatThread) {
-	s.live[thread.ID] = e
+	s.beginWorkLocked(thread.ID, e)
 	s.navigationCompletions.Delete(thread.ID)
 	s.navigationLive.Store(thread.ID, true)
 	if s.navigationRefresh != nil {

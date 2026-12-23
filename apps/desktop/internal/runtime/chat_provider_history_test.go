@@ -1554,6 +1554,201 @@ for line in sys.stdin:
 	}
 }
 
+// A suggestion is only for the user to take, in the pause it was written for.
+// Once the Chat works again, or the user writes something else, it must neither
+// show nor appear after a later turn, and it must never become the draft or a
+// message by itself. Asking again must not pay for another request.
+func TestSuggestionStaysWithItsTurn(t *testing.T) {
+	t.Parallel()
+	for _, scenario := range []string{"shown", "next message", "compaction", "dismissed", "dismissed before the work ends"} {
+		t.Run(scenario, func(t *testing.T) {
+			t.Parallel()
+			session := uuid.NewString()
+			service, storage, root := fixtureChatService(t, "pi", session, `import json, os, sys, time
+root = os.path.dirname(os.path.realpath(__file__))
+if '--version' in sys.argv:
+    print('1.10.0'); sys.exit(0)
+if '--print' in sys.argv:
+    asked = json.loads(sys.stdin.read().split('\n', 1)[1])
+    open(os.path.join(root, 'asked'), 'a').write(asked[-1]['text']+'\n')
+    while not os.path.exists(os.path.join(root, 'answer')): time.sleep(.005)
+    print(json.dumps({'asks':'nothing','suggestion':'after '+asked[-1]['text']})); sys.exit(0)
+session, journal, sent = `+strconv.Quote(session)+`, os.path.join(root, 'session.jsonl'), 0
+open(journal, 'a').write('{}\n')
+def out(**event): print(json.dumps(event), flush=True)
+for line in sys.stdin:
+    event = json.loads(line)
+    kind = event['type']
+    out(type='response', id=event.get('id'), command=kind, success=True, data={'sessionFile':journal,'sessionId':session,'isStreaming':False} if kind == 'get_state' else {})
+    if kind == 'prompt':
+        sent += 1
+        out(type='agent_start')
+        while os.path.exists(os.path.join(root, 'hold')): time.sleep(.005)
+        for role, value in (('user', event['message']), ('assistant', 'reply %d' % sent)):
+            message = {'role':role,'timestamp':sent,'content':[{'type':'text','text':value}]}
+            out(type='message_start', message={**message, 'content':[]})
+            out(type='message_end', message=message)
+        out(type='agent_settled', aborted=False)
+`)
+			ask := func(turn string) <-chan string {
+				answer := make(chan string, 1)
+				go func() {
+					suggestion, err := service.suggestMessage(t.Context(), c.ChatSuggestionInput{ThreadID: "chat", TurnID: turn})
+					if err != nil {
+						t.Error(err)
+					}
+					answer <- suggestion.Text
+				}()
+				return answer
+			}
+			asked := func() string { raw, _ := os.ReadFile(filepath.Join(root, "asked")); return string(raw) }
+			if scenario == "dismissed before the work ends" {
+				hold := filepath.Join(root, "hold")
+				if err := os.WriteFile(hold, nil, 0o600); err != nil {
+					t.Fatal(err)
+				}
+				sendFixtureMessage(t, service, "first")
+				turn := mustChat(t, storage).Thread.LatestTurn.TurnID
+				service.cancelSuggestion(c.ChatSuggestionInput{ThreadID: "chat", TurnID: turn})
+				if err := os.Remove(hold); err != nil {
+					t.Fatal(err)
+				}
+				settledReplies(t, service, storage, "reply 1")
+				if text := <-ask(turn); text != "" || asked() != "" {
+					t.Fatalf("suggested %q after asking a model for %q", text, asked())
+				}
+				return
+			}
+			sendFixtureMessage(t, service, "first")
+			first := settledReplies(t, service, storage, "reply 1").Thread.LatestTurn.TurnID
+			pending := ask(first)
+			awaitChat(t, storage, "its suggestion request", func(*c.ChatThreadSnapshot) bool { return asked() != "" })
+			switch scenario {
+			case "next message":
+				sendFixtureMessage(t, service, "second")
+			case "compaction":
+				if _, err := service.startComposerCompaction("chat"); err != nil {
+					t.Fatal(err)
+				}
+			case "dismissed":
+				service.cancelSuggestion(c.ChatSuggestionInput{ThreadID: "chat", TurnID: first})
+			}
+			if err := os.WriteFile(filepath.Join(root, "answer"), nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			want, replies, requests := "", []string{"reply 1"}, "reply 1\n"
+			if scenario == "shown" {
+				want = "after reply 1"
+			}
+			if text := <-pending; text != want {
+				t.Fatalf("suggested %q, want %q", text, want)
+			}
+			if scenario == "next message" {
+				replies = append(replies, "reply 2")
+			}
+			settled := settledReplies(t, service, storage, replies...)
+			if text := <-ask(first); text != want {
+				t.Fatalf("suggested %q when asked again, want %q", text, want)
+			}
+			if scenario == "next message" {
+				requests += "reply 2\n"
+				if text := <-ask(settled.Thread.LatestTurn.TurnID); text != "after reply 2" {
+					t.Fatalf("the later turn suggests %q", text)
+				}
+			}
+			if asked() != requests {
+				t.Fatalf("a model was asked for %q, want %q", asked(), requests)
+			}
+			if after := mustChat(t, storage); after.Thread.Draft != "" || len(after.Messages) != 2*len(replies) {
+				t.Fatalf("a suggestion became the draft %q or a message: %+v", after.Thread.Draft, after.Messages)
+			}
+		})
+	}
+}
+
+// Claude writes suggestions itself, at the cost of a request of its own. Hearth
+// must ask for them only while the user has them on, and never pay for a second
+// one, also when Claude has none. On an SSH host the desktop's choice governs also
+// the messages the host sends by itself. Turning them off must not end a task
+// that lives in Claude's process.
+func TestClaudeSuggestionsFollowTheSetting(t *testing.T) {
+	t.Parallel()
+	for _, scenario := range []string{"on", "off", "off on the desktop of an SSH host", "turned off", "turned off while a task is set"} {
+		t.Run(scenario, func(t *testing.T) {
+			t.Parallel()
+			session := uuid.NewString()
+			service, storage, root := fixtureChatService(t, "claude", session, `import json, os, sys, time
+session, task = `+strconv.Quote(session)+`, `+map[bool]string{true: "True", false: "False"}[strings.HasSuffix(scenario, "task is set")]+`
+open(os.path.join(os.path.dirname(os.path.realpath(__file__)), 'launches'), 'a').write('print ' if '-p' in sys.argv else 'chat ')
+suggests = False
+def out(**event): print(json.dumps({'session_id': session, **event}), flush=True)
+for line in sys.stdin:
+    event = json.loads(line)
+    if event['type'] == 'control_request':
+        suggests = suggests or event['request'].get('promptSuggestions', False)
+        out(type='control_response', response={'request_id':event['request_id'],'subtype':'success','response':{}})
+    elif event['type'] == 'user':
+        out(type='system', subtype='init')
+        if task:
+            out(type='assistant', uuid='set', message={'id':'set','content':[{'type':'tool_use','id':'set','name':'CronCreate','input':{}}]})
+            out(type='user', tool_use_result={'id':'task','recurring':True,'nextFireAt':time.time() * 1000 + 3600000}, message={'content':[{'type':'tool_result','tool_use_id':'set','content':'done'}]})
+        reply = 'reply ' + event['uuid']
+        out(type='assistant', uuid=reply, message={'id':reply,'content':[{'type':'text','text':'done'}]})
+        out(type='result', subtype='success')
+        if suggests: out(type='prompt_suggestion', suggestion='run the tests')
+`)
+			version := "2.1.357"
+			current := *service.registry.Snapshot("claude")
+			current.Version = &version
+			adapter := &ProviderProbeAdapter{InstanceID: "claude", Checking: func() c.ProviderSnapshot { return current }, Probe: func(context.Context) (c.ProviderSnapshot, error) { return current, nil }}
+			config, err := service.registry.Config("claude")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := service.registry.ReplaceAdapter(*config, adapter, nil); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := service.registry.ProbeTasks().Probe(t.Context(), adapter); err != nil {
+				t.Fatal(err)
+			}
+			turnOff := func() {
+				if _, _, err := storage.patchProviderApplicationSettings(c.ProviderApplicationSettingsPatch{"promptSuggestions": json.RawMessage("false")}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if scenario == "off" {
+				turnOff()
+			}
+			send, _ := json.Marshal(struct {
+				c.ChatSendInput
+				SuggestionsOff bool `json:"suggestionsOff"`
+			}{c.ChatSendInput{ThreadID: "chat", CommandID: "command", MessageID: "first", Content: "hello", CreatedAt: chatNow()}, strings.HasSuffix(scenario, "SSH host")})
+			if _, err := service.HandleHosted(t.Context(), c.Request{ID: uuid.NewString(), Method: "chat.turn.start", Params: send}); err != nil {
+				t.Fatal(err)
+			}
+			turn := settledReplies(t, service, storage, "done").Thread.LatestTurn.TurnID
+			launched := "chat "
+			if scenario != "on" && scenario != "off" {
+				if strings.HasPrefix(scenario, "turned off") {
+					turnOff()
+				}
+				if scenario == "turned off" {
+					launched = "chat chat "
+				}
+				sendFixtureMessage(t, service, "second") // As the host sends one itself.
+				turn = settledReplies(t, service, storage, "done", "done").Thread.LatestTurn.TurnID
+			}
+			suggestion, err := service.suggestMessage(t.Context(), c.ChatSuggestionInput{ThreadID: "chat", TurnID: turn})
+			if want := map[bool]string{true: "run the tests"}[scenario == "on"]; err != nil || suggestion.Text != want {
+				t.Fatalf("suggested %q %v, want %q", suggestion.Text, err, want)
+			}
+			if launches, _ := os.ReadFile(filepath.Join(root, "launches")); string(launches) != launched {
+				t.Fatalf("Claude ran as %q", launches)
+			}
+		})
+	}
+}
+
 // A task the user has Claude run at a set time exists only inside Claude's
 // process. The process must outlive its usual keeping time until the task is
 // over, what the task reports must reach the Chat, and a message sent meanwhile

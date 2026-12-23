@@ -208,8 +208,19 @@ func (d *desktop) providerRefreshButton(ctx *n.Context, label, size string, pend
 func (d *desktop) providerGeneralRows() []settingRow {
 	tr := d.tr
 	return []settingRow{
-		{id: "provider-default-chat-model", section: "providers", label: tr.SettingsProvidersDefaultChatModel(), description: tr.SettingsProvidersDefaultChatModelDescription(), control: func(ctx *n.Context) { d.providerDefaultModel(ctx, false) }},
-		{id: "provider-chat-title-model", section: "providers", label: tr.SettingsProvidersChatTitleModel(), description: tr.SettingsProvidersChatTitleModelDescription(), control: func(ctx *n.Context) { d.providerDefaultModel(ctx, true) }},
+		{id: "provider-default-chat-model", section: "providers", label: tr.SettingsProvidersDefaultChatModel(), description: tr.SettingsProvidersDefaultChatModelDescription(), control: func(ctx *n.Context) {
+			// Without a choice it is the first available model.
+			d.providerModelPicker(ctx, providerModelSetting{key: "defaultChatModel", label: tr.SettingsProvidersDefaultChatModel(), automatic: tr.SettingsModelsAutomatic(), saved: func(settings *c.ProviderApplicationSettings) *c.ModelSelection { return settings.DefaultChatModel }})
+		}},
+		{id: "provider-chat-title-model", section: "providers", label: tr.SettingsProvidersChatTitleModel(), description: tr.SettingsProvidersChatTitleModelDescription(), control: func(ctx *n.Context) {
+			d.providerModelPicker(ctx, providerModelSetting{key: "chatTitleModel", label: tr.SettingsProvidersChatTitleModel(), automatic: tr.SettingsProvidersChatTitleModelDefault(), saved: func(settings *c.ProviderApplicationSettings) *c.ModelSelection { return settings.ChatTitleModel }})
+		}},
+		{id: "provider-prompt-suggestions", section: "providers", label: tr.SettingsProvidersPromptSuggestions(), description: tr.SettingsProvidersPromptSuggestionsDescription(), control: func(ctx *n.Context) {
+			d.providerSettingSwitch(ctx, "promptSuggestions", tr.SettingsProvidersPromptSuggestions(), func(settings *c.ProviderApplicationSettings) bool { return settings.PromptSuggestions })
+		}},
+		{id: "provider-prompt-suggestion-model", section: "providers", label: tr.SettingsProvidersPromptSuggestionModel(), description: tr.SettingsProvidersPromptSuggestionModelDescription(), control: func(ctx *n.Context) {
+			d.providerModelPicker(ctx, providerModelSetting{key: "promptSuggestionModel", label: tr.SettingsProvidersPromptSuggestionModel(), automatic: tr.SettingsProvidersChatTitleModelDefault(), saved: func(settings *c.ProviderApplicationSettings) *c.ModelSelection { return settings.PromptSuggestionModel }})
+		}},
 		{id: "provider-update-checks", section: "providers", label: tr.SettingsProvidersUpdateChecks(), description: tr.SettingsProvidersUpdateChecksDescription(), control: func(ctx *n.Context) {
 			d.providerSettingSwitch(ctx, "checkForUpdates", tr.SettingsProvidersUpdateChecks(), func(settings *c.ProviderApplicationSettings) bool { return settings.CheckForUpdates })
 		}},
@@ -234,23 +245,22 @@ func (d *desktop) providerSettingSwitch(ctx *n.Context, key, label string, saved
 	}
 }
 
-func (d *desktop) providerDefaultModel(ctx *n.Context, title bool) {
+// providerModelSetting is a setting that names a model, or leaves the choice to
+// what automatic describes.
+type providerModelSetting struct {
+	key, label, automatic string
+	saved                 func(*c.ProviderApplicationSettings) *c.ModelSelection
+}
+
+func (d *desktop) providerModelPicker(ctx *n.Context, setting providerModelSetting) {
 	s, tr := &d.settings.providers, d.tr
 	if s.settings == nil {
 		return
 	}
-	key, label, current := "defaultChatModel", tr.SettingsProvidersDefaultChatModel(), s.settings.DefaultChatModel
-	// Without a choice the default Chat model is the first available one.
+	key, label, current := setting.key, setting.label, setting.saved(s.settings)
 	fallback := &modelPickerDefault{
-		Label: tr.SettingsModelsAutomatic(), OtherLabel: tr.SettingsProvidersChooseOtherTitleModel(),
+		Label: setting.automatic, OtherLabel: tr.SettingsProvidersChooseOtherTitleModel(),
 		Unavailable: tr.SettingsProvidersTitleModelUnavailable, Select: func() { d.saveProviderSetting(key, nil) },
-	}
-	if title {
-		key, label, current = "chatTitleModel", tr.SettingsProvidersChatTitleModel(), s.settings.ChatTitleModel
-		fallback = &modelPickerDefault{
-			Label: tr.SettingsProvidersChatTitleModelDefault(), OtherLabel: tr.SettingsProvidersChooseOtherTitleModel(),
-			Unavailable: tr.SettingsProvidersTitleModelUnavailable, Select: func() { d.saveProviderSetting(key, nil) },
-		}
 	}
 	entries := []c.ChatConfigurationProvider{}
 	for _, entry := range d.sidebarProviders.entries {

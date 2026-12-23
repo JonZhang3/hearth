@@ -203,7 +203,7 @@ func (service *ChatService) holdChatLocked(thread c.ChatThread, operation string
 		execution.providerInstanceID = *thread.ProviderInstanceID
 	}
 	_ = json.Unmarshal(thread.ProviderAccountID, &execution.providerAccountID)
-	service.live[thread.ID] = execution
+	service.beginWorkLocked(thread.ID, execution)
 	return execution, nil
 }
 

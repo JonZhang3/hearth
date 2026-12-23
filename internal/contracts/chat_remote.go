@@ -58,6 +58,13 @@ type ChatAttachmentUploadBegin struct {
 	Size     int    `json:"size,omitempty"`
 }
 
+// ChatRemoteChoices goes along with every request that can start a Turn on an
+// SSH host, with the desktop settings that govern the Chat there.
+type ChatRemoteChoices struct {
+	ThreadID       string `json:"threadId"`
+	SuggestionsOff *bool  `json:"suggestionsOff,omitempty"`
+}
+
 type ChatAttachmentUploadTarget struct {
 	Path string `json:"path"`
 }
@@ -97,7 +104,8 @@ func IsRemoteChatExecutionMethod(method string) bool {
 		"chat.sessionAccess.inspect", ChatProviderSessionUnarchiveMethod, "chat.session.retry", "chat.thread.states",
 		ChatAttachmentUploadChunkMethod, ChatAttachmentUploadCommitMethod,
 		ChatAttachmentUploadBeginMethod, ChatAttachmentUploadCancelMethod, "chat.attachments.finishBatch",
-		"chat.branch.create", ChatRewindMethod, "chat.editDraft.update":
+		"chat.branch.create", ChatRewindMethod, "chat.editDraft.update",
+		ChatSuggestionMethod, ChatSuggestionCancelMethod:
 		return true
 	}
 	return IsRemoteChatAgentMethod(method)
@@ -149,6 +157,15 @@ func parseRemoteChatExecutionRequest(method string, raw json.RawMessage) (json.R
 		}
 		if input.ThreadID == "" || input.UploadID == "" || method == ChatAttachmentUploadBeginMethod && input.Size <= 0 {
 			return nil, errors.New("invalid Chat attachment upload")
+		}
+		return json.Marshal(input)
+	case ChatSuggestionMethod, ChatSuggestionCancelMethod:
+		var input ChatSuggestionInput
+		if err := json.Unmarshal(raw, &input); err != nil {
+			return nil, err
+		}
+		if !input.Valid() {
+			return nil, errors.New("invalid Chat suggestion request")
 		}
 		return json.Marshal(input)
 	case "chat.thread.states":
@@ -204,7 +221,7 @@ func parseRemoteChatExecutionResult(method string, data []byte) (any, error) {
 			err = errors.New("invalid Chat attachment upload target")
 		}
 		return &result, err
-	case "chat.turn.interrupt", ChatAttachmentUploadChunkMethod, ChatAttachmentUploadCancelMethod, "chat.attachments.finishBatch", "chat.agents.unwatch":
+	case "chat.turn.interrupt", ChatAttachmentUploadChunkMethod, ChatAttachmentUploadCancelMethod, "chat.attachments.finishBatch", "chat.agents.unwatch", ChatSuggestionCancelMethod:
 		if !bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
 			return nil, fmt.Errorf("invalid %s result", method)
 		}
@@ -216,6 +233,10 @@ func parseRemoteChatExecutionResult(method string, data []byte) (any, error) {
 			err = fmt.Errorf("invalid %s result", method)
 		}
 		return &result, err
+	case ChatSuggestionMethod:
+		var result ChatSuggestion
+		err := json.Unmarshal(data, &result)
+		return result, err
 	case "chat.agents.read":
 		var result ChatAgentDetail
 		err := json.Unmarshal(data, &result)

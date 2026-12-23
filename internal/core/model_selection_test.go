@@ -26,6 +26,16 @@ func TestModelSelectionNormalizesCapabilitiesWithoutChangingOwnership(t *testing
 	if GetFastMode(&got) != "" {
 		t.Fatal("toggle did not disable priority tier", got)
 	}
+	// A request beside the Chat must not think as hard as the Chat itself.
+	hard := c.ModelSelection{Options: map[string]any{ReasoningEffortOptionID: "max", ModelVariantOptionID: "max", FastModeOptionID: "priority"}}
+	for want, model := range map[string]c.ProviderModel{
+		"high": {ReasoningEfforts: []string{"high", "max"}, VariantOptions: []string{"high", "max"}, ServiceTiers: []string{"priority"}},
+		"":     {VariantOptions: []string{"max-custom", "deep"}},
+	} {
+		if light := LightestModelSelection(hard, model); GetReasoningEffort(&light) != want || GetModelVariant(&light) != want || GetFastMode(&light) != "" {
+			t.Fatalf("a short request runs with %v, want %q", light.Options, want)
+		}
+	}
 	model = c.ProviderModel{}
 	got = NormalizeModelSelection(selection, model)
 	if !reflect.DeepEqual(got.Options, map[string]any{"custom": 42}) {

@@ -38,6 +38,9 @@ type claudeProcess struct {
 	ownWakes  bool   // Replies Claude begins on its own get a turn.
 	// Claude reports which message each run answers, or that it answers none.
 	reportsRuns bool
+	// Claude reports what the user may send next, shortly after a reply. It is
+	// nil in a process that does not.
+	suggestion *claudeSuggestion
 	// Tasks set for a time run inside this process and are lost with it.
 	scheduleCalls map[string]string    // Calls that change them, by tool call ID.
 	schedules     map[string]time.Time // When Claude will have run or dropped each.
@@ -169,7 +172,7 @@ func (service *ChatService) prewarmClaude(thread c.ChatThread, target *chatLaunc
 	}
 	fingerprint := service.claudeLaunchFingerprint(target.config, cwd, target.env, target.home)
 	service.prewarmProvider(thread, target, fingerprint, func(ctx context.Context) (providerProcess, string, error) {
-		process, err := service.startClaudeProcess(ctx, thread, target.config, cwd, target.env, target.selection, mode, claudeResumeArgs(nil, resume, ""))
+		process, err := service.startClaudeProcess(ctx, thread, target.config, cwd, target.env, target.selection, mode, claudeResumeArgs(nil, resume, ""), service.claudeSuggests(thread, target.config.InstanceID))
 		if err != nil {
 			return nil, "", err
 		}
@@ -180,7 +183,8 @@ func (service *ChatService) prewarmClaude(thread c.ChatThread, target *chatLaunc
 
 // startClaudeProcess launches Claude for a Chat and completes initialization.
 // resumeArgs selects the session; selection and mode are the starting settings.
-func (service *ChatService) startClaudeProcess(ctx context.Context, thread c.ChatThread, config c.ProviderInstanceConfig, cwd string, env map[string]string, selection *c.ModelSelection, mode string, resumeArgs []string) (*claudeProcess, error) {
+// With suggests it reports what the user may send next.
+func (service *ChatService) startClaudeProcess(ctx context.Context, thread c.ChatThread, config c.ProviderInstanceConfig, cwd string, env map[string]string, selection *c.ModelSelection, mode string, resumeArgs []string, suggests bool) (*claudeProcess, error) {
 	launch, err := service.prepareAgentLaunch(ctx, config, cwd, env, config.LaunchArgs, thread)
 	if err != nil {
 		return nil, err
@@ -214,7 +218,12 @@ func (service *ChatService) startClaudeProcess(ctx context.Context, thread c.Cha
 		return nil, err
 	}
 	p := &claudeProcess{service: service, threadID: thread.ID, lineProcess: base, model: selection.Model, mode: mode, options: claudeModelOptions{effort: options.effort}, ownWakes: !thread.IsSideChat()}
-	response, err := p.control(ctx, map[string]any{"subtype": "initialize"})
+	initialize := map[string]any{"subtype": "initialize"}
+	if suggests {
+		initialize["promptSuggestions"] = true
+		p.suggestion = newClaudeSuggestion()
+	}
+	response, err := p.control(ctx, initialize)
 	if err != nil {
 		p.close()
 		if errors.Is(err, errClaudeSessionMissing) || ctx.Err() != nil {
@@ -460,6 +469,7 @@ func (p *claudeProcess) background(event map[string]any) error {
 func (p *claudeProcess) track(event map[string]any) {
 	p.trackSchedules(event)
 	p.reportsRuns = p.reportsRuns || event["type"] == "command_lifecycle"
+	p.trackSuggestion(event)
 	if event["type"] != "system" || event["parent_tool_use_id"] != nil {
 		return
 	}
@@ -478,6 +488,20 @@ func (p *claudeProcess) track(event map[string]any) {
 		}
 	case "task_notification":
 		p.finished = chatProviderString(event, "summary")
+	}
+}
+
+// trackSuggestion follows the suggestion of the last reply. Claude reports it
+// after the reply's result, or never when it has none.
+func (p *claudeProcess) trackSuggestion(event map[string]any) {
+	if p.suggestion == nil || event["parent_tool_use_id"] != nil {
+		return
+	}
+	switch event["type"] {
+	case "result":
+		p.suggestion = newClaudeSuggestion()
+	case "prompt_suggestion":
+		p.suggestion.report(chatProviderString(event, "suggestion"))
 	}
 }
 
@@ -575,6 +599,13 @@ func (p *claudeProcess) schedule(id string, over time.Time) {
 
 func (p *claudeProcess) working() bool {
 	return p.backgroundTasks.Load() > 0 || time.Now().UnixMilli() < p.scheduledUntil.Load()
+}
+
+// outdated tells whether to replace a process because suggestions were turned on
+// or off since it started, which Claude reads only then. That never ends work
+// of the Chat's or a reply no turn has read: the setting waits for a later start.
+func (p *claudeProcess) outdated(suggests bool) bool {
+	return (p.suggestion != nil) != suggests && !p.working() && len(p.held) == 0
 }
 
 func (p *claudeProcess) idle(stop <-chan struct{}, activity func()) bool {
