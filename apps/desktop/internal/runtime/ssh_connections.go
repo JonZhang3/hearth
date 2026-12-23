@@ -81,6 +81,7 @@ type SSHConnectionManager struct {
 	delivering  bool
 	restored    func(string)
 	redials     []time.Duration
+	answers     time.Duration // How long Wake waits for a host to answer.
 	renewal     SSHHostKeyRenewal
 }
 
@@ -88,7 +89,7 @@ func NewSSHConnectionManager(targets SSHConnectionTargets, events *RuntimeEventB
 	if targets == nil || events == nil || connector == nil {
 		panic("SSH connections require targets, events and a transport connector")
 	}
-	return &SSHConnectionManager{targets: targets, events: events, trustPath: trustPath, connector: connector, prompts: NewSSHPromptManager(events), redials: sshRedialDelays, connections: map[string]*sshManagedConnection{}}
+	return &SSHConnectionManager{targets: targets, events: events, trustPath: trustPath, connector: connector, prompts: NewSSHPromptManager(events), redials: sshRedialDelays, answers: 10 * time.Second, connections: map[string]*sshManagedConnection{}}
 }
 
 // OnRestored receives each host whose dropped connection the manager brought
@@ -413,6 +414,42 @@ func (m *SSHConnectionManager) redialLaterLocked(conn *sshManagedConnection) {
 		<-conn.done // The failed attempt settles first, or this one would join it.
 		_, _ = m.join(conn.ctx, conn.state.ConnectionProfileID, conn, nil)
 	})
+}
+
+// Wake brings hosts back after this computer slept. Dropped hosts are redialed
+// at once rather than at the end of their delay. A connection may have died
+// unnoticed, so each has to answer soon or is redialed too.
+func (m *SSHConnectionManager) Wake() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, conn := range m.connections {
+		switch {
+		case !m.currentLocked(conn):
+		case conn.redial != nil:
+			conn.attempts = 0
+			if conn.redial.Stop() {
+				conn.redial.Reset(0)
+			}
+		case conn.connecting:
+			conn.attempts = 0
+		case conn.state.Status == "connected":
+			// Without a shared sign-in there is no connection to have died, and
+			// asking would sign in once more.
+			if transport, ok := conn.transport.(*OpenSSHTransport); !ok || transport.multiplexed() {
+				go m.requireAnswer(conn)
+			}
+		}
+	}
+}
+
+func (m *SSHConnectionManager) requireAnswer(conn *sshManagedConnection) {
+	ctx, cancel := context.WithTimeout(conn.ctx, m.answers)
+	defer cancel()
+	// Any answer will do: a host may refuse one more channel and be well.
+	_ = probeSSHConnection(ctx, conn.transport)
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		conn.transport.Close()
+	}
 }
 
 // stopRedialLocked ends the wait for the next attempt, if there is one.

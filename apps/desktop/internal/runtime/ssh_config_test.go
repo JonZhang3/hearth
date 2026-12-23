@@ -53,6 +53,29 @@ func TestOpenSSHChannelTrustPolicy(t *testing.T) {
 	}
 }
 
+// A host must connect whatever its SSH config has for the person's own sessions:
+// a port forward that such a session already holds, or a command to run.
+func TestSSHConfigForOwnSessionsDoesNotReachHearth(t *testing.T) {
+	t.Parallel()
+	ssh := FindSystemSSH()
+	if ssh == "" {
+		t.Skip("system OpenSSH unavailable")
+	}
+	config := filepath.Join(t.TempDir(), "config")
+	if err := os.WriteFile(config, []byte("Host devbox\n  LocalForward 5432 localhost:5432\n  ExitOnForwardFailure yes\n  RemoteCommand tmux attach\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	args := OpenSSHLaunchArgs(SSHExecutionTarget{}, c.SSHResolvedConfig{}, "/trust", "", nil, []string{"-F", config, "--", "devbox"})
+	output, err := exec.Command(ssh, append([]string{"-G"}, args...)...).Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	effective := strings.ToLower(string(output))
+	if !strings.Contains(effective, "clearallforwardings yes\n") || strings.Contains(effective, "remotecommand tmux") {
+		t.Fatalf("the person's session settings apply to Hearth:\n%s", output)
+	}
+}
+
 // OpenSSH counts the time a person takes to sign in to a jump host as time to
 // connect to the host behind it. Only a host reached directly may be given up on
 // quickly, and a limit the person configured is theirs.

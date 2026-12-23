@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"net"
 	"regexp"
 	"strings"
@@ -61,6 +62,13 @@ func (d *desktop) mountSSHAuthentication() {
 		}
 	}, func(err error, fallback string) string { return d.tr.UserError(err, fallback) })
 	d.sshAuth.controller.Mount()
+	mygo.Power.OnResume(func() {
+		go func() {
+			if err := d.client.Request(context.Background(), "sshConnection.wake", struct{}{}, nil); err != nil {
+				log.Printf("Check SSH hosts after sleep: %v", err)
+			}
+		}()
+	})
 	d.refreshSSHKeys()
 	go func() {
 		if targets, err := d.client.ListSSHTargets(context.Background()); err == nil {

@@ -377,6 +377,12 @@ func (rpc *runtimeRequests) handle(ctx context.Context, request c.Request) (any,
 			return nil, err
 		}
 		return rpc.targets.List()
+	case "sshConnection.wake":
+		if err := c.ParseEmptySessionInput(request.Params); err != nil {
+			return nil, err
+		}
+		rpc.connections.Wake()
+		return nil, nil
 	case "sshConnection.list":
 		if err := c.ParseEmptySessionInput(request.Params); err != nil {
 			return nil, err

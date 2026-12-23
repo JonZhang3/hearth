@@ -232,6 +232,71 @@ func TestDroppedSSHConnectionReturnsUnattended(t *testing.T) {
 	}
 }
 
+// silentChannel is a channel of a connection that died without notice.
+type silentChannel struct {
+	connectionProbeChannel
+	closed chan struct{}
+	once   sync.Once
+}
+
+func (c *silentChannel) Read([]byte) (int, error) { <-c.closed; return 0, io.EOF }
+func (c *silentChannel) Close() error             { c.once.Do(func() { close(c.closed) }); return nil }
+
+// After this computer slept, its hosts come back without anyone waiting: one
+// still being redialed, and one whose connection died unnoticed. A connection
+// that survived keeps its Terminals, also when the host refuses the question,
+// and a host someone disconnected stays so.
+func TestWakingBringsDroppedHostsBack(t *testing.T) {
+	t.Parallel()
+	for name, test := range map[string]struct {
+		exec  func(string) (SSHChannel, error)
+		sleep func(*SSHConnectionManager, string, *connectionTestTransport)
+		dials int32
+		state string
+	}{
+		"waiting for a redial": {sleep: func(_ *SSHConnectionManager, _ string, transport *connectionTestTransport) { transport.Close() }, dials: 2, state: "connected"},
+		"dead":                 {exec: func(string) (SSHChannel, error) { return &silentChannel{closed: make(chan struct{})}, nil }, dials: 2, state: "connected"},
+		"alive": {exec: func(command string) (SSHChannel, error) {
+			return &connectionProbeChannel{strings.NewReader(strings.TrimPrefix(command, "echo ") + "\n")}, nil
+		}, dials: 1, state: "connected"},
+		"refusing":     {exec: func(string) (SSHChannel, error) { return nil, errors.New("too many sessions") }, dials: 1, state: "connected"},
+		"disconnected": {sleep: func(manager *SSHConnectionManager, id string, _ *connectionTestTransport) { manager.Disconnect(id) }, dials: 1, state: "disconnected"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var dials atomic.Int32
+			first := &connectionTestTransport{kind: "ssh2", exec: test.exec}
+			manager := connectionTestManager(&connectionTestTargets{}, func() (SSHTransport, error) {
+				if dials.Add(1) == 1 {
+					return first, nil
+				}
+				return &connectionTestTransport{kind: "ssh2"}, nil
+			})
+			defer manager.Close()
+			manager.answers = 50 * time.Millisecond
+			manager.redials = []time.Duration{time.Hour}
+			if name == "dead" {
+				manager.redials = []time.Duration{time.Millisecond}
+			}
+			id := uuid.NewString()
+			if _, err := manager.Connect(t.Context(), id); err != nil {
+				t.Fatal(err)
+			}
+			if test.sleep != nil {
+				test.sleep(manager, id, first)
+			}
+			manager.Wake()
+			for deadline := time.Now().Add(5 * time.Second); dials.Load() < test.dials && time.Now().Before(deadline); {
+				time.Sleep(time.Millisecond)
+			}
+			time.Sleep(100 * time.Millisecond)
+			if state := manager.List()[0].Status; dials.Load() != test.dials || state != test.state {
+				t.Fatalf("after %d dials the host is %s, want %d and %s", dials.Load(), state, test.dials, test.state)
+			}
+		})
+	}
+}
+
 // Once a person trusts a host's new key, changing their mind about the password
 // only leaves the host disconnected. It must not claim that the key is still
 // refused, which would have them trust it again.

@@ -84,6 +84,10 @@ func sshProxied(target c.SSHTarget, config c.SSHResolvedConfig) bool {
 
 func openSSHArgs(control []string, target SSHExecutionTarget, config c.SSHResolvedConfig, trustPath, command string, forwarding, override []string) []string {
 	args := append([]string{"-T"}, control...)
+	// The person's configuration may have these for their own sessions. Its
+	// forwards would fail while such a session holds the ports, and its command
+	// would run in place of Hearth's or conflict with it.
+	args = append(args, "-o", "ClearAllForwardings=yes", "-o", "RemoteCommand=none")
 	args = append(args, openSSHTrustArgs(config, trustPath)...)
 	if config.ConnectTimeout == nil { // Otherwise ssh applies the person's own.
 		args = append(args, openSSHConnectTimeout(sshProxied(target.Target, config))...)
