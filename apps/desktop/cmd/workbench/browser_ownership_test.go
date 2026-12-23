@@ -203,3 +203,18 @@ func TestFailedBrowserWarmupKeepsLinksAvailable(t *testing.T) {
 		}
 	}
 }
+
+// Marks made on a page go to the view's agent Terminal only when the view is
+// one. In a Chat's view, or on the new-chat page, they belong to the Composer;
+// naming a Terminal there would send them to one that does not exist.
+func TestOnlyAgentTerminalViewsNameATerminal(t *testing.T) {
+	t.Parallel()
+	for _, id := range []string{"worktree", "chat-thread"} {
+		if tab, ok := (&c.ChatView{ViewID: id}).TerminalViewTab(); ok || tab != "" {
+			t.Fatalf("view %q named Terminal %q", id, tab)
+		}
+	}
+	if tab, ok := (&c.ChatView{ViewID: c.TerminalChatKey("tab")}).TerminalViewTab(); !ok || tab != "tab" {
+		t.Fatalf("an agent Terminal's view lost its Terminal: %q", tab)
+	}
+}

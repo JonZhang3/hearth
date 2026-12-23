@@ -158,8 +158,9 @@ func (d *desktop) activateTerminalLink(view *desktopTerminal, link, action strin
 }
 
 func (d *desktop) openTerminalLinkTarget(view *desktopTerminal, in c.TerminalRequest, target c.TerminalLink, action string, generation uint64) {
-	if action == "click" {
-		action = d.linkClickAction(target, d.chatWorktreeIsLocal(in.WorktreeID))
+	local := d.chatWorktreeIsLocal(in.WorktreeID)
+	if action == "click" || action == "openSystem" && !systemCanOpenLink(target, local) {
+		action = d.linkClickAction(target, local)
 	}
 	if action == "openBrowser" && target.Kind == "file" {
 		link := pendingTerminalLink{worktree: target.WorktreeID, target: target, page: localPageURL(target.Path)}
@@ -363,9 +364,23 @@ func (d *desktop) linkClickAction(target c.TerminalLink, local bool) string {
 	return "openLink"
 }
 
+// systemCanOpenLink reports whether the other apps of this computer reach a
+// link: they have no way to the files of an SSH host.
+func systemCanOpenLink(target c.TerminalLink, local bool) bool {
+	return local || target.Kind == "url"
+}
+
 // terminalLinkActions lists the ways to open a link. local says whether its
 // path is on this computer.
 func (d *desktop) terminalLinkActions(target c.TerminalLink, local bool) []u.ContextMenuAction {
+	actions := d.linkActions(target, local)
+	if !systemCanOpenLink(target, local) {
+		actions = slices.DeleteFunc(actions, func(action u.ContextMenuAction) bool { return action.ID == "openSystem" })
+	}
+	return actions
+}
+
+func (d *desktop) linkActions(target c.TerminalLink, local bool) []u.ContextMenuAction {
 	inAppKeys := shortcuts.Hint(shortcuts.OpenTerminalLinkInApp)
 	systemKeys := shortcuts.Hint(shortcuts.OpenTerminalLinkInSystem)
 	switch target.Kind {

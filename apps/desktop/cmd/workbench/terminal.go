@@ -29,20 +29,25 @@ import (
 )
 
 type desktopTerminal struct {
-	worktreeID               string
-	tab                      *c.TerminalTab
-	term                     *terminal.Terminal
-	stream                   *terminalStream
-	menu                     u.ContextMenuState
-	menuLink                 string
-	linkTarget               c.TerminalLink
-	hoverLink                terminalLinkHover
-	window                   *mygo.Window
-	cancel                   context.CancelFunc
-	font                     string
-	fontSize                 float32
-	appearance               *u.Theme
-	failure                  error
+	worktreeID string
+	tab        *c.TerminalTab
+	term       *terminal.Terminal
+	stream     *terminalStream
+	menu       u.ContextMenuState
+	menuLink   string
+	linkTarget c.TerminalLink
+	hoverLink  terminalLinkHover
+	window     *mygo.Window
+	cancel     context.CancelFunc
+	font       string
+	fontSize   float32
+	appearance *u.Theme
+	failure    error
+	// attached is when the current stream began to deliver the Terminal, and
+	// attachEpoch is the connection epoch in which it was requested.
+	attached                 time.Time
+	attachEpoch              uint64
+	lasted                   bool // Set when the stream broke after delivering for a while.
 	exited                   bool
 	exitCode                 int
 	agentKind, agentActivity string
@@ -60,6 +65,8 @@ type desktopTerminal struct {
 	// dismissedAccountNotice names the account notice the person closed; a
 	// notice about another account or another limit shows again.
 	dismissedAccountNotice string
+	// commandStarted is the run a command's Terminal last attached to.
+	commandStarted string
 	// agentSession marks a Terminal that runs, or ran, an agent.
 	agentSession bool
 	// ownView marks an agent Terminal session's own Terminal, which its
@@ -402,8 +409,10 @@ func (d *desktop) terminalContent(ctx *n.Context, worktree string, tab *c.Termin
 		d.attachTerminal(worktree, tab, view)
 	}
 	view.tab = tab
+	d.recoverTerminal(worktree, tab, view)
 	switch {
-	case view.failure != nil:
+	// Once shown, a Terminal keeps its screen; what went wrong heads it.
+	case view.failure != nil && view.term == nil:
 		n.Column(ctx).Fill().Center().Gap(8).Children(func() {
 			n.Text(ctx, d.tr.UserError(view.failure, "terminalErrors.startFailed"))
 			var failure *c.RuntimeError
@@ -411,10 +420,7 @@ func (d *desktop) terminalContent(ctx *n.Context, worktree string, tab *c.Termin
 				d.theme.Button(ctx, u.ButtonOptions{Label: d.tr.CommonConfirm(), Variant: u.ButtonOutline, Size: "sm", Disabled: d.worktreeBusy(worktree)}).Clicked() {
 				d.resetTerminalShellProfile(worktree, tab)
 			}
-			if d.theme.Button(ctx, u.ButtonOptions{Label: d.tr.EditorRetryFile(), Variant: u.ButtonOutline, Size: "sm"}).Clicked() {
-				d.releaseTerminalView(tab.ID)
-				d.window.Invalidate()
-			}
+			d.terminalFailureAction(ctx, worktree, tab, view)
 		})
 	case view.term == nil:
 		n.Text(ctx, d.tr.ChatLoading()).Padding(8)
@@ -473,7 +479,9 @@ func (d *desktop) renderTerminalView(ctx *n.Context, tab *c.TerminalTab, view *d
 	if d.elementShortcut(frame, shortcuts.TerminalFind) && !ctx.ShortcutRepeated() {
 		view.find, view.focusFind = true, true
 	}
+	d.recoverTerminal(view.worktreeID, tab, view)
 	frame.Children(func() {
+		d.terminalFailureNotice(ctx, tab, view)
 		if view.find {
 			d.terminalFindBar(ctx, view)
 		}
@@ -559,22 +567,124 @@ func (view *desktopTerminal) applyAppearance(theme *u.Theme) {
 	}
 }
 
+// recoverTerminal attaches a Terminal on an SSH host again once the host can
+// be reached. The host kept the process, so the new stream continues the same
+// session, however the old one broke. A stream that never attached, or broke
+// right after, waits for the next connection instead of repeating.
+func (d *desktop) recoverTerminal(worktree string, tab *c.TerminalTab, view *desktopTerminal) {
+	if view.failure == nil || len(tab.Panes) != 1 {
+		return
+	}
+	if commandNotRunning(view.failure) {
+		// Only a new run gives the command's Terminal something to show.
+		id, _ := c.ScriptRunScriptID(tab.ID)
+		if run, ok := d.commandRuns.runs[worktree][id]; ok && view.commandStarted != run.StartedAt {
+			view.commandStarted = run.StartedAt
+			d.reattachTerminal(worktree, tab, view)
+		}
+		return
+	}
+	if d.terminalReturns(tab.Panes[0].Target.ConnectionProfileID, view) {
+		d.reattachTerminal(worktree, tab, view)
+	}
+}
+
+func (d *desktop) terminalReturns(host string, view *desktopTerminal) bool {
+	return d.sshAuth.connections[host].Status == "connected" && (view.lasted || view.attachEpoch != d.connectionEpoch(host))
+}
+
+// terminalStreamLasts is how long a stream delivers before breaking counts as
+// an interruption of one that worked.
+const terminalStreamLasts = 5 * time.Second
+
+func (view *desktopTerminal) streamBroke(err error, now time.Time) {
+	view.failure = err
+	view.lasted = !view.attached.IsZero() && now.Sub(view.attached) >= terminalStreamLasts
+}
+
+func commandNotRunning(err error) bool {
+	var failure *c.RuntimeError
+	return errors.As(err, &failure) && failure.Code == c.ScriptNotRunningCode
+}
+
+// reattachTerminal replaces the view's stream and keeps the last screen until
+// the new one arrives.
+func (d *desktop) reattachTerminal(worktree string, tab *c.TerminalTab, view *desktopTerminal) {
+	view.cancel()
+	view.failure = nil
+	d.attachTerminal(worktree, tab, view)
+}
+
+// terminalFailureAction offers what can still help: attaching again, or a new
+// Terminal when the session itself is gone.
+func (d *desktop) terminalFailureAction(ctx *n.Context, worktree string, tab *c.TerminalTab, view *desktopTerminal) {
+	var failure *c.RuntimeError
+	if errors.As(view.failure, &failure) && failure.Code == "TERMINAL_SESSION_NOT_FOUND" {
+		if d.theme.Button(ctx, u.ButtonOptions{Label: d.tr.TerminalOpenNew(), Variant: u.ButtonOutline, Size: "sm", Disabled: d.worktreeBusy(worktree) || !d.canCreateTerminal()}).Clicked() {
+			d.replaceTerminal(worktree, tab)
+		}
+		return
+	}
+	if commandNotRunning(view.failure) {
+		id, _ := c.ScriptRunScriptID(tab.ID)
+		if d.theme.Button(ctx, u.ButtonOptions{Label: d.tr.ScriptsRun(tab.Title), Variant: u.ButtonOutline, Size: "sm", Disabled: d.commandRuns.busy[worktree+":"+id]}).Clicked() {
+			d.commandAction(false, worktree, c.ScriptDefinition{ID: id})
+		}
+		return
+	}
+	if d.theme.Button(ctx, u.ButtonOptions{Label: d.tr.EditorRetryFile(), Variant: u.ButtonOutline, Size: "sm"}).Clicked() {
+		d.reattachTerminal(worktree, tab, view)
+		d.window.Invalidate()
+	}
+}
+
+// terminalFailureNotice heads a Terminal that stopped updating. The view's own
+// notice already covers a host that is out of reach.
+func (d *desktop) terminalFailureNotice(ctx *n.Context, tab *c.TerminalTab, view *desktopTerminal) {
+	if view.failure == nil || view.window == nil && d.sshOutOfReach(view.worktreeID) {
+		return
+	}
+	n.Box(ctx.Key("terminal-failure")).FillWidth().Padding(8).Shrink(0).Children(func() {
+		d.theme.Alert(ctx, u.AlertOptions{
+			Icon:    func() { n.Icon(ctx, icons.Get("AlertCircleIcon", false)).Size(16, 16) },
+			Content: func() { d.theme.AlertTitle(ctx, d.tr.UserError(view.failure, "terminalErrors.unavailable")) },
+			Action:  func() { d.terminalFailureAction(ctx, view.worktreeID, tab, view) },
+		})
+	})
+}
+
+// replaceTerminal closes a Terminal and opens a new one in the presented view
+// once it has closed, so cancelling its running process keeps just the old one.
+func (d *desktop) replaceTerminal(runs string, tab *c.TerminalTab) {
+	view := d.presentedChatView()
+	if view == nil || !d.closeTerminalTab(runs, tab.ID, false) {
+		return
+	}
+	if d.replacingTerminals == nil {
+		d.replacingTerminals = make(map[viewTabTarget]string)
+	}
+	d.replacingTerminals[viewTabTarget{runs, tab.ID}] = view.ViewID
+}
+
 func (d *desktop) attachTerminal(worktree string, tab *c.TerminalTab, view *desktopTerminal) {
 	ctx, cancel := context.WithCancel(context.Background())
 	view.cancel = cancel
 	input := c.TerminalRequest{ConnectionProfileID: tab.Panes[0].Target.ConnectionProfileID, WorktreeID: worktree, TabID: tab.ID, PaneID: tab.ActivePaneID, StreamID: uuid.NewString()}
 	client := d.client
 	s := &terminalStream{client: client, ctx: ctx, cancel: cancel, input: input, ready: make(chan struct{})}
-	view.stream = s
+	view.stream, view.attached, view.lasted, view.attachEpoch = s, time.Time{}, false, d.connectionEpoch(input.ConnectionProfileID)
 	s.onError = func(err error) {
 		mygo.RunOnMain(func() {
+			if view.stream != s {
+				return
+			}
 			var failure *c.RuntimeError
 			if errors.As(err, &failure) && failure.Code == "TERMINAL_RETIRED" && d.terminals[tab.ID] == view {
 				d.applyTerminalRetirements(worktree, []string{tab.ID})
 				d.window.Invalidate()
 				return
 			}
-			view.failure = err
+			view.streamBroke(err, time.Now())
 			d.window.Invalidate()
 		})
 	}
@@ -606,6 +716,9 @@ func (d *desktop) attachTerminal(worktree string, tab *c.TerminalTab, view *desk
 	}
 	s.onExit = func(code int) {
 		mygo.RunOnMain(func() {
+			if view.stream != s {
+				return
+			}
 			view.exited, view.exitCode = true, code
 			d.window.Invalidate()
 		})
@@ -645,18 +758,22 @@ func (d *desktop) attachTerminal(worktree string, tab *c.TerminalTab, view *desk
 			})
 		}
 		mygo.RunOnMain(func() {
-			if d.terminals[tab.ID] != view {
+			if d.terminals[tab.ID] != view || view.stream != s {
 				cancel()
 				if s.term != nil {
 					_ = s.term.Close()
 				}
 				return
 			}
-			view.term, view.failure = s.term, err
-			view.font, view.fontSize, view.appearance = font, size, appearance
+			view.failure = err
 			if err != nil {
 				cancel()
 			} else {
+				if view.term != nil {
+					_ = view.term.Close()
+				}
+				view.term, view.attached = s.term, time.Now()
+				view.font, view.fontSize, view.appearance = font, size, appearance
 				close(s.ready)
 				view.applyAppearance(d.theme)
 			}
@@ -967,14 +1084,7 @@ func (d *desktop) terminalElsewhereNotice(ctx *n.Context, runs string, tab *c.Te
 					d.closeTerminalTab(runs, tab.ID, false)
 				}
 				if t.Button(ctx, u.ButtonOptions{Label: tr.TerminalOpenNew(), Size: "sm", Disabled: busy || !d.canCreateTerminal()}).Clicked() {
-					// The new Terminal opens only once the old one has closed,
-					// so cancelling its running process keeps just the old one.
-					if view := d.presentedChatView(); view != nil && d.closeTerminalTab(runs, tab.ID, false) {
-						if d.replacingTerminals == nil {
-							d.replacingTerminals = make(map[viewTabTarget]string)
-						}
-						d.replacingTerminals[viewTabTarget{runs, tab.ID}] = view.ViewID
-					}
+					d.replaceTerminal(runs, tab)
 				}
 			},
 		})

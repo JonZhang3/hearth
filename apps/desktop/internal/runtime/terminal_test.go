@@ -643,7 +643,7 @@ func TestTerminalBatchPersistsOnlyConfirmedRetirements(t *testing.T) {
 			t.Fatalf("batch removed the %s tab", id)
 		}
 	}
-	if err := service.attach(t.Context(), terminalKey{worktree: session.WorktreeID, tab: "stopping", pane: "stopping"}, "retry", nil, false); err == nil {
+	if err := service.attach(t.Context(), terminalKey{worktree: session.WorktreeID, tab: "stopping", pane: "stopping"}, c.TerminalRequest{StreamID: "retry"}, false); err == nil {
 		t.Fatal("reattach launched another PTY before the previous process stopped")
 	}
 	var blocked *c.RuntimeError
@@ -839,6 +839,106 @@ func TestRelayShellReconnectRetainsWorkingShell(t *testing.T) {
 	}
 	if got := waitOutput("after"); got != pid+":owned" {
 		t.Fatalf("reconnect replaced the shell: %q", got)
+	}
+}
+
+// An agent Terminal of an SSH Worktree runs the host's own Provider there. The
+// desktop keeps its Tab, so once the agent ends the Tab must stop naming it:
+// opening it again would otherwise start the agent anew.
+func TestAgentTerminalRunsOnTheHostThatOwnsTheWorktree(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("requires a Unix PTY")
+	}
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("SHELL", "/bin/sh")
+	f := newSSHHostFixture(t)
+	agent := filepath.Join(home, "agent")
+	if err := os.WriteFile(agent, []byte("#!/bin/sh\npwd >> ran\nwhile [ ! -e finish ]; do sleep .02; done\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	instance := "claude"
+	if err := f.hostStore.UpsertProvider(c.ProviderInstanceConfig{InstanceID: instance, Kind: "claude", DisplayName: "Claude", Enabled: true, BinaryPath: agent, LaunchArgs: []string{}, EnvironmentVariables: []c.ProviderEnvironmentVariable{}}); err != nil {
+		t.Fatal(err)
+	}
+	service := func(storage *SQLiteStorage) (*TerminalService, *ChatViewStore) {
+		sessions, err := NewOwnedChatViewStore(storage, func(err error) { t.Error(err) })
+		if err != nil {
+			t.Fatal(err)
+		}
+		terminals := NewTerminalService(storage, sessions, &RetiredTerminalTabs{})
+		terminals.AttachWorktreeResources(NewWorktreeResources(), &KeyedOperationQueue{})
+		t.Cleanup(func() { terminals.Close(); _ = sessions.Close() })
+		return terminals, sessions
+	}
+	host, _ := service(f.hostStore)
+	desktop, views := service(f.desktopStore)
+	client := f.connect(t, RemoteAgentTerminalCapability, host.HandleRelayShell, RemoteTerminalLinkCapability)
+	tab := &c.TerminalTab{ViewTabBase: c.ViewTabBase{ID: "agent-tab", Kind: "terminal", Title: "Claude", CreatedAt: chatNow()}, ActivePaneID: "pane", Layout: c.TerminalLayoutNode{Kind: "leaf", PaneID: "pane"},
+		Panes: []c.TerminalPaneConfig{{ID: "pane", ProviderInstanceID: &instance, Target: c.TerminalExecutionTarget{Kind: "ssh", ConnectionProfileID: f.target.ID}, Cwd: c.TerminalCwd{Kind: "worktree"}, CreatedAt: chatNow()}}}
+	if _, err := views.OpenTerminalView("worktree", tab.ID, tab); err != nil {
+		t.Fatal(err)
+	}
+	if rows, err := f.desktopStore.listChatHistory(f.ctx, c.ChatListRead{ProjectID: "project"}, 10); err != nil || len(rows) != 1 || rows[0].id != tab.ID {
+		t.Fatal("the session cannot be found again after a restart", rows, err)
+	}
+	call := func(method string) any {
+		t.Helper()
+		raw, _ := json.Marshal(c.TerminalRequest{ConnectionProfileID: f.target.ID, WorktreeID: "worktree", TabID: tab.ID, PaneID: "pane", StreamID: "stream", ConfirmedRunningProcess: method == "close"})
+		value, err := desktop.HandleHost(f.ctx, c.Request{Method: "terminal." + method, Params: raw}, func(context.Context, string) (*RemoteRPCClient, error) { return client, nil })
+		if err != nil {
+			t.Fatal(method, err)
+		}
+		return value
+	}
+	call("attach")
+	defer call("close")
+	ran := filepath.Join(f.hostRoot, "ran")
+	for !fileExists(ran) {
+		if f.ctx.Err() != nil {
+			t.Fatal("the agent did not start in the host's checkout")
+		}
+		call("frame")
+		time.Sleep(20 * time.Millisecond)
+	}
+	named := func() bool {
+		saved, _, err := views.TerminalTab(tab.ID)
+		if err != nil || saved == nil {
+			t.Fatal("the desktop lost the Tab", err)
+		}
+		return saved.Panes[0].ProviderInstanceID != nil
+	}
+	if !named() {
+		t.Fatal("the Tab forgot its running agent")
+	}
+	// A link it prints names a file of the host: it must open that Worktree's
+	// file, even a script, and never a path the desktop would find on itself.
+	link := func(value string) (c.TerminalLink, error) {
+		raw, _ := json.Marshal(c.TerminalRequest{ConnectionProfileID: f.target.ID, WorktreeID: "worktree", TabID: tab.ID, PaneID: "pane", StreamID: "stream", Link: value})
+		target, err := desktop.HandleHost(f.ctx, c.Request{Method: "terminal.link", Params: raw}, nil)
+		if err != nil {
+			return c.TerminalLink{}, err
+		}
+		return target.(c.TerminalLink), nil
+	}
+	if err := os.WriteFile(filepath.Join(f.hostRoot, "run.sh"), nil, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if target, err := link("run.sh:3"); err != nil || target.Kind != "file" || target.WorktreeID != "worktree" || target.RelativePath != "run.sh" || target.Line != 3 {
+		t.Fatal("a script of the host did not open in its Worktree", target, err)
+	}
+	if target, err := link(agent); err == nil {
+		t.Fatal("a path outside the host's Worktrees resolved", target)
+	}
+	if err := os.WriteFile(filepath.Join(f.hostRoot, "finish"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	for named() {
+		if f.ctx.Err() != nil {
+			t.Fatal("the Tab would start the finished agent again")
+		}
+		call("frame")
+		time.Sleep(20 * time.Millisecond)
 	}
 }
 

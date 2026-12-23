@@ -29,6 +29,9 @@ func main() {
 	}
 }
 func run() (err error) {
+	if len(os.Args) == 3 && os.Args[1] == r.TerminalAgentMode {
+		return r.RunTerminalAgent(os.Args[2])
+	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return err
@@ -162,7 +165,7 @@ func run() (err error) {
 		arch = "x64"
 	}
 	var server *r.RemoteRelayServer
-	server, err = r.NewRemoteRelayServer(c.RemoteRelayHello{Kind: "relay.hello", ProtocolVersion: 1, BuildID: buildID, Incarnation: uuid.NewString(), Platform: platform, Arch: arch, HomePath: home, Capabilities: []string{"shell", "shell-reattach", "turn-diffs", "diff-patch-export", "providers", "script-discovery", "projects", "files", "source-control", "worktree-management", "chat-archive", "chat-history", "chat-navigation", r.RemoteChatExecutionCapability, r.RemoteChatRewindCapability, r.RemoteChatSuggestionCapability, r.RemoteAttachmentFileCapability, r.RemoteBrowserCapability, r.RemoteScriptRunsCapability}}, receipts, func(ctx context.Context, request c.Request) (any, error) {
+	server, err = r.NewRemoteRelayServer(c.RemoteRelayHello{Kind: "relay.hello", ProtocolVersion: 1, BuildID: buildID, Incarnation: uuid.NewString(), Platform: platform, Arch: arch, HomePath: home, Capabilities: []string{"shell", "shell-reattach", "turn-diffs", "diff-patch-export", "providers", "script-discovery", "projects", "files", "source-control", "worktree-management", "chat-archive", "chat-history", "chat-navigation", r.RemoteChatExecutionCapability, r.RemoteChatRewindCapability, r.RemoteChatSuggestionCapability, r.RemoteAgentTerminalCapability, r.RemoteTerminalLinkCapability, r.RemoteAttachmentFileCapability, r.RemoteBrowserCapability, r.RemoteScriptRunsCapability}}, receipts, func(ctx context.Context, request c.Request) (any, error) {
 		if c.IsRemoteTerminalMethod(request.Method) {
 			return terminals.HandleRelayShell(ctx, request)
 		}

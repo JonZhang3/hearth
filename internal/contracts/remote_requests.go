@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 )
 
 // ParseMigratedRelayRequest enables only complete migrated method contracts.
@@ -240,6 +241,29 @@ func ParseMigratedRelayResult(method string, data []byte) (any, error) {
 			err = errors.New("invalid remote terminal frame")
 		}
 		return &frame, err
+	case "terminal.link.check":
+		var available bool
+		err := json.Unmarshal(data, &available)
+		return available, err
+	case "terminal.link":
+		var link TerminalLink
+		if err := json.Unmarshal(data, &link); err != nil {
+			return nil, err
+		}
+		address, err := url.Parse(link.URL)
+		switch link.Kind {
+		case "url":
+			if err != nil || address.Scheme != "http" && address.Scheme != "https" || address.Host == "" {
+				return nil, errors.New("invalid SSH Terminal link")
+			}
+		case "file", "directory", "worktree":
+			if link.WorktreeID == "" || link.RelativePath == "" {
+				return nil, errors.New("invalid SSH Terminal link")
+			}
+		default:
+			return nil, errors.New("invalid SSH Terminal link")
+		}
+		return link, nil
 	case "terminal.close":
 		var result *TerminalCloseResult
 		err := json.Unmarshal(data, &result)
