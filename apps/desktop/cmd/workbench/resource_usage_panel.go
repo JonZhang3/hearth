@@ -209,7 +209,7 @@ func (d *desktop) resourceRow(ctx *n.Context, indent float32, branch *resourceDi
 		}
 		if len(ports) > 0 {
 			n.Row(ctx.Key("ports")).Shrink(0).Gap(2).AlignItems(n.Center).Children(func() {
-				d.portChips(ctx, ports, func() { d.resourceUsage.open = false })
+				d.portChips(ctx, ports, maxPortChips, func() { d.resourceUsage.open = false })
 			})
 		}
 		cpuWidth, memoryWidth := t.UIFontSize*4.5, t.UIFontSize*6.2

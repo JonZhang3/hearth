@@ -169,6 +169,34 @@ func (d *desktop) chatTaskElapsed(service c.ChatService, now time.Time) string {
 	return d.tr.Elapsed(elapsed)
 }
 
+// fitChatService decides what a listening task's row shows beside its whole name
+// and its stop button: how long it has run gives way first when even the
+// shortest form of its ports leaves no room, then the ports past limit.
+func (d *desktop) fitChatService(ctx *n.Context, service c.ChatService, elapsed string) (shown string, limit int) {
+	if len(service.Ports) == 0 {
+		return elapsed, 0
+	}
+	const icon, stop, gap, padding, card = 16, 28, 6, 4 + 14, 2 * (4 + 1)
+	width := func(text string) float32 {
+		w, _ := ctx.MeasureText(0, n.Span{Text: text, Font: d.theme.UIFont, Size: d.theme.UIFontSize, Features: "tnum"})
+		return w
+	}
+	room := chatDetailsCardWidth - card - padding - icon - stop - 3*gap - width(service.Name)
+	least := 0
+	if len(service.Ports) == 1 {
+		least = 1 // A count would say less than the only port.
+	}
+	if elapsed != "" {
+		if left := room - width(elapsed) - gap; d.portChipsWidth(ctx, service.Ports, least) <= left {
+			shown, room = elapsed, left
+		}
+	}
+	for limit = min(maxPortChips, len(service.Ports)); limit > least && d.portChipsWidth(ctx, service.Ports, limit) > room; {
+		limit--
+	}
+	return shown, limit
+}
+
 // chatServiceDetails lists the background tasks of the Chat in its details
 // card.
 func (d *desktop) chatServiceDetails(ctx *n.Context) {
@@ -193,14 +221,19 @@ func (d *desktop) chatServiceDetails(ctx *n.Context) {
 			}
 			// A control that does something else than the row speaks for itself.
 			ownTip := false
+			elapsed := ""
+			if service.StartedAt != 0 {
+				elapsed = d.chatTaskElapsed(service, time.Now())
+			}
+			elapsed, limit := d.fitChatService(ctx, service, elapsed)
 			row.Children(func() {
 				n.Icon(ctx, icons.Get(chatServiceIcon(service), false)).Size(16, 16).Shrink(0).AccessHidden(true)
 				name := n.Text(ctx, service.Name).SingleLine().Grow(1).MinWidth(0)
 				if page < 0 {
 					t.TooltipIfTruncated(ctx, name, name, service.Name)
 				}
-				if service.StartedAt != 0 {
-					n.Text(ctx, d.chatTaskElapsed(service, time.Now())).SingleLine().Shrink(0).TextColor(t.Tokens.Color("faint-foreground")).FontFeatures("tnum")
+				if elapsed != "" {
+					n.Text(ctx, elapsed).SingleLine().Shrink(0).TextColor(t.Tokens.Color("faint-foreground")).FontFeatures("tnum")
 				}
 				if page >= 0 && len(service.Ports) == 1 {
 					port := service.Ports[0]
@@ -208,8 +241,8 @@ func (d *desktop) chatServiceDetails(ctx *n.Context) {
 						d.usePort(port, func() {})
 					}
 				} else {
-					ports := n.Row(ctx.Key("ports")).Shrink(0).Gap(6).AlignItems(n.Center)
-					ports.Children(func() { d.portChips(ctx, service.Ports, func() {}) })
+					ports := n.Row(ctx.Key("ports")).Shrink(0).Gap(portChipGap).AlignItems(n.Center)
+					ports.Children(func() { d.portChips(ctx, service.Ports, limit, func() {}) })
 					ownTip = ports.Hovered()
 				}
 				if w.stopping[service.ID] {

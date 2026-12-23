@@ -270,12 +270,35 @@ func (d *desktop) commandPortsSummary(worktree string) string {
 // maxPortChips is how many ports a row names before gathering the rest.
 const maxPortChips = 3
 
-// visiblePorts returns the ports a row names and a count of the others.
-func visiblePorts(ports []c.ListeningPort) ([]c.ListeningPort, string) {
-	if len(ports) <= maxPortChips {
+const (
+	portChipPadding = 6
+	portChipGap     = 6
+)
+
+// visiblePorts returns the first ports, up to limit, and a count of the others.
+func visiblePorts(ports []c.ListeningPort, limit int) ([]c.ListeningPort, string) {
+	if len(ports) <= limit {
 		return ports, ""
 	}
-	return ports[:maxPortChips], "+" + strconv.Itoa(len(ports)-maxPortChips)
+	return ports[:limit], "+" + strconv.Itoa(len(ports)-limit)
+}
+
+// portChipsWidth is the width of a row's ports with up to limit of them named.
+func (d *desktop) portChipsWidth(ctx *n.Context, ports []c.ListeningPort, limit int) float32 {
+	shown, extra := visiblePorts(ports, limit)
+	texts := make([]string, 0, len(shown)+1)
+	for _, port := range shown {
+		texts = append(texts, ":"+strconv.Itoa(port.Port))
+	}
+	if extra != "" {
+		texts = append(texts, extra)
+	}
+	width := float32(max(0, len(texts)-1)) * portChipGap
+	for _, text := range texts {
+		w, _ := ctx.MeasureText(0, n.Span{Text: text, Font: d.theme.UIFont, Size: d.theme.CaptionFontSize(), Weight: 500, Features: "tnum"})
+		width += w + 2*portChipPadding
+	}
+	return width
 }
 
 func portAddress(port c.ListeningPort) string {
@@ -306,9 +329,10 @@ func (d *desktop) usePort(port c.ListeningPort, dismiss func()) {
 	d.toasts.Show(u.ToastSuccess, d.tr.ScriptsPortCopied(address), u.ToastOptions{})
 }
 
-// portChips draws a row's ports, with a menu of them all when some do not fit.
-func (d *desktop) portChips(ctx *n.Context, ports []c.ListeningPort, dismiss func()) {
-	shown, extra := visiblePorts(ports)
+// portChips draws a row's ports up to limit, with a menu of them all when there
+// are more.
+func (d *desktop) portChips(ctx *n.Context, ports []c.ListeningPort, limit int, dismiss func()) {
+	shown, extra := visiblePorts(ports, limit)
 	for _, port := range shown {
 		label := d.tr.ScriptsCopyPort(portAddress(port))
 		if d.portOpens(port) {
@@ -353,7 +377,7 @@ func (d *desktop) portChips(ctx *n.Context, ports []c.ListeningPort, dismiss fun
 
 func (d *desktop) portChip(ctx *n.Context, text, label string, active bool) n.Element {
 	t := d.theme
-	chip := t.ButtonBase(ctx, false).Label(label).Shrink(0).Height(22).PaddingX(6).Radius(u.RadiusMD).
+	chip := t.ButtonBase(ctx, false).Label(label).Shrink(0).Height(22).PaddingX(portChipPadding).Radius(u.RadiusMD).
 		Background(t.Tokens.Color("well")).TextColor(t.Tokens.Color("muted-foreground")).FontSize(t.CaptionFontSize()).
 		FocusRing(true).FocusRingColor(t.Tokens.Color("ring"))
 	if active || chip.Hovered() || chip.Pressed() {
@@ -541,14 +565,14 @@ func (d *desktop) commandRow(ctx *n.Context, worktree string, script c.ScriptDef
 	if live {
 		ports = d.commandRuns.ports[worktree][script.ID]
 	}
-	shown, extra := visiblePorts(ports)
+	shown, extra := visiblePorts(ports, maxPortChips)
 	portsWidth := float32(0)
 	for _, port := range shown {
-		w, _ := ctx.MeasureText(0, n.Span{Text: ":" + strconv.Itoa(port.Port), Font: t.UIFont, Size: t.CaptionFontSize(), Features: "tnum"})
+		w, _ := ctx.MeasureText(0, n.Span{Text: ":" + strconv.Itoa(port.Port), Font: t.UIFont, Size: t.CaptionFontSize()})
 		portsWidth += w + 12 + buttonGap
 	}
 	if extra != "" {
-		w, _ := ctx.MeasureText(0, n.Span{Text: extra, Font: t.UIFont, Size: t.CaptionFontSize(), Features: "tnum"})
+		w, _ := ctx.MeasureText(0, n.Span{Text: extra, Font: t.UIFont, Size: t.CaptionFontSize()})
 		portsWidth += w + 12 + buttonGap
 	}
 	if portsWidth > 0 {
@@ -595,7 +619,7 @@ func (d *desktop) commandRow(ctx *n.Context, worktree string, script c.ScriptDef
 				t.Tooltip(ctx, b, label)
 				return b.Clicked()
 			}
-			d.portChips(ctx, ports, func() { d.commandRuns.open = false })
+			d.portChips(ctx, ports, maxPortChips, func() { d.commandRuns.open = false })
 			if len(shown) > 0 {
 				n.Box(ctx).Width(4)
 			}
