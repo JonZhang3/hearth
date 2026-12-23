@@ -524,6 +524,41 @@ func (m *WebServerMonitor) ownedPorts(ctx context.Context, owners map[int]string
 	return result, nil
 }
 
+// HostPorts lists every port this computer listens on, except what Hearth and
+// its agents opened for themselves.
+func (m *WebServerMonitor) HostPorts(ctx context.Context) ([]c.SSHHostPort, error) {
+	listeners, err := listeningSockets(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rows := map[int]processRow{}
+	table, _ := processTable()
+	for _, row := range table {
+		rows[row.pid] = row
+	}
+	localhostFirst(listeners)
+	ports := []c.SSHHostPort{}
+	for _, listener := range listeners {
+		// A process of another user is not known, and never Hearth's.
+		if listener.pid != 0 && hearthInternalProcess(listener.pid, rows, m.runtimePID, m.desktopPID) || ownProvider(listener.pid) ||
+			slices.ContainsFunc(ports, func(p c.SSHHostPort) bool { return p.Port == listener.port }) {
+			continue
+		}
+		port := c.SSHHostPort{Port: listener.port, Host: webDisplayHost(listener.host)}
+		if row, ok := rows[listener.pid]; ok {
+			if len(row.args) <= 1 {
+				if args := listenerArguments(listener.pid); len(args) > 0 {
+					row.args = args
+				}
+			}
+			port.Name = webServerName(row.exe, row.args)
+		}
+		ports = append(ports, port)
+	}
+	slices.SortFunc(ports, func(a, b c.SSHHostPort) int { return cmp.Compare(a.Port, b.Port) })
+	return ports, nil
+}
+
 // containingWorktree returns the Worktree with the longest path holding dir.
 // Windows paths compare without case, as its file system does.
 func containingWorktree(dir string, worktrees map[string]string) string {
@@ -594,6 +629,9 @@ func webServerName(exe string, args []string) string {
 		arg := args[i]
 		if arg == "-m" && i+1 < len(args) {
 			return args[i+1]
+		}
+		if arg == "-e" || arg == "-c" || arg == "--eval" {
+			return name // What follows is a program, not a file.
 		}
 		if webValueFlags[arg] {
 			i++

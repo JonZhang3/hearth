@@ -7632,8 +7632,17 @@ func (t Translator) SshExisting() string {
 func (t Translator) SshForwardAdd() string {
 	return catalog.Format(t.Locale, "ssh.forwardAdd", map[string]any{})
 }
+func (t Translator) SshForwardHostPort(port string) string {
+	return catalog.Format(t.Locale, "ssh.forwardHostPort", map[string]any{"port": port})
+}
 func (t Translator) SshForwardInvalid() string {
 	return catalog.Format(t.Locale, "ssh.forwardInvalid", map[string]any{})
+}
+func (t Translator) SshForwardRetry(port string) string {
+	return catalog.Format(t.Locale, "ssh.forwardRetry", map[string]any{"port": port})
+}
+func (t Translator) SshForwardUnavailable(port string) string {
+	return catalog.Format(t.Locale, "ssh.forwardUnavailable", map[string]any{"port": port})
 }
 func (t Translator) SshHost() string { return catalog.Format(t.Locale, "ssh.host", map[string]any{}) }
 func (t Translator) SshHostAccounts() string {
@@ -7644,6 +7653,9 @@ func (t Translator) SshHostAccountsDescription() string {
 }
 func (t Translator) SshHostLost(host string) string {
 	return catalog.Format(t.Locale, "ssh.hostLost", map[string]any{"host": host})
+}
+func (t Translator) SshHostPorts() string {
+	return catalog.Format(t.Locale, "ssh.hostPorts", map[string]any{})
 }
 func (t Translator) SshHostReconnecting(host string) string {
 	return catalog.Format(t.Locale, "ssh.hostReconnecting", map[string]any{"host": host})

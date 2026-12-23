@@ -88,6 +88,7 @@ func run() (err error) {
 	projects := r.NewProjectAdder(storage, home, filepath.Join(*root, "worktrees"), nil)
 	resources := r.NewWorktreeResources()
 	scripts := r.NewScriptService(storage)
+	webServers := r.NewWebServerMonitor(0, storage, resources)
 	archiveEvents, err := r.NewRuntimeEventBus(uuid.NewString())
 	if err != nil {
 		return err
@@ -243,6 +244,8 @@ func run() (err error) {
 			})
 		case "script.discover":
 			return scripts.Handle(ctx, request)
+		case c.SSHHostPortsMethod:
+			return webServers.HostPorts(ctx)
 		case "project.sync":
 			id, err := c.ParseProjectIdentityInput(request.Params)
 			if err != nil {
@@ -302,7 +305,7 @@ func run() (err error) {
 	defer navigation.Close()
 	files.AttachFileEvents(server.Events)
 	scripts.AttachRuns(terminals, server.Events)
-	scripts.AttachPorts(r.NewWebServerMonitor(0, storage, resources))
+	scripts.AttachPorts(webServers)
 	// Chat updates reach the desktop on the Relay event stream so its
 	// windows follow turns that run here.
 	stopChatEvents := archiveEvents.On(func(envelope c.RuntimeEventEnvelope) {

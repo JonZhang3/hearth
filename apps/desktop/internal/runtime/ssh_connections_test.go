@@ -321,7 +321,8 @@ func TestSSHForwardIsReusedAtTheLimit(t *testing.T) {
 		return &connectionTestTransport{kind: "ssh2"}, nil
 	})
 	defer manager.Close()
-	forwards := NewSSHForwards(manager)
+	storage, _ := sqliteFixture(t)
+	forwards := NewSSHForwards(manager, storage)
 	defer forwards.Close()
 	input := c.SSHForwardInput{ConnectionProfileID: uuid.NewString(), RemoteHost: "localhost", RemotePort: 1}
 	first, err := forwards.Create(t.Context(), input)
@@ -341,6 +342,83 @@ func TestSSHForwardIsReusedAtTheLimit(t *testing.T) {
 	}
 }
 
+// A forward someone added leads to the same place at the same address after
+// Hearth restarts. One made to open a page once does not come back, and neither
+// does one that was removed.
+func TestSavedSSHForwardsReturn(t *testing.T) {
+	t.Parallel()
+	storage, _ := sqliteFixture(t)
+	start := func() (*SSHConnectionManager, *SSHForwards) {
+		manager := connectionTestManager(&connectionTestTargets{}, func() (SSHTransport, error) {
+			return &connectionTestTransport{kind: "ssh2"}, nil
+		})
+		return manager, NewSSHForwards(manager, storage)
+	}
+	manager, forwards := start()
+	host := uuid.NewString()
+	create := func(port int, saved bool) c.SSHPortForward {
+		t.Helper()
+		forward, err := forwards.Create(t.Context(), c.SSHForwardInput{ConnectionProfileID: host, RemoteHost: "localhost", RemotePort: port, Saved: saved})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return forward
+	}
+	once, removed := create(1, false), create(2, true)
+	opened := create(3, false)
+	kept := create(3, true)
+	if kept.ID != opened.ID || !kept.Saved {
+		t.Fatal("saving a forward that was open did not keep it", opened, kept)
+	}
+	if err := forwards.Remove(removed.ID); err != nil {
+		t.Fatal(err)
+	}
+	forwards.Close()
+	manager.Close()
+
+	manager, forwards = start()
+	if err := forwards.Restore(); err != nil {
+		t.Fatal(err)
+	}
+	if list := forwards.List(); len(list) != 1 || list[0] != kept {
+		t.Fatalf("after a restart the forwards were %v, not %v; %v was for one page", list, kept, once)
+	}
+	forwards.Close()
+
+	// Another program may hold the port by then. The forward must not vanish or
+	// move, and works once the port is free.
+	taken, err := net.Listen("tcp4", fmt.Sprint("127.0.0.1:", kept.LocalPort))
+	if err != nil {
+		t.Fatal(err)
+	}
+	forwards = NewSSHForwards(manager, storage)
+	defer manager.Close()
+	defer forwards.Close()
+	if err := forwards.Restore(); err != nil {
+		t.Fatal(err)
+	}
+	if list := forwards.List(); len(list) != 1 || !list[0].Unavailable || list[0].LocalPort != kept.LocalPort {
+		t.Fatal("a forward whose port is taken was not kept as unavailable", list)
+	}
+	// A page can be opened meanwhile, through any other port.
+	other := create(3, false)
+	if other.ID == kept.ID || other.LocalPort == kept.LocalPort {
+		t.Fatal("a page was sent to a port that another program holds", other)
+	}
+	_ = taken.Close()
+	again := kept.SSHForwardInput
+	again.RequestedPort = kept.LocalPort
+	if back, err := forwards.Create(t.Context(), again); err != nil || back != kept {
+		t.Fatal("trying the forward again did not return it to its port", back, err)
+	}
+	if err := forwards.Remove(other.ID); err != nil {
+		t.Fatal(err)
+	}
+	if again, err := forwards.Create(t.Context(), kept.SSHForwardInput); err != nil || again != kept {
+		t.Fatal("the forward did not return to its port", again, err)
+	}
+}
+
 // forwardTestTransport answers each stream with the connection it belongs to
 // and the destination it was asked for.
 type forwardTestTransport struct {
@@ -353,7 +431,8 @@ func (t *forwardTestTransport) Forward(host string, port int) (SSHChannel, error
 }
 
 // An address given out for a port forward keeps leading to the same host and
-// port after the connection drops, and to nothing while the host is away.
+// port after the connection drops or Hearth restarts, and to nothing once the
+// person disconnected the host.
 func TestSSHForwardOutlivesItsConnection(t *testing.T) {
 	t.Parallel()
 	var generation atomic.Int32
@@ -365,11 +444,18 @@ func TestSSHForwardOutlivesItsConnection(t *testing.T) {
 	})
 	defer manager.Close()
 	manager.redials = []time.Duration{time.Hour}
-	forwards := NewSSHForwards(manager)
+	storage, _ := sqliteFixture(t)
+	forwards := NewSSHForwards(manager, storage)
 	defer forwards.Close()
 	id := uuid.NewString()
-	forward, err := forwards.Create(t.Context(), c.SSHForwardInput{ConnectionProfileID: id, RemoteHost: "127.0.0.1", RemotePort: 80})
+	// Hearth just started: nothing connected the host yet.
+	reserved, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
+		t.Fatal(err)
+	}
+	forward := c.SSHPortForward{ID: uuid.NewString(), LocalPort: reserved.Addr().(*net.TCPAddr).Port, SSHForwardInput: c.SSHForwardInput{ConnectionProfileID: id, RemoteHost: "127.0.0.1", RemotePort: 80, Saved: true}}
+	_ = reserved.Close()
+	if err := errors.Join(storage.SaveSSHForward(forward), forwards.Restore()); err != nil {
 		t.Fatal(err)
 	}
 	read := func() string {
@@ -387,13 +473,13 @@ func TestSSHForwardOutlivesItsConnection(t *testing.T) {
 		t.Fatalf("forward reached %q", got)
 	}
 	current.Load().Close()
-	if got := read(); got != "" {
-		t.Fatalf("a forward answered %q while its host was away", got)
-	}
+	waiting := make(chan string, 1)
+	go func() { waiting <- read() }()
+	time.Sleep(20 * time.Millisecond)
 	if _, err := manager.Connect(t.Context(), id); err != nil {
 		t.Fatal(err)
 	}
-	if got := read(); got != "connection-2 127.0.0.1:80" {
+	if got := <-waiting; got != "connection-2 127.0.0.1:80" {
 		t.Fatalf("after reconnecting, the forward reached %q", got)
 	}
 
@@ -428,6 +514,9 @@ func TestSSHForwardOutlivesItsConnection(t *testing.T) {
 	manager.Disconnect(id)
 	if _, err := dial(gateway.Secret, "localhost:4180"); err == nil || manager.List()[0].Status != "disconnected" {
 		t.Fatal("a page reconnected a host its user disconnected")
+	}
+	if got := read(); got != "" || manager.List()[0].Status != "disconnected" {
+		t.Fatalf("a forward reached %q on a host its user disconnected", got)
 	}
 }
 

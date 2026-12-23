@@ -284,3 +284,12 @@ func (h *RemoteHosts) stopService(id string, uninstall, endsWork bool) error {
 	h.releaseService(id, held, sshPromptError("SSH_CONNECTION_REQUIRED", "The SSH host was disconnected."))
 	return nil
 }
+
+// Ports lists what a host listens on.
+func (h *RemoteHosts) Ports(ctx context.Context, id string) (any, error) {
+	client, err := h.Relay(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	return client.Request(ctx, c.SSHHostPortsMethod, json.RawMessage(`{}`), RemoteRPCOptions{})
+}

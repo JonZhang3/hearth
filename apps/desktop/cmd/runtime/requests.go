@@ -275,8 +275,13 @@ func (rpc *runtimeRequests) handle(ctx context.Context, request c.Request) (any,
 		if err != nil {
 			return nil, err
 		}
-		rpc.forwards.Remove(id)
-		return nil, nil
+		return nil, rpc.forwards.Remove(id)
+	case "sshForward.ports":
+		id, err := c.ParseSSHConnectionID(request.Params)
+		if err != nil {
+			return nil, err
+		}
+		return rpc.remoteHosts.Ports(ctx, id)
 	case "sshService.status", "sshService.restart", "sshService.stop", "sshService.uninstall":
 		return rpc.remoteHosts.HandleService(ctx, request)
 	case "sshConnection.connect", "sshConnection.trust":

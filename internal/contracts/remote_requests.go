@@ -193,7 +193,7 @@ func ParseMigratedRelayRequest(data []byte) (Request, error) {
 		if err == nil {
 			value.Params, _ = json.Marshal(policy)
 		}
-	case "chatNavigation.getSnapshot", "provider.list", "provider.accounts.list", "sshRelay.status", "sshRelay.stop", "sshRelay.stopIfIdle":
+	case "chatNavigation.getSnapshot", "provider.list", "provider.accounts.list", "sshRelay.status", "sshRelay.stop", "sshRelay.stopIfIdle", SSHHostPortsMethod:
 		o.accept("params", ParseEmptySessionInput(o.fields["params"]))
 		value.Params = json.RawMessage(`{}`)
 	default:
@@ -377,6 +377,17 @@ func ParseMigratedRelayResult(method string, data []byte) (any, error) {
 		return ParseWorktree(data)
 	case "sshRelay.status":
 		return ParseRemoteRelayStatus(data)
+	case SSHHostPortsMethod:
+		var ports []SSHHostPort
+		if err := json.Unmarshal(data, &ports); err != nil {
+			return nil, err
+		}
+		for _, port := range ports {
+			if port.Port < 1 || port.Port > 65535 || !forwardHostname.MatchString(port.Host) {
+				return nil, fmt.Errorf("invalid SSH host port")
+			}
+		}
+		return ports, nil
 	case "sshRelay.stopIfIdle":
 		o := readSchemaObject(data)
 		status, err := ParseRemoteRelayStatus(data)

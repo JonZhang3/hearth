@@ -83,8 +83,11 @@ func runRuntime(ctx context.Context, options runtimeOptions) (err error) {
 	defer connections.Close()
 	keys := r.NewSSHPasswordless(filepath.Join(options.root, "ssh", "managed-keys"), helper, targets, connections)
 	defer keys.Close()
-	forwards := r.NewSSHForwards(connections)
+	forwards := r.NewSSHForwards(connections, storage)
 	defer forwards.Close()
+	if err := forwards.Restore(); err != nil {
+		log.Printf("Restore SSH port forwards: %v", err)
+	}
 	sidebar := r.NewSidebarService(storage, events)
 	scripts := r.NewScriptService(storage)
 	resources := r.NewWorktreeResources()

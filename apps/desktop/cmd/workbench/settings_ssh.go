@@ -23,6 +23,7 @@ type sshSettingsView struct {
 	forwardHost, forwardPort string
 	forwardLocal             string
 	forwards                 []c.SSHPortForward
+	hostPorts                *sshHostPorts
 	dialog                   u.DialogState
 	profile                  sshProfileForm
 	mode, id, label, message string
@@ -190,6 +191,7 @@ func (d *desktop) sshSettingsRow(ctx *n.Context, target c.SSHTarget) {
 				s.forwards, s.forwardLocal, s.message = nil, "", ""
 				s.dialog = u.DialogState{}
 				d.updateSSHForwards("", nil)
+				d.loadSSHHostPorts(target.ID)
 			}
 			if d.sshHostAction(ctx, tr.SshHostAccounts(), "BotIcon", u.ButtonGhost, s.busy) {
 				id := target.ID
@@ -309,12 +311,22 @@ func (d *desktop) sshSettingsDialog(ctx *n.Context) {
 					}
 					n.Row(ctx.Key(v.ID)).FillWidth().Gap(8).AlignItems(n.Center).Children(func() {
 						address := fmt.Sprintf("127.0.0.1:%d", v.LocalPort)
-						n.Text(ctx, fmt.Sprintf("%s → %s:%d", address, v.RemoteHost, v.RemotePort)).Font(t.CodeFont).FontSize(t.CodeFontSize).Grow(1).MinWidth(0).Wrap()
-						if d.sshHostAction(ctx, tr.ScriptsCopyPort(address), "Copy01Icon", u.ButtonGhost, false) {
+						n.Column(ctx).Grow(1).MinWidth(0).Gap(2).Children(func() {
+							n.Text(ctx, fmt.Sprintf("%s → %s:%d", address, v.RemoteHost, v.RemotePort)).Font(t.CodeFont).FontSize(t.CodeFontSize).Wrap()
+							if v.Unavailable {
+								t.FieldError(ctx, tr.SshForwardUnavailable(strconv.Itoa(v.LocalPort)))
+							}
+						})
+						if v.Unavailable && d.sshHostAction(ctx, tr.SshForwardRetry(strconv.Itoa(v.LocalPort)), "Refresh01Icon", u.ButtonGhost, s.busy) {
+							input := v.SSHForwardInput
+							input.RequestedPort = v.LocalPort
+							d.updateSSHForwards("sshForward.create", input)
+						}
+						if !v.Unavailable && d.sshHostAction(ctx, tr.ScriptsCopyPort(address), "Copy01Icon", u.ButtonGhost, false) {
 							mygo.Clipboard.WriteText(address)
 							d.toasts.Show(u.ToastSuccess, tr.ScriptsPortCopied(address), u.ToastOptions{})
 						}
-						if d.sshHostAction(ctx, tr.ScriptsOpenPort(address), "Globe02Icon", u.ButtonGhost, false) {
+						if !v.Unavailable && d.sshHostAction(ctx, tr.ScriptsOpenPort(address), "Globe02Icon", u.ButtonGhost, false) {
 							d.openChatDetailURL("http://" + address)
 						}
 						if t.Button(ctx, u.ButtonOptions{Label: tr.SshRemove(), Variant: u.ButtonOutline, Disabled: s.busy}).Clicked() {
@@ -322,6 +334,7 @@ func (d *desktop) sshSettingsDialog(ctx *n.Context) {
 						}
 					})
 				}
+				d.sshHostPortsList(ctx.Key("host-ports"))
 			})
 		}
 		if s.message != "" {
@@ -339,7 +352,7 @@ func (d *desktop) sshSettingsDialog(ctx *n.Context) {
 			case "forward":
 				if t.Button(ctx, u.ButtonOptions{Label: tr.SshForwardAdd(), Disabled: s.busy}).Clicked() || submitted {
 					port, _ := strconv.Atoi(strings.TrimSpace(s.forwardPort))
-					input := c.SSHForwardInput{ConnectionProfileID: s.id, RemoteHost: strings.TrimSpace(s.forwardHost), RemotePort: port}
+					input := c.SSHForwardInput{ConnectionProfileID: s.id, RemoteHost: strings.TrimSpace(s.forwardHost), RemotePort: port, Saved: true}
 					local := strings.TrimSpace(s.forwardLocal)
 					var localErr error
 					if local != "" {

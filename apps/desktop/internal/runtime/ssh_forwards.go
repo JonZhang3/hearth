@@ -24,14 +24,29 @@ import (
 type SSHForwards struct {
 	mu          sync.Mutex
 	connections *SSHConnectionManager
+	storage     SSHForwardStorage
 	active      map[string]*sshForward
 	gateways    map[string]*sshGateway
 	closed      bool
 }
+
+// SSHForwardStorage keeps saved forwards for the next start.
+type SSHForwardStorage interface {
+	ListSSHForwards() ([]c.SSHPortForward, error)
+	SaveSSHForward(c.SSHPortForward) error
+	DeleteSSHForward(string) error
+}
 type sshForward struct {
 	value    c.SSHPortForward
-	listener net.Listener
+	listener net.Listener // Nil while the local port is unavailable.
 	sockets  map[net.Conn]SSHChannel
+	ctx      context.Context // Ends with the forward.
+	cancel   context.CancelFunc
+}
+
+func newSSHForward(value c.SSHPortForward) *sshForward {
+	ctx, cancel := context.WithCancel(context.Background())
+	return &sshForward{value: value, sockets: map[net.Conn]SSHChannel{}, ctx: ctx, cancel: cancel}
 }
 
 // sshGateway lets the desktop's browser reach any loopback port of one host.
@@ -42,8 +57,44 @@ type sshGateway struct {
 	cancel   context.CancelFunc
 }
 
-func NewSSHForwards(connections *SSHConnectionManager) *SSHForwards {
-	return &SSHForwards{connections: connections, active: map[string]*sshForward{}, gateways: map[string]*sshGateway{}}
+func NewSSHForwards(connections *SSHConnectionManager, storage SSHForwardStorage) *SSHForwards {
+	return &SSHForwards{connections: connections, storage: storage, active: map[string]*sshForward{}, gateways: map[string]*sshGateway{}}
+}
+
+// Restore listens again for the forwards the person saved, on the local ports
+// they had. One whose port is taken stays listed, so it can be tried again.
+func (f *SSHForwards) Restore() error {
+	saved, err := f.storage.ListSSHForwards()
+	if err != nil {
+		return err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, v := range saved {
+		if _, err := f.connections.Label(v.ConnectionProfileID); err != nil {
+			var failure *c.RuntimeError
+			if errors.As(err, &failure) && failure.Code == "SSH_TARGET_NOT_FOUND" {
+				_ = f.storage.DeleteSSHForward(v.ID)
+			}
+			continue
+		}
+		entry := newSSHForward(v)
+		f.active[v.ID] = entry
+		_ = f.listen(entry)
+	}
+	return nil
+}
+
+// listen opens the forward's own local port. The caller holds the lock.
+func (f *SSHForwards) listen(entry *sshForward) error {
+	l, err := listenLoopback(entry.value.LocalPort)
+	entry.value.Unavailable = err != nil
+	if err != nil {
+		return sshPromptError("SSH_FORWARD_PORT_UNAVAILABLE", "The local port is unavailable.")
+	}
+	entry.listener = l
+	go f.accept(entry, l)
+	return nil
 }
 func (f *SSHForwards) List() []c.SSHPortForward {
 	f.mu.Lock()
@@ -57,7 +108,9 @@ func (f *SSHForwards) List() []c.SSHPortForward {
 }
 
 // Create listens on the requested local port. Without one it takes the remote
-// port's number when that is free here, so an address reads the same.
+// port's number when that is free here, so an address reads the same. A forward
+// that exists is used again, and saved if this request saves it. One whose own
+// port is taken counts only when that port is asked for.
 func (f *SSHForwards) Create(ctx context.Context, in c.SSHForwardInput) (c.SSHPortForward, error) {
 	var zero c.SSHPortForward
 	if _, err := f.connections.Connect(ctx, in.ConnectionProfileID); err != nil {
@@ -65,11 +118,42 @@ func (f *SSHForwards) Create(ctx context.Context, in c.SSHForwardInput) (c.SSHPo
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	var matches []*sshForward
 	for _, entry := range f.active {
-		if v := entry.value; v.SSHForwardInput == in || in.RequestedPort == 0 &&
-			v.ConnectionProfileID == in.ConnectionProfileID && v.RemoteHost == in.RemoteHost && v.RemotePort == in.RemotePort {
-			return v, nil
+		v := entry.value
+		if v.ConnectionProfileID == in.ConnectionProfileID && v.RemoteHost == in.RemoteHost && v.RemotePort == in.RemotePort &&
+			(in.RequestedPort == 0 || in.RequestedPort == v.LocalPort) {
+			matches = append(matches, entry)
 		}
+	}
+	// Those that work come first, so nobody is sent to another needlessly.
+	slices.SortFunc(matches, func(a, b *sshForward) int {
+		if a.value.Unavailable != b.value.Unavailable {
+			if b.value.Unavailable {
+				return -1
+			}
+			return 1
+		}
+		return strings.Compare(a.value.ID, b.value.ID)
+	})
+	for _, entry := range matches {
+		if entry.listener == nil {
+			if err := f.listen(entry); err != nil {
+				if in.RequestedPort == 0 {
+					continue
+				}
+				return zero, err
+			}
+		}
+		v := entry.value
+		if in.Saved && !v.Saved {
+			v.Saved = true
+			if err := f.storage.SaveSSHForward(v); err != nil {
+				return zero, err
+			}
+			entry.value = v
+		}
+		return entry.value, nil
 	}
 	if f.closed || len(f.active) >= 32 {
 		return zero, sshPromptError("SSH_FORWARD_UNAVAILABLE", "No more SSH port forwards can be opened.")
@@ -79,9 +163,16 @@ func (f *SSHForwards) Create(ctx context.Context, in c.SSHForwardInput) (c.SSHPo
 		return zero, err
 	}
 	v := c.SSHPortForward{SSHForwardInput: in, ID: uuid.NewString(), LocalPort: l.Addr().(*net.TCPAddr).Port}
-	entry := &sshForward{value: v, listener: l, sockets: map[net.Conn]SSHChannel{}}
+	if v.Saved {
+		if err := f.storage.SaveSSHForward(v); err != nil {
+			_ = l.Close()
+			return zero, err
+		}
+	}
+	entry := newSSHForward(v)
+	entry.listener = l
 	f.active[v.ID] = entry
-	go f.accept(entry)
+	go f.accept(entry, l)
 	return v, nil
 }
 
@@ -116,9 +207,9 @@ func listenLoopback(port int) (net.Listener, error) {
 	return net.Listen("tcp4", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
 }
 
-func (f *SSHForwards) accept(e *sshForward) {
+func (f *SSHForwards) accept(e *sshForward, listener net.Listener) {
 	for {
-		socket, err := e.listener.Accept()
+		socket, err := listener.Accept()
 		if err != nil {
 			return
 		}
@@ -135,8 +226,9 @@ func (f *SSHForwards) accept(e *sshForward) {
 }
 func (f *SSHForwards) bridge(e *sshForward, socket net.Conn) {
 	defer func() { _ = socket.Close(); f.mu.Lock(); delete(e.sockets, socket); f.mu.Unlock() }()
-	// A request is not a reason to connect a host someone disconnected.
-	transport, err := f.connections.RequireTransport(e.value.ConnectionProfileID)
+	wait, cancel := context.WithTimeout(e.ctx, 30*time.Second)
+	defer cancel()
+	transport, err := f.connections.Await(wait, e.value.ConnectionProfileID)
 	if err != nil {
 		return
 	}
@@ -155,7 +247,16 @@ func (f *SSHForwards) bridge(e *sshForward, socket net.Conn) {
 	go func() { _, _ = io.Copy(ch, socket); _ = ch.CloseWrite() }()
 	_, _ = io.Copy(socket, ch)
 }
-func (f *SSHForwards) Remove(id string) {
+
+// Remove ends a forward for good.
+func (f *SSHForwards) Remove(id string) error {
+	if err := f.storage.DeleteSSHForward(id); err != nil {
+		return err
+	}
+	f.end(id)
+	return nil
+}
+func (f *SSHForwards) end(id string) {
 	f.mu.Lock()
 	e := f.active[id]
 	if e == nil {
@@ -168,7 +269,10 @@ func (f *SSHForwards) Remove(id string) {
 		sockets[s] = ch
 	}
 	f.mu.Unlock()
-	_ = e.listener.Close()
+	e.cancel()
+	if e.listener != nil {
+		_ = e.listener.Close()
+	}
 	for s, ch := range sockets {
 		_ = s.Close()
 		if ch != nil {
@@ -181,7 +285,9 @@ func (f *SSHForwards) Remove(id string) {
 func (f *SSHForwards) RemoveHost(profile string) {
 	for _, v := range f.List() {
 		if v.ConnectionProfileID == profile {
-			f.Remove(v.ID)
+			// Restore drops what stays behind for a host that is gone.
+			_ = f.storage.DeleteSSHForward(v.ID)
+			f.end(v.ID)
 		}
 	}
 	f.mu.Lock()
@@ -199,7 +305,7 @@ func (f *SSHForwards) Close() {
 	f.gateways = map[string]*sshGateway{}
 	f.mu.Unlock()
 	for _, v := range f.List() {
-		f.Remove(v.ID)
+		f.end(v.ID)
 	}
 	for _, gateway := range gateways {
 		gateway.close()
