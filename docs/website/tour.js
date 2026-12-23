@@ -6,18 +6,14 @@
   const narrow = matchMedia("(max-width: 760px)");
   const steps = all(".walk-steps button");
   const track = one(".track");
-  const preview = one(".browser");
-  const [back, next] = all(".story-controls button");
-  const annotation = one(".annotation");
-  const commit = one(".commit");
-  const commitAction = one(".commit button");
+  const [repeat, back, next] = all(".story-controls button");
   function group(selector, onSelect) {
     const buttons = all(selector);
     buttons.forEach(
       (button, index) =>
         (button.onclick = () => {
           for (const item of buttons) item.setAttribute("aria-pressed", String(item === button));
-          onSelect(index, button);
+          onSelect?.(index, button);
         }),
     );
   }
@@ -31,20 +27,7 @@
         { duration: 260, easing: "ease-out" },
       );
   }
-  group(".agents button", (_, button) => {
-    if (!reduced.matches) {
-      button
-        .querySelector(".keycap")
-        .animate(
-          [
-            { transform: "translateY(0)" },
-            { transform: "translateY(6px)" },
-            { transform: "translateY(0)" },
-          ],
-          { duration: 260, easing: "ease-out" },
-        );
-    }
-  });
+  group(".agents button");
   group(".tasks button", (i) => {
     one(".parallel-art").dataset.branch = i;
     const [branch, result] = all(".task-result span");
@@ -53,41 +36,90 @@
     reveal(one(".task-result"));
   });
 
+  const flow = one(".workflow-demo");
+  const moments = all(".moment");
+  const annotation = one(".annotate");
+  const send = one(".annotate .flow-action");
+  const change = one(".review input");
+  const submit = one(".submit-row button");
   let current = -1;
-  function mark(state) {
-    const [message, action] = {
-      select: ["选中「探索路线」按钮，添加标注。", "选中按钮"],
-      marked: ["让图标和文字垂直居中。", "发送标注"],
-      fixed: ["已对齐图标与文字。", "查看改动"],
-    }[state];
-    preview.dataset.state = state;
-    one(".annotation span").textContent = message;
-    one(".annotation button").textContent = action;
-    reveal(annotation);
+  let visible = false;
+  let timer;
+
+  function alignButton(fixed) {
+    annotation.classList.toggle("fixed", fixed);
+    one(".pin").textContent = fixed ? "✓" : "1";
+    one(".comment").textContent = fixed ? "图标和文字已居中对齐。" : "让图标和文字垂直居中。";
+    send.setAttribute("aria-label", fixed ? "查看改动" : "发送标注");
   }
-  function setStep(index) {
-    if (index === current) return;
+  function updateReview(done) {
+    one(".review").classList.toggle("done", done);
+    change.disabled = done;
+    submit.disabled = done || !change.checked;
+    submit.textContent = done ? "✓ 已提交" : "提交更改";
+  }
+  // A click or keyboard action takes over from the scripted demo until the step changes.
+  function stopDemo() {
+    clearTimeout(timer);
+    flow.classList.remove("entering");
+    moments[current]?.classList.remove("playing");
+  }
+  function playStep() {
+    if (!visible || reduced.matches) return;
+    moments[current].classList.add("playing");
+    if (current === 2) {
+      timer = setTimeout(() => alignButton(true), 3050);
+    } else if (current === 3) {
+      timer = setTimeout(() => {
+        change.checked = true;
+        updateReview(false);
+        timer = setTimeout(() => updateReview(true), 1450);
+      }, 1550);
+    }
+  }
+  function setStep(index, replay = false) {
+    if (current === index && !replay) return;
+    stopDemo();
     current = index;
-    steps.forEach((button, i) => button.setAttribute("aria-pressed", String(index === i)));
+    flow.dataset.step = index;
+    steps.forEach((button, i) => {
+      button.setAttribute("aria-pressed", String(index === i));
+      moments[i].inert = index !== i;
+    });
     one(".story-controls span").textContent = "0" + (index + 1) + " / 04";
-    one(".compose").hidden = index !== 0;
-    preview.hidden = index !== 1 && index !== 2;
-    commit.hidden = index !== 3;
-    one(".console").hidden = index !== 1;
-    annotation.hidden = index !== 2;
-    if (index === 1) preview.dataset.state = "preview";
-    if (index === 2) mark("select");
-    if (index === 3) stageChanges(0);
+    if (index === 2) alignButton(false);
+    if (index === 3) {
+      change.checked = false;
+      updateReview(false);
+    }
+    playStep();
   }
-  let staged = 0;
-  function stageChanges(state) {
-    staged = state;
-    commitAction.textContent = ["暂存更改", "提交更改", "重新演示"][state];
-    one(".changes-title span").textContent = ["1 个文件", "已暂存 1 个文件", "已提交"][state];
-    one(".commit-note").textContent = state === 2 ? "✓ 已提交到 feat/home" : "调整探索路线按钮的图标对齐";
-    reveal(one(".commit-note"));
-  }
-  commitAction.onclick = () => (staged === 2 ? choose(0) : stageChanges(staged + 1));
+  repeat.onclick = () => {
+    setStep(current, true);
+    for (const animation of flow.getAnimations({ subtree: true })) {
+      if (animation instanceof CSSAnimation) animation.currentTime = 0;
+    }
+  };
+  new IntersectionObserver(
+    ([entry]) => {
+      visible = entry.isIntersecting;
+      if (visible) {
+        setStep(current, true);
+        if (current === 0) flow.classList.add("entering");
+      } else stopDemo();
+    },
+    { threshold: 0 },
+  ).observe(flow);
+  reduced.addEventListener("change", stopDemo);
+  flow.addEventListener("pointerdown", stopDemo);
+  flow.addEventListener("focusin", stopDemo);
+  one(".route").onclick = () => alignButton(false);
+  send.onclick = () => {
+    if (annotation.classList.contains("fixed")) choose(3);
+    else alignButton(true);
+  };
+  change.onchange = () => updateReview(false);
+  submit.onclick = () => updateReview(true);
   // Keep the selected preview stable while its caption scrolls into place.
   let seeking = false;
   function choose(i) {
@@ -107,21 +139,7 @@
   back.onclick = () => choose((current + 3) % 4);
   next.onclick = () => choose((current + 1) % 4);
   for (const button of all("[data-next]")) button.onclick = () => choose(Number(button.dataset.next));
-  one(".route").onclick = () => {
-    if (current === 1) choose(2);
-    mark("marked");
-  };
-  one(".annotation button").onclick = () => {
-    if (preview.dataset.state === "fixed") choose(3);
-    else mark(preview.dataset.state === "select" ? "marked" : "fixed");
-  };
   setStep(0);
-  const connect = one(".connect");
-  connect.onclick = () => {
-    const online = one("#remote").classList.toggle("online");
-    connect.setAttribute("aria-pressed", String(online));
-    connect.querySelector("span").textContent = online ? "已连接 dev-01 · 断开" : "演示 SSH 连接";
-  };
   group(".file-tabs button", (i) => {
     one(".files-demo .note").hidden = i !== 0;
     one(".files-demo pre").hidden = i === 0;

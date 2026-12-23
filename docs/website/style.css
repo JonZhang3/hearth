@@ -311,12 +311,6 @@ h1 {
   padding: 112px 4%;
   border-top: 1px solid var(--line);
 }
-.label {
-  font: 12px/1.4 var(--mono);
-  letter-spacing: 0.08em;
-  color: var(--muted);
-  margin-bottom: 17px;
-}
 main > section:not(.hero) h2,
 #download h2 {
   font-weight: 500;
@@ -449,11 +443,16 @@ details a {
   width: 58px;
   margin: 0 auto 22px;
 }
-#download a {
-  margin: 33px 0 15px;
+.installers {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 12px;
+  width: fit-content;
+  margin: 33px auto 15px;
 }
-#download a svg:last-child {
-  width: 15px;
+#download .installers svg {
+  width: 1.2em;
+  height: 1.2em;
   margin: 0;
 }
 #download p {
@@ -609,10 +608,6 @@ details a {
     padding: 68px 2%;
     gap: 36px;
   }
-  .label {
-    font-size: 11px;
-    margin-bottom: 12px;
-  }
   summary {
     font-size: 17px;
     padding-block: 18px;
@@ -634,6 +629,13 @@ details a {
   }
   #download h2 {
     font-size: clamp(23px, 6.65vw, 32px);
+  }
+}
+@media (max-width: 460px) {
+  .installers {
+    grid-template-columns: 1fr;
+    width: min(100%, 246px);
+    margin-top: 26px;
   }
 }
 @media (max-width: 380px) {
