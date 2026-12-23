@@ -389,7 +389,7 @@ func (d *desktop) composerActions(view *chatView) []chatComposerAction {
 	}
 	canCompact := d.composerCanCompact(view, entry)
 	if canCompact && view.snapshot.Thread.MessageCount > 0 && view.snapshot.Thread.Status != "running" && !composerCompacting(view) {
-		add(chatComposerAction{id: "compact", label: tr.ChatComposerCompact(), detail: tr.ChatComposerCompactDescription(), icon: "ShrinkIcon", selectItem: func() { finish(""); d.compactComposerChat(view) }}, "compact")
+		add(chatComposerAction{id: "compact", label: tr.ChatComposerCompact(), detail: tr.ChatComposerCompactDescription(), icon: "SodaCanCrushedIcon", selectItem: func() { finish(""); d.compactComposerChat(view) }}, "compact")
 	}
 	if d.canClearChat(view) {
 		add(chatComposerAction{id: "clear", label: tr.ChatComposerClear(), detail: tr.ChatComposerClearDescription(), icon: "EraserIcon", selectItem: func() {

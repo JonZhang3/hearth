@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"encoding/json"
-	"math"
 	"reflect"
 	"slices"
 	"strings"
@@ -696,26 +695,27 @@ func (d *desktop) chatActivity(ctx *n.Context, view *chatView, activity c.ChatAc
 	}
 	if activity.Kind == "compaction" {
 		running := activity.Status == "running"
-		label, glyph := tr.ChatComposerContextCompacted(), "ShrinkIcon"
+		label, glyph := tr.ChatComposerContextCompacted(), "SodaCanCrushedIcon"
 		muted := t.Tokens.Color("muted-foreground")
 		tone := muted
+		// Only a finished compaction leaves a crushed can behind.
 		switch activity.Status {
 		case "unknown":
-			label = tr.ChatResponseCompactionUnknown()
+			label, glyph = tr.ChatResponseCompactionUnknown(), "SodaCanIcon"
 		case "running":
 			label = tr.ChatComposerCompactingContext()
 		case "resolved", "interrupted":
-			label = tr.ChatComposerContextCompactionStopped()
+			label, glyph = tr.ChatComposerContextCompactionStopped(), "SodaCanIcon"
 		case "failed":
 			label, glyph, tone = tr.ChatComposerContextCompactionFailed(), "AlertCircleIcon", t.Tokens.Color("destructive")
 		}
 		n.Row(ctx).FillWidth().MinHeight(32).Padding(4, 4, 4, 2).Border(1, n.Transparent).Gap(6).AlignItems(n.Center).Role(n.RoleStatus).Label(label).Children(func() {
 			n.Box(ctx).Size(24, 24).Shrink(0).Center().Children(func() {
-				icon := n.Icon(ctx, icons.Get(glyph, false)).Size(16, 16).TextColor(tone).AccessHidden(true)
-				if running && !ctx.Preferences().ReduceMotion {
-					start := n.Local(icon, "pulse", func() time.Time { return ctx.Now() })
-					icon.Opacity(float32(.75 + .25*math.Cos(math.Pi*ctx.Now().Sub(*start).Seconds())))
+				if running {
+					compactionStomp(ctx, tone)
+					return
 				}
+				n.Icon(ctx, icons.Get(glyph, false)).Size(16, 16).TextColor(tone).AccessHidden(true)
 			})
 			if running {
 				t.ThinkingShimmer(ctx, label)
