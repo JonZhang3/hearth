@@ -157,7 +157,7 @@ func buildDevelopment(root, dataRoot string, update *updateBuild) (string, error
 			return "", err
 		}
 	}
-	terminal, err := developmentTerminalSource(root)
+	terminal, err := terminalLibrary(root, runtime.GOOS+"-"+runtime.GOARCH)
 	if err != nil {
 		return "", err
 	}
@@ -280,7 +280,8 @@ func stageDesktopResources(root, resources string, localBuild bool) error {
 	return nil
 }
 
-func developmentTerminalSource(root string) (string, error) {
+// terminalLibrary returns the verified terminal library MyGo binds on target.
+func terminalLibrary(root, target string) (string, error) {
 	cmd := command(root, "go", "list", "-f", "{{.Dir}}", "github.com/egoist/mygo/plugins/terminal")
 	cmd.Stdout = nil
 	output, err := cmd.Output()
@@ -298,9 +299,9 @@ func developmentTerminalSource(root string) (string, error) {
 	if len(manifest.Libraries) == 0 {
 		return "", errors.New("the MyGo Terminal manifest has no libraries")
 	}
-	library, ok := manifest.Libraries[0].Files[runtime.GOOS+"-"+runtime.GOARCH]
+	library, ok := manifest.Libraries[0].Files[target]
 	if !ok {
-		return "", errors.New("no bundled Ghostty library for this platform")
+		return "", fmt.Errorf("no bundled Ghostty library for %s", target)
 	}
 	cache, err := os.UserCacheDir()
 	if err != nil {

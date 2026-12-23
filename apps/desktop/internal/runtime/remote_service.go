@@ -12,6 +12,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 )
@@ -95,7 +96,33 @@ func StartRemoteService(root string, server *RemoteRelayServer) (*RemoteService,
 	}
 	service.workers.Add(1)
 	go service.accept()
+	if executable, err := os.Executable(); err == nil {
+		pruneRelayBuilds(filepath.Join(root, "bin"), filepath.Base(filepath.Dir(executable)))
+	}
 	return service, nil
+}
+
+// pruneRelayBuilds removes the builds earlier desktops installed, which nothing
+// else ever would. It keeps the running one and the latest other, so a desktop
+// that has yet to update still finds its own.
+func pruneRelayBuilds(bin, running string) {
+	type build struct {
+		name      string
+		installed time.Time
+	}
+	entries, _ := os.ReadDir(bin)
+	var others []build
+	for _, entry := range entries {
+		if info, err := entry.Info(); err == nil && entry.IsDir() && entry.Name() != running && relayDigest.MatchString(entry.Name()) {
+			others = append(others, build{entry.Name(), info.ModTime()})
+		}
+	}
+	slices.SortFunc(others, func(a, b build) int { return b.installed.Compare(a.installed) })
+	for i, old := range others {
+		if i > 0 {
+			_ = os.RemoveAll(filepath.Join(bin, old.name))
+		}
+	}
 }
 func (s *RemoteService) accept() {
 	defer s.workers.Done()

@@ -1417,3 +1417,73 @@ func TestRemoteRelayOversizedResultKeepsChannel(t *testing.T) {
 		t.Fatal("the channel did not survive:", pong, err)
 	}
 }
+
+// Every desktop version installs its own service on a host. Cleaning up must
+// not remove the one that runs, nor the one another desktop still uses.
+func TestHostKeepsTheRunningAndPreviousServices(t *testing.T) {
+	bin := t.TempDir()
+	build := func(digit string, age time.Duration) string {
+		name := strings.Repeat(digit, 64)
+		path := filepath.Join(bin, name)
+		if err := os.MkdirAll(path, 0700); err != nil {
+			t.Fatal(err)
+		}
+		installed := time.Now().Add(-age)
+		if err := os.Chtimes(path, installed, installed); err != nil {
+			t.Fatal(err)
+		}
+		return name
+	}
+	running, previous, stale := build("a", 3*time.Hour), build("b", time.Hour), build("c", 2*time.Hour)
+	foreign := filepath.Join(bin, "notes")
+	if err := os.Mkdir(foreign, 0700); err != nil {
+		t.Fatal(err)
+	}
+	pruneRelayBuilds(bin, running)
+	for _, name := range []string{running, previous, "notes"} {
+		if !fileExists(filepath.Join(bin, name)) {
+			t.Fatalf("removed %s, which is still in use", name)
+		}
+	}
+	if fileExists(filepath.Join(bin, stale)) {
+		t.Fatal("an abandoned service stays on the host")
+	}
+}
+
+// Terminals and Agents on a host create the user's files, so they must get the
+// permissions the user's own shell gives them: files only their owner can read
+// break a shared checkout or a web server. The service's own files stay private.
+func TestHostServiceCreatesFilesWithTheUsersPermissions(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the host is a POSIX shell")
+	}
+	home, build := t.TempDir(), strings.Repeat("a", 64)
+	root := filepath.Join(home, ".hearth", "remote")
+	service := filepath.Join(root, "bin", build, "hearth-relay")
+	if err := os.MkdirAll(filepath.Dir(service), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(service, []byte("#!/bin/sh\necho made > \"$HOME/made.tmp\" && mv \"$HOME/made.tmp\" \"$HOME/made\"\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	start := exec.Command("/bin/sh", "-c", "umask 002; /bin/sh -c "+posixQuote(posixRelayPrelude(build)+posixRelayStart))
+	start.Env = []string{"HOME=" + home, "PATH=/usr/bin:/bin"}
+	if output, err := start.CombinedOutput(); err != nil {
+		t.Fatal(string(output), err)
+	}
+	made := filepath.Join(home, "made")
+	for deadline := time.Now().Add(10 * time.Second); !fileExists(made); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the service did not start")
+		}
+	}
+	for path, want := range map[string]os.FileMode{made: 0664, root: 0700, filepath.Join(root, "service.log"): 0600} {
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Mode().Perm() != want {
+			t.Fatalf("%s has permissions %o, want %o", path, info.Mode().Perm(), want)
+		}
+	}
+}

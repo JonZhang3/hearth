@@ -18,6 +18,9 @@ type relayArtifact struct {
 	File     string `json:"file"`
 	SHA256   string `json:"sha256"`
 	Size     int64  `json:"size"`
+	// Library names the file on the host, beside the relay that loads it. It is
+	// empty for the relay itself.
+	Library string `json:"library,omitempty"`
 }
 
 type relayManifest struct {
@@ -103,18 +106,63 @@ func buildRelay(root, out string, targets []string) (string, relayManifest, erro
 			cache[artifact.File] = artifact
 		}
 	}
+	record := func(target, file, library, built string) error {
+		digest, size, err := fileDigest(built)
+		if err != nil {
+			return err
+		}
+		if err := os.Rename(built, filepath.Join(out, file)); err != nil {
+			return err
+		}
+		platform, arch, _ := strings.Cut(target, "-")
+		if platform == "windows" {
+			platform = "win32"
+		}
+		if arch == "amd64" {
+			arch = "x64"
+		}
+		artifact := relayArtifact{Platform: platform, Arch: arch, File: file, SHA256: digest, Size: size, Library: library}
+		for i, previous := range manifest.Artifacts {
+			if previous.File == file {
+				manifest.Artifacts[i] = artifact
+				return nil
+			}
+		}
+		manifest.Artifacts = append(manifest.Artifacts, artifact)
+		return nil
+	}
+	current := func(file string) bool {
+		artifact := cache[file]
+		if artifact.SHA256 == "" {
+			return false
+		}
+		digest, size, err := fileDigest(filepath.Join(out, file))
+		return err == nil && digest == artifact.SHA256 && size == artifact.Size
+	}
 	for _, target := range targets {
+		// A host may not reach the internet, so its terminal library ships too.
+		library, err := terminalLibrary(root, target)
+		if err != nil {
+			return "", manifest, err
+		}
+		name := filepath.Base(library)
+		if file := "terminal-" + target + filepath.Ext(name); !current(file) {
+			staged := filepath.Join(out, ".terminal-"+target)
+			err := copyFile(library, staged)
+			if err == nil {
+				err = record(target, file, name, staged)
+			}
+			if err != nil {
+				return "", manifest, err
+			}
+		}
 		platform, arch, _ := strings.Cut(target, "-")
 		file := "hearth-relay-" + target
 		if platform == "windows" {
 			file += ".exe"
 		}
-		destination := filepath.Join(out, file)
-		if artifact := cache[file]; artifact.SHA256 != "" {
-			digest, size, err := fileDigest(destination)
-			if err == nil && digest == artifact.SHA256 && size == artifact.Size {
-				continue
-			}
+		if current(file) {
+			continue
 		}
 		staging, err := os.MkdirTemp(out, ".relay-*")
 		if err != nil {
@@ -129,28 +177,7 @@ func buildRelay(root, out string, targets []string) (string, relayManifest, erro
 			if err := cmd.Run(); err != nil {
 				return fmt.Errorf("build Relay for %s: %w", target, err)
 			}
-			digest, size, err := fileDigest(temporary)
-			if err != nil {
-				return err
-			}
-			if err := os.Rename(temporary, destination); err != nil {
-				return err
-			}
-			if platform == "windows" {
-				platform = "win32"
-			}
-			if arch == "amd64" {
-				arch = "x64"
-			}
-			artifact := relayArtifact{Platform: platform, Arch: arch, File: file, SHA256: digest, Size: size}
-			for i, previous := range manifest.Artifacts {
-				if previous.File == file {
-					manifest.Artifacts[i] = artifact
-					return nil
-				}
-			}
-			manifest.Artifacts = append(manifest.Artifacts, artifact)
-			return nil
+			return record(target, file, "", temporary)
 		}()
 		if err != nil {
 			return "", manifest, err

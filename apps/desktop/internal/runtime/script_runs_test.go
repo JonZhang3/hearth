@@ -184,3 +184,8 @@ func TestScriptAvailabilityMatchesStartPerWorktree(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func fileExists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
+}
