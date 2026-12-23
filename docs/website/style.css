@@ -177,6 +177,7 @@ h1 {
 .actions {
   gap: 26px;
   margin-top: 34px;
+  white-space: nowrap;
 }
 .btn {
   border-radius: 13px;
@@ -186,7 +187,7 @@ h1 {
   font-weight: 530;
   justify-content: center;
 }
-.btn.dark {
+a.btn.dark {
   padding: 0 22px;
 }
 .btn.dark svg {
@@ -443,21 +444,96 @@ details a {
   width: 58px;
   margin: 0 auto 22px;
 }
-.installers {
-  display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: 12px;
+.download-picker {
+  position: relative;
   width: fit-content;
-  margin: 33px auto 15px;
+  white-space: nowrap;
 }
-#download .installers svg {
+#download .download-picker {
+  margin: 33px auto 0;
+}
+.download-picker [hidden] {
+  display: none;
+}
+.download-bar.btn:not([hidden]) {
+  display: flex;
+  padding: 0;
+  gap: 0;
+}
+.download-bar > * {
+  gap: 0.55em;
+  height: 100%;
+  padding: 0 1.1em;
+  border-radius: inherit;
+}
+.download-bar a {
+  padding-right: 0.9em;
+}
+.download-bar a + button {
+  width: 44px;
+  border-radius: 0 12px 12px 0;
+  padding: 0;
+  position: relative;
+}
+.download-bar a + button::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  height: 48%;
+  border-left: 1px solid #fff4;
+}
+.download-bar a + button:hover,
+.download-bar button[aria-expanded="true"] {
+  background: #ffffff14;
+}
+.download-bar.btn svg {
+  margin: 0;
   width: 1.2em;
   height: 1.2em;
-  margin: 0;
 }
-#download p {
+.download-bar.btn .download-chevron {
+  transition: transform 0.2s;
+}
+.download-bar [aria-expanded="true"] .download-chevron {
+  transform: rotate(180deg);
+}
+.installers {
+  display: grid;
+  padding: 5px;
+  border: 1px solid var(--line);
+  border-radius: 15px;
+  background: white;
+  box-shadow: 0 9px 28px #2d21131a, 0 2px 5px #2d211309;
   font-size: 14px;
+}
+.download-bar:not([hidden]) + .installers {
+  position: absolute;
+  z-index: 1;
+  top: calc(100% + 8px);
+  left: 0;
+  min-width: 100%;
+  animation: arrive 0.16s ease-out;
+}
+.download-bar + .installers.above {
+  top: auto;
+  bottom: calc(100% + 8px);
+}
+.installers a {
+  gap: 10px;
+  padding: 0 12px;
+  border-radius: 10px;
+  min-height: 44px;
+}
+.installers a:hover,
+.installers a:focus-visible {
+  background: #f6f5f2;
+}
+.installers svg {
   color: var(--text);
+}
+.hero:has(.download-bar [aria-expanded="true"]) {
+  overflow: clip visible;
+  z-index: 2;
 }
 
 @media (max-width: 1140px) {
@@ -490,7 +566,7 @@ details a {
     font-size: 15px;
     height: 48px;
   }
-  .btn.dark {
+  a.btn.dark {
     padding: 0 16px;
   }
   nav {
@@ -631,19 +707,19 @@ details a {
     font-size: clamp(23px, 6.65vw, 32px);
   }
 }
-@media (max-width: 460px) {
-  .installers {
-    grid-template-columns: 1fr;
-    width: min(100%, 246px);
-    margin-top: 26px;
-  }
-}
 @media (max-width: 380px) {
   .btn {
     font-size: 13px;
   }
   .actions {
-    gap: 12px;
+    gap: 10px;
+  }
+  .download-bar > * {
+    padding-inline: 10px;
+    gap: 5px;
+  }
+  .download-bar a {
+    padding-right: 8px;
   }
   .copy p {
     font-size: 14px;

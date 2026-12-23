@@ -1509,10 +1509,7 @@
           </details>
           <details>
             <summary>支持哪些操作系统？</summary>
-            <p>
-              这里提供 macOS 版下载。打开苹果菜单中的「关于本机」，根据芯片类型选择 Apple 芯片或 Intel
-              芯片安装包。
-            </p>
+            <p>目前提供 macOS 版，支持 Apple 芯片和 Intel 芯片的 Mac。</p>
           </details>
         </div>
       </section>
@@ -1521,23 +1518,28 @@
         <div class="wrap">
           <img src="../../apps/desktop/internal/assets/logo-animated.svg" alt="" />
           <h2>在 Mac 上开始使用 Hearth</h2>
-          <div class="installers">
-            <a
-              class="btn dark"
-              data-arch="arm64"
-              href="https://github.com/JonZhang3/hearth/releases/download/v0.7.0/hearth-0.7.0-arm64.dmg"
-              download
-              ><svg aria-hidden="true"><use href="#ws-Download01" /></svg>下载 Apple 芯片版</a
-            >
-            <a
-              class="btn dark"
-              data-arch="amd64"
-              href="https://github.com/JonZhang3/hearth/releases/download/v0.7.0/hearth-0.7.0-amd64.dmg"
-              download
-              ><svg aria-hidden="true"><use href="#ws-Download01" /></svg>下载 Intel 芯片版</a
-            >
+          <div class="download-picker">
+            <div class="download-bar btn dark" hidden>
+              <button type="button" aria-expanded="false">
+                <svg aria-hidden="true"><use href="#apple" /></svg>下载 macOS 版
+                <svg class="download-chevron" aria-hidden="true"><use href="#ws-ArrowDown01" /></svg>
+              </button>
+            </div>
+            <div class="installers" id="mac-installers">
+              <a
+                data-arch="arm64"
+                href="https://github.com/JonZhang3/hearth/releases/download/v0.8.0/hearth-0.8.0-arm64.dmg"
+                download
+                ><svg aria-hidden="true"><use href="#ws-Download01" /></svg>下载 Apple 芯片版</a
+              >
+              <a
+                data-arch="amd64"
+                href="https://github.com/JonZhang3/hearth/releases/download/v0.8.0/hearth-0.8.0-amd64.dmg"
+                download
+                ><svg aria-hidden="true"><use href="#ws-Download01" /></svg>下载 Intel 芯片版</a
+              >
+            </div>
           </div>
-          <p>在苹果菜单的「关于本机」中查看芯片类型</p>
         </div>
       </section>
     </main>

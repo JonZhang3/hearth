@@ -1363,7 +1363,8 @@
     padding-bottom: 40px;
   }
   #download {
-    padding-block: 95px;
+    /* Leave room for both installers below the button at the end of the page. */
+    padding-block: 95px 128px;
   }
 }
 @media (min-width: 761px) and (prefers-reduced-motion: reduce) {
