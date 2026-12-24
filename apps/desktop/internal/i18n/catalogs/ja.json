@@ -64,8 +64,6 @@
   "annotation.hooksRequired": "ターミナルに注釈を送信するには、設定で「エージェント状態フック」をオンにしてください。",
   "annotation.tooLong": "注釈が長すぎるため、まとめて送信できません。一部を削除して再試行してください。",
   "annotation.pageDetails": "ページの詳細を含める",
-  "annotation.discardTitle": "未送信の注釈を破棄しますか？",
-  "annotation.discardDescription": "{count} 件の注釈がターミナルに未送信です。続行すると失われます。",
   "annotation.editOpen": "編集中の注釈を保存してから送信してください。",
   "annotation.previous": "前へ移動",
   "annotation.next": "後ろへ移動",

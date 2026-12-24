@@ -105,7 +105,6 @@ type desktop struct {
 	commandRuns                 commandRunsState
 	chatEndings                 chatEndings
 	chatServices                chatServicesWatch
-	annotationDiscard           annotationDiscard
 	scriptLists                 map[string]*projectScriptList
 	worktreeRename              worktreeRenameState
 	worktreeRemoval             *sidebarWorktreeRemoval
@@ -470,7 +469,7 @@ func (d *desktop) handleApplicationClose(e *mygo.CloseEvent) {
 		e.PreventDefault()
 		return
 	}
-	if d.inspectAnnotationsBeforeClose() || d.flushFilesBeforeClose() || d.inspectFilesBeforeClose() || d.flushChatsBeforeClose() {
+	if d.flushFilesBeforeClose() || d.inspectFilesBeforeClose() || d.flushChatsBeforeClose() {
 		e.PreventDefault()
 		return
 	}
@@ -808,7 +807,6 @@ func (d *desktop) render(ctx *n.Context) {
 		d.sshProjectDialog(ctx)
 		d.explorerDialogs(ctx)
 		d.applicationCloseDialog(ctx)
-		d.annotationDiscardDialog(ctx)
 		d.fileCloseDialog(ctx)
 		d.terminalCloseDialog(ctx)
 		d.messageRewindDialog(ctx)

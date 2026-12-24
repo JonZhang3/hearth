@@ -814,9 +814,7 @@ func (d *desktop) terminalCloseDialog(ctx *n.Context) {
 	t, tr := d.theme, d.tr
 	title, description, confirm := tr.TerminalCloseTitle(), tr.TerminalCloseDescription(), tr.TerminalStopAndClose()
 	if len(state.targets) > 0 {
-		title, description, confirm = tr.ResourcesActionsTerminate(), d.withUnsentAnnotations(tr.ResourcesActionsTerminateDescription()), tr.ResourcesActionsConfirm()
-	} else if state.tabID != "" {
-		description = d.withUnsentAnnotations(description, state.tabID)
+		title, description, confirm = tr.ResourcesActionsTerminate(), tr.ResourcesActionsTerminateDescription(), tr.ResourcesActionsConfirm()
 	}
 	t.DialogContent(ctx, &state.dialog, &state.open, u.DialogOptions{Title: title, Description: description, CloseLabel: tr.CommonClose()}, func(n.Element) {
 		t.DialogHeader(ctx).Children(func() {
@@ -881,21 +879,6 @@ func (d *desktop) closeTerminalTab(worktreeID, id string, confirmed bool) bool {
 	target := viewTabTarget{worktreeID, id}
 	if d.worktreeBusy(worktreeID) || d.closingTerminals[target] || d.terminatingTerminals[target] || !confirmed && d.terminalClose.awaiting(target) || d.terminalTab(worktreeID, id) == nil {
 		return false
-	}
-	// A running agent's own close dialog names its annotations. Nothing else
-	// would ask once the agent has ended.
-	if view := d.terminals[id]; !confirmed && (view == nil || view.term == nil || view.exited || view.returnedToShell) {
-		if count := d.unsentTerminalAnnotations(id); count > 0 {
-			if !d.annotationDiscard.open {
-				d.confirmAnnotationDiscard(count, func(discard bool) {
-					if discard {
-						delete(d.terminalAnnotations, id)
-						d.closeTerminalTab(worktreeID, id, false)
-					}
-				})
-			}
-			return false
-		}
 	}
 	if !confirmed {
 		// A replacement waits only on the close its notice started.

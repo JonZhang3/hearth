@@ -64,8 +64,6 @@
   "annotation.hooksRequired": "請先在設定中開啟「智能體狀態掛鉤」，再將標註傳送到終端。",
   "annotation.tooLong": "標註內容過長，無法一次傳送。請刪除部分標註後重試。",
   "annotation.pageDetails": "附帶頁面詳情",
-  "annotation.discardTitle": "放棄未傳送的標註？",
-  "annotation.discardDescription": "有 {count} 則標註尚未傳送到終端，繼續後將會遺失。",
   "annotation.editOpen": "請先儲存正在編輯的標註，再傳送。",
   "annotation.previous": "向前移動",
   "annotation.next": "向後移動",

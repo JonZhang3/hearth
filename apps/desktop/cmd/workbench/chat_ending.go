@@ -178,15 +178,6 @@ func (d *desktop) askChatEndingRunning(e *chatEnding) {
 		d.window.Invalidate()
 		return
 	}
-	// The list names the annotations with what runs; alone they ask here.
-	if count := d.unsentTerminalAnnotations(append(slices.Clone(e.found.TabIDs), e.input.TabID)...); count > 0 {
-		if d.annotationDiscard.open {
-			d.settleChatEnding(e, false)
-			return
-		}
-		d.confirmAnnotationDiscard(count, func(discard bool) { d.settleChatEnding(e, discard) })
-		return
-	}
 	d.settleChatEnding(e, true)
 }
 
@@ -389,7 +380,6 @@ func (d *desktop) chatEndingRunningDialog(ctx *n.Context, e *chatEnding) {
 		if e.unavailable {
 			title, description, confirm = tr.ChatCloseUnavailableTitle(), tr.ChatCloseUnavailableDescription(), tr.ChatCloseUnavailableAction()
 		}
-		description = d.withUnsentAnnotations(description, append(slices.Clone(e.found.TabIDs), e.input.TabID)...)
 	}
 	options := u.AlertDialogOptions{Title: title, Description: description}
 	t.AlertDialogContent(ctx, &s.running, &s.runningOpen, options, func(n.Element) {
