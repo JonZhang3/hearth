@@ -5,6 +5,7 @@ import (
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -77,7 +78,7 @@ func TestSSHConfirmationIsPrivateHashedAndSeparateFromUserTrust(t *testing.T) {
 		t.Fatal("confirmation leaked cleartext host")
 	}
 	info, err := os.Stat(appPath)
-	if err != nil || info.Mode().Perm() != 0600 {
+	if err != nil || runtime.GOOS != "windows" && info.Mode().Perm() != 0600 { // Windows has no such mode.
 		t.Fatal("application trust file permissions are not private")
 	}
 	unchanged, err := os.ReadFile(userPath)

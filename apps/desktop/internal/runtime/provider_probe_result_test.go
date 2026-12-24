@@ -688,7 +688,64 @@ func (f failedInstallCache) GetProviderSnapshotCache(string) (*c.ProviderSnapsho
 	return nil, f.err
 }
 
+// fakeCLI installs a stand-in for a Provider's CLI and returns its path. It is
+// this test binary, which then does what runFakeCLI has for behavior.
+func fakeCLI(t *testing.T, name, behavior string) string {
+	t.Helper()
+	binary, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), name)
+	if runtime.GOOS != "windows" {
+		script := "#!/bin/sh\nexec " + posixQuote(binary) + " fake-cli " + behavior + " \"$@\"\n"
+		if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	// Hearth passes no free text to a batch file, so it has to be a program. It
+	// finds its behavior in the file beside it.
+	path += ".exe"
+	program, err := os.ReadFile(binary)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(os.WriteFile(path, program, 0o755), os.WriteFile(path+".fake", []byte(behavior), 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func runFakeCLI(behavior string, args []string) int {
+	key := os.Getenv("OPENAI_API_KEY")
+	if key == "" {
+		key = "none"
+	}
+	switch {
+	case len(args) > 0 && args[0] == "--version":
+		fmt.Println("1.19.6")
+		return 0
+	case behavior == "hang":
+		time.Sleep(30 * time.Second)
+		return 0
+	case behavior == "opencode-refused":
+		config, _ := os.ReadFile(filepath.Join(os.Getenv("XDG_CONFIG_HOME"), "opencode", "opencode.json"))
+		fmt.Fprintf(os.Stderr, "\033[91mError: \033[0mIncorrect API key: env=%s data=%s %s\n", key, os.Getenv("XDG_DATA_HOME"), config)
+	case behavior == "pi-refused":
+		models, _ := os.ReadFile(filepath.Join(os.Getenv("PI_CODING_AGENT_DIR"), "models.json"))
+		fmt.Fprintf(os.Stderr, "401: shell=%s %s\n", key, models)
+	}
+	return 1
+}
+
 func TestMain(m *testing.M) {
+	if len(os.Args) > 2 && os.Args[1] == "fake-cli" {
+		os.Exit(runFakeCLI(os.Args[2], os.Args[3:]))
+	}
+	if behavior, err := os.ReadFile(os.Args[0] + ".fake"); err == nil {
+		os.Exit(runFakeCLI(string(behavior), os.Args[1:]))
+	}
 	switch os.Getenv("HEARTH_TEST_TASK") {
 	case "tree":
 		// A command that runs its work through a shell, as npm does.

@@ -682,7 +682,7 @@ func TestRemoteFileFlowsPreserveHostAndResourceOwnership(t *testing.T) {
 		if err := os.MkdirAll(filepath.Join(root, "old", "nested"), 0755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.Symlink(filepath.Dir(outside), filepath.Join(root, "old", "nested", "link")); err != nil {
+		if err := createAccountLink(filepath.Dir(outside), filepath.Join(root, "old", "nested", "link")); err != nil {
 			t.Fatal(err)
 		}
 	}

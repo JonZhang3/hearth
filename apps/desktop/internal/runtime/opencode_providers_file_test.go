@@ -62,6 +62,10 @@ func TestOpenCodeProvidersSaveChangesOnlyTheEditedEntry(t *testing.T) {
 	if err := os.WriteFile(path, []byte(openCodeHandWritten), 0o640); err != nil {
 		t.Fatal(err)
 	}
+	before, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
 	document, err := readOpenCodeProviders(openCodeConfigDirectory(dir))
 	if err != nil {
 		t.Fatal(err)
@@ -103,7 +107,7 @@ func TestOpenCodeProvidersSaveChangesOnlyTheEditedEntry(t *testing.T) {
 	if input := model["modalities"].(map[string]any)["input"].([]any); len(input) != 2 || input[1] != "image" {
 		t.Fatalf("Image input is not where OpenCode reads it:\n%s", data)
 	}
-	if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o640 {
+	if info, err := os.Stat(path); err != nil || info.Mode() != before.Mode() {
 		t.Fatalf("The file permissions changed: %v %v", info.Mode(), err)
 	}
 }
@@ -269,12 +273,9 @@ func TestOpenCodeProvidersRefusesEntryDefinedInTwoFiles(t *testing.T) {
 	}
 }
 
-func fakeOpenCodeBinary(t *testing.T, script string) c.ProviderInstanceConfig {
+func fakeOpenCodeBinary(t *testing.T, behavior string) c.ProviderInstanceConfig {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "opencode")
-	if err := os.WriteFile(path, []byte("#!/bin/sh\n[ \"$1\" = --version ] && echo 1.19.6 && exit\n"+script+"\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	path := fakeCLI(t, "opencode", behavior)
 	return c.ProviderInstanceConfig{InstanceID: "opencode", Kind: "opencode", DisplayName: "OpenCode", Enabled: true, BinaryPath: path, LaunchArgs: []string{}, EnvironmentVariables: []c.ProviderEnvironmentVariable{}}
 }
 
@@ -292,7 +293,7 @@ func TestOpenCodeProvidersConnectionTestUsesOnlyTheForm(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(real, "opencode.json"), []byte(`{"provider":{"other":{"options":{"apiKey":"sk-other"}}}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	config := fakeOpenCodeBinary(t, `printf '\033[91mError: \033[0mIncorrect API key: env=%s data=%s %s\n' "${OPENAI_API_KEY:-none}" "$XDG_DATA_HOME" "$(cat "$XDG_CONFIG_HOME/opencode/opencode.json")" >&2; exit 1`)
+	config := fakeOpenCodeBinary(t, "opencode-refused")
 	config.EnvironmentVariables = []c.ProviderEnvironmentVariable{{Name: "OPENAI_API_KEY", Value: "sk-shell-key"}}
 	source := map[string]string{"PATH": os.Getenv("PATH"), "HOME": home, "OPENAI_API_KEY": "sk-shell-key"}
 	provider := c.CustomProvider{ID: "gw", BaseURL: "https://gw.example.com/v1", API: "@ai-sdk/openai-compatible", APIKey: "sk-form-secret", Models: []c.CustomProviderModel{{ID: "m"}}}
@@ -328,7 +329,7 @@ func TestOpenCodeProvidersConnectionTestStopsAtTimeout(t *testing.T) {
 	openCodeProvidersTestTimeout = 300 * time.Millisecond
 	t.Cleanup(func() { openCodeProvidersTestTimeout = previous })
 	home := t.TempDir()
-	config := fakeOpenCodeBinary(t, `exec sleep 30`)
+	config := fakeOpenCodeBinary(t, "hang")
 	source := map[string]string{"PATH": os.Getenv("PATH"), "HOME": home}
 	provider := c.CustomProvider{ID: "gw", BaseURL: "https://gw.example.com/v1", API: "@ai-sdk/openai-compatible", Models: []c.CustomProviderModel{{ID: "m"}}}
 	started := time.Now()

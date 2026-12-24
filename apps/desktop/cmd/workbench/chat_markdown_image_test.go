@@ -1,6 +1,7 @@
 package main
 
 import (
+	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
@@ -10,23 +11,28 @@ import (
 // Chat's reply may show one outside its Worktree.
 func TestChatMarkdownImageReadsLocalFilesOnlyForLocalWorktrees(t *testing.T) {
 	t.Parallel()
-	const root, outside = "/Users/test/project", "/Users/test/Documents/My%20image.png"
+	drive, file := "", "file://"
+	if runtime.GOOS == "windows" {
+		drive, file = "C:", "file:///"
+	}
+	root, outside := drive+"/Users/test/project", drive+"/Users/test/Documents/My%20image.png"
+	image := filepath.FromSlash(drive + "/Users/test/Documents/My image.png")
 	for _, test := range []struct {
 		href, source string
 		localImages  bool
 		local        bool
 	}{
-		{outside, "/Users/test/Documents/My image.png", true, true},
-		{"file://" + outside, "/Users/test/Documents/My image.png", true, true},
+		{outside, image, true, true},
+		{file + outside, image, true, true},
 		{outside, outside, false, false},
-		{"file://" + outside, "file://" + outside, false, false},
+		{file + outside, file + outside, false, false},
 		{root + "/docs/image.png", "docs/image.png", false, false},
-		{root + "/../secret.png", "/Users/test/secret.png", true, true},
+		{root + "/../secret.png", filepath.FromSlash(drive + "/Users/test/secret.png"), true, true},
 		{root + "/../secret.png", root + "/../secret.png", false, false},
 		{"//host/image.png", "//host/image.png", true, false},
 		{"../image.png", "../image.png", true, false},
 	} {
-		state := &chatMarkdownState{worktree: "worktree", worktreePath: root, localImages: test.localImages}
+		state := &chatMarkdownState{worktree: "worktree", worktreePath: filepath.FromSlash(root), localImages: test.localImages}
 		source, local := chatMarkdownImageTarget(test.href, state)
 		if source != test.source || local != test.local {
 			t.Errorf("%q with local images %v resolved to %q, %v", test.href, test.localImages, source, local)

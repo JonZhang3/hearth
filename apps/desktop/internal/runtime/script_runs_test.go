@@ -153,7 +153,7 @@ func TestScriptAvailabilityMatchesStartPerWorktree(t *testing.T) {
 	}
 	// The command editor warns about a directory exactly when starting there
 	// would fail: one reached through a link outside the checkout works.
-	if err := os.Symlink(t.TempDir(), filepath.Join(with, "linked")); err != nil {
+	if err := createAccountLink(t.TempDir(), filepath.Join(with, "linked")); err != nil {
 		t.Fatal(err)
 	}
 	for directory, want := range map[string]bool{"web": false, "linked": false, "absent": true, "../": true} {

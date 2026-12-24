@@ -115,6 +115,9 @@ func sourceTestRepo(t *testing.T) (context.Context, *os.Root, func(...string) st
 	git("init", "-b", "main")
 	git("config", "user.name", "Hearth Test")
 	git("config", "user.email", "hearth@example.invalid")
+	// Git for Windows converts line endings and refuses long paths by default.
+	git("config", "core.autocrlf", "false")
+	git("config", "core.longpaths", "true")
 	write("tracked.txt", "first\nsecond\n")
 	git("add", "--", "tracked.txt")
 	git("commit", "-m", "initial")
@@ -275,7 +278,7 @@ func TestSourceControlCollectionPatchAppliesBothLayersAndUntracked(t *testing.T)
 		t.Fatalf("export: %#v, %v", export, err)
 	}
 	clone := filepath.Join(t.TempDir(), "clone")
-	git("clone", "--", root.Name(), clone)
+	git("clone", "-c", "core.autocrlf=false", "--", root.Name(), clone)
 	patch := filepath.Join(t.TempDir(), "export.patch")
 	if err := os.WriteFile(patch, []byte(export.Patch), 0600); err != nil {
 		t.Fatal(err)

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -37,6 +38,10 @@ const piModelsHandWritten = `{
 func TestPiModelsSaveKeepsWhatHearthDoesNotEdit(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "models.json")
 	if err := os.WriteFile(path, []byte(piModelsHandWritten), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.Stat(path)
+	if err != nil {
 		t.Fatal(err)
 	}
 	document, err := readPiModelsFile(path)
@@ -90,7 +95,7 @@ func TestPiModelsSaveKeepsWhatHearthDoesNotEdit(t *testing.T) {
 	if strings.Index(string(data), `"baseUrl"`) > strings.Index(string(data), `"headers"`) {
 		t.Fatalf("The entry was reordered:\n%s", data)
 	}
-	if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o640 {
+	if info, err := os.Stat(path); err != nil || info.Mode() != before.Mode() {
 		t.Fatalf("The file permissions changed: %v %v", info.Mode(), err)
 	}
 }
@@ -136,12 +141,9 @@ func TestPiLaunchFingerprintFollowsModelsFile(t *testing.T) {
 	}
 }
 
-func fakePiBinary(t *testing.T, script string) c.ProviderInstanceConfig {
+func fakePiBinary(t *testing.T, behavior string) c.ProviderInstanceConfig {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "pi")
-	if err := os.WriteFile(path, []byte("#!/bin/sh\n"+script+"\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	path := fakeCLI(t, "pi", behavior)
 	return c.ProviderInstanceConfig{InstanceID: "pi", Kind: "pi", DisplayName: "Pi", Enabled: true, BinaryPath: path, LaunchArgs: []string{}, EnvironmentVariables: []c.ProviderEnvironmentVariable{}}
 }
 
@@ -150,7 +152,7 @@ func fakePiBinary(t *testing.T, script string) c.ProviderInstanceConfig {
 // or missing key, and a server that echoes the key must not show it.
 func TestPiModelsConnectionTestUsesOnlyTheFormKey(t *testing.T) {
 	home := t.TempDir()
-	config := fakePiBinary(t, `echo "401: shell=${OPENAI_API_KEY:-none} $(cat "$PI_CODING_AGENT_DIR/models.json")" >&2; exit 1`)
+	config := fakePiBinary(t, "pi-refused")
 	config.EnvironmentVariables = []c.ProviderEnvironmentVariable{{Name: "OPENAI_API_KEY", Value: "sk-shell-key"}}
 	source := map[string]string{"PATH": os.Getenv("PATH"), "HOME": home, "OPENAI_API_KEY": "sk-shell-key"}
 	provider := c.CustomProvider{ID: "gw", BaseURL: "https://gw.example.com/v1", API: "openai-completions", APIKey: "sk-form-secret", Models: []c.CustomProviderModel{{ID: "m"}}}
@@ -179,7 +181,7 @@ func TestPiModelsConnectionTestStopsAtTimeout(t *testing.T) {
 	piModelsTestTimeout = 300 * time.Millisecond
 	t.Cleanup(func() { piModelsTestTimeout = previous })
 	home := t.TempDir()
-	config := fakePiBinary(t, `exec sleep 30`)
+	config := fakePiBinary(t, "hang")
 	source := map[string]string{"PATH": os.Getenv("PATH"), "HOME": home}
 	provider := c.CustomProvider{ID: "gw", BaseURL: "https://gw.example.com/v1", API: "openai-completions", APIKey: "k", Models: []c.CustomProviderModel{{ID: "m"}}}
 	started := time.Now()
@@ -263,6 +265,9 @@ func TestPiModelsSaveWritesThroughALink(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := os.Symlink(target, link); err != nil {
+		if runtime.GOOS == "windows" {
+			t.Skipf("symlink unavailable: %v", err)
+		}
 		t.Fatal(err)
 	}
 	document, err := readPiModelsFile(link)

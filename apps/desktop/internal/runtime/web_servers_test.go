@@ -26,11 +26,11 @@ import (
 // Hearth's own processes are never offered.
 func TestWebServersBelongToTheWorktreeThatOwnsThem(t *testing.T) {
 	t.Parallel()
-	worktrees := map[string]string{"outer": "/code/app", "nested": "/code/app/.worktrees/feature"}
-	if got := containingWorktree("/code/app/.worktrees/feature/web", worktrees); got != "nested" {
+	worktrees := map[string]string{"outer": filepath.FromSlash("/code/app"), "nested": filepath.FromSlash("/code/app/.worktrees/feature")}
+	if got := containingWorktree(filepath.FromSlash("/code/app/.worktrees/feature/web"), worktrees); got != "nested" {
 		t.Fatalf("a server inside the nested checkout was offered in %q", got)
 	}
-	if got := containingWorktree("/code/application", worktrees); got != "" {
+	if got := containingWorktree(filepath.FromSlash("/code/application"), worktrees); got != "" {
 		t.Fatalf("a sibling directory sharing the path prefix was offered in %q", got)
 	}
 	rows := map[int]processRow{

@@ -547,6 +547,9 @@ func TestSSHAgentReachesOnlyAHostChosenForIt(t *testing.T) {
 // its Git must find the agent again after a reconnect. Once the person stops
 // offering the agent, new programs get what the host had before.
 func TestForwardedAgentFollowsTheLatestConnection(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("no host runs Windows")
+	}
 	root, err := os.MkdirTemp("/tmp", "hearth-agent-")
 	if err != nil {
 		t.Fatal(err)

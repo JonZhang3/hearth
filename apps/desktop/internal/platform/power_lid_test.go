@@ -2,6 +2,7 @@ package platform
 
 import (
 	"os/exec"
+	"runtime"
 	"testing"
 	"time"
 )
@@ -29,6 +30,9 @@ func waitLidState(t *testing.T, l *LidInhibitor, want string) {
 // acknowledgement; a started process, a silent helper, a missing service or
 // a refused authorization must surface their original reasons instead.
 func TestLidInhibitorReportsOnlyAcknowledgedRequests(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("only Linux has logind; its helper is a POSIX shell script here")
+	}
 	acknowledged := lidWith("cat", time.Second)
 	acknowledged.Start()
 	waitLidState(t, acknowledged, "requested")

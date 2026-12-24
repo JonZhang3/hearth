@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -59,8 +60,9 @@ func TestScriptDiscoveryPreservesReadBoundaries(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := os.Symlink(filepath.Join(outside, "package.json"), filepath.Join(root, "deno.json")); err != nil {
-		t.Fatal(err)
+	linked := os.Symlink(filepath.Join(outside, "package.json"), filepath.Join(root, "deno.json"))
+	if linked != nil && runtime.GOOS != "windows" { // Windows needs Developer Mode for it.
+		t.Fatal(linked)
 	}
 	result, err := DiscoverScriptCommands(context.Background(), root)
 	if err != nil {
@@ -70,7 +72,7 @@ func TestScriptDiscoveryPreservesReadBoundaries(t *testing.T) {
 	for _, diagnostic := range result.Diagnostics {
 		codes[diagnostic.Code]++
 	}
-	if len(result.Candidates) != 0 || !result.Truncated || codes["outside"] == 0 || codes["parse"] != 2 {
+	if len(result.Candidates) != 0 || !result.Truncated || linked == nil && codes["outside"] == 0 || codes["parse"] != 2 {
 		t.Fatalf("read boundary or failure reporting lost: %#v", result)
 	}
 }
