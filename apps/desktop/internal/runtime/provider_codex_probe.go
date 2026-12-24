@@ -88,7 +88,11 @@ func runCodexProbe(ctx context.Context, config c.ProviderInstanceConfig, home, c
 	}
 	entries := commandOptions.Env
 	var client *codex.Client
-	err = providers.LaunchProviderProcess(config.BinaryPath, cwd, entries, func(path string) error { var err error; client, err = codex.Start(path, cwd, entries, nil); return err })
+	err = providers.LaunchProviderProcess(config.BinaryPath, cwd, entries, func(path providers.Launch) error {
+		var err error
+		client, err = codex.Start(path, cwd, entries, nil)
+		return err
+	})
 	if err != nil {
 		return fail(err)
 	}

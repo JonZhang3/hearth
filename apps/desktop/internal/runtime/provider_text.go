@@ -232,7 +232,7 @@ func startCodexText(ctx context.Context, config c.ProviderInstanceConfig, select
 	}
 	entries := probeEnvironmentEntries(env)
 	var client *codex.Client
-	err := providers.LaunchProviderProcess(config.BinaryPath, cwd, entries, func(binary string) error {
+	err := providers.LaunchProviderProcess(config.BinaryPath, cwd, entries, func(binary providers.Launch) error {
 		var err error
 		client, err = codex.Start(binary, cwd, entries, nil)
 		return err

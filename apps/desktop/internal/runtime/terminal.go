@@ -650,7 +650,7 @@ func (s *TerminalService) launchProviderTerminal(ctx context.Context, key termin
 			options.OnOSC = func(_ int, text string) { s.hooks.terminalReport(token, "codex", text) }
 		}
 	}
-	err = providers.LaunchProviderProcess(config.BinaryPath, options.Dir, providerEnv, func(binary string) error {
+	err = providers.LaunchProviderProcess(config.BinaryPath, options.Dir, providerEnv, func(binary providers.Launch) error {
 		pane.observeOpenCodeRoute = config.Kind == "opencode" && s.hooks != nil
 		observed := terminalOpenCodeNone
 		if pane.observeOpenCodeRoute {
@@ -659,7 +659,7 @@ func (s *TerminalService) launchProviderTerminal(ctx context.Context, key termin
 				observed = terminalOpenCode2
 			}
 		}
-		pane.providerLaunchDir, err = prepareTerminalAgent(&options, append([]string{binary}, args...), providerEnv, observed)
+		pane.providerLaunchDir, err = prepareTerminalAgent(&options, binary.Argv(args...), providerEnv, observed)
 		if err != nil {
 			return err
 		}

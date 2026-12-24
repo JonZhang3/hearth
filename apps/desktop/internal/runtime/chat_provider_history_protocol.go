@@ -125,7 +125,7 @@ func openCodexHistory(ctx context.Context, config c.ProviderInstanceConfig, env 
 	entries := probeEnvironmentEntries(env)
 	open := func(ctx context.Context, frameLimit int) (*codex.Client, func(), error) {
 		var client *codex.Client
-		if err := providers.LaunchProviderProcess(config.BinaryPath, cwd, entries, func(path string) error {
+		if err := providers.LaunchProviderProcess(config.BinaryPath, cwd, entries, func(path providers.Launch) error {
 			var err error
 			client, err = codex.StartWithFrameLimit(path, cwd, entries, nil, frameLimit)
 			return err

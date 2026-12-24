@@ -47,6 +47,9 @@ func (s ProviderConfiguration) applyExternal(previous, next providerSettingsStat
 					return nil, err
 				}
 			}
+			if adapter != nil && s.FindProgram != nil {
+				s.FindProgram(ctx, config)
+			}
 			if err := s.Registry.RegisterConfiguration(config); err != nil {
 				return nil, err
 			}

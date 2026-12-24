@@ -15,6 +15,7 @@ import (
 
 type runtimeRequests struct {
 	simulator             *r.SimulatorService
+	path                  *programPath
 	pathReady             <-chan struct{}
 	probeContext          context.Context
 	commitGeneration      *r.SourceCommitGeneration
@@ -182,12 +183,17 @@ func (rpc *runtimeRequests) handle(ctx context.Context, request c.Request) (any,
 	case "provider.update":
 		return rpc.providerConfiguration.Update(rpc.probeContext, request)
 	case "provider.refresh":
+		rpc.path.refresh(ctx)
 		return rpc.providerRefresh.Handle(ctx, request)
 	case c.PiModelsGetMethod, c.PiModelsSaveMethod, c.PiModelsTestMethod, c.PiModelsCatalogMethod:
 		return rpc.piModels.Handle(ctx, request)
 	case c.OpenCodeProvidersGetMethod, c.OpenCodeProvidersSaveMethod, c.OpenCodeProvidersTestMethod, c.OpenCodeProvidersCatalogMethod:
 		return rpc.openCodeProviders.Handle(ctx, request)
 	case "provider.maintenance.prepare", "provider.maintenance.execute", c.ProviderMaintenanceExecuteBatchMethod:
+		if request.Method != "provider.maintenance.prepare" {
+			// npm and other tools may have been installed since startup.
+			rpc.path.refresh(ctx)
+		}
 		return rpc.maintenance.Handle(ctx, request)
 	case "provider.applicationSettings.get", "provider.applicationSettings.update":
 		if request.Method == "provider.applicationSettings.get" {

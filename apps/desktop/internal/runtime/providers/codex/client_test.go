@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/JonZhang3/hearth/apps/desktop/internal/runtime/providers"
 )
 
 func TestMain(m *testing.M) {
@@ -163,7 +165,7 @@ func fixture(t *testing.T) *Client {
 	if err != nil {
 		t.Fatal(err)
 	}
-	client, err := Start(binary, t.TempDir(), append(os.Environ(), "HEARTH_CODEX_FIXTURE=1"), nil)
+	client, err := Start(providers.Launch{Path: binary}, t.TempDir(), append(os.Environ(), "HEARTH_CODEX_FIXTURE=1"), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

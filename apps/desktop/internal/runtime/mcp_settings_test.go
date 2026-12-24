@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/JonZhang3/hearth/apps/desktop/internal/hearthconfig"
+	"github.com/JonZhang3/hearth/apps/desktop/internal/runtime/providers"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/runtime/providers/codex"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/pelletier/go-toml/v2"
@@ -776,7 +777,7 @@ http_headers = { Authorization = "Bearer fixture-only" }
 	defer launch.cleanup()
 	// Chats share an account's app-server, so the alias reaches Codex through
 	// the Chat's own thread rather than the process launch.
-	client, err := codex.Start(binary, home, probeEnvironmentEntries(env), nil)
+	client, err := codex.Start(providers.Launch{Path: binary}, home, probeEnvironmentEntries(env), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -868,7 +869,7 @@ func checkInstalledCodexBrowserBindings(t *testing.T, binary string, occupied []
 	service := &ChatService{remoteBrowserTools: true}
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
-	client, err := codex.Start(binary, home, probeEnvironmentEntries(env), nil)
+	client, err := codex.Start(providers.Launch{Path: binary}, home, probeEnvironmentEntries(env), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

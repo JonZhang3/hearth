@@ -171,8 +171,8 @@ func startProviderCommand(ctx context.Context, binary string, args []string, opt
 	var cmd *exec.Cmd
 	var input io.WriteCloser
 	var output io.ReadCloser
-	err := providers.LaunchProviderProcess(binary, options.Cwd, options.Env, func(path string) error {
-		cmd = exec.CommandContext(ctx, path, args...)
+	err := providers.LaunchProviderProcess(binary, options.Cwd, options.Env, func(path providers.Launch) error {
+		cmd = path.Command(ctx, args...)
 		cmd.Dir, cmd.Env, cmd.WaitDelay = options.Cwd, options.Env, time.Second
 		var err error
 		input, err = cmd.StdinPipe()

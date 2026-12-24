@@ -10,7 +10,6 @@ import (
 	"io"
 	"log"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"sync"
@@ -69,20 +68,20 @@ const DefaultFrameLimit = 16 << 20
 // The connection stays usable.
 var ErrResponseTooLarge = errors.New("Codex response exceeds the message limit")
 
-func Start(binary, cwd string, environment []string, overrides []string) (*Client, error) {
+func Start(binary providers.Launch, cwd string, environment []string, overrides []string) (*Client, error) {
 	return StartWithFrameLimit(binary, cwd, environment, overrides, DefaultFrameLimit)
 }
 
 // StartWithFrameLimit starts a Client that accepts messages up to frameLimit.
-func StartWithFrameLimit(binary, cwd string, environment []string, overrides []string, frameLimit int) (*Client, error) {
-	if !filepath.IsAbs(binary) || !filepath.IsAbs(cwd) {
+func StartWithFrameLimit(binary providers.Launch, cwd string, environment []string, overrides []string, frameLimit int) (*Client, error) {
+	if !filepath.IsAbs(binary.Path) || !filepath.IsAbs(cwd) {
 		return nil, errors.New("Codex executable and cwd must be absolute")
 	}
 	args := []string{"app-server"}
 	for _, override := range append(HomeOverrides(environmentHome(environment)), overrides...) {
 		args = append(args, "--config", override)
 	}
-	cmd := exec.Command(binary, args...)
+	cmd := binary.Command(context.Background(), args...)
 	cmd.Dir = cwd
 	cmd.Env = environment
 	diagnostics := &providers.OutputTail{}

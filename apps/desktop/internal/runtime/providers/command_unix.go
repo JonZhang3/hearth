@@ -133,8 +133,18 @@ func runCommandLaunch(name string, args []string, options CommandOptions, launch
 	if denied {
 		return CommandOutput{}, providerSpawnFailure(name, syscall.EACCES)
 	}
-	return CommandOutput{}, providerSpawnFailure(name, syscall.ENOENT)
+	return CommandOutput{}, executableMissing(name)
 }
+
+// installedFile is path: npm links to the file of a package here.
+func installedFile(path string) string { return path }
+
+// executableMissing keeps the text of a failed spawn, by which callers also
+// recognize it, and is an ErrExecutableNotFound.
+type executableMissing string
+
+func (name executableMissing) Error() string { return "spawn " + string(name) + " ENOENT" }
+func (executableMissing) Unwrap() error      { return ErrExecutableNotFound }
 
 func providerSpawnFailure(name string, err error) error {
 	names := []struct {
@@ -157,12 +167,12 @@ func providerSpawnFailure(name string, err error) error {
 
 // LaunchProviderProcess applies spawn lookup to an externally owned long-lived
 // transport. The callback must return only startup failure, not eventual exit.
-func LaunchProviderProcess(name, cwd string, env []string, launch func(string) error) error {
+func LaunchProviderProcess(name, cwd string, env []string, launch func(Launch) error) error {
 	if launch == nil {
 		return errors.New("Provider process launcher is required")
 	}
 	_, err := runCommandLaunch(name, nil, CommandOptions{Cwd: cwd, Env: env}, func(_ string, path string, _ []string, _ CommandOptions) (CommandOutput, error) {
-		return CommandOutput{}, launch(path)
+		return CommandOutput{}, launch(Launch{Path: path})
 	})
 	return err
 }

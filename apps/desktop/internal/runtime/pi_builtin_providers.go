@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	goruntime "runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -80,7 +81,11 @@ func listPiBuiltinProviders(ctx context.Context, module, cwd string, env []strin
 	}
 	ctx, cancel := context.WithTimeout(ctx, piBuiltinProvidersTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, node, "--input-type=module", "-e", piBuiltinProvidersScript, (&url.URL{Scheme: "file", Path: module}).String())
+	urlPath := filepath.ToSlash(module)
+	if !strings.HasPrefix(urlPath, "/") {
+		urlPath = "/" + urlPath // A drive letter is not the host.
+	}
+	cmd := exec.CommandContext(ctx, node, "--input-type=module", "-e", piBuiltinProvidersScript, (&url.URL{Scheme: "file", Path: urlPath}).String())
 	cmd.Dir, cmd.Env, cmd.WaitDelay = cwd, env, time.Second
 	var stdout bytes.Buffer
 	cmd.Stdout = &stdout
@@ -114,15 +119,17 @@ func listPiBuiltinProviders(ctx context.Context, module, cwd string, env []strin
 // without starting it.
 func resolveProviderExecutable(name, cwd string, env []string) (string, error) {
 	resolved := ""
-	err := providers.LaunchProviderProcess(name, cwd, env, func(path string) error {
-		info, err := os.Stat(path)
+	err := providers.LaunchProviderProcess(name, cwd, env, func(path providers.Launch) error {
+		program := path.Program()
+		info, err := os.Stat(program)
 		if err != nil {
 			return err
 		}
-		if info.IsDir() || info.Mode()&0o111 == 0 {
-			return &os.PathError{Op: "stat", Path: path, Err: syscall.ENOENT}
+		// Windows has no such permission, and its launch finds only programs.
+		if info.IsDir() || goruntime.GOOS != "windows" && info.Mode()&0o111 == 0 {
+			return &os.PathError{Op: "stat", Path: program, Err: syscall.ENOENT}
 		}
-		resolved = path
+		resolved = program
 		return nil
 	})
 	return resolved, err

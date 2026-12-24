@@ -205,7 +205,7 @@ func (service *ChatService) acquireCodexHost(ctx context.Context, launch codexHo
 func (service *ChatService) startCodexHost(ctx context.Context, key codexHostKey, fingerprint string, launch codexHostLaunch) (*codexHost, error) {
 	entries := probeEnvironmentEntries(launch.env)
 	var client *codex.Client
-	err := providers.LaunchProviderProcess(launch.config.BinaryPath, launch.home, entries, func(binary string) error {
+	err := providers.LaunchProviderProcess(launch.config.BinaryPath, launch.home, entries, func(binary providers.Launch) error {
 		return startOwnProvider(func() (pid int, err error) {
 			if client, err = codex.Start(binary, launch.home, entries, nil); err == nil {
 				pid = client.PID()

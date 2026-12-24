@@ -12,9 +12,9 @@ import (
 // it started.
 func RunProbeCommandResult(ctx context.Context, name string, args []string, options ProbeCommandOptions) (ProbeCommandResult, error) {
 	var stdout, stderr bytes.Buffer
-	selected, err := resolveLaunch(name, options.Cwd, options.Env)
+	program, err := resolveProgram(name, options.Cwd, options.Env)
 	if err == nil {
-		err = runOwnedCommand(ctx, selected.Path, args, options.Cwd, options.Env, &stdout, &stderr, nil)
+		err = runOwnedCommand(ctx, program, args, options.Cwd, options.Env, &stdout, &stderr, nil)
 	}
 	result := ProbeCommandResult{Stdout: decodeCommandUTF8(stdout.Bytes()), Stderr: decodeCommandUTF8(stderr.Bytes())}
 	var exit *exec.ExitError

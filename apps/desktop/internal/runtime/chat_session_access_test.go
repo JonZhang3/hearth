@@ -27,6 +27,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/JonZhang3/hearth/apps/desktop/internal/runtime/providers"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/runtime/providers/codex"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/google/uuid"
@@ -1329,7 +1330,7 @@ func startIdleCodexHolder(t *testing.T, rollout string) *codex.Client {
 	if err := os.WriteFile(script, []byte("#!/bin/sh\nexec \"$HEARTH_TEST_HOLDER\" -test.run='^TestCodexHolderProcess$'\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	client, err := codex.Start(script, dir, append(os.Environ(), "HEARTH_TEST_ROLLOUT="+rollout, "HEARTH_TEST_HOLDER="+holder), nil)
+	client, err := codex.Start(providers.Launch{Path: script}, dir, append(os.Environ(), "HEARTH_TEST_ROLLOUT="+rollout, "HEARTH_TEST_HOLDER="+holder), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1670,7 +1671,7 @@ done
 	if err := os.WriteFile(path, []byte(fixture), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	client, err := codex.Start(path, dir, os.Environ(), nil)
+	client, err := codex.Start(providers.Launch{Path: path}, dir, os.Environ(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

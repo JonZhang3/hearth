@@ -45,14 +45,18 @@ func runRuntime(ctx context.Context, options runtimeOptions) (err error) {
 		return err
 	}
 	pathContext, stopPath := context.WithCancel(ctx)
+	path := newProgramPath(home, filepath.Join(options.root, "caches", "npm-folder"), storage.ListProviders)
 	pathReady := make(chan struct{})
+	providerPathReady := make(chan struct{}) // Only detecting Providers waits for npm.
 	go func() {
-		defer close(pathReady)
-		resolveStartupPath(pathContext, home)
+		defer close(providerPathReady)
+		path.load(pathContext)
+		close(pathReady)
+		path.findNpm(pathContext)
 	}()
 	defer func() {
 		stopPath()
-		<-pathReady
+		<-providerPathReady
 	}()
 	if err := storage.EnsureStandaloneChats(home); err != nil {
 		return runtimeStorageFailure(err)
@@ -170,7 +174,7 @@ func runRuntime(ctx context.Context, options runtimeOptions) (err error) {
 	go func() {
 		defer close(startupProbes)
 		select {
-		case <-pathReady:
+		case <-providerPathReady:
 			select {
 			case <-accountsReady:
 				<-backgroundScheduler.Start(probeContext)
@@ -236,7 +240,7 @@ func runRuntime(ctx context.Context, options runtimeOptions) (err error) {
 	background := r.NewProviderBackgroundService(backgroundPolicy, usage.Started, usage.ReportActivity)
 	go func() {
 		select {
-		case <-pathReady:
+		case <-providerPathReady:
 			usage.Start()
 		case <-probeContext.Done():
 		}
@@ -259,7 +263,7 @@ func runRuntime(ctx context.Context, options runtimeOptions) (err error) {
 		return err
 	}
 	defer navigation.Close()
-	providerConfiguration := r.ProviderConfiguration{Storage: storage, Registry: registry, Maintenance: maintenance, Factory: hostProviders.NewProbe, Chats: chats, Terminals: terminals, MCP: mcp, Queue: queue, Accounts: accounts, Usage: usage}
+	providerConfiguration := r.ProviderConfiguration{Storage: storage, Registry: registry, Maintenance: maintenance, Factory: hostProviders.NewProbe, FindProgram: path.find, Chats: chats, Terminals: terminals, MCP: mcp, Queue: queue, Accounts: accounts, Usage: usage}
 	agentHooks, err := r.NewAgentHooks(filepath.Join(options.root, "agent-hooks"))
 	if err != nil {
 		return err
@@ -341,6 +345,7 @@ func runRuntime(ctx context.Context, options runtimeOptions) (err error) {
 	defer simulator.Close()
 	requests := runtimeRequests{
 		simulator:             simulator,
+		path:                  path,
 		pathReady:             pathReady,
 		probeContext:          probeContext,
 		commitGeneration:      commitGeneration,

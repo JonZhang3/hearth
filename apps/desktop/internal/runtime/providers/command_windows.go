@@ -32,7 +32,7 @@ func RunCommand(name string, args []string, options CommandOptions) (CommandOutp
 	if options.MaxBuffer < 0 || options.Timeout < 0 {
 		return CommandOutput{}, errors.New("invalid Provider command limits")
 	}
-	selected, err := resolveLaunch(name, options.Cwd, options.Env)
+	program, err := resolveProgram(name, options.Cwd, options.Env)
 	if err != nil {
 		return CommandOutput{}, err
 	}
@@ -48,7 +48,7 @@ func RunCommand(name string, args []string, options CommandOptions) (CommandOutp
 	stdout := &providerCommandCapture{name: "stdout", maximum: options.MaxBuffer, overflow: overflow}
 	stderr := &providerCommandCapture{name: "stderr", maximum: options.MaxBuffer, overflow: overflow}
 	// An update must not stop halfway because the Runtime ends.
-	err = runOwnedCommand(ctx, selected.Path, args, options.Cwd, options.Env, stdout, stderr, (*processes.Tree).Keep)
+	err = runOwnedCommand(ctx, program, args, options.Cwd, options.Env, stdout, stderr, (*processes.Tree).Keep)
 	output := CommandOutput{Stdout: decodeCommandUTF8(stdout.data.Bytes()), Stderr: decodeCommandUTF8(stderr.data.Bytes())}
 	if cause := context.Cause(ctx); cause != nil {
 		return output, cause
@@ -61,19 +61,19 @@ func RunCommand(name string, args []string, options CommandOptions) (CommandOutp
 }
 
 // plainScriptArgument has nothing that cmd.exe reads as more than text.
-var plainScriptArgument = regexp.MustCompile(`^[\p{L}\p{N} ._=/:\\@+~,()-]+$`)
+var plainScriptArgument = regexp.MustCompile(`^[\p{L}\p{N} ._=/:\\@+~,()'#{}\[\]-]+$`)
 
-// runOwnedCommand runs path to its end, and ends it with everything it started
+// runOwnedCommand runs program to its end, and ends it with everything it started
 // when ctx does. What it leaves running when it exits by itself stays.
-func runOwnedCommand(ctx context.Context, path string, args []string, cwd string, env []string, stdout, stderr io.Writer, started func(*processes.Tree)) error {
-	if commandScript(path) {
+func runOwnedCommand(ctx context.Context, program Launch, args []string, cwd string, env []string, stdout, stderr io.Writer, started func(*processes.Tree)) error {
+	if commandScript(program.Path) {
 		for _, arg := range args {
 			if !plainScriptArgument.MatchString(arg) {
-				return fmt.Errorf("%q cannot be passed to the command script %s", arg, path)
+				return fmt.Errorf("%q cannot be passed to the command script %s", arg, program.Path)
 			}
 		}
 	}
-	command := exec.CommandContext(ctx, path, args...)
+	command := program.Command(ctx, args...)
 	command.Dir, command.Env = cwd, append([]string{}, env...)
 	command.Stdout, command.Stderr = stdout, stderr
 	// A process the command left behind can hold its output open.
@@ -116,18 +116,18 @@ func commandScript(path string) bool {
 
 // LaunchProviderProcess finds the executable of an externally owned long-lived
 // transport. The callback must return only startup failure, not eventual exit.
-// It gets no batch file: the callback's arguments, such as configuration,
+// It gets no batch file but the program npm's own starts: the callback's arguments, such as configuration,
 // would be read by cmd.exe as commands.
-func LaunchProviderProcess(name, cwd string, env []string, launch func(string) error) error {
+func LaunchProviderProcess(name, cwd string, env []string, launch func(Launch) error) error {
 	if launch == nil {
 		return errors.New("Provider process launcher is required")
 	}
-	selected, err := resolveLaunch(name, cwd, env)
+	program, err := resolveProgram(name, cwd, env)
 	if err != nil {
 		return err
 	}
-	if commandScript(selected.Path) {
-		return fmt.Errorf("Hearth cannot run the command script %s on Windows yet; install a version of %s that is an .exe", selected.Path, name)
+	if commandScript(program.Path) {
+		return fmt.Errorf("Hearth cannot run the command script %s; install %s with npm or as an .exe", program.Path, name)
 	}
-	return launch(selected.Path)
+	return launch(program)
 }

@@ -13,6 +13,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/JonZhang3/hearth/apps/desktop/internal/runtime/providers"
 )
 
 // A tool must not continue changing Worktree files after its Provider session
@@ -33,7 +35,7 @@ exit 0
 			if err := os.WriteFile(binary, []byte(script), 0700); err != nil {
 				t.Fatal(err)
 			}
-			client, err := Start(binary, root, os.Environ(), nil)
+			client, err := Start(providers.Launch{Path: binary}, root, os.Environ(), nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -94,7 +96,7 @@ func TestTransportEOFTerminatesServer(t *testing.T) {
 	if err := os.WriteFile(binary, []byte("#!/bin/sh\ntrap '' TERM\nexec 1>&-\nsleep 60\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	client, err := Start(binary, root, os.Environ(), nil)
+	client, err := Start(providers.Launch{Path: binary}, root, os.Environ(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

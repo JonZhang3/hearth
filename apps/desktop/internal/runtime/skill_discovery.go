@@ -248,7 +248,7 @@ func openCodeSkillRoots(userHome string, env map[string]string) []skillRoot {
 func discoverCodexSkills(ctx context.Context, cfg c.ProviderInstanceConfig, home string, env map[string]string, force, project bool) ([]discoveredSkill, error) {
 	entries := probeEnvironmentEntries(env)
 	var client *codex.Client
-	err := providers.LaunchProviderProcess(cfg.BinaryPath, home, entries, func(path string) error {
+	err := providers.LaunchProviderProcess(cfg.BinaryPath, home, entries, func(path providers.Launch) error {
 		var err error
 		client, err = codex.Start(path, home, entries, nil)
 		return err

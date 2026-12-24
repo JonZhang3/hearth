@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"net/url"
 	"os"
-	"os/exec"
 	"strings"
 	"sync"
 	"time"
@@ -196,7 +195,7 @@ Additional user instructions:
 
 func generateSourceCommitCodex(ctx context.Context, executable, cwd string, entries []string, selection *c.ModelSelection, prompt string) (string, error) {
 	var client *codex.Client
-	err := providers.LaunchProviderProcess(executable, cwd, entries, func(binary string) error {
+	err := providers.LaunchProviderProcess(executable, cwd, entries, func(binary providers.Launch) error {
 		var launchErr error
 		client, launchErr = codex.Start(binary, cwd, entries, []string{"features.multi_agent=false", "web_search=\"disabled\""})
 		return launchErr
@@ -340,8 +339,8 @@ func runProviderTextCommand(ctx context.Context, executable, cwd string, env map
 	defer cancel()
 	const outputLimit = 256 << 10
 	out := &projectCommandOutput{limit: outputLimit, cancel: cancel}
-	err := providers.LaunchProviderProcess(executable, cwd, entries, func(binary string) error {
-		cmd := exec.CommandContext(ctx, binary, args...)
+	err := providers.LaunchProviderProcess(executable, cwd, entries, func(binary providers.Launch) error {
+		cmd := binary.Command(ctx, args...)
 		configureProjectGit(cmd)
 		cmd.Dir, cmd.Env = cwd, entries
 		cmd.Stdin, cmd.Stdout = strings.NewReader(prompt), out

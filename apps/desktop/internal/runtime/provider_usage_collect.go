@@ -44,7 +44,7 @@ func (s *ProviderUsage) readCodexUsage(ctx context.Context, execution *ProviderA
 	entries := probeEnvironmentEntries(env)
 	cwd := s.accounts.executions.cwd
 	var client *codex.Client
-	err = providers.LaunchProviderProcess(config.BinaryPath, cwd, entries, func(path string) error {
+	err = providers.LaunchProviderProcess(config.BinaryPath, cwd, entries, func(path providers.Launch) error {
 		var startErr error
 		client, startErr = codex.Start(path, cwd, entries, nil)
 		return startErr

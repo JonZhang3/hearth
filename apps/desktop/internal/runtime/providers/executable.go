@@ -16,6 +16,8 @@ import (
 	"github.com/JonZhang3/hearth/apps/desktop/internal/realpath"
 )
 
+// Executable is a command found by name. RealPath is the file installed for it,
+// past links and the batch files of npm, and tells how it was installed.
 type Executable struct {
 	Path     string
 	RealPath string
@@ -67,7 +69,7 @@ func resolveExecutable(binary, cwd string, env []string, access func(string) err
 			if err := access(path); err != nil {
 				continue
 			}
-			real, err := realpath.Resolve(path)
+			real, err := realpath.Resolve(installedFile(path))
 			if err != nil {
 				continue
 			}

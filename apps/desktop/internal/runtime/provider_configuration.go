@@ -16,6 +16,9 @@ type ProviderConfiguration struct {
 	Registry    *ProviderRegistryState
 	Maintenance *ProviderMaintenance
 	Factory     func(c.ProviderInstanceConfig) (*ProviderProbeAdapter, error)
+	// FindProgram, if set, prepares PATH before a Provider that was turned on or
+	// changed is first probed.
+	FindProgram func(context.Context, c.ProviderInstanceConfig)
 	Chats       *ChatService
 	Terminals   *TerminalService
 	MCP         *McpSettings
@@ -92,6 +95,9 @@ func (s ProviderConfiguration) apply(ctx context.Context, current, next c.Provid
 	}
 	if err = persist(); err != nil {
 		return err
+	}
+	if adapter != nil && s.FindProgram != nil {
+		s.FindProgram(ctx, next)
 	}
 	if switchAdapter || !next.Enabled {
 		if err := s.Registry.ReplaceAdapter(next, adapter, nil); err != nil {

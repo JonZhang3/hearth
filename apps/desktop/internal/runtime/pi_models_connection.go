@@ -83,11 +83,11 @@ func testPiModelsProvider(ctx context.Context, config c.ProviderInstanceConfig, 
 	}
 	result.Model = model
 	var stdout, stderr bytes.Buffer
-	err = providers.LaunchProviderProcess(config.BinaryPath, dir, options.Env, func(path string) error {
-		cmd := exec.CommandContext(ctx, path, "--print", "--no-session", "--no-tools", "--no-extensions", "--no-skills", "--no-context-files", "--model", provider.ID+"/"+model, "Reply with OK.")
+	err = providers.LaunchProviderProcess(config.BinaryPath, dir, options.Env, func(path providers.Launch) error {
+		cmd := path.Command(ctx, "--print", "--no-session", "--no-tools", "--no-extensions", "--no-skills", "--no-context-files", "--model", provider.ID+"/"+model, "Reply with OK.")
 		cmd.Dir, cmd.Env, cmd.WaitDelay = dir, options.Env, time.Second
 		cmd.Stdout, cmd.Stderr = &stdout, &stderr
-		return cmd.Run()
+		return runCommandTree(cmd)
 	})
 	if err == nil {
 		result.OK, result.Reason = true, ""

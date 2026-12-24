@@ -615,7 +615,7 @@ func (s *ChatService) nativeSessionEnvironment(native *chatNativeSession) (*c.Pr
 // Codex process for the Worktree directory.
 func codexThreadRequest(ctx context.Context, cfg c.ProviderInstanceConfig, cwd string, env map[string]string, method, threadID string) error {
 	entries := probeEnvironmentEntries(env)
-	return providers.LaunchProviderProcess(cfg.BinaryPath, cwd, entries, func(binary string) error {
+	return providers.LaunchProviderProcess(cfg.BinaryPath, cwd, entries, func(binary providers.Launch) error {
 		client, err := codex.Start(binary, cwd, entries, nil)
 		if err != nil {
 			return err

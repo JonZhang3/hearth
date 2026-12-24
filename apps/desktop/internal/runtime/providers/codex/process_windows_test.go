@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"golang.org/x/sys/windows"
+
+	"github.com/JonZhang3/hearth/apps/desktop/internal/runtime/providers"
 )
 
 // Run as the app-server, the test binary starts a tool that outlives it.
@@ -40,7 +42,7 @@ func TestCloseTerminatesOwnedToolTree(t *testing.T) {
 	}
 	for _, leaderExits := range []bool{false, true} {
 		t.Run(strconv.FormatBool(leaderExits), func(t *testing.T) {
-			client, err := Start(binary, t.TempDir(), append(os.Environ(), "HEARTH_CODEX_TOOL_FIXTURE=server"), nil)
+			client, err := Start(providers.Launch{Path: binary}, t.TempDir(), append(os.Environ(), "HEARTH_CODEX_TOOL_FIXTURE=server"), nil)
 			if err != nil {
 				t.Fatal(err)
 			}

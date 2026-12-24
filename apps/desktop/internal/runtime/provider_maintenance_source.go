@@ -111,6 +111,10 @@ func ResolveProviderUpdateCommand(config c.ProviderInstanceConfig, latestPackage
 			command.ScriptURL = &url
 			command.CommandPreview = &preview
 			command.TargetVersion = &version
+			if goruntime.GOOS == "windows" {
+				// Hearth cannot run the script there yet.
+				command.ID, command.Direct = "update-manual", false
+			}
 			return command, nil
 		}
 		command := native("upgrade")
@@ -176,8 +180,11 @@ func ResolveProviderUpdateCommand(config c.ProviderInstanceConfig, latestPackage
 		return command, nil
 	}
 	if goruntime.GOOS == "windows" {
-		if _, err := probe("winget", []string{"list", "--id", "Anthropic.ClaudeCode", "--exact"}); err == nil {
-			return updateSourceCommand("WinGet", "winget", "winget", []string{"upgrade", "--id", "Anthropic.ClaudeCode", "--exact"}, "winget:claude-code"), nil
+		// Without a source, winget also asks to accept the terms of the Store.
+		// Terms are accepted only by the update, which the person confirms.
+		selection := []string{"--id", "Anthropic.ClaudeCode", "--exact", "--source", "winget", "--disable-interactivity"}
+		if _, err := probe("winget", append([]string{"list"}, selection...)); err == nil {
+			return updateSourceCommand("WinGet", "winget", "winget", append(append([]string{"upgrade"}, selection...), "--accept-source-agreements", "--accept-package-agreements"), "winget:claude-code"), nil
 		}
 	}
 	for _, candidate := range []struct {

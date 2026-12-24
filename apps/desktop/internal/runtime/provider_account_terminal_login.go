@@ -16,8 +16,8 @@ import (
 // exits with status 0.
 func runAccountTerminal(ctx context.Context, args []string, cwd string, env []string, timeout time.Duration, output func(string), input func(func(string))) error {
 	var term *terminal.Terminal
-	err := providers.LaunchProviderProcess(args[0], cwd, env, func(binary string) (err error) {
-		term, err = terminal.New(terminal.Options{Command: append([]string{binary}, args[1:]...), Dir: cwd, Env: env, CleanEnv: true, NoExitMessage: true})
+	err := providers.LaunchProviderProcess(args[0], cwd, env, func(binary providers.Launch) (err error) {
+		term, err = terminal.New(terminal.Options{Command: binary.Argv(args[1:]...), Dir: cwd, Env: env, CleanEnv: true, NoExitMessage: true})
 		return err
 	})
 	if err != nil {

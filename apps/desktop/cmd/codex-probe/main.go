@@ -25,7 +25,7 @@ func main() {
 	if err != nil {
 		panic(err)
 	}
-	client, err := codex.Start(binary.Path, cwd, os.Environ(), nil)
+	client, err := codex.Start(providers.Launch{Path: binary.Path}, cwd, os.Environ(), nil)
 	if err != nil {
 		panic(err)
 	}

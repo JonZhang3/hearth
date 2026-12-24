@@ -11,7 +11,6 @@ import (
 	"maps"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -463,22 +462,25 @@ func mcpLaunchNames(ctx context.Context, cfg c.ProviderInstanceConfig, cwd strin
 
 func probeMcpConfig(ctx context.Context, cfg c.ProviderInstanceConfig, cwd string, env map[string]string, args []string) ([]byte, error) {
 	entries := probeEnvironmentEntries(env)
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	var data []byte
-	err := providers.LaunchProviderProcess(cfg.BinaryPath, cwd, entries, func(binary string) error {
-		cmd := exec.CommandContext(ctx, binary, args...)
+	err := providers.LaunchProviderProcess(cfg.BinaryPath, cwd, entries, func(binary providers.Launch) error {
+		cmd := binary.Command(ctx, args...)
 		cmd.Dir, cmd.Env, cmd.Stderr = cwd, entries, io.Discard
 		cmd.WaitDelay = time.Second
 		reader, err := cmd.StdoutPipe()
 		if err != nil {
 			return err
 		}
-		if err = cmd.Start(); err != nil {
+		if err = startCommandTree(cmd); err != nil {
 			_ = reader.Close()
 			return err
 		}
+		defer releaseCommandTree(cmd)
 		data, err = io.ReadAll(io.LimitReader(reader, maxMcpDocument+1))
 		if len(data) > maxMcpDocument {
-			_ = cmd.Process.Kill()
+			cancel()
 			err = errors.New("MCP output exceeds limit")
 		}
 		_ = reader.Close()
@@ -700,15 +702,12 @@ func readMcpClaudeNames(cwd string, env map[string]string, args []string) (map[s
 
 func writePiMcpExtension(cfg c.ProviderInstanceConfig, cwd string, env map[string]string, records []mcpManagedRecord, bindings map[string]mcpSessionBinding) (string, string, error) {
 	install := ""
-	err := providers.LaunchProviderProcess(cfg.BinaryPath, cwd, probeEnvironmentEntries(env), func(binary string) error {
-		resolved, err := realpath.Resolve(binary)
+	err := providers.LaunchProviderProcess(cfg.BinaryPath, cwd, probeEnvironmentEntries(env), func(binary providers.Launch) error {
+		resolved, err := realpath.Resolve(binary.Program())
 		if err != nil {
 			return err
 		}
 		dir := filepath.Dir(resolved)
-		if runtime.GOOS == "windows" && (strings.HasSuffix(resolved, ".cmd") || strings.HasSuffix(resolved, ".bat")) {
-			dir = filepath.Join(dir, "node_modules", "@earendil-works", "pi-coding-agent")
-		}
 		for {
 			data, err := os.ReadFile(filepath.Join(dir, "package.json"))
 			var manifest struct{ Name, Version string }

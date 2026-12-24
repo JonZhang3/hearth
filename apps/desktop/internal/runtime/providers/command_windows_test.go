@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"testing"
 	"time"
@@ -68,14 +69,47 @@ func TestWindowsCommandScriptsGetNoFreeArguments(t *testing.T) {
 		t.Fatal("script got an argument cmd.exe can run")
 	}
 	launched := false
-	if err := LaunchProviderProcess("provider", root, env, func(string) error { launched = true; return nil }); err == nil || launched {
+	if err := LaunchProviderProcess("provider", root, env, func(Launch) error { launched = true; return nil }); err == nil || launched {
 		t.Fatal("script launched as a transport", err)
 	}
-	if err := LaunchProviderProcess("missing", root, env, func(string) error { return nil }); !errors.Is(err, ErrExecutableNotFound) {
+	if err := LaunchProviderProcess("missing", root, env, func(Launch) error { return nil }); !errors.Is(err, ErrExecutableNotFound) {
 		t.Fatal("missing CLI is not reported as such", err)
 	}
 	if _, err := os.Stat(filepath.Join(root, "marker")); !os.IsNotExist(err) {
 		t.Fatal("argument ran as a command", err)
+	}
+}
+
+// A Chat passes text and configuration to a CLI from npm, so its program must
+// start without cmd.exe. Only a batch file npm wrote may be passed over.
+func TestWindowsLaunchesWhatNpmInstalled(t *testing.T) {
+	root := t.TempDir()
+	const head = "@ECHO off\r\nGOTO start\r\n:find_dp0\r\nSET dp0=%~dp0\r\nEXIT /b\r\n:start\r\nSETLOCAL\r\nCALL :find_dp0\r\n"
+	program, script, node := filepath.Join(root, "node_modules", "program", "cli.exe"), filepath.Join(root, "node_modules", "script", "cli.js"), filepath.Join(root, "node.exe")
+	npm := filepath.Join(root, "node_modules", "npm", "bin", "npm-cli.js")
+	for path, body := range map[string]string{
+		program: "", script: "", node: "", npm: "",
+		filepath.Join(root, "npm.cmd"):     "@ECHO OFF\r\nSET \"NPM_CLI_JS=%~dp0\\node_modules\\npm\\bin\\npm-cli.js\"\r\n\"%NODE_EXE%\" \"%NPM_CLI_JS%\" %*\r\n",
+		filepath.Join(root, "program.cmd"): head + `"%dp0%\node_modules\program\cli.exe"   %*` + "\r\n",
+		filepath.Join(root, "script.cmd"): head + "\r\nIF EXIST \"%dp0%\\node.exe\" (\r\n  SET \"_prog=%dp0%\\node.exe\"\r\n) ELSE (\r\n  SET \"_prog=node\"\r\n  SET PATHEXT=%PATHEXT:;.JS;=;%\r\n)\r\n\r\n" +
+			`endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\node_modules\script\cli.js" %*` + "\r\n",
+		filepath.Join(root, "gone.cmd"): head + `"%dp0%\node_modules\gone\cli.exe"   %*` + "\r\n",
+	} {
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, want := range map[string][]string{"program": {program, "a&b"}, "script": {node, script, "a&b"}, "npm": {node, npm, "a&b"}} {
+		var got []string
+		if err := LaunchProviderProcess(name, root, []string{"PATH=" + root}, func(launch Launch) error { got = launch.Argv("a&b"); return nil }); err != nil || !slices.Equal(got, want) {
+			t.Fatalf("%s: launched %q, want %q: %v", name, got, want, err)
+		}
+	}
+	if err := LaunchProviderProcess("gone", root, []string{"PATH=" + root}, func(Launch) error { return nil }); err == nil {
+		t.Fatal("launched a program that is not installed")
 	}
 }
 

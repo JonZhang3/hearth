@@ -93,11 +93,11 @@ func testOpenCodeProvider(ctx context.Context, config c.ProviderInstanceConfig, 
 	}
 	entries := probeEnvironmentEntries(env)
 	run := func(stdout, stderr *bytes.Buffer, args ...string) error {
-		return providers.LaunchProviderProcess(config.BinaryPath, dir, entries, func(path string) error {
-			cmd := exec.CommandContext(ctx, path, args...)
+		return providers.LaunchProviderProcess(config.BinaryPath, dir, entries, func(path providers.Launch) error {
+			cmd := path.Command(ctx, args...)
 			cmd.Dir, cmd.Env, cmd.WaitDelay = dir, entries, time.Second
 			cmd.Stdout, cmd.Stderr = stdout, stderr
-			return cmd.Run()
+			return runCommandTree(cmd)
 		})
 	}
 	list, ask := []string{"models", provider.ID}, []string{"run", "--pure"}

@@ -8,7 +8,6 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 
@@ -83,7 +82,7 @@ func mcpFirst(value, fallback string) string {
 func (n mcpNativeConfig) codex(ctx context.Context, action func(*codex.Client, mcpEntries, string) error) error {
 	env := probeEnvironmentEntries(n.env)
 	var client *codex.Client
-	err := providers.LaunchProviderProcess(n.config.BinaryPath, n.home, env, func(path string) error {
+	err := providers.LaunchProviderProcess(n.config.BinaryPath, n.home, env, func(path providers.Launch) error {
 		var err error
 		client, err = codex.Start(path, n.home, env, nil)
 		return err
@@ -134,10 +133,10 @@ func actionWithMcpCodex(ctx context.Context, client *codex.Client, action func(*
 
 func (n mcpNativeConfig) claude(ctx context.Context, args ...string) error {
 	env := probeEnvironmentEntries(n.env)
-	return providers.LaunchProviderProcess(n.config.BinaryPath, n.home, env, func(path string) error {
-		cmd := exec.CommandContext(ctx, path, args...)
+	return providers.LaunchProviderProcess(n.config.BinaryPath, n.home, env, func(path providers.Launch) error {
+		cmd := path.Command(ctx, args...)
 		cmd.Dir, cmd.Env = n.home, env
-		return cmd.Run()
+		return runCommandTree(cmd)
 	})
 }
 
