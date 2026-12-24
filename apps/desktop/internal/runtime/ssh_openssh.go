@@ -279,6 +279,10 @@ func openSSHFailure(diagnostic string) error {
 	case strings.Contains(diagnostic, "Host key verification failed"):
 		return sshPromptError("SSH_HOST_KEY_REJECTED", "The SSH host key was not accepted.")
 	case strings.Contains(diagnostic, "Permission denied (") || strings.Contains(diagnostic, "Too many authentication failures"):
+		// Another way to sign in can still work after an unused key.
+		if sshUnusedKey.MatchString(diagnostic) {
+			return unprotectedSSHKey(diagnostic)
+		}
 		return sshPromptError("SSH_AUTHENTICATION_FAILED", "The SSH host refused the sign-in.")
 	case strings.Contains(diagnostic, "Could not resolve hostname"):
 		return sshPromptError("SSH_HOST_UNRESOLVED", "The SSH host name could not be resolved.")
@@ -288,6 +292,32 @@ func openSSHFailure(diagnostic string) error {
 		return sshPromptError("SSH_HOST_UNREACHABLE", "The SSH host did not answer.")
 	}
 	return sshPromptError("SSH_CONNECTION_FAILED", "OpenSSH connection failed.")
+}
+
+var (
+	sshUnusedKey  = regexp.MustCompile(`(?m)^Load key "(.+)": bad permissions\r?$`)
+	sshKeyAccount = regexp.MustCompile(`(?m)^Bad permissions\. Try removing permissions for user: (.+) \(S-[0-9-]+\) on file `)
+)
+
+// unprotectedSSHKey reports a private key that others can access. OpenSSH reads
+// the key only once the host has accepted it, so the sign-in failed here and not
+// at the host.
+func unprotectedSSHKey(diagnostic string) error {
+	match := sshUnusedKey.FindStringSubmatchIndex(diagnostic)
+	details := map[string]any{"file": sshLogText(diagnostic[match[2]:match[3]])}
+	// Windows names an account that has to lose its access, if it can.
+	if account := sshKeyAccount.FindStringSubmatch(diagnostic[:match[0]]); account != nil {
+		details["account"] = sshLogText(account[1])
+	}
+	return &c.RuntimeError{Code: c.SSHKeyUnprotected, Message: "Others can access the private key, so OpenSSH did not use it.", Details: details}
+}
+
+// sshLogText undoes how OpenSSH escapes backslashes and non-ASCII bytes.
+func sshLogText(text string) string {
+	if plain, err := strconv.Unquote(`"` + strings.ReplaceAll(text, `"`, `\"`) + `"`); err == nil {
+		text = plain
+	}
+	return strings.ToValidUTF8(text, "\uFFFD")
 }
 
 // launchMaster starts the master process and publishes it on the transport.

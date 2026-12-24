@@ -678,6 +678,43 @@ func TestChannelSigningInByItselfReportsARefusal(t *testing.T) {
 	requireSSHCode(t, run(filepath.Join(dir, "client"), "echo 'Permission denied (os error 13)' >&2; exit 1"), "SSH_CONNECTION_FAILED")
 }
 
+// A private key that OpenSSH left unused is this computer's fault, although the
+// host is what refuses the sign-in in the end. Blaming the host or the
+// credentials sends the person to the wrong place.
+func TestUnprotectedKeyIsNotBlamedOnTheHost(t *testing.T) {
+	t.Parallel()
+	const refused = "dev@127.0.0.1: Permission denied (publickey).\r\n"
+	for name, scenario := range map[string]struct{ diagnostic, file, account string }{
+		"Windows names the account": {
+			"Bad permissions. Try removing permissions for user: BUILTIN\\\\Users (S-1-5-32-545) on file C:/keys/2024/id.\r\nThis private key will be ignored.\r\nLoad key \"C:\\\\keys\\\\2024\\\\id\": bad permissions\r\n" + refused,
+			`C:\keys\2024\id`, `BUILTIN\Users`,
+		},
+		"a path that is not ASCII": {
+			"\r\nLoad key \"C:\\\\\\351\\222\\245 \\345\\214\\231\": bad permissions\r\n" + refused, `C:\钥 匙`, "",
+		},
+		"elsewhere": {"Load key \"/home/dev/.ssh/id\": bad permissions\n" + refused, "/home/dev/.ssh/id", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			err := openSSHFailure(scenario.diagnostic)
+			requireSSHCode(t, err, c.SSHKeyUnprotected)
+			var failure *c.RuntimeError
+			_ = errors.As(err, &failure)
+			account, _ := failure.Details["account"].(string)
+			if failure.Details["file"] != scenario.file || account != scenario.account {
+				t.Fatalf("reported %v", failure.Details)
+			}
+		})
+	}
+	requireSSHCode(t, openSSHFailure(refused), "SSH_AUTHENTICATION_FAILED")
+	// The person signed in with a password instead. A connection lost after that
+	// must still come back by itself.
+	lost := openSSHFailure("Load key \"/home/dev/.ssh/id\": bad permissions\nTimeout, server 127.0.0.1 not responding.\n")
+	if !retryableSSHFailure(lost) {
+		t.Fatalf("a lost connection reported %v", lost)
+	}
+}
+
 // A changed host key can mean that someone impersonates the host. Only a person
 // confirming the key it presents may replace the trusted one, and nothing else
 // Hearth trusts may change with it.

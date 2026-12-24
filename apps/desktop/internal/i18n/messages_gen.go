@@ -8430,6 +8430,15 @@ func (t Translator) UserErrorsSsh() string {
 func (t Translator) UserErrorsSshHostUnresolved() string {
 	return catalog.Format(t.Locale, "userErrors.sshHostUnresolved", map[string]any{})
 }
+func (t Translator) UserErrorsSshKeyUnprotected() string {
+	return catalog.Format(t.Locale, "userErrors.sshKeyUnprotected", map[string]any{})
+}
+func (t Translator) UserErrorsSshKeyUnprotectedAccount(account string, file string) string {
+	return catalog.Format(t.Locale, "userErrors.sshKeyUnprotectedAccount", map[string]any{"account": account, "file": file})
+}
+func (t Translator) UserErrorsSshKeyUnprotectedFile(file string) string {
+	return catalog.Format(t.Locale, "userErrors.sshKeyUnprotectedFile", map[string]any{"file": file})
+}
 func (t Translator) UserErrorsSshRefused() string {
 	return catalog.Format(t.Locale, "userErrors.sshRefused", map[string]any{})
 }

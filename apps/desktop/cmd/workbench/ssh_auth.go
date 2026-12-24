@@ -203,7 +203,8 @@ func (d *desktop) sshHostFailure(id string) (message string, renews bool) {
 	}
 	failure, tr := state.Error, d.tr
 	if failure.Code != "SSH_HOST_KEY_CHANGED" {
-		return tr.UserError(&c.RuntimeError{Code: failure.Code, Message: failure.Message}, "userErrors.ssh"), false
+		details := map[string]any{"file": failure.KeyFile, "account": failure.KeyAccount}
+		return tr.UserError(&c.RuntimeError{Code: failure.Code, Message: failure.Message, Details: details}, "userErrors.ssh"), false
 	}
 	host, jump, file := d.sshAuth.targets[id].Label, knownHostAddress(failure.JumpHost), failure.KnownHosts
 	switch {

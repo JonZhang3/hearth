@@ -7,6 +7,10 @@ import (
 	"strings"
 )
 
+// SSHKeyUnprotected is a sign-in that failed because others can access the
+// private key. Its details name the "file" and, if known, an "account" of them.
+const SSHKeyUnprotected = "SSH_KEY_UNPROTECTED"
+
 type SSHError struct {
 	Code    string `json:"code"`
 	Message string `json:"message"`
@@ -16,6 +20,9 @@ type SSHError struct {
 	// KnownHosts is the file of the person's own that holds a changed key. Hearth
 	// can replace the key only while this is empty.
 	KnownHosts string `json:"knownHosts,omitempty"`
+	// KeyFile and KeyAccount are the details of SSHKeyUnprotected.
+	KeyFile    string `json:"keyFile,omitempty"`
+	KeyAccount string `json:"keyAccount,omitempty"`
 }
 type SSHConnectionState struct {
 	ConnectionProfileID string    `json:"connectionProfileId"`
@@ -134,6 +141,12 @@ func (o *schemaObject) sshError(key string) *SSHError {
 	}
 	if _, ok := child.fields["knownHosts"]; ok {
 		value.KnownHosts = child.text("knownHosts", 0, 4096)
+	}
+	if _, ok := child.fields["keyFile"]; ok {
+		value.KeyFile = child.text("keyFile", 0, -1)
+	}
+	if _, ok := child.fields["keyAccount"]; ok {
+		value.KeyAccount = child.text("keyAccount", 0, -1)
 	}
 	o.accept(key, child.err)
 	return value

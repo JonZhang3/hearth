@@ -149,6 +149,9 @@ func (t Translator) UserError(reason error, fallback string) string {
 		message = typed.Message
 		code = typed.Code
 	}
+	if code == c.SSHKeyUnprotected {
+		return t.sshKeyUnprotected(typed.Details)
+	}
 	safe := []string{fallback, "editor.saveConflict", "planUi.implementationFailed", "chatComposer.draftBusy", "chatComposer.imageLimit", "chatComposer.fileLimit", "chatFileLink.notFound", "browser.annotationScreenshotRequired", "browser.annotationNoActiveAgent", "browser.annotationSendFailed"}
 	for _, rule := range rules {
 		safe = append(safe, rule.key)
@@ -164,4 +167,18 @@ func (t Translator) UserError(reason error, fallback string) string {
 		}
 	}
 	return catalog.Format(t.Locale, fallback, nil)
+}
+
+// sshKeyUnprotected names the private key, and who else can access it, as far as
+// OpenSSH told.
+func (t Translator) sshKeyUnprotected(details map[string]any) string {
+	file, _ := details["file"].(string)
+	account, _ := details["account"].(string)
+	switch {
+	case file == "":
+		return t.UserErrorsSshKeyUnprotected()
+	case account == "":
+		return t.UserErrorsSshKeyUnprotectedFile(file)
+	}
+	return t.UserErrorsSshKeyUnprotectedAccount(account, file)
 }

@@ -372,6 +372,10 @@ func (m *SSHConnectionManager) connect(conn *sshManagedConnection) {
 		default:
 			conn.state.Status = "error"
 			conn.state.Error = &c.SSHError{Code: code, Message: message}
+			if code == c.SSHKeyUnprotected {
+				conn.state.Error.KeyFile, _ = runtimeErr.Details["file"].(string)
+				conn.state.Error.KeyAccount, _ = runtimeErr.Details["account"].(string)
+			}
 			if change := (*sshHostKeyChange)(nil); errors.As(err, &change) {
 				if !strings.EqualFold(change.name, conn.lookup) {
 					conn.state.Error.JumpHost = change.name
