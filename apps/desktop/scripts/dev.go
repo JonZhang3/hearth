@@ -284,7 +284,7 @@ func stageDesktopResources(root, resources string, localBuild bool) error {
 	}
 	if runtime.GOOS == "windows" {
 		// Notifications show it beside the application name.
-		return copyFile(filepath.Join(root, desktopDir, "internal/assets/app-icon/Hearth.png"), filepath.Join(resources, "Hearth.png"))
+		return copyFile(filepath.Join(root, desktopDir, "internal/assets/app-icon/windows/Hearth.png"), filepath.Join(resources, "Hearth.png"))
 	}
 	return nil
 }

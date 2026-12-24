@@ -144,6 +144,10 @@ func buildRelease(root string, r releaseBuild) error {
 			return errors.New("set HEARTH_WINDOWS_CERTIFICATE to the release signing certificate path")
 		}
 		config["windows"] = map[string]string{"certificate": cert}
+		// The executable and installer icons fill their canvas. MyGo renders them
+		// from this PNG: a .syso with Hearth.ico would replace its manifest and
+		// the version strings that identify the application.
+		config["icon"] = filepath.Join(root, desktopDir, "internal/assets/app-icon/windows/Hearth.png")
 	}
 	if err := packReleaseRelays(filepath.Join(resources, "relay"), identity); err != nil {
 		return err
