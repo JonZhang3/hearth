@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf16"
@@ -239,6 +240,9 @@ func (p *ProjectAdder) CreateWorktree(ctx context.Context, input c.WorktreeCreat
 	if _, err = worktreeGit(ctx, project.RootPath, "rev-parse", "--verify", "--end-of-options", base+"^{commit}"); err != nil {
 		return nil, sshPromptError("WORKTREE_BASE_REQUIRED", "Choose a valid base branch or reference.")
 	}
+	if err = requireWorktreePaths(ctx, project.RootPath, base, input.RequiredPaths); err != nil {
+		return nil, err
+	}
 	if input.ReuseExistingBranch {
 		if !strings.HasPrefix(base, "refs/heads/") {
 			return nil, sshPromptError("WORKTREE_BASE_REQUIRED", "Choose an existing local branch.")
@@ -331,6 +335,30 @@ func (p *ProjectAdder) CreateWorktree(ctx context.Context, input c.WorktreeCreat
 		return nil, sshPromptError("WORKTREE_CREATE_FAILED", "Git created the worktree but Hearth could not find it.")
 	}
 	return nil, sshPromptError("WORKTREE_PATH_UNAVAILABLE", "A Worktree directory could not be allocated.")
+}
+
+// requireWorktreePaths refuses a base that lacks one of the paths.
+func requireWorktreePaths(ctx context.Context, root, base string, paths []string) error {
+	found, err := treePaths(ctx, root, base, paths)
+	if err != nil {
+		return err
+	}
+	for _, path := range paths {
+		if !slices.Contains(found, path) {
+			return &c.RuntimeError{Code: "WORKTREE_PATH_MISSING", Message: "The branch does not have " + path + ".", Details: map[string]any{"path": path}}
+		}
+	}
+	return nil
+}
+
+// treePaths lists which of the paths a commit has.
+func treePaths(ctx context.Context, root, commit string, paths []string) ([]string, error) {
+	if len(paths) == 0 {
+		return nil, nil
+	}
+	// Without -t, a directory goes unlisted once a path inside it is named too.
+	out, err := worktreeGit(ctx, root, append([]string{"--literal-pathspecs", "ls-tree", "-t", "-z", "--full-tree", "--name-only", commit, "--"}, paths...)...)
+	return strings.Split(out, "\x00"), err
 }
 
 func (s *SQLiteStorage) reserveWorktreeRoot(id, name, root string) (string, error) {

@@ -205,6 +205,10 @@ func (service *ChatService) yieldToMessageLocked(id string) {
 
 // commitChatDispatch is the last arbitration before the first Provider prompt.
 func (service *ChatService) commitChatDispatch(execution *chatExecution) error {
+	return startUnheld(func() error { return service.tryCommitChatDispatch(execution) })
+}
+
+func (service *ChatService) tryCommitChatDispatch(execution *chatExecution) error {
 	if execution.queueItem == nil {
 		return nil
 	}

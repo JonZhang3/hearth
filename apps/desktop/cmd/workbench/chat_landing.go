@@ -203,7 +203,7 @@ func (d *desktop) chatLandingContent(ctx *n.Context, worktree string) {
 		d.chat.landing[worktree] = l
 	}
 	if !l.ready() {
-		if !l.loading && !l.failed && !d.worktreeBusy(worktree) {
+		if !l.loading && !l.failed && !d.worktreeBusy(worktree) && !d.chatCheckingOut() {
 			d.loadChatLanding(worktree, l)
 		}
 		t, tr := d.theme, d.tr

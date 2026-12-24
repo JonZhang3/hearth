@@ -3,7 +3,7 @@ package main
 import (
 	"context"
 	"path/filepath"
-	"strings"
+	"slices"
 	"time"
 
 	"github.com/JonZhang3/hearth/apps/desktop/internal/icons"
@@ -16,14 +16,15 @@ import (
 // chatComposerContext says whether the Composer's Project and Worktree
 // pickers may change where the Chat runs. choose moves an unsent Chat and,
 // like every move, does nothing while transient work such as a draft save is
-// in flight; reason explains a locked picker.
+// in flight; checkout is what it plans there.
+// reason explains a locked picker.
 type chatComposerContext struct {
-	choose func(worktree string)
+	choose func(worktree string, checkout *c.ChatCheckout)
 	reason string
 }
 
 type composerBranchList struct {
-	rows, remote   []c.SourceControlBranch
+	rows           []c.SourceControlBranch
 	requested      time.Time
 	loading, dirty bool
 	err            error
@@ -34,29 +35,18 @@ type composerRepository struct {
 }
 
 type composerWorktreeOption struct {
-	worktree                               c.Worktree
-	name, path, description, title, status string
-	remote                                 bool
+	worktree           c.Worktree
+	name, path, branch string
 }
 
 type composerContextPicker struct {
-	open, remoteExpanded bool
-	motion               u.MorphPopoverState
-	command              u.CommandState
-	query                string
-	projects             []c.Project
-	projectID            string
-	worktrees            []composerWorktreeOption
-	worktreeID           string
-	repository           composerRepository
-	branchGroup          string
-	checkedOut           map[string]bool
-	git                  bool
-	branches             *composerBranchList
-	measuredBranches     *composerBranchList
-	branchWidth          float32
-	widthFont            string
-	widthFontSize        float32
+	open      bool
+	motion    u.MorphPopoverState
+	command   u.CommandState
+	query     string
+	projects  []c.Project
+	projectID string
+	worktree  composerWorktreePicker
 }
 
 // Keep the Worktree label stable when its checked-out branch changes.
@@ -72,13 +62,17 @@ func composerWorktreeName(project c.ProjectWithWorktrees, w c.Worktree) string {
 
 // drawWorktreeIcon is the Worktree glyph wherever a Worktree is named: a
 // split for a Git checkout, a folder otherwise.
-func drawWorktreeIcon(ctx *n.Context, git bool) {
+func drawWorktreeIcon(ctx *n.Context, git bool) n.Element {
 	worktreeIcon, rotation := "Folder01Icon", float32(0)
 	if git {
 		// The stock split points up; orient it from left to right.
 		worktreeIcon, rotation = "SplitIcon", 90
 	}
-	n.Icon(ctx, icons.Get(worktreeIcon, false)).Size(14, 14).Shrink(0).Rotate(rotation).AccessHidden(true)
+	return n.Icon(ctx, icons.Get(worktreeIcon, false)).Size(14, 14).Shrink(0).Rotate(rotation).AccessHidden(true)
+}
+
+func drawBranchIcon(ctx *n.Context) {
+	n.Icon(ctx, icons.Get("GitBranchIcon", false)).Size(14, 14).Shrink(0).AccessHidden(true)
 }
 
 // chatComposerContextPickers shows the Chat's Project and Worktree under the
@@ -112,7 +106,10 @@ func (d *desktop) chatComposerContextPickers(ctx *n.Context, view *chatView, wid
 	n.Row(ctx.Key("composer-context")).Shrink(1).MinWidth(0).Gap(2).AlignItems(n.Center).Children(func() {
 		d.chatProjectPicker(ctx, view, *project, editable, projectText)
 		if worktree != nil && !project.Standalone() {
-			d.chatWorktreePicker(ctx, view, *project, *worktree, editable, worktreeText)
+			// A draft that names files stays in its Worktree, but can still ask
+			// for a new one of the same repository.
+			bound := view.context.choose != nil && view.presentedDraft().worktreeBound
+			d.chatWorktreePicker(ctx, view, *project, *worktree, editable || bound, worktreeText)
 		}
 	})
 }
@@ -133,10 +130,14 @@ func (d *desktop) chatContextChip(ctx *n.Context, o chatContextPickerOptions, ed
 		if o.textWidth > 0 {
 			names := n.Row(ctx).MinWidth(0).MaxWidth(o.textWidth).Gap(4).AlignItems(n.Center)
 			names.Children(func() {
+				if o.host != "" {
+					n.Text(ctx, o.host).Shrink(0).MaxWidthPercent(50).SingleLine()
+					n.Text(ctx, "·").Shrink(0).TextColor(d.theme.Tokens.Color("faint-foreground")).AccessHidden(true)
+				}
 				n.Text(ctx, o.text).MinWidth(0).SingleLine()
 				if o.branch != "" {
 					n.Text(ctx, "/").Shrink(0).TextColor(d.theme.Tokens.Color("faint-foreground")).AccessHidden(true)
-					n.Icon(ctx, icons.Get("GitBranchIcon", false)).Size(14, 14).Shrink(0).AccessHidden(true)
+					drawBranchIcon(ctx)
 					n.Text(ctx, o.branch).MinWidth(0).SingleLine()
 				}
 			})
@@ -190,6 +191,7 @@ func (d *desktop) composerChip(ctx *n.Context, key, label string, enabled, open 
 type chatContextPickerOptions struct {
 	key, label   string
 	icon         func()
+	host         string // Leads the text when the Chat runs on an SSH host.
 	text, branch string
 	textWidth    float32
 	width        float32
@@ -202,10 +204,14 @@ type chatContextPickerOptions struct {
 }
 
 func (o chatContextPickerOptions) value() string {
+	value := o.text
 	if o.branch != "" {
-		return o.text + " / " + o.branch
+		value += " / " + o.branch
 	}
-	return o.text
+	if o.host != "" {
+		value = o.host + " · " + value
+	}
+	return value
 }
 
 // chatContextPicker is a chip that opens a searchable list above the
@@ -292,7 +298,7 @@ func (d *desktop) chatProjectPicker(ctx *n.Context, view *chatView, project c.Pr
 	if standalone {
 		name, tooltip = tr.ChatSelectProject(), ""
 	} else if d.standaloneProject() != nil {
-		clear = func() { view.context.choose(c.HomeWorktreeID) }
+		clear = func() { view.context.choose(c.HomeWorktreeID, nil) }
 	}
 	d.chatContextPicker(ctx, view, editable, chatContextPickerOptions{
 		key: "project", label: tr.ChatChooseProject(), text: name, textWidth: textWidth, width: 300,
@@ -311,7 +317,7 @@ func (d *desktop) chatProjectPicker(ctx *n.Context, view *chatView, project c.Pr
 			for _, p := range d.data.Projects {
 				if p.Project.ID == id {
 					if w := d.projectChatWorktree(p); w != nil {
-						view.context.choose(w.ID)
+						view.context.choose(w.ID, nil)
 					}
 				}
 			}
@@ -367,310 +373,56 @@ func (d *desktop) chatProjectPicker(ctx *n.Context, view *chatView, project c.Pr
 	})
 }
 
-func (d *desktop) chatWorktreePicker(ctx *n.Context, view *chatView, project c.ProjectWithWorktrees, worktree c.Worktree, editable bool, textWidth float32) {
-	t, tr := d.theme, d.tr
-	branch := ""
-	git := project.Project.VCS == "git"
-	if git && worktree.Branch != nil {
-		branch = *worktree.Branch
+// composerBase is the branch new Worktrees of a repository start from unless
+// the person chooses another.
+type composerBase struct {
+	ref     string
+	loading bool
+}
+
+// composerDefaultBase is the base of a Chat that asked for none in particular.
+// It is read once, as after a restart, unless that would connect to a host.
+func (d *desktop) composerDefaultBase(project c.ProjectWithWorktrees, worktree c.Worktree, places []composerPlace) string {
+	key := composerRepositoryFor(project, worktree)
+	if known := d.chat.composerBases[key]; known != nil {
+		return known.ref
 	}
-	d.chatContextPicker(ctx, view, editable, chatContextPickerOptions{
-		key: "worktree", label: tr.ChatChooseWorktree(), text: composerWorktreeName(project, worktree), branch: branch, textWidth: textWidth,
-		icon: func() { drawWorktreeIcon(ctx, git) },
-		fitWidth: func(state *composerContextPicker) u.MorphPopoverFitWidth {
-			d.presentComposerWorktrees(state, project, worktree)
-			return d.composerWorktreeWidth(ctx, state)
-		},
-		choose: func(id string) {
-			ref := c.WorktreeCreateReference{FullName: id}
-			switch {
-			case strings.HasPrefix(id, "refs/heads/"):
-				ref.Kind, ref.Name = "local", strings.TrimPrefix(id, "refs/heads/")
-			case strings.HasPrefix(id, "refs/remotes/"):
-				ref.Kind, ref.Name = "remote", strings.TrimPrefix(id, "refs/remotes/")
-			default:
-				if id != worktree.ID {
-					view.context.choose(id)
-				}
-				return
+	id := composerPlaceOf(project, worktree, places)
+	if i := slices.IndexFunc(places, func(p composerPlace) bool { return p.id == id }); i >= 0 && places[i].reachable() {
+		d.loadComposerBase(key, project.Project.ID, id)
+	}
+	return ""
+}
+
+// loadComposerBase reads the default base and has Runtime fetch the remotes,
+// so a new Worktree starts from what they have now.
+func (d *desktop) loadComposerBase(key composerRepository, project, binding string) {
+	if d.chat.composerBases == nil {
+		d.chat.composerBases = map[composerRepository]*composerBase{}
+	}
+	base := d.chat.composerBases[key]
+	if base == nil {
+		base = &composerBase{}
+		d.chat.composerBases[key] = base
+	}
+	if base.loading {
+		return
+	}
+	base.loading = true
+	go func() {
+		var options c.WorktreeCreateOptions
+		err := d.client.Request(context.Background(), "worktree.createOptions", c.WorktreeReferenceInput{ProjectID: project, BindingID: binding}, &options)
+		mygo.RunOnMain(func() {
+			base.loading = false
+			if err == nil && options.DefaultBaseRef != nil {
+				base.ref = *options.DefaultBaseRef
 			}
-			binding := ""
-			if worktree.BindingID != nil {
-				binding = *worktree.BindingID
+			if cached := d.chat.composerBranches[key]; err == nil && cached != nil {
+				cached.dirty = true
 			}
-			d.openWorktreeCreateFor(project, binding, &ref, view.context.choose)
-		},
-	}, func(state *composerContextPicker) string {
-		items := []u.CommandItem{}
-		type groupHeader struct{ name, path, description string }
-		groups := make(map[string]groupHeader)
-		searching := strings.TrimSpace(state.query) != ""
-		icon := "Folder01Icon"
-		if state.git {
-			icon = "GitBranchIcon"
-		}
-		for _, option := range state.worktrees {
-			w := option.worktree
-			name, path, title := option.name, option.path, option.title
-			badge := ""
-			if option.remote {
-				badge = "remote"
-			}
-			groups[w.ID] = groupHeader{name, path, option.description}
-			current := w.ID == state.worktreeID
-			items = append(items, u.CommandItem{ID: w.ID, Group: w.ID, Value: title, Keywords: []string{name, path, w.Path}, Label: title, Content: func() {
-				// Align the branch icon with the Worktree name while keeping the whole row clickable.
-				n.Box(ctx).Margin(0, 0, 0, 18).Shrink(0).Children(func() {
-					d.sidebarBadgedIcon(ctx, func() n.Element { return n.Icon(ctx, icons.Get(icon, false)) }, badge, option.status)
-				})
-				n.Text(ctx, title).Grow(1).MinWidth(0).SingleLine()
-				if badge == "remote" {
-					n.Text(ctx, "SSH · "+d.worktreeSSHStatusLabel(option.status)).FontSize(t.CaptionFontSize()).TextColor(t.Tokens.Color("muted-foreground"))
-				}
-				if current {
-					n.Icon(ctx, icons.Get("Tick02Icon", false)).Size(16, 16).Shrink(0)
-				}
-			}})
-			if w.ID != state.branchGroup || state.branches == nil {
-				continue
-			}
-			branches := state.branches
-			// Cached refs can be shown while refreshing, but only a
-			// successful Git response can make them selectable.
-			cached := branches.loading || branches.err != nil
-			addBranch := func(ref c.SourceControlBranch, keywords []string) {
-				items = append(items, u.CommandItem{ID: ref.FullName, Group: w.ID, Value: ref.Name, Keywords: keywords, Label: ref.Name, Disabled: cached, Content: func() {
-					n.Box(ctx).Margin(0, 0, 0, 18).Shrink(0).Children(func() {
-						n.Icon(ctx, icons.Get(icon, false)).Size(14, 14).AccessHidden(true)
-					})
-					n.Text(ctx, ref.Name).Grow(1).MinWidth(0).SingleLine()
-				}})
-			}
-			// The project snapshot can lag behind a successful Git query.
-			// Use it only to guard branch choices from a cached result.
-			for _, ref := range branches.rows {
-				if composerAvailableLocalBranch(ref) && (!cached || !state.checkedOut[ref.Name]) {
-					addBranch(ref, []string{name, path, w.Path})
-				}
-			}
-			if len(branches.remote) == 0 {
-				continue
-			}
-			if !searching {
-				label := tr.SourceControlRemoteBranches()
-				items = append(items, u.CommandItem{ID: composerRemoteDisclosure, Group: w.ID, Value: label, Label: label, Content: func() {
-					chevron := "ArrowRight01Icon"
-					if state.remoteExpanded {
-						chevron = "ArrowDown01Icon"
-					}
-					n.Icon(ctx, icons.Get(chevron, false)).MarginStart(18).Size(14, 14).Shrink(0).AccessHidden(true)
-					n.Text(ctx, label).SingleLine()
-				}})
-			}
-			if searching || state.remoteExpanded {
-				for _, ref := range branches.remote {
-					addBranch(ref, nil)
-				}
-			}
-		}
-		chosen := t.Command(ctx, &state.command, &state.query, items, u.CommandOptions{
-			Virtualize: true, Label: tr.ChatChooseWorktree(), Placeholder: tr.ChatSearchWorktrees(), Empty: tr.ChatNoWorktrees(), Inline: true, Loop: true, MaxHeight: 320, PreserveFocus: !state.open,
-			GroupDescription: func(id string) string {
-				return groups[id].description
-			},
-			GroupView: func(ctx *n.Context, id string) n.Element {
-				info := groups[id]
-				group := t.CommandGroup(ctx, "").Label(info.description)
-				group.Children(func() {
-					header := n.Row(ctx).FillWidth().AlignItems(n.Center).Gap(8).Padding(6, 8).FontSize(t.CaptionFontSize())
-					header.Children(func() {
-						drawWorktreeIcon(ctx, state.git)
-						n.Text(ctx, info.name).MinWidth(0).SingleLine().FontWeight(500)
-						n.Text(ctx, info.path).Width(0).Grow(1).MinWidth(0).SingleLine().TextColor(t.Tokens.Color("muted-foreground"))
-					})
-				})
-				return group
-			},
-			AfterList: func() {
-				if !state.git {
-					return
-				}
-				if refs := state.branches; refs != nil {
-					if refs.loading {
-						t.Spinner(ctx, tr.NavigationLoadingReferences())
-					} else if refs.err != nil {
-						t.FieldError(ctx, tr.UserError(refs.err, "userErrors.project"))
-						if d.popoverFooterAction(ctx, "retry-branches", "RefreshIcon", tr.NavigationRetryAgents()) && state.open {
-							d.refreshComposerBranches(state.repository, project, worktree)
-						}
-					}
-				}
-				// Pinned under the list: a new branch, or an existing one checked
-				// out, gets its own Worktree; the unsent Chat then moves into it.
-				if d.popoverFooterAction(ctx, "create-branch", "Add01Icon", tr.ChatCreateOrCheckoutBranch()) && state.open {
-					state.open = false
-					d.openWorktreeCreateFor(project, "", nil, view.context.choose)
-				}
-			},
+			d.window.Invalidate()
 		})
-		if state.open && searching != (strings.TrimSpace(state.query) != "") {
-			ctx.Invalidate()
-		}
-		if chosen == composerRemoteDisclosure && state.open {
-			state.remoteExpanded = !state.remoteExpanded
-			ctx.Invalidate()
-			return ""
-		}
-		return chosen
-	})
-}
-
-const composerRemoteDisclosure = "composer:remote-branches"
-
-func composerAvailableLocalBranch(ref c.SourceControlBranch) bool {
-	return ref.Kind == "local" && !ref.Current && !ref.Occupied && ref.CheckedOutWorktreeID == nil
-}
-
-func (d *desktop) composerWorktreeWidth(ctx *n.Context, state *composerContextPicker) u.MorphPopoverFitWidth {
-	const (
-		minimum, maximum = 300, 520
-		border           = 2
-		groupPadding     = 8
-		headerInset      = border + groupPadding + 16 + 14 + 2*8 // padding, icon, gaps
-		optionInset      = border + groupPadding + 24 + 18 + 14 + 12
-		footerInset      = border + 8 + 20 + 16 + 10
-	)
-	t, tr := d.theme, d.tr
-	measure := func(text string, size float32, weight int) float32 {
-		width, _ := ctx.MeasureText(0, n.Span{Text: text, Font: t.UIFont, Size: size, Weight: weight})
-		return width
-	}
-	width := border + 52 + measure(tr.ChatSearchWorktrees(), t.UIFontSize, 400)
-	if state.git {
-		width = max(width, footerInset+measure(tr.ChatCreateOrCheckoutBranch(), t.UIFontSize, 400))
-	}
-	for _, option := range state.worktrees {
-		heading := headerInset + measure(option.name, t.CaptionFontSize(), 500) + measure(option.path, t.CaptionFontSize(), 400)
-		row := optionInset + measure(option.title, t.UIFontSize, 400)
-		if option.worktree.ID == state.worktreeID {
-			row += 12 + 16 // gap and checkmark
-		}
-		if option.remote {
-			row += 12 + measure("SSH · "+d.worktreeSSHStatusLabel(option.status), t.CaptionFontSize(), 400)
-		}
-		width = max(width, heading, row)
-	}
-	if refs := state.branches; refs != nil {
-		// Measure the repository snapshot once per update, including
-		// collapsed remote and virtualized rows, independently of search.
-		if refs != state.measuredBranches || state.widthFont != t.UIFont || state.widthFontSize != t.UIFontSize {
-			state.measuredBranches, state.widthFont, state.widthFontSize = refs, t.UIFont, t.UIFontSize
-			state.branchWidth = 0
-			for _, ref := range refs.rows {
-				if composerAvailableLocalBranch(ref) {
-					state.branchWidth = max(state.branchWidth, optionInset+measure(ref.Name, t.UIFontSize, 400))
-					if state.branchWidth >= maximum {
-						break
-					}
-				}
-			}
-			for _, ref := range refs.remote {
-				if state.branchWidth >= maximum {
-					break
-				}
-				state.branchWidth = max(state.branchWidth, optionInset+measure(ref.Name, t.UIFontSize, 400))
-			}
-		}
-		width = max(width, state.branchWidth)
-		if len(refs.remote) > 0 {
-			width = max(width, optionInset+measure(tr.SourceControlRemoteBranches(), t.UIFontSize, 400))
-		}
-	}
-	return u.MorphPopoverFitWidth{Min: minimum, Max: maximum, Content: width}
-}
-
-func composerRepositoryFor(project c.ProjectWithWorktrees, worktree c.Worktree) composerRepository {
-	key := composerRepository{project: project.Project.ID}
-	if binding := worktreeBinding(project, worktree); binding != nil {
-		key.binding, key.root = binding.ID, binding.RootPath
-	} else {
-		// Without a resolved binding, do not share refs across checkouts.
-		key.worktree, key.root = worktree.ID, worktree.Path
-	}
-	return key
-}
-
-// Keep only data here: the exiting popup rebuilds its views with the current
-// MyGo context, but continues to use the last presented choices.
-func (d *desktop) presentComposerWorktrees(state *composerContextPicker, project c.ProjectWithWorktrees, current c.Worktree) {
-	state.worktreeID = current.ID
-	state.branchGroup = current.ID
-	state.git = project.Project.VCS == "git"
-	if state.git {
-		key := composerRepositoryFor(project, current)
-		changed := state.repository != key
-		if changed {
-			state.repository, state.remoteExpanded = key, false
-		}
-		cached := d.chat.composerBranches[key]
-		if changed || cached == nil || cached.dirty {
-			d.refreshComposerBranches(key, project, current)
-		}
-		state.branches = d.chat.composerBranches[key]
-	} else {
-		state.repository, state.branches = composerRepository{}, nil
-	}
-	state.worktrees = state.worktrees[:0]
-	clear(state.checkedOut)
-	for _, w := range project.Worktrees {
-		if w.Availability != "available" {
-			continue
-		}
-		if state.git && composerRepositoryFor(project, w) == state.repository {
-			if w.IsMainWorktree {
-				state.branchGroup = w.ID
-			}
-			if w.Branch != nil {
-				if state.checkedOut == nil {
-					state.checkedOut = make(map[string]bool)
-				}
-				state.checkedOut[*w.Branch] = true
-			}
-		}
-		name, path := composerWorktreeName(project, w), worktreeDisplayPath(project, w)
-		option := composerWorktreeOption{worktree: w, name: name, path: path, description: name + " · " + path, title: name}
-		if w.Branch != nil && *w.Branch != "" {
-			option.title = *w.Branch
-		} else if state.git && w.Head != nil && *w.Head != "" {
-			option.title = d.tr.SourceControlDetachedHead()
-		}
-		if binding := worktreeBinding(project, w); binding != nil && binding.Host.ConnectionProfileID != nil {
-			host := *binding.Host.ConnectionProfileID
-			option.remote, option.status = true, d.sshAuth.connections[host].Status
-			if binding.Label != nil && *binding.Label != "" {
-				host = *binding.Label
-			}
-			option.description += " · SSH · " + host
-		}
-		state.worktrees = append(state.worktrees, option)
-	}
-}
-
-// Remote-tracking refs already represented by a local tracking branch are redundant.
-func composerUntrackedRemoteBranches(rows []c.SourceControlBranch) []c.SourceControlBranch {
-	tracked := make(map[string]bool)
-	for _, ref := range rows {
-		if ref.Kind == "local" && ref.Upstream != nil {
-			tracked[*ref.Upstream] = true
-		}
-	}
-	var remote []c.SourceControlBranch
-	for _, ref := range rows {
-		if ref.Kind == "remote" && !tracked[ref.Name] {
-			remote = append(remote, ref)
-		}
-	}
-	return remote
+	}()
 }
 
 func (d *desktop) invalidateComposerBranches(worktreeID string) {
@@ -709,7 +461,7 @@ func (d *desktop) refreshComposerBranches(key composerRepository, project c.Proj
 	// keep displaying its last result while the repository refreshes.
 	pending := &composerBranchList{requested: time.Now(), loading: true}
 	if previous != nil {
-		pending.rows, pending.remote = previous.rows, previous.remote
+		pending.rows = previous.rows
 	}
 	cache[key] = pending
 	var hosts []string
@@ -723,15 +475,14 @@ func (d *desktop) refreshComposerBranches(key composerRepository, project c.Proj
 		var rows []c.SourceControlBranch
 		divergence := false
 		err := d.client.Request(ctx, "git.branches", c.SourceControlRequest{WorktreeID: worktree.ID, IncludeDivergence: &divergence}, &rows)
-		remote := composerUntrackedRemoteBranches(rows)
 		mygo.RunOnMain(func() {
 			release()
 			if cache[key] != pending {
 				return
 			}
-			result := &composerBranchList{rows: rows, remote: remote, requested: pending.requested, dirty: pending.dirty, err: err}
+			result := &composerBranchList{rows: rows, requested: pending.requested, dirty: pending.dirty, err: err}
 			if err != nil {
-				result.rows, result.remote = pending.rows, pending.remote
+				result.rows = pending.rows
 			}
 			cache[key] = result
 			d.window.Invalidate()
@@ -753,12 +504,7 @@ func (d *desktop) popoverFooterRow(ctx *n.Context, key, icon, label string, chos
 	t := d.theme
 	var action n.Element
 	n.Column(ctx.Key(key)).FillWidth().Padding(4).Children(func() {
-		action = t.ButtonBase(ctx, false).Label(label).FillWidth().Height(40).
-			PaddingX(10).Gap(10).Radius(u.RadiusLG).AlignItems(n.Center).Background(n.Transparent)
-		if action.Hovered() || action.FocusVisible() {
-			action.Background(t.Tokens.Color("state-hover"))
-		}
-		action.Children(func() {
+		action = d.popoverRow(ctx, label, func() {
 			n.Icon(ctx, icons.Get(icon, false)).Size(16, 16).Shrink(0).TextColor(t.Tokens.Color("icon"))
 			n.Text(ctx, label).Grow(1).MinWidth(0).SingleLine()
 			if chosen {
@@ -767,4 +513,15 @@ func (d *desktop) popoverFooterRow(ctx *n.Context, key, icon, label string, chos
 		})
 	})
 	return action.Clicked()
+}
+
+// popoverRow is a button as wide as its popup.
+func (d *desktop) popoverRow(ctx *n.Context, label string, content func()) n.Element {
+	t := d.theme
+	row := t.ButtonBase(ctx, false).Label(label).FillWidth().Height(40).
+		PaddingX(10).Gap(10).Radius(u.RadiusLG).AlignItems(n.Center).Background(n.Transparent)
+	if row.Hovered() || row.FocusVisible() {
+		row.Background(t.Tokens.Color("state-hover"))
+	}
+	return row.Children(content)
 }

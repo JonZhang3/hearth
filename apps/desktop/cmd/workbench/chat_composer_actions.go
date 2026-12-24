@@ -133,6 +133,11 @@ func (d *desktop) importComposerAttachments(view *chatView, paths []string, imag
 	if state.importing {
 		return
 	}
+	if view.plannedCheckout() != nil && !d.chatWorktreeIsLocal(view.worktreeID) {
+		// Attaching hands the Chat to its host, where it then stays.
+		d.importAfterCheckout(view, paths, image, picker)
+		return
+	}
 	state.importing = true
 	run := newAttachmentImport()
 	state.imports = run
@@ -163,6 +168,29 @@ func (d *desktop) importComposerAttachments(view *chatView, paths []string, imag
 					}
 				})
 			}()
+		})
+	}()
+}
+
+// importAfterCheckout attaches files once the branch or the Worktree the Chat
+// asked for is ready. Nothing is checked out before files were picked.
+func (d *desktop) importAfterCheckout(view *chatView, paths []string, image []byte, picker bool) {
+	enter := func(paths []string) {
+		d.startCheckout(view, d.tr.ChatComposerUploadAttachment(), func() { d.importComposerAttachments(view, paths, image, false) })
+	}
+	if !picker {
+		enter(paths)
+		return
+	}
+	title := d.tr.ChatComposerUploadAttachment()
+	go func() {
+		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: d.window, Title: title, Multiple: true})
+		mygo.RunOnMain(func() {
+			if err != nil {
+				d.showChatError(err)
+			} else if len(paths) > 0 {
+				enter(paths)
+			}
 		})
 	}()
 }

@@ -229,29 +229,31 @@ func (s *ChatService) startDirectLocked(id string) bool {
 	}
 	send := s.direct[id][0]
 	logical := uuid.NewString()
-	err := s.storage.mutateChat(id, func(thread *c.ChatThread, write *chatWrite) error {
-		message, err := s.storage.chatMessageLocked(send.input.MessageID)
-		if err != nil {
-			return err
-		}
-		if message == nil || thread.ArchivedAt != nil || thread.ProviderInstanceID == nil {
-			return errors.New("Direct Chat message is unavailable")
-		}
-		message.LogicalTurnID, message.UpdatedAt = logical, chatNow()
-		if send.process == nil {
-			for i := range thread.ComposerSubmissions {
-				if sub := &thread.ComposerSubmissions[i]; sub.CommandID == send.input.CommandID {
-					sub.Dispatched = false
-					break
+	err := startUnheld(func() error {
+		return s.storage.mutateChat(id, func(thread *c.ChatThread, write *chatWrite) error {
+			message, err := s.storage.chatMessageLocked(send.input.MessageID)
+			if err != nil {
+				return err
+			}
+			if message == nil || thread.ArchivedAt != nil || thread.ProviderInstanceID == nil {
+				return errors.New("Direct Chat message is unavailable")
+			}
+			message.LogicalTurnID, message.UpdatedAt = logical, chatNow()
+			if send.process == nil {
+				for i := range thread.ComposerSubmissions {
+					if sub := &thread.ComposerSubmissions[i]; sub.CommandID == send.input.CommandID {
+						sub.Dispatched = false
+						break
+					}
 				}
 			}
-		}
-		write.Messages = append(write.Messages, *message)
-		thread.PendingPlanRequest = nil
-		beginDirectTurnConfiguration(thread, send.process != nil)
-		thread.Status, thread.ActiveTurnID = "running", &logical
-		thread.LatestTurn = &c.ChatLatestTurn{TurnID: logical, State: "running", RequestedAt: send.input.CreatedAt}
-		return nil
+			write.Messages = append(write.Messages, *message)
+			thread.PendingPlanRequest = nil
+			beginDirectTurnConfiguration(thread, send.process != nil)
+			thread.Status, thread.ActiveTurnID = "running", &logical
+			thread.LatestTurn = &c.ChatLatestTurn{TurnID: logical, State: "running", RequestedAt: send.input.CreatedAt}
+			return nil
+		})
 	})
 	if err != nil {
 		return false

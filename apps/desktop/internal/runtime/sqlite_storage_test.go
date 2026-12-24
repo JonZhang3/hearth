@@ -2723,6 +2723,255 @@ func TestDraftKeepsItsTextAcrossHosts(t *testing.T) {
 	}
 }
 
+// A Chat that asked for a Worktree of its own never runs in the checkout it
+// was drafted in. A draft that names a file the base lacks creates nothing and
+// keeps what was typed, and a repeated send creates no second Worktree.
+func TestChatStartsOnlyInTheWorktreeItAskedFor(t *testing.T) {
+	t.Parallel()
+	storage, root, adder, added := sqliteGitProject(t)
+	sessions := sqliteChatViews(t, storage)
+	service := sqliteChatService(t, storage, sessions)
+	bindings := NewRemoteProjectBindings(storage, projectTestRelay{}, &KeyedOperationQueue{}, sessions, NewWorktreeResources())
+	source := NewSourceControlService(NewFileService(storage, NewWorktreeResources()))
+	if err := os.MkdirAll(filepath.Join(root, "docs", "guide"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "docs", "guide", "intro"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	mustProjectGit(t, "-C", root, "add", ".")
+	mustProjectGit(t, "-C", root, "-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "-m", "docs")
+	main := added.Project.Worktrees[0].ID
+	landing, err := service.CreateTab(c.ChatTabCreateInput{WorktreeID: main, Landing: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := landing.Snapshot.Thread.ID
+	revision := landing.Snapshot.Thread.DraftRevision
+	draft := func(paths ...string) {
+		t.Helper()
+		var contexts []map[string]string
+		for _, path := range paths {
+			contexts = append(contexts, map[string]string{"id": path, "kind": "file", "label": path, "pathKind": "file"})
+		}
+		document, _ := json.Marshal(map[string]any{"contexts": contexts})
+		saved, err := storage.UpdateChatDraft(c.ChatDraftUpdateInput{ThreadID: id, Draft: "Read @" + strings.Join(paths, " @"), Document: document, ExpectedDraftRevision: revision})
+		if err != nil {
+			t.Fatal(err)
+		}
+		revision = saved.DraftRevision
+	}
+	create := func() (*c.WorktreeCreateResult, error) {
+		params, _ := json.Marshal(c.ChatCheckoutInput{ThreadID: id})
+		result, err := bindings.PrepareChatCheckout(t.Context(), c.Request{Method: c.ChatCheckoutPrepareMethod, Params: params}, adder, service, source.Handle)
+		if err != nil {
+			return nil, err
+		}
+		return result.Created, nil
+	}
+	worktrees := func() int {
+		t.Helper()
+		projects, err := storage.ListProjects()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(projects[0].Worktrees)
+	}
+	if _, err := service.planCheckout(c.ChatCheckoutInput{ThreadID: id, Checkout: &c.ChatCheckout{NewWorktree: true, Ref: "refs/heads/main"}}); err != nil {
+		t.Fatal(err)
+	}
+	// Only this checkout has the file, which was never committed.
+	if err := os.WriteFile(filepath.Join(root, "notes"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	draft("notes")
+	var failure *c.RuntimeError
+	if _, err := create(); !errors.As(err, &failure) || failure.Code != "WORKTREE_PATH_MISSING" || failure.Details["path"] != "notes" {
+		t.Fatalf("a base without the named file was accepted: %v", err)
+	}
+	if worktrees() != 1 {
+		t.Fatal("a refused creation left a Worktree behind")
+	}
+	// A directory named with a file inside it is there like the file is.
+	draft("docs", "docs/guide/intro")
+	send := c.ChatSendInput{CommandID: uuid.NewString(), ThreadID: id, MessageID: uuid.NewString(), Content: "Read @docs", CreatedAt: chatNow()}
+	if _, err := service.StartTurn(send); !errors.As(err, &failure) || failure.Code != "CHAT_CHECKOUT_PENDING" {
+		t.Fatalf("the Chat ran in the checkout it was leaving: %v", err)
+	}
+	first, err := create()
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, err := create()
+	if err != nil || again.Worktree.ID != first.Worktree.ID || worktrees() != 2 {
+		t.Fatalf("a repeated send created another Worktree: %v", err)
+	}
+	// The draft can name another file before the Chat gets there, one the
+	// Worktree does not have.
+	move := c.ChatEmptyTabMoveInput{ThreadID: id, TargetWorktreeID: first.Worktree.ID}
+	draft("notes")
+	if _, err := create(); !errors.As(err, &failure) || failure.Code != "CHAT_WORKTREE_PATH_MISSING" || failure.Details["path"] != "notes" {
+		t.Fatalf("the Chat may start without a file its message names: %v", err)
+	}
+	if _, err := service.MoveEmptyTab(move); !errors.As(err, &failure) || failure.Code != "CHAT_MOVE_CONTEXT_BOUND" {
+		t.Fatalf("the Chat left a file its message names behind: %v", err)
+	}
+	draft("marker")
+	if again, err := create(); err != nil || again.Worktree.ID != first.Worktree.ID || worktrees() != 2 {
+		t.Fatalf("a file the Worktree has was refused: %v", err)
+	}
+	moved, err := service.MoveEmptyTab(move)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if thread := moved.Snapshot.Thread; thread.WorktreeID != first.Worktree.ID || thread.Checkout != nil || thread.Draft != "Read @marker" {
+		t.Fatalf("the Chat did not take its draft into its Worktree: %+v", thread)
+	}
+}
+
+// Switching a Worktree's branch for a Chat's first message must not change the
+// files under a working Chat, or lose work that is not committed. A Chat that
+// was refused keeps its branch and its draft and does not run where it is.
+func TestChatSwitchesItsWorktreeOnlyWhenNothingIsLost(t *testing.T) {
+	t.Parallel()
+	storage, root, adder, added := sqliteGitProject(t)
+	sessions := sqliteChatViews(t, storage)
+	service := sqliteChatService(t, storage, sessions)
+	bindings := NewRemoteProjectBindings(storage, projectTestRelay{}, &KeyedOperationQueue{}, sessions, NewWorktreeResources())
+	source := NewSourceControlService(NewFileService(storage, NewWorktreeResources()))
+	git := func(args ...string) string {
+		t.Helper()
+		out, err := sourceGit(t.Context(), root, args...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.TrimSpace(out)
+	}
+	file := filepath.Join(root, "marker")
+	base, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	git("switch", "-c", "feature")
+	if err := os.WriteFile(file, []byte("feature"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-am", "feature")
+	git("switch", "-c", "behind")
+	git("rm", "marker")
+	git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-m", "behind")
+	git("switch", "main")
+	git("remote", "add", "origin", root)
+	git("update-ref", "refs/remotes/origin/behind", "main")
+	git("branch", "--set-upstream-to=origin/behind", "behind")
+
+	main := added.Project.Worktrees[0].ID
+	landing, err := service.CreateTab(c.ChatTabCreateInput{WorktreeID: main, Landing: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := landing.Snapshot.Thread.ID
+	if _, err := service.planCheckout(c.ChatCheckoutInput{ThreadID: id, Checkout: &c.ChatCheckout{Ref: "refs/heads/feature"}}); err != nil {
+		t.Fatal(err)
+	}
+	var failure *c.RuntimeError
+	send := c.ChatSendInput{CommandID: uuid.NewString(), ThreadID: id, MessageID: uuid.NewString(), Content: "Go", CreatedAt: chatNow()}
+	if _, err := service.StartTurn(send); !errors.As(err, &failure) || failure.Code != "CHAT_CHECKOUT_PENDING" {
+		t.Fatalf("the Chat ran in the branch it was leaving: %v", err)
+	}
+	prepare := func() error {
+		params, _ := json.Marshal(c.ChatCheckoutInput{ThreadID: id})
+		_, err := bindings.PrepareChatCheckout(t.Context(), c.Request{Method: c.ChatCheckoutPrepareMethod, Params: params}, adder, service, source.Handle)
+		return err
+	}
+	refused := func(code, content string) {
+		t.Helper()
+		if err := prepare(); !errors.As(err, &failure) || failure.Code != code {
+			t.Fatalf("%s: %v", code, err)
+		}
+		snapshot, err := storage.ReadChatSnapshot(id, 1, nil)
+		if err != nil || snapshot.Thread.Checkout == nil {
+			t.Fatalf("%s: the Chat forgot the branch it asked for: %v", code, err)
+		}
+		if left, err := os.ReadFile(file); err != nil || string(left) != content || git("branch", "--show-current") != "main" {
+			t.Fatalf("%s: the Worktree changed: %q %v", code, left, err)
+		}
+	}
+
+	other, err := service.CreateTab(c.ChatTabCreateInput{WorktreeID: main, TabID: uuid.NewString(), TargetGroupID: landing.ChatView.FocusedGroupID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	status := func(status string) {
+		t.Helper()
+		if err := storage.mutateChat(other.Snapshot.Thread.ID, func(thread *c.ChatThread, _ *chatWrite) error { thread.Status = status; return nil }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	status("running")
+	refused("GIT_SWITCH_CHAT_RUNNING", string(base))
+	status("idle")
+	release, err := storage.holdChats(t.Context(), main, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := func() error {
+		return storage.mutateChat(other.Snapshot.Thread.ID, func(thread *c.ChatThread, _ *chatWrite) error { thread.Status = "running"; return nil })
+	}
+	if err := start(); !errors.As(err, &failure) || failure.Code != "GIT_SWITCH_RUNNING" {
+		t.Fatalf("a Chat started while its files were being switched: %v", err)
+	}
+	started := make(chan error, 1)
+	go func() { started <- startUnheld(start) }()
+	release()
+	if err := <-started; err != nil {
+		t.Fatalf("work that starts on its own was lost to a branch switch: %v", err)
+	}
+	status("idle")
+
+	// The remote branch still has the file, but the local one of that name,
+	// which the Chat would get, does not.
+	plan := func(ref, document string) {
+		t.Helper()
+		snapshot, err := storage.ReadChatSnapshot(id, 1, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := storage.UpdateChatDraft(c.ChatDraftUpdateInput{ThreadID: id, Draft: "Go", Document: json.RawMessage(document), ExpectedDraftRevision: snapshot.Thread.DraftRevision}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := service.planCheckout(c.ChatCheckoutInput{ThreadID: id, Checkout: &c.ChatCheckout{Ref: ref}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	plan("refs/remotes/origin/behind", `{"contexts":[{"id":"file","kind":"file","label":"marker","pathKind":"file"}]}`)
+	refused("WORKTREE_PATH_MISSING", string(base))
+	plan("refs/heads/feature", `{"contexts":[]}`)
+
+	if err := os.WriteFile(file, []byte("unsaved"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	refused("GIT_SWITCH_CONFLICT", "unsaved")
+	if err := os.WriteFile(file, base, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	notes := filepath.Join(root, "notes")
+	if err := os.WriteFile(notes, []byte("kept"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := prepare(); err != nil {
+		t.Fatal(err)
+	}
+	if kept, err := os.ReadFile(notes); err != nil || string(kept) != "kept" || git("branch", "--show-current") != "feature" {
+		t.Fatalf("the switch lost an uncommitted file: %q %v", kept, err)
+	}
+	snapshot, err := storage.ReadChatSnapshot(id, 1, nil)
+	if err != nil || snapshot.Thread.Checkout != nil {
+		t.Fatalf("a repeated send would switch again: %v", err)
+	}
+}
+
 func TestLandingBrowserProfileFollowsTheChat(t *testing.T) {
 	t.Parallel()
 	const worktree = "worktree"

@@ -88,9 +88,6 @@ func (t *Theme) MorphPopover(c *native.Context, s *MorphPopoverState, anchor nat
 				panel.AttachTo(anchor, native.AnchorTopEnd, native.AnchorBottomEnd)
 			}
 		}
-		if option.TrapFocus && *open {
-			t.Modal(panel)
-		}
 		bounds, a := panel.Bounds(), anchor.Bounds()
 		// MyGo flips beside an anchor but does not shift on that same axis
 		// when neither side fits. Match Floating UI's viewport collision shift.
@@ -117,7 +114,17 @@ func (t *Theme) MorphPopover(c *native.Context, s *MorphPopoverState, anchor nat
 		if !*open && s.measured {
 			panel.Size(s.bounds.W, s.bounds.H)
 		}
-		content()
+		if !option.TrapFocus {
+			content()
+			return
+		}
+		// A popover's own panel takes the focus order of its anchor, so Tab
+		// would find nothing in a panel that is modal itself.
+		body := native.Column(c).FillWidth().MinWidth(0)
+		if *open {
+			t.Modal(body)
+		}
+		body.Children(content)
 	})
 	t.paintPopupMotion(c, panel, shadow, &s.popupMotion, option.Radius, "floating")
 	if *open != s.target {

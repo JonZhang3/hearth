@@ -4,7 +4,6 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/JonZhang3/hearth/apps/desktop/internal/icons"
 	u "github.com/JonZhang3/hearth/apps/desktop/internal/ui"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	n "github.com/egoist/mygo/ui"
@@ -148,10 +147,7 @@ func (d *desktop) worktreeTitlePicker(ctx *n.Context, s *worktreeTitleState, onS
 			if w.Availability != "available" {
 				continue
 			}
-			icon, badge, status, description := "GitBranchIcon", "", "", ""
-			if pending.Project.VCS != "git" {
-				icon = "Folder01Icon"
-			}
+			badge, status, description := "", "", ""
 			binding := worktreeBinding(*pending, w)
 			if binding != nil && binding.Host.ConnectionProfileID != nil {
 				badge = "remote"
@@ -159,7 +155,7 @@ func (d *desktop) worktreeTitlePicker(ctx *n.Context, s *worktreeTitleState, onS
 				description = "SSH · " + d.worktreeSSHStatusLabel(status)
 			}
 			options = append(options, u.PopoverListOption{ID: w.ID, Label: worktreeName(w), Description: description, Icon: func() {
-				d.sidebarBadgedIcon(ctx, func() n.Element { return n.Icon(ctx, icons.Get(icon, false)).Size(16, 16) }, badge, status)
+				d.sidebarBadgedIcon(ctx, func() n.Element { return drawWorktreeIcon(ctx, pending.Project.VCS == "git").Size(16, 16) }, badge, status)
 			}})
 		}
 		if id := d.theme.PopoverOptionsList(ctx, d.tr.ChatChooseWorktree(), worktree.ID, s.worktreeOpen, options); id != "" {

@@ -20,6 +20,9 @@ import (
 type RemoteOperationStore struct {
 	mu sync.Mutex
 	db *sql.DB
+	// running holds the operations this process carries out. Any other pending
+	// one ended with the process before it.
+	running map[string]bool
 }
 
 func OpenRemoteOperationStore(path string) (*RemoteOperationStore, error) {
@@ -36,7 +39,7 @@ func OpenRemoteOperationStore(path string) (*RemoteOperationStore, error) {
 		_ = db.Close()
 		return nil, err
 	}
-	return &RemoteOperationStore{db: db}, nil
+	return &RemoteOperationStore{db: db, running: map[string]bool{}}, nil
 }
 func (s *RemoteOperationStore) Close() error { return s.db.Close() }
 func (s *RemoteOperationStore) Begin(request c.Request) (*c.Response, error) {
@@ -72,7 +75,11 @@ func (s *RemoteOperationStore) Begin(request c.Request) (*c.Response, error) {
 			}
 			return &result, nil
 		}
-		return nil, &c.RuntimeError{Code: "REMOTE_OUTCOME_UNKNOWN", Message: "This operation is pending or its outcome was not recorded. Reconcile host state before retrying.", Details: map[string]any{"operationId": request.ID}}
+		details := map[string]any{"operationId": request.ID}
+		if !s.running[request.ID] {
+			details["interrupted"] = true
+		}
+		return nil, &c.RuntimeError{Code: "REMOTE_OUTCOME_UNKNOWN", Message: "This operation is pending or its outcome was not recorded. Reconcile host state before retrying.", Details: details}
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
@@ -88,9 +95,17 @@ func (s *RemoteOperationStore) Begin(request c.Request) (*c.Response, error) {
 		return nil, sshPromptError("REMOTE_RECEIPT_LIMIT", "The host operation receipt limit has been reached.")
 	}
 	_, err = s.db.ExecContext(context.Background(), "INSERT INTO operation_receipts(id,request_hash,created_at) VALUES(?,?,?)", request.ID, hash, time.Now().UnixMilli())
+	if err == nil {
+		s.running[request.ID] = true
+	}
 	return nil, err
 }
 func (s *RemoteOperationStore) Complete(response c.Response) error {
+	defer func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		delete(s.running, response.ID)
+	}()
 	raw, err := json.Marshal(response)
 	if err != nil {
 		return err

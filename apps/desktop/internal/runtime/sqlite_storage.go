@@ -83,6 +83,9 @@ type SQLiteStorage struct {
 	// message that carries it. Until that Turn starts, the Chat's work counts
 	// as still going on. Protected by mu.
 	resending map[string]string
+	// held names the Worktrees whose branch is being switched, where no Chat
+	// may start. Protected by mu.
+	held map[string]chan struct{}
 	// handedDraft is the draft last handed to its SSH host, until the
 	// new-chat page has another one. Protected by mu.
 	handedDraft string

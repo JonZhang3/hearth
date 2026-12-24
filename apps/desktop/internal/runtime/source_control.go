@@ -97,6 +97,10 @@ func (s *SourceControlService) Handle(ctx context.Context, req c.Request) (any, 
 		return sourceComparison(ctx, dir, in.Target, in.KnownComparison)
 	case "git.remotes":
 		return sourceRemotes(ctx, dir)
+	case "git.branch":
+		if in.Action == c.SourceControlChatPaths {
+			return checkChatPaths(ctx, root, in.Paths)
+		}
 	}
 
 	common, err := sourceGit(ctx, dir, "rev-parse", "--path-format=absolute", "--git-common-dir")
@@ -146,6 +150,8 @@ func (s *SourceControlService) Handle(ctx context.Context, req c.Request) (any, 
 				remoteSummary = sourceRemoteSummary(ctx, dir, in.Action, before, after, beforeRefs, afterRefs, remoteResults, partial)
 			}
 		}
+	} else if req.Method == "git.branch" && in.Action == c.SourceControlChatSwitch {
+		err = s.switchForChat(ctx, dir, in)
 	} else {
 		err = mutateSource(ctx, root, req.Method, in)
 	}

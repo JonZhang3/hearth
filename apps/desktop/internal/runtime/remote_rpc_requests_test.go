@@ -317,6 +317,11 @@ func TestRemoteOperationReceiptsSurviveRestart(t *testing.T) {
 		t.Fatal("pending receipt admitted duplicate clone")
 	} else {
 		requireSSHCode(t, err, "REMOTE_OUTCOME_UNKNOWN")
+		// Whoever asked may start over, as nothing will finish this one.
+		var failure *c.RuntimeError
+		if errors.As(err, &failure); failure.Details["interrupted"] != true {
+			t.Fatal("an operation that ended with its process still looks like it is running")
+		}
 	}
 	response := c.Response{Kind: "response", ID: request.ID, OK: true, Result: json.RawMessage(`{"persisted":"original result"}`)}
 	if err := store.Complete(response); err != nil {

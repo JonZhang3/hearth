@@ -53,8 +53,12 @@ type CommandOptions struct {
 	Virtualize       bool
 	GroupDescription func(string) string
 	// GroupView builds a named group when its stable key differs from its visible heading.
-	GroupView                          func(*n.Context, string) n.Element
-	StartContent, EndContent           func()
+	GroupView                func(*n.Context, string) n.Element
+	StartContent, EndContent func()
+	// Focus gives the input the focus back, as after a press on what opened
+	// the list. Back is called for Left while there is no query.
+	Focus                              bool
+	Back                               func()
 	BeforeInput, BeforeList, AfterList func()
 	Filter                             func(value, query string, keywords []string) float64
 }
@@ -102,6 +106,23 @@ func (t *Theme) Command(ctx *n.Context, state *CommandState, query *string, item
 		input.Disabled(o.Disabled).Role(n.RoleComboBox).HasPopup(n.PopupListBox).Expanded(true).AutoComplete(n.AutoCompleteList)
 		if !o.PreserveFocus {
 			input.AutoFocus()
+		}
+		if o.Focus {
+			input.Focus()
+		}
+		if o.Back != nil && *query == "" {
+			if !o.NoInput {
+				// The input takes the key, though its caret has nowhere to go.
+				input.OnTextKey(func(key n.TextKey) bool {
+					if key.Key != n.KeyLeft || key.Mods != 0 {
+						return false
+					}
+					o.Back()
+					return true
+				})
+			} else if input.Shortcut(0, n.KeyLeft) {
+				o.Back()
+			}
 		}
 		type ranked struct {
 			item  *CommandItem

@@ -598,6 +598,12 @@ func (service *ChatService) Handle(ctx context.Context, request c.Request) (any,
 			return nil, err
 		}
 		return service.MoveEmptyTab(input)
+	case c.ChatCheckoutPlanMethod:
+		var input c.ChatCheckoutInput
+		if err := json.Unmarshal(request.Params, &input); err != nil {
+			return nil, err
+		}
+		return service.planCheckout(input)
 	case "chat.plan.dismiss":
 		var input struct {
 			RequestID string `json:"requestId"`
@@ -848,9 +854,13 @@ func (s *SQLiteStorage) mutateChatWithDelta(id string, mutate func(*c.ChatThread
 			return err
 		}
 		wasRunning := thread.LatestTurn != nil && thread.LatestTurn.State == "running"
+		idle := thread.Status != "running"
 		write := &chatWrite{}
 		if err = mutate(thread, write); err != nil {
 			return err
+		}
+		if done := s.held[thread.WorktreeID]; done != nil && idle && thread.Status == "running" {
+			return &chatsHeld{sshPromptError("GIT_SWITCH_RUNNING", "The branch of this Worktree is being switched."), done}
 		}
 		streaming := delta != nil && write.streaming && thread.ArchivedAt == nil && thread.Status == "running"
 		if streaming {
