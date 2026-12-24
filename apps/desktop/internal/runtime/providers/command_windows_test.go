@@ -95,6 +95,9 @@ func TestWindowsLaunchesWhatNpmInstalled(t *testing.T) {
 		filepath.Join(root, "program.cmd"): head + `"%dp0%\node_modules\program\cli.exe"   %*` + "\r\n",
 		filepath.Join(root, "script.cmd"): head + "\r\nIF EXIST \"%dp0%\\node.exe\" (\r\n  SET \"_prog=%dp0%\\node.exe\"\r\n) ELSE (\r\n  SET \"_prog=node\"\r\n  SET PATHEXT=%PATHEXT:;.JS;=;%\r\n)\r\n\r\n" +
 			`endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\node_modules\script\cli.js" %*` + "\r\n",
+		// Its first line is "#!/usr/bin/env -S node --no-warnings --stack-size=2000".
+		filepath.Join(root, "flags.cmd"): head + "\r\nIF EXIST \"%dp0%\\node.exe\" (\r\n  SET \"_prog=%dp0%\\node.exe\"\r\n) ELSE (\r\n  SET \"_prog=node\"\r\n  SET PATHEXT=%PATHEXT:;.JS;=;%\r\n)\r\n\r\n" +
+			`endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%" --no-warnings --stack-size=2000 "%dp0%\node_modules\script\cli.js" %*` + "\r\n",
 		filepath.Join(root, "gone.cmd"): head + `"%dp0%\node_modules\gone\cli.exe"   %*` + "\r\n",
 	} {
 		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
@@ -104,7 +107,7 @@ func TestWindowsLaunchesWhatNpmInstalled(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for name, want := range map[string][]string{"program": {program, "a&b"}, "script": {node, script, "a&b"}, "npm": {node, npm, "a&b"}} {
+	for name, want := range map[string][]string{"program": {program, "a&b"}, "script": {node, script, "a&b"}, "flags": {node, "--no-warnings", "--stack-size=2000", script, "a&b"}, "npm": {node, npm, "a&b"}} {
 		var got []string
 		if err := LaunchProviderProcess(name, root, []string{"PATH=" + root}, func(launch Launch) error { got = launch.Argv("a&b"); return nil }); err != nil || !slices.Equal(got, want) {
 			t.Fatalf("%s: launched %q, want %q: %v", name, got, want, err)
