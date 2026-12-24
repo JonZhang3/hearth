@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 
@@ -344,10 +345,30 @@ func (d *desktop) runProviderMaintenance(entries []c.ProviderSettingsEntry, acti
 	})
 }
 
+// providerMaintenanceFailure names what the user has to put right.
+func (d *desktop) providerMaintenanceFailure(err error) string {
+	var failure *c.RuntimeError
+	if errors.As(err, &failure) {
+		switch failure.Code {
+		case c.ProviderMaintenanceCommandMissing:
+			command, _ := failure.Details["command"].(string)
+			if command == "npm" {
+				return d.tr.UserErrorsNodeMissing()
+			}
+			if command != "" {
+				return d.tr.UserErrorsCommandMissing(command)
+			}
+		case c.ProviderMaintenanceAgentMissing:
+			return d.tr.UserErrorsInstalledAgentMissing()
+		}
+	}
+	return d.tr.UserError(err, "userErrors.settings")
+}
+
 func (d *desktop) reportProviderMaintenance(entry c.ProviderSettingsEntry, action string, err error) {
 	tr, name := d.tr, entry.Config.DisplayName
 	if err != nil {
-		detail := tr.UserError(err, "userErrors.settings")
+		detail := d.providerMaintenanceFailure(err)
 		label := tr.SettingsProvidersUpdateFailed(name, detail)
 		if action == "install" {
 			label = tr.SettingsProvidersInstallFailed(name, detail)

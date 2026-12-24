@@ -5653,6 +5653,9 @@ func (t Translator) SettingsProvidersInstallFailed(name string, error string) st
 func (t Translator) SettingsProvidersInstallSucceeded(name string) string {
 	return catalog.Format(t.Locale, "settings.providers.installSucceeded", map[string]any{"name": name})
 }
+func (t Translator) SettingsProvidersInstalling() string {
+	return catalog.Format(t.Locale, "settings.providers.installing", map[string]any{})
+}
 func (t Translator) SettingsProvidersInvalidValue() string {
 	return catalog.Format(t.Locale, "settings.providers.invalidValue", map[string]any{})
 }
@@ -8084,6 +8087,9 @@ func (t Translator) UserErrorsChatSessionMissing() string {
 func (t Translator) UserErrorsChatSessionOccupied() string {
 	return catalog.Format(t.Locale, "userErrors.chatSessionOccupied", map[string]any{})
 }
+func (t Translator) UserErrorsCommandMissing(command string) string {
+	return catalog.Format(t.Locale, "userErrors.commandMissing", map[string]any{"command": command})
+}
 func (t Translator) UserErrorsCopy() string {
 	return catalog.Format(t.Locale, "userErrors.copy", map[string]any{})
 }
@@ -8114,8 +8120,14 @@ func (t Translator) UserErrorsHostKey() string {
 func (t Translator) UserErrorsImageType() string {
 	return catalog.Format(t.Locale, "userErrors.imageType", map[string]any{})
 }
+func (t Translator) UserErrorsInstalledAgentMissing() string {
+	return catalog.Format(t.Locale, "userErrors.installedAgentMissing", map[string]any{})
+}
 func (t Translator) UserErrorsNetwork() string {
 	return catalog.Format(t.Locale, "userErrors.network", map[string]any{})
+}
+func (t Translator) UserErrorsNodeMissing() string {
+	return catalog.Format(t.Locale, "userErrors.nodeMissing", map[string]any{})
 }
 func (t Translator) UserErrorsNotebook() string {
 	return catalog.Format(t.Locale, "userErrors.notebook", map[string]any{})

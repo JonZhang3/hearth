@@ -305,9 +305,13 @@ func providerVersionLabel(value string) string {
 
 func (d *desktop) providerMaintenanceControl(ctx *n.Context, entry c.ProviderSettingsEntry, action string, method c.ProviderMaintenanceMethod) {
 	t, tr, s := d.theme, d.tr, &d.sidebarProviders
+	busy := s.busy[entry.Config.InstanceID]
 	label, glyph, size := tr.SettingsProvidersUpdate(), "UploadCircle01Icon", "icon"
 	if action == "install" {
 		label, glyph, size = tr.SettingsProvidersInstall(), "", ""
+		if busy {
+			label = tr.SettingsProvidersInstalling()
+		}
 	} else if entry.Maintenance.LatestVersion != nil {
 		label = tr.SettingsProviderStatusUpdateTo(providerVersionLabel(*entry.Maintenance.LatestVersion))
 	}
@@ -318,11 +322,10 @@ func (d *desktop) providerMaintenanceControl(ctx *n.Context, entry c.ProviderSet
 	started := n.Local(anchor, "attention-start", func() time.Time { return ctx.Now() })
 	copiedUntil := n.Local(anchor, "copied-until", func() time.Time { return time.Time{} })
 	anchor.Children(func() {
-		busy := s.busy[entry.Config.InstanceID]
 		button := d.settingButton(ctx, u.ButtonOptions{Label: label, Variant: u.ButtonGhost, Size: size, Disabled: s.updating || !method.Direct && method.CommandPreview == nil, Children: func() {
 			if action == "install" {
 				if busy {
-					t.Spinner(ctx, label).Size(14, 14).AccessHidden(true)
+					t.Spinner(ctx, "").Size(14, 14).AccessHidden(true)
 				}
 				n.Text(ctx, label).SingleLine()
 				return
@@ -364,7 +367,10 @@ func (d *desktop) providerMaintenanceControl(ctx *n.Context, entry c.ProviderSet
 			}
 		}
 
-		if t.Tooltip(ctx, button, label).Clicked() {
+		if action != "install" {
+			t.Tooltip(ctx, button, label)
+		}
+		if button.Clicked() {
 			if method.Direct {
 				d.maintainProvider(entry, action, method.ID)
 			} else if method.CommandPreview != nil {

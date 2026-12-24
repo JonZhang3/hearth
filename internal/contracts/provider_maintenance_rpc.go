@@ -7,6 +7,14 @@ import (
 
 const ProviderMaintenanceExecuteBatchMethod = "provider.maintenance.executeBatch"
 
+// Why an install or update failed, where the user can put it right.
+const (
+	// ProviderMaintenanceCommandMissing names the tool to install in the detail "command".
+	ProviderMaintenanceCommandMissing = "PROVIDER_MAINTENANCE_COMMAND_MISSING"
+	// ProviderMaintenanceAgentMissing follows an installer that succeeded.
+	ProviderMaintenanceAgentMissing = "PROVIDER_MAINTENANCE_AGENT_MISSING"
+)
+
 type ProviderMaintenancePrepareParams struct {
 	Input ProviderMaintenancePrepareInput `json:"input"`
 }

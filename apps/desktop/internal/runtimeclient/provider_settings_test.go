@@ -173,10 +173,10 @@ func TestProviderMaintenanceRPCConfirmationAndReconciliation(t *testing.T) {
 	}
 	_, err = client.ExecuteProviderMaintenance(ctx, preview.ResolutionID)
 	checkCode(err, "PROVIDER_MAINTENANCE_EXPIRED")
-	for _, id := range []string{"failed", "missing-cli"} {
-		preview = prepare(id)
+	for _, failing := range []struct{ id, code string }{{"failed", "PROVIDER_MAINTENANCE_FAILED"}, {"missing-cli", c.ProviderMaintenanceAgentMissing}} {
+		preview = prepare(failing.id)
 		_, err = client.ExecuteProviderMaintenance(ctx, preview.ResolutionID)
-		checkCode(err, "PROVIDER_MAINTENANCE_FAILED")
+		checkCode(err, failing.code)
 	}
 	executed, err := os.ReadFile(path + ".executed")
 	if err != nil {

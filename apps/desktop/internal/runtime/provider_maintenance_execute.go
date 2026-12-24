@@ -2,10 +2,13 @@ package runtime
 
 import (
 	"encoding/json"
+	"errors"
+	"path/filepath"
 	"strings"
 	"time"
 	"unicode/utf16"
 
+	"github.com/JonZhang3/hearth/apps/desktop/internal/runtime/providers"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 )
 
@@ -171,6 +174,11 @@ func (owner *ProviderMaintenanceOperations) executeConfirmed(resolution provider
 			output, runErr = effects.RunCommand(command, *config, ProviderMaintenanceCommandOptions{Timeout: 10 * time.Minute, MaxBuffer: 10 * 1024, WindowsHide: true})
 		}
 		if runErr != nil {
+			kind := config.Kind
+			// An absolute path is the Provider's own, not a tool to install.
+			if errors.Is(runErr, providers.ErrExecutableNotFound) && !filepath.IsAbs(command.Command) {
+				return nil, &c.RuntimeError{Code: c.ProviderMaintenanceCommandMissing, Message: runErr.Error(), Retryable: true, Provider: &kind, Details: map[string]any{"command": command.Command}}
+			}
 			message := output.Stderr
 			if message == "" {
 				message = runErr.Error()
@@ -178,7 +186,6 @@ func (owner *ProviderMaintenanceOperations) executeConfirmed(resolution provider
 			if message == "" {
 				message = "Provider maintenance failed."
 			}
-			kind := config.Kind
 			return nil, &c.RuntimeError{Code: "PROVIDER_MAINTENANCE_FAILED", Message: maintenanceOutputLimit(message), Retryable: true, Provider: &kind}
 		}
 		return output, nil

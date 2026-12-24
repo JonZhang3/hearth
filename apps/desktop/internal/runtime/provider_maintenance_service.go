@@ -99,7 +99,7 @@ func (service *ProviderMaintenanceService) executeConfirmed(resolution providerM
 		}
 		if result.Action == "install" && snapshot.Status == "unavailable" && !snapshot.Installed {
 			kind := snapshot.Kind
-			return nil, &c.RuntimeError{Code: "PROVIDER_MAINTENANCE_FAILED", Message: "The installer completed, but the configured Provider executable is still unavailable. Check the installation directory, PATH, and configured executable path.", Retryable: true, Provider: &kind}
+			return nil, &c.RuntimeError{Code: c.ProviderMaintenanceAgentMissing, Message: "The installer completed, but the configured Provider executable is still unavailable. Check the installation directory, PATH, and configured executable path.", Retryable: true, Provider: &kind}
 		}
 		break
 	}
