@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -433,6 +434,10 @@ func TestDurableAccountRPCSelectionAndRemoval(t *testing.T) {
 	script := `#!/bin/sh
 printf '%s' '{"email":"rpc-login@example.com","account_id":"rpc-worktree"}' > "$CODEX_HOME/auth.json"
 `
+	if runtime.GOOS == "windows" {
+		binary += ".cmd"
+		script = "@>\"%CODEX_HOME%\\auth.json\" echo {\"email\":\"rpc-login@example.com\",\"account_id\":\"rpc-worktree\"}\r\n"
+	}
 	if err := os.WriteFile(binary, []byte(script), 0700); err != nil {
 		t.Fatal(err)
 	}

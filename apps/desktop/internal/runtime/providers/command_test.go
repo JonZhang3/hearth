@@ -7,8 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -53,6 +55,40 @@ func TestProviderCommandChild(t *testing.T) {
 		os.Exit(7)
 	case "timeout":
 		time.Sleep(5 * time.Second)
+	case "open":
+		// A CLI that runs a command of its own and opens a browser, which starts
+		// a helper: the file of the command, then program and file of each.
+		rest := os.Args[marker+2:]
+		child := func(program string, args ...string) {
+			if exec.Command(program, append(slices.Clone(os.Args[1:marker+1]), args...)...).Start() != nil {
+				os.Exit(11)
+			}
+		}
+		if len(rest) == 5 {
+			child(os.Args[0], "linger", rest[0])
+			child(rest[1], append([]string{"open"}, rest[2:]...)...)
+		} else {
+			child(rest[1], "linger", rest[2])
+			if err := os.WriteFile(rest[0], []byte(strconv.Itoa(os.Getpid())), 0600); err != nil {
+				os.Exit(10)
+			}
+		}
+		time.Sleep(30 * time.Second)
+	case "hold":
+		// It starts another of itself for each further file, and keeps them open.
+		if len(os.Args) > marker+3 {
+			next := exec.Command(os.Args[0], append(slices.Clone(os.Args[1:marker+2]), os.Args[marker+3:]...)...)
+			if next.Start() != nil {
+				os.Exit(11)
+			}
+		}
+		file, err := os.Create(os.Args[marker+2])
+		if err != nil {
+			os.Exit(10)
+		}
+		_, _ = fmt.Fprint(file, os.Getpid())
+		time.Sleep(30 * time.Second)
+		_ = file.Close()
 	case "linger":
 		if err := os.WriteFile(os.Args[marker+2], []byte(strconv.Itoa(os.Getpid())), 0600); err != nil {
 			os.Exit(10)
@@ -146,9 +182,6 @@ func TestProviderLaunchPreservesSpawnBoundary(t *testing.T) {
 // Interactive login must settle on observed credentials, release input on all
 // exits, and distinguish cancellation/timeout from a successful sign-in.
 func TestAccountCommandOwnsLoginCompletionAndCancellation(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("Windows account command adapter remains pending")
-	}
 	binary, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)

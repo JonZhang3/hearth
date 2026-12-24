@@ -23,7 +23,15 @@ func runAccountTerminal(ctx context.Context, args []string, cwd string, env []st
 	if err != nil {
 		return err
 	}
-	defer func() { _ = term.Close() }()
+	defer func() {
+		_ = term.Close()
+		// The caller deletes the account of a sign-in that failed, which Windows
+		// refuses while the program has its files open.
+		select {
+		case <-term.Done():
+		case <-time.After(3 * time.Second):
+		}
+	}()
 	term.Resize(100, 30)
 	input(func(value string) {
 		// The dialog sends a line; a terminal ends one with a carriage return.

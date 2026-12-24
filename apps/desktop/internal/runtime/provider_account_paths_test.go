@@ -358,7 +358,7 @@ func TestProviderAccountExecutionSelectionAndEnvironmentOwnership(t *testing.T) 
 	if err := os.WriteFile(retained, []byte("shared-data"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(shared, filepath.Join(owned, "shared-reference")); err != nil {
+	if err := createAccountLink(shared, filepath.Join(owned, "shared-reference")); err != nil {
 		t.Fatal(err)
 	}
 	stopFailure = false
@@ -1207,13 +1207,12 @@ func TestAccountLoginCommandScopesCredentialsAndPersistsIdentity(t *testing.T) {
 				t.Fatal("completed login accepted input")
 			}
 
-			if runtime.GOOS != "windows" {
-				script := `#!/bin/sh
+			script := `#!/bin/sh
 if [ "$1" != login ] || [ -n "${OPENAI_API_KEY+x}" ]; then exit 8; fi
 printf '%s' '{"email":"process@example.com","account_id":"process-workspace"}' > "$CODEX_HOME/auth.json"
 `
-				if kind == "claude" {
-					script = `#!/bin/sh
+			if kind == "claude" {
+				script = `#!/bin/sh
 if [ -n "${ANTHROPIC_API_KEY+x}" ] || [ "$CLAUDE_CONFIG_DIR" != "$CLAUDE_SECURESTORAGE_CONFIG_DIR" ]; then exit 8; fi
 if [ "$1 $2" = "auth login" ]; then
  printf '%s' '{"claudeAiOauth":{"email":"process@example.com"}}' > "$CLAUDE_CONFIG_DIR/.credentials.json"
@@ -1222,30 +1221,39 @@ elif [ "$1 $2" = "auth status" ]; then
 else exit 9
 fi
 `
+			}
+			binary := filepath.Join(root, "isolated-provider")
+			if runtime.GOOS == "windows" {
+				binary += ".cmd"
+				script = "@if not \"%1\"==\"login\" exit /b 8\r\n@if defined OPENAI_API_KEY exit /b 8\r\n" +
+					"@>\"%CODEX_HOME%\\auth.json\" echo {\"email\":\"process@example.com\",\"account_id\":\"process-workspace\"}\r\n"
+				if kind == "claude" {
+					script = "@if defined ANTHROPIC_API_KEY exit /b 8\r\n@if not \"%CLAUDE_CONFIG_DIR%\"==\"%CLAUDE_SECURESTORAGE_CONFIG_DIR%\" exit /b 8\r\n@if \"%2\"==\"status\" goto status\r\n" +
+						"@>\"%CLAUDE_CONFIG_DIR%\\.credentials.json\" echo {\"claudeAiOauth\":{\"email\":\"process@example.com\"}}\r\n@exit /b 0\r\n" +
+						":status\r\n@echo {\"account\":{\"email\":\"process@example.com\"},\"organizationUuid\":\"process-org\"}\r\n"
 				}
-				binary := filepath.Join(root, "isolated-provider")
-				if err := os.WriteFile(binary, []byte(script), 0700); err != nil {
-					t.Fatal(err)
+			}
+			if err := os.WriteFile(binary, []byte(script), 0700); err != nil {
+				t.Fatal(err)
+			}
+			config.BinaryPath = binary
+			if err := storage.UpsertProvider(*config); err != nil {
+				t.Fatal(err)
+			}
+			nativeCommand := &accountLoginCommand{owner: owner, run: providers.RunAccountCommand}
+			owner.authentication.login = nativeCommand.login
+			state, err = owner.authentication.add(config.InstanceID, accountLoginRequest{})()
+			if err != nil || len(state.Accounts) != 2 {
+				t.Fatal("real CLI process did not persist new account", err)
+			}
+			found := false
+			for _, account := range state.Accounts {
+				if account.Email == "process@example.com" {
+					found = true
 				}
-				config.BinaryPath = binary
-				if err := storage.UpsertProvider(*config); err != nil {
-					t.Fatal(err)
-				}
-				nativeCommand := &accountLoginCommand{owner: owner, run: providers.RunAccountCommand}
-				owner.authentication.login = nativeCommand.login
-				state, err = owner.authentication.add(config.InstanceID, accountLoginRequest{})()
-				if err != nil || len(state.Accounts) != 2 {
-					t.Fatal("real CLI process did not persist new account", err)
-				}
-				found := false
-				for _, account := range state.Accounts {
-					if account.Email == "process@example.com" {
-						found = true
-					}
-				}
-				if !found {
-					t.Fatal("real CLI identity missing from durable snapshot")
-				}
+			}
+			if !found {
+				t.Fatal("real CLI identity missing from durable snapshot")
 			}
 		})
 	}

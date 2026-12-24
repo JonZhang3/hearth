@@ -2,6 +2,8 @@ package providers
 
 import (
 	"context"
+	"debug/pe"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"os"
@@ -113,7 +115,7 @@ func TestWindowsLaunchesWhatNpmInstalled(t *testing.T) {
 	}
 }
 
-// Stopping a probe or an update must stop the CLI itself. npm's batch file
+// Stopping a probe, an update or a sign-in must stop the CLI itself. npm's batch file
 // starts it as a child, which would otherwise run on unowned.
 func TestWindowsStoppedCommandEndsWhatItStarted(t *testing.T) {
 	binary, err := os.Executable()
@@ -129,6 +131,10 @@ func TestWindowsStoppedCommandEndsWhatItStarted(t *testing.T) {
 		},
 		"update": func(root string, env []string) error {
 			_, err := RunCommand("provider", nil, CommandOptions{Cwd: root, Env: env, Timeout: 2 * time.Second, MaxBuffer: 1024})
+			return err
+		},
+		"sign-in": func(root string, env []string) error {
+			_, err := RunAccountCommand("provider", nil, AccountCommandOptions{Cwd: root, Env: env, Timeout: 2 * time.Second, Interactive: true})
 			return err
 		},
 	}
@@ -179,5 +185,100 @@ func TestWindowsLaunchPassesOverWhatCannotRun(t *testing.T) {
 	output, err := RunProbeCommand(t.Context(), "provider", []string{"--version"}, ProbeCommandOptions{Cwd: root, Env: []string{"PATH=" + folder + ";" + script + ";" + installed}})
 	if err != nil || trimCommandText(output.Stdout) != "1.2.3" {
 		t.Fatalf("installed CLI not found: %+v %v", output, err)
+	}
+}
+
+// A cancelled sign-in deletes the account it began, with its credentials. Windows
+// deletes no open file, so the CLI and what it started must be gone by then.
+func TestWindowsCancelledSignInReleasesItsAccount(t *testing.T) {
+	binary, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 5 {
+		root := t.TempDir()
+		account := filepath.Join(root, "account")
+		if err := os.Mkdir(account, 0700); err != nil {
+			t.Fatal(err)
+		}
+		files := []string{filepath.Join(account, "log"), filepath.Join(account, "state"), filepath.Join(account, "auth")}
+		ctx, cancel := context.WithCancel(t.Context())
+		go func() {
+			waitForFiles(ctx, files...)
+			cancel()
+		}()
+		_, err := RunAccountCommand(binary, append([]string{"-test.run=^TestProviderCommandChild$", "--", "provider-command-child", "hold"}, files...),
+			AccountCommandOptions{Context: ctx, Cwd: root, Env: []string{}, Timeout: 20 * time.Second, Interactive: true})
+		var login *AccountLoginError
+		if !errors.As(err, &login) || login.Status != "cancelled" {
+			t.Fatal("the sign-in was not cancelled", err)
+		}
+		if err := os.RemoveAll(account); err != nil {
+			t.Fatal("the cancelled account stayed on disk:", err)
+		}
+	}
+}
+
+// waitForFiles waits until each file has content, or ctx ends.
+func waitForFiles(ctx context.Context, paths ...string) {
+	for _, path := range paths {
+		for ctx.Err() == nil {
+			if info, err := os.Stat(path); err == nil && info.Size() > 0 {
+				break
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+	}
+}
+
+// The browser a sign-in opens may be the person's own. Ending the sign-in must
+// leave it running with the programs it started, such as a password manager's.
+func TestWindowsEndedSignInKeepsTheBrowser(t *testing.T) {
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	program, err := os.ReadFile(self)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The same program, marked as one with windows.
+	optional := int(binary.LittleEndian.Uint32(program[0x3c:])) + 24
+	copy(program[optional+68:], []byte{pe.IMAGE_SUBSYSTEM_WINDOWS_GUI, 0})
+	root := t.TempDir()
+	browser := filepath.Join(root, "browser.exe")
+	if err := os.WriteFile(browser, program, 0700); err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"-test.run=^TestProviderCommandChild$", "--", "provider-command-child"}
+	page, helper, command := filepath.Join(root, "page"), filepath.Join(root, "helper"), filepath.Join(root, "command")
+	ctx, cancel := context.WithCancel(t.Context())
+	go func() {
+		waitForFiles(ctx, page, helper, command)
+		cancel()
+	}()
+	_, err = RunAccountCommand(self, append(args, "open", command, browser, page, self, helper),
+		AccountCommandOptions{Context: ctx, Cwd: root, Env: []string{}, Timeout: 20 * time.Second, Interactive: true})
+	var login *AccountLoginError
+	if !errors.As(err, &login) || login.Status != "cancelled" {
+		t.Fatal("the sign-in was not cancelled", err)
+	}
+	for path, want := range map[string]bool{page: true, helper: true, command: false} {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pid, _ := strconv.Atoi(string(raw))
+		running := false
+		if process, err := windows.OpenProcess(windows.SYNCHRONIZE|windows.PROCESS_TERMINATE, false, uint32(pid)); err == nil {
+			ended, _ := windows.WaitForSingleObject(process, 0)
+			running = ended != windows.WAIT_OBJECT_0
+			_ = windows.TerminateProcess(process, 1)
+			_, _ = windows.WaitForSingleObject(process, 5000)
+			_ = windows.CloseHandle(process)
+		}
+		if running != want {
+			t.Errorf("%s running after the sign-in ended: %t, want %t", filepath.Base(path), running, want)
+		}
 	}
 }

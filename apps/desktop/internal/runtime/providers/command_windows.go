@@ -63,15 +63,23 @@ func RunCommand(name string, args []string, options CommandOptions) (CommandOutp
 // plainScriptArgument has nothing that cmd.exe reads as more than text.
 var plainScriptArgument = regexp.MustCompile(`^[\p{L}\p{N} ._=/:\\@+~,()'#{}\[\]-]+$`)
 
-// runOwnedCommand runs program to its end, and ends it with everything it started
-// when ctx does. What it leaves running when it exits by itself stays.
-func runOwnedCommand(ctx context.Context, program Launch, args []string, cwd string, env []string, stdout, stderr io.Writer, started func(*processes.Tree)) error {
+// checkScriptArguments refuses what cmd.exe would run when program is a batch file.
+func checkScriptArguments(program Launch, args []string) error {
 	if commandScript(program.Path) {
 		for _, arg := range args {
 			if !plainScriptArgument.MatchString(arg) {
 				return fmt.Errorf("%q cannot be passed to the command script %s", arg, program.Path)
 			}
 		}
+	}
+	return nil
+}
+
+// runOwnedCommand runs program to its end, and ends it with everything it started
+// when ctx does. What it leaves running when it exits by itself stays.
+func runOwnedCommand(ctx context.Context, program Launch, args []string, cwd string, env []string, stdout, stderr io.Writer, started func(*processes.Tree)) error {
+	if err := checkScriptArguments(program, args); err != nil {
+		return err
 	}
 	command := program.Command(ctx, args...)
 	command.Dir, command.Env = cwd, append([]string{}, env...)
