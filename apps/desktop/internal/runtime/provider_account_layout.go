@@ -208,26 +208,16 @@ func (o *ProviderAccountExecutions) prepareClaudeAccount(config c.ProviderInstan
 	if err != nil {
 		return err
 	}
-	fallback := env["HOME"]
-	if fallback == "" {
-		fallback = env["USERPROFILE"]
-	}
-	if fallback == "" {
-		fallback = o.home
-	}
 	shared := env["CLAUDE_CONFIG_DIR"]
 	relocated := shared != "" && filepath.IsAbs(shared)
 	if !relocated {
-		shared = filepath.Join(fallback, ".claude")
+		shared = filepath.Join(providerHome("claude", env, o.home), ".claude")
 	}
 	stateRoot := shared
 	if !relocated {
 		// The state-file helper uses nullish fallback, unlike config-dir truthiness.
 		var ok bool
-		stateRoot, ok = env["HOME"]
-		if !ok {
-			stateRoot, ok = env["USERPROFILE"]
-		}
+		stateRoot, ok = env[providerHomeVariable("claude")]
 		if !ok {
 			stateRoot = o.home
 		}

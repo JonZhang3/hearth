@@ -34,10 +34,7 @@ func (s *McpSettings) native(id string) (mcpNativeConfig, error) {
 	if err != nil {
 		return mcpNativeConfig{}, mcpError("MCP_ENV_MISSING")
 	}
-	home := env["HOME"]
-	if home == "" {
-		home = s.home
-	}
+	home := providerHome(config.Kind, env, s.home)
 	native := mcpNativeConfig{config: *config, home: home, env: env}
 	switch config.Kind {
 	case "codex":

@@ -24,7 +24,7 @@ func (s *SkillCatalog) personalSkillRoots(configs []c.ProviderInstanceConfig, en
 		if err != nil {
 			continue
 		}
-		userHome := mcpFirst(providerEnv["HOME"], s.home)
+		userHome := providerHome(cfg.Kind, providerEnv, s.home)
 		paths = append(paths, filepath.Join(userHome, ".agents", "skills"))
 		switch cfg.Kind {
 		case "claude", "codex", "pi":

@@ -172,10 +172,7 @@ func discoverProviderSkills(ctx context.Context, cfg c.ProviderInstanceConfig, h
 }
 
 func discoverSkillsInEnvironment(ctx context.Context, cfg c.ProviderInstanceConfig, home, cwd string, source, env map[string]string, force, project bool) ([]discoveredSkill, error) {
-	userHome := env["HOME"]
-	if userHome == "" {
-		userHome = home
-	}
+	userHome := providerHome(cfg.Kind, env, home)
 	shared := skillRoot{filepath.Join(userHome, ".agents", "skills"), "personal", ""}
 	var roots []skillRoot
 	switch cfg.Kind {

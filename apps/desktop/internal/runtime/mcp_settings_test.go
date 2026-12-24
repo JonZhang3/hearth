@@ -1311,7 +1311,7 @@ func TestTerminalBrowserKeepsUserServers(t *testing.T) {
 	} {
 		root := t.TempDir()
 		home, project := filepath.Join(root, "home"), filepath.Join(root, "project")
-		env := map[string]string{"HOME": home}
+		env := map[string]string{"HOME": home, "USERPROFILE": home}
 		name := func() string {
 			return mcpLaunch{}.terminalBrowserName(c.ProviderInstanceConfig{Kind: kind}, project, home, env)
 		}

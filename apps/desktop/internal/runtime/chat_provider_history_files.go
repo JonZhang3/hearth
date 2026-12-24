@@ -18,11 +18,7 @@ import (
 var claudeProjectEscape = regexp.MustCompile(`[^a-zA-Z0-9]`)
 
 func fileProviderHistory(config c.ProviderInstanceConfig, env map[string]string, home, cwd string) historyAdapter {
-	claudeHome := home
-	if env["HOME"] != "" {
-		claudeHome = env["HOME"]
-	}
-	directory := hookTarget(config.Kind, env, claudeHome, cwd).Directory
+	directory := hookTarget(config.Kind, env, providerHome(config.Kind, env, home), cwd).Directory
 	root := filepath.Join(directory, "projects", claudeProjectEscape.ReplaceAllString(cwd, "-"))
 	if config.Kind == "pi" {
 		agent := providerPiAgentDir(config, home, cwd)

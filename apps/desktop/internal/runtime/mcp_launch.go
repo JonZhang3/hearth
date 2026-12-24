@@ -522,7 +522,7 @@ func readMcpClaudeJSON(value, home, cwd string, missingOK bool) (map[string]any,
 // private one, because they can hold secrets and arguments are public. Paths
 // that Claude reads relative to that file keep their meaning.
 func (launch *mcpLaunch) editClaudeSettings(cwd string, env map[string]string, edit func(map[string]any)) error {
-	args, settings, file, err := readMcpClaudeSettings(launch.arguments, mcpFirst(env["HOME"], env["USERPROFILE"]), cwd)
+	args, settings, file, err := readMcpClaudeSettings(launch.arguments, providerHome("claude", env, ""), cwd)
 	if err != nil {
 		return err
 	}
@@ -649,7 +649,7 @@ func readMcpClaudeNames(cwd string, env map[string]string, args []string) (map[s
 			names[key] = true
 		}
 	}
-	home := mcpFirst(env["HOME"], env["USERPROFILE"])
+	home := providerHome("claude", env, "")
 	configDir := mcpFirst(env["CLAUDE_CONFIG_DIR"], home)
 	managedDir := "/etc/claude-code"
 	switch runtime.GOOS {

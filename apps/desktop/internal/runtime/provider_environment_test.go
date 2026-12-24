@@ -362,3 +362,25 @@ func TestClaudeAccountIgnoresInheritedBackend(t *testing.T) {
 		t.Fatal("the account runs on another backend", env["CLAUDE_CODE_USE_BEDROCK"], env["ANTHROPIC_BASE_URL"])
 	}
 }
+
+// Claude Code on Windows keeps its conversations under USERPROFILE whatever
+// HOME says. Hearth must look there, or it takes a saved conversation for
+// missing and starts another in its place.
+func TestClaudeConversationIsFoundInItsOwnHome(t *testing.T) {
+	root := t.TempDir()
+	env := map[string]string{"HOME": filepath.Join(root, "home"), "USERPROFILE": filepath.Join(root, "profile")}
+	own := env["HOME"]
+	if runtime.GOOS == "windows" {
+		own = env["USERPROFILE"]
+	}
+	transcript := filepath.Join(own, ".claude", "projects", "project", "session.jsonl")
+	if err := os.MkdirAll(filepath.Dir(transcript), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(transcript, []byte("{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if found := claudeSessionFile(env, root, root, "session"); found != transcript {
+		t.Fatalf("found %q, want the conversation Claude saved in %q", found, transcript)
+	}
+}

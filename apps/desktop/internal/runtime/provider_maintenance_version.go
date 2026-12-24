@@ -211,7 +211,7 @@ func (r providerVersionReader) latest(config c.ProviderInstanceConfig, command *
 func maintenanceClaudeReleaseChannel(env []string) string {
 	base, _ := os.UserHomeDir()
 	for _, entry := range env {
-		if value, ok := strings.CutPrefix(entry, "HOME="); ok && value != "" {
+		if value, ok := strings.CutPrefix(entry, providerHomeVariable("claude")+"="); ok && value != "" {
 			base = value
 		}
 	}

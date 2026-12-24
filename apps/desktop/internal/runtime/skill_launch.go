@@ -84,7 +84,10 @@ func (s *SkillCatalog) disabledPaths(ctx context.Context, cfg c.ProviderInstance
 		return matched
 	}
 	dir := hookTarget(cfg.Kind, env, s.home, cwd).Directory
-	for _, root := range []string{filepath.Join(mcpFirst(env["HOME"], s.home), ".agents", "skills"), filepath.Join(dir, "skills")} {
+	if cfg.Kind == "claude" {
+		dir = claudeConfigDir(env, s.home, cwd)
+	}
+	for _, root := range []string{filepath.Join(providerHome(cfg.Kind, env, s.home), ".agents", "skills"), filepath.Join(dir, "skills")} {
 		if len(legacy) > 0 {
 			paths = append(paths, resolve(scanSkillRoot(ctx, skillRoot{path: root}))...)
 		}

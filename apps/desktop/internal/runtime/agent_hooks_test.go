@@ -619,7 +619,7 @@ func TestClaudeLaunchHooksKeepTheUserSettings(t *testing.T) {
 	}
 	for _, args := range [][]string{{"--model", "opus", "--settings", user}, {"--settings=~/work.json"}} {
 		launch := mcpLaunch{arguments: slices.Clone(args), cleanup: func() {}}
-		if err := hooks.attachLaunch("claude", cwd, &launch, map[string]string{"HOME": home}); err != nil {
+		if err := hooks.attachLaunch("claude", cwd, &launch, map[string]string{"HOME": home, "USERPROFILE": home}); err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(launch.cleanup)

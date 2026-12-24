@@ -223,7 +223,7 @@ func (s *SkillCatalog) agentSessions(ctx context.Context) ([]skillSession, map[s
 			failed[cfg.DisplayName] = failed[cfg.DisplayName] || cfg.Enabled
 			continue
 		}
-		userHome := mcpFirst(env["HOME"], s.home)
+		userHome := providerHome(cfg.Kind, env, s.home)
 		if cfg.Kind == "opencode" {
 			data := env["XDG_DATA_HOME"]
 			if !filepath.IsAbs(data) {

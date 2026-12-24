@@ -110,6 +110,22 @@ func BuildProviderEnvironment(config c.ProviderInstanceConfig, source map[string
 	return environment, nil
 }
 
+// providerHomeVariable names the variable that a Provider takes its home from.
+// Claude Code reads USERPROFILE on Windows, where a HOME set for other
+// programs, such as Git, can name another folder.
+func providerHomeVariable(kind string) string {
+	if kind == "claude" && runtime.GOOS == "windows" {
+		return "USERPROFILE"
+	}
+	return "HOME"
+}
+
+// providerHome is the home of a Provider launched with env, or home when env
+// names none.
+func providerHome(kind string, env map[string]string, home string) string {
+	return mcpFirst(env[providerHomeVariable(kind)], home)
+}
+
 // providerSourceVariable reads a variable of the Runtime's environment.
 func providerSourceVariable(source map[string]string, name string) (string, bool) {
 	value, ok := source[name]

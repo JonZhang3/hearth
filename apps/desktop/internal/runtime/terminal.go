@@ -538,7 +538,7 @@ func (s *TerminalService) launchProviderTerminal(ctx context.Context, key termin
 		return err
 	}
 	ownHome := home
-	if path := ownEnv["HOME"]; filepath.IsAbs(path) {
+	if path := providerHome(config.Kind, ownEnv, home); filepath.IsAbs(path) {
 		ownHome = path
 	}
 	scope := terminalRecoveryConfig(config, hookTarget(config.Kind, ownEnv, ownHome, options.Dir).Directory)
@@ -554,7 +554,7 @@ func (s *TerminalService) launchProviderTerminal(ctx context.Context, key termin
 	if err != nil {
 		return err
 	}
-	if path := env["HOME"]; filepath.IsAbs(path) {
+	if path := providerHome(config.Kind, env, home); filepath.IsAbs(path) {
 		home = path
 	}
 	directory := hookTarget(config.Kind, env, home, options.Dir).Directory

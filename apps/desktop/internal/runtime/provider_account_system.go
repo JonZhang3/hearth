@@ -59,12 +59,9 @@ func (o *ProviderAccountExecutions) ReadSystemAccount(config c.ProviderInstanceC
 	if relocated {
 		service = claudeAccountKeychainService(shared)
 	} else {
-		shared = filepath.Join(fallback, ".claude")
+		shared = filepath.Join(providerHome("claude", env, o.home), ".claude")
 		var ok bool
-		stateRoot, ok = env["HOME"]
-		if !ok {
-			stateRoot, ok = env["USERPROFILE"]
-		}
+		stateRoot, ok = env[providerHomeVariable("claude")]
 		if !ok {
 			stateRoot = o.home
 		}

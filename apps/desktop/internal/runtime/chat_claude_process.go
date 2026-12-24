@@ -99,10 +99,7 @@ func claudeLaunchEnvironment(env map[string]string) {
 // claudeConfigDir is where a Claude process launched with env keeps its
 // settings, credentials and transcripts. An instance can have its own home.
 func claudeConfigDir(env map[string]string, home, cwd string) string {
-	if env["HOME"] != "" {
-		home = env["HOME"]
-	}
-	return hookTarget("claude", env, home, cwd).Directory
+	return hookTarget("claude", env, providerHome("claude", env, home), cwd).Directory
 }
 
 // claudeSessionFile finds the transcript Claude keeps for a session.
