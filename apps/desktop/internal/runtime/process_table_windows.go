@@ -16,7 +16,7 @@ var procGetExtendedTcpTable = windows.NewLazySystemDLL("iphlpapi.dll").NewProc("
 
 // processTable lists every process with its executable path. Windows keeps
 // a parent's PID after the parent exits and may give that PID to a later
-// process, so a parent that started after its child is not taken for it.
+// process, so a parent counts only when it is known to have started first.
 // The table carries no argv; listenerArguments reads it where needed.
 func processTable() ([]processRow, bool) {
 	snapshot, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
@@ -42,13 +42,20 @@ func processTable() ([]processRow, bool) {
 			break
 		}
 	}
+	dropUnconfirmedParents(rows, starts)
+	return rows, true
+}
+
+// dropUnconfirmedParents clears each parent not known to have started before
+// its child. A process that hides its start, as the system's do, could
+// otherwise close a loop of parents that whoever follows them never leaves.
+func dropUnconfirmedParents(rows []processRow, starts map[int]int64) {
 	for i, row := range rows {
 		child, parent := starts[row.pid], starts[row.ppid]
-		if child != 0 && parent != 0 && parent > child {
+		if child == 0 || parent == 0 || parent > child {
 			rows[i].ppid = 0
 		}
 	}
-	return rows, true
 }
 
 // windowsProcessImage returns a process's executable path and start time,

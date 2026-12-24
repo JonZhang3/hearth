@@ -227,3 +227,28 @@ func TestProtectedProviderIsAnotherWriter(t *testing.T) {
 		t.Errorf("a session of Pi's directory reads as %s, want unknown", status)
 	}
 }
+
+// Windows gives an ended parent's PID to a later process, and system processes
+// hide when they started. Parents must still never form a loop, which would
+// keep a Chat from ever resuming.
+func TestReusedParentCannotCloseALoop(t *testing.T) {
+	// The desktop's broker took the PID of wininit's ended parent.
+	rows := []processRow{{pid: 10, ppid: 30}, {pid: 20, ppid: 10}, {pid: 30, ppid: 20}, {pid: 40, ppid: 30}, {pid: 50, ppid: 40}}
+	dropUnconfirmedParents(rows, map[int]int64{30: 300, 40: 400, 50: 500})
+	parents := map[int]int{}
+	for _, row := range rows {
+		parents[row.pid] = row.ppid
+	}
+	for _, row := range rows {
+		pid := row.pid
+		for range rows {
+			pid = parents[pid]
+		}
+		if pid != 0 {
+			t.Fatalf("the parents of %d never end: %v", row.pid, parents)
+		}
+	}
+	if parents[50] != 40 || parents[40] != 30 {
+		t.Fatalf("a parent that started first was lost: %v", parents)
+	}
+}
