@@ -36,7 +36,7 @@ func ValidProjectName(name string) bool {
 
 // ValidProjectParent accepts an explicit absolute path or the supported home shorthand.
 func ValidProjectParent(path string) bool {
-	return len(utf16.Encode([]rune(path))) <= 4096 && !strings.ContainsRune(path, 0) && (strings.HasPrefix(path, "~/") || absoluteProjectParent.MatchString(path))
+	return len(utf16.Encode([]rune(path))) <= 4096 && !strings.ContainsRune(path, 0) && (path == "~" || strings.HasPrefix(path, "~/") || absoluteProjectParent.MatchString(path))
 }
 
 func ParseProjectCreateInput(raw []byte) (*ProjectCreateInput, error) {

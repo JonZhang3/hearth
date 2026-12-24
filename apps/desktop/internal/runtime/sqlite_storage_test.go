@@ -5031,9 +5031,11 @@ func TestChatPendingInteractionsRemainAvailableOutsideTranscriptPage(t *testing.
 
 // Creating a Project must not touch user files before Git identity is available,
 // overwrite a nonempty target, or register a repository without its initial commit.
+// The parent ~ is the home directory of the host that creates it.
 func TestProjectCreationProtectsFilesAndCommitsBeforeRegistration(t *testing.T) {
 	storage, _ := sqliteFixture(t)
-	adder := NewProjectAdder(storage, t.TempDir(), t.TempDir(), nil)
+	home := t.TempDir()
+	adder := NewProjectAdder(storage, home, t.TempDir(), nil)
 	parent := filepath.Join(t.TempDir(), "projects")
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(t.TempDir(), "missing-config"))
@@ -5082,6 +5084,13 @@ func TestProjectCreationProtectsFilesAndCommitsBeforeRegistration(t *testing.T) 
 	projects, err := storage.ListProjects()
 	if err != nil || len(projects) != 1 || projects[0].Project.ID != created.Project.ID {
 		t.Fatal("failed create registered another Project", err)
+	}
+	created, err = adder.Create(context.Background(), c.ProjectCreateInput{Name: "in-home", ParentPath: "~"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if created.Project.RootPath != filepath.Join(canonicalProjectPath(home), "in-home") {
+		t.Fatal("~ is not the home directory", created.Project.RootPath)
 	}
 }
 

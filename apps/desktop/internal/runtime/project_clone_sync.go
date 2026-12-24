@@ -77,10 +77,7 @@ func (p *ProjectAdder) Clone(ctx context.Context, input c.ProjectCloneInput, pro
 	if err != nil {
 		return nil, err
 	}
-	parent := parsed.ParentPath
-	if strings.HasPrefix(parent, "~/") {
-		parent = filepath.Join(p.home, parent[2:])
-	}
+	parent := p.expandHome(parsed.ParentPath)
 	if !filepath.IsAbs(parent) {
 		return nil, sshPromptError("PROJECT_CLONE_DESTINATION_UNAVAILABLE", "The Project parent directory is invalid.")
 	}
