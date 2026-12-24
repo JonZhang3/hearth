@@ -314,7 +314,7 @@ func runRuntime(ctx context.Context, options runtimeOptions) (err error) {
 	remoteHosts := r.NewRemoteHosts(connections, relays, storage, events)
 	remoteProviders := r.NewRemoteProviderRouter(remoteHosts.Relay)
 	chats.AttachRemoteProviders(remoteProviders)
-	archives := r.NewRemoteChatArchive(chats, remoteHosts.Relay)
+	archives := r.NewRemoteChatArchive(chats, remoteHosts.Relay, remoteHosts.ConnectedRelay)
 	remoteChats := r.NewRemoteChatExecution(chats, archives, remoteHosts.Relay)
 	remoteChats.AttachTransport(connections.RequireTransport)
 	remoteHosts.AttachChatExecution(remoteChats)

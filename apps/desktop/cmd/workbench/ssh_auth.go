@@ -83,6 +83,9 @@ func (d *desktop) mountSSHAuthentication() {
 					if _, ok := d.sshAuth.connections[state.ConnectionProfileID]; !ok {
 						d.sshAuth.connections[state.ConnectionProfileID] = state
 						changed = true
+						if state.Status == "connected" {
+							d.invalidateSidebarHostHistory(state.ConnectionProfileID)
+						}
 					}
 				}
 				if changed && d.window != nil {
@@ -109,6 +112,7 @@ func (d *desktop) hostRestored(id string) {
 		d.hostEpochs = map[string]uint64{}
 	}
 	d.hostEpochs[id]++
+	d.invalidateSidebarHostHistory(id)
 }
 
 // connectionEpoch changes when what failed to load from a host is worth

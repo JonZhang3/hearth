@@ -15,10 +15,13 @@ import (
 // SSH host owns a Chat the desktop does not hold. Relay results are accepted
 // only for Worktrees that the local project bindings assign to that host.
 type RemoteChatArchive struct {
-	local  *ChatService
-	relay  func(context.Context, string) (*RemoteRPCClient, error)
-	mu     sync.RWMutex
-	owners map[string]archiveOwner
+	local *ChatService
+	relay func(context.Context, string) (*RemoteRPCClient, error)
+	// connected is relay for reads nobody asked for, which must never connect
+	// a host or ask for a sign-in.
+	connected func(context.Context, string) (*RemoteRPCClient, error)
+	mu        sync.RWMutex
+	owners    map[string]archiveOwner
 }
 
 // remember records the host owning a Chat; replies are still checked against
@@ -74,8 +77,8 @@ func (a *RemoteChatArchive) threadOwner(thread, worktree string) (archiveOwner, 
 
 type archiveOwner struct{ host, worktree string }
 
-func NewRemoteChatArchive(local *ChatService, relay func(context.Context, string) (*RemoteRPCClient, error)) *RemoteChatArchive {
-	return &RemoteChatArchive{local: local, relay: relay, owners: map[string]archiveOwner{}}
+func NewRemoteChatArchive(local *ChatService, relay, connected func(context.Context, string) (*RemoteRPCClient, error)) *RemoteChatArchive {
+	return &RemoteChatArchive{local: local, relay: relay, connected: connected, owners: map[string]archiveOwner{}}
 }
 
 func (a *RemoteChatArchive) request(ctx context.Context, host, method string, input any) (any, error) {

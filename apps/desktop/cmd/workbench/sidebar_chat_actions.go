@@ -230,7 +230,7 @@ func (d *desktop) runSidebarChatActionThen(item c.ChatSummary, action, title str
 				delete(d.sidebarChats.active, item.Key())
 				delete(d.notifications.unread, item.ThreadID)
 				if h := d.sidebarChats.projects[d.sidebarProjectID(item.WorktreeID)]; h != nil {
-					h.items = slices.DeleteFunc(h.items, func(i c.ChatSummary) bool { return i.Key() == item.Key() })
+					h.remove(func(i c.ChatSummary) bool { return i.Key() == item.Key() })
 				}
 				d.invalidateSidebarHistory(item.WorktreeID)
 				d.releaseDepartedChatViews(closedThreads, action == "archive")

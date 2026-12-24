@@ -458,7 +458,7 @@ func TestRemoteFileFlowsPreserveHostAndResourceOwnership(t *testing.T) {
 	desktopChats := NewChatService(desktopStore, desktopSessions, desktopEvents, nil, NewWorktreeResources())
 	defer desktopChats.Close()
 	archiveOffline := false
-	archives := NewRemoteChatArchive(desktopChats, func(_ context.Context, id string) (*RemoteRPCClient, error) {
+	archiveRelay := func(_ context.Context, id string) (*RemoteRPCClient, error) {
 		if id != target.ID {
 			return nil, errors.New("wrong archive owner")
 		}
@@ -466,7 +466,8 @@ func TestRemoteFileFlowsPreserveHostAndResourceOwnership(t *testing.T) {
 			return nil, sshPromptError("SSH_CONNECTION_LOST", "Offline")
 		}
 		return client, nil
-	})
+	}
+	archives := NewRemoteChatArchive(desktopChats, archiveRelay, archiveRelay)
 	chatSession, err := desktopSessions.GetWorktree("worktree")
 	if err != nil {
 		t.Fatal(err)
@@ -990,7 +991,20 @@ done
 	t.Cleanup(hostChats.Close)
 	hello := relayTestHello()
 	hello.Capabilities = append(hello.Capabilities, "chat-archive", "chat-history", RemoteChatExecutionCapability, RemoteChatRewindCapability, RemoteChatSuggestionCapability, RemoteAttachmentFileCapability, RemoteChatComposerCapability)
-	server, err := NewRemoteRelayServer(hello, receipts, hostChats.HandleHosted)
+	hostNavigation, err := NewHostChatNavigation(hostChats, hostEvents)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server, err := NewRemoteRelayServer(hello, receipts, func(ctx context.Context, request c.Request) (any, error) {
+		if request.Method == "chatNavigation.list" {
+			var input c.ChatListRead
+			if err := json.Unmarshal(request.Params, &input); err != nil {
+				return nil, err
+			}
+			return hostNavigation.History(ctx, input)
+		}
+		return hostChats.HandleHosted(ctx, request)
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1024,7 +1038,7 @@ done
 		}
 		return client, nil
 	}
-	archives := NewRemoteChatArchive(desktopChats, relay)
+	archives := NewRemoteChatArchive(desktopChats, relay, relay)
 	execution := NewRemoteChatExecution(desktopChats, archives, relay)
 	answers := make(chan c.ChatUpdatedEvent, 64)
 	desktopEvents.On(func(envelope c.RuntimeEventEnvelope) {
@@ -1567,6 +1581,59 @@ func TestSSHChatRunsOnItsHostAfterFirstSend(t *testing.T) {
 	requireSSHCode(t, err, "WORKTREE_HOST_MISMATCH")
 	if after, _ := hostStore.ReadChatSnapshot(thread, 1, nil); after.Thread.Draft != before.Thread.Draft {
 		t.Fatal("a cached owner sent a draft to the host that no longer owns the Worktree")
+	}
+}
+
+// The Sidebar lists the Chats of every connected SSH host unasked. That must
+// not connect a host, which could ask for a sign-in, and what is done to a
+// listed Chat must happen on its host although no Tab here names it.
+func TestSidebarHistoryOfSSHHosts(t *testing.T) {
+	t.Parallel()
+	f := newSSHChatFixture(t)
+	seedSQLiteThread(t, f.hostStore, "worktree", "unopened", map[string]any{"title": "Unopened", "messageCount": 1})
+	navigation, err := NewChatNavigation(f.desktopChats)
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := c.ChatListRead{WorktreeID: "worktree", ConnectedOnly: true}
+
+	events, _ := NewRuntimeEventBus("sidebar-hosts")
+	t.Cleanup(events.Close)
+	dials := 0
+	reached := make(chan struct{}, 8)
+	connections := NewSSHConnectionManager(&connectionTestTargets{}, events, "unused", func(context.Context, SSHExecutionTarget, c.SSHResolvedConfig, string, func(context.Context, SSHQuestion) (string, error)) (SSHTransport, error) {
+		dials++
+		return &connectionTestTransport{kind: "ssh2", exec: func(string) (SSHChannel, error) {
+			reached <- struct{}{}
+			return nil, errors.New("no service")
+		}}, nil
+	})
+	t.Cleanup(connections.Close)
+	hosts := NewRemoteHosts(connections, NewRelayInstaller(t.TempDir()), f.desktopStore, events)
+	t.Cleanup(hosts.Close)
+	unasked := NewRemoteChatArchive(f.desktopChats, hosts.Relay, hosts.ConnectedRelay)
+	_, err = unasked.ReadHistory(f.ctx, navigation, read)
+	requireSSHCode(t, err, "SSH_CONNECTION_REQUIRED")
+	if dials != 0 {
+		t.Fatal("listing Chats connected a host nobody asked to connect")
+	}
+	// A port forward connects a host without its service, which keeps the Chats.
+	if _, err := connections.Connect(f.ctx, f.target.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := unasked.ReadHistory(f.ctx, navigation, read); err == nil || len(reached) == 0 || dials != 1 {
+		t.Fatalf("the service was not looked for over the open connection: %v, %d dials", err, dials)
+	}
+
+	history, err := f.archives.ReadHistory(f.ctx, navigation, read)
+	if err != nil || len(history.Items) != 1 || history.Items[0].ThreadID != "unopened" {
+		t.Fatalf("the connected host's Chat is not listed: %+v, %v", history.Items, err)
+	}
+	if _, err := f.handle("chat.manage", c.ChatManageInput{Action: "archive", ThreadID: "unopened"}); err != nil {
+		t.Fatal(err)
+	}
+	if archived, err := f.hostStore.ReadChatSnapshot("unopened", 1, nil); err != nil || archived.Thread.ArchivedAt == nil {
+		t.Fatal("archiving a listed Chat did not reach its host", err)
 	}
 }
 
