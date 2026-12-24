@@ -569,15 +569,9 @@ esac
 }
 
 // Programs on a host can sign in elsewhere as this person through a forwarded
-// agent, so only a host chosen for it may reach the agent.
-func TestSSHAgentReachesOnlyAHostChosenForIt(t *testing.T) {
-	yes, no := true, false
-	imported := c.SSHTarget{SSHTargetFields: c.SSHTargetFields{Source: "ssh-config"}}
-	refused := imported
-	refused.ForwardAgent = &no
-	if !sshForwardsAgent(imported, c.SSHResolvedConfig{ForwardAgent: true}) || sshForwardsAgent(imported, c.SSHResolvedConfig{}) || sshForwardsAgent(refused, c.SSHResolvedConfig{ForwardAgent: true}) {
-		t.Fatal("an imported host does not follow its configuration and the choice made here")
-	}
+// agent, so only a host whose configuration allows it may reach the agent, and
+// only the agent named there.
+func TestSSHAgentReachesOnlyAHostConfiguredForIt(t *testing.T) {
 	dir, port, target, read := loopbackSSHD(t)
 	trust := filepath.Join(dir, "known_hosts")
 	if err := os.WriteFile(trust, []byte("[127.0.0.1]:"+strconv.Itoa(port)+" "+read("host.pub")+"\n"), 0o600); err != nil {
@@ -588,7 +582,7 @@ func TestSSHAgentReachesOnlyAHostChosenForIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = os.RemoveAll(private) }()
-	socket := filepath.Join(private, "a")
+	socket := filepath.Join(private, "my agent")
 	agent := exec.Command("ssh-agent", "-D", "-a", socket)
 	if err = agent.Start(); err != nil {
 		t.Fatal(err)
@@ -606,9 +600,12 @@ func TestSSHAgentReachesOnlyAHostChosenForIt(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	target.Target.IdentityAgent = nil
-	for _, choice := range []*bool{nil, &no, &yes} {
-		target.Target.ForwardAgent = choice
-		transport, err := NewOpenSSHTransport(target, c.SSHResolvedConfig{}, trust, "/unused-native-askpass", func(context.Context, SSHQuestion) (string, error) {
+	for _, test := range []struct {
+		configured, ambient string
+		reaches             bool
+	}{{"", socket, false}, {"no", socket, false}, {"yes", socket, true}, {socket, filepath.Join(private, "other"), true}} {
+		t.Setenv("SSH_AUTH_SOCK", test.ambient)
+		transport, err := NewOpenSSHTransport(target, c.SSHResolvedConfig{ForwardAgent: test.configured}, trust, "/unused-native-askpass", func(context.Context, SSHQuestion) (string, error) {
 			return "", errors.New("unexpected question")
 		}, nil)
 		if err != nil {
@@ -620,8 +617,8 @@ func TestSSHAgentReachesOnlyAHostChosenForIt(t *testing.T) {
 		output, err := relayCommand(ctx, transport, "ssh-add -L 2>/dev/null; exit 0", nil)
 		transport.Close()
 		reached := strings.Contains(string(output), strings.Fields(read("client.pub"))[1])
-		if err != nil || reached != (choice == &yes) {
-			t.Fatalf("agent reached=%v for choice %v: %q %v", reached, choice, output, err)
+		if err != nil || reached != test.reaches {
+			t.Fatalf("agent reached=%v with ForwardAgent %q: %q %v", reached, test.configured, output, err)
 		}
 	}
 }

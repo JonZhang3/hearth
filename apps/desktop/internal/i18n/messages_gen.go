@@ -7589,6 +7589,9 @@ func (t Translator) SourceControlUseFetchUrl() string {
 	return catalog.Format(t.Locale, "sourceControl.useFetchUrl", map[string]any{})
 }
 func (t Translator) SshAdd() string { return catalog.Format(t.Locale, "ssh.add", map[string]any{}) }
+func (t Translator) SshAdvanced() string {
+	return catalog.Format(t.Locale, "ssh.advanced", map[string]any{})
+}
 func (t Translator) SshAuthentication() string {
 	return catalog.Format(t.Locale, "ssh.authentication", map[string]any{})
 }
@@ -7643,12 +7646,6 @@ func (t Translator) SshExisting() string {
 }
 func (t Translator) SshForwardAdd() string {
 	return catalog.Format(t.Locale, "ssh.forwardAdd", map[string]any{})
-}
-func (t Translator) SshForwardAgent() string {
-	return catalog.Format(t.Locale, "ssh.forwardAgent", map[string]any{})
-}
-func (t Translator) SshForwardAgentDescription() string {
-	return catalog.Format(t.Locale, "ssh.forwardAgentDescription", map[string]any{})
 }
 func (t Translator) SshForwardHostPort(port string) string {
 	return catalog.Format(t.Locale, "ssh.forwardHostPort", map[string]any{"port": port})
@@ -8327,6 +8324,9 @@ func (t Translator) UserErrorsProviderSecretUnavailable() string {
 }
 func (t Translator) UserErrorsRateLimit() string {
 	return catalog.Format(t.Locale, "userErrors.rateLimit", map[string]any{})
+}
+func (t Translator) UserErrorsRepositoryRequired() string {
+	return catalog.Format(t.Locale, "userErrors.repositoryRequired", map[string]any{})
 }
 func (t Translator) UserErrorsScripts() string {
 	return catalog.Format(t.Locale, "userErrors.scripts", map[string]any{})

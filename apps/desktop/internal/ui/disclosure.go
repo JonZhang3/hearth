@@ -1,8 +1,10 @@
 package ui
 
 import (
-	n "github.com/egoist/mygo/ui"
 	"time"
+
+	"github.com/JonZhang3/hearth/apps/desktop/internal/icons"
+	n "github.com/egoist/mygo/ui"
 )
 
 // DisclosureState retains measured contents until their height/opacity exit ends.
@@ -10,6 +12,21 @@ type DisclosureState struct {
 	present, target        bool
 	started                time.Time
 	from, progress, height float32
+}
+
+// DisclosureButton folds and unfolds the contents that a Disclosure shows below it.
+func (t *Theme) DisclosureButton(c *n.Context, label string, open *bool) {
+	icon := "ArrowDown01Icon"
+	if *open {
+		icon = "ArrowUp01Icon"
+	}
+	// The padding only gives the focus ring room, so the text keeps the edge.
+	if t.Button(c, ButtonOptions{Label: label, Variant: ButtonText, Size: "sm", Children: func() {
+		n.Text(c, label)
+		n.Icon(c, icons.Get(icon, false)).Size(14, 14)
+	}}).AlignSelf(n.Start).PaddingX(4).MarginStart(-5).Expanded(*open).Clicked() {
+		*open = !*open
+	}
 }
 
 func (t *Theme) Disclosure(c *n.Context, s *DisclosureState, open bool, content func()) {

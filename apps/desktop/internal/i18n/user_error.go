@@ -90,6 +90,7 @@ var userErrorRules = []userErrorRule{
 	{regexp.MustCompile(`\bPROJECT_CLONE_TIMEOUT\b`), "userErrors.cloneTimeout"},
 	{regexp.MustCompile(`\bPROJECT_(?:CLONE_DESTINATION|CREATE_TARGET)_NOT_EMPTY\b`), "userErrors.projectTarget"},
 	{regexp.MustCompile(`\bPROJECT_(?:CLONE_DESTINATION|CREATE_PARENT|CREATE_TARGET|PATH)_UNAVAILABLE\b`), "userErrors.project"},
+	{regexp.MustCompile(`\bREMOTE_REPOSITORY_REQUIRED\b`), "userErrors.repositoryRequired"},
 	{regexp.MustCompile(`\bGIT_UNAVAILABLE\b`), "userErrors.gitMissing"},
 	{regexp.MustCompile(`\b(?:SSH_AUTHENTICATION_CANCELED|SSH_PASSWORDLESS_CANCELED|REMOTE_REQUEST_CANCELED|CHAT_SUBMISSION_CANCELLED)\b`), "userErrors.cancelled"},
 	{regexp.MustCompile(`(?i)\b(?:SSH_AUTHENTICATION_[A-Z_]+|AUTHENTICATION_FAILED|UNAUTHORIZED)\b|invalid[_ ]api[_ ]key|authentication failed|HTTP\s+401\b`), "userErrors.auth"},
