@@ -1051,6 +1051,38 @@ func TestTerminalLaunchHooksLeaveProviderConfigurationAlone(t *testing.T) {
 	}
 }
 
+// A launch replaces the plugin an earlier build wrote, whatever its line endings:
+// refusing it would keep the Terminal from opening. A file of the user's stays.
+func TestLaunchReplacesOnlyItsOwnPlugins(t *testing.T) {
+	t.Parallel()
+	for kind, name := range map[string]string{"opencode": filepath.Join("opencode", hookMarker, "server.js"), "pi": filepath.Join("pi", hookMarker+".ts")} {
+		hooks := &AgentHooks{root: t.TempDir()}
+		path := filepath.Join(hooks.root, name)
+		launch := func() error {
+			return hooks.attachLaunch(kind, t.TempDir(), &mcpLaunch{}, map[string]string{})
+		}
+		if err := writeHookFile(path, []byte("// "+hookMarker+"\r\nearlier build\r\n")); err != nil {
+			t.Fatal(err)
+		}
+		if err := launch(); err != nil {
+			t.Fatalf("%s: %v", kind, err)
+		}
+		if raw, err := os.ReadFile(path); err != nil || strings.Contains(string(raw), "earlier build") {
+			t.Fatalf("%s: the earlier plugin stayed: %v", kind, err)
+		}
+		const own = "// the user's own\n"
+		if err := os.WriteFile(path, []byte(own), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if launch() == nil {
+			t.Fatalf("%s: a launch took over the user's file", kind)
+		}
+		if raw, err := os.ReadFile(path); err != nil || string(raw) != own {
+			t.Fatalf("%s: a launch changed the user's file: %v", kind, err)
+		}
+	}
+}
+
 // Settings previews what a Terminal launch carries besides the user's own
 // arguments. Each Provider's status hooks must be where the preview says.
 func TestSettingsPreviewShowsWhereTheStatusHooksGo(t *testing.T) {

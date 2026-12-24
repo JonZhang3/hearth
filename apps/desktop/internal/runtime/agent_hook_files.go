@@ -125,10 +125,16 @@ func removeHookAsset(path string) error {
 	if err != nil {
 		return err
 	}
-	if !bytes.HasPrefix(raw, []byte("// "+hookMarker+"\n")) {
+	if !hasHookMarker(raw, "// "+hookMarker+"\n") {
 		return nil
 	}
 	return os.Remove(path)
+}
+
+// hasHookMarker tells whether Hearth wrote raw. Builds made on Windows wrote its
+// files with the line endings of that system.
+func hasHookMarker(raw []byte, marker string) bool {
+	return bytes.HasPrefix(bytes.ReplaceAll(raw, []byte("\r\n"), []byte("\n")), []byte(marker))
 }
 
 func reconcileHookAsset(path, marker string, data []byte) error {
@@ -140,7 +146,7 @@ func reconcileHookAsset(path, marker string, data []byte) error {
 		return err
 	}
 	raw, err := os.ReadFile(path)
-	if err == nil && !bytes.HasPrefix(raw, []byte(marker)) {
+	if err == nil && !hasHookMarker(raw, marker) {
 		return fmt.Errorf("Native hook path already belongs to another integration: %s", path)
 	}
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
