@@ -82,10 +82,7 @@ func (d *desktop) chatApprovalCard(ctx *n.Context, panel n.Element, activity c.C
 				if *expanded {
 					label = tr.ChatShowLess()
 				}
-				if t.Button(ctx, u.ButtonOptions{Label: label, Variant: u.ButtonGhost, Size: "xs", Disabled: disabled}).AlignSelf(n.End).Expanded(*expanded).Clicked() {
-					*expanded = !*expanded
-					ctx.Invalidate()
-				}
+				t.DisclosureButton(ctx, label, expanded).AlignSelf(n.End).MarginStart(0).MarginEnd(-5)
 			}
 		})
 	}
