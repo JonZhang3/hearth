@@ -23,6 +23,7 @@ const (
 	ButtonDestructiveGhost ButtonVariant = "destructive-ghost"
 	ButtonDestructive      ButtonVariant = "destructive"
 	ButtonLink             ButtonVariant = "link"
+	ButtonText             ButtonVariant = "text" // No surface of its own; the text answers the pointer.
 )
 
 const buttonXSPadding = 10
@@ -150,6 +151,11 @@ func (t *Theme) Button(c *native.Context, o ButtonOptions) native.Element {
 		}
 	case ButtonLink:
 		foreground = p.Color("primary")
+	case ButtonText:
+		foreground = p.Color("muted-foreground")
+		if hover || press {
+			foreground = p.Color("foreground")
+		}
 	default:
 		panic("unknown Hearth Button variant: " + variant)
 	}
@@ -200,7 +206,7 @@ func (t *Theme) Button(c *native.Context, o ButtonOptions) native.Element {
 	if o.InlineEnd {
 		e.PaddingEnd(inlinePad)
 	}
-	if !press || o.Grouped || variant == ButtonLink {
+	if !press || o.Grouped || variant == ButtonLink || variant == ButtonText {
 		scaleTarget = 1
 	}
 	animation := p.Animation("motion-spring", "easing-spring")

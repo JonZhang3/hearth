@@ -144,10 +144,8 @@ func (d *desktop) chatReviewGroup(ctx *n.Context, s *chatMarkdownState, comments
 				if *expanded {
 					label = d.tr.ChatReviewLess()
 				}
-				if t.Button(ctx, u.ButtonOptions{Label: label, Variant: u.ButtonGhost, Size: "sm", Children: func() { n.Text(ctx, label); d.sourceRowChevron(ctx, *expanded, 14) }}).AlignSelf(n.Start).Expanded(*expanded).Clicked() {
-					*expanded = !*expanded
-					ctx.Invalidate()
-				}
+				// In line with the text of the rows above.
+				t.DisclosureButton(ctx, label, expanded).MarginStart(5)
 			}
 		})
 	})

@@ -100,6 +100,11 @@ func (rpc *runtimeRequests) handle(ctx context.Context, request c.Request) (any,
 	if strings.HasPrefix(request.Method, "terminal.") {
 		return rpc.terminals.HandleHost(ctx, request, rpc.remoteHosts.Relay)
 	}
+	if request.Method == c.ChatCheckoutPrepareMethod {
+		return rpc.bindings.PrepareChatCheckout(ctx, request, rpc.projects, rpc.chats, func(ctx context.Context, request c.Request) (any, error) {
+			return rpc.sourceControl.HandleHost(ctx, request, rpc.remoteHosts.Relay)
+		})
+	}
 	if strings.HasPrefix(request.Method, "chat.") {
 		if result, handled, err := rpc.remoteChats.Handle(ctx, request); handled || err != nil {
 			return result, err

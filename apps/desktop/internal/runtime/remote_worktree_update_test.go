@@ -117,6 +117,14 @@ type projectTestRelay struct{ client *RemoteRPCClient }
 func (r projectTestRelay) Relay(context.Context, string) (*RemoteRPCClient, error) {
 	return r.client, nil
 }
+
+// offlineTestRelay is a host that cannot be reached.
+type offlineTestRelay struct{ projectTestRelay }
+
+func (offlineTestRelay) Relay(context.Context, string) (*RemoteRPCClient, error) {
+	return nil, sshPromptError("SSH_HOST_UNREACHABLE", "The host cannot be reached.")
+}
+
 func (r projectTestRelay) Label(string) (string, error) { return "Host", nil }
 
 func TestRemoteProjectAddRetainsIdentityAndScansOnOwningHost(t *testing.T) {
@@ -141,12 +149,15 @@ func TestRemoteProjectAddRetainsIdentityAndScansOnOwningHost(t *testing.T) {
 	defer func() { _ = remoteSessions.Close() }()
 	remoteResources := NewWorktreeResources()
 	remoteQueue := &KeyedOperationQueue{}
+	remoteSource := NewSourceControlService(NewFileService(remote, remoteResources))
 	receipts, err := OpenRemoteOperationStore(filepath.Join(t.TempDir(), "receipts.sqlite"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = receipts.Close() }()
-	server, err := NewRemoteRelayServer(relayTestHello(), receipts, func(ctx context.Context, request c.Request) (any, error) {
+	hello := relayTestHello()
+	hello.Capabilities = append(hello.Capabilities, "source-control")
+	server, err := NewRemoteRelayServer(hello, receipts, func(ctx context.Context, request c.Request) (any, error) {
 		switch request.Method {
 		case "project.directory.resolve":
 			path, err := c.ParseProjectDirectoryInput(request.Params)
@@ -170,6 +181,8 @@ func TestRemoteProjectAddRetainsIdentityAndScansOnOwningHost(t *testing.T) {
 			return remoteScripts.Handle(ctx, request)
 		case "worktree.createOptions", "worktree.references.search", "worktree.create":
 			return adder.HandleWorktreeCreation(ctx, request, remoteQueue)
+		case "git.branch":
+			return remoteSource.Handle(ctx, request)
 		case "worktree.remove.inspect":
 			var input c.WorktreeRemoveInput
 			if err := json.Unmarshal(request.Params, &input); err != nil {
@@ -313,6 +326,80 @@ func TestRemoteProjectAddRetainsIdentityAndScansOnOwningHost(t *testing.T) {
 	if _, err := os.Stat(created.Path); err != nil {
 		t.Fatal("Relay did not create the checkout", err)
 	}
+
+	// A Chat asked for a Worktree and never heard back. Sending again, with
+	// another file named by then, must find the one the host created, wait for
+	// one it is still creating, and ask anew only when nothing can come of it.
+	for _, name := range []string{"asked", "named"} {
+		if err := os.WriteFile(filepath.Join(repo, name), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	git("-C", repo, "add", ".")
+	git("-C", repo, "-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "-m", "files")
+	chats := sqliteChatService(t, desktop, snapshots)
+	landing, err := chats.CreateTab(c.ChatTabCreateInput{WorktreeID: *registered.WorktreeID, Landing: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	chat := landing.Snapshot.Thread
+	if _, err := desktop.UpdateChatDraft(c.ChatDraftUpdateInput{ThreadID: chat.ID, Draft: "Go", ExpectedDraftRevision: chat.DraftRevision,
+		Document: json.RawMessage(`{"contexts":[{"id":"file","kind":"file","label":"named","pathKind":"file"}]}`)}); err != nil {
+		t.Fatal(err)
+	}
+	asked := c.WorktreeCreateInput{OperationID: uuid.NewString(), ProjectID: create.ProjectID, BindingID: create.BindingID, BaseRef: "refs/heads/main", RequiredPaths: []string{"asked"}}
+	askedParams, _ := json.Marshal(asked)
+	if value, err = bindings.HandleWorktreeCreation(t.Context(), c.Request{Method: "worktree.create", Params: askedParams}, nil); err != nil {
+		t.Fatal(err)
+	}
+	unheard := value.(*c.WorktreeCreateResult).Worktree
+	source := NewSourceControlService(NewFileService(desktop, NewWorktreeResources()))
+	prepare := func(host *RemoteProjectBindings) (*c.ChatCheckoutResult, error) {
+		t.Helper()
+		if err := desktop.mutateChat(chat.ID, func(thread *c.ChatThread, _ *chatWrite) error {
+			thread.Checkout = &c.ChatCheckout{NewWorktree: true, Ref: asked.BaseRef, OperationID: asked.OperationID, Paths: asked.RequiredPaths}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		params, _ := json.Marshal(c.ChatCheckoutInput{ThreadID: chat.ID})
+		return host.PrepareChatCheckout(t.Context(), c.Request{ID: uuid.NewString(), Method: c.ChatCheckoutPrepareMethod, Params: params}, nil, chats,
+			func(ctx context.Context, request c.Request) (any, error) {
+				return source.HandleHost(ctx, request, projectTestRelay{client}.Relay)
+			})
+	}
+	remembers := func() {
+		t.Helper()
+		snapshot, err := desktop.ReadChatSnapshot(chat.ID, 1, nil)
+		if err != nil || snapshot.Thread.Checkout == nil || snapshot.Thread.Checkout.OperationID != asked.OperationID {
+			t.Fatalf("the Chat forgot a Worktree its host may have created: %v", err)
+		}
+	}
+	if result, err := prepare(bindings); err != nil || result.Created.Worktree.ID != unheard.ID {
+		t.Fatalf("the Worktree the host created was not found: %v", err)
+	}
+	offline := NewRemoteProjectBindings(desktop, offlineTestRelay{}, &KeyedOperationQueue{}, snapshots, NewWorktreeResources())
+	if _, err := prepare(offline); err == nil {
+		t.Fatal("a Worktree was created on a host that cannot be reached")
+	}
+	remembers()
+	if _, err := receipts.db.Exec(`UPDATE operation_receipts SET response_json=NULL WHERE id=?`, asked.OperationID); err != nil {
+		t.Fatal(err)
+	}
+	receipts.mu.Lock()
+	receipts.running[asked.OperationID] = true
+	receipts.mu.Unlock()
+	_, err = prepare(bindings)
+	requireSSHCode(t, err, "REMOTE_OUTCOME_UNKNOWN")
+	remembers()
+	receipts.mu.Lock()
+	delete(receipts.running, asked.OperationID)
+	receipts.mu.Unlock()
+	fresh, err := prepare(bindings)
+	if err != nil || fresh.Created.Worktree.ID == unheard.ID {
+		t.Fatalf("a creation its host never finished blocks the Chat for good: %v", err)
+	}
+
 	release := remoteResources.RegisterExecution(created.ID, "test-terminal", "terminal")
 	if _, err := bindings.HandleWorktreeDetach(t.Context(), created.ID, true); err == nil {
 		t.Fatal("detach did not protect the live remote terminal")

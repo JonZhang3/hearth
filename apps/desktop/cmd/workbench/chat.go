@@ -46,6 +46,7 @@ type chatAreaState struct {
 	createAfterConfiguration                 []func()
 
 	composerBranches map[composerRepository]*composerBranchList
+	composerBases    map[composerRepository]*composerBase
 
 	catalog          []c.ChatConfigurationProvider
 	catalogLoading   bool
@@ -79,6 +80,7 @@ type chatView struct {
 	// context is rebuilt by each Chat build for the Composer's Project and
 	// Worktree pickers.
 	context     chatComposerContext
+	checkout    checkoutState
 	projection  chatTimelineProjection
 	turnChanges map[string]*chatTurnChangesState
 	// agentListOpen holds the Agent summaries the user expanded or collapsed.
@@ -595,14 +597,28 @@ func canMoveEmptyChat(view *chatView) bool {
 
 func (d *desktop) chatMoveBusy(view *chatView) bool {
 	return d.sidebarNavigating || d.worktreeBusy(view.worktreeID) || d.worktreeWritePending(view.worktreeID) || d.explorer.autoSave.busy || view.saving || view.sending || view.composing ||
-		view.composerHeld || view.queueBusy || view.configuration.busy || view.composerMenu.importing
+		view.composerHeld || view.queueBusy || view.configuration.busy || view.composerMenu.importing || view.checkout.saving
 }
 
-// moveEmptyChat moves an unsent Chat to another Worktree; done, when set,
-// learns whether the move committed.
-func (d *desktop) moveEmptyChat(tab *c.ChatTab, view *chatView, id string, done func(bool)) {
+// chatPresented reports whether the main area shows tab's Chat.
+func (d *desktop) chatPresented(tab *c.ChatTab) bool {
+	session := d.presentedChatView()
+	if session == nil || session.WorktreeID != tab.WorktreeID {
+		return false
+	}
+	if d.isChatLanding(tab) {
+		return d.chatLandingVisible(session)
+	}
+	active := mainViewActiveTab(session)
+	return active != nil && *active == tab.ID
+}
+
+// moveEmptyChat moves an unsent Chat to another Worktree, where fresh, when
+// set, has it start in a new one. done, when set, learns whether the move
+// committed. The window follows a Chat that it shows.
+func (d *desktop) moveEmptyChat(tab *c.ChatTab, view *chatView, id string, fresh *c.ChatCheckout, done func(bool)) {
 	if id == tab.WorktreeID || d.chatMoveBusy(view) || d.worktreeBusy(id) || d.worktreeWritePending(id) || !canMoveEmptyChat(view) ||
-		view.snapshot.Thread.WorktreeID != tab.WorktreeID || view.presentedDraft().worktreeBound {
+		view.snapshot.Thread.WorktreeID != tab.WorktreeID || view.presentedDraft().worktreeBound && id != view.checkout.created {
 		if done != nil {
 			done(false)
 		}
@@ -615,7 +631,10 @@ func (d *desktop) moveEmptyChat(tab *c.ChatTab, view *chatView, id string, done 
 	view.composerMenu.close()
 	landing := d.isChatLanding(tab)
 	d.movingChatWorktrees = map[string]bool{tab.WorktreeID: true, id: true}
-	current := d.beginWorktreeNavigation()
+	current := func() bool { return false }
+	if d.chatPresented(tab) {
+		current = d.beginWorktreeNavigation()
+	}
 	view.composerHeld = true
 	d.runCloseWork(func() {
 		ctx := context.Background()
@@ -626,7 +645,7 @@ func (d *desktop) moveEmptyChat(tab *c.ChatTab, view *chatView, id string, done 
 		if err == nil {
 			target, err = d.client.GetChatView(ctx, id)
 			if err == nil {
-				input := c.ChatEmptyTabMoveInput{ThreadID: tab.ThreadID, TabID: tab.ID, TargetWorktreeID: id, TargetGroupID: target.FocusedGroupID}
+				input := c.ChatEmptyTabMoveInput{ThreadID: tab.ThreadID, TabID: tab.ID, TargetWorktreeID: id, TargetGroupID: target.FocusedGroupID, Checkout: fresh}
 				if landing {
 					input.TabID = ""
 				}
@@ -956,6 +975,11 @@ func (d *desktop) submitChat(view *chatView, mode c.ChatSendMode) {
 		d.openNewSideChat(view, question)
 		return
 	}
+	if view.plannedCheckout() != nil {
+		// The message waits in the Composer until its branch or Worktree is ready.
+		d.startCheckout(view, d.tr.ChatFailureUnsent(), func() { d.submitChat(view, mode) })
+		return
+	}
 	view.history.recall = composerRecall{}
 	view.draft.Set(view.input, draft.Document)
 	view.sending = true
@@ -1209,12 +1233,12 @@ func (d *desktop) chatContent(ctx *n.Context, tab *c.ChatTab) {
 			// The page moves with its draft; Runtime releases the target's own.
 			// An unsent Chat's view moves too, ending its Terminals, which run
 			// in the Worktree it leaves.
-			view.context.choose = func(id string) {
+			view.context.choose = func(id string, fresh *c.ChatCheckout) {
 				if landing {
-					d.leaveDraftPage(tab.WorktreeID, func() { d.moveEmptyChat(tab, view, id, nil) })
+					d.leaveDraftPage(tab.WorktreeID, func() { d.moveEmptyChat(tab, view, id, fresh, nil) })
 					return
 				}
-				d.endingChat(tab.WorktreeID, tab.ThreadID, false, func() { d.moveEmptyChat(tab, view, id, nil) })
+				d.endingChat(tab.WorktreeID, tab.ThreadID, false, func() { d.moveEmptyChat(tab, view, id, fresh, nil) })
 			}
 			if view.presentedDraft().worktreeBound {
 				view.context.reason = d.tr.ChatWorktreeMoveBlocked()

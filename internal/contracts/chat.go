@@ -84,9 +84,49 @@ type ChatThread struct {
 	// SideIndex numbers a side chat among its parent's side chats, from 1.
 	SideIndex int `json:"sideIndex,omitempty"`
 	// SideMode is the ChatSideMode* capability of a side chat's session.
-	SideMode  string `json:"sideMode,omitempty"`
-	CreatedAt string `json:"createdAt"`
-	UpdatedAt string `json:"updatedAt"`
+	SideMode string `json:"sideMode,omitempty"`
+	// Checkout is what an unsent Chat wants checked out before it starts.
+	Checkout  *ChatCheckout `json:"checkout,omitempty"`
+	CreatedAt string        `json:"createdAt"`
+	UpdatedAt string        `json:"updatedAt"`
+}
+
+// ChatCheckout is what an unsent Chat's first message has checked out, on the
+// host the Chat is on then: a new Worktree, or another branch in its Worktree.
+type ChatCheckout struct {
+	// NewWorktree has the Chat start in a Worktree of its own.
+	NewWorktree bool `json:"newWorktree,omitempty"`
+	// Ref is the full name of the branch the new Worktree starts from, empty
+	// for the repository's default, or of the one to switch the Worktree to.
+	Ref string `json:"ref,omitempty"`
+	// WorktreeID is the new Worktree once created, until the Chat moves there.
+	WorktreeID string `json:"worktreeId,omitempty"`
+	// OperationID names a creation whose outcome its SSH host has not told.
+	OperationID string `json:"operationId,omitempty"`
+	// Paths are the files and directories of the draft the new Worktree was
+	// asked to have, or, once created, is known to have.
+	Paths []string `json:"paths,omitempty"`
+}
+
+const (
+	// ChatCheckoutPlanMethod sets or clears an unsent Chat's Checkout.
+	ChatCheckoutPlanMethod = "chat.checkout.plan"
+	// ChatCheckoutPrepareMethod carries it out. The Chat then moves to a new
+	// Worktree like to any other.
+	ChatCheckoutPrepareMethod = "chat.checkout.prepare"
+)
+
+type ChatCheckoutInput struct {
+	ThreadID string `json:"threadId"`
+	// Checkout is read when planning; nil starts the Chat in what is there.
+	Checkout *ChatCheckout `json:"checkout,omitempty"`
+}
+
+// ChatCheckoutResult holds the Worktree created, or what the switch left.
+type ChatCheckoutResult struct {
+	Created  *WorktreeCreateResult  `json:"created,omitempty"`
+	Switched *SourceControlMutation `json:"switched,omitempty"`
+	Snapshot *ChatThreadSnapshot    `json:"snapshot,omitempty"`
 }
 
 type ChatLatestTurn struct {
@@ -432,6 +472,9 @@ type ChatEmptyTabMoveInput struct {
 	TabID            string `json:"tabId"`
 	TargetWorktreeID string `json:"targetWorktreeId"`
 	TargetGroupID    string `json:"targetGroupId"`
+	// Checkout is what the Chat plans in the target; a move drops what it
+	// planned before.
+	Checkout *ChatCheckout `json:"checkout,omitempty"`
 }
 type ChatEmptyTabMoveResult struct {
 	SourceView          *ChatView           `json:"sourceChatView"`

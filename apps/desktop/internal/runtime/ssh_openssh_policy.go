@@ -76,17 +76,18 @@ func openSSHConnectTimeout(proxied bool) []string {
 	return []string{"-o", "ConnectTimeout=" + seconds}
 }
 
-// sshForwardsAgent follows the choice made for a host in Hearth. Without one, an
-// imported host keeps what the person's own configuration says.
-func sshForwardsAgent(target c.SSHTarget, config c.SSHResolvedConfig) bool {
-	if target.ForwardAgent != nil {
-		return *target.ForwardAgent
-	}
-	return target.Source == "ssh-config" && config.ForwardAgent
+// sshForwardsAgent reports whether the person's own configuration lets programs
+// on the host use an SSH agent of this computer.
+func sshForwardsAgent(config c.SSHResolvedConfig) bool {
+	return config.ForwardAgent != "" && config.ForwardAgent != "no"
 }
 
-func openSSHAgentArgs(forwards bool) []string {
-	return []string{"-o", "ForwardAgent=" + sshYesNo(forwards)}
+func openSSHAgentArgs(config c.SSHResolvedConfig) []string {
+	agent := "no"
+	if sshForwardsAgent(config) {
+		agent = config.ForwardAgent
+	}
+	return []string{"-o", "ForwardAgent=" + strconv.Quote(agent)} // A path may have spaces.
 }
 
 func sshProxied(target c.SSHTarget, config c.SSHResolvedConfig) bool {
@@ -109,9 +110,7 @@ func openSSHArgs(control []string, target SSHExecutionTarget, config c.SSHResolv
 	if override != nil {
 		args = append(args, override...)
 	} else {
-		if forwards := sshForwardsAgent(target.Target, config); !forwards || !config.ForwardAgent {
-			args = append(args, openSSHAgentArgs(forwards)...) // Otherwise the person's own names the agent.
-		}
+		args = append(args, openSSHAgentArgs(config)...)
 		args = append(args, BuildSystemSSHArgs(target)[1:]...)
 	}
 	if jump := target.Target.ProxyJump; jump != nil && *jump != "" && *jump != "none" {

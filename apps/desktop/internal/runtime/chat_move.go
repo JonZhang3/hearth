@@ -27,7 +27,10 @@ func (service *ChatService) MoveEmptyTab(input c.ChatEmptyTabMoveInput) (*c.Chat
 		if thread.MessageCount != 0 || thread.ConfigurationLocked || thread.Status != "idle" || thread.ActiveTurnID != nil || thread.LatestTurn != nil || len(snapshot.Messages) > 0 || snapshot.HasConversationActivity() || thread.ArchivedAt != nil || len(thread.ArchiveOperation) > 0 && string(thread.ArchiveOperation) != "null" || len(thread.ComposerSubmissions) > 0 || thread.MessageQueue != nil && len(thread.MessageQueue.Items) > 0 {
 			return nil, sshPromptError("CHAT_MOVE_NOT_EMPTY", "Only an unsent Chat can move to another Worktree.")
 		}
-		if core.ChatDraftWorktreeBound(thread.DraftDocument) {
+		// The Worktree created for this Chat has the files it was checked for.
+		own := thread.Checkout != nil && thread.Checkout.WorktreeID == input.TargetWorktreeID &&
+			containsAll(thread.Checkout.Paths, draftWorktreePaths(thread.DraftDocument))
+		if !own && core.ChatDraftWorktreeBound(thread.DraftDocument) {
 			return nil, sshPromptError("CHAT_MOVE_CONTEXT_BOUND", "Remove Worktree context before moving this Chat.")
 		}
 		var hosts []string
@@ -127,7 +130,7 @@ func (service *ChatService) MoveEmptyTab(input c.ChatEmptyTabMoveInput) (*c.Chat
 			}
 			target = moved
 		}
-		thread.WorktreeID = input.TargetWorktreeID
+		thread.WorktreeID, thread.Checkout = input.TargetWorktreeID, plannedCheckout(input.Checkout)
 		if hosts[0] != hosts[1] {
 			// Each host has its own Providers and accounts, and what an Agent may
 			// do there without asking is decided for it alone.
@@ -359,7 +362,7 @@ func (service *ChatService) rehomeDraft(id string, fresh c.ChatThread) (*c.ChatT
 			len(thread.ComposerSubmissions) > 0 || core.ChatDraftWorktreeBound(thread.DraftDocument) {
 			return nil
 		}
-		thread.WorktreeID = fresh.WorktreeID
+		thread.WorktreeID, thread.Checkout = fresh.WorktreeID, nil
 		thread.ProviderInstanceID, thread.ModelID, thread.ModelOptions = fresh.ProviderInstanceID, fresh.ModelID, fresh.ModelOptions
 		thread.ProviderAccountID = fresh.ProviderAccountID
 		thread.RuntimeMode, thread.InteractionMode = fresh.RuntimeMode, fresh.InteractionMode

@@ -546,25 +546,27 @@ func (s *ChatService) startProviderWakeLocked(p *pooledProcess) {
 	input := c.ChatSendInput{ThreadID: id, CommandID: uuid.NewString(), MessageID: uuid.NewString(), Content: content, CreatedAt: chatNow(), Source: "agent-notification"}
 	turn := uuid.NewString()
 	if err == nil {
-		err = s.storage.mutateChat(id, func(thread *c.ChatThread, write *chatWrite) error {
-			if thread.ArchivedAt != nil || thread.ProviderInstanceID == nil {
-				return errors.New("the Chat is unavailable")
-			}
-			if agent, waiting := thread.AgentTurnState(); waiting && agent.Phase == c.ChatAgentTurnWaiting {
-				// The reply belongs to the Turn kept open for the Chat's Agents.
-				turn = agent.LogicalTurnID
-				setChatAgentTurn(thread, turn, c.ChatAgentTurnContinuing)
-			} else if thread.Status == "running" {
-				return errors.New("the Chat has another turn")
-			} else {
-				thread.LatestTurn = &c.ChatLatestTurn{TurnID: turn, State: "running", RequestedAt: input.CreatedAt}
-			}
-			beginDirectTurnConfiguration(thread, true)
-			thread.Status, thread.ActiveTurnID = "running", &turn
-			write.Messages = append(write.Messages, c.ChatMessage{ID: input.MessageID, ThreadID: id, Ordinal: thread.NextOrdinal, LogicalTurnID: turn, Role: "user", Source: input.Source, Stream: "assistant", Content: content, InteractionMode: thread.InteractionMode, Status: "pending", CreatedAt: input.CreatedAt, UpdatedAt: input.CreatedAt})
-			thread.NextOrdinal++
-			thread.MessageCount++
-			return nil
+		err = startUnheld(func() error {
+			return s.storage.mutateChat(id, func(thread *c.ChatThread, write *chatWrite) error {
+				if thread.ArchivedAt != nil || thread.ProviderInstanceID == nil {
+					return errors.New("the Chat is unavailable")
+				}
+				if agent, waiting := thread.AgentTurnState(); waiting && agent.Phase == c.ChatAgentTurnWaiting {
+					// The reply belongs to the Turn kept open for the Chat's Agents.
+					turn = agent.LogicalTurnID
+					setChatAgentTurn(thread, turn, c.ChatAgentTurnContinuing)
+				} else if thread.Status == "running" {
+					return errors.New("the Chat has another turn")
+				} else {
+					thread.LatestTurn = &c.ChatLatestTurn{TurnID: turn, State: "running", RequestedAt: input.CreatedAt}
+				}
+				beginDirectTurnConfiguration(thread, true)
+				thread.Status, thread.ActiveTurnID = "running", &turn
+				write.Messages = append(write.Messages, c.ChatMessage{ID: input.MessageID, ThreadID: id, Ordinal: thread.NextOrdinal, LogicalTurnID: turn, Role: "user", Source: input.Source, Stream: "assistant", Content: content, InteractionMode: thread.InteractionMode, Status: "pending", CreatedAt: input.CreatedAt, UpdatedAt: input.CreatedAt})
+				thread.NextOrdinal++
+				thread.MessageCount++
+				return nil
+			})
 		})
 	}
 	var snapshot *c.ChatThreadSnapshot

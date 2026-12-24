@@ -262,6 +262,9 @@ func (service *ChatService) startTurn(input c.ChatSendInput, browserRoute c.Brow
 		if binding.Host.Kind != "local" {
 			return sshPromptError("REMOTE_EXECUTION_REQUIRED", "This Chat must run on its Worktree host.")
 		}
+		if err := checkoutSettled(thread); err != nil {
+			return err
+		}
 		active := service.live[thread.ID]
 		if rewind != nil {
 			if active != rewind.execution {

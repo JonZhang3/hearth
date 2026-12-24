@@ -81,7 +81,7 @@ func (t *OpenSSHTransport) updateManagedIdentity(resolve func(c.SSHTarget, c.SSH
 // ForwardsAgent reports whether commands on the host may use this computer's
 // SSH agent.
 func (t *OpenSSHTransport) ForwardsAgent() bool {
-	return t.override == nil && sshForwardsAgent(t.target.Target, t.config)
+	return t.override == nil && sshForwardsAgent(t.config)
 }
 func (t *OpenSSHTransport) Exec(command string) (SSHChannel, error) {
 	if channels, err := t.sharedChannels(); err != nil {
@@ -459,7 +459,7 @@ func (t *OpenSSHTransport) launch(remote string, forwarding []string) (*OpenSSHC
 	var cmd *exec.Cmd
 	if t.master != nil {
 		// Mux clients carry no credentials and never prompt.
-		cmd = exec.Command(executable, OpenSSHMuxArgs(t.master.socket, remote, append(openSSHAgentArgs(t.ForwardsAgent()), forwarding...))...)
+		cmd = exec.Command(executable, OpenSSHMuxArgs(t.master.socket, remote, append(openSSHAgentArgs(t.config), forwarding...))...)
 		cmd.Env = os.Environ()
 	} else {
 		var err error

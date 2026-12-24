@@ -754,11 +754,9 @@ func (d *desktop) chatActivity(ctx *n.Context, view *chatView, activity c.ChatAc
 					}
 					expanded := view.expanded[activity.ID]
 					d.chatDividerNotice(ctx, "AlertCircleIcon", chatLimitNotice(tr, activity.Payload, ctx.Now()), func() {
-						button := t.Button(ctx, u.ButtonOptions{Label: tr.ChatResponseDetails(), Variant: u.ButtonGhost, Size: "sm"})
-						button.Expanded(expanded).Shrink(0)
-						if button.Clicked() {
-							view.expanded[activity.ID] = !expanded
-						}
+						open := expanded
+						t.DisclosureButton(ctx, tr.ChatResponseDetails(), &open).AlignSelf(n.Center).Shrink(0)
+						view.expanded[activity.ID] = open
 					})
 					// The Provider's own words can name the plan or who to ask.
 					if expanded {
@@ -818,11 +816,9 @@ func (d *desktop) chatActivity(ctx *n.Context, view *chatView, activity c.ChatAc
 					}
 				}
 				if full {
-					button := t.Button(ctx, u.ButtonOptions{Label: tr.ChatResponseDetails(), Variant: u.ButtonGhost, Size: "sm"})
-					button.Expanded(expanded).Shrink(0)
-					if button.Clicked() {
-						view.expanded[activity.ID] = !expanded
-					}
+					open := expanded
+					t.DisclosureButton(ctx, tr.ChatResponseDetails(), &open).AlignSelf(n.Center).Shrink(0)
+					view.expanded[activity.ID] = open
 				}
 			})
 			if expanded {

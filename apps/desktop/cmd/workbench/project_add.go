@@ -307,8 +307,8 @@ func (d *desktop) projectForm(ctx *n.Context, s *projectAddState, panel n.Elemen
 	submitted, editing := false, false
 	confirming := r.confirmation != ""
 	t.FieldGroup(ctx).Padding(16).Children(func() {
-		if r.browsing {
-			editing = d.sshDirectoryPicker(ctx, s)
+		if r.folders.open {
+			editing = d.sshDirectoryPicker(ctx, &r.folders)
 			return
 		}
 		if first != nil {
@@ -338,7 +338,8 @@ func (d *desktop) projectForm(ctx *n.Context, s *projectAddState, panel n.Elemen
 				submitted = submitted || input.Submitted()
 				if t.Button(ctx, u.ButtonOptions{Label: browse, Variant: u.ButtonOutline, Disabled: busy || confirming, InlineStart: true, Children: func() { n.Icon(ctx, icons.Get("FolderOpenIcon", false)).Size(16, 16); n.Text(ctx, tr.CommonBrowse()) }}).Clicked() {
 					if remote {
-						d.browseSSHDirectory(s, *location)
+						d.failure = ""
+						d.browseSSHDirectory(&r.folders, r.host, *location)
 					} else {
 						d.projectParent(s)
 					}
@@ -353,14 +354,11 @@ func (d *desktop) projectForm(ctx *n.Context, s *projectAddState, panel n.Elemen
 			if s.step == "clone" {
 				name, _ = c.ProjectCloneDirectory(name)
 			}
-			if name != "" && strings.TrimSpace(*location) != "" {
-				separator := string(filepath.Separator)
-				if remote {
-					separator = "/"
-				}
-				preview := strings.TrimRight(strings.TrimSpace(*location), `/\`) + separator + name
-				n.Text(ctx, preview).FillWidth().MinWidth(0).Ellipsis("…").Padding(8, 12).Radius(u.RadiusLG).BorderWidth(1).BorderColor(t.Tokens.Color("border")).Background(t.Tokens.Color("well")).Font(t.CodeFont).FontSize(t.CaptionFontSize()).FixedLineHeight(t.UIFontSize + 2).TextColor(t.Tokens.Color("muted-foreground"))
+			separator := string(filepath.Separator)
+			if remote {
+				separator = "/"
 			}
+			d.projectDestination(ctx, *location, separator, name)
 		}
 		if d.failure != "" {
 			t.FieldError(ctx, d.failure)
@@ -371,10 +369,10 @@ func (d *desktop) projectForm(ctx *n.Context, s *projectAddState, panel n.Elemen
 	})
 	d.projectFormFooter(ctx, s, func() {
 		switch {
-		case r.browsing:
-			if t.Button(ctx.Key("select-directory"), u.ButtonOptions{Label: tr.ProjectAddSelectDirectory(), Disabled: r.reading || r.listing == nil || r.browsePath != r.listing.Path}).Clicked() {
-				*location = r.listing.Path
-				r.browsing = false
+		case r.folders.open:
+			if t.Button(ctx.Key("select-directory"), u.ButtonOptions{Label: tr.ProjectAddSelectDirectory(), Disabled: !r.folders.selected()}).Clicked() {
+				*location = r.folders.path
+				r.folders.stop()
 				submitted = s.step == "open"
 			}
 		case confirming:
@@ -394,8 +392,8 @@ func (d *desktop) projectForm(ctx *n.Context, s *projectAddState, panel n.Elemen
 	switch {
 	case busy:
 	case back || !editing && panel.Shortcut(0, n.KeyBackspace):
-		if r.browsing {
-			r.stopBrowsing()
+		if r.folders.open {
+			r.folders.stop()
 		} else {
 			s.step = "source"
 			d.query = ""
@@ -407,6 +405,16 @@ func (d *desktop) projectForm(ctx *n.Context, s *projectAddState, panel n.Elemen
 	case submitted:
 		d.submitProject(s)
 	}
+}
+
+// projectDestination shows the folder that parent and name lead to, once both
+// are known.
+func (d *desktop) projectDestination(ctx *n.Context, parent, separator, name string) {
+	parent, t := strings.TrimSpace(parent), d.theme
+	if parent == "" || name == "" {
+		return
+	}
+	n.Text(ctx, strings.TrimRight(parent, `/\`)+separator+name).FillWidth().MinWidth(0).Ellipsis("…").Padding(8, 12).Radius(u.RadiusLG).BorderWidth(1).BorderColor(t.Tokens.Color("border")).Background(t.Tokens.Color("well")).Font(t.CodeFont).FontSize(t.CaptionFontSize()).FixedLineHeight(t.UIFontSize + 2).TextColor(t.Tokens.Color("muted-foreground"))
 }
 
 func (d *desktop) projectFooter(ctx *n.Context) n.Element {

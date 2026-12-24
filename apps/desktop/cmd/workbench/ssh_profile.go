@@ -20,11 +20,18 @@ type sshProfileForm struct {
 	configurationRequested                               bool
 	selectedKey                                          c.SSHPasswordlessAuthorization
 	keyOnly, keyInitialized, revoke                      bool
-	key, agent                                           n.CheckState
-	agentUnknown, agentAsked, agentChosen                bool
+	key                                                  n.CheckState
+	advanced                                             bool
+	advancedDisclosure                                   u.DisclosureState
 	confirm                                              u.DialogState
 	open, busy, fromConfig                               bool
 	id, label, host, user, port, identity, jump, message string
+}
+
+type sshProfileField struct {
+	label    string
+	value    *string
+	disabled bool
 }
 
 func (s *sshProfileForm) edit(target c.SSHTarget) {
@@ -35,36 +42,7 @@ func (s *sshProfileForm) edit(target c.SSHTarget) {
 	if target.ProxyJump != nil {
 		s.jump = *target.ProxyJump
 	}
-	if target.ForwardAgent != nil && *target.ForwardAgent {
-		s.agent = n.CheckOn
-	}
-	// Without a choice here an imported host follows its own configuration.
-	if s.fromConfig && target.ForwardAgent == nil {
-		s.agent, s.agentUnknown = n.CheckMixed, true
-	}
-}
-
-// loadSSHAgentChoice shows what the configuration of an imported host says.
-func (d *desktop) loadSSHAgentChoice(s *sshProfileForm) {
-	s.agentAsked = true
-	id := s.id
-	go func() {
-		config, err := d.client.ResolveSSHTarget(context.Background(), id)
-		mygo.RunOnMain(func() {
-			if s.id != id || !s.agentUnknown {
-				return
-			}
-			if err != nil {
-				s.message = d.tr.UserError(err, "userErrors.ssh")
-			} else {
-				s.agent, s.agentUnknown = n.CheckOff, false
-				if config.ForwardAgent {
-					s.agent = n.CheckOn
-				}
-			}
-			d.window.Invalidate()
-		})
-	}()
+	s.advanced = s.identity != "" || s.jump != ""
 }
 func (s *sshProfileForm) askRevoke(key c.SSHPasswordlessAuthorization) {
 	s.selectedKey, s.revoke, s.confirm = key, true, u.DialogState{}
@@ -101,9 +79,6 @@ func (d *desktop) sshProfileDialog(ctx *n.Context, s *sshProfileForm, onSaved fu
 			s.key = n.CheckOn
 		}
 	}
-	if s.agentUnknown && !s.agentAsked && !s.keyOnly {
-		d.loadSSHAgentChoice(s)
-	}
 	if s.keyOnly {
 		title = tr.SshPasswordlessManage()
 		desc = s.user + "@" + s.host + ":" + s.port
@@ -113,51 +88,39 @@ func (d *desktop) sshProfileDialog(ctx *n.Context, s *sshProfileForm, onSaved fu
 		panel.MaxHeight(height * .85)
 		t.DialogHeader(ctx).Children(func() { t.DialogTitle(ctx, title); t.DialogDescription(ctx, desc) })
 		submitted := false
+		fields := func(fields []sshProfileField) {
+			for _, field := range fields {
+				t.Field(ctx.Key(field.label), u.FieldLayoutOptions{}).Children(func() {
+					l := t.FieldLabel(ctx, field.label, u.LabelOptions{})
+					options := u.FieldOptions{Label: field.label, Disabled: s.busy || field.disabled}
+					if field.value == &s.jump {
+						options.Placeholder = "user@host:port"
+					}
+					var input n.Element
+					if field.value == &s.port {
+						input = t.NumberInput(ctx, field.value, u.NumberFieldOptions{FieldOptions: options, Min: 1, Max: 65535, Step: 1})
+					} else if field.value == &s.identity {
+						n.Row(ctx).FillWidth().Gap(8).AlignItems(n.Center).Children(func() {
+							input = t.Input(ctx, field.value, options).Grow(1).MinWidth(0)
+							if d.sshHostAction(ctx, tr.SshChooseIdentity(), "FolderOpenIcon", u.ButtonOutline, options.Disabled) {
+								d.chooseSSHIdentity(s)
+							}
+						})
+					} else {
+						input = t.Input(ctx, field.value, options)
+					}
+					input.LabelledBy(l)
+					if field.value == &s.label {
+						input.AutoFocus()
+					}
+					submitted = submitted || input.Submitted()
+				})
+			}
+		}
 
 		n.Column(ctx).FillWidth().Gap(16).Children(func() {
 			if !s.keyOnly {
-				for _, field := range []struct {
-					label    string
-					value    *string
-					disabled bool
-				}{{tr.SshLabel(), &s.label, false}, {tr.SshHost(), &s.host, s.fromConfig}, {tr.SshUsername(), &s.user, s.fromConfig}, {tr.SshPort(), &s.port, s.fromConfig}, {tr.SshIdentity(), &s.identity, s.fromConfig}, {tr.SshJump(), &s.jump, s.fromConfig}} {
-					t.Field(ctx.Key(field.label), u.FieldLayoutOptions{}).Children(func() {
-						l := t.FieldLabel(ctx, field.label, u.LabelOptions{})
-						options := u.FieldOptions{Label: field.label, Disabled: s.busy || field.disabled}
-						if field.value == &s.jump {
-							options.Placeholder = "user@host:port"
-						}
-						var input n.Element
-						if field.value == &s.port {
-							input = t.NumberInput(ctx, field.value, u.NumberFieldOptions{FieldOptions: options, Min: 1, Max: 65535, Step: 1})
-						} else if field.value == &s.identity {
-							n.Row(ctx).FillWidth().Gap(8).AlignItems(n.Center).Children(func() {
-								input = t.Input(ctx, field.value, options).Grow(1).MinWidth(0)
-								if d.sshHostAction(ctx, tr.SshChooseIdentity(), "FolderOpenIcon", u.ButtonOutline, options.Disabled) {
-									d.chooseSSHIdentity(s)
-								}
-							})
-						} else {
-							input = t.Input(ctx, field.value, options)
-						}
-						input.LabelledBy(l)
-						if field.value == &s.label {
-							input.AutoFocus()
-						}
-						submitted = submitted || input.Submitted()
-					})
-				}
-			}
-			if !s.keyOnly {
-				n.Row(ctx.Key("forward-agent")).FillWidth().AlignItems(n.Start).Gap(10).Children(func() {
-					before := s.agent
-					control := t.Checkbox(ctx, &s.agent, u.CheckboxOptions{Label: tr.SshForwardAgent(), Disabled: s.busy || s.agentUnknown})
-					s.agentChosen = s.agentChosen || before != s.agent
-					n.Column(ctx).Grow(1).MinWidth(0).Gap(8).Children(func() {
-						control.LabelledBy(t.FieldLabel(ctx, tr.SshForwardAgent(), u.LabelOptions{}))
-						t.FieldDescription(ctx, tr.SshForwardAgentDescription()).Wrap()
-					})
-				})
+				fields([]sshProfileField{{tr.SshLabel(), &s.label, false}, {tr.SshHost(), &s.host, s.fromConfig}, {tr.SshUsername(), &s.user, s.fromConfig}, {tr.SshPort(), &s.port, s.fromConfig}})
 			}
 			n.Row(ctx.Key("passwordless")).FillWidth().AlignItems(n.Start).Gap(10).Children(func() {
 				before := s.key
@@ -197,6 +160,16 @@ func (d *desktop) sshProfileDialog(ctx *n.Context, s *sshProfileForm, onSaved fu
 					if key.Error != nil && s.message == "" {
 						d.sshAlert(ctx, tr.UserError(&c.RuntimeError{Code: key.Error.Code, Message: key.Error.Message}, "userErrors.ssh"))
 					}
+				})
+			}
+			if !s.keyOnly {
+				n.Column(ctx.Key("advanced")).FillWidth().Children(func() {
+					t.DisclosureButton(ctx, tr.SshAdvanced(), &s.advanced)
+					t.Disclosure(ctx, &s.advancedDisclosure, s.advanced, func() {
+						n.Column(ctx).FillWidth().Gap(16).Padding(8, 0, 0, 0).Children(func() {
+							fields([]sshProfileField{{tr.SshIdentity(), &s.identity, s.fromConfig}, {tr.SshJump(), &s.jump, s.fromConfig}})
+						})
+					})
 				})
 			}
 		})
@@ -292,16 +265,12 @@ func (d *desktop) saveSSHProfile(s *sshProfileForm, onSaved func(c.SSHTarget)) {
 	if v := strings.TrimSpace(s.jump); v != "" {
 		fields.ProxyJump = &v
 	}
-	if s.agentChosen {
-		forwards := s.agent == n.CheckOn
-		fields.ForwardAgent = &forwards
-	}
 	raw, _ := json.Marshal(fields)
 	if _, err := c.ParseSSHTargetCreate(raw); err != nil {
 		s.message = tr.SshInvalid()
 		return
 	}
-	patch := c.SSHTargetUpdate{Label: &fields.Label, ForwardAgent: fields.ForwardAgent}
+	patch := c.SSHTargetUpdate{Label: &fields.Label}
 	if !s.fromConfig {
 		identity := strings.TrimSpace(s.identity)
 		jump := strings.TrimSpace(s.jump)

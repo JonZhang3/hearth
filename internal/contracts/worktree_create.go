@@ -8,6 +8,9 @@ type WorktreeCreateInput struct {
 	BaseRef             string `json:"baseRef,omitempty"`
 	BranchName          string `json:"branchName,omitempty"`
 	ReuseExistingBranch bool   `json:"reuseExistingBranch"`
+	// RequiredPaths are files and directories the base must hold. Without one
+	// of them nothing is created.
+	RequiredPaths []string `json:"requiredPaths,omitempty"`
 }
 type WorktreeCreateOptions struct {
 	SuggestedBranch string  `json:"suggestedBranch,omitempty"`

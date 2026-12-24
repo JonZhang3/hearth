@@ -215,7 +215,6 @@ func parseSSHGOutput(stdout, home string) (*c.SSHResolvedConfig, error) {
 		return v
 	}
 	boolean := func(key string) bool { v := first(key); return v != nil && strings.EqualFold(*v, "yes") }
-	forwardAgent := fallback("forwardagent", "no") // May also name the agent to forward.
 	paths := func(key string) []string {
 		result := []string{}
 		for _, line := range values[key] {
@@ -224,7 +223,7 @@ func parseSSHGOutput(stdout, home string) (*c.SSHResolvedConfig, error) {
 		return result
 	}
 	gssapi := boolean("gssapiauthentication")
-	value := map[string]any{"hostname": first("hostname"), "port": sshNumber(fallback("port", "22")), "identityFiles": paths("identityfile"), "identitiesOnly": boolean("identitiesonly"), "forwardAgent": !strings.EqualFold(forwardAgent, "no"), "gssapiAuthentication": gssapi, "controlMaster": fallback("controlmaster", "no"), "controlPersist": fallback("controlpersist", "no"), "userKnownHostsFiles": paths("userknownhostsfile"), "globalKnownHostsFiles": paths("globalknownhostsfile"), "strictHostKeyChecking": fallback("stricthostkeychecking", "ask")}
+	value := map[string]any{"hostname": first("hostname"), "port": sshNumber(fallback("port", "22")), "identityFiles": paths("identityfile"), "identitiesOnly": boolean("identitiesonly"), "forwardAgent": fallback("forwardagent", "no"), "gssapiAuthentication": gssapi, "controlMaster": fallback("controlmaster", "no"), "controlPersist": fallback("controlpersist", "no"), "userKnownHostsFiles": paths("userknownhostsfile"), "globalKnownHostsFiles": paths("globalknownhostsfile"), "strictHostKeyChecking": fallback("stricthostkeychecking", "ask")}
 	for key, pointer := range map[string]*string{"user": first("user"), "identityAgent": first("identityagent"), "proxyCommand": optional("proxycommand"), "proxyJump": optional("proxyjump"), "controlPath": optional("controlpath"), "hostKeyAlias": optional("hostkeyalias")} {
 		if pointer != nil {
 			value[key] = *pointer

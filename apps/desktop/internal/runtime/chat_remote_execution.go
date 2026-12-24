@@ -602,6 +602,9 @@ func (e *RemoteChatExecution) adopt(ctx context.Context, id string, owner archiv
 		return err
 	}
 	thread := snapshot.Thread
+	if err := checkoutSettled(&thread); err != nil {
+		return err
+	}
 	// Files attached before host-run Chats existed live on the desktop.
 	if chatDocumentHasAttachments(thread.DraftDocument) {
 		return sshPromptError("REMOTE_METHOD_UNAVAILABLE", "Remove the attachments from this draft and add them again to send it to the SSH host.")

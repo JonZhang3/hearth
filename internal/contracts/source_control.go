@@ -162,6 +162,14 @@ type SourceControlPatch struct {
 	Reason string `json:"reason,omitempty"`
 }
 
+// SourceControlChatSwitch is the git.branch action that switches a Worktree
+// for the first message of ThreadID, which names Paths. Branch is a full ref.
+const SourceControlChatSwitch = "switch-for-chat"
+
+// SourceControlChatPaths is the git.branch action that changes nothing and
+// fails unless the Worktree has Paths.
+const SourceControlChatPaths = "check-for-chat"
+
 type SourceControlMutation struct {
 	RemoteSummary     *SourceControlRemoteSummary `json:"remoteSummary,omitempty"`
 	RemoteChange      *SourceControlRemoteChange  `json:"remoteChange,omitempty"`

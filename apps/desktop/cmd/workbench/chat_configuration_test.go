@@ -96,3 +96,30 @@ func TestMovedChatStartsLikeANewOneWhereItRuns(t *testing.T) {
 		t.Fatalf("a Chat back on this machine did not start with its model: %+v", chosen)
 	}
 }
+
+// Looking at another host in the Composer's picker must not connect to it,
+// which can ask for a password. A Worktree or a base chosen there must belong
+// to that host's repository, whichever Worktree the Chat is in.
+func TestBrowsedHostIsNotConnectedAndKeepsItsOwnRepository(t *testing.T) {
+	d := &desktop{data: chatHostsFixture("server", "other")}
+	project := d.data.Projects[0]
+	project.Project.VCS = "git"
+	for i := range project.Worktrees {
+		project.Worktrees[i].Availability = "available"
+	}
+	d.sshAuth.connections = map[string]c.SSHConnectionState{"server": {Status: "disconnected"}, "other": {Status: "error"}}
+	thread := c.ChatThread{ID: "thread", WorktreeID: "here"}
+	view := &chatView{snapshot: &c.ChatThreadSnapshot{Thread: thread}, draft: app.NewChatDraftOwner(nil, thread)}
+	places := d.composerPlaces(project)
+	for _, host := range []string{"server", "other"} {
+		picker := composerWorktreePicker{ready: true, place: "binding-" + host, fresh: true}
+		// Without a client, any request made here ends the test.
+		d.presentComposerWorktrees(&picker, view, project, project.Worktrees[0], places)
+		if len(d.chat.composerBranches) != 0 || len(d.chat.composerBases) != 0 {
+			t.Fatalf("browsing %s asked the host for its branches", host)
+		}
+		if len(picker.worktrees) != 1 || picker.worktrees[0].worktree.ID != "on-"+host || picker.anchor.ID != "on-"+host {
+			t.Fatalf("%s offered another repository: %+v", host, picker.worktrees)
+		}
+	}
+}

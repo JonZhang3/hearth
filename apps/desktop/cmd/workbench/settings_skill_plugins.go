@@ -315,9 +315,7 @@ func (d *desktop) pluginDetailDialog(ctx *n.Context) {
 				if detail.License != nil {
 					name = *detail.License
 				}
-				if t.Button(ctx, u.ButtonOptions{Label: name, Variant: u.ButtonGhost, Expanded: s.license}).Justify(n.Start).Clicked() {
-					s.license = !s.license
-				}
+				t.DisclosureButton(ctx, name, &s.license)
 				if s.license {
 					n.Text(ctx, *detail.LicenseText).FillWidth().Wrap()
 				}

@@ -793,6 +793,15 @@ func (t Translator) ChatAttachmentsMoveBlocked() string {
 func (t Translator) ChatAutoAcceptPermissions() string {
 	return catalog.Format(t.Locale, "chat.autoAcceptPermissions", map[string]any{})
 }
+func (t Translator) ChatBaseBranch() string {
+	return catalog.Format(t.Locale, "chat.baseBranch", map[string]any{})
+}
+func (t Translator) ChatBranch() string {
+	return catalog.Format(t.Locale, "chat.branch", map[string]any{})
+}
+func (t Translator) ChatBranchMissing() string {
+	return catalog.Format(t.Locale, "chat.branchMissing", map[string]any{})
+}
 func (t Translator) ChatBranchingAttach() string {
 	return catalog.Format(t.Locale, "chat.branching.attach", map[string]any{})
 }
@@ -835,6 +844,9 @@ func (t Translator) ChatBuildMode() string {
 func (t Translator) ChatChangeProject() string {
 	return catalog.Format(t.Locale, "chat.changeProject", map[string]any{})
 }
+func (t Translator) ChatCheckoutPending() string {
+	return catalog.Format(t.Locale, "chat.checkoutPending", map[string]any{})
+}
 func (t Translator) ChatChooseProject() string {
 	return catalog.Format(t.Locale, "chat.chooseProject", map[string]any{})
 }
@@ -847,8 +859,17 @@ func (t Translator) ChatContextLocked() string {
 func (t Translator) ChatCopyMessage() string {
 	return catalog.Format(t.Locale, "chat.copyMessage", map[string]any{})
 }
-func (t Translator) ChatCreateOrCheckoutBranch() string {
-	return catalog.Format(t.Locale, "chat.createOrCheckoutBranch", map[string]any{})
+func (t Translator) ChatCreatedWorktreeFileMissing(path string) string {
+	return catalog.Format(t.Locale, "chat.createdWorktreeFileMissing", map[string]any{"path": path})
+}
+func (t Translator) ChatCreatingWorktree() string {
+	return catalog.Format(t.Locale, "chat.creatingWorktree", map[string]any{})
+}
+func (t Translator) ChatCustomWorktree() string {
+	return catalog.Format(t.Locale, "chat.customWorktree", map[string]any{})
+}
+func (t Translator) ChatDefaultBranch() string {
+	return catalog.Format(t.Locale, "chat.defaultBranch", map[string]any{})
 }
 func (t Translator) ChatDraftFilesDirty() string {
 	return catalog.Format(t.Locale, "chat.draftFilesDirty", map[string]any{})
@@ -983,11 +1004,17 @@ func (t Translator) ChatModelChanged(previous string, current string) string {
 func (t Translator) ChatMoreControls() string {
 	return catalog.Format(t.Locale, "chat.moreControls", map[string]any{})
 }
+func (t Translator) ChatNewWorktree() string {
+	return catalog.Format(t.Locale, "chat.newWorktree", map[string]any{})
+}
+func (t Translator) ChatNewWorktreeFileMissing(path string) string {
+	return catalog.Format(t.Locale, "chat.newWorktreeFileMissing", map[string]any{"path": path})
+}
+func (t Translator) ChatNoBranches() string {
+	return catalog.Format(t.Locale, "chat.noBranches", map[string]any{})
+}
 func (t Translator) ChatNoProject() string {
 	return catalog.Format(t.Locale, "chat.noProject", map[string]any{})
-}
-func (t Translator) ChatNoWorktrees() string {
-	return catalog.Format(t.Locale, "chat.noWorktrees", map[string]any{})
 }
 func (t Translator) ChatPermissionClaudeAcceptEdits() string {
 	return catalog.Format(t.Locale, "chat.permission.claude.acceptEdits", map[string]any{})
@@ -1109,11 +1136,14 @@ func (t Translator) ChatRuntimeMode() string {
 func (t Translator) ChatScrollToBottom() string {
 	return catalog.Format(t.Locale, "chat.scrollToBottom", map[string]any{})
 }
+func (t Translator) ChatSearchBaseBranches() string {
+	return catalog.Format(t.Locale, "chat.searchBaseBranches", map[string]any{})
+}
+func (t Translator) ChatSearchBranches() string {
+	return catalog.Format(t.Locale, "chat.searchBranches", map[string]any{})
+}
 func (t Translator) ChatSearchProjects() string {
 	return catalog.Format(t.Locale, "chat.searchProjects", map[string]any{})
-}
-func (t Translator) ChatSearchWorktrees() string {
-	return catalog.Format(t.Locale, "chat.searchWorktrees", map[string]any{})
 }
 func (t Translator) ChatSelectProject() string {
 	return catalog.Format(t.Locale, "chat.selectProject", map[string]any{})
@@ -1203,6 +1233,27 @@ func (t Translator) ChatStopping() string {
 }
 func (t Translator) ChatSuggestionHint(text string) string {
 	return catalog.Format(t.Locale, "chat.suggestionHint", map[string]any{"text": text})
+}
+func (t Translator) ChatSwitchChatRunning() string {
+	return catalog.Format(t.Locale, "chat.switchChatRunning", map[string]any{})
+}
+func (t Translator) ChatSwitchConflict() string {
+	return catalog.Format(t.Locale, "chat.switchConflict", map[string]any{})
+}
+func (t Translator) ChatSwitchDetached() string {
+	return catalog.Format(t.Locale, "chat.switchDetached", map[string]any{})
+}
+func (t Translator) ChatSwitchFileMissing(path string) string {
+	return catalog.Format(t.Locale, "chat.switchFileMissing", map[string]any{"path": path})
+}
+func (t Translator) ChatSwitchOperation() string {
+	return catalog.Format(t.Locale, "chat.switchOperation", map[string]any{})
+}
+func (t Translator) ChatSwitchWorktreeTo(worktree string) string {
+	return catalog.Format(t.Locale, "chat.switchWorktreeTo", map[string]any{"worktree": worktree})
+}
+func (t Translator) ChatSwitchingBranch() string {
+	return catalog.Format(t.Locale, "chat.switchingBranch", map[string]any{})
 }
 func (t Translator) ChatTerminalsEndConfirm() string {
 	return catalog.Format(t.Locale, "chat.terminalsEndConfirm", map[string]any{})
@@ -7592,6 +7643,9 @@ func (t Translator) SourceControlUseFetchUrl() string {
 	return catalog.Format(t.Locale, "sourceControl.useFetchUrl", map[string]any{})
 }
 func (t Translator) SshAdd() string { return catalog.Format(t.Locale, "ssh.add", map[string]any{}) }
+func (t Translator) SshAdvanced() string {
+	return catalog.Format(t.Locale, "ssh.advanced", map[string]any{})
+}
 func (t Translator) SshAuthentication() string {
 	return catalog.Format(t.Locale, "ssh.authentication", map[string]any{})
 }
@@ -7646,12 +7700,6 @@ func (t Translator) SshExisting() string {
 }
 func (t Translator) SshForwardAdd() string {
 	return catalog.Format(t.Locale, "ssh.forwardAdd", map[string]any{})
-}
-func (t Translator) SshForwardAgent() string {
-	return catalog.Format(t.Locale, "ssh.forwardAgent", map[string]any{})
-}
-func (t Translator) SshForwardAgentDescription() string {
-	return catalog.Format(t.Locale, "ssh.forwardAgentDescription", map[string]any{})
 }
 func (t Translator) SshForwardHostPort(port string) string {
 	return catalog.Format(t.Locale, "ssh.forwardHostPort", map[string]any{"port": port})
@@ -8342,6 +8390,9 @@ func (t Translator) UserErrorsProviderSecretUnavailable() string {
 }
 func (t Translator) UserErrorsRateLimit() string {
 	return catalog.Format(t.Locale, "userErrors.rateLimit", map[string]any{})
+}
+func (t Translator) UserErrorsRepositoryRequired() string {
+	return catalog.Format(t.Locale, "userErrors.repositoryRequired", map[string]any{})
 }
 func (t Translator) UserErrorsScripts() string {
 	return catalog.Format(t.Locale, "userErrors.scripts", map[string]any{})

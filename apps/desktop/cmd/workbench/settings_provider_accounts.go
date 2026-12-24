@@ -872,9 +872,7 @@ func (d *desktop) providerAccountLoginControls(ctx *n.Context, kind, instance st
 			if row.outputOpen {
 				label = tr.SettingsProviderAccountsLoginHideOutput()
 			}
-			if t.Button(ctx, u.ButtonOptions{Label: label, Variant: u.ButtonGhost, Size: "sm", MutedForeground: true, Expanded: row.outputOpen}).AlignSelf(n.Start).Clicked() {
-				row.outputOpen = !row.outputOpen
-			}
+			t.DisclosureButton(ctx, label, &row.outputOpen)
 		}
 		if interactive || row.outputOpen {
 			n.Scroll(ctx).FillWidth().MaxHeight(160).Children(func() {

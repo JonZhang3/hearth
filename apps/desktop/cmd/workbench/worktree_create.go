@@ -45,6 +45,17 @@ type sidebarWorktreeCreate struct {
 	advancedDisclosure u.DisclosureState
 }
 
+// startWorktreeCreateFrom proposes base for a new branch, whichever loads first.
+func (d *desktop) startWorktreeCreateFrom(s *sidebarWorktreeCreate, base string) {
+	ref := c.WorktreeCreateReference{Name: composerRefName(base), FullName: base, Kind: "local"}
+	if strings.HasPrefix(base, "refs/remotes/") {
+		ref.Kind = "remote"
+	} else {
+		_, ref.CheckedOut = d.worktreeCreateBranchOwners(s.project)[ref.Name]
+	}
+	s.base, s.selectedReference = base, &ref
+}
+
 func projectHasLocalBinding(p c.ProjectWithWorktrees) bool {
 	return p.HostBindings == nil || slices.ContainsFunc(*p.HostBindings, func(b c.ProjectHostBinding) bool { return b.Host.Kind == "local" })
 }
@@ -204,17 +215,7 @@ func (d *desktop) worktreeCreateDialog(ctx *n.Context) {
 			d.worktreeCreateBasePicker(ctx, s)
 		})
 		var branch n.Element
-		advanced := t.Button(ctx, u.ButtonOptions{Label: tr.WorktreeCreateAdvanced(), Variant: u.ButtonGhost, Size: "sm", Expanded: s.advanced, Children: func() {
-			n.Text(ctx, tr.WorktreeCreateAdvanced())
-			icon := "ArrowDown01Icon"
-			if s.advanced {
-				icon = "ArrowUp01Icon"
-			}
-			n.Icon(ctx, icons.Get(icon, false)).Size(14, 14)
-		}}).AlignSelf(n.Start).MarginStart(-12)
-		if advanced.Clicked() {
-			s.advanced = !s.advanced
-		}
+		t.DisclosureButton(ctx, tr.WorktreeCreateAdvanced(), &s.advanced)
 		t.Disclosure(ctx, &s.advancedDisclosure, s.advanced, func() {
 			n.Column(ctx).FillWidth().Gap(8).Children(func() {
 				placeholder := strings.TrimSpace(s.name)
@@ -292,7 +293,7 @@ func (d *desktop) worktreeCreatePlacement(ctx *n.Context, s *sidebarWorktreeCrea
 				}
 				choices = append(choices, u.SelectOption{Value: b.ID, Label: label})
 			}
-			// The last option binds this Project to an SSH host in its settings.
+			// The last option adds an SSH host to this Project.
 			choices = append(choices, u.SelectOption{Value: worktreeCreateAddSSH, Label: tr.WorktreeCreateAddSsh(), Icon: "Add01Icon", SeparatorBefore: true})
 			t.SelectChoiceWithOptions(ctx, &s.binding, choices, u.SelectChoiceOptions{
 				Label: tr.WorktreeCreateRunOn(), Disabled: s.busy, MatchTriggerWidth: true, Controlled: true,
@@ -301,22 +302,43 @@ func (d *desktop) worktreeCreatePlacement(ctx *n.Context, s *sidebarWorktreeCrea
 						return
 					}
 					if next[0] == worktreeCreateAddSSH {
-						s.open = false
-						d.openProjectSettings(ctx, s.project)
+						d.addWorktreeCreateHost(s)
 						return
 					}
-					s.binding = next[0]
-					s.options, s.refs, s.cursor, s.ordered = nil, nil, nil, nil
-					s.base, s.query, s.reuse = "", "", n.CheckOff
-					s.selectedReference = nil
-					if s.searchTimer != nil {
-						s.searchTimer.Stop()
-					}
-					s.searchSerial++
-					d.loadWorktreeCreateOptions(s)
+					d.placeWorktreeCreate(s, next[0])
 				},
 			})
 		})
+	})
+}
+
+// placeWorktreeCreate starts the form over for another host, keeping the name.
+func (d *desktop) placeWorktreeCreate(s *sidebarWorktreeCreate, binding string) {
+	s.binding = binding
+	s.options, s.refs, s.cursor, s.ordered = nil, nil, nil, nil
+	s.base, s.query, s.reuse = "", "", n.CheckOff
+	s.selectedReference = nil
+	if s.searchTimer != nil {
+		s.searchTimer.Stop()
+	}
+	s.searchSerial++
+	d.loadWorktreeCreateOptions(s)
+}
+
+// addWorktreeCreateHost adds an SSH host to the form's Project over the form,
+// which then creates the Worktree there.
+func (d *desktop) addWorktreeCreateHost(s *sidebarWorktreeCreate) {
+	i := slices.IndexFunc(d.projects(), func(p c.ProjectWithWorktrees) bool { return p.Project.ID == s.project })
+	if i < 0 {
+		return
+	}
+	d.openSSHProjectFor(d.projects()[i], func(worktree string) {
+		project, added := d.worktreeByID(worktree)
+		if d.worktreeCreate != s || !s.open || project == nil || project.Project.ID != s.project || added.BindingID == nil {
+			return
+		}
+		s.bindings = slices.Clone(*project.HostBindings)
+		d.placeWorktreeCreate(s, *added.BindingID)
 	})
 }
 
