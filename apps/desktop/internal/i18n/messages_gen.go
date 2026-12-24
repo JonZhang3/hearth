@@ -3604,15 +3604,6 @@ func (t Translator) ProjectAddActionAdding() string {
 func (t Translator) ProjectAddActionChoosing() string {
 	return catalog.Format(t.Locale, "projectAdd.actionChoosing", map[string]any{})
 }
-func (t Translator) ProjectAddActionClone() string {
-	return catalog.Format(t.Locale, "projectAdd.actionClone", map[string]any{})
-}
-func (t Translator) ProjectAddActionCreate() string {
-	return catalog.Format(t.Locale, "projectAdd.actionCreate", map[string]any{})
-}
-func (t Translator) ProjectAddActionCreating() string {
-	return catalog.Format(t.Locale, "projectAdd.actionCreating", map[string]any{})
-}
 func (t Translator) ProjectAddActionInitializing() string {
 	return catalog.Format(t.Locale, "projectAdd.actionInitializing", map[string]any{})
 }
@@ -3715,6 +3706,9 @@ func (t Translator) ProjectAddNavigate() string {
 func (t Translator) ProjectAddNoMatches() string {
 	return catalog.Format(t.Locale, "projectAdd.noMatches", map[string]any{})
 }
+func (t Translator) ProjectAddNoSubdirectories() string {
+	return catalog.Format(t.Locale, "projectAdd.noSubdirectories", map[string]any{})
+}
 func (t Translator) ProjectAddOpenAsFolder() string {
 	return catalog.Format(t.Locale, "projectAdd.openAsFolder", map[string]any{})
 }
@@ -3726,6 +3720,9 @@ func (t Translator) ProjectAddOpening() string {
 }
 func (t Translator) ProjectAddParentDescription() string {
 	return catalog.Format(t.Locale, "projectAdd.parentDescription", map[string]any{})
+}
+func (t Translator) ProjectAddParentDirectory() string {
+	return catalog.Format(t.Locale, "projectAdd.parentDirectory", map[string]any{})
 }
 func (t Translator) ProjectAddProjectCreationFailed() string {
 	return catalog.Format(t.Locale, "projectAdd.projectCreationFailed", map[string]any{})
@@ -3753,9 +3750,6 @@ func (t Translator) ProjectAddRemoteOpen() string {
 }
 func (t Translator) ProjectAddRemoteOpenDescription() string {
 	return catalog.Format(t.Locale, "projectAdd.remoteOpenDescription", map[string]any{})
-}
-func (t Translator) ProjectAddRemoteParent() string {
-	return catalog.Format(t.Locale, "projectAdd.remoteParent", map[string]any{})
 }
 func (t Translator) ProjectAddRemotePath() string {
 	return catalog.Format(t.Locale, "projectAdd.remotePath", map[string]any{})

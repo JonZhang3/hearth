@@ -1,10 +1,11 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
-	"fmt"
-	"strconv"
+	"slices"
+	"strings"
 
 	"github.com/JonZhang3/hearth/apps/desktop/internal/app"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/icons"
@@ -16,17 +17,16 @@ import (
 )
 
 type projectAddSSH struct {
-	choosingMode, browsing, reading bool
-	browsePath                      string
-	browseVersion                   int
-	listing                         *c.ProjectDirectoryListing
-	browseList                      n.ListState
+	browsing, reading bool
+	browsePath        string
+	browseVersion     int
+	listing           *c.ProjectDirectoryListing
+	browseList        n.ListState
 
 	host, path, url, name, parent, confirmation string
 	receipt, signature                          string
 	added                                       *c.ProjectAddResult
 	targets                                     []c.SSHTarget
-	mode                                        int
 	profile                                     sshProfileForm
 }
 
@@ -50,7 +50,7 @@ func (d *desktop) loadProjectAddHosts(s *projectAddState) {
 
 func (d *desktop) projectAddHost(ctx *n.Context, s *projectAddState) {
 	t, tr := d.theme, d.tr
-	n.Row(ctx).FillWidth().Padding(12).Gap(8).AlignItems(n.Center).BorderWidth(0, 0, 1, 0).BorderColor(t.Tokens.Color("border")).Children(func() {
+	n.Row(ctx).FillWidth().Padding(12, 16).Gap(8).AlignItems(n.Center).BorderWidth(0, 0, 1, 0).BorderColor(t.Tokens.Color("border")).Children(func() {
 		label := t.FieldLabel(ctx, tr.ProjectAddHost(), u.LabelOptions{}).NaturalWidth().Shrink(0).SingleLine()
 		options := []u.SelectOption{
 			{Value: "add-host", Label: tr.SshAdd(), Icon: "Add01Icon"},
@@ -82,121 +82,12 @@ func (d *desktop) projectAddHost(ctx *n.Context, s *projectAddState) {
 func (d *desktop) selectProjectAddHost(s *projectAddState, id string) {
 	r := &s.remote
 	r.host = id
-	r.browsing, r.reading = false, false
-	r.browseVersion++
-	r.path, r.url, r.name, r.parent, r.confirmation = "", "", "", "~/hearth", ""
+	r.stopBrowsing()
+	r.path, r.url, r.name, r.parent, r.confirmation = "", "", "", "~", ""
 	r.signature, r.added = "", nil
-	r.mode, r.choosingMode = 0, true
 	s.step = "source"
 	d.failure = ""
 	d.query = ""
-}
-
-func (d *desktop) projectAddSSHForm(ctx *n.Context, s *projectAddState) {
-	r := &s.remote
-	t, tr := d.theme, d.tr
-	if r.choosingMode {
-		t.CommandList(ctx, tr.ProjectAddSources(), 208, 288).Children(func() {
-			t.CommandGroup(ctx, tr.ProjectAddSources()).Children(func() {
-				for i, option := range []struct{ label, description, icon string }{
-					{tr.ProjectAddRemoteOpen(), tr.ProjectAddRemoteOpenDescription(), "FolderOpenIcon"},
-					{tr.ProjectAddCloneFromUrl(), tr.ProjectAddRemoteCloneDescription(), "FolderGitTwoIcon"},
-					{tr.ProjectAddSourceCreateTitle(), tr.ProjectAddRemoteCreateDescription(), "Add01Icon"},
-				} {
-					row := t.CommandOption(ctx.Key(option.icon), u.CommandItem{Label: option.label, Content: func() {
-						n.Icon(ctx, icons.Get(option.icon, false)).Size(20, 20).AccessHidden(true)
-						n.Column(ctx).MinWidth(0).Children(func() {
-							n.Text(ctx, option.label)
-							n.Text(ctx, option.description).FontSize(t.CaptionFontSize()).TextColor(t.Tokens.Color("muted-foreground"))
-						})
-					}}, d.projectAdding).Focusable()
-					if row.Clicked() || row.Focused() && row.Shortcut(0, n.KeyEnter) {
-						r.mode, r.choosingMode = i, false
-						d.failure = ""
-						d.window.Invalidate()
-					}
-				}
-			})
-		})
-		return
-	}
-	n.Column(ctx).FillWidth().Padding(16).Gap(12).Children(func() {
-		failure := func() {
-			if d.failure != "" {
-				t.FieldError(ctx, d.failure)
-			}
-		}
-		field := func(label string, value *string) {
-			t.Field(ctx, u.FieldLayoutOptions{}).Children(func() {
-				title := t.FieldLabel(ctx, label, u.LabelOptions{})
-				t.Input(ctx, value, u.FieldOptions{Label: label, Disabled: d.projectAdding}).LabelledBy(title)
-			})
-		}
-		pathField := func(label string, value *string) {
-			t.Field(ctx, u.FieldLayoutOptions{}).Children(func() {
-				title := t.FieldLabel(ctx, label, u.LabelOptions{})
-				n.Row(ctx).FillWidth().Gap(8).AlignItems(n.Center).Children(func() {
-					t.Input(ctx, value, u.FieldOptions{Label: label, Disabled: d.projectAdding || r.confirmation != ""}).MaxLength(4096).LabelledBy(title).Grow(1).MinWidth(0)
-					if t.Button(ctx, u.ButtonOptions{Label: tr.CommonBrowse(), Variant: u.ButtonOutline, Disabled: d.projectAdding || r.confirmation != ""}).Clicked() {
-						path := trimSSHForm(*value)
-						if path == "" {
-							path = "~"
-						}
-						r.browsing = true
-						d.readSSHDirectory(s, path)
-					}
-				})
-			})
-		}
-		if r.browsing {
-			d.sshDirectoryPicker(ctx, s)
-			return
-		}
-		if t.Button(ctx, u.ButtonOptions{Label: tr.CommonBack(), Variant: u.ButtonGhost, Disabled: d.projectAdding, Children: func() { n.Icon(ctx, icons.Get("ArrowLeft01Icon", false)).Size(16, 16); n.Text(ctx, tr.CommonBack()) }}).AlignSelf(n.Start).Clicked() {
-			r.choosingMode = true
-			r.confirmation = ""
-			d.failure = ""
-		}
-		action := tr.ProjectAddRemoteOpen()
-		switch r.mode {
-		case 1:
-			action = tr.ProjectAddClone()
-			field(tr.ProjectAddGitTitle(), &r.url)
-			pathField(tr.ProjectAddRemoteParent(), &r.parent)
-		case 2:
-			action = tr.ProjectAddCreateProject()
-			field(tr.ProjectAddName(), &r.name)
-			pathField(tr.ProjectAddRemoteParent(), &r.parent)
-		default:
-			pathField(tr.ProjectAddRemotePath(), &r.path)
-		}
-		if d.projectAdding && r.mode == 1 && r.added == nil {
-			value := float64(s.percent)
-			progress := fmt.Sprintf("%s %d%%", tr.ClonePhaseLabel(s.phase), s.percent)
-			n.Text(ctx, progress)
-			t.Progress(ctx, &value, progress)
-		}
-		failure()
-		if r.confirmation != "" {
-			n.Text(ctx, tr.ProjectAddRemoteFolderConfirmation()).Wrap()
-			n.Row(ctx).FillWidth().Justify(n.End).Gap(8).Children(func() {
-				if t.Button(ctx, u.ButtonOptions{Label: tr.SshCancel(), Variant: u.ButtonOutline, Disabled: d.projectAdding}).Clicked() {
-					r.confirmation, d.failure = "", ""
-				}
-				if t.Button(ctx, u.ButtonOptions{Label: tr.ProjectAddOpenAsFolder(), Disabled: d.projectAdding}).Clicked() {
-					d.submitSSHProject(s, "folder")
-				}
-			})
-		} else {
-			if d.projectAdding {
-				action = tr.SshSettingUp()
-			}
-			invalid := r.mode == 0 && trimSSHForm(r.path) == "" || r.mode != 0 && (trimSSHForm(r.parent) == "" || r.mode == 1 && trimSSHForm(r.url) == "" || r.mode == 2 && trimSSHForm(r.name) == "")
-			if t.Button(ctx, u.ButtonOptions{Label: action, Disabled: d.projectAdding || invalid}).FillWidth().Clicked() {
-				d.submitSSHProject(s, "detect")
-			}
-		}
-	})
 }
 
 func (d *desktop) submitSSHProject(s *projectAddState, mode string) {
@@ -205,7 +96,7 @@ func (d *desktop) submitSSHProject(s *projectAddState, mode string) {
 	}
 	r := &s.remote
 	host := r.host
-	signature := host + "\x00" + strconv.Itoa(r.mode) + "\x00" + r.path + "\x00" + r.url + "\x00" + r.name + "\x00" + r.parent + "\x00" + mode
+	signature := host + "\x00" + s.step + "\x00" + r.path + "\x00" + r.url + "\x00" + r.name + "\x00" + r.parent + "\x00" + mode
 	if r.signature != signature {
 		r.signature, r.receipt = signature, uuid.NewString()
 		r.added = nil
@@ -213,10 +104,10 @@ func (d *desktop) submitSSHProject(s *projectAddState, mode string) {
 	added := r.added
 	kind := "existing"
 	var details any = c.ProjectAddInput{Path: trimSSHForm(r.path), Mode: mode}
-	switch r.mode {
-	case 1:
+	switch s.step {
+	case "clone":
 		kind, details = "clone", c.ProjectCloneInput{OperationID: r.receipt, RemoteURL: trimSSHForm(r.url), ParentPath: trimSSHForm(r.parent)}
-	case 2:
+	case "create":
 		kind, details = "create", c.ProjectCreateInput{Name: trimSSHForm(r.name), ParentPath: trimSSHForm(r.parent)}
 	}
 	params, _ := json.Marshal(details)
@@ -289,11 +180,25 @@ func (d *desktop) submitSSHProject(s *projectAddState, mode string) {
 	})
 }
 
+func (r *projectAddSSH) stopBrowsing() {
+	r.browseVersion++
+	r.browsing, r.reading = false, false
+}
+
+func (d *desktop) browseSSHDirectory(s *projectAddState, path string) {
+	path = trimSSHForm(path)
+	if path == "" {
+		path = "~"
+	}
+	s.remote.browsing, s.remote.listing = true, nil
+	d.readSSHDirectory(s, path)
+}
+
 func (d *desktop) readSSHDirectory(s *projectAddState, path string) {
 	r := &s.remote
 	r.browseVersion++
 	version, host := r.browseVersion, r.host
-	r.reading, r.browsePath, r.listing = true, path, nil
+	r.reading, r.browsePath = true, path
 	d.failure = ""
 	release := d.authorizeSSH([]string{host})
 	go func() {
@@ -306,8 +211,13 @@ func (d *desktop) readSSHDirectory(s *projectAddState, path string) {
 			}
 			r.reading = false
 			if err != nil {
+				r.listing = nil
 				d.failure = d.tr.UserError(err, "userErrors.project")
 			} else {
+				// Hidden folders rarely hold projects, so they follow the others.
+				slices.SortStableFunc(result.Entries, func(a, b c.ProjectDirectoryEntry) int {
+					return cmp.Compare(hiddenDirectory(a.Name), hiddenDirectory(b.Name))
+				})
 				r.listing = &result
 				r.browsePath = result.Path
 				r.browseList.ScrollTo(0, n.Start)
@@ -316,58 +226,74 @@ func (d *desktop) readSSHDirectory(s *projectAddState, path string) {
 		})
 	}()
 }
-func (d *desktop) sshDirectoryPicker(ctx *n.Context, s *projectAddState) {
+
+// sshDirectoryPicker browses the directories of the host. It reports whether its
+// path field has focus.
+func (d *desktop) sshDirectoryPicker(ctx *n.Context, s *projectAddState) (editing bool) {
 	r, t, tr := &s.remote, d.theme, d.tr
+	var field n.Element
 	n.Row(ctx).FillWidth().Gap(8).Children(func() {
-		field := t.Input(ctx, &r.browsePath, u.FieldOptions{Label: tr.ProjectAddRemotePath()}).Grow(1).MinWidth(0)
-		if (t.Button(ctx, u.ButtonOptions{Label: tr.ProjectAddOpenDirectory(), Disabled: r.reading}).Clicked() || field.Submitted()) && !r.reading {
+		field = t.Input(ctx, &r.browsePath, u.FieldOptions{Label: tr.ProjectAddRemotePath()}).AutoFocus().Grow(1).MinWidth(0)
+		editing = field.Focused()
+		if (t.Button(ctx, u.ButtonOptions{Label: tr.ProjectAddOpenDirectory(), Variant: u.ButtonOutline, Disabled: r.reading}).Clicked() || field.Submitted()) && !r.reading {
 			d.readSSHDirectory(s, r.browsePath)
 		}
 	})
-	if r.reading {
-		n.Text(ctx, tr.ProjectAddLoadingDirectories())
-	} else if listing := r.listing; listing != nil {
-		parent := 0
-		if listing.ParentPath != nil {
-			parent = 1
-		}
-		count := len(listing.Entries) + parent
-		n.List(ctx.Key("folders"), &r.browseList, count).FillWidth().Height(min(256, max(128, float32(count)*32))).Rows(func(row n.ListRow) {
-			var name, path string
-			if parent == 1 && row.Index == 0 {
-				name, path = "..", *listing.ParentPath
-			} else {
-				entry := listing.Entries[row.Index-parent]
-				name, path = entry.Name, entry.Path
-			}
-			if t.Button(row.Context.Key(path), u.ButtonOptions{Label: name, Variant: u.ButtonGhost, Children: func() {
-				if name != ".." {
-					n.Icon(row.Context, icons.Get("FolderOpenIcon", false)).Size(16, 16)
+	muted := t.Tokens.Color("muted-foreground")
+	// One height for every folder keeps the rows and the buttons in place.
+	frame := n.Column(ctx.Key("folders")).FillWidth().Height(248).Radius(u.RadiusLG).Border(1, t.Tokens.Color("border")).Clip()
+	message := func(content func()) {
+		n.Row(ctx).FillWidth().Grow(1).Padding(16).Gap(8).Justify(n.Center).AlignItems(n.Center).TextColor(muted).Children(content)
+	}
+	frame.Children(func() {
+		listing := r.listing
+		if listing == nil {
+			message(func() {
+				if r.reading {
+					t.Spinner(ctx, "").Size(16, 16).AccessHidden(true)
+					n.Text(ctx, tr.ProjectAddLoadingDirectories()).Role(n.RoleStatus)
+				} else if d.failure != "" {
+					t.FieldError(ctx, d.failure).TextAlign(n.Center)
 				}
-				n.Text(row.Context, name)
-			}}).FillWidth().Justify(n.Start).Clicked() {
+			})
+			return
+		}
+		folder := func(ctx *n.Context, name, path, icon string, color n.Color) {
+			if t.Button(ctx.Key(path), u.ButtonOptions{Label: name, Variant: u.ButtonGhost, Disabled: r.reading, Children: func() {
+				n.Icon(ctx, icons.Get(icon, false)).Size(16, 16).Shrink(0).TextColor(t.Tokens.Color("icon")).AccessHidden(true)
+				n.Text(ctx, name).Grow(1).MinWidth(0).SingleLine().FontWeight(400).TextColor(color)
+			}}).FillWidth().PaddingX(8).Justify(n.Start).Clicked() {
+				field.Focus() // The row leaves with its folder.
 				d.readSSHDirectory(s, path)
 			}
-		})
-	}
-	if d.failure != "" {
-		t.FieldError(ctx, d.failure)
-	}
-	t.DialogFooter(ctx).Children(func() {
-		if t.Button(ctx, u.ButtonOptions{Label: tr.CommonCancel(), Variant: u.ButtonOutline}).Clicked() {
-			r.browseVersion++
-			r.browsing, r.reading = false, false
-			d.failure = ""
 		}
-		if t.Button(ctx, u.ButtonOptions{Label: tr.ProjectAddSelectDirectory(), Disabled: r.reading || r.listing == nil}).Clicked() {
-			path := r.listing.Path
-			r.browsing = false
-			if r.mode == 0 {
-				r.path = path
-				d.submitSSHProject(s, "detect")
-			} else {
-				r.parent = path
+		if listing.ParentPath != nil {
+			n.Column(ctx).FillWidth().Padding(4, 4, 0, 4).Children(func() {
+				folder(ctx, tr.ProjectAddParentDirectory(), *listing.ParentPath, "ArrowUp02Icon", muted)
+			})
+		}
+		if len(listing.Entries) == 0 {
+			message(func() { n.Text(ctx, tr.ProjectAddNoSubdirectories()) })
+			return
+		}
+		list := n.List(ctx, &r.browseList, len(listing.Entries)).FillWidth().Grow(1).MinHeight(0).Padding(0, 4, 4, 4).Label(tr.ProjectAddRemotePath())
+		u.DialogScrollEdges(list, t.Tokens.Color("popover"))
+		list.Rows(func(row n.ListRow) {
+			entry := listing.Entries[row.Index]
+			color := t.Tokens.Color("foreground")
+			if hiddenDirectory(entry.Name) == 1 {
+				color = muted
 			}
-		}
+			folder(row.Context, entry.Name, entry.Path, "Folder01Icon", color)
+		})
 	})
+	return editing
+}
+
+// hiddenDirectory is 1 for the name of a hidden folder and 0 for any other.
+func hiddenDirectory(name string) int {
+	if strings.HasPrefix(name, ".") {
+		return 1
+	}
+	return 0
 }

@@ -35,7 +35,7 @@ func (d *desktop) openProject() {
 	if d.projectAddBlocked() || d.palette {
 		return
 	}
-	s := &projectAddState{step: "source", remote: projectAddSSH{host: "local", parent: "~/hearth"}}
+	s := &projectAddState{step: "source", remote: projectAddSSH{host: "local", parent: "~"}}
 	d.projectAdd = s
 	d.projectCommands = u.CommandState{}
 	d.palette = true
@@ -223,23 +223,25 @@ func (d *desktop) projectPalette(ctx *n.Context) {
 			panel.TabStop(false).FocusRing(false).Focus()
 		}
 		host := func() { d.projectAddHost(ctx, s) }
-		if s.remote.host != "local" {
-			host()
-			d.projectAddSSHForm(ctx, s)
+		remote := s.remote.host != "local"
+		if s.step != "source" {
+			n.Column(ctx).FillWidth().Children(func() { host(); d.projectForm(ctx, s, panel) })
 			return
 		}
-		if s.step != "source" {
-			n.Column(ctx).FillWidth().Padding(4).Children(func() { host(); d.projectForm(ctx, s, panel) })
-			return
+		sources := []struct{ id, title, description, icon string }{
+			{"open", tr.ProjectAddFolderTitle(), tr.ProjectAddFolderDescription(), "Folder01Icon"},
+			{"clone", tr.ProjectAddCloneFromUrl(), tr.ProjectAddGitDescription(), "FolderGitTwoIcon"},
+			{"create", tr.ProjectAddSourceCreateTitle(), tr.ProjectAddSourceCreateDescription(), "Add01Icon"},
+		}
+		if remote {
+			sources[0].title, sources[0].description, sources[0].icon = tr.ProjectAddRemoteOpen(), tr.ProjectAddRemoteOpenDescription(), "FolderOpenIcon"
+			sources[1].description = tr.ProjectAddRemoteCloneDescription()
+			sources[2].description = tr.ProjectAddRemoteCreateDescription()
 		}
 		items := []u.CommandItem{}
-		for _, item := range []struct{ title, description, icon, keywords string }{
-			{tr.ProjectAddFolderTitle(), tr.ProjectAddFolderDescription(), "Folder01Icon", "local folder browse disk project"},
-			{tr.ProjectAddCloneFromUrl(), tr.ProjectAddGitDescription(), "FolderGitTwoIcon", "git url clone remote repository"},
-			{tr.ProjectAddSourceCreateTitle(), tr.ProjectAddSourceCreateDescription(), "Add01Icon", "create new project git repository"},
-		} {
-			items = append(items, u.CommandItem{ID: item.icon, Value: item.title + " " + item.description, Keywords: strings.Fields(item.keywords), Group: tr.ProjectAddSources(), Label: item.title, Disabled: d.projectAdding, Content: func() {
-				n.Icon(ctx, icons.Get(item.icon, false)).Size(20, 20).TextColor(t.Tokens.Color("icon"))
+		for _, item := range sources {
+			items = append(items, u.CommandItem{ID: item.id, Group: tr.ProjectAddSources(), Label: item.title, Disabled: d.projectAdding, Content: func() {
+				n.Icon(ctx, icons.Get(item.icon, false)).Size(20, 20).TextColor(t.Tokens.Color("icon")).AccessHidden(true)
 				n.Column(ctx).MinWidth(0).Children(func() {
 					n.Text(ctx, item.title).FontWeight(500)
 					n.Text(ctx, item.description).FontSize(t.CaptionFontSize()).FixedLineHeight(t.UIFontSize + 2).TextColor(t.Tokens.Color("muted-foreground"))
@@ -247,16 +249,13 @@ func (d *desktop) projectPalette(ctx *n.Context) {
 			}})
 		}
 		host()
-		chosen := t.Command(ctx, &d.projectCommands, &d.query, items, u.CommandOptions{Label: tr.ProjectAddSources(), NoInput: true, Disabled: d.projectAddBlocked() || d.confirmation, Loop: true, MinHeight: 208, FadeEdges: true, AfterList: func() { d.projectFooter(ctx, s, true) }})
-		if !d.projectAdding && !d.confirmation {
-			switch chosen {
-			case "Folder01Icon":
+		// A list of its own for each host takes focus from the host picker.
+		chosen := t.Command(ctx.Key("sources-"+s.remote.host), &d.projectCommands, &d.query, items, u.CommandOptions{Label: tr.ProjectAddSources(), NoInput: true, Disabled: d.projectAddBlocked() || d.confirmation, Loop: true, MinHeight: 208, FadeEdges: true, AfterList: func() { d.projectSourceFooter(ctx, s) }})
+		if chosen != "" && !d.projectAdding && !d.confirmation {
+			if chosen == "open" && !remote {
 				d.choose()
-			case "FolderGitTwoIcon":
-				s.step = "clone"
-				d.failure = ""
-			case "Add01Icon":
-				s.step = "create"
+			} else {
+				s.step = chosen
 				d.failure = ""
 			}
 		}
@@ -274,121 +273,203 @@ func (d *desktop) projectPalette(ctx *n.Context) {
 	})
 }
 
+// projectForm collects what the chosen source needs, on this computer or on the
+// selected SSH host.
 func (d *desktop) projectForm(ctx *n.Context, s *projectAddState, panel n.Element) {
-	t, tr := d.theme, d.tr
-	cloning := s.step == "clone"
+	t, tr, r := d.theme, d.tr, &s.remote
+	remote := r.host != "local"
 	busy := d.projectAdding || s.picking
-	title, description, label, placeholder := tr.ProjectAddCreateTitle(), tr.ProjectAddCreateDescription(), tr.ProjectAddName(), "my-project"
-	first, parent := &s.createName, &s.createParent
-	action := tr.ProjectAddCreateProject()
-	if cloning {
-		title, description, label, placeholder = tr.ProjectAddCloneTitle(), tr.ProjectAddCloneDescription(), tr.ProjectAddGitTitle(), "https://github.com/owner/repository.git"
-		first, parent = &s.cloneURL, &s.cloneParent
-		action = tr.ProjectAddClone()
-	}
-	if busy {
-		if cloning {
-			action = tr.ProjectAddCloning()
-		} else {
-			action = tr.ProjectAddCreating()
+	var title, description, label, placeholder, action, pending string
+	var first, location *string
+	switch s.step {
+	case "open":
+		title, description = tr.ProjectAddRemoteOpen(), tr.ProjectAddRemoteOpenDescription()
+		action, pending = tr.ProjectAddRemoteOpen(), tr.ProjectAddOpening()
+		location = &r.path
+	case "clone":
+		title, description = tr.ProjectAddCloneTitle(), tr.ProjectAddCloneDescription()
+		label, placeholder = tr.ProjectAddGitTitle(), "https://github.com/owner/repository.git"
+		action, pending = tr.ProjectAddClone(), tr.ProjectAddCloning()
+		first, location = &s.cloneURL, &s.cloneParent
+		if remote {
+			first, location = &r.url, &r.parent
+		}
+	default:
+		title, description = tr.ProjectAddCreateTitle(), tr.ProjectAddCreateDescription()
+		label, placeholder = tr.ProjectAddName(), "my-project"
+		action, pending = tr.ProjectAddCreateProject(), tr.ProjectAddCreating()
+		first, location = &s.createName, &s.createParent
+		if remote {
+			first, location = &r.name, &r.parent
 		}
 	}
+	if r.added != nil { // It is on the host, and only has to be opened here.
+		pending = tr.ProjectAddOpening()
+	}
+	if busy {
+		action = pending
+	}
 	back := false
-	n.Row(ctx).FillWidth().Padding(12, 16).Gap(12).AlignItems(n.Start).BorderWidth(0, 0, 1, 0).BorderColor(t.Tokens.Color("border")).Children(func() {
-		back = t.Button(ctx, u.ButtonOptions{Label: tr.CommonBack(), Variant: u.ButtonGhost, Size: "icon", Disabled: busy, Children: func() { n.Icon(ctx, icons.Get("ArrowLeft01Icon", false)).Size(16, 16) }}).Clicked()
+	n.Row(ctx).FillWidth().Padding(12, 16).Gap(4).AlignItems(n.Center).BorderWidth(0, 0, 1, 0).BorderColor(t.Tokens.Color("border")).Children(func() {
+		// The margin puts the arrow itself, not the button around it, on the
+		// leading edge of the form.
+		back = t.Button(ctx, u.ButtonOptions{Label: tr.CommonBack(), Variant: u.ButtonGhost, Size: "icon-sm", Disabled: busy, Children: func() { n.Icon(ctx, icons.Get("ArrowLeft01Icon", false)).Size(16, 16) }}).Margin(0, 0, 0, -11).Clicked()
 		n.Column(ctx).MinWidth(0).Gap(2).Children(func() {
 			n.Text(ctx, title).FontWeight(500)
 			n.Text(ctx, description).FontSize(t.CaptionFontSize()).FixedLineHeight(t.UIFontSize + 2).TextColor(t.Tokens.Color("muted-foreground"))
 		})
 	})
 	submitted, editing := false, false
-	t.FieldGroup(ctx).MinHeight(208).Padding(16).Children(func() {
+	confirming := r.confirmation != ""
+	t.FieldGroup(ctx).Padding(16).Children(func() {
+		if r.browsing {
+			editing = d.sshDirectoryPicker(ctx, s)
+			return
+		}
+		if first != nil {
+			t.Field(ctx, u.FieldLayoutOptions{}).Children(func() {
+				caption := t.FieldLabel(ctx, label, u.LabelOptions{})
+				input := t.Input(ctx.Key("project-first-"+s.step), first, u.FieldOptions{Label: label, Placeholder: placeholder, Disabled: busy}).LabelledBy(caption).AutoFocus()
+				editing = input.Focused()
+				submitted = input.Submitted()
+			})
+		}
 		t.Field(ctx, u.FieldLayoutOptions{}).Children(func() {
-			caption := t.FieldLabel(ctx, label, u.LabelOptions{})
-			input := t.Input(ctx.Key("project-first-"+s.step), first, u.FieldOptions{Label: label, Placeholder: placeholder, Disabled: busy}).LabelledBy(caption).AutoFocus()
-			editing = input.Focused()
-			submitted = input.Submitted()
-		})
-		t.Field(ctx, u.FieldLayoutOptions{}).Children(func() {
-			caption := t.FieldLabel(ctx, tr.ProjectAddLocation(), u.LabelOptions{})
+			name, browse := tr.ProjectAddLocation(), tr.ProjectAddChooseParent()
+			if first == nil {
+				name, browse = tr.ProjectAddRemotePath(), tr.CommonBrowse()
+			}
+			caption := t.FieldLabel(ctx, name, u.LabelOptions{})
 			n.Row(ctx).FillWidth().Gap(8).Children(func() {
-				input := t.Input(ctx.Key("project-parent-"+s.step), parent, u.FieldOptions{Label: tr.ProjectAddLocation(), Placeholder: "/path/to/projects", Disabled: busy}).LabelledBy(caption).Grow(1).Width(0)
+				key := "project-parent-" + s.step
+				if confirming { // A field of its own, so that cancelling returns focus to the path.
+					key += "-confirming"
+				}
+				input := t.Input(ctx.Key(key), location, u.FieldOptions{Label: name, Placeholder: "/path/to/projects", Disabled: busy || confirming}).MaxLength(4096).LabelledBy(caption).Grow(1).Width(0)
+				if first == nil {
+					input.AutoFocus()
+				}
 				editing = editing || input.Focused()
 				submitted = submitted || input.Submitted()
-				if t.Button(ctx, u.ButtonOptions{Label: tr.ProjectAddChooseParent(), Variant: u.ButtonOutline, Disabled: busy, InlineStart: true, Children: func() { n.Icon(ctx, icons.Get("FolderOpenIcon", false)).Size(16, 16); n.Text(ctx, tr.CommonBrowse()) }}).Clicked() {
-					d.projectParent(s)
+				if t.Button(ctx, u.ButtonOptions{Label: browse, Variant: u.ButtonOutline, Disabled: busy || confirming, InlineStart: true, Children: func() { n.Icon(ctx, icons.Get("FolderOpenIcon", false)).Size(16, 16); n.Text(ctx, tr.CommonBrowse()) }}).Clicked() {
+					if remote {
+						d.browseSSHDirectory(s, *location)
+					} else {
+						d.projectParent(s)
+					}
 				}
 			})
-			t.FieldDescription(ctx, tr.ProjectAddParentDescription())
+			if first != nil {
+				t.FieldDescription(ctx, tr.ProjectAddParentDescription())
+			}
 		})
-		name := strings.TrimSpace(*first)
-		if cloning {
-			name, _ = c.ProjectCloneDirectory(name)
-		}
-		if name != "" && strings.TrimSpace(*parent) != "" {
-			preview := strings.TrimRight(strings.TrimSpace(*parent), `/\`) + string(filepath.Separator) + name
-			n.Text(ctx, preview).FillWidth().MinWidth(0).Ellipsis("…").Padding(8, 12).Radius(u.RadiusLG).BorderWidth(1).BorderColor(t.Tokens.Color("border")).Background(t.Tokens.Color("well")).Font(t.CodeFont).FontSize(t.CaptionFontSize()).FixedLineHeight(t.UIFontSize + 2).TextColor(t.Tokens.Color("muted-foreground"))
+		if first != nil {
+			name := strings.TrimSpace(*first)
+			if s.step == "clone" {
+				name, _ = c.ProjectCloneDirectory(name)
+			}
+			if name != "" && strings.TrimSpace(*location) != "" {
+				separator := string(filepath.Separator)
+				if remote {
+					separator = "/"
+				}
+				preview := strings.TrimRight(strings.TrimSpace(*location), `/\`) + separator + name
+				n.Text(ctx, preview).FillWidth().MinWidth(0).Ellipsis("…").Padding(8, 12).Radius(u.RadiusLG).BorderWidth(1).BorderColor(t.Tokens.Color("border")).Background(t.Tokens.Color("well")).Font(t.CodeFont).FontSize(t.CaptionFontSize()).FixedLineHeight(t.UIFontSize + 2).TextColor(t.Tokens.Color("muted-foreground"))
+			}
 		}
 		if d.failure != "" {
 			t.FieldError(ctx, d.failure)
 		}
-		if t.Button(ctx, u.ButtonOptions{Label: action, Disabled: busy || strings.TrimSpace(*first) == "" || strings.TrimSpace(*parent) == ""}).FillWidth().Margin(0).Clicked() {
-			submitted = true
+		if confirming {
+			n.Text(ctx, tr.ProjectAddRemoteFolderConfirmation()).Wrap()
 		}
 	})
-	d.projectFooter(ctx, s, false)
-	if !busy && (back || !editing && panel.Shortcut(0, n.KeyBackspace)) {
-		s.step = "source"
-		d.query = ""
+	d.projectFormFooter(ctx, s, func() {
+		switch {
+		case r.browsing:
+			if t.Button(ctx.Key("select-directory"), u.ButtonOptions{Label: tr.ProjectAddSelectDirectory(), Disabled: r.reading || r.listing == nil || r.browsePath != r.listing.Path}).Clicked() {
+				*location = r.listing.Path
+				r.browsing = false
+				submitted = s.step == "open"
+			}
+		case confirming:
+			if t.Button(ctx, u.ButtonOptions{Label: tr.CommonCancel(), Variant: u.ButtonOutline, Disabled: busy}).Clicked() {
+				r.confirmation, d.failure = "", ""
+			}
+			if t.Button(ctx.Key("open-as-folder"), u.ButtonOptions{Label: tr.ProjectAddOpenAsFolder(), Disabled: busy}).AutoFocus().Clicked() {
+				d.submitSSHProject(s, "folder")
+			}
+		default:
+			empty := strings.TrimSpace(*location) == "" || first != nil && strings.TrimSpace(*first) == ""
+			if t.Button(ctx.Key("submit"), u.ButtonOptions{Label: action, Disabled: busy || empty}).Clicked() {
+				submitted = true
+			}
+		}
+	})
+	switch {
+	case busy:
+	case back || !editing && panel.Shortcut(0, n.KeyBackspace):
+		if r.browsing {
+			r.stopBrowsing()
+		} else {
+			s.step = "source"
+			d.query = ""
+			r.confirmation = ""
+		}
 		d.failure = ""
-	} else if !busy && submitted {
+	case submitted && remote:
+		d.submitSSHProject(s, "detect")
+	case submitted:
 		d.submitProject(s)
 	}
 }
 
-func (d *desktop) projectFooter(ctx *n.Context, s *projectAddState, source bool) {
+func (d *desktop) projectFooter(ctx *n.Context) n.Element {
+	t := d.theme
+	return n.Row(ctx).AlignSelf(n.Stretch).Padding(0, 16).Gap(16).AlignItems(n.Center).FontSize(t.CaptionFontSize()).TextColor(t.Tokens.Color("muted-foreground")).BorderWidth(1, 0, 0, 0).BorderColor(t.Tokens.Color("border"))
+}
+
+// projectSourceFooter names the keys that choose a source, or the wait for the
+// folder that was chosen.
+func (d *desktop) projectSourceFooter(ctx *n.Context, s *projectAddState) {
 	t, tr := d.theme, d.tr
-	row := n.Row(ctx).AlignSelf(n.Stretch).MinHeight(44).Padding(0, 16).Gap(16).FontSize(t.CaptionFontSize()).TextColor(t.Tokens.Color("muted-foreground")).AlignItems(n.Center).BorderWidth(1, 0, 0, 0).BorderColor(t.Tokens.Color("border"))
-	row.Margin(0, -4, -4, -4)
-	row.Children(func() {
+	// The margins undo the inset of the command list it closes.
+	d.projectFooter(ctx).MinHeight(44).Margin(0, -4, -4, -4).Children(func() {
 		if d.projectAdding && s.operationID != "" {
-			if s.step == "clone" {
-				row.MinHeight(56)
-				n.Column(ctx).FillWidth().Gap(8).Padding(8, 0).Children(func() {
-					n.Row(ctx).FillWidth().Children(func() {
-						n.Text(ctx, tr.ClonePhaseLabel(s.phase))
-						n.Box(ctx).Grow(1)
-						n.Text(ctx, fmt.Sprintf("%d%%", s.percent))
-					})
-					value := float64(s.percent)
-					t.Progress(ctx, &value, fmt.Sprintf("%s %d%%", tr.ClonePhaseLabel(s.phase), s.percent))
-				})
-			} else {
-				n.Text(ctx, tr.ProjectAddProjectPending(tr.ProjectAddActionCreating()))
-				n.Box(ctx).Grow(1)
-				n.Text(ctx, tr.CommonPleaseWait())
-			}
+			n.Text(ctx, tr.ProjectAddProjectPending(tr.ProjectAddActionOpening()))
+			n.Box(ctx).Grow(1)
+			n.Text(ctx, tr.CommonPleaseWait())
 			return
 		}
-		if source {
-			u.KbdGroup(ctx, func() { t.Kbd(ctx, "↑", false); t.Kbd(ctx, "↓", false); n.Text(ctx, tr.ProjectAddNavigate()) })
-		}
-		action := tr.ProjectAddActionSelect()
-		if !source {
-			if s.step == "clone" {
-				action = tr.ProjectAddActionClone()
-			} else {
-				action = tr.ProjectAddActionCreate()
-			}
-		}
+		enter := tr.ProjectAddActionSelect()
 		if s.picking {
-			action = tr.ProjectAddActionChoosing()
+			enter = tr.ProjectAddActionChoosing()
 		}
-		u.KbdGroup(ctx, func() { t.Kbd(ctx, "Enter", false); n.Text(ctx, action) })
-		if !source {
-			u.KbdGroup(ctx, func() { t.Kbd(ctx, "Backspace", false); n.Text(ctx, tr.CommonBack()) })
-		}
+		u.KbdGroup(ctx, func() { t.Kbd(ctx, "↑", false); t.Kbd(ctx, "↓", false); n.Text(ctx, tr.ProjectAddNavigate()) })
+		u.KbdGroup(ctx, func() { t.Kbd(ctx, "Enter", false); n.Text(ctx, enter) })
 		n.Box(ctx).Grow(1)
 		u.KbdGroup(ctx, func() { t.Kbd(ctx, "Esc", false); n.Text(ctx, tr.ProjectAddCloseHint()) })
+	})
+}
+
+// projectFormFooter holds the actions of a form, beside the progress of a clone.
+func (d *desktop) projectFormFooter(ctx *n.Context, s *projectAddState, actions func()) {
+	t, tr := d.theme, d.tr
+	d.projectFooter(ctx).Padding(12, 16).Children(func() {
+		n.Column(ctx).Grow(1).Width(0).Gap(6).Children(func() {
+			switch {
+			case !d.projectAdding:
+				u.KbdGroup(ctx, func() { t.Kbd(ctx, "Esc", false); n.Text(ctx, tr.ProjectAddCloseHint()) })
+			case s.step == "clone" && s.operationID != "" && s.remote.added == nil:
+				phase, percent := tr.ClonePhaseLabel(s.phase), fmt.Sprintf("%d%%", s.percent)
+				n.Row(ctx).FillWidth().Justify(n.SpaceBetween).Children(func() {
+					n.Text(ctx, phase)
+					n.Text(ctx, percent).FontFeatures("tnum")
+				})
+				value := float64(s.percent)
+				t.Progress(ctx, &value, phase+" "+percent)
+			}
+		})
+		n.Row(ctx).Shrink(0).Gap(8).Children(actions)
 	})
 }
