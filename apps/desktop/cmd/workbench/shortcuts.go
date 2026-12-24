@@ -665,7 +665,10 @@ func (d *desktop) closeActiveTab() {
 	}
 	session := d.presentedChatView()
 	if session == nil || !hasClosableTarget(session, d.rightSidebar.focusedTool) {
-		d.hideMainWindow()
+		// Elsewhere nothing could show the window again.
+		if closeButtonHidesWindow {
+			d.hideMainWindow()
+		}
 		return
 	}
 	if tool := activeSidebarTool(session, d.rightSidebar.focusedTool); tool != "" {

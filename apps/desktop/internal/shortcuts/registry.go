@@ -196,7 +196,7 @@ var commands = []Command{
 	{ID: TerminalCopy, Scope: Terminal, defaults: terminalPrimary(ui.KeyC)},
 	{ID: TerminalPaste, Scope: Terminal, defaults: terminalPrimary(ui.KeyV)},
 	{ID: TerminalSelectAll, Scope: Terminal, defaults: terminalPrimary(ui.KeyA)},
-	{ID: TerminalFind, Scope: Terminal, Editable: true, defaults: primary(ui.KeyF)},
+	{ID: TerminalFind, Scope: Terminal, Editable: true, defaults: terminalPrimary(ui.KeyF)},
 	{ID: OpenTerminalLinkInApp, Scope: TerminalLink, pointer: map[Platform]PointerBinding{Darwin: {Mods: ModMeta}, Windows: {Mods: ModCtrl}, Linux: {Mods: ModCtrl}}},
 	{ID: OpenTerminalLinkInSystem, Scope: TerminalLink, pointer: map[Platform]PointerBinding{Darwin: {Mods: ModMeta | ModShift}, Windows: {Mods: ModCtrl | ModShift}, Linux: {Mods: ModCtrl | ModShift}}},
 	{ID: BrowserAddress, Scope: Browser, Editable: true, defaults: primary(ui.KeyL)},
@@ -299,13 +299,22 @@ func scopesOverlap(a, b Scope) bool {
 
 var clipboardCommands = []CommandID{EditorCut, EditorCopy, EditorPaste, EditorUndo, EditorRedo}
 
-// AvoidsTerminal reports Ctrl-based app commands that yield to the shell outside macOS.
+// AvoidsTerminal reports app commands that yield to a focused Terminal outside
+// macOS: those on a Control key, which the shell reads, and those on a
+// Control+Shift key of the Terminal itself, such as Select All. The shell has
+// no other Control+Shift keys, so the rest keep working there.
 func AvoidsTerminal(id CommandID, p Platform, o Overrides) bool {
 	c, _ := Lookup(id)
 	if p == Darwin || id == ToggleRightSidebarAlt || id == TabRecentNext || id == TabRecentPrevious || (c.Scope != App && c.Scope != Workbench) {
 		return false
 	}
-	return Effective(id, p, o).Mods&ModCtrl != 0
+	b := Effective(id, p, o)
+	if b.Mods&ModCtrl == 0 || b.Mods&ModShift == 0 {
+		return b.Mods&ModCtrl != 0
+	}
+	return slices.ContainsFunc(commands, func(other Command) bool {
+		return other.Scope == Terminal && Effective(other.ID, p, o) == b
+	})
 }
 
 // systemKeys are the macOS application menu's own keys, such as Quit and Hide.

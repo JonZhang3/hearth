@@ -1,6 +1,8 @@
 package main
 
 import (
+	"runtime"
+	"slices"
 	"testing"
 
 	"github.com/JonZhang3/hearth/apps/desktop/internal/app"
@@ -26,5 +28,35 @@ func TestFocusedEditorKeepsItsEditingKeys(t *testing.T) {
 	}
 	if text := code.Buffer.String(); text == "line" {
 		t.Error("the editor did not indent the line")
+	}
+}
+
+// A focused shell receives its own keys. If a window command or the menu took
+// Control-W, deleting a word would close the Terminal and end its process.
+func TestFocusedTerminalKeepsShellKeys(t *testing.T) {
+	if runtime.GOOS == "darwin" {
+		t.Skip("macOS commands use Command, which the shell never reads")
+	}
+	d := &desktop{preferences: &app.PreferenceStore{}}
+	d.syncShortcutPreferences()
+	var typed []n.Key
+	window := n.NewTester(func(ctx *n.Context) {
+		d.dispatchWindowShortcuts(ctx)
+		shell := n.Box(ctx.Key("shell")).Fill().Focusable().AutoFocus().HandleInput(func(ev n.InputEvent) bool {
+			if ev.Kind == n.InputKeyDown && ev.Key != n.KeyUnknown {
+				typed = append(typed, ev.Key)
+			}
+			return true
+		})
+		d.keymap.terminalFocusSeen = shell.Focused()
+	}, 400, 300)
+	window.Frame() // The dispatch sees the focus of the previous frame.
+	window.Key(n.Ctrl, n.KeyW)
+	window.Key(n.Ctrl|n.Shift, n.KeyA)
+	if want := []n.Key{n.KeyW, n.KeyA}; !slices.Equal(typed, want) {
+		t.Errorf("the shell received %v, want %v", typed, want)
+	}
+	if d.menuOwnsKey(shortcuts.TabClose) || d.menuOwnsKey(shortcuts.NewChat) {
+		t.Error("the menu takes a key before the shell")
 	}
 }
