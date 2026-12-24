@@ -759,7 +759,21 @@ func verifyNavigationRetainsResources(t *testing.T, ctx context.Context, client 
 		pty.ConfirmedRunningProcess = true
 		_ = client.Request(closeCtx, "terminal.close", pty, nil)
 	}()
-	const proof = "hearth-pty-previous-shell"
+	output := func(want string) {
+		t.Helper()
+		deadline := time.Now().Add(3 * time.Second)
+		for time.Now().Before(deadline) {
+			var frame c.TerminalFrame
+			if err := client.Request(ctx, "terminal.frame", pty, &frame); err != nil {
+				t.Fatal(err)
+			}
+			if bytes.Contains(frame.Data, []byte(want)) {
+				return
+			}
+			time.Sleep(30 * time.Millisecond)
+		}
+		t.Fatalf("the Terminal did not show %q", want)
+	}
 	pty.Data = []byte("HEARTH_TEST_STATE='hearth-pty-previous-'\"shell\"\n")
 	if err = client.Request(ctx, "terminal.input", pty, nil); err != nil {
 		t.Fatal(err)
@@ -775,20 +789,19 @@ func verifyNavigationRetainsResources(t *testing.T, ctx context.Context, client 
 	if _, err := owner.Select(ctx, start); err != nil {
 		t.Fatal(err)
 	}
+	// Ctrl-C ends the program that runs in the Shell, and only that.
+	pty.Data = []byte("echo running-$((40+2)); sleep 60\n")
+	if err = client.Request(ctx, "terminal.input", pty, nil); err != nil {
+		t.Fatal(err)
+	}
+	output("running-42")
+	pty.Data = []byte("\x03")
+	if err = client.Request(ctx, "terminal.input", pty, nil); err != nil {
+		t.Fatal(err)
+	}
 	pty.Data = []byte("printf '%s\\n' \"$HEARTH_TEST_STATE\"\n")
 	if err = client.Request(ctx, "terminal.input", pty, nil); err != nil {
 		t.Fatal(err)
 	}
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		var frame c.TerminalFrame
-		if err = client.Request(ctx, "terminal.frame", pty, &frame); err != nil {
-			t.Fatal(err)
-		}
-		if bytes.Contains(frame.Data, []byte(proof)) {
-			return
-		}
-		time.Sleep(30 * time.Millisecond)
-	}
-	t.Fatal("returning to the Worktree did not retain the original Shell state")
+	output("hearth-pty-previous-shell")
 }

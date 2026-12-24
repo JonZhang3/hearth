@@ -72,7 +72,7 @@ func run() error {
 	if !filepath.IsAbs(options.workRoot) {
 		return errors.New("absolute --work-root is required")
 	}
-	signal.Ignore(os.Interrupt)
+	r.SurviveSignals(os.Interrupt)
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM)
 	defer stop()
 	return runRuntime(ctx, options)

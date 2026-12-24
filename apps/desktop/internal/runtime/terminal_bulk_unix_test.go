@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"strconv"
 	"syscall"
 	"testing"
 	"time"
@@ -82,5 +83,31 @@ func TestTerminalRetirementKeepsASurvivingJobInAnotherProcessGroup(t *testing.T)
 			t.Fatal("retry did not confirm the session after its job exited")
 		case <-tick.C:
 		}
+	}
+}
+
+// Ctrl-C and closing a Terminal must end what runs in it, although the process
+// that owns the Terminals outlives both signals and starts on a host with them
+// ignored.
+func TestProgramsDoNotInheritTheSignalsTheirOwnerSurvives(t *testing.T) {
+	t.Parallel()
+	const name = "^TestProgramsDoNotInheritTheSignalsTheirOwnerSurvives$"
+	if os.Args[len(os.Args)-1] == "signal-owner" {
+		SurviveSignals(os.Interrupt, syscall.SIGHUP)
+		for _, sent := range []syscall.Signal{syscall.SIGINT, syscall.SIGHUP} {
+			if err := syscall.Kill(os.Getpid(), sent); err != nil {
+				t.Fatal(err)
+			}
+			program := exec.Command("/bin/sh", "-c", `kill -"$0" $$; exit 0`, strconv.Itoa(int(sent)))
+			_ = program.Run()
+			if status, ok := program.ProcessState.Sys().(syscall.WaitStatus); !ok || !status.Signaled() || status.Signal() != sent {
+				t.Fatalf("%v did not end the program: %v", sent, program.ProcessState)
+			}
+		}
+		return
+	}
+	owner := exec.CommandContext(t.Context(), "/bin/sh", "-c", `trap '' INT HUP; exec "$0" "$@"`, os.Args[0], "-test.run="+name, "--", "signal-owner")
+	if output, err := owner.CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, output)
 	}
 }

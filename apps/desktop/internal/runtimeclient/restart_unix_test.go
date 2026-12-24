@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"strconv"
@@ -24,6 +25,8 @@ import (
 
 func init() {
 	runtimeFixtures["managed"] = managedRuntimeFixture
+	runtimeFixtures["interrupted-desktop"] = interruptedDesktopFixture
+	runtimeFixtures["program-owner"] = programOwnerFixture
 	runtimeFixtures["owned-tree-root"] = ownedTreeRootFixture
 	runtimeFixtures["owned-tree-middle"] = ownedTreeMiddleFixture
 }
@@ -116,6 +119,66 @@ func managedRuntimeFixture(args []string) int {
 		return 7
 	}
 	return 0
+}
+
+// interruptedDesktopFixture leads a process group, like a desktop started from
+// a shell, and gets the Ctrl-C that the terminal sends to the whole group.
+func interruptedDesktopFixture([]string) int {
+	hearthruntime.SurviveSignals(os.Interrupt)
+	client, err := startRuntimeFixture("program-owner")
+	if err != nil {
+		return 3
+	}
+	defer client.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := client.Request(ctx, "fixture.start", struct{}{}, nil); err != nil {
+		return 4
+	}
+	if err := syscall.Kill(0, syscall.SIGINT); err != nil {
+		return 5
+	}
+	if err := client.Request(ctx, "fixture.running", struct{}{}, nil); err != nil {
+		_, _ = fmt.Fprintln(os.Stderr, err)
+		return 6
+	}
+	return 0
+}
+
+func programOwnerFixture([]string) int {
+	hearthruntime.SurviveSignals(os.Interrupt)
+	program, ended := exec.Command("/bin/sleep", "60"), make(chan error, 1)
+	defer func() {
+		if program.Process != nil {
+			_ = program.Process.Kill()
+		}
+	}()
+	return serveRuntimeFixture(nil, func(_ context.Context, request c.Request) (any, error) {
+		if request.Method == "fixture.start" {
+			if err := program.Start(); err != nil {
+				return nil, err
+			}
+			go func() { ended <- program.Wait() }()
+			return nil, nil
+		}
+		select {
+		case err := <-ended:
+			return nil, fmt.Errorf("the Runtime's program ended: %v", err)
+		case <-time.After(300 * time.Millisecond):
+			return nil, nil
+		}
+	})
+}
+
+// Ctrl-C in the terminal Hearth was started from must not cut off the work of
+// the Runtime, such as an installer: the Runtime ends it in its own order.
+func TestInterruptingTheDesktopLeavesTheRuntimesProgramsToIt(t *testing.T) {
+	t.Parallel()
+	desktop := runtimeFixtureCommand("interrupted-desktop")
+	desktop.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if output, err := desktop.CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, output)
+	}
 }
 
 func TestSupervisedResourceRestartReplacesOnlyItsOwnedRuntime(t *testing.T) {

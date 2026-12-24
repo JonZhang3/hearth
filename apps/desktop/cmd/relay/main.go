@@ -354,12 +354,12 @@ func run() (err error) {
 		}
 		return blockers, nil
 	})
+	r.SurviveSignals(os.Interrupt, syscall.SIGHUP)
 	service, err := r.StartRemoteService(*root, server)
 	if err != nil {
 		return err
 	}
 	defer func() { err = errors.Join(err, service.Close()) }()
-	signal.Ignore(os.Interrupt)
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM)
 	defer stop()
 	select {
