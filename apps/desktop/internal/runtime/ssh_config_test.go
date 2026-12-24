@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -21,7 +22,7 @@ func TestOpenSSHChannelTrustPolicy(t *testing.T) {
 		t.Skip("system OpenSSH unavailable")
 	}
 	target := SSHExecutionTarget{Target: c.SSHTarget{SSHTargetFields: c.SSHTargetFields{Source: "manual", Host: "hearth-policy.invalid", Username: "hearth", Port: 2222}}}
-	trust := filepath.Join(t.TempDir(), "known_hosts")
+	trust := filepath.Join(t.TempDir(), "known hosts") // As under a user name with a space.
 	for _, strict := range []string{"no", "true"} {
 		for _, forward := range []bool{false, true} {
 			var forwarding []string
@@ -44,6 +45,24 @@ func TestOpenSSHChannelTrustPolicy(t *testing.T) {
 			if config.StrictHostKeyChecking != want || len(config.UserKnownHostsFiles) != 1 || config.UserKnownHostsFiles[0] != trust {
 				t.Fatalf("trust policy lost: %#v", config)
 			}
+		}
+	}
+	// ssh lists the files without quotes. A second one named relative to a folder
+	// must not cost the first, nor a space in a name split it.
+	for _, second := range []string{"relative/known_hosts", trust + "2"} {
+		if err := os.WriteFile(trust, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		output, err := exec.Command(ssh, "-G", "-F", "none", "-o", "UserKnownHostsFile="+quoteSSHOptionPath(trust)+" "+quoteSSHOptionPath(second), "hearth-policy.invalid").Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		config, err := ParseSSHGOutput(string(output))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(config.UserKnownHostsFiles, []string{trust, second}) {
+			t.Fatalf("trust files read as %q", config.UserKnownHostsFiles)
 		}
 	}
 	for _, host := range []string{"", "host\n-oProxyCommand=bad", "host\x00"} {
@@ -70,7 +89,7 @@ func TestSSHConfigForOwnSessionsDoesNotReachHearth(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	effective := strings.ToLower(string(output))
+	effective := strings.ReplaceAll(strings.ToLower(string(output)), "\r\n", "\n")
 	if !strings.Contains(effective, "clearallforwardings yes\n") || strings.Contains(effective, "remotecommand tmux") {
 		t.Fatalf("the person's session settings apply to Hearth:\n%s", output)
 	}

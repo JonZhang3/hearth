@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"math"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -64,6 +65,8 @@ func BuildSystemSSHArgs(target SSHExecutionTarget) []string {
 
 const sshWhitespace = "\u0009\u000a\u000b\u000c\u000d\u0020\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff"
 
+// splitSSHArguments splits a configuration line as OpenSSH does: a backslash is
+// part of a Windows path unless it stands before a quote, a backslash or a space.
 func splitSSHArguments(value string) []string {
 	result := []string{}
 	var current strings.Builder
@@ -71,7 +74,7 @@ func splitSSHArguments(value string) []string {
 	chars := []rune(value)
 	for i := 0; i < len(chars); i++ {
 		ch := chars[i]
-		if ch == '\\' && i+1 < len(chars) {
+		if ch == '\\' && i+1 < len(chars) && (strings.ContainsRune(`'"\`, chars[i+1]) || quote == 0 && chars[i+1] == ' ') {
 			i++
 			current.WriteRune(chars[i])
 		} else if (quote != 0 && ch == quote) || (quote == 0 && (ch == '"' || ch == '\'')) {
@@ -99,6 +102,43 @@ func expandSSHHome(value, home string) string {
 		value = home + value[1:]
 	}
 	return strings.ReplaceAll(value, "%d", home)
+}
+
+// sshReportedPaths splits the files that ssh -G lists on one line. It prints
+// them bare, so nothing tells a space in a name from one between two files: a
+// file that exists decides, and otherwise a name goes on until the next
+// absolute one.
+func sshReportedPaths(line, home string) []string {
+	parts := strings.Split(line, " ")
+	path := func(from, to int) string {
+		path := expandSSHHome(strings.Join(parts[from:to], " "), home)
+		// Windows OpenSSH leaves its own folder for all users unresolved.
+		if rest, ok := strings.CutPrefix(path, "__PROGRAMDATA__"); ok {
+			path = filepath.Clean(os.Getenv("ProgramData") + rest)
+		}
+		return path
+	}
+	absolute := func(path string) bool { return filepath.IsAbs(path) || strings.HasPrefix(path, "/") }
+	result := []string{}
+	for from := 0; from < len(parts); {
+		if parts[from] == "" {
+			from++
+			continue
+		}
+		next := from + 1
+		for next < len(parts) && !absolute(path(next, next+1)) {
+			next++
+		}
+		for to := next; to > from; to-- {
+			if info, err := os.Stat(path(from, to)); err == nil && !info.IsDir() {
+				next = to
+				break
+			}
+		}
+		result = append(result, path(from, next))
+		from = next
+	}
+	return result
 }
 
 var sshDecimalNumber = regexp.MustCompile(`^[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$`)
@@ -179,9 +219,7 @@ func parseSSHGOutput(stdout, home string) (*c.SSHResolvedConfig, error) {
 	paths := func(key string) []string {
 		result := []string{}
 		for _, line := range values[key] {
-			for _, path := range splitSSHArguments(line) {
-				result = append(result, expandSSHHome(path, home))
-			}
+			result = append(result, sshReportedPaths(line, home)...)
 		}
 		return result
 	}
