@@ -108,35 +108,6 @@ func ParseUnix(output string) []Sample {
 	}
 	return rows
 }
-func ParseWindows(output string) []Sample {
-	rows := []Sample{}
-	for _, line := range strings.Split(output, "\n") {
-		fields := strings.Split(strings.TrimSpace(line), "\t")
-		if len(fields) < 7 {
-			continue
-		}
-		id, ok := pid(fields[0], true)
-		if !ok {
-			continue
-		}
-		parent, ok := pid(fields[1], false)
-		if !ok || !decimalPattern.MatchString(fields[5]) || fields[6] == "" {
-			continue
-		}
-		kernel, user := metric(fields[3], .0001), metric(fields[4], .0001)
-		var cpu *float64
-		if kernel != nil && user != nil {
-			sum := *kernel + *user
-			cpu = &sum
-		}
-		row := Sample{PID: id, ParentPID: parent, StartedAt: fields[5], Name: processName(fields[6]), CPUMs: cpu, Memory: metric(fields[2], 1)}
-		if len(fields) == 8 && strings.EqualFold(row.Name, "hearth-cef.exe") {
-			row.RendererToken = fields[7]
-		}
-		rows = append(rows, row)
-	}
-	return rows
-}
 func ParseLinuxStat(stat string, ticksPerSecond, pageSize float64) *Sample {
 	open, close := strings.IndexByte(stat, '('), strings.LastIndexByte(stat, ')')
 	if open < 1 || close < open || ticksPerSecond <= 0 || pageSize <= 0 {

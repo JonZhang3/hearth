@@ -34,7 +34,6 @@ func command(ctx context.Context, name string, args []string, limit int, env ...
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, name, args...)
-	ConfigureCommand(cmd)
 	cmd.Env = append(append(cmd.Environ(), "LC_ALL=C", "LANG=C"), env...)
 	output := &limitedOutput{limit: limit, cancel: cancel}
 	cmd.Stdout = output
@@ -57,21 +56,16 @@ func Read(ctx context.Context) ([]Sample, error) {
 	if runtime.GOOS == "linux" {
 		return readLinux(ctx)
 	}
+	if runtime.GOOS == "windows" {
+		return readWindows(ctx)
+	}
 	// UTC lstart values match the kernel start time used by the footprint
 	// sampler and stay unambiguous across DST transitions.
-	name, args, env := "ps", []string{"-axo", "pid=,ppid=,time=,rss=,lstart=,comm="}, []string{"TZ=UTC"}
-	if runtime.GOOS == "windows" {
-		name, env = "powershell.exe", nil
-		args = []string{"-NoLogo", "-NoProfile", "-NonInteractive", "-Command", windowsScript}
-	}
-	output, samplerPID, err := command(ctx, name, args, 10*1024*1024, env...)
+	output, samplerPID, err := command(ctx, "ps", []string{"-axo", "pid=,ppid=,time=,rss=,lstart=,comm="}, 10*1024*1024, "TZ=UTC")
 	if err != nil {
 		return nil, err
 	}
 	rows := ParseUnix(output)
-	if runtime.GOOS == "windows" {
-		rows = ParseWindows(output)
-	}
 	if len(rows) == 0 {
 		return nil, errors.New("Process sampling returned no usable rows.")
 	}
@@ -98,11 +92,6 @@ func Read(ctx context.Context) ([]Sample, error) {
 	}
 	return result, nil
 }
-
-const windowsScript = "$ErrorActionPreference = 'Stop'; $ProgressPreference = 'SilentlyContinue'; " +
-	"[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new(); " +
-	"Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,WorkingSetSize,KernelModeTime,UserModeTime,CreationDate,Name,CommandLine | " +
-	"ForEach-Object { if ($_.CreationDate) { $token = ''; if ($_.Name -eq 'hearth-cef.exe' -and $_.CommandLine -match '(?:^|\\s)--hearth-renderer=([a-f0-9-]{36}\\.[0-9]+)(?:\\s|$)') { $token = $Matches[1] }; [string]::Join([char]9, @($_.ProcessId,$_.ParentProcessId,$_.WorkingSetSize,[string]$_.KernelModeTime,[string]$_.UserModeTime,$_.CreationDate.ToUniversalTime().Ticks,$_.Name,$token)) } }"
 
 var linuxUnits struct {
 	sync.Mutex

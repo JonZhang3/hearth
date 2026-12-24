@@ -5,15 +5,6 @@ import (
 	"testing"
 )
 
-// Creation counters identify an OS lifetime and must not pass through float64
-// metrics, where rounding could authorize signaling a replacement process.
-func TestWindowsSamplingPreservesCreationIdentity(t *testing.T) {
-	rows := ParseWindows("12\t1\tunknown\t-\t0\t638902345678901239\tC:\\private\\service.exe\n13\t1\t0\t0\t0\t638902345678901240\tservice.exe")
-	if len(rows) != 2 || rows[0].StartedAt != "638902345678901239" || rows[1].StartedAt != "638902345678901240" {
-		t.Fatal("creation identities rounded or lost")
-	}
-}
-
 // Parentheses in Linux comm must not shift the parent PID or start counter: that
 // would attach an unrelated process to Runtime's shutdown ownership tree.
 func TestLinuxSamplingKeepsOwnershipFieldsAfterParenthesizedName(t *testing.T) {
