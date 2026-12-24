@@ -2296,7 +2296,11 @@ func TestChatHistoricalAgentStopsWatch(t *testing.T) {
 
 func sqliteFixture(t *testing.T) (*SQLiteStorage, string) {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "recovery?#中文.sqlite")
+	name := "recovery?#中文.sqlite"
+	if runtime.GOOS == "windows" {
+		name = "recovery#中文.sqlite" // No file name may contain a question mark there.
+	}
+	path := filepath.Join(t.TempDir(), name)
 	return sqliteOpen(t, path), path
 }
 
