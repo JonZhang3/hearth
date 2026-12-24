@@ -86,7 +86,6 @@ func (f *FileService) runNotebookCell(ctx context.Context, p c.FileRequest) (*c.
 		}
 		cmd := exec.CommandContext(runCtx, binary, args...)
 		cmd.Dir = filepath.Dir(target.AbsolutePath)
-		configureNotebookProcess(cmd)
 		cmd.WaitDelay = 2 * time.Second
 		payload, err := json.Marshal(source)
 		if err != nil {
@@ -95,7 +94,7 @@ func (f *FileService) runNotebookCell(ctx context.Context, p c.FileRequest) (*c.
 		cmd.Stdin = bytes.NewReader(payload)
 		var out, stderr notebookOutput
 		cmd.Stdout, cmd.Stderr = &out, &stderr
-		err = cmd.Run()
+		err = runNotebookProcess(cmd)
 		if errors.Is(runCtx.Err(), context.Canceled) {
 			return nil, runCtx.Err()
 		}

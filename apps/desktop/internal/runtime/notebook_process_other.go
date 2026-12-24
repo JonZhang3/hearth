@@ -4,4 +4,7 @@ package runtime
 
 import "os/exec"
 
-func configureNotebookProcess(cmd *exec.Cmd) { configureProjectGit(cmd) }
+func runNotebookProcess(cmd *exec.Cmd) error {
+	configureProjectGit(cmd)
+	return cmd.Run()
+}
