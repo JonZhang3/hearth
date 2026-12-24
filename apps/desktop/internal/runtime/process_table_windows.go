@@ -165,8 +165,8 @@ func processStartMicros(pid int) int64 {
 	return start
 }
 
-// listenerArguments reads a listening process's argv, which names the
-// script an interpreter serves.
+// listenerArguments reads a process's argv, which names the script an
+// interpreter runs.
 func listenerArguments(pid int) []string {
 	_, line, ok := windowsProcessParameters(pid)
 	if !ok || line == "" {

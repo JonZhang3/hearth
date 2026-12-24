@@ -176,6 +176,7 @@ func (p *lineProcess) close() {
 // it exits, so nothing it started can overlap the next process of its session.
 func (p *lineProcess) end() {
 	if p.alive() {
+		p.letSave()
 		p.terminate()
 	}
 	p.close()

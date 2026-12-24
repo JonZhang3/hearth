@@ -1553,24 +1553,38 @@ func TestKeptServerReaperOnlyEndsOrphanedServers(t *testing.T) {
 	}
 }
 
-// A Claude CLI another client runs on a session must read as a writer, so a
-// send never resumes it twice; the process this Runtime keeps for the Chat
-// must not, and another session stays available.
-func TestClaudeSessionAccessFindsOtherWriters(t *testing.T) {
-	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
-		t.Skip("session writers are read from the process table")
+// startSessionWriter runs a stand-in for a Provider CLI that another client
+// started in dir, until the test ends.
+func startSessionWriter(t *testing.T, dir, script string, args ...string) *exec.Cmd {
+	t.Helper()
+	script = filepath.Join(t.TempDir(), script)
+	var other *exec.Cmd
+	if runtime.GOOS == "windows" {
+		binary, err := os.Executable()
+		if err != nil {
+			t.Fatal(err)
+		}
+		other = exec.Command(binary, append([]string{script}, args...)...)
+		if !strings.HasSuffix(script, ".js") {
+			other.Args = append([]string{script + ".exe"}, args...)
+		} else {
+			other.Args = append([]string{"node", "--max-old-space-size=8192", "--require", "hook.js", script}, args...)
+		}
+		other.Env = append(os.Environ(), "HEARTH_LINE_PROCESS_FIXTURE=session writer")
+	} else {
+		// The shell keeps running with the CLI's arguments, as a script launcher
+		// does, until the test closes its input; it starts no other process.
+		// It reports ready once running, since macOS /bin/sh re-executes itself
+		// and its arguments are briefly unreadable before then.
+		if err := os.MkdirAll(filepath.Dir(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(script, []byte("#!/bin/sh\necho ready\nread _\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		other = exec.Command("/bin/sh", append([]string{script}, args...)...)
 	}
-	dir := t.TempDir()
-	cli := filepath.Join(dir, "claude")
-	// The shell keeps running with the CLI's arguments, as a script launcher
-	// does, until the test closes its input; it starts no other process.
-	// It reports ready once running, since macOS /bin/sh re-executes itself
-	// and its arguments are briefly unreadable before then.
-	if err := os.WriteFile(cli, []byte("#!/bin/sh\necho ready\nread _\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	session := uuid.NewString()
-	other := exec.Command("/bin/sh", cli, "--resume", session)
+	other.Dir = dir
 	input, err := other.StdinPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -1584,8 +1598,17 @@ func TestClaudeSessionAccessFindsOtherWriters(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = input.Close(); _ = other.Process.Kill(); _ = other.Wait() })
 	if line, err := bufio.NewReader(output).ReadString('\n'); err != nil || line != "ready\n" {
-		t.Fatalf("the other Claude did not start: %q %v", line, err)
+		t.Fatalf("the other %s did not start: %q %v", filepath.Base(script), line, err)
 	}
+	return other
+}
+
+// A Claude CLI another client runs on a session must read as a writer, so a
+// send never resumes it twice; the process this Runtime keeps for the Chat
+// must not, and another session stays available.
+func TestClaudeSessionAccessFindsOtherWriters(t *testing.T) {
+	dir, session := t.TempDir(), uuid.NewString()
+	other := startSessionWriter(t, dir, "claude", "--resume", session)
 	if status := fileSessionAccess(context.Background(), "claude", session, dir, 0); status != "occupied" {
 		t.Fatalf("another client's Claude on the session read as %s, want occupied", status)
 	}
@@ -1603,31 +1626,11 @@ func TestClaudeSessionAccessFindsOtherWriters(t *testing.T) {
 // session belongs to may write it, so a send must be refused; one that works
 // elsewhere must not keep the Chat from going on.
 func TestPiInTheSessionsDirectoryMayWriteIt(t *testing.T) {
-	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
-		t.Skip("session writers are read from the process table")
-	}
 	dir, elsewhere := t.TempDir(), t.TempDir()
-	cli := filepath.Join(t.TempDir(), "pi")
-	if err := os.WriteFile(cli, []byte("#!/bin/sh\necho ready\nread _\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	other := exec.Command("/bin/sh", cli)
-	other.Dir = dir
-	input, err := other.StdinPipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	output, err := other.StdoutPipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := other.Start(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = input.Close(); _ = other.Process.Kill(); _ = other.Wait() })
-	if line, err := bufio.NewReader(output).ReadString('\n'); err != nil || line != "ready\n" {
-		t.Fatalf("the other Pi did not start: %q %v", line, err)
-	}
+	// npm installs Pi on Windows as a script that only its package names.
+	startSessionWriter(t, dir, filepath.Join("node_modules", "@earendil-works", "pi-coding-agent", "dist", "cli.js"))
+	// Another program of a package with a similar name never opens the session.
+	startSessionWriter(t, elsewhere, filepath.Join("node_modules", "pi-mcp-adapter", "index.js"))
 	for cwd, want := range map[string]string{dir: "unknown", elsewhere: "available", filepath.Join(dir, "gone"): "unknown"} {
 		if status := fileSessionAccess(t.Context(), "pi", "session.jsonl", cwd, 0); status != want {
 			t.Errorf("a session of %s reads as %s, want %s", cwd, status, want)

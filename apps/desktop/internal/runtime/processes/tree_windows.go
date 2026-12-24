@@ -111,6 +111,53 @@ func (t *Tree) Kill() {
 	}
 }
 
+var procIsProcessInJob = windows.NewLazySystemDLL("kernel32.dll").NewProc("IsProcessInJob")
+
+// Processes lists the PIDs that run in the tree.
+func (t *Tree) Processes() []int {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.job == 0 {
+		return nil
+	}
+	for size := 64; ; size *= 2 {
+		// JOBOBJECT_BASIC_PROCESS_ID_LIST: two counts, then the PIDs.
+		list := make([]uintptr, 1+size)
+		err := windows.QueryInformationJobObject(t.job, windows.JobObjectBasicProcessIdList, uintptr(unsafe.Pointer(&list[0])), uint32(len(list))*uint32(unsafe.Sizeof(list[0])), nil)
+		if errors.Is(err, windows.ERROR_MORE_DATA) {
+			continue
+		}
+		if err != nil {
+			return nil
+		}
+		listed := (*[2]uint32)(unsafe.Pointer(&list[0]))[1]
+		pids := make([]int, listed)
+		for i := range pids {
+			pids[i] = int(list[1+i])
+		}
+		return pids
+	}
+}
+
+// KillProcess ends one process if it is in the tree.
+func (t *Tree) KillProcess(pid int) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.job == 0 {
+		return
+	}
+	process, err := windows.OpenProcess(windows.PROCESS_TERMINATE|windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid))
+	if err != nil {
+		return
+	}
+	defer func() { _ = windows.CloseHandle(process) }()
+	// The PID may be another process's by now.
+	var member int32
+	if ok, _, _ := procIsProcessInJob.Call(uintptr(process), uintptr(t.job), uintptr(unsafe.Pointer(&member))); ok != 0 && member != 0 {
+		_ = windows.TerminateProcess(process, 1)
+	}
+}
+
 // Gone reports that no process of the tree runs, or that it was given up.
 func (t *Tree) Gone() bool {
 	t.mu.Lock()

@@ -115,7 +115,11 @@ func (p *chatProviderTurn) runPi(parent context.Context) (result error) {
 	seenMessages := map[string]bool{}
 	finalBlocks := map[string]bool{}
 	blockKinds := map[int]string{}
+	// The tools of a reply start after it does, and those of earlier ones have
+	// ended by then.
+	stepStarted := time.Now()
 	beginMessage := func(stamp string) {
+		stepStarted = time.Now()
 		block++
 		messageStamp = stamp
 		if stamp != "<nil>" {
@@ -408,6 +412,9 @@ func (p *chatProviderTurn) runPi(parent context.Context) (result error) {
 			// Agents run inside Pi and end only with its process.
 			if p.execution.stopped() && promptAccepted && steering == nil && !p.startedAgents() {
 				rested = process.stopTurn()
+				if rested {
+					endStrayCommands(process.cmd, stepStarted)
+				}
 			}
 			return ctx.Err()
 		}

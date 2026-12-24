@@ -312,9 +312,6 @@ func psProcessTable(ctx context.Context) ([]processRow, bool) {
 // fileSessionAccess tells whether a process that is not Hearth's writes the
 // session id, which belongs to the directory cwd.
 func fileSessionAccess(ctx context.Context, kind, id, cwd string, ownedPID int) string {
-	if goruntime.GOOS != "darwin" && goruntime.GOOS != "linux" {
-		return "unknown"
-	}
 	var rows []processRow
 	var ok bool
 	own := ownProvidersDuring(func() {
@@ -345,11 +342,15 @@ func fileSessionAccess(ctx context.Context, kind, id, cwd string, ownedPID int) 
 			others = append(others, row)
 		}
 	}
-	names := []string{kind}
-	if kind == "pi" {
-		names = append(names, "pi-coding-agent")
+	if goruntime.GOOS == "windows" {
+		// The table there has no argv, which names the script node runs.
+		for i, row := range others {
+			if args := listenerArguments(row.pid); len(args) > 0 {
+				others[i].args = args
+			}
+		}
 	}
-	others = slices.DeleteFunc(others, func(row processRow) bool { return !providerSessionProcess(row, names) })
+	others = slices.DeleteFunc(others, func(row processRow) bool { return !providerSessionProcess(row, kind) })
 	if providerSessionProcessMatch(others, id) {
 		return "occupied"
 	}
@@ -378,16 +379,58 @@ func otherDirectory(a, b string) bool {
 	return err == nil && !os.SameFile(first, second)
 }
 
+// providerPackages names the npm package of a Provider's CLI, without its scope.
+var providerPackages = map[string]string{"claude": "claude-code", "pi": "pi-coding-agent"}
+
 // providerSessionProcess tells whether a process is the Provider's, named by its
-// executable or one of its first two arguments (a script launcher's).
-func providerSessionProcess(row processRow, names []string) bool {
-	candidates := append([]string{row.exe}, row.args[:min(2, len(row.args))]...)
-	return slices.ContainsFunc(candidates, func(executable string) bool {
-		name := strings.ToLower(filepath.Base(executable))
-		return slices.ContainsFunc(names, func(candidate string) bool {
-			return name == candidate || strings.HasPrefix(name, candidate+"-")
-		})
+// executable or the script it runs, or by the npm package that holds the CLI.
+func providerSessionProcess(row processRow, kind string) bool {
+	return slices.ContainsFunc(append([]string{row.exe}, launchedPrograms(row.args)...), func(executable string) bool {
+		name := executableName(executable)
+		return name == kind || strings.HasPrefix(name, kind+"-") || npmPackageName(executable) == providerPackages[kind]
 	})
+}
+
+// launchedPrograms returns the arguments that can name what a process runs: its
+// own name and the next, which is a script launcher's script. Node and Bun
+// take options before the script, and an option's value looks like one.
+func launchedPrograms(args []string) []string {
+	if len(args) == 0 || !slices.Contains([]string{"node", "bun"}, executableName(args[0])) {
+		return args[:min(2, len(args))]
+	}
+	programs, value := []string{args[0]}, false
+	for _, arg := range args[1:] {
+		if strings.HasPrefix(arg, "-") {
+			value = !strings.Contains(arg, "=")
+			continue
+		}
+		programs = append(programs, arg)
+		if !value {
+			break
+		}
+		value = false
+	}
+	return programs
+}
+
+func executableName(path string) string {
+	return strings.TrimSuffix(strings.ToLower(filepath.Base(path)), ".exe")
+}
+
+// npmPackageName returns the package that holds path, without its scope, or an
+// empty string.
+func npmPackageName(path string) string {
+	const folder = "/node_modules/"
+	path = strings.ToLower(filepath.ToSlash(path))
+	at := strings.LastIndex(path, folder)
+	if at < 0 {
+		return ""
+	}
+	name, rest, _ := strings.Cut(path[at+len(folder):], "/")
+	if strings.HasPrefix(name, "@") {
+		name, _, _ = strings.Cut(rest, "/")
+	}
+	return name
 }
 
 // providerSessionProcessMatch finds a process whose arguments carry identity.

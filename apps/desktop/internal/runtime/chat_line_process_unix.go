@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os/exec"
 	"syscall"
+	"time"
 )
 
 // A configured CLI can be a script that runs the real one as its child. Its own
@@ -25,3 +26,9 @@ func processGroupGone(cmd *exec.Cmd) bool {
 func startCommandTree(cmd *exec.Cmd) error { return cmd.Start() }
 
 func releaseCommandTree(*exec.Cmd) {}
+
+// A CLI ends a command of its own with everything the command started.
+func endStrayCommands(*exec.Cmd, time.Time) {}
+
+// The request to stop lets a CLI save its conversation.
+func (p *lineProcess) letSave() {}
