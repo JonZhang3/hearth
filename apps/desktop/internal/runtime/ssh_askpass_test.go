@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"errors"
@@ -263,6 +264,41 @@ func TestOpenSSHTransportLocalProcessLifecycle(t *testing.T) {
 		if _, err := transport.Exec(""); err == nil {
 			t.Fatal("closed transport launched a process")
 		}
+	}
+}
+
+type pipeChannel struct{ net.Conn }
+
+func (pipeChannel) CloseWrite() error { return nil }
+func (pipeChannel) Wait() error       { return nil }
+
+// A shell such as dash takes whatever has arrived along with the line it runs.
+// What is sent before the relay has the session is lost, and the connection then
+// signs in, and asks for a one-time code, for every channel.
+func TestSharedSessionSendsNothingBeforeItsRelayListens(t *testing.T) {
+	t.Parallel()
+	host, desktop := net.Pipe()
+	defer func() { _ = host.Close() }()
+	go func() {
+		shell := &sharedShell{channel: pipeChannel{desktop}, output: bufio.NewReader(desktop), platform: "linux"}
+		if stream, err := shell.become("relay"); err == nil {
+			_, _ = newRemoteChannels(context.Background(), stream)
+		}
+	}()
+	input := make([]byte, 64)
+	if n, err := host.Read(input); err != nil || string(input[:n]) != "exec relay\n" {
+		t.Fatalf("the shell was told %q %v", input[:n], err)
+	}
+	_ = host.SetReadDeadline(time.Now().Add(200 * time.Millisecond))
+	if n, err := host.Read(input); !errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Fatalf("the shell could take %q from the relay, %v", input[:n], err)
+	}
+	_ = host.SetDeadline(time.Now().Add(10 * time.Second))
+	if _, err := io.WriteString(host, "greeting\n"+relayStreamStart); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := host.Read(input); err != nil || !strings.HasPrefix(string(input[:n]), "PRI * HTTP/2.0") {
+		t.Fatalf("the relay received %q %v", input[:n], err)
 	}
 }
 

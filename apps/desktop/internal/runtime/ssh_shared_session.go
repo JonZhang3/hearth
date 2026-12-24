@@ -149,7 +149,9 @@ func (s *sharedShell) run(ctx context.Context, command string, input []byte) ([]
 	return nil, errors.New("remote command output exceeded its limit")
 }
 
-// become ends the shell and gives its session to a command.
+// become ends the shell and gives its session to a command that prints
+// relayStreamStart. A shell may read past the line it runs, so nothing else is
+// sent until the command has the input to itself.
 func (s *sharedShell) become(command string) (SSHChannel, error) {
 	line := "exec " + command + "\n"
 	if s.platform == "win32" {
@@ -158,10 +160,14 @@ func (s *sharedShell) become(command string) (SSHChannel, error) {
 	if _, err := io.WriteString(s.channel, line); err != nil {
 		return nil, err
 	}
-	return &relayStream{SSHChannel: struct {
+	stream := &relayStream{SSHChannel: struct {
 		io.Reader
 		sshChannelInput
-	}{s, s.channel}}, nil
+	}{s, s.channel}}
+	if err := stream.begin(); err != nil {
+		return nil, err
+	}
+	return stream, nil
 }
 
 type sshChannelInput interface {
@@ -230,15 +236,15 @@ func (t *OpenSSHTransport) share(ctx context.Context, relays *RelayInstaller, sh
 	if err = relays.deploy(ctx, relay, shell.run); err != nil {
 		return err
 	}
-	stream, err := shell.become(relay.channels())
-	if err != nil {
-		return err
-	}
 	// The relay answers before any other channel depends on it.
 	stop := context.AfterFunc(ctx, func() { _ = session.Close() })
 	defer stop()
 	stalled := time.AfterFunc(30*time.Second, func() { _ = session.Close() })
 	defer stalled.Stop()
+	stream, err := shell.become(relay.channels())
+	if err != nil {
+		return err
+	}
 	channels, err := newRemoteChannels(ctx, stream)
 	if err != nil {
 		return err

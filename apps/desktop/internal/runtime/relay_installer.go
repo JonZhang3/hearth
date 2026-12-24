@@ -141,7 +141,8 @@ type relayStream struct {
 	pending []byte
 }
 
-func (s *relayStream) Read(p []byte) (int, error) {
+// begin waits for relayStreamStart.
+func (s *relayStream) begin() error {
 	for !s.started {
 		buffer := make([]byte, 4096)
 		n, err := s.SSHChannel.Read(buffer)
@@ -149,10 +150,17 @@ func (s *relayStream) Read(p []byte) (int, error) {
 		if _, rest, found := bytes.Cut(s.pending, []byte(relayStreamStart)); found {
 			s.started, s.pending = true, rest
 		} else if err != nil {
-			return 0, err
+			return err
 		} else if len(s.pending) > 1024*1024 {
-			return 0, errors.New("The SSH host's shell printed too much before the relay started.")
+			return errors.New("The SSH host's shell printed too much before the relay started.")
 		}
+	}
+	return nil
+}
+
+func (s *relayStream) Read(p []byte) (int, error) {
+	if err := s.begin(); err != nil {
+		return 0, err
 	}
 	if len(s.pending) > 0 {
 		n := copy(p, s.pending)
