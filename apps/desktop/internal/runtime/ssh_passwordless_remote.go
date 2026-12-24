@@ -57,18 +57,8 @@ func prepareManagedKey(ctx context.Context, dir string, r *sshKeyRecord) error {
 		return sshPromptError("SSH_CLIENT_UNAVAILABLE", "OpenSSH is unavailable.")
 	}
 	keygen = filepath.Join(filepath.Dir(ssh), keygen)
-	if runtime.GOOS == "windows" {
-		const protect = `$ErrorActionPreference='Stop'; $p=$env:HEARTH_KEY_DIRECTORY; $owner=[Security.Principal.WindowsIdentity]::GetCurrent().User; $acl=[Security.AccessControl.DirectorySecurity]::new(); $acl.SetAccessRuleProtection($true,$false); $acl.SetOwner($owner); foreach($sid in @($owner,[Security.Principal.SecurityIdentifier]::new('S-1-5-18'))) { $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($sid,'FullControl','ContainerInherit,ObjectInherit','None','Allow')) }; Set-Acl -LiteralPath $p -AclObject $acl; Get-ChildItem -LiteralPath $p -File | ForEach-Object { $a=[Security.AccessControl.FileSecurity]::new(); $a.SetAccessRuleProtection($false,$false); Set-Acl -LiteralPath $_.FullName -AclObject $a }`
-		cmd := exec.CommandContext(ctx, "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", protect)
-		configureSSHCommand(cmd)
-		cmd.Env = append(os.Environ(), "HEARTH_KEY_DIRECTORY="+dir)
-		if err := cmd.Run(); err != nil {
-			return err
-		}
-	} else {
-		if err := os.Chmod(dir, 0700); err != nil {
-			return err
-		}
+	if err := protectManagedKeys(dir); err != nil {
+		return err
 	}
 	info, err := os.Lstat(identity)
 	if errors.Is(err, os.ErrNotExist) {
