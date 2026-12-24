@@ -2638,6 +2638,7 @@
   "terminal.accountLimitedNext": "{account}已达用量上限，可改用{next}继续。",
   "terminal.closeDescription": "关闭此标签页将停止下列正在运行的命令。",
   "terminal.closeTitle": "停止正在运行的命令？",
+  "terminal.starting": "正在启动终端",
   "terminal.openNew": "打开新终端",
   "terminal.outsideChatWorktree": "此终端不在与此聊天关联的工作空间内",
   "terminal.copy": "复制",

@@ -2638,6 +2638,7 @@
   "terminal.accountLimitedNext": "{account} reached its usage limit. You can continue on {next}.",
   "terminal.closeDescription": "Closing this tab will stop the running commands listed below.",
   "terminal.closeTitle": "Stop running command?",
+  "terminal.starting": "Starting terminal",
   "terminal.openNew": "Open New Terminal",
   "terminal.outsideChatWorktree": "This terminal isn’t in the workspace this chat uses",
   "terminal.copy": "Copy",

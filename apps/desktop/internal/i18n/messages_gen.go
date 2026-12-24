@@ -8048,6 +8048,9 @@ func (t Translator) TerminalSetTitle() string {
 func (t Translator) TerminalSetTitleDescription() string {
 	return catalog.Format(t.Locale, "terminal.setTitleDescription", map[string]any{})
 }
+func (t Translator) TerminalStarting() string {
+	return catalog.Format(t.Locale, "terminal.starting", map[string]any{})
+}
 func (t Translator) TerminalStopAndClose() string {
 	return catalog.Format(t.Locale, "terminal.stopAndClose", map[string]any{})
 }

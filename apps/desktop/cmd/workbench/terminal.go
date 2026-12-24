@@ -48,6 +48,7 @@ type desktopTerminal struct {
 	attached                 time.Time
 	attachEpoch              uint64
 	lasted                   bool // Set when the stream broke after delivering for a while.
+	slow                     bool // Set once the first attach takes long enough to show progress.
 	exited                   bool
 	exitCode                 int
 	agentKind, agentActivity string
@@ -423,7 +424,11 @@ func (d *desktop) terminalContent(ctx *n.Context, worktree string, tab *c.Termin
 			d.terminalFailureAction(ctx, worktree, tab, view)
 		})
 	case view.term == nil:
-		n.Text(ctx, d.tr.ChatLoading()).Padding(8)
+		n.Column(ctx).Fill().Center().Background(d.theme.Tokens.Color("background")).Children(func() {
+			if view.slow {
+				d.theme.Spinner(ctx, d.tr.TerminalStarting())
+			}
+		})
 	case view.window != nil:
 		// A detached Terminal returns without the card it had open.
 		view.detailsOpen = false
@@ -666,6 +671,9 @@ func (d *desktop) replaceTerminal(runs string, tab *c.TerminalTab) {
 	d.replacingTerminals[viewTabTarget{runs, tab.ID}] = view.ViewID
 }
 
+// terminalProgressDelay keeps a Terminal that opens at once from flashing progress.
+const terminalProgressDelay = 300 * time.Millisecond
+
 func (d *desktop) attachTerminal(worktree string, tab *c.TerminalTab, view *desktopTerminal) {
 	ctx, cancel := context.WithCancel(context.Background())
 	view.cancel = cancel
@@ -727,6 +735,16 @@ func (d *desktop) attachTerminal(worktree string, tab *c.TerminalTab, view *desk
 	font, size := appearance.TerminalFont, appearance.CodeFontSize
 	theme := terminalTheme(appearance)
 	contrast := terminalMinimumContrast(appearance)
+	if view.slow = false; view.term == nil {
+		time.AfterFunc(terminalProgressDelay, func() {
+			mygo.RunOnMain(func() {
+				if view.stream == s && view.term == nil && view.failure == nil && d.terminals[tab.ID] == view {
+					view.slow = true
+					d.window.Invalidate()
+				}
+			})
+		})
+	}
 	go func() {
 		attach := input
 		attach.Colors = terminalColors(theme)

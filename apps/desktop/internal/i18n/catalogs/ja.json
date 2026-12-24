@@ -2638,6 +2638,7 @@
   "terminal.accountLimitedNext": "{account}は使用上限に達しました。{next}で続けられます。",
   "terminal.closeDescription": "このタブを閉じると、以下の実行中のコマンドを停止します。",
   "terminal.closeTitle": "実行中のコマンドを停止しますか？",
+  "terminal.starting": "ターミナルを起動しています",
   "terminal.openNew": "新しいターミナルを開く",
   "terminal.outsideChatWorktree": "このターミナルはこのチャットのワークスペース外にあります",
   "terminal.copy": "コピー",

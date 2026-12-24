@@ -2638,6 +2638,7 @@
   "terminal.accountLimitedNext": "{account}已達用量上限，可改用{next}繼續。",
   "terminal.closeDescription": "關閉此分頁會停止以下執行中的指令。",
   "terminal.closeTitle": "停止執行中的指令？",
+  "terminal.starting": "正在啟動終端機",
   "terminal.openNew": "開啟新終端機",
   "terminal.outsideChatWorktree": "此終端機不在與此聊天關聯的工作空間內",
   "terminal.copy": "複製",
