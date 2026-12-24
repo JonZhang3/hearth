@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -44,12 +45,12 @@ func TestProviderEnvironmentAppliesConfiguredVariables(t *testing.T) {
 	}}
 	home := filepath.Join(root, "account")
 	config.HomePath = &home
-	source := map[string]string{"HOME": "/ambient-home", "PATH": "/ambient-path", "http_proxy": "http://proxy", "API_KEY": "ambient-secret"}
+	source := map[string]string{"HOME": "/ambient-home", "USERPROFILE": "/ambient-home", "PATH": "/ambient-path", "http_proxy": "http://proxy", "API_KEY": "ambient-secret"}
 	environment, err := BuildProviderEnvironment(config, source, nil, root, root)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if environment["HOME"] != home || environment["API_KEY"] != "chosen-secret" || environment["BASE_URL"] != "https://gateway" || environment["PATH"] != "/configured" || environment["http_proxy"] != "http://proxy" {
+	if environment["HOME"] != home || environment["API_KEY"] != "chosen-secret" || environment["BASE_URL"] != "https://gateway" || environment["PATH"] != "/configured" || environment["http_proxy"] != "http://proxy" || runtime.GOOS == "windows" && environment["USERPROFILE"] != home {
 		t.Fatalf("Provider environment is wrong: %v", environment)
 	}
 	if value, exists := environment["EMPTY"]; !exists || value != "" {

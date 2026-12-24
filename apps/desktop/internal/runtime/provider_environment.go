@@ -73,7 +73,13 @@ func BuildProviderEnvironment(config c.ProviderInstanceConfig, source map[string
 	if config.Kind == "codex" && config.HomePath != nil && *config.HomePath != "" {
 		set("CODEX_HOME", codexConfiguredHome(config, home, cwd))
 	} else if config.Kind == "claude" && config.HomePath != nil && *config.HomePath != "" {
-		set("HOME", ExpandProviderHome(*config.HomePath, home, cwd))
+		path := ExpandProviderHome(*config.HomePath, home, cwd)
+		set("HOME", path)
+		// Claude Code finds its home there on Windows. HOME stays for what it runs,
+		// such as Git.
+		if runtime.GOOS == "windows" {
+			set("USERPROFILE", path)
+		}
 	}
 	for _, variable := range config.EnvironmentVariables {
 		value := variable.Value

@@ -3,7 +3,6 @@
 package providers
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"os"
@@ -154,24 +153,6 @@ func providerSpawnFailure(name string, err error) error {
 		}
 	}
 	return fmt.Errorf("spawn %s: %w", name, err)
-}
-
-type providerCommandCapture struct {
-	name     string
-	maximum  int
-	size     int
-	data     bytes.Buffer
-	overflow func(string)
-}
-
-func (capture *providerCommandCapture) Write(data []byte) (int, error) {
-	capture.size += len(data)
-	if capture.size > capture.maximum {
-		capture.overflow(capture.name)
-	} else {
-		_, _ = capture.data.Write(data)
-	}
-	return len(data), nil
 }
 
 // LaunchProviderProcess applies spawn lookup to an externally owned long-lived

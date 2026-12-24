@@ -57,11 +57,17 @@ func startOwnProvider(start func() (pid int, err error)) error {
 
 func startOwnCommand(cmd *exec.Cmd) error {
 	return startOwnProvider(func() (int, error) {
-		if err := cmd.Start(); err != nil {
+		if err := startCommandTree(cmd); err != nil {
 			return 0, err
 		}
 		return cmd.Process.Pid, nil
 	})
+}
+
+// releaseOwnCommand gives up a command of startOwnCommand that has ended.
+func releaseOwnCommand(cmd *exec.Cmd) {
+	ownProviderPIDs.Delete(cmd.Process.Pid)
+	releaseCommandTree(cmd)
 }
 
 // ownProvidersDuring runs list, which lists the running processes, and tells

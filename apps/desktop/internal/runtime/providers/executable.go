@@ -12,6 +12,8 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	"github.com/JonZhang3/hearth/apps/desktop/internal/realpath"
 )
 
 type Executable struct {
@@ -24,6 +26,10 @@ var ErrExecutableNotFound = errors.New("provider executable not found")
 // ResolveExecutable searches only the supplied environment and working
 // directory. It never falls back to Hearth dependencies or another installation.
 func ResolveExecutable(binary, cwd string, env []string) (Executable, error) {
+	return resolveExecutable(binary, cwd, env, providerExecutableAccess)
+}
+
+func resolveExecutable(binary, cwd string, env []string, access func(string) error) (Executable, error) {
 	if binary == "" || !filepath.IsAbs(cwd) {
 		return Executable{}, errors.New("executable and absolute working directory are required")
 	}
@@ -58,10 +64,10 @@ func ResolveExecutable(binary, cwd string, env []string) (Executable, error) {
 			variants = append(variants, candidate)
 		}
 		for _, path := range variants {
-			if err := providerExecutableAccess(path); err != nil {
+			if err := access(path); err != nil {
 				continue
 			}
-			real, err := filepath.EvalSymlinks(path)
+			real, err := realpath.Resolve(path)
 			if err != nil {
 				continue
 			}

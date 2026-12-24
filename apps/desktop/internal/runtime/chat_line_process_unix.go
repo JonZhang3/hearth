@@ -20,3 +20,8 @@ func signalProcessGroup(cmd *exec.Cmd, signal syscall.Signal) {
 func processGroupGone(cmd *exec.Cmd) bool {
 	return errors.Is(syscall.Kill(-cmd.Process.Pid, 0), syscall.ESRCH)
 }
+
+// The process group needs no owner besides its leader.
+func startCommandTree(cmd *exec.Cmd) error { return cmd.Start() }
+
+func releaseCommandTree(*exec.Cmd) {}

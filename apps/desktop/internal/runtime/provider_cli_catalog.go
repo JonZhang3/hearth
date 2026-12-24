@@ -202,7 +202,7 @@ func startProviderCommand(ctx context.Context, binary string, args []string, opt
 		for deadline := time.Now().Add(5 * time.Second); started != 0 && processStartMicros(pid) == started && time.Now().Before(deadline); {
 			time.Sleep(20 * time.Millisecond)
 		}
-		ownProviderPIDs.Delete(pid)
+		releaseOwnCommand(cmd)
 	})
 	return cmd, input, output, nil
 }

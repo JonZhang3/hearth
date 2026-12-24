@@ -83,7 +83,6 @@ func StartWithFrameLimit(binary, cwd string, environment []string, overrides []s
 		args = append(args, "--config", override)
 	}
 	cmd := exec.Command(binary, args...)
-	configureProcess(cmd)
 	cmd.Dir = cwd
 	cmd.Env = environment
 	diagnostics := &providers.OutputTail{}
@@ -101,7 +100,8 @@ func StartWithFrameLimit(binary, cwd string, environment []string, overrides []s
 		return nil, err
 	}
 	cmd.Stdout = writer
-	if err := cmd.Start(); err != nil {
+	stop, err := startProcess(cmd)
+	if err != nil {
 		_ = input.Close()
 		_ = output.Close()
 		_ = writer.Close()
@@ -117,7 +117,7 @@ func StartWithFrameLimit(binary, cwd string, environment []string, overrides []s
 		case <-c.stopped:
 		case <-exited:
 		}
-		stopProcess(cmd)
+		stop(exited)
 		close(cleanupDone)
 	}()
 	readDone := make(chan struct{})

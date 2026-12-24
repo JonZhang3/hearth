@@ -351,7 +351,7 @@ func runProviderTextCommand(ctx context.Context, executable, cwd string, env map
 		if err := startOwnCommand(cmd); err != nil {
 			return err
 		}
-		defer ownProviderPIDs.Delete(cmd.Process.Pid)
+		defer releaseOwnCommand(cmd)
 		return cmd.Wait()
 	})
 	if err != nil {

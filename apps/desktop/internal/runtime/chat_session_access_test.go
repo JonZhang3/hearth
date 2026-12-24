@@ -1538,10 +1538,14 @@ func TestKeptServerReaperOnlyEndsOrphanedServers(t *testing.T) {
 		t.Fatal(err)
 	}
 	orphan, _ := strconv.Atoi(strings.TrimSpace(string(out)))
-	t.Cleanup(func() { _ = syscall.Kill(orphan, syscall.SIGKILL) })
+	server, err := os.FindProcess(orphan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = server.Kill() })
 	recordKeptServer(orphan)
 	ReapKeptServers()
-	for deadline := time.Now().Add(3 * time.Second); syscall.Kill(orphan, 0) == nil; time.Sleep(20 * time.Millisecond) {
+	for deadline := time.Now().Add(3 * time.Second); server.Signal(syscall.Signal(0)) == nil; time.Sleep(20 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatal("a server left behind by a gone Runtime kept running")
 		}

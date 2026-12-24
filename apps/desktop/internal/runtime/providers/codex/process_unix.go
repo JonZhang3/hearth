@@ -11,7 +11,13 @@ import (
 
 // A separate group keeps ordinary CLI tool descendants owned by this session.
 // Processes that deliberately create another session require separate tracking.
-func configureProcess(cmd *exec.Cmd) { cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true} }
+func startProcess(cmd *exec.Cmd) (func(exited <-chan struct{}), error) {
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	return func(<-chan struct{}) { stopProcess(cmd) }, nil
+}
 
 func stopProcess(cmd *exec.Cmd) {
 	group := -cmd.Process.Pid

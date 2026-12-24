@@ -20,6 +20,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/JonZhang3/hearth/apps/desktop/internal/realpath"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/runtime/providers"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/runtime/providers/codex"
 	c "github.com/JonZhang3/hearth/internal/contracts"
@@ -700,7 +701,7 @@ func readMcpClaudeNames(cwd string, env map[string]string, args []string) (map[s
 func writePiMcpExtension(cfg c.ProviderInstanceConfig, cwd string, env map[string]string, records []mcpManagedRecord, bindings map[string]mcpSessionBinding) (string, string, error) {
 	install := ""
 	err := providers.LaunchProviderProcess(cfg.BinaryPath, cwd, probeEnvironmentEntries(env), func(binary string) error {
-		resolved, err := filepath.EvalSymlinks(binary)
+		resolved, err := realpath.Resolve(binary)
 		if err != nil {
 			return err
 		}

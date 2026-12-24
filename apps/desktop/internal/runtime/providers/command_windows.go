@@ -1,19 +1,133 @@
 package providers
 
-import "errors"
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"time"
 
-// RunSelectedCommand requires the Windows shim/hidden-window launch adapter,
-// which has not been migrated yet; it must not silently invoke a different shell.
+	"github.com/JonZhang3/hearth/apps/desktop/internal/runtime/processes"
+)
+
+// RunSelectedCommand launches an already resolved executable without a shell.
+// Too much output or the timeout ends it with everything it started.
 func RunSelectedCommand(selected Executable, args []string, options CommandOptions) (CommandOutput, error) {
-	return CommandOutput{}, errors.New("Windows Provider command execution has not been implemented")
+	if !filepath.IsAbs(selected.Path) {
+		return CommandOutput{}, errors.New("absolute selected executable and working directory required")
+	}
+	return RunCommand(selected.Path, args, options)
 }
 
-// RunCommand remains unavailable until the Windows cross-spawn shim path is ported.
+// RunCommand finds name in the owned environment and runs it.
 func RunCommand(name string, args []string, options CommandOptions) (CommandOutput, error) {
-	return CommandOutput{}, errors.New("Windows Provider command execution has not been implemented")
+	if name == "" || !filepath.IsAbs(options.Cwd) {
+		return CommandOutput{}, errors.New("command and absolute working directory required")
+	}
+	if options.MaxBuffer < 0 || options.Timeout < 0 {
+		return CommandOutput{}, errors.New("invalid Provider command limits")
+	}
+	selected, err := resolveLaunch(name, options.Cwd, options.Env)
+	if err != nil {
+		return CommandOutput{}, err
+	}
+	ctx, cancel := context.WithCancelCause(context.Background())
+	defer cancel(nil)
+	if options.Timeout > 0 {
+		timer := time.AfterFunc(options.Timeout, func() { cancel(fmt.Errorf("%s timed out.", name)) })
+		defer timer.Stop()
+	}
+	overflow := func(stream string) {
+		cancel(fmt.Errorf("Provider command %s exceeded the output limit.", stream))
+	}
+	stdout := &providerCommandCapture{name: "stdout", maximum: options.MaxBuffer, overflow: overflow}
+	stderr := &providerCommandCapture{name: "stderr", maximum: options.MaxBuffer, overflow: overflow}
+	// An update must not stop halfway because the Runtime ends.
+	err = runOwnedCommand(ctx, selected.Path, args, options.Cwd, options.Env, stdout, stderr, (*processes.Tree).Keep)
+	output := CommandOutput{Stdout: decodeCommandUTF8(stdout.data.Bytes()), Stderr: decodeCommandUTF8(stderr.data.Bytes())}
+	if cause := context.Cause(ctx); cause != nil {
+		return output, cause
+	}
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		return output, fmt.Errorf("%s exited with %d.", name, exit.ExitCode())
+	}
+	return output, err
 }
 
-// LaunchProviderProcess awaits Windows Provider-specific shim resolution.
+// plainScriptArgument has nothing that cmd.exe reads as more than text.
+var plainScriptArgument = regexp.MustCompile(`^[\p{L}\p{N} ._=/:\\@+~,()-]+$`)
+
+// runOwnedCommand runs path to its end, and ends it with everything it started
+// when ctx does. What it leaves running when it exits by itself stays.
+func runOwnedCommand(ctx context.Context, path string, args []string, cwd string, env []string, stdout, stderr io.Writer, started func(*processes.Tree)) error {
+	if commandScript(path) {
+		for _, arg := range args {
+			if !plainScriptArgument.MatchString(arg) {
+				return fmt.Errorf("%q cannot be passed to the command script %s", arg, path)
+			}
+		}
+	}
+	command := exec.CommandContext(ctx, path, args...)
+	command.Dir, command.Env = cwd, append([]string{}, env...)
+	command.Stdout, command.Stderr = stdout, stderr
+	// A process the command left behind can hold its output open.
+	command.WaitDelay = time.Second
+	tree, err := processes.StartTree(command)
+	if err != nil {
+		return err
+	}
+	defer tree.Release()
+	if started != nil {
+		started(tree)
+	}
+	if err = command.Wait(); errors.Is(err, exec.ErrWaitDelay) {
+		return nil
+	}
+	return err
+}
+
+// resolveLaunch finds what to run. Unlike discovery, it passes over what
+// Windows cannot run, such as a folder or a shell script of the same name.
+func resolveLaunch(name, cwd string, env []string) (Executable, error) {
+	return resolveExecutable(name, cwd, env, func(path string) error {
+		info, err := os.Stat(path)
+		if err != nil {
+			return err
+		}
+		extension := strings.ToLower(filepath.Ext(path))
+		if info.IsDir() || extension != ".exe" && extension != ".com" && !commandScript(path) {
+			return exec.ErrNotFound
+		}
+		return nil
+	})
+}
+
+// commandScript reports a batch file, which Windows runs in cmd.exe.
+func commandScript(path string) bool {
+	extension := strings.ToLower(filepath.Ext(path))
+	return extension == ".cmd" || extension == ".bat"
+}
+
+// LaunchProviderProcess finds the executable of an externally owned long-lived
+// transport. The callback must return only startup failure, not eventual exit.
+// It gets no batch file: the callback's arguments, such as configuration,
+// would be read by cmd.exe as commands.
 func LaunchProviderProcess(name, cwd string, env []string, launch func(string) error) error {
-	return errors.New("Windows Provider transport spawn has not been implemented")
+	if launch == nil {
+		return errors.New("Provider process launcher is required")
+	}
+	selected, err := resolveLaunch(name, cwd, env)
+	if err != nil {
+		return err
+	}
+	if commandScript(selected.Path) {
+		return fmt.Errorf("Hearth cannot run the command script %s on Windows yet; install a version of %s that is an .exe", selected.Path, name)
+	}
+	return launch(selected.Path)
 }

@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -52,6 +53,11 @@ func TestProviderCommandChild(t *testing.T) {
 		os.Exit(7)
 	case "timeout":
 		time.Sleep(5 * time.Second)
+	case "linger":
+		if err := os.WriteFile(os.Args[marker+2], []byte(strconv.Itoa(os.Getpid())), 0600); err != nil {
+			os.Exit(10)
+		}
+		time.Sleep(30 * time.Second)
 	default:
 		fmt.Fprint(os.Stderr, "unknown child mode")
 		os.Exit(2)
@@ -62,9 +68,6 @@ func TestProviderCommandChild(t *testing.T) {
 // Provider launches must not interpret arguments as shell code or inherit an
 // unrelated account's ambient environment; selected cwd and diagnostics survive.
 func TestProviderCommandPreservesLaunchOwnership(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("Windows command adapter remains pending")
-	}
 	binary, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -100,7 +103,7 @@ func TestProviderCommandPreservesLaunchOwnership(t *testing.T) {
 // ambient PATH; executable text cannot acquire implicit shell execution.
 func TestProviderLaunchPreservesSpawnBoundary(t *testing.T) {
 	if runtime.GOOS == "windows" {
-		t.Skip("Windows launch adapter remains pending")
+		t.Skip("POSIX spawn lookup")
 	}
 	binary, err := os.Executable()
 	if err != nil {

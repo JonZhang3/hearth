@@ -166,7 +166,7 @@ func (p *lineProcess) close() {
 			}
 		}
 		p.stop()
-		ownProviderPIDs.Delete(p.cmd.Process.Pid)
+		releaseOwnCommand(p.cmd)
 		p.release()
 		p.launch.cleanup()
 	})

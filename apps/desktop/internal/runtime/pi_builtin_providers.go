@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/JonZhang3/hearth/apps/desktop/internal/realpath"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/runtime/providers"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 )
@@ -130,7 +131,7 @@ func resolveProviderExecutable(name, cwd string, env []string) (string, error) {
 // piAIProvidersModule finds the pi-ai module the Pi executable loads: in its
 // own package's node_modules, or hoisted beside it.
 func piAIProvidersModule(binary string) (string, error) {
-	path, err := filepath.EvalSymlinks(binary)
+	path, err := realpath.Resolve(binary)
 	if err != nil {
 		return "", err
 	}
