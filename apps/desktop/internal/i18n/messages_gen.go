@@ -5512,6 +5512,9 @@ func (t Translator) SettingsProvidersCustomProvidersDuplicateId() string {
 func (t Translator) SettingsProvidersCustomProvidersEditTitle(id string) string {
 	return catalog.Format(t.Locale, "settings.providers.customProviders.editTitle", map[string]any{"id": id})
 }
+func (t Translator) SettingsProvidersCustomProvidersEmpty() string {
+	return catalog.Format(t.Locale, "settings.providers.customProviders.empty", map[string]any{})
+}
 func (t Translator) SettingsProvidersCustomProvidersImages() string {
 	return catalog.Format(t.Locale, "settings.providers.customProviders.images", map[string]any{})
 }

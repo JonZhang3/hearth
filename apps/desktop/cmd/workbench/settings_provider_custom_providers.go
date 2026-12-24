@@ -183,6 +183,10 @@ func (d *desktop) settingsCustomProviders(ctx *n.Context, entry c.ProviderSettin
 				d.customProvidersProviderRow(ctx.Key(provider.ID), card, i, provider, name, s.document.locked[provider.ID])
 				d.providerSettingsDivider(ctx.Key(provider.ID + "-edge"))
 			}
+			if len(s.document.providers) == 0 && s.err == "" {
+				n.Text(ctx.Key("empty"), tr.SettingsProvidersCustomProvidersEmpty()).FillWidth().Padding(24, 16).TextAlign(n.Center).Role(n.RoleStatus).TextColor(t.Tokens.Color("muted-foreground"))
+				d.providerSettingsDivider(ctx.Key("empty-edge"))
+			}
 		}
 		label := tr.SettingsProvidersCustomProvidersAdd()
 		if d.customProvidersListRow(ctx.Key("add"), label, 44, s.document == nil || s.editor.saving, func() {

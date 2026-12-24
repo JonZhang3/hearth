@@ -1872,6 +1872,7 @@
   "settings.providers.customProviders.unit": "単位",
   "settings.providers.piModels.relativeAgentDir": "この Pi インスタンスのエージェントディレクトリは相対パスのため、Worktree ごとに models.json があります。それぞれのファイルを直接編集してください。",
   "settings.providers.customProviders.title": "カスタム Provider",
+  "settings.providers.customProviders.empty": "カスタム Provider はありません",
   "settings.providers.customProviders.add": "Provider を追加",
   "settings.providers.customProviders.editTitle": "{id} を編集",
   "settings.providers.customProviders.builtin": "組み込み",

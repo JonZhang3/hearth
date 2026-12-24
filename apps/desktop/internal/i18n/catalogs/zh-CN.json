@@ -1872,6 +1872,7 @@
   "settings.providers.customProviders.unit": "单位",
   "settings.providers.piModels.relativeAgentDir": "这个 Pi 实例的 Agent 目录是相对路径，每个 Worktree 各有一份 models.json，请直接编辑这些文件。",
   "settings.providers.customProviders.title": "自定义 Provider",
+  "settings.providers.customProviders.empty": "暂无自定义 Provider",
   "settings.providers.customProviders.add": "添加 Provider",
   "settings.providers.customProviders.editTitle": "编辑 {id}",
   "settings.providers.customProviders.builtin": "内置",

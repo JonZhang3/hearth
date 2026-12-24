@@ -1872,6 +1872,7 @@
   "settings.providers.customProviders.unit": "Unit",
   "settings.providers.piModels.relativeAgentDir": "This Pi instance uses a relative agent directory, so each worktree has its own models.json. Edit those files directly.",
   "settings.providers.customProviders.title": "Custom providers",
+  "settings.providers.customProviders.empty": "No custom providers",
   "settings.providers.customProviders.add": "Add provider",
   "settings.providers.customProviders.editTitle": "Edit {id}",
   "settings.providers.customProviders.builtin": "Built-in",
