@@ -20,12 +20,19 @@ type applicationMenu struct {
 	commands map[shortcuts.CommandID]*mygo.MenuItem
 	update   *mygo.MenuItem
 	labels   []menuLabel
+	// roles are the items with a built-in action and key, such as Quit.
+	roles []roleMenuItem
 	// recording is set while Settings records a shortcut: the items give up
 	// their keys, so the recorder receives every combination.
 	recording bool
 	// popup is set while the menu button's popup is open on Linux, where a
 	// popup does not draw accelerators: the items show their keys as text.
 	popup bool
+}
+
+type roleMenuItem struct {
+	item        *mygo.MenuItem
+	accelerator string
 }
 
 type menuLabel struct {
@@ -84,7 +91,22 @@ func (d *desktop) installApplicationMenu() {
 	}
 	d.updateMenuShortcuts()
 	d.syncApplicationMenu()
-	mygo.App.SetMenu(mygo.NewMenu(items))
+	menu := mygo.NewMenu(items)
+	// NewMenu has filled in the submenus and keys of the roles.
+	m.roles = roleMenuItems(items)
+	mygo.App.SetMenu(menu)
+}
+
+// roleMenuItems lists the items with a built-in key, submenus included.
+func roleMenuItems(items []*mygo.MenuItem) []roleMenuItem {
+	var roles []roleMenuItem
+	for _, item := range items {
+		if item.Role != "" && item.Accelerator != "" {
+			roles = append(roles, roleMenuItem{item, item.Accelerator})
+		}
+		roles = append(roles, roleMenuItems(item.Submenu)...)
+	}
+	return roles
 }
 
 func (d *desktop) fileMenu() *mygo.MenuItem {
@@ -441,6 +463,16 @@ func (d *desktop) syncApplicationMenu() {
 	if recording := d.settings.shortcuts.open; recording != d.menu.recording {
 		d.menu.recording = recording
 		d.updateMenuShortcuts()
+		if runtime.GOOS == "darwin" {
+			// AppKit would run Quit or Hide before the recorder sees the key.
+			for _, role := range d.menu.roles {
+				if recording {
+					role.item.SetAccelerator("")
+				} else {
+					role.item.SetAccelerator(role.accelerator)
+				}
+			}
+		}
 	}
 	modal := d.theme.ModalPresent()
 	workbench := !d.settings.open && !modal

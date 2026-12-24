@@ -308,6 +308,19 @@ func AvoidsTerminal(id CommandID, p Platform, o Overrides) bool {
 	return Effective(id, p, o).Mods&ModCtrl != 0
 }
 
+// systemKeys are the macOS application menu's own keys, such as Quit and Hide.
+// The menu always takes them, so no command can have one.
+var systemKeys = []Binding{
+	{Key: ui.KeyQ, Mods: ModMeta},
+	{Key: ui.KeyH, Mods: ModMeta},
+	{Key: ui.KeyH, Mods: ModMeta | ModAlt},
+	{Key: ui.KeyM, Mods: ModMeta},
+	{Key: ui.KeyF, Mods: ModMeta | ModCtrl},
+}
+
+// Reserved reports a combination the platform keeps for itself.
+func Reserved(b Binding, p Platform) bool { return p == Darwin && slices.Contains(systemKeys, b) }
+
 func keysOverlap(a, b ui.Key) bool {
 	if a == KeyDigit || b == KeyDigit {
 		return a == b || isDigit(a) || isDigit(b)
@@ -343,7 +356,7 @@ func Conflicts(id CommandID, b Binding, p Platform, o Overrides) []CommandID {
 	return out
 }
 
-// Sanitize drops unknown, read-only, invalid and colliding overrides at the
+// Sanitize drops unknown, read-only, invalid, reserved and colliding overrides at the
 // storage boundary; removing one can expose a default collision with another.
 func Sanitize(o Overrides, p Platform) Overrides {
 	out := Overrides{}
@@ -356,7 +369,7 @@ func Sanitize(o Overrides, p Platform) Overrides {
 			out[id] = Binding{}
 			continue
 		}
-		if b, ok = Normalize(id, b); ok {
+		if b, ok = Normalize(id, b); ok && !Reserved(b, p) {
 			out[id] = b
 		}
 	}

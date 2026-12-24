@@ -920,7 +920,9 @@ func (d *desktop) sidebar(ctx *n.Context) {
 			if t.SidebarMenuButton(ctx, tr.NavigationSearch(), false, false, func() {
 				n.Icon(ctx, icons.Get("Search01Icon", false)).Size(16, 16)
 				n.Text(ctx, tr.NavigationSearch()).Grow(1)
-				t.Kbd(ctx, "⌘P", false)
+				if keys := shortcuts.FormatCommand(shortcuts.QuickOpen, shortcuts.Current(), d.keymap.overrides); keys != "" {
+					t.Kbd(ctx, keys, false)
+				}
 			}).Clicked() {
 				d.openQuickOpen()
 			}
