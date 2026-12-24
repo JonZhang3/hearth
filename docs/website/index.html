@@ -24,6 +24,14 @@
       <defs>
         <symbol id="external" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13" /></symbol>
         <symbol id="right" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7" /></symbol>
+        <symbol id="ws-ServerStack01" viewBox="0 0 24 24">
+          <path d="M19 4H5C4.06812 4 3.60218 4 3.23463 4.15224C2.74458 4.35523 2.35523 4.74458 2.15224 5.23463C2 5.60218 2 6.06812 2 7C2 7.93188 2 8.39782 2.15224 8.76537C2.35523 9.25542 2.74458 9.64477 3.23463 9.84776C3.60218 10 4.06812 10 5 10H19C19.9319 10 20.3978 10 20.7654 9.84776C21.2554 9.64477 21.6448 9.25542 21.8478 8.76537C22 8.39782 22 7.93188 22 7C22 6.06812 22 5.60218 21.8478 5.23463C21.6448 4.74458 21.2554 4.35523 20.7654 4.15224C20.3978 4 19.9319 4 19 4Z" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" />
+          <path d="M19 14H5C4.06812 14 3.60218 14 3.23463 14.1522C2.74458 14.3552 2.35523 14.7446 2.15224 15.2346C2 15.6022 2 16.0681 2 17C2 17.9319 2 18.3978 2.15224 18.7654C2.35523 19.2554 2.74458 19.6448 3.23463 19.8478C3.60218 20 4.06812 20 5 20H19C19.9319 20 20.3978 20 20.7654 19.8478C21.2554 19.6448 21.6448 19.2554 21.8478 18.7654C22 18.3978 22 17.9319 22 17C22 16.0681 22 15.6022 21.8478 15.2346C21.6448 14.7446 21.2554 14.3552 20.7654 14.1522C20.3978 14 19.9319 14 19 14Z" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" />
+          <path d="M6.125 7H6M6.25 7C6.25 7.13807 6.13807 7.25 6 7.25C5.86193 7.25 5.75 7.13807 5.75 7C5.75 6.86193 5.86193 6.75 6 6.75C6.13807 6.75 6.25 6.86193 6.25 7Z" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" />
+          <path d="M10.125 7H10M10.25 7C10.25 7.13807 10.1381 7.25 10 7.25C9.86193 7.25 9.75 7.13807 9.75 7C9.75 6.86193 9.86193 6.75 10 6.75C10.1381 6.75 10.25 6.86193 10.25 7Z" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" />
+          <path d="M6.125 17H6M6.25 17C6.25 17.1381 6.13807 17.25 6 17.25C5.86193 17.25 5.75 17.1381 5.75 17C5.75 16.8619 5.86193 16.75 6 16.75C6.13807 16.75 6.25 16.8619 6.25 17Z" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" />
+          <path d="M10.125 17H10M10.25 17C10.25 17.1381 10.1381 17.25 10 17.25C9.86193 17.25 9.75 17.1381 9.75 17C9.75 16.8619 9.86193 16.75 10 16.75C10.1381 16.75 10.25 16.8619 10.25 17Z" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" />
+        </symbol>
         <symbol id="ws-Download01" viewBox="0 0 24 24">
           <path d="M2.99969 17.0002C2.99969 17.9302 2.99969 18.3952 3.10192 18.7767C3.37932 19.8119 4.18796 20.6206 5.22324 20.898C5.60474 21.0002 6.06972 21.0002 6.99969 21.0002L16.9997 21.0002C17.9297 21.0002 18.3947 21.0002 18.7762 20.898C19.8114 20.6206 20.6201 19.8119 20.8975 18.7767C20.9997 18.3952 20.9997 17.9302 20.9997 17.0002" />
           <path d="M16.4998 11.5002C16.4998 11.5002 13.1856 16.0002 11.9997 16.0002C10.8139 16.0002 7.49976 11.5002 7.49976 11.5002M11.9997 15.0002V3.00016" />
@@ -1116,23 +1124,28 @@
           <div class="walk-steps" role="group" aria-label="操作步骤">
             <button aria-pressed="true">
               <span
-                ><svg><use href="#chat" /></svg>对话与编辑</span
+                ><svg><use href="#chat" /></svg>对话<span class="step-detail">与编辑</span></span
               ><small>说出想改的地方，让智能体直接编辑项目里的文件。</small>
             </button>
             <button aria-pressed="false">
               <span
-                ><svg><use href="#terminal" /></svg>终端与预览</span
+                ><svg><use href="#terminal" /></svg>终端<span class="step-detail">与预览</span></span
               ><small>在终端启动项目，点开本地地址，直接在工作台里看效果。</small>
             </button>
             <button aria-pressed="false">
               <span
-                ><svg><use href="#ws-Globe02" /></svg>网页标注</span
+                ><svg><use href="#ws-Globe02" /></svg><span class="step-detail">网页</span>标注</span
               ><small>在预览里选中元素，直接告诉智能体哪里需要调整。</small>
             </button>
             <button aria-pressed="false">
               <span
-                ><svg><use href="#branch" /></svg>审查与提交</span
+                ><svg><use href="#branch" /></svg>审查<span class="step-detail">与提交</span></span
               ><small>逐行核对改动，勾选需要的文件，提交到当前分支。</small>
+            </button>
+            <button aria-pressed="false">
+              <span
+                ><svg><use href="#ws-ServerStack01" /></svg>远程<span class="step-detail">工作区</span></span
+              ><small>通过 SSH 打开远程项目，在同一个窗口里浏览文件、运行命令、检查改动。</small>
             </button>
           </div>
           <div class="story-device">
@@ -1140,7 +1153,7 @@
               class="workflow-demo blueprint"
               data-step="0"
               role="group"
-              aria-label="为 Hearth 首页添加下载图标的操作演示"
+              aria-label="从对话编辑到远程工作的操作演示"
             >
               <div class="flow-sheet" aria-hidden="true"></div>
               <div class="moment compose">
@@ -1215,120 +1228,112 @@
                   <button class="dark" disabled>提交更改</button>
                 </div>
               </div>
+              <div id="remote" class="moment hardware" inert aria-hidden="true">
+                <svg
+                  class="art"
+                  viewBox="0 0 580 390"
+                  fill="none"
+                  stroke-linejoin="round"
+                  stroke-linecap="round"
+                >
+                  <defs>
+                    <linearGradient id="alloy">
+                      <stop stop-color="#fcfcfa" />
+                      <stop offset=".6" stop-color="#d9d9d5" />
+                      <stop offset="1" stop-color="#f7f6f3" />
+                    </linearGradient>
+                    <linearGradient id="side">
+                      <stop stop-color="#cbc9c6" />
+                      <stop offset="1" stop-color="#f1efed" />
+                    </linearGradient>
+                    <linearGradient id="glass" x2=".8" y2="1">
+                      <stop stop-color="#464440" />
+                      <stop offset="1" stop-color="#222220" />
+                    </linearGradient>
+                    <g id="rack" stroke="#aaa9a5" stroke-width="1.2">
+                      <path d="M-80 0v35q0 4 6 7L-6 75q6 3 12 0l68-33q6-3 6-7V0" fill="url(#alloy)" />
+                      <path d="M0 40V76L75 40Q80 39 80 34V0Z" fill="url(#side)" />
+                      <path
+                        d="M-75-5-7-38Q0-41 7-38L75-5Q85 0 75 5L7 38Q0 41-7 38L-75 5Q-85 0-75-5Z"
+                        fill="#fdfdfc"
+                      />
+                      <g transform="translate(-68 26) skewY(26)" stroke="#85847e">
+                        <path d="M0 0h30" stroke-width="4" stroke-dasharray=".1 5" />
+                        <circle class="led" cx="53" r="3" fill="#aaa" stroke="none" />
+                      </g>
+                    </g>
+                  </defs>
+                  <path
+                    stroke="#c4c0ba"
+                    stroke-dasharray="3 6"
+                    d="M0 237 242 355 559 202M21 298 353 136 552 232M44 180l311 151M253 54 550 192"
+                  />
+                  <g fill="#655343" opacity=".24" filter="url(#soft)">
+                    <ellipse cx="136" cy="259" rx="104" ry="39" />
+                    <ellipse cx="447" cy="242" rx="81" ry="32" />
+                  </g>
+                  <path
+                    class="cable"
+                    d="M200 257 274 220Q286 214 299 220L330 235Q343 241 356 235L417 205"
+                    stroke="#b8b4ad"
+                    stroke-width="3"
+                  />
+                  <path
+                    class="packets"
+                    d="M200 257 274 220Q286 214 299 220L330 235Q343 241 356 235L417 205"
+                    stroke="#ff7333"
+                    stroke-width="5"
+                    stroke-dasharray="12 96"
+                  />
+                  <g stroke="#95948f" stroke-width="1.2">
+                    <path
+                      d="M30 239V247Q30 252 38 256L132 302Q144 308 154 303L258 253Q263 250 263 245V238"
+                      fill="url(#side)"
+                    />
+                    <path
+                      d="M33 235 143 183 260 234Q267 238 258 243L151 294Q142 299 132 294L34 247Q25 242 33 235Z"
+                      fill="url(#alloy)"
+                    />
+                    <g transform="matrix(.92 -.44 1 .48 56 242)" fill="#8f8d89">
+                      <path
+                        d="M0 0h104M0 12h104M0 24h104M0 36h104M0 48h104"
+                        stroke-dasharray="9 3"
+                        stroke-width="8"
+                      />
+                      <rect x="30" y="59" width="44" height="25" rx="4" fill="#e2e1df" />
+                    </g>
+                    <g transform="matrix(.8 -.384 .12 .79 14 104)">
+                      <rect x="3" y="-2" width="139" height="171" rx="9" fill="url(#side)" />
+                      <rect width="138" height="170" rx="9" fill="#fdfdfa" />
+                      <rect x="6" y="7" width="126" height="154" rx="5" fill="url(#glass)" />
+                      <path d="M18 21h9m6 0h9m6 0h9" stroke="#a4a39d" stroke-width="3" />
+                      <path d="m21 41 6 5-6 5m13 0h9" stroke="#ff8647" stroke-width="3" />
+                      <path d="M20 68h68m-68 11h44m-44 11h80" stroke="#aaa8a2" stroke-width="3" />
+                      <g class="linked" stroke="#ff8647" stroke-width="3">
+                        <path d="m20 116 5 5 10-11m9 6h51" />
+                      </g>
+                    </g>
+                  </g>
+                  <use href="#rack" x="450" y="162" />
+                  <use href="#rack" x="450" y="120" />
+                  <use href="#rack" x="450" y="78" />
+                  <g class="server-cube" transform="translate(437 65)"><use href="#cube" /></g>
+                  <text x="129" y="342">Mac</text>
+                  <text x="450" y="282">dev-01</text>
+                </svg>
+              </div>
             </div>
             <div class="story-controls">
               <button class="repeat-step" aria-label="重新演示当前步骤" title="重新演示当前步骤">
                 <svg><use href="#ws-Refresh01" /></svg>
               </button>
-              <span aria-live="polite">01 / 04</span
+              <span aria-live="polite">01 / 05</span
               ><button aria-label="上一步">
                 <svg><use href="#right" /></svg></button
               ><button aria-label="下一步">
                 <svg><use href="#right" /></svg>
               </button>
             </div>
-          </div>
-        </div>
-      </section>
-      <section id="remote">
-        <div class="wrap split">
-          <div class="pitch">
-            <h2>在本地，<br />也在远端。</h2>
-            <p>通过 SSH 打开远程项目。用同一个工作台浏览文件、运行命令，检查远端的改动。</p>
-          </div>
-          <div class="hardware blueprint" aria-hidden="true">
-            <svg
-              class="art"
-              viewBox="0 0 580 390"
-              fill="none"
-              stroke-linejoin="round"
-              stroke-linecap="round"
-            >
-              <defs>
-                <linearGradient id="alloy">
-                  <stop stop-color="#fcfcfa" />
-                  <stop offset=".6" stop-color="#d9d9d5" />
-                  <stop offset="1" stop-color="#f7f6f3" />
-                </linearGradient>
-                <linearGradient id="side">
-                  <stop stop-color="#cbc9c6" />
-                  <stop offset="1" stop-color="#f1efed" />
-                </linearGradient>
-                <linearGradient id="glass" x2=".8" y2="1">
-                  <stop stop-color="#464440" />
-                  <stop offset="1" stop-color="#222220" />
-                </linearGradient>
-                <g id="rack" stroke="#aaa9a5" stroke-width="1.2">
-                  <path d="M-80 0v35q0 4 6 7L-6 75q6 3 12 0l68-33q6-3 6-7V0" fill="url(#alloy)" />
-                  <path d="M0 40V76L75 40Q80 39 80 34V0Z" fill="url(#side)" />
-                  <path
-                    d="M-75-5-7-38Q0-41 7-38L75-5Q85 0 75 5L7 38Q0 41-7 38L-75 5Q-85 0-75-5Z"
-                    fill="#fdfdfc"
-                  />
-                  <g transform="translate(-68 26) skewY(26)" stroke="#85847e">
-                    <path d="M0 0h30" stroke-width="4" stroke-dasharray=".1 5" />
-                    <circle class="led" cx="53" r="3" fill="#aaa" stroke="none" />
-                  </g>
-                </g>
-              </defs>
-              <path
-                stroke="#c4c0ba"
-                stroke-dasharray="3 6"
-                d="M0 237 242 355 559 202M21 298 353 136 552 232M44 180l311 151M253 54 550 192"
-              />
-              <g fill="#655343" opacity=".24" filter="url(#soft)">
-                <ellipse cx="136" cy="259" rx="104" ry="39" />
-                <ellipse cx="447" cy="242" rx="81" ry="32" />
-              </g>
-              <path
-                class="cable"
-                d="M200 257 274 220Q286 214 299 220L330 235Q343 241 356 235L417 205"
-                stroke="#b8b4ad"
-                stroke-width="3"
-              />
-              <path
-                class="packets"
-                d="M200 257 274 220Q286 214 299 220L330 235Q343 241 356 235L417 205"
-                stroke="#ff7333"
-                stroke-width="5"
-                stroke-dasharray="12 96"
-              />
-              <g stroke="#95948f" stroke-width="1.2">
-                <path
-                  d="M30 239V247Q30 252 38 256L132 302Q144 308 154 303L258 253Q263 250 263 245V238"
-                  fill="url(#side)"
-                />
-                <path
-                  d="M33 235 143 183 260 234Q267 238 258 243L151 294Q142 299 132 294L34 247Q25 242 33 235Z"
-                  fill="url(#alloy)"
-                />
-                <g transform="matrix(.92 -.44 1 .48 56 242)" fill="#8f8d89">
-                  <path
-                    d="M0 0h104M0 12h104M0 24h104M0 36h104M0 48h104"
-                    stroke-dasharray="9 3"
-                    stroke-width="8"
-                  />
-                  <rect x="30" y="59" width="44" height="25" rx="4" fill="#e2e1df" />
-                </g>
-                <g transform="matrix(.8 -.384 .12 .79 14 104)">
-                  <rect x="3" y="-2" width="139" height="171" rx="9" fill="url(#side)" />
-                  <rect width="138" height="170" rx="9" fill="#fdfdfa" />
-                  <rect x="6" y="7" width="126" height="154" rx="5" fill="url(#glass)" />
-                  <path d="M18 21h9m6 0h9m6 0h9" stroke="#a4a39d" stroke-width="3" />
-                  <path d="m21 41 6 5-6 5m13 0h9" stroke="#ff8647" stroke-width="3" />
-                  <path d="M20 68h68m-68 11h44m-44 11h80" stroke="#aaa8a2" stroke-width="3" />
-                  <g class="linked" stroke="#ff8647" stroke-width="3">
-                    <path d="m20 116 5 5 10-11m9 6h51" />
-                  </g>
-                </g>
-              </g>
-              <use href="#rack" x="450" y="162" />
-              <use href="#rack" x="450" y="120" />
-              <use href="#rack" x="450" y="78" />
-              <g class="server-cube" transform="translate(437 65)"><use href="#cube" /></g>
-              <text x="129" y="342">Mac</text>
-              <text x="450" y="282">dev-01</text>
-            </svg>
           </div>
         </div>
       </section>

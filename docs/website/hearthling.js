@@ -118,12 +118,10 @@
         "hide" + tool,
       );
     }
-    const machine = rect(hardware);
     const demo = rect(flow);
-    // Hand off from the last workflow control before the panel scrolls past the top edge.
-    const leavingWorkflow = demo.top < 0 && rect(workflowSheet).top < demo.width * 0.2;
-    if (machine.top < line || (leavingWorkflow && machine.top < vh * 0.81)) {
-      // The same clock drives the cable and the companion. Leaving this section resets the loop.
+    if (!remote.inert && demo.top < line) {
+      // Keep the connection and the companion on one clock while this step is active.
+      const machine = rect(hardware);
       const elapsed = now - started - duration;
       const cableVisible = machine.top + machine.height * 0.7 < vh;
       const online =
@@ -708,7 +706,8 @@
       contact.style.opacity = 1;
       logo.style.removeProperty("scale");
       resetFork();
-      remote.classList.remove("online");
+      // Show the connected state without playing the transfer.
+      remote.classList.add("online");
       branches.classList.remove("pulling");
       aimX = -16;
       aimY = -5;
@@ -716,6 +715,9 @@
       pose(p, 0, 1);
     } else tick(performance.now());
   }
+  $(".repeat-step").addEventListener("click", () => {
+    if (!remote.inert && !reduced.matches) sync();
+  });
   $(".hero").addEventListener("pointermove", (event) => {
     if (reduced.matches) return;
     const b = rect(stage);

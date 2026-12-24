@@ -5,7 +5,7 @@
   const reduced = matchMedia("(prefers-reduced-motion: reduce)");
   const narrow = matchMedia("(max-width: 760px)");
   const steps = all(".walk-steps button");
-  const track = one(".track");
+  const captions = one(".walk-steps");
   const [repeat, back, next] = all(".story-controls button");
   function group(selector, onSelect) {
     const buttons = all(selector);
@@ -37,7 +37,9 @@
   });
 
   const flow = one(".workflow-demo");
-  const moments = all(".moment");
+  const moments = all(".workflow-demo .moment");
+  const count = steps.length;
+  const stepNumber = (value) => String(value).padStart(2, "0");
   const annotation = one(".annotate");
   const send = one(".annotate .flow-action");
   const change = one(".review input");
@@ -86,7 +88,7 @@
       button.setAttribute("aria-pressed", String(index === i));
       moments[i].inert = index !== i;
     });
-    one(".story-controls span").textContent = "0" + (index + 1) + " / 04";
+    one(".story-controls span").textContent = `${stepNumber(index + 1)} / ${stepNumber(count)}`;
     if (index === 2) alignButton(false);
     if (index === 3) {
       change.checked = false;
@@ -136,8 +138,8 @@
   addEventListener("wheel", releaseScroll, { passive: true });
   addEventListener("touchstart", releaseScroll, { passive: true });
   steps.forEach((button, i) => (button.onclick = () => choose(i)));
-  back.onclick = () => choose((current + 3) % 4);
-  next.onclick = () => choose((current + 1) % 4);
+  back.onclick = () => choose((current + count - 1) % count);
+  next.onclick = () => choose((current + 1) % count);
   for (const button of all("[data-next]")) button.onclick = () => choose(Number(button.dataset.next));
   setStep(0);
   group(".file-tabs button", (i) => {
@@ -188,7 +190,7 @@
     },
     { threshold: 0.15 },
   );
-  all(".agents,.tool-grid article,.hardware").forEach((node) => appear.observe(node));
+  all(".agents,.tool-grid article").forEach((node) => appear.observe(node));
 
   // Interpolate only artwork, leaving the scrollbar, trackpad and nested scrollers native.
   const heroArea = one(".hero");
@@ -197,8 +199,8 @@
   const clamp = (x) => Math.min(1, Math.max(0, x));
   const ease = (x) => x * x * (3 - 2 * x);
   function chapter() {
-    const rect = track.getBoundingClientRect();
-    return Math.min(3, Math.floor(4 * clamp((innerHeight * 0.5 - rect.top) / rect.height)));
+    const rect = captions.getBoundingClientRect();
+    return Math.min(count - 1, Math.floor(count * clamp((innerHeight * 0.5 - rect.top) / rect.height)));
   }
   let frame = 0;
   let lastY = scrollY;
