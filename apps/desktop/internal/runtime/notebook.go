@@ -76,7 +76,7 @@ func (f *FileService) runNotebookCell(ctx context.Context, p c.FileRequest) (*c.
 			continue
 		}
 		binary, err := exec.LookPath(candidate)
-		if err != nil {
+		if err != nil || storePlaceholder(binary) {
 			continue
 		}
 		const runner = "import json, sys\np = json.load(sys.stdin)\nns = {\"__name__\": \"__main__\"}\nexec(p[\"preamble\"], ns)\nexec(p[\"code\"], ns)"

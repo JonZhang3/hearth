@@ -4244,7 +4244,11 @@ func TestProjectCloneAndSyncPreserveCheckoutOwnership(t *testing.T) {
 	}
 	parent := t.TempDir()
 	adder := NewProjectAdder(storage, t.TempDir(), t.TempDir(), nil)
-	remote := (&url.URL{Scheme: "file", Path: origin}).String()
+	path := filepath.ToSlash(origin)
+	if !strings.HasPrefix(path, "/") {
+		path = "/" + path // Before a drive letter.
+	}
+	remote := (&url.URL{Scheme: "file", Path: path}).String()
 	input := c.ProjectCloneInput{OperationID: "3e51a1df-574a-4c5d-8b50-9890391e6221", RemoteURL: remote, ParentPath: parent}
 	cloned, err := adder.Clone(context.Background(), input, nil)
 	if err != nil {
@@ -6201,17 +6205,20 @@ func TestRestoredSVGProtectsExternalEdits(t *testing.T) {
 	}
 }
 
+func requireNotebookPython(t *testing.T) {
+	t.Helper()
+	for _, name := range []string{"py", "python3", "python"} {
+		if path, err := exec.LookPath(name); err == nil && !storePlaceholder(path) {
+			return
+		}
+	}
+	t.Skip("Python is required for notebook execution")
+}
+
 // Cancelling a cell must also stop a child that would otherwise write after cancellation.
 func TestNotebookCancellationStopsChildWrites(t *testing.T) {
 	t.Parallel()
-	// Notebook execution falls back to python3, then python, on PATH.
-	_, err := exec.LookPath("python3")
-	if err != nil {
-		_, err = exec.LookPath("python")
-	}
-	if err != nil {
-		t.Skip("Python is required for notebook execution")
-	}
+	requireNotebookPython(t)
 	storage, root, project := sqliteFolderProject(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
@@ -6258,14 +6265,7 @@ func TestNotebookCancellationStopsChildWrites(t *testing.T) {
 // A timed-out cell must replace its previous output with the data captured from this run.
 func TestNotebookTimeoutRetainsBothStreamsAndTruncation(t *testing.T) {
 	t.Parallel()
-	// Notebook execution falls back to python3, then python, on PATH.
-	_, err := exec.LookPath("python3")
-	if err != nil {
-		_, err = exec.LookPath("python")
-	}
-	if err != nil {
-		t.Skip("Python is required for notebook execution")
-	}
+	requireNotebookPython(t)
 	storage, root, project := sqliteFolderProject(t)
 	files := NewFileService(storage, NewWorktreeResources())
 	source := "import sys, time\nsys.stdout.write('x' * (2**20 + 1))\nprint('before timeout', file=sys.stderr)\ntime.sleep(30)"
