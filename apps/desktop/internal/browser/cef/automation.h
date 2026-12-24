@@ -111,16 +111,31 @@ class AutomationObserver final : public CefDevToolsMessageObserver {
   IMPLEMENT_REFCOUNTING(AutomationObserver);
 };
 
+// A profile that belongs to an SSH host's network ends with its proxy's port,
+// which changes with each run. Its storage must not.
+constexpr char kRemoteProfileMark[] = "-via-";
+
+inline std::string StorageProfile(const std::string& profile) {
+  return profile.substr(0, profile.rfind(kRemoteProfileMark));
+}
+
+template <typename Profiles>
+void ReleasePrivateProfile(Profiles& profiles, const std::string& name) {
+  if (name.rfind("private-", 0) != 0) return;
+  for (auto it = profiles.begin(); it != profiles.end();) {
+    it = StorageProfile(it->first) == StorageProfile(name) ? profiles.erase(it) : std::next(it);
+  }
+}
+
 class Automation {
  public:
   void SetEpoch(int epoch) { epoch_ = epoch; }
 
   void PrepareProfile(const std::string& profile) {
-    constexpr char prefix[] = "private-ssh-";
-    if (profile.rfind(prefix, 0) != 0) return;
-    proxy_port_ = profile.substr(sizeof(prefix) - 1);
+    const auto mark = profile.rfind(kRemoteProfileMark);
+    if (mark == std::string::npos) return;
+    proxy_port_ = profile.substr(mark + sizeof(kRemoteProfileMark) - 1);
     network_ready_ = false;
-    remote_port_ = 0;
   }
 
   bool ConfigureNetwork(CefRefPtr<CefBrowser> browser) {
@@ -144,23 +159,14 @@ class Automation {
     return true;
   }
 
-  void SetNetwork(int port) { remote_port_ = port; }
+  // RestrictToHost marks a page that an SSH host's Agent can read. It never
+  // loads or writes files on this computer.
+  void RestrictToHost() { restricted_ = true; }
   bool AllowsResource(const CefString& address) const {
     if (!network_ready_) return false;
-    const int port = remote_port_.load();
-    if (port < 0) return true;
+    if (!restricted_) return true;
     CefURLParts parts;
-    if (!CefParseURL(address, parts)) return true;
-    // An SSH host's Agent can read its pages, so they never load local files.
-    if (CefString(&parts.scheme).ToString() == "file") return false;
-    auto host = CefString(&parts.host).ToString();
-    if (!host.empty() && host.back() == '.') host.pop_back();
-    bool loopback = host == "localhost" || (host.size() > 10 && host.compare(host.size()-10, 10, ".localhost") == 0) ||
-        host.rfind("127.", 0) == 0 || host == "0.0.0.0" ||
-        host == "[::1]" || host == "::1" || host.rfind("[::ffff:7f", 0) == 0;
-    if (!loopback) return true;
-    return port > 0 && host == "127.0.0.1" &&
-        CefString(&parts.port).ToString() == std::to_string(port);
+    return !CefParseURL(address, parts) || CefString(&parts.scheme).ToString() != "file";
   }
 
   // Only the user may open a new window, never the Agent's synthetic input. A
@@ -269,7 +275,7 @@ class Automation {
     const auto id = item->GetId();
     if (id > 0x7fffffff) return false;
     auto payload = CefDictionaryValue::Create();
-    if (remote_port_.load() >= 0) {
+    if (restricted_) {
       // A page on an SSH host must not write files on this computer.
       // Leaving the download unhandled cancels it.
       EmitDownload("Hearth.downloadBlocked", payload, event);
@@ -327,7 +333,7 @@ class Automation {
   CefRefPtr<AutomationObserver> handler_;
   std::string proxy_port_;
   std::atomic<bool> network_ready_{true};
-  std::atomic<int> remote_port_{-1};
+  std::atomic<bool> restricted_{false};
   std::atomic<int64_t> user_input_{0};
   struct Download {
     CefRefPtr<CefBeforeDownloadCallback> start;

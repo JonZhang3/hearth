@@ -4,6 +4,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/JonZhang3/hearth/apps/desktop/internal/app"
 	b "github.com/JonZhang3/hearth/apps/desktop/internal/browser"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 )
@@ -54,51 +55,65 @@ func TestPrivatePopupSharesItsOpenersProfile(t *testing.T) {
 	}
 }
 
-// A link opened from a page on an SSH host stays in that page's network and
-// session, which last until the last of their Tabs closes. Elsewhere its
-// address would reach this computer instead of the host.
-func TestRemotePopupSharesItsOpenersNetwork(t *testing.T) {
+// A link opened from an SSH Agent's page stays in that page's session, which
+// lasts until the last of their Tabs closes, and stays out of reach of an
+// Agent on this computer.
+func TestRemotePopupSharesItsOpenersSession(t *testing.T) {
 	t.Parallel()
-	proxy, err := b.NewRemoteProxy()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer proxy.Close()
 	engine := &profileEngine{}
 	d := &desktop{}
 	d.browser.engine = engine
 	d.browser.pages = map[browserKey]*browserPage{}
 	openerKey := browserKey{"w", "opener"}
-	forward := c.SSHPortForward{ID: "forward", LocalPort: 4100}
-	opener := &browserPage{tab: c.BrowserTab{ViewTabBase: c.ViewTabBase{ID: "opener"}, WorktreeID: "w", ProfileID: "private"},
-		remoteGuest: true, remoteProxy: proxy, sshForward: forward}
+	opener := &browserPage{tab: c.BrowserTab{ViewTabBase: c.ViewTabBase{ID: "opener"}, WorktreeID: "w", ProfileID: "private"}, remoteGuest: true}
 	d.browser.pages[openerKey] = opener
-	window := func(address string) (browserKey, *browserPage) {
-		tab := newBrowserTab("w", blankBrowserPage, opener.tab.ProfileID)
-		return browserKey{"w", tab.ID}, d.shareRemoteNetwork(opener, tab, address)
-	}
-	popupKey, popup := window("http://127.0.0.1:4100/next")
-	if popup.guestAddress() != "http://127.0.0.1:4100/next" || popup.sshForward != forward || d.browserProfileBase(popupKey, popup) != proxy.Profile() {
-		t.Fatalf("the window left its opener's network: %+v", popup)
-	}
-	if _, other := window("http://127.0.0.1:9000/"); other.sshForward.ID != "" {
-		t.Fatal("a link to this computer's own port gained a forward")
-	} else {
-		d.releaseBrowserPage(browserKey{"w", other.tab.ID}, other)
+	profile := d.browserProfileBase(openerKey, opener)
+	tab := newBrowserTab("w", blankBrowserPage, opener.tab.ProfileID)
+	popupKey := browserKey{"w", tab.ID}
+	popup := d.openRemoteWindow(opener, tab, "http://localhost:4100/next")
+	if popup.guestAddress() != "http://localhost:4100/next" || !popup.remoteGuest || d.browserProfileBase(popupKey, popup) != profile {
+		t.Fatalf("the window left its opener's session: %+v", popup)
 	}
 	if _, err := d.reserveBrowserAgentTab(c.BrowserAgentRequest{Owner: "chat", WorktreeID: "w", ViewID: "view", LocalChat: true},
 		browserAgentArguments{TabID: popupKey.tab}, false); err == nil {
 		t.Fatal("a local Agent took a page of the SSH host")
 	}
-	// Removing the shared forward here would need a Runtime, and panic.
 	d.releaseBrowserPage(openerKey, opener)
-	if slices.Contains(engine.released, proxy.Profile()) || popup.sshForward != forward {
-		t.Fatal("closing the opener cut its window off")
+	if slices.Contains(engine.released, profile) {
+		t.Fatal("closing the opener signed its window out")
 	}
-	popup.sshForward = c.SSHPortForward{}
 	d.releaseBrowserPage(popupKey, popup)
-	if !slices.Contains(engine.released, proxy.Profile()) {
+	if !slices.Contains(engine.released, profile) {
 		t.Fatal("the session outlived its last Tab")
+	}
+}
+
+// Each SSH host answers to localhost, so its pages must not share cookies with
+// this computer's or another host's, and must never open without its network.
+func TestHostPagesKeepTheirOwnStorage(t *testing.T) {
+	t.Parallel()
+	d := &desktop{data: &app.ActivatedProjects{}}
+	for _, id := range []string{"", "a", "b"} {
+		worktree := c.Worktree{ID: "local"}
+		project := c.ProjectWithWorktrees{}
+		if id != "" {
+			binding := "binding-" + id
+			worktree = c.Worktree{ID: "on-" + id, BindingID: &binding}
+			project.HostBindings = &[]c.ProjectHostBinding{{ID: binding, Host: c.ExecutionHost{Kind: "ssh", ConnectionProfileID: &id}}}
+		}
+		project.Worktrees = []c.Worktree{worktree}
+		d.data.Projects = append(d.data.Projects, project)
+	}
+	missing := "gone"
+	d.data.Projects = append(d.data.Projects, c.ProjectWithWorktrees{Worktrees: []c.Worktree{{ID: "unbound", BindingID: &missing}}})
+	base := func(worktree string) string {
+		return d.browserProfileBase(browserKey{worktree, "tab"}, &browserPage{tab: *newBrowserTab(worktree, "http://localhost:3000", "default")})
+	}
+	if local, a, b := base("local"), base("on-a"), base("on-b"); local == a || a == b || local == b {
+		t.Fatalf("hosts share cookies: %s, %s, %s", local, a, b)
+	}
+	if _, err := d.browserGuestProfile(browserKey{"unbound", "tab"}, &browserPage{tab: *newBrowserTab("unbound", "http://localhost:3000", "default")}); err == nil {
+		t.Fatal("a page whose host is unknown would load from this computer")
 	}
 }
 
@@ -186,5 +201,20 @@ func TestFailedBrowserWarmupKeepsLinksAvailable(t *testing.T) {
 		if !d.requestBrowserWarmup() {
 			t.Fatalf("%v: warm-up would repeat", failure)
 		}
+	}
+}
+
+// Marks made on a page go to the view's agent Terminal only when the view is
+// one. In a Chat's view, or on the new-chat page, they belong to the Composer;
+// naming a Terminal there would send them to one that does not exist.
+func TestOnlyAgentTerminalViewsNameATerminal(t *testing.T) {
+	t.Parallel()
+	for _, id := range []string{"worktree", "chat-thread"} {
+		if tab, ok := (&c.ChatView{ViewID: id}).TerminalViewTab(); ok || tab != "" {
+			t.Fatalf("view %q named Terminal %q", id, tab)
+		}
+	}
+	if tab, ok := (&c.ChatView{ViewID: c.TerminalChatKey("tab")}).TerminalViewTab(); !ok || tab != "tab" {
+		t.Fatalf("an agent Terminal's view lost its Terminal: %q", tab)
 	}
 }

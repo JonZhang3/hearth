@@ -280,9 +280,13 @@ func (s *ChatView) ViewIdentity() string {
 }
 
 // TerminalViewTab names the Terminal Tab this view exists to show, when it is
-// an agent Terminal session's view.
+// an agent Terminal session's view. Any other view names none.
 func (s *ChatView) TerminalViewTab() (string, bool) {
-	return strings.CutPrefix(s.ViewID, terminalViewPrefix)
+	tab, ok := strings.CutPrefix(s.ViewID, terminalViewPrefix)
+	if !ok {
+		return "", false
+	}
+	return tab, true
 }
 
 // ChatView is one Chat's view of its Worktree: its Tabs, their layout

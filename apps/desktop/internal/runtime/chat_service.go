@@ -528,7 +528,7 @@ func (service *ChatService) Handle(ctx context.Context, request c.Request) (any,
 			return nil, err
 		}
 		return service.copies.progress(input), nil
-	case "chat.skills.list":
+	case c.ChatSkillsListMethod:
 		if service.skills == nil {
 			return []c.ChatResource{}, nil
 		}

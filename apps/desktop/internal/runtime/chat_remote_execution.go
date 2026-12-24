@@ -29,6 +29,10 @@ const RemoteChatExecutionCapability = "chat-execution"
 // attachment too large for its own channel.
 const RemoteAttachmentFileCapability = "chat-attachment-files"
 
+// RemoteChatComposerCapability marks a Relay that answers
+// c.IsRemoteChatComposerMethod for the Chats it runs.
+const RemoteChatComposerCapability = "chat-composer"
+
 // AdoptRemoteThread is the Relay side of the first send from an SSH Worktree.
 // The desktop held the unsent Thread; from here the host owns its transcript and
 // execution. A repeated adoption of the same Thread returns the current state so
@@ -190,11 +194,21 @@ func (e *RemoteChatExecution) withDesktopChoices(params json.RawMessage) (json.R
 func (s *SQLiteStorage) releaseAdoptedChatThread(id, worktree string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.transaction(func() error {
+	draft, err := s.draftChatLocked(context.Background())
+	if err != nil {
+		return err
+	}
+	if err := s.transaction(func() error {
 		_, err := s.conn.ExecContext(context.Background(), `DELETE FROM chat_threads WHERE thread_id=? AND chat_id IN (SELECT id FROM chats WHERE worktree_id=?)
  AND NOT EXISTS (SELECT 1 FROM chat_messages WHERE chat_messages.thread_id=chat_threads.thread_id)`, id, worktree)
 		return err
-	})
+	}); err != nil {
+		return err
+	}
+	if draft == id {
+		s.handedDraft = id
+	}
+	return nil
 }
 
 // RemoteChatExecution routes Chat operations for SSH Worktrees. An unsent
@@ -250,6 +264,9 @@ func hostManaged(request c.Request) bool {
 func (e *RemoteChatExecution) Handle(ctx context.Context, request c.Request) (any, bool, error) {
 	if request.Method == "chat.thread.states" {
 		return e.states(ctx, request)
+	}
+	if request.Method == c.ChatSkillsListMethod {
+		return e.skills(ctx, request)
 	}
 	if !c.IsRemoteChatExecutionMethod(request.Method) && request.Method != "chat.files.search" && !adoptsOnRequest(request.Method) && !hostManaged(request) {
 		return nil, false, nil
@@ -369,12 +386,64 @@ func (e *RemoteChatExecution) routeAdopted(ctx context.Context, request c.Reques
 		}
 	case "chat.manage":
 		return e.manage(ctx, request, owner, thread)
+	case c.ChatSideCreateMethod:
+		var input c.ChatSideCreateInput
+		if err := json.Unmarshal(request.Params, &input); err != nil {
+			return nil, err
+		}
+		value, err := e.forwardWithin(ctx, sideForkLimit+30*time.Second, owner, request.ID, request.Method, request.Params, input.OperationID)
+		if err == nil {
+			e.archive.remember(input.OperationID, owner)
+		}
+		return value, err
+	case "chat.mcp.status":
+		return e.forward(ctx, owner, request.ID, request.Method, request.Params, "")
 	}
 	if c.IsRemoteChatAgentMethod(request.Method) {
 		// Agent results describe child Chats, not the parent identity.
 		return e.forward(ctx, owner, request.ID, request.Method, request.Params, "")
 	}
 	return e.forward(ctx, owner, request.ID, request.Method, request.Params, thread)
+}
+
+// skills lists what the Composer offers for an SSH Worktree, read from its
+// host. A Chat the desktop still holds is unknown there, so only its Worktree
+// and Provider are named.
+func (e *RemoteChatExecution) skills(ctx context.Context, request c.Request) (any, bool, error) {
+	var input struct {
+		WorktreeID         string `json:"worktreeId"`
+		ProviderInstanceID string `json:"providerInstanceId"`
+		ThreadID           string `json:"threadId,omitempty"`
+	}
+	if err := json.Unmarshal(request.Params, &input); err != nil {
+		return nil, false, nil
+	}
+	owner, err := e.archive.historyOwner(input.WorktreeID)
+	if err != nil || owner.host == "" {
+		return nil, err != nil, err
+	}
+	if input.ThreadID != "" {
+		held, err := e.local.storage.chatThreadWorktree(ctx, input.ThreadID)
+		if err != nil {
+			return nil, true, err
+		}
+		if held != "" {
+			input.ThreadID = ""
+		}
+	}
+	client, err := e.relay(ctx, owner.host)
+	if err != nil {
+		return nil, true, err
+	}
+	if !relaySupports(client, RemoteChatComposerCapability) {
+		return []c.ChatResource{}, true, nil
+	}
+	params, err := json.Marshal(input)
+	if err != nil {
+		return nil, true, err
+	}
+	value, err := e.forward(ctx, owner, request.ID, request.Method, params, "")
+	return value, true, err
 }
 
 // manage renames, archives or removes a Chat on its host. Archiving or removing
@@ -415,6 +484,29 @@ func (e *RemoteChatExecution) manage(ctx context.Context, request c.Request, own
 			return nil, err
 		}
 		sessions.forgetViewsLocked([]string{view.ViewID}, true)
+	}
+	// A side chat shows in its parent's view, which returns to the list.
+	views, err := sessions.viewsLocked(owner.worktree)
+	if err != nil {
+		return nil, err
+	}
+	for _, view := range views {
+		updated, err := sessions.viewAfterChatRemovalLocked(view, map[string]bool{thread: true}, input.Action == "remove" || input.Action == c.ChatMirrorRemove)
+		if err != nil {
+			return nil, err
+		}
+		if updated == nil {
+			continue
+		}
+		e.local.storage.mu.Lock()
+		err = e.local.storage.transaction(func() error {
+			return e.local.storage.writeChatViewLocked(ctx, updated, chatNow())
+		})
+		e.local.storage.mu.Unlock()
+		if err != nil {
+			return nil, err
+		}
+		sessions.commitPersistedLocked(updated)
 	}
 	session, err := sessions.getWorktreeLocked(owner.worktree)
 	if err != nil {
@@ -577,6 +669,7 @@ func (e *RemoteChatExecution) forwardWithin(ctx context.Context, timeout time.Du
 			return sshPromptError("WORKTREE_HOST_MISMATCH", "The SSH host returned a different Chat.")
 		}
 		snapshot.Execution = c.ChatExecutionHostRun
+		e.archive.rememberSideChats(snapshot, owner)
 		return nil
 	}
 	switch result := value.(type) {

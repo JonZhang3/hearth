@@ -262,7 +262,7 @@ type sentPasteRead struct {
 }
 
 func (d *desktop) readSentPaste(tab *c.PastedTextTab, read *sentPasteRead) {
-	read.loading, read.failed, read.epoch = true, false, d.connectionEpoch
+	read.loading, read.failed, read.epoch = true, false, d.worktreeConnectionEpoch(tab.WorktreeID)
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
@@ -325,7 +325,7 @@ func (d *desktop) pastedTextEditor(ctx *n.Context, tab *c.PastedTextTab) {
 		var loaded bool
 		if paste, loaded = view.sentPaste(tab.PasteID); !loaded {
 			read := n.Local(root, "sent-paste", func() sentPasteRead { return sentPasteRead{} })
-			if !read.loading && !read.done && d.client != nil && (!read.failed || read.epoch != d.connectionEpoch) {
+			if !read.loading && !read.done && d.client != nil && (!read.failed || read.epoch != d.worktreeConnectionEpoch(tab.WorktreeID)) {
 				d.readSentPaste(tab, read)
 			}
 			if read.paste.ID == "" {

@@ -22,6 +22,15 @@ func (client *Client) ListSSHConnections(ctx context.Context) ([]c.SSHConnection
 	return c.ParseSSHConnectionStates(raw)
 }
 func (client *Client) ConnectSSH(ctx context.Context, id string) (*c.SSHConnectionState, error) {
+	return client.connectSSH(ctx, "sshConnection.connect", id)
+}
+
+// TrustSSHHostKey connects a host whose key changed, once the person confirms
+// the new key.
+func (client *Client) TrustSSHHostKey(ctx context.Context, id string) (*c.SSHConnectionState, error) {
+	return client.connectSSH(ctx, "sshConnection.trust", id)
+}
+func (client *Client) connectSSH(ctx context.Context, method, id string) (*c.SSHConnectionState, error) {
 	input := struct {
 		ID string `json:"id"`
 	}{id}
@@ -32,7 +41,7 @@ func (client *Client) ConnectSSH(ctx context.Context, id string) (*c.SSHConnecti
 	ctx, cancel := context.WithTimeout(ctx, SSHInteractiveTimeout)
 	defer cancel()
 	var raw json.RawMessage
-	if err := client.Request(ctx, "sshConnection.connect", input, &raw); err != nil {
+	if err := client.Request(ctx, method, input, &raw); err != nil {
 		return nil, err
 	}
 	return c.ParseSSHConnectionState(raw)
@@ -69,6 +78,13 @@ func (owner *Connection) ConnectSSH(ctx context.Context, id string) (*c.SSHConne
 		return nil, err
 	}
 	return client.ConnectSSH(ctx, id)
+}
+func (owner *Connection) TrustSSHHostKey(ctx context.Context, id string) (*c.SSHConnectionState, error) {
+	client, err := owner.Require(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return client.TrustSSHHostKey(ctx, id)
 }
 func (owner *Connection) DisconnectSSH(ctx context.Context, id string) error {
 	client, err := owner.Require(ctx)

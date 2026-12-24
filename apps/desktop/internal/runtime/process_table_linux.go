@@ -88,7 +88,8 @@ func processEnvironment(pid int) []string {
 
 // listeningSockets reads the kernel's TCP tables for listening sockets, then
 // finds the processes holding them among their open descriptors. A socket
-// shared by forked workers is listed for each of them.
+// shared by forked workers is listed for each of them, and one whose process
+// belongs to another user without a process.
 func listeningSockets(ctx context.Context) ([]webListener, error) {
 	sockets := map[string]webListener{}
 	for _, table := range []string{"/proc/net/tcp", "/proc/net/tcp6"} {
@@ -109,6 +110,7 @@ func listeningSockets(ctx context.Context) ([]webListener, error) {
 		return nil, err
 	}
 	var listeners []webListener
+	held := map[string]bool{}
 	for _, entry := range entries {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
@@ -118,7 +120,7 @@ func listeningSockets(ctx context.Context) ([]webListener, error) {
 			continue
 		}
 		dir := "/proc/" + entry.Name() + "/fd/"
-		// Another user's descriptors are unreadable; their servers are not ours.
+		// Another user's descriptors are unreadable.
 		fds, err := os.ReadDir(dir)
 		if err != nil {
 			continue
@@ -128,10 +130,17 @@ func listeningSockets(ctx context.Context) ([]webListener, error) {
 			if err != nil || !strings.HasPrefix(link, "socket:[") {
 				continue
 			}
-			if listener, ok := sockets[strings.TrimSuffix(strings.TrimPrefix(link, "socket:["), "]")]; ok {
+			inode := strings.TrimSuffix(strings.TrimPrefix(link, "socket:["), "]")
+			if listener, ok := sockets[inode]; ok {
+				held[inode] = true
 				listener.pid = pid
 				listeners = append(listeners, listener)
 			}
+		}
+	}
+	for inode, listener := range sockets {
+		if !held[inode] {
+			listeners = append(listeners, listener)
 		}
 	}
 	return listeners, nil

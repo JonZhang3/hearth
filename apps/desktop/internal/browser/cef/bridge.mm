@@ -830,7 +830,7 @@ uintptr_t hearth_cef_create(uint64_t id, uintptr_t parent, const char* profile, 
       CefRequestContextSettings options;
       // A request context with no cache path keeps Chromium storage in memory.
       if (std::string(profile).rfind("private-", 0) != 0) {
-        CefString(&options.cache_path) = profile_root + "/" + profile;
+        CefString(&options.cache_path) = profile_root + "/" + hearth::StorageProfile(profile);
         options.persist_session_cookies = true;
       }
       CefString(&options.accept_language_list) = browser_language.accept;
@@ -868,7 +868,7 @@ uintptr_t hearth_cef_create_overlay(uint64_t id, uintptr_t parent, const char* p
 }
 
 void hearth_cef_release_private_profile(const char* profile) {
-  if (std::string(profile).rfind("private-", 0) == 0) profiles.erase(profile);
+  hearth::ReleasePrivateProfile(profiles, profile);
 }
 
 int hearth_cef_has_pointer(uintptr_t value) {
@@ -902,7 +902,7 @@ void hearth_cef_command(uintptr_t value, int command, const char* text, double n
     return;
   }
   if (command == 15) { client->Mark(text); return; }
-  if (command == 16) { client->automation.SetNetwork(static_cast<int>(number)); return; }
+  if (command == 16) { client->automation.RestrictToHost(); return; }
   if (command == 18) {
     std::istringstream dimensions(text);
     dimensions >> client->background_width >> client->background_height;

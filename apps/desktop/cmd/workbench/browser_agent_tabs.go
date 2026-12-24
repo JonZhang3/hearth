@@ -3,10 +3,7 @@ package main
 import (
 	"context"
 	"errors"
-	"net"
-	"net/url"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -315,9 +312,6 @@ func (d *desktop) browserAgentHistory(ctx context.Context, lease *browserAgentLe
 		}
 		method, params = "Page.navigateToHistoryEntry", map[string]any{"entryId": history.Entries[target].ID}
 	}
-	if err := d.checkBrowserHistoryForward(ctx, lease, history.Entries[target].URL, action); err != nil {
-		return c.BrowserAgentResult{}, err
-	}
 	_, err := d.browserAgentWorld(ctx, lease)
 	if err != nil {
 		return c.BrowserAgentResult{}, err
@@ -353,51 +347,4 @@ func (d *desktop) browserAgentHistory(ctx context.Context, lease *browserAgentLe
 		return c.BrowserAgentResult{}, errBrowserOutcomeUnknown
 	}
 	return browserJSONResult(map[string]any{"tab_id": lease.key.tab, "title": page.Title, "url": page.URL}), nil
-}
-
-var errBrowserHistoryForward = errors.New("The SSH forward for this history entry is unavailable. Navigate explicitly to the original remote URL")
-
-func (d *desktop) checkBrowserHistoryForward(ctx context.Context, lease *browserAgentLease, address, action string) error {
-	current, err := browserOnMain(ctx, func() (c.SSHPortForward, error) {
-		page := d.browser.pages[lease.key]
-		if page == nil || d.browser.agents[lease.id] != lease {
-			return c.SSHPortForward{}, errBrowserPageUnavailable
-		}
-		return page.browserHistoryForward(address, action)
-	})
-	if err != nil || current.ID == "" {
-		return err
-	}
-	var active []c.SSHPortForward
-	if err := d.client.Request(ctx, "sshForward.list", struct{}{}, &active); err != nil {
-		return err
-	}
-	if !slices.Contains(active, current) {
-		return errBrowserHistoryForward
-	}
-	return nil
-}
-
-func (page *browserPage) browserHistoryForward(address, action string) (c.SSHPortForward, error) {
-	if !page.remoteGuest {
-		return c.SSHPortForward{}, nil
-	}
-	target, err := url.Parse(address)
-	if err != nil {
-		return c.SSHPortForward{}, errBrowserHistoryForward
-	}
-	host := strings.TrimSuffix(strings.ToLower(target.Hostname()), ".")
-	ip := net.ParseIP(host)
-	if host != "localhost" && !strings.HasSuffix(host, ".localhost") &&
-		(ip == nil || !ip.IsLoopback() && !ip.IsUnspecified()) {
-		return c.SSHPortForward{}, nil
-	}
-	current := page.sshForward
-	// Chromium stores the rewritten loopback URL. If a listener port has
-	// been recycled, an older entry can designate a different remote target.
-	if host != "127.0.0.1" || current.ID == "" || target.Port() != strconv.Itoa(current.LocalPort) ||
-		action != "reload" && page.retiredForwardPorts[current.LocalPort] {
-		return c.SSHPortForward{}, errBrowserHistoryForward
-	}
-	return current, nil
 }

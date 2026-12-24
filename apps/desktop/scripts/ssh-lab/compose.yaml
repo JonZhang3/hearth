@@ -1,0 +1,42 @@
+# Published on loopback only: these hosts use a known password.
+name: hearth-ssh-lab
+x-host: &host
+  init: true
+  cap_add: [NET_ADMIN]
+  # Codex starts its own sandbox, which needs user namespaces.
+  security_opt: ["seccomp=unconfined", "apparmor=unconfined"]
+  volumes: ["${LAB_KEYS}:/lab-keys:ro"]
+services:
+  main:
+    <<: *host
+    build: { context: . }
+    ports: ["127.0.0.1:2201:22"]
+    volumes: ["${LAB_KEYS}:/lab-keys:ro", "main-home:/home/dev"]
+  password:
+    <<: *host
+    build: { context: ., args: { BASE: "debian:12", TOOLS: git } }
+    environment: { PASSWORDS: "yes" }
+    volumes: []
+    ports: ["127.0.0.1:2202:22"]
+  alpine:
+    <<: *host
+    build: { context: ., args: { BASE: "alpine:3.20", TOOLS: bare } }
+    ports: ["127.0.0.1:2203:22"]
+  jump:
+    <<: *host
+    build: { context: ., args: { BASE: "alpine:3.20", TOOLS: bare } }
+    ports: ["127.0.0.1:2204:22"]
+    networks: [default, inner]
+  inner:
+    <<: *host
+    build: { context: ., args: { BASE: "debian:12", TOOLS: git } }
+    networks: [inner]
+  amd64:
+    <<: *host
+    platform: linux/amd64
+    build: { context: ., args: { TOOLS: git } }
+    ports: ["127.0.0.1:2205:22"]
+networks:
+  inner: { internal: true }
+volumes:
+  main-home:

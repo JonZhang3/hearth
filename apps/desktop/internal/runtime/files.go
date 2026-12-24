@@ -5,7 +5,6 @@ import (
 	"context"
 
 	"errors"
-	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -302,6 +301,40 @@ func (f *FileService) Rename(ctx context.Context, id, p, name string) (*c.FileMu
 	})
 	return result, err
 }
+
+// Delete removes an entry for good. A computer reached over SSH has no Trash
+// the desktop can offer; on this computer entries go to the system Trash. A
+// symbolic link is removed itself, never what it points at.
+func (f *FileService) Delete(ctx context.Context, id, p string) (*c.FileMutationResult, error) {
+	if path.Clean("/"+p) == "/" || !safeFileRelative(p) {
+		return nil, errors.New("Invalid file path")
+	}
+	var result *c.FileMutationResult
+	_, err := f.queue.Run(id+":"+path.Dir(p), func() (any, error) {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		root, err := f.root(id)
+		if err != nil {
+			return nil, err
+		}
+		defer func() { _ = root.Close() }()
+		info, err := root.Lstat(p)
+		if err != nil {
+			return nil, err
+		}
+		kind := fileKind(info)
+		if kind == "" {
+			return nil, errors.New("Only files and folders are supported")
+		}
+		if err := root.RemoveAll(p); err != nil {
+			return nil, err
+		}
+		result = &c.FileMutationResult{RelativePath: p, Kind: kind}
+		return nil, nil
+	})
+	return result, err
+}
 func (f *FileService) Copy(ctx context.Context, id, source, destination string) (*c.FileMutationResult, error) {
 	if source == "" || !safeFileRelative(source) || !safeFileRelative(destination) {
 		return nil, errors.New("Invalid copy path")
@@ -339,16 +372,7 @@ func (f *FileService) Copy(ctx context.Context, id, source, destination string) 
 		return nil, errors.New("Cannot copy a folder into itself")
 	}
 	for number := 0; number < 10000; number++ {
-		name := path.Base(source)
-		if number > 0 {
-			ext := path.Ext(name)
-			suffix := " copy"
-			if number > 1 {
-				suffix = fmt.Sprintf(" copy %d", number)
-			}
-			name = strings.TrimSuffix(name, ext) + suffix + ext
-		}
-		target := path.Join(destination, name)
+		target := path.Join(destination, copiedFileName(path.Base(source), number))
 		err = f.copyTree(ctx, root, source, target)
 		if errors.Is(err, os.ErrExist) {
 			continue
@@ -591,6 +615,8 @@ func (f *FileService) Handle(ctx context.Context, r c.Request) (result any, fail
 		return f.Create(p.WorktreeID, p.ParentRelativePath, p.Name, p.Kind)
 	case "files.renameEntry":
 		return f.Rename(ctx, p.WorktreeID, p.RelativePath, p.Name)
+	case "files.deleteEntry":
+		return f.Delete(ctx, p.WorktreeID, p.RelativePath)
 	case "files.copyEntry":
 		return f.Copy(ctx, p.WorktreeID, p.SourceRelativePath, p.DestinationDirectoryRelativePath)
 	case "files.resolveNativeTarget":

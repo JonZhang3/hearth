@@ -19,11 +19,51 @@ import (
 type projectMenuState struct {
 	menus map[string]*u.ContextMenuState
 	// createMenus hold each Project row's menu for starting a conversation.
-	createMenus  map[string]*u.ContextMenuState
+	createMenus map[string]*u.ContextMenuState
+	// hostProviders hold what each SSH host can start in a Terminal.
+	hostProviders map[string]*hostProviderList
+
 	id, region   string
 	focusProject string
 	open         bool
 	ordering     bool
+}
+
+type hostProviderList struct {
+	entries []c.ProviderSettingsEntry
+	loading bool
+}
+
+// terminalProviders lists the Providers that can start in a Worktree's
+// Terminal: this computer's, or its SSH host's. reload asks the host again,
+// and the last answer shows meanwhile.
+func (d *desktop) terminalProviders(worktree string, reload bool) []c.ProviderSettingsEntry {
+	profile := d.worktreeSSHProfile(worktree)
+	if profile == "" {
+		return d.sidebarProviders.entries
+	}
+	if d.projectMenu.hostProviders == nil {
+		d.projectMenu.hostProviders = map[string]*hostProviderList{}
+	}
+	list := d.projectMenu.hostProviders[profile]
+	if list == nil {
+		list = &hostProviderList{}
+		d.projectMenu.hostProviders[profile] = list
+	}
+	if reload && !list.loading && d.worktreeReachable(worktree) {
+		list.loading = true
+		go func() {
+			entries, err := d.client.ListHostProviders(context.Background(), c.ExecutionHost{Kind: "ssh", ConnectionProfileID: &profile})
+			mygo.RunOnMain(func() {
+				list.loading = false
+				if err == nil {
+					list.entries = entries
+				}
+				d.window.Invalidate()
+			})
+		}()
+	}
+	return list.entries
 }
 
 func (d *desktop) projectRows(ctx *n.Context) {
@@ -105,8 +145,19 @@ func (d *desktop) projectRow(ctx *n.Context, p c.ProjectWithWorktrees, region st
 		restoringFocus := d.projectMenu.focusProject == p.Project.ID
 		row := n.Row(ctx).FillWidth().Height(32).Radius(u.RadiusLG).AlignItems(n.Center)
 		row.Children(func() {
+			badge, status := "", ""
+			main := d.projectChatWorktree(p)
+			if main != nil {
+				if binding := worktreeBinding(p, *main); binding != nil && binding.Host.ConnectionProfileID != nil {
+					badge, status = "remote", d.sshAuth.connections[*binding.Host.ConnectionProfileID].Status
+				}
+			}
 			icon := func() {
-				d.projectMark(ctx, p.Project.ID, p.Project.IconPreference, !d.collapsed[p.Project.ID])
+				d.badgedIcon(ctx, 16, func() n.Element {
+					return n.Box(ctx).Children(func() {
+						d.projectMark(ctx, p.Project.ID, p.Project.IconPreference, !d.collapsed[p.Project.ID])
+					})
+				}, badge, status)
 			}
 			nameButton := t.SidebarMenuButton(ctx, p.Project.Name, false, false, func() {
 				icon()
@@ -116,6 +167,9 @@ func (d *desktop) projectRow(ctx *n.Context, p c.ProjectWithWorktrees, region st
 			// lighter than them; hover and press keep the menu button's accent.
 			if !nameButton.Hovered() && !nameButton.Pressed() {
 				nameButton.TextColor(t.Tokens.Color("foreground"))
+			}
+			if badge == "remote" {
+				nameButton.Description("SSH · " + d.worktreeSSHStatusLabel(status))
 			}
 			d.sidebarDragPreview(ctx, nameButton, row, p.Project.Name, icon)
 			d.sidebarDragScroll(ctx, nameButton)
@@ -137,7 +191,7 @@ func (d *desktop) projectRow(ctx *n.Context, p c.ProjectWithWorktrees, region st
 				}
 				d.renderProjectMenu(ctx, trigger, p, region)
 				t.TooltipWithOptions(ctx, trigger, tr.NavigationProjectActions(), tip)
-				if main := d.projectChatWorktree(p); main != nil {
+				if main != nil {
 					create = t.Button(ctx, u.ButtonOptions{Label: tr.NavigationNewConversation(), Variant: u.ButtonGhost, Size: "icon-sm", Expanded: d.projectCreateMenuOpen(p.Project.ID, region), Popup: n.PopupMenu, Children: func() { n.Icon(ctx, icons.Get("Add01Icon", false)).Size(14, 14) }}).FocusRingOffset(-2)
 					t.TooltipWithOptions(ctx, create, tr.NavigationNewConversation(), tip)
 					d.renderProjectCreateMenu(ctx, create, p, *main, region)
@@ -200,19 +254,20 @@ func (d *desktop) renderProjectCreateMenu(ctx *n.Context, trigger n.Element, p c
 		d.projectMenu.createMenus[key] = menu
 	}
 	available := d.worktreeAvailable(worktree.ID)
-	// Agent Terminals and Provider history run on this computer's checkout.
+	reachable := available && d.worktreeReachable(worktree.ID)
+	// Provider history reads this computer's checkout.
 	local := available && d.canBrowseWorktreeHistory(worktree.ID)
-	action := t.ContextMenuDynamic(ctx, menu, trigger, func(bool) []u.ContextMenuAction {
+	action := t.ContextMenuDynamic(ctx, menu, trigger, func(opening bool) []u.ContextMenuAction {
 		actions := []u.ContextMenuAction{
 			{ID: "chat", Label: tr.ChatComposerNewChat(), Icon: "Add01Icon", Hint: shortcuts.FormatCommand(shortcuts.NewChat, shortcuts.Current(), d.keymap.overrides), Disabled: !available},
 		}
 		providers := []u.ContextMenuAction{}
-		for _, entry := range d.sidebarProviders.entries {
+		for _, entry := range d.terminalProviders(worktree.ID, opening) {
 			if !entry.TerminalLaunchable {
 				continue
 			}
 			config := entry.Config
-			providers = append(providers, u.ContextMenuAction{ID: "provider:" + config.InstanceID, Label: config.DisplayName, Disabled: !local, RenderIcon: func(ctx *n.Context) {
+			providers = append(providers, u.ContextMenuAction{ID: "provider:" + config.InstanceID, Label: config.DisplayName, Disabled: !reachable, RenderIcon: func(ctx *n.Context) {
 				assets.ProviderLogo(ctx, config.Kind, t.Tokens.Dark).Size(16, 16)
 			}})
 		}
@@ -227,7 +282,7 @@ func (d *desktop) renderProjectCreateMenu(ctx *n.Context, trigger n.Element, p c
 	case action == "history":
 		d.openProviderHistoryIn(worktree.ID, core.ViewRootGroupID(worktree.ID))
 	case provider:
-		for _, entry := range d.sidebarProviders.entries {
+		for _, entry := range d.terminalProviders(worktree.ID, false) {
 			if entry.Config.InstanceID == id && entry.TerminalLaunchable {
 				d.startAgentSession(worktree.ID, id, entry.Config.DisplayName)
 			}

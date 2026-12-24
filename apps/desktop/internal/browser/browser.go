@@ -64,7 +64,7 @@ const (
 	AutomationCommand
 	AutomationEpoch
 	AutomationMarker
-	AutomationNetwork
+	RestrictToHost
 	ViewportCommand
 	BackgroundSurface
 )

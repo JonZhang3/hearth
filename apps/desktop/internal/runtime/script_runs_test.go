@@ -3,6 +3,7 @@ package runtime
 import (
 	"context"
 	"encoding/json"
+	"net"
 	"os"
 	"path/filepath"
 	"testing"
@@ -183,4 +184,134 @@ func TestScriptAvailabilityMatchesStartPerWorktree(t *testing.T) {
 	if _, err := call("script.run.stop", "with"); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// sshHostFixture is a desktop with one Worktree on an SSH host, each with its
+// own storage, joined by the Relay's protocol.
+type sshHostFixture struct {
+	ctx                     context.Context
+	desktopStore, hostStore *SQLiteStorage
+	hostRoot                string
+	target                  *c.SSHTarget
+}
+
+func newSSHHostFixture(t *testing.T) *sshHostFixture {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	t.Cleanup(cancel)
+	desktopStore, _ := sqliteFixture(t)
+	hostStore, _ := sqliteFixture(t)
+	seedSQLiteWorktrees(t, desktopStore, "worktree")
+	seedSQLiteWorktrees(t, hostStore, "worktree")
+	hostRoot := t.TempDir()
+	sqliteExec(t, desktopStore, `UPDATE worktrees SET path='/only/on/the/host' WHERE id='worktree'`)
+	sqliteExec(t, hostStore, `UPDATE worktrees SET path=? WHERE id='worktree'`, hostRoot)
+	target, err := NewSSHTargetManager(desktopStore).Add(c.SSHTargetFields{Label: "Host", Source: "manual", Host: "host.invalid", Username: "tester", Port: 22})
+	if err != nil {
+		t.Fatal(err)
+	}
+	binding := c.ProjectHostBinding{ID: "binding", ProjectID: "project", Host: c.ExecutionHost{Kind: "ssh", ConnectionProfileID: &target.ID}, RootPath: hostRoot, VCS: "git", State: "ready", PathFlavor: "posix", CreatedAt: "2026-01-01T00:00:00Z", UpdatedAt: "2026-01-01T00:00:00Z"}
+	raw, _ := json.Marshal(binding)
+	sqliteExec(t, desktopStore, `UPDATE project_host_bindings SET snapshot_json=?,host_key=?,ssh_target_id=? WHERE id='binding'`, string(raw), executionHostKey(binding.Host), target.ID)
+	return &sshHostFixture{ctx, desktopStore, hostStore, hostRoot, target}
+}
+
+// connect serves the host's requests with handle and returns the desktop's end.
+func (f *sshHostFixture) connect(t *testing.T, capability string, handle func(context.Context, c.Request) (any, error), more ...string) *RemoteRPCClient {
+	t.Helper()
+	receipts, err := OpenRemoteOperationStore(filepath.Join(t.TempDir(), "receipts.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = receipts.Close() })
+	hello := relayTestHello()
+	hello.Capabilities = append(append(hello.Capabilities, "shell", capability), more...)
+	server, err := NewRemoteRelayServer(hello, receipts, handle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(server.Events.Close)
+	local, peer := net.Pipe()
+	go func() { _ = server.Serve(peer); _ = peer.Close() }()
+	client := NewRemoteRPCClient(local, RelayRPCCodec{}, time.Second)
+	t.Cleanup(client.Close)
+	if _, err := client.Ready(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	return client
+}
+
+// A command of a Project on an SSH host runs there, in that host's checkout,
+// though the command itself is saved on the desktop. The desktop follows and
+// stops the host's run, and never starts one of its own.
+func TestCommandRunsOnTheHostThatOwnsTheWorktree(t *testing.T) {
+	t.Parallel()
+	f := newSSHHostFixture(t)
+	desktopStore, hostRoot, target, ctx := f.desktopStore, f.hostRoot, f.target, f.ctx
+	if err := os.Mkdir(filepath.Join(hostRoot, "app"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	service := func(storage *SQLiteStorage) *ScriptService {
+		sessions, err := NewOwnedChatViewStore(storage, func(err error) { t.Error(err) })
+		if err != nil {
+			t.Fatal(err)
+		}
+		terminals := NewTerminalService(storage, sessions, &RetiredTerminalTabs{})
+		t.Cleanup(func() { terminals.Close(); _ = sessions.Close() })
+		scripts := NewScriptService(storage)
+		scripts.AttachRuns(terminals, nil)
+		return scripts
+	}
+	host, desktop := service(f.hostStore), service(desktopStore)
+	client := f.connect(t, RemoteScriptRunsCapability, host.HandleHosted)
+	desktop.AttachRelay(func(_ context.Context, id string) (*RemoteRPCClient, error) {
+		if id != target.ID {
+			t.Fatal("wrong host selected")
+		}
+		return client, nil
+	})
+	desktop.AttachConnected(func(string) *RemoteRPCClient { return client })
+	script, err := desktopStore.CreateScript(c.ScriptCreateInput{ProjectID: "project", Name: "server", Command: "pwd > ran; exec sleep 30", WorkingDirectory: "app"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	call := func(method string) any {
+		t.Helper()
+		params, _ := json.Marshal(c.ScriptRunInput{WorktreeID: "worktree", ScriptID: script.ID})
+		value, err := desktop.Handle(ctx, c.Request{Method: method, Params: params})
+		if err != nil {
+			t.Fatal(method, err)
+		}
+		return value
+	}
+	if list := call("script.availability").([]c.ScriptAvailability); len(list) != 1 || list[0].DirectoryMissing {
+		t.Fatal("the working directory was not looked for on the host", list)
+	}
+	if run := call("script.run.start").(*c.ScriptRun); run.State != "running" {
+		t.Fatal("the command did not start", run)
+	}
+	for !fileExists(filepath.Join(hostRoot, "app", "ran")) {
+		if ctx.Err() != nil {
+			t.Fatal("the command did not run in the host's checkout")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if len(desktop.runs.list("worktree")) != 0 || len(host.runs.list("worktree")) != 1 {
+		t.Fatal("the run is not the host's alone")
+	}
+	// Removing the Project asks about the host's runs and ends them.
+	if live, err := desktop.running(ctx, "worktree"); err != nil || len(live) != 1 {
+		t.Fatal("the host's live run is not listed", live, err)
+	}
+	if err := desktop.stopAll(ctx, "worktree"); err != nil {
+		t.Fatal(err)
+	}
+	if runs := call("script.run.list").([]c.ScriptRun); len(runs) != 1 || runs[0].State != "exited" || !runs[0].Stopped {
+		t.Fatal("the host's command did not stop", runs)
+	}
+}
+
+func fileExists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
 }

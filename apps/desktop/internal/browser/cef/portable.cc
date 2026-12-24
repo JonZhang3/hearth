@@ -46,7 +46,7 @@ enum Command {
   kRefreshRendererUsage = 12,
   kAutomation = 13,
   kAutomationEpoch = 14,
-  kAutomationNetwork = 16,
+  kRestrictToHost = 16,
   kViewport = 17,
   kBackgroundSurface = 18,
   kOpen = 20,
@@ -348,7 +348,7 @@ void dispatch(Dict d) {
     return;
   }
   if (op == kReleasePrivate) {
-    if (profile.starts_with("private-")) profiles.erase(profile);
+    hearth::ReleasePrivateProfile(profiles, profile);
     return;
   }
   if (op == kOpen) {
@@ -366,7 +366,7 @@ void dispatch(Dict d) {
       else {
         CefRequestContextSettings options;
         if (!profile.starts_with("private-")) {
-          CefString(&options.cache_path) = root + "/" + profile;
+          CefString(&options.cache_path) = root + "/" + hearth::StorageProfile(profile);
           options.persist_session_cookies = true;
         }
         CefString(&options.accept_language_list) = browser_language.accept;
@@ -417,8 +417,8 @@ void dispatch(Dict d) {
     case kAutomationEpoch:
       p->automation.SetEpoch(static_cast<int>(n));
       break;
-    case kAutomationNetwork:
-      p->automation.SetNetwork(static_cast<int>(n));
+    case kRestrictToHost:
+      p->automation.RestrictToHost();
       break;
     case kNavigate:
       if (allowed(text)) b->GetMainFrame()->LoadURL(text);

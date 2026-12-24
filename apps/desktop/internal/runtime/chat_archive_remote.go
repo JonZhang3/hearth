@@ -15,10 +15,13 @@ import (
 // SSH host owns a Chat the desktop does not hold. Relay results are accepted
 // only for Worktrees that the local project bindings assign to that host.
 type RemoteChatArchive struct {
-	local  *ChatService
-	relay  func(context.Context, string) (*RemoteRPCClient, error)
-	mu     sync.RWMutex
-	owners map[string]archiveOwner
+	local *ChatService
+	relay func(context.Context, string) (*RemoteRPCClient, error)
+	// connected is relay for reads nobody asked for, which must never connect
+	// a host or ask for a sign-in.
+	connected func(context.Context, string) (*RemoteRPCClient, error)
+	mu        sync.RWMutex
+	owners    map[string]archiveOwner
 }
 
 // remember records the host owning a Chat; replies are still checked against
@@ -27,6 +30,14 @@ func (a *RemoteChatArchive) remember(thread string, owner archiveOwner) {
 	a.mu.Lock()
 	a.owners[thread] = owner
 	a.mu.Unlock()
+}
+
+// rememberSideChats records the host of the side chats a host-run Chat lists,
+// which the desktop can open and manage by their identity alone.
+func (a *RemoteChatArchive) rememberSideChats(snapshot *c.ChatThreadSnapshot, owner archiveOwner) {
+	for _, side := range snapshot.SideChats {
+		a.remember(side.ThreadID, owner)
+	}
 }
 
 // threadOwner finds the SSH host of a Chat the desktop does not hold. Without
@@ -48,7 +59,10 @@ func (a *RemoteChatArchive) threadOwner(thread, worktree string) (archiveOwner, 
 			return archiveOwner{}, err
 		}
 		for _, session := range sessions {
-			if chatTabForThread(session, thread) != nil {
+			if chatTabForThread(session, thread) != nil || slices.ContainsFunc(session.Tabs, func(item c.ViewTab) bool {
+				side, ok := item.(*c.SideChatTab)
+				return ok && side.ThreadID == thread
+			}) {
 				worktree = session.WorktreeID
 				break
 			}
@@ -63,8 +77,8 @@ func (a *RemoteChatArchive) threadOwner(thread, worktree string) (archiveOwner, 
 
 type archiveOwner struct{ host, worktree string }
 
-func NewRemoteChatArchive(local *ChatService, relay func(context.Context, string) (*RemoteRPCClient, error)) *RemoteChatArchive {
-	return &RemoteChatArchive{local: local, relay: relay, owners: map[string]archiveOwner{}}
+func NewRemoteChatArchive(local *ChatService, relay, connected func(context.Context, string) (*RemoteRPCClient, error)) *RemoteChatArchive {
+	return &RemoteChatArchive{local: local, relay: relay, connected: connected, owners: map[string]archiveOwner{}}
 }
 
 func (a *RemoteChatArchive) request(ctx context.Context, host, method string, input any) (any, error) {

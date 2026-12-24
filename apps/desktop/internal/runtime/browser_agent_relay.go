@@ -4,10 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"net"
 	"net/url"
-	"strconv"
-	"strings"
 	"sync"
 	"time"
 
@@ -219,7 +216,7 @@ func (e *RemoteChatExecution) browserRoute(client *RemoteRPCClient, owner archiv
 		defer cancel()
 		stop := context.AfterFunc(lifetime, cancel)
 		defer stop()
-		request.RemoteNetwork, request.RemoteForward, request.ConnectionID = true, nil, connection
+		request.RemoteNetwork, request.ConnectionID = true, connection
 		if request.Tool == "browser_open" {
 			var args struct {
 				URL    string `json:"url"`
@@ -234,24 +231,6 @@ func (e *RemoteChatExecution) browserRoute(client *RemoteRPCClient, owner archiv
 			target, err := url.Parse(args.URL)
 			if err != nil || target.User != nil || (target.Scheme != "http" && target.Scheme != "https") {
 				return c.BrowserAgentResult{Error: "An HTTP(S) URL is required"}
-			}
-			host := strings.ToLower(target.Hostname())
-			host = strings.TrimSuffix(host, ".")
-			ip := net.ParseIP(host)
-			if host == "localhost" || ip != nil && ip.IsLoopback() {
-				port := target.Port()
-				if port == "" {
-					if target.Scheme == "https" {
-						port = "443"
-					} else {
-						port = "80"
-					}
-				}
-				number, err := strconv.Atoi(port)
-				if err != nil || number < 1 || number > 65535 {
-					return c.BrowserAgentResult{Error: "Invalid remote browser port"}
-				}
-				request.RemoteForward = &c.SSHForwardInput{ConnectionProfileID: owner.host, RemoteHost: host, RemotePort: number}
 			}
 		}
 		return e.local.localChatBrowser(ctx, request)

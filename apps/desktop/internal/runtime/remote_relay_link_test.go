@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"image"
 	"image/png"
 	"io"
@@ -22,6 +23,7 @@ import (
 	"time"
 
 	c "github.com/JonZhang3/hearth/internal/contracts"
+	"github.com/JonZhang3/hearth/internal/core"
 	"github.com/google/uuid"
 )
 
@@ -122,6 +124,13 @@ func TestRemoteServiceAuthenticationAndReplay(t *testing.T) {
 	if err := os.Chmod(root, 0700); err != nil {
 		t.Fatal(err)
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	unlock, err := LockRemoteService(ctx, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
 	storage, err := OpenSQLiteStorage(filepath.Join(root, "host.sqlite"))
 	if err != nil {
 		t.Fatal(err)
@@ -173,17 +182,16 @@ func TestRemoteServiceAuthenticationAndReplay(t *testing.T) {
 	if err != nil || len(projects) != 0 {
 		t.Fatal("unauthenticated attachment changed host metadata")
 	}
-	if duplicate, err := StartRemoteService(root, server); err == nil {
-		_ = duplicate.Close()
-		t.Fatal("second service stole the endpoint")
+	taken, stopWaiting := context.WithCancel(ctx)
+	stopWaiting()
+	if _, err := LockRemoteService(taken, root); err == nil {
+		t.Fatal("second service opened the running service's data")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
 	params, _ := json.Marshal(c.ProjectAddInput{Path: projectRoot, Mode: "folder"})
 	id := "reconnect-operation"
 	attach := func() *RemoteRPCClient {
 		t.Helper()
-		channel, err := AttachRemoteService(ctx, root)
+		channel, err := AttachRemoteService(ctx, root, "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -279,6 +287,54 @@ func TestRelayChatReplayNegotiatesDeltaAndLegacySnapshot(t *testing.T) {
 		}
 		if (update.BaseSequence != nil) != optedIn || len(update.Messages) != wantRows {
 			t.Fatalf("replay delivered an incompatible transcript format: %+v", update)
+		}
+	}
+}
+
+// A host keeps only so many events for desktops that are away. One that comes
+// back later must learn that some are gone, or it would show old state as
+// current, and must still receive the rest.
+func TestRelayTellsAReturningDesktopOfEventsItDropped(t *testing.T) {
+	t.Parallel()
+	receipts, err := OpenRemoteOperationStore(filepath.Join(t.TempDir(), "receipts.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = receipts.Close() }()
+	server, err := NewRemoteRelayServer(relayTestHello(), receipts, func(context.Context, c.Request) (any, error) {
+		return nil, errors.New("unexpected remote request")
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	thread := c.ChatThread{ID: "chat", WorktreeID: "worktree", Status: "running"}
+	server.log.limit = 4096
+	content := strings.Repeat("x", server.log.limit/4)
+	const published = 6
+	for sequence := range int64(published) {
+		if _, err := server.Events.Publish(c.RuntimeEvent{Type: "chat.updated", ChatUpdated: &c.ChatUpdatedEvent{
+			Type: "chat.updated", EventID: fmt.Sprint(sequence), Thread: thread, ThreadID: thread.ID, WorktreeID: thread.WorktreeID,
+			Sequence: sequence, Messages: []c.ChatMessage{{ID: "reply", ThreadID: thread.ID, Role: "assistant", Content: content}},
+		}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	local, peer := net.Pipe()
+	defer func() { _ = peer.Close() }()
+	go func() { _ = server.Serve(local) }()
+	hello, err := c.ParseRemoteRelayHello(relayTestRead(t, peer))
+	if err != nil {
+		t.Fatal(err)
+	}
+	relayTestWrite(t, peer, c.RemoteRelayControl{Kind: "relay.resume", Incarnation: hello.Incarnation, Sequence: 1})
+	gap, err := c.ParseRemoteRelayControl(relayTestRead(t, peer))
+	if err != nil || gap.Kind != "relay.gap" {
+		t.Fatal("dropped events were not reported", gap, err)
+	}
+	for sequence := uint64(gap.Sequence) + 1; sequence <= published; sequence++ {
+		event, err := c.ParseRuntimeEventEnvelope(relayTestRead(t, peer))
+		if err != nil || event.Sequence != sequence {
+			t.Fatal("a kept event was lost", sequence, event.Sequence, err)
 		}
 	}
 }
@@ -402,7 +458,7 @@ func TestRemoteFileFlowsPreserveHostAndResourceOwnership(t *testing.T) {
 	desktopChats := NewChatService(desktopStore, desktopSessions, desktopEvents, nil, NewWorktreeResources())
 	defer desktopChats.Close()
 	archiveOffline := false
-	archives := NewRemoteChatArchive(desktopChats, func(_ context.Context, id string) (*RemoteRPCClient, error) {
+	archiveRelay := func(_ context.Context, id string) (*RemoteRPCClient, error) {
 		if id != target.ID {
 			return nil, errors.New("wrong archive owner")
 		}
@@ -410,7 +466,8 @@ func TestRemoteFileFlowsPreserveHostAndResourceOwnership(t *testing.T) {
 			return nil, sshPromptError("SSH_CONNECTION_LOST", "Offline")
 		}
 		return client, nil
-	})
+	}
+	archives := NewRemoteChatArchive(desktopChats, archiveRelay, archiveRelay)
 	chatSession, err := desktopSessions.GetWorktree("worktree")
 	if err != nil {
 		t.Fatal(err)
@@ -615,6 +672,44 @@ func TestRemoteFileFlowsPreserveHostAndResourceOwnership(t *testing.T) {
 	if _, err = call("native-target", "files.resolveNativeTarget", c.FileRequest{WorktreeID: "worktree", RelativePath: "owned.txt", Purpose: "open"}); err == nil {
 		t.Fatal("remote absolute path became a desktop shell grant")
 	}
+	// Deleting a remote entry is final, so it happens on its host alone, and a
+	// link is removed itself, never the files outside the Worktree it leads to.
+	outside := filepath.Join(t.TempDir(), "kept.txt")
+	if err := os.WriteFile(outside, []byte("kept"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, root := range []string{desktopRoot, hostRoot} {
+		if err := os.MkdirAll(filepath.Join(root, "old", "nested"), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(filepath.Dir(outside), filepath.Join(root, "old", "nested", "link")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := call("delete", "files.deleteEntry", c.FileRequest{WorktreeID: "worktree", RelativePath: "old"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(filepath.Join(hostRoot, "old")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("the entry is still on its host", err)
+	}
+	if _, err := os.Stat(filepath.Join(desktopRoot, "old", "nested")); err != nil {
+		t.Fatal("deleting a remote entry removed the desktop's own", err)
+	}
+	if _, err := os.Stat(outside); err != nil {
+		t.Fatal("deleting a folder followed a link out of the Worktree", err)
+	}
+	for _, path := range []string{"", ".", "a/..", "../owned.txt"} {
+		if _, err := call("delete-"+path, "files.deleteEntry", c.FileRequest{WorktreeID: "worktree", RelativePath: path}); err == nil {
+			t.Fatalf("deleting %q was accepted", path)
+		}
+	}
+	// Entries on this computer go to its Trash instead.
+	localRouter := NewFileHostRouter(hostStore, hostFiles, nil)
+	defer localRouter.Close()
+	params, _ := json.Marshal(c.FileRequest{WorktreeID: "worktree", RelativePath: "owned.txt"})
+	if _, err := localRouter.Handle(ctx, c.Request{Method: "files.deleteEntry", Params: params}); err == nil {
+		t.Fatal("a local file was deleted for good")
+	}
 	// A busy old Relay must still let the editor save a pending draft to its owning host.
 	client.SetBuildCompatible(false)
 	_, err = call("pending-copy", "files.copyEntry", copyInput)
@@ -732,6 +827,63 @@ func TestRemoteServiceUpgradePreservesDirtyWork(t *testing.T) {
 	}
 }
 
+// A person who was shown an idle service did not agree to end what someone
+// started on it since. The change must wait for them, and the service live on.
+func TestServiceChangeSparesWorkStartedMeanwhile(t *testing.T) {
+	t.Parallel()
+	receipts, err := OpenRemoteOperationStore(filepath.Join(t.TempDir(), "receipts.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = receipts.Close() }()
+	entered, release := make(chan struct{}, 2), make(chan struct{})
+	server, err := NewRemoteRelayServer(relayTestHello(), receipts, func(context.Context, c.Request) (any, error) {
+		entered <- struct{}{}
+		<-release
+		return []c.ProjectWithWorktrees{}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var running atomic.Bool
+	running.Store(true)
+	retired := server.EnableLifecycle(func() ([]string, error) {
+		if running.Load() {
+			return []string{"running-agent"}, nil
+		}
+		return []string{}, nil
+	})
+	left, right := net.Pipe()
+	go func() { _ = server.Serve(right) }()
+	go func() { <-retired; _ = right.Close() }() // As its process would.
+	client := NewRemoteRPCClient(left, RelayRPCCodec{}, time.Second)
+	defer func() { client.Close(); server.waitRequests() }()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if _, err := client.Ready(ctx); err != nil {
+		t.Fatal(err)
+	}
+	requireSSHCode(t, endIdleService(ctx, client), sshServiceBusy)
+	if client.IsClosed() {
+		t.Fatal("the service ended with its work")
+	}
+	// A request in progress is no work to ask about: the change follows it.
+	running.Store(false)
+	listed := make(chan error, 1)
+	go func() {
+		_, err := client.Request(ctx, "project.list", json.RawMessage(`{}`), RemoteRPCOptions{})
+		listed <- err
+	}()
+	<-entered
+	time.AfterFunc(50*time.Millisecond, func() { close(release) })
+	if err := endIdleService(ctx, client); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-listed; err != nil {
+		t.Fatal("the change cut a request off", err)
+	}
+}
+
 // sshChatFixture links a desktop Runtime to an SSH host Runtime over a Relay.
 // The host's Codex answers one turn and records every turn/start.
 type sshChatFixture struct {
@@ -827,18 +979,32 @@ done
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = hostSessions.Close() })
-	hostEvents, _ := NewRuntimeEventBus("chat-host")
-	t.Cleanup(hostEvents.Close)
-	hostChats := NewChatService(hostStore, hostSessions, hostEvents, registry, NewWorktreeResources())
-	t.Cleanup(hostChats.Close)
+	// A Turn that is still ending records its events, so the receipts close last.
 	receipts, err := OpenRemoteOperationStore(filepath.Join(t.TempDir(), "receipts.sqlite"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = receipts.Close() })
+	hostEvents, _ := NewRuntimeEventBus("chat-host")
+	t.Cleanup(hostEvents.Close)
+	hostChats := NewChatService(hostStore, hostSessions, hostEvents, registry, NewWorktreeResources())
+	t.Cleanup(hostChats.Close)
 	hello := relayTestHello()
-	hello.Capabilities = append(hello.Capabilities, "chat-archive", "chat-history", RemoteChatExecutionCapability, RemoteChatRewindCapability, RemoteChatSuggestionCapability, RemoteAttachmentFileCapability)
-	server, err := NewRemoteRelayServer(hello, receipts, hostChats.HandleHosted)
+	hello.Capabilities = append(hello.Capabilities, "chat-archive", "chat-history", RemoteChatExecutionCapability, RemoteChatRewindCapability, RemoteChatSuggestionCapability, RemoteAttachmentFileCapability, RemoteChatComposerCapability)
+	hostNavigation, err := NewHostChatNavigation(hostChats, hostEvents)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server, err := NewRemoteRelayServer(hello, receipts, func(ctx context.Context, request c.Request) (any, error) {
+		if request.Method == "chatNavigation.list" {
+			var input c.ChatListRead
+			if err := json.Unmarshal(request.Params, &input); err != nil {
+				return nil, err
+			}
+			return hostNavigation.History(ctx, input)
+		}
+		return hostChats.HandleHosted(ctx, request)
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -872,7 +1038,7 @@ done
 		}
 		return client, nil
 	}
-	archives := NewRemoteChatArchive(desktopChats, relay)
+	archives := NewRemoteChatArchive(desktopChats, relay, relay)
 	execution := NewRemoteChatExecution(desktopChats, archives, relay)
 	answers := make(chan c.ChatUpdatedEvent, 64)
 	desktopEvents.On(func(envelope c.RuntimeEventEnvelope) {
@@ -961,6 +1127,39 @@ func TestSSHChatAttachmentSpanningRelayFramesLandsOnItsHost(t *testing.T) {
 	// A file that lost its end while it was sent must not be filled up to size.
 	if err := f.execution.relayAttachment(f.ctx, archiveOwner{}, "shrunk", thread, uuid.NewString(), strings.NewReader("short"), 10, &attachmentCopy{}); !errors.Is(err, errAttachmentChanged) {
 		t.Fatal("a shortened file was sent as whole", err)
+	}
+}
+
+// What was opened beside the new-chat page belongs to the Chat its first
+// message starts, also when that message hands the Chat to an SSH host.
+// Losing it would leave a running Terminal outside the Chat that opened it.
+func TestSSHChatKeepsTheTerminalsOfItsNewChatPage(t *testing.T) {
+	t.Parallel()
+	f := newSSHChatFixture(t)
+	sessions := f.desktopChats.sessions
+	created, err := f.desktopChats.CreateTab(c.ChatTabCreateInput{WorktreeID: "worktree", Landing: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	thread := created.Snapshot.Thread.ID
+	page, err := core.InsertViewSidebarTab(created.ChatView, testTerminalTab("shell"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if page, err = sessions.UpdateWorktree(page); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.handle("chat.attachments.importLocal", c.ChatLocalAttachmentImport{ThreadID: thread, Name: "notes.txt", Data: []byte("notes")}); err != nil {
+		t.Fatal(err)
+	}
+	open, _ := json.Marshal(c.ChatTabOpenInput{WorktreeID: "worktree", ThreadID: thread, TabID: "chat", TargetGroupID: page.FocusedGroupID, OpenMode: "pinned"})
+	value, handled, err := f.archives.Handle(f.ctx, c.Request{Kind: "request", ID: uuid.NewString(), Method: "chat.tab.open", Params: open})
+	if err != nil || !handled {
+		t.Fatal("the handed-over Chat did not open", handled, err)
+	}
+	view := value.(*c.ChatTabCreateResult).ChatView
+	if view.ViewID != thread || !core.HasViewTab(view, "shell") {
+		t.Fatal("the Terminal stayed behind on the new-chat page", view.ViewID)
 	}
 }
 
@@ -1385,6 +1584,59 @@ func TestSSHChatRunsOnItsHostAfterFirstSend(t *testing.T) {
 	}
 }
 
+// The Sidebar lists the Chats of every connected SSH host unasked. That must
+// not connect a host, which could ask for a sign-in, and what is done to a
+// listed Chat must happen on its host although no Tab here names it.
+func TestSidebarHistoryOfSSHHosts(t *testing.T) {
+	t.Parallel()
+	f := newSSHChatFixture(t)
+	seedSQLiteThread(t, f.hostStore, "worktree", "unopened", map[string]any{"title": "Unopened", "messageCount": 1})
+	navigation, err := NewChatNavigation(f.desktopChats)
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := c.ChatListRead{WorktreeID: "worktree", ConnectedOnly: true}
+
+	events, _ := NewRuntimeEventBus("sidebar-hosts")
+	t.Cleanup(events.Close)
+	dials := 0
+	reached := make(chan struct{}, 8)
+	connections := NewSSHConnectionManager(&connectionTestTargets{}, events, "unused", func(context.Context, SSHExecutionTarget, c.SSHResolvedConfig, string, func(context.Context, SSHQuestion) (string, error)) (SSHTransport, error) {
+		dials++
+		return &connectionTestTransport{kind: "ssh2", exec: func(string) (SSHChannel, error) {
+			reached <- struct{}{}
+			return nil, errors.New("no service")
+		}}, nil
+	})
+	t.Cleanup(connections.Close)
+	hosts := NewRemoteHosts(connections, NewRelayInstaller(t.TempDir()), f.desktopStore, events)
+	t.Cleanup(hosts.Close)
+	unasked := NewRemoteChatArchive(f.desktopChats, hosts.Relay, hosts.ConnectedRelay)
+	_, err = unasked.ReadHistory(f.ctx, navigation, read)
+	requireSSHCode(t, err, "SSH_CONNECTION_REQUIRED")
+	if dials != 0 {
+		t.Fatal("listing Chats connected a host nobody asked to connect")
+	}
+	// A port forward connects a host without its service, which keeps the Chats.
+	if _, err := connections.Connect(f.ctx, f.target.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := unasked.ReadHistory(f.ctx, navigation, read); err == nil || len(reached) == 0 || dials != 1 {
+		t.Fatalf("the service was not looked for over the open connection: %v, %d dials", err, dials)
+	}
+
+	history, err := f.archives.ReadHistory(f.ctx, navigation, read)
+	if err != nil || len(history.Items) != 1 || history.Items[0].ThreadID != "unopened" {
+		t.Fatalf("the connected host's Chat is not listed: %+v, %v", history.Items, err)
+	}
+	if _, err := f.handle("chat.manage", c.ChatManageInput{Action: "archive", ThreadID: "unopened"}); err != nil {
+		t.Fatal(err)
+	}
+	if archived, err := f.hostStore.ReadChatSnapshot("unopened", 1, nil); err != nil || archived.Thread.ArchivedAt == nil {
+		t.Fatal("archiving a listed Chat did not reach its host", err)
+	}
+}
+
 // A read whose result cannot fit in a frame fails alone: ending the channel
 // would also cut off the Terminals and Chats that share it.
 func TestRemoteRelayOversizedResultKeepsChannel(t *testing.T) {
@@ -1415,5 +1667,265 @@ func TestRemoteRelayOversizedResultKeepsChannel(t *testing.T) {
 	relayTestWrite(t, peer, c.RemoteRelayControl{Kind: "relay.ping", ID: ping})
 	if pong, err := c.ParseRemoteRelayControl(relayTestRead(t, peer)); err != nil || pong.Kind != "relay.pong" || pong.ID != ping {
 		t.Fatal("the channel did not survive:", pong, err)
+	}
+}
+
+// A host service that is replaced, by an update or a restart, forgets what it
+// watched. The files a view shows must keep following the host, or the person
+// edits and commits against a listing that silently went stale.
+func TestFileWatchesOutliveTheirHostService(t *testing.T) {
+	t.Parallel()
+	f := newSSHHostFixture(t)
+	service := func(storage *SQLiteStorage) (*FileService, <-chan c.RuntimeEvent) {
+		bus, err := NewRuntimeEventBus(uuid.NewString())
+		if err != nil {
+			t.Fatal(err)
+		}
+		changes := make(chan c.RuntimeEvent, 64)
+		bus.On(func(envelope c.RuntimeEventEnvelope) {
+			select {
+			case changes <- envelope.Event:
+			default:
+			}
+		})
+		files := NewFileService(storage, NewWorktreeResources())
+		files.AttachFileEvents(bus)
+		t.Cleanup(func() { files.Close(); bus.Close() })
+		return files, changes
+	}
+	await := func(changes <-chan c.RuntimeEvent, why string, match func(*c.FileChangedEvent) bool) {
+		t.Helper()
+		for {
+			select {
+			case event := <-changes:
+				if event.FilesChanged != nil && event.FilesChanged.WorktreeID == "worktree" && match(event.FilesChanged) {
+					return
+				}
+			case <-f.ctx.Done():
+				t.Fatal(why)
+			}
+		}
+	}
+	desktop, announced := service(f.desktopStore)
+	old, _ := service(f.hostStore)
+	client := f.connect(t, "files", old.Handle)
+	router := NewFileHostRouter(f.desktopStore, desktop, func(context.Context, string) (*RemoteRPCClient, error) { return client, nil })
+	defer router.Close()
+	params, _ := json.Marshal(c.FileRequest{WorktreeID: "worktree"})
+	if _, err := router.Handle(f.ctx, c.Request{Kind: "request", ID: uuid.NewString(), Method: "files.watch", Params: params}); err != nil {
+		t.Fatal(err)
+	}
+
+	client.Close()
+	old.Close()
+	replacement, seen := service(f.hostStore)
+	var watching atomic.Int32
+	client = f.connect(t, "files", func(ctx context.Context, request c.Request) (any, error) {
+		value, err := replacement.Handle(ctx, request)
+		if err == nil && request.Method == "files.watch" {
+			watching.Add(1)
+		} else if err == nil && request.Method == "files.unwatch" {
+			watching.Add(-1)
+		}
+		return value, err
+	})
+	// The desktop asks for another watch before the first is carried over. Each
+	// must be known once, or the host would watch on after both ended.
+	if _, err := router.Handle(f.ctx, c.Request{Kind: "request", ID: uuid.NewString(), Method: "files.watch", Params: params}); err != nil {
+		t.Fatal(err)
+	}
+	router.Restore(f.ctx, f.target.ID, client)
+	if watching.Load() != 2 {
+		t.Fatalf("the new host service knows %d watches, want 2", watching.Load())
+	}
+	await(announced, "changes missed during the replacement were not announced", func(event *c.FileChangedEvent) bool { return event.Overflow })
+	if err := os.WriteFile(filepath.Join(f.hostRoot, "later.txt"), []byte("later"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	await(seen, "the new host service does not watch the Worktree", func(event *c.FileChangedEvent) bool {
+		return event.Overflow || slices.ContainsFunc(event.Changes, func(change c.FileChange) bool { return change.RelativePath == "later.txt" })
+	})
+	for range 2 {
+		if _, err := router.Handle(f.ctx, c.Request{Kind: "request", ID: uuid.NewString(), Method: "files.unwatch", Params: params}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if watching.Load() != 0 {
+		t.Fatalf("the host keeps %d watches that ended", watching.Load())
+	}
+}
+
+// Skills and side chats of a Chat on an SSH host are the host's. The Composer
+// offers what its Agent there can use, before and after the first message. A
+// side chat forks on the host, stays reachable by its identity alone after the
+// desktop restarts, and closing it leaves the main Chat's view open.
+func TestSSHChatSkillsAndSideChatsBelongToItsHost(t *testing.T) {
+	t.Parallel()
+	f := newSSHChatFixture(t)
+	hostRoot, desktopHome := f.binding.RootPath, t.TempDir()
+	for root, name := range map[string]string{hostRoot: "host-skill", desktopHome: "desktop-skill"} {
+		folder := filepath.Join(root, ".agents", "skills", name)
+		if err := os.MkdirAll(folder, 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(folder, "SKILL.md"), []byte("---\nname: "+name+"\ndescription: Test\n---\nBody\n"), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	environment := func() map[string]string { return map[string]string{"PATH": os.Getenv("PATH")} }
+	f.hostChats.AttachSkills(NewSkillCatalog(f.hostStore, t.TempDir(), environment, nil, nil, func() {}))
+	f.desktopChats.AttachSkills(NewSkillCatalog(f.desktopStore, desktopHome, environment, nil, nil, func() {}))
+	thread := f.newChat(t)
+	sqliteExec(t, f.desktopStore, `UPDATE chat_threads SET snapshot_json=json_set(snapshot_json,'$.providerInstanceId','codex','$.modelId','fixture') WHERE thread_id=?`, thread)
+	offered := func(when string) {
+		t.Helper()
+		value, err := f.handle(c.ChatSkillsListMethod, map[string]string{"worktreeId": "worktree", "providerInstanceId": "codex", "threadId": thread})
+		if err != nil {
+			t.Fatal(when, err)
+		}
+		names := map[string]bool{}
+		for _, item := range value.([]c.ChatResource) {
+			names[item.Name] = true
+		}
+		if !names["host-skill"] || names["desktop-skill"] {
+			t.Fatalf("%s the Composer offers %v", when, names)
+		}
+	}
+	offered("before sending")
+	if _, err := f.handle("chat.turn.start", c.ChatSendInput{CommandID: uuid.NewString(), ThreadID: thread, MessageID: uuid.NewString(), Content: "Run on the host", CreatedAt: chatNow(), Mode: c.ChatSendDirect}); err != nil {
+		t.Fatal(err)
+	}
+	for running := true; running; time.Sleep(5 * time.Millisecond) {
+		hosted, err := f.hostStore.ReadChatSnapshot(thread, 25, nil)
+		if err != nil || f.ctx.Err() != nil {
+			t.Fatal("the host did not answer", err, f.ctx.Err())
+		}
+		running = hosted.Thread.Status == "running"
+	}
+	offered("after sending")
+
+	side := uuid.NewString()
+	value, err := f.handle(c.ChatSideCreateMethod, c.ChatSideCreateInput{ThreadID: thread, OperationID: side})
+	if err != nil {
+		t.Fatal(err)
+	}
+	opened := value.(*c.ChatThreadSnapshot)
+	if !opened.Thread.IsSideChat() || opened.Thread.ID != side || opened.Execution != c.ChatExecutionHostRun {
+		t.Fatalf("side chat: %+v", opened)
+	}
+	if held, _ := f.desktopStore.chatThreadWorktree(f.ctx, side); held != "" {
+		t.Fatal("the desktop holds a copy of the side chat")
+	}
+	sessions := f.desktopChats.sessions
+	sessions.mu.Lock()
+	view, err := sessions.viewForThreadLocked("worktree", thread)
+	sessions.mu.Unlock()
+	if err != nil || view == nil {
+		t.Fatal("the main Chat has no view", err)
+	}
+	tab := &c.SideChatTab{ViewTabBase: c.ViewTabBase{ID: uuid.NewString(), Kind: "side-chat", Title: "Side", Status: "ready", CreatedAt: chatNow()}, WorktreeID: "worktree", ParentThreadID: thread, ThreadID: side}
+	shown, err := core.InsertViewSidebarTab(view, tab)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = sessions.UpdateWorktree(shown); err != nil {
+		t.Fatal(err)
+	}
+	// A restarted desktop knows the side chat only from the Tab that shows it.
+	f.archives.mu.Lock()
+	f.archives.owners = map[string]archiveOwner{}
+	f.archives.mu.Unlock()
+	if _, err = f.handle("chat.draft.update", c.ChatDraftUpdateInput{ThreadID: side, Draft: "Why?", ExpectedDraftRevision: 0}); err != nil {
+		t.Fatal("the side chat lost its host:", err)
+	}
+	if hosted, err := f.hostStore.ReadChatSnapshot(side, 1, nil); err != nil || hosted.Thread.Draft != "Why?" {
+		t.Fatal("the draft did not reach the host", err)
+	}
+	if _, err = f.handle("chat.manage", c.ChatManageInput{Action: "archive", ThreadID: side}); err != nil {
+		t.Fatal(err)
+	}
+	sessions.mu.Lock()
+	view, err = sessions.viewForThreadLocked("worktree", thread)
+	sessions.mu.Unlock()
+	if err != nil || view == nil {
+		t.Fatal("closing the side chat closed the main Chat's view", err)
+	}
+	for _, item := range view.Tabs {
+		if item, ok := item.(*c.SideChatTab); ok && item.ThreadID != "" {
+			t.Fatal("the view still shows the closed side chat")
+		}
+	}
+	if parent, err := f.hostStore.ReadChatSnapshot(thread, 1, nil); err != nil || parent.Thread.ArchivedAt != nil {
+		t.Fatal("closing the side chat archived the main Chat", err)
+	}
+}
+
+// Every desktop version installs its own service on a host. Cleaning up must
+// not remove the one that runs, nor the one another desktop still uses.
+func TestHostKeepsTheRunningAndPreviousServices(t *testing.T) {
+	bin := t.TempDir()
+	build := func(digit string, age time.Duration) string {
+		name := strings.Repeat(digit, 64)
+		path := filepath.Join(bin, name)
+		if err := os.MkdirAll(path, 0700); err != nil {
+			t.Fatal(err)
+		}
+		installed := time.Now().Add(-age)
+		if err := os.Chtimes(path, installed, installed); err != nil {
+			t.Fatal(err)
+		}
+		return name
+	}
+	running, previous, stale := build("a", 3*time.Hour), build("b", time.Hour), build("c", 2*time.Hour)
+	foreign := filepath.Join(bin, "notes")
+	if err := os.Mkdir(foreign, 0700); err != nil {
+		t.Fatal(err)
+	}
+	pruneRelayBuilds(bin, running)
+	for _, name := range []string{running, previous, "notes"} {
+		if !fileExists(filepath.Join(bin, name)) {
+			t.Fatalf("removed %s, which is still in use", name)
+		}
+	}
+	if fileExists(filepath.Join(bin, stale)) {
+		t.Fatal("an abandoned service stays on the host")
+	}
+}
+
+// Terminals and Agents on a host create the user's files, so they must get the
+// permissions the user's own shell gives them: files only their owner can read
+// break a shared checkout or a web server. The service's own files stay private.
+func TestHostServiceCreatesFilesWithTheUsersPermissions(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the host is a POSIX shell")
+	}
+	home, build := t.TempDir(), strings.Repeat("a", 64)
+	root := filepath.Join(home, ".hearth", "remote")
+	service := filepath.Join(root, "bin", build, "hearth-relay")
+	if err := os.MkdirAll(filepath.Dir(service), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(service, []byte("#!/bin/sh\necho made > \"$HOME/made.tmp\" && mv \"$HOME/made.tmp\" \"$HOME/made\"\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	start := exec.Command("/bin/sh", "-c", "umask 002; /bin/sh -c "+posixQuote(posixRelayPrelude(build)+posixRelayStart))
+	start.Env = []string{"HOME=" + home, "PATH=/usr/bin:/bin"}
+	if output, err := start.CombinedOutput(); err != nil {
+		t.Fatal(string(output), err)
+	}
+	made := filepath.Join(home, "made")
+	for deadline := time.Now().Add(10 * time.Second); !fileExists(made); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the service did not start")
+		}
+	}
+	for path, want := range map[string]os.FileMode{made: 0664, root: 0700, filepath.Join(root, "service.log"): 0600} {
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Mode().Perm() != want {
+			t.Fatalf("%s has permissions %o, want %o", path, info.Mode().Perm(), want)
+		}
 	}
 }

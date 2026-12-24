@@ -51,15 +51,19 @@ func DescribeSSHHostKey(config *c.SSHResolvedConfig, wire []byte) (SSHHostKey, e
 	if !sshKeyAlgorithm.Match(algorithm) {
 		return SSHHostKey{}, errors.New("Invalid SSH host key algorithm.")
 	}
-	lookup := config.Hostname
-	if config.HostKeyAlias != nil {
-		lookup = *config.HostKeyAlias
-	}
-	if (config.HostKeyAlias == nil || *config.HostKeyAlias == "") && config.Port != 22 {
-		lookup = "[" + lookup + "]:" + strconv.Itoa(config.Port)
-	}
 	sum := sha256.Sum256(wire)
-	return SSHHostKey{Lookup: lookup, Algorithm: string(algorithm), Key: base64.StdEncoding.EncodeToString(wire), Fingerprint: "SHA256:" + base64.RawStdEncoding.EncodeToString(sum[:])}, nil
+	return SSHHostKey{Lookup: sshHostLookup(config), Algorithm: string(algorithm), Key: base64.StdEncoding.EncodeToString(wire), Fingerprint: "SHA256:" + base64.RawStdEncoding.EncodeToString(sum[:])}, nil
+}
+
+// sshHostLookup is the name known_hosts records a host under.
+func sshHostLookup(config *c.SSHResolvedConfig) string {
+	if config.HostKeyAlias != nil && *config.HostKeyAlias != "" {
+		return *config.HostKeyAlias
+	}
+	if config.Port != 22 {
+		return "[" + config.Hostname + "]:" + strconv.Itoa(config.Port)
+	}
+	return config.Hostname
 }
 func sshHostHash(salt []byte, host string) []byte {
 	hash := hmac.New(sha1.New, salt)

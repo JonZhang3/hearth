@@ -16,6 +16,9 @@ import (
 type Preferences struct {
 	LastChatProvider string                             `json:"lastChatProvider,omitempty"`
 	ChatSelections   map[string]ChatSelectionPreference `json:"chatSelections,omitempty"`
+	// HostChatSelections keeps the same choices for each SSH host, by its
+	// profile ID, since a host has its own Providers and permissions.
+	HostChatSelections map[string]HostChatSelections `json:"hostChatSelections,omitempty"`
 
 	ProviderModels               map[string]ProviderModelPreference `json:"providerModels,omitempty"`
 	Theme                        string                             `json:"theme"`
@@ -49,6 +52,12 @@ type ChatSelectionPreference struct {
 	ModelOptions          map[string]any `json:"modelOptions,omitempty"`
 	RuntimeMode           string         `json:"runtimeMode"`
 	AutoAcceptPermissions bool           `json:"autoAcceptPermissions,omitempty"`
+}
+
+// HostChatSelections is what new Chats on one SSH host start with.
+type HostChatSelections struct {
+	LastProvider string                             `json:"lastProvider"`
+	Selections   map[string]ChatSelectionPreference `json:"selections"`
 }
 
 // ProviderModelPreference is presentation-only; persisted Chat selections are unchanged.

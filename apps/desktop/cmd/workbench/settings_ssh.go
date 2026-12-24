@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
+	"github.com/JonZhang3/hearth/apps/desktop/internal/app"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/icons"
 	u "github.com/JonZhang3/hearth/apps/desktop/internal/ui"
 	c "github.com/JonZhang3/hearth/internal/contracts"
@@ -16,9 +18,12 @@ import (
 
 type sshSettingsView struct {
 	providers                *sshProviderDialog
+	service                  *sshServiceDialog
 	targets                  []c.SSHTarget
 	forwardHost, forwardPort string
+	forwardLocal             string
 	forwards                 []c.SSHPortForward
+	hostPorts                *sshHostPorts
 	dialog                   u.DialogState
 	profile                  sshProfileForm
 	mode, id, label, message string
@@ -39,6 +44,7 @@ func (d *desktop) sshSettingsAction(work func(context.Context) error) {
 			s.busy, s.loaded = false, true
 			if listErr == nil {
 				s.targets = targets
+				d.setSSHTargets(targets)
 			}
 			if err == nil {
 				s.mode = ""
@@ -162,11 +168,8 @@ func (d *desktop) sshSettingsRow(ctx *n.Context, target c.SSHTarget) {
 					t.Badge(ctx, u.BadgeOptions{Label: tr.SSHKeyLabel("status", status), Variant: u.ButtonSecondary})
 				}
 			})
-			desc := fmt.Sprintf("%s@%s:%d", target.Username, target.Host, target.Port)
-			if state.Error != nil {
-				desc = tr.UserError(&c.RuntimeError{Code: state.Error.Code, Message: state.Error.Message}, "userErrors.ssh")
-			}
-			n.Text(ctx, desc).Wrap().FontSize(t.CaptionFontSize()).FixedLineHeight(20).TextColor(t.Tokens.Color("muted-foreground"))
+			n.Text(ctx, sshAddress(target)).Wrap().FontSize(t.CaptionFontSize()).FixedLineHeight(20).TextColor(t.Tokens.Color("muted-foreground"))
+			d.sshHostFailureNote(ctx.Key("failure"), target.ID)
 		})
 		n.Row(ctx).Wrap().Shrink(0).Gap(4).Justify(n.End).AlignItems(n.Center).Children(func() {
 			color := map[string]string{"connected": "success", "connecting": "warning-foreground", "error": "destructive"}[state.Status]
@@ -185,9 +188,10 @@ func (d *desktop) sshSettingsRow(ctx *n.Context, target c.SSHTarget) {
 			}
 			if d.sshHostAction(ctx, tr.SshPortForward(), "SshPortForwardIcon", u.ButtonGhost, s.busy) {
 				s.mode, s.id, s.label, s.forwardHost, s.forwardPort = "forward", target.ID, target.Label, "127.0.0.1", "3000"
-				s.forwards = nil
+				s.forwards, s.forwardLocal, s.message = nil, "", ""
 				s.dialog = u.DialogState{}
 				d.updateSSHForwards("", nil)
+				d.loadSSHHostPorts(target.ID)
 			}
 			if d.sshHostAction(ctx, tr.SshHostAccounts(), "BotIcon", u.ButtonGhost, s.busy) {
 				id := target.ID
@@ -195,6 +199,9 @@ func (d *desktop) sshSettingsRow(ctx *n.Context, target c.SSHTarget) {
 				s.mode, s.id, s.label, s.message = "providers", id, target.Label, ""
 				s.dialog = u.DialogState{}
 				d.sshProviderRequest(s.providers, "", nil)
+			}
+			if d.sshHostAction(ctx, tr.SshServiceTitle(), "ServerStack01Icon", u.ButtonGhost, s.busy) {
+				d.openSSHService(target.ID, target.Label)
 			}
 			if d.sshHostAction(ctx, tr.SshPasswordlessManage(), "Key01Icon", u.ButtonGhost, s.busy) {
 				s.profile.edit(target)
@@ -215,6 +222,17 @@ func (d *desktop) sshHostAction(ctx *n.Context, label, icon string, variant u.Bu
 	button := d.theme.Button(ctx.Key(label), u.ButtonOptions{Label: label, Variant: variant, Size: "icon", Disabled: disabled, Children: func() { n.Icon(ctx, icons.Get(icon, false)).Size(16, 16).AccessHidden(true) }})
 	return d.theme.Tooltip(ctx, button, label).Clicked()
 }
+
+// forgetHostChatSelections drops the model choices of a host that was removed.
+func (d *desktop) forgetHostChatSelections(id string) {
+	if d.preferences == nil {
+		return
+	}
+	if _, saved := d.preferences.Current.HostChatSelections[id]; saved {
+		d.preferences.Update(func(p *app.Preferences) { delete(p.HostChatSelections, id) })
+	}
+}
+
 func (d *desktop) sshConnectionAction(id string, disconnect bool) {
 	s := &d.settings.ssh
 	s.message = ""
@@ -226,9 +244,18 @@ func (d *desktop) sshConnectionAction(id string, disconnect bool) {
 		} else {
 			_, err = d.client.ConnectSSH(context.Background(), id)
 		}
+		shown := false
+		if err != nil {
+			// The host's row says why it could not connect. The event that tells
+			// it so can arrive after this answer.
+			states, _ := d.client.ListSSHConnections(context.Background())
+			shown = slices.ContainsFunc(states, func(state c.SSHConnectionState) bool {
+				return state.ConnectionProfileID == id && state.Error != nil
+			})
+		}
 		mygo.RunOnMain(func() {
 			release()
-			if err != nil {
+			if err != nil && !shown && !sshSignInCanceled(err) {
 				s.message = d.tr.UserError(err, "userErrors.ssh")
 			}
 			d.window.Invalidate()
@@ -244,12 +271,15 @@ func (d *desktop) sshSettingsDialog(ctx *n.Context) {
 	if s.mode == "providers" {
 		title, desc = s.label+" · "+tr.SettingsProvidersTitle(), tr.SshHostAccountsDescription()
 	}
+	if s.mode == "service" {
+		title, desc = s.label+" · "+tr.SshServiceTitle(), tr.SshServiceDescription()
+	}
 	if s.mode == "delete" {
 		title, desc = tr.SshRemove(), tr.SshPasswordlessRemoveDescription(s.label)
 	}
 	open := true
 	hasIndependentBody := s.mode == "providers"
-	opts := u.DialogOptions{Title: title, Description: desc, Width: 640, Scrollable: !hasIndependentBody, FlushBody: hasIndependentBody, CloseLabel: tr.SshCancel(), AllowDismiss: func(u.DialogDismissReason) bool { return !s.busy }}
+	opts := u.DialogOptions{Title: title, Description: desc, Width: 640, Scrollable: !hasIndependentBody, FlushBody: hasIndependentBody, CloseLabel: tr.CommonClose(), AllowDismiss: func(u.DialogDismissReason) bool { return !s.busy }}
 	t.DialogContent(ctx, &s.dialog, &open, opts, func(panel n.Element) {
 		_, height := ctx.Size()
 		panel.MaxHeight(height * .85)
@@ -258,13 +288,17 @@ func (d *desktop) sshSettingsDialog(ctx *n.Context) {
 			d.sshProvidersBody(ctx, s.providers)
 			return
 		}
+		if s.mode == "service" {
+			d.sshServiceBody(ctx, s.service)
+			return
+		}
 		submitted := false
 		if s.mode == "forward" {
 			n.Column(ctx).FillWidth().Gap(16).Children(func() {
 				for _, f := range []struct {
 					label string
 					value *string
-				}{{tr.SshRemoteHost(), &s.forwardHost}, {tr.SshRemotePort(), &s.forwardPort}} {
+				}{{tr.SshRemoteHost(), &s.forwardHost}, {tr.SshRemotePort(), &s.forwardPort}, {tr.SshLocalPort(), &s.forwardLocal}} {
 					n.Column(ctx.Key(f.label)).FillWidth().Gap(6).Children(func() {
 						l := t.FieldLabel(ctx, f.label, u.LabelOptions{})
 						input := t.Input(ctx, f.value, u.FieldOptions{Label: f.label, Disabled: s.busy}).LabelledBy(l)
@@ -276,29 +310,57 @@ func (d *desktop) sshSettingsDialog(ctx *n.Context) {
 						continue
 					}
 					n.Row(ctx.Key(v.ID)).FillWidth().Gap(8).AlignItems(n.Center).Children(func() {
-						n.Text(ctx, fmt.Sprintf("127.0.0.1:%d → %s:%d", v.LocalPort, v.RemoteHost, v.RemotePort)).Font(t.CodeFont).FontSize(t.CodeFontSize).Grow(1)
+						address := fmt.Sprintf("127.0.0.1:%d", v.LocalPort)
+						n.Column(ctx).Grow(1).MinWidth(0).Gap(2).Children(func() {
+							n.Text(ctx, fmt.Sprintf("%s → %s:%d", address, v.RemoteHost, v.RemotePort)).Font(t.CodeFont).FontSize(t.CodeFontSize).Wrap()
+							if v.Unavailable {
+								t.FieldError(ctx, tr.SshForwardUnavailable(strconv.Itoa(v.LocalPort)))
+							}
+						})
+						if v.Unavailable && d.sshHostAction(ctx, tr.SshForwardRetry(strconv.Itoa(v.LocalPort)), "Refresh01Icon", u.ButtonGhost, s.busy) {
+							input := v.SSHForwardInput
+							input.RequestedPort = v.LocalPort
+							d.updateSSHForwards("sshForward.create", input)
+						}
+						if !v.Unavailable && d.sshHostAction(ctx, tr.ScriptsCopyPort(address), "Copy01Icon", u.ButtonGhost, false) {
+							mygo.Clipboard.WriteText(address)
+							d.toasts.Show(u.ToastSuccess, tr.ScriptsPortCopied(address), u.ToastOptions{})
+						}
+						if !v.Unavailable && d.sshHostAction(ctx, tr.ScriptsOpenPort(address), "Globe02Icon", u.ButtonGhost, false) {
+							d.openChatDetailURL("http://" + address)
+						}
 						if t.Button(ctx, u.ButtonOptions{Label: tr.SshRemove(), Variant: u.ButtonOutline, Disabled: s.busy}).Clicked() {
 							d.updateSSHForwards("sshForward.remove", map[string]string{"id": v.ID})
 						}
 					})
 				}
+				d.sshHostPortsList(ctx.Key("host-ports"))
 			})
 		}
 		if s.message != "" {
 			t.FieldError(ctx, s.message)
 		}
 		t.DialogFooter(ctx).Children(func() {
-			if t.Button(ctx, u.ButtonOptions{Label: tr.SshCancel(), Variant: u.ButtonOutline, Disabled: s.busy}).Clicked() {
+			dismiss := tr.SshCancel()
+			if s.mode == "forward" {
+				dismiss = tr.CommonClose()
+			}
+			if t.Button(ctx, u.ButtonOptions{Label: dismiss, Variant: u.ButtonOutline, Disabled: s.busy}).Clicked() {
 				open = false
 			}
 			switch s.mode {
 			case "forward":
-				if t.Button(ctx, u.ButtonOptions{Label: tr.SshAdd(), Disabled: s.busy}).Clicked() || submitted {
+				if t.Button(ctx, u.ButtonOptions{Label: tr.SshForwardAdd(), Disabled: s.busy}).Clicked() || submitted {
 					port, _ := strconv.Atoi(strings.TrimSpace(s.forwardPort))
-					input := c.SSHForwardInput{ConnectionProfileID: s.id, RemoteHost: strings.TrimSpace(s.forwardHost), RemotePort: port}
+					input := c.SSHForwardInput{ConnectionProfileID: s.id, RemoteHost: strings.TrimSpace(s.forwardHost), RemotePort: port, Saved: true}
+					local := strings.TrimSpace(s.forwardLocal)
+					var localErr error
+					if local != "" {
+						input.RequestedPort, localErr = strconv.Atoi(local)
+					}
 					raw, _ := json.Marshal(input)
-					if _, err := c.ParseSSHForwardInput(raw); err != nil {
-						s.message = tr.SshInvalid()
+					if _, err := c.ParseSSHForwardInput(raw); err != nil || localErr != nil || local != "" && input.RequestedPort == 0 {
+						s.message = tr.SshForwardInvalid()
 					} else {
 						d.updateSSHForwards("sshForward.create", input)
 					}
@@ -306,7 +368,13 @@ func (d *desktop) sshSettingsDialog(ctx *n.Context) {
 			case "delete":
 				if t.Button(ctx, u.ButtonOptions{Label: tr.SshRemove(), Variant: u.ButtonDestructive, Disabled: s.busy}).Clicked() {
 					id := s.id
-					d.sshSettingsAction(func(ctx context.Context) error { _, err := d.client.RemoveSSHTarget(ctx, id); return err })
+					d.sshSettingsAction(func(ctx context.Context) error {
+						_, err := d.client.RemoveSSHTarget(ctx, id)
+						if err == nil {
+							mygo.RunOnMain(func() { d.forgetHostChatSelections(id) })
+						}
+						return err
+					})
 				}
 			}
 		})
@@ -336,10 +404,10 @@ func (d *desktop) updateSSHForwards(method string, input any) {
 		mygo.RunOnMain(func() {
 			release()
 			s.busy = false
-			if err != nil {
-				s.message = d.tr.UserError(err, "userErrors.ssh")
-			} else {
+			if err == nil {
 				s.forwards = rows
+			} else if !sshSignInCanceled(err) {
+				s.message = d.tr.UserError(err, "userErrors.ssh")
 			}
 			d.window.Invalidate()
 		})

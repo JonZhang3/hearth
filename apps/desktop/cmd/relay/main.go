@@ -18,6 +18,7 @@ import (
 	"runtime"
 	"strings"
 	"syscall"
+	"time"
 )
 
 var buildID = "development"
@@ -29,18 +30,32 @@ func main() {
 	}
 }
 func run() (err error) {
+	if len(os.Args) == 3 && os.Args[1] == r.TerminalAgentMode {
+		return r.RunTerminalAgent(os.Args[2])
+	}
+	if len(os.Args) == 3 && os.Args[1] == r.FileArchiveMode {
+		return r.RunFileArchive(os.Args[2], os.Stdin, os.Stdout)
+	}
+	if len(os.Args) == 2 && os.Args[1] == r.RemoteChannelsMode {
+		return r.ServeRemoteChannels(r.StandardStreams{})
+	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return err
 	}
 	root := flag.String("data-root", filepath.Join(home, ".hearth", "remote"), "private host state directory")
 	attach := flag.Bool("attach", false, "attach stdin/stdout to the running host")
+	forwardAgent := flag.Bool("forward-agent", false, "let the host use the SSH agent of this session while attached")
 	flag.Parse()
 	if !filepath.IsAbs(*root) {
 		return errors.New("absolute remote data-root is required")
 	}
 	if *attach {
-		channel, err := r.AttachRemoteService(context.Background(), *root)
+		agent := ""
+		if *forwardAgent {
+			agent = os.Getenv("SSH_AUTH_SOCK")
+		}
+		channel, err := r.AttachRemoteService(context.Background(), *root, agent)
 		if err != nil {
 			return err
 		}
@@ -56,14 +71,21 @@ func run() (err error) {
 		_, err = io.Copy(os.Stdout, channel)
 		return err
 	}
-	if err := os.MkdirAll(*root, 0700); err != nil {
+	starting, started := context.WithTimeout(context.Background(), 10*time.Second)
+	unlock, err := r.LockRemoteService(starting, *root)
+	started()
+	if err != nil {
 		return err
 	}
+	defer unlock()
 	storage, err := r.OpenSQLiteStorage(filepath.Join(*root, "hearth.sqlite"))
 	if err != nil {
 		return err
 	}
 	defer func() { err = errors.Join(err, storage.Close()) }()
+	if err := r.ResolveStartupPath(context.Background(), home); err != nil {
+		log.Printf("Keeping the PATH of the SSH session: %v", err)
+	}
 	receipts, err := r.OpenRemoteOperationStore(filepath.Join(*root, "operations.sqlite"))
 	if err != nil {
 		return err
@@ -77,6 +99,7 @@ func run() (err error) {
 	projects := r.NewProjectAdder(storage, home, filepath.Join(*root, "worktrees"), nil)
 	resources := r.NewWorktreeResources()
 	scripts := r.NewScriptService(storage)
+	webServers := r.NewWebServerMonitor(0, storage, resources)
 	archiveEvents, err := r.NewRuntimeEventBus(uuid.NewString())
 	if err != nil {
 		return err
@@ -101,6 +124,7 @@ func run() (err error) {
 	// Chats adopted from the desktop run here, so they use this host's Providers.
 	chats := r.NewChatService(storage, snapshots, archiveEvents, providers.Registry, resources)
 	chats.EnableRemoteBrowserTools()
+	chats.AttachSkills(r.NewSkillCatalog(storage, home, environment, nil, nil, func() {}))
 	defer chats.Close()
 	defer providers.Maintenance.Close()
 	defer providers.Registry.StopBackground()
@@ -111,7 +135,7 @@ func run() (err error) {
 	terminals.AttachWorktreeResources(resources, queue)
 	var usage *r.ProviderUsage
 	accounts, err := r.NewProviderAccountRuntime(storage, filepath.Join(*root, "provider-accounts"), home, home, environment, r.ProviderAccountRuntimeEffects{
-		Context: probeContext, Queue: queue, CloseTerminals: terminals.CloseAccountTerminals,
+		Context: probeContext, Queue: queue, Remote: true, CloseTerminals: terminals.CloseAccountTerminals,
 		DisposeAdapter: func(id, account string) error {
 			if err := chats.CloseAccountExecutions(id, account); err != nil {
 				return err
@@ -162,12 +186,15 @@ func run() (err error) {
 		arch = "x64"
 	}
 	var server *r.RemoteRelayServer
-	server, err = r.NewRemoteRelayServer(c.RemoteRelayHello{Kind: "relay.hello", ProtocolVersion: 1, BuildID: buildID, Incarnation: uuid.NewString(), Platform: platform, Arch: arch, HomePath: home, Capabilities: []string{"shell", "shell-reattach", "turn-diffs", "diff-patch-export", "providers", "script-discovery", "projects", "files", "source-control", "worktree-management", "chat-archive", "chat-history", "chat-navigation", r.RemoteChatExecutionCapability, r.RemoteChatRewindCapability, r.RemoteChatSuggestionCapability, r.RemoteAttachmentFileCapability, r.RemoteBrowserCapability}}, receipts, func(ctx context.Context, request c.Request) (any, error) {
+	server, err = r.NewRemoteRelayServer(c.RemoteRelayHello{Kind: "relay.hello", ProtocolVersion: 1, BuildID: buildID, Incarnation: uuid.NewString(), Platform: platform, Arch: arch, HomePath: home, Capabilities: []string{"shell", "shell-reattach", "turn-diffs", "diff-patch-export", "providers", "script-discovery", "projects", "files", "source-control", "worktree-management", "chat-archive", "chat-history", "chat-navigation", r.RemoteChatExecutionCapability, r.RemoteChatRewindCapability, r.RemoteChatSuggestionCapability, r.RemoteChatComposerCapability, r.RemoteAgentTerminalCapability, r.RemoteTerminalLinkCapability, r.RemoteAttachmentFileCapability, r.RemoteBrowserCapability, r.RemoteScriptRunsCapability}}, receipts, func(ctx context.Context, request c.Request) (any, error) {
 		if c.IsRemoteTerminalMethod(request.Method) {
 			return terminals.HandleRelayShell(ctx, request)
 		}
 		if c.IsRemoteChatExecutionMethod(request.Method) {
 			return chats.HandleHosted(ctx, request)
+		}
+		if c.IsRemoteScriptMethod(request.Method) {
+			return scripts.HandleHosted(ctx, request)
 		}
 		switch request.Method {
 		case "provider.list":
@@ -176,6 +203,10 @@ func run() (err error) {
 			}
 			return providers.ListOnDemand(ctx)
 		case "provider.refresh":
+			// A Provider installed since may have added its directory to PATH.
+			if err := r.ResolveStartupPath(ctx, home); err != nil {
+				log.Printf("Keeping the last known PATH: %v", err)
+			}
 			return refresh.Handle(ctx, request)
 		case "provider.update":
 			return configuration.Update(ctx, request)
@@ -219,11 +250,13 @@ func run() (err error) {
 		case "project.create", "project.add", "project.clone":
 			return projects.HandleLocalProjectMutation(ctx, request, func(event c.RuntimeEvent) {
 				if _, err := server.Events.Publish(event); err != nil {
-					panic(err)
+					log.Printf("Project change was not announced: %v", err)
 				}
 			})
 		case "script.discover":
 			return scripts.Handle(ctx, request)
+		case c.SSHHostPortsMethod:
+			return webServers.HostPorts(ctx)
 		case "project.sync":
 			id, err := c.ParseProjectIdentityInput(request.Params)
 			if err != nil {
@@ -282,6 +315,8 @@ func run() (err error) {
 	}
 	defer navigation.Close()
 	files.AttachFileEvents(server.Events)
+	scripts.AttachRuns(terminals, server.Events)
+	scripts.AttachPorts(webServers)
 	// Chat updates reach the desktop on the Relay event stream so its
 	// windows follow turns that run here.
 	stopChatEvents := archiveEvents.On(func(envelope c.RuntimeEventEnvelope) {
@@ -319,12 +354,12 @@ func run() (err error) {
 		}
 		return blockers, nil
 	})
+	r.SurviveSignals(os.Interrupt, syscall.SIGHUP)
 	service, err := r.StartRemoteService(*root, server)
 	if err != nil {
 		return err
 	}
 	defer func() { err = errors.Join(err, service.Close()) }()
-	signal.Ignore(os.Interrupt)
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM)
 	defer stop()
 	select {

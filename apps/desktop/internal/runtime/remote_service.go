@@ -12,6 +12,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 )
@@ -28,16 +29,19 @@ type RemoteService struct {
 	endpoint    RelayEndpoint
 	root        string
 	server      *RemoteRelayServer
-	unlock      func()
+	agent       *forwardedSSHAgent
 	mu          sync.Mutex
 	closed      bool
 	connections map[net.Conn]bool
 	workers     sync.WaitGroup
 }
 
-func StartRemoteService(root string, server *RemoteRelayServer) (*RemoteService, error) {
-	if !filepath.IsAbs(root) || server == nil {
-		return nil, errors.New("remote service requires an absolute private root and a host")
+// LockRemoteService makes this process the only service of a root, waiting for
+// one that is stopping. Hold it before opening the root's data and until that is
+// closed: another build may migrate the data.
+func LockRemoteService(ctx context.Context, root string) (func(), error) {
+	if !filepath.IsAbs(root) {
+		return nil, errors.New("remote service requires an absolute private root")
 	}
 	if err := os.MkdirAll(root, 0700); err != nil {
 		return nil, err
@@ -45,32 +49,42 @@ func StartRemoteService(root string, server *RemoteRelayServer) (*RemoteService,
 	if err := checkRemotePrivatePath(root, true); err != nil {
 		return nil, err
 	}
-	unlock, err := lockRemoteService(filepath.Join(root, "service.lock"))
-	if err != nil {
-		return nil, err
+	for {
+		unlock, err := lockRemoteService(filepath.Join(root, "service.lock"))
+		if err == nil {
+			return unlock, nil
+		}
+		select {
+		case <-ctx.Done():
+			return nil, err
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+}
+
+// StartRemoteService requires the root's lock.
+func StartRemoteService(root string, server *RemoteRelayServer) (*RemoteService, error) {
+	if !filepath.IsAbs(root) || server == nil {
+		return nil, errors.New("remote service requires an absolute private root and a host")
 	}
 	listener, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
-		unlock()
 		return nil, err
 	}
 	token := make([]byte, 32)
 	if _, err := rand.Read(token); err != nil {
 		_ = listener.Close()
-		unlock()
 		return nil, err
 	}
-	service := &RemoteService{listener: listener, endpoint: RelayEndpoint{Address: listener.Addr().String(), Token: hex.EncodeToString(token)}, root: root, server: server, unlock: unlock, connections: map[net.Conn]bool{}}
+	service := &RemoteService{listener: listener, endpoint: RelayEndpoint{Address: listener.Addr().String(), Token: hex.EncodeToString(token)}, root: root, server: server, agent: newForwardedSSHAgent(root), connections: map[net.Conn]bool{}}
 	raw, err := json.Marshal(service.endpoint)
 	if err != nil {
 		_ = listener.Close()
-		unlock()
 		return nil, err
 	}
 	temporary, err := os.CreateTemp(root, "endpoint-")
 	if err != nil {
 		_ = listener.Close()
-		unlock()
 		return nil, err
 	}
 	name := temporary.Name()
@@ -90,12 +104,37 @@ func StartRemoteService(root string, server *RemoteRelayServer) (*RemoteService,
 	}
 	if err != nil {
 		_ = listener.Close()
-		unlock()
 		return nil, err
 	}
 	service.workers.Add(1)
 	go service.accept()
+	if executable, err := os.Executable(); err == nil {
+		pruneRelayBuilds(filepath.Join(root, "bin"), filepath.Base(filepath.Dir(executable)))
+	}
 	return service, nil
+}
+
+// pruneRelayBuilds removes the builds earlier desktops installed, which nothing
+// else ever would. It keeps the running one and the latest other, so a desktop
+// that has yet to update still finds its own.
+func pruneRelayBuilds(bin, running string) {
+	type build struct {
+		name      string
+		installed time.Time
+	}
+	entries, _ := os.ReadDir(bin)
+	var others []build
+	for _, entry := range entries {
+		if info, err := entry.Info(); err == nil && entry.IsDir() && entry.Name() != running && relayDigest.MatchString(entry.Name()) {
+			others = append(others, build{entry.Name(), info.ModTime()})
+		}
+	}
+	slices.SortFunc(others, func(a, b build) int { return b.installed.Compare(a.installed) })
+	for i, old := range others {
+		if i > 0 {
+			_ = os.RemoveAll(filepath.Join(bin, old.name))
+		}
+	}
 }
 func (s *RemoteService) accept() {
 	defer s.workers.Done()
@@ -133,11 +172,13 @@ func (s *RemoteService) accept() {
 			var attach struct {
 				Kind  string `json:"kind"`
 				Token string `json:"token"`
+				Agent string `json:"agent"`
 			}
 			if json.Unmarshal(raw, &attach) != nil || attach.Kind != "relay.attach" || subtle.ConstantTimeCompare([]byte(attach.Token), []byte(s.endpoint.Token)) != 1 {
 				return
 			}
 			_ = connection.SetReadDeadline(time.Time{})
+			defer s.agent.attach(attach.Agent)()
 			_ = s.server.Serve(connection)
 		}()
 	}
@@ -156,9 +197,8 @@ func (s *RemoteService) Close() error {
 	s.mu.Unlock()
 	s.workers.Wait()
 	s.server.waitRequests()
-	// The lifetime lock prevents another incarnation replacing this endpoint yet.
+	// The root's lock prevents another incarnation replacing this endpoint yet.
 	removeErr := os.Remove(filepath.Join(s.root, "endpoint.json"))
-	s.unlock()
 	if errors.Is(removeErr, os.ErrNotExist) {
 		removeErr = nil
 	}
@@ -167,7 +207,8 @@ func (s *RemoteService) Close() error {
 
 // AttachRemoteService runs inside the SSH exec process and returns a raw
 // authenticated channel. Only loopback addresses from the private endpoint are admitted.
-func AttachRemoteService(ctx context.Context, root string) (net.Conn, error) {
+// agent is the socket of an SSH agent the host may use until the channel ends.
+func AttachRemoteService(ctx context.Context, root, agent string) (net.Conn, error) {
 	if err := checkRemotePrivatePath(root, true); err != nil {
 		return nil, err
 	}
@@ -197,7 +238,7 @@ func AttachRemoteService(ctx context.Context, root string) (net.Conn, error) {
 	if err != nil {
 		return nil, err
 	}
-	frame, err := EncodeRemoteFrame(map[string]string{"kind": "relay.attach", "token": endpoint.Token})
+	frame, err := EncodeRemoteFrame(map[string]string{"kind": "relay.attach", "token": endpoint.Token, "agent": agent})
 	if err != nil {
 		_ = connection.Close()
 		return nil, err

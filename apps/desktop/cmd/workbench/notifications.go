@@ -586,13 +586,17 @@ func (d *desktop) finishOpeningChat(requested, opened string) {
 // startAgentSession starts a Provider's Terminal session in a Project's
 // Worktree, in its own view like a new Chat.
 func (d *desktop) startAgentSession(worktreeID, instance, title string) {
+	target := c.TerminalExecutionTarget{Kind: "local"}
+	if profile := d.worktreeSSHProfile(worktreeID); profile != "" {
+		target = c.TerminalExecutionTarget{Kind: "ssh", ConnectionProfileID: profile}
+	}
 	paneID := uuid.NewString()
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	tab := &c.TerminalTab{
 		ViewTabBase:  c.ViewTabBase{ID: uuid.NewString(), Kind: "terminal", Title: title, CreatedAt: now},
 		ActivePaneID: paneID,
 		Layout:       c.TerminalLayoutNode{Kind: "leaf", PaneID: paneID},
-		Panes:        []c.TerminalPaneConfig{{ID: paneID, ProviderInstanceID: &instance, Target: c.TerminalExecutionTarget{Kind: "local"}, Cwd: c.TerminalCwd{Kind: "worktree"}, CreatedAt: now}},
+		Panes:        []c.TerminalPaneConfig{{ID: paneID, ProviderInstanceID: &instance, Target: target, Cwd: c.TerminalCwd{Kind: "worktree"}, CreatedAt: now}},
 	}
 	d.presentTerminalView(worktreeID, tab.ID, tab)
 }

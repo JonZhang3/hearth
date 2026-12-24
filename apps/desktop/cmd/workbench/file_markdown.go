@@ -465,7 +465,7 @@ func (d *desktop) fileMarkdownLink(tab *c.FileTab, m *fileMarkdownState, dest st
 		return
 	}
 	if p, err := url.Parse(dest); err == nil && (p.Scheme == "http" || p.Scheme == "https") && p.Host != "" {
-		_ = mygo.Shell.OpenExternal(dest)
+		d.openBrowserExternal(tab.WorktreeID, dest)
 		return
 	}
 	// The grant covers this file only. A local reference needs its own grant.

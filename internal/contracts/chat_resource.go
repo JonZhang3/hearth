@@ -5,6 +5,10 @@ import (
 	"regexp"
 )
 
+// ChatSkillsListMethod lists the Skills and commands a Composer offers for a
+// Worktree and Provider.
+const ChatSkillsListMethod = "chat.skills.list"
+
 // ChatResource is a normalized Composer resource. ParseChatResource enforces the
 // discriminated skill/command/agent contract before transport data is consumed.
 type ChatResource struct {

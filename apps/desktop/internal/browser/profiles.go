@@ -14,7 +14,7 @@ const GlobalProfileVersion = "all"
 
 const profileVersionsFile = ".profile-versions.json"
 
-var profileBasePattern = regexp.MustCompile(`^(default|chat-[0-9a-f]{64})$`)
+var profileBasePattern = regexp.MustCompile(`^(default|(?:chat|ssh)-[0-9a-f]{64})$`)
 var profileVersionPattern = regexp.MustCompile(`^[0-9a-f]{32}$`)
 
 // ReadProfileVersions restores the active storage version of each cleared profile.

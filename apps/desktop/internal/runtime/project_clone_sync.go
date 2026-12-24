@@ -77,10 +77,7 @@ func (p *ProjectAdder) Clone(ctx context.Context, input c.ProjectCloneInput, pro
 	if err != nil {
 		return nil, err
 	}
-	parent := parsed.ParentPath
-	if strings.HasPrefix(parent, "~/") {
-		parent = filepath.Join(p.home, parent[2:])
-	}
+	parent := p.expandHome(parsed.ParentPath)
 	if !filepath.IsAbs(parent) {
 		return nil, sshPromptError("PROJECT_CLONE_DESTINATION_UNAVAILABLE", "The Project parent directory is invalid.")
 	}
@@ -122,6 +119,9 @@ func (p *ProjectAdder) Clone(ctx context.Context, input c.ProjectCloneInput, pro
 	writer.consume("", true)
 	if errors.Is(operation.Err(), context.DeadlineExceeded) {
 		return nil, sshPromptError("PROJECT_CLONE_TIMEOUT", "Git clone timed out.")
+	}
+	if errors.Is(err, exec.ErrNotFound) {
+		return nil, sshPromptError("GIT_UNAVAILABLE", "Git is required to clone a repository.")
 	}
 	if err != nil {
 		return nil, sshPromptError("PROJECT_CLONE_FAILED", "Git could not clone the repository.")

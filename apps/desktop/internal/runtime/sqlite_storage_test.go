@@ -4878,11 +4878,51 @@ func TestEmptyChatMoveKeepsItsViewAndThreadOwner(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	unsupported := move
-	unsupported.TargetWorktreeID, unsupported.TargetGroupID = sshSession.WorktreeID, sshSession.FocusedGroupID
-	if result, err := chats.MoveEmptyTab(unsupported); result != nil || !errors.As(err, &blocked) || blocked.Code != "WORKTREE_NOT_AVAILABLE" {
-		t.Fatalf("move could strand the draft on the unsupported SSH host: result=%+v error=%v", result, err)
+	// An SSH host cannot read files attached on this machine, so the draft would
+	// lose them there. Without attachments it goes and comes back whole.
+	toHost := move
+	toHost.TargetWorktreeID, toHost.TargetGroupID = sshSession.WorktreeID, sshSession.FocusedGroupID
+	plain := draft.Document
+	write := func(document json.RawMessage) {
+		t.Helper()
+		snapshot, err := storage.ReadChatSnapshot(thread, 1, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		draft.ExpectedDraftRevision, draft.Document = snapshot.Thread.DraftRevision, document
+		if _, err := storage.UpdateChatDraft(draft); err != nil {
+			t.Fatal(err)
+		}
 	}
+	write(json.RawMessage(`{"files":[{"id":"file","name":"notes.txt","mimeType":"text/plain","sizeBytes":1}]}`))
+	if result, err := chats.MoveEmptyTab(toHost); result != nil || !errors.As(err, &blocked) || blocked.Code != "CHAT_MOVE_ATTACHMENTS_BOUND" {
+		t.Fatalf("move left the draft's attachments behind: result=%+v error=%v", result, err)
+	}
+	write(plain)
+	// The model and account belong to this machine, and its permission to run
+	// everything unasked must not reach the host with the draft, nor come back.
+	configure := func() {
+		t.Helper()
+		sqliteExec(t, storage, `UPDATE chat_threads SET snapshot_json=json_set(snapshot_json,'$.providerInstanceId','codex','$.modelId','model','$.providerAccountId','account','$.runtimeMode','full-access','$.autoAcceptPermissions',json('true')) WHERE thread_id=?`, thread)
+	}
+	unconfigured := func(at c.ChatThread) bool {
+		return at.ProviderInstanceID == nil && at.ModelID == nil && len(at.ModelOptions) == 0 && (len(at.ProviderAccountID) == 0 || string(at.ProviderAccountID) == "null") && at.RuntimeMode == "provider-default" && !at.AutoAcceptPermissions
+	}
+	configure()
+	onHost, err := chats.MoveEmptyTab(toHost)
+	if err == nil && !unconfigured(onHost.Snapshot.Thread) {
+		t.Fatalf("this machine's configuration followed the draft to the host: %+v", onHost.Snapshot.Thread)
+	}
+	if err != nil || onHost.Snapshot.Thread.WorktreeID != "ssh" || !bytes.Equal(onHost.Snapshot.Thread.DraftDocument, plain) {
+		t.Fatalf("draft did not move to the SSH host: result=%+v error=%v", onHost, err)
+	}
+	back := move
+	back.TargetWorktreeID, back.TargetGroupID = "source", onHost.SourceView.FocusedGroupID
+	configure()
+	if returned, err := chats.MoveEmptyTab(back); err != nil || !unconfigured(returned.Snapshot.Thread) {
+		t.Fatalf("the host's configuration followed the draft back: result=%+v error=%v", returned, err)
+	}
+	configure()
 	// A dirty file another view of the target shows must survive the move.
 	file := &c.FileTab{
 		ViewTabBase: c.ViewTabBase{ID: "target-file", Kind: "file", Title: "notes.txt", Status: "ready", CreatedAt: chatNow()},
@@ -4908,6 +4948,9 @@ func TestEmptyChatMoveKeepsItsViewAndThreadOwner(t *testing.T) {
 	}
 	if result.Snapshot.Thread.ID != thread || result.Snapshot.Thread.WorktreeID != "target" || result.Snapshot.Thread.Draft != draft.Draft || !bytes.Equal(result.Snapshot.Thread.DraftDocument, draft.Document) {
 		t.Fatal("move lost stable Thread ownership or its draft", result)
+	}
+	if moved := result.Snapshot.Thread; moved.ModelID == nil || *moved.ModelID != "model" || moved.RuntimeMode != "full-access" {
+		t.Fatalf("a move on the same machine lost the chosen model: %+v", moved)
 	}
 	all, err := sessions.GetWorktree("target")
 	if err != nil {
@@ -4988,9 +5031,11 @@ func TestChatPendingInteractionsRemainAvailableOutsideTranscriptPage(t *testing.
 
 // Creating a Project must not touch user files before Git identity is available,
 // overwrite a nonempty target, or register a repository without its initial commit.
+// The parent ~ is the home directory of the host that creates it.
 func TestProjectCreationProtectsFilesAndCommitsBeforeRegistration(t *testing.T) {
 	storage, _ := sqliteFixture(t)
-	adder := NewProjectAdder(storage, t.TempDir(), t.TempDir(), nil)
+	home := t.TempDir()
+	adder := NewProjectAdder(storage, home, t.TempDir(), nil)
 	parent := filepath.Join(t.TempDir(), "projects")
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(t.TempDir(), "missing-config"))
@@ -5039,6 +5084,13 @@ func TestProjectCreationProtectsFilesAndCommitsBeforeRegistration(t *testing.T) 
 	projects, err := storage.ListProjects()
 	if err != nil || len(projects) != 1 || projects[0].Project.ID != created.Project.ID {
 		t.Fatal("failed create registered another Project", err)
+	}
+	created, err = adder.Create(context.Background(), c.ProjectCreateInput{Name: "in-home", ParentPath: "~"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if created.Project.RootPath != filepath.Join(canonicalProjectPath(home), "in-home") {
+		t.Fatal("~ is not the home directory", created.Project.RootPath)
 	}
 }
 

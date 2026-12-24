@@ -33,10 +33,7 @@ func (p *ProjectAdder) Create(ctx context.Context, input c.ProjectCreateInput) (
 			return nil, projectCreateGitError(err, "Git could not validate the author identity for the new Project.")
 		}
 	}
-	parent := parsed.ParentPath
-	if strings.HasPrefix(parent, "~/") {
-		parent = filepath.Join(p.home, parent[2:])
-	}
+	parent := p.expandHome(parsed.ParentPath)
 	if !filepath.IsAbs(parent) {
 		return nil, sshPromptError("PROJECT_CREATE_PARENT_UNAVAILABLE", "The Project parent directory is invalid.")
 	}

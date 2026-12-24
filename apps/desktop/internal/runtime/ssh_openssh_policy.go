@@ -3,6 +3,10 @@ package runtime
 import (
 	"context"
 	"errors"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -42,7 +46,9 @@ func quoteSSHOptionPath(path string) string {
 	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`, "%", "%%").Replace(path) + `"`
 }
 
-func openSSHArgs(control []string, target SSHExecutionTarget, config c.SSHResolvedConfig, trustPath, command string, forwarding, override []string) []string {
+// openSSHTrustArgs keeps confirmed host keys in Hearth's own file and asks
+// about unknown ones.
+func openSSHTrustArgs(config c.SSHResolvedConfig, trustPath string) []string {
 	paths := []string{}
 	seen := map[string]bool{}
 	for i, path := range append([]string{trustPath}, config.UserKnownHostsFiles...) {
@@ -56,13 +62,66 @@ func openSSHArgs(control []string, target SSHExecutionTarget, config c.SSHResolv
 	if value := strings.ToLower(config.StrictHostKeyChecking); value == "yes" || value == "true" {
 		strict = "yes"
 	}
+	return []string{"-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=3", "-o", "StrictHostKeyChecking=" + strict, "-o", "UserKnownHostsFile=" + strings.Join(paths, " ")}
+}
+
+// openSSHConnectTimeout bounds how long ssh waits for a host to answer. Behind a
+// jump host or proxy command that includes the time a person takes to sign in
+// there, which has limits of its own; this one only ends a proxy that hangs.
+func openSSHConnectTimeout(proxied bool) []string {
+	seconds := "15"
+	if proxied {
+		seconds = "900"
+	}
+	return []string{"-o", "ConnectTimeout=" + seconds}
+}
+
+// sshForwardsAgent follows the choice made for a host in Hearth. Without one, an
+// imported host keeps what the person's own configuration says.
+func sshForwardsAgent(target c.SSHTarget, config c.SSHResolvedConfig) bool {
+	if target.ForwardAgent != nil {
+		return *target.ForwardAgent
+	}
+	return target.Source == "ssh-config" && config.ForwardAgent
+}
+
+func openSSHAgentArgs(forwards bool) []string {
+	return []string{"-o", "ForwardAgent=" + sshYesNo(forwards)}
+}
+
+func sshProxied(target c.SSHTarget, config c.SSHResolvedConfig) bool {
+	return slices.ContainsFunc([]*string{target.ProxyJump, target.ProxyCommand, config.ProxyJump, config.ProxyCommand}, func(proxy *string) bool {
+		return proxy != nil && *proxy != "" && *proxy != "none"
+	})
+}
+
+func openSSHArgs(control []string, target SSHExecutionTarget, config c.SSHResolvedConfig, trustPath, command string, forwarding, override []string) []string {
 	args := append([]string{"-T"}, control...)
-	args = append(args, "-o", "ServerAliveInterval=10", "-o", "ServerAliveCountMax=3", "-o", "StrictHostKeyChecking="+strict, "-o", "UserKnownHostsFile="+strings.Join(paths, " "))
+	// The person's configuration may have these for their own sessions. Its
+	// forwards would fail while such a session holds the ports, and its command
+	// would run in place of Hearth's or conflict with it.
+	args = append(args, "-o", "ClearAllForwardings=yes", "-o", "RemoteCommand=none")
+	args = append(args, openSSHTrustArgs(config, trustPath)...)
+	if config.ConnectTimeout == nil { // Otherwise ssh applies the person's own.
+		args = append(args, openSSHConnectTimeout(sshProxied(target.Target, config))...)
+	}
 	args = append(args, forwarding...)
 	if override != nil {
 		args = append(args, override...)
 	} else {
+		if forwards := sshForwardsAgent(target.Target, config); !forwards || !config.ForwardAgent {
+			args = append(args, openSSHAgentArgs(forwards)...) // Otherwise the person's own names the agent.
+		}
 		args = append(args, BuildSystemSSHArgs(target)[1:]...)
+	}
+	if jump := target.Target.ProxyJump; jump != nil && *jump != "" && *jump != "none" {
+		if options := sshJumpOptions(target, config, trustPath); options != nil {
+			if command, err := sshJumpCommand(*jump, options); err == nil {
+				if i := slices.Index(args, "-J"); i >= 0 {
+					args = slices.Replace(args, i, i+2, "-o", "ProxyCommand="+command)
+				}
+			}
+		}
 	}
 	if command != "" {
 		args = append(args, command)
@@ -103,6 +162,7 @@ func (s *openSSHSecrets) childPrompt(ask func(context.Context, SSHQuestion) (str
 		}
 		if q.Kind == "password" || q.Kind == "passphrase" {
 			if seen[q.Message] {
+				q.Rejected = true
 				s.mu.Lock()
 				delete(s.values, q.Message)
 				s.mu.Unlock()
@@ -142,8 +202,8 @@ func (s *openSSHSecrets) ask(ctx context.Context, question SSHQuestion, ask func
 	return value, nil
 }
 
-// Failed remote commands also invalidate cached authentication, matching the
-// original child-exit rule. Successful commands retain it for later channels.
+// A sign-in that failed invalidates cached authentication. Others retain it for
+// later channels.
 func (s *openSSHSecrets) childExited(success bool) {
 	if success {
 		return
@@ -158,4 +218,74 @@ func (s *openSSHSecrets) close() {
 	s.closed = true
 	clear(s.values)
 	s.mu.Unlock()
+}
+
+// sshJumpOptions gives the jump hosts of a manual profile that profile's own
+// key and trust: OpenSSH hands its jump processes nothing but a configuration
+// file, so they would use the person's own and record trust there. An imported
+// profile returns nothing, as its jump hosts belong to that configuration.
+func sshJumpOptions(target SSHExecutionTarget, config c.SSHResolvedConfig, trustPath string) []string {
+	value := target.Target
+	if value.Source == "ssh-config" {
+		return nil
+	}
+	options := append([]string{"-T", "-F", "none"}, openSSHTrustArgs(config, trustPath)...)
+	if value.IdentityFile != nil && *value.IdentityFile != "" {
+		options = append(options, "-i", *value.IdentityFile)
+	}
+	if value.IdentityAgent != nil && *value.IdentityAgent != "" {
+		options = append(options, "-o", "IdentityAgent="+*value.IdentityAgent)
+	}
+	return options
+}
+
+var sshJumpAddress = regexp.MustCompile(`^(?:([a-zA-Z0-9._-]+)@)?(\[[0-9a-fA-F:]+\]|[A-Za-z0-9._-]+)(?::([0-9]+))?$`)
+
+// sshJumpCommand is the ProxyCommand that reaches a host through route. OpenSSH
+// applies -F to its own jump processes, which this replaces. options go to
+// every hop; without them the hops keep the person's configuration.
+func sshJumpCommand(route string, options []string) (string, error) {
+	hops := strings.Split(route, ",")
+	last := len(hops) - 1
+	m := sshJumpAddress.FindStringSubmatch(hops[last])
+	if m == nil {
+		return "", errors.New("invalid SSH jump host")
+	}
+	args := slices.Clone(options)
+	if options != nil {
+		args = append(args, openSSHConnectTimeout(last > 0)...)
+	}
+	if last > 0 {
+		earlier := strings.Join(hops[:last], ",")
+		inner, err := sshJumpCommand(earlier, options)
+		if err != nil {
+			return "", err
+		}
+		if options == nil {
+			args = append(args, "-J", earlier)
+		} else {
+			args = append(args, "-o", "ProxyCommand="+inner)
+		}
+	}
+	// The process this command starts expands these; the one that runs the
+	// command expands only the forwarding destination.
+	for i := range args {
+		args[i] = strings.ReplaceAll(args[i], "%", "%%")
+	}
+	args = append([]string{FindSystemSSH(), "-W", "[%h]:%p"}, args...)
+	if m[1] != "" {
+		args = append(args, "-l", m[1])
+	}
+	if m[3] != "" {
+		args = append(args, "-p", m[3])
+	}
+	args = append(args, "--", strings.Trim(m[2], "[]"))
+	for i, arg := range args {
+		if runtime.GOOS == "windows" {
+			args[i] = strconv.Quote(filepath.ToSlash(arg))
+		} else {
+			args[i] = posixQuote(arg)
+		}
+	}
+	return strings.Join(args, " "), nil
 }

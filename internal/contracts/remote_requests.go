@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 )
 
 // ParseMigratedRelayRequest enables only complete migrated method contracts.
@@ -36,6 +37,12 @@ func ParseMigratedRelayRequest(data []byte) (Request, error) {
 		in, err := parseRemoteTerminalInput(value.Method, o.fields["params"])
 		o.accept("params", err)
 		value.Params, _ = json.Marshal(in)
+		return value, o.err
+	}
+	if IsRemoteScriptMethod(value.Method) {
+		params, err := parseRemoteScriptRequest(value.Method, o.fields["params"])
+		o.accept("params", err)
+		value.Params = params
 		return value, o.err
 	}
 	switch value.Method {
@@ -186,7 +193,7 @@ func ParseMigratedRelayRequest(data []byte) (Request, error) {
 		if err == nil {
 			value.Params, _ = json.Marshal(policy)
 		}
-	case "chatNavigation.getSnapshot", "provider.list", "provider.accounts.list", "sshRelay.status", "sshRelay.stop", "sshRelay.stopIfIdle":
+	case "chatNavigation.getSnapshot", "provider.list", "provider.accounts.list", "sshRelay.status", "sshRelay.stop", "sshRelay.stopIfIdle", SSHHostPortsMethod:
 		o.accept("params", ParseEmptySessionInput(o.fields["params"]))
 		value.Params = json.RawMessage(`{}`)
 	default:
@@ -234,6 +241,29 @@ func ParseMigratedRelayResult(method string, data []byte) (any, error) {
 			err = errors.New("invalid remote terminal frame")
 		}
 		return &frame, err
+	case "terminal.link.check":
+		var available bool
+		err := json.Unmarshal(data, &available)
+		return available, err
+	case "terminal.link":
+		var link TerminalLink
+		if err := json.Unmarshal(data, &link); err != nil {
+			return nil, err
+		}
+		address, err := url.Parse(link.URL)
+		switch link.Kind {
+		case "url":
+			if err != nil || address.Scheme != "http" && address.Scheme != "https" || address.Host == "" {
+				return nil, errors.New("invalid SSH Terminal link")
+			}
+		case "file", "directory", "worktree":
+			if link.WorktreeID == "" || link.RelativePath == "" {
+				return nil, errors.New("invalid SSH Terminal link")
+			}
+		default:
+			return nil, errors.New("invalid SSH Terminal link")
+		}
+		return link, nil
 	case "terminal.close":
 		var result *TerminalCloseResult
 		err := json.Unmarshal(data, &result)
@@ -347,6 +377,17 @@ func ParseMigratedRelayResult(method string, data []byte) (any, error) {
 		return ParseWorktree(data)
 	case "sshRelay.status":
 		return ParseRemoteRelayStatus(data)
+	case SSHHostPortsMethod:
+		var ports []SSHHostPort
+		if err := json.Unmarshal(data, &ports); err != nil {
+			return nil, err
+		}
+		for _, port := range ports {
+			if port.Port < 1 || port.Port > 65535 || !forwardHostname.MatchString(port.Host) {
+				return nil, fmt.Errorf("invalid SSH host port")
+			}
+		}
+		return ports, nil
 	case "sshRelay.stopIfIdle":
 		o := readSchemaObject(data)
 		status, err := ParseRemoteRelayStatus(data)
@@ -367,6 +408,9 @@ func ParseMigratedRelayResult(method string, data []byte) (any, error) {
 		}
 		if IsFileRelayMethod(method) {
 			return ParseFileResult(method, data)
+		}
+		if IsRemoteScriptMethod(method) {
+			return parseRemoteScriptResult(method, data)
 		}
 		return nil, fmt.Errorf("unported or invalid Relay result method %s", method)
 	}

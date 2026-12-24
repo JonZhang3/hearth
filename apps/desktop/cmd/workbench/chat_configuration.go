@@ -35,10 +35,13 @@ type chatConfigurationState struct {
 	remoteCatalog        []c.ChatConfigurationProvider
 	remoteCatalogLoading bool
 	remoteCatalogError   error
-	accountHost          string
-	accountLoaded        time.Time
-	accountLoading       bool
-	accounts             []c.ProviderAccountState
+	remoteCatalogEpoch   uint64
+	// automatic is the selection a new Chat got without the person choosing it.
+	automatic      *c.ChatThreadConfigurationInput
+	accountHost    string
+	accountLoaded  time.Time
+	accountLoading bool
+	accounts       []c.ProviderAccountState
 }
 
 func (d *desktop) loadChatCatalog() {
@@ -157,8 +160,8 @@ func (d *desktop) finishChatConfiguration(view *chatView, input *c.ChatThreadCon
 		d.showChatError(err)
 	} else {
 		d.acceptChat(view, snapshot)
-		if d.chatWorktreeIsLocal(snapshot.Thread.WorktreeID) {
-			d.rememberChatSelection(before, snapshot.Thread, sequence)
+		if host, ok := d.chatWorktreeHost(snapshot.Thread.WorktreeID); ok && input != state.automatic {
+			d.rememberChatSelection(host, before, snapshot.Thread, sequence)
 		}
 	}
 	if state.desired != input && !reflect.DeepEqual(state.desired, input) {
@@ -188,7 +191,7 @@ func (s *chatAreaState) afterConfiguration(create func()) {
 	create()
 }
 
-func (d *desktop) rememberChatSelection(before, after c.ChatThread, sequence uint64) {
+func (d *desktop) rememberChatSelection(host c.ExecutionHost, before, after c.ChatThread, sequence uint64) {
 	if d.preferences == nil || after.ProviderInstanceID == nil || after.ModelID == nil {
 		return
 	}
@@ -199,21 +202,41 @@ func (d *desktop) rememberChatSelection(before, after c.ChatThread, sequence uin
 		return
 	}
 	instance := *after.ProviderInstanceID
-	if sequence < d.chat.providerSelectionSequence[instance] {
+	remote := ""
+	if host.ConnectionProfileID != nil {
+		remote = *host.ConnectionProfileID
+	}
+	owner := remote + "/" + instance
+	if sequence < d.chat.providerSelectionSequence[owner] {
 		return
 	}
 	if d.chat.providerSelectionSequence == nil {
 		d.chat.providerSelectionSequence = map[string]uint64{}
 	}
-	d.chat.providerSelectionSequence[instance] = sequence
+	d.chat.providerSelectionSequence[owner] = sequence
 	d.preferences.Update(func(p *app.Preferences) {
-		if p.ChatSelections == nil {
-			p.ChatSelections = map[string]app.ChatSelectionPreference{}
-		}
-		p.ChatSelections[instance] = app.ChatSelectionPreference{
+		chosen := app.ChatSelectionPreference{
 			ModelID: *after.ModelID, ModelOptions: maps.Clone(after.ModelOptions),
 			RuntimeMode: after.RuntimeMode, AutoAcceptPermissions: after.AutoAcceptPermissions,
 		}
+		if remote != "" {
+			saved := p.HostChatSelections[remote]
+			saved.LastProvider = instance
+			saved.Selections = maps.Clone(saved.Selections)
+			if saved.Selections == nil {
+				saved.Selections = map[string]app.ChatSelectionPreference{}
+			}
+			saved.Selections[instance] = chosen
+			if p.HostChatSelections == nil {
+				p.HostChatSelections = map[string]app.HostChatSelections{}
+			}
+			p.HostChatSelections[remote] = saved
+			return
+		}
+		if p.ChatSelections == nil {
+			p.ChatSelections = map[string]app.ChatSelectionPreference{}
+		}
+		p.ChatSelections[instance] = chosen
 		if sequence >= d.chat.lastSelectionSequence {
 			p.LastChatProvider = instance
 			d.chat.lastSelectionSequence = sequence
@@ -255,6 +278,119 @@ func applyNewChatSelection(input *c.ChatTabCreateInput, entries []c.ChatConfigur
 	}
 }
 
+// applyFirstChatSelection gives a new Chat the first of the preferred
+// selections its host offers, else its first ready Provider's default model.
+func applyFirstChatSelection(input *c.ChatTabCreateInput, entries []c.ChatConfigurationProvider, preferred ...c.ModelSelection) {
+	for _, selection := range preferred {
+		if input.ProviderInstanceID == nil {
+			applyNewChatSelection(input, entries, selection.InstanceID, app.ChatSelectionPreference{ModelID: selection.Model, ModelOptions: selection.Options})
+		}
+	}
+	for _, entry := range entries {
+		if input.ProviderInstanceID == nil {
+			applyNewChatSelection(input, entries, entry.InstanceID, app.ChatSelectionPreference{})
+		}
+	}
+}
+
+// savedChatSelection is the last choice made for a Provider on a host.
+func (d *desktop) savedChatSelection(host c.ExecutionHost, provider string) app.ChatSelectionPreference {
+	switch {
+	case d.preferences == nil:
+		return app.ChatSelectionPreference{}
+	case host.ConnectionProfileID != nil:
+		return d.preferences.Current.HostChatSelections[*host.ConnectionProfileID].Selections[provider]
+	}
+	return d.preferences.Current.ChatSelections[provider]
+}
+
+// selectRemoteChatModel gives an unsent SSH Chat without a model the one a new
+// Chat on its host starts with: the host's last choice, else this machine's,
+// else the default in Settings. Permissions chosen for this machine stay here.
+func (d *desktop) selectRemoteChatModel(view *chatView, host string, preferred *c.ModelSelection) {
+	state := &view.configuration
+	if !startsWithoutModel(view) {
+		return
+	}
+	// The Chat may have moved while the host's models were read.
+	if at, ok := d.chatViewHost(view); !ok || at.ConnectionProfileID == nil || *at.ConnectionProfileID != host {
+		return
+	}
+	input := c.ChatTabCreateInput{}
+	var others []c.ModelSelection
+	if d.preferences != nil {
+		saved := d.preferences.Current.HostChatSelections[host]
+		applyNewChatSelection(&input, state.remoteCatalog, saved.LastProvider, saved.Selections[saved.LastProvider])
+		last := d.preferences.Current.LastChatProvider
+		here := d.preferences.Current.ChatSelections[last]
+		others = append(others, c.ModelSelection{InstanceID: last, Model: here.ModelID, Options: here.ModelOptions})
+	}
+	if preferred != nil {
+		others = append(others, *preferred)
+	}
+	applyFirstChatSelection(&input, state.remoteCatalog, others...)
+	d.configureNewChat(view, input)
+}
+
+// selectLocalChatModel gives an unsent Chat that came here from an SSH host the
+// model and permissions a new Chat on this machine starts with.
+func (d *desktop) selectLocalChatModel(view *chatView) {
+	if !startsWithoutModel(view) {
+		return
+	}
+	if at, ok := d.chatViewHost(view); !ok || at.ConnectionProfileID != nil {
+		return
+	}
+	input := c.ChatTabCreateInput{}
+	if d.preferences != nil {
+		last := d.preferences.Current.LastChatProvider
+		applyNewChatSelection(&input, d.chat.catalog, last, d.preferences.Current.ChatSelections[last])
+	}
+	applyFirstChatSelection(&input, d.chat.catalog)
+	d.configureNewChat(view, input)
+}
+
+func startsWithoutModel(view *chatView) bool {
+	if view.snapshot == nil || view.sending || view.configuration.desired != nil {
+		return false
+	}
+	thread := view.snapshot.Thread
+	return thread.ProviderInstanceID == nil && thread.MessageCount == 0 && !thread.ConfigurationLocked
+}
+
+// configureNewChat applies a selection that the person did not make.
+func (d *desktop) configureNewChat(view *chatView, input c.ChatTabCreateInput) {
+	if input.ProviderInstanceID == nil {
+		return
+	}
+	next := chatConfigurationInput(view)
+	next.ProviderInstanceID, next.ModelID, next.ModelOptions = *input.ProviderInstanceID, *input.ModelID, input.ModelOptions
+	if input.RuntimeMode == "" {
+		input.RuntimeMode = "provider-default"
+	}
+	next.RuntimeMode, next.AutoAcceptPermissions = &input.RuntimeMode, &input.AutoAcceptPermissions
+	d.configureChat(view, next)
+	view.configuration.automatic = view.configuration.desired
+}
+
+// keepRemoteChatCatalog reads the models of the SSH host that runs a shown
+// Chat, and reads them again after a failure once the host is back.
+func (d *desktop) keepRemoteChatCatalog(view *chatView) {
+	host, ok := d.chatViewHost(view)
+	state := &view.configuration
+	if ok && host.ConnectionProfileID == nil && state.remoteCatalogHost != "" {
+		// Back on this machine. On a host again, it chooses a model anew.
+		state.remoteCatalogRequest++
+		state.remoteCatalogHost, state.remoteCatalog, state.remoteCatalogError, state.remoteCatalogLoading = "", nil, nil, false
+	}
+	if !ok || host.ConnectionProfileID == nil || view.snapshot.Execution == c.ChatExecutionHostHistory {
+		return
+	}
+	if state.remoteCatalogHost != *host.ConnectionProfileID || state.remoteCatalogError != nil && state.remoteCatalogEpoch != d.connectionEpoch(*host.ConnectionProfileID) {
+		d.loadWorktreeChatCatalog(view, host)
+	}
+}
+
 func (d *desktop) loadWorktreeChatCatalog(view *chatView, host c.ExecutionHost) {
 	if host.Kind == "local" {
 		d.loadChatCatalog()
@@ -272,6 +408,7 @@ func (d *desktop) loadWorktreeChatCatalog(view *chatView, host c.ExecutionHost) 
 		state.remoteCatalog = nil
 	}
 	state.remoteCatalogHost, state.remoteCatalogLoading, state.remoteCatalogError = id, true, nil
+	state.remoteCatalogEpoch = d.connectionEpoch(id)
 	state.remoteCatalogRequest++
 	request := state.remoteCatalogRequest
 	go func() {
@@ -282,6 +419,12 @@ func (d *desktop) loadWorktreeChatCatalog(view *chatView, host c.ExecutionHost) 
 		for _, entry := range entries {
 			catalog = append(catalog, chatConfigurationProvider(entry))
 		}
+		var preferred *c.ModelSelection
+		if err == nil {
+			if settings, err := d.client.GetProviderApplicationSettings(ctx); err == nil && settings != nil {
+				preferred = settings.DefaultChatModel
+			}
+		}
 		mygo.RunOnMain(func() {
 			if state.remoteCatalogRequest != request {
 				return
@@ -290,6 +433,9 @@ func (d *desktop) loadWorktreeChatCatalog(view *chatView, host c.ExecutionHost) 
 				state.remoteCatalog = catalog
 			}
 			state.remoteCatalogError, state.remoteCatalogLoading = err, false
+			if err == nil {
+				d.selectRemoteChatModel(view, id, preferred)
+			}
 			d.window.Invalidate()
 		})
 	}()
@@ -344,8 +490,8 @@ func (d *desktop) chooseChatModel(view *chatView, entry c.ChatConfigurationProvi
 	if input.ProviderInstanceID != entry.InstanceID {
 		input.ProviderAccountID = nil
 		saved := app.ChatSelectionPreference{}
-		if d.preferences != nil && d.chatWorktreeIsLocal(view.snapshot.Thread.WorktreeID) {
-			saved = d.preferences.Current.ChatSelections[entry.InstanceID]
+		if host, ok := d.chatViewHost(view); ok {
+			saved = d.savedChatSelection(host, entry.InstanceID)
 		}
 		mode := saved.RuntimeMode
 		if mode == "" {
@@ -1529,7 +1675,7 @@ func (d *desktop) configureUnboundChat(view *chatView, input c.ChatThreadConfigu
 	}
 	view.snapshot.Thread = thread
 	d.chat.selectionSequence++
-	d.rememberChatSelection(before, thread, d.chat.selectionSequence)
+	d.rememberChatSelection(c.ExecutionHost{Kind: "local"}, before, thread, d.chat.selectionSequence)
 	if d.window != nil {
 		d.window.Invalidate()
 	}

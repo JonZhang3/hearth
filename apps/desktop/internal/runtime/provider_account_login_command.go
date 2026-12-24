@@ -77,7 +77,7 @@ func (l *accountLoginCommand) login(ctx context.Context, config c.ProviderInstan
 		entries = append(entries, name+"="+value)
 	}
 	sort.Strings(entries)
-	remote := source["HEARTH_REMOTE_RELAY"] != ""
+	remote := l.owner.remote
 	if config.Kind == "pi" {
 		return l.loginPi(ctx, config, path, entries, request, remote)
 	}

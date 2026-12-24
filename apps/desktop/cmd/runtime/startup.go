@@ -82,12 +82,23 @@ func runRuntime(ctx context.Context, options runtimeOptions) (err error) {
 	if err != nil {
 		return err
 	}
-	connections := r.NewSSHConnectionManager(targets, events, knownHosts, r.OpenSSHConnector(helper))
+	if options.relayAssets == "" {
+		options.relayAssets = filepath.Join(filepath.Dir(executable), "relay")
+		if goruntime.GOOS == "darwin" {
+			options.relayAssets = filepath.Join(filepath.Dir(executable), "..", "Resources", "relay")
+		}
+	}
+	relays := r.NewRelayInstaller(options.relayAssets)
+	connections := r.NewSSHConnectionManager(targets, events, knownHosts, r.OpenSSHConnector(helper, relays))
+	connections.RenewHostKeysWith(r.OpenSSHHostKeyRenewal(helper))
 	defer connections.Close()
 	keys := r.NewSSHPasswordless(filepath.Join(options.root, "ssh", "managed-keys"), helper, targets, connections)
 	defer keys.Close()
-	forwards := r.NewSSHForwards(connections)
+	forwards := r.NewSSHForwards(connections, storage)
 	defer forwards.Close()
+	if err := forwards.Restore(); err != nil {
+		log.Printf("Restore SSH port forwards: %v", err)
+	}
 	sidebar := r.NewSidebarService(storage, events)
 	scripts := r.NewScriptService(storage)
 	resources := r.NewWorktreeResources()
@@ -304,24 +315,20 @@ func runRuntime(ctx context.Context, options runtimeOptions) (err error) {
 		RefreshUsage:       usage.RefreshActive,
 		EnsureAgentBridge:  func(ctx context.Context) error { return ctx.Err() },
 	}, queue)
-	if options.relayAssets == "" {
-		options.relayAssets = filepath.Join(filepath.Dir(executable), "relay")
-		if goruntime.GOOS == "darwin" {
-			options.relayAssets = filepath.Join(filepath.Dir(executable), "..", "Resources", "relay")
-		}
-	}
-	remoteHosts := r.NewRemoteHosts(connections, r.NewRelayInstaller(options.relayAssets), storage, events)
+	remoteHosts := r.NewRemoteHosts(connections, relays, storage, events)
 	remoteProviders := r.NewRemoteProviderRouter(remoteHosts.Relay)
 	chats.AttachRemoteProviders(remoteProviders)
-	archives := r.NewRemoteChatArchive(chats, remoteHosts.Relay)
+	archives := r.NewRemoteChatArchive(chats, remoteHosts.Relay, remoteHosts.ConnectedRelay)
 	remoteChats := r.NewRemoteChatExecution(chats, archives, remoteHosts.Relay)
 	remoteChats.AttachTransport(connections.RequireTransport)
 	remoteHosts.AttachChatExecution(remoteChats)
 	defer remoteHosts.Close()
 	bindings := r.NewRemoteProjectBindings(storage, remoteHosts, queue, snapshots, resources)
 	remoteHosts.AttachBindings(bindings)
+	connections.OnRestored(remoteHosts.RestoreHost)
 	remoteHosts.AttachChatNavigation(navigation)
 	scripts.AttachRelay(remoteHosts.Relay)
+	scripts.AttachConnected(remoteHosts.Connected)
 	scripts.AttachRuns(terminals, events)
 	scripts.AttachPorts(webServers)
 	worktreeUpdates := r.NewWorktreeUpdateService(storage, r.NewRemoteWorktreeUpdateRouter(storage, remoteHosts.Relay, r.NewRemoteWorktreeStatus(events)), queue)
@@ -338,12 +345,14 @@ func runRuntime(ctx context.Context, options runtimeOptions) (err error) {
 	sourceControl := r.NewSourceControlService(files)
 	commitGeneration := &r.SourceCommitGeneration{Git: sourceControl, Registry: registry, Accounts: accounts.Executions(), Relay: remoteHosts.Relay}
 	fileHosts := r.NewFileHostRouter(storage, files, remoteHosts.Relay)
+	remoteHosts.AttachFiles(fileHosts)
 	chats.AttachPathSearch(fileHosts)
 	defer fileHosts.Close()
 
 	simulator := &r.SimulatorService{}
 	defer simulator.Close()
 	requests := runtimeRequests{
+		fileTransfers:         r.NewFileTransfers(storage, remoteHosts.Relay, connections.RequireTransport),
 		simulator:             simulator,
 		path:                  path,
 		pathReady:             pathReady,
@@ -390,11 +399,10 @@ func runRuntime(ctx context.Context, options runtimeOptions) (err error) {
 		sidebar:     sidebar,
 		scripts:     scripts,
 		removal:     removal,
-		home:        home,
 		events:      events,
 		sessions:    sessions,
 	}
-	err = r.ServeContextWithEvents(ctx, os.Stdin, os.Stdout, events, requests.handle)
+	err = r.ServeContextWithEvents(ctx, connections.AskWhile(os.Stdin), os.Stdout, events, requests.handle)
 	stopBackground()
 	if err != nil && ctx.Err() == nil {
 		log.Print(err)

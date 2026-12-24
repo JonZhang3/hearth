@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	c "github.com/JonZhang3/hearth/internal/contracts"
+	"log"
 	"slices"
 	"sync"
 	"time"
@@ -41,6 +42,14 @@ type RemoteHosts struct {
 	agentMu     sync.Mutex
 	remoteRows  map[string]map[string]c.ChatSummary
 	chats       *RemoteChatExecution
+	files       *FileHostRouter
+}
+
+// AttachFiles keeps the files a host watches watched across its services.
+func (h *RemoteHosts) AttachFiles(files *FileHostRouter) {
+	h.mu.Lock()
+	h.files = files
+	h.mu.Unlock()
 }
 
 // AttachChatExecution admits Relay Chat updates only for Chats that host owns.
@@ -133,6 +142,21 @@ func (h *RemoteHosts) AttachBindings(bindings *RemoteProjectBindings) {
 	bindings.forgetAgents = h.forgetWorktreeAgents
 	h.bindings = bindings
 }
+
+// RestoreHost reattaches a host once its dropped connection is back, so its
+// Chats, files and Terminals continue without a request having to ask first.
+func (h *RemoteHosts) RestoreHost(id string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.closed {
+		return
+	}
+	h.workers.Go(func() {
+		if err := h.ConnectHost(h.ctx, id); err != nil && h.ctx.Err() == nil {
+			log.Printf("Restore SSH host: %v", err)
+		}
+	})
+}
 func (h *RemoteHosts) Label(id string) (string, error) { return h.connections.Label(id) }
 func (h *RemoteHosts) Relay(ctx context.Context, id string) (*RemoteRPCClient, error) {
 	h.mu.Lock()
@@ -142,24 +166,77 @@ func (h *RemoteHosts) Relay(ctx context.Context, id string) (*RemoteRPCClient, e
 	}
 	attachment := h.attachments[id]
 	if attachment == nil {
-		attachment = &hostAttachment{done: make(chan struct{}), refresh: make(chan struct{}, 1)}
-		h.attachments[id] = attachment
-		h.workers.Add(1)
-		go h.attach(id, attachment, nil)
+		attachment = h.startAttachLocked(id, nil)
 	}
 	h.mu.Unlock()
+	return attachment.wait(ctx)
+}
+
+// startAttachLocked attaches a host's Relay, over transport when it is set and
+// otherwise over the host's connection, which it opens if there is none.
+func (h *RemoteHosts) startAttachLocked(id string, transport SSHTransport) *hostAttachment {
+	attachment := &hostAttachment{done: make(chan struct{}), refresh: make(chan struct{}, 1)}
+	h.attachments[id] = attachment
+	h.workers.Add(1)
+	go h.attach(id, attachment, transport)
+	return attachment
+}
+
+func (a *hostAttachment) wait(ctx context.Context) (*RemoteRPCClient, error) {
 	select {
 	case <-ctx.Done():
 		return nil, ctx.Err()
-	case <-attachment.done:
-		return attachment.client, attachment.err
+	case <-a.done:
+		return a.client, a.err
 	}
+}
+
+// ConnectedRelay returns the Relay of a host that is connected, attaching it
+// over that connection if need be. It never connects a host or asks for a
+// sign-in, so a host that wants one for each channel must be attached already.
+func (h *RemoteHosts) ConnectedRelay(ctx context.Context, id string) (*RemoteRPCClient, error) {
+	transport, err := h.connections.RequireTransport(id)
+	if err != nil {
+		return nil, err
+	}
+	h.mu.Lock()
+	attachment := h.attachments[id]
+	if attachment == nil {
+		if h.closed {
+			h.mu.Unlock()
+			return nil, sshPromptError("RUNTIME_CLOSED", "SSH Worktree routing is closed.")
+		}
+		if ssh, ok := transport.(*OpenSSHTransport); ok && !ssh.sharesSignIn() {
+			h.mu.Unlock()
+			return nil, sshPromptError("SSH_CONNECTION_REQUIRED", "Connect the SSH target before accessing its worktrees.")
+		}
+		attachment = h.startAttachLocked(id, transport)
+	}
+	h.mu.Unlock()
+	return attachment.wait(ctx)
+}
+
+// Connected returns the host's Relay while it is attached, without connecting.
+func (h *RemoteHosts) Connected(id string) *RemoteRPCClient {
+	h.mu.Lock()
+	attachment := h.attachments[id]
+	h.mu.Unlock()
+	if attachment == nil {
+		return nil
+	}
+	select {
+	case <-attachment.done:
+		if attachment.err == nil && attachment.client != nil && !attachment.client.IsClosed() {
+			return attachment.client
+		}
+	default:
+	}
+	return nil
 }
 func (h *RemoteHosts) attach(id string, attachment *hostAttachment, expected SSHTransport) {
 	defer h.workers.Done()
 	var client *RemoteRPCClient
 	var transport SSHTransport
-	reloadChatsOnAttach := false
 	operation := func() error {
 		if expected == nil {
 			if _, err := h.connections.Connect(h.ctx, id); err != nil {
@@ -251,14 +328,15 @@ func (h *RemoteHosts) attach(id string, attachment *hostAttachment, expected SSH
 		}
 		if err := client.ResumeEvents(cursor, func() {
 			h.requestAgentRefresh(id)
-			h.resyncHostChats(id)
+			select {
+			case <-attachment.done:
+				h.resyncHostChats(id)
+			default: // The end of this attachment announces it.
+			}
 		}); err != nil {
 			client.Close()
 			return err
 		}
-		// A read may have failed during a disconnect after the previous
-		// event was acknowledged. Even a gap-free replay can be empty.
-		reloadChatsOnAttach = cursor != nil && cursor.Incarnation == client.Hello().Incarnation
 		return nil
 	}
 	err := operation()
@@ -281,9 +359,15 @@ func (h *RemoteHosts) attach(id string, attachment *hostAttachment, expected SSH
 		go h.watchChatNavigation(id, attachment, client)
 	}
 	close(attachment.done)
+	files := h.files
 	h.mu.Unlock()
-	if err == nil && reloadChatsOnAttach {
+	if err == nil {
+		// What was read before this attachment may have failed, and no event
+		// says so: even a gap-free replay can be empty.
 		h.resyncHostChats(id)
+	}
+	if err == nil && files != nil {
+		files.Restore(h.ctx, id, client)
 	}
 	if err == nil && !client.BuildCompatible() && slices.Contains(client.Hello().Capabilities, "relay-lifecycle") {
 		h.upgradeWhenIdle(id, attachment, transport)
@@ -330,10 +414,7 @@ func (h *RemoteHosts) upgradeWhenIdle(id string, old *hostAttachment, transport 
 			h.mu.Unlock()
 			return
 		}
-		next := &hostAttachment{done: make(chan struct{}), refresh: make(chan struct{}, 1)}
-		h.attachments[id] = next
-		h.workers.Add(1)
-		go h.attach(id, next, transport)
+		h.startAttachLocked(id, transport)
 		h.mu.Unlock()
 		return
 	}

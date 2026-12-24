@@ -350,6 +350,10 @@ func (m *SSHPasswordless) Run(ctx context.Context, id, action, authorizationID s
 			return nil
 		}
 	}
+	if canceled := errors.Is(ctx.Err(), context.Canceled) || isSSHCode(err, "SSH_AUTHENTICATION_CANCELED"); err != nil && canceled && action == "configure" && !r.RemoteMayContainKey {
+		// The host was never changed, so nothing failed and nothing needs revoking.
+		return errors.Join(m.remove(r), sshPromptError("SSH_PASSWORDLESS_CANCELED", "The SSH key operation was canceled."))
+	}
 	r.OperationID, r.Phase = nil, nil
 	if err == nil {
 		r.Status, r.Enabled = "configured", true

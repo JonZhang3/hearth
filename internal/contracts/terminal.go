@@ -35,6 +35,9 @@ type TerminalRequest struct {
 	// ProviderAccountID is the account an agent Terminal continues on; nil
 	// is the Provider's own sign-in.
 	ProviderAccountID *string `json:"providerAccountId,omitempty"`
+	// ProviderInstanceID is the agent an SSH host starts in a new pane. The
+	// desktop Runtime sets it from the saved Tab, which the host never sees.
+	ProviderInstanceID string `json:"providerInstanceId,omitempty"`
 }
 
 // TerminalAnnotation is Browser feedback pasted, but not submitted, into a
@@ -136,7 +139,7 @@ type TerminalFrame struct {
 // SSH shells expose only the operations owned by the remote terminal.
 func IsRemoteTerminalMethod(method string) bool {
 	switch method {
-	case "terminal.reattach", "terminal.attach", "terminal.close", "terminal.input", "terminal.frame", "terminal.resize", "terminal.theme", "terminal.clear", "terminal.signal":
+	case "terminal.reattach", "terminal.attach", "terminal.close", "terminal.input", "terminal.frame", "terminal.resize", "terminal.theme", "terminal.clear", "terminal.signal", "terminal.link", "terminal.link.check":
 		return true
 	}
 	return false

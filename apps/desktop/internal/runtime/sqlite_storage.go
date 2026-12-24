@@ -83,6 +83,9 @@ type SQLiteStorage struct {
 	// message that carries it. Until that Turn starts, the Chat's work counts
 	// as still going on. Protected by mu.
 	resending map[string]string
+	// handedDraft is the draft last handed to its SSH host, until the
+	// new-chat page has another one. Protected by mu.
+	handedDraft string
 }
 
 var _ SessionStorage = (*SQLiteStorage)(nil)
@@ -148,6 +151,9 @@ func OpenSQLiteStorage(path string) (_ *SQLiteStorage, openErr error) {
 	}
 	if err == nil {
 		_, err = s.conn.ExecContext(ctx, "CREATE TABLE IF NOT EXISTS mcp_oauth_credentials (id TEXT PRIMARY KEY, encrypted TEXT NOT NULL)")
+	}
+	if err == nil {
+		_, err = s.conn.ExecContext(ctx, "CREATE TABLE IF NOT EXISTS ssh_forwards (id TEXT PRIMARY KEY, config_json TEXT NOT NULL)")
 	}
 	if err == nil {
 		// Earlier user forks of managed threads inherited their source's owner.

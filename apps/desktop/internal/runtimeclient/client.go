@@ -53,6 +53,7 @@ func StartWithMcpHost(executable string, host func(string, string) (string, erro
 
 func start(executable string, host func(string, string) (string, error), browser contracts.BrowserAgentHost, args ...string) (*Client, error) {
 	cmd := exec.Command(executable, args...)
+	leaveTerminal(cmd)
 	cmd.Stderr = os.Stderr
 	input, err := cmd.StdinPipe()
 	if err != nil {

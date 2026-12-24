@@ -70,9 +70,9 @@ func (d *desktop) standaloneChatRows(ctx *n.Context, selection sidebarAgentSelec
 		history = &sidebarChatHistory{limit: sidebarHistoryPage}
 		d.sidebarChats.projects[id] = history
 	}
-	if len(d.sidebarProjectRows(*project, history, true)) == 0 && history.err == nil && !history.moreSidebarHistory() {
-		if !history.loading && (history.stale || !history.loaded) {
-			d.loadSidebarHistory(id, history, false)
+	if len(d.sidebarProjectRows(*project, history, true)) == 0 && !history.failed() && !history.more() {
+		if history.refresh == nil {
+			d.readSidebarHistory(*project, history)
 		}
 		return
 	}

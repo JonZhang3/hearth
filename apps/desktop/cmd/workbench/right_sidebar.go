@@ -147,6 +147,22 @@ func (d *desktop) revealChat(session *c.ChatView) {
 	delete(d.rightSidebar.expanded, session.ViewIdentity())
 }
 
+// revealMainTab returns the Sidebar to its saved width when it covers the Tab
+// being shown. A Tab in the Sidebar covers nothing by showing there.
+func (d *desktop) revealMainTab(session *c.ChatView, id string) {
+	if slices.ContainsFunc(session.TabGroups, func(g c.ViewTabGroup) bool { return slices.Contains(g.TabIDs, id) }) {
+		d.revealChat(session)
+	}
+}
+
+// revealOpenedTab reveals a Tab opened in worktree once its write is published,
+// unless the person has gone elsewhere since.
+func (d *desktop) revealOpenedTab(worktree, id string) {
+	if session := d.presentedChatView(); session != nil && session.WorktreeID == worktree && optionalID(session.ActiveTabID) == id {
+		d.revealMainTab(session, id)
+	}
+}
+
 // syncRightSidebarView runs before the shell resolves the Sidebar width, so
 // the first build of another view or kind of content already lays out its width.
 func (d *desktop) syncRightSidebarView() {

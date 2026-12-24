@@ -105,6 +105,9 @@ func (d *desktop) syncExplorerWatch(watch *explorerView) {
 		}
 		return
 	}
+	if watch.watchFailed && watch.watchEpoch != d.worktreeConnectionEpoch(watch.worktree) {
+		d.stopExplorerView(watch)
+	}
 	d.startExplorerWatch(watch)
 }
 
@@ -112,7 +115,7 @@ func (d *desktop) startExplorerWatch(v *explorerView) {
 	if v.watchStarted {
 		return
 	}
-	v.watchStarted = true
+	v.watchStarted, v.watchFailed, v.watchEpoch = true, false, d.worktreeConnectionEpoch(v.worktree)
 	v.watchGeneration++
 	generation := v.watchGeneration
 	gitEnabled := d.explorerGitEnabled(v.worktree)
@@ -209,9 +212,8 @@ func (d *desktop) startExplorerWatch(v *explorerView) {
 				d.sourceChanged(v.worktree, true)
 				d.invalidateComposerBranches(v.worktree)
 			}
-			if err != nil {
-				d.explorerError(v, err)
-			}
+			v.watchFailed = err != nil
+			d.explorerError(err)
 			d.window.Invalidate()
 		})
 	}()

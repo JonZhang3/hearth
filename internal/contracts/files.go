@@ -30,7 +30,7 @@ const NotebookRunTimeout = time.Minute
 // RuntimeCancelable identifies operations whose ownership ends with the requesting client.
 func RuntimeCancelable(method string) bool {
 	switch method {
-	case FileRunNotebookCell, MarkdownImageOpenMethod, FilePreviewOpenMethod, FilePreviewReadMethod, "terminal.attach", "terminal.close":
+	case FileRunNotebookCell, MarkdownImageOpenMethod, FilePreviewOpenMethod, FilePreviewReadMethod, FileTransferDownloadMethod, FileTransferUploadMethod, "terminal.attach", "terminal.close":
 		return true
 	}
 	return false
@@ -188,6 +188,8 @@ func ParseFileRequest(method string, raw []byte) (*FileRequest, error) {
 		p.ParentRelativePath = rel("parentRelativePath")
 		p.Kind = o.oneOf("kind", "file", "directory")
 		p.Name = o.text("name", 1, 255)
+	case "files.deleteEntry":
+		p.RelativePath = rel("relativePath")
 	case "files.renameEntry":
 		p.RelativePath = rel("relativePath")
 		p.Name = o.text("name", 1, 255)

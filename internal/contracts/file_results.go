@@ -12,7 +12,7 @@ import (
 // Native shell targets intentionally remain unavailable on an SSH Worktree.
 func IsFileRelayMethod(method string) bool {
 	switch method {
-	case "files.listDirectory", "files.search", "files.searchChatPaths", "files.read", "files.writeTextConditional", "files.createEntry", "files.renameEntry", "files.copyEntry", "files.watch", "files.unwatch", "git.decorations", "git.watch", "git.unwatch", "files.preview.open", "files.preview.read", "files.preview.close", "files.preview.closeOwner":
+	case "files.listDirectory", "files.search", "files.searchChatPaths", "files.read", "files.writeTextConditional", "files.createEntry", "files.renameEntry", "files.copyEntry", "files.deleteEntry", "files.watch", "files.unwatch", "git.decorations", "git.watch", "git.unwatch", "files.preview.open", "files.preview.read", "files.preview.close", "files.preview.closeOwner":
 		return true
 	}
 	return false
@@ -77,7 +77,7 @@ func ParseFileResult(method string, raw []byte) (any, error) {
 			r.MimeType = o.text("mimeType", 1, -1)
 		}
 		return &r, o.err
-	case "files.createEntry", "files.renameEntry", "files.copyEntry":
+	case "files.createEntry", "files.renameEntry", "files.copyEntry", "files.deleteEntry":
 		o := readSchemaObject(raw)
 		r := &FileMutationResult{RelativePath: fileResultPath(o, "relativePath"), Kind: o.oneOf("kind", "file", "directory", "symlink")}
 		if method == "files.renameEntry" {

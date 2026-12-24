@@ -207,6 +207,9 @@ type ChatListRead struct {
 	// Limit asks for this many rows instead of ChatListPageSize, as when
 	// the Sidebar reloads the rows it already shows in one read.
 	Limit int `json:"limit,omitempty"`
+	// ConnectedOnly fails the read of an SSH Worktree whose host is not
+	// connected, instead of connecting it. The desktop Runtime consumes it.
+	ConnectedOnly bool `json:"connectedOnly,omitempty"`
 }
 
 // Valid requires both components of a populated keyset cursor.

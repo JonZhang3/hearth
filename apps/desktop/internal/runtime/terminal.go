@@ -43,6 +43,7 @@ type terminalPane struct {
 	// its frames set, so what it sends until the next frame answers that one.
 	replaced              bool
 	provider              string
+	providerKind          string
 	account               *string
 	hooks                 *AgentHooks
 	hookToken             string
@@ -179,7 +180,12 @@ func (s *TerminalService) handle(ctx context.Context, request c.Request, in c.Te
 		if !valid {
 			return false, nil
 		}
-		_, err := parseTerminalLink(in.Link, terminalLinkDirectory(ctx, pane, in.Link))
+		var err error
+		if relayShell {
+			_, err = s.resolveHostedLink(ctx, in.Link, pane)
+		} else {
+			_, err = parseTerminalLink(in.Link, terminalLinkDirectory(ctx, pane, in.Link))
+		}
 		s.mu.Lock()
 		current := s.paneLocked(key)
 		valid = current == pane && current.stream == in.StreamID && current.mirror != nil
@@ -200,7 +206,7 @@ func (s *TerminalService) handle(ctx context.Context, request c.Request, in c.Te
 			if err := s.awaitRestartLocked(ctx, key); err != nil {
 				return nil, err
 			}
-			return nil, s.attach(ctx, key, in.StreamID, in.Colors, relayShell)
+			return nil, s.attach(ctx, key, in, relayShell)
 		})
 	}
 	s.mu.Lock()
@@ -210,7 +216,7 @@ func (s *TerminalService) handle(ctx context.Context, request c.Request, in c.Te
 	}
 	switch request.Method {
 	case "terminal.attach":
-		return nil, s.attach(ctx, key, in.StreamID, in.Colors, relayShell)
+		return nil, s.attach(ctx, key, in, relayShell)
 	case "terminal.close":
 		if err := AssertLocalWorktree(s.storage, key.worktree); err != nil {
 			return nil, err
@@ -264,11 +270,15 @@ func (s *TerminalService) handle(ctx context.Context, request c.Request, in c.Te
 		frame.Cols, frame.Rows = pane.term.Size()
 		frame.CellWidth, frame.CellHeight = pane.cellWidth, pane.cellHeight
 		frame.ReturnedToShell = pane.providerLaunchDir != "" && pane.provider == ""
-		if pane.provider != "" && s.accounts != nil {
+		// An SSH host's agent keeps the account it started on: this names what
+		// the desktop can switch.
+		if pane.provider != "" && s.accounts != nil && !relayShell {
 			frame.AgentInstance, frame.AgentAccount = pane.provider, pane.account
 		}
 		if pane.hooks != nil {
 			frame.AgentKind, frame.AgentActivity, frame.AgentTitle = pane.hooks.status(pane.activityHookToken())
+		} else if pane.provider != "" {
+			frame.AgentKind = pane.providerKind
 		}
 		select {
 		case <-pane.term.Done():
@@ -295,6 +305,9 @@ func (s *TerminalService) handle(ctx context.Context, request c.Request, in c.Te
 	case "terminal.clear":
 		pane.term.ClearScreen()
 	case "terminal.link":
+		if relayShell {
+			return s.resolveHostedLink(ctx, in.Link, pane)
+		}
 		return s.resolveTerminalLink(ctx, in.Link, pane)
 	case "terminal.link.open":
 		target, err := s.resolveTerminalLink(ctx, in.Link, pane)
@@ -322,15 +335,24 @@ func (s *TerminalService) handle(ctx context.Context, request c.Request, in c.Te
 	return nil, nil
 }
 
-func (s *TerminalService) attach(ctx context.Context, key terminalKey, stream string, colors *c.TerminalColors, relayShell bool) error {
-	return s.attachPane(ctx, key, stream, colors, relayShell, nil)
+func (s *TerminalService) attach(ctx context.Context, key terminalKey, in c.TerminalRequest, relayShell bool) error {
+	if !relayShell {
+		return s.attachPane(ctx, key, in.StreamID, in.Colors, nil, nil)
+	}
+	// The desktop keeps the Tab, so its request describes the pane.
+	hosted := &c.TerminalPaneConfig{ID: key.pane, Target: c.TerminalExecutionTarget{Kind: "local"}, Cwd: c.TerminalCwd{Kind: "worktree"}}
+	if in.ProviderInstanceID != "" {
+		hosted.ProviderInstanceID = &in.ProviderInstanceID
+	}
+	return s.attachPane(ctx, key, in.StreamID, in.Colors, hosted, nil)
 }
 
 // attachPane attaches the view on stream, starting the pane when it has no
 // process. An agent pane starts on account when it is given; otherwise a
 // restored one on the account it ran on, and a new one on its instance's
-// default account.
-func (s *TerminalService) attachPane(ctx context.Context, key terminalKey, stream string, colors *c.TerminalColors, relayShell bool, account **string) error {
+// default account. hosted describes a pane whose Tab another computer keeps;
+// without it the saved Tab does.
+func (s *TerminalService) attachPane(ctx context.Context, key terminalKey, stream string, colors *c.TerminalColors, hosted *c.TerminalPaneConfig, account **string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -354,22 +376,20 @@ func (s *TerminalService) attachPane(ctx context.Context, key terminalKey, strea
 	if c.IsScriptRunTab(key.tab) {
 		pane := s.paneLocked(key)
 		if pane == nil {
-			return sshPromptError("TERMINAL_TARGET_UNAVAILABLE", "The command has not run in this Worktree.")
+			return sshPromptError(c.ScriptNotRunningCode, "The command has not run in this Worktree.")
 		}
 		pane.term.UseTheme(terminalTheme(colors))
 		return s.mirrorPane(pane, stream)
 	}
 	var config c.TerminalPaneConfig
 	var title string
-	if relayShell {
+	if hosted != nil {
 		for owner := range s.panes {
 			if owner.worktree == key.worktree && owner.tab == key.tab && owner.pane != key.pane {
 				return errors.New("SSH Terminal pane has changed")
 			}
 		}
-		title = "Terminal"
-		config.Target.Kind = "local"
-		config.Cwd.Kind = "worktree"
+		config, title = *hosted, "Terminal"
 	} else {
 		tab, err := s.savedTab(key)
 		if err != nil {
@@ -478,6 +498,7 @@ func (s *TerminalService) launchProviderTerminal(ctx context.Context, key termin
 		return sshPromptError("PROVIDER_NOT_READY", "The Provider is disabled or unavailable.")
 	}
 	config := configs[index]
+	pane.providerKind = config.Kind
 	saved, err := s.storage.terminalRecovery(ctx, key)
 	if err != nil {
 		return err
@@ -1133,12 +1154,12 @@ func (s *TerminalService) continueAgentOnAccount(ctx context.Context, key termin
 		return errors.New("terminal pane is unavailable")
 	}
 	delete(s.panes, key)
-	err := s.attachPane(ctx, key, pane.stream, in.Colors, false, &account)
+	err := s.attachPane(ctx, key, pane.stream, in.Colors, nil, &account)
 	if err != nil {
 		// The failed start may have used up its time.
 		retry, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 		defer cancel()
-		if back := s.attachPane(retry, key, pane.stream, in.Colors, false, &previous); back != nil {
+		if back := s.attachPane(retry, key, pane.stream, in.Colors, nil, &previous); back != nil {
 			return errors.Join(err, back)
 		}
 	}

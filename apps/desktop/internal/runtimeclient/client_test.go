@@ -523,3 +523,42 @@ func TestNotebookRPCAbandonsQueuedExecution(t *testing.T) {
 		}
 	})
 }
+
+// Canceling a file transfer must end it in the Runtime: the files would appear
+// at their destination all the same.
+func TestCanceledFileTransferEnds(t *testing.T) {
+	for _, method := range []string{contracts.FileTransferDownloadMethod, contracts.FileTransferUploadMethod} {
+		synctest.Test(t, func(t *testing.T) {
+			requests, input := io.Pipe()
+			output, responses := io.Pipe()
+			defer func() { _ = input.Close(); _ = responses.Close() }()
+			client := &Client{input: input, pending: make(map[string]chan reply), stopped: make(chan struct{}), writeGate: make(chan struct{}, 1)}
+			client.writeGate <- struct{}{}
+			defer client.fail(io.EOF)
+			go func() { _ = client.read(output) }()
+			started, ended, done := make(chan struct{}), make(chan struct{}), make(chan error, 1)
+			go func() {
+				done <- hearthruntime.ServeContext(t.Context(), requests, responses, func(ctx context.Context, _ contracts.Request) (any, error) {
+					close(started)
+					<-ctx.Done()
+					close(ended)
+					return nil, ctx.Err()
+				})
+			}()
+			ctx, cancel := context.WithCancel(t.Context())
+			go func() { _ = client.RequestWithIndependentWrite(ctx, method, nil, nil) }()
+			<-started
+			cancel()
+			synctest.Wait()
+			select {
+			case <-ended:
+			default:
+				t.Fatalf("%s went on after it was canceled", method)
+			}
+			_ = input.Close()
+			if err := <-done; err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}

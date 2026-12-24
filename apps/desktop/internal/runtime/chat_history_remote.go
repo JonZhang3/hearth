@@ -66,9 +66,21 @@ func (a *RemoteChatArchive) ReadHistory(ctx context.Context, navigation *ChatNav
 	if owner.host == "" {
 		return navigation.History(ctx, input)
 	}
-	params, _ := json.Marshal(input)
-	raw, err := a.requestHistory(ctx, owner, "chatNavigation.list", params)
+	relay := a.relay
+	if input.ConnectedOnly {
+		relay = a.connected
+	}
+	client, err := relay(ctx, owner.host)
 	if err != nil {
+		return c.ChatListResult{}, err
+	}
+	input.ConnectedOnly = false
+	params, _ := json.Marshal(input)
+	raw, err := client.Request(ctx, "chatNavigation.list", params, RemoteRPCOptions{})
+	if err != nil {
+		return c.ChatListResult{}, err
+	}
+	if err := a.confirmOwner(owner); err != nil {
 		return c.ChatListResult{}, err
 	}
 	result := raw.(*c.ChatListResult)
@@ -80,14 +92,16 @@ func (a *RemoteChatArchive) ReadHistory(ctx context.Context, navigation *ChatNav
 	if err != nil {
 		return c.ChatListResult{}, err
 	}
-	client, err := a.relay(ctx, owner.host)
-	hostRun := err == nil && relaySupports(client, RemoteChatExecutionCapability)
+	hostRun := relaySupports(client, RemoteChatExecutionCapability)
 	for i := range result.Items {
 		item := &result.Items[i]
 		if item.WorktreeID != owner.worktree || item.Kind != "chat" || item.ThreadID == "" {
 			return c.ChatListResult{}, errors.New("SSH Relay returned a Chat belonging to another Worktree")
 		}
 		projectRemoteHistoryChat(item, session, hostRun)
+		// A listed Chat can be renamed, archived or removed without a Tab that
+		// names its host.
+		a.remember(item.ThreadID, owner)
 	}
 	navigation.mu.Lock()
 	result.RuntimeInstanceID = navigation.chats.events.Watermark().RuntimeInstanceID
@@ -166,6 +180,7 @@ func (a *RemoteChatArchive) handleHistoryChat(ctx context.Context, request c.Req
 		// The host runs this Chat; it is not a read-only transcript.
 		snapshot.Execution = c.ChatExecutionHostRun
 		a.remember(input.ThreadID, owner)
+		a.rememberSideChats(snapshot, owner)
 	} else {
 		snapshot.Execution = c.ChatExecutionHostHistory
 	}

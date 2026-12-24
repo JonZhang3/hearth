@@ -74,13 +74,16 @@ type explorerView struct {
 	toolbarMenu     u.ContextMenuState
 	contextPath     string
 	edit            *explorerEdit
-	trash           *c.DirectoryEntry
-	trashDialog     u.DialogState
-	trashOpen       bool
-	failure         string
-	git             map[string]c.ExplorerGitDecoration
-	watchStarted    bool
-	cancel          context.CancelFunc
+	// dropInto is the folder that takes the files dragged over the list.
+	dropInto     *string
+	trash        *c.DirectoryEntry
+	trashDialog  u.DialogState
+	trashOpen    bool
+	git          map[string]c.ExplorerGitDecoration
+	watchStarted bool
+	watchFailed  bool // Tried again once watchEpoch is over.
+	watchEpoch   uint64
+	cancel       context.CancelFunc
 }
 type explorerEdit struct {
 	hadFocus                      bool
@@ -141,17 +144,15 @@ func (d *desktop) worktreeAvailable(id string) bool {
 	_, w := d.worktreeByID(id)
 	return w == nil || w.Availability == "available"
 }
-func (d *desktop) explorerError(v *explorerView, err error) {
-	if err != nil {
-		v.failure = d.tr.FileExplorerOperationFailed()
-		if strings.Contains(err.Error(), "FILE_ENTRY_EXISTS") {
-			v.failure = d.tr.FileExplorerEntryExists()
-		}
-		if d.toasts != nil {
-			d.toasts.Show(u.ToastError, v.failure, u.ToastOptions{})
-		}
+
+// explorerError replaces the one shown before: one cause often fails several
+// directories at once.
+func (d *desktop) explorerError(err error) {
+	if err != nil && d.toasts != nil {
+		d.toasts.Show(u.ToastError, d.tr.UserError(err, "userErrors.files"), u.ToastOptions{ID: "file-explorer"})
 	}
 }
+
 func (d *desktop) loadExplorerDirectory(v *explorerView, p string, force bool) {
 	if _, exists := v.loading[p]; exists && !force {
 		return
@@ -175,9 +176,8 @@ func (d *desktop) loadExplorerDirectory(v *explorerView, p string, force bool) {
 				return
 			}
 			if err != nil {
-				d.explorerError(v, err)
+				d.explorerError(err)
 			} else if v.loader.Current(p, revision) {
-				v.failure = ""
 				v.dirty = true
 			}
 			d.window.Invalidate()
@@ -314,9 +314,7 @@ func (d *desktop) startExplorerRefresh(v *explorerView) {
 				}
 			}
 			d.purgeExplorerSubtrees(v, purge)
-			if failure != nil {
-				d.explorerError(v, failure)
-			}
+			d.explorerError(failure)
 			if len(v.pendingRefresh) != 0 {
 				d.startExplorerRefresh(v)
 			}
@@ -522,7 +520,7 @@ func (d *desktop) expandExplorer(v *explorerView, p string) {
 			var mu sync.Mutex
 			next := []string{}
 			batch := map[string][]c.DirectoryEntry{}
-			failed := false
+			var failure error
 			jobs := make(chan string)
 			var wg sync.WaitGroup
 			for worker := 0; worker < min(6, len(pending)); worker++ {
@@ -533,7 +531,9 @@ func (d *desktop) expandExplorer(v *explorerView, p string) {
 						})
 						mu.Lock()
 						if err != nil {
-							failed = failed || !errors.Is(err, context.Canceled)
+							if !errors.Is(err, context.Canceled) {
+								failure = err
+							}
 						} else {
 							batch[dir] = entries
 							for _, e := range entries {
@@ -572,9 +572,7 @@ func (d *desktop) expandExplorer(v *explorerView, p string) {
 					}
 				}
 				v.dirty = true
-				if failed {
-					d.explorerError(v, errors.New("directory read failed"))
-				}
+				d.explorerError(failure)
 				d.window.Invalidate()
 			})
 			select {
@@ -666,7 +664,7 @@ func (d *desktop) submitExplorerEdit(v *explorerView) {
 				e.invalid = true
 				e.focus = true
 				e.hadFocus = false
-				d.explorerError(v, err)
+				d.explorerError(err)
 			} else {
 				v.edit = nil
 				v.dirty = true
@@ -753,7 +751,7 @@ func (d *desktop) renderFileExplorer(ctx *n.Context, v *explorerView) {
 			}
 			more := t.Button(ctx, u.ButtonOptions{Label: tr.FileExplorerMoreActions(), Variant: u.ButtonGhost, Size: "icon-sm", Popup: n.PopupMenu, Children: func() { n.Icon(ctx, icons.Get("MoreHorizontalIcon", false)).Size(16, 16) }})
 			actions := []u.ContextMenuAction{{ID: "dotfiles", Label: tr.FileExplorerShowDotfiles(), Checked: &v.visibility.ShowDotfiles}, {ID: "ignored", Label: tr.FileExplorerShowGitIgnoredFiles(), Checked: &v.visibility.ShowIgnoredFiles}, {}, {ID: "refresh", Label: tr.FileExplorerRefresh(), Icon: "Refresh01Icon"}}
-			actions = append(actions[:3], append(d.explorerOpenInActions(), actions[3:]...)...)
+			actions = append(actions[:3], append(d.worktreeOpenInActions(v.worktree), actions[3:]...)...)
 			v.toolbarMenu.Width = 256
 			if action := t.ContextMenu(ctx, &v.toolbarMenu, more, explorerMenuIcons(actions)); action != "" {
 				switch action {
@@ -783,6 +781,7 @@ func (d *desktop) renderFileExplorer(ctx *n.Context, v *explorerView) {
 		listTheme.AccentText = t.Tokens.Color("foreground")
 		ctx.SetTheme(&listTheme)
 		list := n.List(ctx.Key(v.worktree+":file-tree"), &v.list, len(v.rows)).Role(n.RoleTree).Label(tr.ViewFiles()).Grow(1).MinHeight(0).FillWidth().Padding(4).RowWidth(d.explorerRowWidth(ctx, v))
+		var dropInto *string
 		list.Rows(func(r n.ListRow) {
 			row := v.rows[r.Index]
 			rc := r.Context
@@ -874,6 +873,19 @@ func (d *desktop) renderFileExplorer(ctx *n.Context, v *explorerView) {
 					d.openExplorerFile(v, row.Key)
 				}
 			}
+			if d.explorerIsRemote(v) {
+				folder := row.Parent
+				if row.Entry.Kind == "directory" && !row.Create {
+					folder = row.Key
+				}
+				if wrapper.FileDragOver() {
+					dropInto = &folder
+				}
+				if v.dropInto != nil && *v.dropInto != "" && (row.Key == *v.dropInto || strings.HasPrefix(row.Key, *v.dropInto+"/")) {
+					e.Background(t.Tokens.Color("state-selected"))
+				}
+				d.startUpload(v.worktree, folder, wrapper.DroppedFiles(), nil)
+			}
 			d.explorerRowContext(rc, v, wrapper, row)
 		})
 		t.Apply(ctx)
@@ -903,6 +915,19 @@ func (d *desktop) renderFileExplorer(ctx *n.Context, v *explorerView) {
 			} else {
 				d.openExplorerFile(v, row.Key)
 			}
+		}
+		if d.explorerIsRemote(v) {
+			if list.FileDragOver() {
+				dropInto = new(string)
+			}
+			if dropInto != nil && *dropInto == "" {
+				list.Border(1, t.Tokens.Color("primary"))
+			}
+			if changed := (dropInto == nil) != (v.dropInto == nil) || dropInto != nil && *dropInto != *v.dropInto; changed {
+				v.dropInto = dropInto
+				ctx.Invalidate()
+			}
+			d.startUpload(v.worktree, "", list.DroppedFiles(), nil)
 		}
 		if action := t.SecondaryContextMenu(ctx, &v.rootMenu, list, d.explorerActions(v, nil)); action != "" {
 			d.explorerAction(v, nil, action)

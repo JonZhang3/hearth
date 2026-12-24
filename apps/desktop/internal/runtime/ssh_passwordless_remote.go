@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 
+	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/google/uuid"
 )
 
@@ -175,7 +176,7 @@ func (m *SSHPasswordless) runKey(ctx context.Context, r *sshKeyRecord, action st
 		if err != nil {
 			return err
 		}
-		if strings.TrimSpace(string(out)) != token {
+		if lastRemoteLines(out, 1)[0] != token {
 			return errors.New("SSH authentication probe failed")
 		}
 		return nil
@@ -187,7 +188,7 @@ func (m *SSHPasswordless) runKey(ctx context.Context, r *sshKeyRecord, action st
 		out, err := relayCommand(ctx, tr, "uname -s", nil)
 		platform := ""
 		if err == nil {
-			platform = strings.TrimSpace(string(out))
+			platform = strings.TrimSpace(lastRemoteLines(out, 1)[0])
 		}
 		switch platform {
 		case "Darwin", "Linux", "FreeBSD", "NetBSD", "OpenBSD":
@@ -197,15 +198,15 @@ func (m *SSHPasswordless) runKey(ctx context.Context, r *sshKeyRecord, action st
 				return ctx.Err()
 			}
 			out, err = relayCommand(ctx, tr, powershellCommand("[Console]::WriteLine('HEARTH_WINDOWS')"), nil)
-			if err != nil || strings.TrimSpace(string(out)) != "HEARTH_WINDOWS" {
+			if err != nil || lastRemoteLines(out, 1)[0] != "HEARTH_WINDOWS" {
 				return errors.New("unsupported SSH host operating system")
 			}
 			r.Platform = "windows"
 		}
 	}
-	remote := func(cmd string) ([]string, error) {
+	remote := func(cmd string, count int) ([]string, error) {
 		out, err := relayCommand(ctx, tr, authorizationCommand(r.Platform, cmd), strings.NewReader(r.PublicKey+"\n"+r.AuthorizationPath+"\n"))
-		return strings.Split(strings.TrimSpace(strings.ReplaceAll(string(out), "\r\n", "\n")), "\n"), err
+		return lastRemoteLines(out, count), err
 	}
 	if action == "revoke" {
 		if err = phase("revocation"); err != nil {
@@ -214,7 +215,7 @@ func (m *SSHPasswordless) runKey(ctx context.Context, r *sshKeyRecord, action st
 		if r.AuthorizationPath == "" {
 			return errors.New("missing original remote authorization path")
 		}
-		lines, err := remote("revoke")
+		lines, err := remote("revoke", 1)
 		if err != nil {
 			return err
 		}
@@ -228,7 +229,7 @@ func (m *SSHPasswordless) runKey(ctx context.Context, r *sshKeyRecord, action st
 		return err
 	}
 	if r.AuthorizationPath == "" {
-		lines, err := remote("locate")
+		lines, err := remote("locate", 1)
 		if err != nil {
 			return err
 		}
@@ -245,7 +246,7 @@ func (m *SSHPasswordless) runKey(ctx context.Context, r *sshKeyRecord, action st
 	if err = m.save(*r); err != nil {
 		return err
 	}
-	lines, err := remote("install")
+	lines, err := remote("install", 2)
 	if err != nil {
 		return err
 	}
@@ -257,7 +258,7 @@ func (m *SSHPasswordless) runKey(ctx context.Context, r *sshKeyRecord, action st
 	}
 	// Use the resolved route and trust policy, with a fresh connection whose only
 	// client identity is the managed key. Require publickey authentication evidence.
-	verification, err := exclusiveSSHConfig(ctx, target, dir)
+	verification, err := exclusiveSSHConfig(ctx, target, r.Config, m.connections.trustPath, dir)
 	if err != nil {
 		return err
 	}
@@ -312,7 +313,7 @@ func (m *SSHPasswordless) runKey(ctx context.Context, r *sshKeyRecord, action st
 
 var sshPublicKeySuccess = regexp.MustCompile(`(?m)^Authenticated to [^\r\n]+ using "publickey"\.\r?$`)
 
-func exclusiveSSHConfig(ctx context.Context, target SSHExecutionTarget, dir string) (string, error) {
+func exclusiveSSHConfig(ctx context.Context, target SSHExecutionTarget, config c.SSHResolvedConfig, trustPath, dir string) (string, error) {
 	args := append([]string{"-G"}, BuildSystemSSHArgs(target)[1:]...)
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -327,7 +328,7 @@ func exclusiveSSHConfig(ctx context.Context, target SSHExecutionTarget, dir stri
 	for _, line := range strings.Split(out.String(), "\n") {
 		k, value, _ := strings.Cut(line, " ")
 		if k == "proxyjump" && value != "none" {
-			proxy, err := verificationJumpCommand(value)
+			proxy, err := sshJumpCommand(value, sshJumpOptions(target, config, trustPath))
 			if err != nil {
 				return "", err
 			}
@@ -353,40 +354,3 @@ func exclusiveSSHConfig(ctx context.Context, target SSHExecutionTarget, dir stri
 	}
 	return f.Name(), nil
 }
-
-// OpenSSH applies -F to jump subprocesses. Rebuild only the forwarding route so
-// jump hosts retain their configured identities and the final host stays isolated.
-func verificationJumpCommand(route string) (string, error) {
-	hops := strings.Split(route, ",")
-	last := hops[len(hops)-1]
-	m := sshJumpAddress.FindStringSubmatch(last)
-	if m == nil {
-		return "", errors.New("invalid SSH jump host")
-	}
-	args := []string{FindSystemSSH(), "-W", "[%h]:%p"}
-	if len(hops) > 1 {
-		for _, hop := range hops[:len(hops)-1] {
-			if !sshJumpAddress.MatchString(hop) {
-				return "", errors.New("invalid SSH jump host")
-			}
-		}
-		args = append(args, "-J", strings.Join(hops[:len(hops)-1], ","))
-	}
-	if m[1] != "" {
-		args = append(args, "-l", m[1])
-	}
-	if m[3] != "" {
-		args = append(args, "-p", m[3])
-	}
-	args = append(args, "--", strings.Trim(m[2], "[]"))
-	for i, arg := range args {
-		if runtime.GOOS == "windows" {
-			args[i] = strconv.Quote(filepath.ToSlash(arg))
-		} else {
-			args[i] = posixQuote(arg)
-		}
-	}
-	return strings.Join(args, " "), nil
-}
-
-var sshJumpAddress = regexp.MustCompile(`^(?:([a-zA-Z0-9._-]+)@)?(\[[0-9a-fA-F:]+\]|[A-Za-z0-9._-]+)(?::([0-9]+))?$`)

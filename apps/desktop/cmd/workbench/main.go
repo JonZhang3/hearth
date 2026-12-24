@@ -87,8 +87,9 @@ type desktop struct {
 	toaster                     u.ToasterState
 	captures                    u.CaptureTrayState
 	captureLightbox             u.ImageLightboxState
-	connectionEpoch             uint64       // grows when the Runtime or an SSH host is back
-	mediaSound                  u.MediaSound // of every player
+	runtimeEpoch                uint64            // grows when the Runtime is back
+	hostEpochs                  map[string]uint64 // each SSH host's, when it or its service is back
+	mediaSound                  u.MediaSound      // of every player
 	videoScreen                 *videoScreen
 	videoScreenLeaving          bool // the window leaves full screen once it entered
 	lightboxShown               bool // an image or video covers the window in this build
@@ -1062,11 +1063,17 @@ func (d *desktop) chatViewContent(ctx *n.Context, endInset float32) {
 	chatTabID := viewOwningChatTab(session)
 	items := make([]u.MorphingTabsItem, 0, len(session.Tabs)+1)
 	// The draft's page keeps a Tab for its new-chat page while other Tabs
-	// are open, so the page can be shown again.
+	// are open, so the page can be shown again. The page loads by being shown,
+	// so it has its Tab before it is ready.
 	var landingTabID string
-	if l := d.chat.landing[session.WorktreeID]; l != nil && l.ready() && session.IsBlankView() && len(viewMainTabs(session)) > 0 {
-		landingTabID = l.tab.ID
-		thread := l.tab.ThreadID
+	l := d.chat.landing[session.WorktreeID]
+	ready := l != nil && l.ready()
+	if session.IsBlankView() && len(viewMainTabs(session)) > 0 && (ready || d.chatLandingVisible(session)) {
+		thread := ""
+		landingTabID = chatLandingTabPrefix
+		if ready {
+			landingTabID, thread = l.tab.ID, l.tab.ThreadID
+		}
 		items = append(items, u.MorphingTabsItem{
 			MorphingTab:     u.MorphingTab{ID: landingTabID, Label: d.tr.TabsNewChat(), Fixed: true, Unclosable: true},
 			NoTooltip:       true,
@@ -1328,6 +1335,18 @@ func (d *desktop) viewResourceTab(worktree string, tab c.ViewTab) u.MorphingTabs
 			})
 		}
 		item.Icon = func(ctx *n.Context) { d.terminalAgentTabIcon(ctx, terminal) }
+	}
+	switch tab.(type) {
+	case *c.FileTab, *c.GitDiffTab, *c.TerminalTab:
+		if content := item.Content; content != nil && d.worktreeSSHProfile(worktree) != "" {
+			// The notice comes and goes above content that keeps its place.
+			item.Content = func(ctx *n.Context) {
+				n.Column(ctx).Fill().MinWidth(0).MinHeight(0).Children(func() {
+					d.sshHostNotice(ctx, worktree)
+					n.Box(ctx.Key("content")).Grow(1).MinHeight(0).FillWidth().Children(func() { content(ctx) })
+				})
+			}
+		}
 	}
 	return item
 }

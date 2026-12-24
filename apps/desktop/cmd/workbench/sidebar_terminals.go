@@ -1,7 +1,6 @@
 package main
 
 import (
-	"slices"
 	"strings"
 
 	c "github.com/JonZhang3/hearth/internal/contracts"
@@ -88,7 +87,7 @@ func (d *desktop) overlaySidebarTerminals(owned map[string]bool, items map[strin
 func (d *desktop) forgetSidebarTerminalChat(worktree, tab string) {
 	key := c.TerminalChatKey(tab)
 	for _, history := range d.sidebarChats.projects {
-		history.items = slices.DeleteFunc(history.items, func(item c.ChatSummary) bool { return item.Key() == key })
+		history.remove(func(item c.ChatSummary) bool { return item.Key() == key })
 	}
 	d.invalidateSidebarHistory(worktree)
 }

@@ -16,6 +16,9 @@ type SSHTargetFields struct {
 	GSSAPIAuthentication *bool   `json:"gssapiAuthentication,omitempty"`
 	ProxyCommand         *string `json:"proxyCommand,omitempty"`
 	ProxyJump            *string `json:"proxyJump,omitempty"`
+	// ForwardAgent lets programs on the host use this computer's SSH agent. An
+	// imported host without a choice follows its OpenSSH configuration.
+	ForwardAgent *bool `json:"forwardAgent,omitempty"`
 }
 type SSHTarget struct {
 	SSHTargetFields
@@ -38,6 +41,7 @@ type SSHTargetUpdate struct {
 	GSSAPIAuthentication *bool   `json:"gssapiAuthentication,omitempty"`
 	ProxyCommand         *string `json:"proxyCommand,omitempty"`
 	ProxyJump            *string `json:"proxyJump,omitempty"`
+	ForwardAgent         *bool   `json:"forwardAgent,omitempty"`
 }
 
 func (o *schemaObject) optionalSafeSSHText(key string) *string {
@@ -68,6 +72,7 @@ func parseSSHTargetFields(o *schemaObject) SSHTargetFields {
 		GSSAPIAuthentication: o.optionalSSHBool("gssapiAuthentication"),
 		ProxyCommand:         o.optionalSafeSSHText("proxyCommand"),
 		ProxyJump:            o.optionalSafeSSHText("proxyJump"),
+		ForwardAgent:         o.optionalSSHBool("forwardAgent"),
 	}
 	if value.Source == "ssh-config" && value.ConfigHost == nil {
 		o.fail("configHost", "OpenSSH config-backed targets require configHost.")
@@ -136,9 +141,14 @@ func ParseSSHTargetUpdate(data []byte) (SSHTargetUpdate, error) {
 		value.ProxyCommand = &v
 	}
 	if _, ok := o.fields["proxyJump"]; ok {
-		v := o.safeSSHText("proxyJump")
+		// As with the identity, an empty field removes the jump host.
+		v := o.text("proxyJump", 0, 4096)
+		if v != "" {
+			v = o.safeSSHText("proxyJump")
+		}
 		value.ProxyJump = &v
 	}
+	value.ForwardAgent = o.optionalSSHBool("forwardAgent")
 	return value, o.err
 }
 
@@ -189,8 +199,14 @@ func (p SSHTargetUpdate) Apply(current SSHTarget, updatedAt string) (*SSHTarget,
 	if p.ProxyCommand != nil {
 		current.ProxyCommand = p.ProxyCommand
 	}
+	if p.ForwardAgent != nil {
+		current.ForwardAgent = p.ForwardAgent
+	}
 	if p.ProxyJump != nil {
 		current.ProxyJump = p.ProxyJump
+		if *p.ProxyJump == "" {
+			current.ProxyJump = nil
+		}
 	}
 	current.UpdatedAt = updatedAt
 	raw, err = json.Marshal(current)

@@ -6,6 +6,7 @@ import (
 	"errors"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"io"
+	"log"
 	"strings"
 	"sync"
 )
@@ -16,6 +17,7 @@ type RemoteRelayServer struct {
 	mu           sync.Mutex
 	hello        c.RemoteRelayHello
 	receipts     *RemoteOperationStore
+	log          relayEventLog
 	handle       func(context.Context, c.Request) (any, error)
 	active       int
 	waiting      int             // The active requests that only wait, which a stop gives up.
@@ -53,11 +55,13 @@ func NewRemoteRelayServer(hello c.RemoteRelayHello, receipts *RemoteOperationSto
 	if err != nil {
 		return nil, err
 	}
-	server := &RemoteRelayServer{hello: *parsed, receipts: receipts, handle: handle, stopped: make(chan struct{}), Events: events, pumps: map[*int]func(){}}
+	server := &RemoteRelayServer{hello: *parsed, receipts: receipts, log: relayEventLog{limit: maxRelayLogBytes}, handle: handle, stopped: make(chan struct{}), Events: events, pumps: map[*int]func(){}}
+	server.hello.DataVersion = sqliteCurrentVersion()
 	server.waits, server.stopWaits = context.WithCancel(context.Background())
 	events.On(func(event c.RuntimeEventEnvelope) {
-		if err := receipts.AppendEvent(event); err != nil {
-			panic(err)
+		if err := server.log.append(event); err != nil {
+			log.Printf("Relay event %d was not kept: %v", event.Sequence, err) // Desktops see a gap.
+			return
 		}
 		server.mu.Lock()
 		pumps := []func(){}
@@ -128,7 +132,7 @@ func relayEphemeral(method string) bool {
 	case "chat.attachments.readImageChunk", c.ChatSuggestionCancelMethod:
 		return true
 	case "git.diff", "git.exportPatch", "git.history", "git.historyContext", "git.historyCount", "git.historyAuthors", "git.branchDivergence", "git.turnChanges", "git.commitFiles", "git.branches", "git.compare", "git.remotes", "git.turnDiffFiles",
-		"provider.accounts.loginProgress", "provider.accounts.loginInput", "terminal.ackData", "terminal.ready", "project.directory.resolve", "script.discover", "sshRelay.status", "sshRelay.stopIfIdle", "terminal.write", "terminal.resize", "terminal.setVisibility":
+		"provider.accounts.loginProgress", "provider.accounts.loginInput", "terminal.ackData", "terminal.ready", "project.directory.resolve", "script.discover", "script.run.ports", "script.availability", "script.directory.check", "worktree.webServers", "sshRelay.status", "sshRelay.stopIfIdle", c.SSHHostPortsMethod, "terminal.write", "terminal.resize", "terminal.setVisibility":
 		return true
 	}
 	return false
@@ -180,7 +184,7 @@ func (s *RemoteRelayServer) Serve(channel io.ReadWriteCloser) error {
 		if !subscribed || len(outstanding) >= 32 {
 			return
 		}
-		events, err := s.receipts.ReadEvents(s.hello.Incarnation, sent, 32-len(outstanding))
+		events, err := s.log.read(sent, 32-len(outstanding))
 		if err != nil {
 			_ = channel.Close()
 			return

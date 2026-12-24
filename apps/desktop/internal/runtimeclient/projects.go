@@ -68,13 +68,6 @@ func (client *Client) RemoveProject(ctx context.Context, id string, stop []strin
 	return c.ParseProjectList(raw)
 }
 
-// DefaultProjectParentDirectory reads the host-owned default.
-func (client *Client) DefaultProjectParentDirectory(ctx context.Context) (string, error) {
-	var path string
-	err := client.Request(ctx, "project.defaultParentDirectory", struct{}{}, &path)
-	return path, err
-}
-
 // CloneProject waits for the mutation and validates the persisted Project response.
 func (client *Client) CloneProject(ctx context.Context, input c.ProjectCloneInput) (*c.ProjectWithWorktrees, error) {
 	var raw json.RawMessage

@@ -219,7 +219,7 @@ func (d *desktop) chatLandingContent(ctx *n.Context, worktree string) {
 		return
 	}
 	if view := d.chat.views[l.tab.ThreadID]; view != nil && view.snapshot != nil && view.snapshot.Thread.ProviderInstanceID == nil &&
-		!l.reselected && !l.loading && !view.sending && d.chatProvidersReady() {
+		!l.reselected && !l.loading && !view.sending && view.configuration.desired == nil && d.chatProvidersReady() {
 		l.reselected = true
 		d.loadChatLanding(worktree, l)
 	}
@@ -512,28 +512,11 @@ func (d *desktop) unboundChatView() *chatView {
 		provider := d.preferences.Current.LastChatProvider
 		applyNewChatSelection(&input, d.chat.catalog, provider, d.preferences.Current.ChatSelections[provider])
 	}
-	if input.ProviderInstanceID == nil && d.chat.unboundDefault != nil {
-		preferred := d.chat.unboundDefault
-		applyNewChatSelection(&input, d.chat.catalog, preferred.InstanceID, app.ChatSelectionPreference{ModelID: preferred.Model, ModelOptions: preferred.Options})
+	var preferred []c.ModelSelection
+	if d.chat.unboundDefault != nil {
+		preferred = append(preferred, *d.chat.unboundDefault)
 	}
-	for _, entry := range d.chat.catalog {
-		if input.ProviderInstanceID != nil {
-			break
-		}
-		if entry.Snapshot == nil {
-			continue
-		}
-		model := ""
-		for _, candidate := range entry.Snapshot.Models {
-			if candidate.Availability != "unavailable" && (model == "" || candidate.IsDefault) {
-				model = candidate.ID
-				if candidate.IsDefault {
-					break
-				}
-			}
-		}
-		applyNewChatSelection(&input, d.chat.catalog, entry.InstanceID, app.ChatSelectionPreference{ModelID: model})
-	}
+	applyFirstChatSelection(&input, d.chat.catalog, preferred...)
 	if input.ProviderInstanceID == nil {
 		return view
 	}

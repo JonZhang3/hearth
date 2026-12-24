@@ -39,9 +39,10 @@ func (s *SQLiteStorage) listChatHistory(ctx context.Context, input c.ChatListRea
 	query := chatHistorySelect + ` WHERE chat.state = 'active'`
 	var args []any
 	if input.ProjectID != "" {
-		// SSH hosts list the Chats of the Worktrees they run.
-		query += ` AND chat.project_id = ? AND EXISTS (SELECT 1 FROM worktrees w JOIN project_host_bindings b ON b.id = w.binding_id
-			WHERE w.id = chat.worktree_id AND b.host_key = 'local')`
+		// SSH hosts list the Chats of the Worktrees they run. The Tab of an
+		// agent Terminal session stays on this computer wherever it runs.
+		query += ` AND chat.project_id = ? AND (chat.kind = 'terminal' OR EXISTS (SELECT 1 FROM worktrees w JOIN project_host_bindings b ON b.id = w.binding_id
+			WHERE w.id = chat.worktree_id AND b.host_key = 'local'))`
 		args = append(args, input.ProjectID)
 	} else {
 		query += ` AND chat.worktree_id = ?`

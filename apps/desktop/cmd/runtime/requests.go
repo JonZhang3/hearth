@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"path/filepath"
 	"strings"
 
 	r "github.com/JonZhang3/hearth/apps/desktop/internal/runtime"
@@ -23,6 +22,7 @@ type runtimeRequests struct {
 	remoteHosts           *r.RemoteHosts
 	remoteProviders       *r.RemoteProviderRouter
 	fileHosts             *r.FileHostRouter
+	fileTransfers         *r.FileTransfers
 	terminals             *r.TerminalService
 	archives              *r.RemoteChatArchive
 	remoteChats           *r.RemoteChatExecution
@@ -61,7 +61,6 @@ type runtimeRequests struct {
 	sidebar               *r.SidebarService
 	scripts               *r.ScriptService
 	removal               *r.ProjectRemoval
-	home                  string
 	events                *r.RuntimeEventBus
 	sessions              *r.SessionService
 }
@@ -91,6 +90,9 @@ func (rpc *runtimeRequests) handle(ctx context.Context, request c.Request) (any,
 	}
 	if request.Method == "files.external.prepare" || request.Method == "files.external.confirm" || request.Method == "files.external.cancel" {
 		return rpc.terminals.HandleExternalChatFile(request)
+	}
+	if strings.HasPrefix(request.Method, "fileTransfer.") {
+		return rpc.fileTransfers.Handle(ctx, request)
 	}
 	if strings.HasPrefix(request.Method, "files.") || (request.Method == "git.decorations" || request.Method == "git.watch" || request.Method == "git.unwatch") {
 		return rpc.fileHosts.Handle(ctx, request)
@@ -143,11 +145,7 @@ func (rpc *runtimeRequests) handle(ctx context.Context, request c.Request) (any,
 		}
 		return rpc.webServers.SourcePorts(ctx)
 	case "worktree.webServers":
-		var input c.WorktreeWebServersRequest
-		if len(request.Host) != 0 || json.Unmarshal(request.Params, &input) != nil {
-			return nil, &c.RuntimeError{Code: "INVALID_REQUEST", Message: "Web servers are detected on the local host."}
-		}
-		return rpc.webServers.Servers(ctx, input)
+		return rpc.scripts.WebServers(ctx, request)
 	case "provider.skills.list", "provider.skills.read", "provider.skills.resolveNativeTarget", "provider.skills.setEnabled", "provider.skills.prepareRemoval", "provider.skills.finishRemoval", "provider.skills.checkUpdates", "provider.skills.update":
 		return rpc.skills.Handle(ctx, request)
 	case "plugins.list":
@@ -274,14 +272,27 @@ func (rpc *runtimeRequests) handle(ctx context.Context, request c.Request) (any,
 			return nil, err
 		}
 		return rpc.forwards.List(), nil
+	case "sshForward.gateway":
+		id, err := c.ParseSSHConnectionID(request.Params)
+		if err != nil {
+			return nil, err
+		}
+		return rpc.forwards.Gateway(id)
 	case "sshForward.remove":
 		id, err := c.ParseSSHConnectionID(request.Params)
 		if err != nil {
 			return nil, err
 		}
-		rpc.forwards.Remove(id)
-		return nil, nil
-	case "sshConnection.connect":
+		return nil, rpc.forwards.Remove(id)
+	case "sshForward.ports":
+		id, err := c.ParseSSHConnectionID(request.Params)
+		if err != nil {
+			return nil, err
+		}
+		return rpc.remoteHosts.Ports(ctx, id)
+	case "sshService.status", "sshService.restart", "sshService.stop", "sshService.uninstall":
+		return rpc.remoteHosts.HandleService(ctx, request)
+	case "sshConnection.connect", "sshConnection.trust":
 		return rpc.connectionService.Handle(ctx, request)
 	case "project.host.browse":
 		var host struct {
@@ -357,6 +368,7 @@ func (rpc *runtimeRequests) handle(ctx context.Context, request c.Request) (any,
 			_, restoreErr := rpc.storage.SaveSSHTarget(*previous)
 			return nil, errors.Join(err, restoreErr)
 		}
+		rpc.forwards.RemoveHost(input.ID)
 		return c.SSHTargetRemoveResult{Removed: removed}, nil
 	case "sshTarget.add":
 		input, err := c.ParseSSHTargetParams(request.Method, request.Params)
@@ -369,6 +381,12 @@ func (rpc *runtimeRequests) handle(ctx context.Context, request c.Request) (any,
 			return nil, err
 		}
 		return rpc.targets.List()
+	case "sshConnection.wake":
+		if err := c.ParseEmptySessionInput(request.Params); err != nil {
+			return nil, err
+		}
+		rpc.connections.Wake()
+		return nil, nil
 	case "sshConnection.list":
 		if err := c.ParseEmptySessionInput(request.Params); err != nil {
 			return nil, err
@@ -423,8 +441,6 @@ func (rpc *runtimeRequests) handle(ctx context.Context, request c.Request) (any,
 		return rpc.queue.Run(id, func() (any, error) {
 			return rpc.projects.RefreshLocal(ctx, id)
 		})
-	case "project.defaultParentDirectory":
-		return filepath.Join(rpc.home, "hearth"), nil
 	case "project.create", "project.add", "project.clone":
 		return rpc.projects.HandleLocalProjectMutation(ctx, request, func(event c.RuntimeEvent) {
 			if _, err := rpc.events.Publish(event); err != nil {

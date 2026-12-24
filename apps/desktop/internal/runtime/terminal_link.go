@@ -51,6 +51,35 @@ func (s *TerminalService) resolveTerminalLink(ctx context.Context, value string,
 	if err != nil || target.Kind == "url" || target.Kind == "reveal" {
 		return target, err
 	}
+	return s.locateTerminalLink(target)
+}
+
+// resolveHostedLink resolves a link of an SSH Terminal on its host. The desktop
+// reaches that host's files only through a Worktree, where a script opens as
+// text, so nothing here needs revealing and a path elsewhere is unavailable.
+func (s *TerminalService) resolveHostedLink(ctx context.Context, value string, pane *terminalPane) (c.TerminalLink, error) {
+	target, err := parseTerminalLink(value, terminalLinkDirectory(ctx, pane, value))
+	if err != nil || target.Kind == "url" {
+		return target, err
+	}
+	if target.Kind == "reveal" {
+		info, err := os.Stat(target.Path)
+		if err != nil {
+			return target, err
+		}
+		target.Kind = "file"
+		if info.IsDir() {
+			target.Kind = "directory"
+		}
+	}
+	if target, err = s.locateTerminalLink(target); err == nil && target.WorktreeID == "" {
+		err = errors.New("The Terminal path is outside the Worktrees of this host.")
+	}
+	return target, err
+}
+
+// locateTerminalLink names the innermost Worktree holding a path.
+func (s *TerminalService) locateTerminalLink(target c.TerminalLink) (c.TerminalLink, error) {
 	projects, err := s.storage.ListProjects()
 	if err != nil {
 		return target, err

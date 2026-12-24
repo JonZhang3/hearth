@@ -119,8 +119,14 @@ func (d *desktop) openExplorerFileAt(v *explorerView, p string, line, column int
 		},
 		settled: func(err error) {
 			if err != nil {
-				d.explorerError(v, err)
-			} else if opened != nil && line > 0 {
+				d.explorerError(err)
+				return
+			}
+			if opened == nil {
+				return
+			}
+			d.revealOpenedTab(v.worktree, opened.ID)
+			if line > 0 {
 				view := d.fileView(opened)
 				view.location = &editor.Pos{Line: line - 1, Col: max(0, column-1)}
 				if opened.ViewMode == "preview" && isMarkdownFile(opened.RelativePath) {

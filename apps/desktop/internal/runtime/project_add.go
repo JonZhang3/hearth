@@ -133,13 +133,16 @@ func (p *ProjectAdder) ResolveDirectory(path string) (*c.RemoteProjectDirectory,
 	return result, nil
 }
 
-func (p *ProjectAdder) directory(path string) (string, error) {
-	if path == "~" {
-		path = p.home
-	} else if strings.HasPrefix(path, "~/") {
-		path = filepath.Join(p.home, path[2:])
+// expandHome replaces a leading ~ with the home directory of this host.
+func (p *ProjectAdder) expandHome(path string) string {
+	if path == "~" || strings.HasPrefix(path, "~/") {
+		return filepath.Join(p.home, path[1:])
 	}
-	resolved, err := filepath.EvalSymlinks(path)
+	return path
+}
+
+func (p *ProjectAdder) directory(path string) (string, error) {
+	resolved, err := filepath.EvalSymlinks(p.expandHome(path))
 	if err == nil {
 		resolved, err = filepath.Abs(resolved)
 	}

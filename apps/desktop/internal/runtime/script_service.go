@@ -11,14 +11,16 @@ import (
 type ScriptService struct {
 	storage *SQLiteStorage
 	relay   func(context.Context, string) (*RemoteRPCClient, error)
-	runs    *scriptRuns
-	ports   *WebServerMonitor
+	// connected is relay without connecting.
+	connected func(string) *RemoteRPCClient
+	runs      *scriptRuns
+	ports     *WebServerMonitor
 }
 
 // AttachPorts lets the service report the ports running commands listen on.
 func (s *ScriptService) AttachPorts(ports *WebServerMonitor) { s.ports = ports }
 
-// AttachRelay routes read-only discovery to the Worktree's owning host.
+// AttachRelay routes discovery and runs to the Worktree's owning host.
 func (s *ScriptService) AttachRelay(relay func(context.Context, string) (*RemoteRPCClient, error)) {
 	s.relay = relay
 }
@@ -30,6 +32,21 @@ func NewScriptService(storage *SQLiteStorage) *ScriptService {
 	return &ScriptService{storage: storage}
 }
 func (s *ScriptService) Handle(ctx context.Context, request c.Request) (any, error) {
+	if c.IsRemoteScriptMethod(request.Method) {
+		var target struct {
+			WorktreeID string `json:"worktreeId"`
+		}
+		if err := json.Unmarshal(request.Params, &target); err != nil {
+			return nil, err
+		}
+		profile, err := s.profile(target.WorktreeID)
+		if err != nil {
+			return nil, err
+		}
+		if profile != "" {
+			return s.forward(ctx, profile, request)
+		}
+	}
 	switch request.Method {
 	case "script.run.list", "script.run.start", "script.run.stop", "script.run.stopAll":
 		return s.handleRun(ctx, request)

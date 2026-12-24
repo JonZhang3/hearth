@@ -1112,8 +1112,9 @@ func TestAccountLoginCommandScopesCredentialsAndPersistsIdentity(t *testing.T) {
 				t.Fatal(err)
 			}
 			owner, err := NewProviderAccountRuntime(storage, filepath.Join(root, "managed"), root, root, func() map[string]string {
-				return map[string]string{"HOME": root, "HEARTH_REMOTE_RELAY": "1", "OPENAI_API_KEY": "must-not-inherit", "ANTHROPIC_API_KEY": "must-not-inherit"}
+				return map[string]string{"HOME": root, "OPENAI_API_KEY": "must-not-inherit", "ANTHROPIC_API_KEY": "must-not-inherit"}
 			}, ProviderAccountRuntimeEffects{
+				Remote:         true,
 				CloseTerminals: func(string, string) error { return nil }, DisposeAdapter: func(string, string) error { return nil }, RefreshProvider: func(string) error { return nil }, RefreshAccountUsage: func(string, *string) error { return nil }, RefreshInstanceUsage: func(string) error { return nil }, RefreshAllAccountUsage: func(string) error { return nil }, Warn: func(string, error) {},
 			})
 			if err != nil {

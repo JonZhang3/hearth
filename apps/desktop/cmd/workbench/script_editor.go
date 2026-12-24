@@ -142,11 +142,11 @@ func (d *desktop) scriptWorktreeRoot(s *scriptEditorState) string {
 }
 
 // scriptDirectoryMissing reports whether the working directory is absent from
-// the reference Worktree. It checks local Worktrees once typing pauses, and
+// the reference Worktree. It checks once typing pauses, and
 // does not block saving: the directory may exist on another branch.
 func (d *desktop) scriptDirectoryMissing(ctx *n.Context, s *scriptEditorState) bool {
 	dir, err := c.NormalizeScriptWorkingDirectory(strings.TrimSpace(s.directory))
-	if err != nil || dir == "." || s.worktreeID == "" || !d.chatWorktreeIsLocal(s.worktreeID) {
+	if err != nil || dir == "." || s.worktreeID == "" || !d.worktreeReachable(s.worktreeID) {
 		return false
 	}
 	key := s.worktreeID + "\x00" + dir

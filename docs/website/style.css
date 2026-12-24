@@ -140,8 +140,9 @@ nav svg:not(.art) {
   display: none;
 }
 .hero {
-  overflow: hidden;
+  overflow: clip visible;
   position: relative;
+  z-index: 1;
 }
 .intro {
   position: relative;
@@ -177,6 +178,7 @@ h1 {
 .actions {
   gap: 26px;
   margin-top: 34px;
+  white-space: nowrap;
 }
 .btn {
   border-radius: 13px;
@@ -186,7 +188,7 @@ h1 {
   font-weight: 530;
   justify-content: center;
 }
-.btn.dark {
+a.btn.dark {
   padding: 0 22px;
 }
 .btn.dark svg {
@@ -198,7 +200,7 @@ h1 {
   transition: transform 0.25s;
 }
 .btn.secondary:hover svg {
-  transform: translateX(4px);
+  transform: translate(2px, -2px);
 }
 .stage {
   width: 57%;
@@ -310,12 +312,6 @@ h1 {
   gap: 8%;
   padding: 112px 4%;
   border-top: 1px solid var(--line);
-}
-.label {
-  font: 12px/1.4 var(--mono);
-  letter-spacing: 0.08em;
-  color: var(--muted);
-  margin-bottom: 17px;
 }
 main > section:not(.hero) h2,
 #download h2 {
@@ -449,16 +445,130 @@ details a {
   width: 58px;
   margin: 0 auto 22px;
 }
-#download a {
-  margin: 33px 0 15px;
+.download-picker {
+  --tray: #30302f;
+  --unfold: 220ms cubic-bezier(0.22, 1, 0.36, 1);
+  position: relative;
+  width: fit-content;
+  white-space: nowrap;
 }
-#download a svg:last-child {
-  width: 15px;
+#download .download-picker {
+  margin: 33px auto 0;
+}
+.download-picker [hidden] {
+  display: none;
+}
+.download-bar.btn:not([hidden]) {
+  display: flex;
+  position: relative;
+  z-index: 1;
+  padding: 0;
+  gap: 0;
+  transform: none;
+  background: #1c1c1b;
+}
+.download-bar > * {
+  gap: 0.55em;
+  height: 100%;
+  padding: 0 1.1em;
+  border-radius: inherit;
+}
+.download-bar a {
+  padding-right: 0.9em;
+}
+.download-bar a + button {
+  width: 44px;
+  border-radius: 0 12px 12px 0;
+  padding: 0;
+  position: relative;
+}
+.download-bar a + button::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  height: 48%;
+  border-left: 1px solid #fff4;
+}
+.download-bar > :hover,
+.download-bar button[aria-expanded="true"] {
+  background: var(--tray);
+}
+.download-bar:has([aria-expanded="true"]) {
+  border-color: var(--tray);
+  box-shadow: inset 0 1px 0 #ffffff24;
+}
+.download-bar.btn svg {
   margin: 0;
+  width: 1.2em;
+  height: 1.2em;
 }
-#download p {
+.download-bar.btn .download-chevron {
+  transition: transform 0.2s;
+}
+.download-bar [aria-expanded="true"] .download-chevron {
+  transform: rotate(180deg);
+}
+.installers {
+  display: grid;
+  padding: 5px;
   font-size: 14px;
-  color: var(--text);
+  color: white;
+  isolation: isolate;
+}
+.download-bar:not([hidden]) + .installers {
+  position: absolute;
+  top: calc(100% - 13px);
+  right: 0;
+  width: 100%;
+  padding-top: 18px;
+}
+.download-bar + .installers.above {
+  top: auto;
+  bottom: calc(100% - 13px);
+  padding-block: 5px 18px;
+}
+/* Unfold the surface from the chevron without stretching the lettering. */
+.installers::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: var(--tray);
+  border-radius: 0 0 13px 13px;
+  box-shadow: 0 9px 24px #22180e20, 0 2px 5px #22180e12;
+  transform-origin: right top;
+  transition: transform var(--unfold);
+}
+.installers.above::before {
+  border-radius: 13px 13px 0 0;
+  transform-origin: right bottom;
+}
+.installers a {
+  gap: 10px;
+  padding: 0 12px;
+  border-radius: 9px;
+  min-height: 44px;
+  transition: opacity 125ms ease-out 90ms, transform var(--unfold) 65ms;
+}
+.installers a:hover,
+.installers a:focus-visible {
+  background: #ffffff14;
+}
+.installers[inert] {
+  visibility: hidden;
+  transition: visibility 0s 160ms;
+}
+.installers[inert]::before {
+  transform: scale(0.2, 0);
+  transition: transform 160ms cubic-bezier(0.55, 0, 0.8, 0.45);
+}
+.installers[inert] a {
+  transform: translate(10px, -12px);
+  opacity: 0;
+  transition: opacity 80ms, transform 140ms;
+}
+.installers.above[inert] a {
+  transform: translate(10px, 12px);
 }
 
 @media (max-width: 1140px) {
@@ -491,7 +601,7 @@ details a {
     font-size: 15px;
     height: 48px;
   }
-  .btn.dark {
+  a.btn.dark {
     padding: 0 16px;
   }
   nav {
@@ -609,10 +719,6 @@ details a {
     padding: 68px 2%;
     gap: 36px;
   }
-  .label {
-    font-size: 11px;
-    margin-bottom: 12px;
-  }
   summary {
     font-size: 17px;
     padding-block: 18px;
@@ -641,13 +747,26 @@ details a {
     font-size: 13px;
   }
   .actions {
-    gap: 12px;
+    gap: 10px;
+  }
+  .download-bar > * {
+    padding-inline: 10px;
+    gap: 5px;
+  }
+  .download-bar a {
+    padding-right: 8px;
   }
   .copy p {
     font-size: 14px;
   }
   main > section:not(.hero) h2 {
     font-size: 30px;
+  }
+}
+@media (max-width: 359px) {
+  .actions {
+    flex-direction: column;
+    gap: 2px;
   }
 }
 @media (max-width: 600px) {

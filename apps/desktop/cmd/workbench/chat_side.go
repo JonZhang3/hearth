@@ -23,17 +23,18 @@ import (
 var sideChatProviders = map[string]bool{"claude": true, "codex": true, "opencode": true, "pi": true}
 
 // canOpenSideChat reports whether the Chat can start a side chat: a started,
-// local, top-level Chat whose Provider supports side chats.
+// top-level Chat whose Provider supports side chats, on whichever computer
+// runs it.
 func (d *desktop) canOpenSideChat(view *chatView) bool {
 	if view == nil || view.snapshot == nil {
 		return false
 	}
 	thread := view.snapshot.Thread
 	if thread.IsSideChat() || thread.CreatedBy == "agent" || thread.MessageCount == 0 || thread.ArchivedAt != nil ||
-		view.snapshot.Execution != "" || thread.ProviderInstanceID == nil {
+		view.snapshot.Execution != "" && view.snapshot.Execution != c.ChatExecutionHostRun || thread.ProviderInstanceID == nil {
 		return false
 	}
-	if host, ok := d.chatViewHost(view); !ok || host.Kind != "local" {
+	if _, ok := d.chatViewHost(view); !ok {
 		return false
 	}
 	for _, entry := range d.chatCatalogEntries(view) {
@@ -317,6 +318,7 @@ func (d *desktop) sideChatConversation(ctx *n.Context, tab *c.SideChatTab) {
 		})
 		return
 	}
+	d.keepRemoteChatCatalog(view)
 	frame := n.Column(ctx).Fill().MinWidth(0).MinHeight(0).Background(t.Tokens.Color("background"))
 	if d.elementShortcut(frame, shortcuts.ChatFocus) && !ctx.ShortcutRepeated() {
 		view.focusComposer = true

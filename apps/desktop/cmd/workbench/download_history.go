@@ -27,6 +27,7 @@ type downloadRecord struct {
 	Bytes        int64  `json:"bytes,omitempty"`
 	Error        string `json:"error,omitempty"`
 	Browser      bool   `json:"browser,omitempty"`
+	Folder       bool   `json:"folder,omitempty"`
 }
 
 type downloadHistory struct {
@@ -91,7 +92,7 @@ func readDownloadHistory(path string) ([]downloadRecord, error) {
 
 func restoredDownload(record downloadRecord) *downloadTask {
 	task := &downloadTask{
-		id: uuid.NewString(), worktree: record.Worktree, source: record.Source, relativePath: record.Name,
+		id: uuid.NewString(), worktree: record.Worktree, source: record.Source, relativePath: record.Name, folder: record.Folder,
 		target:   downloadDestination{path: record.Path, name: filepath.Base(record.Path)},
 		progress: downloadProgress{phase: downloadComplete, written: record.Bytes, total: record.Bytes},
 	}
@@ -111,12 +112,13 @@ func restoredDownload(record downloadRecord) *downloadTask {
 func (d *desktop) downloadRecords() []downloadRecord {
 	var records []downloadRecord
 	for _, task := range d.downloads.tasks {
-		if task.cancel != nil || len(records) == downloadHistoryLimit {
+		// Uploads are listed for this launch only: there is nothing here to show.
+		if task.cancel != nil || task.upload != nil || len(records) == downloadHistoryLimit {
 			continue
 		}
 		record := downloadRecord{
 			Name: filepath.Base(task.relativePath), Source: task.source, Worktree: task.worktree,
-			Path: task.target.path, Bytes: task.progress.total, Browser: task.browser != nil,
+			Path: task.target.path, Bytes: task.progress.total, Browser: task.browser != nil, Folder: task.folder,
 		}
 		if task.browser == nil {
 			// A failed SSH download can be retried from its Worktree file.
