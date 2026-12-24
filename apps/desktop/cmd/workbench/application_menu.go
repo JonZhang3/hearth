@@ -26,6 +26,8 @@ type applicationMenu struct {
 	// popup is set while the menu button's popup is open on Linux, where a
 	// popup does not draw accelerators: the items show their keys as text.
 	popup bool
+	// open is the item whose menu shows below its title in the title bar.
+	open *mygo.MenuItem
 }
 
 type menuLabel struct {
@@ -148,8 +150,8 @@ func (d *desktop) hearthMenu() *mygo.MenuItem {
 	}}
 }
 
-// applicationMenuButton opens the menu in the main window on Linux and
-// Windows, where a window with a hidden title bar shows no menu bar.
+// applicationMenuButton opens the menu in the main window on Linux, where a
+// window with a hidden title bar shows no menu bar.
 func (d *desktop) applicationMenuButton(ctx *n.Context) {
 	t, label := d.theme, d.tr.WindowHeaderApplicationMenu()
 	// The editing items act on the control that has the focus.
@@ -161,7 +163,7 @@ func (d *desktop) applicationMenuButton(ctx *n.Context) {
 		// The popup runs its own event loop, so it opens after this frame.
 		go mygo.RunOnMain(func() {
 			if menu := mygo.App.Menu(); menu != nil && d.window != nil && d.quitRequest == nil {
-				d.menu.popup = runtime.GOOS == "linux"
+				d.menu.popup = true
 				d.updateMenuShortcuts()
 				menu.PopupAt(d.window, int(at.X), int(at.Y+at.H)+4)
 				d.menu.popup = false

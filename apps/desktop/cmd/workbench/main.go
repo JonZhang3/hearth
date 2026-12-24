@@ -773,11 +773,11 @@ func (d *desktop) render(ctx *n.Context) {
 		workbenchVisible := !d.settings.open
 		d.syncRightSidebarView()
 		var menuButton func(*n.Context)
-		if runtime.GOOS != "darwin" {
+		if runtime.GOOS == "linux" {
 			menuButton = d.applicationMenuButton
 		}
 		n.Box(ctx).Key("retained-workbench").Fill().Hidden(d.settings.open).ObserveInput(func(ev n.InputEvent) { d.tabSwitcherReleased(ev) }).Children(func() {
-			t.Workbench(ctx, &d.shell, u.WorkbenchOptions{Layout: d.layout, Translate: tr, ToolsVisible: d.rightSidebarVisible(), ToolsWidth: d.rightSidebarWidth(), Mac: runtime.GOOS == "darwin", MenuButton: menuButton, FullScreen: d.window != nil && d.window.IsFullScreen(), ToggleRequested: toggleSidebar}, u.WorkbenchSlots{
+			t.Workbench(ctx, &d.shell, u.WorkbenchOptions{Layout: d.layout, Translate: tr, ToolsVisible: d.rightSidebarVisible(), ToolsWidth: d.rightSidebarWidth(), Mac: runtime.GOOS == "darwin", TitleBar: windowTitleBarHeight, MenuButton: menuButton, FullScreen: d.window != nil && d.window.IsFullScreen(), ToggleRequested: toggleSidebar}, u.WorkbenchSlots{
 				Sidebar: func() { d.sidebar(ctx) }, Main: func(widths app.ShellWidths) { d.main(ctx, widths) }, Status: func() { d.workbenchStatus(ctx) },
 			})
 			d.dialogs(ctx)
@@ -795,6 +795,9 @@ func (d *desktop) render(ctx *n.Context) {
 				d.settingsPage(ctx)
 			}
 		})
+		if windowTitleBarHeight > 0 {
+			d.windowTitleBar(ctx.Key("window-title-bar"))
+		}
 		d.videoScreenOverlay(ctx.Key("video-screen"))
 		// Project and Worktree dialogs open from both the Sidebar and Project settings.
 		d.worktreeRenameDialog(ctx)
@@ -850,8 +853,8 @@ func (d *desktop) renderToasts(ctx *n.Context, w *mygo.Window, state *u.ToasterS
 	var safeTop float32
 	if customHeader {
 		safeTop = 52
-		if runtime.GOOS == "windows" {
-			safeTop = 40
+		if windowTitleBarHeight > 0 {
+			safeTop = windowTitleBarHeight + u.MorphingTabsHeaderHeight
 		}
 	}
 	d.theme.Toaster(ctx, d.toasts, state, u.ToasterOptions{Label: d.tr.SettingsSectionsNotifications(), CloseLabel: d.tr.CommonClose(), SafeTop: safeTop})
@@ -915,12 +918,14 @@ func (d *desktop) sidebar(ctx *n.Context) {
 	root := n.Column(ctx).Fill()
 	d.sidebarChatActions.root = root.Bounds()
 	root.Children(func() {
-		n.Box(ctx).Height(52).Shrink(0).FillWidth().DragWindow()
+		sidebarHeaderSpace(ctx)
 		n.Column(ctx).Padding(0, 8, 8, 8).FillWidth().Children(func() {
 			if t.SidebarMenuButton(ctx, tr.NavigationSearch(), false, false, func() {
 				n.Icon(ctx, icons.Get("Search01Icon", false)).Size(16, 16)
 				n.Text(ctx, tr.NavigationSearch()).Grow(1)
-				t.Kbd(ctx, "⌘P", false)
+				if keys := shortcuts.FormatCommand(shortcuts.QuickOpen, shortcuts.Current(), d.keymap.overrides); keys != "" {
+					t.Kbd(ctx, keys, false)
+				}
 			}).Clicked() {
 				d.openQuickOpen()
 			}
@@ -977,6 +982,9 @@ func (d *desktop) sidebar(ctx *n.Context) {
 // windowControlsInset is how far the window buttons reach into the end of the
 // content panel's header, where a hidden title bar draws them over it.
 func windowControlsInset(ctx *n.Context) float32 {
+	if windowTitleBarHeight > 0 {
+		return 0
+	}
 	width, _ := ctx.Size()
 	return max(0, ctx.TitleBar().Right-u.WorkbenchPanelInset(width))
 }
@@ -986,7 +994,7 @@ func windowControlsInset(ctx *n.Context) float32 {
 // while navigation is collapsed.
 func (d *desktop) windowStartInset(ctx *n.Context) float32 {
 	switch {
-	case d.layout.Open:
+	case d.layout.Open, windowTitleBarHeight > 0:
 		return 0
 	case runtime.GOOS != "darwin":
 		return ctx.TitleBar().Left + 72

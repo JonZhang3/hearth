@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"math"
 	"os"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -79,6 +80,10 @@ func (d *desktop) applyPreferences() {
 		return
 	}
 	p := d.preferences.Current
+	if source := mygo.ThemeSource(p.Theme); runtime.GOOS == "windows" && mygo.Theme.Source() != source {
+		// The window buttons and native menus follow Hearth's theme.
+		mygo.Theme.SetSource(source)
+	}
 	dark := p.Theme == "dark" || p.Theme == "system" && mygo.Theme.IsDark()
 	key, _ := json.Marshal(struct {
 		Dark       bool
@@ -220,9 +225,9 @@ func (d *desktop) settingsPage(ctx *n.Context) {
 	if strings.TrimSpace(state.query) != "" && (state.skills.inventory == nil && state.skills.err == nil || state.skills.dirty) && !state.skills.loading {
 		d.loadSettingsSkills(false)
 	}
-	n.Row(ctx).Key("settings-page").Fill().FontSize(t.UIFontSize).FontWeight(400).FixedLineHeight(t.UIFontSize * 1.5).Background(t.Tokens.Color("canvas")).Children(func() {
+	n.Row(ctx).Key("settings-page").Fill().FontSize(t.UIFontSize).FontWeight(400).FixedLineHeight(t.UIFontSize*1.5).Background(t.Tokens.Color("canvas")).Padding(windowTitleBarHeight, 0, 0, 0).Children(func() {
 		n.Column(ctx).Width(256).Shrink(0).FillHeight().Children(func() {
-			n.Box(ctx).Height(52).Shrink(0).FillWidth().DragWindow()
+			sidebarHeaderSpace(ctx)
 			n.Box(ctx).Height(8).FillWidth()
 			n.Box(ctx).FillWidth().PaddingX(8).Children(func() {
 				if t.SidebarMenuButton(ctx, tr.CommonBack(), false, false, func() {
@@ -315,9 +320,13 @@ func (d *desktop) settingsPage(ctx *n.Context) {
 		})
 		spacing := n.Box(ctx).Grow(1).MinWidth(0).FillHeight()
 		if width >= 768 {
-			spacing.Padding(8, 8, 8, 0)
+			top := float32(8)
+			if windowTitleBarHeight > 0 {
+				top = 0
+			}
+			spacing.Padding(top, 8, 8, 0)
 		}
-		if width >= 768 {
+		if width >= 768 && windowTitleBarHeight == 0 {
 			// Include the canvas inset above the settings panel without covering controls.
 			n.Box(ctx).Key("settings-top-drag").Absolute().Left(256).Right(0).Top(0).Height(8).DragWindow()
 		}
@@ -328,7 +337,9 @@ func (d *desktop) settingsPage(ctx *n.Context) {
 				t.Tokens.Elevate(panel, "whisper")
 			}
 			panel.Children(func() {
-				n.Box(ctx).Height(52).Shrink(0).FillWidth().DragWindow()
+				if windowTitleBarHeight == 0 {
+					n.Box(ctx).Height(52).Shrink(0).FillWidth().DragWindow()
+				}
 				// Each Provider detail page keeps its own scroll position.
 				scrollKey := state.section
 				if state.section == "providers" && state.providers.selected != "" {

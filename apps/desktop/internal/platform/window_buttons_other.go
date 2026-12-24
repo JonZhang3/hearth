@@ -2,6 +2,6 @@
 
 package platform
 
-// SetWindowButtonsHidden does nothing: only macOS draws its window buttons
-// over the content of Hearth's window.
+// SetWindowButtonsHidden does nothing: only macOS lets Hearth hide
+// the window buttons.
 func SetWindowButtonsHidden(uintptr, bool) {}

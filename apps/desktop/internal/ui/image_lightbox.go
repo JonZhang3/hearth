@@ -66,6 +66,8 @@ type ImageLightboxOptions struct {
 	VideoLabels                               VideoLabels
 	// Sound is the volume that videos play at.
 	Sound *MediaSound
+	// SafeTop is the height the window buttons take over the preview.
+	SafeTop float32
 }
 
 // OpenGallery shows items[index] and steps through the others.
@@ -324,7 +326,7 @@ func (t *Theme) ImageLightbox(ctx *n.Context, p *ImageLightboxState, o ImageLigh
 			}}).Radius(32 / 2.0).TextColor(t.Tokens.Color("media-control-foreground"))
 		}
 		if len(p.items) > 1 {
-			n.Row(ctx).Opacity(controls).Absolute().Top(16).Left(16).Height(32).Padding(0, 12).AlignItems(n.Center).Radius(16).
+			n.Row(ctx).Opacity(controls).Absolute().Top(o.SafeTop+16).Left(16).Height(32).Padding(0, 12).AlignItems(n.Center).Radius(16).
 				Background(t.Tokens.Color("media-control")).TextColor(t.Tokens.Color("media-control-foreground")).Children(func() {
 				n.Text(ctx, fmt.Sprintf("%d / %d", p.index+1, len(p.items))).FontSize(t.UIFontSize).FontFeatures("tnum").Role(n.RoleStatus)
 			})
@@ -336,7 +338,7 @@ func (t *Theme) ImageLightbox(ctx *n.Context, p *ImageLightboxState, o ImageLigh
 				by = 1
 			}
 		}
-		n.Row(ctx).Opacity(controls).Absolute().Top(16).Right(16).Gap(8).Children(func() {
+		n.Row(ctx).Opacity(controls).Absolute().Top(o.SafeTop + 16).Right(16).Gap(8).Children(func() {
 			if p.save != nil && iconButton(o.DownloadLabel, "Download01Icon", false).Background(t.Tokens.Color("media-control")).Clicked() {
 				p.save()
 			}
@@ -518,7 +520,7 @@ func (t *Theme) videoLightbox(ctx *n.Context, p *ImageLightboxState, o ImageLigh
 				n.Text(ctx, failure.Error()).Absolute().MaxWidth(stageW).TextAlign(n.Center).TextColor(t.Tokens.Color("media-control"))
 			}
 		})
-		n.Row(ctx).Opacity(p.flight.progress).Absolute().Top(16).Right(16).Children(func() {
+		n.Row(ctx).Opacity(p.flight.progress).Absolute().Top(o.SafeTop + 16).Right(16).Children(func() {
 			close := t.Button(ctx, ButtonOptions{Label: o.CloseLabel, Variant: ButtonGhost, Size: "icon", Children: func() {
 				n.Icon(ctx, icons.Get("Cancel01Icon", false)).Size(16, 16)
 			}}).Radius(32 / 2.0).TextColor(dark).Background(t.Tokens.Color("media-control"))
