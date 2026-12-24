@@ -42,7 +42,9 @@ func newProgramPath(home, npmFile string, configured func() ([]c.ProviderInstanc
 func (p *programPath) load(ctx context.Context) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.read(ctx)
+	if path := p.read(ctx); path != os.Getenv("PATH") {
+		_ = os.Setenv("PATH", path)
+	}
 }
 
 // findNpm asks npm for its folder if a Provider is still missing.
@@ -56,7 +58,7 @@ func (p *programPath) findNpm(ctx context.Context) {
 func (p *programPath) refresh(ctx context.Context) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.read(ctx)
+	p.reload(ctx)
 	p.askNpm(ctx)
 }
 
@@ -65,23 +67,47 @@ func (p *programPath) find(ctx context.Context, config c.ProviderInstanceConfig)
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.lacks(os.Getenv("PATH"), config) {
-		p.read(ctx)
+		p.reload(ctx)
 		p.askNpm(ctx)
 	}
 }
 
-func (p *programPath) read(ctx context.Context) {
-	inherited := os.Getenv("PATH")
+// reload takes a new PATH only for a program it adds. Version managers name a
+// new folder in each login shell, and Provider processes that started with
+// another PATH are not used again.
+func (p *programPath) reload(ctx context.Context) {
+	missing := p.missing(os.Getenv("PATH"))
+	if len(missing) == 0 {
+		return
+	}
+	path := p.read(ctx)
+	if still := p.missing(path); slices.ContainsFunc(missing, func(name string) bool { return !slices.Contains(still, name) }) {
+		_ = os.Setenv("PATH", path)
+	}
+}
+
+func (p *programPath) read(ctx context.Context) string {
 	path := currentPath(ctx, p.home)
 	if path == "" {
-		path = inherited
+		path = os.Getenv("PATH")
 	}
 	if p.npmFolder != "" && p.lacksAny(path) {
 		path = joinNewFolders(path, p.npmFolder)
 	}
-	if path != inherited {
-		_ = os.Setenv("PATH", path)
+	return path
+}
+
+// missing names the enabled Providers path does not have, and npm, which
+// installs them.
+func (p *programPath) missing(path string) []string {
+	var names []string
+	configs, _ := p.configured()
+	for _, config := range append(slices.Clip(configs), c.ProviderInstanceConfig{Enabled: true, BinaryPath: "npm"}) {
+		if p.lacks(path, config) {
+			names = append(names, config.BinaryPath)
+		}
 	}
+	return names
 }
 
 func (p *programPath) askNpm(ctx context.Context) {
