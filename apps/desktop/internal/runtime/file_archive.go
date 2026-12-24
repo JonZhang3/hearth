@@ -17,6 +17,7 @@ import (
 	"strings"
 	"syscall"
 
+	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/google/uuid"
 )
 
@@ -255,8 +256,11 @@ func readArchive(ctx context.Context, in io.Reader, folder *os.Root, exact *stri
 			break
 		}
 		name := path.Clean(header.Name)
-		if !filepath.IsLocal(filepath.FromSlash(name)) || name == "." {
+		if name == "." || name == ".." || path.IsAbs(name) || strings.HasPrefix(name, "../") {
 			return fmt.Errorf("invalid name in the transfer: %q", header.Name)
+		}
+		if !storableName(name) {
+			return archiveNameError(c.FileNameUnsupported, "This computer cannot store the name", name)
 		}
 		top, rest, _ := strings.Cut(name, "/")
 		if len(staged) == 0 || staged[len(staged)-1].name != top {
@@ -279,6 +283,11 @@ func readArchive(ctx context.Context, in io.Reader, folder *os.Root, exact *stri
 		default:
 			err = fmt.Errorf("unsupported entry in the transfer: %s", header.Name)
 		}
+		if errors.Is(err, os.ErrExist) {
+			// The staged entry is new, so only the archive itself can have used the
+			// name, perhaps in a spelling that is the same one here.
+			return archiveNameError(c.FileNameTaken, "Another item takes the same name on this computer", name)
+		}
 		if err != nil {
 			return err
 		}
@@ -300,6 +309,31 @@ func readArchive(ctx context.Context, in io.Reader, folder *os.Root, exact *stri
 		}
 	}
 	return nil
+}
+
+// storableName reports whether every part of a relative path can be a name on
+// this computer. Windows takes some of these characters for something else than
+// a part of the name, and drops a dot or space at its end, so writing the file
+// would not always fail.
+func storableName(name string) bool {
+	if !filepath.IsLocal(filepath.FromSlash(name)) {
+		return false
+	}
+	if goruntime.GOOS != "windows" {
+		return true
+	}
+	for part := range strings.SplitSeq(name, "/") {
+		if strings.HasSuffix(part, ".") || strings.HasSuffix(part, " ") || strings.ContainsFunc(part, func(r rune) bool {
+			return r < ' ' || strings.ContainsRune(`<>:"\|?*`, r)
+		}) {
+			return false
+		}
+	}
+	return true
+}
+
+func archiveNameError(code, message, name string) error {
+	return &c.RuntimeError{Code: code, Message: message + ": " + name, Details: map[string]any{"name": name}}
 }
 
 func writeArchiveFile(folder *os.Root, target string, mode fs.FileMode, contents io.Reader) error {

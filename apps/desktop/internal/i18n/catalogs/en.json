@@ -822,6 +822,8 @@
   "downloads.inProgress": "Downloading",
   "downloads.interrupted": "The download was interrupted.",
   "downloads.multiple": "{site} is trying to download multiple files.",
+  "downloads.nameTaken": "“{name}” has the same name as another item on this computer.",
+  "downloads.nameUnsupported": "“{name}” is not a valid name on this computer.",
   "downloads.remotePage": "Pages on an SSH host can’t download files.",
   "downloads.remove": "Remove from list",
   "downloads.retry": "Retry download",

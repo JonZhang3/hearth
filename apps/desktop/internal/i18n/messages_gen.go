@@ -2434,6 +2434,12 @@ func (t Translator) DownloadsInterrupted() string {
 func (t Translator) DownloadsMultiple(site string) string {
 	return catalog.Format(t.Locale, "downloads.multiple", map[string]any{"site": site})
 }
+func (t Translator) DownloadsNameTaken(name string) string {
+	return catalog.Format(t.Locale, "downloads.nameTaken", map[string]any{"name": name})
+}
+func (t Translator) DownloadsNameUnsupported(name string) string {
+	return catalog.Format(t.Locale, "downloads.nameUnsupported", map[string]any{"name": name})
+}
 func (t Translator) DownloadsRemotePage() string {
 	return catalog.Format(t.Locale, "downloads.remotePage", map[string]any{})
 }

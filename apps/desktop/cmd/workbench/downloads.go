@@ -9,6 +9,7 @@ import (
 	"path"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	u "github.com/JonZhang3/hearth/apps/desktop/internal/ui"
@@ -108,10 +109,9 @@ func chooseDownloadFolder(parent *mygo.Window, name, title string) (string, erro
 	}
 	destination := filepath.Join(chosen[0], name)
 	for number := 2; ; number++ {
-		if _, err := os.Lstat(destination); errors.Is(err, os.ErrNotExist) {
+		// The transfer reports whatever else is wrong with the name.
+		if _, err := os.Lstat(destination); err != nil {
 			return destination, nil
-		} else if err != nil {
-			return "", err
 		}
 		destination = filepath.Join(chosen[0], fmt.Sprintf("%s %d", name, number))
 	}
@@ -255,7 +255,7 @@ func (d *desktop) finishDownload(task *downloadTask, err error, canceled bool) {
 	task.cancel = nil
 	d.removeDownload(task)
 	if !canceled {
-		task.err = err
+		task.err = d.transferFailure(err)
 		task.progress.phase = downloadComplete
 		if err != nil {
 			task.progress.phase = downloadFailed
@@ -270,6 +270,25 @@ func (d *desktop) finishDownload(task *downloadTask, err error, canceled bool) {
 	if d.quitRequest != nil && !d.downloads.downloading() {
 		d.resumeApplicationClose()
 	}
+}
+
+// transferFailure explains a name that this computer cannot store.
+func (d *desktop) transferFailure(err error) error {
+	var failure *c.RuntimeError
+	if errors.As(err, &failure) {
+		name, _ := failure.Details["name"].(string)
+		// The list already names the folder that was downloaded.
+		if _, inside, ok := strings.Cut(name, "/"); ok {
+			name = inside
+		}
+		switch failure.Code {
+		case c.FileNameUnsupported:
+			return errors.New(d.tr.DownloadsNameUnsupported(name))
+		case c.FileNameTaken:
+			return errors.New(d.tr.DownloadsNameTaken(name))
+		}
+	}
+	return err
 }
 
 func (d *desktop) removeDownload(task *downloadTask) {

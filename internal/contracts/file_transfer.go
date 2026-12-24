@@ -12,6 +12,13 @@ const (
 	FileTransferUploadMethod   = "fileTransfer.upload"
 )
 
+// Why a transfer cannot keep a name on the computer that receives it. The
+// detail "name" is its path in the transfer.
+const (
+	FileNameUnsupported = "FILE_NAME_UNSUPPORTED"
+	FileNameTaken       = "FILE_NAME_TAKEN"
+)
+
 // FileTransferRequest moves whole files and folders between this computer and
 // a Worktree on an SSH host.
 type FileTransferRequest struct {

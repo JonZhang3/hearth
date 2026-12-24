@@ -11,6 +11,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	c "github.com/JonZhang3/hearth/internal/contracts"
 )
 
 func archiveFixture(t *testing.T) (root string, archive []byte) {
@@ -104,6 +106,55 @@ func TestFileTransferNamesTheFileThatFailed(t *testing.T) {
 		}
 		if left, err := os.ReadDir(target); err != nil || len(left) != 0 {
 			t.Errorf("a failed transfer left %v, %v", left, err)
+		}
+	}
+}
+
+// A host can hold names that this computer cannot. Nothing of such a download may
+// appear, least of all one file's contents under the name of another, and the
+// person learns which name it is.
+func TestFileDownloadRefusesNamesThisComputerCannotKeep(t *testing.T) {
+	t.Parallel()
+	type refusal struct{ code, name string }
+	scenarios := map[string]refusal{"site/a.txt|site/a.txt": {c.FileNameTaken, "site/a.txt"}}
+	if runtime.GOOS == "windows" {
+		scenarios["site/a.txt|site/A.txt"] = refusal{c.FileNameTaken, "site/A.txt"}
+		for _, name := range []string{"site/a:b", "site/what?", `site/sub\file`, "site/con", "C:/file", "site/end.", "site/end ", "site/end./file"} {
+			scenarios["site/sub/|"+name] = refusal{c.FileNameUnsupported, name}
+		}
+	}
+	for names, want := range scenarios {
+		var archive bytes.Buffer
+		writer := tar.NewWriter(&archive)
+		headers := []tar.Header{{Name: "site", Typeflag: tar.TypeDir, Mode: 0o755}}
+		for _, name := range strings.Split(names, "|") {
+			kind := byte(tar.TypeReg)
+			if strings.HasSuffix(name, "/") {
+				kind = tar.TypeDir
+			}
+			headers = append(headers, tar.Header{Name: name, Typeflag: kind, Mode: 0o755})
+		}
+		for _, header := range append(headers, tar.Header{Name: "end", Typeflag: archiveEnd}) {
+			if err := writer.WriteHeader(&header); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := writer.Close(); err != nil {
+			t.Fatal(err)
+		}
+		target := t.TempDir()
+		into, err := os.OpenRoot(target)
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = readArchive(t.Context(), &archive, into, nil)
+		_ = into.Close()
+		var failure *c.RuntimeError
+		if !errors.As(err, &failure) || failure.Code != want.code || failure.Details["name"] != want.name {
+			t.Errorf("%s: reported %v, want %v", names, err, want)
+		}
+		if left, err := os.ReadDir(target); err != nil || len(left) != 0 {
+			t.Errorf("%s: a refused download left %v, %v", names, left, err)
 		}
 	}
 }

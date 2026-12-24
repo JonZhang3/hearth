@@ -822,6 +822,8 @@
   "downloads.inProgress": "ダウンロード中",
   "downloads.interrupted": "ダウンロードが中断されました。",
   "downloads.multiple": "{site} が複数のファイルをダウンロードしようとしています。",
+  "downloads.nameTaken": "「{name}」はこのコンピューターでは別の項目と同じ名前になります。",
+  "downloads.nameUnsupported": "「{name}」はこのコンピューターでは使えない名前です。",
   "downloads.remotePage": "SSH ホスト上のページではファイルをダウンロードできません。",
   "downloads.remove": "一覧から削除",
   "downloads.retry": "ダウンロードを再試行",
