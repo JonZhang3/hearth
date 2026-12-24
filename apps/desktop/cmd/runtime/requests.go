@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"path/filepath"
 	"strings"
 
 	r "github.com/JonZhang3/hearth/apps/desktop/internal/runtime"
@@ -61,7 +60,6 @@ type runtimeRequests struct {
 	sidebar               *r.SidebarService
 	scripts               *r.ScriptService
 	removal               *r.ProjectRemoval
-	home                  string
 	events                *r.RuntimeEventBus
 	sessions              *r.SessionService
 }
@@ -437,8 +435,6 @@ func (rpc *runtimeRequests) handle(ctx context.Context, request c.Request) (any,
 		return rpc.queue.Run(id, func() (any, error) {
 			return rpc.projects.RefreshLocal(ctx, id)
 		})
-	case "project.defaultParentDirectory":
-		return filepath.Join(rpc.home, "hearth"), nil
 	case "project.create", "project.add", "project.clone":
 		return rpc.projects.HandleLocalProjectMutation(ctx, request, func(event c.RuntimeEvent) {
 			if _, err := rpc.events.Publish(event); err != nil {

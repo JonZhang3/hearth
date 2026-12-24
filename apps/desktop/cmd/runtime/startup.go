@@ -394,7 +394,6 @@ func runRuntime(ctx context.Context, options runtimeOptions) (err error) {
 		sidebar:     sidebar,
 		scripts:     scripts,
 		removal:     removal,
-		home:        home,
 		events:      events,
 		sessions:    sessions,
 	}

@@ -35,28 +35,13 @@ func (d *desktop) openProject() {
 	if d.projectAddBlocked() || d.palette {
 		return
 	}
-	s := &projectAddState{step: "source", remote: projectAddSSH{host: "local", parent: "~"}}
+	s := &projectAddState{step: "source", cloneParent: "~", createParent: "~", remote: projectAddSSH{host: "local", parent: "~"}}
 	d.projectAdd = s
 	d.projectCommands = u.CommandState{}
 	d.palette = true
 	d.query = ""
 	d.failure = ""
 	d.loadProjectAddHosts(s)
-	go func() {
-		parent, err := d.client.DefaultProjectParentDirectory(context.Background())
-		mygo.RunOnMain(func() {
-			if d.projectAdd != s || !d.palette || err != nil {
-				return
-			}
-			if s.cloneParent == "" {
-				s.cloneParent = parent
-			}
-			if s.createParent == "" {
-				s.createParent = parent
-			}
-			d.window.Invalidate()
-		})
-	}()
 }
 
 func (d *desktop) projectParent(s *projectAddState) {
