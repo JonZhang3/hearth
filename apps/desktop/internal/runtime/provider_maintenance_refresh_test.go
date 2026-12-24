@@ -581,6 +581,70 @@ func (transport maintenanceTestTransport) RoundTrip(request *http.Request) (*htt
 	return transport.base.RoundTrip(clone)
 }
 
+// A user told to install Bun and try again must succeed without restarting
+// Hearth, and the Provider that Bun installs must then count as installed.
+func TestMaintenanceFindsAToolInstalledSinceStartup(t *testing.T) {
+	folder := t.TempDir()
+	ambient := t.TempDir()
+	t.Setenv("PATH", ambient)
+	config, err := c.ParseProviderInstanceConfig([]byte(`{"instanceId":"p","kind":"claude","displayName":"P","enabled":true,"binaryPath":"claude"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	snapshot := func() c.ProviderSnapshot {
+		if found {
+			return c.ProviderSnapshot{InstanceID: "p", Kind: "claude", Installed: true, Status: "ready"}
+		}
+		return c.ProviderSnapshot{InstanceID: "p", Kind: "claude", Status: "unavailable"}
+	}
+	probes := NewProviderProbeTasks(time.Second, func(string) *c.ProviderSnapshot { return nil }, func(_ *ProviderProbeAdapter, _ uint64, s c.ProviderSnapshot) (c.ProviderSnapshot, error) {
+		return s, nil
+	})
+	owner := NewProviderMaintenance(ProviderMaintenanceRegistry{
+		GetConfig:              func(string) (*c.ProviderInstanceConfig, error) { copy := *config; return &copy, nil },
+		ListConfigs:            func() ([]c.ProviderInstanceConfig, error) { return []c.ProviderInstanceConfig{*config}, nil },
+		Snapshot:               func(string) *c.ProviderSnapshot { value := snapshot(); return &value },
+		BackgroundStopped:      func() bool { return true },
+		PublishSnapshot:        func(c.ProviderSnapshot, c.ProviderInstanceConfig) error { return nil },
+		Refresh:                func(string) ([]c.ProviderSnapshot, error) { return []c.ProviderSnapshot{snapshot()}, nil },
+		GetApplicationSettings: func() (*c.ProviderApplicationSettings, error) { return &c.ProviderApplicationSettings{}, nil },
+	}, probes, nil)
+	defer owner.Close()
+	installed := filepath.Join(folder, "installed")
+	owner.AttachPath(ProviderMaintenancePath{
+		Latest:  func() string { return ambient + string(os.PathListSeparator) + folder },
+		Refresh: func() { _, err := os.Stat(installed); found = err == nil },
+	})
+	install := func() error {
+		t.Helper()
+		value, err := owner.Handle(t.Context(), c.Request{Method: "provider.maintenance.prepare", Params: json.RawMessage(`{"input":{"instanceId":"p","action":"install","methodId":"install-bun-global"}}`)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, _ := json.Marshal(map[string]string{"resolutionId": value.(*c.ProviderMaintenancePreview).ResolutionID})
+		_, err = owner.Handle(t.Context(), c.Request{Method: "provider.maintenance.execute", Params: raw})
+		return err
+	}
+	var missing *c.RuntimeError
+	if err := install(); !errors.As(err, &missing) || missing.Code != c.ProviderMaintenanceCommandMissing {
+		t.Fatal("the user was not told that Bun is missing", err)
+	}
+	name, script := "bun", "#!/bin/sh\nprintf done > '"+installed+"'\n"
+	if runtime.GOOS == "windows" {
+		name, script = "bun.cmd", "@echo done> \""+installed+"\"\r\n"
+	}
+	if err := os.WriteFile(filepath.Join(folder, name), []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := install(); err != nil {
+		t.Fatal("Bun installed since startup was not used", err)
+	}
+	if os.Getenv("PATH") != ambient {
+		t.Fatal("the command's PATH became the Runtime's, which retires running Providers")
+	}
+}
+
 // The composed native path must not run a preview, replay confirmation, leave
 // stale readiness after failure, or publish discovery after background shutdown.
 func TestMaintenanceCompositionExecutesOnlyConfirmedOwnedCLI(t *testing.T) {

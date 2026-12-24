@@ -132,6 +132,10 @@ func runRuntime(ctx context.Context, options runtimeOptions) (err error) {
 		return err
 	}
 	registry, maintenance := hostProviders.Registry, hostProviders.Maintenance
+	maintenance.AttachPath(r.ProviderMaintenancePath{
+		Latest:  func() string { return path.latest(pathContext) },
+		Refresh: func() { path.refresh(pathContext) },
+	})
 	pluginCatalog, err := r.NewDefaultBundledPluginCatalog()
 	if err != nil {
 		return err

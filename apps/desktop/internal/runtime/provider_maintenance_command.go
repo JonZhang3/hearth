@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"os/user"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 
@@ -33,6 +35,12 @@ func providerCommandEnvironment(command ProviderMaintenanceCommand, config c.Pro
 		if name, value, ok := strings.Cut(entry, "="); ok {
 			source[name] = value
 		}
+	}
+	if command.Path != "" {
+		maps.DeleteFunc(source, func(name, _ string) bool {
+			return name == "PATH" || runtime.GOOS == "windows" && strings.EqualFold(name, "PATH")
+		})
+		source["PATH"] = command.Path
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {

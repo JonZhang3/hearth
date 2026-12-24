@@ -188,10 +188,6 @@ func (rpc *runtimeRequests) handle(ctx context.Context, request c.Request) (any,
 	case c.OpenCodeProvidersGetMethod, c.OpenCodeProvidersSaveMethod, c.OpenCodeProvidersTestMethod, c.OpenCodeProvidersCatalogMethod:
 		return rpc.openCodeProviders.Handle(ctx, request)
 	case "provider.maintenance.prepare", "provider.maintenance.execute", c.ProviderMaintenanceExecuteBatchMethod:
-		if request.Method != "provider.maintenance.prepare" {
-			// npm and other tools may have been installed since startup.
-			rpc.path.refresh(ctx)
-		}
 		return rpc.maintenance.Handle(ctx, request)
 	case "provider.applicationSettings.get", "provider.applicationSettings.update":
 		if request.Method == "provider.applicationSettings.get" {

@@ -62,6 +62,14 @@ func (p *programPath) refresh(ctx context.Context) {
 	p.askNpm(ctx)
 }
 
+// latest is PATH with the folders added since this process took it last. What
+// PATH already finds stays the same.
+func (p *programPath) latest(ctx context.Context) string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return joinNewFolders(os.Getenv("PATH"), p.read(ctx))
+}
+
 // find refreshes PATH for a Provider about to be used that is not on it.
 func (p *programPath) find(ctx context.Context, config c.ProviderInstanceConfig) {
 	p.mu.Lock()

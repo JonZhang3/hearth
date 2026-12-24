@@ -23,6 +23,7 @@ type ProviderMaintenanceCommand struct {
 	ReleaseTag                *string
 	OwnershipKey              string
 	Environment               json.RawMessage
+	Path                      string // The PATH to run with, or empty for the Runtime's own.
 	Homebrew                  *ProviderMaintenanceHomebrew
 	// Package is the npm package whose releases this installation follows.
 	Package           string

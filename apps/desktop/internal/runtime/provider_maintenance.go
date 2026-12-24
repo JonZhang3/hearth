@@ -28,8 +28,21 @@ type ProviderMaintenance struct {
 	discovery   *ProviderMaintenanceDiscovery
 	service     *ProviderMaintenanceService
 	registry    ProviderMaintenanceRegistry
+	path        ProviderMaintenancePath
 	stopNetwork func()
 }
+
+// ProviderMaintenancePath finds programs installed after the Runtime started.
+type ProviderMaintenancePath struct {
+	// Latest is the PATH a confirmed command runs with. Only that command gets
+	// it: a changed Runtime PATH would retire running Provider processes.
+	Latest func() string
+	// Refresh lets the Runtime find a Provider that the command installed.
+	Refresh func()
+}
+
+// AttachPath must be called before the first request.
+func (owner *ProviderMaintenance) AttachPath(path ProviderMaintenancePath) { owner.path = path }
 
 // NewProviderMaintenance wires production readers and runners. The optional
 // HTTP client controls transport only; callers cannot supply executable commands.
@@ -42,13 +55,29 @@ func NewProviderMaintenance(registry ProviderMaintenanceRegistry, probes *Provid
 	owner := &ProviderMaintenance{discovery: NewProviderMaintenanceDiscovery(readers, nil), registry: registry, stopNetwork: stopNetwork}
 	operations := NewProviderMaintenanceOperations(registry.GetConfig, readers.ResolveUpdateCommand, nil)
 	owner.service = NewProviderMaintenanceService(operations, probes, ProviderMaintenanceExecutionEffects{
-		RunCommand: RunProviderMaintenanceCommand,
+		RunCommand: func(command ProviderMaintenanceCommand, config c.ProviderInstanceConfig, options ProviderMaintenanceCommandOptions) (ProviderMaintenanceOutput, error) {
+			return RunProviderMaintenanceCommand(owner.withLatestPath(command), config, options)
+		},
 		RunInstaller: func(command ProviderMaintenanceCommand, config c.ProviderInstanceConfig) (ProviderMaintenanceOutput, error) {
-			return runProviderInstaller(client, command, config)
+			return runProviderInstaller(client, owner.withLatestPath(command), config)
 		},
 		Invalidate: owner.discovery.Invalidate,
-	}, ProviderMaintenanceLifecycle{Refresh: registry.Refresh, GetApplicationSettings: registry.GetApplicationSettings, RefreshMaintenance: func(id string) error { return owner.Refresh(id, false) }})
+	}, ProviderMaintenanceLifecycle{Refresh: owner.refreshRegistry, GetApplicationSettings: registry.GetApplicationSettings, RefreshMaintenance: func(id string) error { return owner.Refresh(id, false) }})
 	return owner
+}
+
+func (owner *ProviderMaintenance) withLatestPath(command ProviderMaintenanceCommand) ProviderMaintenanceCommand {
+	if owner.path.Latest != nil {
+		command.Path = owner.path.Latest()
+	}
+	return command
+}
+
+func (owner *ProviderMaintenance) refreshRegistry(id string) ([]c.ProviderSnapshot, error) {
+	if owner.path.Refresh != nil {
+		owner.path.Refresh()
+	}
+	return owner.registry.Refresh(id)
 }
 
 // Close cancels this owner's discovery/download requests, including a response
