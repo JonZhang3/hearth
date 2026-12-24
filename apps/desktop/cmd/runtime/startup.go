@@ -78,7 +78,14 @@ func runRuntime(ctx context.Context, options runtimeOptions) (err error) {
 	if err != nil {
 		return err
 	}
-	connections := r.NewSSHConnectionManager(targets, events, knownHosts, r.OpenSSHConnector(helper))
+	if options.relayAssets == "" {
+		options.relayAssets = filepath.Join(filepath.Dir(executable), "relay")
+		if goruntime.GOOS == "darwin" {
+			options.relayAssets = filepath.Join(filepath.Dir(executable), "..", "Resources", "relay")
+		}
+	}
+	relays := r.NewRelayInstaller(options.relayAssets)
+	connections := r.NewSSHConnectionManager(targets, events, knownHosts, r.OpenSSHConnector(helper, relays))
 	connections.RenewHostKeysWith(r.OpenSSHHostKeyRenewal(helper))
 	defer connections.Close()
 	keys := r.NewSSHPasswordless(filepath.Join(options.root, "ssh", "managed-keys"), helper, targets, connections)
@@ -304,13 +311,7 @@ func runRuntime(ctx context.Context, options runtimeOptions) (err error) {
 		RefreshUsage:       usage.RefreshActive,
 		EnsureAgentBridge:  func(ctx context.Context) error { return ctx.Err() },
 	}, queue)
-	if options.relayAssets == "" {
-		options.relayAssets = filepath.Join(filepath.Dir(executable), "relay")
-		if goruntime.GOOS == "darwin" {
-			options.relayAssets = filepath.Join(filepath.Dir(executable), "..", "Resources", "relay")
-		}
-	}
-	remoteHosts := r.NewRemoteHosts(connections, r.NewRelayInstaller(options.relayAssets), storage, events)
+	remoteHosts := r.NewRemoteHosts(connections, relays, storage, events)
 	remoteProviders := r.NewRemoteProviderRouter(remoteHosts.Relay)
 	chats.AttachRemoteProviders(remoteProviders)
 	archives := r.NewRemoteChatArchive(chats, remoteHosts.Relay)

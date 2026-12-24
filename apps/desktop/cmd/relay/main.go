@@ -36,18 +36,26 @@ func run() (err error) {
 	if len(os.Args) == 3 && os.Args[1] == r.FileArchiveMode {
 		return r.RunFileArchive(os.Args[2], os.Stdin, os.Stdout)
 	}
+	if len(os.Args) == 2 && os.Args[1] == r.RemoteChannelsMode {
+		return r.ServeRemoteChannels(r.StandardStreams{})
+	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return err
 	}
 	root := flag.String("data-root", filepath.Join(home, ".hearth", "remote"), "private host state directory")
 	attach := flag.Bool("attach", false, "attach stdin/stdout to the running host")
+	forwardAgent := flag.Bool("forward-agent", false, "let the host use the SSH agent of this session while attached")
 	flag.Parse()
 	if !filepath.IsAbs(*root) {
 		return errors.New("absolute remote data-root is required")
 	}
 	if *attach {
-		channel, err := r.AttachRemoteService(context.Background(), *root)
+		agent := ""
+		if *forwardAgent {
+			agent = os.Getenv("SSH_AUTH_SOCK")
+		}
+		channel, err := r.AttachRemoteService(context.Background(), *root, agent)
 		if err != nil {
 			return err
 		}

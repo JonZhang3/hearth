@@ -7,11 +7,15 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -75,6 +79,15 @@ esac
 `)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
+	// An upload that was killed before it was moved into place is no relay.
+	relay, err := os.ReadFile(filepath.Join(installer.assets, "relay"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	unfinished := filepath.Join(host.home, ".hearth", "remote", "bin", fakeRelayBuild, "hearth-relay.upload.1")
+	if err := errors.Join(os.MkdirAll(filepath.Dir(unfinished), 0700), os.WriteFile(unfinished, relay, 0600)); err != nil {
+		t.Fatal(err)
+	}
 	client, err := installer.Connect(ctx, host)
 	if err != nil {
 		t.Fatal(err)
@@ -148,5 +161,128 @@ esac
 	}
 	if asked, _ := os.ReadFile(filepath.Join(host.home, "asked")); strings.Contains(string(asked), "stop") {
 		t.Fatalf("the older version asked the newer service to stop: %s", asked)
+	}
+}
+
+// One session stands in for every sign-in, so it must keep its channels as
+// separate as sign-ins of their own: a command that fails is not mistaken for
+// one that worked, bytes arrive whole, and one that waits holds up no other.
+func TestSharedSessionKeepsItsChannelsApart(t *testing.T) {
+	t.Parallel()
+	host, desktop := net.Pipe()
+	served := make(chan error, 1)
+	go func() { served <- ServeRemoteChannels(host) }()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	channels, err := newRemoteChannels(ctx, desktop)
+	if err != nil {
+		t.Fatal(err)
+	}
+	open := func(channel SSHChannel, err error) SSHChannel {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		context.AfterFunc(ctx, func() { _ = channel.Close() })
+		return channel
+	}
+	waiting := open(channels.exec("cat"))
+	stuck := open(channels.exec("cat /dev/zero")) // Nobody reads what it prints.
+	if _, err := waiting.Write([]byte("before")); err != nil {
+		t.Fatal(err)
+	}
+	for range 8 { // Nobody on the host reads what is sent to these.
+		unread := open(channels.exec("sleep 30"))
+		go func() { _, _ = io.WriteString(unread, strings.Repeat("x", 4<<20)) }()
+	}
+	contents := strings.Repeat("0123456789abcdef", 1<<18)
+	var group sync.WaitGroup
+	for range 4 {
+		group.Go(func() {
+			channel, err := channels.exec("cat; exit 0")
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			go func() { _, _ = io.WriteString(channel, contents); _ = channel.CloseWrite() }()
+			if output, err := io.ReadAll(channel); err != nil || string(output) != contents {
+				t.Error("a command's input came back changed", len(output), err)
+			}
+		})
+	}
+	group.Wait()
+	failed := open(channels.exec("echo partial; exit 3"))
+	if output, err := io.ReadAll(failed); err == nil || string(output) != "partial\n" {
+		t.Fatalf("a failed command looked complete: %q %v", output, err)
+	}
+	echo, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		for {
+			conn, err := echo.Accept()
+			if err != nil {
+				return
+			}
+			go func() { _, _ = io.Copy(conn, conn); _ = conn.Close() }()
+		}
+	}()
+	forward := open(channels.forward(echo.Addr().String()))
+	go func() { _, _ = io.WriteString(forward, contents); _ = forward.CloseWrite() }()
+	if output, err := io.ReadAll(forward); err != nil || string(output) != contents {
+		t.Fatal("a forwarded connection lost data", len(output), err)
+	}
+	_ = echo.Close()
+	if _, err := io.ReadAll(open(channels.forward(echo.Addr().String()))); err == nil {
+		t.Fatal("a port that nothing serves looked like an empty reply")
+	}
+	_ = stuck.Close()
+	_ = waiting.CloseWrite()
+	if output, err := io.ReadAll(waiting); err != nil || string(output) != "before" {
+		t.Fatalf("a channel that waited lost its data: %q %v", output, err)
+	}
+	_ = desktop.Close()
+	select {
+	case err := <-served:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-ctx.Done():
+		t.Fatal("the host's side outlived the session")
+	}
+	if _, err := io.ReadAll(open(channels.exec("echo again"))); err == nil {
+		t.Fatal("a channel opened without its session")
+	}
+}
+
+// The shell that installs the relay reads its commands from the same input as
+// the files. What a failed upload leaves there must never run as a command.
+func TestSharedSessionNeverRunsWhatItUploads(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	host := &localShellTransport{}
+	channel, err := host.Exec("cd " + posixQuote(dir) + " && echo 'Linux greeting' && uname -sm && echo " + posixSessionReady + " && exec /bin/sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	shell, err := openSharedShell(ctx, channel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	upload := []byte(strings.Repeat("\n: >ran\n", 1<<17))
+	if output, err := shell.run(ctx, "/bin/sh -c 'echo refused; exit 7'", upload); err == nil || string(output) != "refused\n" {
+		t.Fatalf("a refused upload was not reported: %q %v", output, err)
+	}
+	if output, err := shell.run(ctx, "cat >stored; echo stored", upload); err != nil || string(output) != "stored\n" {
+		t.Fatalf("the shell did not go on after a refused upload: %q %v", output, err)
+	}
+	if stored, err := os.ReadFile(filepath.Join(dir, "stored")); err != nil || string(stored) != string(upload) {
+		t.Fatal("an upload was stored changed", len(stored), err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "ran")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("the shell ran an upload", err)
 	}
 }

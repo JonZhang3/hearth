@@ -2545,6 +2545,8 @@
   "ssh.emptyDescription": "ホストを追加するか、SSH config の名前付きホストを読み込んでください。",
   "ssh.existing": "既存のリポジトリ",
   "ssh.forwardAdd": "転送を追加",
+  "ssh.forwardAgent": "SSH agent を転送",
+  "ssh.forwardAgentDescription": "接続中、ホスト上のプログラムがこのコンピューターの SSH agent の鍵を使って他のサービスにサインインできます。信頼できるホストでのみ有効にしてください。",
   "ssh.forwardHostPort": "ポート {port} を転送",
   "ssh.forwardInvalid": "有効な転送先と 1～65535 のポートを入力してください",
   "ssh.forwardRetry": "ポート {port} を再試行",

@@ -162,30 +162,36 @@ func (s *relayStream) Read(p []byte) (int, error) {
 	return s.SSHChannel.Read(p)
 }
 
+// posixRelayPlatform reads what `uname -sm` printed.
+func posixRelayPlatform(line string) (platform, arch string, known bool) {
+	fields := strings.Fields(line)
+	if len(fields) != 2 {
+		return "", "", false
+	}
+	switch strings.ToLower(fields[0]) {
+	case "darwin":
+		platform = "darwin"
+	case "linux":
+		platform = "linux"
+	}
+	switch strings.ToLower(fields[1]) {
+	case "aarch64", "arm64":
+		arch = "arm64"
+	case "x86_64", "amd64":
+		arch = "x64"
+	}
+	return platform, arch, platform != "" && arch != ""
+}
+
 // relayPlatform reports the host's system in the manifest's terms.
 func relayPlatform(ctx context.Context, transport SSHTransport) (platform, arch string, err error) {
 	probe, cancel := context.WithTimeout(ctx, 15*time.Second)
 	output, probeErr := relayCommand(probe, transport, "uname -sm", nil)
 	cancel()
 	if probeErr == nil {
-		fields := strings.Fields(lastRemoteLines(output, 1)[0])
-		if len(fields) == 2 {
-			switch strings.ToLower(fields[0]) {
-			case "darwin":
-				platform = "darwin"
-			case "linux":
-				platform = "linux"
-			}
-			switch strings.ToLower(fields[1]) {
-			case "aarch64", "arm64":
-				arch = "arm64"
-			case "x86_64", "amd64":
-				arch = "x64"
-			}
+		if platform, arch, known := posixRelayPlatform(lastRemoteLines(output, 1)[0]); known {
+			return platform, arch, nil
 		}
-	}
-	if platform != "" && arch != "" {
-		return platform, arch, nil
 	}
 	probe, cancel = context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
@@ -200,7 +206,14 @@ func relayPlatform(ctx context.Context, transport SSHTransport) (platform, arch 
 	return detected.Platform, detected.Arch, nil
 }
 
-func (i *RelayInstaller) Connect(ctx context.Context, transport SSHTransport) (*RemoteRPCClient, error) {
+// relayPackage is this build's relay for one kind of host, and the commands that
+// manage it there.
+type relayPackage struct {
+	buildID, platform string
+	files             []relayArtifact // The relay goes last: a host that has it has everything beside it.
+}
+
+func (i *RelayInstaller) packageFor(platform, arch string) (*relayPackage, error) {
 	manifestBytes, err := os.ReadFile(filepath.Join(i.assets, "manifest.json"))
 	if err != nil {
 		return nil, err
@@ -212,11 +225,6 @@ func (i *RelayInstaller) Connect(ctx context.Context, transport SSHTransport) (*
 	if !relayDigest.MatchString(manifest.BuildID) {
 		return nil, errors.New("invalid relay build manifest")
 	}
-	platform, arch, err := relayPlatform(ctx, transport)
-	if err != nil {
-		return nil, err
-	}
-	// The relay goes last: a host that has it has everything beside it.
 	var files []relayArtifact
 	for _, artifact := range manifest.Artifacts {
 		if artifact.Platform == platform && artifact.Arch == arch {
@@ -227,33 +235,115 @@ func (i *RelayInstaller) Connect(ctx context.Context, transport SSHTransport) (*
 	if len(files) == 0 || files[len(files)-1].Library != "" {
 		return nil, sshPromptError("REMOTE_PLATFORM_UNSUPPORTED", "The packaged relay does not include this host platform.")
 	}
-	var install func(relayArtifact) string
-	attach, start := "", ""
-	if platform == "win32" {
-		prelude := windowsRelayPrelude(manifest.BuildID)
-		install = func(artifact relayArtifact) string {
-			target := `$file=$bin;`
-			if artifact.Library != "" {
-				target = `$file=Join-Path $dir '` + artifact.Library + `';`
-			}
-			return powershellCommand(prelude + target + `New-Item -ItemType Directory -Force $dir|Out-Null;$tmp=$file+'.upload';try{$out=[IO.File]::Open($tmp,[IO.FileMode]::Create);try{[Console]::OpenStandardInput().CopyTo($out)}finally{$out.Dispose()};if((Get-FileHash -Algorithm SHA256 $tmp).Hash.ToLowerInvariant() -ne '` + artifact.SHA256 + `'){throw 'Relay checksum mismatch'};Move-Item -Force $tmp $file}finally{if(Test-Path $tmp){Remove-Item $tmp}}`)
-		}
-		attach = powershellCommand(prelude + `[Console]::Out.Write('` + relayStreamStart + `');[Console]::Out.Flush();if(Test-Path $bin){& $bin --attach};exit 0`)
-		start = powershellCommand(prelude + `Start-Process -FilePath $bin -ArgumentList @('--data-root',$root) -WindowStyle Hidden -RedirectStandardOutput (Join-Path $root 'service.stdout.log') -RedirectStandardError (Join-Path $root 'service.log')`)
-	} else {
-		prelude := posixRelayPrelude(manifest.BuildID)
-		install = func(artifact relayArtifact) string {
-			target, check := `file="$bin"; `, `reason=$("$tmp" -h 2>&1) || refuse '`+relayCannotRun+`'; `
-			if artifact.Library != "" {
-				target, check = `file="$dir/`+artifact.Library+`"; `, ""
-			}
-			return "/bin/sh -c " + posixQuote(prelude+target+`refuse() { printf '%s' "$1"; printf '%s\n' "$reason" | tr '\n' ' '; exit 0; }; reason=$(mkdir -p "$dir" 2>&1) || refuse '`+relayCannotWrite+`'; tmp="$file.upload.$$"; trap 'rm -f "$tmp"' EXIT HUP INT TERM; reason=$( { cat > "$tmp"; } 2>&1) || refuse '`+relayCannotWrite+`'; if command -v sha256sum >/dev/null 2>&1; then actual=$(sha256sum "$tmp"); elif command -v shasum >/dev/null 2>&1; then actual=$(shasum -a 256 "$tmp"); else exit 45; fi; actual=${actual%% *}; [ "$actual" = '`+artifact.SHA256+`' ] || exit 46; chmod 700 "$tmp" || exit; `+check+`mv -f "$tmp" "$file"`)
-		}
-		// A missing binary/service is an expected bootstrap probe, not failed SSH
-		// authentication. Keep the authenticated channel credentials for deployment.
-		attach = "/bin/sh -c " + posixQuote(prelude+`printf '`+relayStreamStart+`'; if [ -x "$bin" ]; then "$bin" --attach; fi; exit 0`)
-		start = "/bin/sh -c " + posixQuote(prelude+posixRelayStart)
+	return &relayPackage{buildID: manifest.BuildID, platform: platform, files: files}, nil
+}
+
+func (p *relayPackage) command(posix, windows string) string {
+	if p.platform == "win32" {
+		return powershellCommand(windowsRelayPrelude(p.buildID) + windows)
 	}
+	return "/bin/sh -c " + posixQuote(posixRelayPrelude(p.buildID)+posix)
+}
+
+// install stores the file it reads from its input.
+func (p *relayPackage) install(artifact relayArtifact) string {
+	posixFile, windowsFile, check := `file="$bin"; `, `$file=$bin;`, `reason=$("$tmp" -h 2>&1) || refuse '`+relayCannotRun+`'; `
+	if artifact.Library != "" {
+		posixFile, windowsFile, check = `file="$dir/`+artifact.Library+`"; `, `$file=Join-Path $dir '`+artifact.Library+`';`, ""
+	}
+	return p.command(
+		posixFile+`refuse() { printf '%s' "$1"; printf '%s\n' "$reason" | tr '\n' ' '; exit 0; }; reason=$(mkdir -p "$dir" 2>&1) || refuse '`+relayCannotWrite+`'; tmp="$file.upload.$$"; trap 'rm -f "$tmp"' EXIT HUP INT TERM; reason=$( { cat > "$tmp"; } 2>&1) || refuse '`+relayCannotWrite+`'; if command -v sha256sum >/dev/null 2>&1; then actual=$(sha256sum "$tmp"); elif command -v shasum >/dev/null 2>&1; then actual=$(shasum -a 256 "$tmp"); else exit 45; fi; actual=${actual%% *}; [ "$actual" = '`+artifact.SHA256+`' ] || exit 46; chmod 700 "$tmp" || exit; `+check+`mv -f "$tmp" "$file"`,
+		windowsFile+`New-Item -ItemType Directory -Force $dir|Out-Null;$tmp=$file+'.upload';try{$out=[IO.File]::Open($tmp,[IO.FileMode]::Create);try{[Console]::OpenStandardInput().CopyTo($out)}finally{$out.Dispose()};if((Get-FileHash -Algorithm SHA256 $tmp).Hash.ToLowerInvariant() -ne '`+artifact.SHA256+`'){throw 'Relay checksum mismatch'};Move-Item -Force $tmp $file}finally{if(Test-Path $tmp){Remove-Item $tmp}}`)
+}
+
+// installed lists the digests of the package's files that the host has in place.
+// An upload that never finished leaves its own file beside them.
+func (p *relayPackage) installed() string {
+	posix, windows := `"$bin"`, `$bin`
+	for _, artifact := range p.files {
+		if artifact.Library != "" {
+			posix += ` "$dir/` + artifact.Library + `"`
+			windows += `,(Join-Path $dir '` + artifact.Library + `')`
+		}
+	}
+	return p.command(
+		`for f in `+posix+`; do if command -v sha256sum >/dev/null 2>&1; then sha256sum "$f"; else shasum -a 256 "$f"; fi; done 2>/dev/null; exit 0`,
+		`foreach($f in @(`+windows+`)){if(Test-Path $f){(Get-FileHash -Algorithm SHA256 $f).Hash.ToLowerInvariant()}}`)
+}
+
+// attach connects to the running service. A missing binary or service is an
+// expected bootstrap probe, not a failed command.
+func (p *relayPackage) attach(forwardsAgent bool) string {
+	options := " --attach"
+	if forwardsAgent && p.platform != "win32" {
+		options += " --forward-agent"
+	}
+	return p.command(
+		`printf '`+relayStreamStart+`'; if [ -x "$bin" ]; then "$bin"`+options+`; fi; exit 0`,
+		`[Console]::Out.Write('`+relayStreamStart+`');[Console]::Out.Flush();if(Test-Path $bin){& $bin`+options+`};exit 0`)
+}
+
+// start leaves the service without the session's own SSH agent, which ends with
+// the session. An attachment offers the one to use.
+func (p *relayPackage) start(forwardsAgent bool) string {
+	posix := posixRelayStart
+	if forwardsAgent {
+		posix = "unset SSH_AUTH_SOCK; " + posix
+	}
+	return p.command(posix, `Start-Process -FilePath $bin -ArgumentList @('--data-root',$root) -WindowStyle Hidden -RedirectStandardOutput (Join-Path $root 'service.stdout.log') -RedirectStandardError (Join-Path $root 'service.log')`)
+}
+
+// channels serves every later channel of a connection from one command.
+func (p *relayPackage) channels() string {
+	return p.command(
+		`umask "$mask"; printf '`+relayStreamStart+`'; exec "$bin" `+RemoteChannelsMode,
+		`[Console]::Out.Write('`+relayStreamStart+`');[Console]::Out.Flush();& $bin `+RemoteChannelsMode+`;exit $LASTEXITCODE`)
+}
+
+// relayRunner runs one command on a host and returns what it printed.
+type relayRunner func(ctx context.Context, command string, input []byte) ([]byte, error)
+
+// deploy puts the files of the package on the host that are not there yet.
+func (i *RelayInstaller) deploy(ctx context.Context, relay *relayPackage, run relayRunner) error {
+	present, err := run(ctx, relay.installed(), nil)
+	if err != nil {
+		return err
+	}
+	for _, artifact := range relay.files {
+		if strings.Contains(string(present), artifact.SHA256) {
+			continue
+		}
+		binary, err := i.read(artifact)
+		if err != nil {
+			return err
+		}
+		output, err := run(ctx, relay.install(artifact), binary)
+		// A host that refuses the file stops reading it, so the upload fails too.
+		if refused := relayInstallFailure(output); refused != nil {
+			return refused
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// agentForwarder is a transport that may offer this computer's SSH agent.
+type agentForwarder interface{ ForwardsAgent() bool }
+
+func (i *RelayInstaller) Connect(ctx context.Context, transport SSHTransport) (*RemoteRPCClient, error) {
+	platform, arch, err := relayPlatform(ctx, transport)
+	if err != nil {
+		return nil, err
+	}
+	relay, err := i.packageFor(platform, arch)
+	if err != nil {
+		return nil, err
+	}
+	forwarder, ok := transport.(agentForwarder)
+	forwardsAgent := ok && forwarder.ForwardsAgent()
+	attach := relay.attach(forwardsAgent)
 	attachClient := func() (*RemoteRPCClient, error) {
 		channel, err := transport.Exec(attach)
 		if err != nil {
@@ -267,7 +357,7 @@ func (i *RelayInstaller) Connect(ctx context.Context, transport SSHTransport) (*
 			client.Close()
 			return nil, err
 		}
-		client.SetBuildCompatible(hello.BuildID == manifest.BuildID)
+		client.SetBuildCompatible(hello.BuildID == relay.buildID)
 		return client, nil
 	}
 	if existing, err := attachClient(); err == nil {
@@ -276,19 +366,10 @@ func (i *RelayInstaller) Connect(ctx context.Context, transport SSHTransport) (*
 			return client, err
 		}
 	}
-	for _, artifact := range files {
-		binary, err := i.read(artifact)
-		if err != nil {
-			return nil, err
-		}
-		installed, err := uploadRelayFile(ctx, transport, install(artifact), binary)
-		// A host that refuses the file stops reading it, so the upload fails too.
-		if refused := relayInstallFailure(installed); refused != nil {
-			return nil, refused
-		}
-		if err != nil {
-			return nil, err
-		}
+	if err := i.deploy(ctx, relay, func(ctx context.Context, command string, input []byte) ([]byte, error) {
+		return uploadRelayFile(ctx, transport, command, input)
+	}); err != nil {
+		return nil, err
 	}
 	// The new binary can now probe an endpoint even when its build was absent.
 	if existing, err := attachClient(); err == nil {
@@ -298,7 +379,7 @@ func (i *RelayInstaller) Connect(ctx context.Context, transport SSHTransport) (*
 		}
 	}
 	startup, cancel := context.WithTimeout(ctx, 15*time.Second)
-	_, err = relayCommand(startup, transport, start, nil)
+	_, err = relayCommand(startup, transport, relay.start(forwardsAgent), nil)
 	cancel()
 	if err != nil {
 		return nil, err

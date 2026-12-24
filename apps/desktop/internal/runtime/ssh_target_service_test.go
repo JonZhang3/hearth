@@ -152,7 +152,7 @@ func TestSSHPasswordlessInterruptedAuthorizationRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	events, _ := NewRuntimeEventBus("ssh-recovery")
-	connections := NewSSHConnectionManager(targets, events, "unused", OpenSSHConnector("unused"))
+	connections := NewSSHConnectionManager(targets, events, "unused", OpenSSHConnector("unused", nil))
 	defer connections.Close()
 	root := t.TempDir()
 	manager := NewSSHPasswordless(root, "unused", targets, connections)

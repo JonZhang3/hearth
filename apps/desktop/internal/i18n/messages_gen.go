@@ -7647,6 +7647,12 @@ func (t Translator) SshExisting() string {
 func (t Translator) SshForwardAdd() string {
 	return catalog.Format(t.Locale, "ssh.forwardAdd", map[string]any{})
 }
+func (t Translator) SshForwardAgent() string {
+	return catalog.Format(t.Locale, "ssh.forwardAgent", map[string]any{})
+}
+func (t Translator) SshForwardAgentDescription() string {
+	return catalog.Format(t.Locale, "ssh.forwardAgentDescription", map[string]any{})
+}
 func (t Translator) SshForwardHostPort(port string) string {
 	return catalog.Format(t.Locale, "ssh.forwardHostPort", map[string]any{"port": port})
 }

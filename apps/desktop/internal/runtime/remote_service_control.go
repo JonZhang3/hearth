@@ -70,11 +70,12 @@ func (r relayControl) stop(ctx context.Context) error {
 }
 
 // uninstall removes the installed builds. Chats, Worktrees and Agent accounts
-// stay on the host, as the user's own.
+// stay on the host, as the user's own. Windows keeps the file of a program that
+// still runs, such as the one serving this connection, but lets it be moved.
 func (r relayControl) uninstall(ctx context.Context) error {
 	output, err := r.run(ctx, 40*time.Second,
 		`rm -rf "$root/bin" && rm -f "$root/service.log" "$root/endpoint.json" && echo `+relayStopped,
-		`if(Test-Path $bin){Remove-Item -Recurse -Force $bin};foreach($f in 'service.log','service.stdout.log','endpoint.json'){$p=Join-Path $root $f;if(Test-Path $p){Remove-Item -Force $p}};'`+relayStopped+`'`)
+		`if(Test-Path $bin){foreach($f in Get-ChildItem -Recurse -File $bin){try{Remove-Item -Force $f.FullName}catch{Move-Item -Force $f.FullName (Join-Path ([IO.Path]::GetTempPath()) ([Guid]::NewGuid().ToString()))}};Remove-Item -Recurse -Force $bin};foreach($f in 'service.log','service.stdout.log','endpoint.json'){$p=Join-Path $root $f;if(Test-Path $p){Remove-Item -Force $p}};'`+relayStopped+`'`)
 	if lastRemoteLines(output, 1)[0] == relayStopped {
 		return nil
 	}

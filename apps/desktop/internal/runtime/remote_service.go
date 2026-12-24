@@ -29,6 +29,7 @@ type RemoteService struct {
 	endpoint    RelayEndpoint
 	root        string
 	server      *RemoteRelayServer
+	agent       *forwardedSSHAgent
 	mu          sync.Mutex
 	closed      bool
 	connections map[net.Conn]bool
@@ -75,7 +76,7 @@ func StartRemoteService(root string, server *RemoteRelayServer) (*RemoteService,
 		_ = listener.Close()
 		return nil, err
 	}
-	service := &RemoteService{listener: listener, endpoint: RelayEndpoint{Address: listener.Addr().String(), Token: hex.EncodeToString(token)}, root: root, server: server, connections: map[net.Conn]bool{}}
+	service := &RemoteService{listener: listener, endpoint: RelayEndpoint{Address: listener.Addr().String(), Token: hex.EncodeToString(token)}, root: root, server: server, agent: newForwardedSSHAgent(root), connections: map[net.Conn]bool{}}
 	raw, err := json.Marshal(service.endpoint)
 	if err != nil {
 		_ = listener.Close()
@@ -171,11 +172,13 @@ func (s *RemoteService) accept() {
 			var attach struct {
 				Kind  string `json:"kind"`
 				Token string `json:"token"`
+				Agent string `json:"agent"`
 			}
 			if json.Unmarshal(raw, &attach) != nil || attach.Kind != "relay.attach" || subtle.ConstantTimeCompare([]byte(attach.Token), []byte(s.endpoint.Token)) != 1 {
 				return
 			}
 			_ = connection.SetReadDeadline(time.Time{})
+			defer s.agent.attach(attach.Agent)()
 			_ = s.server.Serve(connection)
 		}()
 	}
@@ -204,7 +207,8 @@ func (s *RemoteService) Close() error {
 
 // AttachRemoteService runs inside the SSH exec process and returns a raw
 // authenticated channel. Only loopback addresses from the private endpoint are admitted.
-func AttachRemoteService(ctx context.Context, root string) (net.Conn, error) {
+// agent is the socket of an SSH agent the host may use until the channel ends.
+func AttachRemoteService(ctx context.Context, root, agent string) (net.Conn, error) {
 	if err := checkRemotePrivatePath(root, true); err != nil {
 		return nil, err
 	}
@@ -234,7 +238,7 @@ func AttachRemoteService(ctx context.Context, root string) (net.Conn, error) {
 	if err != nil {
 		return nil, err
 	}
-	frame, err := EncodeRemoteFrame(map[string]string{"kind": "relay.attach", "token": endpoint.Token})
+	frame, err := EncodeRemoteFrame(map[string]string{"kind": "relay.attach", "token": endpoint.Token, "agent": agent})
 	if err != nil {
 		_ = connection.Close()
 		return nil, err

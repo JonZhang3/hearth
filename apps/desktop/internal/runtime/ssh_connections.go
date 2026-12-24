@@ -435,7 +435,7 @@ func (m *SSHConnectionManager) Wake() {
 		case conn.state.Status == "connected":
 			// Without a shared sign-in there is no connection to have died, and
 			// asking would sign in once more.
-			if transport, ok := conn.transport.(*OpenSSHTransport); !ok || transport.multiplexed() {
+			if transport, ok := conn.transport.(*OpenSSHTransport); !ok || transport.sharesSignIn() {
 				go m.requireAnswer(conn)
 			}
 		}

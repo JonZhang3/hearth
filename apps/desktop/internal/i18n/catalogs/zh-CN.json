@@ -2545,6 +2545,8 @@
   "ssh.emptyDescription": "添加主机，或从 SSH config 导入已命名的主机。",
   "ssh.existing": "已有仓库",
   "ssh.forwardAdd": "添加转发",
+  "ssh.forwardAgent": "转发 SSH agent",
+  "ssh.forwardAgentDescription": "连接期间，主机上的程序可以用本机 SSH agent 里的密钥登录其他服务。请只对信任的主机开启。",
   "ssh.forwardHostPort": "转发端口 {port}",
   "ssh.forwardInvalid": "请填写有效的目标地址和 1–65535 之间的端口",
   "ssh.forwardRetry": "重试端口 {port}",

@@ -337,7 +337,7 @@ func loopbackSSHD(t *testing.T) (dir string, port int, target SSHExecutionTarget
 		"Port " + strconv.Itoa(port), "ListenAddress 127.0.0.1", "HostKey " + filepath.Join(dir, "host"),
 		"PidFile " + filepath.Join(dir, "sshd.pid"), "AuthorizedKeysFile " + filepath.Join(dir, "client.pub"),
 		"StrictModes no", "UsePAM no", "PasswordAuthentication no", "KbdInteractiveAuthentication no",
-		"PubkeyAuthentication yes", "AllowTcpForwarding yes", "LogLevel VERBOSE",
+		"PubkeyAuthentication yes", "AllowTcpForwarding yes", "LogLevel VERBOSE", "SetEnv HOME=" + dir,
 	}, "\n") + "\n"
 	if err = os.WriteFile(filepath.Join(dir, "sshd_config"), []byte(config), 0o600); err != nil {
 		t.Fatal(err)
@@ -388,7 +388,7 @@ func TestOpenSSHChannelsShareOneSignIn(t *testing.T) {
 	defer transport.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	if err = transport.Start(ctx); err != nil {
+	if err = transport.Start(ctx, nil); err != nil {
 		t.Fatal(err, read("sshd.log"))
 	}
 
@@ -466,7 +466,7 @@ func TestOpenSSHChannelsShareOneSignIn(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer jumped.Close()
-	if err = jumped.Start(ctx); err != nil {
+	if err = jumped.Start(ctx, nil); err != nil {
 		t.Fatal("a jump host refused the profile's key", err)
 	}
 	if output, err := relayCommand(ctx, jumped, "echo jumped", nil); err != nil || strings.TrimSpace(string(output)) != "jumped" {
@@ -474,8 +474,230 @@ func TestOpenSSHChannelsShareOneSignIn(t *testing.T) {
 	}
 }
 
-// Without a shared sign-in, as on Windows, a channel that cannot sign in must say
-// so: only a host that is out of reach is dialed again. What a remote command
+// TestRemoteChannelsChild is the relay of TestSharedSessionSignsInOnce.
+func TestRemoteChannelsChild(_ *testing.T) {
+	if os.Args[len(os.Args)-1] != "remote-channels-child" {
+		return
+	}
+	if ServeRemoteChannels(StandardStreams{}) != nil {
+		os.Exit(1)
+	}
+	os.Exit(0)
+}
+
+// A client that cannot share a sign-in by itself, as on Windows, must still ask
+// for a one-time code once: installing the relay, commands and port forwards all
+// use the same session, and nothing signs in again after it is lost.
+func TestSharedSessionSignsInOnce(t *testing.T) {
+	t.Parallel()
+	dir, port, target, read := loopbackSSHD(t)
+	trust := filepath.Join(dir, "known_hosts")
+	if err := os.WriteFile(trust, []byte("[127.0.0.1]:"+strconv.Itoa(port)+" "+read("host.pub")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	relays := fakeRelay(t, `#!/bin/sh
+case "$1" in
+-h) ;;
+--channels) exec `+posixQuote(executable)+` '-test.run=^TestRemoteChannelsChild$' -- remote-channels-child ;;
+esac
+`+strings.Repeat("# padding\n", 1<<18))
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	connect := func() *OpenSSHTransport {
+		t.Helper()
+		transport, err := NewOpenSSHTransport(target, c.SSHResolvedConfig{}, trust, "/unused-native-askpass", func(context.Context, SSHQuestion) (string, error) {
+			t.Error("a trusted key login asked a question")
+			return "", errors.New("unexpected question")
+		}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		transport.unshared = true
+		t.Cleanup(transport.Close)
+		if err = transport.Start(ctx, relays); err != nil {
+			t.Fatal(err)
+		}
+		return transport
+	}
+	transport := connect()
+	installed := filepath.Join(dir, ".hearth", "remote", "bin", fakeRelayBuild, "hearth-relay")
+	first, err := os.Stat(installed)
+	if err != nil {
+		t.Fatal("the relay was not installed", err)
+	}
+	for range 3 {
+		if output, err := relayCommand(ctx, transport, "echo \"$HOME\"; cat", strings.NewReader("input")); err != nil || string(output) != dir+"\ninput" {
+			t.Fatalf("command over the session: %q %v", output, err)
+		}
+	}
+	forward, err := transport.Forward("127.0.0.1", port)
+	if err != nil {
+		t.Fatal(err)
+	}
+	banner := make([]byte, 4)
+	if _, err = io.ReadFull(forward, banner); err != nil || string(banner) != "SSH-" {
+		t.Fatalf("forward over the session: %q %v", banner, err)
+	}
+	_ = forward.Close()
+	signIns := func() int { return strings.Count(read("sshd.log"), "Accepted publickey") }
+	if count := signIns(); count != 1 {
+		t.Fatalf("expected one sign-in for every channel, got %d", count)
+	}
+	closed := make(chan struct{})
+	transport.OnClose(func() { close(closed) })
+	transport.mu.Lock()
+	for channel := range transport.children {
+		_ = channel.command.Process.Kill()
+	}
+	transport.mu.Unlock()
+	select {
+	case <-closed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("losing the session did not end the connection")
+	}
+	if _, err = transport.Exec("echo after"); err == nil || signIns() != 1 {
+		t.Fatal("a lost connection signed in again", err)
+	}
+	connect()
+	if again, err := os.Stat(installed); err != nil || !os.SameFile(first, again) || signIns() != 2 {
+		t.Fatal("a host that has the relay was sent it again", err, signIns())
+	}
+}
+
+// Programs on a host can sign in elsewhere as this person through a forwarded
+// agent, so only a host chosen for it may reach the agent.
+func TestSSHAgentReachesOnlyAHostChosenForIt(t *testing.T) {
+	yes, no := true, false
+	imported := c.SSHTarget{SSHTargetFields: c.SSHTargetFields{Source: "ssh-config"}}
+	refused := imported
+	refused.ForwardAgent = &no
+	if !sshForwardsAgent(imported, c.SSHResolvedConfig{ForwardAgent: true}) || sshForwardsAgent(imported, c.SSHResolvedConfig{}) || sshForwardsAgent(refused, c.SSHResolvedConfig{ForwardAgent: true}) {
+		t.Fatal("an imported host does not follow its configuration and the choice made here")
+	}
+	dir, port, target, read := loopbackSSHD(t)
+	trust := filepath.Join(dir, "known_hosts")
+	if err := os.WriteFile(trust, []byte("[127.0.0.1]:"+strconv.Itoa(port)+" "+read("host.pub")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	private, err := os.MkdirTemp("/tmp", "hearth-agent-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = os.RemoveAll(private) }()
+	socket := filepath.Join(private, "a")
+	agent := exec.Command("ssh-agent", "-D", "-a", socket)
+	if err = agent.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = agent.Process.Kill(); _ = agent.Wait() }()
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		if _, err = os.Stat(socket); err == nil {
+			break
+		}
+	}
+	t.Setenv("SSH_AUTH_SOCK", socket)
+	if output, err := exec.Command("ssh-add", "-q", filepath.Join(dir, "client")).CombinedOutput(); err != nil {
+		t.Fatal(string(output), err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	target.Target.IdentityAgent = nil
+	for _, choice := range []*bool{nil, &no, &yes} {
+		target.Target.ForwardAgent = choice
+		transport, err := NewOpenSSHTransport(target, c.SSHResolvedConfig{}, trust, "/unused-native-askpass", func(context.Context, SSHQuestion) (string, error) {
+			return "", errors.New("unexpected question")
+		}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = transport.Start(ctx, nil); err != nil {
+			t.Fatal(err)
+		}
+		output, err := relayCommand(ctx, transport, "ssh-add -L 2>/dev/null; exit 0", nil)
+		transport.Close()
+		reached := strings.Contains(string(output), strings.Fields(read("client.pub"))[1])
+		if err != nil || reached != (choice == &yes) {
+			t.Fatalf("agent reached=%v for choice %v: %q %v", reached, choice, output, err)
+		}
+	}
+}
+
+// A Terminal or Agent on a host outlives the connection it started under, and
+// its Git must find the agent again after a reconnect. Once the person stops
+// offering the agent, new programs get what the host had before.
+func TestForwardedAgentFollowsTheLatestConnection(t *testing.T) {
+	root, err := os.MkdirTemp("/tmp", "hearth-agent-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = os.RemoveAll(root) }()
+	t.Setenv("SSH_AUTH_SOCK", "/host/own")
+	serve := func(name string) string {
+		listener, err := net.Listen("unix", filepath.Join(root, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = listener.Close() })
+		go func() {
+			for {
+				conn, err := listener.Accept()
+				if err != nil {
+					return
+				}
+				_, _ = io.WriteString(conn, name)
+				_ = conn.Close()
+			}
+		}()
+		return filepath.Join(root, name)
+	}
+	reach := func(address string) string {
+		conn, err := net.Dial("unix", address)
+		if err != nil {
+			return ""
+		}
+		defer func() { _ = conn.Close() }()
+		name, _ := io.ReadAll(conn)
+		return string(name)
+	}
+	agent := newForwardedSSHAgent(root)
+	agent.attach("")()
+	if os.Getenv("SSH_AUTH_SOCK") != "/host/own" {
+		t.Fatal("a desktop that offers no agent took the host's own away")
+	}
+	leaveFirst := agent.attach(serve("first"))
+	address := os.Getenv("SSH_AUTH_SOCK")
+	leaveSecond := agent.attach(serve("second"))
+	if reach(address) != "second" {
+		t.Fatal("a program does not reach the latest agent")
+	}
+	leaveSecond()
+	if reach(address) != "first" {
+		t.Fatal("a desktop that left took the agent of another with it")
+	}
+	leaveFirst()
+	if reach(address) != "" {
+		t.Fatal("an agent stayed reachable without its connection")
+	}
+	leaveFirst = agent.attach(serve("third"))
+	if reach(address) != "third" {
+		t.Fatal("a running program lost the agent after a reconnect")
+	}
+	// The host may notice the old connection's end only after the new one.
+	agent.attach("")
+	if reach(os.Getenv("SSH_AUTH_SOCK")) != "third" {
+		t.Fatal("a desktop that offers no agent took another's away")
+	}
+	leaveFirst()
+	if os.Getenv("SSH_AUTH_SOCK") != "/host/own" {
+		t.Fatal("new programs keep an agent that is no longer offered")
+	}
+}
+
+// Without a shared sign-in a channel that cannot sign in must say so: only a host that is out of reach is dialed again. What a remote command
 // prints about its own permissions says nothing about the sign-in.
 func TestChannelSigningInByItselfReportsARefusal(t *testing.T) {
 	t.Parallel()
@@ -529,7 +751,7 @@ func TestChangedHostKeyIsReplacedOnlyOnceConfirmed(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	connect := func() error {
-		transport, err := OpenSSHConnector(helper)(ctx, target, c.SSHResolvedConfig{}, trust, func(context.Context, SSHQuestion) (string, error) {
+		transport, err := OpenSSHConnector(helper, nil)(ctx, target, c.SSHResolvedConfig{}, trust, func(context.Context, SSHQuestion) (string, error) {
 			t.Error("connecting asked to trust the host")
 			return "", errors.New("unexpected question")
 		})

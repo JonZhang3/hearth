@@ -20,7 +20,8 @@ type sshProfileForm struct {
 	configurationRequested                               bool
 	selectedKey                                          c.SSHPasswordlessAuthorization
 	keyOnly, keyInitialized, revoke                      bool
-	key                                                  n.CheckState
+	key, agent                                           n.CheckState
+	agentUnknown, agentAsked, agentChosen                bool
 	confirm                                              u.DialogState
 	open, busy, fromConfig                               bool
 	id, label, host, user, port, identity, jump, message string
@@ -34,6 +35,36 @@ func (s *sshProfileForm) edit(target c.SSHTarget) {
 	if target.ProxyJump != nil {
 		s.jump = *target.ProxyJump
 	}
+	if target.ForwardAgent != nil && *target.ForwardAgent {
+		s.agent = n.CheckOn
+	}
+	// Without a choice here an imported host follows its own configuration.
+	if s.fromConfig && target.ForwardAgent == nil {
+		s.agent, s.agentUnknown = n.CheckMixed, true
+	}
+}
+
+// loadSSHAgentChoice shows what the configuration of an imported host says.
+func (d *desktop) loadSSHAgentChoice(s *sshProfileForm) {
+	s.agentAsked = true
+	id := s.id
+	go func() {
+		config, err := d.client.ResolveSSHTarget(context.Background(), id)
+		mygo.RunOnMain(func() {
+			if s.id != id || !s.agentUnknown {
+				return
+			}
+			if err != nil {
+				s.message = d.tr.UserError(err, "userErrors.ssh")
+			} else {
+				s.agent, s.agentUnknown = n.CheckOff, false
+				if config.ForwardAgent {
+					s.agent = n.CheckOn
+				}
+			}
+			d.window.Invalidate()
+		})
+	}()
 }
 func (s *sshProfileForm) askRevoke(key c.SSHPasswordlessAuthorization) {
 	s.selectedKey, s.revoke, s.confirm = key, true, u.DialogState{}
@@ -69,6 +100,9 @@ func (d *desktop) sshProfileDialog(ctx *n.Context, s *sshProfileForm, onSaved fu
 		if enabled {
 			s.key = n.CheckOn
 		}
+	}
+	if s.agentUnknown && !s.agentAsked && !s.keyOnly {
+		d.loadSSHAgentChoice(s)
 	}
 	if s.keyOnly {
 		title = tr.SshPasswordlessManage()
@@ -114,7 +148,18 @@ func (d *desktop) sshProfileDialog(ctx *n.Context, s *sshProfileForm, onSaved fu
 					})
 				}
 			}
-			n.Row(ctx).FillWidth().AlignItems(n.Start).Gap(10).Children(func() {
+			if !s.keyOnly {
+				n.Row(ctx.Key("forward-agent")).FillWidth().AlignItems(n.Start).Gap(10).Children(func() {
+					before := s.agent
+					control := t.Checkbox(ctx, &s.agent, u.CheckboxOptions{Label: tr.SshForwardAgent(), Disabled: s.busy || s.agentUnknown})
+					s.agentChosen = s.agentChosen || before != s.agent
+					n.Column(ctx).Grow(1).MinWidth(0).Gap(8).Children(func() {
+						control.LabelledBy(t.FieldLabel(ctx, tr.SshForwardAgent(), u.LabelOptions{}))
+						t.FieldDescription(ctx, tr.SshForwardAgentDescription()).Wrap()
+					})
+				})
+			}
+			n.Row(ctx.Key("passwordless")).FillWidth().AlignItems(n.Start).Gap(10).Children(func() {
 				before := s.key
 				control := t.Checkbox(ctx, &s.key, u.CheckboxOptions{Label: tr.SshPasswordlessLabel(), Disabled: s.busy || !s.keyInitialized})
 				if before != s.key && s.key == n.CheckOn {
@@ -247,12 +292,16 @@ func (d *desktop) saveSSHProfile(s *sshProfileForm, onSaved func(c.SSHTarget)) {
 	if v := strings.TrimSpace(s.jump); v != "" {
 		fields.ProxyJump = &v
 	}
+	if s.agentChosen {
+		forwards := s.agent == n.CheckOn
+		fields.ForwardAgent = &forwards
+	}
 	raw, _ := json.Marshal(fields)
 	if _, err := c.ParseSSHTargetCreate(raw); err != nil {
 		s.message = tr.SshInvalid()
 		return
 	}
-	patch := c.SSHTargetUpdate{Label: &fields.Label}
+	patch := c.SSHTargetUpdate{Label: &fields.Label, ForwardAgent: fields.ForwardAgent}
 	if !s.fromConfig {
 		identity := strings.TrimSpace(s.identity)
 		jump := strings.TrimSpace(s.jump)

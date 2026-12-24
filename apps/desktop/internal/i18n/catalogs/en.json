@@ -2545,6 +2545,8 @@
   "ssh.emptyDescription": "Add a host or import named hosts from your SSH config.",
   "ssh.existing": "Existing repository",
   "ssh.forwardAdd": "Add forward",
+  "ssh.forwardAgent": "Forward SSH agent",
+  "ssh.forwardAgentDescription": "While connected, programs on the host can sign in elsewhere with the keys in this computer's SSH agent. Use it only for hosts you trust.",
   "ssh.forwardHostPort": "Forward port {port}",
   "ssh.forwardInvalid": "Enter a valid destination and ports between 1 and 65535",
   "ssh.forwardRetry": "Try port {port} again",

@@ -2545,6 +2545,8 @@
   "ssh.emptyDescription": "新增主機，或從 SSH config 匯入已命名的主機。",
   "ssh.existing": "現有儲存庫",
   "ssh.forwardAdd": "新增轉送",
+  "ssh.forwardAgent": "轉送 SSH agent",
+  "ssh.forwardAgentDescription": "連線期間，主機上的程式可以用本機 SSH agent 裡的金鑰登入其他服務。請只對信任的主機開啟。",
   "ssh.forwardHostPort": "轉送連接埠 {port}",
   "ssh.forwardInvalid": "請填寫有效的目標位址和 1–65535 之間的連接埠",
   "ssh.forwardRetry": "重試連接埠 {port}",

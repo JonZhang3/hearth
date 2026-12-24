@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -25,9 +26,9 @@ import (
 //
 // After Start, channels reuse one private ControlMaster, so a connection asks
 // for credentials or one-time codes once. Losing the master closes the transport;
-// channels never log in again on their own. Windows OpenSSH has no multiplexing
-// and override transports must prove their own authentication, so both keep one
-// login per channel.
+// channels never log in again on their own. Windows OpenSSH has no multiplexing,
+// so there a session on the host carries the channels instead. Override
+// transports must prove their own authentication and log in for each channel.
 type OpenSSHTransport struct {
 	mu                sync.Mutex
 	target            SSHExecutionTarget
@@ -38,6 +39,10 @@ type OpenSSHTransport struct {
 	secrets           openSSHSecrets
 	closed            bool
 	master            *openSSHMaster
+	unshared          bool            // This OpenSSH cannot share a sign-in by itself.
+	channels          *remoteChannels // Carries every channel when unshared.
+	forwarding        sync.Mutex      // Held while the master takes a new forward.
+	forwards          map[string]string
 	children          map[*OpenSSHChannel]bool
 	listeners         map[uint64]func()
 	nextListener      uint64
@@ -62,7 +67,7 @@ func NewOpenSSHTransport(target SSHExecutionTarget, config c.SSHResolvedConfig, 
 	if override != nil {
 		override = append([]string{}, override...)
 	}
-	return &OpenSSHTransport{target: target, config: config, trustPath: trustPath, helper: helper, ask: ask, override: override, children: map[*OpenSSHChannel]bool{}, listeners: map[uint64]func(){}}, nil
+	return &OpenSSHTransport{target: target, config: config, trustPath: trustPath, helper: helper, ask: ask, override: override, unshared: runtime.GOOS == "windows", forwards: map[string]string{}, children: map[*OpenSSHChannel]bool{}, listeners: map[uint64]func(){}}, nil
 }
 func (t *OpenSSHTransport) Kind() string { return "openssh" }
 
@@ -72,16 +77,83 @@ func (t *OpenSSHTransport) updateManagedIdentity(resolve func(c.SSHTarget, c.SSH
 	t.target.ManagedIdentityFile = resolve(t.target.Target, t.config)
 	t.mu.Unlock()
 }
+
+// ForwardsAgent reports whether commands on the host may use this computer's
+// SSH agent.
+func (t *OpenSSHTransport) ForwardsAgent() bool {
+	return t.override == nil && sshForwardsAgent(t.target.Target, t.config)
+}
 func (t *OpenSSHTransport) Exec(command string) (SSHChannel, error) {
+	if channels, err := t.sharedChannels(); err != nil {
+		return nil, err
+	} else if channels != nil {
+		return channels.exec(command)
+	}
 	return t.launch(command, nil)
+}
+
+// sharedChannels returns the session that carries the channels, if one does.
+func (t *OpenSSHTransport) sharedChannels() (*remoteChannels, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.closed {
+		return nil, sshPromptError("SSH_CONNECTION_LOST", "SSH is disconnected.")
+	}
+	return t.channels, nil
 }
 func (t *OpenSSHTransport) Forward(host string, port int) (SSHChannel, error) {
 	args, err := OpenSSHForwardArgs(host, port)
 	if err != nil {
 		return nil, err
 	}
+	if channels, err := t.sharedChannels(); err != nil {
+		return nil, err
+	} else if channels != nil {
+		return channels.forward(args[1])
+	}
+	if socket := t.forwardSocket(args[1]); socket != "" {
+		conn, err := net.Dial("unix", socket)
+		if err != nil {
+			return nil, sshPromptError("SSH_CONNECTION_LOST", "SSH is disconnected.")
+		}
+		return forwardChannel{conn.(*net.UnixConn)}, nil
+	}
 	return t.launch("", args)
 }
+
+// The master keeps each socket until the connection ends, so a browser that
+// tries many ports gets a process per connection beyond this.
+const openSSHForwardSockets = 64
+
+// forwardSocket has the master itself carry every connection to an address,
+// through a socket only this user can open. It is empty when the master cannot.
+func (t *OpenSSHTransport) forwardSocket(address string) string {
+	t.mu.Lock()
+	master := t.master
+	t.mu.Unlock()
+	executable := FindSystemSSH()
+	if master == nil || executable == "" {
+		return ""
+	}
+	t.forwarding.Lock()
+	defer t.forwarding.Unlock()
+	if socket := t.forwards[address]; socket != "" || len(t.forwards) >= openSSHForwardSockets {
+		return socket
+	}
+	socket := filepath.Join(master.dir, "f"+strconv.Itoa(len(t.forwards)))
+	cmd := exec.Command(executable, OpenSSHMuxArgs(master.socket, "", []string{"-O", "forward", "-L", socket + ":" + address})...)
+	configureSSHCommand(cmd)
+	if cmd.Run() != nil {
+		return ""
+	}
+	t.forwards[address] = socket
+	return socket
+}
+
+// forwardChannel is a connection the master carries to the host.
+type forwardChannel struct{ *net.UnixConn }
+
+func (forwardChannel) Wait() error { return nil }
 func (t *OpenSSHTransport) OnClose(listener func()) func() {
 	t.mu.Lock()
 	t.nextListener++
@@ -117,17 +189,34 @@ func (t *OpenSSHTransport) Close() {
 	}
 }
 
-func (t *OpenSSHTransport) multiplexed() bool {
-	return runtime.GOOS != "windows" && t.override == nil
+// sharesSignIn reports whether one connection carries every channel.
+func (t *OpenSSHTransport) sharesSignIn() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.master != nil || t.channels != nil
 }
 
-// Start authenticates the private ControlMaster and returns once its control
+// Start signs in once for every later channel. A host that shares no sign-in
+// keeps one for each channel.
+func (t *OpenSSHTransport) Start(ctx context.Context, relays *RelayInstaller) error {
+	switch {
+	case t.override != nil:
+		return nil
+	case t.unshared:
+		return t.startShared(ctx, relays)
+	}
+	ctx, cancel := context.WithTimeout(ctx, sshSignInLimit)
+	defer cancel()
+	return t.startMaster(ctx)
+}
+
+// sshSignInLimit leaves a person time to answer what the host asks.
+const sshSignInLimit = 180 * time.Second
+
+// startMaster authenticates the private ControlMaster and returns once its control
 // socket exists; OpenSSH creates it only after a successful login. Canceling
 // ctx while authentication is pending closes the transport.
-func (t *OpenSSHTransport) Start(ctx context.Context) error {
-	if !t.multiplexed() {
-		return nil
-	}
+func (t *OpenSSHTransport) startMaster(ctx context.Context) error {
 	executable := FindSystemSSH()
 	if executable == "" {
 		return sshPromptError("SSH_CLIENT_UNAVAILABLE", "System OpenSSH client is unavailable.")
@@ -247,14 +336,15 @@ func endWithRuntime(pid int) (release func(), err error) {
 	}, nil
 }
 
-// Unix socket paths are limited to about 104 bytes; prefer the private user
-// temporary directory and fall back to /tmp when that path is too long.
+// Unix socket paths are limited to about 104 bytes, and OpenSSH first binds a
+// longer temporary name. Prefer the private user temporary directory and fall
+// back to /tmp when that path is too long.
 func openSSHControlDirectory() (string, error) {
 	dir, err := os.MkdirTemp("", "hearth-ssh-")
 	if err != nil {
 		return "", err
 	}
-	if len(filepath.Join(dir, "c")) <= 100 {
+	if len(filepath.Join(dir, "c")) <= 86 {
 		return dir, nil
 	}
 	_ = os.RemoveAll(dir)
@@ -308,6 +398,7 @@ type OpenSSHChannel struct {
 	server    *SSHAskpassServer
 	done      chan struct{}
 	err       error // Published by closing done.
+	refused   bool  // SSH itself failed, not the remote command. Published with err.
 	closeOnce sync.Once
 }
 
@@ -368,7 +459,7 @@ func (t *OpenSSHTransport) launch(remote string, forwarding []string) (*OpenSSHC
 	var cmd *exec.Cmd
 	if t.master != nil {
 		// Mux clients carry no credentials and never prompt.
-		cmd = exec.Command(executable, OpenSSHMuxArgs(t.master.socket, remote, forwarding)...)
+		cmd = exec.Command(executable, OpenSSHMuxArgs(t.master.socket, remote, append(openSSHAgentArgs(t.ForwardsAgent()), forwarding...))...)
 		cmd.Env = os.Environ()
 	} else {
 		var err error
@@ -408,7 +499,10 @@ func (t *OpenSSHTransport) launch(remote string, forwarding []string) (*OpenSSHC
 		authErr := server.AuthenticationError()
 		server.Close()
 		_ = stdin.Close()
-		t.secrets.childExited(exitErr == nil)
+		// ssh exits with 255 for its own failures; any other code is the remote
+		// command's, which says nothing about the credentials.
+		ch.refused = exitErr != nil && (authErr != nil || cmd.ProcessState.ExitCode() == 255)
+		t.secrets.childExited(!ch.refused)
 		if exitErr != nil {
 			if authErr != nil {
 				ch.err = authErr
@@ -426,9 +520,8 @@ func (t *OpenSSHTransport) launch(remote string, forwarding []string) (*OpenSSHC
 					message = "OpenSSH exited with code " + code + ": " + detail
 				}
 				ch.err = sshPromptError("SSH_CONNECTION_FAILED", message)
-				// This process signed in by itself. ssh exits with 255 for its own
-				// failures; any other code is the remote command's.
-				if server != nil && t.override == nil && cmd.ProcessState.ExitCode() == 255 {
+				// This process signed in by itself.
+				if server != nil && t.override == nil && ch.refused {
 					ch.err = openSSHFailure(diagnostic.String())
 				}
 			}

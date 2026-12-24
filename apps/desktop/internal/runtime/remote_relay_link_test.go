@@ -191,7 +191,7 @@ func TestRemoteServiceAuthenticationAndReplay(t *testing.T) {
 	id := "reconnect-operation"
 	attach := func() *RemoteRPCClient {
 		t.Helper()
-		channel, err := AttachRemoteService(ctx, root)
+		channel, err := AttachRemoteService(ctx, root, "")
 		if err != nil {
 			t.Fatal(err)
 		}
