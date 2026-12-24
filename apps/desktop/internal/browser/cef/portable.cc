@@ -7,6 +7,8 @@
 #include <map>
 #include <sstream>
 #include <thread>
+#include <utility>
+#include <vector>
 
 #include "favicon.h"
 #include "local_page.h"
@@ -124,6 +126,7 @@ bool allowed_in_frame(const std::string& url) {
 
 class Page;
 std::map<int, CefRefPtr<Page>> pages;
+void dispatch(Dict d);
 
 class Page final : public CefClient,
                    public CefRenderHandler,
@@ -144,6 +147,14 @@ class Page final : public CefClient,
   bool visible = true, background_surface = false;
   bool closing = false;
   CefRefPtr<CefBrowser> browser;
+  // Commands sent before the page can take them, in order.
+  bool ready = false;
+  std::vector<Dict> waiting;
+  void Ready() {
+    ready = true;
+    if (closing && browser) browser->GetHost()->CloseBrowser(true);
+    for (auto& command : std::exchange(waiting, {})) dispatch(command);
+  }
   CefRefPtr<CefFrameHandler> GetFrameHandler() override { return this; }
   CefRefPtr<CefFocusHandler> GetFocusHandler() override { return this; }
   void OnTakeFocus(CefRefPtr<CefBrowser>, bool next) override {
@@ -188,7 +199,10 @@ class Page final : public CefClient,
   }
   void OnAfterCreated(CefRefPtr<CefBrowser> b) override {
     browser = b;
-    if (closing || !automation.ConfigureNetwork(b)) b->GetHost()->CloseBrowser(true);
+    if (!automation.ConfigureNetwork(b)) closing = true;
+    // The first address loads once this returns. A navigation sent since then
+    // must follow it, and closing the page before that crashes Chromium.
+    CefPostTask(TID_UI, base::BindOnce(&Page::Ready, CefRefPtr<Page>(this)));
   }
   void OnBeforeClose(CefRefPtr<CefBrowser>) override {
     for (const auto& [frame, nonce] : frames_) text(kFrameDetached, frame);
@@ -382,10 +396,11 @@ void dispatch(Dict d) {
     CefRefPtr<Page> p = new Page(id);
     p->automation.PrepareProfile(profile);
     pages[id] = p;
-    p->browser = CefBrowserHost::CreateBrowserSync(
-        info, p, allowed(text) ? text : "about:blank", settings, nullptr,
-        context);
-    if (!p->browser) {
+    // A profile kept on disk takes a while to open. Creating the page at once
+    // would fail until then; this waits for it.
+    if (!CefBrowserHost::CreateBrowser(
+            info, p, allowed(text) ? text : "about:blank", settings, nullptr,
+            context)) {
       pages.erase(id);
       emit(id, kClosed);
     }
@@ -394,6 +409,13 @@ void dispatch(Dict d) {
   auto it = pages.find(id);
   if (it == pages.end()) return;
   auto p = it->second;
+  if (!p->ready && !p->closing) {
+    if (op == kClose)
+      p->closing = true;
+    else
+      p->waiting.push_back(d);
+    return;
+  }
   auto b = p->browser;
   if (!b || p->closing) {
     // Answer the caller instead of leaving it to its timeout, as macOS does.
@@ -559,9 +581,10 @@ void quit() {
     CefQuitMessageLoop();
   else
     for (auto& [id, p] : pages)
-      if (!p->closing && p->browser) {
+      if (!p->closing) {
         p->closing = true;
-        p->browser->GetHost()->CloseBrowser(true);
+        // One still being created closes once it is ready.
+        if (p->ready) p->browser->GetHost()->CloseBrowser(true);
       }
 }
 class App final : public CefApp, public CefBrowserProcessHandler, public CefRenderProcessHandler {
