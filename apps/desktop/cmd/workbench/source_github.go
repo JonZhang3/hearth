@@ -19,6 +19,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/JonZhang3/hearth/apps/desktop/internal/runtime/processes"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/egoist/mygo"
 	n "github.com/egoist/mygo/ui"
@@ -309,7 +310,9 @@ func sourceResolveGitHubToken() string {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	output, err := exec.CommandContext(ctx, gh, "auth", "token", "--hostname", "github.com").Output()
+	cmd := exec.CommandContext(ctx, gh, "auth", "token", "--hostname", "github.com")
+	processes.ConfigureCommand(cmd)
+	output, err := cmd.Output()
 	if err != nil {
 		return ""
 	}

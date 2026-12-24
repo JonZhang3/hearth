@@ -189,6 +189,11 @@ func buildDevelopment(root, dataRoot string, update *updateBuild) (string, error
 		defer func() { _ = os.Remove(syso) }()
 	}
 	ldflags := append([]string{"-X main.developmentBuild=1", "-X github.com/JonZhang3/hearth/apps/desktop/internal/platform.notificationAppID=" + identifier, "-X github.com/egoist/mygo.packageVersion=" + version, "-X github.com/egoist/mygo.packageIdentifier=" + identifier}, updateFlags...)
+	if runtime.GOOS == "windows" {
+		// As in a release: a console program opens a console window, and closing
+		// that window ends Hearth.
+		ldflags = append(ldflags, "-H=windowsgui")
+	}
 	goBin := filepath.Join(directory, "go-bin")
 	if err := installDevelopmentGo(root, goBin, strings.Join(ldflags, " ")); err != nil {
 		return "", err
