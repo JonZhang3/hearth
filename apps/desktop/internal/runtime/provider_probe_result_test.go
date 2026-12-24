@@ -710,6 +710,10 @@ func TestMain(m *testing.M) {
 		_ = listener.Close()
 		os.Exit(0)
 	}
+	if len(os.Args) == 3 && os.Args[1] == AgentHookMode {
+		RunAgentHook(os.Args[2])
+		os.Exit(0)
+	}
 	if len(os.Args) == 3 && os.Args[1] == TerminalAgentMode {
 		if err := RunTerminalAgent(os.Args[2]); err != nil {
 			fmt.Fprintln(os.Stderr, err)

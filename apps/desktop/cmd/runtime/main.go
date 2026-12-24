@@ -55,6 +55,10 @@ func run() error {
 	if len(os.Args) == 3 && os.Args[1] == r.TerminalAgentMode {
 		return r.RunTerminalAgent(os.Args[2])
 	}
+	if len(os.Args) == 3 && os.Args[1] == r.AgentHookMode {
+		r.RunAgentHook(os.Args[2])
+		return nil
+	}
 	var options runtimeOptions
 	flag.StringVar(&options.root, "data-root", "", "absolute application data directory")
 	flag.StringVar(&options.workRoot, "work-root", "", "absolute managed Worktree directory")

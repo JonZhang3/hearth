@@ -38,11 +38,12 @@ New managed checkouts live in `~/hearth-dev/work`. Release builds use
 `~/.hearth` and `~/hearth/work`. Use `--data-root` and
 `--work-root` to override these paths for isolated runs.
 
-Codex and Claude Code keep the hook registration in their own settings and
-run `hearth-agent-session-codex.sh` and `hearth-agent-session-claude.sh` from
-Hearth's `agent-hooks/`. OpenCode and Pi load the Hearth plugin and extension
-through their respective Provider directories. The desktop Runtime and SSH
-Relay share the Desktop v1 database
+Each Terminal launch passes its Provider the status hooks in arguments and
+environment, and leaves the Provider's own configuration unchanged. Codex and
+Claude Code run `hearth-agent-session-codex.sh` and
+`hearth-agent-session-claude.sh` from Hearth's `agent-hooks/`, or
+`hearth-runtime.exe --agent-hook` on Windows. OpenCode and Pi load the Hearth
+plugin and extension from there. The desktop Runtime and SSH Relay share the Desktop v1 database
 schema. The Relay keeps its own `hearth.sqlite` and `operations.sqlite` under
 `~/.hearth/remote` on the target host. For pre-release test data from an
 earlier build, set the old data directory aside or use a fresh data root.

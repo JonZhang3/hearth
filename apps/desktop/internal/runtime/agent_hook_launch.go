@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 )
 
@@ -13,8 +15,14 @@ import (
 // in that launch's arguments or environment. A Provider's own configuration
 // stays the user's, so a CLI started from a plain shell reports nothing.
 
-// codexSessionFlags is the source Codex names for hooks set with --config.
-const codexSessionFlags = "/<session-flags>/config.toml"
+// codexSessionFlags is the source Codex names for hooks set with --config. On
+// Windows it places that name on drive C, wherever Windows itself is.
+func codexSessionFlags() string {
+	if runtime.GOOS == "windows" {
+		return `C:\<session-flags>\config.toml`
+	}
+	return "/<session-flags>/config.toml"
+}
 
 // codexLaunchEvents name the session of a Codex Terminal and say what its
 // agent answered or asks for. The TUI reports its activity in its output
@@ -29,17 +37,17 @@ func (h *AgentHooks) attachLaunch(kind, cwd string, launch *mcpLaunch, env map[s
 	}
 	switch kind {
 	case "codex":
-		script, err := h.commandScript(kind)
+		command, err := h.codexCommand()
 		if err != nil {
 			return err
 		}
-		launch.codex = append(launch.codex, codexHookOverrides(hookCommand(script))...)
+		launch.codex = append(launch.codex, codexHookOverrides(command)...)
 	case "claude":
-		script, err := h.commandScript(kind)
+		hook, err := h.claudeHook()
 		if err != nil {
 			return err
 		}
-		if err := launch.editClaudeSettings(cwd, env, func(settings map[string]any) { addClaudeHooks(settings, hookCommand(script)) }); err != nil {
+		if err := launch.editClaudeSettings(cwd, env, func(settings map[string]any) { addClaudeHooks(settings, hook) }); err != nil {
 			// Claude refuses settings it cannot read as well, and says why.
 			log.Printf("Terminal status hooks skipped: %v", err)
 		}
@@ -55,14 +63,45 @@ func (h *AgentHooks) attachLaunch(kind, cwd string, launch *mcpLaunch, env map[s
 	return nil
 }
 
-// commandScript is the script Claude and Codex hooks run. Codex trusts a hook
-// by its command, so the script keeps one path.
+// claudeHook is the hook each event of a Claude launch runs. Claude passes a
+// command without arguments to Git Bash or PowerShell, and starts one with
+// arguments itself.
+func (h *AgentHooks) claudeHook() (map[string]any, error) {
+	hook := map[string]any{"type": "command", "timeout": 10}
+	if runtime.GOOS == "windows" {
+		executable, err := os.Executable()
+		hook["command"], hook["args"] = executable, []any{AgentHookMode, "claude"}
+		return hook, err
+	}
+	script, err := h.commandScript("claude")
+	hook["command"] = hookCommand(script)
+	return hook, err
+}
+
+func (h *AgentHooks) codexCommand() (string, error) {
+	if runtime.GOOS == "windows" {
+		executable, err := os.Executable()
+		return codexWindowsCommand(executable), err
+	}
+	script, err := h.commandScript("codex")
+	return hookCommand(script), err
+}
+
+// codexWindowsCommand spells the hook for both shells Codex may run it in.
+// PowerShell cannot start a quoted path without an operator that cmd refuses,
+// so cmd starts it: `--%` passes the rest on as written, and cmd ignores it.
+// The `@` keeps cmd from removing the quotes.
+func codexWindowsCommand(executable string) string {
+	return windowsSystemProgram("cmd.exe") + ` --% /d /v:off /c @"` + executable + `" ` + AgentHookMode + " codex"
+}
+
+// commandScript is the script Claude and Codex hooks run outside Windows. Codex
+// trusts a hook by its command, so the script keeps one path.
 func (h *AgentHooks) commandScript(kind string) (string, error) {
-	filename := nativeCommandFilename(kind)
-	path := filepath.Join(h.root, filename)
+	path := filepath.Join(h.root, nativeCommandFilename(kind))
 	h.installMu.Lock()
 	defer h.installMu.Unlock()
-	return path, reconcileHookAsset(path, nativeCommandMarker(filename), []byte(nativeCommandScript(kind)))
+	return path, reconcileHookAsset(path, nativeCommandMarker, []byte(nativeCommandScript(kind)))
 }
 
 func (h *AgentHooks) pluginAsset(name string, plugin []byte) (string, error) {
@@ -113,17 +152,17 @@ func codexHookOverrides(command string) []string {
 	trust := make([]string, 0, len(codexLaunchEvents))
 	for _, event := range codexLaunchEvents {
 		overrides = append(overrides, fmt.Sprintf("hooks.%s=[{hooks=[{type=\"command\",command=%s,timeout=10}]}]", event[0], mcpJSON(command)))
-		key := fmt.Sprintf("%s:%s:0:0", codexSessionFlags, event[1])
+		key := fmt.Sprintf("%s:%s:0:0", codexSessionFlags(), event[1])
 		trust = append(trust, fmt.Sprintf("%s={trusted_hash=%s}", mcpJSON(key), mcpJSON(nativeCodexTrustHash(event[1], command, 10))))
 	}
 	// A dotted key would split the source path at its file extension.
 	return append(overrides, "hooks.state={"+strings.Join(trust, ",")+"}")
 }
 
-// addClaudeHooks adds the hook command to the events Claude reports, after
-// the hooks the user's settings already have. Hooks of a shape Claude would
-// refuse are left as they are, so Claude says why.
-func addClaudeHooks(settings map[string]any, command string) {
+// addClaudeHooks adds hook to the events Claude reports, after the hooks the
+// user's settings already have. Hooks of a shape Claude would refuse are left
+// as they are, so Claude says why.
+func addClaudeHooks(settings map[string]any, hook map[string]any) {
 	hooks, ok := settings["hooks"].(map[string]any)
 	if settings["hooks"] == nil {
 		hooks, ok = map[string]any{}, true
@@ -138,7 +177,7 @@ func addClaudeHooks(settings map[string]any, command string) {
 	}
 	for _, event := range nativeClaudeEvents {
 		entries, _ := hooks[event].([]any)
-		hooks[event] = append(entries, map[string]any{"hooks": []any{map[string]any{"type": "command", "command": command, "timeout": 10}}})
+		hooks[event] = append(entries, map[string]any{"hooks": []any{hook}})
 	}
 	settings["hooks"] = hooks
 }

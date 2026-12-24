@@ -251,9 +251,6 @@ func TestAgentHooksRemovalKeepsSettingsAfterAnOrphanMarker(t *testing.T) {
 // A resumed Terminal Chat continues the conversation its hook reported.
 func TestClaudeLaunchHookSavesItsSessionForRecovery(t *testing.T) {
 	t.Parallel()
-	if _, err := os.Stat("/bin/sh"); err != nil {
-		t.Skip("command hook requires a POSIX shell")
-	}
 	root := t.TempDir()
 	hooks, err := NewAgentHooks(filepath.Join(root, "agent-hooks"))
 	if err != nil {
@@ -264,11 +261,19 @@ func TestClaudeLaunchHookSavesItsSessionForRecovery(t *testing.T) {
 	if err := hooks.attachLaunch("claude", root, &launch, map[string]string{}); err != nil {
 		t.Fatal(err)
 	}
-	script := filepath.Join(hooks.root, "hearth-agent-session-claude.sh")
-	if !strings.Contains(strings.Join(launch.arguments, " "), hookCommand(script)) {
-		t.Fatalf("the launch does not run the hook script: %q", launch.arguments)
+	var settings struct {
+		Hooks map[string][]struct {
+			Hooks []struct {
+				Command string
+				Args    []string
+			}
+		}
 	}
-	store, _ := sqliteFixture(t)
+	if len(launch.arguments) != 2 || json.Unmarshal([]byte(launch.arguments[1]), &settings) != nil || len(settings.Hooks["SessionStart"]) != 1 {
+		t.Fatalf("the launch registers no hook: %q", launch.arguments)
+	}
+	hook := settings.Hooks["SessionStart"][0].Hooks[0]
+	store := sqliteOpen(t, filepath.Join(t.TempDir(), "recovery.sqlite"))
 	seedSQLiteWorktrees(t, store, "worktree")
 	token, env, err := hooks.register("claude")
 	if err != nil {
@@ -280,7 +285,11 @@ func TestClaudeLaunchHookSavesItsSessionForRecovery(t *testing.T) {
 		base: terminalRecovery{kind: "claude", cwd: root,
 			metadata: terminalRecoveryMetadata{ProviderInstanceID: "claude-instance"}},
 	})
-	cmd := exec.Command("/bin/sh", script)
+	// Claude starts a hook with arguments itself, and any other in a shell.
+	cmd := exec.Command(hook.Command, hook.Args...)
+	if hook.Args == nil {
+		cmd = exec.Command("/bin/sh", "-c", hook.Command)
+	}
 	cmd.Env = env
 	cmd.Stdin = strings.NewReader(`{"hook_event_name":"SessionStart","session_id":"claude-previous-conversation"}`)
 	if err := cmd.Run(); err != nil {
@@ -647,8 +656,11 @@ func TestClaudeLaunchHooksKeepTheUserSettings(t *testing.T) {
 				stop = append(stop, hook.Command)
 			}
 		}
-		script := hookCommand(filepath.Join(hooks.root, nativeCommandFilename("claude")))
-		if !slices.Equal(settings.Permissions.Allow, []string{"Bash"}) || !slices.Equal(stop, []string{"user-owned", script}) || len(settings.Hooks) != len(nativeClaudeEvents) {
+		hook, err := hooks.claudeHook()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(settings.Permissions.Allow, []string{"Bash"}) || !slices.Equal(stop, []string{"user-owned", hook["command"].(string)}) || len(settings.Hooks) != len(nativeClaudeEvents) {
 			t.Fatalf("merged settings lost the user's or the status hooks: %s", raw)
 		}
 	}
@@ -711,7 +723,11 @@ func TestCodexTrustsTheLaunchHooks(t *testing.T) {
 	}
 	home := t.TempDir()
 	args := []string{"app-server"}
-	for _, override := range codexHookOverrides(hookCommand(filepath.Join(t.TempDir(), "hook.sh"))) {
+	command, err := (&AgentHooks{root: t.TempDir()}).codexCommand()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, override := range codexHookOverrides(command) {
 		args = append(args, "--config", override)
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)

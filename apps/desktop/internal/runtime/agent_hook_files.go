@@ -27,9 +27,8 @@ var nativePiExtension []byte
 //go:embed assets/agent-spool.js
 var hookSpoolWriter []byte
 
-//go:embed assets/agent-hook.ps1
-var windowsHook string
-
+// nativeCommandFilename names the script hooks run. On Windows only earlier
+// releases ran one, and removeInstalled still looks for its command.
 func nativeCommandFilename(kind string) string {
 	suffix := ".sh"
 	if runtime.GOOS == "windows" {
@@ -38,12 +37,7 @@ func nativeCommandFilename(kind string) string {
 	return "hearth-agent-session-" + kind + suffix
 }
 
-func nativeCommandMarker(filename string) string {
-	if filepath.Ext(filename) == ".ps1" {
-		return "# " + hookMarker + "\n"
-	}
-	return "#!/bin/sh\n# " + hookMarker + "\n"
-}
+const nativeCommandMarker = "#!/bin/sh\n# " + hookMarker + "\n"
 
 func hookTarget(kind string, env map[string]string, home, cwd string) agentHookTarget {
 	var key, fallback string
@@ -271,12 +265,16 @@ func (h *AgentHooks) removeCommandHooks(target agentHookTarget) error {
 	return writeHookFile(path, append(next, '\n'))
 }
 
-func nativePowerShellPrefix() string {
+func windowsSystemProgram(name ...string) string {
 	root := os.Getenv("SystemRoot")
 	if root == "" {
 		root = `C:\Windows`
 	}
-	return `"` + filepath.Join(root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe") + `" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "`
+	return filepath.Join(append([]string{root, "System32"}, name...)...)
+}
+
+func nativePowerShellPrefix() string {
+	return `"` + windowsSystemProgram("WindowsPowerShell", "v1.0", "powershell.exe") + `" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "`
 }
 
 func hookCommand(path string) string {
@@ -287,18 +285,11 @@ func hookCommand(path string) string {
 }
 
 func nativeCommandScript(kind string) string {
-	if runtime.GOOS == "windows" {
-		reply := ""
-		if kind == "claude" {
-			reply = "[Console]::Out.WriteLine('{}')"
-		}
-		return strings.NewReplacer("__AGENT__", kind, "__REPLY__", reply).Replace(windowsHook)
-	}
 	reply := ""
 	if kind == "claude" {
 		reply = "printf '{}\\n'\n"
 	}
-	return "#!/bin/sh\n# " + hookMarker + "\n" + reply +
+	return nativeCommandMarker + reply +
 		`[ -n "$HEARTH_AGENT_SESSION_TOKEN" ] || exit 0
 [ -n "$HEARTH_AGENT_SESSION_ENDPOINT" ] || exit 0
 LC_ALL=C
