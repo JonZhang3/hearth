@@ -61,7 +61,7 @@ func parseChatNotificationTarget(id string) (chatNotificationTarget, bool) {
 }
 
 func (d *desktop) mountNotifications() {
-	if err := platform.PrepareNotificationIdentity(); err != nil {
+	if err := platform.PrepareNotificationIdentity(mygo.App.Name()); err != nil {
 		log.Printf("notification identity: %v", err)
 	}
 	d.notifications = notificationState{chats: app.NewChatNotificationTracker(), terminals: app.NewTerminalNotificationTracker(), inFlight: map[string]bool{}, unread: map[string]string{}}

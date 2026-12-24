@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,6 +17,8 @@ import (
 	"time"
 	"unicode/utf16"
 	"unsafe"
+
+	"golang.org/x/sys/windows/registry"
 )
 
 var windowsPermissionRead struct {
@@ -34,15 +37,36 @@ var notificationIdentity struct {
 
 // PrepareNotificationIdentity associates the OS query and delivery process with
 // this application's identity before its windows or notification trays exist.
-func PrepareNotificationIdentity() error {
+// name is what notifications and the notification settings call it.
+func PrepareNotificationIdentity(name string) error {
 	notificationIdentity.once.Do(func() {
+		notificationIdentity.err = registerNotificationIdentity(name)
 		identifier, _ := syscall.UTF16PtrFromString(notificationAppID)
 		result, _, _ := syscall.NewLazyDLL("shell32.dll").NewProc("SetCurrentProcessExplicitAppUserModelID").Call(uintptr(unsafe.Pointer(identifier)))
 		if int32(uint32(result)) < 0 {
-			notificationIdentity.err = errors.New("cannot configure Windows notification identity")
+			notificationIdentity.err = errors.Join(notificationIdentity.err, errors.New("cannot configure Windows notification identity"))
 		}
 	})
 	return notificationIdentity.err
+}
+
+// registerNotificationIdentity gives the identity its name and icon for this
+// user. No installer sets them on a shortcut, and Windows shows the identifier
+// itself and no icon without them. The icon is packaged beside the executable.
+func registerNotificationIdentity(name string) error {
+	executable, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	key, _, err := registry.CreateKey(registry.CURRENT_USER, `Software\Classes\AppUserModelId\`+notificationAppID, registry.SET_VALUE)
+	if err != nil {
+		return fmt.Errorf("register the Windows notification identity: %w", err)
+	}
+	defer func() { _ = key.Close() }()
+	if err := errors.Join(key.SetStringValue("DisplayName", name), key.SetStringValue("IconUri", filepath.Join(filepath.Dir(executable), "Hearth.png"))); err != nil {
+		return fmt.Errorf("register the Windows notification identity: %w", err)
+	}
+	return nil
 }
 
 // ReadNotificationPermission reads WinRT settings for this application's own
@@ -59,10 +83,6 @@ func ReadNotificationPermission(request bool, done func(NotificationPermission))
 	windowsPermissionRead.Unlock()
 	go func() {
 		status := NotificationPermission{Authorization: "unknown", Alert: "unknown", Sound: "unknown"}
-		if PrepareNotificationIdentity() != nil {
-			completeWindowsPermissionRead(status)
-			return
-		}
 		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 		defer cancel()
 		root := os.Getenv("SystemRoot")
