@@ -284,6 +284,7 @@ func (d *desktop) openLinkedFile(worktree string, target c.TerminalLink, sidebar
 		if opened == nil {
 			return
 		}
+		d.revealOpenedTab(worktree, opened.ID)
 		if file := d.explorer.files[opened.ID]; file != nil && file.failure != "" {
 			file.closePreviews()
 			delete(d.explorer.files, opened.ID)

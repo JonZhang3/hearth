@@ -469,7 +469,7 @@ func (d *desktop) openCommandOutput(worktree string, run c.ScriptRun) {
 		Layout:       c.TerminalLayoutNode{Kind: "leaf", PaneID: c.ScriptRunPaneID},
 		Panes:        []c.TerminalPaneConfig{{ID: c.ScriptRunPaneID, Target: target, Cwd: c.TerminalCwd{Kind: "worktree"}, CreatedAt: now}},
 	}
-	d.changeChatView(worktree, func(current *c.ChatView) (*c.ChatView, error) {
+	d.openViewTab(worktree, func(current *c.ChatView) (*c.ChatView, error) {
 		if viewHasTab(current, tab.ID) {
 			return core.ActivateViewTab(current, tab.ID)
 		}

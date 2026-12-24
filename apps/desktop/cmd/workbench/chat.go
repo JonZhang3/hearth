@@ -686,6 +686,7 @@ func (d *desktop) activateChatTab(id string) {
 		return
 	}
 	session := d.presentedChatView()
+	d.revealMainTab(session, id)
 	for _, raw := range session.Tabs {
 		if target, ok := raw.(*c.ChatTab); ok && target.ID == id {
 			if d.mirrorBeforeChatNavigation(target.ThreadID, func() {

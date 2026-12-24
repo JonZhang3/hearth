@@ -305,7 +305,7 @@ func (d *desktop) sourceOpenDiffWithExpansion(worktree string, src c.GitDiffSour
 	if collection != "" {
 		tab.Collection = &collection
 	}
-	d.changeChatView(worktree, func(current *c.ChatView) (*c.ChatView, error) {
+	d.openViewTab(worktree, func(current *c.ChatView) (*c.ChatView, error) {
 		for _, item := range current.Tabs {
 			tab, ok := item.(*c.GitDiffTab)
 			if !ok || tab.WorktreeID != worktree || tab.Source.Kind != src.Kind {

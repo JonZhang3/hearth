@@ -217,6 +217,24 @@ func (d *desktop) changeChatView(id string, change func(*c.ChatView) (*c.ChatVie
 	d.flushWorktreeWrites()
 }
 
+// openViewTab is changeChatView for a change that shows a Tab the person asked
+// for.
+func (d *desktop) openViewTab(id string, change func(*c.ChatView) (*c.ChatView, error)) {
+	var shown string
+	d.worktreeWrites = append(d.worktreeWrites, viewWrite{
+		worktreeID: id,
+		transform: func(current *c.ChatView) (*c.ChatView, error) {
+			next, err := change(current)
+			if err == nil && next != nil {
+				shown = optionalID(next.ActiveTabID)
+			}
+			return next, err
+		},
+		finished: func() { d.revealOpenedTab(id, shown) },
+	})
+	d.flushWorktreeWrites()
+}
+
 func (d *desktop) persistWorktreeChange(ctx context.Context, id string, change func(*c.ChatView) (*c.ChatView, error)) (*c.ChatView, error) {
 	current, err := d.client.GetChatView(ctx, id)
 	if err != nil {
