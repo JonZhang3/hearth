@@ -8,6 +8,7 @@ import (
 	"strings"
 	"unsafe"
 
+	"github.com/JonZhang3/hearth/apps/desktop/internal/runtime/processes"
 	"golang.org/x/sys/windows"
 )
 
@@ -148,7 +149,7 @@ func parseWindowsListeners(table []byte, ipv6 bool) []webListener {
 func processDirectories(_ context.Context, pids []int) map[int]string {
 	dirs := map[int]string{}
 	for _, pid := range pids {
-		if dir, _, ok := windowsProcessParameters(pid); ok && dir != "" {
+		if dir := windowsProcessDirectory(pid); dir != "" {
 			// A directory other than a drive's root ends in a separator.
 			if len(dir) > 3 {
 				dir = strings.TrimSuffix(dir, `\`)
@@ -168,8 +169,8 @@ func processStartMicros(pid int) int64 {
 // listenerArguments reads a process's argv, which names the script an
 // interpreter runs.
 func listenerArguments(pid int) []string {
-	_, line, ok := windowsProcessParameters(pid)
-	if !ok || line == "" {
+	line := processes.CommandLine(pid)
+	if line == "" {
 		return nil
 	}
 	args, err := windows.DecomposeCommandLine(line)
@@ -179,12 +180,12 @@ func listenerArguments(pid int) []string {
 	return args
 }
 
-// windowsProcessParameters reads a process's working directory and command
-// line from its process parameters, which its PEB points to.
-func windowsProcessParameters(pid int) (dir, commandLine string, ok bool) {
+// windowsProcessDirectory reads a process's working directory from its process
+// parameters, which its PEB points to.
+func windowsProcessDirectory(pid int) string {
 	process, err := windows.OpenProcess(windows.PROCESS_QUERY_INFORMATION|windows.PROCESS_VM_READ, false, uint32(pid))
 	if err != nil {
-		return "", "", false
+		return ""
 	}
 	defer func() { _ = windows.CloseHandle(process) }()
 	read := func(address uintptr, into unsafe.Pointer, size uintptr) bool {
@@ -192,27 +193,25 @@ func windowsProcessParameters(pid int) (dir, commandLine string, ok bool) {
 	}
 	var basic windows.PROCESS_BASIC_INFORMATION
 	if windows.NtQueryInformationProcess(process, windows.ProcessBasicInformation, unsafe.Pointer(&basic), uint32(unsafe.Sizeof(basic)), nil) != nil {
-		return "", "", false
+		return ""
 	}
 	var peb windows.PEB
 	if !read(uintptr(unsafe.Pointer(basic.PebBaseAddress)), unsafe.Pointer(&peb), unsafe.Sizeof(peb)) {
-		return "", "", false
+		return ""
 	}
 	var parameters windows.RTL_USER_PROCESS_PARAMETERS
 	if !read(uintptr(unsafe.Pointer(peb.ProcessParameters)), unsafe.Pointer(&parameters), unsafe.Sizeof(parameters)) {
-		return "", "", false
+		return ""
 	}
-	text := func(value windows.NTUnicodeString) string {
-		if value.Length == 0 {
-			return ""
-		}
-		buffer := make([]uint16, value.Length/2)
-		if !read(uintptr(unsafe.Pointer(value.Buffer)), unsafe.Pointer(&buffer[0]), uintptr(value.Length)) {
-			return ""
-		}
-		return windows.UTF16ToString(buffer)
+	path := parameters.CurrentDirectory.DosPath
+	if path.Length == 0 {
+		return ""
 	}
-	return text(parameters.CurrentDirectory.DosPath), text(parameters.CommandLine), true
+	buffer := make([]uint16, path.Length/2)
+	if !read(uintptr(unsafe.Pointer(path.Buffer)), unsafe.Pointer(&buffer[0]), uintptr(path.Length)) {
+		return ""
+	}
+	return windows.UTF16ToString(buffer)
 }
 
 // processEnvironment is not read on this platform.

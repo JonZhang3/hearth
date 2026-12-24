@@ -59,6 +59,8 @@ func endStrayCommands(cmd *exec.Cmd, since time.Time) {
 	// first would let it go on to its next command.
 	settled, deadline := time.Now().Add(500*time.Millisecond), time.Now().Add(2*time.Second)
 	for ; time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		// Listed before the table, which then has each of them and its parent.
+		running := tree.Processes()
 		table, ok := processTable()
 		if !ok {
 			return
@@ -69,7 +71,7 @@ func endStrayCommands(cmd *exec.Cmd, since time.Time) {
 		}
 		started, owned := map[int]int64{}, 0
 		var strays []int
-		for _, pid := range tree.Processes() {
+		for _, pid := range running {
 			start := processStartMicros(pid)
 			if pid == root || start < since.UnixMicro() {
 				continue

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	c "github.com/JonZhang3/hearth/internal/contracts"
+	"github.com/google/uuid"
 	"golang.org/x/sys/windows"
 )
 
@@ -60,6 +61,16 @@ func init() {
 		}
 		fmt.Println(command.Process.Pid)
 		os.Exit(0)
+	case "busy provider":
+		// It starts one short program after another, as an extension may, and
+		// tells when one did not end by itself.
+		fmt.Println("ready")
+		for {
+			if err := exec.Command("cmd.exe", "/d", "/c", "exit 0").Run(); err != nil {
+				_ = os.WriteFile("stopped", []byte(err.Error()), 0o600)
+				time.Sleep(time.Minute)
+			}
+		}
 	case "command":
 		time.Sleep(time.Minute)
 		os.Exit(0)
@@ -80,7 +91,7 @@ func TestStoppedLineProcessEndsItsCommands(t *testing.T) {
 	}
 	defer func() { _ = windows.CloseHandle(command) }()
 	p.end()
-	if ended, _ := windows.WaitForSingleObject(command, 0); ended != windows.WAIT_OBJECT_0 {
+	if ended, _ := windows.WaitForSingleObject(command, 1000); ended != windows.WAIT_OBJECT_0 {
 		_ = windows.TerminateProcess(command, 1)
 		t.Fatal("the command kept running after its Chat stopped")
 	}
@@ -156,5 +167,63 @@ func TestEndedLineProcessSavesItsConversation(t *testing.T) {
 	p.end()
 	if _, err := os.Stat(filepath.Join(dir, "saved")); err != nil {
 		t.Fatalf("the conversation was not saved: %v", err)
+	}
+}
+
+// What a CLI starts while Hearth looks for strays is still the CLI's own.
+func TestStoppedReplyKeepsWhatTheProviderStarts(t *testing.T) {
+	dir := t.TempDir()
+	reply := time.Now()
+	p, read := startFixtureProvider(t, "busy provider", dir)
+	read()
+	for range 6 {
+		endStrayCommands(p.cmd, reply)
+	}
+	if raw, err := os.ReadFile(filepath.Join(dir, "stopped")); err == nil {
+		t.Fatalf("a program the Provider had just started was ended: %s", raw)
+	}
+}
+
+// A CLI in an administrator's terminal lets this user read only what Windows
+// tells about every process. It writes its session all the same.
+func TestProtectedProviderIsAnotherWriter(t *testing.T) {
+	account, err := windows.GetCurrentProcessToken().GetTokenUser()
+	if err != nil {
+		t.Fatal(err)
+	}
+	protect := func(cmd *exec.Cmd) {
+		t.Helper()
+		rules, err := windows.SecurityDescriptorFromString(fmt.Sprintf("D:P(A;;0x%x;;;%s)", windows.PROCESS_QUERY_LIMITED_INFORMATION|windows.PROCESS_TERMINATE|windows.SYNCHRONIZE, account.User.Sid))
+		if err != nil {
+			t.Fatal(err)
+		}
+		list, _, err := rules.DACL()
+		if err != nil {
+			t.Fatal(err)
+		}
+		process, err := windows.OpenProcess(windows.WRITE_DAC, false, uint32(cmd.Process.Pid))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = windows.CloseHandle(process) }()
+		if err := windows.SetSecurityInfo(process, windows.SE_KERNEL_OBJECT, windows.DACL_SECURITY_INFORMATION, nil, nil, list, nil); err != nil {
+			t.Fatal(err)
+		}
+		if other, err := windows.OpenProcess(windows.PROCESS_VM_READ, false, uint32(cmd.Process.Pid)); err == nil {
+			_ = windows.CloseHandle(other)
+			t.Skip("this user reads every process")
+		}
+	}
+	dir, session := t.TempDir(), uuid.NewString()
+	protect(startSessionWriter(t, dir, "claude", "--resume", session))
+	protect(startSessionWriter(t, dir, filepath.Join("node_modules", "@earendil-works", "pi-coding-agent", "dist", "cli.js")))
+	if status := fileSessionAccess(t.Context(), "claude", session, dir, 0); status != "occupied" {
+		t.Errorf("Claude's session reads as %s, want occupied", status)
+	}
+	if status := fileSessionAccess(t.Context(), "claude", uuid.NewString(), dir, 0); status != "available" {
+		t.Errorf("another Claude session reads as %s, want available", status)
+	}
+	if status := fileSessionAccess(t.Context(), "pi", "session.jsonl", dir, 0); status != "unknown" {
+		t.Errorf("a session of Pi's directory reads as %s, want unknown", status)
 	}
 }

@@ -78,15 +78,31 @@ func windowsRendererToken(pid uint32, created int64) string {
 	if windows.GetProcessTimes(process, &start, &exit, &kernel, &user) != nil || int64(start.HighDateTime)<<32|int64(start.LowDateTime) != created {
 		return ""
 	}
-	// A command line has at most 32767 characters and follows its header.
-	buffer := make([]byte, 64<<10+int(unsafe.Sizeof(windows.NTUnicodeString{})))
-	if windows.NtQueryInformationProcess(process, windows.ProcessCommandLineInformation, unsafe.Pointer(&buffer[0]), uint32(len(buffer)), nil) != nil {
-		return ""
-	}
-	for _, arg := range strings.Fields((*windows.NTUnicodeString)(unsafe.Pointer(&buffer[0])).String()) {
+	for _, arg := range strings.Fields(commandLine(process)) {
 		if token, ok := strings.CutPrefix(arg, "--hearth-renderer="); ok {
 			return token
 		}
 	}
 	return ""
+}
+
+// CommandLine reads the command line of pid, or nothing if it is not known.
+// Unlike the memory of a process, Windows also tells it about one that runs as
+// administrator.
+func CommandLine(pid int) string {
+	process, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid))
+	if err != nil {
+		return ""
+	}
+	defer func() { _ = windows.CloseHandle(process) }()
+	return commandLine(process)
+}
+
+func commandLine(process windows.Handle) string {
+	// It has at most 32767 characters and follows its header.
+	buffer := make([]byte, 64<<10+int(unsafe.Sizeof(windows.NTUnicodeString{})))
+	if windows.NtQueryInformationProcess(process, windows.ProcessCommandLineInformation, unsafe.Pointer(&buffer[0]), uint32(len(buffer)), nil) != nil {
+		return ""
+	}
+	return (*windows.NTUnicodeString)(unsafe.Pointer(&buffer[0])).String()
 }
