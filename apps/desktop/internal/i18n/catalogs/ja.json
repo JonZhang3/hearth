@@ -2062,6 +2062,7 @@
   "settings.skills.updates.labels.source": "提供元",
   "settings.skills.updates.labels.status": "更新状況",
   "settings.skills.updates.labels.updatedAt": "最終更新",
+  "settings.skills.updates.reasons.gitUnavailable": "Git がインストールされていないか、古すぎます。Git をインストールまたは更新してから再試行してください。",
   "settings.skills.updates.reasons.independentCopy": "この Skill は別のディレクトリからリンクされています。そちらでアップデートしてください。",
   "settings.skills.updates.reasons.installationFailed": "新しいバージョンをインストールできませんでした。現在のバージョンは変更されていません。",
   "settings.skills.updates.reasons.missingVersion": "インストール記録に有効なパスがありません。",

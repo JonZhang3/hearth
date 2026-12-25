@@ -6205,6 +6205,9 @@ func (t Translator) SettingsSkillsUpdatesLabelsStatus() string {
 func (t Translator) SettingsSkillsUpdatesLabelsUpdatedAt() string {
 	return catalog.Format(t.Locale, "settings.skills.updates.labels.updatedAt", map[string]any{})
 }
+func (t Translator) SettingsSkillsUpdatesReasonsGitUnavailable() string {
+	return catalog.Format(t.Locale, "settings.skills.updates.reasons.gitUnavailable", map[string]any{})
+}
 func (t Translator) SettingsSkillsUpdatesReasonsIndependentCopy() string {
 	return catalog.Format(t.Locale, "settings.skills.updates.reasons.independentCopy", map[string]any{})
 }

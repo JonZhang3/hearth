@@ -2062,6 +2062,7 @@
   "settings.skills.updates.labels.source": "来源",
   "settings.skills.updates.labels.status": "更新状态",
   "settings.skills.updates.labels.updatedAt": "上次更新",
+  "settings.skills.updates.reasons.gitUnavailable": "Git 不可用或版本过旧，请安装或更新 Git 后重试。",
   "settings.skills.updates.reasons.independentCopy": "这个 Skill 链接自其他目录，请在那里更新。",
   "settings.skills.updates.reasons.installationFailed": "新版本无法安装，当前版本未改动。",
   "settings.skills.updates.reasons.missingVersion": "安装记录缺少有效的路径。",

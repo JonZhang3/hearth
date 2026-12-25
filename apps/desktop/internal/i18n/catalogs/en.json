@@ -2062,6 +2062,7 @@
   "settings.skills.updates.labels.source": "Source",
   "settings.skills.updates.labels.status": "Update status",
   "settings.skills.updates.labels.updatedAt": "Last updated",
+  "settings.skills.updates.reasons.gitUnavailable": "Git is missing or too old. Install or update Git, then try again.",
   "settings.skills.updates.reasons.independentCopy": "This Skill is linked from another directory. Update it there.",
   "settings.skills.updates.reasons.installationFailed": "The new version could not be installed. The current one is unchanged.",
   "settings.skills.updates.reasons.missingVersion": "The installation record has no valid path.",

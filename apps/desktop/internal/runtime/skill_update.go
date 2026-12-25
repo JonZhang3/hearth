@@ -32,6 +32,7 @@ const (
 	skillIndependentCopy     = "independentCopy"
 	skillRepositoryMissing   = "repositoryUnavailable"
 	skillRemotePathMissing   = "remotePathMissing"
+	skillGitUnavailable      = "gitUnavailable"
 	skillNetworkFailed       = "network"
 	skillInstallationFailed  = "installationFailed"
 	skillUpdateLifetime      = 6 * time.Hour
@@ -219,20 +220,37 @@ func (s *SkillCatalog) checkUpdates(ctx context.Context, force bool) (any, error
 	return inventory, err
 }
 
+// skillGitUnusable is what Git writes when it cannot make a partial clone
+// because it is too old, and what macOS writes in place of Git until the
+// developer tools are installed and their license is accepted.
+var skillGitUnusable = []string{
+	"unknown option", "invalid filter-spec",
+	"No developer tools were found", "invalid active developer path", "agreed to the Xcode license",
+}
+
+// skillUpdateReason tells the person what to do about err.
 func skillUpdateReason(err error) string {
 	var reason skillUpdateError
 	if errors.As(err, &reason) {
 		return string(reason)
 	}
+	log.Printf("Check Skill updates: %v", err)
+	if errors.Is(err, exec.ErrNotFound) {
+		return skillGitUnavailable
+	}
 	var failure *projectGitFailure
 	if errors.As(err, &failure) {
+		for _, text := range skillGitUnusable {
+			if strings.Contains(failure.stderr, text) {
+				return skillGitUnavailable
+			}
+		}
 		for _, text := range []string{"Repository not found", "could not read Username", "Authentication failed", "terminal prompts disabled"} {
 			if strings.Contains(failure.stderr, text) {
 				return skillRepositoryMissing
 			}
 		}
 	}
-	log.Printf("Check Skill updates: %v", err)
 	return skillNetworkFailed
 }
 
