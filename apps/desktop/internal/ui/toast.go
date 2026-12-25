@@ -9,10 +9,12 @@ import (
 )
 
 type toastCard struct {
-	record             ToastRecord
-	exiting            time.Time
-	size               n.Rect
-	initial, multiline bool
+	record  ToastRecord
+	exiting time.Time
+	// natural is the outer size of the whole content. size is what the card
+	// shows or animates to: a card behind the front one borrows its size.
+	natural, size    n.Rect
+	shown, multiline bool
 	// Keep the last live placement while the other cards close the gap.
 	index         int
 	offset, scale float32
@@ -23,7 +25,10 @@ type ToasterState struct {
 	order                []string
 	expanded, wasFocused bool
 	collapseAt           time.Time
-	previous             n.FocusBookmark
+	// hold is the area that keeps the stack expanded. It only grows until the
+	// stack collapses, so closing a card never moves it from under the pointer.
+	hold     n.Rect
+	previous n.FocusBookmark
 }
 
 // Unmount releases this window's toast controls after the rest of its view is built.
@@ -80,7 +85,7 @@ func (t *Theme) Toaster(ctx *n.Context, store *ToastStore, state *ToasterState, 
 		if card == nil || card.exiting.IsZero() {
 			continue
 		}
-		if ctx.Preferences().ReduceMotion || ctx.Now().Sub(card.exiting) >= t.Tokens.Duration("motion-fast") {
+		if ctx.Preferences().ReduceMotion || ctx.Now().Sub(card.exiting) >= t.Tokens.Duration("motion-base") {
 			delete(state.cards, id)
 		} else {
 			order = append(order, id)
@@ -96,7 +101,7 @@ func (t *Theme) Toaster(ctx *n.Context, store *ToastStore, state *ToasterState, 
 			state.previous = ctx.SaveFocus()
 		}
 		state.wasFocused, state.expanded = false, false
-		state.collapseAt = time.Time{}
+		state.collapseAt, state.hold = time.Time{}, n.Rect{}
 		return
 	}
 	edge := t.Tokens.Color("edge-strong")
@@ -114,18 +119,26 @@ func (t *Theme) Toaster(ctx *n.Context, store *ToastStore, state *ToasterState, 
 		t.observeTransientInput(viewport)
 		var stack n.Element
 		var first n.Element
-		var hovered, keyboardFocused bool
+		var hovered, within, keyboardFocused bool
 		viewport.Children(func() {
 			stack = n.Column(ctx).AlignSelf(n.Center).Role(n.RoleList).PassThrough()
 			width, _ := ctx.Size()
-			stack.Width(min(420, max(0, width-32)))
+			stackWidth := min(420, max(0, width-32))
+			stack.Width(stackWidth)
 			stack.Children(func() {
 				expanded := state.expanded
 				offset := float32(0)
 				front := n.Rect{}
 				if len(visible) > 0 {
-					front = state.cards[visible[0].ID].size
+					front = state.cards[visible[0].ID].natural
 				}
+				if expanded {
+					// Take the pointer in the gaps and where a card just closed, so
+					// leaving the area rebuilds the view and starts the collapse.
+					area := n.Box(ctx.Key("hold")).Absolute().Top(0).LeftPercent(50).TranslatePercent(-50, 0).Size(state.hold.W, state.hold.H)
+					within = ctx.Preferences().Hover() && area.Hovered()
+				}
+				extent := n.Rect{}
 				for index, id := range order {
 					card := state.cards[id]
 					record := card.record
@@ -139,134 +152,153 @@ func (t *Theme) Toaster(ctx *n.Context, store *ToastStore, state *ToasterState, 
 							card.offset = offset
 							card.scale = 1
 						}
-						offset += toastHeight(card.size.H) + 8
 					}
-					hidden, y := card.hidden, card.offset
+					hidden := card.hidden
 					z := (3 - card.index) * 2
 					if leaving {
 						z++
 					}
+					enter := t.Tokens.Animation("motion-base", "easing-emphasized")
 					root := n.Column(ctx.Key(id)).Absolute().Top(0).LeftPercent(50).TranslatePercent(-50, 0).MaxWidthPercent(100).
 						Clip().Role(n.RoleListItem).IgnoreInput(hidden).AccessHidden(hidden || leaving).ZIndex(z).TransformOrigin(.5, 0)
+					// Fade the content and the glass over the flat surface of a card behind the front one.
+					reveal := float32(1)
 					if hidden {
+						reveal = 0
+					}
+					reveal = root.AnimateTo("reveal", reveal, enter)
+					if reveal == 0 {
 						root.Radius(RadiusXL).Background(stackSurface).Border(1, edge).TextColor(t.Tokens.Color("popover-foreground"))
 					} else {
 						t.popupSurface(ctx, root, RadiusXL, edge)
 					}
 					interactive := !hidden && !leaving
-					cardHovered := interactive && ctx.Preferences().Hover() && root.Hovered()
+					over := !hidden && ctx.Preferences().Hover() && root.Hovered()
+					cardHovered := over && !leaving
 					hovered = hovered || cardHovered
-					if leaving && card.size.W > 0 {
-						root.Size(card.size.W, card.size.H)
-					} else if hidden && front.W > 0 {
-						root.Size(front.W, front.H)
-					}
+					// The pointer stays in the stack while the card it closed fades under it.
+					within = within || over
 					t.Tokens.Elevate(root, "floating")
-					animation := t.Tokens.Animation("motion-base", "easing-emphasized")
-					if !ctx.Preferences().ReduceMotion {
-						root.Transition(n.ElementTransition{Size: true, Duration: animation.Duration, Ease: animation.Ease})
-					}
-					if !card.initial {
-						root.Jump("opacity", 0)
-						root.Jump("y", -8)
-						root.Jump("scale", .96)
-						card.initial = true
-					}
-					alpha, scale := float32(1), card.scale
-					if leaving {
-						alpha = 0
-						y -= 6
-						scale *= .97
-						animation.Duration = t.Tokens.Duration("motion-fast")
-						ctx.AnimationFrame()
-					}
-					if ctx.Preferences().ReduceMotion {
-						root.Opacity(alpha).Translate(0, y)
-					} else {
-						root.Opacity(root.AnimateTo("opacity", alpha, animation)).Translate(0, root.AnimateTo("y", y, animation))
-						v := root.AnimateTo("scale", scale, animation)
-						root.Scale(v, v)
-					}
+					var row n.Element
+					ready, multiline := false, card.multiline
 					root.Children(func() {
-						font := t.UIFontSize
-						messageLimit := max(48, func() float32 {
-							_, h := ctx.Size()
-							if expanded {
-								return (h-o.SafeTop-64)/float32(max(1, len(visible))) - 48
-							}
-							return h - o.SafeTop - 96
-						}())
-						detailed := record.Description != "" || record.DescriptionContent != nil || card.multiline
-						padding := float32(6)
-						if detailed {
-							padding = 10
+						if reveal > 0 && reveal < 1 {
+							n.Box(ctx.Key("veil")).Absolute().Fill().Background(stackSurface).Opacity(1 - reveal)
 						}
-						// A visible exit owns its hit area until the fade ends. Its controls
-						// are inert so a click cannot activate either card's action.
-						row := n.Row(ctx).IgnoreInput(leaving).Padding(padding, 7, padding, 10).Gap(8).AlignItems(n.Center)
-						if !ctx.Preferences().ReduceMotion {
-							row.Transition(n.ElementTransition{Position: true, Duration: animation.Duration, Ease: animation.Ease})
-						}
-						if hidden {
-							row.Opacity(0)
-						}
-						if detailed {
-							row.AlignItems(n.Start)
-						}
-						row.Children(func() {
-							icon, color := t.toastIcon(record.Type)
-							glyph := n.Box(ctx).Size(22, 22).Center().Radius(RadiusMD).Background(color.Alpha(.09)).Shrink(0).AccessHidden(true)
-							glyph.Children(func() {
-								e := n.Icon(ctx.Key(record.Type), icons.Get(icon, false)).Size(14, 14).TextColor(color)
-								t.toastSwap(ctx, e, 0, 0)
-							})
+						// Lay the content out at its own size whatever the card shows of it,
+						// so its text never wraps again while the card resizes.
+						content := n.Column(ctx.Key("content")).Absolute().Top(0).Left(0).Width(stackWidth - 2).AlignItems(n.Start).PassThrough()
+						content.Children(func() {
+							font := t.UIFontSize
+							messageLimit := max(48, func() float32 {
+								_, h := ctx.Size()
+								if expanded {
+									return (h-o.SafeTop-64)/float32(max(1, len(visible))) - 48
+								}
+								return h - o.SafeTop - 96
+							}())
+							detailed := record.Description != "" || record.DescriptionContent != nil || card.multiline
+							padding := float32(6)
 							if detailed {
-								glyph.Margin(max(0, (font*1.5-22)/2), 0, 0, 0)
+								padding = 10
 							}
-							n.Scroll(ctx).Column().MinWidth(0).MaxHeight(messageLimit).Grow(1).Scrollbars(ctx.Preferences().ScrollbarMode != n.ScrollbarDefault).Children(func() { t.toastMessage(ctx, card) })
-							if record.Action != nil {
-								action := t.Button(ctx, ButtonOptions{Label: record.Action.Label, Variant: ButtonSecondary, Size: "sm", Children: func() { n.Text(ctx, record.Action.Label) }}).MaxWidthPercent(30).MinHeight(28).NaturalHeight()
-								keyboardFocused = keyboardFocused || interactive && action.FocusVisible()
+							// A visible exit owns its hit area until the fade ends. Its controls
+							// are inert so a click cannot activate either card's action.
+							row = n.Row(ctx).MaxWidthPercent(100).Opacity(reveal).IgnoreInput(leaving).Padding(padding, 7, padding, 10).Gap(8).AlignItems(n.Center)
+							if detailed {
+								row.AlignItems(n.Start)
+							}
+							row.Children(func() {
+								icon, color := t.toastIcon(record.Type)
+								glyph := n.Box(ctx).Size(22, 22).Center().Radius(RadiusMD).Background(color.Alpha(.09)).Shrink(0).AccessHidden(true)
+								glyph.Children(func() {
+									e := n.Icon(ctx.Key(record.Type), icons.Get(icon, false)).Size(14, 14).TextColor(color)
+									t.toastSwap(ctx, e, 0, 0)
+								})
+								if detailed {
+									glyph.Margin(max(0, (font*1.5-22)/2), 0, 0, 0)
+								}
+								n.Scroll(ctx).Column().MinWidth(0).MaxHeight(messageLimit).Grow(1).Scrollbars(ctx.Preferences().ScrollbarMode != n.ScrollbarDefault).Children(func() { t.toastMessage(ctx, card) })
+								if record.Action != nil {
+									action := t.Button(ctx, ButtonOptions{Label: record.Action.Label, Variant: ButtonSecondary, Size: "sm", Children: func() { n.Text(ctx, record.Action.Label) }}).MaxWidthPercent(30).MinHeight(28).NaturalHeight()
+									keyboardFocused = keyboardFocused || interactive && action.FocusVisible()
+									if !first.Valid() && !hidden && !leaving {
+										first = action
+									}
+									if !hidden && !leaving && action.Clicked() {
+										store.RunAction(record.ID, record.Revision)
+									}
+								}
+								close := t.Button(ctx, ButtonOptions{Label: o.CloseLabel, Variant: ButtonGhost, MutedForeground: true, Size: "icon-xs", Children: func() { n.Icon(ctx, icons.Get("Cancel01Icon", false)).Size(14, 14) }})
+								keyboardFocused = keyboardFocused || interactive && close.FocusVisible()
 								if !first.Valid() && !hidden && !leaving {
-									first = action
+									first = close
 								}
-								if !hidden && !leaving && action.Clicked() {
-									store.RunAction(record.ID, record.Revision)
+								if detailed {
+									close.Margin(max(0, (font*1.5-24)/2), 0, 0, 0)
 								}
-							}
-							close := t.Button(ctx, ButtonOptions{Label: o.CloseLabel, Variant: ButtonGhost, MutedForeground: true, Size: "icon-xs", Children: func() { n.Icon(ctx, icons.Get("Cancel01Icon", false)).Size(14, 14) }})
-							keyboardFocused = keyboardFocused || interactive && close.FocusVisible()
-							if !first.Valid() && !hidden && !leaving {
-								first = close
-							}
-							if detailed {
-								close.Margin(max(0, (font*1.5-24)/2), 0, 0, 0)
-							}
-							quiet := record.Type == ToastSuccess && !detailed && record.Action == nil && (record.Duration == nil || *record.Duration > 0)
-							opacity := float32(1)
-							if quiet && ctx.Preferences().Hover() && !cardHovered && !root.FocusWithin() {
-								opacity = 0
-								close.PassThrough()
-							}
-							close.Opacity(close.AnimateTo("toast-close-opacity", opacity, n.Animation{Duration: t.Tokens.Duration("motion-base")}))
-							if !hidden && !leaving && close.Clicked() {
-								store.Dismiss(record.ID)
-							}
+								quiet := record.Type == ToastSuccess && !detailed && record.Action == nil && (record.Duration == nil || *record.Duration > 0)
+								opacity := float32(1)
+								if quiet && ctx.Preferences().Hover() && !cardHovered && !root.FocusWithin() {
+									opacity = 0
+									close.PassThrough()
+								}
+								close.Opacity(close.AnimateTo("toast-close-opacity", opacity, n.Animation{Duration: t.Tokens.Duration("motion-base")}))
+								if !hidden && !leaving && close.Clicked() {
+									store.Dismiss(record.ID)
+								}
+							})
 						})
 					})
 					if root.Shortcut(0, n.KeyEscape) && !hidden && !leaving {
 						store.Dismiss(record.ID)
 					}
 					if !leaving {
-						if bounds := root.LayoutBounds(); bounds.W > 0 && bounds.H > 0 {
-							if bounds.W != card.size.W || bounds.H != card.size.H {
+						// The row was measured without the card's border.
+						if b := row.LayoutBounds(); b.W > 0 && b.H > 0 {
+							if natural := (n.Rect{W: b.W + 2, H: b.H + 2}); natural != card.natural {
+								card.natural = natural
 								ctx.AnimationFrame()
 							}
-							card.size = bounds
+							// A title that turned out to wrap still changes the padding.
+							ready = card.multiline == multiline
 						}
+						card.size = card.natural
+						if hidden && front.W > 0 {
+							card.size = front
+						}
+						extent.W = max(extent.W, card.natural.W)
+						extent.H = offset + toastHeight(card.natural.H)
+						offset = extent.H + 8
 					}
+					if !card.shown && !ready {
+						// Its size is not known yet.
+						root.Opacity(0)
+						ctx.AnimationFrame()
+						continue
+					}
+					alpha, y, scale := float32(1), card.offset, card.scale
+					if !card.shown {
+						root.Jump("opacity", 0)
+						root.Jump("y", y-8)
+						root.Jump("scale", scale*.96)
+						card.shown = true
+					}
+					motion := enter
+					if leaving {
+						alpha, y, scale = 0, y-6, scale*.97
+						// Start fading at once: the cards closing the gap already move here.
+						motion = t.Tokens.Animation("motion-base", "easing-device")
+						ctx.AnimationFrame()
+					}
+					// AnimateTo shows the target at once while the desktop asks for less motion.
+					root.Size(root.AnimateTo("width", card.size.W, enter), root.AnimateTo("height", card.size.H, enter))
+					root.Opacity(root.AnimateTo("opacity", alpha, motion)).Translate(0, root.AnimateTo("y", y, motion))
+					v := root.AnimateTo("scale", scale, motion)
+					root.Scale(v, v)
 				}
 				if expanded {
+					state.hold.W, state.hold.H = max(state.hold.W, extent.W), max(state.hold.H, extent.H)
 					stack.Height(offset)
 				} else {
 					stack.Height(toastHeight(front.H) + float32(max(0, len(visible)-1))*6)
@@ -296,10 +328,12 @@ func (t *Theme) Toaster(ctx *n.Context, store *ToastStore, state *ToasterState, 
 		state.wasFocused = focused
 		paused := ctx.WindowActive() && (hovered || keyboardFocused)
 		store.SetPaused(paused)
-		expanded := paused
-		if !expanded && state.expanded && len(visible) > 1 && ctx.WindowActive() {
-			// Keep the stack open across the gaps between cards without
-			// extending the lifetime of a toast outside its hit area.
+		// Inside the area the stack stays open, but only a card or the keyboard
+		// pauses the timers.
+		held := state.expanded && len(visible) > 1 && ctx.WindowActive()
+		expanded := paused || held && within
+		if !expanded && held {
+			// Allow a brief slip out of the area.
 			if state.collapseAt.IsZero() {
 				state.collapseAt = ctx.Now().Add(t.Tokens.Duration("motion-fast"))
 			}
@@ -311,7 +345,7 @@ func (t *Theme) Toaster(ctx *n.Context, store *ToastStore, state *ToasterState, 
 			state.collapseAt = time.Time{}
 		}
 		if expanded != state.expanded {
-			state.expanded = expanded
+			state.expanded, state.hold = expanded, n.Rect{}
 			ctx.AnimationFrame()
 		}
 	})
