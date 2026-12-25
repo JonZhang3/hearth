@@ -94,8 +94,7 @@ func (d *desktop) loadSettingsMcp(force bool) {
 		providers := []c.ProviderSettingsEntry{}
 		if err == nil {
 			for _, provider := range entries {
-				// Hearth cannot read or change Antigravity's MCP servers yet.
-				if provider.Config.Enabled && provider.TerminalLaunchable && provider.Config.Kind != "antigravity" {
+				if provider.Config.Enabled && provider.TerminalLaunchable {
 					providers = append(providers, provider)
 				}
 			}

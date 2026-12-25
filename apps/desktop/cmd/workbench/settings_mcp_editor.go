@@ -383,6 +383,8 @@ func (d *desktop) mcpEditorManagement(ctx *n.Context, e *mcpSettingsEditor) {
 		})
 		if e.edit.ManagedID != "" {
 			d.mcpAuthorization(ctx, e.edit.ManagedID, e.edit.Name, e.edit.AuthState, e.saving)
+		} else if slices.ContainsFunc(e.edit.Members, func(m c.McpEditMember) bool { return m.Kind == "antigravity" }) {
+			// Hearth cannot take over a server that Antigravity goes on loading.
 		} else if t.Button(ctx, u.ButtonOptions{Label: tr.SettingsMcpAdopt(), Variant: u.ButtonOutline, Disabled: e.saving}).Shrink(0).Clicked() {
 			d.adoptMcp(e)
 		}
@@ -429,8 +431,21 @@ func (d *desktop) mcpEditorStdioFields(ctx *n.Context, e *mcpSettingsEditor) {
 	})
 	d.mcpEditorList(ctx.Key("args"), e, &e.args, tr.SettingsMcpArgs(), tr.SettingsMcpAddArgument(), false)
 	d.mcpEditorList(ctx.Key("env"), e, &e.env, tr.SettingsMcpEnv(), tr.SettingsMcpAddEnvironmentVariable(), true)
-	d.mcpEditorList(ctx.Key("envVars"), e, &e.envVars, tr.SettingsMcpEnvVars(), tr.SettingsMcpAddVariable(), false)
+	if len(e.envVars) != 0 || d.mcpSupportsVariableNames(e, false) {
+		d.mcpEditorList(ctx.Key("envVars"), e, &e.envVars, tr.SettingsMcpEnvVars(), tr.SettingsMcpAddVariable(), false)
+	}
 	d.mcpEditorWorkingDirectory(ctx.Key("cwd"), e)
+}
+
+// mcpSupportsVariableNames tells whether the server can name an environment variable
+// to read a value from: Hearth reads it itself, or one of the Agents can.
+func (d *desktop) mcpSupportsVariableNames(e *mcpSettingsEditor, managed bool) bool {
+	if e.edit != nil {
+		return e.edit.ManagedID != "" || slices.ContainsFunc(e.edit.Members, func(member c.McpEditMember) bool { return c.McpSupportsVariableNames(member.Kind) })
+	}
+	return managed || len(e.selected) == 0 || slices.ContainsFunc(d.settings.mcp.providers, func(provider c.ProviderSettingsEntry) bool {
+		return slices.Contains(e.selected, provider.Config.InstanceID) && c.McpSupportsVariableNames(provider.Config.Kind)
+	})
 }
 
 func (d *desktop) mcpEditorWorkingDirectory(ctx *n.Context, e *mcpSettingsEditor) {
@@ -462,12 +477,17 @@ func (d *desktop) mcpEditorHTTPFields(ctx *n.Context, e *mcpSettingsEditor) {
 	tr := d.tr
 	d.mcpEditorManagement(ctx.Key("management"), e)
 	d.mcpLabeledInput(ctx.Key("url"), tr.SettingsMcpEndpoint(), "", &e.url, e.saving)
-	d.mcpLabeledInput(ctx.Key("bearer"), tr.SettingsMcpBearerTokenEnvVar(), tr.SettingsMcpVariableName(), &e.bearer, e.saving)
+	variables := d.mcpSupportsVariableNames(e, e.management == "hearth")
+	if e.bearer != "" || variables {
+		d.mcpLabeledInput(ctx.Key("bearer"), tr.SettingsMcpBearerTokenEnvVar(), tr.SettingsMcpVariableName(), &e.bearer, e.saving)
+	}
 	d.mcpEditorList(ctx.Key("headers"), e, &e.headers, tr.SettingsMcpHeaders(), tr.SettingsMcpAddEntry(), true)
 	if e.management == "hearth" && len(e.headers) != 0 {
 		d.theme.FieldDescription(ctx, tr.SettingsMcpPlaintextHeaders())
 	}
-	d.mcpEditorList(ctx.Key("envHeaders"), e, &e.envHeaders, tr.SettingsMcpEnvHeaders(), tr.SettingsMcpAddEntry(), true)
+	if len(e.envHeaders) != 0 || variables {
+		d.mcpEditorList(ctx.Key("envHeaders"), e, &e.envHeaders, tr.SettingsMcpEnvHeaders(), tr.SettingsMcpAddEntry(), true)
+	}
 }
 
 func (d *desktop) mcpLabeledInput(ctx *n.Context, label, placeholder string, value *string, disabled bool) {

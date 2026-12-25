@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"slices"
 	"strings"
@@ -341,6 +342,84 @@ func TestOpenCodeMcpTogglePreservesOwner(t *testing.T) {
 	raw, err := os.ReadFile(other)
 	if err != nil || string(raw) != theme {
 		t.Fatal("toggle or edit changed the theme document")
+	}
+}
+
+// Antigravity says "serverUrl" and "disabled" where the others say "url" and
+// "enabled", reads no references to variables, and cannot leave out one of its own
+// servers for a Chat.
+func TestAntigravityMcpKeepsItsOwnForm(t *testing.T) {
+	t.Parallel()
+	home := t.TempDir()
+	const kind = "antigravity"
+	s := mcpFixture(t, home, c.ProviderInstanceConfig{Kind: kind, InstanceID: kind, DisplayName: "Antigravity", Enabled: true, BinaryPath: "agy"})
+	file := filepath.Join(home, ".gemini", "config", "mcp_config.json")
+	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// Antigravity itself creates the file without content.
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	saved := func(want string) {
+		t.Helper()
+		var got, expected any
+		raw, err := os.ReadFile(file)
+		if err != nil || json.Unmarshal(raw, &got) != nil || json.Unmarshal([]byte(want), &expected) != nil || !reflect.DeepEqual(got, expected) {
+			t.Fatalf("the file holds %s, want %s: %v", raw, want, err)
+		}
+	}
+	refused := func(method string, input map[string]any, code string) {
+		t.Helper()
+		input["providerInstanceId"] = kind
+		raw, _ := json.Marshal(input)
+		var failure *c.RuntimeError
+		if _, err := s.Handle(t.Context(), c.Request{Method: "provider.mcp." + method, Params: raw}); !errors.As(err, &failure) || failure.Code != code {
+			t.Fatalf("%s: %v, want %s", method, err, code)
+		}
+	}
+	target := map[string]any{"providerInstanceId": kind, "name": "docs"}
+	mcpFixtureCall(t, s, "add", map[string]any{"providerInstanceId": kind, "name": "docs", "config": c.McpConfig{Type: "http", URL: "https://docs.example.com/mcp"}})
+	saved(`{"mcpServers":{"docs":{"serverUrl":"https://docs.example.com/mcp"}}}`)
+
+	// What Hearth does not know stays, and so does an address under the other name.
+	if err := os.WriteFile(file, []byte(`{"mcpServers":{"docs":{"url":"https://docs.example.com/mcp","timeoutSeconds":60}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	off := mcpFixtureCall(t, s, "setEnabled", map[string]any{"providerInstanceId": kind, "name": "docs", "enabled": false}).(c.McpInventory)
+	if len(off.Servers) != 1 || off.Servers[0].Enabled || off.Servers[0].Transport != "http" {
+		t.Fatalf("turned off, it shows as %+v", off.Servers)
+	}
+	saved(`{"mcpServers":{"docs":{"serverUrl":"https://docs.example.com/mcp","timeoutSeconds":60,"disabled":true}}}`)
+	edit := mcpFixtureCall(t, s, "editRead", target).(c.McpEditSnapshot)
+	edited := mcpFixtureCall(t, s, "editUpdate", map[string]any{"editId": edit.EditID, "config": c.McpConfig{Type: "http", URL: "https://new.example.com/mcp", Headers: map[string]string{"X-Key": "${KEY}"}}}).(c.McpEditResult)
+	if !edited.Complete {
+		t.Fatalf("the edit failed: %+v", edited.Members)
+	}
+	saved(`{"mcpServers":{"docs":{"serverUrl":"https://new.example.com/mcp","timeoutSeconds":60,"disabled":true,"headers":{"X-Key":"${KEY}"}}}}`)
+	mcpFixtureCall(t, s, "setEnabled", map[string]any{"providerInstanceId": kind, "name": "docs", "enabled": true})
+	saved(`{"mcpServers":{"docs":{"serverUrl":"https://new.example.com/mcp","timeoutSeconds":60,"headers":{"X-Key":"${KEY}"}}}}`)
+	if edit = mcpFixtureCall(t, s, "editRead", target).(c.McpEditSnapshot); edit.Config == nil || edit.Config.Headers["X-Key"] != "${KEY}" {
+		t.Fatalf("literal text reads as a reference: %+v", edit.Config)
+	}
+
+	refused("add", map[string]any{"name": "keyed", "config": c.McpConfig{Type: "http", URL: "https://docs.example.com/mcp", Bearer: "TOKEN"}}, "MCP_FIELDS_UNSUPPORTED")
+	refused("adopt", map[string]any{"name": "docs"}, "MCP_INTERFACE_UNAVAILABLE")
+	refused("add", map[string]any{"name": "docs", "management": "hearth", "config": c.McpConfig{Type: "http", URL: "https://docs.example.com/mcp"}}, "MCP_NAME_EXISTS")
+	refused("add", map[string]any{"name": "hearth_agents", "config": c.McpConfig{Type: "http", URL: "https://docs.example.com/mcp"}}, "MCP_NAME_RESERVED")
+
+	// One that Hearth manages reaches a Chat while it is on.
+	mcpFixtureCall(t, s, "add", map[string]any{"providerInstanceId": kind, "name": "managed", "management": "hearth", "config": c.McpConfig{Type: "http", URL: "https://docs.example.com/mcp"}})
+	for _, on := range []bool{true, false} {
+		mcpFixtureCall(t, s, "setEnabled", map[string]any{"providerInstanceId": kind, "name": "managed", "enabled": on})
+		launch, err := s.prepareLaunch(t.Context(), c.ProviderInstanceConfig{Kind: kind, InstanceID: kind}, home, map[string]string{"HOME": home, "USERPROFILE": home}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		launch.cleanup()
+		if on != (len(launch.acpServers) == 1) || on && launch.acpServers[0]["name"] != "hearth_managed_managed" {
+			t.Fatalf("on=%v: a Chat gets %v", on, launch.acpServers)
+		}
 	}
 }
 

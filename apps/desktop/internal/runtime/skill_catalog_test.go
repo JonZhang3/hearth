@@ -1122,6 +1122,61 @@ func TestDisabledSkillsApplyToProviderLaunch(t *testing.T) {
 		t.Fatalf("a Skill linked again after its removal is denied: %q", names)
 	}
 
+	// Antigravity gets a folder that excludes a Skill by the name of its folder. One
+	// it cannot exclude, or that shares the name with an enabled one, is named.
+	antigravityLaunch := func(cwd string) (exclude []string, rule string, added bool) {
+		t.Helper()
+		launch := mcpLaunch{cleanup: func() {}}
+		if err := service.skills.applyDisabled(t.Context(), c.ProviderInstanceConfig{Kind: "antigravity", InstanceID: "antigravity"}, cwd, env, &launch); err != nil {
+			t.Fatal(err)
+		}
+		folders, _ := filepath.Glob(filepath.Join(home, "antigravity", "*"))
+		if len(folders) != 1 {
+			t.Fatalf("one project has the folders %q", folders)
+		}
+		if added = len(launch.arguments) > 0; added && !slices.Equal(launch.arguments, []string{"--add-dir", folders[0]}) {
+			t.Fatalf("Antigravity arguments: %q", launch.arguments)
+		}
+		raw, err := os.ReadFile(filepath.Join(folders[0], ".agents", "skills.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var manifest struct{ Exclude []string }
+		if err := json.Unmarshal(raw, &manifest); err != nil || manifest.Exclude == nil {
+			t.Fatalf("Antigravity manifest %s: %v", raw, err)
+		}
+		text, err := os.ReadFile(filepath.Join(folders[0], ".agents", "rules", "hearth.md"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return manifest.Exclude, string(text), added
+	}
+	antigravityProject := t.TempDir()
+	if exclude, rule, added := antigravityLaunch(antigravityProject); !added || !slices.Equal(exclude, []string{"off-skill"}) || strings.Contains(rule, "turned off") {
+		t.Fatalf("Antigravity leaves out %q with the rule %q", exclude, rule)
+	}
+	cliSkill := filepath.Join(home, ".gemini", "skills", "cli-only", "SKILL.md")
+	write(cliSkill, "---\nname: cli-only\n---\n")
+	cliSkill = skillPath(cliSkill)
+	if err := storage.providers.SetSkillsDisabled(map[string]string{skillID("path\x00" + cliSkill): cliSkill}, true); err != nil {
+		t.Fatal(err)
+	}
+	same := filepath.Join(antigravityProject, ".agents", "skills", "off-skill")
+	write(filepath.Join(same, "SKILL.md"), "---\nname: off-skill\n---\n")
+	if exclude, rule, _ := antigravityLaunch(antigravityProject); len(exclude) != 0 || !strings.Contains(rule, cliSkill) || !strings.Contains(rule, off) || strings.Contains(rule, same) {
+		t.Fatalf("Antigravity leaves out %q with the rule %q", exclude, rule)
+	}
+	if err := storage.providers.SetSkillsDisabled(map[string]string{skillID("path\x00" + cliSkill): cliSkill, skillID("path\x00" + off): off}, false); err != nil {
+		t.Fatal(err)
+	}
+	// Sessions go on reading the folder they were given.
+	if exclude, rule, added := antigravityLaunch(antigravityProject); added || len(exclude) != 0 || strings.Contains(rule, "turned off") {
+		t.Fatalf("without a disabled Skill, Antigravity leaves out %q with the rule %q", exclude, rule)
+	}
+	if err := storage.providers.SetSkillsDisabled(map[string]string{skillID("path\x00" + off): off}, true); err != nil {
+		t.Fatal(err)
+	}
+
 	// A kept process still offers the Skill, so a change must replace it. The
 	// shared Codex service stays, as replacing it waits for other Chats.
 	cfg := c.ProviderInstanceConfig{Kind: "pi", InstanceID: "pi"}

@@ -13,7 +13,7 @@ func mcpReferencedVariable(value, kind string) string {
 		return ""
 	}
 	switch kind {
-	case "codex":
+	case "codex", "antigravity": // Neither reads references in its settings.
 		return ""
 	case "opencode":
 		return match[2]
