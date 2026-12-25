@@ -25,7 +25,7 @@ func (d *desktop) worktreeRenameDialog(ctx *n.Context) {
 		t.DialogTitle(ctx, tr.NavigationRenameWorktree())
 		input := t.Input(ctx, &s.name, u.FieldOptions{Label: tr.NavigationRenameWorktree(), Disabled: s.saving}).MaxLength(160)
 		if s.err != nil {
-			t.FieldError(ctx, tr.UserError(s.err, "userErrors.project"))
+			d.errorNotice(ctx, s.err, "userErrors.project")
 		}
 		t.DialogFooter(ctx).Children(func() {
 			save := t.Button(ctx, u.ButtonOptions{Label: tr.ViewSave(), Disabled: s.saving || strings.TrimSpace(s.name) == ""}).Clicked()
@@ -164,7 +164,7 @@ func (d *desktop) inspectSidebarWorktreeRemoval(s *sidebarWorktreeRemoval) {
 			}
 			s.busy = false
 			if err != nil {
-				d.toasts.Show(u.ToastError, d.tr.UserError(err, "userErrors.project"), u.ToastOptions{})
+				d.toastError(d.tr.ErrorTitlesInspectWorktree(), err, "userErrors.project")
 			} else {
 				s.inspection = &result
 				if result.Branch == nil || s.worktree.Branch == nil || *result.Branch != *s.worktree.Branch {
@@ -311,7 +311,7 @@ func (d *desktop) commitSidebarWorktreeRemoval(s *sidebarWorktreeRemoval) {
 			release()
 			s.busy = false
 			if err != nil && result.Projects == nil {
-				d.toasts.Show(u.ToastError, d.tr.UserError(err, "userErrors.project"), u.ToastOptions{})
+				d.toastError(d.tr.ErrorTitlesRemoveWorktree(), err, "userErrors.project")
 			}
 			if result.Projects != nil {
 				if next != nil && d.data.Session != nil && d.data.Session.WorktreeID == s.worktree.ID {
@@ -342,7 +342,7 @@ func (d *desktop) commitSidebarWorktreeRemoval(s *sidebarWorktreeRemoval) {
 					d.toasts.Show(u.ToastSuccess, d.tr.NavigationWorktreeDetached(worktreeName(s.worktree)), u.ToastOptions{})
 				}
 				if err != nil {
-					d.toasts.Show(u.ToastError, d.tr.UserError(err, "userErrors.project"), u.ToastOptions{})
+					d.toastError(d.tr.ErrorTitlesRemoveWorktree(), err, "userErrors.project")
 				}
 				s.open = false
 				d.updateSSHAuthenticationScope()

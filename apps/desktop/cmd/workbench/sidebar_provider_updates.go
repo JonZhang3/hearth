@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/JonZhang3/hearth/apps/desktop/internal/assets"
+	"github.com/JonZhang3/hearth/apps/desktop/internal/i18n"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/icons"
 	u "github.com/JonZhang3/hearth/apps/desktop/internal/ui"
 	c "github.com/JonZhang3/hearth/internal/contracts"
@@ -308,7 +309,7 @@ func (d *desktop) runProviderMaintenance(entries []c.ProviderSettingsEntry, acti
 			Buttons: []string{confirm, tr.NativeDialogsProviderMaintenanceCancel()}, CancelButton: 1,
 		})
 		if err != nil {
-			mygo.RunOnMain(func() { d.toasts.Show(u.ToastError, tr.UserError(err, "userErrors.settings"), u.ToastOptions{}) })
+			mygo.RunOnMain(func() { d.toastError(d.tr.ErrorTitlesUpdateAgents(), err, "userErrors.settings") })
 			return
 		}
 		if decision.Button != 0 {
@@ -331,7 +332,7 @@ func (d *desktop) runProviderMaintenance(entries []c.ProviderSettingsEntry, acti
 		outcomes, err := d.client.ExecuteProviderMaintenanceBatch(ctx, ids)
 		mygo.RunOnMain(func() {
 			if err != nil {
-				d.toasts.Show(u.ToastError, tr.UserError(err, "userErrors.settings"), u.ToastOptions{})
+				d.toastError(d.tr.ErrorTitlesUpdateAgents(), err, "userErrors.settings")
 				return
 			}
 			for i, outcome := range outcomes {
@@ -346,34 +347,33 @@ func (d *desktop) runProviderMaintenance(entries []c.ProviderSettingsEntry, acti
 }
 
 // providerMaintenanceFailure names what the user has to put right.
-func (d *desktop) providerMaintenanceFailure(err error) string {
+func (d *desktop) providerMaintenanceFailure(err error) i18n.UserMessage {
 	var failure *c.RuntimeError
 	if errors.As(err, &failure) {
 		switch failure.Code {
 		case c.ProviderMaintenanceCommandMissing:
 			command, _ := failure.Details["command"].(string)
 			if command == "npm" {
-				return d.tr.UserErrorsNodeMissing()
+				return i18n.UserMessage{Text: d.tr.UserErrorsNodeMissing()}
 			}
 			if command != "" {
-				return d.tr.UserErrorsCommandMissing(command)
+				return i18n.UserMessage{Text: d.tr.UserErrorsCommandMissing(command)}
 			}
 		case c.ProviderMaintenanceAgentMissing:
-			return d.tr.UserErrorsInstalledAgentMissing()
+			return i18n.UserMessage{Text: d.tr.UserErrorsInstalledAgentMissing()}
 		}
 	}
-	return d.tr.UserError(err, "userErrors.settings")
+	return d.tr.ExplainError(err, "userErrors.settings")
 }
 
 func (d *desktop) reportProviderMaintenance(entry c.ProviderSettingsEntry, action string, err error) {
 	tr, name := d.tr, entry.Config.DisplayName
 	if err != nil {
-		detail := d.providerMaintenanceFailure(err)
-		label := tr.SettingsProvidersUpdateFailed(name, detail)
+		title := tr.ErrorTitlesUpdateAgent(name)
 		if action == "install" {
-			label = tr.SettingsProvidersInstallFailed(name, detail)
+			title = tr.ErrorTitlesInstallAgent(name)
 		}
-		d.toasts.Show(u.ToastError, label, u.ToastOptions{})
+		d.toastFailure("", title, d.providerMaintenanceFailure(err))
 		return
 	}
 	version := ""

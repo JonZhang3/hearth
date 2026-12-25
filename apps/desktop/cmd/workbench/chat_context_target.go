@@ -67,7 +67,7 @@ func (d *desktop) chatContextDialog(ctx *n.Context) {
 			d.createChatInGroupWithResult(session.FocusedGroupID, func(result *c.ChatTabCreateResult, err error) {
 				if err != nil {
 					p.busy = false
-					d.showChatError(err)
+					d.showChatError(d.tr.ErrorTitlesCreateChat(), err)
 					return
 				}
 				for _, raw := range result.ChatView.Tabs {
@@ -78,7 +78,7 @@ func (d *desktop) chatContextDialog(ctx *n.Context) {
 					}
 				}
 				p.busy = false
-				d.reportWorktreeError(nil, "userErrors.chat")
+				d.toastError(d.tr.ErrorTitlesAddContext(), nil, "userErrors.chat")
 			})
 		}
 	})
@@ -101,7 +101,7 @@ func (d *desktop) attachResourceContext(p *chatContextPicker, thread, tab string
 				}
 				if err != nil || snap == nil || snap.Thread.ID != thread || snap.Thread.WorktreeID != p.worktree {
 					p.busy = false
-					d.reportWorktreeError(err, "userErrors.chat")
+					d.toastError(d.tr.ErrorTitlesAddContext(), err, "userErrors.chat")
 					d.window.Invalidate()
 					return
 				}
@@ -129,7 +129,7 @@ func (d *desktop) attachResourceContext(p *chatContextPicker, thread, tab string
 	if doc.Context(p.item.ID) == nil {
 		if len(doc.Contexts) >= 100 {
 			p.busy = false
-			d.reportWorktreeError(nil, "userErrors.attachment")
+			d.toastError(d.tr.ErrorTitlesAddContext(), nil, "userErrors.attachment")
 			return
 		}
 		item := p.item
@@ -155,7 +155,7 @@ func (d *desktop) attachResourceContext(p *chatContextPicker, thread, tab string
 			}
 			p.busy = false
 			if err != nil {
-				d.showChatError(err)
+				d.showChatError(d.tr.ErrorTitlesSaveDraft(), err)
 			} else {
 				p.open = false
 				if d.data.Session != nil && d.data.Session.WorktreeID == p.worktree {

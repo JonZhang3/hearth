@@ -10,11 +10,12 @@ import (
 	"github.com/JonZhang3/hearth/apps/desktop/internal/app"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/editorappearance"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/fileicons"
+	"github.com/JonZhang3/hearth/apps/desktop/internal/i18n"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/icons"
 	u "github.com/JonZhang3/hearth/apps/desktop/internal/ui"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/i18n"
+	native "github.com/egoist/mygo/i18n"
 	n "github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 )
@@ -27,7 +28,8 @@ type sourceDiffView struct {
 	tab                                          *c.GitDiffTab
 	files                                        map[string]*sourceDiffFile
 	list                                         n.ListState
-	focusRequest, focused, pendingFocus, failure string
+	focusRequest, focused, pendingFocus          string
+	failure                                      i18n.UserMessage
 	findFile, returnFindFocus                    string
 	findInputFocus                               bool
 	settlingFocus                                string
@@ -47,7 +49,7 @@ type sourceDiffFile struct {
 	state                             editor.DiffState
 	result                            *c.SourceControlDiff
 	open, loading, stale, initialized bool
-	failure                           string
+	failure                           i18n.UserMessage
 	disclosure                        u.DisclosureState
 	find                              sourceDiffFindState
 	findInput                         string
@@ -254,9 +256,9 @@ func (d *desktop) reloadSourceDiff(v *sourceDiffView) {
 				return
 			}
 			if err != nil {
-				v.failure = d.tr.UserError(err, "sourceControl.diff.loadFailed.description")
+				v.failure = d.tr.ExplainError(err, "sourceControl.diff.loadFailed.description")
 			} else {
-				v.failure = ""
+				v.failure = i18n.UserMessage{}
 				focusPath := ""
 				reopen := false
 				for _, prior := range v.entries {
@@ -369,12 +371,12 @@ func (d *desktop) loadSourceDiffFile(v *sourceDiffView, src c.GitDiffSource, f *
 		mygo.RunOnMain(func() {
 			f.loading = false
 			if err != nil {
-				f.failure = d.tr.UserError(err, "sourceControl.diff.loadFailed.description")
+				f.failure = d.tr.ExplainError(err, "sourceControl.diff.loadFailed.description")
 				if src.Kind == "committed" {
 					f.rawStats = nil
 				}
 			} else {
-				f.failure = ""
+				f.failure = i18n.UserMessage{}
 				f.rawStats = nil
 				f.hunkIndex = -1
 				if f.result != nil && f.result.State == "patch" && result.State == "text" || result.State == "too-large" {
@@ -389,7 +391,7 @@ func (d *desktop) loadSourceDiffFile(v *sourceDiffView, src c.GitDiffSource, f *
 				if result.State == "patch" {
 					patches, err := editor.ParsePatch(result.Patch)
 					if err != nil || len(patches) != 1 {
-						f.failure = d.tr.DiffViewerInvalid()
+						f.failure = i18n.UserMessage{Text: d.tr.DiffViewerInvalid()}
 					} else {
 						f.state.SetPatch(patches[0])
 						add, del := f.state.Stats()
@@ -460,7 +462,7 @@ func (d *desktop) copySourcePatch(v *sourceDiffView) {
 			tr := d.tr
 			var failure string
 			if err != nil {
-				failure = tr.UserError(err, "diffViewer.exportFailed")
+				d.toastError(tr.ErrorTitlesExportPatch(), err, "diffViewer.export.failed")
 			} else if result.State == "ready" {
 				mygo.Clipboard.WriteText(sourceApplyCommand(result.Patch))
 				if d.toasts != nil {
@@ -473,7 +475,7 @@ func (d *desktop) copySourcePatch(v *sourceDiffView) {
 				}
 			}
 			if failure != "" && d.toasts != nil {
-				d.toasts.Show(u.ToastError, failure, u.ToastOptions{})
+				d.toasts.Show(u.ToastError, tr.ErrorTitlesExportPatch(), u.ToastOptions{Description: failure})
 			}
 			d.window.Invalidate()
 		})
@@ -501,7 +503,7 @@ func sourceDiffStats(entry c.SourceControlDiffEntry, file *sourceDiffFile) *c.So
 
 func (d *desktop) sourceDiffStatsText(ctx *n.Context, stats c.SourceControlLineStats) {
 	tr, t := d.tr, d.theme
-	format := func(value int) string { return i18n.FormatNumber(tr.Locale, value, i18n.NumberOptions{}) }
+	format := func(value int) string { return native.FormatNumber(tr.Locale, value, native.NumberOptions{}) }
 	n.Text(ctx, "+"+format(stats.Additions)).FontFeatures("tnum").Shrink(0).TextColor(t.Tokens.Color("git-added"))
 	n.Text(ctx, "−"+format(stats.Deletions)).FontFeatures("tnum").Shrink(0).TextColor(t.Tokens.Color("git-deleted"))
 }
@@ -563,7 +565,7 @@ func (d *desktop) sourceDiffToolbar(ctx *n.Context, v *sourceDiffView) {
 			label := d.sourceDiffTitle(v.tab)
 			title := n.Text(ctx, label).SingleLine().MinWidth(0)
 			t.TooltipIfTruncated(ctx, title, title, label)
-			n.Text(ctx, i18n.FormatNumber(tr.Locale, len(v.entries), i18n.NumberOptions{})).Shrink(0).FontFeatures("tnum").TextColor(t.Tokens.Color("muted-foreground"))
+			n.Text(ctx, native.FormatNumber(tr.Locale, len(v.entries), native.NumberOptions{})).Shrink(0).FontFeatures("tnum").TextColor(t.Tokens.Color("muted-foreground"))
 			if completeStats {
 				d.sourceDiffStatsText(ctx, total)
 			} else if len(v.entries) > 0 {
@@ -675,9 +677,9 @@ func (d *desktop) sourceDiff(ctx *n.Context, tab *c.GitDiffTab) {
 	surface.Children(func() {
 		d.sourceDiffToolbar(ctx, v)
 		n.Box(ctx).FillWidth().Height(1).Shrink(0).Background(t.Tokens.Color("edge"))
-		if v.failure != "" {
-			n.Row(ctx).Padding(8).Gap(8).AlignItems(n.Center).Children(func() {
-				n.Text(ctx, v.failure).MinWidth(0).TextColor(t.Tokens.Color("destructive")).Role(n.RoleAlert)
+		if v.failure.Text != "" {
+			n.Row(ctx).FillWidth().Padding(8).Gap(8).AlignItems(n.Center).Children(func() {
+				n.Box(ctx).Grow(1).MinWidth(0).Children(func() { d.failureNotice(ctx, "", v.failure) })
 				if t.Button(ctx, u.ButtonOptions{Label: tr.DiffViewerRetry(), Variant: u.ButtonGhost, Size: "sm", Disabled: v.loading}).Clicked() {
 					d.reloadSourceDiff(v)
 				}
@@ -728,7 +730,7 @@ func (d *desktop) sourceDiff(ctx *n.Context, tab *c.GitDiffTab) {
 			fileRow := item.Element().FillWidth().MinWidth(0)
 			// An estimated jump mounts the row. Re-anchor after its real
 			// height is known, unless the user starts scrolling first.
-			if v.settlingFocus == key && f.open && (f.result != nil || f.failure != "") {
+			if v.settlingFocus == key && f.open && (f.result != nil || f.failure.Text != "") {
 				height := fileRow.Bounds().H
 				if height > 42 && height == v.focusHeight {
 					v.list.ScrollTo(i, n.Start)
@@ -799,7 +801,7 @@ func (d *desktop) sourceDiff(ctx *n.Context, tab *c.GitDiffTab) {
 					d.saveSourceDiff(v)
 				}
 				var hunks []editor.DiffHunk
-				if f.failure == "" && f.result != nil && (f.result.State == "text" || f.result.State == "patch") {
+				if f.failure.Text == "" && f.result != nil && (f.result.State == "text" || f.result.State == "patch") {
 					f.state.IgnoreHorizontalSpace = v.ignore && f.result.State != "patch"
 					hunks = f.state.Hunks()
 				}
@@ -841,13 +843,13 @@ func (d *desktop) sourceDiff(ctx *n.Context, tab *c.GitDiffTab) {
 				}
 			})
 			// A committed Diff has one file and shows its stats even when collapsed.
-			if (f.open || src.Kind == "committed") && (f.result == nil && f.failure == "" || f.stale) && !f.loading {
+			if (f.open || src.Kind == "committed") && (f.result == nil && f.failure.Text == "" || f.stale) && !f.loading {
 				d.loadSourceDiffFile(v, src, f)
 				ctx.AnimationFrame()
 			}
 			t.SidebarDisclosure(ctx, &f.disclosure, f.open, func() {
-				if f.failure != "" {
-					n.Text(ctx, f.failure).Padding(8)
+				if f.failure.Text != "" {
+					n.Box(ctx).FillWidth().Padding(8).Children(func() { d.failureNotice(ctx, "", f.failure) })
 					if t.Button(ctx, u.ButtonOptions{Label: tr.DiffViewerRetry(), Variant: u.ButtonGhost, Size: "sm"}).Clicked() {
 						d.loadSourceDiffFile(v, src, f)
 					}

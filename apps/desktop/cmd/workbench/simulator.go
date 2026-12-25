@@ -577,7 +577,7 @@ func (d *desktop) selectSimulator(state *simulatorTabView, id string) {
 		mygo.RunOnMain(func() {
 			state.booting = false
 			if err != nil {
-				state.error = d.tr.SimulatorOperationFailed(err.Error())
+				state.error = d.tr.UserError(err, "userErrors.simulator")
 			} else {
 				state.devices = result.Devices
 				state.pruneZoomViews()
@@ -844,7 +844,7 @@ func (d *desktop) connectSimulator(state *simulatorTabView) {
 					command.settle()
 				}
 				if err != nil && command.report {
-					d.toasts.Show(u.ToastError, d.tr.SimulatorOperationFailed(err.Error()), u.ToastOptions{})
+					d.toastError(d.tr.ErrorTitlesSimulator(), err, "userErrors.simulator")
 				} else if err == nil && command.callback != nil {
 					command.callback(result)
 				}
@@ -1331,7 +1331,7 @@ func (d *desktop) simulatorTouchResult(conn *simulatorConnection, state *simulat
 			state.touch = false
 		}
 		if result.Message != "" && result.Code != "no_active_touch" {
-			d.toasts.Show(u.ToastError, d.tr.SimulatorOperationFailed(result.Message), u.ToastOptions{})
+			d.toastError(d.tr.ErrorTitlesSimulator(), &c.RuntimeError{Code: result.Code, Message: result.Message}, "userErrors.simulator")
 		}
 		d.window.Invalidate()
 	}

@@ -643,7 +643,7 @@ func (d *desktop) setRightSidebarWidth(chosen float32, widths app.ShellWidths) {
 			delete(d.rightSidebar.widthIntents, key)
 		}
 		if err != nil {
-			d.reportWorktreeError(err, "worktree.errors.generic")
+			d.toastError(d.tr.ErrorTitlesSaveView(), err, "errors.generic")
 		}
 	})
 }

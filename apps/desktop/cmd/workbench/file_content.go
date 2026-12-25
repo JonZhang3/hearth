@@ -7,6 +7,7 @@ import (
 	"github.com/JonZhang3/hearth/apps/desktop/internal/app"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/editorappearance"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/fileicons"
+	"github.com/JonZhang3/hearth/apps/desktop/internal/i18n"
 	u "github.com/JonZhang3/hearth/apps/desktop/internal/ui"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	core "github.com/JonZhang3/hearth/internal/core"
@@ -41,7 +42,8 @@ type fileView struct {
 	draftFailure, saveFailure string
 	loading, saving           bool
 	result                    *c.FileReadResult
-	content, failure          string
+	content                   string
+	failure                   i18n.UserMessage
 	code                      *editor.State
 	codeVersion               uint64
 	languagePath              string
@@ -119,7 +121,7 @@ func (d *desktop) openExplorerFileAt(v *explorerView, p string, line, column int
 		},
 		settled: func(err error) {
 			if err != nil {
-				d.explorerError(err)
+				d.explorerError(d.tr.ErrorTitlesOpenFile(), err)
 				return
 			}
 			if opened == nil {
@@ -198,9 +200,9 @@ func (d *desktop) fileView(tab *c.FileTab) *fileView {
 				} else {
 					var runtimeError *c.RuntimeError
 					if tab.ExternalPath != nil && errors.As(err, &runtimeError) && runtimeError.Code == "TERMINAL_LINK_REOPEN" {
-						v.failure = d.tr.TerminalExternalFileReopen()
+						v.failure = i18n.UserMessage{Text: d.tr.TerminalExternalFileReopen()}
 					} else {
-						v.failure = d.tr.UserError(err, "userErrors.files")
+						v.failure = d.tr.ExplainError(err, "userErrors.files")
 					}
 				}
 			} else {
@@ -228,9 +230,9 @@ func (d *desktop) fileContent(ctx *n.Context, tab *c.FileTab) {
 			t.Skeleton(ctx).FillWidth().Height(24)
 			return
 		}
-		if v.failure != "" {
+		if v.failure.Text != "" {
 			n.Column(ctx).Fill().Center().Gap(8).Children(func() {
-				n.Text(ctx, v.failure).TextColor(t.Tokens.Color("destructive"))
+				d.failureNotice(ctx, d.tr.ErrorTitlesOpenFile(), v.failure).MaxWidth(420)
 				if tab.ExternalPath != nil {
 					if d.chatWorktreeIsLocal(tab.WorktreeID) && t.Button(ctx, u.ButtonOptions{Label: d.tr.EditorRetryFile(), Variant: u.ButtonOutline, Size: "sm"}).Clicked() {
 						d.openExternalChatFile(tab.WorktreeID, chatPathTarget{full: *tab.ExternalPath}, "", false)
@@ -389,7 +391,7 @@ func (d *desktop) writeFile(tab *c.FileTab, v *fileView, baseline c.FileDiskBase
 				d.cancelApplicationClose(err)
 			}
 			if v.saveFailure != "" {
-				d.toasts.Show(u.ToastError, v.saveFailure, u.ToastOptions{})
+				d.toastError(d.tr.ErrorTitlesSaveFile(), err, "userErrors.files")
 			}
 			if v.autoSavePending && v.saveFailure == "" {
 				d.autoSaveFile(v)

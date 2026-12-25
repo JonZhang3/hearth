@@ -246,7 +246,7 @@ func (d *desktop) sendTerminalAnnotations(p *browserPage, tab string) {
 		return
 	}
 	fail := func(err error) {
-		d.toasts.Show(u.ToastError, d.tr.UserError(err, "browser.annotationSendFailed"), u.ToastOptions{})
+		d.toastError(d.tr.ErrorTitlesSendAnnotation(), err, "browser.annotationSendFailed")
 	}
 	// Sending now would paste the version being replaced.
 	for _, page := range d.browser.pages {

@@ -546,7 +546,7 @@ func (d *desktop) composerBranchList(ctx *n.Context, state *composerContextPicke
 				}
 			case failed:
 				n.Box(ctx).FillWidth().Padding(4, 14, 10).Children(func() {
-					t.FieldError(ctx, tr.UserError(p.branches.err, "userErrors.project"))
+					d.errorNotice(ctx, p.branches.err, "userErrors.project")
 				})
 				if d.popoverFooterAction(ctx, "retry-branches", "RefreshIcon", tr.NavigationRetryAgents()) && state.open && p.anchor != nil {
 					d.refreshComposerBranches(p.repository, project, *p.anchor)

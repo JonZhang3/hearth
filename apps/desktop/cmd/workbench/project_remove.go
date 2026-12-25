@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/app"
+	"github.com/JonZhang3/hearth/apps/desktop/internal/i18n"
 	u "github.com/JonZhang3/hearth/apps/desktop/internal/ui"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/egoist/mygo"
@@ -15,7 +16,7 @@ type projectRemovalState struct {
 	open, busy bool
 	project    c.ProjectWithWorktrees
 	inspection *c.ProjectRemoveInspection
-	failure    string
+	failure    i18n.UserMessage
 	dialog     u.DialogState
 }
 
@@ -32,7 +33,7 @@ func (d *desktop) openProjectRemoval(project c.ProjectWithWorktrees) {
 				return
 			}
 			if err != nil {
-				s.failure = d.tr.UserErrorsProject()
+				s.failure = d.tr.ExplainError(err, "userErrors.project")
 			} else {
 				s.inspection = inspection
 			}
@@ -68,8 +69,8 @@ func (d *desktop) projectRemovalDialog(ctx *n.Context) {
 			}
 			d.runningList(ctx, rows)
 		}
-		if s.failure != "" {
-			n.Text(ctx, s.failure).Role(n.RoleAlert).TextColor(t.Tokens.Color("destructive"))
+		if s.failure.Text != "" {
+			d.failureNotice(ctx, "", s.failure)
 		}
 		t.AlertDialogFooter(ctx, options).Children(func() {
 			if t.AlertDialogCancel(ctx, &s.open, options, u.ButtonOptions{Label: tr.CommonCancel(), Disabled: s.busy}).Clicked() {
@@ -86,7 +87,7 @@ func (d *desktop) removeProject(s *projectRemovalState) {
 		return
 	}
 	s.busy = true
-	s.failure = ""
+	s.failure = i18n.UserMessage{}
 	release := d.authorizeSSH(projectSSHHosts(s.project))
 	stop := []string{}
 	for _, item := range s.inspection.Running {
@@ -138,7 +139,7 @@ func (d *desktop) removeProject(s *projectRemovalState) {
 			d.updateSSHAuthenticationScope()
 			s.busy = false
 			if err != nil {
-				s.failure = d.tr.UserError(err, "userErrors.project")
+				s.failure = d.tr.ExplainError(err, "userErrors.project")
 				if inspection != nil {
 					s.inspection = inspection
 				}

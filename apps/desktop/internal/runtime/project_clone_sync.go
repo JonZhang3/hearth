@@ -21,7 +21,12 @@ var clonePhaseNames = map[string]string{"Enumerating objects": "enumerating-obje
 type cloneProgressWriter struct {
 	tail, last string
 	publish    func(string, int)
+	// report keeps the last lines that are not progress: why Git failed.
+	report []string
 }
+
+// maxCloneReport bounds the lines kept from Git's output.
+const maxCloneReport = 6
 
 func (w *cloneProgressWriter) Write(data []byte) (int, error) {
 	w.consume(string(data), false)
@@ -39,6 +44,11 @@ func (w *cloneProgressWriter) consume(chunk string, flush bool) {
 	for _, part := range parts {
 		match := cloneProgressRecord.FindStringSubmatch(part)
 		if len(match) != 3 {
+			line := strings.TrimSpace(part)
+			if line != "" && !strings.HasPrefix(line, "Cloning into ") {
+				w.report = append(w.report, line)
+				w.report = w.report[max(0, len(w.report)-maxCloneReport):]
+			}
 			continue
 		}
 		phase := clonePhaseNames[strings.TrimSpace(match[1])]
@@ -124,7 +134,11 @@ func (p *ProjectAdder) Clone(ctx context.Context, input c.ProjectCloneInput, pro
 		return nil, sshPromptError("GIT_UNAVAILABLE", "Git is required to clone a repository.")
 	}
 	if err != nil {
-		return nil, sshPromptError("PROJECT_CLONE_FAILED", "Git could not clone the repository.")
+		reason := strings.Join(writer.report, "\n")
+		if reason == "" {
+			reason = "Git could not clone the repository."
+		}
+		return nil, sshPromptError("PROJECT_CLONE_FAILED", reason)
 	}
 	result, err := p.Add(ctx, c.ProjectAddInput{Path: destination, Mode: "detect"})
 	if err != nil {

@@ -170,11 +170,6 @@ func chatInlineLooksLikePath(value, root string) bool {
 	return chatFileExtension.MatchString(plain) || strings.HasSuffix(plain, "/")
 }
 
-func (d *desktop) chatLinkError(err error) {
-	d.toasts.Show(u.ToastError, d.tr.UserError(err, "userErrors.files"), u.ToastOptions{})
-	d.window.Invalidate()
-}
-
 // openChatPath opens a path from a Chat in the right Sidebar, so the Chat stays
 // in view.
 func (d *desktop) openChatPath(worktree string, target chatPathTarget) {
@@ -254,7 +249,7 @@ func (d *desktop) openChatPathWithAction(worktree string, target chatPathTarget,
 				return
 			}
 			if err != nil {
-				d.chatLinkError(err)
+				d.toastError(d.tr.ErrorTitlesOpenFile(), err, "userErrors.files")
 				return
 			}
 			if action == "openSystem" {
@@ -263,7 +258,7 @@ func (d *desktop) openChatPathWithAction(worktree string, target chatPathTarget,
 					mygo.Shell.ShowItemInFolder(file.AbsolutePath)
 				case "file", "directory":
 					if err := mygo.Shell.OpenPath(file.AbsolutePath); err != nil {
-						d.chatLinkError(err)
+						d.toastError(d.tr.ErrorTitlesOpenFile(), err, "userErrors.files")
 					}
 				default:
 					d.toasts.Show(u.ToastError, d.tr.ChatFileLinkNotFound(), u.ToastOptions{})
@@ -331,7 +326,7 @@ func (d *desktop) chatWebsiteLinkBody(ctx *n.Context, worktree, href, label stri
 		if website {
 			d.openBrowserExternal(worktree, href)
 		} else if err := mygo.Shell.OpenExternal(href); err != nil {
-			d.chatLinkError(err)
+			d.toastError(d.tr.ErrorTitlesOpenLink(), err, "userErrors.files")
 		}
 	}
 	e.ContextMenu(func(m *n.Menu) {
@@ -574,7 +569,7 @@ func (d *desktop) openExternalChatFile(worktree string, target chatPathTarget, a
 		if err := d.client.Request(ctx, "files.external.prepare", input, &candidate); err != nil {
 			mygo.RunOnMain(func() {
 				if visible() {
-					d.chatLinkError(err)
+					d.toastError(d.tr.ErrorTitlesOpenFile(), err, "userErrors.files")
 				}
 			})
 			return
@@ -607,7 +602,7 @@ func (d *desktop) openExternalChatFile(worktree string, target chatPathTarget, a
 				if err != nil {
 					mygo.RunOnMain(func() {
 						if visible() {
-							d.chatLinkError(err)
+							d.toastError(d.tr.ErrorTitlesOpenFile(), err, "userErrors.files")
 						}
 					})
 				}
@@ -668,7 +663,7 @@ func (d *desktop) openExternalChatFile(worktree string, target chatPathTarget, a
 							}
 						})
 						if err != nil {
-							mygo.RunOnMain(func() { d.chatLinkError(err) })
+							mygo.RunOnMain(func() { d.toastError(d.tr.ErrorTitlesOpenFile(), err, "userErrors.files") })
 						}
 						return
 					}
@@ -689,7 +684,7 @@ func (d *desktop) openExternalChatFile(worktree string, target chatPathTarget, a
 				if err != nil {
 					mygo.RunOnMain(func() {
 						if visible() {
-							d.chatLinkError(err)
+							d.toastError(d.tr.ErrorTitlesOpenFile(), err, "userErrors.files")
 						}
 					})
 				}

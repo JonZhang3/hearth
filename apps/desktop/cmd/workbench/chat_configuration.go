@@ -157,7 +157,7 @@ func (d *desktop) finishChatConfiguration(view *chatView, input *c.ChatThreadCon
 	}
 	state.inFlight, state.saved = nil, nil
 	if err != nil {
-		d.showChatError(err)
+		d.showChatError(d.tr.ErrorTitlesChatSettings(), err)
 	} else {
 		d.acceptChat(view, snapshot)
 		if host, ok := d.chatWorktreeHost(snapshot.Thread.WorktreeID); ok && input != state.automatic {
@@ -727,7 +727,7 @@ func (d *desktop) modelPicker(ctx *n.Context, state *modelPickerState, opts mode
 	}
 	t.MorphPopover(ctx, &state.popover, trigger, &state.open, 340, label, func() {
 		if opts.Error != nil {
-			t.FieldError(ctx, tr.UserError(opts.Error, "userErrors.chat"))
+			d.errorNotice(ctx, opts.Error, "userErrors.chat")
 			if t.Button(ctx, u.ButtonOptions{Label: tr.ChatComposerRetrySearch(), Variant: u.ButtonGhost}).FontSize(t.UIFontSize).FontWeight(400).Clicked() && opts.Load != nil {
 				opts.Load()
 			}

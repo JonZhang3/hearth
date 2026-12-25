@@ -378,7 +378,7 @@ func (d *desktop) providerMaintenanceControl(ctx *n.Context, entry c.ProviderSet
 					*copiedUntil = ctx.Now().Add(1500 * time.Millisecond)
 					ctx.AnimationFrame()
 				} else {
-					d.toasts.Show(u.ToastError, tr.UserError(err, "userErrors.settings"), u.ToastOptions{})
+					d.toastError(d.tr.ErrorTitlesCopy(), err, "userErrors.settings")
 				}
 			}
 		}

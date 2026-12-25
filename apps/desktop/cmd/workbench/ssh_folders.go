@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/JonZhang3/hearth/apps/desktop/internal/i18n"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/icons"
 	u "github.com/JonZhang3/hearth/apps/desktop/internal/ui"
 	c "github.com/JonZhang3/hearth/internal/contracts"
@@ -15,16 +16,17 @@ import (
 
 // sshFolderBrowser is one form's look through the folders of an SSH host.
 type sshFolderBrowser struct {
-	open, reading       bool
-	host, path, failure string
-	version             int
-	listing             *c.ProjectDirectoryListing
-	list                n.ListState
+	open, reading bool
+	host, path    string
+	failure       i18n.UserMessage
+	version       int
+	listing       *c.ProjectDirectoryListing
+	list          n.ListState
 }
 
 func (b *sshFolderBrowser) stop() {
 	b.version++
-	b.open, b.reading, b.failure = false, false, ""
+	b.open, b.reading, b.failure = false, false, i18n.UserMessage{}
 }
 
 // selected reports whether the folder in the path field is the one listed.
@@ -44,7 +46,7 @@ func (d *desktop) browseSSHDirectory(b *sshFolderBrowser, host, path string) {
 func (d *desktop) readSSHDirectory(b *sshFolderBrowser, path string) {
 	b.version++
 	version, host := b.version, b.host
-	b.reading, b.path, b.failure = true, path, ""
+	b.reading, b.path, b.failure = true, path, i18n.UserMessage{}
 	release := d.authorizeSSH([]string{host})
 	go func() {
 		var result c.ProjectDirectoryListing
@@ -57,7 +59,7 @@ func (d *desktop) readSSHDirectory(b *sshFolderBrowser, path string) {
 			b.reading = false
 			if err != nil {
 				b.listing = nil
-				b.failure = d.tr.UserError(err, "userErrors.project")
+				b.failure = d.tr.ExplainError(err, "userErrors.project")
 			} else {
 				// Hidden folders rarely hold projects, so they follow the others.
 				slices.SortStableFunc(result.Entries, func(a, b c.ProjectDirectoryEntry) int {
@@ -97,8 +99,8 @@ func (d *desktop) sshDirectoryPicker(ctx *n.Context, b *sshFolderBrowser) (editi
 				if b.reading {
 					t.Spinner(ctx, "").Size(16, 16).AccessHidden(true)
 					n.Text(ctx, tr.ProjectAddLoadingDirectories()).Role(n.RoleStatus)
-				} else if b.failure != "" {
-					t.FieldError(ctx, b.failure).TextAlign(n.Center)
+				} else if b.failure.Text != "" {
+					d.failureNotice(ctx, "", b.failure)
 				}
 			})
 			return

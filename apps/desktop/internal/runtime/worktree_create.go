@@ -254,10 +254,13 @@ func (p *ProjectAdder) CreateWorktree(ctx context.Context, input c.WorktreeCreat
 			return nil, sshPromptError("INVALID_WORKTREE_NAME", "Enter a valid branch name.")
 		}
 		if _, err = worktreeGit(ctx, project.RootPath, "check-ref-format", "refs/heads/"+branch); err != nil {
-			return nil, err
+			if ctx.Err() != nil {
+				return nil, err
+			}
+			return nil, sshPromptError("INVALID_WORKTREE_NAME", "Enter a valid branch name.")
 		}
 		if !input.ReuseExistingBranch && worktreeRefExists(ctx, project.RootPath, "refs/heads/"+branch) {
-			return nil, sshPromptError("WORKTREE_BRANCH_EXISTS", "The branch already exists.")
+			return nil, &c.RuntimeError{Code: "WORKTREE_BRANCH_EXISTS", Message: "The branch already exists.", Details: map[string]any{"branch": branch}}
 		}
 	}
 	projectSlug, err := worktreeSlug(project.Name)

@@ -63,7 +63,7 @@ func (d *desktop) notificationRows() []settingRow {
 							err = d.playNotificationAudio(data, d.settings.notificationVolume)
 						}
 						if err != nil {
-							d.toasts.Show(u.ToastError, tr.SettingsNotificationsSoundPlaybackFailed(), u.ToastOptions{})
+							d.toastError(tr.SettingsNotificationsSoundPlaybackFailed(), err, "errors.generic")
 						}
 						break
 					}

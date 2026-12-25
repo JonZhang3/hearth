@@ -10,11 +10,12 @@ import (
 	"time"
 
 	"github.com/JonZhang3/hearth/apps/desktop/internal/fileicons"
+	"github.com/JonZhang3/hearth/apps/desktop/internal/i18n"
 	u "github.com/JonZhang3/hearth/apps/desktop/internal/ui"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	core "github.com/JonZhang3/hearth/internal/core"
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/i18n"
+	native "github.com/egoist/mygo/i18n"
 	n "github.com/egoist/mygo/ui"
 	"github.com/google/uuid"
 )
@@ -36,25 +37,27 @@ type sourceWorktree struct {
 	refs                          sourceRefs
 	status                        *c.SourceControlStatus
 	loading, refreshPending, busy bool
-	failure, statusFailure        string
-	hostUpdating                  bool // The status waits for the host's service to update.
-	message                       string
-	changes                       sourceChangeList
-	changeStatus                  *c.SourceControlStatus
-	changeDisclosure              *c.ViewSourceControlState
-	amend, signoff                bool
-	rangeAnchor                   string
-	commitDialog                  u.DialogState
-	commitActionsMenu             u.ContextMenuState
-	commitOpen                    bool
-	commitDialogMessage           string
-	commitIncludeUnstaged         n.CheckState
-	selected                      map[string]bool
-	list                          n.ListState
-	discardOpen                   bool
-	discardDialog                 u.DialogState
-	discardTargets                []c.ExplorerGitDecoration
-	discardLabel                  string
+	failure, statusFailure        i18n.UserMessage
+	// commitFailure shows in the commit dialog, while it is open.
+	commitFailure         i18n.UserMessage
+	hostUpdating          bool // The status waits for the host's service to update.
+	message               string
+	changes               sourceChangeList
+	changeStatus          *c.SourceControlStatus
+	changeDisclosure      *c.ViewSourceControlState
+	amend, signoff        bool
+	rangeAnchor           string
+	commitDialog          u.DialogState
+	commitActionsMenu     u.ContextMenuState
+	commitOpen            bool
+	commitDialogMessage   string
+	commitIncludeUnstaged n.CheckState
+	selected              map[string]bool
+	list                  n.ListState
+	discardOpen           bool
+	discardDialog         u.DialogState
+	discardTargets        []c.ExplorerGitDecoration
+	discardLabel          string
 }
 
 func (d *desktop) sourceWorktreeFor(id string) *sourceWorktree {
@@ -105,9 +108,9 @@ func (d *desktop) reloadSourceStatus(s *sourceWorktree) {
 			var refused *c.RuntimeError
 			s.hostUpdating = errors.As(err, &refused) && refused.Code == "REMOTE_RELAY_UPGRADE_PENDING"
 			if err != nil {
-				s.statusFailure = d.tr.UserError(err, "sourceControl.notifications.refreshFailed")
+				s.statusFailure = d.tr.ExplainError(err, "userErrors.git")
 			} else {
-				s.statusFailure = ""
+				s.statusFailure = i18n.UserMessage{}
 				if s.status != nil && sourceRevisionChanged(*s.status, status) {
 					clear(s.refs.loaded)
 					if s.refs.comparisonTarget != "" {
@@ -190,6 +193,30 @@ func sourceSendingAction(method, action string) string {
 	return ""
 }
 
+// sourceFailureTitle names the Git action that failed.
+func (d *desktop) sourceFailureTitle(method, action string, fromCommit bool) string {
+	tr := d.tr
+	switch method {
+	case "git.commit":
+		return tr.ErrorTitlesCommit()
+	case "git.remote":
+		switch action {
+		case "push", "force-push", "push-to", "publish":
+			if fromCommit {
+				return tr.ErrorTitlesCommitPush()
+			}
+			return tr.ErrorTitlesPush()
+		case "pull", "fast-forward":
+			return tr.SourceControlNotificationsPullFailed()
+		case "sync":
+			return tr.SourceControlNotificationsSyncFailed()
+		case "fetch", "fetch-all":
+			return tr.SourceControlNotificationsFetchFailed()
+		}
+	}
+	return tr.ErrorTitlesGit()
+}
+
 func (d *desktop) runSourceAction(s *sourceWorktree, method string, in c.SourceControlRequest, fromCommit bool, done func(error)) bool {
 	settled := d.beginSourceWrite(s)
 	if settled == nil {
@@ -197,7 +224,7 @@ func (d *desktop) runSourceAction(s *sourceWorktree, method string, in c.SourceC
 	}
 	in.WorktreeID = s.id
 	s.sending = sourceSendingAction(method, in.Action)
-	s.failure = ""
+	s.failure, s.commitFailure = i18n.UserMessage{}, i18n.UserMessage{}
 	s.statusRevision++
 	// Invalidate before dispatch: Git can change the index or HEAD even when it returns an error.
 	switch method {
@@ -226,20 +253,19 @@ func (d *desktop) runSourceAction(s *sourceWorktree, method string, in c.SourceC
 		mygo.RunOnMain(func() {
 			s.busy, s.sending = false, ""
 			if err != nil {
-				fallback := "sourceControl.notifications.refreshFailed"
-				if method == "git.remote" || method == "git.branch" || method == "git.change" {
-					fallback = "userErrors.git"
-				}
-				s.failure = d.tr.UserError(err, fallback)
-				if fromCommit {
-					s.failure = d.tr.SourceControlCommitSucceededPushFailed(s.failure)
-				}
-				if d.toasts != nil {
-					d.toasts.Show(u.ToastError, s.failure, u.ToastOptions{})
+				// A dialog that asked for it explains the failure itself, so
+				// that the person can correct the input.
+				switch {
+				case s.refs.dialog.pending:
+					s.refs.dialog.failure = d.tr.ExplainError(err, "userErrors.git")
+				case s.commitOpen:
+					s.commitFailure = d.tr.ExplainError(err, "userErrors.git")
+				default:
+					d.toastError(d.sourceFailureTitle(method, in.Action, fromCommit), err, "userErrors.git")
 				}
 			} else {
 				if result.StatusUnavailable {
-					s.statusFailure = d.tr.SourceControlNotificationsRefreshFailed()
+					s.statusFailure = i18n.UserMessage{Text: d.tr.SourceControlNotificationsRefreshFailed()}
 				} else {
 					s.status = &result.Status
 					d.applySourceWorktreeRevision(s.id, result.Status)
@@ -247,17 +273,18 @@ func (d *desktop) runSourceAction(s *sourceWorktree, method string, in c.SourceC
 				if result.RemoteChange != nil {
 					d.applySourceRemoteChange(result.RemoteChange)
 				}
+				// The remotes that failed while others succeeded.
+				var remoteFailures []string
 				for _, remote := range result.RemoteResults {
 					if remote.Error != "" {
-						if s.failure != "" {
-							s.failure += "\n"
-						}
 						code, message, _ := strings.Cut(remote.Error, ": ")
-						s.failure += remote.Remote + ": " + d.tr.UserError(&c.RuntimeError{Code: code, Message: message}, "userErrors.git")
+						remoteFailures = append(remoteFailures, remote.Remote+": "+d.tr.UserError(&c.RuntimeError{Code: code, Message: message}, "userErrors.git"))
 					}
 				}
 				if result.RemoteSummary != nil {
-					d.presentSourceRemoteSummary(s, result.RemoteSummary, fromCommit, result.StatusUnavailable)
+					d.presentSourceRemoteSummary(result.RemoteSummary, remoteFailures, fromCommit, result.StatusUnavailable)
+				} else if len(remoteFailures) > 0 && d.toasts != nil {
+					d.toasts.Show(u.ToastError, d.sourceFailureTitle(method, in.Action, fromCommit), u.ToastOptions{Description: strings.Join(remoteFailures, "\n")})
 				}
 				clear(s.selected)
 				if method == "git.commit" {
@@ -389,7 +416,7 @@ func (d *desktop) openSourceDiscard(s *sourceWorktree, name string, entries []c.
 	}
 	switch {
 	case name != "":
-		name = fmt.Sprintf("%s (%s)", name, i18n.FormatNumber(d.tr.Locale, len(targets), i18n.NumberOptions{}))
+		name = fmt.Sprintf("%s (%s)", name, native.FormatNumber(d.tr.Locale, len(targets), native.NumberOptions{}))
 	case len(targets) == 1:
 		name = targets[0].Path
 	default:
@@ -407,11 +434,13 @@ func (d *desktop) sourcePanel(ctx *n.Context, worktree string) {
 	t, tr := d.theme, d.tr
 	n.Column(ctx).Fill().MinWidth(0).Background(t.Tokens.Color("background")).Children(func() {
 		if s.status == nil {
-			if s.statusFailure != "" {
-				n.Text(ctx, s.statusFailure).Padding(8)
-				if t.Button(ctx, u.ButtonOptions{Label: tr.CommonRefresh(), Variant: u.ButtonGhost}).Clicked() {
-					d.reloadSourceStatus(s)
-				}
+			if s.statusFailure.Text != "" {
+				n.Column(ctx).FillWidth().Padding(8).Gap(8).AlignItems(n.Start).Children(func() {
+					d.failureNotice(ctx, "", s.statusFailure)
+					if t.Button(ctx, u.ButtonOptions{Label: tr.CommonRefresh(), Variant: u.ButtonGhost}).Clicked() {
+						d.reloadSourceStatus(s)
+					}
+				})
 			} else {
 				n.Text(ctx, tr.DiffViewerLoading()).Padding(8)
 			}
@@ -433,20 +462,25 @@ func (d *desktop) sourcePanel(ctx *n.Context, worktree string) {
 					label, action string
 					variant       u.ButtonVariant
 				}{{tr.SourceControlContinue(), "continue", u.ButtonDefault}, {tr.SourceControlAbort(), "abort", u.ButtonOutline}} {
-					if t.Button(ctx, u.ButtonOptions{Label: item.label, Variant: item.variant, Size: "xs", Disabled: s.busy || s.statusFailure != ""}).Clicked() {
+					if t.Button(ctx, u.ButtonOptions{Label: item.label, Variant: item.variant, Size: "xs", Disabled: s.busy || s.statusFailure.Text != ""}).Clicked() {
 						d.sourceAction(s, "git.recover", c.SourceControlRequest{Operation: s.status.Operation, Action: item.action})
 					}
 				}
 			})
 		}
-		if s.statusFailure != "" {
-			n.Text(ctx, s.statusFailure).Padding(6).TextColor(t.Tokens.Color("destructive"))
+		// One cause often fails several reads, so an equal message shows once.
+		var failures []i18n.UserMessage
+		for _, failure := range []i18n.UserMessage{s.statusFailure, s.failure, s.refs.comparisonFailure} {
+			if failure.Text != "" && !slices.Contains(failures, failure) {
+				failures = append(failures, failure)
+			}
 		}
-		if s.failure != "" {
-			n.Text(ctx, s.failure).Padding(6).TextColor(t.Tokens.Color("destructive"))
-		}
-		if s.refs.comparisonFailure != "" {
-			n.Text(ctx, s.refs.comparisonFailure).Padding(6).TextColor(t.Tokens.Color("destructive"))
+		if len(failures) > 0 {
+			n.Column(ctx).FillWidth().Padding(6).Gap(6).Children(func() {
+				for _, failure := range failures {
+					d.failureNotice(ctx, "", failure)
+				}
+			})
 		}
 		count := len(s.status.Entries)
 		if s.refs.comparison != nil {

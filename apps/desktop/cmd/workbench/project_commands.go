@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/JonZhang3/hearth/apps/desktop/internal/i18n"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/icons"
 	u "github.com/JonZhang3/hearth/apps/desktop/internal/ui"
 	c "github.com/JonZhang3/hearth/internal/contracts"
@@ -21,7 +22,7 @@ type projectCommandsView struct {
 	deleting      *c.ScriptDefinition
 	deleteOpen    bool
 	deleteBusy    bool
-	deleteFailure string
+	deleteFailure i18n.UserMessage
 	deleteDialog  u.DialogState
 	project       c.ProjectWithWorktrees
 	worktreeID    string
@@ -122,7 +123,7 @@ func (d *desktop) projectCommandActions(ctx *n.Context, item c.ScriptDefinition)
 		}
 		if button("delete", "Delete02Icon", tr.ScriptsDelete(), "destructive") {
 			deleting := item
-			view.deleting, view.deleteOpen, view.deleteFailure = &deleting, true, ""
+			view.deleting, view.deleteOpen, view.deleteFailure = &deleting, true, i18n.UserMessage{}
 		}
 	})
 }
@@ -152,8 +153,8 @@ func (d *desktop) projectCommandDeleteDialog(ctx *n.Context) {
 	options := u.AlertDialogOptions{Title: tr.ScriptsDeleteTitle(item.Name), Description: description, AllowDismiss: func(u.DialogDismissReason) bool { return !view.deleteBusy }}
 	t.AlertDialogContent(ctx, &view.deleteDialog, &view.deleteOpen, options, func(n.Element) {
 		t.AlertDialogHeader(ctx, options, nil, func() { t.AlertDialogTitle(ctx, options.Title); t.AlertDialogDescription(ctx, description) })
-		if view.deleteFailure != "" {
-			t.FieldError(ctx, view.deleteFailure)
+		if view.deleteFailure.Text != "" {
+			d.failureNotice(ctx, "", view.deleteFailure)
 		}
 		t.AlertDialogFooter(ctx, options).Children(func() {
 			t.AlertDialogCancel(ctx, &view.deleteOpen, options, u.ButtonOptions{Label: tr.CommonCancel(), Disabled: view.deleteBusy})
@@ -172,7 +173,7 @@ func (d *desktop) deleteProjectCommand(item c.ScriptDefinition) {
 	if view.deleteBusy {
 		return
 	}
-	view.deleteBusy, view.deleteFailure = true, ""
+	view.deleteBusy, view.deleteFailure = true, i18n.UserMessage{}
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
@@ -180,7 +181,7 @@ func (d *desktop) deleteProjectCommand(item c.ScriptDefinition) {
 		mygo.RunOnMain(func() {
 			view.deleteBusy = false
 			if err != nil {
-				view.deleteFailure = d.tr.UserErrorsScripts()
+				view.deleteFailure = d.tr.ExplainError(err, "userErrors.scripts")
 			} else {
 				view.deleteOpen = false
 				d.reloadProjectScripts(item.ProjectID)
@@ -199,7 +200,7 @@ func (d *desktop) projectCommandsDialog(ctx *n.Context) {
 			t.DialogTitle(ctx, tr.ScriptsTitle())
 		})
 		if scripts.failure != nil {
-			t.FieldError(ctx, tr.UserError(scripts.failure, "userErrors.scripts"))
+			d.errorNotice(ctx, scripts.failure, "userErrors.scripts")
 			if t.Button(ctx, u.ButtonOptions{Label: tr.ScriptsRefresh(), Variant: u.ButtonSecondary, Disabled: scripts.loading}).Clicked() {
 				d.reloadProjectScripts(view.project.Project.ID)
 			}

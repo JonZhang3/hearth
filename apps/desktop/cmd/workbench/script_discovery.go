@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/app"
+	"github.com/JonZhang3/hearth/apps/desktop/internal/i18n"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/icons"
 	u "github.com/JonZhang3/hearth/apps/desktop/internal/ui"
 	c "github.com/JonZhang3/hearth/internal/contracts"
@@ -127,10 +128,10 @@ func (d *desktop) scriptDiscoveryPanel(ctx *n.Context, s *scriptEditorState) {
 		})
 	}
 	if scan.Error != "" {
-		t.FieldError(ctx, scan.Error)
+		d.failureNotice(ctx, "", i18n.UserMessage{Text: scan.Error})
 	}
-	if s.failure != "" {
-		t.FieldError(ctx, s.failure)
+	if s.failure.Text != "" {
+		d.failureNotice(ctx, "", s.failure)
 	}
 	chosen := scan.Chosen(projectID)
 	t.DialogFooter(ctx).Children(func() {
