@@ -10,8 +10,7 @@ import (
 
 type ProviderAccountExecutionStorage interface {
 	GetProviderAccount(string) (*StoredProviderAccount, error)
-	GetProviderAccountSelection(string) (*string, error)
-	SaveProviderAccountSelection(string, *string) error
+	sharedLoginStorage
 }
 type ProviderAccountExecution struct {
 	AccountID            *string
@@ -29,13 +28,16 @@ type ProviderAccountExecutions struct {
 	removing        map[string]bool
 	claude          *ClaudeAccountConfig
 	keychain        *ClaudeAccountKeychain
+	logins          *sharedLogins
 }
 
 func NewProviderAccountExecutions(storage ProviderAccountExecutionStorage, root, home, cwd string, environment func() map[string]string) *ProviderAccountExecutions {
 	if storage == nil || environment == nil {
 		panic("account execution dependencies are required")
 	}
-	return &ProviderAccountExecutions{storage: storage, root: root, home: home, cwd: cwd, environment: environment, removing: map[string]bool{}, claude: NewClaudeAccountConfig(), keychain: NewClaudeAccountKeychain()}
+	owner := &ProviderAccountExecutions{storage: storage, root: root, home: home, cwd: cwd, environment: environment, removing: map[string]bool{}, claude: NewClaudeAccountConfig(), keychain: NewClaudeAccountKeychain()}
+	owner.logins = newSharedLogins(owner, storage)
+	return owner
 }
 
 // SetRemoving brackets the account service's removal lifecycle. A temporarily
@@ -77,6 +79,15 @@ func (o *ProviderAccountExecutions) moveSelection(instanceID string, from, to *s
 // Resolve preserves undefined (nil outer pointer), explicit system default
 // (nil inner pointer), and explicit managed account choices from the original API.
 func (o *ProviderAccountExecutions) Resolve(config c.ProviderInstanceConfig, requested **string) (*ProviderAccountExecution, error) {
+	if c.ProviderSharesLogin(config.Kind) {
+		// It runs on the sign-in its CLI has, whichever account is asked for. A
+		// failure to look at it is no reason not to run.
+		if err := o.logins.Follow(config, true); err != nil {
+			log.Printf("Provider account of %s was not checked: %v", config.InstanceID, err)
+		}
+		id, err := o.ActiveAccountID(config.InstanceID)
+		return &ProviderAccountExecution{AccountID: id, Config: config, EnvironmentOverrides: map[string]*string{}}, err
+	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	result := &ProviderAccountExecution{Config: config, EnvironmentOverrides: map[string]*string{}}
@@ -123,7 +134,7 @@ func (o *ProviderAccountExecutions) Resolve(config c.ProviderInstanceConfig, req
 // those must be in place before another account continues them.
 func (r *ProviderAccountRuntime) PrepareAccounts() {
 	for _, config := range r.storage.ProviderSettings().Instances() {
-		if _, ok := providerAccountLayoutOf(config.Kind); !ok {
+		if _, ok := providerAccountLayoutOf(config.Kind); !ok || c.ProviderSharesLogin(config.Kind) {
 			continue
 		}
 		accounts, err := r.storage.ListProviderAccounts(config.InstanceID)

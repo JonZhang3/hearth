@@ -78,6 +78,17 @@ var providerAccountLayouts = map[string]providerAccountLayout{
 			return o.keychain.HasManagedCredential(path)
 		},
 	},
+	// Antigravity has one sign-in per computer, which sharedLogins replaces: an
+	// account's directory holds only its saved copy.
+	"antigravity": {
+		credentials: []string{sharedLoginFile},
+		environment: func(*ProviderAccountExecutions, c.ProviderInstanceConfig, string) map[string]*string { return nil },
+		materialize: func(*ProviderAccountExecutions, c.ProviderInstanceConfig, string) error { return nil },
+		signedIn: func(_ *ProviderAccountExecutions, path string) bool {
+			_, ok := readSavedLogin(StoredProviderAccount{AuthPath: path})
+			return ok
+		},
+	},
 	"pi": {
 		credentials: []string{"auth.json"},
 		environment: func(o *ProviderAccountExecutions, config c.ProviderInstanceConfig, path string) map[string]*string {

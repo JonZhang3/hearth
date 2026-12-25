@@ -392,6 +392,7 @@ func main() {
 			if d.settings.open && d.settings.section == "notifications" {
 				d.refreshNotificationPermission(false)
 			}
+			d.rereadSharedLogin()
 		})
 		// A quit starts here (Quit menu, Cmd+Q, Dock, update, session end);
 		// a close the window receives without one is its close button.

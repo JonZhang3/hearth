@@ -94,6 +94,20 @@ func (d *desktop) loadProviderAccounts() {
 	}()
 }
 
+// rereadSharedLogin looks again at the accounts of the open Provider page if they
+// share the CLI's own sign-in, which the person changes outside Hearth.
+func (d *desktop) rereadSharedLogin() {
+	s := &d.settings.providers
+	if !d.settings.open || d.settings.section != "providers" {
+		return
+	}
+	if slices.ContainsFunc(s.accounts.values, func(state c.ProviderAccountState) bool {
+		return state.ProviderInstanceID == s.selected && c.ProviderSharesLogin(state.Provider)
+	}) {
+		d.loadProviderAccounts()
+	}
+}
+
 func (d *desktop) applyProviderAccount(state *c.ProviderAccountState) {
 	if state == nil {
 		return
@@ -164,6 +178,13 @@ func (row *providerAccountRow) menu(key string) *u.ContextMenuState {
 // providerAccountAddButton starts adding an account to an instance.
 func (d *desktop) providerAccountAddButton(ctx *n.Context, state c.ProviderAccountState, row *providerAccountRow) {
 	label := d.tr.SettingsProviderAccountsAdd()
+	if c.ProviderSharesLogin(state.Provider) {
+		// The account signed in to now is the one to add.
+		if state.ActiveAccountID != nil {
+			return
+		}
+		label = d.tr.SettingsProviderAccountsSharedSave()
+	}
 	if !d.theme.Button(ctx, u.ButtonOptions{Label: label, Variant: u.ButtonOutline, Size: "sm", Disabled: row.busy || row.adding, InlineStart: true, Children: func() {
 		n.Icon(ctx, icons.Get("Add01Icon", false)).Size(14, 14).AccessHidden(true)
 		n.Text(ctx, label)
@@ -175,7 +196,18 @@ func (d *desktop) providerAccountAddButton(ctx *n.Context, state c.ProviderAccou
 		row.adding, row.backend, row.apiKey, row.err = true, "", false, nil
 		return
 	}
-	d.startProviderAccountLogin(row, c.ProviderAccountAddInput{ProviderInstanceID: state.ProviderInstanceID}, "")
+	add := c.ProviderAccountAddInput{ProviderInstanceID: state.ProviderInstanceID}
+	if c.ProviderSharesLogin(state.Provider) {
+		d.mutateProviderAccount(row, func(ctx context.Context) (*c.ProviderAccountState, error) {
+			result, err := d.client.AddProviderAccount(ctx, add)
+			if err != nil {
+				return nil, err
+			}
+			return result.State, nil
+		})
+		return
+	}
+	d.startProviderAccountLogin(row, add, "")
 }
 
 func (d *desktop) providerAccountsGroup(ctx *n.Context, config c.ProviderSettingsConfig, state c.ProviderAccountState, row *providerAccountRow) {
@@ -193,23 +225,31 @@ func (d *desktop) providerAccountsGroup(ctx *n.Context, config c.ProviderSetting
 		if row.login && !row.adding {
 			d.providerAccountLoginControls(ctx.Key("login"), state.Provider, instance, c.ExecutionHost{Kind: "local"}, &row.providerSignIn, row.fail)
 		}
-		n.Row(ctx).FillWidth().Gap(12).AlignItems(n.Center).Children(func() {
-			n.Column(ctx).Grow(1).MinWidth(0).Gap(2).Children(func() {
-				n.Text(ctx, tr.SettingsProviderAccountsAutomatic())
-				n.Text(ctx, tr.SettingsProviderAccountsAutomaticDescription()).FillWidth().Wrap().FontSize(t.CaptionFontSize()).TextColor(t.Tokens.Color("muted-foreground"))
-			})
-			automatic := config.AccountSwitching == c.ProviderAccountSwitchingAutomatic
-			if t.Switch(ctx, &automatic, u.SwitchOptions{Label: tr.SettingsProviderAccountsAutomatic(), Disabled: d.providerCard(instance).saving}).Shrink(0).Changed() {
-				mode := c.ProviderAccountSwitchingManual
-				if automatic {
-					mode = c.ProviderAccountSwitchingAutomatic
+		shared := c.ProviderSharesLogin(state.Provider)
+		if shared {
+			n.Text(ctx, tr.SettingsProviderAccountsSharedDescription()).FillWidth().Wrap().FontSize(t.CaptionFontSize()).TextColor(t.Tokens.Color("muted-foreground"))
+		} else {
+			n.Row(ctx).FillWidth().Gap(12).AlignItems(n.Center).Children(func() {
+				n.Column(ctx).Grow(1).MinWidth(0).Gap(2).Children(func() {
+					n.Text(ctx, tr.SettingsProviderAccountsAutomatic())
+					n.Text(ctx, tr.SettingsProviderAccountsAutomaticDescription()).FillWidth().Wrap().FontSize(t.CaptionFontSize()).TextColor(t.Tokens.Color("muted-foreground"))
+				})
+				automatic := config.AccountSwitching == c.ProviderAccountSwitchingAutomatic
+				if t.Switch(ctx, &automatic, u.SwitchOptions{Label: tr.SettingsProviderAccountsAutomatic(), Disabled: d.providerCard(instance).saving}).Shrink(0).Changed() {
+					mode := c.ProviderAccountSwitchingManual
+					if automatic {
+						mode = c.ProviderAccountSwitchingAutomatic
+					}
+					d.saveProviderConfig(instance, "accountSwitching", mode)
 				}
-				d.saveProviderConfig(instance, "accountSwitching", mode)
-			}
-		})
+			})
+		}
 		// Cards slide within the list, which moves as one with what is above it.
 		list := n.Column(ctx.Key("rotation")).FillWidth().Gap(providerAccountGap)
-		rotation := d.providerAccountOrder(group, list, row, instance, providerAccountRotation(state))
+		rotation := providerAccountRotation(state)
+		if !shared {
+			rotation = d.providerAccountOrder(group, list, row, instance, rotation)
+		}
 		names := d.providerAccountNames(state.Accounts)
 		list.Children(func() {
 			for index, entry := range rotation {
@@ -219,13 +259,17 @@ func (d *desktop) providerAccountsGroup(ctx *n.Context, config c.ProviderSetting
 				}
 				place := providerAccountPlace{entry: entry, index: index, count: len(rotation), rotation: rotation}
 				if key == "" {
+					if shared && state.ActiveAccountID != nil {
+						// The CLI's own sign-in is the account in use.
+						continue
+					}
 					systemLabel := tr.SettingsProviderAccountsUnknownStatus()
 					if state.SystemDefault.Label != nil {
 						systemLabel = *state.SystemDefault.Label
 					} else if len(state.SystemDefault.Backends) > 0 {
 						systemLabel = strings.Join(state.SystemDefault.Backends, ", ")
 					}
-					d.providerAccountChoice(ctx.Key("system"), row, instance, "", tr.SettingsProviderAccountsSystemDefault(), tr.SettingsProviderAccountsSystemDefault(), state.SystemDefault.Email, systemLabel, state.ActiveAccountID == nil, nil, place, quota)
+					d.providerAccountChoice(ctx.Key("system"), row, instance, "", tr.SettingsProviderAccountsSystemDefault(), tr.SettingsProviderAccountsSystemDefault(), state.SystemDefault.Email, systemLabel, state.ActiveAccountID == nil, nil, place, quota, shared)
 					continue
 				}
 				index := slices.IndexFunc(state.Accounts, func(account c.ProviderManagedAccountSummary) bool { return account.AccountID == key })
@@ -259,7 +303,7 @@ func (d *desktop) providerAccountsGroup(ctx *n.Context, config c.ProviderSetting
 					// pickers give it.
 					title = names[index].name
 				}
-				d.providerAccountChoice(ctx.Key(account.AccountID), row, instance, account.AccountID, title, names[index].label, email, detail, state.ActiveAccountID != nil && *state.ActiveAccountID == account.AccountID, &account, place, quota)
+				d.providerAccountChoice(ctx.Key(account.AccountID), row, instance, account.AccountID, title, names[index].label, email, detail, state.ActiveAccountID != nil && *state.ActiveAccountID == account.AccountID, &account, place, quota, shared)
 			}
 		})
 		d.providerAccountRemoveDialog(ctx.Key("remove"), instance, row)
@@ -463,9 +507,58 @@ func (d *desktop) reorderProviderAccounts(row *providerAccountRow, instance stri
 	d.arrangeProviderAccounts(row, instance, providerAccountPlace{rotation: rotation}.arrangement(func([]c.ProviderAccountArrangement) {}))
 }
 
-func (d *desktop) providerAccountChoice(ctx *n.Context, row *providerAccountRow, instance, key, title, name string, email *string, detail string, active bool, managed *c.ProviderManagedAccountSummary, place providerAccountPlace, quota bool) {
+// providerAccountHandle moves an account's card within the order, by dragging or
+// with the arrow keys.
+func (d *desktop) providerAccountHandle(ctx *n.Context, card n.Element, row *providerAccountRow, instance, key, name string, place providerAccountPlace) {
 	tr, t := d.tr, d.theme
-	card := n.Row(ctx).FillWidth().MinWidth(0).Padding(10, 12, 10, 4).Radius(u.RadiusMD).Border(1, t.Tokens.Color("edge")).AlignItems(n.Center).Gap(4)
+	sortKey := "account:" + key
+	label := tr.SettingsProviderAccountsReorder()
+	handle := d.settingButton(ctx.Key("reorder"), u.ButtonOptions{Label: label, Variant: u.ButtonToggle, Size: "icon", Selected: row.sorting == sortKey, Disabled: place.count < 2, Children: func() {
+		n.Icon(ctx, icons.Get("DragDropVerticalIcon", false)).Size(16, 16).AccessHidden(true)
+	}}).Shrink(0).TextColor(t.Tokens.Color("muted-foreground")).Drag(providerAccountDrag{instance, key})
+	u.DragCursor(handle)
+	bounds, grip := card.Bounds(), handle.Bounds()
+	handle.DragPreview(bounds, func(p *n.Painter, preview n.Rect) {
+		// Reordering is vertical, so the preview stays aligned with the
+		// list, as a short card around the grip that was picked up.
+		top := preview.Y + grip.Y - bounds.Y + grip.H/2
+		preview.X = bounds.X
+		preview.Y, preview.H = top-22, 44
+		d.drawProviderAccountDragPreview(p, preview, grip.X-bounds.X, name)
+	})
+	if handle.Dragging() {
+		card.Opacity(.4)
+	}
+	if handle.Clicked() || handle.Focused() && handle.Shortcut(0, n.KeySpace) {
+		if row.sorting == sortKey {
+			row.sorting = ""
+		} else {
+			row.sorting = sortKey
+			handle.Focus()
+		}
+	}
+	t.Tooltip(ctx, handle, label)
+	if row.sorting == sortKey && handle.Focused() && !row.busy {
+		switch {
+		case handle.Shortcut(0, n.KeyEscape), handle.Shortcut(0, n.KeyEnter):
+			row.sorting = ""
+		case handle.Shortcut(0, n.KeyUp) && place.index > 0:
+			d.reorderProviderAccounts(row, instance, moveProviderAccount(place.rotation, place.index, place.index-1))
+		case handle.Shortcut(0, n.KeyDown) && place.index < place.count-1:
+			d.reorderProviderAccounts(row, instance, moveProviderAccount(place.rotation, place.index, place.index+1))
+		}
+	}
+}
+
+// providerAccountChoice is the card of one account. The accounts of a shared
+// sign-in have no order and are switched only by the person.
+func (d *desktop) providerAccountChoice(ctx *n.Context, row *providerAccountRow, instance, key, title, name string, email *string, detail string, active bool, managed *c.ProviderManagedAccountSummary, place providerAccountPlace, quota, shared bool) {
+	tr, t := d.tr, d.theme
+	activeLabel, useLabel, start := tr.SettingsProviderAccountsActive(), tr.SettingsProviderAccountsUse(), float32(4)
+	if shared {
+		activeLabel, useLabel, start = tr.SettingsProviderAccountsSharedActive(), tr.SettingsProviderAccountsSharedUse(), 12
+	}
+	card := n.Row(ctx).FillWidth().MinWidth(0).Padding(10, 12, 10, start).Radius(u.RadiusMD).Border(1, t.Tokens.Color("edge")).AlignItems(n.Center).Gap(4)
 	// Cards slide to their new places as one is dragged past them, and as
 	// the order otherwise changes.
 	slide := t.Tokens.Animation("motion-slow", "easing-standard")
@@ -475,42 +568,8 @@ func (d *desktop) providerAccountChoice(ctx *n.Context, row *providerAccountRow,
 	}
 	row.heights[key] = card.Bounds().H
 	card.Children(func() {
-		sortKey := "account:" + key
-		label := tr.SettingsProviderAccountsReorder()
-		handle := d.settingButton(ctx.Key("reorder"), u.ButtonOptions{Label: label, Variant: u.ButtonToggle, Size: "icon", Selected: row.sorting == sortKey, Disabled: place.count < 2, Children: func() {
-			n.Icon(ctx, icons.Get("DragDropVerticalIcon", false)).Size(16, 16).AccessHidden(true)
-		}}).Shrink(0).TextColor(t.Tokens.Color("muted-foreground")).Drag(providerAccountDrag{instance, key})
-		u.DragCursor(handle)
-		bounds, grip := card.Bounds(), handle.Bounds()
-		handle.DragPreview(bounds, func(p *n.Painter, preview n.Rect) {
-			// Reordering is vertical, so the preview stays aligned with the
-			// list, as a short card around the grip that was picked up.
-			top := preview.Y + grip.Y - bounds.Y + grip.H/2
-			preview.X = bounds.X
-			preview.Y, preview.H = top-22, 44
-			d.drawProviderAccountDragPreview(p, preview, grip.X-bounds.X, name)
-		})
-		if handle.Dragging() {
-			card.Opacity(.4)
-		}
-		if handle.Clicked() || handle.Focused() && handle.Shortcut(0, n.KeySpace) {
-			if row.sorting == sortKey {
-				row.sorting = ""
-			} else {
-				row.sorting = sortKey
-				handle.Focus()
-			}
-		}
-		t.Tooltip(ctx, handle, label)
-		if row.sorting == sortKey && handle.Focused() && !row.busy {
-			switch {
-			case handle.Shortcut(0, n.KeyEscape), handle.Shortcut(0, n.KeyEnter):
-				row.sorting = ""
-			case handle.Shortcut(0, n.KeyUp) && place.index > 0:
-				d.reorderProviderAccounts(row, instance, moveProviderAccount(place.rotation, place.index, place.index-1))
-			case handle.Shortcut(0, n.KeyDown) && place.index < place.count-1:
-				d.reorderProviderAccounts(row, instance, moveProviderAccount(place.rotation, place.index, place.index+1))
-			}
+		if !shared {
+			d.providerAccountHandle(ctx, card, row, instance, key, name, place)
 		}
 		reveal := func() n.Element {
 			revealed := row.revealed[key]
@@ -535,7 +594,7 @@ func (d *desktop) providerAccountChoice(ctx *n.Context, row *providerAccountRow,
 				if active {
 					t.Badge(ctx, u.BadgeOptions{Variant: u.ButtonSecondary, InlineStart: true, Children: func() {
 						n.Icon(ctx, icons.Get("CheckmarkCircle02Icon", false)).Size(12, 12).AccessHidden(true)
-						n.Text(ctx, tr.SettingsProviderAccountsActive()).SingleLine().FontWeight(400)
+						n.Text(ctx, activeLabel).SingleLine().FontWeight(400)
 					}})
 				}
 				if place.entry.Paused {
@@ -567,7 +626,7 @@ func (d *desktop) providerAccountChoice(ctx *n.Context, row *providerAccountRow,
 		}
 		// The default keeps the button's room, so the quotas of all cards
 		// line up.
-		use := t.Button(ctx, u.ButtonOptions{Label: tr.SettingsProviderAccountsUse(), Variant: u.ButtonGhost, Disabled: row.busy}).Shrink(0)
+		use := t.Button(ctx, u.ButtonOptions{Label: useLabel, Variant: u.ButtonGhost, Disabled: row.busy}).Shrink(0)
 		if active {
 			use.Opacity(0).IgnoreInput(true).AccessHidden(true)
 		} else if use.Clicked() {
@@ -579,17 +638,24 @@ func (d *desktop) providerAccountChoice(ctx *n.Context, row *providerAccountRow,
 				return d.client.SelectProviderAccount(ctx, c.ProviderAccountSelectionInput{ProviderInstanceID: instance, AccountID: accountID})
 			})
 		}
+		if shared && managed == nil {
+			return
+		}
 		trigger := t.Button(ctx.Key("more"), u.ButtonOptions{Label: tr.SettingsProviderAccountsMoreActions(), Variant: u.ButtonGhost, Size: "icon", Disabled: row.busy, Children: func() {
 			n.Icon(ctx, icons.Get("MoreHorizontalIcon", false)).Size(16, 16).AccessHidden(true)
 		}}).Shrink(0)
 		menu := row.menu(key)
 		autoSwitch := !place.entry.Paused
 		actions := []u.ContextMenuAction{}
-		actions = append(actions, u.ContextMenuAction{ID: "auto-switch", Label: tr.SettingsProviderAccountsAutoSwitch(), Icon: "RefreshIcon", Checked: &autoSwitch})
+		if !shared {
+			actions = append(actions, u.ContextMenuAction{ID: "auto-switch", Label: tr.SettingsProviderAccountsAutoSwitch(), Icon: "RefreshIcon", Checked: &autoSwitch})
+		}
 		if managed != nil {
+			actions = append(actions, u.ContextMenuAction{ID: "rename", Label: tr.SettingsProviderAccountsRename(), Icon: "PencilEdit02Icon"})
+			if !shared {
+				actions = append(actions, u.ContextMenuAction{ID: "reauthenticate", Label: tr.SettingsProviderAccountsReauthenticate(), Icon: "Login03Icon"})
+			}
 			actions = append(actions,
-				u.ContextMenuAction{ID: "rename", Label: tr.SettingsProviderAccountsRename(), Icon: "PencilEdit02Icon"},
-				u.ContextMenuAction{ID: "reauthenticate", Label: tr.SettingsProviderAccountsReauthenticate(), Icon: "Login03Icon"},
 				u.ContextMenuAction{},
 				u.ContextMenuAction{ID: "remove", Label: tr.SettingsProviderAccountsRemove(), Icon: "Delete02Icon", Destructive: true})
 		}
@@ -908,6 +974,8 @@ func (d *desktop) providerAccountRemoveDialog(ctx *n.Context, instance string, r
 	detail := tr.SettingsProviderAccountsRemoveDescription(email)
 	if account.Provider == "codex" {
 		detail = tr.SettingsProviderAccountsRemoveCodexDescription(email)
+	} else if c.ProviderSharesLogin(account.Provider) {
+		detail = tr.SettingsProviderAccountsSharedRemoveDescription(email)
 	}
 	options := u.AlertDialogOptions{Title: tr.SettingsProviderAccountsRemoveTitle(), Description: detail}
 	t.AlertDialogContent(ctx, &row.dialog, &row.removeOpen, options, func(n.Element) {

@@ -416,7 +416,10 @@ func (d *desktop) providerQuotaAccountPicker(ctx *n.Context, state c.ProviderAcc
 			}
 		}}
 	}
-	options := []u.SelectOption{option(systemAccount, systemName, nil)}
+	var options []u.SelectOption
+	if state.ActiveAccountID == nil || !c.ProviderSharesLogin(state.Provider) {
+		options = append(options, option(systemAccount, systemName, nil))
+	}
 	for i, name := range d.providerAccountNames(state.Accounts) {
 		options = append(options, option(state.Accounts[i].AccountID, name, &state.Accounts[i].AccountID))
 	}

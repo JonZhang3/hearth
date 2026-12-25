@@ -305,7 +305,7 @@ var providerFileKindFields = []struct {
 	{"shadow_home", []string{"codex"}, func(f providerFileInstance) bool { return f.ShadowHome != nil }},
 	{"agent_dir", []string{"pi"}, func(f providerFileInstance) bool { return f.AgentDir != nil }},
 	{"server_url", []string{"opencode"}, func(f providerFileInstance) bool { return f.ServerURL != nil }},
-	{"account_switching", c.ProviderAccountKinds, func(f providerFileInstance) bool { return f.AccountSwitching != "" }},
+	{"account_switching", []string{"codex", "claude", "pi"}, func(f providerFileInstance) bool { return f.AccountSwitching != "" }},
 }
 
 // legacyProviderEnvironment reads env, where earlier releases named the

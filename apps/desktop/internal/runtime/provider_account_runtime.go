@@ -69,6 +69,7 @@ func NewProviderAccountRuntime(storage *SQLiteStorage, root, home, cwd string, e
 		return nil, err
 	}
 	executions := NewProviderAccountExecutions(storage, root, home, cwd, environment)
+	executions.logins.changed = effects.Changed
 	keychain := NewClaudeAccountKeychain()
 	snapshots := NewProviderAccountSnapshots(storage, executions, keychain, func(config c.ProviderInstanceConfig) (c.ProviderSystemAccountSummary, error) {
 		return executions.ReadSystemAccount(config, keychain)
@@ -154,6 +155,9 @@ func (r *ProviderAccountRuntime) Handle(request c.Request) (any, error) {
 		if err != nil {
 			return nil, err
 		}
+		if config, err := r.accountConfig(input.ProviderInstanceID); err == nil && c.ProviderSharesLogin(config.Kind) {
+			return r.completeLogin(input.ProviderInstanceID, func() (*c.ProviderAccountState, error) { return r.saveSharedLogin(config) })
+		}
 		return r.completeLogin(input.ProviderInstanceID, r.authentication.add(input.ProviderInstanceID, accountLoginRequest{Backend: input.Backend, APIKey: input.APIKey}))
 	case "provider.accounts.rename":
 		input, err := c.ParseProviderAccountRenameInput(request.Params)
@@ -207,6 +211,20 @@ func (r *ProviderAccountRuntime) Handle(request c.Request) (any, error) {
 	default:
 		return nil, errors.New("unsupported migrated account operation")
 	}
+}
+
+// saveSharedLogin adds the account the instance's CLI is signed in to.
+func (r *ProviderAccountRuntime) saveSharedLogin(config c.ProviderInstanceConfig) (*c.ProviderAccountState, error) {
+	value, err := r.queue.Run(config.InstanceID, func() (any, error) {
+		if err := r.executions.logins.Save(config); err != nil {
+			return nil, err
+		}
+		return r.snapshots.Snapshot(config)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return value.(*c.ProviderAccountState), nil
 }
 
 // completeLogin mirrors RuntimeHost: cancellation/timeout are result statuses;

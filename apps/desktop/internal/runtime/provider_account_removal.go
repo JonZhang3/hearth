@@ -74,6 +74,11 @@ func (s *ProviderAccountRemoval) Remove(instanceID, accountID string) (*c.Provid
 		owner.mu.Unlock()
 		err = func() error {
 			defer owner.SetRemoving(accountID, false)
+			if c.ProviderSharesLogin(config.Kind) {
+				// Only a copy goes: what runs keeps the sign-in the CLI has.
+				_, err := s.storage.DeleteProviderAccount(accountID)
+				return err
+			}
 			if err := s.closeTerminals(instanceID, accountID); err != nil {
 				return err
 			}

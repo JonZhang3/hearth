@@ -156,7 +156,7 @@ func (service *ChatService) updateConfiguration(ctx context.Context, input c.Cha
 			// Every account of an instance reads the same conversations, so a
 			// Chat moves to another one and resumes there. A running Turn or
 			// compaction keeps its account; the next Turn takes the new one.
-			if !c.ProviderSupportsAccounts(provider.Kind) {
+			if !c.ProviderSwitchesAccounts(provider.Kind) {
 				return sshPromptError("CHAT_THREAD_CONFIGURATION_LOCKED", "Start a new conversation to change Provider instances or accounts.")
 			}
 		}

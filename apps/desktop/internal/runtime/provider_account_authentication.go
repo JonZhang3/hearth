@@ -29,13 +29,7 @@ func (a *accountAuthentication) add(instance string, request accountLoginRequest
 		id := uuid.NewString()
 		executions := a.owner.executions
 		path := filepath.Join(executions.root, config.Kind, instance, id, "auth")
-		if err := os.MkdirAll(path, 0700); err != nil {
-			return nil, err
-		}
-		if err := os.Chmod(path, 0700); err != nil {
-			return nil, err
-		}
-		if err := os.WriteFile(filepath.Join(path, managedProviderAccountMarker), []byte(instance+"\n"+id+"\n"), 0600); err != nil {
+		if err := createManagedAccountDirectory(path, instance, id); err != nil {
 			return nil, err
 		}
 		if _, err := executions.prepareManagedExecution(*config, path); err != nil {
@@ -85,7 +79,7 @@ func (a *accountAuthentication) supportedConfig(instance string) (*c.ProviderIns
 		if config.InstanceID != instance {
 			continue
 		}
-		if _, ok := providerAccountLayoutOf(config.Kind); !ok {
+		if _, ok := providerAccountLayoutOf(config.Kind); !ok || c.ProviderSharesLogin(config.Kind) {
 			return nil, unsupportedAccounts()
 		}
 		return &config, nil

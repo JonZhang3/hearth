@@ -167,7 +167,8 @@ func (d *desktop) sshProvidersBody(ctx *n.Context, v *sshProviderDialog) {
 						return
 					}
 					for _, state := range v.accounts {
-						if state.ProviderInstanceID != id {
+						if state.ProviderInstanceID != id || c.ProviderSharesLogin(state.Provider) {
+							// A host has no vault for copies of a shared sign-in.
 							continue
 						}
 						selectAccount := func(ctx *n.Context, label string, account *string) {

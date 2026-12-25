@@ -11,6 +11,18 @@ import (
 
 const managedProviderAccountMarker = ".hearth-managed-provider-account"
 
+// createManagedAccountDirectory creates the private directory of a new account
+// with the marker that names its owner.
+func createManagedAccountDirectory(path, instance, id string) error {
+	if err := os.MkdirAll(path, 0700); err != nil {
+		return err
+	}
+	if err := os.Chmod(path, 0700); err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(path, managedProviderAccountMarker), []byte(instance+"\n"+id+"\n"), 0600)
+}
+
 // AssertOwnedProviderAccountPath mirrors ProviderAccountService.assertOwnedPath.
 // The original contract compares lexical absolute paths, not resolved symlink
 // targets; shared configuration link validation is a separate operation.

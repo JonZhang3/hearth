@@ -3,6 +3,7 @@ package runtime
 import (
 	"encoding/json"
 	"errors"
+	"log"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -38,6 +39,11 @@ func (s *ProviderAccountSnapshots) Snapshot(config c.ProviderInstanceConfig) (*c
 	layout, ok := providerAccountLayoutOf(config.Kind)
 	if !ok {
 		return nil, unsupportedAccounts()
+	}
+	if c.ProviderSharesLogin(config.Kind) {
+		if err := s.executions.logins.Follow(config, false); err != nil {
+			log.Printf("Provider account of %s was not checked: %v", config.InstanceID, err)
+		}
 	}
 	stored, err := s.storage.ListProviderAccounts(config.InstanceID)
 	if err != nil {

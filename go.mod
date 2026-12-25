@@ -8,7 +8,7 @@ require (
 	github.com/dop251/goja v0.0.0-20261107161106-d6eaa50db8bc
 	github.com/ebitengine/purego v0.11.1
 	github.com/egoist/mygo v0.7.5-0.20261106122632-2f93076a942e
-	github.com/godbus/dbus/v5 v5.1.0
+	github.com/godbus/dbus/v5 v5.2.2
 	github.com/gogs/chardet v0.0.0-20211120154057-b7413eaefb8f
 	github.com/google/uuid v1.6.0
 	github.com/klauspost/compress v1.18.6
@@ -19,6 +19,7 @@ require (
 	github.com/timzifer/cera v0.13.0
 	github.com/timzifer/cera/fonts/cjk v0.0.0-20261116070648-541ea48d480a
 	github.com/yuin/goldmark/v2 v2.1.16
+	github.com/zalando/go-keyring v0.2.9
 	go.yaml.in/yaml/v3 v3.0.6
 	golang.org/x/image v0.46.0
 	golang.org/x/net v0.59.0
@@ -34,6 +35,7 @@ require (
 	github.com/andybalholm/brotli v1.2.6 // indirect
 	github.com/bits-and-blooms/bitset v1.20.0 // indirect
 	github.com/cloudflare/circl v1.6.2 // indirect
+	github.com/danieljoos/wincred v1.2.3 // indirect
 	github.com/dlclark/regexp2/v2 v2.11.0 // indirect
 	github.com/dustin/go-humanize v1.1.0 // indirect
 	github.com/go-images/jpeg v0.3.0 // indirect

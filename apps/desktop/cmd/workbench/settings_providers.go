@@ -36,8 +36,8 @@ type providerSettingsView struct {
 	// selected is the Provider instance whose detail page is open; empty
 	// shows the list. tab is that page's section.
 	selected, tab string
-	// usageRead is the instance whose every account's usage was read when
-	// its page opened.
+	// usageRead is the instance whose every account's usage was read when its
+	// page opened, with the account in use where only that one can be read.
 	usageRead string
 }
 
@@ -140,6 +140,7 @@ func (d *desktop) refreshProviderSettings(id string) {
 		return
 	}
 	s.refreshing, s.refreshError = &id, nil
+	d.rereadSharedLogin()
 	if id != "" {
 		d.providerCard(id).customProviders.stale = true
 	}
@@ -461,8 +462,13 @@ func (d *desktop) providerDefaultAccountStatus(ctx *n.Context, entry c.ProviderS
 			items = append(items, func() { n.Text(ctx, plan).Shrink(0).SingleLine().TextColor(muted) })
 		}
 	}
+	count := len(state.Accounts) + 1
+	if c.ProviderSharesLogin(state.Provider) && state.ActiveAccountID != nil {
+		// The Provider's own sign-in is one of them.
+		count--
+	}
 	items = append(items, func() {
-		n.Text(ctx, tr.SettingsProviderAccountsCount(len(state.Accounts)+1)).Shrink(0).SingleLine().FontFeatures("tnum").TextColor(muted)
+		n.Text(ctx, tr.SettingsProviderAccountsCount(count)).Shrink(0).SingleLine().FontFeatures("tnum").TextColor(muted)
 	})
 	d.providerStatusGroup(ctx, items)
 }

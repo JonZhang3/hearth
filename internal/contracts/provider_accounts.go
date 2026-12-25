@@ -7,7 +7,7 @@ import (
 )
 
 // ProviderAccountKinds are the Provider kinds whose instances hold accounts.
-var ProviderAccountKinds = []string{"codex", "claude", "pi"}
+var ProviderAccountKinds = []string{"codex", "claude", "pi", "antigravity"}
 
 // ProviderSupportsAccounts reports a kind whose instances hold accounts.
 func ProviderSupportsAccounts(kind string) bool {
@@ -17,6 +17,17 @@ func ProviderSupportsAccounts(kind string) bool {
 		}
 	}
 	return false
+}
+
+// ProviderSharesLogin reports a kind whose CLI has one sign-in for the whole
+// computer. Its accounts are saved copies of that sign-in: choosing one replaces it
+// for everything that runs there, so no Chat or Terminal has an account of its own.
+func ProviderSharesLogin(kind string) bool { return kind == "antigravity" }
+
+// ProviderSwitchesAccounts reports a kind that can move to its next account by
+// itself when one reaches its limit.
+func ProviderSwitchesAccounts(kind string) bool {
+	return ProviderSupportsAccounts(kind) && !ProviderSharesLogin(kind)
 }
 
 // providerAccountBackend names a model provider an account holds credentials
@@ -188,8 +199,9 @@ func ParseProviderManagedAccountSummary(data []byte) (*ProviderManagedAccountSum
 	a := readSchemaObject(data)
 	account := ProviderManagedAccountSummary{AccountID: a.uuid("accountId"), ProviderInstanceID: a.text("providerInstanceId", 1, -1), Provider: a.oneOf("provider", ProviderAccountKinds...), Name: accountOptionalLabel(a, "name", 80), Backends: accountBackends(a), OrganizationID: accountOptionalLabel(a, "organizationId", 320), OrganizationName: accountOptionalLabel(a, "organizationName", 160), WorkspaceID: accountOptionalLabel(a, "workspaceId", 320), WorkspaceName: accountOptionalLabel(a, "workspaceName", 160), AuthStatus: accountAuthStatus(a), CreatedAt: a.dateTime("createdAt"), UpdatedAt: a.dateTime("updatedAt"), LastAuthenticatedAt: a.dateTime("lastAuthenticatedAt")}
 	// An account that signs in without an email is known by its backends or by
-	// its name, as one that signed in with an API key.
-	if account.Provider == "pi" || account.Name != nil {
+	// its name, as one that signed in with an API key. A shared sign-in may not
+	// say whose it is.
+	if account.Provider == "pi" || ProviderSharesLogin(account.Provider) || account.Name != nil {
 		a.defaultValue("email", `""`)
 		if account.Email = a.text("email", 0, 320); account.Email != "" {
 			account.Email = accountEmail(a, "email")

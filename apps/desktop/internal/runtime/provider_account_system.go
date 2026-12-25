@@ -33,6 +33,9 @@ func (o *ProviderAccountExecutions) ReadSystemAccount(config c.ProviderInstanceC
 		}
 		return c.ProviderSystemAccountSummary{AuthStatus: "authenticated", Backends: backends}, nil
 	}
+	if c.ProviderSharesLogin(config.Kind) {
+		return o.logins.System(config.InstanceID), nil
+	}
 	if config.Kind == "codex" {
 		home := env["CODEX_HOME"]
 		if home == "" || !filepath.IsAbs(home) {

@@ -383,7 +383,7 @@ func (s *ProviderUsage) beginFetch(target providerUsageTarget, age time.Duration
 		return current.done
 	}
 	previous, cached := s.cache[target.key]
-	if !s.targetStillOwned(target) {
+	if !s.targetStillOwned(target) || !s.targetSignedIn(target) {
 		return nil
 	}
 	if cached && time.Since(previous.UpdatedAt) < age && !providerUsageExpired(previous, time.Now()) {
@@ -418,6 +418,15 @@ func (s *ProviderUsage) beginFetch(target providerUsageTarget, age time.Duration
 		}
 		delete(s.running, target.key)
 		if s.closed || s.ctx.Err() != nil || !s.targetStillOwned(target) {
+			return
+		}
+		if !s.targetSignedIn(target) {
+			// The CLI changed accounts meanwhile, so the reading may be the other's.
+			if previous.Status == "ok" {
+				s.publish(previous)
+			} else {
+				delete(s.cache, target.key)
+			}
 			return
 		}
 		// A transient failure keeps the last good reading on screen. Its old
@@ -576,6 +585,17 @@ func (s *ProviderUsage) targetStillOwned(target providerUsageTarget) bool {
 	}
 	account, err := s.storage.GetProviderAccount(*target.account)
 	return err == nil && account != nil && account.Summary.ProviderInstanceID == target.key.instance
+}
+
+// targetSignedIn reports an account whose usage can be read. Where the CLI has one
+// sign-in, only the account it is signed in to has a new reading; the others keep
+// their last one.
+func (s *ProviderUsage) targetSignedIn(target providerUsageTarget) bool {
+	if !c.ProviderSharesLogin(target.config.Kind) {
+		return true
+	}
+	active, err := s.accounts.executions.ActiveAccountID(target.config.InstanceID)
+	return err == nil && rotationKey(active) == rotationKey(target.account)
 }
 
 // fetch reads one account's quota, with the limits as Codex reported them, and

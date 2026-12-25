@@ -521,7 +521,11 @@ func (service *ChatService) chatLaunchEnvironment(thread c.ChatThread, config c.
 		return config, nil, "", err
 	}
 	var overrides map[string]*string
-	if len(thread.ProviderAccountID) > 0 && string(thread.ProviderAccountID) != "null" {
+	if service.accounts != nil && c.ProviderSharesLogin(config.Kind) {
+		if _, err := service.accounts.Resolve(config, nil); err != nil {
+			return config, nil, "", err
+		}
+	} else if len(thread.ProviderAccountID) > 0 && string(thread.ProviderAccountID) != "null" {
 		var id *string
 		if service.accounts == nil || json.Unmarshal(thread.ProviderAccountID, &id) != nil || id == nil {
 			return config, nil, "", errors.New("The Chat Provider account is not available")
@@ -602,6 +606,13 @@ func (service *ChatService) resolveChatLaunch(thread c.ChatThread) (*chatLaunchT
 	target.config, target.env, target.home, err = service.chatLaunchEnvironment(thread, *config, worktree.Path)
 	if err != nil {
 		return nil, err
+	}
+	if service.accounts != nil && c.ProviderSharesLogin(config.Kind) {
+		// The Chat names no account: this launch runs on the one signed in now.
+		if target.usageAccount, err = service.accounts.ActiveAccountID(config.InstanceID); err != nil {
+			return nil, err
+		}
+		target.accountID = rotationKey(target.usageAccount)
 	}
 	if target.native, err = service.storage.readChatNativeSession(thread.ID); err != nil {
 		return nil, err
@@ -714,6 +725,11 @@ func (service *ChatService) runTurn(ctx context.Context, execution *chatExecutio
 	}
 	worktree, config, selection, env, home, native := target.worktree, &target.config, target.selection, target.env, target.home, target.native
 	usageConfig, usageAccount := target.usageConfig, target.usageAccount
+	if c.ProviderSharesLogin(config.Kind) {
+		service.mu.Lock()
+		execution.providerAccountID = target.accountID
+		service.mu.Unlock()
+	}
 	execution.timing.mark("prepare")
 
 	if native != nil {
@@ -1422,10 +1438,11 @@ func chatDraftNativeCommand(input c.ChatSendInput) string {
 
 // Freeze the currently selected account in the same transaction as the first
 // turn. A legacy thread with existing turns keeps its previously used account.
+// A Chat whose Provider shares one sign-in is not bound to an account.
 func (s *SQLiteStorage) bindDefaultChatAccount(thread *c.ChatThread) error {
-	var id string
-	err := s.conn.QueryRowContext(context.Background(), `SELECT account_id FROM provider_accounts WHERE provider_instance_id=? AND selected=1`, *thread.ProviderInstanceID).Scan(&id)
-	if errors.Is(err, sql.ErrNoRows) {
+	var id, kind string
+	err := s.conn.QueryRowContext(context.Background(), `SELECT account_id,provider_kind FROM provider_accounts WHERE provider_instance_id=? AND selected=1`, *thread.ProviderInstanceID).Scan(&id, &kind)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && c.ProviderSharesLogin(kind) {
 		thread.ProviderAccountID = json.RawMessage("null")
 		return nil
 	}
