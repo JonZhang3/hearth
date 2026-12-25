@@ -365,7 +365,7 @@ func (d *desktop) stopChatFromComposer(view *chatView) {
 		mygo.RunOnMain(func() {
 			view.stopping = false
 			if err != nil {
-				d.showChatError(err)
+				d.showChatError(d.tr.ErrorTitlesStopReply(), err)
 			}
 			d.window.Invalidate()
 		})

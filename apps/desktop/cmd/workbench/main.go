@@ -159,8 +159,10 @@ type desktop struct {
 	paletteState, confirmationState u.DialogState
 	projectCommands                 u.CommandState
 	projectAdd                      *projectAddState
-	query, pendingPath, failure     string
-	external                        externalApplicationState
+	query, pendingPath              string
+	// failure is why the last Project could not be added.
+	failure  i18n.UserMessage
+	external externalApplicationState
 }
 
 // Show an application-level notice when there is no main window yet.
@@ -181,20 +183,25 @@ func showStartupNotice(title, message, detail string) {
 	}
 }
 
-func runtimeStartupNotice(err error) (title, message string) {
+// runtimeStartupNotice explains why Hearth could not open its data or start its
+// Runtime.
+func runtimeStartupNotice(tr i18n.Translator, err error) (title, message string) {
+	code := ""
 	var failure *c.RuntimeError
-	if !errors.As(err, &failure) || failure == nil {
-		return "", ""
+	if errors.As(err, &failure) && failure != nil {
+		code = failure.Code
 	}
-	switch failure.Code {
+	switch code {
 	case "STORAGE_VERSION":
-		return "Hearth could not open its data directory", "This database uses an unsupported version. Hearth kept the original files. Use --data-root with a new directory to start fresh."
-	case "STORAGE_CORRUPT", "STORAGE_UNAVAILABLE":
-		return "Hearth could not open its data directory", failure.Message
+		return tr.StartupErrorsDataTitle(), tr.StartupErrorsVersion()
+	case "STORAGE_CORRUPT":
+		return tr.StartupErrorsDataTitle(), tr.StartupErrorsCorrupt()
+	case "STORAGE_UNAVAILABLE":
+		return tr.StartupErrorsDataTitle(), tr.StartupErrorsUnavailable()
 	case "RUNTIME_STARTUP_TIMEOUT":
-		return "Hearth could not start its local Runtime", failure.Message
+		return tr.StartupErrorsServiceTitle(), tr.UserErrorsStartupTimeout()
 	default:
-		return "", ""
+		return tr.StartupErrorsServiceTitle(), tr.StartupErrorsService()
 	}
 }
 
@@ -253,11 +260,14 @@ func main() {
 		return c.BrowserAgentResult{Error: "Browser is unavailable"}
 	}, "--data-root", *root, "--work-root", *workRoot, "--desktop-pid", fmt.Sprint(os.Getpid()))
 	if err != nil {
-		if title, message := runtimeStartupNotice(err); title != "" {
-			showStartupNotice(title, message, *root)
-			return
-		}
-		log.Fatal(err)
+		log.Print(err)
+		// The workbench never opens, so its language is chosen here.
+		preferences := app.OpenPreferences(*root, func(err error) { log.Print(err) })
+		tr := i18n.Translator{Locale: app.ResolveLanguage(preferences.Current.Language, mygo.App.PreferredLanguages())}
+		title, message := runtimeStartupNotice(tr, err)
+		// The folder and the technical message help to find the cause.
+		showStartupNotice(title, message, *root+"\n\n"+err.Error())
+		return
 	}
 	defer client.Close()
 	d := &desktop{dataRoot: *root, client: client, mcpVault: vault, owner: app.NewProjectActivation(client), theme: u.NewTheme(true, nil), tr: i18n.Translator{Locale: "zh-CN"}, tabs: map[string]*viewTabs{}, collapsed: map[string]bool{}}
@@ -355,6 +365,7 @@ func main() {
 		d.mountApplicationUpdates(*root)
 		d.applyPreferences()
 		d.installApplicationMenu()
+		platform.WatchSwitcherKeys(d.chatSwitcherEscaped, d.chatSwitcherModifiers)
 		d.installSettingsValidationMenu()
 		d.window.OnBlur(func() {
 			for _, view := range d.chat.views {
@@ -643,7 +654,7 @@ func (d *desktop) completeWorktreeSelection(id string) {
 		}
 		d.sidebarNavigating = false
 		if err != nil {
-			d.reportWorktreeError(err, "userErrors.project")
+			d.toastError(d.tr.ErrorTitlesOpenProject(), err, "userErrors.project")
 		}
 		if !d.applyNavigation(data) || err != nil || d.data.Session == nil {
 			return
@@ -670,7 +681,7 @@ func (d *desktop) add(path, mode string) {
 		return
 	}
 	d.projectAdding = true
-	d.failure = ""
+	d.failure = i18n.UserMessage{}
 	current := d.beginProjectNavigation()
 	d.runCloseWork(func() {
 		ctx := context.Background()
@@ -684,7 +695,7 @@ func (d *desktop) add(path, mode string) {
 			}
 			d.finishProjectNavigation(current, data, project)
 			if err != nil {
-				d.failure = err.Error()
+				d.failure = d.tr.ExplainError(err, "userErrors.project")
 			} else if result.Status == "confirmation-required" {
 				d.pendingPath = result.Path
 				d.confirmation = true
@@ -707,7 +718,7 @@ func (d *desktop) choose() {
 		mygo.RunOnMain(func() {
 			d.projectAdding = false
 			if err != nil {
-				d.failure = err.Error()
+				d.failure = d.tr.ExplainError(err, "userErrors.project")
 			} else if len(paths) > 0 {
 				d.add(paths[0], "detect")
 			}
@@ -766,7 +777,7 @@ func (d *desktop) render(ctx *n.Context) {
 	t.InputObserver = d.power.observeActivity
 	t.TransientOverlayProvider(ctx, func() {
 		d.syncShortcutPreferences()
-		d.observeTabVisit()
+		d.observeChatVisit()
 		d.dispatchWindowShortcuts(ctx)
 		toggleSidebar := d.quickOpen.toggleSidebar
 		d.quickOpen.toggleSidebar = false
@@ -776,7 +787,7 @@ func (d *desktop) render(ctx *n.Context) {
 		if runtime.GOOS == "linux" {
 			menuButton = d.applicationMenuButton
 		}
-		n.Box(ctx).Key("retained-workbench").Fill().Hidden(d.settings.open).ObserveInput(func(ev n.InputEvent) { d.tabSwitcherReleased(ev) }).Children(func() {
+		n.Box(ctx).Key("retained-workbench").Fill().Hidden(d.settings.open).ObserveInput(func(ev n.InputEvent) { d.chatSwitcherReleased(ev) }).Children(func() {
 			t.Workbench(ctx, &d.shell, u.WorkbenchOptions{Layout: d.layout, Translate: tr, ToolsVisible: d.rightSidebarVisible(), ToolsWidth: d.rightSidebarWidth(), Mac: runtime.GOOS == "darwin", TitleBar: windowTitleBarHeight, MenuButton: menuButton, FullScreen: d.window != nil && d.window.IsFullScreen(), ToggleRequested: toggleSidebar}, u.WorkbenchSlots{
 				Sidebar: func() { d.sidebar(ctx) }, Main: func(widths app.ShellWidths) { d.main(ctx, widths) }, Status: func() { d.workbenchStatus(ctx) },
 			})
@@ -823,7 +834,7 @@ func (d *desktop) render(ctx *n.Context) {
 			d.settings.returnFocus = false
 		}
 		d.quickOpenDialog(ctx)
-		d.tabSwitcherOverlay(ctx)
+		d.chatSwitcherOverlay(ctx)
 		d.renderToasts(ctx, d.window, &d.toaster, true)
 	})
 	d.syncApplicationMenu()
@@ -1367,13 +1378,13 @@ func (d *desktop) dialogs(ctx *n.Context) {
 	t.DialogContent(ctx, &d.confirmationState, &d.confirmation, u.DialogOptions{Title: tr.ProjectAddConfirmTitle(), Width: 448, HideCloseButton: true, AllowDismiss: func(u.DialogDismissReason) bool { return !d.projectAdding }}, func(n.Element) {
 		t.DialogTitle(ctx, tr.ProjectAddConfirmTitle())
 		t.DialogDescription(ctx, tr.ProjectAddConfirmDescription())
-		if d.failure != "" {
-			n.Text(ctx, d.failure).TextColor(t.Tokens.Color("destructive"))
+		if d.failure.Text != "" {
+			d.failureNotice(ctx, tr.ErrorTitlesAddFolder(), d.failure)
 		}
 		t.DialogFooter(ctx).Children(func() {
 			if t.Button(ctx, u.ButtonOptions{Label: tr.CommonCancel(), Variant: u.ButtonOutline, Disabled: d.projectAdding}).Clicked() {
 				d.confirmation = false
-				d.failure = ""
+				d.failure = i18n.UserMessage{}
 			}
 			if t.Button(ctx, u.ButtonOptions{Label: tr.ProjectAddInitialize(), Variant: u.ButtonSecondary, Disabled: d.projectAddBlocked()}).Clicked() {
 				d.add(d.pendingPath, "initialize-git")

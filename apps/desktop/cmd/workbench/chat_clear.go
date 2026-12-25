@@ -125,7 +125,7 @@ func (d *desktop) configureClearedChat(l *chatLanding, selection c.ChatThreadCon
 		snapshot, err := d.client.ConfigureChat(context.Background(), selection)
 		mygo.RunOnMain(func() {
 			if err != nil {
-				d.showChatError(err)
+				d.showChatError(d.tr.ErrorTitlesChatSettings(), err)
 			} else {
 				d.acceptChat(view, snapshot)
 			}

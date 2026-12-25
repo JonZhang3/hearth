@@ -57,9 +57,9 @@ func (d *desktop) recoverRuntime() {
 				}
 				d.applyRecoveredChatView(worktree, selection, readVersion, session, fallback)
 				if sessionErr != nil {
-					d.reportWorktreeError(sessionErr, "userErrors.project")
+					d.toastError(d.tr.ErrorTitlesRefreshProjects(), sessionErr, "userErrors.project")
 				} else if projectErr != nil {
-					d.reportWorktreeError(projectErr, "userErrors.project")
+					d.toastError(d.tr.ErrorTitlesRefreshProjects(), projectErr, "userErrors.project")
 				}
 			}
 			if sidebarErr == nil && reflect.DeepEqual(sidebarBaseline, d.sidebarState) {

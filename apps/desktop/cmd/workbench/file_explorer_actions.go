@@ -157,7 +157,7 @@ func (d *desktop) explorerAction(v *explorerView, entry *c.DirectoryEntry, actio
 			_, err := d.client.FileMutation(context.Background(), "files.copyEntry", input)
 			mygo.RunOnMain(func() {
 				d.explorer.entryWrites--
-				d.explorerError(err)
+				d.explorerError(d.tr.ErrorTitlesPasteEntry(), err)
 				if err == nil {
 					d.toasts.Show(u.ToastSuccess, d.tr.FileExplorerPasted(), u.ToastOptions{})
 					d.loadExplorerDirectory(v, p, true)
@@ -181,7 +181,7 @@ func (d *desktop) explorerAction(v *explorerView, entry *c.DirectoryEntry, actio
 			d.toasts.Show(u.ToastSuccess, d.tr.FileExplorerPathCopied(), u.ToastOptions{})
 		default:
 			if application, open := strings.CutPrefix(action, "open:"); open {
-				d.explorerError(d.openRemoteIn(v.worktree, p, application, entry != nil))
+				d.explorerError(d.tr.ErrorTitlesOpenWith(), d.openRemoteIn(v.worktree, p, application, entry != nil))
 			}
 		}
 		return
@@ -197,7 +197,7 @@ func (d *desktop) explorerAction(v *explorerView, entry *c.DirectoryEntry, actio
 		target, err := d.client.FileTarget(context.Background(), v.worktree, p, purpose)
 		mygo.RunOnMain(func() {
 			if err != nil {
-				d.explorerError(err)
+				d.explorerError(d.tr.ErrorTitlesOpenFile(), err)
 				d.window.Invalidate()
 				return
 			}
@@ -217,10 +217,10 @@ func (d *desktop) explorerAction(v *explorerView, entry *c.DirectoryEntry, actio
 			case strings.HasPrefix(action, "open:"):
 				go func() {
 					err := platform.OpenFileWith(context.Background(), target.AbsolutePath, strings.TrimPrefix(action, "open:"))
-					mygo.RunOnMain(func() { d.explorerError(err); d.window.Invalidate() })
+					mygo.RunOnMain(func() { d.explorerError(d.tr.ErrorTitlesOpenWith(), err); d.window.Invalidate() })
 				}()
 			}
-			d.explorerError(err)
+			d.explorerError(d.tr.ErrorTitlesOpenFile(), err)
 			d.window.Invalidate()
 		})
 	}()
@@ -336,7 +336,7 @@ func (d *desktop) explorerTrashDialog(ctx *n.Context, v *explorerView) {
 						v.trashing = false
 						if err != nil {
 							unlock()
-							d.explorerError(err)
+							d.explorerError(d.tr.ErrorTitlesDeleteEntry(), err)
 						} else {
 							v.trashOpen = false
 							app.CollapseExplorerSubtree(v.expanded, entry.RelativePath)

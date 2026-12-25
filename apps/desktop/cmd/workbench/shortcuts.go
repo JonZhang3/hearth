@@ -34,7 +34,7 @@ type shortcutState struct {
 	terminalFocusSeen bool
 	// editorFocusSeen does the same for a code editor whose text can change.
 	editorFocusSeen bool
-	switcher        tabSwitcherState
+	switcher        chatSwitcherState
 	// guest is the command table last sent to the browser engine, and
 	// pendingGuest the window commands it routed, run in the next frame.
 	guest        []guestShortcut
@@ -245,6 +245,8 @@ func (d *desktop) dispatchWindowShortcuts(ctx *n.Context) {
 	}
 	for _, entry := range pending {
 		d.runWindowShortcut(ctx, entry.id, entry.index)
+		// The page had the keyboard, so ctx.Modifiers can be out of date.
+		d.settleChatSwitch(d.keymap.switcher.held)
 	}
 	for _, command := range d.keymap.window {
 		if terminalFocused && command.avoidsTerminal || editorFocused && command.editsText {
@@ -261,6 +263,8 @@ func (d *desktop) dispatchWindowShortcuts(ctx *n.Context) {
 			continue
 		}
 		d.runWindowShortcut(ctx, command.id, index)
+		// A quick tap can press and release its keys within one frame.
+		d.settleChatSwitch(ctx.Modifiers())
 	}
 }
 
@@ -348,7 +352,7 @@ func (d *desktop) runWindowShortcut(ctx *n.Context, id shortcuts.CommandID, inde
 		if id == shortcuts.TabRecentPrevious {
 			direction = -1
 		}
-		d.beginTabSwitch(ctx, direction)
+		d.beginChatSwitch(ctx, direction)
 	case shortcuts.ToggleRightSidebar, shortcuts.ToggleRightSidebarAlt:
 		if session != nil {
 			d.setViewSidebarVisibility(session.WorktreeID, !session.Sidebar.Visible)
@@ -447,7 +451,8 @@ func (d *desktop) writeShortcutOverrides(next shortcuts.Overrides) bool {
 	})
 	d.syncShortcutPreferences()
 	go func() {
-		if err := d.preferences.Flush(); err == nil {
+		err := d.preferences.Flush()
+		if err == nil {
 			return
 		}
 		mygo.RunOnMain(func() {
@@ -455,7 +460,7 @@ func (d *desktop) writeShortcutOverrides(next shortcuts.Overrides) bool {
 				d.preferences.Update(func(prefs *app.Preferences) { prefs.Shortcuts[p] = previous })
 				d.syncShortcutPreferences()
 			}
-			d.toasts.Show(u.ToastError, d.tr.ShortcutsFailed(), u.ToastOptions{})
+			d.toastError(d.tr.ShortcutsFailed(), err, "userErrors.files")
 			if d.window != nil {
 				d.window.Invalidate()
 			}

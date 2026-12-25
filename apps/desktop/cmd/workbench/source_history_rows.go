@@ -216,7 +216,7 @@ func (d *desktop) sourceHistoryCommitRow(ctx *n.Context, s *sourceWorktree, grap
 			sourceRead(d, s, "git.commitFiles", c.SourceControlRequest{Commit: commit.ID}, func(entries []c.SourceControlChange, err error) {
 				delete(r.loadingCommitFiles, commit.ID)
 				if err != nil {
-					s.failure = tr.UserError(err, "sourceControl.notifications.refreshFailed")
+					s.failure = tr.ExplainError(err, "userErrors.git")
 					delete(r.expandedCommits, commit.ID)
 					return
 				}
@@ -283,7 +283,7 @@ func (d *desktop) sourceHistoryCommitRow(ctx *n.Context, s *sourceWorktree, grap
 		d.setSourceRefDialog(r, sourceRefDialog{method: "git.createTag", request: c.SourceControlRequest{Commit: commit.ID}})
 	case "github":
 		if err := mygo.Shell.OpenExternal(repositoryURL + "/commit/" + commit.ID); err != nil && d.toasts != nil {
-			d.toasts.Show(u.ToastError, tr.UserError(err, "userErrors.git"), u.ToastOptions{})
+			d.toastError(d.tr.ErrorTitlesOpenLink(), err, "userErrors.git")
 		}
 	}
 }

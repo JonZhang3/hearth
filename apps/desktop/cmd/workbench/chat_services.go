@@ -132,7 +132,7 @@ func (d *desktop) stopChatService(service c.ChatService) {
 				w.services = slices.DeleteFunc(slices.Clone(w.services), func(s c.ChatService) bool { return s.ID == service.ID })
 			} else {
 				delete(w.stopping, service.ID)
-				d.toasts.Show(u.ToastError, d.tr.UserError(err, "userErrors.chat"), u.ToastOptions{})
+				d.toastError(d.tr.ErrorTitlesStopService(), err, "userErrors.chat")
 			}
 			if w.timer != nil {
 				w.timer.Stop()

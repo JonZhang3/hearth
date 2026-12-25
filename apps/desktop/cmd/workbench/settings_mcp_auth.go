@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/JonZhang3/hearth/apps/desktop/internal/i18n"
 	u "github.com/JonZhang3/hearth/apps/desktop/internal/ui"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/egoist/mygo"
@@ -215,11 +216,11 @@ func (d *desktop) mcpOAuthDialog(ctx *n.Context) {
 						}
 					})
 					if p.err != "" {
-						t.FieldError(ctx, p.err)
+						d.failureNotice(ctx, "", i18n.UserMessage{Text: p.err})
 					} else if state == "client_port_unavailable" {
-						t.FieldError(ctx, tr.SettingsMcpOauthCallbackPortUnavailable())
+						d.failureNotice(ctx, "", i18n.UserMessage{Text: tr.SettingsMcpOauthCallbackPortUnavailable()})
 					} else if state == "client_failed" {
-						t.FieldError(ctx, tr.SettingsMcpAuthStatesFailed())
+						d.failureNotice(ctx, "", i18n.UserMessage{Text: tr.SettingsMcpAuthStatesFailed()})
 					}
 				})
 			})

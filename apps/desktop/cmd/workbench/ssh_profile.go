@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/JonZhang3/hearth/apps/desktop/internal/i18n"
 	u "github.com/JonZhang3/hearth/apps/desktop/internal/ui"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/egoist/mygo"
@@ -15,17 +16,18 @@ import (
 )
 
 type sshProfileForm struct {
-	dialog                                               u.DialogState
-	original                                             c.SSHTarget
-	configurationRequested                               bool
-	selectedKey                                          c.SSHPasswordlessAuthorization
-	keyOnly, keyInitialized, revoke                      bool
-	key                                                  n.CheckState
-	advanced                                             bool
-	advancedDisclosure                                   u.DisclosureState
-	confirm                                              u.DialogState
-	open, busy, fromConfig                               bool
-	id, label, host, user, port, identity, jump, message string
+	dialog                                      u.DialogState
+	original                                    c.SSHTarget
+	configurationRequested                      bool
+	selectedKey                                 c.SSHPasswordlessAuthorization
+	keyOnly, keyInitialized, revoke             bool
+	key                                         n.CheckState
+	advanced                                    bool
+	advancedDisclosure                          u.DisclosureState
+	confirm                                     u.DialogState
+	open, busy, fromConfig                      bool
+	id, label, host, user, port, identity, jump string
+	message                                     i18n.UserMessage
 }
 
 type sshProfileField struct {
@@ -157,8 +159,8 @@ func (d *desktop) sshProfileDialog(ctx *n.Context, s *sshProfileForm, onSaved fu
 					if key.RemoteMayContainKey && key.Status != "configured" && key.OperationID == nil {
 						t.FieldDescription(ctx, tr.SshPasswordlessRemoteWarning()).Wrap()
 					}
-					if key.Error != nil && s.message == "" {
-						d.sshAlert(ctx, tr.UserError(&c.RuntimeError{Code: key.Error.Code, Message: key.Error.Message}, "userErrors.ssh"))
+					if key.Error != nil && s.message.Text == "" {
+						d.errorNotice(ctx, &c.RuntimeError{Code: key.Error.Code, Message: key.Error.Message}, "userErrors.ssh")
 					}
 				})
 			}
@@ -174,8 +176,8 @@ func (d *desktop) sshProfileDialog(ctx *n.Context, s *sshProfileForm, onSaved fu
 			}
 		})
 
-		if s.message != "" {
-			d.sshAlert(ctx, s.message)
+		if s.message.Text != "" {
+			d.failureNotice(ctx, "", s.message)
 		}
 		t.DialogFooter(ctx).Children(func() {
 			if len(keys) == 1 {
@@ -243,7 +245,7 @@ func (d *desktop) chooseSSHIdentity(s *sshProfileForm) {
 		paths, err := mygo.Dialog.Open(options)
 		mygo.RunOnMain(func() {
 			if err != nil {
-				s.message = d.tr.UserError(err, "userErrors.ssh")
+				s.message = d.tr.ExplainError(err, "userErrors.ssh")
 			} else if len(paths) == 1 {
 				s.identity = paths[0]
 			}
@@ -267,7 +269,7 @@ func (d *desktop) saveSSHProfile(s *sshProfileForm, onSaved func(c.SSHTarget)) {
 	}
 	raw, _ := json.Marshal(fields)
 	if _, err := c.ParseSSHTargetCreate(raw); err != nil {
-		s.message = tr.SshInvalid()
+		s.message = i18n.UserMessage{Text: tr.SshInvalid()}
 		return
 	}
 	patch := c.SSHTargetUpdate{Label: &fields.Label}
@@ -288,7 +290,7 @@ func (d *desktop) saveSSHProfile(s *sshProfileForm, onSaved func(c.SSHTarget)) {
 		mygo.RunOnMain(func() {
 			s.busy = false
 			if err != nil {
-				s.message = tr.UserError(err, "userErrors.ssh")
+				s.message = tr.ExplainError(err, "userErrors.ssh")
 			} else {
 				changed := s.original.Host != saved.Host || s.original.Username != saved.Username || s.original.Port != saved.Port
 				s.original = *saved
@@ -326,7 +328,7 @@ func (d *desktop) changeSSHKey(s *sshProfileForm, action string, done func()) {
 		input.AuthorizationID = s.selectedKey.ID
 	}
 	s.busy = true
-	s.message = ""
+	s.message = i18n.UserMessage{}
 	release := d.authorizeSSH([]string{id})
 	go func() {
 		err := d.client.Request(context.Background(), "sshPasswordless."+action, input, nil)
@@ -336,7 +338,7 @@ func (d *desktop) changeSSHKey(s *sshProfileForm, action string, done func()) {
 			if err == nil {
 				done()
 			} else if !sshSignInCanceled(err) {
-				s.message = d.tr.UserError(err, "userErrors.ssh")
+				s.message = d.tr.ExplainError(err, "userErrors.ssh")
 			}
 			d.window.Invalidate()
 		})

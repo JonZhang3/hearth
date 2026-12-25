@@ -99,14 +99,19 @@ func (d *desktop) mountApplicationUpdates(root string) {
 		d.chat.stop()
 		d.sshAuth.controller.Unmount()
 		d.sshAuth.stop()
-		errorTitle := d.tr.AppUpdatesActionFailed()
+		tr := d.tr
 		go func() {
 			d.client.Close()
 			_, err := d.updates.owner.CommitInstall(context.Background())
 			d.updates.owner.Close()
 			if err != nil {
 				log.Printf("Application update installation failed: %v", err)
-				mygo.Dialog.Error(errorTitle, err.Error())
+				// The window is gone by now, so the dialog carries the details.
+				message := tr.ExplainError(err, "userErrors.settings")
+				if message.Unexplained {
+					message.Text = message.Detail
+				}
+				mygo.Dialog.Error(tr.AppUpdatesErrorsPrepare(), message.Text)
 			}
 			mygo.RunOnMain(func() {
 				d.updates.finished = true
@@ -161,6 +166,21 @@ func (d *desktop) applicationUpdateLabel(snapshot c.AppUpdateSnapshot) string {
 		return tr.AppUpdatesFailed()
 	default:
 		return tr.AppUpdatesIdle()
+	}
+}
+
+// applicationUpdateFailure says why an update step failed. The updater reports a
+// code, and the log keeps its technical message.
+func (d *desktop) applicationUpdateFailure(code string) string {
+	switch code {
+	case "check":
+		return d.tr.AppUpdatesErrorsCheck()
+	case "download":
+		return d.tr.AppUpdatesErrorsDownload()
+	case "restart-required":
+		return d.tr.AppUpdatesErrorsRestart()
+	default:
+		return d.tr.AppUpdatesErrorsPrepare()
 	}
 }
 
@@ -267,7 +287,7 @@ func (d *desktop) applicationUpdateRow() settingRow {
 	} else if state.Phase == "error" {
 		row.description = d.applicationUpdateLabel(state)
 		if state.Error != nil {
-			row.error = state.Error.Message
+			row.error = d.applicationUpdateFailure(state.Error.Code)
 		}
 	}
 	return row

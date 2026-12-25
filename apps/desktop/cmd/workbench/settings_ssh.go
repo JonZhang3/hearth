@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/JonZhang3/hearth/apps/desktop/internal/app"
+	"github.com/JonZhang3/hearth/apps/desktop/internal/i18n"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/icons"
 	u "github.com/JonZhang3/hearth/apps/desktop/internal/ui"
 	c "github.com/JonZhang3/hearth/internal/contracts"
@@ -26,7 +27,8 @@ type sshSettingsView struct {
 	hostPorts                *sshHostPorts
 	dialog                   u.DialogState
 	profile                  sshProfileForm
-	mode, id, label, message string
+	mode, id, label          string
+	message                  i18n.UserMessage
 	loaded, busy             bool
 }
 
@@ -35,7 +37,7 @@ func (d *desktop) sshSettingsAction(work func(context.Context) error) {
 	if s.busy {
 		return
 	}
-	s.busy, s.message = true, ""
+	s.busy, s.message = true, i18n.UserMessage{}
 	go func() {
 		ctx := context.Background()
 		err := work(ctx)
@@ -50,12 +52,12 @@ func (d *desktop) sshSettingsAction(work func(context.Context) error) {
 			case err == nil:
 				s.mode = ""
 				if listErr != nil {
-					s.message = d.tr.UserError(listErr, "userErrors.ssh")
+					s.message = d.tr.ExplainError(listErr, "userErrors.ssh")
 				}
 			case s.mode == "":
-				d.toasts.Show(u.ToastError, d.tr.UserError(err, "userErrors.ssh"), u.ToastOptions{})
+				d.toastError(d.tr.ErrorTitlesSshHosts(), err, "userErrors.ssh")
 			default: // The dialog that asked for it is still open.
-				s.message = d.tr.UserError(err, "userErrors.ssh")
+				s.message = d.tr.ExplainError(err, "userErrors.ssh")
 			}
 			d.window.Invalidate()
 		})
@@ -97,8 +99,8 @@ func (d *desktop) sshSettingsPage(ctx *n.Context) {
 		}
 		n.Text(ctx, tr.SshDescription()).Wrap().MaxWidth(672).TextColor(t.Tokens.Color("muted-foreground"))
 	})
-	if s.message != "" && s.mode == "" {
-		t.FieldError(ctx, s.message)
+	if s.message.Text != "" && s.mode == "" {
+		d.failureNotice(ctx, "", s.message)
 	}
 	n.Column(ctx).FillWidth().Gap(10).Children(func() {
 		n.Row(ctx).FillWidth().AlignItems(n.Center).Gap(8).PaddingX(4).Children(func() {
@@ -214,7 +216,7 @@ func (d *desktop) sshSettingsRow(ctx *n.Context, target c.SSHTarget) {
 			}
 			if d.sshHostAction(ctx, tr.SshPortForward(), "SshPortForwardIcon", u.ButtonGhost, s.busy) {
 				s.mode, s.id, s.label, s.forwardHost, s.forwardPort = "forward", target.ID, target.Label, "127.0.0.1", "3000"
-				s.forwards, s.forwardLocal, s.message = nil, "", ""
+				s.forwards, s.forwardLocal, s.message = nil, "", i18n.UserMessage{}
 				s.dialog = u.DialogState{}
 				d.updateSSHForwards("", nil)
 				d.loadSSHHostPorts(target.ID)
@@ -222,7 +224,7 @@ func (d *desktop) sshSettingsRow(ctx *n.Context, target c.SSHTarget) {
 			if d.sshHostAction(ctx, tr.SshHostAccounts(), "BotIcon", u.ButtonGhost, s.busy) {
 				id := target.ID
 				s.providers = &sshProviderDialog{host: c.ExecutionHost{Kind: "ssh", ConnectionProfileID: &id}, fields: make(map[string]*sshBinaryField)}
-				s.mode, s.id, s.label, s.message = "providers", id, target.Label, ""
+				s.mode, s.id, s.label, s.message = "providers", id, target.Label, i18n.UserMessage{}
 				s.dialog = u.DialogState{}
 				d.sshProviderRequest(s.providers, "", nil)
 			}
@@ -239,7 +241,7 @@ func (d *desktop) sshSettingsRow(ctx *n.Context, target c.SSHTarget) {
 			if d.sshHostAction(ctx, tr.SshRemove(), "Delete02Icon", u.ButtonDestructiveGhost, s.busy || connected) {
 				s.mode, s.id, s.label = "delete", target.ID, target.Label
 				s.dialog = u.DialogState{}
-				s.message = ""
+				s.message = i18n.UserMessage{}
 			}
 		})
 	})
@@ -280,7 +282,11 @@ func (d *desktop) sshConnectionAction(id string, disconnect bool) {
 		mygo.RunOnMain(func() {
 			release()
 			if err != nil && !shown && !sshSignInCanceled(err) {
-				d.toasts.Show(u.ToastError, d.sshAuth.targets[id].Label+" · "+d.tr.UserError(err, "userErrors.ssh"), u.ToastOptions{})
+				title := d.tr.ErrorTitlesConnectHost(d.sshAuth.targets[id].Label)
+				if disconnect {
+					title = d.tr.ErrorTitlesDisconnectHost(d.sshAuth.targets[id].Label)
+				}
+				d.toastError(title, err, "userErrors.ssh")
 			}
 			d.window.Invalidate()
 		})
@@ -361,8 +367,8 @@ func (d *desktop) sshSettingsDialog(ctx *n.Context) {
 				d.sshHostPortsList(ctx.Key("host-ports"))
 			})
 		}
-		if s.message != "" {
-			t.FieldError(ctx, s.message)
+		if s.message.Text != "" {
+			d.failureNotice(ctx, "", s.message)
 		}
 		t.DialogFooter(ctx).Children(func() {
 			dismiss := tr.SshCancel()
@@ -384,7 +390,7 @@ func (d *desktop) sshSettingsDialog(ctx *n.Context) {
 					}
 					raw, _ := json.Marshal(input)
 					if _, err := c.ParseSSHForwardInput(raw); err != nil || localErr != nil || local != "" && input.RequestedPort == 0 {
-						s.message = tr.SshForwardInvalid()
+						s.message = i18n.UserMessage{Text: tr.SshForwardInvalid()}
 					} else {
 						d.updateSSHForwards("sshForward.create", input)
 					}
@@ -405,7 +411,7 @@ func (d *desktop) sshSettingsDialog(ctx *n.Context) {
 	})
 	if !open {
 		s.mode = ""
-		s.message = ""
+		s.message = i18n.UserMessage{}
 	}
 }
 func (d *desktop) updateSSHForwards(method string, input any) {
@@ -413,7 +419,7 @@ func (d *desktop) updateSSHForwards(method string, input any) {
 	if s.busy {
 		return
 	}
-	s.busy, s.message = true, ""
+	s.busy, s.message = true, i18n.UserMessage{}
 	release := d.authorizeSSH([]string{s.id})
 	go func() {
 		ctx := context.Background()
@@ -431,7 +437,7 @@ func (d *desktop) updateSSHForwards(method string, input any) {
 			if err == nil {
 				s.forwards = rows
 			} else if !sshSignInCanceled(err) {
-				s.message = d.tr.UserError(err, "userErrors.ssh")
+				s.message = d.tr.ExplainError(err, "userErrors.ssh")
 			}
 			d.window.Invalidate()
 		})

@@ -128,7 +128,7 @@ func (d *desktop) terminalMenu(ctx *n.Context, trigger n.Element, tab *c.Termina
 			in := stream.input
 			in.Signal = "interrupt"
 			if err := stream.request("signal", in, nil); err != nil {
-				mygo.RunOnMain(func() { d.chatLinkError(err) })
+				mygo.RunOnMain(func() { d.toastError(d.tr.ErrorTitlesInterruptTerminal(), err, "userErrors.files") })
 			}
 		}()
 	case "detach":
@@ -153,7 +153,7 @@ func (d *desktop) confirmTerminalInventory() {
 		mygo.RunOnMain(func() {
 			d.terminalClose.inventoryBusy = false
 			if err != nil {
-				d.chatLinkError(err)
+				d.toastError(d.tr.ErrorTitlesListTerminals(), err, "userErrors.files")
 			} else if len(targets) > 0 {
 				d.terminalClose.queue = append(d.terminalClose.queue, terminalCloseRequest{targets: targets})
 			}
@@ -254,7 +254,7 @@ func (d *desktop) completeTerminalShutdown(err error) (resumeClose bool) {
 		if d.browser.quitRequested {
 			d.cancelApplicationClose(err)
 		}
-		d.chatLinkError(err)
+		d.toastError(d.tr.ErrorTitlesQuit(), err, "userErrors.files")
 		d.window.Invalidate()
 		return false
 	}
@@ -285,7 +285,7 @@ func (d *desktop) pasteTerminalImage(stream *terminalStream, data transfer.Data)
 				return
 			}
 			if err != nil {
-				d.chatLinkError(err)
+				d.toastError(d.tr.ErrorTitlesPasteImage(), err, "userErrors.files")
 			} else {
 				stream.term.Paste("'" + strings.ReplaceAll(path, "'", "'\\''") + "'")
 			}

@@ -611,7 +611,7 @@ func (d *desktop) selectSettingsSection(section, reveal string) {
 	if section == "ssh" && state.section != section {
 		state.ssh.loaded = false
 		state.ssh.mode = ""
-		state.ssh.message = ""
+		state.ssh.message = i18n.UserMessage{}
 	}
 	if section == "providers" && reveal == "" {
 		// Choosing Agents from the navigation returns to the list.

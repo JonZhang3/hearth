@@ -6,7 +6,6 @@ import (
 	"slices"
 	"time"
 
-	u "github.com/JonZhang3/hearth/apps/desktop/internal/ui"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/egoist/mygo"
 )
@@ -53,7 +52,7 @@ func (d *desktop) refreshProjects() {
 					return
 				}
 				if err != nil {
-					d.toasts.Show(u.ToastError, d.projectName(before), u.ToastOptions{Description: d.tr.UserError(err, "userErrors.project")})
+					d.toastError(d.projectName(before), err, "userErrors.project")
 					return
 				}
 				if after != nil {

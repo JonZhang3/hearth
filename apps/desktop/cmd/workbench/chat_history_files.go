@@ -57,13 +57,13 @@ func (d *desktop) openHistoryAttachment(in c.HistoryFileRequest, save bool) {
 				}
 				root := d.chatWorktreePath(in.WorktreeID)
 				if root == "" || !d.chatWorktreeIsLocal(in.WorktreeID) {
-					d.chatLinkError(errors.New(d.tr.UserErrorsAttachmentUnavailable()))
+					d.toastError(d.tr.ErrorTitlesOpenAttachment(), errors.New(d.tr.UserErrorsAttachmentUnavailable()), "userErrors.files")
 					return
 				}
 				full := filepath.Clean(source)
 				if !filepath.IsAbs(full) {
 					if !filepath.IsLocal(full) {
-						d.chatLinkError(errors.New(d.tr.UserErrorsAttachmentUnavailable()))
+						d.toastError(d.tr.ErrorTitlesOpenAttachment(), errors.New(d.tr.UserErrorsAttachmentUnavailable()), "userErrors.files")
 						return
 					}
 					full = filepath.Join(root, full)
@@ -105,7 +105,7 @@ func (d *desktop) openHistoryAttachment(in c.HistoryFileRequest, save bool) {
 					_ = os.RemoveAll(dir)
 				}
 				if err != nil && visible() {
-					d.chatLinkError(err)
+					d.toastError(d.tr.ErrorTitlesOpenAttachment(), err, "userErrors.files")
 				}
 				return
 			}
@@ -113,7 +113,7 @@ func (d *desktop) openHistoryAttachment(in c.HistoryFileRequest, save bool) {
 				if runtime.GOOS == "darwin" {
 					if e := mygo.Shell.PreviewItem(preview); e != nil {
 						_ = os.RemoveAll(dir)
-						d.chatLinkError(e)
+						d.toastError(d.tr.ErrorTitlesOpenAttachment(), e, "userErrors.files")
 						return
 					}
 					for _, previous := range d.historyPreviewDirs {

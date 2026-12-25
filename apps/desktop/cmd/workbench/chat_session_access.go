@@ -113,7 +113,7 @@ func (d *desktop) inspectChatSessionAccess(view *chatView) {
 				}
 			} else {
 				if retry || view.sessionAccess == "occupied" || view.sessionAccess == "account_missing" {
-					d.toasts.Show(u.ToastError, d.tr.ChatResponseWriterRetryFailed(), u.ToastOptions{})
+					d.toastError(d.tr.ChatResponseWriterRetryFailed(), err, "userErrors.chatSend")
 				} else if view.sessionAccess != "archived" && view.sessionAccess != "missing" {
 					// A failed re-check must not reveal a session already known to be gone.
 					view.sessionAccess = "unknown"
@@ -196,7 +196,7 @@ func (d *desktop) restoreProviderSession(view *chatView) {
 				view.sessionAccess = access.Status
 			}
 			if err != nil || access.Status == "archived" {
-				d.toasts.Show(u.ToastError, d.tr.ChatResponseProviderRestoreFailed(), u.ToastOptions{})
+				d.toastError(d.tr.ChatResponseProviderRestoreFailed(), err, "userErrors.chat")
 			}
 			view.resumeSessionNavigation()
 			d.window.Invalidate()

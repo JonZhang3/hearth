@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/JonZhang3/hearth/apps/desktop/internal/i18n"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/icons"
 	u "github.com/JonZhang3/hearth/apps/desktop/internal/ui"
 	c "github.com/JonZhang3/hearth/internal/contracts"
@@ -199,7 +200,7 @@ func (d *desktop) mcpEditorDialog(ctx *n.Context) {
 							}
 						}
 						if e.err != "" {
-							t.FieldError(ctx, e.err)
+							d.failureNotice(ctx, "", i18n.UserMessage{Text: e.err})
 						}
 					})
 				})
@@ -363,7 +364,7 @@ func (d *desktop) mcpEditorManagement(ctx *n.Context, e *mcpSettingsEditor) {
 					if slices.ContainsFunc(d.settings.mcp.providers, func(p c.ProviderSettingsEntry) bool {
 						return p.Config.Kind == "opencode" && p.Config.ServerURL != nil && slices.Contains(e.selected, p.Config.InstanceID)
 					}) {
-						t.FieldError(ctx, tr.SettingsMcpExternalUnavailable())
+						d.failureNotice(ctx, "", i18n.UserMessage{Text: tr.SettingsMcpExternalUnavailable()})
 					}
 				}},
 			}, u.TabsOptions{Label: tr.SettingsMcpManagement(), Disabled: e.saving}).Gap(8)

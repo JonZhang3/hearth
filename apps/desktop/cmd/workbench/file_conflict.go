@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 
+	"github.com/JonZhang3/hearth/apps/desktop/internal/i18n"
 	u "github.com/JonZhang3/hearth/apps/desktop/internal/ui"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/egoist/mygo"
@@ -46,9 +47,9 @@ func (d *desktop) refreshFileFromDisk(tab *c.FileTab, v *fileView) {
 				return
 			}
 			if err != nil {
-				v.failure = d.tr.UserError(err, "userErrors.files")
+				v.failure = d.tr.ExplainError(err, "userErrors.files")
 			} else {
-				v.failure = ""
+				v.failure = i18n.UserMessage{}
 				d.replaceFileFromDisk(v, read)
 			}
 			d.window.Invalidate()
@@ -104,7 +105,7 @@ func (d *desktop) readFileConflict(tab *c.FileTab, v *fileView, revert bool) {
 				disk = &c.FileReadResult{Kind: "text", RelativePath: relative}
 				conflict.baseline = &c.FileDiskBaseline{Kind: "missing"}
 			} else if err != nil {
-				d.toasts.Show(u.ToastError, d.tr.UserError(err, "userErrors.files"), u.ToastOptions{})
+				d.toastError(d.tr.ErrorTitlesOpenFile(), err, "userErrors.files")
 				return
 			} else {
 				baseline := fileBaseline(disk)

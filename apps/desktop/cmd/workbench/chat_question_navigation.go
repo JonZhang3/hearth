@@ -6,7 +6,6 @@ import (
 	"slices"
 	"time"
 
-	u "github.com/JonZhang3/hearth/apps/desktop/internal/ui"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/egoist/mygo"
 	n "github.com/egoist/mygo/ui"
@@ -242,7 +241,7 @@ func (d *desktop) jumpToChatQuestion(view *chatView, id string) {
 				}
 			}
 			if err != nil {
-				d.toasts.Show(u.ToastError, d.tr.ChatTimelineJumpFailed(), u.ToastOptions{})
+				d.toastError(d.tr.ChatTimelineJumpFailed(), err, "errors.generic")
 			}
 			d.window.Invalidate()
 		})

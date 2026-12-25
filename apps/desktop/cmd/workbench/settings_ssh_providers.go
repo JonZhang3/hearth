@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/assets"
+	"github.com/JonZhang3/hearth/apps/desktop/internal/i18n"
 	u "github.com/JonZhang3/hearth/apps/desktop/internal/ui"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/egoist/mygo"
@@ -22,7 +23,8 @@ type sshProviderDialog struct {
 	entries         []c.ProviderSettingsEntry
 	accounts        []c.ProviderAccountState
 	fields          map[string]*sshBinaryField
-	login, message  string // The instance being signed in, and what failed.
+	login           string           // The instance being signed in.
+	message         i18n.UserMessage // What failed.
 	signIn          providerSignIn
 	adding, backend string // The Pi instance an account is being added to, and its model provider.
 	apiKey          bool   // It signs in with an API key.
@@ -35,7 +37,7 @@ func (d *desktop) sshProviderRequest(v *sshProviderDialog, method string, input 
 		return
 	}
 	s.busy = true
-	v.message = ""
+	v.message = i18n.UserMessage{}
 	release := d.authorizeSSH([]string{*v.host.ConnectionProfileID})
 	ctx, cancel := context.WithCancel(context.Background())
 	if method == "provider.accounts.add" {
@@ -66,7 +68,7 @@ func (d *desktop) sshProviderRequest(v *sshProviderDialog, method string, input 
 					s.mode = ""
 				}
 			case err != nil:
-				v.message = d.tr.UserError(err, "userErrors.ssh")
+				v.message = d.tr.ExplainError(err, "userErrors.ssh")
 			default:
 				v.entries, v.accounts = entries, accounts
 				for _, item := range entries {
@@ -116,8 +118,8 @@ func (d *desktop) sshProvidersBody(ctx *n.Context, v *sshProviderDialog) {
 	_, height := ctx.Size()
 	t.DialogScrollBody(ctx, u.DialogScrollBodyOptions{}).MaxHeight(height * .6).Children(func() {
 		n.Column(ctx).FillWidth().PaddingX(16).Gap(16).Children(func() {
-			if v.message != "" {
-				t.FieldError(ctx, v.message)
+			if v.message.Text != "" {
+				d.failureNotice(ctx, "", v.message)
 			} else if v.entries == nil {
 				n.Row(ctx).FillWidth().Height(64).Justify(n.Center).AlignItems(n.Center).TextColor(t.Tokens.Color("muted-foreground")).Children(func() {
 					t.Spinner(ctx, tr.SettingsProvidersLoading()).Size(16, 16)
@@ -157,9 +159,9 @@ func (d *desktop) sshProvidersBody(ctx *n.Context, v *sshProviderDialog) {
 					}
 					if v.login == id {
 						d.providerAccountLoginControls(ctx.Key("sign-in"), conf.Kind, id, v.host, &v.signIn, func(err error) {
-							v.message = ""
+							v.message = i18n.UserMessage{}
 							if err != nil {
-								v.message = tr.UserError(err, "userErrors.ssh")
+								v.message = tr.ExplainError(err, "userErrors.ssh")
 							}
 						})
 						return

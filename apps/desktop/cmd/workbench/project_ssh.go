@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/app"
+	"github.com/JonZhang3/hearth/apps/desktop/internal/i18n"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/icons"
 	u "github.com/JonZhang3/hearth/apps/desktop/internal/ui"
 	c "github.com/JonZhang3/hearth/internal/contracts"
@@ -17,14 +18,17 @@ import (
 )
 
 type sshProjectState struct {
-	open, busy                                                            bool
-	dialog                                                                u.DialogState
-	project                                                               c.ProjectWithWorktrees
-	targets                                                               []c.SSHTarget
-	target, path, parent, remoteURL, failure, receiptSignature, receiptID string
-	mode                                                                  int
-	folders                                                               sshFolderBrowser
-	profile                                                               sshProfileForm
+	open, busy                                                   bool
+	dialog                                                       u.DialogState
+	project                                                      c.ProjectWithWorktrees
+	targets                                                      []c.SSHTarget
+	target, path, parent, remoteURL, receiptSignature, receiptID string
+	// invalidURL and invalidParent show under their input until the next submit.
+	invalidURL, invalidParent string
+	failure                   i18n.UserMessage
+	mode                      int
+	folders                   sshFolderBrowser
+	profile                   sshProfileForm
 	// bound, when set, receives the main Worktree on the host once it is
 	// there; the dialog then only adds a host.
 	bound func(worktree string)
@@ -53,7 +57,7 @@ func (d *desktop) loadSSHProjectTargets(s *sshProjectState) {
 				return
 			}
 			if err != nil {
-				s.failure = d.tr.UserError(err, "userErrors.ssh")
+				s.failure = d.tr.ExplainError(err, "userErrors.ssh")
 			} else {
 				s.targets = targets
 				d.setSSHTargets(targets)
@@ -250,7 +254,10 @@ func (d *desktop) sshProjectDialog(ctx *n.Context) {
 				if s.mode == 1 {
 					t.Field(ctx, u.FieldLayoutOptions{}).Children(func() {
 						label := t.FieldLabel(ctx, tr.SshRemoteUrl(), u.LabelOptions{})
-						input := t.Input(ctx, &s.remoteURL, u.FieldOptions{Label: tr.SshRemoteUrl(), Disabled: s.busy}).LabelledBy(label)
+						input := t.Input(ctx, &s.remoteURL, u.FieldOptions{Label: tr.SshRemoteUrl(), Disabled: s.busy, Invalid: s.invalidURL != ""}).LabelledBy(label)
+						if s.invalidURL != "" {
+							input.DescribedBy(t.FieldError(ctx, s.invalidURL))
+						}
 						if input.Submitted() && !s.busy && s.target != "" {
 							d.bindSSHProject(s)
 						}
@@ -263,23 +270,27 @@ func (d *desktop) sshProjectDialog(ctx *n.Context) {
 				t.Field(ctx, u.FieldLayoutOptions{}).Children(func() {
 					lab := t.FieldLabel(ctx, label, u.LabelOptions{})
 					n.Row(ctx).FillWidth().Gap(8).Children(func() {
-						input := t.Input(ctx.Key(label), location, u.FieldOptions{Label: label, Disabled: s.busy}).LabelledBy(lab).Grow(1).Width(0)
+						input := t.Input(ctx.Key(label), location, u.FieldOptions{Label: label, Disabled: s.busy, Invalid: s.mode == 1 && s.invalidParent != ""}).LabelledBy(lab).Grow(1).Width(0)
 						if input.Submitted() && !s.busy && s.target != "" {
 							d.bindSSHProject(s)
 						}
 						if t.Button(ctx, u.ButtonOptions{Label: tr.CommonBrowse(), Variant: u.ButtonOutline, Disabled: s.busy || s.target == "", InlineStart: true, Children: func() { n.Icon(ctx, icons.Get("FolderOpenIcon", false)).Size(16, 16); n.Text(ctx, tr.CommonBrowse()) }}).Clicked() {
-							s.failure = ""
+							s.invalidURL, s.invalidParent = "", ""
+							s.failure = i18n.UserMessage{}
 							d.browseSSHDirectory(&s.folders, s.target, *location)
 						}
 					})
+					if s.mode == 1 && s.invalidParent != "" {
+						t.FieldError(ctx, s.invalidParent)
+					}
 				})
 				if s.mode == 1 {
 					name, _ := c.ProjectCloneDirectory(trimSSHForm(s.remoteURL))
 					d.projectDestination(ctx, s.parent, "/", name)
 				}
 			})
-			if s.failure != "" {
-				d.sshAlert(ctx, s.failure)
+			if s.failure.Text != "" {
+				d.failureNotice(ctx, "", s.failure)
 			}
 			t.DialogFooter(ctx).Children(func() {
 				if t.Button(ctx, u.ButtonOptions{Label: tr.SshCancel(), Variant: u.ButtonOutline, Disabled: s.busy}).Clicked() {
@@ -311,15 +322,16 @@ func (d *desktop) bindSSHProject(s *sshProjectState) {
 	if s.busy || s.target == "" {
 		return
 	}
+	s.invalidURL, s.invalidParent, s.failure = "", "", i18n.UserMessage{}
 	mode := "existing"
 	if s.mode == 1 {
 		mode = "clone"
 		if _, err := c.ProjectCloneDirectory(trimSSHForm(s.remoteURL)); err != nil {
-			s.failure = d.tr.ProjectAddErrorGitUrl()
+			s.invalidURL = d.tr.ProjectAddErrorGitUrl()
 			return
 		}
 		if !c.ValidProjectParent(trimSSHForm(s.parent)) {
-			s.failure = d.tr.ProjectAddErrorParentPath()
+			s.invalidParent = d.tr.ProjectAddErrorParentPath()
 			return
 		}
 	}
@@ -336,11 +348,12 @@ func (d *desktop) bindSSHProject(s *sshProjectState) {
 	input := c.ProjectHostBindInput{ProjectID: s.project.Project.ID, ConnectionProfileID: s.target, OperationID: s.receiptID, Source: source}
 	raw, _ := json.Marshal(input)
 	if _, err := c.ParseProjectHostBindInput(raw); err != nil {
-		s.failure = d.tr.SshBindInvalid()
+		s.failure = i18n.UserMessage{Text: d.tr.SshBindInvalid()}
 		return
 	}
 	s.busy = true
-	s.failure = ""
+	s.invalidURL, s.invalidParent = "", ""
+	s.failure = i18n.UserMessage{}
 	release := d.authorizeSSH([]string{s.target})
 	d.runCloseWork(func() {
 		project, err := d.client.BindProjectHost(context.Background(), input)
@@ -353,7 +366,7 @@ func (d *desktop) bindSSHProject(s *sshProjectState) {
 					s.receiptID = ""
 					s.receiptSignature = ""
 				}
-				s.failure = d.tr.UserError(err, "userErrors.ssh")
+				s.failure = d.tr.ExplainError(err, "userErrors.ssh")
 			} else {
 				d.replaceSSHProject(s, *project)
 				s.open = false
@@ -368,7 +381,8 @@ func (d *desktop) sshBindingOperation(s *sshProjectState, binding c.ProjectHostB
 		return
 	}
 	s.busy = true
-	s.failure = ""
+	s.invalidURL, s.invalidParent = "", ""
+	s.failure = i18n.UserMessage{}
 	release := d.authorizeSSH([]string{*binding.Host.ConnectionProfileID})
 	d.runCloseWork(func() {
 		var project *c.ProjectWithWorktrees
@@ -382,7 +396,7 @@ func (d *desktop) sshBindingOperation(s *sshProjectState, binding c.ProjectHostB
 			release()
 			s.busy = false
 			if err != nil {
-				s.failure = d.tr.UserError(err, "userErrors.ssh")
+				s.failure = d.tr.ExplainError(err, "userErrors.ssh")
 			} else {
 				d.replaceSSHProject(s, *project)
 			}
