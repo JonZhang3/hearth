@@ -33,7 +33,12 @@ type chatSwitcherState struct {
 	selected int
 	// release are the modifiers whose release commits the selection.
 	release n.Modifiers
-	focus   n.FocusBookmark
+	// held are the modifiers the keyboard holds, where the platform reports
+	// them while a web page has the focus (platform.WatchSwitcherKeys).
+	held  n.Modifiers
+	focus n.FocusBookmark
+	// restoreFocus asks the next frame to return the focus after a cancel.
+	restoreFocus bool
 	// pending is the Chat being opened and pendingFrom the one it was chosen
 	// from, which stays presented until the navigation lands. It expires at
 	// pendingUntil in case the navigation is refused.
@@ -222,27 +227,21 @@ func (d *desktop) chatSwitcherEscaped() bool {
 	if !s.open {
 		return false
 	}
-	s.open = false
-	d.keymap.pendingMenu = append(d.keymap.pendingMenu, d.cancelChatSwitch)
+	s.open, s.restoreFocus = false, true
 	if d.window != nil {
 		d.window.Invalidate()
 	}
 	return true
 }
 
-// chatSwitcherModifiers notes the modifiers still held after a change. When
-// they are let go before a command routed from a web page has run, the list that
-// command opens commits at once.
-func (d *desktop) chatSwitcherModifiers(held n.Modifiers) {
-	if pending := d.keymap.pendingGuest; len(pending) > 0 && held&^n.Shift == 0 {
-		pending[len(pending)-1].released = true
-	}
-}
+// chatSwitcherModifiers notes the modifiers the keyboard holds. A command routed
+// from a web page runs frames later, when they may already be let go.
+func (d *desktop) chatSwitcherModifiers(held n.Modifiers) { d.keymap.switcher.held = held }
 
 // cancelChatSwitch closes the list and leaves the current Chat as it is.
 func (d *desktop) cancelChatSwitch(ctx *n.Context) {
 	s := &d.keymap.switcher
-	s.open, s.entries = false, nil
+	s.open, s.entries, s.restoreFocus = false, nil, false
 	s.focus.Restore(ctx)
 }
 
@@ -269,6 +268,10 @@ func (d *desktop) commitChatSwitch(index int) {
 // so it sees the release of the modifier that opened it.
 func (d *desktop) chatSwitcherOverlay(ctx *n.Context) {
 	s := &d.keymap.switcher
+	if s.restoreFocus {
+		// The bookmarked element exists only once the frame has built it.
+		d.cancelChatSwitch(ctx)
+	}
 	if !s.open {
 		return
 	}

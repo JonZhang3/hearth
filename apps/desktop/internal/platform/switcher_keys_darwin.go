@@ -17,17 +17,15 @@ const (
 // and a modifier can be released while a web page still has the keyboard.
 //
 // escape returns whether it used the key, which is then withheld from the app.
-// modifiers receives the ones still held after each change. Both run on the main
+// modifiers receives the ones held at each key press and after each change. Both run on the main
 // thread. Call once, on the main thread, after the app has started.
 func WatchSwitcherKeys(escape func() bool, modifiers func(held n.Modifiers)) {
 	handler := objc.NewBlock(func(_ objc.Block, event objc.ID) objc.ID {
-		switch objc.Send[uint](event, objc.RegisterName("type")) {
-		case eventKeyDown:
-			if objc.Send[uint16](event, objc.RegisterName("keyCode")) == keyCodeEscape && escape() {
-				return 0
-			}
-		case eventFlagsChanged:
-			modifiers(heldModifiers(objc.Send[uint](event, objc.RegisterName("modifierFlags"))))
+		// A key press carries modifiers pressed while another app was active.
+		modifiers(heldModifiers(objc.Send[uint](event, objc.RegisterName("modifierFlags"))))
+		if objc.Send[uint](event, objc.RegisterName("type")) == eventKeyDown &&
+			objc.Send[uint16](event, objc.RegisterName("keyCode")) == keyCodeEscape && escape() {
+			return 0
 		}
 		return event
 	})
