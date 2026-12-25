@@ -315,6 +315,19 @@ func TestSSHImportNamesTheUserOpenSSHUses(t *testing.T) {
 	}
 }
 
+// A config that cannot be read must not pass for one that names no hosts.
+func TestSSHImportReportsAnUnreadableConfig(t *testing.T) {
+	t.Parallel()
+	storage, _ := sqliteFixture(t)
+	manager := NewSSHTargetManager(storage)
+	dir := t.TempDir()
+	if result, err := manager.ImportConfig(NewSSHConfigDiscovery(filepath.Join(dir, "missing")), nil); err != nil || len(result.Targets) != 0 {
+		t.Fatal("a missing config is not empty", err)
+	}
+	_, err := manager.ImportConfig(NewSSHConfigDiscovery(dir), nil)
+	requireSSHCode(t, err, "SSH_CONFIG_UNREADABLE")
+}
+
 // Cyclic and duplicate Includes must not duplicate imported profiles or execute
 // directives. File order determines which duplicate destination is selected.
 func TestSSHIncludeGraphPreservesOrderAndStopsCycles(t *testing.T) {

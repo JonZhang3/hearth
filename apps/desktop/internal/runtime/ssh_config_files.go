@@ -1,7 +1,9 @@
 package runtime
 
 import (
+	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"os/user"
 	"path/filepath"
@@ -19,6 +21,7 @@ type SSHIncludeGlob func(string) ([]string, error)
 // ReadExpandedSSHConfig implements the original bounded, lexical Include graph.
 // Glob expansion is a required dependency so incomplete wildcard support cannot
 // silently drop imported hosts. No config directive is executed during discovery.
+// A missing config names no hosts, while one that cannot be read is an error.
 func ReadExpandedSSHConfig(root, home string, glob SSHIncludeGlob) (string, error) {
 	if glob == nil {
 		panic("SSH Include discovery requires a native glob implementation")
@@ -38,15 +41,21 @@ func ReadExpandedSSHConfig(root, home string, glob SSHIncludeGlob) (string, erro
 			return "", nil
 		}
 		visited[absolute] = true
+		unreadable := func(err error) error {
+			if depth > 0 || errors.Is(err, fs.ErrNotExist) {
+				return nil
+			}
+			return sshPromptError("SSH_CONFIG_UNREADABLE", "The SSH config could not be read.")
+		}
 		file, err := os.Open(absolute)
 		if err != nil {
-			return "", nil
+			return "", unreadable(err)
 		}
 		// Only bytes relevant to the original aggregate bound need allocation.
 		raw, readErr := io.ReadAll(io.LimitReader(file, int64(1024*1024-total+1)))
 		_ = file.Close()
 		if readErr != nil {
-			return "", nil
+			return "", unreadable(readErr)
 		}
 		total += len(raw)
 		if total > 1024*1024 {

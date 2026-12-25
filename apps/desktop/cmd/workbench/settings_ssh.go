@@ -65,6 +65,11 @@ func (d *desktop) sshSettingsAction(work func(context.Context) error) {
 func (d *desktop) importSSHConfig() {
 	d.sshSettingsAction(func(ctx context.Context) error {
 		result, err := d.client.ImportSSHConfig(ctx, nil)
+		if err == nil && len(result.Targets)+len(result.InUse) == 0 {
+			mygo.RunOnMain(func() {
+				d.toasts.Show(u.ToastInfo, d.tr.SshImportEmpty(), u.ToastOptions{Description: d.tr.SshImportEmptyDescription()})
+			})
+		}
 		if err != nil || len(result.InUse) == 0 {
 			return err
 		}

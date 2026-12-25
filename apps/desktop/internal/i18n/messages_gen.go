@@ -7744,6 +7744,12 @@ func (t Translator) SshIdentity() string {
 func (t Translator) SshImport() string {
 	return catalog.Format(t.Locale, "ssh.import", map[string]any{})
 }
+func (t Translator) SshImportEmpty() string {
+	return catalog.Format(t.Locale, "ssh.importEmpty", map[string]any{})
+}
+func (t Translator) SshImportEmptyDescription() string {
+	return catalog.Format(t.Locale, "ssh.importEmptyDescription", map[string]any{})
+}
 func (t Translator) SshImportInUse(names string) string {
 	return catalog.Format(t.Locale, "ssh.importInUse", map[string]any{"names": names})
 }
@@ -8438,6 +8444,9 @@ func (t Translator) UserErrorsSimulatorUnsupported() string {
 }
 func (t Translator) UserErrorsSsh() string {
 	return catalog.Format(t.Locale, "userErrors.ssh", map[string]any{})
+}
+func (t Translator) UserErrorsSshConfigUnreadable() string {
+	return catalog.Format(t.Locale, "userErrors.sshConfigUnreadable", map[string]any{})
 }
 func (t Translator) UserErrorsSshHostUnresolved() string {
 	return catalog.Format(t.Locale, "userErrors.sshHostUnresolved", map[string]any{})

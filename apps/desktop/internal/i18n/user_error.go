@@ -72,6 +72,7 @@ var userErrorRules = []userErrorRule{
 	{regexp.MustCompile(`\bREMOTE_SERVICE_START_FAILED\b`), "ssh.relayMessages.REMOTE_SERVICE_START_FAILED"},
 	{regexp.MustCompile(`\bREMOTE_SERVICE_STOP_FAILED\b`), "ssh.relayMessages.REMOTE_SERVICE_STOP_FAILED"},
 	{regexp.MustCompile(`\bREMOTE_SERVICE_NEWER\b`), "ssh.relayMessages.REMOTE_SERVICE_NEWER"},
+	{regexp.MustCompile(`\bSSH_CONFIG_UNREADABLE\b`), "userErrors.sshConfigUnreadable"},
 	{regexp.MustCompile(`\bSSH_HOST_UNRESOLVED\b`), "userErrors.sshHostUnresolved"},
 	{regexp.MustCompile(`\bSSH_CONNECTION_REFUSED\b`), "userErrors.sshRefused"},
 	{regexp.MustCompile(`\bSSH_HOST_UNREACHABLE\b`), "userErrors.sshUnreachable"},
