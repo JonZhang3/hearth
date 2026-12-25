@@ -24,7 +24,10 @@ type chatSwitcherState struct {
 	// tabs remembers the active tab of each visited Chat, since opening a Chat
 	// activates its conversation.
 	tabs map[string]string
-	open bool
+	// focusFile is the file Tab whose editor takes the keyboard once it is
+	// presented again, as a Terminal does by itself.
+	focusFile string
+	open      bool
 	// entries is the order fixed when the list opened.
 	entries  []c.ChatSummary
 	selected int
@@ -115,8 +118,10 @@ func (d *desktop) observeChatVisit() {
 	}
 	if tab := s.tabs[key]; key == pending && tab != "" && viewHasTab(d.presentedChatView(), tab) {
 		d.activateChatTab(tab)
+		s.focusFile = tab
 	}
-	if active := d.presentedChatView().ActiveTabID; active != nil {
+	// A Tab of the right Sidebar can be active while the main area keeps its own.
+	if active := mainViewActiveTab(d.presentedChatView()); active != nil {
 		if s.tabs == nil {
 			s.tabs = map[string]string{}
 		}
@@ -199,6 +204,14 @@ func (d *desktop) chatSwitcherReleased(ev n.InputEvent) bool {
 		d.window.Invalidate()
 	}
 	return true
+}
+
+// settleChatSwitch commits a list that opened after its modifier was let go,
+// since no release is left to wait for.
+func (d *desktop) settleChatSwitch(held n.Modifiers) {
+	if s := &d.keymap.switcher; s.open && held&s.release == 0 {
+		d.commitChatSwitch(s.selected)
+	}
 }
 
 // chatSwitcherEscaped closes the open list on an Escape seen outside a frame,

@@ -247,8 +247,8 @@ func (d *desktop) dispatchWindowShortcuts(ctx *n.Context) {
 	}
 	for _, entry := range pending {
 		d.runWindowShortcut(ctx, entry.id, entry.index)
-		if entry.released && d.keymap.switcher.open {
-			d.commitChatSwitch(d.keymap.switcher.selected)
+		if entry.released {
+			d.settleChatSwitch(0)
 		}
 	}
 	for _, command := range d.keymap.window {
@@ -266,6 +266,8 @@ func (d *desktop) dispatchWindowShortcuts(ctx *n.Context) {
 			continue
 		}
 		d.runWindowShortcut(ctx, command.id, index)
+		// A quick tap can press and release its keys within one frame.
+		d.settleChatSwitch(ctx.Modifiers())
 	}
 }
 
