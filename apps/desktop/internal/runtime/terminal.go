@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/JonZhang3/hearth/apps/desktop/internal/runtime/processes"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/runtime/providers"
 	"github.com/JonZhang3/hearth/apps/desktop/internal/runtime/providers/codex"
 	c "github.com/JonZhang3/hearth/internal/contracts"
@@ -924,7 +925,9 @@ func (p *terminalPane) activityHookToken() string {
 	return p.hookToken
 }
 
-func (p *terminalPane) close() {
+// close closes the PTY. The returned channel closes once its process, and on
+// Windows every program in its console, has ended.
+func (p *terminalPane) close() <-chan struct{} {
 	if p.pasteDirectory != "" {
 		defer func() { _ = os.RemoveAll(p.pasteDirectory) }()
 	}
@@ -932,7 +935,18 @@ func (p *terminalPane) close() {
 	if p.mirror != nil {
 		p.mirror.Close()
 	}
+	console := processes.HoldConsole(p.term.ProcessID())
 	_ = p.term.Close()
+	if console == nil {
+		return p.term.Done()
+	}
+	ended := make(chan struct{})
+	go func() {
+		defer close(ended)
+		console()
+		<-p.term.Done()
+	}()
+	return ended
 }
 
 // Close releases all local shell processes when the Runtime exits.
@@ -982,11 +996,12 @@ func (s *TerminalService) shutdown(ctx context.Context) error {
 		s.commands = make(map[scriptRunKey]*terminalPane)
 		// A timed-out caller must be able to wait for the same PTYs on retry.
 		go func() {
+			var ended []<-chan struct{}
 			for _, pane := range panes {
-				pane.close()
+				ended = append(ended, pane.close())
 			}
-			for _, pane := range panes {
-				<-pane.term.Done()
+			for _, end := range ended {
+				<-end
 			}
 			for _, pending := range stopping {
 				for _, exit := range pending.exits {
@@ -1141,10 +1156,10 @@ func (s *TerminalService) continueAgentOnAccount(ctx context.Context, key termin
 	defer cancel()
 	pane.restarting = make(chan struct{})
 	defer close(pane.restarting)
-	pane.close()
+	ended := pane.close()
 	s.mu.Unlock()
 	select {
-	case <-pane.term.Done():
+	case <-ended:
 	case <-time.After(terminalRestartGrace):
 		// Closing kills an agent that ignores the hangup; what is left is a
 		// process of its own that keeps the PTY open.

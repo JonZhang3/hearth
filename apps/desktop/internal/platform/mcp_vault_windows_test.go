@@ -37,6 +37,8 @@ func TestWindowsMcpVaultKeepsOneKey(t *testing.T) {
 		t.Fatal("temporary key files were left behind", files, err)
 	}
 
+	// A vault seals its key for its own service, so it needs its own folder.
+	root = t.TempDir()
 	sealed := vaultCall(t, NewMcpVault(root, nil), "encrypt", "token")
 	if opened := vaultCall(t, NewMcpVault(root, nil), "decrypt", sealed); opened != "token" {
 		t.Fatalf("the secret opened as %q after a restart", opened)

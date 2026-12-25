@@ -735,6 +735,16 @@ func fakeProgram(t *testing.T, path, script string) string {
 			t.Skip("Git for Windows is not installed")
 		}
 		script = "#!" + shell + "\n" + body
+	} else {
+		// Python there writes "\r\n" for "\n", which no Provider does.
+		first, body, _ := strings.Cut(script, "\n")
+		script = first + `
+import sys
+sys.stdout.reconfigure(newline='\n')
+def open(file, mode='r', *args, _open=open, **options):
+    if 'b' not in mode: options.setdefault('newline', '\n')
+    return _open(file, mode, *args, **options)
+` + body
 	}
 	self, err := os.Executable()
 	if err != nil {
@@ -780,6 +790,17 @@ func runFakeProgram() (int, bool) {
 		return 126, true
 	}
 	return command.ProcessState.ExitCode(), true
+}
+
+// fixtureEnded reports whether the fakeProgram that holds the file at path open
+// has ended. Elsewhere it removes the file when asked to stop; Windows only
+// ends a program, and removes no file that a running one holds.
+func fixtureEnded(path string) bool {
+	if runtime.GOOS == "windows" {
+		return os.Remove(path) == nil
+	}
+	_, err := os.Stat(path)
+	return errors.Is(err, os.ErrNotExist)
 }
 
 // fixturePython returns a working Python 3 for the scripts of fakeProgram.

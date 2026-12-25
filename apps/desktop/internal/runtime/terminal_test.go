@@ -378,7 +378,8 @@ exec /bin/sleep 60
 	}
 	short, cancel := context.WithTimeout(ctx, 25*time.Millisecond)
 	defer cancel()
-	if _, err = call(short, "shutdown", c.TerminalRequest{}); !errors.Is(err, context.DeadlineExceeded) {
+	// Windows ends both within that time, elsewhere they ignore the hangup.
+	if _, err = call(short, "shutdown", c.TerminalRequest{}); !errors.Is(err, context.DeadlineExceeded) && (err != nil || runtime.GOOS != "windows") {
 		t.Fatalf("shutdown returned before the running processes exited: %v", err)
 	}
 	retry, cancelRetry := context.WithTimeout(ctx, 10*time.Second)
@@ -1007,9 +1008,9 @@ func TestTerminalAgentContinuesItsSessionOnAnotherAccount(t *testing.T) {
 [ "$1" != --session ] || printf 'resumed:%s\n' "${2##*[/\\]}"
 account=${PI_CODING_AGENT_DIR%?auth}
 printf 'account:%s\n' "${account##*[/\\]}"
-[ ! -e "${0%/*}/stubborn" ] || trap '' HUP
+[ ! -e "${0%/*}/stubborn" ] || { trap '' HUP; printf 'provider-ready\n'; exec /bin/sleep 60; }
 printf 'provider-ready\n'
-exec /bin/sleep 60
+while IFS= read -r line; do :; done # Windows shows typed text only to a program that reads it.
 `)
 	store, _ := sqliteFixture(t)
 	seedSQLiteWorktrees(t, store)

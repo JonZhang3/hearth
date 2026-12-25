@@ -758,8 +758,9 @@ finish, session = `+strconv.Quote(finish)+", "+strconv.Quote(session)+"\nquits =
 queued, replied = threading.Event(), threading.Event()
 def stop(*_):
     # Like Claude, end the background work when asked to stop.
-    if not os.path.exists(finish): open(finish + '.ended', 'w').close()
+    if not os.path.exists(finish): os.remove(finish + '.running')
     os._exit(0)
+running = open(finish + '.running', 'w')
 signal.signal(signal.SIGTERM, stop)
 def out(**event):
     event['session_id'] = session
@@ -844,7 +845,7 @@ while not os.path.exists(finish): time.sleep(.005)
 				if _, err := removal.Handle(t.Context(), c.Request{Method: "project.remove", Params: json.RawMessage(`{"projectId":"project"}`)}); err != nil {
 					t.Fatal(err)
 				}
-				if _, err := os.Stat(finish + ".ended"); err != nil || process.process.alive() {
+				if !fixtureEnded(finish+".running") || process.process.alive() {
 					t.Fatal("background work went on in a removed Project")
 				}
 				return
@@ -980,7 +981,7 @@ if '--version' in sys.argv:
     print('1.10.0'); sys.exit(0)
 open(os.path.join(root, 'launches'), 'a').write('launch ')
 alive = os.path.join(root, 'alive')
-open(alive, 'w').close()
+running = open(alive, 'w')
 def stop(*_):
     time.sleep(0.4)
     os.remove(alive)
@@ -1014,8 +1015,8 @@ for line in sys.stdin:
 			if err := service.Interrupt(t.Context(), "chat"); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := os.Stat(filepath.Join(root, "alive")); (err == nil) != obeys {
-				t.Fatalf("the stop returned with its process running=%v", err == nil)
+			if ended := fixtureEnded(filepath.Join(root, "alive")); ended == obeys {
+				t.Fatalf("the stop returned with its process running=%v", !ended)
 			}
 			stopped := settledReplies(t, service, storage, "working")
 			if stopped.Thread.LatestTurn.State != "interrupted" {
@@ -2005,7 +2006,7 @@ if `+map[bool]string{true: "True", false: "False"}[strings.HasSuffix(scenario, "
 root, scenario, session = os.path.dirname(os.path.realpath(__file__)), `+strconv.Quote(scenario)+", "+strconv.Quote(session)+`
 alive = os.path.join(root, 'alive')
 open(os.path.join(root, 'launches'), 'a').write('overlap ' if os.path.exists(alive) else 'launch ')
-open(alive, 'w').close()
+running = open(alive, 'w')
 def stop(*_):
     time.sleep(0.4)
     os.remove(alive)
@@ -2042,8 +2043,8 @@ for line in sys.stdin:
 			if err := service.Interrupt(t.Context(), "chat"); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := os.Stat(filepath.Join(root, "alive")); (err == nil) != (scenario == "obeys" || scenario == "background") {
-				t.Fatalf("the stop returned with its process running=%v", err == nil)
+			if ended := fixtureEnded(filepath.Join(root, "alive")); ended == (scenario == "obeys" || scenario == "background") {
+				t.Fatalf("the stop returned with its process running=%v", !ended)
 			}
 			if stopped := settledReplies(t, service, storage, "working"); stopped.Thread.LatestTurn.State != "interrupted" {
 				t.Fatalf("the stopped turn settled as %s", stopped.Thread.LatestTurn.State)

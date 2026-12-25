@@ -2,12 +2,15 @@ package runtime
 
 import (
 	"encoding/json"
+	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/JonZhang3/hearth/internal/core"
+	"github.com/egoist/mygo/plugins/terminal"
 )
 
 // Windows names no foreground process, so a shell is busy when it has a child.
@@ -105,4 +108,45 @@ func TestWindowsShellAsksBeforeEndingItsCommand(t *testing.T) {
 		rows, _ := processTable()
 		return !slices.ContainsFunc(rows, func(row processRow) bool { return row.pid == command })
 	})
+}
+
+// A program that is just starting can miss the close of its console, and would
+// run on with no window to end it from.
+func TestWindowsClosedTerminalEndsAStartingProgram(t *testing.T) {
+	program := fakeProgram(t, filepath.Join(t.TempDir(), "program"), "#!/bin/sh\nprintf ready\nexec /bin/sleep 120\n")
+	// sleeping lists the running sleep programs. Earlier tests may have some.
+	sleeping := func() map[int]bool {
+		rows, _ := processTable()
+		found := map[int]bool{}
+		for _, row := range rows {
+			if strings.EqualFold(filepath.Base(row.exe), "sleep.exe") {
+				found[row.pid] = true
+			}
+		}
+		return found
+	}
+	before := sleeping()
+	for range 4 {
+		term, err := terminal.New(terminal.Options{Command: []string{program}, Dir: t.TempDir()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		pane := &terminalPane{term: term}
+		// Close at once: some milliseconds later the program is not missed.
+		for deadline := time.Now().Add(10 * time.Second); !strings.Contains(string(term.Snapshot()), "ready"); time.Sleep(time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatal("the program did not start")
+			}
+		}
+		select {
+		case <-pane.close():
+		case <-time.After(10 * time.Second):
+			t.Fatal("the closed Terminal did not end")
+		}
+		for pid := range sleeping() {
+			if !before[pid] {
+				t.Fatal("a program outlived its Terminal", pid)
+			}
+		}
+	}
 }
