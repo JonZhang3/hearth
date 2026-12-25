@@ -2,6 +2,9 @@ package runtime
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -193,5 +196,204 @@ func TestAntigravityPromptsCarryALongHandoff(t *testing.T) {
 		if letters != strings.Count(test.handoff, "词") {
 			t.Fatalf("%s: the handoff arrived with %d of its letters", name, letters)
 		}
+	}
+}
+
+// A fork, a side chat and an imported session each go on in a session of their own
+// with exactly the conversation they show, and none changes the one it came from.
+func TestAntigravityCopiesAndImportsSessions(t *testing.T) {
+	t.Parallel()
+	agent := switchStandIns[slices.IndexFunc(switchStandIns, func(s switchStandIn) bool { return s.kind == "antigravity" })]
+	f := newSwitchFixture(t, agent)
+	conversations := filepath.Join(f.root, agent.name, ".gemini", "antigravity-cli", "conversations")
+	// texts are the messages and replies in a session.
+	texts := func(session string) (all []string) {
+		t.Helper()
+		raw, err := os.ReadFile(filepath.Join(conversations, session+".db"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for line := range strings.Lines(string(raw)) {
+			var step [2]string
+			if err := json.Unmarshal([]byte(line), &step); err != nil {
+				t.Fatal(err)
+			}
+			all = append(all, step[1])
+		}
+		return all
+	}
+	// ask sends a message to another Chat than the fixture's.
+	ask := func(thread, content string) switchPrompt {
+		t.Helper()
+		before := len(f.prompts(agent))
+		if _, err := f.service.StartTurn(c.ChatSendInput{ThreadID: thread, CommandID: uuid.NewString(), MessageID: uuid.NewString(), Content: content, CreatedAt: chatNow()}); err != nil {
+			t.Fatal(err)
+		}
+		waitUntil(t, "the answer to "+content, func() bool {
+			snapshot, err := f.storage.ReadChatSnapshot(thread, 25, nil)
+			if err != nil || snapshot.Thread.Status == "failed" {
+				t.Fatalf("%s failed: %v", content, err)
+			}
+			return len(f.prompts(agent)) == before+1 && !f.service.working(thread) && snapshot.Thread.Status != "running"
+		})
+		return f.prompts(agent)[before]
+	}
+	if err := f.storage.mutateChat("chat", func(thread *c.ChatThread, _ *chatWrite) error {
+		thread.PlacedElsewhere = true // The test has no Tabs.
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	_, alpha := f.ask(agent, "alpha")
+	_, bravo := f.ask(agent, "bravo")
+	whole := []string{"alpha", "antigravity:alpha", "bravo", "antigravity:bravo"}
+	snapshot := settledReplies(t, f.service, f.storage, f.replies...)
+	fork, err := f.service.forkReply(t.Context(), chatForkInput{ThreadID: "chat", MessageID: snapshot.Messages[1].ID, OperationID: uuid.NewString(), TabID: "fork"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	charlie := ask(fork.Snapshot.Thread.ID, "charlie")
+	if got := texts(charlie.Session); charlie.Session == alpha.Session || !slices.Equal(got, []string{"alpha", "antigravity:alpha", "charlie", "antigravity:charlie"}) {
+		t.Fatalf("the fork continued %q", got)
+	}
+	if got := texts(bravo.Session); !slices.Equal(got, whole) {
+		t.Fatalf("the fork changed its source to %q", got)
+	}
+
+	// A side chat opens while the main Chat works.
+	release := f.mark(agent, "hold")
+	f.send("delta")
+	waitUntil(t, "the main Chat works", func() bool { return len(texts(alpha.Session)) == len(whole)+2 })
+	side, err := f.service.CreateSideChat(t.Context(), c.ChatSideCreateInput{ThreadID: "chat", OperationID: uuid.NewString()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	release()
+	f.replies = append(f.replies, "antigravity:delta")
+	settledReplies(t, f.service, f.storage, f.replies...)
+	question := ask(side.Thread.ID, "echo")
+	if got := texts(question.Session); question.Session == alpha.Session || len(got) != len(whole)+4 || !strings.HasPrefix(question.Text, "echo") || !strings.Contains(question.Text, sideReadInstruction("chat")) {
+		t.Fatalf("the side chat sent %q in %q", question.Text, got)
+	}
+	if got := texts(alpha.Session); len(got) != len(whole)+2 {
+		t.Fatalf("the side chat changed its parent to %q", got)
+	}
+
+	// An idle process has not read what another program added to its session.
+	log := filepath.Join(conversations, alpha.Session+".db-wal")
+	write := func(content string) {
+		t.Helper()
+		if err := os.WriteFile(log, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("one")
+	keptProcess(f.service).process.close()
+	f.ask(agent, "foxtrot")
+	kept := keptProcess(f.service).process.PID()
+	f.ask(agent, "golf")
+	if keptProcess(f.service).process.PID() != kept {
+		t.Fatal("an unchanged session began another process")
+	}
+	write("one and more")
+	f.ask(agent, "hotel")
+	if keptProcess(f.service).process.PID() == kept {
+		t.Fatal("a process went on without what another program wrote")
+	}
+
+	// Only the session no Chat has is new, and it can be continued and rewound.
+	id := uuid.NewString()
+	var earlier strings.Builder
+	for _, step := range [][2]string{{"user", "one"}, {"reply", "first"}, {"user", "two"}, {"reply", "second"}} {
+		raw, _ := json.Marshal(step)
+		earlier.Write(append(raw, '\n'))
+	}
+	if err := os.WriteFile(filepath.Join(conversations, id+".db"), []byte(earlier.String()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	listed, err := f.service.listProviderHistory(t.Context(), "ws")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var keys []string
+	for _, session := range listed.Sessions {
+		key, err := parseHistoryKey(session.SessionKey)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if key.ID == question.Session {
+			t.Fatal("the side chat's session is offered for import")
+		}
+		if session.ImportedThreadID == "" {
+			keys = append(keys, key.ID)
+		}
+	}
+	if !slices.Equal(keys, []string{id}) {
+		t.Fatalf("sessions to import: %q, failures %+v", keys, listed.Failures)
+	}
+	view, err := f.service.sessions.GetWorktree("ws")
+	if err != nil {
+		t.Fatal(err)
+	}
+	imported, err := f.service.importProviderHistory(t.Context(), c.ProviderHistoryRequest{WorktreeID: "ws", ProviderInstanceID: agent.id(), SessionKey: historyKey{ID: id}.encode(), TabID: "imported", TargetGroupID: view.FocusedGroupID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	thread := imported.Snapshot.Thread.ID
+	if india := ask(thread, "india"); india.Session != id || india.Text != "india" {
+		t.Fatalf("the imported Chat sent %+v", india)
+	}
+	messages := imported.Snapshot.Messages
+	if len(messages) != 4 || messages[2].Content != "two" {
+		t.Fatalf("the imported Chat shows %+v", messages)
+	}
+	if _, err := f.service.RewindChat(t.Context(), c.ChatRewindInput{ThreadID: thread, MessageID: messages[2].ID, OperationID: uuid.NewString()}); err != nil {
+		t.Fatal(err)
+	}
+	juliet := ask(thread, "juliet")
+	if got := texts(juliet.Session); !slices.Equal(got, []string{"one", "first", "juliet", "antigravity:juliet"}) {
+		t.Fatalf("the rewound Chat continued %q", got)
+	}
+}
+
+// Replayed history has no message boundaries but the replies. A message is
+// editable only where a copy of the session can end right before it.
+func TestAntigravityHistoryBoundaries(t *testing.T) {
+	t.Parallel()
+	plan := filepath.Join("home", "brain", "first-session", "implementation_plan.md")
+	raw, _ := json.Marshal(plan)
+	var updates []map[string]any
+	if err := json.Unmarshal([]byte(`[
+ {"sessionUpdate":"session_info_update","title":"Generated"},
+ {"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"one"}},
+ {"sessionUpdate":"agent_thought_chunk","messageId":"step-1","content":{"type":"text","text":"hm"}},
+ {"sessionUpdate":"agent_message_chunk","messageId":"step-1","content":{"type":"text","text":"Writing."}},
+ {"sessionUpdate":"tool_call","toolCallId":"plan","name":"write_file","status":"completed","args":{"Path":`+string(raw)+`,"Content":"# The plan"}},
+ {"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"two"}},
+ {"sessionUpdate":"tool_call","toolCallId":"run","name":"run_command","status":"completed","args":{"CommandLine":"make"},"rawOutput":{"output":"broken","exit_code":2}},
+ {"sessionUpdate":"tool_call","toolCallId":"ask","name":"ask_question","status":"completed","args":{"questions":[{"question":"Which?","options":["Red","Blue"],"is_multi_select":true}]}},
+ {"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"stopped before a reply"}},
+ {"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"four"}},
+ {"sessionUpdate":"agent_message_chunk","messageId":"step-9","content":{"type":"text","text":"Done."}},
+ {"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"five"}}
+]`), &updates); err != nil {
+		t.Fatal(err)
+	}
+	h := historyTranscript{session: historySession{id: "session"}}
+	h.session.ProviderKind = "antigravity"
+	h.decodeAntigravityHistory(updates, "home")
+	var got []string
+	for _, message := range h.messages {
+		var boundary chatEditBoundary
+		_ = json.Unmarshal(message.EditBoundary, &boundary)
+		got = append(got, strings.TrimRight(message.Content+" "+boundary.Kind+" "+boundary.NativeID, " "))
+	}
+	want := []string{"one empty", "hm", "Writing.", "# The plan", "two through-message step-1", "stopped before a reply", "four", "Done.", "five through-message step-9"}
+	if !slices.Equal(got, want) || !h.messages[3].ProposedPlan || h.session.Title != "Generated" {
+		t.Fatalf("the history reads %q", got)
+	}
+	if len(h.activities) != 2 || h.activities[0].Status != "failed" || h.activities[0].Detail != "broken" || !strings.Contains(string(h.activities[1].Interaction), `"multiple":true`) {
+		t.Fatalf("the tools read %+v", h.activities)
 	}
 }

@@ -162,7 +162,7 @@ for line in sys.stdin:
 sessions = os.path.join(root, '.gemini', 'antigravity-cli', 'conversations')
 os.makedirs(sessions, exist_ok=True)
 def path(session): return os.path.join(sessions, session + '.db')
-def steps(session): return len(open(path(session)).readlines())
+def steps(session): return [json.loads(line) for line in open(path(session))]
 def options(**chosen):
     known = {'model':['fixture-model'], 'thought_level':['effort-antigravity'], 'mode':['default', 'accept-edits', 'plan']}
     return [{'id':id, 'currentValue':chosen.get(id, values[0]), 'options':[{'value':value, 'name':value} for value in values]} for id, values in known.items()]
@@ -181,11 +181,19 @@ for line in sys.stdin:
     if method == 'session/resume': result = {'configOptions':options()}
     if method == 'session/set_config_option': result = {'configOptions':options(**{params['configId']:params['value']})}
     if method == 'session/fork':
+        kept, session = open(path(session)).readlines(), str(uuid.uuid4())
         # Any other key copies the whole session.
-        step = int(params['_meta']['jetbrains']['air']['fork']['messageId'].removeprefix('step-'))
-        kept, session = open(path(session)).readlines()[:step + 1], str(uuid.uuid4())
+        if '_meta' in params: kept = kept[:int(params['_meta']['jetbrains']['air']['fork']['messageId'].removeprefix('step-')) + 1]
         open(path(session), 'w').writelines(kept)
         result = {'sessionId':session}
+    if method == 'session/list':
+        names = [name.removesuffix('.db') for name in os.listdir(sessions) if name.endswith('.db')]
+        result = {'sessions':[{'sessionId':name, 'cwd':params['cwd'], 'title':'Earlier work', 'updatedAt':'2026-01-02T03:04:05Z'} for name in names if steps(name)]}
+    if method == 'session/load':
+        for number, (role, text) in enumerate(steps(session)):
+            report = {'sessionUpdate':'user_message_chunk'} if role == 'user' else {'sessionUpdate':'agent_message_chunk', 'messageId':'step-%d' % number}
+            out(jsonrpc='2.0', method='session/update', params={'sessionId':session, 'update':{**report, 'content':{'type':'text', 'text':text}}})
+        result = {'sessionId':session, 'configOptions':options()}
     if method == 'session/prompt':
         if exists('refuse'):
             fail(id, -32603, 'refused'); continue
@@ -200,8 +208,8 @@ for line in sys.stdin:
                 text = '\n\n'.join([json.loads(part) for part in open(parts)] + [text])
                 os.remove(parts)
             reply = take(session, text)
-        open(path(session), 'a').write('user\nreply\n')
-        out(jsonrpc='2.0', method='session/update', params={'sessionId':session, 'update':{'sessionUpdate':'agent_message_chunk', 'messageId':'step-%d' % (steps(session) - 1), 'content':{'type':'text', 'text':reply}}})
+        open(path(session), 'a').write(json.dumps(['user', text]) + '\n' + json.dumps(['reply', reply]) + '\n')
+        out(jsonrpc='2.0', method='session/update', params={'sessionId':session, 'update':{'sessionUpdate':'agent_message_chunk', 'messageId':'step-%d' % (len(steps(session)) - 1), 'content':{'type':'text', 'text':reply}}})
         hold()
         result = {'stopReason':'end_turn'}
     out(jsonrpc='2.0', id=id, result=result)

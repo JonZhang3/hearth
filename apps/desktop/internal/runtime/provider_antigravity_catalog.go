@@ -20,7 +20,7 @@ type antigravityCatalog struct {
 
 // readAntigravityCatalog asks Antigravity for its models and modes. Only a session
 // tells them, and Antigravity saves every session, so this one is deleted.
-func readAntigravityCatalog(parent context.Context, config c.ProviderInstanceConfig, options providers.ProbeCommandOptions, env map[string]string, home string) (antigravityCatalog, error) {
+func readAntigravityCatalog(ctx context.Context, config c.ProviderInstanceConfig, options providers.ProbeCommandOptions, env map[string]string, home string) (antigravityCatalog, error) {
 	catalog := antigravityCatalog{auth: c.ProviderAuth{Status: "unknown"}, models: []c.ProviderModel{}}
 	// An empty folder has no project settings that Antigravity would load.
 	folder, err := os.MkdirTemp("", "hearth-antigravity-*")
@@ -29,37 +29,12 @@ func readAntigravityCatalog(parent context.Context, config c.ProviderInstanceCon
 	}
 	defer func() { _ = os.RemoveAll(folder) }()
 	options.Cwd = folder
-	ctx, cancel := context.WithCancel(parent)
-	defer cancel()
-	cmd, input, output, err := startCatalogCommand(ctx, config.BinaryPath, append([]string{"acp"}, config.LaunchArgs...), options)
+	process, finish, err := startAntigravityReader(ctx, config, options)
 	if err != nil {
 		return catalog, err
 	}
-	process := &antigravityProcess{lineProcess: &lineProcess{cmd: cmd, in: input, lines: make(chan []byte), exited: make(chan struct{}), errors: &providers.OutputTail{}}}
-	go func() {
-		defer close(process.lines)
-		defer close(process.exited)
-		defer func() { _ = cmd.Wait() }()
-		for output.Scan() {
-			select {
-			case process.lines <- append([]byte(nil), output.Bytes()...):
-			case <-ctx.Done():
-				return
-			}
-		}
-	}()
 	defer func() {
-		// It writes the session until it exits, which it does without input.
-		_ = input.Close()
-		grace := time.After(3 * time.Second)
-		for open := true; open; {
-			select {
-			case _, open = <-process.lines:
-			case <-grace:
-				cancel()
-				grace = nil
-			}
-		}
+		finish()
 		if process.session != "" {
 			discardAntigravitySession(config, folder, env, home, process.session)
 		}
@@ -100,4 +75,42 @@ func readAntigravityCatalog(parent context.Context, config c.ProviderInstanceCon
 		return catalog, errors.New("Antigravity did not report any models")
 	}
 	return catalog, nil
+}
+
+// startAntigravityReader launches an Antigravity that answers questions about its
+// models and sessions and serves no Chat. finish ends it and waits for its exit.
+func startAntigravityReader(parent context.Context, config c.ProviderInstanceConfig, options providers.ProbeCommandOptions) (process *antigravityProcess, finish func(), err error) {
+	ctx, cancel := context.WithCancel(parent)
+	cmd, input, output, err := startCatalogCommand(ctx, config.BinaryPath, append([]string{"acp"}, config.LaunchArgs...), options)
+	if err != nil {
+		cancel()
+		return nil, nil, err
+	}
+	process = &antigravityProcess{lineProcess: &lineProcess{cmd: cmd, in: input, lines: make(chan []byte), exited: make(chan struct{}), errors: &providers.OutputTail{}}}
+	go func() {
+		defer close(process.lines)
+		defer close(process.exited)
+		defer func() { _ = cmd.Wait() }()
+		for output.Scan() {
+			select {
+			case process.lines <- append([]byte(nil), output.Bytes()...):
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+	return process, func() {
+		defer cancel()
+		// It writes a session until it exits, which it does without input.
+		_ = input.Close()
+		grace := time.After(3 * time.Second)
+		for open := true; open; {
+			select {
+			case _, open = <-process.lines:
+			case <-grace:
+				cancel()
+				grace = nil
+			}
+		}
+	}, nil
 }

@@ -308,7 +308,7 @@ func (service *ChatService) rewindProvider(ctx context.Context, rewind chatRewin
 			return chatRewound{}, err
 		}
 		return service.rewindCopy(ctx, thread, *native, boundary, child, child, func() {
-			service.discardSideSession(owned, worktree.Path, env, "opencode", child)
+			service.discardSideSession(owned, worktree.Path, env, home, "opencode", child)
 		})
 	case "antigravity":
 		return service.rewindAntigravity(ctx, thread, *native, owned, env, home, boundary)

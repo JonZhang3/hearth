@@ -1344,7 +1344,7 @@ func startIdleCodexHolder(t *testing.T, rollout string) *codex.Client {
 	t.Cleanup(client.Close)
 	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
 		if runtime.GOOS == "windows" {
-			if inspectNativeCodexRollout(t.Context(), rollout) == "occupied" {
+			if inspectSessionFile(t.Context(), rollout, "codex") == "occupied" {
 				return client
 			}
 			continue
@@ -1369,16 +1369,16 @@ func TestIdleCodexAppServerIsNotAnotherWriter(t *testing.T) {
 	if err := os.WriteFile(rollout, []byte("{}\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if status := inspectNativeCodexRollout(context.Background(), rollout); status != "available" {
+	if status := inspectSessionFile(context.Background(), rollout, "codex"); status != "available" {
 		t.Fatalf("a rollout nobody has open reported %s, want available", status)
 	}
 	client := startIdleCodexHolder(t, rollout)
-	if status := inspectNativeCodexRollout(context.Background(), rollout); status != "occupied" {
+	if status := inspectSessionFile(context.Background(), rollout, "codex"); status != "occupied" {
 		t.Fatalf("another Codex process holding the rollout reported %s, want occupied", status)
 	}
 	process := newHolderProcess(client)
 	t.Cleanup(process.close)
-	if status := inspectNativeCodexRollout(context.Background(), rollout); status != "available" {
+	if status := inspectSessionFile(context.Background(), rollout, "codex"); status != "available" {
 		t.Fatalf("this Runtime's shared app-server reported %s, want available", status)
 	}
 }

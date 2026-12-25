@@ -165,8 +165,11 @@ func (service *ChatService) forkReply(ctx context.Context, input chatForkInput) 
 		return nil, errors.New("Chat fork Worktree changed")
 	}
 	timeout := 30 * time.Second
-	if boundary.Provider == "pi" {
+	switch boundary.Provider {
+	case "pi":
 		timeout = 5 * time.Minute
+	case "antigravity":
+		timeout = sideForkLimit // It starts its MCP servers for the copy and to read it.
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -203,6 +206,15 @@ func (service *ChatService) forkReply(ctx context.Context, input chatForkInput) 
 				return nil, err
 			}
 			session.NativeSessionID = id
+			return service.commitReplyFork(ctx, thread, *message, session, child, input)
+		}
+		if config.Kind == "antigravity" {
+			child, err := service.forkAntigravity(ctx, thread, *config, worktree.Path, env, boundary.SessionID, boundary.NativeID)
+			if err != nil {
+				return nil, err
+			}
+			session.LastAssistantUUID = boundary.NativeID
+			input.discardFork = func() { discardAntigravitySession(*config, worktree.Path, env, home, child) }
 			return service.commitReplyFork(ctx, thread, *message, session, child, input)
 		}
 		conn, closeClient, err := service.openCodeWorktree(ctx, *config, worktree.Path, env)
@@ -306,6 +318,9 @@ func (service *ChatService) commitReplyFork(ctx context.Context, source c.ChatTh
 		if err != nil {
 			if native.Provider == "pi" {
 				err = errors.Join(err, os.Remove(forkID))
+			}
+			if input.discardFork != nil {
+				input.discardFork()
 			}
 			return nil, err
 		}
