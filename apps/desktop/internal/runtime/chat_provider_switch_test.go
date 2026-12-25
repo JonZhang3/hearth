@@ -10,9 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -395,13 +393,7 @@ type switchFixture struct {
 // starts with the first.
 func newSwitchFixture(t *testing.T, standIns ...switchStandIn) *switchFixture {
 	t.Helper()
-	if runtime.GOOS == "windows" {
-		t.Skip("Unix protocol fixture")
-	}
-	python, err := exec.LookPath("python3")
-	if err != nil {
-		t.Skip("Python fixture unavailable")
-	}
+	python := fixturePython(t)
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -425,8 +417,8 @@ func newSwitchFixture(t *testing.T, standIns ...switchStandIn) *switchFixture {
 			server := httptest.NewServer(standIn.serve(t, dir, standIn.name))
 			t.Cleanup(server.Close)
 			config.ServerURL = &server.URL
-		} else if err := os.WriteFile(config.BinaryPath, []byte("#!"+python+"\n"+switchPrelude+standIn.script), 0o700); err != nil {
-			t.Fatal(err)
+		} else {
+			config.BinaryPath = fakeProgram(t, config.BinaryPath, "#!"+python+"\n"+switchPrelude+standIn.script)
 		}
 		if standIn.home != nil {
 			standIn.home(&config, dir)
@@ -449,7 +441,9 @@ func newSwitchFixture(t *testing.T, standIns ...switchStandIn) *switchFixture {
 		ready := checking
 		ready.Status, ready.Installed, ready.Auth.Status = "ready", true, "authenticated"
 		ready.RuntimeModes, ready.DefaultRuntimeMode = &[]string{mode}, &mode
-		ready.Models = []c.ProviderModel{{ID: standIns[i].model, Name: "Model", IsDefault: true, Availability: "available", ReasoningEfforts: []string{}, ServiceTiers: []string{}}}
+		// No two Providers share an effort, so one that is carried over is refused.
+		efforts := []string{"effort-" + standIns[i].name}
+		ready.Models = []c.ProviderModel{{ID: standIns[i].model, Name: "Model", IsDefault: true, Availability: "available", ReasoningEfforts: efforts, ServiceTiers: []string{}}}
 		adapter := &ProviderProbeAdapter{InstanceID: config.InstanceID, Checking: func() c.ProviderSnapshot { return checking }, Probe: func(context.Context) (c.ProviderSnapshot, error) { return ready, nil }}
 		if err := registry.ReplaceAdapter(config, adapter, nil); err != nil {
 			t.Fatal(err)
@@ -826,7 +820,7 @@ func TestLiveProvidersContinueOneChat(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.choose(agents[0])
-	if answer := ask(agents[0], "Read the file marker.txt in the working directory with a tool. Do not repeat its content; reply only with: done"); strings.Contains(answer, marker) {
+	if answer := ask(agents[0], "Read the file marker.txt in the working directory with a tool, so that the tool's output shows its content. Do not repeat the content yourself; reply only with: done"); strings.Contains(answer, marker) {
 		t.Fatal("the agent repeated the marker, so the tool lookup would prove nothing")
 	}
 	if err := os.Remove(path); err != nil {

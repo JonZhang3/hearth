@@ -104,7 +104,8 @@ func (service *ChatService) updateConfiguration(ctx context.Context, input c.Cha
 			return sshPromptError("CHAT_ARCHIVED", "Restore the Chat before changing its configuration.")
 		}
 		requested := input.ModelOptions
-		if requested == nil {
+		if requested == nil && thread.ProviderInstanceID != nil && *thread.ProviderInstanceID == input.ProviderInstanceID {
+			// Another Provider may not know these options, such as an effort.
 			requested = thread.ModelOptions
 		}
 		selection := c.ModelSelection{InstanceID: input.ProviderInstanceID, Model: input.ModelID, Options: requested}
