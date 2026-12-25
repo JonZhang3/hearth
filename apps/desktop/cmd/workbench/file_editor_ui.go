@@ -194,6 +194,10 @@ func (d *desktop) fileSource(ctx *n.Context, tab *c.FileTab, v *fileView) {
 		}
 	}
 	input := editor.View(ctx.Key(tab.ID), v.code).Fill().MinWidth(0).MinHeight(0)
+	if d.keymap.switcher.focusFile == tab.ID && !d.keymap.switcher.open {
+		d.keymap.switcher.focusFile = ""
+		input.Focus()
+	}
 	if bounds := input.Bounds(); bounds.W > 0 {
 		v.editorWidth = bounds.W
 	}
