@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -1261,8 +1262,9 @@ func liveProviders(t *testing.T) []string {
 	return strings.Split(selected, ",")
 }
 
-// newLiveFixture is a Chat that can use the selected real agents.
-func newLiveFixture(t *testing.T, selected []string) (*switchFixture, []switchStandIn) {
+// newLiveFixture is a Chat that can use the selected real agents. prepare may
+// change the settings of an agent before it starts.
+func newLiveFixture(t *testing.T, selected []string, prepare func(*c.ProviderInstanceConfig)) (*switchFixture, []switchStandIn) {
 	t.Helper()
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
@@ -1281,6 +1283,19 @@ func newLiveFixture(t *testing.T, selected []string) (*switchFixture, []switchSt
 		t.Fatal(err)
 	}
 	t.Cleanup(bus.Close)
+	for _, entry := range selected {
+		kind, _, _ := strings.Cut(strings.TrimSpace(entry), ":")
+		config, found := f.storage.ProviderSettings().Instance(kind)
+		if !found {
+			t.Fatalf("no Provider %q", kind)
+		}
+		if prepare != nil {
+			prepare(&config)
+		}
+		if err := f.storage.UpsertProvider(config); err != nil {
+			t.Fatal(err)
+		}
+	}
 	providers, err := OpenHostProviders(t.Context(), f.storage, bus, home, environmentMap)
 	if err != nil {
 		t.Fatal(err)
@@ -1361,7 +1376,7 @@ func (f *switchFixture) askLive(agent switchStandIn, content string) string {
 // It uses the signed-in agents of this computer and costs a few short messages
 // of each.
 func TestLiveProvidersContinueOneChat(t *testing.T) {
-	f, agents := newLiveFixture(t, liveProviders(t))
+	f, agents := newLiveFixture(t, liveProviders(t), nil)
 	root := f.root
 
 	// read has the agent see a new marker that is only in a tool's output.
@@ -1470,7 +1485,7 @@ func TestLiveProvidersContinueALongChat(t *testing.T) {
 		t.Run(selected, func(t *testing.T) {
 			t.Parallel()
 			// An answer would tell the next agent, so each has a Chat of its own.
-			f, agents := newLiveFixture(t, []string{selected})
+			f, agents := newLiveFixture(t, []string{selected}, nil)
 			fact := func() string { return "fact" + uuid.NewString()[:8] }
 			goal, middle, old, after, inside, last := fact(), fact(), fact(), fact(), fact(), fact()
 			filler := strings.Repeat("We compared the options, kept the current design and noted the open points for later. ", 12)
@@ -1508,5 +1523,174 @@ func TestLiveProvidersContinueALongChat(t *testing.T) {
 			ask("what is the codename of the project, the deploy code of service 151, the approval number of the second report, and the release day? Use no tools.", goal, after, inside, last)
 			ask("what is the deploy code of service 60, and the approval number of the first report? Look up what you were not given.", middle, old)
 		})
+	}
+}
+
+// compactEarly has an agent compact its context by itself once it holds about
+// this many tokens, a small part of its real window. It covers the agents that
+// take this from their settings; compactEarlyIn covers the others.
+func compactEarly(t *testing.T, config *c.ProviderInstanceConfig, tokens int) {
+	t.Helper()
+	switch config.Kind {
+	case "claude":
+		// The smallest window Claude accepts, and the percentage of it to fill.
+		config.EnvironmentVariables = append(config.EnvironmentVariables,
+			c.ProviderEnvironmentVariable{Name: "CLAUDE_CODE_AUTO_COMPACT_WINDOW", Value: "100000"},
+			c.ProviderEnvironmentVariable{Name: "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE", Value: strconv.Itoa(tokens / 1000)})
+	case "codex":
+		binary, err := exec.LookPath(config.BinaryPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		config.BinaryPath = fakeProgram(t, filepath.Join(t.TempDir(), "codex"), fmt.Sprintf("#!/bin/sh\nexec %q -c model_auto_compact_token_limit=%d \"$@\"\n", filepath.ToSlash(binary), tokens))
+	}
+}
+
+// compactEarlyIn is compactEarly for the agents that take it from a file of the
+// Worktree, most of them as the free part of the model's window.
+func compactEarlyIn(t *testing.T, worktree string, snapshot *c.ProviderSnapshot, model string, tokens int) {
+	t.Helper()
+	at := slices.IndexFunc(snapshot.Models, func(m c.ProviderModel) bool { return m.ID == model })
+	window := snapshot.Models[at].ContextWindowTokens
+	var name string
+	var settings map[string]any
+	switch {
+	case snapshot.Kind != "opencode" && snapshot.Kind != "pi":
+		return
+	case window == nil:
+		t.Fatalf("%s does not tell the window of %s", snapshot.InstanceID, model)
+	case snapshot.Kind == "pi":
+		name, settings = ".pi/settings.json", map[string]any{"compaction": map[string]any{"enabled": true, "reserveTokens": int(*window) - tokens, "keepRecentTokens": 5000}}
+	case strings.HasPrefix(*snapshot.Version, "1."):
+		// It keeps the longest answer free, whatever the settings say.
+		const answer = 8_000
+		provider, id, _ := strings.Cut(model, "/")
+		limit := map[string]any{"limit": map[string]int{"context": tokens + answer, "output": answer}}
+		name, settings = "opencode.json", map[string]any{"provider": map[string]any{provider: map[string]any{"models": map[string]any{id: limit}}}}
+	default:
+		name, settings = "opencode.json", map[string]any{"compaction": map[string]any{"auto": true, "buffer": int(*window) - tokens}}
+	}
+	path := filepath.Join(worktree, filepath.FromSlash(name))
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(mcpJSON(settings)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A real agent compacts its context, on request or by itself. The next agent
+// still knows what the Chat began with and all that was said since, and can look
+// up what was left out from before. Coming back, the first agent goes on in the
+// session it compacted, and knows what it missed.
+func TestLiveProvidersContinueAfterACompaction(t *testing.T) {
+	selected := liveProviders(t)
+	if len(selected) < 2 {
+		t.Skip("a change takes two agents")
+	}
+	for i, entry := range selected {
+		kind, _, _ := strings.Cut(strings.TrimSpace(entry), ":")
+		for _, automatic := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s automatic=%t", kind, automatic), func(t *testing.T) {
+				t.Parallel()
+				prepare := func(config *c.ProviderInstanceConfig) {
+					if automatic && config.Kind == kind {
+						compactEarly(t, config, 45_000)
+					}
+				}
+				f, agents := newLiveFixture(t, []string{entry, selected[(i+1)%len(selected)]}, prepare)
+				from, to := agents[0], agents[1]
+				settings := filepath.Join(f.root, "opencode.json")
+				if automatic {
+					compactEarlyIn(t, f.root, f.service.registry.Snapshot(from.id()), from.model, 45_000)
+				}
+				fact := func() string { return "fact" + uuid.NewString()[:8] }
+				tell := func(agent switchStandIn, content string) {
+					f.askLive(agent, content+" Use no tools. Reply only with: ok")
+				}
+				ask := func(agent switchStandIn, question string, wants ...string) {
+					t.Helper()
+					answer := f.askLive(agent, "From this conversation: "+question+" Reply only with the values in this order, separated by commas.")
+					for i, want := range wants {
+						if !strings.Contains(answer, want) {
+							t.Errorf("%s does not know value %d, %s", agent.name, i+1, want)
+						}
+					}
+				}
+				compactions := func() (done int) {
+					snapshot, err := f.storage.ReadChatSnapshot("chat", 100, nil)
+					if err != nil {
+						t.Fatal(err)
+					}
+					for _, activity := range snapshot.Activities {
+						if activity.Kind != "compaction" {
+							continue
+						}
+						if activity.Status != "completed" && activity.Status != "done" {
+							t.Fatalf("a compaction ended %s: %s", activity.Status, activity.Detail)
+						}
+						done++
+					}
+					return done
+				}
+
+				f.choose(from)
+				goal, number, release, late := fact(), fact(), fact(), fact()
+				tell(from, "We plan a rollout. The codename of the project is "+goal+".")
+				// About 15,000 tokens a time, with the number where a handoff
+				// leaves something out.
+				sentence := "We compared the options, kept the current design and noted the open points for later. "
+				filler := strings.Repeat(sentence, 400)
+				notes := "These are the notes of the meeting, only for reference. " + strings.Repeat(sentence, 100) + "The approval number in the first notes is " + number + ". " + filler + filler
+				tell(from, notes)
+				for round := 0; automatic && compactions() == 0; round++ {
+					if round == 6 {
+						t.Fatal("the agent did not compact its context")
+					}
+					tell(from, "More notes, only for reference. "+filler+filler)
+				}
+				if !automatic {
+					if _, err := f.service.startComposerCompaction("chat"); err != nil {
+						t.Fatal(err)
+					}
+					waitLive(t, "the compaction ends", func() bool { return !f.service.working("chat") })
+				}
+				if compactions() == 0 {
+					t.Fatal("no compaction is recorded")
+				}
+				// The other agent keeps its own limit.
+				_ = os.Remove(settings)
+				tell(from, "The release day is "+release+".")
+
+				f.choose(to)
+				ask(to, "what is the codename of the project, and the release day? Use no tools.", goal, release)
+				ask(to, "what is the approval number in the first notes? Look up what you were not given.", number)
+				tell(to, "The deploy code is "+late+".")
+
+				session, err := f.storage.chatSessionOf("chat", from.id())
+				if err != nil {
+					t.Fatal(err)
+				}
+				f.choose(from)
+				ask(from, "what is the release day, and the deploy code? Use no tools.", release, late)
+				resumed, err := f.storage.readChatNativeSession("chat")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if resumed.ResumeCursor.ThreadID != session.ResumeCursor.ThreadID {
+					t.Errorf("%s did not go back to its session", from.name)
+				}
+			})
+		}
+	}
+}
+
+// waitLive waits for a real agent.
+func waitLive(t *testing.T, what string, done func() bool) {
+	t.Helper()
+	for deadline := time.Now().Add(5 * time.Minute); !done(); time.Sleep(200 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("gave up waiting until %s", what)
+		}
 	}
 }
