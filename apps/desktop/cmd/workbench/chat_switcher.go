@@ -201,6 +201,31 @@ func (d *desktop) chatSwitcherReleased(ev n.InputEvent) bool {
 	return true
 }
 
+// chatSwitcherEscaped closes the open list on an Escape seen outside a frame,
+// and reports whether it did. The list closes at once, so releasing the modifier
+// before the next frame does not commit; that frame restores the focus.
+func (d *desktop) chatSwitcherEscaped() bool {
+	s := &d.keymap.switcher
+	if !s.open {
+		return false
+	}
+	s.open = false
+	d.keymap.pendingMenu = append(d.keymap.pendingMenu, d.cancelChatSwitch)
+	if d.window != nil {
+		d.window.Invalidate()
+	}
+	return true
+}
+
+// chatSwitcherModifiers notes the modifiers still held after a change. When
+// they are let go before a command routed from a web page has run, the list that
+// command opens commits at once.
+func (d *desktop) chatSwitcherModifiers(held n.Modifiers) {
+	if pending := d.keymap.pendingGuest; len(pending) > 0 && held&^n.Shift == 0 {
+		pending[len(pending)-1].released = true
+	}
+}
+
 // cancelChatSwitch closes the list and leaves the current Chat as it is.
 func (d *desktop) cancelChatSwitch(ctx *n.Context) {
 	s := &d.keymap.switcher
@@ -248,7 +273,8 @@ func (d *desktop) chatSwitcherOverlay(ctx *n.Context) {
 	t, tr := d.theme, d.tr
 	n.Overlay(ctx, func() {
 		backdrop := n.Box(ctx.Key("chat-switcher")).Absolute().Fill().AlignItems(n.Center)
-		if backdrop.Clicked() {
+		// macOS turns a click with Control held into a secondary one.
+		if backdrop.Clicked() || backdrop.RightClicked() {
 			d.cancelChatSwitch(ctx)
 			return
 		}
@@ -311,7 +337,7 @@ func (d *desktop) chatSwitcherRow(ctx *n.Context, index int, chat c.ChatSummary)
 	if selected {
 		row.Background(t.Tokens.Color("state-hover")).ScrollIntoView(n.ScrollIntoViewOptions{Block: n.ScrollNearest})
 	}
-	if row.Clicked() {
+	if row.Clicked() || row.RightClicked() {
 		d.commitChatSwitch(index)
 	}
 	detail := ""

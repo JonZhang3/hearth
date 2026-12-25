@@ -354,6 +354,7 @@ func main() {
 		d.mountApplicationUpdates(*root)
 		d.applyPreferences()
 		d.installApplicationMenu()
+		platform.WatchSwitcherKeys(d.chatSwitcherEscaped, d.chatSwitcherModifiers)
 		d.installSettingsValidationMenu()
 		d.window.OnBlur(func() {
 			for _, view := range d.chat.views {

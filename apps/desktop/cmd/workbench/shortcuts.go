@@ -56,6 +56,8 @@ type windowCommand struct {
 type guestShortcut struct {
 	id    shortcuts.CommandID
 	index int
+	// released reports that the modifiers were let go of before the command ran.
+	released bool
 }
 
 type shortcutSettings struct {
@@ -171,7 +173,7 @@ func (d *desktop) syncGuestShortcuts() {
 				continue
 			}
 			lines = append(lines, key+" "+strconv.Itoa(flags)+" "+strconv.Itoa(len(table)))
-			table = append(table, guestShortcut{command.ID, chord.Index})
+			table = append(table, guestShortcut{id: command.ID, index: chord.Index})
 		}
 	}
 	d.keymap.guest = table
@@ -245,6 +247,9 @@ func (d *desktop) dispatchWindowShortcuts(ctx *n.Context) {
 	}
 	for _, entry := range pending {
 		d.runWindowShortcut(ctx, entry.id, entry.index)
+		if entry.released && d.keymap.switcher.open {
+			d.commitChatSwitch(d.keymap.switcher.selected)
+		}
 	}
 	for _, command := range d.keymap.window {
 		if terminalFocused && command.avoidsTerminal || editorFocused && command.editsText {
