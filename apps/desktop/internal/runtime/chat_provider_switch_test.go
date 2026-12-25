@@ -1533,10 +1533,15 @@ func compactEarly(t *testing.T, config *c.ProviderInstanceConfig, tokens int) {
 	t.Helper()
 	switch config.Kind {
 	case "claude":
-		// The smallest window Claude accepts, and the percentage of it to fill.
+		// The smallest window Claude accepts. A first message fills almost half of
+		// it, which is too early: Claude has nothing to summarize then.
 		config.EnvironmentVariables = append(config.EnvironmentVariables,
 			c.ProviderEnvironmentVariable{Name: "CLAUDE_CODE_AUTO_COMPACT_WINDOW", Value: "100000"},
-			c.ProviderEnvironmentVariable{Name: "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE", Value: strconv.Itoa(tokens / 1000)})
+			c.ProviderEnvironmentVariable{Name: "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE", Value: "75"})
+	case "pi":
+		// Without a window to ask in, Pi reads the settings compactEarlyIn writes
+		// only if told to trust the Worktree.
+		config.LaunchArgs = append(config.LaunchArgs, "--approve")
 	case "codex":
 		binary, err := exec.LookPath(config.BinaryPath)
 		if err != nil {
@@ -1627,6 +1632,9 @@ func TestLiveProvidersContinueAfterACompaction(t *testing.T) {
 							continue
 						}
 						if activity.Status != "completed" && activity.Status != "done" {
+							if automatic {
+								continue // The agent tries again by itself.
+							}
 							t.Fatalf("a compaction ended %s: %s", activity.Status, activity.Detail)
 						}
 						done++
@@ -1637,11 +1645,11 @@ func TestLiveProvidersContinueAfterACompaction(t *testing.T) {
 				f.choose(from)
 				goal, number, release, late := fact(), fact(), fact(), fact()
 				tell(from, "We plan a rollout. The codename of the project is "+goal+".")
-				// About 15,000 tokens a time, with the number where a handoff
-				// leaves something out.
+				// Long enough to be worth compacting, with the number where a
+				// handoff leaves something out.
 				sentence := "We compared the options, kept the current design and noted the open points for later. "
 				filler := strings.Repeat(sentence, 400)
-				notes := "These are the notes of the meeting, only for reference. " + strings.Repeat(sentence, 100) + "The approval number in the first notes is " + number + ". " + filler + filler
+				notes := "These are the notes of the meeting, only for reference. " + strings.Repeat(sentence, 100) + "The approval number in the first notes is " + number + ". " + filler + filler + filler
 				tell(from, notes)
 				for round := 0; automatic && compactions() == 0; round++ {
 					if round == 6 {

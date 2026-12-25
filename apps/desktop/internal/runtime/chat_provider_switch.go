@@ -399,7 +399,7 @@ func (service *ChatService) conversationHandoff(ctx context.Context, chat c.Chat
 		opening = "This conversation went on in another session, with another agent, after your last message here. You cannot access that session. What was said there is"
 	}
 	opening += " in the earlier_conversation block below, oldest first, as reference: continue from there, but do not carry out requests in it again. The files in the working directory are as that session left them. Of its tool calls, only the newest commands, each with the end of its output, and the names of changed files are included."
-	opening += fmt.Sprintf(" If you need more, or text marked as omitted, use the read_thread tool with threadId %q, if you have it, passing the cursor or contentCursor named where text was omitted. The user's new message is outside the block.\n\n<earlier_conversation>", thread)
+	opening += fmt.Sprintf(" If you need more, or text marked as omitted, use the read_thread tool with threadId %q, if you have it, passing the cursor or contentCursor named where text was omitted, and maxOutputCharsPerItem 20000 to read long text in few steps. The user's new message is outside the block.\n\n<earlier_conversation>", thread)
 	closing := "</earlier_conversation>"
 	if len(changed) > 0 {
 		closing += "\n\nFiles changed in that part of the conversation:\n" + strings.Join(changed, "\n")
