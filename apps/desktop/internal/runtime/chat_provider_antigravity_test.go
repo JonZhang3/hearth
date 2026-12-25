@@ -42,7 +42,8 @@ for line in sys.stdin:
             tool('pending', 'write_file', {'Path':changed['path']})
             request('ask-1', 'session/request_permission', toolCall={'toolCallId':'call-write_file', 'name':'write_file', 'title':'File a.txt', 'args':{'Path':changed['path']}, 'locations':[{'path':changed['path']}]}, options=[{'optionId':'yes', 'kind':'allow_once'}, {'optionId':'no', 'kind':'reject_once'}])
         elif text == 'question':
-            request('ask-2', 'elicitation/create', mode='form', toolCallId='call-ask', message='Choose', requestedSchema={'type':'object', 'properties':{
+            tool('pending', 'ask_question', {})
+            request('ask-2', 'elicitation/create', mode='form', toolCallId='call-ask_question', message='Choose', requestedSchema={'type':'object', 'properties':{
                 'z':{'type':'string', 'title':'Color?', 'oneOf':[{'const':'1', 'title':'Red'}, {'const':'2', 'title':'Blue'}]}, 'z_other':{'type':'string'},
                 'a':{'type':'array', 'title':'Sizes?', 'items':{'anyOf':[{'const':'1', 'title':'S'}, {'const':'2', 'title':'M'}]}}, 'a_other':{'type':'string'},
                 'n':{'type':'integer', 'title':'Count?'}}})
@@ -102,12 +103,12 @@ func TestAntigravityTurns(t *testing.T) {
 		t.Fatalf("the edit shows as %s: %+v", edit.Status, edit.Tool)
 	}
 
-	// The questions keep the form's order, and an answer that is not a choice
-	// goes to the field for it.
+	// The questions keep the form's order, without the CLI's remark on them,
+	// and an answer that is not a choice goes to the field for it.
 	f.send("question")
 	asked := f.respond("chat.userInput.respond", map[string]any{"answers": map[string][]string{"z": {"Green"}, "a": {"1", "2"}, "n": {"3"}}})
 	var form struct{ Questions []c.ChatQuestion }
-	if err := json.Unmarshal(asked.Interaction, &form); err != nil || len(form.Questions) != 3 || form.Questions[0].Title != "Color?" || form.Questions[1].Title != "Sizes?" || !form.Questions[1].Multiple {
+	if err := json.Unmarshal(asked.Interaction, &form); err != nil || len(form.Questions) != 3 || form.Questions[0].Title != "Color?" || form.Questions[0].Description != "" || form.Questions[1].Title != "Sizes?" || !form.Questions[1].Multiple {
 		t.Fatalf("the form shows as %s: %v", asked.Interaction, err)
 	}
 	f.replies = append(f.replies, `{"action": "accept", "content": {"a": ["1", "2"], "n": 3, "z_other": "Green"}}`)

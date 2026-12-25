@@ -47,6 +47,8 @@ type antigravityTurn struct {
 	// step names the last step of the reply, where a copy of the session can end.
 	step  string
 	begun map[string]bool // The texts that have something to show.
+	// question is the newest call of Antigravity's own question tool.
+	question string
 	// waiting holds how to cancel each request of Antigravity's that has no answer.
 	waiting sync.Map
 }
@@ -537,6 +539,9 @@ func (t *antigravityTurn) text(update map[string]any) error {
 func (t *antigravityTurn) tool(update map[string]any) error {
 	id, name, status := chatProviderString(update, "toolCallId"), chatProviderString(update, "name"), chatProviderString(update, "status")
 	args := chatProviderObject(update, "args")
+	if name == "ask_question" {
+		t.question = id
+	}
 	// The form it brings up shows a question, unless it failed before that.
 	if id == "" || name == "ask_question" && status != "failed" {
 		return nil
@@ -747,7 +752,8 @@ func (t *antigravityTurn) askForm(message acpMessage) error {
 		}
 		field := antigravityField{id: name, kind: chatProviderString(property, "type")}
 		question := map[string]any{"id": name, "question": cmp.Or(chatProviderString(property, "title", "description"), name), "required": slices.Contains(form.Schema.Required, name)}
-		if form.Message != "" {
+		// The message of Antigravity's own forms only counts the questions.
+		if form.Message != "" && (form.ToolCallID == "" || form.ToolCallID != t.question) {
 			question["header"] = form.Message
 		}
 		if properties[name+"_other"] != nil {
