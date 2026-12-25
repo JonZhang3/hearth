@@ -20,6 +20,17 @@ type terminalFile struct {
 	chat bool
 }
 
+// inspectLinkFile describes the file that is at path now, for a grant to hold.
+// On Windows, os.SameFile looks up which file an Lstat result describes only when
+// it first compares it, by its path, and would find a replacement instead.
+func inspectLinkFile(path string) (os.FileInfo, error) {
+	info, err := os.Lstat(path)
+	if err == nil && !os.SameFile(info, info) {
+		err = errors.New("The file cannot be identified")
+	}
+	return info, err
+}
+
 // Grants come from an activated terminal link, never a restored FileTab path.
 func (s *TerminalService) grantTerminalLinkFile(worktree, tab, path string) error {
 	if tab == "" || len(tab) > 64 {
@@ -33,7 +44,7 @@ func (s *TerminalService) grantTerminalLinkFile(worktree, tab, path string) erro
 	if exists && prior.path != path {
 		return errors.New("Terminal file tab already owns a different file")
 	}
-	info, err := os.Lstat(path)
+	info, err := inspectLinkFile(path)
 	if err != nil || !info.Mode().IsRegular() || systemTargetNeedsReveal(path, info) {
 		return errors.New("The Terminal file is unavailable")
 	}
@@ -160,7 +171,7 @@ func (s *TerminalService) HandleExternalChatFile(request c.Request) (any, error)
 	if err != nil {
 		return nil, err
 	}
-	info, err := os.Lstat(path)
+	info, err := inspectLinkFile(path)
 	if err != nil {
 		return nil, err
 	}

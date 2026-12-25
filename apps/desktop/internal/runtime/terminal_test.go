@@ -113,6 +113,15 @@ func TestTerminalExternalFileGrantStaysWithTheExactFileAndTab(t *testing.T) {
 	if err := s.grantTerminalLinkFile(input.WorktreeID, input.FileTabID, path); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.Rename(path, path+".old"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("replacement"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.handleTerminalLinkFile("terminal.link.read", input); err == nil {
+		t.Fatal("a file grant allowed reading a replacement of the file")
+	}
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
 	}
