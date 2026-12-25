@@ -125,6 +125,9 @@ func (t *Theme) Toaster(ctx *n.Context, store *ToastStore, state *ToasterState, 
 			width, _ := ctx.Size()
 			stackWidth := min(420, max(0, width-32))
 			stack.Width(stackWidth)
+			// One spring moves, resizes and reveals the cards together. It starts
+			// gently and keeps its speed when the stack turns around on the way.
+			move := n.Animation{Spring: n.SpringOptions{Duration: t.Tokens.Duration("motion-device")}}
 			stack.Children(func() {
 				expanded := state.expanded
 				offset := float32(0)
@@ -158,7 +161,6 @@ func (t *Theme) Toaster(ctx *n.Context, store *ToastStore, state *ToasterState, 
 					if leaving {
 						z++
 					}
-					enter := t.Tokens.Animation("motion-base", "easing-emphasized")
 					root := n.Column(ctx.Key(id)).Absolute().Top(0).LeftPercent(50).TranslatePercent(-50, 0).MaxWidthPercent(100).
 						Clip().Role(n.RoleListItem).IgnoreInput(hidden).AccessHidden(hidden || leaving).ZIndex(z).TransformOrigin(.5, 0)
 					// Fade the content and the glass over the flat surface of a card behind the front one.
@@ -166,7 +168,7 @@ func (t *Theme) Toaster(ctx *n.Context, store *ToastStore, state *ToasterState, 
 					if hidden {
 						reveal = 0
 					}
-					reveal = root.AnimateTo("reveal", reveal, enter)
+					reveal = root.AnimateTo("reveal", reveal, move)
 					if reveal == 0 {
 						root.Radius(RadiusXL).Background(stackSurface).Border(1, edge).TextColor(t.Tokens.Color("popover-foreground"))
 					} else {
@@ -284,16 +286,18 @@ func (t *Theme) Toaster(ctx *n.Context, store *ToastStore, state *ToasterState, 
 						root.Jump("scale", scale*.96)
 						card.shown = true
 					}
-					motion := enter
+					fade := t.Tokens.Animation("motion-base", "easing-emphasized")
+					motion := move
 					if leaving {
 						alpha, y, scale = 0, y-6, scale*.97
 						// Start fading at once: the cards closing the gap already move here.
-						motion = t.Tokens.Animation("motion-base", "easing-device")
+						fade = t.Tokens.Animation("motion-base", "easing-device")
+						motion = fade
 						ctx.AnimationFrame()
 					}
 					// AnimateTo shows the target at once while the desktop asks for less motion.
-					root.Size(root.AnimateTo("width", card.size.W, enter), root.AnimateTo("height", card.size.H, enter))
-					root.Opacity(root.AnimateTo("opacity", alpha, motion)).Translate(0, root.AnimateTo("y", y, motion))
+					root.Size(root.AnimateTo("width", card.size.W, move), root.AnimateTo("height", card.size.H, move))
+					root.Opacity(root.AnimateTo("opacity", alpha, fade)).Translate(0, root.AnimateTo("y", y, motion))
 					v := root.AnimateTo("scale", scale, motion)
 					root.Scale(v, v)
 				}
